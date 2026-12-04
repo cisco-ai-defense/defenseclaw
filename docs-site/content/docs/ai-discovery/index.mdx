@@ -223,8 +223,9 @@ IDEs covered, whose homes are read, what is and is not collected, and the scope 
 | A, inference heartbeat | Sustained CPU in a scriptable runtime, or memory large enough to hold model weights | Nothing for your own processes |
 | B, shadow egress | Which process sends data to which AI provider, with the DNS answer that names the peer | Elevated rights for other users' processes |
 | C, agent actions | Process, file and identity events that descend from an AI agent | Root and Full Disk Access on macOS, capabilities on Linux, audit policy on Windows |
+| D, agent runtime visibility (**Preview**) | Agent harnesses, interpreters, and agent and tool lifecycle observations | An explicit Plane D selection |
 
-A new configuration turns on A and B. Plane C is opt-in. Every plane reports what it cannot see instead of showing a clean host.
+A new configuration turns on A and B. Planes C and D are opt-in. Each plane reports gaps in its coverage.
 
 Per-OS grants, Tetragon, DNS capture and findings: [Runtime planes](/docs/ai-discovery/runtime).
 

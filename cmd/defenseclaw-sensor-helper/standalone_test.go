@@ -27,20 +27,37 @@ import (
 )
 
 func TestManifestHomes(t *testing.T) {
-	restore, restoreAccounts, restoreMode := validateManifestTrust, loadEligibleAccounts, enrollmentModeFor
+	restore, restoreAccounts, restoreConfig := validateManifestTrust, loadEligibleAccounts, sensorConfigFor
 	validateManifestTrust = func(string) error { return nil }
 	var eligible []enterprisehooks.UnixEligibleAccount
 	loadEligibleAccounts = func(string) ([]enterprisehooks.UnixEligibleAccount, error) { return eligible, nil }
 	mode := ""
-	enrollmentModeFor = func(string) (string, error) { return mode, nil }
+	fileDropOn := false
+	sensorConfigFor = func(string) (sensorConfigDocument, bool, error) {
+		var doc sensorConfigDocument
+		doc.Enterprise.Enrollment.Mode = mode
+		doc.AIDiscovery.Runtime.Enabled = true
+		doc.AIDiscovery.Runtime.EnableHostPlane = true
+		doc.AIDiscovery.Runtime.EnableFileDropDetection = fileDropOn
+		doc.AIDiscovery.Runtime.FileDropRoots = []string{"/tmp/approved-scratch"}
+		return doc, true, nil
+	}
 	defer func() {
-		validateManifestTrust, loadEligibleAccounts, enrollmentModeFor = restore, restoreAccounts, restoreMode
+		validateManifestTrust, loadEligibleAccounts, sensorConfigFor = restore, restoreAccounts, restoreConfig
 	}()
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "targets.yaml")
 	if homes, digest, err := manifestHomes(path); err != nil || homes != nil || digest != "" {
 		t.Fatalf("missing manifest: %v %v %q", homes, err, digest)
+	}
+	fileDropOn = true
+	if homes, digest, err := manifestHomes(path); err != nil || homes != nil || digest == "" {
+		t.Fatalf("configured file-drop roots without a manifest: %v %v %q", homes, err, digest)
+	}
+	fileDropOn = false
+	if _, digest, err := manifestHomes(path); err != nil || digest != "" {
+		t.Fatalf("removed file-drop roots without a manifest: %v %q", err, digest)
 	}
 	body := `version: 1
 targets:
@@ -68,6 +85,17 @@ targets:
 	if !reflect.DeepEqual(homes, []string{"/home/alice"}) || len(digest) != 64 {
 		t.Fatalf("homes %v digest %q", homes, digest)
 	}
+	if roots, _, err := managedFileDropRoots(path); err != nil || len(roots) != 0 {
+		t.Fatalf("inactive drop scope = %q, %v", roots, err)
+	}
+	fileDropOn = true
+	if _, nextDigest, err := manifestHomes(path); err != nil || nextDigest == digest {
+		t.Fatalf("enabled drop scope did not invalidate watcher digest: %v", err)
+	}
+	if roots, _, err := managedFileDropRoots(path); err != nil || !reflect.DeepEqual(roots, []string{"/tmp/approved-scratch"}) {
+		t.Fatalf("active drop scope = %q, %v", roots, err)
+	}
+	fileDropOn = false
 
 	// Every agent on machine policy: no rows, yet the accounts the enumerator
 	// found eligible are watched (GAP-1470). The excluded account never

@@ -914,8 +914,8 @@ attributes:
   normalization:
     id: enum-v1
     overrides:
-      enum: [a, b, c]
-    notes: a is the inference heartbeat, b is per-process egress, c is agent actions
+      enum: [a, b, c, d]
+    notes: a is the inference heartbeat, b is per-process egress, c is agent actions, d is agent runtime visibility
   introduced_in: telemetry-registry-v1
 - id: defenseclaw.ai.runtime.plane_available
   type: boolean

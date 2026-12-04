@@ -132,6 +132,9 @@ type securityReader struct {
 	// image reads the exec-time identity of a client image named by a
 	// process-creation record (windowsClientImage); nil reads none.
 	image func(path string, at time.Time, account string) (sum, version string)
+	// These roots are selected by the source, never by the Security log or a
+	// helper client. An empty list leaves ordinary Plane C events unchanged.
+	fileDropRoots []string
 	// held is the signal records waiting for the process stream to reach
 	// them (GAP-1487). Only the polling goroutine touches it.
 	held []heldSignal
@@ -232,6 +235,9 @@ func (r *securityReader) pollOnce() {
 			if event.Kind == KindExec && r.image != nil {
 				event.ImageSHA256, event.ImageVersion = r.image(event.Exe, event.At, eventAccount(event))
 				event.ImageDigestState = digestStateOf(event.ImageSHA256, event.ImageVersion)
+			}
+			if len(r.fileDropRoots) != 0 && record.EventID == eventObjectAccessed {
+				addSecurityFileDropAccess(record, &event, r.fileDropRoots)
 			}
 			r.buffer.Push(event)
 		}
@@ -365,7 +371,10 @@ func (r *securityReader) limitations() []string {
 type securityRecord struct {
 	EventID  int    `xml:"System>EventID"`
 	RecordID uint64 `xml:"System>EventRecordID"`
-	Data     []struct {
+	Provider struct {
+		Name string `xml:"Name,attr"`
+	} `xml:"System>Provider"`
+	Data []struct {
 		Name  string `xml:"Name,attr"`
 		Value string `xml:",chardata"`
 	} `xml:"EventData>Data"`
@@ -548,7 +557,7 @@ var objectAccessRights = map[string]bool{
 // rendering cannot hide a change to the files the persistence finding exists
 // for; elsewhere it stays a read.
 func classifyObjectAccess(objectType, accessMask, accessList, path string) Kind {
-	if mask, ok := parseAccessMask(accessMask); ok {
+	if mask, ok := parseSecurityUint32(accessMask); ok {
 		writes := uint64(fileWriteMask)
 		if strings.EqualFold(strings.TrimSpace(objectType), "Key") {
 			writes = keyWriteMask
@@ -574,20 +583,19 @@ func classifyObjectAccess(objectType, accessMask, accessList, path string) Kind 
 	return KindFileRead
 }
 
-// parseAccessMask reads a Security-log AccessMask: 0x-prefixed hex in every
-// record seen so far, bare decimal otherwise. Zero carries no rights and is
-// treated as absent.
-func parseAccessMask(value string) (uint64, bool) {
+// parseSecurityUint32 reads a nonzero Security-log integer in the usual
+// 0x-prefixed format or decimal form.
+func parseSecurityUint32(value string) (uint64, bool) {
 	value = strings.TrimSpace(value)
 	base := 10
 	if strings.HasPrefix(value, "0x") || strings.HasPrefix(value, "0X") {
 		value, base = value[2:], 16
 	}
-	mask, err := strconv.ParseUint(value, base, 32)
-	if err != nil || mask == 0 {
+	parsed, err := strconv.ParseUint(value, base, 32)
+	if err != nil || parsed == 0 {
 		return 0, false
 	}
-	return mask, true
+	return parsed, true
 }
 
 // isAgentConfigPath reports whether path is in a .claude folder or matches

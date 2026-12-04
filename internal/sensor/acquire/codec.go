@@ -44,6 +44,9 @@ type wireProcess struct {
 	Name    string `json:"name,omitempty"`
 	Cmdline string `json:"cmdline,omitempty"`
 	User    string `json:"user,omitempty"`
+	// EffectiveUID is sent only in the owner-aware process projection.
+	EffectiveUID     *int   `json:"effective_uid,omitempty"`
+	NativeStartTicks uint64 `json:"native_start_ticks,omitempty"`
 	// UserSID and Session carry the Windows owner and session, so a
 	// brokered read attributes findings as a direct one does (GAP-1250).
 	UserSID   string `json:"user_sid,omitempty"`
@@ -57,6 +60,7 @@ func encodeProcess(row procprobe.Process) wireProcess {
 	out := wireProcess{
 		PID: row.PID, PPID: row.PPID, Name: row.Name, Cmdline: row.Cmdline,
 		User: row.User, UserSID: row.UserSID, Session: row.SessionID,
+		EffectiveUID: copyInt(row.EffectiveUID), NativeStartTicks: row.NativeStartTicks,
 		CPUNanos: int64(row.CPUTime), RSSBytes: row.RSSBytes,
 	}
 	if !row.StartedAt.IsZero() {
@@ -69,6 +73,7 @@ func decodeProcess(row wireProcess) procprobe.Process {
 	out := procprobe.Process{
 		PID: row.PID, PPID: row.PPID, Name: row.Name, Cmdline: row.Cmdline,
 		User: row.User, UserSID: row.UserSID, SessionID: row.Session,
+		EffectiveUID: copyInt(row.EffectiveUID), NativeStartTicks: row.NativeStartTicks,
 		CPUTime: time.Duration(row.CPUNanos), RSSBytes: row.RSSBytes,
 	}
 	if row.StartedAt != 0 {
@@ -120,8 +125,14 @@ type wireEvent struct {
 	Name           string `json:"name,omitempty"`
 	Cmdline        string `json:"cmdline,omitempty"`
 	Path           string `json:"path,omitempty"`
-	Detail         string `json:"detail,omitempty"`
-	User           string `json:"user,omitempty"`
+	// Regular-file access is supplied by the opt-in file access stream.
+	FileAccess         string `json:"file_access,omitempty"`
+	FileAccessEvidence string `json:"file_access_evidence,omitempty"`
+	FileDevice         int64  `json:"file_device,omitempty"`
+	FileInode          uint64 `json:"file_inode,omitempty"`
+	NativeStartTicks   uint64 `json:"native_start_ticks,omitempty"`
+	Detail             string `json:"detail,omitempty"`
+	User               string `json:"user,omitempty"`
 	// UserSID is the account the event named for its process; the owner
 	// book attributes the finding to it (GAP-1464).
 	UserSID    string `json:"user_sid,omitempty"`
@@ -177,7 +188,10 @@ func encodeEvent(event plane.Event) wireEvent {
 		Kind: string(event.Kind), PID: event.PID, PPID: event.PPID,
 		ResponsiblePID: event.ResponsiblePID, Name: event.Name,
 		Cmdline: event.Cmdline, Path: event.Path, Detail: event.Detail,
-		User: event.User, UserSID: event.UserSID,
+		FileAccess: string(event.FileAccess), FileDevice: event.FileDevice, FileInode: event.FileInode,
+		FileAccessEvidence: string(event.FileAccessEvidence),
+		NativeStartTicks:   event.NativeStartTicks,
+		User:               event.User, UserSID: event.UserSID,
 		Exe: event.Exe, UID: copyInt(event.UID), AUID: copyInt(event.AUID),
 		ExecID: event.ExecID, ParentExecID: event.ParentExecID, StartNS: event.StartNS,
 		ContainerID: event.ContainerID, Source: string(event.Source),
@@ -200,7 +214,10 @@ func decodeEvent(event wireEvent) plane.Event {
 		Kind: plane.Kind(event.Kind), PID: event.PID, PPID: event.PPID,
 		ResponsiblePID: event.ResponsiblePID, Name: event.Name,
 		Cmdline: event.Cmdline, Path: event.Path, Detail: event.Detail,
-		User: event.User, UserSID: event.UserSID,
+		FileAccess: plane.FileAccess(event.FileAccess), FileDevice: event.FileDevice, FileInode: event.FileInode,
+		FileAccessEvidence: plane.FileAccessEvidence(event.FileAccessEvidence),
+		NativeStartTicks:   event.NativeStartTicks,
+		User:               event.User, UserSID: event.UserSID,
 		Exe: event.Exe, UID: copyInt(event.UID), AUID: copyInt(event.AUID),
 		ExecID: event.ExecID, ParentExecID: event.ParentExecID, StartNS: event.StartNS,
 		ContainerID: event.ContainerID, Source: plane.EventSource(event.Source),
@@ -236,11 +253,13 @@ func copyStrings(values []string) []string {
 }
 
 type wireCoverage struct {
-	Mechanism    string       `json:"mechanism,omitempty"`
-	Kinds        []string     `json:"kinds,omitempty"`
-	MissingKinds []string     `json:"missing_kinds,omitempty"`
-	Limitations  []string     `json:"limitations,omitempty"`
-	Backend      *wireBackend `json:"backend,omitempty"`
+	Mechanism        string       `json:"mechanism,omitempty"`
+	Kinds            []string     `json:"kinds,omitempty"`
+	MissingKinds     []string     `json:"missing_kinds,omitempty"`
+	Limitations      []string     `json:"limitations,omitempty"`
+	FileDropAccess   bool         `json:"file_drop_access,omitempty"`
+	FileDropPathOnly bool         `json:"file_drop_path_only,omitempty"`
+	Backend          *wireBackend `json:"backend,omitempty"`
 	// BufferDropped and KernelOverflows are plane.Coverage's: the helper's
 	// own buffer drops and cn_proc overflows, which the gateway carries
 	// across a reconnect with the backend's events_lost (cowork-1-0-8
@@ -272,6 +291,7 @@ type wireBackendPolicy struct {
 func encodeCoverage(coverage plane.Coverage) wireCoverage {
 	out := wireCoverage{
 		Mechanism: coverage.Mechanism, Limitations: coverage.Limitations,
+		FileDropAccess: coverage.FileDropAccess, FileDropPathOnly: coverage.FileDropPathOnly,
 		BufferDropped: coverage.BufferDropped, KernelOverflows: coverage.KernelOverflows,
 	}
 	for _, kind := range coverage.Kinds {
@@ -296,6 +316,7 @@ func encodeCoverage(coverage plane.Coverage) wireCoverage {
 func decodeCoverage(coverage wireCoverage) plane.Coverage {
 	out := plane.Coverage{
 		Mechanism: coverage.Mechanism, Limitations: coverage.Limitations,
+		FileDropAccess: coverage.FileDropAccess, FileDropPathOnly: coverage.FileDropPathOnly,
 		BufferDropped: coverage.BufferDropped, KernelOverflows: coverage.KernelOverflows,
 	}
 	for _, kind := range coverage.Kinds {

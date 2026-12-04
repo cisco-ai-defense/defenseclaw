@@ -573,7 +573,7 @@ traffic, unknown AI egress, agent actions) and is configured under
 | Command | Use it for |
 | --- | --- |
 | `defenseclaw agent discovery runtime permissions [--grant] [--revert] [--os OS]` | What each runtime plane needs on this host and how to grant it; works before anything runs. `--grant` applies the missing grants after showing every command. |
-| `defenseclaw agent discovery runtime enable\|disable` | Turn the runtime planes on (`--enable-host-plane` for kernel events, `--dns-capture`, `--poll-interval-s`, `--min-risk-to-report`) or off. Recorded findings are kept. |
+| `defenseclaw agent discovery runtime enable\|disable` | Turn the runtime planes on (`--enable-host-plane` for kernel events, `--enable-runtime-visibility` for process visibility, `--dns-capture`, `--poll-interval-s`, `--min-risk-to-report`) or off. Recorded findings are kept. |
 | `defenseclaw agent discovery runtime status\|selftest` | What each plane can and cannot see right now, and why. |
 | `defenseclaw agent discovery runtime findings [--severity S] [--limit N]` / `runtime scan` | List the scored runtime findings, or poll the planes now. |
 

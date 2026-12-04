@@ -86,8 +86,15 @@ type linuxSource struct {
 	// stopped is closed by Close; it ends the loops no descriptor unblocks.
 	stopped chan struct{}
 
-	procFD     int
-	fanotifyFD int
+	procFD            int
+	fanotifyFD        int
+	fileDropRequested bool
+	fanotifyFileDrop  bool
+	fanotifyLive      atomic.Bool
+	fileDropRoots     []string
+	tempFanotifyFD    int
+	tempFanotifyLive  atomic.Bool
+	tempFileDropMarks map[string]linuxFileDropRoot
 
 	coverage Coverage
 	mu       sync.Mutex
@@ -104,6 +111,12 @@ type linuxSource struct {
 // NewSource returns the Linux Plane C source.
 func NewSource(homeDirs []string) Source {
 	return &linuxSource{buffer: NewBuffer(), homeDirs: append([]string(nil), homeDirs...)}
+}
+
+func (s *linuxSource) EnableFileDropAccess() { s.fileDropRequested = true }
+
+func (s *linuxSource) SetFileDropRoots(roots []string) {
+	s.fileDropRoots = copyLinuxFileDropRoots(roots)
 }
 
 // credentialRoot is one location fanotify marks. A root below a user's home
@@ -242,7 +255,12 @@ func openHomeCredentialRoot(home, root string) (int, error) {
 
 func (s *linuxSource) Events() <-chan Event { return s.buffer.Events() }
 func (s *linuxSource) Coverage() Coverage {
-	return WithBufferDrops(WithKernelOverflows(s.coverage, s.kernelOverflows()), s.bufferDropped(), SensorEventBuffer)
+	coverage := s.coverage
+	coverage.FileDropAccess = s.tempFanotifyLive.Load() || s.fanotifyFileDrop && s.fanotifyLive.Load()
+	if limitation := s.tempFileDropLimitation(); limitation != "" {
+		coverage.Limitations = append(append([]string(nil), coverage.Limitations...), limitation)
+	}
+	return WithBufferDrops(WithKernelOverflows(coverage, s.kernelOverflows()), s.bufferDropped(), SensorEventBuffer)
 }
 
 // kernelOverflows is how many times the cn_proc receive buffer overflowed
@@ -261,8 +279,9 @@ func (s *linuxSource) bufferDropped() int64 {
 func (s *linuxSource) Start(ctx context.Context) error {
 	procErr := s.startProcessConnector()
 	fanErr := s.startFanotify()
+	s.startTempFanotify()
 
-	if procErr != nil && fanErr != nil {
+	if procErr != nil && fanErr != nil && !s.tempFanotifyLive.Load() {
 		// Neither half came up. That is a real failure rather than degraded
 		// coverage, and the caller needs both reasons to fix it.
 		return fmt.Errorf("plane: linux plane C unavailable: cn_proc: %v; fanotify: %v", procErr, fanErr)
@@ -280,12 +299,19 @@ func (s *linuxSource) Start(ctx context.Context) error {
 		coverage.Limitations = []string{
 			"file events need fanotify, which needs CAP_SYS_ADMIN: " + fanErr.Error(),
 		}
-	default:
+	case fanErr == nil:
 		coverage.Mechanism = "fanotify only"
 		coverage.Kinds = []Kind{KindFileRead, KindFileWrite}
 		coverage.MissingKinds = []Kind{KindExec, KindExit, KindPrivilege}
 		coverage.Limitations = []string{
 			"process events need the netlink connector: " + procErr.Error(),
+		}
+	default:
+		coverage.Mechanism = "fanotify (scoped file-drop access only)"
+		coverage.MissingKinds = []Kind{KindExec, KindExit, KindPrivilege, KindFileRead, KindFileWrite}
+		coverage.Limitations = []string{
+			"process events need the netlink connector: " + procErr.Error(),
+			"ordinary file events need fanotify credential marks: " + fanErr.Error(),
 		}
 	}
 	s.coverage = coverage
@@ -299,9 +325,8 @@ func (s *linuxSource) Start(ctx context.Context) error {
 			go func() { defer s.wg.Done(); s.prewarm(ctx) }()
 		}
 	}
+	s.startFanotifyReaders(ctx)
 	if fanErr == nil {
-		s.wg.Add(1)
-		go func() { defer s.wg.Done(); s.readFanotify(ctx) }()
 		for _, home := range s.homeDirs {
 			if dynamicHomePattern(home) {
 				s.wg.Add(1)
@@ -327,8 +352,8 @@ func (s *linuxSource) Close() error {
 	if s.stopped != nil {
 		close(s.stopped)
 	}
-	procFD, fanFD := s.procFD, s.fanotifyFD
-	s.procFD, s.fanotifyFD = -1, -1
+	procFD, fanFD, tempFD := s.procFD, s.fanotifyFD, s.tempFanotifyFD
+	s.procFD, s.fanotifyFD, s.tempFanotifyFD = -1, -1, -1
 	s.mu.Unlock()
 
 	// Closing the descriptors is what unblocks the readers.
@@ -339,6 +364,12 @@ func (s *linuxSource) Close() error {
 		_ = unix.Close(fanFD)
 	}
 	s.wg.Wait()
+	// The temp reader polls with a short deadline and observes closed. Keep
+	// its descriptor open until it exits so a concurrent helper subscription
+	// cannot reuse the descriptor while this reader is still in a syscall.
+	if tempFD >= 0 && len(s.tempFileDropMarks) > 0 {
+		_ = unix.Close(tempFD)
+	}
 	s.buffer.Close()
 	return nil
 }
@@ -658,16 +689,28 @@ func (s *linuxSource) describe(pid int) Event {
 // startFanotify opens a notification-class fanotify group and marks the
 // credential roots.
 func (s *linuxSource) startFanotify() error {
-	fd, err := unix.FanotifyInit(unix.FAN_CLASS_NOTIF|unix.FAN_CLOEXEC|unix.FAN_NONBLOCK, unix.O_RDONLY)
+	if s.fileDropRequested {
+		if err := s.openFanotify(unix.FAN_REPORT_PIDFD); err == nil {
+			return nil
+		}
+	}
+	return s.openFanotify(0)
+}
+
+func (s *linuxSource) openFanotify(flags uint) error {
+	fd, err := unix.FanotifyInit(unix.FAN_CLASS_NOTIF|unix.FAN_CLOEXEC|unix.FAN_NONBLOCK|flags, unix.O_RDONLY)
 	if err != nil {
 		return fmt.Errorf("fanotify_init: %w", err)
 	}
+	s.fanotifyFileDrop = flags&unix.FAN_REPORT_PIDFD != 0
 	marked := s.markCredentialRoots(fd)
 	if marked == 0 {
 		_ = unix.Close(fd)
+		s.fanotifyFileDrop = false
 		return fmt.Errorf("no credential root could be marked")
 	}
 	s.fanotifyFD = fd
+	s.fanotifyLive.Store(true)
 	return nil
 }
 
@@ -678,6 +721,11 @@ func (s *linuxSource) markCredentialRoots(fd int) int {
 	mark := s.markRoot
 	if mark == nil {
 		mark = markLinuxCredentialRoot
+		if s.fanotifyFileDrop {
+			mark = func(fd int, root credentialRoot) bool {
+				return markLinuxCredentialRootWithMask(fd, root, linuxCredentialMask|unix.FAN_ACCESS)
+			}
+		}
 	}
 	marked := 0
 	for _, root := range credentialRoots(s.homeDirs) {
@@ -692,9 +740,13 @@ func (s *linuxSource) markCredentialRoots(fd int) int {
 	return marked
 }
 
+const linuxCredentialMask = unix.FAN_OPEN | unix.FAN_MODIFY | unix.FAN_CLOSE_WRITE | unix.FAN_EVENT_ON_CHILD
+
 func markLinuxCredentialRoot(fd int, root credentialRoot) bool {
-	// FAN_EVENT_ON_CHILD makes a directory mark cover its credential files.
-	const mask = unix.FAN_OPEN | unix.FAN_MODIFY | unix.FAN_CLOSE_WRITE | unix.FAN_EVENT_ON_CHILD
+	return markLinuxCredentialRootWithMask(fd, root, linuxCredentialMask)
+}
+
+func markLinuxCredentialRootWithMask(fd int, root credentialRoot, mask uint64) bool {
 	if root.home != "" {
 		// A root in a user's home is marked through a descriptor that
 		// was opened without following links.
@@ -734,7 +786,18 @@ func (s *linuxSource) refreshHomeRoots(ctx context.Context) {
 	}
 }
 
-func (s *linuxSource) readFanotify(ctx context.Context) {
+func (s *linuxSource) startFanotifyReaders(ctx context.Context) {
+	if s.fanotifyLive.Load() {
+		s.wg.Add(1)
+		go func() { defer s.wg.Done(); defer s.fanotifyLive.Store(false); s.readFanotify(ctx, false) }()
+	}
+	if s.tempFanotifyLive.Load() {
+		s.wg.Add(1)
+		go func() { defer s.wg.Done(); defer s.tempFanotifyLive.Store(false); s.readFanotify(ctx, true) }()
+	}
+}
+
+func (s *linuxSource) readFanotify(ctx context.Context, temp bool) {
 	buffer := make([]byte, 8192)
 	for {
 		if ctx.Err() != nil {
@@ -742,8 +805,11 @@ func (s *linuxSource) readFanotify(ctx context.Context) {
 		}
 		s.mu.Lock()
 		fd := s.fanotifyFD
+		if temp {
+			fd = s.tempFanotifyFD
+		}
 		s.mu.Unlock()
-		if fd <= 0 {
+		if fd < 0 || (!temp && fd == 0) {
 			return
 		}
 		read, err := unix.Read(fd, buffer)
@@ -761,7 +827,7 @@ func (s *linuxSource) readFanotify(ctx context.Context) {
 			}
 			return
 		}
-		s.decodeFanotify(buffer[:read])
+		s.decodeFanotify(buffer[:read], temp)
 	}
 }
 
@@ -771,6 +837,12 @@ func (s *linuxSource) waitReadable(ctx context.Context, fd int) bool {
 	fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
 	for {
 		if ctx.Err() != nil {
+			return false
+		}
+		s.mu.Lock()
+		closed := s.closed
+		s.mu.Unlock()
+		if closed {
 			return false
 		}
 		count, err := unix.Poll(fds, 500)
@@ -787,8 +859,10 @@ func (s *linuxSource) waitReadable(ctx context.Context, fd int) bool {
 }
 
 // decodeFanotify walks the fanotify_event_metadata records in one read.
-func (s *linuxSource) decodeFanotify(data []byte) {
+func (s *linuxSource) decodeFanotify(data []byte, temp bool) {
 	const metadataLen = 24 // sizeof(struct fanotify_event_metadata)
+	// A notification has no occurrence timestamp. Sharing receipt time
+	// within a read prevents us from inventing order within that batch.
 	now := time.Now()
 	for len(data) >= metadataLen {
 		length := int(binary.LittleEndian.Uint32(data[0:]))
@@ -799,12 +873,23 @@ func (s *linuxSource) decodeFanotify(data []byte) {
 		fd := int32(binary.LittleEndian.Uint32(data[16:]))
 		pid := int(binary.LittleEndian.Uint32(data[20:]))
 
+		pidfd := -1
+		if s.fanotifyFileDrop || temp {
+			pidfd = fanotifyPIDFD(data[:length])
+		}
 		if fd >= 0 {
 			path := resolveFD(int(fd))
+			var proof Event
+			if path != "" && pid > 0 && pid != os.Getpid() && pidfd >= 0 {
+				proof = linuxFileAccess(int(fd), pidfd, pid, path, mask, now)
+			}
 			// The descriptor must be closed even when the path is unresolvable,
 			// or the group leaks one per event and eventually stops delivering.
 			_ = unix.Close(int(fd))
-			if path != "" && pid != os.Getpid() {
+			if proof.FileAccess != "" && (!temp || s.matchesLinuxTempEvidence(proof)) {
+				s.buffer.Push(proof)
+			}
+			if !temp && path != "" && pid != os.Getpid() && (mask&linuxCredentialMask != 0 || !s.fanotifyFileDrop) {
 				kind := KindFileRead
 				if mask&(unix.FAN_MODIFY|unix.FAN_CLOSE_WRITE) != 0 {
 					kind = KindFileWrite
@@ -815,6 +900,9 @@ func (s *linuxSource) decodeFanotify(data []byte) {
 				event.At = now
 				s.buffer.Push(event)
 			}
+		}
+		if pidfd >= 0 {
+			_ = unix.Close(pidfd)
 		}
 		data = data[length:]
 	}

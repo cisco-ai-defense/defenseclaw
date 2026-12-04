@@ -76,6 +76,9 @@ type Process struct {
 	Cmdline string
 	// User is the owning username, when the platform supplies one cheaply.
 	User string
+	// EffectiveUID comes from the opt-in POSIX ownership snapshot. It is nil
+	// without ownership evidence for the same process instance.
+	EffectiveUID *int
 	// UserSID is the stable Windows owner identity, when available.
 	UserSID string
 	// SessionID is the Windows Remote Desktop Services session the process
@@ -100,6 +103,10 @@ type Process struct {
 	// evidence about another, which is the one substitution this subsystem
 	// must never make.
 	StartedAt time.Time
+	// NativeStartTicks is Linux /proc/<pid>/stat field 22 in the opt-in
+	// ownership snapshot. It uses the same procfs clock as fanotify's actor
+	// identity and is independent of converting that clock to wall time.
+	NativeStartTicks uint64
 }
 
 // ProcKey names one process instance: its pid together with the instant the

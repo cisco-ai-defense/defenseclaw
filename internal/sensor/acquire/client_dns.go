@@ -56,7 +56,7 @@ type brokeredCapturer struct {
 
 // Start opens the subscription and reads the mechanism header.
 func (c *brokeredCapturer) Start(ctx context.Context, cache *dnscapture.Cache) error {
-	conn, mechanism, err := c.subscribe(ctx)
+	conn, mechanism, err := c.subscribe(ctx, cache.TracksEvidence())
 	if err != nil {
 		return err
 	}
@@ -69,15 +69,31 @@ func (c *brokeredCapturer) Start(ctx context.Context, cache *dnscapture.Cache) e
 	return nil
 }
 
-// subscribe dials the helper and reads the dns stream header.
-func (c *brokeredCapturer) subscribe(ctx context.Context) (net.Conn, string, error) {
+var errNoDNSEvidence = errors.New("helper does not support DNS evidence")
+
+func (c *brokeredCapturer) subscribe(ctx context.Context, evidence bool) (net.Conn, string, error) {
+	if evidence {
+		conn, mechanism, err := c.subscribeOp(ctx, OpDNSWithEvidence)
+		if !errors.Is(err, errNoDNSEvidence) {
+			return conn, mechanism, err
+		}
+	}
+	conn, mechanism, err := c.subscribeOp(ctx, OpDNS)
+	if evidence && err == nil {
+		mechanism += "; hosted file-drop unavailable with this helper"
+	}
+	return conn, mechanism, err
+}
+
+// subscribeOp dials the helper and reads the DNS stream header.
+func (c *brokeredCapturer) subscribeOp(ctx context.Context, op string) (net.Conn, string, error) {
 	conn, err := c.helper.dialer(ctx)
 	if err != nil {
 		return nil, "", err
 	}
 	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
 	if err := writeFrame(conn, Request{
-		Version: protocolVersion, Op: OpDNS,
+		Version: protocolVersion, Op: op,
 	}, requestDeadline); err != nil {
 		_ = conn.Close()
 		return nil, "", err
@@ -89,6 +105,9 @@ func (c *brokeredCapturer) subscribe(ctx context.Context) (net.Conn, string, err
 	}
 	if header.Error != "" {
 		_ = conn.Close()
+		if op == OpDNSWithEvidence && header.Error == errUnsupportedOperation {
+			return nil, "", errNoDNSEvidence
+		}
 		return nil, "", fmt.Errorf("acquire: helper refused dns capture: %s", header.Error)
 	}
 	var frame dnsStreamFrame
@@ -133,6 +152,9 @@ func (c *brokeredCapturer) follow(ctx context.Context, conn net.Conn, cache *dns
 	for {
 		c.drain(ctx, conn, cache)
 		_ = conn.Close()
+		if cache.TracksEvidence() {
+			cache.ClearEvidence()
+		}
 		for {
 			select {
 			case <-ctx.Done():
@@ -142,7 +164,7 @@ func (c *brokeredCapturer) follow(ctx context.Context, conn net.Conn, cache *dns
 			case <-time.After(backoff):
 			}
 			backoff = min(2*backoff, dnsResubscribeMax)
-			next, mechanism, err := c.subscribe(ctx)
+			next, mechanism, err := c.subscribe(ctx, cache.TracksEvidence())
 			if err != nil {
 				continue
 			}
@@ -176,7 +198,13 @@ func (c *brokeredCapturer) drain(ctx context.Context, conn net.Conn, cache *dnsc
 			continue
 		}
 		if frame.Address != "" && frame.Hostname != "" {
-			cache.Record(frame.Address, frame.Hostname)
+			if response.Op == OpDNSWithEvidence {
+				cache.RecordEvidence(frame.Address, dnscapture.Evidence{
+					Hostname: frame.Hostname, ObservedAt: frame.ObservedAt, AmbiguousUntil: frame.AmbiguousUntil,
+				})
+			} else {
+				cache.RecordLegacy(frame.Address, frame.Hostname)
+			}
 		}
 	}
 }

@@ -29,13 +29,14 @@ defenseclaw agent discovery runtime findings
 
 `defenseclaw agent discovery enable` turns on planes A and B too. `defenseclaw agent discovery runtime disable` turns them off.
 
-## The three planes
+## The runtime planes
 
 | Plane | Observes | Mechanism |
 | --- | --- | --- |
 | **A**, inference heartbeat | Sustained CPU in a scriptable runtime, and resident memory large enough to hold model weights | `/proc` on Linux, `ps` on macOS, Toolhelp32 and `GetProcessTimes` on Windows |
 | **B**, shadow egress | **Per-process** socket attribution to a provider, and the DNS answers that name the peer | `/proc/net` and `/proc/<pid>/fd`, `lsof`, `GetExtendedTcpTable` |
 | **C**, agent actions | Kernel process, file and identity events, gated on AI-agent process lineage | Endpoint Security (`eslogger`); `cn_proc` and `fanotify`, or Tetragon on a managed Linux computer that runs it; the Windows Security event log |
+| **D**, agent runtime visibility (**Preview**) | Recognized agent harnesses, generic interpreters, and agent and tool lifecycles | Process snapshots, supported connector hooks, OpenClaw events, and optional Plane C process events |
 
 - Plane A raises a heartbeat only inside a scriptable runtime or a known model server. A busy compiled application is not scored.
 - The runtime planes read process arguments (argv), which the inventory does not collect. The inventory matches executable names, so an agent framework inside a bare `python3` is invisible to it.
@@ -43,6 +44,38 @@ defenseclaw agent discovery runtime findings
 <Callout type="warn" title="The runtime planes read more than the inventory does">
 argv is collected and classified as **content** on the wire, so each destination's [redaction profile](/docs/observability/redaction) decides whether it leaves the host. Provider hostnames are content for the same reason. Environment variable *values* are never read. A new configuration selects planes A and B; `--enable-host-plane` adds Plane C and prints a warning. DNS capture is a separate opt-in.
 </Callout>
+
+## Plane D agent runtime visibility (Preview)
+
+**Preview.** The available lifecycle records depend on the agent runtime and its event source.
+
+Run `defenseclaw agent discovery runtime enable --enable-runtime-visibility --restart`, or add `d` to `ai_discovery.runtime.planes`. Plane D uses the existing process snapshot. Selecting Plane C is optional.
+
+`defenseclaw agent discovery runtime status --json` includes `runtime_visibility`. It reports observed processes by PID and native start time, with a fixed runtime label and the basis for recognition. A script or module label is a hint from the process arguments. A partial poll leaves exits uncertain.
+
+The `lifecycle` field counts changes by source. A per-user gateway also shows up to 1,024 recent observations, which clear when runtime discovery restarts. Managed and brokered gateways expose lifecycle counts.
+
+Supported connector hooks and OpenClaw events can report agent and subagent transitions or tool requests and outcomes. With Plane C, the sensor can observe child processes starting and exiting under a recognized harness. The source distinguishes a reported transition from a host observation. Lifecycle records omit prompts, tool inputs and outputs, command lines, and full paths.
+
+## Local file-drop detection (Preview)
+
+**Preview.** Coverage depends on the platform and the watched paths.
+
+Select Plane C and set `ai_discovery.runtime.enable_file_drop_detection` to `true`. DefenseClaw looks for a write followed by read evidence from a different agent session under the same OS account. The signal appears on the reader’s finding and omits the file path and contents. On macOS and Linux, verified Git worktree metadata suppresses the signal for ordinary project files.
+
+| Platform | Evidence and requirements |
+| --- | --- |
+| macOS | Endpoint Security matches an actual write to a later read-only open of the same regular file. The open records read intent. An agent already running at startup needs a process snapshot with a verified effective UID and native start time. |
+| Linux | Fanotify matches modification and access for the same regular file. It requires `FAN_REPORT_PIDFD` and verified ownership and start ticks from the native process snapshot. That lineage also applies when Tetragon supplies process events. |
+| Windows | Security Event 4663 corroborates successful write and read access at an audited path. Enable Audit File System (Success) and use matching object SACLs under a fixed local home root. Direct acquisition uses `ai_discovery.home_dirs`. A managed helper uses administrator-supplied `--home-dirs`, which standard setup leaves empty. |
+
+On macOS and Linux, `ai_discovery.runtime.file_drop_roots` adds up to 32 canonical, account-owned private directories. Use a private child of `/private/tmp` on macOS or `/tmp` or `/run/user/<uid>` on Linux. Linux covers files immediately inside each watched directory. Use an approved per-account runtime directory when the systemd helper’s `PrivateTmp` hides the host temporary directory.
+
+Create each directory before capture starts. If you replace it, restart acquisition to watch the replacement. On a managed computer, set the roots in protected local configuration. Check runtime status for roots that the helper could not watch.
+
+### Hosted drop-service corroboration
+
+With file-drop detection, Plane B, and passive DNS capture enabled, DefenseClaw can correlate connections from different sessions under the same verified account. Both connections must have a recent and unambiguous host DNS association with the same cataloged drop service. The signal describes a shared association. The artifact and transfer direction remain unknown.
 
 ## What each platform delivers for Plane C
 
@@ -54,7 +87,7 @@ Plane C's coverage depends on the platform and on privilege. The sensor reports 
 | Linux | `cn_proc` netlink | `CAP_NET_ADMIN` | Exec, exit, uid and gid changes. Name and arguments are read from `/proc` after the event, so a short-lived process can lose them | The executable path from process start, container identity |
 | Linux | `fanotify` | `CAP_SYS_ADMIN` | File read and write on watched roots | |
 | Linux, managed enterprise (**Preview**) | Tetragon, read by the root sensor helper | Nothing at the gateway. Tetragon's API is root-only, so a per-user install never connects to it | Exec and exit with binary, arguments, user and parent recorded in the kernel at exec; the container a process belongs to. In `observe` and `enforce` modes also file opens of credential, persistence and agent-config paths, and connects per binary | |
-| Windows (**Preview**) | Security event log (`wevtapi`) | Elevated token **and** Advanced Audit Policy | Process creation and exit, account creation, group changes, privilege assignment | File events, which need a SACL per audited object |
+| Windows (**Preview**) | Security event log (`wevtapi`) | Elevated token **and** Advanced Audit Policy | Process creation and exit, account creation, group changes, privilege assignment, and scoped file access with file-drop detection and matching SACLs | Stable file identity for audited file access |
 
 - **Linux halves start independently.** With `CAP_NET_ADMIN` but not `CAP_SYS_ADMIN`, `cn_proc` runs and the snapshot reports the file half absent (partially covered). With neither, the snapshot names the missing capability. On a managed Linux computer the root sensor helper holds the capabilities; see [Plane C on managed Linux](#plane-c-on-managed-linux-tetragon).
 - **Windows has two separate policies.** Advanced Audit Policy turns the events on; the command-line policy adds argv to them. Without the second, lineage works but argument-based tactics do not.
@@ -289,6 +322,7 @@ defenseclaw agent discovery runtime selftest
 | `--poll-interval-s` | Seconds between polls (5 to 3600, default 30). Also the window that separates sustained inference from a short CPU spike |
 | `--min-risk-to-report` | Reporting floor (1 to 100, default 30, the medium band) |
 | `--enable-host-plane` | Select Plane C. Off in a new configuration; omitting the flag keeps the current setting; `--no-enable-host-plane` turns it off. Listing `c` in `planes` without this is ignored |
+| `--enable-runtime-visibility` | Select Plane D. Omitting the flag keeps the current setting. Pass `--no-enable-runtime-visibility` to deselect it |
 | `--dns-capture` | Name peers from the DNS answer. Needs elevated privilege |
 
 Config-only settings:
@@ -307,6 +341,7 @@ ai_discovery:
 - `chain_window_min` (default 60): too short and a patient agent never chains; too long and unrelated activity joins up.
 - `sanctioned_endpoints`: your approved providers. Matching egress still shows in the output but is not scored as unsanctioned.
 - `correlate` (default on): `false` removes the inventory read entirely. It does not make findings score as though the inventory disagreed.
+- Set `enable_file_drop_detection` to `true` to enable file-drop detection. Set `file_drop_roots` to add approved private directories on macOS or Linux. See [Local file-drop detection](#local-file-drop-detection-preview).
 
 ## Where the data lands
 

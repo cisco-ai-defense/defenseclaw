@@ -41,6 +41,7 @@ from defenseclaw.config import (
     enable_all_runtime_planes,
     enable_user_runtime_planes,
     gateway_pid_path,
+    runtime_planes_for_enable,
 )
 from defenseclaw.connector_contracts import normalize_connector
 from defenseclaw.context import AppContext, pass_ctx
@@ -1514,7 +1515,7 @@ def discovery_enable(
         ux.ok(
             "Config saved (ai_discovery.enabled = true, "
             f"mode={ad.mode}, scan_interval_min={ad.scan_interval_min}, "
-            f"{_runtime_planes_saved_phrase(_discovery_runtime(ad).enable_host_plane)})",
+            f"{_runtime_planes_saved_phrase(_discovery_runtime(ad).planes)})",
             indent="  ",
         )
     except OSError as exc:
@@ -2086,7 +2087,7 @@ def discovery_setup(
             f"{str(ad.enabled).lower()}, mode={ad.mode}, "
             f"scan_interval_min={ad.scan_interval_min}"
             + (
-                f", {_runtime_planes_saved_phrase(host_plane_requested)}"
+                f", {_runtime_planes_saved_phrase(_discovery_runtime(ad).planes)}"
                 if enable_pref
                 else ""
             )
@@ -2356,6 +2357,28 @@ def _render_coverage(payload: dict, *, indent: str = "  ") -> None:
         f"{host_gated} excluded outside AI-agent lineage",
         indent=indent,
     )
+    visibility = payload.get("runtime_visibility")
+    if isinstance(visibility, dict):
+        observed_runtimes = len(visibility.get("observed") or [])
+        entered = len(visibility.get("entered") or [])
+        left = len(visibility.get("left") or [])
+        partial = " (partial coverage)" if visibility.get("partial") else ""
+        ux.subhead(
+            f"runtime visibility: {observed_runtimes} observed, {entered} newly observed, {left} left{partial}",
+            indent=indent,
+        )
+        lifecycle = visibility.get("lifecycle")
+        if isinstance(lifecycle, dict) and isinstance(lifecycle.get("sources"), dict):
+            counts = [row for row in lifecycle["sources"].values() if isinstance(row, dict)]
+            agents_started = sum(row.get("agent_started", 0) for row in counts)
+            agents_finished = sum(row.get("agent_finished", 0) for row in counts)
+            tools_started = sum(row.get("tool_started", 0) for row in counts)
+            tools_finished = sum(row.get("tool_finished", 0) for row in counts)
+            ux.subhead(
+                f"lifecycle observations: agents {agents_started} started, {agents_finished} finished | "
+                f"tools {tools_started} started, {tools_finished} finished",
+                indent=indent,
+            )
     if unattributed and connections:
         share = round(100 * unattributed / connections)
         if share >= 50:
@@ -3211,6 +3234,8 @@ def runtime_scan(
 @discovery_runtime.command("enable")
 @click.option("--enable-host-plane/--no-enable-host-plane", default=None,
               help="Kernel process, file, and identity events. Needs elevated privilege.")
+@click.option("--enable-runtime-visibility/--no-enable-runtime-visibility", default=None,
+              help="Select agent runtime visibility (Plane D). Omit to keep the current setting.")
 @click.option("--dns-capture/--no-dns-capture", default=None,
               help="Passive DNS observation so peers are named rather than inferred.")
 @click.option("--poll-interval-s", type=click.IntRange(*_RUNTIME_POLL_INTERVAL_S_RANGE),
@@ -3223,6 +3248,7 @@ def runtime_scan(
 def runtime_enable(
     app: AppContext,
     enable_host_plane: bool | None,
+    enable_runtime_visibility: bool | None,
     dns_capture: bool | None,
     poll_interval_s: int | None,
     min_risk_to_report: int | None,
@@ -3234,6 +3260,7 @@ def runtime_enable(
         app,
         enabled=True,
         enable_host_plane=enable_host_plane,
+        enable_runtime_visibility=enable_runtime_visibility,
         dns_capture=dns_capture,
         poll_interval_s=poll_interval_s,
         min_risk_to_report=min_risk_to_report,
@@ -3250,7 +3277,7 @@ def runtime_enable(
 def runtime_disable(app: AppContext, restart: bool, yes: bool) -> None:
     """Turn off the runtime planes. Recorded findings are preserved."""
     _apply_runtime_settings(
-        app, enabled=False, enable_host_plane=None, dns_capture=None,
+        app, enabled=False, enable_host_plane=None, enable_runtime_visibility=None, dns_capture=None,
         poll_interval_s=None, min_risk_to_report=None,
         restart=restart, yes=yes, action="disable",
     )
@@ -3261,6 +3288,7 @@ def _apply_runtime_settings(
     *,
     enabled: bool,
     enable_host_plane: bool | None,
+    enable_runtime_visibility: bool | None,
     dns_capture: bool | None,
     poll_interval_s: int | None,
     min_risk_to_report: int | None,
@@ -3287,10 +3315,8 @@ def _apply_runtime_settings(
     stage("enabled", enabled)
     if enabled:
         host_plane_requested = _runtime_host_plane_requested(runtime, enable_host_plane)
-        desired_planes = (
-            list(FULL_RUNTIME_PLANES)
-            if host_plane_requested
-            else list(USER_RUNTIME_PLANES)
+        desired_planes = runtime_planes_for_enable(
+            runtime, host_plane=host_plane_requested, runtime_visibility=enable_runtime_visibility
         )
         stage("planes", desired_planes)
         stage("enable_host_plane", host_plane_requested)
@@ -3463,7 +3489,7 @@ def _discovery_runtime(ad: Any) -> AIRuntimeConfig:
         return runtime
     created = AIRuntimeConfig()
     if runtime is not None:
-        for field_name in ("enabled", "planes", "enable_host_plane"):
+        for field_name in ("enabled", "planes", "enable_host_plane", "enable_file_drop_detection"):
             if hasattr(runtime, field_name):
                 setattr(created, field_name, getattr(runtime, field_name))
     try:
@@ -3473,11 +3499,12 @@ def _discovery_runtime(ad: Any) -> AIRuntimeConfig:
     return created
 
 
-# Plain names for the runtime planes (docs: ai-discovery "The three planes").
+# Plain names for the AI Discovery runtime planes.
 _RUNTIME_PLANE_NAMES = {
     "a": "A inference heartbeat",
     "b": "B per-process egress",
     "c": "C agent actions",
+    "d": "D agent runtime visibility",
 }
 
 
@@ -3506,8 +3533,7 @@ def _runtime_change_line(field: str, before: object, after: object) -> str:
     return f"{field}: {before!r} → {after!r}"
 
 
-def _runtime_planes_saved_phrase(host_plane: bool) -> str:
-    planes = FULL_RUNTIME_PLANES if host_plane else USER_RUNTIME_PLANES
+def _runtime_planes_saved_phrase(planes: list[str]) -> str:
     return f"runtime planes on: {_runtime_planes_phrase(planes)}"
 
 

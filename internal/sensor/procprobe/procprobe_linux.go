@@ -48,7 +48,12 @@ const maxCmdlineBytes = 16 << 10
 // works unchanged on a minimal container or cloud image that ships no
 // procps-ng, and it avoids spawning a subprocess on every poll of a sensor
 // running as root.
-func snapshot() ([]Process, int, error) {
+func snapshot() ([]Process, int, error) { return snapshotLinux(false) }
+
+// SnapshotWithOwnership adds validated ownership to the same procfs table.
+func SnapshotWithOwnership() ([]Process, int, error) { return snapshotLinux(true) }
+
+func snapshotLinux(withOwnership bool) ([]Process, int, error) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil, 0, err
@@ -75,9 +80,31 @@ func snapshot() ([]Process, int, error) {
 			skipped++
 			continue
 		}
+		if withOwnership && row.NativeStartTicks != 0 {
+			uid, _ := OwnerOfPID(pid)
+			_, observed := FileAccessProcessBirth(pid)
+			if uid != nil && observed == row.NativeStartTicks {
+				row.EffectiveUID = uid
+			} else {
+				row.NativeStartTicks = 0
+			}
+		} else {
+			row.NativeStartTicks = 0
+		}
 		rows = append(rows, row)
 	}
 	return rows, skipped, nil
+}
+
+// FileAccessProcessBirth returns both forms of a Linux process birth from
+// one read. A caller must independently pin or verify the process.
+func FileAccessProcessBirth(pid int) (time.Time, uint64) {
+	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return time.Time{}, 0
+	}
+	row, _ := parseStat(raw, clockTicksPerSecond(), int64(os.Getpagesize()), stableBootInstant())
+	return row.StartedAt, row.NativeStartTicks
 }
 
 // OwnerOfPID is the uid that owns the live process pid (nil when the process
@@ -183,7 +210,10 @@ func parseStat(raw []byte, clockTicks, pageSize int64, bootTime time.Time) (Proc
 	utime, _ := strconv.ParseInt(rest[offsetUTime], 10, 64)
 	stime, _ := strconv.ParseInt(rest[offsetSTime], 10, 64)
 	rssPages, _ := strconv.ParseInt(rest[offsetRSS], 10, 64)
-	startTicks, _ := strconv.ParseInt(rest[offsetStartTime], 10, 64)
+	startTicks, err := strconv.ParseUint(rest[offsetStartTime], 10, 64)
+	if err != nil {
+		startTicks = 0
+	}
 
 	cpu := time.Duration(0)
 	if clockTicks > 0 {
@@ -202,14 +232,15 @@ func parseStat(raw []byte, clockTicks, pageSize int64, bootTime time.Time) (Proc
 	// rather than guessed: a wrong start time is worse than none, because
 	// the correlator would use it to reject a legitimate match.
 	var started time.Time
-	if clockTicks > 0 && startTicks > 0 && !bootTime.IsZero() {
+	if clockTicks > 0 && startTicks > 0 && startTicks <= uint64(1<<63-1) && !bootTime.IsZero() {
+		ticks := int64(startTicks)
 		started = bootTime.Add(
-			time.Duration(startTicks/clockTicks)*time.Second +
-				time.Duration((startTicks%clockTicks)*int64(time.Second)/clockTicks))
+			time.Duration(ticks/clockTicks)*time.Second +
+				time.Duration((ticks%clockTicks)*int64(time.Second)/clockTicks))
 	}
 	return Process{
 		PPID: ppid, Name: comm, CPUTime: cpu, RSSBytes: rssPages * pageSize,
-		StartedAt: started,
+		StartedAt: started, NativeStartTicks: startTicks,
 	}, true
 }
 

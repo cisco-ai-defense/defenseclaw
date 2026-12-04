@@ -8,6 +8,13 @@ for released versions and assets, and the
 [documentation website](https://cisco-ai-defense.github.io/defenseclaw/docs/)
 for current behavior.
 
+## [Unreleased]
+
+### Added
+
+- **AI Discovery can identify agent runtimes and show lifecycle activity with Plane D (Preview).** Turn it on with `defenseclaw agent discovery runtime enable --enable-runtime-visibility`.
+- **AI Discovery can detect a file handoff between agent sessions (Preview).** Enable Plane C and `ai_discovery.runtime.enable_file_drop_detection`. The reader’s finding omits the matched path and file contents.
+
 ## [Unreleased] — 1.0.11
 
 DefenseClaw 1.0.11 follows 1.0.10. It is a fix release. It updates OpenShell to 0.1.9 and adds five config keys: `enterprise.openshell.allow_downgrade` for managed installs, `ai_discovery.include_skill_content_hashes` (on by default), the opt-ins `ai_discovery.include_skill_manifests` and `guardrail.include_hook_event_content` (off by default), and `substrate.bundles.oci` for Agent Substrate (Preview). It fixes how blocked tool calls end a streamed reply, Windows managed install, upgrade and uninstall, routing budgets and cost records, sandbox setup on macOS, and a set of smaller connector and CLI issues.

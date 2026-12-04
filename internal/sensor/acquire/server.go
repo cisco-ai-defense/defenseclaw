@@ -42,9 +42,14 @@ import (
 // watch, a compromised gateway could point a root process at anything on the
 // host and read the results back. The helper decides; the client asks.
 type ServerConfig struct {
+	// Acquirer is the server-side source of trusted observations. It defaults
+	// to native acquisition and cannot be selected by a broker client.
+	Acquirer Acquirer
 	// HomeDirs are the user homes whose credential and agent-config paths
 	// Plane C watches.
 	HomeDirs []string
+	// FileDropRoots are private directories approved by the helper operator.
+	FileDropRoots []string
 	// AllowedUIDs are the peer uids permitted to connect. Empty means only
 	// the uid running the helper, which on a correct install is root and
 	// therefore effectively denies everyone.
@@ -111,12 +116,16 @@ type Server struct {
 	discoveryMu sync.Mutex
 }
 
-// NewServer returns a helper serving from direct reads.
+// NewServer returns a helper serving from its configured acquisition source.
 func NewServer(config ServerConfig) *Server {
 	if config.Logger == nil {
 		config.Logger = slog.Default()
 	}
-	return &Server{config: config, acquirer: NewLocal()}
+	acquirer := config.Acquirer
+	if acquirer == nil {
+		acquirer = NewLocal()
+	}
+	return &Server{config: config, acquirer: acquirer}
 }
 
 // Serve accepts connections until ctx is cancelled or Close is called.
@@ -207,13 +216,13 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 	switch request.Op {
 	case OpHealth:
 		_ = writeFrame(conn, Response{Version: protocolVersion, Op: request.Op}, responseDeadline)
-	case OpProcesses:
+	case OpProcesses, OpProcessesWithOwnership:
 		s.serveProcesses(ctx, conn, request)
 	case OpConnections:
 		s.serveConnections(ctx, conn, request)
-	case OpEvents:
+	case OpEvents, OpEventsWithFileAccess:
 		s.serveEvents(ctx, conn, request)
-	case OpDNS:
+	case OpDNS, OpDNSWithEvidence:
 		s.serveDNS(ctx, conn, request)
 	case OpKernelStatus:
 		s.serveKernelStatus(ctx, conn, request)
@@ -230,14 +239,24 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		// An unknown op is a protocol error, not something to guess at.
 		_ = writeFrame(conn, Response{
 			Version: protocolVersion, Op: request.Op,
-			Error: "unsupported operation",
+			Error: errUnsupportedOperation,
 		}, responseDeadline)
 	}
 }
 
 func (s *Server) serveProcesses(ctx context.Context, conn net.Conn, request Request) {
-	rows, skipped, err := s.acquirer.Processes(ctx)
 	response := Response{Version: protocolVersion, Op: request.Op}
+	readProcesses := s.acquirer.Processes
+	if request.Op == OpProcessesWithOwnership {
+		owner, ok := s.acquirer.(FileDropProcessSource)
+		if !ok {
+			response.Error = errUnsupportedOperation
+			_ = writeFrame(conn, response, responseDeadline)
+			return
+		}
+		readProcesses = owner.ProcessesWithOwnership
+	}
+	rows, skipped, err := readProcesses(ctx)
 	if err != nil {
 		response.Error = err.Error()
 	}
@@ -307,6 +326,16 @@ func eventFrame(event plane.Event) eventStreamFrame {
 // purpose file reader for whoever holds the socket.
 func (s *Server) serveEvents(ctx context.Context, conn net.Conn, request Request) {
 	source := s.planeSource()
+	if request.Op == OpEventsWithFileAccess {
+		capture, ok := source.(plane.FileDropSource)
+		if !ok {
+			_ = writeFrame(conn, Response{Version: protocolVersion, Op: request.Op,
+				Error: errUnsupportedOperation}, responseDeadline)
+			return
+		}
+		capture.EnableFileDropAccess()
+		plane.SetFileDropRoots(source, s.config.FileDropRoots)
+	}
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -392,6 +421,7 @@ func (s *Server) serveEvents(ctx context.Context, conn net.Conn, request Request
 	}()
 
 	events := source.Events()
+	var worktrees plane.FileDropWorktrees
 	for {
 		select {
 		case <-streamCtx.Done():
@@ -423,6 +453,13 @@ func (s *Server) serveEvents(ctx context.Context, conn net.Conn, request Request
 		case event, ok := <-events:
 			if !ok {
 				return
+			}
+			if request.Op == OpEventsWithFileAccess && worktrees.Contains(event) {
+				if event.Kind == plane.KindFileAccess {
+					continue
+				}
+				event.FileAccess, event.FileAccessEvidence = "", ""
+				event.FileDevice, event.FileInode = 0, 0
 			}
 			body, err := json.Marshal(eventFrame(event))
 			if err != nil {
@@ -468,6 +505,16 @@ func (s *Server) planeSource() plane.Source {
 type nativeBackend struct {
 	plane.Source
 	mode string
+}
+
+func (n nativeBackend) EnableFileDropAccess() {
+	if source, ok := n.Source.(plane.FileDropSource); ok {
+		source.EnableFileDropAccess()
+	}
+}
+
+func (n nativeBackend) SetFileDropRoots(roots []string) {
+	plane.SetFileDropRoots(n.Source, roots)
 }
 
 func (n nativeBackend) Coverage() plane.Coverage {

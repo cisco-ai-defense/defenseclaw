@@ -49,7 +49,7 @@ package platform
 
 import "fmt"
 
-// Plane identifies one of the three detection planes.
+// Plane identifies a runtime detection plane.
 type Plane string
 
 const (
@@ -62,23 +62,26 @@ const (
 	// PlaneC is agent actions: kernel process, file, and identity events,
 	// gated on an AI agent appearing in the process lineage.
 	PlaneC Plane = "c"
+	// PlaneD is agent runtime visibility from existing process observations.
+	PlaneD Plane = "d"
 )
 
 // Planes is every plane in a stable order. Reports iterate this rather than a
 // map so a capability summary reads the same on every host.
-var Planes = [...]Plane{PlaneA, PlaneB, PlaneC}
+var Planes = [...]Plane{PlaneA, PlaneB, PlaneC, PlaneD}
 
 // planeNames keeps a plane described identically everywhere it is mentioned.
 var planeNames = map[Plane]string{
 	PlaneA: "inference heartbeat",
 	PlaneB: "shadow egress",
 	PlaneC: "agent actions",
+	PlaneD: "agent runtime visibility",
 }
 
 // Name is the human description used in reports and capability summaries.
 func (p Plane) Name() string { return planeNames[p] }
 
-// Valid reports whether p is one of the three known planes.
+// Valid reports whether p is a known plane.
 func (p Plane) Valid() bool {
 	_, ok := planeNames[p]
 	return ok
@@ -102,6 +105,10 @@ type Capability struct {
 	Reason        string
 	RequiresRoot  bool
 	RequiresGrant bool
+}
+
+func runtimeVisibilityCapability() Capability {
+	return Capability{Plane: PlaneD, Available: true, Mechanism: "process and agent runtime observations"}
 }
 
 // NewCapability validates the invariant that makes a capability summary worth

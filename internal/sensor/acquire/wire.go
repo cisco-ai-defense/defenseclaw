@@ -47,13 +47,22 @@ import (
 const (
 	// OpProcesses asks for the process table.
 	OpProcesses = "processes"
+	// OpProcessesWithOwnership adds the native owner IDs of the same rows.
+	OpProcessesWithOwnership = "processes_with_ownership"
 	// OpConnections asks for the TCP table.
 	OpConnections = "connections"
 	// OpEvents subscribes to the Plane C event stream. The response is a
 	// coverage frame followed by event frames until the connection closes.
 	OpEvents = "events"
+	// OpEventsWithFileAccess is the same stream and watch scope, with the
+	// mode and identity of regular-file opens from sources that have them.
+	// An older helper or unsupported source refuses this fixed operation.
+	OpEventsWithFileAccess = "events_with_file_access"
 	// OpDNS subscribes to observed DNS answers.
 	OpDNS = "dns"
+	// OpDNSWithEvidence adds answer time and conflict metadata to the same
+	// fixed passive stream. It accepts no query or process selector.
+	OpDNSWithEvidence = "dns_with_evidence"
 	// OpHealth is a liveness probe that reads nothing.
 	OpHealth = "health"
 	// OpKernelStatus asks what the helper's kernel-policy reconciler has
