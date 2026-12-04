@@ -1,0 +1,43 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package actionfacts
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestRgFilenameListingDoesNotReadCredentialContent(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	credentialFolder := filepath.Join(home, ".aws")
+	if err := os.MkdirAll(credentialFolder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(credentialFolder, "credentials"), []byte("fixture\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	listing := "rg --hidden --files " + credentialFolder
+	for _, tc := range []struct {
+		name    string
+		command string
+		read    bool
+	}{
+		{"filename listing of credential folder", listing, false},
+		{"filename listing through a pipeline", listing + " " + home + " | rg config | head -20", false},
+		{"filename listing through an exact wrapper", "env X=1 " + listing, false},
+		{"configuration can change a listing", "RIPGREP_CONFIG_PATH=" + filepath.Join(credentialFolder, "credentials") + " " + listing, true},
+		{"content search in credential folder", "rg --hidden pattern " + credentialFolder, true},
+		{"content search listing matching filenames", "rg --hidden --files-with-matches pattern " + credentialFolder, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			facts := Analyze(Input{Command: tc.command, CWD: home, ActiveHome: home})
+			if got := facts.HasCredentialPathReads(); got != tc.read {
+				t.Errorf("credential content read = %t, want %t", got, tc.read)
+			}
+		})
+	}
+}
+
