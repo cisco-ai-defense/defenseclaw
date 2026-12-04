@@ -113,9 +113,10 @@ func TestRV518ProgressStatusDoesNotFailOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	home := t.TempDir()
 	result, elapsed := runAgainstGateway(t, "claudecode", addr, func(opts *Options) {
 		opts.HTTPClient = client
-		opts.Home = t.TempDir()
+		opts.Home = home
 		opts.FailMode = "open"
 		opts.OutageFailModeNow = func() string { return "open" }
 	})

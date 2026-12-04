@@ -132,10 +132,12 @@ func hungGateway(t *testing.T) string {
 
 func runAgainstGateway(t *testing.T, connector, addr string, mutate func(*Options)) (runResult, time.Duration) {
 	t.Helper()
-	started := time.Now()
+	var started time.Time
 	result := run(t, connector, nil, func(opts *Options) {
 		opts.APIAddr = addr
 		opts.HTTPClient = &http.Client{}
+		// Exclude creation of the hook fixture from its answer budget.
+		started = time.Now()
 		opts.StartedAt = started
 		if mutate != nil {
 			mutate(opts)
