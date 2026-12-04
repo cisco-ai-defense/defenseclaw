@@ -40,4 +40,3 @@ func TestRgFilenameListingDoesNotReadCredentialContent(t *testing.T) {
 		})
 	}
 }
-
