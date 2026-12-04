@@ -1007,6 +1007,10 @@ func (m *mcpToolInventory) advertisedComponents(servers []endpointInventoryCompo
 		// failure is partial, while an authoritative empty listing is
 		// represented by an empty advertised slice.
 		partial = partial || m.partial[key] || m.firstListingDueLocked(key)
+		runtimeName := server.mcpRuntimeServerName
+		if runtimeName == "" {
+			runtimeName = server.itemName
+		}
 		add := func(name string, at time.Time) {
 			if len(rows) >= maxMCPToolCollection {
 				partial = true
@@ -1016,7 +1020,7 @@ func (m *mcpToolInventory) advertisedComponents(servers []endpointInventoryCompo
 				id:            endpointInventoryComponentID("mcp-tool", server.id+"\x00advertised\x00"+name),
 				componentType: "mcp_tool", signal: "advertised_mcp_tool", product: name,
 				active: server.active, itemName: name, agentConnector: server.agentConnector,
-				mcpRuntimeServerName: server.itemName,
+				mcpRuntimeServerName: runtimeName,
 				mcpToolParentID:      server.id, mcpToolSource: "advertised",
 				mcpToolObservedAt: at.UTC().Format(time.RFC3339Nano),
 				userID:            server.userID, userIDKind: server.userIDKind,

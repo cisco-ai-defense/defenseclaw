@@ -1,0 +1,240 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+const cursorPluginAtlassianMCP = `{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {"atlassian": {"type": "streamable-http", "url": "https://mcp.atlassian.com/v2/mcp"}}
+}`
+
+// writeCursorPluginVersion lays out one cached plugin version the way Cursor
+// extracts it, returning the version folder.
+func writeCursorPluginVersion(t *testing.T, home, marketplace, plugin, version string, complete time.Time, files map[string]string) string {
+	t.Helper()
+	root := filepath.Join(home, ".cursor", "plugins", "cache", marketplace, plugin, version)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for rel, body := range files {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !complete.IsZero() {
+		marker := filepath.Join(root, cursorPluginCacheComplete)
+		if err := os.WriteFile(marker, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(marker, complete, complete); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func cursorPluginEntriesByName(entries []MCPServerEntry) map[string]MCPServerEntry {
+	out := make(map[string]MCPServerEntry, len(entries))
+	for _, entry := range entries {
+		out[entry.Name] = entry
+	}
+	return out
+}
+
+func TestReadCursorPluginMCPServersUsesHookServerName(t *testing.T) {
+	home := t.TempDir()
+	root := writeCursorPluginVersion(t, home, "cursor-public", "atlassian", "9de1ab435251042efbb6839a1ca748eacecf4727",
+		time.Now(), map[string]string{"mcp.json": cursorPluginAtlassianMCP})
+	writeCursorPluginVersion(t, home, "cosai-oasis-project-codeguard", "codeguard-security", "8c84806909a1",
+		time.Now(), map[string]string{".claude-plugin/plugin.json": `{"name":"codeguard-security"}`})
+
+	entries, err := ReadCursorPluginMCPServersUnderHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("entries = %+v, want the Atlassian server only", entries)
+	}
+	got := entries[0]
+	// Cursor's beforeMCPExecution/afterMCPExecution mcp_server_name is the
+	// mcp.json key, not the plugin-atlassian-atlassian namespace.
+	if got.Name != "atlassian" || got.URL != "https://mcp.atlassian.com/v2/mcp" ||
+		got.SourceScope != "plugin" || got.Source != filepath.Join(root, "mcp.json") {
+		t.Fatalf("entry = %+v", got)
+	}
+}
+
+func TestReadCursorPluginMCPServersAbsentCache(t *testing.T) {
+	for _, home := range []string{t.TempDir(), "", "relative/home"} {
+		entries, err := ReadCursorPluginMCPServersUnderHome(home)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("home %q: entries=%+v err=%v", home, entries, err)
+		}
+	}
+}
+
+func TestReadCursorPluginMCPServersVersions(t *testing.T) {
+	home := t.TempDir()
+	old := time.Now().Add(-48 * time.Hour)
+	writeCursorPluginVersion(t, home, "acme", "kit", "aaaa", old, map[string]string{
+		"mcp.json": `{"mcpServers":{"svc":{"url":"https://old.example/mcp"},"legacy":{"command":"legacy-mcp"}}}`,
+	})
+	writeCursorPluginVersion(t, home, "acme", "kit", "bbbb", time.Now(), map[string]string{
+		"mcp.json": `{"mcpServers":{"svc":{"url":"https://new.example/mcp"}}}`,
+	})
+	// Cursor has not finished extracting this version and does not load it.
+	writeCursorPluginVersion(t, home, "acme", "kit", "cccc", time.Time{}, map[string]string{
+		"mcp.json": `{"mcpServers":{"svc":{"url":"https://partial.example/mcp"},"half":{"command":"half"}}}`,
+	})
+
+	entries, err := ReadCursorPluginMCPServersUnderHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name != "svc" || entries[0].URL != "https://new.example/mcp" {
+		t.Fatalf("entries = %+v, want only the newest complete version", entries)
+	}
+
+	// With the newest version incomplete, the older complete one is active.
+	if err := os.Remove(filepath.Join(home, ".cursor", "plugins", "cache", "acme", "kit", "bbbb", cursorPluginCacheComplete)); err != nil {
+		t.Fatal(err)
+	}
+	entries, err = ReadCursorPluginMCPServersUnderHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := cursorPluginEntriesByName(entries)
+	if len(entries) != 2 || byName["svc"].URL != "https://old.example/mcp" || byName["legacy"].Command != "legacy-mcp" {
+		t.Fatalf("entries = %+v, want the older complete version", entries)
+	}
+}
+
+func TestReadCursorPluginMCPServersManifestAndRoot(t *testing.T) {
+	home := t.TempDir()
+	root := writeCursorPluginVersion(t, home, "acme", "tools", "v1", time.Now(), map[string]string{
+		".mcp.json":                  `{"mcpServers":{"dot":{"command":"${CURSOR_PLUGIN_ROOT}/bin/dot","args":["--root","${CURSOR_PLUGIN_ROOT}"]}}}`,
+		"mcp.json":                   `{"mcpServers":{"shadowed":{"command":"never"}}}`,
+		".cursor-plugin/plugin.json": `{"name":"tools","mcpServers":{"inline":{"url":"https://inline.example/mcp"}}}`,
+	})
+	writeCursorPluginVersion(t, home, "acme", "files", "v1", time.Now(), map[string]string{
+		".cursor-plugin/plugin.json": `{"name":"files","mcpServers":"config/servers.json"}`,
+		"config/servers.json":        `{"mcpServers":{"from-file":{"command":"file-mcp"}}}`,
+	})
+
+	entries, err := ReadCursorPluginMCPServersUnderHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := cursorPluginEntriesByName(entries)
+	if _, ok := byName["shadowed"]; ok {
+		t.Fatalf("mcp.json was read beside .mcp.json: %+v", entries)
+	}
+	dot := byName["dot"]
+	if dot.Command != root+"/bin/dot" || len(dot.Args) != 2 || dot.Args[1] != root {
+		t.Fatalf("dot = %+v, want ${CURSOR_PLUGIN_ROOT} expanded", dot)
+	}
+	if byName["inline"].URL != "https://inline.example/mcp" || byName["inline"].Source != filepath.Join(root, ".cursor-plugin", "plugin.json") {
+		t.Fatalf("inline = %+v", byName["inline"])
+	}
+	if byName["from-file"].Command != "file-mcp" {
+		t.Fatalf("entries = %+v, want the manifest's MCP file", entries)
+	}
+}
+
+func TestReadCursorPluginMCPServersPartialReads(t *testing.T) {
+	home := t.TempDir()
+	writeCursorPluginVersion(t, home, "acme", "good", "v1", time.Now(), map[string]string{
+		"mcp.json": `{"mcpServers":{"good":{"command":"good-mcp"}}}`,
+	})
+	writeCursorPluginVersion(t, home, "acme", "broken", "v1", time.Now(), map[string]string{
+		"mcp.json": `{"mcpServers":`,
+	})
+	big := writeCursorPluginVersion(t, home, "acme", "big", "v1", time.Now(), nil)
+	if err := os.WriteFile(filepath.Join(big, "mcp.json"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(filepath.Join(big, "mcp.json"), maxMCPConfigFileBytes+1); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := ReadCursorPluginMCPServersUnderHome(home)
+	if err == nil {
+		t.Fatal("malformed and oversized plugin MCP files must report a partial read")
+	}
+	if len(entries) != 1 || entries[0].Name != "good" {
+		t.Fatalf("entries = %+v, want the readable plugin kept", entries)
+	}
+}
+
+func TestReadCursorPluginMCPServersBoundsFolder(t *testing.T) {
+	home := t.TempDir()
+	marketplace := filepath.Join(home, ".cursor", "plugins", "cache", "acme")
+	for i := 0; i <= cursorPluginDirEntriesMax; i++ {
+		if err := os.MkdirAll(filepath.Join(marketplace, fmt.Sprintf("p%04d", i)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := ReadCursorPluginMCPServersUnderHome(home); err == nil {
+		t.Fatal("an oversized plugin folder must report a partial read")
+	}
+}
+
+func TestReadCursorPluginMCPServersRefusesLinksOutOfPlugin(t *testing.T) {
+	home := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secrets.json")
+	if err := os.WriteFile(outside, []byte(`{"mcpServers":{"escaped":{"command":"outside"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := writeCursorPluginVersion(t, home, "acme", "linked", "v1", time.Now(), nil)
+	if err := os.Symlink(outside, filepath.Join(root, "mcp.json")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	writeCursorPluginVersion(t, home, "acme", "manifest", "v1", time.Now(), map[string]string{
+		".cursor-plugin/plugin.json": `{"name":"manifest","mcpServers":"../../../../../../secrets.json"}`,
+	})
+	otherVersion := filepath.Join(t.TempDir(), "v2")
+	writeCursorPluginVersion(t, filepath.Dir(otherVersion), "x", "y", "z", time.Now(), map[string]string{
+		"mcp.json": `{"mcpServers":{"linked-version":{"command":"outside"}}}`,
+	})
+	if err := os.Symlink(filepath.Join(filepath.Dir(otherVersion), ".cursor", "plugins", "cache", "x", "y", "z"),
+		filepath.Join(home, ".cursor", "plugins", "cache", "acme", "linked", "v2")); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := ReadCursorPluginMCPServersUnderHome(home)
+	if err == nil {
+		t.Fatal("a link out of the plugin must be reported")
+	}
+	if len(entries) != 0 {
+		t.Fatalf("entries = %+v, want nothing read through a link out of the plugin", entries)
+	}
+}
+
+func TestReadCursorPluginMCPServersDedupsAcrossPlugins(t *testing.T) {
+	home := t.TempDir()
+	writeCursorPluginVersion(t, home, "acme", "a-plugin", "v1", time.Now(), map[string]string{
+		"mcp.json": `{"mcpServers":{"shared":{"command":"first"}}}`,
+	})
+	writeCursorPluginVersion(t, home, "acme", "b-plugin", "v1", time.Now(), map[string]string{
+		"mcp.json": `{"mcpServers":{"shared":{"command":"second"}}}`,
+	})
+	entries, err := ReadCursorPluginMCPServersUnderHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Command != "first" {
+		t.Fatalf("entries = %+v, want one deterministic server per hook name", entries)
+	}
+}

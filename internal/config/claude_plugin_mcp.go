@@ -18,6 +18,10 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -113,6 +117,176 @@ func claudePluginRootMCPServers(root string) []MCPServerEntry {
 		}
 	}
 	return entries
+}
+
+// ReadClaudePluginMCPServersUnder lists, for inventory, the MCP servers the
+// Claude Code plugins installed under claudeDir bundle, named
+// plugin:<plugin>:<server> as claudePluginMCPServers names them. Only an
+// install folder below claudeDir/plugins/cache, reached through real
+// folders, is read; another install path is left out. A plugin that
+// settings.json enabledPlugins sets to false keeps its servers, marked
+// Disabled. Servers read before an unreadable, invalid or unsafe source are
+// returned with its error.
+func ReadClaudePluginMCPServersUnder(claudeDir string) ([]MCPServerEntry, error) {
+	claudeDir = strings.TrimSpace(claudeDir)
+	if !filepath.IsAbs(claudeDir) {
+		return nil, nil
+	}
+	claudeDir = filepath.Clean(claudeDir)
+	registryPath := filepath.Join(claudeDir, "plugins", "installed_plugins.json")
+	if _, err := os.Lstat(registryPath); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	data, err := readMCPConfigFile(registryPath, claudePluginRegistryMaxBytes)
+	if err != nil {
+		return nil, err
+	}
+	var registry struct {
+		Plugins map[string]json.RawMessage `json:"plugins"`
+	}
+	if err := json.Unmarshal(data, &registry); err != nil {
+		return nil, err
+	}
+	var errs []error
+	var settings struct {
+		EnabledPlugins map[string]bool `json:"enabledPlugins"`
+	}
+	settingsPath := filepath.Join(claudeDir, "settings.json")
+	if settingsData, err := readMCPConfigFile(settingsPath, maxMCPConfigFileBytes); err == nil {
+		if err := json.Unmarshal(settingsData, &settings); err != nil {
+			errs = append(errs, err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, err)
+	}
+	ids := make([]string, 0, len(registry.Plugins))
+	for id := range registry.Plugins {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	type record struct {
+		InstallPath string `json:"installPath"`
+	}
+	cache := filepath.Join(claudeDir, "plugins", "cache")
+	var out []MCPServerEntry
+	for _, id := range ids {
+		var records []record
+		if json.Unmarshal(registry.Plugins[id], &records) != nil {
+			var one record
+			if err := json.Unmarshal(registry.Plugins[id], &one); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			records = []record{one}
+		}
+		plugin, _, _ := strings.Cut(id, "@")
+		if strings.TrimSpace(plugin) == "" || strings.ContainsAny(plugin, `:/\`) {
+			continue
+		}
+		disabled := false
+		if enabled, ok := settings.EnabledPlugins[id]; ok && !enabled {
+			disabled = true
+		}
+		for _, r := range records {
+			root := strings.TrimSpace(r.InstallPath)
+			if !filepath.IsAbs(root) {
+				continue
+			}
+			root = filepath.Clean(root)
+			if rel, err := filepath.Rel(cache, root); err != nil || rel == "." || !filepath.IsLocal(rel) {
+				continue
+			}
+			present, err := realPluginDirs(cache, root, "Claude Code")
+			if err != nil {
+				errs = append(errs, err)
+			}
+			if !present {
+				continue
+			}
+			entries, err := claudePluginRootMCPServersWithStatus(root)
+			if err != nil {
+				errs = append(errs, err)
+			}
+			for _, entry := range entries {
+				entry.Name = "plugin:" + plugin + ":" + entry.Name
+				entry.SourceScope = "plugin"
+				entry.Disabled = entry.Disabled || disabled
+				out = append(out, entry)
+			}
+		}
+	}
+	out = dedupMCPEntries(out)
+	if len(out) > codexPluginServersMax {
+		out = out[:codexPluginServersMax]
+		errs = append(errs, fmt.Errorf("Claude Code plugins under %s bundle more than %d MCP servers", cache, codexPluginServersMax))
+	}
+	return out, errors.Join(errs...)
+}
+
+// claudePluginRootMCPServersWithStatus is claudePluginRootMCPServers that
+// refuses a file resolving outside the plugin and reports a source that
+// could not be read.
+func claudePluginRootMCPServersWithStatus(root string) ([]MCPServerEntry, error) {
+	var errs []error
+	var entries []MCPServerEntry
+	readFile := func(rel string) {
+		path, err := pluginRootFile(root, rel, "Claude Code")
+		if errors.Is(err, fs.ErrNotExist) {
+			return
+		}
+		var found []MCPServerEntry
+		if err == nil {
+			found, err = readMCPFromDotMCPJSON(path)
+		}
+		for index := range found {
+			found[index].Source = path
+		}
+		entries = append(entries, found...)
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	readFile(".mcp.json")
+	manifestPath, err := pluginRootFile(root, filepath.Join(".claude-plugin", "plugin.json"), "Claude Code")
+	if err == nil {
+		var data []byte
+		data, err = readMCPConfigFile(manifestPath, maxMCPConfigFileBytes)
+		var manifest map[string]any
+		if err == nil {
+			err = json.Unmarshal(data, &manifest)
+		}
+		if err == nil {
+			switch servers := manifest["mcpServers"].(type) {
+			case map[string]any:
+				inline, inlineErr := readMCPFromAnyPaths(manifest, []string{"mcpServers"})
+				for index := range inline {
+					inline[index].Source = manifestPath
+				}
+				entries = append(entries, inline...)
+				err = inlineErr
+			case string:
+				if filepath.IsAbs(servers) {
+					err = fmt.Errorf("Claude Code plugin %s names MCP servers outside the plugin: %s", root, servers)
+				} else {
+					readFile(filepath.FromSlash(servers))
+				}
+			}
+		}
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, err)
+	}
+	expand := func(value string) string { return strings.ReplaceAll(value, "${CLAUDE_PLUGIN_ROOT}", root) }
+	for i := range entries {
+		entries[i].Command, entries[i].URL, entries[i].CWD = expand(entries[i].Command), expand(entries[i].URL), expand(entries[i].CWD)
+		for j := range entries[i].Args {
+			entries[i].Args[j] = expand(entries[i].Args[j])
+		}
+	}
+	return dedupMCPEntries(entries), errors.Join(errs...)
 }
 
 // lookupClaudePluginMCPServer finds the plugin server a Claude Code tool call

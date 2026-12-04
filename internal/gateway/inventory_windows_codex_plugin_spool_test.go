@@ -1,0 +1,137 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	"github.com/defenseclaw/defenseclaw/internal/managed"
+)
+
+// A managed Windows gateway projects the Codex plugin servers the enumerator
+// published with the account's config.toml servers, each under the runtime
+// name Codex reports its tools with, so an observed tool attaches. It reads
+// nothing in the profile: a server only the profile holds never appears. The
+// incomplete note keeps the published rows and marks Codex incomplete, as an
+// untrusted note does; a spool an older enumerator wrote has no note and is
+// complete.
+func TestManagedWindowsInventoryProjectsCodexPluginServersFromTheSpool(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("HOME", home)
+	profileConfig := filepath.Join(home, ".codex", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(profileConfig), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(profileConfig, []byte("[plugins.\"decoy@m\"]\nenabled = true\n[mcp_servers.profile-only]\ncommand = 'node'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	registry := connector.NewRegistry()
+	if err := registry.RegisterPlugin(&endpointInventoryPluginConnector{name: "codex", description: "test"}); err != nil {
+		t.Fatal(err)
+	}
+
+	dataDir := t.TempDir()
+	const sid = "S-1-5-21-1-2-3-1001"
+	raw, err := json.Marshal(managedGuardianAuthorization{
+		Version: 1, UpdatedAt: time.Now().UTC().Format(time.RFC3339), OK: true, TargetCount: 1, SuccessCount: 1,
+		ProtectedTargets: []managedGuardianAuthorizationTarget{{User: "alice", UserHome: home, SID: sid, Connector: "codex", OK: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spoolDir := enterprisehooks.MCPSpoolDir(managed.HookGuardianAuthorizationDir(dataDir), "codex")
+	if err := os.MkdirAll(spoolDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(managed.HookGuardianAuthorizationPath(dataDir), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	record, err := enterprisehooks.MarshalClaudeMCPSpoolRecord(sid, []config.MCPServerEntry{
+		{Name: "sam-codex-smoke", Command: "python3", Source: `C:\Users\alice\.codex\config.toml`, SourceScope: "user"},
+		{Name: "cua_repl", Command: "node_repl", Source: `C:\Users\alice\.codex\plugins\cache\m\p\1\.mcp.json`, SourceScope: "plugin"},
+		{Name: "acme-notes", Command: "notes", SourceScope: "plugin"},
+		{Name: "codex_app", Command: "launch", SourceScope: "plugin", Disabled: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(spoolDir, sid+".json"), record, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	previousTrust := validateManagedGuardianAuthorization
+	t.Cleanup(func() { validateManagedGuardianAuthorization = previousTrust })
+	untrustedNote := false
+	validateManagedGuardianAuthorization = func(path, _ string) error {
+		if untrustedNote && strings.HasSuffix(path, enterprisehooks.MCPSpoolIncompleteSuffix) {
+			return errors.New("not written by the guardian")
+		}
+		return nil
+	}
+	windowsConfig := &config.Config{
+		DataDir: dataDir, DeploymentMode: string(config.DeploymentModeManagedEnterprise),
+		Enterprise:  config.EnterpriseConfig{Profile: managed.ProfileSecureClient},
+		AIDiscovery: config.AIDiscoveryConfig{Enabled: true, HomeDirs: []string{home}},
+	}
+	guard := func(path string) error {
+		t.Errorf("the managed Windows inventory checked the profile path %s", path)
+		return errors.New("profile")
+	}
+	project := func(stage string, wantIncomplete bool) {
+		t.Helper()
+		rows, status := perConnectorMCPEntriesForOSWithHomeGuardStatus(windowsConfig, registry, "windows", guard)
+		_, codexIncomplete := status.incompleteConnectors["codex"]
+		if status.partial != wantIncomplete || codexIncomplete != wantIncomplete {
+			t.Fatalf("%s: status %+v, want incomplete %v", stage, status, wantIncomplete)
+		}
+		byName := map[string]endpointInventoryComponent{}
+		for _, row := range rows {
+			if row.componentType != "mcp_server" || row.agentConnector != "codex" {
+				t.Fatalf("%s: row %+v", stage, row)
+			}
+			byName[row.itemName] = row
+		}
+		if len(rows) != 4 {
+			t.Fatalf("%s: rows %v, want the four published servers and nothing from the profile", stage, byName)
+		}
+		for name, want := range map[string]struct {
+			runtime, scope string
+			disabled       bool
+		}{
+			"sam-codex-smoke": {"sam_codex_smoke", "user", false},
+			"cua_repl":        {"cua_repl", "plugin", false},
+			"acme-notes":      {"acme_notes", "plugin", false},
+			"codex_app":       {"codex_app", "plugin", true},
+		} {
+			row, ok := byName[name]
+			if !ok || row.mcpRuntimeServerName != want.runtime || row.mcpSourceScope != want.scope ||
+				row.mcpDisabled == nil || *row.mcpDisabled != want.disabled {
+				t.Fatalf("%s: %s = %+v, want runtime %q scope %q disabled %v", stage, name, row, want.runtime, want.scope, want.disabled)
+			}
+		}
+	}
+
+	project("spool without a note", false)
+
+	note, err := enterprisehooks.MarshalMCPSpoolIncomplete(sid, "alice", home, errors.New("Codex plugin folder is a link"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(spoolDir, sid+enterprisehooks.MCPSpoolIncompleteSuffix), note, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	project("incomplete note", true)
+
+	untrustedNote = true
+	project("untrusted note", true)
+}

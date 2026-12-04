@@ -701,6 +701,7 @@ func perConnectorMCPEntriesForOSWithHomeGuardStatus(cfg *config.Config, reg *con
 			if product == "" {
 				product = host
 			}
+			runtimeName := mcpServerRuntimeName(connectorName, server.Name)
 			// Keep the pre-fingerprint component identity stable across upgrades
 			// and configuration changes. Fingerprints are change-detection
 			// attributes, not identity: rotating the gateway token or updating a
@@ -729,7 +730,7 @@ func perConnectorMCPEntriesForOSWithHomeGuardStatus(cfg *config.Config, reg *con
 				mcpArgumentsFingerprint: argumentsFingerprint,
 				mcpSourceScope:          inventoryStableToken(server.SourceScope, 64),
 				mcpServerURL:            serverURL,
-				mcpRuntimeServerName:    name,
+				mcpRuntimeServerName:    runtimeName,
 				mcpIsRemote:             server.URL != "",
 				mcpURLHost:              host,
 				mcpAuthProviderType:     inventoryStableToken(server.AuthProviderType, 64),
@@ -777,10 +778,14 @@ func perConnectorMCPEntriesForOSWithHomeGuardStatus(cfg *config.Config, reg *con
 			if _, ok := available[connectorName]; !ok {
 				continue
 			}
-			servers, unreadable := enrolledSpoolMCPServers(enrolledMCPSpoolDir(cfg, connectorName), connectorName, sid)
+			spoolDir := enrolledMCPSpoolDir(cfg, connectorName)
+			servers, unreadable := enrolledSpoolMCPServers(spoolDir, connectorName, sid)
 			if unreadable != nil {
 				status.markIncomplete(connectorName)
 				continue
+			}
+			if enrolledSpoolMCPIncomplete(spoolDir, sid) {
+				status.markIncomplete(connectorName)
 			}
 			owner := llmEventUser{ID: sid, IDKind: useridentity.KindWindowsSID, Name: sanitizeLLMEventUser(target.User)}
 			projectServers(connectorName, endpointInventoryScopeKey(home), owner, servers)
@@ -800,7 +805,7 @@ func perConnectorMCPEntriesForOSWithHomeGuardStatus(cfg *config.Config, reg *con
 			continue
 		}
 		// Native readers check each file at its open, including links.
-		servers, err := cfg.ReadMCPServersForConnector(connectorName)
+		servers, err := cfg.ReadMCPServersForSnapshot(connectorName)
 		appendServers(connectorName, "", daemonHomeForInventoryAttribution(), servers)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			status.markIncomplete(connectorName)
@@ -1071,6 +1076,7 @@ func readMCPServersUnderHomeForOSWithStatus(connectorName, home, goos string) ([
 	switch strings.ToLower(strings.TrimSpace(connectorName)) {
 	case "codex":
 		tryFile(config.ReadMCPFromCodexUserConfigTOML, ".codex/config.toml")
+		tryHome(config.ReadCodexPluginMCPServersUnderHome)
 	case "claudecode":
 		// Honor CLAUDE_CONFIG_DIR the same way readMCPServersClaudeCode does:
 		// when the operator has redirected Claude Code to a custom directory,
@@ -1088,10 +1094,14 @@ func readMCPServersUnderHomeForOSWithStatus(connectorName, home, goos string) ([
 			// reads ~/.claude.json (GAP-1340).
 			tryFile(config.ReadMCPFromClaudeJSONBothScopes, ".claude.json")
 			tryFile(config.ReadMCPFromClaudeSettings, ".claude/settings.json")
+			tryHome(func(home string) ([]config.MCPServerEntry, error) {
+				return config.ReadClaudePluginMCPServersUnder(filepath.Join(home, ".claude"))
+			})
 		}
 		tryFile(config.ReadMCPFromDotMCPJSON, ".mcp.json")
 	case "cursor":
 		tryFile(config.ReadMCPFromDotMCPJSON, ".cursor/mcp.json")
+		tryHome(config.ReadCursorPluginMCPServersUnderHome)
 	case "kiro":
 		tryFile(config.ReadMCPFromDotMCPJSON, ".kiro/settings/mcp.json")
 	case "devin":
@@ -1231,10 +1241,24 @@ func endpointMCPComponents(cfg *config.Config) ([]endpointInventoryComponent, bo
 		// path or parser error.
 		return nil, true
 	}
-	return endpointMCPComponentsFromServers(servers, mcpInventoryFingerprintKey(cfg)), false
+	return endpointMCPComponentsFromConnectorServers(cfg.PrimaryConnector(), servers, mcpInventoryFingerprintKey(cfg)), false
+}
+
+// mcpServerRuntimeName is the server name connectorName's hooks report for
+// the configured server called name, which observed tools carry and the
+// cloud joins them to the server by: Codex reports acme-notes as acme_notes,
+// and Claude Code reports plugin:kit:time as plugin_kit_time
+// (config.MCPToolServerName). Two configured names may share one; the cloud
+// then treats the name as ambiguous and attaches neither server's tools.
+func mcpServerRuntimeName(connectorName, name string) string {
+	return inventorySafeItemName(config.MCPToolServerName(connectorName, name), 256)
 }
 
 func endpointMCPComponentsFromServers(servers []config.MCPServerEntry, fingerprintKey []byte) []endpointInventoryComponent {
+	return endpointMCPComponentsFromConnectorServers("", servers, fingerprintKey)
+}
+
+func endpointMCPComponentsFromConnectorServers(connectorName string, servers []config.MCPServerEntry, fingerprintKey []byte) []endpointInventoryComponent {
 	components := make([]endpointInventoryComponent, 0, len(servers))
 	for _, server := range servers {
 		command := inventorySafeBasename(server.Command)
@@ -1264,7 +1288,7 @@ func endpointMCPComponentsFromServers(servers []config.MCPServerEntry, fingerpri
 			product:                 product,
 			active:                  !disabled,
 			itemName:                name,
-			mcpRuntimeServerName:    name,
+			mcpRuntimeServerName:    mcpServerRuntimeName(connectorName, server.Name),
 			mcpTransport:            inventoryStableToken(server.Transport, 64),
 			mcpCommandBasename:      command,
 			mcpCommandFingerprint:   commandFingerprint,

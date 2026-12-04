@@ -421,6 +421,15 @@ func enrolledSpoolMCPServers(dir, connectorName, sid string) ([]config.MCPServer
 	return servers, unreadable
 }
 
+// enrolledSpoolMCPIncomplete reports whether the enumerator published only
+// part of sid's servers in dir (a Codex plugin it could not read). The
+// servers it did publish stay admitted; inventory keeps the rows of the
+// rest. A note that cannot be read or trusted counts as incomplete.
+func enrolledSpoolMCPIncomplete(dir, sid string) bool {
+	note, err := enterprisehooks.ReadMCPSpoolIncomplete(dir, sid, validateManagedGuardianAuthorization)
+	return err != nil || note != nil
+}
+
 // EnrolledWatchRoot is a skill or plugin folder a managed Windows gateway
 // watches for an enrolled user, with that user's profile and SID.
 type EnrolledWatchRoot struct {

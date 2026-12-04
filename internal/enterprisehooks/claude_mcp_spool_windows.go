@@ -43,6 +43,18 @@ type windowsMCPSpoolSource struct {
 	// read returns the servers of the user whose profile is home, the path
 	// of a failed file, and the projects refused by path checks.
 	read func(sid, home string, logf func(string, ...any)) ([]config.MCPServerEntry, string, []ClaudeMCPProjectSkip, error)
+	// readIncomplete, when set, replaces read and also returns why the
+	// servers it read are only part of the account's (published as the
+	// MCPSpoolIncompleteSuffix sidecar).
+	readIncomplete func(sid, home string, logf func(string, ...any)) ([]config.MCPServerEntry, string, []ClaudeMCPProjectSkip, error, error)
+}
+
+func (s windowsMCPSpoolSource) servers(sid, home string, logf func(string, ...any)) ([]config.MCPServerEntry, string, []ClaudeMCPProjectSkip, error, error) {
+	if s.readIncomplete != nil {
+		return s.readIncomplete(sid, home, logf)
+	}
+	servers, unreadablePath, skipped, err := s.read(sid, home, logf)
+	return servers, unreadablePath, skipped, nil, err
 }
 
 var windowsClaudeMCPSpoolSource = windowsMCPSpoolSource{
@@ -68,7 +80,7 @@ var windowsKiroMCPSpoolSource = windowsMCPSpoolSource{
 
 var windowsCodexMCPSpoolSource = windowsMCPSpoolSource{
 	connector: "codex", label: "Codex", tmpPattern: ".codex-mcp-*", file: `.codex\config.toml`,
-	read: windowsCodexUserServers,
+	readIncomplete: windowsCodexUserServers,
 }
 
 // windowsMCPSpoolSources holds the source of every connector the enumerator
@@ -104,38 +116,69 @@ func WriteWindowsMCPSpool(dir, connector string, manifest Manifest, setOwnership
 // of them is admitted (fail closed). A session-only CODEX_HOME is not seen
 // here: the hook names it, and the gateway admits only a server this record
 // holds (assetfacts MCPServer.Relocated).
-func windowsCodexUserServers(sid, home string, _ func(string, ...any)) ([]config.MCPServerEntry, string, []ClaudeMCPProjectSkip, error) {
+//
+// The servers of the plugins that config.toml enables follow, read from the
+// plugins folder of that same Codex home, with a config.toml server winning
+// a name both use. A plugin that cannot be read leaves the record holding
+// what was read and returns its error as the fourth value: the account's
+// inventory is incomplete, but its config.toml servers are still admitted.
+func windowsCodexUserServers(sid, home string, logf func(string, ...any)) ([]config.MCPServerEntry, string, []ClaudeMCPProjectSkip, error, error) {
 	path := filepath.Join(home, ".codex", "config.toml")
 	account, err := windows.StringToSid(sid)
 	if err != nil {
-		return nil, path, nil, err
+		return nil, path, nil, nil, err
 	}
 	relocated, err := windowsAccountFolderVariable(account, home, "CODEX_HOME")
 	if err != nil {
-		return nil, path, nil, fmt.Errorf("resolve CODEX_HOME: %w", err)
+		return nil, path, nil, nil, fmt.Errorf("resolve CODEX_HOME: %w", err)
 	}
 	if relocated != "" {
 		path = filepath.Join(relocated, "config.toml")
 	}
 	data, err := windowsCodexConfigRead(path, account, home)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, "", nil, nil
+		return nil, "", nil, nil, nil
 	}
 	if err == nil && len(data) > maxCodexMCPBytes {
 		err = fmt.Errorf("config.toml is larger than %d bytes", maxCodexMCPBytes)
 	}
 	if err != nil {
-		return nil, path, nil, err
+		return nil, path, nil, nil, err
 	}
 	servers, err := config.ParseCodexUserMCPServers(data, path)
 	if err != nil {
-		return nil, path, nil, fmt.Errorf("parse %s: %w", path, err)
+		return nil, path, nil, nil, fmt.Errorf("parse %s: %w", path, err)
 	}
-	return servers, "", nil, nil
+	plugins, pluginErr := windowsCodexPluginServers(filepath.Dir(path), home, data)
+	if pluginErr != nil && logf != nil {
+		logf("[hook-enumerator] WARN Codex plugin MCP servers for %s: %v", sid, pluginErr)
+	}
+	return appendCodexPluginSpoolServers(servers, plugins), "", nil, pluginErr, nil
 }
 
 // windowsCodexConfigRead is readWindowsAccountFile; tests replace it.
 var windowsCodexConfigRead = readWindowsAccountFile
+
+// windowsCodexPluginServers reads the plugin MCP servers configData enables
+// below codexHome\plugins\cache. No folder from the profile (or, for a
+// CODEX_HOME outside it, from that folder) down to the cache may be a link
+// or other reparse point, and the cache walk refuses one below it, so the
+// enumerator, which runs as LocalSystem, reads only what the account placed
+// there. Tests replace it.
+var windowsCodexPluginServers = func(codexHome, home string, configData []byte) ([]config.MCPServerEntry, error) {
+	base := codexHome
+	if claudeMCPPathWithin(codexHome, home) {
+		base = home
+	}
+	rel, err := filepath.Rel(base, filepath.Join(codexHome, "plugins", "cache"))
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil, fmt.Errorf("Codex plugin cache below %s cannot be located", codexHome) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
+	}
+	if err := inventoryDACLRejectLinkBelow(base, rel); err != nil {
+		return nil, fmt.Errorf("Codex plugin cache below %s: %w", codexHome, err) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
+	}
+	return config.ReadCodexPluginMCPServersFromConfig(codexHome, configData)
+}
 
 // WriteWindowsClaudeMCPSpool publishes, for every user the manifest enrolls
 // for Claude Code, the MCP servers of that user (ClaudeMCPSpoolDirName). It
@@ -187,7 +230,7 @@ func writeWindowsMCPSpool(dir string, manifest Manifest, source windowsMCPSpoolS
 			continue
 		}
 		keep[strings.ToLower(name)] = true
-		servers, unreadablePath, skipped, err := source.read(key, home, logf)
+		servers, unreadablePath, skipped, incomplete, err := source.servers(key, home, logf)
 		var data []byte
 		unreadable := false
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -217,6 +260,24 @@ func writeWindowsMCPSpool(dir string, manifest Manifest, source windowsMCPSpoolS
 				Connector: source.connector, SID: key, Home: home, Err: withdrawMCPSpoolRecord(dir, name, err),
 			})
 			continue
+		}
+		// The note goes in before the record it qualifies and a stale one
+		// comes out only after it (the cleanup below), so a gateway reading in
+		// between sees an incomplete inventory at worst, never a partial one
+		// passed off as whole. A note that cannot be published withdraws the
+		// record for the same reason.
+		if incomplete != nil && !unreadable {
+			incompleteName := key + MCPSpoolIncompleteSuffix
+			if err := writeMCPSpoolIncomplete(dir, incompleteName, key, strings.TrimSpace(target.User), home, incomplete, setOwnership); err != nil {
+				if logf != nil {
+					logf("[hook-enumerator] WARN publish %s incomplete MCP inventory for %s: %v", source.label, key, err)
+				}
+				failed = errors.Join(failed, &MCPSpoolRecordError{
+					Connector: source.connector, SID: key, Home: home, Err: withdrawMCPSpoolRecord(dir, name, err),
+				})
+				continue
+			}
+			keep[strings.ToLower(incompleteName)] = true
 		}
 		if current, readErr := os.ReadFile(filepath.Join(dir, name)); readErr != nil || !bytes.Equal(current, data) {
 			if err := windowsMCPSpoolWrite(dir, name, source.tmpPattern, data, setOwnership); err != nil {
@@ -258,6 +319,21 @@ func writeWindowsMCPSpool(dir string, manifest Manifest, source windowsMCPSpoolS
 
 // windowsMCPSpoolWrite is writeSpoolBytes; tests replace it.
 var windowsMCPSpoolWrite = writeSpoolBytes
+
+func writeMCPSpoolIncomplete(dir, name, sid, user, home string, cause error, setOwnership func(string) error) error {
+	data, err := MarshalMCPSpoolIncomplete(sid, user, home, cause)
+	if err != nil {
+		return err
+	}
+	if current, err := os.Open(filepath.Join(dir, name)); err == nil {
+		previous, readErr := io.ReadAll(io.LimitReader(current, maxMCPSpoolIncompleteBytes+1))
+		_ = current.Close()
+		if readErr == nil && bytes.Equal(previous, data) {
+			return nil
+		}
+	}
+	return windowsMCPSpoolWrite(dir, name, ".mcp-incomplete-*", data, setOwnership)
+}
 
 // The status sidecar is separate from the version 1 inventory record so an
 // older gateway can keep reading the servers after an enumerator upgrade.
