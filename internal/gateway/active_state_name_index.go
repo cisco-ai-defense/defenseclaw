@@ -194,7 +194,8 @@ func clientStateTreeNames(targets map[string]string) map[string]string {
 func clientResolvedPathTargets(targets map[string]string) map[string]string {
 	var paths map[string]string
 	for spelling, physical := range targets {
-		if !strings.HasPrefix(spelling, "/") || !strings.HasPrefix(physical, "/") {
+		if (!strings.HasPrefix(spelling, "/") && !filepath.IsAbs(spelling)) ||
+			(!strings.HasPrefix(physical, "/") && !filepath.IsAbs(physical)) {
 			continue
 		}
 		if paths == nil {
@@ -207,7 +208,8 @@ func clientResolvedPathTargets(targets map[string]string) map[string]string {
 	// (hookpaths.LinkTextFactPrefix), which is judged by its name.
 	for key, text := range targets {
 		spelling, ok := strings.CutPrefix(key, hookpaths.LinkTextFactPrefix)
-		if !ok || !strings.HasPrefix(spelling, "/") || !strings.HasPrefix(text, "/") {
+		if !ok || (!strings.HasPrefix(spelling, "/") && !filepath.IsAbs(spelling)) ||
+			(!strings.HasPrefix(text, "/") && !filepath.IsAbs(text)) {
 			continue
 		}
 		if _, answered := paths[spelling]; !answered {

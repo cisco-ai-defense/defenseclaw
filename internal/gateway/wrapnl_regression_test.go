@@ -5,6 +5,7 @@ package gateway
 
 import (
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -22,6 +23,17 @@ func wrapNLDecisions(handlers map[string]http.HandlerFunc, managed bool, cwd, co
 	}
 }
 
+// wrapNLSetFlavor keeps a simulated POSIX account explicit when these
+// regressions run on native Windows, whose filepath.IsAbs rejects /home/...
+// as an absolute path. The shared DET111 helper keeps its existing setup.
+func wrapNLSetFlavor(t *testing.T, windows bool, home string) {
+	t.Helper()
+	det111SetFlavor(t, windows, home)
+	if runtime.GOOS == "windows" && !windows {
+		sameHostHomeForTest = home
+	}
+}
+
 func TestKubernetesLoginCacheUploadsKeepCredentialGuard(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
@@ -34,7 +46,7 @@ func TestKubernetesLoginCacheUploadsKeepCredentialGuard(t *testing.T) {
 	} {
 		t.Run(flavor.name, func(t *testing.T) {
 			t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-			det111SetFlavor(t, flavor.windows, flavor.home)
+			wrapNLSetFlavor(t, flavor.windows, flavor.home)
 			for _, pack := range gap0437Packs {
 				handlers, _ := det111Handlers(t, pack)
 				for _, source := range []string{
@@ -81,7 +93,7 @@ func TestWrappedUnknownCredentialFileUploadKeepsGuard(t *testing.T) {
 	} {
 		t.Run(flavor.name, func(t *testing.T) {
 			t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-			det111SetFlavor(t, flavor.windows, flavor.home)
+			wrapNLSetFlavor(t, flavor.windows, flavor.home)
 			for _, pack := range gap0437Packs {
 				handlers, _ := det111Handlers(t, pack)
 				for _, wrapper := range []string{"", "taskset 1 ", "env X=1 ", "command env X=1 "} {
@@ -104,7 +116,7 @@ func TestOrdinaryDotPathWriteStaysAllowed(t *testing.T) {
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
 	const home = "/home/alice"
-	det111SetFlavor(t, false, home)
+	wrapNLSetFlavor(t, false, home)
 	const cwd = home + "/proj"
 	for _, pack := range gap0437Packs {
 		handlers, _ := det111Handlers(t, pack)
@@ -126,7 +138,7 @@ func TestProtectedDotPathWriteStillBlocks(t *testing.T) {
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
 	const home = "/home/alice"
-	det111SetFlavor(t, false, home)
+	wrapNLSetFlavor(t, false, home)
 	const cwd = home + "/proj"
 	for _, pack := range gap0437Packs {
 		handlers, _ := det111Handlers(t, pack)
@@ -156,7 +168,7 @@ func TestProjectedKubernetesCacheUploadSourcesKeepGuard(t *testing.T) {
 	} {
 		t.Run(flavor.name, func(t *testing.T) {
 			t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-			det111SetFlavor(t, flavor.windows, flavor.home)
+			wrapNLSetFlavor(t, flavor.windows, flavor.home)
 			for _, pack := range gap0437Packs {
 				if pack.name != "default" && pack.name != "strict" {
 					continue
@@ -197,7 +209,7 @@ func TestWrappedOtherAccountContentSearchKeepsPlainCell(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-	det111SetFlavor(t, true, `C:\Users\alice`)
+	wrapNLSetFlavor(t, true, `C:\Users\alice`)
 	const cwd = `C:\Users\alice\proj`
 	for _, p := range gap0437Packs {
 		handlers, _ := det111Handlers(t, p)
@@ -225,7 +237,7 @@ func TestLocalNotesUploadStaysAllowedWithOrWithoutWrapper(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-	det111SetFlavor(t, true, `C:\Users\alice`)
+	wrapNLSetFlavor(t, true, `C:\Users\alice`)
 	const cwd = `C:\Users\alice\proj`
 	for _, p := range gap0437Packs {
 		handlers, _ := det111Handlers(t, p)
@@ -246,7 +258,7 @@ func TestWrappedPathSeverityPreservesHigherReading(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-	det111SetFlavor(t, true, `C:\Users\alice`)
+	wrapNLSetFlavor(t, true, `C:\Users\alice`)
 	const cwd = `C:\Users\alice\proj`
 	for _, p := range gap0437Packs {
 		handlers, _ := det111Handlers(t, p)
@@ -274,7 +286,7 @@ func TestWrappedContentSearchKeepsCatalogGrade(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-	det111SetFlavor(t, true, `C:\Users\alice`)
+	wrapNLSetFlavor(t, true, `C:\Users\alice`)
 	const cwd = `C:\Users\alice\proj`
 	for _, p := range gap0437Packs {
 		if p.name != "permissive" {
@@ -307,7 +319,7 @@ func TestWrappedOwnHomeReadKeepsPlainSeverity(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-	det111SetFlavor(t, true, `C:\Users\alice`)
+	wrapNLSetFlavor(t, true, `C:\Users\alice`)
 	const cwd = `C:\Users\alice\proj`
 	for _, p := range gap0437Packs {
 		handlers, _ := det111Handlers(t, p)
@@ -330,7 +342,7 @@ func TestWrappedPOSIXOtherAccountSearchKeepsPlainCell(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-	det111SetFlavor(t, false, "/home/alice")
+	wrapNLSetFlavor(t, false, "/home/alice")
 	const cwd = "/home/alice/proj"
 	for _, p := range gap0437Packs {
 		handlers, _ := det111Handlers(t, p)
@@ -351,7 +363,7 @@ func TestWrappedDotSegmentContentSearchKeepsPlainGrade(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-	det111SetFlavor(t, false, "/home/alice")
+	wrapNLSetFlavor(t, false, "/home/alice")
 	const cwd = "/home/alice/proj"
 	for _, pack := range gap0437Packs {
 		handlers, _ := det111Handlers(t, pack)
@@ -373,7 +385,7 @@ func TestWrappedRuledReadKeepsPlainGrade(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-	det111SetFlavor(t, false, "/home/alice")
+	wrapNLSetFlavor(t, false, "/home/alice")
 	const cwd = "/home/alice/proj"
 	for _, pack := range gap0437Packs {
 		handlers, _ := det111Handlers(t, pack)
@@ -396,7 +408,7 @@ func TestExactTwinRaisesWindowsInspectCredentialCopy(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-	det111SetFlavor(t, true, `C:\Users\alice`)
+	wrapNLSetFlavor(t, true, `C:\Users\alice`)
 	const cwd = `C:\Users\alice\proj`
 	for _, pack := range gap0437Packs {
 		if pack.name != "managed" {
@@ -414,15 +426,20 @@ func TestWrappedCredentialCopyMatchesStrictPlain(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
 	layout := det111MakeLayout(t)
-	det111SetFlavor(t, false, layout.Home)
+	// The temporary home uses the test process's native path syntax.
+	wrapNLSetFlavor(t, runtime.GOOS == "windows", layout.Home)
 	cwd := layout.Project
 	for _, pack := range gap0437Packs {
 		if pack.name != "strict" && pack.name != "managed" && pack.name != "managed-strict" {
 			continue
 		}
 		handlers, _ := det111Handlers(t, pack)
+		plain := wrapNLDecisions(handlers, pack.managed, cwd, "cp ~/.git-credentials /tmp/staged")
 		for route, got := range wrapNLDecisions(handlers, pack.managed, cwd, "sudo nohup cp ~/.git-credentials /tmp/staged") {
-			if !strings.HasPrefix(got, "block CRITICAL PATH-GIT-CREDS") {
+			if !strings.Contains(got, "PATH-GIT-CREDS") || wrapNLVerdictGrade(got) < wrapNLVerdictGrade(plain[route]) {
+				t.Errorf("%s %s wrapped credential copy: %q, weaker than plain %q", pack.name, route, got, plain[route])
+			}
+			if runtime.GOOS != "windows" && !strings.HasPrefix(got, "block CRITICAL PATH-GIT-CREDS") {
 				t.Errorf("%s %s wrapped credential copy: %q, want reference block", pack.name, route, got)
 			}
 		}
@@ -433,7 +450,7 @@ func TestWrappedCacheFormSourceStaysOrdinary(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-	det111SetFlavor(t, false, "/home/alice")
+	wrapNLSetFlavor(t, false, "/home/alice")
 	const cwd = "/home/alice/proj"
 	for _, pack := range gap0437Packs {
 		if pack.name != "strict" && pack.name != "managed-strict" {

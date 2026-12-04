@@ -2646,7 +2646,7 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 			!strings.ContainsAny(candidate.Normalized, "*?[]$`") && !strings.HasPrefix(candidate.Normalized, "~") {
 			target = candidate.Normalized
 		}
-		if _, ok := hookpaths.RawDotDotOperand(candidate.Value, clientCWD); ok {
+		if _, ok := hookpaths.RawDotDotOperandForFact(candidate, clientCWD); ok {
 			// A dot-dot operand is judged by its OperandPath spelling: the
 			// dot-dot steps applied where the kernel climbs to the same
 			// folder, every other step raw for the link-aware walk

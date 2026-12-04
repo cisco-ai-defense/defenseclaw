@@ -6,6 +6,7 @@ package hookpaths
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -92,9 +93,14 @@ func ResolveWriteTargetPastDanglingStepUp(path string) (resolved, linkTarget str
 		if err != nil || text == "" {
 			return "", "", false
 		}
+		seenName := false
 		for _, component := range strings.Split(filepath.ToSlash(text), "/") {
-			if component == "." || component == ".." {
+			if component == "." || component == ".." &&
+				(runtime.GOOS != "windows" || filepath.IsAbs(text) || seenName) {
 				return "", "", false
+			}
+			if component != "" && component != ".." {
+				seenName = true
 			}
 		}
 		if filepath.IsAbs(text) {

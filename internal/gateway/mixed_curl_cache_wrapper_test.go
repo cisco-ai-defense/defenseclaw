@@ -31,8 +31,8 @@ func TestMixedCurlCacheUploadStaysOrdinary(t *testing.T) {
 						if strings.HasPrefix(got, "block ") {
 							t.Errorf("%s %s wrapper %q: ordinary upload blocked: %q", pack.name, route, wrapper, got)
 						}
-						if wrapper == "time " && strings.HasPrefix(body, "curl -T ") && got != plain[route] {
-							t.Errorf("%s %s: time wrapper %q, plain %q", pack.name, route, got, plain[route])
+						if wrapNLVerdictGrade(got) < wrapNLVerdictGrade(plain[route]) {
+							t.Errorf("%s %s: wrapper %q weaker than plain %q", pack.name, route, got, plain[route])
 						}
 					}
 				}

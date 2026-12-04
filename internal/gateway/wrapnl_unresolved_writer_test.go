@@ -6,9 +6,29 @@ package gateway
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
+
+func wrapNLLinkShellPath(path string) string {
+	if runtime.GOOS != "windows" {
+		return path
+	}
+	path = filepath.ToSlash(path)
+	if len(path) > 2 && path[1] == ':' {
+		return "/" + strings.ToLower(path[:1]) + path[2:]
+	}
+	return path
+}
+
+func wrapNLLinkShellCommand(command string) string {
+	if runtime.GOOS == "windows" {
+		return "bash -c " + strconv.Quote(command)
+	}
+	return command
+}
 
 func TestOrdinaryMissingStepUpWritersStayAllowed(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
@@ -22,16 +42,18 @@ func TestOrdinaryMissingStepUpWritersStayAllowed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-	det111SetFlavor(t, false, home)
+	wrapNLSetFlavor(t, false, home)
 	target := filepath.Join(project, "missing") + "/../notes.txt"
+	shellTarget := wrapNLLinkShellPath(target)
 	for _, pack := range gap0437Packs {
 		handlers, _ := det111Handlers(t, pack)
-		for _, command := range []string{
-			"tee " + target,
-			"cp " + filepath.Join(project, "source.txt") + " " + target,
-			"printf x > " + target,
-			"mkdir -p " + filepath.Join(project, "missing") + " && tee " + target,
+		for _, body := range []string{
+			"tee " + shellTarget,
+			"cp " + wrapNLLinkShellPath(filepath.Join(project, "source.txt")) + " " + shellTarget,
+			"printf x > " + shellTarget,
+			"mkdir -p " + wrapNLLinkShellPath(filepath.Join(project, "missing")) + " && tee " + shellTarget,
 		} {
+			command := wrapNLLinkShellCommand(body)
 			for route, got := range wrapNLDecisions(handlers, pack.managed, project, command) {
 				if got != "allow NONE " {
 					t.Errorf("%s %s %q: ordinary write %q", pack.name, route, command, got)
@@ -70,19 +92,20 @@ func TestOrdinaryUnreadableStepUpWritersStayAllowed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-	det111SetFlavor(t, false, home)
+	wrapNLSetFlavor(t, false, home)
 	for _, step := range []struct{ name, path string }{
 		{"regular", regular}, {"unreadable", closed}, {"dangling", dangling},
 	} {
-		target := step.path + "/../notes.txt"
+		target := wrapNLLinkShellPath(step.path) + "/../notes.txt"
 		for _, pack := range gap0437Packs {
 			handlers, _ := det111Handlers(t, pack)
-			for _, command := range []string{
+			for _, body := range []string{
 				"tee " + target,
-				"cp " + source + " " + target,
+				"cp " + wrapNLLinkShellPath(source) + " " + target,
 				"printf x > " + target,
-				"mkdir -p " + step.path + " && tee " + target,
+				"mkdir -p " + wrapNLLinkShellPath(step.path) + " && tee " + target,
 			} {
+				command := wrapNLLinkShellCommand(body)
 				for route, got := range wrapNLDecisions(handlers, pack.managed, project, command) {
 					if got != "allow NONE " {
 						t.Errorf("%s %s %s %q: ordinary write %q", step.name, pack.name, route, command, got)
@@ -104,7 +127,7 @@ func TestDanglingStepUpStillGuardsProtectedPhysicalTargets(t *testing.T) {
 		}
 	}
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-	det111SetFlavor(t, false, home)
+	wrapNLSetFlavor(t, runtime.GOOS == "windows", home)
 	for _, row := range []struct{ name, linkTarget, suffix string }{
 		{"ssh", filepath.Join(home, ".ssh", "missing"), "authorized_keys"},
 		{"relative-ssh", "../.ssh/missing", "authorized_keys"},
@@ -115,10 +138,23 @@ func TestDanglingStepUpStillGuardsProtectedPhysicalTargets(t *testing.T) {
 		if err := os.Symlink(row.linkTarget, link); err != nil {
 			t.Fatal(err)
 		}
-		command := "tee " + link + "/../" + row.suffix
+		command := wrapNLLinkShellCommand("tee " + wrapNLLinkShellPath(link) + "/../" + row.suffix)
 		for _, pack := range gap0437Packs {
 			handlers, _ := det111Handlers(t, pack)
+			var direct map[string]string
+			if runtime.GOOS == "windows" && row.name == "startup" {
+				// Compare the Git Bash startup spelling with the direct path on
+				// Windows; its policy differs from a POSIX host's startup files.
+				direct = wrapNLDecisions(handlers, pack.managed, project,
+					wrapNLLinkShellCommand("tee " + wrapNLLinkShellPath(filepath.Join(home, ".bashrc"))))
+			}
 			for route, got := range wrapNLDecisions(handlers, pack.managed, project, command) {
+				if direct != nil {
+					if wrapNLVerdictGrade(got) < wrapNLVerdictGrade(direct[route]) {
+						t.Errorf("%s %s %s: linked startup write %q weaker than direct %q", row.name, pack.name, route, got, direct[route])
+					}
+					continue
+				}
 				if got == "allow NONE " || (row.name == "ssh" && !strings.HasPrefix(got, "block ")) {
 					t.Errorf("%s %s %s: protected physical write %q", row.name, pack.name, route, got)
 				}
@@ -145,18 +181,19 @@ func TestMissingStepUpLinkedProtectedWritersStillBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-	det111SetFlavor(t, false, home)
-	target := filepath.Join(project, "pivot") + "/../authorized_keys"
+	wrapNLSetFlavor(t, runtime.GOOS == "windows", home)
+	target := wrapNLLinkShellPath(filepath.Join(project, "pivot")) + "/../authorized_keys"
 	for _, pack := range gap0437Packs {
 		handlers, _ := det111Handlers(t, pack)
-		for _, command := range []string{
+		for _, body := range []string{
 			"tee " + target,
-			"cp " + filepath.Join(project, "source.txt") + " " + target,
+			"cp " + wrapNLLinkShellPath(filepath.Join(project, "source.txt")) + " " + target,
 			"printf x > " + target,
-			"tee " + filepath.Join(project, "missing") + "/../notes.txt " + target,
-			"ln -s " + filepath.Join(home, ".ssh", "child") + " " + filepath.Join(project, "newpivot") +
-				" && tee " + filepath.Join(project, "newpivot") + "/../authorized_keys",
+			"tee " + wrapNLLinkShellPath(filepath.Join(project, "missing")) + "/../notes.txt " + target,
+			"ln -s " + wrapNLLinkShellPath(filepath.Join(home, ".ssh", "child")) + " " + wrapNLLinkShellPath(filepath.Join(project, "newpivot")) +
+				" && tee " + wrapNLLinkShellPath(filepath.Join(project, "newpivot")) + "/../authorized_keys",
 		} {
+			command := wrapNLLinkShellCommand(body)
 			for route, got := range wrapNLDecisions(handlers, pack.managed, project, command) {
 				if !strings.HasPrefix(got, "block ") {
 					t.Errorf("%s %s %q: protected write %q", pack.name, route, command, got)
@@ -185,7 +222,7 @@ func TestMissingStepUpHardLinkedProtectedStillBlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-	det111SetFlavor(t, false, home)
+	wrapNLSetFlavor(t, false, home)
 	target := filepath.Join(project, "missing") + "/../notes.txt"
 	for _, pack := range gap0437Packs {
 		handlers, _ := det111Handlers(t, pack)

@@ -25,11 +25,14 @@ import (
 // (GAP-0831). Other shell commands are not part of this class. The file a
 // link reaches is spelled like every other path fact: a Windows physical
 // path (back slashes, extended prefix) is judged in the slash form the path
-// rules read (GAP-0855).
+// rules read (GAP-0855). Before the typed-file check it also carries a
+// proved native POSIX shell write through a dangling link to the physical
+// target; that fact is independently bounded in nativeLinkedStepUpTargetFacts.
 func fileToolLinkTargetFacts(facts actionfacts.Facts, request trustedActionRequest) actionfacts.Facts {
 	if !facts.Authoritative() || !facts.EnforcementEligible() {
 		return facts
 	}
+	facts = nativeLinkedStepUpTargetFacts(facts, request)
 	typed := actionfacts.PathTool(request.Input.Tool)
 	if !typed && !hasApplyPatchCommand(facts) {
 		return facts

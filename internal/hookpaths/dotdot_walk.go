@@ -48,7 +48,7 @@ func DotDotWalkUnresolved(facts actionfacts.Facts, cwd string) bool {
 		if candidate.Access != actionfacts.PathAccessWrite && candidate.Access != actionfacts.PathAccessAppend {
 			continue
 		}
-		raw, ok := RawDotDotOperand(candidate.Value, cwd)
+		raw, ok := RawDotDotOperandForFact(candidate, cwd)
 		if ok && dotDotWalkUnresolved(raw) {
 			return true
 		}
