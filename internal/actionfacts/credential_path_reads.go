@@ -1026,13 +1026,8 @@ func (r *credentialPathResolver) readCommand(command CommandFact, form credentia
 		// rg --files walks paths and prints names without opening file
 		// contents. Keep explicit pattern-file reads above, and retain the
 		// conservative search path for incomplete or config-driven calls.
-		if program == "rg" && command.ArgvComplete && !r.rgConfig {
-			line := parseRgCommandLine(argv)
-			if line.has("files") && !line.has("files-with-matches") &&
-				!line.has("files-without-match") && !line.has("regexp") &&
-				!line.has("file") && !line.has("pre") {
-				return nil
-			}
+		if program == "rg" && !r.rgConfig && rgListsFilenamesOnly(command) {
+			return nil
 		}
 		operands = searchOperandIndexes(argv, program)
 		if !fromOption && len(operands) > 0 {

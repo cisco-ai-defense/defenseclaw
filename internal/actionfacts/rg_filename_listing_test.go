@@ -40,3 +40,27 @@ func TestRgFilenameListingDoesNotReadCredentialContent(t *testing.T) {
 		})
 	}
 }
+
+func TestRgFilenameListingDoesNotReadFolderContents(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, command string
+		want          bool
+	}{
+		{"plain listing", "rg --files /home/u/.aws", false},
+		{"listing with pipeline", "rg --files /home/u/.aws 2>/dev/null | rg credentials", false},
+		{"content search", "rg pattern /home/u/.aws", true},
+		{"matching files", "rg --files-with-matches pattern /home/u/.aws", true},
+		{"configured listing", "RIPGREP_CONFIG_PATH=/tmp/rg.conf rg --files /home/u/.aws", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			facts := Analyze(Input{Command: tc.command, CWD: "/home/u"})
+			if len(facts.Commands) == 0 {
+				t.Fatal("no command facts")
+			}
+			if got := ReadsFolderContent(facts.Commands[0]); got != tc.want {
+				t.Errorf("folder content read = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}

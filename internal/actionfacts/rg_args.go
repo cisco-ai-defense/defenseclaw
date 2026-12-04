@@ -174,6 +174,19 @@ func (l rgCommandLine) has(name string) bool {
 	return false
 }
 
+// rgListsFilenamesOnly is true when a complete ripgrep command names only
+// files to enumerate. Pattern, preprocess and content-output options keep
+// the call on the conservative content-read path.
+func rgListsFilenamesOnly(command CommandFact) bool {
+	if !command.ArgvComplete {
+		return false
+	}
+	line := parseRgCommandLine(rgArgvWords(command))
+	return line.has("files") && !line.has("files-with-matches") &&
+		!line.has("files-without-match") && !line.has("regexp") &&
+		!line.has("file") && !line.has("pre")
+}
+
 // patternOptions is searchPatternOptions for rg: whether -e or -f gives
 // the pattern, and the pattern files -f names.
 func (l rgCommandLine) patternOptions() (bool, []string) {
