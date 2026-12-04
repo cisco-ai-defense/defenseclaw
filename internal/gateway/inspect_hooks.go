@@ -133,7 +133,7 @@ func scanWithTimeout(ctx context.Context, text, toolName string, timeout time.Du
 // scanToolResultWithTimeout is scanWithTimeout for a tool's output: the
 // tool-result checks of the generic route (toolResponseEndpointFindings)
 // under the same deadline.
-func scanToolResultWithTimeout(ctx context.Context, text, toolName string, timeout time.Duration) ([]RuleFinding, error) {
+func scanToolResultWithTimeout(ctx context.Context, text, toolName string, timeout time.Duration, skipInjectionRules bool) ([]RuleFinding, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -143,7 +143,7 @@ func scanToolResultWithTimeout(ctx context.Context, text, toolName string, timeo
 		if hold != nil {
 			hold(ctx)
 		}
-		ch <- toolResponseEndpointFindings(snapshotRulePackGenerationFor(ctx, profileRequestConnector(ctx)), text, toolName, !ManagedEnterpriseActive())
+		ch <- toolResponseEndpointFindings(snapshotRulePackGenerationFor(ctx, profileRequestConnector(ctx)), text, toolName, !ManagedEnterpriseActive(), skipInjectionRules)
 	}()
 	select {
 	case findings := <-ch:
@@ -444,7 +444,8 @@ func (a *APIServer) handleInspectToolResponse(w http.ResponseWriter, r *http.Req
 	t0 := time.Now()
 
 	var verdict *ToolInspectVerdict
-	if managedAIDOnly {
+	switch {
+	case managedAIDOnly:
 		aidContent := outputStr
 		if strings.TrimSpace(outputStr) != "" {
 			aidContent = fmt.Sprintf("Tool call: %s\n%s", req.Tool, outputStr)
@@ -452,14 +453,20 @@ func (a *APIServer) handleInspectToolResponse(w http.ResponseWriter, r *http.Req
 		verdict = a.inspectManagedAIDOnly(
 			deferManagedAIDFailOpenAccounting(r.Context()), "message", aidContent,
 		)
-	} else {
-		ruleFindings, err := scanToolResultWithTimeout(r.Context(), outputStr, req.Tool+"-response", a.inspectScanBudget())
+	default:
+		cfg := a.decisionConfig(r.Context())
+		strategy := semanticToolResponseStrategy(cfg)
+		ruleFindings, err := scanToolResultWithTimeout(r.Context(), outputStr, req.Tool+"-response", a.inspectScanBudget(), strategy == "semantic_only")
 		if err != nil {
 			elapsed := time.Since(t0)
 			fmt.Fprintf(os.Stderr, "[inspect] post-tool scan timeout after %s\n", elapsed)
 			a.auditInspectScanTimeout(r, "/api/v1/inspect/tool-response", audit.ActionInspectToolResponseTimeout, req.Tool, elapsed)
 			a.writeJSON(w, http.StatusGatewayTimeout, map[string]string{"error": "scan timeout"})
 			return
+		}
+		if strategy != "" {
+			verdict = a.semanticToolResponseVerdict(r.Context(), cfg, outputStr, ruleFindings, contentCut || req.BoundedPrefixReview)
+			break
 		}
 		verdict = a.buildVerdict(r.Context(), ruleFindings, "tool_response", false)
 

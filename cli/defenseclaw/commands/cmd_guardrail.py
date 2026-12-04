@@ -58,6 +58,9 @@ import shutil
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from importlib import import_module
+from pathlib import Path
+from typing import Literal
 
 import click
 
@@ -638,6 +641,32 @@ def guardrail() -> None:
     to apply globally. 'guardrail --connector' scopes policy to a peer that
     'setup' has already configured — it does not add new connectors.
     """
+
+
+@guardrail.group("semantic")
+def semantic_group() -> None:
+    """Run the local semantic tool-response detector."""
+
+
+@semantic_group.command("start")
+@click.option(
+    "--model-dir", type=click.Path(path_type=Path, exists=True, file_okay=False), help="Use an offline snapshot."
+)
+@click.option(
+    "--device", type=click.Choice(("cpu", "cuda")), default="cpu", show_default=True, help="Inference device."
+)
+@click.option(
+    "--cpu-threads", type=click.Choice((2, 4)), default=2, show_default=True, help="ONNX Runtime CPU threads."
+)
+def start_semantic_detector(model_dir: Path | None, device: Literal["cpu", "cuda"], cpu_threads: int) -> None:
+    """Start Wolf Defender Edge in the foreground. Download the pinned model if needed."""
+    if sys.platform not in ("linux", "darwin"):
+        raise click.ClickException("The local semantic detector requires Linux or macOS.")
+    try:
+        worker = import_module("defenseclaw.wolf_defender")
+    except (ImportError, OSError) as exc:
+        raise click.ClickException(f"Cannot load the semantic detector: {exc}") from exc
+    worker.start(model_dir, device, cpu_threads)
 
 
 #: Sentinel the Go judge gate (``JudgeConfig.HookConnectorEnabled``) reads

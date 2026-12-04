@@ -110,6 +110,8 @@ var newerConfigKeys = []struct {
 	{"ai_discovery.include_skill_content_hashes", [3]int{1, 0, 11}},
 	{"ai_discovery.include_skill_manifests", [3]int{1, 0, 11}},
 	{"guardrail.include_hook_event_content", [3]int{1, 0, 11}},
+	{"guardrail.detection_strategy_tool_result", [3]int{1, 0, 11}},
+	{"guardrail.semantic_tool_result_threshold", [3]int{1, 0, 11}},
 	{"notifications.substrate", [3]int{1, 0, 11}},
 	{"guardrail.connectors.*.cascade", [3]int{1, 0, 10}},
 	{"guardrail.profiles.*.cascade", [3]int{1, 0, 10}},

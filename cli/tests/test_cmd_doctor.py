@@ -50,6 +50,7 @@ from defenseclaw.commands.cmd_doctor import (
     _check_proxy_interception,
     _check_scanners,
     _check_security_overrides,
+    _check_semantic_tool_result_worker,
     _check_sidecar,
     _DoctorResult,
     _verify_bedrock,
@@ -2269,6 +2270,38 @@ class DoctorJsonOutputTests(unittest.TestCase):
         self.assertIn("https://example.invalid:9443/v1", detail)
         self.assertNotIn("secret", detail)
         self.assertNotIn("hidden", detail)
+
+
+@pytest.mark.parametrize("strategy, deployment_mode", [("", ""), ("semantic_only", "managed_enterprise")])
+def test_semantic_worker_doctor_skips_when_inactive(strategy, deployment_mode):
+    cfg = SimpleNamespace(
+        guardrail=SimpleNamespace(detection_strategy_tool_result=strategy), deployment_mode=deployment_mode
+    )
+    result = _DoctorResult(quiet=True)
+
+    _check_semantic_tool_result_worker(cfg, result)
+
+    assert result.checks == []
+
+
+@pytest.mark.parametrize(
+    "platform, reason",
+    [("linux", "semantic_worker_unreachable"), ("win32", "semantic_worker_unsupported_platform")],
+)
+def test_semantic_worker_doctor_reports_unavailable(tmp_path, platform, reason):
+    cfg = SimpleNamespace(guardrail=SimpleNamespace(detection_strategy_tool_result="semantic_only"), data_dir=tmp_path)
+    result = _DoctorResult(quiet=True)
+
+    with patch.object(sys, "platform", platform):
+        _check_semantic_tool_result_worker(cfg, result)
+
+    (check,) = result.checks
+    assert check["check_id"] == "semantic_tool_result_worker"
+    assert check["status"] == "fail"
+    assert check["reason_code"] == reason
+    assert "defenseclaw config unset guardrail.detection_strategy_tool_result" in check["remediation"]
+    if platform == "linux":
+        assert "defenseclaw guardrail semantic start" in check["remediation"]
 
 
 def test_malformed_llm_url_fails_before_probe():
