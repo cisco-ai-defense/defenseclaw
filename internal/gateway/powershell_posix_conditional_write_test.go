@@ -28,6 +28,7 @@ func TestPowerShellPOSIXConditionalScriptWriteFiveTiers(t *testing.T) {
 		{"no clobber existing read", `Out-File -FilePath ./read.sh -InputObject 'git status' -NoClobber; bash ./read.sh`, "PATH-GIT-CREDS"},
 		{"append existing read", `Out-File -FilePath ./read.sh -InputObject 'git status' -Append; bash ./read.sh`, "UNREAD"},
 		{"append no clobber existing read", `Out-File -FilePath ./read.sh -InputObject 'git status' -Append -NoClobber; bash ./read.sh`, "UNREAD"},
+		{"confirmation existing read", `Set-Content -Path ./read.sh -Value 'git status' -Confirm; bash ./read.sh`, "UNREAD"},
 		{"preview benign twin", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials' -WhatIf; bash ./status.sh`, ""},
 		{"no clobber benign twin", `Out-File -FilePath ./status.sh -InputObject 'cat /c/Users/other/.git-credentials' -NoClobber; bash ./status.sh`, ""},
 	}

@@ -205,10 +205,11 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 			continue
 		}
 		target, value, complete := powerShellPOSIXCmdletWrite(earlier, program)
-		conditional, conditionalUnknown := powerShellPOSIXOutFileSwitch(earlier, program, "-noclobber")
-		appendEnabled, appendUnknown := powerShellPOSIXOutFileSwitch(earlier, program, "-append")
+		conditional, conditionalUnknown := powerShellPOSIXWriteSwitch(earlier, program, "-noclobber")
+		appendEnabled, appendUnknown := powerShellPOSIXWriteSwitch(earlier, program, "-append")
+		confirm, confirmUnknown := powerShellPOSIXWriteSwitch(earlier, program, "-confirm")
 		uncertain := earlier.Effect == EffectUncertain || earlier.ControlFlowUncertain ||
-			conditionalUnknown || appendUnknown
+			conditionalUnknown || appendUnknown || confirm || confirmUnknown
 		if appendEnabled && !uncertain {
 			if target == "" {
 				return "", true, false
@@ -267,10 +268,10 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 	return body, count > 0, count == 1 && known
 }
 
-// An Out-File switch can change whether a script is replaced. A computed or
-// repeated switch cannot certify either the old file or the cmdlet's value.
-func powerShellPOSIXOutFileSwitch(command CommandFact, program, option string) (enabled, uncertain bool) {
-	if program != "out-file" {
+// These switches change whether a content cmdlet replaces its target. A
+// computed or repeated switch cannot certify either the old or new body.
+func powerShellPOSIXWriteSwitch(command CommandFact, program, option string) (enabled, uncertain bool) {
+	if program != "out-file" && option != "-confirm" {
 		return false, false
 	}
 	if !command.ArgvComplete || len(command.Argv) == 0 {
@@ -288,9 +289,14 @@ func powerShellPOSIXOutFileSwitch(command CommandFact, program, option string) (
 		if !strings.HasPrefix(key, "-") || !strings.HasPrefix(option, key) {
 			continue
 		}
-		// -Noc differs from -NoNewline; -App is the reviewed Append prefix.
+		// -Noc differs from -NoNewline; -App and -Conf are the reviewed
+		// unambiguous prefixes of Append and Confirm.
 		// A shorter possible spelling cannot prove a replacement.
-		if len(key) < 4 {
+		minLength := 4
+		if option == "-confirm" {
+			minLength = 5
+		}
+		if len(key) < minLength {
 			return false, true
 		}
 		if seen {
