@@ -1266,7 +1266,15 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 		// call (withRaiseOnlyTwinFindings; DET111 ruling 2026-11-25T01:30Z).
 		// A wrapper read only with words that may expand, a shell STRING, a
 		// moved folder and the writer sink grammar keep the call readings.
-		findings = withRaiseOnlyTwinFindings(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient))
+		plain := trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient)
+		if exactWrapperRunsSudoCurl(action.Input) {
+			for index := range plain {
+				if canonicalTrustedRuleID(plain[index].RuleID) == "SEC-AWS-KEY" {
+					plain[index].Proof = plain[index].Proof.Advise()
+				}
+			}
+		}
+		findings = withRaiseOnlyTwinFindings(findings, plain)
 		if action.windowsShellDialect && action.Input.DialectHint == "" && twin.Input.DialectHint != "" {
 			// The inferred Windows dialect supplies the child's action proof.
 			// A static copy can also have a higher catalog path grade in the

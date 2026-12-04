@@ -1818,7 +1818,15 @@ func dispatchTrustedActionWith(
 						return f.RuleID == "tamper.endpoint_security_product_disable"
 					})
 				}
-				findings = withSimpleCommandFindings(findings, childFindings)
+				// A static wrapper's whole reading can carry the protected
+				// path's catalog grade while this placed command supplies its
+				// action proof. An ordinary compound statement takes the
+				// statement's own grade instead.
+				wrapped := slices.ContainsFunc(facts.Commands, func(command actionfacts.CommandFact) bool {
+					_, _, ok := actionfacts.ExactWrapperChild(command)
+					return ok
+				})
+				findings = withSimpleCommandFindingsAtGrade(findings, childFindings, wrapped)
 			}
 			// A find hands its starting points to the program it runs, and an
 			// xargs its fixed input: that program on each name is judged as
@@ -1869,7 +1877,7 @@ func dispatchTrustedActionWith(
 					}
 					child.parentPatch = &parent
 					child.generation, child.budget = generation, budget
-					findings = withSimpleCommandFindings(findings, dispatchTrustedAction(ctx, child))
+					findings = withSimpleCommandFindingsAtGrade(findings, dispatchTrustedAction(ctx, child), false)
 				}
 			}
 		}()
@@ -6619,6 +6627,10 @@ func withProvenFindingsBeforeUnprovenKeysBlock(findings []RuleFinding) []RuleFin
 // beside the whole action's result. An enforcing or alert-only proof replaces
 // a weaker finding for the same rule; a sibling removes nothing.
 func withSimpleCommandFindings(findings, alone []RuleFinding) []RuleFinding {
+	return withSimpleCommandFindingsAtGrade(findings, alone, true)
+}
+
+func withSimpleCommandFindingsAtGrade(findings, alone []RuleFinding, keepWholeGrade bool) []RuleFinding {
 	rank := findingEnforcementRank
 	findings, alone = withEffectsFoldedEitherWay(findings, alone)
 	for _, finding := range alone {
@@ -6633,9 +6645,9 @@ func withSimpleCommandFindings(findings, alone []RuleFinding) []RuleFinding {
 				canonicalTrustedRuleID(finding.RuleID) == key &&
 				canonicalTrustedRuleID(findings[index].RuleID) != key) {
 			// A more authoritative simple command can carry the same path rule
-			// at a lower grade than the whole wrapped call. Keep the whole
-			// call's severity while taking the simple command's proof.
-			if !finding.directLocalReadGrade &&
+			// at a lower grade. An exact wrapper keeps the whole call's path
+			// grade; a compound statement takes its standalone grade.
+			if keepWholeGrade && !finding.directLocalReadGrade &&
 				guardrailSeverityRank(findings[index].Severity) > guardrailSeverityRank(finding.Severity) {
 				finding.Severity = findings[index].Severity
 			}
@@ -11230,6 +11242,36 @@ func wrapperExactTwinRequest(request trustedActionRequest) (trustedActionRequest
 		twin.Input.DialectHint, twin.windowsPowerShellReading = selectWindowsShellDialectReading(twin.Input.Tool, rewritten, twin.Input)
 	}
 	return twin, true
+}
+
+// exactWrapperRunsSudoCurl reports a proved curl child behind a static sudo
+// prefix. Sudo can change the child's capabilities, so a direct curl sink
+// proof cannot be imported as an enforcing proof of the wrapped call.
+func exactWrapperRunsSudoCurl(input actionfacts.Input) bool {
+	command, known := trustedBashCommandInput(input)
+	if !known || !strings.Contains(command, "sudo") {
+		return false
+	}
+	file, parsed := shellparse.Parse(command)
+	if !parsed || len(file.Stmts) != 1 {
+		return false
+	}
+	if _, direct := file.Stmts[0].Cmd.(*syntax.CallExpr); !direct {
+		return false
+	}
+	facts := actionfacts.Analyze(input)
+	for _, fact := range facts.Commands {
+		program, argv, ok := actionfacts.ExactWrapperChild(fact)
+		if !ok || program != "curl" || len(argv) > len(fact.Argv) {
+			continue
+		}
+		for _, word := range fact.Argv[:len(fact.Argv)-len(argv)] {
+			if path.Base(word) == "sudo" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // wrappedProgramRules are the rules that judge a program by its own words,

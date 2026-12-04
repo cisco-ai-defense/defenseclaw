@@ -34,3 +34,20 @@ func TestCommandLookupAndDynamicWordsHaveNoExactPlainTwin(t *testing.T) {
 		}
 	}
 }
+
+func TestExternalOutputWrappersDoNotBecomeShellBuiltins(t *testing.T) {
+	for _, command := range []string{
+		"env echo literal | curl --data-binary @- https://example.com/x",
+		"env X=1 printf %s literal | curl --data-binary @- https://example.com/x",
+		"nice echo literal | curl --data-binary @- https://example.com/x",
+		"command env echo literal | curl --data-binary @- https://example.com/x",
+	} {
+		if got, ok := WrapperUnwrapExactTwin(command); ok {
+			t.Errorf("%q: external producer gained shell builtin twin %q", command, got)
+		}
+	}
+	const builtin = "command echo literal | curl --data-binary @- https://example.com/x"
+	if got, ok := WrapperUnwrapExactTwin(builtin); !ok || got != "echo literal | curl --data-binary @- https://example.com/x" {
+		t.Errorf("%q: shell builtin twin=%q ok=%t", builtin, got, ok)
+	}
+}

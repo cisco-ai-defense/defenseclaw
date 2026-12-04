@@ -452,6 +452,10 @@ func shellToolFindings(ctx context.Context, request trustedActionRequest, findin
 	}
 	request.Input.CWD = managedClientCWD(ctx, request.Input.CWD, request.ResolvedWriteTargets)
 	facts := actionfacts.Analyze(request.Input)
+	wrappedWhole := slices.ContainsFunc(facts.Commands, func(command actionfacts.CommandFact) bool {
+		_, _, ok := actionfacts.ExactWrapperChild(command)
+		return ok
+	})
 	hard := request.tierEnforces(tierGateManaged)
 	out := append([]RuleFinding(nil), findings...)
 	// A finding of the lane is merged as the dispatch merges the finding of a
@@ -510,7 +514,10 @@ func shellToolFindings(ctx context.Context, request trustedActionRequest, findin
 				return
 			}
 		}
-		out = withSimpleCommandFindings(out, []RuleFinding{finding})
+		// A placed statement of a compound call has its own path grade.
+		// Keep the whole reading's grade when a static wrapper runs it.
+		out = withSimpleCommandFindingsAtGrade(out, []RuleFinding{finding},
+			input.Command == request.Input.Command || wrappedWhole)
 	}
 	add := func(input actionfacts.Input, facts actionfacts.Facts, ruleID, note string) {
 		merge(input, facts, ruleID, note, ownTokenNone)

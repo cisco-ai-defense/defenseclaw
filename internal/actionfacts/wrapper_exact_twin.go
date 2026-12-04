@@ -126,6 +126,15 @@ func WrapperUnwrapExactTwin(command string) (twin string, ok bool) {
 		if !exact {
 			return true
 		}
+		child := commandProgram(projectPOSIXWord(call.Args[index]).Value)
+		if (child == "echo" || child == "printf") && slices.ContainsFunc(call.Args[:index], func(word *syntax.Word) bool {
+			name := wrapperProgramName(projectPOSIXWord(word).Value)
+			return prefixWrapperPrograms[name] && name != "command"
+		}) {
+			// An external runner invokes an executable, not Bash's builtin.
+			// Its stdout is not the builtin's exact literal output proof.
+			return true
+		}
 		start, end := int(call.Args[0].Pos().Offset()), int(call.Args[index].Pos().Offset())
 		if start >= 0 && end > start && end <= len(command) {
 			edits = append(edits, edit{start: start, end: end})
