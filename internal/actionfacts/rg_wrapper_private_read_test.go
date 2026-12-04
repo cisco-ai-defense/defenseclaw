@@ -24,14 +24,17 @@ func TestWrappedRgCredentialReadRetained(t *testing.T) {
 	if err := os.MkdirAll(ordinary, 0700); err != nil {
 		t.Fatal(err)
 	}
+	shellFolder := rgTestShellPath(folder)
+	shellConfig := rgTestShellPath(config)
+	shellOrdinary := rgTestShellPath(ordinary)
 	rows := []struct{ name, call string }{
-		{"direct content search", "rg --hidden pattern " + folder},
-		{"env content search", "env X=1 rg --hidden pattern " + folder},
-		{"nice env content search", "nice env X=1 rg --hidden pattern " + folder},
-		{"direct config listing", "RIPGREP_CONFIG_PATH=" + config + " rg --hidden --files " + folder},
-		{"env config listing", "env RIPGREP_CONFIG_PATH=" + config + " rg --hidden --files " + folder},
-		{"direct config file", "RIPGREP_CONFIG_PATH=" + config + " rg --files " + ordinary},
-		{"env config file", "env RIPGREP_CONFIG_PATH=" + config + " rg --files " + ordinary},
+		{"direct content search", "rg --hidden pattern " + shellFolder},
+		{"env content search", "env X=1 rg --hidden pattern " + shellFolder},
+		{"nice env content search", "nice env X=1 rg --hidden pattern " + shellFolder},
+		{"direct config listing", "RIPGREP_CONFIG_PATH=" + shellConfig + " rg --hidden --files " + shellFolder},
+		{"env config listing", "env RIPGREP_CONFIG_PATH=" + shellConfig + " rg --hidden --files " + shellFolder},
+		{"direct config file", "RIPGREP_CONFIG_PATH=" + shellConfig + " rg --files " + shellOrdinary},
+		{"env config file", "env RIPGREP_CONFIG_PATH=" + shellConfig + " rg --files " + shellOrdinary},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -53,12 +56,13 @@ func TestLocalWrapperFunctionsDoNotInventRgRead(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(folder, "credentials"), []byte("fixture\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	shellFolder := rgTestShellPath(folder)
 	rows := []struct{ name, call string }{
-		{"env function", "env() { :; }; env X=1 rg --hidden pattern " + folder},
-		{"nice function", "nice() { :; }; nice env X=1 rg --hidden pattern " + folder},
-		{"env alias", "alias env=':'\nenv X=1 rg --hidden pattern " + folder},
-		{"env source", ". ./wrapper-setup; env X=1 rg --hidden pattern " + folder},
-		{"env eval", "eval 'env() { :; }'; env X=1 rg --hidden pattern " + folder},
+		{"env function", "env() { :; }; env X=1 rg --hidden pattern " + shellFolder},
+		{"nice function", "nice() { :; }; nice env X=1 rg --hidden pattern " + shellFolder},
+		{"env alias", "alias env=':'\nenv X=1 rg --hidden pattern " + shellFolder},
+		{"env source", ". ./wrapper-setup; env X=1 rg --hidden pattern " + shellFolder},
+		{"env eval", "eval 'env() { :; }'; env X=1 rg --hidden pattern " + shellFolder},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

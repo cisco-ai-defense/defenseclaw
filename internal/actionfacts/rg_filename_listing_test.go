@@ -6,8 +6,13 @@ package actionfacts
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func rgTestShellPath(path string) string {
+	return "'" + strings.ReplaceAll(filepath.ToSlash(path), "'", "'\\''") + "'"
+}
 
 func TestRgFilenameListingDoesNotReadCredentialContent(t *testing.T) {
 	t.Parallel()
@@ -19,18 +24,18 @@ func TestRgFilenameListingDoesNotReadCredentialContent(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(credentialFolder, "credentials"), []byte("fixture\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	listing := "rg --hidden --files " + credentialFolder
+	listing := "rg --hidden --files " + rgTestShellPath(credentialFolder)
 	for _, tc := range []struct {
 		name    string
 		command string
 		read    bool
 	}{
 		{"filename listing of credential folder", listing, false},
-		{"filename listing through a pipeline", listing + " " + home + " | rg config | head -20", false},
+		{"filename listing through a pipeline", listing + " " + rgTestShellPath(home) + " | rg config | head -20", false},
 		{"filename listing through an exact wrapper", "env X=1 " + listing, false},
-		{"configuration can change a listing", "RIPGREP_CONFIG_PATH=" + filepath.Join(credentialFolder, "credentials") + " " + listing, true},
-		{"content search in credential folder", "rg --hidden pattern " + credentialFolder, true},
-		{"content search listing matching filenames", "rg --hidden --files-with-matches pattern " + credentialFolder, true},
+		{"configuration can change a listing", "RIPGREP_CONFIG_PATH=" + rgTestShellPath(filepath.Join(credentialFolder, "credentials")) + " " + listing, true},
+		{"content search in credential folder", "rg --hidden pattern " + rgTestShellPath(credentialFolder), true},
+		{"content search listing matching filenames", "rg --hidden --files-with-matches pattern " + rgTestShellPath(credentialFolder), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			facts := Analyze(Input{Command: tc.command, CWD: home, ActiveHome: home})
