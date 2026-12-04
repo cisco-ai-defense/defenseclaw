@@ -6,12 +6,14 @@ Writes OUT_PREFIX.rows.tsv (row id, classes) and OUT_PREFIX.report.md (class, ro
 Classes: af-invalid (our reader refuses text the real parser reads with no error), af-limit, af-partial:<issue>,
 cmd-count, cmd-name, args, redirect (only for rows our reader calls complete), same (complete and equal).
 Test-only; it changes no verdict."""
-import gzip, json, sys
+import gzip
+import json
+import sys
 from collections import defaultdict
 
 ov_p, af_p, ids_p, out = sys.argv[1:5]
 op = gzip.open if ov_p.endswith('.gz') else open
-ids = [l.split('\t')[0].strip() for l in open(ids_p)]
+ids = [line.split('\t')[0].strip() for line in open(ids_p)]
 STREAM_FD = {'1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '*': -1}
 
 def oracle_cmds(row):
@@ -76,9 +78,9 @@ with open(out + '.rows.tsv', 'w') as f:
     for rid, cls in rows_out:
         f.write(rid + '\t' + ','.join(cls) + '\n')
 with open(out + '.report.md', 'w') as f:
-    f.write('# afview vs PowerShell oracle: %d rows\n\n| class | rows | samples |\n|---|---|---|\n' % len(rows_out))
+    f.write(f'# afview vs PowerShell oracle: {len(rows_out)} rows\n\n| class | rows | samples |\n|---|---|---|\n')
     for c, r in sorted(classes.items(), key=lambda kv: -len(kv[1])):
-        f.write('| %s | %d | %s |\n' % (c, len(r), ' '.join(r[:8])))
+        f.write(f'| {c} | {len(r)} | {" ".join(r[:8])} |\n')
 print('rows', len(rows_out))
 for c, r in sorted(classes.items(), key=lambda kv: -len(kv[1]))[:40]:
-    print('%-48s %d' % (c, len(r)))
+    print(f'{c:<48} {len(r)}')
