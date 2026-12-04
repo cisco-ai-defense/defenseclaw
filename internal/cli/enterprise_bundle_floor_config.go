@@ -109,6 +109,8 @@ var newerConfigKeys = []struct {
 	{"enterprise.openshell.allow_downgrade", [3]int{1, 0, 11}},
 	{"ai_discovery.include_skill_content_hashes", [3]int{1, 0, 11}},
 	{"ai_discovery.include_skill_manifests", [3]int{1, 0, 11}},
+	{"ai_discovery.runtime.enable_file_drop_detection", [3]int{1, 0, 12}},
+	{"ai_discovery.runtime.file_drop_roots", [3]int{1, 0, 12}},
 	{"guardrail.include_hook_event_content", [3]int{1, 0, 11}},
 	{"notifications.substrate", [3]int{1, 0, 11}},
 	{"guardrail.connectors.*.cascade", [3]int{1, 0, 10}},
@@ -136,9 +138,9 @@ var floorCheckInstalledConfigBytes = func(env *enterpriseunix.Env) ([]byte, erro
 }
 
 // newerConfigDowngradeRefusal refuses installing version while the deployed
-// config.yaml sets a key that release does not have. A same or later
-// release, and a target that lacks none of the keys, pass without reading
-// the config; so does a host with no deployed config.yaml.
+// config.yaml sets a key or runtime plane that release does not support.
+// A target that supports all known keys and planes passes without reading
+// the config. A host with no deployed config.yaml also passes.
 func newerConfigDowngradeRefusal(env *enterpriseunix.Env, version string) error {
 	target, known := releaseNumber(version)
 	lacking := make([]string, 0, len(newerConfigKeys))
@@ -165,6 +167,16 @@ func newerConfigDowngradeRefusal(env *enterpriseunix.Env, version string) error 
 			"Fix or restore the managed config (%s ensure --config <file>), then install the older package again", err, version, gateway)
 	}
 	set := setConfigKeys(doc, lacking)
+	if !known || releaseBefore(target, [3]int{1, 0, 12}) {
+		config, _ := doc.(map[string]any)
+		discovery, _ := config["ai_discovery"].(map[string]any)
+		runtime, _ := discovery["runtime"].(map[string]any)
+		planes, _ := runtime["planes"].([]any)
+		if slices.Contains(planes, any("d")) {
+			set = append(set, "ai_discovery.runtime.planes entry d")
+			slices.Sort(set)
+		}
+	}
 	if len(set) == 0 {
 		return nil
 	}

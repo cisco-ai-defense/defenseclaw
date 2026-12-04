@@ -75,6 +75,7 @@ func (p windowsPlatform) Capabilities() map[Plane]Capability {
 			RequiresRoot: false,
 		},
 		PlaneC: p.planeC(),
+		PlaneD: runtimeVisibilityCapability(),
 	}
 }
 

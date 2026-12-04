@@ -176,8 +176,12 @@ func (h *Helper) note(err error) {
 
 // Processes asks the helper for the process table.
 func (h *Helper) Processes(ctx context.Context) ([]procprobe.Process, int, error) {
+	return h.readProcessTable(ctx, OpProcesses)
+}
+
+func (h *Helper) readProcessTable(ctx context.Context, op string) ([]procprobe.Process, int, error) {
 	var table ProcessTable
-	if err := h.request(ctx, OpProcesses, &table); err != nil {
+	if err := h.request(ctx, op, &table); err != nil {
 		return nil, 0, err
 	}
 	rows := make([]procprobe.Process, 0, len(table.Rows))

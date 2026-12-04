@@ -285,8 +285,10 @@ type Snapshot struct {
 	ScannedAt time.Time
 	// Findings are the findings at or above the reporting floor.
 	Findings []Finding
-	// Planes is every plane, always all three, healthy or not.
+	// Planes includes A–C and Plane D when explicitly selected.
 	Planes []PlaneHealth
+	// RuntimeVisibility is informational and appears only while Plane D is enabled.
+	RuntimeVisibility *RuntimeVisibility
 	// ProcessesObserved and ProcessesSkipped describe process-table coverage.
 	ProcessesObserved int
 	ProcessesSkipped  int

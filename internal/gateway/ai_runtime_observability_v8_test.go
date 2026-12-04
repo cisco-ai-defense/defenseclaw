@@ -141,6 +141,7 @@ func TestPlaneHealthAlwaysCarriesAMechanismOrAReason(t *testing.T) {
 		mechanism, reason string
 	}{
 		{"running names its mechanism", sensor.PlaneHealth{Plane: platform.PlaneA, Running: true, Mechanism: "ps(1)"}, "ps(1)", ""},
+		{"plane d reports its process source", sensor.PlaneHealth{Plane: platform.PlaneD, Running: true, Mechanism: "process snapshot"}, "process snapshot", ""},
 		{"blind names its reason", sensor.PlaneHealth{Plane: platform.PlaneC, Selected: true, Reason: "eslogger not found"}, "", "eslogger not found"},
 		{
 			"partial names both",
@@ -159,6 +160,9 @@ func TestPlaneHealthAlwaysCarriesAMechanismOrAReason(t *testing.T) {
 				t.Fatalf("%d plane_health records", len(records))
 			}
 			body := kernelRecordBody(t, records[0])
+			if body["defenseclaw.ai.runtime.plane"] != string(test.health.Plane) {
+				t.Fatalf("exported plane = %v, want %s", body["defenseclaw.ai.runtime.plane"], test.health.Plane)
+			}
 			mechanism, _ := body["defenseclaw.ai.runtime.plane_mechanism"].(string)
 			reason, _ := body["defenseclaw.ai.runtime.plane_reason"].(string)
 			if mechanism != test.mechanism || reason != test.reason || mechanism+reason == "" {

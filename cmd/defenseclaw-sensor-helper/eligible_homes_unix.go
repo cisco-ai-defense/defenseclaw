@@ -33,26 +33,26 @@ import (
 // Replaced by tests, which cannot create the root-owned record and config.
 var (
 	loadEligibleAccounts = enterprisehooks.LoadUnixEligibleAccounts
-	enrollmentModeFor    = standaloneEnrollmentMode
+	sensorConfigFor      = standaloneSensorConfig
 )
 
-// eligibleHomes is the homes of the accounts the enumerator found eligible,
+// eligibleFileScope returns the homes of accounts the enumerator found eligible,
 // as the guardian scans them (GAP-1092): every eligible account outside
 // manifest enrollment. Under manifest enrollment the enumerator is idle and
 // its record is what its last auto pass published, so only the accounts a
 // manifest target enrolls count (GAP-0761). Excluded, exempt and service
 // accounts never reach the record, and accounts whose home is untrusted are
 // kept apart from it (identity only), so neither is watched.
-func eligibleHomes(manifestPath string, manifest enterprisehooks.Manifest) ([]string, error) {
-	mode, err := enrollmentModeFor(manifestPath)
+func eligibleFileScope(manifestPath string, manifest enterprisehooks.Manifest) ([]string, []string, error) {
+	doc, _, err := sensorConfigFor(manifestPath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	accounts, err := loadEligibleAccounts(enterprisehooks.UnixEligibleAccountsPath(manifestPath))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if strings.EqualFold(strings.TrimSpace(mode), config.EnterpriseEnrollmentManifest) {
+	if strings.EqualFold(strings.TrimSpace(doc.Enterprise.Enrollment.Mode), config.EnterpriseEnrollmentManifest) {
 		// A target the administrator disabled enrolls nobody, as in
 		// manifestHomes; one that does not say is enabled (GAP-1488).
 		enabled := enterprisehooks.Manifest{Targets: slices.DeleteFunc(slices.Clone(manifest.Targets),
@@ -63,45 +63,60 @@ func eligibleHomes(manifestPath string, manifest enterprisehooks.Manifest) ([]st
 	for _, account := range accounts {
 		homes = append(homes, account.Home)
 	}
-	return homes, nil
+	return homes, doc.fileDropRoots(), nil
 }
 
-// standaloneEnrollmentMode reads enterprise.enrollment.mode from the
-// protected config of the standalone layout that manifestPath belongs to.
-// A manifest outside the layout, or a config that does not exist yet, is
-// the default (auto) mode.
-func standaloneEnrollmentMode(manifestPath string) (string, error) {
+func managedFileDropRoots(manifestPath string) ([]string, bool, error) {
+	doc, installed, err := sensorConfigFor(manifestPath)
+	return doc.fileDropRoots(), installed, err
+}
+
+type sensorConfigDocument struct {
+	Enterprise struct {
+		Enrollment struct {
+			Mode string `yaml:"mode"`
+		} `yaml:"enrollment"`
+	} `yaml:"enterprise"`
+	AIDiscovery struct {
+		Runtime config.AIRuntimeConfig `yaml:"runtime"`
+	} `yaml:"ai_discovery"`
+}
+
+func (d sensorConfigDocument) fileDropRoots() []string {
+	if d.AIDiscovery.Runtime.EffectiveFileDropDetection() {
+		return d.AIDiscovery.Runtime.FileDropRoots
+	}
+	return nil
+}
+
+// standaloneSensorConfig reads the protected config only for the installed
+// manifest. An absent config keeps the default enrollment and file scope.
+func standaloneSensorConfig(manifestPath string) (sensorConfigDocument, bool, error) {
+	var doc sensorConfigDocument
 	layout, err := managed.StandaloneLayoutFor(runtime.GOOS)
 	if err != nil || filepath.Clean(manifestPath) != layout.ManifestPath {
-		return "", nil
+		return doc, false, nil
 	}
 	if _, err := os.Lstat(layout.ConfigPath); errors.Is(err, os.ErrNotExist) {
-		return "", nil
+		return doc, true, nil
 	}
 	if err := managed.ValidateTrustedConfigPath(layout.ConfigPath); err != nil {
-		return "", err
+		return doc, true, err
 	}
 	file, err := os.Open(layout.ConfigPath)
 	if err != nil {
-		return "", err
+		return doc, true, err
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, manifestLimit+1))
 	if err != nil {
-		return "", err
+		return doc, true, err
 	}
 	if len(data) > manifestLimit {
-		return "", fmt.Errorf("managed config exceeds %d bytes", manifestLimit)
-	}
-	var doc struct {
-		Enterprise struct {
-			Enrollment struct {
-				Mode string `yaml:"mode"`
-			} `yaml:"enrollment"`
-		} `yaml:"enterprise"`
+		return doc, true, fmt.Errorf("managed config exceeds %d bytes", manifestLimit)
 	}
 	if err := yaml.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &doc); err != nil {
-		return "", fmt.Errorf("parse managed config: %w", err)
+		return doc, true, errors.New("parse managed sensor configuration")
 	}
-	return doc.Enterprise.Enrollment.Mode, nil
+	return doc, true, nil
 }

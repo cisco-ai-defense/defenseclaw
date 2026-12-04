@@ -156,6 +156,7 @@ type ProcessFacts struct {
 	Exe     string
 	Cmdline string
 	User    string
+	UserSID string
 	// UID and AUID are nil when the backend did not report them.
 	UID     *int
 	AUID    *int
@@ -170,7 +171,7 @@ func (r *processRecord) facts() ProcessFacts {
 	}
 	facts := ProcessFacts{
 		PID: r.pid, ExecID: r.execID, Name: r.name, Exe: r.exe, Cmdline: r.cmdline,
-		User: r.user, UID: copyInt(r.uid), AUID: copyInt(r.auid), Agent: r.agent,
+		User: r.user, UserSID: r.ownerSID, UID: copyInt(r.uid), AUID: copyInt(r.auid), Agent: r.agent,
 	}
 	if !r.start.IsZero() {
 		facts.StartNS = r.start.UnixNano()
@@ -348,12 +349,15 @@ func (t *Tracker) ObserveProcessTable(rows []ProcessRow) {
 			if existing.ppid <= 0 {
 				existing.ppid = row.PPID
 			}
+			if existing.uid == nil && row.UID != nil && !row.Start.IsZero() && existing.start.Equal(row.Start) {
+				existing.uid = copyInt(row.UID)
+			}
 			if existing.start.IsZero() && !row.Start.IsZero() {
 				existing.start = row.Start
 			}
 			continue
 		}
-		e := ExecObservation{PID: row.PID, PPID: row.PPID, Name: row.Name, Cmdline: row.Cmdline,
+		e := ExecObservation{PID: row.PID, PPID: row.PPID, Name: row.Name, Cmdline: row.Cmdline, UID: row.UID,
 			Created: Creation{SID: row.UserSID}}
 		if record := t.recordLocked(e, row.Start, true); record != nil {
 			learnt = append(learnt, record)
@@ -385,6 +389,8 @@ type ProcessRow struct {
 	Cmdline string
 	// Start is when the kernel created the process, zero when unknown.
 	Start time.Time
+	// UID comes from the same kernel snapshot as Start when available.
+	UID *int
 	// UserSID is the Windows account the poll read for the process, empty
 	// when it read none. A record a poll found first then knows its owner,
 	// so a creation event naming another account on its pid is a new
@@ -453,6 +459,9 @@ func (t *Tracker) recordLocked(e ExecObservation, start time.Time, inferResponsi
 		existing.uid, existing.auid = copyInt(e.UID), copyInt(e.AUID)
 		existing.execID, existing.aliases, existing.parentExecID = "", nil, ""
 	} else {
+		// A process-table UID can fill missing evidence on an exact native
+		// birth match. It cannot replace a known UID.
+		sameNativeStart := !start.IsZero() && existing.start.Equal(start)
 		if existing.start.IsZero() && !start.IsZero() {
 			// Learn the real start without changing the key of a live
 			// session first seen while its creation time was unavailable.
@@ -473,7 +482,7 @@ func (t *Tracker) recordLocked(e ExecObservation, start time.Time, inferResponsi
 		if e.User != "" {
 			existing.user = e.User
 		}
-		if e.UID != nil {
+		if e.UID != nil && (!inferResponsible || (existing.uid == nil && sameNativeStart)) {
 			existing.uid = copyInt(e.UID)
 		}
 		if e.AUID != nil {
@@ -839,6 +848,11 @@ type Lineage struct {
 	// SessionRoot is the outermost ancestor of Root that carries Root's
 	// agent identity, so the forks and self-execs of one agent share it.
 	SessionRoot ProcessFacts
+	// SessionInstance distinguishes two launches that reused a root PID.
+	SessionInstance uint64
+	// ActorInstance is the event process, captured with its lineage under
+	// one tracker lock so a process poll cannot change one without the other.
+	ActorInstance Instance
 	// Child is Root's direct child on the path down to the process -- the
 	// process an agent started for a tool call -- or the zero value when the
 	// process is the agent itself.
@@ -850,7 +864,8 @@ type Lineage struct {
 func (t *Tracker) Lineage(pid int, execID string) (Lineage, bool) {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	found, ok := t.walkLocked(t.lookupLocked(pid, execID))
+	actor := t.lookupLocked(pid, execID)
+	found, ok := t.walkLocked(actor)
 	if !ok {
 		return Lineage{}, false
 	}
@@ -860,7 +875,8 @@ func (t *Tracker) Lineage(pid int, execID string) (Lineage, bool) {
 	}
 	return Lineage{
 		Attribution: found.Attribution, Root: found.root.facts(),
-		SessionRoot: session.facts(), Child: found.child.facts(),
+		SessionRoot: session.facts(), SessionInstance: session.instance, Child: found.child.facts(),
+		ActorInstance: Instance{Start: actor.start, Born: actor.bornAt, ID: actor.instance},
 	}, true
 }
 

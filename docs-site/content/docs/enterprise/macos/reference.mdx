@@ -151,9 +151,8 @@ gateway checks the grant every ten minutes.
 
 ## AI Discovery Plane C (Endpoint Security)
 
-AI Discovery runtime detection has three planes: A watches inference compute, B
-attributes network traffic and C records agent actions from kernel events
-([Runtime planes](/docs/ai-discovery)).
+Plane C records agent actions from kernel events. See [Runtime planes](/docs/ai-discovery/runtime)
+for the other AI Discovery signals and their requirements.
 
 On macOS, Plane C (`ai_discovery.runtime.enable_host_plane: true` with `c` in
 `ai_discovery.runtime.planes`) reads process and file events through Apple's
@@ -168,6 +167,10 @@ process and it is the binary that needs Full Disk Access.
 
 A detached child of a terminal-launched agent can stay unattributed after it is
 reparented to PID 1.
+
+The managed helper uses its existing Full Disk Access grant for opt-in
+[file-drop detection](/docs/ai-discovery/runtime#local-file-drop-detection-preview).
+Check runtime status for coverage after upgrading the gateway and sensor helper.
 
 Grant the access with a PPPC payload (`com.apple.TCC.configuration-profile-policy`):
 

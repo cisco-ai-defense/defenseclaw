@@ -42,8 +42,9 @@ import (
 // source (GAP-1418), so the gap shows in status instead of being papered
 // over here.
 type helperPlaneSource struct {
-	helper *Helper
-	buffer *plane.Buffer
+	helper         *Helper
+	buffer         *plane.Buffer
+	fileDropAccess bool
 
 	mu       sync.Mutex
 	coverage plane.Coverage
@@ -52,44 +53,66 @@ type helperPlaneSource struct {
 	wg       sync.WaitGroup
 }
 
+// EnableFileDropAccess requests the optional metadata on the next Start.
+func (s *helperPlaneSource) EnableFileDropAccess() { s.fileDropAccess = true }
+
 // Start opens the subscription and reads the coverage frame.
 func (s *helperPlaneSource) Start(ctx context.Context) error {
-	conn, err := s.helper.dialer(ctx)
+	op := OpEvents
+	if s.fileDropAccess {
+		op = OpEventsWithFileAccess
+	}
+	conn, coverage, err := s.openStream(ctx, op)
+	if op == OpEventsWithFileAccess && errors.Is(err, errHelperLacksOp) {
+		// Old helpers and other acquisition backends still serve Plane C.
+		conn, coverage, err = s.openStream(ctx, OpEvents)
+	}
 	if err != nil {
 		return err
-	}
-	// The handshake waits up to responseDeadline for a helper that is still
-	// starting; a caller that gives up must not be held for it.
-	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
-	if err := writeFrame(conn, Request{
-		Version: protocolVersion, Op: OpEvents,
-	}, requestDeadline); err != nil {
-		_ = conn.Close()
-		return err
-	}
-	var header Response
-	if err := readFrame(conn, &header, responseDeadline); err != nil {
-		_ = conn.Close()
-		return fmt.Errorf("acquire: read event stream header: %w", err)
-	}
-	if header.Error != "" {
-		_ = conn.Close()
-		return fmt.Errorf("acquire: helper refused the event stream: %s", header.Error)
-	}
-	var frame eventStreamFrame
-	if err := json.Unmarshal(header.Body, &frame); err != nil || frame.Coverage == nil {
-		_ = conn.Close()
-		return errors.New("acquire: helper opened an event stream without stating its coverage")
 	}
 
 	s.mu.Lock()
 	s.conn = conn
-	s.coverage = decodeCoverage(*frame.Coverage)
+	s.coverage = coverage
 	s.mu.Unlock()
 
 	s.wg.Add(1)
 	go func() { defer s.wg.Done(); s.drain(ctx, conn) }()
 	return nil
+}
+
+func (s *helperPlaneSource) openStream(ctx context.Context, op string) (net.Conn, plane.Coverage, error) {
+	conn, err := s.helper.dialer(ctx)
+	if err != nil {
+		return nil, plane.Coverage{}, err
+	}
+	// The handshake waits up to responseDeadline for a helper that is still
+	// starting; a caller that gives up must not be held for it.
+	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
+	if err := writeFrame(conn, Request{
+		Version: protocolVersion, Op: op,
+	}, requestDeadline); err != nil {
+		_ = conn.Close()
+		return nil, plane.Coverage{}, err
+	}
+	var header Response
+	if err := readFrame(conn, &header, responseDeadline); err != nil {
+		_ = conn.Close()
+		return nil, plane.Coverage{}, fmt.Errorf("acquire: read event stream header: %w", err)
+	}
+	if header.Error != "" {
+		_ = conn.Close()
+		if header.Error == errUnsupportedOperation {
+			return nil, plane.Coverage{}, fmt.Errorf("%w: %s", errHelperLacksOp, op)
+		}
+		return nil, plane.Coverage{}, fmt.Errorf("acquire: helper refused the event stream: %s", header.Error)
+	}
+	var frame eventStreamFrame
+	if err := json.Unmarshal(header.Body, &frame); err != nil || frame.Coverage == nil {
+		_ = conn.Close()
+		return nil, plane.Coverage{}, errors.New("acquire: helper opened an event stream without stating its coverage")
+	}
+	return conn, decodeCoverage(*frame.Coverage), nil
 }
 
 // drain reads event frames until the stream ends. A coverage-only frame

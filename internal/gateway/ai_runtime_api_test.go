@@ -143,6 +143,27 @@ func TestRenderCarriesCoverageAndCorrelationAlongsideFindings(t *testing.T) {
 	}
 }
 
+func TestAIRuntimeVisibilityProjection(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1_700_000_000, 0).UTC()
+	instance := sensor.RuntimeInstance{PID: 42, Name: "codex", Basis: "executable",
+		StartedAt: now.Add(-time.Minute), LastSeen: now}
+	rendered := renderAIRuntimeSnapshot(sensor.Snapshot{
+		RuntimeVisibility: &sensor.RuntimeVisibility{
+			Observed: []sensor.RuntimeInstance{instance},
+			Entered:  []sensor.RuntimeInstance{instance},
+		},
+		Planes: []sensor.PlaneHealth{{Plane: platform.PlaneD, Available: true, Running: true}},
+	})
+	if got := rendered.RuntimeVisibility; got == nil || len(got.Observed) != 1 ||
+		got.Observed[0] != instance || len(got.Entered) != 1 {
+		t.Fatalf("runtime visibility = %+v", got)
+	}
+	if len(rendered.Findings) != 0 || len(rendered.Planes) != 1 || rendered.Planes[0].Plane != "d" {
+		t.Fatalf("runtime response = %+v", rendered)
+	}
+}
+
 // TestDetachAIRuntimeRemovesTheCapabilityNotJustTheLabel pins the disable
 // path. On a hot reload from enabled to disabled the poll loop stops, but the
 // service pointer used to stay reachable: GET kept reporting the planes

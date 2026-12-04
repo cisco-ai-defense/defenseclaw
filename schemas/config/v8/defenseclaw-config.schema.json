@@ -3794,22 +3794,39 @@
         },
         "planes": {
           "type": "array",
-          "maxItems": 3,
+          "maxItems": 4,
           "uniqueItems": true,
           "items": {
             "type": "string",
             "enum": [
               "a",
               "b",
-              "c"
+              "c",
+              "d"
             ]
           },
-          "description": "Empty means a and b. Plane c additionally requires enable_host_plane; selecting it without that opt-in is ignored."
+          "description": "Empty means a and b, plus c when enable_host_plane is set. Selecting c requires that host-plane opt-in. Plane d (agent runtime visibility) requires explicit selection."
         },
         "enable_host_plane": {
           "type": "boolean",
           "default": false,
           "description": "Explicit opt-in for kernel process, file, and identity events. Every host-plane signal is gated on an AI agent appearing in the process lineage."
+        },
+        "enable_file_drop_detection": {
+          "type": "boolean",
+          "default": false,
+          "description": "Detect file drops using host file observations. Requires runtime discovery and selection of Plane C with enable_host_plane set."
+        },
+        "file_drop_roots": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "description": "Additional private, account-owned temporary directories for opt-in macOS or Linux file-drop detection. The sensor validates each absolute directory before observing it. Managed helpers use the protected local configuration."
         },
         "dns_capture": {
           "type": "boolean",

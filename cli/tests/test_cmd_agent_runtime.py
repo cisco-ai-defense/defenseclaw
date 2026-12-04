@@ -149,6 +149,29 @@ def test_scan_polls_rather_than_reading_the_last_snapshot(stub_client: _StubClie
     assert stub_client.scanned is True
 
 
+def test_status_reports_runtime_visibility(stub_client: _StubClient) -> None:
+    visibility = {
+        "observed": [{"pid": 42, "name": "codex", "basis": "executable"}],
+        "entered": [],
+        "partial": True,
+        "lifecycle": {
+            "sources": {
+                "connector_hook": {"agent_started": 2, "agent_finished": 1, "tool_finished": 2},
+                "host_process": {"tool_started": 3, "tool_finished": 1},
+            },
+            "details_available": False,
+        },
+    }
+    stub_client.payload["runtime_visibility"] = visibility
+    text = _invoke("status")
+    assert text.exit_code == 0, text.output
+    assert "1 observed, 0 newly observed, 0 left (partial coverage)" in text.output
+    assert "agents 2 started, 1 finished | tools 3 started, 3 finished" in text.output
+    machine = _invoke("status", "--json")
+    assert machine.exit_code == 0, machine.output
+    assert json.loads(machine.output)["runtime_visibility"] == visibility
+
+
 def test_disabled_planes_are_reported_not_errored(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         cmd_agent, "_usage_client",
@@ -273,6 +296,23 @@ def test_runtime_enable_preserves_existing_host_plane_when_flag_is_omitted(
     assert cfg.ai_discovery.runtime.planes == ["a", "b", "c"]
     assert cfg.ai_discovery.runtime.enable_host_plane is True
     assert not restart_spy.calls
+
+
+def test_runtime_visibility_is_explicit_and_preserved(
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = _config_with_runtime(tmp_path, monkeypatch)
+    runtime = cfg.ai_discovery.runtime
+    for flag, expected in [
+        ("--enable-runtime-visibility", ["a", "b", "d"]),
+        (None, ["a", "b", "d"]),
+        ("--no-enable-runtime-visibility", ["a", "b"]),
+    ]:
+        options = [flag] if flag is not None else []
+        result = _invoke("enable", "--yes", "--no-restart", *options)
+        assert result.exit_code == 0, result.output
+        assert runtime.planes == expected
 
 
 def test_runtime_no_restart_says_the_change_is_not_live(

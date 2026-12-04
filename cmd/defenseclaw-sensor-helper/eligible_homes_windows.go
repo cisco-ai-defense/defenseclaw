@@ -12,6 +12,9 @@ package main
 
 import "github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
 
-// eligibleHomes adds nothing on Windows: the Windows Plane C source does
-// not watch per-user homes.
-func eligibleHomes(string, enterprisehooks.Manifest) ([]string, error) { return nil, nil }
+// eligibleFileScope adds nothing from the Unix enrollment manifest on Windows.
+func eligibleFileScope(string, enterprisehooks.Manifest) ([]string, []string, error) {
+	return nil, nil, nil
+}
+
+func managedFileDropRoots(string) ([]string, bool, error) { return nil, false, nil }
