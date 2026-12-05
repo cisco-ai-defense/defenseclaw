@@ -69,7 +69,8 @@ type RenderedGateway struct {
 	VMSandboxUID, VMSandboxGID int64
 	// TelemetryEnabled lets OpenShell send its own anonymous usage
 	// telemetry; off unless the organization's sandbox floor allows it.
-	TelemetryEnabled bool
+	TelemetryEnabled                                                    bool
+	DefaultImage, SupervisorImage, SandboxRuntimeImage, ImagePullPolicy string
 	// DefaultDockerNamespaceBridge renders a docker driver without a
 	// sandbox_label, the 1.0.1 render: its sandboxes live in OpenShell's
 	// default namespace (GatewayDefaultNamespaceTOMLFile). 1.0.1 upgrade
@@ -157,6 +158,9 @@ func (r RenderedGateway) Validate() error {
 	if r.DriverDir != "" && !filepath.IsAbs(r.DriverDir) {
 		return fmt.Errorf("openshell: driver_dir %q is not absolute", r.DriverDir)
 	}
+	if r.ImagePullPolicy != "" && r.ImagePullPolicy != "always" && r.ImagePullPolicy != "if_not_present" && r.ImagePullPolicy != "never" {
+		return fmt.Errorf("openshell: image_pull_policy %q is invalid", r.ImagePullPolicy)
+	}
 	return nil
 }
 
@@ -188,10 +192,14 @@ type renderedVMDriver struct {
 // needs as much as any other (GAP-0449). SandboxLabel is the sandbox
 // namespace of every Docker object the driver makes (ManagedDockerNamespace).
 type renderedDockerDriver struct {
-	AllowDriverConfig bool   `toml:"allow_driver_config"`
-	EnableBindMounts  bool   `toml:"enable_bind_mounts"`
-	SandboxLabel      string `toml:"sandbox_label,omitempty"`
-	ResourceAdmission struct {
+	AllowDriverConfig   bool   `toml:"allow_driver_config"`
+	EnableBindMounts    bool   `toml:"enable_bind_mounts"`
+	SandboxLabel        string `toml:"sandbox_label,omitempty"`
+	DefaultImage        string `toml:"default_image,omitempty"`
+	SupervisorImage     string `toml:"supervisor_image,omitempty"`
+	SandboxRuntimeImage string `toml:"sandbox_runtime_image,omitempty"`
+	ImagePullPolicy     string `toml:"image_pull_policy,omitempty"`
+	ResourceAdmission   struct {
 		Enabled bool `toml:"enabled"`
 	} `toml:"resource_admission"`
 }
@@ -213,7 +221,8 @@ func (r RenderedGateway) TOML() ([]byte, error) {
 		if r.DefaultDockerNamespaceBridge {
 			label = "" // OpenShell's default namespace, as 1.0.1 rendered it
 		}
-		doc.OpenShell.Drivers = &renderedDrivers{Docker: &renderedDockerDriver{AllowDriverConfig: true, EnableBindMounts: true, SandboxLabel: label}}
+		doc.OpenShell.Drivers = &renderedDrivers{Docker: &renderedDockerDriver{AllowDriverConfig: true, EnableBindMounts: true, SandboxLabel: label,
+			DefaultImage: r.DefaultImage, SupervisorImage: r.SupervisorImage, SandboxRuntimeImage: r.SandboxRuntimeImage, ImagePullPolicy: r.ImagePullPolicy}}
 	}
 	body, err := toml.Marshal(doc)
 	if err != nil {
@@ -346,7 +355,9 @@ func ParseRenderedGateway(tomlData, envData []byte) (RenderedGateway, error) {
 		r.DriverDir, r.VMSandboxUID, r.VMSandboxGID = vm.DriverDir, vm.SandboxUID, vm.SandboxGID
 	}
 	if doc.OpenShell.Drivers != nil && doc.OpenShell.Drivers.Docker != nil {
-		r.DefaultDockerNamespaceBridge = strings.TrimSpace(doc.OpenShell.Drivers.Docker.SandboxLabel) == ""
+		d := doc.OpenShell.Drivers.Docker
+		r.DefaultDockerNamespaceBridge = strings.TrimSpace(d.SandboxLabel) == ""
+		r.DefaultImage, r.SupervisorImage, r.SandboxRuntimeImage, r.ImagePullPolicy = d.DefaultImage, d.SupervisorImage, d.SandboxRuntimeImage, d.ImagePullPolicy
 	}
 	if v, ok := parseEnvFile(envData)[EnvTelemetryEnabled]; ok {
 		if b, err := strconv.ParseBool(strings.TrimSpace(v)); err == nil {
@@ -402,6 +413,10 @@ func (s *GatewayConfigState) Drift(want RenderedGateway) []SettingDrift {
 			have = DefaultDockerNamespace
 		}
 		add("Docker sandbox namespace", want.dockerNamespace(), have)
+		add("Docker default image", want.DefaultImage, s.docker.DefaultImage)
+		add("Docker supervisor image", want.SupervisorImage, s.docker.SupervisorImage)
+		add("Docker sandbox runtime image", want.SandboxRuntimeImage, s.docker.SandboxRuntimeImage)
+		add("Docker image pull policy", want.ImagePullPolicy, s.docker.ImagePullPolicy)
 	}
 	add("OpenShell telemetry", strconv.FormatBool(want.TelemetryEnabled), strconv.FormatBool(s.TelemetryEnabled()))
 	return drift

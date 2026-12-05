@@ -37,6 +37,8 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -87,10 +89,14 @@ var ErrUnknownContract = harness.ErrUnknownContract
 // BuildSpec is every input of one overlay image.
 type BuildSpec struct {
 	Harness *harness.Spec
+	// StagedClaude is the pinned vendor executable imported by stage-images.
+	// Offline requires it for a Claude Code build.
+	StagedClaude []byte
+	Offline      bool
 	// HarnessVersion defaults to Harness.DefaultVersion.
 	HarnessVersion string
 	// BaseImage defaults to openshell.DefaultBaseImage and must be
-	// digest-pinned.
+	// digest-pinned or an immutable local image ID.
 	BaseImage string
 	// UID/GID are the sandbox run-as identity (the host user in mount mode);
 	// /sandbox is chowned to them. Root is refused.
@@ -187,7 +193,7 @@ type Context struct {
 }
 
 var (
-	digestRE     = lazyregexp.New(`^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$`)
+	digestRE     = lazyregexp.New(`^(?:[a-z0-9][a-z0-9._/:-]*@)?sha256:[0-9a-f]{64}$`)
 	repositoryRE = lazyregexp.New(`^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$`)
 	versionRE    = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$`)
 	safePathRE   = lazyregexp.New(`^/[A-Za-z0-9._/-]+$`)
@@ -208,8 +214,7 @@ func NewContext(spec BuildSpec) (*Context, error) {
 		spec.BaseImage = openshell.DefaultBaseImage
 	}
 	if !digestRE.MatchString(spec.BaseImage) {
-		return nil, fmt.Errorf("openshell image: base image %q is not digest-pinned: name it name@sha256:<digest>; "+
-			"for an image built on this computer the digest is its image ID (docker image inspect --format '{{.Id}}' <image>)", spec.BaseImage)
+		return nil, fmt.Errorf("openshell image: base image %q is not digest-pinned: name it name@sha256:<digest> or use its local sha256 image ID (docker image inspect --format '{{.Id}}' <image>)", spec.BaseImage)
 	}
 	if spec.Repository == "" {
 		spec.Repository = DefaultRepository
@@ -248,6 +253,16 @@ func NewContext(spec BuildSpec) (*Context, error) {
 	steps, err := spec.Harness.InstallSteps(version)
 	if err != nil {
 		return nil, fmt.Errorf("openshell image: %w", err)
+	}
+	if spec.Harness.Name == "claudecode" && spec.Offline && len(spec.StagedClaude) == 0 {
+		return nil, errors.New("openshell image: offline Claude Code build needs a staged vendor binary; run `defenseclaw sandbox stage-images --from DIR`")
+	}
+	if len(spec.StagedClaude) != 0 {
+		_, want, ok := harness.ClaudeCodeStagedBinary(stagedClaudeArch())
+		got := sha256.Sum256(spec.StagedClaude)
+		if spec.Harness.Name != "claudecode" || !ok || hex.EncodeToString(got[:]) != want {
+			return nil, errors.New("openshell image: staged Claude Code binary is not the pinned release for this architecture")
+		}
 	}
 	artifacts, err := spec.Harness.Provider.SandboxArtifacts(connector.SandboxRenderTarget{
 		IngressPort:  spec.IngressPort,
@@ -305,6 +320,9 @@ func NewContext(spec BuildSpec) (*Context, error) {
 
 	c.Dockerfile = renderDockerfile(c, steps)
 	c.Files = append(c.Files, ContextFile{Name: "Dockerfile", Mode: 0o644, Data: c.Dockerfile})
+	if len(spec.StagedClaude) != 0 {
+		c.Files = append(c.Files, ContextFile{Name: "staged-claude", Mode: 0o644, Data: spec.StagedClaude})
+	}
 	if spec.MicroVM {
 		c.Files = append(c.Files, ContextFile{Name: "localhost-resolver.c", Mode: 0o644, Data: microVMResolverSource})
 	}
@@ -335,6 +353,34 @@ func NewContext(spec BuildSpec) (*Context, error) {
 		c.Labels[LabelTrustedCAs] = d
 	}
 	return c, nil
+}
+
+func stagedClaudeArch() string {
+	if runtime.GOARCH == "arm64" {
+		return "aarch64"
+	}
+	return "x86_64"
+}
+
+// StagedClaudePath is the account-local path stage-images writes and image
+// builds read. The file's digest is checked again by NewContext.
+func StagedClaudePath(dataDir string) string {
+	return filepath.Join(dataDir, "sandbox-vendor", "claude-"+stagedClaudeArch())
+}
+
+func LoadStagedClaude(dataDir string) ([]byte, error) {
+	p := StagedClaudePath(dataDir)
+	info, err := os.Lstat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 500<<20 {
+		return nil, errors.New("openshell image: staged Claude Code binary must be a regular file under 500 MiB")
+	}
+	return os.ReadFile(p)
 }
 
 // trustedCAContextName is the build-context entry of trusted CA i, and
@@ -409,6 +455,9 @@ func renderDockerfile(c *Context, steps []harness.InstallStep) []byte {
 		LabelHookContract, c.Contract, LabelUID, spec.UID, LabelGID, spec.GID, LabelIngressPort, spec.IngressPort,
 		LabelVersion, spec.DefenseClawVersion)
 	b.WriteString("USER root\n")
+	if len(spec.StagedClaude) != 0 {
+		b.WriteString("COPY staged-claude /opt/defenseclaw-staged/claude\n")
+	}
 	if !c.TrustedCAs.Empty() {
 		b.WriteString(trustedCAStep(c))
 	}

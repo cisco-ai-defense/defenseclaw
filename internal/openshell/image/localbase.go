@@ -31,8 +31,8 @@ import (
 const BaseAliasRepository = "defenseclaw/sandbox-base"
 
 // localBase returns the build context files for c and, when Docker already
-// holds c's base image, that image's facts. The base must be named by
-// digest, and the digest must be the image's ID or one of its repo digests.
+// holds c's base image, that image's facts. The base must be a digest-pinned
+// ref or local image ID, and its digest must be the image's ID or one of its repo digests.
 // The Dockerfile's FROM then names a local alias tagged from the image ID,
 // so the build runs on exactly that image without a registry. BuildKit
 // resolves FROM name@sha256:... in the registry even with --pull=false, so
@@ -44,8 +44,11 @@ const BaseAliasRepository = "defenseclaw/sandbox-base"
 // name the build reads the same image under changes.
 func (b *Builder) localBase(ctx context.Context, c *Context) ([]ContextFile, imageFacts, bool, error) {
 	ref := c.Spec.BaseImage
-	_, digest, ok := strings.Cut(ref, "@")
-	if !ok || !imageIDRE.MatchString(digest) {
+	digest := ref
+	if _, namedDigest, ok := strings.Cut(ref, "@"); ok {
+		digest = namedDigest
+	}
+	if !imageIDRE.MatchString(digest) {
 		return c.Files, imageFacts{}, false, nil
 	}
 	facts, err := inspectImage(ctx, b.Docker, ref)

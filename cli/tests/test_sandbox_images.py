@@ -11,10 +11,13 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from defenseclaw.sandbox_images import (
     DEFAULT_BASE_IMAGE,
     SandboxImageSettings,
+    _load_settings,
     image_kinds,
     image_version,
     verified_harness_contract,
@@ -60,6 +63,22 @@ def evidence_for(tmp: str, connector: str = "claudecode", **kwargs: object):
 
 
 class VerifiedHarnessContractTest(unittest.TestCase):
+    def test_registry_prefix_matches_go_image_resolution(self) -> None:
+        image = SimpleNamespace(base="", registry_prefix="registry.internal/mirror", harness_versions={})
+        cfg = SimpleNamespace(
+            openshell=SimpleNamespace(image=image, effective_ingress_port=lambda _: 18971),
+            gateway=SimpleNamespace(api_port=18970),
+            enterprise_openshell=SimpleNamespace(driver="docker"),
+        )
+        with patch("defenseclaw.config.load", return_value=cfg):
+            settings = _load_settings(None, "claudecode")
+            self.assertEqual(
+                settings.base_image,
+                "registry.internal/mirror/" + DEFAULT_BASE_IMAGE.removeprefix("ghcr.io/"),
+            )
+            image.base = "sha256:" + "a" * 64
+            self.assertEqual(_load_settings(None, "claudecode").base_image, image.base)
+
     def write_store(self, root: Path, records: list[dict]) -> None:
         directory = root / "sandboxes"
         directory.mkdir(parents=True, exist_ok=True)

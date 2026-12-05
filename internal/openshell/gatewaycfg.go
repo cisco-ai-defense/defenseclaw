@@ -528,7 +528,7 @@ type GatewayConfigState struct {
 type dockerRuntime struct {
 	// SupervisorImage is supervisor_image, SandboxRuntimeImage
 	// sandbox_runtime_image and SupervisorBin supervisor_bin.
-	SupervisorImage, SandboxRuntimeImage, SupervisorBin string
+	DefaultImage, SupervisorImage, SandboxRuntimeImage, SupervisorBin, ImagePullPolicy string
 }
 
 // Driver is the compute driver the configuration selects, and false when
@@ -701,7 +701,9 @@ func (g *GatewayConfigurator) Read() (*GatewayConfigState, error) {
 							Enabled *bool `toml:"enabled"`
 						} `toml:"resource_admission"`
 						SupervisorImage     string `toml:"supervisor_image"`
+						DefaultImage        string `toml:"default_image"`
 						SandboxRuntimeImage string `toml:"sandbox_runtime_image"`
+						ImagePullPolicy     string `toml:"image_pull_policy"`
 						SupervisorBin       string `toml:"supervisor_bin"`
 						SandboxLabel        string `toml:"sandbox_label"`
 					} `toml:"docker"`
@@ -727,7 +729,7 @@ func (g *GatewayConfigurator) Read() (*GatewayConfigState, error) {
 		if d.ResourceAdmission.Enabled != nil {
 			st.BindMounts.ResourceAdmission = *d.ResourceAdmission.Enabled
 		}
-		st.docker = dockerRuntime{SupervisorImage: d.SupervisorImage, SandboxRuntimeImage: d.SandboxRuntimeImage, SupervisorBin: d.SupervisorBin}
+		st.docker = dockerRuntime{DefaultImage: d.DefaultImage, SupervisorImage: d.SupervisorImage, SandboxRuntimeImage: d.SandboxRuntimeImage, SupervisorBin: d.SupervisorBin, ImagePullPolicy: d.ImagePullPolicy}
 		st.DockerNamespace = strings.TrimSpace(d.SandboxLabel)
 		st.VM = VMConfig(doc.OpenShell.Drivers.VM)
 	}

@@ -30,6 +30,7 @@ tree, and a test keeps them in step with it. `defenseclaw sandbox <command>
 | [`sandbox setup`](#sandbox-setup) | One-time setup: OpenShell, bind mounts, telemetry, harnesses, wrappers and images. |
 | [`sandbox doctor`](#sandbox-doctor) | Check that this machine can run sandboxes. |
 | [`sandbox image`](#sandbox-image) | Build, list, prune and remove the harness images. |
+| [`sandbox stage-images`](#sandbox-stage-images) | **Preview:** Import offline Docker base, supervisor, and runtime images from an absolute directory. |
 | [`sandbox enable`](#sandbox-enable), [`disable`](#sandbox-disable) | Add or remove the shell wrapper that runs a harness command in a sandbox. |
 | [`sandbox teardown`](#sandbox-teardown) | Remove everything DefenseClaw set up for sandboxes. |
 | [`sandbox kernel-feed`](#sandbox-kernel-feed) | Linux only: add Tetragon's kernel-level process events to the process tree. |
@@ -65,6 +66,12 @@ Platform and software requirements are at the end of the page ([Requirements and
   `true`. The CLI keeps the terminal, the copy-mode workspace, the image builds
   and the installer. `pack`, `image`, `disable` and `doctor` work without the
   daemon.
+- **Preview: offline images.** `defenseclaw sandbox stage-images --from DIR`
+  imports `base.tar`, `supervisor.tar`, and `sandbox.tar` from an absolute
+  directory into the Docker engine the sandbox gateway uses. If the directory
+  also has the pinned `claude-x86_64` or `claude-aarch64` executable, the next
+  Claude Code image build uses those checked bytes without a vendor download.
+  Doctor lists the base, supervisor, and sandbox runtime images separately.
 - **Harness names.** A harness can be named by the command you type
   (`claude`, `codex`, `opencode`, `copilot`, `kiro-cli-chat`, `hermes`,
   `agy`, `amp`, `cursor-agent`, `devin`), by its
@@ -394,6 +401,24 @@ defenseclaw sandbox image rm kiro opencode --yes
 | --- | --- | --- | --- |
 | `--dry-run` | switch |  | Only show what would be removed. |
 | `-y`, `--yes` | switch |  | Do not ask. |
+{/* AUTOGEN-END: sandbox-flags */}
+
+### `sandbox stage-images`
+
+**Preview:** Imports the three Docker images from administrator-supplied
+`base.tar`, `supervisor.tar`, and `sandbox.tar` files. A pinned
+`claude-x86_64` or `claude-aarch64` executable in the same directory is
+staged for Claude Code image builds. The command checks each imported image
+against its configured reference and does not contact a registry.
+
+```bash
+defenseclaw sandbox stage-images --from /absolute/directory
+```
+
+{/* AUTOGEN-BEGIN: sandbox-flags stage-images */}
+| Flag | Takes | Default | Description |
+| --- | --- | --- | --- |
+| `--from` | text |  | Absolute directory with base.tar, supervisor.tar, sandbox.tar and optional claude-ARCH. |
 {/* AUTOGEN-END: sandbox-flags */}
 
 ### `sandbox enable`

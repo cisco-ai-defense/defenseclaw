@@ -79,6 +79,9 @@ func (b *Builder) Build(ctx context.Context, spec BuildSpec, opts BuildOptions) 
 	if err != nil {
 		return Record{}, err
 	}
+	if c.Spec.Offline && !local {
+		return Record{}, fmt.Errorf("openshell image: base %s is absent locally and image.pull_policy is never; stage it with `defenseclaw sandbox stage-images --from DIR`", c.Spec.BaseImage)
+	}
 	if err := buildImage(ctx, b.Docker, files, c.Labels, c.Tag, b.Log); err != nil {
 		return Record{}, fmt.Errorf("openshell image: docker build %s: %w", c.Tag, err)
 	}

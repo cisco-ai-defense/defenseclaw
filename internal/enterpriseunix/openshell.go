@@ -136,6 +136,7 @@ type openshellSettings struct {
 	E2fsprogsDir  string
 	// TelemetryAllowed is openshell.admin.allow_upstream_telemetry.
 	TelemetryAllowed bool
+	Image            config.OpenShellImageConfig
 	// RequiredFor says openshell.admin or a profile's sandbox section sets
 	// required_for, which the docker_group_members advisory then covers
 	// (GAP-0554).
@@ -173,6 +174,7 @@ func openshellSettingsOf(goos string, cfg *config.Config) openshellSettings {
 	}
 	s.E2fsprogsDir = o.E2fsprogsDir
 	s.TelemetryAllowed = cfg.OpenShell.Admin.AllowUpstreamTelemetry != nil && *cfg.OpenShell.Admin.AllowUpstreamTelemetry
+	s.Image = cfg.OpenShell.Image
 	s.RequiredFor = requiredForConfigured(cfg)
 	s.AllowDowngrade = o.AllowDowngrade
 	return s
@@ -199,12 +201,29 @@ func requiredForConfigured(cfg *config.Config) bool {
 // is where the administrator's OpenShell keeps its MicroVM driver ("" keeps
 // the gateway's default search path).
 func (s openshellSettings) rendered(driverDir string) openshell.RenderedGateway {
-	return openshell.RenderedGateway{
+	r := openshell.RenderedGateway{
 		BindAddress:      "127.0.0.1:" + strconv.Itoa(s.GatewayPort),
 		ComputeDriver:    openshell.ComputeDriver(s.computeDriver()),
 		DriverDir:        driverDir,
 		TelemetryEnabled: s.TelemetryAllowed,
 	}
+	if r.ComputeDriver == openshell.DriverDocker {
+		if s.Image.Base != "" || s.Image.RegistryPrefix != "" {
+			r.DefaultImage = s.Image.ResolveRef(s.Image.Base, openshell.DefaultBaseImage)
+		}
+		release := s.Version
+		if _, err := openshell.ParseVersion(release); err != nil {
+			release = openshell.InstallerVersion
+		}
+		if s.Image.Supervisor != "" || s.Image.RegistryPrefix != "" {
+			r.SupervisorImage = s.Image.ResolveRef(s.Image.Supervisor, "ghcr.io/nvidia/openshell/supervisor:"+release)
+		}
+		if s.Image.SandboxRuntime != "" || s.Image.RegistryPrefix != "" {
+			r.SandboxRuntimeImage = s.Image.ResolveRef(s.Image.SandboxRuntime, "ghcr.io/nvidia/openshell/sandbox:"+release)
+		}
+		r.ImagePullPolicy = s.Image.PullPolicy
+	}
+	return r
 }
 
 // computeDriver is the driver gateway.toml renders: vm for auto (the

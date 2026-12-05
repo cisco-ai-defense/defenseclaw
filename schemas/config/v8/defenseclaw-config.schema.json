@@ -1231,6 +1231,19 @@
         "base": {
           "$ref": "#/$defs/boundedString"
         },
+        "supervisor": {
+          "$ref": "#/$defs/boundedString"
+        },
+        "sandbox_runtime": {
+          "$ref": "#/$defs/boundedString"
+        },
+        "pull_policy": {
+          "type": "string",
+          "enum": ["always", "if_not_present", "never"]
+        },
+        "registry_prefix": {
+          "$ref": "#/$defs/boundedString"
+        },
         "harness_versions": {
           "type": "object",
           "maxProperties": 64,

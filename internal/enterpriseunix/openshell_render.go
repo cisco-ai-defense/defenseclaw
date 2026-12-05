@@ -13,6 +13,7 @@
 package enterpriseunix
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -51,6 +52,11 @@ import (
 // allow_upstream_telemetry: false is per user and is enforced where the user's
 // settings are known, in the sandbox daemon, not here.
 func (e *Env) renderGatewayFiles(op *openshellPlan) error {
+	if op.settings.Image.RegistryPrefix != "" && (op.settings.Driver == config.EnterpriseOpenShellDriverDocker || op.settings.Fallback == config.EnterpriseOpenShellDriverDocker) {
+		if _, err := openshell.ParseVersion(op.settings.Version); err != nil {
+			return errors.New("openshell.image.registry_prefix needs an exact enterprise.openshell.version so the supervisor and sandbox runtime tags match the installed gateway")
+		}
+	}
 	root := rootOwner()
 	driverDir := ""
 	if op.settings.Install == config.EnterpriseOpenShellInstallPrerequisite {

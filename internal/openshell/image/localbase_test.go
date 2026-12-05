@@ -43,7 +43,7 @@ func localBaseDocker(t *testing.T, c *Context, baseID, repoDigest string, onBase
 	tagged, built := false, false
 	return &fakeDocker{handler: func(args []string, stdin []byte) (string, int) {
 		switch {
-		case args[0] == "image" && args[1] == "inspect" && args[len(args)-1] == c.Spec.BaseImage:
+		case args[0] == "image" && args[1] == "inspect" && args[len(args)-1] == c.Spec.BaseImage && c.Spec.BaseImage != baseID:
 			if repoDigest == "" {
 				return "", 1 // the classic store: no repo digest for a local build
 			}
@@ -96,16 +96,22 @@ func TestBuildRunsOnALocalBaseImage(t *testing.T) {
 		name       string
 		repoDigest string
 		microVM    bool
+		imageID    bool
 	}{
-		{"classic store", "", false},
-		{"containerd store", `"corp-base@` + baseID + `"`, false},
-		{"MicroVM classic store", "", true},
-		{"MicroVM containerd store", `"corp-base@` + baseID + `"`, true},
+		{"classic store", "", false, false},
+		{"containerd store", `"corp-base@` + baseID + `"`, false, false},
+		{"MicroVM classic store", "", true, false},
+		{"MicroVM containerd store", `"corp-base@` + baseID + `"`, true, false},
+		{"offline image ID", "", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := testSpec(harness.Codex)
 			spec.BaseImage = "corp-base@" + baseID
 			spec.MicroVM = tc.microVM
+			if tc.imageID {
+				spec.BaseImage = baseID
+				spec.Offline = true
+			}
 			c := mustContext(t, spec)
 			docker := localBaseDocker(t, c, baseID, tc.repoDigest, true)
 			b := &Builder{Docker: docker, Store: testStore(t)}

@@ -1,0 +1,106 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build !windows
+
+package sandboxcli
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/openshell"
+)
+
+type stageDockerFake struct{ calls []string }
+
+func (f *stageDockerFake) Getenv(string) string { return "" }
+func (f *stageDockerFake) Run(_ context.Context, _ io.Reader, _, _ io.Writer, args ...string) error {
+	f.calls = append(f.calls, strings.Join(args, " "))
+	if args[0] == "image" {
+		return nil
+	}
+	if args[0] == "load" {
+		return nil
+	}
+	return errors.New("unexpected Docker call")
+}
+
+func TestStageImagesImportsAllThreeWithoutNetwork(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"base.tar", "supervisor.tar", "sandbox.tar"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := &config.Config{}
+	cfg.OpenShell.Image.Base = "sha256:" + strings.Repeat("a", 64)
+	cfg.OpenShell.Image.Supervisor = "registry.internal/supervisor:0.1.6"
+	cfg.OpenShell.Image.SandboxRuntime = "registry.internal/sandbox:0.1.6"
+	f := &stageDockerFake{}
+	if err := stageImages(context.Background(), cfg, t.TempDir(), f, root); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 6 || strings.Contains(strings.Join(f.calls, " "), " pull ") {
+		t.Fatalf("Docker calls = %v", f.calls)
+	}
+	arch := "x86_64"
+	if runtime.GOARCH == "arm64" {
+		arch = "aarch64"
+	}
+	if err := os.WriteFile(filepath.Join(root, "claude-"+arch), []byte("wrong vendor binary"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := stageImages(context.Background(), cfg, t.TempDir(), f, root); err == nil || !strings.Contains(err.Error(), "pinned release") {
+		t.Fatalf("unverified vendor binary accepted: %v", err)
+	}
+	if err := os.Remove(filepath.Join(root, "claude-"+arch)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "sandbox.tar")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "base.tar"), filepath.Join(root, "sandbox.tar")); err != nil {
+		t.Fatal(err)
+	}
+	f.calls = nil
+	if err := stageImages(context.Background(), cfg, t.TempDir(), f, root); err == nil || len(f.calls) != 0 {
+		t.Fatalf("symlink archive accepted or Docker mutated first: %v, %v", err, f.calls)
+	}
+}
+
+func TestDoctorShowsEachOfflineImage(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.Cfg.OpenShell.Image.PullPolicy = "never"
+	ta.ImageInspect = func(_ context.Context, ref string) error {
+		if strings.Contains(ref, "/supervisor:") {
+			return errors.New("missing")
+		}
+		return nil
+	}
+	rows := ta.runtimeImageChecks(context.Background(), "")
+	if len(rows) != 3 || rows[0].ID != CheckIDBaseImage || rows[1].ID != CheckIDSupervisorImage ||
+		rows[1].Status != openshell.StatusFail || rows[2].ID != CheckIDSandboxRuntimeImage {
+		t.Fatalf("offline image rows = %+v", rows)
+	}
+}

@@ -577,10 +577,11 @@ func TestPullRuntimeImages(t *testing.T) {
 		t.Fatalf("no configuration: %v", got)
 	}
 	for toml, want := range map[string][]string{
-		"[openshell.drivers.docker]\nsupervisor_image = \"mirror.example/supervisor:1\"\n":    {sandbox},
-		"[openshell.drivers.docker]\nsandbox_runtime_image = \"mirror.example/sandbox:1\"\n":  {supervisor},
+		"[openshell.drivers.docker]\nsupervisor_image = \"mirror.example/supervisor:1\"\n":    {"mirror.example/supervisor:1", sandbox},
+		"[openshell.drivers.docker]\nsandbox_runtime_image = \"mirror.example/sandbox:1\"\n":  {supervisor, "mirror.example/sandbox:1"},
 		"[openshell.drivers.docker]\nsupervisor_bin = \"/opt/openshell/openshell-sandbox\"\n": {supervisor},
 		"[openshell.gateway]\ncompute_driver = \"docker\"\n":                                  {supervisor, sandbox},
+		"[openshell.gateway]\ncompute_driver = \"vm\"\n":                                      nil,
 	} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "gateway.toml"), []byte(toml), 0o600); err != nil {
@@ -599,16 +600,28 @@ func TestPullRuntimeImages(t *testing.T) {
 	r.On("docker image inspect", "", errors.New("exit status 1")) // the last rule that matches answers
 	r.On("docker image inspect --format {{.Id}} "+supervisor, "sha256:1\n", nil)
 	r.On("docker pull "+sandbox, "", nil)
-	if err := openshell.PullRuntimeImages(context.Background(), r, []string{supervisor, sandbox}); err != nil || r.Called("docker pull "+supervisor) || !r.Called("docker pull "+sandbox) {
+	if err := openshell.PullRuntimeImages(context.Background(), r, []string{supervisor, sandbox}, "if_not_present"); err != nil || r.Called("docker pull "+supervisor) || !r.Called("docker pull "+sandbox) {
 		t.Fatalf("pull: %v, calls %v", err, r.Calls())
 	}
 	r = &openshelltest.Runner{}
 	r.On("docker image inspect", "", errors.New("exit status 1"))
 	r.On("docker pull", "Error response from daemon: Get \"https://ghcr.io/v2/\": dial tcp: lookup ghcr.io: no such host\n", errors.New("exit status 1"))
-	err := openshell.PullRuntimeImages(context.Background(), r, []string{supervisor, sandbox})
+	err := openshell.PullRuntimeImages(context.Background(), r, []string{supervisor, sandbox}, "if_not_present")
 	if !errors.Is(err, openshell.ErrRuntimeImages) || !strings.Contains(err.Error(), "docker pull "+supervisor+": exit status 1: Error response from daemon") ||
-		!strings.Contains(err.Error(), "let Docker reach ghcr.io, or load the image, then upgrade") || r.Called("docker pull "+sandbox) {
+		!strings.Contains(err.Error(), "let Docker reach the configured registry, or stage the image, then upgrade") || r.Called("docker pull "+sandbox) {
 		t.Fatalf("pull offline: %v", err)
+	}
+	r = &openshelltest.Runner{}
+	r.On("docker image inspect", "", errors.New("exit status 1"))
+	err = openshell.PullRuntimeImages(context.Background(), r, []string{supervisor}, "never")
+	if !errors.Is(err, openshell.ErrRuntimeImages) || !strings.Contains(err.Error(), "stage-images") || r.Called("docker pull "+supervisor) {
+		t.Fatalf("Never policy attempted an offline pull: %v, calls %v", err, r.Calls())
+	}
+	r = &openshelltest.Runner{}
+	r.On("docker image inspect", "sha256:1\n", nil)
+	if err := openshell.PullRuntimeImages(context.Background(), r, []string{supervisor, sandbox}, "never"); err != nil ||
+		r.Called("docker pull "+supervisor) || r.Called("docker pull "+sandbox) {
+		t.Fatalf("staged images did not permit offline upgrade: %v, calls %v", err, r.Calls())
 	}
 }
 

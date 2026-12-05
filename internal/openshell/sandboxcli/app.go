@@ -176,6 +176,8 @@ type App struct {
 	// the docker driver, Docker Desktop's refuses a run up front
 	// (dockerDesktopRefusal).
 	DockerEngine func(ctx context.Context) (string, error)
+	// ImageInspect reports whether the current Docker engine has a ref.
+	ImageInspect func(context.Context, string) error
 	// DockerVMLandlock is the Landlock ABI of Docker Desktop's Linux VM
 	// kernel, probed in a local image (openshell.DockerVMLandlockABI), which
 	// decides dockerDesktopRefusal. It is also the doctor's probe

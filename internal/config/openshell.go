@@ -319,10 +319,37 @@ type OpenShellEgressConfig struct {
 }
 
 // OpenShellImageConfig pins the overlay image inputs. An empty Base selects the
-// digest-pinned NVIDIA community base DefenseClaw ships with.
+// digest-pinned NVIDIA community base DefenseClaw ships with. A local image
+// ID is also accepted because docker save/load does not retain RepoDigests.
 type OpenShellImageConfig struct {
 	Base            string            `mapstructure:"base"             yaml:"base,omitempty"`
+	Supervisor      string            `mapstructure:"supervisor"       yaml:"supervisor,omitempty"`
+	SandboxRuntime  string            `mapstructure:"sandbox_runtime"  yaml:"sandbox_runtime,omitempty"`
+	PullPolicy      string            `mapstructure:"pull_policy"      yaml:"pull_policy,omitempty"`
+	RegistryPrefix  string            `mapstructure:"registry_prefix"  yaml:"registry_prefix,omitempty"`
 	HarnessVersions map[string]string `mapstructure:"harness_versions" yaml:"harness_versions,omitempty"`
+}
+
+// ResolveRef uses an explicit image reference first; otherwise an internal
+// registry mirror of the pinned upstream reference, then the upstream ref.
+// RegistryPrefix is a repository prefix, without a scheme or credentials.
+func (i OpenShellImageConfig) ResolveRef(explicit, upstream string) string {
+	if explicit != "" {
+		return explicit
+	}
+	if i.RegistryPrefix == "" {
+		return upstream
+	}
+	return strings.TrimSuffix(i.RegistryPrefix, "/") + "/" + strings.TrimPrefix(upstream, "ghcr.io/")
+}
+
+// EffectivePullPolicy is OpenShell's Docker policy; never prevents any
+// runtime registry access and requires all images to be staged first.
+func (i OpenShellImageConfig) EffectivePullPolicy() string {
+	if i.PullPolicy != "" {
+		return i.PullPolicy
+	}
+	return "if_not_present"
 }
 
 // OpenShellApprovalsConfig tunes OpenShell draft-proposal handling.
@@ -680,6 +707,8 @@ var (
 	openShellCPUPattern       = lazyregexp.New(`^([0-9]{1,6})(\.[0-9]{1,3})?$|^([0-9]{1,9})m$`)
 	openShellMemoryPattern    = lazyregexp.New(`^([0-9]{1,15})(Ki|Mi|Gi|Ti|k|K|M|G|T)?$`)
 	openShellPackDigest       = lazyregexp.New(`^sha256:[0-9a-f]{64}$`)
+	openShellImageDigest      = lazyregexp.New(`^(?:[a-z0-9][a-z0-9._/:-]*@)?sha256:[0-9a-f]{64}$`)
+	openShellRegistryPrefix   = lazyregexp.New(`^[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$`)
 	openShellMemoryMultiplier = map[string]int64{
 		"": 1, "k": 1000, "K": 1000, "M": 1000 * 1000, "G": 1000 * 1000 * 1000,
 		"T": 1000 * 1000 * 1000 * 1000, "Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30, "Ti": 1 << 40,
@@ -1123,6 +1152,7 @@ func (o *OpenShellConfig) Validate() error {
 		}
 	}
 	check(validateOpenShellBinary(o.Binary))
+	check(validateOpenShellImage(o.Image))
 	check(validateOpenShellTrustedCABundle(o.TrustedCABundle))
 	check(validateOpenShellPort("ingress_port", o.IngressPort, true))
 	check(validateOpenShellPort("egress_port", o.EgressPort, true))
@@ -1167,6 +1197,28 @@ func (o *OpenShellConfig) Validate() error {
 	check(o.Admin.validateAs("admin"))
 	check(o.Admin.hostScopeError("admin"))
 	return errors.Join(errs...)
+}
+
+func validateOpenShellImage(i OpenShellImageConfig) error {
+	if i.PullPolicy != "" && i.PullPolicy != "always" && i.PullPolicy != "if_not_present" && i.PullPolicy != "never" {
+		return fmt.Errorf("image.pull_policy %q must be always, if_not_present or never", i.PullPolicy)
+	}
+	if i.Base != "" && !openShellImageDigest.MatchString(i.Base) {
+		return errors.New("image.base must be a digest-pinned image reference or a sha256 image ID")
+	}
+	for name, ref := range map[string]string{"supervisor": i.Supervisor, "sandbox_runtime": i.SandboxRuntime} {
+		if ref != "" && (strings.ContainsAny(ref, " \t\r\n") || (strings.Contains(ref, "@") && !strings.Contains(ref, "@sha256:"))) {
+			return fmt.Errorf("image.%s must be a Docker image tag or digest reference", name)
+		}
+	}
+	if p := i.RegistryPrefix; p != "" {
+		host, _, _ := strings.Cut(p, "/")
+		if !openShellRegistryPrefix.MatchString(p) || strings.Contains(p, "..") ||
+			(!strings.ContainsAny(host, ".:") && host != "localhost") {
+			return errors.New("image.registry_prefix must be a registry/repository prefix without a scheme or credentials")
+		}
+	}
+	return nil
 }
 
 // validateAs checks one floor section: openshell.admin (prefix "admin") or a

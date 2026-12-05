@@ -739,8 +739,11 @@ func (i *Installer) prepareUpgrade(ctx context.Context, release Version) error {
 	}
 	defer c.Close()
 	return PrepareUpgrade(ctx, c, func(ctx context.Context) error {
-		st, _ := (&GatewayConfigurator{Dir: i.Discover.ConfigDir, GOOS: i.GOOS, Runner: i.Runner}).Read()
-		return PullRuntimeImages(ctx, i.Runner, st.RuntimeImages(release))
+		st, err := (&GatewayConfigurator{Dir: i.Discover.ConfigDir, GOOS: i.GOOS, Runner: i.Runner}).Read()
+		if err != nil {
+			return fmt.Errorf("openshell: read gateway images before upgrade: %w", err)
+		}
+		return PullRuntimeImages(ctx, i.Runner, st.RuntimeImages(release), st.RuntimeImagePullPolicy())
 	}, i.CountMicroVMs)
 }
 
@@ -799,29 +802,49 @@ const runtimeImageRepository = "ghcr.io/nvidia/openshell"
 func (s *GatewayConfigState) RuntimeImages(release Version) []string {
 	var d dockerRuntime
 	if s != nil {
+		if s.ComputeDriver == DriverVM {
+			return nil
+		}
 		d = s.docker
 	}
 	var images []string
-	if strings.TrimSpace(d.SupervisorImage) == "" {
+	if strings.TrimSpace(d.SupervisorImage) != "" {
+		images = append(images, d.SupervisorImage)
+	} else {
 		images = append(images, runtimeImageRepository+"/supervisor:"+release.String())
 	}
-	if strings.TrimSpace(d.SandboxRuntimeImage) == "" && strings.TrimSpace(d.SupervisorBin) == "" {
-		images = append(images, runtimeImageRepository+"/sandbox:"+release.String())
+	if strings.TrimSpace(d.SupervisorBin) == "" {
+		if strings.TrimSpace(d.SandboxRuntimeImage) != "" {
+			images = append(images, d.SandboxRuntimeImage)
+		} else {
+			images = append(images, runtimeImageRepository+"/sandbox:"+release.String())
+		}
 	}
 	return images
+}
+
+func (s *GatewayConfigState) RuntimeImagePullPolicy() string {
+	if s != nil {
+		return s.docker.ImagePullPolicy
+	}
+	return ""
 }
 
 // PullRuntimeImages has Docker pull each of images that is not local
 // (RuntimeImages), so that the upgraded gateway's docker driver finds them
 // as it starts. A pull that fails, most often because Docker cannot reach
 // ghcr.io, is ErrRuntimeImages: the restarted gateway would not start.
-func PullRuntimeImages(ctx context.Context, run Runner, images []string) error {
+func PullRuntimeImages(ctx context.Context, run Runner, images []string, policy string) error {
+	never := policy == "never"
 	for _, img := range images {
 		if _, err := run.Output(ctx, Command{Name: "docker", Args: []string{"image", "inspect", "--format", "{{.Id}}", img}, Timeout: 30 * time.Second}); err == nil {
 			continue
 		}
+		if never {
+			return fmt.Errorf("%w (%s is absent locally and image_pull_policy is never): stage the image with `defenseclaw sandbox stage-images --from DIR` before upgrade", ErrRuntimeImages, img)
+		}
 		if out, err := run.Output(ctx, Command{Name: "docker", Args: []string{"pull", img}, Timeout: 10 * time.Minute}); err != nil {
-			return fmt.Errorf("%w (docker pull %s: %v: %s): let Docker reach ghcr.io, or load the image, then upgrade",
+			return fmt.Errorf("%w (docker pull %s: %v: %s): let Docker reach the configured registry, or stage the image, then upgrade",
 				ErrRuntimeImages, img, err, lastLine(out))
 		}
 	}
