@@ -108,6 +108,15 @@ var sandboxSlotAccountCache struct {
 	at   time.Time
 }
 
+var sandboxSlotUnknownCache struct {
+	sync.Mutex
+	auth   *sandboxAuthority
+	ownUID int
+	holder int
+	known  bool
+	at     time.Time
+}
+
 var sandboxSlotDial = func(port int) error {
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 200*time.Millisecond)
 	if err == nil {
@@ -126,12 +135,6 @@ func managedSandboxSlotHolder(holder daemon.PortHolder) bool {
 }
 
 var sandboxSlotHolder = func(port int) (int, bool) {
-	// Most hooks see no listener. A refused loopback connection avoids lsof
-	// on macOS and the /proc descriptor walk on Linux; other dial errors
-	// still go through the authoritative holder lookup.
-	if err := sandboxSlotDial(port); errors.Is(err, syscall.ECONNREFUSED) {
-		return 0, false
-	}
 	now := time.Now()
 	sandboxSlotCache.Lock()
 	if sandboxSlotCache.held && sandboxSlotCache.port == port && now.Sub(sandboxSlotCache.at) < time.Second {
@@ -140,8 +143,20 @@ var sandboxSlotHolder = func(port int) (int, bool) {
 		return uid, true
 	}
 	sandboxSlotCache.Unlock()
+	// Most hooks see no listener. A refused loopback connection avoids lsof
+	// on macOS and the /proc descriptor walk on Linux; other dial errors
+	// still go through the authoritative holder lookup.
+	dialErr := sandboxSlotDial(port)
+	if errors.Is(dialErr, syscall.ECONNREFUSED) {
+		return 0, false
+	}
 	holder, err := sandboxSlotFindPortHolder("127.0.0.1", port)
 	held := err == nil && holder.UID >= 0 && managedSandboxSlotHolder(holder)
+	if err != nil && dialErr == nil {
+		// A restricted process table can hide the other account's UID
+		// even though the listener accepted our connection.
+		holder.UID, held = -1, true
+	}
 	sandboxSlotCache.Lock()
 	sandboxSlotCache.port, sandboxSlotCache.uid = port, holder.UID
 	sandboxSlotCache.held, sandboxSlotCache.at = held, time.Now()
@@ -164,12 +179,60 @@ var sandboxSlotRegistered = func(a *APIServer, uid int) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	now := time.Now()
 	for _, reg := range regs {
-		if reg.State == sandboxreg.StateLive || reg.State == sandboxreg.StatePending {
+		if sandboxSlotRegistrationActive(reg, now) {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+func sandboxSlotRegistrationActive(reg sandboxreg.Registration, now time.Time) bool {
+	state := sandboxreg.EffectiveState(reg, now)
+	return state == sandboxreg.StateLive || state == sandboxreg.StatePending
+}
+
+// A restricted process table can hide the UID of a reachable listener.
+// The trusted registration store identifies a holder only when exactly one
+// other account has an effective live or pending managed sandbox.
+var sandboxSlotRegisteredOther = func(a *APIServer, ownUID int) (int, bool, error) {
+	auth, err := a.sandboxAuth()
+	if err != nil {
+		return 0, false, err
+	}
+	now := time.Now()
+	sandboxSlotUnknownCache.Lock()
+	if sandboxSlotUnknownCache.auth == auth && sandboxSlotUnknownCache.ownUID == ownUID &&
+		now.Sub(sandboxSlotUnknownCache.at) < 200*time.Millisecond {
+		holder, known := sandboxSlotUnknownCache.holder, sandboxSlotUnknownCache.known
+		sandboxSlotUnknownCache.Unlock()
+		return holder, known, nil
+	}
+	sandboxSlotUnknownCache.Unlock()
+	regs, err := auth.store.ListAll()
+	if err != nil {
+		return 0, false, err
+	}
+	holder := 0
+	for _, reg := range regs {
+		if reg.UID <= 0 || reg.UID == ownUID {
+			continue
+		}
+		if !sandboxSlotRegistrationActive(reg, now) {
+			continue
+		}
+		if holder != 0 && holder != reg.UID {
+			holder = 0
+			break
+		}
+		holder = reg.UID
+	}
+	sandboxSlotUnknownCache.Lock()
+	sandboxSlotUnknownCache.auth, sandboxSlotUnknownCache.ownUID = auth, ownUID
+	sandboxSlotUnknownCache.holder, sandboxSlotUnknownCache.known, sandboxSlotUnknownCache.at = holder, holder != 0, time.Now()
+	sandboxSlotUnknownCache.Unlock()
+	return holder, holder != 0, nil
 }
 
 func sandboxSlotAccountName(uid int) string {
@@ -572,7 +635,13 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 		}
 		holder, held := sandboxSlotHolder(port)
 		if held && holder != uid {
-			registered, err := sandboxSlotRegistered(a, holder)
+			var registered bool
+			var err error
+			if holder < 0 {
+				holder, registered, err = sandboxSlotRegisteredOther(a, uid)
+			} else {
+				registered, err = sandboxSlotRegistered(a, holder)
+			}
 			if err != nil {
 				why := "the sandbox gateway port is occupied, but its holder cannot be verified; ask your administrator to check the port"
 				return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: why, Code: SandboxPortBusyReason, Profile: decision,
@@ -581,6 +650,9 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 			if registered {
 				account := sandboxSlotAccountName(holder)
 				why := "account " + account + " holds this host's sandbox slot; ask " + account + " to stop their sandboxes or use another host"
+				if strings.TrimSpace(floor.WhenUnavailable) == config.OpenShellWhenUnavailableAlert {
+					return requireSandboxOutcome{Outcome: requireSandboxAlert, Why: why, Code: sandboxAccountBusyCode, Profile: decision}
+				}
 				return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: why, Code: sandboxAccountBusyCode, Profile: decision,
 					Message: word(sandboxapi.HostRunUnavailable(connectorName, why, sandboxAccountBusyCode, floor.RequestAccess))}
 			}

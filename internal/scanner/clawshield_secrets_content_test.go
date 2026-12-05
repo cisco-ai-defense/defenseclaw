@@ -78,6 +78,12 @@ func TestClawShieldAWSSecretRequiresKeyName(t *testing.T) {
 	}
 	for _, content := range []string{
 		"aws configure set aws_secret_access_key " + value,
+		"aws configure set aws_secret_access_key \"" + value + "\"",
+		"setenv AWS_SECRET_ACCESS_KEY \"" + value + "\"",
+		"--aws-secret-access-key '" + value + "'",
+		"-SecretKey \"" + value + "\"",
+		"aws_secret_access_key:\n\"" + value + "\"",
+		"<SecretAccessKey>\n" + value + "</SecretAccessKey>",
 		"ENV AWS_SECRET_ACCESS_KEY " + value,
 		"aws-secret-access-key: " + value,
 		"cloud.aws.credentials.secret-key=" + value,

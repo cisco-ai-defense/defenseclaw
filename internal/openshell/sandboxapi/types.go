@@ -188,10 +188,16 @@ func (c *PortConflict) Message() string {
 	case "sandbox_daemon":
 		return where + " is held by another account's sandbox daemon (one account at a time). Try again when that account has no sandbox running."
 	case "other_account":
+		if c.Name == "gateway" {
+			return where + " is held by another account's process. Ask that account to free the port. If it is a sandbox gateway, ask them to stop their sandboxes or use another host."
+		}
 		return where + " is held by another account's process. Free the port, or ask your administrator to set a different openshell." + c.Name + "_port."
 	case "own_process":
 		return where + " is held by another process of your account. Free the port, or ask your administrator to set a different openshell." + c.Name + "_port."
 	default:
+		if c.Name == "gateway" {
+			return where + " is held by another process. Ask your administrator to identify and free the port before starting a sandbox."
+		}
 		return where + " is held by another process. Free the port, or ask your administrator to set a different openshell." + c.Name + "_port."
 	}
 }

@@ -596,6 +596,8 @@ Sandboxes on a computer serve one account at a time. While one person has a sand
 
 The refusal names the account holding the slot and asks that account to stop its sandboxes, or tells you to use another host.
 
+For an agent whose policy requires a sandbox, this occupied slot is treated like any other unavailable sandbox. With `when_unavailable: refuse`, the host run is refused and names the holding account. With `when_unavailable: alert`, the host run proceeds outside a sandbox and an alert names that account and what to do.
+
 `sandbox doctor` checks the configured ingress and egress ports even while your sandbox daemon is idle. If another process occupies either port, doctor fails that port check and `sandbox status` and `sandbox run` name the occupied port. Free the port, or ask your administrator to set a different `openshell.ingress_port` or `openshell.egress_port`. When another account's gateway holds the sandbox slot, the refusal names that account and what to do. It does not show its process ID.
 
 ### The managed `defenseclaw` command

@@ -76,6 +76,7 @@ func newOpenShellRig(t *testing.T, goos string) *openShellRig {
 	r.metadata = filepath.Join(cfgDir, "gateways", "openshell", "metadata.json")
 	r.o = newAccountOpenShell(goos, 5001, home, func(string, ...any) {})
 	r.o.serviceDockerGroupMissing = func() bool { return false }
+	r.o.hostProcs = func(context.Context) (string, error) { return "", nil }
 	r.o.install = func(_ context.Context, version, h string) (*openshell.TarballResult, error) {
 		r.mu.Lock()
 		defer r.mu.Unlock()

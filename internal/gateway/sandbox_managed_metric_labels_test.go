@@ -27,7 +27,7 @@ import (
 // is a counter label by name; anything else is counted as other
 // (audit.SandboxManagedMetricReason). A new code must join the list.
 func TestSandboxManagedCounterLabelsKnowEveryRegisteredCode(t *testing.T) {
-	codes := []string{requireSandboxReasonRequired, sandboxCodeNoDockerGroup, sandboxCodeNoKVMGroup, sandboxAccountBusyCode,
+	codes := []string{requireSandboxReasonRequired, sandboxCodeNoDockerGroup, sandboxCodeNoKVMGroup, sandboxAccountBusyCode, SandboxPortBusyReason,
 		sandboxAskReasonFloorDenied, sandboxUnavailable("no listed reason").Code,
 		sandboxVMRequired(openshell.DriverReasonKVMMissing).Code, sandboxVMRequired(openshell.DriverReasonKVMAccess).Code,
 		sandboxVMRequired("other").Code}
