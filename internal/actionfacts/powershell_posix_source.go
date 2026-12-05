@@ -205,6 +205,10 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 			continue
 		}
 		target, value, complete := powerShellPOSIXCmdletWrite(earlier, program)
+		if powerShellPOSIXHasPipelineInput(facts.Commands, earlier) {
+			// Pipeline input may supply bytes the argv value does not describe.
+			complete = false
+		}
 		conditional, conditionalUnknown := powerShellPOSIXWriteSwitch(earlier, program, "-noclobber")
 		appendEnabled, appendUnknown := powerShellPOSIXWriteSwitch(earlier, program, "-append")
 		confirm, confirmUnknown := powerShellPOSIXWriteSwitch(earlier, program, "-confirm")
@@ -266,6 +270,19 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 		}
 	}
 	return body, count > 0, count == 1 && known
+}
+
+func powerShellPOSIXHasPipelineInput(commands []CommandFact, command CommandFact) bool {
+	if command.PipelineID == 0 {
+		return false
+	}
+	for _, prior := range commands {
+		if prior.ID < command.ID && prior.PipelineID == command.PipelineID &&
+			prior.ParentCommandID == command.ParentCommandID {
+			return true
+		}
+	}
+	return false
 }
 
 // These switches change whether a content cmdlet replaces its target. A
@@ -369,6 +386,11 @@ func powerShellPOSIXCmdletWrite(command CommandFact, program string) (target, va
 	pathOption, valueOption := "-path", "-value"
 	if program == "out-file" {
 		pathOption, valueOption = "-filepath", "-inputobject"
+	}
+	if program == "out-file" && len(command.Argv) >= 2 && !strings.HasPrefix(command.Argv[1], "-") {
+		// Out-File's second positional word is not its content. Its bytes
+		// may instead come from pipeline input or a binding error.
+		return command.Argv[1], "", false
 	}
 	if len(command.Argv) == 3 && !strings.HasPrefix(command.Argv[1], "-") &&
 		(!strings.HasPrefix(command.Argv[2], "-") || len(command.Arguments) > 2 && command.Arguments[2].Quote != QuoteNone) {
