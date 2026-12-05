@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
@@ -102,16 +103,30 @@ func TestBoxRenderedPolicyReadsOnlyOwnedCompleteInputs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(policy, nil, 0o600); err != nil {
+	if err := safefile.WritePrivate(policy, []byte("permit fs:read;\n")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.RenderedPolicy(context.Background(), rec.Name); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
+	if _, err := r.RenderedPolicy(context.Background(), rec.Name); err != nil {
+		t.Fatalf("Box policy was unreadable before the empty-file probe: %v", err)
+	}
+	if err := safefile.WritePrivate(policy, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.RenderedPolicy(context.Background(), rec.Name); err == nil || !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) ||
+		!strings.Contains(err.Error(), "policy file cannot be read safely") {
 		t.Fatalf("empty Box policy was reported live: %v", err)
 	}
-	if err := os.WriteFile(policy, make([]byte, 16<<20+1), 0o600); err != nil {
+	if err := safefile.WritePrivate(policy, []byte("permit fs:read;\n")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.RenderedPolicy(context.Background(), rec.Name); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
+	if _, err := r.RenderedPolicy(context.Background(), rec.Name); err != nil {
+		t.Fatalf("Box policy was unreadable before the size probe: %v", err)
+	}
+	if err := safefile.WritePrivate(policy, make([]byte, 16<<20+1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.RenderedPolicy(context.Background(), rec.Name); err == nil || !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) ||
+		!strings.Contains(err.Error(), "policy file cannot be read safely") {
 		t.Fatalf("oversized Box policy was reported live: %v", err)
 	}
 	if err := safefile.WritePrivate(policy, []byte("permit fs:read;\n")); err != nil {
