@@ -153,6 +153,22 @@ func TestUpgradeChecksTargetReleaseOnInternalRegistry(t *testing.T) {
 	}
 }
 
+func TestUpgradeUsesConfiguredRuntimeImageIDs(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.Cfg.OpenShell.Image.Supervisor = "sha256:" + strings.Repeat("a", 64)
+	ta.Cfg.OpenShell.Image.SandboxRuntime = "sha256:" + strings.Repeat("b", 64)
+	ta.Cfg.OpenShell.Image.PullPolicy = "never"
+	installer := ta.defaultInstaller(nil).(*openshell.Installer)
+	target, err := openshell.ParseVersion("0.1.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	images, policy := installer.UpgradeRuntimeImages(target, &openshell.GatewayConfigState{})
+	if policy != "never" || len(images) != 2 || images[0] != ta.Cfg.OpenShell.Image.Supervisor || images[1] != ta.Cfg.OpenShell.Image.SandboxRuntime {
+		t.Fatalf("configured target release images = %v, policy %q", images, policy)
+	}
+}
+
 func TestGatewayImageReceiptPreservesOriginalSettingsForReset(t *testing.T) {
 	ta := newTestApp(t, "")
 	original := openshell.DockerImageSettings{SupervisorImage: "operator/supervisor:1"}

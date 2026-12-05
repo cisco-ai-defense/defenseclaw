@@ -81,7 +81,7 @@ func TestLocalGatewayImagePlanUsesConfiguredRefs(t *testing.T) {
 		t.Fatalf("clearing image config left stale gateway keys: %+v, %v", reset, err)
 	}
 	for _, setting := range reset {
-		if setting.Value != "" {
+		if !setting.Delete {
 			t.Fatalf("image reset kept %s = %v", setting.Key, setting.Value)
 		}
 	}

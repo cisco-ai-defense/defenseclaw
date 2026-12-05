@@ -842,6 +842,9 @@ func (ch GatewayChanges) tomlSettings() ([]tomlSetting, error) {
 			{Table: dockerDriverTable, Key: "sandbox_runtime_image", Value: im.SandboxRuntimeImage},
 			{Table: dockerDriverTable, Key: "image_pull_policy", Value: im.ImagePullPolicy},
 		} {
+			if setting.Value == "" {
+				setting.Delete = true
+			}
 			out = append(out, setting)
 		}
 	}

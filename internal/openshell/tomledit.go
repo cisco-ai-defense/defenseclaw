@@ -38,12 +38,16 @@ var ErrTOMLEdit = errors.New("openshell: cannot edit the TOML document safely")
 // compares the edited document with the decoded original plus the
 // settings, and an int would never equal the int64 it decodes to.
 type tomlSetting struct {
-	Table []string
-	Key   string
-	Value any
+	Table  []string
+	Key    string
+	Value  any
+	Delete bool
 }
 
 func (s tomlSetting) String() string {
+	if s.Delete {
+		return fmt.Sprintf("remove [%s] %s", formatTOMLPath(s.Table), formatTOMLKey(s.Key))
+	}
 	return fmt.Sprintf("[%s] %s = %s", formatTOMLPath(s.Table), formatTOMLKey(s.Key), tomlLiteral(s.Value))
 }
 
@@ -61,6 +65,12 @@ func editTOML(src []byte, settings []tomlSetting) ([]byte, error) {
 	for _, s := range settings {
 		if len(s.Table) == 0 || s.Key == "" {
 			return nil, fmt.Errorf("%w: setting needs a table and a key", ErrTOMLEdit)
+		}
+		if s.Delete {
+			if err := doc.delete(s.Table, s.Key); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		if err := doc.set(s.Table, s.Key, tomlLiteral(s.Value)); err != nil {
 			return nil, err
@@ -87,6 +97,20 @@ func applyTOMLSettings(doc map[string]any, settings []tomlSetting) (map[string]a
 	out := deepCopyTOML(doc).(map[string]any)
 	for _, s := range settings {
 		m := out
+		if s.Delete {
+			for _, part := range s.Table {
+				child, ok := m[part].(map[string]any)
+				if !ok {
+					m = nil
+					break
+				}
+				m = child
+			}
+			if m != nil {
+				delete(m, s.Key)
+			}
+			continue
+		}
 		for _, part := range s.Table {
 			next, ok := m[part]
 			if !ok {
@@ -264,6 +288,32 @@ func (d *tomlDoc) set(table []string, key, literal string) error {
 		}
 	}
 	d.insert(last+1, indent+formatTOMLKey(key)+" = "+literal)
+	return nil
+}
+
+// delete removes an existing scalar assignment without creating a table.
+// A multiline value is refused because removing just its first line would
+// leave the document changed in ways the caller did not request.
+func (d *tomlDoc) delete(table []string, key string) error {
+	lines, err := scanTOMLLines(d.lines)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrTOMLEdit, err)
+	}
+	for h, l := range lines {
+		if l.kind != tomlTable || !equalPath(l.path, table) {
+			continue
+		}
+		for i := h + 1; i < sectionEnd(lines, h); i++ {
+			if lines[i].kind == tomlKeyValue && equalPath(lines[i].path, []string{key}) {
+				if lines[i].multiline {
+					return fmt.Errorf("%w: %s.%s spans several lines", ErrTOMLEdit, formatTOMLPath(table), key)
+				}
+				d.lines = append(d.lines[:i], d.lines[i+1:]...)
+				return nil
+			}
+		}
+		return nil
+	}
 	return nil
 }
 

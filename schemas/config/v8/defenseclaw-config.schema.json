@@ -1239,7 +1239,7 @@
         },
         "pull_policy": {
           "type": "string",
-          "enum": ["if_not_present", "never"]
+          "enum": ["", "if_not_present", "never"]
         },
         "registry_prefix": {
           "$ref": "#/$defs/boundedString"

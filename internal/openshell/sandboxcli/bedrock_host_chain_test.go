@@ -29,7 +29,7 @@ import (
 func TestExplicitBedrockMintsFromAWSChain(t *testing.T) {
 	t.Setenv("AWS_CONFIG_FILE", t.TempDir()+"/config")
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", t.TempDir()+"/credentials")
-	t.Setenv("AWS_PROFILE", "default")
+	t.Setenv("AWS_PROFILE", "")
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 	t.Setenv("AWS_ACCESS_KEY_ID", "TESTACCESS")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")

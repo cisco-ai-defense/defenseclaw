@@ -220,3 +220,17 @@ func TestEditTOMLWritesStringsAndIntegers(t *testing.T) {
 		}
 	}
 }
+
+func TestEditTOMLDeleteImageKey(t *testing.T) {
+	in := "[openshell.drivers.docker]\nimage_pull_policy = \"never\" # old\nsupervisor_image = \"old/supervisor:1\"\nallow_driver_config = true\n"
+	settings := []tomlSetting{{Table: dockerDriverTable, Key: "image_pull_policy", Delete: true},
+		{Table: dockerDriverTable, Key: "supervisor_image", Delete: true},
+		{Table: dockerDriverTable, Key: "default_image", Delete: true}}
+	got, err := editTOML([]byte(in), settings)
+	if err != nil || string(got) != "[openshell.drivers.docker]\nallow_driver_config = true\n" {
+		t.Fatalf("delete image settings = %q, %v", got, err)
+	}
+	if again, err := editTOML(got, settings); err != nil || string(again) != string(got) {
+		t.Fatalf("delete was not idempotent: %q, %v", again, err)
+	}
+}

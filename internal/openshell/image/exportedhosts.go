@@ -407,7 +407,7 @@ func (b *Builder) verifyExportedResolver(ctx context.Context, c *Context) (err e
 			err = fmt.Errorf("remove temporary resolver image: %w", removeErr)
 		}
 	}()
-	file := microVMResolverToolStage() + "FROM " + c.Tag + " AS dc-complete\nADD hosts.tar /\n" + microVMResolverStep(c.Spec.BaseImage)
+	file := microVMResolverToolStage(c.Spec) + "FROM " + c.Tag + " AS dc-complete\nADD hosts.tar /\n" + microVMResolverStep(c.Spec.BaseImage)
 	files := []ContextFile{{Name: "Dockerfile", Mode: 0o644, Data: []byte(file)},
 		{Name: "hosts.tar", Mode: 0o644, Data: layer.Bytes()},
 		{Name: "localhost-resolver.c", Mode: 0o644, Data: microVMResolverSource}}

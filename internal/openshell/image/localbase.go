@@ -23,8 +23,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
 )
 
 // BaseAliasRepository is the repository of the local name an overlay build
@@ -76,8 +74,10 @@ func (b *Builder) localBase(ctx context.Context, c *Context) ([]ContextFile, ima
 	// The resolver-tool stage has an AS suffix and is written from the
 	// community base even when an administrator chooses another base.
 	// Offline, compile it on the same selected local image as the final stage.
-	resolver := []byte("FROM " + openshell.DefaultBaseImage + " AS dc-localhost-tool\n")
-	files[0].Data = bytes.ReplaceAll(files[0].Data, resolver, []byte("FROM "+alias+" AS dc-localhost-tool\n"))
+	if microVMResolverToolBase(c.Spec) == ref {
+		resolver := []byte("FROM " + ref + " AS dc-localhost-tool\n")
+		files[0].Data = bytes.ReplaceAll(files[0].Data, resolver, []byte("FROM "+alias+" AS dc-localhost-tool\n"))
+	}
 	return files, facts, true, nil
 }
 

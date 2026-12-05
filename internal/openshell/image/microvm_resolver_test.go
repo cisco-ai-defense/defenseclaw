@@ -37,6 +37,20 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
 )
 
+func TestMicroVMResolverToolUsesMirroredBase(t *testing.T) {
+	mirror := "registry.internal/mirror/nvidia/openshell-community/sandboxes/base@sha256:" + strings.TrimPrefix(openshell.DefaultBaseImage[strings.LastIndex(openshell.DefaultBaseImage, "@")+1:], "sha256:")
+	spec := testSpec(harness.Codex)
+	spec.MicroVM = true
+	spec.BaseImage = mirror
+	if got := microVMResolverToolStage(spec); !strings.HasPrefix(got, "FROM "+mirror+" AS dc-localhost-tool\n") {
+		t.Fatalf("mirrored resolver stage = %q", got)
+	}
+	spec.BaseImage = "registry.internal/custom@sha256:" + strings.Repeat("a", 64)
+	if got := microVMResolverToolStage(spec); !strings.HasPrefix(got, "FROM "+openshell.DefaultBaseImage+" AS dc-localhost-tool\n") {
+		t.Fatalf("custom online resolver stage = %q", got)
+	}
+}
+
 func TestR108OSMINMicroVMCustomBaseHostsAndBenignTwin(t *testing.T) {
 	spec := testSpec(harness.Codex)
 	spec.MicroVM = true

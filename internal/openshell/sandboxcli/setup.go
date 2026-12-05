@@ -71,7 +71,7 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 			if imageCfg.PullPolicy != "" {
 				policy = imageCfg.PullPolicy
 			}
-			if imageCfg.RegistryPrefix == "" {
+			if imageCfg.RegistryPrefix == "" && imageCfg.Supervisor == "" && imageCfg.SandboxRuntime == "" {
 				return st.RuntimeImages(release), policy
 			}
 			version := release.Release().String()
@@ -526,7 +526,7 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 	// setting was given; a registry prefix needs the installed release tag.
 	images := a.Cfg.OpenShell.Image
 	imageConfigured := images.Base != "" || images.Supervisor != "" || images.SandboxRuntime != "" || images.RegistryPrefix != "" || images.PullPolicy != ""
-	if imageConfigured || imageReceipt.ImageSettingsBefore != nil {
+	if !microVM && (imageConfigured || imageReceipt.ImageSettingsBefore != nil) {
 		base, supervisor, sandbox := configuredImageRefsForRelease(a.Cfg, rep.CLIVersion)
 		im := imageOriginal
 		if images.Base != "" || images.RegistryPrefix != "" {
