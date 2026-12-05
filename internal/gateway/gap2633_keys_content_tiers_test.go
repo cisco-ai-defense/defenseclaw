@@ -52,6 +52,9 @@ func TestGAP2633KeysContentIntoAFileKeepsItsTierAnswer(t *testing.T) {
 		// (no single-statement compound marker lowers it there).
 		{"cat KEYS > f.txt", "alert"},
 		{"exec > f.txt; cat KEYS", "alert-per-user"},
+		{": ${| exec >f.txt; }; cat KEYS", "alert-per-user"},
+		{": ${ exec >f.txt; }; cat KEYS", "alert-per-user"},
+		{": <<EOF; cat KEYS\n${| exec >f.txt; }\nEOF\n", "alert-per-user"},
 		{"exec 3> f.txt; cat KEYS >&3", "alert-per-user"},
 		{"exec 3> f.txt; exec 1>&3; cat KEYS", "alert-per-user"},
 		{"exec > f.txt && cat KEYS", "alert-per-user"},
@@ -127,6 +130,7 @@ func TestGAP2633KeysContentIntoAFileKeepsItsTierAnswer(t *testing.T) {
 		{"set -euo pipefail; false && exec >f.txt; cat KEYS", "allow"},
 		{"if false; then true >&3; fi; exec 3<>f.txt; cat KEYS", "allow"},
 		{"exec 3<>f.txt; cat KEYS; true >&3", "allow"},
+		{": $(exec >f.txt); cat KEYS", "allow"},
 		{"exec 3<>f.txt; (true >&3); cat KEYS", "allow"},
 		{"exec 2>/dev/null; cat KEYS", "allow"},
 		{"exec >&/dev/null; cat KEYS", "allow"},
