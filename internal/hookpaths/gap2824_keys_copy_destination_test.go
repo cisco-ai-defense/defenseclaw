@@ -277,7 +277,11 @@ func TestTruthStateHereDocumentExpansionKeepsExecReachable(t *testing.T) {
 	}
 	for _, row := range []struct{ body, want string }{
 		{"$((functions[true]=1))", "protected-target"},
+		{"${ eval 'true() { return 1; }'; }", "protected-target"},
+		{"${| eval 'true() { return 1; }'; }", "protected-target"},
 		{"plain", ""},
+		{"$(date)", ""},
+		{"${HOME}", ""},
 	} {
 		// The heredoc expands for ':' before the condition, although its
 		// body occurs in the source after the protected-file read.

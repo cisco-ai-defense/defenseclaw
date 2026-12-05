@@ -621,6 +621,10 @@ func actionExecTruthPlainTestNumber(expr syntax.TestExpr) bool {
 
 func actionExecTruthMayRebindNode(node syntax.Node) bool {
 	switch node := node.(type) {
+	case *syntax.CmdSubst:
+		// These substitutions execute in the current shell and can change
+		// command lookup. Ordinary $(...) executes in a child shell.
+		return node.TempFile || node.ReplyVar
 	case *syntax.ArithmCmd:
 		return !actionExecTruthPlainArithmetic(node.X)
 	case *syntax.ArithmExp:
