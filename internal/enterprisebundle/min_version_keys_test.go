@@ -393,7 +393,7 @@ func TestCheckKeyProductFloorForProfileSelection(t *testing.T) {
 		for _, tc := range []struct {
 			min    string
 			refuse bool
-		}{{"", true}, {"1.0.12", true}, {"1.0.12", false}, {"1.1.0", false}} {
+		}{{"", true}, {"1.0.11", true}, {"1.0.12", false}, {"1.1.0", false}} {
 			err := enterprisebundle.CheckKeyProductFloor(&config.Config{}, []byte(raw), tc.min)
 			if tc.refuse {
 				if enterprisebundle.CodeOf(err) != enterprisebundle.CodeConfigInvalid || !strings.Contains(errString(err), "1.0.12") || !strings.Contains(errString(err), name) {
