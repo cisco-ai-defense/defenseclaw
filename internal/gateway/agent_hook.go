@@ -3942,7 +3942,7 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 	verdict = a.applyCascadeFinal(ctx, req.ConnectorName, hookCascadeSurface(req.HookEventName), req.HookEventName, req.ToolName, verdict)
 	verdict = a.applyAlignmentLane(ctx, req.ConnectorName, req.HookEventName, req.ToolName, req.ToolInvocationID, string(req.ToolArgs), req.CWD, verdict)
 
-	rawAction := normalizeCodexAction(firstNonEmpty(verdict.RawAction, verdict.Action))
+	rawAction := hookRawActionForVerdict(verdict)
 	rawActionBeforeAssets := rawAction
 	effectiveRawAction := normalizeCodexAction(verdict.Action)
 	caps := profile.Capabilities

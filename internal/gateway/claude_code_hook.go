@@ -472,7 +472,7 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 	// (cascade lane alignment, off by default).
 	verdict = a.applyAlignmentLane(ctx, "claudecode", req.HookEventName, claudeCodeToolName(req), req.ToolUseID, string(claudeCodeToolArgs(req)), req.CWD, verdict)
 
-	rawAction := normalizeCodexAction(firstNonEmpty(verdict.RawAction, verdict.Action))
+	rawAction := hookRawActionForVerdict(verdict)
 	rawActionBeforeAssets := rawAction
 	effectiveRawAction := normalizeCodexAction(verdict.Action)
 	action := effectiveRawAction

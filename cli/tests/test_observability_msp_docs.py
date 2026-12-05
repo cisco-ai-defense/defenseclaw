@@ -29,3 +29,18 @@ def test_discovery_and_usage_boards_explain_missing_data():
         board = json.loads(source.read_text())
         notes = [panel.get("options", {}).get("content", "") for panel in board["panels"] if panel.get("type") == "text"]
         assert any(expected in note for note in notes)
+
+
+def test_hook_audit_policy_fields_are_declared_in_closed_schema():
+    schema = json.loads((ROOT / "schemas/hook-audit-envelope.json").read_text())
+    assert schema["additionalProperties"] is False
+    for name in (
+        "defenseclaw.guardrail.profile.name",
+        "defenseclaw.guardrail.profile.digest",
+        "defenseclaw.guardrail.profile.match",
+        "defenseclaw.guardrail.profile.matched_group",
+        "defenseclaw.policy.id",
+        "defenseclaw.policy.effective.digest",
+        "defenseclaw.policy.generation",
+    ):
+        assert name in schema["properties"]

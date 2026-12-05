@@ -19,7 +19,7 @@ _SOURCES = {
 _EXPRESSION_KEYS = frozenset({"expr", "definition", "query"})
 
 
-def _canonical_expression(expression: str, mapping: dict[str, dict[str, str]]) -> str:
+def _labels_for_expression(expression: str, mapping: dict[str, dict[str, str]]) -> dict[str, str]:
     matched = [
         labels
         for name, labels in mapping.items()
@@ -31,7 +31,11 @@ def _canonical_expression(expression: str, mapping: dict[str, dict[str, str]]) -
             if short in replacements and replacements[short] != canonical:
                 raise ValueError(f"ambiguous canonical metric label {short!r}")
             replacements[short] = canonical
-    for short, canonical in sorted(replacements.items(), key=lambda item: -len(item[0])):
+    return replacements
+
+
+def _canonical_expression(expression: str, mapping: dict[str, dict[str, str]]) -> str:
+    for short, canonical in sorted(_labels_for_expression(expression, mapping).items(), key=lambda item: -len(item[0])):
         # Keep Grafana variable names, such as $connector, intact.
         expression = re.sub(r"(?<![\w$])" + re.escape(short) + r"(?![\w])", canonical, expression)
     return expression
@@ -39,14 +43,24 @@ def _canonical_expression(expression: str, mapping: dict[str, dict[str, str]]) -
 
 def _project(value: Any, mapping: dict[str, dict[str, str]], key: str = "") -> Any:
     if isinstance(value, dict):
-        return {name: _project(child, mapping, name) for name, child in value.items()}
+        projected = {name: _project(child, mapping, name) for name, child in value.items()}
+        if isinstance(value.get("expr"), str) and isinstance(value.get("legendFormat"), str):
+            legend = projected["legendFormat"]
+            labels = _labels_for_expression(value["expr"], mapping)
+            for short, canonical in sorted(labels.items(), key=lambda item: -len(item[0])):
+                legend = re.sub(r"{{\s*" + re.escape(short) + r"\s*}}", "{{" + canonical + "}}", legend)
+            projected["legendFormat"] = legend
+        return projected
     if isinstance(value, list):
         return [_project(child, mapping) for child in value]
     if isinstance(value, str):
-        if value in _SOURCES:
-            return "${" + _SOURCES[value][0] + "}"
         if key in _EXPRESSION_KEYS:
-            return _canonical_expression(value, mapping)
+            value = _canonical_expression(value, mapping)
+        # Grafana embeds datasource UIDs inside data-link URLs as well as
+        # datasource objects. Replace them in both locations.
+        for source, (name, _) in _SOURCES.items():
+            value = value.replace(source, "${" + name + "}")
+        return value
     return value
 
 

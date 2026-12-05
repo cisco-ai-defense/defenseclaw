@@ -821,7 +821,11 @@ func (a *APIServer) emitClaudeCodeHookLLMEvent(ctx context.Context, req claudeCo
 	if (req.HookEventName == "Stop" || req.HookEventName == "SubagentStop") &&
 		usage.PromptTokens == 0 && usage.CompletionTokens == 0 {
 		if cfg := a.decisionConfig(ctx); cfg == nil || !cfg.SecureClientIntegration() {
-			usage = claudeCodeTranscriptUsage(req.TranscriptPath, trustedActiveHome(ctx))
+			transcriptPath := req.TranscriptPath
+			if req.HookEventName == "SubagentStop" {
+				transcriptPath = firstString(req.Payload, "agent_transcript_path", "agentTranscriptPath")
+			}
+			usage = claudeCodeTranscriptUsage(transcriptPath, trustedActiveHome(ctx), req.MessageID, req.LastAssistantMessage)
 		}
 	}
 	if strings.TrimSpace(meta.Model) == "" && hookModelV8Identifier(usage.Model) {

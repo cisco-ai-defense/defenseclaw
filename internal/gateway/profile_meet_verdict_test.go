@@ -100,6 +100,23 @@ func TestObservedRawActionSurvivesModeMapping(t *testing.T) {
 	}
 }
 
+func TestHookRawActionUsesFinalLanesAndOnlyProfileMeetException(t *testing.T) {
+	for _, tc := range []struct {
+		name, action, stale, member, want string
+	}{
+		{"later block", "block", "allow", "", "block"},
+		{"observing member", "alert", "alert", "block", "block"},
+		{"later downgrade", "allow", "block", "", "allow"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := &ToolInspectVerdict{Action: tc.action, RawAction: tc.stale, profileMeetRawAction: tc.member}
+			if got := hookRawActionForVerdict(v); got != tc.want {
+				t.Fatalf("raw action=%q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func strongestMeetFinding(findings []RuleFinding, id string) *RuleFinding {
 	var strongest *RuleFinding
 	for i := range findings {

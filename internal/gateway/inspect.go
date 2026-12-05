@@ -192,16 +192,19 @@ type ToolInspectRequest struct {
 // and claude-code hook responses use so a future generic inspect
 // hook script can read .raw_action / .would_block uniformly.
 type ToolInspectVerdict struct {
-	Action            string        `json:"action"`
-	RawAction         string        `json:"raw_action,omitempty"`
-	Severity          string        `json:"severity"`
-	Confidence        float64       `json:"confidence"`
-	Reason            string        `json:"reason"`
-	Findings          []string      `json:"findings"`
-	DetailedFindings  []RuleFinding `json:"detailed_findings,omitempty"`
-	Mode              string        `json:"mode"`
-	WouldBlock        bool          `json:"would_block,omitempty"`
-	ApprovalTimeoutMS int           `json:"approval_timeout_ms,omitempty"`
+	Action    string `json:"action"`
+	RawAction string `json:"raw_action,omitempty"`
+	// profileMeetRawAction is the one pre-downgrade action hooks must keep
+	// after the observing-member meet. RawAction can be stale after later lanes.
+	profileMeetRawAction string
+	Severity             string        `json:"severity"`
+	Confidence           float64       `json:"confidence"`
+	Reason               string        `json:"reason"`
+	Findings             []string      `json:"findings"`
+	DetailedFindings     []RuleFinding `json:"detailed_findings,omitempty"`
+	Mode                 string        `json:"mode"`
+	WouldBlock           bool          `json:"would_block,omitempty"`
+	ApprovalTimeoutMS    int           `json:"approval_timeout_ms,omitempty"`
 	// RedactionEnabled carries the cloud-controlled per-inspection
 	// redaction directive from the AID lane through the hook-side
 	// merge so the evaluate* callers can stamp it onto the request
@@ -1528,16 +1531,21 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 			findingStrs = append(findingStrs, fmt.Sprintf("codeguard:%s:%s", cf.RuleID, cf.Title))
 		}
 
+		profileMeetRawAction := ""
+		if strongerGuardrailAction(runtimeAction, rawRuntimeAction) != runtimeAction {
+			profileMeetRawAction = rawRuntimeAction
+		}
 		verdict = &ToolInspectVerdict{
-			Action:           runtimeAction,
-			RawAction:        rawRuntimeAction,
-			Severity:         severity,
-			Confidence:       confidence,
-			Reason:           fmt.Sprintf("matched: %s", strings.Join(reasons, ", ")),
-			Findings:         findingStrs,
-			DetailedFindings: append(ruleFindings, cgFindings...),
-			decisionConfirm:  floorConfirm,
-			floorConfirm:     floorConfirm,
+			Action:               runtimeAction,
+			RawAction:            rawRuntimeAction,
+			profileMeetRawAction: profileMeetRawAction,
+			Severity:             severity,
+			Confidence:           confidence,
+			Reason:               fmt.Sprintf("matched: %s", strings.Join(reasons, ", ")),
+			Findings:             findingStrs,
+			DetailedFindings:     append(ruleFindings, cgFindings...),
+			decisionConfirm:      floorConfirm,
+			floorConfirm:         floorConfirm,
 		}
 		detectionOnly := len(ruleFindings) > 0 && len(cgFindings) == 0
 		for _, finding := range ruleFindings {

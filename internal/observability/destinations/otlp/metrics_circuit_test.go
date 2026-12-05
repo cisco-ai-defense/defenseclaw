@@ -506,6 +506,21 @@ func TestMetricObserverCanShutdownWithoutLockInversion(t *testing.T) {
 	}
 }
 
+func TestMetricExportFailureCodeFollowsTransport(t *testing.T) {
+	grpcErr := status.Error(codes.Unauthenticated, "synthetic refusal")
+	if got, want := metricExportFailureCode(grpcErr, nil, true), grpcFailureCode(grpcErr); got != want {
+		t.Fatalf("gRPC code=%q, want %q", got, want)
+	}
+	httpErr := errors.New("synthetic dial failure")
+	if got, want := metricExportFailureCode(httpErr, nil, false), transportFailureCode(httpErr); got != want {
+		t.Fatalf("HTTP transport code=%q, want %q", got, want)
+	}
+	refused := &http.Response{StatusCode: http.StatusBadRequest}
+	if got, want := metricExportFailureCode(httpErr, refused, false), httpStatusFailureCode(refused.StatusCode); got != want {
+		t.Fatalf("HTTP refusal code=%q, want %q", got, want)
+	}
+}
+
 // GAP-1870: a collector that refuses metrics with HTTP 400 gets the same
 // gateway.log line, failure code and health transition as logs and traces.
 func TestMetricHTTPRejectionIsLoggedCodedAndObserved(t *testing.T) {

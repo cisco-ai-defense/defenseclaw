@@ -395,6 +395,16 @@ func (exporter *MetricExporter) Aggregation(kind sdkmetric.InstrumentKind) sdkme
 // partitioning cumulative/delta streams outside the SDK reader can change
 // temporality and reset semantics. Counters and the observer expose that
 // bounded rejection to destination health without retaining metric content.
+func metricExportFailureCode(err error, refused *http.Response, grpcTransport bool) delivery.FailureCode {
+	if refused != nil {
+		return httpStatusFailureCode(refused.StatusCode)
+	}
+	if grpcTransport {
+		return grpcFailureCode(err)
+	}
+	return transportFailureCode(err)
+}
+
 func (exporter *MetricExporter) Export(ctx context.Context, metrics *metricdata.ResourceMetrics) error {
 	if exporter == nil || ctx == nil {
 		return newError(ErrorExport, nil)
@@ -462,15 +472,9 @@ func (exporter *MetricExporter) Export(ctx context.Context, metrics *metricdata.
 		exporter.counters.failed.Add(count)
 		// GAP-1870: name the HTTP refusal like the log and trace paths do.
 		refused := rejection.response()
-		if refused != nil {
-			exporter.healthMu.Lock()
-			exporter.lastFailureCode = httpStatusFailureCode(refused.StatusCode)
-			exporter.healthMu.Unlock()
-		} else {
-			exporter.healthMu.Lock()
-			exporter.lastFailureCode = transportFailureCode(err)
-			exporter.healthMu.Unlock()
-		}
+		exporter.healthMu.Lock()
+		exporter.lastFailureCode = metricExportFailureCode(err, refused, exporter.connection != nil)
+		exporter.healthMu.Unlock()
 		class := otlpFailureClass(exporter.config.tracker, dialSequence, err)
 		// GAP-1994: the SDK error hides the HTTP status, so classify a
 		// refused response from the status like traces and logs do.

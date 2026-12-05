@@ -136,6 +136,34 @@
       "maxLength": 256,
       "description": "Verified caller of the hook request (a uid on Linux and macOS, a SID on Windows), when the standalone gateway verified it."
     },
+    "defenseclaw.guardrail.profile.name": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "defenseclaw.guardrail.profile.digest": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "defenseclaw.guardrail.profile.match": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "defenseclaw.guardrail.profile.matched_group": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "defenseclaw.policy.id": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "defenseclaw.policy.effective.digest": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "defenseclaw.policy.generation": {
+      "type": "integer",
+      "minimum": 0
+    },
     "defenseclaw.user.id_kind": {
       "type": "string",
       "maxLength": 32,

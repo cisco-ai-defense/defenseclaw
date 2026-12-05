@@ -378,7 +378,7 @@ func (a *APIServer) evaluateCodexHookForProfile(
 	verdict = a.applyCascadeFinal(ctx, "codex", hookCascadeSurface(req.HookEventName), req.HookEventName, req.ToolName, verdict)
 	verdict = a.applyAlignmentLane(ctx, "codex", req.HookEventName, req.ToolName, req.ToolUseID, codexAlignmentArgs(req.ToolInput), req.CWD, verdict)
 
-	rawAction := normalizeCodexAction(firstNonEmpty(verdict.RawAction, verdict.Action))
+	rawAction := hookRawActionForVerdict(verdict)
 	rawActionBeforeAssets := rawAction
 	effectiveRawAction := normalizeCodexAction(verdict.Action)
 	action := effectiveRawAction

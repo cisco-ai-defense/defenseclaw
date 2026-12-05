@@ -293,6 +293,16 @@ func strongerGuardrailAction(left, right string) string {
 	return left
 }
 
+// hookRawActionForVerdict uses the final decision after every hook lane.
+// Only an observing profile member can contribute a stronger raw action
+// that was deliberately downgraded before the later lanes ran.
+func hookRawActionForVerdict(verdict *ToolInspectVerdict) string {
+	if verdict == nil {
+		return guardrailActionAllow
+	}
+	return normalizeCodexAction(strongerGuardrailAction(verdict.Action, verdict.profileMeetRawAction))
+}
+
 // guardrailActionForRank maps a severity rank to an action: block at or above
 // the block threshold, then ask a human (when confirm is armed) at or above
 // hiltMin, then alert at or above the alert threshold.
