@@ -51,7 +51,7 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 	if a.Cfg != nil {
 		d.Gateway = a.Cfg.OpenShell.Gateway.Name
 	}
-	return &openshell.Installer{
+	installer := &openshell.Installer{
 		Out: a.IO.Out, Consent: consent, Discover: d,
 		ConfirmBreakingUpgrade: func(*openshell.InstallPlan) (bool, error) {
 			// Only a person can say the old runtime is backed up: --yes
@@ -64,6 +64,25 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 			return ok, err
 		},
 	}
+	if a.Cfg != nil {
+		imageCfg := a.Cfg.OpenShell.Image
+		installer.UpgradeRuntimeImages = func(release openshell.Version, st *openshell.GatewayConfigState) ([]string, string) {
+			policy := st.RuntimeImagePullPolicy()
+			if imageCfg.PullPolicy != "" {
+				policy = imageCfg.PullPolicy
+			}
+			if imageCfg.RegistryPrefix == "" {
+				return st.RuntimeImages(release), policy
+			}
+			version := release.Release().String()
+			images := []string{imageCfg.ResolveRef(imageCfg.Supervisor, "ghcr.io/nvidia/openshell/supervisor:"+version)}
+			if st.DockerImageSettings().SupervisorBin == "" {
+				images = append(images, imageCfg.ResolveRef(imageCfg.SandboxRuntime, "ghcr.io/nvidia/openshell/sandbox:"+version))
+			}
+			return images, policy
+		}
+	}
+	return installer
 }
 
 // setupTroubleshootingURL is the sandbox guide's troubleshooting section.
@@ -493,13 +512,23 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 		return fmt.Errorf("read the OpenShell gateway configuration: %w", err)
 	}
 	changes := openshell.GatewayChanges{}
+	imageReceipt, err := a.loadReceipt()
+	if err != nil {
+		return fmt.Errorf("read the sandbox setup receipt: %w", err)
+	}
+	imageBefore := state.DockerImageSettings()
+	imageOriginal := imageBefore
+	if imageReceipt.ImageSettingsBefore != nil {
+		imageOriginal = *imageReceipt.ImageSettingsBefore
+	}
 	// The local gateway must consume the same refs that image build, doctor,
 	// and stage-images use. Keep OpenShell's version defaults when no image
 	// setting was given; a registry prefix needs the installed release tag.
 	images := a.Cfg.OpenShell.Image
-	if images.Base != "" || images.Supervisor != "" || images.SandboxRuntime != "" || images.RegistryPrefix != "" || images.PullPolicy != "" {
+	imageConfigured := images.Base != "" || images.Supervisor != "" || images.SandboxRuntime != "" || images.RegistryPrefix != "" || images.PullPolicy != ""
+	if imageConfigured || imageReceipt.ImageSettingsBefore != nil {
 		base, supervisor, sandbox := configuredImageRefsForRelease(a.Cfg, rep.CLIVersion)
-		im := &openshell.DockerImageSettings{ImagePullPolicy: images.PullPolicy}
+		im := imageOriginal
 		if images.Base != "" || images.RegistryPrefix != "" {
 			im.DefaultImage = base
 		}
@@ -509,7 +538,18 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 		if images.SandboxRuntime != "" || images.RegistryPrefix != "" {
 			im.SandboxRuntimeImage = sandbox
 		}
-		changes.DockerImages = im
+		if images.PullPolicy != "" {
+			im.ImagePullPolicy = images.PullPolicy
+		}
+		changes.DockerImages = &im
+	}
+	recordImages := func() {
+		if changes.DockerImages == nil {
+			return
+		}
+		if err := a.recordDockerImageSettings(imageBefore, imageConfigured); err != nil {
+			a.warn("could not record the gateway image settings for reset: " + err.Error())
+		}
 	}
 	copyOnly := o.NoMounts
 	if microVM {
@@ -618,6 +658,9 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 			return fmt.Errorf("plan the gateway change: %w", err)
 		}
 		plan.Manual = unmanaged
+		if plan.Empty() && !imageConfigured && imageReceipt.ImageSettingsBefore != nil {
+			recordImages()
+		}
 		switch {
 		case !plan.Empty():
 			for _, l := range strings.Split(strings.TrimRight(plan.String(), "\n"), "\n") {
@@ -646,6 +689,7 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 				if err != nil {
 					return fmt.Errorf("change the gateway configuration: %w", err)
 				}
+				recordImages()
 				a.ok("gateway configuration written; it takes effect when you restart the gateway")
 				restartYourself = true
 				break
@@ -662,6 +706,7 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 				if err != nil {
 					return fmt.Errorf("change the gateway configuration: %w", retryAfterStop(err))
 				}
+				recordImages()
 				switched = switching
 				leftVM = switchTo == openshell.DriverDocker
 				if microVM {

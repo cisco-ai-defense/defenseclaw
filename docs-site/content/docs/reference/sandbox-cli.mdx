@@ -861,8 +861,9 @@ A few rules the flags follow:
   login is not shared. An Amazon Bedrock key (`AWS_BEARER_TOKEN_BEDROCK`)
   comes last, for the harnesses that have a Bedrock profile. **Preview:**
   `--llm bedrock` uses this account's AWS credential chain on the host to
-  create a short-term Bedrock API key. It creates a fresh key when a stopped
-  sandbox starts or connects again. The account's AWS session must still be
+  create a short-term Bedrock API key. It creates a fresh key when the sandbox
+  starts or connects again, including a connection to one already running.
+  The account's AWS session must still be
   valid, and its identity must allow Bedrock bearer-token calls. This choice
   applies to Amazon Bedrock in `--bedrock-region`. OpenShell
   gives the harness a placeholder that works only against the provider's

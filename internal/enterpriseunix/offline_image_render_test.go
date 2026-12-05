@@ -27,13 +27,13 @@ import (
 func TestManagedDockerRegistryPrefixRendersAllImages(t *testing.T) {
 	s := openshellSettings{
 		Version: "0.1.6", Driver: config.EnterpriseOpenShellDriverDocker,
-		Image: config.OpenShellImageConfig{RegistryPrefix: "registry.internal/openshell", PullPolicy: "never"},
+		Image: config.OpenShellImageConfig{RegistryPrefix: "registry.internal/openshell", PullPolicy: "if_not_present"},
 	}
 	r := s.rendered("")
 	if !strings.HasPrefix(r.DefaultImage, "registry.internal/openshell/nvidia/openshell-community/sandboxes/base@sha256:") ||
 		r.SupervisorImage != "registry.internal/openshell/nvidia/openshell/supervisor:0.1.6" ||
 		r.SandboxRuntimeImage != "registry.internal/openshell/nvidia/openshell/sandbox:0.1.6" ||
-		r.ImagePullPolicy != "never" || r.ComputeDriver != openshell.DriverDocker {
+		r.ImagePullPolicy != "if_not_present" || r.ComputeDriver != openshell.DriverDocker {
 		t.Fatalf("managed mirror images = %+v", r)
 	}
 }

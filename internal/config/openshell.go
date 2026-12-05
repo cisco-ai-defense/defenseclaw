@@ -708,6 +708,7 @@ var (
 	openShellMemoryPattern    = lazyregexp.New(`^([0-9]{1,15})(Ki|Mi|Gi|Ti|k|K|M|G|T)?$`)
 	openShellPackDigest       = lazyregexp.New(`^sha256:[0-9a-f]{64}$`)
 	openShellImageDigest      = lazyregexp.New(`^(?:[a-z0-9][a-z0-9._/:-]*@)?sha256:[0-9a-f]{64}$`)
+	openShellImageID          = lazyregexp.New(`^sha256:[0-9a-f]{64}$`)
 	openShellRegistryPrefix   = lazyregexp.New(`^[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$`)
 	openShellMemoryMultiplier = map[string]int64{
 		"": 1, "k": 1000, "K": 1000, "M": 1000 * 1000, "G": 1000 * 1000 * 1000,
@@ -1207,8 +1208,15 @@ func validateOpenShellImage(i OpenShellImageConfig) error {
 		return errors.New("image.base must be a digest-pinned image reference or a sha256 image ID")
 	}
 	for name, ref := range map[string]string{"supervisor": i.Supervisor, "sandbox_runtime": i.SandboxRuntime} {
-		if ref != "" && (strings.ContainsAny(ref, " \t\r\n") || (strings.Contains(ref, "@") && !strings.Contains(ref, "@sha256:"))) {
+		if ref != "" && (strings.HasPrefix(ref, "-") || strings.ContainsAny(ref, " \t\r\n") || (strings.Contains(ref, "@") && !strings.Contains(ref, "@sha256:"))) {
 			return fmt.Errorf("image.%s must be a Docker image tag or digest reference", name)
+		}
+	}
+	if i.PullPolicy == "never" {
+		for name, ref := range map[string]string{"base": i.Base, "supervisor": i.Supervisor, "sandbox_runtime": i.SandboxRuntime} {
+			if !openShellImageID.MatchString(ref) {
+				return fmt.Errorf("image.%s must be an immutable local sha256 image ID when image.pull_policy is never", name)
+			}
 		}
 	}
 	if p := i.RegistryPrefix; p != "" {

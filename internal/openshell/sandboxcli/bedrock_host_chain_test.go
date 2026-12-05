@@ -27,11 +27,16 @@ import (
 // This test also compiles at the release base. There, explicit Bedrock has
 // no host-side mint path, so it fails before the fix.
 func TestExplicitBedrockMintsFromAWSChain(t *testing.T) {
+	t.Setenv("AWS_CONFIG_FILE", t.TempDir()+"/config")
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", t.TempDir()+"/credentials")
+	t.Setenv("AWS_PROFILE", "default")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 	t.Setenv("AWS_ACCESS_KEY_ID", "TESTACCESS")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
 	t.Setenv("AWS_SESSION_TOKEN", "test-session")
 	t.Setenv("AWS_REGION", "us-east-1")
 	ta := newTestApp(t, "")
+	ta.BedrockKey = nil
 	spec, _ := harness.Get("claudecode")
 	got, err := ta.detectLLM(spec, LLMBedrock, llmFromFlag, "us-east-1", nil)
 	if err != nil || got.Credential == nil {

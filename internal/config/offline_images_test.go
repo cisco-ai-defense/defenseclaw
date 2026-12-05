@@ -24,7 +24,7 @@ import (
 )
 
 func TestOfflineImageSettingsResolve(t *testing.T) {
-	i := OpenShellImageConfig{RegistryPrefix: "registry.internal/mirror", PullPolicy: "never"}
+	i := OpenShellImageConfig{RegistryPrefix: "registry.internal/mirror", PullPolicy: "if_not_present"}
 	base := "ghcr.io/nvidia/openshell-community/sandboxes/base@sha256:" + strings.Repeat("a", 64)
 	if got := i.ResolveRef("", base); got != "registry.internal/mirror/nvidia/openshell-community/sandboxes/base@sha256:"+strings.Repeat("a", 64) {
 		t.Fatalf("base mirror = %q", got)
@@ -38,12 +38,19 @@ func TestOfflineImageSettingsResolve(t *testing.T) {
 	if err := validateOpenShellImage(OpenShellImageConfig{Base: "sha256:" + strings.Repeat("b", 64)}); err != nil {
 		t.Fatalf("locally pinned image ID refused: %v", err)
 	}
+	allIDs := OpenShellImageConfig{Base: "sha256:" + strings.Repeat("a", 64), Supervisor: "sha256:" + strings.Repeat("b", 64),
+		SandboxRuntime: "sha256:" + strings.Repeat("c", 64), PullPolicy: "never"}
+	if err := validateOpenShellImage(allIDs); err != nil {
+		t.Fatalf("offline image IDs refused: %v", err)
+	}
 	for _, bad := range []OpenShellImageConfig{
 		{RegistryPrefix: "https://internal/repo"},
 		{RegistryPrefix: "user:pass@internal/repo"},
 		{RegistryPrefix: "namespace/only"},
 		{PullPolicy: "Sometimes"},
 		{PullPolicy: "always"}, // would pull a locally built overlay from a registry
+		{PullPolicy: "never", Base: allIDs.Base, Supervisor: "registry/supervisor:1", SandboxRuntime: allIDs.SandboxRuntime},
+		{Supervisor: "--help"},
 	} {
 		if err := validateOpenShellImage(bad); err == nil {
 			t.Fatalf("accepted %+v", bad)
@@ -53,7 +60,7 @@ func TestOfflineImageSettingsResolve(t *testing.T) {
 
 func TestManagedOfflineImageConfigVersion9(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	raw := "config_version: 9\nopenshell:\n  image:\n    supervisor: registry.internal/supervisor:0.1.6\n    sandbox_runtime: registry.internal/sandbox:0.1.6\n    pull_policy: never\n    registry_prefix: registry.internal/mirror\nobservability: {}\n"
+	raw := "config_version: 9\nopenshell:\n  image:\n    base: sha256:" + strings.Repeat("a", 64) + "\n    supervisor: sha256:" + strings.Repeat("b", 64) + "\n    sandbox_runtime: sha256:" + strings.Repeat("c", 64) + "\n    pull_policy: never\n    registry_prefix: registry.internal/mirror\nobservability: {}\n"
 	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}

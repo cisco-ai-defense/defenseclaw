@@ -92,8 +92,11 @@ func TestStageImagesImportsAllThreeWithoutNetwork(t *testing.T) {
 func TestDoctorShowsEachOfflineImage(t *testing.T) {
 	ta := newTestApp(t, "")
 	ta.Cfg.OpenShell.Image.PullPolicy = "never"
+	ta.Cfg.OpenShell.Image.Base = "sha256:" + strings.Repeat("a", 64)
+	ta.Cfg.OpenShell.Image.Supervisor = "sha256:" + strings.Repeat("b", 64)
+	ta.Cfg.OpenShell.Image.SandboxRuntime = "sha256:" + strings.Repeat("c", 64)
 	ta.ImageInspect = func(_ context.Context, ref string) error {
-		if strings.Contains(ref, "/supervisor:") {
+		if ref == ta.Cfg.OpenShell.Image.Supervisor {
 			return errors.New("missing")
 		}
 		return nil
@@ -134,6 +137,44 @@ func TestOfflineRuntimeDefaultsFollowGatewayRelease(t *testing.T) {
 	}
 }
 
+func TestUpgradeChecksTargetReleaseOnInternalRegistry(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.internal/openshell"
+	ta.Cfg.OpenShell.Image.PullPolicy = "if_not_present"
+	installer := ta.defaultInstaller(nil).(*openshell.Installer)
+	target, err := openshell.ParseVersion("0.1.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	images, policy := installer.UpgradeRuntimeImages(target, &openshell.GatewayConfigState{})
+	if policy != "if_not_present" || len(images) != 2 || images[0] != "registry.internal/openshell/nvidia/openshell/supervisor:0.1.9" ||
+		images[1] != "registry.internal/openshell/nvidia/openshell/sandbox:0.1.9" {
+		t.Fatalf("target release images = %v, policy %q", images, policy)
+	}
+}
+
+func TestGatewayImageReceiptPreservesOriginalSettingsForReset(t *testing.T) {
+	ta := newTestApp(t, "")
+	original := openshell.DockerImageSettings{SupervisorImage: "operator/supervisor:1"}
+	if err := ta.recordDockerImageSettings(original, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := ta.recordDockerImageSettings(openshell.DockerImageSettings{SupervisorImage: "mirror/supervisor:2"}, true); err != nil {
+		t.Fatal(err)
+	}
+	r, err := ta.loadReceipt()
+	if err != nil || r.ImageSettingsBefore == nil || *r.ImageSettingsBefore != original {
+		t.Fatalf("original gateway refs not kept: %+v, %v", r, err)
+	}
+	if err := ta.recordDockerImageSettings(original, false); err != nil {
+		t.Fatal(err)
+	}
+	r, err = ta.loadReceipt()
+	if err != nil || r.ImageSettingsBefore != nil {
+		t.Fatalf("image settings reset marker kept: %+v, %v", r, err)
+	}
+}
+
 func TestStageImagesWithSupervisorBinaryNeedsOnlyTwoArchives(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"base.tar", "supervisor.tar"} {
@@ -147,5 +188,16 @@ func TestStageImagesWithSupervisorBinaryNeedsOnlyTwoArchives(t *testing.T) {
 	}
 	if len(f.calls) != 4 {
 		t.Fatalf("Docker calls = %v", f.calls)
+	}
+}
+
+func TestOfflineStageRefusesMutableRuntimeTagBeforeDocker(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.Cfg.OpenShell.Image.PullPolicy = "never"
+	ta.Cfg.OpenShell.Image.Base = "sha256:" + strings.Repeat("a", 64)
+	ta.Cfg.OpenShell.Image.Supervisor = "registry.internal/supervisor:0.1.6"
+	ta.Cfg.OpenShell.Image.SandboxRuntime = "sha256:" + strings.Repeat("c", 64)
+	if err := ta.StageImages(context.Background(), t.TempDir()); err == nil || !strings.Contains(err.Error(), "immutable local sha256 image ID") {
+		t.Fatalf("mutable supervisor tag accepted offline: %v", err)
 	}
 }

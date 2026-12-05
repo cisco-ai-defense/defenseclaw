@@ -1168,11 +1168,6 @@ func newTestApp(t *testing.T, input string, sandboxes ...sandboxapi.Sandbox) *te
 	for _, sb := range sandboxes {
 		ta.daemon.add(sb)
 	}
-	if os.Getenv("AWS_ACCESS_KEY_ID") != "" {
-		// A host-chain test supplies static, non-secret fixture credentials.
-		// It must exercise the real presigner rather than the fake key source.
-		ta.BedrockKey = nil
-	}
 	return ta
 }
 

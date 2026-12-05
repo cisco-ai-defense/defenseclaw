@@ -982,6 +982,9 @@ type StopRequest struct {
 
 // StartRequest is POST /sandboxes/{name}/start.
 type StartRequest struct {
+	// RefreshOnly renews the model provider key of a running sandbox on
+	// connect without resetting its session, snapshot, or ingress binding.
+	RefreshOnly bool `json:"refresh_only,omitempty"`
 	// NoSnapshot keeps the previous snapshot instead of taking a fresh one
 	// for the new session. Without it a start takes a fresh one only when
 	// nothing would be lost: no snapshot yet, the last one was undone, the

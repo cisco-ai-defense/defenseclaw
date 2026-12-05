@@ -76,6 +76,15 @@ func TestLocalGatewayImagePlanUsesConfiguredRefs(t *testing.T) {
 	if _, err := (GatewayChanges{DockerImages: &DockerImageSettings{ImagePullPolicy: "always"}}).tomlSettings(); err == nil {
 		t.Fatal("local gateway accepted policy that pulls sandbox overlays")
 	}
+	reset, err := (GatewayChanges{DockerImages: &DockerImageSettings{}}).tomlSettings()
+	if err != nil || len(reset) != 4 {
+		t.Fatalf("clearing image config left stale gateway keys: %+v, %v", reset, err)
+	}
+	for _, setting := range reset {
+		if setting.Value != "" {
+			t.Fatalf("image reset kept %s = %v", setting.Key, setting.Value)
+		}
+	}
 }
 
 func squashTOML(s string) string {

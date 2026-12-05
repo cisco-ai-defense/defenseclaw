@@ -644,6 +644,19 @@ func (a *App) Connect(ctx context.Context, o ConnectOptions) (err error) {
 			sb, kept, started = startedSandbox, retained, true
 		}
 	}
+	if !started && sb.Phase == "ready" && sb.Launch.HostMintedBedrock {
+		llm, err := a.currentModelCredential(sb)
+		if err != nil {
+			return err
+		}
+		if llm == nil {
+			return errors.New("cannot renew the sandbox's Bedrock credential from this host")
+		}
+		sb, err = api.Start(ctx, sb.Name, sandboxapi.StartRequest{RefreshOnly: true, LLM: llm})
+		if err != nil {
+			return apiError(err)
+		}
+	}
 	continueAfterDetached := false
 	if spec.Name == "claudecode" && slices.Contains(o.Args, "--continue") {
 		if prior, priorErr := a.detachedRun(ctx, cli, sb); priorErr == nil && prior.State == sandboxapi.RunExited {

@@ -34,3 +34,17 @@ func TestOfflineClaudeBuildRequiresPinnedStagedBinary(t *testing.T) {
 		t.Fatalf("unverified staged vendor binary: %v", err)
 	}
 }
+
+func TestOnlineClaudeBuildIgnoresStaleStagedBinary(t *testing.T) {
+	spec := testSpec(harness.ClaudeCode)
+	spec.StagedClaude = []byte("an old release binary")
+	c, err := NewContext(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range c.Files {
+		if f.Name == "staged-claude" {
+			t.Fatal("online build included a stale vendor binary")
+		}
+	}
+}

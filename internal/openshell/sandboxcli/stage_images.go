@@ -39,6 +39,14 @@ type stageInput struct {
 	info            os.FileInfo
 }
 
+func localImageID(ref string) bool {
+	if len(ref) != len("sha256:")+64 || !strings.HasPrefix(ref, "sha256:") || ref != strings.ToLower(ref) {
+		return false
+	}
+	_, err := hex.DecodeString(strings.TrimPrefix(ref, "sha256:"))
+	return err == nil
+}
+
 func configuredImageRefs(cfg *config.Config) (base, supervisor, sandbox string) {
 	return configuredImageRefsForRelease(cfg, "")
 }
@@ -111,6 +119,10 @@ func (a *App) StageImages(ctx context.Context, dir string) error {
 	}
 	base, supervisor, sandbox := configuredImageRefsForRelease(cfg, version)
 	runtimeImage := true
+	policy := ""
+	if cfg != nil {
+		policy = cfg.OpenShell.Image.PullPolicy
+	}
 	if managed {
 		r, err := managedDockerImageGateway()
 		if err != nil {
@@ -125,9 +137,13 @@ func (a *App) StageImages(ctx context.Context, dir string) error {
 		if r.SandboxRuntimeImage != "" {
 			sandbox = r.SandboxRuntimeImage
 		}
+		policy = r.ImagePullPolicy
 	} else if a.Gateway != nil {
 		if st, err := a.Gateway.State(); err == nil {
 			im := st.DockerImageSettings()
+			if im.ImagePullPolicy != "" {
+				policy = im.ImagePullPolicy
+			}
 			if im.ImagePullPolicy == "always" {
 				return errors.New("stage-images: gateway image_pull_policy always would fetch locally built sandbox overlays; use if_not_present or never")
 			}
@@ -141,6 +157,17 @@ func (a *App) StageImages(ctx context.Context, dir string) error {
 				sandbox = im.SandboxRuntimeImage
 			}
 			runtimeImage = im.SupervisorBin == ""
+		}
+	}
+	if policy == "never" {
+		refs := []string{base, supervisor}
+		if runtimeImage {
+			refs = append(refs, sandbox)
+		}
+		for _, ref := range refs {
+			if !localImageID(ref) {
+				return fmt.Errorf("stage-images: offline image %s needs an immutable local sha256 image ID in openshell.image", ref)
+			}
 		}
 	}
 	return stageImagesWithRefs(ctx, a.imageDataDir(), docker, dir, base, supervisor, sandbox, runtimeImage)
@@ -257,11 +284,6 @@ func stageImagesWithRefs(ctx context.Context, dataDir string, docker image.Docke
 func inspectStagedImage(ctx context.Context, docker image.Docker, ref string) error {
 	if err := docker.Run(ctx, nil, io.Discard, io.Discard, "image", "inspect", ref); err == nil {
 		return nil
-	}
-	if _, digest, ok := strings.Cut(ref, "@"); ok {
-		if err := docker.Run(ctx, nil, io.Discard, io.Discard, "image", "inspect", digest); err == nil {
-			return nil
-		}
 	}
 	return errors.New("image reference is absent after docker load")
 }

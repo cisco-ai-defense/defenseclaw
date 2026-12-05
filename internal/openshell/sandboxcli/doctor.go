@@ -269,11 +269,18 @@ func (a *App) runDoctorFor(ctx context.Context, machine openshell.ComputeDriver)
 		}
 		rep.Checks = append(rep.Checks, images, a.wrappersCheck(ctx, managed))
 		if runDriver.Name == openshell.DriverDocker {
-			base := ""
-			if st.status != nil {
-				base = st.status.ImageBase
+			if images.Status == openshell.StatusSkip {
+				for _, item := range []struct{ id, title string }{{CheckIDBaseImage, "Base image"}, {CheckIDSupervisorImage, "Supervisor image"}, {CheckIDSandboxRuntimeImage, "Sandbox runtime image"}} {
+					rep.Checks = append(rep.Checks, openshell.Check{ID: item.id, Title: item.title, Status: openshell.StatusSkip,
+						Detail: "not checked while sandboxes are unavailable for this account (see Sandbox runtime)"})
+				}
+			} else {
+				base := ""
+				if st.status != nil {
+					base = st.status.ImageBase
+				}
+				rep.Checks = append(rep.Checks, a.runtimeImageChecks(ctx, base, firstNonEmpty(rep.GatewayVersion, rep.CLIVersion))...)
 			}
-			rep.Checks = append(rep.Checks, a.runtimeImageChecks(ctx, base, firstNonEmpty(rep.GatewayVersion, rep.CLIVersion))...)
 		}
 		switch {
 		case st.managed != nil:
@@ -1079,6 +1086,11 @@ func (a *App) runtimeImageChecks(ctx context.Context, daemonBase string, release
 		}
 		if item.id == CheckIDSandboxRuntimeImage && !runtimeImage {
 			c.Status, c.Detail = openshell.StatusSkip, "the gateway uses supervisor_bin instead of a sandbox runtime image"
+			rows = append(rows, c)
+			continue
+		}
+		if never && !localImageID(item.ref) {
+			c.Status, c.Detail = openshell.StatusFail, "offline mode needs an immutable local sha256 image ID for "+item.title+"; set openshell.image and stage it"
 			rows = append(rows, c)
 			continue
 		}

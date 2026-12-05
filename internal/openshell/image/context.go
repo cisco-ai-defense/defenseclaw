@@ -260,8 +260,16 @@ func NewContext(spec BuildSpec) (*Context, error) {
 	if len(spec.StagedClaude) != 0 {
 		_, want, ok := harness.ClaudeCodeStagedBinary(stagedClaudeArch())
 		got := sha256.Sum256(spec.StagedClaude)
-		if spec.Harness.Name != "claudecode" || !ok || hex.EncodeToString(got[:]) != want {
+		if spec.Harness.Name != "claudecode" {
+			return nil, errors.New("openshell image: a staged Claude Code binary cannot be used for this harness")
+		}
+		if (!ok || hex.EncodeToString(got[:]) != want) && spec.Offline {
 			return nil, errors.New("openshell image: staged Claude Code binary is not the pinned release for this architecture")
+		}
+		if !ok || hex.EncodeToString(got[:]) != want {
+			// A release upgrade can change the pin. Online builds use the
+			// normal verified vendor download instead of a stale local file.
+			spec.StagedClaude = nil
 		}
 	}
 	artifacts, err := spec.Harness.Provider.SandboxArtifacts(connector.SandboxRenderTarget{

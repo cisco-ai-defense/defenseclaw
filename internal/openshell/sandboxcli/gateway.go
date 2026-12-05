@@ -113,10 +113,29 @@ func (g *gatewayService) StopSync(ctx context.Context) (*openshell.GatewayApplyR
 // each file from before DefenseClaw's first change and the content hash
 // DefenseClaw left.
 type setupReceipt struct {
-	Version      int            `json:"version"`
-	GatewayFiles []receiptFile  `json:"gateway_files,omitempty"`
-	Wrappers     []receiptEntry `json:"wrappers,omitempty"`
-	UpdatedAt    time.Time      `json:"updated_at"`
+	Version      int           `json:"version"`
+	GatewayFiles []receiptFile `json:"gateway_files,omitempty"`
+	// ImageSettingsBefore restores operator image refs when the DefenseClaw
+	// image settings are removed from config.yaml.
+	ImageSettingsBefore *openshell.DockerImageSettings `json:"image_settings_before,omitempty"`
+	Wrappers            []receiptEntry                 `json:"wrappers,omitempty"`
+	UpdatedAt           time.Time                      `json:"updated_at"`
+}
+
+func (a *App) recordDockerImageSettings(before openshell.DockerImageSettings, active bool) error {
+	r, err := a.loadReceipt()
+	if err != nil {
+		return err
+	}
+	if active {
+		if r.ImageSettingsBefore == nil {
+			original := before
+			r.ImageSettingsBefore = &original
+		}
+	} else {
+		r.ImageSettingsBefore = nil
+	}
+	return a.saveReceipt(r)
 }
 
 type receiptFile struct {

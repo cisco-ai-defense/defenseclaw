@@ -246,6 +246,9 @@ type Installer struct {
 	// discover the Discover registration, dial it and PrepareUpgrade, with
 	// the images gateway.toml leaves to the release: RuntimeImages).
 	PrepareUpgrade func(ctx context.Context, release Version) error
+	// UpgradeRuntimeImages selects target-release Docker images and pull
+	// policy when DefenseClaw's config maps them to an internal registry.
+	UpgradeRuntimeImages func(release Version, state *GatewayConfigState) ([]string, string)
 	// CountMicroVMs counts the MicroVMs that run as this account, which
 	// PrepareUpgrade's default trusts only when it cannot read the
 	// gateway's sandboxes (default CountMicroVMs with Runner).
@@ -743,7 +746,11 @@ func (i *Installer) prepareUpgrade(ctx context.Context, release Version) error {
 		if err != nil {
 			return fmt.Errorf("openshell: read gateway images before upgrade: %w", err)
 		}
-		return PullRuntimeImages(ctx, i.Runner, st.RuntimeImages(release), st.RuntimeImagePullPolicy())
+		images, policy := st.RuntimeImages(release), st.RuntimeImagePullPolicy()
+		if i.UpgradeRuntimeImages != nil {
+			images, policy = i.UpgradeRuntimeImages(release, st)
+		}
+		return PullRuntimeImages(ctx, i.Runner, images, policy)
 	}, i.CountMicroVMs)
 }
 

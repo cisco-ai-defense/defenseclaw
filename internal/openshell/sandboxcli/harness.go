@@ -312,7 +312,7 @@ func (a *App) currentModelCredential(sb *sandboxapi.Sandbox) (*sandboxapi.LLMCre
 			}
 		}
 		if v != "" {
-			return &sandboxapi.LLMCredential{Profile: c.profile, Credentials: map[string]string{c.envName: v}, BedrockRegion: sb.Launch.BedrockRegion}, nil
+			return &sandboxapi.LLMCredential{Profile: c.profile, Credentials: map[string]string{c.envName: v}, BedrockRegion: sb.Launch.BedrockRegion, HostMintedBedrock: sb.Launch.HostMintedBedrock}, nil
 		}
 	}
 	return nil, nil
