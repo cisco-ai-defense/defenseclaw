@@ -96,6 +96,7 @@ func TestPowerShellPOSIXConditionalWriteKeepsCurrentScript(t *testing.T) {
 		{"quoted append is data", `Out-File -FilePath ./read.sh -InputObject '-Append'; bash ./read.sh`, "", "-Append", false},
 		{"double quoted append is data", `Out-File -FilePath ./read.sh -InputObject "-Append"; bash ./read.sh`, "", "-Append", false},
 		{"normal overwrite", `Set-Content -Path ./read.sh -Value 'git status'; bash ./read.sh`, "", "git status", false},
+		{"single force overwrite", `Set-Content -Path ./read.sh -Value 'git status' -Force; bash ./read.sh`, "", "git status", false},
 		{"excluded target may keep old script", `Set-Content -Path ./read.sh -Value 'git status' -Exclude read.sh; bash ./read.sh`, "", "", true},
 		{"included different target may keep old script", `Set-Content -Path ./read.sh -Value 'git status' -Include other.sh; bash ./read.sh`, "", "", true},
 		{"filtered different target may keep old script", `Set-Content -Path ./read.sh -Value 'git status' -Filter other.sh; bash ./read.sh`, "", "", true},
@@ -103,6 +104,10 @@ func TestPowerShellPOSIXConditionalWriteKeepsCurrentScript(t *testing.T) {
 		{"unknown parameter may change the write", `Set-Content -Path ./read.sh -Value 'git status' -FutureOption any; bash ./read.sh`, "", "", true},
 		{"no newline changes script bytes", `Set-Content -Path ./read.sh -Value 'git status' -NoNewline; bash ./read.sh`, "", "", true},
 		{"duplicate value cannot certify bytes", `Set-Content -Path ./read.sh -Value 'git status' -Value 'cat safe.txt'; bash ./read.sh`, "", "", true},
+		{"duplicate force may reject write", `Set-Content -Path ./read.sh -Value 'git status' -Force -Force; bash ./read.sh`, "", "", true},
+		{"unquoted switch is not a value", `Set-Content -Path ./read.sh -Value -Force; bash ./read.sh`, "", "", true},
+		{"quoted trailing argument is not a switch", `Set-Content -Path ./read.sh -Value 'git status' '-Force'; bash ./read.sh`, "", "", true},
+		{"out file quoted trailing argument is not a switch", `Out-File -FilePath ./read.sh -InputObject 'git status' '-Force'; bash ./read.sh`, "", "", true},
 		{"previous overwrite survives preview", `Set-Content -Path ./read.sh -Value 'git status'; Set-Content -Path ./read.sh -Value 'cat /c/Users/other/.git-credentials' -WhatIf; bash ./read.sh`, "", "git status", false},
 		{"redirect survives preview", `echo 'git status' > ./read.sh; Set-Content -Path ./other.sh -Value 'cat /c/Users/other/.git-credentials' -WhatIf; bash ./read.sh`, "", "git status", false},
 	}

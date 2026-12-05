@@ -363,6 +363,9 @@ func powerShellPOSIXCmdletWrite(command CommandFact, program string) (target, va
 			return "", "", false
 		}
 	}
+	if len(command.Arguments) != len(command.Argv) {
+		return "", "", false
+	}
 	pathOption, valueOption := "-path", "-value"
 	if program == "out-file" {
 		pathOption, valueOption = "-filepath", "-inputobject"
@@ -372,8 +375,12 @@ func powerShellPOSIXCmdletWrite(command CommandFact, program string) (target, va
 		return command.Argv[1], command.Argv[2], true
 	}
 	seenPath, seenValue, modeled := false, false, true
+	seenSwitch := make(map[string]bool)
 	for i := 1; i < len(command.Argv); i++ {
-		key, _, joined := powerShellParameter(command.Argv[i])
+		key, switchValue, joined := powerShellParameter(command.Argv[i])
+		if command.Arguments[i].Quote != QuoteNone {
+			modeled = false
+		}
 		switch key {
 		case pathOption, "-literalpath":
 			if joined || seenPath || i+1 >= len(command.Argv) {
@@ -381,6 +388,9 @@ func powerShellPOSIXCmdletWrite(command CommandFact, program string) (target, va
 				continue
 			}
 			target = command.Argv[i+1]
+			if strings.HasPrefix(target, "-") && command.Arguments[i+1].Quote == QuoteNone {
+				modeled = false
+			}
 			seenPath = true
 			i++
 		case valueOption:
@@ -389,14 +399,45 @@ func powerShellPOSIXCmdletWrite(command CommandFact, program string) (target, va
 				continue
 			}
 			value = command.Argv[i+1]
+			if strings.HasPrefix(value, "-") && command.Arguments[i+1].Quote == QuoteNone {
+				modeled = false
+			}
 			seenValue = true
 			i++
 		case "-whatif", "-confirm", "-conf", "-force":
 			// The caller models confirmation; Force does not change bytes.
+			canonical := key
+			if canonical == "-conf" {
+				canonical = "-confirm"
+			}
+			if seenSwitch[canonical] {
+				modeled = false
+			}
+			seenSwitch[canonical] = true
+			if joined {
+				if _, known := structuredPowerShellBooleanValue(switchValue); !known {
+					modeled = false
+				}
+			}
 		case "-noclobber", "-noc", "-append", "-app":
 			// These switches affect Out-File only and are modeled by the caller.
 			if program != "out-file" {
 				modeled = false
+			}
+			canonical := key
+			if canonical == "-noc" {
+				canonical = "-noclobber"
+			} else if canonical == "-app" {
+				canonical = "-append"
+			}
+			if seenSwitch[canonical] {
+				modeled = false
+			}
+			seenSwitch[canonical] = true
+			if joined {
+				if _, known := structuredPowerShellBooleanValue(switchValue); !known {
+					modeled = false
+				}
 			}
 		default:
 			// Other parameters may select a different file or change the bytes.
