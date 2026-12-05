@@ -28,6 +28,7 @@ func TestShellTailOpus6IndirectRuns(t *testing.T) {
 		{"zsh-prompt-text", `f() { :; }; PROMPT='$(f)'; setopt prompt_subst`, true},
 		{"arithmetic-variable-text", `f() { :; }; x='$(f)'; ((x))`, true},
 		{"let-variable-text", `f() { :; }; x='a[$(f)]'; let x`, true},
+		{"command-let-variable-text", `f() { :; }; x='a[$(f)]'; command let x`, true},
 		{"numeric-test-variable-text", `f() { :; }; x='a[$(f)]'; [[ x -eq 0 ]]`, true},
 		{"c-style-loop-variable-text", `f() { :; }; x='a[$(f)]'; for (( ; x; )); do break; done`, true},
 		{"completion-function-callback", `f() { :; }; compgen -F f`, true},
