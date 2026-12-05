@@ -150,13 +150,14 @@ type accountOpenShell struct {
 	logf func(string, ...any)
 
 	// Seams.
-	install      func(ctx context.Context, version, home string) (*openshell.TarballResult, error)
-	run          func(ctx context.Context, name string, args, env []string) (string, error)
-	portHolder   func(port int) (uid int, held bool)
-	readUser     func(goos string) (*openshell.GatewayConfigState, error)
-	readRendered func(tomlPath, envPath string) (openshell.RenderedGateway, string, error)
-	configDir    func() (string, error)
-	discover     func(openshell.DiscoverOptions) (*openshell.Registration, error)
+	install                   func(ctx context.Context, version, home string) (*openshell.TarballResult, error)
+	run                       func(ctx context.Context, name string, args, env []string) (string, error)
+	portHolder                func(port int) (uid int, held bool)
+	serviceDockerGroupMissing func() bool
+	readUser                  func(goos string) (*openshell.GatewayConfigState, error)
+	readRendered              func(tomlPath, envPath string) (openshell.RenderedGateway, string, error)
+	configDir                 func() (string, error)
+	discover                  func(openshell.DiscoverOptions) (*openshell.Registration, error)
 	// adminBinary finds the administrator's copy of an OpenShell binary
 	// (prerequisite mode).
 	adminBinary func(name string) (string, error)
@@ -199,7 +200,8 @@ var _ daemonOpenShell = (*accountOpenShell)(nil)
 func newAccountOpenShell(goos string, uid int, home string, logf func(string, ...any)) *accountOpenShell {
 	return &accountOpenShell{
 		goos: goos, uid: uid, gid: os.Getegid(), home: home, logf: logf,
-		adminBinary: func(name string) (string, error) { return adminOpenShell(goos, name) },
+		serviceDockerGroupMissing: openshell.ServiceManagerMissesDockerGroup,
+		adminBinary:               func(name string) (string, error) { return adminOpenShell(goos, name) },
 		install: func(ctx context.Context, version, home string) (*openshell.TarballResult, error) {
 			// The proxy is the process environment's: the lifecycle puts
 			// enterprise.network into the daemon unit's environment.
@@ -602,6 +604,9 @@ func (o *accountOpenShell) ensureInstalled(ctx context.Context, version string, 
 // rendered configuration cfg on any port, refuses with the neutral
 // account-busy text.
 func (o *accountOpenShell) ensureRunning(ctx context.Context, port int, cfg string) (bool, error) {
+	if o.goos == "linux" && o.serviceDockerGroupMissing != nil && o.serviceDockerGroupMissing() {
+		return false, openShellPrerequisiteError("the sandbox service started before you joined the docker group; sign out of every session of this account and sign in again before starting a sandbox")
+	}
 	if holder, held := o.portHolder(port); held {
 		if holder == o.uid {
 			return false, nil

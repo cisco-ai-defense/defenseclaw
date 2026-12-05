@@ -37,6 +37,33 @@ import (
 // ready it, then runs, with the openshell CLI the daemon installed; status
 // and doctor say the first run readies it (GAP-0437, GAP-0441). An
 // organization's unavailability is refused without readying anything.
+func TestRunRefusesStaleDockerGroupBeforeReady(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.daemon.status.Available = false
+	ta.daemon.status.Managed = managedStatusFixture()
+	ta.daemon.status.DockerGroupMissing = true
+	err := ta.Run(bg, RunOptions{Harness: "claude"})
+	if err == nil || !strings.Contains(err.Error(), "started before you joined the docker group") ||
+		!strings.Contains(err.Error(), "sign out of every session") {
+		t.Fatalf("run error = %v", err)
+	}
+	if got := len(ta.daemon.callsTo("POST", sandboxapi.PathReady)); got != 0 {
+		t.Fatalf("ready calls = %d, want 0", got)
+	}
+}
+
+func TestRunDockerGroupRefusalIncludesAccessContact(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.daemon.status.Available = false
+	ta.daemon.status.Managed = managedStatusFixture()
+	ta.daemon.status.Managed.Unavailable = "your account isn't in the docker group"
+	err := ta.Run(bg, RunOptions{Harness: "claude"})
+	if err == nil || !strings.Contains(err.Error(), "docker group") ||
+		!strings.Contains(err.Error(), ta.daemon.status.Managed.RequestAccess) {
+		t.Fatalf("run error = %v; want docker group and access contact", err)
+	}
+}
+
 func TestRunReadiesManagedOpenShellAtFirstRun(t *testing.T) {
 	ta := newTestApp(t, "")
 	gw := ta.daemon.status.Gateway

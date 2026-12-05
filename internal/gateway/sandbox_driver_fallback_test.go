@@ -54,6 +54,21 @@ func devices(kvm, docker string) func(string, int) sandboxDeviceAccess {
 	}
 }
 
+func TestMissingDockerSocketNamesInstallState(t *testing.T) {
+	for _, tc := range []struct{ prereq, want string }{
+		{sandboxUnavailableDockerMissing, sandboxUnavailableDockerMissing},
+		{"", sandboxUnavailableNoDocker},
+	} {
+		p := newSandboxAvailabilityProbe()
+		p.access = devices("missing", "missing")
+		p.prerequisite = func(*config.Config, int, string) string { return tc.prereq }
+		got := p.judgeDocker(&config.Config{}, 1001, "")
+		if got.Code != "no_docker" || got.Why != tc.want {
+			t.Fatalf("prerequisite %q: got %+v, want %q", tc.prereq, got, tc.want)
+		}
+	}
+}
+
 // The Linux docker fallback (owner decision 2026-10-10): auto and vm fall
 // back to docker where KVM does not work for the account, with the same
 // docker checks; driver_fallback: none, on the host or in the account's

@@ -1359,9 +1359,9 @@ func applyMerge(ctx context.Context, lay layout, rec *CopyRecord, pr *PullResult
 }
 
 // fallback leaves the tracked files alone and hands the result over as a
-// branch (git projects) and a patch file in the project folder, where the
-// interactive patch choice writes it too, so deleting the sandbox never
-// takes it along.
+// branch (git projects) and a patch under the project's git directory or
+// private DefenseClaw state. A fallback never adds generated patch bytes to
+// the project tree, where another pull could copy and review them again.
 func fallback(ctx context.Context, lay layout, rec *CopyRecord, pr *PullResult, opts ApplyOptions, out *ApplyResult, conflicts []string) (*ApplyResult, error) {
 	out.Applied = false
 	out.Conflicts = conflicts
@@ -1381,7 +1381,18 @@ func fallback(ctx context.Context, lay layout, rec *CopyRecord, pr *PullResult, 
 		return nil, err
 	}
 	out.Warnings = append(out.Warnings, pr.leftOut("patch")...)
-	patch, err := writeFreePatch(ctx, base, pr.from(), to, rec.Project, rec.Name)
+	patchDir := filepath.Join(lay.dataDir, "patches", rec.Name)
+	if rec.Kind == CopyGit {
+		gitDir, err := (gitCmd{dir: rec.Project}).output(ctx, "rev-parse", "--absolute-git-dir")
+		if err != nil {
+			return nil, fmt.Errorf("workspace: locate project's git directory: %w", err)
+		}
+		patchDir = filepath.Join(strings.TrimSpace(string(gitDir)), "defenseclaw")
+	}
+	if err := ensurePrivateDir(patchDir); err != nil {
+		return nil, err
+	}
+	patch, err := writeFreePatch(ctx, base, pr.from(), to, patchDir, rec.Name)
 	if err != nil {
 		return nil, err
 	}

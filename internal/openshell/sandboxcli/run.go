@@ -764,6 +764,10 @@ func (a *App) checkSandboxes(ctx context.Context, api API, ready bool, run sandb
 	if !st.Enabled {
 		return nil, &DisabledError{Message: st.OffMessage() + sandboxRuntimeMissing()}
 	}
+	if st.DockerGroupMissing {
+		_, detail, fix := dockerGroupMissingRow(st.Managed != nil)
+		return nil, fmt.Errorf("sandboxes are unavailable: %s; %s", detail, fix.Summary)
+	}
 	if !ready && readiesAtRun(api, st) {
 		return st, nil
 	}
