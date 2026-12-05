@@ -180,6 +180,8 @@ type trustedActionRequest struct {
 	// reading records its alias change (aliasPending), a twin records none
 	// (GAP-2204).
 	aliasTwin bool
+	// raiseOnlyReading prevents a runner twin from recursively creating runner twins.
+	raiseOnlyReading bool
 	// ManagedInstall is set for a call judged by a managed enterprise install:
 	// content the rules could not prove is judged as the strict tier judges it,
 	// because a managed device fails closed.
@@ -11239,6 +11241,266 @@ func wrapperExactTwinRequest(request trustedActionRequest) (trustedActionRequest
 	if (request.windowsShellDialect || request.windowsPowerShellReading != nil) && request.Input.DialectHint == "" {
 		// The hook's selected shell dialect must be selected again for the
 		// proved plain child, as it is for a direct call of that program.
+		twin.Input.DialectHint, twin.windowsPowerShellReading = selectWindowsShellDialectReading(twin.Input.Tool, rewritten, twin.Input)
+	}
+	return twin, true
+}
+
+// wrapperRaiseOnlyTwinRequest reads a bounded static runner chain containing
+// runuser. It grants no safe-negative or ordinary-path excuse. An unmodeled
+// dynamic or overlong layer asks the caller for the existing limit finding.
+func wrapperRaiseOnlyTwinRequest(request trustedActionRequest) (trustedActionRequest, bool, bool) {
+	if request.raiseOnlyReading ||
+		request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "" {
+		return trustedActionRequest{}, false, false
+	}
+	command, known := trustedBashCommandInput(request.Input)
+	if !known {
+		return trustedActionRequest{}, false, false
+	}
+	rewritten, dir, ok, unmodeled := actionfacts.WrapperUnwrapRaiseOnlyTwinParts(command)
+	if !ok || rewritten == command {
+		return trustedActionRequest{}, false, unmodeled
+	}
+	if dir != "" {
+		// env -C calls chdir: a symlink followed by .. is resolved by the
+		// filesystem, while a shell's default cd uses its logical PWD. Use
+		// the local hook filesystem before reading relative child operands.
+		// The parent shell expands PWD before env changes cwd. Replace only
+		// parsed parameter expansions; a quoted literal stays literal.
+		if strings.Contains(rewritten, "PWD") || strings.Contains(rewritten, "pwd") {
+			// An uncaptured or shadowed pwd can produce an arbitrary first
+			// operand. Keep it unknown while retaining the readings of the
+			// independent child operands at both working directories.
+			// An absent startup capture is the same uncertainty the plain
+			// reading already has; it does not by itself justify a new block.
+			// Explicit startup state that may override pwd does.
+			shadowedPwd := wrapperUnknownParentPWDOperand(rewritten) && request.ShellStartup != nil &&
+				(request.ShellStartup.File || request.ShellStartup.Other || slices.Contains(request.ShellStartup.Functions, "pwd"))
+			expanded, parentKnown := "", false
+			if !shadowedPwd {
+				expanded, parentKnown = wrapperParentPWDChild(rewritten, request.Input.CWD)
+			}
+			if !parentKnown {
+				if !wrapperUnknownParentPWDOperand(rewritten) {
+					return trustedActionRequest{}, false, true
+				}
+				// The child still has its own full plain reading at the caller's
+				// cwd. It raises the wrapped verdict without relocating a shell
+				// expansion whose exact result this call does not establish.
+				twin, ok := wrapperPlainTwinRequest(request, command, rewritten)
+				if ok {
+					twin.raiseOnlyReading = true
+				}
+				// The substitution itself remains unknown. Other relative
+				// operands may be read after env changes directory, so the
+				// caller also reads this child at that directory.
+				return twin, ok, unmodeled || shadowedPwd
+			}
+			rewritten = expanded
+		}
+		if request.SkipLocalFilesystemResolution || request.ProtectedHomeHook || runtime.GOOS == "windows" ||
+			strings.Contains(rewritten, "~+") {
+			return trustedActionRequest{}, false, true
+		}
+		physical, err := hookpaths.EvalSymlinks(dir)
+		if err != nil || physical == "" {
+			return trustedActionRequest{}, false, true
+		}
+		rewritten = "cd -- \x27" + strings.ReplaceAll(physical, "\x27", "\x27\\\x27\x27") + "\x27 && " + rewritten
+	}
+	twin, ok := wrapperPlainTwinRequest(request, command, rewritten)
+	if ok {
+		twin.raiseOnlyReading = true
+	}
+	return twin, ok, unmodeled
+}
+
+// wrapperUnknownParentPWDOperand recognizes an unsupported pwd substitution
+// in a simple child argument. The shell expands it before env changes cwd;
+// the other child operands still need a reading at env's directory.
+func wrapperUnknownParentPWDOperand(command string) bool {
+	_, _, ok := wrapperUnknownParentPWDSpan(command)
+	return ok
+}
+
+func wrapperUnknownParentPWDSpan(command string) (int, int, bool) {
+	file, parsed := shellparse.Parse(command)
+	if !parsed || len(file.Stmts) != 1 {
+		return 0, 0, false
+	}
+	stmt := file.Stmts[0]
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown ||
+		len(stmt.Redirs) != 0 || len(call.Assigns) != 0 || len(call.Args) < 2 || call.Args[0].Lit() == "" {
+		return 0, 0, false
+	}
+	for _, word := range call.Args[1:] {
+		parts := word.Parts
+		for _, part := range parts {
+			candidates := []syntax.WordPart{part}
+			if quoted, ok := part.(*syntax.DblQuoted); ok {
+				candidates = quoted.Parts
+			}
+			for _, candidate := range candidates {
+				subst, ok := candidate.(*syntax.CmdSubst)
+				if !ok || subst.TempFile || subst.ReplyVar || len(subst.Stmts) != 1 {
+					continue
+				}
+				start, end := int(subst.Pos().Offset()), int(subst.End().Offset())
+				if start < 0 || end > len(command) || end <= start {
+					continue
+				}
+				raw := command[start:end]
+				dollarSyntax := strings.HasPrefix(raw, "$(") && strings.HasSuffix(raw, ")")
+				backtickSyntax := strings.HasPrefix(raw, "`") && strings.HasSuffix(raw, "`")
+				if !dollarSyntax && !backtickSyntax {
+					continue
+				}
+				inner := subst.Stmts[0]
+				program, ok := inner.Cmd.(*syntax.CallExpr)
+				if ok && !inner.Negated && !inner.Background && !inner.Coprocess && !inner.Disown &&
+					len(inner.Redirs) == 0 && len(program.Assigns) == 0 && len(program.Args) == 1 &&
+					program.Args[0].Lit() == "pwd" {
+					// The substitution may be only one part of a relative
+					// operand. Neutralize that whole argument for the second
+					// reading; replacing only the substitution could make a
+					// different protected path through a child-directory link.
+					wordStart, wordEnd := int(word.Pos().Offset()), int(word.End().Offset())
+					if wordStart >= 0 && wordEnd <= len(command) && wordEnd > wordStart {
+						return wordStart, wordEnd, true
+					}
+				}
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+// wrapperUnknownParentPWDChildDirRequest supplies the second reading when an
+// unsupported parent-pwd substitution leaves other relative child operands.
+// The caller retains the first reading at the hook CWD and joins both only
+// to raise findings.
+func wrapperUnknownParentPWDChildDirRequest(request trustedActionRequest) (trustedActionRequest, bool) {
+	if request.raiseOnlyReading || request.SkipLocalFilesystemResolution || request.ProtectedHomeHook || runtime.GOOS == "windows" {
+		return trustedActionRequest{}, false
+	}
+	command, known := trustedBashCommandInput(request.Input)
+	if !known {
+		return trustedActionRequest{}, false
+	}
+	rewritten, dir, ok, _ := actionfacts.WrapperUnwrapRaiseOnlyTwinParts(command)
+	if !ok || dir == "" || !wrapperUnknownParentPWDOperand(rewritten) {
+		return trustedActionRequest{}, false
+	}
+	physical, err := hookpaths.EvalSymlinks(dir)
+	if err != nil || physical == "" {
+		return trustedActionRequest{}, false
+	}
+	staticChild, known := wrapperUnknownParentPWDPlaceholder(rewritten)
+	if !known {
+		return trustedActionRequest{}, false
+	}
+	// Local source and link resolution uses Input.CWD, not a preceding cd in
+	// Command. Place this second reading directly at env's proved directory.
+	twin, ok := wrapperPlainTwinRequest(request, command, staticChild)
+	if ok {
+		twin.Input.CWD = physical
+		twin.raiseOnlyReading = true
+	}
+	return twin, ok
+}
+
+// Replace the entire argument containing an unsupported parent-pwd
+// substitution with an inert absolute pathname for a second, raise-only
+// reading. This preserves every independent operand's position and reads it
+// under env's child directory. The original call retains an unknown finding
+// because this placeholder cannot establish what the substituted operand names.
+func wrapperUnknownParentPWDPlaceholder(command string) (string, bool) {
+	start, end, ok := wrapperUnknownParentPWDSpan(command)
+	if !ok {
+		return "", false
+	}
+	return command[:start] + "/dev/null" + command[end:], true
+}
+
+// wrapperParentPWDChild substitutes the parent's trusted cwd for the sole
+// supported PWD expansion before a synthetic physical chdir. The replacement
+// bytes are shell-literal both inside and outside double quotes. Unsupported
+// parameter forms ask for an unknown finding; single-quoted or escaped text
+// has no parameter node and is left alone.
+func wrapperParentPWDChild(command, cwd string) (string, bool) {
+	file, parsed := shellparse.Parse(command)
+	if !parsed {
+		return "", false
+	}
+	type span struct{ start, end int }
+	var spans []span
+	valid := true
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if subst, isSubst := node.(*syntax.CmdSubst); isSubst {
+			start, end := int(subst.Pos().Offset()), int(subst.End().Offset())
+			if subst.TempFile || subst.ReplyVar || len(subst.Stmts) != 1 ||
+				start < 0 || end > len(command) || end <= start || command[start:end] != "$(pwd)" ||
+				!strings.HasPrefix(cwd, "/") || strings.IndexFunc(cwd, func(r rune) bool {
+				return !strings.ContainsRune("/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._@+-", r)
+			}) >= 0 {
+				valid = false
+				return false
+			}
+			stmt := subst.Stmts[0]
+			call, isCall := stmt.Cmd.(*syntax.CallExpr)
+			if !isCall || stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown ||
+				len(stmt.Redirs) != 0 || len(call.Assigns) != 0 || len(call.Args) != 1 || call.Args[0].Lit() != "pwd" {
+				valid = false
+				return false
+			}
+			physical, err := hookpaths.EvalSymlinks(cwd)
+			if err != nil || physical != cwd {
+				valid = false
+				return false
+			}
+			spans = append(spans, span{start, end})
+			return false
+		}
+		param, isParam := node.(*syntax.ParamExp)
+		if !isParam || param.Param == nil {
+			return true
+		}
+		if param.Param.Value != "PWD" && param.Param.Value != "OLDPWD" {
+			return true
+		}
+		start, end := int(param.Pos().Offset()), int(param.End().Offset())
+		if param.Param.Value != "PWD" || start < 0 || end > len(command) || end <= start ||
+			command[start:end] != "${PWD}" && command[start:end] != "$PWD" || !strings.HasPrefix(cwd, "/") ||
+			strings.IndexFunc(cwd, func(r rune) bool {
+				return !strings.ContainsRune("/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._@+-", r)
+			}) >= 0 {
+			valid = false
+			return false
+		}
+		spans = append(spans, span{start, end})
+		return false
+	})
+	if !valid {
+		return "", false
+	}
+	slices.SortFunc(spans, func(a, b span) int { return a.start - b.start })
+	for i := len(spans) - 1; i >= 0; i-- {
+		part := spans[i]
+		command = command[:part.start] + cwd + command[part.end:]
+	}
+	return command, true
+}
+
+// wrapperPlainTwinRequest keeps the original tool and selected dialect while
+// substituting a proved child command for a raise-only full plain reading.
+func wrapperPlainTwinRequest(request trustedActionRequest, command, rewritten string) (trustedActionRequest, bool) {
+	twin := bashReadingRequest(request, command, rewritten)
+	if (request.windowsShellDialect || request.windowsPowerShellReading != nil) && request.Input.DialectHint == "" {
+		// A hook that selected a Windows dialect for the wrapped command
+		// selects it again for the plain child. A hook that left the dialect
+		// open keeps it open: that is the plain call's own reading.
 		twin.Input.DialectHint, twin.windowsPowerShellReading = selectWindowsShellDialectReading(twin.Input.Tool, rewritten, twin.Input)
 	}
 	return twin, true

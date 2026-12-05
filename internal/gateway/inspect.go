@@ -1256,18 +1256,22 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 		// GAP-0623).
 		findings = withOverLimitTwinFindings(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient))
 	}
-	if twin, ok := wrapperExactTwinRequest(action); ok {
-		// A program run through a chain of static prefix wrappers that hands
-		// it its argv unchanged (taskset 1 sudo env LD_PRELOAD=x curl URL,
-		// chrt -i 0 pkill -f defenseclaw) keeps the cell its plain call gets
-		// with the plain program's complete reading, including an unread
-		// upload source's evaluation-limit finding. The plain call is judged
-		// after every reading of the wrapped call, and it only raises the
-		// call (withRaiseOnlyTwinFindings; DET111 ruling 2026-11-25T01:30Z).
-		// A wrapper read only with words that may expand, a shell STRING, a
-		// moved folder and the writer sink grammar keep the call readings.
+	twin, raiseOnlyWrapper, unmodeledRunner := wrapperRaiseOnlyTwinRequest(action)
+	exactWrapper := false
+	if !raiseOnlyWrapper && !unmodeledRunner {
+		twin, exactWrapper = wrapperExactTwinRequest(action)
+	}
+	if unmodeledRunner {
+		findings = withTrustedActionLimitFinding(findings, action.EnforcementCapable)
+	}
+	if exactWrapper || raiseOnlyWrapper {
 		plain := trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient)
-		if exactWrapperRunsSudoCurl(action.Input) {
+		if raiseOnlyWrapper {
+			// Relative child paths and links need the same local path reading
+			// that a direct child call receives.
+			plain = trustedToolCallFindings(ctx, twin, mcpServer, secureClient)
+		}
+		if exactWrapper && exactWrapperRunsSudoCurl(action.Input) {
 			for index := range plain {
 				if canonicalTrustedRuleID(plain[index].RuleID) == "SEC-AWS-KEY" {
 					plain[index].Proof = plain[index].Proof.Advise()
@@ -1275,11 +1279,12 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 			}
 		}
 		findings = withRaiseOnlyExactWrapperFindings(findings, plain)
-		if action.windowsShellDialect && action.Input.DialectHint == "" && twin.Input.DialectHint != "" {
-			// The inferred Windows dialect supplies the child's action proof.
-			// A static copy can also have a higher catalog path grade in the
-			// original POSIX reading. Retain that grade only for a credential
-			// path already proved by the wrapped call.
+		if raiseOnlyWrapper {
+			if childDirTwin, ok := wrapperUnknownParentPWDChildDirRequest(action); ok {
+				findings = withRaiseOnlyExactWrapperFindings(findings, trustedToolCallFindings(ctx, childDirTwin, mcpServer, secureClient))
+			}
+		}
+		if exactWrapper && action.windowsShellDialect && action.Input.DialectHint == "" && twin.Input.DialectHint != "" {
 			catalogTwin := twin
 			catalogTwin.Input.DialectHint = ""
 			if slices.ContainsFunc(actionfacts.Analyze(catalogTwin.Input).Commands, func(c actionfacts.CommandFact) bool {
@@ -1288,6 +1293,10 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 				findings = withWindowsWrappedCopyCatalogGrade(findings, trustedToolCallFindingsOf(ctx, catalogTwin, mcpServer, secureClient))
 			}
 		}
+	}
+	if loginTwin, ok := loginShellLinkedWriteTwinRequest(action); ok {
+		findings = withRaiseOnlyExactWrapperFindings(findings,
+			trustedToolCallFindings(ctx, loginTwin, mcpServer, secureClient))
 	}
 	if claims != nil && (claims.cut || twinsCut) {
 		// Its kit claims were cut: a word or argument past the cut may

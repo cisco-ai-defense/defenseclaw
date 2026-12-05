@@ -159,6 +159,19 @@ func TestDanglingStepUpStillGuardsProtectedPhysicalTargets(t *testing.T) {
 					t.Errorf("%s %s %s: protected physical write %q", row.name, pack.name, route, got)
 				}
 			}
+			if runtime.GOOS == "windows" && row.name == "startup" {
+				// A login shell can run startup input before this static body.
+				// The body's absolute linked write still raises the verdict to
+				// the same-route direct-path reading.
+				linkedLogin := "bash -lc " + strconv.Quote("tee "+wrapNLLinkShellPath(link)+"/../"+row.suffix)
+				directLogin := "bash -lc " + strconv.Quote("tee "+wrapNLLinkShellPath(filepath.Join(home, ".bashrc")))
+				loginDirect := wrapNLDecisions(handlers, pack.managed, project, directLogin)
+				for route, got := range wrapNLDecisions(handlers, pack.managed, project, linkedLogin) {
+					if wrapNLVerdictGrade(got) < wrapNLVerdictGrade(loginDirect[route]) {
+						t.Errorf("%s %s: linked login startup write %q weaker than direct %q", pack.name, route, got, loginDirect[route])
+					}
+				}
+			}
 		}
 	}
 }
