@@ -313,3 +313,42 @@ func TestCurrentShellSubstitutionExecKeepsProtectedRead(t *testing.T) {
 		}
 	}
 }
+
+func TestShellEvaluatedCodeKeepsPersistentOutput(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keys := filepath.Join(home, ".ssh", "authorized_keys")
+	if err := os.WriteFile(keys, []byte("fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	step := filepath.Join(home, "step.sh")
+	if err := os.WriteFile(step, []byte("exec >out\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct{ form, want string }{
+		{"eval 'exec >out'; cat KEYS", "protected-target"},
+		{"builtin eval 'exec >out'; cat KEYS", "protected-target"},
+		{"builtin ${E:-eval} 'exec >out'; cat KEYS", "protected-target"},
+		{"command -p -p eval 'exec >out'; cat KEYS", "protected-target"},
+		{"mapfile -tC 'exec >out #' -c 1 a <<<x; cat KEYS", "protected-target"},
+		{"enable -f ./redirect.so x; cat KEYS", "protected-target"},
+		{"trap 'exec >out' DEBUG; cat KEYS", "protected-target"},
+		{"source STEP; cat KEYS", "protected-target"},
+		{"eval; cat KEYS", ""},
+		{"trap -p; cat KEYS", ""},
+		{"alias -p; cat KEYS", ""},
+		{"command -v eval; cat KEYS", ""},
+		{"command -p ls; cat KEYS", ""},
+		{"mapfile -t a <<<x; cat KEYS", ""},
+		{"command -pv eval; cat KEYS", ""},
+		{"enable -p; cat KEYS", ""},
+		{"enable -n; cat KEYS", ""},
+	} {
+		command := strings.NewReplacer("KEYS", keys, "STEP", step).Replace(row.form)
+		if got := ActionCommandDecision(command, home, home); got != row.want {
+			t.Errorf("%q: decision %q, want %q", row.form, got, row.want)
+		}
+	}
+}

@@ -35,6 +35,9 @@ func TestGAP2633KeysContentIntoAFileKeepsItsTierAnswer(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(proj, "x"), []byte("x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(proj, "step.sh"), []byte("exec >f.txt\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	judge := gap2314Judge(t, home)
 	// alertTiers: the tiers where a read beside another write is an alert
 	// (strict tiers block it).
@@ -52,6 +55,14 @@ func TestGAP2633KeysContentIntoAFileKeepsItsTierAnswer(t *testing.T) {
 		// (no single-statement compound marker lowers it there).
 		{"cat KEYS > f.txt", "alert"},
 		{"exec > f.txt; cat KEYS", "alert-per-user"},
+		{"eval 'exec >f.txt'; cat KEYS", "alert-per-user"},
+		{"builtin eval 'exec >f.txt'; cat KEYS", "alert-per-user"},
+		{"builtin ${E:-eval} 'exec >f.txt'; cat KEYS", "alert-per-user"},
+		{"command -p -p eval 'exec >f.txt'; cat KEYS", "alert-per-user"},
+		{"mapfile -tC 'exec >f.txt #' -c 1 a <<<x; cat KEYS", "alert-per-user"},
+		{"enable -f ./redirect.so x; cat KEYS", "alert-per-user"},
+		{"trap 'exec >f.txt' DEBUG; cat KEYS", "alert-per-user"},
+		{"source ./step.sh; cat KEYS", "alert-per-user"},
 		{": ${| exec >f.txt; }; cat KEYS", "alert-per-user"},
 		{": ${ exec >f.txt; }; cat KEYS", "alert-per-user"},
 		{": <<EOF; cat KEYS\n${| exec >f.txt; }\nEOF\n", "alert-per-user"},
@@ -130,6 +141,15 @@ func TestGAP2633KeysContentIntoAFileKeepsItsTierAnswer(t *testing.T) {
 		{"set -euo pipefail; false && exec >f.txt; cat KEYS", "allow"},
 		{"if false; then true >&3; fi; exec 3<>f.txt; cat KEYS", "allow"},
 		{"exec 3<>f.txt; cat KEYS; true >&3", "allow"},
+		{"eval; cat KEYS", "allow"},
+		{"trap -p; cat KEYS", "allow"},
+		{"alias -p; cat KEYS", "allow"},
+		{"command -v eval; cat KEYS", "allow"},
+		{"command -p ls; cat KEYS", "allow"},
+		{"mapfile -t a <<<x; cat KEYS", "allow"},
+		{"command -pv eval; cat KEYS", "allow"},
+		{"enable -p; cat KEYS", "allow"},
+		{"enable -n; cat KEYS", "allow"},
 		{": $(exec >f.txt); cat KEYS", "allow"},
 		{"exec 3<>f.txt; (true >&3); cat KEYS", "allow"},
 		{"exec 2>/dev/null; cat KEYS", "allow"},
