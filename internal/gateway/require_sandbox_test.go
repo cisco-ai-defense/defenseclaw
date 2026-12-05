@@ -348,7 +348,7 @@ func TestRequireSandboxAlertSessionExpires(t *testing.T) {
 
 func TestRequireSandboxSlotBusyNamesHolder(t *testing.T) {
 	useSandboxAvailability(t, sandboxDevicesUsable)
-	oldHolder, oldAccount := sandboxSlotHolder, sandboxAccountNow
+	oldHolder, oldAccount, oldRegistered := sandboxSlotHolder, sandboxAccountNow, sandboxSlotRegistered
 	busyHolder := func(port int) (int, bool) {
 		if port != config.DefaultEnterpriseOpenShellGatewayPort {
 			t.Errorf("checked port %d, want OpenShell gateway port", port)
@@ -357,7 +357,10 @@ func TestRequireSandboxSlotBusyNamesHolder(t *testing.T) {
 	}
 	sandboxSlotHolder = busyHolder
 	sandboxAccountNow = func(int) (string, error) { return "sandbox-holder", nil }
-	t.Cleanup(func() { sandboxSlotHolder, sandboxAccountNow = oldHolder, oldAccount })
+	sandboxSlotRegistered = func(*APIServer, int) (bool, error) { return true, nil }
+	t.Cleanup(func() {
+		sandboxSlotHolder, sandboxAccountNow, sandboxSlotRegistered = oldHolder, oldAccount, oldRegistered
+	})
 	hook := requireSandboxHooks[0]
 	api, _ := requireSandboxTestAPI(t, "", hook.connector)
 	out := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
@@ -377,6 +380,21 @@ func TestRequireSandboxSlotBusyNamesHolder(t *testing.T) {
 	missingOut := postRequireSandboxHook(t, missingAlertAPI, hook, requireSandboxProject(t), nil, nil)
 	if missingOut["action"] != "block" || !strings.Contains(fmt.Sprint(missingOut["reason"]), "sandbox-holder") {
 		t.Fatalf("a busy slot takes precedence over unavailable-alert: %v", missingOut)
+	}
+}
+
+func TestRequireSandboxUnknownPortListenerIsNotNamedAsSandboxHolder(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesMissing)
+	oldHolder, oldRegistered := sandboxSlotHolder, sandboxSlotRegistered
+	sandboxSlotHolder = func(int) (int, bool) { return 5002, true }
+	sandboxSlotRegistered = func(*APIServer, int) (bool, error) { return false, nil }
+	t.Cleanup(func() { sandboxSlotHolder, sandboxSlotRegistered = oldHolder, oldRegistered })
+	hook := requireSandboxHooks[0]
+	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
+	out := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
+	if out["action"] != "allow" || strings.Contains(fmt.Sprint(out), "account 5002") ||
+		strings.Contains(fmt.Sprint(out), "holds this host's sandbox slot") {
+		t.Fatalf("unrelated listener was called the sandbox holder: %v", out)
 	}
 }
 

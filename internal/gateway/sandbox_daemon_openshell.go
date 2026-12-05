@@ -307,6 +307,16 @@ func accountBusyError(holder int) error {
 		Message: accountBusyMessage(holder), Detail: SandboxAccountBusyReason}
 }
 
+func gatewayPortBusyError(port, holder int) error {
+	kind := "process"
+	if holder > 0 {
+		kind = "other_account"
+	}
+	conflict := &sandboxapi.PortConflict{Name: "gateway", Port: port, Holder: kind}
+	return &sandboxapi.Error{Code: sandboxapi.CodeUnavailable, Status: http.StatusServiceUnavailable,
+		Message: conflict.Message(), Detail: SandboxPortBusyReason}
+}
+
 // Drift lists where the gateway on the account's gateway port runs other
 // settings than the rendered ones; no gateway running means Prepare starts
 // the managed unit, so there is nothing to compare.
@@ -582,27 +592,18 @@ func (o *accountOpenShell) otherAccountManagedGateway(ctx context.Context, cfg s
 	return 0, false
 }
 
-// namedHolder fills in an unknown port owner from the managed gateway's
-// process command. macOS may see the listener but not its other account's
-// process through lsof.
-func (o *accountOpenShell) namedHolder(ctx context.Context, cfg string, holder int) int {
-	if holder >= 0 {
-		return holder
-	}
-	if uid, found := o.otherAccountManagedGateway(ctx, cfg); found {
-		return uid
-	}
-	return holder
+// managedHolder confirms a managed gateway before calling a port listener
+// a sandbox-slot owner. An unrelated command can bind the same port.
+func (o *accountOpenShell) managedHolder(ctx context.Context, cfg string) (int, bool) {
+	return o.otherAccountManagedGateway(ctx, cfg)
 }
 
-func (d *SandboxDaemon) namedHolder(ctx context.Context, s sandboxrelay.DaemonSettings, holder int) int {
-	if holder >= 0 {
-		return holder
-	}
+func (d *SandboxDaemon) managedHolder(ctx context.Context, s sandboxrelay.DaemonSettings, holder int) (int, bool) {
 	if o, ok := d.openShell.(*accountOpenShell); ok {
-		return o.namedHolder(ctx, s.Enterprise.GatewayConfigPath, holder)
+		return o.managedHolder(ctx, s.Enterprise.GatewayConfigPath)
 	}
-	return holder
+	// A fixture's fake OpenShell explicitly models the managed holder.
+	return holder, holder >= 0
 }
 
 // ensureInstalled installs the pinned release: once per process unless
@@ -648,7 +649,10 @@ func (o *accountOpenShell) ensureRunning(ctx context.Context, port int, cfg stri
 		if holder == o.uid {
 			return false, nil
 		}
-		return false, accountBusyError(o.namedHolder(ctx, cfg, holder))
+		if uid, managed := o.managedHolder(ctx, cfg); managed {
+			return false, accountBusyError(uid)
+		}
+		return false, gatewayPortBusyError(port, holder)
 	}
 	if holder, busy := o.otherAccountManagedGateway(ctx, cfg); busy {
 		// Keep the account name out of the daemon log. The caller-facing
@@ -664,7 +668,10 @@ func (o *accountOpenShell) ensureRunning(ctx context.Context, port int, cfg stri
 		if holder, held := o.portHolder(port); held && holder != o.uid {
 			// Another account's gateway holds the port (its idle gateway
 			// had not stopped yet), so this account's could not bind it.
-			return true, accountBusyError(o.namedHolder(ctx, cfg, holder))
+			if uid, managed := o.managedHolder(ctx, cfg); managed {
+				return true, accountBusyError(uid)
+			}
+			return true, gatewayPortBusyError(port, holder)
 		}
 		var reloadErr *openShellLaunchAgentReloadError
 		if errors.As(err, &reloadErr) {
@@ -686,7 +693,10 @@ func (o *accountOpenShell) ensureRunning(ctx context.Context, port int, cfg stri
 				o.logf("your OpenShell gateway listens on 127.0.0.1:%d", port)
 				return true, nil
 			}
-			return true, accountBusyError(o.namedHolder(ctx, cfg, holder))
+			if uid, managed := o.managedHolder(ctx, cfg); managed {
+				return true, accountBusyError(uid)
+			}
+			return true, gatewayPortBusyError(port, holder)
 		}
 		if time.Now().After(deadline) {
 			// The address and the unit's state are for the log; the person
@@ -1366,7 +1376,10 @@ func (d *SandboxDaemon) openShellForKept(ctx context.Context, wait bool) error {
 		if uid == d.uid {
 			return nil
 		}
-		return accountBusyError(d.namedHolder(ctx, s, uid))
+		if holder, managed := d.managedHolder(ctx, s, uid); managed {
+			return accountBusyError(holder)
+		}
+		return gatewayPortBusyError(gatewayPort(s), uid)
 	}
 	if wait {
 		if err := d.lockLifecycle(ctx); err != nil {

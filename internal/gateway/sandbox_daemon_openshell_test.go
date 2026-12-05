@@ -75,6 +75,7 @@ func newOpenShellRig(t *testing.T, goos string) *openShellRig {
 	r := &openShellRig{fail: map[string]string{}, holder: func(int) int { return 0 }}
 	r.metadata = filepath.Join(cfgDir, "gateways", "openshell", "metadata.json")
 	r.o = newAccountOpenShell(goos, 5001, home, func(string, ...any) {})
+	r.o.serviceDockerGroupMissing = func() bool { return false }
 	r.o.install = func(_ context.Context, version, h string) (*openshell.TarballResult, error) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -201,15 +202,15 @@ func TestAccountOpenShellSetupFirstUse(t *testing.T) {
 	}
 }
 
-// Another account's listener on the gateway port is the neutral
-// account-busy refusal; nothing is started and nothing names the account.
-func TestAccountOpenShellPortOfAnotherAccount(t *testing.T) {
+// An unrelated listener on the gateway port is a port conflict, not a
+// managed sandbox slot. Nothing is started and no account is blamed.
+func TestAccountOpenShellPortOfUnrelatedProcess(t *testing.T) {
 	fastGatewayWaits(t)
 	for _, holder := range []int{5002, -1} {
 		r := newOpenShellRig(t, "linux")
 		r.holder = func(int) int { return holder }
 		_, err := r.o.Prepare(context.Background(), setupSettings())
-		if !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) || !strings.Contains(err.Error(), SandboxAccountBusyReason) ||
+		if !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) || !strings.Contains(err.Error(), SandboxPortBusyReason) ||
 			strings.Contains(err.Error(), "5002") {
 			t.Fatalf("holder %d: %v", holder, err)
 		}

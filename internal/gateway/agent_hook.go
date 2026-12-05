@@ -1279,7 +1279,9 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			notice := "DefenseClaw: this session is running outside your organization's sandbox requirement because " +
 				strings.TrimRight(sandboxGate.Why, ". ") + "; your administrators were alerted."
 			shown, _ := resp.HookOutput["systemMessage"].(string)
-			resp.HookOutput["systemMessage"] = strings.TrimSpace(shown + " " + notice)
+			if !strings.Contains(shown, notice) {
+				resp.HookOutput["systemMessage"] = strings.TrimSpace(shown + " " + notice)
+			}
 		}
 		// Re-inject the cloud-controlled per-inspection redaction
 		// directive the evaluator resolved (evaluate*'s ctx-injection is

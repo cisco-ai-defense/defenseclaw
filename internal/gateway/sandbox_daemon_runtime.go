@@ -2366,7 +2366,9 @@ func (d *SandboxDaemon) statusListenerAddresses(st *sandboxapi.Status) {
 	}
 	d.rt.statusListenerAddresses(st)
 	if st.Enabled && st.Managed != nil {
-		st.PortConflict = d.idlePortConflict()
+		if conflict := d.idlePortConflict(); conflict != nil {
+			st.PortConflict = conflict
+		}
 		if st.PortConflict != nil {
 			st.Available = false
 			// The same other-account gateway usually holds the ingress
@@ -2417,9 +2419,19 @@ func (d *SandboxDaemon) neutralGatewayStatus(ctx context.Context, st *sandboxapi
 	if st.Available || st.Managed == nil {
 		return
 	}
-	if uid, held := d.openShell.PortHolder(d.currentSettings()); held && uid != d.uid {
-		st.GatewayElsewhere = "another account"
-		st.Reason = accountBusyMessage(d.namedHolder(ctx, d.currentSettings(), uid))
+	s := d.currentSettings()
+	if uid, held := d.openShell.PortHolder(s); held && uid != d.uid {
+		if holder, managed := d.managedHolder(ctx, s, uid); managed {
+			st.GatewayElsewhere = "another account"
+			st.Reason = accountBusyMessage(holder)
+		} else {
+			kind := "process"
+			if uid > 0 {
+				kind = "other_account"
+			}
+			st.PortConflict = &sandboxapi.PortConflict{Name: "gateway", Port: gatewayPort(s), Holder: kind}
+			st.Reason = st.PortConflict.Message()
+		}
 	}
 }
 
@@ -2748,7 +2760,11 @@ func (c *managedSandboxController) Ready(ctx context.Context, req sandboxapi.Rea
 		// Another account's gateway on the gateway port refuses at once,
 		// before setup mode installs anything for a run that cannot start.
 		if uid, held := d.openShell.PortHolder(s); held && uid != d.uid {
-			err = accountBusyError(d.namedHolder(ctx, d.currentSettings(), uid))
+			if holder, managed := d.managedHolder(ctx, s, uid); managed {
+				err = accountBusyError(holder)
+			} else {
+				err = gatewayPortBusyError(gatewayPort(s), uid)
+			}
 		} else if err = d.readyPolicyRefusal(ctx, candidates, req.Pack); err == nil {
 			// Status reports unavailable until this process holds both
 			// listeners. Bind them before setup installs anything, so a

@@ -44,8 +44,8 @@ import (
 // and `status`, and the commands that go through the daemon instead of the
 // local configuration on a managed computer, where a user cannot read the
 // administrator's config.yaml. Everything shown here is the caller's own
-// policy as the managed gateway resolved it (sandboxapi.ManagedStatus and
-// ManagedExplain carry no field about another account); texts a person
+// policy as the managed gateway resolved it. A confirmed one-account
+// sandbox slot refusal names the holder in Status.Reason; texts a person
 // wrote (profile description, request-access contact) are made safe to
 // print by the terminal writers.
 

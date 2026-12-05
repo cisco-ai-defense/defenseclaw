@@ -214,7 +214,7 @@ func TestRunWhileAnotherAccountUsesSandboxes(t *testing.T) {
 	ta.daemon.status.Available, ta.daemon.status.Gateway = false, nil
 	ta.daemon.status.Managed = managedStatusFixture()
 	ta.daemon.status.GatewayElsewhere = "another account"
-	ta.daemon.status.Reason = sandboxapi.AccountBusyMessage + " (one account at a time). Try again when that account has no sandbox running."
+	ta.daemon.status.Reason = sandboxapi.AccountBusyMessage + " (one account at a time). Account sandbox-holder holds the sandbox slot. Ask sandbox-holder to stop their sandboxes, or use another host."
 	err := ta.Run(bg, RunOptions{Harness: "claude"})
 	if err == nil || !strings.Contains(err.Error(), "one account at a time") || !strings.Contains(err.Error(), "For help, contact it-security@example.com") ||
 		strings.Contains(err.Error(), "certificate") {
@@ -227,7 +227,8 @@ func TestRunWhileAnotherAccountUsesSandboxes(t *testing.T) {
 		t.Fatalf("while another account holds the port: %d ready calls, %d create calls; want 1 and 0", len(r), len(c))
 	}
 	ta.printStatus(&ta.daemon.status)
-	has(t, ta.output(), managedAccountBusyText)
+	has(t, ta.output(), "Account sandbox-holder holds the sandbox slot")
+	lacks(t, ta.output(), "not available for your account right now: Sandboxes aren't available")
 	if c := ta.probeDaemon(bg, true).check; c.Status != openshell.StatusWarn || !strings.Contains(c.Detail, "one account at a time") {
 		t.Fatalf("doctor daemon row: %+v", c)
 	}

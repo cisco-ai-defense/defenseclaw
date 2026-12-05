@@ -82,6 +82,13 @@ func TestClawShieldAWSSecretRequiresKeyName(t *testing.T) {
 		"aws-secret-access-key: " + value,
 		"cloud.aws.credentials.secret-key=" + value,
 		"setenv AWS_SECRET_ACCESS_KEY " + value,
+		"secretAccessKey := \"" + value + "\"",
+		"s3SecretKey=" + value,
+		"minioSecretKey=" + value,
+		"myAwsSecretKey=" + value,
+		"prodSecretAccessKey=" + value,
+		"<SecretAccessKey>" + value + "</SecretAccessKey>",
+		"'secret_key' => '" + value + "'",
 	} {
 		found := false
 		for _, finding := range s.ScanContent("config.ini", []byte(content)) {

@@ -80,6 +80,31 @@ func TestManagedGatewayStartWaitsForAnotherAccountsManagedGatewayOnAnyPort(t *te
 	}
 }
 
+func TestManagedGatewayPortListenerNeedsManagedProcessProof(t *testing.T) {
+	stubSandboxAccountNow(t, func(int) (string, error) { return "sandbox-holder", nil })
+	const cfg = "/etc/defenseclaw/openshell/gateway.toml"
+	for _, tc := range []struct {
+		name, procs, reason string
+	}{
+		{"unrelated listener", "5002 4242 /usr/bin/python3 -m http.server 17670\n", SandboxPortBusyReason},
+		{"managed gateway", "5002 4242 /usr/bin/openshell-gateway --config " + cfg + "\n", SandboxAccountBusyReason},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newOpenShellRig(t, "linux")
+			r.holder = func(int) int { return 5002 }
+			r.o.hostProcs = func(context.Context) (string, error) { return tc.procs, nil }
+			_, err := r.o.ensureRunning(context.Background(), 17670, cfg)
+			var apiErr *sandboxapi.Error
+			if !errors.As(err, &apiErr) || apiErr.Detail != tc.reason {
+				t.Fatalf("%s = %v, want %s", tc.name, err, tc.reason)
+			}
+			if tc.reason == SandboxPortBusyReason && strings.Contains(apiErr.Message, "sandbox-holder") {
+				t.Fatalf("unrelated listener blamed an account for sandboxes: %v", apiErr)
+			}
+		})
+	}
+}
+
 func TestMacUnknownPortOwnerNamesManagedGatewayAccount(t *testing.T) {
 	stubSandboxAccountNow(t, func(int) (string, error) { return "sandbox-holder", nil })
 	const cfg = "/etc/defenseclaw/openshell/gateway.toml"

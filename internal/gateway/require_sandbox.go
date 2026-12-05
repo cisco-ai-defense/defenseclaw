@@ -34,6 +34,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxreg"
 )
 
 // The require-sandbox gate (plan §6.1, spec §2.11).
@@ -146,6 +147,29 @@ var sandboxSlotHolder = func(port int) (int, bool) {
 	sandboxSlotCache.held, sandboxSlotCache.at = held, time.Now()
 	sandboxSlotCache.Unlock()
 	return holder.UID, held
+}
+
+// The managed gateway's registration store is a trusted host-side signal
+// for a sandbox owned by this UID. A port UID alone is not one: ProtectProc
+// hides other processes' command lines from the managed gateway on Linux.
+var sandboxSlotRegistered = func(a *APIServer, uid int) (bool, error) {
+	if uid <= 0 {
+		return false, nil // root cannot register a managed sandbox
+	}
+	auth, err := a.sandboxAuth()
+	if err != nil {
+		return false, err
+	}
+	regs, err := auth.store.List(uid)
+	if err != nil {
+		return false, err
+	}
+	for _, reg := range regs {
+		if reg.State == sandboxreg.StateLive || reg.State == sandboxreg.StatePending {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func sandboxSlotAccountName(uid int) string {
@@ -548,10 +572,18 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 		}
 		holder, held := sandboxSlotHolder(port)
 		if held && holder != uid {
-			account := sandboxSlotAccountName(holder)
-			why := "account " + account + " holds this host's sandbox slot; ask " + account + " to stop their sandboxes or use another host"
-			return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: why, Code: sandboxAccountBusyCode, Profile: decision,
-				Message: word(sandboxapi.HostRunUnavailable(connectorName, why, sandboxAccountBusyCode, floor.RequestAccess))}
+			registered, err := sandboxSlotRegistered(a, holder)
+			if err != nil {
+				why := "the sandbox gateway port is occupied, but its holder cannot be verified; ask your administrator to check the port"
+				return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: why, Code: SandboxPortBusyReason, Profile: decision,
+					Message: word(sandboxapi.HostRunUnavailable(connectorName, why, SandboxPortBusyReason, floor.RequestAccess))}
+			}
+			if registered {
+				account := sandboxSlotAccountName(holder)
+				why := "account " + account + " holds this host's sandbox slot; ask " + account + " to stop their sandboxes or use another host"
+				return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: why, Code: sandboxAccountBusyCode, Profile: decision,
+					Message: word(sandboxapi.HostRunUnavailable(connectorName, why, sandboxAccountBusyCode, floor.RequestAccess))}
+			}
 		}
 	}
 	if avail := defaultSandboxAvailability.check(cfg, uid, known, floor); !avail.Available {
