@@ -680,6 +680,9 @@ func scanV8Verdict(result *scanner.ScanResult, verdict string) string {
 		if failed && scanner.NormalizeVerdictEnum(verdict) == "clean" {
 			return scanV8ErrorVerdict
 		}
+		if len(result.Findings) > 0 && scanner.NormalizeVerdictEnum(verdict) == "clean" {
+			return "warn"
+		}
 		return verdict
 	}
 	if len(result.Findings) > 0 {

@@ -466,6 +466,10 @@ func (exporter *MetricExporter) Export(ctx context.Context, metrics *metricdata.
 			exporter.healthMu.Lock()
 			exporter.lastFailureCode = httpStatusFailureCode(refused.StatusCode)
 			exporter.healthMu.Unlock()
+		} else {
+			exporter.healthMu.Lock()
+			exporter.lastFailureCode = transportFailureCode(err)
+			exporter.healthMu.Unlock()
 		}
 		class := otlpFailureClass(exporter.config.tracker, dialSequence, err)
 		// GAP-1994: the SDK error hides the HTTP status, so classify a

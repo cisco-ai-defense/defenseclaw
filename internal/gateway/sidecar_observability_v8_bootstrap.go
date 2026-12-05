@@ -1056,6 +1056,13 @@ func applySidecarObservabilityV8ManagedDestination(
 	if compiled == nil || compiled.Plan == nil {
 		return &sidecarObservabilityV8BootstrapError{code: sidecarObservabilityV8BootstrapCompile}
 	}
+	var err error
+	compiled.Plan, err = config.WithObservabilityV8ManagedMetricTemporality(
+		compiled.Plan, options.DeploymentMode, compiled.Observability.MetricPolicy.Temporality,
+	)
+	if err != nil {
+		return err
+	}
 	plan, err := config.WithObservabilityV8ManagedAIDDestination(compiled.Plan, options)
 	if err != nil {
 		return err

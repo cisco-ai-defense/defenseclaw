@@ -12,6 +12,10 @@ keywords:
 
 DefenseClaw collects each event once and builds one record from it. Log records are stored in local history. Every record, logs, traces and metrics, goes to the destinations you add: an OpenTelemetry (OTLP) collector, Splunk, Galileo, a file, or a webhook. Each destination picks the buckets it wants and applies its own redaction.
 
+For managed and enterprise rollout, set `observability.defaults.redaction_profile` to
+`sensitive` or `strict` before enrolling users. The default is `none`; it keeps
+full content in local history and in destinations without a stricter route.
+
 <Flow
   direction="TB"
   compact

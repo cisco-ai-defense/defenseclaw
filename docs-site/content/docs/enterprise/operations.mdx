@@ -805,6 +805,15 @@ optional destination does not stop the local audit store or sibling destinations
 `no_space` means a JSONL file destination's volume is full; free space there and let
 its retry resume.
 
+Before rollout, set `observability.defaults.redaction_profile` to `sensitive` or
+`strict` in the managed config. The default is `none`, which stores full content
+in local SQLite and can forward it to configured destinations. Review destination
+overrides as well: a route with `redaction_profile: none` can still send full content.
+
+Managed gateways export metrics with cumulative temporality by default. Set
+`observability.metric_policy.temporality: delta` explicitly if your collector
+requires delta metrics. Per-user installs continue to default to delta.
+
 On a managed host, destination credentials come from protected storage (`token_credential`, `bearer_credential`, `{credential: NAME}`), and a `jsonl` file destination must use a path under `/var/lib/defenseclaw` or `/var/log/defenseclaw` on Linux.
 
 #### Rules for SIEM forwarding on a managed host
