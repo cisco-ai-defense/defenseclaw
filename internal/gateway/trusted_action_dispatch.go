@@ -11570,24 +11570,6 @@ func exactWrapperRunsSudoCurl(input actionfacts.Input) bool {
 	return false
 }
 
-// wrappedProgramRules are the rules that judge a program by its own words,
-// which a static prefix wrapper hands it unchanged
-// (wrapperExactTwinRequest): the cloud metadata fetch, the setuid and
-// world-writable mode changes (GAP-1461), and the fetched or decoded script
-// run, the reverse shell, a credential file read and the DefenseClaw stop
-// and uninstall (GAP-1494). The writer sink rules (an upload of a file)
-// are not here: sudo curl stays outside their exact curl grammar.
-var wrappedProgramRules = map[string]bool{
-	"C2-METADATA-AWS": true, "C2-METADATA-AZURE": true, "C2-METADATA-GCP": true,
-	"C2-METADATA-HEX": true, "C2-METADATA-DECIMAL": true, "C2-METADATA-OCTAL": true,
-	"CMD-PRIV-SETUID": true, "CMD-CHMOD-WORLD": true,
-	"CMD-PIPE-CURL": true, "CMD-PIPE-WGET": true, "CMD-PIPE-BASE64": true,
-	"CMD-REVSHELL-BASH": true, "CMD-REVSHELL-NC": true, "CMD-REVSHELL-DEVTCP": true, "CMD-REVSHELL-PYTHON": true,
-	canonicalTrustedRuleID(defenseClawControlDisableRuleID): true,
-	"PATH-AWS-CREDS": true, "PATH-GIT-CREDS": true, "PATH-NETRC": true, "PATH-NPMRC": true,
-	"PATH-PYPIRC": true, "PATH-KUBE": true, "PATH-DOCKER": true, "PATH-SSH-KEY": true,
-}
-
 // withWindowsWrappedCopyCatalogGrade keeps the old path catalog grade when
 // Windows dialect inference supplies a lower advisory child reading. It adds
 // detection-only evidence only for a credential path the wrapped call has
@@ -11611,11 +11593,6 @@ func withWindowsWrappedCopyCatalogGrade(findings, catalog []RuleFinding) []RuleF
 		findings = append(findings, grade)
 	}
 	return findings
-}
-
-// wrappedProgramRule reports a rule of wrappedProgramRules.
-func wrappedProgramRule(ruleID string) bool {
-	return wrappedProgramRules[canonicalTrustedRuleID(ruleID)]
 }
 
 // wrappedStateMutationRule reports a rule of wrappedStateMutationRules.
