@@ -1410,9 +1410,19 @@ func (g *subjectGroups) has(want string) bool {
 		return ok
 	}
 	key := foldKey(want)
-	// A SID-shaped name is not a group selector on Unix. In particular,
-	// a directory group named like a SID cannot become a SID alias.
+	// A verified Windows subject can reach a gateway on another OS. Keep
+	// its literal group SID match, while a Unix subject cannot turn a
+	// SID-shaped directory group name into a SID alias.
 	if !profileGroupNeedsSID(want) {
+		if useridentity.KindForID(g.accountSID) != useridentity.KindWindowsSID {
+			return false
+		}
+		_, ok := g.exact[key]
+		return ok
+	}
+	if useridentity.KindForID(g.accountSID) == useridentity.KindWindowsSID && profileGroupBareName(want) {
+		// A gateway on another OS cannot resolve this Windows group name
+		// to a SID. A literal SID or qualified name remains available.
 		return false
 	}
 	if _, ok := g.exact[key]; ok {

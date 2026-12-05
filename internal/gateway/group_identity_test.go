@@ -81,6 +81,19 @@ func TestBareGroupAliasCannotSatisfyASIDSelector(t *testing.T) {
 	}
 }
 
+func TestRemoteWindowsSubjectNeedsSIDForBareGroup(t *testing.T) {
+	const accountSID = "S-1-5-21-1-2-3-1100"
+	const ownGroupSID = "S-1-5-21-1-2-3-5000"
+	groups := &subjectGroups{accountSID: accountSID, domains: gap1124Domains,
+		list: []string{ownGroupSID, `DCLAB\Team`}}
+	if groups.has("Team") {
+		t.Fatal("remote Windows subject selected a bare group without a resolved SID")
+	}
+	if !groups.has(ownGroupSID) || !groups.has(`DCLAB\Team`) {
+		t.Fatal("remote Windows subject lost exact SID or qualified-name selection")
+	}
+}
+
 func TestQualifiedTrustedDomainKeepsTrailingDot(t *testing.T) {
 	groups := &subjectGroups{list: []string{"team@trust.example."}, domains: gap1124Domains}
 	if !groups.has("team@TRUST.EXAMPLE") || groups.has("team") {
