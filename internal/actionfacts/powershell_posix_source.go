@@ -367,21 +367,44 @@ func powerShellPOSIXCmdletWrite(command CommandFact, program string) (target, va
 	if program == "out-file" {
 		pathOption, valueOption = "-filepath", "-inputobject"
 	}
-	for i := 1; i+1 < len(command.Argv); i++ {
-		switch strings.ToLower(command.Argv[i]) {
+	if len(command.Argv) == 3 && !strings.HasPrefix(command.Argv[1], "-") &&
+		(!strings.HasPrefix(command.Argv[2], "-") || len(command.Arguments) > 2 && command.Arguments[2].Quote != QuoteNone) {
+		return command.Argv[1], command.Argv[2], true
+	}
+	seenPath, seenValue, modeled := false, false, true
+	for i := 1; i < len(command.Argv); i++ {
+		key, _, joined := powerShellParameter(command.Argv[i])
+		switch key {
 		case pathOption, "-literalpath":
+			if joined || seenPath || i+1 >= len(command.Argv) {
+				modeled = false
+				continue
+			}
 			target = command.Argv[i+1]
+			seenPath = true
 			i++
 		case valueOption:
+			if joined || seenValue || i+1 >= len(command.Argv) {
+				modeled = false
+				continue
+			}
 			value = command.Argv[i+1]
-			complete = true
+			seenValue = true
 			i++
+		case "-whatif", "-confirm", "-conf", "-force":
+			// The caller models confirmation; Force does not change bytes.
+		case "-noclobber", "-noc", "-append", "-app":
+			// These switches affect Out-File only and are modeled by the caller.
+			if program != "out-file" {
+				modeled = false
+			}
+		default:
+			// Other parameters may select a different file or change the bytes.
+			// Keep the target so the caller can mark its source unread.
+			modeled = false
 		}
 	}
-	if target == "" && len(command.Argv) == 3 {
-		target, value, complete = command.Argv[1], command.Argv[2], true
-	}
-	return target, value, complete
+	return target, value, seenPath && seenValue && modeled
 }
 
 func powerShellPOSIXSameScript(a, b, cwd string) bool {
