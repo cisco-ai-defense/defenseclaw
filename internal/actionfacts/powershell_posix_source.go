@@ -172,7 +172,13 @@ func PowerShellPOSIXNeedsWindowsReading(facts Facts) bool {
 			continue
 		}
 		_, credentialFile := MatchCredentialFileShape(candidate.Value)
-		_, wslMountedRead := WSLDrivePathTwin(candidate.Value, facts.ActiveHome)
+		wslMountedRead := false
+		for _, path := range [...]string{candidate.Value, candidate.Normalized, candidate.Resolved} {
+			if _, ok := WSLDrivePathTwin(path, facts.ActiveHome); ok {
+				wslMountedRead = true
+				break
+			}
+		}
 		if !credentialFile && !wslMountedRead {
 			continue
 		}
