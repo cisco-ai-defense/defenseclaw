@@ -625,7 +625,7 @@ func classifyPOSIXGitConfigEnvironmentOutput(out *parseOutput, command *CommandF
 
 func projectPOSIXWord(word *syntax.Word) ArgumentFact {
 	if word == nil {
-		return ArgumentFact{Expands: true}
+		return ArgumentFact{Expands: true, maySplit: true}
 	}
 	var value strings.Builder
 	quote := QuoteNone
@@ -633,12 +633,14 @@ func projectPOSIXWord(word *syntax.Word) ArgumentFact {
 	sawQuoted := false
 	sawUnquoted := false
 	unquotedExpansion := false
+	maySplit := false
 	prefix, prefixed := "", false
 	for _, part := range posixANSICParts(word.Parts) {
 		rawUnquotedExpansion := posixUnquotedExpansion(part, value.Len() == 0)
 		partValue, partQuote, partExpands := projectPOSIXWordPart(part)
 		if partExpands {
 			expands = true
+			maySplit = maySplit || partQuote == QuoteNone
 			if !prefixed {
 				prefix, prefixed = value.String(), true
 			}
@@ -647,6 +649,7 @@ func projectPOSIXWord(word *syntax.Word) ArgumentFact {
 				sawUnquoted = true
 				if rawUnquotedExpansion {
 					unquotedExpansion = true
+					maySplit = true
 				}
 			} else {
 				sawQuoted = true
@@ -665,9 +668,10 @@ func projectPOSIXWord(word *syntax.Word) ArgumentFact {
 		prefix = staticValue
 	}
 	result := ArgumentFact{
-		Value:   staticValue,
-		Quote:   quote,
-		Expands: expands || unquotedExpansion,
+		Value:    staticValue,
+		Quote:    quote,
+		Expands:  expands || unquotedExpansion,
+		maySplit: maySplit,
 	}
 	if result.Expands {
 		result.staticPrefix = prefix

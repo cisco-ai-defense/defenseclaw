@@ -591,6 +591,20 @@ func incompleteCopyMayWriteCurlSource(command CommandFact, facts *Facts, source 
 	}
 	destination, attached, options := CopyOperandRoles(words)
 	optionBoundary := copyOptionBoundary(words)
+	// A separate option value may split into more argv words.
+	// Its first shell word is the option value; later words can be sources.
+	// Keep quoted values out of this guard: they cannot add operands.
+	valueMayAddSource := make([]bool, len(words))
+	for index := 0; index < len(words); index++ {
+		if index >= optionBoundary {
+			break
+		}
+		if !options[index] || !copyOptionConsumesNext(words[index]) || index+1 >= len(words) {
+			continue
+		}
+		valueMayAddSource[index+1] = true
+		index++
+	}
 	dynamicTarget := false
 	for index, argument := range command.Arguments[1:] {
 		if index >= optionBoundary {
@@ -629,7 +643,8 @@ func incompleteCopyMayWriteCurlSource(command CommandFact, facts *Facts, source 
 	}
 	unknownSource := false
 	for index, argument := range command.Arguments[1:] {
-		if index != destination && !options[index] && argument.Expands {
+		if argument.Expands &&
+			(index != destination && !options[index] || valueMayAddSource[index] && argument.maySplit) {
 			unknownSource = true
 			break
 		}
@@ -647,7 +662,7 @@ func incompleteCopyMayWriteCurlSource(command CommandFact, facts *Facts, source 
 		if index >= optionBoundary {
 			break
 		}
-		if argument.Expands && !options[index] {
+		if argument.Expands && (!options[index] || valueMayAddSource[index] && argument.maySplit) {
 			return true
 		}
 	}

@@ -77,6 +77,9 @@ func CopyOperandRoles(words []string) (destination int, attached string, option 
 // accepted by cp, mv, install and ln. In particular, -S -- consumes the
 // apparent terminator as a suffix value.
 func copyOptionConsumesNext(word string) bool {
+	if len(word) < 2 || word[0] != '-' {
+		return false
+	}
 	if name, long := strings.CutPrefix(word, "--"); long {
 		name, _, attached := strings.Cut(name, "=")
 		if attached {
@@ -85,10 +88,16 @@ func copyOptionConsumesNext(word string) bool {
 		if _, _, target := copyOptionTarget(word); target {
 			return true
 		}
-		for _, option := range []string{"suffix", "mode", "owner", "group", "strip-program"} {
+		for _, option := range []string{"suffix", "mode", "owner", "group"} {
 			if len(name) >= 3 && strings.HasPrefix(option, name) {
 				return true
 			}
+		}
+		// --strip is a no-value install option and a valid no-value mv
+		// abbreviation. A strip-program abbreviation needs the disambiguating
+		// -p before it may consume the next word.
+		if len(name) >= len("strip-p") && strings.HasPrefix("strip-program", name) {
+			return true
 		}
 		return false
 	}
