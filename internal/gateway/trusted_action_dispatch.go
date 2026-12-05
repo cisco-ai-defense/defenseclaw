@@ -11588,57 +11588,6 @@ var wrappedProgramRules = map[string]bool{
 	"PATH-PYPIRC": true, "PATH-KUBE": true, "PATH-DOCKER": true, "PATH-SSH-KEY": true,
 }
 
-// withRaiseOnlyTwinFindings is findings with the findings of the plain
-// reading of a wrapped call (wrapperExactTwinRequest) that raise it: a rule
-// the call lacks is added, and a finding stronger by proof or severity takes
-// the place of the call's finding of the same rule. The call's own
-// findings are never folded away or replaced by a weaker one: the wrapped
-// form keeps a cell above its plain spelling (taskset 1 cp
-// ~/.git-credentials /tmp/x keeps its effects-lane block, where the plain
-// cp alerts MEDIUM), as parity only raises the lower form (R-NOLOSS; DET111
-// ruling 2026-11-25T01:30Z).
-func withRaiseOnlyTwinFindings(findings, twin []RuleFinding) []RuleFinding {
-	for _, plain := range twin {
-		key := trustedActionFindingKey(plain.RuleID)
-		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
-			return trustedActionFindingKey(finding.RuleID) == key
-		})
-		switch {
-		case index < 0:
-			if !foldsAStrongerEffectFinding(findings, plain) {
-				findings = append(findings, plain)
-			}
-		case !plain.contributesToEnforcement() &&
-			guardrailSeverityRank(plain.Severity) < guardrailSeverityRank(findings[index].Severity) &&
-			foldsAStrongerEffectFinding(findings, plain):
-			// The wrapped path's higher grade carries an enforcing effect.
-			// The plain advisory cannot raise either part of that reading.
-		case findings[index].contributesToEnforcement() && !plain.contributesToEnforcement():
-			// A higher grade from the plain child cannot replace the
-			// wrapped call's enforcing proof. Keep both readings.
-			if guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity) {
-				findings = append(findings, plain)
-			}
-		case findingEnforcementRank(plain) < findingEnforcementRank(findings[index]) &&
-			guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity):
-			// The wrapped reading can prove a stronger action while the
-			// plain reading knows a stronger grade for the same file. Keep
-			// both proofs; replacing either one loses one of those facts.
-			findings = append(findings, plain)
-		case findingEnforcementRank(plain) > findingEnforcementRank(findings[index]) ||
-			findingEnforcementRank(plain) == findingEnforcementRank(findings[index]) &&
-				guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity):
-			// The plain reading can prove enforcement while grading the
-			// wrapped reading's path less severely. Keep both strengths.
-			if guardrailSeverityRank(findings[index].Severity) > guardrailSeverityRank(plain.Severity) {
-				plain.Severity = findings[index].Severity
-			}
-			findings[index] = withFloorRaiseOnlyOf(plain, findings[index])
-		}
-	}
-	return findings
-}
-
 // withWindowsWrappedCopyCatalogGrade keeps the old path catalog grade when
 // Windows dialect inference supplies a lower advisory child reading. It adds
 // detection-only evidence only for a credential path the wrapped call has
@@ -11662,28 +11611,6 @@ func withWindowsWrappedCopyCatalogGrade(findings, catalog []RuleFinding) []RuleF
 		findings = append(findings, grade)
 	}
 	return findings
-}
-
-// foldsAStrongerEffectFinding reports that f, a 1.0.10 finding, would fold
-// an effects-lane finding of findings (decide.FoldsIntoLegacy, the fold the
-// call list gets last) that is stronger than f: by enforcement, or by
-// severity at the same enforcement.
-func foldsAStrongerEffectFinding(findings []RuleFinding, f RuleFinding) bool {
-	if isEffectFinding(f) {
-		return false
-	}
-	for _, effect := range findings {
-		if !isEffectFinding(effect) || len(withoutEffectsFoldedInto([]RuleFinding{effect}, []RuleFinding{f})) == 1 {
-			continue
-		}
-		switch enforces := effect.contributesToEnforcement(); {
-		case enforces && !f.contributesToEnforcement():
-			return true
-		case enforces == f.contributesToEnforcement() && guardrailSeverityRank(effect.Severity) > guardrailSeverityRank(f.Severity):
-			return true
-		}
-	}
-	return false
 }
 
 // wrappedProgramRule reports a rule of wrappedProgramRules.
@@ -14334,6 +14261,8 @@ func posixReadingTwinRequest(request trustedActionRequest) (trustedActionRequest
 // static wrapper's plain child. Semantic owners group equivalent rules for
 // dispatch, but the plain call can report several catalog IDs in one cell;
 // the wrapper must retain each ID as well as the strongest action and grade.
+// The plain child raises the wrapped reading: an advisory child cannot replace
+// the wrapped call's enforcing finding, whose effect may already block.
 func withRaiseOnlyExactWrapperFindings(findings, twin []RuleFinding) []RuleFinding {
 	for _, plain := range twin {
 		key := canonicalTrustedRuleID(plain.RuleID)
