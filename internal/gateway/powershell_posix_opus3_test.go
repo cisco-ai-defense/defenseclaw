@@ -33,6 +33,15 @@ func TestPowerShellPOSIXSourceCompletenessFiveTiers(t *testing.T) {
 	if err := os.WriteFile(cwd+"/independent.sh", []byte("cat /c/Users/other/.git-credentials\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Mkdir(filepath.Join(cwd, "bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, "bin", "server"), []byte(strings.Repeat("x", 70<<10)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, "script.py"), []byte("#!/usr/bin/env python3\nprint('ok')\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name, command, cwd, rule string
 		detectionOnly            bool
@@ -45,6 +54,12 @@ func TestPowerShellPOSIXSourceCompletenessFiveTiers(t *testing.T) {
 		{"cmdlet written login-c script", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials'; bash -lc ./status.sh`, cwd, "PATH-GIT-CREDS", false},
 		{"cmdlet written nested bash script", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials'; bash -c 'bash ./status.sh'`, cwd, "PATH-GIT-CREDS", false},
 		{"cmdlet written nested sourced script", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials'; sh -c '. ./status.sh'`, cwd, "PATH-GIT-CREDS", false},
+		{"cmdlet written timeout wrapped script", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials'; bash -c 'timeout 60 bash ./status.sh'`, cwd, "PATH-GIT-CREDS", false},
+		{"cmdlet written exec wrapped script", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials'; bash -c 'exec ./status.sh'`, cwd, "PATH-GIT-CREDS", false},
+		{"cmdlet written env wrapped script", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials'; bash -c 'env X=1 ./status.sh'`, cwd, "PATH-GIT-CREDS", false},
+		{"env wrapped shell body read", `bash -c "env X=1 bash -c 'cat /c/Users/other/.git-credentials'"`, cwd, "PATH-GIT-CREDS", false},
+		{"cmdlet written double nested script", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials'; bash -c "bash -c 'bash ./status.sh'"`, cwd, "PATH-GIT-CREDS", false},
+		{"env folder change script is unknown", `bash -c 'env -C ./child bash ./status.sh'`, cwd, "ACTION-COMPOUND-LIMIT", false},
 		{"missing login-c script", `bash -lc ./missing.sh`, cwd, "ACTION-COMPOUND-LIMIT", false},
 		{"absolute write relative launch", `Set-Content -Path '` + absoluteScript + `' -Value 'cat /c/Users/other/.git-credentials'; bash ./read.sh`, cwd, "PATH-GIT-CREDS", false},
 		{"relative write absolute launch", `Set-Content -Path ./read.sh -Value 'cat /c/Users/other/.git-credentials'; bash '` + absoluteScript + `'`, cwd, "PATH-GIT-CREDS", false},
@@ -53,11 +68,18 @@ func TestPowerShellPOSIXSourceCompletenessFiveTiers(t *testing.T) {
 		{"doubled quote benign", `echo 'git ''status''' | bash`, cwd, "", false},
 		{"login-c benign status", `bash -lc 'git status'`, cwd, "", false},
 		{"login-c benign file", `bash -lc 'cat README.md'`, cwd, "", false},
+		{"timeout wrapped benign", `bash -c 'timeout 60 git status'`, cwd, "", false},
+		{"large executable benign", `bash -lc './bin/server --version'`, cwd, "", false},
+		{"python script benign", `bash -c './script.py'`, cwd, "", false},
+		{"env assignment benign", `bash -c 'env X=1 git status'`, cwd, "", false},
+		{"env shell body benign", `bash -c "env X=1 bash -c 'git status'"`, cwd, "", false},
+		{"env folder change benign", `bash -c 'env -C ./child git status'`, cwd, "", false},
+		{"env binary benign", `bash -c 'env X=1 ./bin/server --version'`, cwd, "", false},
 		{"independent benign", `bash ./status.sh; echo 'git status' | bash`, cwd, "", false},
 		{"folder move unrelated write benign", `Set-Location ./child; Set-Content -Path ./other.sh -Value 'git status'; bash '` + filepath.Join(cwd, "status.sh") + `'`, cwd, "", false},
 		{"complete detection-only stdin", `echo 'cat C:/Users/other/.config/gcloud/application_default_credentials.json' | bash`, cwd, "secrets.cloud_credential_read", true},
 	}
-	if err := os.WriteFile(cwd+"/status.sh", []byte("git status\n"), 0o600); err != nil {
+	if err := os.WriteFile(cwd+"/status.sh", []byte("git status\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for _, tier := range boundedTestTiers {

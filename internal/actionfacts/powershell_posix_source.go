@@ -21,6 +21,9 @@ type PowerShellPOSIXSource struct {
 	OptionalPath bool
 	Stdin        bool
 	Unread       bool
+	// DirectProgram is an executed path without an explicit shell reader or
+	// earlier write. Its bytes need the ordinary executable/shebang check.
+	DirectProgram bool
 }
 
 // PowerShellPOSIXSources keeps sources independent: a literal pipe cannot
@@ -72,7 +75,7 @@ func PowerShellPOSIXSources(facts Facts) []PowerShellPOSIXSource {
 				sources = append(sources, PowerShellPOSIXSource{Unread: true})
 				continue
 			}
-			sources = append(sources, powerShellPOSIXScriptSource(facts, parent, nil, parent.Argv[invocation.scriptIndex]))
+			sources = append(sources, powerShellPOSIXScriptSource(facts, parent, nil, nil, parent.Argv[invocation.scriptIndex], false))
 		default:
 			sources = append(sources, PowerShellPOSIXSource{Unread: true})
 		}
@@ -88,8 +91,8 @@ func PowerShellPOSIXSources(facts Facts) []PowerShellPOSIXSource {
 		if child.ParentCommandID == 0 || child.Dialect != DialectPOSIX {
 			continue
 		}
-		parent, ok := byID[child.ParentCommandID]
-		if !ok || parent.ParentCommandID != 0 || parent.Dialect != DialectPowerShell {
+		parent, ancestors, ok := powerShellPOSIXLaunchAncestors(byID, child)
+		if !ok {
 			continue
 		}
 		program := strings.TrimSuffix(strings.ToLower(parent.Executable), ".exe")
@@ -102,6 +105,25 @@ func PowerShellPOSIXSources(facts Facts) []PowerShellPOSIXSource {
 		}
 		access := PathAccessExecute
 		childProgram := strings.TrimSuffix(strings.ToLower(child.Executable), ".exe")
+		if childProgram == "env" {
+			// The shared POSIX parser intentionally leaves an env assignment
+			// opaque: variables can change the program's behavior. An explicit
+			// script path is still a source even when its body is opaque there.
+			attached := false
+			for _, nested := range facts.Commands {
+				if nested.ParentCommandID == child.ID {
+					attached = true
+					break
+				}
+			}
+			if !attached {
+				if source, relevant := powerShellPOSIXEnvScriptSource(facts, parent, ancestors, child); relevant {
+					sources = append(sources, source)
+				}
+			}
+			continue
+		}
+		directProgram := false
 		switch {
 		case childProgram == "." || childProgram == "source":
 			access = PathAccessRead
@@ -111,14 +133,16 @@ func PowerShellPOSIXSources(facts Facts) []PowerShellPOSIXSource {
 				continue
 			}
 		case strings.ContainsAny(child.Executable, `/\`):
-			// An explicit relative or rooted program path is a script source.
+			// A direct executable path is a source only after a prior write
+			// or when the file itself has a shell shebang.
+			directProgram = true
 		default:
 			continue
 		}
 		found := false
 		for _, fact := range facts.Paths {
 			if fact.CommandID == child.ID && fact.Access == access {
-				sources = append(sources, powerShellPOSIXScriptSource(facts, parent, &child, fact.Value))
+				sources = append(sources, powerShellPOSIXScriptSource(facts, parent, ancestors, &child, fact.Value, directProgram))
 				found = true
 			}
 		}
@@ -129,22 +153,108 @@ func PowerShellPOSIXSources(facts Facts) []PowerShellPOSIXSource {
 	return sources
 }
 
-func powerShellPOSIXScriptSource(facts Facts, launch CommandFact, child *CommandFact, operand string) PowerShellPOSIXSource {
-	if operand == "" || powerShellPOSIXRelativeScript(operand) &&
-		(powerShellPOSIXEarlierFolderChange(facts, launch) ||
-			child != nil && powerShellPOSIXEarlierFolderChange(facts, *child)) {
+func powerShellPOSIXEnvScriptSource(facts Facts, launch CommandFact, ancestors []CommandFact, env CommandFact) (PowerShellPOSIXSource, bool) {
+	if !env.ArgvComplete {
+		return PowerShellPOSIXSource{Unread: true}, true
+	}
+	words := env.Argv
+	i := 1
+	for i < len(words) {
+		word := words[i]
+		switch {
+		case word == "--", word == "-i", word == "--ignore-environment":
+			i++
+		case word == "-C", word == "--chdir":
+			i += 2
+		case strings.HasPrefix(word, "-C") && len(word) > 2, strings.HasPrefix(word, "--chdir="):
+			i++
+		case isStaticEnvironmentAssignment(word):
+			i++
+		default:
+			goto program
+		}
+	}
+program:
+	if i >= len(words) {
+		return PowerShellPOSIXSource{}, false
+	}
+	program := strings.TrimSuffix(strings.ToLower(words[i]), ".exe")
+	switch {
+	case program == "bash" || program == "sh":
+		invocation := parsePOSIXShellInvocation(program, words[i:])
+		if invocation.mode == posixShellModeCommand && invocation.commandIndex >= 0 &&
+			i+invocation.commandIndex < len(words) {
+			if powerShellPOSIXEnvChangesFolder(env) {
+				return PowerShellPOSIXSource{Unread: true}, true
+			}
+			return PowerShellPOSIXSource{Body: words[i+invocation.commandIndex], BodyKnown: true}, true
+		}
+		if invocation.mode == posixShellModeScript && invocation.scriptIndex >= 0 &&
+			i+invocation.scriptIndex < len(words) {
+			return powerShellPOSIXScriptSource(facts, launch, ancestors, &env, words[i+invocation.scriptIndex], false), true
+		}
+		return PowerShellPOSIXSource{Unread: true}, true
+	case strings.ContainsAny(words[i], `/\\`):
+		return powerShellPOSIXScriptSource(facts, launch, ancestors, &env, words[i], true), true
+	default:
+		if strings.HasPrefix(words[i], "-") && words[i] != "--help" && words[i] != "--version" {
+			return PowerShellPOSIXSource{Unread: true}, true
+		}
+		return PowerShellPOSIXSource{}, false
+	}
+}
+
+// powerShellPOSIXLaunchAncestors follows a command through POSIX wrappers and
+// nested shells to the PowerShell launcher whose -c body contains it.
+func powerShellPOSIXLaunchAncestors(byID map[int64]CommandFact, child CommandFact) (CommandFact, []CommandFact, bool) {
+	var ancestors []CommandFact
+	seen := map[int64]bool{child.ID: true}
+	for id := child.ParentCommandID; id != 0; {
+		if seen[id] {
+			return CommandFact{}, nil, false
+		}
+		seen[id] = true
+		parent, ok := byID[id]
+		if !ok {
+			return CommandFact{}, nil, false
+		}
+		if parent.Dialect == DialectPowerShell {
+			return parent, ancestors, parent.ParentCommandID == 0
+		}
+		ancestors = append(ancestors, parent)
+		id = parent.ParentCommandID
+	}
+	return CommandFact{}, nil, false
+}
+
+func powerShellPOSIXScriptSource(facts Facts, launch CommandFact, ancestors []CommandFact, child *CommandFact, operand string, directProgram bool) PowerShellPOSIXSource {
+	scopes := make([]CommandFact, 0, len(ancestors)+2)
+	scopes = append(scopes, launch)
+	scopes = append(scopes, ancestors...)
+	if child != nil {
+		scopes = append(scopes, *child)
+	}
+	if operand == "" {
 		return PowerShellPOSIXSource{Unread: true}
 	}
-	body, written, known := powerShellPOSIXPriorScriptWrite(facts, launch, operand)
-	if child != nil {
-		childBody, childWritten, childKnown := powerShellPOSIXPriorScriptWrite(facts, *child, operand)
-		if childWritten {
-			if written {
-				// Both writes can fail independently; neither one file body
-				// nor the original disk file describes every possible run.
+	if powerShellPOSIXRelativeScript(operand) {
+		for _, scope := range scopes {
+			if powerShellPOSIXEarlierFolderChange(facts, scope) || powerShellPOSIXEnvChangesFolder(scope) {
 				return PowerShellPOSIXSource{Unread: true}
 			}
-			body, written, known = childBody, childWritten, childKnown
+		}
+	}
+	var body string
+	written, known := false, false
+	for _, scope := range scopes {
+		nextBody, nextWritten, nextKnown := powerShellPOSIXPriorScriptWrite(facts, scope, operand)
+		if nextWritten {
+			if written {
+				// Independent writes may fail independently; no single body
+				// describes every execution of the later script.
+				return PowerShellPOSIXSource{Unread: true}
+			}
+			body, written, known = nextBody, nextWritten, nextKnown
 		}
 	}
 	switch {
@@ -153,8 +263,20 @@ func powerShellPOSIXScriptSource(facts Facts, launch CommandFact, child *Command
 	case written:
 		return PowerShellPOSIXSource{Unread: true}
 	default:
-		return PowerShellPOSIXSource{Path: operand}
+		return PowerShellPOSIXSource{Path: operand, DirectProgram: directProgram}
 	}
+}
+
+func powerShellPOSIXEnvChangesFolder(command CommandFact) bool {
+	if strings.TrimSuffix(strings.ToLower(command.Executable), ".exe") != "env" {
+		return false
+	}
+	for _, arg := range command.Argv[1:] {
+		if arg == "-C" || arg == "--chdir" || strings.HasPrefix(arg, "--chdir=") || strings.HasPrefix(arg, "-C") && len(arg) > 2 {
+			return true
+		}
+	}
+	return false
 }
 
 func powerShellPOSIXRelativeScript(operand string) bool {

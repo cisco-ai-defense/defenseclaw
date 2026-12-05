@@ -36,8 +36,9 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 	prior.Input.DialectHint = actionfacts.DialectPOSIX
 	var bodyReadings []trustedActionRequest
 	var scripts []struct {
-		path     string
-		optional bool
+		path          string
+		optional      bool
+		directProgram bool
 	}
 	stdinRead := false
 	unread := actionfacts.PowerShellPOSIXChildUnread(facts)
@@ -77,15 +78,16 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 		if source.Path != "" {
 			if path := powerShellPOSIXScriptPath(source.Path, facts.CWD); path != "" {
 				scripts = append(scripts, struct {
-					path     string
-					optional bool
-				}{path, source.OptionalPath})
+					path          string
+					optional      bool
+					directProgram bool
+				}{path, source.OptionalPath, source.DirectProgram})
 			} else {
 				// An optional old Windows file has no local path on a POSIX
 				// decision host. The proved write body remains the only source.
 				foreignWindowsCWD := runtime.GOOS != "windows" &&
 					(facts.CWD == "" || len(facts.CWD) >= 2 && facts.CWD[1] == ':')
-				if !source.OptionalPath || !foreignWindowsCWD {
+				if !source.DirectProgram && (!source.OptionalPath || !foreignWindowsCWD) {
 					unread = true
 				}
 			}
@@ -111,8 +113,22 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 			artifactCtx, cancel := context.WithTimeout(parent, promotedArtifactHookBudget)
 			defer cancel()
 			for _, script := range scripts {
-				body, dialect, ok, _ := readPromotedArtifactBounded(artifactCtx, script.path, actionfacts.DialectPOSIX)
+				hint := actionfacts.DialectPOSIX
+				if script.directProgram {
+					hint = actionfacts.DialectNone
+				}
+				body, dialect, ok, _ := readPromotedArtifactBounded(artifactCtx, script.path, hint)
 				if !ok {
+					if script.directProgram {
+						// Match the ordinary direct-program reader: an unknown
+						// or non-script executable cannot be parsed as shell. A
+						// missing path stays uncertain: no old body proves what a
+						// path supplied at execution time could contain.
+						if _, err := os.Stat(script.path); err != nil {
+							unread = true
+						}
+						continue
+					}
 					if script.optional {
 						if _, err := os.Stat(script.path); os.IsNotExist(err) {
 							continue
