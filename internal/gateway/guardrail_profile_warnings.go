@@ -71,8 +71,10 @@ func profileExplainWarnings(set *guardrailProfileSet, decision profileDecision, 
 	return warnings
 }
 
-// freshGroupWarnings makes explain's warning pass from the current directory
-// answer, just as explain refreshes the subject facts before matching.
+// freshGroupWarnings makes explain wait for a new bounded group pass. Passes
+// already in flight are shared, so concurrent explains cannot multiply
+// uncancellable directory calls. Windows reads the SID table the bounded
+// lookup lane maintains rather than starting LSA calls from explain.
 func (set *guardrailProfileSet) freshGroupWarnings() []string {
 	if set == nil {
 		return nil
@@ -83,25 +85,23 @@ func (set *guardrailProfileSet) freshGroupWarnings() []string {
 	if directoryCacheHealth().Failing > 0 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), profileGroupCheckBudget)
-	defer cancel()
 	exists, qualify := matcherFoldedGroupChecks(currentIdentitySpoolDir())
 	if set.groupSIDs != nil {
-		lookup := exists
 		exists = func(ctx context.Context, name string) (bool, error) {
+			if !profileGroupNeedsSID(name) && validSIDString(name) {
+				return true, nil
+			}
 			if sid, ok := set.groupSIDs.sid(name); ok && validSIDString(sid) {
 				return true, nil
 			}
-			return lookup(ctx, name)
+			if set.groupSIDs.unresolvedAny([]string{name}) {
+				return false, context.DeadlineExceeded // no definite absence; no direct LSA lookup
+			}
+			return false, nil // the SID table has a definite no-such-group answer
 		}
 	}
-	warnings := unknownAssignmentGroups(ctx, set.assignments, exists, qualify, bareGroupsDirectorySilent)
-	warnings = append(warnings, unmatchedUserEntries(ctx, set.assignments, profileUserEntryUnmatched())...)
-	warnings = append(warnings, spoolUPNAssignmentWarnings(set.assignments, time.Now())...)
-	if directoryCacheHealth().Failing > 0 {
-		return nil
-	}
-	return warnings
+	return set.groupWarningsPassWith(exists, qualify, bareGroupsDirectorySilent,
+		profileUserEntryUnmatched(), directoryCacheHealth, profileGroupCheckBudget, true)
 }
 
 // assignmentWarnings is the shared source for explain, list, status and
@@ -553,6 +553,15 @@ func perUserWindowsGroupWarnings(assignments []config.ProfileAssignment) []strin
 func (set *guardrailProfileSet) unknownGroupWarningsWith(exists func(context.Context, string) (bool, error), qualify func(context.Context, string) string,
 	silent func(context.Context) bool, unmatchedUser func(context.Context, string) string, health func() identityCacheHealth,
 	wait time.Duration) []string {
+	return set.groupWarningsPassWith(exists, qualify, silent, unmatchedUser, health, wait, false)
+}
+
+// groupWarningsPassWith shares one bounded pass across status and explain.
+// A forced explain pass never returns the preceding pass's cached negatives
+// when the fresh pass is still running or timed out.
+func (set *guardrailProfileSet) groupWarningsPassWith(exists func(context.Context, string) (bool, error), qualify func(context.Context, string) string,
+	silent func(context.Context) bool, unmatchedUser func(context.Context, string) string, health func() identityCacheHealth,
+	wait time.Duration, fresh bool) []string {
 	if set == nil {
 		return nil
 	}
@@ -563,7 +572,7 @@ func (set *guardrailProfileSet) unknownGroupWarningsWith(exists func(context.Con
 		check.mu.Unlock()
 		return nil
 	}
-	if (!check.checked || time.Since(check.checkedAt) >= check.keep) && check.running == nil {
+	if (fresh || !check.checked || time.Since(check.checkedAt) >= check.keep) && check.running == nil {
 		done := make(chan struct{})
 		check.running = done
 		budget := profileGroupCheckBudget
@@ -610,14 +619,22 @@ func (set *guardrailProfileSet) unknownGroupWarningsWith(exists func(context.Con
 	running, checked := check.running, check.checked
 	out := append([]string(nil), check.warnings...)
 	check.mu.Unlock()
-	if checked || running == nil || wait <= 0 {
+	if !fresh && checked || running == nil || wait <= 0 {
+		if fresh {
+			return nil
+		}
 		return out
 	}
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
+	finished := false
 	select {
 	case <-running:
+		finished = true
 	case <-timer.C:
+	}
+	if fresh && !finished {
+		return nil
 	}
 	check.mu.Lock()
 	defer check.mu.Unlock()
@@ -737,12 +754,11 @@ func unknownAssignmentGroupsForOS(ctx context.Context, assignments []config.Prof
 				}
 			}
 			if !dead && domain == "" && qualify != nil && platform != "windows" {
-				// A bare name the host knows next to a directory group of the
-				// same name selects the local group, and also the directory
-				// group for accounts whose verified own domain matches it.
+				// A bare spelling the host resolves beside a qualified group
+				// can name a local group, but NSS can also resolve a directory
+				// alias by the bare spelling. Describe the match condition.
 				if listed := qualify(ctx, norm.NFC.String(group)); listed != "" && !useridentity.EqualFold(listed, group) {
-					warnings = append(warnings, fmt.Sprintf("assignment %d: group %q is a local group of this host, and the directory "+
-						"group of that name is listed as %q: the bare name selects the local group and also selects the directory group for accounts whose verified own domain matches it; write %q to select the directory group only",
+					warnings = append(warnings, fmt.Sprintf("assignment %d: group %q resolves by its bare spelling on this host, and the directory group of that name is listed as %q: a bare assignment can select a local group of that name and selects the directory group only for accounts whose verified own domain matches it; write %q to select the directory group explicitly",
 						i+1, group, listed, listed))
 				}
 			}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -88,19 +89,21 @@ func TestBareGroupCollisionWarningKeepsLocalAndOwnDomainGroups(t *testing.T) {
 	ctx := context.Background()
 	assignments := []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}}}
 	pairs := []groupDomains{gap1124Domains}
-	listed := func(context.Context, string) string { return "team@dclab.test" }
 	for _, tc := range []struct {
 		name       string
 		local      bool
+		listed     string
 		wantNotice bool
 	}{
-		{name: "directory only"},
-		{name: "local and directory", local: true, wantNotice: true},
+		{name: "directory only", listed: "team@dclab.test"},
+		{name: "local and directory", local: true, listed: "team@dclab.test", wantNotice: true},
+		{name: "own match with trusted qualifier", listed: "team@trust.test"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := func(_ context.Context, name string) (bool, error) {
 				return name == "team@dclab.test" || tc.local && name == "team", nil
 			}
+			listed := func(context.Context, string) string { return tc.listed }
 			known := foldedGroupExists(raw, pairs)
 			qualify := foldedGroupQualify(raw, listed, pairs)
 			if ok, err := known(ctx, "team"); err != nil || !ok {
@@ -113,7 +116,7 @@ func TestBareGroupCollisionWarningKeepsLocalAndOwnDomainGroups(t *testing.T) {
 				}
 				return
 			}
-			if len(warnings) != 1 || !strings.Contains(warnings[0], "selects the local group and also selects the directory group") ||
+			if len(warnings) != 1 || !strings.Contains(warnings[0], "can select a local group") ||
 				!strings.Contains(warnings[0], "verified own domain") {
 				t.Fatalf("local and directory collision was hidden or misdescribed: %q", warnings)
 			}
@@ -167,6 +170,100 @@ func TestExplainGroupWarningsRefreshAndAgreeWithMatch(t *testing.T) {
 	decision := profileDecision{Match: profileMatchGroup, MatchedGroup: "team", Assignment: 1}
 	if got := profileExplainWarnings(set, decision, subject); slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "selects nobody") }) {
 		t.Fatalf("matched group was also reported as absent: %q", got)
+	}
+}
+
+func TestFreshExplainGroupPassSharesStalledLookupAndDropsStaleNegative(t *testing.T) {
+	savedExists, savedQualify, savedHealth := profileGroupExists, profileGroupQualifiedName, directoryCacheHealth
+	savedBudget := profileGroupCheckBudget
+	t.Cleanup(func() {
+		profileGroupExists, profileGroupQualifiedName, directoryCacheHealth = savedExists, savedQualify, savedHealth
+		profileGroupCheckBudget = savedBudget
+	})
+	profileGroupCheckBudget = 25 * time.Millisecond
+	var lookups atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	profileGroupExists = func(context.Context, string) (bool, error) {
+		if lookups.Add(1) == 1 {
+			close(started)
+		}
+		<-release // simulates a directory API that ignores cancellation
+		return true, nil
+	}
+	profileGroupQualifiedName = func(context.Context, string) string { return "" }
+	directoryCacheHealth = func() identityCacheHealth { return identityCacheHealth{} }
+	set := &guardrailProfileSet{assignments: []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}}}}
+	set.groupCheck.checked, set.groupCheck.checkedAt, set.groupCheck.keep = true, time.Now(), time.Minute
+	set.groupCheck.warnings = []string{`assignment 1: group "team" is not known, so it selects nobody`}
+	first := make(chan []string, 1)
+	go func() { first <- set.freshGroupWarnings() }()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("fresh group pass never began")
+	}
+	if got := <-first; len(got) != 0 {
+		t.Fatalf("timed-out fresh pass returned a stale negative: %q", got)
+	}
+	if got := set.freshGroupWarnings(); len(got) != 0 {
+		t.Fatalf("shared stalled pass returned a stale negative: %q", got)
+	}
+	if got := lookups.Load(); got != 1 {
+		t.Fatalf("concurrent explains started %d uncancellable lookups, want one", got)
+	}
+	set.groupCheck.mu.Lock()
+	running := set.groupCheck.running
+	set.groupCheck.mu.Unlock()
+	if running == nil {
+		t.Fatal("stalled pass lost its single-flight marker")
+	}
+	close(release)
+	select {
+	case <-running:
+	case <-time.After(time.Second):
+		t.Fatal("released group pass did not finish")
+	}
+}
+
+func TestFreshExplainReadsSIDTableWithoutDirectDirectoryLookup(t *testing.T) {
+	savedExists, savedQualify, savedHealth := profileGroupExists, profileGroupQualifiedName, directoryCacheHealth
+	t.Cleanup(func() {
+		profileGroupExists, profileGroupQualifiedName, directoryCacheHealth = savedExists, savedQualify, savedHealth
+	})
+	var directLookups atomic.Int32
+	profileGroupExists = func(context.Context, string) (bool, error) {
+		directLookups.Add(1)
+		return false, nil
+	}
+	profileGroupQualifiedName = func(context.Context, string) string { return "" }
+	directoryCacheHealth = func() identityCacheHealth { return identityCacheHealth{} }
+	assignments := []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}}}
+	for _, tc := range []struct {
+		name string
+		sid  string
+	}{
+		{name: "known SID", sid: "S-1-5-21-4-5-6-5000"},
+		{name: "unresolved SID"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sids := &profileGroupSIDs{entries: map[string]*profileGroupSIDEntry{
+				foldKey("team"): {name: "team", sid: tc.sid},
+			}}
+			set := &guardrailProfileSet{assignments: assignments, groupSIDs: sids}
+			if warnings := set.freshGroupWarnings(); len(warnings) != 0 {
+				t.Fatalf("cached SID check gave a false absence: %q", warnings)
+			}
+			if got := directLookups.Load(); got != 0 {
+				t.Fatalf("fresh explain bypassed the SID lookup lane %d times", got)
+			}
+		})
 	}
 }
 

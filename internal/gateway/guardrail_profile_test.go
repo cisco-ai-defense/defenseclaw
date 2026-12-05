@@ -1381,8 +1381,8 @@ func TestGroupSpellingsThatSelectNobodyWarn(t *testing.T) {
 	}
 	for _, platform := range []string{"linux", "darwin"} {
 		got := unknownAssignmentGroupsForOS(context.Background(), assignments, exists, qualify, nil, platform)
-		if len(got) != 1 || !strings.Contains(got[0], `group "dc-sbx-contractors" is a local group of this host`) ||
-			!strings.Contains(got[0], "selects the local group and also selects the directory group for accounts whose verified own domain matches it") ||
+		if len(got) != 1 || !strings.Contains(got[0], `group "dc-sbx-contractors" resolves by its bare spelling on this host`) ||
+			!strings.Contains(got[0], "can select a local group of that name") ||
 			!strings.Contains(got[0], `write "dc-sbx-contractors@dclab.test"`) {
 			t.Fatalf("%s: lookup warnings = %q", platform, got)
 		}

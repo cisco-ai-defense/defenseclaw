@@ -177,29 +177,41 @@ func groupSpellingsFold(written, listed string, pairs []groupDomains) bool {
 // foldedGroupQualify is qualify for the group checks, without the respelling
 // the matcher folds: a group that the host lists under the other spelling of
 // a verified domain is selected as written, so it has no respelled warning.
-// A real bare local group beside an own-domain directory group keeps its
-// qualified answer so the collision warning describes both matches.
+// A bare spelling the host resolves beside an own-domain directory group
+// keeps its qualified answer so the warning can describe a collision.
 func foldedGroupQualify(exists func(context.Context, string) (bool, error), qualify func(context.Context, string) string, pairs []groupDomains) func(context.Context, string) string {
 	if qualify == nil || len(pairs) == 0 {
 		return qualify
 	}
+	foldedExists := foldedGroupExists(exists, pairs)
 	return func(ctx context.Context, name string) string {
 		listed := qualify(ctx, name)
-		if listed != "" && groupSpellingsFold(name, listed, pairs) {
-			// If the bare spelling is also a real local group, the matcher
-			// selects both that group and the own-domain directory group.
-			// Keep the qualified answer so the collision warning survives.
-			if _, _, form := splitGroupName(name); form == groupNameBare && exists != nil {
-				known, err := exists(ctx, name)
-				if err == nil && !known {
-					if lower := strings.ToLower(norm.NFC.String(name)); lower != norm.NFC.String(name) {
-						known, err = exists(ctx, lower)
-					}
-				}
-				if err == nil && known {
-					return listed
+		if listed == "" {
+			return ""
+		}
+		folds := groupSpellingsFold(name, listed, pairs)
+		if _, _, form := splitGroupName(name); form == groupNameBare && exists != nil {
+			known, err := exists(ctx, name)
+			if err == nil && !known {
+				if lower := strings.ToLower(norm.NFC.String(name)); lower != norm.NFC.String(name) {
+					known, err = exists(ctx, lower)
 				}
 			}
+			if err == nil && known {
+				return listed // the bare spelling itself resolves too
+			}
+			if folds {
+				return ""
+			}
+			// A qualified answer from another domain must not turn a
+			// match found under the subject's own domain into a false
+			// local-group collision warning.
+			if own, ownErr := foldedExists(ctx, name); ownErr == nil && own {
+				return ""
+			}
+			return listed
+		}
+		if folds {
 			return ""
 		}
 		return listed
