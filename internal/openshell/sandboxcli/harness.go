@@ -313,10 +313,17 @@ const insideLoginCaveat = "a login inside the sandbox stores a real token the ag
 // placeholder resolves only at the profile's hosts.
 func (a *App) sandboxLLM(spec *harness.Spec, sb *sandboxapi.Sandbox, run *runLaunch) llmChoice {
 	id := sb.Launch.CredentialProfile
+	if id == "" && run != nil && run.ModelNote != "" {
+		return llmChoice{Note: run.ModelNote}
+	}
 	if id == "" {
 		for _, c := range a.llmCandidates(spec) {
 			if c.value() != "" {
-				return llmChoice{Note: "this sandbox was created without a model credential; delete it and run again with the key set"}
+				note := "this sandbox was created without a model credential; delete it and run again with the key set"
+				if sb.WorkdirMode == "copy" {
+					note = "this sandbox was created without a model credential; save any work with " + CommandName + " pull " + sb.Name + " --branch or --patch-out FILE, then delete it and run again with the key set"
+				}
+				return llmChoice{Note: note}
 			}
 		}
 	}
@@ -324,8 +331,6 @@ func (a *App) sandboxLLM(spec *harness.Spec, sb *sandboxapi.Sandbox, run *runLau
 		switch {
 		case run.ModelSource != "" && id != "":
 			return llmChoice{Credential: &sandboxapi.LLMCredential{Profile: id}, Source: run.ModelSource, Hosts: run.ModelHosts}
-		case run.ModelNote != "" && id == "":
-			return llmChoice{Note: run.ModelNote}
 		}
 	}
 	if id == "" {

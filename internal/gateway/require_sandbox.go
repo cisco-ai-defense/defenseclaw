@@ -85,11 +85,29 @@ const (
 // host run: the caller's floor lists the connector in required_for.
 const requireSandboxReasonRequired = "required_for"
 
-// sandboxSlotHolder answers who holds the managed hook ingress listener.
-// A missing or unreadable listener does not assert that a sandbox slot is held.
+// sandboxSlotHolder answers who holds the managed OpenShell gateway listener,
+// which is the same slot signal used by sandbox ready and start. Cache the
+// kernel/process lookup briefly: a required_for hook runs on every prompt and
+// tool call, while the listener cannot change without a process transition.
+var sandboxSlotCache struct {
+	sync.Mutex
+	port int
+	uid  int
+	held bool
+	at   time.Time
+}
+
 var sandboxSlotHolder = func(port int) (int, bool) {
+	now := time.Now()
+	sandboxSlotCache.Lock()
+	defer sandboxSlotCache.Unlock()
+	if sandboxSlotCache.port == port && now.Sub(sandboxSlotCache.at) < time.Second {
+		return sandboxSlotCache.uid, sandboxSlotCache.held
+	}
 	holder, err := daemon.FindPortHolder("127.0.0.1", port)
-	return holder.UID, err == nil && holder.UID >= 0
+	sandboxSlotCache.port, sandboxSlotCache.uid = port, holder.UID
+	sandboxSlotCache.held, sandboxSlotCache.at = err == nil && holder.UID >= 0, now
+	return sandboxSlotCache.uid, sandboxSlotCache.held
 }
 
 // requireSandboxOutcome is the gate's decision for one hook. Outcome ""
@@ -472,7 +490,11 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 			Message: word(sandboxapi.HostRunUnavailable(connectorName, avail.Why, avail.Code, floor.RequestAccess))}
 	}
 	if known && uid >= 0 {
-		holder, held := sandboxSlotHolder(cfg.OpenShellIngressPort())
+		port := cfg.Enterprise.OpenShell.GatewayPort
+		if port == 0 {
+			port = config.DefaultEnterpriseOpenShellGatewayPort
+		}
+		holder, held := sandboxSlotHolder(port)
 		if held && holder != uid {
 			account, err := sandboxAccountNow(holder)
 			if err != nil || account == "" {
@@ -480,11 +502,8 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 			}
 			account = sanitizeLLMEventUser(account)
 			why := "account " + account + " holds this host's sandbox slot; ask " + account + " to stop their sandboxes or use another host"
-			if strings.TrimSpace(floor.WhenUnavailable) == config.OpenShellWhenUnavailableAlert {
-				return requireSandboxOutcome{Outcome: requireSandboxAlert, Why: why, Code: "account_busy", Profile: decision}
-			}
-			return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: why, Code: "account_busy", Profile: decision,
-				Message: word(sandboxapi.HostRunUnavailable(connectorName, why, "account_busy", floor.RequestAccess))}
+			return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: why, Code: sandboxAccountBusyCode, Profile: decision,
+				Message: word(sandboxapi.HostRunUnavailable(connectorName, why, sandboxAccountBusyCode, floor.RequestAccess))}
 		}
 	}
 	return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,

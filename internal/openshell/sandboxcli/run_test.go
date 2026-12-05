@@ -636,6 +636,15 @@ func TestExistingSandboxWithoutCredentialExplainsRecreation(t *testing.T) {
 		!strings.Contains(choice.Note, "delete it and run again with the key set") {
 		t.Fatalf("model note = %q", choice.Note)
 	}
+	sb.WorkdirMode = "copy"
+	choice = ta.sandboxLLM(spec, &sb, nil)
+	if !strings.Contains(choice.Note, "pull box --branch or --patch-out FILE") {
+		t.Fatalf("copy sandbox note omitted save-work step: %q", choice.Note)
+	}
+	choice = ta.sandboxLLM(spec, &sb, &runLaunch{ModelNote: "credential unavailable under your policy"})
+	if choice.Note != "credential unavailable under your policy" {
+		t.Fatalf("specific model note was hidden: %q", choice.Note)
+	}
 }
 
 func TestRunLLMFromConfig(t *testing.T) {

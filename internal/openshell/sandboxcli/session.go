@@ -25,6 +25,7 @@ import (
 	"net"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,6 +41,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/openshell/packs"
 	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/openshell/workspace"
+	"github.com/defenseclaw/defenseclaw/internal/safefile"
 )
 
 // killedByInterrupt reports an error of a command a Ctrl-C ended: the
@@ -2232,7 +2234,11 @@ func (s *session) endCopy(ctx context.Context, after *sandboxapi.Sandbox, endedE
 	case "branch":
 		opts.Branch = true
 	case "patch":
-		opts.PatchOut = after.Name + ".patch"
+		patchDir := filepath.Join(a.dataDir(), "patches", after.Name)
+		if err := safefile.ProtectDirectory(patchDir); err != nil {
+			return fmt.Errorf("prepare private patch folder: %w", err)
+		}
+		opts.PatchOut = filepath.Join(patchDir, after.Name+".patch")
 	}
 	// A branch that holds this work already takes nothing new: nothing to
 	// confirm; nor does a branch or a patch file, which change nothing that

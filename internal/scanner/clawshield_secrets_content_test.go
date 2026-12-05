@@ -56,14 +56,28 @@ func TestClawShieldAWSSecretRequiresKeyName(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"aws_secret_access_key", "secret_access_key"} {
-		findings := s.ScanContent("config.ini", []byte(name+"="+value+"\n"))
-		found := false
-		for _, finding := range findings {
-			found = found || finding.RuleID == "CS-SEC-AWS-SECRET"
+	for _, name := range []string{"aws_secret_access_key", "secret_access_key", "SecretAccessKey", "PROD_AWS_SECRET_ACCESS_KEY", "TF_VAR_aws_secret_access_key"} {
+		for _, secret := range []string{value, strings.Repeat("Q7", 19) + "Q=", strings.Repeat("Q7", 19) + "Q/"} {
+			findings := s.ScanContent("config.ini", []byte(name+"="+secret+"\n"))
+			found := false
+			for _, finding := range findings {
+				found = found || finding.RuleID == "CS-SEC-AWS-SECRET"
+			}
+			if !found {
+				t.Fatalf("labeled AWS secret %q with terminal %q not found", name, secret[len(secret)-1:])
+			}
 		}
-		if !found {
-			t.Fatalf("labeled AWS secret %q not found", name)
+		for _, longer := range []string{strings.Repeat("Q7", 21), strings.Repeat("Q", 38) + "/QQQQ"} {
+			for _, finding := range s.ScanContent("config.ini", []byte(name+"="+longer+"\n")) {
+				if finding.RuleID == "CS-SEC-AWS-SECRET" {
+					t.Fatalf("longer base64 run flagged as a 40-byte AWS secret for %q", name)
+				}
+			}
 		}
+	}
+	sts := `{"AccessKeyId":"ASIA` + strings.Repeat("A", 16) + `","SecretAccessKey":"` + value + `"}`
+	spans := s.ScanContentSpans([]byte(sts))
+	if len(spans) != 1 || sts[spans[0].Start:spans[0].End] != value {
+		t.Fatalf("STS secret value span = %+v, want only the credential", spans)
 	}
 }

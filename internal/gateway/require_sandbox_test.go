@@ -283,7 +283,12 @@ func TestRequireSandboxUnavailableAlertNoticesOncePerSession(t *testing.T) {
 func TestRequireSandboxSlotBusyNamesHolder(t *testing.T) {
 	useSandboxAvailability(t, sandboxDevicesUsable)
 	oldHolder, oldAccount := sandboxSlotHolder, sandboxAccountNow
-	sandboxSlotHolder = func(int) (int, bool) { return 5002, true }
+	sandboxSlotHolder = func(port int) (int, bool) {
+		if port != config.DefaultEnterpriseOpenShellGatewayPort {
+			t.Errorf("checked port %d, want OpenShell gateway port", port)
+		}
+		return 5002, true
+	}
 	sandboxAccountNow = func(int) (string, error) { return "sandbox-holder", nil }
 	t.Cleanup(func() { sandboxSlotHolder, sandboxAccountNow = oldHolder, oldAccount })
 	hook := requireSandboxHooks[0]
@@ -293,6 +298,11 @@ func TestRequireSandboxSlotBusyNamesHolder(t *testing.T) {
 	if out["action"] != "block" || !strings.Contains(reason, "sandbox-holder") ||
 		!strings.Contains(reason, "stop their sandboxes") || !strings.Contains(reason, "another host") {
 		t.Fatalf("required_for slot refusal = %v", out)
+	}
+	alertAPI, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
+	alertOut := postRequireSandboxHook(t, alertAPI, hook, requireSandboxProject(t), nil, nil)
+	if alertOut["action"] != "block" || !strings.Contains(fmt.Sprint(alertOut["reason"]), "sandbox-holder") {
+		t.Fatalf("another account's occupied slot must refuse even in alert mode: %v", alertOut)
 	}
 }
 

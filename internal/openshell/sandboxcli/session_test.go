@@ -2295,6 +2295,17 @@ func TestSessionSummary(t *testing.T) {
 			// NoModelCall stays false after the early model endpoint connection.
 		}, want: []string{"If you chose No, exit at its folder-trust prompt, no agent work ran"},
 			not: []string{"the harness itself failed", "hooks are not reaching"}},
+		{name: "managed Docker trust exit after hook reach window", opts: claude, exit: 1, setup: func(ta *testApp) {
+			noChanges(ta)
+			ta.term.hooks, ta.term.code = nil, 1
+			ta.term.during = func() {
+				ta.daemon.edit(sbName, func(sb *sandboxapi.Sandbox) {
+					sb.Hooks.Unreachable, sb.Hooks.NoHookYet = true, true
+					sb.Hooks.UnreachableReason = "the harness has been calling its model without a hook"
+				})
+			}
+		}, want: []string{"If you chose No, exit at its folder-trust prompt, no agent work ran"},
+			not: []string{"the harness itself failed", "hooks are not reaching"}},
 		// rel-1-0-10:GAP-2461: "No, exit" at Claude Code's trust question
 		// exits 1 before any model call: no failure verdict. A crash (a
 		// signal) or a headless run that made no model call stays a failure.
@@ -2650,4 +2661,18 @@ func TestSessionSummary(t *testing.T) {
 				has(t, strings.Join(ta.term.runs[0], " "), "--workdir /work/proj", "exec bash -l")
 			}},
 	})
+}
+
+func TestSessionPatchChoiceUsesPrivateState(t *testing.T) {
+	ta := newTestApp(t, "p\n")
+	ta.env["ANTHROPIC_API_KEY"] = "sk-mock"
+	ta.ok(t, ta.Run(bg, RunOptions{Harness: "claude", Copy: true, Name: "copybox"}))
+	if len(ta.copy.apply) != 1 {
+		t.Fatalf("apply calls = %+v", ta.copy.apply)
+	}
+	got := ta.copy.apply[0].PatchPath
+	wantDir := filepath.Join(ta.dataDir(), "patches", "copybox")
+	if filepath.Dir(got) != wantDir || !filepath.IsAbs(got) || strings.HasPrefix(got, ta.project+string(filepath.Separator)) {
+		t.Fatalf("interactive patch path = %q, want private state folder %q", got, wantDir)
+	}
 }

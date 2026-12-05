@@ -1235,7 +1235,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			// decision, but make its audit and telemetry severity conspicuous.
 			resp.Severity = "HIGH"
 		}
-		if sandboxGate.Notice {
+		if sandboxGate.Notice && (resp.Action == "allow" || resp.Action == "alert") {
 			notice := "DefenseClaw: this session is running outside your organization's sandbox requirement because " +
 				strings.TrimRight(sandboxGate.Why, ". ") + "; your administrators were alerted."
 			resp.AdditionalContext = strings.TrimSpace(resp.AdditionalContext + " " + notice)

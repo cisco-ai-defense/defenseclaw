@@ -1558,7 +1558,23 @@ func (m *Manager) accessRefusal(b *box, f config.OpenShellAdminConfig, why, rule
 		name = b.rec.Name
 		m.mu.Unlock()
 	}
-	return sandboxapi.AccessRefusedWhy(why, rule, host, m.profileOf(b), name, f.RequestAccess)
+	layer := ""
+	base := m.config().OpenShell.Admin
+	switch rule {
+	case "allow_unblock":
+		if base.AllowUnblock != nil && !*base.AllowUnblock {
+			layer = "organization"
+		}
+	case "user_approvals":
+		if base.UserApprovals == config.OpenShellUserApprovalsNone {
+			layer = "organization"
+		}
+	case "egress_block":
+		if packs.MatchAnyHost(base.EgressBlock, host) {
+			layer = "organization"
+		}
+	}
+	return sandboxapi.AccessRefusedWhyForLayer(why, rule, host, m.profileOf(b), name, f.RequestAccess, layer)
 }
 
 // adminRule is the floor rule (the openshell.admin key) that refuses with

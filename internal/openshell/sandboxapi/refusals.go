@@ -367,8 +367,17 @@ func AccessRefusedForLayer(rule, host, profile, sandbox, requestAccess, layer st
 	return accessRefusedWhy("", rule, host, profile, sandbox, requestAccess, layer)
 }
 
+// AccessRefusedWhyForLayer preserves the refusing check's detail while
+// naming the layer that set the particular constraint.
+func AccessRefusedWhyForLayer(why, rule, host, profile, sandbox, requestAccess, layer string) string {
+	return accessRefusedWhy(why, rule, host, profile, sandbox, requestAccess, layer)
+}
+
 func accessRefusedWhy(why, rule, host, profile, sandbox, requestAccess, layer string) string {
 	rule, host, sandbox = refusalValue(rule), refusalValue(host), refusalValue(sandbox)
+	if layer == "organization" {
+		profile = ""
+	}
 	// Egress list refusals use the same sentence for activity and unblock;
 	// a check's alternate list wording adds no facts to the access request.
 	if rule == "egress_allow_only" || rule == "egress_block" {
