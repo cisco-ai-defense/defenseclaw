@@ -628,38 +628,68 @@ func actionExecCurrentShellSubst(subst *syntax.CmdSubst) bool {
 // Keep query forms out of the unknown-effect path.
 func actionExecCallMayRunHiddenCode(call *syntax.CallExpr, home string) bool {
 	args := call.Args
+	wrapped := false
 	for len(args) > 0 {
 		word, fixed := StaticWord(args[0], home)
 		if !fixed {
-			return false
+			return wrapped
 		}
 		switch word {
 		case "command":
+			wrapped = true
 			args = args[1:]
-			if len(args) > 0 {
-				option, ok := StaticWord(args[0], home)
-				if ok && option == "-p" {
-					args = args[1:]
-				}
+			if len(args) == 0 {
+				return false
 			}
-			if len(args) > 0 {
-				option, ok := StaticWord(args[0], home)
-				if ok && (option == "-v" || option == "-V") {
+			option, ok := StaticWord(args[0], home)
+			if !ok {
+				return true
+			}
+			switch option {
+			case "-v", "-V", "-pv", "-pV", "-vp", "-Vp":
+				return false
+			case "-p":
+				args = args[1:]
+				if len(args) == 0 {
 					return false
 				}
-				if ok && option == "--" {
+				next, ok := StaticWord(args[0], home)
+				if !ok {
+					return true
+				}
+				if next == "-v" || next == "-V" {
+					return false
+				}
+				if next == "--" {
 					args = args[1:]
+				} else if strings.HasPrefix(next, "-") {
+					return true
+				}
+			case "--":
+				args = args[1:]
+			default:
+				if strings.HasPrefix(option, "-") {
+					return true
 				}
 			}
 		case "builtin":
+			wrapped = true
 			args = args[1:]
 			if len(args) > 0 {
 				option, ok := StaticWord(args[0], home)
-				if ok && option == "--" {
+				if !ok {
+					return true
+				}
+				if option == "--" {
 					args = args[1:]
+				} else if strings.HasPrefix(option, "-") {
+					return true
 				}
 			}
 		default:
+			if wrapped && strings.HasPrefix(word, "-") {
+				return true
+			}
 			args = args[1:]
 			switch programBase(word) {
 			case "eval":
@@ -682,7 +712,7 @@ func actionExecCallMayRunHiddenCode(call *syntax.CallExpr, home string) bool {
 			case "mapfile", "readarray":
 				for _, arg := range args {
 					value, ok := StaticWord(arg, home)
-					if !ok || value == "-C" || strings.HasPrefix(value, "-C") {
+					if !ok || strings.HasPrefix(value, "-") && value != "-t" && value != "--" {
 						return true
 					}
 				}
