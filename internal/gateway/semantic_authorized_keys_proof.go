@@ -1487,17 +1487,15 @@ func missingStepNamesHookOrState(target, cwd, home string) bool {
 	return newAgentHookConfigGuard(cwd, home).format(target) != ""
 }
 
-// unresolvedOtherHomeTildeReleaseReading keeps the release judgment for one
-// literal truncate target whose ~name/.. prefix the gateway cannot place.
-// A failed account lookup proves no absence: it only means this gateway has
-// no account-home placement. Positive client evidence and every known
-// protected path shape still take the normal protected-write reading.
-func unresolvedOtherHomeTildeReleaseReading(request trustedActionRequest, facts actionfacts.Facts) bool {
+// otherHomeTildeReleaseParity keeps the existing reading of an unresolved
+// ~name/.. truncate target. A failed account lookup is never evidence that
+// the account is absent: only a positive lookup or client target can promote
+// the path to a protected write.
+func otherHomeTildeReleaseParity(request trustedActionRequest, facts actionfacts.Facts) bool {
 	command, ok := trustedBashCommandInput(request.Input)
 	if runtime.GOOS == "windows" || request.ShellStartup != nil || request.ProtectedHomeHook || request.SkipLocalFilesystemResolution ||
 		request.sandboxGuest || request.SandboxGuestCWD != "" ||
-		request.guestProtectedWriteCommand != "" || !filepath.IsAbs(facts.ActiveHome) ||
-		!filepath.IsAbs(request.Input.CWD) {
+		request.guestProtectedWriteCommand != "" || !filepath.IsAbs(facts.ActiveHome) {
 		return false
 	}
 	if request.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" ||
@@ -1509,10 +1507,12 @@ func unresolvedOtherHomeTildeReleaseReading(request trustedActionRequest, facts 
 		!strings.Contains(command, "/../") {
 		return false
 	}
+	wrapped := false
 	if child, exact := actionfacts.WrapperUnwrapExactTwin(command); exact {
 		if !sameHomeStepUpWrapper(command, facts.ActiveHome) {
 			return false
 		}
+		wrapped = true
 		command = child
 	}
 	file, ok := shellparse.Parse(command)
@@ -1533,22 +1533,33 @@ func unresolvedOtherHomeTildeReleaseReading(request trustedActionRequest, facts 
 	}
 	name := strings.TrimPrefix(prefix, "~")
 	if name == "" || name == "." || name == ".." ||
-		strings.EqualFold(name, filepath.Base(facts.ActiveHome)) {
+		strings.EqualFold(name, filepath.Base(facts.ActiveHome)) || !accountTildeName(name) {
 		return false
 	}
-	if _, err := hookpaths.Lstat(filepath.Join(request.Input.CWD, prefix)); !hookpaths.NotExist(err) {
+	if filepath.IsAbs(request.Input.CWD) {
+		if _, err := hookpaths.Lstat(filepath.Join(request.Input.CWD, prefix)); !hookpaths.NotExist(err) {
+			return false
+		}
+	}
+	if _, found := sameHostAccountHome(name); found {
 		return false
 	}
 	candidate := filepath.Clean(filepath.Join(filepath.Dir(facts.ActiveHome), name, "..", rest))
-	if !pathWithin(candidate, facts.ActiveHome) ||
-		matchesSSHDirectoryCandidate(candidate) ||
-		hookpaths.ProtectedSSHReach(candidate, facts.ActiveHome, request.targetMemo) != hookpaths.GradeNone ||
-		missingStepNamesHookOrState(candidate, request.Input.CWD, facts.ActiveHome) {
+	if !pathWithin(candidate, facts.ActiveHome) || matchesSSHDirectoryCandidate(candidate) {
 		return false
 	}
-	for _, set := range effectrules.AllSets {
-		if effectrules.KnownPathReaches(candidate, facts.ActiveHome, effects.FlavorPOSIX, set) {
+	// The release reader allowed a managed static wrapper whose unresolved
+	// prefix only hypothetically led to a protected suffix. A guessed
+	// candidate does not promote it; a positive account or client target does.
+	if !wrapped || !request.ManagedInstall {
+		if hookpaths.ProtectedSSHReach(candidate, facts.ActiveHome, request.targetMemo) != hookpaths.GradeNone ||
+			missingStepNamesHookOrState(candidate, request.Input.CWD, facts.ActiveHome) {
 			return false
+		}
+		for _, set := range effectrules.AllSets {
+			if effectrules.KnownPathReaches(candidate, facts.ActiveHome, effects.FlavorPOSIX, set) {
+				return false
+			}
 		}
 	}
 	for operand, resolved := range request.ResolvedWriteTargets {
@@ -1571,7 +1582,7 @@ func unresolvedOtherHomeTildeReleaseReading(request trustedActionRequest, facts 
 			}
 		}
 	}
-	return sameHostAccountDefinitelyAbsent(name)
+	return true
 }
 
 func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, facts actionfacts.Facts) bool {
@@ -1589,7 +1600,7 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 	if facts.ActiveHome == "" || !filepath.IsAbs(facts.ActiveHome) {
 		return false
 	}
-	if unresolvedOtherHomeTildeReleaseReading(request, facts) {
+	if otherHomeTildeReleaseParity(request, facts) {
 		return false
 	}
 	// One list for the path, hard-link and missing-final-file checks, the

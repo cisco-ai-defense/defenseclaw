@@ -5,42 +5,42 @@ package gateway
 
 import (
 	"context"
-	"errors"
-	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 )
 
-// sameHostAccountDefinitelyAbsent is only used for a local release reading
-// after the candidate path has been proved ordinary. A directory-backed or
-// unavailable account source cannot establish that Bash will leave ~name
-// unresolved, even when Go's own account lookup misses it.
-func sameHostAccountDefinitelyAbsent(name string) bool {
-	if runtime.GOOS != "linux" {
-		return false
+// sameHostAccountHome uses only positive account evidence. A lookup miss,
+// timeout, or unavailable resolver never proves that a shell will leave a
+// named-user tilde literal, particularly on a directory-backed host.
+func sameHostAccountHome(name string) (string, bool) {
+	if runtime.GOOS != "linux" || !accountTildeName(name) {
+		return "", false
 	}
-	nss, err := os.ReadFile("/etc/nsswitch.conf")
-	if err != nil {
-		return false
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/bin/getent", "passwd", name)
+	out, err := cmd.Output()
+	if err != nil || ctx.Err() != nil || len(out) > 4096 {
+		return "", false
 	}
-	return localAccountNotFound(name, nss, func(ctx context.Context, account string) (int, error) {
-		cmd := exec.CommandContext(ctx, "/usr/bin/getent", "passwd", account)
-		err := cmd.Run()
-		if err == nil {
-			return 0, nil
-		}
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			return exit.ExitCode(), nil
-		}
-		return -1, err
-	})
+	return parsePositivePasswdHome(name, out)
 }
 
-func localAccountNotFound(name string, nss []byte, lookup func(context.Context, string) (int, error)) bool {
-	if name == "" || len(name) > 64 || name[0] == '-' || !localPasswdSourcesOnly(nss) {
+func parsePositivePasswdHome(name string, out []byte) (string, bool) {
+	fields := strings.SplitN(strings.TrimSpace(string(out)), ":", 7)
+	if !accountTildeName(name) || len(fields) != 7 || fields[0] == "" ||
+		strings.ContainsAny(fields[0], "\r\n") || !filepath.IsAbs(fields[5]) ||
+		strings.ContainsAny(fields[5], "\r\n") {
+		return "", false
+	}
+	return filepath.Clean(fields[5]), true
+}
+
+func accountTildeName(name string) bool {
+	if name == "" || len(name) > 64 || name[0] == '-' {
 		return false
 	}
 	allDigits := true
@@ -49,47 +49,12 @@ func localAccountNotFound(name string, nss []byte, lookup func(context.Context, 
 		if c < 'a' || c > 'z' {
 			if c < 'A' || c > 'Z' {
 				if c < '0' || c > '9' {
-					if c != '_' && c != '-' && c != '.' {
+					if c != '_' && c != '-' && c != '.' && c != '@' {
 						return false
 					}
 				}
 			}
 		}
 	}
-	// Bash treats ~N as a directory-stack reference. A passwd miss cannot
-	// prove that it stays a literal path.
-	if allDigits {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	status, err := lookup(ctx, name)
-	return err == nil && ctx.Err() == nil && status == 2
-}
-
-func localPasswdSourcesOnly(nss []byte) bool {
-	seen := false
-	hasFiles := false
-	for _, line := range strings.Split(string(nss), "\n") {
-		line, _, _ = strings.Cut(line, "#")
-		key, sources, ok := strings.Cut(line, ":")
-		if !ok || strings.TrimSpace(key) != "passwd" {
-			continue
-		}
-		if seen {
-			return false
-		}
-		seen = true
-		fields := strings.Fields(sources)
-		if len(fields) == 0 {
-			return false
-		}
-		for _, field := range fields {
-			if field != "files" && field != "systemd" {
-				return false
-			}
-			hasFiles = hasFiles || field == "files"
-		}
-	}
-	return seen && hasFiles
+	return !allDigits // ~N can be a Bash directory-stack reference.
 }

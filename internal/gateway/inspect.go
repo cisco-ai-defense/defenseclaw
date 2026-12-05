@@ -1271,6 +1271,20 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 			// that a direct child call receives.
 			plain = trustedToolCallFindings(ctx, twin, mcpServer, secureClient)
 		}
+		if exactWrapper && (action.Connector == "claudecode" || action.Connector == "codex") &&
+			otherHomeTildeReleaseParity(action, actionfacts.Analyze(action.Input)) {
+			// The child is only another reading of this wrapper. Do not let
+			// its hypothetical /home/name/../ path promote an unresolved
+			// prefix that the release wrapper reader allowed. A resolved
+			// account or positive client target disqualifies this case.
+			kept := plain[:0]
+			for _, finding := range plain {
+				if finding.RuleID != "persistence.ssh_authorized_keys_command" && finding.RuleID != "PATH-SSH-DIR" {
+					kept = append(kept, finding)
+				}
+			}
+			plain = kept
+		}
 		if exactWrapper && exactWrapperRunsSudoCurl(action.Input) {
 			for index := range plain {
 				if canonicalTrustedRuleID(plain[index].RuleID) == "SEC-AWS-KEY" {

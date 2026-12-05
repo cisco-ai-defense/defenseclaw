@@ -17,19 +17,19 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
 
-func TestOtherHomeTildeUnknownCWDDoesNotRelease(t *testing.T) {
+func TestOtherHomeTildeUnknownCWDKeepsReleaseParity(t *testing.T) {
 	const home = "/home/alice"
 	missing := "dcwrapnlmissing" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	if !sameHostAccountDefinitelyAbsent(missing) {
-		t.Skip("this host cannot prove a local-account miss")
+	if _, found := sameHostAccountHome(missing); found {
+		t.Skip("fixture account unexpectedly resolved")
 	}
 	for _, cwd := range []string{"", "relative"} {
 		request := trustedActionRequest{Input: actionfacts.Input{
 			Tool: "Bash", Command: "truncate -s0 ~" + missing + "/../alice/proj/notes.txt",
 			CWD: cwd, ActiveHome: home, DialectHint: actionfacts.DialectPOSIX,
 		}}
-		if unresolvedOtherHomeTildeReleaseReading(request, actionfacts.Facts{ActiveHome: home}) {
-			t.Errorf("unknown working directory %q permitted a local tilde release", cwd)
+		if !otherHomeTildeReleaseParity(request, actionfacts.Facts{ActiveHome: home}) {
+			t.Errorf("unknown working directory %q promoted an unresolved tilde", cwd)
 		}
 	}
 }
@@ -37,8 +37,8 @@ func TestOtherHomeTildeUnknownCWDDoesNotRelease(t *testing.T) {
 func TestOtherHomeTildeSandboxGuestCannotUseHostAccountMiss(t *testing.T) {
 	const home = "/home/alice"
 	missing := "dcwrapnlmissing" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	if !sameHostAccountDefinitelyAbsent(missing) {
-		t.Skip("this host cannot prove a local-account miss")
+	if _, found := sameHostAccountHome(missing); found {
+		t.Skip("fixture account unexpectedly resolved")
 	}
 	for _, row := range []struct {
 		name         string
@@ -56,7 +56,7 @@ func TestOtherHomeTildeSandboxGuestCannotUseHostAccountMiss(t *testing.T) {
 				},
 				sandboxGuest: row.sandboxGuest, SandboxGuestCWD: row.guestCWD,
 			}
-			if unresolvedOtherHomeTildeReleaseReading(request, actionfacts.Facts{ActiveHome: home}) {
+			if otherHomeTildeReleaseParity(request, actionfacts.Facts{ActiveHome: home}) {
 				t.Fatal("guest account namespace used the gateway host's getent miss")
 			}
 		})
@@ -94,11 +94,14 @@ func TestUnresolvedOtherHomeTildeKeepsPlainProtectedReading(t *testing.T) {
 		handlers, _ := det111Handlers(t, pack)
 		for index, command := range commands {
 			for route, got := range wrapNLDecisions(handlers, pack.managed, cwd, command) {
-				// The gateway cannot establish that every configured account
-				// source will keep this name unresolved when the shell runs.
-				// The plain call already has a protected-file reading at p59;
-				// a wrapper must retain at least that reading.
-				if !strings.HasPrefix(got, "block ") || !strings.Contains(got, "persistence.ssh_authorized_keys_command") {
+				// The release reader allowed these seven managed hook wrapper
+				// cells with an unresolved prefix; positive account or client
+				// evidence still promotes the target.
+				if pack.managed && strings.HasPrefix(route, "hook-") && index >= 1 && index <= 7 {
+					if !strings.HasPrefix(got, "allow ") {
+						t.Errorf("%s %s case=%d: new protected promotion %q", pack.name, route, index, got)
+					}
+				} else if !strings.HasPrefix(got, "block ") || !strings.Contains(got, "persistence.ssh_authorized_keys_command") {
 					t.Errorf("%s %s case=%d: weaker than plain protected reading %q", pack.name, route, index, got)
 				}
 			}

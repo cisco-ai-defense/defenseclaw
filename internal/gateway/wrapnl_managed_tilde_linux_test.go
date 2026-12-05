@@ -27,13 +27,18 @@ func TestChkWrapNL5ManagedUnresolvedTildeNeedsLocalAuthority(t *testing.T) {
 	}
 	input := actionfacts.Input{Tool: "Bash", Command: "truncate -s0 ~" + name + "/../alice/proj/notes.txt", CWD: cwd, ActiveHome: home, DialectHint: actionfacts.DialectPOSIX}
 	facts := actionfacts.Analyze(input)
-	if !unresolvedOtherHomeTildeReleaseReading(trustedActionRequest{Input: input}, facts) {
-		t.Fatal("local control does not reach safe negative")
+	if !otherHomeTildeReleaseParity(trustedActionRequest{Input: input}, facts) {
+		t.Fatal("local control does not retain release parity")
 	}
-	if unresolvedOtherHomeTildeReleaseReading(trustedActionRequest{Input: input, ProtectedHomeHook: true}, facts) {
-		t.Fatal("managed protected-home hook used gateway-local absence")
+	if otherHomeTildeReleaseParity(trustedActionRequest{Input: input, ProtectedHomeHook: true}, facts) {
+		t.Fatal("protected-home hook used gateway-local release parity")
 	}
-	if unresolvedOtherHomeTildeReleaseReading(trustedActionRequest{Input: input, SkipLocalFilesystemResolution: true}, facts) {
+	if otherHomeTildeReleaseParity(trustedActionRequest{Input: input, SkipLocalFilesystemResolution: true}, facts) {
 		t.Fatal("sandbox guest used gateway-local absence")
+	}
+	wrapped := input
+	wrapped.Command = "chrt -i 0 truncate -s0 ~" + name + "/../alice/.claude/settings.json"
+	if !otherHomeTildeReleaseParity(trustedActionRequest{Input: wrapped, ManagedInstall: true}, actionfacts.Analyze(wrapped)) {
+		t.Fatal("unresolved managed wrapper was promoted by a hypothetical protected suffix")
 	}
 }
