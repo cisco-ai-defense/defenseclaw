@@ -496,16 +496,7 @@ func actionExecLiteralTruth(cond []*syntax.Stmt, home string) (truth, known bool
 // print shell state; mutating or uncertain forms keep both branches live.
 func actionExecTruthMayRebindCall(call *syntax.CallExpr, home string) bool {
 	if len(call.Args) == 0 {
-		return false
-	}
-	program, known := staticProgramWord(call.Args[0], home)
-	if !known {
-		return true
-	}
-	switch programBase(program) {
-	case "alias", "enable", "eval", "source", ".", "trap", "command", "builtin":
-	default:
-		return false
+		return len(call.Assigns) != 0
 	}
 	if len(call.Assigns) != 0 {
 		return true
@@ -534,6 +525,18 @@ func actionExecTruthMayRebindCall(call *syntax.CallExpr, home string) bool {
 			}
 		default:
 			switch programBase(words[0]) {
+			case "true", "false", ":":
+				return false
+			case "read", "mapfile", "readarray":
+				return actionExecTruthAssignmentMayRebind(words)
+			case "shopt", "set":
+				if len(words) == 1 {
+					return false
+				}
+				return !actionInertShellOptions(programBase(words[0]), words[1:])
+			case "exec":
+				// A descriptor change cannot replace a builtin name.
+				return false
 			case "eval", "source", ".":
 				return true
 			case "trap":
@@ -560,12 +563,141 @@ func actionExecTruthMayRebindCall(call *syntax.CallExpr, home string) bool {
 					return false
 				}
 				return true
-			default:
+			case "hash", "disable", "autoload", "functions", "zmodload", "unset", "export", "readonly", "declare", "typeset":
+				// With no operands these forms only list state or do nothing.
+				return len(words) != 1
+			case "echo":
+				return !actionFixedTextEcho(call)
+			case "print":
+				if actionCallEvaluatesNames(call.Args) {
+					return true
+				}
+				for _, arg := range words[1:] {
+					if strings.HasPrefix(arg, "-") {
+						return true
+					}
+				}
 				return false
+			case "emulate":
+				// Without -c, zsh changes only its option set. The -c form
+				// evaluates a command body in the current shell.
+				for _, arg := range words[1:] {
+					if strings.Contains(strings.TrimPrefix(arg, "-"), "c") && strings.HasPrefix(arg, "-") {
+						return true
+					}
+				}
+				return false
+			default:
+				// Only the existing plain-reader proof is state inert. An
+				// unfamiliar builtin, function or evaluator may change the
+				// meaning of a later fixed condition.
+				return actionCallEvaluatesNames(call.Args) ||
+					!actionKnownReadOnlyShell(&syntax.File{Stmts: []*syntax.Stmt{{Cmd: call}}}, home)
 			}
 		}
 	}
 	return false
+}
+
+// A fixed condition is safe to fold only across arithmetic whose operands
+// are literal numbers, or a simple scalar assignment of such a number.
+// Arithmetic variable values can themselves be evaluated as expressions by
+// the shell, and subscripts can assign through its alias/function tables.
+func actionExecTruthPlainArithmetic(expr syntax.ArithmExpr) bool {
+	switch expr := expr.(type) {
+	case *syntax.Word:
+		value, fixed := StaticWord(expr, "")
+		return fixed && value != "" && strings.Trim(value, "0123456789") == ""
+	case *syntax.ParenArithm:
+		return actionExecTruthPlainArithmetic(expr.X)
+	case *syntax.UnaryArithm:
+		return (expr.Op == syntax.Plus || expr.Op == syntax.Minus || expr.Op == syntax.Not || expr.Op == syntax.BitNegation) &&
+			actionExecTruthPlainArithmetic(expr.X)
+	case *syntax.BinaryArithm:
+		if expr.Op == syntax.Assgn {
+			name, ok := expr.X.(*syntax.Word)
+			if !ok {
+				return false
+			}
+			value, fixed := StaticWord(name, "")
+			return fixed && !actionExecTruthAssignmentMayRebind([]string{"read", value}) && actionExecTruthPlainArithmetic(expr.Y)
+		}
+		switch expr.Op {
+		case syntax.Add, syntax.Sub, syntax.Mul, syntax.Quo, syntax.Rem, syntax.Pow,
+			syntax.Eql, syntax.Gtr, syntax.Lss, syntax.Neq, syntax.Leq, syntax.Geq,
+			syntax.And, syntax.Or, syntax.Xor, syntax.Shr, syntax.Shl,
+			syntax.AndArit, syntax.OrArit, syntax.XorBool:
+			return actionExecTruthPlainArithmetic(expr.X) && actionExecTruthPlainArithmetic(expr.Y)
+		}
+	}
+	return false
+}
+
+func actionExecTruthPlainTestNumber(expr syntax.TestExpr) bool {
+	word, ok := expr.(*syntax.Word)
+	return ok && actionExecTruthPlainArithmetic(word)
+}
+
+func actionExecTruthMayRebindNode(node syntax.Node) bool {
+	switch node := node.(type) {
+	case *syntax.ArithmCmd:
+		return !actionExecTruthPlainArithmetic(node.X)
+	case *syntax.ArithmExp:
+		return !actionExecTruthPlainArithmetic(node.X)
+	case *syntax.LetClause:
+		for _, expr := range node.Exprs {
+			if !actionExecTruthPlainArithmetic(expr) {
+				return true
+			}
+		}
+	case *syntax.CStyleLoop, *syntax.ExtGlob:
+		return true
+	case *syntax.BinaryTest:
+		switch node.Op {
+		case syntax.TsEql, syntax.TsNeq, syntax.TsLeq, syntax.TsGeq, syntax.TsLss, syntax.TsGtr:
+			return !actionExecTruthPlainTestNumber(node.X) || !actionExecTruthPlainTestNumber(node.Y)
+		}
+	case *syntax.UnaryTest:
+		return node.Op == syntax.TsVarSet || node.Op == syntax.TsRefVar
+	case *syntax.ParamExp:
+		return node.Excl || node.Slice != nil || node.NestedParam != nil || !actionPlainSubscript(node.Index) ||
+			(node.Exp != nil && node.Exp.Op == syntax.OtherParamOps)
+	case *syntax.Assign:
+		return !actionPlainSubscript(node.Index)
+	}
+	return false
+}
+
+// read/mapfile can assign through an indirect lvalue or execute a callback.
+// A simple literal destination with only options that do not evaluate code
+// cannot replace a command name; retain the plain-read answer for that form.
+func actionExecTruthAssignmentMayRebind(words []string) bool {
+	mapLines := words[0] == "mapfile" || words[0] == "readarray"
+	for _, word := range words[1:] {
+		if word == "--" || word == "-r" && !mapLines || word == "-t" && mapLines {
+			continue
+		}
+		if strings.HasPrefix(word, "-") {
+			return true
+		}
+		if strings.HasPrefix(word, "BASH_") || strings.HasPrefix(word, "ZSH_") || word == "" || actionExecTruthShellStateName[word] {
+			return true
+		}
+		for i, r := range word {
+			if r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (i == 0 || r < '0' || r > '9') {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// These names can change command lookup or shell option state when assigned
+// as a scalar or through a shell-specific array interface.
+var actionExecTruthShellStateName = map[string]bool{
+	"aliases": true, "commands": true, "functions": true, "builtins": true,
+	"modules": true, "options": true, "reswords": true, "path": true,
+	"fpath": true, "PATH": true, "FPATH": true, "ENV": true,
 }
 
 // actionExecRebindsOutput reports an exec with no program whose output
@@ -614,6 +746,21 @@ func actionExecRebindsOutputMode(file *syntax.File, home string, read *syntax.St
 			}
 		case *syntax.CallExpr:
 			truthMayBeRebound = actionExecTruthMayRebindCall(node, home)
+		case *syntax.Redirect:
+			// A heredoc body appears later in the source, sometimes after
+			// the protected read on the operator's line. Its expansions run
+			// with this earlier redirect, before the condition. Classify it
+			// by the redirect's position rather than the body's offset.
+			if node.Hdoc != nil {
+				syntax.Walk(node.Hdoc, func(part syntax.Node) bool {
+					if part != nil && actionExecTruthMayRebindNode(part) {
+						truthMayBeRebound = true
+					}
+					return !truthMayBeRebound
+				})
+			}
+		default:
+			truthMayBeRebound = actionExecTruthMayRebindNode(node)
 		}
 		return !truthMayBeRebound
 	})
