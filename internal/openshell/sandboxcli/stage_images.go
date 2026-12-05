@@ -47,10 +47,6 @@ func localImageID(ref string) bool {
 	return err == nil
 }
 
-func configuredImageRefs(cfg *config.Config) (base, supervisor, sandbox string) {
-	return configuredImageRefsForRelease(cfg, "")
-}
-
 func configuredImageRefsForRelease(cfg *config.Config, runningRelease string) (base, supervisor, sandbox string) {
 	var i config.OpenShellImageConfig
 	release := openshell.InstallerVersion
@@ -171,11 +167,6 @@ func (a *App) StageImages(ctx context.Context, dir string) error {
 		}
 	}
 	return stageImagesWithRefs(ctx, a.imageDataDir(), docker, dir, base, supervisor, sandbox, runtimeImage)
-}
-
-func stageImages(ctx context.Context, cfg *config.Config, dataDir string, docker image.Docker, dir string) error {
-	base, supervisor, sandbox := configuredImageRefs(cfg)
-	return stageImagesWithRefs(ctx, dataDir, docker, dir, base, supervisor, sandbox, true)
 }
 
 func stageImagesWithRefs(ctx context.Context, dataDir string, docker image.Docker, dir, base, supervisor, sandbox string, runtimeNeeded bool) error {

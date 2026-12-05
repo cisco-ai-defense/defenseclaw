@@ -211,9 +211,9 @@ func (s openshellSettings) rendered(driverDir string) openshell.RenderedGateway 
 		if s.Image.Base != "" || s.Image.RegistryPrefix != "" {
 			r.DefaultImage = s.Image.ResolveRef(s.Image.Base, openshell.DefaultBaseImage)
 		}
-		release := s.Version
-		if _, err := openshell.ParseVersion(release); err != nil {
-			release = openshell.InstallerVersion
+		release := openshell.InstallerVersion
+		if version, err := openshell.ParseVersion(s.Version); err == nil {
+			release = version.String()
 		}
 		if s.Image.Supervisor != "" || s.Image.RegistryPrefix != "" {
 			r.SupervisorImage = s.Image.ResolveRef(s.Image.Supervisor, "ghcr.io/nvidia/openshell/supervisor:"+release)

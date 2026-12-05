@@ -38,6 +38,11 @@ func TestOfflineImageSettingsResolve(t *testing.T) {
 	if err := validateOpenShellImage(OpenShellImageConfig{Base: "sha256:" + strings.Repeat("b", 64)}); err != nil {
 		t.Fatalf("locally pinned image ID refused: %v", err)
 	}
+	// Existing configurations may name an unusable base while sandboxes are
+	// disabled. The image builder validates it when the base is used.
+	if err := validateOpenShellImage(OpenShellImageConfig{Base: "corp-base:1"}); err != nil {
+		t.Fatalf("unused legacy base blocked config loading: %v", err)
+	}
 	allIDs := OpenShellImageConfig{Base: "sha256:" + strings.Repeat("a", 64), Supervisor: "sha256:" + strings.Repeat("b", 64),
 		SandboxRuntime: "sha256:" + strings.Repeat("c", 64), PullPolicy: "never"}
 	if err := validateOpenShellImage(allIDs); err != nil {

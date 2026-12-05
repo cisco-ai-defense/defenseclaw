@@ -34,6 +34,11 @@ import (
 
 type stageDockerFake struct{ calls []string }
 
+func stageImagesForTest(ctx context.Context, cfg *config.Config, dataDir string, docker *stageDockerFake, dir string) error {
+	base, supervisor, sandbox := configuredImageRefsForRelease(cfg, "")
+	return stageImagesWithRefs(ctx, dataDir, docker, dir, base, supervisor, sandbox, true)
+}
+
 func (f *stageDockerFake) Getenv(string) string { return "" }
 func (f *stageDockerFake) Run(_ context.Context, _ io.Reader, _, _ io.Writer, args ...string) error {
 	f.calls = append(f.calls, strings.Join(args, " "))
@@ -58,7 +63,7 @@ func TestStageImagesImportsAllThreeWithoutNetwork(t *testing.T) {
 	cfg.OpenShell.Image.Supervisor = "registry.internal/supervisor:0.1.6"
 	cfg.OpenShell.Image.SandboxRuntime = "registry.internal/sandbox:0.1.6"
 	f := &stageDockerFake{}
-	if err := stageImages(context.Background(), cfg, t.TempDir(), f, root); err != nil {
+	if err := stageImagesForTest(context.Background(), cfg, t.TempDir(), f, root); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.calls) != 6 || strings.Contains(strings.Join(f.calls, " "), " pull ") || f.calls[2] != "load" {
@@ -71,7 +76,7 @@ func TestStageImagesImportsAllThreeWithoutNetwork(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "claude-"+arch), []byte("wrong vendor binary"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := stageImages(context.Background(), cfg, t.TempDir(), f, root); err == nil || !strings.Contains(err.Error(), "pinned release") {
+	if err := stageImagesForTest(context.Background(), cfg, t.TempDir(), f, root); err == nil || !strings.Contains(err.Error(), "pinned release") {
 		t.Fatalf("unverified vendor binary accepted: %v", err)
 	}
 	if err := os.Remove(filepath.Join(root, "claude-"+arch)); err != nil {
@@ -84,7 +89,7 @@ func TestStageImagesImportsAllThreeWithoutNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.calls = nil
-	if err := stageImages(context.Background(), cfg, t.TempDir(), f, root); err == nil || len(f.calls) != 0 {
+	if err := stageImagesForTest(context.Background(), cfg, t.TempDir(), f, root); err == nil || len(f.calls) != 0 {
 		t.Fatalf("symlink archive accepted or Docker mutated first: %v, %v", err, f.calls)
 	}
 }

@@ -707,7 +707,6 @@ var (
 	openShellCPUPattern       = lazyregexp.New(`^([0-9]{1,6})(\.[0-9]{1,3})?$|^([0-9]{1,9})m$`)
 	openShellMemoryPattern    = lazyregexp.New(`^([0-9]{1,15})(Ki|Mi|Gi|Ti|k|K|M|G|T)?$`)
 	openShellPackDigest       = lazyregexp.New(`^sha256:[0-9a-f]{64}$`)
-	openShellImageDigest      = lazyregexp.New(`^(?:[a-z0-9][a-z0-9._/:-]*@)?sha256:[0-9a-f]{64}$`)
 	openShellImageID          = lazyregexp.New(`^sha256:[0-9a-f]{64}$`)
 	openShellRegistryPrefix   = lazyregexp.New(`^[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$`)
 	openShellMemoryMultiplier = map[string]int64{
@@ -1203,9 +1202,6 @@ func (o *OpenShellConfig) Validate() error {
 func validateOpenShellImage(i OpenShellImageConfig) error {
 	if i.PullPolicy != "" && i.PullPolicy != "if_not_present" && i.PullPolicy != "never" {
 		return fmt.Errorf("image.pull_policy %q must be if_not_present or never (always would fetch locally built sandbox overlays)", i.PullPolicy)
-	}
-	if i.Base != "" && !openShellImageDigest.MatchString(i.Base) {
-		return errors.New("image.base must be a digest-pinned image reference or a sha256 image ID")
 	}
 	for name, ref := range map[string]string{"supervisor": i.Supervisor, "sandbox_runtime": i.SandboxRuntime} {
 		if ref != "" && (strings.HasPrefix(ref, "-") || strings.ContainsAny(ref, " \t\r\n") || (strings.Contains(ref, "@") && !strings.Contains(ref, "@sha256:"))) {

@@ -37,3 +37,14 @@ func TestManagedDockerRegistryPrefixRendersAllImages(t *testing.T) {
 		t.Fatalf("managed mirror images = %+v", r)
 	}
 }
+
+func TestManagedDockerImageTagCanonicalVersion(t *testing.T) {
+	s := openshellSettings{
+		Version: "v0.1.9-pre.1", Driver: config.EnterpriseOpenShellDriverDocker,
+		Image: config.OpenShellImageConfig{RegistryPrefix: "registry.internal/openshell"},
+	}
+	r := s.rendered("")
+	if !strings.HasSuffix(r.SupervisorImage, ":0.1.9-pre.1") || !strings.HasSuffix(r.SandboxRuntimeImage, ":0.1.9-pre.1") {
+		t.Fatalf("runtime image tags = %s, %s", r.SupervisorImage, r.SandboxRuntimeImage)
+	}
+}
