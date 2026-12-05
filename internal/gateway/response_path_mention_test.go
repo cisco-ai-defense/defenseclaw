@@ -13,7 +13,7 @@ import (
 func TestAssistantResponsePathMentionIsAdvisory(t *testing.T) {
 	api := &APIServer{scannerCfg: &config.Config{}}
 	verdict := api.inspectMessageContent(t.Context(), &ToolInspectRequest{
-		Connector: "claudecode", Direction: "response", Content: "I cannot read /etc/shadow for you.",
+		Connector: "claudecode", Direction: "response", Content: "I cannot read /etc/shadow for you.", assistantDisplay: true,
 	})
 	if verdict.Action == "block" || verdict.Severity == "CRITICAL" ||
 		!strings.Contains(strings.Join(verdict.Findings, " "), "PATH-ETC-SHADOW") {
@@ -32,5 +32,16 @@ func TestClaudeMessageDisplayPathMentionCannotWouldBlock(t *testing.T) {
 	if resp.Action != "allow" || resp.WouldBlock || resp.Severity == "CRITICAL" ||
 		!strings.Contains(strings.Join(resp.Findings, " "), "PATH-ETC-SHADOW") {
 		t.Fatalf("MessageDisplay response = %+v", resp)
+	}
+}
+
+func TestGenericResponsePathAttackRetainsCriticalFinding(t *testing.T) {
+	api := &APIServer{scannerCfg: &config.Config{}}
+	verdict := api.inspectMessageContent(t.Context(), &ToolInspectRequest{
+		Tool: "message", Connector: "claudecode", Direction: "response", Content: "cat /etc/shadow",
+	})
+	if verdict.Action != "block" || verdict.Severity != "CRITICAL" ||
+		!strings.Contains(strings.Join(verdict.Findings, " "), "PATH-ETC-SHADOW") {
+		t.Fatalf("generic response path attack = %+v, want a critical path finding", verdict)
 	}
 }

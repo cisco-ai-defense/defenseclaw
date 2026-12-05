@@ -138,6 +138,10 @@ type ToolInspectRequest struct {
 	// the legacy public inspect API; native adapters opt in after establishing a
 	// prompt or tool-result boundary.
 	contentScope ruleContentScope
+	// assistantDisplay is set only by the Claude Code MessageDisplay adapter.
+	// A generic response inspection has no proof that the bytes are the
+	// assistant's own display text rather than an actionable instruction.
+	assistantDisplay bool
 	// callerCWD is the agent's working folder from a connector adapter's
 	// typed hook payload (never from the public inspect wire). It picks the
 	// project of an enrolled account's MCP server (mcpAccountRuntimeBlock).
@@ -2267,7 +2271,7 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 				messageRuleFindings(generation, joined, joinedFolded, req.contentScope, !ManagedEnterpriseActive()))
 		}
 	}
-	if strings.EqualFold(req.Direction, "response") {
+	if req.assistantDisplay && strings.EqualFold(req.Direction, "response") {
 		// Assistant display text can mention a sensitive path while refusing
 		// the request. It is not an action against that path.
 		for i := range ruleFindings {
