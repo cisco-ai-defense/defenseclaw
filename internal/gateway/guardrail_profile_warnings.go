@@ -1222,7 +1222,7 @@ func shortNameGroupNote(decision profileDecision) string {
 	if runtime.GOOS != "windows" {
 		return fmt.Sprintf("assignment %d selects this account by bare group %q, which can also match a same-named group in this account's verified domain or a local group of this host (matched_group_source says which this account is in); use distinct group names, or write the qualified directory group name to select only that group", decision.Assignment, group)
 	}
-	return fmt.Sprintf("assignment %d selects this account by bare group %q, which can also match a same-named group in another domain; use DOMAIN\\name or the group SID to select one domain", decision.Assignment, group)
+	return fmt.Sprintf("assignment %d selects this account by bare group %q, in this account's verified own domain; use DOMAIN\\name or the group SID to select that group explicitly", decision.Assignment, group)
 }
 
 // entraShortNameNote says when the host names an Entra ID account by its

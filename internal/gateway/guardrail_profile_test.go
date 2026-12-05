@@ -1916,7 +1916,7 @@ func TestProfileExplainNamesTheEnrollmentExemption(t *testing.T) {
 
 func TestProfileExplainWarnsBareGroupDomainBoundary(t *testing.T) {
 	note := shortNameGroupNote(profileDecision{Match: profileMatchGroup, MatchedGroup: "dc-ew-twin", Assignment: 1})
-	if runtime.GOOS == "windows" && !strings.Contains(note, "same-named group in another domain") ||
+	if runtime.GOOS == "windows" && (!strings.Contains(note, "verified own domain") || strings.Contains(note, "another domain")) ||
 		runtime.GOOS != "windows" && (!strings.Contains(note, "this account's verified domain") ||
 			strings.Contains(note, "another domain") || strings.Contains(note, "SID") || strings.Contains(note, `DOMAIN\name`)) {
 		t.Fatalf("bare group warning = %q", note)
