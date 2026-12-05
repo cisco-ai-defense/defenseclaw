@@ -737,17 +737,13 @@ func unknownAssignmentGroupsForOS(ctx context.Context, assignments []config.Prof
 				}
 			}
 			if !dead && domain == "" && qualify != nil && platform != "windows" {
-				// A bare name the host knows, next to a directory group of the
-				// same name: the bare name is the local group (GAP-0356,
-				// GAP-0306), and its warning says which group it selects.
+				// A bare name the host knows next to a directory group of the
+				// same name selects the local group, and also the directory
+				// group for accounts whose verified own domain matches it.
 				if listed := qualify(ctx, norm.NFC.String(group)); listed != "" && !useridentity.EqualFold(listed, group) {
-					selects := "the members of the local group only, not of the directory group"
-					if platform == "darwin" {
-						selects = "the members of the local group as well as of the directory group"
-					}
 					warnings = append(warnings, fmt.Sprintf("assignment %d: group %q is a local group of this host, and the directory "+
-						"group of that name is listed as %q: the bare name selects %s; write %q to select the directory group only",
-						i+1, group, listed, selects, listed))
+						"group of that name is listed as %q: the bare name selects the local group and also selects the directory group for accounts whose verified own domain matches it; write %q to select the directory group only",
+						i+1, group, listed, listed))
 				}
 			}
 			if dead {
@@ -790,6 +786,13 @@ func unknownAssignmentGroupsForOS(ctx context.Context, assignments []config.Prof
 		}
 		if qualify != nil {
 			if qualified := qualify(ctx, u.group); qualified != "" {
+				if u.domain == "" && platform != "windows" {
+					// Without verified account-domain records, a host-wide
+					// check cannot say whether a qualified group selects an
+					// account by its bare spelling.
+					warnings = append(warnings, fmt.Sprintf("assignment %d: group %q: the host knows it as %q; a bare assignment matches that group only for accounts whose verified own domain matches it (SSSD use_fully_qualified_names = True); use profile explain for an account, or write the qualified name to select this group explicitly", u.assignment, u.group, qualified))
+					continue
+				}
 				warnings = append(warnings, fmt.Sprintf("assignment %d: group %q is not known to this host by that name, so it selects nobody; "+
 					"the host knows it as %q (SSSD use_fully_qualified_names = True): write that name, or set "+
 					"use_fully_qualified_names = False in sssd.conf", u.assignment, u.group, qualified))
@@ -1086,7 +1089,7 @@ func shortNameGroupNote(decision profileDecision) string {
 		return ""
 	}
 	if runtime.GOOS != "windows" {
-		return fmt.Sprintf("assignment %d selects this account by bare group %q, which can also match a same-named group in this account's verified domain or a local group of this host (matched_group_source says which this account is in); use the exact group name reported by this host to select one group", decision.Assignment, group)
+		return fmt.Sprintf("assignment %d selects this account by bare group %q, which can also match a same-named group in this account's verified domain or a local group of this host (matched_group_source says which this account is in); use distinct group names, or write the qualified directory group name to select only that group", decision.Assignment, group)
 	}
 	return fmt.Sprintf("assignment %d selects this account by bare group %q, which can also match a same-named group in another domain; use DOMAIN\\name or the group SID to select one domain", decision.Assignment, group)
 }

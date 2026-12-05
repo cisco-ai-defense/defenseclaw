@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
@@ -143,12 +145,11 @@ func pairedGroupSpellings(group string, pairs []groupDomains) []string {
 	return out
 }
 
-// groupSpellingsFold reports whether two qualified spellings name the same
-// group of one verified domain by its NetBIOS and DNS names (CORP\name and
-// name@corp.example.com): what a host answers a group by when its NSS
-// service resolves the other spelling, so the matcher folds them. Only a
-// pair of one of pairs folds (the matcher folds the subject's own domain and
-// no other): a respelling into another domain (CORP\name answered as
+// groupSpellingsFold reports whether a bare name or two qualified spellings
+// name the same group in a verified domain: what a host answers a group by
+// when its NSS service resolves the other spelling. A bare name needs one
+// verified own-domain spelling; two differently qualified spellings need
+// the verified pair. A respelling into another domain (CORP\name answered as
 // name@trust.example.com) is a mismatch that the warning must keep
 // (GAP-1136).
 func groupSpellingsFold(written, listed string, pairs []groupDomains) bool {
@@ -176,13 +177,29 @@ func groupSpellingsFold(written, listed string, pairs []groupDomains) bool {
 // foldedGroupQualify is qualify for the group checks, without the respelling
 // the matcher folds: a group that the host lists under the other spelling of
 // a verified domain is selected as written, so it has no respelled warning.
-func foldedGroupQualify(qualify func(context.Context, string) string, pairs []groupDomains) func(context.Context, string) string {
+// A real bare local group beside an own-domain directory group keeps its
+// qualified answer so the collision warning describes both matches.
+func foldedGroupQualify(exists func(context.Context, string) (bool, error), qualify func(context.Context, string) string, pairs []groupDomains) func(context.Context, string) string {
 	if qualify == nil || len(pairs) == 0 {
 		return qualify
 	}
 	return func(ctx context.Context, name string) string {
 		listed := qualify(ctx, name)
 		if listed != "" && groupSpellingsFold(name, listed, pairs) {
+			// If the bare spelling is also a real local group, the matcher
+			// selects both that group and the own-domain directory group.
+			// Keep the qualified answer so the collision warning survives.
+			if _, _, form := splitGroupName(name); form == groupNameBare && exists != nil {
+				known, err := exists(ctx, name)
+				if err == nil && !known {
+					if lower := strings.ToLower(norm.NFC.String(name)); lower != norm.NFC.String(name) {
+						known, err = exists(ctx, lower)
+					}
+				}
+				if err == nil && known {
+					return listed
+				}
+			}
 			return ""
 		}
 		return listed
@@ -206,7 +223,7 @@ const verifiedGroupDomainsMax = 64
 // DOMAIN\name of the joined domain kept a respelled warning although the
 // matcher selected it; on a Mac the record's account domain (GAP-0635) is
 // in the facts. Standalone Windows matches a group by its SID
-// (profileGroupSIDs) and folds no spelling, so it has none. One lookup per
+// (profileGroupSIDs) and folds no spelling, so it has none.
 // Each record may prove only one spelling, or a later account may confirm
 // both. The record cap and ctx bound the lookups.
 func verifiedGroupDomains(ctx context.Context, spoolDir string) []groupDomains {
@@ -287,7 +304,7 @@ func matcherFoldedGroupChecks(spoolDir string) (func(context.Context, string) (b
 	load := func(ctx context.Context) {
 		once.Do(func() {
 			pairs := verifiedGroupDomains(ctx, spoolDir)
-			exists, qualify = foldedGroupExists(groupExists, pairs), foldedGroupQualify(groupQualify, pairs)
+			exists, qualify = foldedGroupExists(groupExists, pairs), foldedGroupQualify(groupExists, groupQualify, pairs)
 		})
 	}
 	return func(ctx context.Context, name string) (bool, error) {

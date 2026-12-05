@@ -43,8 +43,8 @@ func TestSubjectGroupsFoldOneGroupAcrossOSForms(t *testing.T) {
 			}
 		}
 	}
-	// A bare name keeps its rules: the name part of a DOMAIN\name group
-	// (macOS, Windows), the exact name on Linux.
+	// A bare name matches the name part of an own-domain qualified group
+	// on either Unix spelling, as well as an exact bare group.
 	if !(&subjectGroups{list: gap1124Lists["macos"], domains: gap1124Domains}).has("dc-r102-devs") {
 		t.Error("macOS: a bare name selects DOMAIN\\name")
 	}
@@ -77,9 +77,58 @@ func TestBareGroupChecksUseOnlyVerifiedDomain(t *testing.T) {
 	if !groupSpellingsFold("team", "team@DCLAB.TEST", pairs) || groupSpellingsFold("team", "team@trust.test", pairs) {
 		t.Fatal("bare name warning fold crossed domain boundary")
 	}
-	qualify := foldedGroupQualify(func(context.Context, string) string { return "team@dclab.test" }, pairs)
+	qualify := foldedGroupQualify(func(context.Context, string) (bool, error) { return false, nil },
+		func(context.Context, string) string { return "team@dclab.test" }, pairs)
 	if got := qualify(context.Background(), "team"); got != "" {
 		t.Fatalf("matched group was respelled: %q", got)
+	}
+}
+
+func TestBareGroupCollisionWarningKeepsLocalAndOwnDomainGroups(t *testing.T) {
+	ctx := context.Background()
+	assignments := []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}}}
+	pairs := []groupDomains{gap1124Domains}
+	listed := func(context.Context, string) string { return "team@dclab.test" }
+	for _, tc := range []struct {
+		name       string
+		local      bool
+		wantNotice bool
+	}{
+		{name: "directory only"},
+		{name: "local and directory", local: true, wantNotice: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := func(_ context.Context, name string) (bool, error) {
+				return name == "team@dclab.test" || tc.local && name == "team", nil
+			}
+			known := foldedGroupExists(raw, pairs)
+			qualify := foldedGroupQualify(raw, listed, pairs)
+			if ok, err := known(ctx, "team"); err != nil || !ok {
+				t.Fatalf("own-domain group was not found: %v %v", ok, err)
+			}
+			warnings := unknownAssignmentGroupsForOS(ctx, assignments, known, qualify, nil, "linux")
+			if !tc.wantNotice {
+				if len(warnings) != 0 {
+					t.Fatalf("directory-only match reported a collision: %q", warnings)
+				}
+				return
+			}
+			if len(warnings) != 1 || !strings.Contains(warnings[0], "selects the local group and also selects the directory group") ||
+				!strings.Contains(warnings[0], "verified own domain") {
+				t.Fatalf("local and directory collision was hidden or misdescribed: %q", warnings)
+			}
+		})
+	}
+}
+
+func TestBareGroupWithoutDomainRecordsAvoidsFalseAbsence(t *testing.T) {
+	assignments := []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}}}
+	missing := func(context.Context, string) (bool, error) { return false, nil }
+	listed := func(context.Context, string) string { return "team@dclab.test" }
+	warnings := unknownAssignmentGroupsForOS(context.Background(), assignments, missing, listed, nil, "linux")
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "host knows it as") ||
+		strings.Contains(warnings[0], "not known") || strings.Contains(warnings[0], "selects nobody") {
+		t.Fatalf("host-wide check claimed an unverified domain group selects nobody: %q", warnings)
 	}
 }
 
@@ -266,7 +315,7 @@ func TestGroupChecksKnowThePairedSpelling(t *testing.T) {
 		}
 		return ""
 	}
-	warnings := unknownAssignmentGroupsForOS(context.Background(), assignments, sssd, foldedGroupQualify(respell, pairs), nil, "linux")
+	warnings := unknownAssignmentGroupsForOS(context.Background(), assignments, sssd, foldedGroupQualify(nil, respell, pairs), nil, "linux")
 	if len(warnings) != 1 || !strings.HasPrefix(warnings[0], "assignment 2:") {
 		t.Fatalf("only the short-name respelling is a mismatch: %q", warnings)
 	}
@@ -300,7 +349,7 @@ func TestRespelledGroupWarningIsKeptForADomainTheMatcherDoesNotFold(t *testing.T
 	assignments := []config.ProfileAssignment{{Match: config.ProfileMatch{Groups: []string{`TRUST\x`}}}}
 	sssd := func(context.Context, string) (bool, error) { return true, nil }
 	respell := func(context.Context, string) string { return "x@trust.example.com" }
-	got := unknownAssignmentGroupsForOS(context.Background(), assignments, sssd, foldedGroupQualify(respell, pairs), nil, "linux")
+	got := unknownAssignmentGroupsForOS(context.Background(), assignments, sssd, foldedGroupQualify(nil, respell, pairs), nil, "linux")
 	want := `assignment 1: group "TRUST\\x" is listed by this host as "x@trust.example.com", the name account group lists carry, so the assignment selects nobody; write "x@trust.example.com"`
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("a trusted domain's respelling must keep its warning: %q", got)

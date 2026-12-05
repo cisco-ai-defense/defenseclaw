@@ -1342,9 +1342,10 @@ func subjectInDomain(subject *profileSubject, domain string) bool {
 }
 
 // subjectGroups answers whether one of a subject's groups is the group an
-// assignment names, compared without regard to case. Windows subjects carry
-// each group as its SID and DOMAIN\name, so a bare group name in an
-// assignment also matches the name part of a DOMAIN\name group.
+// assignment names, compared without regard to case. On Unix a bare group
+// name also matches a qualified group only in the subject's verified own
+// domain. Standalone Windows resolves assignment names to SIDs and compares
+// token SIDs.
 //
 // A qualified name is one group identity on every OS: name@domain and
 // DOMAIN\name name the same group when their domains are the same domain,
