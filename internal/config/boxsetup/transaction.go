@@ -71,6 +71,9 @@ type Input struct {
 	// syncDiscardDir is a test fault hook for a failed directory flush after
 	// an archive has already been published.
 	syncDiscardDir func(string) error
+	// beforeArchiveCopy is a test fault hook after a private partial file is
+	// opened, before its contents are published under an archive name.
+	beforeArchiveCopy func(*os.File) error
 }
 
 type fileState struct {
@@ -481,8 +484,8 @@ func DiscardRecovery(ctx context.Context, in Input) (string, error) {
 		// Some private homes cannot hard-link. Copy through a no-follow,
 		// bounded read and exclusive 0600 creation instead. The journal
 		// remains until the archive's file and directory have been synced.
-		if copyErr := copyJournalArchive(journalPath, archivePath); copyErr != nil {
-			return "", fmt.Errorf("box setup: journal archive at %s could not be created: %w", archivePath, errors.Join(err, copyErr))
+		if copyErr := copyJournalArchive(journalPath, archivePath, in.beforeArchiveCopy); copyErr != nil {
+			return "", fmt.Errorf("box setup: no journal archive was kept: hard link failed (%v); private copy failed: %w", err, copyErr)
 		}
 	}
 	syncDir := cfgtxn.SyncDir
@@ -501,39 +504,49 @@ func DiscardRecovery(ctx context.Context, in Input) (string, error) {
 	return archivePath, nil
 }
 
-func copyJournalArchive(journalPath, archivePath string) error {
+func copyJournalArchive(journalPath, archivePath string, beforeCopy func(*os.File) error) error {
 	raw, err := safefile.ReadRegularFileBounded(journalPath, maxJournalBytes)
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(archivePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	// A crash during copy must never leave a partial file matching the final
+	// archive pattern. Only a synced, protected temp file can take that name.
+	f, err := os.CreateTemp(filepath.Dir(archivePath), filepath.Base(archivePath)+".*.partial")
 	if err != nil {
 		return err
 	}
-	complete := false
+	tempPath := f.Name()
+	published := false
 	defer func() {
-		if !complete {
-			_ = os.Remove(archivePath)
+		if !published {
+			_ = f.Close()
+			_ = os.Remove(tempPath)
 		}
 	}()
+	if beforeCopy != nil {
+		if err := beforeCopy(f); err != nil {
+			return err
+		}
+	}
 	if _, err := f.Write(raw); err != nil {
-		_ = f.Close()
 		return err
 	}
 	if err := f.Sync(); err != nil {
-		_ = f.Close()
 		return err
 	}
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := safefile.ProtectFile(archivePath); err != nil {
+	if err := safefile.ProtectFile(tempPath); err != nil {
 		return err
 	}
-	if err := cfgtxn.SyncFile(archivePath); err != nil {
+	if err := cfgtxn.SyncFile(tempPath); err != nil {
 		return err
 	}
-	complete = true
+	if err := publishArchiveNoReplace(tempPath, archivePath); err != nil {
+		return err
+	}
+	published = true
 	return nil
 }
 

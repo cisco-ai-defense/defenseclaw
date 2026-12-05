@@ -20,6 +20,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -77,6 +80,71 @@ func TestBoxDoctorRefusesMissingBinaryWithoutOpenShellProbe(t *testing.T) {
 		if !found {
 			t.Errorf("missing Box doctor check %s", id)
 		}
+	}
+}
+
+func TestBoxDoctorNamesPrivateLaunchPrerequisitesWhenPinStatusFails(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("installed Box launch is Linux-only in this build")
+	}
+	for _, tc := range []struct {
+		name  string
+		drift func(string, string) error
+	}{
+		{"public data directory", func(dataDir, _ string) error { return os.Chmod(dataDir, 0o755) }},
+		{"non-executable binary", func(_, binary string) error { return os.Chmod(binary, 0o600) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.DataDir = t.TempDir()
+			privateBoxProbeData(t, cfg)
+			binDir := filepath.Join(cfg.DataDir, "sandbox", "box-bin")
+			if err := os.MkdirAll(binDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"box", "strands-box-contain-trampoline", "strands-box-sock-alias"} {
+				if err := os.WriteFile(filepath.Join(binDir, name), []byte("fixture"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a, out := boxProbeApp(cfg, "linux", "amd64", &boxProbeRunner{}, true)
+			a.boxPinVerifier = func(string, string, string, string) error { return nil }
+			if _, err := a.UseBackend("box"); err != nil {
+				t.Fatal(err)
+			}
+			_ = a.RunDoctor(context.Background(), DoctorOptions{Output: OutputJSON})
+			var before boxDoctorReport
+			if err := json.Unmarshal(out.Bytes(), &before); err != nil {
+				t.Fatal(err)
+			}
+			pinHealthy := false
+			for _, check := range before.Checks {
+				pinHealthy = pinHealthy || check.ID == "box-pin" && check.Status == openshell.StatusPass
+			}
+			if !pinHealthy {
+				t.Fatalf("the fixture was not launch-ready before %s drift: %+v", tc.name, before.Checks)
+			}
+			out.Reset()
+			if err := tc.drift(cfg.DataDir, filepath.Join(binDir, "box")); err != nil {
+				t.Fatal(err)
+			}
+			_ = a.RunDoctor(context.Background(), DoctorOptions{Output: OutputJSON})
+			var report boxDoctorReport
+			if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+				t.Fatal(err)
+			}
+			for _, check := range report.Checks {
+				if check.ID != "box-pin" {
+					continue
+				}
+				if check.Status != openshell.StatusFail || !strings.Contains(check.Detail, "private directory permissions and executable files") ||
+					strings.Contains(check.Detail, "does not match this release's SHA-256 pin") {
+					t.Fatalf("doctor gave inaccurate pin advice for %s: %+v", tc.name, check)
+				}
+				return
+			}
+			t.Fatal("doctor omitted the Box install integrity check")
+		})
 	}
 }
 

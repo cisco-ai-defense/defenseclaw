@@ -352,8 +352,13 @@ func VerifyPinnedSet(dir, goos, goarch string, verifier func(string, string, str
 		return fmt.Errorf("the Strands Box install directory is unavailable: %w", err)
 	}
 	defer heldDir.Close()
-	if err := safefile.ValidatePrivateDirectory(dir); err != nil {
-		return fmt.Errorf("the Strands Box install directory is not private: %w", err)
+	// Launch checks the whole private install chain, not only box-bin. A
+	// pinned digest must not be reported as launch-ready after these modes
+	// drifted.
+	for _, path := range []string{filepath.Dir(filepath.Dir(dir)), filepath.Dir(dir), dir} {
+		if err := safefile.ValidatePrivateDirectory(path); err != nil {
+			return fmt.Errorf("the Strands Box install directory is not private: %w", err)
+		}
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -369,6 +374,9 @@ func VerifyPinnedSet(dir, goos, goarch string, verifier func(string, string, str
 		name := entry.Name()
 		if _, ok := pins.Files[name]; !ok || !entry.Type().IsRegular() {
 			return errors.New("the Strands Box installation has an unexpected member")
+		}
+		if err := launchableInstalledMember(filepath.Join(dir, name)); err != nil {
+			return err
 		}
 		if err := verifier(filepath.Join(dir, name), goos, goarch, name); err != nil {
 			return err

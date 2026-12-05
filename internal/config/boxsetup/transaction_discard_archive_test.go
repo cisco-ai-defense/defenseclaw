@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -176,5 +177,109 @@ func TestBoxDiscardNamesArchiveAfterFinalDirectorySyncFailure(t *testing.T) {
 	}
 	if pending, err := Pending(in); err != nil || !pending {
 		t.Fatalf("failed final sync made Box runnable: pending=%t err=%v", pending, err)
+	}
+}
+
+func TestBoxDiscardCopyFailureKeepsJournalWithoutAFinalArchive(t *testing.T) {
+	in := setupInput(t, true)
+	in.afterPhase = func(phase string) error {
+		if phase == "binary" {
+			panic("setup process loss after publication")
+		}
+		return nil
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("setup did not reach its crash boundary")
+			}
+		}()
+		_ = Apply(context.Background(), in)
+	}()
+	in.afterPhase = nil
+	journalPath := filepath.Join(in.DataDir, "sandbox", journalName)
+	want, err := os.ReadFile(journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.linkJournal = func(string, string) error { return errors.New("hard links unavailable") }
+	in.beforeArchiveCopy = func(f *os.File) error {
+		_, _ = f.Write([]byte("incomplete copy"))
+		return errors.New("copy interrupted")
+	}
+	archive, err := DiscardRecovery(context.Background(), in)
+	if archive != "" || err == nil || !strings.Contains(err.Error(), "no journal archive was kept") || strings.Contains(err.Error(), "\n") {
+		t.Fatalf("copy failure gave an unclear archive result: archive=%q err=%v", archive, err)
+	}
+	if got, readErr := os.ReadFile(journalPath); readErr != nil || !bytes.Equal(got, want) {
+		t.Fatalf("copy failure changed the active journal: %v", readErr)
+	}
+	for _, pattern := range []string{".box-setup-recovery.discarded.*.json", ".box-setup-recovery.discarded.*.partial"} {
+		matches, globErr := filepath.Glob(filepath.Join(in.DataDir, "sandbox", pattern))
+		if globErr != nil || len(matches) != 0 {
+			t.Fatalf("copy failure kept a partial archive: pattern=%q matches=%v err=%v", pattern, matches, globErr)
+		}
+	}
+	in.beforeArchiveCopy = nil
+	archive, err = DiscardRecovery(context.Background(), in)
+	if err != nil || archive == "" {
+		t.Fatalf("retry after copy failure did not archive the journal: archive=%q err=%v", archive, err)
+	}
+	if got, readErr := os.ReadFile(archive); readErr != nil || !bytes.Equal(got, want) {
+		t.Fatalf("retry archive changed the journal: %v", readErr)
+	}
+}
+
+func TestBoxDiscardProcessLossLeavesOnlyAPartialName(t *testing.T) {
+	if configPath := os.Getenv("BOX_DISCARD_CRASH_CONFIG"); configPath != "" {
+		in := Input{ConfigPath: configPath, DataDir: os.Getenv("BOX_DISCARD_CRASH_DATA")}
+		in.linkJournal = func(string, string) error { return errors.New("hard links unavailable") }
+		in.beforeArchiveCopy = func(f *os.File) error {
+			_, _ = f.Write([]byte("incomplete copy"))
+			os.Exit(71) // process loss: deferred removal must not run
+			return nil
+		}
+		_, _ = DiscardRecovery(context.Background(), in)
+		os.Exit(72)
+	}
+	in := setupInput(t, true)
+	in.afterPhase = func(phase string) error {
+		if phase == "binary" {
+			panic("setup process loss after publication")
+		}
+		return nil
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("setup did not reach its crash boundary")
+			}
+		}()
+		_ = Apply(context.Background(), in)
+	}()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestBoxDiscardProcessLossLeavesOnlyAPartialName$")
+	cmd.Env = append(os.Environ(), "BOX_DISCARD_CRASH_CONFIG="+in.ConfigPath, "BOX_DISCARD_CRASH_DATA="+in.DataDir)
+	output, err := cmd.CombinedOutput()
+	var exited *exec.ExitError
+	if !errors.As(err, &exited) || exited.ExitCode() != 71 {
+		t.Fatalf("copy did not reach the abrupt process-loss point: err=%v output=%q", err, output)
+	}
+	dir := filepath.Join(in.DataDir, "sandbox")
+	archives, err := filepath.Glob(filepath.Join(dir, ".box-setup-recovery.discarded.*.json"))
+	if err != nil || len(archives) != 0 {
+		t.Fatalf("process loss left a final-name archive: count=%d err=%v", len(archives), err)
+	}
+	partials, err := filepath.Glob(filepath.Join(dir, ".box-setup-recovery.discarded.*.partial"))
+	if err != nil || len(partials) != 1 {
+		t.Fatalf("process loss did not leave exactly one clearly partial name: count=%d err=%v", len(partials), err)
+	}
+	in.afterPhase = nil
+	in.linkJournal = func(string, string) error { return errors.New("hard links unavailable") }
+	archive, err := DiscardRecovery(context.Background(), in)
+	if err != nil || archive == "" {
+		t.Fatalf("replayed discard did not publish a complete archive: archive=%q err=%v", archive, err)
+	}
+	if info, statErr := os.Stat(archive); statErr != nil || info.Size() == 0 {
+		t.Fatalf("replayed archive is missing or empty: err=%v", statErr)
 	}
 }

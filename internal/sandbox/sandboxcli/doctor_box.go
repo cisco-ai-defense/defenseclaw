@@ -67,13 +67,13 @@ func (a *App) runBoxDoctor(o DoctorOptions) error {
 			"Box setup needs recovery or a fresh install; run `defenseclaw sandbox setup --backend box --install`. If recovery cannot finish, review the current files and use `--discard-recovery` first")
 	}
 	if row.PinVerified == nil {
-		check("box-pin", "Box binary pin", openshell.StatusSkip, "there is no Box binary to verify")
+		check("box-pin", "Box install integrity", openshell.StatusSkip, "there is no Box binary to verify")
 	} else if !*row.PinVerified {
-		check("box-pin", "Box binary pin", openshell.StatusFail,
-			"the Box binary does not match this release's SHA-256 pin; reinstall Box")
+		check("box-pin", "Box install integrity", openshell.StatusFail,
+			"the installed Box set cannot be verified for launch; check private directory permissions and executable files, then reinstall Box if its files changed")
 	} else {
-		check("box-pin", "Box binary pin", openshell.StatusPass,
-			fmt.Sprintf("the installed Box %s binary matches its SHA-256 pin", row.Version))
+		check("box-pin", "Box install integrity", openshell.StatusPass,
+			fmt.Sprintf("the installed Box %s files match their SHA-256 pins and launch prerequisites", row.Version))
 	}
 	if row.Platform == sandboxapi.BackendPlatformSupported {
 		rep.Checks = append(rep.Checks, boxNamespaceChecks(os.ReadFile)...)

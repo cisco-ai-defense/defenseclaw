@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/install"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
@@ -18,6 +19,7 @@ import (
 func TestBoxProbeRequiresEveryInstalledMemberAndConfiguredBinaryPin(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.DataDir = t.TempDir()
+	privateBoxProbeData(t, cfg)
 	binDir := filepath.Join(cfg.DataDir, "sandbox", "box-bin")
 	if err := os.MkdirAll(binDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -53,7 +55,8 @@ func TestBoxProbeRequiresEveryInstalledMemberAndConfiguredBinaryPin(t *testing.T
 	}
 	a.boxPinVerifier = func(_, _, _, _ string) error { return nil }
 	if row := boxRow(); row.PinVerified == nil || !*row.PinVerified {
-		t.Fatalf("complete pinned set was refused: %+v", row)
+		t.Fatalf("complete pinned set was refused: row=%+v reason=%v", row,
+			install.VerifyPinnedSet(binDir, "linux", "amd64", a.boxPinVerifier))
 	}
 	custom := filepath.Join(t.TempDir(), "box-custom")
 	if err := os.WriteFile(custom, []byte("changed custom binary"), 0o700); err != nil {

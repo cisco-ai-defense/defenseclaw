@@ -83,6 +83,7 @@ type sandboxManifestFlagJ struct {
 	Shorthand string `json:"shorthand,omitempty"`
 	Type      string `json:"type"`
 	Default   string `json:"default,omitempty"`
+	Usage     string `json:"usage"`
 }
 
 func sandboxManifest(root *cobra.Command) []sandboxManifestCommand {
@@ -99,7 +100,7 @@ func sandboxManifest(root *cobra.Command) []sandboxManifestCommand {
 				if f.Name == "help" {
 					return
 				}
-				m.Flags = append(m.Flags, sandboxManifestFlagJ{Name: f.Name, Shorthand: f.Shorthand, Type: f.Value.Type(), Default: f.DefValue})
+				m.Flags = append(m.Flags, sandboxManifestFlagJ{Name: f.Name, Shorthand: f.Shorthand, Type: f.Value.Type(), Default: f.DefValue, Usage: f.Usage})
 			})
 			sort.Slice(m.Flags, func(i, j int) bool { return m.Flags[i].Name < m.Flags[j].Name })
 			out = append(out, m)

@@ -19,6 +19,7 @@ import (
 func TestBoxDoctorAndBackendsReportPendingSetupEvenWithPinnedBinary(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.DataDir = t.TempDir()
+	privateBoxProbeData(t, cfg)
 	sandboxDir := filepath.Join(cfg.DataDir, "sandbox")
 	binDir := filepath.Join(sandboxDir, "box-bin")
 	if err := os.MkdirAll(binDir, 0o700); err != nil {

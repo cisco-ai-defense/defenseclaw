@@ -51,6 +51,27 @@ func TestPinnedBinaryRefusesFIFOParentWithoutWaiting(t *testing.T) {
 	}
 }
 
+func TestPinnedBinaryRefusesLinkedFIFOParentWithoutWaiting(t *testing.T) {
+	root := t.TempDir()
+	pipe := filepath.Join(root, "pipe")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(pipe, filepath.Join(root, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- PinnedBinary(filepath.Join(root, "linked", "box"), "linux", "amd64", "box") }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("a linked FIFO parent was accepted")
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("a linked FIFO parent stalled the pin check")
+	}
+}
+
 func TestPinnedBinaryDoesNotFollowMemberLink(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "real"), []byte("wrong release"), 0o700); err != nil {

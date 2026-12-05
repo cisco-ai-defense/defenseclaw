@@ -65,6 +65,13 @@ func boxProbeApp(cfg *config.Config, goos, goarch string, runner *boxProbeRunner
 	}, out
 }
 
+func privateBoxProbeData(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	if err := os.Chmod(cfg.DataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSandboxBackendsReportsBoxPinWithoutRunningTheBinary(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.DataDir = t.TempDir()
@@ -102,6 +109,7 @@ func TestSandboxBackendsReportsBoxPinWithoutRunningTheBinary(t *testing.T) {
 func TestSandboxBackendsReportsPinnedBoxAsReady(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.DataDir = t.TempDir()
+	privateBoxProbeData(t, cfg)
 	path := filepath.Join(cfg.DataDir, "sandbox", "box-bin", "box")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
@@ -144,9 +152,7 @@ func TestSandboxBackendsPinnedReleaseLive(t *testing.T) {
 	}
 	cfg := config.DefaultConfig()
 	cfg.DataDir = t.TempDir()
-	if err := os.Chmod(cfg.DataDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	privateBoxProbeData(t, cfg)
 	staged, err := install.Stage(t.Context(), cfg.DataDir, "linux", "amd64", nil)
 	if err != nil {
 		t.Fatal(err)
