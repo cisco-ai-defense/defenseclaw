@@ -4577,7 +4577,8 @@ func (a *APIServer) tokenAuth(next http.Handler) http.Handler {
 		if a.scannerCfg != nil {
 			masterToken = a.scannerCfg.Gateway.Token
 		}
-		if requestCarriesBoxHelperCredential(r, masterToken) || sandboxCredentialOutsideAuthorizationExceptMaster(r, masterToken) {
+		if authorizationCarriesForeignSandboxCredential(r, masterToken) ||
+			requestCarriesBoxHelperCredential(r, masterToken) || sandboxCredentialOutsideAuthorizationExceptMaster(r, masterToken) {
 			a.emitHTTPAuthFailure(r.Context(), r, sanitizeRouteForTelemetry(r.URL.Path), gatewaylog.ErrCodeAuthInvalidToken, "invalid_token")
 			writeJSONRefusal(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 			return

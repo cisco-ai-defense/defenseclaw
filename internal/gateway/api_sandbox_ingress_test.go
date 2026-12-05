@@ -1367,6 +1367,14 @@ func TestMainAPIRefusesSandboxCredentialsOnEveryRoute(t *testing.T) {
 		}
 		return err == nil
 	})
+	resp, err := client.Get(base + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("unauthenticated GET /health: %d", resp.StatusCode)
+	}
 
 	send := func(method, path string, header http.Header) int {
 		req, err := http.NewRequest(method, base+path, strings.NewReader(`{}`))
@@ -1396,16 +1404,15 @@ func TestMainAPIRefusesSandboxCredentialsOnEveryRoute(t *testing.T) {
 		for slot, header := range slots {
 			for _, method := range []string{http.MethodGet, http.MethodPost} {
 				got := send(method, path, header(f.claudeTok))
-				if method == http.MethodGet && path == "/health" {
-					if got != http.StatusOK {
-						t.Errorf("GET /health: %d", got)
-					}
-					continue
-				}
 				if got != http.StatusUnauthorized {
 					t.Errorf("%s %s with binding credential in %s: status %d, want 401", method, path, slot, got)
 				}
 			}
+		}
+	}
+	for slot, header := range slots {
+		if got := send(http.MethodGet, "/health", header(sandboxTestMasterToken)); got != http.StatusOK {
+			t.Errorf("GET /health with the master credential in %s: status %d, want 200", slot, got)
 		}
 	}
 	// The credential as an OTLP path token is refused too.
