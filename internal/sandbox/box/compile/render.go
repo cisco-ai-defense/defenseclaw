@@ -148,6 +148,8 @@ func Render(eff *packs.Effective, plan LaunchPlan) (Rendered, error) {
 			keyName, placement, header = "ANTHROPIC_API_KEY", "header", "x-api-key"
 		case profiles.OpenAIID:
 			keyName = "OPENAI_API_KEY"
+		default:
+			return Rendered{}, ruleUnenforceable(eff, "credentials.profile."+plan.Model.ProfileID)
 		}
 	}
 	network, err := compileNetwork(eff, plan.IngressPort, plan.Host, destination)

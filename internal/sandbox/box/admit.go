@@ -46,6 +46,10 @@ func (r *Runtime) admitCreate(ctx context.Context, cfg *config.Config, req sandb
 		return createAdmission{}, sandboxapi.Errorf(sandboxapi.CodeRuleUnenforceable,
 			"Box Preview cannot deliver custom --credential bindings")
 	}
+	if req.Copy {
+		return createAdmission{}, sandboxapi.Errorf(sandboxapi.CodeRuleUnenforceable,
+			"Box Preview cannot apply copy-mode workspaces")
+	}
 	for _, option := range []struct {
 		set  bool
 		name string

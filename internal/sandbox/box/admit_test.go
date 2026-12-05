@@ -63,6 +63,7 @@ func TestBoxCreateAdmissionUsesSharedPolicyAndFreshModel(t *testing.T) {
 				name  string
 				apply func(*sandboxapi.CreateRequest)
 			}{
+				{"copy-workspace", func(q *sandboxapi.CreateRequest) { q.Copy = true }},
 				{"context", func(q *sandboxapi.CreateRequest) { q.Context = []string{t.TempDir()} }},
 				{"environment", func(q *sandboxapi.CreateRequest) { q.Env = map[string]string{"USER_CHOICE": "yes"} }},
 				{"time-zone", func(q *sandboxapi.CreateRequest) { q.TimeZone = "UTC" }},
