@@ -1495,7 +1495,8 @@ func missingStepNamesHookOrState(target, cwd, home string) bool {
 func unresolvedOtherHomeTildeReleaseReading(request trustedActionRequest, facts actionfacts.Facts) bool {
 	command, ok := trustedBashCommandInput(request.Input)
 	if runtime.GOOS == "windows" || request.ShellStartup != nil || request.ProtectedHomeHook || request.SkipLocalFilesystemResolution ||
-		request.guestProtectedWriteCommand != "" || !filepath.IsAbs(facts.ActiveHome) {
+		request.guestProtectedWriteCommand != "" || !filepath.IsAbs(facts.ActiveHome) ||
+		!filepath.IsAbs(request.Input.CWD) {
 		return false
 	}
 	if request.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" ||
@@ -1534,10 +1535,8 @@ func unresolvedOtherHomeTildeReleaseReading(request trustedActionRequest, facts 
 		strings.EqualFold(name, filepath.Base(facts.ActiveHome)) {
 		return false
 	}
-	if filepath.IsAbs(request.Input.CWD) {
-		if _, err := hookpaths.Lstat(filepath.Join(request.Input.CWD, prefix)); !hookpaths.NotExist(err) {
-			return false
-		}
+	if _, err := hookpaths.Lstat(filepath.Join(request.Input.CWD, prefix)); !hookpaths.NotExist(err) {
+		return false
 	}
 	candidate := filepath.Clean(filepath.Join(filepath.Dir(facts.ActiveHome), name, "..", rest))
 	if !pathWithin(candidate, facts.ActiveHome) ||

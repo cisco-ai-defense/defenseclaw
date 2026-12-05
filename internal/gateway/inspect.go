@@ -1294,6 +1294,10 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 			}
 		}
 	}
+	if execTwin, ok := bareExecRaiseOnlyTwinRequest(action); ok {
+		findings = withRaiseOnlyExactWrapperFindings(findings,
+			trustedToolCallFindings(ctx, execTwin, mcpServer, secureClient))
+	}
 	if loginTwin, ok := loginShellLinkedWriteTwinRequest(action); ok {
 		findings = withRaiseOnlyExactWrapperFindings(findings,
 			trustedToolCallFindings(ctx, loginTwin, mcpServer, secureClient))

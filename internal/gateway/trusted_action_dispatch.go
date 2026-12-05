@@ -11246,6 +11246,40 @@ func wrapperExactTwinRequest(request trustedActionRequest) (trustedActionRequest
 	return twin, true
 }
 
+// bareExecRaiseOnlyTwinRequest reads a command preceded by Bash's bare exec
+// builtin as its plain child. Options, assignments, redirects and dynamic
+// program names stay outside this proof. The child can add a finding, but
+// cannot justify a safe negative for the original call.
+func bareExecRaiseOnlyTwinRequest(request trustedActionRequest) (trustedActionRequest, bool) {
+	if request.raiseOnlyReading || request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "" {
+		return trustedActionRequest{}, false
+	}
+	command, known := trustedBashCommandInput(request.Input)
+	if !known || len(command) > 64<<10 {
+		return trustedActionRequest{}, false
+	}
+	file, parsed := shellparse.Parse(command)
+	if !parsed || len(file.Stmts) != 1 {
+		return trustedActionRequest{}, false
+	}
+	stmt := file.Stmts[0]
+	call, simple := stmt.Cmd.(*syntax.CallExpr)
+	if !simple || stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown ||
+		stmt.Semicolon.IsValid() || len(stmt.Redirs) != 0 || len(call.Assigns) != 0 || len(call.Args) < 2 ||
+		call.Args[0].Lit() != "exec" || call.Args[1].Lit() == "" || strings.HasPrefix(call.Args[1].Lit(), "-") {
+		return trustedActionRequest{}, false
+	}
+	start, end := int(call.Args[0].Pos().Offset()), int(call.Args[1].Pos().Offset())
+	if start < 0 || end <= start || end > len(command) {
+		return trustedActionRequest{}, false
+	}
+	twin, ok := wrapperPlainTwinRequest(request, command, command[:start]+command[end:])
+	if ok {
+		twin.raiseOnlyReading = true
+	}
+	return twin, ok
+}
+
 // wrapperRaiseOnlyTwinRequest reads a bounded static runner chain containing
 // runuser. It grants no safe-negative or ordinary-path excuse. An unmodeled
 // dynamic or overlong layer asks the caller for the existing limit finding.

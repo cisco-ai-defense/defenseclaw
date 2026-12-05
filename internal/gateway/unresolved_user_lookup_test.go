@@ -41,3 +41,12 @@ func TestLocalAccountAbsenceRequiresDefiniteLocalGetentMiss(t *testing.T) {
 		})
 	}
 }
+
+func TestNumericTildeCannotUseGetentMiss(t *testing.T) {
+	got := localAccountNotFound("9", []byte("passwd: files\n"), func(context.Context, string) (int, error) {
+		return 2, nil
+	})
+	if got {
+		t.Fatal("numeric tilde may expand to a Bash directory-stack entry")
+	}
+}

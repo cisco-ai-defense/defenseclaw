@@ -13,7 +13,26 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
+
+func TestOtherHomeTildeUnknownCWDDoesNotRelease(t *testing.T) {
+	const home = "/home/alice"
+	missing := "dcwrapnlmissing" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	if !sameHostAccountDefinitelyAbsent(missing) {
+		t.Skip("this host cannot prove a local-account miss")
+	}
+	for _, cwd := range []string{"", "relative"} {
+		request := trustedActionRequest{Input: actionfacts.Input{
+			Tool: "Bash", Command: "truncate -s0 ~" + missing + "/../alice/proj/notes.txt",
+			CWD: cwd, ActiveHome: home, DialectHint: actionfacts.DialectPOSIX,
+		}}
+		if unresolvedOtherHomeTildeReleaseReading(request, actionfacts.Facts{ActiveHome: home}) {
+			t.Errorf("unknown working directory %q permitted a local tilde release", cwd)
+		}
+	}
+}
 
 func TestUnresolvedOtherHomeTildeKeepsPlainProtectedReading(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest

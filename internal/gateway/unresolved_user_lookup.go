@@ -43,7 +43,9 @@ func localAccountNotFound(name string, nss []byte, lookup func(context.Context, 
 	if name == "" || len(name) > 64 || name[0] == '-' || !localPasswdSourcesOnly(nss) {
 		return false
 	}
+	allDigits := true
 	for _, c := range name {
+		allDigits = allDigits && c >= '0' && c <= '9'
 		if c < 'a' || c > 'z' {
 			if c < 'A' || c > 'Z' {
 				if c < '0' || c > '9' {
@@ -53,6 +55,11 @@ func localAccountNotFound(name string, nss []byte, lookup func(context.Context, 
 				}
 			}
 		}
+	}
+	// Bash treats ~N as a directory-stack reference. A passwd miss cannot
+	// prove that it stays a literal path.
+	if allDigits {
+		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
