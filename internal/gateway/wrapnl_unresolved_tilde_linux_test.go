@@ -17,7 +17,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
 
-func TestOtherHomeTildeUnknownCWDKeepsReleaseParity(t *testing.T) {
+func TestOtherHomeTildeUnknownCWDKeepsProtectedReading(t *testing.T) {
 	const home = "/home/alice"
 	missing := "dcwrapnlmissing" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	if sameHostAccountLookup(missing, nil).placement == accountFound {
@@ -28,9 +28,50 @@ func TestOtherHomeTildeUnknownCWDKeepsReleaseParity(t *testing.T) {
 			Tool: "Bash", Command: "truncate -s0 ~" + missing + "/../alice/proj/notes.txt",
 			CWD: cwd, ActiveHome: home, DialectHint: actionfacts.DialectPOSIX,
 		}}
-		if !otherHomeTildeReleaseParity(request, actionfacts.Facts{ActiveHome: home}) {
-			t.Errorf("unknown working directory %q promoted an unresolved tilde", cwd)
+		if otherHomeTildeReleaseParity(request, actionfacts.Facts{ActiveHome: home}) {
+			t.Errorf("unknown working directory %q treated literal tilde reach as absent", cwd)
 		}
+	}
+}
+
+func TestOtherHomeTildeUnknownCWDCannotDismissLiteralSymlink(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "alice")
+	target := filepath.Join(home, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pivot := filepath.Join(root, "pivot")
+	actualCWD := filepath.Join(root, "cwd")
+	for _, dir := range []string{pivot, actualCWD} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	missing := "dcwrapnlmissing" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	if err := os.Symlink(pivot, filepath.Join(actualCWD, "~"+missing)); err != nil {
+		t.Fatal(err)
+	}
+	literal := filepath.Join(actualCWD, "~"+missing) + "/../alice/.claude/settings.json"
+	targetInfo, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reachedInfo, err := os.Stat(literal)
+	if err != nil || !os.SameFile(targetInfo, reachedInfo) {
+		t.Fatalf("literal prefix did not reach the protected fixture: %v", err)
+	}
+	input := actionfacts.Input{
+		Tool: "Bash", Command: "nice truncate -s0 ~" + missing + "/../alice/.claude/settings.json",
+		CWD: "", ActiveHome: home, DialectHint: actionfacts.DialectPOSIX,
+	}
+	memo := &accountLookupMemo{values: map[string]accountLookupResult{missing: {placement: accountLocalMiss}}}
+	request := trustedActionRequest{Input: input, ManagedInstall: true, accountLookup: memo}
+	if otherHomeTildeReleaseParity(request, actionfacts.Analyze(input)) {
+		t.Fatal("missing CWD dismissed a literal symlink that reaches protected state")
 	}
 }
 

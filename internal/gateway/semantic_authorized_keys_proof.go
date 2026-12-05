@@ -1509,15 +1509,16 @@ func missingStepNamesHookOrState(target, cwd, home string) bool {
 	return newAgentHookConfigGuard(cwd, home).format(target) != ""
 }
 
-// otherHomeTildeReleaseParity keeps the existing reading of an unresolved
-// ~name/.. truncate target. A failed account lookup is never evidence that
-// the account is absent: only a positive lookup or client target can promote
-// the path to a protected write.
+// otherHomeTildeReleaseParity keeps the release reading of a locally absent
+// ~name/.. truncate target only when the connector supplies an absolute
+// working directory where the literal prefix can be checked. Any unknown
+// working directory keeps the protected reading.
 func otherHomeTildeReleaseParity(request trustedActionRequest, facts actionfacts.Facts) bool {
 	command, ok := trustedBashCommandInput(request.Input)
 	if runtime.GOOS == "windows" || request.ShellStartup != nil || request.ProtectedHomeHook || request.SkipLocalFilesystemResolution ||
 		request.sandboxGuest || request.SandboxGuestCWD != "" ||
-		request.guestProtectedWriteCommand != "" || !filepath.IsAbs(facts.ActiveHome) {
+		request.guestProtectedWriteCommand != "" || !filepath.IsAbs(facts.ActiveHome) ||
+		!filepath.IsAbs(request.Input.CWD) {
 		return false
 	}
 	if request.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" ||
@@ -1558,10 +1559,8 @@ func otherHomeTildeReleaseParity(request trustedActionRequest, facts actionfacts
 		strings.EqualFold(name, filepath.Base(facts.ActiveHome)) || !accountTildeName(name) {
 		return false
 	}
-	if filepath.IsAbs(request.Input.CWD) {
-		if _, err := hookpaths.Lstat(filepath.Join(request.Input.CWD, prefix)); !hookpaths.NotExist(err) {
-			return false
-		}
+	if _, err := hookpaths.Lstat(filepath.Join(request.Input.CWD, prefix)); !hookpaths.NotExist(err) {
+		return false
 	}
 	if sameHostAccountLookup(name, request.accountLookup).placement != accountLocalMiss {
 		return false
