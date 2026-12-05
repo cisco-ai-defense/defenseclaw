@@ -36,6 +36,10 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/unixidentity"
 )
 
+// unixUntrustedCandidateNote marks an installed CLI that discovery deliberately
+// did not run because another account could replace it.
+const unixUntrustedCandidateNote = " (not run: accounts other than root and this user can change it; use a root-owned agent_prefixes path)"
+
 // Unix agent-version discovery for the standalone enumerator.
 //
 // DiscoverUnixAgentVersion runs inside the per-user apply-target worker

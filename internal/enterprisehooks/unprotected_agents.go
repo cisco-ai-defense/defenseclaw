@@ -118,10 +118,6 @@ const UnixAgentUnversionedReasonPrefix = "installed, but its version could not b
 // reason the Linux and macOS enumerator writes for such an agent.
 const UnixAgentUnversionedContractSuffix = "; its managed hook contract cannot be verified"
 
-// unixUntrustedCandidateNote marks an installed CLI that discovery deliberately
-// did not run because another account could replace it.
-const unixUntrustedCandidateNote = " (not run: accounts other than root and this user can change it; use a root-owned agent_prefixes path)"
-
 // unixUnversionedProbePath removes only a bounded diagnostic emitted by the
 // version probe. Callers still validate the resulting CLI path and reject
 // untrusted or unrelated notes before using it as identity evidence.
