@@ -167,15 +167,24 @@ func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 					uncertain = true
 					continue
 				}
-				name, value, hasValue := strings.Cut(word, "=")
-				if hasValue && simpleVariableName(name) {
+				base, subscript, value, hasValue, ok := simpleQuotedDeclTarget(word)
+				if !ok {
+					// Bash skips quotes and escapes while finding the closing
+					// bracket. Preserve the conservative reading when the
+					// simple target parser cannot place that bracket.
+					if strings.Contains(word, "[") && simpleSubscriptTextMayRun(word) {
+						uncertain = true
+					}
+					continue
+				}
+				if subscript != "" && simpleSubscriptTextMayRun(subscript) {
+					uncertain = true
+				}
+				if hasValue {
 					quotedAssignments = append(quotedAssignments, struct {
 						name, value string
 						word        *syntax.Word
-					}{name, value, arg.Value})
-				} else if hasValue && strings.Contains(name, "[") &&
-					simpleSubscriptNameMayRun(arg.Value) {
-					uncertain = true
+					}{base, value, arg.Value})
 				}
 			}
 			if typed.Variant != nil && (typed.Variant.Value == "declare" ||
@@ -217,8 +226,8 @@ func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 						if strings.HasPrefix(word, "-") {
 							continue
 						}
-						name, value, hasValue := strings.Cut(word, "=")
-						if !simpleVariableName(name) {
+						name, _, value, hasValue, ok := simpleQuotedDeclTarget(word)
+						if !ok {
 							continue
 						}
 						if integer {
@@ -631,6 +640,66 @@ func simpleSubscriptNameMayRun(word *syntax.Word) bool {
 	if !static {
 		return true
 	}
+	return simpleSubscriptTextMayRun(value)
+}
+
+// A quoted declaration argument is opaque to the parser. Its assignment
+// separator follows the indexed name, so an '=' inside the subscript is not
+// the separator. Keep the name and value separate for the shared checks.
+func simpleQuotedDeclTarget(word string) (name, subscript, value string, hasValue, ok bool) {
+	bracket := strings.IndexByte(word, '[')
+	equal := strings.IndexByte(word, '=')
+	if bracket < 0 || equal >= 0 && equal < bracket {
+		name, value, hasValue = strings.Cut(word, "=")
+		if hasValue {
+			name = strings.TrimSuffix(name, "+")
+		}
+		return name, "", value, hasValue, simpleVariableName(name)
+	}
+	name = word[:bracket]
+	if !simpleVariableName(name) {
+		return "", "", "", false, false
+	}
+	depth := 0
+	var quote byte
+	for i := bracket; i < len(word); i++ {
+		if word[i] == '\\' && quote != '\'' {
+			i++
+			continue
+		}
+		if quote != 0 {
+			if word[i] == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch word[i] {
+		case '\'', '"', '`':
+			quote = word[i]
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				subscript = word[:i+1]
+				suffix := word[i+1:]
+				switch {
+				case suffix == "":
+					return name, subscript, "", false, true
+				case strings.HasPrefix(suffix, "+="):
+					return name, subscript, suffix[2:], true, true
+				case strings.HasPrefix(suffix, "="):
+					return name, subscript, suffix[1:], true, true
+				default:
+					return "", "", "", false, false
+				}
+			}
+		}
+	}
+	return "", "", "", false, false
+}
+
+func simpleSubscriptTextMayRun(value string) bool {
 	left := strings.IndexByte(value, '[')
 	right := strings.LastIndexByte(value, ']')
 	if left < 0 || right <= left {
