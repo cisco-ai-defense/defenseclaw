@@ -88,6 +88,41 @@ func TestBoxCannotDiscardAnInProgressPreparedCreate(t *testing.T) {
 	}
 }
 
+func TestBoxDiscardRetriesAfterRecordRemovalSyncFailure(t *testing.T) {
+	store := testRecordStore(t)
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000030")
+	if _, err := r.reserveCreatingRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.prepareLayout(rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	path, err := store.path(rec.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first deletion removed the file, then its directory sync failed.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	r.unavailable = true
+	r.mu.Unlock()
+	if got := r.RefreshHold(rec.Name); got != backend.Held {
+		t.Fatalf("uncertain deletion released the name before retry: %v", got)
+	}
+	if err := r.discardUnstarted(rec.Name); err != nil {
+		t.Fatalf("safe deletion retry failed with absent record file: %v", err)
+	}
+	if got := r.Holds(rec.Name); got != backend.NotHeld {
+		t.Fatalf("durably discarded name remains held: %v", got)
+	}
+}
+
 func TestBoxScopeLaunchNeverRecreatesAnAbsentRecord(t *testing.T) {
 	store := testRecordStore(t)
 	r, err := New(Options{DataDir: store.dataDir})

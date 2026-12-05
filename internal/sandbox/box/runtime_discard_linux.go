@@ -59,11 +59,18 @@ func (r *Runtime) discardUnstarted(name string) error {
 		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box layout could not be removed")
 	}
 	path, err := r.store.path(name)
-	if err != nil || r.store.privateDirectoryChain() != nil || safefile.ValidatePrivateFile(path) != nil {
+	if err != nil || r.store.privateDirectoryChain() != nil {
 		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box record cannot be removed safely")
 	}
-	if err := os.Remove(path); err != nil {
-		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box record could not be removed")
+	if _, err := os.Lstat(path); err == nil {
+		if safefile.ValidatePrivateFile(path) != nil {
+			return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box record cannot be removed safely")
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box record could not be removed")
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box record cannot be removed safely")
 	}
 	dir, err := os.Open(r.store.dir)
 	if err == nil {
