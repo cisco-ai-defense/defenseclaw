@@ -646,13 +646,15 @@ func TestBoxSetupRefusesUnpinnedCustomBinaryBeforeDownload(t *testing.T) {
 	a := &App{Cfg: cfg, Backend: sandboxbackend.Box, GOOS: "linux", GOARCH: "amd64",
 		HostClient: func(string) (API, error) { t.Fatal("Box setup entered the OpenShell gateway"); return nil, nil },
 	}
-	err := a.Setup(context.Background(), SetupOptions{InstallOpenShell: true, Yes: true})
-	var refusal *sandboxapi.BackendRefusal
-	if !errors.As(err, &refusal) || refusal.Code != sandboxapi.ReasonBackendNotSetUp ||
-		refusal.What != "this command" || refusal.Backend != sandboxbackend.Box ||
-		refusal.Why != "the configured Box binary is not a private managed install target" ||
-		refusal.Fix != "Choose a pinned Box binary or remove sandbox.box.binary before reinstalling." {
-		t.Fatalf("custom Box binary refusal = %v", err)
+	for _, options := range []SetupOptions{{}, {InstallOpenShell: true, Yes: true}} {
+		err := a.Setup(context.Background(), options)
+		var refusal *sandboxapi.BackendRefusal
+		if !errors.As(err, &refusal) || refusal.Code != sandboxapi.ReasonBackendNotSetUp ||
+			refusal.What != "this command" || refusal.Backend != sandboxbackend.Box ||
+			refusal.Why != "the configured Box binary is not a private managed install target" ||
+			refusal.Fix != "Choose a pinned Box binary or remove sandbox.box.binary before reinstalling." {
+			t.Fatalf("custom Box binary refusal with options %+v = %v", options, err)
+		}
 	}
 }
 
