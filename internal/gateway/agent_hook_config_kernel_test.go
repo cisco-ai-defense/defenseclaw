@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	kernel "github.com/defenseclaw/defenseclaw/policies/kernel"
 )
 
@@ -29,15 +30,15 @@ func TestKernelHookConfigControlMatchesTheHookGuard(t *testing.T) {
 		t.Fatal("no kernel.agent_hook_config_write control")
 	}
 	var home []string
-	for _, file := range agentHookConfigHomeFiles {
-		if file.parts[0] == "AppData" { // Windows only; the kernel controls are Linux
+	for _, file := range hookpaths.AgentHookConfigHomeFiles {
+		if !file.ForOS("linux") { // The kernel controls are Linux only.
 			continue
 		}
-		home = append(home, strings.Join(file.parts, "/"))
+		home = append(home, strings.Join(file.Parts, "/"))
 	}
 	var project []string
-	for _, file := range agentHookConfigProjectFiles {
-		project = append(project, file.suffix)
+	for _, file := range hookpaths.AgentHookConfigProjectFiles {
+		project = append(project, file.Suffix)
 	}
 	for _, list := range [][]string{home, project, control.Files, control.Postfixes} {
 		sort.Strings(list)
