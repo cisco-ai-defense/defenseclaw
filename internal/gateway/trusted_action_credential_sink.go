@@ -94,7 +94,7 @@ func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfact
 						if trustedActionFixtureTarget(file.path) {
 							continue
 						}
-						patches = append(patches, trustedActionFileText{path: file.path, old: file.oldContent, next: file.content})
+						patches = append(patches, trustedActionFileText{path: file.path, group: key, old: file.oldContent, next: file.content})
 					}
 				}
 			}
@@ -115,9 +115,9 @@ func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfact
 }
 
 type trustedActionFileText struct {
-	path string
-	old  string
-	next string
+	path, group string
+	old         string
+	next        string
 }
 
 func trustedActionNewFileText(fields map[string]any) []trustedActionFileText {
@@ -135,7 +135,7 @@ func trustedActionNewFileTextAtPath(fields map[string]any, target string) []trus
 	var content []trustedActionFileText
 	for _, key := range []string{"content", "file_text"} {
 		if text, ok := fields[key].(string); ok {
-			content = append(content, trustedActionFileText{path: target, next: text})
+			content = append(content, trustedActionFileText{path: target, group: key, next: text})
 		}
 	}
 	for _, pair := range [...]struct{ newKey, oldKey string }{
@@ -147,7 +147,7 @@ func trustedActionNewFileTextAtPath(fields map[string]any, target string) []trus
 			continue
 		}
 		old, _ := fields[pair.oldKey].(string)
-		content = append(content, trustedActionFileText{path: target, old: old, next: text})
+		content = append(content, trustedActionFileText{path: target, group: pair.newKey, old: old, next: text})
 	}
 	if edits, ok := fields["edits"].([]any); ok {
 		var nestedContent []trustedActionFileText
@@ -163,20 +163,22 @@ func trustedActionNewFileTextAtPath(fields map[string]any, target string) []trus
 	return content
 }
 
-// Edits to one file form one write. Compare the total number of each value
-// removed and added, so moving a credential within that file stays advisory.
-// An unknown target stays separate because its edits may affect different files.
+// Edits to one file through one argument spelling form one write. Compare the
+// total values removed and added, so a move stays advisory. Separate spellings
+// cannot cancel a real write if the tool ignores an extra alias argument. An
+// unknown target stays separate because its edits may affect different files.
 func trustedActionCombineFileEdits(edits []trustedActionFileText) []trustedActionFileText {
 	var combined []trustedActionFileText
-	byPath := make(map[string]int)
+	byTarget := make(map[[2]string]int)
 	for _, edit := range edits {
 		if edit.path == "" {
 			combined = append(combined, edit)
 			continue
 		}
-		index, ok := byPath[edit.path]
+		key := [2]string{edit.path, edit.group}
+		index, ok := byTarget[key]
 		if !ok {
-			byPath[edit.path] = len(combined)
+			byTarget[key] = len(combined)
 			combined = append(combined, edit)
 			continue
 		}
