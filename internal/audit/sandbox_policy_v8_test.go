@@ -146,11 +146,11 @@ func TestSandboxManagedFamilies(t *testing.T) {
 			map[string]any{"defenseclaw.sandbox.managed.reason": "os_unsupported", "defenseclaw.sandbox.managed.action": "refuse"}},
 		{"host run unavailable allowed", SandboxHostRunUnavailableEvent{
 			Sandbox: SandboxIdentity{Connector: "codex", Managed: identity.Managed}, Subject: subject, Reason: "account_busy", Allowed: true,
-			HolderAccount: "sandbox-holder", Recovery: "Ask sandbox-holder to stop their sandboxes or use another host",
+			HolderAccount: "sandbox-holder", Recovery: "Ask the account holding the slot to stop their sandboxes or use another host",
 		}, observability.TelemetryEventSandboxHostRunUnavailable, observability.BucketEnforcementAction, false,
 			map[string]any{"defenseclaw.sandbox.managed.reason": "account_busy", "defenseclaw.sandbox.managed.action": "allow",
 				"defenseclaw.sandbox.slot.holder_account": "sandbox-holder",
-				"defenseclaw.sandbox.slot.recovery":       "Ask sandbox-holder to stop their sandboxes or use another host"}},
+				"defenseclaw.sandbox.slot.recovery":       "Ask the account holding the slot to stop their sandboxes or use another host"}},
 		{"access refused", SandboxAccessRefusedEvent{
 			Sandbox: identity, Subject: subject, Host: "blocked.example.com", Port: 443, Rule: "org-deny", Reason: "floor_denied",
 		}, observability.TelemetryEventSandboxAccessRefused, observability.BucketEnforcementAction, true,

@@ -649,6 +649,11 @@ func TestExistingSandboxWithoutCredentialExplainsRecreation(t *testing.T) {
 	if choice.Note != "credential unavailable under your policy" {
 		t.Fatalf("specific model note was hidden: %q", choice.Note)
 	}
+	delete(ta.env, EnvBedrockToken)
+	choice = ta.sandboxLLM(spec, &sb, &runLaunch{ModelNote: "no model credential found (no key then)"})
+	if choice.Note != "no model credential found (no key then)" {
+		t.Fatalf("saved no-key note disappeared when no key is available: %q", choice.Note)
+	}
 }
 
 func TestRunLLMFromConfig(t *testing.T) {

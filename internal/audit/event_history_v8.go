@@ -1435,7 +1435,14 @@ func projectedCompatibilityDetails(payload map[string]any, fallback, connector s
 		if holder := projectedCompatibilityString(payload, "defenseclaw.sandbox.slot.holder_account"); holder != "" {
 			details += "; holder account " + holder
 		}
-		if recovery := projectedCompatibilityString(payload, "defenseclaw.sandbox.slot.recovery"); recovery != "" {
+		recovery := projectedCompatibilityString(payload, "defenseclaw.sandbox.slot.recovery")
+		if recovery == "" && reason == "account_busy" &&
+			projectedCompatibilityString(payload, "defenseclaw.sandbox.slot.holder_account") != "" {
+			// An older projected record can lack advice. Construct the fixed
+			// action from its projected holder, never the raw record.
+			recovery = "Ask the account holding the slot to stop their sandboxes or use another host"
+		}
+		if recovery != "" {
 			details += "; " + recovery
 		}
 		return details

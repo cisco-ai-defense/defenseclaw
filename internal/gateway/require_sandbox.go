@@ -18,6 +18,8 @@ package gateway
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -195,7 +197,9 @@ func sandboxSlotRegistrationActive(reg sandboxreg.Registration, now time.Time) b
 
 // A restricted process table can hide the UID of a reachable listener.
 // The trusted registration store identifies a holder only when exactly one
-// other account has an effective live or pending managed sandbox.
+// other account has an effective live or pending managed sandbox and the
+// caller has none. A caller's registration makes an unseen listener
+// ambiguous: an old registration from another account cannot name its owner.
 var sandboxSlotRegisteredOther = func(a *APIServer, ownUID int) (int, bool, error) {
 	auth, err := a.sandboxAuth()
 	if err != nil {
@@ -216,11 +220,15 @@ var sandboxSlotRegisteredOther = func(a *APIServer, ownUID int) (int, bool, erro
 	}
 	holder := 0
 	for _, reg := range regs {
-		if reg.UID <= 0 || reg.UID == ownUID {
+		if reg.UID <= 0 {
 			continue
 		}
 		if !sandboxSlotRegistrationActive(reg, now) {
 			continue
+		}
+		if reg.UID == ownUID {
+			holder = 0
+			break
 		}
 		if holder != 0 && holder != reg.UID {
 			holder = 0
@@ -281,32 +289,52 @@ type requireSandboxOutcome struct {
 
 type requireSandboxAlertSessions struct {
 	sync.Mutex
-	seen map[string]time.Time
+	seen      map[[sha256.Size]byte]time.Time
+	lastSweep time.Time
 }
 
-// first returns true once per verified caller, connector and session each
-// day. Some hooks do not supply a session id; their fallback is one notice
-// per day.
-// Old entries are removed on the next alert, without a background worker.
-func (s *requireSandboxAlertSessions) first(caller, connector, session string) bool {
+func requireSandboxAlertKey(parts ...string) [sha256.Size]byte {
+	h := sha256.New()
+	var length [8]byte
+	for _, part := range parts {
+		binary.LittleEndian.PutUint64(length[:], uint64(len(part)))
+		_, _ = h.Write(length[:])
+		_, _ = h.Write([]byte(part))
+	}
+	var key [sha256.Size]byte
+	copy(key[:], h.Sum(nil))
+	return key
+}
+
+// first returns true once per verified caller, connector, session, reason
+// and holder each day. A newly confirmed or changed holder needs a fresh
+// administrator record. Some hooks do not supply a session id; their
+// fallback is one notice per reason and holder each day.
+// Old entries are swept on a later alert, at most once per minute.
+func (s *requireSandboxAlertSessions) first(caller, connector, session, reason, holder string) bool {
 	now := time.Now().UTC()
 	if session == "" {
 		session = "day:" + now.Format("2006-01-02")
 	}
-	key := caller + "\x00" + connector + "\x00" + session
+	key := requireSandboxAlertKey(caller, connector, session, reason, holder)
 	s.Lock()
 	defer s.Unlock()
 	if seen, ok := s.seen[key]; ok && now.Sub(seen) <= 24*time.Hour {
 		return false
 	}
-	if s.seen == nil || len(s.seen) >= 4096 {
-		s.seen = make(map[string]time.Time)
-	} else {
+	if s.seen == nil {
+		s.seen = make(map[[sha256.Size]byte]time.Time)
+	}
+	// Retain every live key: clearing a full map could repeat an alert for
+	// the same session. A fixed-size digest bounds the cost of each key,
+	// and the sweep bounds retention to the 24-hour notice window.
+	if now.Sub(s.lastSweep) >= time.Minute {
 		for k, seen := range s.seen {
 			if now.Sub(seen) > 24*time.Hour {
 				delete(s.seen, k)
 			}
 		}
+		s.lastSweep = now
 	}
 	s.seen[key] = now
 	return true
@@ -658,7 +686,7 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 			}
 			if registered {
 				account := sandboxSlotAccountName(holder)
-				recovery := "Ask " + account + " to stop their sandboxes or use another host"
+				recovery := "Ask the account holding the slot to stop their sandboxes or use another host"
 				why := "account " + account + " holds this host's sandbox slot; ask " + account + " to stop their sandboxes or use another host"
 				if strings.TrimSpace(floor.WhenUnavailable) == config.OpenShellWhenUnavailableAlert {
 					return requireSandboxOutcome{Outcome: requireSandboxAlert, Why: why, Code: sandboxAccountBusyCode, Profile: decision,

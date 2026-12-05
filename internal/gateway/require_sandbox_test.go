@@ -348,14 +348,36 @@ func TestRequireSandboxClaudeAlertVisibleOnFirstPrompt(t *testing.T) {
 
 func TestRequireSandboxAlertSessionExpires(t *testing.T) {
 	s := &requireSandboxAlertSessions{}
-	if !s.first("caller", "claudecode", "session") || s.first("caller", "claudecode", "session") {
+	if !s.first("caller", "claudecode", "session", "no_docker", "") ||
+		s.first("caller", "claudecode", "session", "no_docker", "") {
 		t.Fatal("the current session should receive one alert")
 	}
+	if !s.first("caller", "claudecode", "session", sandboxAccountBusyCode, "sandbox-holder") {
+		t.Fatal("a changed reason and verified holder should receive a new alert")
+	}
+	if !s.first("caller", "claudecode", "session", sandboxAccountBusyCode, "new-holder") {
+		t.Fatal("a changed verified holder should receive a new alert")
+	}
 	s.Lock()
-	s.seen["caller\x00claudecode\x00session"] = time.Now().Add(-25 * time.Hour)
+	s.seen[requireSandboxAlertKey("caller", "claudecode", "session", "no_docker", "")] = time.Now().Add(-25 * time.Hour)
 	s.Unlock()
-	if !s.first("caller", "claudecode", "session") {
+	if !s.first("caller", "claudecode", "session", "no_docker", "") {
 		t.Fatal("a reused session id hid the next day's alert")
+	}
+}
+
+func TestRequireSandboxAlertSessionCapacityKeepsLiveKeys(t *testing.T) {
+	s := &requireSandboxAlertSessions{}
+	if !s.first("caller", "codex", "original", "no_docker", "") {
+		t.Fatal("first alert was suppressed")
+	}
+	for i := 0; i < 4096; i++ {
+		if !s.first("caller", "codex", fmt.Sprintf("other-%d", i), "no_docker", "") {
+			t.Fatalf("new session %d was suppressed", i)
+		}
+	}
+	if s.first("caller", "codex", "original", "no_docker", "") {
+		t.Fatal("capacity reset repeated an alert within the same session")
 	}
 }
 
@@ -427,6 +449,67 @@ func TestRequireSandboxHiddenSlotNamesRegisteredHolder(t *testing.T) {
 	if out["action"] != "block" || !strings.Contains(fmt.Sprint(out["reason"]), "sandbox-holder") ||
 		!strings.Contains(fmt.Sprint(out["reason"]), "stop their sandboxes") {
 		t.Fatalf("hidden managed listener refusal = %v", out)
+	}
+}
+
+func TestRequireSandboxHiddenSlotDoesNotBlameOtherWhenCallerRegistered(t *testing.T) {
+	api, _ := requireSandboxTestAPI(t, "", "claudecode")
+	auth, err := api.sandboxAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, uid := range []int{1001, 5002} {
+		id, err := sandboxreg.NewID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := auth.store.Create(uid, sandboxreg.Registration{ID: id, SubjectKey: "fixture", Connector: "claudecode"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if holder, known, err := sandboxSlotRegisteredOther(api, 1001); err != nil || known || holder != 0 {
+		t.Fatalf("caller and another account both registered: holder=%d known=%v err=%v; should not name the other account", holder, known, err)
+	}
+}
+
+func TestRequireSandboxAlertReemitsWhenHolderBecomesKnown(t *testing.T) {
+	missing, busy := true, false
+	useSandboxAvailability(t, func(string, int) sandboxDeviceAccess {
+		if missing {
+			return sandboxDevicesMissing("", 0)
+		}
+		return sandboxDevicesUsable("", 0)
+	})
+	oldHolder, oldAccount, oldRegistered := sandboxSlotHolder, sandboxAccountNow, sandboxSlotRegistered
+	sandboxSlotHolder = func(int) (int, bool) {
+		if busy {
+			return 5002, true
+		}
+		return 0, false
+	}
+	sandboxAccountNow = func(int) (string, error) { return "sandbox-holder", nil }
+	sandboxSlotRegistered = func(*APIServer, int) (bool, error) { return true, nil }
+	t.Cleanup(func() {
+		sandboxSlotHolder, sandboxAccountNow, sandboxSlotRegistered = oldHolder, oldAccount, oldRegistered
+	})
+	oldRecord := recordRequireSandbox
+	var records []requireSandboxRecord
+	recordRequireSandbox = func(_ context.Context, _ *APIServer, rec requireSandboxRecord) { records = append(records, rec) }
+	t.Cleanup(func() { recordRequireSandbox = oldRecord })
+	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, "codex")
+	hook := requireSandboxHooks[1]
+	project := requireSandboxProject(t)
+	if out := postRequireSandboxHook(t, api, hook, project, nil, nil); out["action"] != "allow" {
+		t.Fatalf("first alert = %v", out)
+	}
+	missing, busy = false, true
+	hook.body = strings.Replace(hook.body, `"tool_use_id":"u1"`, `"tool_use_id":"u2"`, 1)
+	if out := postRequireSandboxHook(t, api, hook, project, nil, nil); out["action"] != "allow" {
+		t.Fatalf("second alert = %v", out)
+	}
+	if len(records) != 2 || records[0].Reason != "no_docker" || records[1].Reason != sandboxAccountBusyCode ||
+		records[1].HolderAccount != "sandbox-holder" {
+		t.Fatalf("changed alert was hidden: %+v", records)
 	}
 }
 

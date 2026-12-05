@@ -6947,16 +6947,16 @@ attributes:
 - id: defenseclaw.sandbox.slot.recovery
   type: string
   brief: Advice for clearing an occupied managed sandbox slot
-  examples: [Ask the holder to stop their sandboxes or use another host]
+  examples: [Ask the account holding the slot to stop their sandboxes or use another host]
   stability: stable
   owner: defenseclaw
-  field_class: reason
-  sensitivity: sensitive
-  cardinality: bounded
+  field_class: metadata
+  sensitivity: safe
+  cardinality: low
   normalization:
-    id: redacted-content-v1
+    id: bounded-v1
     overrides: {max_utf8_bytes: 512}
-    notes: Gateway-owned advice with a sanitized account name, never a metric label
+    notes: Fixed gateway-owned advice with no account identifier, never a metric label
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.sandbox.decision.stored
   type: boolean

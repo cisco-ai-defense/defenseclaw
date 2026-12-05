@@ -793,7 +793,8 @@ type SandboxHostRunUnavailableEvent struct {
 	Allowed bool
 	Rule    string
 	// A confirmed one-account slot holder and the action that clears it.
-	// Only the administrator's unavailable/alert record carries these.
+	// The administrator's unavailable record carries these for a refusal
+	// or an allowed alert.
 	HolderAccount string
 	Recovery      string
 	Timestamp     time.Time

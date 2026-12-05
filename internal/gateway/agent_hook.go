@@ -1241,7 +1241,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				caller = userName
 			}
 			sandboxGate.Notice = a.requireSandboxAlerts.first(caller, config.NormalizeConnectorName(connectorName),
-				firstNonEmpty(req.SessionID, req.RootSessionID, req.AgentID))
+				firstNonEmpty(req.SessionID, req.RootSessionID, req.AgentID), sandboxGate.Code, sandboxGate.HolderAccount)
 		}
 		if sandboxGate.Notice && (resp.Action == "allow" || resp.Action == "alert") {
 			a.requireSandboxEmit(ctx, connectorName, sandboxGate)

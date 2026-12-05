@@ -334,6 +334,9 @@ func (a *App) sandboxLLM(spec *harness.Spec, sb *sandboxapi.Sandbox, run *runLau
 		}
 	}
 	if id == "" {
+		if run != nil {
+			return llmChoice{Note: run.ModelNote}
+		}
 		return llmChoice{}
 	}
 	cp, err := spec.CredentialProfile(id, sb.Launch.BedrockRegion)

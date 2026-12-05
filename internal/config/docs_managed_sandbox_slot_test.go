@@ -44,4 +44,16 @@ func TestManagedSandboxDocsStateOneAccountSlotAndRecovery(t *testing.T) {
 	if strings.Contains(string(reference), "and name no one") || !strings.Contains(string(reference), "name that account and ask it to stop its sandboxes") {
 		t.Error("sandbox CLI reference does not describe the named busy-slot refusal")
 	}
+	telemetry, err := os.ReadFile(filepath.Join("..", "..", "docs-site", "content", "docs", "observability", "sandbox-telemetry.mdx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, phrase := range []string{
+		"The administrator record carries `defenseclaw.sandbox.slot.holder_account` and `defenseclaw.sandbox.slot.recovery`",
+		"A new holder or reason gets a new alert",
+	} {
+		if !strings.Contains(string(telemetry), phrase) {
+			t.Errorf("sandbox telemetry page omits %q", phrase)
+		}
+	}
 }
