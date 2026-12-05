@@ -40,6 +40,10 @@ func TestCopyStripAbbreviationKeepsLinkedDestinationWalk(t *testing.T) {
 		{"dynamic attached long suffix before target", "cp --su\"$TAIL\" -t out authorized_key*", true},
 		{"dynamic attached clustered suffix before target", "cp -bS\"$USER\" -t out authorized_key*", true},
 		{"two dynamic attached suffixes before target", "cp -S\"$A\" -S\"$B\" -t out authorized_key*", true},
+		{"seven dynamic suffixes before attached short target", "cp -S\"$A\" -S\"$B\" -S\"$C\" -S\"$D\" -S\"$E\" -S\"$F\" -S\"$G\" -tout authorized_key*", true},
+		{"seven dynamic suffixes before attached long target", "cp -S\"$A\" -S\"$B\" -S\"$C\" -S\"$D\" -S\"$E\" -S\"$F\" -S\"$G\" --target-directory=out authorized_key*", true},
+		{"seven dynamic suffixes with flag before attached short target", "cp -S\"$A\" -S\"$B\" -S\"$C\" -S\"$D\" -S\"$E\" -S\"$F\" -f -S\"$G\" -tout authorized_key*", true},
+		{"seven dynamic suffixes with flag before attached long target", "cp -S\"$A\" -S\"$B\" -S\"$C\" -S\"$D\" -S\"$E\" -S\"$F\" -f -S\"$G\" --target-directory=out authorized_key*", true},
 		{"dynamic attached target keeps out as source", "cp -t\"$DST\" authorized_key* out", false},
 	} {
 		t.Run(row.name, func(t *testing.T) {

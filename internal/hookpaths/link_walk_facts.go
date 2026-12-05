@@ -176,11 +176,16 @@ func addCopyChildLinkFacts(file *syntax.File, cwd, home string, facts map[string
 			}
 		}
 		if overflow {
-			// More than six uncertain suffixes can name at most one of the
-			// static words as a destination. Keep every such child walk.
+			// More than six uncertain suffixes can place a destination at
+			// any static word, including a value attached to -t or
+			// --target-directory. Keep each possible child walk.
 			for index, arg := range args {
 				if _, static := StaticWord(arg, home); static {
 					directories[texts[index]] = struct{}{}
+					_, attached, _ := actionfacts.CopyOperandRoles("cp", []string{texts[index]})
+					if attached != "" {
+						directories[attached] = struct{}{}
+					}
 				}
 			}
 		}
