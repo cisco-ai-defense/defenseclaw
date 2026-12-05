@@ -130,8 +130,22 @@ func TestBoxDeleteStopsOwnedReadyScopeBeforeRemovingState(t *testing.T) {
 				if _, err := os.Lstat(layout); err != nil {
 					t.Fatalf("failed stop removed layout: %v", err)
 				}
+				loaded := store.loadAll()
+				if loaded.unavailable || len(loaded.records) != 1 ||
+					loaded.records[0].ScopeNonce != rec.ScopeNonce ||
+					loaded.records[0].ScopeInvocation != rec.ScopeInvocation {
+					t.Fatal("failed scope stop lost its durable identity")
+				}
 			} else if err != nil || got == nil || !got.Deleted || r.Holds(rec.Name) != backend.NotHeld {
 				t.Fatalf("verified stop did not delete: response=%+v err=%v", got, err)
+			} else {
+				if _, err := os.Lstat(layout); !os.IsNotExist(err) {
+					t.Fatalf("deleted layout remained: %v", err)
+				}
+				loaded := store.loadAll()
+				if loaded.unavailable || len(loaded.records) != 0 {
+					t.Fatal("deleted Box record remained durable")
+				}
 			}
 		})
 	}
@@ -188,11 +202,42 @@ func TestBoxDeleteRetainsUnprovenScopeIdentity(t *testing.T) {
 	r.records[rec.Name] = rec
 	r.mu.Unlock()
 	if _, err := r.Delete(context.Background(), rec.Name, sandboxapi.DeleteRequest{}); err == nil ||
-		stops != 1 || r.Holds(rec.Name) == backend.NotHeld {
+		stops != 1 || r.Holds(rec.Name) != backend.Unavailable {
 		t.Fatalf("unproven Box scope identity was released: %v", err)
 	}
 	loaded := store.loadAll()
 	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].ScopeNonce != rec.ScopeNonce {
 		t.Fatal("ambiguous Box scope identity was not durably retained")
+	}
+}
+
+func TestBoxDeleteRecoveredUncertainScopeRefusesBeforeAnotherStop(t *testing.T) {
+	store := testRecordStore(t)
+	rec := testRecord("alpha", "bx-000000000036")
+	rec.Phase = "uncertain"
+	rec.ScopeNonce = "00000000000000000000000000000001"
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	stops := 0
+	r, err := New(Options{DataDir: store.dataDir, scopeStopper: func(_ context.Context, id, nonce, invocation string) error {
+		stops++
+		if id != rec.ID || nonce != rec.ScopeNonce || invocation != "" {
+			t.Fatal("recovery tried to stop another scope")
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stops != 1 || r.Holds(rec.Name) != backend.Unavailable {
+		t.Fatal("recovered uncertain scope was not quarantined")
+	}
+	if _, err := r.Delete(context.Background(), rec.Name, sandboxapi.DeleteRequest{}); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) || stops != 1 {
+		t.Fatalf("Delete retried an ambiguous scope: stops=%d err=%v", stops, err)
+	}
+	loaded := store.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].ScopeNonce != rec.ScopeNonce {
+		t.Fatal("Delete released a recovered ambiguous scope")
 	}
 }
