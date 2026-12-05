@@ -16,23 +16,19 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/credplan"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
-const boxHelperCredentialTTL = 15 * time.Minute
-
 // Secret values stay in this process. A restarted daemon requires a new
 // StartRequest credential before it can begin another session.
 type activeSecretSession struct {
-	name      string
-	id        string
-	token     string
-	values    map[string]string
-	expiresAt time.Time
+	name   string
+	id     string
+	token  string
+	values map[string]string
 }
 
 type secretState struct {
@@ -103,7 +99,7 @@ func (r *Runtime) beginSecretSession(name string, values map[string]string) (str
 		copyValues[key] = value
 	}
 	r.secrets[rec.ID] = activeSecretSession{name: name, id: rec.ID, token: token,
-		values: copyValues, expiresAt: time.Now().Add(boxHelperCredentialTTL)}
+		values: copyValues}
 	return file, nil
 }
 
@@ -136,10 +132,6 @@ func (r *Runtime) ResolveBoxSecret(ctx context.Context, token, id, name string) 
 	defer r.secretMu.Unlock()
 	session, ok := r.secrets[id]
 	if !ok || subtle.ConstantTimeCompare([]byte(token), []byte(session.token)) != 1 {
-		return "", false, nil
-	}
-	if !time.Now().Before(session.expiresAt) {
-		delete(r.secrets, id)
 		return "", false, nil
 	}
 	value, ok := session.values[name]

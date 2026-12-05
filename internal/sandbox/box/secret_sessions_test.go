@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
@@ -40,6 +39,44 @@ func TestBoxSecretSessionRejectsGatewayMasterAlias(t *testing.T) {
 	}
 	if _, err := os.Lstat(rt.helperCredentialPath(rec.ID)); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal("conflicting helper capability reached disk")
+	}
+}
+
+func TestBoxModelCredentialLivesUntilSessionRevocation(t *testing.T) {
+	store := testRecordStore(t)
+	rec := testRecord("alpha", "bx-000000000024")
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	r, err := New(Options{DataDir: store.dataDir,
+		AuditSecret: func(context.Context, string, string, string) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const value = "fixture-model-value"
+	file, err := r.beginSecretSession(rec.Name, map[string]string{"ANTHROPIC_API_KEY": value})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.secretMu.Lock()
+	_, active := r.secrets[rec.ID]
+	r.secretMu.Unlock()
+	if !active {
+		t.Fatal("active Box session was not registered")
+	}
+	got, ok, err := r.ResolveBoxSecret(context.Background(), string(token), rec.ID, "ANTHROPIC_API_KEY")
+	if err != nil || !ok || got != value {
+		t.Fatalf("active Box credential expired mid-session: ok=%t err=%v", ok, err)
+	}
+	if err := r.revokeSecretSession(rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := r.ResolveBoxSecret(context.Background(), string(token), rec.ID, "ANTHROPIC_API_KEY"); err != nil || ok || got != "" {
+		t.Fatal("revoked Box credential answered")
 	}
 }
 
@@ -116,13 +153,8 @@ func TestBoxSecretSessionIsScopedAuditedAndRevoked(t *testing.T) {
 		t.Fatal("audit failure disclosed a credential")
 	}
 	auditFails = false
-	rt.secretMu.Lock()
-	expired := rt.secrets[rec.ID]
-	expired.expiresAt = time.Now().Add(-time.Second)
-	rt.secrets[rec.ID] = expired
-	rt.secretMu.Unlock()
-	if got, ok, err := rt.ResolveBoxSecret(context.Background(), token, rec.ID, "ANTHROPIC_API_KEY"); err != nil || ok || got != "" {
-		t.Fatal("expired helper credential answered")
+	if got, ok, err := rt.ResolveBoxSecret(context.Background(), token, rec.ID, "ANTHROPIC_API_KEY"); err != nil || !ok || got != value {
+		t.Fatal("active helper credential became unavailable")
 	}
 	if err := rt.revokeSecretSession(rec.ID); err != nil {
 		t.Fatal(err)
