@@ -101,6 +101,10 @@ func (r *Runtime) Stop(ctx context.Context, name string) (*sandboxapi.Sandbox, e
 		r.mu.Unlock()
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box state cannot be read safely")
 	}
+	if r.activeCreates[name] != "" {
+		r.mu.Unlock()
+		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "Box launch is still in progress")
+	}
 	rec := r.records[name]
 	if rec == nil {
 		r.mu.Unlock()

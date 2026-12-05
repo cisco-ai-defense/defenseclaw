@@ -26,9 +26,9 @@ func removableBoxPhase(phase string, allowProvenStopped bool) bool {
 	return phase == "creating" || allowProvenStopped && (phase == "stopped" || phase == "error")
 }
 
-// removeBoxRecord is the durable deletion boundary for both an abandoned
-// creation and a stopped sandbox. The caller decides whether a stopped record
-// is eligible; the scope identity must be absent in either case.
+// removeBoxRecord is the durable deletion boundary for an abandoned creation
+// or a record whose scope was proven stopped. The caller decides which phases
+// are eligible; the scope identity must be absent in every case.
 func (r *Runtime) removeBoxRecord(name string, allowProvenStopped bool) error {
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
