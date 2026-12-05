@@ -46,6 +46,9 @@ func TestCopyOperandRolesDestination(t *testing.T) {
 		{"strip-program-consumes-double-dash", []string{"--strip-program", "--", "-t", "d", "a"}, 3, "", []bool{true, true, true, false, false}},
 		{"abbreviated-strip-program-consumes-double-dash", []string{"--strip-p", "--", "-t", "d", "a"}, 3, "", []bool{true, true, true, false, false}},
 		{"strip-dash-abbreviation-consumes-double-dash", []string{"--strip-", "--", "-t", "d", "a"}, 3, "", []bool{true, true, true, false, false}},
+		{"install-mode-abbreviation-consumes-target-looking-value", []string{"--mo", "-t", "a", "d"}, 3, "", []bool{true, true, false, false}},
+		{"install-one-letter-mode-abbreviation-consumes-target-looking-value", []string{"--m", "-t", "a", "d"}, 3, "", []bool{true, true, false, false}},
+		{"install-mode-attached-value", []string{"--mo=-t", "a", "d"}, 2, "", []bool{true, false, false}},
 		{"cp-strip-dash-keeps-double-dash-terminator", []string{"--strip-", "--", "-t", "x", "a", "out"}, 5, "", []bool{true, true, false, false, false, false}},
 		{"strip-flag-keeps-double-dash-terminator", []string{"--strip", "--", "-t", "d"}, 3, "", []bool{true, true, false, false}},
 		{"single-dash-is-an-operand", []string{"-", "d"}, 1, "", []bool{false, false}},
@@ -54,7 +57,7 @@ func TestCopyOperandRolesDestination(t *testing.T) {
 	for _, row := range rows {
 		program := "cp"
 		switch row.name {
-		case "strip-program-consumes-double-dash", "abbreviated-strip-program-consumes-double-dash", "strip-dash-abbreviation-consumes-double-dash":
+		case "strip-program-consumes-double-dash", "abbreviated-strip-program-consumes-double-dash", "strip-dash-abbreviation-consumes-double-dash", "install-mode-abbreviation-consumes-target-looking-value", "install-one-letter-mode-abbreviation-consumes-target-looking-value", "install-mode-attached-value":
 			program = "install"
 		}
 		word, attached, options := CopyOperandRoles(program, row.words)

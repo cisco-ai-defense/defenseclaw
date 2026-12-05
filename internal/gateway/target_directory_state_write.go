@@ -616,13 +616,14 @@ func targetDirectoryValuedOption(program, word string) bool {
 		if len(name) >= 2 && strings.HasPrefix("suffix", name) {
 			return true
 		}
+		programName := strings.ToLower(program[strings.LastIndexAny(program, `\/`)+1:])
+		programName = strings.TrimSuffix(programName, ".exe")
 		for _, valued := range []string{"mode", "owner", "group"} {
-			if len(name) >= 3 && strings.HasPrefix(valued, name) {
+			if (programName == "install" || len(name) >= 3) &&
+				strings.HasPrefix(valued, name) {
 				return true
 			}
 		}
-		programName := strings.ToLower(program[strings.LastIndexAny(program, `\/`)+1:])
-		programName = strings.TrimSuffix(programName, ".exe")
 		if programName == "install" && len(name) >= len("strip-") && strings.HasPrefix("strip-program", name) {
 			return true
 		}

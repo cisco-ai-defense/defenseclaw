@@ -29,3 +29,17 @@ func TestCopyProgramStripOptionKeepsStateWriteSource(t *testing.T) {
 		})
 	}
 }
+
+func TestInstallModeAbbreviationConsumesNextWord(t *testing.T) {
+	for _, word := range []string{"--m", "--mo", "--o", "--g"} {
+		if !targetDirectoryValuedOption("install", word) {
+			t.Errorf("install %s must consume the following word", word)
+		}
+		if targetDirectoryValuedOption("cp", word) {
+			t.Errorf("cp %s must not use install's abbreviated value option", word)
+		}
+	}
+	if targetDirectoryValuedOption("install", "--mo=-t") {
+		t.Error("attached mode value must not consume another word")
+	}
+}

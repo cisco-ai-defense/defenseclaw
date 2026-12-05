@@ -94,7 +94,7 @@ func copyOptionConsumesNext(program, word string) bool {
 			return true
 		}
 		for _, option := range []string{"mode", "owner", "group"} {
-			if len(name) >= 3 && strings.HasPrefix(option, name) {
+			if (copyProgramIsInstall(program) || len(name) >= 3) && name != "" && strings.HasPrefix(option, name) {
 				return true
 			}
 		}

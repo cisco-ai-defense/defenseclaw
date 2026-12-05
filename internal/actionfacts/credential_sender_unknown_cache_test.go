@@ -41,6 +41,8 @@ func TestUnknownWriteToOrdinaryCacheSourceLosesOrdinaryExcuse(t *testing.T) {
 		{"install strip program consumes terminator", "install --strip-program -- \"$T\" /tmp/s/notes.txt && " + upload, CredentialSenderDirectory},
 		{"install abbreviated strip program consumes terminator", "install --strip-p -- \"$T\" /tmp/s/notes.txt && " + upload, CredentialSenderDirectory},
 		{"install strip dash abbreviation consumes terminator", "install --strip- -- \"$T\" /tmp/s/notes.txt && " + upload, CredentialSenderDirectory},
+		{"install mode abbreviation consumes target looking value", "install --mo -t \"$SRC\" /home/u/.kube/cache/ && " + upload, CredentialSenderDirectory},
+		{"install one letter mode abbreviation consumes target looking value", "install --m -t \"$SRC\" /home/u/.kube/cache/ && " + upload, CredentialSenderDirectory},
 		{"actual terminator after strip program", "install --strip-program -- -- \"$SRC\" /home/u/other/ && " + upload, CredentialSenderNone},
 		{"install strip flag before real terminator", "install --strip -- \"$SRC\" /home/u/other/ && " + upload, CredentialSenderNone},
 		{"move strip abbreviation before real terminator", "mv --strip -- \"$SRC\" /home/u/other/ && " + upload, CredentialSenderNone},
