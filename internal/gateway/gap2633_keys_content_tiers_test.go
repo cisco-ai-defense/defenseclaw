@@ -57,6 +57,7 @@ func TestGAP2633KeysContentIntoAFileKeepsItsTierAnswer(t *testing.T) {
 		{"exec > f.txt; cat KEYS", "alert-per-user"},
 		{"exec $MISSING >f.txt; cat KEYS", "alert-per-user"},
 		{"false() { true; }; false && eval 'exec >f.txt'; cat KEYS", "block"},
+		{"echo() { false() { true; }; }; echo hi; false && eval 'exec >f.txt'; cat KEYS", "block"},
 		{"for i in 1 2; do false && eval 'exec >f.txt'; false() { true; }; done; cat KEYS", "block"},
 		{"command -- exec >f.txt; cat KEYS", "alert-per-user"},
 		{"command -p -- exec >f.txt; cat KEYS", "alert-per-user"},
