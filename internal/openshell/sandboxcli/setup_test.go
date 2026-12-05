@@ -1742,7 +1742,7 @@ func TestSetupCredentialFollowsOpenShellLLM(t *testing.T) {
 		not       []string
 	}{
 		{"provider without its key", "bedrock", map[string]string{"ANTHROPIC_API_KEY": "k"}, claude,
-			"model credential none found: runs are refused until you set AWS_BEARER_TOKEN_BEDROCK (openshell.llm bedrock; `--llm auto` overrides it for one run)",
+			"model credential none found: runs are refused until you configure AWS credentials on this host (AWS_PROFILE or the default credential chain) (openshell.llm bedrock; `--llm auto` overrides it for one run)",
 			[]string{"log in inside the sandbox", "ANTHROPIC_API_KEY"}},
 		{"claude-oauth without its token", "claude-oauth", map[string]string{"ANTHROPIC_API_KEY": "k"}, claude,
 			"model credential none found: runs are refused until you set CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token` (openshell.llm claude-oauth;",

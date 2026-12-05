@@ -137,6 +137,13 @@ func TestOfflineRuntimeDefaultsFollowGatewayRelease(t *testing.T) {
 	}
 }
 
+func TestOfflineRuntimePrereleaseTagsMatchGateway(t *testing.T) {
+	_, supervisor, sandbox := configuredImageRefsForRelease(nil, "0.1.9-pre.1")
+	if supervisor != "ghcr.io/nvidia/openshell/supervisor:0.1.9-pre.1" || sandbox != "ghcr.io/nvidia/openshell/sandbox:0.1.9-pre.1" {
+		t.Fatalf("prerelease runtime defaults = %s, %s", supervisor, sandbox)
+	}
+}
+
 func TestUpgradeChecksTargetReleaseOnInternalRegistry(t *testing.T) {
 	ta := newTestApp(t, "")
 	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.internal/openshell"

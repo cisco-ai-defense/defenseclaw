@@ -74,7 +74,7 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 			if imageCfg.RegistryPrefix == "" && imageCfg.Supervisor == "" && imageCfg.SandboxRuntime == "" {
 				return st.RuntimeImages(release), policy
 			}
-			version := release.Release().String()
+			version := release.String()
 			images := []string{imageCfg.ResolveRef(imageCfg.Supervisor, "ghcr.io/nvidia/openshell/supervisor:"+version)}
 			if st.DockerImageSettings().SupervisorBin == "" {
 				images = append(images, imageCfg.ResolveRef(imageCfg.SandboxRuntime, "ghcr.io/nvidia/openshell/sandbox:"+version))

@@ -55,12 +55,12 @@ func configuredImageRefsForRelease(cfg *config.Config, runningRelease string) (b
 	var i config.OpenShellImageConfig
 	release := openshell.InstallerVersion
 	if v, err := openshell.ParseVersion(runningRelease); err == nil {
-		release = v.Release().String()
+		release = v.String()
 	}
 	if cfg != nil {
 		i = cfg.OpenShell.Image
 		if v, err := openshell.ParseVersion(cfg.Enterprise.OpenShell.Version); err == nil {
-			release = v.Release().String()
+			release = v.String()
 		}
 	}
 	return i.ResolveRef(i.Base, openshell.DefaultBaseImage),
