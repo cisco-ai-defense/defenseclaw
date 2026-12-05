@@ -1892,7 +1892,10 @@ type GuardrailConfig struct {
 	DetectionStrategy           string `mapstructure:"detection_strategy"            yaml:"detection_strategy,omitempty"`
 	DetectionStrategyPrompt     string `mapstructure:"detection_strategy_prompt"     yaml:"detection_strategy_prompt,omitempty"`
 	DetectionStrategyCompletion string `mapstructure:"detection_strategy_completion" yaml:"detection_strategy_completion,omitempty"`
+	DetectionStrategyToolResult string `mapstructure:"detection_strategy_tool_result" yaml:"detection_strategy_tool_result,omitempty"`
 	DetectionStrategyToolCall   string `mapstructure:"detection_strategy_tool_call"  yaml:"detection_strategy_tool_call,omitempty"`
+	// Optional probability cutoff for the dedicated semantic tool-response scan.
+	SemanticToolResultThreshold *float64 `mapstructure:"semantic_tool_result_threshold" yaml:"semantic_tool_result_threshold,omitempty"`
 	// Cascade is guardrail.cascade (cascade.go): what each layer of the
 	// cascade does with its outcome, the unknown tier, lane switches
 	// (cascade.lanes.effects, cascade.lanes.secret_flow, cascade_lanes.go), the
@@ -2395,6 +2398,9 @@ func (g *GuardrailConfig) Validate() error {
 	}
 	if err := validateGuardrailLevel("guardrail.alert_at", g.AlertAt); err != nil {
 		return err
+	}
+	if threshold := g.SemanticToolResultThreshold; threshold != nil && !(*threshold >= 0 && *threshold <= 1) {
+		return fmt.Errorf("guardrail.semantic_tool_result_threshold must be between 0 and 1")
 	}
 	// Per-connector overrides, in sorted order for deterministic errors.
 	names := make([]string, 0, len(g.Connectors))
@@ -3221,6 +3227,38 @@ func loadConfigSourceChecked(
 	return loadConfigSourceCheckedWithLayout(configFile, sourceBytes, publishProvenance, enforceManagedTrust, checkPolicyInputs, "", runtime.GOOS)
 }
 
+// validateSemanticToolResultThresholdSource checks the YAML type before
+// Viper's case-insensitive, weakly typed decoder can convert true to 1.
+func validateSemanticToolResultThresholdSource(raw []byte) error {
+	document, err := sourceYAMLNode(raw)
+	root := v8DocumentRoot(document)
+	if err != nil || root == nil || root.Kind != yaml.MappingNode {
+		return nil // the existing loader reports malformed YAML
+	}
+	const field = "semantic_tool_result_threshold"
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		key := root.Content[i].Value
+		if strings.EqualFold(key, "guardrail."+field) {
+			return fmt.Errorf("guardrail.%s must be nested under guardrail", field)
+		}
+		guardrail := root.Content[i+1]
+		if !strings.EqualFold(key, "guardrail") || guardrail.Kind != yaml.MappingNode {
+			continue
+		}
+		for j := 0; j+1 < len(guardrail.Content); j += 2 {
+			if !strings.EqualFold(guardrail.Content[j].Value, field) {
+				continue
+			}
+			switch guardrail.Content[j+1].ShortTag() {
+			case "!!int", "!!float", "!!null":
+			default:
+				return fmt.Errorf("guardrail.%s must be a YAML number between 0 and 1", field)
+			}
+		}
+	}
+	return nil
+}
+
 func loadConfigSourceCheckedWithLayout(
 	configFile string, sourceBytes []byte,
 	publishProvenance, enforceManagedTrust, checkPolicyInputs bool,
@@ -3282,6 +3320,10 @@ func loadConfigSourceCheckedWithLayout(
 			}
 			return nil, fmt.Errorf("config: managed_enterprise config trust check failed: %w", err)
 		}
+	}
+
+	if err := validateSemanticToolResultThresholdSource(sourceBytes); err != nil {
+		return nil, err
 	}
 
 	viper.SetConfigFile(configFile)
@@ -3463,6 +3505,12 @@ func loadConfigSourceCheckedWithLayout(
 			ReportConfigLoadError(context.Background(), "guardrail_invalid")
 		}
 		return nil, fmt.Errorf("config: guardrail: %w", err)
+	}
+	if cfg.Guardrail.DetectionStrategyToolResult != "" && targetGOOS != "linux" && targetGOOS != "darwin" {
+		if ReportConfigLoadError != nil {
+			ReportConfigLoadError(context.Background(), "guardrail_invalid")
+		}
+		return nil, fmt.Errorf("config: guardrail.detection_strategy_tool_result is unsupported on %s; remove this setting or use Linux or macOS", targetGOOS)
 	}
 	if err := cfg.DecisionModel.Validate(); err != nil {
 		if ReportConfigLoadError != nil {

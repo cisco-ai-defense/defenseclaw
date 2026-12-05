@@ -69,7 +69,7 @@ func isToolResultDirection(direction string) bool {
 // one tool output. scanRaw false (managed enterprise) skips the raw rule scan
 // as messageRuleFindings does; the view and the structural checks still run.
 func toolResultRuleFindings(generation *compiledRulePackCategories, content string, scope ruleContentScope, scanRaw bool) []RuleFinding {
-	return toolResultChecks(generation, content, "message", scope, scanRaw, false)
+	return toolResultChecks(generation, content, "message", scope, scanRaw, false, false)
 }
 
 // toolResponseEndpointFindings is toolResultRuleFindings for the generic
@@ -77,8 +77,8 @@ func toolResultRuleFindings(generation *compiledRulePackCategories, content stri
 // peers). That route ran every rule on a tool's output before 1.0.10; it
 // keeps the command, sensitive-path, cognitive-file and C2 rules, at the
 // tool-result severity (HIGH at most).
-func toolResponseEndpointFindings(generation *compiledRulePackCategories, content, toolName string, scanRaw bool) []RuleFinding {
-	return toolResultChecks(generation, content, toolName, ruleContentScopeUntrusted, scanRaw, true)
+func toolResponseEndpointFindings(generation *compiledRulePackCategories, content, toolName string, scanRaw, skipInjectionRules bool) []RuleFinding {
+	return toolResultChecks(generation, content, toolName, ruleContentScopeUntrusted, scanRaw, true, skipInjectionRules)
 }
 
 // toolResultDataRuleSkipped reports a contact or payment data rule, which a
@@ -87,7 +87,7 @@ func toolResultDataRuleSkipped(tags []string) bool {
 	return hasTag(tags, "contact") || hasTag(tags, "pci") || hasTag(tags, "financial")
 }
 
-func toolResultChecks(generation *compiledRulePackCategories, content, toolName string, scope ruleContentScope, scanRaw, actionRules bool) []RuleFinding {
+func toolResultChecks(generation *compiledRulePackCategories, content, toolName string, scope ruleContentScope, scanRaw, actionRules, skipInjectionRules bool) []RuleFinding {
 	if scope == ruleContentScopeAll {
 		scope = ruleContentScopeUntrusted
 	}
@@ -104,8 +104,10 @@ func toolResultChecks(generation *compiledRulePackCategories, content, toolName 
 		if !secureClientGeneration() {
 			findings = withZeroWidthSecretFindings(generation, findings, content, "message", scope)
 		}
-		injection = scanContentRulesWithOptions(generation, content, "message", scope,
-			ruleScanOptions{onlyCategory: "trust-exploit"})
+		if !skipInjectionRules {
+			injection = scanContentRulesWithOptions(generation, content, "message", scope,
+				ruleScanOptions{onlyCategory: "trust-exploit"})
+		}
 		switch {
 		case scope == ruleContentScopeSource:
 		case actionRules:
@@ -122,6 +124,10 @@ func toolResultChecks(generation *compiledRulePackCategories, content, toolName 
 				findings = append(findings, f)
 			}
 		}
+	}
+	if skipInjectionRules {
+		capToolResultSeverity(findings)
+		return findings
 	}
 	seen := make(map[string]bool, len(injection))
 	for _, f := range injection {
