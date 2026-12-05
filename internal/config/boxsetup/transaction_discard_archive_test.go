@@ -58,8 +58,9 @@ func TestBoxDiscardKeepsV9SourceAfterInterruptedRecovery(t *testing.T) {
 	if recovered, err := Recover(context.Background(), in); err == nil || recovered {
 		t.Fatalf("later edit was not refused: recovered=%t err=%v", recovered, err)
 	}
-	if discarded, err := DiscardRecovery(context.Background(), in); err != nil || !discarded {
-		t.Fatalf("explicit discard failed: discarded=%t err=%v", discarded, err)
+	archive, err := DiscardRecovery(context.Background(), in)
+	if err != nil || archive == "" {
+		t.Fatalf("explicit discard failed: archive=%q err=%v", archive, err)
 	}
 	if got, err := os.ReadFile(in.ConfigPath); err != nil || !bytes.Equal(got, later) {
 		t.Fatalf("discard changed the later config: %v", err)
@@ -68,6 +69,9 @@ func TestBoxDiscardKeepsV9SourceAfterInterruptedRecovery(t *testing.T) {
 	archived, err := filepath.Glob(filepath.Join(sandboxDir, ".box-setup-recovery.discarded.*.json"))
 	if err != nil || len(archived) != 1 {
 		t.Fatalf("discard lost the only v9 source: archives=%d err=%v", len(archived), err)
+	}
+	if archive != archived[0] {
+		t.Fatalf("discard did not return its archived source path: %q", archive)
 	}
 	info, err := os.Lstat(archived[0])
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {

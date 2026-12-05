@@ -153,7 +153,7 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
             _Flag(
                 "discard-recovery",
                 "bool",
-                "Box only: privately archive a stuck setup journal after reviewing the current config; then run setup --install",
+                "Box only: privately archive a stuck setup journal and print its path; review the current config, then run setup --install",
             ),
             _BACKEND,
             _Flag(

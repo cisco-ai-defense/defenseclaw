@@ -104,6 +104,8 @@ func TestBoxSetupDiscardRecoveryPreservesLaterConfig(t *testing.T) {
 			return "", nil
 		},
 	}
+	var output bytes.Buffer
+	a.IO.Out = &output
 	if err := os.WriteFile(configPath, []byte("config_version: 8\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +131,9 @@ func TestBoxSetupDiscardRecoveryPreservesLaterConfig(t *testing.T) {
 	archives, err := filepath.Glob(filepath.Join(sandboxDir, ".box-setup-recovery.discarded.*.json"))
 	if err != nil || len(archives) != 1 {
 		t.Fatalf("malformed recovery journal was not archived: count=%d err=%v", len(archives), err)
+	}
+	if !strings.Contains(output.String(), archives[0]) || !strings.Contains(output.String(), ".v9.bak") {
+		t.Fatalf("discard did not tell the user where its archived source is: %q", output.String())
 	}
 	archived, err := os.ReadFile(archives[0])
 	if err != nil || string(archived) != "{malformed journal}\n" {

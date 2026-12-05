@@ -49,7 +49,7 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 		if options.InstallOpenShell {
 			return errors.New("choose either --discard-recovery or --install for Strands Box")
 		}
-		discarded, err := boxsetup.DiscardRecovery(ctx, boxsetup.Input{ConfigPath: a.ConfigPath, DataDir: a.dataDir()})
+		archive, err := boxsetup.DiscardRecovery(ctx, boxsetup.Input{ConfigPath: a.ConfigPath, DataDir: a.dataDir()})
 		if err != nil {
 			if boxsetup.RetryableRecoveryError(err) {
 				return boxRecoveryRefusal("this command", "another config writer or an interrupted request prevented Box recovery discard",
@@ -58,8 +58,8 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 			return boxRecoveryRefusal("this command", "the current config or Box recovery files need repair before discarding recovery",
 				"Recovery detail: "+boxRecoveryDetail(err)+". Run `defenseclaw config validate`, inspect the Box recovery journal under the sandbox data directory, and retry `--discard-recovery`.")
 		}
-		if discarded {
-			a.println("The interrupted Box setup journal was archived privately. Review the current config, then run `defenseclaw sandbox setup --backend box --install`.")
+		if archive != "" {
+			a.println("The interrupted Box setup journal was archived privately at", archive+".", "It may hold the only earlier config_version 9 source; the .v9.bak file may be older. Review the current config, then run `defenseclaw sandbox setup --backend box --install`.")
 		} else {
 			a.println("No interrupted Box setup journal was found. Run `defenseclaw sandbox setup --backend box --install` if Box is not ready.")
 		}

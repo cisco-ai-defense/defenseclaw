@@ -425,43 +425,43 @@ func RetryableRecoveryError(err error) bool {
 // backups, migration record and a private copy of the journal; a fresh setup
 // must reconcile them. Unlike Recover it accepts a malformed journal, whose
 // contents are never trusted.
-func DiscardRecovery(ctx context.Context, in Input) (bool, error) {
+func DiscardRecovery(ctx context.Context, in Input) (string, error) {
 	configPath, sandboxDir, journalPath, _, err := paths(in)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	if _, err := os.Lstat(sandboxDir); errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+		return "", nil
 	} else if err != nil {
-		return false, err
+		return "", err
 	}
 	if err := privateSetupRoot(sandboxDir); err != nil {
-		return false, err
+		return "", err
 	}
 	txn, err := cfgtxn.Begin(ctx, configPath, 0)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	defer txn.Close()
 	if err := safefile.ValidatePrivateFile(journalPath); errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+		return "", nil
 	} else if err != nil {
-		return false, err
+		return "", err
 	}
 	source, _, exists, err := txn.Read()
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	if !exists {
-		return false, errors.New("box setup: current config is missing")
+		return "", errors.New("box setup: current config is missing")
 	}
 	if _, _, err := candidateForBox(ctx, configPath, "", source); err != nil {
-		return false, fmt.Errorf("box setup: current config needs repair before discarding recovery: %w", err)
+		return "", fmt.Errorf("box setup: current config needs repair before discarding recovery: %w", err)
 	}
 	markerPath := filepath.Join(sandboxDir, needsSetupName)
 	if err := cfgtxn.WriteFileDurablePublished(markerPath,
 		[]byte("Box setup must be installed again.\n"), 0o600, safefile.ProtectFile); err != nil {
-		return false, err
+		return "", err
 	}
 	// A partially completed recovery may already have restored the old
 	// backup while the original v9 source survives only in this journal.
@@ -469,18 +469,18 @@ func DiscardRecovery(ctx context.Context, in Input) (bool, error) {
 	// Link refuses an existing destination, including a concurrent creation.
 	archivePath := sibling(strings.TrimSuffix(journalPath, ".json") + ".discarded.json")
 	if err := os.Link(journalPath, archivePath); err != nil {
-		return false, err
+		return "", err
 	}
 	if err := cfgtxn.SyncDir(sandboxDir); err != nil {
-		return false, err
+		return "", err
 	}
 	if err := os.Remove(journalPath); err != nil {
-		return false, err
+		return "", err
 	}
 	if err := cfgtxn.SyncDir(sandboxDir); err != nil {
-		return false, err
+		return "", err
 	}
-	return true, nil
+	return archivePath, nil
 }
 
 func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryDir string, afterStep, beforeDelete func(string)) error {

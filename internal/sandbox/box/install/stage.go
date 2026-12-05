@@ -306,14 +306,20 @@ func PinnedBinary(path, goos, goarch, name string) error {
 	if !ok {
 		return fmt.Errorf("the Strands Box has no pin for %q", name)
 	}
-	// Hold the directory and open its child without following links. The
-	// metadata and hash must describe the same inode; the caller also keeps
-	// the install directory private until launch.
-	parent, err := safefile.OpenDirectoryNoFollow(filepath.Dir(path))
+	// Hold the configured parent directory, which may itself be reached
+	// through a system-managed link such as /bin. Open the member relative to
+	// that handle without following a member link, then stat and hash that
+	// same inode. The installed set's own parent is checked private by its
+	// caller before launch.
+	parent, err := os.Open(filepath.Dir(path))
 	if err != nil {
 		return fmt.Errorf("the Strands Box %s directory is unavailable: %w", name, err)
 	}
 	defer parent.Close()
+	parentInfo, err := parent.Stat()
+	if err != nil || !parentInfo.IsDir() {
+		return fmt.Errorf("the Strands Box %s directory is unavailable", name)
+	}
 	f, err := safefile.OpenRegularChildNoFollow(parent, filepath.Base(path))
 	if err != nil {
 		return err

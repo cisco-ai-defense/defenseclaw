@@ -127,8 +127,8 @@ func TestBoxSetupDiscardAfterPublishedBinaryKeepsLaterConfigUntilReinstall(t *te
 	if recovered, err := Recover(context.Background(), in); err == nil || recovered {
 		t.Fatalf("automatic recovery overwrote a later edit: recovered=%v err=%v", recovered, err)
 	}
-	if discarded, err := DiscardRecovery(context.Background(), in); err != nil || !discarded {
-		t.Fatalf("explicit discard failed: discarded=%v err=%v", discarded, err)
+	if archive, err := DiscardRecovery(context.Background(), in); err != nil || archive == "" {
+		t.Fatalf("explicit discard failed: archive=%q err=%v", archive, err)
 	}
 	if pending, err := Pending(in); err != nil || !pending {
 		t.Fatalf("Box became runnable before reinstall: pending=%v err=%v", pending, err)
