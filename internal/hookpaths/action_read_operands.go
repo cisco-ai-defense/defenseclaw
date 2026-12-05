@@ -835,6 +835,7 @@ func actionExecPersistentlyRebindsOutput(file *syntax.File, home string, read *s
 // substitution or process substitution cannot change this shell's output.
 func actionExecUnknownOutputBeforeRead(file *syntax.File, home string, readStart int) bool {
 	unknown := false
+	truthMayBeRebound := false
 	var scan func(syntax.Node, bool)
 	scan = func(root syntax.Node, cutoff bool) {
 		syntax.Walk(root, func(node syntax.Node) bool {
@@ -845,6 +846,34 @@ func actionExecUnknownOutputBeforeRead(file *syntax.File, home string, readStart
 				return false
 			}
 			switch node := node.(type) {
+			case *syntax.IfClause:
+				if !truthMayBeRebound {
+					if truth, known := actionExecLiteralTruth(node.Cond, home); known {
+						for _, stmt := range node.Cond {
+							scan(stmt, cutoff)
+						}
+						if truth {
+							for _, stmt := range node.Then {
+								scan(stmt, cutoff)
+							}
+						} else if node.Else != nil {
+							scan(node.Else, cutoff)
+						}
+						return false
+					}
+				}
+			case *syntax.BinaryCmd:
+				if node.Op == syntax.Pipe || node.Op == syntax.PipeAll {
+					scan(node.Y, cutoff)
+					return false
+				}
+				if !truthMayBeRebound {
+					if truth, known := actionExecLiteralTruth([]*syntax.Stmt{node.X}, home); known &&
+						(node.Op == syntax.AndStmt && !truth || node.Op == syntax.OrStmt && truth) {
+						scan(node.X, cutoff)
+						return false
+					}
+				}
 			case *syntax.Redirect:
 				// The body expands with the earlier redirect, even when its
 				// source text follows the protected read.
@@ -854,7 +883,17 @@ func actionExecUnknownOutputBeforeRead(file *syntax.File, home string, readStart
 			case *syntax.Subshell, *syntax.ProcSubst:
 				return false
 			case *syntax.FuncDecl:
+				if node.Name != nil && (node.Name.Value == "true" || node.Name.Value == "false" || node.Name.Value == ":" ||
+					node.Name.Value == "command" || node.Name.Value == "builtin" || node.Name.Value == "trap" ||
+					node.Name.Value == "alias" || node.Name.Value == "enable" || node.Name.Value == "eval" ||
+					node.Name.Value == "source") {
+					truthMayBeRebound = true
+				}
 				return false
+			case *syntax.Stmt:
+				if node.Background || node.Coprocess {
+					return false
+				}
 			case *syntax.CmdSubst:
 				if actionExecCurrentShellSubst(node) {
 					unknown = true
@@ -863,6 +902,13 @@ func actionExecUnknownOutputBeforeRead(file *syntax.File, home string, readStart
 			case *syntax.CallExpr:
 				if actionExecCallMayRunHiddenCode(node, home) {
 					unknown = true
+				}
+				if actionExecTruthMayRebindCall(node, home) {
+					truthMayBeRebound = true
+				}
+			default:
+				if actionExecTruthMayRebindNode(node) {
+					truthMayBeRebound = true
 				}
 			}
 			return !unknown
