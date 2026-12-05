@@ -745,7 +745,14 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
     _Cmd(
         ("stage-images",),
         "Import offline sandbox images and a pinned harness binary",
-        flags=(_Flag("from", "string", "absolute directory with base.tar, supervisor.tar, sandbox.tar and optional claude-ARCH", metavar="DIR"),),
+        flags=(
+            _Flag(
+                "from",
+                "string",
+                "absolute directory with base.tar, supervisor.tar, sandbox.tar and optional claude-ARCH",
+                metavar="DIR",
+            ),
+        ),
     ),
     _Cmd(
         ("image", "build"),
