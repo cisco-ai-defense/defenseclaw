@@ -288,6 +288,13 @@ func TestConfigManagerHotPolicyOnlyBundleGenerationEventAudited(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The managed gateway binds the effective plan at boot. A raw delta plan
+	// here would make startup reconciliation look like an unrecorded edit.
+	if err := applySidecarObservabilityV8ManagedDestination(
+		compiled, sidecarObservabilityV8ManagedOptionsFromConfig(initial, raw),
+	); err != nil {
+		t.Fatal(err)
+	}
 	mgr.bindInitialObservabilityV8Plan(compiled.Plan)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
