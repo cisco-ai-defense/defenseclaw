@@ -19,6 +19,7 @@
 package sandboxcli
 
 import (
+	"os"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
@@ -35,9 +36,10 @@ func TestExplicitBedrockMintsFromAWSChain(t *testing.T) {
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
 	t.Setenv("AWS_SESSION_TOKEN", "test-session")
 	t.Setenv("AWS_REGION", "us-east-1")
-	ta := newTestApp(t, "")
+	t.Setenv(EnvBedrockToken, "")
+	a := &App{Getenv: os.Getenv}
 	spec, _ := harness.Get("claudecode")
-	got, err := ta.detectLLM(spec, LLMBedrock, llmFromFlag, "us-east-1", nil)
+	got, err := a.detectLLM(spec, LLMBedrock, llmFromFlag, "us-east-1", nil)
 	if err != nil || got.Credential == nil {
 		t.Fatalf("host AWS chain did not mint a Bedrock key: %v", err)
 	}
