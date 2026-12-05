@@ -172,6 +172,10 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 	// bash will open contains the cmdlet's value. Redirects are handled above
 	// independently of the cmdlet's file operand.
 	conditionalCmdlet := make(map[int64]bool)
+	commandsByID := make(map[int64]CommandFact, len(facts.Commands))
+	for _, command := range facts.Commands {
+		commandsByID[command.ID] = command
+	}
 	folders := windowsWorkFolders(facts.Commands)
 	for _, earlier := range facts.Commands {
 		if earlier.ParentCommandID != launch.ParentCommandID || earlier.ID >= launch.ID {
@@ -258,21 +262,37 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 		body, known = value, complete && program != "add-content"
 	}
 	for _, fact := range facts.Paths {
-		if fact.CommandID >= launch.ID || recognized[fact.CommandID] || conditionalCmdlet[fact.CommandID] ||
+		if !powerShellPOSIXEarlierSibling(commandsByID, fact.CommandID, launch) ||
+			recognized[fact.CommandID] || conditionalCmdlet[fact.CommandID] ||
 			(fact.Access != PathAccessWrite && fact.Access != PathAccessAppend && fact.Access != PathAccessDelete) {
 			continue
 		}
-		for _, command := range facts.Commands {
-			if command.ID != fact.CommandID {
-				continue
-			}
+		if command, ok := commandsByID[fact.CommandID]; ok {
 			if match, _ := powerShellPOSIXWriteMatches(facts, command, fact.Value, operand, folders); match {
 				return "", true, false
 			}
-			break
 		}
 	}
 	return body, count > 0, count == 1 && known
+}
+
+// Child facts are appended after the PowerShell parse, so their own IDs do
+// not describe when they run. Compare the enclosing PowerShell statement.
+func powerShellPOSIXEarlierSibling(commands map[int64]CommandFact, id int64, launch CommandFact) bool {
+	for hops := 0; hops <= len(commands); hops++ {
+		command, ok := commands[id]
+		if !ok {
+			return false
+		}
+		if command.ParentCommandID == launch.ParentCommandID {
+			return command.ID < launch.ID
+		}
+		if command.ParentCommandID == 0 {
+			return false
+		}
+		id = command.ParentCommandID
+	}
+	return false
 }
 
 func powerShellPOSIXHasPipelineInput(commands []CommandFact, command CommandFact) bool {

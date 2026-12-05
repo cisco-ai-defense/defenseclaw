@@ -35,6 +35,9 @@ func TestPowerShellPOSIXConditionalScriptWriteFiveTiers(t *testing.T) {
 		{"redirect write with stderr discard may fail", `echo 'git status' > ./read.sh; bash ./read.sh 2>$null`, "PATH-GIT-CREDS"},
 		{"stderr discard benign script twin", `Set-Content -Path ./status.sh -Value 'git status'; bash ./status.sh 2>$null`, ""},
 		{"stderr discard newly written script", `Set-Content -Path ./new.sh -Value 'git status'; bash ./new.sh 2>$null`, ""},
+		{"earlier POSIX child replaces script", `bash -c 'cp C:/tmp/next.sh status.sh'; bash ./status.sh`, "UNREAD"},
+		{"earlier POSIX child benign twin", `bash -c 'git status'; bash ./status.sh`, ""},
+		{"earlier POSIX child and later write", `bash -c 'cp C:/tmp/next.sh new.sh'; Set-Content ./new.sh 'git status'; bash ./new.sh`, "UNREAD"},
 		{"preview benign twin", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials' -WhatIf; bash ./status.sh`, ""},
 		{"no clobber benign twin", `Out-File -FilePath ./status.sh -InputObject 'cat /c/Users/other/.git-credentials' -NoClobber; bash ./status.sh`, ""},
 	}
