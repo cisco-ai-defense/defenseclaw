@@ -66,6 +66,11 @@ type Input struct {
 	// beforeRecoveryDelete is a test fault hook for a process loss inside
 	// recursive deletion of a doomed binary set.
 	beforeRecoveryDelete func(string)
+	// linkJournal is a test seam for a filesystem that cannot hard-link.
+	linkJournal func(string, string) error
+	// syncDiscardDir is a test fault hook for a failed directory flush after
+	// an archive has already been published.
+	syncDiscardDir func(string) error
 }
 
 type fileState struct {
@@ -468,19 +473,68 @@ func DiscardRecovery(ctx context.Context, in Input) (string, error) {
 	// Persist a private hard link before removing the active journal name.
 	// Link refuses an existing destination, including a concurrent creation.
 	archivePath := sibling(strings.TrimSuffix(journalPath, ".json") + ".discarded.json")
-	if err := os.Link(journalPath, archivePath); err != nil {
-		return "", err
+	link := os.Link
+	if in.linkJournal != nil {
+		link = in.linkJournal
 	}
-	if err := cfgtxn.SyncDir(sandboxDir); err != nil {
-		return "", err
+	if err := link(journalPath, archivePath); err != nil {
+		// Some private homes cannot hard-link. Copy through a no-follow,
+		// bounded read and exclusive 0600 creation instead. The journal
+		// remains until the archive's file and directory have been synced.
+		if copyErr := copyJournalArchive(journalPath, archivePath); copyErr != nil {
+			return "", fmt.Errorf("box setup: journal archive at %s could not be created: %w", archivePath, errors.Join(err, copyErr))
+		}
+	}
+	syncDir := cfgtxn.SyncDir
+	if in.syncDiscardDir != nil {
+		syncDir = in.syncDiscardDir
+	}
+	if err := syncDir(sandboxDir); err != nil {
+		return "", fmt.Errorf("box setup: journal archive was created at %s but its directory sync failed: %w", archivePath, err)
 	}
 	if err := os.Remove(journalPath); err != nil {
-		return "", err
+		return "", fmt.Errorf("box setup: journal archive is at %s but the active journal could not be removed: %w", archivePath, err)
 	}
-	if err := cfgtxn.SyncDir(sandboxDir); err != nil {
-		return "", err
+	if err := syncDir(sandboxDir); err != nil {
+		return "", fmt.Errorf("box setup: journal archive is at %s but removal of the active journal could not be synced: %w", archivePath, err)
 	}
 	return archivePath, nil
+}
+
+func copyJournalArchive(journalPath, archivePath string) error {
+	raw, err := safefile.ReadRegularFileBounded(journalPath, maxJournalBytes)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(archivePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	complete := false
+	defer func() {
+		if !complete {
+			_ = os.Remove(archivePath)
+		}
+	}()
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := safefile.ProtectFile(archivePath); err != nil {
+		return err
+	}
+	if err := cfgtxn.SyncFile(archivePath); err != nil {
+		return err
+	}
+	complete = true
+	return nil
 }
 
 func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryDir string, afterStep, beforeDelete func(string)) error {

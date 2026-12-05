@@ -311,15 +311,13 @@ func PinnedBinary(path, goos, goarch, name string) error {
 	// that handle without following a member link, then stat and hash that
 	// same inode. The installed set's own parent is checked private by its
 	// caller before launch.
-	parent, err := os.Open(filepath.Dir(path))
+	// Resolved directory opening still allows system-managed linked parents,
+	// while O_DIRECTORY makes a FIFO or device at the parent path fail at once.
+	parent, _, err := safefile.OpenDirectoryResolved(filepath.Dir(path), func(*os.File, string) bool { return true })
 	if err != nil {
 		return fmt.Errorf("the Strands Box %s directory is unavailable: %w", name, err)
 	}
 	defer parent.Close()
-	parentInfo, err := parent.Stat()
-	if err != nil || !parentInfo.IsDir() {
-		return fmt.Errorf("the Strands Box %s directory is unavailable", name)
-	}
 	f, err := safefile.OpenRegularChildNoFollow(parent, filepath.Base(path))
 	if err != nil {
 		return err
@@ -347,6 +345,13 @@ func VerifyPinnedSet(dir, goos, goarch string, verifier func(string, string, str
 	if err != nil {
 		return err
 	}
+	// The installed release is launched only from a link-free private tree.
+	// Report the same path refusal in setup and doctor before claiming a pin.
+	heldDir, err := safefile.OpenDirectoryNoFollow(dir)
+	if err != nil {
+		return fmt.Errorf("the Strands Box install directory is unavailable: %w", err)
+	}
+	defer heldDir.Close()
 	if err := safefile.ValidatePrivateDirectory(dir); err != nil {
 		return fmt.Errorf("the Strands Box install directory is not private: %w", err)
 	}

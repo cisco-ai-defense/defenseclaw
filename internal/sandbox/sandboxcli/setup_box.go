@@ -59,7 +59,7 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 				"Recovery detail: "+boxRecoveryDetail(err)+". Run `defenseclaw config validate`, inspect the Box recovery journal under the sandbox data directory, and retry `--discard-recovery`.")
 		}
 		if archive != "" {
-			a.println("The interrupted Box setup journal was archived privately at", archive+".", "It may hold the only earlier config_version 9 source; the .v9.bak file may be older. Review the current config, then run `defenseclaw sandbox setup --backend box --install`.")
+			a.println("The interrupted Box setup journal was archived privately at", archive+".", "It may hold the only earlier config_version 9 source; the config.yaml.v9.bak backup may be older. Review the current config, then run `defenseclaw sandbox setup --backend box --install`.")
 		} else {
 			a.println("No interrupted Box setup journal was found. Run `defenseclaw sandbox setup --backend box --install` if Box is not ready.")
 		}

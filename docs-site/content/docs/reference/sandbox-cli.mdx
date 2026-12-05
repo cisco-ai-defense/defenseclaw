@@ -204,7 +204,7 @@ defenseclaw sandbox setup --non-interactive --skip-images
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
 | `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
-| `--discard-recovery` | switch |  | Box only: privately archive a stuck setup journal and print its path; review the current config, then run setup --install. The archive may hold the only earlier version 9 config; `config.yaml.v9.bak` may be older. |
+| `--discard-recovery` | switch |  | Box only: privately archive a stuck setup journal and print its path; review the current config, then run setup --install. The archive may hold the only earlier version 9 config; the config.yaml.v9.bak backup may be older. |
 | `--harness` | text, repeatable or comma-separated |  | Harness to set up, added to sandbox.harnesses (repeatable; default: sandbox.harnesses, else claude and codex). |
 | `--install` | switch |  | Install the backend, or upgrade an older supported release in place (OpenShell: NVIDIA's pinned, sha256-verified installer, which uses sudo on Linux). |
 | `--install-openshell` | switch |  | Same as --install with the OpenShell backend. |
@@ -217,6 +217,11 @@ defenseclaw sandbox setup --non-interactive --skip-images
 | `--wrappers` | switch |  | Make the harness commands run sandboxed without asking. |
 | `-y`, `--yes` | switch |  | Answer every question with its default. |
 {/* AUTOGEN-END: sandbox-flags */}
+
+If you discard an interrupted Box setup, keep the private journal archive at
+the path printed by the command. It can hold the only copy of your earlier
+version 9 config. DefenseClaw retains the archive after setup succeeds so
+you can inspect it; remove it yourself once you no longer need that copy.
 
 ### `sandbox doctor`
 

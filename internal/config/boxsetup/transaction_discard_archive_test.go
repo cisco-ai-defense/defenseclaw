@@ -6,11 +6,14 @@ package boxsetup
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/config/internal/cfgtxn"
 )
 
 func TestBoxDiscardKeepsV9SourceAfterInterruptedRecovery(t *testing.T) {
@@ -83,5 +86,95 @@ func TestBoxDiscardKeepsV9SourceAfterInterruptedRecovery(t *testing.T) {
 	}
 	if pending, err := Pending(in); err != nil || !pending {
 		t.Fatalf("discard made Box runnable: pending=%t err=%v", pending, err)
+	}
+}
+
+func TestBoxDiscardCopiesJournalWhenHardLinksAreUnavailable(t *testing.T) {
+	in := setupInput(t, true)
+	in.afterPhase = func(phase string) error {
+		if phase == "binary" {
+			panic("setup process loss after publication")
+		}
+		return nil
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("setup did not reach its crash boundary")
+			}
+		}()
+		_ = Apply(context.Background(), in)
+	}()
+	in.afterPhase = nil
+	journalPath := filepath.Join(in.DataDir, "sandbox", journalName)
+	want, err := os.ReadFile(journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.linkJournal = func(string, string) error { return errors.New("hard links unavailable") }
+	first, err := DiscardRecovery(context.Background(), in)
+	if err != nil || first == "" {
+		t.Fatalf("copy fallback failed: archive=%q err=%v", first, err)
+	}
+	if got, err := os.ReadFile(first); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("copy fallback changed the recovery source: %v", err)
+	}
+	if info, err := os.Lstat(first); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("copied archive is not private: %v", err)
+	}
+	if pending, err := Pending(in); err != nil || !pending {
+		t.Fatalf("copy fallback made Box runnable: pending=%t err=%v", pending, err)
+	}
+	// A crash after publication could leave both an archive and the active
+	// journal. Replaying discard must preserve each private copy separately.
+	if err := os.Link(first, journalPath); err != nil {
+		t.Fatal(err)
+	}
+	second, err := DiscardRecovery(context.Background(), in)
+	if err != nil || second == "" || second == first {
+		t.Fatalf("replayed discard lost an archive: first=%q second=%q err=%v", first, second, err)
+	}
+	for _, path := range []string{first, second} {
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("replayed archive changed: %v", err)
+		}
+	}
+}
+
+func TestBoxDiscardNamesArchiveAfterFinalDirectorySyncFailure(t *testing.T) {
+	in := setupInput(t, true)
+	in.afterPhase = func(phase string) error {
+		if phase == "binary" {
+			panic("setup process loss after publication")
+		}
+		return nil
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("setup did not reach its crash boundary")
+			}
+		}()
+		_ = Apply(context.Background(), in)
+	}()
+	in.afterPhase = nil
+	flushes := 0
+	in.syncDiscardDir = func(dir string) error {
+		flushes++
+		if flushes == 2 {
+			return errors.New("directory sync failed")
+		}
+		return cfgtxn.SyncDir(dir)
+	}
+	archive, discardErr := DiscardRecovery(context.Background(), in)
+	if archive != "" || discardErr == nil || flushes != 2 {
+		t.Fatalf("final sync failure was not returned: archive=%q err=%v flushes=%d", archive, discardErr, flushes)
+	}
+	archives, globErr := filepath.Glob(filepath.Join(in.DataDir, "sandbox", ".box-setup-recovery.discarded.*.json"))
+	if globErr != nil || len(archives) != 1 || !strings.Contains(discardErr.Error(), archives[0]) {
+		t.Fatalf("the error did not identify its surviving archive: count=%d err=%v", len(archives), discardErr)
+	}
+	if pending, err := Pending(in); err != nil || !pending {
+		t.Fatalf("failed final sync made Box runnable: pending=%t err=%v", pending, err)
 	}
 }
