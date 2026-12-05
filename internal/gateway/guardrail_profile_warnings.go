@@ -206,7 +206,7 @@ func windowsBareGroupScopeWarnings(set *guardrailProfileSet) []string {
 // restart listed no unknown group while profile-explain named it (GAP-0830).
 func (set *guardrailProfileSet) healthProfileWarnings() []string {
 	warnings := set.assignmentWarningsWithWait(true, profileGroupCheckWait)
-	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		var records []enterprisehooks.IdentitySpoolRecord
 		if runtime.GOOS == "linux" {
 			records = profileShortNameRecords()
@@ -224,8 +224,8 @@ func (set *guardrailProfileSet) healthProfileWarnings() []string {
 // bareGroupDomainWarnings names the qualified groups a bare assignment cannot
 // select without the subject's own verified domain. A status request has no
 // subject, so it cannot infer that any particular bare group is affected.
-func bareGroupDomainWarnings(assignments []config.ProfileAssignment, subject *profileSubject, platform string) []string {
-	if platform == "windows" || subject == nil || subject.LookupFailed {
+func bareGroupDomainWarnings(assignments []config.ProfileAssignment, subject *profileSubject, _ string) []string {
+	if subject == nil || subject.LookupFailed {
 		return nil
 	}
 	var warnings []string
@@ -248,8 +248,9 @@ func bareGroupDomainWarnings(assignments []config.ProfileAssignment, subject *pr
 }
 
 // bareGroupHostWarnings carries the account-specific domain explanation to
-// status and doctor. Only current holders of authorized guardian records are
-// considered, and the same merged facts used by profile matching decide
+// status and doctor. Unix checks current holders of authorized guardian
+// records; Windows record keys are immutable account SIDs. The same merged
+// facts used by profile matching decide
 // whether the group has a verified own domain. The cap keeps this advisory
 // status check bounded independently of the size of the identity spool.
 func bareGroupHostWarnings(assignments []config.ProfileAssignment, records []enterprisehooks.IdentitySpoolRecord) []string {
@@ -257,20 +258,33 @@ func bareGroupHostWarnings(assignments []config.ProfileAssignment, records []ent
 	const holderLookupsMax = 8 // each cold account lookup can wait up to 250 ms
 	holderLookups := 0
 	for _, record := range records[:min(len(records), verifiedGroupDomainsMax)] {
-		if len(bareGroupDomainWarnings(assignments, &profileSubject{Groups: record.Facts.Groups}, runtime.GOOS)) == 0 {
-			continue
-		}
-		if holderLookups == holderLookupsMax {
-			break
-		}
-		holderLookups++
-		holder, named := profileExplainAccountName(record.Key)
-		if !named || !spoolRecordNamesAccount(record, holder) {
-			continue
-		}
 		facts, _, cached := cachedDirectoryFacts(record.Key)
 		if !cached {
 			facts = record.Facts
+		} else if len(facts.Groups) == 0 {
+			facts.Groups = record.Facts.Groups
+		}
+		candidate := &profileSubject{Groups: facts.Groups, AccountDomain: facts.AccountDomain, Domain: facts.Domain}
+		if len(bareGroupDomainWarnings(assignments, candidate, runtime.GOOS)) == 0 {
+			continue
+		}
+		holder, named := record.User, false
+		if runtime.GOOS == "windows" {
+			named = holder != "" && validSIDString(record.Key)
+		} else {
+			if holderLookups == holderLookupsMax {
+				warnings = append(warnings, fmt.Sprintf("group warning check incomplete: qualified group %q of account %q may be unmatched because this check could not confirm the account's own domain; run profile explain for that account or write the full group name", firstBareGroupCandidate(assignments, facts.Groups), record.User))
+				if len(warnings) >= verifiedGroupDomainsMax {
+					return warnings
+				}
+				continue
+			}
+			holderLookups++
+			holder, named = profileExplainAccountName(record.Key)
+			named = named && spoolRecordNamesAccount(record, holder)
+		}
+		if !named {
+			continue
 		}
 		if spoolRecordOfOtherSID(record, facts.AccountSID) {
 			continue
@@ -283,13 +297,29 @@ func bareGroupHostWarnings(assignments []config.ProfileAssignment, records []ent
 			UserID: record.Key, IDKind: useridentity.KindForID(record.Key), UserName: holder, Directory: facts,
 		}, false)
 		for _, warning := range bareGroupDomainWarnings(assignments, &subject, runtime.GOOS) {
-			warnings = append(warnings, fmt.Sprintf("account %q (uid %s): %s", holder, record.Key, warning))
+			warnings = append(warnings, fmt.Sprintf("account %q (id %s): %s", holder, record.Key, warning))
 			if len(warnings) >= verifiedGroupDomainsMax {
 				return warnings
 			}
 		}
 	}
 	return warnings
+}
+
+func firstBareGroupCandidate(assignments []config.ProfileAssignment, groups []string) string {
+	for _, assignment := range assignments {
+		for _, want := range assignment.Match.Groups {
+			if _, _, form := splitGroupName(want); form != groupNameBare {
+				continue
+			}
+			for _, have := range groups {
+				if _, name, form := splitGroupName(have); form == groupNameQualified && useridentity.EqualFold(name, want) {
+					return have
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // bareWindowsGroupDomainWarnings explains why a group whose SID is in the
@@ -311,7 +341,11 @@ func bareWindowsGroupDomainWarnings(set *guardrailProfileSet, subject *profileSu
 			if ok && slices.ContainsFunc(subject.Groups, func(group string) bool {
 				return strings.EqualFold(strings.TrimSpace(group), sid)
 			}) && !sameWindowsSIDDomain(subject.UserID, sid) {
-				warnings = append(warnings, fmt.Sprintf("assignment %d: bare group %q resolves outside this account's verified own domain, so it does not select this account; write the qualified group name or SID to select that group explicitly", i+1, want))
+				if sameWindowsSIDDomain(subject.UserID, subject.UserID) {
+					warnings = append(warnings, fmt.Sprintf("assignment %d: bare group %q resolves outside this account's verified own domain, so it does not select this account; write the qualified group name or SID to select that group explicitly", i+1, want))
+				} else {
+					warnings = append(warnings, fmt.Sprintf("assignment %d: bare group %q does not select this account because its own SID domain is not confirmed; write the qualified group name or SID to select that group explicitly", i+1, want))
+				}
 			}
 		}
 	}

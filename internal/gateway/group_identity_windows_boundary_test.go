@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -37,5 +38,14 @@ func TestWindowsBareGroupDoesNotSelectTrustedDomainSID(t *testing.T) {
 				t.Fatalf("bare group resolved to %s domain: profile %q, want %q", tc.name, got.Name, tc.want)
 			}
 		})
+	}
+}
+
+func TestWindowsUnverifiedOwnDomainNamesQualifiedUnmatchedGroup(t *testing.T) {
+	assignments := []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"Team"}}}}
+	subject := &profileSubject{UserName: "alice", Groups: []string{`CORP\Team`}}
+	warnings := bareGroupDomainWarnings(assignments, subject, "windows")
+	if len(warnings) != 1 || !strings.Contains(warnings[0], `CORP\Team`) || !strings.Contains(warnings[0], "not confirmed") {
+		t.Fatalf("Windows unverified-domain group had no specific warning: %q", warnings)
 	}
 }

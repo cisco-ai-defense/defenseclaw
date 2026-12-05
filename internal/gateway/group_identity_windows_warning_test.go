@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
+	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
 
 func TestWindowsBareTrustedDomainGroupExplainsWhyItMisses(t *testing.T) {
@@ -41,5 +43,30 @@ func TestWindowsBuiltinBareGroupWarnsDoctor(t *testing.T) {
 	warnings := standaloneProfileWarnings(set, nil)
 	if !strings.Contains(strings.Join(warnings, "\n"), "selects no account by bare name") {
 		t.Fatalf("doctor omitted the BUILTIN group boundary: %q", warnings)
+	}
+}
+
+func TestWindowsUnverifiedOwnDomainWarnsDoctor(t *testing.T) {
+	oldRecords, oldCache := profileHostGroupRecords, cachedDirectoryFacts
+	record := enterprisehooks.IdentitySpoolRecord{Key: "S-1-12-1-1-2-3-4", User: "alice", Facts: useridentity.DirectoryFacts{
+		Directory: useridentity.DirectoryActiveDirectory, Source: useridentity.SourceWindowsLSA,
+		Groups: []string{`CORP\Team`}, ResolvedAt: time.Now(),
+	}}
+	profileHostGroupRecords = func() []enterprisehooks.IdentitySpoolRecord { return []enterprisehooks.IdentitySpoolRecord{record} }
+	cachedDirectoryFacts = func(string) (useridentity.DirectoryFacts, time.Time, bool) {
+		return useridentity.DirectoryFacts{}, time.Time{}, false
+	}
+	t.Cleanup(func() { profileHostGroupRecords, cachedDirectoryFacts = oldRecords, oldCache })
+	assignments := []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"Team"}}}}
+	set := &guardrailProfileSet{assignments: assignments,
+		groupSIDs: newProfileGroupSIDs(assignments, func(string) (string, error) { return "S-1-12-1-5-6-7-8", nil }, time.Second)}
+	warnings := standaloneProfileWarnings(set, nil)
+	joined := strings.Join(warnings, "\n")
+	if !strings.Contains(joined, `CORP\Team`) || !strings.Contains(joined, "not confirmed") {
+		t.Fatalf("doctor omitted the Windows unverified-domain reason: %q", warnings)
+	}
+	record.Facts.AccountDomain = "CORP"
+	if warnings = standaloneProfileWarnings(set, nil); strings.Contains(strings.Join(warnings, "\n"), "not confirmed") {
+		t.Fatalf("verified own-domain group was warned as unmatched: %q", warnings)
 	}
 }

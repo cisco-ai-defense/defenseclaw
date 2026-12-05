@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -58,6 +59,57 @@ func TestUnverifiedOwnDomainWarnsOnProfileResolve(t *testing.T) {
 	}
 	if out.Profile != "default" {
 		t.Fatalf("unverified domain matched a bare assignment: profile=%q", out.Profile)
+	}
+}
+
+func TestDoctorGroupWarningDoesNotDisappearAfterEightConfirmedAccounts(t *testing.T) {
+	oldRecords, oldHostRecords := profileShortNameRecords, profileHostGroupRecords
+	oldHolder, oldCache := profileExplainAccountName, cachedDirectoryFacts
+	var records []enterprisehooks.IdentitySpoolRecord
+	names := map[string]string{}
+	for i := 0; i < 9; i++ {
+		id := strconv.Itoa(1201 + i)
+		name := "user" + strconv.Itoa(i)
+		names[id] = name
+		records = append(records, enterprisehooks.IdentitySpoolRecord{Key: id, User: name,
+			Facts: useridentity.DirectoryFacts{Directory: useridentity.DirectoryActiveDirectory,
+				Source: useridentity.SourceSSSD, Groups: []string{`CORP\Team`}, ResolvedAt: time.Now()}})
+	}
+	profileShortNameRecords = func() []enterprisehooks.IdentitySpoolRecord { return records }
+	profileHostGroupRecords = profileShortNameRecords
+	profileExplainAccountName = func(id string) (string, bool) { return names[id], names[id] != "" }
+	cachedDirectoryFacts = func(id string) (useridentity.DirectoryFacts, time.Time, bool) {
+		if id == records[8].Key {
+			return useridentity.DirectoryFacts{}, time.Time{}, false
+		}
+		return useridentity.DirectoryFacts{Directory: useridentity.DirectoryActiveDirectory,
+			Source: useridentity.SourceSSSD, AccountDomain: "CORP", Groups: []string{`CORP\Team`}, ResolvedAt: time.Now()}, time.Now(), true
+	}
+	t.Cleanup(func() {
+		profileShortNameRecords, profileHostGroupRecords = oldRecords, oldHostRecords
+		profileExplainAccountName, cachedDirectoryFacts = oldHolder, oldCache
+	})
+	set := &guardrailProfileSet{assignments: []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"Team"}}}}}
+	warnings := standaloneProfileWarnings(set, nil)
+	if !strings.Contains(strings.Join(warnings, "\n"), `CORP\Team`) ||
+		!strings.Contains(strings.Join(warnings, "\n"), "not confirmed") {
+		t.Fatalf("ninth unverified account disappeared after confirmed accounts: %q", warnings)
+	}
+	// If eight possible records belong to removed account holders, the
+	// bounded check must say it is incomplete rather than report silence.
+	cachedDirectoryFacts = func(string) (useridentity.DirectoryFacts, time.Time, bool) {
+		return useridentity.DirectoryFacts{}, time.Time{}, false
+	}
+	profileExplainAccountName = func(id string) (string, bool) {
+		if id == records[8].Key {
+			return names[id], true
+		}
+		return "stale", true
+	}
+	warnings = standaloneProfileWarnings(set, nil)
+	joined := strings.Join(warnings, "\n")
+	if !strings.Contains(joined, "incomplete") || !strings.Contains(joined, `CORP\Team`) {
+		t.Fatalf("bounded host check hid the unverified account: %q", warnings)
 	}
 }
 
