@@ -35,9 +35,8 @@ import (
 // GatewayService reads and changes the local OpenShell gateway's
 // configuration (the compute driver, bind mounts, upstream telemetry),
 // restores it, and restarts the gateway on what its files already say.
-// Write writes a change without the restart, for a gateway no gateway
-// service runs (openshell.GatewayConfigurator.Write), which NoService
-// reports.
+// Write writes a change without a restart, for a manually run gateway or
+// while the installer holds the lifecycle lock before its own restart.
 type GatewayService interface {
 	State() (*openshell.GatewayConfigState, error)
 	Plan(ctx context.Context, ch openshell.GatewayChanges) (*openshell.GatewayPlan, error)

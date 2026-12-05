@@ -65,24 +65,118 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 		},
 	}
 	if a.Cfg != nil {
-		imageCfg := a.Cfg.OpenShell.Image
 		installer.UpgradeRuntimeImages = func(release openshell.Version, st *openshell.GatewayConfigState) ([]string, string) {
 			policy := st.RuntimeImagePullPolicy()
-			if imageCfg.PullPolicy != "" {
-				policy = imageCfg.PullPolicy
+			if a.Cfg.OpenShell.Image.PullPolicy != "" {
+				policy = a.Cfg.OpenShell.Image.PullPolicy
 			}
-			if imageCfg.RegistryPrefix == "" && imageCfg.Supervisor == "" && imageCfg.SandboxRuntime == "" {
+			if st != nil && st.ComputeDriver == openshell.DriverVM {
+				return nil, policy
+			}
+			desired, update, _, err := a.upgradeDockerImageSettings(st, release.String())
+			if err != nil {
+				// Staging reports the receipt error before the installer runs.
+				return nil, policy
+			}
+			if !update {
 				return st.RuntimeImages(release), policy
 			}
-			version := release.String()
-			images := []string{imageCfg.ResolveRef(imageCfg.Supervisor, "ghcr.io/nvidia/openshell/supervisor:"+version)}
-			if st.DockerImageSettings().SupervisorBin == "" {
-				images = append(images, imageCfg.ResolveRef(imageCfg.SandboxRuntime, "ghcr.io/nvidia/openshell/sandbox:"+version))
+			policy = desired.ImagePullPolicy
+			supervisor := desired.SupervisorImage
+			if supervisor == "" {
+				supervisor = "ghcr.io/nvidia/openshell/supervisor:" + release.String()
+			}
+			images := []string{supervisor}
+			if desired.SupervisorBin == "" {
+				sandbox := desired.SandboxRuntimeImage
+				if sandbox == "" {
+					sandbox = "ghcr.io/nvidia/openshell/sandbox:" + release.String()
+				}
+				images = append(images, sandbox)
 			}
 			return images, policy
 		}
+		installer.StageRuntimeImages = func(ctx context.Context, release openshell.Version, st *openshell.GatewayConfigState) (func(context.Context) error, error) {
+			if st == nil || st.ComputeDriver == openshell.DriverVM {
+				return nil, nil
+			}
+			before := st.DockerImageSettings()
+			desired, update, configured, err := a.upgradeDockerImageSettings(st, release.String())
+			if err != nil || !update {
+				return nil, err
+			}
+			if configured {
+				if err := a.recordDockerImageSettings(before, true); err != nil {
+					return nil, fmt.Errorf("record the gateway image settings before upgrade: %w", err)
+				}
+			}
+			if desired == before {
+				return nil, nil
+			}
+			plan, err := a.Gateway.Plan(ctx, openshell.GatewayChanges{DockerImages: &desired})
+			if err != nil {
+				return nil, fmt.Errorf("plan the target-release gateway images: %w", err)
+			}
+			if plan.Empty() {
+				return nil, nil
+			}
+			if _, err := a.Gateway.Write(ctx, plan); err != nil {
+				return nil, fmt.Errorf("stage the target-release gateway images: %w", err)
+			}
+			return func(undoCtx context.Context) error {
+				plan, err := a.Gateway.Plan(undoCtx, openshell.GatewayChanges{DockerImages: &before})
+				if err != nil {
+					return err
+				}
+				_, err = a.Gateway.Write(undoCtx, plan)
+				return err
+			}, nil
+		}
 	}
 	return installer
+}
+
+func configuredDockerImageSettings(cfg *config.Config, original openshell.DockerImageSettings, release string) (openshell.DockerImageSettings, bool) {
+	if cfg == nil {
+		return original, false
+	}
+	images := cfg.OpenShell.Image
+	configured := images.Base != "" || images.Supervisor != "" || images.SandboxRuntime != "" || images.RegistryPrefix != "" || images.PullPolicy != ""
+	if !configured {
+		return original, false
+	}
+	base, supervisor, sandbox := configuredImageRefsForRelease(cfg, release)
+	desired := original
+	if images.Base != "" || images.RegistryPrefix != "" {
+		desired.DefaultImage = base
+	}
+	if images.Supervisor != "" || images.RegistryPrefix != "" {
+		desired.SupervisorImage = supervisor
+	}
+	if images.SandboxRuntime != "" || images.RegistryPrefix != "" {
+		desired.SandboxRuntimeImage = sandbox
+	}
+	if images.PullPolicy != "" {
+		desired.ImagePullPolicy = images.PullPolicy
+	}
+	return desired, true
+}
+
+func (a *App) upgradeDockerImageSettings(st *openshell.GatewayConfigState, release string) (openshell.DockerImageSettings, bool, bool, error) {
+	if st == nil {
+		return openshell.DockerImageSettings{}, false, false, errors.New("missing gateway configuration")
+	}
+	before := st.DockerImageSettings()
+	receipt, err := a.loadReceipt()
+	if err != nil {
+		return openshell.DockerImageSettings{}, false, false, err
+	}
+	original := before
+	if receipt.ImageSettingsBefore != nil {
+		original = *receipt.ImageSettingsBefore
+	}
+	desired, configured := configuredDockerImageSettings(a.Cfg, original, release)
+	return desired, configured || receipt.ImageSettingsBefore != nil, configured, nil
 }
 
 // setupTroubleshootingURL is the sandbox guide's troubleshooting section.
@@ -524,23 +618,8 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 	// The local gateway must consume the same refs that image build, doctor,
 	// and stage-images use. Keep OpenShell's version defaults when no image
 	// setting was given; a registry prefix needs the installed release tag.
-	images := a.Cfg.OpenShell.Image
-	imageConfigured := images.Base != "" || images.Supervisor != "" || images.SandboxRuntime != "" || images.RegistryPrefix != "" || images.PullPolicy != ""
+	im, imageConfigured := configuredDockerImageSettings(a.Cfg, imageOriginal, rep.CLIVersion)
 	if !microVM && (imageConfigured || imageReceipt.ImageSettingsBefore != nil) {
-		base, supervisor, sandbox := configuredImageRefsForRelease(a.Cfg, rep.CLIVersion)
-		im := imageOriginal
-		if images.Base != "" || images.RegistryPrefix != "" {
-			im.DefaultImage = base
-		}
-		if images.Supervisor != "" || images.RegistryPrefix != "" {
-			im.SupervisorImage = supervisor
-		}
-		if images.SandboxRuntime != "" || images.RegistryPrefix != "" {
-			im.SandboxRuntimeImage = sandbox
-		}
-		if images.PullPolicy != "" {
-			im.ImagePullPolicy = images.PullPolicy
-		}
 		changes.DockerImages = &im
 	}
 	recordImages := func() {

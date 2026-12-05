@@ -249,6 +249,11 @@ type Installer struct {
 	// UpgradeRuntimeImages selects target-release Docker images and pull
 	// policy when DefenseClaw's config maps them to an internal registry.
 	UpgradeRuntimeImages func(release Version, state *GatewayConfigState) ([]string, string)
+	// StageRuntimeImages writes the refs just pulled to the gateway config
+	// before the installer's restart. It returns an undo for a failed install
+	// that left the old CLI in place. The lifecycle lock is held by Install.
+	StageRuntimeImages func(ctx context.Context, release Version, state *GatewayConfigState) (undo func(context.Context) error, err error)
+	undoRuntimeImages  func(context.Context) error
 	// CountMicroVMs counts the MicroVMs that run as this account, which
 	// PrepareUpgrade's default trusts only when it cannot read the
 	// gateway's sandboxes (default CountMicroVMs with Runner).
@@ -437,8 +442,9 @@ func (i *Installer) Upgrade(ctx context.Context) (*InstallResult, error) {
 	return i.install(ctx, true)
 }
 
-func (i *Installer) install(ctx context.Context, upgrade bool) (*InstallResult, error) {
+func (i *Installer) install(ctx context.Context, upgrade bool) (_ *InstallResult, retErr error) {
 	i.defaults()
+	i.undoRuntimeImages = nil
 	if err := CheckPlatform(i.GOOS); err != nil {
 		return nil, err
 	}
@@ -603,6 +609,13 @@ func (i *Installer) install(ctx context.Context, upgrade bool) (*InstallResult, 
 		if err := i.PrepareUpgrade(ctx, target); err != nil {
 			return nil, err
 		}
+		if i.undoRuntimeImages != nil {
+			defer func() {
+				if retErr != nil {
+					retErr = i.restoreRuntimeImagesIfOld(ctx, target, retErr)
+				}
+			}()
+		}
 	}
 
 	// An old keg is already present during an upgrade. Only a change made
@@ -662,6 +675,32 @@ func (i *Installer) install(ctx context.Context, upgrade bool) (*InstallResult, 
 		return nil, fmt.Errorf("openshell: %s installed but the gateway is not healthy: %w", after.Version, err)
 	}
 	return &InstallResult{Plan: plan, Installed: true, CLIVersion: after.Version}, nil
+}
+
+func (i *Installer) restoreRuntimeImagesIfOld(ctx context.Context, target Version, cause error) error {
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	knownOld := false
+	for _, path := range append([]string{i.PackageCLI, i.onPath()}, i.Candidates...) {
+		if path == "" {
+			continue
+		}
+		found := i.probeCLI(checkCtx, path)
+		if found == nil || found.Version == (Version{}) {
+			continue
+		}
+		if found.Version.Compare(target) >= 0 {
+			return cause
+		}
+		knownOld = true
+	}
+	if !knownOld {
+		return fmt.Errorf("%w; gateway image refs were staged for %s, but the installed CLI version could not be checked; rerun sandbox setup", cause, target)
+	}
+	if err := i.undoRuntimeImages(checkCtx); err != nil {
+		return fmt.Errorf("%w; restoring the previous gateway image refs also failed: %v", cause, err)
+	}
+	return cause
 }
 
 // upgradeOtherClientsNote is the plan's note of an in-place upgrade that
@@ -741,7 +780,8 @@ func (i *Installer) prepareUpgrade(ctx context.Context, release Version) error {
 		return unreachableRefusal(ctx, ErrSandboxesRunning, fmt.Errorf("no connection: %w", err), i.CountMicroVMs, "upgrade")
 	}
 	defer c.Close()
-	return PrepareUpgrade(ctx, c, func(ctx context.Context) error {
+	var undo func(context.Context) error
+	err = PrepareUpgrade(ctx, c, func(ctx context.Context) error {
 		st, err := (&GatewayConfigurator{Dir: i.Discover.ConfigDir, GOOS: i.GOOS, Runner: i.Runner}).Read()
 		if err != nil {
 			return fmt.Errorf("openshell: read gateway images before upgrade: %w", err)
@@ -750,8 +790,19 @@ func (i *Installer) prepareUpgrade(ctx context.Context, release Version) error {
 		if i.UpgradeRuntimeImages != nil {
 			images, policy = i.UpgradeRuntimeImages(release, st)
 		}
-		return PullRuntimeImages(ctx, i.Runner, images, policy)
+		if err := PullRuntimeImages(ctx, i.Runner, images, policy); err != nil {
+			return err
+		}
+		if i.StageRuntimeImages != nil {
+			undo, err = i.StageRuntimeImages(ctx, release, st)
+			return err
+		}
+		return nil
 	}, i.CountMicroVMs)
+	if err == nil {
+		i.undoRuntimeImages = undo
+	}
+	return err
 }
 
 // PrepareUpgrade readies the gateway c talks to for the restart of an

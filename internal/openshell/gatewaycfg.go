@@ -1367,10 +1367,10 @@ func (g *GatewayConfigurator) Apply(ctx context.Context, plan *GatewayPlan) (*Ga
 	return res, nil
 }
 
-// Write writes the plan of a gateway that no gateway service runs
-// (GatewayPlan.Manual): its operator restarts it on the files, so Write
-// neither flushes nor restarts anything, and leaves no pending-restart
-// mark, which only a restart of DefenseClaw's would clear. It checks what
+// Write writes without restarting. A gateway that no service runs
+// (GatewayPlan.Manual) relies on its operator to restart it. An installer
+// may also use Write under the lifecycle lock before its own restart.
+// Write leaves no pending-restart mark, which that restart clears. It checks what
 // Apply checks before it writes, bind mounts against the gateway that
 // answers, and restores the previous files when a write fails.
 func (g *GatewayConfigurator) Write(ctx context.Context, plan *GatewayPlan) (*GatewayApplyResult, error) {

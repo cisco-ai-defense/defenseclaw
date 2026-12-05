@@ -165,6 +165,52 @@ func TestUpgradeChecksTargetReleaseOnInternalRegistry(t *testing.T) {
 	}
 }
 
+func TestUpgradeSkipsDockerRuntimeImagesForMicroVMWithRegistryPrefix(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.internal/openshell"
+	ta.Cfg.OpenShell.Image.PullPolicy = "never"
+	installer := ta.defaultInstaller(nil).(*openshell.Installer)
+	target, err := openshell.ParseVersion("0.1.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	images, policy := installer.UpgradeRuntimeImages(target, &openshell.GatewayConfigState{ComputeDriver: openshell.DriverVM})
+	if len(images) != 0 || policy != "never" {
+		t.Fatalf("MicroVM upgrade images = %v, policy %q", images, policy)
+	}
+}
+
+func TestUpgradeStagesTheRuntimeRefsItCheckedBeforeRestart(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.internal/openshell"
+	ta.Cfg.OpenShell.Image.PullPolicy = "never"
+	ta.gateway.state.ComputeDriver = openshell.DriverDocker
+	installer := ta.defaultInstaller(nil).(*openshell.Installer)
+	target, err := openshell.ParseVersion("0.1.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	images, policy := installer.UpgradeRuntimeImages(target, &ta.gateway.state)
+	if len(images) != 2 || policy != "never" {
+		t.Fatalf("images checked before upgrade = %v, policy %q", images, policy)
+	}
+	undo, err := installer.StageRuntimeImages(context.Background(), target, &ta.gateway.state)
+	if err != nil || undo == nil || len(ta.gateway.planned) != 1 || len(ta.gateway.written) != 1 || ta.gateway.restarts != 0 {
+		t.Fatalf("stage = undo %t, err %v, plans %d, writes %d, restarts %d", undo != nil, err, len(ta.gateway.planned), len(ta.gateway.written), ta.gateway.restarts)
+	}
+	staged := ta.gateway.planned[0].DockerImages
+	if staged == nil || staged.SupervisorImage != images[0] || staged.SandboxRuntimeImage != images[1] || staged.ImagePullPolicy != policy || !strings.HasPrefix(staged.DefaultImage, "registry.internal/openshell/") {
+		t.Fatalf("staged refs = %+v, checked %v, policy %q", staged, images, policy)
+	}
+	receipt, err := ta.loadReceipt()
+	if err != nil || receipt.ImageSettingsBefore == nil {
+		t.Fatalf("image restore receipt = %+v, %v", receipt, err)
+	}
+	if err := undo(context.Background()); err != nil || len(ta.gateway.planned) != 2 || ta.gateway.planned[1].DockerImages == nil || *ta.gateway.planned[1].DockerImages != (openshell.DockerImageSettings{}) {
+		t.Fatalf("undo staged refs = plans %v, err %v", ta.gateway.planned, err)
+	}
+}
+
 func TestUpgradeUsesConfiguredRuntimeImageIDs(t *testing.T) {
 	ta := newTestApp(t, "")
 	ta.Cfg.OpenShell.Image.Supervisor = "sha256:" + strings.Repeat("a", 64)
