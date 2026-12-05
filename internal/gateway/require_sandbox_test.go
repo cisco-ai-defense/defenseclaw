@@ -25,11 +25,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/daemon"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
 )
@@ -46,6 +48,35 @@ func useSandboxAvailability(t *testing.T, access func(path string, uid int) sand
 	old := defaultSandboxAvailability
 	defaultSandboxAvailability = probe
 	t.Cleanup(func() { defaultSandboxAvailability = old })
+	// A real listener on the test machine must not change a policy fixture.
+	oldHolder := sandboxSlotHolder
+	sandboxSlotHolder = func(int) (int, bool) { return 0, false }
+	t.Cleanup(func() { sandboxSlotHolder = oldHolder })
+}
+
+func TestRequireSandboxSlotProbeSkipsProcessWalkWithoutListener(t *testing.T) {
+	oldDial, oldFind := sandboxSlotDial, sandboxSlotFindPortHolder
+	t.Cleanup(func() { sandboxSlotDial, sandboxSlotFindPortHolder = oldDial, oldFind })
+	sandboxSlotDial = func(int) error { return syscall.ECONNREFUSED }
+	finds := 0
+	sandboxSlotFindPortHolder = func(string, int) (daemon.PortHolder, error) {
+		finds++
+		return daemon.PortHolder{UID: 5002, Command: "openshell-gateway"}, nil
+	}
+	if uid, held := sandboxSlotHolder(17071); held || uid != 0 || finds != 0 {
+		t.Fatalf("free slot = uid %d held %v lookups %d", uid, held, finds)
+	}
+	sandboxSlotDial = func(int) error { return nil }
+	if uid, held := sandboxSlotHolder(17072); !held || uid != 5002 || finds != 1 {
+		t.Fatalf("managed slot = uid %d held %v lookups %d", uid, held, finds)
+	}
+	sandboxSlotFindPortHolder = func(string, int) (daemon.PortHolder, error) {
+		finds++
+		return daemon.PortHolder{UID: 5002, Command: "nc"}, nil
+	}
+	if _, held := sandboxSlotHolder(17073); held {
+		t.Fatal("an unrelated listener was called a managed sandbox slot")
+	}
 }
 
 func sandboxDevicesUsable(string, int) sandboxDeviceAccess {
@@ -271,6 +302,10 @@ func TestRequireSandboxUnavailableAlertNoticesOncePerSession(t *testing.T) {
 	if !strings.Contains(fmt.Sprint(first), "your administrators were alerted") {
 		t.Fatalf("first alert omitted user notice: %v", first)
 	}
+	output, _ := first["codex_output"].(map[string]any)
+	if !strings.Contains(fmt.Sprint(output["systemMessage"]), "your administrators were alerted") {
+		t.Fatalf("first Codex alert was only sent to the model: %v", first)
+	}
 	hook.body = strings.Replace(hook.body, `"tool_use_id":"u1"`, `"tool_use_id":"u2"`, 1)
 	second := postRequireSandboxHook(t, api, hook, project, nil, nil)
 	if strings.Contains(fmt.Sprint(second), "your administrators were alerted") {
@@ -314,12 +349,13 @@ func TestRequireSandboxAlertSessionExpires(t *testing.T) {
 func TestRequireSandboxSlotBusyNamesHolder(t *testing.T) {
 	useSandboxAvailability(t, sandboxDevicesUsable)
 	oldHolder, oldAccount := sandboxSlotHolder, sandboxAccountNow
-	sandboxSlotHolder = func(port int) (int, bool) {
+	busyHolder := func(port int) (int, bool) {
 		if port != config.DefaultEnterpriseOpenShellGatewayPort {
 			t.Errorf("checked port %d, want OpenShell gateway port", port)
 		}
 		return 5002, true
 	}
+	sandboxSlotHolder = busyHolder
 	sandboxAccountNow = func(int) (string, error) { return "sandbox-holder", nil }
 	t.Cleanup(func() { sandboxSlotHolder, sandboxAccountNow = oldHolder, oldAccount })
 	hook := requireSandboxHooks[0]
@@ -336,6 +372,7 @@ func TestRequireSandboxSlotBusyNamesHolder(t *testing.T) {
 		t.Fatalf("another account's occupied slot must refuse even in alert mode: %v", alertOut)
 	}
 	useSandboxAvailability(t, sandboxDevicesMissing)
+	sandboxSlotHolder = busyHolder
 	missingAlertAPI, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
 	missingOut := postRequireSandboxHook(t, missingAlertAPI, hook, requireSandboxProject(t), nil, nil)
 	if missingOut["action"] != "block" || !strings.Contains(fmt.Sprint(missingOut["reason"]), "sandbox-holder") {

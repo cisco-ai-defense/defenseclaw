@@ -1269,9 +1269,10 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				resp.HookOutput = hookOutputFor(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext, profile.Capabilities)
 			}
 		}
-		if sandboxGate.Notice && connectorName == "claudecode" && (resp.Action == "allow" || resp.Action == "alert") {
-			// Claude Code's additionalContext is shown to the model on
-			// early hooks. The person sees a top-level systemMessage.
+		if sandboxGate.Notice && (connectorName == "claudecode" || connectorName == "codex") &&
+			(resp.Action == "allow" || resp.Action == "alert") {
+			// AdditionalContext can reach only the model on early hooks.
+			// These connectors show a top-level systemMessage to the person.
 			if resp.HookOutput == nil {
 				resp.HookOutput = make(map[string]interface{})
 			}

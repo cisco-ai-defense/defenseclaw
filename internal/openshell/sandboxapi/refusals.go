@@ -395,9 +395,10 @@ func ConstraintLayer(sources map[string]string, rule, host string) string {
 			if err != nil {
 				continue
 			}
-			if layer == "organization" {
+			switch layer {
+			case "organization":
 				orgListed, orgMatches = true, orgMatches || parsed.Matches(h, addr)
-			} else if layer == "profile" {
+			case "profile":
 				profileListed, profileMatches = true, profileMatches || parsed.Matches(h, addr)
 			}
 		}
@@ -452,7 +453,8 @@ func accessRefusedWhy(why, rule, host, profile, sandbox, requestAccess, layer st
 	}
 	if why == "" {
 		text, ok := accessRuleTexts[rule]
-		if layer == "organization" {
+		switch layer {
+		case "organization":
 			switch rule {
 			case "egress_allow_only":
 				text, ok = "is not on your organization's allowed hosts", true
@@ -465,7 +467,7 @@ func accessRefusedWhy(why, rule, host, profile, sandbox, requestAccess, layer st
 			case "allow_host_ports":
 				text, ok = "is a port on this computer your organization's sandbox policy doesn't open to sandboxes", true
 			}
-		} else if layer == "profile" {
+		case "profile":
 			switch rule {
 			case "egress_block":
 				text, ok = "is blocked by your profile's sandbox policy", true

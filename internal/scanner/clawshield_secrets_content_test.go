@@ -76,6 +76,21 @@ func TestClawShieldAWSSecretRequiresKeyName(t *testing.T) {
 			}
 		}
 	}
+	for _, content := range []string{
+		"aws configure set aws_secret_access_key " + value,
+		"ENV AWS_SECRET_ACCESS_KEY " + value,
+		"aws-secret-access-key: " + value,
+		"cloud.aws.credentials.secret-key=" + value,
+		"setenv AWS_SECRET_ACCESS_KEY " + value,
+	} {
+		found := false
+		for _, finding := range s.ScanContent("config.ini", []byte(content)) {
+			found = found || finding.RuleID == "CS-SEC-AWS-SECRET"
+		}
+		if !found {
+			t.Fatalf("AWS secret in common assignment form was missed: %q", content)
+		}
+	}
 	sts := `{"AccessKeyId":"ASIA` + strings.Repeat("A", 16) + `","SecretAccessKey":"` + value + `"}`
 	spans := s.ScanContentSpans([]byte(sts))
 	if len(spans) != 1 || sts[spans[0].Start:spans[0].End] != value {

@@ -741,7 +741,7 @@ func managedOffState(st *sandboxapi.Status) string {
 		return managedProfileOffText(st.Managed)
 	case kind == sandboxapi.ManagedOffElsewhere:
 		if reason := sandboxapi.DisplayText(st.Reason); reason != "" {
-			return "not available for your account right now: " + reason
+			return managedElsewhereStateReason(reason)
 		}
 		return "not available for your account right now: another account is using them"
 	case st.Managed.Unavailable != "":
@@ -764,7 +764,7 @@ func (a *App) managedOpenShellRow(st *sandboxapi.Status) (text string, ok bool) 
 		return "not available on this computer: " + sandboxapi.DisplayText(st.Managed.Unavailable), true
 	case sandboxapi.ManagedOffElsewhere:
 		if reason := sandboxapi.DisplayText(st.Reason); reason != "" {
-			return "not available for your account right now: " + reason, true
+			return managedElsewhereStateReason(reason), true
 		}
 		return managedAccountBusyText, true
 	}
@@ -772,6 +772,14 @@ func (a *App) managedOpenShellRow(st *sandboxapi.Status) (text string, ok bool) 
 		return "unavailable: " + st.PortConflict.Message(), true
 	}
 	return a.managedFirstRunText(st.Managed), true
+}
+
+func managedElsewhereStateReason(reason string) string {
+	if strings.HasPrefix(strings.ToLower(reason), "sandboxes aren't available") ||
+		strings.HasPrefix(strings.ToLower(reason), "not available for your account") {
+		return reason
+	}
+	return "not available for your account right now: " + reason
 }
 
 // managedProfileOffText is why a profile that sets sandbox.allowed false turns

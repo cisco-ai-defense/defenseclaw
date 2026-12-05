@@ -3041,8 +3041,9 @@ name exposes only the `sandbox` tree (`internal/cli/launcher.go`).
 ### Privacy and telemetry
 
 A user sees only their own policy: the routes build every answer from the
-caller's match, refusals and the banner name only the caller's profile, another
-account on the sandbox ports is "another account" with no name or PID, and the
+caller's match. A one-account-at-a-time sandbox refusal names the account
+holding the slot so the caller can ask them to stop their sandboxes; other
+port conflicts omit another account's name and PID. The
 stores and daemon state are 0600 and 0700. Telemetry adds the managed stamps
 and records listed in [OPENSHELL_SANDBOX_EVENTS.md](OPENSHELL_SANDBOX_EVENTS.md)
 (`audit.SandboxManagedTelemetry`).

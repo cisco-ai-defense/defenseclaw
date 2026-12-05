@@ -320,7 +320,7 @@ func (s *session) printHookReach(after *sandboxapi.Sandbox, endedElsewhere bool)
 			"so DefenseClaw cannot tell whether this session's hooks reached it")
 		return
 	}
-	if !endedElsewhere && s.spec != nil && s.spec.Name == "claudecode" && !s.headless &&
+	if !endedElsewhere && !s.continueAfterDetached && s.spec != nil && s.spec.Name == "claudecode" && !s.headless &&
 		s.harnessCode == 1 && s.startWhy == "" && !after.Hooks.NoModelCall &&
 		after.Hooks.HookFailed == 0 && after.Hooks.IngressRefused == 0 &&
 		(!after.Hooks.Unreachable || after.Hooks.NoHookYet) {

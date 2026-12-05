@@ -18,12 +18,15 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -97,19 +100,72 @@ var sandboxSlotCache struct {
 	at   time.Time
 }
 
+var sandboxSlotAccountCache struct {
+	sync.Mutex
+	uid  int
+	name string
+	at   time.Time
+}
+
+var sandboxSlotDial = func(port int) error {
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 200*time.Millisecond)
+	if err == nil {
+		_ = conn.Close()
+	}
+	return err
+}
+
+var sandboxSlotFindPortHolder = daemon.FindPortHolder
+
+// A process name can be truncated by /proc/comm. Unknown names are kept
+// busy so a failed process inspection cannot turn a held slot into an allow.
+func managedSandboxSlotHolder(holder daemon.PortHolder) bool {
+	name := strings.ToLower(strings.TrimSpace(holder.Command))
+	return name == "" || (len(name) >= len("openshell-gate") && strings.HasPrefix("openshell-gateway", name))
+}
+
 var sandboxSlotHolder = func(port int) (int, bool) {
+	// Most hooks see no listener. A refused loopback connection avoids lsof
+	// on macOS and the /proc descriptor walk on Linux; other dial errors
+	// still go through the authoritative holder lookup.
+	if err := sandboxSlotDial(port); errors.Is(err, syscall.ECONNREFUSED) {
+		return 0, false
+	}
 	now := time.Now()
 	sandboxSlotCache.Lock()
-	defer sandboxSlotCache.Unlock()
-	// Never cache absence: a new holder must be observed on the next hook,
-	// especially when an unavailable-alert floor could allow a host run.
 	if sandboxSlotCache.held && sandboxSlotCache.port == port && now.Sub(sandboxSlotCache.at) < time.Second {
-		return sandboxSlotCache.uid, sandboxSlotCache.held
+		uid := sandboxSlotCache.uid
+		sandboxSlotCache.Unlock()
+		return uid, true
 	}
-	holder, err := daemon.FindPortHolder("127.0.0.1", port)
+	sandboxSlotCache.Unlock()
+	holder, err := sandboxSlotFindPortHolder("127.0.0.1", port)
+	held := err == nil && holder.UID >= 0 && managedSandboxSlotHolder(holder)
+	sandboxSlotCache.Lock()
 	sandboxSlotCache.port, sandboxSlotCache.uid = port, holder.UID
-	sandboxSlotCache.held, sandboxSlotCache.at = err == nil && holder.UID >= 0, now
-	return sandboxSlotCache.uid, sandboxSlotCache.held
+	sandboxSlotCache.held, sandboxSlotCache.at = held, time.Now()
+	sandboxSlotCache.Unlock()
+	return holder.UID, held
+}
+
+func sandboxSlotAccountName(uid int) string {
+	now := time.Now()
+	sandboxSlotAccountCache.Lock()
+	if sandboxSlotAccountCache.uid == uid && now.Sub(sandboxSlotAccountCache.at) < 5*time.Second {
+		name := sandboxSlotAccountCache.name
+		sandboxSlotAccountCache.Unlock()
+		return name
+	}
+	sandboxSlotAccountCache.Unlock()
+	name, err := sandboxAccountNow(uid)
+	if err != nil || name == "" {
+		name = fmt.Sprintf("uid %d", uid)
+	}
+	name = sanitizeLLMEventUser(name)
+	sandboxSlotAccountCache.Lock()
+	sandboxSlotAccountCache.uid, sandboxSlotAccountCache.name, sandboxSlotAccountCache.at = uid, name, time.Now()
+	sandboxSlotAccountCache.Unlock()
+	return name
 }
 
 // requireSandboxOutcome is the gate's decision for one hook. Outcome ""
@@ -492,11 +548,7 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 		}
 		holder, held := sandboxSlotHolder(port)
 		if held && holder != uid {
-			account, err := sandboxAccountNow(holder)
-			if err != nil || account == "" {
-				account = fmt.Sprintf("uid %d", holder)
-			}
-			account = sanitizeLLMEventUser(account)
+			account := sandboxSlotAccountName(holder)
 			why := "account " + account + " holds this host's sandbox slot; ask " + account + " to stop their sandboxes or use another host"
 			return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: why, Code: sandboxAccountBusyCode, Profile: decision,
 				Message: word(sandboxapi.HostRunUnavailable(connectorName, why, sandboxAccountBusyCode, floor.RequestAccess))}
