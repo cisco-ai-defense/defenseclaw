@@ -1367,11 +1367,16 @@ type subjectGroups struct {
 	// writes its SID: the name matches the SID of the group and nothing
 	// else (GAP-0860).
 	sids *profileGroupSIDs
+	// accountSID is the verified Windows account SID. A bare group name may
+	// select only a group in this account's own SID domain.
+	accountSID string
 	// domains is the subject's own verified domain, for qualified names.
 	domains groupDomains
-	// exact holds every group and a bare alias for each group in the
-	// subject's verified domain. qualified holds domain and group keys.
-	exact, qualified map[string]struct{}
+	// exact holds the groups as listed. qualified holds domain and group
+	// keys; the subject's own domain uses one key for both qualified
+	// spellings and for the bare alias.
+	exact     map[string]struct{}
+	qualified map[groupQualifiedKey]struct{}
 }
 
 func (g *subjectGroups) has(want string) bool {
@@ -1384,8 +1389,17 @@ func (g *subjectGroups) has(want string) bool {
 	}
 	if g.sids != nil {
 		if profileGroupNeedsSID(want) {
+			if profileGroupBareName(want) && g.accountSID == "" {
+				// A verified directory record can carry qualified group names
+				// without an account SID. Only its own verified domain counts.
+				_, own := g.qualified[groupQualifiedKey{name: foldKey(want), own: true}]
+				return own
+			}
 			sid, ok := g.sids.sid(want)
 			if !ok {
+				return false
+			}
+			if profileGroupBareName(want) && !sameWindowsSIDDomain(g.accountSID, sid) {
 				return false
 			}
 			_, ok = g.exact[foldKey(sid)]
@@ -1396,6 +1410,11 @@ func (g *subjectGroups) has(want string) bool {
 		return ok
 	}
 	key := foldKey(want)
+	// A SID-shaped name is not a group selector on Unix. In particular,
+	// a directory group named like a SID cannot become a SID alias.
+	if !profileGroupNeedsSID(want) {
+		return false
+	}
 	if _, ok := g.exact[key]; ok {
 		return true
 	}
@@ -1405,7 +1424,26 @@ func (g *subjectGroups) has(want string) bool {
 	} else if form == groupNameOpaque {
 		return false
 	}
-	return false
+	_, ok := g.qualified[groupQualifiedKey{name: key, own: true}]
+	return ok
+}
+
+// sameWindowsSIDDomain compares the three domain subauthorities of two
+// account/group SIDs. Other SID kinds have no proven shared account domain.
+func sameWindowsSIDDomain(account, group string) bool {
+	domain := func(sid string) string {
+		sid = strings.ToUpper(strings.TrimSpace(sid))
+		if !strings.HasPrefix(sid, "S-1-5-21-") || !validSIDString(sid) {
+			return ""
+		}
+		cut := strings.LastIndexByte(sid, '-')
+		if cut < 0 || strings.Count(sid[:cut], "-") != 6 {
+			return ""
+		}
+		return sid[:cut]
+	}
+	own := domain(account)
+	return own != "" && own == domain(group)
 }
 
 func (g *subjectGroups) build() {
@@ -1434,17 +1472,17 @@ func (g *subjectGroups) build() {
 				foldedDomain, nameKey, _ = strings.Cut(key, `\`)
 			}
 			foldedDomain, nameKey = strings.TrimSpace(foldedDomain), strings.TrimSpace(nameKey)
-			if ownDomain {
-				g.exact[nameKey] = struct{}{}
+			if len(foldedDomain) > 1 {
+				foldedDomain = strings.TrimSuffix(foldedDomain, ".")
 			}
 			if g.qualified == nil {
-				g.qualified = map[string]struct{}{}
+				g.qualified = map[groupQualifiedKey]struct{}{}
 			}
-			domainKey := foldedDomain
+			groupKey := groupQualifiedKey{domain: foldedDomain, name: nameKey, own: ownDomain}
 			if ownDomain {
-				domainKey = "\x01"
+				groupKey.domain = ""
 			}
-			g.qualified[domainKey+"\x00"+nameKey] = struct{}{}
+			g.qualified[groupKey] = struct{}{}
 		}
 	}
 }

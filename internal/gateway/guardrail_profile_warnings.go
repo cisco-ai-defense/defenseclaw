@@ -26,17 +26,21 @@ import (
 func profileExplainWarnings(set *guardrailProfileSet, decision profileDecision, subject *profileSubject, fresh bool) []string {
 	checkCached := subject == nil || !fresh && !subject.LookupFailed
 	warnings := set.assignmentWarningsWithWait(checkCached, 0)
+	if !fresh && checkCached && set.groupCheckPending() {
+		warnings = append(warnings, "group warning check is still running; group and user entry warnings are pending")
+	}
 	if fresh && subject != nil && !subject.LookupFailed {
 		warnings = append(warnings, set.freshGroupWarnings()...)
 	}
 	if set != nil {
 		warnings = append(warnings, bareGroupDomainWarnings(set.assignments, subject, runtime.GOOS)...)
+		warnings = append(warnings, bareWindowsGroupDomainWarnings(set, subject)...)
 	}
 	if subject != nil || decision.Match == profileMatchGroup && decision.MatchedGroup != "" {
 		prefixes := map[string]bool{}
 		var groups *subjectGroups
 		if subject != nil && !subject.LookupFailed {
-			groups = &subjectGroups{list: subject.Groups, domains: groupDomainsOf(subject)}
+			groups = &subjectGroups{list: subject.Groups, domains: groupDomainsOf(subject), accountSID: subject.UserID}
 			if set != nil {
 				groups.sids = set.groupSIDs
 			}
@@ -197,6 +201,31 @@ func bareGroupDomainWarnings(assignments []config.ProfileAssignment, subject *pr
 					warnings = append(warnings, fmt.Sprintf("assignment %d: bare group %q does not select this account's directory group %q because its domain is not confirmed as this account's own; write the full group name to select it", i+1, want, have))
 					break
 				}
+			}
+		}
+	}
+	return warnings
+}
+
+// bareWindowsGroupDomainWarnings explains why a group whose SID is in the
+// token did not satisfy a bare assignment: the SID is from another domain.
+// Explicitly qualified names and literal SIDs keep their existing meaning.
+func bareWindowsGroupDomainWarnings(set *guardrailProfileSet, subject *profileSubject) []string {
+	if runtime.GOOS != "windows" || set == nil || set.groupSIDs == nil || subject == nil || subject.LookupFailed {
+		return nil
+	}
+	var warnings []string
+	for i, assignment := range set.assignments {
+		for _, want := range assignment.Match.Groups {
+			want = strings.TrimSpace(want)
+			if !profileGroupNeedsSID(want) || !profileGroupBareName(want) {
+				continue
+			}
+			sid, ok := set.groupSIDs.sid(want)
+			if ok && slices.ContainsFunc(subject.Groups, func(group string) bool {
+				return strings.EqualFold(strings.TrimSpace(group), sid)
+			}) && !sameWindowsSIDDomain(subject.UserID, sid) {
+				warnings = append(warnings, fmt.Sprintf("assignment %d: bare group %q resolves outside this account's verified own domain, so it does not select this account; write the qualified group name or SID to select that group explicitly", i+1, want))
 			}
 		}
 	}

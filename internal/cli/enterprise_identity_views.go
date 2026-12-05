@@ -221,6 +221,7 @@ Administrator prompt (or as LocalSystem from an MDM script) on Windows.`,
 				return invalidLifecycleArguments(fmt.Errorf("--user is required to explain a guardrail profile; --agent only narrows it to one agent of that account (`agent-identities` lists the account of each agent)"))
 			}
 			if view.use == "profile-explain" {
+				query.Set("fresh_groups", "1")
 				// The account as root resolves it, so explain needs no root-only
 				// lookup in the gateway service (GAP-0500).
 				if facts := enterpriseExplainCallerFacts(query.Get("user")); facts != "" {

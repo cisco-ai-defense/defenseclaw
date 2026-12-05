@@ -68,6 +68,30 @@ func TestBareGroupUsesOnlyVerifiedSubjectDomain(t *testing.T) {
 	}
 }
 
+func TestBareGroupAliasCannotSatisfyASIDSelector(t *testing.T) {
+	const sidShapedName = "S-1-5-21-4-5-6-5000"
+	listed := []string{`DCLAB\` + sidShapedName}
+	if (&subjectGroups{list: listed, domains: gap1124Domains}).has(sidShapedName) {
+		t.Fatal("Unix SID selector matched a group named like a SID")
+	}
+	sids := newProfileGroupSIDs([]config.ProfileAssignment{{Match: config.ProfileMatch{Groups: []string{"team"}}}},
+		func(string) (string, error) { return sidShapedName, nil }, time.Second)
+	if (&subjectGroups{list: listed, domains: gap1124Domains, sids: sids, accountSID: "S-1-5-21-4-5-6-1100"}).has("team") {
+		t.Fatal("Windows SID selector matched a bare alias instead of a token SID")
+	}
+}
+
+func TestQualifiedTrustedDomainKeepsTrailingDot(t *testing.T) {
+	groups := &subjectGroups{list: []string{"team@trust.example."}, domains: gap1124Domains}
+	if !groups.has("team@TRUST.EXAMPLE") || groups.has("team") {
+		t.Fatal("trailing-dot spelling was lost or trusted domain became a bare alias")
+	}
+	oddDomain := &subjectGroups{list: []string{"team@\x01"}, domains: gap1124Domains}
+	if !oddDomain.has("team@\x01") || oddDomain.has("team") {
+		t.Fatal("a directory domain impersonated the verified own-domain key")
+	}
+}
+
 func TestBareGroupChecksUseOnlyVerifiedDomain(t *testing.T) {
 	pairs := []groupDomains{gap1124Domains}
 	known := foldedGroupExists(func(_ context.Context, name string) (bool, error) {
@@ -147,6 +171,23 @@ func TestStatusResolveWarningsDoNotStartFreshGroupPass(t *testing.T) {
 	}
 }
 
+func TestResolveNamesPendingFirstGroupPassWithoutWaiting(t *testing.T) {
+	set := &guardrailProfileSet{assignments: []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}}}}
+	set.groupCheck.running = make(chan struct{})
+	warnings := profileExplainWarnings(set, profileDecision{}, &profileSubject{}, false)
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "still running") {
+		t.Fatalf("cached resolve hid its first pending group pass: %q", warnings)
+	}
+}
+
+func TestBareGroupLookupErrorDoesNotClaimALocalCollision(t *testing.T) {
+	exists := func(context.Context, string) (bool, error) { return false, errors.New("directory unavailable") }
+	qualify := foldedGroupQualify(exists, func(context.Context, string) string { return "team@trust.test" }, []groupDomains{gap1124Domains})
+	if got := qualify(context.Background(), "team"); got != "" {
+		t.Fatalf("directory error was reported as a bare-name collision: %q", got)
+	}
+}
+
 func TestBareGroupCollisionWarningKeepsLocalAndOwnDomainGroups(t *testing.T) {
 	ctx := context.Background()
 	assignments := []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}}}
@@ -219,13 +260,57 @@ func TestBareGroupWithoutVerifiedMacDomainWarnsBeforeDefaultProfile(t *testing.T
 
 func TestBareGroupWindowsSIDParity(t *testing.T) {
 	const sid = "S-1-5-21-4-5-6-5000"
+	const accountSID = "S-1-5-21-4-5-6-1100"
 	assignments := []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}}}
 	sids := newProfileGroupSIDs(assignments, func(string) (string, error) { return sid, nil }, time.Second)
-	if !(&subjectGroups{list: []string{sid}, sids: sids}).has("team") {
+	if !(&subjectGroups{list: []string{sid}, sids: sids, accountSID: accountSID}).has("team") {
 		t.Fatal("Windows SID-backed bare assignment stopped matching its token group")
 	}
-	if (&subjectGroups{list: []string{"S-1-5-21-4-5-6-5001"}, sids: sids}).has("team") {
+	if (&subjectGroups{list: []string{"S-1-5-21-4-5-6-5001"}, sids: sids, accountSID: accountSID}).has("team") {
 		t.Fatal("Windows SID-backed bare assignment matched another token group")
+	}
+}
+
+func TestBareGroupWindowsVerifiedNameFallbackWithoutAccountSID(t *testing.T) {
+	assignments := []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}}}
+	sids := newProfileGroupSIDs(assignments, func(string) (string, error) { return "S-1-5-21-9-8-7-5000", nil }, time.Second)
+	domains := groupDomains{netbios: "CORP", dns: "corp.example"}
+	for _, group := range []string{`CORP\Team`, "Team@corp.example"} {
+		if !(&subjectGroups{list: []string{group}, sids: sids, domains: domains}).has("tEaM") {
+			t.Errorf("verified own-domain group %q did not match without account SID", group)
+		}
+	}
+	for _, group := range []string{`TRUST\Team`, "Team@trust.example", "Team@corp.example"} {
+		candidate := &subjectGroups{list: []string{group}, sids: sids}
+		if group != "Team@corp.example" {
+			candidate.domains = domains
+		}
+		if candidate.has("team") {
+			t.Errorf("unverified or trusted group %q matched without account SID", group)
+		}
+	}
+}
+
+func TestSameWindowsSIDDomainFailsClosed(t *testing.T) {
+	const account = "S-1-5-21-1-2-3-1100"
+	for _, tc := range []struct {
+		group string
+		want  bool
+	}{
+		{group: "S-1-5-21-1-2-3-5000", want: true},
+		{group: "s-1-5-21-1-2-3-5000", want: true},
+		{group: "S-1-5-21-4-5-6-5000"},
+		{group: "S-1-5-32-544"},
+		{group: "S-1-12-1-1-2-3-4"},
+		{group: "S-1-5-21-1-2-3-4-5000"},
+		{group: "not-a-sid"},
+	} {
+		if got := sameWindowsSIDDomain(account, tc.group); got != tc.want {
+			t.Errorf("group SID %q: own domain = %v, want %v", tc.group, got, tc.want)
+		}
+	}
+	if sameWindowsSIDDomain("", "S-1-5-21-1-2-3-5000") {
+		t.Fatal("missing account SID proved an own domain")
 	}
 }
 

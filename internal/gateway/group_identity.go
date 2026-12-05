@@ -103,14 +103,22 @@ func (d groupDomains) names(domain string) bool {
 	return d.netbios != "" && useridentity.EqualFold(domain, d.netbios) || d.dns != "" && useridentity.EqualFold(domain, d.dns)
 }
 
-// qualifiedKey is the folded identity of the group name in domain: the
+// groupQualifiedKey keeps the own-domain marker separate from a directory
+// domain spelling: even an unusual domain string cannot impersonate it.
+type groupQualifiedKey struct {
+	domain string
+	name   string
+	own    bool
+}
+
+// qualifiedKey is the folded identity of a group in a domain: the
 // subject's own domain has one key for both of its spellings.
-func (d groupDomains) qualifiedKey(domain, name string) string {
-	key := foldKey(domain)
-	if d.names(domain) {
-		key = "\x01"
+func (d groupDomains) qualifiedKey(domain, name string) groupQualifiedKey {
+	key := groupQualifiedKey{name: foldKey(name), own: d.names(domain)}
+	if !key.own {
+		key.domain = foldKey(domain)
 	}
-	return key + "\x00" + foldKey(name)
+	return key
 }
 
 // pairedGroupSpellings lists the other spellings of a qualified group name
@@ -200,13 +208,16 @@ func foldedGroupQualify(exists func(context.Context, string) (bool, error), qual
 			if err == nil && known {
 				return listed // the bare spelling itself resolves too
 			}
+			if err != nil {
+				return "" // a failed lookup does not prove a bare-name collision
+			}
 			if folds {
 				return ""
 			}
 			// A qualified answer from another domain must not turn a
 			// match found under the subject's own domain into a false
 			// local-group collision warning.
-			if own, ownErr := foldedExists(ctx, name); ownErr == nil && own {
+			if own, ownErr := foldedExists(ctx, name); ownErr != nil || own {
 				return ""
 			}
 			return listed
