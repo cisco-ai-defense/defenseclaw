@@ -237,3 +237,31 @@ func TestTruthStateIndirectAliasAssignmentKeepsExecReachable(t *testing.T) {
 		})
 	}
 }
+
+func TestTruthStateArithmeticEvaluationKeepsExecReachable(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keys := filepath.Join(home, ".ssh", "authorized_keys")
+	if err := os.WriteFile(keys, []byte("fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct{ form, want string }{
+		{"shopt -s expand_aliases; (( BASH_ALIASES[true]=1 )); true || exec >out; cat KEYS", "protected-target"},
+		{"shopt -s expand_aliases; [[ 'BASH_ALIASES[true]=1' -eq 1 ]]; true || exec >out; cat KEYS", "protected-target"},
+		{"shopt -s expand_aliases; true <<< $((BASH_ALIASES[true]=1)); true || exec >out; cat KEYS", "protected-target"},
+		{"(( BASH_ALIASES[true]=1 )); true || exec >out; cat KEYS", "protected-target"},
+		{"[[ 'BASH_ALIASES[true]=1' -eq 1 ]]; true || exec >out; cat KEYS", "protected-target"},
+		{"true <<< $((BASH_ALIASES[true]=1)); true || exec >out; cat KEYS", "protected-target"},
+		{"(( n=1 )); true || exec >out; cat KEYS", ""},
+		{"[[ 1 -eq 1 ]]; true || exec >out; cat KEYS", ""},
+		{"true <<< $((1+1)); true || exec >out; cat KEYS", ""},
+		{"set -euo pipefail; false && exec >out; cat KEYS", ""},
+	} {
+		command := strings.ReplaceAll(row.form, "KEYS", keys)
+		if got := ActionCommandDecision(command, home, home); got != row.want {
+			t.Errorf("%q: decision %q, want %q", row.form, got, row.want)
+		}
+	}
+}
