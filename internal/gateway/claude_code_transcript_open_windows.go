@@ -5,8 +5,20 @@
 
 package gateway
 
-import "os"
+import (
+	"os"
+	"path/filepath"
+)
 
-func openClaudeCodeTranscript(path string) (*os.File, error) {
-	return os.Open(path)
+func openClaudeCodeTranscript(home, path string) (*os.File, error) {
+	rel, err := filepath.Rel(home, path)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.Open(rel)
 }

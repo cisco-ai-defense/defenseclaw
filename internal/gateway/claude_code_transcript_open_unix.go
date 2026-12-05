@@ -7,14 +7,19 @@ package gateway
 
 import (
 	"os"
-
-	"golang.org/x/sys/unix"
+	"path/filepath"
+	"syscall"
 )
 
-func openClaudeCodeTranscript(path string) (*os.File, error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+func openClaudeCodeTranscript(home, path string) (*os.File, error) {
+	rel, err := filepath.Rel(home, path)
 	if err != nil {
 		return nil, err
 	}
-	return os.NewFile(uintptr(fd), path), nil
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 }

@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -79,6 +80,51 @@ func TestClaudeCodeTranscriptUsageConfinedToVerifiedHome(t *testing.T) {
 	}
 	if got := claudeCodeTranscriptUsage(link, home, "current-message", "current response"); got != (hookTokenUsage{}) {
 		t.Fatalf("symlink usage=%+v", got)
+	}
+}
+
+func TestClaudeCodeTranscriptUsageParentSwapStaysInVerifiedHome(t *testing.T) {
+	home := t.TempDir()
+	inside := filepath.Join(home, "inside")
+	outside := t.TempDir()
+	if err := os.Mkdir(inside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range []struct {
+		dir    string
+		tokens int
+	}{{inside, 14}, {outside, 99}} {
+		data := []byte(fmt.Sprintf(`{"type":"assistant","uuid":"current-message","message":{"role":"assistant","content":[{"type":"text","text":"current response"}],"usage":{"input_tokens":%d,"output_tokens":1}}}`+"\n", fixture.tokens))
+		if err := os.WriteFile(filepath.Join(fixture.dir, "session.jsonl"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(home, "current")
+	if err := os.Symlink(inside, link); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(link, "session.jsonl")
+	if got := claudeCodeTranscriptUsage(path, home, "current-message", ""); got.PromptTokens != 14 {
+		t.Fatalf("internal absolute link usage=%+v", got)
+	}
+	// A previous pathname check can succeed, then the caller-controlled
+	// parent link can change before the open. The open must enforce the home
+	// boundary itself, through the opened home directory.
+	if resolved, err := filepath.EvalSymlinks(path); err != nil || !insideHome(home, resolved) {
+		t.Fatalf("inside control resolved=%q err=%v", resolved, err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if file, err := openClaudeCodeTranscript(home, path); err == nil {
+		file.Close()
+		t.Fatal("rooted open accepted a parent link outside the verified home")
+	}
+	if got := claudeCodeTranscriptUsage(path, home, "current-message", ""); got != (hookTokenUsage{}) {
+		t.Fatalf("outside parent link usage=%+v", got)
 	}
 }
 

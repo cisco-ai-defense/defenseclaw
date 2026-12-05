@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -25,21 +24,21 @@ func claudeCodeTranscriptUsage(path, verifiedHome, messageID, lastAssistantMessa
 		(messageID == "" && lastAssistantMessage == "") {
 		return hookTokenUsage{}
 	}
+	// Resolve once to preserve links whose target is still inside the home,
+	// including absolute links. Open that resolved candidate through the held
+	// home root: a parent changed after resolution cannot redirect the open
+	// outside the authenticated home.
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil || !insideHome(verifiedHome, resolved) {
 		return hookTokenUsage{}
 	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return hookTokenUsage{}
-	}
-	file, err := openClaudeCodeTranscript(path)
+	file, err := openClaudeCodeTranscript(verifiedHome, resolved)
 	if err != nil {
 		return hookTokenUsage{}
 	}
 	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil || !os.SameFile(info, opened) {
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
 		return hookTokenUsage{}
 	}
 	offset := max(info.Size()-claudeCodeTranscriptTailBytes, 0)
