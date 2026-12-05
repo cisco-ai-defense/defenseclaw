@@ -623,6 +623,83 @@ func actionExecCurrentShellSubst(subst *syntax.CmdSubst) bool {
 	return subst.TempFile || subst.ReplyVar
 }
 
+// These shell calls can execute code that the parser sees only as a word,
+// either now or before the next call. Their descriptor effects are unknown.
+// Keep query forms out of the unknown-effect path.
+func actionExecCallMayRunHiddenCode(call *syntax.CallExpr, home string) bool {
+	args := call.Args
+	for len(args) > 0 {
+		word, fixed := StaticWord(args[0], home)
+		if !fixed {
+			return false
+		}
+		switch word {
+		case "command":
+			args = args[1:]
+			if len(args) > 0 {
+				option, ok := StaticWord(args[0], home)
+				if ok && option == "-p" {
+					args = args[1:]
+				}
+			}
+			if len(args) > 0 {
+				option, ok := StaticWord(args[0], home)
+				if ok && (option == "-v" || option == "-V") {
+					return false
+				}
+				if ok && option == "--" {
+					args = args[1:]
+				}
+			}
+		case "builtin":
+			args = args[1:]
+			if len(args) > 0 {
+				option, ok := StaticWord(args[0], home)
+				if ok && option == "--" {
+					args = args[1:]
+				}
+			}
+		default:
+			args = args[1:]
+			switch programBase(word) {
+			case "eval":
+				return len(args) > 0
+			case "source", ".":
+				return len(args) > 0
+			case "trap":
+				if len(args) == 0 {
+					return false
+				}
+				first, ok := StaticWord(args[0], home)
+				return !ok || first != "-p" && (first != "-l" || len(args) != 1)
+			case "alias":
+				for _, arg := range args {
+					value, ok := StaticWord(arg, home)
+					if !ok || strings.Contains(value, "=") || strings.HasPrefix(value, "-") && value != "-p" {
+						return true
+					}
+				}
+			case "mapfile", "readarray":
+				for _, arg := range args {
+					value, ok := StaticWord(arg, home)
+					if !ok || value == "-C" || strings.HasPrefix(value, "-C") {
+						return true
+					}
+				}
+			case "emulate":
+				for _, arg := range args {
+					value, ok := StaticWord(arg, home)
+					if !ok || strings.HasPrefix(value, "-") && strings.Contains(value, "c") {
+						return true
+					}
+				}
+			}
+			return false
+		}
+	}
+	return false
+}
+
 func actionExecTruthMayRebindNode(node syntax.Node) bool {
 	switch node := node.(type) {
 	case *syntax.CmdSubst:
@@ -713,7 +790,7 @@ func actionExecPersistentlyRebindsOutput(file *syntax.File, home string, read *s
 // descriptor trace seeing it. Its effects are unmodeled, so an earlier one
 // keeps the protected read on the conservative output path. A child shell's
 // substitution or process substitution cannot change this shell's output.
-func actionExecCurrentShellSubstBeforeRead(file *syntax.File, readStart int) bool {
+func actionExecUnknownOutputBeforeRead(file *syntax.File, home string, readStart int) bool {
 	unknown := false
 	var scan func(syntax.Node, bool)
 	scan = func(root syntax.Node, cutoff bool) {
@@ -733,11 +810,17 @@ func actionExecCurrentShellSubstBeforeRead(file *syntax.File, readStart int) boo
 				}
 			case *syntax.Subshell, *syntax.ProcSubst:
 				return false
+			case *syntax.FuncDecl:
+				return false
 			case *syntax.CmdSubst:
 				if actionExecCurrentShellSubst(node) {
 					unknown = true
 				}
 				return false
+			case *syntax.CallExpr:
+				if actionExecCallMayRunHiddenCode(node, home) {
+					unknown = true
+				}
 			}
 			return !unknown
 		})
@@ -790,7 +873,7 @@ func actionExecRebindsOutputMode(file *syntax.File, home string, read *syntax.St
 		}
 		return !truthMayBeRebound
 	})
-	if actionExecCurrentShellSubstBeforeRead(file, readStart) {
+	if actionExecUnknownOutputBeforeRead(file, home, readStart) {
 		return true
 	}
 	// Shell descriptor spellings are decimal numbers: 03 and 3 refer to
