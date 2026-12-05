@@ -8774,6 +8774,7 @@ func finalizeTrustedActionFindings(
 	findings = applyTrustedActionContextDisposition(generation, facts, findings, trustedActionDispositionScope{
 		connector:              request.Connector,
 		actionMode:             request.ActionMode,
+		input:                  request.Input,
 		protectedLocalFileRead: request.CopilotSharedLocalFile && request.Input.Tool == "read_file",
 		sendDestination:        request.sendDestination,
 	})

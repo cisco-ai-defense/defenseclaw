@@ -28,6 +28,7 @@ import (
 type trustedActionDispositionScope struct {
 	connector  string
 	actionMode bool
+	input      actionfacts.Input
 	// protectedLocalFileRead: the Copilot Local file tool opens the file
 	// (trustedActionRequest.CopilotSharedLocalFile).
 	protectedLocalFileRead bool
@@ -179,11 +180,11 @@ func applyTrustedActionContextDisposition(
 		if !trustedActionContentFindingHasRiskPair(findingFacts, rule) {
 			if trustedActionCredentialLiteralRule(finding) &&
 				!finding.Proof.Recorded() &&
-				trustedActionPersistsCredentialLiteral(findingFacts, scope.sendDestination) {
-				if scope.actionMode && finding.Severity == "CRITICAL" &&
+				trustedActionPersistsCredentialLiteral(findingFacts, scope.sendDestination, scope.connector) {
+				if scope.actionMode && strings.EqualFold(finding.Severity, "CRITICAL") &&
 					(scope.connector == "opencode" || scope.connector == "copilot") &&
-					(isWriteToolName(strings.ToLower(findingFacts.Tool)) || trustedActionShellPersistsLiteral(findingFacts)) {
-					// These connectors cannot refuse a prompt. A proven tool write
+					trustedActionWritesCredentialRule(scope.input, findingFacts, generation, finding.RuleID, scope.connector) {
+					// These connectors cannot block the prompt event. A proven tool write
 					// is their last chance to stop a critical credential literal.
 					finding = finding.withTrustedActionProof(trustedActionContextFindingProof(finding.RuleID, findingFacts))
 					adjusted[index] = finding

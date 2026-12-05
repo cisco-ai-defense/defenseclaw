@@ -3957,7 +3957,7 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 	severity := verdict.Severity
 	reason := verdict.Reason
 	if mode == "action" && rawAction == "block" && action == "allow" && wouldBlock &&
-		strings.EqualFold(req.Direction, "prompt") &&
+		isPromptLikeEvent(req.HookEventName) &&
 		(req.ConnectorName == "opencode" || req.ConnectorName == "copilot") {
 		reason += "; prompt was allowed because this connector cannot block prompt events"
 	}

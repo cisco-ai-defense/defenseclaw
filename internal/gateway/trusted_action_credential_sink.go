@@ -7,6 +7,7 @@
 package gateway
 
 import (
+	"encoding/json"
 	"path"
 	"strings"
 
@@ -37,10 +38,14 @@ func trustedActionCredentialLiteralRule(finding RuleFinding) bool {
 // merely look at them. sendDestination marks the routing values of a message
 // call: they are where its text is sent, so they are a send tool's arguments
 // whatever the tool is named (GAP-0651).
-func trustedActionPersistsCredentialLiteral(facts actionfacts.Facts, sendDestination bool) bool {
+func trustedActionPersistsCredentialLiteral(facts actionfacts.Facts, sendDestination bool, connectors ...string) bool {
 	tool := strings.ToLower(strings.TrimSpace(facts.Tool))
+	connector := ""
+	if len(connectors) != 0 {
+		connector = connectors[0]
+	}
 	switch {
-	case isWriteToolName(tool):
+	case trustedActionConnectorFileWriteTool(tool, connector):
 		// A write whose every target is a test, fixture or example file keeps
 		// sample credentials by design.
 		wrote := false
@@ -62,6 +67,65 @@ func trustedActionPersistsCredentialLiteral(facts actionfacts.Facts, sendDestina
 		return !trustedActionCredentialStoreTool(tool)
 	}
 	return trustedActionShellPersistsLiteral(facts)
+}
+
+func trustedActionConnectorFileWriteTool(tool, connector string) bool {
+	return isWriteToolName(tool) || connector == "copilot" && tool == "create"
+}
+
+// trustedActionWritesCredentialRule checks the bytes this file tool adds,
+// rather than its old-text search operand. A removal can mention a credential
+// without persisting it. The shell path has its own command-local write proof.
+func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfacts.Facts, generation *compiledRulePackCategories, ruleID, connector string) bool {
+	if trustedActionShellPersistsLiteral(facts) {
+		return true
+	}
+	if !trustedActionConnectorFileWriteTool(strings.ToLower(strings.TrimSpace(facts.Tool)), connector) {
+		return false
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(input.Args, &fields); err != nil || fields == nil {
+		return false
+	}
+	contents := trustedActionNewFileText(fields)
+	if codeGuardPatchTool(input.Tool) {
+		for _, key := range []string{"command", "patch", "patchText", "patch_text", "input"} {
+			if patch, ok := fields[key].(string); ok {
+				if files, complete := codeGuardPatchFiles(patch); complete {
+					for _, file := range files {
+						contents = append(contents, file.content)
+					}
+				}
+			}
+		}
+	}
+	for _, content := range contents {
+		for _, matched := range scanRuleGeneration(generation, content, input.Tool, ruleScanOptions{
+			onlyRuleIDs: map[string]struct{}{ruleID: {}},
+		}) {
+			if matched.RuleID == ruleID && trustedActionCredentialLiteralRule(matched) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func trustedActionNewFileText(fields map[string]any) []string {
+	var content []string
+	for _, key := range []string{"content", "file_text", "newString", "new_string", "newText", "new_str"} {
+		if text, ok := fields[key].(string); ok {
+			content = append(content, text)
+		}
+	}
+	if edits, ok := fields["edits"].([]any); ok {
+		for _, edit := range edits {
+			if nested, ok := edit.(map[string]any); ok {
+				content = append(content, trustedActionNewFileText(nested)...)
+			}
+		}
+	}
+	return content
 }
 
 // trustedActionMutatingToolName reports an MCP tool whose name says it
@@ -148,7 +212,7 @@ func trustedActionShellPersistsLiteral(facts actionfacts.Facts) bool {
 
 func trustedActionDiscardTarget(target string) bool {
 	switch strings.ToLower(strings.TrimSpace(target)) {
-	case "/dev/null", "/dev/stdout", "/dev/stderr", "nul", "&1", "&2":
+	case "/dev/null", "/dev/stdout", "/dev/stderr", "nul", "$null", "&1", "&2":
 		return true
 	}
 	return false

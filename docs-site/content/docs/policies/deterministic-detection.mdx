@@ -126,7 +126,7 @@ disposition follows what the call does with it:
 
 | The call | Disposition |
 | --- | --- |
-| Writes the literal into a file (`Write`, `Edit`, patch tools), a memory entity or a database row (an MCP tool whose name says write, create, add, insert, update, set, store or run), a message (a tool whose name says send, post, publish, forward or reply), or prints it into a file from the shell (`echo ... > file`, `tee file`, a heredoc) | Alert. Never a block. A provider key (Stripe, Slack, GitHub, AWS) alerts in every profile; a generic credential found by `SEC-SECRET-ASSIGN` alerts in the default and strict profiles |
+| Writes the literal into a file (`Write`, `Edit`, patch tools), a memory entity or a database row (an MCP tool whose name says write, create, add, insert, update, set, store or run), a message (a tool whose name says send, post, publish, forward or reply), or prints it into a file from the shell (`echo ... > file`, `tee file`, a heredoc) | Alert. **Preview:** In action mode, OpenCode V2 and Copilot CLI block a tool write of a CRITICAL credential literal because their prompt hook cannot stop the prompt. Claude Code and Codex keep the alert. A provider key (Stripe, Slack, GitHub, AWS) alerts in every profile otherwise; a generic credential found by `SEC-SECRET-ASSIGN` alerts in the default and strict profiles |
 | Uses the literal without writing it down (`export TOKEN=... && make`, `psql postgres://user:...@host`) | Audit telemetry (LOW, no alert) |
 | Sends the literal to an external host (`curl -H "Authorization: ..."` to a public URL) or writes it to a sensitive path | Enforceable, as before |
 | Only looks at it: `grep`, `cat`, `Read`, `Grep`, a read-only MCP tool, an `echo` without a redirect | Audit telemetry (LOW, no alert) |

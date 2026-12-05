@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/config"
 )
 
 // disposition names what the call's credential findings amount to.
@@ -150,6 +151,50 @@ func TestCriticalCredentialWriteBlocksOnlyPromptUnstoppableConnectors(t *testing
 	})
 	if got := credentialDispositionOf(findings); got != credAlert {
 		t.Fatalf("observe-mode disposition = %s, want alert: %+v", got, findings)
+	}
+}
+
+func TestCriticalCredentialCopilotCreateAndSecretRemoval(t *testing.T) {
+	secret := awsSecretEnv()
+	for _, tc := range []struct {
+		name, connector, tool string
+		args                  map[string]any
+		want                  credentialDisposition
+	}{
+		{"copilot create", "copilot", "create", map[string]any{"path": "/work/deploy.env", "file_text": secret}, credBlock},
+		{"opencode remove", "opencode", "edit", map[string]any{"filePath": "/work/deploy.env", "oldString": secret, "newString": "AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}"}, credAlert},
+		{"opencode replace", "opencode", "edit", map[string]any{"filePath": "/work/deploy.env", "oldString": "placeholder", "newString": secret}, credBlock},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal(tc.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: tc.tool, Args: raw}, LegacyText: string(raw),
+				Connector: tc.connector, ActionMode: true, EnforcementCapable: true,
+			})
+			if got := credentialDispositionOf(findings); got != tc.want {
+				t.Fatalf("disposition = %s, want %s: %+v", got, tc.want, findings)
+			}
+		})
+	}
+}
+
+func TestCopilotCreateHookBlocksCriticalCredentialWrite(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Guardrail.Mode = "action"
+	cfg.Guardrail.Connector = "copilot"
+	raw, err := json.Marshal(map[string]any{"path": "/work/deploy.env", "file_text": awsSecretEnv()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := &APIServer{scannerCfg: cfg}
+	resp := api.evaluateAgentHook(t.Context(), agentHookRequest{
+		ConnectorName: "copilot", HookEventName: "preToolUse", ToolName: "create", ToolArgs: raw,
+	})
+	if resp.Action != "block" || resp.RawAction != "block" {
+		t.Fatalf("Copilot create hook = %+v, want block", resp)
 	}
 }
 
