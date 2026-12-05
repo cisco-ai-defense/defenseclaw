@@ -131,5 +131,17 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 	if closing || ctx.Err() != nil {
 		return abort("box scope: launch was cancelled after ready save")
 	}
+	// The first ready save retains the recovery marker until every abort
+	// condition has been checked. A second durable save is the success
+	// boundary: a crash before it recovers the prior stopped identity; a
+	// crash afterward recovers an ordinary ready scope.
+	completed := rec
+	completed.Restarting = false
+	if err := r.store.save(&completed); err != nil {
+		return abort("box scope: completed restart could not be saved")
+	}
+	r.mu.Lock()
+	r.records[rec.Name] = &completed
+	r.mu.Unlock()
 	return nil
 }

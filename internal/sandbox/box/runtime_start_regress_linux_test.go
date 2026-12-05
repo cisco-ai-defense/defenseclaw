@@ -214,6 +214,72 @@ func TestBoxRestartIntentRecoversStoppedAfterDaemonCrash(t *testing.T) {
 	}
 }
 
+func TestBoxRestartCrashWithAmbiguousScopeKeepsQuarantine(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	reserved, err := r.reserveRestartRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reserved.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	if err := store.save(reserved); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	reloaded, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg },
+		scopeStopper: func(context.Context, string, string, string) error { stopped = true; return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded := store.loadAll()
+	if !stopped || !reloaded.unavailable || loaded.unavailable || len(loaded.records) != 1 ||
+		loaded.records[0].Phase != "creating" || !loaded.records[0].Restarting ||
+		loaded.records[0].ScopeNonce != reserved.ScopeNonce {
+		t.Fatalf("ambiguous crash was restored: stopped=%t unavailable=%t records=%+v errors=%v",
+			stopped, reloaded.unavailable, loaded.records, loaded.errs)
+	}
+}
+
+func TestBoxRestartCrashStopsScopeBeforeRestoringIdentity(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	reserved, err := r.reserveRestartRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reserved.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	reserved.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	if err := store.save(reserved); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	reloaded, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg },
+		scopeStopper: func(_ context.Context, id, nonce, invocation string) error {
+			loaded := store.loadAll()
+			if id != rec.ID || nonce != reserved.ScopeNonce || invocation != reserved.ScopeInvocation ||
+				loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "creating" {
+				t.Fatalf("restart identity changed before scope stop: records=%+v errors=%v", loaded.records, loaded.errs)
+			}
+			stopped = true
+			return nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded := store.loadAll()
+	if !stopped || reloaded.unavailable || loaded.unavailable || len(loaded.records) != 1 ||
+		loaded.records[0].Phase != "stopped" || loaded.records[0].Restarting ||
+		loaded.records[0].ScopeNonce != "" || loaded.records[0].ScopeInvocation != "" {
+		t.Fatalf("scope crash did not restore stopped identity: stopped=%t records=%+v errors=%v",
+			stopped, loaded.records, loaded.errs)
+	}
+	if info, err := os.Lstat(filepath.Join(reloaded.boxRoot, rec.ID, "agent", "home")); err != nil || !info.IsDir() {
+		t.Fatalf("crash recovery removed the prior home: %v", err)
+	}
+}
+
 func TestBoxRestartProvenStoppedAbortRecoversPriorIdentity(t *testing.T) {
 	cfg := config.DefaultConfig()
 	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
@@ -232,6 +298,9 @@ func TestBoxRestartProvenStoppedAbortRecoversPriorIdentity(t *testing.T) {
 	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "stopped" ||
 		loaded.records[0].ScopeNonce != "" || loaded.records[0].ScopeInvocation != "" || loaded.records[0].ID != rec.ID {
 		t.Fatalf("proven-stopped abort stranded the Box: records=%+v errors=%v", loaded.records, loaded.errs)
+	}
+	if _, err := os.Lstat(r.helperCredentialPath(rec.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("proven-stopped abort retained its helper capability: %v", err)
 	}
 }
 
@@ -347,5 +416,58 @@ func TestBoxShutdownDuringRestartRecoversStoppedIdentityOnReload(t *testing.T) {
 	}
 	if err != nil || view == nil || phase != "stopped" || view.ID != rec.ID {
 		t.Fatalf("shutdown stranded a restart: phase=%q err=%v", phase, err)
+	}
+	if info, err := os.Lstat(filepath.Join(reloaded.boxRoot, rec.ID, "agent", "home")); err != nil || !info.IsDir() {
+		t.Fatalf("shutdown removed the prior home: %v", err)
+	}
+}
+
+func TestBoxSuccessfulRestartClearsRecoveryMarker(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	prepareRestartScopeFixture(t, r, store)
+	done := make(chan error, 1)
+	r.scopeStarter = func(context.Context, string, string, []string) (string, <-chan error, error) {
+		return "0123456789abcdef0123456789abcdef", done, nil
+	}
+	view, err := r.Start(context.Background(), rec.Name, sandboxapi.StartRequest{LLM: freshStartCredential()})
+	if err != nil || view == nil || view.Phase != "ready" {
+		t.Fatalf("restart did not become ready: view=%+v err=%v", view, err)
+	}
+	loaded := store.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Restarting || loaded.records[0].Phase != "ready" {
+		t.Fatalf("successful restart retained a recovery marker: records=%+v errors=%v", loaded.records, loaded.errs)
+	}
+	if _, err := r.Stop(context.Background(), rec.Name); err != nil {
+		t.Fatal(err)
+	}
+	done <- nil
+	close(done)
+}
+
+func TestBoxRefreshHoldDoesNotRecoverAnActiveRestart(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	if _, err := r.reserveRestartRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	capability := r.helperCredentialPath(rec.ID)
+	if err := os.WriteFile(capability, []byte("fixture capability"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	r.unavailable = true
+	r.mu.Unlock()
+	if hold := r.RefreshHold(rec.Name); hold != backend.Unavailable {
+		t.Fatalf("active restart was made available by reload: %v", hold)
+	}
+	loaded := store.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "creating" || !loaded.records[0].Restarting {
+		t.Fatalf("active restart was rewritten by reload: records=%+v errors=%v", loaded.records, loaded.errs)
+	}
+	if _, err := os.Lstat(capability); err != nil {
+		t.Fatalf("active restart capability was revoked: %v", err)
 	}
 }

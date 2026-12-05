@@ -135,16 +135,20 @@ func (r *Runtime) RefreshHold(name string) backend.Hold {
 	if need {
 		r.reloadMu.Lock()
 		r.mu.Lock()
-		closing := r.closing || r.uncertainLaunch
+		// A reload is crash recovery. It must not treat this process's
+		// in-flight create or restart as an abandoned transaction.
+		blocked := r.closing || r.uncertainLaunch || len(r.activeCreates) != 0
 		r.mu.Unlock()
-		if !closing {
-			loaded := r.store.loadAll()
-			for _, err := range loaded.errs {
-				r.logf("%v", err)
-			}
-			r.reconcileRecordLoad(&loaded)
-			r.installLoaded(loaded)
+		if blocked {
+			r.reloadMu.Unlock()
+			return backend.Unavailable
 		}
+		loaded := r.store.loadAll()
+		for _, err := range loaded.errs {
+			r.logf("%v", err)
+		}
+		r.reconcileRecordLoad(&loaded)
+		r.installLoaded(loaded)
 		r.reloadMu.Unlock()
 	}
 	return r.Holds(name)
