@@ -29,6 +29,9 @@ const (
 // record contains only non-secret state needed to recover one Box sandbox.
 // The helper credential and rendered launch files remain in its private tree.
 type record struct {
+	// persisted is process-local: only the caller whose creating intent
+	// was saved successfully may publish a layout for this record.
+	persisted bool
 	Version   int       `json:"version"`
 	Name      string    `json:"name"`
 	ID        string    `json:"id"`

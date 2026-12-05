@@ -36,21 +36,18 @@ type Options struct {
 }
 
 type runtimeCore struct {
-	store    recordStore
-	logf     func(string, ...any)
-	reloadMu sync.Mutex
-	mu       sync.Mutex
-	records  map[string]*record
-	// persistedCreating admits layout writes only after the record save
-	// returned successfully in this process.
-	persistedCreating map[string]bool
-	failed            map[string]bool
-	unavailable       bool
-	runStarted        bool
-	closing           bool
-	uncertainLaunch   bool
-	boxRoot           string
-	auditSecret       func(context.Context, string, string, string) error
+	store           recordStore
+	logf            func(string, ...any)
+	reloadMu        sync.Mutex
+	mu              sync.Mutex
+	records         map[string]*record
+	failed          map[string]bool
+	unavailable     bool
+	runStarted      bool
+	closing         bool
+	uncertainLaunch bool
+	boxRoot         string
+	auditSecret     func(context.Context, string, string, string) error
 	secretState
 	masterToken  string
 	randomSource io.Reader
@@ -74,7 +71,7 @@ func New(opts Options) (*Runtime, error) {
 		opts.scopeStopper = stopBoxScope
 	}
 	r := &Runtime{runtimeCore: runtimeCore{store: newRecordStore(opts.DataDir), logf: opts.Logf,
-		records: map[string]*record{}, persistedCreating: map[string]bool{}, failed: map[string]bool{},
+		records: map[string]*record{}, failed: map[string]bool{},
 		boxRoot: opts.BoxRoot, auditSecret: opts.AuditSecret,
 		masterToken: opts.MasterToken, randomSource: rand.Reader,
 		secretState: newSecretState(), scopeStopper: opts.scopeStopper}}
@@ -208,8 +205,9 @@ func (r *Runtime) reserveCreatingRecord(requested *record) (*record, error) {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box creation intent could not be saved")
 	}
 	r.mu.Lock()
-	r.persistedCreating[held.ID] = true
+	r.records[held.Name].persisted = true
 	r.mu.Unlock()
+	held.persisted = true
 	result := held
 	return &result, nil
 }
@@ -221,7 +219,7 @@ func (r *Runtime) hasCreatingID(id string) bool {
 		return false
 	}
 	for _, rec := range r.records {
-		if rec.ID == id && rec.Phase == "creating" && r.persistedCreating[id] {
+		if rec.ID == id && rec.Phase == "creating" && rec.persisted {
 			return true
 		}
 	}
