@@ -309,37 +309,101 @@ func powerShellPOSIXCopiedFolderMayContainScript(facts Facts, command CommandFac
 		return false
 	}
 	recursive := program == "xcopy" || program == "robocopy"
-	var args []string
-	for _, arg := range command.Argv[1:] {
+	var source, target string
+	var positional []string
+	for i := 1; i < len(command.Argv); i++ {
+		arg := command.Argv[i]
 		lower := strings.ToLower(arg)
-		if lower == "-recurse" || lower == "-r" || lower == "-a" || lower == "/e" || lower == "/s" {
-			recursive = true
-			continue
+		if program == "copy-item" {
+			switch lower {
+			case "-path", "-literalpath", "-destination":
+				if i+1 < len(command.Argv) {
+					i++
+					if lower == "-destination" {
+						target = command.Argv[i]
+					} else {
+						source = command.Argv[i]
+					}
+				}
+				continue
+			}
+			if strings.HasPrefix(lower, "-") {
+				flag := strings.TrimPrefix(strings.SplitN(lower, ":", 2)[0], "-")
+				if flag != "" && strings.HasPrefix("recurse", flag) && !strings.HasSuffix(lower, ":$false") {
+					recursive = true
+				}
+				continue
+			}
+		} else {
+			if lower == "-t" && i+1 < len(command.Argv) {
+				i++
+				target = command.Argv[i]
+				continue
+			}
+			if strings.HasPrefix(lower, "-") {
+				if lower == "--recursive" || lower == "--archive" ||
+					!strings.HasPrefix(lower, "--") && strings.ContainsAny(lower[1:], "rra") {
+					recursive = true
+				}
+				continue
+			}
+			if (program == "xcopy" || program == "robocopy") && strings.HasPrefix(lower, "/") {
+				continue
+			}
 		}
-		if strings.HasPrefix(arg, "-") || lower == "-force" || lower == "-path" || lower == "-destination" {
-			continue
-		}
-		args = append(args, arg)
+		positional = append(positional, arg)
 	}
-	if !recursive || len(args) < 2 {
+	if source == "" && len(positional) > 0 {
+		source = positional[0]
+		positional = positional[1:]
+	}
+	if target == "" && len(positional) > 0 {
+		target = positional[0]
+	}
+	if program == "copy-item" {
+		for _, fact := range facts.Paths {
+			if fact.CommandID != command.ID {
+				continue
+			}
+			switch fact.Access {
+			case PathAccessRead:
+				source = fact.Value
+			case PathAccessWrite:
+				target = fact.Value
+			}
+		}
+	}
+	if !recursive || source == "" || target == "" {
 		return false
 	}
-	source, target := args[0], args[1]
 	if command.ParentCommandID != 0 {
 		target = MSYSDrivePath(target)
 	}
 	launch := path.Clean(strings.ReplaceAll(strings.ToLower(MSYSDrivePath(operand)), `\`, "/"))
-	for folder := path.Dir(launch); folder != "." && folder != "/"; folder = path.Dir(folder) {
-		if powerShellPOSIXSameScript(target, folder, facts.CWD) ||
+	for folder := path.Dir(launch); folder != "/"; folder = path.Dir(folder) {
+		bases := []string{facts.CWD}
+		if command.ParentCommandID == 0 {
+			primary, others, _ := commandWorkFolderDirs(facts.CWD, facts.ActiveHome, &command, windowsWorkFolders(facts.Commands))
+			bases = append(bases, primary)
+			bases = append(bases, others...)
+		}
+		matched := false
+		for _, base := range bases {
+			matched = matched || powerShellPOSIXSameScript(target, folder, base)
+		}
+		if matched ||
 			command.ParentCommandID != 0 && powerShellPOSIXSameBase(target, folder) {
-			remainder := strings.TrimPrefix(launch, folder+"/")
+			remainder := launch
+			if folder != "." {
+				remainder = strings.TrimPrefix(launch, folder+"/")
+			}
 			child := strings.SplitN(remainder, "/", 2)[0]
 			if program == "robocopy" || program == "xcopy" ||
 				powerShellPOSIXPatternMayName(source, child) {
 				return true
 			}
 		}
-		if path.Dir(folder) == folder {
+		if folder == "." || path.Dir(folder) == folder {
 			break
 		}
 	}

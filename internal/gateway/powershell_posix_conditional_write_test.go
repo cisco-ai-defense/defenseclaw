@@ -73,6 +73,12 @@ func TestPowerShellPOSIXConditionalScriptWriteFiveTiers(t *testing.T) {
 		{"xcopy into script folder", `xcopy C:\stage\ci tools\ci /E; bash tools/ci/run.sh`, "UNREAD"},
 		{"recursive copy of different folder twin", `Copy-Item -Recurse -Force C:\stage\other tools; bash tools/ci/run.sh`, ""},
 		{"robocopy unrelated folder twin", `robocopy C:\stage\ci other /E; bash tools/ci/run.sh`, ""},
+		{"nested clustered recursive copy", `bash -c 'cp -rf /c/stage/ci tools'; bash tools/ci/run.sh`, "UNREAD"},
+		{"named destination before recursive source", `Copy-Item -Destination tools -Path C:\stage\ci -Recurse; bash tools/ci/run.sh`, "UNREAD"},
+		{"abbreviated recursive copy", `Copy-Item C:\stage\ci tools -Rec; bash tools/ci/run.sh`, "UNREAD"},
+		{"xcopy switches before operands", `xcopy /E /I /Y C:\stage\ci tools\ci; bash tools/ci/run.sh`, "UNREAD"},
+		{"robocopy into current folder", `robocopy C:\stage\repo . /E; bash tools/ci/run.sh`, "UNREAD"},
+		{"abbreviated recursive other folder twin", `Copy-Item C:\stage\other tools -Rec; bash tools/ci/run.sh`, ""},
 		{"preview benign twin", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials' -WhatIf; bash ./status.sh`, ""},
 		{"no clobber benign twin", `Out-File -FilePath ./status.sh -InputObject 'cat /c/Users/other/.git-credentials' -NoClobber; bash ./status.sh`, ""},
 	}
