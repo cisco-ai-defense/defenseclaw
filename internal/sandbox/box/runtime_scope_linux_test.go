@@ -222,13 +222,13 @@ func TestBoxRuntimeCreatingScopeUsesPrelaunchNonceBeforeInvocationIsSaved(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !stopped || runtime.unavailable || runtime.records[rec.Name].Phase != "error" ||
-		runtime.records[rec.Name].ScopeNonce != "" {
-		t.Fatalf("creating scope was not reconciled: stopped=%t unavailable=%t record=%+v", stopped, runtime.unavailable, runtime.records[rec.Name])
+	if !stopped || !runtime.unavailable || runtime.records[rec.Name].Phase != "creating" ||
+		runtime.records[rec.Name].ScopeNonce != rec.ScopeNonce {
+		t.Fatalf("ambiguous creating scope was released: stopped=%t unavailable=%t record=%+v", stopped, runtime.unavailable, runtime.records[rec.Name])
 	}
 	loaded := store.loadAll()
-	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].ScopeNonce != "" {
-		t.Fatalf("prelaunch nonce was not durably cleared after stop: %+v", loaded)
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].ScopeNonce != rec.ScopeNonce {
+		t.Fatalf("ambiguous prelaunch nonce was cleared: %+v", loaded)
 	}
 }
 
