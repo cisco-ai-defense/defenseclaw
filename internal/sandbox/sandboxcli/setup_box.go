@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 
 	"github.com/defenseclaw/defenseclaw/internal/config/boxsetup"
+	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/install"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
@@ -105,13 +106,15 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 	}
 	if binary := a.Cfg.Sandbox.Box.Binary; binary != "" {
 		if err := install.PinnedBinary(binary, a.GOOS, a.GOARCH, "box"); err != nil {
-			var pin *install.PinFailure
-			if errors.As(err, &pin) {
-				return refuse("the installed box no longer matches its SHA-256 pin",
-					"Run `defenseclaw sandbox setup --backend box --install` again.")
+			if !options.InstallOpenShell || !options.Yes || !repairableManagedBoxTarget(dataDir, binary) {
+				var pin *install.PinFailure
+				if errors.As(err, &pin) {
+					return refuse("the installed box no longer matches its SHA-256 pin",
+						"Run `defenseclaw sandbox setup --backend box --install` again.")
+				}
+				return refuse("the configured Box binary cannot be read and checked",
+					"Choose a pinned Box binary or leave sandbox.box.binary out.")
 			}
-			return refuse("the configured Box binary cannot be read and checked",
-				"Choose a pinned Box binary or leave sandbox.box.binary out.")
 		}
 	}
 	if !options.InstallOpenShell && !options.Yes {
@@ -164,4 +167,25 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 	a.Cfg.Sandbox.Box.Binary = setup.BinaryPath
 	a.println("Strands Box (preview) installed from the pinned release.")
 	return nil
+}
+
+// A consented reinstall may replace DefenseClaw's own damaged or missing
+// executable. It may not follow a linked path or repair an arbitrary custom
+// binary. The transaction repeats these checks before publishing the stage.
+func repairableManagedBoxTarget(dataDir, binary string) bool {
+	root := filepath.Join(dataDir, "sandbox")
+	binDir := filepath.Join(root, "box-bin")
+	if binary != filepath.Join(binDir, "box") {
+		return false
+	}
+	for _, path := range []string{dataDir, root, binDir} {
+		if safefile.ValidatePrivateDirectory(path) != nil {
+			return false
+		}
+	}
+	info, err := os.Lstat(binary)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	return err == nil && info.Mode().IsRegular() && safefile.ValidatePrivateFile(binary) == nil
 }

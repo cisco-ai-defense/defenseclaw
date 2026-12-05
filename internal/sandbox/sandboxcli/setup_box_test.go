@@ -165,6 +165,96 @@ func TestBoxSetupMigratesThenWritesKeys(t *testing.T) {
 	}
 }
 
+func TestBoxSetupReinstallsDamagedManagedBinary(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("pinned Box installation is available on Linux only")
+	}
+	for _, damage := range []string{"changed", "missing", "linked-binary", "linked-directory"} {
+		t.Run(damage, func(t *testing.T) {
+			root := t.TempDir()
+			dataDir := filepath.Join(root, "data")
+			sandboxDir := filepath.Join(dataDir, "sandbox")
+			if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			configPath := filepath.Join(root, "config.yaml")
+			if err := os.WriteFile(configPath, []byte("config_version: 9\nopenshell:\n  enabled: false\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			staged := []string{"first pinned release", "repaired pinned release"}
+			for i, body := range staged {
+				stage := filepath.Join(sandboxDir, fmt.Sprintf(".box-stage-%d", i))
+				if err := os.Mkdir(stage, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(stage, "box"), []byte(body), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg := config.DefaultConfig()
+			cfg.DataDir = dataDir
+			stages := 0
+			a := &App{Cfg: cfg, Backend: sandboxbackend.Box, GOOS: "linux", GOARCH: "amd64", ConfigPath: configPath,
+				boxStage: func(context.Context, string, string, string) (string, error) {
+					if stages >= len(staged) {
+						t.Fatal("setup staged more than one release per install")
+					}
+					stage := filepath.Join(sandboxDir, fmt.Sprintf(".box-stage-%d", stages))
+					stages++
+					return stage, nil
+				},
+				boxPinnedFiles: func(string, string) (map[string]string, error) {
+					return map[string]string{"box": fmt.Sprintf("%x", sha256.Sum256([]byte(staged[stages-1])))}, nil
+				},
+				HostClient: func(string) (API, error) { t.Fatal("Box setup entered the OpenShell gateway"); return nil, nil },
+			}
+			options := SetupOptions{InstallOpenShell: true, Yes: true}
+			if err := a.Setup(context.Background(), options); err != nil {
+				t.Fatal(err)
+			}
+			binary := filepath.Join(sandboxDir, "box-bin", "box")
+			if a.Cfg.Sandbox.Box.Binary != binary {
+				t.Fatalf("installed path = %q", a.Cfg.Sandbox.Box.Binary)
+			}
+			if damage == "missing" {
+				if err := os.Remove(binary); err != nil {
+					t.Fatal(err)
+				}
+			} else if damage == "linked-binary" {
+				if err := os.Rename(binary, binary+".kept"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(binary+".kept", binary); err != nil {
+					t.Fatal(err)
+				}
+			} else if damage == "linked-directory" {
+				dir := filepath.Dir(binary)
+				if err := os.Rename(dir, dir+".kept"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(dir+".kept", dir); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(binary, []byte("damaged installed binary"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if strings.HasPrefix(damage, "linked-") {
+				if err := a.Setup(context.Background(), options); err == nil || stages != 1 {
+					t.Fatalf("linked install was downloaded or accepted: err=%v stages=%d", err, stages)
+				}
+				return
+			}
+			if err := a.Setup(context.Background(), options); err != nil {
+				t.Fatalf("consented repair refused the damaged managed binary: %v", err)
+			}
+			got, err := os.ReadFile(binary)
+			if err != nil || string(got) != staged[1] || stages != 2 {
+				t.Fatalf("repair did not replace the installed release: read=%v bytes=%q stages=%d", err, got, stages)
+			}
+		})
+	}
+}
+
 func TestBoxSetupRefusalLeavesV9ByteIdentical(t *testing.T) {
 	for _, kind := range []string{"managed", "managed-discard", "windows", "wsl", "mac-intel", "mac-failed-facts", "admin-runtime", "tampered-custom", "unreadable-custom", "pin", "no-consent"} {
 		t.Run(kind, func(t *testing.T) {
