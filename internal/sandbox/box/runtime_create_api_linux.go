@@ -38,6 +38,8 @@ func (r *Runtime) Create(ctx context.Context, req sandboxapi.CreateRequest) (*sa
 		Phase: "creating", Project: admitted.project, Pack: admitted.eff.Pack.Name,
 		Profile: admitted.eff.Profile, Mode: admitted.eff.Workspace.Mode,
 		Tier: "user", CreatedAt: time.Now().UTC()}
+	rec.Options = optionsFromCreate(req)
+	rec.RepoPolicyDigest = admitted.repoDigest
 	render := func(ctx context.Context, layout boxLayout) (compile.Rendered, error) {
 		return r.renderLaunch(ctx, cfg, req, admitted, layout)
 	}

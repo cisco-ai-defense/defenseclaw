@@ -19,7 +19,7 @@ import (
 // Start rechecks policy and credentials before reusing a stopped Box identity.
 // A fresh creating intent is durable before any rendered input or scope is
 // prepared; a failed start retains the name for explicit recovery.
-func (r *Runtime) Start(ctx context.Context, name string, req sandboxapi.StartRequest) (*sandboxapi.Sandbox, error) {
+func (r *Runtime) Start(ctx context.Context, name string, req sandboxapi.StartRequest) (view *sandboxapi.Sandbox, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -44,9 +44,14 @@ func (r *Runtime) Start(ctx context.Context, name string, req sandboxapi.StartRe
 	if prior.Phase != "stopped" || prior.ScopeNonce != "" || prior.ScopeInvocation != "" {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "Box scope must be verified stopped before start")
 	}
+	if prior.Options == nil || prior.RepoPolicyDigest == "" {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box creation policy provenance is unavailable")
+	}
 	cfg := r.config()
 	createReq := sandboxapi.CreateRequest{Name: prior.Name, Backend: sandboxbackend.Box,
-		Harness: prior.Harness, Project: prior.Project, Pack: prior.Pack, Profile: prior.Profile, LLM: req.LLM}
+		Harness: prior.Harness, Project: prior.Project, Pack: prior.Pack, Profile: prior.Profile,
+		RepoPolicyDigest: prior.RepoPolicyDigest, LLM: req.LLM}
+	prior.Options.applyTo(&createReq)
 	admitted, err := r.admitCreate(ctx, cfg, createReq)
 	if err != nil {
 		return nil, err
@@ -61,6 +66,11 @@ func (r *Runtime) Start(ctx context.Context, name string, req sandboxapi.StartRe
 		return nil, err
 	}
 	defer r.finishActiveCreate(reserved.Name, reserved.ID)
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, r.restoreFailedRestart(&prior))
+		}
+	}()
 	if err := r.revokeSecretSession(reserved.ID); err != nil {
 		r.mu.Lock()
 		r.unavailable = true
@@ -100,6 +110,47 @@ func (r *Runtime) Start(ctx context.Context, name string, req sandboxapi.StartRe
 		return nil, revokeAfterError(err)
 	}
 	return r.Get(ctx, reserved.Name)
+}
+
+// restoreFailedRestart returns to the previous stopped state only when no
+// scope nonce was ever published. A nonce means the scope may still run and
+// must retain its creating or uncertain record for recovery instead.
+func (r *Runtime) restoreFailedRestart(prior *record) error {
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
+	r.mu.Lock()
+	if r.unavailable || r.uncertainLaunch || r.activeCreates[prior.Name] != prior.ID {
+		r.mu.Unlock()
+		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box failed restart cannot be recovered safely")
+	}
+	current := r.records[prior.Name]
+	if current == nil || current.ID != prior.ID {
+		r.mu.Unlock()
+		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box failed restart identity changed")
+	}
+	if current.Phase != "creating" || current.ScopeNonce != "" || current.ScopeInvocation != "" {
+		r.mu.Unlock()
+		return nil
+	}
+	r.mu.Unlock()
+	if err := r.revokeSecretSession(prior.ID); err != nil {
+		r.mu.Lock()
+		r.unavailable = true
+		r.mu.Unlock()
+		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box failed restart helper could not be revoked")
+	}
+	copy := *prior
+	if err := r.store.save(&copy); err != nil {
+		r.mu.Lock()
+		r.unavailable = true
+		r.mu.Unlock()
+		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box stopped state could not be restored")
+	}
+	r.mu.Lock()
+	r.records[prior.Name] = &copy
+	delete(r.renderedHashes, prior.ID)
+	r.mu.Unlock()
+	return nil
 }
 
 func (r *Runtime) reserveRestartRecord(prior *record) (*record, error) {

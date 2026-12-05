@@ -42,12 +42,14 @@ func TestBoxStartReusesStoppedIdentityAndSavesNonceBeforeScope(t *testing.T) {
 	rec.Project = t.TempDir()
 	request := sandboxapi.StartRequest{LLM: &sandboxapi.LLMCredential{Profile: profiles.AnthropicID,
 		Credentials: map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}}}
-	admitted, err := r.admitCreate(context.Background(), cfg, sandboxapi.CreateRequest{
-		Name: rec.Name, Backend: sandboxbackend.Box, Harness: rec.Harness, Project: rec.Project, LLM: request.LLM})
+	createReq := sandboxapi.CreateRequest{Name: rec.Name, Backend: sandboxbackend.Box,
+		Harness: rec.Harness, Project: rec.Project, LLM: request.LLM}
+	admitted, err := r.admitCreate(context.Background(), cfg, createReq)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rec.Pack, rec.Profile, rec.Mode = admitted.eff.Pack.Name, admitted.eff.Profile, admitted.eff.Workspace.Mode
+	rec.Options, rec.RepoPolicyDigest = optionsFromCreate(createReq), admitted.repoDigest
 	if err := store.save(rec); err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +84,7 @@ func TestBoxStartReusesStoppedIdentityAndSavesNonceBeforeScope(t *testing.T) {
 		loaded := store.loadAll()
 		if id != rec.ID || !validScopeInvocation(nonce) || loaded.unavailable || len(loaded.records) != 1 ||
 			loaded.records[0].Phase != "creating" || loaded.records[0].ScopeNonce != nonce {
-			t.Fatal("Start entered a scope before saving its nonce")
+			t.Fatalf("Start entered a scope before saving its nonce: load errors=%v", loaded.errs)
 		}
 		return "0123456789abcdef0123456789abcdef", done, nil
 	}

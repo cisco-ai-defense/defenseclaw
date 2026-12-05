@@ -31,20 +31,22 @@ const (
 type record struct {
 	// persisted is process-local: only the caller whose creating intent
 	// was saved successfully may publish a layout for this record.
-	persisted bool
-	Version   int       `json:"version"`
-	Name      string    `json:"name"`
-	ID        string    `json:"id"`
-	Harness   string    `json:"harness"`
-	Phase     string    `json:"phase"`
-	Project   string    `json:"project"`
-	Pack      string    `json:"pack"`
-	Profile   string    `json:"profile"`
-	Mode      string    `json:"mode"`
-	Tier      string    `json:"tier"`
-	CreatedAt time.Time `json:"created_at"`
-	StartedAt time.Time `json:"started_at"`
-	BindingID string    `json:"binding_id"`
+	persisted        bool
+	Version          int               `json:"version"`
+	Name             string            `json:"name"`
+	ID               string            `json:"id"`
+	Harness          string            `json:"harness"`
+	Phase            string            `json:"phase"`
+	Project          string            `json:"project"`
+	Pack             string            `json:"pack"`
+	Profile          string            `json:"profile"`
+	Mode             string            `json:"mode"`
+	Options          *boxCreateOptions `json:"options,omitempty"`
+	RepoPolicyDigest string            `json:"repo_policy_digest,omitempty"`
+	Tier             string            `json:"tier"`
+	CreatedAt        time.Time         `json:"created_at"`
+	StartedAt        time.Time         `json:"started_at"`
+	BindingID        string            `json:"binding_id"`
 	// ScopeInvocation binds this record to one systemd scope invocation.
 	ScopeInvocation string `json:"scope_invocation"`
 	// ScopeNonce is saved before launch and copied into the systemd unit
@@ -146,24 +148,30 @@ type recordLoad struct {
 }
 
 func canonicalRecordJSON(data []byte) bool {
-	want := map[string]bool{
+	required := map[string]bool{
 		"version": true, "name": true, "id": true, "harness": true, "phase": true,
 		"project": true, "pack": true, "profile": true, "mode": true, "tier": true,
 		"created_at": true, "started_at": true, "binding_id": true, "scope_invocation": true, "scope_nonce": true,
 	}
+	allowed := make(map[string]bool, len(required)+2)
+	for key := range required {
+		allowed[key] = true
+	}
+	allowed["options"] = true
+	allowed["repo_policy_digest"] = true
 	dec := json.NewDecoder(bytes.NewReader(data))
 	start, err := dec.Token()
 	if err != nil || start != json.Delim('{') {
 		return false
 	}
-	seen := make(map[string]bool, len(want))
+	seen := make(map[string]bool, len(allowed))
 	for dec.More() {
 		keyToken, err := dec.Token()
 		if err != nil {
 			return false
 		}
 		key, ok := keyToken.(string)
-		if !ok || !want[key] || seen[key] {
+		if !ok || !allowed[key] || seen[key] {
 			return false
 		}
 		seen[key] = true
@@ -173,8 +181,13 @@ func canonicalRecordJSON(data []byte) bool {
 		}
 	}
 	end, err := dec.Token()
-	if err != nil || end != json.Delim('}') || len(seen) != len(want) {
+	if err != nil || end != json.Delim('}') {
 		return false
+	}
+	for key := range required {
+		if !seen[key] {
+			return false
+		}
 	}
 	var trailing any
 	return errors.Is(dec.Decode(&trailing), io.EOF)

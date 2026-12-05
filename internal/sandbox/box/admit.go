@@ -21,11 +21,12 @@ import (
 )
 
 type createAdmission struct {
-	name    string
-	project string
-	harness *harness.Spec
-	eff     *packs.Effective
-	llm     *credplan.LLM
+	name       string
+	project    string
+	harness    *harness.Spec
+	eff        *packs.Effective
+	llm        *credplan.LLM
+	repoDigest string
 }
 
 // admitCreate runs the shared policy and credential floor before a Box name,
@@ -100,6 +101,10 @@ func (r *Runtime) admitCreate(ctx context.Context, cfg *config.Config, req sandb
 	if err != nil {
 		return createAdmission{}, err
 	}
+	repoDigest := sandboxapi.NoRepoPolicy
+	if repo != nil {
+		repoDigest = repo.Digest
+	}
 	flags := packs.Flags{Pack: req.Pack, Harness: harnessName, Project: project,
 		Profile: req.Profile, Copy: req.Copy, Safe: req.Safe, Yolo: req.Yolo,
 		Unmask: req.Unmask, HostPorts: req.HostPorts, NoMCP: req.NoMCP,
@@ -151,7 +156,8 @@ func (r *Runtime) admitCreate(ctx context.Context, cfg *config.Config, req sandb
 	if err := credplan.ModelEndpointRefusal(eff, modelHost); err != nil {
 		return createAdmission{}, err
 	}
-	return createAdmission{name: name, project: project, harness: spec, eff: eff, llm: llm}, nil
+	return createAdmission{name: name, project: project, harness: spec, eff: eff, llm: llm,
+		repoDigest: repoDigest}, nil
 }
 
 func boxCredentialVars(id string) ([]credplan.Var, error) {
