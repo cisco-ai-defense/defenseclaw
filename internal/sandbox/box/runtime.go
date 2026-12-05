@@ -163,36 +163,6 @@ func (r *Runtime) CreateName(req sandboxapi.CreateRequest) (string, error) {
 	return manager.GenerateName(project)
 }
 
-// beginActiveCreate holds the name for the entire prepared transaction,
-// including the gaps between its individually durable steps. Discard cannot
-// remove a record that the transaction may still launch.
-func (r *Runtime) beginActiveCreate(rec *record) error {
-	if rec == nil || !rec.valid(rec.Name) {
-		return sandboxapi.Errorf(sandboxapi.CodeInvalid, "invalid Box creation record")
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.closing || r.unavailable || r.uncertainLaunch {
-		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box records cannot be read safely")
-	}
-	if r.activeCreates == nil {
-		r.activeCreates = map[string]string{}
-	}
-	if r.activeCreates[rec.Name] != "" {
-		return sandboxapi.Errorf(sandboxapi.CodeConflict, "a Box creation is already in progress")
-	}
-	r.activeCreates[rec.Name] = rec.ID
-	return nil
-}
-
-func (r *Runtime) finishActiveCreate(name, id string) {
-	r.mu.Lock()
-	if r.activeCreates[name] == id {
-		delete(r.activeCreates, name)
-	}
-	r.mu.Unlock()
-}
-
 // reserveCreatingRecord holds the name and id before Create writes a layout
 // or opens a credential route. A failed publication may have reached disk,
 // so the runtime becomes unavailable rather than freeing an uncertain name.

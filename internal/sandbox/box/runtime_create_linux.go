@@ -13,6 +13,39 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
+// beginActiveCreate holds the name for the entire prepared transaction,
+// including the gaps between its individually durable steps. Discard cannot
+// remove a record that the transaction may still launch.
+func (r *Runtime) beginActiveCreate(rec *record) error {
+	if rec == nil || !rec.valid(rec.Name) {
+		return sandboxapi.Errorf(sandboxapi.CodeInvalid, "invalid Box creation record")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closing || r.unavailable || r.uncertainLaunch {
+		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box records cannot be read safely")
+	}
+	if r.activeCreates == nil {
+		r.activeCreates = map[string]string{}
+	}
+	if r.activeCreates[rec.Name] != "" {
+		return sandboxapi.Errorf(sandboxapi.CodeConflict, "a Box creation is already in progress")
+	}
+	if r.records[rec.Name] != nil || r.failed[rec.Name] {
+		return sandboxapi.Errorf(sandboxapi.CodeConflict, "a Box sandbox with this name already exists")
+	}
+	r.activeCreates[rec.Name] = rec.ID
+	return nil
+}
+
+func (r *Runtime) finishActiveCreate(name, id string) {
+	r.mu.Lock()
+	if r.activeCreates[name] == id {
+		delete(r.activeCreates, name)
+	}
+	r.mu.Unlock()
+}
+
 // createPrepared publishes a compiler-produced Box launch in recovery order.
 // The name stays held if any later step fails; only an owned scope with a
 // durable invocation can produce a ready response. The API Create path must

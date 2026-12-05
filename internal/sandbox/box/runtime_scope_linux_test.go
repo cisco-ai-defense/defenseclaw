@@ -15,6 +15,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 func TestBoxRuntimeDoesNotServeRecoveredReadyRecordBeforeScopeReconciliation(t *testing.T) {
@@ -687,7 +688,7 @@ func (r *blockingNonceReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func TestBoxRuntimeLaunchReservesNameBeforeNonceRead(t *testing.T) {
+func TestBoxScopeLaunchKeepsReservedNameWhileNonceReadBlocks(t *testing.T) {
 	store := testRecordStore(t)
 	runtime, err := New(Options{DataDir: store.dataDir})
 	if err != nil {
@@ -722,6 +723,9 @@ func TestBoxRuntimeLaunchReservesNameBeforeNonceRead(t *testing.T) {
 	}
 	if got := runtime.Holds("alpha"); got != backend.Held {
 		t.Fatalf("in-flight Box create did not hold its name: %v", got)
+	}
+	if err := runtime.beginActiveCreate(testRecord("alpha", "bx-000000000015")); !sandboxapi.IsCode(err, sandboxapi.CodeConflict) {
+		t.Fatalf("a second create reused the reserved Box name during nonce generation: %v", err)
 	}
 	close(reader.release)
 	if err := <-done; err != nil {

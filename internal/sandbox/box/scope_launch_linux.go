@@ -52,11 +52,7 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 	var nonceBytes [16]byte
 	if _, err := io.ReadFull(r.randomSource, nonceBytes[:]); err != nil {
 		r.mu.Lock()
-		if prior == nil {
-			delete(r.records, rec.Name)
-		} else {
-			r.records[rec.Name] = prior
-		}
+		r.records[rec.Name] = prior
 		r.mu.Unlock()
 		return errors.New("box scope: launch identity is unavailable")
 	}
