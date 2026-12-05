@@ -727,6 +727,19 @@ func actionExecRebindsOutputMode(file *syntax.File, home string, read *syntax.St
 			}
 		case *syntax.CallExpr:
 			truthMayBeRebound = actionExecTruthMayRebindCall(node, home)
+		case *syntax.Redirect:
+			// A heredoc body appears later in the source, sometimes after
+			// the protected read on the operator's line. Its expansions run
+			// with this earlier redirect, before the condition. Classify it
+			// by the redirect's position rather than the body's offset.
+			if node.Hdoc != nil {
+				syntax.Walk(node.Hdoc, func(part syntax.Node) bool {
+					if part != nil && actionExecTruthMayRebindNode(part) {
+						truthMayBeRebound = true
+					}
+					return !truthMayBeRebound
+				})
+			}
 		default:
 			truthMayBeRebound = actionExecTruthMayRebindNode(node)
 		}
