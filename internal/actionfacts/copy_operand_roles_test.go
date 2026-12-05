@@ -46,12 +46,18 @@ func TestCopyOperandRolesDestination(t *testing.T) {
 		{"strip-program-consumes-double-dash", []string{"--strip-program", "--", "-t", "d", "a"}, 3, "", []bool{true, true, true, false, false}},
 		{"abbreviated-strip-program-consumes-double-dash", []string{"--strip-p", "--", "-t", "d", "a"}, 3, "", []bool{true, true, true, false, false}},
 		{"strip-dash-abbreviation-consumes-double-dash", []string{"--strip-", "--", "-t", "d", "a"}, 3, "", []bool{true, true, true, false, false}},
+		{"cp-strip-dash-keeps-double-dash-terminator", []string{"--strip-", "--", "-t", "x", "a", "out"}, 5, "", []bool{true, true, false, false, false, false}},
 		{"strip-flag-keeps-double-dash-terminator", []string{"--strip", "--", "-t", "d"}, 3, "", []bool{true, true, false, false}},
 		{"single-dash-is-an-operand", []string{"-", "d"}, 1, "", []bool{false, false}},
 		{"no-operand", []string{"-f"}, -1, "", []bool{true}},
 	}
 	for _, row := range rows {
-		word, attached, options := CopyOperandRoles(row.words)
+		program := "cp"
+		switch row.name {
+		case "strip-program-consumes-double-dash", "abbreviated-strip-program-consumes-double-dash", "strip-dash-abbreviation-consumes-double-dash":
+			program = "install"
+		}
+		word, attached, options := CopyOperandRoles(program, row.words)
 		if word != row.wantWord || attached != row.attached || len(options) != len(row.options) {
 			t.Errorf("%s: CopyOperandRoles(%q) = %d, %q, %v; want %d, %q, %v", row.name, row.words, word, attached, options, row.wantWord, row.attached, row.options)
 			continue

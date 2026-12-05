@@ -227,7 +227,7 @@ func copyPatternWords(args []*syntax.Word, first int, source string) func(index 
 		}
 		words = append(words, value)
 	}
-	destination, _, option := CopyOperandRoles(words)
+	destination, _, option := CopyOperandRoles(name, words)
 	// Keep dynamic option values in the twin set. Shell expansion of a
 	// suffix, mode or owner value can still change the command reading;
 	// only the option word itself and target-directory value are excluded.
@@ -235,7 +235,7 @@ func copyPatternWords(args []*syntax.Word, first int, source string) func(index 
 		if words[index] == "--" {
 			break
 		}
-		if !option[index] || !copyOptionConsumesNext(words[index]) || index+1 >= len(words) {
+		if !option[index] || !copyOptionConsumesNext(name, words[index]) || index+1 >= len(words) {
 			continue
 		}
 		_, _, target := copyOptionTarget(words[index])

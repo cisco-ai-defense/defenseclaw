@@ -138,7 +138,7 @@ func addCopyChildLinkFacts(file *syntax.File, cwd, home string, facts map[string
 		if !pattern {
 			return true
 		}
-		index, directory, _ := actionfacts.CopyOperandRoles(texts)
+		index, directory, _ := actionfacts.CopyOperandRoles("cp", texts)
 		if index >= 0 {
 			if _, static := StaticWord(args[index], home); !static {
 				return true

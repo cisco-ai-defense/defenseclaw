@@ -18,8 +18,9 @@ package actionfacts
 
 import "strings"
 
-// CopyOperandRoles reads the words after the program word of a cp, mv, install
-// or ln call and tells which word names the destination. Every spelling of the
+// CopyOperandRoles reads the words after a cp, mv, install or ln program word
+// and tells which word names the destination. The program is required because
+// --strip- takes a value for install but not for cp or mv. Every spelling of the
 // target-directory option counts: -t DIR, -tDIR, a short cluster that ends in
 // t (-at DIR) or holds it (-atDIR), --target-directory DIR, --target-directory=DIR
 // and any unambiguous abbreviation of it; the last one given wins. Without one
@@ -33,7 +34,7 @@ import "strings"
 // a separate target-directory option, else the last operand), or -1 when the
 // value is attached to an option word (it is returned in attached) or the call
 // has no operand. option[index] is true for an option word.
-func CopyOperandRoles(words []string) (destination int, attached string, option []bool) {
+func CopyOperandRoles(program string, words []string) (destination int, attached string, option []bool) {
 	option = make([]bool, len(words))
 	destination = -1
 	targetGiven, optionsDone, last := false, false, -1
@@ -50,7 +51,7 @@ func CopyOperandRoles(words []string) (destination int, attached string, option 
 		}
 		value, attachedValue, target := copyOptionTarget(word)
 		if !target {
-			if copyOptionConsumesNext(word) && index+1 < len(words) {
+			if copyOptionConsumesNext(program, word) && index+1 < len(words) {
 				index++
 				option[index] = true
 			}
@@ -73,10 +74,9 @@ func CopyOperandRoles(words []string) (destination int, attached string, option 
 	return destination, attached, option
 }
 
-// copyOptionConsumesNext covers the separate values of the option union
-// accepted by cp, mv, install and ln. In particular, -S -- consumes the
-// apparent terminator as a suffix value.
-func copyOptionConsumesNext(word string) bool {
+// copyOptionConsumesNext covers separate values accepted by the named copy
+// program. In particular, -S -- consumes the apparent terminator as a suffix.
+func copyOptionConsumesNext(program, word string) bool {
 	if len(word) < 2 || word[0] != '-' {
 		return false
 	}
@@ -101,7 +101,8 @@ func copyOptionConsumesNext(word string) bool {
 		// --strip is a no-value install option and a valid no-value mv
 		// abbreviation. A strip-program abbreviation needs the disambiguating
 		// dash after strip before it may consume the next word.
-		if len(name) >= len("strip-") && strings.HasPrefix("strip-program", name) {
+		if copyProgramIsInstall(program) && len(name) >= len("strip-") &&
+			strings.HasPrefix("strip-program", name) {
 			return true
 		}
 		return false
@@ -116,16 +117,21 @@ func copyOptionConsumesNext(word string) bool {
 
 // copyOptionBoundary is the first real end-of-options word. A "--" used as
 // the value of -S, -m, -o, -g or -t is skipped.
-func copyOptionBoundary(words []string) int {
+func copyOptionBoundary(program string, words []string) int {
 	for index := 0; index < len(words); index++ {
 		if words[index] == "--" {
 			return index
 		}
-		if copyOptionConsumesNext(words[index]) {
+		if copyOptionConsumesNext(program, words[index]) {
 			index++
 		}
 	}
 	return len(words)
+}
+
+func copyProgramIsInstall(program string) bool {
+	name := program[strings.LastIndexAny(program, `/\`)+1:]
+	return strings.TrimSuffix(strings.ToLower(name), ".exe") == "install"
 }
 
 // copyOptionTarget reads one option word of cp, mv, install or ln: whether it

@@ -5578,7 +5578,7 @@ func copyDestinationThroughLink(
 	default:
 		return words, false
 	}
-	index, attached, option := actionfacts.CopyOperandRoles(words)
+	index, attached, option := actionfacts.CopyOperandRoles(command.Program, words)
 	prefix := ""
 	if index < 0 && attached != "" {
 		for position, word := range words {
@@ -5619,7 +5619,7 @@ func copyThroughLinkedChild(
 	if path.Base(command.Program) != "cp" {
 		return false
 	}
-	index, directory, option := actionfacts.CopyOperandRoles(words)
+	index, directory, option := actionfacts.CopyOperandRoles(command.Program, words)
 	if index >= 0 {
 		directory = words[index]
 	}
