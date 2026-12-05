@@ -131,10 +131,9 @@ func openCodeV1Launcher(install string) string {
 // unversionedOpenCodeLauncher is the path of an OpenCode entry the Linux or
 // macOS enumerator reports as hook_contract_unverified only because the
 // account's run of that path printed no version, with nothing else wrong:
-// no version, no install path, no surface, and a reason that is exactly
-// UnixAgentUnversionedReasonPrefix + path + UnixAgentUnversionedContractSuffix.
-// A reason with anything more (a path other accounts can change, a truncated
-// reason) is a different problem and returns "".
+// no version, no install path, no surface, and a reason that names the
+// launcher with at most a bounded version-probe diagnostic. A reason for a
+// path that was not run, or for an unrelated path, returns "".
 func unversionedOpenCodeLauncher(agent UnprotectedAgent) string {
 	if agent.Code != UnprotectedCodeHookContractUnverified || !strings.EqualFold(strings.TrimSpace(agent.Connector), "opencode") ||
 		strings.TrimSpace(agent.Version) != "" || strings.TrimSpace(agent.InstallPath) != "" || strings.TrimSpace(agent.Surface) != "" {
@@ -145,7 +144,11 @@ func unversionedOpenCodeLauncher(agent UnprotectedAgent) string {
 		return ""
 	}
 	launcher, ok := strings.CutSuffix(rest, UnixAgentUnversionedContractSuffix)
-	if !ok || !path.IsAbs(launcher) || path.Clean(launcher) != launcher {
+	if !ok {
+		return ""
+	}
+	launcher, ok = unixUnversionedProbePath(launcher)
+	if !ok || path.Base(launcher) != "opencode" || !path.IsAbs(launcher) || path.Clean(launcher) != launcher {
 		return ""
 	}
 	return launcher

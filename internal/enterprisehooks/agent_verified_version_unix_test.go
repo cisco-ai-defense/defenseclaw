@@ -53,6 +53,7 @@ func TestUnixUnversionedReasonPathKeepsOnlyKnownProbeFailures(t *testing.T) {
 		"version command timed out",
 		"version command returned no usable version",
 		"version command failed after retries",
+		"probe cancelled",
 	} {
 		reason := UnixAgentUnversionedReasonPrefix + path + " (version probe: " + failure + ")"
 		if got := unixUnversionedReasonPath(reason); got != path {

@@ -457,11 +457,6 @@ func linkedUnixPackageVersion(home, candidate, pkg string) string {
 	return strings.TrimSpace(parsed.Version)
 }
 
-// unixUntrustedCandidateNote follows the path of an installed CLI that
-// discovery did not run because an account other than root and the user can
-// change it (the parent keeps the first 256 bytes of a reason).
-const unixUntrustedCandidateNote = " (not run: accounts other than root and this user can change it; use a root-owned agent_prefixes path)"
-
 // UnixAgentInstalledWithoutVersion reports whether a discovery reason names
 // an installed agent whose version could not be read.
 func UnixAgentInstalledWithoutVersion(reason string) bool {

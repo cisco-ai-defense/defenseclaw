@@ -87,14 +87,8 @@ func unixUnversionedReasonPath(reason string) string {
 	if !ok {
 		return ""
 	}
-	for _, failure := range [...]string{
-		"version command timed out",
-		"version command returned no usable version",
-		"version command failed after retries",
-	} {
-		path = strings.TrimSuffix(path, " (version probe: "+failure+")")
-	}
-	if strings.Contains(path, " (version probe: ") || strings.HasSuffix(path, unixUntrustedCandidateNote) ||
+	path, ok = unixUnversionedProbePath(path)
+	if !ok || strings.HasSuffix(path, unixUntrustedCandidateNote) ||
 		!filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return ""
 	}
