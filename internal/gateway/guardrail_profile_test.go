@@ -212,12 +212,15 @@ func TestPinnedGenerationKeepsItsGuardrailProfile(t *testing.T) {
 }
 
 // TestSubjectGroupsMatchLikeEqualFold: the group index answers as the scan
-// with strings.EqualFold it replaced (GAP-0118), for names, SIDs, DOMAIN\name
+// with strings.EqualFold it replaced (GAP-0118), for names, DOMAIN\name
 // groups, a bare name against a verified-domain group, padding, and runes whose
 // case folding is not their lower case.
 func TestSubjectGroupsMatchLikeEqualFold(t *testing.T) {
 	domains := groupDomains{netbios: "CORP", dns: "dclab.test"}
 	reference := func(groups []string, want string) bool {
+		if !profileGroupNeedsSID(strings.TrimSpace(want)) {
+			return false // Unix has no SID selector namespace.
+		}
 		if anyEqualFold(groups, want) {
 			return true
 		}
@@ -2232,12 +2235,14 @@ func TestWindowsLiteralAtAccountNameDoesNotSelectNamesakeProfile(t *testing.T) {
 // A record made after desktop sign-out may still contain the last token's
 // groups. They cannot select a profile for a new SSH or task token.
 func TestProfileWindowsPartialGroupsUseLookupFailed(t *testing.T) {
+	assignments := []config.ProfileAssignment{
+		{Profile: "lenient", Match: config.ProfileMatch{Groups: []string{"S-1-5-32-544"}}},
+	}
 	set := &guardrailProfileSet{
 		defaultProfile: "strict",
 		profiles:       map[string]config.DerivedGuardrailProfile{"strict": {}, "lenient": {}, "user": {}},
-		assignments: []config.ProfileAssignment{
-			{Profile: "lenient", Match: config.ProfileMatch{Groups: []string{"S-1-5-32-544"}}},
-		},
+		assignments:    assignments,
+		groupSIDs:      newProfileGroupSIDs(assignments, nil, time.Second),
 	}
 	facts := mergeSpoolFacts(useridentity.DirectoryFacts{Source: useridentity.SourceWindowsLSA, ResolvedAt: time.Now()},
 		enterprisehooks.IdentitySpoolRecord{Facts: useridentity.DirectoryFacts{UPN: "alice@corp.example", Groups: []string{"S-1-5-32-544"}, GroupsPartial: true}})
