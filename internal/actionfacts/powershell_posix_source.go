@@ -413,10 +413,12 @@ func powerShellPOSIXWriteMatches(facts Facts, command CommandFact, target, opera
 func powerShellPOSIXAmbiguousWriteTarget(facts Facts, command CommandFact, target, operand string) bool {
 	spelled := strings.ReplaceAll(strings.ToLower(target), `\`, "/")
 	if strings.ContainsAny(spelled, "*?[") {
-		matched, err := path.Match(path.Base(spelled), path.Base(strings.ReplaceAll(strings.ToLower(operand), `\`, "/")))
-		return matched || err != nil
+		return powerShellPOSIXPatternMayName(target, operand)
 	}
 	program := strings.TrimSuffix(strings.ToLower(command.Executable), ".exe")
+	if powerShellPOSIXParentMutation(facts, command, target, operand, program) {
+		return true
+	}
 	switch program {
 	case "copy-item", "copy", "cp", "move-item", "move", "mv":
 		clean := path.Clean(spelled)
@@ -434,10 +436,54 @@ func powerShellPOSIXAmbiguousWriteTarget(facts Facts, command CommandFact, targe
 		if folderMatch {
 			for _, source := range facts.Paths {
 				if source.CommandID == command.ID && source.Access == PathAccessRead &&
-					powerShellPOSIXSameBase(source.Value, operand) {
+					powerShellPOSIXPatternMayName(source.Value, operand) {
 					return true
 				}
 			}
+			// Some wildcard sources are represented as unresolved operands
+			// rather than read path facts. Their argv pattern still bounds the
+			// possible basename copied into this folder.
+			for _, argument := range command.Argv {
+				if strings.ContainsAny(argument, "*?[") && powerShellPOSIXPatternMayName(argument, operand) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func powerShellPOSIXPatternMayName(pattern, operand string) bool {
+	name := path.Base(path.Clean(strings.ReplaceAll(strings.ToLower(pattern), `\`, "/")))
+	want := path.Base(path.Clean(strings.ReplaceAll(strings.ToLower(operand), `\`, "/")))
+	if strings.ContainsAny(name, "*?[") {
+		matched, err := path.Match(name, want)
+		return matched || err != nil
+	}
+	return name == want
+}
+
+// Replacing a directory can replace every script beneath it. The child
+// command's folder may differ from the later PowerShell launch folder, so
+// nested mutations also use an uncertain basename comparison.
+func powerShellPOSIXParentMutation(facts Facts, command CommandFact, target, operand, program string) bool {
+	switch program {
+	case "rename-item", "ren", "rni", "remove-item", "rm", "rmdir", "rd", "move-item", "move", "mv":
+	default:
+		return false
+	}
+	spelled := path.Clean(strings.ReplaceAll(strings.ToLower(target), `\`, "/"))
+	if spelled == "." || spelled == ".." {
+		return true
+	}
+	launch := path.Clean(strings.ReplaceAll(strings.ToLower(operand), `\`, "/"))
+	for folder := path.Dir(launch); folder != "." && folder != "/"; folder = path.Dir(folder) {
+		if powerShellPOSIXSameScript(target, folder, facts.CWD) ||
+			command.ParentCommandID != 0 && path.Base(spelled) == path.Base(folder) {
+			return true
+		}
+		if path.Dir(folder) == folder {
+			break
 		}
 	}
 	return false
