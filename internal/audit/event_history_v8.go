@@ -1431,7 +1431,14 @@ func projectedCompatibilityDetails(payload map[string]any, fallback, connector s
 		if connector == "" {
 			connector = "unknown"
 		}
-		return fmt.Sprintf("sandbox host run unavailable: user %s, connector %s, reason %s", person, connector, reason)
+		details := fmt.Sprintf("sandbox host run unavailable: user %s, connector %s, reason %s", person, connector, reason)
+		if holder := projectedCompatibilityString(payload, "defenseclaw.sandbox.slot.holder_account"); holder != "" {
+			details += "; holder account " + holder
+		}
+		if recovery := projectedCompatibilityString(payload, "defenseclaw.sandbox.slot.recovery"); recovery != "" {
+			details += "; " + recovery
+		}
+		return details
 	}
 	for _, field := range []string{"message", "description", "reason"} {
 		if value, ok := payload[field].(string); ok && value != "" {

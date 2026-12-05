@@ -265,6 +265,10 @@ type requireSandboxOutcome struct {
 	Message string
 	// Why is the reason no sandbox can run (unavailable outcomes).
 	Why string
+	// HolderAccount and Recovery are the verified slot owner and advice
+	// recorded on the administrator's unavailable/alert row.
+	HolderAccount string
+	Recovery      string
 	// Code is the registered reason code of Why, or required_for for a
 	// refused host run, for the sandbox telemetry.
 	Code string
@@ -366,6 +370,8 @@ type requireSandboxRecord struct {
 	Unavailable, Allowed bool
 	Connector            string
 	Reason, Rule         string
+	HolderAccount        string
+	Recovery             string
 	UserID, UserName     string
 	Profile              string
 	ProfileDigest        string
@@ -644,16 +650,22 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 			}
 			if err != nil {
 				why := "the sandbox gateway port is occupied, but its holder cannot be verified; ask your administrator to check the port"
+				if strings.TrimSpace(floor.WhenUnavailable) == config.OpenShellWhenUnavailableAlert {
+					return requireSandboxOutcome{Outcome: requireSandboxAlert, Why: why, Code: SandboxPortBusyReason, Profile: decision}
+				}
 				return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: why, Code: SandboxPortBusyReason, Profile: decision,
 					Message: word(sandboxapi.HostRunUnavailable(connectorName, why, SandboxPortBusyReason, floor.RequestAccess))}
 			}
 			if registered {
 				account := sandboxSlotAccountName(holder)
+				recovery := "Ask " + account + " to stop their sandboxes or use another host"
 				why := "account " + account + " holds this host's sandbox slot; ask " + account + " to stop their sandboxes or use another host"
 				if strings.TrimSpace(floor.WhenUnavailable) == config.OpenShellWhenUnavailableAlert {
-					return requireSandboxOutcome{Outcome: requireSandboxAlert, Why: why, Code: sandboxAccountBusyCode, Profile: decision}
+					return requireSandboxOutcome{Outcome: requireSandboxAlert, Why: why, Code: sandboxAccountBusyCode, Profile: decision,
+						HolderAccount: account, Recovery: recovery}
 				}
 				return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: why, Code: sandboxAccountBusyCode, Profile: decision,
+					HolderAccount: account, Recovery: recovery,
 					Message: word(sandboxapi.HostRunUnavailable(connectorName, why, sandboxAccountBusyCode, floor.RequestAccess))}
 			}
 		}
@@ -798,7 +810,8 @@ func (a *APIServer) requireSandboxFallbackConfig(ctx context.Context) (cfg *conf
 // managed sandbox telemetry (requireSandboxRecord); other outcomes have no
 // record of their own.
 func (a *APIServer) requireSandboxEmit(ctx context.Context, connectorName string, o requireSandboxOutcome) {
-	rec := requireSandboxRecord{Connector: config.NormalizeConnectorName(connectorName), Reason: o.Code}
+	rec := requireSandboxRecord{Connector: config.NormalizeConnectorName(connectorName), Reason: o.Code,
+		HolderAccount: o.HolderAccount, Recovery: o.Recovery}
 	rec.Rule = rec.Connector
 	switch o.Outcome {
 	case requireSandboxRefused:

@@ -19,6 +19,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -426,6 +427,27 @@ func TestRequireSandboxHiddenSlotNamesRegisteredHolder(t *testing.T) {
 	if out["action"] != "block" || !strings.Contains(fmt.Sprint(out["reason"]), "sandbox-holder") ||
 		!strings.Contains(fmt.Sprint(out["reason"]), "stop their sandboxes") {
 		t.Fatalf("hidden managed listener refusal = %v", out)
+	}
+}
+
+func TestRequireSandboxUnknownHolderAlertFollowsFloor(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesUsable)
+	oldHolder, oldOther := sandboxSlotHolder, sandboxSlotRegisteredOther
+	sandboxSlotHolder = func(int) (int, bool) { return -1, true }
+	sandboxSlotRegisteredOther = func(*APIServer, int) (int, bool, error) {
+		return 0, false, errors.New("unreadable registration")
+	}
+	t.Cleanup(func() { sandboxSlotHolder, sandboxSlotRegisteredOther = oldHolder, oldOther })
+	hook := requireSandboxHooks[0]
+	alertAPI, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
+	alert := postRequireSandboxHook(t, alertAPI, hook, requireSandboxProject(t), nil, nil)
+	if alert["action"] != "allow" || !strings.Contains(fmt.Sprint(alert), "holder cannot be verified") {
+		t.Fatalf("unverified occupied port under alert floor = %v", alert)
+	}
+	refuseAPI, _ := requireSandboxTestAPI(t, "", hook.connector)
+	refuse := postRequireSandboxHook(t, refuseAPI, hook, requireSandboxProject(t), nil, nil)
+	if refuse["action"] != "block" || !strings.Contains(fmt.Sprint(refuse), "holder cannot be verified") {
+		t.Fatalf("unverified occupied port under refuse floor = %v", refuse)
 	}
 }
 

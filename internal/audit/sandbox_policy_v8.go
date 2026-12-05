@@ -300,6 +300,13 @@ func optionalSandboxRule(value string) observability.Optional[string] {
 	return observability.Present(value)
 }
 
+func optionalSandboxSlotText(value string) observability.Optional[string] {
+	if strings.TrimSpace(value) == "" {
+		return observability.Absent[string]()
+	}
+	return observability.Present(value)
+}
+
 // foreign drops a foreign sandbox or container name that is not a bounded
 // identifier: the user chose it, and an alert must not be lost over it.
 func (identity SandboxIdentity) foreign() SandboxIdentity {
@@ -782,10 +789,14 @@ type SandboxHostRunUnavailableEvent struct {
 	Subject SandboxManagedSubject
 	// Reason is a registered code such as os_unsupported, no_docker_group,
 	// no_kvm or prerequisite_missing.
-	Reason    string
-	Allowed   bool
-	Rule      string
-	Timestamp time.Time
+	Reason  string
+	Allowed bool
+	Rule    string
+	// A confirmed one-account slot holder and the action that clears it.
+	// Only the administrator's unavailable/alert record carries these.
+	HolderAccount string
+	Recovery      string
+	Timestamp     time.Time
 }
 
 // RecordSandboxHostRunUnavailable emits one generated log family; see SandboxHostRunUnavailableEvent.
@@ -840,8 +851,10 @@ func (recorder *SandboxRecorder) RecordSandboxHostRunUnavailable(ctx context.Con
 				UserID: person.id, DefenseClawUserIDKind: person.kind, DefenseClawUserName: person.name,
 				DefenseClawUserPrincipal:        person.principal,
 				DefenseClawSandboxManagedReason: input.Reason, DefenseClawSandboxManagedAction: action,
-				DefenseClawSandboxPolicyRule: optionalSandboxRule(input.Rule),
-				MandatoryEnforcedOutcome:     enforced,
+				DefenseClawSandboxPolicyRule:        optionalSandboxRule(input.Rule),
+				DefenseClawSandboxSlotHolderAccount: optionalSandboxSlotText(input.HolderAccount),
+				DefenseClawSandboxSlotRecovery:      optionalSandboxSlotText(input.Recovery),
+				MandatoryEnforcedOutcome:            enforced,
 			})
 		},
 	}

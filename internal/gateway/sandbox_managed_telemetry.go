@@ -257,7 +257,8 @@ func emitRequireSandboxRecord(ctx context.Context, a *APIServer, rec requireSand
 	record := func(identity audit.SandboxIdentity) error {
 		if rec.Unavailable {
 			return r.RecordSandboxHostRunUnavailable(ctx, audit.SandboxHostRunUnavailableEvent{
-				Sandbox: identity, Subject: subject, Reason: rec.Reason, Allowed: rec.Allowed, Rule: rec.Rule, Timestamp: now})
+				Sandbox: identity, Subject: subject, Reason: rec.Reason, Allowed: rec.Allowed, Rule: rec.Rule,
+				HolderAccount: rec.HolderAccount, Recovery: rec.Recovery, Timestamp: now})
 		}
 		return r.RecordSandboxHostRunRefused(ctx, audit.SandboxHostRunRefusedEvent{
 			Sandbox: identity, Subject: subject, Reason: rec.Reason, Rule: rec.Rule, Timestamp: now})

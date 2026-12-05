@@ -79,7 +79,7 @@ These are lifecycle settings: `ensure` applies a change and restarts the user da
 
 ### Limits of managed sandboxes
 
-- **One account at a time on a shared host.** OpenShell's managed Docker namespace and gateway ports are shared by the host. One account can run several sandboxes, but a second account must wait until the first account has stopped its sandboxes and gateway. If an agent is listed in `required_for`, it cannot run on the host while another account holds the sandbox slot. Ask the account holding the slot to stop its sandboxes, or use another host.
+- **One account at a time on a shared host.** OpenShell's managed Docker namespace and gateway ports are shared by the host. One account can run several sandboxes, but a second account must wait until the first account has stopped its sandboxes and gateway. If an agent is listed in `required_for`, its host run is refused under `when_unavailable: refuse` while another account holds the sandbox slot. Under `when_unavailable: alert`, it runs on the host with an alert naming the holder. Ask the account holding the slot to stop its sandboxes, or use another host.
 
 - **Copy mode only.** A managed sandbox always works on a copy of the project, and `sandbox run` has no flag that asks for a live mount. A pack or repository policy with `workspace.mode: mount` is clamped to copy, `--context` is refused, and the changes come back with `defenseclaw sandbox pull NAME --apply` (or `--branch` or `--patch-out FILE`). Skip-permissions mode is the default; a profile with `allow_yolo: false` keeps the agent's own prompts (the same as `--safe`). Mount mode through the relay is not available on managed hosts; it may come in a later release.
 - **Docker is root-equivalent.** On Linux, a member of the `docker` group, which sandboxes need with either driver, can do anything root can, the protected credentials included. DefenseClaw keeps honest users inside the policy; it does not stop a hostile local user, who can also run an agent in a plain container and bypass `required_for`. Where `required_for` must hold against deliberate users, do not give them Docker access.
@@ -454,7 +454,7 @@ Need an exception? Contact it-security@example.com
 
 ![Claude Code on a Linux computer, blocked at its first prompt: Blocked by your organization's DefenseClaw policy, Claude Code must run in a sandbox on this computer (profile contractors), the command to start it sandboxed from this project, the command that always starts it sandboxed, and the request-access contact](/images/sandboxes/managed/host-refusal-linux.png)
 
-- **Where sandboxes cannot run** (Windows, an Intel Mac, no OpenShell, no Docker or KVM access): `when_unavailable: refuse` (the default) refuses the agent with a message and a reason code ([Why a sandbox is unavailable](#why-a-sandbox-is-unavailable)). `alert` lets the run through and alerts your administrators, but only when both the floor and the matched profile say `alert`. Another account holding the sandbox slot still causes a refusal that names that account and what to do.
+- **Where sandboxes cannot run** (Windows, an Intel Mac, no OpenShell, no Docker or KVM access, or another account holding the sandbox slot): `when_unavailable: refuse` (the default) refuses the agent with a message and a reason code ([Why a sandbox is unavailable](#why-a-sandbox-is-unavailable)). `alert` lets the run through outside a sandbox and alerts your administrators, but only when both the floor and the matched profile say `alert`. The slot notice names the account holding it and says to ask that account to stop its sandboxes or use another host.
 - **Exempt users.** `exempt_users` ([enrollment](/docs/enterprise/enrollment)) are not refused for a required agent, but their guardrail profile still inspects their calls.
 - **It is a policy control, not an exec deny.** It covers the connectors with a machine-owned hook (Claude Code, Codex, Cursor and Copilot); an agent without one is not stopped. Root is refused on every sandbox route. More edge cases: [Required sandboxes: edge cases](#required-sandboxes-edge-cases).
 
@@ -592,11 +592,13 @@ Your sandbox policy on this computer
 
 ![The end of a sandbox session on Linux: Session ended with 8 tool calls, 1 blocked by a rule, 1 new site contacted, 2 sites blocked, 0 files changed; two DefenseClaw blocked lines for sites not on the organization's allowed list; the sandbox changed nothing; the sandbox is kept stopped with its connect and delete commands, and the note that the claude --resume line works only inside the sandbox](/images/sandboxes/managed/session-end.png)
 
-Sandboxes on a computer serve one account at a time. While one person has a sandbox running, another person's `sandbox run` is refused until it ends:
+Sandboxes on a computer serve one account at a time. While one person has a sandbox running, another person's `sandbox run` is refused until it ends.
 
 The refusal names the account holding the slot and asks that account to stop its sandboxes, or tells you to use another host.
 
 For an agent whose policy requires a sandbox, this occupied slot is treated like any other unavailable sandbox. With `when_unavailable: refuse`, the host run is refused and names the holding account. With `when_unavailable: alert`, the host run proceeds outside a sandbox and an alert names that account and what to do.
+
+Claude Code and Codex can show the alert in their hook response. Cursor and Copilot allow hooks do not show a notice to the person; the administrator's alert record names the account and the recovery action.
 
 `sandbox doctor` checks the configured ingress and egress ports even while your sandbox daemon is idle. If another process occupies either port, doctor fails that port check and `sandbox status` and `sandbox run` name the occupied port. Free the port, or ask your administrator to set a different `openshell.ingress_port` or `openshell.egress_port`. When another account's gateway holds the sandbox slot, the refusal names that account and what to do. It does not show its process ID.
 
@@ -703,7 +705,7 @@ When a sandbox can't run for a person, the refusal says why in words and the rec
 | `driver_unsupported` | The organization's `driver` isn't one this computer can run | Set a driver the OS supports |
 | `prerequisite_missing` | OpenShell or Docker is missing or not set up, or the installed OpenShell is a release the host does not run sandboxes on; the sentence names the piece, and for an OpenShell release that runs no DefenseClaw sandbox it says so (`sandboxes are unavailable: OpenShell 0.1.5 runs no DefenseClaw sandbox: OpenShell 0.1.6 or later is required; ask your administrator to upgrade OpenShell`) | `status` and `verify` print the fix line (`openshell_prerequisite_missing`) |
 | `account_busy` | Another account holds the sandbox ports | Clears when that account has no sandbox running |
-| `sandbox_port_busy` | An ordinary process holds the configured sandbox ingress or egress port | Free that port, or set a different `openshell.ingress_port` or `openshell.egress_port` in the admin config |
+| `sandbox_port_busy` | A process holds a sandbox port, or DefenseClaw cannot verify who holds the gateway port | Free an ordinary ingress or egress port, or ask an administrator to identify the gateway listener before starting a sandbox. Do not change the shared gateway port while another account runs sandboxes |
 
 ### Registration alert reasons
 

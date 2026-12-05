@@ -6930,6 +6930,34 @@ attributes:
     overrides: {enum: [refuse, allow, stop, alert, remove]}
     notes: refuse and allow are for a host run, stop and alert for a foreign sandbox, container or rule that was found, and remove for a network rule taken out of a sandbox policy
   introduced_in: telemetry-registry-v2
+- id: defenseclaw.sandbox.slot.holder_account
+  type: string
+  brief: Account holding the managed sandbox slot for a host run alert
+  examples: [sandbox-holder]
+  stability: stable
+  owner: defenseclaw
+  field_class: identifier
+  sensitivity: sensitive
+  cardinality: high
+  normalization:
+    id: bounded-v1
+    overrides: {max_utf8_bytes: 256}
+    notes: Trusted account-database name or a UID fallback, never a metric label
+  introduced_in: telemetry-registry-v2
+- id: defenseclaw.sandbox.slot.recovery
+  type: string
+  brief: Advice for clearing an occupied managed sandbox slot
+  examples: [Ask the holder to stop their sandboxes or use another host]
+  stability: stable
+  owner: defenseclaw
+  field_class: reason
+  sensitivity: sensitive
+  cardinality: bounded
+  normalization:
+    id: redacted-content-v1
+    overrides: {max_utf8_bytes: 512}
+    notes: Gateway-owned advice with a sanitized account name, never a metric label
+  introduced_in: telemetry-registry-v2
 - id: defenseclaw.sandbox.decision.stored
   type: boolean
   brief: Whether the managed gateway kept an ask decision
@@ -14328,6 +14356,10 @@ groups:
   - ref: defenseclaw.sandbox.managed.action
     requirement_level: required
   - ref: defenseclaw.sandbox.policy.rule
+    requirement_level: recommended
+  - ref: defenseclaw.sandbox.slot.holder_account
+    requirement_level: recommended
+  - ref: defenseclaw.sandbox.slot.recovery
     requirement_level: recommended
 - id: log.sandbox.host_run_unavailable
   type: log

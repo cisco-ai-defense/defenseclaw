@@ -24,6 +24,8 @@ func TestManagedSandboxDocsStateOneAccountSlotAndRecovery(t *testing.T) {
 	for _, phrase := range []string{
 		"One account at a time on a shared host",
 		"If an agent is listed in `required_for`",
+		"its host run is refused under `when_unavailable: refuse`",
+		"Under `when_unavailable: alert`, it runs on the host with an alert naming the holder",
 		"Ask the account holding the slot to stop its sandboxes, or use another host",
 	} {
 		if !strings.Contains(text, phrase) {
