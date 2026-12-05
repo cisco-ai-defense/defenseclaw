@@ -314,6 +314,26 @@ func TestSameWindowsSIDDomainFailsClosed(t *testing.T) {
 	}
 }
 
+func TestWindowsBareGroupScopeWarningCoversLocalAndBuiltinGroups(t *testing.T) {
+	for _, tc := range []struct {
+		name, sid, reason string
+	}{
+		{"BUILTIN", "S-1-5-32-544", "selects no account by bare name"},
+		{"local SAM", "S-1-5-21-1-2-3-5000", "only accounts in that group's own SID domain"},
+		{"Entra", "S-1-12-1-1-2-3-4", "selects no account by bare name"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assignments := []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"Team"}}}}
+			set := &guardrailProfileSet{assignments: assignments,
+				groupSIDs: newProfileGroupSIDs(assignments, func(string) (string, error) { return tc.sid, nil }, time.Second)}
+			warnings := windowsBareGroupScopeWarnings(set)
+			if len(warnings) != 1 || !strings.Contains(warnings[0], tc.reason) {
+				t.Fatalf("%s warning = %q", tc.name, warnings)
+			}
+		})
+	}
+}
+
 func TestExplainGroupWarningsRefreshAndAgreeWithMatch(t *testing.T) {
 	savedExists, savedQualify := profileGroupExists, profileGroupQualifiedName
 	savedHealth := directoryCacheHealth

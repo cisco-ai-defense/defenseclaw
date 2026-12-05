@@ -27,4 +27,19 @@ func TestWindowsBareTrustedDomainGroupExplainsWhyItMisses(t *testing.T) {
 	if warnings = bareWindowsGroupDomainWarnings(set, subject); len(warnings) != 0 {
 		t.Fatalf("own-domain group was warned as unmatched: %q", warnings)
 	}
+	subject.UserID = ""
+	subject.Groups = []string{trustedSID, `CORP\Team`}
+	if warnings = bareWindowsGroupDomainWarnings(set, subject); len(warnings) != 0 {
+		t.Fatalf("verified-name fallback was warned as unmatched: %q", warnings)
+	}
+}
+
+func TestWindowsBuiltinBareGroupWarnsDoctor(t *testing.T) {
+	assignments := []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"Administrators"}}}}
+	set := &guardrailProfileSet{assignments: assignments,
+		groupSIDs: newProfileGroupSIDs(assignments, func(string) (string, error) { return "S-1-5-32-544", nil }, time.Second)}
+	warnings := standaloneProfileWarnings(set, nil)
+	if !strings.Contains(strings.Join(warnings, "\n"), "selects no account by bare name") {
+		t.Fatalf("doctor omitted the BUILTIN group boundary: %q", warnings)
+	}
 }

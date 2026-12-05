@@ -164,7 +164,39 @@ func (set *guardrailProfileSet) assignmentWarningsWithWait(checkGroups bool, wai
 	if checkGroups || runtime.GOOS == "windows" && set.base != nil && !set.base.StandaloneEnterprise() {
 		warnings = append(warnings, set.unknownGroupWarnings(wait)...)
 	}
-	return append(warnings, set.groupSIDs.warnings(set.assignments)...)
+	warnings = append(warnings, set.groupSIDs.warnings(set.assignments)...)
+	if runtime.GOOS == "windows" {
+		warnings = append(warnings, windowsBareGroupScopeWarnings(set)...)
+	}
+	return warnings
+}
+
+// windowsBareGroupScopeWarnings tells status, verify and doctor about the
+// account-domain boundary of a bare name. It is independent of one subject,
+// so even a fallback to the default profile has a visible explanation.
+func windowsBareGroupScopeWarnings(set *guardrailProfileSet) []string {
+	if set == nil || set.groupSIDs == nil {
+		return nil
+	}
+	var warnings []string
+	for i, assignment := range set.assignments {
+		for _, want := range assignment.Match.Groups {
+			want = strings.TrimSpace(want)
+			if !profileGroupBareName(want) || !profileGroupNeedsSID(want) {
+				continue
+			}
+			sid, ok := set.groupSIDs.sid(want)
+			if !ok {
+				continue // the unresolved/absent SID has its own warning
+			}
+			if sameWindowsSIDDomain(sid, sid) {
+				warnings = append(warnings, fmt.Sprintf("assignment %d: bare group %q selects only accounts in that group's own SID domain; write the qualified group name or SID to select members from another domain", i+1, want))
+			} else {
+				warnings = append(warnings, fmt.Sprintf("assignment %d: bare group %q has no matching account SID domain and selects no account by bare name; write the qualified group name or SID", i+1, want))
+			}
+		}
+	}
+	return warnings
 }
 
 // healthProfileWarnings is what /health serves to root on the hook socket,
@@ -254,10 +286,11 @@ func bareWindowsGroupDomainWarnings(set *guardrailProfileSet, subject *profileSu
 		return nil
 	}
 	var warnings []string
+	groups := &subjectGroups{list: subject.Groups, sids: set.groupSIDs, domains: groupDomainsOf(subject), accountSID: subject.UserID}
 	for i, assignment := range set.assignments {
 		for _, want := range assignment.Match.Groups {
 			want = strings.TrimSpace(want)
-			if !profileGroupNeedsSID(want) || !profileGroupBareName(want) {
+			if !profileGroupNeedsSID(want) || !profileGroupBareName(want) || groups.has(want) {
 				continue
 			}
 			sid, ok := set.groupSIDs.sid(want)
