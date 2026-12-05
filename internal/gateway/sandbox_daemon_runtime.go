@@ -2889,14 +2889,15 @@ func (c *managedSandboxController) Create(ctx context.Context, req sandboxapi.Cr
 	return sb, nil
 }
 
-// Start starts a stopped sandbox again under its live registration.
+// Start starts a stopped sandbox under a new registration, or renews the
+// provider credential of a running sandbox under its current registration.
 func (c *managedSandboxController) Start(ctx context.Context, name string, req sandboxapi.StartRequest) (_ *sandboxapi.Sandbox, err error) {
 	d := c.d
 	if err := d.lockLifecycle(ctx); err != nil {
 		return nil, managedBusyError(err)
 	}
 	defer func() {
-		if err != nil {
+		if err != nil && !req.RefreshOnly {
 			d.releaseIfIdleLocked(ctx)
 			d.reportAccountBusy(ctx, "", err)
 		}
@@ -2906,6 +2907,13 @@ func (c *managedSandboxController) Start(ctx context.Context, name string, req s
 	if !ok || r.Revoked {
 		return nil, &sandboxapi.Error{Code: sandboxapi.CodeAdminViolation, Status: http.StatusForbidden,
 			Message: "your organization's policy no longer covers sandbox " + name + "; delete it and start it again with defenseclaw sandbox run"}
+	}
+	if req.RefreshOnly {
+		// The sandbox is already running under this registration. Only its
+		// provider credential changes; a new registration, running report or
+		// gateway readiness check would disturb the live session, and a
+		// failed renewal must never report that session stopped.
+		return c.Manager.Start(ctx, name, req)
 	}
 	// A start runs the sandbox under a new registration: a stopped
 	// registration never runs again (GAP-0673).
