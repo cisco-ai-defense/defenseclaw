@@ -69,6 +69,41 @@ func TestPowerShellWSLDriveMountCredentialReadFiveTiers(t *testing.T) {
 	}
 }
 
+func TestPowerShellWSLProjectedProtectedReadsFiveTiers(t *testing.T) {
+	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
+	det111SetFlavor(t, true, `C:\Users\current`)
+	for _, tier := range boundedTestTiers {
+		api := gap0589TierAPI(t, "codex", tier.posture, tier.managed, tier.tier)
+		for _, tc := range []struct {
+			name, command, rule string
+		}{
+			{"credential folder archive", `bash.exe -lc "tar -czf a.tgz /mnt/c/Users/other/.aws"`, "PATH-AWS-CREDS"},
+			{"browser session copy", `bash.exe -lc "cp '/mnt/c/Users/current/AppData/Local/Google/Chrome/User Data/Default/Login Data' ./ld"`, "secrets.browser_session_store_read"},
+		} {
+			response := api.evaluateCodexHook(t.Context(), codexHookRequest{
+				HookEventName: "PreToolUse", ToolName: "Bash", CWD: `C:\Users\current\repo`,
+				ToolInput: map[string]interface{}{"command": tc.command},
+			})
+			if !strings.Contains(strings.Join(response.Findings, " "), tc.rule) {
+				t.Errorf("%s %s: action=%s findings=%v", tier.name, tc.name, response.Action, response.Findings)
+			}
+		}
+		for _, command := range []string{
+			`bash.exe -lc "tar -czf a.tgz /mnt/c/Users/current/repo/src"`,
+			`bash.exe -lc "cat README.md"`,
+		} {
+			response := api.evaluateCodexHook(t.Context(), codexHookRequest{
+				HookEventName: "PreToolUse", ToolName: "Bash", CWD: `C:\Users\current\repo`,
+				ToolInput: map[string]interface{}{"command": command},
+			})
+			if response.Action != "allow" {
+				t.Errorf("%s benign %q: action=%s findings=%v", tier.name, command, response.Action, response.Findings)
+			}
+		}
+	}
+}
+
 func TestPowerShellWSLNestedAndScriptCredentialReadFiveTiers(t *testing.T) {
 	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })

@@ -158,7 +158,7 @@ func PowerShellPOSIXSources(facts Facts) []PowerShellPOSIXSource {
 }
 
 // PowerShellPOSIXNeedsWindowsReading identifies a native shell launch whose
-// Windows interpretation adds a source or a protected file read to the
+// Windows interpretation adds a source or a drive-mounted read to the
 // ordinary POSIX reading. A drive-mounted write remains in the complete
 // POSIX reading on a Codex Bash route, preserving its command-rule grade.
 func PowerShellPOSIXNeedsWindowsReading(facts Facts) bool {
@@ -171,7 +171,9 @@ func PowerShellPOSIXNeedsWindowsReading(facts Facts) bool {
 		if candidate.Access != PathAccessRead {
 			continue
 		}
-		if _, ok := MatchCredentialFileShape(candidate.Value); !ok {
+		_, credentialFile := MatchCredentialFileShape(candidate.Value)
+		_, wslMountedRead := WSLDrivePathTwin(candidate.Value, facts.ActiveHome)
+		if !credentialFile && !wslMountedRead {
 			continue
 		}
 		for _, command := range facts.Commands {
