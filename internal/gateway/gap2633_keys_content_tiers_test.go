@@ -78,6 +78,8 @@ func TestGAP2633KeysContentIntoAFileKeepsItsTierAnswer(t *testing.T) {
 		{"[[ 'BASH_ALIASES[true]=1' -eq 1 ]]; true || exec >f.txt; cat KEYS", "alert-per-user"},
 		{"true <<< $((BASH_ALIASES[true]=1)); true || exec >f.txt; cat KEYS", "alert-per-user"},
 		{": <<EOF; true || exec >f.txt; cat KEYS\n$((functions[true]=1))\nEOF\n", "alert-per-user"},
+		{": <<EOF; true || exec >f.txt; cat KEYS\n${ eval 'true() { return 1; }'; }\nEOF\n", "alert-per-user"},
+		{": <<EOF; true || exec >f.txt; cat KEYS\n${| eval 'true() { return 1; }'; }\nEOF\n", "alert-per-user"},
 		{"exec >&f.txt; cat KEYS", "alert-per-user"},
 		{"exec >&f.txt; cat KEYS >&2", "alert-per-user"},
 		{"exec 3>f.txt; exec 1<&3; cat KEYS", "alert-per-user"},
@@ -116,6 +118,8 @@ func TestGAP2633KeysContentIntoAFileKeepsItsTierAnswer(t *testing.T) {
 		{"emulate zsh; false && exec >f.txt; cat KEYS", "allow"},
 		{"(( n=1 )); true || exec >f.txt; cat KEYS", "allow"},
 		{": <<EOF; true || exec >f.txt; cat KEYS\nplain\nEOF\n", "allow"},
+		{": <<EOF; true || exec >f.txt; cat KEYS\n$(date)\nEOF\n", "allow"},
+		{": <<EOF; true || exec >f.txt; cat KEYS\n${HOME}\nEOF\n", "allow"},
 		{"[[ 1 -eq 1 ]]; true || exec >f.txt; cat KEYS", "allow"},
 		// The gateway's separate here-string rule already alerts on the
 		// numeric redirect twin; keep that parent-head tier answer.
