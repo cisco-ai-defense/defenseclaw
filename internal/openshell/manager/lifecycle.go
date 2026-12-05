@@ -789,6 +789,9 @@ func (m *Manager) Start(ctx context.Context, name string, req sandboxapi.StartRe
 		if phase != openshell.PhaseReady || !rec.HostMintedBedrock {
 			return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "sandbox %s is not a running host-minted Bedrock sandbox", name)
 		}
+		if req.LLM.Profile != rec.CredentialProfile || !req.LLM.HostMintedBedrock || len(req.LLM.Credentials) == 0 {
+			return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "refresh-only needs a new credential for the sandbox's Bedrock profile")
+		}
 		digest, err := m.refreshModelCredential(ctx, gw, rec, req.LLM)
 		if err != nil {
 			return nil, err
