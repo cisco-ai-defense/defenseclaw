@@ -50,6 +50,77 @@ func TestSubjectGroupsFoldOneGroupAcrossOSForms(t *testing.T) {
 	}
 }
 
+func TestBareGroupUsesOnlyVerifiedSubjectDomain(t *testing.T) {
+	for _, listed := range []string{`DCLAB\Team`, `dclab.test\TEAM`, "team@DCLAB.TEST"} {
+		if !(&subjectGroups{list: []string{listed}, domains: gap1124Domains}).has("tEaM") {
+			t.Errorf("bare group did not match own domain group %q", listed)
+		}
+	}
+	for _, listed := range []string{`TRUST\Team`, "team@trust.test"} {
+		if (&subjectGroups{list: []string{listed}, domains: gap1124Domains}).has("Team") {
+			t.Errorf("bare group matched trusted domain group %q", listed)
+		}
+	}
+	if (&subjectGroups{list: []string{"team@dclab.test"}}).has("team") {
+		t.Fatal("unverified domain matched a bare group")
+	}
+}
+
+func TestBareGroupChecksUseOnlyVerifiedDomain(t *testing.T) {
+	pairs := []groupDomains{gap1124Domains}
+	known := foldedGroupExists(func(_ context.Context, name string) (bool, error) {
+		return name == "team@dclab.test", nil
+	}, pairs)
+	if ok, err := known(context.Background(), "team"); err != nil || !ok {
+		t.Fatalf("own domain group: %v %v", ok, err)
+	}
+	if !groupSpellingsFold("team", "team@DCLAB.TEST", pairs) || groupSpellingsFold("team", "team@trust.test", pairs) {
+		t.Fatal("bare name warning fold crossed domain boundary")
+	}
+	qualify := foldedGroupQualify(func(context.Context, string) string { return "team@dclab.test" }, pairs)
+	if got := qualify(context.Background(), "team"); got != "" {
+		t.Fatalf("matched group was respelled: %q", got)
+	}
+}
+
+func TestBareGroupWindowsSIDParity(t *testing.T) {
+	const sid = "S-1-5-21-4-5-6-5000"
+	assignments := []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}}}
+	sids := newProfileGroupSIDs(assignments, func(string) (string, error) { return sid, nil }, time.Second)
+	if !(&subjectGroups{list: []string{sid}, sids: sids}).has("team") {
+		t.Fatal("Windows SID-backed bare assignment stopped matching its token group")
+	}
+	if (&subjectGroups{list: []string{"S-1-5-21-4-5-6-5001"}, sids: sids}).has("team") {
+		t.Fatal("Windows SID-backed bare assignment matched another token group")
+	}
+}
+
+func TestExplainGroupWarningsRefreshAndAgreeWithMatch(t *testing.T) {
+	savedExists, savedQualify := profileGroupExists, profileGroupQualifiedName
+	savedHealth := directoryCacheHealth
+	t.Cleanup(func() {
+		profileGroupExists, profileGroupQualifiedName, directoryCacheHealth = savedExists, savedQualify, savedHealth
+	})
+	known := false
+	profileGroupExists = func(context.Context, string) (bool, error) { return known, nil }
+	profileGroupQualifiedName = func(context.Context, string) string { return "" }
+	directoryCacheHealth = func() identityCacheHealth { return identityCacheHealth{} }
+	set := &guardrailProfileSet{assignments: []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}}}}
+	set.groupCheck.warnings = []string{`assignment 1: group "team" is not known to this host (renamed or deleted in the directory?), so it selects nobody`}
+	set.groupCheck.checked = true
+	set.groupCheck.checkedAt = time.Now()
+	subject := &profileSubject{}
+	known = true
+	if got := profileExplainWarnings(set, profileDecision{}, subject); slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "not known") }) {
+		t.Fatalf("explain reused a stale negative group pass: %q", got)
+	}
+	known = false
+	decision := profileDecision{Match: profileMatchGroup, MatchedGroup: "team", Assignment: 1}
+	if got := profileExplainWarnings(set, decision, subject); slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "selects nobody") }) {
+		t.Fatalf("matched group was also reported as absent: %q", got)
+	}
+}
+
 // Folding never moves an account into a group of another domain, and pairs
 // two domain spellings only by the subject's own verified facts.
 func TestSubjectGroupsNeverFoldAcrossDomains(t *testing.T) {

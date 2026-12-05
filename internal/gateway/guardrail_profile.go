@@ -1368,9 +1368,9 @@ type subjectGroups struct {
 	sids *profileGroupSIDs
 	// domains is the subject's own verified domain, for qualified names.
 	domains groupDomains
-	// exact holds every group, tails the name part after the last
-	// backslash of those that have one, qualified the domain key and name
-	// of each qualified group (groupQualifiedKey), all folded.
+	// exact holds every group, tails the name part of a qualified group
+	// in the subject's verified domain, and qualified the domain key and
+	// name of each qualified group (groupQualifiedKey), all folded.
 	exact, tails, qualified map[string]struct{}
 }
 
@@ -1418,11 +1418,12 @@ func (g *subjectGroups) build() {
 			continue
 		}
 		g.exact[foldKey(group)] = struct{}{}
-		// Only a DOMAIN\name group gives a bare name its name part; a name
-		// splitGroupName does not read as qualified (X\CORP\name) is matched
-		// by itself alone.
+		// Only a group in the subject's verified domain gives a bare name
+		// its name part. A trusted domain must not select an assignment
+		// written for the subject's own domain. An opaque name such as
+		// X\CORP\name is matched by itself alone.
 		if domain, name, form := splitGroupName(group); form == groupNameQualified {
-			if strings.Contains(group, `\`) {
+			if g.domains.names(domain) {
 				if g.tails == nil {
 					g.tails = map[string]struct{}{}
 				}

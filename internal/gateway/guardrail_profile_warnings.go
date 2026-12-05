@@ -25,7 +25,16 @@ import (
 // repeat: things that are not errors but that the profile decision alone
 // does not show.
 func profileExplainWarnings(set *guardrailProfileSet, decision profileDecision, subject *profileSubject) []string {
-	warnings := set.assignmentWarnings(subject == nil || !subject.LookupFailed)
+	warnings := set.assignmentWarningsWithWait(false, 0)
+	if subject == nil || !subject.LookupFailed {
+		warnings = append(warnings, set.freshGroupWarnings()...)
+	}
+	if decision.Match == profileMatchGroup && decision.Assignment > 0 && decision.MatchedGroup != "" {
+		prefix := fmt.Sprintf("assignment %d: group %q ", decision.Assignment, decision.MatchedGroup)
+		warnings = slices.DeleteFunc(warnings, func(warning string) bool {
+			return strings.HasPrefix(warning, prefix) && strings.Contains(warning, "selects nobody")
+		})
+	}
 	if subject != nil && subject.holderUnproven && decision.Refused == "" &&
 		slices.Contains(decision.Unproven, "account:unknown") {
 		warnings = append(warnings, "the account holder is unconfirmed; a proven assignment or the configured default applies on this OSS policy tier")
@@ -58,6 +67,39 @@ func profileExplainWarnings(set *guardrailProfileSet, decision profileDecision, 
 		if note := spoolRecordNote(subject.UserID, time.Now(), decision.Assignment > 0); note != "" {
 			warnings = append(warnings, note)
 		}
+	}
+	return warnings
+}
+
+// freshGroupWarnings makes explain's warning pass from the current directory
+// answer, just as explain refreshes the subject facts before matching.
+func (set *guardrailProfileSet) freshGroupWarnings() []string {
+	if set == nil {
+		return nil
+	}
+	if runtime.GOOS == "windows" && set.base != nil && !set.base.StandaloneEnterprise() {
+		return nil // assignmentWarningsWithWait already reports this static limit.
+	}
+	if directoryCacheHealth().Failing > 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), profileGroupCheckBudget)
+	defer cancel()
+	exists, qualify := matcherFoldedGroupChecks(currentIdentitySpoolDir())
+	if set.groupSIDs != nil {
+		lookup := exists
+		exists = func(ctx context.Context, name string) (bool, error) {
+			if sid, ok := set.groupSIDs.sid(name); ok && validSIDString(sid) {
+				return true, nil
+			}
+			return lookup(ctx, name)
+		}
+	}
+	warnings := unknownAssignmentGroups(ctx, set.assignments, exists, qualify, bareGroupsDirectorySilent)
+	warnings = append(warnings, unmatchedUserEntries(ctx, set.assignments, profileUserEntryUnmatched())...)
+	warnings = append(warnings, spoolUPNAssignmentWarnings(set.assignments, time.Now())...)
+	if directoryCacheHealth().Failing > 0 {
+		return nil
 	}
 	return warnings
 }

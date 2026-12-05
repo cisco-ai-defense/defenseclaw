@@ -113,14 +113,24 @@ func (d groupDomains) qualifiedKey(domain, name string) string {
 
 // pairedGroupSpellings lists the other spellings of a qualified group name
 // in the verified domains pairs names, for the group checks: CORP\name for
-// name@corp.example.com and the reverse. A bare or opaque name has none.
+// name@corp.example.com and the reverse. A bare name has the subject's
+// verified domain spellings; an opaque name has none.
 func pairedGroupSpellings(group string, pairs []groupDomains) []string {
 	domain, name, form := splitGroupName(group)
-	if form != groupNameQualified {
+	if form == groupNameOpaque {
 		return nil
 	}
 	var out []string
 	for _, pair := range pairs {
+		if form == groupNameBare {
+			if pair.dns != "" {
+				out = append(out, name+"@"+pair.dns)
+			}
+			if pair.netbios != "" {
+				out = append(out, pair.netbios+`\`+name)
+			}
+			continue
+		}
 		if !pair.paired() || !pair.names(domain) {
 			continue
 		}
@@ -144,6 +154,13 @@ func pairedGroupSpellings(group string, pairs []groupDomains) []string {
 func groupSpellingsFold(written, listed string, pairs []groupDomains) bool {
 	wDomain, wName, wForm := splitGroupName(written)
 	lDomain, lName, lForm := splitGroupName(listed)
+	if wForm == groupNameBare && lForm == groupNameQualified && useridentity.EqualFold(wName, lName) {
+		for _, pair := range pairs {
+			if pair.names(lDomain) {
+				return true
+			}
+		}
+	}
 	if wForm != groupNameQualified || lForm != groupNameQualified || !useridentity.EqualFold(wName, lName) ||
 		strings.Contains(written, `\`) == strings.Contains(listed, `\`) || useridentity.EqualFold(wDomain, lDomain) {
 		return false
