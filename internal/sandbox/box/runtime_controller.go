@@ -12,6 +12,35 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
+// Status reports Box's own record and scope state. A damaged inventory is
+// unavailable, and its partial counts are never presented as complete.
+func (r *Runtime) Status(ctx context.Context) (*sandboxapi.Status, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := &sandboxapi.Status{Enabled: true, Backend: sandboxbackend.Box,
+		Backends: []string{sandboxbackend.Box}}
+	if r.closing || r.unavailable || r.uncertainLaunch || len(r.failed) != 0 {
+		st.Reason = "Box records or scopes cannot be verified"
+		return st, nil
+	}
+	st.Available = true
+	st.Sandboxes = len(r.records)
+	live := 0
+	for _, rec := range r.records {
+		if rec.Phase == "ready" {
+			st.Running++
+		}
+		if rec.Phase == "ready" || rec.Phase == "creating" || rec.Phase == "uncertain" || rec.ScopeNonce != "" {
+			live++
+		}
+	}
+	st.Live = &live
+	return st, nil
+}
+
 // List refuses a partial inventory when a record directory or even one
 // record could not be read. The router must not mistake an omitted Box name
 // for an OpenShell name.

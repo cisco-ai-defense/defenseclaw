@@ -24,6 +24,10 @@ func TestBoxControllerReadKeepsDamagedRecordsOutOfRouterFallback(t *testing.T) {
 		all[0].Backend != "box" || all[1].Backend != "box" {
 		t.Fatalf("Box inventory = %v, %v", all, err)
 	}
+	if st, err := r.Status(ctx); err != nil || !st.Available || st.Sandboxes != 2 || st.Running != 1 ||
+		st.Live == nil || *st.Live != 1 || st.Backend != "box" {
+		t.Fatalf("Box status = %v, %v", st, err)
+	}
 	if got, err := r.Get(ctx, "zeta"); err != nil || got == nil || got.ID != "bx-000000000001" {
 		t.Fatalf("Box get = %v, %v", got, err)
 	}
@@ -31,6 +35,9 @@ func TestBoxControllerReadKeepsDamagedRecordsOutOfRouterFallback(t *testing.T) {
 		t.Fatalf("absent Box name = %v, %v", got, err)
 	}
 	r.failed["damaged"] = true
+	if st, err := r.Status(ctx); err != nil || st.Available || st.Live != nil || st.Sandboxes != 0 {
+		t.Fatalf("partial Box status = %v, %v", st, err)
+	}
 	if got, err := r.List(ctx); got != nil || !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
 		t.Fatalf("partial Box inventory = %v, %v", got, err)
 	}
