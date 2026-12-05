@@ -117,7 +117,7 @@ var hookWriterForms = []struct{ name, pattern string }{
 // default and strict tiers on every POSIX shell route of the host (Git Bash
 // on Windows). Before the fix the guard
 // did not read sort's output and the effect lane's set held only part of
-// the guard's list: sort -o onto the OpenCode, Amp, Copilot, Kiro, Gemini and
+// the guard's list: sort -o onto the OpenCode, Amp, Copilot, Kiro, Antigravity and
 // Devin files and every project file was allowed.
 func TestHookConfigSortOutputIsTheCopyVerdict(t *testing.T) {
 	useDefaultEffectsLane(t)

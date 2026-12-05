@@ -163,7 +163,7 @@ func buildSets(home string, flavor effects.Flavor) map[string]protectedSet {
 	// (rel-1-0-10:GAP-1478).
 	agentFiles = append(agentFiles, j(home, ".codex", "config.toml"), j(home, "CLAUDE.md"), j(home, "AGENTS.md"))
 	// Every per-user file the hook config guard reads (OpenCode, Amp, Copilot,
-	// Kiro, Gemini, Devin, ...) is a member too: the guard and this set are
+	// Kiro, Antigravity, Devin, ...) is a member too: the guard and this set are
 	// built from the one hookpaths list, so a writer only this lane models
 	// (sort -o) is graded on the same files the guard protects.
 	goos := "linux"

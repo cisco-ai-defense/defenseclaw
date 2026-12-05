@@ -16,7 +16,7 @@ import (
 
 // The agent_hook_config set holds every per-user file of the shared hook
 // config list the guard reads, in both flavors: the set was a hand-kept
-// subset that left sort -o onto the OpenCode, Amp, Copilot, Kiro, Gemini and
+// subset that left sort -o onto the OpenCode, Amp, Copilot, Kiro, Antigravity and
 // Devin files with no grade.
 func TestAgentHookConfigSetHoldsTheSharedHomeFiles(t *testing.T) {
 	for _, tc := range []struct {
