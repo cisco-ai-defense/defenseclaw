@@ -27,8 +27,8 @@ func TestPowerShellPOSIXPriorWriteMatchesMSYSDriveOperand(t *testing.T) {
 				t.Fatalf("sources=%d, want 1", len(sources))
 			}
 			got := sources[0]
-			if tc.matched && (got.Path != "" || got.Body != "git status" || !got.BodyKnown || got.Unread) {
-				t.Errorf("matched source=%+v, want known written body", got)
+			if tc.matched && (got.Path == "" || got.Body != "git status" || !got.BodyKnown || !got.OptionalPath || got.Unread) {
+				t.Errorf("matched source=%+v, want known written body and optional old path", got)
 			}
 			if !tc.matched && (got.Path == "" || got.BodyKnown || got.Body != "" || got.Unread) {
 				t.Errorf("different target source=%+v, want no written body", got)

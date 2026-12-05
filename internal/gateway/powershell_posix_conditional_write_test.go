@@ -47,6 +47,11 @@ func TestPowerShellPOSIXConditionalScriptWriteFiveTiers(t *testing.T) {
 		{"earlier POSIX child changes its folder", `bash -c 'cd scripts && cp next.sh run.sh'; bash scripts/run.sh`, "UNREAD"},
 		{"earlier POSIX child uses MSYS folder", `bash -c 'cd /c/work/proj/scripts && cp next.sh run.sh'; bash C:/work/proj/scripts/run.sh`, "UNREAD"},
 		{"earlier POSIX child writes different basename", `bash -c 'cd scripts && cp next.sh other.sh'; bash ./status.sh`, ""},
+		{"copy script into current folder", `Copy-Item C:\tools\status.sh .; bash ./status.sh`, "UNREAD"},
+		{"move script into current folder", `Move-Item C:\tools\status.sh .\; bash ./status.sh`, "UNREAD"},
+		{"nested copy script into current folder", `bash -c 'cp /c/tools/status.sh .'; bash ./status.sh`, "UNREAD"},
+		{"copy different explicit file twin", `Copy-Item ./input.sh ./other.sh; bash ./status.sh`, ""},
+		{"wildcard content target may replace script", `Set-Content -Path ./status.s? -Value 'git status'; bash ./status.sh`, "UNREAD"},
 		{"preview benign twin", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials' -WhatIf; bash ./status.sh`, ""},
 		{"no clobber benign twin", `Out-File -FilePath ./status.sh -InputObject 'cat /c/Users/other/.git-credentials' -NoClobber; bash ./status.sh`, ""},
 	}

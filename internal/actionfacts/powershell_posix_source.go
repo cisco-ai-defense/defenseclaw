@@ -272,7 +272,8 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 				// A POSIX child's cd does not change PowerShell's folder.
 				// Its write and the later launch have separate path bases;
 				// a shared basename is possible, never a proved old body.
-				if powerShellPOSIXSameBase(fact.Value, operand) {
+				if powerShellPOSIXSameBase(fact.Value, operand) ||
+					powerShellPOSIXAmbiguousWriteTarget(command, fact.Value, operand) {
 					return "", true, false
 				}
 				continue
@@ -372,6 +373,9 @@ func powerShellPOSIXWriteMatches(facts Facts, command CommandFact, target, opera
 	if target == "" || operand == "" {
 		return false, false
 	}
+	if powerShellPOSIXAmbiguousWriteTarget(command, target, operand) {
+		return true, false
+	}
 	// A rooted path without a drive is interpreted by PowerShell on the
 	// current Windows drive. Only the launched POSIX shell uses MSYS mounts.
 	// An equal basename may still denote the launched file, but cannot
@@ -402,6 +406,23 @@ func powerShellPOSIXWriteMatches(facts Facts, command CommandFact, target, opera
 		return false, false
 	}
 	return true, matched == len(dirs)
+}
+
+// A copy/move into a folder may replace a script there, and a wildcard
+// content target may select it. Neither spelling proves replacement bytes.
+func powerShellPOSIXAmbiguousWriteTarget(command CommandFact, target, operand string) bool {
+	spelled := strings.ReplaceAll(strings.ToLower(target), `\`, "/")
+	if strings.ContainsAny(spelled, "*?[") {
+		matched, err := path.Match(path.Base(spelled), path.Base(strings.ReplaceAll(strings.ToLower(operand), `\`, "/")))
+		return matched || err != nil
+	}
+	program := strings.TrimSuffix(strings.ToLower(command.Executable), ".exe")
+	switch program {
+	case "copy-item", "copy", "cp", "move-item", "move", "mv":
+		clean := path.Clean(spelled)
+		return clean == "." || clean == ".." || strings.HasSuffix(spelled, "/")
+	}
+	return false
 }
 
 func powerShellPOSIXSameBase(a, b string) bool {
