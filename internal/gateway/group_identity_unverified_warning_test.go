@@ -6,13 +6,18 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
+	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
 
 // The same resolve response is printed by profile explain and repeated by
@@ -53,5 +58,80 @@ func TestUnverifiedOwnDomainWarnsOnProfileResolve(t *testing.T) {
 	}
 	if out.Profile != "default" {
 		t.Fatalf("unverified domain matched a bare assignment: profile=%q", out.Profile)
+	}
+}
+
+// Doctor reads the gateway's status/health warnings, without a requested
+// subject. An authorized current-holder record must carry the same fallback
+// reason as an explicit profile explanation.
+func TestUnverifiedOwnDomainWarnsInDoctorHealth(t *testing.T) {
+	oldRecords, oldHolder, oldCache := profileShortNameRecords, profileExplainAccountName, cachedDirectoryFacts
+	record := enterprisehooks.IdentitySpoolRecord{Key: "1201", User: "alice", Facts: useridentity.DirectoryFacts{
+		Directory: useridentity.DirectoryActiveDirectory, Source: useridentity.SourceSSSD,
+		Groups: []string{`CORP\Team`}, ResolvedAt: time.Now(),
+	}}
+	profileShortNameRecords = func() []enterprisehooks.IdentitySpoolRecord { return []enterprisehooks.IdentitySpoolRecord{record} }
+	profileExplainAccountName = func(id string) (string, bool) { return "alice", id == record.Key }
+	cachedDirectoryFacts = func(string) (useridentity.DirectoryFacts, time.Time, bool) {
+		return useridentity.DirectoryFacts{}, time.Time{}, false
+	}
+	t.Cleanup(func() {
+		profileShortNameRecords, profileExplainAccountName, cachedDirectoryFacts = oldRecords, oldHolder, oldCache
+		liveGuardrailProfiles.Store(nil)
+	})
+	cfg := &config.Config{DeploymentMode: "managed_enterprise"}
+	cfg.Enterprise.Profile = managed.ProfileStandalone
+	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{"default": {Mode: "observe"}, "strict": {Mode: "action"}}
+	cfg.Guardrail.DefaultProfile = "default"
+	cfg.Guardrail.ProfileAssignments = []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"Team"}}}}
+	api := NewAPIServer("127.0.0.1:0", NewSidecarHealth(), nil, nil, nil, cfg)
+	t.Cleanup(func() { api.setGuardrailProfiles(nil) })
+	for name, tc := range map[string]struct {
+		handler http.HandlerFunc
+		ctx     context.Context
+	}{
+		"status for doctor": {api.handleStatus, context.Background()},
+		"health as root":    {api.handleHealth, withManagedHookPeer(context.Background(), managedHookPeer{UID: 0})},
+	} {
+		rec := httptest.NewRecorder()
+		tc.handler(rec, httptest.NewRequest(http.MethodGet, "/", nil).WithContext(tc.ctx))
+		var out struct {
+			Warnings []string `json:"profile_warnings"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		joined := strings.Join(out.Warnings, "\n")
+		if !strings.Contains(joined, `CORP\Team`) || !strings.Contains(joined, "not confirmed") {
+			t.Fatalf("%s omitted the unverified own-domain reason: %q", name, out.Warnings)
+		}
+	}
+	profileExplainAccountName = func(string) (string, bool) { return "bob", true }
+	rec := httptest.NewRecorder()
+	api.handleStatus(rec, httptest.NewRequest(http.MethodGet, "/status", nil))
+	var stale struct {
+		Warnings []string `json:"profile_warnings"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &stale); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(stale.Warnings, "\n"), `CORP\Team`) {
+		t.Fatalf("stale holder record produced a host warning: %q", stale.Warnings)
+	}
+	profileExplainAccountName = func(id string) (string, bool) { return "alice", id == record.Key }
+	cachedDirectoryFacts = func(string) (useridentity.DirectoryFacts, time.Time, bool) {
+		return useridentity.DirectoryFacts{Directory: useridentity.DirectoryActiveDirectory,
+			Source: useridentity.SourceSSSD, AccountDomain: "CORP", Groups: []string{`CORP\Team`}, ResolvedAt: time.Now()}, time.Now(), true
+	}
+	rec = httptest.NewRecorder()
+	api.handleStatus(rec, httptest.NewRequest(http.MethodGet, "/status", nil))
+	var confirmed struct {
+		Warnings []string `json:"profile_warnings"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &confirmed); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(confirmed.Warnings, "\n"), "not confirmed") {
+		t.Fatalf("verified own-domain group was warned as unmatched: %q", confirmed.Warnings)
 	}
 }

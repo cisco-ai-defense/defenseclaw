@@ -174,9 +174,12 @@ func (set *guardrailProfileSet) assignmentWarningsWithWait(checkGroups bool, wai
 // restart listed no unknown group while profile-explain named it (GAP-0830).
 func (set *guardrailProfileSet) healthProfileWarnings() []string {
 	warnings := set.assignmentWarningsWithWait(true, profileGroupCheckWait)
-	warnings = append(warnings, bareGroupDomainWarnings(set.assignments, nil, runtime.GOOS)...)
-	if runtime.GOOS == "linux" {
-		warnings = append(warnings, shortNameAssignmentWarnings(set.assignments, profileShortNameRecords())...)
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		records := profileShortNameRecords()
+		warnings = append(warnings, bareGroupHostWarnings(set.assignments, records)...)
+		if runtime.GOOS == "linux" {
+			warnings = append(warnings, shortNameAssignmentWarnings(set.assignments, records)...)
+		}
 	}
 	return append(warnings, set.inertHILTWarnings()...)
 }
@@ -201,6 +204,42 @@ func bareGroupDomainWarnings(assignments []config.ProfileAssignment, subject *pr
 					warnings = append(warnings, fmt.Sprintf("assignment %d: bare group %q does not select this account's directory group %q because its domain is not confirmed as this account's own; write the full group name to select it", i+1, want, have))
 					break
 				}
+			}
+		}
+	}
+	return warnings
+}
+
+// bareGroupHostWarnings carries the account-specific domain explanation to
+// status and doctor. Only current holders of authorized guardian records are
+// considered, and the same merged facts used by profile matching decide
+// whether the group has a verified own domain. The cap keeps this advisory
+// status check bounded independently of the size of the identity spool.
+func bareGroupHostWarnings(assignments []config.ProfileAssignment, records []enterprisehooks.IdentitySpoolRecord) []string {
+	var warnings []string
+	for _, record := range records[:min(len(records), verifiedGroupDomainsMax)] {
+		holder, named := profileExplainAccountName(record.Key)
+		if !named || !spoolRecordNamesAccount(record, holder) {
+			continue
+		}
+		facts, _, cached := cachedDirectoryFacts(record.Key)
+		if !cached {
+			facts = record.Facts
+		}
+		if spoolRecordOfOtherSID(record, facts.AccountSID) {
+			continue
+		}
+		facts = mergeSpoolFacts(facts, record)
+		if facts.ResolvedAt.IsZero() {
+			continue
+		}
+		subject := profileSubjectFromVerified(VerifiedSubject{
+			UserID: record.Key, IDKind: useridentity.KindForID(record.Key), UserName: holder, Directory: facts,
+		}, false)
+		for _, warning := range bareGroupDomainWarnings(assignments, &subject, runtime.GOOS) {
+			warnings = append(warnings, fmt.Sprintf("account %q (uid %s): %s", holder, record.Key, warning))
+			if len(warnings) >= verifiedGroupDomainsMax {
+				return warnings
 			}
 		}
 	}
