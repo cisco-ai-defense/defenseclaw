@@ -377,12 +377,38 @@ func AccessRefusedWhyForLayer(why, rule, host, profile, sandbox, requestAccess, 
 // The per-key source is retained for older daemons but is too broad when
 // the organization and profile each block different hosts.
 func ConstraintLayer(sources map[string]string, rule, host string) string {
-	if rule != "egress_block" {
+	if rule != "egress_block" && rule != "egress_allow_only" {
 		return sources[rule]
 	}
 	h, addr := config.NormalizeOpenShellHost(host)
 	if h == "" {
-		return ""
+		return sources[rule]
+	}
+	if rule == "egress_allow_only" {
+		var orgListed, orgMatches, profileListed, profileMatches bool
+		for key := range sources {
+			layer, pattern, ok := strings.Cut(strings.TrimPrefix(key, "egress_allow_only:"), ":")
+			if !strings.HasPrefix(key, "egress_allow_only:") || !ok {
+				continue
+			}
+			parsed, err := config.ParseOpenShellEgressPattern(pattern)
+			if err != nil {
+				continue
+			}
+			if layer == "organization" {
+				orgListed, orgMatches = true, orgMatches || parsed.Matches(h, addr)
+			} else if layer == "profile" {
+				profileListed, profileMatches = true, profileMatches || parsed.Matches(h, addr)
+			}
+		}
+		switch {
+		case orgListed && !orgMatches:
+			return "organization"
+		case profileListed && !profileMatches:
+			return "profile"
+		default:
+			return sources[rule]
+		}
 	}
 	seenPatterns, matchedProfile := false, false
 	for key, layer := range sources {
@@ -428,12 +454,25 @@ func accessRefusedWhy(why, rule, host, profile, sandbox, requestAccess, layer st
 		text, ok := accessRuleTexts[rule]
 		if layer == "organization" {
 			switch rule {
+			case "egress_allow_only":
+				text, ok = "is not on your organization's allowed hosts", true
 			case "allow_unblock":
 				text, ok = "can't be unblocked under your organization's sandbox policy", true
 			case "user_approvals":
 				text, ok = "needs an approval your organization's sandbox policy doesn't let you give", true
 			case "egress_block":
 				text, ok = "is blocked by your organization's sandbox policy", true
+			case "allow_host_ports":
+				text, ok = "is a port on this computer your organization's sandbox policy doesn't open to sandboxes", true
+			}
+		} else if layer == "profile" {
+			switch rule {
+			case "egress_block":
+				text, ok = "is blocked by your profile's sandbox policy", true
+			case "min_profile":
+				text, ok = "can't be kept for future sandboxes under the strict profile your profile requires", true
+			case "required_pack":
+				text, ok = "is not allowed by the sandbox pack your profile requires", true
 			}
 		}
 		if !ok {

@@ -204,6 +204,38 @@ func sandboxDriverSwitchRefusal(running, selected string) *sandboxrelay.Refusal 
 // both layers set a key, so a refusal never attributes that constraint to
 // a profile that merely tightened another part of the policy.
 func sandboxConstraintSources(cfg *config.Config, profile string) map[string]string {
+	names := []string{profile}
+	if members, ok := config.ProfileMeetMembers(profile); ok {
+		names = members
+	}
+	return sandboxConstraintSourcesForProfiles(cfg, names)
+}
+
+// A registration can keep both its current profile and the profile its
+// floor was pinned to at create. Use their stored member names, not the
+// caller-facing display label (which may hide a meet or a group).
+func sandboxRegistrationConstraintSources(cfg *config.Config, reg sandboxreg.Registration) map[string]string {
+	names := slices.Clone(reg.ProfileMembers)
+	if len(names) == 0 {
+		names = []string{reg.Profile}
+		if members, ok := config.ProfileMeetMembers(reg.Profile); ok {
+			names = members
+		}
+	}
+	if reg.CreateProfile != nil && *reg.CreateProfile != reg.Profile {
+		created := slices.Clone(reg.CreateProfileMembers)
+		if len(created) == 0 {
+			created = []string{*reg.CreateProfile}
+			if members, ok := config.ProfileMeetMembers(*reg.CreateProfile); ok {
+				created = members
+			}
+		}
+		names = append(names, created...)
+	}
+	return sandboxConstraintSourcesForProfiles(cfg, names)
+}
+
+func sandboxConstraintSourcesForProfiles(cfg *config.Config, names []string) map[string]string {
 	if cfg == nil {
 		return nil
 	}
@@ -212,18 +244,29 @@ func sandboxConstraintSources(cfg *config.Config, profile string) map[string]str
 	if base.AllowUnblock != nil && !*base.AllowUnblock {
 		sources["allow_unblock"] = "organization"
 	}
-	if base.UserApprovals == config.OpenShellUserApprovalsNone {
+	if base.UserApprovals != "" {
 		sources["user_approvals"] = "organization"
+	}
+	if base.AllowHostPorts != nil && !*base.AllowHostPorts {
+		sources["allow_host_ports"] = "organization"
+	}
+	if base.MinProfile != "" {
+		sources["min_profile"] = "organization"
+	}
+	if base.RequiredPack != "" {
+		sources["required_pack"] = "organization"
+	}
+	if len(base.EgressAllowOnly) > 0 {
+		sources["egress_allow_only"] = "organization"
+		for _, pattern := range base.EgressAllowOnly {
+			sources["egress_allow_only:organization:"+config.NormalizeOpenShellEgressPattern(pattern)] = "organization"
+		}
 	}
 	if len(base.EgressBlock) > 0 {
 		sources["egress_block"] = "organization"
 		for _, pattern := range base.EgressBlock {
 			sources["egress_block:"+config.NormalizeOpenShellEgressPattern(pattern)] = "organization"
 		}
-	}
-	names := []string{profile}
-	if members, ok := config.ProfileMeetMembers(profile); ok {
-		names = members
 	}
 	for _, name := range names {
 		p, ok := cfg.Guardrail.Profiles[strings.TrimSpace(name)]
@@ -234,8 +277,25 @@ func sandboxConstraintSources(cfg *config.Config, profile string) map[string]str
 		if o.AllowUnblock != nil && !*o.AllowUnblock && sources["allow_unblock"] == "" {
 			sources["allow_unblock"] = "profile"
 		}
-		if o.UserApprovals == config.OpenShellUserApprovalsNone && sources["user_approvals"] == "" {
+		if o.UserApprovals == config.OpenShellUserApprovalsNone && base.UserApprovals != config.OpenShellUserApprovalsNone {
 			sources["user_approvals"] = "profile"
+		} else if o.UserApprovals != "" && sources["user_approvals"] == "" {
+			sources["user_approvals"] = "profile"
+		}
+		if o.AllowHostPorts != nil && !*o.AllowHostPorts && sources["allow_host_ports"] == "" {
+			sources["allow_host_ports"] = "profile"
+		}
+		if o.MinProfile != "" && sources["min_profile"] == "" {
+			sources["min_profile"] = "profile"
+		}
+		if o.RequiredPack != "" && sources["required_pack"] == "" {
+			sources["required_pack"] = "profile"
+		}
+		if len(o.EgressAllowOnly) > 0 && sources["egress_allow_only"] == "" {
+			sources["egress_allow_only"] = "profile"
+		}
+		for _, pattern := range o.EgressAllowOnly {
+			sources["egress_allow_only:profile:"+config.NormalizeOpenShellEgressPattern(pattern)] = "profile"
 		}
 		if len(o.EgressBlock) > 0 && sources["egress_block"] == "" {
 			sources["egress_block"] = "profile"
@@ -1017,7 +1077,7 @@ func (a *APIServer) serveSandboxCurrent(w http.ResponseWriter, r *http.Request, 
 	current := sandboxrelay.CurrentPolicy{
 		V: sandboxrelay.WireVersion, Generation: a.sandboxViewGeneration(cfg, reg),
 		Floor: &floor, RequiredPack: requiredPack, Digest: reg.EffectiveDigest, Profile: sandboxUserProfile(cfg, reg),
-		ConstraintSources: sandboxConstraintSources(cfg, sandboxUserProfile(cfg, reg)),
+		ConstraintSources: sandboxRegistrationConstraintSources(cfg, reg),
 		PinnedProfile:     sandboxPinnedProfile(cfg, reg), Provisional: &provisional,
 		UpdatedAt: sandboxreg.PolicyUpdatedAt(reg),
 	}

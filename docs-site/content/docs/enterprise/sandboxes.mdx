@@ -454,7 +454,7 @@ Need an exception? Contact it-security@example.com
 
 ![Claude Code on a Linux computer, blocked at its first prompt: Blocked by your organization's DefenseClaw policy, Claude Code must run in a sandbox on this computer (profile contractors), the command to start it sandboxed from this project, the command that always starts it sandboxed, and the request-access contact](/images/sandboxes/managed/host-refusal-linux.png)
 
-- **Where sandboxes cannot run** (Windows, an Intel Mac, no OpenShell, no Docker or KVM access): `when_unavailable: refuse` (the default) refuses the agent with a message and a reason code ([Why a sandbox is unavailable](#why-a-sandbox-is-unavailable)). `alert` lets the run through and logs `log.sandbox.host_run_unavailable`, but only when both the floor and the matched profile say `alert`.
+- **Where sandboxes cannot run** (Windows, an Intel Mac, no OpenShell, no Docker or KVM access): `when_unavailable: refuse` (the default) refuses the agent with a message and a reason code ([Why a sandbox is unavailable](#why-a-sandbox-is-unavailable)). `alert` lets the run through and alerts your administrators, but only when both the floor and the matched profile say `alert`. Another account holding the sandbox slot still causes a refusal that names that account and what to do.
 - **Exempt users.** `exempt_users` ([enrollment](/docs/enterprise/enrollment)) are not refused for a required agent, but their guardrail profile still inspects their calls.
 - **It is a policy control, not an exec deny.** It covers the connectors with a machine-owned hook (Claude Code, Codex, Cursor and Copilot); an agent without one is not stopped. Root is refused on every sandbox route. More edge cases: [Required sandboxes: edge cases](#required-sandboxes-edge-cases).
 
@@ -594,9 +594,9 @@ Your sandbox policy on this computer
 
 Sandboxes on a computer serve one account at a time. While one person has a sandbox running, another person's `sandbox run` is refused until it ends:
 
-![A second account on a managed Linux computer is refused: another account is using sandboxes (one account at a time), with the organization's help contacts, then sandbox doctor ending not ready for sandboxes yet](/images/sandboxes/managed/account-busy.png)
+The refusal names the account holding the slot and asks that account to stop its sandboxes, or tells you to use another host.
 
-`sandbox doctor` checks the configured ingress and egress ports even while your sandbox daemon is idle. If another process occupies either port, doctor fails that port check and `sandbox status` and `sandbox run` name the occupied port. Free the port, or ask your administrator to set a different `openshell.ingress_port` or `openshell.egress_port`. A running sandbox daemon of another account is identified as such without showing that account's name, UID or PID.
+`sandbox doctor` checks the configured ingress and egress ports even while your sandbox daemon is idle. If another process occupies either port, doctor fails that port check and `sandbox status` and `sandbox run` name the occupied port. Free the port, or ask your administrator to set a different `openshell.ingress_port` or `openshell.egress_port`. When another account's gateway holds the sandbox slot, the refusal names that account and what to do. It does not show its process ID.
 
 ### The managed `defenseclaw` command
 
@@ -629,7 +629,7 @@ $ defenseclaw sandbox policy test --pack balanced --host registry.npmjs.org --po
 
 Do not combine `--sandbox` with `--pack`, `--profile` or `--harness`: a named sandbox already has its own policy ("--sandbox tests that sandbox's own policy; leave out --pack, --profile and --harness").
 
-**Privacy.** Each person sees only their own policy; sandbox explain, status and banners name a combination of profiles as "strictest combination". Policy routes, `pack list` and `pack show` show the caller's own policy, profile, matched group and `request_access`; another person's registration is "not found". Another account on the sandbox ports is "another account", with no name or PID. Files stay behind the admin modes: `config.yaml` is 0640, packs 0750, the stores are service-owned and 0600, and daemon state is 0700.
+**Privacy.** Each person sees only their own policy; sandbox explain, status and banners name a combination of profiles as "strictest combination". Policy routes, `pack list` and `pack show` show the caller's own policy, profile, matched group and `request_access`; another person's registration is "not found". A busy-slot refusal names the account holding the slot but does not show its process ID or policy. Files stay behind the admin modes: `config.yaml` is 0640, packs 0750, the stores are service-owned and 0600, and daemon state is 0700.
 
 ![defenseclaw sandbox policy explain for an engineering user followed by a pack show for a pack that is not in their chain, which answers No pack of that name is part of your sandbox policy, and permission denied reading the organization config.yaml and the sandbox policy folder](/images/sandboxes/managed/privacy-own-policy-only.png)
 
@@ -760,7 +760,7 @@ The text column quotes stable fragments; the complete notice adds the sandbox na
 | Foreign sandbox reported under `foreign_sandboxes: alert` | "wasn't started with" and "your organization was told." |
 | Settings drift (not for a changed rendered `gateway.toml` alone, which is reported without a pause) | "Sandboxes are paused: your OpenShell settings differ from your organization's" and "Ask IT to repair them." |
 | Policy can't load | "Your organization's sandbox policy can't be loaded on this computer." |
-| Another account holds the ports | "Sandboxes aren't available for your account on this computer right now: another account is using them" and "Try again when that account has no sandbox running." |
+| Another account holds the sandbox slot | The refusal names the account holding the slot and asks it to stop its sandboxes, or tells you to use another host. |
 | Your organization turned sandboxes off | "turned off by your organization" in `sandbox status`, `sandbox run` and `sandbox doctor`, whatever else would also stop sandboxes for you: a profile that doesn't allow them, an OpenShell that isn't installed, or another account using the computer's sandboxes. This is checked first. |
 | Your profile doesn't allow sandboxes | "your organization doesn't allow sandboxes for your account", the same words in `sandbox status` (the `Sandboxes` row is off for your account and names the profile, and the `OpenShell` row is left out) and `sandbox run`, and in the `sandbox doctor` rows. This is checked after the organization's setting and before an OpenShell that can't run sandboxes and another account's use of the ports. |
 | OpenShell isn't installed, or its release runs no sandbox | `sandbox status` and `sandbox doctor` say so (the `OpenShell` row names the reason, and the `Sandbox runtime` row says how to get help), even while another account is using the computer's sandboxes. This is checked after your profile and before another account's use of the ports. |

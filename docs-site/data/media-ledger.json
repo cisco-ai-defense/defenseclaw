@@ -90,7 +90,10 @@
       "/images/sandboxes/managed/windows-host-refusal.png"
     ],
     "demos": [],
-    "replays": 0
+    "replays": 0,
+    "retired": {
+      "/images/sandboxes/managed/account-busy.png": "The old screenshot shows an anonymous busy-slot refusal; the current command names the account holding the slot."
+    }
   },
   "enterprise/tetragon": {
     "videos": [],

@@ -872,7 +872,7 @@ func checkPatchPath(dest string, force bool) (bool, error) {
 	case info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular():
 		return true, fmt.Errorf("workspace: refusing to write the patch over %s", dest)
 	case !force:
-		return true, fmt.Errorf("workspace: %s already exists", dest)
+		return true, fmt.Errorf("workspace: %s already exists: %w", dest, fs.ErrExist)
 	}
 	return true, nil
 }

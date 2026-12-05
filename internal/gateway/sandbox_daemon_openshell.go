@@ -582,6 +582,29 @@ func (o *accountOpenShell) otherAccountManagedGateway(ctx context.Context, cfg s
 	return 0, false
 }
 
+// namedHolder fills in an unknown port owner from the managed gateway's
+// process command. macOS may see the listener but not its other account's
+// process through lsof.
+func (o *accountOpenShell) namedHolder(ctx context.Context, cfg string, holder int) int {
+	if holder >= 0 {
+		return holder
+	}
+	if uid, found := o.otherAccountManagedGateway(ctx, cfg); found {
+		return uid
+	}
+	return holder
+}
+
+func (d *SandboxDaemon) namedHolder(ctx context.Context, s sandboxrelay.DaemonSettings, holder int) int {
+	if holder >= 0 {
+		return holder
+	}
+	if o, ok := d.openShell.(*accountOpenShell); ok {
+		return o.namedHolder(ctx, s.Enterprise.GatewayConfigPath, holder)
+	}
+	return holder
+}
+
 // ensureInstalled installs the pinned release: once per process unless
 // recheck is set. The installer itself downloads nothing when an intact
 // install of the release is there.
@@ -625,7 +648,7 @@ func (o *accountOpenShell) ensureRunning(ctx context.Context, port int, cfg stri
 		if holder == o.uid {
 			return false, nil
 		}
-		return false, accountBusyError(holder)
+		return false, accountBusyError(o.namedHolder(ctx, cfg, holder))
 	}
 	if holder, busy := o.otherAccountManagedGateway(ctx, cfg); busy {
 		// Keep the account name out of the daemon log. The caller-facing
@@ -641,7 +664,7 @@ func (o *accountOpenShell) ensureRunning(ctx context.Context, port int, cfg stri
 		if holder, held := o.portHolder(port); held && holder != o.uid {
 			// Another account's gateway holds the port (its idle gateway
 			// had not stopped yet), so this account's could not bind it.
-			return true, accountBusyError(holder)
+			return true, accountBusyError(o.namedHolder(ctx, cfg, holder))
 		}
 		var reloadErr *openShellLaunchAgentReloadError
 		if errors.As(err, &reloadErr) {
@@ -663,7 +686,7 @@ func (o *accountOpenShell) ensureRunning(ctx context.Context, port int, cfg stri
 				o.logf("your OpenShell gateway listens on 127.0.0.1:%d", port)
 				return true, nil
 			}
-			return true, accountBusyError(holder)
+			return true, accountBusyError(o.namedHolder(ctx, cfg, holder))
 		}
 		if time.Now().After(deadline) {
 			// The address and the unit's state are for the log; the person
@@ -1343,7 +1366,7 @@ func (d *SandboxDaemon) openShellForKept(ctx context.Context, wait bool) error {
 		if uid == d.uid {
 			return nil
 		}
-		return accountBusyError(uid)
+		return accountBusyError(d.namedHolder(ctx, s, uid))
 	}
 	if wait {
 		if err := d.lockLifecycle(ctx); err != nil {

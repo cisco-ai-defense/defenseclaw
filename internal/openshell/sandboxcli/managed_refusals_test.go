@@ -32,13 +32,36 @@ func TestManagedEgressBlockNamesMatchingLayer(t *testing.T) {
 	e := &sandboxapi.Error{Code: sandboxapi.CodeAdminViolation, Violation: &sandboxapi.Violation{
 		Admin: true, Constraint: "openshell.admin.egress_block", Attempted: "profile.example"}}
 	got, ok := managedErrorText(e, m)
-	if !ok || !strings.Contains(got, "profile profile-a") || strings.Contains(got, "your organization's sandbox policy") {
+	if !ok || !strings.Contains(got, "is blocked by your profile's sandbox policy") ||
+		!strings.Contains(got, "(profile profile-a, rule egress_block)") {
 		t.Fatalf("profile-only host attributed to base: %q", got)
 	}
 	e.Violation.Attempted = "admin.example"
 	got, ok = managedErrorText(e, m)
-	if !ok || !strings.Contains(got, "your organization's sandbox policy") || strings.Contains(got, "profile profile-a") {
+	if !ok || !strings.Contains(got, "is blocked by your organization's sandbox policy") ||
+		strings.Contains(got, "(profile profile-a, rule egress_block)") {
 		t.Fatalf("admin host attributed to profile: %q", got)
+	}
+}
+
+func TestManagedAllowOnlyNamesTheListThatExcludesHost(t *testing.T) {
+	m := &sandboxapi.ManagedStatus{Profile: "profile-a", RequestAccess: "it-security@example.com",
+		ConstraintSources: map[string]string{
+			"egress_allow_only":                          "organization",
+			"egress_allow_only:organization:org.example": "organization",
+			"egress_allow_only:profile:profile.example":  "profile",
+		}}
+	e := &sandboxapi.Error{Code: sandboxapi.CodeAdminViolation, Violation: &sandboxapi.Violation{
+		Admin: true, Constraint: "openshell.admin.egress_allow_only", Attempted: "org.example"}}
+	got, ok := managedErrorText(e, m)
+	if !ok || !strings.Contains(got, "(profile profile-a, rule egress_allow_only)") {
+		t.Fatalf("profile list excludes org-allowed host: %q", got)
+	}
+	e.Violation.Attempted = "profile.example"
+	got, ok = managedErrorText(e, m)
+	if !ok || !strings.Contains(got, "is not on your organization's allowed hosts") ||
+		strings.Contains(got, "(profile profile-a, rule egress_allow_only)") {
+		t.Fatalf("organization list excludes profile-allowed host: %q", got)
 	}
 }
 

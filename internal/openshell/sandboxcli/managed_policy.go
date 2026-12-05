@@ -763,12 +763,10 @@ func (a *App) managedOpenShellRow(st *sandboxapi.Status) (text string, ok bool) 
 	case sandboxapi.ManagedOffUnavailable:
 		return "not available on this computer: " + sandboxapi.DisplayText(st.Managed.Unavailable), true
 	case sandboxapi.ManagedOffElsewhere:
-		if st.PortConflict == nil {
-			if reason := sandboxapi.DisplayText(st.Reason); reason != "" {
-				return "not available for your account right now: " + reason, true
-			}
-			return managedAccountBusyText, true
+		if reason := sandboxapi.DisplayText(st.Reason); reason != "" {
+			return "not available for your account right now: " + reason, true
 		}
+		return managedAccountBusyText, true
 	}
 	if st.PortConflict != nil {
 		return "unavailable: " + st.PortConflict.Message(), true

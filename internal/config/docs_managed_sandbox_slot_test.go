@@ -30,7 +30,16 @@ func TestManagedSandboxDocsStateOneAccountSlotAndRecovery(t *testing.T) {
 			t.Errorf("managed sandbox limits omit %q", phrase)
 		}
 	}
-	if strings.Contains(text, "without the name of the first") {
-		t.Error("managed sandbox limits still describe the old anonymous refusal")
+	for _, stale := range []string{"without the name of the first", "without showing that account's name", "with no name or PID"} {
+		if strings.Contains(text, stale) {
+			t.Errorf("managed sandbox limits still describe the old anonymous refusal: %q", stale)
+		}
+	}
+	reference, err := os.ReadFile(filepath.Join("..", "..", "docs-site", "content", "docs", "reference", "sandbox-cli.mdx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(reference), "and name no one") || !strings.Contains(string(reference), "name that account and ask it to stop its sandboxes") {
+		t.Error("sandbox CLI reference does not describe the named busy-slot refusal")
 	}
 }

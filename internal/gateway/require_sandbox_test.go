@@ -286,12 +286,14 @@ func TestRequireSandboxClaudeAlertVisibleOnFirstPrompt(t *testing.T) {
 	hook := requireSandboxHooks[0]
 	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
 	first := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
-	shown, _ := first["systemMessage"].(string)
+	output, _ := first["claude_code_output"].(map[string]any)
+	shown, _ := output["systemMessage"].(string)
 	if !strings.Contains(shown, "your administrators were alerted") {
 		t.Fatalf("first Claude alert was not user-visible: %v", first)
 	}
 	second := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
-	if shown, _ := second["systemMessage"].(string); strings.Contains(shown, "your administrators were alerted") {
+	output, _ = second["claude_code_output"].(map[string]any)
+	if shown, _ := output["systemMessage"].(string); strings.Contains(shown, "your administrators were alerted") {
 		t.Fatalf("repeated user-visible alert: %v", second)
 	}
 }
@@ -332,6 +334,12 @@ func TestRequireSandboxSlotBusyNamesHolder(t *testing.T) {
 	alertOut := postRequireSandboxHook(t, alertAPI, hook, requireSandboxProject(t), nil, nil)
 	if alertOut["action"] != "block" || !strings.Contains(fmt.Sprint(alertOut["reason"]), "sandbox-holder") {
 		t.Fatalf("another account's occupied slot must refuse even in alert mode: %v", alertOut)
+	}
+	useSandboxAvailability(t, sandboxDevicesMissing)
+	missingAlertAPI, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
+	missingOut := postRequireSandboxHook(t, missingAlertAPI, hook, requireSandboxProject(t), nil, nil)
+	if missingOut["action"] != "block" || !strings.Contains(fmt.Sprint(missingOut["reason"]), "sandbox-holder") {
+		t.Fatalf("a busy slot takes precedence over unavailable-alert: %v", missingOut)
 	}
 }
 

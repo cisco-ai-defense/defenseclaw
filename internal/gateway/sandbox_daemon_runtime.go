@@ -97,16 +97,16 @@ const (
 )
 
 // SandboxAccountBusyReason is the detail of a create refused because
-// another account holds the sandbox ports (D9); the message is Q2's
-// neutral text and names nobody.
+// another account holds the sandbox ports. The caller-facing message names
+// the account when the host can identify it.
 const SandboxAccountBusyReason = "sandbox_account_busy"
 
 // SandboxPortBusyReason is a refusal caused by an ordinary listener on a
 // configured sandbox port. It does not assert that another sandbox runs.
 const SandboxPortBusyReason = "sandbox_port_busy"
 
-// sandboxAccountBusyMessage is Q2's neutral text: it names nobody, says why
-// (one account at a time) and when it clears.
+// sandboxAccountBusyMessage is the fallback when the host cannot identify
+// the account holding the slot. It says why and when the limit clears.
 const sandboxAccountBusyMessage = sandboxapi.AccountBusyMessage + " (one account at a time). " +
 	"Try again when that account has no sandbox running."
 
@@ -2321,7 +2321,7 @@ func (c *managedSandboxController) Status(ctx context.Context) (*sandboxapi.Stat
 		if st.Gateway != nil {
 			c.d.driverInForce(st.Managed, st.Gateway.Driver)
 		}
-		c.d.neutralGatewayStatus(st)
+		c.d.neutralGatewayStatus(ctx, st)
 		c.d.statusListenerAddresses(st)
 		if st.ManagedOff() == sandboxapi.ManagedOffProfile {
 			// The account's profile refuses sandboxes: the managed object
@@ -2369,7 +2369,11 @@ func (d *SandboxDaemon) statusListenerAddresses(st *sandboxapi.Status) {
 		st.PortConflict = d.idlePortConflict()
 		if st.PortConflict != nil {
 			st.Available = false
-			st.Reason = st.PortConflict.Message()
+			// The same other-account gateway usually holds the ingress
+			// port too. Keep the holder named by the gateway-port check.
+			if st.GatewayElsewhere == "" {
+				st.Reason = st.PortConflict.Message()
+			}
 		}
 	}
 }
@@ -2403,10 +2407,10 @@ func (d *SandboxDaemon) driverInForce(m *sandboxapi.ManagedStatus, live string) 
 // neutralGatewayStatus fills what a status says about the gateway port the
 // daemon does not hold: the sandbox ports are bound only while a sandbox of
 // the account runs (D3), and another account's OpenShell gateway on the
-// gateway port is said as Q2's one-account-at-a-time text, which the run
-// refuses with, not as certificates and CAs (GAP-0461). gateway_elsewhere
-// names nobody ("another account").
-func (d *SandboxDaemon) neutralGatewayStatus(st *sandboxapi.Status) {
+// gateway port is said as a one-account-at-a-time refusal, which the run
+// uses instead of certificates and CAs. gateway_elsewhere remains a neutral
+// machine-readable marker; Reason names the account when known.
+func (d *SandboxDaemon) neutralGatewayStatus(ctx context.Context, st *sandboxapi.Status) {
 	if !d.listening() {
 		st.IngressAddr, st.EgressAddr = "", ""
 	}
@@ -2415,7 +2419,7 @@ func (d *SandboxDaemon) neutralGatewayStatus(st *sandboxapi.Status) {
 	}
 	if uid, held := d.openShell.PortHolder(d.currentSettings()); held && uid != d.uid {
 		st.GatewayElsewhere = "another account"
-		st.Reason = accountBusyMessage(uid)
+		st.Reason = accountBusyMessage(d.namedHolder(ctx, d.currentSettings(), uid))
 	}
 }
 
@@ -2744,7 +2748,7 @@ func (c *managedSandboxController) Ready(ctx context.Context, req sandboxapi.Rea
 		// Another account's gateway on the gateway port refuses at once,
 		// before setup mode installs anything for a run that cannot start.
 		if uid, held := d.openShell.PortHolder(s); held && uid != d.uid {
-			err = accountBusyError(uid)
+			err = accountBusyError(d.namedHolder(ctx, d.currentSettings(), uid))
 		} else if err = d.readyPolicyRefusal(ctx, candidates, req.Pack); err == nil {
 			// Status reports unavailable until this process holds both
 			// listeners. Bind them before setup installs anything, so a

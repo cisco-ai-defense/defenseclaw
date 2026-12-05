@@ -70,6 +70,7 @@ func TestRunAndStatusNameSandboxSlotHolder(t *testing.T) {
 	ta.daemon.status.Available = false
 	ta.daemon.status.GatewayElsewhere = "another account"
 	ta.daemon.status.Reason = "One account at a time. Account sandbox-holder holds the sandbox slot. Ask sandbox-holder to stop their sandboxes, or use another host."
+	ta.daemon.status.PortConflict = &sandboxapi.PortConflict{Port: 18971, Name: "ingress", Holder: "sandbox_daemon"}
 	ta.daemon.status.Managed = managedStatusFixture()
 	err := ta.Run(bg, RunOptions{Harness: "claude"})
 	if err == nil || !strings.Contains(err.Error(), "Account sandbox-holder holds the sandbox slot") ||

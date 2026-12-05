@@ -21,8 +21,10 @@ package gateway
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -269,6 +271,16 @@ func TestSandboxDaemonGatewayForKeptSandboxes(t *testing.T) {
 	}
 	if strings.Contains(st.Reason, "certificate") || strings.Contains(st.Reason, " CA") {
 		t.Fatalf("status reason: %q", st.Reason)
+	}
+	ingressPort := f.d.currentSettings().Operational.IngressPort
+	squatter, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(ingressPort)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer squatter.Close()
+	st, err = c.Status(ctx)
+	if err != nil || st.PortConflict == nil || !strings.Contains(st.Reason, "Account sandbox-holder holds the sandbox slot") {
+		t.Fatalf("gateway and ingress both held: %+v, %v", st, err)
 	}
 }
 

@@ -485,13 +485,6 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 			Message: word(sandboxapi.HostRunRefusedSubstrate(connectorName, surface, profile, floor.RequestAccess))}
 	}
 	uid, known := requestPeerUID(ctx)
-	if avail := defaultSandboxAvailability.check(cfg, uid, known, floor); !avail.Available {
-		if strings.TrimSpace(floor.WhenUnavailable) == config.OpenShellWhenUnavailableAlert {
-			return requireSandboxOutcome{Outcome: requireSandboxAlert, Why: avail.Why, Code: avail.Code, Profile: decision}
-		}
-		return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: avail.Why, Code: avail.Code, Profile: decision,
-			Message: word(sandboxapi.HostRunUnavailable(connectorName, avail.Why, avail.Code, floor.RequestAccess))}
-	}
 	if known && uid >= 0 {
 		port := cfg.Enterprise.OpenShell.GatewayPort
 		if port == 0 {
@@ -508,6 +501,13 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 			return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: why, Code: sandboxAccountBusyCode, Profile: decision,
 				Message: word(sandboxapi.HostRunUnavailable(connectorName, why, sandboxAccountBusyCode, floor.RequestAccess))}
 		}
+	}
+	if avail := defaultSandboxAvailability.check(cfg, uid, known, floor); !avail.Available {
+		if strings.TrimSpace(floor.WhenUnavailable) == config.OpenShellWhenUnavailableAlert {
+			return requireSandboxOutcome{Outcome: requireSandboxAlert, Why: avail.Why, Code: avail.Code, Profile: decision}
+		}
+		return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: avail.Why, Code: avail.Code, Profile: decision,
+			Message: word(sandboxapi.HostRunUnavailable(connectorName, avail.Why, avail.Code, floor.RequestAccess))}
 	}
 	return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
 		Message: word(sandboxapi.HostRunRefusedOn(connectorName, surface, requiredByProfile(cfg, profile, connectorName), cwd, floor.RequestAccess))}
