@@ -596,7 +596,7 @@ Sandboxes on a computer serve one account at a time. While one person has a sand
 
 When DefenseClaw can confirm the holder, the refusal names that account and asks it to stop its sandboxes, or tells you to use another host. If the gateway listener's account cannot be confirmed, the refusal stays neutral and the administrator record describes the port conflict.
 
-For an agent whose policy requires a sandbox, this occupied slot is treated like any other unavailable sandbox. With `when_unavailable: refuse`, the host run is refused and names the holding account. With `when_unavailable: alert`, the host run proceeds outside a sandbox and an alert names that account and what to do.
+When DefenseClaw confirms that another account holds the slot, an agent whose policy requires a sandbox treats that slot as unavailable. With `when_unavailable: refuse`, the host run is refused and names the holding account. With `when_unavailable: alert`, the host run proceeds outside a sandbox and an administrator alert names that account and what to do.
 
 Claude Code and Codex can show the alert in their hook response. Cursor and Copilot allow hooks do not show a notice to the person; the administrator's alert record names the account and the recovery action.
 
