@@ -206,3 +206,58 @@ func secureClientAgentIDFromContext(ctx context.Context) string {
 func agentIdentityIDForRecord(ctx context.Context, identity AgentIdentity) string {
 	return firstNonEmpty(agentIdentityIDForTraffic(ctx, identity), secureClientAgentIDFromContext(ctx))
 }
+
+// discoveryAgentIdentityID is the defenseclaw.agent.identity.id of an
+// inventory record of the install of connector that userID owns. OSS and
+// standalone keep inventoryAgentIdentityID. Under the Secure Client
+// integration it is the install ID the same install's inspections and events
+// carry (secureClientAgentID). The inventory cycle runs off the request
+// path, so a miss is derived here at once, which also serves the install's
+// next request.
+func discoveryAgentIdentityID(connector, userID, userName string) string {
+	if !ManagedEnterpriseActive() {
+		return inventoryAgentIdentityID(connector, userID, userName)
+	}
+	return secureClientAgentIDDerived(connector, userID)
+}
+
+// secureClientAgentIDDerived derives and caches the install ID of connector
+// and userID now, for callers off the request path.
+func secureClientAgentIDDerived(connector, userID string) (id string) {
+	if !secureClientUserAttribution.Load() {
+		return ""
+	}
+	connector = strings.ToLower(strings.TrimSpace(connector))
+	userID = agentidentity.NormalizeUserID(userID)
+	if connector == "" || userID == "" {
+		return ""
+	}
+	key := connector + "\x00" + userID
+	secureClientAgentIDs.mu.RLock()
+	generation := secureClientAgentIDs.generation
+	entry, cached := secureClientAgentIDs.entries[key]
+	secureClientAgentIDs.mu.RUnlock()
+	if cached && secureClientAgentIDNow().Sub(entry.at) < secureClientAgentIDTTL {
+		return entry.id
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			id = ""
+			secureClientUserWarnf("agent ID not derived after a panic: %v", r)
+		}
+	}()
+	id = secureClientAgentIDDerive(connector, userID)
+	secureClientAgentIDs.mu.Lock()
+	defer secureClientAgentIDs.mu.Unlock()
+	if secureClientAgentIDs.generation != generation {
+		return id
+	}
+	if secureClientAgentIDs.entries == nil {
+		secureClientAgentIDs.entries = make(map[string]secureClientAgentIDEntry)
+	}
+	if _, known := secureClientAgentIDs.entries[key]; !known && len(secureClientAgentIDs.entries) >= secureClientAgentIDMax {
+		secureClientAgentIDs.entries = make(map[string]secureClientAgentIDEntry)
+	}
+	secureClientAgentIDs.entries[key] = secureClientAgentIDEntry{id: id, at: secureClientAgentIDNow()}
+	return id
+}

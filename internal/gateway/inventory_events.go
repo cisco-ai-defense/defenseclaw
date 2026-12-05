@@ -432,6 +432,7 @@ func emitEndpointInventory(
 			toolState.recordMetric(ctx, "export", outcome, reason)
 		}
 		rows, toolPartial := toolState.observedComponents()
+		rows = bindObservedMCPToolParents(rows, perConnectorMCP)
 		snapshotPartial := observedReadPartial || toolPartial
 		err := emitEndpointInventorySnapshot(ctx, emitter, "endpoint_mcp_observed_tool_inventory", rows, snapshotPartial,
 			inventoryAction(config.ObservabilityV8ManagedMCPInventoryAction), publish)
@@ -1816,7 +1817,7 @@ func emitEndpointInventoryComponent(
 			DefenseClawAgentDiscoveryVersion:                aiDiscoveryV8OptionalText(component.agentVersion),
 			DefenseClawAgentDiscoveryProbeStatus:            aiDiscoveryV8OptionalText(component.agentProbeStatus),
 			DefenseClawAgentDiscoveryScannedAt:              aiDiscoveryV8OptionalText(component.agentScannedAt),
-			DefenseClawAgentIdentityID:                      agentIdentityV8(inventoryAgentIdentityID(component.agentConnector, component.userID, component.userName)),
+			DefenseClawAgentIdentityID:                      agentIdentityV8(discoveryAgentIdentityID(component.agentConnector, component.userID, component.userName)),
 			DefenseClawInventorySkillContentHash:            aiDiscoveryV8OptionalText(component.skillContentHash),
 			DefenseClawInventorySkillContentStatus:          aiDiscoveryV8OptionalText(component.skillContentStatus),
 			DefenseClawInventorySkillState:                  aiDiscoveryV8OptionalText(component.skillState),
