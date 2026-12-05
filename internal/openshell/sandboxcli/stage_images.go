@@ -179,7 +179,9 @@ func stageImages(ctx context.Context, cfg *config.Config, dataDir string, docker
 }
 
 func stageImagesWithRefs(ctx context.Context, dataDir string, docker image.Docker, dir, base, supervisor, sandbox string, runtimeNeeded bool) error {
-	inputs := []stageInput{{"base", base, filepath.Join(dir, "base.tar")}, {"supervisor", supervisor, filepath.Join(dir, "supervisor.tar")}, {"sandbox runtime", sandbox, filepath.Join(dir, "sandbox.tar")}}
+	inputs := []stageInput{{name: "base", ref: base, path: filepath.Join(dir, "base.tar")},
+		{name: "supervisor", ref: supervisor, path: filepath.Join(dir, "supervisor.tar")},
+		{name: "sandbox runtime", ref: sandbox, path: filepath.Join(dir, "sandbox.tar")}}
 	if !runtimeNeeded {
 		inputs = inputs[:2]
 	}
