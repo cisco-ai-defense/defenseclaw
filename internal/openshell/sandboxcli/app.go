@@ -146,6 +146,8 @@ type App struct {
 	ExecProcess func(path string, argv, env []string) error
 	LookPath    func(string) (string, error)
 	Getenv      func(string) string
+	// BedrockKey mints a short-term API key on this host. Tests may replace it.
+	BedrockKey func(context.Context, string) (string, error)
 	// AccountCheck reports an *openshell.AccountLookupError when the ssh the
 	// OpenShell CLI runs cannot find the calling account (default
 	// openshell.CheckAccountLookup over PATH). Only a managed computer's run

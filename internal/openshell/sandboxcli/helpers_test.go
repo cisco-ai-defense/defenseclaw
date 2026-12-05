@@ -1133,7 +1133,10 @@ func newTestApp(t *testing.T, input string, sandboxes ...sandboxapi.Sandbox) *te
 		},
 		LookPath: func(name string) (string, error) { return "/usr/bin/" + name, nil },
 		Getenv:   func(k string) string { return ta.env[k] },
-		Environ:  func() []string { return nil },
+		BedrockKey: func(context.Context, string) (string, error) {
+			return ta.env[EnvBedrockToken], nil
+		},
+		Environ: func() []string { return nil },
 		// Never the developer's real ssh.
 		AccountCheck: func() error { return nil },
 		Getwd:        func() (string, error) { return ta.project, nil },
@@ -1164,6 +1167,11 @@ func newTestApp(t *testing.T, input string, sandboxes ...sandboxapi.Sandbox) *te
 	}
 	for _, sb := range sandboxes {
 		ta.daemon.add(sb)
+	}
+	if os.Getenv("AWS_ACCESS_KEY_ID") != "" {
+		// A host-chain test supplies static, non-secret fixture credentials.
+		// It must exercise the real presigner rather than the fake key source.
+		ta.BedrockKey = nil
 	}
 	return ta
 }

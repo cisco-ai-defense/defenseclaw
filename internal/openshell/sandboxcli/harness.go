@@ -252,6 +252,13 @@ func (a *App) detectLLM(spec *harness.Spec, choice, from, region string, reserve
 			return llmChoice{Note: c.envName + " is bound by --credential"}, nil
 		}
 		v := c.value()
+		if c.llm == LLMBedrock && choice == LLMBedrock {
+			var err error
+			v, err = a.mintBedrockKey(region)
+			if err != nil {
+				return llmChoice{}, err
+			}
+		}
 		if v == "" {
 			continue
 		}
@@ -286,20 +293,28 @@ func (a *App) detectLLM(spec *harness.Spec, choice, from, region string, reserve
 // for the profile sb was created with, which a start hands the sandbox's
 // provider (a key renewed since the sandbox was created); nil when sb took
 // none, or the variable is unset now.
-func (a *App) currentModelCredential(sb *sandboxapi.Sandbox) *sandboxapi.LLMCredential {
+func (a *App) currentModelCredential(sb *sandboxapi.Sandbox) (*sandboxapi.LLMCredential, error) {
 	spec, ok := harness.Get(sb.Harness)
 	if !ok || sb.Launch.CredentialProfile == "" {
-		return nil
+		return nil, nil
 	}
 	for _, c := range a.llmCandidates(spec) {
 		if c.profile != sb.Launch.CredentialProfile {
 			continue
 		}
-		if v := c.value(); v != "" {
-			return &sandboxapi.LLMCredential{Profile: c.profile, Credentials: map[string]string{c.envName: v}, BedrockRegion: sb.Launch.BedrockRegion}
+		v := c.value()
+		if c.llm == LLMBedrock {
+			var err error
+			v, err = a.mintBedrockKey(sb.Launch.BedrockRegion)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if v != "" {
+			return &sandboxapi.LLMCredential{Profile: c.profile, Credentials: map[string]string{c.envName: v}, BedrockRegion: sb.Launch.BedrockRegion}, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // insideLoginCaveat is what a login inside the sandbox costs: unlike a

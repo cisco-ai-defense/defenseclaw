@@ -672,7 +672,7 @@ func TestRunLLMFromConfig(t *testing.T) {
 	ta = newTestApp(t, "")
 	configured("bedrock", map[string]string{"ANTHROPIC_API_KEY": "k"})(ta)
 	wantErr(t, ta.Run(bg, RunOptions{Harness: "codex"}),
-		"openshell.llm bedrock: no credential found (set AWS_BEARER_TOKEN_BEDROCK; `--llm auto` overrides openshell.llm for one run)")
+		"cannot mint a short-term Bedrock API key: configure this account's AWS profile, SSO session, or instance role on the host")
 	if n := ta.creates(); n != 0 {
 		t.Fatalf("create calls = %d, want none", n)
 	}
