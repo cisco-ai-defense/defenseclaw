@@ -89,6 +89,7 @@ func TestUnresolvedOtherHomeTildeKeepsPlainProtectedReading(t *testing.T) {
 		"taskset 0x1 " + plain,
 		"env X=1 printf x > " + target,
 		"nice -n 5 " + plain,
+		"env " + plain,
 	}
 	for _, pack := range gap0437Packs {
 		handlers, _ := det111Handlers(t, pack)

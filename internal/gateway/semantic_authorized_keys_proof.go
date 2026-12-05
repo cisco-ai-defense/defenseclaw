@@ -1445,6 +1445,26 @@ func sameHomeStepUpWrapper(command, home string) bool {
 	return true
 }
 
+// An env layer is not a release-parity wrapper for a named-user tilde. Its
+// protected target kept a stronger reading in the release corpus, even when
+// the static argv twin can read the child command.
+func envStepUpWrapper(command, home string) bool {
+	file, ok := shellparse.Parse(command)
+	if !ok || len(file.Stmts) != 1 {
+		return true
+	}
+	call, ok := file.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok {
+		return true
+	}
+	for _, arg := range call.Args {
+		if path.Base(plainStepUpWord(arg, home)) == "env" {
+			return true
+		}
+	}
+	return false
+}
+
 // missingPlainStepUpPrefix proves that a single writer cannot reach its target:
 // a real, link-free path prefix is missing before the first parent step. An
 // unreadable path or a link never supplies this proof.
@@ -1509,7 +1529,7 @@ func otherHomeTildeReleaseParity(request trustedActionRequest, facts actionfacts
 	}
 	wrapped := false
 	if child, exact := actionfacts.WrapperUnwrapExactTwin(command); exact {
-		if !sameHomeStepUpWrapper(command, facts.ActiveHome) {
+		if !sameHomeStepUpWrapper(command, facts.ActiveHome) || envStepUpWrapper(command, facts.ActiveHome) {
 			return false
 		}
 		wrapped = true
