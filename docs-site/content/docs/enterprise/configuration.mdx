@@ -77,6 +77,21 @@ AI Defense uses an enabled policy attached to the matching class connection when
 
 The existing inspection controls continue to govern when remote inspection runs. OSS and API-key inspection do not send this managed class field.
 
+## Agent ID on Secure Client inspections
+
+Under the Secure Client integration, an inspection that names its end user also names the agent install it came from, in `dc_metadata.agent`:
+
+| Field | Value |
+| --- | --- |
+| `id` | `agt-` and 16 hex digits. It is derived from the device, the user's SID or uid, the authenticated connector and that connector's default config folder in the user's home. One connector for one user on one device always gets the same ID, across gateway restarts and reinstalls. |
+| `connector` | The authenticated connector, for example `claudecode`. |
+| `id_assurance` | `verified` or `claimed`, the same as the user block, because the user is the only input that can be unproven. |
+
+- The ID is a one-way digest. It carries no path or account name.
+- It is attribution only. It selects no policy and changes no hook decision.
+- The gateway derives the ID in the background the first time it sees a connector and user. Until that finishes, and for requests without an authenticated connector (such as the LLM proxy), the block is left out.
+- An AI Defense that rejects the identity fields gets the request again without the user and agent blocks.
+
 ## Choose the agents to protect
 
 List each agent under `guardrail.connectors`. The key is the connector name. An empty value (`{}`) enables it with the defaults, and only `enabled: false` turns a listed agent off. A config without this map protects nothing, and `verify` fails on it (`no_connectors_enabled`).

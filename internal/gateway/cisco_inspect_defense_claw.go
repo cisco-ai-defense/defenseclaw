@@ -225,19 +225,7 @@ func (c *CiscoDefenseClawInspectClient) warnTokenUnavailable(err error) {
 // established by gateway authentication or a typed hook adapter. An untrusted
 // connector assertion in a request body never selects a cloud connection.
 func managedInspectAgentClass(ctx context.Context) string {
-	if ctx == nil {
-		return ""
-	}
-	hookClass := authenticatedHookConnector(ctx)
-	inspectClass := authenticatedInspectConnector(ctx)
-	if hookClass != "" && inspectClass != "" && hookClass != inspectClass {
-		return ""
-	}
-	connector := hookClass
-	if connector == "" {
-		connector = inspectClass
-	}
-	switch connector {
+	switch managedInspectConnector(ctx) {
 	case "codex":
 		return "DEFENSE_CLAW_AGENT_CLASS_CODEX"
 	case "cursor":
