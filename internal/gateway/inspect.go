@@ -1295,10 +1295,10 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 				}
 			}
 		}
-		findings = withRaiseOnlyExactWrapperFindings(findings, plain)
+		findings = withRaiseOnlyExactWrapperFindings(findings, plain, action.PolicyTier)
 		if raiseOnlyWrapper {
 			if childDirTwin, ok := wrapperUnknownParentPWDChildDirRequest(action); ok {
-				findings = withRaiseOnlyExactWrapperFindings(findings, trustedToolCallFindings(ctx, childDirTwin, mcpServer, secureClient))
+				findings = withRaiseOnlyExactWrapperFindings(findings, trustedToolCallFindings(ctx, childDirTwin, mcpServer, secureClient), action.PolicyTier)
 			}
 		}
 		if exactWrapper && action.windowsShellDialect && action.Input.DialectHint == "" && twin.Input.DialectHint != "" {
@@ -1313,11 +1313,11 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 	}
 	if execTwin, ok := bareExecRaiseOnlyTwinRequest(action); ok {
 		findings = withRaiseOnlyExactWrapperFindings(findings,
-			trustedToolCallFindings(ctx, execTwin, mcpServer, secureClient))
+			trustedToolCallFindings(ctx, execTwin, mcpServer, secureClient), action.PolicyTier)
 	}
 	if loginTwin, ok := loginShellLinkedWriteTwinRequest(action); ok {
 		findings = withRaiseOnlyExactWrapperFindings(findings,
-			trustedToolCallFindings(ctx, loginTwin, mcpServer, secureClient))
+			trustedToolCallFindings(ctx, loginTwin, mcpServer, secureClient), action.PolicyTier)
 	}
 	if claims != nil && (claims.cut || twinsCut) {
 		// Its kit claims were cut: a word or argument past the cut may

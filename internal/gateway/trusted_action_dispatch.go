@@ -14243,7 +14243,7 @@ func posixReadingTwinRequest(request trustedActionRequest) (trustedActionRequest
 // the wrapper must retain each ID as well as the strongest action and grade.
 // The plain child raises the wrapped reading: an advisory child cannot replace
 // the wrapped call's enforcing finding, whose effect may already block.
-func withRaiseOnlyExactWrapperFindings(findings, twin []RuleFinding) []RuleFinding {
+func withRaiseOnlyExactWrapperFindings(findings, twin []RuleFinding, tier decide.Tier) []RuleFinding {
 	for _, plain := range twin {
 		key := canonicalTrustedRuleID(plain.RuleID)
 		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
@@ -14252,9 +14252,11 @@ func withRaiseOnlyExactWrapperFindings(findings, twin []RuleFinding) []RuleFindi
 		switch {
 		case index < 0:
 			findings = append(findings, plain)
-		case !plain.contributesToEnforcement() && !findings[index].contributesToEnforcement():
-			// The release wrapper keeps its own recorded or advisory cell.
-			// A plain child that cannot enforce must not promote that cell.
+		case tier == decide.TierPermissive && plain.directLocalReadGrade &&
+			!plain.contributesToEnforcement() && !findings[index].contributesToEnforcement():
+			// The permissive release cell of an ordinary local read stays
+			// recorded. Other advisory child findings still raise a weaker
+			// wrapper action, including nonpermissive protected copies.
 			continue
 		case findings[index].contributesToEnforcement() && !plain.contributesToEnforcement():
 			if guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity) {

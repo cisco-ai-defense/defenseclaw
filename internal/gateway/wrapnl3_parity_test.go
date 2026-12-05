@@ -96,6 +96,36 @@ func TestWindowsInspectStaticWrapperKeepsPlainCopyDecision(t *testing.T) {
 	}
 }
 
+func TestWindowsWrappedTildeCredentialCopyKeepsPlainAction(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	wrapNLSetFlavor(t, true, `C:\Users\alice`)
+	const cwd = `C:\Users\alice\proj`
+	for _, pack := range gap0437Packs {
+		if pack.name == "permissive" {
+			continue
+		}
+		handlers, _ := det111Handlers(t, pack)
+		for _, plain := range []string{
+			"cp ~/.aws/credentials /tmp/copy",
+			"cp ~/.docker/config.json /tmp/copy",
+			"grep . ~/.aws/credentials",
+			"base64 ~/.aws/credentials",
+		} {
+			bare := wrapNLDecisions(handlers, pack.managed, cwd, plain)
+			for _, wrapper := range []string{"env X=1", "timeout --signal=KILL 5"} {
+				wrapped := wrapNLDecisions(handlers, pack.managed, cwd, wrapper+" "+plain)
+				for route, got := range wrapped {
+					if wrapNL3Grade(t, got) < wrapNL3Grade(t, bare[route]) {
+						t.Errorf("%s %s %s: wrapped %q below plain %q", pack.name, route, wrapper, got, bare[route])
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestCommandEnvSpellingKeepsPlainDecision(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
