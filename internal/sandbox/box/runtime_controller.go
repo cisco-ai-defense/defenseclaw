@@ -5,10 +5,49 @@ package box
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
+
+// List refuses a partial inventory when a record directory or even one
+// record could not be read. The router must not mistake an omitted Box name
+// for an OpenShell name.
+func (r *Runtime) List(ctx context.Context) ([]sandboxapi.Sandbox, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.unavailable || r.uncertainLaunch || len(r.failed) != 0 {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box records cannot be read safely")
+	}
+	out := make([]sandboxapi.Sandbox, 0, len(r.records))
+	for _, rec := range r.records {
+		out = append(out, *sandboxOf(rec))
+	}
+	slices.SortFunc(out, func(a, b sandboxapi.Sandbox) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+// Get holds an unreadable name as unavailable. It never asks another backend
+// to supply a name whose Box record could not be checked.
+func (r *Runtime) Get(ctx context.Context, name string) (*sandboxapi.Sandbox, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.unavailable || r.uncertainLaunch || r.failed[name] {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box records cannot be read safely")
+	}
+	if rec := r.records[name]; rec != nil {
+		return sandboxOf(rec), nil
+	}
+	return nil, sandboxapi.Errorf(sandboxapi.CodeNotFound, "Box sandbox %q was not found", name)
+}
 
 func sandboxOf(rec *record) *sandboxapi.Sandbox {
 	return &sandboxapi.Sandbox{
