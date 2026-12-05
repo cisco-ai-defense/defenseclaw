@@ -282,4 +282,8 @@ func TestBoxDiscardProcessLossLeavesOnlyAPartialName(t *testing.T) {
 	if info, statErr := os.Stat(archive); statErr != nil || info.Size() == 0 {
 		t.Fatalf("replayed archive is missing or empty: err=%v", statErr)
 	}
+	report, err := PartialRecoveryArchives(in.DataDir)
+	if err != nil || report.Count != 1 || len(report.Paths) != 1 || report.Paths[0] != partials[0] {
+		t.Fatalf("replayed discard hid an earlier partial copy: report=%+v err=%v", report, err)
+	}
 }

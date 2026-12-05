@@ -48,8 +48,9 @@ type BackendRow struct {
 	Supported string `json:"supported"`
 	// VersionSupported says Version is in Supported.
 	VersionSupported bool `json:"version_supported"`
-	// PinVerified is Box's installed binary hash verdict. It is absent for
-	// backends that do not use a pinned binary.
+	// PinVerified says Box's complete installed set passes its hash, private
+	// path and launch checks. False does not by itself identify which failed.
+	// It is absent for backends that do not use a pinned installed set.
 	PinVerified *bool `json:"pin_verified,omitempty"`
 	// RecoveryPending says an interrupted Box setup still needs recovery.
 	// It is omitted for backends without a recoverable setup transaction.

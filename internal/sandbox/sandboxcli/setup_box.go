@@ -63,6 +63,19 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 		} else {
 			a.println("No interrupted Box setup journal was found. Run `defenseclaw sandbox setup --backend box --install` if Box is not ready.")
 		}
+		partials, scanErr := boxsetup.PartialRecoveryArchives(a.dataDir())
+		if scanErr != nil {
+			a.println("Incomplete Box journal copies could not be listed:", boxRecoveryDetail(scanErr))
+		} else if partials.Count > 0 {
+			a.println("Incomplete private Box journal copies remain from interrupted archive attempts:", partials.Count)
+			for _, path := range partials.Paths {
+				a.println("  ", path)
+			}
+			if hidden := partials.Count - len(partials.Paths); hidden > 0 {
+				a.println("  and", hidden, "more in the sandbox data directory")
+			}
+			a.println("They may hold an earlier config. Review them and remove each exact file only when it is no longer needed.")
+		}
 		return nil
 	}
 	if _, err := a.recoverBoxSetup(ctx, "this setup"); err != nil {

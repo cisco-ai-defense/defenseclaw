@@ -195,12 +195,48 @@ func TestSandboxBackendsTextExplainsBoxPinState(t *testing.T) {
 	if err := a.Backends(context.Background(), BackendsOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "Strands Box (preview): installed binary does not match the SHA-256 pin") {
-		t.Fatal("unverified Box has no pin mismatch in the text report")
+	if !strings.Contains(out.String(), "Strands Box (preview): the installed Box set cannot be verified for launch") {
+		t.Fatal("unverified Box has no install-integrity note in the text report")
 	}
 	good := true
-	if got := boxPinNote(sandboxapi.BackendRow{Installed: true, PinVerified: &good}); got != "installed binary matches the SHA-256 pin" {
+	if got := boxIntegrityNote(sandboxapi.BackendRow{Installed: true, Version: install.Version, PinVerified: &good}); got != "installed Box "+install.Version+" files match their SHA-256 pins and launch prerequisites" {
 		t.Fatalf("valid pin text = %q", got)
+	}
+}
+
+func TestSandboxBackendsNamesLaunchPrerequisiteDriftNotPinMismatch(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.DataDir = t.TempDir()
+	privateBoxProbeData(t, cfg)
+	binDir := filepath.Join(cfg.DataDir, "sandbox", "box-bin")
+	if err := os.MkdirAll(binDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"box", "strands-box-contain-trampoline", "strands-box-sock-alias"} {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte("fixture"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, out := boxProbeApp(cfg, "linux", "amd64", &boxProbeRunner{}, true)
+	a.boxPinVerifier = func(string, string, string, string) error { return nil }
+	ready := false
+	for _, row := range a.BackendsReport(t.Context()).Backends {
+		if row.Name == sandboxbackend.Box {
+			ready = row.PinVerified != nil && *row.PinVerified
+		}
+	}
+	if !ready {
+		t.Fatal("fixture was not launch-ready before drift")
+	}
+	if err := os.Chmod(cfg.DataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Backends(context.Background(), BackendsOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "the installed Box set cannot be verified for launch") ||
+		strings.Contains(out.String(), "does not match the SHA-256 pin") {
+		t.Fatalf("backend status mislabeled permission drift as hash tampering: %s", out.String())
 	}
 }
 

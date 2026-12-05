@@ -253,7 +253,7 @@ func (a *App) Backends(ctx context.Context, o BackendsOptions) error {
 			notes = append(notes, label+": "+row.PlatformReason)
 		}
 		if row.Name == sandboxbackend.Box && row.Platform == sandboxapi.BackendPlatformSupported {
-			notes = append(notes, label+": "+boxPinNote(row))
+			notes = append(notes, label+": "+boxIntegrityNote(row))
 		}
 		if row.Name == sandboxbackend.Box && row.RecoveryPending {
 			notes = append(notes, label+": setup needs recovery or a fresh install before Box can run")
@@ -271,12 +271,15 @@ func (a *App) Backends(ctx context.Context, o BackendsOptions) error {
 	return nil
 }
 
-func boxPinNote(row sandboxapi.BackendRow) string {
+// boxIntegrityNote is shared by the backends table and doctor. A false
+// PinVerified can mean a digest mismatch, an incomplete set, or a path that
+// cannot be launched privately; the row does not distinguish those causes.
+func boxIntegrityNote(row sandboxapi.BackendRow) string {
 	if !row.Installed {
 		return "pin not checked (Box is not installed)"
 	}
 	if row.PinVerified != nil && *row.PinVerified {
-		return "installed binary matches the SHA-256 pin"
+		return fmt.Sprintf("installed Box %s files match their SHA-256 pins and launch prerequisites", row.Version)
 	}
-	return "installed binary does not match the SHA-256 pin"
+	return "the installed Box set cannot be verified for launch; check private directory permissions and executable files, then reinstall Box if its files changed"
 }

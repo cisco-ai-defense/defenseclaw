@@ -140,7 +140,10 @@ func TestBoxSetupDiscardRecoveryPreservesLaterConfig(t *testing.T) {
 		t.Fatalf("archive did not keep malformed journal bytes: %v", err)
 	}
 	archiveInfo, err := os.Lstat(archives[0])
-	if err != nil || !archiveInfo.Mode().IsRegular() || archiveInfo.Mode().Perm() != 0o600 {
+	if err != nil || !archiveInfo.Mode().IsRegular() {
+		t.Fatalf("journal archive is not a regular file: %v", err)
+	}
+	if err := safefile.ValidatePrivateFile(archives[0]); err != nil {
 		t.Fatalf("journal archive is not private: %v", err)
 	}
 	pending, err := boxsetup.Pending(boxsetup.Input{ConfigPath: configPath, DataDir: dataDir})

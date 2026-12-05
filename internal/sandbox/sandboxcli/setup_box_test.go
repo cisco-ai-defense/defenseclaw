@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -35,6 +36,42 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
+
+func TestBoxDiscardRetryReportsStalePartialCopies(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("private Box recovery directory is a Linux launch prerequisite")
+	}
+	dataDir := t.TempDir()
+	if err := os.Chmod(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sandboxDir := filepath.Join(dataDir, "sandbox")
+	if err := os.Mkdir(sandboxDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	partial := filepath.Join(sandboxDir, ".box-setup-recovery.discarded.fixture.json.copy.partial")
+	if err := os.WriteFile(partial, []byte("earlier private journal copy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(dataDir, "config.yaml")
+	if err := os.WriteFile(configPath, []byte("config_version: 9\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	cfg := config.DefaultConfig()
+	cfg.DataDir = dataDir
+	a := &App{Cfg: cfg, Backend: sandboxbackend.Box, GOOS: "linux", GOARCH: "amd64",
+		ConfigPath: configPath, IO: IO{Out: &out, Err: &out}}
+	if err := a.setupBox(t.Context(), SetupOptions{DiscardRecovery: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), partial) || !strings.Contains(out.String(), "Review them") {
+		t.Fatalf("successful retry did not report the old partial copy: %s", out.String())
+	}
+	if got, err := os.ReadFile(partial); err != nil || string(got) != "earlier private journal copy" {
+		t.Fatalf("reporting removed a possibly unique old config copy: %v", err)
+	}
+}
 
 func TestBoxSetupRefusesByNameBeforeOpenShellWork(t *testing.T) {
 	for _, tc := range []struct {

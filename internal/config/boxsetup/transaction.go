@@ -550,6 +550,53 @@ func copyJournalArchive(journalPath, archivePath string, beforeCopy func(*os.Fil
 	return nil
 }
 
+// PartialRecoveryArchives reports incomplete private journal copies left by
+// process loss during a no-hardlink discard. It never removes them: a partial
+// from an earlier attempt may contain a different version of the old config.
+// The bounded path list is for the owner's review after a successful retry.
+type PartialArchiveReport struct {
+	Count int
+	Paths []string
+}
+
+func PartialRecoveryArchives(dataDir string) (PartialArchiveReport, error) {
+	const maxListed = 8
+	var report PartialArchiveReport
+	dir := filepath.Join(dataDir, "sandbox")
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return report, nil
+	} else if err != nil {
+		return report, err
+	}
+	if err := privateSetupRoot(dir); err != nil {
+		return report, err
+	}
+	f, err := safefile.OpenDirectoryNoFollow(dir)
+	if err != nil {
+		return report, err
+	}
+	defer f.Close()
+	for {
+		names, readErr := f.Readdirnames(128)
+		for _, name := range names {
+			if !strings.HasPrefix(name, ".box-setup-recovery.discarded.") ||
+				!strings.Contains(name, ".json.") || !strings.HasSuffix(name, ".partial") {
+				continue
+			}
+			report.Count++
+			if len(report.Paths) < maxListed {
+				report.Paths = append(report.Paths, filepath.Join(dir, name))
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			return report, nil
+		}
+		if readErr != nil {
+			return PartialArchiveReport{}, readErr
+		}
+	}
+}
+
 func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryDir string, afterStep, beforeDelete func(string)) error {
 	if _, err := os.Lstat(journalPath); errors.Is(err, fs.ErrNotExist) {
 		return nil
