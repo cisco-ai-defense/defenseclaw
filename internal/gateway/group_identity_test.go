@@ -142,7 +142,7 @@ func TestBareGroupWithoutVerifiedMacDomainWarnsBeforeDefaultProfile(t *testing.T
 		t.Fatal("unverified Mac account domain selected a qualified group")
 	}
 	warnings := bareGroupDomainWarnings(assignments, subject, "darwin")
-	if len(warnings) != 1 || !strings.Contains(warnings[0], `CORP\\Team`) || !strings.Contains(warnings[0], "not verified") {
+	if len(warnings) != 1 || !strings.Contains(warnings[0], `CORP\\Team`) || !strings.Contains(warnings[0], "not confirmed") {
 		t.Fatalf("explain omitted the group this account could not select: %q", warnings)
 	}
 	status := bareGroupDomainWarnings(assignments, nil, "darwin")
@@ -213,13 +213,39 @@ func TestFreshExplainRateLimitReturnsNoStaleAbsence(t *testing.T) {
 		t.Fatalf("first fresh group check: %q", got)
 	}
 	set.groupCheck.mu.Lock()
-	set.groupCheck.warnings = []string{`assignment 1: group "team" is not known, so it selects nobody`}
+	set.groupCheck.warnings = []string{
+		`assignment 1: group "team" is not known, so it selects nobody`,
+		`assignment 1: users entry "missing" has a warning`,
+	}
 	set.groupCheck.mu.Unlock()
-	if got := set.freshGroupWarnings(); len(got) != 1 || !strings.Contains(got[0], "ran recently") || strings.Contains(got[0], "not known") {
-		t.Fatalf("rate-limited explain returned stale absence: %q", got)
+	decision := profileDecision{Match: profileMatchGroup, MatchedGroup: "team", Assignment: 1}
+	got := profileExplainWarnings(set, decision, &profileSubject{})
+	if !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "ran recently") }) ||
+		!slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, `users entry "missing"`) }) ||
+		slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "not known") || strings.Contains(s, "selects nobody") }) {
+		t.Fatalf("rate-limited explain lost its retry note or reported the matched group absent: %q", got)
 	}
 	if got := lookups.Load(); got != 1 {
 		t.Fatalf("repeat explain started %d lookups within one interval", got)
+	}
+}
+
+func TestProfileListUsesCachedGroupWarningsWithoutFreshPass(t *testing.T) {
+	savedExists, savedQualify, savedHealth := profileGroupExists, profileGroupQualifiedName, directoryCacheHealth
+	t.Cleanup(func() {
+		profileGroupExists, profileGroupQualifiedName, directoryCacheHealth = savedExists, savedQualify, savedHealth
+	})
+	var lookups atomic.Int32
+	profileGroupExists = func(context.Context, string) (bool, error) { lookups.Add(1); return false, nil }
+	profileGroupQualifiedName = func(context.Context, string) string { return "" }
+	directoryCacheHealth = func() identityCacheHealth { return identityCacheHealth{} }
+	set := &guardrailProfileSet{assignments: []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}}}}
+	set.groupCheck.checked, set.groupCheck.checkedAt, set.groupCheck.keep = true, time.Now(), time.Minute
+	set.groupCheck.freshAt = time.Now()
+	set.groupCheck.warnings = []string{`assignment 1: group "team" is not known to this host, so it selects nobody`}
+	warnings := profileExplainWarnings(set, profileDecision{}, nil)
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "not known") || lookups.Load() != 0 {
+		t.Fatalf("profile list lost cached group warning or forced a lookup: warnings=%q lookups=%d", warnings, lookups.Load())
 	}
 }
 

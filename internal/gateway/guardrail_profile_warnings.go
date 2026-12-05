@@ -25,8 +25,8 @@ import (
 // repeat: things that are not errors but that the profile decision alone
 // does not show.
 func profileExplainWarnings(set *guardrailProfileSet, decision profileDecision, subject *profileSubject) []string {
-	warnings := set.assignmentWarningsWithWait(false, 0)
-	if subject == nil || !subject.LookupFailed {
+	warnings := set.assignmentWarningsWithWait(subject == nil, 0)
+	if subject != nil && !subject.LookupFailed {
 		warnings = append(warnings, set.freshGroupWarnings()...)
 	}
 	if set != nil {
@@ -192,7 +192,7 @@ func bareGroupDomainWarnings(assignments []config.ProfileAssignment, subject *pr
 			for _, have := range subject.Groups {
 				domain, name, form := splitGroupName(have)
 				if form == groupNameQualified && useridentity.EqualFold(name, want) && !domains.names(domain) {
-					warnings = append(warnings, fmt.Sprintf("assignment %d: bare group %q does not select this account's directory group %q because its domain is not verified as this account's own; write the full group name to select it", i+1, want, have))
+					warnings = append(warnings, fmt.Sprintf("assignment %d: bare group %q does not select this account's directory group %q because its domain is not confirmed as this account's own; write the full group name to select it", i+1, want, have))
 					break
 				}
 			}
@@ -643,8 +643,12 @@ func (set *guardrailProfileSet) groupWarningsPassWith(exists func(context.Contex
 		return nil
 	}
 	if fresh && check.running == nil && !check.freshAt.IsZero() && time.Since(check.freshAt) < profileGroupFreshInterval {
+		out := append([]string(nil), check.warnings...)
+		if !check.checked || check.checkedAt.Before(check.freshAt) {
+			out = nil
+		}
 		check.mu.Unlock()
-		return []string{freshGroupCheckTooSoon}
+		return append(out, freshGroupCheckTooSoon)
 	}
 	if (fresh || !check.checked || time.Since(check.checkedAt) >= check.keep) && check.running == nil {
 		done := make(chan struct{})
@@ -838,7 +842,7 @@ func unknownAssignmentGroupsForOS(ctx context.Context, assignments []config.Prof
 				// can name a local group, but NSS can also resolve a directory
 				// alias by the bare spelling. Describe the match condition.
 				if listed := qualify(ctx, norm.NFC.String(group)); listed != "" && !useridentity.EqualFold(listed, group) {
-					warnings = append(warnings, fmt.Sprintf("assignment %d: group %q resolves by its bare spelling on this host, and the directory group of that name is listed as %q: a bare assignment can select a local group of that name and selects the directory group only for accounts whose verified own domain matches it; write %q to select the directory group explicitly",
+					warnings = append(warnings, fmt.Sprintf("assignment %d: group %q resolves by its bare spelling on this host, and the directory group of that name is listed as %q: a bare group entry can select a local group of that name and selects the directory group only for accounts whose verified own domain matches it; write %q to select the directory group explicitly",
 						i+1, group, listed, listed))
 				}
 			}
@@ -886,7 +890,7 @@ func unknownAssignmentGroupsForOS(ctx context.Context, assignments []config.Prof
 					// Without verified account-domain records, a host-wide
 					// check cannot say whether a qualified group selects an
 					// account by its bare spelling.
-					warnings = append(warnings, fmt.Sprintf("assignment %d: group %q: the host knows it as %q; a bare assignment matches that group only for accounts whose verified own domain matches it (SSSD use_fully_qualified_names = True); use profile explain for an account, or write the qualified name to select this group explicitly", u.assignment, u.group, qualified))
+					warnings = append(warnings, fmt.Sprintf("assignment %d: group %q: the host knows it as %q; a bare group entry matches that group only for accounts whose verified own domain matches it (SSSD use_fully_qualified_names = True); use profile explain for an account, or write the qualified name to select this group explicitly", u.assignment, u.group, qualified))
 					continue
 				}
 				warnings = append(warnings, fmt.Sprintf("assignment %d: group %q is not known to this host by that name, so it selects nobody; "+
