@@ -2289,7 +2289,7 @@ class SandboxAdminConfig:
     # The runtime keys (Go sandbox_runtime_keys.go, PLAN 7.3). ``runtimes``
     # applies on computers and in clusters; the others are Agent Substrate
     # keys that ``sandbox.admin`` refuses. None / "" is unset.
-    runtimes: list[str] | None = None  # openshell | substrate (unset = both)
+    runtimes: list[str] | None = None  # openshell | box | substrate (unset = no constraint)
     sandbox_class: str = ""  # gvisor | microvm (microvm wins)
     idle_suspend_after: str = ""  # Go duration, >= 1m (the shortest wins)
     idle_suspend_tasks: bool | None = None  # true opts --task runs into idle suspend (true wins)
@@ -4083,8 +4083,8 @@ def _sandbox_runtime_keys_error(section: Mapping[str, Any], prefix: str) -> str 
     if isinstance(runtimes, list) and not runtimes:
         return f"{prefix}.runtimes: an empty list is refused; leave the key out for no constraint"
     for index, name in enumerate(runtimes if isinstance(runtimes, list) else []):
-        if name not in ("openshell", "substrate"):
-            return f"{prefix}.runtimes[{index}]: {_go_quote(name)} must be openshell or substrate"
+        if name not in ("openshell", "box", "substrate"):
+            return f"{prefix}.runtimes[{index}]: {_go_quote(name)} must be openshell, box, or substrate"
     for key, allowed in (
         ("sandbox_class", ("gvisor", "microvm")),
         ("unattended_asks", ("deny", "queue")),

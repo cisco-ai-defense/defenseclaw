@@ -1563,7 +1563,7 @@
           ]
         },
         "runtimes": {
-          "description": "The sandbox runtimes the subject's agents may use: openshell (a sandbox on the computer) and substrate (an Agent Substrate actor). Unset allows both; profiles intersect it. With required_for, [substrate] points a refused host run to defenseclaw substrate run and refuses an OpenShell sandbox.",
+          "description": "The sandbox runtimes the subject's agents may use: openshell or box (sandboxes on the computer) and substrate (an Agent Substrate actor). Unset leaves the runtime unconstrained; profiles intersect it. With required_for, [substrate] points a refused host run to defenseclaw substrate run and refuses a host sandbox.",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
@@ -1571,6 +1571,7 @@
             "type": "string",
             "enum": [
               "openshell",
+              "box",
               "substrate"
             ]
           }

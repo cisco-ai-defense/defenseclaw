@@ -456,6 +456,15 @@ cases:
           contractors:
             sandbox: {runtimes: [substrate, docker]}
 
+  - name: profile-valid-box-runtime
+    valid: true
+    source: |
+      config_version: 10
+      guardrail:
+        profiles:
+          engineering:
+            sandbox: {runtimes: [box]}
+
   - name: profile-empty-runtimes
     valid: false
     error: "sandbox.runtimes: an empty list is refused; leave the key out for no constraint"
