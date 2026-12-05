@@ -641,6 +641,9 @@ type simpleScriptOrder struct {
 	childShells []syntax.Node
 	indirect    map[string]bool
 	indirectRun bool
+	// Computed on first guard check so calls without guards pay no graph cost.
+	recursiveCallees map[*syntax.FuncDecl]bool
+	recursiveReady   bool
 	// dead holds the code the shell never runs for certain (simpleDeadSpans):
 	// a call there is no run of its function.
 	dead []simpleSpan
@@ -1320,20 +1323,35 @@ func simpleGuardStaticProgramWord(word *syntax.Word, vars map[string]string) (st
 	return simpleStaticWord(word, vars)
 }
 
-func simpleGuardCallRebindsName(call *syntax.CallExpr, name string, vars map[string]string) bool {
-	return simpleGuardWordsRebindName(call.Args, name, vars)
+func simpleGuardCallRebindsName(call *syntax.CallExpr, name string) bool {
+	return simpleGuardWordsRebindName(call.Args, name)
 }
 
-func simpleGuardWordsRebindName(args []*syntax.Word, name string, vars map[string]string) bool {
+func simpleGuardWordsRebindName(args []*syntax.Word, name string) bool {
 	if len(args) == 0 {
 		return false
 	}
-	program, params, static := simpleShellProgramArgs(args, vars)
+	program, params, static := simpleShellProgramArgs(args, nil)
 	if !static {
 		return true
 	}
 	switch program {
 	case "eval", "source", ".":
+		return true
+	case "emulate":
+		for i, arg := range params {
+			option, known := simpleStaticWord(arg, nil)
+			if !known {
+				return true
+			}
+			if option == "-c" {
+				if i+1 >= len(params) {
+					return true
+				}
+				body, static := simpleStaticWord(params[i+1], nil)
+				return !static || simpleGuardScriptRebindsName(body, name)
+			}
+		}
 		return true
 	case "trap":
 		action := 0
@@ -1384,6 +1402,10 @@ func simpleGuardWordsRebindName(args []*syntax.Word, name string, vars map[strin
 				return true
 			}
 		}
+	default:
+		// A text runner whose body this scanner does not read may define
+		// the guarded name. Keep the known static trap/alias text proof.
+		return simpleIndirectRunCommand(program)
 	}
 	return false
 }
@@ -1404,7 +1426,7 @@ func simpleGuardScriptRebindsName(text, name string) bool {
 		case *syntax.Assign:
 			rebinds = simpleGuardTableAssignRebinds(typed, name)
 		case *syntax.CallExpr:
-			rebinds = simpleGuardCallRebindsName(typed, name, nil)
+			rebinds = simpleGuardCallRebindsName(typed, name)
 		}
 		return true
 	})
@@ -1420,197 +1442,14 @@ func simpleGuardTableAssignRebinds(assign *syntax.Assign, name string) bool {
 	return index == "" || index == name
 }
 
-// simpleGuardVariableCallBinds checks the shell builtins that can replace a
-// command word's known variable value. An unresolved target is conservative.
-func simpleGuardVariableCallBinds(call *syntax.CallExpr, name string, vars map[string]string) bool {
-	if len(call.Args) == 0 {
-		return slices.ContainsFunc(call.Assigns, func(assign *syntax.Assign) bool {
-			return assign.Name != nil && assign.Name.Value == name
-		})
-	}
-	program, known := simpleGuardStaticProgramWord(call.Args[0], vars)
-	if !known {
-		return true
-	}
-	args := call.Args[1:]
-	if program == "builtin" || program == "command" {
-		if len(args) == 0 {
-			return false
-		}
-		program, known = simpleGuardStaticProgramWord(args[0], vars)
-		if !known {
-			return true
-		}
-		args = args[1:]
-	}
-	switch program {
-	case "eval", "source", ".":
-		return true
-	case "printf":
-		if len(args) < 1 {
-			return false
-		}
-		option, static := simpleStaticWord(args[0], nil)
-		if !static {
-			return true
-		}
-		if !strings.HasPrefix(option, "-v") {
-			return false
-		}
-		target := option[2:]
-		if target == "" && len(args) > 1 {
-			target, static = simpleStaticWord(args[1], nil)
-		}
-		return !static || target == name
-	case "read", "unset", "mapfile", "readarray", "getopts", "wait", "declare", "typeset", "local", "export", "readonly":
-		return slices.ContainsFunc(args, func(arg *syntax.Word) bool {
-			word, static := simpleStaticWord(arg, nil)
-			if !static {
-				return true
-			}
-			word, _, _ = strings.Cut(word, "=")
-			return word == name
-		})
-	}
-	return false
-}
-
-func simpleGuardNameMayBeNameref(decls []*syntax.DeclClause, name string) bool {
-	for _, decl := range decls {
-		if decl.Variant == nil || decl.Variant.Value != "declare" && decl.Variant.Value != "typeset" && decl.Variant.Value != "local" {
-			continue
-		}
-		nameref := false
-		for _, arg := range decl.Args {
-			if arg.Naked && arg.Value != nil {
-				option, static := simpleStaticWord(arg.Value, nil)
-				if !static || strings.HasPrefix(option, "-") && strings.Contains(option, "n") {
-					nameref = true
-				}
-			}
-			if nameref && arg.Name != nil && arg.Name.Value == name {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// guardProgramVars proves values of command words copied from unconditional
-// top-level assignments. Any later reachable binding of the same name makes
-// the value unknown, including one in a conditional or called function. The
-// child-shell check keeps a child's assignment out of its parent's proof.
-func (order *simpleScriptOrder) guardProgramVars(file *syntax.File, call *syntax.CallExpr) map[string]string {
-	vars := map[string]string{}
-	if order.indirectRun {
-		return vars
-	}
-	origin := map[string]int{}
-	// Refresh the proof before each copy, so a conditional x=eval followed
-	// by y=$x cannot copy an earlier fixed value of x into y. Refresh again
-	// before the command that uses the copied name.
-	invalidateBefore := func(target syntax.Node) {
-		if len(vars) == 0 {
-			return
-		}
-		targetRuns := order.runs(target, nil)
-		canBindBefore := func(node syntax.Node, first int) bool {
-			if order.neverRuns(node) {
-				return false
-			}
-			lexical := simpleChildShellScope(order.childShells, int(node.Pos().Offset()))
-			for _, at := range order.runs(node, nil) {
-				if at < first || lexical != nil && (at < int(lexical.Pos().Offset()) || at >= int(lexical.End().Offset())) {
-					continue
-				}
-				for _, targetAt := range targetRuns {
-					if at > targetAt || at == targetAt && node.Pos().Offset() >= target.Pos().Offset() {
-						continue
-					}
-					scope := simpleChildShellScope(order.childShells, at)
-					targetScope := simpleChildShellScope(order.childShells, targetAt)
-					if scope == nil || scope == targetScope || targetScope != nil && simpleWithin(scope, target) {
-						return true
-					}
-				}
-			}
-			return false
-		}
-		syntax.Walk(file, func(node syntax.Node) bool {
-			if len(vars) == 0 {
-				return false
-			}
-			for name := range vars {
-				binds := false
-				switch typed := node.(type) {
-				case *syntax.CallExpr:
-					prior := map[string]string{}
-					for variable, value := range vars {
-						if origin[variable] <= int(typed.Pos().Offset()) {
-							prior[variable] = value
-						}
-					}
-					binds = simpleGuardVariableCallBinds(typed, name, prior)
-				case *syntax.DeclClause:
-					binds = slices.ContainsFunc(typed.Args, func(arg *syntax.Assign) bool {
-						return arg.Name != nil && arg.Name.Value == name
-					})
-				case *syntax.WordIter:
-					binds = typed.Name != nil && typed.Name.Value == name
-				case *syntax.ParamExp:
-					binds = typed.Param != nil && typed.Param.Value == name && typed.Exp != nil &&
-						(typed.Exp.Op == syntax.AssignUnset || typed.Exp.Op == syntax.AssignUnsetOrNull)
-				}
-				if binds && canBindBefore(node, origin[name]) {
-					delete(vars, name)
-					delete(origin, name)
-				}
-			}
-			return true
-		})
-	}
-	for _, stmt := range file.Stmts {
-		if stmt.Pos().Offset() >= call.Pos().Offset() {
-			break
-		}
-		assignment, ok := stmt.Cmd.(*syntax.CallExpr)
-		if !ok || len(assignment.Args) != 0 || len(stmt.Redirs) != 0 {
-			continue
-		}
-		invalidateBefore(stmt)
-		for _, assign := range assignment.Assigns {
-			if assign.Name == nil {
-				continue
-			}
-			name := assign.Name.Value
-			if assign.Append || assign.Index != nil || assign.Array != nil ||
-				simpleMayBeReadonlyScript(file, order.decls, name) || simpleGuardNameMayBeNameref(order.decls, name) || len(order.indirect) != 0 {
-				delete(vars, name)
-				delete(origin, name)
-				continue
-			}
-			if value, known := simpleGuardStaticProgramWord(assign.Value, vars); known && !strings.ContainsAny(value, "*?[") {
-				vars[name] = value
-				origin[name] = int(stmt.End().Offset())
-			} else {
-				delete(vars, name)
-				delete(origin, name)
-			}
-		}
-	}
-	invalidateBefore(call)
-	return vars
-}
-
 // guardReboundBefore checks the reachable statements that can change this
 // guard in the shell where it runs, including called function bodies.
 func (order *simpleScriptOrder) guardReboundBefore(file *syntax.File, name string, guard syntax.Node) bool {
 	scopes := order.childShells
 	guardRuns := order.runs(guard, nil)
-	if enclosing := order.enclosing(guard); enclosing != nil && len(order.byName[name]) != 0 &&
-		slices.Contains(order.calledFrom(enclosing.Body, nil), enclosing) {
-		// A later recursive entry can run after a definition spelled below
-		// this guard in the same body. Keep the older reference proof floor.
+	if enclosing := order.enclosing(guard); enclosing != nil && order.reachableFromCycle(enclosing) {
+		// A cycle can revisit the guard in one of its callees after a later
+		// binding. Literal call offsets order only entry one.
 		return true
 	}
 	affects := func(effect syntax.Node, at int) bool {
@@ -1675,11 +1514,7 @@ func (order *simpleScriptOrder) guardReboundBefore(file *syntax.File, name strin
 		}
 	}
 	for _, call := range order.calls {
-		var vars map[string]string
-		if _, static := simpleGuardStaticProgramWord(call.Args[0], nil); !static {
-			vars = order.guardProgramVars(file, call)
-		}
-		if !simpleGuardCallRebindsName(call, name, vars) || order.neverRuns(call) {
+		if !simpleGuardCallRebindsName(call, name) || order.neverRuns(call) {
 			continue
 		}
 		lexical := simpleChildShellScope(scopes, int(call.Pos().Offset()))
@@ -1839,6 +1674,26 @@ func (order *simpleScriptOrder) callShadowedAt(name string, call *syntax.CallExp
 		}
 	}
 	return order.shadowsAt(name, call, runs)
+}
+
+// reachableFromCycle reports whether a function can run again through a
+// literal call cycle. The closure is shared by every guard in this script.
+func (order *simpleScriptOrder) reachableFromCycle(target *syntax.FuncDecl) bool {
+	if !order.recursiveReady {
+		order.recursiveReady = true
+		order.recursiveCallees = map[*syntax.FuncDecl]bool{}
+		for _, root := range order.funcs {
+			called := order.calledFrom(root.Body, nil)
+			if !slices.Contains(called, root) {
+				continue
+			}
+			order.recursiveCallees[root] = true
+			for _, callee := range called {
+				order.recursiveCallees[callee] = true
+			}
+		}
+	}
+	return order.recursiveCallees[target]
 }
 
 // calledFrom returns the declared functions that the code of root can call,

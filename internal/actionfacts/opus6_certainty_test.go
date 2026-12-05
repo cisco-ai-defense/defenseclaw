@@ -27,6 +27,17 @@ func TestShellTailOpus6IndirectRuns(t *testing.T) {
 		{"trace-prompt-text", `f() { :; }; PS4='$(f)'; set -x; :`, true},
 		{"zsh-prompt-text", `f() { :; }; PROMPT='$(f)'; setopt prompt_subst`, true},
 		{"arithmetic-variable-text", `f() { :; }; x='$(f)'; ((x))`, true},
+		{"let-variable-text", `f() { :; }; x='a[$(f)]'; let x`, true},
+		{"numeric-test-variable-text", `f() { :; }; x='a[$(f)]'; [[ x -eq 0 ]]`, true},
+		{"c-style-loop-variable-text", `f() { :; }; x='a[$(f)]'; for (( ; x; )); do break; done`, true},
+		{"completion-function-callback", `f() { :; }; compgen -F f`, true},
+		{"completion-wordlist-text", `f() { :; }; compgen -W '$(f)' w`, true},
+		{"zsh-print-prompt-text", `f() { :; }; x='$(f)'; print -P "$x"`, true},
+		{"dynamic-printf-name", `f() { :; }; x='a[$(f)]'; printf -v "$x" 1`, true},
+		{"command-lookup-twin", `f() { :; }; command -v jq`, false},
+		{"numeric-test-fixed-twin-conservative", `f() { :; }; x=1; [[ x -eq 0 ]]`, true},
+		{"numeric-test-read-rebind", `f() { :; }; x=1; read -r x <<< 'a[$(f)]'; [[ x -eq 0 ]]`, true},
+		{"c-style-loop-fixed-twin-conservative", `f() { :; }; x=1; for (( ; x; )); do break; done`, true},
 		{"fixed-trace-prompt-twin", `f() { :; }; PS4='+'; set -x; :`, false},
 		{"fixed-arithmetic-twin", `f() { :; }; ((1+1))`, false},
 		{"declaration-flag-after-name", `f() { :; }; declare IFS=x -f; f`, false},
@@ -53,6 +64,10 @@ func TestShellTailOpus6GuardRuns(t *testing.T) {
 		{"nonrecursive-twin", `f() { if false; then w "$USER"; fi; false() { :; }; }; f`, 0},
 		{"nested-wrapper-trap", `command builtin trap 'false() { :; }' DEBUG; if false; then w "$USER"; fi`, 1},
 		{"nested-wrapper-trap-twin", `command builtin trap ':' DEBUG; if false; then w "$USER"; fi`, 0},
+		{"zsh-emulate-rebind", `emulate zsh -c 'false() { :; }'; if false; then w "$USER"; fi`, 1},
+		{"zsh-emulate-fixed-twin", `emulate zsh -c ':'; if false; then w "$USER"; fi`, 0},
+		{"compgen-function-rebind", `g() { false() { :; }; }; compgen -F g; if false; then w "$USER"; fi`, 1},
+		{"compgen-wordlist-twin", `compgen -W x w; if false; then w "$USER"; fi`, 0},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if got := len(simpleFunctionArgumentWriteReadings(writer+row.tail, "/r", 4)); got != row.want {
@@ -68,6 +83,11 @@ func TestShellTailOpus6RecursiveGuard(t *testing.T) {
 		want         bool
 	}{
 		{"self-recursive-rebind", `f() { if false; then :; fi; false() { :; }; f; }; f`, true},
+		{"recursive-callee-rebind", `g() { if false; then :; fi; }; f() { g; false() { :; }; f; }; f`, true},
+		{"mutual-recursive-callee-rebind", `g() { if false; then :; fi; }; f() { g; false() { :; }; h; }; h() { f; }; f`, true},
+		{"nested-recursive-callee-rebind", `f() { g() { if false; then :; fi; }; g; false() { :; }; f; }; f`, true},
+		{"nested-nonrecursive-twin", `f() { g() { if false; then :; fi; }; g; false() { :; }; }; f`, false},
+		{"loop-calls-guard-function", `g() { if false; then :; fi; }; for i in 1 2; do g; false() { :; }; done`, true},
 		{"nonrecursive-twin", `f() { if false; then :; fi; false() { :; }; }; f`, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -144,6 +164,7 @@ func TestShellTailOpus6ResetCertainty(t *testing.T) {
 		{"source-no-declaration", `a=("$USER"); u=${a[0]}; u=ordinary; source helper.sh; ` + state(`$u`), "T9"},
 		{"variable-word-no-declaration", `a=("$USER"); u=${a[0]}; u=ordinary; cmd=$unknown; $cmd; ` + state(`$u`), "T9"},
 		{"nested-wrapper-readonly", `a=("$USER"); u=${a[0]}; command builtin readonly u; u=ordinary; ` + state(`$u`), "T9"},
+		{"let-text-before-reset", `a=("$USER"); u=${a[0]}; f() { ` + state(`$u`) + `; }; x='a[$(f)]'; let x; u=ordinary; f`, "T9"},
 		{"literal-fixed-twin", `a=("$USER"); u=${a[0]}; u=ordinary; :; ` + state(`$u`), ""},
 	} {
 		t.Run(row.name, func(t *testing.T) {

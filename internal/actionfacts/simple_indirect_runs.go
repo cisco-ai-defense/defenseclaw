@@ -61,6 +61,28 @@ func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 			if simpleArithmeticTextMayRun(typed.X) {
 				uncertain = true
 			}
+		case *syntax.LetClause:
+			for _, expr := range typed.Exprs {
+				if simpleArithmeticTextMayRun(expr) {
+					uncertain = true
+					break
+				}
+			}
+		case *syntax.CStyleLoop:
+			for _, expr := range []syntax.ArithmExpr{typed.Init, typed.Cond, typed.Post} {
+				if expr != nil && simpleArithmeticTextMayRun(expr) {
+					uncertain = true
+					break
+				}
+			}
+		case *syntax.BinaryTest:
+			switch typed.Op {
+			case syntax.TsEql, syntax.TsNeq, syntax.TsLeq, syntax.TsGeq, syntax.TsLss, syntax.TsGtr:
+				if simpleArithmeticTextMayRun(typed.X) ||
+					simpleArithmeticTextMayRun(typed.Y) {
+					uncertain = true
+				}
+			}
 		case *syntax.DeclClause:
 			if typed.Variant != nil && (typed.Variant.Value == "export" || typed.Variant.Value == "declare" || typed.Variant.Value == "typeset") {
 				for _, arg := range typed.Args {
@@ -98,6 +120,47 @@ func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 			}
 			if simpleIndirectRunCommand(program) {
 				uncertain = true
+			} else if program == "let" {
+				for _, arg := range args {
+					if simpleArithmeticTextMayRun(arg) {
+						uncertain = true
+						break
+					}
+				}
+			} else if program == "compgen" {
+				for i, arg := range args {
+					option, known := simpleStaticWord(arg, nil)
+					if !known || strings.HasPrefix(option, "-") && strings.ContainsAny(option, "FC") {
+						uncertain = true
+						break
+					}
+					if option == "-W" && i+1 < len(args) {
+						words, static := simpleStaticWord(args[i+1], nil)
+						if !static || strings.ContainsAny(words, "$`") {
+							uncertain = true
+							break
+						}
+					}
+				}
+			} else if program == "print" {
+				for _, arg := range args {
+					option, known := simpleStaticWord(arg, nil)
+					if known && strings.HasPrefix(option, "-") && strings.Contains(option, "P") {
+						uncertain = true
+						break
+					}
+				}
+			} else if program == "printf" {
+				for i, arg := range args {
+					option, known := simpleStaticWord(arg, nil)
+					if known && option == "-v" && i+1 < len(args) {
+						name, static := simpleStaticWord(args[i+1], nil)
+						if !static || strings.ContainsAny(name, "$`[") {
+							uncertain = true
+						}
+						break
+					}
+				}
 			} else if program == "mapfile" || program == "readarray" {
 				for _, arg := range args {
 					option, known := simpleStaticWord(arg, nil)
@@ -162,6 +225,16 @@ func simpleShellProgramArgs(args []*syntax.Word, vars map[string]string) (string
 		}
 		switch program {
 		case "command", "builtin":
+			if program == "command" && len(args) > 1 {
+				option, known := simpleStaticWord(args[1], nil)
+				if known && (option == "-v" || option == "-V") {
+					return "command-lookup", args[2:], true
+				}
+				if known && option == "-p" {
+					args = args[2:]
+					continue
+				}
+			}
 			args = args[1:]
 		case "noglob", "nocorrect", "-":
 			return "", nil, false
