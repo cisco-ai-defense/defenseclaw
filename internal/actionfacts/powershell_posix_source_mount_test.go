@@ -5,6 +5,31 @@ package actionfacts
 
 import "testing"
 
+func TestPowerShellPOSIXWindowsReadingSelectsSourcesNotWriteMounts(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, command string
+		want          bool
+	}{
+		{"MSYS credential read", `bash -lc "cat /c/Users/other/.git-credentials"`, true},
+		{"Windows credential read", `bash -lc "cat C:/Users/other/.git-credentials"`, true},
+		{"WSL credential read", `bash.exe -lc "cat /mnt/c/Users/other/.git-credentials"`, true},
+		{"missing script source", `bash -lc ./missing.sh`, true},
+		{"mounted persistence write", `bash -c "dd if=README.md of=/c/Users/current/.config/autostart/a.desktop"`, false},
+		{"nested benign", `bash -c "sh -c 'git status'"`, false},
+		{"ordinary benign", `bash -lc "cat README.md"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			facts := Analyze(Input{Tool: "Bash", Command: tc.command,
+				DialectHint: DialectPowerShell, WindowsHookHost: true,
+				CWD: `C:\Users\current\repo`, ActiveHome: `C:\Users\current`})
+			if got := PowerShellPOSIXNeedsWindowsReading(facts); got != tc.want {
+				t.Errorf("selected=%t, want %t; sources=%+v", got, tc.want, PowerShellPOSIXSources(facts))
+			}
+		})
+	}
+}
+
 func TestPowerShellPOSIXPriorWriteMatchesMSYSDriveOperand(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

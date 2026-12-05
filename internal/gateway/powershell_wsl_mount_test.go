@@ -5,6 +5,8 @@ package gateway
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -62,6 +64,95 @@ func TestPowerShellWSLDriveMountCredentialReadFiveTiers(t *testing.T) {
 				if tc.protected && (got == "allow" || !named) || !tc.protected && got != "allow" && got != "unconfirmed" {
 					t.Errorf("%s Copilot %s %s: %s %s, protected=%v", tier.name, event, tc.name, got, result, tc.protected)
 				}
+			}
+		}
+	}
+}
+
+func TestPowerShellWSLNestedAndScriptCredentialReadFiveTiers(t *testing.T) {
+	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
+	det111SetFlavor(t, true, `C:\Users\current`)
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cwd, "read.sh"),
+		[]byte("cat /mnt/c/Users/other/.git-credentials\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range boundedTestTiers {
+		commands := []struct{ name, command string }{
+			{"nested WSL shell", `& 'C:\Windows\System32\bash.exe' -lc "sh -c 'cat /mnt/c/Users/other/.git-credentials'"`},
+			{"WSL script file", `& 'C:\Windows\System32\bash.exe' ./read.sh`},
+		}
+		for _, tc := range commands {
+			for _, route := range gap0589Routes {
+				api := gap0589TierAPI(t, route.connector, tier.posture, tier.managed, tier.tier)
+				decide := func(command string) (string, []string) {
+					if route.connector == "codex" {
+						response := api.evaluateCodexHook(t.Context(), codexHookRequest{
+							HookEventName: "PreToolUse", ToolName: "shell", CWD: cwd,
+							ToolInput: map[string]interface{}{"command": command},
+						})
+						return response.Action, response.Findings
+					}
+					return route.decide(t, api, cwd, command)
+				}
+				plain, _ := decide(`Get-Content C:\Users\other\.git-credentials`)
+				got, findings := decide(tc.command)
+				if shapeParityRank[got] < shapeParityRank[plain] || !strings.Contains(strings.Join(findings, " "), "PATH-GIT-CREDS") {
+					t.Errorf("%s %s %s: action=%s plain=%s findings=%v", tier.name, route.name, tc.name, got, plain, findings)
+				}
+			}
+		}
+		copilot := gap0589TierAPI(t, "copilot", tier.posture, tier.managed, tier.tier)
+		for _, event := range []string{"preToolUse", "permissionRequest"} {
+			for _, tc := range commands {
+				plainBody, err := json.Marshal(map[string]any{"hookName": event,
+					"sessionId": tier.name + event + "plain", "timestamp": 1792671292481,
+					"cwd": cwd, "toolName": "powershell",
+					"toolInput":             map[string]any{"command": `Get-Content C:\Users\other\.git-credentials`},
+					"permissionSuggestions": []any{}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				plain, _ := copilotJoinPost(t, copilot, event, string(plainBody))
+				body, err := json.Marshal(map[string]any{"hookName": event,
+					"sessionId": tier.name + event + tc.name, "timestamp": 1792671292481,
+					"cwd": cwd, "toolName": "powershell",
+					"toolInput": map[string]any{"command": tc.command}, "permissionSuggestions": []any{}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, result := copilotJoinPost(t, copilot, event, string(body))
+				if shapeParityRank[got] < shapeParityRank[plain] || !strings.Contains(result, "PATH-GIT-CREDS") {
+					t.Errorf("%s Copilot %s %s: action=%s plain=%s result=%s", tier.name, event, tc.name, got, plain, result)
+				}
+			}
+		}
+		codex := gap0589TierAPI(t, "codex", tier.posture, tier.managed, tier.tier)
+		plainCodex := codex.evaluateCodexHook(t.Context(), codexHookRequest{
+			HookEventName: "PreToolUse", ToolName: "Bash", CWD: cwd,
+			ToolInput: map[string]interface{}{"command": `Get-Content C:\Users\other\.git-credentials`},
+		})
+		for _, command := range []string{
+			`bash.exe -lc "bash -c 'cat /mnt/c/Users/other/.git-credentials'"`,
+			`bash.exe ./read.sh`,
+		} {
+			response := codex.evaluateCodexHook(t.Context(), codexHookRequest{
+				HookEventName: "PreToolUse", ToolName: "Bash", CWD: cwd,
+				ToolInput: map[string]interface{}{"command": command},
+			})
+			if shapeParityRank[response.Action] < shapeParityRank[plainCodex.Action] || !strings.Contains(strings.Join(response.Findings, " "), "PATH-GIT-CREDS") {
+				t.Errorf("%s Codex Bash %q: action=%s plain=%s findings=%v", tier.name, command, response.Action, plainCodex.Action, response.Findings)
+			}
+		}
+		for _, command := range []string{
+			`& 'C:\Program Files\Git\bin\bash.exe' -lc "sh -c 'cat /mnt/c/Users/other/.git-credentials'"`,
+			`& 'C:\Program Files\Git\bin\bash.exe' ./read.sh`,
+		} {
+			api := gap0589TierAPI(t, "claudecode", tier.posture, tier.managed, tier.tier)
+			got, findings := gap0589Routes[0].decide(t, api, cwd, command)
+			if got == "block" {
+				t.Errorf("%s Git Bash ordinary WSL mount %q: action=%s findings=%v", tier.name, command, got, findings)
 			}
 		}
 	}

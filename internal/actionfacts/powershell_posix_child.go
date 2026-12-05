@@ -56,7 +56,38 @@ func readPowerShellPOSIXChildren(out *parseOutput, activeHome string) {
 			continue
 		}
 		child.dialect = out.dialect
+		start := len(out.commands)
 		attachStructuredChild(out, parent, child)
+		// WSL also interprets every statically nested -c body. The POSIX
+		// parser has already attached those shell commands; add a mapped
+		// reading beside each one so its path facts keep their normal proof.
+		if wslSystemBash(parent.Argv[0]) || bareBash {
+			nestedCommands := append([]CommandFact(nil), out.commands[start:]...)
+			for _, nested := range nestedCommands {
+				if !nested.ArgvComplete || len(nested.Argv) < 2 {
+					continue
+				}
+				program := strings.TrimSuffix(strings.ToLower(nested.Executable), ".exe")
+				if program != "bash" && program != "sh" {
+					continue
+				}
+				inner := parsePOSIXShellInvocation(program, nested.Argv)
+				if inner.mode != posixShellModeCommand || inner.noExec ||
+					inner.commandIndex < 0 || inner.commandIndex >= len(nested.Argv) {
+					continue
+				}
+				mapped, ok := WSLDrivePathTwin(nested.Argv[inner.commandIndex], activeHome)
+				if !ok {
+					continue
+				}
+				mappedChild := parsePOSIX(mapped, out.nextID, 1)
+				if mappedChild.status == StatusInvalid || mappedChild.status == StatusLimitExceeded {
+					continue
+				}
+				mappedChild.dialect = out.dialect
+				attachStructuredChild(out, nested, mappedChild)
+			}
+		}
 		// A bare bash name on Windows can resolve to Git Bash or the WSL
 		// launcher. Keep the original reading and add the WSL mount reading
 		// only when its drive mapping is proved by the trusted home.

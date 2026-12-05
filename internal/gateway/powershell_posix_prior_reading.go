@@ -39,6 +39,7 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 		path          string
 		optional      bool
 		directProgram bool
+		wslCapable    bool
 	}
 	stdinRead := false
 	unread := actionfacts.PowerShellPOSIXChildUnread(facts)
@@ -59,8 +60,8 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 			if mapped, ok := actionfacts.MSYSDrivePathTwin(source.Body, facts.ActiveHome); ok {
 				bodies = append(bodies, mapped)
 			}
-			if mapped, ok := actionfacts.WSLDrivePathTwin(source.Body, facts.ActiveHome); ok {
-				bodies = append(bodies, mapped)
+			if source.WSLCapable {
+				bodies = append(bodies, actionfacts.WSLDriveBodyTwins(source.Body, facts.ActiveHome)...)
 			}
 			for _, body := range bodies {
 				child := windowsReadingTwin(request)
@@ -81,7 +82,8 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 					path          string
 					optional      bool
 					directProgram bool
-				}{path, source.OptionalPath, source.DirectProgram})
+					wslCapable    bool
+				}{path, source.OptionalPath, source.DirectProgram, source.WSLCapable})
 			} else {
 				// An optional old Windows file has no local path on a POSIX
 				// decision host. The proved write body remains the only source.
@@ -92,6 +94,15 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 				}
 			}
 		}
+	}
+	for _, body := range actionfacts.PowerShellPOSIXWSLChildBodies(facts) {
+		child := windowsReadingTwin(request)
+		child.readingTwin = false
+		child.Input.Tool, child.Input.Command = "Bash", body
+		child.Input.Args, child.Input.Argv = nil, nil
+		child.Input.DialectHint = actionfacts.DialectPOSIX
+		child.LegacyText = body
+		bodyReadings = append(bodyReadings, child)
 	}
 	return func(findings []RuleFinding) []RuleFinding {
 		for _, reading := range bodyReadings {
@@ -141,19 +152,34 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 					unread = true
 					continue
 				}
-				reading := windowsReadingTwin(request)
-				reading.readingTwin = false
-				reading.Input.Tool, reading.Input.Command = "Bash", string(promotedArtifactAnalysisBody(body))
-				reading.Input.Args, reading.Input.Argv = nil, nil
-				reading.Input.DialectHint = dialect
-				reading.LegacyText = string(body)
-				reading.ArtifactBody = true
-				for _, proof := range trustedToolCallLaneFindings(parent, reading, dispatchTrustedAction(parent, reading), "", false) {
-					if proof.RuleID == parseFailureRuleID || proof.proof.kind == findingProofEvaluationFailure {
-						unread = true
-					}
-					if proof.proof.kind != findingProofEvaluationFailure {
-						findings = withRaiseOnlyTwinFindings(findings, []RuleFinding{proof})
+				analysisBody := string(promotedArtifactAnalysisBody(body))
+				bodies := []string{analysisBody}
+				mappedCount := 0
+				if script.wslCapable && dialect == actionfacts.DialectPOSIX {
+					twins := actionfacts.WSLDriveBodyTwins(analysisBody, facts.ActiveHome)
+					mappedCount = len(twins)
+					bodies = append(twins, analysisBody)
+				}
+				for index, scriptBody := range bodies {
+					reading := windowsReadingTwin(request)
+					reading.readingTwin = false
+					reading.Input.Tool, reading.Input.Command = "Bash", scriptBody
+					reading.Input.Args, reading.Input.Argv = nil, nil
+					reading.Input.DialectHint = dialect
+					reading.LegacyText = scriptBody
+					reading.ArtifactBody = true
+					reading.windowsShellDialect, reading.windowsPowerShellReading, reading.posixReadingTwin = false, nil, false
+					for _, proof := range trustedToolCallLaneFindings(parent, reading, dispatchTrustedAction(parent, reading), "", false) {
+						if proof.RuleID == parseFailureRuleID || proof.proof.kind == findingProofEvaluationFailure {
+							unread = true
+						}
+						if proof.proof.kind != findingProofEvaluationFailure {
+							if index < mappedCount {
+								findings = withHostTwinFindings(findings, []RuleFinding{proof})
+							} else {
+								findings = withRaiseOnlyTwinFindings(findings, []RuleFinding{proof})
+							}
+						}
 					}
 				}
 			}

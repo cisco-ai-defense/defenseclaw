@@ -27,6 +27,8 @@ type PowerShellPOSIXSource struct {
 	// PriorWrite distinguishes a source changed earlier in this call from an
 	// ordinary script path whose old bytes may already be read in POSIX.
 	PriorWrite bool
+	// WSLCapable is true only when the native parent can interpret /mnt/<drive>.
+	WSLCapable bool
 }
 
 // PowerShellPOSIXSources keeps sources independent: a literal pipe cannot
@@ -64,7 +66,8 @@ func PowerShellPOSIXSources(facts Facts) []PowerShellPOSIXSource {
 				continue
 			}
 			if body, ok := powerShellPOSIXLiteralPipe(facts, parent); ok {
-				sources = append(sources, PowerShellPOSIXSource{Body: body, BodyKnown: true, Stdin: true})
+				sources = append(sources, PowerShellPOSIXSource{Body: body, BodyKnown: true, Stdin: true,
+					WSLCapable: powerShellPOSIXLauncherWSLCapable(parent)})
 			} else {
 				sources = append(sources, PowerShellPOSIXSource{Stdin: true, Unread: true})
 			}
@@ -155,21 +158,27 @@ func PowerShellPOSIXSources(facts Facts) []PowerShellPOSIXSource {
 }
 
 // PowerShellPOSIXNeedsWindowsReading identifies a native shell launch whose
-// Windows interpretation adds a source or a drive-mount projection to the
-// ordinary POSIX reading. A simple -c body without either keeps its existing
-// POSIX reading on a Codex Bash route.
+// Windows interpretation adds a source or a protected file read to the
+// ordinary POSIX reading. A drive-mounted write remains in the complete
+// POSIX reading on a Codex Bash route, preserving its command-rule grade.
 func PowerShellPOSIXNeedsWindowsReading(facts Facts) bool {
 	for _, source := range PowerShellPOSIXSources(facts) {
 		if source.PriorWrite || source.Unread || source.Path != "" || source.BodyKnown {
 			return true
 		}
 	}
-	for _, body := range PowerShellPOSIXChildCommands(facts) {
-		if _, ok := MSYSDrivePathTwin(body, facts.ActiveHome); ok {
-			return true
+	for _, candidate := range facts.Paths {
+		if candidate.Access != PathAccessRead {
+			continue
 		}
-		if _, ok := WSLDrivePathTwin(body, facts.ActiveHome); ok {
-			return true
+		if _, ok := MatchCredentialFileShape(candidate.Value); !ok {
+			continue
+		}
+		for _, command := range facts.Commands {
+			if command.ID == candidate.CommandID && command.ParentCommandID != 0 &&
+				command.Dialect == DialectPOSIX {
+				return true
+			}
 		}
 	}
 	return false
@@ -212,7 +221,8 @@ program:
 					return []PowerShellPOSIXSource{{Unread: true}}
 				}
 				body := tail[invocation.commandIndex]
-				sources := []PowerShellPOSIXSource{{Body: body, BodyKnown: true}}
+				sources := []PowerShellPOSIXSource{{Body: body, BodyKnown: true,
+					WSLCapable: powerShellPOSIXLauncherWSLCapable(launch)}}
 				return append(sources, powerShellPOSIXBodyScriptSources(facts, launch, ancestors, env, body)...)
 			}
 			if invocation.mode == posixShellModeScript && invocation.scriptIndex >= 0 &&
@@ -340,11 +350,13 @@ func powerShellPOSIXScriptSource(facts Facts, launch CommandFact, ancestors []Co
 	}
 	switch {
 	case written && known:
-		return PowerShellPOSIXSource{Body: body, BodyKnown: true, Path: operand, OptionalPath: true, PriorWrite: true}
+		return PowerShellPOSIXSource{Body: body, BodyKnown: true, Path: operand, OptionalPath: true, PriorWrite: true,
+			WSLCapable: powerShellPOSIXLauncherWSLCapable(launch)}
 	case written:
 		return PowerShellPOSIXSource{Unread: true, PriorWrite: true}
 	default:
-		return PowerShellPOSIXSource{Path: operand, DirectProgram: directProgram}
+		return PowerShellPOSIXSource{Path: operand, DirectProgram: directProgram,
+			WSLCapable: powerShellPOSIXLauncherWSLCapable(launch)}
 	}
 }
 
