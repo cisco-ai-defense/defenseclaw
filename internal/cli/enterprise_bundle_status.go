@@ -64,6 +64,40 @@ type bundleStatusResult struct {
 	Applied        bool                       `json:"applied"`
 	Warnings       []enterprisebundle.Warning `json:"warnings"`
 	Errors         []bundleError              `json:"errors"`
+	// Owner is the machine owner decision (owner-state.json);
+	// absent when no bundle selects a machine owner.
+	Owner *bundleStatusOwner `json:"owner,omitempty"`
+}
+
+// bundleStatusOwner is the machine owner of bundle status: the committed
+// decision, and the one recorded for a bundle being applied. Profile and
+// overlay keys, counts and a population digest: never an account.
+type bundleStatusOwner struct {
+	// Profile is the owner profile ("" for the default policy), Overlay its
+	// overlay key ("" for config.yaml's own machine settings).
+	Profile     string `json:"profile"`
+	Overlay     string `json:"overlay"`
+	Provisional bool   `json:"provisional"`
+	Enrolled    int    `json:"enrolled_count"`
+	Uncertain   int    `json:"uncertain_count"`
+	DecidedAt   string `json:"decided_at"`
+	Reason      string `json:"reason"`
+	// BundleID and BundleVersion name the bundle the decision was made for;
+	// Current says that is the current bundle.
+	BundleID      string `json:"bundle_id"`
+	BundleVersion uint64 `json:"bundle_version"`
+	Current       bool   `json:"current"`
+	// Pending is the decision of a bundle being applied, until confirmed.
+	Pending *bundleStatusOwner `json:"pending,omitempty"`
+}
+
+func newBundleStatusOwner(st *enterprisebundle.OwnerState, current *enterprisebundle.Ref) *bundleStatusOwner {
+	if st == nil {
+		return nil
+	}
+	return &bundleStatusOwner{Profile: st.Owner, Overlay: st.Overlay, Provisional: st.Provisional,
+		Enrolled: st.Enrolled, Uncertain: st.Uncertain, DecidedAt: st.DecidedAt, Reason: st.Reason,
+		BundleID: st.BundleID, BundleVersion: st.BundleVersion, Current: st.Names(current)}
 }
 
 // bundleStatusRef is the current bundle record of bundle status: the
@@ -164,6 +198,21 @@ func bundleStatus(ctx context.Context, res *bundleStatusResult) error {
 		}
 		if warning := store.ProductBelowFloorWarning(appVersion); warning != nil {
 			res.Warnings = append(res.Warnings, *warning)
+		}
+	}
+	if owner, pending, err := store.LoadOwnerStates(); err != nil {
+		res.Warnings = append(res.Warnings, enterprisebundle.Warning{Code: "owner_state_unreadable",
+			Message: "the machine owner record cannot be read: " + err.Error()})
+	} else if owner != nil || pending != nil {
+		res.Owner = newBundleStatusOwner(owner, st.Current)
+		if res.Owner == nil {
+			// Decided only for a bundle being applied: no owner is committed.
+			res.Owner = &bundleStatusOwner{}
+		}
+		res.Owner.Pending = newBundleStatusOwner(pending, st.Current)
+		if owner != nil && owner.Provisional {
+			res.Warnings = append(res.Warnings, enterprisebundle.Warning{Code: "owner_provisional",
+				Message: fmt.Sprintf("the machine owner is provisional: the directory did not answer for %d of %d enrolled accounts; it is retried", owner.Uncertain, owner.Enrolled)})
 		}
 	}
 	receipts, err := store.Receipts()
@@ -451,6 +500,7 @@ func printStatusText(w io.Writer, res *bundleStatusResult) {
 	if res.Current != nil && res.Current.MinProductVersion != "" {
 		fmt.Fprintf(w, "Release floor: DefenseClaw %s or later\n", res.Current.MinProductVersion)
 	}
+	printOwnerLine(w, res.Owner)
 	describe("Last good", res.LastGood)
 	fmt.Fprintf(w, "Version floor: %d\n", res.Floor)
 	if r := res.LastReceipt; r != nil {
@@ -482,4 +532,23 @@ func printStatusText(w io.Writer, res *bundleStatusResult) {
 		}
 		fmt.Fprintf(w, "Gateway enforces %s; current bundle applied: %s\n", enterprisestatus.ShortDigest(res.GatewayDigest), applied)
 	}
+}
+
+// printOwnerLine prints the machine owner decision of status, if any.
+func printOwnerLine(w io.Writer, o *bundleStatusOwner) {
+	if o == nil || o.DecidedAt == "" {
+		return
+	}
+	profile, overlay := o.Profile, o.Overlay
+	if profile == "" {
+		profile = "(default policy)"
+	}
+	if overlay == "" {
+		overlay = "none (config.yaml machine settings)"
+	}
+	state := "definitive"
+	if o.Provisional {
+		state = fmt.Sprintf("provisional, %d of %d enrolled accounts unresolved", o.Uncertain, o.Enrolled)
+	}
+	fmt.Fprintf(w, "Machine owner: %s, overlay %s, %s, decided %s (%s)\n", profile, overlay, state, o.DecidedAt, o.Reason)
 }

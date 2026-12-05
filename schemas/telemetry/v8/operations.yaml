@@ -4029,6 +4029,75 @@ attributes:
     overrides: {enum: [set, removed, binding_added, binding_approved, binding_denied, expired]}
     notes: the self-service Substrate secret verb; never the value, a prefix or a placeholder
   introduced_in: telemetry-registry-v4
+- id: defenseclaw.machine_owner.profile
+  type: string
+  brief: Guardrail profile that owns the machine after a machine owner decision
+  examples: [engineering]
+  stability: stable
+  owner: defenseclaw
+  field_class: identifier
+  sensitivity: safe
+  cardinality: bounded
+  normalization:
+    id: identifier-v1
+    overrides: {max_utf8_bytes: 64, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
+    notes: a guardrail.profiles key (machine owner selection); absent when no enrolled account matches a ranked profile and the default policy owns the machine. A profile key, never an account
+  introduced_in: telemetry-registry-v4
+- id: defenseclaw.machine_owner.previous_profile
+  type: string
+  brief: Guardrail profile that owned the machine before the decision
+  examples: [contractors]
+  stability: stable
+  owner: defenseclaw
+  field_class: identifier
+  sensitivity: safe
+  cardinality: bounded
+  normalization:
+    id: identifier-v1
+    overrides: {max_utf8_bytes: 64, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
+    notes: absent when the default policy owned the machine or no owner was decided before
+  introduced_in: telemetry-registry-v4
+- id: defenseclaw.machine_owner.overlay
+  type: string
+  brief: Machine overlay of the owner profile the decision applied
+  examples: [eng-strict]
+  stability: stable
+  owner: defenseclaw
+  field_class: identifier
+  sensitivity: safe
+  cardinality: bounded
+  normalization:
+    id: identifier-v1
+    overrides: {max_utf8_bytes: 64, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
+    notes: an enterprise.owner_selection.overlays key; absent when the machine keeps config.yaml's own machine settings
+  introduced_in: telemetry-registry-v4
+- id: defenseclaw.machine_owner.reason
+  type: string
+  brief: Why the machine owner was decided
+  examples: [owner_change]
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: low
+  normalization:
+    id: enum-v1
+    overrides: {enum: [bundle_apply, owner_change, reselect]}
+    notes: bundle_apply for a new signed bundle, owner_change when the enrolled accounts or their groups changed, reselect for enterprise owner reselect
+  introduced_in: telemetry-registry-v4
+- id: defenseclaw.machine_owner.provisional
+  type: boolean
+  brief: Whether the owner was decided while the directory could not answer for every enrolled account
+  examples: [false]
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: low
+  normalization:
+    id: identity-v1
+    notes: a provisional decision is retried with backoff and never lowers the machine settings
+  introduced_in: telemetry-registry-v4
 - id: defenseclaw.metric.policy.bundle.result
   type: string
   brief: Canonical bounded metric dimension projected as bundle.result for local observability
@@ -15211,6 +15280,111 @@ groups:
     - control_plane_mutation
     compatibility_profiles:
     - local-observability-v1
+- id: log.config.machine_owner.changed
+  type: log
+  brief: 'Canonical config.machine_owner.changed log identity; one record per machine owner decision a standalone managed device applied that changed its machine-level settings. It names profile and overlay keys only, never an account.'
+  stability: stable
+  introduced_in: telemetry-registry-v4
+  extends:
+  - body.compliance.activity
+  attributes:
+  - ref: defenseclaw.config.change.id
+    requirement_level: required
+  - ref: defenseclaw.machine_owner.profile
+    requirement_level: recommended
+  - ref: defenseclaw.machine_owner.previous_profile
+    requirement_level: recommended
+  - ref: defenseclaw.machine_owner.overlay
+    requirement_level: recommended
+  - ref: defenseclaw.machine_owner.reason
+    requirement_level: required
+  - ref: defenseclaw.machine_owner.provisional
+    requirement_level: required
+  body_fields: []
+  log:
+    event_name: config.machine_owner.changed
+  x-defenseclaw:
+    bucket: compliance.activity
+    family_schema_version: 1
+    outcome_requirement: required
+    allowed_outcomes:
+    - applied
+    route_selector: true
+    mandatory_floor:
+    - control_plane_mutation
+    compatibility_profiles:
+    - local-observability-v1
+- id: log.config.machine_owner.provisional
+  type: log
+  brief: 'Canonical config.machine_owner.provisional log identity; one record per machine owner decision a standalone managed device applied while the directory could not answer for every enrolled account. It names profile and overlay keys only.'
+  stability: stable
+  introduced_in: telemetry-registry-v4
+  extends:
+  - body.compliance.activity
+  attributes:
+  - ref: defenseclaw.config.change.id
+    requirement_level: required
+  - ref: defenseclaw.machine_owner.profile
+    requirement_level: recommended
+  - ref: defenseclaw.machine_owner.previous_profile
+    requirement_level: recommended
+  - ref: defenseclaw.machine_owner.overlay
+    requirement_level: recommended
+  - ref: defenseclaw.machine_owner.reason
+    requirement_level: required
+  - ref: defenseclaw.machine_owner.provisional
+    requirement_level: required
+  body_fields: []
+  log:
+    event_name: config.machine_owner.provisional
+  x-defenseclaw:
+    bucket: compliance.activity
+    family_schema_version: 1
+    outcome_requirement: required
+    allowed_outcomes:
+    - applied
+    route_selector: true
+    mandatory_floor:
+    - control_plane_mutation
+    compatibility_profiles:
+    - local-observability-v1
+- id: log.config.machine_owner.change_failed
+  type: log
+  brief: 'Canonical config.machine_owner.change_failed log identity; one record per machine owner change a standalone managed device could not apply (an overlay it refused, a failed apply); the previous owner stays. It names profile and overlay keys only.'
+  stability: stable
+  introduced_in: telemetry-registry-v4
+  extends:
+  - body.compliance.activity
+  attributes:
+  - ref: defenseclaw.config.change.id
+    requirement_level: required
+  - ref: defenseclaw.machine_owner.profile
+    requirement_level: recommended
+  - ref: defenseclaw.machine_owner.previous_profile
+    requirement_level: recommended
+  - ref: defenseclaw.machine_owner.overlay
+    requirement_level: recommended
+  - ref: defenseclaw.machine_owner.reason
+    requirement_level: required
+  - ref: defenseclaw.machine_owner.provisional
+    requirement_level: required
+  - ref: defenseclaw.config.change.reason_code
+    requirement_level: required
+  body_fields: []
+  log:
+    event_name: config.machine_owner.change_failed
+  x-defenseclaw:
+    bucket: compliance.activity
+    family_schema_version: 1
+    outcome_requirement: required
+    allowed_outcomes:
+    - failed
+    - rejected
+    route_selector: true
+    mandatory_floor:
+    - control_plane_mutation
+    compatibility_profiles:
+    - local-observability-v1
 - id: log.config.secret.changed
   type: log
   brief: 'Canonical config.secret.changed log identity; one record per protected credential set or removed on a standalone managed device. It never carries the value or a hash of it.'
@@ -17810,6 +17984,21 @@ producer_identity_sets:
   - event_name: config.trust_anchors.changed
     bucket: compliance.activity
     family: log.config.trust_anchors.changed
+- id: identity_set.config_machine_owner_changed
+  identities:
+  - event_name: config.machine_owner.changed
+    bucket: compliance.activity
+    family: log.config.machine_owner.changed
+- id: identity_set.config_machine_owner_provisional
+  identities:
+  - event_name: config.machine_owner.provisional
+    bucket: compliance.activity
+    family: log.config.machine_owner.provisional
+- id: identity_set.config_machine_owner_change_failed
+  identities:
+  - event_name: config.machine_owner.change_failed
+    bucket: compliance.activity
+    family: log.config.machine_owner.change_failed
 - id: identity_set.config_secret_changed
   identities:
   - event_name: config.secret.changed
@@ -22427,6 +22616,42 @@ producer_mappings:
   companion_rules: []
   compatibility:
     introduced_in: telemetry-registry-v2
+    disposition: translate_to_v8
+- producer: audit_action
+  key: config.machine_owner.changed
+  source: internal/audit/actions.go
+  event_name_policy: context_required
+  allowed_context_identity_set: identity_set.config_machine_owner_changed
+  severity_policy: canonical_or_info
+  mandatory_rules:
+  - control_plane_mutation
+  companion_rules: []
+  compatibility:
+    introduced_in: telemetry-registry-v4
+    disposition: translate_to_v8
+- producer: audit_action
+  key: config.machine_owner.provisional
+  source: internal/audit/actions.go
+  event_name_policy: context_required
+  allowed_context_identity_set: identity_set.config_machine_owner_provisional
+  severity_policy: canonical_or_info
+  mandatory_rules:
+  - control_plane_mutation
+  companion_rules: []
+  compatibility:
+    introduced_in: telemetry-registry-v4
+    disposition: translate_to_v8
+- producer: audit_action
+  key: config.machine_owner.change_failed
+  source: internal/audit/actions.go
+  event_name_policy: context_required
+  allowed_context_identity_set: identity_set.config_machine_owner_change_failed
+  severity_policy: canonical_or_info
+  mandatory_rules:
+  - control_plane_mutation
+  companion_rules: []
+  compatibility:
+    introduced_in: telemetry-registry-v4
     disposition: translate_to_v8
 - producer: audit_action
   key: config.secret.changed

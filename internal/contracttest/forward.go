@@ -62,6 +62,10 @@ var KeepOnDevice = []string{
 	"user_id", "user_name", "windows_token_groups_pending",
 	// Tenant, device group and signing-key choices of the administrator.
 	"anchors", "keys", "tenant_id", "device_group", "device_groups", "signer_key_id", "key_id",
+	// The machine owner decision: profile keys of the people on
+	// the machine, kept on the device until the heartbeat fields pass their
+	// privacy review.
+	"owner",
 }
 
 // forwardKeepGuideMembers are the KeepOnDevice members the guide names as

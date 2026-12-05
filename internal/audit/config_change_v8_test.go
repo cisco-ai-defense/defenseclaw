@@ -72,6 +72,26 @@ func TestLogConfigChangeRecordsEachFamily(t *testing.T) {
 			Outcome: ConfigChangeRefused, ReasonCode: "invalid_arguments", Actor: "os:uid:0:root"},
 			observability.TelemetryEventConfigSecretChangeFailed, observability.OutcomeRejected,
 			[]string{`"defenseclaw.config.change.reason_code":"invalid_arguments"`}, []string{"defenseclaw.secret.name"}},
+		// Machine owner selection: profile and overlay keys,
+		// never an account.
+		{"machine owner changed", ConfigChange{ChangedAt: testChangedAt, EventID: testConfigChangeID, Kind: ConfigChangeMachineOwner, Action: "owner_change",
+			Outcome: ConfigChangeApplied, Actor: "os:uid:0:root", OwnerProfile: "engineering", PreviousOwnerProfile: "contractors",
+			OwnerOverlay: "eng-strict", OwnerReason: "owner_change"},
+			observability.TelemetryEventConfigMachineOwnerChanged, observability.OutcomeApplied,
+			[]string{`"defenseclaw.machine_owner.profile":"engineering"`, `"defenseclaw.machine_owner.previous_profile":"contractors"`,
+				`"defenseclaw.machine_owner.overlay":"eng-strict"`, `"defenseclaw.machine_owner.reason":"owner_change"`,
+				`"defenseclaw.machine_owner.provisional":false`},
+			[]string{"defenseclaw.config.change.reason_code"}},
+		{"machine owner provisional", ConfigChange{ChangedAt: testChangedAt, EventID: testConfigChangeID, Kind: ConfigChangeMachineOwner, Action: "owner_provisional",
+			Outcome: ConfigChangeApplied, Actor: "os:uid:0:root", OwnerReason: "bundle_apply", OwnerProvisional: true},
+			observability.TelemetryEventConfigMachineOwnerProvisional, observability.OutcomeApplied,
+			[]string{`"defenseclaw.machine_owner.provisional":true`, `"defenseclaw.machine_owner.reason":"bundle_apply"`},
+			[]string{"defenseclaw.machine_owner.profile"}},
+		{"machine owner overlay refused", ConfigChange{ChangedAt: testChangedAt, EventID: testConfigChangeID, Kind: ConfigChangeMachineOwner, Action: "owner_change",
+			Outcome: ConfigChangeFailed, ReasonCode: "overlay_refused", Actor: "os:uid:0:root", OwnerProfile: "engineering",
+			OwnerOverlay: "eng-strict", OwnerReason: "owner_change"},
+			observability.TelemetryEventConfigMachineOwnerChangeFailed, observability.OutcomeFailed,
+			[]string{`"defenseclaw.config.change.reason_code":"overlay_refused"`, `"defenseclaw.machine_owner.profile":"engineering"`}, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -114,6 +134,8 @@ func TestLogConfigChangeRefusesMalformedChanges(t *testing.T) {
 		"failed, no code":  {EventID: testConfigChangeID, Kind: ConfigChangeSecret, Action: "set", Outcome: ConfigChangeFailed, SecretName: "a"},
 		"applied, no name": {EventID: testConfigChangeID, Kind: ConfigChangeSecret, Action: "set", Outcome: ConfigChangeApplied},
 		"anchor set":       {EventID: testConfigChangeID, Kind: ConfigChangeTrustAnchors, Action: "set", Outcome: ConfigChangeApplied},
+		"owner account":    {EventID: testConfigChangeID, Kind: ConfigChangeMachineOwner, Action: "owner_change", Outcome: ConfigChangeApplied, OwnerProfile: `CORP\alice`, OwnerReason: "owner_change"},
+		"owner reason":     {EventID: testConfigChangeID, Kind: ConfigChangeMachineOwner, Action: "owner_change", Outcome: ConfigChangeApplied, OwnerReason: "login"},
 	} {
 		if err := logger.LogConfigChange(change, nil, testConfigChangePins(t)); err == nil {
 			t.Fatalf("%s: LogConfigChange accepted %+v", name, change)

@@ -2043,6 +2043,11 @@ type GuardrailConfig struct {
 	Profiles           map[string]GuardrailProfile `mapstructure:"profiles"            yaml:"profiles,omitempty"`
 	ProfileAssignments []ProfileAssignment         `mapstructure:"profile_assignments" yaml:"profile_assignments,omitempty"`
 	DefaultProfile     string                      `mapstructure:"default_profile"     yaml:"default_profile,omitempty"`
+	// ProfileSelection is how a subject's profile is chosen when several
+	// assignments match (guardrail_profile_priority.go): "" and strictest
+	// keep the covering profile or the strictest combination, priority takes
+	// the matching profile with the lowest guardrail.profiles.<p>.priority.
+	ProfileSelection string `mapstructure:"profile_selection" yaml:"profile_selection,omitempty"`
 
 	// ProtectedFiles configures the gateway's protected-file watch
 	// (protected_files.go). Unset keeps the default: alert on a change an

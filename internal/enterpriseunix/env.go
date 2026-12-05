@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/enterprisebundle"
+	"github.com/defenseclaw/defenseclaw/internal/enterpriseowner"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/peercred"
@@ -292,6 +293,11 @@ type Env struct {
 	// a signed policy bundle (the gateway ComputeEffectivePolicyFor); nil
 	// refuses every bundle (config_invalid).
 	BundleDigester enterprisebundle.PolicyDigester
+	// OwnerMatcher matches enrolled accounts against a bundle's profile
+	// assignments for machine owner selection (gateway.NewMachineOwnerMatcher);
+	// nil leaves every account unresolved, so the current owner is kept and
+	// a first decision is provisional.
+	OwnerMatcher enterpriseowner.MatcherFactory
 	// RefuseCapabilityLoss makes a bundle apply refuse capability loss
 	// before it changes the installed config.
 	RefuseCapabilityLoss bool

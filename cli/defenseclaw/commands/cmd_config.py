@@ -269,8 +269,8 @@ def config_get(app: AppContext, key: str, fmt: str, effective: bool) -> None:
     (guardrail.block_at, guardrail.connectors.<c>.alert_at) and admission[.<type>]
     print what the gateway resolves them to, and enterprise.tetragon[.<key>]
     what the managed Linux sensor helper runs; admission keys config.yaml leaves
-    out always print that resolved value, as do guardrail.cisco_trust_level and
-    the guardrail levels when unset. Exits 1 when the key has no value
+    out always print that resolved value, as do guardrail.cisco_trust_level,
+    guardrail.profile_selection and the guardrail levels when unset. Exits 1 when the key has no value
     and no default, and 2 for an unknown section.
     """
     from defenseclaw.config_writer import parse_path
@@ -454,6 +454,7 @@ def _echo_value(value: object, fmt: str) -> None:
 _LEVEL_KEYS = ("block_at", "alert_at")
 _ADMISSION_TYPES = ("skill", "mcp", "plugin")
 _TRUST_KEY = ["guardrail", "cisco_trust_level"]
+_PROFILE_SELECTION_KEY = ["guardrail", "profile_selection"]
 
 
 def _hook_fail_mode_connector(parts: list) -> str | None:
@@ -472,6 +473,7 @@ def _resolves_when_unset(parts: list) -> bool:
     return (
         parts[0] in ("admission", "update")
         or parts == _TRUST_KEY
+        or parts == _PROFILE_SELECTION_KEY
         or (parts[0] == "guardrail" and parts[-1] in _LEVEL_KEYS)
         or _hook_fail_mode_connector(parts) is not None
     )
@@ -534,6 +536,12 @@ def _effective_value(app: AppContext, parts: list[str]) -> tuple[object, str] | 
         if written in ("full", "advisory", "none"):
             return written, "config:guardrail.cisco_trust_level"
         return "full", "builtin"
+    if parts == _PROFILE_SELECTION_KEY:
+        # Unset is strictest, as the gateway resolves it
+        # (GuardrailConfig.EffectiveProfileSelection).
+        if str(getattr(cfg.guardrail, "profile_selection", "") or "").strip():
+            return cfg.guardrail.effective_profile_selection(), "config:guardrail.profile_selection"
+        return "strictest", "builtin"
     if parts[0] == "update" and len(parts) <= 2:
         data, sources = _update_view(cfg)
         if len(parts) == 1:

@@ -10,7 +10,7 @@ keywords:
   - identity-based policy
 ---
 
-A guardrail profile is a named set of guardrail settings. You assign profiles to directory groups, users, connectors or single agents. When several profiles match a request, the one that enforces at least what each of the others does applies; when none does, their strictest combination applies. `default_profile` catches everyone else.
+A guardrail profile is a named set of guardrail settings. You assign profiles to directory groups, users, connectors or single agents. When several profiles match a request, the one that enforces at least what each of the others does applies; when none does, their strictest combination applies. With `guardrail.profile_selection: priority` (DefenseClaw 1.0.12 and later) the matching profile with the lowest priority number applies instead ([Pick one profile by priority](#pick-one-profile-by-priority) `default_profile` catches everyone else.
 
 <Callout type="info" title="Where the identity comes from">
 DefenseClaw reads who a user is from the operating system and never calls Active Directory, Okta or Entra. Only facts the OS vouches for can select a profile, and a request whose assignment needs a fact the OS has not confirmed is refused, naming that fact. Group assignments follow the OS-verified account ID. When two accounts share a visible name, an administrator uses each uid or SID with the managed `enterprise <os> profile-explain --user` to inspect their decisions separately; a per-user install explains only your own account. See [How DefenseClaw knows who a user is](/docs/enterprise/identity/sources).
@@ -278,6 +278,45 @@ Every block of any candidate applies, each in its own mode on each path: hooks t
 A refused hook call gets the event's own denial where the agent's hook can deny it (Claude Code `PostToolBatch` included). An event the hook can only observe (Antigravity `PostToolUse`, Cursor's after-the-fact events) is allowed and audited `would_block`. A stop, session-end or idle event gets the agent's plain allow.
 </Accordion>
 </Accordions>
+
+### Pick one profile by priority
+
+By default (`guardrail.profile_selection: strictest`) overlapping profiles
+combine strictest. Set `priority` to give each profile a rank and let the
+highest-ranked matching profile decide alone, even when it is laxer. The AI
+Defense control plane renders this mode for a policy set; you can also write
+it by hand. It needs DefenseClaw 1.0.12 or later: a signed bundle that sets it
+needs `--min-product-version 1.0.12`.
+
+```yaml
+guardrail:
+  profile_selection: priority
+  default_profile: default
+  profiles:
+    default:     {mode: observe}
+    sre:         {mode: action, priority: 1}
+    engineering: {mode: action, block_at: high, priority: 2}
+    contractors: {mode: action, block_at: medium, priority: 3}
+  profile_assignments:
+    - {profile: sre, match: {groups: [sre, oncall]}}
+    - {profile: engineering, match: {groups: [eng]}}
+    - {profile: contractors, match: {groups: [contractors]}}
+```
+
+| Rule | Details |
+| --- | --- |
+| `priority` | An integer from 1 to 1024; 1 ranks highest. Every profile needs its own: a duplicate is refused. Under `priority` every profile except `default_profile` needs one, and the default profile takes none (it ranks below every other profile). Under `strictest` a priority is kept and unused. |
+| The decision | The proven (matching) profile with the lowest number, else `default_profile`. Assignment order does not decide. |
+| A fact the OS has not confirmed | When a profile ranked above the best proven one may match through a fact the OS has not confirmed (for example the groups of a failed directory lookup), the profile last proven for the same account applies; without one the request is refused and names the missing fact. A lookup failure never lands silently on the default. |
+| `explain` | `profile explain` adds `"selection": "priority"` and the chosen profile's `priority` (0 for the default profile). |
+| Decision records | Every decision record carries `defenseclaw.guardrail.profile.selection: priority`; under `strictest` the attribute is absent and records are unchanged. |
+| `machine_overlay` | Names the machine-level settings that apply while the profile owns the machine ([Machine settings from the machine owner](/docs/enterprise/machine-policy#machine-settings-from-the-machine-owner)); standalone managed devices only. |
+
+<Callout type="warn" title="Priority can pick a laxer profile">
+A person in `sre` and `contractors` gets `sre` under `priority`, even if
+`contractors` blocks more. Under `strictest` the same person gets the stricter
+combination. Order the profiles on purpose.
+</Callout>
 
 ### Assignment keys
 

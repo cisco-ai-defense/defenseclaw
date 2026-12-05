@@ -378,3 +378,37 @@ func TestTokenomicsFloorNotRequiredForEarlierObservability(t *testing.T) {
 		t.Errorf("pricing with floor 1.0.10: %v", err)
 	}
 }
+
+// Priority selection and machine owner selection are
+// 1.0.12 keys: a 1.0.11 device refuses each of them as unknown, so a bundle
+// that sets one needs min_product_version 1.0.12, also for an explicit
+// strictest value.
+func TestCheckKeyProductFloorForProfileSelection(t *testing.T) {
+	for name, raw := range map[string]string{
+		"profile_selection": "guardrail:\n  profile_selection: strictest\n",
+		"priority":          "guardrail:\n  profiles:\n    eng: {priority: 1}\n",
+		"machine_overlay":   "guardrail:\n  profiles:\n    eng: {machine_overlay: eng}\n",
+		"owner_selection":   "enterprise:\n  owner_selection: {population: enrolled}\n",
+	} {
+		for _, tc := range []struct {
+			min    string
+			refuse bool
+		}{{"", true}, {"1.0.11", true}, {"1.0.12", false}, {"1.1.0", false}} {
+			err := enterprisebundle.CheckKeyProductFloor(&config.Config{}, []byte(raw), tc.min)
+			if tc.refuse {
+				if enterprisebundle.CodeOf(err) != enterprisebundle.CodeConfigInvalid || !strings.Contains(errString(err), "1.0.12") || !strings.Contains(errString(err), name) {
+					t.Errorf("%s, min %q: got %v, want config_invalid naming the key and 1.0.12", name, tc.min, err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Errorf("%s, min %q: %v", name, tc.min, err)
+			}
+		}
+	}
+	// The higher floor wins: tokenomics (1.0.10) with priority (1.0.12).
+	raw := []byte("observability:\n  pricing: {}\nguardrail:\n  profile_selection: priority\n")
+	if err := enterprisebundle.CheckKeyProductFloor(&config.Config{}, raw, "1.0.10"); err == nil || !strings.Contains(err.Error(), "1.0.12") {
+		t.Errorf("tokenomics and priority with floor 1.0.10: got %v, want a 1.0.12 refusal", err)
+	}
+}

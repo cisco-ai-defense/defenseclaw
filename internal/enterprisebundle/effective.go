@@ -48,19 +48,26 @@ func renderConfigForPlatform(b *Bundle, root, platform string) ([]byte, error) {
 	}
 	dirs := bundleDirs(b)
 	var bad error
-	var visit func(node *yaml.Node) bool
-	visit = func(node *yaml.Node) bool {
+	var visit func(node *yaml.Node, path []string) bool
+	visit = func(node *yaml.Node, path []string) bool {
 		switch node.Kind {
 		case yaml.DocumentNode, yaml.SequenceNode:
 			for _, child := range node.Content {
-				if !visit(child) {
+				if !visit(child, path) {
 					return false
 				}
 			}
 		case yaml.MappingNode:
 			// Keys are names, not paths: only values are rendered.
 			for i := 1; i < len(node.Content); i += 2 {
-				if !visit(node.Content[i]) {
+				next := append(append([]string(nil), path...), node.Content[i-1].Value)
+				if len(next) == 2 && strings.EqualFold(next[0], "enterprise") && strings.EqualFold(next[1], "owner_selection") {
+					// The overlay paths name bundle files the lifecycle
+					// merges at apply (owner_overlay.go); the runtime never
+					// opens them, so they stay bundle-relative.
+					continue
+				}
+				if !visit(node.Content[i], next) {
 					return false
 				}
 			}
@@ -77,7 +84,7 @@ func renderConfigForPlatform(b *Bundle, root, platform string) ([]byte, error) {
 		}
 		return true
 	}
-	visit(doc)
+	visit(doc, nil)
 	if bad != nil {
 		return nil, bad
 	}
