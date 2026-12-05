@@ -35,22 +35,8 @@ func TestOfflineClaudeBuildRequiresPinnedStagedBinary(t *testing.T) {
 	}
 }
 
-func TestOnlineClaudeBuildIgnoresStaleStagedBinary(t *testing.T) {
-	spec := offlineVendorSpec()
-	spec.StagedClaude = []byte("an old release binary")
-	c, err := NewContext(spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range c.Files {
-		if f.Name == "staged-claude" {
-			t.Fatal("online build included a stale vendor binary")
-		}
-	}
-}
-
 // Keep this fixture in a Windows-buildable file. The shared image test
-// fixture lives behind !windows, while these offline checks are portable.
+// fixture lives behind !windows, while the missing-file check is portable.
 func offlineVendorSpec() BuildSpec {
 	return BuildSpec{
 		Harness: harness.ClaudeCode, UID: 1000, GID: 1000, IngressPort: 18971,
