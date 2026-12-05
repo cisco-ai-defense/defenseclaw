@@ -106,10 +106,6 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 	}
 	if binary := a.Cfg.Sandbox.Box.Binary; binary != "" {
 		if err := install.PinnedBinary(binary, a.GOOS, a.GOARCH, "box"); err != nil {
-			if !repairableManagedBoxTarget(dataDir, binary) {
-				return refuse("the configured Box binary is not a private managed install target",
-					"Choose a pinned Box binary or remove sandbox.box.binary before reinstalling.")
-			}
 			if !options.InstallOpenShell || !options.Yes {
 				var pin *install.PinFailure
 				if errors.As(err, &pin) {
@@ -118,6 +114,10 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 				}
 				return refuse("the configured Box binary cannot be read and checked",
 					"Choose a pinned Box binary or leave sandbox.box.binary out.")
+			}
+			if !repairableManagedBoxTarget(dataDir, binary) {
+				return refuse("the configured Box binary is not a private managed install target",
+					"Choose a pinned Box binary or remove sandbox.box.binary before reinstalling.")
 			}
 		}
 	}
@@ -182,10 +182,15 @@ func repairableManagedBoxTarget(dataDir, binary string) bool {
 	if binary != filepath.Join(binDir, "box") {
 		return false
 	}
-	for _, path := range []string{dataDir, root, binDir} {
+	for _, path := range []string{dataDir, root} {
 		if safefile.ValidatePrivateDirectory(path) != nil {
 			return false
 		}
+	}
+	if _, err := os.Lstat(binDir); errors.Is(err, os.ErrNotExist) {
+		return true
+	} else if err != nil || safefile.ValidatePrivateDirectory(binDir) != nil {
+		return false
 	}
 	info, err := os.Lstat(binary)
 	if errors.Is(err, os.ErrNotExist) {

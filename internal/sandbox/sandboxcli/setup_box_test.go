@@ -169,7 +169,7 @@ func TestBoxSetupReinstallsDamagedManagedBinary(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("pinned Box installation is available on Linux only")
 	}
-	for _, damage := range []string{"changed", "missing", "linked-binary", "linked-directory", "permissive-binary", "directory-binary", "late-linked-directory"} {
+	for _, damage := range []string{"changed", "missing", "missing-directory", "linked-binary", "linked-directory", "permissive-binary", "directory-binary", "late-linked-directory"} {
 		t.Run(damage, func(t *testing.T) {
 			root := t.TempDir()
 			dataDir := filepath.Join(root, "data")
@@ -229,7 +229,11 @@ func TestBoxSetupReinstallsDamagedManagedBinary(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if damage == "missing" {
+			if damage == "missing-directory" {
+				if err := os.RemoveAll(filepath.Join(sandboxDir, "box-bin")); err != nil {
+					t.Fatal(err)
+				}
+			} else if damage == "missing" {
 				if err := os.Remove(binary); err != nil {
 					t.Fatal(err)
 				}
@@ -276,8 +280,12 @@ func TestBoxSetupReinstallsDamagedManagedBinary(t *testing.T) {
 				return
 			}
 			if damage == "late-linked-directory" {
-				if err := a.Setup(context.Background(), options); err == nil || stages != 2 {
+				if err := a.Setup(context.Background(), options); err == nil ||
+					!strings.Contains(err.Error(), "existing Box binary set is not a directory") || stages != 2 {
 					t.Fatalf("late linked install was published: err=%v stages=%d", err, stages)
+				}
+				if info, err := os.Lstat(filepath.Join(sandboxDir, "box-bin")); err != nil || info.Mode()&os.ModeSymlink == 0 {
+					t.Fatalf("late linked install replaced its link: %v", err)
 				}
 				got, err := os.ReadFile(filepath.Join(sandboxDir, "box-bin.kept", "box"))
 				if err != nil || string(got) != staged[0] {
@@ -642,8 +650,8 @@ func TestBoxSetupRefusesUnpinnedCustomBinaryBeforeDownload(t *testing.T) {
 	var refusal *sandboxapi.BackendRefusal
 	if !errors.As(err, &refusal) || refusal.Code != sandboxapi.ReasonBackendNotSetUp ||
 		refusal.What != "this command" || refusal.Backend != sandboxbackend.Box ||
-		refusal.Why != "the installed box no longer matches its SHA-256 pin" ||
-		refusal.Fix != "Run `defenseclaw sandbox setup --backend box --install` again." {
+		refusal.Why != "the configured Box binary is not a private managed install target" ||
+		refusal.Fix != "Choose a pinned Box binary or remove sandbox.box.binary before reinstalling." {
 		t.Fatalf("custom Box binary refusal = %v", err)
 	}
 }
@@ -666,8 +674,8 @@ func TestBoxSetupRefusesUnreadableCustomBinaryBeforeDownload(t *testing.T) {
 			var refusal *sandboxapi.BackendRefusal
 			if !errors.As(err, &refusal) || refusal.Code != sandboxapi.ReasonBackendNotSetUp ||
 				refusal.What != "this command" || refusal.Backend != sandboxbackend.Box ||
-				refusal.Why != "the configured Box binary cannot be read and checked" ||
-				refusal.Fix != "Choose a pinned Box binary or leave sandbox.box.binary out." {
+				refusal.Why != "the configured Box binary is not a private managed install target" ||
+				refusal.Fix != "Choose a pinned Box binary or remove sandbox.box.binary before reinstalling." {
 				t.Fatalf("unreadable custom Box binary refusal = %v", err)
 			}
 		})
