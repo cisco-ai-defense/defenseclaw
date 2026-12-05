@@ -500,13 +500,12 @@ func TestConfigManagerManagedNoOpUsesEffectiveGeneratedPlan(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			active, err := config.WithObservabilityV8ManagedAIDDestination(
-				compiled.Plan,
-				sidecarObservabilityV8ManagedOptionsFromConfig(initial, raw),
-			)
-			if err != nil {
+			if err := applySidecarObservabilityV8ManagedDestination(
+				compiled, sidecarObservabilityV8ManagedOptionsFromConfig(initial, raw),
+			); err != nil {
 				t.Fatal(err)
 			}
+			active := compiled.Plan
 			applyCalls := 0
 			mgr := newConfigManagerWithSnapshot(
 				path, initial, nil, nil, active.Digest(),
@@ -574,12 +573,12 @@ observability: {}
 	if err != nil {
 		t.Fatal(err)
 	}
-	active, err := config.WithObservabilityV8ManagedAIDDestination(
-		compiled.Plan, sidecarObservabilityV8ManagedOptionsFromConfig(initial, initialRaw),
-	)
-	if err != nil {
+	if err := applySidecarObservabilityV8ManagedDestination(
+		compiled, sidecarObservabilityV8ManagedOptionsFromConfig(initial, initialRaw),
+	); err != nil {
 		t.Fatal(err)
 	}
+	active := compiled.Plan
 	applyCalls := 0
 	mgr := newConfigManagerWithSnapshot(
 		path, initial, nil, nil, active.Digest(),
