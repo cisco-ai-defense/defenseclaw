@@ -56,7 +56,7 @@ Open-ended contracts leave `max_exclusive` empty until an upstream release publi
 
 ## Version policy
 
-OpenCode supports V2 only. Detected V1 and future majors are refused even with the exploratory drift override. Newer V2 minors use the V2 contract with an untested-version warning outside strict profiles.
+OpenCode supports the V2 `@opencode/cli` package only, from 2.0.0 up to, but not including, 2.3.0. OpenCode V1 (`opencode-ai`) is never protectable by DefenseClaw because it cannot run the V2 plugin; its tool calls do not reach DefenseClaw. Detected V1 and future majors are refused even with the exploratory drift override. Newer V2 minors use the V2 contract with an untested-version warning outside strict profiles.
 
 DefenseClaw assumes a connector version works unless it knows otherwise.
 
@@ -73,7 +73,7 @@ DefenseClaw assumes a connector version works unless it knows otherwise.
 Every `defenseclaw setup` path that chooses a connector refreshes agent discovery, reads the installed version and checks it against the manifest before it writes config.
 
 - A version with no contract is refused in observe and action mode before any change, with the version to upgrade to. `defenseclaw init` and `quickstart` leave such a connector out in both modes too. Upgrade the agent, then run `defenseclaw setup <connector>` again. `DEFENSECLAW_ALLOW_HOOK_CONTRACT_DRIFT=1` skips this check for exploratory testing only.
-- OpenCode is refused the same way. A detected version with no contract is below `1.18.10` or known broken; its plugin and contract lock must change together.
+- OpenCode is refused the same way. Use the V2 `@opencode/cli` package; V1 `opencode-ai` cannot run the DefenseClaw plugin. A detected version outside the V2 contract has no supported contract; its plugin and contract lock must change together.
 - If the agent is not installed on the host, action mode accepts the harness image DefenseClaw built for it. The image must be the one a sandbox would run now: built by this release for this user from the current `openshell.image` settings, hook-fire verified, and with a harness version that resolves to a known contract. Run `defenseclaw sandbox image build <harness>` if it is refused.
 - If the version cannot be read because the binary is outside a trusted install prefix, interactive setup offers to trust the directory. Non-interactive runs print `defenseclaw setup trusted-paths add <dir>`. Trusting a path never bypasses the version gate.
 

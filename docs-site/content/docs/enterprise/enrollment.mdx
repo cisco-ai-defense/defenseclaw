@@ -313,11 +313,13 @@ The enumerator records the version it finds, and the guardian installs the hook 
 | Devin | 3000.4.25 | Exact builds `3000.4.25` and `3000.11.3` |
 | Antigravity | 1.1.8 | 1.1.8 and later |
 | Hermes | 0.19.0 (to 0.21.0 the TUI and dashboard chat run without the hooks) | 0.21.0 up to 0.22.0 |
-| OpenCode | 1.18.10 | 1.18.10 up to 1.19.0 |
+| OpenCode V2 (`@opencode/cli`) | 2.0.0 | 2.0.0 up to, but not including, 2.3.0 |
 | Amp | 0.0.1785334225 | Same and later |
 | Kiro | Not gated | Not gated |
 
 Per-agent pages and the [compatibility table](/docs/connectors/compatibility) give the details.
+
+OpenCode V1 (`opencode-ai`) is never protectable by DefenseClaw: it cannot run the OpenCode V2 plugin, so its tool calls do not reach DefenseClaw. Install OpenCode V2 (`@opencode/cli` 2.x) for managed protection. An enabled OpenCode policy alone does not protect V1.
 
 ## Check it worked
 

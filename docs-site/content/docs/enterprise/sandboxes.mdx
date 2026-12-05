@@ -33,7 +33,7 @@ This page assumes a standalone install with an admin-owned `config.yaml`. Policy
 - **Copy mode only.** A managed sandbox works on a copy of the project; changes come back with `defenseclaw sandbox pull NAME --apply` (or `--branch`, `--patch-out FILE`).
 - **One sandbox account per host at a time.** The first account to run a sandbox holds the sandbox ports.
 - **Docker is root-equivalent.** On Linux a member of the `docker` group can do anything root can. Where `required_for` must hold against deliberate users, do not give them Docker access.
-- **No bundling.** DefenseClaw never ships OpenShell. You provide it (`prerequisite`) or each user's daemon downloads NVIDIA's release at first use (`setup`). All limits: [Limits of managed sandboxes](#limits-of-managed-sandboxes).
+- **OpenShell supply.** The standalone rpm and pkg packages do not include OpenShell. Provide it (`prerequisite`) or let each user's daemon download NVIDIA's release at first use (`setup`). The offline bundle includes OpenShell; see [Bundle installs](#bundle-installs). All limits: [Limits of managed sandboxes](#limits-of-managed-sandboxes).
 </Callout>
 
 ### OpenShell versions
@@ -83,7 +83,11 @@ These are lifecycle settings: `ensure` applies a change and restarts the user da
 - **One sandbox account per host at a time.** The first account to run a sandbox holds the sandbox ports. Another account is told that sandboxes are not available for it right now, without the name of the first.
 - **Docker is root-equivalent.** On Linux, a member of the `docker` group, which sandboxes need with either driver, can do anything root can, the protected credentials included. DefenseClaw keeps honest users inside the policy; it does not stop a hostile local user, who can also run an agent in a plain container and bypass `required_for`. Where `required_for` must hold against deliberate users, do not give them Docker access.
 - **Processes of one account share a trust boundary.** A registration vouches for the account, not for a VM. A user can deliberately create a registration for their own account. It never reaches another account's policy, the audit record names the account, and the registration tripwire flags one that no guest backs. Hooks relayed for such a registration are judged under that person's own profile, so `required_for` stops normal host use of an agent, not a user who deliberately creates a registration for their own account. A stopped sandbox's registration stays stopped: starting the sandbox registers it again under a new id.
-- **No bundling.** DefenseClaw never ships OpenShell in its packages. You provide it (`prerequisite`) or let each user's daemon download NVIDIA's release at first use (`setup`).
+- **OpenShell supply.** The standalone rpm and pkg packages do not include OpenShell. Provide it (`prerequisite`) or let each user's daemon download NVIDIA's release at first use (`setup`). The offline bundle includes OpenShell; see [Bundle installs](#bundle-installs).
+
+### Bundle installs
+
+The offline bundle carries the `openshell`, `openshell-gateway` and `openshell-driver-vm` binaries. Its installer places them in `/usr/local/bin`; they are separate from the standalone rpm and pkg packages and are not owned by those packages. The bundle records the OpenShell version in `payload/openshell/VERSION`. When upgrading OpenShell through the bundle, use a bundle with the intended version and run its installer again. Removing a standalone package does not remove the bundle's OpenShell binaries; follow the bundle's uninstall instructions to remove its installation.
 
 ## How it works
 
