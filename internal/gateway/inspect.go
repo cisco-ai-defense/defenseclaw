@@ -183,8 +183,8 @@ type ToolInspectRequest struct {
 //   - RawAction preserves what the rule scanner would have decided
 //     before the mode downgrade, so audit, OTel, and dashboards can
 //     still see the latent verdict.
-//   - WouldBlock=true means rawAction was "block" but mode≠"action"
-//     suppressed the kill switch. Operators reading the response can
+//   - WouldBlock=true means a block was suppressed by observe mode or by
+//     an observing member of a profile meet. Operators reading the response can
 //     surface "we would have blocked this" without actually killing
 //     the agent's request.
 //
@@ -327,10 +327,11 @@ func (v *ToolInspectVerdict) applyMode(mode string) {
 		mode = "observe"
 	}
 	v.Mode = mode
-	if v.RawAction == "" {
-		v.RawAction = v.Action
-	} else {
-		v.RawAction = strongerGuardrailAction(v.RawAction, v.Action)
+	// RawAction may have been stamped before a later cascade decision.
+	// Only the observing-member exception survives to the final mode map.
+	v.RawAction = strongerGuardrailAction(v.Action, v.profileMeetRawAction)
+	if v.RawAction == guardrailActionBlock && v.Action != guardrailActionBlock {
+		v.WouldBlock = true
 	}
 	if mode == "action" {
 		return
@@ -2369,6 +2370,7 @@ func clampSourceScopeVerdict(verdict *ToolInspectVerdict) {
 		!strings.EqualFold(strings.TrimSpace(verdict.Action), guardrailActionAllow)
 	verdict.Action = guardrailActionAllow
 	verdict.RawAction = ""
+	verdict.profileMeetRawAction = ""
 	verdict.WouldBlock = false
 	verdict.ApprovalTimeoutMS = 0
 	// Source-only content is never enforceable. Do not let a cloud block

@@ -48,6 +48,8 @@ func claudeCodeTranscriptUsage(path, verifiedHome, messageID, lastAssistantMessa
 	lines := bytes.Split(tail[:read], []byte{'\n'})
 	var latest, total hookTokenUsage
 	seen := false
+	unkeyed := false
+	countedMessages := make(map[string]struct{})
 	for index := len(lines) - 1; index >= 0; index-- {
 		line := lines[index]
 		if !bytes.Contains(line, []byte(`"assistant"`)) && !bytes.Contains(line, []byte(`"user"`)) {
@@ -73,7 +75,15 @@ func claudeCodeTranscriptUsage(path, verifiedHome, messageID, lastAssistantMessa
 			continue
 		}
 		if entry.Type == "user" || entry.Message.Role == "user" {
+			// Claude Code writes tool results as user messages between API
+			// calls in one assistant turn. Only a new human prompt ends it.
+			if transcriptToolResultOnly(entry.Message.Content) {
+				continue
+			}
 			if seen {
+				if unkeyed {
+					return latest
+				}
 				return total
 			}
 			return hookTokenUsage{}
@@ -91,6 +101,18 @@ func claudeCodeTranscriptUsage(path, verifiedHome, messageID, lastAssistantMessa
 				return hookTokenUsage{}
 			}
 			seen = true
+		}
+		// Thinking, tool-use and final-text rows for one API response repeat
+		// its full usage. Their UUIDs differ; message.id identifies the call.
+		if entry.Message.ID != "" {
+			if _, counted := countedMessages[entry.Message.ID]; counted {
+				continue
+			}
+			countedMessages[entry.Message.ID] = struct{}{}
+		} else {
+			// Without the API message ID, repeated transcript rows cannot
+			// be distinguished from separate calls. Keep only the bound reply.
+			unkeyed = true
 		}
 		values := []int64{entry.Message.Usage.InputTokens, entry.Message.Usage.CacheCreationTokens,
 			entry.Message.Usage.CacheReadTokens, entry.Message.Usage.OutputTokens}
@@ -125,6 +147,21 @@ func claudeCodeTranscriptUsage(path, verifiedHome, messageID, lastAssistantMessa
 	// A truncated tail with no user boundary may include a previous turn.
 	// In that case only the matched newest assistant message is attributable.
 	return latest
+}
+
+func transcriptToolResultOnly(content json.RawMessage) bool {
+	var blocks []struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(content, &blocks) != nil || len(blocks) == 0 {
+		return false
+	}
+	for _, block := range blocks {
+		if block.Type != "tool_result" {
+			return false
+		}
+	}
+	return true
 }
 
 func transcriptAssistantTextMatches(content json.RawMessage, expected string) bool {

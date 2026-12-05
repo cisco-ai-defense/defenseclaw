@@ -1137,6 +1137,7 @@ func mergeCodexToolResultVerdicts(
 	}
 
 	merged := *source
+	merged.profileMeetRawAction = strongerGuardrailAction(source.profileMeetRawAction, untrusted.profileMeetRawAction)
 	merged.Findings = append(append([]string(nil), source.Findings...), untrusted.Findings...)
 	merged.DetailedFindings = append(
 		append([]RuleFinding(nil), source.DetailedFindings...),

@@ -17,7 +17,8 @@ def test_customer_label_map_matches_generated_metric_catalog():
     with gzip.open(root / "schemas/telemetry/runtime/compatibility/local-observability-v1.json.gz", "rt") as source:
         catalog = json.load(source)
     expected = {}
-    unit_suffix = {"ms": ("_milliseconds",), "ns": ("_nanoseconds",), "s": ("_seconds",), "By": ("_bytes",), "USD": ("_USD", "_usd")}
+    unit_suffix = {"ms": ("_milliseconds",), "ns": ("_nanoseconds",), "s": ("_seconds",),
+                   "By": ("_bytes",), "USD": ("_USD", "_usd"), "1": ("_ratio",)}
     for family in catalog["families"]:
         if family["signal"] != "metrics":
             continue
@@ -39,6 +40,8 @@ def test_dashboard_export_uses_customer_sources_and_canonical_metric_labels(tmp_
     assert result.exit_code == 0, result.output
     dashboards = sorted(output.glob("*.json"))
     assert len(dashboards) >= 21
+    assert not (output / "defenseclaw-fleet.json").exists()
+    collector_notes = 0
     for path in dashboards:
         raw = path.read_text()
         assert "defenseclaw-prometheus" not in raw
@@ -48,12 +51,23 @@ def test_dashboard_export_uses_customer_sources_and_canonical_metric_labels(tmp_
         variables = {item["name"]: item for item in dashboard["templating"]["list"]}
         for name in ("ds_prometheus", "ds_loki", "ds_tempo"):
             assert variables[name]["type"] == "datasource"
+        for panel in dashboard.get("panels", []):
+            if panel.get("type") == "text" and "span-to-metrics" in panel.get("options", {}).get("content", ""):
+                collector_notes += 1
+            for target in panel.get("targets", []):
+                expr = target.get("expr", "")
+                assert "defenseclaw_agent_span_" not in expr
+                assert "slo:defenseclaw_" not in expr
+                assert "defenseclaw_fleet_" not in expr
+    assert collector_notes >= 9
     connectors = (output / "defenseclaw-connectors.json").read_text()
     assert "defenseclaw_connector_source=~" in connectors
     assert "${ds_prometheus}" in connectors
     assert "${ds_loki}" in connectors
     scanners = (output / "defenseclaw-scanners.json").read_text()
     assert "defenseclaw_scan_duration_milliseconds_bucket{defenseclaw_scan_scanner=" in scanners
+    agent_identity = (output / "defenseclaw-agent-identity.json").read_text()
+    assert "defenseclaw_agent_discovery_installed_ratio{defenseclaw_connector_source=" in agent_identity
     tokenomics = (output / "defenseclaw-tokenomics.json").read_text()
     assert "label_values(defenseclaw_model_cost_USD_total, defenseclaw_cost_price_entry)" in tokenomics
 

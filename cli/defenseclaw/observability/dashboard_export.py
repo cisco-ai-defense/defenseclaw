@@ -17,6 +17,7 @@ _SOURCES = {
     "defenseclaw-tempo": ("ds_tempo", "tempo"),
 }
 _EXPRESSION_KEYS = frozenset({"expr", "definition", "query"})
+_LOCAL_ONLY_QUERY_MARKERS = ("defenseclaw_agent_span_", "defenseclaw_fleet_", "slo:defenseclaw_")
 
 
 def _labels_for_expression(expression: str, mapping: dict[str, dict[str, str]]) -> dict[str, str]:
@@ -64,16 +65,44 @@ def _project(value: Any, mapping: dict[str, dict[str, str]], key: str = "") -> A
     return value
 
 
+def _customer_panels(value: Any) -> Any:
+    """Explain queries whose series the bundled local collector creates."""
+    if isinstance(value, list):
+        return [_customer_panels(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    targets = value.get("targets", [])
+    if isinstance(targets, list) and any(
+        isinstance(target, dict) and isinstance(target.get("expr"), str) and any(
+            marker in target["expr"] for marker in _LOCAL_ONLY_QUERY_MARKERS
+        )
+        for target in targets
+    ):
+        panel = {key: item for key, item in value.items() if key in {"id", "gridPos", "transparent"}}
+        panel["title"] = value.get("title", "Collector processing")
+        panel["type"] = "text"
+        panel["options"] = {
+            "mode": "markdown",
+            "content": "This view needs span-to-metrics processing, a recording rule, or the separate Fleet service. "
+                       "The bundled local stack or Fleet service creates that series; a customer OTLP destination "
+                       "does not create it by itself.",
+        }
+        return panel
+    return {key: _customer_panels(item) for key, item in value.items()}
+
+
 def export_dashboards(output: Path) -> int:
     """Write a fresh importable dashboard directory; refuse existing output."""
     bundle = bundled_local_observability_dir() / "grafana"
     mapping = json.loads((bundle / "canonical-metric-labels.json").read_text(encoding="utf-8"))
-    sources = sorted((bundle / "dashboards").glob("*.json"))
+    # Fleet counters come from a separate Fleet service, not customer OTLP.
+    sources = [source for source in sorted((bundle / "dashboards").glob("*.json"))
+               if source.name != "defenseclaw-fleet.json"]
     if not sources:
         raise ValueError("bundled Grafana dashboards are missing")
     rendered = []
     for source in sources:
-        dashboard = _project(json.loads(source.read_text(encoding="utf-8")), mapping)
+        dashboard = _customer_panels(_project(json.loads(source.read_text(encoding="utf-8")), mapping))
         variables = dashboard.setdefault("templating", {}).setdefault("list", [])
         existing = {variable.get("name") for variable in variables}
         for name, kind in _SOURCES.values():

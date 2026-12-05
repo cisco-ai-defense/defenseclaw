@@ -31,6 +31,9 @@
   "defenseclaw_agent_discovery_installed": {
     "connector": "defenseclaw_connector_source"
   },
+  "defenseclaw_agent_discovery_installed_ratio": {
+    "connector": "defenseclaw_connector_source"
+  },
   "defenseclaw_agent_discovery_runs": {
     "cache_hit": "defenseclaw_metric_cache_hit",
     "result": "defenseclaw_metric_result",
@@ -59,6 +62,9 @@
     "gen_ai_agent_type": "defenseclaw_agent_type"
   },
   "defenseclaw_agent_phase_current": {
+    "connector": "defenseclaw_connector_source"
+  },
+  "defenseclaw_agent_phase_current_ratio": {
     "connector": "defenseclaw_connector_source"
   },
   "defenseclaw_agent_phase_transitions": {
@@ -96,7 +102,17 @@
     "framework": "defenseclaw_metric_framework",
     "name": "defenseclaw_metric_name"
   },
+  "defenseclaw_ai_confidence_identity_score_ratio": {
+    "ecosystem": "defenseclaw_metric_ecosystem",
+    "framework": "defenseclaw_metric_framework",
+    "name": "defenseclaw_metric_name"
+  },
   "defenseclaw_ai_confidence_presence_score": {
+    "ecosystem": "defenseclaw_metric_ecosystem",
+    "framework": "defenseclaw_metric_framework",
+    "name": "defenseclaw_metric_name"
+  },
+  "defenseclaw_ai_confidence_presence_score_ratio": {
     "ecosystem": "defenseclaw_metric_ecosystem",
     "framework": "defenseclaw_metric_framework",
     "name": "defenseclaw_metric_name"
@@ -213,6 +229,12 @@
     "status_code": "defenseclaw_metric_status_code"
   },
   "defenseclaw_audit_sink_circuit_state": {
+    "sink.kind": "defenseclaw_metric_sink_kind",
+    "sink_kind": "defenseclaw_metric_sink_kind",
+    "sink.name": "defenseclaw_metric_sink_name",
+    "sink_name": "defenseclaw_metric_sink_name"
+  },
+  "defenseclaw_audit_sink_circuit_state_ratio": {
     "sink.kind": "defenseclaw_metric_sink_kind",
     "sink_kind": "defenseclaw_metric_sink_kind",
     "sink.name": "defenseclaw_metric_sink_name",

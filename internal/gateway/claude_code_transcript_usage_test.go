@@ -30,13 +30,22 @@ func TestClaudeCodeTranscriptUsageConfinedToVerifiedHome(t *testing.T) {
 		t.Fatalf("unbound usage=%+v", got)
 	}
 	multi := []byte("{\"type\":\"user\"}\n" +
-		"{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"usage\":{\"input_tokens\":10,\"cache_read_input_tokens\":40,\"output_tokens\":5}}}\n" +
-		"{\"type\":\"assistant\",\"uuid\":\"current-message\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"current response\"}],\"usage\":{\"input_tokens\":3,\"cache_creation_input_tokens\":10,\"output_tokens\":2}}}\n")
+		"{\"type\":\"assistant\",\"message\":{\"id\":\"previous-call\",\"role\":\"assistant\",\"usage\":{\"input_tokens\":10,\"cache_read_input_tokens\":40,\"output_tokens\":5}}}\n" +
+		"{\"type\":\"assistant\",\"uuid\":\"current-message\",\"message\":{\"id\":\"current-call\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"current response\"}],\"usage\":{\"input_tokens\":3,\"cache_creation_input_tokens\":10,\"output_tokens\":2}}}\n")
 	if err := os.WriteFile(path, multi, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if got := claudeCodeTranscriptUsage(path, home, "current-message", ""); got.PromptTokens != 63 || got.CompletionTokens != 7 || got.TotalTokens != 70 {
 		t.Fatalf("multi-call cached usage=%+v", got)
+	}
+	unkeyed := []byte("{\"type\":\"user\"}\n" +
+		"{\"type\":\"assistant\",\"uuid\":\"older-row\",\"message\":{\"role\":\"assistant\",\"usage\":{\"input_tokens\":14,\"output_tokens\":6}}}\n" +
+		"{\"type\":\"assistant\",\"uuid\":\"current-message\",\"message\":{\"role\":\"assistant\",\"usage\":{\"input_tokens\":14,\"output_tokens\":6}}}\n")
+	if err := os.WriteFile(path, unkeyed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := claudeCodeTranscriptUsage(path, home, "current-message", ""); got.TotalTokens != 20 {
+		t.Fatalf("unkeyed repeated usage=%+v, want only the bound reply", got)
 	}
 	if err := os.WriteFile(path, append(data, []byte("{\"type\":\"user\"}\n")...), 0o600); err != nil {
 		t.Fatal(err)
@@ -70,5 +79,24 @@ func TestClaudeCodeTranscriptUsageConfinedToVerifiedHome(t *testing.T) {
 	}
 	if got := claudeCodeTranscriptUsage(link, home, "current-message", "current response"); got != (hookTokenUsage{}) {
 		t.Fatalf("symlink usage=%+v", got)
+	}
+}
+
+func TestClaudeCodeTranscriptUsageCountsEachToolTurnCallOnce(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "tool-turn.jsonl")
+	rows := []byte(`{"type":"user","message":{"role":"user","content":"please inspect this"}}
+{"type":"assistant","uuid":"thinking-one","message":{"id":"call-one","role":"assistant","content":[{"type":"thinking","thinking":"working"}],"usage":{"input_tokens":10,"output_tokens":5}}}
+{"type":"assistant","uuid":"tool-one","message":{"id":"call-one","role":"assistant","content":[{"type":"tool_use","name":"Read"}],"usage":{"input_tokens":10,"output_tokens":5}}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"file content"}]}}
+{"type":"assistant","uuid":"thinking-two","message":{"id":"call-two","role":"assistant","content":[{"type":"thinking","thinking":"done soon"}],"usage":{"input_tokens":3,"cache_creation_input_tokens":7,"output_tokens":2}}}
+{"type":"assistant","uuid":"text-two","message":{"id":"call-two","role":"assistant","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":3,"cache_creation_input_tokens":7,"output_tokens":2}}}
+`)
+	if err := os.WriteFile(path, rows, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	usage := claudeCodeTranscriptUsage(path, home, "call-two", "done")
+	if usage.PromptTokens != 20 || usage.CompletionTokens != 7 || usage.TotalTokens != 27 {
+		t.Fatalf("tool turn usage=%+v, want 20 input and 7 output across two distinct calls", usage)
 	}
 }

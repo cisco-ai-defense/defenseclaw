@@ -92,11 +92,90 @@ func TestProfileMeetPreservesObservedRawAction(t *testing.T) {
 	}
 }
 
+func TestObserveModeHookReportsLatentBlockWithoutRefusing(t *testing.T) {
+	root := t.TempDir()
+	writeActiveAgentTestFile(t, root, "CLAUDE.md")
+	write := map[string]interface{}{"command": "printf changed >> CLAUDE.md"}
+	ctx := withAuthenticatedHookConnector(instructionResolvedWriteContext(t, root, "Bash", write), "claudecode")
+	api := instructionProtectionTestAPI(t, "claudecode", "observe", "HIGH")
+	resp := api.evaluateClaudeCodeHook(ctx, claudeCodeHookRequest{HookEventName: "PreToolUse",
+		SessionID: "observed-write", CWD: root, ToolName: "Bash", ToolInput: write})
+	if resp.Action != guardrailActionAllow || resp.RawAction != guardrailActionBlock || !resp.WouldBlock {
+		t.Fatalf("hook response=%+v, want allow with latent block", resp)
+	}
+}
+
 func TestObservedRawActionSurvivesModeMapping(t *testing.T) {
-	verdict := &ToolInspectVerdict{Action: guardrailActionAlert, RawAction: guardrailActionBlock}
+	verdict := &ToolInspectVerdict{Action: guardrailActionAlert, RawAction: guardrailActionBlock,
+		profileMeetRawAction: guardrailActionBlock}
 	verdict.applyMode("observe")
-	if verdict.Action != guardrailActionAllow || verdict.RawAction != guardrailActionBlock {
+	if verdict.Action != guardrailActionAllow || verdict.RawAction != guardrailActionBlock || !verdict.WouldBlock {
 		t.Fatalf("observed verdict=%+v, want allow with raw block", verdict)
+	}
+}
+
+func TestFinalModeMapDiscardsStaleRawActionAfterCascadeDowngrade(t *testing.T) {
+	verdict := &ToolInspectVerdict{Action: guardrailActionAllow, RawAction: guardrailActionBlock}
+	verdict.applyMode("action")
+	if verdict.Action != guardrailActionAllow || verdict.RawAction != guardrailActionAllow || verdict.WouldBlock {
+		t.Fatalf("cascade-cleared verdict=%+v, want allow with raw allow", verdict)
+	}
+	observed := &ToolInspectVerdict{Action: guardrailActionAlert, RawAction: guardrailActionBlock,
+		profileMeetRawAction: guardrailActionBlock}
+	observed.applyMode("action")
+	if observed.Action != guardrailActionAlert || observed.RawAction != guardrailActionBlock || !observed.WouldBlock {
+		t.Fatalf("observing member verdict=%+v, want alert with latent block", observed)
+	}
+	cleared := &ToolInspectVerdict{Action: guardrailActionAlert, RawAction: guardrailActionBlock,
+		profileMeetRawAction: guardrailActionBlock}
+	cleared.applyCascadeOutcome(CascadeOutcome{DecidedBy: "policy", Final: "allow", Before: "alert", PolicyRule: "clear"}, nil)
+	cleared.applyMode("action")
+	if cleared.Action != guardrailActionAllow || cleared.RawAction != guardrailActionAllow || cleared.WouldBlock {
+		t.Fatalf("policy-cleared profile verdict=%+v, want allow with raw allow", cleared)
+	}
+}
+
+func TestSubstrateProfileMeetObserveMemberDoesNotEnforce(t *testing.T) {
+	for _, tc := range []struct {
+		name, action, raw, member, want string
+	}{
+		{"overall observe", "allow", "block", "", "block"},
+		{"observing member", "alert", "block", "block", "alert"},
+		{"independent final block", "block", "block", "block", "block"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			verdict := &ToolInspectVerdict{Action: tc.action, RawAction: tc.raw,
+				profileMeetRawAction: tc.member}
+			if got := substrateMCPEnforcedAction(verdict); got != tc.want {
+				t.Fatalf("action=%q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestHookLaneMergesKeepObservedMemberProvenance(t *testing.T) {
+	base := &ToolInspectVerdict{Action: guardrailActionAllow}
+	extra := &ToolInspectVerdict{Action: guardrailActionAlert,
+		profileMeetRawAction: guardrailActionBlock}
+	for name, merge := range map[string]func(*ToolInspectVerdict, *ToolInspectVerdict) *ToolInspectVerdict{
+		"cowork":       mergeToolInspectVerdicts,
+		"codex result": mergeCodexToolResultVerdicts,
+	} {
+		t.Run(name, func(t *testing.T) {
+			merged := merge(base, extra)
+			if merged.Action != guardrailActionAlert || hookRawActionForVerdict(merged) != guardrailActionBlock {
+				t.Fatalf("merged=%+v, want alert with observed raw block", merged)
+			}
+		})
+	}
+}
+
+func TestTrustedSourceClampClearsObservedMemberProvenance(t *testing.T) {
+	verdict := &ToolInspectVerdict{Action: guardrailActionAlert, RawAction: guardrailActionBlock,
+		profileMeetRawAction: guardrailActionBlock}
+	clampSourceScopeVerdict(verdict)
+	if verdict.Action != guardrailActionAllow || hookRawActionForVerdict(verdict) != guardrailActionAllow {
+		t.Fatalf("clamped source=%+v, want allow without latent block", verdict)
 	}
 }
 
