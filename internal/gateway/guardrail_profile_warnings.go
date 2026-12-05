@@ -207,7 +207,12 @@ func windowsBareGroupScopeWarnings(set *guardrailProfileSet) []string {
 func (set *guardrailProfileSet) healthProfileWarnings() []string {
 	warnings := set.assignmentWarningsWithWait(true, profileGroupCheckWait)
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
-		records := profileShortNameRecords()
+		var records []enterprisehooks.IdentitySpoolRecord
+		if runtime.GOOS == "linux" {
+			records = profileShortNameRecords()
+		} else {
+			records = profileHostGroupRecords()
+		}
 		warnings = append(warnings, bareGroupHostWarnings(set.assignments, records)...)
 		if runtime.GOOS == "linux" {
 			warnings = append(warnings, shortNameAssignmentWarnings(set.assignments, records)...)
@@ -249,7 +254,16 @@ func bareGroupDomainWarnings(assignments []config.ProfileAssignment, subject *pr
 // status check bounded independently of the size of the identity spool.
 func bareGroupHostWarnings(assignments []config.ProfileAssignment, records []enterprisehooks.IdentitySpoolRecord) []string {
 	var warnings []string
+	const holderLookupsMax = 8 // each cold account lookup can wait up to 250 ms
+	holderLookups := 0
 	for _, record := range records[:min(len(records), verifiedGroupDomainsMax)] {
+		if len(bareGroupDomainWarnings(assignments, &profileSubject{Groups: record.Facts.Groups}, runtime.GOOS)) == 0 {
+			continue
+		}
+		if holderLookups == holderLookupsMax {
+			break
+		}
+		holderLookups++
 		holder, named := profileExplainAccountName(record.Key)
 		if !named || !spoolRecordNamesAccount(record, holder) {
 			continue
@@ -309,6 +323,13 @@ func bareWindowsGroupDomainWarnings(set *guardrailProfileSet, subject *profileSu
 var profileShortNameRecords = func() []enterprisehooks.IdentitySpoolRecord {
 	if dir := currentIdentitySpoolDir(); dir != "" {
 		return enterprisehooks.ReadIdentitySpoolRecords(dir, validateManagedGuardianAuthorization, identityDirectoryMax)
+	}
+	return nil
+}
+
+var profileHostGroupRecords = func() []enterprisehooks.IdentitySpoolRecord {
+	if dir := currentIdentitySpoolDir(); dir != "" {
+		return enterprisehooks.ReadIdentitySpoolRecords(dir, validateManagedGuardianAuthorization, verifiedGroupDomainsMax)
 	}
 	return nil
 }
