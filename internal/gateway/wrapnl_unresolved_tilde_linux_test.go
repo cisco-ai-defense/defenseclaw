@@ -75,6 +75,26 @@ func TestOtherHomeTildeUnknownCWDCannotDismissLiteralSymlink(t *testing.T) {
 	}
 }
 
+func TestOtherHomeTildeProxyStandInCWDKeepsProtectedReading(t *testing.T) {
+	const home = "/home/alice"
+	standIn := t.TempDir()
+	missing := "dcwrapnlmissing" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	memo := &accountLookupMemo{values: map[string]accountLookupResult{missing: {placement: accountLocalMiss}}}
+	for _, command := range []string{
+		"truncate -s0 ~" + missing + "/../alice/proj/notes.txt",
+		"nice truncate -s0 ~" + missing + "/../alice/.claude/settings.json",
+	} {
+		input := actionfacts.Input{
+			Tool: "Bash", Command: command, CWD: standIn, StandInCWD: standIn,
+			ActiveHome: home, DialectHint: actionfacts.DialectPOSIX,
+		}
+		request := trustedActionRequest{Input: input, ManagedInstall: true, accountLookup: memo}
+		if otherHomeTildeReleaseParity(request, actionfacts.Analyze(input)) {
+			t.Errorf("proxy stand-in directory dismissed protected reading for %q", command)
+		}
+	}
+}
+
 func TestOtherHomeTildeSandboxGuestCannotUseHostAccountMiss(t *testing.T) {
 	const home = "/home/alice"
 	missing := "dcwrapnlmissing" + strconv.FormatInt(time.Now().UnixNano(), 36)

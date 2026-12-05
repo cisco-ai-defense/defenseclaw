@@ -1517,7 +1517,8 @@ func otherHomeTildeReleaseParity(request trustedActionRequest, facts actionfacts
 	command, ok := trustedBashCommandInput(request.Input)
 	if runtime.GOOS == "windows" || request.ShellStartup != nil || request.ProtectedHomeHook || request.SkipLocalFilesystemResolution ||
 		request.sandboxGuest || request.SandboxGuestCWD != "" ||
-		request.guestProtectedWriteCommand != "" || !filepath.IsAbs(facts.ActiveHome) ||
+		request.guestProtectedWriteCommand != "" || request.Input.StandInCWD != "" ||
+		!filepath.IsAbs(facts.ActiveHome) ||
 		!filepath.IsAbs(request.Input.CWD) {
 		return false
 	}
