@@ -104,8 +104,21 @@ type llmEventMeta struct {
 	Guardrail hookGuardrailOutcome
 
 	// AgentIdentityID is defenseclaw.agent.identity.id; empty off the hook
-	// path and under the Secure Client integration.
+	// path and under the Secure Client integration. It also scopes the
+	// lineage node ids (agentNodeID).
 	AgentIdentityID string
+	// SecureClientAgentID is the agent install ID the Secure Client
+	// integration attributes the request to (secure_client_agent_id.go).
+	// Only the records' defenseclaw.agent.identity.id reads it, through
+	// recordAgentIdentityID; lineage never does, so its bytes stay main's.
+	SecureClientAgentID string
+}
+
+// recordAgentIdentityID is the defenseclaw.agent.identity.id a record of
+// this event carries: the hook path's identity, else the Secure Client
+// install ID.
+func (m llmEventMeta) recordAgentIdentityID() string {
+	return firstNonEmpty(m.AgentIdentityID, m.SecureClientAgentID)
 }
 
 func (m llmEventMeta) reportedResponseID() string {
@@ -1071,6 +1084,7 @@ func hookLLMEventMeta(ctx context.Context, source, sessionID, turnID, model, hoo
 		UserName:            user.Name,
 		UserEmail:           user.Email,
 		AgentIdentityID:     agentIdentityID,
+		SecureClientAgentID: secureClientAgentIDFromContext(ctx),
 		Identity:            user.Identity,
 		Profile:             guardrailProfileTelemetryFor(ctx),
 	}

@@ -471,5 +471,9 @@ func ScanCorrelationFromContext(ctx context.Context) audit.ScanCorrelation {
 		UserID:          caller.ID,
 		UserIDKind:      caller.IDKind,
 		UserName:        caller.Name,
+		// The agent install a Secure Client hook or inspect request is
+		// attributed to, so its scan and finding rows join the install's
+		// inventory; "" elsewhere and for scans no request started.
+		AgentIdentityID: secureClientAgentIDFromContext(ctx),
 	}
 }

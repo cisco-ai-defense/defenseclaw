@@ -348,6 +348,32 @@ func projectManagedVerdict(
 			managedStringAttribute("defenseclaw.verdict.rule_ids", strings.Join(ruleIDs, ",")))
 	}
 	projectManagedVerdictUser(event, body, projection)
+	projectManagedVerdictAgent(body, projection)
+	return true
+}
+
+// projectManagedVerdictAgent carries the verdict record's agent install ID
+// (defenseclaw.agent.identity.id, agt- and 16 hex digits) onto the log
+// record's attributes, beside its user, so AI Defense can join the verdict
+// to the install's inventory. A missing or malformed value is skipped and
+// never rejects the record.
+func projectManagedVerdictAgent(body map[string]any, projection *managedCompatibilityProjection) {
+	const key = "defenseclaw.agent.identity.id"
+	if value := managedString(body, key, 20); managedAgentIdentityID(value) {
+		projection.attributes = append(projection.attributes, managedStringAttribute(key, value))
+	}
+}
+
+func managedAgentIdentityID(value string) bool {
+	digits, ok := strings.CutPrefix(value, "agt-")
+	if !ok || len(digits) != 16 {
+		return false
+	}
+	for index := 0; index < len(digits); index++ {
+		if c := digits[index]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
 	return true
 }
 

@@ -187,3 +187,22 @@ func secureClientAgentBlock(ctx context.Context, user secureClientUser) (block m
 		"id_assurance": string(user.Assurance),
 	}
 }
+
+// secureClientAgentIDFromContext is the agent install ID of the request on
+// ctx under the Secure Client integration: its Secure Client user and its
+// authenticated connector. "" without either, and outside the integration.
+func secureClientAgentIDFromContext(ctx context.Context) string {
+	user, ok := secureClientUserFromContext(ctx)
+	if !ok {
+		return ""
+	}
+	return secureClientAgentID(managedInspectConnector(ctx), user.ID)
+}
+
+// agentIdentityIDForRecord is the defenseclaw.agent.identity.id of a record
+// of traffic outside the hook path: agentIdentityIDForTraffic, else the
+// Secure Client install ID. Joins and lineage keep calling
+// agentIdentityIDForTraffic, so nothing but the record field changes.
+func agentIdentityIDForRecord(ctx context.Context, identity AgentIdentity) string {
+	return firstNonEmpty(agentIdentityIDForTraffic(ctx, identity), secureClientAgentIDFromContext(ctx))
+}
