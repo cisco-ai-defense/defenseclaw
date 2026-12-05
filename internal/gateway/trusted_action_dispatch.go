@@ -14033,3 +14033,34 @@ func posixReadingTwinRequest(request trustedActionRequest) (trustedActionRequest
 	twin.windowsShellDialect, twin.windowsPowerShellReading, twin.posixReadingTwin = false, nil, false
 	return twin, true
 }
+
+// withRaiseOnlyExactWrapperFindings carries every distinct rule of a proven
+// static wrapper's plain child. Semantic owners group equivalent rules for
+// dispatch, but the plain call can report several catalog IDs in one cell;
+// the wrapper must retain each ID as well as the strongest action and grade.
+func withRaiseOnlyExactWrapperFindings(findings, twin []RuleFinding) []RuleFinding {
+	for _, plain := range twin {
+		key := canonicalTrustedRuleID(plain.RuleID)
+		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
+			return finding.profile == plain.profile && canonicalTrustedRuleID(finding.RuleID) == key
+		})
+		switch {
+		case index < 0:
+			findings = append(findings, plain)
+		case findings[index].contributesToEnforcement() && !plain.contributesToEnforcement():
+			if guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity) {
+				findings = append(findings, plain)
+			}
+		case findingEnforcementRank(plain) > findingEnforcementRank(findings[index]) ||
+			findingEnforcementRank(plain) == findingEnforcementRank(findings[index]) &&
+				guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity):
+			if guardrailSeverityRank(findings[index].Severity) > guardrailSeverityRank(plain.Severity) {
+				plain.Severity = findings[index].Severity
+			}
+			findings[index] = withFloorRaiseOnlyOf(plain, findings[index])
+		case guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity):
+			findings = append(findings, plain)
+		}
+	}
+	return findings
+}

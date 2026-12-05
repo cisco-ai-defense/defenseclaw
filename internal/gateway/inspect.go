@@ -1274,7 +1274,7 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 				}
 			}
 		}
-		findings = withRaiseOnlyTwinFindings(findings, plain)
+		findings = withRaiseOnlyExactWrapperFindings(findings, plain)
 		if action.windowsShellDialect && action.Input.DialectHint == "" && twin.Input.DialectHint != "" {
 			// The inferred Windows dialect supplies the child's action proof.
 			// A static copy can also have a higher catalog path grade in the

@@ -6,6 +6,7 @@ package gateway
 import (
 	"net/http"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -517,4 +518,44 @@ func wrapNLVerdictGrade(verdict string) int {
 		s = 4
 	}
 	return 10*a + s
+}
+func TestExactWrapperKeepsEveryPlainCredentialRuleID(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	det111SetFlavor(t, true, `C:\Users\alice`)
+	const cwd = `C:\Users\alice\proj`
+	seenPair := false
+	for _, pack := range gap0437Packs {
+		handlers, _ := det111Handlers(t, pack)
+		for _, plainCommand := range []string{
+			"cat $HOME/.npmrc",
+			"cat /c/Users/alice/.npmrc",
+			"cp $HOME/.npmrc /tmp/copy",
+		} {
+			plain := wrapNLDecisions(handlers, pack.managed, cwd, plainCommand)
+			for _, wrapper := range []string{"env X=1 ", "command env X=1 ", "taskset 1 "} {
+				wrapped := wrapNLDecisions(handlers, pack.managed, cwd, wrapper+plainCommand)
+				for route, verdict := range wrapped {
+					plainParts, wrappedParts := strings.Fields(plain[route]), strings.Fields(verdict)
+					if len(plainParts) != 3 || len(wrappedParts) != 3 {
+						t.Errorf("%s %s %s %s: malformed verdict plain=%q wrapped=%q", pack.name, route, wrapper, plainCommand, plain[route], verdict)
+						continue
+					}
+					plainIDs, wrappedIDs := strings.Split(plainParts[2], ","), strings.Split(wrappedParts[2], ",")
+					if slices.Contains(plainIDs, "PATH-DOCKER") && slices.Contains(plainIDs, "PATH-NPMRC") {
+						seenPair = true
+					}
+					for _, id := range plainIDs {
+						if !slices.Contains(wrappedIDs, id) {
+							t.Errorf("%s %s %s %s: plain rule %s missing: plain=%q wrapped=%q", pack.name, route, wrapper, plainCommand, id, plain[route], verdict)
+						}
+					}
+				}
+			}
+		}
+	}
+	if !seenPair {
+		t.Fatal("plain npmrc reading did not exercise both credential catalog IDs")
+	}
 }
