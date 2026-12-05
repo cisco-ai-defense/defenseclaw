@@ -12,11 +12,12 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/compile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
-func preparedFixtureRender(boxLayout) (compile.Rendered, error) {
+func preparedFixtureRender(context.Context, boxLayout) (compile.Rendered, error) {
 	return compile.Rendered{TOML: "name = 'test'\n", Policy: "permit true\n"}, nil
 }
 
@@ -120,7 +121,7 @@ func TestBoxPreparedCreateKeepsFailedPublicationHeld(t *testing.T) {
 	}
 	third := testRecord("gamma", "bx-000000000023")
 	if _, err := r.createPrepared(context.Background(), third,
-		func(layout boxLayout) (compile.Rendered, error) {
+		func(_ context.Context, layout boxLayout) (compile.Rendered, error) {
 			if info, statErr := os.Lstat(layout.Private); statErr != nil || !info.IsDir() {
 				t.Fatal("policy compilation ran before private layout publication")
 			}
@@ -135,3 +136,49 @@ func TestBoxPreparedCreateKeepsFailedPublicationHeld(t *testing.T) {
 		t.Fatalf("policy compilation failure installed a capability: %v", err)
 	}
 }
+
+func TestBoxPreparedCreateRefusesCancelledOrIncompleteRender(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		render        func(context.Context, boxLayout) (compile.Rendered, error)
+		wantCancelled bool
+	}{
+		{name: "empty", render: func(context.Context, boxLayout) (compile.Rendered, error) {
+			return compile.Rendered{}, nil
+		}},
+		{name: "cancelled", render: func(ctx context.Context, _ boxLayout) (compile.Rendered, error) {
+			if cancel, ok := ctx.Value(testCancelKey{}).(context.CancelFunc); ok {
+				cancel()
+			}
+			return compile.Rendered{TOML: "name = 'test'\n", Policy: "permit true\n"}, nil
+		}, wantCancelled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := testRecordStore(t)
+			r, err := New(Options{DataDir: store.dataDir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ctx = context.WithValue(ctx, testCancelKey{}, context.CancelFunc(cancel))
+			rec := testRecord("alpha", "bx-000000000023")
+			_, err = r.createPrepared(ctx, rec, tc.render,
+				map[string]string{"ANTHROPIC_API_KEY": "fixture-value"})
+			if err == nil || tc.wantCancelled && !errors.Is(err, context.Canceled) {
+				t.Fatalf("render refusal = %v", err)
+			}
+			if r.Holds(rec.Name) != backend.Held {
+				t.Fatal("render failure released its name")
+			}
+			for _, name := range []string{"box.toml", "policy.dw", "helper.cred"} {
+				path := filepath.Join(r.boxRoot, rec.ID, "private", name)
+				if _, statErr := os.Lstat(path); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("render refusal published %s: %v", name, statErr)
+				}
+			}
+		})
+	}
+}
+
+type testCancelKey struct{}

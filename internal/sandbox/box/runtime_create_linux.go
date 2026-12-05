@@ -18,7 +18,7 @@ import (
 // durable invocation can produce a ready response. The API Create path must
 // resolve admission before calling this transaction; its render callback
 // compiles the launch against the reserved private layout.
-func (r *Runtime) createPrepared(ctx context.Context, rec *record, render func(boxLayout) (compile.Rendered, error),
+func (r *Runtime) createPrepared(ctx context.Context, rec *record, render func(context.Context, boxLayout) (compile.Rendered, error),
 	credentials map[string]string) (*sandboxapi.Sandbox, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -34,8 +34,11 @@ func (r *Runtime) createPrepared(ctx context.Context, rec *record, render func(b
 	if err != nil {
 		return nil, err
 	}
-	rendered, err := render(layout)
+	rendered, err := render(ctx, layout)
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if len(rendered.TOML) == 0 || len(rendered.Policy) == 0 {
