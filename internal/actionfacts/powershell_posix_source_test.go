@@ -15,8 +15,8 @@ func TestPowerShellPOSIXSourcesUsePowerShellValues(t *testing.T) {
 	}{
 		{"single quoted stdin", `echo 'cat ''safe.txt''' | bash`, []string{"cat 'safe.txt'"}, 0, 0},
 		{"double quoted stdin", `echo "cat 'safe.txt'" | bash`, []string{"cat 'safe.txt'"}, 0, 0},
-		{"echo written script", `echo 'cat ''safe.txt''' > ./read.sh; bash ./read.sh`, []string{"cat 'safe.txt'"}, 0, 0},
-		{"cmdlet written script", `Set-Content -Path ./read.sh -Value 'cat safe.txt'; bash ./read.sh`, []string{"cat safe.txt"}, 0, 0},
+		{"echo written script", `echo 'cat ''safe.txt''' > ./read.sh; bash ./read.sh`, []string{"cat 'safe.txt'"}, 1, 0},
+		{"cmdlet written script", `Set-Content -Path ./read.sh -Value 'cat safe.txt'; bash ./read.sh`, []string{"cat safe.txt"}, 1, 0},
 		{"independent script and stdin", `bash ./read.sh; echo 'git status' | bash`, []string{"git status"}, 1, 0},
 		{"dynamic stdin", `Get-Content ./dynamic.sh | bash`, nil, 0, 1},
 		{"login command", `bash -lc "git status"`, nil, 0, 0},
@@ -24,8 +24,8 @@ func TestPowerShellPOSIXSourcesUsePowerShellValues(t *testing.T) {
 		{"relative script after folder change", `Set-Location ./child; bash ./read.sh`, nil, 0, 1},
 		{"script copy is unread", `Copy-Item ./input.sh ./read.sh; bash ./read.sh`, nil, 0, 1},
 		{"script append is unread", `Add-Content -Path ./read.sh -Value 'git status'; bash ./read.sh`, nil, 0, 1},
-		{"absolute write relative launch", `Set-Content -Path C:\Users\current\repo\read.sh -Value 'cat safe.txt'; bash ./read.sh`, []string{"cat safe.txt"}, 0, 0},
-		{"relative write absolute launch", `Set-Content -Path ./read.sh -Value 'cat safe.txt'; bash C:\Users\current\repo\read.sh`, []string{"cat safe.txt"}, 0, 0},
+		{"absolute write relative launch", `Set-Content -Path C:\Users\current\repo\read.sh -Value 'cat safe.txt'; bash ./read.sh`, []string{"cat safe.txt"}, 1, 0},
+		{"relative write absolute launch", `Set-Content -Path ./read.sh -Value 'cat safe.txt'; bash C:\Users\current\repo\read.sh`, []string{"cat safe.txt"}, 1, 0},
 		{"folder move may miss original script", `Set-Location ./child; Set-Content -Path ./read.sh -Value 'git status'; bash C:\Users\current\repo\read.sh`, nil, 0, 1},
 		{"folder move may write launched script", `Set-Location ./child; Set-Content -Path ./read.sh -Value 'cat safe.txt'; bash C:\Users\current\repo\child\read.sh`, nil, 0, 1},
 		{"folder move unrelated write", `Set-Location ./child; Set-Content -Path ./other.sh -Value 'git status'; bash C:\Users\current\repo\read.sh`, nil, 1, 0},
@@ -120,8 +120,13 @@ func TestPowerShellPOSIXConditionalWriteKeepsCurrentScript(t *testing.T) {
 				DialectHint: DialectPowerShell, WindowsHookHost: true,
 				CWD: `C:\Users\current\repo`, ActiveHome: `C:\Users\current`})
 			sources := PowerShellPOSIXSources(facts)
-			if len(sources) != 1 || sources[0].Path != tc.path || sources[0].Body != tc.body ||
-				sources[0].BodyKnown != (tc.body != "") || sources[0].Unread != tc.unread {
+			wantPath := tc.path
+			if tc.body != "" {
+				wantPath = "./read.sh"
+			}
+			if len(sources) != 1 || sources[0].Path != wantPath || sources[0].Body != tc.body ||
+				sources[0].BodyKnown != (tc.body != "") || sources[0].OptionalPath != (tc.body != "") ||
+				sources[0].Unread != tc.unread {
 				t.Fatalf("source=%+v, want path=%q body=%q unread=%v", sources, tc.path, tc.body, tc.unread)
 			}
 		})

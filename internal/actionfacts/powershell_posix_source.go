@@ -268,6 +268,15 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 			continue
 		}
 		if command, ok := commandsByID[fact.CommandID]; ok {
+			if command.ParentCommandID != launch.ParentCommandID {
+				// A POSIX child's cd does not change PowerShell's folder.
+				// Its write and the later launch have separate path bases;
+				// a shared basename is possible, never a proved old body.
+				if powerShellPOSIXSameBase(fact.Value, operand) {
+					return "", true, false
+				}
+				continue
+			}
 			if match, _ := powerShellPOSIXWriteMatches(facts, command, fact.Value, operand, folders); match {
 				return "", true, false
 			}

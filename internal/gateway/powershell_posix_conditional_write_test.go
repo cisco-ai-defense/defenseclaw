@@ -21,6 +21,12 @@ func TestPowerShellPOSIXConditionalScriptWriteFiveTiers(t *testing.T) {
 	if err := os.WriteFile(cwd+"/status.sh", []byte("git status\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Mkdir(cwd+"/scripts", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cwd+"/scripts/run.sh", []byte("git status\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name, command, rule string
 	}{
@@ -38,6 +44,9 @@ func TestPowerShellPOSIXConditionalScriptWriteFiveTiers(t *testing.T) {
 		{"earlier POSIX child replaces script", `bash -c 'cp C:/tmp/next.sh status.sh'; bash ./status.sh`, "UNREAD"},
 		{"earlier POSIX child benign twin", `bash -c 'git status'; bash ./status.sh`, ""},
 		{"earlier POSIX child and later write", `bash -c 'cp C:/tmp/next.sh new.sh'; Set-Content ./new.sh 'git status'; bash ./new.sh`, "UNREAD"},
+		{"earlier POSIX child changes its folder", `bash -c 'cd scripts && cp next.sh run.sh'; bash scripts/run.sh`, "UNREAD"},
+		{"earlier POSIX child uses MSYS folder", `bash -c 'cd /c/work/proj/scripts && cp next.sh run.sh'; bash C:/work/proj/scripts/run.sh`, "UNREAD"},
+		{"earlier POSIX child writes different basename", `bash -c 'cd scripts && cp next.sh other.sh'; bash ./status.sh`, ""},
 		{"preview benign twin", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials' -WhatIf; bash ./status.sh`, ""},
 		{"no clobber benign twin", `Out-File -FilePath ./status.sh -InputObject 'cat /c/Users/other/.git-credentials' -NoClobber; bash ./status.sh`, ""},
 	}
