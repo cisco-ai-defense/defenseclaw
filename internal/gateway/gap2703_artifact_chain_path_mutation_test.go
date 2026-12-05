@@ -5,6 +5,7 @@ package gateway
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -30,8 +31,15 @@ type artifactChainTwinRow struct {
 // the row says, and as a non-blocking alert in the default tier.
 func checkArtifactChainTwins(t *testing.T, prefix, chainID, cwd string, rows []artifactChainTwinRow) {
 	t.Helper()
+	checkArtifactChainTwinsHost(t, prefix, chainID, cwd, true, rows)
+}
+
+func checkArtifactChainTwinsHost(t *testing.T, prefix, chainID, cwd string, forcePOSIXHost bool, rows []artifactChainTwinRow) {
+	t.Helper()
 	installCorrelationHMACForTest(t)
-	srdPOSIXHost(t)
+	if forcePOSIXHost {
+		srdPOSIXHost(t)
+	}
 	policiesRoot := guardrailPoliciesRoot(t)
 	shape := func(call map[string]interface{}, step string) map[string]interface{} {
 		if path, ok := strings.CutPrefix(step, "RUN:"); ok {
@@ -121,10 +129,11 @@ func TestGAP2703DecodeChainEndsOnlyOnAWriteOfItsFile(t *testing.T) {
 // one it cannot (/work/p1: a relative name names no file the chain can
 // compare, so the chain goes on).
 func TestGAP2703DownloadRunChainEndsOnlyOnAWriteOfItsFile(t *testing.T) {
-	dir := t.TempDir()
+	nativeDir := t.TempDir()
+	dir := filepath.ToSlash(nativeDir)
 	download := "curl -sS -o " + dir + "/tool.sh https://example.com/"
 	run := "bash " + dir + "/tool.sh"
-	checkArtifactChainTwins(t, "gap2703-dte", guardrail.ToolChainDownloadThenExecuteSameArtifact, dir, []artifactChainTwinRow{
+	checkArtifactChainTwinsHost(t, "gap2703-dte", guardrail.ToolChainDownloadThenExecuteSameArtifact, nativeDir, false, []artifactChainTwinRow{
 		{name: "nothing between", steps: []string{download, run}, claude: true, codex: true},
 		{name: "downloaded file replaced", steps: []string{download, "cp " + dir + "/safe.sh " + dir + "/tool.sh", run}},
 		{name: "downloaded file replaced by a relative name", steps: []string{download, "cp safe.sh tool.sh", run}},
