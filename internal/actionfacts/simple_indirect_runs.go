@@ -21,6 +21,8 @@ type simpleIndirectRunFacts struct {
 
 func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 	declared := map[string]bool{}
+	integerNames := map[string]bool{}
+	integerAssignments := []*syntax.Assign{}
 	uncertain := false
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch typed := node.(type) {
@@ -36,6 +38,12 @@ func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 				}
 			}
 		case *syntax.Assign:
+			if typed.Index != nil && simpleArithmeticTextMayRun(typed.Index) {
+				uncertain = true
+			}
+			if typed.Name != nil && typed.Value != nil {
+				integerAssignments = append(integerAssignments, typed)
+			}
 			if typed.Name != nil && (strings.HasSuffix(typed.Name.Value, "_functions") ||
 				typed.Name.Value == "functions" || typed.Name.Value == "aliases" ||
 				typed.Name.Value == "BASH_ALIASES" || typed.Name.Value == "galiases" ||
@@ -61,6 +69,23 @@ func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 			if simpleArithmeticTextMayRun(typed.X) {
 				uncertain = true
 			}
+		case *syntax.ParamExp:
+			if typed.Index != nil && simpleArithmeticTextMayRun(typed.Index) ||
+				typed.Slice != nil &&
+					(typed.Slice.Offset != nil && simpleArithmeticTextMayRun(typed.Slice.Offset) ||
+						typed.Slice.Length != nil && simpleArithmeticTextMayRun(typed.Slice.Length)) {
+				uncertain = true
+			}
+			if typed.Exp != nil && typed.Exp.Op == syntax.OtherParamOps {
+				if typed.Exp.Word == nil {
+					uncertain = true
+				} else {
+					transform, known := simpleStaticWord(typed.Exp.Word, nil)
+					if !known || transform == "P" {
+						uncertain = true
+					}
+				}
+			}
 		case *syntax.LetClause:
 			for _, expr := range typed.Exprs {
 				if simpleArithmeticTextMayRun(expr) {
@@ -83,7 +108,28 @@ func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 					uncertain = true
 				}
 			}
+		case *syntax.UnaryTest:
+			if typed.Op == syntax.TsVarSet {
+				if word, ok := typed.X.(*syntax.Word); ok && simpleSubscriptNameMayRun(word) {
+					uncertain = true
+				}
+			}
 		case *syntax.DeclClause:
+			if typed.Variant != nil && (typed.Variant.Value == "declare" ||
+				typed.Variant.Value == "typeset" || typed.Variant.Value == "local") {
+				integer := false
+				for _, arg := range typed.Args {
+					if arg.Naked && arg.Value != nil {
+						option, known := simpleStaticWord(arg.Value, nil)
+						if known && strings.HasPrefix(option, "-") && strings.Contains(option, "i") {
+							integer = true
+						}
+					}
+					if integer && arg.Name != nil {
+						integerNames[arg.Name.Value] = true
+					}
+				}
+			}
 			if typed.Variant != nil && (typed.Variant.Value == "export" || typed.Variant.Value == "declare" || typed.Variant.Value == "typeset") {
 				for _, arg := range typed.Args {
 					if arg.Name != nil {
@@ -130,16 +176,33 @@ func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 			} else if program == "compgen" {
 				for i, arg := range args {
 					option, known := simpleStaticWord(arg, nil)
-					if !known || strings.HasPrefix(option, "-") && strings.ContainsAny(option, "FC") {
+					if !known {
 						uncertain = true
 						break
 					}
-					if option == "-W" && i+1 < len(args) {
-						words, static := simpleStaticWord(args[i+1], nil)
+					if !strings.HasPrefix(option, "-") {
+						continue
+					}
+					flags := option[1:]
+					if at := strings.IndexByte(flags, 'W'); at >= 0 {
+						words := flags[at+1:]
+						static := true
+						if words == "" {
+							if i+1 >= len(args) {
+								uncertain = true
+								break
+							}
+							words, static = simpleStaticWord(args[i+1], nil)
+						}
 						if !static || strings.ContainsAny(words, "$`") {
 							uncertain = true
 							break
 						}
+						flags = flags[:at]
+					}
+					if strings.ContainsAny(flags, "FC") {
+						uncertain = true
+						break
 					}
 				}
 			} else if program == "print" {
@@ -153,12 +216,42 @@ func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 			} else if program == "printf" {
 				for i, arg := range args {
 					option, known := simpleStaticWord(arg, nil)
-					if known && option == "-v" && i+1 < len(args) {
-						name, static := simpleStaticWord(args[i+1], nil)
-						if !static || strings.ContainsAny(name, "$`[") {
-							uncertain = true
-						}
+					if !known {
+						// An expanded option can become -vNAME. A later
+						// format word cannot change the target name.
+						uncertain = strings.HasPrefix(projectPOSIXWord(arg).staticPrefix, "-") ||
+							projectPOSIXWord(arg).staticPrefix == ""
 						break
+					}
+					if option == "--" || !strings.HasPrefix(option, "-") {
+						break
+					}
+					if strings.HasPrefix(option, "-v") {
+						name := strings.TrimPrefix(option, "-v")
+						static := true
+						if name == "" {
+							if i+1 >= len(args) {
+								uncertain = true
+								break
+							}
+							name, static = simpleStaticWord(args[i+1], nil)
+						}
+						uncertain = !static || strings.ContainsAny(name, "$`[")
+						break
+					}
+				}
+			} else if program == "unset" {
+				for _, arg := range args {
+					if simpleSubscriptNameMayRun(arg) {
+						uncertain = true
+						break
+					}
+				}
+			} else if program == "test" || program == "[" {
+				if len(args) >= 2 {
+					option, known := simpleStaticWord(args[0], nil)
+					if known && option == "-v" && simpleSubscriptNameMayRun(args[1]) {
+						uncertain = true
 					}
 				}
 			} else if program == "mapfile" || program == "readarray" {
@@ -181,6 +274,17 @@ func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 		}
 		return true
 	})
+	// An integer attribute makes a plain assignment evaluate its right side
+	// as arithmetic, even when the declaration is nested or appears later in
+	// source order than the assignment's function body.
+	if len(integerNames) != 0 {
+		for _, assign := range integerAssignments {
+			if integerNames[assign.Name.Value] && simpleArithmeticTextMayRun(assign.Value) {
+				uncertain = true
+				break
+			}
+		}
+	}
 	if !uncertain {
 		return simpleIndirectRunFacts{}
 	}
@@ -214,6 +318,22 @@ func simpleArithmeticTextMayRun(expr syntax.Node) bool {
 	return uncertain
 }
 
+// A name-taking builtin can evaluate an indexed target as arithmetic. Keep
+// fixed numeric subscripts precise; an expanded name or named index is
+// outside the static function-run timeline.
+func simpleSubscriptNameMayRun(word *syntax.Word) bool {
+	value, static := simpleStaticWord(word, nil)
+	if !static {
+		return true
+	}
+	left := strings.IndexByte(value, '[')
+	right := strings.LastIndexByte(value, ']')
+	if left < 0 || right <= left {
+		return false
+	}
+	return strings.ContainsAny(value[left+1:right], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$`")
+}
+
 // simpleShellProgramArgs peels the literal builtin wrappers whose next word
 // names the command. A modifier or option we cannot place is an unknown run,
 // so callers must keep the conservative reading.
@@ -225,17 +345,29 @@ func simpleShellProgramArgs(args []*syntax.Word, vars map[string]string) (string
 		}
 		switch program {
 		case "command", "builtin":
-			if program == "command" && len(args) > 1 {
-				option, known := simpleStaticWord(args[1], nil)
-				if known && (option == "-v" || option == "-V") {
-					return "command-lookup", args[2:], true
+			args = args[1:]
+			for len(args) != 0 {
+				option, known := simpleStaticWord(args[0], nil)
+				if !known {
+					return "", nil, false
 				}
-				if known && option == "-p" {
-					args = args[2:]
+				if option == "--" {
+					args = args[1:]
+					break
+				}
+				if program == "command" && len(option) > 1 && strings.HasPrefix(option, "-") &&
+					strings.Trim(option[1:], "pvV") == "" {
+					if strings.ContainsAny(option, "vV") {
+						return "command-lookup", args[1:], true
+					}
+					args = args[1:]
 					continue
 				}
+				if strings.HasPrefix(option, "-") {
+					return "", nil, false
+				}
+				break
 			}
-			args = args[1:]
 		case "noglob", "nocorrect", "-":
 			return "", nil, false
 		default:
