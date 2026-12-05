@@ -296,9 +296,9 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 // that script. Native copy tools may have no path facts at all, so use their
 // complete positional source and destination when available.
 func powerShellPOSIXCopiedFolderMayContainScript(facts Facts, command CommandFact, operand string) bool {
-	program := strings.TrimSuffix(strings.ToLower(command.Executable), ".exe")
+	program := powerShellPOSIXProgram(command)
 	switch program {
-	case "copy-item", "copy", "cp", "xcopy", "robocopy":
+	case "copy-item", "move-item", "copy", "cp", "xcopy", "robocopy":
 	default:
 		return false
 	}
@@ -308,13 +308,13 @@ func powerShellPOSIXCopiedFolderMayContainScript(facts Facts, command CommandFac
 	if len(command.Argv) < 3 {
 		return false
 	}
-	recursive := program == "xcopy" || program == "robocopy"
+	recursive := program == "xcopy" || program == "robocopy" || program == "move-item"
 	var source, target string
 	var positional []string
 	for i := 1; i < len(command.Argv); i++ {
 		arg := command.Argv[i]
 		lower := strings.ToLower(arg)
-		if program == "copy-item" {
+		if program == "copy-item" || program == "move-item" {
 			switch lower {
 			case "-path", "-literalpath", "-destination":
 				if i+1 < len(command.Argv) {
@@ -360,7 +360,7 @@ func powerShellPOSIXCopiedFolderMayContainScript(facts Facts, command CommandFac
 	if target == "" && len(positional) > 0 {
 		target = positional[0]
 	}
-	if program == "copy-item" {
+	if program == "copy-item" || program == "move-item" {
 		for _, fact := range facts.Paths {
 			if fact.CommandID != command.ID {
 				continue
@@ -373,7 +373,7 @@ func powerShellPOSIXCopiedFolderMayContainScript(facts Facts, command CommandFac
 			}
 		}
 	}
-	if !recursive || source == "" || target == "" {
+	if source == "" || target == "" {
 		return false
 	}
 	if command.ParentCommandID != 0 {
@@ -381,6 +381,9 @@ func powerShellPOSIXCopiedFolderMayContainScript(facts Facts, command CommandFac
 	}
 	launch := path.Clean(strings.ReplaceAll(strings.ToLower(MSYSDrivePath(operand)), `\`, "/"))
 	for folder := path.Dir(launch); folder != "/"; folder = path.Dir(folder) {
+		if !recursive && folder != path.Dir(launch) {
+			break
+		}
 		bases := []string{facts.CWD}
 		if command.ParentCommandID == 0 {
 			primary, others, _ := commandWorkFolderDirs(facts.CWD, facts.ActiveHome, &command, windowsWorkFolders(facts.Commands))
@@ -399,6 +402,7 @@ func powerShellPOSIXCopiedFolderMayContainScript(facts Facts, command CommandFac
 			}
 			child := strings.SplitN(remainder, "/", 2)[0]
 			if program == "robocopy" || program == "xcopy" ||
+				recursive && powerShellPOSIXCopySourceContents(source) ||
 				powerShellPOSIXPatternMayName(source, child) {
 				return true
 			}
@@ -408,6 +412,33 @@ func powerShellPOSIXCopiedFolderMayContainScript(facts Facts, command CommandFac
 		}
 	}
 	return false
+}
+
+// Resolve only the shell's built-in aliases. The classifier uses the same
+// cmdlets for their path facts, so later source checks must use that grammar.
+func powerShellPOSIXProgram(command CommandFact) string {
+	program := strings.TrimSuffix(strings.ToLower(command.Executable), ".exe")
+	if command.Dialect != DialectPowerShell {
+		return program
+	}
+	switch program {
+	case "cp", "copy", "cpi":
+		return "copy-item"
+	case "mv", "move", "mi":
+		return "move-item"
+	case "rm", "rmdir", "rd", "ri", "del", "erase":
+		return "remove-item"
+	case "ren", "rni":
+		return "rename-item"
+	}
+	return program
+}
+
+// POSIX cp SRC/. copies the entries beneath SRC into the destination.
+// Cleaning the path first discards this distinction and can trust stale bytes.
+func powerShellPOSIXCopySourceContents(source string) bool {
+	spelled := strings.ReplaceAll(source, `\`, "/")
+	return strings.HasSuffix(strings.TrimRight(spelled, "/"), "/.")
 }
 
 // Child facts are appended after the PowerShell parse, so their own IDs do
@@ -539,7 +570,7 @@ func powerShellPOSIXAmbiguousWriteTarget(facts Facts, command CommandFact, targe
 	if strings.ContainsAny(spelled, "*?[") {
 		return powerShellPOSIXPatternMayName(target, operand)
 	}
-	program := strings.TrimSuffix(strings.ToLower(command.Executable), ".exe")
+	program := powerShellPOSIXProgram(command)
 	if powerShellPOSIXParentMutation(facts, command, target, operand, program) {
 		return true
 	}
