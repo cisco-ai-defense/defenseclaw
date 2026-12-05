@@ -91,18 +91,6 @@ const (
 // host run: the caller's floor lists the connector in required_for.
 const requireSandboxReasonRequired = "required_for"
 
-// sandboxSlotHolder answers who holds the managed OpenShell gateway listener,
-// which is the same slot signal used by sandbox ready and start. Cache the
-// kernel/process lookup briefly: a required_for hook runs on every prompt and
-// tool call, while the listener cannot change without a process transition.
-var sandboxSlotCache struct {
-	sync.Mutex
-	port int
-	uid  int
-	held bool
-	at   time.Time
-}
-
 var sandboxSlotAccountCache struct {
 	sync.Mutex
 	uid  int
@@ -127,15 +115,11 @@ func managedSandboxSlotHolder(holder daemon.PortHolder) bool {
 	return name == "" || (len(name) >= len("openshell-gate") && strings.HasPrefix("openshell-gateway", name))
 }
 
+// sandboxSlotHolder answers who holds the managed OpenShell gateway listener.
+// A positive UID cannot be cached across hooks: the listener can move to the
+// caller while the previous holder's registration remains active. Recheck the
+// live listener before any required_for decision names another account.
 var sandboxSlotHolder = func(port int) (int, bool) {
-	now := time.Now()
-	sandboxSlotCache.Lock()
-	if sandboxSlotCache.held && sandboxSlotCache.port == port && now.Sub(sandboxSlotCache.at) < time.Second {
-		uid := sandboxSlotCache.uid
-		sandboxSlotCache.Unlock()
-		return uid, true
-	}
-	sandboxSlotCache.Unlock()
 	// Most hooks see no listener. A refused loopback connection avoids lsof
 	// on macOS and the /proc descriptor walk on Linux; other dial errors
 	// still go through the authoritative holder lookup.
@@ -150,10 +134,6 @@ var sandboxSlotHolder = func(port int) (int, bool) {
 		// even though the listener accepted our connection.
 		holder.UID, held = -1, true
 	}
-	sandboxSlotCache.Lock()
-	sandboxSlotCache.port, sandboxSlotCache.uid = port, holder.UID
-	sandboxSlotCache.held, sandboxSlotCache.at = held, time.Now()
-	sandboxSlotCache.Unlock()
 	return holder.UID, held
 }
 

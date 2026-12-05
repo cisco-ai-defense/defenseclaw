@@ -87,8 +87,40 @@ func TestRequireSandboxSlotProbeSkipsProcessWalkWithoutListener(t *testing.T) {
 		t.Fatalf("hidden listener = uid %d held %v, want unknown occupied slot", uid, held)
 	}
 	before := finds
-	if uid, held := sandboxSlotHolder(17074); !held || uid != -1 || finds != before {
-		t.Fatalf("cached hidden listener = uid %d held %v lookups %d, want %d", uid, held, finds, before)
+	if uid, held := sandboxSlotHolder(17074); !held || uid != -1 || finds != before+1 {
+		t.Fatalf("rechecked hidden listener = uid %d held %v lookups %d, want %d", uid, held, finds, before+1)
+	}
+}
+
+// A known other holder can release the port and leave its registration in the
+// store. The next hook must inspect the listener again before an alert floor
+// can allow an unsandboxed required agent run.
+func TestRequireSandboxKnownHolderChangeCannotAllowOwnListener(t *testing.T) {
+	realHolder := sandboxSlotHolder
+	useSandboxAvailability(t, sandboxDevicesUsable)
+	sandboxSlotHolder = realHolder
+	oldDial, oldFind, oldRegistered := sandboxSlotDial, sandboxSlotFindPortHolder, sandboxSlotRegistered
+	t.Cleanup(func() {
+		sandboxSlotDial, sandboxSlotFindPortHolder, sandboxSlotRegistered = oldDial, oldFind, oldRegistered
+	})
+	sandboxSlotDial = func(int) error { return nil }
+	currentUID := 5002
+	finds := 0
+	sandboxSlotFindPortHolder = func(string, int) (daemon.PortHolder, error) {
+		finds++
+		return daemon.PortHolder{UID: currentUID, Command: "openshell-gateway"}, nil
+	}
+	sandboxSlotRegistered = func(_ *APIServer, uid int) (bool, error) { return uid == 5002, nil }
+	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, "claudecode")
+	const port = 19753 // separate from other slot fixtures and the default
+	api.scannerCfg.Enterprise.OpenShell.GatewayPort = port
+	if uid, held := sandboxSlotHolder(port); !held || uid != 5002 || finds != 1 {
+		t.Fatalf("first listener = uid %d held %v lookups %d", uid, held, finds)
+	}
+	currentUID = 1001 // the kernel-verified caller of postRequireSandboxHook
+	out := postRequireSandboxHook(t, api, requireSandboxHooks[0], requireSandboxProject(t), nil, nil)
+	if out["action"] != "block" || finds != 2 {
+		t.Fatalf("listener moved to caller but required host run was allowed: action=%v lookups=%d output=%v", out["action"], finds, out)
 	}
 }
 
