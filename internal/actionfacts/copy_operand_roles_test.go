@@ -39,6 +39,9 @@ func TestCopyOperandRolesDestination(t *testing.T) {
 		{"no-target-directory-option", []string{"--no-target-directory", "a", "d"}, 2, "", []bool{true, false, false}},
 		{"end-of-options", []string{"--", "-t", "d"}, 2, "", []bool{true, false, false}},
 		{"suffix-value-is-not-target", []string{"-St", "a", "d"}, 2, "", []bool{true, false, false}},
+		{"suffix-consumes-double-dash", []string{"-S", "--", "-t", "d", "a"}, 3, "", []bool{true, true, true, false, false}},
+		{"suffix-then-real-double-dash", []string{"-S", "--", "--", "-t", "d"}, 4, "", []bool{true, true, true, false, false}},
+		{"long-suffix-consumes-double-dash", []string{"--suffix", "--", "-t", "d", "a"}, 3, "", []bool{true, true, true, false, false}},
 		{"single-dash-is-an-operand", []string{"-", "d"}, 1, "", []bool{false, false}},
 		{"no-operand", []string{"-f"}, -1, "", []bool{true}},
 	}

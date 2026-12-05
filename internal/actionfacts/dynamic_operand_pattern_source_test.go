@@ -38,6 +38,7 @@ func TestDynamicOperandTwinsReadPatternSourcesOnly(t *testing.T) {
 		{"cp-glob-option-value-and-source", "cp -S suffix*.bak /tmp/a*.cfg /d/f", []string{"cp -S /dev/null /dev/null /d/f"}},
 		{"cp-glob-after-end-of-options", "cp -- -S* /d/f", []string{"cp -- /dev/null /d/f"}},
 		{"cp-glob-option-word", "cp -S* /d/f", nil},
+		{"cp-suffix-value-spells-option", "cp -S -S -S*.x /d/f", nil},
 		{"cp-separate-target-directory", "cp -t /d /tmp/c*.yaml", []string{"cp -t /d /dev/null"}},
 		{"cp-cluster-target-directory", "cp -at /d /tmp/c*.yaml", []string{"cp -at /d /dev/null"}},
 		{"cp-attached-target-directory", "cp -t/d /tmp/c*.yaml", []string{"cp -t/d /dev/null"}},

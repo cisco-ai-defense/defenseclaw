@@ -24,8 +24,10 @@ import "strings"
 // t (-at DIR) or holds it (-atDIR), --target-directory DIR, --target-directory=DIR
 // and any unambiguous abbreviation of it; the last one given wins. Without one
 // the destination is the last operand. A word is an option when it starts with
-// a dash and no "--" came before it. A word with no static spelling is passed
-// as the text it is written with, so only its first characters matter.
+// a dash and no effective "--" came before it. A value-taking option may
+// consume a word spelled "--" without ending option parsing. A word with no
+// static spelling is passed as the text it is written with, so only its first
+// characters matter.
 //
 // destination is the index of the word that is the destination (the value of
 // a separate target-directory option, else the last operand), or -1 when the
@@ -48,6 +50,10 @@ func CopyOperandRoles(words []string) (destination int, attached string, option 
 		}
 		value, attachedValue, target := copyOptionTarget(word)
 		if !target {
+			if copyOptionConsumesNext(word) && index+1 < len(words) {
+				index++
+				option[index] = true
+			}
 			continue
 		}
 		if targetGiven && destination >= 0 {
@@ -65,6 +71,47 @@ func CopyOperandRoles(words []string) (destination int, attached string, option 
 		destination = last
 	}
 	return destination, attached, option
+}
+
+// copyOptionConsumesNext covers the separate values of the option union
+// accepted by cp, mv, install and ln. In particular, -S -- consumes the
+// apparent terminator as a suffix value.
+func copyOptionConsumesNext(word string) bool {
+	if name, long := strings.CutPrefix(word, "--"); long {
+		name, _, attached := strings.Cut(name, "=")
+		if attached {
+			return false
+		}
+		if _, _, target := copyOptionTarget(word); target {
+			return true
+		}
+		for _, option := range []string{"suffix", "mode", "owner", "group"} {
+			if len(name) >= 3 && strings.HasPrefix(option, name) {
+				return true
+			}
+		}
+		return false
+	}
+	for index := 1; index < len(word); index++ {
+		if strings.IndexByte("Smogt", word[index]) >= 0 {
+			return index == len(word)-1
+		}
+	}
+	return false
+}
+
+// copyOptionBoundary is the first real end-of-options word. A "--" used as
+// the value of -S, -m, -o, -g or -t is skipped.
+func copyOptionBoundary(words []string) int {
+	for index := 0; index < len(words); index++ {
+		if words[index] == "--" {
+			return index
+		}
+		if copyOptionConsumesNext(words[index]) {
+			index++
+		}
+	}
+	return len(words)
 }
 
 // copyOptionTarget reads one option word of cp, mv, install or ln: whether it

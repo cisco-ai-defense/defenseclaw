@@ -590,9 +590,10 @@ func incompleteCopyMayWriteCurlSource(command CommandFact, facts *Facts, source 
 		words = append(words, argument.Value)
 	}
 	destination, attached, options := CopyOperandRoles(words)
+	optionBoundary := copyOptionBoundary(words)
 	dynamicTarget := false
 	for index, argument := range command.Arguments[1:] {
-		if argument.Value == "--" && !argument.Expands {
+		if index >= optionBoundary {
 			break
 		}
 		if !argument.Expands || argument.staticPrefix == "" {
@@ -643,7 +644,7 @@ func incompleteCopyMayWriteCurlSource(command CommandFact, facts *Facts, source 
 	// Static operand roles then cannot bound either the copied tree or the
 	// destination, even when the words following it look ordinary.
 	for index, argument := range command.Arguments[1:] {
-		if argument.Value == "--" && !argument.Expands {
+		if index >= optionBoundary {
 			break
 		}
 		if argument.Expands && !options[index] {
