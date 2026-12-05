@@ -340,6 +340,16 @@ func (s *session) printHookReach(after *sandboxapi.Sandbox, endedElsewhere bool)
 					CommandName + " doctor checks the sandbox")
 				return
 			}
+			if s.spec != nil && s.spec.Name == "claudecode" && !s.headless && code == 1 && s.startWhy == "" &&
+				after.Hooks.HookFailed == 0 && after.Hooks.IngressRefused == 0 {
+				// A managed Docker start can report a model connection before
+				// Claude Code asks whether to trust the folder. That makes
+				// NoModelCall false even if the person chooses "No, exit". A
+				// plain exit code does not prove the harness failed, so describe
+				// the ambiguity without hiding the diagnostic output above.
+				a.note("Claude Code exited before any of its hooks reached DefenseClaw. If you chose No, exit at its folder-trust prompt, no agent work ran; otherwise check its output above and run " + CommandName + " doctor")
+				return
+			}
 			why := "the harness itself failed (its output is above)"
 			if s.startWhy != "" {
 				why = s.startWhy

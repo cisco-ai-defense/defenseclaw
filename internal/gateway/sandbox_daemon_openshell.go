@@ -291,10 +291,12 @@ func openShellPrerequisiteError(format string, args ...any) error {
 func accountBusyError(holder int) error {
 	message := sandboxAccountBusyMessage
 	if holder >= 0 {
-		if account, err := sandboxAccountNow(holder); err == nil && account != "" {
-			message = sandboxapi.AccountBusyMessage + " (one account at a time). Account " + account +
-				" holds the sandbox slot. Ask " + account + " to stop their sandboxes, or use another host."
+		account := fmt.Sprintf("uid %d", holder)
+		if name, err := sandboxAccountNow(holder); err == nil && name != "" {
+			account = sanitizeLLMEventUser(name)
 		}
+		message = sandboxapi.AccountBusyMessage + " (one account at a time). Account " + account +
+			" holds the sandbox slot. Ask " + account + " to stop their sandboxes, or use another host."
 	}
 	return &sandboxapi.Error{Code: sandboxapi.CodeUnavailable, Status: http.StatusServiceUnavailable,
 		Message: message, Detail: SandboxAccountBusyReason}

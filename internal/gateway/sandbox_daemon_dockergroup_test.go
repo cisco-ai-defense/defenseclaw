@@ -5,6 +5,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -32,5 +33,11 @@ func TestOpenShellBusyRefusalNamesAccountHoldingSlot(t *testing.T) {
 		!strings.Contains(err.Error(), "stop their sandboxes") ||
 		!strings.Contains(err.Error(), "use another host") {
 		t.Fatalf("busy refusal = %v", err)
+	}
+	sandboxAccountNow = func(int) (string, error) { return "", errors.New("directory unavailable") }
+	_, err = r.o.ensureRunning(context.Background(), 17670, "")
+	if err == nil || !strings.Contains(err.Error(), "uid 5002") ||
+		!strings.Contains(err.Error(), "stop their sandboxes") {
+		t.Fatalf("busy refusal without account lookup = %v", err)
 	}
 }

@@ -2284,11 +2284,17 @@ func TestSessionSummary(t *testing.T) {
 			ta.daemon.status.StartedAt = ta.Now().Add(-time.Hour)
 			ta.daemon.mu.Unlock()
 		}, want: []string{"Session ended · 0 tool calls · 0 new sites contacted"}, not: []string{"restarted"}},
-		{name: "the harness failed before its hooks", opts: claude, exit: 1, setup: func(ta *testApp) {
+		{name: "the harness failed before its hooks", opts: claude, exit: 2, setup: func(ta *testApp) {
+			noChanges(ta)
+			ta.term.hooks, ta.term.code = nil, 2
+		}, want: []string{"✗ Claude Code exited with status 2 before any of its hooks reached DefenseClaw: the harness itself failed (its output is above)"},
+			not: []string{"hooks are not reaching", "continue this conversation"}},
+		{name: "managed Docker trust exit with a startup model connection", opts: claude, exit: 1, setup: func(ta *testApp) {
 			noChanges(ta)
 			ta.term.hooks, ta.term.code = nil, 1
-		}, want: []string{"✗ Claude Code exited with status 1 before any of its hooks reached DefenseClaw: the harness itself failed (its output is above)"},
-			not: []string{"hooks are not reaching", "continue this conversation"}},
+			// NoModelCall stays false after the early model endpoint connection.
+		}, want: []string{"If you chose No, exit at its folder-trust prompt, no agent work ran"},
+			not: []string{"the harness itself failed", "hooks are not reaching"}},
 		// rel-1-0-10:GAP-2461: "No, exit" at Claude Code's trust question
 		// exits 1 before any model call: no failure verdict. A crash (a
 		// signal) or a headless run that made no model call stays a failure.
