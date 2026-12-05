@@ -19,6 +19,11 @@
     "result": "defenseclaw_metric_result",
     "source": "defenseclaw_metric_source"
   },
+  "defenseclaw_agent_discovery_duration_milliseconds": {
+    "cache_hit": "defenseclaw_metric_cache_hit",
+    "result": "defenseclaw_metric_result",
+    "source": "defenseclaw_metric_source"
+  },
   "defenseclaw_agent_discovery_errors": {
     "connector": "defenseclaw_connector_source",
     "reason": "defenseclaw_metric_reason"
@@ -42,6 +47,10 @@
     "connector": "defenseclaw_connector_source",
     "gen_ai.agent.type": "defenseclaw_agent_type"
   },
+  "defenseclaw_agent_last_seen_seconds": {
+    "connector": "defenseclaw_connector_source",
+    "gen_ai.agent.type": "defenseclaw_agent_type"
+  },
   "defenseclaw_agent_lifecycle_transitions": {
     "connector": "defenseclaw_connector_source",
     "gen_ai.agent.type": "defenseclaw_agent_type"
@@ -53,6 +62,9 @@
     "connector": "defenseclaw_connector_source"
   },
   "defenseclaw_agent_reported_cost": {
+    "connector": "defenseclaw_connector_source"
+  },
+  "defenseclaw_agent_reported_cost_usd": {
     "connector": "defenseclaw_connector_source"
   },
   "defenseclaw_agent_token_usage": {
@@ -93,6 +105,11 @@
     "source": "defenseclaw_metric_source"
   },
   "defenseclaw_ai_discovery_duration": {
+    "privacy_mode": "defenseclaw_metric_privacy_mode",
+    "result": "defenseclaw_metric_result",
+    "source": "defenseclaw_metric_source"
+  },
+  "defenseclaw_ai_discovery_duration_milliseconds": {
     "privacy_mode": "defenseclaw_metric_privacy_mode",
     "result": "defenseclaw_metric_result",
     "source": "defenseclaw_metric_source"
@@ -153,9 +170,9 @@
     "result": "defenseclaw_metric_result"
   },
   "defenseclaw_approval_lifecycle": {
-    "connector": "defenseclaw_connector_source",
     "result": "defenseclaw_approval_lifecycle_result",
-    "surface": "defenseclaw_approval_surface"
+    "surface": "defenseclaw_approval_surface",
+    "connector": "defenseclaw_connector_source"
   },
   "defenseclaw_audit_db_errors": {
     "operation": "defenseclaw_metric_operation"
@@ -187,6 +204,12 @@
     "sink": "defenseclaw_metric_sink",
     "status_code": "defenseclaw_metric_status_code"
   },
+  "defenseclaw_audit_sink_delivery_latency_milliseconds": {
+    "kind": "defenseclaw_metric_kind",
+    "retry_count": "defenseclaw_metric_retry_count",
+    "sink": "defenseclaw_metric_sink",
+    "status_code": "defenseclaw_metric_status_code"
+  },
   "defenseclaw_audit_sink_failures": {
     "sink.kind": "defenseclaw_metric_sink_kind",
     "sink.name": "defenseclaw_metric_sink_name",
@@ -198,30 +221,49 @@
   },
   "defenseclaw_budget_limit": {
     "budget_id": "defenseclaw_budget_id",
-    "period": "defenseclaw_budget_period",
-    "scope": "defenseclaw_budget_scope"
+    "scope": "defenseclaw_budget_scope",
+    "period": "defenseclaw_budget_period"
+  },
+  "defenseclaw_budget_limit_usd": {
+    "budget_id": "defenseclaw_budget_id",
+    "scope": "defenseclaw_budget_scope",
+    "period": "defenseclaw_budget_period"
   },
   "defenseclaw_budget_peak_subject_spend": {
     "budget_id": "defenseclaw_budget_id",
-    "period": "defenseclaw_budget_period",
-    "scope": "defenseclaw_budget_scope"
+    "scope": "defenseclaw_budget_scope",
+    "period": "defenseclaw_budget_period"
+  },
+  "defenseclaw_budget_peak_subject_spend_usd": {
+    "budget_id": "defenseclaw_budget_id",
+    "scope": "defenseclaw_budget_scope",
+    "period": "defenseclaw_budget_period"
   },
   "defenseclaw_budget_spend": {
     "budget_id": "defenseclaw_budget_id",
-    "period": "defenseclaw_budget_period",
-    "scope": "defenseclaw_budget_scope"
+    "scope": "defenseclaw_budget_scope",
+    "period": "defenseclaw_budget_period"
+  },
+  "defenseclaw_budget_spend_usd": {
+    "budget_id": "defenseclaw_budget_id",
+    "scope": "defenseclaw_budget_scope",
+    "period": "defenseclaw_budget_period"
   },
   "defenseclaw_budget_store_healthy": {},
   "defenseclaw_budget_store_sync_age": {},
+  "defenseclaw_budget_store_sync_age_seconds": {},
   "defenseclaw_budget_subjects_exceeded": {
     "budget_id": "defenseclaw_budget_id",
-    "period": "defenseclaw_budget_period",
-    "scope": "defenseclaw_budget_scope"
+    "scope": "defenseclaw_budget_scope",
+    "period": "defenseclaw_budget_period"
   },
   "defenseclaw_cisco_errors": {
     "code": "defenseclaw_metric_code"
   },
   "defenseclaw_cisco_inspect_latency": {
+    "outcome": "defenseclaw_outcome"
+  },
+  "defenseclaw_cisco_inspect_latency_milliseconds": {
     "outcome": "defenseclaw_outcome"
   },
   "defenseclaw_codex_notify": {
@@ -247,6 +289,12 @@
     "reason": "defenseclaw_metric_reason",
     "result": "defenseclaw_metric_result"
   },
+  "defenseclaw_connector_hook_latency_milliseconds": {
+    "connector": "defenseclaw_connector_source",
+    "event_type": "defenseclaw_metric_event_type",
+    "reason": "defenseclaw_metric_reason",
+    "result": "defenseclaw_metric_result"
+  },
   "defenseclaw_connector_hook_outcome": {
     "action": "defenseclaw_metric_action",
     "connector": "defenseclaw_connector_source",
@@ -264,9 +312,9 @@
   },
   "defenseclaw_egress_events": {
     "branch": "defenseclaw_metric_branch",
-    "connector": "defenseclaw_connector_source",
     "decision": "defenseclaw_metric_decision",
-    "source": "defenseclaw_metric_source"
+    "source": "defenseclaw_metric_source",
+    "connector": "defenseclaw_connector_source"
   },
   "defenseclaw_gateway_errors": {
     "error.code": "defenseclaw_metric_error_code",
@@ -292,6 +340,9 @@
   "defenseclaw_gateway_judge_latency": {
     "judge.kind": "defenseclaw_judge_kind"
   },
+  "defenseclaw_gateway_judge_latency_milliseconds": {
+    "judge.kind": "defenseclaw_judge_kind"
+  },
   "defenseclaw_gateway_verdicts": {
     "destination_app": "defenseclaw_destination_app",
     "policy_id": "defenseclaw_policy_id",
@@ -311,7 +362,14 @@
   "defenseclaw_guardrail_judge_latency": {
     "judge.kind": "defenseclaw_judge_kind"
   },
+  "defenseclaw_guardrail_judge_latency_milliseconds": {
+    "judge.kind": "defenseclaw_judge_kind"
+  },
   "defenseclaw_guardrail_latency": {
+    "guardrail.connector": "defenseclaw_connector_source",
+    "guardrail.scanner": "defenseclaw_metric_guardrail_scanner"
+  },
+  "defenseclaw_guardrail_latency_milliseconds": {
     "guardrail.connector": "defenseclaw_connector_source",
     "guardrail.scanner": "defenseclaw_metric_guardrail_scanner"
   },
@@ -335,6 +393,10 @@
     "http.method": "http_request_method",
     "http.status_code": "http_response_status_code"
   },
+  "defenseclaw_http_request_duration_milliseconds": {
+    "http.method": "http_request_method",
+    "http.status_code": "http_response_status_code"
+  },
   "defenseclaw_inspect_evaluations": {
     "action": "defenseclaw_metric_action",
     "connector": "defenseclaw_connector_source",
@@ -345,15 +407,19 @@
     "connector": "defenseclaw_connector_source",
     "tool": "defenseclaw_metric_tool"
   },
+  "defenseclaw_inspect_latency_milliseconds": {
+    "connector": "defenseclaw_connector_source",
+    "tool": "defenseclaw_metric_tool"
+  },
   "defenseclaw_inventory_ide_plugins": {
+    "defenseclaw_ide_product": "defenseclaw_ide_product",
     "defenseclaw_ide_plugin_ai": "defenseclaw_ide_plugin_ai",
-    "defenseclaw_ide_plugin_enabled": "defenseclaw_ide_plugin_enabled",
-    "defenseclaw_ide_product": "defenseclaw_ide_product"
+    "defenseclaw_ide_plugin_enabled": "defenseclaw_ide_plugin_enabled"
   },
   "defenseclaw_inventory_mcp_tool_events": {
+    "stage": "defenseclaw_inventory_mcp_tool_stage",
     "outcome": "defenseclaw_inventory_mcp_tool_outcome",
-    "reason": "defenseclaw_inventory_mcp_tool_reason",
-    "stage": "defenseclaw_inventory_mcp_tool_stage"
+    "reason": "defenseclaw_inventory_mcp_tool_reason"
   },
   "defenseclaw_judge_persist_batch_size": {},
   "defenseclaw_judge_persist_drops": {
@@ -361,62 +427,99 @@
   },
   "defenseclaw_judge_persist_queue_depth": {},
   "defenseclaw_kernel_events": {
-    "control": "defenseclaw_metric_kernel_control",
+    "owner": "defenseclaw_ai_runtime_kernel_policy_owner",
     "outcome": "defenseclaw_ai_runtime_kernel_outcome",
-    "owner": "defenseclaw_ai_runtime_kernel_policy_owner"
+    "control": "defenseclaw_metric_kernel_control"
   },
   "defenseclaw_kernel_state": {
-    "approval": "defenseclaw_ai_runtime_kernel_approval",
-    "backend": "defenseclaw_ai_runtime_plane_backend",
     "helper_mode": "defenseclaw_ai_runtime_kernel_helper_mode",
+    "approval": "defenseclaw_ai_runtime_kernel_approval",
     "paused": "defenseclaw_ai_runtime_kernel_paused",
+    "backend": "defenseclaw_ai_runtime_plane_backend",
     "tetragon_installed": "defenseclaw_ai_runtime_tetragon_installed"
   },
   "defenseclaw_llm_bridge_latency": {
+    "status": "defenseclaw_metric_status"
+  },
+  "defenseclaw_llm_bridge_latency_milliseconds": {
     "status": "defenseclaw_metric_status"
   },
   "defenseclaw_managed_aid_fail_open_decisions": {
     "reason": "defenseclaw_metric_reason"
   },
   "defenseclaw_model_cost": {
-    "call_role": "defenseclaw_call_role",
     "connector": "defenseclaw_connector_source",
-    "model": "defenseclaw_cost_price_entry",
-    "profile": "defenseclaw_guardrail_profile_name",
     "provider": "gen_ai_provider_name",
-    "route_decision": "defenseclaw_route_decision"
+    "model": "defenseclaw_cost_price_entry",
+    "route_decision": "defenseclaw_route_decision",
+    "call_role": "defenseclaw_call_role",
+    "profile": "defenseclaw_guardrail_profile_name"
   },
   "defenseclaw_model_cost_baseline": {
-    "call_role": "defenseclaw_call_role",
     "connector": "defenseclaw_connector_source",
-    "model": "defenseclaw_cost_price_entry",
-    "profile": "defenseclaw_guardrail_profile_name",
     "provider": "gen_ai_provider_name",
-    "route_decision": "defenseclaw_route_decision"
+    "model": "defenseclaw_cost_price_entry",
+    "route_decision": "defenseclaw_route_decision",
+    "call_role": "defenseclaw_call_role",
+    "profile": "defenseclaw_guardrail_profile_name"
+  },
+  "defenseclaw_model_cost_baseline_usd": {
+    "connector": "defenseclaw_connector_source",
+    "provider": "gen_ai_provider_name",
+    "model": "defenseclaw_cost_price_entry",
+    "route_decision": "defenseclaw_route_decision",
+    "call_role": "defenseclaw_call_role",
+    "profile": "defenseclaw_guardrail_profile_name"
   },
   "defenseclaw_model_cost_compared": {
-    "call_role": "defenseclaw_call_role",
     "connector": "defenseclaw_connector_source",
-    "model": "defenseclaw_cost_price_entry",
-    "profile": "defenseclaw_guardrail_profile_name",
     "provider": "gen_ai_provider_name",
-    "route_decision": "defenseclaw_route_decision"
+    "model": "defenseclaw_cost_price_entry",
+    "route_decision": "defenseclaw_route_decision",
+    "call_role": "defenseclaw_call_role",
+    "profile": "defenseclaw_guardrail_profile_name"
+  },
+  "defenseclaw_model_cost_compared_usd": {
+    "connector": "defenseclaw_connector_source",
+    "provider": "gen_ai_provider_name",
+    "model": "defenseclaw_cost_price_entry",
+    "route_decision": "defenseclaw_route_decision",
+    "call_role": "defenseclaw_call_role",
+    "profile": "defenseclaw_guardrail_profile_name"
+  },
+  "defenseclaw_model_cost_usd": {
+    "connector": "defenseclaw_connector_source",
+    "provider": "gen_ai_provider_name",
+    "model": "defenseclaw_cost_price_entry",
+    "route_decision": "defenseclaw_route_decision",
+    "call_role": "defenseclaw_call_role",
+    "profile": "defenseclaw_guardrail_profile_name"
   },
   "defenseclaw_model_tokens": {
-    "call_role": "defenseclaw_call_role",
     "connector": "defenseclaw_connector_source",
-    "kind": "defenseclaw_usage_token_kind",
-    "model": "defenseclaw_cost_price_entry",
-    "profile": "defenseclaw_guardrail_profile_name",
     "provider": "gen_ai_provider_name",
-    "route_decision": "defenseclaw_route_decision"
+    "model": "defenseclaw_cost_price_entry",
+    "route_decision": "defenseclaw_route_decision",
+    "call_role": "defenseclaw_call_role",
+    "profile": "defenseclaw_guardrail_profile_name",
+    "kind": "defenseclaw_usage_token_kind"
   },
   "defenseclaw_otel_ingest_bytes": {
     "connector": "defenseclaw_connector_source",
     "signal": "defenseclaw_telemetry_signal",
     "source": "defenseclaw_metric_source"
   },
+  "defenseclaw_otel_ingest_bytes_bytes": {
+    "connector": "defenseclaw_connector_source",
+    "signal": "defenseclaw_telemetry_signal",
+    "source": "defenseclaw_metric_source"
+  },
   "defenseclaw_otel_ingest_last_seen_ts": {
+    "connector": "defenseclaw_connector_source",
+    "signal": "defenseclaw_telemetry_signal",
+    "source": "defenseclaw_metric_source"
+  },
+  "defenseclaw_otel_ingest_last_seen_ts_seconds": {
     "connector": "defenseclaw_connector_source",
     "signal": "defenseclaw_telemetry_signal",
     "source": "defenseclaw_metric_source"
@@ -441,8 +544,8 @@
     "subsystem": "defenseclaw_metric_subsystem"
   },
   "defenseclaw_policy_bundle_applies": {
-    "bundle.error_code": "defenseclaw_metric_policy_bundle_error_code",
-    "bundle.result": "defenseclaw_metric_policy_bundle_result"
+    "bundle.result": "defenseclaw_metric_policy_bundle_result",
+    "bundle.error_code": "defenseclaw_metric_policy_bundle_error_code"
   },
   "defenseclaw_policy_bundle_version": {},
   "defenseclaw_policy_evaluations": {
@@ -452,10 +555,14 @@
   "defenseclaw_policy_latency": {
     "policy.domain": "defenseclaw_metric_policy_domain"
   },
+  "defenseclaw_policy_latency_milliseconds": {
+    "policy.domain": "defenseclaw_metric_policy_domain"
+  },
   "defenseclaw_policy_reloads": {
     "policy.status": "defenseclaw_metric_policy_status"
   },
   "defenseclaw_process_uptime_seconds": {},
+  "defenseclaw_process_uptime_seconds_seconds": {},
   "defenseclaw_provenance_bumps": {
     "reason": "defenseclaw_metric_reason"
   },
@@ -474,49 +581,54 @@
   "defenseclaw_queue_oldest_age": {
     "queue": "defenseclaw_metric_queue"
   },
+  "defenseclaw_queue_oldest_age_milliseconds": {
+    "queue": "defenseclaw_metric_queue"
+  },
   "defenseclaw_redaction_applied": {
     "detector": "defenseclaw_metric_detector",
     "field": "defenseclaw_metric_field"
   },
   "defenseclaw_runtime_fd_in_use": {},
   "defenseclaw_runtime_gc_pause": {},
+  "defenseclaw_runtime_gc_pause_nanoseconds": {},
   "defenseclaw_runtime_goroutines": {},
   "defenseclaw_runtime_heap_alloc": {},
+  "defenseclaw_runtime_heap_alloc_bytes": {},
   "defenseclaw_runtime_heap_objects": {},
   "defenseclaw_sandbox_active": {
     "connector": "defenseclaw_connector_source"
   },
   "defenseclaw_sandbox_managed_asks": {
-    "connector": "defenseclaw_connector_source",
-    "driver": "defenseclaw_sandbox_driver",
-    "profile": "defenseclaw_guardrail_profile_name",
+    "result": "defenseclaw_approval_result",
     "reason": "defenseclaw_sandbox_managed_reason",
-    "result": "defenseclaw_approval_result"
+    "profile": "defenseclaw_guardrail_profile_name",
+    "driver": "defenseclaw_sandbox_driver",
+    "connector": "defenseclaw_connector_source"
   },
   "defenseclaw_sandbox_managed_drift": {
-    "connector": "defenseclaw_connector_source",
-    "driver": "defenseclaw_sandbox_driver",
     "field": "defenseclaw_openshell_settings_field",
-    "profile": "defenseclaw_guardrail_profile_name"
+    "profile": "defenseclaw_guardrail_profile_name",
+    "driver": "defenseclaw_sandbox_driver",
+    "connector": "defenseclaw_connector_source"
   },
   "defenseclaw_sandbox_managed_foreign_items": {
-    "action": "defenseclaw_sandbox_managed_action",
-    "connector": "defenseclaw_connector_source",
-    "driver": "defenseclaw_sandbox_driver",
     "kind": "defenseclaw_metric_kind",
-    "profile": "defenseclaw_guardrail_profile_name"
+    "action": "defenseclaw_sandbox_managed_action",
+    "profile": "defenseclaw_guardrail_profile_name",
+    "driver": "defenseclaw_sandbox_driver",
+    "connector": "defenseclaw_connector_source"
   },
   "defenseclaw_sandbox_managed_provisional": {
-    "connector": "defenseclaw_connector_source",
-    "driver": "defenseclaw_sandbox_driver",
+    "result": "defenseclaw_metric_result",
     "profile": "defenseclaw_guardrail_profile_name",
-    "result": "defenseclaw_metric_result"
+    "driver": "defenseclaw_sandbox_driver",
+    "connector": "defenseclaw_connector_source"
   },
   "defenseclaw_sandbox_managed_refusals": {
-    "connector": "defenseclaw_connector_source",
-    "driver": "defenseclaw_sandbox_driver",
+    "reason": "defenseclaw_sandbox_managed_reason",
     "profile": "defenseclaw_guardrail_profile_name",
-    "reason": "defenseclaw_sandbox_managed_reason"
+    "driver": "defenseclaw_sandbox_driver",
+    "connector": "defenseclaw_connector_source"
   },
   "defenseclaw_sandbox_transitions": {
     "connector": "defenseclaw_connector_source"
@@ -527,6 +639,10 @@
     "verdict": "defenseclaw_metric_verdict"
   },
   "defenseclaw_scan_duration": {
+    "scanner": "defenseclaw_scan_scanner",
+    "target_type": "defenseclaw_metric_target_type"
+  },
+  "defenseclaw_scan_duration_milliseconds": {
     "scanner": "defenseclaw_scan_scanner",
     "target_type": "defenseclaw_metric_target_type"
   },
@@ -559,39 +675,58 @@
     "event_type": "defenseclaw_metric_event_type"
   },
   "defenseclaw_semantic_routing_decision": {
-    "budget_id": "defenseclaw_budget_id",
-    "connector": "defenseclaw_connector_source",
-    "decision": "defenseclaw_metric_decision",
-    "deny_reason": "defenseclaw_route_deny_reason",
+    "result": "defenseclaw_metric_result",
     "error.code": "defenseclaw_metric_error_code",
+    "decision": "defenseclaw_metric_decision",
+    "connector": "defenseclaw_connector_source",
+    "route_source": "defenseclaw_route_source",
+    "route_category": "defenseclaw_route_category",
     "filtered_by": "defenseclaw_route_filtered_by",
     "listener": "defenseclaw_route_listener",
-    "result": "defenseclaw_metric_result",
-    "route_category": "defenseclaw_route_category",
-    "route_source": "defenseclaw_route_source"
+    "deny_reason": "defenseclaw_route_deny_reason",
+    "budget_id": "defenseclaw_budget_id"
   },
   "defenseclaw_semantic_routing_latency": {
-    "error.code": "defenseclaw_metric_error_code",
-    "result": "defenseclaw_metric_result"
+    "result": "defenseclaw_metric_result",
+    "error.code": "defenseclaw_metric_error_code"
+  },
+  "defenseclaw_semantic_routing_latency_milliseconds": {
+    "result": "defenseclaw_metric_result",
+    "error.code": "defenseclaw_metric_error_code"
   },
   "defenseclaw_slo_block_latency": {
     "target_type": "defenseclaw_metric_target_type"
   },
+  "defenseclaw_slo_block_latency_milliseconds": {
+    "target_type": "defenseclaw_metric_target_type"
+  },
   "defenseclaw_slo_tui_refresh": {
+    "panel": "defenseclaw_metric_panel"
+  },
+  "defenseclaw_slo_tui_refresh_milliseconds": {
     "panel": "defenseclaw_metric_panel"
   },
   "defenseclaw_sqlite_busy_retries": {
     "operation": "defenseclaw_metric_operation"
   },
   "defenseclaw_sqlite_checkpoint_duration": {},
+  "defenseclaw_sqlite_checkpoint_duration_milliseconds": {},
   "defenseclaw_sqlite_db_bytes": {},
+  "defenseclaw_sqlite_db_bytes_bytes": {},
   "defenseclaw_sqlite_freelist_count": {},
   "defenseclaw_sqlite_page_count": {},
   "defenseclaw_sqlite_wal_bytes": {},
+  "defenseclaw_sqlite_wal_bytes_bytes": {},
   "defenseclaw_stream_bytes_sent": {
     "outcome": "defenseclaw_outcome"
   },
+  "defenseclaw_stream_bytes_sent_bytes": {
+    "outcome": "defenseclaw_outcome"
+  },
   "defenseclaw_stream_duration_ms": {
+    "outcome": "defenseclaw_outcome"
+  },
+  "defenseclaw_stream_duration_ms_milliseconds": {
     "outcome": "defenseclaw_outcome"
   },
   "defenseclaw_stream_lifecycle": {
@@ -599,11 +734,15 @@
     "transition": "defenseclaw_metric_transition"
   },
   "defenseclaw_substrate_first_hook_after_resume": {},
+  "defenseclaw_substrate_first_hook_after_resume_milliseconds": {},
   "defenseclaw_substrate_hook_rtt": {},
+  "defenseclaw_substrate_hook_rtt_milliseconds": {},
   "defenseclaw_substrate_idle_suspends": {},
   "defenseclaw_substrate_leader_observe_latency": {},
+  "defenseclaw_substrate_leader_observe_latency_milliseconds": {},
   "defenseclaw_substrate_policy_conflicts": {},
   "defenseclaw_substrate_policy_lag": {},
+  "defenseclaw_substrate_policy_lag_seconds": {},
   "defenseclaw_substrate_rate_limited": {},
   "defenseclaw_substrate_unattested_templates": {},
   "defenseclaw_telemetry_destination_exports": {
@@ -625,12 +764,19 @@
     "exporter": "defenseclaw_metric_exporter",
     "signal": "defenseclaw_telemetry_signal"
   },
+  "defenseclaw_telemetry_exporter_last_export_ts_seconds": {
+    "exporter": "defenseclaw_metric_exporter",
+    "signal": "defenseclaw_telemetry_signal"
+  },
   "defenseclaw_tokenomics_dropped": {},
   "defenseclaw_tool_calls": {
     "dangerous": "defenseclaw_metric_dangerous",
     "tool.provider": "defenseclaw_tool_provider"
   },
   "defenseclaw_tool_duration": {
+    "tool.provider": "defenseclaw_tool_provider"
+  },
+  "defenseclaw_tool_duration_milliseconds": {
     "tool.provider": "defenseclaw_tool_provider"
   },
   "defenseclaw_tool_errors": {
@@ -667,7 +813,17 @@
     "webhook.kind": "defenseclaw_metric_webhook_kind",
     "webhook.target_hash": "defenseclaw_metric_webhook_target_hash"
   },
+  "defenseclaw_webhook_latency_milliseconds": {
+    "http.status_code": "http_response_status_code",
+    "webhook.kind": "defenseclaw_metric_webhook_kind",
+    "webhook.target_hash": "defenseclaw_metric_webhook_target_hash"
+  },
   "gen_ai_client_operation_duration": {
+    "gen_ai.operation.name": "gen_ai_operation_name",
+    "gen_ai.provider.name": "gen_ai_provider_name",
+    "gen_ai.request.model": "gen_ai_request_model"
+  },
+  "gen_ai_client_operation_duration_seconds": {
     "gen_ai.operation.name": "gen_ai_operation_name",
     "gen_ai.provider.name": "gen_ai_provider_name",
     "gen_ai.request.model": "gen_ai_request_model"

@@ -5,6 +5,7 @@
 
 import gzip
 import json
+import re
 from pathlib import Path
 
 from click.testing import CliRunner
@@ -15,13 +16,19 @@ def test_customer_label_map_matches_generated_metric_catalog():
     root = Path(__file__).resolve().parents[2]
     with gzip.open(root / "schemas/telemetry/runtime/compatibility/local-observability-v1.json.gz", "rt") as source:
         catalog = json.load(source)
-    expected = {
-        family["event_name"].replace(".", "_"): {
+    expected = {}
+    unit_suffix = {"ms": "_milliseconds", "ns": "_nanoseconds", "s": "_seconds", "By": "_bytes", "USD": "_usd"}
+    for family in catalog["families"]:
+        if family["signal"] != "metrics":
+            continue
+        name = family["event_name"].replace(".", "_")
+        labels = {
             short: canonical.replace(".", "_")
             for canonical, short in family["projection"].get("label_projection", {}).get("mappings", [])
         }
-        for family in catalog["families"] if family["signal"] == "metrics"
-    }
+        expected[name] = labels
+        if suffix := unit_suffix.get(family["projection"].get("unit", "")):
+            expected[name + suffix] = labels
     actual = json.loads((root / "bundles/local_observability_stack/grafana/canonical-metric-labels.json").read_text())
     assert actual == expected
 
@@ -45,6 +52,21 @@ def test_dashboard_export_uses_customer_sources_and_canonical_metric_labels(tmp_
     assert "defenseclaw_connector_source=~" in connectors
     assert "${ds_prometheus}" in connectors
     assert "${ds_loki}" in connectors
+    scanners = (output / "defenseclaw-scanners.json").read_text()
+    assert "defenseclaw_scan_duration_milliseconds_bucket{defenseclaw_scan_scanner=" in scanners
+
+    mapping = json.loads((Path(__file__).resolve().parents[2] / "bundles/local_observability_stack/grafana/canonical-metric-labels.json").read_text())
+    for path in dashboards:
+        board = json.loads(path.read_text())
+        for panel in board.get("panels", []):
+            for target in panel.get("targets", []):
+                expr = target.get("expr", "")
+                families = [
+                    name for name in mapping
+                    if re.search(r"(?<![\w])" + re.escape(name) + r"(?:_total|_bucket|_sum|_count)?(?![\w])", expr)
+                ]
+                for short in {short for name in families for short, canonical in mapping[name].items() if short != canonical}:
+                    assert not re.search(r"(?<![\w$])" + re.escape(short) + r"(?![\w])", expr), (path.name, short)
 
     second = CliRunner().invoke(cli, ["observability", "dashboards", "export", str(output)])
     assert second.exit_code != 0

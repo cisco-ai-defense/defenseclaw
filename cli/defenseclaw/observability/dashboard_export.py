@@ -57,7 +57,7 @@ def export_dashboards(output: Path) -> int:
     sources = sorted((bundle / "dashboards").glob("*.json"))
     if not sources:
         raise ValueError("bundled Grafana dashboards are missing")
-    output.mkdir(parents=True, exist_ok=False)
+    rendered = []
     for source in sources:
         dashboard = _project(json.loads(source.read_text(encoding="utf-8")), mapping)
         variables = dashboard.setdefault("templating", {}).setdefault("list", [])
@@ -68,5 +68,8 @@ def export_dashboards(output: Path) -> int:
                     "name": name, "label": kind.title() + " datasource", "type": "datasource",
                     "query": kind, "refresh": 1,
                 })
-        (output / source.name).write_text(json.dumps(dashboard, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        rendered.append((source.name, json.dumps(dashboard, indent=2, ensure_ascii=False) + "\n"))
+    output.mkdir(parents=True, exist_ok=False)
+    for name, content in rendered:
+        (output / name).write_text(content, encoding="utf-8")
     return len(sources)
