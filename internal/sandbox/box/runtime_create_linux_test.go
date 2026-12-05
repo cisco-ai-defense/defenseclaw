@@ -93,4 +93,22 @@ func TestBoxPreparedCreateKeepsFailedPublicationHeld(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(r.boxRoot, rec.ID, "private", "helper.cred")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("failed credential plan left a capability: %v", err)
 	}
+	other := testRecord("beta", "bx-000000000022")
+	if _, err := r.createPrepared(context.Background(), other,
+		compile.Rendered{TOML: "name = 'test'\n", Policy: "permit true\n"},
+		map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}); err == nil {
+		t.Fatal("missing installed Box binary started a scope")
+	}
+	if r.records[other.Name] == nil {
+		t.Fatal("failed scope preparation released its name")
+	}
+	if _, err := os.Lstat(filepath.Join(r.boxRoot, other.ID, "private", "helper.cred")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed scope preparation left a capability: %v", err)
+	}
+	r.secretMu.Lock()
+	_, active := r.secrets[other.ID]
+	r.secretMu.Unlock()
+	if active {
+		t.Fatal("failed scope preparation left an active secret session")
+	}
 }

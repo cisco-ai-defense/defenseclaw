@@ -35,17 +35,20 @@ func (r *Runtime) createPrepared(ctx context.Context, rec *record, rendered comp
 	if err := r.writeRendered(reserved.ID, rendered); err != nil {
 		return nil, err
 	}
-	if _, err := r.beginSecretSession(reserved.Name, credentials); err != nil {
-		return nil, err
-	}
-	if err := r.startPreparedBox(ctx, reserved); err != nil {
+	revokeAfterError := func(cause error) error {
 		if revokeErr := r.revokeSecretSession(reserved.ID); revokeErr != nil {
 			r.mu.Lock()
 			r.unavailable = true
 			r.mu.Unlock()
-			return nil, errors.Join(err, revokeErr)
+			return errors.Join(cause, revokeErr)
 		}
-		return nil, err
+		return cause
+	}
+	if _, err := r.beginSecretSession(reserved.Name, credentials); err != nil {
+		return nil, revokeAfterError(err)
+	}
+	if err := r.startPreparedBox(ctx, reserved); err != nil {
+		return nil, revokeAfterError(err)
 	}
 	return r.Get(ctx, reserved.Name)
 }
