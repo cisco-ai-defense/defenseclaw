@@ -996,16 +996,12 @@ func (m *Manager) image(ctx context.Context, cfg *config.Config, spec *harness.S
 			spec.DisplayName, err, openshell.TrustedCAKey)
 	}
 	bs := image.BuildSpec{
-		Harness: spec, HarnessVersion: cfg.OpenShell.Image.HarnessVersions[spec.Name], BaseImage: cfg.OpenShell.Image.ResolveRef(cfg.OpenShell.Image.Base, openshell.DefaultBaseImage),
-		UID: uid, GID: gid, IngressPort: m.opts.IngressPort, FailMode: connector.SandboxFailMode,
+		Harness: spec,
+		UID:     uid, GID: gid, IngressPort: m.opts.IngressPort, FailMode: connector.SandboxFailMode,
 		DefenseClawVersion: m.opts.DefenseClawVersion, MicroVM: image.MicroVMTarget(d), TrustedCAs: trusted,
-		Offline: cfg.OpenShell.Image.EffectivePullPolicy() == "never",
 	}
-	if spec.Name == "claudecode" {
-		bs.StagedClaude, err = image.LoadStagedClaude(m.opts.DataDir)
-		if err != nil {
-			return image.Record{}, sandboxapi.Errorf(sandboxapi.CodeImageUnavailable, "staged Claude Code binary: %v", err)
-		}
+	if err := image.ConfigureBuildSpec(&bs, cfg, m.opts.DataDir); err != nil {
+		return image.Record{}, sandboxapi.Errorf(sandboxapi.CodeImageUnavailable, "%v", err)
 	}
 	// A harness whose image hooks DefenseClaw cannot prove (no built-in mock
 	// LLM wiring) has no image a build could verify, so it is refused

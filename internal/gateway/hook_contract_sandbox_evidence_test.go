@@ -29,6 +29,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	"github.com/defenseclaw/defenseclaw/internal/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
 	"github.com/defenseclaw/defenseclaw/internal/openshell/image"
 )
@@ -74,8 +75,9 @@ func currentRecord(t *testing.T, cfg *config.Config, host sandboxEvidenceHost, n
 		t.Fatalf("no %s harness", name)
 	}
 	c, err := image.NewContext(image.BuildSpec{
-		Harness: spec, HarnessVersion: cfg.OpenShell.Image.HarnessVersions[name], BaseImage: cfg.OpenShell.Image.Base,
-		UID: host.UID, GID: host.GID, IngressPort: cfg.OpenShellIngressPort(), FailMode: connector.SandboxFailMode,
+		Harness: spec, HarnessVersion: cfg.OpenShell.Image.HarnessVersions[name],
+		BaseImage: cfg.OpenShell.Image.ResolveRef(cfg.OpenShell.Image.Base, openshell.DefaultBaseImage),
+		UID:       host.UID, GID: host.GID, IngressPort: cfg.OpenShellIngressPort(), FailMode: connector.SandboxFailMode,
 		DefenseClawVersion: host.Release, Owner: evidenceTestOwner, MicroVM: microVM,
 	})
 	if err != nil {
@@ -88,6 +90,43 @@ func currentRecord(t *testing.T, cfg *config.Config, host sandboxEvidenceHost, n
 		FailMode: c.Spec.FailMode, Owner: c.Spec.Owner, MicroVM: microVM,
 		BuiltAt:          time.Date(2026, 10, 13, 10, 0, 0, 0, time.UTC),
 		HookFireVerified: true, HookFireVerifiedAt: time.Date(2026, 10, 13, 10, 1, 0, 0, time.UTC),
+	}
+}
+
+func TestSandboxHarnessHookContractUsesMirroredBase(t *testing.T) {
+	cfg := evidenceTestConfig(t)
+	cfg.OpenShell.Image.RegistryPrefix = "registry.internal/openshell"
+	cfg.Enterprise.OpenShell.Driver = config.EnterpriseOpenShellDriverDocker
+	host := evidenceTestHost(nil)
+	rec := currentRecord(t, cfg, host, "claudecode", false)
+	host = evidenceTestHost(map[string]string{rec.Tag: rec.ImageID})
+	writeImageStore(t, cfg.DataDir, rec)
+	if evidence, ok, err := sandboxHarnessHookContractFor(cfg, "claudecode", host); err != nil || !ok || evidence.Record.Tag != rec.Tag {
+		t.Fatalf("mirror image evidence = %+v, %v, %v; want current tag %s", evidence, ok, err, rec.Tag)
+	}
+}
+
+func TestSandboxHarnessHookContractRejectsImageBeforeOfflineStage(t *testing.T) {
+	cfg := evidenceTestConfig(t)
+	cfg.OpenShell.Image.Base = "sha256:" + strings.Repeat("a", 64)
+	cfg.Enterprise.OpenShell.Driver = config.EnterpriseOpenShellDriverDocker
+	host := evidenceTestHost(nil)
+	rec := currentRecord(t, cfg, host, "claudecode", false)
+	host = evidenceTestHost(map[string]string{rec.Tag: rec.ImageID})
+	writeImageStore(t, cfg.DataDir, rec)
+	// The old online image has verified hooks, but the administrator now
+	// requires a staged offline build. A stale vendor binary must not make
+	// that old image appear current to action-mode evidence.
+	path := image.StagedClaudePath(cfg.DataDir)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("stale vendor binary"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.OpenShell.Image.PullPolicy = "never"
+	if evidence, ok, err := sandboxHarnessHookContractFor(cfg, "claudecode", host); err != nil || ok {
+		t.Fatalf("old online image was accepted after offline staging changed: %+v, %v, %v", evidence, ok, err)
 	}
 }
 

@@ -99,20 +99,14 @@ func (b *builderImages) spec(h *harness.Spec, microVM bool) (image.BuildSpec, er
 		DefenseClawVersion: manager.ImageVersion(), MicroVM: microVM,
 	}
 	if a.Cfg != nil {
-		bs.HarnessVersion = a.Cfg.OpenShell.Image.HarnessVersions[h.Name]
-		bs.BaseImage = a.Cfg.OpenShell.Image.ResolveRef(a.Cfg.OpenShell.Image.Base, openshell.DefaultBaseImage)
 		bs.IngressPort = a.Cfg.OpenShellIngressPort()
 		trusted, err := image.TrustedCAsFor(a.Cfg)
 		if err != nil {
 			return image.BuildSpec{}, err
 		}
 		bs.TrustedCAs = trusted
-		bs.Offline = a.Cfg.OpenShell.Image.EffectivePullPolicy() == "never"
-		if h.Name == "claudecode" {
-			bs.StagedClaude, err = image.LoadStagedClaude(a.imageDataDir())
-			if err != nil {
-				return image.BuildSpec{}, err
-			}
+		if err := image.ConfigureBuildSpec(&bs, a.Cfg, a.imageDataDir()); err != nil {
+			return image.BuildSpec{}, err
 		}
 	}
 	return bs, nil

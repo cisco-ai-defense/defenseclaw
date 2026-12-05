@@ -206,7 +206,11 @@ func sandboxOperational(cfg *config.Config, floor config.OpenShellAdminConfig) s
 		EgressPort:       cfg.OpenShellEgressPort(),
 		GatewayName:      o.Gateway.Name,
 		GatewayWorkspace: o.Gateway.Workspace,
-		Image:            sandboxrelay.ImageSettings{Base: o.Image.Base, HarnessVersions: maps.Clone(o.Image.HarnessVersions)},
+		Image: sandboxrelay.ImageSettings{
+			Base: o.Image.Base, Supervisor: o.Image.Supervisor, SandboxRuntime: o.Image.SandboxRuntime,
+			PullPolicy: o.Image.PullPolicy, RegistryPrefix: o.Image.RegistryPrefix,
+			HarnessVersions: maps.Clone(o.Image.HarnessVersions),
+		},
 		Approvals:        sandboxrelay.ApprovalsSettings{DebounceMs: o.Approvals.DebounceMs, AgentProposals: o.Approvals.AgentProposals},
 		MCP:              sandboxrelay.MCPSettings{Import: o.MCP.Import, HostPorts: slices.Clone(o.MCP.HostPorts)},
 		Harnesses:        slices.Clone(o.Harnesses),

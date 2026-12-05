@@ -471,7 +471,9 @@ func (d *SandboxDaemon) buildConfigWith(floor *config.OpenShellAdminConfig) *con
 	o.Enabled = s.Enabled && s.Available
 	o.IngressPort, o.EgressPort = op.IngressPort, op.EgressPort
 	o.Gateway.Name, o.Gateway.Workspace = op.GatewayName, op.GatewayWorkspace
-	o.Image.Base, o.Image.HarnessVersions = op.Image.Base, op.Image.HarnessVersions
+	o.Image.Base, o.Image.Supervisor, o.Image.SandboxRuntime = op.Image.Base, op.Image.Supervisor, op.Image.SandboxRuntime
+	o.Image.PullPolicy, o.Image.RegistryPrefix = op.Image.PullPolicy, op.Image.RegistryPrefix
+	o.Image.HarnessVersions = op.Image.HarnessVersions
 	o.Approvals.DebounceMs, o.Approvals.AgentProposals = op.Approvals.DebounceMs, op.Approvals.AgentProposals
 	o.Vault.AutoCapture = op.VaultAutoCapture
 	o.MCP.Import, o.MCP.HostPorts = op.MCP.Import, op.MCP.HostPorts

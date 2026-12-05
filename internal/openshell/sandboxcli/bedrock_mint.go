@@ -52,7 +52,7 @@ func (a *App) mintBedrockKey(region string) (string, error) {
 		region = profiles.DefaultBedrockRegion
 	}
 	if !awsRegionValid(region) {
-		return "", errors.New("Bedrock region is invalid")
+		return "", errors.New("bedrock region is invalid")
 	}
 	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(region))
 	if err != nil {
@@ -105,7 +105,7 @@ func presignBedrockKey(ctx context.Context, creds aws.Credentials, region string
 	empty := sha256.Sum256(nil)
 	signed, _, err := v4.NewSigner().PresignHTTP(ctx, creds, req, hex.EncodeToString(empty[:]), "bedrock", region, now)
 	if err != nil {
-		return "", errors.New("Bedrock signing failed")
+		return "", errors.New("bedrock signing failed")
 	}
 	return bedrockShortTermPrefix + base64.StdEncoding.EncodeToString([]byte(strings.TrimPrefix(signed, "https://")+"&Version=1")), nil
 }
