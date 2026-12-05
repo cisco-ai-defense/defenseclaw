@@ -9,7 +9,6 @@ package gateway
 import (
 	"encoding/json"
 	"path"
-	"regexp"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -94,7 +93,7 @@ func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfact
 						if trustedActionFixtureTarget(file.path) {
 							continue
 						}
-						contents = append(contents, trustedActionFileText{next: file.content})
+						contents = append(contents, trustedActionFileText{old: file.oldContent, next: file.content})
 					}
 				}
 			}
@@ -176,8 +175,6 @@ func trustedActionNewCredentialValue(generation *compiledRulePackCategories, rul
 	return false
 }
 
-var trustedActionAWSSecretValueRe = regexp.MustCompile(`[A-Za-z0-9/+]{30,}={0,2}`)
-
 func trustedActionCredentialValues(rule PatternRule, text string) []string {
 	var values []string
 	for _, loc := range rule.Pattern.FindAllStringIndex(text, -1) {
@@ -187,17 +184,9 @@ func trustedActionCredentialValues(rule PatternRule, text string) []string {
 		}
 		value := match
 		switch rule.ID {
-		case "SEC-AWS-SECRET":
-			if tokens := trustedActionAWSSecretValueRe.FindAllString(match, -1); len(tokens) > 0 {
-				value = tokens[len(tokens)-1]
-			}
-		case "SEC-CONNSTR":
-			if _, rest, ok := strings.Cut(match, "://"); ok {
-				if credentials, _, ok := strings.Cut(rest, "@"); ok {
-					if colon := strings.IndexByte(credentials, ':'); colon >= 0 {
-						value = credentials[colon+1:]
-					}
-				}
+		case "SEC-AWS-SECRET", "SEC-CONNSTR":
+			if candidate := credentialCandidate(rule.ID, match); candidate != "" {
+				value = candidate
 			}
 		case "SEC-PRIVKEY":
 			if block := alignmentPrivateKeyRe.FindString(text[loc[0]:]); strings.HasPrefix(block, match) && strings.Contains(block, "-----END ") {

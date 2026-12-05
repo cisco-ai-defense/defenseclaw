@@ -1890,23 +1890,24 @@ func codeGuardScanPatch(rulesDir string, parsed map[string][]json.RawMessage, be
 	return out
 }
 
-type codeGuardPatchFile struct{ path, content string }
+type codeGuardPatchFile struct{ path, content, oldContent string }
 
 // codeGuardPatchFiles reads the files of every apply_patch envelope in text
 // (*** Add File / *** Update File, then a *** Move to: target) and the lines
-// each adds (+). complete is false when an envelope is left open or a file
-// directive names no path.
+// each adds (+) and removes (-). complete is false when an envelope is left
+// open or a file directive names no path.
 func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool) {
 	complete = true
 	inside := false
 	var current *codeGuardPatchFile
-	var added []string
+	var added, removed []string
 	flush := func() {
 		if current != nil {
 			current.content = strings.Join(added, "\n")
+			current.oldContent = strings.Join(removed, "\n")
 			files = append(files, *current)
 		}
-		current, added = nil, nil
+		current, added, removed = nil, nil, nil
 	}
 	for _, raw := range strings.Split(text, "\n") {
 		line := strings.TrimRight(raw, "\r")
@@ -1955,6 +1956,9 @@ func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool
 		}
 		if current != nil && strings.HasPrefix(line, "+") {
 			added = append(added, line[1:])
+		}
+		if current != nil && strings.HasPrefix(line, "-") {
+			removed = append(removed, line[1:])
 		}
 	}
 	if inside {
