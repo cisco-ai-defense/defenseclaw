@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/compile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
@@ -113,8 +114,11 @@ func TestBoxRenderedPolicyReadsOnlyOwnedCompleteInputs(t *testing.T) {
 	if _, err := r.RenderedPolicy(context.Background(), rec.Name); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
 		t.Fatalf("oversized Box policy was reported live: %v", err)
 	}
-	if err := os.WriteFile(policy, []byte("permit fs:read;\n"), 0o600); err != nil {
+	if err := safefile.WritePrivate(policy, []byte("permit fs:read;\n")); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := r.RenderedPolicy(context.Background(), rec.Name); err != nil {
+		t.Fatalf("restored Box policy was not readable before removing its hash: %v", err)
 	}
 	r.mu.Lock()
 	delete(r.renderedHashes, rec.ID)
