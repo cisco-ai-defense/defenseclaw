@@ -34,6 +34,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/defenseclaw/defenseclaw/internal/safefile"
 )
 
 var (
@@ -99,8 +101,7 @@ func NewSource(homeDirs []string) Source {
 
 func (s *windowsSource) EnableFileDropAccess() { s.fileDropAccess = true }
 
-func windowsFileDropRoots(homeDirs []string) []string {
-	var roots []string
+func windowsFileDropRoots(homeDirs []string) (roots []string, unresolved bool) {
 	drives := make(map[string]bool)
 	for _, home := range homeDirs {
 		path := strings.TrimSuffix(strings.ReplaceAll(strings.TrimSpace(home), "/", `\`), `\`)
@@ -115,11 +116,36 @@ func windowsFileDropRoots(homeDirs []string) []string {
 			fixed = err == nil && windows.GetDriveType(name) == windows.DRIVE_FIXED
 			drives[drive] = fixed
 		}
-		if fixed {
+		if !fixed {
+			continue
+		}
+		root, ok = auditedWindowsHome(root)
+		if !ok {
+			unresolved = true
+		} else if !slices.Contains(roots, root) {
 			roots = append(roots, root)
 		}
 	}
-	return roots
+	return roots, unresolved
+}
+
+func auditedWindowsHome(path string) (string, bool) {
+	dir, err := safefile.OpenDirectoryNoFollow(path)
+	if err != nil {
+		return "", false
+	}
+	defer dir.Close()
+	// Allow the DOS prefix and terminating NUL in addition to the audit
+	// path length limit.
+	var name [4096 + 5]uint16
+	n, err := windows.GetFinalPathNameByHandle(windows.Handle(dir.Fd()), &name[0], uint32(len(name)), 0)
+	if err != nil || n == 0 || n >= uint32(len(name)) {
+		return "", false
+	}
+	root, ok := AuditFileDropPath(strings.TrimPrefix(windows.UTF16ToString(name[:n]), `\\?\`))
+	// Use case folding only to verify this handle still names the configured
+	// directory. Descendant event checks use the audited spelling.
+	return root, ok && strings.EqualFold(root, path)
 }
 
 func (s *windowsSource) Events() <-chan Event { return s.buffer.Events() }
@@ -146,11 +172,12 @@ func (s *windowsSource) Start(ctx context.Context) error {
 	// readable before the plane claims to be up; an unelevated token fails
 	// here rather than silently delivering nothing.
 	newest, err := newestSecurityRecordID()
+	var unresolvedFileDropHomes bool
 	if err == nil {
 		reader := newSecurityReader(subscribeSecurity, s.buffer, newest)
 		reader.image = windowsClientImage
 		if s.fileDropAccess {
-			reader.fileDropRoots = windowsFileDropRoots(s.homeDirs)
+			reader.fileDropRoots, unresolvedFileDropHomes = windowsFileDropRoots(s.homeDirs)
 		}
 		if err = reader.openAll(); err == nil {
 			s.reader = reader
@@ -194,6 +221,10 @@ func (s *windowsSource) Start(ctx context.Context) error {
 	if s.fileDropAccess {
 		coverage.FileDropAccess = len(s.reader.fileDropRoots) != 0
 		coverage.FileDropPathOnly = coverage.FileDropAccess
+		if unresolvedFileDropHomes {
+			coverage.Limitations = append(coverage.Limitations,
+				"file-drop audit scope omitted home directories whose audited spelling could not be verified")
+		}
 		if coverage.FileDropAccess {
 			coverage.Limitations = append(coverage.Limitations,
 				"file-drop evidence requires Audit File System (Success) and matching object SACLs; "+

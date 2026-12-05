@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -57,9 +58,11 @@ func TestFileDropEvidence(t *testing.T) {
 	read := plane.Event{Kind: plane.KindFileRead, FileAccess: plane.FileAccessRead,
 		FileDevice: 8, FileInode: 400, Path: path, UID: &uid, PID: 21, At: base.Add(2 * time.Second)}
 	for _, test := range []struct {
-		name   string
-		change func(*hostPlane, *plane.Event, *plane.Event)
-		weight int
+		name             string
+		change           func(*hostPlane, *plane.Event, *plane.Event)
+		weight           int
+		unixOnly         bool
+		wantUpdatedWrite bool
 	}{
 		{name: "distinct attributed sessions", weight: scoring.WeightLocalSharedChannel},
 		{name: "off", change: func(host *hostPlane, _, _ *plane.Event) { host.enableFileDropDetection = false }},
@@ -82,8 +85,9 @@ func TestFileDropEvidence(t *testing.T) {
 		{name: "expired", change: func(host *hostPlane, writer, reader *plane.Event) {
 			reader.At = writer.At.Add(host.window + time.Nanosecond)
 		}},
-		{name: "successive writer without read", change: func(_ *hostPlane, _, reader *plane.Event) {
+		{name: "successive writer without read", wantUpdatedWrite: true, change: func(_ *hostPlane, _, reader *plane.Event) {
 			reader.FileAccess = plane.FileAccessWrite
+			reader.FileAccessEvidence = plane.FileAccessEvidenceESWrite
 		}},
 		{name: "blocked write", change: func(_ *hostPlane, writer, _ *plane.Event) { writer.Outcome = plane.OutcomeBlocked }},
 		{name: "replaced object", change: func(_ *hostPlane, _, reader *plane.Event) { reader.FileInode++ }},
@@ -92,12 +96,15 @@ func TestFileDropEvidence(t *testing.T) {
 		{name: "relative path", change: func(_ *hostPlane, writer, reader *plane.Event) {
 			writer.Path, reader.Path = "staged-note.txt", "staged-note.txt"
 		}},
-		{name: "cache is weaker", weight: 21, change: func(_ *hostPlane, writer, reader *plane.Event) {
+		{name: "cache is weaker", unixOnly: true, weight: 21, change: func(_ *hostPlane, writer, reader *plane.Event) {
 			writer.Path = filepath.Join(filepath.Dir(path), ".cache", "staged-note.txt")
 			reader.Path = writer.Path
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			if test.unixOnly && runtime.GOOS == "windows" {
+				t.Skip("covers the Unix cache path rule")
+			}
 			host := newHost(nil)
 			host.enableFileDropDetection = true
 			for _, proc := range []struct {
@@ -115,6 +122,13 @@ func TestFileDropEvidence(t *testing.T) {
 			}
 			host.handle(writer)
 			host.handle(reader)
+			if test.wantUpdatedWrite {
+				lineage, _ := host.fileDropLineage(reader.PID, reader.ExecID)
+				key, _ := qualifiedFileDropKey(reader, lineage)
+				if got := host.fileDrops[key].at; !got.Equal(reader.At) {
+					t.Fatalf("second write timestamp = %v, want %v", got, reader.At)
+				}
+			}
 			findings := host.harvest(reader.At, 1)
 			if test.weight == 0 {
 				if len(findings) != 0 {
@@ -192,6 +206,7 @@ func TestFileDropPlatformEvidenceKeepsAccountAndBirthBoundaries(t *testing.T) {
 	t.Parallel()
 	base := time.Unix(1_760_000_000, 0)
 	uid := 501
+	kernelPath := filepath.Join(t.TempDir(), "note.txt")
 	const sid = "S-1-5-21-11-22-33-1001"
 	for _, tc := range []struct {
 		name       string
@@ -200,8 +215,8 @@ func TestFileDropPlatformEvidenceKeepsAccountAndBirthBoundaries(t *testing.T) {
 		changeRead func(*plane.Event)
 		weight     int
 	}{
-		{name: "Linux verified I/O", evidence: plane.FileAccessEvidenceKernelIO, path: "/watched/note.txt", weight: 35},
-		{name: "Linux recycled PID", evidence: plane.FileAccessEvidenceKernelIO, path: "/watched/note.txt",
+		{name: "Linux verified I/O", evidence: plane.FileAccessEvidenceKernelIO, path: kernelPath, weight: 35},
+		{name: "Linux recycled PID", evidence: plane.FileAccessEvidenceKernelIO, path: kernelPath,
 			changeRead: func(read *plane.Event) { read.StartNS++ }},
 		{name: "Windows audited path", evidence: plane.FileAccessEvidenceAuditPath, path: "C:\\Users\\test\\File.txt", weight: 21},
 		{name: "Windows different SID", evidence: plane.FileAccessEvidenceAuditPath, path: "C:\\Users\\test\\File.txt",

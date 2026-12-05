@@ -51,7 +51,7 @@ func (h *hostPlane) observeFileDrop(event plane.Event) {
 		return
 	}
 	key, ok := qualifiedFileDropKey(event, lineage)
-	if !ok || (!h.fileDropBrokered && h.worktrees.Contains(event)) {
+	if !ok || (!h.fileDropBrokered && h.worktrees.Suppresses(event)) {
 		return
 	}
 	h.mu.Lock()
@@ -125,6 +125,8 @@ func qualifiedFileDropKey(event plane.Event, lineage fileDropLineage) (fileDropK
 			return key, false
 		}
 		key.uid, key.device, key.inode = *event.UID, event.FileDevice, event.FileInode
+		// Require the same pathname as an additional guard against reuse
+		// of a device and inode after a file is removed.
 		key.path = sha256.Sum256([]byte(event.Path))
 	default:
 		return key, false

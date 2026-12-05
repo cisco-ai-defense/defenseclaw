@@ -53,14 +53,7 @@ func TestExternalFileDropLiveLinux(t *testing.T) {
 	if err := os.Chmod(scratch, 0o711); err != nil {
 		t.Fatal(err)
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	actor := filepath.Join(scratch, "codex")
-	if err := os.Link(exe, actor); err != nil {
-		t.Fatal(err)
-	}
+	actor := copyLinuxFileDropActor(t, scratch, 0o755)
 	home := filepath.Join(scratch, "home")
 	if err := os.MkdirAll(filepath.Join(home, ".docker"), 0o700); err != nil {
 		t.Fatal(err)

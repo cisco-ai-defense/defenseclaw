@@ -696,6 +696,14 @@ def test_grant_confirmed_runs_exactly_the_planned_commands(monkeypatch):
     assert ran == cmd_agent._linux_grant_commands("/usr/bin/true", False)
 
 
+@pytest.mark.parametrize(("configured", "enabled"), [("false", False), ("true", True)])
+def test_file_drop_detection_reads_quoted_booleans(configured, enabled):
+    from defenseclaw.config import _merge_ai_runtime
+
+    runtime = _merge_ai_runtime({"enable_file_drop_detection": configured})
+    assert runtime.enable_file_drop_detection is enabled
+
+
 def test_runtime_dataclass_matches_the_closed_schema():
     """Every runtime key the CLI models is one a config can carry, and back.
 

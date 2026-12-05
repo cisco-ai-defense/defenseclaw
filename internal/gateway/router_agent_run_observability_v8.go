@@ -139,6 +139,7 @@ func (r *EventRouter) emitAgentRunObservationV8(
 		return agentRunObservationDuplicate
 	}
 	if lifecycleService != nil {
+		r.rememberAgentRunTopologyLocked(observation.topology, now)
 		// This is accepted source evidence regardless of whether a destination
 		// accepts the canonical log. The sensor also deduplicates the stable
 		// source occurrence if canonical emission has to retry.
@@ -235,7 +236,9 @@ func (r *EventRouter) emitAgentRunObservationV8(
 		return emission
 	}
 	r.insertAgentRunObservationLocked(observation.key, now)
-	r.rememberAgentRunTopologyLocked(observation.topology, now)
+	if lifecycleService == nil {
+		r.rememberAgentRunTopologyLocked(observation.topology, now)
+	}
 	r.rememberAgentRunExecutionLocked(observation, now)
 	r.agentRunObservationMu.Unlock()
 	return emission

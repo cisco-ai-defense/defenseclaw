@@ -199,6 +199,7 @@ func launchWindowsFileDropActor(t *testing.T, ctx context.Context, executable, p
 	}
 	output, err := cmd.StdoutPipe()
 	if err != nil {
+		_ = input.Close()
 		t.Fatal(err)
 	}
 	if err := cmd.Start(); err != nil {

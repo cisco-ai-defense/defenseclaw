@@ -128,7 +128,9 @@ func startFanotifyHalf(ctx context.Context, homes []string, fileDrop bool, roots
 		return nil, err
 	}
 	half.startFanotifyReaders(ctx)
-	return halfSource{linuxSource: half, cancel: cancel}, nil
+	// A running temp-only half still carries the ordinary fanotify error for
+	// coverage reporting. startFiles keeps any returned half active.
+	return halfSource{linuxSource: half, cancel: cancel}, err
 }
 
 // NewTetragonSource returns the managed Linux helper's Plane C source. It is

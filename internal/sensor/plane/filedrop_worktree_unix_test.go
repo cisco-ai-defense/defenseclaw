@@ -9,9 +9,23 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
+
+func TestFileDropWorktreeBackoffWithholdsEvidence(t *testing.T) {
+	t.Parallel()
+	worktrees := FileDropWorktrees{retryAfter: time.Now().Add(time.Minute)}
+	uid := 1001
+	event := Event{
+		Path: filepath.Join(t.TempDir(), "fixture"), UID: &uid,
+		FileAccess: FileAccessRead, FileDevice: 1, FileInode: 2,
+	}
+	if !worktrees.Suppresses(event) {
+		t.Fatal("an unfinished worktree lookup admitted file-drop evidence")
+	}
+}
 
 func TestFileDropWorktreeRequiresOwnedMetadata(t *testing.T) {
 	t.Parallel()

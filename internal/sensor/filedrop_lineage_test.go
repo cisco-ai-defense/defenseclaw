@@ -4,6 +4,8 @@
 package sensor
 
 import (
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -25,6 +27,7 @@ func TestFileDropNativeLineageAcrossExecutionClocks(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		siblings bool
+		gap      bool
 		edit     func(*[]procprobe.Process, *plane.Event)
 		want     bool
 	}{
@@ -43,6 +46,15 @@ func TestFileDropNativeLineageAcrossExecutionClocks(t *testing.T) {
 			*processes = (*processes)[1:]
 			(*processes)[0].PPID = 1
 			(*processes)[1].PPID = 1
+		}},
+		{name: "same session after ownership gap and reparenting", siblings: true, gap: true, edit: func(processes *[]procprobe.Process, read *plane.Event) {
+			*processes = (*processes)[1:2]
+			(*processes)[0].PPID = 1
+			read.PID++
+			*processes = append(*processes, procprobe.Process{
+				PID: read.PID, PPID: writer, Name: "sh", EffectiveUID: read.UID,
+				StartedAt: base.Add(time.Second), NativeStartTicks: read.NativeStartTicks,
+			})
 		}},
 		{name: "no native reader row", edit: func(processes *[]procprobe.Process, _ *plane.Event) {
 			*processes = (*processes)[:2]
@@ -82,7 +94,7 @@ func TestFileDropNativeLineageAcrossExecutionClocks(t *testing.T) {
 			previous := newNativeFileDropSnapshot(processes, nil)
 			host.nativeFileDrops.Store(previous)
 			write := plane.Event{
-				Kind: plane.KindFileAccess, PID: writer, Path: "/tmp/approved/file",
+				Kind: plane.KindFileAccess, PID: writer, Path: filepath.Join(t.TempDir(), "file"),
 				At: base.Add(time.Second), StartNS: base.UnixNano(), NativeStartTicks: 110, UID: &uid,
 				FileAccess: plane.FileAccessWrite, FileAccessEvidence: plane.FileAccessEvidenceKernelIO,
 				FileDevice: 1, FileInode: 2,
@@ -95,13 +107,29 @@ func TestFileDropNativeLineageAcrossExecutionClocks(t *testing.T) {
 			read.PID, read.NativeStartTicks = reader, 120
 			read.FileAccess = plane.FileAccessRead
 			read.At = base.Add(2 * time.Second)
+			if tc.gap {
+				unverified := slices.Clone(processes[:2])
+				for i := range unverified {
+					unverified[i].EffectiveUID = nil
+					unverified[i].NativeStartTicks = 0
+				}
+				previous = newNativeFileDropSnapshot(unverified, previous)
+				host.nativeFileDrops.Store(previous)
+				if _, ok := host.fileDropLineage(writer, ""); ok {
+					t.Fatal("an unverified poll made the writer eligible for attribution")
+				}
+			}
 			if tc.edit != nil {
 				tc.edit(&processes, &read)
 			}
 			host.nativeFileDrops.Store(newNativeFileDropSnapshot(processes, previous))
 			if tc.siblings {
-				lineage, ok := host.fileDropLineage(reader, "")
-				if !ok || lineage.RootPID != reader || lineage.session.pid != writerRoot {
+				lineage, ok := host.fileDropLineage(read.PID, "")
+				root := reader
+				if tc.gap {
+					root = writer
+				}
+				if !ok || lineage.RootPID != root || lineage.session.pid != writerRoot {
 					t.Fatal("reparented reader did not retain its original session")
 				}
 			}

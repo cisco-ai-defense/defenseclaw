@@ -36,13 +36,16 @@ type nativeFileDropIdentity struct {
 	uid   int
 }
 
-// nativeFileDropSnapshot contains observations from one Linux process poll.
-// Tetragon identifies executable images and reports execution time. Neither
-// can establish a procfs birth. Keep this lineage independent of those
-// observations, and discard it when the next poll cannot verify it.
+type nativeFileDropAnchor struct {
+	identity nativeFileDropIdentity
+	session  fileDropSession
+}
+
+// The tracker admits only identities verified by the current Linux poll.
+// Anchors remember the last verified session for still-visible processes.
 type nativeFileDropSnapshot struct {
 	identities map[int]nativeFileDropIdentity
-	sessions   map[int]fileDropSession
+	anchors    map[int]nativeFileDropAnchor
 	lineage    *agentchain.Tracker
 }
 
@@ -76,30 +79,30 @@ func newNativeFileDropSnapshot(processes []procprobe.Process, previous *nativeFi
 	}
 	tracker := agentchain.NewTracker()
 	tracker.ObserveProcessTable(rows)
-	sessions := make(map[int]fileDropSession)
+	anchors := make(map[int]nativeFileDropAnchor)
 	if previous != nil {
-		for pid, session := range previous.sessions {
-			if identities[pid] == previous.identities[pid] {
-				sessions[pid] = session
+		for pid, anchor := range previous.anchors {
+			if identity, seen := identities[pid]; seen && (identity.ticks == 0 || identity == anchor.identity) {
+				anchors[pid] = anchor
 			}
 		}
 	}
 	// Preserve session membership for a still-verified actor when a parent
 	// exits or the actor is reparented. A reused PID learns a fresh session.
 	for _, row := range rows {
-		if _, anchored := sessions[row.PID]; anchored {
+		if _, anchored := anchors[row.PID]; anchored {
 			continue
 		}
 		if lineage, ok := tracker.Lineage(row.PID, ""); ok {
 			pid := lineage.SessionRoot.PID
-			session, anchored := sessions[pid]
-			if !anchored {
-				session = fileDropSession{pid: pid, ticks: identities[pid].ticks}
+			session := fileDropSession{pid: pid, ticks: identities[pid].ticks}
+			if anchor, anchored := anchors[pid]; anchored {
+				session = anchor.session
 			}
-			sessions[row.PID] = session
+			anchors[row.PID] = nativeFileDropAnchor{identity: identities[row.PID], session: session}
 		}
 	}
-	return &nativeFileDropSnapshot{identities: identities, sessions: sessions, lineage: tracker}
+	return &nativeFileDropSnapshot{identities: identities, anchors: anchors, lineage: tracker}
 }
 
 func (h *hostPlane) fileDropLineage(pid int, execID string) (fileDropLineage, bool) {
@@ -127,6 +130,6 @@ func (h *hostPlane) fileDropLineage(pid int, execID string) (fileDropLineage, bo
 	lineage.ActorInstance.ID = actor.ticks
 	return fileDropLineage{
 		Lineage: lineage, actorTicks: actor.ticks, rootTicks: root.ticks,
-		sessionRootTicks: session.ticks, session: snapshot.sessions[pid],
+		sessionRootTicks: session.ticks, session: snapshot.anchors[pid].session,
 	}, true
 }

@@ -63,6 +63,8 @@ Supported connector hooks and OpenClaw events can report agent and subagent tran
 
 Select Plane C and set `ai_discovery.runtime.enable_file_drop_detection` to `true`. DefenseClaw looks for a write followed by read evidence from a different agent session under the same OS account. The signal appears on the reader’s finding and omits the file path and contents. On macOS and Linux, verified Git worktree metadata suppresses the signal for ordinary project files.
 
+On macOS and Linux, both events must have the same pathname and file identity. Different hard-link names are tracked separately. A worktree lookup that times out also withholds file-drop evidence.
+
 | Platform | Evidence and requirements |
 | --- | --- |
 | macOS | Endpoint Security matches an actual write to a later read-only open of the same regular file. The open records read intent. An agent already running at startup needs a process snapshot with a verified effective UID and native start time. |

@@ -454,7 +454,7 @@ func (s *Server) serveEvents(ctx context.Context, conn net.Conn, request Request
 			if !ok {
 				return
 			}
-			if request.Op == OpEventsWithFileAccess && worktrees.Contains(event) {
+			if request.Op == OpEventsWithFileAccess && worktrees.Suppresses(event) {
 				if event.Kind == plane.KindFileAccess {
 					continue
 				}

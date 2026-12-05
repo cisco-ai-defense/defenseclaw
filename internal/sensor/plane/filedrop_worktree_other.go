@@ -8,4 +8,4 @@ package plane
 // FileDropWorktrees is a no-op for sources using Windows path corroboration.
 type FileDropWorktrees struct{}
 
-func (*FileDropWorktrees) Contains(Event) bool { return false }
+func (*FileDropWorktrees) Suppresses(Event) bool { return false }

@@ -7,10 +7,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -30,7 +32,8 @@ const linuxFileDropSmokePayload = "isolated DefenseClaw test fixture\n"
 // on its ipc/s socket. Create home/.docker before starting the helper.
 // To also verify the opt-in temp scope, set DC_TEST_FILE_DROP_TEMP_DIR to
 // a private /tmp directory configured in the helper's --file-drop-roots.
-// DC_TEST_FILE_DROP_GIT_DIR can name a separate authorized /tmp Git worktree.
+// DC_TEST_FILE_DROP_GIT_DIR can name the home/.aws credential root prepared
+// as a Git worktree before the helper starts.
 // DC_TEST_FILE_DROP_RUNTIME_DIR can name a private directory under /run/user.
 func TestManagedLinuxFileDropLive(t *testing.T) {
 	root := os.Getenv("DC_TEST_FILE_DROP_DIR")
@@ -55,13 +58,11 @@ func TestManagedLinuxFileDropLive(t *testing.T) {
 		Acquirer:     helper,
 	}
 	tempDir, gitDir := os.Getenv("DC_TEST_FILE_DROP_TEMP_DIR"), os.Getenv("DC_TEST_FILE_DROP_GIT_DIR")
-	for _, directory := range []string{tempDir, gitDir} {
-		if directory != "" && (filepath.Dir(directory) != "/tmp" || filepath.Clean(directory) != directory) {
-			t.Fatal("the supplemental smoke roots must be immediate children of /tmp")
-		}
+	if tempDir != "" && (filepath.Dir(tempDir) != "/tmp" || filepath.Clean(tempDir) != tempDir) {
+		t.Fatal("the supplemental smoke root must be an immediate child of /tmp")
 	}
-	if gitDir != "" && (tempDir == "" || gitDir == tempDir) {
-		t.Fatal("the Git smoke requires separate Git and non-Git temp directories")
+	if gitDir != "" && gitDir != filepath.Join(root, "home", ".aws") {
+		t.Fatal("the Git smoke requires a worktree at the watched home/.aws root")
 	}
 	runtimeDir := os.Getenv("DC_TEST_FILE_DROP_RUNTIME_DIR")
 	userRuntime := filepath.Join("/run/user", strconv.Itoa(os.Geteuid()))
@@ -79,63 +80,104 @@ func TestManagedLinuxFileDropLive(t *testing.T) {
 		t.Fatalf("managed fanotify file identity unavailable: %v %v", service.hostPlaneStartErr, coverage.Limitations)
 	}
 	if os.Getenv("DC_TEST_FILE_DROP_EXPECT_HIDDEN_TEMP") == "1" {
-		partial := false
-		for _, limitation := range coverage.Limitations {
-			partial = partial || strings.Contains(limitation, "could not safely mark all configured private temp directories")
+		want := "scoped file-drop fanotify is unavailable for configured private temp directories"
+		if runtimeDir != "" {
+			want = "scoped file-drop fanotify could not safely mark all configured private temp directories"
 		}
-		if !partial {
-			t.Fatal("the helper did not report partial scope for the hidden host temp directory")
+		if !slices.Contains(coverage.Limitations, want) {
+			t.Fatalf("coverage limitations = %v, want %q", coverage.Limitations, want)
 		}
 		t.Log("PrivateTmp-hidden host temp directory is reported as unavailable")
 	}
-	executable := copyLinuxFileDropActor(t, root)
+	executable := copyLinuxFileDropActor(t, root, 0o700)
 	t.Run("credential_root", func(t *testing.T) {
-		runLinuxFileDropScenario(t, service, executable, filepath.Join(root, "home", ".docker"), true)
+		runLinuxFileDropScenario(t, service, executable, filepath.Join(root, "home", ".docker"))
 	})
-	var gitReader int
 	if gitDir != "" && !t.Run("git_worktree", func(t *testing.T) {
-		gitReader = runLinuxFileDropScenario(t, service, executable, gitDir, false)
+		verifyManagedLinuxGitFileDrop(t, helper, executable, gitDir)
 	}) {
 		return
 	}
 	// A subsequent handoff confirms the same broker still delivers file-drop
 	// findings for an authorized directory outside a Git worktree.
 	if tempDir != "" && !t.Run("private_temp_root", func(t *testing.T) {
-		runLinuxFileDropScenario(t, service, executable, tempDir, true)
+		runLinuxFileDropScenario(t, service, executable, tempDir)
 	}) {
 		return
 	}
-	if gitReader != 0 {
-		gitDigest := sha256.Sum256([]byte(filepath.Join(gitDir, linuxFileDropSmokeFilename)))
-		service.hostPlane.mu.Lock()
-		gitWrite := false
-		for key := range service.hostPlane.fileDrops {
-			gitWrite = gitWrite || key.path == gitDigest
-		}
-		service.hostPlane.mu.Unlock()
-		if gitWrite {
-			t.Fatal("the file-drop detector accepted a Git worktree write")
-		}
-		for _, finding := range service.Poll(ctx).Findings {
-			if finding.PID != gitReader {
-				continue
-			}
-			for _, signal := range finding.Signals {
-				if signal.ID == "agent_shared_channel_use_local" {
-					t.Fatal("the file-drop detector reported the Git worktree reader")
-				}
-			}
-		}
-		t.Log("the actual Git worktree handoff produced no file-drop finding")
-	}
 	if runtimeDir != "" {
 		t.Run("private_runtime_root", func(t *testing.T) {
-			runLinuxFileDropScenario(t, service, executable, runtimeDir, true)
+			runLinuxFileDropScenario(t, service, executable, runtimeDir)
 		})
 	}
 }
 
-func runLinuxFileDropScenario(t *testing.T, service *Service, executable, root string, wantFinding bool) int {
+func verifyManagedLinuxGitFileDrop(t *testing.T, helper acquire.Acquirer, executable, root string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	source := helper.PlaneSource(nil)
+	capture, ok := source.(plane.FileDropSource)
+	if !ok {
+		t.Fatal("the helper source cannot request file-drop evidence")
+	}
+	capture.EnableFileDropAccess()
+	if err := source.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	if !source.Coverage().FileDropAccess {
+		t.Fatal("the Git fixture stream did not enable file-drop acquisition")
+	}
+
+	writerPID, writer := startLinuxFileDropActor(t, ctx, executable, root, "write")
+	readerPID, reader := startLinuxFileDropActor(t, ctx, executable, root, "read")
+	writer.access(t)
+	reader.access(t)
+	path := filepath.Join(root, linuxFileDropSmokeFilename)
+
+	// Keep both actors alive. A later ordinary write from the same
+	// fanotify group acknowledges that the helper drained the fixture
+	// events, including the read that is suppressed from the wire.
+	barrier, err := os.CreateTemp(root, "file-drop-barrier-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(barrier.Name())
+	_, writeErr := io.WriteString(barrier, linuxFileDropSmokePayload)
+	if err := errors.Join(writeErr, barrier.Close()); err != nil {
+		t.Fatal(err)
+	}
+	var wrote, read bool
+	for {
+		select {
+		case <-ctx.Done():
+			t.Fatal("the helper did not acknowledge both worktree actors and the later write")
+		case event, ok := <-source.Events():
+			if !ok {
+				t.Fatal("the helper stream ended before the worktree check")
+			}
+			if event.Source != "" && event.Source != plane.SourceFanotify {
+				continue
+			}
+			if event.Path == path && (event.PID == writerPID || event.PID == readerPID) {
+				if event.FileAccess != "" {
+					t.Fatal("the helper returned file-drop evidence for the Git worktree")
+				}
+				wrote = wrote || event.PID == writerPID && event.Kind == plane.KindFileWrite
+				read = read || event.PID == readerPID && event.Kind == plane.KindFileRead
+			}
+			if event.Path == barrier.Name() && event.PID == os.Getpid() && event.Kind == plane.KindFileWrite {
+				if !wrote || !read {
+					t.Fatal("the helper reached the later write without observing both worktree actors")
+				}
+				return
+			}
+		}
+	}
+}
+
+func runLinuxFileDropScenario(t *testing.T, service *Service, executable, root string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -157,10 +199,6 @@ func runLinuxFileDropScenario(t *testing.T, service *Service, executable, root s
 		t.Fatal("managed process poll did not establish two distinct owned sessions")
 	}
 	writer.access(t)
-	if !wantFinding {
-		reader.access(t)
-		return readerPID
-	}
 	path := filepath.Join(root, linuxFileDropSmokeFilename)
 	pathDigest := sha256.Sum256([]byte(path))
 	if !awaitLinuxFileDrop(t, ctx, func() bool {
@@ -198,7 +236,6 @@ func runLinuxFileDropScenario(t *testing.T, service *Service, executable, root s
 		t.Fatal("managed helper did not produce a reader-side file-drop finding")
 	}
 	t.Log("fanotify and the managed helper produced a redacted reader-side file-drop finding")
-	return readerPID
 }
 
 func awaitLinuxFileDrop(t *testing.T, ctx context.Context, observe func() bool) bool {
@@ -217,7 +254,7 @@ func awaitLinuxFileDrop(t *testing.T, ctx context.Context, observe func() bool) 
 	return false
 }
 
-func copyLinuxFileDropActor(t *testing.T, root string) string {
+func copyLinuxFileDropActor(t *testing.T, root string, mode os.FileMode) string {
 	t.Helper()
 	executable, err := os.Executable()
 	if err != nil {
@@ -234,9 +271,9 @@ func copyLinuxFileDropActor(t *testing.T, root string) string {
 		t.Fatal(err)
 	}
 	_, copyErr := io.Copy(output, source)
-	closeErr := output.Close()
-	if copyErr != nil || closeErr != nil {
-		t.Fatalf("prepare Linux smoke actor: %v %v", copyErr, closeErr)
+	modeErr := output.Chmod(mode)
+	if err := errors.Join(copyErr, modeErr, output.Close()); err != nil {
+		t.Fatalf("prepare Linux smoke actor: %v", err)
 	}
 	return target
 }

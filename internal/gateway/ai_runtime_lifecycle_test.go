@@ -232,6 +232,70 @@ func TestAIRuntimeOpenClawLifecycleWithoutObservabilityBinding(t *testing.T) {
 	}
 }
 
+func TestAIRuntimeOpenClawParentTopologyWithoutEmitter(t *testing.T) {
+	t.Parallel()
+	service := newRuntimeLifecycleSensor(t)
+	router := NewEventRouter(nil, nil, nil, false)
+	router.runtimeLifecycleSource = func() *sensor.Service { return service }
+	parent := agentStreamEnvelope{
+		RunID: "parent-run", Stream: "lifecycle", SessionKey: "agent:parent:main",
+		SessionID: "parent-session", AgentID: "parent-agent", Seq: 1, Ts: 1_800_000_000_000,
+	}
+	child := agentStreamEnvelope{
+		RunID: "child-run", Stream: "lifecycle", SessionKey: "agent:child:subagent:child-1",
+		SessionID: "child-session", AgentID: "child-agent", Seq: 1, Ts: parent.Ts + 1,
+		ParentSessionKey: parent.SessionKey, ParentSessionID: parent.SessionID,
+	}
+	for _, frame := range []agentStreamEnvelope{parent, child} {
+		router.emitAgentRunObservationV8(frame, agentStreamData{Phase: "start"})
+	}
+	got := service.Snapshot().RuntimeVisibility.Lifecycle
+	if got == nil || len(got.Events) != 2 || got.Events[1].AgentID != child.AgentID ||
+		got.Events[1].ParentAgentID != parent.AgentID {
+		t.Fatalf("local lifecycle did not retain the source-backed parent: %+v", got)
+	}
+}
+
+func TestAIRuntimeOpenClawToolLifecycleWithFailedCorrelation(t *testing.T) {
+	service := newRuntimeLifecycleSensor(t)
+	store, err := audit.NewStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	router := NewEventRouter(nil, store, nil, false)
+	router.bindObservabilityV8Capabilities(fixedHookDecisionEmitter{}, nil)
+	router.runtimeLifecycleSource = func() *sensor.Service { return service }
+	at := time.Unix(1_800_000_000, 0).UTC()
+	call := ToolCallPayload{Tool: "fixture_tool", ID: "known-call", RunID: "known-run"}
+	observation := router.observeEventRouterToolCallV8(call, at, false)
+	if !router.rememberEventRouterToolCallV8(observation) {
+		t.Fatal("source tool call was not paired")
+	}
+	exit := 0
+	result := router.completeEventRouterToolCallV8(
+		ToolResultPayload{Tool: call.Tool, ID: call.ID, RunID: call.RunID, ExitCode: &exit}, at.Add(time.Second),
+	)
+	router.emitEventRouterToolTerminalV8(result)
+	if got := service.Snapshot().RuntimeVisibility.Lifecycle; got == nil || len(got.Events) != 2 {
+		t.Fatalf("correlation failure lost a source lifecycle transition: %+v", got)
+	}
+	// Replaying the same source transitions with a session filled by
+	// correlation must preserve the original occurrence count.
+	observation.meta.SessionID, result.meta.SessionID = "correlated-session", "correlated-session"
+	router.recordAIRuntimeTool(context.Background(), observation, false)
+	router.recordAIRuntimeTool(context.Background(), result, true)
+
+	got := service.Snapshot().RuntimeVisibility.Lifecycle
+	if got == nil || len(got.Events) != 2 || got.Events[0].Kind != "tool.started" ||
+		got.Events[1].Kind != "tool.finished" || got.Events[1].Status != "completed" ||
+		got.Events[0].InvocationID != call.ID || got.Events[1].InvocationID != call.ID {
+		t.Fatalf("unexpected lifecycle during correlation failure and replay: %+v", got)
+	}
+}
+
 func newRuntimeLifecycleSensor(t *testing.T) *sensor.Service {
 	t.Helper()
 	service, err := sensor.New(sensor.Options{

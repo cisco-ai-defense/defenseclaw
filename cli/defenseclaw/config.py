@@ -10084,7 +10084,7 @@ def _merge_ai_runtime(raw: dict[str, Any] | None) -> AIRuntimeConfig:
         min_risk_to_report=int(raw.get("min_risk_to_report", 0) or 0),
         planes=[str(v) for v in (raw.get("planes", []) or [])],
         enable_host_plane=bool(raw.get("enable_host_plane", False)),
-        enable_file_drop_detection=bool(raw.get("enable_file_drop_detection", False)),
+        enable_file_drop_detection=_coerce_bool(raw.get("enable_file_drop_detection", False)),
         file_drop_roots=[str(v) for v in (raw.get("file_drop_roots", []) or [])],
         dns_capture=bool(raw.get("dns_capture", False)),
         chain_window_min=int(raw.get("chain_window_min", 0) or 0),

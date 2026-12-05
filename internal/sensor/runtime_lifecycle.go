@@ -154,10 +154,14 @@ func normalizeRuntimeLifecycle(event *RuntimeLifecycleEvent) bool {
 }
 
 func (l *runtimeLifecycleLog) record(event RuntimeLifecycleEvent) {
-	key := sha256.Sum256([]byte(strings.Join([]string{
+	identity := []string{
 		event.Source, event.Kind, event.Connector, event.SessionID, event.RunID,
 		event.AgentID, event.InvocationID, event.OccurrenceID, strconv.Itoa(event.HarnessPID),
-	}, "\x00")))
+	}
+	if event.Source == "openclaw_stream" && strings.HasPrefix(event.Kind, "tool.") && event.OccurrenceID != "" {
+		identity = []string{event.Source, event.Kind, event.Connector, event.OccurrenceID}
+	}
+	key := sha256.Sum256([]byte(strings.Join(identity, "\x00")))
 	event.OccurrenceID = ""
 
 	l.mu.Lock()

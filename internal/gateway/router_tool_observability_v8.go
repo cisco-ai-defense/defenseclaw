@@ -95,6 +95,7 @@ func (r *EventRouter) observeEventRouterToolCallV8(
 	case eventRouterCorrelationFailed:
 		// A configured coordinator failed before export. The occurrence was
 		// not durably accepted, so fail closed and emit no orphan telemetry.
+		r.recordAIRuntimeTool(context.Background(), observation, false)
 	}
 	return observation
 }
@@ -151,9 +152,11 @@ func (r *EventRouter) completeEventRouterToolCallV8(
 		observation.result = boundedEventRouterToolContent(payload.Output)
 		observation.exitCode = cloneEventRouterExitCode(payload.ExitCode)
 		observation.finishedAt = finishedAt
+		if observation.sessionID == "" {
+			observation.sessionID = payload.SessionID
+		}
 		if observation.meta.SessionID == "" {
 			observation.meta.SessionID = payload.SessionID
-			observation.sessionID = payload.SessionID
 		}
 		if observation.meta.RunID == "" {
 			observation.meta.RunID = payload.RunID
@@ -185,6 +188,7 @@ func (r *EventRouter) emitEventRouterToolTerminalV8(observation generatedToolV8O
 		[]byte(observation.result),
 	)
 	if correlationState == eventRouterCorrelationFailed {
+		r.recordAIRuntimeTool(context.Background(), observation, true)
 		return
 	}
 	correlationContext := observation.correlationCtx

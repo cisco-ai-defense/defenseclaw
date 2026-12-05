@@ -122,6 +122,14 @@ func (r *EventRouter) recordAIRuntimeTool(ctx context.Context, observation gener
 	}
 	event, ok := runtimeLifecycleForRouterTool(observation, audit.EnvelopeFromContext(ctx).LogicalEventID, terminal)
 	if ok {
+		if event.InvocationID != "" {
+			// A source call can be replayed after audit correlation recovers.
+			// Its source identity is stable even if correlation fills a
+			// missing session ID in the projected event.
+			event.OccurrenceID = stableLLMEventID(
+				"openclaw-tool-lifecycle", runtimeLifecycleIdentifier(observation.sessionID), event.RunID, event.InvocationID,
+			)
+		}
 		service.RecordRuntimeLifecycle(event)
 	}
 }
@@ -136,7 +144,7 @@ func runtimeObservationForRouterTool(
 		meta: llmEventMeta{
 			SessionID: session, RunID: run, ToolID: id, ToolIDReported: id != "",
 		},
-		tool: tool, exitCode: exitCode, startedAt: at, finishedAt: at,
+		tool: tool, sessionID: session, exitCode: exitCode, startedAt: at, finishedAt: at,
 	}
 }
 

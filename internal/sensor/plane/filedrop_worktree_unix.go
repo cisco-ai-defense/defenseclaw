@@ -47,9 +47,10 @@ type FileDropWorktrees struct {
 	retryAfter  time.Time
 }
 
-// Contains reports an enclosing same-account worktree. Path must come from
-// the scoped event source. File-drop detection does not inspect payload files.
-func (w *FileDropWorktrees) Contains(event Event) bool {
+// Suppresses reports whether an enclosing same-account worktree or an
+// incomplete lookup should withhold file-drop evidence. Path must come from
+// the scoped event source. The lookup only inspects Git metadata.
+func (w *FileDropWorktrees) Suppresses(event Event) bool {
 	if event.FileAccess == "" || event.UID == nil || *event.UID <= 0 || event.FileDevice == 0 ||
 		event.FileInode == 0 || len(event.Path) > 4096 ||
 		!filepath.IsAbs(event.Path) || filepath.Clean(event.Path) != event.Path {
@@ -61,14 +62,14 @@ func (w *FileDropWorktrees) Contains(event Event) bool {
 		return entry.contains
 	}
 	if now.Before(w.retryAfter) {
-		return false
+		return true
 	}
 	slots := worktreeLookupSlots()
 	select {
 	case slots <- struct{}{}:
 	default:
 		w.retryAfter = now.Add(worktreeCacheTTL)
-		return false
+		return true
 	}
 	lookup := make(chan bool, 1)
 	go func() {
@@ -82,7 +83,7 @@ func (w *FileDropWorktrees) Contains(event Event) bool {
 	case contains = <-lookup:
 	case <-timer.C:
 		w.retryAfter = now.Add(worktreeCacheTTL)
-		return false
+		return true
 	}
 	if w.directories == nil || len(w.directories) >= worktreeCacheCap {
 		w.directories = make(map[worktreeDirectory]worktreeCacheEntry)
