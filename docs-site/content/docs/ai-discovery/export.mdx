@@ -43,21 +43,20 @@ With `ai_discovery` on, the gateway sends an inventory of the endpoint after eac
 
 ### MCP tools
 
-The MCP inventory includes each server's tools as `mcp_tool` components, by name only (no descriptions, schemas, arguments or results).
+The MCP inventory sends configured server listings and authenticated runtime observations as separate `mcp_tool` collections. Both contain names only: descriptions, schemas, arguments and results stay on the endpoint.
 
 | Source | Where the names come from |
 | --- | --- |
 | `advertised` | The `tools/list` request of the MCP admission scan, kept even when the scan reports no findings. No extra probe is made |
-| `observed` | MCP tools that authenticated agent hooks saw called at runtime |
+| `observed` | MCP tools that authenticated agent hooks saw called at runtime. These records do not require a configured parent |
 
-- Each tool carries its parent server's component ID, the source and the UTC observation time.
-- At most 256 advertised and 256 observed names per server. Past that, new names are rejected and the collection stays partial; existing names are never evicted.
-- Names are kept in local SQLite across gateway restarts until a complete refresh retires the server alias. A completed empty listing clears advertised names; an incomplete one gives a local partial diagnostic.
+- Advertised rows carry the configured server component ID. Observed rows carry the connector, verified user identity when available, and runtime server name. AI Defense correlates the separate records by tenant, device name, agent identity and runtime server name.
+- Each configured server retains at most 256 advertised names. Each connector, user and runtime-server group retains at most 256 observed names, with at most 256 groups. Past a limit, new entries are rejected and the affected collection stays partial; existing entries are never evicted.
+- Names are kept in local SQLite across gateway restarts. A completed empty listing clears advertised names; an incomplete listing gives a local partial diagnostic. Configured-server refreshes retire advertised evidence only and do not remove authenticated runtime observations.
 - An observed tool stays diagnostic until SQLite confirms its write; a failed write is retried later without delaying the hook.
-- A server alias that is ambiguous across user profiles is not attributed to either profile.
 - Advertised tools come from the watcher's admission scans. With `gateway.watcher.enabled` off, a server lists only the tools of earlier scans, and a server never scanned is sent with none. With the watcher on, a server not listed yet keeps the collection partial for up to 15 minutes.
 - The tool inventory is sent with the endpoint inventory on per-user and standalone enterprise installs with `ai_discovery` on.
-- The `defenseclaw.inventory.mcp_tool_events` counter separates listing, call observation and export with fixed outcome and reason labels (including `parent_unavailable`). It never uses a tool name, URL, error text or argument as a label.
+- The `defenseclaw.inventory.mcp_tool_events` counter separates listing, call observation and export with fixed outcome and reason labels. It never uses a tool name, URL, error text or argument as a label.
 
 ## Skill inventory
 
