@@ -28,7 +28,7 @@ type boxLayout struct {
 // the partial tree and hold remain for explicit recovery rather than making
 // an uncertain name available to another backend.
 func (r *Runtime) prepareLayout(id string) (boxLayout, error) {
-	if !validBoxID(id) || !noLinkedComponents(r.boxRoot) ||
+	if !validBoxID(id) || !r.hasCreatingID(id) || !noLinkedComponents(r.boxRoot) ||
 		safefile.ValidatePrivateDirectory(filepath.Dir(r.boxRoot)) != nil {
 		return boxLayout{}, errors.New("box layout: root parent is not private")
 	}
@@ -67,7 +67,7 @@ func (r *Runtime) prepareLayout(id string) (boxLayout, error) {
 // before either output changes. The durable creating record remains held if
 // a later write fails, so no partial pair can start another sandbox.
 func (r *Runtime) writeRendered(id string, rendered compile.Rendered) error {
-	if !validBoxID(id) || len(rendered.TOML) == 0 || len(rendered.Policy) == 0 ||
+	if !validBoxID(id) || !r.hasCreatingID(id) || len(rendered.TOML) == 0 || len(rendered.Policy) == 0 ||
 		len(rendered.TOML) > 16<<20 || len(rendered.Policy) > 16<<20 {
 		return errors.New("box layout: rendered policy is unavailable or too large")
 	}

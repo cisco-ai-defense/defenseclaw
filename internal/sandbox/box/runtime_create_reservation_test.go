@@ -23,6 +23,10 @@ func TestBoxCreateReservationIsDurableBeforeLaunch(t *testing.T) {
 	if err != nil || reserved == nil || r.Holds(rec.Name) != backend.Held {
 		t.Fatalf("creation name was not reserved: %v", err)
 	}
+	reserved.Name = "mutated-view"
+	if r.Holds(rec.Name) != backend.Held || r.Holds("mutated-view") != backend.NotHeld {
+		t.Fatal("returned creation view mutated the live name hold")
+	}
 	loaded := store.loadAll()
 	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].ID != rec.ID ||
 		loaded.records[0].Phase != "creating" {
@@ -37,6 +41,19 @@ func TestBoxCreateReservationIsDurableBeforeLaunch(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(store.dir, "beta.json")); !os.IsNotExist(err) {
 		t.Fatalf("duplicate id published another record: %v", err)
+	}
+	if err := os.Mkdir(r.boxRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(r.boxRoot, "bx-000000000004"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.reserveCreatingRecord(testRecord("orphan", "bx-000000000004")); !sandboxapi.IsCode(err, sandboxapi.CodeConflict) {
+		t.Fatalf("orphan Box layout id was reused: %v", err)
+	}
+	r.failed["damaged"] = true
+	if _, err := r.reserveCreatingRecord(testRecord("gamma", "bx-000000000003")); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
+		t.Fatalf("unreadable Box record allowed a new id: %v", err)
 	}
 }
 

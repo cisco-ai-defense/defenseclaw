@@ -20,6 +20,12 @@ func TestBoxLayoutKeepsAgentAndPrivateStateOutsideTrustedView(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := "bx-000000000001"
+	if _, err := r.prepareLayout(id); err == nil {
+		t.Fatal("unreserved Box id got a layout")
+	}
+	if _, err := r.reserveCreatingRecord(testRecord("alpha", id)); err != nil {
+		t.Fatal(err)
+	}
 	layout, err := r.prepareLayout(id)
 	if err != nil {
 		t.Fatal(err)
@@ -47,6 +53,13 @@ func TestBoxLayoutRefusesLinkedOrPublicRoot(t *testing.T) {
 		t.Run(damage, func(t *testing.T) {
 			store := testRecordStore(t)
 			root := filepath.Join(store.dataDir, "sandbox", "box")
+			r, err := New(Options{DataDir: store.dataDir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.reserveCreatingRecord(testRecord("alpha", "bx-000000000001")); err != nil {
+				t.Fatal(err)
+			}
 			if damage == "linked" {
 				target := filepath.Join(store.dataDir, "other")
 				if err := os.Mkdir(target, 0o700); err != nil {
@@ -56,10 +69,6 @@ func TestBoxLayoutRefusesLinkedOrPublicRoot(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else if err := os.Chmod(filepath.Dir(root), 0o777); err != nil {
-				t.Fatal(err)
-			}
-			r, err := New(Options{DataDir: store.dataDir})
-			if err != nil {
 				t.Fatal(err)
 			}
 			if _, err := r.prepareLayout("bx-000000000001"); err == nil {
@@ -79,6 +88,12 @@ func TestBoxRenderedFilesStayPrivateAndRefuseLinkedReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := "bx-000000000001"
+	if err := r.writeRendered(id, compile.Rendered{TOML: "[box]\n", Policy: "permit true\n"}); err == nil {
+		t.Fatal("unreserved Box id got rendered inputs")
+	}
+	if _, err := r.reserveCreatingRecord(testRecord("alpha", id)); err != nil {
+		t.Fatal(err)
+	}
 	layout, err := r.prepareLayout(id)
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +110,11 @@ func TestBoxRenderedFilesStayPrivateAndRefuseLinkedReplacement(t *testing.T) {
 			t.Fatalf("rendered file %s is not private: %v, %v", filepath.Base(path), info, err)
 		}
 	}
+	r.records["alpha"].Phase = "stopped"
+	if err := r.writeRendered(id, compile.Rendered{TOML: "changed", Policy: "changed"}); err == nil {
+		t.Fatal("a stopped Box accepted a partial policy replacement")
+	}
+	r.records["alpha"].Phase = "creating"
 	outside := filepath.Join(store.dataDir, "outside")
 	if err := os.WriteFile(outside, []byte("untouched"), 0o600); err != nil {
 		t.Fatal(err)

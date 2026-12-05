@@ -50,7 +50,7 @@ func (r *Runtime) List(ctx context.Context) ([]sandboxapi.Sandbox, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.unavailable || r.uncertainLaunch || len(r.failed) != 0 {
+	if r.closing || r.unavailable || r.uncertainLaunch || len(r.failed) != 0 {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box records cannot be read safely")
 	}
 	out := make([]sandboxapi.Sandbox, 0, len(r.records))
@@ -69,7 +69,7 @@ func (r *Runtime) Get(ctx context.Context, name string) (*sandboxapi.Sandbox, er
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.unavailable || r.uncertainLaunch || r.failed[name] {
+	if r.closing || r.unavailable || r.uncertainLaunch || r.failed[name] {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box records cannot be read safely")
 	}
 	if rec := r.records[name]; rec != nil {

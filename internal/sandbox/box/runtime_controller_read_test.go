@@ -53,4 +53,10 @@ func TestBoxControllerReadKeepsDamagedRecordsOutOfRouterFallback(t *testing.T) {
 	if got, err := r.List(ctx); got != nil || !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
 		t.Fatalf("uncertain Box scope = %v, %v", got, err)
 	}
+	r.uncertainLaunch = false
+	delete(r.failed, "damaged")
+	r.closing = true
+	if got, err := r.Get(ctx, "zeta"); got != nil || !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
+		t.Fatalf("closing Box runtime read = %v, %v", got, err)
+	}
 }

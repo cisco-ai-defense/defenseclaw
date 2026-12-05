@@ -10,6 +10,8 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -161,14 +163,14 @@ func (r *Runtime) CreateName(req sandboxapi.CreateRequest) (string, error) {
 // or opens a credential route. A failed publication may have reached disk,
 // so the runtime becomes unavailable rather than freeing an uncertain name.
 func (r *Runtime) reserveCreatingRecord(requested *record) (*record, error) {
-	if requested == nil || !requested.valid(requested.Name) || requested.Phase != "creating" ||
+	if requested == nil || !requested.valid(requested.Name) || !validBoxID(requested.ID) || requested.Phase != "creating" ||
 		requested.ScopeNonce != "" || requested.ScopeInvocation != "" {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "invalid Box creation record")
 	}
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
 	r.mu.Lock()
-	if r.closing || r.unavailable || r.uncertainLaunch {
+	if r.closing || r.unavailable || r.uncertainLaunch || len(r.failed) != 0 {
 		r.mu.Unlock()
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box records cannot be read safely")
 	}
@@ -182,16 +184,42 @@ func (r *Runtime) reserveCreatingRecord(requested *record) (*record, error) {
 			return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "Box sandbox id is already reserved")
 		}
 	}
-	copy := *requested
-	r.records[copy.Name] = &copy
+	if !noLinkedComponents(r.boxRoot) {
+		r.mu.Unlock()
+		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box layout root cannot be read safely")
+	}
+	if _, err := os.Lstat(filepath.Join(r.boxRoot, requested.ID)); err == nil {
+		r.mu.Unlock()
+		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "Box sandbox id already has a layout")
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		r.mu.Unlock()
+		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box layout root cannot be read safely")
+	}
+	held := *requested
+	r.records[held.Name] = &held
 	r.mu.Unlock()
-	if err := r.store.save(&copy); err != nil {
+	if err := r.store.save(&held); err != nil {
 		r.mu.Lock()
 		r.unavailable = true
 		r.mu.Unlock()
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box creation intent could not be saved")
 	}
-	return &copy, nil
+	result := held
+	return &result, nil
+}
+
+func (r *Runtime) hasCreatingID(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closing || r.unavailable || r.uncertainLaunch || len(r.failed) != 0 {
+		return false
+	}
+	for _, rec := range r.records {
+		if rec.ID == id && rec.Phase == "creating" {
+			return true
+		}
+	}
+	return false
 }
 
 // Run owns the runtime lifetime. A daemon shutdown cannot return cleanly
