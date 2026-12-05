@@ -223,12 +223,14 @@ var sandboxSlotRegisteredOther = func(a *APIServer, ownUID int) (int, bool, erro
 		if reg.UID <= 0 {
 			continue
 		}
-		if !sandboxSlotRegistrationActive(reg, now) {
-			continue
-		}
+		// A stopped (or otherwise inactive) caller registration can still
+		// belong to the hidden listener. Do not attribute it to someone else.
 		if reg.UID == ownUID {
 			holder = 0
 			break
+		}
+		if !sandboxSlotRegistrationActive(reg, now) {
+			continue
 		}
 		if holder != 0 && holder != reg.UID {
 			holder = 0
