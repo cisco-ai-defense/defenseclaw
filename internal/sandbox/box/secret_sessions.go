@@ -130,6 +130,8 @@ func (r *Runtime) revokeSecretSession(id string) error {
 
 // ResolveBoxSecret checks a bearer against exactly one active Box and one
 // declared name. The audit record is committed before the value is returned.
+// It records an admitted lookup attempt: a concurrent revocation may still
+// withhold the value after the audit succeeds.
 func (r *Runtime) ResolveBoxSecret(ctx context.Context, token, id, name string) (string, bool, error) {
 	if !validBoxID(id) || !credplan.ValidEnvName(name) || len(name) > 128 {
 		return "", false, nil

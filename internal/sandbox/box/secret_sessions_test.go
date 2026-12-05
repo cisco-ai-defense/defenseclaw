@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -139,6 +140,68 @@ func TestBoxSecretRevocationDoesNotWaitForAuditAndWithholdsLateValue(t *testing.
 	got := <-resolved
 	if got.err != nil || got.ok || got.value != "" {
 		t.Fatalf("revoked Box credential was delivered after audit: ok=%t err=%v", got.ok, got.err)
+	}
+}
+
+func TestBoxAuditedLookupCannotCrossReplacementSession(t *testing.T) {
+	store := testRecordStore(t)
+	rec := testRecord("alpha", "bx-000000000031")
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	var audits atomic.Int32
+	r, err := New(Options{DataDir: store.dataDir, AuditSecret: func(context.Context, string, string, string) error {
+		if audits.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Repeat the random source to make the second session's bearer equal
+	// to the first. The generation must still withhold its old lookup.
+	r.randomSource = bytes.NewReader(bytes.Repeat([]byte{0x42}, 64))
+	firstFile, err := r.beginSecretSession(rec.Name, map[string]string{"ANTHROPIC_API_KEY": "first-fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := os.ReadFile(firstFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		value string
+		ok    bool
+		err   error
+	}
+	old := make(chan answer, 1)
+	go func() {
+		value, ok, err := r.ResolveBoxSecret(context.Background(), string(token), rec.ID, "ANTHROPIC_API_KEY")
+		old <- answer{value, ok, err}
+	}()
+	<-entered
+	if err := r.revokeSecretSession(rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.beginSecretSession(rec.Name, map[string]string{"ANTHROPIC_API_KEY": "second-fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if got := <-old; got.err != nil || got.ok || got.value != "" {
+		t.Fatalf("old audited lookup crossed a replacement session: %+v", got)
+	}
+	if value, ok, err := r.ResolveBoxSecret(context.Background(), string(token), rec.ID, "ANTHROPIC_API_KEY"); err != nil || !ok || value != "second-fixture" {
+		t.Fatalf("replacement session did not answer its own lookup: ok=%t err=%v", ok, err)
 	}
 }
 
