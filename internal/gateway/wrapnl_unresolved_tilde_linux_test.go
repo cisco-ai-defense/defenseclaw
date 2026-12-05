@@ -20,7 +20,7 @@ import (
 func TestOtherHomeTildeUnknownCWDKeepsReleaseParity(t *testing.T) {
 	const home = "/home/alice"
 	missing := "dcwrapnlmissing" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	if _, found := sameHostAccountHome(missing); found {
+	if sameHostAccountLookup(missing, nil).placement == accountFound {
 		t.Skip("fixture account unexpectedly resolved")
 	}
 	for _, cwd := range []string{"", "relative"} {
@@ -37,7 +37,7 @@ func TestOtherHomeTildeUnknownCWDKeepsReleaseParity(t *testing.T) {
 func TestOtherHomeTildeSandboxGuestCannotUseHostAccountMiss(t *testing.T) {
 	const home = "/home/alice"
 	missing := "dcwrapnlmissing" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	if _, found := sameHostAccountHome(missing); found {
+	if sameHostAccountLookup(missing, nil).placement == accountFound {
 		t.Skip("fixture account unexpectedly resolved")
 	}
 	for _, row := range []struct {
@@ -90,6 +90,11 @@ func TestUnresolvedOtherHomeTildeKeepsPlainProtectedReading(t *testing.T) {
 		"env X=1 printf x > " + target,
 		"nice -n 5 " + plain,
 		"env " + plain,
+		`\env ` + plain,
+		`e\nv ` + plain,
+		`/usr/bin/\env X=1 ` + plain,
+		`\sudo ` + plain,
+		`env \HOME=/tmp ` + plain,
 	}
 	for _, pack := range gap0437Packs {
 		handlers, _ := det111Handlers(t, pack)

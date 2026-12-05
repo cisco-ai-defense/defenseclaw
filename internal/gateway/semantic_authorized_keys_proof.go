@@ -1428,7 +1428,9 @@ func sameHomeStepUpWrapper(command, home string) bool {
 	words := make([]string, len(call.Args))
 	for i, arg := range call.Args {
 		words[i] = plainStepUpWord(arg, home)
-		if words[i] == "" {
+		// WrapperUnwrapExactTwin decodes POSIX backslash escapes. Keep this
+		// proof conservative until the wrapper and this check share a decoder.
+		if words[i] == "" || strings.ContainsRune(words[i], '\\') {
 			return false
 		}
 	}

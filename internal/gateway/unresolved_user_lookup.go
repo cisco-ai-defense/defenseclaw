@@ -55,13 +55,6 @@ func sameHostAccountLookup(name string, memo *accountLookupMemo) accountLookupRe
 	return result
 }
 
-// sameHostAccountHome reports a positive resolver result. It is also used by
-// the fixture controls, where a random name must not unexpectedly exist.
-func sameHostAccountHome(name string) (string, bool) {
-	result := sameHostAccountLookup(name, nil)
-	return result.home, result.placement == accountFound
-}
-
 func lookupHostAccount(name string) accountLookupResult {
 	nss, err := os.ReadFile("/etc/nsswitch.conf")
 	if err != nil {
