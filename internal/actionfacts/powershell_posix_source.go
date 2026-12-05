@@ -475,9 +475,9 @@ func powerShellPOSIXSameScript(a, b, cwd string) bool {
 		return false
 	}
 	normalize := func(value string) string {
-		value = strings.ReplaceAll(strings.ToLower(value), `\`, "/")
+		value = strings.ReplaceAll(strings.ToLower(MSYSDrivePath(value)), `\`, "/")
 		if !strings.HasPrefix(value, "/") && (len(value) < 2 || value[1] != ':') {
-			base := strings.ReplaceAll(strings.ToLower(cwd), `\`, "/")
+			base := strings.ReplaceAll(strings.ToLower(MSYSDrivePath(cwd)), `\`, "/")
 			if strings.HasPrefix(base, "/") || len(base) >= 2 && base[1] == ':' {
 				value = path.Join(base, value)
 			}
