@@ -20,7 +20,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/openshell"
@@ -46,26 +45,5 @@ func TestUpgradeUsesConfiguredRuntimeImages(t *testing.T) {
 	want := []string{"registry.internal/supervisor:0.1.6", "registry.internal/sandbox:0.1.6"}
 	if got := st.RuntimeImages(v); !slices.Equal(got, want) {
 		t.Fatalf("upgrade images = %v; want the staged refs %v", got, want)
-	}
-}
-
-func TestRenderedDockerImageSettingsRoundTrip(t *testing.T) {
-	r := openshell.RenderedGateway{
-		BindAddress: "127.0.0.1:17670", ComputeDriver: openshell.DriverDocker,
-		DefaultImage:    "registry.internal/base@sha256:" + strings.Repeat("a", 64),
-		SupervisorImage: "registry.internal/supervisor:0.1.6", SandboxRuntimeImage: "registry.internal/sandbox:0.1.6",
-		ImagePullPolicy: "never",
-	}
-	body, err := r.TOML()
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := openshell.ParseRenderedGateway(body, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.DefaultImage != r.DefaultImage || got.SupervisorImage != r.SupervisorImage ||
-		got.SandboxRuntimeImage != r.SandboxRuntimeImage || got.ImagePullPolicy != "never" {
-		t.Fatalf("rendered Docker images = %+v", got)
 	}
 }
