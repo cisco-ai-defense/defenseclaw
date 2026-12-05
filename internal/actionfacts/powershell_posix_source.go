@@ -510,7 +510,7 @@ func powerShellPOSIXExtractedFolderMayContainScript(facts Facts, command Command
 			switch {
 			case arg == "-d":
 				if index+1 >= len(command.Argv) {
-						return true
+					return true
 				}
 				index++
 				target = command.Argv[index]
