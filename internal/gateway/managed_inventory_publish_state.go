@@ -551,7 +551,7 @@ func managedInventoryComponentsDigest(key string, components []endpointInventory
 			// Sent once (hasRemovedSkill); the collection then settles.
 			continue
 		}
-		rows = append(rows, strings.Join([]string{
+		fields := []string{
 			component.id,
 			component.componentType,
 			component.signal,
@@ -598,7 +598,14 @@ func managedInventoryComponentsDigest(key string, components []endpointInventory
 			component.vendor,
 			component.skillVersion,
 			strconv.FormatInt(component.skillManifestSize, 10),
-		}, managedInventoryFieldSeparator))
+		}
+		if ManagedEnterpriseActive() {
+			// The record's agent install ID (discoveryAgentIdentityID): a
+			// collection published before it carried one is published again
+			// once, and a changed account moves the collection.
+			fields = append(fields, discoveryAgentIdentityID(component.agentConnector, component.userID, component.userName))
+		}
+		rows = append(rows, strings.Join(fields, managedInventoryFieldSeparator))
 	}
 	return managedInventoryDigest(key, rows)
 }

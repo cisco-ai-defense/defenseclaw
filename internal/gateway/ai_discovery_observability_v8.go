@@ -499,7 +499,7 @@ func (adapter *aiDiscoveryV8Adapter) emitSignalLog(
 			DefenseClawUserName:   v8UserName(inventoryTelemetryUserName(signal.UserID, signal.UserName), aiDiscoveryV8OptionalText),
 			// The agent identity of the connector install the signal belongs
 			// to, so discovery joins that agent's decisions.
-			DefenseClawAgentIdentityID: agentIdentityV8(inventoryAgentIdentityID(signal.SupportedConnector, signal.UserID, signal.UserName)),
+			DefenseClawAgentIdentityID: agentIdentityV8(discoveryAgentIdentityID(signal.SupportedConnector, signal.UserID, signal.UserName)),
 			// A sandbox scan's signal names the OpenShell sandbox it was found in.
 			DefenseClawSandboxID:   aiDiscoveryV8Optional(signal.SandboxID),
 			DefenseClawSandboxName: aiDiscoveryV8Optional(signal.SandboxName),

@@ -1077,3 +1077,76 @@ func (m *mcpToolInventory) observedComponents() ([]endpointInventoryComponent, b
 	}
 	return rows, partial
 }
+
+// bindObservedMCPToolParents names, under the Secure Client integration, the
+// configured server each observed tool row belongs to: among the servers of
+// the row's own agent install (same connector and user), the one whose name
+// is the runtime server name the call carried. A connector may rewrite a
+// configured name in its tool names (Codex calls acme-notes acme_notes), so
+// when no name matches exactly, names compare with every character outside
+// [A-Za-z0-9_] read as "_". A row whose server is not exactly one of the
+// install's servers keeps no parent, and AI Defense can still join it by
+// runtime server name. Other products keep main's parentless rows.
+func bindObservedMCPToolParents(rows, servers []endpointInventoryComponent) []endpointInventoryComponent {
+	if !ManagedEnterpriseActive() || len(rows) == 0 || len(servers) == 0 {
+		return rows
+	}
+	type installKey struct{ connector, user string }
+	byInstall := make(map[installKey][]endpointInventoryComponent)
+	for _, server := range servers {
+		if server.componentType != "mcp_server" || server.userID == "" || server.id == "" {
+			continue
+		}
+		key := installKey{strings.ToLower(strings.TrimSpace(server.agentConnector)), server.userID}
+		byInstall[key] = append(byInstall[key], server)
+	}
+	out := make([]endpointInventoryComponent, len(rows))
+	copy(out, rows)
+	for index, row := range out {
+		if row.mcpToolSource != "observed" || row.userID == "" || row.mcpToolParentID != "" {
+			continue
+		}
+		candidates := byInstall[installKey{strings.ToLower(strings.TrimSpace(row.agentConnector)), row.userID}]
+		if parent, ok := uniqueMCPServerNamed(candidates, row.mcpRuntimeServerName, false); ok {
+			out[index].mcpToolParentID = parent
+		} else if parent, ok := uniqueMCPServerNamed(candidates, row.mcpRuntimeServerName, true); ok {
+			out[index].mcpToolParentID = parent
+		}
+	}
+	return out
+}
+
+func uniqueMCPServerNamed(servers []endpointInventoryComponent, runtimeName string, normalized bool) (string, bool) {
+	want := runtimeName
+	if normalized {
+		want = mcpToolNameForm(runtimeName)
+	}
+	found := ""
+	for _, server := range servers {
+		name := server.mcpRuntimeServerName
+		if name == "" {
+			name = server.itemName
+		}
+		if normalized {
+			name = mcpToolNameForm(name)
+		}
+		if name != want {
+			continue
+		}
+		if found != "" && found != server.id {
+			return "", false
+		}
+		found = server.id
+	}
+	return found, found != ""
+}
+
+// mcpToolNameForm reads every character outside [A-Za-z0-9_] as "_".
+func mcpToolNameForm(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '_'
+	}, name)
+}
