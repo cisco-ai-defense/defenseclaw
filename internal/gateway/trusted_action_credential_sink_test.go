@@ -200,6 +200,7 @@ func TestCriticalCredentialEditPreservingExistingLiteralIsAdvisory(t *testing.T)
 		{"opencode nested edit", "opencode", "MultiEdit", map[string]any{"filePath": "/work/deploy.env", "edits": []any{map[string]any{"oldString": before, "newString": after}}}, credAlert},
 		{"opencode nested move", "opencode", "MultiEdit", map[string]any{"filePath": "/work/deploy.env", "edits": []any{map[string]any{"oldString": secret, "newString": ""}, map[string]any{"oldString": "REGION=local", "newString": "REGION=local\n" + secret}}}, credAlert},
 		{"opencode nested add then preserve", "opencode", "MultiEdit", map[string]any{"filePath": "/work/deploy.env", "edits": []any{map[string]any{"oldString": "REGION=local", "newString": "REGION=local\n" + secret}, map[string]any{"oldString": secret, "newString": "export " + secret}}}, credBlock},
+		{"opencode nested addition before failed removal", "opencode", "MultiEdit", map[string]any{"filePath": "/work/deploy.env", "edits": []any{map[string]any{"oldString": "REGION=local", "newString": "REGION=local\n" + secret}, map[string]any{"oldString": secret + "\nNONEXISTENT", "newString": ""}}}, credBlock},
 		{"opencode nested path metadata move", "opencode", "MultiEdit", map[string]any{"filePath": "/work/deploy.env", "edits": []any{map[string]any{"filePath": "/work/source.env", "oldString": secret, "newString": ""}, map[string]any{"filePath": "/work/target.env", "oldString": "REGION=local", "newString": "REGION=local\n" + secret}}}, credAlert},
 		{"opencode added copy", "opencode", "edit", map[string]any{"filePath": "/work/deploy.env", "oldString": before, "newString": after + "\n" + secret}, credBlock},
 	} {
@@ -432,6 +433,23 @@ func TestPatchSectionsForSameFileCountTogether(t *testing.T) {
 				t.Fatalf("patch %s = %s, want %s: %+v", tc.name, got, tc.want, findings)
 			}
 		})
+	}
+}
+
+func TestPatchEarlierCredentialWriteBlocksDespiteLaterFailure(t *testing.T) {
+	literal := "AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue
+	patch := "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n-old\n+" + literal +
+		"\n*** Update File: /work/deploy.env\n@@\n-" + literal + "\n-NONEXISTENT\n+new\n*** End Patch"
+	raw, err := json.Marshal(map[string]any{"patchText": patch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+		Connector: "opencode", ActionMode: true, EnforcementCapable: true,
+	})
+	if got := credentialDispositionOf(findings); got != credBlock {
+		t.Fatalf("earlier patch write = %s, want block: %+v", got, findings)
 	}
 }
 

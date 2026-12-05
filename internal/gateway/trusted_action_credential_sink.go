@@ -163,25 +163,25 @@ func trustedActionNewFileTextAtPath(fields map[string]any, target string) []trus
 	return content
 }
 
-// Edits to one file form one write. Compare the total number of each value
-// removed and added, so moving a credential within that file stays advisory.
-// An unknown target stays separate because its edits may affect different files.
+// Each prefix of a batch may be written before a later edit fails. Compare
+// every prefix for one file: removing a credential before adding it elsewhere
+// stays advisory, while an addition before a later removal still blocks. An
+// unknown target stays separate because its edits may affect different files.
 func trustedActionCombineFileEdits(edits []trustedActionFileText) []trustedActionFileText {
 	var combined []trustedActionFileText
-	byPath := make(map[string]int)
+	byPath := make(map[string]trustedActionFileText)
 	for _, edit := range edits {
 		if edit.path == "" {
 			combined = append(combined, edit)
 			continue
 		}
-		index, ok := byPath[edit.path]
-		if !ok {
-			byPath[edit.path] = len(combined)
-			combined = append(combined, edit)
-			continue
+		prefix := edit
+		if previous, ok := byPath[edit.path]; ok {
+			prefix.old = previous.old + "\n" + edit.old
+			prefix.next = previous.next + "\n" + edit.next
 		}
-		combined[index].old += "\n" + edit.old
-		combined[index].next += "\n" + edit.next
+		byPath[edit.path] = prefix
+		combined = append(combined, prefix)
 	}
 	return combined
 }
