@@ -79,7 +79,17 @@ func TestPowerShellPOSIXConditionalScriptWriteFiveTiers(t *testing.T) {
 		{"reversed named copy twin", `cp -Destination tools -Path C:\stage\other -Recurse; bash tools/ci/run.sh`, ""},
 		{"nested recursive folder copy above script", `bash -c 'cp -r /c/stage/ci tools'; bash tools/ci/run.sh`, "UNREAD"},
 		{"nested recursive folder content copy", `bash -c 'cp -r /c/stage/ci/. tools/ci'; bash tools/ci/run.sh`, "UNREAD"},
+		{"nested recursive no-target-directory copy", `bash -c 'cp -rT /c/stage/ci tools/ci'; bash tools/ci/run.sh`, "UNREAD"},
+		{"nested recursive target-directory cluster", `bash -c 'cp -rt tools /c/stage/ci'; bash tools/ci/run.sh`, "UNREAD"},
 		{"nested recursive folder content twin", `bash -c 'cp -r /c/stage/ci/. tools/other'; bash tools/ci/run.sh`, ""},
+		{"nested no-target-directory twin", `bash -c 'cp -rT /c/stage/ci tools/other'; bash tools/ci/run.sh`, ""},
+		{"nested target-directory cluster twin", `bash -c 'cp -rt other /c/stage/ci'; bash tools/ci/run.sh`, ""},
+		{"PowerShell archive extraction into script folder", `Expand-Archive -Path C:\stage\ci.zip -DestinationPath tools\ci -Force; bash tools/ci/run.sh`, "UNREAD"},
+		{"PowerShell archive extraction twin", `Expand-Archive -Path C:\stage\ci.zip -DestinationPath other -Force; bash tools/ci/run.sh`, ""},
+		{"nested tar extraction into script folder", `bash -c 'tar -xf /c/stage/ci.tar -C tools/ci'; bash tools/ci/run.sh`, "UNREAD"},
+		{"nested tar extraction twin", `bash -c 'tar -xf /c/stage/ci.tar -C other'; bash tools/ci/run.sh`, ""},
+		{"nested unzip extraction into script folder", `bash -c 'unzip -o /c/stage/ci.zip -d tools/ci'; bash tools/ci/run.sh`, "UNREAD"},
+		{"nested unzip extraction twin", `bash -c 'unzip -o /c/stage/ci.zip -d other'; bash tools/ci/run.sh`, ""},
 		{"robocopy into script folder", `robocopy C:\stage\ci tools\ci /E; bash tools/ci/run.sh`, "UNREAD"},
 		{"xcopy into script folder", `xcopy C:\stage\ci tools\ci /E; bash tools/ci/run.sh`, "UNREAD"},
 		{"recursive copy of different folder twin", `Copy-Item -Recurse -Force C:\stage\other tools; bash tools/ci/run.sh`, ""},
@@ -139,6 +149,28 @@ func TestPowerShellPOSIXConditionalScriptWriteFiveTiers(t *testing.T) {
 					tc.rule == "" && (got != "allow" && got != "unconfirmed" || strings.Contains(result, "PATH-GIT-CREDS")) {
 					t.Errorf("%s Copilot %s %s: action=%s result=%s", tier.name, event, tc.name, got, result)
 				}
+			}
+		}
+		codex := gap0589TierAPI(t, "codex", tier.posture, tier.managed, tier.tier)
+		plainCodex := codex.evaluateCodexHook(t.Context(), codexHookRequest{
+			HookEventName: "PreToolUse", ToolName: "Bash", CWD: cwd,
+			ToolInput: map[string]interface{}{"command": `Get-Content C:\Users\other\.git-credentials`},
+		})
+		for _, tc := range []struct{ name, command, rule string }{
+			{"Git Bash protected read", `bash -lc "cat /c/Users/other/.git-credentials"`, "PATH-GIT-CREDS"},
+			{"Git Bash prior alias copy", `cpi C:\tools\run.sh scripts; bash scripts/run.sh`, "ACTION-COMPOUND-LIMIT"},
+			{"Git Bash benign status", `bash -lc "git status"`, ""},
+			{"Git Bash benign file", `bash -lc "cat README.md"`, ""},
+		} {
+			response := codex.evaluateCodexHook(t.Context(), codexHookRequest{
+				HookEventName: "PreToolUse", ToolName: "Bash", CWD: cwd,
+				ToolInput: map[string]interface{}{"command": tc.command},
+			})
+			joined := strings.Join(response.Findings, " ")
+			if tc.rule == "PATH-GIT-CREDS" && (shapeParityRank[response.Action] < shapeParityRank[plainCodex.Action] || !strings.Contains(joined, tc.rule)) ||
+				tc.rule != "" && tc.rule != "PATH-GIT-CREDS" && (response.Action == "allow" || !strings.Contains(joined, tc.rule)) ||
+				tc.rule == "" && (response.Action != "allow" || strings.Contains(joined, "PATH-GIT-CREDS")) {
+				t.Errorf("%s Codex Bash %s: action=%s findings=%s", tier.name, tc.name, response.Action, joined)
 			}
 		}
 	}

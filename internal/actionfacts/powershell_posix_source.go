@@ -285,7 +285,8 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 	}
 	for _, earlier := range facts.Commands {
 		if powerShellPOSIXEarlierSibling(commandsByID, earlier.ID, launch) &&
-			powerShellPOSIXCopiedFolderMayContainScript(facts, earlier, operand) {
+			(powerShellPOSIXCopiedFolderMayContainScript(facts, earlier, operand) ||
+				powerShellPOSIXExtractedFolderMayContainScript(facts, earlier, operand)) {
 			return "", true, false
 		}
 	}
@@ -309,56 +310,68 @@ func powerShellPOSIXCopiedFolderMayContainScript(facts Facts, command CommandFac
 		return false
 	}
 	recursive := program == "xcopy" || program == "robocopy" || program == "move-item"
+	contents := false
 	var source, target string
-	var positional []string
-	for i := 1; i < len(command.Argv); i++ {
-		arg := command.Argv[i]
-		lower := strings.ToLower(arg)
-		if program == "copy-item" || program == "move-item" {
-			switch lower {
-			case "-path", "-literalpath", "-destination":
-				if i+1 < len(command.Argv) {
-					i++
-					if lower == "-destination" {
-						target = command.Argv[i]
-					} else {
-						source = command.Argv[i]
-					}
-				}
+	var sources, positional []string
+	if program == "cp" {
+		words := command.Argv[1:]
+		destination, attached, option := CopyOperandRoles(words)
+		target = attached
+		if destination >= 0 {
+			target = words[destination]
+		}
+		for index, word := range words {
+			if option[index] {
+				r, c := powerShellPOSIXNativeCopyFlags(word)
+				recursive = recursive || r
+				contents = contents || c
 				continue
 			}
-			if strings.HasPrefix(lower, "-") {
-				flag := strings.TrimPrefix(strings.SplitN(lower, ":", 2)[0], "-")
-				if flag != "" && strings.HasPrefix("recurse", flag) && !strings.HasSuffix(lower, ":$false") {
-					recursive = true
-				}
-				continue
-			}
-		} else {
-			if lower == "-t" && i+1 < len(command.Argv) {
-				i++
-				target = command.Argv[i]
-				continue
-			}
-			if strings.HasPrefix(lower, "-") {
-				if lower == "--recursive" || lower == "--archive" ||
-					!strings.HasPrefix(lower, "--") && strings.ContainsAny(lower[1:], "rra") {
-					recursive = true
-				}
-				continue
-			}
-			if (program == "xcopy" || program == "robocopy") && strings.HasPrefix(lower, "/") {
-				continue
+			if index != destination {
+				sources = append(sources, word)
 			}
 		}
-		positional = append(positional, arg)
-	}
-	if source == "" && len(positional) > 0 {
-		source = positional[0]
-		positional = positional[1:]
-	}
-	if target == "" && len(positional) > 0 {
-		target = positional[0]
+	} else {
+		for i := 1; i < len(command.Argv); i++ {
+			arg := command.Argv[i]
+			lower := strings.ToLower(arg)
+			if program == "copy-item" || program == "move-item" {
+				switch lower {
+				case "-path", "-literalpath", "-destination":
+					if i+1 < len(command.Argv) {
+						i++
+						if lower == "-destination" {
+							target = command.Argv[i]
+						} else {
+							source = command.Argv[i]
+						}
+					}
+					continue
+				}
+				if strings.HasPrefix(lower, "-") {
+					flag := strings.TrimPrefix(strings.SplitN(lower, ":", 2)[0], "-")
+					if flag != "" && strings.HasPrefix("recurse", flag) && !strings.HasSuffix(lower, ":$false") {
+						recursive = true
+					}
+					continue
+				}
+			} else {
+				if strings.HasPrefix(lower, "-") {
+					continue
+				}
+				if (program == "xcopy" || program == "robocopy") && strings.HasPrefix(lower, "/") {
+					continue
+				}
+			}
+			positional = append(positional, arg)
+		}
+		if source == "" && len(positional) > 0 {
+			source = positional[0]
+			positional = positional[1:]
+		}
+		if target == "" && len(positional) > 0 {
+			target = positional[0]
+		}
 	}
 	if program == "copy-item" || program == "move-item" {
 		for _, fact := range facts.Paths {
@@ -373,13 +386,33 @@ func powerShellPOSIXCopiedFolderMayContainScript(facts Facts, command CommandFac
 			}
 		}
 	}
-	if source == "" || target == "" {
+	if source != "" {
+		sources = append(sources, source)
+	}
+	if len(sources) == 0 || target == "" {
 		return false
 	}
+	for _, child := range powerShellPOSIXTargetScriptChildren(facts, command, target, operand, recursive) {
+		for _, source := range sources {
+			if program == "robocopy" || program == "xcopy" ||
+				recursive && (contents || powerShellPOSIXCopySourceContents(source)) ||
+				powerShellPOSIXPatternMayName(source, child) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// A relative target can name the same folder from the hook's starting folder
+// or a preceding PowerShell folder change. Children are path components below
+// matched destination folders, in the order the launched path descends.
+func powerShellPOSIXTargetScriptChildren(facts Facts, command CommandFact, target, operand string, recursive bool) []string {
 	if command.ParentCommandID != 0 {
 		target = MSYSDrivePath(target)
 	}
 	launch := path.Clean(strings.ReplaceAll(strings.ToLower(MSYSDrivePath(operand)), `\`, "/"))
+	var children []string
 	for folder := path.Dir(launch); folder != "/"; folder = path.Dir(folder) {
 		if !recursive && folder != path.Dir(launch) {
 			break
@@ -401,17 +434,102 @@ func powerShellPOSIXCopiedFolderMayContainScript(facts Facts, command CommandFac
 				remainder = strings.TrimPrefix(launch, folder+"/")
 			}
 			child := strings.SplitN(remainder, "/", 2)[0]
-			if program == "robocopy" || program == "xcopy" ||
-				recursive && powerShellPOSIXCopySourceContents(source) ||
-				powerShellPOSIXPatternMayName(source, child) {
-				return true
-			}
+			children = append(children, child)
 		}
 		if folder == "." || path.Dir(folder) == folder {
 			break
 		}
 	}
-	return false
+	return children
+}
+
+func powerShellPOSIXNativeCopyFlags(word string) (recursive, contents bool) {
+	if strings.HasPrefix(word, "--") {
+		return word == "--recursive" || word == "--archive", word == "--no-target-directory"
+	}
+	for index := 1; index < len(word); index++ {
+		switch word[index] {
+		case 'r', 'R', 'a':
+			recursive = true
+		case 'T':
+			contents = true
+		case 'S', 'm', 'o', 'g', 't':
+			return recursive, contents // remaining bytes are this option's value
+		}
+	}
+	return recursive, contents
+}
+
+// Archive extraction can replace any child of its destination folder. The
+// archive's member list is unavailable at hook time, so a later script read
+// beneath that folder cannot use stale bytes from the local filesystem.
+func powerShellPOSIXExtractedFolderMayContainScript(facts Facts, command CommandFact, operand string) bool {
+	program := powerShellPOSIXProgram(command)
+	if command.Effect == EffectPreview {
+		return false
+	}
+	target := "."
+	extract := program == "expand-archive" || program == "unzip"
+	switch program {
+	case "expand-archive":
+		for index := 1; index < len(command.Argv); index++ {
+			arg := strings.ToLower(command.Argv[index])
+			if strings.HasPrefix(arg, "-") {
+				key := strings.TrimPrefix(arg, "-")
+				if len(key) >= 4 && strings.HasPrefix("destinationpath", key) {
+					if index+1 >= len(command.Argv) {
+						return true
+					}
+					index++
+					target = command.Argv[index]
+				}
+			}
+		}
+	case "tar", "bsdtar":
+		for index := 1; index < len(command.Argv); index++ {
+			arg := command.Argv[index]
+			switch {
+			case arg == "-C" || arg == "--directory":
+				if index+1 >= len(command.Argv) {
+					return true
+				}
+				index++
+				target = command.Argv[index]
+			case strings.HasPrefix(arg, "--directory="):
+				target = strings.TrimPrefix(arg, "--directory=")
+			case strings.HasPrefix(arg, "-C") && len(arg) > 2:
+				target = arg[2:]
+			case arg == "--extract" || arg == "--get" ||
+				strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.Contains(arg[1:], "x"):
+				extract = true
+			}
+		}
+	case "unzip":
+		for index := 1; index < len(command.Argv); index++ {
+			arg := command.Argv[index]
+			switch {
+			case arg == "-d":
+				if index+1 >= len(command.Argv) {
+						return true
+				}
+				index++
+				target = command.Argv[index]
+			case strings.HasPrefix(arg, "-d") && len(arg) > 2:
+				target = arg[2:]
+			case arg == "-l" || arg == "-t":
+				extract = false
+			}
+		}
+	default:
+		return false
+	}
+	if !extract {
+		return false
+	}
+	if !command.ArgvComplete || target == "" || strings.ContainsAny(target, "$`*?[]{}") {
+		return true
+	}
+	return len(powerShellPOSIXTargetScriptChildren(facts, command, target, operand, true)) > 0
 }
 
 // Resolve only the shell's built-in aliases. The classifier uses the same
