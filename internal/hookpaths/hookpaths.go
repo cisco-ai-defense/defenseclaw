@@ -1122,6 +1122,31 @@ func LinkTextWriteTarget(path string) (string, bool) {
 	return linkTextWritePath(path)
 }
 
+// LinkTextNonDirectoryWritePath identifies a physical ancestor that cannot
+// be traversed by a write operand. It checks raw prefixes rather than
+// cleaning the path first, so a link is followed before a later dot-dot.
+// The target is a spelling for comparison only: the kernel cannot reach it.
+// LinkTextWriteTarget retains its fail-closed answer for such an operand.
+func LinkTextNonDirectoryWritePath(path string) (target, blocker string, ok bool) {
+	if runtime.GOOS == "windows" || !filepath.IsAbs(path) || len(path) > MaxWriteTargetPathBytes {
+		return "", "", false
+	}
+	// A deliberately deep spelling stays with the ordinary fail-closed
+	// answer; this proof runs on the hook path and must stay bounded.
+	const maxPrefixes = 64
+	for cut, prefixes := strings.LastIndexByte(path, '/'), 0; cut > 0 && prefixes < maxPrefixes; cut, prefixes = strings.LastIndexByte(path[:cut], '/'), prefixes+1 {
+		resolved, reached := linkTextWritePath(path[:cut])
+		if !reached {
+			continue
+		}
+		info, err := pathLstat(resolved)
+		if err == nil && !info.IsDir() {
+			return filepath.Clean(resolved + path[cut:]), resolved, true
+		}
+	}
+	return "", "", false
+}
+
 func linkTextWalk(base, path string, linkDepth int) (string, bool) {
 	if linkDepth > SystemLinkLimit() {
 		return "", false

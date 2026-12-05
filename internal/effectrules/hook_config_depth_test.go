@@ -15,7 +15,10 @@ import (
 )
 
 // A proven .. step must not change meaning when the same home is nested
-// farther below the filesystem root. All writers use the same R3 placement.
+// farther below the filesystem root. All writers use the same R3 placement,
+// and each grades as the plain spelling of the same write: known, except for
+// a cp, mv, install or rsync destination that does not exist yet, which may
+// be a folder in both spellings (settleDestFile).
 func TestHookConfigStepUpIsIndependentOfHomeDepth(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX ancestor proof reads POSIX paths")
@@ -32,8 +35,10 @@ func TestHookConfigStepUpIsIndependentOfHomeDepth(t *testing.T) {
 		"install":  "install /tmp/input %s",
 		"rsync":    "rsync /tmp/input %s",
 	}
-	for depth := 0; depth <= 3; depth++ {
-		home := root
+	copies := map[string]bool{"cp": true, "mv": true, "install": true, "rsync": true}
+	for step := 0; step <= 7; step++ {
+		depth, exists := step%4, step >= 4
+		home := filepath.Join(root, fmt.Sprintf("exists-%v", exists))
 		for i := 0; i < depth; i++ {
 			home = filepath.Join(home, "level")
 		}
@@ -45,6 +50,13 @@ func TestHookConfigStepUpIsIndependentOfHomeDepth(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(home, "proj"), 0o700); err != nil {
 			t.Fatal(err)
 		}
+		if exists {
+			for _, folder := range agentConfigFolders {
+				if err := os.WriteFile(filepath.Join(home, folder, "settings.json"), []byte("{}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
 		for _, folder := range agentConfigFolders {
 			target := folder + "/settings.json"
 			for _, spelling := range []struct{ name, cwd, path string }{
@@ -53,11 +65,16 @@ func TestHookConfigStepUpIsIndependentOfHomeDepth(t *testing.T) {
 				{"rel-up", filepath.Join(home, "proj"), "../" + target},
 			} {
 				for writer, pattern := range writers {
+					want := "known"
+					if copies[writer] && !exists {
+						want = "unknown"
+					}
 					for _, tt := range []struct{ name, path, want string }{
-						{"protected", spelling.path, "known"},
+						{"protected", spelling.path, want},
+						{"plain", filepath.ToSlash(filepath.Join(home, target)), want},
 						{"ordinary", strings.Replace(spelling.path, target, "notes.txt", 1), "no"},
 					} {
-						name := fmt.Sprintf("d%d/%s/%s/%s/%s", depth, folder, spelling.name, writer, tt.name)
+						name := fmt.Sprintf("d%d/exists-%v/%s/%s/%s/%s", depth, exists, folder, spelling.name, writer, tt.name)
 						t.Run(name, func(t *testing.T) {
 							command := fmt.Sprintf(pattern, tt.path)
 							o := effects.Options{Flavor: effects.FlavorPOSIX, Home: home, CWD: spelling.cwd}
@@ -70,8 +87,8 @@ func TestHookConfigStepUpIsIndependentOfHomeDepth(t *testing.T) {
 								for _, match := range fact.GetTarget().GetProtected() {
 									if match.GetSet() == SetAgentHookConfig {
 										found = true
-										if tt.want == "known" && fact.GetTargetState() != "known" {
-											t.Errorf("%q: effect target state %q, want known", command, fact.GetTargetState())
+										if tt.want != "no" && fact.GetTargetState() != tt.want {
+											t.Errorf("%q: effect target state %q, want %q", command, fact.GetTargetState(), tt.want)
 										}
 										if match.GetState() != tt.want {
 											t.Errorf("%q: hook config state %q, want %q", command, match.GetState(), tt.want)
@@ -79,7 +96,7 @@ func TestHookConfigStepUpIsIndependentOfHomeDepth(t *testing.T) {
 									}
 								}
 							}
-							if !found && tt.want == "known" {
+							if !found && tt.want != "no" {
 								t.Errorf("%q: no write effect graded against hook config", command)
 							}
 						})

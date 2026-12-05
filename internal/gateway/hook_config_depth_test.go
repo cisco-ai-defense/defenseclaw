@@ -120,7 +120,7 @@ func TestHookConfigLinkedParentStepUsesPhysicalTarget(t *testing.T) {
 	home := filepath.Join(root, "home")
 	project := filepath.Join(home, "proj")
 	outside := filepath.Join(root, "outside", "deep")
-	for _, dir := range []string{filepath.Join(home, ".claude"), project, outside} {
+	for _, dir := range []string{filepath.Join(home, ".claude"), filepath.Join(home, ".codex"), project, outside} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -156,6 +156,16 @@ func TestHookConfigLinkedParentStepUsesPhysicalTarget(t *testing.T) {
 			linked := "sort -o " + filepath.ToSlash(insideLink) + "/../.claude/settings.json /tmp/input"
 			if got, severity := hardP2Verdict(t, api, route, home, linked); got != want || severity != wantSeverity {
 				t.Errorf("%s %s linked protected write: %s/%s, direct %s/%s", tier.name, route, got, severity, want, wantSeverity)
+			}
+			// A .claude/settings.json in any folder is a project hook file, so
+			// the twin that lands outside the home names a per-user file only:
+			// through the inside link it is the home file, through the outside
+			// link an ordinary one.
+			for link, protected := range map[string]bool{insideLink: true, outsideLink: false} {
+				command := "sort -o " + filepath.ToSlash(link) + "/../.codex/hooks.json /tmp/input"
+				if got, _ := hardP2Verdict(t, api, route, home, command); (got != "allow") != protected {
+					t.Errorf("%s %s %s: %s, protected %v", tier.name, route, command, got, protected)
+				}
 			}
 			linkedInsideHome := "sort -o " + filepath.ToSlash(insideHomeLink) + "/../.claude/settings.json /tmp/input"
 			if got, severity := hardP2Verdict(t, api, route, home, linkedInsideHome); got != want || severity != wantSeverity {

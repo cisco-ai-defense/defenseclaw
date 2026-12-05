@@ -63,53 +63,6 @@ const (
 	agentHookConfigMaxLinkHops   = 8
 )
 
-// agentHookConfigProjectFiles are the hook files an agent reads in any
-// folder (a project or one of its parents) that can switch DefenseClaw off
-// or hold its hooks; the suffix is matched on the slash spelling.
-var agentHookConfigProjectFiles = []struct{ suffix, format string }{
-	{"/.claude/settings.json", gatewayconnector.AgentHookConfigClaudeSettings},
-	{"/.claude/settings.local.json", gatewayconnector.AgentHookConfigClaudeSettings},
-	{"/.github/copilot/settings.json", gatewayconnector.AgentHookConfigCopilotSettings},
-	{"/.github/copilot/settings.local.json", gatewayconnector.AgentHookConfigCopilotSettings},
-	{"/.github/hooks/defenseclaw.json", gatewayconnector.AgentHookConfigJSONHooks},
-	{"/.codex/config.toml", gatewayconnector.AgentHookConfigCodexTOML},
-	{"/.devin/hooks.v1.json", gatewayconnector.AgentHookConfigJSONHooks},
-	{"/.kiro/hooks/defenseclaw.json", gatewayconnector.AgentHookConfigJSONHooks},
-	{"/.kiro/agents/defenseclaw.json", gatewayconnector.AgentHookConfigJSONHooks},
-	{"/.kiro/agents/kiro_default.json", gatewayconnector.AgentHookConfigJSONHooks},
-}
-
-// agentHookConfigHomeFiles are the per-user hook files under the calling
-// account's home, beside the paths this process's own environment names
-// (gatewayconnector.AgentHookConfigFiles).
-var agentHookConfigHomeFiles = []struct {
-	parts  []string
-	format string
-}{
-	{[]string{".claude", "settings.json"}, gatewayconnector.AgentHookConfigClaudeSettings},
-	{[]string{".claude", "settings.local.json"}, gatewayconnector.AgentHookConfigClaudeSettings},
-	{[]string{".codex", "config.toml"}, gatewayconnector.AgentHookConfigCodexTOML},
-	{[]string{".codex", "hooks.json"}, gatewayconnector.AgentHookConfigJSONHooks},
-	{[]string{".config", "opencode", "plugins", "defenseclaw.js"}, gatewayconnector.AgentHookConfigBridge},
-	{[]string{".config", "opencode", "config.json"}, gatewayconnector.AgentHookConfigOpenCodeConfig},
-	{[]string{".config", "opencode", "opencode.json"}, gatewayconnector.AgentHookConfigOpenCodeConfig},
-	{[]string{".config", "opencode", "opencode.jsonc"}, gatewayconnector.AgentHookConfigOpenCodeConfig},
-	{[]string{".opencode", "opencode.json"}, gatewayconnector.AgentHookConfigOpenCodeConfig},
-	{[]string{".opencode", "opencode.jsonc"}, gatewayconnector.AgentHookConfigOpenCodeConfig},
-	{[]string{".cursor", "hooks.json"}, gatewayconnector.AgentHookConfigJSONHooks},
-	{[]string{".config", "devin", "config.json"}, gatewayconnector.AgentHookConfigJSONHooks},
-	{[]string{"AppData", "Roaming", "devin", "config.json"}, gatewayconnector.AgentHookConfigJSONHooks},
-	{[]string{".copilot", "hooks", "defenseclaw.json"}, gatewayconnector.AgentHookConfigJSONHooks},
-	{[]string{".copilot", "settings.json"}, gatewayconnector.AgentHookConfigCopilotSettings},
-	{[]string{".copilot", "config.json"}, gatewayconnector.AgentHookConfigCopilotSettings},
-	{[]string{".config", "amp", "plugins", "defenseclaw.ts"}, gatewayconnector.AgentHookConfigBridge},
-	{[]string{".gemini", "config", "hooks.json"}, gatewayconnector.AgentHookConfigJSONHooks},
-	{[]string{".kiro", "hooks", "defenseclaw.json"}, gatewayconnector.AgentHookConfigJSONHooks},
-	{[]string{".kiro", "agents", "defenseclaw.json"}, gatewayconnector.AgentHookConfigJSONHooks},
-	{[]string{".kiro", "agents", "kiro_default.json"}, gatewayconnector.AgentHookConfigJSONHooks},
-	{[]string{".kiro", "settings", "cli.json"}, gatewayconnector.AgentHookConfigKiroSettings},
-}
-
 func agentHookConfigFoldCase() bool {
 	return runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 }
@@ -219,9 +172,12 @@ func newAgentHookConfigGuard(cwd, home string) *agentHookConfigGuard {
 		spellings: hookpaths.NewRegistrationSpellings()}
 	if home != "" && filepath.IsAbs(home) {
 		guard.home = filepath.Clean(home)
-		for _, file := range agentHookConfigHomeFiles {
+		for _, file := range hookpaths.AgentHookConfigHomeFiles {
+			if !file.ForOS(runtime.GOOS) {
+				continue
+			}
 			guard.files = append(guard.files, gatewayconnector.AgentHookConfigFile{
-				Path: filepath.Join(append([]string{guard.home}, file.parts...)...), Format: file.format,
+				Path: filepath.Join(append([]string{guard.home}, file.Parts...)...), Format: file.Format,
 			})
 		}
 		if hermes := hermespath.ConfigPathForUserHome(guard.home); hermes != "" {
@@ -237,9 +193,9 @@ func newAgentHookConfigGuard(cwd, home string) *agentHookConfigGuard {
 	}
 	if filepath.IsAbs(cwd) {
 		for dir := filepath.Clean(cwd); ; dir = filepath.Dir(dir) {
-			for _, file := range agentHookConfigProjectFiles {
+			for _, file := range hookpaths.AgentHookConfigProjectFiles {
 				guard.files = append(guard.files, gatewayconnector.AgentHookConfigFile{
-					Path: filepath.Join(dir, filepath.FromSlash(strings.TrimPrefix(file.suffix, "/"))), Format: file.format,
+					Path: filepath.Join(dir, filepath.FromSlash(strings.TrimPrefix(file.Suffix, "/"))), Format: file.Format,
 				})
 			}
 			if dir == filepath.Dir(dir) || (guard.home != "" && dir == guard.home) {
@@ -272,8 +228,8 @@ func (g *agentHookConfigGuard) shellTarget(raw string) bool {
 				return true
 			}
 		}
-		for _, file := range agentHookConfigProjectFiles {
-			parts := strings.Split(strings.TrimPrefix(file.suffix, "/"), "/")
+		for _, file := range hookpaths.AgentHookConfigProjectFiles {
+			parts := strings.Split(strings.TrimPrefix(file.Suffix, "/"), "/")
 			for count := 1; count < len(parts); count++ {
 				if strings.HasSuffix(filepath.ToSlash(place), "/"+strings.Join(parts[:count], "/")) {
 					return true
@@ -458,9 +414,9 @@ func (g *agentHookConfigGuard) format(raw string) string {
 			}
 		}
 		slashed := filepath.ToSlash(place)
-		for _, file := range agentHookConfigProjectFiles {
-			if len(slashed) >= len(file.suffix) && same(slashed[len(slashed)-len(file.suffix):], file.suffix) {
-				return file.format
+		for _, file := range hookpaths.AgentHookConfigProjectFiles {
+			if len(slashed) >= len(file.Suffix) && same(slashed[len(slashed)-len(file.Suffix):], file.Suffix) {
+				return file.Format
 			}
 		}
 	}
@@ -1223,6 +1179,26 @@ func agentHookConfigFindingsAs(ctx context.Context, request trustedActionRequest
 		}
 		return out
 	}
+	// A simple writer cannot create the missing parent of an outside-home
+	// project hook file. Resolve its operand in the shell's component order:
+	// cleaning link/.. first can invent a different, protected target.
+	rawShell := agentHookConfigRawShellCommand(request.Input)
+	ordinaryChecked := false
+	ordinaryTarget, physicalTarget := "", ""
+	baseAdd := add
+	add = func(ruleID, note, target string) {
+		if ruleID == agentHookConfigWriteRuleID && note == "" {
+			if !ordinaryChecked {
+				ordinaryChecked = true
+				ordinaryTarget, physicalTarget = agentHookConfigOutsideUncreatableTarget(request, rawShell, guard.cwd, guard.home, guard.physicalHome, request.Input.StandInCWD)
+			}
+			if ordinaryTarget != "" &&
+				(filepath.Clean(target) == filepath.Clean(ordinaryTarget) || filepath.Clean(target) == physicalTarget) {
+				return
+			}
+		}
+		baseAdd(ruleID, note, target)
+	}
 	// A shell call: its content is not read, so a write to a hook file is
 	// the write rule. The hook client's resolved targets carry links the
 	// command text does not name. The loop is one pass over the call's
@@ -1255,7 +1231,7 @@ func agentHookConfigFindingsAs(ctx context.Context, request trustedActionRequest
 		out = withTrustedActionLimitFinding(out, request.EnforcementCapable)
 	}
 	text := strings.ToLower(request.LegacyText + "\n" + request.Input.Command + "\n" + string(request.Input.Args) + "\n" + strings.Join(request.Input.Argv, "\n"))
-	rawCommand := agentHookConfigRawShellCommand(request.Input)
+	rawCommand := rawShell
 	guard.gitIndexRedirected = agentHookConfigRedirectsGitIndex(rawCommand)
 	guard.links = hookpaths.CommandLinks("Bash", rawCommand, guard.cwd, guard.home)
 	// A command that spells a link only through a variable (dest=LINK; then
@@ -1297,26 +1273,42 @@ func agentHookConfigFindingsAs(ctx context.Context, request trustedActionRequest
 		}
 		// Every write operand the shell reading names is judged as the
 		// managed route judges the resolved targets of the hook client: a
-		// hook file of any project folder (agentHookConfigProjectFiles) or
+		// hook file of any project folder (hookpaths.AgentHookConfigProjectFiles) or
 		// of the home, as written and through a link the call makes. The
 		// registration set below lists only the folders from the working
 		// directory up to the home, so a write into another project folder,
 		// or one that a cd the walk cannot place (cd $W) leaves in no listed
 		// folder, reached none of it (rel-1-0-10:GAP-0718).
 		// The loop is one pass over the statement's operands.
+		// A statement after cd into a link the call makes runs in the link's
+		// target: a relative operand there, ../settings.json from a link to
+		// ~/.claude/hooks, is opened from that folder, whatever the logical
+		// spelling of the shell's working folder is.
 		began := guard.beginIdentityPass()
-		for _, operand := range agentHookConfigShellWriteOperands(part.Command, part.Dir, guard.home) {
-			for _, place := range append([]string{operand}, guard.links.AliasTargets(operand, false)...) {
-				if guard.ownedFile(place) {
-					add(agentHookConfigDisableRuleID, "changes a registered DefenseClaw hook file", place)
-				} else if guard.format(place) != "" {
-					add(agentHookConfigWriteRuleID, "", place)
+		for _, dir := range append([]string{part.Dir}, guard.links.AliasTargets(part.Dir, false)...) {
+			for _, operand := range agentHookConfigShellWriteOperands(part.Command, dir, guard.home) {
+				for _, place := range append([]string{operand}, guard.links.AliasTargets(operand, false)...) {
+					if guard.ownedFile(place) {
+						add(agentHookConfigDisableRuleID, "changes a registered DefenseClaw hook file", place)
+					} else if guard.format(place) != "" {
+						add(agentHookConfigWriteRuleID, "", place)
+					}
 				}
 			}
 		}
 		guard.endIdentityPass(began)
 		if hookpaths.RegistrationWriteCandidate(part.Command) {
 			registered := agentHookConfigRegistrationPaths(partGuard)
+			// The set lists the project files of the folders from the working
+			// folder up to the home; a project file of another folder that an
+			// mv, install, rsync or sed -i names is read against that file too,
+			// so the write gets the verdict cp and the same write from inside
+			// that folder get.
+			for _, name := range hookpaths.NamedProjectHookConfigFiles(part.Command, part.Dir, guard.home) {
+				if !slices.Contains(registered, name) {
+					registered = append(registered, name)
+				}
+			}
 			owned, other, truncated := agentHookConfigReachedPaths(part, partGuard, registered)
 			for _, path := range owned {
 				add(agentHookConfigDisableRuleID, "changes a registered DefenseClaw hook file", path)
@@ -1627,11 +1619,14 @@ func sandboxAgentHookConfigPlacedWrite(statement, cwd, home string) string {
 // sandboxAgentHookConfigFormat matches.
 var sandboxHookConfigNames = sync.OnceValue(func() []string {
 	var names []string
-	for _, file := range agentHookConfigProjectFiles {
-		names = append(names, path.Base(file.suffix))
+	for _, file := range hookpaths.AgentHookConfigProjectFiles {
+		names = append(names, path.Base(file.Suffix))
 	}
-	for _, file := range agentHookConfigHomeFiles {
-		names = append(names, file.parts[len(file.parts)-1])
+	for _, file := range hookpaths.AgentHookConfigHomeFiles {
+		if !file.ForOS("linux") {
+			continue
+		}
+		names = append(names, file.Parts[len(file.Parts)-1])
 	}
 	slices.Sort(names)
 	return slices.Compact(names)
@@ -1799,12 +1794,15 @@ func sandboxAgentHookConfigInlineWrite(command, cwd, home string) string {
 // project ones in the working folder and each folder above it.
 func sandboxAgentHookConfigNames(cwd, home string) []string {
 	var names []string
-	for _, file := range agentHookConfigHomeFiles {
-		names = append(names, path.Join(append([]string{path.Clean(home)}, file.parts...)...))
+	for _, file := range hookpaths.AgentHookConfigHomeFiles {
+		if !file.ForOS("linux") {
+			continue
+		}
+		names = append(names, path.Join(append([]string{path.Clean(home)}, file.Parts...)...))
 	}
 	for folder := path.Clean(cwd); ; folder = path.Dir(folder) {
-		for _, file := range agentHookConfigProjectFiles {
-			if name := path.Join(folder, file.suffix); !slices.Contains(names, name) {
+		for _, file := range hookpaths.AgentHookConfigProjectFiles {
+			if name := path.Join(folder, file.Suffix); !slices.Contains(names, name) {
 				names = append(names, name)
 			}
 		}
@@ -1826,11 +1824,14 @@ func sandboxAgentHookConfigMentioned(command string) bool {
 // bytes, of every hook file sandboxAgentHookConfigMentioned looks for.
 var sandboxAgentHookConfigParts = sync.OnceValue(func() []string {
 	var parts []string
-	for _, file := range agentHookConfigHomeFiles {
-		parts = append(parts, file.parts...)
+	for _, file := range hookpaths.AgentHookConfigHomeFiles {
+		if !file.ForOS("linux") {
+			continue
+		}
+		parts = append(parts, file.Parts...)
 	}
-	for _, file := range agentHookConfigProjectFiles {
-		parts = append(parts, strings.Split(strings.TrimPrefix(file.suffix, "/"), "/")...)
+	for _, file := range hookpaths.AgentHookConfigProjectFiles {
+		parts = append(parts, strings.Split(strings.TrimPrefix(file.Suffix, "/"), "/")...)
 	}
 	parts = slices.DeleteFunc(parts, func(part string) bool { return len(part) <= 2 })
 	slices.Sort(parts)
@@ -2130,23 +2131,26 @@ func sandboxAgentHookApplyEdit(before []byte, edit agentHookConfigTextEdit) (aft
 }
 
 // sandboxAgentHookConfigFormat is the hook-file format of a sandbox path by
-// its spelling alone: a project hook file (agentHookConfigProjectFiles) in
-// any folder, or a per-user one (agentHookConfigHomeFiles) under the guest
+// its spelling alone: a project hook file (hookpaths.AgentHookConfigProjectFiles) in
+// any folder, or a per-user one (hookpaths.AgentHookConfigHomeFiles) under the guest
 // home. Sandboxes run Linux, so names are matched as spelled.
 func sandboxAgentHookConfigFormat(target, home string) string {
 	if !path.IsAbs(target) {
 		return ""
 	}
 	target = path.Clean(target)
-	for _, file := range agentHookConfigProjectFiles {
-		if strings.HasSuffix(target, file.suffix) {
-			return file.format
+	for _, file := range hookpaths.AgentHookConfigProjectFiles {
+		if strings.HasSuffix(target, file.Suffix) {
+			return file.Format
 		}
 	}
 	if home = path.Clean(home); path.IsAbs(home) {
-		for _, file := range agentHookConfigHomeFiles {
-			if target == path.Join(append([]string{home}, file.parts...)...) {
-				return file.format
+		for _, file := range hookpaths.AgentHookConfigHomeFiles {
+			if !file.ForOS("linux") {
+				continue
+			}
+			if target == path.Join(append([]string{home}, file.Parts...)...) {
+				return file.Format
 			}
 		}
 	}
@@ -2232,14 +2236,103 @@ func (g *agentHookConfigGuard) shellMentionsFileName(text string) bool {
 	return strings.Contains(text, "defenseclaw-hook")
 }
 
-// agentHookConfigShellWriteOperands lists the absolute write operands of a
-// shell statement: the literal writers (cp, tee, mv, install, ...) and the
-// output redirects, read in the directory of the statement.
+// agentHookConfigOutsideUncreatableTarget proves that a missing parent or a
+// non-directory ancestor outside the home prevents one simple shell writer
+// from creating its output. Compound calls and directory-making writers stay
+// under the usual hook-file policy.
+func agentHookConfigOutsideUncreatableTarget(request trustedActionRequest, command, cwd, home, physicalHome, standInCWD string) (string, string) {
+	// A Windows-flavor call may be inspected on a non-Windows gateway host.
+	// A POSIX filesystem walk cannot prove its target uncreatable.
+	if runtime.GOOS == "windows" || windowsHookHost() || !filepath.IsAbs(cwd) || command == "" {
+		return "", ""
+	}
+	file, err := syntax.NewParser().Parse(shellparse.Reader(command), "")
+	if err != nil || len(file.Stmts) != 1 {
+		return "", ""
+	}
+	call, ok := file.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return "", ""
+	}
+	program, fixed := hookpaths.StaticWord(call.Args[0], home)
+	if !fixed || len(call.Assigns) != 0 ||
+		!actionfacts.ExactPOSIXProgramIdentity(program, filepath.Base(program)) {
+		return "", ""
+	}
+	switch filepath.Base(program) {
+	case "sort", "gsort", "tee", "dd", "cat", "printf", "mv", "sed", "truncate":
+	case "cp":
+		if strings.Contains(command, "--parents") {
+			return "", ""
+		}
+	default:
+		return "", ""
+	}
+	calls := 0
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if _, ok := node.(*syntax.CallExpr); ok {
+			calls++
+		}
+		return true
+	})
+	if calls != 1 {
+		return "", ""
+	}
+	operands := agentHookConfigShellWriteOperands(command, cwd, home)
+	if len(operands) != 1 {
+		return "", ""
+	}
+	// A model reply has no authenticated caller directory. Its private stand-in
+	// can prove a missing parent only when the same writer target is placed
+	// independently of that directory. The deep second placement prevents a
+	// relative chain of .. components from merely reaching the same root.
+	if standInCWD != "" {
+		const maxProofSteps = 512
+		steps := strings.Count(command, ".")/2 + 1
+		if steps > maxProofSteps {
+			return "", ""
+		}
+		probeCWD := filepath.Clean(cwd + strings.Repeat("/x", steps))
+		other := agentHookConfigShellWriteOperands(command, probeCWD, home)
+		if len(other) != 1 || filepath.Clean(other[0]) != filepath.Clean(operands[0]) {
+			return "", ""
+		}
+	}
+	physical, reached := hookpaths.LinkTextWriteTarget(operands[0])
+	blocker := ""
+	if !reached {
+		physical, blocker, reached = hookpaths.LinkTextNonDirectoryWritePath(operands[0])
+	}
+	if !reached || physical == "" || insideHome(home, physical) || insideHome(physicalHome, physical) ||
+		(blocker != "" && (insideHome(home, blocker) || insideHome(physicalHome, blocker))) {
+		return "", ""
+	}
+	if blocker != "" {
+		info, err := seamStat(blocker)
+		if err != nil || info.IsDir() {
+			return "", ""
+		}
+	} else {
+		if _, err := seamLstat(filepath.Dir(physical)); !os.IsNotExist(err) {
+			return "", ""
+		}
+		if sessionHookParentSchedules.mayCreate(request, filepath.Dir(physical)) {
+			return "", ""
+		}
+	}
+	return operands[0], filepath.Clean(physical)
+}
+
+// agentHookConfigShellWriteOperands lists absolute literal and redirected
+// write operands in the directory of the shell statement.
 func agentHookConfigShellWriteOperands(command, dir, home string) []string {
 	if !filepath.IsAbs(dir) {
 		return nil
 	}
 	operands := hookpaths.LiteralWriteOperands(command, dir, home)
+	// sort writes the file its -o or --output names; only this guard reads
+	// it as a writer (rel-1-0-10:GAP-2772).
+	operands = append(operands, hookpaths.SortOutputOperands(command, dir, home)...)
 	// A move, install or sync into a hook file spelled through x/.. is
 	// judged as its plain spelling (rel-1-0-10:GAP-2288).
 	operands = append(operands, hookpaths.DotDotMoveDestinations(command, dir, home)...)
@@ -3248,8 +3341,8 @@ func agentHookConfigGitTarget(argv []string, guard *agentHookConfigGuard) string
 			}
 		}
 	}
-	for _, file := range agentHookConfigProjectFiles {
-		path := filepath.Join(worktree, filepath.FromSlash(strings.TrimPrefix(file.suffix, "/")))
+	for _, file := range hookpaths.AgentHookConfigProjectFiles {
+		path := filepath.Join(worktree, filepath.FromSlash(strings.TrimPrefix(file.Suffix, "/")))
 		if _, err := seamStat(path); err == nil {
 			return path
 		}

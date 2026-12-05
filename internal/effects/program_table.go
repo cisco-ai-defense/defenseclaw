@@ -1109,8 +1109,9 @@ func buildPOSIXTable() {
 		return m
 	}
 	// sqlite3 DB [SQL...] (GAP-0506): the options that take a value are inert;
-	// -cmd, -init, -A and the rest are unlisted, so the call is not fully known.
-	// sqlite3 takes each option with one dash or two.
+	// -cmd and -init are read by sqliteOperands (rel-1-0-10:GAP-2792); -A and the rest
+	// are unlisted, so the call is not fully known. sqlite3 takes each option
+	// with one dash or two.
 	dashes := func(names ...string) []string {
 		out := make([]string, 0, 2*len(names))
 		for _, n := range names {
@@ -1121,7 +1122,7 @@ func buildPOSIXTable() {
 	sqliteSwitches := dashes("-readonly", "-bail", "-batch", "-box", "-column", "-csv", "-echo", "-header", "-noheader",
 		"-html", "-json", "-line", "-list", "-markdown", "-quote", "-table", "-tabs", "-ascii", "-safe", "-nofollow", "-stats",
 		"-version", "-help")
-	sqliteValued := dashes("-separator", "-newline", "-nullvalue", "-mmap", "-vfs", "-maxsize")
+	sqliteValued := dashes("-separator", "-newline", "-nullvalue", "-mmap", "-vfs", "-maxsize", "-cmd", "-init")
 	add(Program{Names: []string{"sqlite3"}, Pos: PosSQLite, Strict: true, Flags: fl(inert(sqliteValued...), sqliteSwitches...)})
 	add(Program{Names: []string{"ed"}, Pos: PosEd, Strict: true, Flags: fl(inert("-p", "--prompt"), "-s", "--quiet", "--silent", "-G", "--traditional", "-l", "--loose-exit-status", "-v", "--verbose", "-E", "--extended-regexp")})
 	add(Program{Names: []string{"uniq"}, Pos: PosInOut, Prints: true,

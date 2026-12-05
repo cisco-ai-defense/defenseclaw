@@ -6,6 +6,7 @@ package hookpaths
 import (
 	"maps"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -1180,4 +1181,62 @@ func moveWrites(program string, words []string, cwd string) []string {
 		}
 	}
 	return nil
+}
+
+// sortOutputFiles are the files a sort call (words[0] is the program) writes:
+// the value of each -o, joined (-oFILE), as the next word, or at the end of a
+// cluster of short options (-uo FILE), and of --output or an unambiguous
+// prefix of it (--output=FILE, --out FILE). A value-taking short option
+// before o in a cluster (-k, -t, -S, -T) takes the rest of the word, and
+// words after -- are inputs. missing reports an -o or --output with no value.
+func sortOutputFiles(words []string) (files []string, missing bool) {
+	for i := 1; i < len(words); i++ {
+		word := words[i]
+		switch {
+		case word == "--":
+			return files, false
+		case strings.HasPrefix(word, "--"):
+			name, value, attached := strings.Cut(word[2:], "=")
+			switch {
+			case name == "" || !strings.HasPrefix("output", name):
+				if !attached && slices.Contains(sortLongValueOptions, name) {
+					i++
+				}
+			case attached:
+				files = append(files, value)
+			case i+1 >= len(words):
+				return files, true
+			default:
+				i++
+				files = append(files, words[i])
+			}
+		case len(word) > 1 && word[0] == '-':
+			for j := 1; j < len(word); j++ {
+				option := word[j]
+				if strings.IndexByte("koStT", option) < 0 {
+					continue
+				}
+				value := word[j+1:]
+				if value == "" {
+					if i+1 >= len(words) {
+						return files, option == 'o'
+					}
+					i++
+					value = words[i]
+				}
+				if option == 'o' {
+					files = append(files, value)
+				}
+				break
+			}
+		}
+	}
+	return files, false
+}
+
+// sortLongValueOptions are sort's long options whose value may be the next
+// word.
+var sortLongValueOptions = []string{
+	"key", "field-separator", "buffer-size", "temporary-directory", "batch-size",
+	"compress-program", "files0-from", "parallel", "random-source", "sort",
 }

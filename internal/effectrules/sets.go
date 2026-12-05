@@ -17,9 +17,11 @@
 package effectrules
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"github.com/defenseclaw/defenseclaw/internal/hermespath"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
 
@@ -160,6 +162,31 @@ func buildSets(home string, flavor effects.Flavor) map[string]protectedSet {
 	// write of it by any program is the plain spelling's hook config change
 	// (rel-1-0-10:GAP-1478).
 	agentFiles = append(agentFiles, j(home, ".codex", "config.toml"), j(home, "CLAUDE.md"), j(home, "AGENTS.md"))
+	// Every per-user file the hook config guard reads (OpenCode, Amp, Copilot,
+	// Kiro, Gemini, Devin, ...) is a member too: the guard and this set are
+	// built from the one hookpaths list, so a writer only this lane models
+	// (sort -o) is graded on the same files the guard protects.
+	goos := "linux"
+	if flavor == effects.FlavorWindows {
+		goos = "windows"
+	}
+	for _, file := range hookpaths.AgentHookConfigHomeFiles {
+		if !file.ForOS(goos) {
+			continue
+		}
+		if member := j(append([]string{home}, file.Parts...)...); !slices.Contains(agentFiles, member) {
+			agentFiles = append(agentFiles, member)
+		}
+	}
+	// Hermes keeps its hooks in config.yaml under its own home, which the
+	// guard reads through the same hermespath resolution.
+	localAppData := ""
+	if flavor == effects.FlavorWindows {
+		localAppData = j(home, "AppData", "Local")
+	}
+	if dir := hermespath.ResolveHomeDir(goos, "", localAppData, home); dir != "" && home != "" {
+		agentFiles = append(agentFiles, j(dir, "config.yaml"))
+	}
 	sets[SetAgentHookConfig] = protectedSet{files: agentFiles, dirs: agentDirs, trees: agentTrees}
 
 	// DefenseClaw self-protection state under ~/.defenseclaw.
