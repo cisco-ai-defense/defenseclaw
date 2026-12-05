@@ -41,6 +41,10 @@ var newerConfigKeys = []struct {
 	since [3]int
 }{
 	{"openshell.trusted_ca_bundle", [3]int{1, 0, 3}},
+	{"openshell.image.pull_policy", [3]int{1, 0, 12}},
+	{"openshell.image.registry_prefix", [3]int{1, 0, 12}},
+	{"openshell.image.sandbox_runtime", [3]int{1, 0, 12}},
+	{"openshell.image.supervisor", [3]int{1, 0, 12}},
 	{"guardrail.internal_domains", [3]int{1, 0, 6}},
 	{"guardrail.chains", [3]int{1, 0, 6}},
 	{"connectors", [3]int{1, 0, 6}},
