@@ -30,9 +30,17 @@ func TestCopyStripAbbreviationKeepsLinkedDestinationWalk(t *testing.T) {
 	if err := os.Symlink(protected, filepath.Join(destination, "authorized_keys")); err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range []struct{ name, command string }{
-		{"plain", "cp authorized_key* out"},
-		{"strip abbreviation then real terminator", "cp --strip- -- -t x authorized_key* out"},
+	for _, row := range []struct {
+		name, command string
+		want          bool
+	}{
+		{"plain", "cp authorized_key* out", true},
+		{"strip abbreviation then real terminator", "cp --strip- -- -t x authorized_key* out", true},
+		{"dynamic attached suffix before target", "cp -S\"$USER\" -t out authorized_key*", true},
+		{"dynamic attached long suffix before target", "cp --su\"$TAIL\" -t out authorized_key*", true},
+		{"dynamic attached clustered suffix before target", "cp -bS\"$USER\" -t out authorized_key*", true},
+		{"two dynamic attached suffixes before target", "cp -S\"$A\" -S\"$B\" -t out authorized_key*", true},
+		{"dynamic attached target keeps out as source", "cp -t\"$DST\" authorized_key* out", false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			file, err := syntax.NewParser().Parse(strings.NewReader(row.command), "")
@@ -41,8 +49,12 @@ func TestCopyStripAbbreviationKeepsLinkedDestinationWalk(t *testing.T) {
 			}
 			facts := make(map[string]string)
 			addCopyChildLinkFacts(file, cwd, home, facts)
-			if got := facts[WalkFactPrefix+filepath.Join(destination, "authorized_keys")]; got != protected {
+			got := facts[WalkFactPrefix+filepath.Join(destination, "authorized_keys")]
+			if row.want && got != protected {
 				t.Fatalf("linked destination walk = %q, want protected child", got)
+			}
+			if !row.want && got != "" {
+				t.Fatalf("linked destination walk = %q, want no out child", got)
 			}
 		})
 	}
