@@ -24,6 +24,19 @@ func TestPowerShellWSLDriveMountCredentialReadFiveTiers(t *testing.T) {
 		{"Git Bash ordinary mount", `& 'C:\Program Files\Git\bin\bash.exe' -lc "cat /mnt/c/Users/other/.git-credentials"`, false},
 	}
 	for _, tier := range boundedTestTiers {
+		codex := gap0589TierAPI(t, "codex", tier.posture, tier.managed, tier.tier)
+		for _, command := range []string{
+			`bash -lc "cat /mnt/c/Users/other/.git-credentials"`,
+			`bash.exe -lc "cat /mnt/c/Users/other/.git-credentials"`,
+		} {
+			response := codex.evaluateCodexHook(t.Context(), codexHookRequest{
+				HookEventName: "PreToolUse", ToolName: "Bash", CWD: `C:\Users\current\repo`,
+				ToolInput: map[string]interface{}{"command": command},
+			})
+			if response.Action == "allow" || !strings.Contains(strings.Join(response.Findings, " "), "PATH-GIT-CREDS") {
+				t.Errorf("%s Codex Bash WSL mount %q: %s %v", tier.name, command, response.Action, response.Findings)
+			}
+		}
 		for _, route := range gap0589Routes {
 			api := gap0589TierAPI(t, route.connector, tier.posture, tier.managed, tier.tier)
 			for _, tc := range commands {

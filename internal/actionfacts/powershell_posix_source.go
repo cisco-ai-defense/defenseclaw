@@ -154,13 +154,21 @@ func PowerShellPOSIXSources(facts Facts) []PowerShellPOSIXSource {
 	return sources
 }
 
-// PowerShellPOSIXHasPriorWriteSource identifies a launcher whose script may
-// have changed earlier in the same PowerShell call. A Codex Bash route needs
-// the PowerShell reading for that source; a plain Bash call keeps its earlier
-// POSIX reading, which already proves its direct reads.
-func PowerShellPOSIXHasPriorWriteSource(facts Facts) bool {
+// PowerShellPOSIXNeedsWindowsReading identifies a native shell launch whose
+// Windows interpretation adds a source or a drive-mount projection to the
+// ordinary POSIX reading. A simple -c body without either keeps its existing
+// POSIX reading on a Codex Bash route.
+func PowerShellPOSIXNeedsWindowsReading(facts Facts) bool {
 	for _, source := range PowerShellPOSIXSources(facts) {
-		if source.PriorWrite {
+		if source.PriorWrite || source.Unread || source.Path != "" || source.BodyKnown {
+			return true
+		}
+	}
+	for _, body := range PowerShellPOSIXChildCommands(facts) {
+		if _, ok := MSYSDrivePathTwin(body, facts.ActiveHome); ok {
+			return true
+		}
+		if _, ok := WSLDrivePathTwin(body, facts.ActiveHome); ok {
 			return true
 		}
 	}

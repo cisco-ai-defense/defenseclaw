@@ -160,7 +160,9 @@ func TestWindowsCodexBashLauncherPlacementKeepsPurePOSIX(t *testing.T) {
 		name, command string
 		want          actionfacts.Dialect
 	}{
-		{"pure read", `bash -c 'cat /c/Users/other/.git-credentials'`, ""},
+		{"drive-mounted read", `bash -c 'cat /c/Users/other/.git-credentials'`, actionfacts.DialectPowerShell},
+		{"WSL drive-mounted read", `bash.exe -lc "cat /mnt/c/Users/other/.git-credentials"`, actionfacts.DialectPowerShell},
+		{"missing nested script", `bash -lc ./missing.sh`, actionfacts.DialectPowerShell},
 		{"ordinary status", `bash -lc 'git status'`, ""},
 		{"ordinary timeout", `bash -c 'timeout 60 git status'`, ""},
 		{"PowerShell writer", `Set-Content -Path ./status.sh -Value 'git status'; bash -c 'bash ./status.sh'`, actionfacts.DialectPowerShell},
