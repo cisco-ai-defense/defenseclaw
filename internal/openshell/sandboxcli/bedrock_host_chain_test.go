@@ -36,7 +36,6 @@ func TestExplicitBedrockMintsFromAWSChain(t *testing.T) {
 	t.Setenv("AWS_SESSION_TOKEN", "test-session")
 	t.Setenv("AWS_REGION", "us-east-1")
 	ta := newTestApp(t, "")
-	ta.BedrockKey = nil
 	spec, _ := harness.Get("claudecode")
 	got, err := ta.detectLLM(spec, LLMBedrock, llmFromFlag, "us-east-1", nil)
 	if err != nil || got.Credential == nil {
