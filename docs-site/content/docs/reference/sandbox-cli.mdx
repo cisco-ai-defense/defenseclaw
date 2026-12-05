@@ -408,8 +408,11 @@ defenseclaw sandbox image rm kiro opencode --yes
 **Preview:** Imports the three Docker images from administrator-supplied
 `base.tar`, `supervisor.tar`, and `sandbox.tar` files. A pinned
 `claude-x86_64` or `claude-aarch64` executable in the same directory is
-staged for Claude Code image builds. The command checks each imported image
-against its configured reference and does not contact a registry.
+staged for Claude Code image builds. After import, the command checks that
+each configured image reference exists in Docker and does not contact a
+registry. A `docker save` archive does not preserve registry digests. For a
+disconnected host, set all three image references to their local `sha256:`
+image IDs and set `openshell.image.pull_policy` to `never` before staging.
 
 ```bash
 defenseclaw sandbox stage-images --from /absolute/directory
