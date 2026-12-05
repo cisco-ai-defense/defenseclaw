@@ -6,11 +6,15 @@
 package box
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/compile"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 func TestBoxDiscardUnstartedCreationKeepsNameHeldUntilIndexRemoved(t *testing.T) {
@@ -43,6 +47,61 @@ func TestBoxDiscardUnstartedCreationKeepsNameHeldUntilIndexRemoved(t *testing.T)
 	restarted, err := New(Options{DataDir: store.dataDir})
 	if err != nil || restarted.Holds(rec.Name) != backend.NotHeld {
 		t.Fatalf("discarded name revived after restart: %v", err)
+	}
+}
+
+func TestBoxCannotDiscardAnInProgressPreparedCreate(t *testing.T) {
+	store := testRecordStore(t)
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000027")
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	released := false
+	defer func() {
+		if !released {
+			close(release)
+		}
+	}()
+	go func() {
+		_, err := r.createPrepared(context.Background(), rec,
+			func(context.Context, boxLayout) (compile.Rendered, error) {
+				close(entered)
+				<-release
+				return compile.Rendered{}, errors.New("test render refusal")
+			}, map[string]string{"ANTHROPIC_API_KEY": "fixture-value"})
+		done <- err
+	}()
+	<-entered
+	if err := r.discardUnstarted(rec.Name); !sandboxapi.IsCode(err, sandboxapi.CodeConflict) ||
+		r.Holds(rec.Name) != backend.Held {
+		t.Fatalf("in-progress Box creation was discarded: %v", err)
+	}
+	close(release)
+	released = true
+	if err := <-done; err == nil {
+		t.Fatal("the test render refusal was lost")
+	}
+	if err := r.discardUnstarted(rec.Name); err != nil || r.Holds(rec.Name) != backend.NotHeld {
+		t.Fatalf("completed failed creation could not be discarded: %v", err)
+	}
+}
+
+func TestBoxScopeLaunchNeverRecreatesAnAbsentRecord(t *testing.T) {
+	store := testRecordStore(t)
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	rec := testRecord("alpha", "bx-000000000028")
+	err = r.beginScopeLaunch(context.Background(), rec, func(context.Context, string, string) (string, error) {
+		called = true
+		return "0123456789abcdef0123456789abcdef", nil
+	})
+	if err == nil || called || r.Holds(rec.Name) != backend.NotHeld {
+		t.Fatalf("absent Box record entered a scope: called=%t err=%v", called, err)
 	}
 }
 

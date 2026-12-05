@@ -548,6 +548,9 @@ func TestBoxRuntimeLaunchSaveFailureNeverStartsScope(t *testing.T) {
 	runtime.store.dir = blocked
 	started := false
 	rec := testRecord("alpha", "bx-00000000000f")
+	// The public Create path reserves the name before the launch step. Keep
+	// the record in memory here while forcing its persistence to fail.
+	runtime.records[rec.Name] = rec
 	err = launcher.beginScopeLaunch(context.Background(), rec,
 		func(context.Context, string, string) (string, error) {
 			started = true
@@ -572,6 +575,11 @@ func TestBoxRuntimeLaunchInvalidInvocationStopsNonceBoundScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := testRecord("alpha", "bx-000000000010")
+	reserved, err := runtime.reserveCreatingRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = reserved
 	err = runtime.beginScopeLaunch(context.Background(), rec, func(_ context.Context, id, nonce string) (string, error) {
 		loaded := store.loadAll()
 		if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].ScopeNonce != nonce || id != rec.ID {
@@ -617,6 +625,11 @@ func TestBoxRuntimeLaunchStopFailureKeepsNonceAndAllNamesUnavailable(t *testing.
 		t.Fatal(err)
 	}
 	rec := testRecord("alpha", "bx-000000000011")
+	reserved, err := runtime.reserveCreatingRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = reserved
 	err = runtime.beginScopeLaunch(context.Background(), rec, func(context.Context, string, string) (string, error) {
 		return "", errors.New("starter failed after scope entry")
 	})
@@ -642,6 +655,11 @@ func TestBoxRuntimeLaunchClosingAfterScopeEntryStopsBeforeReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := testRecord("alpha", "bx-000000000012")
+	reserved, err := runtime.reserveCreatingRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = reserved
 	err = runtime.beginScopeLaunch(context.Background(), rec, func(context.Context, string, string) (string, error) {
 		runtime.mu.Lock()
 		runtime.closing = true
@@ -685,8 +703,14 @@ func TestBoxRuntimeLaunchReservesNameBeforeNonceRead(t *testing.T) {
 		}
 	}()
 	done := make(chan error, 1)
+	rec := testRecord("alpha", "bx-000000000014")
+	reserved, err := runtime.reserveCreatingRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = reserved
 	go func() {
-		done <- runtime.beginScopeLaunch(context.Background(), testRecord("alpha", "bx-000000000014"),
+		done <- runtime.beginScopeLaunch(context.Background(), rec,
 			func(context.Context, string, string) (string, error) {
 				return "0123456789abcdef0123456789abcdef", nil
 			})

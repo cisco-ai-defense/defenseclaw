@@ -44,6 +44,7 @@ type runtimeCore struct {
 	reloadMu        sync.Mutex
 	mu              sync.Mutex
 	records         map[string]*record
+	activeCreates   map[string]string
 	failed          map[string]bool
 	unavailable     bool
 	runStarted      bool
@@ -74,7 +75,7 @@ func New(opts Options) (*Runtime, error) {
 		opts.scopeStopper = stopBoxScope
 	}
 	r := &Runtime{runtimeCore: runtimeCore{store: newRecordStore(opts.DataDir), config: opts.Config, logf: opts.Logf,
-		records: map[string]*record{}, failed: map[string]bool{},
+		records: map[string]*record{}, activeCreates: map[string]string{}, failed: map[string]bool{},
 		boxRoot: opts.BoxRoot, auditSecret: opts.AuditSecret,
 		masterToken: opts.MasterToken, randomSource: rand.Reader,
 		secretState: newSecretState(), scopeStopper: opts.scopeStopper}}
@@ -116,7 +117,7 @@ func (r *Runtime) Holds(name string) backend.Hold {
 	if r.closing || r.uncertainLaunch || r.unavailable {
 		return backend.Unavailable
 	}
-	if r.records[name] != nil || r.failed[name] {
+	if r.records[name] != nil || r.failed[name] || r.activeCreates[name] != "" {
 		return backend.Held
 	}
 	return backend.NotHeld
@@ -160,6 +161,36 @@ func (r *Runtime) CreateName(req sandboxapi.CreateRequest) (string, error) {
 		return "", err
 	}
 	return manager.GenerateName(project)
+}
+
+// beginActiveCreate holds the name for the entire prepared transaction,
+// including the gaps between its individually durable steps. Discard cannot
+// remove a record that the transaction may still launch.
+func (r *Runtime) beginActiveCreate(rec *record) error {
+	if rec == nil || !rec.valid(rec.Name) {
+		return sandboxapi.Errorf(sandboxapi.CodeInvalid, "invalid Box creation record")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closing || r.unavailable || r.uncertainLaunch {
+		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box records cannot be read safely")
+	}
+	if r.activeCreates == nil {
+		r.activeCreates = map[string]string{}
+	}
+	if r.activeCreates[rec.Name] != "" {
+		return sandboxapi.Errorf(sandboxapi.CodeConflict, "a Box creation is already in progress")
+	}
+	r.activeCreates[rec.Name] = rec.ID
+	return nil
+}
+
+func (r *Runtime) finishActiveCreate(name, id string) {
+	r.mu.Lock()
+	if r.activeCreates[name] == id {
+		delete(r.activeCreates, name)
+	}
+	r.mu.Unlock()
 }
 
 // reserveCreatingRecord holds the name and id before Create writes a layout

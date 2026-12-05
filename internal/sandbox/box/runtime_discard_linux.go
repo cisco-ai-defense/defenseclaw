@@ -26,6 +26,10 @@ func (r *Runtime) discardUnstarted(name string) error {
 		r.mu.Unlock()
 		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box state cannot be read safely")
 	}
+	if r.activeCreates[name] != "" {
+		r.mu.Unlock()
+		return sandboxapi.Errorf(sandboxapi.CodeConflict, "Box creation is still in progress")
+	}
 	rec := r.records[name]
 	if rec == nil {
 		r.mu.Unlock()

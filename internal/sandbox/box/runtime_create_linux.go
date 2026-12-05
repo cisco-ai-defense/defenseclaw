@@ -23,9 +23,13 @@ func (r *Runtime) createPrepared(ctx context.Context, rec *record, render func(c
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if render == nil || len(credentials) == 0 {
+	if rec == nil || render == nil || len(credentials) == 0 {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "Box launch inputs are incomplete")
 	}
+	if err := r.beginActiveCreate(rec); err != nil {
+		return nil, err
+	}
+	defer r.finishActiveCreate(rec.Name, rec.ID)
 	reserved, err := r.reserveCreatingRecord(rec)
 	if err != nil {
 		return nil, err

@@ -32,7 +32,7 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 	r.mu.Lock()
 	refuse := r.closing || r.unavailable || r.failed[requested.Name]
 	prior := r.records[requested.Name]
-	if prior != nil && *prior != *requested {
+	if prior == nil || *prior != *requested {
 		refuse = true
 	}
 	for name, existing := range r.records {
