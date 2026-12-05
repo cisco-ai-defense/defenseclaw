@@ -103,6 +103,7 @@ var connectorConfigRootRel sync.Map
 func setAgentIdentityConfig(cfg *config.Config) {
 	agentIdentityConfig.Store(cfg)
 	connectorConfigRootRel.Clear()
+	resetSecureClientAgentIDs()
 }
 
 // agentIdentityUser is the user an agent identity is derived for.
@@ -609,8 +610,21 @@ func agentIdentityV8FromContext(ctx context.Context) observability.Optional[stri
 // account whose uid another account holds now: the uid's home is then the
 // new account's, not the install the record is about (GAP-0947).
 func inventoryAgentIdentityID(connectorName, userID, userName string) string {
+	if ManagedEnterpriseActive() {
+		return ""
+	}
+	return installAgentIdentityID(connectorName, userID, userName)
+}
+
+// installAgentIdentityID derives the agent identity of the install of
+// connectorName that userID owns from the machine, the user, the connector
+// and the connector's default config root in the user's home. The OSS and
+// standalone inventory (inventoryAgentIdentityID) and the Secure Client
+// attribution (secureClientAgentID) both use it, so the two never derive
+// different IDs for one install.
+func installAgentIdentityID(connectorName, userID, userName string) string {
 	connectorName = strings.ToLower(strings.TrimSpace(connectorName))
-	if ManagedEnterpriseActive() || connectorName == "" || userID == "" {
+	if connectorName == "" || userID == "" {
 		return ""
 	}
 	user := agentIdentityUser{ID: userID, Home: userScopedIdentityHome(userID)}

@@ -11,7 +11,7 @@ import (
 )
 
 // defenseClawInspectUserRejectedTTL is how long an endpoint that rejected
-// the identity fields is sent requests without them before they are tried
+// the identity fields (the user and agent blocks) is sent requests without them before they are tried
 // again, so an AI Defense upgrade that accepts them is picked up.
 const defenseClawInspectUserRejectedTTL = time.Hour
 
@@ -70,7 +70,14 @@ func attachDefenseClawInspectUser(ctx context.Context, payload map[string]interf
 		key = user.ID
 	}
 	payload["metadata"] = map[string]interface{}{"user": key}
-	payload["dc_metadata"] = map[string]interface{}{"user": block}
+	dcMetadata := map[string]interface{}{"user": block}
+	// The install of the agent the request is about (secure_client_agent_id.go).
+	// It goes and is dropped with the user block: the ID is derived from that
+	// user, and the 400/422 fallback removes dc_metadata as a whole.
+	if agent := secureClientAgentBlock(ctx, user); agent != nil {
+		dcMetadata["agent"] = agent
+	}
+	payload["dc_metadata"] = dcMetadata
 	return true
 }
 
