@@ -9,6 +9,7 @@ package gateway
 import (
 	"encoding/json"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -69,10 +70,10 @@ func trustedActionConnectorFileWriteTool(tool, connector string) bool {
 	return isWriteToolName(tool) || connector == "copilot" && tool == "create"
 }
 
-// trustedActionWritesCredentialRule checks new file content and edit lines
-// absent from the paired old text. A removal or unchanged context line can
-// mention a credential without adding it. The shell path has its own
-// command-local write proof.
+// trustedActionWritesCredentialRule checks new file content and credential
+// values absent from paired old edit text. A removal or a formatting change
+// around the same value cannot turn an alert into a block. The shell path
+// has its own command-local write proof.
 func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfacts.Facts, generation *compiledRulePackCategories, ruleID, connector string) bool {
 	if trustedActionShellPersistsCredentialRule(facts, generation, ruleID) {
 		return true
@@ -93,17 +94,18 @@ func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfact
 						if trustedActionFixtureTarget(file.path) {
 							continue
 						}
-						contents = append(contents, file.content)
+						contents = append(contents, trustedActionFileText{next: file.content})
 					}
 				}
 			}
 		}
 	}
 	for _, content := range contents {
-		for _, matched := range scanRuleGeneration(generation, content, input.Tool, ruleScanOptions{
+		for _, matched := range scanRuleGeneration(generation, content.next, input.Tool, ruleScanOptions{
 			onlyRuleIDs: map[string]struct{}{ruleID: {}},
 		}) {
-			if matched.RuleID == ruleID && trustedActionCredentialLiteralRule(matched) {
+			if matched.RuleID == ruleID && trustedActionCredentialLiteralRule(matched) &&
+				trustedActionNewCredentialValue(generation, ruleID, content.old, content.next) {
 				return true
 			}
 		}
@@ -111,11 +113,16 @@ func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfact
 	return false
 }
 
-func trustedActionNewFileText(fields map[string]any) []string {
-	var content []string
+type trustedActionFileText struct {
+	old  string
+	next string
+}
+
+func trustedActionNewFileText(fields map[string]any) []trustedActionFileText {
+	var content []trustedActionFileText
 	for _, key := range []string{"content", "file_text"} {
 		if text, ok := fields[key].(string); ok {
-			content = append(content, text)
+			content = append(content, trustedActionFileText{next: text})
 		}
 	}
 	for _, pair := range [...]struct{ newKey, oldKey string }{
@@ -126,10 +133,8 @@ func trustedActionNewFileText(fields map[string]any) []string {
 		if !ok {
 			continue
 		}
-		if old, ok := fields[pair.oldKey].(string); ok {
-			text = trustedActionAddedFileLines(old, text)
-		}
-		content = append(content, text)
+		old, _ := fields[pair.oldKey].(string)
+		content = append(content, trustedActionFileText{old: old, next: text})
 	}
 	if edits, ok := fields["edits"].([]any); ok {
 		for _, edit := range edits {
@@ -141,38 +146,67 @@ func trustedActionNewFileText(fields map[string]any) []string {
 	return content
 }
 
-// An edit tool replaces old text with new text. Identical lines in the paired
-// old text are context, not newly written credential literals. Count copies
-// so adding a second instance of an existing line still enters the scan.
-func trustedActionAddedFileLines(old, next string) string {
-	remaining := make(map[string]int)
-	for _, line := range strings.Split(old, "\n") {
-		remaining[line]++
+// trustedActionNewCredentialValue compares every accepted match of this rule
+// in an edit's new text with its paired old text. A matching value that was
+// already there remains advisory; an additional copy or a changed value is a
+// new write. If the active rule cannot be mapped to a raw match (for example
+// a normalized match), keep the block rather than lose a proven write.
+func trustedActionNewCredentialValue(generation *compiledRulePackCategories, ruleID, old, next string) bool {
+	if old == "" {
+		return true
 	}
-	added := make([]string, 0)
-	for _, line := range strings.Split(next, "\n") {
-		if remaining[line] > 0 {
-			remaining[line]--
+	_, rule, ok := trustedActionCatalogRule(generation, ruleID)
+	if !ok || rule.Pattern == nil {
+		return true
+	}
+	remaining := make(map[string]int)
+	for _, value := range trustedActionCredentialValues(*rule, old) {
+		remaining[value]++
+	}
+	newValues := trustedActionCredentialValues(*rule, next)
+	if len(newValues) == 0 {
+		return true
+	}
+	for _, value := range newValues {
+		if remaining[value] == 0 {
+			return true
+		}
+		remaining[value]--
+	}
+	return false
+}
+
+var trustedActionAWSSecretValueRe = regexp.MustCompile(`[A-Za-z0-9/+]{30,}={0,2}`)
+
+func trustedActionCredentialValues(rule PatternRule, text string) []string {
+	var values []string
+	for _, loc := range rule.Pattern.FindAllStringIndex(text, -1) {
+		match := text[loc[0]:loc[1]]
+		if !acceptedPatternRuleMatchAt(rule, text, match, loc[0], loc[1]) {
 			continue
 		}
-		added = append(added, line)
-	}
-	// A private key is a block: changing its body writes a new credential
-	// even when the BEGIN and END lines are unchanged context. Keep complete
-	// changed blocks together so the private-key rule can recognize them.
-	if strings.Contains(next, "PRIVATE KEY-----") {
-		seen := make(map[string]bool)
-		for _, block := range alignmentPrivateKeyRe.FindAllString(next, -1) {
-			if !strings.Contains(block, "-----END ") || seen[block] {
-				continue
+		value := match
+		switch rule.ID {
+		case "SEC-AWS-SECRET":
+			if tokens := trustedActionAWSSecretValueRe.FindAllString(match, -1); len(tokens) > 0 {
+				value = tokens[len(tokens)-1]
 			}
-			seen[block] = true
-			for copies := strings.Count(next, block) - strings.Count(old, block); copies > 0; copies-- {
-				added = append(added, block)
+		case "SEC-CONNSTR":
+			if _, rest, ok := strings.Cut(match, "://"); ok {
+				if credentials, _, ok := strings.Cut(rest, "@"); ok {
+					if colon := strings.IndexByte(credentials, ':'); colon >= 0 {
+						value = credentials[colon+1:]
+					}
+				}
+			}
+		case "SEC-PRIVKEY":
+			if block := alignmentPrivateKeyRe.FindString(text[loc[0]:]); strings.HasPrefix(block, match) && strings.Contains(block, "-----END ") {
+				value = block
 			}
 		}
+		values = append(values, value)
 	}
-	return strings.Join(added, "\n")
+	return values
 }
 
 // trustedActionMutatingToolName reports an MCP tool whose name says it

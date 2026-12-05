@@ -193,7 +193,10 @@ func TestCriticalCredentialEditPreservingExistingLiteralIsAdvisory(t *testing.T)
 		want                  credentialDisposition
 	}{
 		{"opencode adjacent edit", "opencode", "edit", map[string]any{"filePath": "/work/deploy.env", "oldString": before, "newString": after}, credAlert},
+		{"opencode reformats same value", "opencode", "edit", map[string]any{"filePath": "/work/deploy.env", "oldString": secret, "newString": "export " + secret}, credAlert},
+		{"opencode comments same value", "opencode", "edit", map[string]any{"filePath": "/work/deploy.env", "oldString": secret, "newString": secret + " # managed"}, credAlert},
 		{"copilot adjacent edit", "copilot", "edit", map[string]any{"path": "/work/deploy.env", "old_str": before, "new_str": after}, credAlert},
+		{"copilot reformats same value", "copilot", "edit", map[string]any{"path": "/work/deploy.env", "old_str": secret, "new_str": "export " + secret}, credAlert},
 		{"opencode nested edit", "opencode", "MultiEdit", map[string]any{"filePath": "/work/deploy.env", "edits": []any{map[string]any{"oldString": before, "newString": after}}}, credAlert},
 		{"opencode added copy", "opencode", "edit", map[string]any{"filePath": "/work/deploy.env", "oldString": before, "newString": after + "\n" + secret}, credBlock},
 	} {
