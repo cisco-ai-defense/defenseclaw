@@ -283,7 +283,67 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 			}
 		}
 	}
+	for _, earlier := range facts.Commands {
+		if powerShellPOSIXEarlierSibling(commandsByID, earlier.ID, launch) &&
+			powerShellPOSIXCopiedFolderMayContainScript(facts, earlier, operand) {
+			return "", true, false
+		}
+	}
 	return body, count > 0, count == 1 && known
+}
+
+// A recursive folder copy can replace a script without a write fact naming
+// that script. Native copy tools may have no path facts at all, so use their
+// complete positional source and destination when available.
+func powerShellPOSIXCopiedFolderMayContainScript(facts Facts, command CommandFact, operand string) bool {
+	program := strings.TrimSuffix(strings.ToLower(command.Executable), ".exe")
+	switch program {
+	case "copy-item", "copy", "cp", "xcopy", "robocopy":
+	default:
+		return false
+	}
+	if command.Effect == EffectPreview {
+		return false
+	}
+	if len(command.Argv) < 3 {
+		return false
+	}
+	recursive := program == "xcopy" || program == "robocopy"
+	var args []string
+	for _, arg := range command.Argv[1:] {
+		lower := strings.ToLower(arg)
+		if lower == "-recurse" || lower == "-r" || lower == "-a" || lower == "/e" || lower == "/s" {
+			recursive = true
+			continue
+		}
+		if strings.HasPrefix(arg, "-") || lower == "-force" || lower == "-path" || lower == "-destination" {
+			continue
+		}
+		args = append(args, arg)
+	}
+	if !recursive || len(args) < 2 {
+		return false
+	}
+	source, target := args[0], args[1]
+	if command.ParentCommandID != 0 {
+		target = MSYSDrivePath(target)
+	}
+	launch := path.Clean(strings.ReplaceAll(strings.ToLower(MSYSDrivePath(operand)), `\`, "/"))
+	for folder := path.Dir(launch); folder != "." && folder != "/"; folder = path.Dir(folder) {
+		if powerShellPOSIXSameScript(target, folder, facts.CWD) ||
+			command.ParentCommandID != 0 && powerShellPOSIXSameBase(target, folder) {
+			remainder := strings.TrimPrefix(launch, folder+"/")
+			child := strings.SplitN(remainder, "/", 2)[0]
+			if program == "robocopy" || program == "xcopy" ||
+				powerShellPOSIXPatternMayName(source, child) {
+				return true
+			}
+		}
+		if path.Dir(folder) == folder {
+			break
+		}
+	}
+	return false
 }
 
 // Child facts are appended after the PowerShell parse, so their own IDs do

@@ -27,6 +27,12 @@ func TestPowerShellPOSIXConditionalScriptWriteFiveTiers(t *testing.T) {
 	if err := os.WriteFile(cwd+"/scripts/run.sh", []byte("git status\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(cwd+"/tools/ci", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cwd+"/tools/ci/run.sh", []byte("git status\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name, command, rule string
 	}{
@@ -61,6 +67,12 @@ func TestPowerShellPOSIXConditionalScriptWriteFiveTiers(t *testing.T) {
 		{"nested replacement of script folder", `bash -c 'rm -rf scripts && mv scripts.new scripts'; bash scripts/run.sh`, "UNREAD"},
 		{"wildcard source into script folder", `Copy-Item C:\tools\*.sh scripts; bash scripts/run.sh`, "UNREAD"},
 		{"wildcard source different basename twin", `Copy-Item C:\tools\other* scripts; bash scripts/run.sh`, ""},
+		{"recursive folder copy above script", `Copy-Item -Recurse -Force C:\stage\ci tools; bash tools/ci/run.sh`, "UNREAD"},
+		{"nested recursive folder copy above script", `bash -c 'cp -r /c/stage/ci tools'; bash tools/ci/run.sh`, "UNREAD"},
+		{"robocopy into script folder", `robocopy C:\stage\ci tools\ci /E; bash tools/ci/run.sh`, "UNREAD"},
+		{"xcopy into script folder", `xcopy C:\stage\ci tools\ci /E; bash tools/ci/run.sh`, "UNREAD"},
+		{"recursive copy of different folder twin", `Copy-Item -Recurse -Force C:\stage\other tools; bash tools/ci/run.sh`, ""},
+		{"robocopy unrelated folder twin", `robocopy C:\stage\ci other /E; bash tools/ci/run.sh`, ""},
 		{"preview benign twin", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials' -WhatIf; bash ./status.sh`, ""},
 		{"no clobber benign twin", `Out-File -FilePath ./status.sh -InputObject 'cat /c/Users/other/.git-credentials' -NoClobber; bash ./status.sh`, ""},
 	}
