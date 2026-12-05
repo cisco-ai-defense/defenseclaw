@@ -312,7 +312,7 @@ const insideLoginCaveat = "a login inside the sandbox stores a real token the ag
 // run that created it shared (run, its record), else the provider profile
 // it was created with, named by the variable a run shares for it, whose
 // placeholder resolves only at the profile's hosts.
-func (a *App) sandboxLLM(spec *harness.Spec, sb *sandboxapi.Sandbox, run *runLaunch) llmChoice {
+func (a *App) sandboxLLM(spec *harness.Spec, sb *sandboxapi.Sandbox, run *runLaunch, managed *sandboxapi.ManagedStatus, managedKnown bool) llmChoice {
 	id := sb.Launch.CredentialProfile
 	if id == "" && run != nil && run.ModelNote != "" && !strings.HasPrefix(run.ModelNote, "no model credential found (") {
 		return llmChoice{Note: run.ModelNote}
@@ -321,7 +321,13 @@ func (a *App) sandboxLLM(spec *harness.Spec, sb *sandboxapi.Sandbox, run *runLau
 		candidates := a.llmCandidates(spec)
 		keyPresent := slices.ContainsFunc(candidates, func(c llmCandidate) bool { return c.value() != "" })
 		var allowed []string
-		if keyPresent && a.ManagedAccountPolicy != nil {
+		if keyPresent && !managedKnown {
+			return llmChoice{Note: "this sandbox was created without a model credential; check sandbox status before deleting and recreating it"}
+		}
+		if keyPresent && managed != nil {
+			if a.ManagedAccountPolicy == nil {
+				return llmChoice{Note: "this sandbox was created without a model credential; check your sandbox policy before deleting and recreating it"}
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			policy, err := a.ManagedAccountPolicy(ctx, spec.Name)
 			cancel()

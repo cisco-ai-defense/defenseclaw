@@ -631,26 +631,26 @@ func TestExistingSandboxWithoutCredentialExplainsRecreation(t *testing.T) {
 	}
 	sb := sampleSandbox("box")
 	sb.Launch.CredentialProfile = ""
-	choice := ta.sandboxLLM(spec, &sb, nil)
+	choice := ta.sandboxLLM(spec, &sb, nil, nil, true)
 	if !strings.Contains(choice.Note, "created without a model credential") ||
 		!strings.Contains(choice.Note, "delete it and run again with the key set") {
 		t.Fatalf("model note = %q", choice.Note)
 	}
 	sb.WorkdirMode = "copy"
-	choice = ta.sandboxLLM(spec, &sb, nil)
+	choice = ta.sandboxLLM(spec, &sb, nil, nil, true)
 	if !strings.Contains(choice.Note, "pull box --branch or --patch-out FILE") {
 		t.Fatalf("copy sandbox note omitted save-work step: %q", choice.Note)
 	}
-	choice = ta.sandboxLLM(spec, &sb, &runLaunch{ModelNote: "no model credential found (no key then)"})
+	choice = ta.sandboxLLM(spec, &sb, &runLaunch{ModelNote: "no model credential found (no key then)"}, nil, true)
 	if !strings.Contains(choice.Note, "created without a model credential") || !strings.Contains(choice.Note, "pull box") {
 		t.Fatalf("saved missing-key note hid recreate advice: %q", choice.Note)
 	}
-	choice = ta.sandboxLLM(spec, &sb, &runLaunch{ModelNote: "credential unavailable under your policy"})
+	choice = ta.sandboxLLM(spec, &sb, &runLaunch{ModelNote: "credential unavailable under your policy"}, nil, true)
 	if choice.Note != "credential unavailable under your policy" {
 		t.Fatalf("specific model note was hidden: %q", choice.Note)
 	}
 	delete(ta.env, EnvBedrockToken)
-	choice = ta.sandboxLLM(spec, &sb, &runLaunch{ModelNote: "no model credential found (no key then)"})
+	choice = ta.sandboxLLM(spec, &sb, &runLaunch{ModelNote: "no model credential found (no key then)"}, nil, true)
 	if choice.Note != "no model credential found (no key then)" {
 		t.Fatalf("saved no-key note disappeared when no key is available: %q", choice.Note)
 	}
@@ -668,14 +668,44 @@ func TestExistingSandboxWithoutCredentialDoesNotPromiseDisallowedKey(t *testing.
 	}
 	sb := sampleSandbox("box")
 	sb.Launch.CredentialProfile = ""
-	choice := ta.sandboxLLM(spec, &sb, nil)
+	choice := ta.sandboxLLM(spec, &sb, nil, &sandboxapi.ManagedStatus{}, true)
 	if strings.Contains(choice.Note, "delete it and run again with the key set") {
 		t.Fatalf("disallowed host key prompted sandbox deletion: %q", choice.Note)
 	}
 	ta.env[EnvBedrockToken] = "allowed-bedrock-key"
-	choice = ta.sandboxLLM(spec, &sb, nil)
+	choice = ta.sandboxLLM(spec, &sb, nil, &sandboxapi.ManagedStatus{}, true)
 	if !strings.Contains(choice.Note, "delete it and run again with the key set") {
 		t.Fatalf("allowed key did not explain recreation: %q", choice.Note)
+	}
+}
+
+func TestExistingSandboxWithoutCredentialUnmanagedHostUsesRecreateAdvice(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.env[EnvBedrockToken] = "new-key-test-value"
+	policyCalls := 0
+	ta.ManagedAccountPolicy = func(context.Context, string) (*sandboxapi.ManagedExplain, error) {
+		policyCalls++
+		return nil, errors.New("no managed runtime on this host")
+	}
+	spec, err := ResolveHarness("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb := sampleSandbox("box")
+	sb.Launch.CredentialProfile = ""
+	sb.WorkdirMode = "copy"
+	choice := ta.sandboxLLM(spec, &sb, nil, nil, true)
+	if !strings.Contains(choice.Note, "pull box --branch or --patch-out FILE") ||
+		!strings.Contains(choice.Note, "delete it and run again with the key set") || policyCalls != 0 {
+		t.Fatalf("unmanaged host with new key should explain save and recreate without a managed lookup: note=%q policyCalls=%d", choice.Note, policyCalls)
+	}
+	choice = ta.sandboxLLM(spec, &sb, nil, nil, false)
+	if !strings.Contains(choice.Note, "check sandbox status") || policyCalls != 0 {
+		t.Fatalf("unknown sandbox status should not promise recreation: note=%q policyCalls=%d", choice.Note, policyCalls)
+	}
+	choice = ta.sandboxLLM(spec, &sb, nil, &sandboxapi.ManagedStatus{}, true)
+	if !strings.Contains(choice.Note, "check your sandbox policy") || policyCalls != 1 {
+		t.Fatalf("managed host lookup failure should keep policy advice: note=%q policyCalls=%d", choice.Note, policyCalls)
 	}
 }
 

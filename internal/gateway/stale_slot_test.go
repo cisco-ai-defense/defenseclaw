@@ -89,3 +89,31 @@ func TestSandboxSlotRegisteredOtherWithoutCallerRecordNamesHolder(t *testing.T) 
 		t.Fatalf("other account with no caller record: holder=%d known=%v err=%v", holder, known, err)
 	}
 }
+
+func TestSandboxSlotRegisteredOtherRechecksAfterCallerRegisters(t *testing.T) {
+	api, _ := requireSandboxTestAPI(t, "", "claudecode")
+	auth, err := api.sandboxAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherID, err := sandboxreg.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.store.Create(5002, sandboxreg.Registration{ID: otherID, SubjectKey: "fixture", Connector: "claudecode"}); err != nil {
+		t.Fatal(err)
+	}
+	if holder, known, err := sandboxSlotRegisteredOther(api, 1001); err != nil || !known || holder != 5002 {
+		t.Fatalf("before caller registration: holder=%d known=%v err=%v", holder, known, err)
+	}
+	callerID, err := sandboxreg.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.store.Create(1001, sandboxreg.Registration{ID: callerID, SubjectKey: "fixture", Connector: "claudecode"}); err != nil {
+		t.Fatal(err)
+	}
+	if holder, known, err := sandboxSlotRegisteredOther(api, 1001); err != nil || known || holder != 0 {
+		t.Fatalf("caller registration must end positive attribution: holder=%d known=%v err=%v", holder, known, err)
+	}
+}

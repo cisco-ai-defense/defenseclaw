@@ -704,7 +704,7 @@ When a sandbox can't run for a person, the refusal says why in words and the rec
 | `no_kvm` | `driver_fallback: none` and the CPU shows no virtualization or `/dev/kvm` is missing | Enable hardware (nested) virtualization, or allow the Docker fallback |
 | `driver_unsupported` | The organization's `driver` isn't one this computer can run | Set a driver the OS supports |
 | `prerequisite_missing` | OpenShell or Docker is missing or not set up, or the installed OpenShell is a release the host does not run sandboxes on; the sentence names the piece, and for an OpenShell release that runs no DefenseClaw sandbox it says so (`sandboxes are unavailable: OpenShell 0.1.5 runs no DefenseClaw sandbox: OpenShell 0.1.6 or later is required; ask your administrator to upgrade OpenShell`) | `status` and `verify` print the fix line (`openshell_prerequisite_missing`) |
-| `account_busy` | Another account holds the sandbox ports | Clears when that account has no sandbox running |
+| `account_busy` | Another account holds the sandbox ports | Ask that account to stop its sandboxes and gateway, or use another host |
 | `sandbox_port_busy` | A process holds a sandbox port, or DefenseClaw cannot verify who holds the gateway port | Free an ordinary ingress or egress port, or ask an administrator to identify the gateway listener before starting a sandbox. Do not change the shared gateway port while another account runs sandboxes |
 
 ### Registration alert reasons

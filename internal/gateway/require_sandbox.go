@@ -110,15 +110,6 @@ var sandboxSlotAccountCache struct {
 	at   time.Time
 }
 
-var sandboxSlotUnknownCache struct {
-	sync.Mutex
-	auth   *sandboxAuthority
-	ownUID int
-	holder int
-	known  bool
-	at     time.Time
-}
-
 var sandboxSlotDial = func(port int) error {
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 200*time.Millisecond)
 	if err == nil {
@@ -206,14 +197,8 @@ var sandboxSlotRegisteredOther = func(a *APIServer, ownUID int) (int, bool, erro
 		return 0, false, err
 	}
 	now := time.Now()
-	sandboxSlotUnknownCache.Lock()
-	if sandboxSlotUnknownCache.auth == auth && sandboxSlotUnknownCache.ownUID == ownUID &&
-		now.Sub(sandboxSlotUnknownCache.at) < 200*time.Millisecond {
-		holder, known := sandboxSlotUnknownCache.holder, sandboxSlotUnknownCache.known
-		sandboxSlotUnknownCache.Unlock()
-		return holder, known, nil
-	}
-	sandboxSlotUnknownCache.Unlock()
+	// Registration writes can change attribution between two hooks. A cached
+	// positive holder could name another account after the caller registers.
 	regs, err := auth.store.ListAll()
 	if err != nil {
 		return 0, false, err
@@ -238,10 +223,6 @@ var sandboxSlotRegisteredOther = func(a *APIServer, ownUID int) (int, bool, erro
 		}
 		holder = reg.UID
 	}
-	sandboxSlotUnknownCache.Lock()
-	sandboxSlotUnknownCache.auth, sandboxSlotUnknownCache.ownUID = auth, ownUID
-	sandboxSlotUnknownCache.holder, sandboxSlotUnknownCache.known, sandboxSlotUnknownCache.at = holder, holder != 0, time.Now()
-	sandboxSlotUnknownCache.Unlock()
 	return holder, holder != 0, nil
 }
 
