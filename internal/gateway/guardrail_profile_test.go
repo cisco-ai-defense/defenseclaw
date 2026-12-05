@@ -213,9 +213,10 @@ func TestPinnedGenerationKeepsItsGuardrailProfile(t *testing.T) {
 
 // TestSubjectGroupsMatchLikeEqualFold: the group index answers as the scan
 // with strings.EqualFold it replaced (GAP-0118), for names, SIDs, DOMAIN\name
-// groups, a bare name against a DOMAIN\name group, padding, and runes whose
+// groups, a bare name against a verified-domain group, padding, and runes whose
 // case folding is not their lower case.
 func TestSubjectGroupsMatchLikeEqualFold(t *testing.T) {
+	domains := groupDomains{netbios: "CORP", dns: "dclab.test"}
 	reference := func(groups []string, want string) bool {
 		if anyEqualFold(groups, want) {
 			return true
@@ -225,7 +226,8 @@ func TestSubjectGroupsMatchLikeEqualFold(t *testing.T) {
 			return false
 		}
 		for _, group := range groups {
-			if i := strings.LastIndexByte(group, '\\'); i >= 0 && strings.EqualFold(strings.TrimSpace(group[i+1:]), want) {
+			domain, name, form := splitGroupName(group)
+			if form == groupNameQualified && domains.names(domain) && strings.EqualFold(name, want) {
 				return true
 			}
 		}
@@ -234,7 +236,7 @@ func TestSubjectGroupsMatchLikeEqualFold(t *testing.T) {
 	groups := []string{"DC-ML-Team@dclab.test", "S-1-5-21-1-2-3-1104", `CORP\Contractors`, " padded ", "ΣΑΣ", "Key", "5002", `CORP\ `}
 	for _, want := range []string{"dc-ml-team@DCLAB.TEST", "s-1-5-21-1-2-3-1104", `corp\contractors`, "contractors", `OTHER\Contractors`, "PADDED",
 		"σας", "ΣΑς", "key", "KEY", "5002", "", "  ", "missing", `CORP\`, "Contractor", "dc-ml-team"} {
-		if got, want2 := (&subjectGroups{list: groups}).has(want), reference(groups, want); got != want2 {
+		if got, want2 := (&subjectGroups{list: groups, domains: domains}).has(want), reference(groups, want); got != want2 {
 			t.Errorf("has(%q) = %t, the EqualFold scan says %t", want, got, want2)
 		}
 	}
