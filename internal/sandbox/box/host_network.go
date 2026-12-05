@@ -11,13 +11,9 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/compile"
 )
 
-// snapshotHostNetwork captures every local address and on-link prefix that
-// Box's address guard must protect for this launch. A later controller slice
-// compares this snapshot to fresh observations while Box is running.
-func snapshotHostNetwork() (compile.HostNetworkSnapshot, error) {
-	return snapshotHostNetworkFrom(net.InterfaceAddrs)
-}
-
+// snapshotHostNetworkFrom captures every local address and on-link prefix
+// that Box's address guard must protect for a launch. The controller passes
+// net.InterfaceAddrs at each launch and when checking for later changes.
 func snapshotHostNetworkFrom(list func() ([]net.Addr, error)) (compile.HostNetworkSnapshot, error) {
 	addrs, err := list()
 	if err != nil || len(addrs) == 0 {
