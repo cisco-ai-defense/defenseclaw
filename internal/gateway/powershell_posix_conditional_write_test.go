@@ -87,7 +87,10 @@ func TestPowerShellPOSIXConditionalScriptWriteFiveTiers(t *testing.T) {
 		{"PowerShell archive extraction into script folder", `Expand-Archive -Path C:\stage\ci.zip -DestinationPath tools\ci -Force; bash tools/ci/run.sh`, "UNREAD"},
 		{"PowerShell archive extraction twin", `Expand-Archive -Path C:\stage\ci.zip -DestinationPath other -Force; bash tools/ci/run.sh`, ""},
 		{"nested tar extraction into script folder", `bash -c 'tar -xf /c/stage/ci.tar -C tools/ci'; bash tools/ci/run.sh`, "UNREAD"},
+		{"nested undashed tar extraction into script folder", `bash -c 'tar xzf /c/stage/ci.tgz -C tools/ci'; bash tools/ci/run.sh`, "UNREAD"},
+		{"top-level undashed tar extraction into script folder", `tar xf C:\stage\ci.tar -C tools\ci; bash tools/ci/run.sh`, "UNREAD"},
 		{"nested tar extraction twin", `bash -c 'tar -xf /c/stage/ci.tar -C other'; bash tools/ci/run.sh`, ""},
+		{"nested undashed tar extraction twin", `bash -c 'tar xzf /c/stage/ci.tgz -C other'; bash tools/ci/run.sh`, ""},
 		{"nested unzip extraction into script folder", `bash -c 'unzip -o /c/stage/ci.zip -d tools/ci'; bash tools/ci/run.sh`, "UNREAD"},
 		{"nested unzip extraction twin", `bash -c 'unzip -o /c/stage/ci.zip -d other'; bash tools/ci/run.sh`, ""},
 		{"robocopy into script folder", `robocopy C:\stage\ci tools\ci /E; bash tools/ci/run.sh`, "UNREAD"},
@@ -159,6 +162,8 @@ func TestPowerShellPOSIXConditionalScriptWriteFiveTiers(t *testing.T) {
 		for _, tc := range []struct{ name, command, rule string }{
 			{"Git Bash protected read", `bash -lc "cat /c/Users/other/.git-credentials"`, "PATH-GIT-CREDS"},
 			{"Git Bash prior alias copy", `cpi C:\tools\run.sh scripts; bash scripts/run.sh`, "ACTION-COMPOUND-LIMIT"},
+			{"Git Bash nested script after PowerShell write", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials'; bash -lc ./status.sh`, "PATH-GIT-CREDS"},
+			{"Git Bash missing nested script", `bash -lc ./missing.sh`, "ACTION-COMPOUND-LIMIT"},
 			{"Git Bash benign status", `bash -lc "git status"`, ""},
 			{"Git Bash benign file", `bash -lc "cat README.md"`, ""},
 		} {

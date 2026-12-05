@@ -72,25 +72,89 @@ func PowerShellPOSIXSources(facts Facts) []PowerShellPOSIXSource {
 				sources = append(sources, PowerShellPOSIXSource{Unread: true})
 				continue
 			}
-			operand := parent.Argv[invocation.scriptIndex]
-			if powerShellPOSIXEarlierFolderChange(facts, parent) && powerShellPOSIXRelativeScript(operand) {
-				sources = append(sources, PowerShellPOSIXSource{Unread: true})
-				continue
-			}
-			body, written, known := powerShellPOSIXPriorScriptWrite(facts, parent, operand)
-			switch {
-			case written && known:
-				sources = append(sources, PowerShellPOSIXSource{Body: body, BodyKnown: true, Path: operand, OptionalPath: true})
-			case written:
-				sources = append(sources, PowerShellPOSIXSource{Unread: true})
-			default:
-				sources = append(sources, PowerShellPOSIXSource{Path: operand})
-			}
+			sources = append(sources, powerShellPOSIXScriptSource(facts, parent, nil, parent.Argv[invocation.scriptIndex]))
 		default:
 			sources = append(sources, PowerShellPOSIXSource{Unread: true})
 		}
 	}
+	// A -c body is itself read by the existing POSIX twin, but a script it
+	// launches is a second source. Its old disk bytes cannot discharge a prior
+	// PowerShell write or a missing-file uncertainty.
+	byID := make(map[int64]CommandFact, len(facts.Commands))
+	for _, command := range facts.Commands {
+		byID[command.ID] = command
+	}
+	for _, child := range facts.Commands {
+		if child.ParentCommandID == 0 || child.Dialect != DialectPOSIX {
+			continue
+		}
+		parent, ok := byID[child.ParentCommandID]
+		if !ok || parent.ParentCommandID != 0 || parent.Dialect != DialectPowerShell {
+			continue
+		}
+		program := strings.TrimSuffix(strings.ToLower(parent.Executable), ".exe")
+		if program != "bash" && program != "sh" {
+			continue
+		}
+		invocation := parsePOSIXShellInvocation(program, parent.Argv)
+		if invocation.mode != posixShellModeCommand || invocation.noExec {
+			continue
+		}
+		access := PathAccessExecute
+		childProgram := strings.TrimSuffix(strings.ToLower(child.Executable), ".exe")
+		switch {
+		case childProgram == "." || childProgram == "source":
+			access = PathAccessRead
+		case childProgram == "bash" || childProgram == "sh":
+			childInvocation := parsePOSIXShellInvocation(childProgram, child.Argv)
+			if childInvocation.mode != posixShellModeScript {
+				continue
+			}
+		case strings.ContainsAny(child.Executable, `/\`):
+			// An explicit relative or rooted program path is a script source.
+		default:
+			continue
+		}
+		found := false
+		for _, fact := range facts.Paths {
+			if fact.CommandID == child.ID && fact.Access == access {
+				sources = append(sources, powerShellPOSIXScriptSource(facts, parent, &child, fact.Value))
+				found = true
+			}
+		}
+		if !found {
+			sources = append(sources, PowerShellPOSIXSource{Unread: true})
+		}
+	}
 	return sources
+}
+
+func powerShellPOSIXScriptSource(facts Facts, launch CommandFact, child *CommandFact, operand string) PowerShellPOSIXSource {
+	if operand == "" || powerShellPOSIXRelativeScript(operand) &&
+		(powerShellPOSIXEarlierFolderChange(facts, launch) ||
+			child != nil && powerShellPOSIXEarlierFolderChange(facts, *child)) {
+		return PowerShellPOSIXSource{Unread: true}
+	}
+	body, written, known := powerShellPOSIXPriorScriptWrite(facts, launch, operand)
+	if child != nil {
+		childBody, childWritten, childKnown := powerShellPOSIXPriorScriptWrite(facts, *child, operand)
+		if childWritten {
+			if written {
+				// Both writes can fail independently; neither one file body
+				// nor the original disk file describes every possible run.
+				return PowerShellPOSIXSource{Unread: true}
+			}
+			body, written, known = childBody, childWritten, childKnown
+		}
+	}
+	switch {
+	case written && known:
+		return PowerShellPOSIXSource{Body: body, BodyKnown: true, Path: operand, OptionalPath: true}
+	case written:
+		return PowerShellPOSIXSource{Unread: true}
+	default:
+		return PowerShellPOSIXSource{Path: operand}
+	}
 }
 
 func powerShellPOSIXRelativeScript(operand string) bool {
@@ -488,6 +552,22 @@ func powerShellPOSIXExtractedFolderMayContainScript(facts Facts, command Command
 	case "tar", "bsdtar":
 		for index := 1; index < len(command.Argv); index++ {
 			arg := command.Argv[index]
+			if index == 1 && arg != "" && !strings.HasPrefix(arg, "-") {
+				bundle := true
+				for _, letter := range arg {
+					if !(letter >= 'a' && letter <= 'z' || letter >= 'A' && letter <= 'Z') {
+						bundle = false
+						break
+					}
+				}
+				if bundle && strings.Contains(arg, "x") {
+					if strings.Count(arg, "f")+strings.Count(arg, "C")+strings.Count(arg, "T") > 1 {
+						return true // ambiguous value-bearing option bundle
+					}
+					extract = true
+					continue
+				}
+			}
 			switch {
 			case arg == "-C" || arg == "--directory":
 				if index+1 >= len(command.Argv) {
