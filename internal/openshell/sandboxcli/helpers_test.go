@@ -63,6 +63,9 @@ type fakeDaemon struct {
 	calls     []call
 	status    sandboxapi.Status
 	sandboxes map[string]*sandboxapi.Sandbox
+	// modelKeys represents the gateway provider's current key. The fake
+	// harness reads it when it makes a model call during an attached session.
+	modelKeys map[string]string
 	approvals []sandboxapi.Approval
 	events    []sandboxapi.ActivityEvent
 	explain   sandboxapi.Explain
@@ -508,6 +511,15 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			var req sandboxapi.StartRequest
 			_ = json.Unmarshal(body, &req)
+			if req.LLM != nil {
+				if d.modelKeys == nil {
+					d.modelKeys = make(map[string]string)
+				}
+				for _, key := range req.LLM.Credentials {
+					d.modelKeys[name] = key
+					break
+				}
+			}
 			if sb.Phase != "ready" {
 				sb.Session++
 			}

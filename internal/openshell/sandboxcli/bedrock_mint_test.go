@@ -21,6 +21,7 @@ package sandboxcli
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"strings"
@@ -109,5 +110,41 @@ func TestBedrockStartRenewsOrRefuses(t *testing.T) {
 	sb.Launch.HostMintedBedrock = false
 	if got, err := ta.currentModelCredential(sb); err != nil || got != nil {
 		t.Fatalf("auto Bedrock changed to host mint: %+v, %v", got, err)
+	}
+}
+
+// A connect to a running sandbox renews its gateway provider before the
+// attached harness makes a model call. Refresh-only must leave that running
+// session intact; the harness sees only its provider placeholder.
+func TestBedrockRunningHarnessUsesRenewedKey(t *testing.T) {
+	sb := sampleSandbox("bedrock-running")
+	sb.Session = 7
+	sb.Launch.CredentialProfile = profiles.ClaudeBedrockMantleID
+	sb.Launch.BedrockRegion = "us-east-1"
+	sb.Launch.HostMintedBedrock = true
+	ta := newTestApp(t, "", sb)
+	ta.daemon.modelKeys = map[string]string{sb.Name: "old-key"}
+	ta.BedrockKey = func(context.Context, string) (string, error) { return "renewed-key", nil }
+	var usedKey string
+	ta.term.during = func() { usedKey = ta.daemon.modelKeys[sb.Name] }
+	ta.ok(t, ta.Connect(context.Background(), ConnectOptions{Name: sb.Name}))
+	if usedKey != "renewed-key" {
+		t.Fatalf("running harness used %q after renewal", usedKey)
+	}
+	var req sandboxapi.StartRequest
+	bodies := ta.bodies("POST", sb.Name+"/start")
+	if len(bodies) != 1 || json.Unmarshal([]byte(bodies[0]), &req) != nil || !req.RefreshOnly ||
+		req.LLM == nil || req.LLM.Credentials["ANTHROPIC_API_KEY"] != "renewed-key" {
+		t.Fatalf("running sandbox renewal request = %+v", req)
+	}
+	if got := ta.daemon.sandboxes[sb.Name].Session; got != 7 {
+		t.Fatalf("refresh-only restarted session: %d", got)
+	}
+	for _, argv := range ta.term.runs {
+		for _, arg := range argv {
+			if strings.Contains(arg, "renewed-key") {
+				t.Fatal("host key appeared in sandbox harness argv")
+			}
+		}
 	}
 }
