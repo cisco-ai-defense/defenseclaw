@@ -4259,7 +4259,8 @@ func selectWindowsShellDialectPlacement(tool, command string, input actionfacts.
 		actionfacts.InferredRawCommandDialect(command) == actionfacts.DialectPowerShell && !powerShellRejectsHereDocument(command, powerShell) {
 		return actionfacts.DialectPowerShell, nil, false
 	}
-	if input.WindowsHookHost && actionfacts.HasPowerShellPOSIXLauncher(powerShell) {
+	if input.WindowsHookHost && actionfacts.HasPowerShellPOSIXLauncher(powerShell) &&
+		(tool != "bash" || actionfacts.PowerShellPOSIXHasPriorWriteSource(powerShell)) {
 		// The native shell command text executes after optional startup input.
 		// Keep its PowerShell route and the child's positive findings; the
 		// unmodeled startup remains partial for the tier's unknown answer.

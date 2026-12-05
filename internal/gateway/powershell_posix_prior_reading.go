@@ -117,14 +117,18 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 				if script.directProgram {
 					hint = actionfacts.DialectNone
 				}
-				body, dialect, ok, _ := readPromotedArtifactBounded(artifactCtx, script.path, hint)
+				body, dialect, ok, late := readPromotedArtifactBounded(artifactCtx, script.path, hint)
 				if !ok {
+					if late {
+						unread = true
+						continue
+					}
 					if script.directProgram {
 						// Match the ordinary direct-program reader: an unknown
 						// or non-script executable cannot be parsed as shell. A
 						// missing path stays uncertain: no old body proves what a
 						// path supplied at execution time could contain.
-						if _, err := os.Stat(script.path); err != nil {
+						if powerShellPOSIXDirectProgramMissing(script.path, request.Input.WindowsHookHost) {
 							unread = true
 						}
 						continue
@@ -168,6 +172,21 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 		}
 		return findings
 	}
+}
+
+// A Git Bash executable without a written suffix may resolve to .exe on a
+// Windows hook host. The source reader must not turn that ordinary program
+// into an unread shell script just because the unsuffixed path is absent.
+func powerShellPOSIXDirectProgramMissing(path string, windows bool) bool {
+	if _, err := os.Stat(path); err == nil {
+		return false
+	}
+	if windows && filepath.Ext(path) == "" {
+		if _, err := os.Stat(path + ".exe"); err == nil {
+			return false
+		}
+	}
+	return true
 }
 
 // The Windows stdin marker covers more interpreters than Bash and sh. A

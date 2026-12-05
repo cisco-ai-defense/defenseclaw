@@ -23,6 +23,8 @@ func TestPowerShellPOSIXSourcesUsePowerShellValues(t *testing.T) {
 		{"timeout wrapped script after write", `Set-Content -Path ./read.sh -Value 'cat safe.txt'; bash -c 'timeout 60 bash ./read.sh'`, []string{"cat safe.txt"}, 1, 0},
 		{"exec wrapped script after write", `Set-Content -Path ./read.sh -Value 'cat safe.txt'; bash -c 'exec ./read.sh'`, []string{"cat safe.txt"}, 1, 0},
 		{"env wrapped script after write", `Set-Content -Path ./read.sh -Value 'cat safe.txt'; bash -c 'env X=1 ./read.sh'`, []string{"cat safe.txt"}, 1, 0},
+		{"env timeout wrapped script after write", `Set-Content -Path ./read.sh -Value 'cat safe.txt'; bash -c 'env X=1 timeout 60 ./read.sh'`, []string{"cat safe.txt"}, 1, 0},
+		{"env nested shell script after write", `Set-Content -Path ./read.sh -Value 'cat safe.txt'; bash -c "env X=1 bash -c './read.sh'"`, []string{"./read.sh", "cat safe.txt"}, 1, 0},
 		{"env wrapped shell body", `bash -c "env X=1 bash -c 'cat safe.txt'"`, []string{"cat safe.txt"}, 0, 0},
 		{"env wrapped benign shell body", `bash -c "env X=1 bash -c 'git status'"`, []string{"git status"}, 0, 0},
 		{"double nested script after write", `Set-Content -Path ./read.sh -Value 'cat safe.txt'; bash -c "bash -c 'bash ./read.sh'"`, []string{"cat safe.txt"}, 1, 0},

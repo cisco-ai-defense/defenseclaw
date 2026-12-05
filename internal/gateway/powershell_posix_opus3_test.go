@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
 
 // PowerShell, rather than POSIX shell quoting, determines the bytes that a
@@ -39,6 +41,9 @@ func TestPowerShellPOSIXSourceCompletenessFiveTiers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cwd, "bin", "server"), []byte(strings.Repeat("x", 70<<10)), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(cwd, "bin", "winserver.exe"), []byte(strings.Repeat("x", 70<<10)), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(cwd, "script.py"), []byte("#!/usr/bin/env python3\nprint('ok')\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -58,6 +63,8 @@ func TestPowerShellPOSIXSourceCompletenessFiveTiers(t *testing.T) {
 		{"cmdlet written exec wrapped script", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials'; bash -c 'exec ./status.sh'`, cwd, "PATH-GIT-CREDS", false},
 		{"cmdlet written env wrapped script", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials'; bash -c 'env X=1 ./status.sh'`, cwd, "PATH-GIT-CREDS", false},
 		{"env wrapped shell body read", `bash -c "env X=1 bash -c 'cat /c/Users/other/.git-credentials'"`, cwd, "PATH-GIT-CREDS", false},
+		{"env timeout wrapped script after write", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials'; bash -c 'env X=1 timeout 60 ./status.sh'`, cwd, "PATH-GIT-CREDS", false},
+		{"env nested shell script after write", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials'; bash -c "env X=1 bash -c './status.sh'"`, cwd, "PATH-GIT-CREDS", false},
 		{"cmdlet written double nested script", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials'; bash -c "bash -c 'bash ./status.sh'"`, cwd, "PATH-GIT-CREDS", false},
 		{"env folder change script is unknown", `bash -c 'env -C ./child bash ./status.sh'`, cwd, "ACTION-COMPOUND-LIMIT", false},
 		{"missing login-c script", `bash -lc ./missing.sh`, cwd, "ACTION-COMPOUND-LIMIT", false},
@@ -70,6 +77,7 @@ func TestPowerShellPOSIXSourceCompletenessFiveTiers(t *testing.T) {
 		{"login-c benign file", `bash -lc 'cat README.md'`, cwd, "", false},
 		{"timeout wrapped benign", `bash -c 'timeout 60 git status'`, cwd, "", false},
 		{"large executable benign", `bash -lc './bin/server --version'`, cwd, "", false},
+		{"Windows executable suffix benign", `bash -lc './bin/winserver --version'`, cwd, "", false},
 		{"python script benign", `bash -c './script.py'`, cwd, "", false},
 		{"env assignment benign", `bash -c 'env X=1 git status'`, cwd, "", false},
 		{"env shell body benign", `bash -c "env X=1 bash -c 'git status'"`, cwd, "", false},
@@ -142,6 +150,54 @@ func TestPowerShellPOSIXSourceCompletenessFiveTiers(t *testing.T) {
 func TestPowerShellPOSIXUnmappedRootIsUnread(t *testing.T) {
 	if path := powerShellPOSIXScriptPath("/tmp/status.sh", `C:\Users\current\repo`); path != "" {
 		t.Fatal("unmapped POSIX root was placed under the Windows working folder")
+	}
+}
+
+func TestWindowsCodexBashLauncherPlacementKeepsPurePOSIX(t *testing.T) {
+	input := actionfacts.Input{Tool: "Bash", WindowsHookHost: true,
+		CWD: `C:\Users\current\repo`, ActiveHome: `C:\Users\current`}
+	cases := []struct {
+		name, command string
+		want          actionfacts.Dialect
+	}{
+		{"pure read", `bash -c 'cat /c/Users/other/.git-credentials'`, ""},
+		{"ordinary status", `bash -lc 'git status'`, ""},
+		{"ordinary timeout", `bash -c 'timeout 60 git status'`, ""},
+		{"PowerShell writer", `Set-Content -Path ./status.sh -Value 'git status'; bash -c 'bash ./status.sh'`, actionfacts.DialectPowerShell},
+		{"PowerShell copy", `Copy-Item ./input.sh ./status.sh; bash -lc './status.sh'`, actionfacts.DialectPowerShell},
+		{"explicit Git Bash", `& 'C:\Program Files\Git\bin\bash.exe' -lc "git status"`, actionfacts.DialectPowerShell},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			call := input
+			call.Command = tc.command
+			dialect, _, _ := selectWindowsShellDialectPlacement("Bash", tc.command, call)
+			if dialect != tc.want {
+				t.Fatalf("dialect=%q, want %q", dialect, tc.want)
+			}
+		})
+	}
+}
+
+func TestPowerShellPOSIXLateDirectProgramIsUnknown(t *testing.T) {
+	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
+	det111SetFlavor(t, true, `C:\Users\current`)
+	cwd := t.TempDir()
+	if err := os.Mkdir(filepath.Join(cwd, "scripts"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, "scripts", "read.sh"), []byte("#!/bin/sh\ncat /c/Users/other/.git-credentials\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	release := gap2171HoldReaders(t)
+	tier, route := boundedTestTiers[0], gap0589Routes[0]
+	api := gap0589TierAPI(t, route.connector, tier.posture, tier.managed, tier.tier)
+	got, findings := route.decide(t, api, cwd, `bash -c './scripts/read.sh'`)
+	release()
+	if got == "allow" || !strings.Contains(strings.Join(findings, " "), "ACTION-COMPOUND-LIMIT") {
+		t.Fatalf("late direct program: action=%s unknown=%t", got,
+			strings.Contains(strings.Join(findings, " "), "ACTION-COMPOUND-LIMIT"))
 	}
 }
 

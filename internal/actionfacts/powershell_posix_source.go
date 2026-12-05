@@ -24,6 +24,9 @@ type PowerShellPOSIXSource struct {
 	// DirectProgram is an executed path without an explicit shell reader or
 	// earlier write. Its bytes need the ordinary executable/shebang check.
 	DirectProgram bool
+	// PriorWrite distinguishes a source changed earlier in this call from an
+	// ordinary script path whose old bytes may already be read in POSIX.
+	PriorWrite bool
 }
 
 // PowerShellPOSIXSources keeps sources independent: a literal pipe cannot
@@ -117,9 +120,7 @@ func PowerShellPOSIXSources(facts Facts) []PowerShellPOSIXSource {
 				}
 			}
 			if !attached {
-				if source, relevant := powerShellPOSIXEnvScriptSource(facts, parent, ancestors, child); relevant {
-					sources = append(sources, source)
-				}
+				sources = append(sources, powerShellPOSIXEnvScriptSources(facts, parent, ancestors, child)...)
 			}
 			continue
 		}
@@ -153,9 +154,22 @@ func PowerShellPOSIXSources(facts Facts) []PowerShellPOSIXSource {
 	return sources
 }
 
-func powerShellPOSIXEnvScriptSource(facts Facts, launch CommandFact, ancestors []CommandFact, env CommandFact) (PowerShellPOSIXSource, bool) {
+// PowerShellPOSIXHasPriorWriteSource identifies a launcher whose script may
+// have changed earlier in the same PowerShell call. A Codex Bash route needs
+// the PowerShell reading for that source; a plain Bash call keeps its earlier
+// POSIX reading, which already proves its direct reads.
+func PowerShellPOSIXHasPriorWriteSource(facts Facts) bool {
+	for _, source := range PowerShellPOSIXSources(facts) {
+		if source.PriorWrite {
+			return true
+		}
+	}
+	return false
+}
+
+func powerShellPOSIXEnvScriptSources(facts Facts, launch CommandFact, ancestors []CommandFact, env CommandFact) []PowerShellPOSIXSource {
 	if !env.ArgvComplete {
-		return PowerShellPOSIXSource{Unread: true}, true
+		return []PowerShellPOSIXSource{{Unread: true}}
 	}
 	words := env.Argv
 	i := 1
@@ -176,32 +190,91 @@ func powerShellPOSIXEnvScriptSource(facts Facts, launch CommandFact, ancestors [
 	}
 program:
 	if i >= len(words) {
-		return PowerShellPOSIXSource{}, false
+		return nil
 	}
-	program := strings.TrimSuffix(strings.ToLower(words[i]), ".exe")
-	switch {
-	case program == "bash" || program == "sh":
-		invocation := parsePOSIXShellInvocation(program, words[i:])
-		if invocation.mode == posixShellModeCommand && invocation.commandIndex >= 0 &&
-			i+invocation.commandIndex < len(words) {
-			if powerShellPOSIXEnvChangesFolder(env) {
-				return PowerShellPOSIXSource{Unread: true}, true
+	tail := words[i:]
+	for depth := 0; depth <= maxWrapperDepth && len(tail) > 0; depth++ {
+		program := strings.TrimSuffix(strings.ToLower(tail[0]), ".exe")
+		switch {
+		case program == "bash" || program == "sh":
+			invocation := parsePOSIXShellInvocation(program, tail)
+			if invocation.mode == posixShellModeCommand && invocation.commandIndex >= 0 &&
+				invocation.commandIndex < len(tail) {
+				if powerShellPOSIXEnvChangesFolder(env) {
+					return []PowerShellPOSIXSource{{Unread: true}}
+				}
+				body := tail[invocation.commandIndex]
+				sources := []PowerShellPOSIXSource{{Body: body, BodyKnown: true}}
+				return append(sources, powerShellPOSIXBodyScriptSources(facts, launch, ancestors, env, body)...)
 			}
-			return PowerShellPOSIXSource{Body: words[i+invocation.commandIndex], BodyKnown: true}, true
+			if invocation.mode == posixShellModeScript && invocation.scriptIndex >= 0 &&
+				invocation.scriptIndex < len(tail) {
+				return []PowerShellPOSIXSource{powerShellPOSIXScriptSource(facts, launch, ancestors, &env, tail[invocation.scriptIndex], false)}
+			}
+			return []PowerShellPOSIXSource{{Unread: true}}
+		case strings.Contains(tail[0], "/") || strings.Contains(tail[0], "\\"):
+			return []PowerShellPOSIXSource{powerShellPOSIXScriptSource(facts, launch, ancestors, &env, tail[0], true)}
+		case posixStaticWrapperSwitchKey(program) == posixStaticWrapperKey:
+			nested, ok, uncertain := staticPOSIXWrapperArgv(tail, program)
+			if !ok {
+				if uncertain {
+					return []PowerShellPOSIXSource{{Unread: true}}
+				}
+				return nil
+			}
+			tail = nested
+		default:
+			if strings.HasPrefix(tail[0], "-") && tail[0] != "--help" && tail[0] != "--version" {
+				return []PowerShellPOSIXSource{{Unread: true}}
+			}
+			return nil
 		}
-		if invocation.mode == posixShellModeScript && invocation.scriptIndex >= 0 &&
-			i+invocation.scriptIndex < len(words) {
-			return powerShellPOSIXScriptSource(facts, launch, ancestors, &env, words[i+invocation.scriptIndex], false), true
-		}
-		return PowerShellPOSIXSource{Unread: true}, true
-	case strings.ContainsAny(words[i], `/\\`):
-		return powerShellPOSIXScriptSource(facts, launch, ancestors, &env, words[i], true), true
-	default:
-		if strings.HasPrefix(words[i], "-") && words[i] != "--help" && words[i] != "--version" {
-			return PowerShellPOSIXSource{Unread: true}, true
-		}
-		return PowerShellPOSIXSource{}, false
 	}
+	return []PowerShellPOSIXSource{{Unread: true}}
+}
+
+func powerShellPOSIXBodyScriptSources(facts Facts, launch CommandFact, ancestors []CommandFact, env CommandFact, body string) []PowerShellPOSIXSource {
+	parsed := Analyze(Input{Tool: "Bash", Command: body, DialectHint: DialectPOSIX,
+		WindowsHookHost: true, CWD: facts.CWD, ActiveHome: facts.ActiveHome})
+	if parsed.Parse.Status == StatusInvalid {
+		return []PowerShellPOSIXSource{{Unread: true}}
+	}
+	var sources []PowerShellPOSIXSource
+	for _, command := range parsed.Commands {
+		access := PathAccessExecute
+		program := strings.TrimSuffix(strings.ToLower(command.Executable), ".exe")
+		directProgram := false
+		switch {
+		case program == "." || program == "source":
+			access = PathAccessRead
+		case program == "bash" || program == "sh":
+			if parsePOSIXShellInvocation(program, command.Argv).mode != posixShellModeScript {
+				continue
+			}
+		case strings.Contains(command.Executable, "/") || strings.Contains(command.Executable, "\\"):
+			directProgram = true
+		default:
+			continue
+		}
+		found := false
+		for _, path := range parsed.Paths {
+			if path.CommandID == command.ID && path.Access == access {
+				if powerShellPOSIXRelativeScript(path.Value) && powerShellPOSIXEarlierFolderChange(parsed, command) {
+					sources = append(sources, PowerShellPOSIXSource{Unread: true})
+				} else {
+					sources = append(sources, powerShellPOSIXScriptSource(facts, launch, append(ancestors, env), nil, path.Value, directProgram))
+				}
+				found = true
+			}
+		}
+		if !found {
+			sources = append(sources, PowerShellPOSIXSource{Unread: true})
+		}
+	}
+	if len(sources) == 0 && parsed.Parse.Status != StatusComplete {
+		return []PowerShellPOSIXSource{{Unread: true}}
+	}
+	return sources
 }
 
 // powerShellPOSIXLaunchAncestors follows a command through POSIX wrappers and
@@ -259,9 +332,9 @@ func powerShellPOSIXScriptSource(facts Facts, launch CommandFact, ancestors []Co
 	}
 	switch {
 	case written && known:
-		return PowerShellPOSIXSource{Body: body, BodyKnown: true, Path: operand, OptionalPath: true}
+		return PowerShellPOSIXSource{Body: body, BodyKnown: true, Path: operand, OptionalPath: true, PriorWrite: true}
 	case written:
-		return PowerShellPOSIXSource{Unread: true}
+		return PowerShellPOSIXSource{Unread: true, PriorWrite: true}
 	default:
 		return PowerShellPOSIXSource{Path: operand, DirectProgram: directProgram}
 	}
@@ -677,7 +750,7 @@ func powerShellPOSIXExtractedFolderMayContainScript(facts Facts, command Command
 			if index == 1 && arg != "" && !strings.HasPrefix(arg, "-") {
 				bundle := true
 				for _, letter := range arg {
-					if !(letter >= 'a' && letter <= 'z' || letter >= 'A' && letter <= 'Z') {
+					if (letter < 'a' || letter > 'z') && (letter < 'A' || letter > 'Z') {
 						bundle = false
 						break
 					}
