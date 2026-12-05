@@ -307,7 +307,7 @@ The hook route sees a tool call before it runs, not what happens inside the Cowo
 | Limit | Detail |
 | --- | --- |
 | Web fetch runs on Anthropic's side | Host egress controls on your computer do not see it. DefenseClaw sees the URL in the hook, before the call, and can block it by URL rule |
-| The VM shell goes through Anthropic's proxy | Outbound traffic from the VM leaves through Anthropic's proxy and its allowlist. DefenseClaw's host egress controls do not apply to it |
+| The VM shell goes through Claude Desktop's proxy | In third-party mode outbound traffic from the VM leaves through Claude Desktop's own proxy on your computer, which enforces the allowed hosts (`coworkEgressAllowedHosts`). DefenseClaw's host egress controls do not apply to it |
 | DefenseClaw's hook sees tool calls, not what a command did | What a shell command ran inside the VM is not visible from the hook. The [VM sensor](/docs/connectors/cowork/vm-sensor) watches the VM on managed macOS and Windows |
 | The Cowork surface is caller-reported | The hook marks a call as Cowork when `CLAUDE_CODE_IS_COWORK=1` is set and the agent is the Desktop engine. Any local process can send that marker. It is used for attribution, never for identity, so "protected" and "last Cowork event" are evidence and not proof |
 | Unconfirmed input shapes | DefenseClaw reads the input of `save_skill`, `search_plugins` and `search_connectors`. It does not read `suggest_plugin_install`, `form_input`, `javascript_tool` or `navigate` (the last three are not offered in third-party mode), or the format of `CLAUDE_CODE_WORKSPACE_HOST_PATHS`. A call with a shape DefenseClaw does not read keeps the generic MCP path |
