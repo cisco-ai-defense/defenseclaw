@@ -289,6 +289,10 @@ func TestBareGroupWindowsVerifiedNameFallbackWithoutAccountSID(t *testing.T) {
 			t.Errorf("unverified or trusted group %q matched without account SID", group)
 		}
 	}
+	if (&subjectGroups{list: []string{`CORP\Team`}, sids: sids, domains: domains,
+		accountSID: "S-1-12-1-1-2-3-4"}).has("Team") {
+		t.Fatal("an Entra SID was treated as a missing account SID")
+	}
 }
 
 func TestSameWindowsSIDDomainFailsClosed(t *testing.T) {

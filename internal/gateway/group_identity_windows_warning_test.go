@@ -6,6 +6,7 @@
 package gateway
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -62,7 +63,7 @@ func TestWindowsUnverifiedOwnDomainWarnsDoctor(t *testing.T) {
 		groupSIDs: newProfileGroupSIDs(assignments, func(string) (string, error) { return "S-1-12-1-5-6-7-8", nil }, time.Second)}
 	warnings := standaloneProfileWarnings(set, nil)
 	joined := strings.Join(warnings, "\n")
-	if !strings.Contains(joined, `CORP\Team`) || !strings.Contains(joined, "not confirmed") {
+	if !strings.Contains(joined, strconv.Quote(`CORP\Team`)) || !strings.Contains(joined, "not confirmed") {
 		t.Fatalf("doctor omitted the Windows unverified-domain reason: %q", warnings)
 	}
 	record.Facts.AccountDomain = "CORP"

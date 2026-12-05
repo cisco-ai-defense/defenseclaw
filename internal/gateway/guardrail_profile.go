@@ -1389,7 +1389,7 @@ func (g *subjectGroups) has(want string) bool {
 	}
 	if g.sids != nil {
 		if profileGroupNeedsSID(want) {
-			if profileGroupBareName(want) && !sameWindowsSIDDomain(g.accountSID, g.accountSID) {
+			if profileGroupBareName(want) && g.accountSID == "" {
 				// A verified directory record can carry qualified group names
 				// without an account SID. Only its own verified domain counts.
 				_, own := g.qualified[groupQualifiedKey{name: foldKey(want), own: true}]

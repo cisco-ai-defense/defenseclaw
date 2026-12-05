@@ -53,7 +53,7 @@ func TestUnverifiedOwnDomainWarnsOnProfileResolve(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("resolve response: %v", err)
 	}
-	if !strings.Contains(strings.Join(out.Warnings, "\n"), `CORP\Team`) ||
+	if !strings.Contains(strings.Join(out.Warnings, "\n"), strconv.Quote(`CORP\Team`)) ||
 		!strings.Contains(strings.Join(out.Warnings, "\n"), "not confirmed") {
 		t.Fatalf("unverified domain group had no explanation: %q", out.Warnings)
 	}
@@ -91,7 +91,7 @@ func TestDoctorGroupWarningDoesNotDisappearAfterEightConfirmedAccounts(t *testin
 	})
 	set := &guardrailProfileSet{assignments: []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"Team"}}}}}
 	warnings := standaloneProfileWarnings(set, nil)
-	if !strings.Contains(strings.Join(warnings, "\n"), `CORP\Team`) ||
+	if !strings.Contains(strings.Join(warnings, "\n"), strconv.Quote(`CORP\Team`)) ||
 		!strings.Contains(strings.Join(warnings, "\n"), "not confirmed") {
 		t.Fatalf("ninth unverified account disappeared after confirmed accounts: %q", warnings)
 	}
@@ -108,7 +108,7 @@ func TestDoctorGroupWarningDoesNotDisappearAfterEightConfirmedAccounts(t *testin
 	}
 	warnings = standaloneProfileWarnings(set, nil)
 	joined := strings.Join(warnings, "\n")
-	if !strings.Contains(joined, "incomplete") || !strings.Contains(joined, `CORP\Team`) {
+	if !strings.Contains(joined, "incomplete") || !strings.Contains(joined, strconv.Quote(`CORP\Team`)) {
 		t.Fatalf("bounded host check hid the unverified account: %q", warnings)
 	}
 }
@@ -154,7 +154,7 @@ func TestUnverifiedOwnDomainWarnsInDoctorHealth(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		joined := strings.Join(out.Warnings, "\n")
-		if !strings.Contains(joined, `CORP\Team`) || !strings.Contains(joined, "not confirmed") {
+		if !strings.Contains(joined, strconv.Quote(`CORP\Team`)) || !strings.Contains(joined, "not confirmed") {
 			t.Fatalf("%s omitted the unverified own-domain reason: %q", name, out.Warnings)
 		}
 	}
@@ -167,7 +167,7 @@ func TestUnverifiedOwnDomainWarnsInDoctorHealth(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &stale); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(strings.Join(stale.Warnings, "\n"), `CORP\Team`) {
+	if strings.Contains(strings.Join(stale.Warnings, "\n"), strconv.Quote(`CORP\Team`)) {
 		t.Fatalf("stale holder record produced a host warning: %q", stale.Warnings)
 	}
 	profileExplainAccountName = func(id string) (string, bool) { return "alice", id == record.Key }
