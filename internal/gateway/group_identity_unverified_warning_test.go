@@ -121,6 +121,15 @@ func TestHostGroupWarningsReportRecordLimit(t *testing.T) {
 	if !strings.Contains(strings.Join(warnings, "\n"), "incomplete") {
 		t.Fatalf("record cap silently omitted a qualified group: %q", warnings)
 	}
+	for _, assignment := range []config.ProfileAssignment{
+		{Profile: "strict", Match: config.ProfileMatch{Users: []string{"alice"}}},
+		{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"S-1-5-21-1-2-3-5000"}}},
+	} {
+		set.assignments = []config.ProfileAssignment{assignment}
+		if warnings := bareGroupHostWarnings(set, records); len(warnings) != 0 {
+			t.Fatalf("record cap warned without a bare group assignment: %q", warnings)
+		}
+	}
 }
 
 // Doctor reads the gateway's status/health warnings, without a requested

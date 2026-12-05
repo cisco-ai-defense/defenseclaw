@@ -207,18 +207,33 @@ func windowsBareGroupScopeWarnings(set *guardrailProfileSet) []string {
 func (set *guardrailProfileSet) healthProfileWarnings() []string {
 	warnings := set.assignmentWarningsWithWait(true, profileGroupCheckWait)
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		bareGroups := hasBareGroupAssignment(set.assignments)
 		var records []enterprisehooks.IdentitySpoolRecord
 		if runtime.GOOS == "linux" {
 			records = profileShortNameRecords()
-		} else {
+		} else if bareGroups {
 			records = profileHostGroupRecords()
 		}
-		warnings = append(warnings, bareGroupHostWarnings(set, records)...)
+		if bareGroups {
+			warnings = append(warnings, bareGroupHostWarnings(set, records)...)
+		}
 		if runtime.GOOS == "linux" {
 			warnings = append(warnings, shortNameAssignmentWarnings(set.assignments, records)...)
 		}
 	}
 	return append(warnings, set.inertHILTWarnings()...)
+}
+
+func hasBareGroupAssignment(assignments []config.ProfileAssignment) bool {
+	for _, assignment := range assignments {
+		for _, group := range assignment.Match.Groups {
+			group = strings.TrimSpace(group)
+			if profileGroupNeedsSID(group) && profileGroupBareName(group) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // bareGroupDomainWarnings names the qualified groups a bare assignment cannot
@@ -262,7 +277,7 @@ func bareGroupDomainWarnings(assignments []config.ProfileAssignment, subject *pr
 // status check bounded independently of the size of the identity spool.
 func bareGroupHostWarnings(set *guardrailProfileSet, records []enterprisehooks.IdentitySpoolRecord) []string {
 	var warnings []string
-	if set == nil {
+	if set == nil || !hasBareGroupAssignment(set.assignments) {
 		return warnings
 	}
 	assignments := set.assignments
