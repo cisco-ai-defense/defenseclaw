@@ -169,6 +169,25 @@ func TestSandboxBlockReadsAsHostBlock(t *testing.T) {
 	}
 }
 
+func TestSandboxBlockUsesConfiguredMessageAndKeepsRuleParsing(t *testing.T) {
+	installSandboxMarkerRules(t)
+	cfg := &config.Config{}
+	cfg.Guardrail.BlockMessage = "This request is blocked by the assigned profile."
+	api := &APIServer{scannerCfg: cfg}
+	profile := connector.NewClaudeCodeConnector().HookProfile(connector.SetupOpts{})
+	req := agentHookRequest{ConnectorName: "claudecode", HookEventName: "PreToolUse"}
+	body := []byte(`{"hook_event_name":"PreToolUse","tool_name":"Bash"}`)
+	blocked := agentHookResponse{Action: "block", RawAction: "block", Reason: "matched: marker", RuleIDs: []string{"E2E-SANDBOX-MARKER"}}
+	got := api.applySandboxVerdictReason(sandboxCtx(sandboxTestBinding("claudecode")), profile,
+		"claudecode", req, body, map[string]interface{}{}, blocked)
+	if !strings.Contains(got.Reason, cfg.Guardrail.BlockMessage) || hookSourceReason(got) != blocked.Reason {
+		t.Fatalf("sandbox block reason = %q, source = %q", got.Reason, hookSourceReason(got))
+	}
+	if id, _, ok := sandboxapi.VerdictRule(got.Reason); !ok || id != "E2E-SANDBOX-MARKER" {
+		t.Fatalf("sandbox rule lost in reason %q: %q, %t", got.Reason, id, ok)
+	}
+}
+
 func TestApplySandboxVerdictReasonLeavesHostAndAllowAlone(t *testing.T) {
 	installSandboxMarkerRules(t)
 	api := &APIServer{}

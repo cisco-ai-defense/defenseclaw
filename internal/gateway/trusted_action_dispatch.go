@@ -159,9 +159,12 @@ func noteMeetBudget(generation *compiledRulePackCategories, budget *trustedActio
 // arbitrary body is a trusted or enforcement-capable action. Only adapters
 // that have already established a typed server-side boundary construct it.
 type trustedActionRequest struct {
-	Input              actionfacts.Input
-	LegacyText         string
-	Connector          string
+	Input      actionfacts.Input
+	LegacyText string
+	Connector  string
+	// ActionMode is the effective hook mode. Credential writes on prompt
+	// notice-only connectors become enforceable only in this mode.
+	ActionMode         bool
 	EnforcementCapable bool
 	// StrictPolicy grades an unverifiable extra argument as a block.
 	StrictPolicy bool
@@ -8769,6 +8772,8 @@ func finalizeTrustedActionFindings(
 ) []RuleFinding {
 	findings = deduplicateTrustedActionFindings(findings)
 	findings = applyTrustedActionContextDisposition(generation, facts, findings, trustedActionDispositionScope{
+		connector:              request.Connector,
+		actionMode:             request.ActionMode,
 		protectedLocalFileRead: request.CopilotSharedLocalFile && request.Input.Tool == "read_file",
 		sendDestination:        request.sendDestination,
 	})

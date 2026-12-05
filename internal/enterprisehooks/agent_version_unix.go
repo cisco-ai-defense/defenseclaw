@@ -272,10 +272,17 @@ func defaultMachinePrefixes() []string {
 func nodeModulesPackage(prefix, pkg string) []string {
 	// npm uses <prefix>/lib/node_modules; bun's global dir is itself
 	// node_modules-rooted.
-	return []string{
+	paths := []string{
 		filepath.Join(prefix, "lib", "node_modules", filepath.FromSlash(pkg), "package.json"),
 		filepath.Join(prefix, "node_modules", filepath.FromSlash(pkg), "package.json"),
 	}
+	if pkg == "@ampcode/cli" {
+		// npm -g @sourcegraph/amp installs the CLI inside the wrapper package.
+		for _, root := range []string{"lib/node_modules", "node_modules"} {
+			paths = append(paths, filepath.Join(prefix, root, "@sourcegraph", "amp", "node_modules", "@ampcode", "cli", "package.json"))
+		}
+	}
+	return paths
 }
 
 // DiscoverUnixAgentVersion finds connector's installed version for home.
@@ -371,8 +378,12 @@ func discoverUnixAgentVersion(ctx context.Context, home, connector string, allow
 			// every enrolled user on every enumeration cycle.
 			trusted := unixDiscoveryCandidateTrusted(home, candidate)
 			if trusted {
-				if version := execUnixAgentVersion(ctx, candidate, home, stateEnv); version != "" {
+				version, failure := execUnixAgentVersionWithReason(ctx, candidate, home, stateEnv)
+				if version != "" {
 					return version, "", candidate
+				}
+				if index == 0 && installedAt == "" && unixAgentExecutablePresent(candidate) && failure != "" {
+					installedNote = " (version probe: " + failure + ")"
 				}
 				if !isolateState && probe.stateEnv != "" && ctx.Err() == nil {
 					if version := execUnixAgentVersion(ctx, candidate, home, probe.stateEnv); version != "" {
@@ -1029,9 +1040,17 @@ const unixAgentVersionMaxAttempts = 3
 // agent is not reported unverified for a moment's failure. A CLI that answers
 // with something that is not a version is not run again.
 func execUnixAgentVersion(ctx context.Context, candidate, home, stateEnv string) string {
+	version, _ := execUnixAgentVersionWithReason(ctx, candidate, home, stateEnv)
+	return version
+}
+
+// execUnixAgentVersionWithReason returns a bounded failure category for the
+// unprotected-agent record. It never includes the command's output, which
+// may contain credentials or account data.
+func execUnixAgentVersionWithReason(ctx context.Context, candidate, home, stateEnv string) (string, string) {
 	info, err := os.Stat(candidate)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-		return ""
+		return "", "executable is missing or cannot be run"
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -1040,20 +1059,23 @@ func execUnixAgentVersion(ctx context.Context, candidate, home, stateEnv string)
 	delay := unixAgentVersionRetryDelay
 	for attempt := 0; attempt < unixAgentVersionMaxAttempts; attempt++ {
 		version, run := runUnixAgentVersion(ctx, candidate, home, stateEnv)
-		if version != "" || ctx.Err() != nil {
-			return version
+		if version != "" {
+			return version, ""
+		}
+		if ctx.Err() != nil {
+			return "", "probe cancelled"
 		}
 		switch run {
 		case unixVersionRunTimedOut:
 			if timeouts++; timeouts >= 2 {
-				return ""
+				return "", "version command timed out"
 			}
 			continue
 		case unixVersionRunFailed:
 		default:
 			// The CLI answered with something that is not a version: it
 			// will not answer differently a moment later.
-			return ""
+			return "", "version command returned no usable version"
 		}
 		if attempt+1 == unixAgentVersionMaxAttempts {
 			break
@@ -1062,12 +1084,12 @@ func execUnixAgentVersion(ctx context.Context, candidate, home, stateEnv string)
 		select {
 		case <-ctx.Done():
 			wait.Stop()
-			return ""
+			return "", "probe cancelled"
 		case <-wait.C:
 		}
 		delay *= 2
 	}
-	return ""
+	return "", "version command failed after retries"
 }
 
 // unixVersionRun is how one `--version` run ended when it gave no version.

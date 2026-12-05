@@ -3956,6 +3956,11 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 	aiDefenseEnforced := verdict.aiDefenseBlock && action == "block"
 	severity := verdict.Severity
 	reason := verdict.Reason
+	if mode == "action" && rawAction == "block" && action == "allow" && wouldBlock &&
+		strings.EqualFold(req.Direction, "prompt") &&
+		(req.ConnectorName == "opencode" || req.ConnectorName == "copilot") {
+		reason += "; prompt was allowed because this connector cannot block prompt events"
+	}
 	findings := verdict.Findings
 
 	// Fold runtime asset-policy verdicts into the hook verdict.
@@ -4428,6 +4433,7 @@ func (a *APIServer) inspectAgentHookToolCall(
 		LegacyText:              string(req.ToolArgs),
 		conflictSource:          conflictSource,
 		Connector:               req.ConnectorName,
+		ActionMode:              sandboxHookMode(ctx, req.ConnectorName, a.agentHookMode(ctx, req.ConnectorName)) == "action",
 		sessionID:               req.SessionID,
 		CopilotSharedLocalFile:  copilotSharedLocalFileCall(ctx, req),
 		EnforcementCapable:      enforcementCapable,

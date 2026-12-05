@@ -18,9 +18,10 @@ import (
 // the action hands on: written into a file, stored in a memory entity or a
 // database row, set in a command's environment. The first is audit
 // telemetry. The second is a live credential leaving the model's context for
-// a place that keeps it, so it is an alert. It is never a block here: that
-// needs proof of where the credential goes, which the risk-pair check
-// (trustedActionContentFindingHasRiskPair) already grades as enforceable.
+// a place that keeps it, so it is ordinarily an alert. An action-mode write
+// of a CRITICAL literal on a connector whose prompt cannot be refused is
+// enforced at the tool boundary. Proven egress is handled separately by
+// trustedActionContentFindingHasRiskPair.
 
 // trustedActionCredentialLiteralRule reports a finding that is a credential
 // value written out in the call, as opposed to a rule about intent or a

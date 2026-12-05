@@ -27,6 +27,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/config/configwrite"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
@@ -676,7 +677,9 @@ func (l *lifecycle) guardianVerifiedHook(record *Deployment) func(enterprisehook
 // describeUnprotectedAgents reports the agents the enumerator found
 // uncovered (its unprotected-agents record next to the
 // manifest) and marks the deployment security-incomplete. Each is one
-// account's agent, so it is a warning for that account, verify included; an
+// account's agent, so it is a warning for that account unless the installed
+// enrollment policy refuses unverified versions; in that case status and
+// verify fail with one error for each unprotected agent. An
 // unreadable record hides which agents they are, so verify fails on it, as
 // on an app or extension surface enterprise.enrollment.unverified_versions:
 // refuse could not refuse. A gap of the bounded install scan of an account
@@ -710,6 +713,14 @@ func (l *lifecycle) describeUnprotectedAgents(record *Deployment) {
 		r.MarkCoverageIncomplete(enterprisehooks.UnprotectedCodeInstallScanIncomplete)
 		return
 	}
+	var refuseUnverified func(string) bool
+	if raw, readErr := readBounded(env.P(env.Layout.ConfigPath), maxInputBytes); readErr == nil {
+		if cfg, loadErr := env.loadConfigCandidate(raw); loadErr == nil && cfg != nil {
+			refuseUnverified = func(connector string) bool {
+				return cfg.Enterprise.Enrollment.UnverifiedVersionsFor(connector) == config.EnterpriseUnverifiedRefuse
+			}
+		}
+	}
 	info, err := os.Stat(env.P(enterprisehooks.UnprotectedAgentsPath(env.Layout.ManifestPath)))
 	var scanAt time.Time
 	if err == nil {
@@ -738,7 +749,9 @@ func (l *lifecycle) describeUnprotectedAgents(record *Deployment) {
 	// not one per account (GAP-0071); every account still counts below.
 	sharedLines, sharedEntry := enterprisehooks.CollapseSharedOpenCodeV1(agents, enterprisehooks.UnprotectedAgentsPath(env.Layout.ManifestPath))
 	for _, line := range sharedLines {
-		r.AddWarning(line.Code, line.Message()+openCodeV1ScanNote(line.Code, scanAt))
+		if refuseUnverified == nil || !refuseUnverified("opencode") {
+			r.AddWarning(line.Code, line.Message()+openCodeV1ScanNote(line.Code, scanAt))
+		}
 	}
 	hookVerified := l.guardianVerifiedHook(record)
 	for _, agent := range agents {
@@ -752,13 +765,13 @@ func (l *lifecycle) describeUnprotectedAgents(record *Deployment) {
 			// OpenCode V1 (rel-1-0-6 GAP-0037).
 			r.MarkCoverageIncomplete(agent.Code)
 		}
-		if l.opts.Action == ActionVerify && (agent.Refusal == enterprisehooks.RefusalMissing ||
+		if (l.opts.Action == ActionVerify || l.opts.Action == ActionStatus) && refuseUnverified != nil && refuseUnverified(agent.Connector) {
+			r.AddError(agent.Code, agent.Message())
+		} else if l.opts.Action == ActionVerify && (agent.Refusal == enterprisehooks.RefusalMissing ||
 			agent.Code == enterprisehooks.UnprotectedCodeKiroCLIBelowHookFloor ||
 			agent.Code == enterprisehooks.UnprotectedCodeKiroIDEBelowGlobalHooksFloor) {
 			r.AddError(agent.Code, agent.Message())
-			continue
-		}
-		if !sharedEntry(agent) {
+		} else if !sharedEntry(agent) {
 			r.AddWarning(agent.Code, agent.Message()+openCodeV1ScanNote(agent.Code, scanAt))
 		}
 		if agent.InstallPath != "" && (l.opts.Action == ActionStatus || l.opts.Action == ActionVerify) && env.ReportLaunchCoverage != nil && agent.UID != nil {

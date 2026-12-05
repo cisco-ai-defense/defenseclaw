@@ -2267,6 +2267,15 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 				messageRuleFindings(generation, joined, joinedFolded, req.contentScope, !ManagedEnterpriseActive()))
 		}
 	}
+	if strings.EqualFold(req.Direction, "response") {
+		// Assistant display text can mention a sensitive path while refusing
+		// the request. It is not an action against that path.
+		for i := range ruleFindings {
+			if strings.HasPrefix(ruleFindings[i].RuleID, "PATH-") {
+				ruleFindings[i] = trustedActionAdvisoryFinding(ruleFindings[i])
+			}
+		}
+	}
 
 	var verdict *ToolInspectVerdict
 	if len(ruleFindings) == 0 {

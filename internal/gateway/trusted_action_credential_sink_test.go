@@ -46,7 +46,8 @@ func credentialDispositionOf(findings []RuleFinding) credentialDisposition {
 // ruling family for a credential literal in a tool call: written to a file, a
 // store or a process it alerts; only looked at it stays audit telemetry; a
 // test or fixture target keeps sample credentials; proven egress is the
-// existing enforceable case. Nothing here may block.
+// existing enforceable case. This test uses a connector without the
+// action-mode prompt-veto exception.
 func TestCredentialLiteralDispositionFollowsWhatTheCallDoesWithIt(t *testing.T) {
 	const connector = "credential-sink-test"
 	installDefaultProfileConnector(t, connector)
@@ -118,6 +119,37 @@ func TestCredentialLiteralDispositionFollowsWhatTheCallDoesWithIt(t *testing.T) 
 				t.Fatalf("disposition = %s, want %s: %+v", got, test.want, findings)
 			}
 		})
+	}
+}
+
+func TestCriticalCredentialWriteBlocksOnlyPromptUnstoppableConnectors(t *testing.T) {
+	raw, err := json.Marshal(map[string]any{"file_path": "/work/deploy.env", "content": awsSecretEnv()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		connector string
+		want      credentialDisposition
+	}{
+		{"opencode", credBlock}, {"copilot", credBlock},
+		{"claudecode", credAlert}, {"codex", credAlert},
+	} {
+		t.Run(tc.connector, func(t *testing.T) {
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "Write", Args: raw}, LegacyText: string(raw),
+				Connector: tc.connector, ActionMode: true, EnforcementCapable: true,
+			})
+			if got := credentialDispositionOf(findings); got != tc.want {
+				t.Fatalf("disposition = %s, want %s: %+v", got, tc.want, findings)
+			}
+		})
+	}
+	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input: actionfacts.Input{Tool: "Write", Args: raw}, LegacyText: string(raw),
+		Connector: "opencode", EnforcementCapable: true,
+	})
+	if got := credentialDispositionOf(findings); got != credAlert {
+		t.Fatalf("observe-mode disposition = %s, want alert: %+v", got, findings)
 	}
 }
 

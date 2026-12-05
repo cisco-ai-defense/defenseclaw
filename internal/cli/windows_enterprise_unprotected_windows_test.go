@@ -20,6 +20,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/daemon"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
@@ -31,6 +32,29 @@ func stubWindowsUnprotectedAgents(t *testing.T, agents []enterprisehooks.Unprote
 	previous := windowsEnterpriseUnprotectedAgentsReader
 	t.Cleanup(func() { windowsEnterpriseUnprotectedAgentsReader = previous })
 	windowsEnterpriseUnprotectedAgentsReader = func() ([]enterprisehooks.UnprotectedAgent, error) { return agents, err }
+}
+
+func TestWindowsUnverifiedVersionRefuseFailsStatusAndVerifyPerAgent(t *testing.T) {
+	stubWindowsUnprotectedAgents(t, []enterprisehooks.UnprotectedAgent{
+		{User: "alice", Connector: "opencode", Code: enterprisehooks.UnprotectedCodeOpenCodeV1, Reason: "OpenCode V1 cannot run the V2 plugin"},
+		{User: "bob", Connector: "amp", Code: enterprisehooks.UnprotectedCodeHookContractUnverified, Reason: "version command failed"},
+	}, nil)
+	oldReader := windowsEnterpriseUnprotectedPolicyReader
+	cfg := &config.Config{}
+	cfg.Enterprise.Enrollment.UnverifiedVersions = config.EnterpriseUnverifiedRefuse
+	windowsEnterpriseUnprotectedPolicyReader = func() (*config.Config, error) { return cfg, nil }
+	t.Cleanup(func() { windowsEnterpriseUnprotectedPolicyReader = oldReader })
+	for _, action := range []string{"status", "verify"} {
+		result := enterprisestatus.New(action, managed.ProfileStandalone, "windows", "1.0.12")
+		result.ResetCompleteness()
+		applyWindowsEnterpriseUnprotectedAgents(result)
+		result.Finish("windows", 0)
+		if result.OK || result.CoverageComplete || len(result.Errors) != 2 ||
+			!strings.Contains(result.Errors[0].Message, "OpenCode V1") ||
+			!strings.Contains(result.Errors[1].Message, "version command failed") {
+			t.Fatalf("%s result = %+v", action, result)
+		}
+	}
 }
 
 // Agents the enumerator found installed but could not enroll run without
