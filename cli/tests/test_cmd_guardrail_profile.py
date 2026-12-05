@@ -87,6 +87,7 @@ def test_explain_asks_the_gateway_and_reports_the_match(monkeypatch):
     assert asked == {"user": "alice", "connector": "codex", "agent": "", "fresh_groups": True}
     status = runner.invoke(cmd_guardrail.guardrail, ["status"], obj=app, catch_exceptions=False)
     assert "strict for alice (by group CORP\\Contractors): mode action" in status.output
+    assert asked["fresh_groups"] is False
 
     # An agent assignment that wins for alice's Codex agent is named on the
     # same line instead of implying strict decides there too (GAP-0075).

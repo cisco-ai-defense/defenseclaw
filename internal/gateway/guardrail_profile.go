@@ -1416,19 +1416,35 @@ func (g *subjectGroups) build() {
 		if group == "" {
 			continue
 		}
-		g.exact[foldKey(group)] = struct{}{}
+		key := foldKey(group)
+		g.exact[key] = struct{}{}
 		// Only a group in the subject's verified domain gives a bare name
 		// its name part. A trusted domain must not select an assignment
 		// written for the subject's own domain. An opaque name such as
 		// X\CORP\name is matched by itself alone.
-		if domain, name, form := splitGroupName(group); form == groupNameQualified {
-			if g.domains.names(domain) {
-				g.exact[foldKey(name)] = struct{}{}
+		if domain, _, form := splitGroupName(group); form == groupNameQualified {
+			ownDomain := g.domains.names(domain)
+			// The full spelling was already normalized and folded for exact.
+			// Reuse its two parts instead of folding each part again for
+			// every group on a hook request.
+			var foldedDomain, nameKey string
+			if strings.Contains(group, "@") {
+				nameKey, foldedDomain, _ = strings.Cut(key, "@")
+			} else {
+				foldedDomain, nameKey, _ = strings.Cut(key, `\`)
+			}
+			foldedDomain, nameKey = strings.TrimSpace(foldedDomain), strings.TrimSpace(nameKey)
+			if ownDomain {
+				g.exact[nameKey] = struct{}{}
 			}
 			if g.qualified == nil {
 				g.qualified = map[string]struct{}{}
 			}
-			g.qualified[g.domains.qualifiedKey(domain, name)] = struct{}{}
+			domainKey := foldedDomain
+			if ownDomain {
+				domainKey = "\x01"
+			}
+			g.qualified[domainKey+"\x00"+nameKey] = struct{}{}
 		}
 	}
 }
