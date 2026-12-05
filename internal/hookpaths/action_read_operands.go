@@ -1110,25 +1110,63 @@ func actionCopyKeepsSourceParents(args []*syntax.Word, home string) bool {
 	return false
 }
 
-// actionExecWithNoProgram reports the words of an exec that runs no program:
-// exec, through command [-p] and builtin, with only its options (-c, -l,
-// -a NAME or -aNAME, in any cluster, and a last --) after it.
+// actionExecWithNoProgram reports an exec that may run no program: exec,
+// through command [-p] and builtin, followed only by its options (-c, -l,
+// -a NAME or -aNAME, in any cluster, and --) or a word that may expand away.
 func actionExecWithNoProgram(args []*syntax.Word, home string) bool {
-	words, static := actionStaticWords(args, home)
-	if !static {
-		return false
-	}
 	at := 0
-	for at < len(words) && (words[at] == "command" || words[at] == "builtin" || at > 0 && words[at] == "-p") {
-		at++
+	commandWrapper := false
+	afterTerminator := false
+	for at < len(args) {
+		word, static := StaticWord(args[at], home)
+		if !static {
+			return false
+		}
+		if word == "command" {
+			commandWrapper = true
+			afterTerminator = false
+			at++
+			continue
+		}
+		if word == "builtin" {
+			commandWrapper = false
+			at++
+			continue
+		}
+		if at > 0 && word == "-p" && !afterTerminator {
+			at++
+			continue
+		}
+		if word == "--" && commandWrapper {
+			// command accepts -- before its program; builtin -- does
+			// not invoke exec in the current shell.
+			commandWrapper = false
+			afterTerminator = true
+			at++
+			continue
+		}
+		break
 	}
-	if at >= len(words) || words[at] != "exec" {
+	if at >= len(args) {
 		return false
 	}
-	for at++; at < len(words); at++ {
-		word := words[at]
+	program, static := StaticWord(args[at], home)
+	if !static || program != "exec" {
+		return false
+	}
+	for at++; at < len(args); at++ {
+		word, static := StaticWord(args[at], home)
+		if !static {
+			// An expansion can leave exec with only redirects. Keep the
+			// statement in the descriptor trace until a program is known.
+			return true
+		}
 		if word == "--" {
-			return at == len(words)-1
+			if at == len(args)-1 {
+				return true
+			}
+			_, static := StaticWord(args[at+1], home)
+			return !static
 		}
 		if len(word) < 2 || word[0] != '-' {
 			return false
@@ -1148,7 +1186,7 @@ func actionExecWithNoProgram(args []*syntax.Word, home string) bool {
 			}
 		}
 	}
-	return at <= len(words)
+	return at <= len(args)
 }
 
 // outputIntoFile reports an output redirect onto anything but /dev/null or
