@@ -49,6 +49,7 @@ func TestClawShieldAWSSecretRequiresKeyName(t *testing.T) {
 	for _, content := range []string{
 		`"integrity": "sha512-` + value + `"`,
 		`"integrity": "sha512-` + strings.Repeat("z", 24) + "key" + value + `"`,
+		"notasecretkey=" + value,
 	} {
 		for _, finding := range s.ScanContent("package-lock.json", []byte(content)) {
 			if finding.RuleID == "CS-SEC-AWS-SECRET" {

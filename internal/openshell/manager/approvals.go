@@ -1559,7 +1559,7 @@ func (m *Manager) accessRefusal(b *box, f config.OpenShellAdminConfig, why, rule
 		m.mu.Unlock()
 	}
 	layer := ""
-	base := m.config().OpenShell.Admin
+	base := m.configForSandbox(name).OpenShell.Admin
 	switch rule {
 	case "allow_unblock":
 		if base.AllowUnblock != nil && !*base.AllowUnblock {

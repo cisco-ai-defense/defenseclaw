@@ -101,7 +101,9 @@ var sandboxSlotHolder = func(port int) (int, bool) {
 	now := time.Now()
 	sandboxSlotCache.Lock()
 	defer sandboxSlotCache.Unlock()
-	if sandboxSlotCache.port == port && now.Sub(sandboxSlotCache.at) < time.Second {
+	// Never cache absence: a new holder must be observed on the next hook,
+	// especially when an unavailable-alert floor could allow a host run.
+	if sandboxSlotCache.held && sandboxSlotCache.port == port && now.Sub(sandboxSlotCache.at) < time.Second {
 		return sandboxSlotCache.uid, sandboxSlotCache.held
 	}
 	holder, err := daemon.FindPortHolder("127.0.0.1", port)
