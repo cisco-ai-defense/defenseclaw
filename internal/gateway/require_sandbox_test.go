@@ -19,6 +19,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -256,6 +257,45 @@ func TestRequireSandboxIgnoresBypassAndForgedSandboxClaims(t *testing.T) {
 
 // TestRequireSandboxWhenUnavailable covers both when_unavailable values on
 // an account that can't run a sandbox (no docker).
+func TestRequireSandboxUnavailableAlertNoticesOncePerSession(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesMissing)
+	hook := requireSandboxHooks[1] // Codex tool calls carry distinct invocation ids.
+	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
+	oldRecord := recordRequireSandbox
+	var records []requireSandboxRecord
+	recordRequireSandbox = func(_ context.Context, _ *APIServer, rec requireSandboxRecord) { records = append(records, rec) }
+	t.Cleanup(func() { recordRequireSandbox = oldRecord })
+	project := requireSandboxProject(t)
+	first := postRequireSandboxHook(t, api, hook, project, nil, nil)
+	if !strings.Contains(fmt.Sprint(first), "your administrators were alerted") {
+		t.Fatalf("first alert omitted user notice: %v", first)
+	}
+	hook.body = strings.Replace(hook.body, `"tool_use_id":"u1"`, `"tool_use_id":"u2"`, 1)
+	second := postRequireSandboxHook(t, api, hook, project, nil, nil)
+	if strings.Contains(fmt.Sprint(second), "your administrators were alerted") {
+		t.Fatalf("second hook repeated user notice: %v", second)
+	}
+	if len(records) != 1 || records[0].Connector != "codex" || records[0].Reason != "no_docker" || !records[0].Allowed {
+		t.Fatalf("unavailable records = %+v, want one allowed no_docker for codex", records)
+	}
+}
+
+func TestRequireSandboxSlotBusyNamesHolder(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesUsable)
+	oldHolder, oldAccount := sandboxSlotHolder, sandboxAccountNow
+	sandboxSlotHolder = func(int) (int, bool) { return 5002, true }
+	sandboxAccountNow = func(int) (string, error) { return "sandbox-holder", nil }
+	t.Cleanup(func() { sandboxSlotHolder, sandboxAccountNow = oldHolder, oldAccount })
+	hook := requireSandboxHooks[0]
+	api, _ := requireSandboxTestAPI(t, "", hook.connector)
+	out := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
+	reason, _ := out["reason"].(string)
+	if out["action"] != "block" || !strings.Contains(reason, "sandbox-holder") ||
+		!strings.Contains(reason, "stop their sandboxes") || !strings.Contains(reason, "another host") {
+		t.Fatalf("required_for slot refusal = %v", out)
+	}
+}
+
 func TestRequireSandboxWhenUnavailable(t *testing.T) {
 	useSandboxAvailability(t, sandboxDevicesMissing)
 	hook := requireSandboxHooks[0]

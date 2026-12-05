@@ -377,8 +377,12 @@ func managedErrorText(e *sandboxapi.Error, m *sandboxapi.ManagedStatus) (string,
 	profile, access := m.Profile, m.RequestAccess
 	if v := e.Violation; v != nil && (v.Admin || e.Code == sandboxapi.CodeAdminViolation) {
 		rule := strings.TrimPrefix(v.Constraint, "openshell.admin.")
+		layer := m.ConstraintSources[rule]
+		if layer == "organization" {
+			profile = ""
+		}
 		if managedAccessRules[rule] && v.Attempted != "" && !strings.HasPrefix(v.Attempted, "(") {
-			return sandboxapi.AccessRefused(rule, v.Attempted, profile, "", access), true
+			return sandboxapi.AccessRefusedForLayer(rule, v.Attempted, profile, "", access, layer), true
 		}
 		why := firstNonEmpty(v.Detail, v.Message, e.Detail)
 		if v.Key == "harness" || v.Key == "harness.allowed" {

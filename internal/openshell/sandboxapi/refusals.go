@@ -357,6 +357,17 @@ func AccessRefused(rule, host, profile, sandbox, requestAccess string) string {
 // approval or an unblock has this one shape: reason, "You can't approve
 // this.", the request-access contact and the Quote line (GAP-0508).
 func AccessRefusedWhy(why, rule, host, profile, sandbox, requestAccess string) string {
+	return accessRefusedWhy(why, rule, host, profile, sandbox, requestAccess, "")
+}
+
+// AccessRefusedForLayer uses the same refusal shape while naming the layer
+// that actually set a managed constraint. An administrator floor must not
+// be attributed to an unrelated matching profile.
+func AccessRefusedForLayer(rule, host, profile, sandbox, requestAccess, layer string) string {
+	return accessRefusedWhy("", rule, host, profile, sandbox, requestAccess, layer)
+}
+
+func accessRefusedWhy(why, rule, host, profile, sandbox, requestAccess, layer string) string {
 	rule, host, sandbox = refusalValue(rule), refusalValue(host), refusalValue(sandbox)
 	// Egress list refusals use the same sentence for activity and unblock;
 	// a check's alternate list wording adds no facts to the access request.
@@ -370,6 +381,16 @@ func AccessRefusedWhy(why, rule, host, profile, sandbox, requestAccess string) s
 	}
 	if why == "" {
 		text, ok := accessRuleTexts[rule]
+		if layer == "organization" {
+			switch rule {
+			case "allow_unblock":
+				text, ok = "can't be unblocked under your organization's sandbox policy", true
+			case "user_approvals":
+				text, ok = "needs an approval your organization's sandbox policy doesn't let you give", true
+			case "egress_block":
+				text, ok = "is blocked by your organization's sandbox policy", true
+			}
+		}
 		if !ok {
 			text = "is not allowed by your profile"
 		}

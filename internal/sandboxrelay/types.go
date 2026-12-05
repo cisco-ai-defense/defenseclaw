@@ -465,6 +465,9 @@ type DaemonSettings struct {
 	Generation  uint64              `json:"generation"`
 	// RequestAccess is the caller's own request-access contact.
 	RequestAccess string `json:"request_access"`
+	// ConstraintSources names whether a refusal key came from the base
+	// administrator floor or the caller's profile overlay.
+	ConstraintSources map[string]string `json:"constraint_sources,omitempty"`
 	// SelectedDriver and DriverReason are the compute driver the gateway's
 	// view of the caller's account would give a sandbox now, and why
 	// (openshell.DriverReason*; the gate's availability probe: /dev/kvm

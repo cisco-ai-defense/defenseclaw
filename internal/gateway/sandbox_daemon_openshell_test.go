@@ -1246,7 +1246,7 @@ func TestSandboxDaemonReportsAccountBusyRefusals(t *testing.T) {
 	// The gateway does not take the next batch twice: it is sent again.
 	f.relay.eventsFail.Store(2)
 	f.os.holder.Store(0)
-	f.os.prepare = func(sandboxrelay.DaemonSettings) (bool, error) { return true, accountBusyError() }
+	f.os.prepare = func(sandboxrelay.DaemonSettings) (bool, error) { return true, accountBusyError(-1) }
 	time.Sleep(accountBusyReportEvery)
 	if _, err = client.Create(context.Background(), sandboxapi.CreateRequest{Harness: "claudecode"}); sandboxapi.AsError(err).Detail != SandboxAccountBusyReason {
 		t.Fatalf("create beside another account: %v", err)

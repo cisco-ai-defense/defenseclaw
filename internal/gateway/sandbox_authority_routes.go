@@ -199,6 +199,48 @@ func sandboxDriverSwitchRefusal(running, selected string) *sandboxrelay.Refusal 
 			". Stop your sandboxes with `defenseclaw sandbox stop NAME`, then retry the command so the authorized update can finish."}
 }
 
+// sandboxConstraintSources keeps the provenance of the managed floor's
+// refusal keys after profile tightening. The administrator floor wins when
+// both layers set a key, so a refusal never attributes that constraint to
+// a profile that merely tightened another part of the policy.
+func sandboxConstraintSources(cfg *config.Config, profile string) map[string]string {
+	if cfg == nil {
+		return nil
+	}
+	sources := make(map[string]string, 3)
+	base := &cfg.OpenShell.Admin
+	if base.AllowUnblock != nil && !*base.AllowUnblock {
+		sources["allow_unblock"] = "organization"
+	}
+	if base.UserApprovals == config.OpenShellUserApprovalsNone {
+		sources["user_approvals"] = "organization"
+	}
+	if len(base.EgressBlock) > 0 {
+		sources["egress_block"] = "organization"
+	}
+	names := []string{profile}
+	if members, ok := config.ProfileMeetMembers(profile); ok {
+		names = members
+	}
+	for _, name := range names {
+		p, ok := cfg.Guardrail.Profiles[strings.TrimSpace(name)]
+		if !ok || p.Sandbox == nil {
+			continue
+		}
+		o := p.Sandbox
+		if o.AllowUnblock != nil && !*o.AllowUnblock && sources["allow_unblock"] == "" {
+			sources["allow_unblock"] = "profile"
+		}
+		if o.UserApprovals == config.OpenShellUserApprovalsNone && sources["user_approvals"] == "" {
+			sources["user_approvals"] = "profile"
+		}
+		if len(o.EgressBlock) > 0 && sources["egress_block"] == "" {
+			sources["egress_block"] = "profile"
+		}
+	}
+	return sources
+}
+
 func sandboxOperational(cfg *config.Config, floor config.OpenShellAdminConfig) sandboxrelay.OperationalSettings {
 	o := cfg.OpenShell
 	out := sandboxrelay.OperationalSettings{
@@ -327,7 +369,8 @@ func (a *APIServer) handleSandboxSettings(w http.ResponseWriter, r *http.Request
 		V: sandboxrelay.WireVersion, Enabled: cfg.OpenShell.Enabled, Available: available, Unavailable: why,
 		Operational: sandboxOperational(cfg, floor), Enterprise: sandboxEnterprise(cfg, floor),
 		Generation: a.sandboxViewGeneration(cfg, view), RequestAccess: sandboxRequestAccess(floor),
-		SelectedDriver: avail.Driver, DriverReason: avail.DriverReason, ForeignSandboxes: sandboxForeignAction(floor),
+		ConstraintSources: sandboxConstraintSources(cfg, match.decision.Name),
+		SelectedDriver:    avail.Driver, DriverReason: avail.DriverReason, ForeignSandboxes: sandboxForeignAction(floor),
 	})
 }
 
@@ -1176,7 +1219,8 @@ func (a *APIServer) handleSandboxExplain(w http.ResponseWriter, r *http.Request)
 	}
 	out := sandboxapi.ManagedExplain{
 		Profile: label, PinnedProfile: pinned, Description: description,
-		Match: scope.match.decision.Match, MatchedGroup: scope.match.decision.MatchedGroup,
+		ConstraintSources: sandboxConstraintSources(cfg, profile),
+		Match:             scope.match.decision.Match, MatchedGroup: scope.match.decision.MatchedGroup,
 		Provisional: scope.match.provisional, Allowed: floor.Allowed == nil || *floor.Allowed,
 		RequiredFor: slices.Clone(floor.RequiredFor), WhenUnavailable: floor.WhenUnavailable, Runtimes: slices.Clone(floor.Runtimes),
 		AllowedHarnesses: slices.Clone(floor.AllowedHarnesses), AllowedCredentials: slices.Clone(floor.AllowedCredentials),

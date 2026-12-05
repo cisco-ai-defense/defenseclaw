@@ -2013,11 +2013,12 @@ func (d *SandboxDaemon) idlePortConflict() *sandboxapi.PortConflict {
 // (GAP-0179).
 func (d *SandboxDaemon) managedStatusFor(ctx context.Context, s sandboxrelay.DaemonSettings) *sandboxapi.ManagedStatus {
 	out := &sandboxapi.ManagedStatus{
-		RequestAccess:    s.RequestAccess,
-		InstallMode:      s.Enterprise.Install,
-		Driver:           s.Enterprise.Driver,
-		OpenShellVersion: s.Enterprise.Version,
-		GatewayPort:      s.Enterprise.GatewayPort,
+		RequestAccess:     s.RequestAccess,
+		ConstraintSources: s.ConstraintSources,
+		InstallMode:       s.Enterprise.Install,
+		Driver:            s.Enterprise.Driver,
+		OpenShellVersion:  s.Enterprise.Version,
+		GatewayPort:       s.Enterprise.GatewayPort,
 		// What the lifecycle found installed, not the requirement above.
 		InstalledOpenShellVersion: sandboxInstalledOpenShellVersion(),
 		PendingRestart:            d.pendingRestart.Load(),
@@ -2733,7 +2734,7 @@ func (c *managedSandboxController) Ready(ctx context.Context, req sandboxapi.Rea
 		// Another account's gateway on the gateway port refuses at once,
 		// before setup mode installs anything for a run that cannot start.
 		if uid, held := d.openShell.PortHolder(s); held && uid != d.uid {
-			err = accountBusyError()
+			err = accountBusyError(uid)
 		} else if err = d.readyPolicyRefusal(ctx, candidates, req.Pack); err == nil {
 			// Status reports unavailable until this process holds both
 			// listeners. Bind them before setup installs anything, so a

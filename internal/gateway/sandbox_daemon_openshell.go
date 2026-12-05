@@ -286,11 +286,18 @@ func openShellPrerequisiteError(format string, args ...any) error {
 		Detail:  openShellPrerequisiteReason + ": " + fmt.Sprintf(format, args...)}
 }
 
-// accountBusyError is Q2's neutral refusal: another account holds the
-// OpenShell gateway port.
-func accountBusyError() error {
+// accountBusyError names the account holding the host-wide sandbox slot
+// when the account database can resolve it.
+func accountBusyError(holder int) error {
+	message := sandboxAccountBusyMessage
+	if holder >= 0 {
+		if account, err := sandboxAccountNow(holder); err == nil && account != "" {
+			message = sandboxapi.AccountBusyMessage + " (one account at a time). Account " + account +
+				" holds the sandbox slot. Ask " + account + " to stop their sandboxes, or use another host."
+		}
+	}
 	return &sandboxapi.Error{Code: sandboxapi.CodeUnavailable, Status: http.StatusServiceUnavailable,
-		Message: sandboxAccountBusyMessage, Detail: SandboxAccountBusyReason}
+		Message: message, Detail: SandboxAccountBusyReason}
 }
 
 // Drift lists where the gateway on the account's gateway port runs other
@@ -541,9 +548,9 @@ func (o *accountOpenShell) Prepare(ctx context.Context, s sandboxrelay.DaemonSet
 // while the new one is free (GAP-0566). The gateways of the 1.0.1 upgrade
 // bridge share OpenShell's default namespace the same way, so they count
 // too (managedConfigs).
-func (o *accountOpenShell) otherAccountManagedGateway(ctx context.Context, cfg string) bool {
+func (o *accountOpenShell) otherAccountManagedGateway(ctx context.Context, cfg string) (int, bool) {
 	if o.hostProcs == nil || cfg == "" {
-		return false
+		return 0, false
 	}
 	configs := map[string]bool{}
 	for _, path := range o.managedConfigs(cfg) {
@@ -551,7 +558,7 @@ func (o *accountOpenShell) otherAccountManagedGateway(ctx context.Context, cfg s
 	}
 	out, err := o.hostProcs(ctx)
 	if err != nil {
-		return false
+		return 0, false
 	}
 	for _, line := range strings.Split(out, "\n") {
 		words := strings.Fields(line)
@@ -562,10 +569,10 @@ func (o *accountOpenShell) otherAccountManagedGateway(ctx context.Context, cfg s
 			continue
 		}
 		if uid, err := strconv.Atoi(words[0]); err == nil && uid != o.uid {
-			return true
+			return uid, true
 		}
 	}
-	return false
+	return 0, false
 }
 
 // ensureInstalled installs the pinned release: once per process unless
@@ -611,13 +618,13 @@ func (o *accountOpenShell) ensureRunning(ctx context.Context, port int, cfg stri
 		if holder == o.uid {
 			return false, nil
 		}
-		return false, accountBusyError()
+		return false, accountBusyError(holder)
 	}
-	if o.otherAccountManagedGateway(ctx, cfg) {
-		// Neutral, like the refusal: whose gateway it is stays out of this
-		// account's log.
+	if holder, busy := o.otherAccountManagedGateway(ctx, cfg); busy {
+		// Keep the account name out of the daemon log. The caller-facing
+		// refusal names the holder when the account database resolves it.
 		o.logf("another account's managed OpenShell gateway runs: yours starts once it has stopped")
-		return false, accountBusyError()
+		return false, accountBusyError(holder)
 	}
 	reloaded, err := o.startUnit(ctx)
 	if err != nil {
@@ -627,7 +634,7 @@ func (o *accountOpenShell) ensureRunning(ctx context.Context, port int, cfg stri
 		if holder, held := o.portHolder(port); held && holder != o.uid {
 			// Another account's gateway holds the port (its idle gateway
 			// had not stopped yet), so this account's could not bind it.
-			return true, accountBusyError()
+			return true, accountBusyError(holder)
 		}
 		var reloadErr *openShellLaunchAgentReloadError
 		if errors.As(err, &reloadErr) {
@@ -649,7 +656,7 @@ func (o *accountOpenShell) ensureRunning(ctx context.Context, port int, cfg stri
 				o.logf("your OpenShell gateway listens on 127.0.0.1:%d", port)
 				return true, nil
 			}
-			return true, accountBusyError()
+			return true, accountBusyError(holder)
 		}
 		if time.Now().After(deadline) {
 			// The address and the unit's state are for the log; the person
@@ -1329,7 +1336,7 @@ func (d *SandboxDaemon) openShellForKept(ctx context.Context, wait bool) error {
 		if uid == d.uid {
 			return nil
 		}
-		return accountBusyError()
+		return accountBusyError(uid)
 	}
 	if wait {
 		if err := d.lockLifecycle(ctx); err != nil {

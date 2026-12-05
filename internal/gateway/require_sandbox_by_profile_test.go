@@ -35,3 +35,23 @@ func TestRequiredByProfile(t *testing.T) {
 		t.Errorf("no profile = %q, want empty", got)
 	}
 }
+
+func TestSandboxConstraintSources(t *testing.T) {
+	off := false
+	cfg := &config.Config{}
+	cfg.OpenShell.Admin.AllowUnblock = &off
+	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
+		"a": {Sandbox: &config.OpenShellAdminConfig{AllowUnblock: &off,
+			UserApprovals: config.OpenShellUserApprovalsNone, EgressBlock: []string{"blocked.example"}}},
+	}
+	got := sandboxConstraintSources(cfg, "a")
+	if got["allow_unblock"] != "organization" || got["user_approvals"] != "profile" || got["egress_block"] != "profile" {
+		t.Fatalf("constraint sources = %v", got)
+	}
+	cfg.OpenShell.Admin.UserApprovals = config.OpenShellUserApprovalsNone
+	cfg.OpenShell.Admin.EgressBlock = []string{"other.example"}
+	got = sandboxConstraintSources(cfg, "a")
+	if got["user_approvals"] != "organization" || got["egress_block"] != "organization" {
+		t.Fatalf("base floor should own keys it sets: %v", got)
+	}
+}

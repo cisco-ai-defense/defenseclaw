@@ -61,6 +61,25 @@ func TestBannerUnderApprovalsNone(t *testing.T) {
 
 // GAP-0508: a managed refusal is printed as the daemon built it, without
 // the openshell.admin key a framing added.
+func TestManagedAccessRefusalNamesConstraintLayer(t *testing.T) {
+	for _, rule := range []string{"allow_unblock", "user_approvals", "egress_block"} {
+		m := &sandboxapi.ManagedStatus{Profile: "unrelated-profile", RequestAccess: "it-security@example.com",
+			ConstraintSources: map[string]string{rule: "organization"}}
+		e := &sandboxapi.Error{Code: sandboxapi.CodeAdminViolation, Violation: &sandboxapi.Violation{
+			Admin: true, Constraint: "openshell.admin." + rule, Attempted: "api.example.com"}}
+		got, ok := managedErrorText(e, m)
+		if !ok || !strings.Contains(got, "your organization's sandbox policy") ||
+			strings.Contains(got, "profile unrelated-profile") {
+			t.Fatalf("%s organization refusal = %q", rule, got)
+		}
+		m.ConstraintSources[rule] = "profile"
+		got, ok = managedErrorText(e, m)
+		if !ok || !strings.Contains(got, "profile unrelated-profile") {
+			t.Fatalf("%s profile refusal = %q", rule, got)
+		}
+	}
+}
+
 func TestAPIErrorPrintsManagedRefusalVerbatim(t *testing.T) {
 	msg := sandboxapi.AccessRefused("allow_unblock", "example.org", "tt-2", "pm28a", "it-security@example.com")
 	err := apiError(&sandboxapi.Error{Code: sandboxapi.CodeAdminViolation, Message: msg,

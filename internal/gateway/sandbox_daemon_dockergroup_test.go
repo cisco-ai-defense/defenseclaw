@@ -20,3 +20,17 @@ func TestOpenShellDoesNotStartWithStaleDockerServiceGroup(t *testing.T) {
 		t.Fatalf("stale manager ran commands: %v", r.commands)
 	}
 }
+
+func TestOpenShellBusyRefusalNamesAccountHoldingSlot(t *testing.T) {
+	r := newOpenShellRig(t, "linux")
+	r.holder = func(int) int { return 5002 }
+	old := sandboxAccountNow
+	sandboxAccountNow = func(int) (string, error) { return "sandbox-holder", nil }
+	t.Cleanup(func() { sandboxAccountNow = old })
+	_, err := r.o.ensureRunning(context.Background(), 17670, "")
+	if err == nil || !strings.Contains(err.Error(), "sandbox-holder") ||
+		!strings.Contains(err.Error(), "stop their sandboxes") ||
+		!strings.Contains(err.Error(), "use another host") {
+		t.Fatalf("busy refusal = %v", err)
+	}
+}

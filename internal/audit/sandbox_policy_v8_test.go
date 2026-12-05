@@ -70,6 +70,26 @@ func recordManagedEvent(ctx context.Context, recorder *SandboxRecorder, event an
 	panic(fmt.Sprintf("recordManagedEvent: unsupported event %T", event))
 }
 
+func TestSandboxHostRunUnavailableRowNamesCallerConnectorAndReason(t *testing.T) {
+	logger, _, recorder := newSandboxTestRecorder(t, router.AdmissionOrdinary)
+	identity := testManagedIdentity()
+	identity.Connector = "codex"
+	if err := recorder.RecordSandboxHostRunUnavailable(context.Background(), SandboxHostRunUnavailableEvent{
+		Sandbox: identity, Subject: testManagedSubject(), Reason: "no_kvm", Allowed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := logger.store.ListEvents(10)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows=%d err=%v", len(rows), err)
+	}
+	for _, part := range []string{"alice", "codex", "no_kvm"} {
+		if !strings.Contains(rows[0].Details, part) {
+			t.Fatalf("row details %q omit %q", rows[0].Details, part)
+		}
+	}
+}
+
 // Every managed family: identity, bucket, mandatory floor and its own fields.
 func TestSandboxManagedFamilies(t *testing.T) {
 	harness := newSandboxHarness(t)

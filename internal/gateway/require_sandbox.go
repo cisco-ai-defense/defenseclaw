@@ -23,8 +23,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/daemon"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
@@ -82,10 +85,19 @@ const (
 // host run: the caller's floor lists the connector in required_for.
 const requireSandboxReasonRequired = "required_for"
 
+// sandboxSlotHolder answers who holds the managed hook ingress listener.
+// A missing or unreadable listener does not assert that a sandbox slot is held.
+var sandboxSlotHolder = func(port int) (int, bool) {
+	holder, err := daemon.FindPortHolder("127.0.0.1", port)
+	return holder.UID, err == nil && holder.UID >= 0
+}
+
 // requireSandboxOutcome is the gate's decision for one hook. Outcome ""
 // means the gate does not apply.
 type requireSandboxOutcome struct {
 	Outcome string
+	// Notice is true only on the first alert for this caller's session.
+	Notice bool
 	// Message is the refusal text the agent shows (refusing outcomes).
 	Message string
 	// Why is the reason no sandbox can run (unavailable outcomes).
@@ -98,6 +110,38 @@ type requireSandboxOutcome struct {
 	// Profile is the caller's guardrail profile match the floor came from
 	// (refused and unavailable outcomes), for the telemetry record.
 	Profile profileDecision
+}
+
+type requireSandboxAlertSessions struct {
+	sync.Mutex
+	seen map[string]time.Time
+}
+
+// first returns true once per verified caller, connector and session. Some
+// hooks do not supply a session id; their fallback is one notice per day.
+// Old entries are removed on the next alert, without a background worker.
+func (s *requireSandboxAlertSessions) first(caller, connector, session string) bool {
+	now := time.Now().UTC()
+	if session == "" {
+		session = "day:" + now.Format("2006-01-02")
+	}
+	key := caller + "\x00" + connector + "\x00" + session
+	s.Lock()
+	defer s.Unlock()
+	if _, ok := s.seen[key]; ok {
+		return false
+	}
+	if s.seen == nil || len(s.seen) >= 4096 {
+		s.seen = make(map[string]time.Time)
+	} else {
+		for k, seen := range s.seen {
+			if now.Sub(seen) > 24*time.Hour {
+				delete(s.seen, k)
+			}
+		}
+	}
+	s.seen[key] = now
+	return true
 }
 
 // refuses reports whether the outcome refuses the host run.
@@ -427,6 +471,22 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 		return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: avail.Why, Code: avail.Code, Profile: decision,
 			Message: word(sandboxapi.HostRunUnavailable(connectorName, avail.Why, avail.Code, floor.RequestAccess))}
 	}
+	if known && uid >= 0 {
+		holder, held := sandboxSlotHolder(cfg.OpenShellIngressPort())
+		if held && holder != uid {
+			account, err := sandboxAccountNow(holder)
+			if err != nil || account == "" {
+				account = fmt.Sprintf("uid %d", holder)
+			}
+			account = sanitizeLLMEventUser(account)
+			why := "account " + account + " holds this host's sandbox slot; ask " + account + " to stop their sandboxes or use another host"
+			if strings.TrimSpace(floor.WhenUnavailable) == config.OpenShellWhenUnavailableAlert {
+				return requireSandboxOutcome{Outcome: requireSandboxAlert, Why: why, Code: "account_busy", Profile: decision}
+			}
+			return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: why, Code: "account_busy", Profile: decision,
+				Message: word(sandboxapi.HostRunUnavailable(connectorName, why, "account_busy", floor.RequestAccess))}
+		}
+	}
 	return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
 		Message: word(sandboxapi.HostRunRefusedOn(connectorName, surface, requiredByProfile(cfg, profile, connectorName), cwd, floor.RequestAccess))}
 }
@@ -480,7 +540,20 @@ func (a *APIServer) requireSandboxHostRun(
 	}
 	outcome = a.requireSandboxDecision(ctx, connectorName, req.HookEventName, cwd, surface)
 	if !outcome.refuses() {
-		a.requireSandboxEmit(ctx, connectorName, outcome)
+		if outcome.Outcome == requireSandboxAlert {
+			userID, userName := requireSandboxCaller(ctx)
+			caller := userID
+			if caller == "" {
+				caller = userName
+			}
+			outcome.Notice = a.requireSandboxAlerts.first(caller, config.NormalizeConnectorName(connectorName),
+				firstNonEmpty(req.SessionID, req.RootSessionID, req.AgentID))
+			if outcome.Notice {
+				a.requireSandboxEmit(ctx, connectorName, outcome)
+			}
+		} else {
+			a.requireSandboxEmit(ctx, connectorName, outcome)
+		}
 		return outcome, agentHookResponse{}, false
 	}
 	action, wouldBlock := mapHookActionForProfile("block", "action", req.HookEventName, profile.Capabilities, profile, payload)

@@ -686,7 +686,7 @@ func (writer *EventHistoryWriter) appendContextTxResolvedProfile(
 		// showed an empty Target (rel-1-0-2 GAP-0446 item 8).
 		target = strings.TrimSpace(record.Connector())
 	}
-	details := projectedCompatibilityDetails(projectedPayload, string(record.EventName()))
+	details := projectedCompatibilityDetails(projectedPayload, string(record.EventName()), record.Connector())
 	if target == "" && details == string(record.EventName()) && correlation.EvaluationID != "" &&
 		record.EventName() == observability.EventName(observability.TelemetryEventEnforcementBlockApplied) {
 		if blockTarget, blockDetails := enforcementBlockCompatibility(ctx, tx, correlation.EvaluationID); blockDetails != "" {
@@ -1412,7 +1412,27 @@ func projectedCompatibilityTarget(payload map[string]any) string {
 	return ""
 }
 
-func projectedCompatibilityDetails(payload map[string]any, fallback string) string {
+func projectedCompatibilityDetails(payload map[string]any, fallback, connector string) string {
+	// Build readable details from the redacted projection, not the raw audit
+	// event: alert-mode sandbox unavailability otherwise looks like a generic
+	// event name, and using the raw subject would bypass the privacy profile.
+	if fallback == observability.TelemetryEventSandboxHostRunUnavailable {
+		person := projectedCompatibilityString(payload, "defenseclaw.user.name")
+		if person == "" {
+			person = projectedCompatibilityString(payload, "user.id")
+		}
+		if person == "" {
+			person = "unknown"
+		}
+		reason := projectedCompatibilityString(payload, "defenseclaw.sandbox.managed.reason")
+		if reason == "" {
+			reason = "unknown"
+		}
+		if connector == "" {
+			connector = "unknown"
+		}
+		return fmt.Sprintf("sandbox host run unavailable: user %s, connector %s, reason %s", person, connector, reason)
+	}
 	for _, field := range []string{"message", "description", "reason"} {
 		if value, ok := payload[field].(string); ok && value != "" {
 			return value
