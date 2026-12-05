@@ -539,7 +539,7 @@ func unprovedWriteToCurlSource(facts Facts, senderID int64, source, cwd string) 
 				strings.EqualFold(candidatePath[2:], literal)
 		}
 		if !matchesSource && !strings.HasPrefix(candidatePath, "/") &&
-			!(len(candidatePath) > 2 && candidatePath[1] == ':') {
+			(len(candidatePath) <= 2 || candidatePath[1] != ':') {
 			// An earlier incomplete writer after an unread cd may have put
 			// the same relative filename at the source's later known path.
 			// Its unresolved destination cannot prove the cache file clean.
@@ -559,6 +559,67 @@ func unprovedWriteToCurlSource(facts Facts, senderID int64, source, cwd string) 
 			break
 		}
 		if _, writes := writers[command.ID]; writes && !command.ArgvComplete {
+			return true
+		}
+		if incompleteCopyMayWriteCurlSource(command, facts.Paths, literal, facts.ActiveHome) {
+			return true
+		}
+	}
+	return false
+}
+
+// An unresolved copy source may become the uploaded cache file when its
+// destination is dynamic or names a containing directory. A known source
+// remains ordinary even when only its destination is unknown.
+func incompleteCopyMayWriteCurlSource(command CommandFact, paths []PathFact, source, home string) bool {
+	if command.ArgvComplete || len(command.Arguments) < 3 {
+		return false
+	}
+	switch senderProgramName(command.Program) {
+	case "cp", "mv", "install", "ln":
+	default:
+		return false
+	}
+	words := make([]string, 0, len(command.Arguments)-1)
+	for _, argument := range command.Arguments[1:] {
+		words = append(words, argument.Value)
+	}
+	destination, attached, options := CopyOperandRoles(words)
+	unknownSource := false
+	for index, argument := range command.Arguments[1:] {
+		if index != destination && !options[index] && argument.Expands {
+			unknownSource = true
+			break
+		}
+	}
+	if !unknownSource {
+		return false
+	}
+	if destination >= 0 && command.Arguments[destination+1].Expands {
+		return true
+	}
+	if attached != "" && strings.ContainsAny(attached, "$`*?[") {
+		return true
+	}
+	for _, candidate := range paths {
+		if candidate.CommandID != command.ID || candidate.Access != PathAccessWrite {
+			continue
+		}
+		if candidate.unresolvedFolder && !strings.HasPrefix(candidate.Normalized, "/") {
+			return true
+		}
+		directory := strings.ReplaceAll(candidate.Resolved, `\`, "/")
+		if directory == "" {
+			directory = strings.ReplaceAll(candidate.Normalized, `\`, "/")
+		}
+		if len(directory) > 2 && directory[1] == ':' {
+			if len(home) <= 2 || home[1] != ':' || !strings.EqualFold(directory[:2], home[:2]) {
+				continue
+			}
+			directory = directory[2:]
+		}
+		directory = path.Clean(directory)
+		if path.Dir(source) == directory {
 			return true
 		}
 	}
