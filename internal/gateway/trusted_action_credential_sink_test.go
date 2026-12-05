@@ -223,7 +223,7 @@ func TestCredentialLiteralPosixDollarNullTargetIsAWrite(t *testing.T) {
 	if !trustedActionDiscardTarget("$null", actionfacts.DialectPowerShell) {
 		t.Fatal("PowerShell's $null is a discard target")
 	}
-	raw, err := json.Marshal(map[string]any{"command": "echo " + awsSecretEnv() + " > $null"})
+	raw, err := json.Marshal(map[string]any{"command": "null=/work/deploy.env; echo AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue + " > $null"})
 	if err != nil {
 		t.Fatal(err)
 	}
