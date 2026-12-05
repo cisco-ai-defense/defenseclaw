@@ -716,6 +716,19 @@ func actionExecCallMayRunHiddenCode(call *syntax.CallExpr, home string) bool {
 						return true
 					}
 				}
+			case "enable":
+				// A loadable builtin runs its shared object's constructors in
+				// this shell. Only the query-only forms are inert.
+				if len(args) == 0 {
+					return false
+				}
+				if len(args) == 1 {
+					value, ok := StaticWord(args[0], home)
+					if ok && (value == "-a" || value == "-p" || value == "-s" || value == "-n") {
+						return false
+					}
+				}
+				return true
 			case "emulate":
 				for _, arg := range args {
 					value, ok := StaticWord(arg, home)

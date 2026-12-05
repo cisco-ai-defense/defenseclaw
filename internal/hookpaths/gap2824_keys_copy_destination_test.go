@@ -333,6 +333,7 @@ func TestShellEvaluatedCodeKeepsPersistentOutput(t *testing.T) {
 		{"builtin ${E:-eval} 'exec >out'; cat KEYS", "protected-target"},
 		{"command -p -p eval 'exec >out'; cat KEYS", "protected-target"},
 		{"mapfile -tC 'exec >out #' -c 1 a <<<x; cat KEYS", "protected-target"},
+		{"enable -f ./redirect.so x; cat KEYS", "protected-target"},
 		{"trap 'exec >out' DEBUG; cat KEYS", "protected-target"},
 		{"source STEP; cat KEYS", "protected-target"},
 		{"eval; cat KEYS", ""},
@@ -342,6 +343,8 @@ func TestShellEvaluatedCodeKeepsPersistentOutput(t *testing.T) {
 		{"command -p ls; cat KEYS", ""},
 		{"mapfile -t a <<<x; cat KEYS", ""},
 		{"command -pv eval; cat KEYS", ""},
+		{"enable -p; cat KEYS", ""},
+		{"enable -n; cat KEYS", ""},
 	} {
 		command := strings.NewReplacer("KEYS", keys, "STEP", step).Replace(row.form)
 		if got := ActionCommandDecision(command, home, home); got != row.want {
