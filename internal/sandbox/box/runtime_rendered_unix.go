@@ -18,11 +18,11 @@ func boxRenderedOwner(path string, directory bool) error {
 	}
 	owner, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || owner.Uid != uint32(os.Geteuid()) {
-		return errors.New("Box rendered path owner changed")
+		return errors.New("box rendered path owner changed")
 	}
 	if directory && (!info.IsDir() || info.Mode().Perm() != 0o700) ||
 		!directory && (!info.Mode().IsRegular() || info.Mode().Perm() != 0o600) {
-		return errors.New("Box rendered path mode changed")
+		return errors.New("box rendered path mode changed")
 	}
 	return nil
 }
