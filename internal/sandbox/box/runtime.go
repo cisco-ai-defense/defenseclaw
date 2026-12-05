@@ -157,6 +157,43 @@ func (r *Runtime) CreateName(req sandboxapi.CreateRequest) (string, error) {
 	return manager.GenerateName(project)
 }
 
+// reserveCreatingRecord holds the name and id before Create writes a layout
+// or opens a credential route. A failed publication may have reached disk,
+// so the runtime becomes unavailable rather than freeing an uncertain name.
+func (r *Runtime) reserveCreatingRecord(requested *record) (*record, error) {
+	if requested == nil || !requested.valid(requested.Name) || requested.Phase != "creating" ||
+		requested.ScopeNonce != "" || requested.ScopeInvocation != "" {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "invalid Box creation record")
+	}
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
+	r.mu.Lock()
+	if r.closing || r.unavailable || r.uncertainLaunch {
+		r.mu.Unlock()
+		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box records cannot be read safely")
+	}
+	if r.records[requested.Name] != nil || r.failed[requested.Name] {
+		r.mu.Unlock()
+		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "a Box sandbox named %s already exists", requested.Name)
+	}
+	for _, existing := range r.records {
+		if existing.ID == requested.ID {
+			r.mu.Unlock()
+			return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "Box sandbox id is already reserved")
+		}
+	}
+	copy := *requested
+	r.records[copy.Name] = &copy
+	r.mu.Unlock()
+	if err := r.store.save(&copy); err != nil {
+		r.mu.Lock()
+		r.unavailable = true
+		r.mu.Unlock()
+		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box creation intent could not be saved")
+	}
+	return &copy, nil
+}
+
 // Run owns the runtime lifetime. A daemon shutdown cannot return cleanly
 // while a Box cgroup is still known to be live.
 func (r *Runtime) Run(ctx context.Context) error {
