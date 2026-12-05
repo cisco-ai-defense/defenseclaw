@@ -1096,15 +1096,37 @@ func actionCopyKeepsSourceParents(args []*syntax.Word, home string) bool {
 // -a NAME or -aNAME, in any cluster, and --) or a word that may expand away.
 func actionExecWithNoProgram(args []*syntax.Word, home string) bool {
 	at := 0
+	commandWrapper := false
+	afterTerminator := false
 	for at < len(args) {
 		word, static := StaticWord(args[at], home)
 		if !static {
 			return false
 		}
-		if word != "command" && word != "builtin" && (at == 0 || word != "-p") {
-			break
+		if word == "command" {
+			commandWrapper = true
+			afterTerminator = false
+			at++
+			continue
 		}
-		at++
+		if word == "builtin" {
+			commandWrapper = false
+			at++
+			continue
+		}
+		if at > 0 && word == "-p" && !afterTerminator {
+			at++
+			continue
+		}
+		if word == "--" && commandWrapper {
+			// command accepts -- before its program; builtin -- does
+			// not invoke exec in the current shell.
+			commandWrapper = false
+			afterTerminator = true
+			at++
+			continue
+		}
+		break
 	}
 	if at >= len(args) {
 		return false
