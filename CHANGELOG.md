@@ -19,6 +19,10 @@ for current behavior.
 - **Agent Substrate secrets.** A secret value must be one line of UTF-8 text, and a second secret of your own for a host where you already have one with the same header is refused (`secret_host_taken`). A binding that expires within a day warns in hours.
 - **Windows: `defenseclaw substrate` exits with the gateway's status.** It exited 0 on a usage error or a failed command before; Linux and macOS are unchanged.
 
+### Known limits
+
+- **Concurrent link swaps after a pre-tool check:** If another process changes a symlink or hard link after DefenseClaw checks a tool call but before the tool runs, the earlier verdict may not reflect the new target. Links present at the check or created by the tool call are assessed normally.
+
 ## [Unreleased] — 1.0.11
 
 DefenseClaw 1.0.11 follows 1.0.10. It is a fix release. It updates OpenShell to 0.1.9 and adds five config keys: `enterprise.openshell.allow_downgrade` for managed installs, `ai_discovery.include_skill_content_hashes` (on by default), the opt-ins `ai_discovery.include_skill_manifests` and `guardrail.include_hook_event_content` (off by default), and `substrate.bundles.oci` for Agent Substrate (Preview). It fixes how blocked tool calls end a streamed reply, Windows managed install, upgrade and uninstall, routing budgets and cost records, sandbox setup on macOS, and a set of smaller connector and CLI issues.
