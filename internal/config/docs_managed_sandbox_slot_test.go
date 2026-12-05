@@ -27,6 +27,7 @@ func TestManagedSandboxDocsStateOneAccountSlotAndRecovery(t *testing.T) {
 		"its host run is refused under `when_unavailable: refuse`",
 		"Under `when_unavailable: alert`, it runs on the host with an alert naming the holder",
 		"Ask the account holding the slot to stop its sandboxes, or use another host",
+		"If the gateway port has a listener but DefenseClaw cannot confirm which account holds it",
 	} {
 		if !strings.Contains(text, phrase) {
 			t.Errorf("managed sandbox limits omit %q", phrase)

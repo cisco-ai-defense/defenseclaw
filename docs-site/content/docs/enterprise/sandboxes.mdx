@@ -594,7 +594,7 @@ Your sandbox policy on this computer
 
 Sandboxes on a computer serve one account at a time. While one person has a sandbox running, another person's `sandbox run` is refused until it ends.
 
-The refusal names the account holding the slot and asks that account to stop its sandboxes, or tells you to use another host.
+When DefenseClaw can confirm the holder, the refusal names that account and asks it to stop its sandboxes, or tells you to use another host. If the gateway listener's account cannot be confirmed, the refusal stays neutral and the administrator record describes the port conflict.
 
 For an agent whose policy requires a sandbox, this occupied slot is treated like any other unavailable sandbox. With `when_unavailable: refuse`, the host run is refused and names the holding account. With `when_unavailable: alert`, the host run proceeds outside a sandbox and an alert names that account and what to do.
 
@@ -764,7 +764,7 @@ The text column quotes stable fragments; the complete notice adds the sandbox na
 | Foreign sandbox reported under `foreign_sandboxes: alert` | "wasn't started with" and "your organization was told." |
 | Settings drift (not for a changed rendered `gateway.toml` alone, which is reported without a pause) | "Sandboxes are paused: your OpenShell settings differ from your organization's" and "Ask IT to repair them." |
 | Policy can't load | "Your organization's sandbox policy can't be loaded on this computer." |
-| Another account holds the sandbox slot | The refusal names the account holding the slot and asks it to stop its sandboxes, or tells you to use another host. |
+| Another account holds the sandbox slot | When DefenseClaw can confirm the holder, the refusal names that account and asks it to stop its sandboxes, or tells you to use another host. An unconfirmed listener gets neutral advice. |
 | Your organization turned sandboxes off | "turned off by your organization" in `sandbox status`, `sandbox run` and `sandbox doctor`, whatever else would also stop sandboxes for you: a profile that doesn't allow them, an OpenShell that isn't installed, or another account using the computer's sandboxes. This is checked first. |
 | Your profile doesn't allow sandboxes | "your organization doesn't allow sandboxes for your account", the same words in `sandbox status` (the `Sandboxes` row is off for your account and names the profile, and the `OpenShell` row is left out) and `sandbox run`, and in the `sandbox doctor` rows. This is checked after the organization's setting and before an OpenShell that can't run sandboxes and another account's use of the ports. |
 | OpenShell isn't installed, or its release runs no sandbox | `sandbox status` and `sandbox doctor` say so (the `OpenShell` row names the reason, and the `Sandbox runtime` row says how to get help), even while another account is using the computer's sandboxes. This is checked after your profile and before another account's use of the ports. |
