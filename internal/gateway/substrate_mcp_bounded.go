@@ -721,7 +721,7 @@ func substrateMCPArgsProjections(raw json.RawMessage) []json.RawMessage {
 // differs), cut at a word boundary so a cut never makes a word the call did
 // not carry.
 func substrateMCPProjectionsUpTo(raw json.RawMessage, limit int) []json.RawMessage {
-	out, _ := substrateMCPProjectionsRead(raw, limit, false)
+	out, _ := substrateMCPProjectionsRead(raw, limit, false, false)
 	return out
 }
 
@@ -740,8 +740,11 @@ func substrateMCPProjectionsUpTo(raw json.RawMessage, limit int) []json.RawMessa
 // reading reads (substrateMCPReadKey, at the top level and in envelopes):
 // the hook routes judge the whole call as well, so a projection there only
 // has to give the structured reading its facts, and dropping the rest keeps
-// a padded call to one small extra reading (substrate-1:GAP-1096).
-func substrateMCPProjectionsRead(raw json.RawMessage, limit int, readOnly bool) ([]json.RawMessage, bool) {
+// a padded call to one small extra reading (substrate-1:GAP-1096). With
+// generic (a tool with no argument contract) they also keep a spawn program
+// beside its list and a params object (substrateMCPProjector.keeps), so a
+// padded spawn call is judged as the call it is (rel-1-0-10:GAP-2543).
+func substrateMCPProjectionsRead(raw json.RawMessage, limit int, readOnly, generic bool) ([]json.RawMessage, bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v any
@@ -752,9 +755,10 @@ func substrateMCPProjectionsRead(raw json.RawMessage, limit int, readOnly bool) 
 	var dropped []string // top-level keys past the last window
 	obj, isObj := v.(map[string]any)
 	if isObj && readOnly {
+		keeper := substrateMCPProjector{generic: generic}
 		kept := make(map[string]any, len(obj))
 		for k, e := range obj {
-			if substrateMCPReadKey(k) {
+			if keeper.keeps(k, obj) {
 				kept[k] = e
 			}
 		}
@@ -789,7 +793,7 @@ func substrateMCPProjectionsRead(raw json.RawMessage, limit int, readOnly bool) 
 				break
 			}
 			for _, strMax := range substrateMCPStringLimits {
-				p := substrateMCPProjector{tail: tail, strMax: strMax, readOnly: readOnly}
+				p := substrateMCPProjector{tail: tail, strMax: strMax, readOnly: readOnly, generic: generic}
 				enc, err := substrateMCPEncode(p.value(v, 0, window))
 				if err != nil || actionfacts.ArgsLimitIssue(enc) != "" {
 					continue
@@ -896,6 +900,33 @@ type substrateMCPProjector struct {
 	lost bool
 	// readOnly drops the members of an envelope the reading does not read.
 	readOnly bool
+	// generic says the call's tool has no argument contract: a spawn program
+	// beside its list and a params object are read parts of it (keeps).
+	generic bool
+}
+
+// keeps reports a member k of the envelope obj that a read-only projection
+// keeps: a key the reading reads, and on a generic tool a spawn program
+// beside an argument list (actionfacts.SpawnProgramKey) and a params object,
+// which the argv text twin and the guards read (rel-1-0-10:GAP-2543).
+func (p *substrateMCPProjector) keeps(k string, obj map[string]any) bool {
+	return substrateMCPReadKey(k) || p.generic && (p.paramsKey(k) || p.spawnProgram(k, obj))
+}
+
+func (p *substrateMCPProjector) paramsKey(k string) bool {
+	return p.generic && strings.ToLower(k) == paramsEnvelopeKey
+}
+
+func (p *substrateMCPProjector) spawnProgram(k string, obj map[string]any) bool {
+	if !p.generic || !actionfacts.SpawnProgramKey(k) {
+		return false
+	}
+	for key := range obj {
+		if field, known := actionfacts.ReadArgumentField(key); known && (field == "args" || field == "argv") {
+			return true
+		}
+	}
+	return false
 }
 
 // value is v within the reading's bounds; only, when set, is the keys a
@@ -928,7 +959,7 @@ func (p *substrateMCPProjector) valueRead(v any, depth int, only []string, read,
 		}
 		out := make(map[string]any, len(keys))
 		for i, k := range keys {
-			if p.readOnly && envelope && !read && !substrateMCPReadKey(k) {
+			if p.readOnly && envelope && !read && !p.keeps(k, x) {
 				continue
 			}
 			if p.members >= actionfacts.MaxJSONMembers {
@@ -964,6 +995,11 @@ func (p *substrateMCPProjector) valueRead(v any, depth int, only []string, read,
 				} else {
 					childRead = true
 				}
+			} else if !read && envelope && !known && p.paramsKey(k) {
+				_, obj := x[k].(map[string]any)
+				childEnvelope, childRead = obj, !obj
+			} else if !read && envelope && !known && p.spawnProgram(k, x) {
+				childRead = true
 			}
 			out[ck] = p.valueRead(x[k], depth+1, nil, childRead, childEnvelope)
 		}

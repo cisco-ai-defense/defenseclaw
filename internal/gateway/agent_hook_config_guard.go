@@ -2406,8 +2406,44 @@ func agentHookConfigRawShellCommand(input actionfacts.Input) string {
 	if input.Command != "" {
 		return input.Command
 	}
-	return memoArgsBytes(argsRawShellCommand, input.Args, func() string {
+	if !actionfacts.KnownTool(input.Tool) {
+		// A generic tool's command given as a word list (or a spawn
+		// program and its list) is read as its text, as the text form is,
+		// so the hook config and control guards judge it in every tier;
+		// its command key, if any, names only the program
+		// (rel-1-0-10:GAP-2527). The answer depends on the bytes only on
+		// such a tool.
+		if text := memoArgsBytes(argsArgvCommandText, input.Args, func() string {
+			if text, _, ok := argumentArgvText(input, false); ok {
+				return text
+			}
+			// The main reader does not unwrap params. Preserve the guard's
+			// separate reading when a word list lives there.
+			if inner, ok := paramsEnvelopeArgs(input.Args); ok {
+				projected := input
+				projected.Args = inner
+				text, _, _ := argumentArgvText(projected, false)
+				return text
+			}
+			return ""
+		}); text != "" {
+			return text
+		}
+	}
+	if text := memoArgsBytes(argsRawShellCommand, input.Args, func() string {
 		return decodeAgentHookConfigRawShellCommand(input.Args)
+	}); text != "" || actionfacts.KnownTool(input.Tool) {
+		return text
+	}
+	// A generic tool's command text inside an envelope ({"input": {"command":
+	// TEXT}}, {"params": {"command": TEXT}}) is read as the top-level text is,
+	// so the guards judge it (rel-1-0-10:GAP-2544).
+	return memoArgsBytes(argsEnvelopeCommandText, input.Args, func() string {
+		if text, ok := paramsCommandText(input); ok {
+			return text
+		}
+		text, _ := actionfacts.ArgumentCommand(input)
+		return text
 	})
 }
 

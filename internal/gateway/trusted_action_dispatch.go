@@ -180,6 +180,9 @@ type trustedActionRequest struct {
 	// reading records its alias change (aliasPending), a twin records none
 	// (GAP-2204).
 	aliasTwin bool
+	// paramsAlternativeTwin keeps each ambiguous params/envelope reading from
+	// enumerating the same alternatives again.
+	paramsAlternativeTwin bool
 	// ManagedInstall is set for a call judged by a managed enterprise install:
 	// content the rules could not prove is judged as the strict tier judges it,
 	// because a managed device fails closed.
@@ -199,6 +202,9 @@ type trustedActionRequest struct {
 	// podExecReading marks the reading of the command a pod exec runs
 	// (podExecTwinRequests), which is not read for pod execs again.
 	podExecReading bool
+	// argvTextTwin marks the argv text twin of a word-list call
+	// (argvTextTwinRequest), which is not twinned again.
+	argvTextTwin bool
 	// windowsTwinHosts, on a Windows reading twin (windowsReadingTwinRequests),
 	// holds the script readings its call judges itself, which the twin leaves
 	// out (judgedHostReadings, rel-1-0-10:GAP-1316).

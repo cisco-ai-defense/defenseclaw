@@ -106,6 +106,14 @@ type Input struct {
 	// judges a call in it too and keeps the stronger answer, so no finding
 	// of rel (a fallback severity) is given back.
 	SemicolonStatementsPartial bool `json:"-"`
+	// SpawnApart is trusted caller context: the reading of a generic tool's
+	// spawn call (a program word beside its argument list) before
+	// rel-1-0-10:GAP-2440, where the program and the list were two sources of
+	// the command rather than the one argv PROGRAM ARGS (joinSpawnProgram).
+	// The gateway judges such a call in it too and keeps the stronger answer,
+	// so no finding of rel is given back (rel-1-0-10:GAP-2646). ActionFacts
+	// never derives it from action input.
+	SpawnApart bool `json:"-"`
 	// LoopBindsStraightLine is trusted caller context set by a gateway that
 	// judges the call in a tier that blocks only what the shell certainly
 	// runs (the default and permissive tiers). A function that replaces read,
