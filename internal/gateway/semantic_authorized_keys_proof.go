@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
-	osuser "os/user"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -1495,7 +1494,7 @@ func missingStepNamesHookOrState(target, cwd, home string) bool {
 // protected path shape still take the normal protected-write reading.
 func unresolvedOtherHomeTildeReleaseReading(request trustedActionRequest, facts actionfacts.Facts) bool {
 	command, ok := trustedBashCommandInput(request.Input)
-	if runtime.GOOS == "windows" || request.ShellStartup != nil || request.SkipLocalFilesystemResolution ||
+	if runtime.GOOS == "windows" || request.ShellStartup != nil || request.ProtectedHomeHook || request.SkipLocalFilesystemResolution ||
 		request.guestProtectedWriteCommand != "" || !filepath.IsAbs(facts.ActiveHome) {
 		return false
 	}
@@ -1535,9 +1534,6 @@ func unresolvedOtherHomeTildeReleaseReading(request trustedActionRequest, facts 
 		strings.EqualFold(name, filepath.Base(facts.ActiveHome)) {
 		return false
 	}
-	if _, err := osuser.Lookup(name); err == nil {
-		return false
-	}
 	if filepath.IsAbs(request.Input.CWD) {
 		if _, err := hookpaths.Lstat(filepath.Join(request.Input.CWD, prefix)); !hookpaths.NotExist(err) {
 			return false
@@ -1575,7 +1571,7 @@ func unresolvedOtherHomeTildeReleaseReading(request trustedActionRequest, facts 
 			}
 		}
 	}
-	return true
+	return sameHostAccountDefinitelyAbsent(name)
 }
 
 func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, facts actionfacts.Facts) bool {
