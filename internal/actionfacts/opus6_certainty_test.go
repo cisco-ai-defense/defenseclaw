@@ -68,6 +68,7 @@ func TestShellTailOpus6GuardRuns(t *testing.T) {
 		{"zsh-emulate-fixed-twin", `emulate zsh -c ':'; if false; then w "$USER"; fi`, 0},
 		{"compgen-function-rebind", `g() { false() { :; }; }; compgen -F g; if false; then w "$USER"; fi`, 1},
 		{"compgen-wordlist-twin", `compgen -W x w; if false; then w "$USER"; fi`, 0},
+		{"zsh-autoload-guard-uncertain", `autoload false; if false; then w "$USER"; fi`, 1},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if got := len(simpleFunctionArgumentWriteReadings(writer+row.tail, "/r", 4)); got != row.want {
