@@ -31,6 +31,10 @@ func TestPowerShellPOSIXConditionalScriptWriteFiveTiers(t *testing.T) {
 		{"confirmation existing read", `Set-Content -Path ./read.sh -Value 'git status' -Confirm; bash ./read.sh`, "UNREAD"},
 		{"ordinary write may fail before Git Bash launch", `Set-Content -Path ./read.sh -Value 'git status'; & 'C:\Program Files\Git\bin\bash.exe' ./read.sh`, "PATH-GIT-CREDS"},
 		{"ordinary write benign script twin", `Set-Content -Path ./status.sh -Value 'git status'; & 'C:\Program Files\Git\bin\bash.exe' ./status.sh`, ""},
+		{"ordinary write with stderr discard may fail", `Set-Content -Path ./read.sh -Value 'git status'; bash ./read.sh 2>$null`, "PATH-GIT-CREDS"},
+		{"redirect write with stderr discard may fail", `echo 'git status' > ./read.sh; bash ./read.sh 2>$null`, "PATH-GIT-CREDS"},
+		{"stderr discard benign script twin", `Set-Content -Path ./status.sh -Value 'git status'; bash ./status.sh 2>$null`, ""},
+		{"stderr discard newly written script", `Set-Content -Path ./new.sh -Value 'git status'; bash ./new.sh 2>$null`, ""},
 		{"preview benign twin", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials' -WhatIf; bash ./status.sh`, ""},
 		{"no clobber benign twin", `Out-File -FilePath ./status.sh -InputObject 'cat /c/Users/other/.git-credentials' -NoClobber; bash ./status.sh`, ""},
 	}

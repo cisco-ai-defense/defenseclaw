@@ -5,6 +5,7 @@ package gateway
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -33,7 +34,10 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 	prior.Input.Tool = "Bash"
 	prior.Input.DialectHint = actionfacts.DialectPOSIX
 	var bodyReadings []trustedActionRequest
-	var scripts []string
+	var scripts []struct {
+		path     string
+		optional bool
+	}
 	stdinRead := false
 	unread := actionfacts.PowerShellPOSIXChildUnread(facts)
 	for _, source := range actionfacts.PowerShellPOSIXSources(facts) {
@@ -65,11 +69,16 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 				child.LegacyText = body
 				bodyReadings = append(bodyReadings, child)
 			}
-			continue
+			if source.Path == "" {
+				continue
+			}
 		}
 		if source.Path != "" {
 			if path := powerShellPOSIXScriptPath(source.Path, facts.CWD); path != "" {
-				scripts = append(scripts, path)
+				scripts = append(scripts, struct {
+					path     string
+					optional bool
+				}{path, source.OptionalPath})
 			} else {
 				unread = true
 			}
@@ -95,8 +104,13 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 			artifactCtx, cancel := context.WithTimeout(parent, promotedArtifactHookBudget)
 			defer cancel()
 			for _, script := range scripts {
-				body, dialect, ok, _ := readPromotedArtifactBounded(artifactCtx, script, actionfacts.DialectPOSIX)
+				body, dialect, ok, _ := readPromotedArtifactBounded(artifactCtx, script.path, actionfacts.DialectPOSIX)
 				if !ok {
+					if script.optional {
+						if _, err := os.Stat(script.path); os.IsNotExist(err) {
+							continue
+						}
+					}
 					unread = true
 					continue
 				}

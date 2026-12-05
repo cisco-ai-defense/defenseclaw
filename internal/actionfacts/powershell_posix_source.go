@@ -16,8 +16,11 @@ type PowerShellPOSIXSource struct {
 	Body      string
 	Path      string
 	BodyKnown bool
-	Stdin     bool
-	Unread    bool
+	// OptionalPath is the old file beside a proved write. The write may fail,
+	// but an absent old file cannot be launched if it does.
+	OptionalPath bool
+	Stdin        bool
+	Unread       bool
 }
 
 // PowerShellPOSIXSources keeps sources independent: a literal pipe cannot
@@ -77,7 +80,7 @@ func PowerShellPOSIXSources(facts Facts) []PowerShellPOSIXSource {
 			body, written, known := powerShellPOSIXPriorScriptWrite(facts, parent, operand)
 			switch {
 			case written && known:
-				sources = append(sources, PowerShellPOSIXSource{Body: body, BodyKnown: true})
+				sources = append(sources, PowerShellPOSIXSource{Body: body, BodyKnown: true, Path: operand, OptionalPath: true})
 			case written:
 				sources = append(sources, PowerShellPOSIXSource{Unread: true})
 			default:
