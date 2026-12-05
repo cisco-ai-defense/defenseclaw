@@ -19,6 +19,7 @@
 package image
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"strings"
@@ -82,6 +83,43 @@ func localBaseDocker(t *testing.T, c *Context, baseID, repoDigest string, onBase
 		t.Errorf("unexpected docker call %v", args)
 		return "", 1
 	}}
+}
+
+func TestOfflineMicroVMResolverCheckUsesLocalBase(t *testing.T) {
+	baseID := "sha256:" + strings.Repeat("f6", 32)
+	spec := testSpec(harness.Codex)
+	spec.BaseImage = baseID
+	spec.Offline = true
+	spec.MicroVM = true
+	c := mustContext(t, spec)
+	docker := localBaseDocker(t, c, baseID, "", true)
+	docker.exportedHosts = exportedHosts{present: true, typeflag: tar.TypeReg, data: []byte("127.0.0.1 localhost\n")}
+	firstBuild := docker.handler
+	builds := 0
+	alias := BaseAliasRepository + ":" + strings.TrimPrefix(baseID, "sha256:")
+	docker.handler = func(args []string, stdin []byte) (string, int) {
+		if args[0] == "image" && args[1] == "rm" && args[len(args)-1] != c.Tag {
+			return "", 0 // removing the temporary check image keeps the completed image
+		}
+		if args[0] == "build" {
+			builds++
+			if builds == 2 {
+				if !bytes.Contains(stdin, []byte("FROM "+alias+" AS dc-localhost-tool\n")) ||
+					bytes.Contains(stdin, []byte("FROM "+baseID+" AS dc-localhost-tool\n")) {
+					t.Errorf("the exported resolver check does not use the local base alias")
+				}
+				return "", 0
+			}
+		}
+		return firstBuild(args, stdin)
+	}
+	b := &Builder{Docker: docker, Store: testStore(t)}
+	if _, err := b.Build(context.Background(), spec, BuildOptions{SkipHookFire: true}); err != nil {
+		t.Fatal(err)
+	}
+	if builds != 2 {
+		t.Fatalf("want the overlay and exported-resolver check builds, got %d", builds)
+	}
 }
 
 // GAP-0230: openshell.image.base names an image the administrator built in

@@ -546,6 +546,10 @@ func microVMResolverToolStage(specs ...BuildSpec) string {
 	if len(specs) > 0 {
 		base = microVMResolverToolBase(specs[0])
 	}
+	return microVMResolverToolStageWithBase(base)
+}
+
+func microVMResolverToolStageWithBase(base string) string {
 	return fmt.Sprintf(`FROM %s AS dc-localhost-tool
 USER root
 COPY localhost-resolver.c /tmp/localhost-resolver.c

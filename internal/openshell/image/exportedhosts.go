@@ -355,7 +355,7 @@ func (b *Builder) exportHosts(ctx context.Context, tag string) (hosts exportedHo
 // image's libc and NSS configuration with build networking off. Missing and
 // empty regular files use OpenShell guest initialization; the guest check
 // before every session judges those.
-func (b *Builder) verifyExportedResolver(ctx context.Context, c *Context) (err error) {
+func (b *Builder) verifyExportedResolver(ctx context.Context, c *Context, resolverBase string) (err error) {
 	hosts, err := b.exportHosts(ctx, c.Tag)
 	if err != nil {
 		return fmt.Errorf("MicroVM image %s localhost check: %w", c.Tag, err)
@@ -407,7 +407,7 @@ func (b *Builder) verifyExportedResolver(ctx context.Context, c *Context) (err e
 			err = fmt.Errorf("remove temporary resolver image: %w", removeErr)
 		}
 	}()
-	file := microVMResolverToolStage(c.Spec) + "FROM " + c.Tag + " AS dc-complete\nADD hosts.tar /\n" + microVMResolverStep(c.Spec.BaseImage)
+	file := microVMResolverToolStageWithBase(resolverBase) + "FROM " + c.Tag + " AS dc-complete\nADD hosts.tar /\n" + microVMResolverStep(c.Spec.BaseImage)
 	files := []ContextFile{{Name: "Dockerfile", Mode: 0o644, Data: []byte(file)},
 		{Name: "hosts.tar", Mode: 0o644, Data: layer.Bytes()},
 		{Name: "localhost-resolver.c", Mode: 0o644, Data: microVMResolverSource}}
