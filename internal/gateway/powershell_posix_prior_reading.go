@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -80,7 +81,13 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 					optional bool
 				}{path, source.OptionalPath})
 			} else {
-				unread = true
+				// An optional old Windows file has no local path on a POSIX
+				// decision host. The proved write body remains the only source.
+				foreignWindowsCWD := runtime.GOOS != "windows" &&
+					(facts.CWD == "" || len(facts.CWD) >= 2 && facts.CWD[1] == ':')
+				if !source.OptionalPath || !foreignWindowsCWD {
+					unread = true
+				}
 			}
 		}
 	}

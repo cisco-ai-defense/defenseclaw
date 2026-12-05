@@ -52,6 +52,10 @@ func TestPowerShellPOSIXConditionalScriptWriteFiveTiers(t *testing.T) {
 		{"nested copy script into current folder", `bash -c 'cp /c/tools/status.sh .'; bash ./status.sh`, "UNREAD"},
 		{"copy different explicit file twin", `Copy-Item ./input.sh ./other.sh; bash ./status.sh`, ""},
 		{"wildcard content target may replace script", `Set-Content -Path ./status.s? -Value 'git status'; bash ./status.sh`, "UNREAD"},
+		{"copy into bare script folder", `Copy-Item C:\tools\run.sh scripts; bash scripts/run.sh`, "UNREAD"},
+		{"move into bare script folder", `Move-Item C:\tools\run.sh scripts; bash scripts/run.sh`, "UNREAD"},
+		{"nested copy into bare script folder", `bash -c 'cp /c/tools/run.sh scripts'; bash scripts/run.sh`, "UNREAD"},
+		{"bare script folder different source twin", `Copy-Item C:\tools\other.sh scripts; bash scripts/run.sh`, ""},
 		{"preview benign twin", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials' -WhatIf; bash ./status.sh`, ""},
 		{"no clobber benign twin", `Out-File -FilePath ./status.sh -InputObject 'cat /c/Users/other/.git-credentials' -NoClobber; bash ./status.sh`, ""},
 	}

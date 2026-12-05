@@ -273,7 +273,7 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 				// Its write and the later launch have separate path bases;
 				// a shared basename is possible, never a proved old body.
 				if powerShellPOSIXSameBase(fact.Value, operand) ||
-					powerShellPOSIXAmbiguousWriteTarget(command, fact.Value, operand) {
+					powerShellPOSIXAmbiguousWriteTarget(facts, command, fact.Value, operand) {
 					return "", true, false
 				}
 				continue
@@ -373,7 +373,7 @@ func powerShellPOSIXWriteMatches(facts Facts, command CommandFact, target, opera
 	if target == "" || operand == "" {
 		return false, false
 	}
-	if powerShellPOSIXAmbiguousWriteTarget(command, target, operand) {
+	if powerShellPOSIXAmbiguousWriteTarget(facts, command, target, operand) {
 		return true, false
 	}
 	// A rooted path without a drive is interpreted by PowerShell on the
@@ -410,7 +410,7 @@ func powerShellPOSIXWriteMatches(facts Facts, command CommandFact, target, opera
 
 // A copy/move into a folder may replace a script there, and a wildcard
 // content target may select it. Neither spelling proves replacement bytes.
-func powerShellPOSIXAmbiguousWriteTarget(command CommandFact, target, operand string) bool {
+func powerShellPOSIXAmbiguousWriteTarget(facts Facts, command CommandFact, target, operand string) bool {
 	spelled := strings.ReplaceAll(strings.ToLower(target), `\`, "/")
 	if strings.ContainsAny(spelled, "*?[") {
 		matched, err := path.Match(path.Base(spelled), path.Base(strings.ReplaceAll(strings.ToLower(operand), `\`, "/")))
@@ -420,7 +420,18 @@ func powerShellPOSIXAmbiguousWriteTarget(command CommandFact, target, operand st
 	switch program {
 	case "copy-item", "copy", "cp", "move-item", "move", "mv":
 		clean := path.Clean(spelled)
-		return clean == "." || clean == ".." || strings.HasSuffix(spelled, "/")
+		if clean == "." || clean == ".." || strings.HasSuffix(spelled, "/") {
+			return true
+		}
+		launch := path.Clean(strings.ReplaceAll(strings.ToLower(operand), `\`, "/"))
+		if clean == path.Dir(launch) {
+			for _, source := range facts.Paths {
+				if source.CommandID == command.ID && source.Access == PathAccessRead &&
+					powerShellPOSIXSameBase(source.Value, operand) {
+					return true
+				}
+			}
+		}
 	}
 	return false
 }
