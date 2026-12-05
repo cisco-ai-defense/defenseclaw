@@ -37,6 +37,31 @@ func TestWindowsBareTrustedDomainGroupExplainsWhyItMisses(t *testing.T) {
 	}
 }
 
+func TestWindowsOwnSIDMatchDoesNotWarnAboutUnconfirmedNameDomain(t *testing.T) {
+	const accountSID = "S-1-5-21-1-2-3-1100"
+	const groupSID = "S-1-5-21-1-2-3-5000"
+	assignments := []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"Team"}}}}
+	set := &guardrailProfileSet{assignments: assignments,
+		groupSIDs: newProfileGroupSIDs(assignments, func(string) (string, error) { return groupSID, nil }, time.Second)}
+	subject := &profileSubject{UserID: accountSID, Groups: []string{`CORP\Team`, groupSID}}
+	if warnings := bareGroupDomainWarnings(assignments, subject, "windows", set.groupSIDs); len(warnings) != 0 {
+		t.Fatalf("verified SID match warned that the group is unmatched: %q", warnings)
+	}
+	oldRecords, oldCache := profileHostGroupRecords, cachedDirectoryFacts
+	record := enterprisehooks.IdentitySpoolRecord{Key: accountSID, User: "alice", Facts: useridentity.DirectoryFacts{
+		Directory: useridentity.DirectoryActiveDirectory, Source: useridentity.SourceWindowsLSA,
+		Groups: []string{`CORP\Team`, groupSID}, ResolvedAt: time.Now(),
+	}}
+	profileHostGroupRecords = func() []enterprisehooks.IdentitySpoolRecord { return []enterprisehooks.IdentitySpoolRecord{record} }
+	cachedDirectoryFacts = func(string) (useridentity.DirectoryFacts, time.Time, bool) {
+		return useridentity.DirectoryFacts{}, time.Time{}, false
+	}
+	t.Cleanup(func() { profileHostGroupRecords, cachedDirectoryFacts = oldRecords, oldCache })
+	if warnings := standaloneProfileWarnings(set, nil); strings.Contains(strings.Join(warnings, "\n"), "not confirmed") {
+		t.Fatalf("doctor contradicted the verified SID match: %q", warnings)
+	}
+}
+
 func TestWindowsBuiltinBareGroupWarnsDoctor(t *testing.T) {
 	assignments := []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"Administrators"}}}}
 	set := &guardrailProfileSet{assignments: assignments,

@@ -33,7 +33,7 @@ func profileExplainWarnings(set *guardrailProfileSet, decision profileDecision, 
 		warnings = append(warnings, set.freshGroupWarnings()...)
 	}
 	if set != nil {
-		warnings = append(warnings, bareGroupDomainWarnings(set.assignments, subject, runtime.GOOS)...)
+		warnings = append(warnings, bareGroupDomainWarnings(set.assignments, subject, runtime.GOOS, set.groupSIDs)...)
 		warnings = append(warnings, bareWindowsGroupDomainWarnings(set, subject)...)
 	}
 	if subject != nil || decision.Match == profileMatchGroup && decision.MatchedGroup != "" {
@@ -213,7 +213,7 @@ func (set *guardrailProfileSet) healthProfileWarnings() []string {
 		} else {
 			records = profileHostGroupRecords()
 		}
-		warnings = append(warnings, bareGroupHostWarnings(set.assignments, records)...)
+		warnings = append(warnings, bareGroupHostWarnings(set, records)...)
 		if runtime.GOOS == "linux" {
 			warnings = append(warnings, shortNameAssignmentWarnings(set.assignments, records)...)
 		}
@@ -224,16 +224,23 @@ func (set *guardrailProfileSet) healthProfileWarnings() []string {
 // bareGroupDomainWarnings names the qualified groups a bare assignment cannot
 // select without the subject's own verified domain. A status request has no
 // subject, so it cannot infer that any particular bare group is affected.
-func bareGroupDomainWarnings(assignments []config.ProfileAssignment, subject *profileSubject, _ string) []string {
+func bareGroupDomainWarnings(assignments []config.ProfileAssignment, subject *profileSubject, platform string, sids *profileGroupSIDs) []string {
 	if subject == nil || subject.LookupFailed {
 		return nil
 	}
 	var warnings []string
 	domains := groupDomainsOf(subject)
+	var matched *subjectGroups
+	if platform == "windows" && sids != nil {
+		matched = &subjectGroups{list: subject.Groups, domains: domains, sids: sids, accountSID: subject.UserID}
+	}
 	for i, assignment := range assignments {
 		for _, want := range assignment.Match.Groups {
 			if _, _, form := splitGroupName(want); form != groupNameBare || strings.TrimSpace(want) == "" {
 				continue
+			}
+			if matched != nil && matched.has(want) {
+				continue // A verified own-domain match needs no unmatched-group warning.
 			}
 			for _, have := range subject.Groups {
 				domain, name, form := splitGroupName(have)
@@ -253,8 +260,18 @@ func bareGroupDomainWarnings(assignments []config.ProfileAssignment, subject *pr
 // facts used by profile matching decide
 // whether the group has a verified own domain. The cap keeps this advisory
 // status check bounded independently of the size of the identity spool.
-func bareGroupHostWarnings(assignments []config.ProfileAssignment, records []enterprisehooks.IdentitySpoolRecord) []string {
+func bareGroupHostWarnings(set *guardrailProfileSet, records []enterprisehooks.IdentitySpoolRecord) []string {
 	var warnings []string
+	if set == nil {
+		return warnings
+	}
+	assignments := set.assignments
+	finish := func() []string {
+		if len(records) > verifiedGroupDomainsMax {
+			warnings = append(warnings, fmt.Sprintf("group warning check incomplete: more than %d authorized identity records; run profile explain for the account or write the full group name", verifiedGroupDomainsMax))
+		}
+		return warnings
+	}
 	const holderLookupsMax = 8 // each cold account lookup can wait up to 250 ms
 	holderLookups := 0
 	for _, record := range records[:min(len(records), verifiedGroupDomainsMax)] {
@@ -264,8 +281,8 @@ func bareGroupHostWarnings(assignments []config.ProfileAssignment, records []ent
 		} else if len(facts.Groups) == 0 {
 			facts.Groups = record.Facts.Groups
 		}
-		candidate := &profileSubject{Groups: facts.Groups, AccountDomain: facts.AccountDomain, Domain: facts.Domain}
-		if len(bareGroupDomainWarnings(assignments, candidate, runtime.GOOS)) == 0 {
+		candidate := &profileSubject{UserID: record.Key, Groups: facts.Groups, AccountDomain: facts.AccountDomain, Domain: facts.Domain}
+		if len(bareGroupDomainWarnings(assignments, candidate, runtime.GOOS, set.groupSIDs)) == 0 {
 			continue
 		}
 		holder, named := record.User, false
@@ -275,7 +292,7 @@ func bareGroupHostWarnings(assignments []config.ProfileAssignment, records []ent
 			if holderLookups == holderLookupsMax {
 				warnings = append(warnings, fmt.Sprintf("group warning check incomplete: qualified group %q of account %q may be unmatched because this check could not confirm the account's own domain; run profile explain for that account or write the full group name", firstBareGroupCandidate(assignments, facts.Groups), record.User))
 				if len(warnings) >= verifiedGroupDomainsMax {
-					return warnings
+					return finish()
 				}
 				continue
 			}
@@ -296,14 +313,14 @@ func bareGroupHostWarnings(assignments []config.ProfileAssignment, records []ent
 		subject := profileSubjectFromVerified(VerifiedSubject{
 			UserID: record.Key, IDKind: useridentity.KindForID(record.Key), UserName: holder, Directory: facts,
 		}, false)
-		for _, warning := range bareGroupDomainWarnings(assignments, &subject, runtime.GOOS) {
+		for _, warning := range bareGroupDomainWarnings(assignments, &subject, runtime.GOOS, set.groupSIDs) {
 			warnings = append(warnings, fmt.Sprintf("account %q (id %s): %s", holder, record.Key, warning))
 			if len(warnings) >= verifiedGroupDomainsMax {
-				return warnings
+				return finish()
 			}
 		}
 	}
-	return warnings
+	return finish()
 }
 
 func firstBareGroupCandidate(assignments []config.ProfileAssignment, groups []string) string {
@@ -363,7 +380,7 @@ var profileShortNameRecords = func() []enterprisehooks.IdentitySpoolRecord {
 
 var profileHostGroupRecords = func() []enterprisehooks.IdentitySpoolRecord {
 	if dir := currentIdentitySpoolDir(); dir != "" {
-		return enterprisehooks.ReadIdentitySpoolRecords(dir, validateManagedGuardianAuthorization, verifiedGroupDomainsMax)
+		return enterprisehooks.ReadIdentitySpoolRecords(dir, validateManagedGuardianAuthorization, verifiedGroupDomainsMax+1)
 	}
 	return nil
 }

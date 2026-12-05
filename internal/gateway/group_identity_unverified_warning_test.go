@@ -113,22 +113,35 @@ func TestDoctorGroupWarningDoesNotDisappearAfterEightConfirmedAccounts(t *testin
 	}
 }
 
+func TestHostGroupWarningsReportRecordLimit(t *testing.T) {
+	set := &guardrailProfileSet{assignments: []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"Team"}}}}}
+	records := make([]enterprisehooks.IdentitySpoolRecord, verifiedGroupDomainsMax+1)
+	records[len(records)-1].Facts.Groups = []string{`CORP\Team`}
+	warnings := bareGroupHostWarnings(set, records)
+	if !strings.Contains(strings.Join(warnings, "\n"), "incomplete") {
+		t.Fatalf("record cap silently omitted a qualified group: %q", warnings)
+	}
+}
+
 // Doctor reads the gateway's status/health warnings, without a requested
 // subject. An authorized current-holder record must carry the same fallback
 // reason as an explicit profile explanation.
 func TestUnverifiedOwnDomainWarnsInDoctorHealth(t *testing.T) {
-	oldRecords, oldHolder, oldCache := profileShortNameRecords, profileExplainAccountName, cachedDirectoryFacts
+	oldRecords, oldHostRecords := profileShortNameRecords, profileHostGroupRecords
+	oldHolder, oldCache := profileExplainAccountName, cachedDirectoryFacts
 	record := enterprisehooks.IdentitySpoolRecord{Key: "1201", User: "alice", Facts: useridentity.DirectoryFacts{
 		Directory: useridentity.DirectoryActiveDirectory, Source: useridentity.SourceSSSD,
 		Groups: []string{`CORP\Team`}, ResolvedAt: time.Now(),
 	}}
 	profileShortNameRecords = func() []enterprisehooks.IdentitySpoolRecord { return []enterprisehooks.IdentitySpoolRecord{record} }
+	profileHostGroupRecords = profileShortNameRecords
 	profileExplainAccountName = func(id string) (string, bool) { return "alice", id == record.Key }
 	cachedDirectoryFacts = func(string) (useridentity.DirectoryFacts, time.Time, bool) {
 		return useridentity.DirectoryFacts{}, time.Time{}, false
 	}
 	t.Cleanup(func() {
-		profileShortNameRecords, profileExplainAccountName, cachedDirectoryFacts = oldRecords, oldHolder, oldCache
+		profileShortNameRecords, profileHostGroupRecords = oldRecords, oldHostRecords
+		profileExplainAccountName, cachedDirectoryFacts = oldHolder, oldCache
 		liveGuardrailProfiles.Store(nil)
 	})
 	cfg := &config.Config{DeploymentMode: "managed_enterprise"}

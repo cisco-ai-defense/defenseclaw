@@ -244,16 +244,16 @@ func TestBareGroupWithoutVerifiedMacDomainWarnsBeforeDefaultProfile(t *testing.T
 	if (&subjectGroups{list: subject.Groups, domains: groupDomainsOf(subject)}).has("team") {
 		t.Fatal("unverified Mac account domain selected a qualified group")
 	}
-	warnings := bareGroupDomainWarnings(assignments, subject, "darwin")
+	warnings := bareGroupDomainWarnings(assignments, subject, "darwin", nil)
 	if len(warnings) != 1 || !strings.Contains(warnings[0], `CORP\\Team`) || !strings.Contains(warnings[0], "not confirmed") {
 		t.Fatalf("explain omitted the group this account could not select: %q", warnings)
 	}
-	status := bareGroupDomainWarnings(assignments, nil, "darwin")
+	status := bareGroupDomainWarnings(assignments, nil, "darwin", nil)
 	if len(status) != 0 {
 		t.Fatalf("status without an account claimed an unmatched directory group: %q", status)
 	}
 	subject.AccountDomain = "CORP"
-	if warnings = bareGroupDomainWarnings(assignments, subject, "darwin"); len(warnings) != 0 {
+	if warnings = bareGroupDomainWarnings(assignments, subject, "darwin", nil); len(warnings) != 0 {
 		t.Fatalf("verified own-domain group was warned as unmatched: %q", warnings)
 	}
 }
