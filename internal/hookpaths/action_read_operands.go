@@ -619,12 +619,16 @@ func actionExecTruthPlainTestNumber(expr syntax.TestExpr) bool {
 	return ok && actionExecTruthPlainArithmetic(word)
 }
 
+func actionExecCurrentShellSubst(subst *syntax.CmdSubst) bool {
+	return subst.TempFile || subst.ReplyVar
+}
+
 func actionExecTruthMayRebindNode(node syntax.Node) bool {
 	switch node := node.(type) {
 	case *syntax.CmdSubst:
 		// These substitutions execute in the current shell and can change
 		// command lookup. Ordinary $(...) executes in a child shell.
-		return node.TempFile || node.ReplyVar
+		return actionExecCurrentShellSubst(node)
 	case *syntax.ArithmCmd:
 		return !actionExecTruthPlainArithmetic(node.X)
 	case *syntax.ArithmExp:
@@ -705,6 +709,43 @@ func actionExecPersistentlyRebindsOutput(file *syntax.File, home string, read *s
 	return actionExecRebindsOutputMode(file, home, read, true)
 }
 
+// A current-shell substitution can run exec without the usual CallExpr
+// descriptor trace seeing it. Its effects are unmodeled, so an earlier one
+// keeps the protected read on the conservative output path. A child shell's
+// substitution or process substitution cannot change this shell's output.
+func actionExecCurrentShellSubstBeforeRead(file *syntax.File, readStart int) bool {
+	unknown := false
+	var scan func(syntax.Node, bool)
+	scan = func(root syntax.Node, cutoff bool) {
+		syntax.Walk(root, func(node syntax.Node) bool {
+			if node == nil {
+				return true
+			}
+			if unknown || cutoff && int(node.Pos().Offset()) >= readStart {
+				return false
+			}
+			switch node := node.(type) {
+			case *syntax.Redirect:
+				// The body expands with the earlier redirect, even when its
+				// source text follows the protected read.
+				if node.Hdoc != nil {
+					scan(node.Hdoc, false)
+				}
+			case *syntax.Subshell, *syntax.ProcSubst:
+				return false
+			case *syntax.CmdSubst:
+				if actionExecCurrentShellSubst(node) {
+					unknown = true
+				}
+				return false
+			}
+			return !unknown
+		})
+	}
+	scan(file, true)
+	return unknown
+}
+
 func actionExecRebindsOutputMode(file *syntax.File, home string, read *syntax.Stmt, persistentOnly bool) bool {
 	if file == nil || read == nil {
 		return false
@@ -749,6 +790,9 @@ func actionExecRebindsOutputMode(file *syntax.File, home string, read *syntax.St
 		}
 		return !truthMayBeRebound
 	})
+	if actionExecCurrentShellSubstBeforeRead(file, readStart) {
+		return true
+	}
 	// Shell descriptor spellings are decimal numbers: 03 and 3 refer to
 	// the same descriptor. Leave dynamic and named descriptors unchanged.
 	canonicalFD := func(fd string) string {
