@@ -347,15 +347,29 @@ func foldedGroupExists(exists func(context.Context, string) (bool, error), pairs
 	}
 	return func(ctx context.Context, name string) (bool, error) {
 		known, err := exists(ctx, name)
-		if known || ctx.Err() != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		if known {
 			return known, err
 		}
+		firstErr := err
 		for _, spelling := range pairedGroupSpellings(name, pairs) {
-			if other, otherErr := exists(ctx, spelling); otherErr == nil && other {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			other, otherErr := exists(ctx, spelling)
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			if otherErr == nil && other {
 				return true, nil
 			}
+			if firstErr == nil && otherErr != nil {
+				firstErr = otherErr
+			}
 		}
-		return known, err
+		return false, firstErr
 	}
 }
 

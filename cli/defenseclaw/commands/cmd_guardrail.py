@@ -6619,7 +6619,7 @@ def profile_explain_cmd(app: AppContext, user: str, connector: str, agent: str, 
             timeout=PROFILE_EXPLAIN_TIMEOUT_SECONDS,
         )
         try:
-            result = client.guardrail_profile_resolve(user=user, connector=connector, agent=agent)
+            result = client.guardrail_profile_resolve(user=user, connector=connector, agent=agent, fresh_groups=True)
         finally:
             client.close()
     except requests.exceptions.ReadTimeout:

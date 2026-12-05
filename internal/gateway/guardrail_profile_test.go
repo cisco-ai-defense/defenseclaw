@@ -1316,7 +1316,7 @@ func TestUnknownAssignmentGroupsAreReported(t *testing.T) {
 	}
 	directoryCacheHealth = func() identityCacheHealth { return identityCacheHealth{} }
 	// Only the spelling check that needs no lookup is left (GAP-0306).
-	if got := profileExplainWarnings(set, profileDecision{}, &profileSubject{LookupFailed: true}); len(got) != 1 ||
+	if got := profileExplainWarnings(set, profileDecision{}, &profileSubject{LookupFailed: true}, true); len(got) != 1 ||
 		!strings.Contains(got[0], "is a Windows SID") {
 		t.Fatalf("warnings = %q for an account whose lookup failed, want the SID note only", got)
 	}
@@ -1679,7 +1679,7 @@ func TestProfileExplainWarnsUnknownConnectorNames(t *testing.T) {
 		base:        cfg,
 		assignments: []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Connectors: []string{"claude"}}}},
 	}
-	warnings := profileExplainWarnings(set, profileDecision{}, &profileSubject{LookupFailed: true})
+	warnings := profileExplainWarnings(set, profileDecision{}, &profileSubject{LookupFailed: true}, true)
 	if len(warnings) != 2 || !strings.Contains(warnings[0], "profile_assignments[0].match.connectors") ||
 		!strings.Contains(warnings[1], `profiles["strict"].connectors`) {
 		t.Fatalf("unknown connector warnings = %q", warnings)

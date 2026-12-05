@@ -1369,10 +1369,9 @@ type subjectGroups struct {
 	sids *profileGroupSIDs
 	// domains is the subject's own verified domain, for qualified names.
 	domains groupDomains
-	// exact holds every group, tails the name part of a qualified group
-	// in the subject's verified domain, and qualified the domain key and
-	// name of each qualified group (groupQualifiedKey), all folded.
-	exact, tails, qualified map[string]struct{}
+	// exact holds every group and a bare alias for each group in the
+	// subject's verified domain. qualified holds domain and group keys.
+	exact, qualified map[string]struct{}
 }
 
 func (g *subjectGroups) has(want string) bool {
@@ -1406,8 +1405,7 @@ func (g *subjectGroups) has(want string) bool {
 	} else if form == groupNameOpaque {
 		return false
 	}
-	_, ok := g.tails[key]
-	return ok
+	return false
 }
 
 func (g *subjectGroups) build() {
@@ -1425,10 +1423,7 @@ func (g *subjectGroups) build() {
 		// X\CORP\name is matched by itself alone.
 		if domain, name, form := splitGroupName(group); form == groupNameQualified {
 			if g.domains.names(domain) {
-				if g.tails == nil {
-					g.tails = map[string]struct{}{}
-				}
-				g.tails[foldKey(name)] = struct{}{}
+				g.exact[foldKey(name)] = struct{}{}
 			}
 			if g.qualified == nil {
 				g.qualified = map[string]struct{}{}
@@ -2075,7 +2070,7 @@ func (a *APIServer) serveGuardrailProfileResolve(w http.ResponseWriter, r *http.
 	}
 	out["subject_source"] = decision.SubjectSource
 	out["assignment"] = decision.Assignment
-	warnings := profileExplainWarnings(set, decision, subject)
+	warnings := profileExplainWarnings(set, decision, subject, own || query.Get("fresh_groups") == "1")
 	if len(decision.Unproven) > 0 {
 		out["unproven_facts"] = decision.Unproven
 	}
@@ -2208,7 +2203,7 @@ func (a *APIServer) handleOwnProfileExplain(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	own := url.Values{"user": {self}}
-	for _, key := range []string{"connector", "agent"} {
+	for _, key := range []string{"connector", "agent", "fresh_groups"} {
 		if value := strings.TrimSpace(query.Get(key)); value != "" {
 			own.Set(key, value)
 		}

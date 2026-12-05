@@ -20,30 +20,39 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// profileExplainWarnings lists what an administrator should know about the
-// decision `guardrail profile explain` reports, and what doctor and status
-// repeat: things that are not errors but that the profile decision alone
-// does not show.
-func profileExplainWarnings(set *guardrailProfileSet, decision profileDecision, subject *profileSubject) []string {
-	warnings := set.assignmentWarningsWithWait(subject == nil, 0)
-	if subject != nil && !subject.LookupFailed {
+// profileExplainWarnings lists facts the decision alone does not show.
+// Only an explicit explain request starts a fresh directory group pass;
+// status and doctor use the cached result to meet their short client timeout.
+func profileExplainWarnings(set *guardrailProfileSet, decision profileDecision, subject *profileSubject, fresh bool) []string {
+	checkCached := subject == nil || !fresh && !subject.LookupFailed
+	warnings := set.assignmentWarningsWithWait(checkCached, 0)
+	if fresh && subject != nil && !subject.LookupFailed {
 		warnings = append(warnings, set.freshGroupWarnings()...)
 	}
 	if set != nil {
 		warnings = append(warnings, bareGroupDomainWarnings(set.assignments, subject, runtime.GOOS)...)
 	}
-	if decision.Match == profileMatchGroup && decision.Assignment > 0 && decision.MatchedGroup != "" {
-		matched := foldKey(decision.MatchedGroup)
-		prefixes := map[string]bool{fmt.Sprintf("assignment %d: group %q ", decision.Assignment, decision.MatchedGroup): true}
+	if subject != nil || decision.Match == profileMatchGroup && decision.MatchedGroup != "" {
+		prefixes := map[string]bool{}
+		var groups *subjectGroups
+		if subject != nil && !subject.LookupFailed {
+			groups = &subjectGroups{list: subject.Groups, domains: groupDomainsOf(subject)}
+			if set != nil {
+				groups.sids = set.groupSIDs
+			}
+		}
 		if set != nil {
 			for i, assignment := range set.assignments {
 				for _, group := range assignment.Match.Groups {
 					group = strings.TrimSpace(group)
-					if foldKey(group) == matched {
+					if group != "" && (groups != nil && groups.has(group) || decision.Match == profileMatchGroup && foldKey(group) == foldKey(decision.MatchedGroup)) {
 						prefixes[fmt.Sprintf("assignment %d: group %q ", i+1, group)] = true
 					}
 				}
 			}
+		}
+		if decision.Match == profileMatchGroup && decision.Assignment > 0 && decision.MatchedGroup != "" {
+			prefixes[fmt.Sprintf("assignment %d: group %q ", decision.Assignment, decision.MatchedGroup)] = true
 		}
 		warnings = slices.DeleteFunc(warnings, func(warning string) bool {
 			if !strings.Contains(warning, "selects nobody") {
@@ -169,11 +178,10 @@ func (set *guardrailProfileSet) healthProfileWarnings() []string {
 }
 
 // bareGroupDomainWarnings names the qualified groups a bare assignment cannot
-// select without the subject's own verified domain. Status has no subject, so
-// on macOS it warns about that condition instead of claiming every bare group
-// will select the directory group Open Directory can see on this host.
+// select without the subject's own verified domain. A status request has no
+// subject, so it cannot infer that any particular bare group is affected.
 func bareGroupDomainWarnings(assignments []config.ProfileAssignment, subject *profileSubject, platform string) []string {
-	if platform == "windows" || subject != nil && subject.LookupFailed {
+	if platform == "windows" || subject == nil || subject.LookupFailed {
 		return nil
 	}
 	var warnings []string
@@ -181,12 +189,6 @@ func bareGroupDomainWarnings(assignments []config.ProfileAssignment, subject *pr
 	for i, assignment := range assignments {
 		for _, want := range assignment.Match.Groups {
 			if _, _, form := splitGroupName(want); form != groupNameBare || strings.TrimSpace(want) == "" {
-				continue
-			}
-			if subject == nil {
-				if platform == "darwin" {
-					warnings = append(warnings, fmt.Sprintf("assignment %d: bare group %q selects a qualified directory group only when the account's own domain is verified; write the full group name for accounts whose domain cannot be verified", i+1, want))
-				}
 				continue
 			}
 			for _, have := range subject.Groups {

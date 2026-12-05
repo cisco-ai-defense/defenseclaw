@@ -5,6 +5,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -85,6 +86,67 @@ func TestBareGroupChecksUseOnlyVerifiedDomain(t *testing.T) {
 	}
 }
 
+func TestBareGroupOwnDomainLookupFailureIsNotAbsence(t *testing.T) {
+	assignments := []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}}}
+	lookupErr := errors.New("directory unavailable")
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "error", err: lookupErr},
+		{name: "deadline", err: context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			known := foldedGroupExists(func(_ context.Context, name string) (bool, error) {
+				if name == "team" {
+					return false, nil
+				}
+				return false, tc.err
+			}, []groupDomains{gap1124Domains})
+			if yes, err := known(context.Background(), "team"); yes || !errors.Is(err, tc.err) {
+				t.Fatalf("own-domain lookup failure became absence: known=%v err=%v", yes, err)
+			}
+			warnings := unknownAssignmentGroupsForOS(context.Background(), assignments, known, nil, nil, "linux")
+			if slices.ContainsFunc(warnings, func(s string) bool { return strings.Contains(s, "selects nobody") }) {
+				t.Fatalf("failed lookup warned that the group is absent: %q", warnings)
+			}
+		})
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	known := foldedGroupExists(func(_ context.Context, name string) (bool, error) {
+		if name == "team" {
+			cancel()
+		}
+		return false, nil
+	}, []groupDomains{gap1124Domains})
+	if yes, err := known(ctx, "team"); yes || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled lookup became absence: known=%v err=%v", yes, err)
+	}
+}
+
+func TestStatusResolveWarningsDoNotStartFreshGroupPass(t *testing.T) {
+	savedExists := profileGroupExists
+	savedHealth := directoryCacheHealth
+	t.Cleanup(func() { profileGroupExists, directoryCacheHealth = savedExists, savedHealth })
+	var lookups atomic.Int32
+	profileGroupExists = func(context.Context, string) (bool, error) {
+		lookups.Add(1)
+		return true, nil
+	}
+	directoryCacheHealth = func() identityCacheHealth { return identityCacheHealth{} }
+	set := &guardrailProfileSet{assignments: []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}}}}
+	set.groupCheck.checked, set.groupCheck.checkedAt, set.groupCheck.keep = true, time.Now(), time.Minute
+	_ = profileExplainWarnings(set, profileDecision{}, &profileSubject{}, false)
+	if lookups.Load() != 0 {
+		t.Fatalf("status started a fresh directory group pass: %d lookups", lookups.Load())
+	}
+	_ = profileExplainWarnings(set, profileDecision{}, &profileSubject{}, true)
+	if lookups.Load() == 0 {
+		t.Fatal("explicit explain did not start a fresh group pass")
+	}
+}
+
 func TestBareGroupCollisionWarningKeepsLocalAndOwnDomainGroups(t *testing.T) {
 	ctx := context.Background()
 	assignments := []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}}}
@@ -146,8 +208,8 @@ func TestBareGroupWithoutVerifiedMacDomainWarnsBeforeDefaultProfile(t *testing.T
 		t.Fatalf("explain omitted the group this account could not select: %q", warnings)
 	}
 	status := bareGroupDomainWarnings(assignments, nil, "darwin")
-	if len(status) != 1 || !strings.Contains(status[0], "own domain is verified") {
-		t.Fatalf("status omitted the conditional bare-group warning: %q", status)
+	if len(status) != 0 {
+		t.Fatalf("status without an account claimed an unmatched directory group: %q", status)
 	}
 	subject.AccountDomain = "CORP"
 	if warnings = bareGroupDomainWarnings(assignments, subject, "darwin"); len(warnings) != 0 {
@@ -186,7 +248,7 @@ func TestExplainGroupWarningsRefreshAndAgreeWithMatch(t *testing.T) {
 	set.groupCheck.checkedAt = time.Now()
 	subject := &profileSubject{}
 	known = true
-	if got := profileExplainWarnings(set, profileDecision{}, subject); slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "not known") }) {
+	if got := profileExplainWarnings(set, profileDecision{}, subject, true); slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "not known") }) {
 		t.Fatalf("explain reused a stale negative group pass: %q", got)
 	}
 	known = false
@@ -194,8 +256,25 @@ func TestExplainGroupWarningsRefreshAndAgreeWithMatch(t *testing.T) {
 	set.groupCheck.freshAt = time.Time{} // emulate a later explain after the rate interval
 	set.groupCheck.mu.Unlock()
 	decision := profileDecision{Match: profileMatchGroup, MatchedGroup: "team", Assignment: 1}
-	if got := profileExplainWarnings(set, decision, subject); slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "selects nobody") }) {
+	if got := profileExplainWarnings(set, decision, subject, true); slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "selects nobody") }) {
 		t.Fatalf("matched group was also reported as absent in another assignment: %q", got)
+	}
+}
+
+func TestExplainDoesNotReportAnotherSubjectGroupAbsent(t *testing.T) {
+	set := &guardrailProfileSet{assignments: []config.ProfileAssignment{
+		{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}},
+		{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"other"}}},
+	}}
+	set.groupCheck.checked, set.groupCheck.checkedAt, set.groupCheck.keep = true, time.Now(), time.Minute
+	set.groupCheck.warnings = []string{
+		`assignment 1: group "team" is not known to this host, so it selects nobody`,
+		`assignment 2: group "other" is not known to this host, so it selects nobody`,
+	}
+	subject := &profileSubject{Groups: []string{"team@dclab.test"}, AccountDomain: "DCLAB", Domain: "dclab.test"}
+	warnings := profileExplainWarnings(set, profileDecision{Match: profileMatchUser}, subject, false)
+	if len(warnings) != 1 || !strings.Contains(warnings[0], `group "other"`) {
+		t.Fatalf("a user's matched group was reported absent: %q", warnings)
 	}
 }
 
@@ -219,7 +298,7 @@ func TestFreshExplainRateLimitReturnsNoStaleAbsence(t *testing.T) {
 	}
 	set.groupCheck.mu.Unlock()
 	decision := profileDecision{Match: profileMatchGroup, MatchedGroup: "team", Assignment: 1}
-	got := profileExplainWarnings(set, decision, &profileSubject{})
+	got := profileExplainWarnings(set, decision, &profileSubject{}, true)
 	if !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "ran recently") }) ||
 		!slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, `users entry "missing"`) }) ||
 		slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "not known") || strings.Contains(s, "selects nobody") }) {
@@ -243,7 +322,7 @@ func TestProfileListUsesCachedGroupWarningsWithoutFreshPass(t *testing.T) {
 	set.groupCheck.checked, set.groupCheck.checkedAt, set.groupCheck.keep = true, time.Now(), time.Minute
 	set.groupCheck.freshAt = time.Now()
 	set.groupCheck.warnings = []string{`assignment 1: group "team" is not known to this host, so it selects nobody`}
-	warnings := profileExplainWarnings(set, profileDecision{}, nil)
+	warnings := profileExplainWarnings(set, profileDecision{}, nil, false)
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "not known") || lookups.Load() != 0 {
 		t.Fatalf("profile list lost cached group warning or forced a lookup: warnings=%q lookups=%d", warnings, lookups.Load())
 	}
@@ -262,7 +341,7 @@ func TestExplainMatchedGroupFiltersPrintedCombiningSpelling(t *testing.T) {
 		{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"te\u0301am"}}},
 	}}
 	decision := profileDecision{Match: profileMatchGroup, MatchedGroup: "téam", Assignment: 1}
-	if got := profileExplainWarnings(set, decision, &profileSubject{}); slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "selects nobody") }) {
+	if got := profileExplainWarnings(set, decision, &profileSubject{}, true); slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "selects nobody") }) {
 		t.Fatalf("matched group was reported absent under a combining spelling: %q", got)
 	}
 }
