@@ -10,8 +10,11 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_managed_rollout_recommends_redaction_before_enrollment():
+    operations = "docs-site/content/docs/enterprise/operations.mdx"
+    if not (ROOT / operations).exists():
+        operations = "docs-site/content/docs/enterprise/operations/index.mdx"
     for relative in (
-        "docs-site/content/docs/enterprise/operations.mdx",
+        operations,
         "docs-site/content/docs/observability/index.mdx",
     ):
         content = (ROOT / relative).read_text()
