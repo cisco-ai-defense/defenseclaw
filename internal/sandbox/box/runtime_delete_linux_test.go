@@ -7,9 +7,11 @@ package box
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
@@ -64,6 +66,102 @@ func TestBoxDeleteRemovesOnlyStoppedOwnedRecord(t *testing.T) {
 	reloaded, err := New(Options{DataDir: store.dataDir})
 	if err != nil || reloaded.Holds(rec.Name) != backend.NotHeld {
 		t.Fatalf("deleted Box name revived after reload: %v", err)
+	}
+}
+
+func TestBoxDeleteReleasesProvenStoppedRecoveryRecord(t *testing.T) {
+	store := testRecordStore(t)
+	rec := testRecord("alpha", "bx-000000000033")
+	rec.Phase = "error"
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.Delete(context.Background(), rec.Name, sandboxapi.DeleteRequest{}); err != nil ||
+		got == nil || !got.Deleted || r.Holds(rec.Name) != backend.NotHeld {
+		t.Fatalf("proven-stopped recovery record stayed held: response=%+v err=%v", got, err)
+	}
+}
+
+func TestBoxDeleteStopsOwnedReadyScopeBeforeRemovingState(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(map[bool]string{false: "removed", true: "retained"}[fail], func(t *testing.T) {
+			store := testRecordStore(t)
+			rec := testRecord("alpha", "bx-000000000034")
+			rec.Phase = "ready"
+			rec.StartedAt = time.Now().UTC()
+			rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
+			rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+			stops := 0
+			r, err := New(Options{DataDir: store.dataDir, scopeStopper: func(_ context.Context, id, nonce, invocation string) error {
+				stops++
+				if id != rec.ID || nonce != rec.ScopeNonce || invocation != rec.ScopeInvocation {
+					t.Fatal("Delete stopped a foreign scope")
+				}
+				if fail {
+					return errors.New("fixture stop refusal")
+				}
+				return nil
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.save(rec); err != nil {
+				t.Fatal(err)
+			}
+			r.mu.Lock()
+			r.records[rec.Name] = rec
+			r.mu.Unlock()
+			layout := filepath.Join(r.boxRoot, rec.ID)
+			if err := os.MkdirAll(layout, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			got, err := r.Delete(context.Background(), rec.Name, sandboxapi.DeleteRequest{})
+			if stops != 1 {
+				t.Fatalf("owned scope stop calls = %d, want 1", stops)
+			}
+			if fail {
+				if err == nil || got != nil || r.Holds(rec.Name) == backend.NotHeld {
+					t.Fatalf("failed stop released state: response=%+v err=%v", got, err)
+				}
+				if _, err := os.Lstat(layout); err != nil {
+					t.Fatalf("failed stop removed layout: %v", err)
+				}
+			} else if err != nil || got == nil || !got.Deleted || r.Holds(rec.Name) != backend.NotHeld {
+				t.Fatalf("verified stop did not delete: response=%+v err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestBoxDeleteRefusesWhileCreateStillPublishes(t *testing.T) {
+	store := testRecordStore(t)
+	rec := testRecord("alpha", "bx-000000000035")
+	rec.Phase = "ready"
+	rec.StartedAt = time.Now().UTC()
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	stops := 0
+	r, err := New(Options{DataDir: store.dataDir, scopeStopper: func(context.Context, string, string, string) error {
+		stops++
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	r.records[rec.Name] = rec
+	r.activeCreates[rec.Name] = rec.ID
+	r.mu.Unlock()
+	if _, err := r.Delete(context.Background(), rec.Name, sandboxapi.DeleteRequest{}); !sandboxapi.IsCode(err, sandboxapi.CodeConflict) || stops != 0 ||
+		r.Holds(rec.Name) != backend.Held {
+		t.Fatalf("Delete changed an in-flight create: stop_calls=%d err=%v", stops, err)
 	}
 }
 

@@ -25,7 +25,7 @@ func (r *Runtime) discardUnstarted(name string) error {
 // removeBoxRecord is the durable deletion boundary for both an abandoned
 // creation and a stopped sandbox. The caller decides whether a stopped record
 // is eligible; the scope identity must be absent in either case.
-func (r *Runtime) removeBoxRecord(name string, allowStopped bool) error {
+func (r *Runtime) removeBoxRecord(name string, allowProvenStopped bool) error {
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
 	r.mu.Lock()
@@ -42,7 +42,7 @@ func (r *Runtime) removeBoxRecord(name string, allowStopped bool) error {
 		r.mu.Unlock()
 		return sandboxapi.Errorf(sandboxapi.CodeNotFound, "Box sandbox was not found")
 	}
-	if (rec.Phase != "creating" && !(allowStopped && rec.Phase == "stopped")) ||
+	if (rec.Phase != "creating" && !(allowProvenStopped && (rec.Phase == "stopped" || rec.Phase == "error"))) ||
 		rec.ScopeNonce != "" || rec.ScopeInvocation != "" {
 		r.mu.Unlock()
 		return sandboxapi.Errorf(sandboxapi.CodeConflict, "Box sandbox scope must be verified stopped before deletion")
@@ -93,7 +93,7 @@ func (r *Runtime) removeBoxRecord(name string, allowStopped bool) error {
 	}
 	r.mu.Lock()
 	if current := r.records[name]; current == nil || current.ID != id ||
-		(current.Phase != "creating" && !(allowStopped && current.Phase == "stopped")) ||
+		(current.Phase != "creating" && !(allowProvenStopped && (current.Phase == "stopped" || current.Phase == "error"))) ||
 		current.ScopeNonce != "" || current.ScopeInvocation != "" {
 		r.unavailable = true
 		r.mu.Unlock()

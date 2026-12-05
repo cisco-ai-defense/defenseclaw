@@ -27,6 +27,10 @@ func (r *Runtime) Delete(ctx context.Context, name string, req sandboxapi.Delete
 		r.mu.Unlock()
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box state cannot be read safely")
 	}
+	if r.activeCreates[name] != "" {
+		r.mu.Unlock()
+		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "Box creation is still in progress")
+	}
 	rec := r.records[name]
 	if rec == nil {
 		r.mu.Unlock()
