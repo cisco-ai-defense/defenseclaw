@@ -67,6 +67,8 @@ func TestGAP2633KeysContentIntoAFileKeepsItsTierAnswer(t *testing.T) {
 		{"trap -p; true && exec >f.txt; cat KEYS", "alert-per-user"},
 		{"builtin trap -p; true && exec >f.txt; cat KEYS", "alert-per-user"},
 		{"command trap -p; true && exec >f.txt; cat KEYS", "alert-per-user"},
+		{"shopt -s expand_aliases; read -r 'BASH_ALIASES[false]' <<< true; false && exec >f.txt; cat KEYS", "alert-per-user"},
+		{"mapfile -C 'false() { true; }; :' -c 1 -t ordinary <<< true; false && exec >f.txt; cat KEYS", "alert-per-user"},
 		{"exec >&f.txt; cat KEYS", "alert-per-user"},
 		{"exec >&f.txt; cat KEYS >&2", "alert-per-user"},
 		{"exec 3>f.txt; exec 1<&3; cat KEYS", "alert-per-user"},
@@ -97,6 +99,10 @@ func TestGAP2633KeysContentIntoAFileKeepsItsTierAnswer(t *testing.T) {
 		{"command -v trap; false && exec >f.txt; cat KEYS", "allow"},
 		{"builtin trap -p; false && exec >f.txt; cat KEYS", "allow"},
 		{"command trap -p; false && exec >f.txt; cat KEYS", "allow"},
+		// The gateway's separate unknown-effect rule already blocks read;
+		// the mapfile twin remains a plain read at the parent head.
+		{"read -r ordinary <<< true; false && exec >f.txt; cat KEYS", "block"},
+		{"mapfile -t ordinary <<< true; false && exec >f.txt; cat KEYS", "allow"},
 		{"if false; then true >&3; fi; exec 3<>f.txt; cat KEYS", "allow"},
 		{"exec 3<>f.txt; cat KEYS; true >&3", "allow"},
 		{"exec 3<>f.txt; (true >&3); cat KEYS", "allow"},

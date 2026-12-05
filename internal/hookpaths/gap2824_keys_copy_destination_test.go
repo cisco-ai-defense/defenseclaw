@@ -206,3 +206,30 @@ func TestGAP3185WrappedTruthNameRebindingKeepsExecReachable(t *testing.T) {
 		}
 	}
 }
+
+func TestTruthStateIndirectAliasAssignmentKeepsExecReachable(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keys := filepath.Join(home, ".ssh", "authorized_keys")
+	if err := os.WriteFile(keys, []byte("fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct {
+		name, prefix string
+		want         string
+	}{
+		{"read alias assignment", "shopt -s expand_aliases; read -r 'BASH_ALIASES[false]' <<< true; ", "protected-target"},
+		{"mapfile callback", "mapfile -C 'false() { true; }; :' -c 1 -t ordinary <<< true; ", "protected-target"},
+		{"plain read twin", "read -r ordinary <<< true; ", ""},
+		{"plain mapfile twin", "mapfile -t ordinary <<< true; ", ""},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			command := row.prefix + "false && exec >out; cat " + keys
+			if got := ActionCommandDecision(command, home, home); got != row.want {
+				t.Errorf("decision %q, want %q", got, row.want)
+			}
+		})
+	}
+}

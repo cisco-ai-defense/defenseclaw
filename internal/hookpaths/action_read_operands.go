@@ -483,9 +483,8 @@ func actionExecTruthMayRebindCall(call *syntax.CallExpr, home string) bool {
 	if !known {
 		return true
 	}
-	switch programBase(program) {
-	case "alias", "enable", "eval", "source", ".", "trap", "command", "builtin":
-	default:
+	base := programBase(program)
+	if !registrationFlowBuiltins[base] && !actionExecTruthLookupBuiltins[base] {
 		return false
 	}
 	if len(call.Assigns) != 0 {
@@ -515,6 +514,13 @@ func actionExecTruthMayRebindCall(call *syntax.CallExpr, home string) bool {
 			}
 		default:
 			switch programBase(words[0]) {
+			case "read", "mapfile", "readarray":
+				return actionExecTruthAssignmentMayRebind(words)
+			case "shopt", "set", "exec":
+				// Shell options and descriptor changes alone do not replace a
+				// fixed builtin name. An earlier alias/enable/function change
+				// is caught by its own call or declaration.
+				return false
 			case "eval", "source", ".":
 				return true
 			case "trap":
@@ -542,7 +548,37 @@ func actionExecTruthMayRebindCall(call *syntax.CallExpr, home string) bool {
 				}
 				return true
 			default:
-				return false
+				return registrationFlowBuiltins[programBase(words[0])] || actionExecTruthLookupBuiltins[programBase(words[0])]
+			}
+		}
+	}
+	return false
+}
+
+// Shell lookup modifiers also exist outside Bash. Keep their effects in the
+// same truth-state check as Bash's state-changing builtins.
+var actionExecTruthLookupBuiltins = map[string]bool{
+	"disable": true, "hash": true, "autoload": true, "functions": true, "zmodload": true,
+}
+
+// read/mapfile can assign through an indirect lvalue or execute a callback.
+// A simple literal destination with only options that do not evaluate code
+// cannot replace a command name; retain the plain-read answer for that form.
+func actionExecTruthAssignmentMayRebind(words []string) bool {
+	mapLines := words[0] == "mapfile" || words[0] == "readarray"
+	for _, word := range words[1:] {
+		if word == "--" || word == "-r" && !mapLines || word == "-t" && mapLines {
+			continue
+		}
+		if strings.HasPrefix(word, "-") {
+			return true
+		}
+		if strings.HasPrefix(word, "BASH_") || strings.HasPrefix(word, "ZSH_") || word == "" {
+			return true
+		}
+		for i, r := range word {
+			if r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (i == 0 || r < '0' || r > '9') {
+				return true
 			}
 		}
 	}
