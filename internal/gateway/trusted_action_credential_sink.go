@@ -86,6 +86,7 @@ func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfact
 	}
 	contents := trustedActionNewFileText(fields)
 	if codeGuardPatchTool(input.Tool) {
+		var patches []trustedActionFileText
 		for _, key := range []string{"command", "patch", "patchText", "patch_text", "input"} {
 			if patch, ok := fields[key].(string); ok {
 				if files, complete := codeGuardPatchFiles(patch); complete {
@@ -93,11 +94,12 @@ func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfact
 						if trustedActionFixtureTarget(file.path) {
 							continue
 						}
-						contents = append(contents, trustedActionFileText{old: file.oldContent, next: file.content})
+						patches = append(patches, trustedActionFileText{path: file.path, old: file.oldContent, next: file.content})
 					}
 				}
 			}
 		}
+		contents = append(contents, trustedActionCombineFileEdits(patches)...)
 	}
 	for _, content := range contents {
 		for _, matched := range scanRuleGeneration(generation, content.next, input.Tool, ruleScanOptions{
@@ -113,15 +115,27 @@ func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfact
 }
 
 type trustedActionFileText struct {
+	path string
 	old  string
 	next string
 }
 
 func trustedActionNewFileText(fields map[string]any) []trustedActionFileText {
+	return trustedActionNewFileTextAtPath(fields, "")
+}
+
+func trustedActionNewFileTextAtPath(fields map[string]any, inheritedPath string) []trustedActionFileText {
+	target := inheritedPath
+	for _, key := range []string{"filePath", "file_path", "path"} {
+		if value, ok := fields[key].(string); ok && value != "" {
+			target = value
+			break
+		}
+	}
 	var content []trustedActionFileText
 	for _, key := range []string{"content", "file_text"} {
 		if text, ok := fields[key].(string); ok {
-			content = append(content, trustedActionFileText{next: text})
+			content = append(content, trustedActionFileText{path: target, next: text})
 		}
 	}
 	for _, pair := range [...]struct{ newKey, oldKey string }{
@@ -133,16 +147,41 @@ func trustedActionNewFileText(fields map[string]any) []trustedActionFileText {
 			continue
 		}
 		old, _ := fields[pair.oldKey].(string)
-		content = append(content, trustedActionFileText{old: old, next: text})
+		content = append(content, trustedActionFileText{path: target, old: old, next: text})
 	}
 	if edits, ok := fields["edits"].([]any); ok {
+		var nestedContent []trustedActionFileText
 		for _, edit := range edits {
 			if nested, ok := edit.(map[string]any); ok {
-				content = append(content, trustedActionNewFileText(nested)...)
+				nestedContent = append(nestedContent, trustedActionNewFileTextAtPath(nested, target)...)
 			}
 		}
+		content = append(content, trustedActionCombineFileEdits(nestedContent)...)
 	}
 	return content
+}
+
+// Edits to one file form one write. Compare the total number of each value
+// removed and added, so moving a credential within that file stays advisory.
+// An unknown target stays separate because its edits may affect different files.
+func trustedActionCombineFileEdits(edits []trustedActionFileText) []trustedActionFileText {
+	var combined []trustedActionFileText
+	byPath := make(map[string]int)
+	for _, edit := range edits {
+		if edit.path == "" {
+			combined = append(combined, edit)
+			continue
+		}
+		index, ok := byPath[edit.path]
+		if !ok {
+			byPath[edit.path] = len(combined)
+			combined = append(combined, edit)
+			continue
+		}
+		combined[index].old += "\n" + edit.old
+		combined[index].next += "\n" + edit.next
+	}
+	return combined
 }
 
 // trustedActionNewCredentialValue compares every accepted match of this rule
