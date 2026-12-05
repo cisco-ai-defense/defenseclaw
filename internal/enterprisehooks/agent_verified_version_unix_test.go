@@ -47,6 +47,25 @@ func unreadableReason(path string) map[string]string {
 	return map[string]string{"opencode": UnixAgentUnversionedReasonPrefix + path}
 }
 
+func TestUnixUnversionedReasonPathKeepsOnlyKnownProbeFailures(t *testing.T) {
+	path := "/home/user/.local/bin/opencode"
+	for _, failure := range []string{
+		"version command timed out",
+		"version command returned no usable version",
+		"version command failed after retries",
+	} {
+		reason := UnixAgentUnversionedReasonPrefix + path + " (version probe: " + failure + ")"
+		if got := unixUnversionedReasonPath(reason); got != path {
+			t.Errorf("failure %q: path = %q, want %q", failure, got, path)
+		}
+	}
+	for _, note := range []string{unixUntrustedCandidateNote, " (version probe: unexpected failure)"} {
+		if got := unixUnversionedReasonPath(UnixAgentUnversionedReasonPrefix + path + note); got != "" {
+			t.Errorf("untrusted or unknown note %q yielded path %q", note, got)
+		}
+	}
+}
+
 // A version read that fails on an agent that has not changed keeps the version
 // the last good read verified, for a few cycles; a changed file, a record
 // that does not exist, a copy discovery did not run, or a run of failures

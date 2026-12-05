@@ -79,11 +79,23 @@ func unixAgentSourceStamp(home, connector, source string) (UnixAgentStamp, bool)
 }
 
 // unixUnversionedReasonPath is the executable an installed-without-version
-// reason names. Empty for a reason that carries anything after the path (a
-// copy discovery did not run because other accounts can change it).
+// reason names. A trusted CLI probe may add one of its bounded failure
+// categories. Any other note, including the untrusted-candidate note, is
+// rejected so a CLI that was never run cannot inherit a verified version.
 func unixUnversionedReasonPath(reason string) string {
 	path, ok := strings.CutPrefix(reason, UnixAgentUnversionedReasonPrefix)
-	if !ok || !filepath.IsAbs(path) || filepath.Clean(path) != path {
+	if !ok {
+		return ""
+	}
+	for _, failure := range [...]string{
+		"version command timed out",
+		"version command returned no usable version",
+		"version command failed after retries",
+	} {
+		path = strings.TrimSuffix(path, " (version probe: "+failure+")")
+	}
+	if strings.Contains(path, " (version probe: ") || strings.HasSuffix(path, unixUntrustedCandidateNote) ||
+		!filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return ""
 	}
 	return path
@@ -149,7 +161,7 @@ func (v UnixVerifiedAgent) valid() bool {
 // as the one the recorded read ran, for the same uid, home and a known, equal
 // home inode, the recorded version stands in, for at most UnixVerifiedAgentCarryCycles cycles in a
 // row. A CLI that never supplied a version, a changed or missing file, a
-// reason with anything but the bare path, or a connector with no record gets
+// reason with anything but the path and a known probe failure, or a connector with no record gets
 // no stand-in: it stays unverified, as before. Nothing is marked protected
 // that no read ever verified.
 func carryVerifiedAgentVersions(state *UnixEnumeratorState, user, home string, owner UnixAgentOwner, connectors []string, versions, reasons, sources map[string]string, logf EnumerationLogger) map[string]string {
