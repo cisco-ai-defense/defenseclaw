@@ -348,35 +348,38 @@ func TestRequireSandboxClaudeAlertVisibleOnFirstPrompt(t *testing.T) {
 
 func TestRequireSandboxAlertSessionExpires(t *testing.T) {
 	s := &requireSandboxAlertSessions{}
-	if !s.first("caller", "claudecode", "session", "no_docker", "") ||
-		s.first("caller", "claudecode", "session", "no_docker", "") {
-		t.Fatal("the current session should receive one alert")
+	if notice, record := s.first("caller", "claudecode", "session", "no_docker", ""); !notice || !record {
+		t.Fatal("the current session should receive a notice and administrator record")
 	}
-	if !s.first("caller", "claudecode", "session", sandboxAccountBusyCode, "sandbox-holder") {
-		t.Fatal("a changed reason and verified holder should receive a new alert")
+	if notice, record := s.first("caller", "claudecode", "session", "no_docker", ""); notice || record {
+		t.Fatal("the same reason and holder should not repeat a notice or record")
 	}
-	if !s.first("caller", "claudecode", "session", sandboxAccountBusyCode, "new-holder") {
-		t.Fatal("a changed verified holder should receive a new alert")
+	if notice, record := s.first("caller", "claudecode", "session", sandboxAccountBusyCode, "sandbox-holder"); notice || !record {
+		t.Fatal("a changed reason and holder should receive only a new administrator record")
+	}
+	if notice, record := s.first("caller", "claudecode", "session", sandboxAccountBusyCode, "new-holder"); notice || !record {
+		t.Fatal("a changed verified holder should receive only a new administrator record")
 	}
 	s.Lock()
-	s.seen[requireSandboxAlertKey("caller", "claudecode", "session", "no_docker", "")] = time.Now().Add(-25 * time.Hour)
+	s.seen[requireSandboxAlertKey("notice", "caller", "claudecode", "session")] = time.Now().Add(-25 * time.Hour)
+	s.seen[requireSandboxAlertKey("record", "caller", "claudecode", "session", "no_docker", "")] = time.Now().Add(-25 * time.Hour)
 	s.Unlock()
-	if !s.first("caller", "claudecode", "session", "no_docker", "") {
+	if notice, record := s.first("caller", "claudecode", "session", "no_docker", ""); !notice || !record {
 		t.Fatal("a reused session id hid the next day's alert")
 	}
 }
 
 func TestRequireSandboxAlertSessionCapacityKeepsLiveKeys(t *testing.T) {
 	s := &requireSandboxAlertSessions{}
-	if !s.first("caller", "codex", "original", "no_docker", "") {
+	if notice, record := s.first("caller", "codex", "original", "no_docker", ""); !notice || !record {
 		t.Fatal("first alert was suppressed")
 	}
 	for i := 0; i < 4096; i++ {
-		if !s.first("caller", "codex", fmt.Sprintf("other-%d", i), "no_docker", "") {
+		if notice, record := s.first("caller", "codex", fmt.Sprintf("other-%d", i), "no_docker", ""); !notice || !record {
 			t.Fatalf("new session %d was suppressed", i)
 		}
 	}
-	if s.first("caller", "codex", "original", "no_docker", "") {
+	if notice, record := s.first("caller", "codex", "original", "no_docker", ""); notice || record {
 		t.Fatal("capacity reset repeated an alert within the same session")
 	}
 }
@@ -504,8 +507,9 @@ func TestRequireSandboxAlertReemitsWhenHolderBecomesKnown(t *testing.T) {
 	}
 	missing, busy = false, true
 	hook.body = strings.Replace(hook.body, `"tool_use_id":"u1"`, `"tool_use_id":"u2"`, 1)
-	if out := postRequireSandboxHook(t, api, hook, project, nil, nil); out["action"] != "allow" {
-		t.Fatalf("second alert = %v", out)
+	if out := postRequireSandboxHook(t, api, hook, project, nil, nil); out["action"] != "allow" ||
+		strings.Contains(fmt.Sprint(out), "your administrators were alerted") {
+		t.Fatalf("changed holder needs an administrator record but no second user notice: %v", out)
 	}
 	if len(records) != 2 || records[0].Reason != "no_docker" || records[1].Reason != sandboxAccountBusyCode ||
 		records[1].HolderAccount != "sandbox-holder" {
@@ -531,6 +535,39 @@ func TestRequireSandboxUnknownHolderAlertFollowsFloor(t *testing.T) {
 	refuse := postRequireSandboxHook(t, refuseAPI, hook, requireSandboxProject(t), nil, nil)
 	if refuse["action"] != "block" || !strings.Contains(fmt.Sprint(refuse), "holder cannot be verified") {
 		t.Fatalf("unverified occupied port under refuse floor = %v", refuse)
+	}
+}
+
+func TestRequireSandboxUnregisteredOccupiedPortFollowsAlertFloor(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesUsable)
+	oldHolder, oldRegistered := sandboxSlotHolder, sandboxSlotRegistered
+	sandboxSlotHolder = func(int) (int, bool) { return 5002, true }
+	sandboxSlotRegistered = func(*APIServer, int) (bool, error) { return false, nil }
+	t.Cleanup(func() { sandboxSlotHolder, sandboxSlotRegistered = oldHolder, oldRegistered })
+	oldRecord := recordRequireSandbox
+	var records []requireSandboxRecord
+	recordRequireSandbox = func(_ context.Context, _ *APIServer, rec requireSandboxRecord) { records = append(records, rec) }
+	t.Cleanup(func() { recordRequireSandbox = oldRecord })
+	hook := requireSandboxHooks[0]
+	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
+	out := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
+	if out["action"] != "allow" || len(records) != 1 || records[0].Reason != SandboxPortBusyReason ||
+		!records[0].Allowed || records[0].HolderAccount != "" {
+		t.Fatalf("unverified occupied port under alert floor = %v, records %+v", out, records)
+	}
+}
+
+func TestRequireSandboxRootGetsRootReasonBeforeSlotAdvice(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesUsable)
+	oldHolder, oldRegistered := sandboxSlotHolder, sandboxSlotRegistered
+	sandboxSlotHolder = func(int) (int, bool) { return 5002, true }
+	sandboxSlotRegistered = func(*APIServer, int) (bool, error) { return true, nil }
+	t.Cleanup(func() { sandboxSlotHolder, sandboxSlotRegistered = oldHolder, oldRegistered })
+	api, _ := requireSandboxTestAPI(t, "", "claudecode")
+	ctx := withManagedHookPeer(context.Background(), managedHookPeer{UID: 0, Name: "root"})
+	out := api.requireSandboxDecision(ctx, "claudecode", "UserPromptSubmit", "/p", "")
+	if out.Code != "root_account" || strings.Contains(out.Why, "holds this host's sandbox slot") {
+		t.Fatalf("root's unavailable reason should precede slot advice: %+v", out)
 	}
 }
 

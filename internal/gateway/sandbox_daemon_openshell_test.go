@@ -1266,6 +1266,27 @@ func TestSandboxDaemonReportsAccountBusyRefusals(t *testing.T) {
 	}
 }
 
+func TestDaemonBusySlotNamesThePortHolderAmongOtherManagedGateways(t *testing.T) {
+	r := newOpenShellRig(t, "linux")
+	r.holder = func(int) int { return 5002 }
+	cfg := filepath.Join(t.TempDir(), "gateway.toml")
+	r.o.hostProcs = func(context.Context) (string, error) {
+		return "5003 11 /usr/bin/openshell-gateway --config " + cfg + "\n" +
+			"5002 12 /usr/bin/openshell-gateway --config " + cfg + "\n", nil
+	}
+	stubSandboxAccountNow(t, func(uid int) (string, error) {
+		if uid == 5002 {
+			return "port-holder", nil
+		}
+		return "other-gateway", nil
+	})
+	_, err := r.o.ensureRunning(context.Background(), 18972, cfg)
+	if e := sandboxapi.AsError(err); e == nil || e.Detail != SandboxAccountBusyReason ||
+		!strings.Contains(e.Message, "Account port-holder holds") || strings.Contains(e.Message, "other-gateway") {
+		t.Fatalf("busy slot named the wrong managed gateway: %v", err)
+	}
+}
+
 // A daemon that exits with no sandbox running stops its setup-mode
 // OpenShell gateway; one with a sandbox running leaves it.
 func TestSandboxDaemonStopsIdleOpenShell(t *testing.T) {

@@ -565,7 +565,7 @@ func (o *accountOpenShell) Prepare(ctx context.Context, s sandboxrelay.DaemonSet
 // while the new one is free (GAP-0566). The gateways of the 1.0.1 upgrade
 // bridge share OpenShell's default namespace the same way, so they count
 // too (managedConfigs).
-func (o *accountOpenShell) otherAccountManagedGateway(ctx context.Context, cfg string) (int, bool) {
+func (o *accountOpenShell) otherAccountManagedGateway(ctx context.Context, cfg string, portHolder int) (int, bool) {
 	if o.hostProcs == nil || cfg == "" {
 		return 0, false
 	}
@@ -585,7 +585,8 @@ func (o *accountOpenShell) otherAccountManagedGateway(ctx context.Context, cfg s
 		if len(words) != 5 || filepath.Base(words[2]) != openshell.GatewayBinary || words[3] != "--config" || !configs[words[4]] {
 			continue
 		}
-		if uid, err := strconv.Atoi(words[0]); err == nil && uid != o.uid {
+		if uid, err := strconv.Atoi(words[0]); err == nil && uid != o.uid &&
+			(portHolder < 0 || uid == portHolder) {
 			return uid, true
 		}
 	}
@@ -594,13 +595,13 @@ func (o *accountOpenShell) otherAccountManagedGateway(ctx context.Context, cfg s
 
 // managedHolder confirms a managed gateway before calling a port listener
 // a sandbox-slot owner. An unrelated command can bind the same port.
-func (o *accountOpenShell) managedHolder(ctx context.Context, cfg string) (int, bool) {
-	return o.otherAccountManagedGateway(ctx, cfg)
+func (o *accountOpenShell) managedHolder(ctx context.Context, cfg string, portHolder int) (int, bool) {
+	return o.otherAccountManagedGateway(ctx, cfg, portHolder)
 }
 
 func (d *SandboxDaemon) managedHolder(ctx context.Context, s sandboxrelay.DaemonSettings, holder int) (int, bool) {
 	if o, ok := d.openShell.(*accountOpenShell); ok {
-		return o.managedHolder(ctx, s.Enterprise.GatewayConfigPath)
+		return o.managedHolder(ctx, s.Enterprise.GatewayConfigPath, holder)
 	}
 	// A fixture's fake OpenShell explicitly models the managed holder.
 	return holder, holder >= 0
@@ -649,12 +650,12 @@ func (o *accountOpenShell) ensureRunning(ctx context.Context, port int, cfg stri
 		if holder == o.uid {
 			return false, nil
 		}
-		if uid, managed := o.managedHolder(ctx, cfg); managed {
+		if uid, managed := o.managedHolder(ctx, cfg, holder); managed {
 			return false, accountBusyError(uid)
 		}
 		return false, gatewayPortBusyError(port, holder)
 	}
-	if holder, busy := o.otherAccountManagedGateway(ctx, cfg); busy {
+	if holder, busy := o.otherAccountManagedGateway(ctx, cfg, -1); busy {
 		// Keep the account name out of the daemon log. The caller-facing
 		// refusal names the holder when the account database resolves it.
 		o.logf("another account's managed OpenShell gateway runs: yours starts once it has stopped")
@@ -668,7 +669,7 @@ func (o *accountOpenShell) ensureRunning(ctx context.Context, port int, cfg stri
 		if holder, held := o.portHolder(port); held && holder != o.uid {
 			// Another account's gateway holds the port (its idle gateway
 			// had not stopped yet), so this account's could not bind it.
-			if uid, managed := o.managedHolder(ctx, cfg); managed {
+			if uid, managed := o.managedHolder(ctx, cfg, holder); managed {
 				return true, accountBusyError(uid)
 			}
 			return true, gatewayPortBusyError(port, holder)
@@ -693,7 +694,7 @@ func (o *accountOpenShell) ensureRunning(ctx context.Context, port int, cfg stri
 				o.logf("your OpenShell gateway listens on 127.0.0.1:%d", port)
 				return true, nil
 			}
-			if uid, managed := o.managedHolder(ctx, cfg); managed {
+			if uid, managed := o.managedHolder(ctx, cfg, holder); managed {
 				return true, accountBusyError(uid)
 			}
 			return true, gatewayPortBusyError(port, holder)

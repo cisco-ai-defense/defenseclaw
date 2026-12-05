@@ -306,22 +306,20 @@ func requireSandboxAlertKey(parts ...string) [sha256.Size]byte {
 	return key
 }
 
-// first returns true once per verified caller, connector, session, reason
-// and holder each day. A newly confirmed or changed holder needs a fresh
-// administrator record. Some hooks do not supply a session id; their
-// fallback is one notice per reason and holder each day.
+// first separately decides the user notice and administrator record. The
+// notice appears once per verified caller, connector and session; a changed
+// reason or holder creates a new administrator record in that session. Some
+// hooks have no session id, so their fallback is a day-scoped session.
 // Old entries are swept on a later alert, at most once per minute.
-func (s *requireSandboxAlertSessions) first(caller, connector, session, reason, holder string) bool {
+func (s *requireSandboxAlertSessions) first(caller, connector, session, reason, holder string) (notice, record bool) {
 	now := time.Now().UTC()
 	if session == "" {
 		session = "day:" + now.Format("2006-01-02")
 	}
-	key := requireSandboxAlertKey(caller, connector, session, reason, holder)
+	noticeKey := requireSandboxAlertKey("notice", caller, connector, session)
+	recordKey := requireSandboxAlertKey("record", caller, connector, session, reason, holder)
 	s.Lock()
 	defer s.Unlock()
-	if seen, ok := s.seen[key]; ok && now.Sub(seen) <= 24*time.Hour {
-		return false
-	}
 	if s.seen == nil {
 		s.seen = make(map[[sha256.Size]byte]time.Time)
 	}
@@ -336,8 +334,14 @@ func (s *requireSandboxAlertSessions) first(caller, connector, session, reason, 
 		}
 		s.lastSweep = now
 	}
-	s.seen[key] = now
-	return true
+	first := func(key [sha256.Size]byte) bool {
+		if seen, ok := s.seen[key]; ok && now.Sub(seen) <= 24*time.Hour {
+			return false
+		}
+		s.seen[key] = now
+		return true
+	}
+	return first(noticeKey), first(recordKey)
 }
 
 // refuses reports whether the outcome refuses the host run.
@@ -662,27 +666,31 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 			Message: word(sandboxapi.HostRunRefusedSubstrate(connectorName, surface, profile, floor.RequestAccess))}
 	}
 	uid, known := requestPeerUID(ctx)
-	if known && uid >= 0 {
+	if known && uid > 0 {
 		port := cfg.Enterprise.OpenShell.GatewayPort
 		if port == 0 {
 			port = config.DefaultEnterpriseOpenShellGatewayPort
 		}
 		holder, held := sandboxSlotHolder(port)
 		if held && holder != uid {
-			var registered bool
-			var err error
-			if holder < 0 {
-				holder, registered, err = sandboxSlotRegisteredOther(a, uid)
-			} else {
-				registered, err = sandboxSlotRegistered(a, holder)
-			}
-			if err != nil {
+			portBusy := func() requireSandboxOutcome {
 				why := "the sandbox gateway port is occupied, but its holder cannot be verified; ask your administrator to check the port"
 				if strings.TrimSpace(floor.WhenUnavailable) == config.OpenShellWhenUnavailableAlert {
 					return requireSandboxOutcome{Outcome: requireSandboxAlert, Why: why, Code: SandboxPortBusyReason, Profile: decision}
 				}
 				return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: why, Code: SandboxPortBusyReason, Profile: decision,
 					Message: word(sandboxapi.HostRunUnavailable(connectorName, why, SandboxPortBusyReason, floor.RequestAccess))}
+			}
+			hidden := holder < 0
+			var registered bool
+			var err error
+			if hidden {
+				holder, registered, err = sandboxSlotRegisteredOther(a, uid)
+			} else {
+				registered, err = sandboxSlotRegistered(a, holder)
+			}
+			if err != nil {
+				return portBusy()
 			}
 			if registered {
 				account := sandboxSlotAccountName(holder)
@@ -695,6 +703,15 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 				return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: why, Code: sandboxAccountBusyCode, Profile: decision,
 					HolderAccount: account, Recovery: recovery,
 					Message: word(sandboxapi.HostRunUnavailable(connectorName, why, sandboxAccountBusyCode, floor.RequestAccess))}
+			}
+			// An unseen listener can be the caller's own. Its active
+			// registration lets the normal required_for decision run.
+			own := false
+			if hidden {
+				own, err = sandboxSlotRegistered(a, uid)
+			}
+			if !own || err != nil {
+				return portBusy()
 			}
 		}
 	}

@@ -182,6 +182,47 @@ func TestManagedSandboxAccountBusyRefusalIsRecorded(t *testing.T) {
 	}
 }
 
+func TestManagedSandboxAccountBusyNamesGatewayVerifiedHolder(t *testing.T) {
+	oldHolder, oldRegistered := sandboxSlotHolder, sandboxSlotRegistered
+	t.Cleanup(func() { sandboxSlotHolder, sandboxSlotRegistered = oldHolder, oldRegistered })
+	sandboxSlotHolder = func(int) (int, bool) { return 5002, true }
+	sandboxSlotRegistered = func(_ *APIServer, uid int) (bool, error) { return uid == 5002, nil }
+	capture := &rematchCapture{}
+	logger := audit.NewLogger(nil)
+	logger.SetRuntimeV8Emitter(capture)
+	a := &APIServer{logger: logger}
+	reg := sandboxreg.Registration{UID: 5001, UserName: "caller", SubjectKey: "hmac-sha256:" + strings.Repeat("a", 64)}
+	emitSandboxDaemonEvent(context.Background(), a, reg, sandboxrelay.Event{Kind: sandboxrelay.EventAccountBusy, Time: time.Now()})
+	if capture.n != 1 {
+		t.Fatalf("account-busy records = %d, want 1", capture.n)
+	}
+	encoded, err := capture.record.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(encoded)
+	for _, want := range []string{`"defenseclaw.sandbox.slot.holder_account":"` + sandboxSlotAccountName(5002) + `"`,
+		`"defenseclaw.sandbox.slot.recovery":"Ask the account holding the slot to stop their sandboxes or use another host"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("verified holder record lacks %s: %s", want, s)
+		}
+	}
+	sandboxSlotRegistered = func(*APIServer, int) (bool, error) { return false, nil }
+	capture.n = 0
+	emitSandboxDaemonEvent(context.Background(), a, reg, sandboxrelay.Event{Kind: sandboxrelay.EventAccountBusy, Time: time.Now()})
+	if capture.n != 1 {
+		t.Fatalf("unconfirmed account-busy records = %d, want 1", capture.n)
+	}
+	encoded, err = capture.record.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), `"defenseclaw.sandbox.slot.holder_account"`) ||
+		strings.Contains(string(encoded), `"defenseclaw.sandbox.slot.recovery"`) {
+		t.Fatal("unconfirmed port holder was named in the administrator record")
+	}
+}
+
 // GAP-0677: the daemon's foreign-container event names the container's
 // image, and the record the gateway makes of it keeps it, so the alert says
 // which image runs the agent.

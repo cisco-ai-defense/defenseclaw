@@ -1240,11 +1240,14 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			if caller == "" {
 				caller = userName
 			}
-			sandboxGate.Notice = a.requireSandboxAlerts.first(caller, config.NormalizeConnectorName(connectorName),
+			var record bool
+			sandboxGate.Notice, record = a.requireSandboxAlerts.first(caller, config.NormalizeConnectorName(connectorName),
 				firstNonEmpty(req.SessionID, req.RootSessionID, req.AgentID), sandboxGate.Code, sandboxGate.HolderAccount)
+			if record {
+				a.requireSandboxEmit(ctx, connectorName, sandboxGate)
+			}
 		}
 		if sandboxGate.Notice && (resp.Action == "allow" || resp.Action == "alert") {
-			a.requireSandboxEmit(ctx, connectorName, sandboxGate)
 			notice := "DefenseClaw: this session is running outside your organization's sandbox requirement because " +
 				strings.TrimRight(sandboxGate.Why, ". ") + "; your administrators were alerted."
 			resp.AdditionalContext = strings.TrimSpace(resp.AdditionalContext + " " + notice)
