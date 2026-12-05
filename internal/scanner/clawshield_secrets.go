@@ -48,7 +48,7 @@ type csSecretRule struct {
 var csSecretRules = []csSecretRule{
 	// AWS
 	{id: "CS-SEC-AWS-KEY", provider: "aws", pattern: lazyregexp.New(`\bAKIA[0-9A-Z]{16}\b`), severity: SeverityCritical, remediation: "Rotate the key and store in AWS Secrets Manager or environment variables"},
-	{id: "CS-SEC-AWS-SECRET", provider: "aws", pattern: lazyregexp.New(`(?i)(?:aws)?_?(?:secret)?_?(?:access)?_?key['":\s=]*[A-Za-z0-9/+=]{40}`), severity: SeverityCritical, remediation: "Rotate the secret and use IAM roles or environment variables"},
+	{id: "CS-SEC-AWS-SECRET", provider: "aws", pattern: lazyregexp.New(`(?i)\b(?:aws_)?secret_(?:access_)?key\b['":\s=]*[A-Za-z0-9/+=]{40}\b`), severity: SeverityCritical, remediation: "Rotate the secret and use IAM roles or environment variables"},
 	{id: "CS-SEC-AWS-SESSION", provider: "aws", pattern: lazyregexp.New(`(?i)aws_session_token['":\s=]*[A-Za-z0-9/+=]{100,}`), severity: SeverityCritical, remediation: "Session tokens are short-lived; rotate immediately and audit access"},
 	{id: "CS-SEC-AWS-ARN", provider: "aws", pattern: lazyregexp.New(`\barn:aws:[a-z0-9\-]+:[a-z0-9\-]*:[0-9]{12}:[a-zA-Z0-9\-_/:.]+\b`), severity: SeverityMedium, remediation: "Avoid hardcoding ARNs; use configuration or IAM roles"},
 

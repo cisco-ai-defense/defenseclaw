@@ -42,3 +42,28 @@ func TestClawShieldSecretsScanContentMatchesInMemoryBytes(t *testing.T) {
 		t.Fatalf("clean content produced %d findings", len(got))
 	}
 }
+
+func TestClawShieldAWSSecretRequiresKeyName(t *testing.T) {
+	s := NewClawShieldSecretsScanner()
+	value := strings.Repeat("Q7", 20)
+	for _, content := range []string{
+		`"integrity": "sha512-` + value + `"`,
+		`"integrity": "sha512-` + strings.Repeat("z", 24) + "key" + value + `"`,
+	} {
+		for _, finding := range s.ScanContent("package-lock.json", []byte(content)) {
+			if finding.RuleID == "CS-SEC-AWS-SECRET" {
+				t.Fatalf("integrity hash flagged as AWS secret: %q", content)
+			}
+		}
+	}
+	for _, name := range []string{"aws_secret_access_key", "secret_access_key"} {
+		findings := s.ScanContent("config.ini", []byte(name+"="+value+"\n"))
+		found := false
+		for _, finding := range findings {
+			found = found || finding.RuleID == "CS-SEC-AWS-SECRET"
+		}
+		if !found {
+			t.Fatalf("labeled AWS secret %q not found", name)
+		}
+	}
+}
