@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/compile"
 )
 
 func TestBoxLayoutKeepsAgentAndPrivateStateOutsideTrustedView(t *testing.T) {
@@ -67,5 +69,49 @@ func TestBoxLayoutRefusesLinkedOrPublicRoot(t *testing.T) {
 				t.Fatalf("unsafe Box root got a sandbox: %v", err)
 			}
 		})
+	}
+}
+
+func TestBoxRenderedFilesStayPrivateAndRefuseLinkedReplacement(t *testing.T) {
+	store := testRecordStore(t)
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "bx-000000000001"
+	layout, err := r.prepareLayout(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := compile.Rendered{TOML: "[box]\n", Policy: "permit true\n"}
+	if err := r.writeRendered(id, first); err != nil {
+		t.Fatal(err)
+	}
+	policy := filepath.Join(layout.Private, "policy.dw")
+	config := filepath.Join(layout.Private, "box.toml")
+	for _, path := range []string{policy, config} {
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+			t.Fatalf("rendered file %s is not private: %v, %v", filepath.Base(path), info, err)
+		}
+	}
+	outside := filepath.Join(store.dataDir, "outside")
+	if err := os.WriteFile(outside, []byte("untouched"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(config); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, config); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.writeRendered(id, compile.Rendered{TOML: "changed", Policy: "changed"}); err == nil {
+		t.Fatal("linked Box config was accepted")
+	}
+	if got, err := os.ReadFile(policy); err != nil || string(got) != first.Policy {
+		t.Fatalf("linked refusal changed policy: %v", err)
+	}
+	if got, err := os.ReadFile(outside); err != nil || string(got) != "untouched" {
+		t.Fatalf("linked refusal changed outside file: %v", err)
 	}
 }
