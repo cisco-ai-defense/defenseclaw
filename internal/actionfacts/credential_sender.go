@@ -277,7 +277,11 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 		if cwd, changed := cwdBefore(facts, sender.CommandID); changed {
 			scoped.CWD, moved = cwd, true
 		}
-		var ordinaryCurlFiles []string
+		// Keep the directory used to classify each ordinary source. An
+		// unprojected sender has no command ID, so scoped.CWD may include a
+		// later cd that did not affect the upload.
+		type curlSourceRef struct{ word, cwd, resolved string }
+		var ordinaryCurlFiles []curlSourceRef
 		if sender.CommandID == 0 && sender.Origin == SenderUnprojected &&
 			(sender.Program == "curl" || sender.Program == "wget") {
 			// A wrapper can leave the upload in the sender reader's unprojected
@@ -298,7 +302,7 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 				}
 				for _, file := range files {
 					if ordinaryCurlCacheSource(file, cwd, facts.ActiveHome) {
-						ordinaryCurlFiles = append(ordinaryCurlFiles, file)
+						ordinaryCurlFiles = append(ordinaryCurlFiles, curlSourceRef{word: file, cwd: cwd})
 					} else if credentialMayHold(file, cwd, facts.ActiveHome) {
 						reason = CredentialSenderDirectory
 					}
@@ -327,13 +331,33 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 		if sender.Program == "scp" && remoteOperandCount(sender.Operands) >= 2 {
 			exact = true // scp -3: the file goes through the local host to a second remote
 		}
+		if sender.Program == "curl" && sender.CommandID != 0 && exact {
+			// The path projection knows the child's actual directory under
+			// env -C and sudo -D. cwdBefore only follows shell cd, so it must
+			// not override a resolved file-source path from that child.
+			if files, known := uploadOptionFiles(command); known {
+				for _, file := range files {
+					for _, source := range facts.Paths {
+						if source.CommandID == sender.CommandID && source.Access == PathAccessRead &&
+							source.Value == file && credentialPathOperand(source.Resolved, "", facts.ActiveHome) {
+							return CredentialSenderFile
+						}
+					}
+				}
+			}
+		}
 		if sender.Program == "curl" {
 			// A static file source in the Kubernetes HTTP cache is not a
 			// credential-folder transfer. Other files below a credential
 			// folder may hold credentials even when named statically.
 			for _, source := range StaticCurlUploadFileSources(command) {
-				if ordinaryCurlCacheSource(source.Path, scoped.CWD, facts.ActiveHome) {
-					ordinaryCurlFiles = append(ordinaryCurlFiles, source.Path)
+				resolved := resolvedCurlUploadSource(facts, sender.CommandID, source.Path)
+				classified := source.Path
+				if resolved != "" {
+					classified = resolved
+				}
+				if ordinaryCurlCacheSource(classified, scoped.CWD, facts.ActiveHome) {
+					ordinaryCurlFiles = append(ordinaryCurlFiles, curlSourceRef{source.Path, scoped.CWD, resolved})
 				}
 			}
 		}
@@ -344,8 +368,13 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 			// only to the file-source operands, never to support or TLS files.
 			if files, known := uploadOptionFiles(command); known {
 				for _, file := range files {
-					if ordinaryCurlCacheSource(file, scoped.CWD, facts.ActiveHome) {
-						ordinaryCurlFiles = append(ordinaryCurlFiles, file)
+					resolved := resolvedCurlUploadSource(facts, sender.CommandID, file)
+					classified := file
+					if resolved != "" {
+						classified = resolved
+					}
+					if ordinaryCurlCacheSource(classified, scoped.CWD, facts.ActiveHome) {
+						ordinaryCurlFiles = append(ordinaryCurlFiles, curlSourceRef{file, scoped.CWD, resolved})
 					}
 				}
 			}
@@ -355,7 +384,7 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 			files, _ := uploadOptionFiles(CommandFact{Program: program, Argv: argv})
 			for _, file := range files {
 				if ordinaryCurlCacheSource(file, scoped.CWD, facts.ActiveHome) {
-					ordinaryCurlFiles = append(ordinaryCurlFiles, file)
+					ordinaryCurlFiles = append(ordinaryCurlFiles, curlSourceRef{word: file, cwd: scoped.CWD})
 				} else if credentialMayHold(file, scoped.CWD, facts.ActiveHome) {
 					reason = CredentialSenderDirectory
 				}
@@ -370,7 +399,7 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 			files, _ := uploadOptionFiles(CommandFact{Program: "curl", Argv: operands[3:]})
 			for _, file := range files {
 				if ordinaryCurlCacheSource(file, scoped.CWD, facts.ActiveHome) {
-					ordinaryCurlFiles = append(ordinaryCurlFiles, file)
+					ordinaryCurlFiles = append(ordinaryCurlFiles, curlSourceRef{word: file, cwd: scoped.CWD})
 				}
 			}
 		}
@@ -382,20 +411,24 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 			}
 			ordinarySource := false
 			for _, source := range ordinaryCurlFiles {
-				if sameCurlSourceOperand(source, operand, scoped.CWD, facts.ActiveHome) {
+				if sameCurlSourceOperand(source.word, operand, source.cwd, facts.ActiveHome) {
 					ordinarySource = true
 					break
 				}
 			}
 			if !ordinarySource && sender.Program == "curl" && sender.CommandID == 0 &&
-				sender.Origin == SenderUnprojected {
+				sender.Origin == SenderUnprojected &&
+				(strings.HasPrefix(operand, "/") || strings.HasPrefix(operand, "~/") ||
+					strings.HasPrefix(operand, "$HOME/") || strings.HasPrefix(operand, "${HOME}/") ||
+					len(operand) > 2 && operand[1] == ':') {
 				// The sender reader's curl option table has already reduced
 				// the unprojected call to its file-source operands. A runner
-				// such as runuser has no exact child, but the shell expanded
-				// this static cache path before starting that runner.
+				// such as runuser has no exact child. Only a cwd-independent
+				// spelling can receive an ordinary-cache excuse here: env -C,
+				// sudo -D and sudo -i may run a relative source elsewhere.
 				ordinarySource = ordinaryCurlCacheSource(operand, scoped.CWD, facts.ActiveHome)
 				if ordinarySource {
-					ordinaryCurlFiles = append(ordinaryCurlFiles, operand)
+					ordinaryCurlFiles = append(ordinaryCurlFiles, curlSourceRef{word: operand, cwd: scoped.CWD})
 				}
 			}
 			if !ordinarySource && credentialMayHold(operand, scoped.CWD, facts.ActiveHome) {
@@ -432,13 +465,28 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 		// proved. An earlier write whose argv is incomplete may have copied
 		// credential data into that exact file before the upload.
 		for _, source := range ordinaryCurlFiles {
-			if unprovedWriteToCurlSource(facts, sender.CommandID, source, scoped.CWD) {
+			writerSource := source.word
+			if source.resolved != "" {
+				writerSource = source.resolved
+			}
+			if unprovedWriteToCurlSource(facts, sender.CommandID, writerSource, source.cwd) {
 				reason = CredentialSenderDirectory
 				break
 			}
 		}
 	}
 	return reason
+}
+
+func resolvedCurlUploadSource(facts Facts, commandID int64, word string) string {
+	for _, source := range facts.Paths {
+		if source.CommandID == commandID && source.Access == PathAccessRead &&
+			source.Value == word && (strings.HasPrefix(source.Resolved, "/") ||
+			len(source.Resolved) > 2 && source.Resolved[1] == ':') {
+			return source.Resolved
+		}
+	}
+	return ""
 }
 
 func unprovedWriteToCurlSource(facts Facts, senderID int64, source, cwd string) bool {
@@ -470,8 +518,12 @@ func unprovedWriteToCurlSource(facts Facts, senderID int64, source, cwd string) 
 	}
 	writers := make(map[int64]struct{})
 	for _, candidate := range facts.Paths {
-		matchesSource := candidate.Normalized == literal
-		if !matchesSource && len(candidate.Normalized) > 2 && candidate.Normalized[1] == ':' {
+		candidatePath := candidate.Normalized
+		if !strings.HasPrefix(candidatePath, "/") && strings.HasPrefix(candidate.Resolved, "/") {
+			candidatePath = candidate.Resolved
+		}
+		matchesSource := candidatePath == literal
+		if !matchesSource && len(candidatePath) > 2 && candidatePath[1] == ':' {
 			// Git Bash may keep the drive in a path fact even though the
 			// sender's canonical source omits it. Keep the drive identity
 			// and use Windows filename comparison for that spelling.
@@ -480,8 +532,8 @@ func unprovedWriteToCurlSource(facts Facts, senderID int64, source, cwd string) 
 				volume = source
 			}
 			matchesSource = len(volume) > 2 && volume[1] == ':' &&
-				strings.EqualFold(candidate.Normalized[:2], volume[:2]) &&
-				strings.EqualFold(candidate.Normalized[2:], literal)
+				strings.EqualFold(candidatePath[:2], volume[:2]) &&
+				strings.EqualFold(candidatePath[2:], literal)
 		}
 		if candidate.Access != PathAccessWrite && candidate.Access != PathAccessAppend ||
 			!matchesSource || candidate.CommandID == senderID {
