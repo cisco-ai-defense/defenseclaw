@@ -158,12 +158,16 @@ func PowerShellPOSIXSources(facts Facts) []PowerShellPOSIXSource {
 }
 
 // PowerShellPOSIXNeedsWindowsReading identifies a native shell launch whose
-// Windows interpretation adds a source or a drive-mounted read to the
-// ordinary POSIX reading. A drive-mounted write remains in the complete
-// POSIX reading on a Codex Bash route, preserving its command-rule grade.
+// Windows interpretation adds a source or a WSL-mounted read to the ordinary
+// POSIX reading. A native POSIX credential path may have been expanded from
+// tilde into a Windows drive path; it remains in the complete POSIX reading.
 func PowerShellPOSIXNeedsWindowsReading(facts Facts) bool {
 	for _, source := range PowerShellPOSIXSources(facts) {
 		if source.PriorWrite || source.Path != "" {
+			return true
+		}
+		if source.BodyKnown && source.WSLCapable && strings.Contains(source.Body, "/mnt/") &&
+			len(WSLDriveBodyTwins(source.Body, facts.ActiveHome)) > 0 {
 			return true
 		}
 	}
@@ -172,13 +176,6 @@ func PowerShellPOSIXNeedsWindowsReading(facts Facts) bool {
 	for _, candidate := range facts.Paths {
 		if candidate.Access != PathAccessRead {
 			continue
-		}
-		windowsDrive := len(candidate.Value) >= 3 &&
-			(candidate.Value[0] >= 'A' && candidate.Value[0] <= 'Z' || candidate.Value[0] >= 'a' && candidate.Value[0] <= 'z') &&
-			candidate.Value[1] == ':' && (candidate.Value[2] == '/' || candidate.Value[2] == '\\')
-		credentialFile := false
-		if windowsDrive {
-			_, credentialFile = MatchCredentialFileShape(candidate.Value)
 		}
 		wslMountedRead := false
 		if windowsHome {
@@ -189,7 +186,7 @@ func PowerShellPOSIXNeedsWindowsReading(facts Facts) bool {
 				}
 			}
 		}
-		if !credentialFile && !wslMountedRead {
+		if !wslMountedRead {
 			continue
 		}
 		for _, command := range facts.Commands {

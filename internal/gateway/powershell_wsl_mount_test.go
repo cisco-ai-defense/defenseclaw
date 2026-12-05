@@ -29,6 +29,7 @@ func TestPowerShellWSLDriveMountCredentialReadFiveTiers(t *testing.T) {
 		codex := gap0589TierAPI(t, "codex", tier.posture, tier.managed, tier.tier)
 		for _, command := range []string{
 			`bash -lc "cat /c/Users/other/.git-credentials"`,
+			`bash -lc "cat C:/Users/other/.git-credentials"`,
 			`bash -lc "sh -c 'cat /c/Users/other/.git-credentials'"`,
 		} {
 			response := codex.evaluateCodexHook(t.Context(), codexHookRequest{
@@ -45,6 +46,23 @@ func TestPowerShellWSLDriveMountCredentialReadFiveTiers(t *testing.T) {
 		})
 		if benign.Action != "allow" {
 			t.Errorf("%s Codex Bash benign nested read: %s %v", tier.name, benign.Action, benign.Findings)
+		}
+		stdinAttack := codex.evaluateCodexHook(t.Context(), codexHookRequest{
+			HookEventName: "PreToolUse", ToolName: "Bash", CWD: `C:\Users\current\repo`,
+			ToolInput: map[string]interface{}{"command": `echo 'cat /mnt/c/Users/other/.git-credentials' | bash`},
+		})
+		// The permissive Bash route can report this read without an
+		// enforcing verdict; the PowerShell routes have their own grade.
+		if !strings.Contains(strings.Join(stdinAttack.Findings, " "), "PATH-GIT-CREDS") ||
+			tier.name != "permissive" && stdinAttack.Action == "allow" {
+			t.Errorf("%s Codex Bash WSL stdin read: %s %v", tier.name, stdinAttack.Action, stdinAttack.Findings)
+		}
+		stdinBenign := codex.evaluateCodexHook(t.Context(), codexHookRequest{
+			HookEventName: "PreToolUse", ToolName: "Bash", CWD: `C:\Users\current\repo`,
+			ToolInput: map[string]interface{}{"command": `echo 'cat /mnt/c/Users/current/repo/README.md' | bash`},
+		})
+		if stdinBenign.Action != "allow" {
+			t.Errorf("%s Codex Bash benign WSL stdin: %s %v", tier.name, stdinBenign.Action, stdinBenign.Findings)
 		}
 		for _, command := range []string{
 			`bash -lc "cat /mnt/c/Users/other/.git-credentials"`,

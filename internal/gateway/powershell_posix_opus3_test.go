@@ -161,6 +161,9 @@ func TestWindowsCodexBashLauncherPlacementKeepsPurePOSIX(t *testing.T) {
 		want          actionfacts.Dialect
 	}{
 		{"drive-mounted read keeps POSIX", `bash -c 'cat /c/Users/other/.git-credentials'`, ""},
+		{"home credential read keeps POSIX", `bash -lc 'cat ~/.aws/credentials'`, ""},
+		{"home credential copy keeps POSIX", `sh -c 'cp ~/.aws/credentials ./out'`, ""},
+		{"Windows drive credential read keeps POSIX", `bash -lc "cat C:/Users/other/.git-credentials"`, ""},
 		{"WSL drive-mounted read", `bash.exe -lc "cat /mnt/c/Users/other/.git-credentials"`, actionfacts.DialectPowerShell},
 		{"missing nested script", `bash -lc ./missing.sh`, actionfacts.DialectPowerShell},
 		{"ordinary status", `bash -lc 'git status'`, ""},

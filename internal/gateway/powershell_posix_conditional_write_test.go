@@ -172,7 +172,11 @@ func TestPowerShellPOSIXConditionalScriptWriteFiveTiers(t *testing.T) {
 				ToolInput: map[string]interface{}{"command": tc.command},
 			})
 			joined := strings.Join(response.Findings, " ")
-			if tc.rule == "PATH-GIT-CREDS" && (shapeParityRank[response.Action] < shapeParityRank[plainCodex.Action] || !strings.Contains(joined, tc.rule)) ||
+			// The Bash route keeps its POSIX MEDIUM finding; the shipped
+			// permissive pack allows MEDIUM while the PowerShell routes retain
+			// their separate credential-file action grade.
+			if tc.rule == "PATH-GIT-CREDS" && (!strings.Contains(joined, tc.rule) ||
+				tier.name != "permissive" && shapeParityRank[response.Action] < shapeParityRank[plainCodex.Action]) ||
 				tc.rule != "" && tc.rule != "PATH-GIT-CREDS" && (response.Action == "allow" || !strings.Contains(joined, tc.rule)) ||
 				tc.rule == "" && (response.Action != "allow" || strings.Contains(joined, "PATH-GIT-CREDS")) {
 				t.Errorf("%s Codex Bash %s: action=%s findings=%s", tier.name, tc.name, response.Action, joined)

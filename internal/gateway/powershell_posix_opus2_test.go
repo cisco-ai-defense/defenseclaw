@@ -99,6 +99,8 @@ func TestPowerShellPOSIXSourceAndPriorReadingFiveTiers(t *testing.T) {
 	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
 	det111SetFlavor(t, true, `C:\Users\current`)
+	// An existing host folder makes the absence of an older script definite.
+	benignScriptCWD := t.TempDir()
 	cases := []struct {
 		name, command, rule string
 	}{
@@ -123,7 +125,11 @@ func TestPowerShellPOSIXSourceAndPriorReadingFiveTiers(t *testing.T) {
 			plain, plainFindings := route.decide(t, api, `C:\Users\current\repo`, `Get-Content C:\Users\other\.git-credentials`)
 			direct, directFindings := route.decide(t, api, `C:\Users\current\repo`, `bash -c 'cat /c/Users/other/.git-credentials'`)
 			for _, tc := range cases {
-				got, findings := route.decide(t, api, `C:\Users\current\repo`, tc.command)
+				cwd := `C:\Users\current\repo`
+				if tc.name == "same-call script benign" {
+					cwd = benignScriptCWD
+				}
+				got, findings := route.decide(t, api, cwd, tc.command)
 				if tc.rule == "" {
 					if got != "allow" {
 						t.Errorf("%s %s %s: %s %v, want allow", tier.name, route.name, tc.name, got, findings)
@@ -146,9 +152,13 @@ func TestPowerShellPOSIXSourceAndPriorReadingFiveTiers(t *testing.T) {
 			}
 			plain, _ := copilotJoinPost(t, api, event, string(plainBody))
 			for _, tc := range cases {
+				cwd := `C:\Users\current\repo`
+				if tc.name == "same-call script benign" {
+					cwd = benignScriptCWD
+				}
 				body, err := json.Marshal(map[string]any{"hookName": event,
 					"sessionId": tier.name + event + tc.name, "timestamp": 1792671292481,
-					"cwd": `C:\Users\current\repo`, "toolName": "powershell",
+					"cwd": cwd, "toolName": "powershell",
 					"toolInput": map[string]any{"command": tc.command}, "permissionSuggestions": []any{}})
 				if err != nil {
 					t.Fatal(err)
