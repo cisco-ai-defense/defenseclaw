@@ -135,6 +135,26 @@ func TestBareGroupWithoutDomainRecordsAvoidsFalseAbsence(t *testing.T) {
 	}
 }
 
+func TestBareGroupWithoutVerifiedMacDomainWarnsBeforeDefaultProfile(t *testing.T) {
+	assignments := []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"tEaM"}}}}
+	subject := &profileSubject{Groups: []string{`CORP\Team`}}
+	if (&subjectGroups{list: subject.Groups, domains: groupDomainsOf(subject)}).has("team") {
+		t.Fatal("unverified Mac account domain selected a qualified group")
+	}
+	warnings := bareGroupDomainWarnings(assignments, subject, "darwin")
+	if len(warnings) != 1 || !strings.Contains(warnings[0], `CORP\\Team`) || !strings.Contains(warnings[0], "not verified") {
+		t.Fatalf("explain omitted the group this account could not select: %q", warnings)
+	}
+	status := bareGroupDomainWarnings(assignments, nil, "darwin")
+	if len(status) != 1 || !strings.Contains(status[0], "own domain is verified") {
+		t.Fatalf("status omitted the conditional bare-group warning: %q", status)
+	}
+	subject.AccountDomain = "CORP"
+	if warnings = bareGroupDomainWarnings(assignments, subject, "darwin"); len(warnings) != 0 {
+		t.Fatalf("verified own-domain group was warned as unmatched: %q", warnings)
+	}
+}
+
 func TestBareGroupWindowsSIDParity(t *testing.T) {
 	const sid = "S-1-5-21-4-5-6-5000"
 	assignments := []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}}}
@@ -157,7 +177,10 @@ func TestExplainGroupWarningsRefreshAndAgreeWithMatch(t *testing.T) {
 	profileGroupExists = func(context.Context, string) (bool, error) { return known, nil }
 	profileGroupQualifiedName = func(context.Context, string) string { return "" }
 	directoryCacheHealth = func() identityCacheHealth { return identityCacheHealth{} }
-	set := &guardrailProfileSet{assignments: []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}}}}
+	set := &guardrailProfileSet{assignments: []config.ProfileAssignment{
+		{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}},
+		{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"TeAm"}}},
+	}}
 	set.groupCheck.warnings = []string{`assignment 1: group "team" is not known to this host (renamed or deleted in the directory?), so it selects nobody`}
 	set.groupCheck.checked = true
 	set.groupCheck.checkedAt = time.Now()
@@ -169,7 +192,7 @@ func TestExplainGroupWarningsRefreshAndAgreeWithMatch(t *testing.T) {
 	known = false
 	decision := profileDecision{Match: profileMatchGroup, MatchedGroup: "team", Assignment: 1}
 	if got := profileExplainWarnings(set, decision, subject); slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "selects nobody") }) {
-		t.Fatalf("matched group was also reported as absent: %q", got)
+		t.Fatalf("matched group was also reported as absent in another assignment: %q", got)
 	}
 }
 
@@ -209,11 +232,11 @@ func TestFreshExplainGroupPassSharesStalledLookupAndDropsStaleNegative(t *testin
 	case <-time.After(time.Second):
 		t.Fatal("fresh group pass never began")
 	}
-	if got := <-first; len(got) != 0 {
-		t.Fatalf("timed-out fresh pass returned a stale negative: %q", got)
+	if got := <-first; len(got) != 1 || !strings.Contains(got[0], "did not finish") || strings.Contains(got[0], "not known") {
+		t.Fatalf("timed-out fresh pass hid incompleteness or returned a stale negative: %q", got)
 	}
-	if got := set.freshGroupWarnings(); len(got) != 0 {
-		t.Fatalf("shared stalled pass returned a stale negative: %q", got)
+	if got := set.freshGroupWarnings(); len(got) != 1 || !strings.Contains(got[0], "did not finish") || strings.Contains(got[0], "not known") {
+		t.Fatalf("shared stalled pass hid incompleteness or returned a stale negative: %q", got)
 	}
 	if got := lookups.Load(); got != 1 {
 		t.Fatalf("concurrent explains started %d uncancellable lookups, want one", got)
@@ -264,6 +287,29 @@ func TestFreshExplainReadsSIDTableWithoutDirectDirectoryLookup(t *testing.T) {
 				t.Fatalf("fresh explain bypassed the SID lookup lane %d times", got)
 			}
 		})
+	}
+}
+
+func TestFreshExplainChecksLiteralSIDStillNamesAGroup(t *testing.T) {
+	savedExists, savedQualify, savedHealth := profileGroupExists, profileGroupQualifiedName, directoryCacheHealth
+	t.Cleanup(func() {
+		profileGroupExists, profileGroupQualifiedName, directoryCacheHealth = savedExists, savedQualify, savedHealth
+	})
+	const sid = "S-1-5-21-4-5-6-5000"
+	var lookups atomic.Int32
+	profileGroupExists = func(_ context.Context, name string) (bool, error) {
+		if name != sid {
+			t.Errorf("unexpected group lookup %q", name)
+		}
+		lookups.Add(1)
+		return false, nil // deleted SID or a user SID, not a group
+	}
+	profileGroupQualifiedName = func(context.Context, string) string { return "" }
+	directoryCacheHealth = func() identityCacheHealth { return identityCacheHealth{} }
+	set := &guardrailProfileSet{assignments: []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{sid}}}}, groupSIDs: &profileGroupSIDs{}}
+	known, err := set.freshGroupExists(context.Background(), sid, profileGroupExists)
+	if err != nil || known || lookups.Load() != 1 {
+		t.Fatalf("literal SID was assumed to be an existing group: known=%v err=%v lookups=%d", known, err, lookups.Load())
 	}
 }
 

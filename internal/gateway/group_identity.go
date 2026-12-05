@@ -256,6 +256,15 @@ func verifiedGroupDomains(ctx context.Context, spoolDir string) []groupDomains {
 		if ctx.Err() != nil {
 			break
 		}
+		// Once another account has proved both spellings of this DNS
+		// domain, another directory lookup cannot add a spelling the
+		// matcher needs. A partial pair still needs a later account.
+		recordDNS := strings.TrimSuffix(strings.TrimSpace(record.Facts.Domain), ".")
+		if recordDNS != "" && slices.ContainsFunc(out, func(have groupDomains) bool {
+			return have.paired() && useridentity.EqualFold(have.dns, recordDNS)
+		}) {
+			continue
+		}
 		facts, _, ok := cached(record.Key)
 		if !ok {
 			var err error

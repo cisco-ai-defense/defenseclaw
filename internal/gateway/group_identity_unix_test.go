@@ -163,3 +163,47 @@ func TestBareGroupWarningUsesSingleVerifiedDomainSpelling(t *testing.T) {
 		t.Fatalf("warning check hid the trusted-domain respelling: %q", got)
 	}
 }
+
+func TestVerifiedGroupDomainsStopsAfterCompletePairButKeepsPartial(t *testing.T) {
+	now := time.Now().UTC()
+	dir := t.TempDir()
+	for _, uid := range []string{"94401611", "94401612", "94401613"} {
+		data, err := enterprisehooks.MarshalIdentitySpoolRecord(enterprisehooks.IdentitySpoolRecord{
+			Key: uid, User: "subject", UpdatedAt: now, SSSDDomain: "dclab.test",
+			Facts: useridentity.DirectoryFacts{Source: useridentity.SourceSSSD, Domain: "dclab.test",
+				Directory: useridentity.DirectoryActiveDirectory, ResolvedAt: now},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, uid+".json"), data, 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	validate, cached, lookup, holder := validateManagedGuardianAuthorization, cachedDirectoryFacts, profileExplainDirectoryFacts, profileExplainAccountName
+	t.Cleanup(func() {
+		validateManagedGuardianAuthorization, cachedDirectoryFacts, profileExplainDirectoryFacts, profileExplainAccountName = validate, cached, lookup, holder
+	})
+	validateManagedGuardianAuthorization = func(string, string) error { return nil }
+	profileExplainAccountName = func(string) (string, bool) { return "subject", true }
+	cachedDirectoryFacts = func(string) (useridentity.DirectoryFacts, time.Time, bool) {
+		return useridentity.DirectoryFacts{}, time.Time{}, false
+	}
+	lookups := 0
+	profileExplainDirectoryFacts = func(id string) (useridentity.DirectoryFacts, error) {
+		lookups++
+		facts := useridentity.DirectoryFacts{Source: useridentity.SourceSSSD, Domain: "dclab.test",
+			Directory: useridentity.DirectoryActiveDirectory, ResolvedAt: now}
+		if id == "94401612" {
+			facts.AccountDomain = "DCLAB"
+		}
+		if id == "94401613" {
+			return facts, errors.New("complete domain was looked up again")
+		}
+		return facts, nil
+	}
+	pairs := verifiedGroupDomains(context.Background(), dir)
+	if lookups != 2 || len(pairs) != 2 || pairs[0].netbios != "" || pairs[1].netbios != "DCLAB" {
+		t.Fatalf("partial domain was skipped or complete domain was rechecked: lookups=%d pairs=%+v", lookups, pairs)
+	}
+}

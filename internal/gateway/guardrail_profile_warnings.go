@@ -29,10 +29,28 @@ func profileExplainWarnings(set *guardrailProfileSet, decision profileDecision, 
 	if subject == nil || !subject.LookupFailed {
 		warnings = append(warnings, set.freshGroupWarnings()...)
 	}
+	warnings = append(warnings, bareGroupDomainWarnings(set.assignments, subject, runtime.GOOS)...)
 	if decision.Match == profileMatchGroup && decision.Assignment > 0 && decision.MatchedGroup != "" {
-		prefix := fmt.Sprintf("assignment %d: group %q ", decision.Assignment, decision.MatchedGroup)
+		matched := foldKey(decision.MatchedGroup)
+		prefixes := map[string]bool{fmt.Sprintf("assignment %d: group %q ", decision.Assignment, decision.MatchedGroup): true}
+		for i, assignment := range set.assignments {
+			for _, group := range assignment.Match.Groups {
+				group = norm.NFC.String(strings.TrimSpace(group))
+				if foldKey(group) == matched {
+					prefixes[fmt.Sprintf("assignment %d: group %q ", i+1, group)] = true
+				}
+			}
+		}
 		warnings = slices.DeleteFunc(warnings, func(warning string) bool {
-			return strings.HasPrefix(warning, prefix) && strings.Contains(warning, "selects nobody")
+			if !strings.Contains(warning, "selects nobody") {
+				return false
+			}
+			for prefix := range prefixes {
+				if strings.HasPrefix(warning, prefix) {
+					return true
+				}
+			}
+			return false
 		})
 	}
 	if subject != nil && subject.holderUnproven && decision.Refused == "" &&
@@ -87,21 +105,28 @@ func (set *guardrailProfileSet) freshGroupWarnings() []string {
 	}
 	exists, qualify := matcherFoldedGroupChecks(currentIdentitySpoolDir())
 	if set.groupSIDs != nil {
+		lookup := exists
 		exists = func(ctx context.Context, name string) (bool, error) {
-			if !profileGroupNeedsSID(name) && validSIDString(name) {
-				return true, nil
-			}
-			if sid, ok := set.groupSIDs.sid(name); ok && validSIDString(sid) {
-				return true, nil
-			}
-			if set.groupSIDs.unresolvedAny([]string{name}) {
-				return false, context.DeadlineExceeded // no definite absence; no direct LSA lookup
-			}
-			return false, nil // the SID table has a definite no-such-group answer
+			return set.freshGroupExists(ctx, name, lookup)
 		}
 	}
 	return set.groupWarningsPassWith(exists, qualify, bareGroupsDirectorySilent,
 		profileUserEntryUnmatched(), directoryCacheHealth, profileGroupCheckBudget, true)
+}
+
+// freshGroupExists reads named groups from the bounded SID lane. Literal SIDs
+// are not in that table: the platform must still prove they name live groups.
+func (set *guardrailProfileSet) freshGroupExists(ctx context.Context, name string, lookup func(context.Context, string) (bool, error)) (bool, error) {
+	if set.groupSIDs == nil || !profileGroupNeedsSID(name) {
+		return lookup(ctx, name)
+	}
+	if sid, ok := set.groupSIDs.sid(name); ok && validSIDString(sid) {
+		return true, nil
+	}
+	if set.groupSIDs.unresolvedAny([]string{name}) {
+		return false, context.DeadlineExceeded // no definite absence; no direct LSA lookup
+	}
+	return false, nil // the SID table has a definite no-such-group answer
 }
 
 // assignmentWarnings is the shared source for explain, list, status and
@@ -131,10 +156,44 @@ func (set *guardrailProfileSet) assignmentWarningsWithWait(checkGroups bool, wai
 // restart listed no unknown group while profile-explain named it (GAP-0830).
 func (set *guardrailProfileSet) healthProfileWarnings() []string {
 	warnings := set.assignmentWarningsWithWait(true, profileGroupCheckWait)
+	warnings = append(warnings, bareGroupDomainWarnings(set.assignments, nil, runtime.GOOS)...)
 	if runtime.GOOS == "linux" {
 		warnings = append(warnings, shortNameAssignmentWarnings(set.assignments, profileShortNameRecords())...)
 	}
 	return append(warnings, set.inertHILTWarnings()...)
+}
+
+// bareGroupDomainWarnings names the qualified groups a bare assignment cannot
+// select without the subject's own verified domain. Status has no subject, so
+// on macOS it warns about that condition instead of claiming every bare group
+// will select the directory group Open Directory can see on this host.
+func bareGroupDomainWarnings(assignments []config.ProfileAssignment, subject *profileSubject, platform string) []string {
+	if platform == "windows" || subject != nil && subject.LookupFailed {
+		return nil
+	}
+	var warnings []string
+	domains := groupDomainsOf(subject)
+	for i, assignment := range assignments {
+		for _, want := range assignment.Match.Groups {
+			if _, _, form := splitGroupName(want); form != groupNameBare || strings.TrimSpace(want) == "" {
+				continue
+			}
+			if subject == nil {
+				if platform == "darwin" {
+					warnings = append(warnings, fmt.Sprintf("assignment %d: bare group %q selects a qualified directory group only when the account's own domain is verified; write the full group name for accounts whose domain cannot be verified", i+1, want))
+				}
+				continue
+			}
+			for _, have := range subject.Groups {
+				domain, name, form := splitGroupName(have)
+				if form == groupNameQualified && useridentity.EqualFold(name, want) && !domains.names(domain) {
+					warnings = append(warnings, fmt.Sprintf("assignment %d: bare group %q does not select this account's directory group %q because its domain is not verified as this account's own; write the full group name to select it", i+1, want, have))
+					break
+				}
+			}
+		}
+	}
+	return warnings
 }
 
 // profileShortNameRecords supplies verified guardian facts for the exact
@@ -490,7 +549,8 @@ func unnamedGroupsNote(subject *profileSubject, sids *profileGroupSIDs) string {
 // says once that it could not check that domain's groups (GAP-0255).
 
 const (
-	profileGroupCheckTTL = time.Minute
+	freshGroupCheckIncomplete = "group check did not finish within its time limit; rerun profile explain to check group and user entries"
+	profileGroupCheckTTL      = time.Minute
 	// profileGroupCheckRetry is how long a pass the directory did not answer
 	// in time is kept: a slow directory at gateway start or reload must not
 	// hide the warnings for the whole TTL (GAP-2434).
@@ -619,9 +679,12 @@ func (set *guardrailProfileSet) groupWarningsPassWith(exists func(context.Contex
 	running, checked := check.running, check.checked
 	out := append([]string(nil), check.warnings...)
 	check.mu.Unlock()
-	if !fresh && checked || running == nil || wait <= 0 {
+	if running == nil || !fresh && checked {
+		return out
+	}
+	if wait <= 0 {
 		if fresh {
-			return nil
+			return []string{freshGroupCheckIncomplete}
 		}
 		return out
 	}
@@ -634,7 +697,7 @@ func (set *guardrailProfileSet) groupWarningsPassWith(exists func(context.Contex
 	case <-timer.C:
 	}
 	if fresh && !finished {
-		return nil
+		return []string{freshGroupCheckIncomplete}
 	}
 	check.mu.Lock()
 	defer check.mu.Unlock()
