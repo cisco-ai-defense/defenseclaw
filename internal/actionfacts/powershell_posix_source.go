@@ -424,7 +424,14 @@ func powerShellPOSIXAmbiguousWriteTarget(facts Facts, command CommandFact, targe
 			return true
 		}
 		launch := path.Clean(strings.ReplaceAll(strings.ToLower(operand), `\`, "/"))
-		if clean == path.Dir(launch) {
+		launchFolder := path.Dir(launch)
+		folderMatch := clean == launchFolder || powerShellPOSIXSameScript(target, launchFolder, facts.CWD)
+		if command.ParentCommandID != 0 {
+			// The child may have changed its own folder without changing the
+			// later PowerShell launch. Equal folder names remain uncertain.
+			folderMatch = folderMatch || path.Base(clean) == path.Base(launchFolder)
+		}
+		if folderMatch {
 			for _, source := range facts.Paths {
 				if source.CommandID == command.ID && source.Access == PathAccessRead &&
 					powerShellPOSIXSameBase(source.Value, operand) {

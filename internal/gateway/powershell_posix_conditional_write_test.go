@@ -59,6 +59,11 @@ func TestPowerShellPOSIXConditionalScriptWriteFiveTiers(t *testing.T) {
 		{"preview benign twin", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials' -WhatIf; bash ./status.sh`, ""},
 		{"no clobber benign twin", `Out-File -FilePath ./status.sh -InputObject 'cat /c/Users/other/.git-credentials' -NoClobber; bash ./status.sh`, ""},
 	}
+	cases = append(cases,
+		struct{ name, command, rule string }{"absolute script folder destination", `Copy-Item C:\tools\run.sh ` + cwd + `/scripts; bash scripts/run.sh`, "UNREAD"},
+		struct{ name, command, rule string }{"absolute launched script after folder copy", `Copy-Item C:\tools\run.sh scripts; bash ` + cwd + `/scripts/run.sh`, "UNREAD"},
+		struct{ name, command, rule string }{"absolute script folder different source twin", `Copy-Item C:\tools\other.sh ` + cwd + `/scripts; bash scripts/run.sh`, ""},
+	)
 	for _, tier := range boundedTestTiers {
 		for _, route := range gap0589Routes {
 			api := gap0589TierAPI(t, route.connector, tier.posture, tier.managed, tier.tier)
