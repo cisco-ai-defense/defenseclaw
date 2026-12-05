@@ -151,3 +151,26 @@ func TestBoxAdmissionRefusesPolicyForcedCopyBeforeRecord(t *testing.T) {
 		})
 	}
 }
+
+func TestBoxAdmissionReportsHarnessRefusalBeforeCopyTransport(t *testing.T) {
+	store := testRecordStore(t)
+	cfg := config.DefaultConfig()
+	cfg.DataDir = store.dataDir
+	cfg.Sandbox.Enabled = true
+	cfg.Sandbox.Backend = sandboxbackend.Box
+	cfg.Sandbox.Admin.Runtimes = []string{sandboxbackend.Box}
+	cfg.Sandbox.Admin.AllowedHarnesses = []string{"codex"}
+	cfg.Sandbox.Workdir.Mode = config.OpenShellWorkdirCopy
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(),
+		LLM: &sandboxapi.LLMCredential{Profile: profiles.AnthropicID,
+			Credentials: map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}}}
+	_, err = r.admitCreate(context.Background(), cfg, req)
+	if !sandboxapi.IsCode(err, sandboxapi.CodeInvalid) || !strings.Contains(err.Error(), "harness") ||
+		strings.Contains(err.Error(), "workdir.mode") || r.Holds(req.Name) != backend.NotHeld {
+		t.Fatalf("forbidden harness was hidden by the copy transport refusal or reserved a name: %v", err)
+	}
+}
