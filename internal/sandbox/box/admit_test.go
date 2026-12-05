@@ -5,11 +5,15 @@ package box
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
@@ -87,6 +91,59 @@ func TestBoxCreateAdmissionUsesSharedPolicyAndFreshModel(t *testing.T) {
 			changed.Credentials = []sandboxapi.CredentialBinding{{Name: "CUSTOM_TOKEN", Value: "fixture-value"}}
 			if _, err := r.admitCreate(context.Background(), cfg, changed); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
 				t.Fatalf("Box accepted a custom credential binding: %v", err)
+			}
+		})
+	}
+}
+
+func TestBoxAdmissionRefusesPolicyForcedCopyBeforeRecord(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(*testing.T, *config.Config, string)
+	}{
+		{"managed", func(_ *testing.T, cfg *config.Config, _ string) {
+			cfg.DeploymentMode = "managed_enterprise"
+		}},
+		{"administrator", func(_ *testing.T, cfg *config.Config, _ string) {
+			no := false
+			cfg.Sandbox.Admin.AllowMount = &no
+		}},
+		{"configuration", func(_ *testing.T, cfg *config.Config, _ string) {
+			cfg.Sandbox.Workdir.Mode = config.OpenShellWorkdirCopy
+		}},
+		{"repository", func(t *testing.T, _ *config.Config, project string) {
+			path := filepath.Join(project, packs.RepoPolicyPath)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path,
+				[]byte("version: 1\nworkspace: {mode: copy}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := testRecordStore(t)
+			cfg := config.DefaultConfig()
+			cfg.DataDir = store.dataDir
+			cfg.Sandbox.Enabled = true
+			cfg.Sandbox.Backend = sandboxbackend.Box
+			cfg.Sandbox.Admin.Runtimes = []string{sandboxbackend.Box}
+			project := t.TempDir()
+			tc.set(t, cfg, project)
+			r, err := New(Options{DataDir: store.dataDir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: project,
+				LLM: &sandboxapi.LLMCredential{Profile: profiles.AnthropicID,
+					Credentials: map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}}}
+			if _, err := r.admitCreate(context.Background(), cfg, req); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) ||
+				!strings.Contains(err.Error(), "workdir.mode") {
+				t.Fatalf("policy-forced copy was not refused before a live mount: %v", err)
+			}
+			if r.Holds(req.Name) != backend.NotHeld {
+				t.Fatal("refused policy-forced copy reserved a Box name")
 			}
 		})
 	}

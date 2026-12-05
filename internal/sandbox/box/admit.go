@@ -112,6 +112,14 @@ func (r *Runtime) admitCreate(ctx context.Context, cfg *config.Config, req sandb
 	if fatal := packs.FirstFatal(violations); fatal != nil {
 		return createAdmission{}, sandboxapi.Errorf(sandboxapi.CodeInvalid, "%s", fatal.Error())
 	}
+	if eff.Workspace.Mode != config.OpenShellWorkdirMount {
+		origin := "the resolved policy"
+		if setting, ok := eff.Setting("workdir.mode"); ok && setting.Origin != "" {
+			origin = setting.Origin
+		}
+		return createAdmission{}, sandboxapi.Errorf(sandboxapi.CodeRuleUnenforceable,
+			"Box Preview cannot apply workdir.mode=%s from %s without a copy transport", eff.Workspace.Mode, origin)
+	}
 	if err := eff.Allow(packs.Action{Kind: packs.ActionHarness, Harness: harnessName}); err != nil {
 		return createAdmission{}, sandboxapi.Errorf(sandboxapi.CodeInvalid, "%s", err)
 	}
