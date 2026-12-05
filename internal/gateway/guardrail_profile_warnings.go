@@ -29,15 +29,19 @@ func profileExplainWarnings(set *guardrailProfileSet, decision profileDecision, 
 	if subject == nil || !subject.LookupFailed {
 		warnings = append(warnings, set.freshGroupWarnings()...)
 	}
-	warnings = append(warnings, bareGroupDomainWarnings(set.assignments, subject, runtime.GOOS)...)
+	if set != nil {
+		warnings = append(warnings, bareGroupDomainWarnings(set.assignments, subject, runtime.GOOS)...)
+	}
 	if decision.Match == profileMatchGroup && decision.Assignment > 0 && decision.MatchedGroup != "" {
 		matched := foldKey(decision.MatchedGroup)
 		prefixes := map[string]bool{fmt.Sprintf("assignment %d: group %q ", decision.Assignment, decision.MatchedGroup): true}
-		for i, assignment := range set.assignments {
-			for _, group := range assignment.Match.Groups {
-				group = norm.NFC.String(strings.TrimSpace(group))
-				if foldKey(group) == matched {
-					prefixes[fmt.Sprintf("assignment %d: group %q ", i+1, group)] = true
+		if set != nil {
+			for i, assignment := range set.assignments {
+				for _, group := range assignment.Match.Groups {
+					group = strings.TrimSpace(group)
+					if foldKey(group) == matched {
+						prefixes[fmt.Sprintf("assignment %d: group %q ", i+1, group)] = true
+					}
 				}
 			}
 		}
@@ -91,8 +95,8 @@ func profileExplainWarnings(set *guardrailProfileSet, decision profileDecision, 
 
 // freshGroupWarnings makes explain wait for a new bounded group pass. Passes
 // already in flight are shared, so concurrent explains cannot multiply
-// uncancellable directory calls. Windows reads the SID table the bounded
-// lookup lane maintains rather than starting LSA calls from explain.
+// uncancellable directory calls. Windows reads the SID table for named
+// groups; literal SIDs still need one bounded platform check.
 func (set *guardrailProfileSet) freshGroupWarnings() []string {
 	if set == nil {
 		return nil
@@ -111,7 +115,8 @@ func (set *guardrailProfileSet) freshGroupWarnings() []string {
 		}
 	}
 	return set.groupWarningsPassWith(exists, qualify, bareGroupsDirectorySilent,
-		profileUserEntryUnmatched(), directoryCacheHealth, profileGroupCheckBudget, true)
+		profileUserEntryUnmatched(), directoryCacheHealth,
+		profileGroupCheckBudget+min(time.Second, profileGroupCheckBudget/2), true)
 }
 
 // freshGroupExists reads named groups from the bounded SID lane. Literal SIDs
@@ -550,6 +555,10 @@ func unnamedGroupsNote(subject *profileSubject, sids *profileGroupSIDs) string {
 
 const (
 	freshGroupCheckIncomplete = "group check did not finish within its time limit; rerun profile explain to check group and user entries"
+	freshGroupCheckTooSoon    = "group check ran recently; rerun profile explain after a few seconds for a new group and user check"
+	// A user can request explain on the hook socket. Bound repeated fresh
+	// passes without returning the preceding pass's absence warnings.
+	profileGroupFreshInterval = 5 * time.Second
 	profileGroupCheckTTL      = time.Minute
 	// profileGroupCheckRetry is how long a pass the directory did not answer
 	// in time is kept: a slow directory at gateway start or reload must not
@@ -577,6 +586,7 @@ type profileGroupCheck struct {
 	mu        sync.Mutex
 	checked   bool
 	checkedAt time.Time
+	freshAt   time.Time
 	// keep is how long the last pass is kept: profileGroupCheckTTL, or
 	// profileGroupCheckRetry for a pass that ran out of time.
 	keep     time.Duration
@@ -632,9 +642,16 @@ func (set *guardrailProfileSet) groupWarningsPassWith(exists func(context.Contex
 		check.mu.Unlock()
 		return nil
 	}
+	if fresh && check.running == nil && !check.freshAt.IsZero() && time.Since(check.freshAt) < profileGroupFreshInterval {
+		check.mu.Unlock()
+		return []string{freshGroupCheckTooSoon}
+	}
 	if (fresh || !check.checked || time.Since(check.checkedAt) >= check.keep) && check.running == nil {
 		done := make(chan struct{})
 		check.running = done
+		if fresh {
+			check.freshAt = time.Now()
+		}
 		budget := profileGroupCheckBudget
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), budget)

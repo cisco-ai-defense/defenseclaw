@@ -190,9 +190,54 @@ func TestExplainGroupWarningsRefreshAndAgreeWithMatch(t *testing.T) {
 		t.Fatalf("explain reused a stale negative group pass: %q", got)
 	}
 	known = false
+	set.groupCheck.mu.Lock()
+	set.groupCheck.freshAt = time.Time{} // emulate a later explain after the rate interval
+	set.groupCheck.mu.Unlock()
 	decision := profileDecision{Match: profileMatchGroup, MatchedGroup: "team", Assignment: 1}
 	if got := profileExplainWarnings(set, decision, subject); slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "selects nobody") }) {
 		t.Fatalf("matched group was also reported as absent in another assignment: %q", got)
+	}
+}
+
+func TestFreshExplainRateLimitReturnsNoStaleAbsence(t *testing.T) {
+	savedExists, savedQualify, savedHealth := profileGroupExists, profileGroupQualifiedName, directoryCacheHealth
+	t.Cleanup(func() {
+		profileGroupExists, profileGroupQualifiedName, directoryCacheHealth = savedExists, savedQualify, savedHealth
+	})
+	var lookups atomic.Int32
+	profileGroupExists = func(context.Context, string) (bool, error) { lookups.Add(1); return true, nil }
+	profileGroupQualifiedName = func(context.Context, string) string { return "" }
+	directoryCacheHealth = func() identityCacheHealth { return identityCacheHealth{} }
+	set := &guardrailProfileSet{assignments: []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}}}}
+	if got := set.freshGroupWarnings(); len(got) != 0 {
+		t.Fatalf("first fresh group check: %q", got)
+	}
+	set.groupCheck.mu.Lock()
+	set.groupCheck.warnings = []string{`assignment 1: group "team" is not known, so it selects nobody`}
+	set.groupCheck.mu.Unlock()
+	if got := set.freshGroupWarnings(); len(got) != 1 || !strings.Contains(got[0], "ran recently") || strings.Contains(got[0], "not known") {
+		t.Fatalf("rate-limited explain returned stale absence: %q", got)
+	}
+	if got := lookups.Load(); got != 1 {
+		t.Fatalf("repeat explain started %d lookups within one interval", got)
+	}
+}
+
+func TestExplainMatchedGroupFiltersPrintedCombiningSpelling(t *testing.T) {
+	savedExists, savedQualify, savedHealth := profileGroupExists, profileGroupQualifiedName, directoryCacheHealth
+	t.Cleanup(func() {
+		profileGroupExists, profileGroupQualifiedName, directoryCacheHealth = savedExists, savedQualify, savedHealth
+	})
+	profileGroupExists = func(context.Context, string) (bool, error) { return false, nil }
+	profileGroupQualifiedName = func(context.Context, string) string { return "" }
+	directoryCacheHealth = func() identityCacheHealth { return identityCacheHealth{} }
+	set := &guardrailProfileSet{assignments: []config.ProfileAssignment{
+		{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"téam"}}},
+		{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"te\u0301am"}}},
+	}}
+	decision := profileDecision{Match: profileMatchGroup, MatchedGroup: "téam", Assignment: 1}
+	if got := profileExplainWarnings(set, decision, &profileSubject{}); slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "selects nobody") }) {
+		t.Fatalf("matched group was reported absent under a combining spelling: %q", got)
 	}
 }
 
