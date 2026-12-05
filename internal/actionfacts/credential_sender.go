@@ -561,7 +561,7 @@ func unprovedWriteToCurlSource(facts Facts, senderID int64, source, cwd string) 
 		if _, writes := writers[command.ID]; writes && !command.ArgvComplete {
 			return true
 		}
-		if incompleteCopyMayWriteCurlSource(command, facts.Paths, literal, facts.ActiveHome) {
+		if incompleteCopyMayWriteCurlSource(command, &facts, literal) {
 			return true
 		}
 	}
@@ -571,20 +571,44 @@ func unprovedWriteToCurlSource(facts Facts, senderID int64, source, cwd string) 
 // An unresolved copy source may become the uploaded cache file when its
 // destination is dynamic or names a containing directory. A known source
 // remains ordinary even when only its destination is unknown.
-func incompleteCopyMayWriteCurlSource(command CommandFact, paths []PathFact, source, home string) bool {
-	if command.ArgvComplete || len(command.Arguments) < 3 {
+func incompleteCopyMayWriteCurlSource(command CommandFact, facts *Facts, source string) bool {
+	if command.ArgvComplete || len(command.Arguments) < 2 {
 		return false
 	}
-	switch senderProgramName(command.Program) {
+	program := senderProgramName(command.Program)
+	switch program {
 	case "cp", "mv", "install", "ln":
 	default:
 		return false
 	}
+	if len(command.Arguments) < 3 && program != "ln" {
+		return false
+	}
+	home := facts.ActiveHome
 	words := make([]string, 0, len(command.Arguments)-1)
 	for _, argument := range command.Arguments[1:] {
 		words = append(words, argument.Value)
 	}
 	destination, attached, options := CopyOperandRoles(words)
+	if program == "ln" && attached == "" {
+		operand, count := -1, 0
+		for index := range words {
+			if !options[index] {
+				operand, count = index, count+1
+			}
+		}
+		if count == 1 && operand == destination && command.Arguments[operand+1].Expands {
+			writerCWD, _ := cwdBefore(*facts, command.ID)
+			root, placed := curlLiteralCWD(writerCWD)
+			if !placed {
+				return true
+			}
+			if len(home) > 2 && home[1] == ':' {
+				return strings.EqualFold(path.Clean(root), path.Dir(source))
+			}
+			return path.Clean(root) == path.Dir(source)
+		}
+	}
 	unknownSource := false
 	for index, argument := range command.Arguments[1:] {
 		if index != destination && !options[index] && argument.Expands {
@@ -601,26 +625,92 @@ func incompleteCopyMayWriteCurlSource(command CommandFact, paths []PathFact, sou
 	if attached != "" && strings.ContainsAny(attached, "$`*?[") {
 		return true
 	}
-	for _, candidate := range paths {
+	mayCarryTree := copyMayCarryDirectory(program, command.Arguments, options)
+	destinationMayHoldSource := func(directory string) bool {
+		directory = strings.ReplaceAll(directory, `\`, "/")
+		if len(directory) > 2 && directory[1] == ':' {
+			if len(home) <= 2 || home[1] != ':' || !strings.EqualFold(directory[:2], home[:2]) {
+				return false
+			}
+			directory = directory[2:]
+		}
+		if !strings.HasPrefix(directory, "/") {
+			return false
+		}
+		directory = path.Clean(directory)
+		parent := path.Dir(source)
+		same := parent == directory
+		ancestor := strings.HasPrefix(parent, directory+"/") || directory == "/" && strings.HasPrefix(parent, "/")
+		if len(home) > 2 && home[1] == ':' {
+			same = strings.EqualFold(parent, directory)
+			ancestor = len(parent) > len(directory) && parent[len(directory)] == '/' &&
+				strings.EqualFold(parent[:len(directory)], directory)
+			if directory == "/" {
+				ancestor = strings.HasPrefix(parent, "/")
+			}
+		}
+		return same || mayCarryTree && ancestor
+	}
+	for _, candidate := range facts.Paths {
 		if candidate.CommandID != command.ID || candidate.Access != PathAccessWrite {
 			continue
 		}
 		if candidate.unresolvedFolder && !strings.HasPrefix(candidate.Normalized, "/") {
 			return true
 		}
-		directory := strings.ReplaceAll(candidate.Resolved, `\`, "/")
+		directory := candidate.Resolved
 		if directory == "" {
-			directory = strings.ReplaceAll(candidate.Normalized, `\`, "/")
+			directory = candidate.Normalized
 		}
-		if len(directory) > 2 && directory[1] == ':' {
-			if len(home) <= 2 || home[1] != ':' || !strings.EqualFold(directory[:2], home[:2]) {
-				continue
-			}
-			directory = directory[2:]
-		}
-		directory = path.Clean(directory)
-		if path.Dir(source) == directory {
+		if destinationMayHoldSource(directory) {
 			return true
+		}
+	}
+	// An unknown link source has no target basename, so the link classifier
+	// cannot emit a destination path fact. An attached -t target can also lack
+	// one. Their static destination still bounds the write.
+	if program == "ln" && destination >= 0 && !command.Arguments[destination+1].Expands {
+		return destinationMayHoldSource(command.Arguments[destination+1].Value)
+	}
+	if destination < 0 && attached != "" {
+		return destinationMayHoldSource(attached)
+	}
+	return false
+}
+
+// A move may relocate a directory, and a link may expose one. Copy needs
+// recursive or symlink-preserving options to carry a nested file.
+func copyMayCarryDirectory(program string, arguments []ArgumentFact, options []bool) bool {
+	if program == "mv" || program == "ln" {
+		return true
+	}
+	if program != "cp" {
+		return false
+	}
+	for index, argument := range arguments[1:] {
+		if !options[index] {
+			continue
+		}
+		word := argument.Value
+		if strings.HasPrefix(word, "--") {
+			name, _, _ := strings.Cut(word[2:], "=")
+			for _, option := range []string{"recursive", "archive", "no-dereference"} {
+				if len(name) >= 3 && strings.HasPrefix(option, name) {
+					return true
+				}
+			}
+			continue
+		}
+		if len(word) < 2 || word[0] != '-' {
+			continue
+		}
+		for index := 1; index < len(word); index++ {
+			if strings.ContainsRune("rRaPdP", rune(word[index])) {
+				return true
+			}
+			if strings.ContainsRune("Smogt", rune(word[index])) {
+				break
+			}
 		}
 	}
 	return false
