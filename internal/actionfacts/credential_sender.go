@@ -507,10 +507,11 @@ func unprovedWriteToCurlSource(facts Facts, senderID int64, source, cwd string) 
 		literal = literal[2:]
 	}
 	if !strings.HasPrefix(literal, "/") {
-		if !strings.HasPrefix(cwd, "/") {
-			return false
+		base, placed := curlLiteralCWD(cwd)
+		if !placed {
+			return true // an ordinary relative source with no known root is unproved
 		}
-		literal = path.Join(cwd, literal)
+		literal = path.Join(base, literal)
 	}
 	literal = path.Clean(literal)
 	if !strings.EqualFold(literal, file) {
@@ -519,8 +520,10 @@ func unprovedWriteToCurlSource(facts Facts, senderID int64, source, cwd string) 
 	writers := make(map[int64]struct{})
 	for _, candidate := range facts.Paths {
 		candidatePath := candidate.Normalized
-		if !strings.HasPrefix(candidatePath, "/") && strings.HasPrefix(candidate.Resolved, "/") {
-			candidatePath = candidate.Resolved
+		resolved := strings.ReplaceAll(candidate.Resolved, `\`, "/")
+		if !strings.HasPrefix(candidatePath, "/") &&
+			(strings.HasPrefix(resolved, "/") || len(resolved) > 2 && resolved[1] == ':') {
+			candidatePath = resolved
 		}
 		matchesSource := candidatePath == literal
 		if !matchesSource && len(candidatePath) > 2 && candidatePath[1] == ':' {
@@ -556,6 +559,16 @@ func unprovedWriteToCurlSource(facts Facts, senderID int64, source, cwd string) 
 // HTTP cache. It is a file upload, not a credential-folder transfer; other
 // credential folders retain their conservative directory reading.
 func ordinaryCurlCacheSource(source, cwd, home string) bool {
+	// A relative path cannot receive the ordinary-file excuse from an
+	// unknown hook directory. senderOperandPath would otherwise place it
+	// below / and make /.kube/cache look proved.
+	if !strings.HasPrefix(source, "/") && !strings.HasPrefix(source, "~/") &&
+		!strings.HasPrefix(source, "$HOME/") && !strings.HasPrefix(source, "${HOME}/") &&
+		!(len(source) > 2 && source[1] == ':') {
+		if _, placed := curlLiteralCWD(cwd); !placed {
+			return false
+		}
+	}
 	file, ok := canonicalCurlSourcePath(source, cwd, home)
 	if !ok {
 		return false
@@ -572,6 +585,16 @@ func ordinaryCurlCacheSource(source, cwd, home string) bool {
 	// the ordinary-file reading; every other source keeps the folder guard.
 	return cachePath == "notes.txt" || strings.HasPrefix(cachePath, "discovery/") ||
 		strings.HasPrefix(cachePath, "http/")
+}
+
+// curlLiteralCWD removes a Windows drive from a known hook directory while
+// retaining case for file-identity checks against path facts.
+func curlLiteralCWD(cwd string) (string, bool) {
+	cwd = strings.ReplaceAll(cwd, `\`, "/")
+	if len(cwd) > 2 && cwd[1] == ':' {
+		cwd = cwd[2:]
+	}
+	return cwd, strings.HasPrefix(cwd, "/")
 }
 
 func canonicalCurlSourcePath(source, cwd, home string) (string, bool) {
