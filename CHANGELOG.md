@@ -8,6 +8,11 @@ for released versions and assets, and the
 [documentation website](https://cisco-ai-defense.github.io/defenseclaw/docs/)
 for current behavior.
 
+## [Unreleased] — 1.0.12
+
+### Added
+- **Settings and rules catalogs for a management console.** `schemas/config/catalog/` now holds a generated catalog of every config.yaml key (scope, the reason a bundle may not set it, the first release that reads it) and of every shipped rule (presets, protections, group, can-block class). A console no longer has to keep a hand copy that drifts from the schema and the packs. `make catalogs` regenerates them and `make check` fails when they are stale.
+
 ## [Unreleased] — 1.0.11
 
 DefenseClaw 1.0.11 follows 1.0.10. It is a fix release. It updates OpenShell to 0.1.9 and adds five config keys: `enterprise.openshell.allow_downgrade` for managed installs, `ai_discovery.include_skill_content_hashes` (on by default), the opt-ins `ai_discovery.include_skill_manifests` and `guardrail.include_hook_event_content` (off by default), and `substrate.bundles.oci` for Agent Substrate (Preview). It fixes how blocked tool calls end a streamed reply, Windows managed install, upgrade and uninstall, routing budgets and cost records, sandbox setup on macOS, and a set of smaller connector and CLI issues.

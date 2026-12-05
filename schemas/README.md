@@ -38,6 +38,8 @@ flowchart LR
 | `internal/observability/zz_generated_telemetry_*.go` (repo-root path, outside `schemas/`) | Generated runtime API and metadata | Typed family builders, IDs, catalog data, producer mappings, and builder fixtures |
 | Top-level `*.json` and `otel/*.schema.json` | Retained public v7 compatibility/reference contracts | Fixed-path, Draft 2020-12, producer-parity, fixture, and mirror checks where applicable; not v8 telemetry authoring sources |
 | `per-user-commands.json` | Hand-authored list of the per-user CLI top-level commands; `internal/cli/embed/per-user-commands.json` is its byte-for-byte copy | Managed Windows binary answers each listed command it does not serve; `cli/tests/test_managed_per_user_commands.py` pins it to the Python CLI command table; `scripts/check_schemas.py` checks the mirror |
+| `config/catalog/settings-catalog.json`, `rules-catalog.json` | Generated console catalogs (`make catalogs`) | Drift-checked by `make check-catalogs` inside `make check`; data documents, not JSON Schemas |
+| `config/catalog/settings-history.json` | Generated per release (`--record-release`) | First release whose schema has each key; the settings catalog reads it for `min_product_version` |
 | `registry-manifest.schema.json` | Registry manifest contract outside the v8 telemetry family registry | Runtime validation by the manifest loader |
 
 The compiler's logical artifact names use
@@ -76,6 +78,57 @@ make check-schemas
 `make _bundle-data` stages byte-identical install-time copies under
 `cli/defenseclaw/_data/config/v8/`. That tree is disposable package staging;
 the checked-in configuration authority remains under `schemas/config/v8/`.
+
+## Console catalogs
+
+A management console (such as the AI Defense control plane) ingests two catalogs per DefenseClaw
+release. Both are generated, sorted and deterministic; never edit them by hand.
+
+```sh
+make catalogs          # regenerate both
+make check-catalogs    # fail on drift (part of make check)
+```
+
+`config/catalog/settings-catalog.json` has one entry per config.yaml key of
+`config/v8/defenseclaw-config.schema.json`, flattened the way an editor needs
+it: a map is `<key>`, a list of objects is a key of kind `object_list` and its
+item fields are `[]`, and a discriminated list is `[kind=X]`. Each entry has:
+
+| Field | Meaning |
+|---|---|
+| `path`, `kind`, `type` | The key, its editor shape and its JSON Schema type |
+| `value_schema` | The subschema at the key, `$ref`s as written; resolve them against the catalog's top-level `$defs` (the schema's own) |
+| `default`, `enum`, `constraints`, `description` | From the schema |
+| `scope` | `machine`, `profile` (under `guardrail.profiles.<key>`) or `both` (a machine key with a profile form, named in `profile_path`) |
+| `profile_override` | `replace`, or `tighten_only` for profile routing and sandbox keys |
+| `locked_reason`, `locked_source` | Why a bundle never sets the key (`inline_secret`, `env_secret`, `pinned`, `device_identity`, `removed_in_v9`) and the code that enforces it; null when a bundle may set it |
+| `min_product_version` | The first release whose schema has the key, from `settings-history.json`; null for a key no release has yet |
+| `removed_in`, `deprecated`, `secret_reference` | Schema removal, deprecation, and whether the key names a credential |
+
+`config/catalog/rules-catalog.json` lists every rule of the built-in packs
+(`policies/guardrail/{default,strict,permissive}`) and the protections
+(`policies/guardrail-use-cases`): title, category, group
+(`policies/guardrail/rule-groups.yaml`), tags, surfaces, engine, platforms, the
+state in each preset, the protections that ship it, and a can-block class
+overall and per preset. The class comes from the rule definition and the
+gateway's code registries (`internal/gateway: RuleCodeOwnershipFor`), so it
+changes with the code. It also lists the packs, protections, groups and the
+read-only judge findings. The catalog carries no pattern or expression.
+
+Consumers key their own overlay (labels, sections, tiers) by `path` or `id`
+and keep one catalog per release. `_meta` names the schema digest, the
+generator version and, in a release build, the product version. A release
+build stamps the version and gives it to every key no recorded release has:
+
+```sh
+go run ./cmd/generate-config-catalogs --product-version X.Y.Z --out DIR
+```
+
+After a release, record its keys so later catalogs date them:
+
+```sh
+go run ./cmd/generate-config-catalogs --record-release X.Y.Z
+```
 
 ## Generated v8 telemetry workflow
 

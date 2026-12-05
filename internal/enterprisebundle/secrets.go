@@ -78,6 +78,16 @@ var configCredentialKeys = map[string]bool{
 	"access_key_credential": true, "secret_key_credential": true, "session_token_credential": true,
 }
 
+// IsConfigSecretKey reports whether a config.yaml key (its last path
+// segment) holds secret material that CheckInlineSecrets refuses as a
+// literal in a bundle.
+func IsConfigSecretKey(key string) bool { return configSecretKeys[configKey(key)] }
+
+// IsConfigCredentialKey reports whether a config.yaml key (its last path
+// segment) names an enterprise credential, which ConfigCredentials collects
+// for secret_refs.
+func IsConfigCredentialKey(key string) bool { return configCredentialKeys[configKey(key)] }
+
 // CheckInlineSecrets refuses (inline_secret) a bundle file that holds a
 // secret value: a private key or a credential secretshape recognises in any
 // file, or a value under a secret key (token, api_key, password, ...) of
