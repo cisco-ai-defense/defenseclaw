@@ -855,8 +855,10 @@ func actionExecPersistentlyRebindsOutput(file *syntax.File, home string, read *s
 func actionExecUnknownOutputBeforeRead(file *syntax.File, home string, readStart int) bool {
 	unknown := false
 	truthMayBeRebound := false
-	var scan func(syntax.Node, bool, bool)
-	scan = func(root syntax.Node, cutoff, foldTruth bool) {
+	functionBodies := make(map[string]*syntax.Stmt)
+	activeFunctions := make(map[string]bool)
+	var scan func(syntax.Node, bool)
+	scan = func(root syntax.Node, cutoff bool) {
 		syntax.Walk(root, func(node syntax.Node) bool {
 			if node == nil {
 				return true
@@ -871,9 +873,9 @@ func actionExecUnknownOutputBeforeRead(file *syntax.File, home string, readStart
 				// redefinition retains its plain dead-branch answer.
 				previouslyRebound := truthMayBeRebound
 				visit := func() {
-					scan(node.Loop, cutoff, foldTruth)
+					scan(node.Loop, cutoff)
 					for _, stmt := range node.Do {
-						scan(stmt, cutoff, foldTruth)
+						scan(stmt, cutoff)
 					}
 				}
 				visit()
@@ -885,10 +887,10 @@ func actionExecUnknownOutputBeforeRead(file *syntax.File, home string, readStart
 				previouslyRebound := truthMayBeRebound
 				visit := func() {
 					for _, stmt := range node.Cond {
-						scan(stmt, cutoff, foldTruth)
+						scan(stmt, cutoff)
 					}
 					for _, stmt := range node.Do {
-						scan(stmt, cutoff, foldTruth)
+						scan(stmt, cutoff)
 					}
 				}
 				visit()
@@ -897,30 +899,30 @@ func actionExecUnknownOutputBeforeRead(file *syntax.File, home string, readStart
 				}
 				return false
 			case *syntax.IfClause:
-				if foldTruth && !truthMayBeRebound {
+				if !truthMayBeRebound {
 					if truth, known := actionExecLiteralTruth(node.Cond, home); known {
 						for _, stmt := range node.Cond {
-							scan(stmt, cutoff, foldTruth)
+							scan(stmt, cutoff)
 						}
 						if truth {
 							for _, stmt := range node.Then {
-								scan(stmt, cutoff, foldTruth)
+								scan(stmt, cutoff)
 							}
 						} else if node.Else != nil {
-							scan(node.Else, cutoff, foldTruth)
+							scan(node.Else, cutoff)
 						}
 						return false
 					}
 				}
 			case *syntax.BinaryCmd:
 				if node.Op == syntax.Pipe || node.Op == syntax.PipeAll {
-					scan(node.Y, cutoff, foldTruth)
+					scan(node.Y, cutoff)
 					return false
 				}
-				if foldTruth && !truthMayBeRebound {
+				if !truthMayBeRebound {
 					if truth, known := actionExecLiteralTruth([]*syntax.Stmt{node.X}, home); known &&
 						(node.Op == syntax.AndStmt && !truth || node.Op == syntax.OrStmt && truth) {
-						scan(node.X, cutoff, foldTruth)
+						scan(node.X, cutoff)
 						return false
 					}
 				}
@@ -928,16 +930,22 @@ func actionExecUnknownOutputBeforeRead(file *syntax.File, home string, readStart
 				// The body expands with the earlier redirect, even when its
 				// source text follows the protected read.
 				if node.Hdoc != nil {
-					scan(node.Hdoc, false, foldTruth)
+					scan(node.Hdoc, false)
 				}
 			case *syntax.Subshell, *syntax.ProcSubst:
 				return false
 			case *syntax.FuncDecl:
-				if node.Name != nil && (node.Name.Value == "true" || node.Name.Value == "false" || node.Name.Value == ":" ||
-					node.Name.Value == "command" || node.Name.Value == "builtin" || node.Name.Value == "trap" ||
-					node.Name.Value == "alias" || node.Name.Value == "enable" || node.Name.Value == "eval" ||
-					node.Name.Value == "source") {
-					truthMayBeRebound = true
+				for _, name := range append([]*syntax.Lit{node.Name}, node.Names...) {
+					if name == nil {
+						continue
+					}
+					functionBodies[name.Value] = node.Body
+					if name.Value == "true" || name.Value == "false" || name.Value == ":" ||
+						name.Value == "command" || name.Value == "builtin" || name.Value == "trap" ||
+						name.Value == "alias" || name.Value == "enable" || name.Value == "eval" ||
+						name.Value == "source" {
+						truthMayBeRebound = true
+					}
 				}
 				return false
 			case *syntax.Stmt:
@@ -956,6 +964,19 @@ func actionExecUnknownOutputBeforeRead(file *syntax.File, home string, readStart
 				if actionExecTruthMayRebindCall(node, home) {
 					truthMayBeRebound = true
 				}
+				if len(node.Args) > 0 {
+					if name, fixed := StaticWord(node.Args[0], home); fixed {
+						if body := functionBodies[name]; body != nil {
+							if activeFunctions[name] {
+								unknown = true
+							} else {
+								activeFunctions[name] = true
+								scan(body, false)
+								delete(activeFunctions, name)
+							}
+						}
+					}
+				}
 			default:
 				if actionExecTruthMayRebindNode(node) {
 					truthMayBeRebound = true
@@ -964,7 +985,7 @@ func actionExecUnknownOutputBeforeRead(file *syntax.File, home string, readStart
 			return !unknown
 		})
 	}
-	scan(file, true, true)
+	scan(file, true)
 	return unknown
 }
 
