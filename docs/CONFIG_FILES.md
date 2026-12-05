@@ -16,5 +16,9 @@ Repository implementation authorities are:
 - [`../internal/envvars/registry.json`](../internal/envvars/registry.json) for
   every supported `DEFENSECLAW_*` environment variable.
 
+The generated settings and rules catalogs a management console ingests per
+release live in [`../schemas/config/catalog/`](../schemas/config/catalog/); see
+[`../schemas/README.md`](../schemas/README.md#console-catalogs).
+
 This file is a stable repository pointer, not a second operator configuration
 guide.
