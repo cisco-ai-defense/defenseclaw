@@ -22,8 +22,25 @@ type simpleIndirectRunFacts struct {
 func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 	declared := map[string]bool{}
 	integerNames := map[string]bool{}
+	namerefNames := map[string]bool{}
+	namerefTargets := map[string]map[string]bool{}
+	unboundNamerefs := map[string]bool{}
+	namerefDeclAssign := map[*syntax.Assign]bool{}
 	integerAssignments := []*syntax.Assign{}
+	integerReads := []string{}
+	parameterAssignments := []*syntax.ParamExp{}
+	quotedAssignments := []struct {
+		name, value string
+		word        *syntax.Word
+	}{}
+	wordLoops := []*syntax.WordIter{}
 	uncertain := false
+	addNamerefTarget := func(name, target string) {
+		if namerefTargets[name] == nil {
+			namerefTargets[name] = map[string]bool{}
+		}
+		namerefTargets[name][target] = true
+	}
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch typed := node.(type) {
 		case *syntax.FuncDecl:
@@ -42,6 +59,9 @@ func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 				uncertain = true
 			}
 			if typed.Name != nil && typed.Value != nil {
+				integerAssignments = append(integerAssignments, typed)
+			}
+			if typed.Name != nil && typed.Array != nil {
 				integerAssignments = append(integerAssignments, typed)
 			}
 			if typed.Name != nil && (strings.HasSuffix(typed.Name.Value, "_functions") ||
@@ -70,6 +90,21 @@ func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 				uncertain = true
 			}
 		case *syntax.ParamExp:
+			if typed.Exp != nil && (typed.Exp.Op == syntax.AssignUnset ||
+				typed.Exp.Op == syntax.AssignUnsetOrNull) {
+				parameterAssignments = append(parameterAssignments, typed)
+			}
+			indexedKeys := false
+			if index, ok := typed.Index.(*syntax.Word); ok {
+				value, static := simpleStaticWord(index, nil)
+				indexedKeys = static && (value == "@" || value == "*")
+			}
+			if typed.Excl && typed.Names == 0 && !indexedKeys &&
+				(typed.Param == nil || typed.Param.Value != "#") {
+				// ${!name} can dereference an indexed name whose subscript
+				// evaluates the name's value as arithmetic shell text.
+				uncertain = true
+			}
 			if typed.Index != nil && simpleArithmeticTextMayRun(typed.Index) ||
 				typed.Slice != nil &&
 					(typed.Slice.Offset != nil && simpleArithmeticTextMayRun(typed.Slice.Offset) ||
@@ -114,19 +149,95 @@ func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 					uncertain = true
 				}
 			}
+		case *syntax.WordIter:
+			if typed.Name != nil {
+				wordLoops = append(wordLoops, typed)
+			}
+		case *syntax.ForClause:
+			if typed.Select {
+				integerReads = append(integerReads, "REPLY")
+			}
 		case *syntax.DeclClause:
+			for _, arg := range typed.Args {
+				if arg.Name != nil || !arg.Naked || arg.Value == nil {
+					continue
+				}
+				word, static := simpleStaticWord(arg.Value, nil)
+				if !static {
+					uncertain = true
+					continue
+				}
+				name, value, hasValue := strings.Cut(word, "=")
+				if hasValue && simpleVariableName(name) {
+					quotedAssignments = append(quotedAssignments, struct {
+						name, value string
+						word        *syntax.Word
+					}{name, value, arg.Value})
+				} else if hasValue && strings.Contains(name, "[") &&
+					simpleSubscriptNameMayRun(arg.Value) {
+					uncertain = true
+				}
+			}
 			if typed.Variant != nil && (typed.Variant.Value == "declare" ||
 				typed.Variant.Value == "typeset" || typed.Variant.Value == "local") {
 				integer := false
+				nameref := false
 				for _, arg := range typed.Args {
 					if arg.Naked && arg.Value != nil {
 						option, known := simpleStaticWord(arg.Value, nil)
 						if known && strings.HasPrefix(option, "-") && strings.Contains(option, "i") {
 							integer = true
 						}
+						if known && strings.HasPrefix(option, "-") && strings.Contains(option, "n") {
+							nameref = true
+						}
 					}
 					if integer && arg.Name != nil {
 						integerNames[arg.Name.Value] = true
+					}
+					if nameref && arg.Name != nil && arg.Value != nil &&
+						simpleSubscriptNameMayRun(arg.Value) {
+						uncertain = true
+					}
+					if nameref && arg.Name != nil {
+						namerefNames[arg.Name.Value] = true
+						namerefDeclAssign[arg] = true
+						if arg.Value == nil {
+							unboundNamerefs[arg.Name.Value] = true
+						} else if target, static := simpleStaticWord(arg.Value, nil); static {
+							addNamerefTarget(arg.Name.Value, target)
+						}
+					}
+					if arg.Name == nil && arg.Naked && arg.Value != nil {
+						word, static := simpleStaticWord(arg.Value, nil)
+						if !static {
+							uncertain = true
+							continue
+						}
+						if strings.HasPrefix(word, "-") {
+							continue
+						}
+						name, value, hasValue := strings.Cut(word, "=")
+						if !simpleVariableName(name) {
+							continue
+						}
+						if integer {
+							integerNames[name] = true
+							if hasValue && strings.ContainsAny(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$`[") {
+								uncertain = true
+							}
+						}
+						if nameref {
+							namerefNames[name] = true
+							if !hasValue {
+								unboundNamerefs[name] = true
+							} else {
+								if simpleSubscriptNameMayRun(arg.Value) {
+									uncertain = true
+								}
+								addNamerefTarget(name, value)
+							}
+						}
 					}
 				}
 			}
@@ -219,8 +330,10 @@ func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 					if !known {
 						// An expanded option can become -vNAME. A later
 						// format word cannot change the target name.
-						uncertain = strings.HasPrefix(projectPOSIXWord(arg).staticPrefix, "-") ||
-							projectPOSIXWord(arg).staticPrefix == ""
+						prefix := projectPOSIXWord(arg).staticPrefix
+						if strings.HasPrefix(prefix, "-") || prefix == "" {
+							uncertain = true
+						}
 						break
 					}
 					if option == "--" || !strings.HasPrefix(option, "-") {
@@ -236,7 +349,12 @@ func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 							}
 							name, static = simpleStaticWord(args[i+1], nil)
 						}
-						uncertain = !static || strings.ContainsAny(name, "$`[")
+						if !static || strings.ContainsAny(name, "$`[") {
+							uncertain = true
+						}
+						if static {
+							integerReads = append(integerReads, name)
+						}
 						break
 					}
 				}
@@ -247,14 +365,75 @@ func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 						break
 					}
 				}
-			} else if program == "test" || program == "[" {
-				if len(args) >= 2 {
-					option, known := simpleStaticWord(args[0], nil)
-					if known && option == "-v" && simpleSubscriptNameMayRun(args[1]) {
+			} else if program == "read" {
+				if read, parsed := ParseReadCall(typed); parsed {
+					integerReads = append(integerReads, read.Names...)
+					for _, arg := range read.NameWords {
+						if simpleSubscriptNameMayRun(arg) {
+							uncertain = true
+						}
+						// Bash also accepts an indexed target, which inherits
+						// the array's integer flag.
+						if name, static := simpleStaticWord(arg, nil); static &&
+							strings.Contains(name, "[") && strings.HasSuffix(name, "]") {
+							integerReads = append(integerReads, name)
+						}
+					}
+				} else {
+					uncertain = true
+				}
+			} else if program == "getopts" {
+				integerReads = append(integerReads, "OPTARG")
+				nameAt := 1
+				if len(args) > 0 {
+					if option, static := simpleStaticWord(args[0], nil); static && option == "--" {
+						nameAt = 2
+					}
+				}
+				if len(args) > nameAt {
+					if target, static := simpleStaticWord(args[nameAt], nil); static {
+						integerReads = append(integerReads, target)
+					} else {
 						uncertain = true
 					}
 				}
+			} else if program == "test" || program == "[" {
+				for i, arg := range args {
+					option, known := simpleStaticWord(arg, nil)
+					if !known {
+						projection := projectPOSIXWord(arg)
+						numericSpecial := simpleNumericSpecialWord(arg)
+						many := false
+						syntax.Walk(arg, func(node syntax.Node) bool {
+							if param, ok := node.(*syntax.ParamExp); ok &&
+								(param.Param != nil && param.Param.Value == "@" || unmodeledIndexLit(param.Index) == "@") {
+								many = true
+							}
+							return true
+						})
+						if (projection.Quote == QuoteNone || many) && !numericSpecial {
+							uncertain = true
+						}
+					}
+					if known && option == "-v" && i+1 < len(args) &&
+						simpleSubscriptNameMayRun(args[i+1]) {
+						uncertain = true
+						break
+					}
+					if !known && i+1 < len(args) && simpleSubscriptNameMayRun(args[i+1]) {
+						prefix := projectPOSIXWord(arg).staticPrefix
+						if prefix == "" || strings.HasPrefix(prefix, "-") {
+							uncertain = true
+							break
+						}
+					}
+				}
 			} else if program == "mapfile" || program == "readarray" {
+				if mapfile, parsed := ParseMapfileCall(typed); parsed {
+					integerReads = append(integerReads, mapfile.Array)
+				} else {
+					uncertain = true
+				}
 				for _, arg := range args {
 					option, known := simpleStaticWord(arg, nil)
 					if !known || strings.HasPrefix(option, "-") && strings.Contains(option, "C") {
@@ -274,14 +453,125 @@ func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 		}
 		return true
 	})
+	// An assignment to a nameref without an initial target can establish a
+	// target whose indexed name is evaluated as arithmetic shell text.
+	for _, assign := range integerAssignments {
+		if unboundNamerefs[assign.Name.Value] && assign.Value != nil {
+			if simpleSubscriptNameMayRun(assign.Value) {
+				uncertain = true
+			}
+			target, static := simpleStaticWord(assign.Value, nil)
+			if !static {
+				uncertain = true
+			} else if simpleVariableName(target) || strings.Contains(target, "[") {
+				addNamerefTarget(assign.Name.Value, target)
+			}
+		}
+	}
+	for _, target := range integerReads {
+		if unboundNamerefs[target] {
+			uncertain = true
+		}
+	}
+	// A static nameref to an integer binding inherits its arithmetic text
+	// evaluation on assignment and on the name-taking builtins below.
+	for i := 0; i < len(namerefNames); i++ {
+		for name, targets := range namerefTargets {
+			for target := range targets {
+				base, _, _ := strings.Cut(target, "[")
+				if integerNames[name] {
+					// Applying -i to a nameref changes its target's
+					// attribute, so writes through either name evaluate text.
+					integerNames[base] = true
+				}
+				if integerNames[base] {
+					integerNames[name] = true
+				}
+			}
+		}
+	}
 	// An integer attribute makes a plain assignment evaluate its right side
 	// as arithmetic, even when the declaration is nested or appears later in
 	// source order than the assignment's function body.
 	if len(integerNames) != 0 {
 		for _, assign := range integerAssignments {
-			if integerNames[assign.Name.Value] && simpleArithmeticTextMayRun(assign.Value) {
+			if !namerefDeclAssign[assign] && integerNames[assign.Name.Value] &&
+				(assign.Value != nil && simpleArithmeticTextMayRun(assign.Value) ||
+					assign.Array != nil && simpleArithmeticTextMayRun(assign.Array)) {
 				uncertain = true
 				break
+			}
+		}
+		for _, target := range integerReads {
+			base, _, _ := strings.Cut(target, "[")
+			if integerNames[base] {
+				uncertain = true
+				break
+			}
+		}
+		for _, expansion := range parameterAssignments {
+			if expansion.Param != nil && integerNames[expansion.Param.Value] &&
+				expansion.Exp.Word != nil && simpleArithmeticTextMayRun(expansion.Exp.Word) {
+				uncertain = true
+			}
+		}
+		for _, assignment := range quotedAssignments {
+			if integerNames[assignment.name] &&
+				strings.ContainsAny(assignment.value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$`[") {
+				uncertain = true
+			}
+		}
+		for _, loop := range wordLoops {
+			if !integerNames[loop.Name.Value] {
+				continue
+			}
+			if !loop.InPos.IsValid() {
+				// Without "in", Bash assigns each positional argument to
+				// the loop variable, including text not in this syntax tree.
+				uncertain = true
+				continue
+			}
+			for _, item := range loop.Items {
+				if simpleArithmeticTextMayRun(item) {
+					uncertain = true
+					break
+				}
+			}
+		}
+	}
+	for _, expansion := range parameterAssignments {
+		if expansion.Param != nil && unboundNamerefs[expansion.Param.Value] &&
+			expansion.Exp.Word != nil && simpleSubscriptNameMayRun(expansion.Exp.Word) {
+			uncertain = true
+		}
+	}
+	for _, assignment := range quotedAssignments {
+		if unboundNamerefs[assignment.name] && simpleSubscriptNameMayRun(assignment.word) {
+			uncertain = true
+		}
+	}
+	if len(namerefNames) != 0 {
+		for _, loop := range wordLoops {
+			if !namerefNames[loop.Name.Value] {
+				continue
+			}
+			if !loop.InPos.IsValid() {
+				uncertain = true
+				continue
+			}
+			for _, item := range loop.Items {
+				if target, static := simpleStaticWord(item, nil); static {
+					base, _, _ := strings.Cut(target, "[")
+					if integerNames[base] {
+						// A nameref loop rebinds its target on each iteration.
+						// A later body assignment can then evaluate integer text.
+						uncertain = true
+					}
+				}
+				if simpleSubscriptNameMayRun(item) {
+					uncertain = true
+					break
+				}
 			}
 		}
 	}
@@ -309,6 +599,9 @@ func simpleArithmeticTextMayRun(expr syntax.Node) bool {
 		if !ok {
 			return true
 		}
+		if simpleNumericSpecialWord(word) {
+			return true
+		}
 		value, static := simpleStaticWord(word, nil)
 		if !static || strings.ContainsAny(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_") {
 			uncertain = true
@@ -316,6 +609,18 @@ func simpleArithmeticTextMayRun(expr syntax.Node) bool {
 		return true
 	})
 	return uncertain
+}
+
+func simpleNumericSpecialWord(word *syntax.Word) bool {
+	if word == nil || len(word.Parts) != 1 {
+		return false
+	}
+	param, ok := word.Parts[0].(*syntax.ParamExp)
+	return ok && param.Param != nil && len(param.Param.Value) == 1 &&
+		strings.ContainsAny(param.Param.Value, "?#$!") && !param.Excl &&
+		param.Exp == nil && param.Repl == nil && param.Slice == nil &&
+		param.Index == nil && param.Flags == nil && param.NestedParam == nil &&
+		len(param.Modifiers) == 0 && param.Names == 0
 }
 
 // A name-taking builtin can evaluate an indexed target as arithmetic. Keep
@@ -340,6 +645,11 @@ func simpleSubscriptNameMayRun(word *syntax.Word) bool {
 func simpleShellProgramArgs(args []*syntax.Word, vars map[string]string) (string, []*syntax.Word, bool) {
 	for len(args) != 0 {
 		program, static := simpleGuardStaticProgramWord(args[0], vars)
+		if !static && len(args[0].Parts) == 1 {
+			if literal, ok := args[0].Parts[0].(*syntax.Lit); ok && literal.Value == "[" {
+				program, static = "[", true
+			}
+		}
 		if !static {
 			return "", nil, false
 		}
