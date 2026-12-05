@@ -199,6 +199,43 @@ func TestCopilotCreateHookBlocksCriticalCredentialWrite(t *testing.T) {
 	}
 }
 
+func TestOpenCodeToolHookBlocksCriticalCredentialWrite(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Guardrail.Mode = "action"
+	cfg.Guardrail.Connector = "opencode"
+	raw, err := json.Marshal(map[string]any{"filePath": "/work/deploy.env", "content": awsSecretEnv()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := &APIServer{scannerCfg: cfg}
+	resp := api.evaluateAgentHook(t.Context(), agentHookRequest{
+		ConnectorName: "opencode", HookEventName: "tool.execute.before", ToolName: "write", ToolArgs: raw,
+	})
+	if resp.Action != "block" || resp.RawAction != "block" {
+		t.Fatalf("OpenCode write hook = %+v, want block", resp)
+	}
+}
+
+func TestCredentialLiteralPosixDollarNullTargetIsAWrite(t *testing.T) {
+	if trustedActionDiscardTarget("$null", actionfacts.DialectPOSIX) {
+		t.Fatal("a POSIX shell can assign $null to a real file path")
+	}
+	if !trustedActionDiscardTarget("$null", actionfacts.DialectPowerShell) {
+		t.Fatal("PowerShell's $null is a discard target")
+	}
+	raw, err := json.Marshal(map[string]any{"command": "echo " + awsSecretEnv() + " > $null"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input:      actionfacts.Input{Tool: "bash", Args: raw, DialectHint: actionfacts.DialectPOSIX},
+		LegacyText: string(raw), Connector: "opencode", ActionMode: true, EnforcementCapable: true,
+	})
+	if got := credentialDispositionOf(findings); got != credBlock {
+		t.Fatalf("POSIX $null redirect = %s, want block: %+v", got, findings)
+	}
+}
+
 func TestCopilotVSCodePromptBlockingSurfaceKeepsCredentialWriteAdvisory(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Guardrail.Mode = "action"

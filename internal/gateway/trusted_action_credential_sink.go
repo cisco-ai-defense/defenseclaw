@@ -38,12 +38,8 @@ func trustedActionCredentialLiteralRule(finding RuleFinding) bool {
 // merely look at them. sendDestination marks the routing values of a message
 // call: they are where its text is sent, so they are a send tool's arguments
 // whatever the tool is named (GAP-0651).
-func trustedActionPersistsCredentialLiteral(facts actionfacts.Facts, sendDestination bool, connectors ...string) bool {
+func trustedActionPersistsCredentialLiteral(facts actionfacts.Facts, sendDestination bool, connector string) bool {
 	tool := strings.ToLower(strings.TrimSpace(facts.Tool))
-	connector := ""
-	if len(connectors) != 0 {
-		connector = connectors[0]
-	}
 	switch {
 	case trustedActionConnectorFileWriteTool(tool, connector):
 		// A write whose every target is a test, fixture or example file keeps
@@ -178,7 +174,7 @@ func trustedActionShellPersistsLiteral(facts actionfacts.Facts) bool {
 		return false
 	}
 	writable := func(target string) bool {
-		return target != "" && !trustedActionDiscardTarget(target) && !trustedActionFixtureTarget(target)
+		return target != "" && !trustedActionDiscardTarget(target, facts.Parse.Dialect) && !trustedActionFixtureTarget(target)
 	}
 	for _, command := range facts.Commands {
 		if !trustedActionExecutingCommand(facts, command.ID) {
@@ -210,10 +206,12 @@ func trustedActionShellPersistsLiteral(facts actionfacts.Facts) bool {
 	return false
 }
 
-func trustedActionDiscardTarget(target string) bool {
+func trustedActionDiscardTarget(target string, dialect actionfacts.Dialect) bool {
 	switch strings.ToLower(strings.TrimSpace(target)) {
-	case "/dev/null", "/dev/stdout", "/dev/stderr", "nul", "$null", "&1", "&2":
+	case "/dev/null", "/dev/stdout", "/dev/stderr", "nul", "&1", "&2":
 		return true
+	case "$null":
+		return dialect == actionfacts.DialectPowerShell
 	}
 	return false
 }

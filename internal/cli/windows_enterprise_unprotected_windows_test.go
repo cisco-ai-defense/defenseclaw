@@ -100,6 +100,24 @@ func TestWindowsUnverifiedVersionRefuseFailsStatusAndVerifyPerAgent(t *testing.T
 	}
 }
 
+func TestWindowsUnverifiedVersionRefuseKeepsInstallScanGapAsWarning(t *testing.T) {
+	stubWindowsUnprotectedAgents(t, []enterprisehooks.UnprotectedAgent{{
+		User: "alice", Connector: "claudecode", Code: enterprisehooks.UnprotectedCodeInstallScanIncomplete,
+		Reason: "private install scan could not finish",
+	}}, nil)
+	cfg := &config.Config{}
+	cfg.Enterprise.Enrollment.UnverifiedVersions = config.EnterpriseUnverifiedRefuse
+	windowsEnterpriseUnprotectedPolicyReader = func() (*config.Config, error) { return cfg, nil }
+	for _, action := range []string{"status", "verify"} {
+		result := enterprisestatus.New(action, managed.ProfileStandalone, "windows", "1.0.12")
+		applyWindowsEnterpriseUnprotectedAgents(result)
+		if len(result.Errors) != 0 || len(result.Warnings) != 1 ||
+			result.Warnings[0].Code != enterprisehooks.UnprotectedCodeInstallScanIncomplete {
+			t.Fatalf("%s scan gap = %+v, want a warning", action, result)
+		}
+	}
+}
+
 // Agents the enumerator found installed but could not enroll run without
 // DefenseClaw (or are refused by machine policy); status and verify name
 // them for their account and report the deployment security-incomplete, and

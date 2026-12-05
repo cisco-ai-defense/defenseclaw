@@ -770,7 +770,8 @@ func (l *lifecycle) describeUnprotectedAgents(record *Deployment) {
 			// OpenCode V1 (rel-1-0-6 GAP-0037).
 			r.MarkCoverageIncomplete(agent.Code)
 		}
-		if (l.opts.Action == ActionVerify || l.opts.Action == ActionStatus) && refuseUnverified != nil && refuseUnverified(agent.Connector) {
+		if (l.opts.Action == ActionVerify || l.opts.Action == ActionStatus) && refuseUnverified != nil &&
+			agent.Code != enterprisehooks.UnprotectedCodeInstallScanIncomplete && refuseUnverified(agent.Connector) {
 			r.AddError(agent.Code, agent.Message())
 		} else if l.opts.Action == ActionVerify && (agent.Refusal == enterprisehooks.RefusalMissing ||
 			agent.Code == enterprisehooks.UnprotectedCodeKiroCLIBelowHookFloor ||

@@ -143,7 +143,7 @@ func TestGAP0651SendDecision(t *testing.T) {
 		{"save_password", true, false},
 		{"send_email", false, true},
 	} {
-		if got := trustedActionPersistsCredentialLiteral(actionfacts.Facts{Tool: tc.tool}, tc.destination); got != tc.want {
+		if got := trustedActionPersistsCredentialLiteral(actionfacts.Facts{Tool: tc.tool}, tc.destination, ""); got != tc.want {
 			t.Errorf("trustedActionPersistsCredentialLiteral(%s, destination %t) = %t, want %t", tc.tool, tc.destination, got, tc.want)
 		}
 	}

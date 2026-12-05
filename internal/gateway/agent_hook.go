@@ -4023,7 +4023,7 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 		aiDefenseEnforced = verdict.aiDefenseBlock
 	}
 	if mode == "action" && rawAction == "block" && action == "allow" && wouldBlock &&
-		isPromptLikeEvent(req.HookEventName) &&
+		isPromptLikeEvent(req.HookEventName) && !eventIn(req.HookEventName, profile.Capabilities.BlockEvents) &&
 		(req.ConnectorName == "opencode" || req.ConnectorName == "copilot") {
 		reason += "; prompt was allowed because this connector cannot block prompt events"
 	}

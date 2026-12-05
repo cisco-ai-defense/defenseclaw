@@ -3089,7 +3089,8 @@ func applyWindowsEnterpriseUnprotectedAgents(result *enterprisestatus.Result) {
 			// OpenCode V1 (rel-1-0-6 GAP-0037).
 			result.MarkCoverageIncomplete(agent.Code)
 		}
-		if (result.Action == "status" || result.Action == "verify") && refuseUnverified(agent.Connector) {
+		if (result.Action == "status" || result.Action == "verify") &&
+			agent.Code != enterprisehooks.UnprotectedCodeInstallScanIncomplete && refuseUnverified(agent.Connector) {
 			result.AddError(agent.Code, agent.Message())
 		} else if result.Action == "verify" && (agent.Refusal == enterprisehooks.RefusalMissing ||
 			agent.Code == enterprisehooks.UnprotectedCodeKiroCLIBelowHookFloor ||

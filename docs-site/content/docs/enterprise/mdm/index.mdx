@@ -559,7 +559,7 @@ When an installed agent runs without DefenseClaw hooks for one account
 enterprise status and verify fail and name the account and reason. With `report`,
 verify warns and passes. On Windows, `detect.ps1 -RequireHealthy` follows the
 verify exit code. On Linux and macOS, `detect.sh --require-healthy` also reads
-`coverage_complete`, which is false for an unverified hook contract. To collect `security_complete` across a fleet, read it
+`coverage_complete`, which is false for an unverified hook contract; `agent_unprotected` is not a host-hardening warning. To collect `security_complete` across a fleet, read it
 from the last lifecycle result (`%WINDIR%\Logs\DefenseClaw\last-result.json` on
 Windows; the `--json` output of `status` on Linux and macOS) with a custom
 compliance script or inventory attribute.
