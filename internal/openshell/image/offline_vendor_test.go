@@ -24,7 +24,7 @@ import (
 )
 
 func TestOfflineClaudeBuildRequiresPinnedStagedBinary(t *testing.T) {
-	spec := testSpec(harness.ClaudeCode)
+	spec := offlineVendorSpec()
 	spec.Offline = true
 	if _, err := NewContext(spec); err == nil || !strings.Contains(err.Error(), "stage-images") {
 		t.Fatalf("missing staged vendor binary: %v", err)
@@ -36,7 +36,7 @@ func TestOfflineClaudeBuildRequiresPinnedStagedBinary(t *testing.T) {
 }
 
 func TestOnlineClaudeBuildIgnoresStaleStagedBinary(t *testing.T) {
-	spec := testSpec(harness.ClaudeCode)
+	spec := offlineVendorSpec()
 	spec.StagedClaude = []byte("an old release binary")
 	c, err := NewContext(spec)
 	if err != nil {
@@ -46,5 +46,14 @@ func TestOnlineClaudeBuildIgnoresStaleStagedBinary(t *testing.T) {
 		if f.Name == "staged-claude" {
 			t.Fatal("online build included a stale vendor binary")
 		}
+	}
+}
+
+// Keep this fixture in a Windows-buildable file. The shared image test
+// fixture lives behind !windows, while these offline checks are portable.
+func offlineVendorSpec() BuildSpec {
+	return BuildSpec{
+		Harness: harness.ClaudeCode, UID: 1000, GID: 1000, IngressPort: 18971,
+		DefenseClawVersion: "1.2.3", Repository: "e-defenseclaw-sandbox", Owner: "e0e0e0e0e0e0e0e0",
 	}
 }
