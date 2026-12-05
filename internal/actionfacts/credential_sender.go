@@ -467,8 +467,21 @@ func unprovedWriteToCurlSource(facts Facts, senderID int64, source, cwd string) 
 	}
 	writers := make(map[int64]struct{})
 	for _, candidate := range facts.Paths {
+		matchesSource := candidate.Normalized == literal
+		if !matchesSource && len(candidate.Normalized) > 2 && candidate.Normalized[1] == ':' {
+			// Git Bash may keep the drive in a path fact even though the
+			// sender's canonical source omits it. Keep the drive identity
+			// and use Windows filename comparison for that spelling.
+			volume := facts.ActiveHome
+			if len(source) > 2 && source[1] == ':' {
+				volume = source
+			}
+			matchesSource = len(volume) > 2 && volume[1] == ':' &&
+				strings.EqualFold(candidate.Normalized[:2], volume[:2]) &&
+				strings.EqualFold(candidate.Normalized[2:], literal)
+		}
 		if candidate.Access != PathAccessWrite && candidate.Access != PathAccessAppend ||
-			candidate.Normalized != literal || candidate.CommandID == senderID {
+			!matchesSource || candidate.CommandID == senderID {
 			continue
 		}
 		writers[candidate.CommandID] = struct{}{}
