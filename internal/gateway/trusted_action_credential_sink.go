@@ -208,8 +208,10 @@ func trustedActionShellPersistsLiteral(facts actionfacts.Facts) bool {
 
 func trustedActionDiscardTarget(target string, dialect actionfacts.Dialect) bool {
 	switch strings.ToLower(strings.TrimSpace(target)) {
-	case "/dev/null", "/dev/stdout", "/dev/stderr", "nul", "&1", "&2":
+	case "/dev/null", "/dev/stdout", "/dev/stderr", "&1", "&2":
 		return true
+	case "nul":
+		return dialect == actionfacts.DialectCMD || dialect == actionfacts.DialectPowerShell
 	case "$null":
 		return dialect == actionfacts.DialectPowerShell
 	}

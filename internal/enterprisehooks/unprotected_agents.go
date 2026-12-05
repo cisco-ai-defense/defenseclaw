@@ -313,6 +313,11 @@ const UnprotectedUnknownAccount = "(unknown account)"
 
 // UnprotectedCodeForReason classifies an admission reason.
 func UnprotectedCodeForReason(reason string) string {
+	// An incomplete WinGet listing has not found an installed agent. Keep it
+	// a scan gap so a refusal policy does not mistake it for a known install.
+	if strings.Contains(reason, "this account was not fully scanned for a per-user WinGet ") {
+		return UnprotectedCodeInstallScanIncomplete
+	}
 	if strings.Contains(reason, "kiro-cli ") && strings.Contains(reason, "is below "+connector.KiroCLIHookFloor) {
 		return UnprotectedCodeKiroCLIBelowHookFloor
 	}
