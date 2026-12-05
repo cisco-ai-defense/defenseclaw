@@ -256,6 +256,43 @@ func TestCredentialLiteralPosixNulTargetIsAWrite(t *testing.T) {
 	}
 }
 
+func TestCredentialLiteralUsedBeforeUnrelatedShellWriteIsNotBlocked(t *testing.T) {
+	raw, err := json.Marshal(map[string]any{"command": "export AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue + " && echo ok > /work/status.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input:      actionfacts.Input{Tool: "bash", Args: raw, DialectHint: actionfacts.DialectPOSIX},
+		LegacyText: string(raw), Connector: "opencode", ActionMode: true, EnforcementCapable: true,
+	})
+	if got := credentialDispositionOf(findings); got != credAlert {
+		t.Fatalf("export before unrelated write = %s, want alert without block: %+v", got, findings)
+	}
+}
+
+func TestOpenCodePatchAddingCriticalCredentialIsBlocked(t *testing.T) {
+	for _, directive := range []string{"Add File", "Update File"} {
+		t.Run(directive, func(t *testing.T) {
+			body := "+AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue
+			if directive == "Update File" {
+				body = "@@\n-old\n" + body
+			}
+			patch := "*** Begin Patch\n*** " + directive + ": /work/deploy.env\n" + body + "\n*** End Patch"
+			raw, err := json.Marshal(map[string]any{"patchText": patch})
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+				Connector: "opencode", ActionMode: true, EnforcementCapable: true,
+			})
+			if got := credentialDispositionOf(findings); got != credBlock {
+				t.Fatalf("patch %s = %s, want block: %+v", directive, got, findings)
+			}
+		})
+	}
+}
+
 func TestCopilotVSCodePromptBlockingSurfaceKeepsCredentialWriteAdvisory(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Guardrail.Mode = "action"

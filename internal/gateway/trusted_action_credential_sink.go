@@ -73,7 +73,7 @@ func trustedActionConnectorFileWriteTool(tool, connector string) bool {
 // rather than its old-text search operand. A removal can mention a credential
 // without persisting it. The shell path has its own command-local write proof.
 func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfacts.Facts, generation *compiledRulePackCategories, ruleID, connector string) bool {
-	if trustedActionShellPersistsLiteral(facts) {
+	if trustedActionShellPersistsCredentialRule(facts, generation, ruleID) {
 		return true
 	}
 	if !trustedActionConnectorFileWriteTool(strings.ToLower(strings.TrimSpace(facts.Tool)), connector) {
@@ -163,6 +163,17 @@ var trustedActionShellFileWriters = map[string]bool{
 // (trustedActionContentFindingHasRiskPair). The target must not be a test,
 // fixture or example file, or a discard device.
 func trustedActionShellPersistsLiteral(facts actionfacts.Facts) bool {
+	return trustedActionShellPersistsRule(facts, nil, "")
+}
+
+// The block case requires the credential rule on the command that writes,
+// or on the producer of the same pipeline. A separate export before an
+// unrelated redirect is still visible as an alert, never a write block.
+func trustedActionShellPersistsCredentialRule(facts actionfacts.Facts, generation *compiledRulePackCategories, ruleID string) bool {
+	return trustedActionShellPersistsRule(facts, generation, ruleID)
+}
+
+func trustedActionShellPersistsRule(facts actionfacts.Facts, generation *compiledRulePackCategories, ruleID string) bool {
 	if !facts.Authoritative() {
 		return false
 	}
@@ -176,8 +187,38 @@ func trustedActionShellPersistsLiteral(facts actionfacts.Facts) bool {
 	writable := func(target string) bool {
 		return target != "" && !trustedActionDiscardTarget(target, facts.Parse.Dialect) && !trustedActionFixtureTarget(target)
 	}
+	commandHasRule := func(command actionfacts.CommandFact) bool {
+		if generation == nil {
+			return true
+		}
+		parts := make([]string, 0, len(command.Arguments)+1)
+		for _, argument := range command.Arguments {
+			parts = append(parts, argument.Value)
+		}
+		parts = append(parts, command.LiteralStdin)
+		for _, finding := range scanRuleGeneration(generation, strings.Join(parts, "\n"), facts.Tool,
+			ruleScanOptions{onlyRuleIDs: map[string]struct{}{ruleID: {}}}) {
+			if finding.RuleID == ruleID && trustedActionCredentialLiteralRule(finding) {
+				return true
+			}
+		}
+		return false
+	}
+	pipelineHasRule := map[int64]bool{}
+	if generation != nil {
+		for _, command := range facts.Commands {
+			if command.PipelineID != 0 && trustedActionExecutingCommand(facts, command.ID) && commandHasRule(command) {
+				pipelineHasRule[command.PipelineID] = true
+			}
+		}
+	}
 	for _, command := range facts.Commands {
 		if !trustedActionExecutingCommand(facts, command.ID) {
+			continue
+		}
+		ownsRule := generation == nil || commandHasRule(command) ||
+			(command.PipelineID != 0 && pipelineHasRule[command.PipelineID])
+		if !ownsRule {
 			continue
 		}
 		program := strings.ToLower(path.Base(strings.ReplaceAll(command.Program, `\`, "/")))

@@ -771,7 +771,8 @@ func (l *lifecycle) describeUnprotectedAgents(record *Deployment) {
 			r.MarkCoverageIncomplete(agent.Code)
 		}
 		if (l.opts.Action == ActionVerify || l.opts.Action == ActionStatus) && refuseUnverified != nil &&
-			agent.Code != enterprisehooks.UnprotectedCodeInstallScanIncomplete && refuseUnverified(agent.Connector) {
+			agent.Code != enterprisehooks.UnprotectedCodeInstallScanIncomplete &&
+			agent.Refusal != enterprisehooks.RefusalEnforced && refuseUnverified(agent.Connector) {
 			r.AddError(agent.Code, agent.Message())
 		} else if l.opts.Action == ActionVerify && (agent.Refusal == enterprisehooks.RefusalMissing ||
 			agent.Code == enterprisehooks.UnprotectedCodeKiroCLIBelowHookFloor ||

@@ -92,7 +92,7 @@ func TestWindowsUnverifiedVersionRefuseFailsStatusAndVerifyPerAgent(t *testing.T
 		result.ResetCompleteness()
 		applyWindowsEnterpriseUnprotectedAgents(result)
 		result.Finish("windows", 0)
-		if result.OK || result.CoverageComplete || len(result.Errors) != 2 ||
+		if result.OK || result.CoverageComplete || len(result.Errors) != 2 || len(result.Warnings) != 0 ||
 			!strings.Contains(result.Errors[0].Message, "OpenCode V1") ||
 			!strings.Contains(result.Errors[1].Message, "version command failed") {
 			t.Fatalf("%s result = %+v", action, result)
@@ -114,6 +114,24 @@ func TestWindowsUnverifiedVersionRefuseKeepsInstallScanGapAsWarning(t *testing.T
 		if len(result.Errors) != 0 || len(result.Warnings) != 1 ||
 			result.Warnings[0].Code != enterprisehooks.UnprotectedCodeInstallScanIncomplete {
 			t.Fatalf("%s scan gap = %+v, want a warning", action, result)
+		}
+	}
+}
+
+func TestWindowsUnverifiedVersionRefuseKeepsEnforcedSurfaceAsWarning(t *testing.T) {
+	stubWindowsUnprotectedAgents(t, []enterprisehooks.UnprotectedAgent{{
+		User: "alice", Connector: "cursor", Code: enterprisehooks.UnprotectedCodeSurfaceUnverified,
+		Refusal: enterprisehooks.RefusalEnforced, Reason: "machine policy refuses this unsupported surface",
+	}}, nil)
+	cfg := &config.Config{}
+	cfg.Enterprise.Enrollment.UnverifiedVersions = config.EnterpriseUnverifiedRefuse
+	windowsEnterpriseUnprotectedPolicyReader = func() (*config.Config, error) { return cfg, nil }
+	for _, action := range []string{"status", "verify"} {
+		result := enterprisestatus.New(action, managed.ProfileStandalone, "windows", "1.0.12")
+		applyWindowsEnterpriseUnprotectedAgents(result)
+		if len(result.Errors) != 0 || len(result.Warnings) != 1 ||
+			result.Warnings[0].Code != enterprisehooks.UnprotectedCodeSurfaceUnverified {
+			t.Fatalf("%s enforced refusal = %+v, want a warning", action, result)
 		}
 	}
 }

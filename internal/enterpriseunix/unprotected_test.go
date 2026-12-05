@@ -131,6 +131,30 @@ func TestUnverifiedVersionRefuseKeepsInstallScanGapAsWarning(t *testing.T) {
 	}
 }
 
+func TestUnverifiedVersionRefuseKeepsEnforcedSurfaceAsWarning(t *testing.T) {
+	h := newTestHost(t, "linux")
+	raw := strings.Replace(string(readSampleConfig(t, "linux-standalone.yaml")),
+		"  profile: standalone", "  profile: standalone\n  enrollment:\n    unverified_versions: refuse", 1)
+	requireOK(t, h.run(Options{Action: ActionInstall, PayloadDir: h.payload("1.0.0"), ConfigFile: writeTempConfig(t, []byte(raw))}))
+	data, err := h.marshalCompletedScan([]enterprisehooks.UnprotectedAgent{{
+		User: "alice", Connector: "cursor", Code: enterprisehooks.UnprotectedCodeSurfaceUnverified,
+		Refusal: enterprisehooks.RefusalEnforced, Reason: "machine policy refuses this unsupported surface",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.env.P(enterprisehooks.UnprotectedAgentsPath(h.env.Layout.ManifestPath)), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeFreshLedger(t, h)
+	for _, action := range []string{ActionStatus, ActionVerify} {
+		result := h.run(Options{Action: action})
+		if len(result.Errors) != 0 || messagesOf(result.Warnings, enterprisehooks.UnprotectedCodeSurfaceUnverified) == "" {
+			t.Fatalf("%s enforced refusal = %+v, want a warning", action, result)
+		}
+	}
+}
+
 func TestPrivateClaudeInstallMakesUnixStatusAndVerifyIncomplete(t *testing.T) {
 	for _, platform := range []string{"linux", "darwin"} {
 		t.Run(platform, func(t *testing.T) {
