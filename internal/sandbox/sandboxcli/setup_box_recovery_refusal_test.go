@@ -193,6 +193,9 @@ func TestBoxRunRefusesBadRecoveryBeforePlatform(t *testing.T) {
 // refusal. The Linux test continues into reinstall; the native tests stop here.
 func boxDiscardRecoveryFixture(t *testing.T) (*App, string, string, string) {
 	t.Helper()
+	previousManagedHost := onManagedHost
+	onManagedHost = func() bool { return false }
+	t.Cleanup(func() { onManagedHost = previousManagedHost })
 
 	root := t.TempDir()
 	if err := safefile.ProtectDirectory(root); err != nil {
@@ -228,6 +231,7 @@ func boxDiscardRecoveryFixture(t *testing.T) (*App, string, string, string) {
 			return "", nil
 		},
 	}
+	a.Getenv = func(string) string { return "" }
 	var output bytes.Buffer
 	a.IO.Out = &output
 	if err := os.WriteFile(configPath, []byte("config_version: 8\n"), 0o600); err != nil {
