@@ -35,6 +35,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/image"
@@ -42,8 +43,42 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
+
+func TestBoxRunRefusesCopyBeforeStaging(t *testing.T) {
+	for _, tc := range []struct {
+		name, origin string
+		explicit     bool
+	}{
+		{"explicit", "", true},
+		{"administrator", "openshell.admin.allow_mount", false},
+		{"repository", "repository policy", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ta := newTestApp(t, "")
+			ta.Backend = sandboxbackend.Box
+			ta.Cfg.Sandbox.Backend = sandboxbackend.Box
+			ta.daemon.status.Backend = sandboxbackend.Box
+			ta.daemon.status.Backends = []string{sandboxbackend.Box, sandboxbackend.OpenShell}
+			if tc.origin != "" {
+				ta.daemon.explain.Settings = append([]sandboxapi.Setting{{
+					Key: "workdir.mode", Value: config.OpenShellWorkdirCopy, Origin: tc.origin}},
+					ta.daemon.explain.Settings...)
+			}
+			err := ta.Run(bg, RunOptions{Harness: "claude", Name: "boxcopy", Prompt: "fixture", Copy: tc.explicit})
+			if len(ta.copy.steps) != 0 || ta.creates() != 0 {
+				t.Fatalf("Box staged or created before its copy refusal: steps=%v creates=%d err=%v", ta.copy.steps, ta.creates(), err)
+			}
+			if !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) ||
+				!strings.Contains(err.Error(), "copy transport") ||
+				(tc.origin != "" && !strings.Contains(err.Error(), tc.origin)) {
+				t.Fatalf("copy was not refused with its origin: %v", err)
+			}
+		})
+	}
+}
 
 // rel-1-0-3 GAP-0332: exercise run's status preflight, which can refuse
 // before Create returns the daemon's disabled error.

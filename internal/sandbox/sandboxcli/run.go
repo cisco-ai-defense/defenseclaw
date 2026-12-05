@@ -273,6 +273,9 @@ func (a *App) Run(ctx context.Context, o RunOptions) (err error) {
 	// without host mounts is known here already, which spares a create it
 	// would refuse.
 	copyMode := o.Copy || settingValue(ex.Settings, "workdir.mode") == config.OpenShellWorkdirCopy || !drv.HostMounts
+	if err := a.boxCopyModeRefusal(copyMode, ex.Settings); err != nil {
+		return err
+	}
 	if note := copyPolicyNote(ex, o, drv); note != "" {
 		a.note(note)
 	}
@@ -314,6 +317,9 @@ func (a *App) Run(ctx context.Context, o RunOptions) (err error) {
 		if holder := a.liveMountHolder(ctx, api, project); holder != nil {
 			proceed, useCopy, err := a.resolveLiveMount(ctx, api, spec, project, holder)
 			if err != nil || !proceed {
+				return err
+			}
+			if err := a.boxCopyModeRefusal(useCopy, ex.Settings); err != nil {
 				return err
 			}
 			copyMode = useCopy
@@ -389,6 +395,9 @@ func (a *App) Run(ctx context.Context, o RunOptions) (err error) {
 	a.note("Starting " + withArticle(spec.DisplayName) + " sandbox…" + a.buildNote(spec, o, drv, ex.VMFirstBoot))
 	sb, err := api.Create(ctx, req)
 	if err != nil && !copyMode && sandboxapi.IsCode(err, sandboxapi.CodeNeedsCopy) {
+		if refusal := a.boxCopyModeRefusal(true, ex.Settings); refusal != nil {
+			return refusal
+		}
 		// A linked worktree, a git directory outside the folder and the
 		// like cannot be protected in place: the run falls back to copy
 		// mode, saying why.
@@ -476,6 +485,20 @@ func (a *App) Run(ctx context.Context, o RunOptions) (err error) {
 		return err
 	}
 	return s.exit(code)
+}
+
+// boxCopyModeRefusal runs before the CLI stages a project copy. The Box
+// runtime cannot receive a copy-mode request until Stage/Pull/Apply is wired.
+func (a *App) boxCopyModeRefusal(copyMode bool, settings []sandboxapi.Setting) error {
+	if a.backendName() != sandboxbackend.Box || !copyMode {
+		return nil
+	}
+	origin := "the request"
+	if setting, ok := settingOf(settings, "workdir.mode"); ok && setting.Value == config.OpenShellWorkdirCopy && setting.Origin != "" {
+		origin = setting.Origin
+	}
+	return sandboxapi.Errorf(sandboxapi.CodeRuleUnenforceable,
+		"Box Preview cannot apply workdir.mode=copy from %s without a copy transport", origin)
 }
 
 // The managed gateway's refusals of a caller it knows no enrollment of for
