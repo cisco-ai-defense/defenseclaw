@@ -89,6 +89,9 @@ func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfact
 			if patch, ok := fields[key].(string); ok {
 				if files, complete := codeGuardPatchFiles(patch); complete {
 					for _, file := range files {
+						if trustedActionFixtureTarget(file.path) {
+							continue
+						}
 						contents = append(contents, file.content)
 					}
 				}
@@ -207,7 +210,8 @@ func trustedActionShellPersistsRule(facts actionfacts.Facts, generation *compile
 	pipelineHasRule := map[int64]bool{}
 	if generation != nil {
 		for _, command := range facts.Commands {
-			if command.PipelineID != 0 && trustedActionExecutingCommand(facts, command.ID) && commandHasRule(command) {
+			if command.PipelineID != 0 && trustedActionExecutingCommand(facts, command.ID) &&
+				trustedActionShellLiteralProducer(command) && commandHasRule(command) {
 				pipelineHasRule[command.PipelineID] = true
 			}
 		}
@@ -243,6 +247,21 @@ func trustedActionShellPersistsRule(facts actionfacts.Facts, generation *compile
 				return true
 			}
 		}
+	}
+	return false
+}
+
+// A pipeline carries a literal to a later file writer only when its producer
+// prints that literal. A key in curl's header, for example, is not in the
+// response bytes that a later tee writes.
+func trustedActionShellLiteralProducer(command actionfacts.CommandFact) bool {
+	if command.LiteralStdin != "" {
+		return true
+	}
+	program := strings.ToLower(path.Base(strings.ReplaceAll(command.Program, `\`, "/")))
+	switch program {
+	case "echo", "printf", "print", "write-output", "write-host":
+		return true
 	}
 	return false
 }

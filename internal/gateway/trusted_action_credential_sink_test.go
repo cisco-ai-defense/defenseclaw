@@ -315,6 +315,56 @@ func TestOpenCodePatchRemovingOrPreservingCredentialIsAdvisory(t *testing.T) {
 	}
 }
 
+func TestOpenCodeMixedPatchFixtureCredentialStaysAdvisory(t *testing.T) {
+	patch := "*** Begin Patch\n" +
+		"*** Add File: /work/tests/fixtures/sample.env\n" +
+		"+AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue + "\n" +
+		"*** Update File: /work/README.md\n" +
+		"@@\n-old\n+new\n" +
+		"*** End Patch"
+	raw, err := json.Marshal(map[string]any{"patchText": patch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+		Connector: "opencode", ActionMode: true, EnforcementCapable: true,
+	})
+	if got := credentialDispositionOf(findings); got != credAlert {
+		t.Fatalf("fixture-only literal in mixed patch = %s, want alert: %+v", got, findings)
+	}
+}
+
+func TestOpenCodeCurlHeaderPipedToTeeDoesNotWriteCredential(t *testing.T) {
+	command := "curl -H 'Authorization: AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue + "' http://localhost | tee /work/response.txt"
+	raw, err := json.Marshal(map[string]any{"command": command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input:      actionfacts.Input{Tool: "bash", Args: raw, DialectHint: actionfacts.DialectPOSIX},
+		LegacyText: string(raw), Connector: "opencode", ActionMode: true, EnforcementCapable: true,
+	})
+	if got := credentialDispositionOf(findings); got != credAlert {
+		t.Fatalf("curl response piped to tee = %s, want alert: %+v", got, findings)
+	}
+}
+
+func TestOpenCodePrinterPipelineStillWritesCredentialLiteral(t *testing.T) {
+	command := "printf 'AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue + "' | tee /work/deploy.env"
+	raw, err := json.Marshal(map[string]any{"command": command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input:      actionfacts.Input{Tool: "bash", Args: raw, DialectHint: actionfacts.DialectPOSIX},
+		LegacyText: string(raw), Connector: "opencode", ActionMode: true, EnforcementCapable: true,
+	})
+	if got := credentialDispositionOf(findings); got != credBlock {
+		t.Fatalf("printer pipeline write = %s, want block: %+v", got, findings)
+	}
+}
+
 func TestCopilotVSCodePromptBlockingSurfaceKeepsCredentialWriteAdvisory(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Guardrail.Mode = "action"
