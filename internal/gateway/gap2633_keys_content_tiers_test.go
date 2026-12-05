@@ -57,6 +57,7 @@ func TestGAP2633KeysContentIntoAFileKeepsItsTierAnswer(t *testing.T) {
 		{"exec > f.txt; cat KEYS", "alert-per-user"},
 		{"exec $MISSING >f.txt; cat KEYS", "alert-per-user"},
 		{"false() { true; }; false && eval 'exec >f.txt'; cat KEYS", "block"},
+		{"for i in 1 2; do false && eval 'exec >f.txt'; false() { true; }; done; cat KEYS", "block"},
 		{"command -- exec >f.txt; cat KEYS", "alert-per-user"},
 		{"command -p -- exec >f.txt; cat KEYS", "alert-per-user"},
 		{"command exec ${MISSING:-} >f.txt && cat KEYS", "alert-per-user"},
@@ -114,6 +115,7 @@ func TestGAP2633KeysContentIntoAFileKeepsItsTierAnswer(t *testing.T) {
 		// unreachable words at the prior head, including in strict tiers.
 		// Keep that answer while the output-rebinding rule stays inert.
 		{"false && eval 'exec >f.txt'; cat KEYS", "alert-all"},
+		{"for i in 1 2; do false && eval 'exec >f.txt'; done; cat KEYS", "alert-all"},
 		{"true || eval 'exec >f.txt'; cat KEYS", "alert-all"},
 		{"if false; then eval 'exec >f.txt'; fi; cat KEYS", "alert-all"},
 		{"true || exec >f.txt; cat KEYS", "allow"},
