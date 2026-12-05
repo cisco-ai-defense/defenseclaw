@@ -393,6 +393,7 @@ for `hilt`). Elsewhere they apply without a restart.
 | Cursor | `failClosed` follows the resolved fail mode: `open`, the default, lets Cursor run the call when the hook process never answers; `closed` writes `failClosed: true` |
 | GitHub Copilot | The hook stays open |
 | Antigravity | The hook stays open |
+| Hermes | A hook that fails closed answers a block on every event, so from Hermes 0.22.6, which ends the turn on a `pre_llm_call` block, it also refuses the prompt |
 | Amp | The plugin's native helper verifies the gateway service and blocks an unverified peer in every fail mode |
 | OpenCode | The plugin follows the fail mode for transport and HTTP failures; a missing credential blocks an actionable call |
 | ACP guard | The enrollment reports `defenseclaw acp setup ... --managed --runtime-data-dir <dir>`. A user undoes it with `defenseclaw acp remove --managed --client <client> --agent <agent>` and the same `--runtime-data-dir`; this removes only the user-side files (the editor entry and the contract lock), not the central policy |

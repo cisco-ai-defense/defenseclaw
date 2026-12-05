@@ -109,10 +109,6 @@ On macOS, the skill, MCP and plugin scanners DefenseClaw starts run as you, with
 
 Use scanners you trust, and end a leftover scanner process yourself (Activity Monitor or `ps -U $USER` shows it).
 
-## Cisco AI Defense scanner analyzers
-
-With the default `cisco_ai_defense.endpoint`, the Cisco AI Defense analyzer of the MCP scanner and of the skill scanner does not reach Cisco AI Defense. An MCP scan that uses it reports the scan as incomplete. A skill scan finishes without that analyzer's result. The other analyzers still run, and the Cisco AI Defense guardrail is not affected.
-
 ## Hook floods on Windows
 
 A sustained flood of tool calls is an agent loop or script that makes several calls a second for minutes. Interactive sessions are far below these rates.

@@ -516,7 +516,10 @@
       "/images/substrate/oss/whoami-doctor.png"
     ],
     "demos": [],
-    "replays": 0
+    "replays": 0,
+    "retired": {
+      "/images/substrate/oss/run-banner-macos.png": "Showed a folder-trust screen that Claude Code no longer shows in an actor; the banner text above it shows the same lines."
+    }
   },
   "substrate/troubleshooting": {
     "videos": [],

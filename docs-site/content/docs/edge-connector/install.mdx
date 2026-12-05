@@ -24,6 +24,7 @@ keywords:
 - A Linux device with Git, a C compiler, CMake 3.22 or newer, Make, Python 3 and PyYAML.
 - For Fleet, also:
   - the core gateway and a trusted TLS proxy on the same host, with a valid certificate for the Fleet hostname;
+  - mbedTLS 3.x on the device: the `STANDARD` and `EDGE` profiles link it, and 2.x and 4.x are not supported;
   - an MQTT broker with TLS and per-device topic ACLs ([MQTT broker setup](/docs/edge-connector/fleet-operations#mqtt-broker-setup));
   - Python 3 and PyYAML on the gateway host for the policy compiler ([policy compiler requirements](/docs/edge-connector/fleet-operations#policy-compiler-requirements)).
 
@@ -81,7 +82,7 @@ What the three commands do:
 
 - **Setup** saves the Fleet API token, the signing keys and the HTTPS registration endpoint, then enables Fleet.
 - **`fleet.trust_proxy_headers true`** lets the same-host proxy attest to HTTPS ([Fleet credential delivery](#fleet-credential-delivery)).
-- **The restart** applies the Fleet setup and `fleet.trust_proxy_headers` before the device registers. The gateway reads both Fleet settings below only when it starts.
+- **The restart** applies the Fleet setup before the device registers. The two credential delivery settings below apply without a restart.
 
 On a terminal, when no Fleet API token is saved yet, setup first asks `Generate a new fleet API bearer token? [Y/n]`. Enter generates one; `n` asks you to paste your own. `--token TOKEN` or `--non-interactive` skips the question.
 
@@ -100,7 +101,7 @@ defenseclaw setup edge-connector install --source-dir /path/to/extracted-assets 
   --profile standard --broker-url mqtts://broker.example.com:8883
 ```
 
-Replace `DEVICE` and `USER` with the SSH host and account. The account needs `sudo` rights. `--user` defaults to `root`, and without `--target` the command installs on the local host. `--tenant-id` and `--fleet-id` (both 1 by default) and `--device-id` (generated when omitted) set the device's Fleet identity. The remote install copies the source, builds it, and automatically registers the device. In order, it:
+Replace `DEVICE` and `USER` with the SSH host and account. The account needs `sudo` rights. `--user` defaults to `root`, and without `--target` the command installs on the local host. `--tenant-id` and `--fleet-id` (both 1 by default) and `--device-id` (generated when omitted) set the device's Fleet identity. The remote install copies the source, builds it, and automatically registers the device. It builds a production engine (`DCLAW_DEV_MODE=OFF`); a plaintext `tcp://` broker test needs a development build you make yourself ([Fleet operations](/docs/edge-connector/fleet-operations)). In order, it:
 
 1. Copies the source to the device and builds it.
 2. Registers the device through the configured HTTPS Fleet API.
@@ -126,12 +127,12 @@ defenseclaw edge-connector policy push policy.yaml --tenant-id 1 --fleet-id 2
 
 ### Fleet credential delivery
 
-Fleet refuses to return device keys over plain HTTP. Two settings control this, and both default to `false`. The gateway reads them only when it starts, so a change takes effect after `defenseclaw-gateway restart`.
+Fleet refuses to return device keys over plain HTTP. Two settings control this. Both default to `false` and apply without a restart: a per-user gateway applies a saved change before the next credential request.
 
 | Setting | Set it to `true` when | Production |
 | --- | --- | --- |
 | `fleet.trust_proxy_headers` | The gateway sits behind a TLS proxy on the same host. The gateway then accepts the forwarded HTTPS claim, but only from a loopback peer. | Yes, with the same-host proxy above |
-| `fleet.allow_key_over_http` | You run a dedicated loopback-only test gateway and want a test key over HTTP. | Never. When the test ends, set it back to `false` and restart the gateway. Until that restart, keys still go over plain HTTP. |
+| `fleet.allow_key_over_http` | You run a dedicated loopback-only test gateway and want a test key over HTTP. | Never. When the test ends, set it back to `false`. |
 
 ```bash
 defenseclaw config set fleet.trust_proxy_headers true
@@ -146,7 +147,7 @@ defenseclaw-gateway restart
 
 `fleet.trust_proxy_headers` defaults to `false`. The gateway accepts the forwarded HTTPS claim only from a loopback peer when this setting is `true`; a remote proxy or a missing header still gets `key_delivery_requires_tls`. For a dedicated loopback-only test gateway, run `defenseclaw config set fleet.allow_key_over_http true` to deliver a test key over HTTP, then set it back to `false` after the test. This key defaults to `false` and must stay `false` in production. Both transport settings are hot-reloadable; a per-user gateway applies a saved change before the next credential request. Changes to `fleet.auto_register` and `fleet.verdict_cache_size` take effect after a gateway restart. See the [installation steps](/docs/edge-connector/install#connect-a-device-to-fleet) for the HTTPS endpoint and remote install commands.
 
-To register a device by hand, run `defenseclaw edge-connector register DEVICE_ID`. It uses the Fleet endpoint that setup saved, so set that endpoint to your HTTPS URL. You can also call the [Fleet API over HTTPS](/docs/edge-connector/api-reference#register-a-device) and put the returned key on the device. More on keys is in [Device keys and registration](/docs/edge-connector/fleet-operations#device-keys-and-registration).
+To register a device by hand, run `defenseclaw edge-connector register DEVICE_ID --json`, where `DEVICE_ID` is a number. Only `--json` prints the key Fleet returns; the text output says only that the device registered. It uses the Fleet endpoint that setup saved, so set that endpoint to your HTTPS URL. You can also call the [Fleet API over HTTPS](/docs/edge-connector/api-reference#register-a-device) and put the returned key on the device. More on keys is in [Device keys and registration](/docs/edge-connector/fleet-operations#device-keys-and-registration).
 
 For an internal certificate authority, set `REQUESTS_CA_BUNDLE` (or `CURL_CA_BUNDLE`) to its PEM bundle when you run the `defenseclaw edge-connector` CLI. The CLI honors `HTTPS_PROXY` and the usual bypass variables, and keeps certificate verification. It does not use a `.netrc` entry in place of the saved Fleet token.
 

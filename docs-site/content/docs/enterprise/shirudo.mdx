@@ -1,6 +1,6 @@
 ---
 title: Shirudo on a Linux host (Preview)
-description: Use DefenseClaw's kernel controls on a Shirudo-enforcing Linux host - build and sign the DefenseClaw agent shield with your own key, point the Shirudo map export at DefenseClaw, pick the Shirudo backend, and check it.
+description: Use DefenseClaw's kernel controls on a Shirudo-enforcing Linux host. Sign the agent shield with your key, export the Shirudo map and pick the Shirudo backend.
 keywords:
   - DefenseClaw Shirudo
   - Shirudo shield
@@ -14,7 +14,7 @@ The Shirudo backend is a Preview in this release. Its behavior, file names and s
 </Callout>
 
 <Callout title="Where this applies">
-Linux, standalone enterprise profile, hosts that already run [Shirudo](https://github.com/shirudo-dev/shirudo) in enforcing mode. DefenseClaw does not install Shirudo, its kernel, its TPM setup or its keys. macOS, Windows and the Secure Client profile are not affected.
+Linux, standalone enterprise profile, hosts that already run [Shirudo](https://github.com/shirudo-dev/shirudo) in enforcing mode. DefenseClaw does not install Shirudo, its kernel, its TPM setup or its keys. macOS and Windows are not affected.
 </Callout>
 
 Shirudo lets a Linux host load only BPF programs signed by a key it trusts, and measures every load and unload in the TPM. On such a host Tetragon cannot load its programs, so DefenseClaw's kernel controls run as a Shirudo upatch instead: the **DefenseClaw agent shield**. You build it from DefenseClaw's source and sign it with your own Shirudo key. DefenseClaw ships no signed shield and holds no Shirudo key.
