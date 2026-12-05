@@ -98,20 +98,23 @@ func TestBoxCreateAdmissionUsesSharedPolicyAndFreshModel(t *testing.T) {
 
 func TestBoxAdmissionRefusesPolicyForcedCopyBeforeRecord(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		set  func(*testing.T, *config.Config, string)
+		name, origin string
+		set          func(*testing.T, *config.Config, string)
 	}{
-		{"managed", func(_ *testing.T, cfg *config.Config, _ string) {
+		{"managed", packs.ConstraintManagedCopyOnly, func(_ *testing.T, cfg *config.Config, _ string) {
 			cfg.DeploymentMode = "managed_enterprise"
 		}},
-		{"administrator", func(_ *testing.T, cfg *config.Config, _ string) {
+		{"administrator", "openshell.admin.allow_mount", func(_ *testing.T, cfg *config.Config, _ string) {
 			no := false
 			cfg.Sandbox.Admin.AllowMount = &no
 		}},
-		{"configuration", func(_ *testing.T, cfg *config.Config, _ string) {
+		{"require-copy-for", "openshell.admin.require_copy_for", func(_ *testing.T, cfg *config.Config, project string) {
+			cfg.Sandbox.Admin.RequireCopyFor = []string{project}
+		}},
+		{"configuration", "sandbox.workdir.mode", func(_ *testing.T, cfg *config.Config, _ string) {
 			cfg.Sandbox.Workdir.Mode = config.OpenShellWorkdirCopy
 		}},
-		{"repository", func(t *testing.T, _ *config.Config, project string) {
+		{"repository", packs.RepoPolicyConstraint, func(t *testing.T, _ *config.Config, project string) {
 			path := filepath.Join(project, packs.RepoPolicyPath)
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				t.Fatal(err)
@@ -139,7 +142,7 @@ func TestBoxAdmissionRefusesPolicyForcedCopyBeforeRecord(t *testing.T) {
 				LLM: &sandboxapi.LLMCredential{Profile: profiles.AnthropicID,
 					Credentials: map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}}}
 			if _, err := r.admitCreate(context.Background(), cfg, req); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) ||
-				!strings.Contains(err.Error(), "workdir.mode") {
+				!strings.Contains(err.Error(), "workdir.mode") || !strings.Contains(err.Error(), tc.origin) {
 				t.Fatalf("policy-forced copy was not refused before a live mount: %v", err)
 			}
 			if r.Holds(req.Name) != backend.NotHeld {
