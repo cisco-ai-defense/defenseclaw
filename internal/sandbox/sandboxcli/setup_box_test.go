@@ -165,6 +165,148 @@ func TestBoxSetupMigratesThenWritesKeys(t *testing.T) {
 	}
 }
 
+func TestBoxSetupReinstallsDamagedManagedBinary(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("pinned Box installation is available on Linux only")
+	}
+	for _, damage := range []string{"changed", "missing", "missing-directory", "linked-binary", "linked-directory", "permissive-binary", "directory-binary", "late-linked-directory"} {
+		t.Run(damage, func(t *testing.T) {
+			root := t.TempDir()
+			dataDir := filepath.Join(root, "data")
+			sandboxDir := filepath.Join(dataDir, "sandbox")
+			if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			configPath := filepath.Join(root, "config.yaml")
+			if err := os.WriteFile(configPath, []byte("config_version: 9\nopenshell:\n  enabled: false\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			staged := []string{"first pinned release", "repaired pinned release"}
+			for i, body := range staged {
+				stage := filepath.Join(sandboxDir, fmt.Sprintf(".box-stage-%d", i))
+				if err := os.Mkdir(stage, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(stage, "box"), []byte(body), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg := config.DefaultConfig()
+			cfg.DataDir = dataDir
+			stages := 0
+			a := &App{Cfg: cfg, Backend: sandboxbackend.Box, GOOS: "linux", GOARCH: "amd64", ConfigPath: configPath,
+				boxStage: func(context.Context, string, string, string) (string, error) {
+					if stages >= len(staged) {
+						t.Fatal("setup staged more than one release per install")
+					}
+					if stages == 1 && damage == "late-linked-directory" {
+						dir := filepath.Join(sandboxDir, "box-bin")
+						if err := os.Rename(dir, dir+".kept"); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.Symlink(dir+".kept", dir); err != nil {
+							t.Fatal(err)
+						}
+					}
+					stage := filepath.Join(sandboxDir, fmt.Sprintf(".box-stage-%d", stages))
+					stages++
+					return stage, nil
+				},
+				boxPinnedFiles: func(string, string) (map[string]string, error) {
+					return map[string]string{"box": fmt.Sprintf("%x", sha256.Sum256([]byte(staged[stages-1])))}, nil
+				},
+				HostClient: func(string) (API, error) { t.Fatal("Box setup entered the OpenShell gateway"); return nil, nil },
+			}
+			options := SetupOptions{InstallOpenShell: true, Yes: true}
+			if err := a.Setup(context.Background(), options); err != nil {
+				t.Fatal(err)
+			}
+			binary := filepath.Join(sandboxDir, "box-bin", "box")
+			if a.Cfg.Sandbox.Box.Binary != binary {
+				t.Fatalf("installed path = %q", a.Cfg.Sandbox.Box.Binary)
+			}
+			configBefore, err := os.ReadFile(configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if damage == "missing-directory" {
+				if err := os.RemoveAll(filepath.Join(sandboxDir, "box-bin")); err != nil {
+					t.Fatal(err)
+				}
+			} else if damage == "missing" {
+				if err := os.Remove(binary); err != nil {
+					t.Fatal(err)
+				}
+			} else if damage == "linked-binary" {
+				if err := os.Rename(binary, binary+".kept"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(binary+".kept", binary); err != nil {
+					t.Fatal(err)
+				}
+			} else if damage == "linked-directory" {
+				dir := filepath.Dir(binary)
+				if err := os.Rename(dir, dir+".kept"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(dir+".kept", dir); err != nil {
+					t.Fatal(err)
+				}
+			} else if damage == "permissive-binary" {
+				if err := os.Chmod(binary, 0o744); err != nil {
+					t.Fatal(err)
+				}
+			} else if damage == "directory-binary" {
+				if err := os.Remove(binary); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(binary, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else if damage == "late-linked-directory" {
+				// Stage swaps the directory after the pre-download check.
+			} else if err := os.WriteFile(binary, []byte("damaged installed binary"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if strings.HasPrefix(damage, "linked-") || damage == "permissive-binary" || damage == "directory-binary" {
+				var refusal *sandboxapi.BackendRefusal
+				if err := a.Setup(context.Background(), options); !errors.As(err, &refusal) ||
+					refusal.Why != "the configured Box binary is not a private managed install target" || stages != 1 {
+					t.Fatalf("unsafe install was downloaded or accepted: err=%v stages=%d", err, stages)
+				}
+				if got, err := os.ReadFile(configPath); err != nil || !bytes.Equal(got, configBefore) {
+					t.Fatalf("unsafe target changed config: %v", err)
+				}
+				return
+			}
+			if damage == "late-linked-directory" {
+				if err := a.Setup(context.Background(), options); err == nil ||
+					!strings.Contains(err.Error(), "existing Box binary set is not a directory") || stages != 2 {
+					t.Fatalf("late linked install was published: err=%v stages=%d", err, stages)
+				}
+				if info, err := os.Lstat(filepath.Join(sandboxDir, "box-bin")); err != nil || info.Mode()&os.ModeSymlink == 0 {
+					t.Fatalf("late linked install replaced its link: %v", err)
+				}
+				got, err := os.ReadFile(filepath.Join(sandboxDir, "box-bin.kept", "box"))
+				if err != nil || string(got) != staged[0] {
+					t.Fatalf("late linked install changed its target: read=%v bytes=%q", err, got)
+				}
+				if got, err := os.ReadFile(configPath); err != nil || !bytes.Equal(got, configBefore) {
+					t.Fatalf("late linked install changed config: %v", err)
+				}
+				return
+			}
+			if err := a.Setup(context.Background(), options); err != nil {
+				t.Fatalf("consented repair refused the damaged managed binary: %v", err)
+			}
+			got, err := os.ReadFile(binary)
+			if err != nil || string(got) != staged[1] || stages != 2 {
+				t.Fatalf("repair did not replace the installed release: read=%v bytes=%q stages=%d", err, got, stages)
+			}
+		})
+	}
+}
+
 func TestBoxSetupRefusalLeavesV9ByteIdentical(t *testing.T) {
 	for _, kind := range []string{"managed", "managed-discard", "windows", "wsl", "mac-intel", "mac-failed-facts", "admin-runtime", "tampered-custom", "unreadable-custom", "pin", "no-consent"} {
 		t.Run(kind, func(t *testing.T) {
@@ -504,13 +646,15 @@ func TestBoxSetupRefusesUnpinnedCustomBinaryBeforeDownload(t *testing.T) {
 	a := &App{Cfg: cfg, Backend: sandboxbackend.Box, GOOS: "linux", GOARCH: "amd64",
 		HostClient: func(string) (API, error) { t.Fatal("Box setup entered the OpenShell gateway"); return nil, nil },
 	}
-	err := a.Setup(context.Background(), SetupOptions{InstallOpenShell: true, Yes: true})
-	var refusal *sandboxapi.BackendRefusal
-	if !errors.As(err, &refusal) || refusal.Code != sandboxapi.ReasonBackendNotSetUp ||
-		refusal.What != "this command" || refusal.Backend != sandboxbackend.Box ||
-		refusal.Why != "the installed box no longer matches its SHA-256 pin" ||
-		refusal.Fix != "Run `defenseclaw sandbox setup --backend box --install` again." {
-		t.Fatalf("custom Box binary refusal = %v", err)
+	for _, options := range []SetupOptions{{}, {InstallOpenShell: true, Yes: true}} {
+		err := a.Setup(context.Background(), options)
+		var refusal *sandboxapi.BackendRefusal
+		if !errors.As(err, &refusal) || refusal.Code != sandboxapi.ReasonBackendNotSetUp ||
+			refusal.What != "this command" || refusal.Backend != sandboxbackend.Box ||
+			refusal.Why != "the configured Box binary is not a private managed install target" ||
+			refusal.Fix != "Choose a pinned Box binary or remove sandbox.box.binary before reinstalling." {
+			t.Fatalf("custom Box binary refusal with options %+v = %v", options, err)
+		}
 	}
 }
 
@@ -532,8 +676,8 @@ func TestBoxSetupRefusesUnreadableCustomBinaryBeforeDownload(t *testing.T) {
 			var refusal *sandboxapi.BackendRefusal
 			if !errors.As(err, &refusal) || refusal.Code != sandboxapi.ReasonBackendNotSetUp ||
 				refusal.What != "this command" || refusal.Backend != sandboxbackend.Box ||
-				refusal.Why != "the configured Box binary cannot be read and checked" ||
-				refusal.Fix != "Choose a pinned Box binary or leave sandbox.box.binary out." {
+				refusal.Why != "the configured Box binary is not a private managed install target" ||
+				refusal.Fix != "Choose a pinned Box binary or remove sandbox.box.binary before reinstalling." {
 				t.Fatalf("unreadable custom Box binary refusal = %v", err)
 			}
 		})
