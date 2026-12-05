@@ -169,7 +169,7 @@ func TestBoxSetupReinstallsDamagedManagedBinary(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("pinned Box installation is available on Linux only")
 	}
-	for _, damage := range []string{"changed", "missing", "linked-binary", "linked-directory"} {
+	for _, damage := range []string{"changed", "missing", "linked-binary", "linked-directory", "permissive-binary", "directory-binary", "late-linked-directory"} {
 		t.Run(damage, func(t *testing.T) {
 			root := t.TempDir()
 			dataDir := filepath.Join(root, "data")
@@ -199,6 +199,15 @@ func TestBoxSetupReinstallsDamagedManagedBinary(t *testing.T) {
 					if stages >= len(staged) {
 						t.Fatal("setup staged more than one release per install")
 					}
+					if stages == 1 && damage == "late-linked-directory" {
+						dir := filepath.Join(sandboxDir, "box-bin")
+						if err := os.Rename(dir, dir+".kept"); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.Symlink(dir+".kept", dir); err != nil {
+							t.Fatal(err)
+						}
+					}
 					stage := filepath.Join(sandboxDir, fmt.Sprintf(".box-stage-%d", stages))
 					stages++
 					return stage, nil
@@ -215,6 +224,10 @@ func TestBoxSetupReinstallsDamagedManagedBinary(t *testing.T) {
 			binary := filepath.Join(sandboxDir, "box-bin", "box")
 			if a.Cfg.Sandbox.Box.Binary != binary {
 				t.Fatalf("installed path = %q", a.Cfg.Sandbox.Box.Binary)
+			}
+			configBefore, err := os.ReadFile(configPath)
+			if err != nil {
+				t.Fatal(err)
 			}
 			if damage == "missing" {
 				if err := os.Remove(binary); err != nil {
@@ -235,12 +248,43 @@ func TestBoxSetupReinstallsDamagedManagedBinary(t *testing.T) {
 				if err := os.Symlink(dir+".kept", dir); err != nil {
 					t.Fatal(err)
 				}
+			} else if damage == "permissive-binary" {
+				if err := os.Chmod(binary, 0o744); err != nil {
+					t.Fatal(err)
+				}
+			} else if damage == "directory-binary" {
+				if err := os.Remove(binary); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(binary, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else if damage == "late-linked-directory" {
+				// Stage swaps the directory after the pre-download check.
 			} else if err := os.WriteFile(binary, []byte("damaged installed binary"), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if strings.HasPrefix(damage, "linked-") {
-				if err := a.Setup(context.Background(), options); err == nil || stages != 1 {
-					t.Fatalf("linked install was downloaded or accepted: err=%v stages=%d", err, stages)
+			if strings.HasPrefix(damage, "linked-") || damage == "permissive-binary" || damage == "directory-binary" {
+				var refusal *sandboxapi.BackendRefusal
+				if err := a.Setup(context.Background(), options); !errors.As(err, &refusal) ||
+					refusal.Why != "the configured Box binary is not a private managed install target" || stages != 1 {
+					t.Fatalf("unsafe install was downloaded or accepted: err=%v stages=%d", err, stages)
+				}
+				if got, err := os.ReadFile(configPath); err != nil || !bytes.Equal(got, configBefore) {
+					t.Fatalf("unsafe target changed config: %v", err)
+				}
+				return
+			}
+			if damage == "late-linked-directory" {
+				if err := a.Setup(context.Background(), options); err == nil || stages != 2 {
+					t.Fatalf("late linked install was published: err=%v stages=%d", err, stages)
+				}
+				got, err := os.ReadFile(filepath.Join(sandboxDir, "box-bin.kept", "box"))
+				if err != nil || string(got) != staged[0] {
+					t.Fatalf("late linked install changed its target: read=%v bytes=%q", err, got)
+				}
+				if got, err := os.ReadFile(configPath); err != nil || !bytes.Equal(got, configBefore) {
+					t.Fatalf("late linked install changed config: %v", err)
 				}
 				return
 			}

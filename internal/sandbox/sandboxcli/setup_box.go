@@ -106,7 +106,11 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 	}
 	if binary := a.Cfg.Sandbox.Box.Binary; binary != "" {
 		if err := install.PinnedBinary(binary, a.GOOS, a.GOARCH, "box"); err != nil {
-			if !options.InstallOpenShell || !options.Yes || !repairableManagedBoxTarget(dataDir, binary) {
+			if !repairableManagedBoxTarget(dataDir, binary) {
+				return refuse("the configured Box binary is not a private managed install target",
+					"Choose a pinned Box binary or remove sandbox.box.binary before reinstalling.")
+			}
+			if !options.InstallOpenShell || !options.Yes {
 				var pin *install.PinFailure
 				if errors.As(err, &pin) {
 					return refuse("the installed box no longer matches its SHA-256 pin",
