@@ -622,6 +622,22 @@ func TestRunBanner(t *testing.T) {
 // harness has no credential for gives way to auto, which the run says, and
 // a configured provider without its key refuses the run, naming the key
 // (#955).
+func TestExistingSandboxWithoutCredentialExplainsRecreation(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.env[EnvBedrockToken] = "new-key-test-value"
+	spec, err := ResolveHarness("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb := sampleSandbox("box")
+	sb.Launch.CredentialProfile = ""
+	choice := ta.sandboxLLM(spec, &sb, nil)
+	if !strings.Contains(choice.Note, "created without a model credential") ||
+		!strings.Contains(choice.Note, "delete it and run again with the key set") {
+		t.Fatalf("model note = %q", choice.Note)
+	}
+}
+
 func TestRunLLMFromConfig(t *testing.T) {
 	profileOf := func(t *testing.T, ta *testApp) string {
 		t.Helper()
