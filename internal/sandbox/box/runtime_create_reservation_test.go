@@ -70,4 +70,10 @@ func TestBoxCreateReservationQuarantinesUnknownSave(t *testing.T) {
 		r.Holds("alpha") != backend.Unavailable || r.Holds("other") != backend.Unavailable {
 		t.Fatalf("failed publication freed a name: %v", err)
 	}
+	if _, err := r.prepareLayout("bx-000000000001"); err == nil {
+		t.Fatal("a record whose durable save failed got a layout")
+	}
+	if _, err := os.Lstat(filepath.Join(r.boxRoot, "bx-000000000001")); !os.IsNotExist(err) {
+		t.Fatalf("failed reservation wrote a layout: %v", err)
+	}
 }
