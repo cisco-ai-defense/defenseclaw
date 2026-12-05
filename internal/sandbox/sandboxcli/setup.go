@@ -73,6 +73,7 @@ const setupTroubleshootingURL = openshell.TroubleshootingURL
 // SetupOptions are the `sandbox setup` flags.
 type SetupOptions struct {
 	InstallOpenShell bool
+	DiscardRecovery  bool
 	NoMounts         bool
 	// Wrappers installs the shell wrappers without asking; NoWrappers
 	// never asks.
@@ -95,6 +96,9 @@ type SetupOptions struct {
 // telemetry choice, harnesses, credentials, shell wrappers and images.
 func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 	a.defaults()
+	if o.DiscardRecovery && a.backendName() != sandboxbackend.Box {
+		return errors.New("--discard-recovery is available only with --backend box")
+	}
 	if a.backendName() == sandboxbackend.Box {
 		return a.setupBox(ctx, o)
 	}

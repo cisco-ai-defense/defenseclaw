@@ -23,15 +23,15 @@ func (a *App) recoverBoxSetup(ctx context.Context, what string) (bool, error) {
 	recovered, err := boxsetup.Recover(ctx, boxsetup.Input{ConfigPath: a.ConfigPath, DataDir: a.dataDir()})
 	if err != nil {
 		return false, boxRecoveryRefusal(what,
-			"an interrupted Box setup cannot be recovered safely: "+err.Error(),
-			"Keep the recovery journal and current files. Resolve the reported state, then retry setup.")
+			"an interrupted Box setup could not be recovered safely",
+			"Review the current config and Box files. To keep them, run `defenseclaw sandbox setup --backend box --discard-recovery`, then run setup with `--install`.")
 	}
 	if recovered {
 		a.Cfg, err = config.LoadFromFile(a.ConfigPath)
 		if err != nil {
 			return true, boxRecoveryRefusal(what,
-				"the config restored from an interrupted Box setup cannot be loaded: "+err.Error(),
-				"Repair the restored config, then run Box setup again.")
+				"the config restored from an interrupted Box setup cannot be loaded",
+				"Repair the restored config, then run `defenseclaw sandbox setup --backend box --install`.")
 		}
 	}
 	return recovered, nil

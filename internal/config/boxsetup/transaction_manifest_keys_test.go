@@ -6,7 +6,9 @@ package boxsetup
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +24,7 @@ func TestBoxSetupRecoveryRejectsNullOrAliasedManifestField(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(in.StageDir, "box"), nil, 0o700); err != nil {
 				t.Fatal(err)
 			}
+			in.StagePins["box"] = fmt.Sprintf("%x", sha256.Sum256(nil))
 			crashBoxSetupAfterConfig(t, in)
 			journalPath := filepath.Join(in.DataDir, "sandbox", journalName)
 			raw, err := os.ReadFile(journalPath)

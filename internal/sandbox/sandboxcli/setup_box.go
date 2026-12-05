@@ -36,17 +36,36 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 	if a.Cfg == nil {
 		return errors.New("DefenseClaw is not set up yet; run `defenseclaw init` first")
 	}
-	if _, err := a.recoverBoxSetup(ctx, "this setup"); err != nil {
-		return err
-	}
-	dataDir := a.dataDir()
-	setup := boxsetup.Input{ConfigPath: a.ConfigPath, DataDir: dataDir}
 	refuse := func(why, fix string) error {
 		return &sandboxapi.BackendRefusal{
 			Code: sandboxapi.ReasonBackendNotSetUp, What: "this command",
 			Backend: sandboxbackend.Box, Why: why, Fix: fix,
 		}
 	}
+	if options.DiscardRecovery {
+		if a.ManagedHost() || onManagedHost() {
+			return refuse("your organization has not enabled Strands Box on this computer", "Use `--backend openshell`; ask your administrator for access.")
+		}
+		if options.InstallOpenShell {
+			return errors.New("choose either --discard-recovery or --install for Strands Box")
+		}
+		discarded, err := boxsetup.DiscardRecovery(ctx, boxsetup.Input{ConfigPath: a.ConfigPath, DataDir: a.dataDir()})
+		if err != nil {
+			return boxRecoveryRefusal("this command", "the current config or Box recovery files need repair before discarding recovery",
+				"Run `defenseclaw config validate`, inspect the Box setup files, and retry `--discard-recovery`.")
+		}
+		if discarded {
+			a.println("The interrupted Box setup journal was discarded. Review the current config, then run `defenseclaw sandbox setup --backend box --install`.")
+		} else {
+			a.println("No interrupted Box setup journal was found. Run `defenseclaw sandbox setup --backend box --install` if Box is not ready.")
+		}
+		return nil
+	}
+	if _, err := a.recoverBoxSetup(ctx, "this setup"); err != nil {
+		return err
+	}
+	dataDir := a.dataDir()
+	setup := boxsetup.Input{ConfigPath: a.ConfigPath, DataDir: dataDir}
 	if a.ManagedHost() || onManagedHost() {
 		return refuse("your organization has not enabled Strands Box on this computer", "Use `--backend openshell`; ask your administrator for access.")
 	}
@@ -57,11 +76,11 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 		if a.GOARCH != "arm64" {
 			return refuse("Strands Box requires macOS 15 or later on Apple silicon in this build", "Use `--backend openshell`.")
 		}
-		return refuse("its IPv6 by-name address guard check did not pass on macOS arm64 in this build",
+		return refuse("Strands Box (preview) on macOS is not available in this build yet",
 			"Use `--backend openshell`; this build does not support Strands Box on macOS arm64.")
 	}
 	if a.GOOS != "linux" || a.GOARCH != "amd64" && a.GOARCH != "arm64" {
-		return refuse("its platform facts check did not pass on this host class in this build",
+		return refuse("Strands Box (preview) requires Linux on amd64 or arm64 in this build",
 			"Use `--backend openshell`; this build does not support Strands Box on this host class.")
 	}
 	if !a.Cfg.Sandbox.Admin.AllowsRuntime(sandboxbackend.Box) {
@@ -79,7 +98,15 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 		}
 	}
 	if !options.InstallOpenShell && !options.Yes {
-		return refuse("the Box runtime is not set up on this computer", "Use `--backend openshell` until Box setup is available.")
+		return refuse("the Box runtime is not set up on this computer", "Run `defenseclaw sandbox setup --backend box --install`, or use `--backend openshell`.")
+	}
+	setup.BinaryPath = a.Cfg.Sandbox.Box.Binary
+	if setup.BinaryPath == "" {
+		setup.BinaryPath = filepath.Join(dataDir, "sandbox", "box-bin", "box")
+	}
+	if err := boxsetup.Preflight(ctx, setup); err != nil {
+		return refuse("the current config cannot be prepared for Strands Box (preview)",
+			"Use a valid per-user config_version 9 or 10 config, then retry Box setup.")
 	}
 	stageRelease := a.boxStage
 	if stageRelease == nil {
@@ -103,9 +130,13 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 	}
 	defer os.RemoveAll(stage)
 	setup.StageDir = stage
-	setup.BinaryPath = a.Cfg.Sandbox.Box.Binary
-	if setup.BinaryPath == "" {
-		setup.BinaryPath = filepath.Join(dataDir, "sandbox", "box-bin", "box")
+	pinnedFiles := a.boxPinnedFiles
+	if pinnedFiles == nil {
+		pinnedFiles = install.PinnedFiles
+	}
+	setup.StagePins, err = pinnedFiles(a.GOOS, a.GOARCH)
+	if err != nil {
+		return refuse("this release has no pinned Box binary set for this platform", "Use `--backend openshell`.")
 	}
 	if err := boxsetup.Apply(ctx, setup); err != nil {
 		return fmt.Errorf("install Strands Box (preview): %w", err)

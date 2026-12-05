@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/config/boxsetup"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
@@ -126,6 +127,11 @@ func (a *App) Run(ctx context.Context, o RunOptions) (err error) {
 			return boxRecoveryRefusal("this run",
 				"an interrupted Box setup was restored, so Box needs setup again",
 				"Run `defenseclaw sandbox setup --backend box --install` again.")
+		}
+		pending, pendingErr := boxsetup.Pending(boxsetup.Input{ConfigPath: a.ConfigPath, DataDir: a.dataDir()})
+		if pending || pendingErr != nil {
+			return boxRecoveryRefusal("this run", "Box setup needs a fresh installation after recovery was discarded",
+				"Run `defenseclaw sandbox setup --backend box --install` before running Box.")
 		}
 	}
 	if err := a.CheckSupported(); err != nil {

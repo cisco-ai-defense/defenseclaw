@@ -27,6 +27,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/config/boxsetup"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/install"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
@@ -87,6 +88,8 @@ var backendProbes = map[string]func(a *App, ctx context.Context, row *sandboxapi
 // by the backend table alone.
 func (a *App) probeBox(_ context.Context, row *sandboxapi.BackendRow) {
 	row.Supported = install.Version
+	pending, pendingErr := boxsetup.Pending(boxsetup.Input{ConfigPath: a.ConfigPath, DataDir: a.dataDir()})
+	row.RecoveryPending = pending || pendingErr != nil
 	switch {
 	case a.GOOS == "linux" && (a.GOARCH == "amd64" || a.GOARCH == "arm64") && !a.WSL():
 		row.Driver = "namespaces"
@@ -98,7 +101,7 @@ func (a *App) probeBox(_ context.Context, row *sandboxapi.BackendRow) {
 		row.PlatformReason = "Strands Box requires macOS 15 or later on Apple silicon; this Mac uses an unsupported architecture"
 	case a.GOOS == "windows" || a.GOOS == "linux" && a.WSL():
 		row.Platform = sandboxapi.BackendPlatformRefused
-		row.PlatformReason = "Strands Box sandboxes run on Linux and macOS only; Windows and WSL2 are not supported"
+		row.PlatformReason = "Strands Box (preview) is unavailable on Windows and WSL2 in this build"
 	default:
 		row.Platform = sandboxapi.BackendPlatformRefused
 		row.PlatformReason = "Strands Box (preview) requires Linux on amd64 or arm64 in this build"
@@ -116,7 +119,13 @@ func (a *App) probeBox(_ context.Context, row *sandboxapi.BackendRow) {
 	if verifyPin == nil {
 		verifyPin = install.PinnedBinary
 	}
-	pinned := info.Mode().IsRegular() && verifyPin(path, a.GOOS, a.GOARCH, "box") == nil
+	pinned := info.Mode().IsRegular() && install.VerifyPinnedSet(filepath.Dir(path), a.GOOS, a.GOARCH, verifyPin) == nil
+	if pinned && a.Cfg != nil && a.Cfg.Sandbox.Box.Binary != "" {
+		custom := a.Cfg.Sandbox.Box.Binary
+		customInfo, customErr := os.Lstat(custom)
+		pinned = customErr == nil && customInfo.Mode().IsRegular() &&
+			verifyPin(custom, a.GOOS, a.GOARCH, "box") == nil
+	}
 	row.PinVerified = &pinned
 	if pinned {
 		row.Version = install.Version
@@ -245,6 +254,9 @@ func (a *App) Backends(ctx context.Context, o BackendsOptions) error {
 		}
 		if row.Name == sandboxbackend.Box && row.Platform == sandboxapi.BackendPlatformSupported {
 			notes = append(notes, label+": "+boxPinNote(row))
+		}
+		if row.Name == sandboxbackend.Box && row.RecoveryPending {
+			notes = append(notes, label+": setup needs recovery or a fresh install before Box can run")
 		}
 	}
 	if err := tw.Flush(); err != nil {

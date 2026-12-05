@@ -51,6 +51,9 @@ type BackendRow struct {
 	// PinVerified is Box's installed binary hash verdict. It is absent for
 	// backends that do not use a pinned binary.
 	PinVerified *bool `json:"pin_verified,omitempty"`
+	// RecoveryPending says an interrupted Box setup still needs recovery.
+	// It is omitted for backends without a recoverable setup transaction.
+	RecoveryPending bool `json:"recovery_pending,omitempty"`
 	// Platform is "supported", or "refused" with PlatformReason saying why
 	// (Windows, WSL2, an Intel Mac).
 	Platform       string `json:"platform"`

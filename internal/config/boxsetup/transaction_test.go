@@ -19,7 +19,9 @@ package boxsetup
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -79,7 +81,8 @@ func setupInput(t *testing.T, prior bool) Input {
 		}
 	}
 	return Input{ConfigPath: configPath, DataDir: dataDir, StageDir: stage,
-		BinaryPath: filepath.Join(sandboxDir, "box-bin", "box")}
+		BinaryPath: filepath.Join(sandboxDir, "box-bin", "box"),
+		StagePins:  map[string]string{"box": fmt.Sprintf("%x", sha256.Sum256([]byte("new pinned Box")))}}
 }
 
 func assertRestored(t *testing.T, in Input, prior bool, phase string) {

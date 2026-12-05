@@ -109,11 +109,16 @@ func TestSandboxBackendsReportsPinnedBoxAsReady(t *testing.T) {
 	if err := os.WriteFile(path, []byte("regular Box test binary"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"strands-box-contain-trampoline", "strands-box-sock-alias"} {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(path), name), []byte("regular Box test binary"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	a, _ := boxProbeApp(cfg, "linux", "amd64", &boxProbeRunner{version: "openshell 0.1.9\n"}, true)
-	called := false
+	called := 0
 	a.boxPinVerifier = func(gotPath, goos, goarch, name string) error {
-		called = true
-		if gotPath != path || goos != "linux" || goarch != "amd64" || name != "box" {
+		called++
+		if gotPath != filepath.Join(filepath.Dir(path), name) || goos != "linux" || goarch != "amd64" {
 			t.Fatalf("Box pin verifier called for %q %q %q %q", gotPath, goos, goarch, name)
 		}
 		return nil
@@ -122,9 +127,9 @@ func TestSandboxBackendsReportsPinnedBoxAsReady(t *testing.T) {
 		if row.Name != sandboxbackend.Box {
 			continue
 		}
-		if !called || !row.Installed || row.PinVerified == nil || !*row.PinVerified ||
+		if called != 3 || !row.Installed || row.PinVerified == nil || !*row.PinVerified ||
 			row.Version != install.Version || !row.VersionSupported {
-			t.Fatalf("pinned Box backend row = %+v, verifier called=%t", row, called)
+			t.Fatalf("pinned Box backend row = %+v, verifier calls=%d", row, called)
 		}
 		return
 	}

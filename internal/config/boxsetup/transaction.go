@@ -42,6 +42,7 @@ import (
 
 const (
 	journalName     = ".box-setup-recovery.json"
+	needsSetupName  = ".box-setup-needs-install"
 	journalVersion  = 4
 	maxJournalBytes = 32 << 20
 )
@@ -53,6 +54,9 @@ type Input struct {
 	DataDir    string
 	StageDir   string
 	BinaryPath string
+	// StagePins are the release's expected SHA-256 hashes, supplied by the
+	// pinned installer. Apply rechecks every member before publication.
+	StagePins map[string]string
 	// afterPhase is a test fault hook. A panic models process loss: Apply's
 	// normal error rollback is skipped, then Recover runs in the next process.
 	afterPhase func(string) error
@@ -329,13 +333,16 @@ func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 	backupPath := configPath + config.ConfigV9BackupSuffix
 	recordPath := config.MigrationV10RecordPath(configPath)
 	recordStem := strings.TrimSuffix(recordPath, ".json")
+	seenExtra := make(map[string]bool, len(j.Extra))
 	for _, extra := range j.Extra {
 		backupSibling := strings.HasPrefix(extra, backupPath+".")
 		recordSibling := strings.HasPrefix(extra, recordStem+".") && strings.HasSuffix(extra, ".json")
-		if filepath.Clean(extra) != extra || filepath.Dir(extra) != filepath.Dir(configPath) ||
+		if seenExtra[extra] || extra == backupPath || extra == recordPath ||
+			filepath.Clean(extra) != extra || filepath.Dir(extra) != filepath.Dir(configPath) ||
 			(!backupSibling && !recordSibling) {
 			return journal{}, false, errors.New("box setup: recovery journal names an invalid side record")
 		}
+		seenExtra[extra] = true
 	}
 	return j, true, nil
 }
@@ -393,7 +400,65 @@ func Recover(ctx context.Context, in Input) (bool, error) {
 		return false, err
 	}
 	defer txn.Close()
+	// Another setup may have recovered the journal while we waited for the
+	// writer lock. Do not report that this call performed recovery then.
+	if _, err := os.Lstat(journalPath); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
 	if err := recoverLocked(txn, configPath, sandboxDir, journalPath, binaryDir, in.afterRecoveryStep, in.beforeRecoveryDelete); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// DiscardRecovery explicitly abandons an interrupted Box setup after the
+// owner has reviewed the current config. It preserves the config, binaries,
+// backups, and migration record; a fresh setup must reconcile them. Unlike
+// Recover it accepts a malformed journal, whose contents are never trusted.
+func DiscardRecovery(ctx context.Context, in Input) (bool, error) {
+	configPath, sandboxDir, journalPath, _, err := paths(in)
+	if err != nil {
+		return false, err
+	}
+	if _, err := os.Lstat(sandboxDir); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	if err := privateSetupRoot(sandboxDir); err != nil {
+		return false, err
+	}
+	txn, err := cfgtxn.Begin(ctx, configPath, 0)
+	if err != nil {
+		return false, err
+	}
+	defer txn.Close()
+	if err := safefile.ValidatePrivateFile(journalPath); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	source, _, exists, err := txn.Read()
+	if err != nil {
+		return false, err
+	}
+	if !exists {
+		return false, errors.New("box setup: current config is missing")
+	}
+	if _, _, err := candidateForBox(ctx, configPath, "", source); err != nil {
+		return false, fmt.Errorf("box setup: current config needs repair before discarding recovery: %w", err)
+	}
+	markerPath := filepath.Join(sandboxDir, needsSetupName)
+	if err := cfgtxn.WriteFileDurablePublished(markerPath,
+		[]byte("Box setup must be installed again.\n"), 0o600, safefile.ProtectFile); err != nil {
+		return false, err
+	}
+	if err := os.Remove(journalPath); err != nil {
+		return false, err
+	}
+	if err := cfgtxn.SyncDir(sandboxDir); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -420,6 +485,9 @@ func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryD
 	binaryState, err := validateRecoveryBinaryState(j, binaryDir, previousDir)
 	if err != nil {
 		return err
+	}
+	if disk.foreignV9 && (!binaryState.stage || binaryState.previous || binaryState.discard || binaryState.binary != j.HadBinary) {
+		return errors.New("box setup: config changed after interrupted setup; keep the recovery journal for manual repair")
 	}
 	if binaryState.previous {
 		if binaryState.binary {
@@ -479,7 +547,10 @@ func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryD
 	if afterStep != nil {
 		afterStep("side")
 	}
-	if !bytes.Equal(disk.config.Bytes, j.Config.Bytes) {
+	if disk.foreignV9 {
+		// The later v9 edit belongs to its writer; only this setup's backup,
+		// record, and staged binary were rolled back above.
+	} else if !bytes.Equal(disk.config.Bytes, j.Config.Bytes) {
 		if _, err := txn.Commit(disk.config.Bytes, j.Config.Bytes, true, j.Config.Mode,
 			cfgtxn.Writer{Actor: "box-recovery", Reason: recoveryGenerationReason}); err != nil {
 			return fmt.Errorf("box setup: restore config with a new generation: %w", err)
@@ -539,6 +610,45 @@ func sibling(path string) string {
 	}
 }
 
+// candidateForBox is the single migration and Box-key validation path used
+// before downloading and again while holding the writer lock in Apply.
+func candidateForBox(ctx context.Context, configPath, binaryPath string, source []byte) (*config.MigrateV10Result, []byte, error) {
+	migration, err := config.MigrateV10(ctx, config.MigrateV10Input{ConfigPath: configPath, Source: source, DryRun: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	changes := []configwrite.Change{
+		{Path: "sandbox.backend", Value: "box"},
+		{Path: "sandbox.enabled", Value: true},
+	}
+	if binaryPath != "" {
+		changes = append(changes, configwrite.Change{Path: "sandbox.box.binary", Value: binaryPath})
+	}
+	candidate, _, err := configwrite.PatchDocument(migration.Migrated, changes)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := config.ValidateCandidate(configPath, candidate); err != nil {
+		return nil, nil, err
+	}
+	return migration, candidate, nil
+}
+
+// Preflight checks whether the current config can become a Box config without
+// changing it. Apply repeats this under the writer lock after staging.
+func Preflight(ctx context.Context, in Input) error {
+	configPath, _, _, _, err := paths(in)
+	if err != nil {
+		return err
+	}
+	source, err := os.ReadFile(configPath)
+	if err != nil {
+		return err
+	}
+	_, _, err = candidateForBox(ctx, configPath, in.BinaryPath, source)
+	return err
+}
+
 // Apply publishes config_version 10 with Box keys and swaps the verified
 // binary set. The journal is durable before any side record or config changes.
 func Apply(ctx context.Context, in Input) (err error) {
@@ -586,22 +696,8 @@ func Apply(ctx context.Context, in Input) (err error) {
 	if !exists {
 		return errors.New("box setup: config.yaml is missing")
 	}
-	migration, err := config.MigrateV10(ctx, config.MigrateV10Input{ConfigPath: configPath, Source: source, DryRun: true})
+	migration, candidate, err := candidateForBox(ctx, configPath, in.BinaryPath, source)
 	if err != nil {
-		return err
-	}
-	changes := []configwrite.Change{
-		{Path: "sandbox.backend", Value: "box"},
-		{Path: "sandbox.enabled", Value: true},
-	}
-	if in.BinaryPath != "" {
-		changes = append(changes, configwrite.Change{Path: "sandbox.box.binary", Value: in.BinaryPath})
-	}
-	candidate, _, err := configwrite.PatchDocument(migration.Migrated, changes)
-	if err != nil {
-		return err
-	}
-	if err := config.ValidateCandidate(configPath, candidate); err != nil {
 		return err
 	}
 	record := migration.Record
@@ -620,8 +716,19 @@ func Apply(ctx context.Context, in Input) (err error) {
 		return cfgtxn.ErrConflict
 	}
 	backupAfter, recordAfter := states[1], states[2]
+	var keptBackup, keptRecord string
 	if !migration.Already {
-		backupAfter = fileState{Exists: true, Mode: mode.Perm(), Bytes: source}
+		if states[1].Exists && !bytes.Equal(states[1].Bytes, source) {
+			keptBackup = sibling(backupPath)
+			record.Notes = append(record.Notes,
+				fmt.Sprintf("previous backup %s saved as %s", backupPath, keptBackup))
+		}
+		if !states[1].Exists || !bytes.Equal(states[1].Bytes, source) {
+			backupAfter = fileState{Exists: true, Mode: mode.Perm(), Bytes: source}
+		}
+		if states[2].Exists {
+			keptRecord = sibling(recordPath)
+		}
 		encoded, marshalErr := json.MarshalIndent(record, "", "  ")
 		if marshalErr != nil {
 			return marshalErr
@@ -643,8 +750,14 @@ func Apply(ctx context.Context, in Input) (err error) {
 	if err != nil {
 		return err
 	}
-	if len(stageEntries) == 0 {
-		return errors.New("box setup: verified Box stage has no binaries")
+	if len(in.StagePins) == 0 || len(stageEntries) != len(in.StagePins) {
+		return errors.New("box setup: verified Box stage has an incomplete pinned binary set")
+	}
+	for _, entry := range stageEntries {
+		want, pinned := in.StagePins[entry.Name]
+		if !pinned || !validSHA256Hex(want) || entry.SHA256 != want || entry.Mode&0o111 == 0 || entry.Mode&0o6000 != 0 {
+			return errors.New("box setup: staged Box binary no longer matches its release pin")
+		}
 	}
 	stageDigest, err := manifestDigest(stageEntries)
 	if err != nil {
@@ -678,6 +791,11 @@ func Apply(ctx context.Context, in Input) (err error) {
 		StageManifest:     stageEntries,
 		PriorBinarySHA256: priorDigest,
 		HadBinary:         binErr == nil, StageDir: stageDir, DiscardDir: discardDir}
+	for _, kept := range []string{keptBackup, keptRecord} {
+		if kept != "" {
+			j.Extra = append(j.Extra, kept)
+		}
+	}
 	if err := writeJournal(journalPath, j); err != nil {
 		return err
 	}
@@ -694,31 +812,23 @@ func Apply(ctx context.Context, in Input) (err error) {
 		}
 	}
 	if !migration.Already {
-		if states[1].Exists && !bytes.Equal(states[1].Bytes, source) {
-			kept := sibling(backupPath)
-			j.Extra = append(j.Extra, kept)
-			if err = writeJournal(journalPath, j); err != nil {
-				return err
-			}
-			if err = cfgtxn.WriteFileDurable(kept, states[1].Bytes, states[1].Mode); err != nil {
+		if keptBackup != "" {
+			if err = cfgtxn.WriteFileDurable(keptBackup, states[1].Bytes, 0o600); err != nil {
 				return err
 			}
 		}
-		if err = cfgtxn.WriteFileDurable(backupPath, source, mode); err != nil {
-			return err
+		if !states[1].Exists || !bytes.Equal(states[1].Bytes, source) {
+			if err = cfgtxn.WriteFileDurable(backupPath, source, mode); err != nil {
+				return err
+			}
 		}
 		if in.afterPhase != nil {
 			if err = in.afterPhase("backup"); err != nil {
 				return err
 			}
 		}
-		if states[2].Exists {
-			kept := sibling(recordPath)
-			j.Extra = append(j.Extra, kept)
-			if err = writeJournal(journalPath, j); err != nil {
-				return err
-			}
-			if err = cfgtxn.WriteFileDurable(kept, states[2].Bytes, states[2].Mode); err != nil {
+		if keptRecord != "" {
+			if err = cfgtxn.WriteFileDurable(keptRecord, states[2].Bytes, 0o600); err != nil {
 				return err
 			}
 		}
@@ -767,6 +877,12 @@ func Apply(ctx context.Context, in Input) (err error) {
 		if journalErr := writeJournal(journalPath, j); journalErr != nil {
 			return fmt.Errorf("%w; recovery journal could not be restored: %v", err, journalErr)
 		}
+		return err
+	}
+	if err = os.Remove(filepath.Join(sandboxDir, needsSetupName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err = cfgtxn.SyncDir(sandboxDir); err != nil {
 		return err
 	}
 	if j.HadBinary {

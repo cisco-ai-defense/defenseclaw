@@ -151,8 +151,8 @@ func (r *Runtime) preparedBoxPaths(rec *record) (string, string, error) {
 	if verifyPin == nil {
 		verifyPin = install.PinnedBinary
 	}
-	if err := verifyPin(binary, "linux", runtime.GOARCH, "box"); err != nil {
-		return "", "", errors.New("box scope: installed Box binary no longer matches its pin")
+	if err := install.VerifyPinnedSet(boxBinDir, "linux", runtime.GOARCH, verifyPin); err != nil {
+		return "", "", errors.New("box scope: installed Box set no longer matches its pins")
 	}
 	if err := privateBoxLaunchFile(config, false); err != nil {
 		return "", "", err

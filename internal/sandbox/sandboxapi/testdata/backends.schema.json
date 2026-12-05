@@ -21,6 +21,7 @@
         "preview": {"type": "boolean"},
         "installed": {"type": "boolean"},
         "pin_verified": {"type": "boolean"},
+        "recovery_pending": {"type": "boolean"},
         "version": {"type": "string"},
         "supported": {"type": "string"},
         "version_supported": {"type": "boolean"},

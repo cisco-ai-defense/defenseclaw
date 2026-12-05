@@ -95,6 +95,21 @@ func pinsFor(goos, goarch string) (string, Pins, error) {
 	}
 }
 
+// PinnedFiles returns a copy of the release member hashes for a supported
+// host class. The setup transaction compares its stage against these again
+// immediately before it journals and publishes that stage.
+func PinnedFiles(goos, goarch string) (map[string]string, error) {
+	_, pins, err := pinsFor(goos, goarch)
+	if err != nil {
+		return nil, err
+	}
+	files := make(map[string]string, len(pins.Files))
+	for name, hash := range pins.Files {
+		files[name] = hash
+	}
+	return files, nil
+}
+
 // Stage downloads the exact release over HTTPS, verifies the archive hash,
 // extracts only the three pinned regular executables and returns a private
 // directory under dataDir/sandbox. The caller owns its removal or publish.
@@ -165,8 +180,26 @@ func Stage(ctx context.Context, dataDir, goos, goarch string, transport http.Rou
 	if err := os.Remove(archivePath); err != nil {
 		return "", err
 	}
+	// The transaction journals the stage and later renames it into place.
+	// Persist both its member directory entries and the stage entry before
+	// that journal can be removed after a successful setup.
+	if err := syncStageDirectory(dir); err != nil {
+		return "", err
+	}
+	if err := syncStageDirectory(parent); err != nil {
+		return "", err
+	}
 	ok = true
 	return dir, nil
+}
+
+func syncStageDirectory(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	syncErr := dir.Sync()
+	return errors.Join(syncErr, dir.Close())
 }
 
 func privateStageParent(dataDir string) (string, error) {
@@ -195,6 +228,9 @@ func privateStageParent(dataDir string) (string, error) {
 	}
 	if err := safefile.ValidatePrivateDirectory(parent); err != nil {
 		return "", fmt.Errorf("box install directory is not private: %w", err)
+	}
+	if err := syncStageDirectory(abs); err != nil {
+		return "", err
 	}
 	return parent, nil
 }
@@ -235,9 +271,16 @@ func extractPinned(archivePath, dir string, hashes map[string]string) error {
 		}
 		h := sha256.New()
 		_, copyErr := io.CopyN(io.MultiWriter(out, h), tr, hdr.Size)
+		var syncErr error
+		if copyErr == nil {
+			syncErr = out.Sync()
+		}
 		closeErr := out.Close()
 		if copyErr != nil {
 			return copyErr
+		}
+		if syncErr != nil {
+			return syncErr
 		}
 		if closeErr != nil {
 			return closeErr
@@ -263,6 +306,10 @@ func PinnedBinary(path, goos, goarch, name string) error {
 	if !ok {
 		return fmt.Errorf("the Strands Box has no pin for %q", name)
 	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxBinaryBytes {
+		return fmt.Errorf("the Strands Box %s is not a bounded regular binary", name)
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -274,6 +321,39 @@ func PinnedBinary(path, goos, goarch, name string) error {
 	}
 	if hex.EncodeToString(h.Sum(nil)) != want {
 		return &PinFailure{Artifact: name}
+	}
+	return nil
+}
+
+// VerifyPinnedSet checks the complete installed release, including both
+// helper executables Box can launch. The verifier argument is nil in
+// production and may be replaced by an explicit test seam.
+func VerifyPinnedSet(dir, goos, goarch string, verifier func(string, string, string, string) error) error {
+	_, pins, err := pinsFor(goos, goarch)
+	if err != nil {
+		return err
+	}
+	if err := safefile.ValidatePrivateDirectory(dir); err != nil {
+		return fmt.Errorf("the Strands Box install directory is not private: %w", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	if len(entries) != len(pins.Files) {
+		return errors.New("the Strands Box installation is incomplete")
+	}
+	if verifier == nil {
+		verifier = PinnedBinary
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if _, ok := pins.Files[name]; !ok || !entry.Type().IsRegular() {
+			return errors.New("the Strands Box installation has an unexpected member")
+		}
+		if err := verifier(filepath.Join(dir, name), goos, goarch, name); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -5,7 +5,9 @@ package boxsetup
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -26,6 +28,7 @@ func TestBoxSetupRecoveryResumesPartlyRemovedSet(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(in.StageDir, "helper"), []byte("second pinned binary"), 0o700); err != nil {
 				t.Fatal(err)
 			}
+			in.StagePins["helper"] = fmt.Sprintf("%x", sha256.Sum256([]byte("second pinned binary")))
 			in.afterPhase = func(at string) error {
 				if at == tc.phase {
 					panic("setup process loss")

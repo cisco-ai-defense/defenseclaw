@@ -150,6 +150,11 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
                 "NVIDIA's pinned, sha256-verified installer, which uses sudo on Linux)",
             ),
             _Flag("install-openshell", "bool", "same as --install with the OpenShell backend"),
+            _Flag(
+                "discard-recovery",
+                "bool",
+                "Box only: abandon a stuck setup journal after reviewing the current config; then run setup --install",
+            ),
             _BACKEND,
             _Flag(
                 "no-mounts",

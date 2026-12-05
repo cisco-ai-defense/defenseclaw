@@ -226,7 +226,7 @@ func TestSandboxBackendsOutput(t *testing.T) {
 	if len(lines) != 5 || !strings.HasPrefix(lines[0], "BACKEND") || !strings.HasPrefix(lines[1], "OpenShell") ||
 		!strings.Contains(lines[1], "refused") || !strings.HasPrefix(lines[2], "Strands Box") ||
 		!strings.Contains(lines[2], "refused") || !strings.HasPrefix(lines[3], "OpenShell: OpenShell sandboxes run on Linux and macOS only") ||
-		!strings.HasPrefix(lines[4], "Strands Box (preview): Strands Box sandboxes run on Linux and macOS only") {
+		!strings.HasPrefix(lines[4], "Strands Box (preview): Strands Box (preview) is unavailable on Windows and WSL2") {
 		t.Fatalf("text =\n%s", out)
 	}
 }

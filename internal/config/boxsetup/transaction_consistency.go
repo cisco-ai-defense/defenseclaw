@@ -119,6 +119,9 @@ func generationStateMatches(state fileState, j journal) string {
 type recoveryDiskState struct {
 	config     fileState
 	generation string
+	// A direct edit before Commit can race this setup despite the writer
+	// lock. Its v9 config stays; only this setup's side files roll back.
+	foreignV9 bool
 }
 
 func validateRecoveryDisk(configPath string, j journal) (recoveryDiskState, error) {
@@ -138,7 +141,10 @@ func validateRecoveryDisk(configPath string, j journal) (recoveryDiskState, erro
 			return current, err
 		}
 		if !matchesFingerprint(state, fingerprint(item.prior)) && !matchesFingerprint(state, item.after) {
-			return current, fmt.Errorf("box setup: %s changed after interrupted setup; leave the recovery journal in place and resolve the later edit before retrying", item.name)
+			if item.name != "config" {
+				return current, fmt.Errorf("box setup: %s changed after interrupted setup; leave the recovery journal in place and resolve the later edit before retrying", item.name)
+			}
+			current.foreignV9 = true
 		}
 		if item.name == "config" {
 			current.config = state
@@ -151,6 +157,21 @@ func validateRecoveryDisk(configPath string, j journal) (recoveryDiskState, erro
 	current.generation = generationStateMatches(generation, j)
 	if current.generation == "" {
 		return current, errors.New("box setup: generation changed after interrupted setup; leave the recovery journal in place and resolve the later edit before retrying")
+	}
+	if current.foreignV9 {
+		// A candidate generation means Box was published before the later
+		// writer. That case needs explicit remediation, not an automatic
+		// rollback which might destroy the writer's work.
+		if current.generation != "prior" || !current.config.Exists {
+			return current, errors.New("box setup: config changed after Box was published; keep the recovery journal for manual repair")
+		}
+		doc, err := config.ParseV8YAML(configPath, current.config.Bytes)
+		if err != nil || config.DocumentConfigVersion(doc.Document.Content[0]) != config.ConfigVersionV9 {
+			return current, errors.New("box setup: later config is not a safe config_version 9 source; keep the recovery journal")
+		}
+		if _, hasBoxSection := doc.Plain["sandbox"]; hasBoxSection {
+			return current, errors.New("box setup: later config includes Box keys; keep the recovery journal")
+		}
 	}
 	if current.generation == "recovery" && !matchesFingerprint(current.config, fingerprint(j.Config)) {
 		return current, errors.New("box setup: recovered generation conflicts with current config; leave the recovery journal in place")
@@ -171,6 +192,9 @@ func validateRecoveryDisk(configPath string, j journal) (recoveryDiskState, erro
 		} else if !strings.HasPrefix(path, recordStem+".") {
 			return current, errors.New("box setup: recovery side record is outside the transaction")
 		}
+		// The migration writer keeps an older backup or record as an
+		// owner-only copy even when the original had a wider mode.
+		prior.Mode = 0o600
 		if !matchesFingerprint(state, fingerprint(prior)) {
 			return current, fmt.Errorf("box setup: side record %s changed after interrupted setup; leave it and the recovery journal in place", filepath.Base(path))
 		}

@@ -109,21 +109,26 @@ func TestBoxStartPreparedBindsScopeBeforeReadyAndStopsOnExit(t *testing.T) {
 	if err := os.WriteFile(boxPath, []byte("test-only binary"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"strands-box-contain-trampoline", "strands-box-sock-alias"} {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte("test-only binary"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := os.WriteFile(configPath, []byte("name = 'test'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	verifiedPin := false
+	verifiedPins := 0
 	runtime.boxPinVerifier = func(path, goos, goarch, name string) error {
-		if path != boxPath || goos != "linux" || goarch == "" || name != "box" {
+		if path != filepath.Join(binDir, name) || goos != "linux" || goarch == "" {
 			t.Fatal("prepared Box verified the wrong binary pin")
 		}
-		verifiedPin = true
+		verifiedPins++
 		return nil
 	}
 	done := make(chan error, 1)
 	runtime.scopeStarter = func(_ context.Context, id, nonce string, inner []string) (string, <-chan error, error) {
 		loaded := store.loadAll()
-		if !verifiedPin || id != rec.ID || loaded.unavailable || len(loaded.records) != 1 ||
+		if verifiedPins != 3 || id != rec.ID || loaded.unavailable || len(loaded.records) != 1 ||
 			loaded.records[0].Phase != "creating" || loaded.records[0].ScopeNonce != nonce ||
 			loaded.records[0].ScopeInvocation != "" {
 			t.Fatal("prepared Box starter ran before pin check and durable nonce intent")

@@ -58,9 +58,13 @@ func (a *App) runBoxDoctor(o DoctorOptions) error {
 	}
 	if !row.Installed {
 		check("box-binary", "Box binary", openshell.StatusFail,
-			"the pinned Box binary is absent; run `defenseclaw sandbox setup --backend box`")
+			"the pinned Box binary is absent; run `defenseclaw sandbox setup --backend box --install`")
 	} else {
 		check("box-binary", "Box binary", openshell.StatusPass, "the Box binary is installed")
+	}
+	if row.RecoveryPending {
+		check("box-recovery", "Box setup recovery", openshell.StatusFail,
+			"Box setup needs recovery or a fresh install; run `defenseclaw sandbox setup --backend box --install`. If recovery cannot finish, review the current files and use `--discard-recovery` first")
 	}
 	if row.PinVerified == nil {
 		check("box-pin", "Box binary pin", openshell.StatusSkip, "there is no Box binary to verify")

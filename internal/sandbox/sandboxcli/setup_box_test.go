@@ -45,11 +45,11 @@ func TestBoxSetupRefusesByNameBeforeOpenShellWork(t *testing.T) {
 		{"windows", "windows", "amd64", false, false, false, "Strands Box is unsupported on Windows and WSL2 in this build", "Use `--backend openshell`."},
 		{"WSL2", "linux", "amd64", true, false, false, "Strands Box is unsupported on Windows and WSL2 in this build", "Use `--backend openshell`."},
 		{"Intel Mac", "darwin", "amd64", false, false, false, "Strands Box requires macOS 15 or later on Apple silicon in this build", "Use `--backend openshell`."},
-		{"macOS failed facts", "darwin", "arm64", false, false, false, "its IPv6 by-name address guard check did not pass on macOS arm64 in this build", "Use `--backend openshell`; this build does not support Strands Box on macOS arm64."},
+		{"macOS failed facts", "darwin", "arm64", false, false, false, "Strands Box (preview) on macOS is not available in this build yet", "Use `--backend openshell`; this build does not support Strands Box on macOS arm64."},
 		{"managed computer", "linux", "amd64", false, false, true, "your organization has not enabled Strands Box on this computer", "Use `--backend openshell`; ask your administrator for access."},
-		{"unproven Linux architecture", "linux", "386", false, false, false, "its platform facts check did not pass on this host class in this build", "Use `--backend openshell`; this build does not support Strands Box on this host class."},
+		{"unproven Linux architecture", "linux", "386", false, false, false, "Strands Box (preview) requires Linux on amd64 or arm64 in this build", "Use `--backend openshell`; this build does not support Strands Box on this host class."},
 		{"runtime floor", "linux", "amd64", false, true, false, "the sandbox administrator does not allow the box runtime", "Use a runtime your administrator allows."},
-		{"Linux runtime unavailable", "linux", "arm64", false, false, false, "the Box runtime is not set up on this computer", "Use `--backend openshell` until Box setup is available."},
+		{"Linux runtime unavailable", "linux", "arm64", false, false, false, "the Box runtime is not set up on this computer", "Run `defenseclaw sandbox setup --backend box --install`, or use `--backend openshell`."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.DefaultConfig()
@@ -103,7 +103,10 @@ func TestBoxSetupMigratesThenWritesKeys(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.DataDir = dataDir
 	a := &App{Cfg: cfg, Backend: sandboxbackend.Box, GOOS: "linux", GOARCH: "amd64", ConfigPath: configPath,
-		boxStage:   func(context.Context, string, string, string) (string, error) { return stage, nil },
+		boxStage: func(context.Context, string, string, string) (string, error) { return stage, nil },
+		boxPinnedFiles: func(string, string) (map[string]string, error) {
+			return map[string]string{"box": fmt.Sprintf("%x", sha256.Sum256([]byte("a verified staged binary")))}, nil
+		},
 		HostClient: func(string) (API, error) { t.Fatal("Box setup entered the OpenShell gateway"); return nil, nil },
 	}
 	if err := a.Setup(context.Background(), SetupOptions{InstallOpenShell: true, Yes: true}); err != nil {
@@ -126,7 +129,7 @@ func TestBoxSetupMigratesThenWritesKeys(t *testing.T) {
 }
 
 func TestBoxSetupRefusalLeavesV9ByteIdentical(t *testing.T) {
-	for _, kind := range []string{"managed", "windows", "wsl", "mac-intel", "mac-failed-facts", "admin-runtime", "tampered-custom", "unreadable-custom", "pin", "no-consent"} {
+	for _, kind := range []string{"managed", "managed-discard", "windows", "wsl", "mac-intel", "mac-failed-facts", "admin-runtime", "tampered-custom", "unreadable-custom", "pin", "no-consent"} {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
 			dataDir := filepath.Join(root, "data")
@@ -154,7 +157,7 @@ func TestBoxSetupRefusalLeavesV9ByteIdentical(t *testing.T) {
 				HostClient: func(string) (API, error) { t.Fatal("Box setup entered the OpenShell gateway"); return nil, nil },
 			}
 			switch kind {
-			case "managed":
+			case "managed", "managed-discard":
 				cfg.DeploymentMode = managed.DeploymentModeManagedEnterprise
 				cfg.Enterprise.Profile = managed.ProfileStandalone
 			case "windows":
@@ -179,6 +182,8 @@ func TestBoxSetupRefusalLeavesV9ByteIdentical(t *testing.T) {
 			options := SetupOptions{InstallOpenShell: true, Yes: true}
 			if kind == "no-consent" {
 				options = SetupOptions{}
+			} else if kind == "managed-discard" {
+				options = SetupOptions{DiscardRecovery: true}
 			}
 			if err := a.Setup(context.Background(), options); err == nil {
 				t.Fatal("Box setup refusal returned no error")
@@ -193,6 +198,47 @@ func TestBoxSetupRefusalLeavesV9ByteIdentical(t *testing.T) {
 			}
 			if _, err := os.Lstat(filepath.Join(dataDir, "sandbox", "box-bin")); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("refused setup published Box binary: %v", err)
+			}
+		})
+	}
+}
+
+func TestBoxSetupRefusesUnmigratableConfigBeforeDownload(t *testing.T) {
+	for _, tc := range []struct{ name, source string }{
+		{"version eight", "config_version: 8\nopenshell:\n  enabled: false\n"},
+		{"Secure Client", "config_version: 9\ndeployment_mode: managed_enterprise\nenterprise:\n  profile: secure_client\nopenshell:\n  enabled: false\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			configPath := filepath.Join(root, "config.yaml")
+			if err := os.WriteFile(configPath, []byte(tc.source), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.Stat(configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := config.DefaultConfig()
+			cfg.DataDir = filepath.Join(root, "data")
+			a := &App{Cfg: cfg, Backend: sandboxbackend.Box, GOOS: "linux", GOARCH: "amd64", ConfigPath: configPath,
+				boxStage: func(context.Context, string, string, string) (string, error) {
+					t.Fatal("unmigratable config caused a Box download")
+					return "", nil
+				},
+			}
+			err = a.Setup(context.Background(), SetupOptions{InstallOpenShell: true, Yes: true})
+			var refusal *sandboxapi.BackendRefusal
+			if !errors.As(err, &refusal) || refusal.Why != "the current config cannot be prepared for Strands Box (preview)" {
+				t.Fatalf("Box setup refusal = %v", err)
+			}
+			after, err := os.Stat(configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(configPath)
+			if err != nil || string(got) != tc.source || !after.ModTime().Equal(before.ModTime()) {
+				t.Fatalf("refused config changed: read=%v bytes_equal=%v mtime_equal=%v", err,
+					string(got) == tc.source, after.ModTime().Equal(before.ModTime()))
 			}
 		})
 	}
@@ -396,7 +442,9 @@ func TestBoxSetupRefusesLaterConfigBeforePlatformRefusal(t *testing.T) {
 		},
 	}
 	err = a.setupBox(context.Background(), SetupOptions{})
-	if err == nil || !strings.Contains(err.Error(), "config changed after interrupted setup") {
+	var refusal *sandboxapi.BackendRefusal
+	if !errors.As(err, &refusal) || refusal.Why != "an interrupted Box setup could not be recovered safely" ||
+		!strings.Contains(refusal.Fix, "--discard-recovery") || strings.Contains(err.Error(), "box setup:") {
 		t.Fatalf("later config was not refused: %v", err)
 	}
 	got, readErr := os.ReadFile(configPath)

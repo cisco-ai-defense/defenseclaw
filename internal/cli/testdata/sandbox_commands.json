@@ -975,6 +975,11 @@
         "type": "string"
       },
       {
+        "name": "discard-recovery",
+        "type": "bool",
+        "default": "false"
+      },
+      {
         "name": "harness",
         "type": "stringSlice",
         "default": "[]"

@@ -130,6 +130,7 @@ type App struct {
 	// release download; nil uses the Go client's normal HTTPS transport.
 	BoxDownloadTransport http.RoundTripper
 	boxStage             func(context.Context, string, string, string) (string, error)
+	boxPinnedFiles       func(string, string) (map[string]string, error)
 	boxPinVerifier       func(string, string, string, string) error
 	// ConfigPath is the config.yaml policy and setup changes write.
 	ConfigPath string
