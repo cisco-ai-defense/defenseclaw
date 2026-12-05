@@ -293,6 +293,28 @@ func TestOpenCodePatchAddingCriticalCredentialIsBlocked(t *testing.T) {
 	}
 }
 
+func TestOpenCodePatchRemovingOrPreservingCredentialIsAdvisory(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{"remove", "@@\n-AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue + "\n+AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}"},
+		{"adjacent edit", "@@\n AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue + "\n-old\n+new"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			patch := "*** Begin Patch\n*** Update File: /work/deploy.env\n" + tc.body + "\n*** End Patch"
+			raw, err := json.Marshal(map[string]any{"patchText": patch})
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+				Connector: "opencode", ActionMode: true, EnforcementCapable: true,
+			})
+			if got := credentialDispositionOf(findings); got != credAlert {
+				t.Fatalf("patch %s = %s, want alert: %+v", tc.name, got, findings)
+			}
+		})
+	}
+}
+
 func TestCopilotVSCodePromptBlockingSurfaceKeepsCredentialWriteAdvisory(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Guardrail.Mode = "action"
