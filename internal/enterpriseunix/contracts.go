@@ -721,6 +721,10 @@ func (l *lifecycle) describeUnprotectedAgents(record *Deployment) {
 			}
 		}
 	}
+	if refuseUnverified == nil && len(agents) > 0 &&
+		(l.opts.Action == ActionStatus || l.opts.Action == ActionVerify) {
+		r.AddError(codeConfig, "the installed config could not be read to determine whether the unprotected agents must be refused")
+	}
 	info, err := os.Stat(env.P(enterprisehooks.UnprotectedAgentsPath(env.Layout.ManifestPath)))
 	var scanAt time.Time
 	if err == nil {
@@ -749,7 +753,8 @@ func (l *lifecycle) describeUnprotectedAgents(record *Deployment) {
 	// not one per account (GAP-0071); every account still counts below.
 	sharedLines, sharedEntry := enterprisehooks.CollapseSharedOpenCodeV1(agents, enterprisehooks.UnprotectedAgentsPath(env.Layout.ManifestPath))
 	for _, line := range sharedLines {
-		if refuseUnverified == nil || !refuseUnverified("opencode") {
+		if l.opts.Action != ActionStatus && l.opts.Action != ActionVerify ||
+			refuseUnverified == nil || !refuseUnverified("opencode") {
 			r.AddWarning(line.Code, line.Message()+openCodeV1ScanNote(line.Code, scanAt))
 		}
 	}

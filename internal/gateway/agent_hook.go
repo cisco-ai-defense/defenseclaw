@@ -3956,11 +3956,6 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 	aiDefenseEnforced := verdict.aiDefenseBlock && action == "block"
 	severity := verdict.Severity
 	reason := verdict.Reason
-	if mode == "action" && rawAction == "block" && action == "allow" && wouldBlock &&
-		isPromptLikeEvent(req.HookEventName) &&
-		(req.ConnectorName == "opencode" || req.ConnectorName == "copilot") {
-		reason += "; prompt was allowed because this connector cannot block prompt events"
-	}
 	findings := verdict.Findings
 
 	// Fold runtime asset-policy verdicts into the hook verdict.
@@ -4026,6 +4021,11 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 	if copilotBlockedPromptRewrite(req, effectiveMode, rawAction) {
 		action, wouldBlock = "block", false
 		aiDefenseEnforced = verdict.aiDefenseBlock
+	}
+	if mode == "action" && rawAction == "block" && action == "allow" && wouldBlock &&
+		isPromptLikeEvent(req.HookEventName) &&
+		(req.ConnectorName == "opencode" || req.ConnectorName == "copilot") {
+		reason += "; prompt was allowed because this connector cannot block prompt events"
 	}
 
 	// Emit per-rule findings before finalization so the eventual notification,
@@ -4434,6 +4434,7 @@ func (a *APIServer) inspectAgentHookToolCall(
 		conflictSource:          conflictSource,
 		Connector:               req.ConnectorName,
 		ActionMode:              sandboxHookMode(ctx, req.ConnectorName, a.agentHookMode(ctx, req.ConnectorName)) == "action",
+		PromptCanBlock:          hookProfilePromptCanBlock(profile),
 		sessionID:               req.SessionID,
 		CopilotSharedLocalFile:  copilotSharedLocalFileCall(ctx, req),
 		EnforcementCapable:      enforcementCapable,
@@ -5688,6 +5689,15 @@ func isPromptLikeEvent(event string) bool {
 	default:
 		return false
 	}
+}
+
+func hookProfilePromptCanBlock(profile connector.HookProfile) bool {
+	for _, event := range profile.SupportedEvents {
+		if isPromptLikeEvent(event) && eventIn(event, profile.Capabilities.BlockEvents) {
+			return true
+		}
+	}
+	return false
 }
 
 // isToolJudgeIntentEvent identifies the prompt-bearing turn-start event in

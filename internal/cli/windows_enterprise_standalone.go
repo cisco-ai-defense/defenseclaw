@@ -3033,7 +3033,7 @@ var windowsEnterpriseUnprotectedPolicyReader = func() (*config.Config, error) {
 // ensure does not loop on a state only the user or administrator can change.
 // An unreadable record hides which agents they are, so verify fails on it.
 func applyWindowsEnterpriseUnprotectedAgents(result *enterprisestatus.Result) {
-	installedConfig, _ := windowsEnterpriseUnprotectedPolicyReader()
+	installedConfig, policyErr := windowsEnterpriseUnprotectedPolicyReader()
 	refuseUnverified := func(connector string) bool {
 		return installedConfig != nil && installedConfig.Enterprise.Enrollment.UnverifiedVersionsFor(connector) == config.EnterpriseUnverifiedRefuse
 	}
@@ -3063,11 +3063,15 @@ func applyWindowsEnterpriseUnprotectedAgents(result *enterprisestatus.Result) {
 		result.MarkCoverageIncomplete(enterprisehooks.UnprotectedCodeInstallScanIncomplete)
 		return
 	}
+	if (policyErr != nil || installedConfig == nil) && len(agents) > 0 &&
+		(result.Action == "status" || result.Action == "verify") {
+		result.AddError("config_invalid", "the installed config could not be read to determine whether the unprotected agents must be refused")
+	}
 	// One machine-wide OpenCode V1 copy is one warning with the user count
 	// (GAP-0071); every account still counts below.
 	sharedLines, sharedEntry := enterprisehooks.CollapseSharedOpenCodeV1(agents, "")
 	for _, line := range sharedLines {
-		if !refuseUnverified("opencode") {
+		if result.Action != "status" && result.Action != "verify" || !refuseUnverified("opencode") {
 			result.AddWarning(line.Code, line.Message())
 		}
 	}

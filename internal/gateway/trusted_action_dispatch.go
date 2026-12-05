@@ -164,7 +164,10 @@ type trustedActionRequest struct {
 	Connector  string
 	// ActionMode is the effective hook mode. Credential writes on prompt
 	// notice-only connectors become enforceable only in this mode.
-	ActionMode         bool
+	ActionMode bool
+	// PromptCanBlock is derived from the selected hook profile, not a remote
+	// argument. A prompt-blocking surface keeps the existing alert disposition.
+	PromptCanBlock     bool
 	EnforcementCapable bool
 	// StrictPolicy grades an unverifiable extra argument as a block.
 	StrictPolicy bool
@@ -8774,6 +8777,7 @@ func finalizeTrustedActionFindings(
 	findings = applyTrustedActionContextDisposition(generation, facts, findings, trustedActionDispositionScope{
 		connector:              request.Connector,
 		actionMode:             request.ActionMode,
+		promptCanBlock:         request.PromptCanBlock,
 		input:                  request.Input,
 		protectedLocalFileRead: request.CopilotSharedLocalFile && request.Input.Tool == "read_file",
 		sendDestination:        request.sendDestination,

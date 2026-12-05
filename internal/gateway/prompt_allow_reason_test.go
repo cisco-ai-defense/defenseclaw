@@ -32,3 +32,16 @@ func TestCopilotPromptAllowExplainsUnstoppableBlockInAudit(t *testing.T) {
 		t.Fatalf("audit reason = %q, row = %+v", reason, row.Structured)
 	}
 }
+
+func TestCopilotTransformedPromptBlockDoesNotSayAllowed(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Guardrail.Mode = "action"
+	cfg.Guardrail.Connector = "copilot"
+	api := &APIServer{scannerCfg: cfg}
+	resp := api.evaluateAgentHook(t.Context(), agentHookRequest{
+		ConnectorName: "copilot", HookEventName: "userPromptTransformed", Content: awsSecretEnv(),
+	})
+	if resp.Action != "block" || strings.Contains(hookSourceReason(resp), "prompt was allowed") {
+		t.Fatalf("transformed prompt = %+v, want block without an allow claim", resp)
+	}
+}

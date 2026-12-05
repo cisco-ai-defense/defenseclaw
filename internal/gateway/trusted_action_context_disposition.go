@@ -26,9 +26,10 @@ import (
 // trustedActionDispositionScope is what the dispatch knows of the request
 // beyond its facts. The zero value is a plain call.
 type trustedActionDispositionScope struct {
-	connector  string
-	actionMode bool
-	input      actionfacts.Input
+	connector      string
+	actionMode     bool
+	promptCanBlock bool
+	input          actionfacts.Input
 	// protectedLocalFileRead: the Copilot Local file tool opens the file
 	// (trustedActionRequest.CopilotSharedLocalFile).
 	protectedLocalFileRead bool
@@ -181,7 +182,7 @@ func applyTrustedActionContextDisposition(
 			if trustedActionCredentialLiteralRule(finding) &&
 				!finding.Proof.Recorded() &&
 				trustedActionPersistsCredentialLiteral(findingFacts, scope.sendDestination, scope.connector) {
-				if scope.actionMode && strings.EqualFold(finding.Severity, "CRITICAL") &&
+				if scope.actionMode && !scope.promptCanBlock && strings.EqualFold(finding.Severity, "CRITICAL") &&
 					(scope.connector == "opencode" || scope.connector == "copilot") &&
 					trustedActionWritesCredentialRule(scope.input, findingFacts, generation, finding.RuleID, scope.connector) {
 					// These connectors cannot block the prompt event. A proven tool write

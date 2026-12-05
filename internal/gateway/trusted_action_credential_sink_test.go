@@ -13,6 +13,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 )
 
 // disposition names what the call's credential findings amount to.
@@ -195,6 +196,24 @@ func TestCopilotCreateHookBlocksCriticalCredentialWrite(t *testing.T) {
 	})
 	if resp.Action != "block" || resp.RawAction != "block" {
 		t.Fatalf("Copilot create hook = %+v, want block", resp)
+	}
+}
+
+func TestCopilotVSCodePromptBlockingSurfaceKeepsCredentialWriteAdvisory(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Guardrail.Mode = "action"
+	cfg.Guardrail.Connector = "copilot"
+	raw, err := json.Marshal(map[string]any{"filePath": "/work/deploy.env", "content": awsSecretEnv()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := &APIServer{scannerCfg: cfg}
+	resp := api.evaluateAgentHook(t.Context(), agentHookRequest{
+		ConnectorName: "copilot", HookSurface: connector.CopilotHookSurfaceVSCodeLocal,
+		HookEventName: "PreToolUse", ToolName: "create_file", ToolArgs: raw,
+	})
+	if resp.Action == "block" || resp.RawAction == "block" {
+		t.Fatalf("Copilot VS Code write = %+v, want advisory", resp)
 	}
 }
 

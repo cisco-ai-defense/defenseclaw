@@ -372,7 +372,8 @@ func (a *APIServer) sandboxVerdictWithReason(
 	plain := sandboxVerdictReason(ctx, connectorName, action, resp.RuleIDs, findings)
 	if action == "block" {
 		plain = withUnclearedReadNote(plain, resp.Reason)
-		if cfg := a.decisionConfig(ctx); cfg != nil && !cfg.SecureClientIntegration() {
+		if cfg := a.decisionConfig(ctx); cfg != nil && !cfg.SecureClientIntegration() &&
+			!toolAlreadyRanEvent(req.HookEventName) {
 			if message := strings.TrimSpace(cfg.EffectiveBlockMessageForConnector(connectorName)); message != "" {
 				// Retain the rule-bearing sentence for the sandbox verdict parser.
 				plain += " " + message

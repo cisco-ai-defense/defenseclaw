@@ -186,6 +186,15 @@ func TestSandboxBlockUsesConfiguredMessageAndKeepsRuleParsing(t *testing.T) {
 	if id, _, ok := sandboxapi.VerdictRule(got.Reason); !ok || id != "E2E-SANDBOX-MARKER" {
 		t.Fatalf("sandbox rule lost in reason %q: %q, %t", got.Reason, id, ok)
 	}
+	// A post-tool event cannot undo the completed write; the configured
+	// request-block message must not claim that it did.
+	req.HookEventName = "PostToolUse"
+	body = []byte(`{"hook_event_name":"PostToolUse","tool_name":"Bash"}`)
+	after := api.applySandboxVerdictReason(sandboxCtx(sandboxTestBinding("claudecode")), profile,
+		"claudecode", req, body, map[string]interface{}{}, blocked)
+	if strings.Contains(after.Reason, cfg.Guardrail.BlockMessage) {
+		t.Fatalf("post-tool reason claims the request was blocked: %q", after.Reason)
+	}
 }
 
 func TestApplySandboxVerdictReasonLeavesHostAndAllowAlone(t *testing.T) {
