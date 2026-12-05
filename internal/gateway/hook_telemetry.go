@@ -110,9 +110,10 @@ func (a *APIServer) logConnectorHookAuditEnvelope(ctx context.Context, env HookA
 	if env.PolicyGeneration == 0 {
 		env.PolicyGeneration, _ = policy.generation.Get()
 	}
-	if env.PolicyID == "" {
-		env.PolicyID = audit.EnvelopeFromContext(ctx).PolicyID
-	}
+	// A hook header can supply a correlation policy ID, but it does not
+	// identify the policy that decided this request. Only the pinned
+	// generation's digest is an applied-policy identity.
+	env.PolicyID, _ = policy.digest.Get()
 	env.PolicyID = stripLogInjectionRunes(env.PolicyID)
 	// A trusted connector's call for a person names both in the local audit.
 	env.Extra = mergeHookEnvelopeExtra(env.Extra, agentGatewayAuditExtra(ctx))
@@ -131,6 +132,12 @@ func (a *APIServer) logConnectorHookAuditEnvelope(ctx context.Context, env HookA
 	if env.Extra["bounded_prefix_review"] == "true" && (env.Action == "allow" || env.Action == "alert") {
 		auditSeverity = "HIGH"
 	}
+	// LogEventCtx fills empty event columns from the correlation envelope.
+	// Clear its caller-supplied policy ID too, or a hook with no pinned
+	// generation would regain the spoofed header in SQLite.
+	correlation := audit.EnvelopeFromContext(ctx)
+	correlation.PolicyID = env.PolicyID
+	ctx = audit.ContextWithEnvelope(ctx, correlation)
 	return a.logger.LogEventCtx(ctx, audit.Event{
 		ID:          env.occurrenceID,
 		Generation:  env.configGeneration,
