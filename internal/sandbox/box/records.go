@@ -43,6 +43,7 @@ type record struct {
 	Mode             string            `json:"mode"`
 	Options          *boxCreateOptions `json:"options,omitempty"`
 	RepoPolicyDigest string            `json:"repo_policy_digest,omitempty"`
+	Restarting       bool              `json:"restarting,omitempty"`
 	Tier             string            `json:"tier"`
 	CreatedAt        time.Time         `json:"created_at"`
 	StartedAt        time.Time         `json:"started_at"`
@@ -82,6 +83,7 @@ func (r record) valid(name string) bool {
 	return r.Version == recordVersion && r.Name == name && openshell.ValidSandboxName(name) &&
 		validBoxID(r.ID) && (r.Harness == "claudecode" || r.Harness == "codex") &&
 		(r.Phase == "creating" || r.Phase == "ready" || r.Phase == "stopped" || r.Phase == "error" || r.Phase == "uncertain") &&
+		(!r.Restarting || r.Phase == "creating" || r.Phase == "ready" || r.Phase == "error" || r.Phase == "uncertain") &&
 		filepath.IsAbs(r.Project) && filepath.Clean(r.Project) == r.Project &&
 		(r.Mode == "mount" || r.Mode == "copy") && r.Tier == "user" && !r.CreatedAt.IsZero() &&
 		(r.Phase != "ready" || (!r.StartedAt.IsZero() && validScopeInvocation(r.ScopeInvocation) && validScopeInvocation(r.ScopeNonce))) &&
@@ -153,12 +155,13 @@ func canonicalRecordJSON(data []byte) bool {
 		"project": true, "pack": true, "profile": true, "mode": true, "tier": true,
 		"created_at": true, "started_at": true, "binding_id": true, "scope_invocation": true, "scope_nonce": true,
 	}
-	allowed := make(map[string]bool, len(required)+2)
+	allowed := make(map[string]bool, len(required)+3)
 	for key := range required {
 		allowed[key] = true
 	}
 	allowed["options"] = true
 	allowed["repo_policy_digest"] = true
+	allowed["restarting"] = true
 	dec := json.NewDecoder(bytes.NewReader(data))
 	start, err := dec.Token()
 	if err != nil || start != json.Delim('{') {

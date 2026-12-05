@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
@@ -183,5 +184,168 @@ func TestBoxStartRevokesStaleHelperBeforeRendering(t *testing.T) {
 	}
 	if _, err := r.Start(context.Background(), rec.Name, sandboxapi.StartRequest{LLM: freshStartCredential()}); !errors.Is(err, stopAfterCheck) {
 		t.Fatalf("unexpected restart result: %v", err)
+	}
+}
+
+func TestBoxRestartIntentRecoversStoppedAfterDaemonCrash(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	if _, err := r.reserveRestartRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	stale := r.helperCredentialPath(rec.ID)
+	if err := os.WriteFile(stale, []byte("stale fixture capability"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := reloaded.Get(context.Background(), rec.Name)
+	if err != nil || view.Phase != "stopped" || view.ID != rec.ID {
+		t.Fatalf("crash recovery stranded a restart intent: view=%+v err=%v", view, err)
+	}
+	if _, err := os.Lstat(stale); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("crash recovery retained a stale helper capability: %v", err)
+	}
+	if info, err := os.Lstat(filepath.Join(reloaded.boxRoot, rec.ID, "agent", "home")); err != nil || !info.IsDir() {
+		t.Fatalf("crash recovery removed the prior home: %v", err)
+	}
+}
+
+func TestBoxRestartProvenStoppedAbortRecoversPriorIdentity(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	prepareRestartScopeFixture(t, r, store)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.scopeStarter = func(context.Context, string, string, []string) (string, <-chan error, error) {
+		cancel()
+		return "0123456789abcdef0123456789abcdef", make(chan error), nil
+	}
+	if _, err := r.Start(ctx, rec.Name, sandboxapi.StartRequest{LLM: freshStartCredential()}); err == nil {
+		t.Fatal("cancelled scope entry returned a ready sandbox")
+	}
+	loaded := store.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "stopped" ||
+		loaded.records[0].ScopeNonce != "" || loaded.records[0].ScopeInvocation != "" || loaded.records[0].ID != rec.ID {
+		t.Fatalf("proven-stopped abort stranded the Box: records=%+v errors=%v", loaded.records, loaded.errs)
+	}
+}
+
+func prepareRestartScopeFixture(t *testing.T, r *Runtime, store recordStore) {
+	t.Helper()
+	r.auditSecret = func(context.Context, string, string, string) error { return nil }
+	r.scopeStopper = func(context.Context, string, string, string) error { return nil }
+	r.boxPinVerifier = func(string, string, string, string) error { return nil }
+	binDir := filepath.Join(store.dataDir, "sandbox", "box-bin")
+	if err := os.MkdirAll(binDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"box", "strands-box-contain-trampoline", "strands-box-sock-alias"} {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte("test-only binary"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.renderLaunch = func(context.Context, *config.Config, sandboxapi.CreateRequest, createAdmission, boxLayout) (compile.Rendered, error) {
+		return compile.Rendered{TOML: "name = 'test'\n", Policy: "permit true;\n"}, nil
+	}
+}
+
+func TestBoxRestartAmbiguousScopeNeverRestoresStopped(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	prepareRestartScopeFixture(t, r, store)
+	r.scopeStarter = func(context.Context, string, string, []string) (string, <-chan error, error) {
+		return "", nil, errors.New("fixture scope identity is unavailable")
+	}
+	if _, err := r.Start(context.Background(), rec.Name, sandboxapi.StartRequest{LLM: freshStartCredential()}); err == nil {
+		t.Fatal("ambiguous launch returned a ready sandbox")
+	}
+	loaded := store.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "uncertain" ||
+		!validScopeInvocation(loaded.records[0].ScopeNonce) || loaded.records[0].ScopeInvocation != "" ||
+		r.Holds(rec.Name) != backend.Unavailable {
+		t.Fatalf("ambiguous scope lost its conservative hold: errors=%v", loaded.errs)
+	}
+}
+
+func TestBoxRestartPolicyOptionsSurviveRecordReload(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(),
+		NoMCP: true, LLM: freshStartCredential()}
+	_, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	reloaded, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	stopAfterCheck := errors.New("fixture stopped after persisted policy check")
+	reloaded.renderLaunch = func(_ context.Context, _ *config.Config, got sandboxapi.CreateRequest, admitted createAdmission,
+		_ boxLayout) (compile.Rendered, error) {
+		called = true
+		if !got.NoMCP || admitted.repoDigest != sandboxapi.NoRepoPolicy {
+			t.Errorf("persisted restart policy changed: no_mcp=%t digest=%q", got.NoMCP, admitted.repoDigest)
+		}
+		return compile.Rendered{}, stopAfterCheck
+	}
+	if _, err := reloaded.Start(context.Background(), rec.Name, sandboxapi.StartRequest{LLM: freshStartCredential()}); !called || !errors.Is(err, stopAfterCheck) {
+		t.Fatalf("reloaded policy did not reach the renderer: called=%t err=%v", called, err)
+	}
+}
+
+func TestBoxShutdownDuringRestartRecoversStoppedIdentityOnReload(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	r.renderLaunch = func(context.Context, *config.Config, sandboxapi.CreateRequest, createAdmission, boxLayout) (compile.Rendered, error) {
+		close(entered)
+		<-release
+		return compile.Rendered{}, errors.New("fixture render was interrupted")
+	}
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	runDone := make(chan error, 1)
+	go func() { runDone <- r.Run(runCtx) }()
+	startDone := make(chan error, 1)
+	go func() {
+		_, err := r.Start(context.Background(), rec.Name, sandboxapi.StartRequest{LLM: freshStartCredential()})
+		startDone <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("restart never reached renderer")
+	}
+	cancelRun()
+	select {
+	case <-runDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("shutdown waited on a pre-scope restart")
+	}
+	close(release)
+	select {
+	case err := <-startDone:
+		if err == nil {
+			t.Fatal("restart succeeded after shutdown")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("restart did not finish after shutdown")
+	}
+	reloaded, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := reloaded.Get(context.Background(), rec.Name)
+	phase := ""
+	if view != nil {
+		phase = view.Phase
+	}
+	if err != nil || view == nil || phase != "stopped" || view.ID != rec.ID {
+		t.Fatalf("shutdown stranded a restart: phase=%q err=%v", phase, err)
 	}
 }

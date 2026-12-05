@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
@@ -128,7 +127,8 @@ func (r *Runtime) restoreFailedRestart(prior *record) error {
 		r.mu.Unlock()
 		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box failed restart identity changed")
 	}
-	if current.Phase != "creating" || current.ScopeNonce != "" || current.ScopeInvocation != "" {
+	if !current.Restarting || current.Phase != "creating" && current.Phase != "error" ||
+		current.ScopeNonce != "" || current.ScopeInvocation != "" {
 		r.mu.Unlock()
 		return nil
 	}
@@ -173,7 +173,7 @@ func (r *Runtime) reserveRestartRecord(prior *record) (*record, error) {
 	}
 	reserved := *prior
 	reserved.Phase = "creating"
-	reserved.StartedAt = time.Time{}
+	reserved.Restarting = true
 	reserved.persisted = false
 	r.records[prior.Name] = &reserved
 	r.activeCreates[prior.Name] = prior.ID

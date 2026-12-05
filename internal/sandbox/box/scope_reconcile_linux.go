@@ -36,6 +36,9 @@ func (r *Runtime) stopRecordScope(rec *record, phase string) (*record, error) {
 		candidate.Phase = phase
 		candidate.ScopeInvocation = ""
 		candidate.ScopeNonce = ""
+		if phase == "stopped" {
+			candidate.Restarting = false
+		}
 		err = r.store.save(&candidate)
 		if err == nil {
 			updated = candidate
@@ -48,6 +51,10 @@ func (r *Runtime) stopRecordScope(rec *record, phase string) (*record, error) {
 // scope must be stopped and its helper revoked before any name is served.
 func (r *Runtime) reconcileRecordLoad(loaded *recordLoad) {
 	for _, rec := range loaded.records {
+		if rec.Restarting && rec.ScopeInvocation == "" && rec.ScopeNonce == "" {
+			r.restoreLoadedRestart(rec, loaded)
+			continue
+		}
 		// A creating record with neither identity was saved before scope
 		// entry. There is no process to stop, but its name remains held.
 		if rec.ScopeInvocation == "" && rec.ScopeNonce == "" && rec.Phase != "ready" {
@@ -59,5 +66,31 @@ func (r *Runtime) reconcileRecordLoad(loaded *recordLoad) {
 			r.logf("box runtime: recovered scope could not be reconciled for %s", rec.Name)
 		}
 		*rec = *updated
+		if err == nil && rec.Restarting && rec.ScopeInvocation == "" && rec.ScopeNonce == "" {
+			r.restoreLoadedRestart(rec, loaded)
+		}
 	}
+}
+
+// restoreLoadedRestart closes a crash window after a stopped Box saved a
+// fresh creating intent. A missing nonce proves the scope was never entered;
+// a cleared nonce after stopRecordScope proves it was stopped. Both cases
+// may retain the old home without trusting a partial rendered policy.
+func (r *Runtime) restoreLoadedRestart(rec *record, loaded *recordLoad) {
+	if rec.Phase != "creating" && rec.Phase != "error" {
+		loaded.unavailable = true
+		return
+	}
+	if err := r.revokeSecretSession(rec.ID); err != nil {
+		loaded.unavailable = true
+		return
+	}
+	candidate := *rec
+	candidate.Phase = "stopped"
+	candidate.Restarting = false
+	if err := r.store.save(&candidate); err != nil {
+		loaded.unavailable = true
+		return
+	}
+	*rec = candidate
 }
