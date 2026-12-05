@@ -88,3 +88,23 @@ func TestProjectManagedVerdictSkipsInvalidUserValues(t *testing.T) {
 		t.Fatalf("event = %q/%q attrs = %v, want the invalid values skipped", event.UserID, event.UserName, projectionAttributes(projection))
 	}
 }
+
+func TestProjectManagedVerdictCarriesAgentIdentity(t *testing.T) {
+	for value, want := range map[string]bool{
+		"agt-0123456789abcdef":  true,
+		"agt-0123456789ABCDEF":  false,
+		"agt-0123456789abcde":   false,
+		"ais-0123456789abcdef":  false,
+		"agt-0123456789abcdef0": false,
+	} {
+		var event gatewaylog.Event
+		var projection managedCompatibilityProjection
+		if !projectManagedVerdict(&event, verdictBody(map[string]any{"defenseclaw.agent.identity.id": value}), &projection) {
+			t.Fatalf("%q: projection rejected the record", value)
+		}
+		got, present := projectionAttributes(projection)["defenseclaw.agent.identity.id"]
+		if present != want || (want && got != value) {
+			t.Errorf("%q: attribute=%q present=%v, want present=%v", value, got, present, want)
+		}
+	}
+}

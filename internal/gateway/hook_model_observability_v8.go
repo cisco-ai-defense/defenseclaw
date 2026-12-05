@@ -431,7 +431,7 @@ func applyHookModelV8AgentFacts(
 	input.DefenseClawUserIDKind = v8UserIDKind(meta.UserIDKind)
 	input.DefenseClawUserName = v8UserName(meta.UserName, hookModelV8OptionalID)
 	input.DefenseClawUserEmail = v8UserEmail(meta.UserEmail)
-	input.DefenseClawAgentIdentityID = agentIdentityV8(meta.AgentIdentityID)
+	input.DefenseClawAgentIdentityID = agentIdentityV8(meta.recordAgentIdentityID())
 	meta.Identity.applyTo(input)
 	input.DefenseClawPolicyID = hookModelV8OptionalID(meta.PolicyID)
 	input.DefenseClawDestinationApp = hookModelV8OptionalID(meta.DestinationApp)
@@ -486,7 +486,7 @@ func applyHookModelV8ModelFacts(input *observability.SpanModelChatInput, observa
 	input.DefenseClawUserIDKind = v8UserIDKind(meta.UserIDKind)
 	input.DefenseClawUserName = v8UserName(meta.UserName, hookModelV8OptionalID)
 	input.DefenseClawUserEmail = v8UserEmail(meta.UserEmail)
-	input.DefenseClawAgentIdentityID = agentIdentityV8(meta.AgentIdentityID)
+	input.DefenseClawAgentIdentityID = agentIdentityV8(meta.recordAgentIdentityID())
 	meta.Identity.applyTo(input)
 	input.DefenseClawGuardrailProfileName, input.DefenseClawGuardrailProfileDigest = meta.Profile.Name, meta.Profile.Digest
 	input.DefenseClawGuardrailProfileMatch, input.DefenseClawGuardrailProfileMatchedGroup = meta.Profile.Match, meta.Profile.MatchedGroup

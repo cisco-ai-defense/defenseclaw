@@ -206,8 +206,9 @@ func (a *APIServer) guardrailApplyTraceV8Input(
 		}
 	}
 	if ManagedEnterpriseActive() {
-		// Secure Client keeps its pre-identity record projection.
-		agentID = agentIdentityIDForTraffic(ctx, identity)
+		// Secure Client keeps its pre-identity record projection, plus the
+		// agent install ID it attributes the request to.
+		agentID = agentIdentityIDForRecord(ctx, identity)
 	}
 	input.DefenseClawAgentIdentityID = agentIdentityV8(agentID)
 	caller.Identity.applyTo(&input)

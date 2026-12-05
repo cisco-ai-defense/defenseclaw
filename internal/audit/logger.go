@@ -204,6 +204,11 @@ type ScanCorrelation struct {
 	UserIDKind string
 	UserName   string
 
+	// AgentIdentityID is the agent install (defenseclaw.agent.identity.id,
+	// agt- and 16 hex digits) the scanned request came from; empty for scans
+	// no attributed request started.
+	AgentIdentityID string
+
 	// JudgeModel names the LLM judge model on the scan summary row
 	// (scanner.ScanResult.JudgeModel). The install watcher sets it, so an
 	// auditor sees from the row that the judge ran (GAP-0575).

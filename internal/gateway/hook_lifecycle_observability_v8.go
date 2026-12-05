@@ -227,7 +227,7 @@ func buildHookLifecycleV8Record(
 		GenAIToolCallID:                     hookV8OptionalIdentifier(meta.ToolID),
 		DefenseClawAgentReportedCostPresent: meta.ReportedCost,
 		DefenseClawAgentReportedCostUsd:     hookV8OptionalReportedCost(meta),
-		DefenseClawAgentIdentityID:          agentIdentityV8(meta.AgentIdentityID),
+		DefenseClawAgentIdentityID:          agentIdentityV8(meta.recordAgentIdentityID()),
 	}
 	base.DefenseClawSandboxID, base.DefenseClawSandboxName = hookV8Sandbox(audit.EnvelopeFromContext(ctx))
 	meta.Identity.applyTo(&base)
@@ -327,7 +327,7 @@ func buildHookToolLifecycleV8Record(
 		DefenseClawUserIDKind:              v8UserIDKind(meta.UserIDKind),
 		DefenseClawUserName:                v8UserName(meta.UserName, hookV8OptionalIdentifier),
 		DefenseClawUserEmail:               v8UserEmail(meta.UserEmail),
-		DefenseClawAgentIdentityID:         agentIdentityV8(meta.AgentIdentityID),
+		DefenseClawAgentIdentityID:         agentIdentityV8(meta.recordAgentIdentityID()),
 		DefenseClawPolicyID:                hookV8OptionalIdentifier(meta.PolicyID),
 		DefenseClawDestinationApp:          hookV8OptionalIdentifier(meta.DestinationApp),
 		GenAIConversationID:                hookV8OptionalIdentifier(meta.SessionID),

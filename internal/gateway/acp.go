@@ -616,7 +616,7 @@ func acpAgentInvokeInputV8(
 	input.UserID = hookV8OptionalIdentifier(caller.ID)
 	input.DefenseClawUserIDKind = v8UserIDKind(caller.IDKind)
 	input.DefenseClawUserName = v8UserName(caller.Name, hookV8OptionalIdentifier)
-	input.DefenseClawAgentIdentityID = agentIdentityV8(agentIdentityIDForTraffic(ctx, AgentIdentityFromContext(ctx)))
+	input.DefenseClawAgentIdentityID = agentIdentityV8(agentIdentityIDForRecord(ctx, AgentIdentityFromContext(ctx)))
 	caller.Identity.applyTo(&input)
 	return input
 }

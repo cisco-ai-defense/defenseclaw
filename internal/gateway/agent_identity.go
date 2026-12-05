@@ -597,10 +597,11 @@ func agentIdentityV8(id string) observability.Optional[string] {
 	return observability.Present(id)
 }
 
-// agentIdentityV8FromContext is agentIdentityV8 of the hook path's identity.
+// agentIdentityV8FromContext is agentIdentityV8 of the hook path's identity,
+// else of the Secure Client install ID (secureClientAgentIDFromContext).
 func agentIdentityV8FromContext(ctx context.Context) observability.Optional[string] {
 	id, _ := agentIdentityFromContext(ctx)
-	return agentIdentityV8(id)
+	return agentIdentityV8(firstNonEmpty(id, secureClientAgentIDFromContext(ctx)))
 }
 
 // inventoryAgentIdentityID is the agent identity of the install of

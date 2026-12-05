@@ -289,7 +289,7 @@ func applyHookModelRequestLogIdentity(input *observability.LogModelRequestInput,
 	input.GenAIResponseID = hookModelV8OptionalID(meta.reportedResponseID())
 	input.DefenseClawModelRequestID = hookModelV8OptionalID(meta.PromptID)
 	input.DefenseClawModelResponseID = hookModelV8OptionalID(meta.ResponseID)
-	input.DefenseClawAgentIdentityID = agentIdentityV8(meta.AgentIdentityID)
+	input.DefenseClawAgentIdentityID = agentIdentityV8(meta.recordAgentIdentityID())
 	meta.Identity.applyTo(input)
 }
 

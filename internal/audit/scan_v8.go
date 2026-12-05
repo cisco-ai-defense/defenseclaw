@@ -250,6 +250,7 @@ func scanFindingV8Operation(
 			UserID:                                optionalScanV8Identifier(correlation.UserID),
 			DefenseClawUserIDKind:                 optionalNetworkUserIDKind(correlation.UserIDKind),
 			DefenseClawUserName:                   observability.UserName(correlation.UserName, optionalScanV8Identifier),
+			DefenseClawAgentIdentityID:            scanV8AgentIdentityID(correlation.AgentIdentityID),
 		})
 		return verifyRuntimeV8Record(record, buildErr, event, false)
 	}
@@ -395,6 +396,7 @@ func scanSummaryV8Operation(
 			UserID:                       optionalScanV8Identifier(correlation.UserID),
 			DefenseClawUserIDKind:        optionalNetworkUserIDKind(correlation.UserIDKind),
 			DefenseClawUserName:          observability.UserName(correlation.UserName, optionalScanV8Identifier),
+			DefenseClawAgentIdentityID:   scanV8AgentIdentityID(correlation.AgentIdentityID),
 		}
 		var record observability.Record
 		if eventName == observability.EventName(observability.TelemetryEventScanFailed) {
@@ -737,4 +739,20 @@ func optionalScanV8DecisionPath(value json.RawMessage) observability.Optional[st
 		return observability.Absent[string]()
 	}
 	return observability.Present(string(value))
+}
+
+// scanV8AgentIdentityID is defenseclaw.agent.identity.id of a scan or finding
+// row, absent unless id has the registered agt- shape.
+func scanV8AgentIdentityID(id string) observability.Optional[string] {
+	id = strings.TrimSpace(id)
+	digits, ok := strings.CutPrefix(id, "agt-")
+	if !ok || len(digits) != 16 {
+		return observability.Absent[string]()
+	}
+	for index := 0; index < len(digits); index++ {
+		if c := digits[index]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return observability.Absent[string]()
+		}
+	}
+	return observability.Present(id)
 }
