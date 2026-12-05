@@ -205,9 +205,15 @@ func (r *Runtime) reserveCreatingRecord(requested *record) (*record, error) {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box creation intent could not be saved")
 	}
 	r.mu.Lock()
-	r.records[held.Name].persisted = true
-	r.mu.Unlock()
+	if r.records[held.Name] != &held || held.Phase != "creating" {
+		// A later lifecycle operation must never inherit another record's
+		// successful save. The disk outcome is now ambiguous for this name.
+		r.unavailable = true
+		r.mu.Unlock()
+		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box creation intent changed during publication")
+	}
 	held.persisted = true
+	r.mu.Unlock()
 	result := held
 	return &result, nil
 }
