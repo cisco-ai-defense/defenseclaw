@@ -69,9 +69,10 @@ func trustedActionConnectorFileWriteTool(tool, connector string) bool {
 	return isWriteToolName(tool) || connector == "copilot" && tool == "create"
 }
 
-// trustedActionWritesCredentialRule checks the bytes this file tool adds,
-// rather than its old-text search operand. A removal can mention a credential
-// without persisting it. The shell path has its own command-local write proof.
+// trustedActionWritesCredentialRule checks new file content and edit lines
+// absent from the paired old text. A removal or unchanged context line can
+// mention a credential without adding it. The shell path has its own
+// command-local write proof.
 func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfacts.Facts, generation *compiledRulePackCategories, ruleID, connector string) bool {
 	if trustedActionShellPersistsCredentialRule(facts, generation, ruleID) {
 		return true
@@ -112,10 +113,23 @@ func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfact
 
 func trustedActionNewFileText(fields map[string]any) []string {
 	var content []string
-	for _, key := range []string{"content", "file_text", "newString", "new_string", "newText", "new_str"} {
+	for _, key := range []string{"content", "file_text"} {
 		if text, ok := fields[key].(string); ok {
 			content = append(content, text)
 		}
+	}
+	for _, pair := range [...]struct{ newKey, oldKey string }{
+		{"newString", "oldString"}, {"new_string", "old_string"},
+		{"newText", "oldText"}, {"new_str", "old_str"},
+	} {
+		text, ok := fields[pair.newKey].(string)
+		if !ok {
+			continue
+		}
+		if old, ok := fields[pair.oldKey].(string); ok {
+			text = trustedActionAddedFileLines(old, text)
+		}
+		content = append(content, text)
 	}
 	if edits, ok := fields["edits"].([]any); ok {
 		for _, edit := range edits {
@@ -125,6 +139,25 @@ func trustedActionNewFileText(fields map[string]any) []string {
 		}
 	}
 	return content
+}
+
+// An edit tool replaces old text with new text. Identical lines in the paired
+// old text are context, not newly written credential literals. Count copies
+// so adding a second instance of an existing line still enters the scan.
+func trustedActionAddedFileLines(old, next string) string {
+	remaining := make(map[string]int)
+	for _, line := range strings.Split(old, "\n") {
+		remaining[line]++
+	}
+	added := make([]string, 0)
+	for _, line := range strings.Split(next, "\n") {
+		if remaining[line] > 0 {
+			remaining[line]--
+			continue
+		}
+		added = append(added, line)
+	}
+	return strings.Join(added, "\n")
 }
 
 // trustedActionMutatingToolName reports an MCP tool whose name says it

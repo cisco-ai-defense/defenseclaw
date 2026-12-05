@@ -182,6 +182,36 @@ func TestCriticalCredentialCopilotCreateAndSecretRemoval(t *testing.T) {
 	}
 }
 
+func TestCriticalCredentialEditPreservingExistingLiteralIsAdvisory(t *testing.T) {
+	secret := awsSecretEnv()
+	before := secret + "\nDEBUG=0"
+	after := secret + "\nDEBUG=1"
+	for _, tc := range []struct {
+		name, connector, tool string
+		args                  map[string]any
+		want                  credentialDisposition
+	}{
+		{"opencode adjacent edit", "opencode", "edit", map[string]any{"filePath": "/work/deploy.env", "oldString": before, "newString": after}, credAlert},
+		{"copilot adjacent edit", "copilot", "edit", map[string]any{"path": "/work/deploy.env", "old_str": before, "new_str": after}, credAlert},
+		{"opencode nested edit", "opencode", "MultiEdit", map[string]any{"filePath": "/work/deploy.env", "edits": []any{map[string]any{"oldString": before, "newString": after}}}, credAlert},
+		{"opencode added copy", "opencode", "edit", map[string]any{"filePath": "/work/deploy.env", "oldString": before, "newString": after + "\n" + secret}, credBlock},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal(tc.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: tc.tool, Args: raw}, LegacyText: string(raw),
+				Connector: tc.connector, ActionMode: true, EnforcementCapable: true,
+			})
+			if got := credentialDispositionOf(findings); got != tc.want {
+				t.Fatalf("disposition = %s, want %s: %+v", got, tc.want, findings)
+			}
+		})
+	}
+}
+
 func TestCopilotCreateHookBlocksCriticalCredentialWrite(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Guardrail.Mode = "action"
