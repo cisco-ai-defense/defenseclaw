@@ -14252,6 +14252,10 @@ func withRaiseOnlyExactWrapperFindings(findings, twin []RuleFinding) []RuleFindi
 		switch {
 		case index < 0:
 			findings = append(findings, plain)
+		case !plain.contributesToEnforcement() && !findings[index].contributesToEnforcement():
+			// The release wrapper keeps its own recorded or advisory cell.
+			// A plain child that cannot enforce must not promote that cell.
+			continue
 		case findings[index].contributesToEnforcement() && !plain.contributesToEnforcement():
 			if guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity) {
 				findings = append(findings, plain)
