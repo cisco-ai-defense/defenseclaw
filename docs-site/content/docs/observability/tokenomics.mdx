@@ -11,6 +11,12 @@ keywords:
 
 Tokenomics records the tokens and the cost of each model call that goes through DefenseClaw. It is off by default. Nothing is recorded, stored or exported until you turn it on.
 
+Hook connectors can report token and cost data only when their agent exposes
+usage to the hook or its session record. Claude Code can supply usage from its
+session transcript when the verified user's transcript is readable. Copilot
+CLI's command hooks do not include token counts, so hook-only Copilot traffic
+can leave usage panels empty. An empty panel does not mean zero tokens.
+
 Cost comes from a price table that you write in `config.yaml`. DefenseClaw ships no prices and the gateway prices a call only from that table. A model that is not in the table has no cost. It does not have a cost of zero.
 
 {/* tv-demo:begin see */}

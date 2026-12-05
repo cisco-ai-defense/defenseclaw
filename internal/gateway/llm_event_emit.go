@@ -817,6 +817,16 @@ func (a *APIServer) emitClaudeCodeHookLLMEvent(ctx context.Context, req claudeCo
 	meta = a.inferAndEmitHookSpawnStart(ctx, meta)
 	meta = a.reconcileHookParent(meta)
 	meta = a.mergeHookSessionLifecycle(meta)
+	usage := extractHookPayloadTokenUsage(req.Payload)
+	if (req.HookEventName == "Stop" || req.HookEventName == "SubagentStop") &&
+		usage.PromptTokens == 0 && usage.CompletionTokens == 0 {
+		if cfg := a.decisionConfig(ctx); cfg == nil || !cfg.SecureClientIntegration() {
+			usage = claudeCodeTranscriptUsage(req.TranscriptPath, trustedActiveHome(ctx))
+		}
+	}
+	if strings.TrimSpace(meta.Model) == "" && hookModelV8Identifier(usage.Model) {
+		meta.Model = usage.Model
+	}
 	if strings.TrimSpace(meta.Model) == "" {
 		// After a gateway restart or on a resumed session the gateway no
 		// longer knows the session model (GAP-2511); the transcript does.
@@ -837,7 +847,7 @@ func (a *APIServer) emitClaudeCodeHookLLMEvent(ctx context.Context, req claudeCo
 	if recordLifecycle {
 		a.recordHookLifecycleMetric(lifecycleContext, meta)
 	}
-	a.rememberHookLLMSpanUsage(meta, extractHookPayloadTokenUsage(req.Payload))
+	a.rememberHookLLMSpanUsage(meta, usage)
 	switch req.HookEventName {
 	case "SessionStart":
 		a.rememberHookSessionState(ctx, meta)

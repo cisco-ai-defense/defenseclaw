@@ -306,6 +306,12 @@ func TestDeliveryFailureAndRecoveryPersistLocallyWithoutFanout(t *testing.T) {
 	})
 	sidecar.observeObservabilityV8Delivery(delivery.HealthTransition{
 		Destination: "must-not-export", Generation: generation, Signal: string(observability.SignalLogs),
+		Previous: delivery.HealthDegraded, Current: delivery.HealthFailing,
+		Reason: delivery.HealthReasonDeliveryFailed, FailureCode: delivery.FailureCodeProjectionInvalid,
+		OccurredAt: occurredAt.Add(500 * time.Millisecond),
+	})
+	sidecar.observeObservabilityV8Delivery(delivery.HealthTransition{
+		Destination: "must-not-export", Generation: generation, Signal: string(observability.SignalLogs),
 		Previous: delivery.HealthFailing, Current: delivery.HealthHealthy,
 		Reason: delivery.HealthReasonRecovered, FailureCode: delivery.FailureCodeProjectionInvalid,
 		OccurredAt: occurredAt.Add(time.Second),
@@ -346,7 +352,8 @@ func TestDeliveryFailureAndRecoveryPersistLocallyWithoutFanout(t *testing.T) {
 		t.Fatalf("failure record=%s", records[0])
 	}
 	if strings.Contains(records[1], "projection_invalid") ||
-		!strings.Contains(records[1], `"defenseclaw.health.state":"restored"`) {
+		!strings.Contains(records[1], `"defenseclaw.health.state":"restored"`) ||
+		!strings.Contains(records[1], "1 repeated failure transitions during outage") {
 		t.Fatalf("recovery record=%s", records[1])
 	}
 	if got := fixture.optionalAdapter.deliveries.Load(); got != 0 {
@@ -368,7 +375,7 @@ func TestDeliveryFailureAndRecoveryPersistLocallyWithoutFanout(t *testing.T) {
 	}
 	if !reflect.DeepEqual(details, []string{
 		"must-not-export/logs failed: projection_invalid",
-		"must-not-export/logs restored",
+		"must-not-export/logs restored: 1 repeated failure transitions during outage",
 	}) {
 		t.Fatalf("details=%q", details)
 	}

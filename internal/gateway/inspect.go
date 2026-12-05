@@ -324,7 +324,11 @@ func (v *ToolInspectVerdict) applyMode(mode string) {
 		mode = "observe"
 	}
 	v.Mode = mode
-	v.RawAction = v.Action
+	if v.RawAction == "" {
+		v.RawAction = v.Action
+	} else {
+		v.RawAction = strongerGuardrailAction(v.RawAction, v.Action)
+	}
 	if mode == "action" {
 		return
 	}
@@ -1486,7 +1490,7 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 		severity, _ := aggregateCodeGuardSeverity(cgFindings, HighestSeverity(ruleFindings), "NONE")
 		confidence := highestInspectConfidence(ruleFindings, cgFindings, severity)
 
-		runtimeAction, floorConfirm := profileMeetDecisionForFindings(
+		runtimeAction, floorConfirm, rawRuntimeAction := profileMeetDecisionWithRawForFindings(
 			ctx, a.decisionConfig(ctx), req.Connector, ruleFindings, true, false,
 		)
 		// CodeGuard's findings carry no member and apply to every member.
@@ -1498,6 +1502,7 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 				ctx, a.decisionConfig(ctx), req.Connector, codeGuardSeverity, true, false,
 			)
 			runtimeAction = strongerGuardrailAction(runtimeAction, codeGuardAction)
+			rawRuntimeAction = strongerGuardrailAction(rawRuntimeAction, codeGuardAction)
 			// A CodeGuard confirm or block is the levels' own.
 			floorConfirm = floorConfirm && codeGuardAction != guardrailActionConfirm && runtimeAction == guardrailActionConfirm
 		}
@@ -1525,6 +1530,7 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 
 		verdict = &ToolInspectVerdict{
 			Action:           runtimeAction,
+			RawAction:        rawRuntimeAction,
 			Severity:         severity,
 			Confidence:       confidence,
 			Reason:           fmt.Sprintf("matched: %s", strings.Join(reasons, ", ")),

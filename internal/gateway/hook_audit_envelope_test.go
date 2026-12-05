@@ -246,6 +246,47 @@ func TestLogConnectorHookAuditEnvelope_PersistsStructuredPayload(t *testing.T) {
 	}
 }
 
+func TestConnectorHookAuditCarriesResolvedPolicyIdentity(t *testing.T) {
+	store, logger := testStoreAndLogger(t)
+	api := &APIServer{store: store, logger: logger}
+	ctx := audit.ContextWithEnvelope(context.Background(), audit.CorrelationEnvelope{PolicyID: "policy-1"})
+	if err := api.logConnectorHookAuditEnvelope(ctx, HookAuditEnvelope{
+		Connector: "codex", Event: "PreToolUse", Result: "ok",
+		ProfileName: "contractor", ProfileMatch: "group", ProfileMatchedGroup: "contractors",
+		PolicyDigest: "sha256-policy", PolicyGeneration: 7,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := store.ListEvents(10)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("events=%d err=%v", len(events), err)
+	}
+	got := events[0]
+	if got.PolicyID != "policy-1" || got.Structured["defenseclaw.policy.id"] != "policy-1" ||
+		got.Structured["defenseclaw.guardrail.profile.name"] != "contractor" ||
+		got.Structured["defenseclaw.guardrail.profile.matched_group"] != "contractors" ||
+		got.Structured["defenseclaw.policy.effective.digest"] != "sha256-policy" ||
+		got.Structured["defenseclaw.policy.generation"] != float64(7) {
+		t.Fatalf("policy identity not persisted: column=%q structured=%v", got.PolicyID, got.Structured)
+	}
+}
+
+func TestConnectorHookPolicyIDFromContext(t *testing.T) {
+	store, logger := testStoreAndLogger(t)
+	api := &APIServer{store: store, logger: logger}
+	ctx := audit.ContextWithEnvelope(context.Background(), audit.CorrelationEnvelope{PolicyID: "policy-from-context"})
+	if err := api.logConnectorHookAuditEnvelope(ctx, HookAuditEnvelope{Connector: "codex", Event: "PreToolUse", Result: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := store.ListEvents(1)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("events=%d err=%v", len(events), err)
+	}
+	if events[0].PolicyID != "policy-from-context" {
+		t.Fatalf("connector audit policy_id=%q", events[0].PolicyID)
+	}
+}
+
 // The Secure Client profile keeps the rule-pack directory inside the hook
 // envelope, as on main (issue #1092); other profiles carry it only in its own
 // path-class field (GAP-0131).

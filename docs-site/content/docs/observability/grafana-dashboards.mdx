@@ -10,6 +10,12 @@ keywords:
 
 DefenseClaw provisions 21 Grafana dashboards into a **DefenseClaw** folder, or 22 from a source checkout (editable install), which also seeds the optional Fleet dashboard. The IoT Fleet board is the 22nd: it is not in the installed package and is added with the separate Fleet assets ([Fleet dashboard](/docs/edge-connector/api-reference#prometheus-metrics)). Start the stack with [Run Grafana locally](/docs/observability/local-observability); the links on this page assume `localhost:3000`.
 
+To import these boards into your own Grafana, run
+`defenseclaw observability dashboards export ./defenseclaw-dashboards` and import
+the JSON files in that new directory. Select your Prometheus, Loki and Tempo
+datasources using each board's datasource variables. The exported metric
+queries use the canonical labels sent to customer OTLP collectors.
+
 ## Complete inventory
 
 | Dashboard (UID) | Question it answers | Backends |

@@ -73,6 +73,33 @@ func meetVerdictRule(id, marker, severity string) *PatternRule {
 	return &PatternRule{ID: id, Title: id, Pattern: regexp.MustCompile(regexp.QuoteMeta(marker)), Severity: severity, Confidence: 0.99}
 }
 
+func TestProfileMeetPreservesObservedRawAction(t *testing.T) {
+	for _, connectorOnly := range []bool{false, true} {
+		a := config.GuardrailProfile{Mode: "action", BlockAt: "CRITICAL", AlertAt: "LOW"}
+		b := config.GuardrailProfile{Mode: "observe", BlockAt: "HIGH", AlertAt: "LOW",
+			Sandbox: &config.OpenShellAdminConfig{EgressBlock: []string{"observe.example"}}}
+		if connectorOnly {
+			b.Mode = "action"
+			b.Connectors = map[string]config.PerConnectorGuardrailConfig{"codex": {Mode: "observe"}}
+		}
+		_, ctx := meetVerdictFixture(t, a, b, nil, nil)
+		cfg := resolvedGuardrailProfileFrom(ctx).derived
+		got, _, raw := profileMeetDecisionWithRawForFindings(ctx, cfg, "codex",
+			[]RuleFinding{{profile: "b", Severity: "CRITICAL"}}, true, false)
+		if got != guardrailActionAlert || raw != guardrailActionBlock {
+			t.Errorf("connectorOnly=%t: action=%q raw=%q, want alert/block", connectorOnly, got, raw)
+		}
+	}
+}
+
+func TestObservedRawActionSurvivesModeMapping(t *testing.T) {
+	verdict := &ToolInspectVerdict{Action: guardrailActionAlert, RawAction: guardrailActionBlock}
+	verdict.applyMode("observe")
+	if verdict.Action != guardrailActionAllow || verdict.RawAction != guardrailActionBlock {
+		t.Fatalf("observed verdict=%+v, want allow with raw block", verdict)
+	}
+}
+
 func strongestMeetFinding(findings []RuleFinding, id string) *RuleFinding {
 	var strongest *RuleFinding
 	for i := range findings {

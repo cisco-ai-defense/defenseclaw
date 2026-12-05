@@ -1105,6 +1105,12 @@ func sidecarObservabilityV8ManagedReloadCandidate(
 	return candidate, !candidate.ReloadEquivalent(active), nil
 }
 
+type deliveryOutageKey struct {
+	destination string
+	signal      string
+	generation  uint64
+}
+
 func (s *Sidecar) observeObservabilityV8Delivery(transition delivery.HealthTransition) {
 	if s == nil {
 		return
@@ -1126,14 +1132,49 @@ func (s *Sidecar) observeObservabilityV8Delivery(transition delivery.HealthTrans
 			)
 		}
 	}
-	if transition.Current == delivery.HealthFailing ||
-		(transition.Current == delivery.HealthHealthy && transition.Reason == delivery.HealthReasonRecovered) {
-		_ = s.persistObservabilityV8DeliveryTransition(transition)
+	failed := transition.Current == delivery.HealthFailing
+	recovered := transition.Current == delivery.HealthHealthy && transition.Reason == delivery.HealthReasonRecovered
+	if failed || recovered {
+		key := deliveryOutageKey{transition.Destination, transition.Signal, transition.Generation}
+		s.deliveryOutageMu.Lock()
+		if s.deliveryOutages == nil {
+			s.deliveryOutages = make(map[deliveryOutageKey]uint64)
+		}
+		for prior := range s.deliveryOutages {
+			if prior.destination == key.destination && prior.signal == key.signal {
+				if prior.generation > key.generation {
+					s.deliveryOutageMu.Unlock()
+					return
+				}
+				if prior.generation < key.generation {
+					delete(s.deliveryOutages, prior)
+				}
+			}
+		}
+		repeats, seen := s.deliveryOutages[key]
+		if failed && seen {
+			s.deliveryOutages[key]++
+			s.deliveryOutageMu.Unlock()
+			return
+		}
+		if failed {
+			s.deliveryOutages[key] = 0
+		} else {
+			delete(s.deliveryOutages, key)
+		}
+		s.deliveryOutageMu.Unlock()
+		if err := s.persistObservabilityV8DeliveryTransition(transition, repeats); err != nil && failed {
+			// A failed local write must not suppress the next failure attempt.
+			s.deliveryOutageMu.Lock()
+			delete(s.deliveryOutages, key)
+			s.deliveryOutageMu.Unlock()
+		}
 	}
 }
 
 func (s *Sidecar) persistObservabilityV8DeliveryTransition(
 	transition delivery.HealthTransition,
+	repeats uint64,
 ) error {
 	if s == nil || transition.Generation == 0 || transition.OccurredAt.IsZero() ||
 		!observability.IsStableToken(transition.Destination) ||
@@ -1206,6 +1247,10 @@ func (s *Sidecar) persistObservabilityV8DeliveryTransition(
 		}
 		subsystem := transition.Destination + "/" + transition.Signal
 		if recovered {
+			summary := observability.Absent[string]()
+			if repeats > 0 {
+				summary = observability.Present(fmt.Sprintf("%d repeated failure transitions during outage", repeats))
+			}
 			return builder.BuildLogSubsystemRestored(observability.LogSubsystemRestoredInput{
 				Envelope:                         envelope,
 				Severity:                         observability.Present(observability.SeverityInfo),
@@ -1213,6 +1258,7 @@ func (s *Sidecar) persistObservabilityV8DeliveryTransition(
 				Outcome:                          observability.OutcomeCompleted,
 				DefenseClawHealthSubsystem:       subsystem,
 				DefenseClawHealthState:           "restored",
+				DefenseClawHealthErrorSummary:    summary,
 				MandatoryDurableHealthTransition: true,
 			})
 		}

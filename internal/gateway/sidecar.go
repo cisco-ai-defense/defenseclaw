@@ -189,8 +189,11 @@ type Sidecar struct {
 	runCancel              context.CancelFunc
 	// observabilityV8Resolver, when set (tests), resolves destination
 	// endpoints instead of the system resolver (GAP-0272).
-	observabilityV8Resolver  netguard.V8Resolver
-	observabilityV8Mu        sync.Mutex
+	observabilityV8Resolver netguard.V8Resolver
+	observabilityV8Mu       sync.Mutex
+	// deliveryOutages coalesces repeated exporter failures until recovery.
+	deliveryOutageMu         sync.Mutex
+	deliveryOutages          map[deliveryOutageKey]uint64
 	observabilityV8          sidecarRuntimeEmitter
 	observabilityV8Lifecycle lifecycleV8Runtime
 	// observabilityV8ConsumersDetached prevents a consumer constructed during

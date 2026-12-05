@@ -91,6 +91,29 @@ func (a *APIServer) logConnectorHookAuditEnvelope(ctx context.Context, env HookA
 		caller := auditCallerIdentity(ctx)
 		env.UserID, env.UserIDKind, env.UserName = caller.ID, caller.IDKind, caller.Name
 	}
+	policy := hookDecisionPolicyFor(ctx)
+	if env.ProfileName == "" {
+		env.ProfileName, _ = policy.profile.Name.Get()
+	}
+	if env.ProfileDigest == "" {
+		env.ProfileDigest, _ = policy.profile.Digest.Get()
+	}
+	if env.ProfileMatch == "" {
+		env.ProfileMatch, _ = policy.profile.Match.Get()
+	}
+	if env.ProfileMatchedGroup == "" {
+		env.ProfileMatchedGroup, _ = policy.profile.MatchedGroup.Get()
+	}
+	if env.PolicyDigest == "" {
+		env.PolicyDigest, _ = policy.digest.Get()
+	}
+	if env.PolicyGeneration == 0 {
+		env.PolicyGeneration, _ = policy.generation.Get()
+	}
+	if env.PolicyID == "" {
+		env.PolicyID = audit.EnvelopeFromContext(ctx).PolicyID
+	}
+	env.PolicyID = stripLogInjectionRunes(env.PolicyID)
 	// A trusted connector's call for a person names both in the local audit.
 	env.Extra = mergeHookEnvelopeExtra(env.Extra, agentGatewayAuditExtra(ctx))
 	if a.managedAIDOnly() {
@@ -124,6 +147,7 @@ func (a *APIServer) logConnectorHookAuditEnvelope(ctx context.Context, env HookA
 		// normalized to "unknown" above when empty, keeping the column
 		// and JSON aligned.
 		Connector:   env.Connector,
+		PolicyID:    env.PolicyID,
 		StepIdx:     env.StepIdx,
 		Enforced:    env.Enforced,
 		RulePackDir: env.RulePackDir,

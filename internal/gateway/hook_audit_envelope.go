@@ -138,6 +138,14 @@ type HookAuditEnvelope struct {
 	UserID     string `json:"user.id,omitempty"`
 	UserIDKind string `json:"defenseclaw.user.id_kind,omitempty"`
 	UserName   string `json:"defenseclaw.user.name,omitempty"`
+	// Resolved policy identity matches the hook_decision generated record.
+	ProfileName         string `json:"defenseclaw.guardrail.profile.name,omitempty"`
+	ProfileDigest       string `json:"defenseclaw.guardrail.profile.digest,omitempty"`
+	ProfileMatch        string `json:"defenseclaw.guardrail.profile.match,omitempty"`
+	ProfileMatchedGroup string `json:"defenseclaw.guardrail.profile.matched_group,omitempty"`
+	PolicyID            string `json:"defenseclaw.policy.id,omitempty"`
+	PolicyDigest        string `json:"defenseclaw.policy.effective.digest,omitempty"`
+	PolicyGeneration    int64  `json:"defenseclaw.policy.generation,omitempty"`
 
 	// AuditActionOverride steers the audit row action (not the envelope
 	// JSON): the Secure Client synthetic Codex notify path writes its row
@@ -198,6 +206,12 @@ func renderHookAuditEnvelope(env HookAuditEnvelope) string {
 	env.UserID = stripLogInjectionRunes(env.UserID)
 	env.UserIDKind = stripLogInjectionRunes(env.UserIDKind)
 	env.UserName = stripLogInjectionRunes(env.UserName)
+	env.ProfileName = stripLogInjectionRunes(env.ProfileName)
+	env.ProfileDigest = stripLogInjectionRunes(env.ProfileDigest)
+	env.ProfileMatch = stripLogInjectionRunes(env.ProfileMatch)
+	env.ProfileMatchedGroup = stripLogInjectionRunes(env.ProfileMatchedGroup)
+	env.PolicyID = stripLogInjectionRunes(env.PolicyID)
+	env.PolicyDigest = stripLogInjectionRunes(env.PolicyDigest)
 	for i, id := range env.RawEventIDs {
 		env.RawEventIDs[i] = stripLogInjectionRunes(id)
 	}
