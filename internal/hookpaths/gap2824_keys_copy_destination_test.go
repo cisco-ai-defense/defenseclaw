@@ -222,8 +222,12 @@ func TestTruthStateIndirectAliasAssignmentKeepsExecReachable(t *testing.T) {
 	}{
 		{"read alias assignment", "shopt -s expand_aliases; read -r 'BASH_ALIASES[false]' <<< true; ", "protected-target"},
 		{"mapfile callback", "mapfile -C 'false() { true; }; :' -c 1 -t ordinary <<< true; ", "protected-target"},
+		{"zsh print assignment", "print -v 'aliases[false]' true; ", "protected-target"},
+		{"zsh emulate callback", "emulate zsh -c 'alias false=true'; ", "protected-target"},
 		{"plain read twin", "read -r ordinary <<< true; ", ""},
 		{"plain mapfile twin", "mapfile -t ordinary <<< true; ", ""},
+		{"plain print twin", "print hello; ", ""},
+		{"plain emulate twin", "emulate zsh; ", ""},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			command := row.prefix + "false && exec >out; cat " + keys

@@ -477,15 +477,7 @@ func actionExecLiteralTruth(cond []*syntax.Stmt, home string) (truth, known bool
 // print shell state; mutating or uncertain forms keep both branches live.
 func actionExecTruthMayRebindCall(call *syntax.CallExpr, home string) bool {
 	if len(call.Args) == 0 {
-		return false
-	}
-	program, known := staticProgramWord(call.Args[0], home)
-	if !known {
-		return true
-	}
-	base := programBase(program)
-	if !registrationFlowBuiltins[base] && !actionExecTruthLookupBuiltins[base] {
-		return false
+		return len(call.Assigns) != 0
 	}
 	if len(call.Assigns) != 0 {
 		return true
@@ -514,6 +506,8 @@ func actionExecTruthMayRebindCall(call *syntax.CallExpr, home string) bool {
 			}
 		default:
 			switch programBase(words[0]) {
+			case "true", "false", ":":
+				return false
 			case "read", "mapfile", "readarray":
 				return actionExecTruthAssignmentMayRebind(words)
 			case "shopt", "set", "exec":
@@ -547,18 +541,40 @@ func actionExecTruthMayRebindCall(call *syntax.CallExpr, home string) bool {
 					return false
 				}
 				return true
+			case "hash", "disable", "autoload", "functions", "zmodload", "unset", "export", "readonly", "declare", "typeset":
+				// With no operands these forms only list state or do nothing.
+				return len(words) != 1
+			case "echo":
+				return !actionFixedTextEcho(call)
+			case "print":
+				if actionCallEvaluatesNames(call.Args) {
+					return true
+				}
+				for _, arg := range words[1:] {
+					if strings.HasPrefix(arg, "-") {
+						return true
+					}
+				}
+				return false
+			case "emulate":
+				// Without -c, zsh changes only its option set. The -c form
+				// evaluates a command body in the current shell.
+				for _, arg := range words[1:] {
+					if strings.Contains(strings.TrimPrefix(arg, "-"), "c") && strings.HasPrefix(arg, "-") {
+						return true
+					}
+				}
+				return false
 			default:
-				return registrationFlowBuiltins[programBase(words[0])] || actionExecTruthLookupBuiltins[programBase(words[0])]
+				// Only the existing plain-reader proof is state inert. An
+				// unfamiliar builtin, function or evaluator may change the
+				// meaning of a later fixed condition.
+				return actionCallEvaluatesNames(call.Args) ||
+					!actionKnownReadOnlyShell(&syntax.File{Stmts: []*syntax.Stmt{{Cmd: call}}}, home)
 			}
 		}
 	}
 	return false
-}
-
-// Shell lookup modifiers also exist outside Bash. Keep their effects in the
-// same truth-state check as Bash's state-changing builtins.
-var actionExecTruthLookupBuiltins = map[string]bool{
-	"disable": true, "hash": true, "autoload": true, "functions": true, "zmodload": true,
 }
 
 // read/mapfile can assign through an indirect lvalue or execute a callback.
