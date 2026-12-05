@@ -200,7 +200,7 @@ func TestCriticalCredentialEditPreservingExistingLiteralIsAdvisory(t *testing.T)
 		{"opencode nested edit", "opencode", "MultiEdit", map[string]any{"filePath": "/work/deploy.env", "edits": []any{map[string]any{"oldString": before, "newString": after}}}, credAlert},
 		{"opencode nested move", "opencode", "MultiEdit", map[string]any{"filePath": "/work/deploy.env", "edits": []any{map[string]any{"oldString": secret, "newString": ""}, map[string]any{"oldString": "REGION=local", "newString": "REGION=local\n" + secret}}}, credAlert},
 		{"opencode nested add then preserve", "opencode", "MultiEdit", map[string]any{"filePath": "/work/deploy.env", "edits": []any{map[string]any{"oldString": "REGION=local", "newString": "REGION=local\n" + secret}, map[string]any{"oldString": secret, "newString": "export " + secret}}}, credBlock},
-		{"opencode nested move between files", "opencode", "MultiEdit", map[string]any{"edits": []any{map[string]any{"filePath": "/work/source.env", "oldString": secret, "newString": ""}, map[string]any{"filePath": "/work/target.env", "oldString": "REGION=local", "newString": "REGION=local\n" + secret}}}, credBlock},
+		{"opencode nested path metadata move", "opencode", "MultiEdit", map[string]any{"filePath": "/work/deploy.env", "edits": []any{map[string]any{"filePath": "/work/source.env", "oldString": secret, "newString": ""}, map[string]any{"filePath": "/work/target.env", "oldString": "REGION=local", "newString": "REGION=local\n" + secret}}}, credAlert},
 		{"opencode added copy", "opencode", "edit", map[string]any{"filePath": "/work/deploy.env", "oldString": before, "newString": after + "\n" + secret}, credBlock},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -121,17 +121,17 @@ type trustedActionFileText struct {
 }
 
 func trustedActionNewFileText(fields map[string]any) []trustedActionFileText {
-	return trustedActionNewFileTextAtPath(fields, "")
-}
-
-func trustedActionNewFileTextAtPath(fields map[string]any, inheritedPath string) []trustedActionFileText {
-	target := inheritedPath
+	var target string
 	for _, key := range []string{"filePath", "file_path", "path"} {
 		if value, ok := fields[key].(string); ok && value != "" {
 			target = value
 			break
 		}
 	}
+	return trustedActionNewFileTextAtPath(fields, target)
+}
+
+func trustedActionNewFileTextAtPath(fields map[string]any, target string) []trustedActionFileText {
 	var content []trustedActionFileText
 	for _, key := range []string{"content", "file_text"} {
 		if text, ok := fields[key].(string); ok {
@@ -153,6 +153,8 @@ func trustedActionNewFileTextAtPath(fields map[string]any, inheritedPath string)
 		var nestedContent []trustedActionFileText
 		for _, edit := range edits {
 			if nested, ok := edit.(map[string]any); ok {
+				// MultiEdit's per-item path is metadata. The call's path is
+				// the target for every edit in the batch.
 				nestedContent = append(nestedContent, trustedActionNewFileTextAtPath(nested, target)...)
 			}
 		}
