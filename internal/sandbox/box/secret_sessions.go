@@ -25,15 +25,17 @@ import (
 // Secret values stay in this process. A restarted daemon requires a new
 // StartRequest credential before it can begin another session.
 type activeSecretSession struct {
-	name   string
-	id     string
-	token  string
-	values map[string]string
+	name       string
+	id         string
+	token      string
+	generation uint64
+	values     map[string]string
 }
 
 type secretState struct {
 	secretMu sync.Mutex
 	secrets  map[string]activeSecretSession
+	sequence uint64
 }
 
 func newSecretState() secretState {
@@ -67,6 +69,9 @@ func (r *Runtime) beginSecretSession(name string, values map[string]string) (str
 	if _, exists := r.secrets[rec.ID]; exists {
 		return "", errors.New("box secret source: sandbox session is already active")
 	}
+	if r.sequence == ^uint64(0) {
+		return "", errors.New("box secret source: session generation exhausted")
+	}
 	file := r.helperCredentialPath(rec.ID)
 	privateDir := filepath.Dir(file)
 	if !noLinkedComponents(privateDir) {
@@ -98,7 +103,8 @@ func (r *Runtime) beginSecretSession(name string, values map[string]string) (str
 	for key, value := range values {
 		copyValues[key] = value
 	}
-	r.secrets[rec.ID] = activeSecretSession{name: name, id: rec.ID, token: token,
+	r.sequence++
+	r.secrets[rec.ID] = activeSecretSession{name: name, id: rec.ID, token: token, generation: r.sequence,
 		values: copyValues}
 	return file, nil
 }
@@ -129,19 +135,31 @@ func (r *Runtime) ResolveBoxSecret(ctx context.Context, token, id, name string) 
 		return "", false, nil
 	}
 	r.secretMu.Lock()
-	defer r.secretMu.Unlock()
 	session, ok := r.secrets[id]
 	if !ok || subtle.ConstantTimeCompare([]byte(token), []byte(session.token)) != 1 {
+		r.secretMu.Unlock()
 		return "", false, nil
 	}
 	value, ok := session.values[name]
 	if !ok {
+		r.secretMu.Unlock()
 		return "", false, nil
 	}
+	r.secretMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return "", false, err
 	}
 	if err := r.auditSecret(ctx, session.name, session.id, name); err != nil {
+		return "", false, err
+	}
+	r.secretMu.Lock()
+	defer r.secretMu.Unlock()
+	current, ok := r.secrets[id]
+	if !ok || current.generation != session.generation ||
+		subtle.ConstantTimeCompare([]byte(token), []byte(current.token)) != 1 {
+		return "", false, nil
+	}
+	if err := ctx.Err(); err != nil {
 		return "", false, err
 	}
 	return value, true, nil

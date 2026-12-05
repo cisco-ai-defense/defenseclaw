@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
@@ -77,6 +78,67 @@ func TestBoxModelCredentialLivesUntilSessionRevocation(t *testing.T) {
 	}
 	if got, ok, err := r.ResolveBoxSecret(context.Background(), string(token), rec.ID, "ANTHROPIC_API_KEY"); err != nil || ok || got != "" {
 		t.Fatal("revoked Box credential answered")
+	}
+}
+
+func TestBoxSecretRevocationDoesNotWaitForAuditAndWithholdsLateValue(t *testing.T) {
+	store := testRecordStore(t)
+	rec := testRecord("alpha", "bx-000000000029")
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	r, err := New(Options{DataDir: store.dataDir,
+		AuditSecret: func(context.Context, string, string, string) error {
+			close(entered)
+			<-release
+			return nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := r.beginSecretSession(rec.Name, map[string]string{"ANTHROPIC_API_KEY": "fixture-value"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		value string
+		ok    bool
+		err   error
+	}
+	resolved := make(chan answer, 1)
+	go func() {
+		value, ok, err := r.ResolveBoxSecret(context.Background(), string(token), rec.ID, "ANTHROPIC_API_KEY")
+		resolved <- answer{value, ok, err}
+	}()
+	<-entered
+	revoked := make(chan error, 1)
+	go func() { revoked <- r.revokeSecretSession(rec.ID) }()
+	select {
+	case err := <-revoked:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		close(release)
+		<-revoked
+		t.Fatal("Box credential revocation waited for the audit sink")
+	}
+	close(release)
+	got := <-resolved
+	if got.err != nil || got.ok || got.value != "" {
+		t.Fatalf("revoked Box credential was delivered after audit: ok=%t err=%v", got.ok, got.err)
 	}
 }
 
