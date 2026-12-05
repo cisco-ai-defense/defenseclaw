@@ -91,6 +91,7 @@ func (r *Runtime) discardUnstarted(name string) error {
 		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box record changed during deletion")
 	}
 	delete(r.records, name)
+	delete(r.renderedHashes, id)
 	r.mu.Unlock()
 	return nil
 }

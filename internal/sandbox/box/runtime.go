@@ -45,6 +45,7 @@ type runtimeCore struct {
 	mu              sync.Mutex
 	records         map[string]*record
 	activeCreates   map[string]string
+	renderedHashes  map[string]renderedDigest
 	failed          map[string]bool
 	unavailable     bool
 	runStarted      bool
@@ -75,7 +76,7 @@ func New(opts Options) (*Runtime, error) {
 		opts.scopeStopper = stopBoxScope
 	}
 	r := &Runtime{runtimeCore: runtimeCore{store: newRecordStore(opts.DataDir), config: opts.Config, logf: opts.Logf,
-		records: map[string]*record{}, activeCreates: map[string]string{}, failed: map[string]bool{},
+		records: map[string]*record{}, activeCreates: map[string]string{}, renderedHashes: map[string]renderedDigest{}, failed: map[string]bool{},
 		boxRoot: opts.BoxRoot, auditSecret: opts.AuditSecret,
 		masterToken: opts.MasterToken, randomSource: rand.Reader,
 		secretState: newSecretState(), scopeStopper: opts.scopeStopper}}

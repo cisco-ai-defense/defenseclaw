@@ -30,6 +30,12 @@ func TestBoxDiscardUnstartedCreationKeepsNameHeldUntilIndexRemoved(t *testing.T)
 	if _, err := r.prepareLayout(rec.ID); err != nil {
 		t.Fatal(err)
 	}
+	if err := r.writeRendered(rec.ID, compile.Rendered{TOML: "name = 'box'\n", Policy: "permit fs:read;\n"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.renderedHashes[rec.ID]; !ok {
+		t.Fatal("prepared Box inputs lost their in-memory identity")
+	}
 	if r.Holds(rec.Name) != backend.Held {
 		t.Fatal("prepared creation did not hold its name")
 	}
@@ -38,6 +44,9 @@ func TestBoxDiscardUnstartedCreationKeepsNameHeldUntilIndexRemoved(t *testing.T)
 	}
 	if r.Holds(rec.Name) != backend.NotHeld {
 		t.Fatal("discarded creation still held its name")
+	}
+	if _, ok := r.renderedHashes[rec.ID]; ok {
+		t.Fatal("discarded creation retained its rendered policy hash")
 	}
 	for _, path := range []string{filepath.Join(r.boxRoot, rec.ID), filepath.Join(store.dir, rec.Name+".json")} {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {

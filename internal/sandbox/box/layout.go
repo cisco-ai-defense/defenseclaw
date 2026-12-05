@@ -4,6 +4,7 @@
 package box
 
 import (
+	"crypto/sha256"
 	"errors"
 	"io/fs"
 	"os"
@@ -12,6 +13,11 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/compile"
 )
+
+type renderedDigest struct {
+	TOML   [sha256.Size]byte
+	Policy [sha256.Size]byte
+}
 
 type boxLayout struct {
 	Root         string
@@ -99,5 +105,12 @@ func (r *Runtime) writeRendered(id string, rendered compile.Rendered) error {
 	if err := safefile.WritePrivate(config, []byte(rendered.TOML)); err != nil {
 		return err
 	}
+	r.mu.Lock()
+	if r.renderedHashes == nil {
+		r.renderedHashes = map[string]renderedDigest{}
+	}
+	r.renderedHashes[id] = renderedDigest{TOML: sha256.Sum256([]byte(rendered.TOML)),
+		Policy: sha256.Sum256([]byte(rendered.Policy))}
+	r.mu.Unlock()
 	return nil
 }
