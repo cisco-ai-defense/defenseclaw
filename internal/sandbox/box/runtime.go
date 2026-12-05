@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
@@ -24,6 +25,7 @@ import (
 
 type Options struct {
 	DataDir     string
+	Config      func() *config.Config
 	BoxRoot     string
 	Logf        func(string, ...any)
 	AuditSecret func(context.Context, string, string, string) error
@@ -37,6 +39,7 @@ type Options struct {
 
 type runtimeCore struct {
 	store           recordStore
+	config          func() *config.Config
 	logf            func(string, ...any)
 	reloadMu        sync.Mutex
 	mu              sync.Mutex
@@ -70,7 +73,7 @@ func New(opts Options) (*Runtime, error) {
 	if opts.scopeStopper == nil {
 		opts.scopeStopper = stopBoxScope
 	}
-	r := &Runtime{runtimeCore: runtimeCore{store: newRecordStore(opts.DataDir), logf: opts.Logf,
+	r := &Runtime{runtimeCore: runtimeCore{store: newRecordStore(opts.DataDir), config: opts.Config, logf: opts.Logf,
 		records: map[string]*record{}, failed: map[string]bool{},
 		boxRoot: opts.BoxRoot, auditSecret: opts.AuditSecret,
 		masterToken: opts.MasterToken, randomSource: rand.Reader,
