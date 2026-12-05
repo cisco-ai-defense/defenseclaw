@@ -236,6 +236,7 @@ func TestSandboxDaemonChecksAgainRightBeforeItStopsTheGateway(t *testing.T) {
 // not certificates and CAs, and shows no sandbox port the daemon does not
 // hold (GAP-0461).
 func TestSandboxDaemonGatewayForKeptSandboxes(t *testing.T) {
+	stubSandboxAccountNow(t, func(int) (string, error) { return "sandbox-holder", nil })
 	f := newSandboxDaemonFixture(t)
 	f.run(t)
 	ctx := context.Background()
@@ -260,7 +261,9 @@ func TestSandboxDaemonGatewayForKeptSandboxes(t *testing.T) {
 		t.Fatalf("stop while another account holds the port: %v", err)
 	}
 	st, err := c.Status(ctx)
-	if err != nil || st.Available || st.GatewayElsewhere != "another account" || st.Reason != sandboxAccountBusyMessage ||
+	if err != nil || st.Available || st.GatewayElsewhere != "another account" ||
+		!strings.Contains(st.Reason, "Account sandbox-holder holds the sandbox slot") ||
+		!strings.Contains(st.Reason, "Ask sandbox-holder to stop their sandboxes, or use another host") ||
 		st.IngressAddr != "" || st.EgressAddr != "" {
 		t.Fatalf("status: %+v, %v", st, err)
 	}

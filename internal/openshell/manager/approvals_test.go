@@ -47,7 +47,10 @@ func TestAccessRefusalNamesConstraintLayer(t *testing.T) {
 	cfg.OpenShell.Admin.AllowUnblock = &off
 	cfg.OpenShell.Admin.UserApprovals = config.OpenShellUserApprovalsNone
 	cfg.OpenShell.Admin.EgressBlock = []string{"blocked.example"}
-	m := &Manager{opts: Options{Config: func() *config.Config { return cfg }}}
+	sources := map[string]string{"allow_unblock": "organization", "user_approvals": "organization",
+		"egress_block": "organization", "egress_block:blocked.example": "organization", "egress_block:profile-only.example": "profile"}
+	m := &Manager{opts: Options{Config: func() *config.Config { return cfg },
+		ConstraintSourcesForSandbox: func(string) map[string]string { return sources }}}
 	for _, tc := range []struct{ rule, host string }{
 		{"allow_unblock", "example.org"}, {"user_approvals", "example.org"}, {"egress_block", "blocked.example"},
 	} {
@@ -59,6 +62,11 @@ func TestAccessRefusalNamesConstraintLayer(t *testing.T) {
 	got := m.accessRefusal(nil, cfg.OpenShell.Admin, "", "egress_block", "profile-only.example")
 	if strings.Contains(got, "your organization's sandbox policy") {
 		t.Fatalf("unrelated admin egress pattern claimed profile-only host: %q", got)
+	}
+	sources["allow_unblock"] = "profile"
+	got = m.accessRefusal(nil, cfg.OpenShell.Admin, "", "allow_unblock", "profile-only.example")
+	if strings.Contains(got, "under your organization's sandbox policy") {
+		t.Fatalf("profile-only unblock attributed to organization: %q", got)
 	}
 }
 

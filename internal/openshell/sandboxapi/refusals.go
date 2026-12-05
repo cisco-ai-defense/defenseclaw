@@ -373,6 +373,42 @@ func AccessRefusedWhyForLayer(why, rule, host, profile, sandbox, requestAccess, 
 	return accessRefusedWhy(why, rule, host, profile, sandbox, requestAccess, layer)
 }
 
+// ConstraintLayer resolves egress-block provenance for the attempted host.
+// The per-key source is retained for older daemons but is too broad when
+// the organization and profile each block different hosts.
+func ConstraintLayer(sources map[string]string, rule, host string) string {
+	if rule != "egress_block" {
+		return sources[rule]
+	}
+	h, addr := config.NormalizeOpenShellHost(host)
+	if h == "" {
+		return ""
+	}
+	seenPatterns, matchedProfile := false, false
+	for key, layer := range sources {
+		pattern, ok := strings.CutPrefix(key, "egress_block:")
+		if !ok {
+			continue
+		}
+		seenPatterns = true
+		parsed, err := config.ParseOpenShellEgressPattern(pattern)
+		if err != nil || !parsed.Matches(h, addr) {
+			continue
+		}
+		if layer == "organization" {
+			return layer
+		}
+		matchedProfile = matchedProfile || layer == "profile"
+	}
+	if matchedProfile {
+		return "profile"
+	}
+	if seenPatterns {
+		return ""
+	}
+	return sources[rule]
+}
+
 func accessRefusedWhy(why, rule, host, profile, sandbox, requestAccess, layer string) string {
 	rule, host, sandbox = refusalValue(rule), refusalValue(host), refusalValue(sandbox)
 	if layer == "organization" {

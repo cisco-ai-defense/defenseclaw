@@ -81,4 +81,18 @@ func TestClawShieldAWSSecretRequiresKeyName(t *testing.T) {
 	if len(spans) != 1 || sts[spans[0].Start:spans[0].End] != value {
 		t.Fatalf("STS secret value span = %+v, want only the credential", spans)
 	}
+	adjacent := "SecretAccessKey=" + value + "\nSecretAccessKey=" + strings.Repeat("R9", 20) + "\n"
+	findings := s.ScanContent("config.ini", []byte(adjacent))
+	secretFindings := 0
+	for _, finding := range findings {
+		if finding.RuleID == "CS-SEC-AWS-SECRET" {
+			secretFindings++
+		}
+	}
+	spans = s.ScanContentSpans([]byte(adjacent))
+	if secretFindings != 2 || len(spans) != 2 ||
+		adjacent[spans[0].Start:spans[0].End] != value ||
+		adjacent[spans[1].Start:spans[1].End] != strings.Repeat("R9", 20) {
+		t.Fatalf("adjacent secrets findings=%d spans=%+v", secretFindings, spans)
+	}
 }

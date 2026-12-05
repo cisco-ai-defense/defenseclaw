@@ -328,6 +328,13 @@ func (s *session) printHookReach(after *sandboxapi.Sandbox, endedElsewhere bool)
 		// question. After the reach window, the daemon may flag that same
 		// connection as silent work. Exit 1 alone cannot distinguish a person
 		// choosing No from a harness error, even after a long prompt dwell.
+		if after.Hooks.Unreachable {
+			// NoHookYet also covers a real model turn with no hook. Keep the
+			// failed reach verdict visible even though the prompt exit is
+			// ambiguous; the harness's nonzero exit status stays nonzero.
+			s.noHooks = true
+			a.note("⚠ DefenseClaw saw model traffic but no hook reached it; if you did agent work, its checks may have been bypassed. Run " + CommandName + " doctor")
+		}
 		a.note("Claude Code exited before any of its hooks reached DefenseClaw. If you chose No, exit at its folder-trust prompt, no agent work ran; otherwise check its output above and run " + CommandName + " doctor")
 		return
 	}

@@ -40,7 +40,7 @@ type SecretSpan struct {
 // pattern starts with a key name. Group 1 is the value; the patterns are
 // anchored at the end of the match text they are applied to.
 var csValueAt = map[string]*lazyregexp.Regexp{
-	"CS-SEC-AWS-SECRET":  lazyregexp.New(`([A-Za-z0-9/+=]{40})(?:[^A-Za-z0-9/+=]|$)`),
+	"CS-SEC-AWS-SECRET":  lazyregexp.New(`([A-Za-z0-9/+=]{40})$`),
 	"CS-SEC-AWS-SESSION": lazyregexp.New(`(?i)aws_session_token['":\s=]*([A-Za-z0-9/+=]+)$`),
 	"CS-SEC-AZ-STORAGE":  lazyregexp.New(`(?i)(?:DefaultEndpointsProtocol|AccountKey)\s*=\s*([A-Za-z0-9+/=]+)$`),
 	"CS-SEC-TWILIO-AUTH": lazyregexp.New(`([0-9a-f]{32})$`),
@@ -69,6 +69,9 @@ func (s *ClawShieldSecretsScanner) ScanContentSpans(content []byte) []SecretSpan
 			continue
 		}
 		for _, loc := range rule.pattern.FindAllStringIndex(text, -1) {
+			if rule.id == "CS-SEC-AWS-SECRET" && !csAWSSecretEndsAt(text, loc[1]) {
+				continue
+			}
 			start, end := loc[0], loc[1]
 			sp := SecretSpan{RuleID: rule.id, Start: start, End: end, Whole: csWholeFile[rule.id]}
 			switch {

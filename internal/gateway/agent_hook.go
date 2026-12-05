@@ -1236,6 +1236,15 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			resp.Severity = "HIGH"
 		}
 		if sandboxGate.Notice && (resp.Action == "allow" || resp.Action == "alert") {
+			caller, userName := requireSandboxCaller(ctx)
+			if caller == "" {
+				caller = userName
+			}
+			sandboxGate.Notice = a.requireSandboxAlerts.first(caller, config.NormalizeConnectorName(connectorName),
+				firstNonEmpty(req.SessionID, req.RootSessionID, req.AgentID))
+		}
+		if sandboxGate.Notice && (resp.Action == "allow" || resp.Action == "alert") {
+			a.requireSandboxEmit(ctx, connectorName, sandboxGate)
 			notice := "DefenseClaw: this session is running outside your organization's sandbox requirement because " +
 				strings.TrimRight(sandboxGate.Why, ". ") + "; your administrators were alerted."
 			resp.AdditionalContext = strings.TrimSpace(resp.AdditionalContext + " " + notice)
@@ -1259,6 +1268,15 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			} else {
 				resp.HookOutput = hookOutputFor(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext, profile.Capabilities)
 			}
+		}
+		if sandboxGate.Notice && connectorName == "claudecode" && (resp.Action == "allow" || resp.Action == "alert") {
+			// Claude Code's additionalContext is shown to the model on
+			// early hooks. The person sees a top-level systemMessage.
+			if resp.HookOutput == nil {
+				resp.HookOutput = make(map[string]interface{})
+			}
+			resp.HookOutput["systemMessage"] = "DefenseClaw: this session is running outside your organization's sandbox requirement because " +
+				strings.TrimRight(sandboxGate.Why, ". ") + "; your administrators were alerted."
 		}
 		// Re-inject the cloud-controlled per-inspection redaction
 		// directive the evaluator resolved (evaluate*'s ctx-injection is

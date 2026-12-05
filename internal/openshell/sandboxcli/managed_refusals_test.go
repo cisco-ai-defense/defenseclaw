@@ -26,6 +26,22 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
 )
 
+func TestManagedEgressBlockNamesMatchingLayer(t *testing.T) {
+	m := &sandboxapi.ManagedStatus{Profile: "profile-a", RequestAccess: "it-security@example.com",
+		ConstraintSources: map[string]string{"egress_block": "organization", "egress_block:admin.example": "organization", "egress_block:profile.example": "profile"}}
+	e := &sandboxapi.Error{Code: sandboxapi.CodeAdminViolation, Violation: &sandboxapi.Violation{
+		Admin: true, Constraint: "openshell.admin.egress_block", Attempted: "profile.example"}}
+	got, ok := managedErrorText(e, m)
+	if !ok || !strings.Contains(got, "profile profile-a") || strings.Contains(got, "your organization's sandbox policy") {
+		t.Fatalf("profile-only host attributed to base: %q", got)
+	}
+	e.Violation.Attempted = "admin.example"
+	got, ok = managedErrorText(e, m)
+	if !ok || !strings.Contains(got, "your organization's sandbox policy") || strings.Contains(got, "profile profile-a") {
+		t.Fatalf("admin host attributed to profile: %q", got)
+	}
+}
+
 // GAP-0502, GAP-0468: an organization's refusal on the feed shows its
 // managed text under the line, and a change to the sandbox's rules without
 // one destination reads as its message, not "✗  (admin policy)".

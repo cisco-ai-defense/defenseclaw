@@ -2304,7 +2304,7 @@ func TestSessionSummary(t *testing.T) {
 					sb.Hooks.UnreachableReason = "the harness has been calling its model without a hook"
 				})
 			}
-		}, want: []string{"If you chose No, exit at its folder-trust prompt, no agent work ran"},
+		}, want: []string{"DefenseClaw saw model traffic but no hook reached it", "If you chose No, exit at its folder-trust prompt, no agent work ran"},
 			not: []string{"the harness itself failed", "hooks are not reaching"}},
 		// rel-1-0-10:GAP-2461: "No, exit" at Claude Code's trust question
 		// exits 1 before any model call: no failure verdict. A crash (a
@@ -2666,13 +2666,23 @@ func TestSessionSummary(t *testing.T) {
 func TestSessionPatchChoiceUsesPrivateState(t *testing.T) {
 	ta := newTestApp(t, "p\n")
 	ta.env["ANTHROPIC_API_KEY"] = "sk-mock"
+	patchDir := filepath.Join(ta.dataDir(), "patches", "copybox")
+	if err := os.MkdirAll(patchDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(patchDir, "copybox.patch"), []byte("older patch"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	ta.ok(t, ta.Run(bg, RunOptions{Harness: "claude", Copy: true, Name: "copybox"}))
 	if len(ta.copy.apply) != 1 {
 		t.Fatalf("apply calls = %+v", ta.copy.apply)
 	}
 	got := ta.copy.apply[0].PatchPath
-	wantDir := filepath.Join(ta.dataDir(), "patches", "copybox")
+	wantDir := patchDir
 	if filepath.Dir(got) != wantDir || !filepath.IsAbs(got) || strings.HasPrefix(got, ta.project+string(filepath.Separator)) {
 		t.Fatalf("interactive patch path = %q, want private state folder %q", got, wantDir)
+	}
+	if filepath.Base(got) != "copybox-2.patch" {
+		t.Fatalf("second private patch path = %q", got)
 	}
 }

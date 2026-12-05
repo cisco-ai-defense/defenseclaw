@@ -286,9 +286,10 @@ func openShellPrerequisiteError(format string, args ...any) error {
 		Detail:  openShellPrerequisiteReason + ": " + fmt.Sprintf(format, args...)}
 }
 
-// accountBusyError names the account holding the host-wide sandbox slot
-// when the account database can resolve it.
-func accountBusyError(holder int) error {
+// accountBusyMessage names the account holding the host-wide sandbox slot
+// when the account database can resolve it. Use it for both status and the
+// refusal so a preflight refusal cannot fall back to anonymous text.
+func accountBusyMessage(holder int) string {
 	message := sandboxAccountBusyMessage
 	if holder >= 0 {
 		account := fmt.Sprintf("uid %d", holder)
@@ -298,8 +299,12 @@ func accountBusyError(holder int) error {
 		message = sandboxapi.AccountBusyMessage + " (one account at a time). Account " + account +
 			" holds the sandbox slot. Ask " + account + " to stop their sandboxes, or use another host."
 	}
+	return message
+}
+
+func accountBusyError(holder int) error {
 	return &sandboxapi.Error{Code: sandboxapi.CodeUnavailable, Status: http.StatusServiceUnavailable,
-		Message: message, Detail: SandboxAccountBusyReason}
+		Message: accountBusyMessage(holder), Detail: SandboxAccountBusyReason}
 }
 
 // Drift lists where the gateway on the account's gateway port runs other

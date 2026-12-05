@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -277,6 +278,34 @@ func TestRequireSandboxUnavailableAlertNoticesOncePerSession(t *testing.T) {
 	}
 	if len(records) != 1 || records[0].Connector != "codex" || records[0].Reason != "no_docker" || !records[0].Allowed {
 		t.Fatalf("unavailable records = %+v, want one allowed no_docker for codex", records)
+	}
+}
+
+func TestRequireSandboxClaudeAlertVisibleOnFirstPrompt(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesMissing)
+	hook := requireSandboxHooks[0]
+	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
+	first := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
+	shown, _ := first["systemMessage"].(string)
+	if !strings.Contains(shown, "your administrators were alerted") {
+		t.Fatalf("first Claude alert was not user-visible: %v", first)
+	}
+	second := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
+	if shown, _ := second["systemMessage"].(string); strings.Contains(shown, "your administrators were alerted") {
+		t.Fatalf("repeated user-visible alert: %v", second)
+	}
+}
+
+func TestRequireSandboxAlertSessionExpires(t *testing.T) {
+	s := &requireSandboxAlertSessions{}
+	if !s.first("caller", "claudecode", "session") || s.first("caller", "claudecode", "session") {
+		t.Fatal("the current session should receive one alert")
+	}
+	s.Lock()
+	s.seen["caller\x00claudecode\x00session"] = time.Now().Add(-25 * time.Hour)
+	s.Unlock()
+	if !s.first("caller", "claudecode", "session") {
+		t.Fatal("a reused session id hid the next day's alert")
 	}
 }
 

@@ -733,14 +733,16 @@ func firstManaged(list ...*sandboxapi.ManagedStatus) *sandboxapi.ManagedStatus {
 }
 
 // managedOffState is the Sandboxes row of `status` while sandboxes are off
-// for a user on a managed computer: what the user may know, without another
-// account's name, uid or PID, and no advice to run setup (the organization
-// manages the setting).
+// for a user on a managed computer. An occupied sandbox slot uses the
+// daemon's caller-facing holder text, including the account and recovery.
 func managedOffState(st *sandboxapi.Status) string {
 	switch kind := st.ManagedOff(); {
 	case kind == sandboxapi.ManagedOffProfile:
 		return managedProfileOffText(st.Managed)
 	case kind == sandboxapi.ManagedOffElsewhere:
+		if reason := sandboxapi.DisplayText(st.Reason); reason != "" {
+			return "not available for your account right now: " + reason
+		}
 		return "not available for your account right now: another account is using them"
 	case st.Managed.Unavailable != "":
 		return "not available on this computer: " + sandboxapi.DisplayText(st.Managed.Unavailable)
@@ -762,6 +764,9 @@ func (a *App) managedOpenShellRow(st *sandboxapi.Status) (text string, ok bool) 
 		return "not available on this computer: " + sandboxapi.DisplayText(st.Managed.Unavailable), true
 	case sandboxapi.ManagedOffElsewhere:
 		if st.PortConflict == nil {
+			if reason := sandboxapi.DisplayText(st.Reason); reason != "" {
+				return "not available for your account right now: " + reason, true
+			}
 			return managedAccountBusyText, true
 		}
 	}

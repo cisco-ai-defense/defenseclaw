@@ -555,10 +555,13 @@ type BindRequest struct {
 // CurrentPolicy answers GET policy/current: the registration's complete
 // policy floor now.
 type CurrentPolicy struct {
-	V             int    `json:"v"`
-	Generation    uint64 `json:"generation"`
-	Revoked       bool   `json:"revoked,omitempty"`
-	RevokedReason string `json:"revoked_reason,omitempty"`
+	// ConstraintSources is the source of each managed floor constraint,
+	// including egress patterns. It travels with the confirmed floor.
+	ConstraintSources map[string]string `json:"constraint_sources,omitempty"`
+	V                 int               `json:"v"`
+	Generation        uint64            `json:"generation"`
+	Revoked           bool              `json:"revoked,omitempty"`
+	RevokedReason     string            `json:"revoked_reason,omitempty"`
 	// Floor is the complete gateway-owned policy floor. A managed daemon
 	// adopts it after confirmation instead of its user-writable cache.
 	Floor *config.OpenShellAdminConfig `json:"floor,omitempty"`

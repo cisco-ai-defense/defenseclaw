@@ -64,6 +64,26 @@ func TestRunDockerGroupRefusalIncludesAccessContact(t *testing.T) {
 	}
 }
 
+func TestRunAndStatusNameSandboxSlotHolder(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.daemon.status.Enabled = true
+	ta.daemon.status.Available = false
+	ta.daemon.status.GatewayElsewhere = "another account"
+	ta.daemon.status.Reason = "One account at a time. Account sandbox-holder holds the sandbox slot. Ask sandbox-holder to stop their sandboxes, or use another host."
+	ta.daemon.status.Managed = managedStatusFixture()
+	err := ta.Run(bg, RunOptions{Harness: "claude"})
+	if err == nil || !strings.Contains(err.Error(), "Account sandbox-holder holds the sandbox slot") ||
+		!strings.Contains(err.Error(), "stop their sandboxes, or use another host") {
+		t.Fatalf("run busy refusal = %v", err)
+	}
+	ta.out.Reset()
+	ta.ok(t, ta.Status(bg, "", OutputText))
+	if out := ta.output(); !strings.Contains(out, "Account sandbox-holder holds the sandbox slot") ||
+		!strings.Contains(out, "stop their sandboxes, or use another host") {
+		t.Fatalf("status busy text = %q", out)
+	}
+}
+
 func TestRunReadiesManagedOpenShellAtFirstRun(t *testing.T) {
 	ta := newTestApp(t, "")
 	gw := ta.daemon.status.Gateway

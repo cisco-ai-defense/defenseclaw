@@ -54,4 +54,7 @@ func TestSandboxConstraintSources(t *testing.T) {
 	if got["user_approvals"] != "organization" || got["egress_block"] != "organization" {
 		t.Fatalf("base floor should own keys it sets: %v", got)
 	}
+	if got["egress_block:other.example"] != "organization" || got["egress_block:blocked.example"] != "profile" {
+		t.Fatalf("egress pattern sources = %v", got)
+	}
 }

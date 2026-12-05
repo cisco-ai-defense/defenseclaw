@@ -217,6 +217,9 @@ func sandboxConstraintSources(cfg *config.Config, profile string) map[string]str
 	}
 	if len(base.EgressBlock) > 0 {
 		sources["egress_block"] = "organization"
+		for _, pattern := range base.EgressBlock {
+			sources["egress_block:"+config.NormalizeOpenShellEgressPattern(pattern)] = "organization"
+		}
 	}
 	names := []string{profile}
 	if members, ok := config.ProfileMeetMembers(profile); ok {
@@ -236,6 +239,12 @@ func sandboxConstraintSources(cfg *config.Config, profile string) map[string]str
 		}
 		if len(o.EgressBlock) > 0 && sources["egress_block"] == "" {
 			sources["egress_block"] = "profile"
+		}
+		for _, pattern := range o.EgressBlock {
+			key := "egress_block:" + config.NormalizeOpenShellEgressPattern(pattern)
+			if sources[key] == "" {
+				sources[key] = "profile"
+			}
 		}
 	}
 	return sources
@@ -1008,7 +1017,8 @@ func (a *APIServer) serveSandboxCurrent(w http.ResponseWriter, r *http.Request, 
 	current := sandboxrelay.CurrentPolicy{
 		V: sandboxrelay.WireVersion, Generation: a.sandboxViewGeneration(cfg, reg),
 		Floor: &floor, RequiredPack: requiredPack, Digest: reg.EffectiveDigest, Profile: sandboxUserProfile(cfg, reg),
-		PinnedProfile: sandboxPinnedProfile(cfg, reg), Provisional: &provisional,
+		ConstraintSources: sandboxConstraintSources(cfg, sandboxUserProfile(cfg, reg)),
+		PinnedProfile:     sandboxPinnedProfile(cfg, reg), Provisional: &provisional,
 		UpdatedAt: sandboxreg.PolicyUpdatedAt(reg),
 	}
 	minProfile := floor.MinProfile

@@ -137,8 +137,9 @@ type requireSandboxAlertSessions struct {
 	seen map[string]time.Time
 }
 
-// first returns true once per verified caller, connector and session. Some
-// hooks do not supply a session id; their fallback is one notice per day.
+// first returns true once per verified caller, connector and session each
+// day. Some hooks do not supply a session id; their fallback is one notice
+// per day.
 // Old entries are removed on the next alert, without a background worker.
 func (s *requireSandboxAlertSessions) first(caller, connector, session string) bool {
 	now := time.Now().UTC()
@@ -148,7 +149,7 @@ func (s *requireSandboxAlertSessions) first(caller, connector, session string) b
 	key := caller + "\x00" + connector + "\x00" + session
 	s.Lock()
 	defer s.Unlock()
-	if _, ok := s.seen[key]; ok {
+	if seen, ok := s.seen[key]; ok && now.Sub(seen) <= 24*time.Hour {
 		return false
 	}
 	if s.seen == nil || len(s.seen) >= 4096 {
@@ -562,16 +563,9 @@ func (a *APIServer) requireSandboxHostRun(
 	outcome = a.requireSandboxDecision(ctx, connectorName, req.HookEventName, cwd, surface)
 	if !outcome.refuses() {
 		if outcome.Outcome == requireSandboxAlert {
-			userID, userName := requireSandboxCaller(ctx)
-			caller := userID
-			if caller == "" {
-				caller = userName
-			}
-			outcome.Notice = a.requireSandboxAlerts.first(caller, config.NormalizeConnectorName(connectorName),
-				firstNonEmpty(req.SessionID, req.RootSessionID, req.AgentID))
-			if outcome.Notice {
-				a.requireSandboxEmit(ctx, connectorName, outcome)
-			}
+			// The final hook verdict can still block this call. Consume the
+			// session notice only after it is known to reach an allowed reply.
+			outcome.Notice = true
 		} else {
 			a.requireSandboxEmit(ctx, connectorName, outcome)
 		}

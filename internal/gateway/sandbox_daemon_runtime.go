@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -375,10 +376,11 @@ func NewSandboxDaemon(opts SandboxDaemonOptions) (*SandboxDaemon, error) {
 func newSandboxDaemonRuntime(d *SandboxDaemon) (*sandboxRuntime, error) {
 	host := &manager.HostUser{UID: d.uid, GID: os.Getgid()}
 	return buildSandboxRuntime(d.api, sandboxRuntimeDeps{
-		config:           d.config,
-		configForSandbox: d.configForSandbox,
-		health:           d.opts.Health,
-		hostUser:         host,
+		config:                      d.config,
+		configForSandbox:            d.configForSandbox,
+		constraintSourcesForSandbox: d.constraintSourcesForSandbox,
+		health:                      d.opts.Health,
+		hostUser:                    host,
 		// The daemon has no telemetry destination: its lifecycle and egress
 		// records go to the managed gateway, which stamps and exports them
 		// (sandbox_daemon_telemetry.go, GAP-0003).
@@ -455,6 +457,14 @@ func (d *SandboxDaemon) configForSandbox(name string) *config.Config {
 		return d.buildConfigWith(nil)
 	}
 	return d.configWithFloor(r.Floor)
+}
+
+func (d *SandboxDaemon) constraintSourcesForSandbox(name string) map[string]string {
+	r, ok := d.regs.get(name)
+	if !ok || !r.Confirmed || r.Revoked {
+		return nil
+	}
+	return r.ConstraintSources
 }
 
 // buildConfigWith is buildConfig under floor (nil: the closed floor).
@@ -2405,7 +2415,7 @@ func (d *SandboxDaemon) neutralGatewayStatus(st *sandboxapi.Status) {
 	}
 	if uid, held := d.openShell.PortHolder(d.currentSettings()); held && uid != d.uid {
 		st.GatewayElsewhere = "another account"
-		st.Reason = sandboxAccountBusyMessage
+		st.Reason = accountBusyMessage(uid)
 	}
 }
 
@@ -2868,7 +2878,8 @@ func (c *managedSandboxController) Create(ctx context.Context, req sandboxapi.Cr
 		err = d.regs.put(daemonRegistration{
 			ID: reg, Sandbox: sb.Name, Profile: resp.Banner.Profile, Provisional: resp.Banner.Provisional,
 			Digest: resp.Banner.PolicyDigest, Generation: resp.Generation, Floor: floor, UpdatedAt: time.Now().UTC(),
-			Driver: string(choice.Driver), DriverReason: choice.Reason, Confirmed: true,
+			ConstraintSources: maps.Clone(d.currentSettings().ConstraintSources),
+			Driver:            string(choice.Driver), DriverReason: choice.Reason, Confirmed: true,
 		})
 	}
 	if err != nil {
@@ -3386,9 +3397,10 @@ func managedPolicyUnloadable(err error) error {
 // daemonRegistration is one sandbox's managed registration as the daemon
 // keeps it.
 type daemonRegistration struct {
-	ID      string `json:"id"`
-	Sandbox string `json:"sandbox"`
-	Profile string `json:"profile,omitempty"`
+	ConstraintSources map[string]string `json:"constraint_sources,omitempty"`
+	ID                string            `json:"id"`
+	Sandbox           string            `json:"sandbox"`
+	Profile           string            `json:"profile,omitempty"`
 	// PinnedProfile is CurrentPolicy.PinnedProfile: the profile the sandbox
 	// was created under while its floor is still pinned to it (GAP-0285).
 	PinnedProfile string                      `json:"pinned_profile,omitempty"`
@@ -3450,6 +3462,7 @@ func loadDaemonRegistrations(path string) (*daemonRegistrations, error) {
 			// The file belongs to the account. Keep only the registration
 			// identity until policy/current confirms its complete floor.
 			reg.Floor = config.OpenShellAdminConfig{}
+			reg.ConstraintSources = nil
 			r.byName[reg.Sandbox] = reg
 		}
 	}
@@ -3691,7 +3704,9 @@ func (r *daemonRegistrations) applyLiveLocked(name string, cp sandboxrelay.Curre
 		reg.Generation, moved = cp.Generation, true
 	}
 	before := reg.Floor
+	beforeSources := reg.ConstraintSources
 	reg.Floor = *cp.Floor
+	reg.ConstraintSources = maps.Clone(cp.ConstraintSources)
 	// The profile and provisional state of the same match as the digest: a
 	// regroup re-matched the registration, or the directory answered again
 	// after a provisional create (#1199).
@@ -3706,7 +3721,8 @@ func (r *daemonRegistrations) applyLiveLocked(name string, cp sandboxrelay.Curre
 		// profile of the create (GAP-0285).
 		pinned = strings.TrimSpace(cp.PinnedProfile)
 	}
-	changed := !reflect.DeepEqual(before, reg.Floor) || (digest != "" && digest != reg.Digest) || (profile != "" && profile != reg.Profile) ||
+	changed := !reflect.DeepEqual(before, reg.Floor) || !maps.Equal(beforeSources, reg.ConstraintSources) ||
+		(digest != "" && digest != reg.Digest) || (profile != "" && profile != reg.Profile) ||
 		provisional != reg.Provisional || pinned != reg.PinnedProfile
 	if profile != "" {
 		reg.Profile, reg.PinnedProfile = profile, pinned

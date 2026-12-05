@@ -115,6 +115,9 @@ type Options struct {
 	// Managed daemons use its confirmed registration's floor. A nil result
 	// fails closed instead of applying another sandbox's floor.
 	ConfigForSandbox func(name string) *config.Config
+	// ConstraintSourcesForSandbox is the confirmed gateway provenance of
+	// the managed sandbox floor. Nil on an ordinary per-user gateway.
+	ConstraintSourcesForSandbox func(name string) map[string]string
 	// Connect opens the OpenShell gateway connection. Required.
 	Connect Connector
 	// Bindings is the ingress binding store. Required.

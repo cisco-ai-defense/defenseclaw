@@ -1558,22 +1558,11 @@ func (m *Manager) accessRefusal(b *box, f config.OpenShellAdminConfig, why, rule
 		name = b.rec.Name
 		m.mu.Unlock()
 	}
-	layer := ""
-	base := m.configForSandbox(name).OpenShell.Admin
-	switch rule {
-	case "allow_unblock":
-		if base.AllowUnblock != nil && !*base.AllowUnblock {
-			layer = "organization"
-		}
-	case "user_approvals":
-		if base.UserApprovals == config.OpenShellUserApprovalsNone {
-			layer = "organization"
-		}
-	case "egress_block":
-		if packs.MatchAnyHost(base.EgressBlock, host) {
-			layer = "organization"
-		}
+	var sources map[string]string
+	if m.opts.ConstraintSourcesForSandbox != nil {
+		sources = m.opts.ConstraintSourcesForSandbox(name)
 	}
+	layer := sandboxapi.ConstraintLayer(sources, rule, host)
 	return sandboxapi.AccessRefusedWhyForLayer(why, rule, host, m.profileOf(b), name, f.RequestAccess, layer)
 }
 

@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
@@ -2238,7 +2239,22 @@ func (s *session) endCopy(ctx context.Context, after *sandboxapi.Sandbox, endedE
 		if err := safefile.ProtectDirectory(patchDir); err != nil {
 			return fmt.Errorf("prepare private patch folder: %w", err)
 		}
-		opts.PatchOut = filepath.Join(patchDir, after.Name+".patch")
+		for i := 1; i <= 100; i++ {
+			filename := after.Name + ".patch"
+			if i > 1 {
+				filename = fmt.Sprintf("%s-%d.patch", after.Name, i)
+			}
+			candidate := filepath.Join(patchDir, filename)
+			if _, err := os.Stat(candidate); errors.Is(err, os.ErrNotExist) {
+				opts.PatchOut = candidate
+				break
+			} else if err != nil {
+				return fmt.Errorf("check private patch file: %w", err)
+			}
+		}
+		if opts.PatchOut == "" {
+			return fmt.Errorf("no free private patch file name for %s", after.Name)
+		}
 	}
 	// A branch that holds this work already takes nothing new: nothing to
 	// confirm; nor does a branch or a patch file, which change nothing that

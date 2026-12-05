@@ -641,6 +641,10 @@ func TestExistingSandboxWithoutCredentialExplainsRecreation(t *testing.T) {
 	if !strings.Contains(choice.Note, "pull box --branch or --patch-out FILE") {
 		t.Fatalf("copy sandbox note omitted save-work step: %q", choice.Note)
 	}
+	choice = ta.sandboxLLM(spec, &sb, &runLaunch{ModelNote: "no model credential found (no key then)"})
+	if !strings.Contains(choice.Note, "created without a model credential") || !strings.Contains(choice.Note, "pull box") {
+		t.Fatalf("saved missing-key note hid recreate advice: %q", choice.Note)
+	}
 	choice = ta.sandboxLLM(spec, &sb, &runLaunch{ModelNote: "credential unavailable under your policy"})
 	if choice.Note != "credential unavailable under your policy" {
 		t.Fatalf("specific model note was hidden: %q", choice.Note)

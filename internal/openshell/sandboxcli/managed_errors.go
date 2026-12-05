@@ -377,7 +377,7 @@ func managedErrorText(e *sandboxapi.Error, m *sandboxapi.ManagedStatus) (string,
 	profile, access := m.Profile, m.RequestAccess
 	if v := e.Violation; v != nil && (v.Admin || e.Code == sandboxapi.CodeAdminViolation) {
 		rule := strings.TrimPrefix(v.Constraint, "openshell.admin.")
-		layer := m.ConstraintSources[rule]
+		layer := sandboxapi.ConstraintLayer(m.ConstraintSources, rule, v.Attempted)
 		if layer == "organization" {
 			profile = ""
 		}
