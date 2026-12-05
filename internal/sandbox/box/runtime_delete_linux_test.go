@@ -168,23 +168,31 @@ func TestBoxDeleteRefusesWhileCreateStillPublishes(t *testing.T) {
 func TestBoxDeleteRetainsUnprovenScopeIdentity(t *testing.T) {
 	store := testRecordStore(t)
 	rec := testRecord("alpha", "bx-000000000032")
-	rec.Phase = "stopped"
+	rec.Phase = "uncertain"
 	rec.ScopeNonce = "00000000000000000000000000000001"
-	if err := store.save(rec); err != nil {
-		t.Fatal(err)
-	}
-	r, err := New(Options{DataDir: store.dataDir})
+	stops := 0
+	r, err := New(Options{DataDir: store.dataDir, scopeStopper: func(_ context.Context, id, nonce, invocation string) error {
+		stops++
+		if id != rec.ID || nonce != rec.ScopeNonce || invocation != "" {
+			t.Fatal("Delete tried to stop a different scope")
+		}
+		return nil
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	deletable, ok := any(r).(interface {
-		Delete(context.Context, string, sandboxapi.DeleteRequest) (*sandboxapi.DeleteResponse, error)
-	})
-	if !ok {
-		t.Fatal("Box runtime does not expose the shared delete operation")
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := deletable.Delete(context.Background(), rec.Name, sandboxapi.DeleteRequest{}); err == nil ||
-		r.Holds(rec.Name) == backend.NotHeld {
+	r.mu.Lock()
+	r.records[rec.Name] = rec
+	r.mu.Unlock()
+	if _, err := r.Delete(context.Background(), rec.Name, sandboxapi.DeleteRequest{}); err == nil ||
+		stops != 1 || r.Holds(rec.Name) == backend.NotHeld {
 		t.Fatalf("unproven Box scope identity was released: %v", err)
+	}
+	loaded := store.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].ScopeNonce != rec.ScopeNonce {
+		t.Fatal("ambiguous Box scope identity was not durably retained")
 	}
 }
