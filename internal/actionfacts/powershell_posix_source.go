@@ -163,20 +163,30 @@ func PowerShellPOSIXSources(facts Facts) []PowerShellPOSIXSource {
 // POSIX reading on a Codex Bash route, preserving its command-rule grade.
 func PowerShellPOSIXNeedsWindowsReading(facts Facts) bool {
 	for _, source := range PowerShellPOSIXSources(facts) {
-		if source.PriorWrite || source.Unread || source.Path != "" || source.BodyKnown {
+		if source.PriorWrite || source.Path != "" {
 			return true
 		}
 	}
+	home, validHome := normalizeActiveHome(facts.ActiveHome)
+	windowsHome := validHome && posixShellHome(strings.TrimRight(home, "/")) && !strings.HasPrefix(home, "/")
 	for _, candidate := range facts.Paths {
 		if candidate.Access != PathAccessRead {
 			continue
 		}
-		_, credentialFile := MatchCredentialFileShape(candidate.Value)
+		windowsDrive := len(candidate.Value) >= 3 &&
+			(candidate.Value[0] >= 'A' && candidate.Value[0] <= 'Z' || candidate.Value[0] >= 'a' && candidate.Value[0] <= 'z') &&
+			candidate.Value[1] == ':' && (candidate.Value[2] == '/' || candidate.Value[2] == '\\')
+		credentialFile := false
+		if windowsDrive {
+			_, credentialFile = MatchCredentialFileShape(candidate.Value)
+		}
 		wslMountedRead := false
-		for _, path := range [...]string{candidate.Value, candidate.Normalized, candidate.Resolved} {
-			if _, ok := WSLDrivePathTwin(path, facts.ActiveHome); ok {
-				wslMountedRead = true
-				break
+		if windowsHome {
+			for _, path := range [...]string{candidate.Value, candidate.Normalized, candidate.Resolved} {
+				if wslDrivePrefix.MatchString(strings.ReplaceAll(path, `\`, "/")) {
+					wslMountedRead = true
+					break
+				}
 			}
 		}
 		if !credentialFile && !wslMountedRead {

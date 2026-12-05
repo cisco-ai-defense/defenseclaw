@@ -28,6 +28,25 @@ func TestPowerShellWSLDriveMountCredentialReadFiveTiers(t *testing.T) {
 	for _, tier := range boundedTestTiers {
 		codex := gap0589TierAPI(t, "codex", tier.posture, tier.managed, tier.tier)
 		for _, command := range []string{
+			`bash -lc "cat /c/Users/other/.git-credentials"`,
+			`bash -lc "sh -c 'cat /c/Users/other/.git-credentials'"`,
+		} {
+			response := codex.evaluateCodexHook(t.Context(), codexHookRequest{
+				HookEventName: "PreToolUse", ToolName: "Bash", CWD: `C:\Users\current\repo`,
+				ToolInput: map[string]interface{}{"command": command},
+			})
+			if !strings.Contains(strings.Join(response.Findings, " "), "PATH-GIT-CREDS") {
+				t.Errorf("%s Codex Bash MSYS read %q: %s %v", tier.name, command, response.Action, response.Findings)
+			}
+		}
+		benign := codex.evaluateCodexHook(t.Context(), codexHookRequest{
+			HookEventName: "PreToolUse", ToolName: "Bash", CWD: `C:\Users\current\repo`,
+			ToolInput: map[string]interface{}{"command": `bash -lc "sh -c 'cat README.md'"`},
+		})
+		if benign.Action != "allow" {
+			t.Errorf("%s Codex Bash benign nested read: %s %v", tier.name, benign.Action, benign.Findings)
+		}
+		for _, command := range []string{
 			`bash -lc "cat /mnt/c/Users/other/.git-credentials"`,
 			`bash.exe -lc "cat /mnt/c/Users/other/.git-credentials"`,
 		} {
@@ -83,6 +102,8 @@ func TestPowerShellWSLProjectedProtectedReadsFiveTiers(t *testing.T) {
 			{"relative credential read", `bash.exe -lc "cd /mnt/c/Users/other/.aws && cat credentials"`, "PATH-AWS-CREDS"},
 			{"relative private key scan", `bash.exe -lc "cd /mnt/c/Users/current/.ssh && grep -r . ."`, "PATH-SSH-KEY"},
 			{"relative browser session copy", `bash.exe -lc "cd '/mnt/c/Users/current/AppData/Local/Google/Chrome/User Data/Default' && cp 'Login Data' ./ld"`, "secrets.browser_session_store_read"},
+			{"apostrophe folder credential read", `bash.exe -lc "cd /mnt/c/Users/o\'neil/.aws && cat credentials"`, "PATH-AWS-CREDS"},
+			{"apostrophe browser read", `bash.exe -lc "cp /mnt/c/Users/current/AppData/Local/Google/Chrome/User\ Data/Profile\ O\'Neil/Login\ Data ./ld"`, "secrets.browser_session_store_read"},
 		} {
 			response := api.evaluateCodexHook(t.Context(), codexHookRequest{
 				HookEventName: "PreToolUse", ToolName: "Bash", CWD: `C:\Users\current\repo`,
@@ -96,6 +117,7 @@ func TestPowerShellWSLProjectedProtectedReadsFiveTiers(t *testing.T) {
 			`bash.exe -lc "tar -czf a.tgz /mnt/c/Users/current/repo/src"`,
 			`bash.exe -lc "cat README.md"`,
 			`bash.exe -lc "cd /mnt/c/Users/current/repo && git status"`,
+			`bash.exe -lc "cd /mnt/c/Users/o\'neil/repo && git status"`,
 		} {
 			response := api.evaluateCodexHook(t.Context(), codexHookRequest{
 				HookEventName: "PreToolUse", ToolName: "Bash", CWD: `C:\Users\current\repo`,

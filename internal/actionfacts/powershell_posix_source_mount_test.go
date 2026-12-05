@@ -11,7 +11,8 @@ func TestPowerShellPOSIXWindowsReadingSelectsSourcesNotWriteMounts(t *testing.T)
 		name, command string
 		want          bool
 	}{
-		{"MSYS credential read", `bash -lc "cat /c/Users/other/.git-credentials"`, true},
+		{"MSYS credential read keeps POSIX", `bash -lc "cat /c/Users/other/.git-credentials"`, false},
+		{"nested MSYS credential read keeps POSIX", `bash -lc "sh -c 'cat /c/Users/other/.git-credentials'"`, false},
 		{"Windows credential read", `bash -lc "cat C:/Users/other/.git-credentials"`, true},
 		{"WSL credential read", `bash.exe -lc "cat /mnt/c/Users/other/.git-credentials"`, true},
 		{"WSL credential folder archive", `bash.exe -lc "tar -czf a.tgz /mnt/c/Users/other/.aws"`, true},
@@ -19,6 +20,8 @@ func TestPowerShellPOSIXWindowsReadingSelectsSourcesNotWriteMounts(t *testing.T)
 		{"WSL benign folder archive", `bash.exe -lc "tar -czf a.tgz /mnt/c/Users/current/repo/src"`, true},
 		{"WSL relative credential read", `bash.exe -lc "cd /mnt/c/Users/other/.aws && cat credentials"`, true},
 		{"WSL relative browser read", `bash.exe -lc "cd '/mnt/c/Users/current/AppData/Local/Google/Chrome/User Data/Default' && cp 'Login Data' ./ld"`, true},
+		{"WSL apostrophe folder read", `bash.exe -lc "cd /mnt/c/Users/o\'neil/.aws && cat credentials"`, true},
+		{"WSL apostrophe browser read", `bash.exe -lc "cp /mnt/c/Users/current/AppData/Local/Google/Chrome/User\ Data/Profile\ O\'Neil/Login\ Data ./ld"`, true},
 		{"WSL benign relative folder", `bash.exe -lc "cd /mnt/c/Users/current/repo && git status"`, false},
 		{"missing script source", `bash -lc ./missing.sh`, true},
 		{"mounted persistence write", `bash -c "dd if=README.md of=/c/Users/current/.config/autostart/a.desktop"`, false},
