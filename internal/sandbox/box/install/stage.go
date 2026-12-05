@@ -306,15 +306,23 @@ func PinnedBinary(path, goos, goarch, name string) error {
 	if !ok {
 		return fmt.Errorf("the Strands Box has no pin for %q", name)
 	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxBinaryBytes {
-		return fmt.Errorf("the Strands Box %s is not a bounded regular binary", name)
+	// Hold the directory and open its child without following links. The
+	// metadata and hash must describe the same inode; the caller also keeps
+	// the install directory private until launch.
+	parent, err := safefile.OpenDirectoryNoFollow(filepath.Dir(path))
+	if err != nil {
+		return fmt.Errorf("the Strands Box %s directory is unavailable: %w", name, err)
 	}
-	f, err := os.Open(path)
+	defer parent.Close()
+	f, err := safefile.OpenRegularChildNoFollow(parent, filepath.Base(path))
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxBinaryBytes {
+		return fmt.Errorf("the Strands Box %s is not a bounded regular binary", name)
+	}
 	h := sha256.New()
 	if _, err := io.Copy(h, io.LimitReader(f, maxBinaryBytes+1)); err != nil {
 		return err

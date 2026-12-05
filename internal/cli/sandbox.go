@@ -482,7 +482,7 @@ Then it records the harnesses, offers shell wrappers and builds the harness imag
 	}
 	f := cmd.Flags()
 	f.BoolVar(&o.InstallOpenShell, "install", false, "install the backend, or upgrade an older supported release in place (OpenShell: NVIDIA's pinned, sha256-verified installer, which uses sudo on Linux)")
-	f.BoolVar(&o.DiscardRecovery, "discard-recovery", false, "Box only: abandon a stuck setup journal after reviewing the current config; then run setup --install")
+	f.BoolVar(&o.DiscardRecovery, "discard-recovery", false, "Box only: privately archive a stuck setup journal after reviewing the current config; then run setup --install")
 	// The flag of releases before --backend, kept for scripts and the setup
 	// wizards: --install with the OpenShell backend.
 	f.BoolVar(&o.InstallOpenShell, "install-openshell", false, "same as --install with the OpenShell backend")

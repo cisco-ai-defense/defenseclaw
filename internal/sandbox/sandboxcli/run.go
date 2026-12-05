@@ -129,7 +129,11 @@ func (a *App) Run(ctx context.Context, o RunOptions) (err error) {
 				"Run `defenseclaw sandbox setup --backend box --install` again.")
 		}
 		pending, pendingErr := boxsetup.Pending(boxsetup.Input{ConfigPath: a.ConfigPath, DataDir: a.dataDir()})
-		if pending || pendingErr != nil {
+		if pendingErr != nil {
+			return boxRecoveryRefusal("this run", fmt.Sprintf("Box setup state cannot be read safely: %v", pendingErr),
+				"Repair the Box setup directory and run `defenseclaw sandbox setup --backend box --install` before running Box.")
+		}
+		if pending {
 			return boxRecoveryRefusal("this run", "Box setup needs a fresh installation after recovery was discarded",
 				"Run `defenseclaw sandbox setup --backend box --install` before running Box.")
 		}

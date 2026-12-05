@@ -51,11 +51,15 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 		}
 		discarded, err := boxsetup.DiscardRecovery(ctx, boxsetup.Input{ConfigPath: a.ConfigPath, DataDir: a.dataDir()})
 		if err != nil {
+			if boxsetup.RetryableRecoveryError(err) {
+				return boxRecoveryRefusal("this command", "another config writer or an interrupted request prevented Box recovery discard",
+					"Retry the command after the config writer finishes.")
+			}
 			return boxRecoveryRefusal("this command", "the current config or Box recovery files need repair before discarding recovery",
-				"Run `defenseclaw config validate`, inspect the Box setup files, and retry `--discard-recovery`.")
+				"Recovery detail: "+boxRecoveryDetail(err)+". Run `defenseclaw config validate`, inspect the Box recovery journal under the sandbox data directory, and retry `--discard-recovery`.")
 		}
 		if discarded {
-			a.println("The interrupted Box setup journal was discarded. Review the current config, then run `defenseclaw sandbox setup --backend box --install`.")
+			a.println("The interrupted Box setup journal was archived privately. Review the current config, then run `defenseclaw sandbox setup --backend box --install`.")
 		} else {
 			a.println("No interrupted Box setup journal was found. Run `defenseclaw sandbox setup --backend box --install` if Box is not ready.")
 		}

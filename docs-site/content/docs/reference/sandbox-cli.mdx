@@ -204,7 +204,7 @@ defenseclaw sandbox setup --non-interactive --skip-images
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
 | `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
-| `--discard-recovery` | switch |  | Box only: abandon a stuck setup journal after reviewing the current config; then run setup --install. |
+| `--discard-recovery` | switch |  | Box only: privately archive a stuck setup journal after reviewing the current config; then run setup --install. |
 | `--harness` | text, repeatable or comma-separated |  | Harness to set up, added to sandbox.harnesses (repeatable; default: sandbox.harnesses, else claude and codex). |
 | `--install` | switch |  | Install the backend, or upgrade an older supported release in place (OpenShell: NVIDIA's pinned, sha256-verified installer, which uses sudo on Linux). |
 | `--install-openshell` | switch |  | Same as --install with the OpenShell backend. |

@@ -413,10 +413,18 @@ func Recover(ctx context.Context, in Input) (bool, error) {
 	return true, nil
 }
 
+// RetryableRecoveryError identifies a request or writer-lock interruption.
+// These errors do not establish a conflict with the journaled state.
+func RetryableRecoveryError(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, cfgtxn.ErrLockBusy)
+}
+
 // DiscardRecovery explicitly abandons an interrupted Box setup after the
 // owner has reviewed the current config. It preserves the config, binaries,
-// backups, and migration record; a fresh setup must reconcile them. Unlike
-// Recover it accepts a malformed journal, whose contents are never trusted.
+// backups, migration record and a private copy of the journal; a fresh setup
+// must reconcile them. Unlike Recover it accepts a malformed journal, whose
+// contents are never trusted.
 func DiscardRecovery(ctx context.Context, in Input) (bool, error) {
 	configPath, sandboxDir, journalPath, _, err := paths(in)
 	if err != nil {
@@ -453,6 +461,17 @@ func DiscardRecovery(ctx context.Context, in Input) (bool, error) {
 	markerPath := filepath.Join(sandboxDir, needsSetupName)
 	if err := cfgtxn.WriteFileDurablePublished(markerPath,
 		[]byte("Box setup must be installed again.\n"), 0o600, safefile.ProtectFile); err != nil {
+		return false, err
+	}
+	// A partially completed recovery may already have restored the old
+	// backup while the original v9 source survives only in this journal.
+	// Persist a private hard link before removing the active journal name.
+	// Link refuses an existing destination, including a concurrent creation.
+	archivePath := sibling(strings.TrimSuffix(journalPath, ".json") + ".discarded.json")
+	if err := os.Link(journalPath, archivePath); err != nil {
+		return false, err
+	}
+	if err := cfgtxn.SyncDir(sandboxDir); err != nil {
 		return false, err
 	}
 	if err := os.Remove(journalPath); err != nil {

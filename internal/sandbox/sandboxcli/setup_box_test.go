@@ -180,9 +180,10 @@ func TestBoxSetupRefusalLeavesV9ByteIdentical(t *testing.T) {
 				cfg.Sandbox.Box.Binary = filepath.Join(root, "missing-box")
 			}
 			options := SetupOptions{InstallOpenShell: true, Yes: true}
-			if kind == "no-consent" {
+			switch kind {
+			case "no-consent":
 				options = SetupOptions{}
-			} else if kind == "managed-discard" {
+			case "managed-discard":
 				options = SetupOptions{DiscardRecovery: true}
 			}
 			if err := a.Setup(context.Background(), options); err == nil {

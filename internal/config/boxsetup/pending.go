@@ -28,7 +28,7 @@ func Pending(in Input) (bool, error) {
 		return true, err
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return true, errors.New("Box setup directory is unavailable")
+		return true, errors.New("box setup directory is unavailable")
 	}
 	for _, path := range []string{journalPath, filepath.Join(sandboxDir, needsSetupName)} {
 		info, err = os.Lstat(path)
@@ -42,7 +42,7 @@ func Pending(in Input) (bool, error) {
 			return true, err
 		}
 		if !info.Mode().IsRegular() || safefile.ValidatePrivateFile(path) != nil {
-			return true, errors.New("Box setup recovery record is unavailable")
+			return true, errors.New("box setup recovery record is unavailable")
 		}
 		return true, nil
 	}

@@ -89,10 +89,6 @@ func TestBoxSetupDiscardRecoveryPreservesLaterConfig(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte(later), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.Stat(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
 	journalPath := filepath.Join(sandboxDir, ".box-setup-recovery.json")
 	if err := os.WriteFile(journalPath, []byte("{malformed journal}\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -120,7 +116,7 @@ func TestBoxSetupDiscardRecoveryPreservesLaterConfig(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte(later), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	before, err = os.Stat(configPath)
+	before, err := os.Stat(configPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +125,18 @@ func TestBoxSetupDiscardRecoveryPreservesLaterConfig(t *testing.T) {
 	}
 	if _, err := os.Lstat(journalPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("journal still present after explicit discard: %v", err)
+	}
+	archives, err := filepath.Glob(filepath.Join(sandboxDir, ".box-setup-recovery.discarded.*.json"))
+	if err != nil || len(archives) != 1 {
+		t.Fatalf("malformed recovery journal was not archived: count=%d err=%v", len(archives), err)
+	}
+	archived, err := os.ReadFile(archives[0])
+	if err != nil || string(archived) != "{malformed journal}\n" {
+		t.Fatalf("archive did not keep malformed journal bytes: %v", err)
+	}
+	archiveInfo, err := os.Lstat(archives[0])
+	if err != nil || !archiveInfo.Mode().IsRegular() || archiveInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("journal archive is not private: %v", err)
 	}
 	pending, err := boxsetup.Pending(boxsetup.Input{ConfigPath: configPath, DataDir: dataDir})
 	if err != nil || !pending {
