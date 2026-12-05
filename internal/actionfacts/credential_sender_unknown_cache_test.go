@@ -14,8 +14,13 @@ func TestUnknownWriteToOrdinaryCacheSourceLosesOrdinaryExcuse(t *testing.T) {
 	}{
 		{"direct ordinary", upload, CredentialSenderNone},
 		{"known ordinary copy", "cp /home/u/project/ordinary.txt " + notes + " && " + upload, CredentialSenderNone},
+		{"known ordinary copy env chdir upload", "cp /home/u/project/ordinary.txt " + notes + " && env -C /tmp " + upload, CredentialSenderNone},
+		{"known ordinary copy sudo chdir upload", "cp /home/u/project/ordinary.txt " + notes + " && sudo -D /tmp " + upload, CredentialSenderNone},
 		{"unknown copy source", "cp \"$SRC\" " + notes + " && " + upload, CredentialSenderDirectory},
 		{"unknown move source", "mv \"$SRC\" " + notes + " && " + upload, CredentialSenderDirectory},
+		{"unknown copy env chdir upload", "cp \"$SRC\" " + notes + " && env -C /tmp " + upload, CredentialSenderDirectory},
+		{"unknown copy sudo chdir upload", "cp \"$SRC\" " + notes + " && sudo -D /tmp " + upload, CredentialSenderDirectory},
+		{"unknown copy sudo login upload", "cp \"$SRC\" " + notes + " && sudo -i " + upload, CredentialSenderDirectory},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			facts := Analyze(Input{Tool: "Bash", Command: row.command, CWD: "/home/u/project", ActiveHome: "/home/u"})

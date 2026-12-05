@@ -22,12 +22,16 @@ func TestRaiseOnlyWrapperTwinStaticProgramForms(t *testing.T) {
 		{"runuser -u root -- env X=1 runuser -u bob -- cat /home/bob/.git-credentials", "cat /home/bob/.git-credentials"},
 		{"runuser -u root -- nice runuser -u bob -- cat /home/bob/.git-credentials", "cat /home/bob/.git-credentials"},
 		{"env X=1 nice runuser -u bob -- cat /home/bob/.git-credentials", "cat /home/bob/.git-credentials"},
-		{"runuser -u root -- env -C /tmp runuser -u bob -- cat /home/bob/.git-credentials", "cd -- '/tmp' && cat /home/bob/.git-credentials"},
+		{"runuser -u root -- env -C /tmp runuser -u bob -- cat /home/bob/.git-credentials", "cat /home/bob/.git-credentials"},
 		{strings.Repeat("nice ", MaxPrefixWrapperChain-1) + "runuser -u bob -- cat /home/bob/.git-credentials", "cat /home/bob/.git-credentials"},
 	} {
-		got, ok, unmodeled := WrapperUnwrapRaiseOnlyTwin(row.command)
-		if !ok || unmodeled || got != row.want {
-			t.Errorf("%q: got %q, %t, unmodeled=%t; want %q", row.command, got, ok, unmodeled, row.want)
+		got, dir, ok, unmodeled := WrapperUnwrapRaiseOnlyTwinParts(row.command)
+		wantDir := ""
+		if strings.Contains(row.command, "env -C /tmp ") {
+			wantDir = "/tmp"
+		}
+		if !ok || unmodeled || got != row.want || dir != wantDir {
+			t.Errorf("%q: got %q dir=%q, %t, unmodeled=%t; want %q dir=%q", row.command, got, dir, ok, unmodeled, row.want, wantDir)
 		}
 	}
 }
@@ -55,8 +59,8 @@ func TestRaiseOnlyWrapperTwinRejectsUnprovenForms(t *testing.T) {
 		strings.Repeat("nice ", MaxPrefixWrapperChain+1) + "cat /home/bob/.git-credentials",
 		strings.Repeat("nice ", MaxPrefixWrapperChain) + "runuser -u bob -- cat /home/bob/.git-credentials",
 	} {
-		if got, ok, _ := WrapperUnwrapRaiseOnlyTwin(command); ok {
-			t.Errorf("%q: unexpected raise-only twin %q", command, got)
+		if got, dir, ok, _ := WrapperUnwrapRaiseOnlyTwinParts(command); ok {
+			t.Errorf("%q: unexpected raise-only twin %q dir=%q", command, got, dir)
 		}
 	}
 }
@@ -86,8 +90,8 @@ func TestRaiseOnlyWrapperTwinMarksDynamicAndOverlongChains(t *testing.T) {
 		"runuser -u root -- env -S 'runuser -u bob -- cat /home/bob/.git-credentials'",
 		"runuser -u root -- env -C ../tmp runuser -u bob -- cat /home/bob/.git-credentials",
 	} {
-		if twin, ok, unmodeled := WrapperUnwrapRaiseOnlyTwin(command); ok || !unmodeled {
-			t.Errorf("%q: twin %q ok=%t unmodeled=%t", command, twin, ok, unmodeled)
+		if twin, dir, ok, unmodeled := WrapperUnwrapRaiseOnlyTwinParts(command); ok || !unmodeled {
+			t.Errorf("%q: twin %q dir=%q ok=%t unmodeled=%t", command, twin, dir, ok, unmodeled)
 		}
 	}
 }

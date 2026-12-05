@@ -11,18 +11,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 )
 
-// WrapperUnwrapRaiseOnlyTwin returns the plain program text after one bounded
-// pass through static prefix runners whose findings may only raise the call's verdict.
-// An identity switch does not establish an exact child for any
-// safe-negative, ordinary-path excuse, or other lowering decision.
-func WrapperUnwrapRaiseOnlyTwin(command string) (twin string, ok, unmodeled bool) {
-	child, dir, ok, unmodeled := WrapperUnwrapRaiseOnlyTwinParts(command)
-	if ok && dir != "" {
-		child = "cd -- " + posixSingleQuoted(dir) + " && " + child
-	}
-	return child, ok, unmodeled
-}
-
 // WrapperUnwrapRaiseOnlyTwinParts keeps the static working directory separate
 // so a gateway with the actual hook filesystem can resolve it physically.
 func WrapperUnwrapRaiseOnlyTwinParts(command string) (twin, dir string, ok, unmodeled bool) {

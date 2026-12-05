@@ -394,6 +394,9 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 				// such as runuser has no exact child, but the shell expanded
 				// this static cache path before starting that runner.
 				ordinarySource = ordinaryCurlCacheSource(operand, scoped.CWD, facts.ActiveHome)
+				if ordinarySource {
+					ordinaryCurlFiles = append(ordinaryCurlFiles, operand)
+				}
 			}
 			if !ordinarySource && credentialMayHold(operand, scoped.CWD, facts.ActiveHome) {
 				reason = CredentialSenderDirectory
