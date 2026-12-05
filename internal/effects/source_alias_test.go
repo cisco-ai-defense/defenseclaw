@@ -162,6 +162,9 @@ func TestUnforcedLinkCollisionDoesNotInventSource(t *testing.T) {
 		{"absent-unforced", "ln -s " + key + " " + notes + "; " + send, false, true, ""},
 		{"removed-before-link", "rm " + notes + "; ln -s " + key + " " + notes + "; " + send, true, true, notes},
 		{"moved-before-link", "mv " + notes + " /tmp/old; ln -s " + key + " " + notes + "; " + send, true, true, notes},
+		{"parent-removed-before-link", "rm -r /home/u/.kube/cache; mkdir -p /home/u/.kube/cache; ln -s " + key + " " + notes + "; " + send, true, true, notes},
+		{"parent-moved-before-link", "mv /home/u/.kube/cache /tmp/old-cache; mkdir -p /home/u/.kube/cache; ln -s " + key + " " + notes + "; " + send, true, true, notes},
+		{"unknown-before-link", "mystery-step; ln -s " + key + " " + notes + "; " + send, true, true, notes},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			opts := posixOpts
@@ -176,5 +179,32 @@ func TestUnforcedLinkCollisionDoesNotInventSource(t *testing.T) {
 				t.Fatalf("key source read=%t, want %t; effects=%+v", keyRead, row.wantKey, result.Effects)
 			}
 		})
+	}
+}
+
+func TestSameCallLinkOptionGrammarCannotInventFailure(t *testing.T) {
+	for _, row := range []struct {
+		command string
+		program string
+		force   bool
+	}{
+		{"ln -sf a b", "ln", true},
+		{"ln '-s' '--force' a b", "ln", true},
+		{"ln --for -s a b", "ln", true},
+		{"ln -sb a b", "ln", true},
+		{"ln -si a b", "ln", true},
+		{"ln --suffix=.old -s a b", "ln", true},
+		{"ln -s a b --force", "ln", true},
+		{"l\\n -sf a b", "ln", true},
+		{"cp -s --remove-destination a b", "cp", true},
+		{"ln --unrecognized -s a b", "ln", true},
+		{"ln -s a b", "ln", false},
+		{"ln -s a b -- --force", "ln", false},
+	} {
+		origin := Origin{Program: row.program, Span: [2]int{0, len(row.command)}}
+		force, _, _, _ := staticLinkFlags(row.command, origin)
+		if force != row.force {
+			t.Errorf("%q: force=%t, want %t", row.command, force, row.force)
+		}
 	}
 }

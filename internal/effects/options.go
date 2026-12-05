@@ -80,6 +80,10 @@ type Options struct {
 	// destination. Nil or false leaves the alias conservative. The gateway
 	// supplies a host-local, read-only lookup; Extract itself never reads disk.
 	LinkNameExists func(string) bool
+	// LinkNameIsDir and LinkNameIsSymlink describe a positively observed
+	// pre-call destination; Extract itself never reads the host filesystem.
+	LinkNameIsDir     func(string) bool
+	LinkNameIsSymlink func(string) bool
 	// LinkNameResolved gives the actual pre-call read target of a positively
 	// observed link name. The name itself is returned for an ordinary file;
 	// false means the link could not be resolved. Extract never reads disk.

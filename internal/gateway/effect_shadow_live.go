@@ -6,6 +6,7 @@ package gateway
 
 import (
 	"context"
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -158,6 +159,14 @@ func effectShadowRun(request trustedActionRequest, mode effectRulesMode, tiers .
 			_, err := hookpaths.Lstat(name)
 			return err == nil
 		}
+		opts.LinkNameIsDir = func(name string) bool {
+			info, err := hookpaths.Stat(name)
+			return err == nil && info.IsDir()
+		}
+		opts.LinkNameIsSymlink = func(name string) bool {
+			info, err := hookpaths.Lstat(name)
+			return err == nil && info.Mode()&os.ModeSymlink != 0
+		}
 		opts.LinkNameResolved = func(name string) (string, bool) {
 			resolved, err := hookpaths.EvalSymlinks(name)
 			return resolved, err == nil
@@ -175,6 +184,9 @@ func effectShadowRun(request trustedActionRequest, mode effectRulesMode, tiers .
 	altOpts, hasAlt := effectPowerShellHostConflict(request, opts)
 	if hasAlt && altOpts.Flavor != opts.Flavor {
 		altOpts.LinkNameExists = nil
+		altOpts.LinkNameIsDir = nil
+		altOpts.LinkNameIsSymlink = nil
+		altOpts.LinkNameResolved = nil
 	}
 	var altResult effects.Result
 	var altFacts []*semanticpb.EffectFact

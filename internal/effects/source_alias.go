@@ -6,6 +6,9 @@ package effects
 import (
 	"path"
 	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // carrySameCallLinkSources makes a later read of a link created by this
@@ -27,6 +30,25 @@ func carrySameCallLinkSources(result Result, opts Options, command string) Resul
 	}
 	aliases := make(map[string]string)
 	removed := make(map[string]bool)
+	failedDirs := make(map[string]bool)
+	movedNames := make(map[string]bool)
+	unmodeledBefore := false
+	preCallEntryUnstable := func(name string) bool {
+		for parent := key(name); parent != "" && parent != "/"; {
+			if removed[parent] || movedNames[parent] {
+				return true
+			}
+			next := path.Dir(parent)
+			if next == parent {
+				break
+			}
+			parent = next
+		}
+		// Result.Unknowns has no source span. Any unmodeled step could have
+		// changed the entry before this link; never use pre-call occupancy
+		// to prove the link failed in that case.
+		return unmodeledBefore || len(result.Unknowns) != 0
+	}
 	maxEffects := opts.maxEffects()
 	type operation struct {
 		command int
@@ -57,11 +79,27 @@ func carrySameCallLinkSources(result Result, opts Options, command string) Resul
 			pending.Origin.Command == e.Origin.Command && pending.Origin.Program == e.Origin.Program &&
 			pending.Origin.Depth == e.Origin.Depth &&
 			pending.RoleState == RoleStateKnown && e.RoleState == RoleStateKnown {
-			if name := key(e.Target.Path); name != "" {
+			linkName := e.Target.Path
+			forced, _, noTargetDir, noDereference := staticLinkFlags(command, e.Origin)
+			unstable := preCallEntryUnstable(linkName)
+			isDir := !unstable && opts.LinkNameIsDir != nil && opts.LinkNameIsDir(linkName)
+			isDirLink := isDir && opts.LinkNameIsSymlink != nil && opts.LinkNameIsSymlink(linkName)
+			blockedDir := noTargetDir && isDir && !removed[key(linkName)] && (!forced || !isDirLink)
+			if blockedDir {
+				// -T fails against an occupied directory. The later read
+				// can name any preexisting child, not necessarily the proposed
+				// target's basename; resolve that read when it occurs.
+				failedDirs[key(linkName)] = true
+			}
+			if !noTargetDir && isDir && (!noDereference || !isDirLink) &&
+				pending.Target.Spelling != "" {
+				linkName = path.Join(linkName, path.Base(strings.ReplaceAll(pending.Target.Spelling, "\\", "/")))
+			}
+			if name := key(linkName); name != "" {
 				target := key(pending.Target.Path)
 				if target == "" && pending.Target.Spelling != "" {
 					placed := opts
-					if _, symbolic := staticLinkFlags(command, e.Origin); symbolic {
+					if _, symbolic, _, _ := staticLinkFlags(command, e.Origin); symbolic {
 						placed.CWD = parentDir(name, result.Flavor)
 					}
 					if abs, ok, _ := placePath(pending.Target.Spelling, placed); ok {
@@ -77,14 +115,13 @@ func carrySameCallLinkSources(result Result, opts Options, command string) Resul
 					}
 				}
 				if target != "" {
-					forced, _ := staticLinkFlags(command, e.Origin)
 					// An unforced ln cannot replace an entry that existed before
 					// this call. A prior unlink in the call may have cleared it.
-					occupied := !forced && !removed[name] && opts.LinkNameExists != nil &&
-						opts.LinkNameExists(e.Target.Path)
+					occupied := (blockedDir || !forced) && !preCallEntryUnstable(linkName) && opts.LinkNameExists != nil &&
+						opts.LinkNameExists(linkName)
 					if occupied {
 						if opts.LinkNameResolved != nil {
-							if actual, known := opts.LinkNameResolved(e.Target.Path); known {
+							if actual, known := opts.LinkNameResolved(linkName); known {
 								if actual = key(actual); actual != "" && actual != name {
 									aliases[name] = actual
 								}
@@ -110,6 +147,8 @@ func carrySameCallLinkSources(result Result, opts Options, command string) Resul
 			if e.Kind == KindWrite && e.Origin.Program == "mv" ||
 				e.Kind == KindDelete && (e.Origin.Program == "rm" || e.Origin.Program == "unlink" || e.Origin.Program == "mv") {
 				delete(aliases, name)
+				delete(failedDirs, name)
+				movedNames[name] = true
 			}
 			if e.Kind == KindDelete && (e.Origin.Program == "rm" || e.Origin.Program == "unlink" || e.Origin.Program == "mv") {
 				removed[name] = true
@@ -119,6 +158,16 @@ func carrySameCallLinkSources(result Result, opts Options, command string) Resul
 		}
 		resolve := func(p string) string {
 			p = key(p)
+			if !removed[p] && !movedNames[p] && aliases[p] == "" && opts.LinkNameResolved != nil {
+				for dir := range failedDirs {
+					if strings.HasPrefix(p, dir+"/") {
+						if actual, known := opts.LinkNameResolved(p); known && key(actual) != p {
+							aliases[p] = key(actual)
+						}
+						break
+					}
+				}
+			}
 			// Each hop must consume one of this call's bounded link facts.
 			// A fixed eight-hop limit could stop just before a protected
 			// source and treat the remaining ordinary link name as the file.
@@ -189,6 +238,10 @@ func carrySameCallLinkSources(result Result, opts Options, command string) Resul
 				e.Data.Sources = append(e.Data.Sources, Source{Kind: SourceEffect, Effect: len(out)})
 			}
 		}
+		if e.Kind == KindExec {
+			_, knownProgram := lookupProgram(e.Origin.Program, result.Flavor, result.Dialect, opts.BSDUserland)
+			unmodeledBefore = unmodeledBefore || !knownProgram
+		}
 		out = append(out, e)
 		oldToNew[i+1] = len(out)
 	}
@@ -196,37 +249,130 @@ func carrySameCallLinkSources(result Result, opts Options, command string) Resul
 	return result
 }
 
-// staticLinkFlags only trusts literal options in the command that emitted
-// this link. An unforced ln cannot replace an existing link. A symbolic
-// target is relative to the link's parent; a hard-link target is relative to
-// the command's working directory.
-func staticLinkFlags(command string, origin Origin) (force, symbolic bool) {
+// staticLinkFlags reads the actual static argv of the link command. A link
+// is assumed unable to replace an existing entry only when every option is
+// understood. An unknown spelling may force replacement, so it must retain
+// the target reading. A symbolic target is relative to the link's parent;
+// a hard-link target is relative to the command's working directory.
+func staticLinkFlags(command string, origin Origin) (force, symbolic, noTargetDir, noDereference bool) {
 	if origin.Program != "ln" && origin.Program != "cp" || origin.Span[0] < 0 ||
 		origin.Span[1] > len(command) || origin.Span[0] >= origin.Span[1] {
-		return false, false
+		return true, false, false, false
 	}
-	words := strings.Fields(command[origin.Span[0]:origin.Span[1]])
-	for i, word := range words {
-		if path.Base(word) != origin.Program {
+	file, parsed := shellparse.Parse(command[origin.Span[0]:origin.Span[1]])
+	if !parsed || len(file.Stmts) != 1 {
+		return true, false, false, false
+	}
+	call, simple := file.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !simple || len(call.Args) < 2 {
+		return true, false, false, false
+	}
+	walker := &posixWalker{out: &Script{}}
+	words := make([]string, len(call.Args))
+	for i, arg := range call.Args {
+		word := walker.word(arg)
+		if !word.Static {
+			return true, false, false, false
+		}
+		words[i] = word.Value
+	}
+	if path.Base(words[0]) != origin.Program {
+		return true, false, false, false
+	}
+	longs := []string{"--force", "--symbolic", "--no-target-directory", "--no-dereference",
+		"--backup", "--suffix", "--interactive", "--target-directory", "--verbose",
+		"--help", "--version", "--relative", "--directory", "--logical", "--physical"}
+	if origin.Program == "cp" {
+		longs = append(longs, "--remove-destination", "--symbolic-link", "--link",
+			"--recursive", "--archive", "--no-clobber", "--update", "--parents", "--preserve")
+	}
+	options := true
+	for i := 1; i < len(words); i++ {
+		word := words[i]
+		if options && word == "--" {
+			options = false
 			continue
 		}
-		for _, flag := range words[i+1:] {
-			if flag == "--" {
-				return force, symbolic
+		if !options || !strings.HasPrefix(word, "-") || word == "-" {
+			continue
+		}
+		if strings.HasPrefix(word, "--") {
+			name, value, hasValue := strings.Cut(word, "=")
+			matched := ""
+			for _, known := range longs {
+				if known == name {
+					matched = known
+					break
+				}
+				if len(name) > 3 && strings.HasPrefix(known, name) {
+					if matched != "" {
+						matched = ""
+						break
+					}
+					matched = known
+				}
 			}
-			if !strings.HasPrefix(flag, "-") {
+			if matched == "" {
+				force = true
 				continue
 			}
-			if flag == "--force" {
+			switch matched {
+			case "--force", "--backup", "--suffix", "--interactive", "--remove-destination":
 				force = true
-			} else if flag == "--symbolic" {
+			case "--symbolic", "--symbolic-link":
 				symbolic = true
-			} else if !strings.HasPrefix(flag, "--") {
-				force = force || strings.Contains(flag[1:], "f")
-				symbolic = symbolic || strings.Contains(flag[1:], "s")
+			case "--no-target-directory":
+				noTargetDir = true
+			case "--no-dereference":
+				noDereference = true
+			}
+			if matched == "--suffix" || matched == "--target-directory" {
+				if !hasValue {
+					i++
+					if i >= len(words) {
+						force = true
+					}
+				} else if value == "" {
+					force = true
+				}
+			} else if hasValue && matched != "--backup" {
+				force = true
+			}
+			continue
+		}
+		for j := 1; j < len(word); j++ {
+			switch word[j] {
+			case 'f', 'b', 'i':
+				force = true
+			case 's':
+				symbolic = true
+			case 'T':
+				noTargetDir = true
+			case 'n':
+				if origin.Program == "ln" {
+					noDereference = true
+				}
+			case 'S', 't':
+				if word[j] == 'S' {
+					force = true
+				}
+				if j == len(word)-1 {
+					i++
+					if i >= len(words) {
+						force = true
+					}
+				}
+				j = len(word)
+			case 'd', 'F', 'h', 'L', 'P', 'r', 'v', 'w':
+				// Other documented ln flags do not prove non-replacement.
+			case 'R', 'a', 'l', 'u', 'p':
+				if origin.Program != "cp" {
+					force = true
+				}
+			default:
+				force = true
 			}
 		}
-		break
 	}
-	return force, symbolic
+	return force, symbolic, noTargetDir, noDereference
 }
