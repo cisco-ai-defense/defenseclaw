@@ -124,6 +124,8 @@ func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 		"exec -caName >f.txt; cat KEYS",
 		"exec -la name >f.txt; cat KEYS",
 		"exec $MISSING >f.txt; cat KEYS",
+		"false() { true; }; false && eval 'exec >f.txt'; cat KEYS",
+		"for i in 1 2; do false && eval 'exec >f.txt'; false() { true; }; done; cat KEYS",
 		"command exec ${MISSING:-} >f.txt && cat KEYS",
 		"builtin exec $MISSING >f.txt; cat KEYS",
 		"command exec >f.txt; cat KEYS",
@@ -151,6 +153,10 @@ func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 		"if false; then exec >f.txt; fi; cat KEYS",
 		"if true; then true; else exec >f.txt; fi; cat KEYS",
 		"false && exec >f.txt; cat KEYS",
+		"false && eval 'exec >f.txt'; cat KEYS",
+		"for i in 1 2; do false && eval 'exec >f.txt'; done; cat KEYS",
+		"true || eval 'exec >f.txt'; cat KEYS",
+		"if false; then eval 'exec >f.txt'; fi; cat KEYS",
 		"true || exec >f.txt; cat KEYS",
 		"command false && exec >f.txt; cat KEYS",
 		"builtin false && exec >f.txt; cat KEYS",
@@ -213,6 +219,31 @@ func TestGAP3185WrappedTruthNameRebindingKeepsExecReachable(t *testing.T) {
 		if !actionExecRebindsOutput(file, "/home/u", read) {
 			t.Errorf("%q: reachable exec was pruned", command)
 		}
+	}
+}
+
+func TestGAP3185RepeatedTruthRebindKeepsHiddenOutputReachable(t *testing.T) {
+	for _, command := range []string{
+		"for i in 1 2; do false && eval 'exec >f.txt'; false() { true; }; done; cat ~/.ssh/authorized_keys",
+		"for i in 1 2; do if false; then eval 'exec >f.txt'; fi; false() { true; }; done; cat ~/.ssh/authorized_keys",
+	} {
+		file, ok := parseShell(command)
+		if !ok || len(file.Stmts) == 0 {
+			t.Fatalf("parse failed for %q", command)
+		}
+		readStart := int(file.Stmts[len(file.Stmts)-1].Pos().Offset())
+		if !actionExecUnknownOutputBeforeRead(file, "/home/u", readStart) {
+			t.Errorf("%q: repeated truth-name rebind hid the output change", command)
+		}
+	}
+	command := "for i in 1 2; do false && eval 'exec >f.txt'; done; cat ~/.ssh/authorized_keys"
+	file, ok := parseShell(command)
+	if !ok || len(file.Stmts) == 0 {
+		t.Fatalf("parse failed for %q", command)
+	}
+	readStart := int(file.Stmts[len(file.Stmts)-1].Pos().Offset())
+	if actionExecUnknownOutputBeforeRead(file, "/home/u", readStart) {
+		t.Errorf("%q: fixed false branch in a loop changed the plain output answer", command)
 	}
 }
 
