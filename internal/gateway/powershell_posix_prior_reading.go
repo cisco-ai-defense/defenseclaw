@@ -23,10 +23,11 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 		!actionfacts.HasPowerShellPOSIXLauncher(facts) {
 		return nil
 	}
-	_, known := trustedBashCommandInput(request.Input)
+	command, known := trustedBashCommandInput(request.Input)
 	if !known {
 		return nil
 	}
+	_, stdinBodyProved := actionfacts.ProvedLiteralPOSIXStdinProgram(command)
 	prior := windowsReadingTwin(request)
 	prior.Input.Tool = "Bash"
 	prior.Input.DialectHint = actionfacts.DialectPOSIX
@@ -36,6 +37,12 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 	unread := actionfacts.PowerShellPOSIXChildUnread(facts)
 	for _, source := range actionfacts.PowerShellPOSIXSources(facts) {
 		if source.Unread {
+			unread = true
+			continue
+		}
+		if source.Stdin && !stdinBodyProved {
+			// PowerShell and POSIX must agree on the producer's exact bytes
+			// before either the child body or the stdin marker is discharged.
 			unread = true
 			continue
 		}
@@ -118,7 +125,7 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 			findings = withUnknownFinding(findings, unknownReasonFinding(
 				"POSIX shell source could not be read completely before execution",
 				"posix_shell_source_unread", request.EnforcementCapable))
-		} else if stdinRead && powerShellPOSIXOnlyStdinPrograms(facts) {
+		} else if stdinRead && stdinBodyProved && powerShellPOSIXOnlyStdinPrograms(facts) {
 			request.stdinProgramProof.markComplete(request)
 		}
 		return findings
