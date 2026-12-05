@@ -85,7 +85,7 @@ func copyOptionConsumesNext(word string) bool {
 		if _, _, target := copyOptionTarget(word); target {
 			return true
 		}
-		for _, option := range []string{"suffix", "mode", "owner", "group"} {
+		for _, option := range []string{"suffix", "mode", "owner", "group", "strip-program"} {
 			if len(name) >= 3 && strings.HasPrefix(option, name) {
 				return true
 			}

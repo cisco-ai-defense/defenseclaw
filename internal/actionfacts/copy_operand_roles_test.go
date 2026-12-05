@@ -42,6 +42,8 @@ func TestCopyOperandRolesDestination(t *testing.T) {
 		{"suffix-consumes-double-dash", []string{"-S", "--", "-t", "d", "a"}, 3, "", []bool{true, true, true, false, false}},
 		{"suffix-then-real-double-dash", []string{"-S", "--", "--", "-t", "d"}, 4, "", []bool{true, true, true, false, false}},
 		{"long-suffix-consumes-double-dash", []string{"--suffix", "--", "-t", "d", "a"}, 3, "", []bool{true, true, true, false, false}},
+		{"strip-program-consumes-double-dash", []string{"--strip-program", "--", "-t", "d", "a"}, 3, "", []bool{true, true, true, false, false}},
+		{"abbreviated-strip-program-consumes-double-dash", []string{"--strip-p", "--", "-t", "d", "a"}, 3, "", []bool{true, true, true, false, false}},
 		{"single-dash-is-an-operand", []string{"-", "d"}, 1, "", []bool{false, false}},
 		{"no-operand", []string{"-f"}, -1, "", []bool{true}},
 	}
