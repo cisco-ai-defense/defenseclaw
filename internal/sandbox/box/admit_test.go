@@ -5,6 +5,7 @@ package box
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -48,8 +49,43 @@ func TestBoxCreateAdmissionUsesSharedPolicyAndFreshModel(t *testing.T) {
 			cfg.Sandbox.Admin.Runtimes = []string{sandboxbackend.OpenShell}
 			req.LLM = &sandboxapi.LLMCredential{Profile: tc.profile,
 				Credentials: map[string]string{tc.key: "fixture-value"}}
-			if _, err := r.admitCreate(context.Background(), cfg, req); err == nil {
-				t.Fatal("Box bypassed the administrator's runtime floor")
+			if _, err := r.admitCreate(context.Background(), cfg, req); !sandboxapi.IsCode(err, sandboxapi.CodeBackendUnsupported) ||
+				!strings.Contains(err.Error(), "sandbox.backend_not_set_up") {
+				t.Fatalf("Box bypassed the administrator's runtime floor: %v", err)
+			}
+			cfg.Sandbox.Admin.Runtimes = []string{sandboxbackend.Box}
+			cfg.Sandbox.Admin.AllowedCredentials = []string{config.OpenShellCredentialsNone}
+			if _, err := r.admitCreate(context.Background(), cfg, req); !sandboxapi.IsCode(err, sandboxapi.CodeInvalid) {
+				t.Fatalf("Box bypassed the administrator's credential floor: %v", err)
+			}
+			cfg.Sandbox.Admin.AllowedCredentials = nil
+			for _, mutate := range []struct {
+				name  string
+				apply func(*sandboxapi.CreateRequest)
+			}{
+				{"context", func(q *sandboxapi.CreateRequest) { q.Context = []string{t.TempDir()} }},
+				{"environment", func(q *sandboxapi.CreateRequest) { q.Env = map[string]string{"USER_CHOICE": "yes"} }},
+				{"time-zone", func(q *sandboxapi.CreateRequest) { q.TimeZone = "UTC" }},
+				{"snapshot", func(q *sandboxapi.CreateRequest) { q.NoSnapshot = true }},
+				{"image-build", func(q *sandboxapi.CreateRequest) { q.NoBuild = true }},
+				{"region", func(q *sandboxapi.CreateRequest) { q.LLM.BedrockRegion = "us-east-1" }},
+			} {
+				t.Run(mutate.name, func(t *testing.T) {
+					changed := req
+					if req.LLM != nil {
+						copyLLM := *req.LLM
+						changed.LLM = &copyLLM
+					}
+					mutate.apply(&changed)
+					if _, err := r.admitCreate(context.Background(), cfg, changed); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
+						t.Fatalf("Box silently accepted unsupported %s: %v", mutate.name, err)
+					}
+				})
+			}
+			changed := req
+			changed.Credentials = []sandboxapi.CredentialBinding{{Name: "CUSTOM_TOKEN", Value: "fixture-value"}}
+			if _, err := r.admitCreate(context.Background(), cfg, changed); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
+				t.Fatalf("Box accepted a custom credential binding: %v", err)
 			}
 		})
 	}

@@ -46,6 +46,25 @@ func (r *Runtime) admitCreate(ctx context.Context, cfg *config.Config, req sandb
 		return createAdmission{}, sandboxapi.Errorf(sandboxapi.CodeRuleUnenforceable,
 			"Box Preview cannot deliver custom --credential bindings")
 	}
+	for _, option := range []struct {
+		set  bool
+		name string
+	}{
+		{len(req.Context) != 0, "context mounts"},
+		{len(req.Env) != 0, "custom environment variables"},
+		{req.TimeZone != "", "time zone override"},
+		{req.NoSnapshot, "snapshot override"},
+		{req.NoBuild, "image build override"},
+	} {
+		if option.set {
+			return createAdmission{}, sandboxapi.Errorf(sandboxapi.CodeRuleUnenforceable,
+				"Box Preview cannot apply %s", option.name)
+		}
+	}
+	if req.LLM != nil && req.LLM.BedrockRegion != "" {
+		return createAdmission{}, sandboxapi.Errorf(sandboxapi.CodeRuleUnenforceable,
+			"Box Preview cannot apply a Bedrock region to this model profile")
+	}
 	harnessName := config.NormalizeConnectorName(req.Harness)
 	if harnessName != "claudecode" && harnessName != "codex" {
 		return createAdmission{}, sandboxapi.Errorf(sandboxapi.CodeBackendUnsupported,
@@ -89,10 +108,8 @@ func (r *Runtime) admitCreate(ctx context.Context, cfg *config.Config, req sandb
 	if fatal := packs.FirstFatal(violations); fatal != nil {
 		return createAdmission{}, sandboxapi.Errorf(sandboxapi.CodeInvalid, "%s", fatal.Error())
 	}
-	for _, action := range []packs.Action{{Kind: packs.ActionHarness, Harness: harnessName}} {
-		if err := eff.Allow(action); err != nil {
-			return createAdmission{}, sandboxapi.Errorf(sandboxapi.CodeInvalid, "%s", err)
-		}
+	if err := eff.Allow(packs.Action{Kind: packs.ActionHarness, Harness: harnessName}); err != nil {
+		return createAdmission{}, sandboxapi.Errorf(sandboxapi.CodeInvalid, "%s", err)
 	}
 	if eff.Workspace.Mode == config.OpenShellWorkdirMount {
 		if err := eff.Allow(packs.Action{Kind: packs.ActionMount, Path: project}); err != nil {
@@ -116,12 +133,10 @@ func (r *Runtime) admitCreate(ctx context.Context, cfg *config.Config, req sandb
 	if refused := credplan.Refusal(eff.Floor(), llm.ProfileID, false); refused != nil {
 		return createAdmission{}, sandboxapi.Errorf(sandboxapi.CodeInvalid, "%s", refused.Error())
 	}
-	modelHost := ""
-	switch llm.ProfileID {
-	case profiles.AnthropicID:
-		modelHost = "api.anthropic.com"
-	case profiles.OpenAIID:
-		modelHost = "api.openai.com"
+	modelHost, supported := compile.ModelDestination(llm.ProfileID)
+	if !supported || len(llm.Harness.Hosts) != 1 || llm.Harness.Hosts[0] != modelHost {
+		return createAdmission{}, sandboxapi.Errorf(sandboxapi.CodeRuleUnenforceable,
+			"Box Preview cannot route this model profile's endpoint set")
 	}
 	if err := credplan.ModelEndpointRefusal(eff, modelHost); err != nil {
 		return createAdmission{}, err
