@@ -1913,9 +1913,11 @@ func TestProfileExplainNamesTheEnrollmentExemption(t *testing.T) {
 	}
 }
 
-func TestProfileExplainWarnsBareGroupMayMatchAnotherDomain(t *testing.T) {
+func TestProfileExplainWarnsBareGroupDomainBoundary(t *testing.T) {
 	note := shortNameGroupNote(profileDecision{Match: profileMatchGroup, MatchedGroup: "dc-ew-twin", Assignment: 1})
-	if !strings.Contains(note, "same-named group in another domain") || runtime.GOOS != "windows" && (strings.Contains(note, "SID") || strings.Contains(note, `DOMAIN\name`)) {
+	if runtime.GOOS == "windows" && !strings.Contains(note, "same-named group in another domain") ||
+		runtime.GOOS != "windows" && (!strings.Contains(note, "this account's verified domain") ||
+			strings.Contains(note, "another domain") || strings.Contains(note, "SID") || strings.Contains(note, `DOMAIN\name`)) {
 		t.Fatalf("bare group warning = %q", note)
 	}
 	if qualified := shortNameGroupNote(profileDecision{Match: profileMatchGroup, MatchedGroup: `DCLAB\dc-ew-twin`, Assignment: 1}); qualified != "" {

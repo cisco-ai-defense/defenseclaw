@@ -207,8 +207,8 @@ const verifiedGroupDomainsMax = 64
 // matcher selected it; on a Mac the record's account domain (GAP-0635) is
 // in the facts. Standalone Windows matches a group by its SID
 // (profileGroupSIDs) and folds no spelling, so it has none. One lookup per
-// DNS domain is enough: every account of a domain has its pair. ctx bounds
-// the lookups.
+// Each record may prove only one spelling, or a later account may confirm
+// both. The record cap and ctx bound the lookups.
 func verifiedGroupDomains(ctx context.Context, spoolDir string) []groupDomains {
 	if strings.TrimSpace(spoolDir) == "" || runtime.GOOS == "windows" {
 		return nil
@@ -218,15 +218,14 @@ func verifiedGroupDomains(ctx context.Context, spoolDir string) []groupDomains {
 	}
 	cached, lookup := cachedDirectoryFacts, profileExplainDirectoryFacts
 	var out []groupDomains
-	known := func(dns string) bool {
-		return dns != "" && slices.ContainsFunc(out, func(have groupDomains) bool { return useridentity.EqualFold(have.dns, dns) })
+	known := func(pair groupDomains) bool {
+		return slices.ContainsFunc(out, func(have groupDomains) bool {
+			return useridentity.EqualFold(have.netbios, pair.netbios) && useridentity.EqualFold(have.dns, pair.dns)
+		})
 	}
 	for _, record := range enterprisehooks.ReadIdentitySpoolRecords(spoolDir, validateManagedGuardianAuthorization, verifiedGroupDomainsMax) {
 		if ctx.Err() != nil {
 			break
-		}
-		if known(strings.TrimSuffix(strings.TrimSpace(record.Facts.Domain), ".")) {
-			continue
 		}
 		facts, _, ok := cached(record.Key)
 		if !ok {
@@ -257,7 +256,14 @@ func verifiedGroupDomains(ctx context.Context, spoolDir string) []groupDomains {
 			UserID: record.Key, IDKind: useridentity.KindForID(record.Key), UserName: holder, Directory: facts,
 		}, false)
 		pair := groupDomainsOf(&subject)
-		if strings.ContainsAny(pair.netbios, `\/@ `) || !pair.paired() || known(pair.dns) {
+		if strings.ContainsAny(pair.netbios, `\/@ `) {
+			pair.netbios = ""
+		}
+		// A single verified spelling is enough for a bare assignment: the
+		// matcher accepts that spelling without inventing the other one.
+		// Keep both a partial and a later complete pair for the same DNS
+		// domain, since the later account may confirm its NetBIOS name.
+		if pair.netbios == "" && pair.dns == "" || known(pair) {
 			continue
 		}
 		out = append(out, pair)

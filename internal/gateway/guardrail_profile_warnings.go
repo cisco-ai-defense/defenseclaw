@@ -1086,7 +1086,7 @@ func shortNameGroupNote(decision profileDecision) string {
 		return ""
 	}
 	if runtime.GOOS != "windows" {
-		return fmt.Sprintf("assignment %d selects this account by bare group %q, which can also match a same-named group in another domain or a local group of this host (matched_group_source says which this account is in); configure distinct group names and use the exact group name reported by this host", decision.Assignment, group)
+		return fmt.Sprintf("assignment %d selects this account by bare group %q, which can also match a same-named group in this account's verified domain or a local group of this host (matched_group_source says which this account is in); use the exact group name reported by this host to select one group", decision.Assignment, group)
 	}
 	return fmt.Sprintf("assignment %d selects this account by bare group %q, which can also match a same-named group in another domain; use DOMAIN\\name or the group SID to select one domain", decision.Assignment, group)
 }

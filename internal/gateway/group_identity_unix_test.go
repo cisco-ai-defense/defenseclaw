@@ -91,3 +91,75 @@ func TestRespelledGroupWarningFoldsTheJoinedDomainTheMatcherFolds(t *testing.T) 
 		t.Fatalf("only the domain the matcher does not fold keeps its warning: %q", got)
 	}
 }
+
+// A directory may prove only the DNS spelling of the account's own domain.
+// The matcher and host-wide warning checks must both accept that spelling,
+// without treating a same-named group in a trusted domain as the account's.
+func TestBareGroupWarningUsesSingleVerifiedDomainSpelling(t *testing.T) {
+	const uid = "94401601"
+	now := time.Now().UTC()
+	dir := t.TempDir()
+	data, err := enterprisehooks.MarshalIdentitySpoolRecord(enterprisehooks.IdentitySpoolRecord{
+		Key: uid, User: "subject", UpdatedAt: now, SSSDDomain: "ldap.example",
+		Facts: useridentity.DirectoryFacts{Source: useridentity.SourceSSSD, Domain: "ldap.example",
+			Directory: useridentity.DirectoryLDAP, ResolvedAt: now},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, uid+".json"), data, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	facts := useridentity.DirectoryFacts{Source: useridentity.SourceSSSD, Domain: "ldap.example",
+		Directory: useridentity.DirectoryLDAP, Groups: []string{"team@ldap.example"}, ResolvedAt: now}
+	validate, cached, lookup, holder := validateManagedGuardianAuthorization, cachedDirectoryFacts, profileExplainDirectoryFacts, profileExplainAccountName
+	exists, qualify, silent := profileGroupExists, profileGroupQualifiedName, bareGroupsDirectorySilent
+	t.Cleanup(func() {
+		validateManagedGuardianAuthorization, cachedDirectoryFacts, profileExplainDirectoryFacts, profileExplainAccountName = validate, cached, lookup, holder
+		profileGroupExists, profileGroupQualifiedName, bareGroupsDirectorySilent = exists, qualify, silent
+	})
+	validateManagedGuardianAuthorization = func(string, string) error { return nil }
+	profileExplainAccountName = func(id string) (string, bool) { return "subject", id == uid }
+	cachedDirectoryFacts = func(string) (useridentity.DirectoryFacts, time.Time, bool) {
+		return useridentity.DirectoryFacts{}, time.Time{}, false
+	}
+	profileExplainDirectoryFacts = func(id string) (useridentity.DirectoryFacts, error) {
+		if id != uid {
+			return useridentity.DirectoryFacts{}, errors.New("unexpected account")
+		}
+		return facts, nil
+	}
+	profileGroupExists = func(_ context.Context, name string) (bool, error) { return name == "team@ldap.example", nil }
+	profileGroupQualifiedName = func(context.Context, string) string { return "team@ldap.example" }
+	bareGroupsDirectorySilent = func(context.Context) bool { return false }
+
+	subject := profileSubjectFromVerified(VerifiedSubject{UserID: uid, IDKind: useridentity.KindForID(uid),
+		UserName: "subject", Directory: facts}, false)
+	groups := &subjectGroups{list: subject.Groups, domains: groupDomainsOf(&subject)}
+	if !groups.has("TEAM") {
+		t.Fatal("bare group did not match the account's verified DNS domain")
+	}
+	pairs := verifiedGroupDomains(context.Background(), dir)
+	if len(pairs) != 1 || pairs[0].dns != "ldap.example" || pairs[0].netbios != "" {
+		t.Fatalf("warning pass lost the verified DNS-only domain: %+v", pairs)
+	}
+	known, respell := matcherFoldedGroupChecks(dir)
+	if ok, err := known(context.Background(), "team"); err != nil || !ok {
+		t.Fatalf("warning check did not find the own-domain group: %v %v", ok, err)
+	}
+	if got := respell(context.Background(), "team"); got != "" {
+		t.Fatalf("warning check called the matched own-domain group a respelling: %q", got)
+	}
+
+	// The same spelling in a trusted domain must not become an own-domain
+	// candidate, nor be suppressed as a harmless respelling.
+	profileGroupExists = func(_ context.Context, name string) (bool, error) { return name == "team@trust.example", nil }
+	profileGroupQualifiedName = func(context.Context, string) string { return "team@trust.example" }
+	known, respell = matcherFoldedGroupChecks(dir)
+	if ok, err := known(context.Background(), "team"); err != nil || ok {
+		t.Fatalf("warning check folded a trusted-domain group: %v %v", ok, err)
+	}
+	if got := respell(context.Background(), "team"); got != "team@trust.example" {
+		t.Fatalf("warning check hid the trusted-domain respelling: %q", got)
+	}
+}
