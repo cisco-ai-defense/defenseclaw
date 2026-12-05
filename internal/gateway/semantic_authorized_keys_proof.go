@@ -1541,7 +1541,7 @@ func otherHomeTildeReleaseParity(request trustedActionRequest, facts actionfacts
 			return false
 		}
 	}
-	if _, found := sameHostAccountHome(name); found {
+	if sameHostAccountLookup(name, request.accountLookup).placement != accountLocalMiss {
 		return false
 	}
 	candidate := filepath.Clean(filepath.Join(filepath.Dir(facts.ActiveHome), name, "..", rest))

@@ -1206,6 +1206,9 @@ func (a *APIServer) toolBlockListVerdict(ctx context.Context, req *ToolInspectRe
 // a block in every pack (evaluation_fault.go). It never reaches the hook's
 // fail-mode answer, an allow in a fail-open profile (GAP-1914).
 func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, mcpServer string, secureClient bool) (findings []RuleFinding) {
+	if action.accountLookup == nil {
+		action.accountLookup = &accountLookupMemo{}
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			logEvaluatorFault("tool call readings connector="+action.Connector, recovered)
@@ -1327,6 +1330,9 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 }
 
 func trustedToolCallFindingsOf(ctx context.Context, action trustedActionRequest, mcpServer string, secureClient bool) []RuleFinding {
+	if action.accountLookup == nil {
+		action.accountLookup = &accountLookupMemo{}
+	}
 	if action.guestMemo == nil {
 		// The rule dispatch and the lanes below (the sandbox hook-config
 		// guard) share the guest placement of one input (guestReadingMemo).

@@ -456,6 +456,9 @@ type trustedActionRequest struct {
 	// (hookpaths.TargetMemo, rel-1-0-2:GAP-0568). dispatchTrustedAction
 	// makes it; a copy of the request shares it.
 	targetMemo *hookpaths.TargetMemo
+	// accountLookup shares one bounded NSS answer across the outer call and
+	// its wrapper child readings. A slow source must not flip one verdict.
+	accountLookup *accountLookupMemo
 	// simpleMemo keeps the simple commands of the call, read once for the
 	// statement budget and again for the pass of every profile member over the
 	// same input and facts. dispatchTrustedAction makes it; a copy of the

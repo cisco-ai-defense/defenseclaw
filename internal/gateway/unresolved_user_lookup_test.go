@@ -5,6 +5,32 @@ package gateway
 
 import "testing"
 
+func TestAccountLookupClassificationKeepsDirectoryAndUnavailableUnknown(t *testing.T) {
+	const name = "alice@example.test"
+	const positive = "alice@canonical.test:x:123:123::/home/alice:/bin/bash\n"
+	for _, row := range []struct {
+		name, sources, output string
+		status                int
+		want                  accountPlacement
+	}{
+		{"local completed miss", "passwd: files systemd\n", "", 2, accountLocalMiss},
+		{"directory miss is uncertain", "passwd: files sss\n", "", 2, accountUnknown},
+		{"NIS miss is uncertain", "passwd: files nis\n", "", 2, accountUnknown},
+		{"compat miss is uncertain", "passwd: files compat\n", "", 2, accountUnknown},
+		{"unreadable source is uncertain", "", "", 2, accountUnknown},
+		{"timeout or resolver error is uncertain", "passwd: files systemd\n", "", -1, accountUnknown},
+		{"found directory alias", "passwd: files sss\n", positive, 0, accountFound},
+		{"malformed positive is uncertain", "passwd: files sss\n", "bad", 0, accountUnknown},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			got := classifyAccountLookup(name, []byte(row.sources), []byte(row.output), row.status)
+			if got.placement != row.want {
+				t.Fatalf("placement=%d want %d", got.placement, row.want)
+			}
+		})
+	}
+}
+
 func TestAccountTildeNameRejectsDirectoryStackAndOptions(t *testing.T) {
 	for _, name := range []string{"", "9", "-option", "a/b", "a:b", "a b"} {
 		if accountTildeName(name) {

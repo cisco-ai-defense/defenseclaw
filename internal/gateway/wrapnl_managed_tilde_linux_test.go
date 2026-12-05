@@ -41,4 +41,10 @@ func TestChkWrapNL5ManagedUnresolvedTildeNeedsLocalAuthority(t *testing.T) {
 	if !otherHomeTildeReleaseParity(trustedActionRequest{Input: wrapped, ManagedInstall: true}, actionfacts.Analyze(wrapped)) {
 		t.Fatal("unresolved managed wrapper was promoted by a hypothetical protected suffix")
 	}
+	for _, placement := range []accountPlacement{accountUnknown, accountFound} {
+		memo := &accountLookupMemo{values: map[string]accountLookupResult{name: {placement: placement}}}
+		if otherHomeTildeReleaseParity(trustedActionRequest{Input: wrapped, ManagedInstall: true, accountLookup: memo}, actionfacts.Analyze(wrapped)) {
+			t.Errorf("uncertain or found account placement %d released a protected wrapper", placement)
+		}
+	}
 }
