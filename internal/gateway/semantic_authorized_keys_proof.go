@@ -1495,6 +1495,7 @@ func missingStepNamesHookOrState(target, cwd, home string) bool {
 func unresolvedOtherHomeTildeReleaseReading(request trustedActionRequest, facts actionfacts.Facts) bool {
 	command, ok := trustedBashCommandInput(request.Input)
 	if runtime.GOOS == "windows" || request.ShellStartup != nil || request.ProtectedHomeHook || request.SkipLocalFilesystemResolution ||
+		request.sandboxGuest || request.SandboxGuestCWD != "" ||
 		request.guestProtectedWriteCommand != "" || !filepath.IsAbs(facts.ActiveHome) ||
 		!filepath.IsAbs(request.Input.CWD) {
 		return false

@@ -34,6 +34,35 @@ func TestOtherHomeTildeUnknownCWDDoesNotRelease(t *testing.T) {
 	}
 }
 
+func TestOtherHomeTildeSandboxGuestCannotUseHostAccountMiss(t *testing.T) {
+	const home = "/home/alice"
+	missing := "dcwrapnlmissing" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	if !sameHostAccountDefinitelyAbsent(missing) {
+		t.Skip("this host cannot prove a local-account miss")
+	}
+	for _, row := range []struct {
+		name         string
+		sandboxGuest bool
+		guestCWD     string
+	}{
+		{"sandbox context", true, ""},
+		{"guest working directory", false, "/sandbox"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			request := trustedActionRequest{
+				Input: actionfacts.Input{
+					Tool: "Bash", Command: "truncate -s0 ~" + missing + "/../alice/proj/notes.txt",
+					CWD: t.TempDir(), ActiveHome: home, DialectHint: actionfacts.DialectPOSIX,
+				},
+				sandboxGuest: row.sandboxGuest, SandboxGuestCWD: row.guestCWD,
+			}
+			if unresolvedOtherHomeTildeReleaseReading(request, actionfacts.Facts{ActiveHome: home}) {
+				t.Fatal("guest account namespace used the gateway host's getent miss")
+			}
+		})
+	}
+}
+
 func TestUnresolvedOtherHomeTildeKeepsPlainProtectedReading(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
