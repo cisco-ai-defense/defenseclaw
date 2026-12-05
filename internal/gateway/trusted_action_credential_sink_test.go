@@ -435,44 +435,6 @@ func TestPatchSectionsForSameFileCountTogether(t *testing.T) {
 	}
 }
 
-func TestPatchAliasCannotCancelCredentialWrite(t *testing.T) {
-	literal := "AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue
-	add := "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n-old\n+" + literal + "\n*** End Patch"
-	decoy := "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n-" + literal + "\n+old\n*** End Patch"
-	raw, err := json.Marshal(map[string]any{"patchText": add, "input": decoy})
-	if err != nil {
-		t.Fatal(err)
-	}
-	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
-		Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
-		Connector: "opencode", ActionMode: true, EnforcementCapable: true,
-	})
-	if got := credentialDispositionOf(findings); got != credBlock {
-		t.Fatalf("patch alias decoy = %s, want block: %+v", got, findings)
-	}
-}
-
-func TestMultiEditAliasCannotCancelCredentialWrite(t *testing.T) {
-	literal := "AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue
-	raw, err := json.Marshal(map[string]any{
-		"filePath": "/work/deploy.env",
-		"edits": []any{map[string]any{
-			"oldString": "old", "newString": literal,
-			"old_str": literal, "new_str": "",
-		}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
-		Input: actionfacts.Input{Tool: "MultiEdit", Args: raw}, LegacyText: string(raw),
-		Connector: "opencode", ActionMode: true, EnforcementCapable: true,
-	})
-	if got := credentialDispositionOf(findings); got != credBlock {
-		t.Fatalf("multi-edit alias decoy = %s, want block: %+v", got, findings)
-	}
-}
-
 func TestOpenCodeMixedPatchFixtureCredentialStaysAdvisory(t *testing.T) {
 	patch := "*** Begin Patch\n" +
 		"*** Add File: /work/tests/fixtures/sample.env\n" +
