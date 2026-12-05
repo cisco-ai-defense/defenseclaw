@@ -88,15 +88,20 @@ func copyOptionConsumesNext(word string) bool {
 		if _, _, target := copyOptionTarget(word); target {
 			return true
 		}
-		for _, option := range []string{"suffix", "mode", "owner", "group"} {
+		// --su is already the unique suffix abbreviation; a single --s is
+		// ambiguous with other options.
+		if len(name) >= 2 && strings.HasPrefix("suffix", name) {
+			return true
+		}
+		for _, option := range []string{"mode", "owner", "group"} {
 			if len(name) >= 3 && strings.HasPrefix(option, name) {
 				return true
 			}
 		}
 		// --strip is a no-value install option and a valid no-value mv
 		// abbreviation. A strip-program abbreviation needs the disambiguating
-		// -p before it may consume the next word.
-		if len(name) >= len("strip-p") && strings.HasPrefix("strip-program", name) {
+		// dash after strip before it may consume the next word.
+		if len(name) >= len("strip-") && strings.HasPrefix("strip-program", name) {
 			return true
 		}
 		return false
