@@ -76,10 +76,12 @@ The words these settings take (`prerequisite`, `setup`, `docker`, `vm`, `auto`, 
 | `openshell.image.base` | Admin config. The base image for every agent image, by digest: `name@sha256:<digest>`. For an image built on the computer, the digest is its image ID (`docker image inspect --format '{{.Id}}' name:tag`). A tag alone is refused. A base the engine already has is never pulled. |
 | `openshell.image.supervisor` | **Preview:** Docker supervisor image ref. Set this to the exact image the OpenShell gateway starts. |
 | `openshell.image.sandbox_runtime` | **Preview:** Docker sandbox runtime image ref. Set this to the exact image the gateway starts. |
-| `openshell.image.pull_policy` | **Preview:** `always`, `if_not_present` (default), or `never`. With `never`, stage the base, supervisor, and runtime images before starting or upgrading the gateway. |
+| `openshell.image.pull_policy` | **Preview:** `if_not_present` (default) or `never`. With `never`, stage the base, supervisor, and runtime images before starting or upgrading the gateway. |
 | `openshell.image.registry_prefix` | **Preview:** Internal registry and repository prefix, without a URL scheme or credentials. When an image ref is not set explicitly, DefenseClaw replaces `ghcr.io/` with this prefix for all three images; mirror the same paths and tags or digests under that prefix. |
 
 **Preview: offline Docker sandboxes.** Put `base.tar`, `supervisor.tar`, and `sandbox.tar` from `docker save` in one administrator-supplied directory. For a Claude Code image build, also put the pinned native binary there as `claude-x86_64` or `claude-aarch64`. Set `openshell.image.base` to the source base image ID (`sha256:…`, from `docker image inspect --format '{{.Id}}' IMAGE`) because `docker save` does not preserve registry digests. Run `defenseclaw sandbox stage-images --from /absolute/directory` as the sandbox account. Use `pull_policy: never` and run `defenseclaw sandbox doctor` before starting or upgrading. The command imports local archives; it does not download them.
+
+Set both runtime image refs explicitly if you stage before the gateway is available and its release differs from the configured exact version. Otherwise the default runtime tags follow the running gateway, then the configured version, then the DefenseClaw installer version. The optional staged vendor binary covers Claude Code image builds; other harness package installs may still need their own local package source.
 
 These are lifecycle settings: `ensure` applies a change and restarts the user daemons once running sandboxes stop. The `openshell.*` keys stay hot-reloadable. A sandbox made with `openshell sandbox create --from` directly is not a DefenseClaw sandbox: it is foreign.
 

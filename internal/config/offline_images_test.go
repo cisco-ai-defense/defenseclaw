@@ -43,6 +43,7 @@ func TestOfflineImageSettingsResolve(t *testing.T) {
 		{RegistryPrefix: "user:pass@internal/repo"},
 		{RegistryPrefix: "namespace/only"},
 		{PullPolicy: "Sometimes"},
+		{PullPolicy: "always"}, // would pull a locally built overlay from a registry
 	} {
 		if err := validateOpenShellImage(bad); err == nil {
 			t.Fatalf("accepted %+v", bad)

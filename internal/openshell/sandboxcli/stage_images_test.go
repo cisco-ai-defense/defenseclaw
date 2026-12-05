@@ -61,7 +61,7 @@ func TestStageImagesImportsAllThreeWithoutNetwork(t *testing.T) {
 	if err := stageImages(context.Background(), cfg, t.TempDir(), f, root); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.calls) != 6 || strings.Contains(strings.Join(f.calls, " "), " pull ") {
+	if len(f.calls) != 6 || strings.Contains(strings.Join(f.calls, " "), " pull ") || f.calls[2] != "load" {
 		t.Fatalf("Docker calls = %v", f.calls)
 	}
 	arch := "x86_64"
@@ -102,5 +102,50 @@ func TestDoctorShowsEachOfflineImage(t *testing.T) {
 	if len(rows) != 3 || rows[0].ID != CheckIDBaseImage || rows[1].ID != CheckIDSupervisorImage ||
 		rows[1].Status != openshell.StatusFail || rows[2].ID != CheckIDSandboxRuntimeImage {
 		t.Fatalf("offline image rows = %+v", rows)
+	}
+}
+
+func TestManagedDockerImageGatewayUsesFallback(t *testing.T) {
+	paths := &openshell.RenderedPaths{TOML: "/etc/defenseclaw/openshell/gateway.toml", Env: "/etc/defenseclaw/openshell/gateway.env"}
+	var visited []string
+	read := func(path, env string) (openshell.RenderedGateway, string, error) {
+		visited = append(visited, path)
+		if env != paths.Env {
+			t.Fatalf("environment path = %q", env)
+		}
+		if path == paths.TOML {
+			return openshell.RenderedGateway{ComputeDriver: openshell.DriverVM}, "", nil
+		}
+		if path != "/etc/defenseclaw/openshell/"+openshell.GatewayFallbackTOMLFile {
+			t.Fatalf("unexpected fallback path %q", path)
+		}
+		return openshell.RenderedGateway{ComputeDriver: openshell.DriverDocker, SupervisorImage: "registry.internal/supervisor:0.1.6"}, "", nil
+	}
+	r, err := managedDockerImageGatewayFrom(paths, read)
+	if err != nil || r.SupervisorImage != "registry.internal/supervisor:0.1.6" || len(visited) != 2 {
+		t.Fatalf("managed fallback images = %+v, %v; read %v", r, err, visited)
+	}
+}
+
+func TestOfflineRuntimeDefaultsFollowGatewayRelease(t *testing.T) {
+	_, supervisor, sandbox := configuredImageRefsForRelease(nil, "0.1.6")
+	if supervisor != "ghcr.io/nvidia/openshell/supervisor:0.1.6" || sandbox != "ghcr.io/nvidia/openshell/sandbox:0.1.6" {
+		t.Fatalf("runtime defaults for gateway 0.1.6 = %s, %s", supervisor, sandbox)
+	}
+}
+
+func TestStageImagesWithSupervisorBinaryNeedsOnlyTwoArchives(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"base.tar", "supervisor.tar"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := &stageDockerFake{}
+	if err := stageImagesWithRefs(context.Background(), t.TempDir(), f, dir, "sha256:"+strings.Repeat("a", 64), "supervisor:1", "sandbox:1", false); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 4 {
+		t.Fatalf("Docker calls = %v", f.calls)
 	}
 }

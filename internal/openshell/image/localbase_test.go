@@ -154,9 +154,9 @@ func TestMicroVMLocalBaseUsesFinalStage(t *testing.T) {
 	}
 	file := string(files[0].Data)
 	alias := BaseAliasRepository + ":" + strings.TrimPrefix(baseID, "sha256:")
-	if !strings.Contains(file, "FROM "+c.Spec.BaseImage+" AS dc-localhost-tool\n") ||
+	if !strings.Contains(file, "FROM "+alias+" AS dc-localhost-tool\n") ||
 		!strings.Contains(file, "FROM "+alias+"\n") ||
-		strings.Contains(file, "FROM "+c.Spec.BaseImage+"\n") {
+		strings.Contains(file, "FROM "+c.Spec.BaseImage) {
 		t.Fatalf("MicroVM base stages do not use the selected local base: %s", file[:300])
 	}
 }

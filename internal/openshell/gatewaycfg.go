@@ -531,6 +531,19 @@ type dockerRuntime struct {
 	DefaultImage, SupervisorImage, SandboxRuntimeImage, SupervisorBin, ImagePullPolicy string
 }
 
+// DockerImageSettings are the image inputs the Docker gateway actually reads.
+type DockerImageSettings struct {
+	DefaultImage, SupervisorImage, SandboxRuntimeImage, SupervisorBin, ImagePullPolicy string
+}
+
+func (s *GatewayConfigState) DockerImageSettings() DockerImageSettings {
+	if s == nil {
+		return DockerImageSettings{}
+	}
+	return DockerImageSettings{DefaultImage: s.docker.DefaultImage, SupervisorImage: s.docker.SupervisorImage,
+		SandboxRuntimeImage: s.docker.SandboxRuntimeImage, SupervisorBin: s.docker.SupervisorBin, ImagePullPolicy: s.docker.ImagePullPolicy}
+}
+
 // Driver is the compute driver the configuration selects, and false when
 // DefenseClaw does not drive it. No driver named is docker.
 func (s *GatewayConfigState) Driver() (Driver, bool) {
@@ -799,6 +812,8 @@ type GatewayChanges struct {
 	// The gateway lists only its namespace's sandboxes, so it is set only
 	// on a gateway without sandboxes in the namespace it leaves.
 	DockerNamespace string
+	// DockerImages writes explicitly configured local Docker image inputs.
+	DockerImages *DockerImageSettings
 }
 
 // tomlSettings are the gateway.toml assignments the changes make. Where
@@ -816,6 +831,21 @@ func (ch GatewayChanges) tomlSettings() ([]tomlSetting, error) {
 			return nil, fmt.Errorf("openshell: %q is not a docker sandbox namespace (lowercase letters, digits, '.', '_' and '-')", ns)
 		}
 		out = append(out, tomlSetting{Table: dockerDriverTable, Key: "sandbox_label", Value: ns})
+	}
+	if im := ch.DockerImages; im != nil {
+		if im.ImagePullPolicy != "" && im.ImagePullPolicy != "if_not_present" && im.ImagePullPolicy != "never" {
+			return nil, fmt.Errorf("openshell: image_pull_policy %q is unsafe for local sandbox overlays", im.ImagePullPolicy)
+		}
+		for _, setting := range []tomlSetting{
+			{Table: dockerDriverTable, Key: "default_image", Value: im.DefaultImage},
+			{Table: dockerDriverTable, Key: "supervisor_image", Value: im.SupervisorImage},
+			{Table: dockerDriverTable, Key: "sandbox_runtime_image", Value: im.SandboxRuntimeImage},
+			{Table: dockerDriverTable, Key: "image_pull_policy", Value: im.ImagePullPolicy},
+		} {
+			if setting.Value != "" {
+				out = append(out, setting)
+			}
+		}
 	}
 	if id := ch.VMIdentity; id != nil {
 		if id.UID <= 0 || id.GID <= 0 {

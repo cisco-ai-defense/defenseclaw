@@ -61,6 +61,23 @@ func TestRenderGatewayTOML(t *testing.T) {
 	}
 }
 
+func TestLocalGatewayImagePlanUsesConfiguredRefs(t *testing.T) {
+	im := &DockerImageSettings{DefaultImage: "sha256:" + strings.Repeat("a", 64),
+		SupervisorImage: "registry.internal/supervisor:0.1.6", SandboxRuntimeImage: "registry.internal/sandbox:0.1.6", ImagePullPolicy: "never"}
+	settings, err := (GatewayChanges{DockerImages: im}).tomlSettings()
+	if err != nil || len(settings) != 4 {
+		t.Fatalf("Docker image settings = %+v, %v", settings, err)
+	}
+	st := &GatewayConfigState{docker: dockerRuntime{DefaultImage: im.DefaultImage, SupervisorImage: im.SupervisorImage,
+		SandboxRuntimeImage: im.SandboxRuntimeImage, ImagePullPolicy: im.ImagePullPolicy}}
+	if got := st.DockerImageSettings(); got != *im {
+		t.Fatalf("gateway image settings = %+v", got)
+	}
+	if _, err := (GatewayChanges{DockerImages: &DockerImageSettings{ImagePullPolicy: "always"}}).tomlSettings(); err == nil {
+		t.Fatal("local gateway accepted policy that pulls sandbox overlays")
+	}
+}
+
 func squashTOML(s string) string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(s, "\"", "'")), " ")
 }

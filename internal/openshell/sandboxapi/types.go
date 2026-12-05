@@ -457,6 +457,8 @@ type LLMCredential struct {
 	// Credentials maps the profile's env var names to secret values.
 	Credentials   map[string]string `json:"credentials"`
 	BedrockRegion string            `json:"bedrock_region,omitempty"`
+	// HostMintedBedrock marks explicit --llm bedrock; start and connect renew it.
+	HostMintedBedrock bool `json:"host_minted_bedrock,omitempty"`
 }
 
 // CredentialBinding is `--credential NAME=host[:port]`: the sandbox gets a
@@ -633,6 +635,7 @@ type Launch struct {
 	Yolo              bool   `json:"yolo"`
 	CredentialProfile string `json:"credential_profile,omitempty"`
 	BedrockRegion     string `json:"bedrock_region,omitempty"`
+	HostMintedBedrock bool   `json:"host_minted_bedrock,omitempty"`
 }
 
 // HookCoverage reports hook traffic from the sandbox.

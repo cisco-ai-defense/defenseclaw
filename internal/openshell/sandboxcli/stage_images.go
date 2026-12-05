@@ -34,11 +34,21 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/openshell/image"
 )
 
-type stageInput struct{ name, ref, path string }
+type stageInput struct {
+	name, ref, path string
+	info            os.FileInfo
+}
 
 func configuredImageRefs(cfg *config.Config) (base, supervisor, sandbox string) {
+	return configuredImageRefsForRelease(cfg, "")
+}
+
+func configuredImageRefsForRelease(cfg *config.Config, runningRelease string) (base, supervisor, sandbox string) {
 	var i config.OpenShellImageConfig
 	release := openshell.InstallerVersion
+	if v, err := openshell.ParseVersion(runningRelease); err == nil {
+		release = v.Release().String()
+	}
 	if cfg != nil {
 		i = cfg.OpenShell.Image
 		if v, err := openshell.ParseVersion(cfg.Enterprise.OpenShell.Version); err == nil {
@@ -48,6 +58,34 @@ func configuredImageRefs(cfg *config.Config) (base, supervisor, sandbox string) 
 	return i.ResolveRef(i.Base, openshell.DefaultBaseImage),
 		i.ResolveRef(i.Supervisor, "ghcr.io/nvidia/openshell/supervisor:"+release),
 		i.ResolveRef(i.SandboxRuntime, "ghcr.io/nvidia/openshell/sandbox:"+release)
+}
+
+// managedDockerImageGateway reads the administrator's Docker configuration.
+// On a VM-first Linux host the account may run the rendered Docker fallback,
+// whose image refs are in gateway-docker.toml rather than gateway.toml.
+func managedDockerImageGateway() (openshell.RenderedGateway, error) {
+	return managedDockerImageGatewayFrom(managedRenderedGateway(), openshell.ReadRenderedGateway)
+}
+
+func managedDockerImageGatewayFrom(paths *openshell.RenderedPaths, read func(string, string) (openshell.RenderedGateway, string, error)) (openshell.RenderedGateway, error) {
+	if paths == nil {
+		return openshell.RenderedGateway{}, errors.New("the administrator's rendered gateway configuration is unavailable")
+	}
+	r, _, err := read(paths.TOML, paths.Env)
+	if err != nil {
+		return openshell.RenderedGateway{}, err
+	}
+	if r.ComputeDriver != openshell.DriverDocker {
+		fallback := filepath.Join(filepath.Dir(paths.TOML), openshell.GatewayFallbackTOMLFile)
+		r, _, err = read(fallback, paths.Env)
+		if err != nil {
+			return openshell.RenderedGateway{}, fmt.Errorf("no managed Docker gateway configuration: %w", err)
+		}
+	}
+	if r.ComputeDriver != openshell.DriverDocker {
+		return openshell.RenderedGateway{}, errors.New("the managed gateway has no Docker driver")
+	}
+	return r, nil
 }
 
 // StageImages imports administrator-provided docker save archives. It never
@@ -65,13 +103,16 @@ func (a *App) StageImages(ctx context.Context, dir string) error {
 	if !managed {
 		cfg = a.Cfg
 	}
-	base, supervisor, sandbox := configuredImageRefs(cfg)
-	if managed {
-		paths := managedRenderedGateway()
-		if paths == nil {
-			return errors.New("stage-images: the administrator's rendered gateway configuration is unavailable")
+	version := ""
+	if api, err := a.api(); err == nil {
+		if st, err := api.Status(ctx); err == nil && st.Gateway != nil {
+			version = st.Gateway.Version
 		}
-		r, _, err := openshell.ReadRenderedGateway(paths.TOML, paths.Env)
+	}
+	base, supervisor, sandbox := configuredImageRefsForRelease(cfg, version)
+	runtimeImage := true
+	if managed {
+		r, err := managedDockerImageGateway()
 		if err != nil {
 			return fmt.Errorf("stage-images: read administrator image refs: %w", err)
 		}
@@ -84,33 +125,73 @@ func (a *App) StageImages(ctx context.Context, dir string) error {
 		if r.SandboxRuntimeImage != "" {
 			sandbox = r.SandboxRuntimeImage
 		}
+	} else if a.Gateway != nil {
+		if st, err := a.Gateway.State(); err == nil {
+			im := st.DockerImageSettings()
+			if im.ImagePullPolicy == "always" {
+				return errors.New("stage-images: gateway image_pull_policy always would fetch locally built sandbox overlays; use if_not_present or never")
+			}
+			if im.DefaultImage != "" {
+				base = im.DefaultImage
+			}
+			if im.SupervisorImage != "" {
+				supervisor = im.SupervisorImage
+			}
+			if im.SandboxRuntimeImage != "" {
+				sandbox = im.SandboxRuntimeImage
+			}
+			runtimeImage = im.SupervisorBin == ""
+		}
 	}
-	return stageImagesWithRefs(ctx, a.imageDataDir(), docker, dir, base, supervisor, sandbox)
+	return stageImagesWithRefs(ctx, a.imageDataDir(), docker, dir, base, supervisor, sandbox, runtimeImage)
 }
 
 func stageImages(ctx context.Context, cfg *config.Config, dataDir string, docker image.Docker, dir string) error {
 	base, supervisor, sandbox := configuredImageRefs(cfg)
-	return stageImagesWithRefs(ctx, dataDir, docker, dir, base, supervisor, sandbox)
+	return stageImagesWithRefs(ctx, dataDir, docker, dir, base, supervisor, sandbox, true)
 }
 
-func stageImagesWithRefs(ctx context.Context, dataDir string, docker image.Docker, dir, base, supervisor, sandbox string) error {
+func stageImagesWithRefs(ctx context.Context, dataDir string, docker image.Docker, dir, base, supervisor, sandbox string, runtimeNeeded bool) error {
 	inputs := []stageInput{{"base", base, filepath.Join(dir, "base.tar")}, {"supervisor", supervisor, filepath.Join(dir, "supervisor.tar")}, {"sandbox runtime", sandbox, filepath.Join(dir, "sandbox.tar")}}
+	if !runtimeNeeded {
+		inputs = inputs[:2]
+	}
 	if !filepath.IsAbs(dir) {
 		return errors.New("stage-images --from needs an absolute directory")
 	}
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
 		return errors.New("stage-images --from is not a directory")
 	}
-	for _, in := range inputs {
+	for n := range inputs {
+		in := &inputs[n]
 		info, err := os.Lstat(in.path)
 		if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 20<<30 {
 			return fmt.Errorf("stage-images: %s must be a regular docker save archive under 20 GiB in %s", filepath.Base(in.path), dir)
 		}
+		in.info = info
 	}
 	for _, in := range inputs {
-		if err := docker.Run(ctx, nil, io.Discard, io.Discard, "load", "-i", in.path); err != nil {
+		f, err := os.Open(in.path)
+		if err != nil {
+			return fmt.Errorf("stage-images: open %s archive: %w", in.name, err)
+		}
+		info, err := f.Stat()
+		if err != nil || !os.SameFile(info, in.info) {
+			f.Close()
+			return fmt.Errorf("stage-images: %s archive changed before import", in.name)
+		}
+		err = docker.Run(ctx, f, io.Discard, io.Discard, "load")
+		closeErr := f.Close()
+		if err == nil {
+			err = closeErr
+		}
+		if err != nil {
 			return fmt.Errorf("stage-images: cannot import %s archive: %w", in.name, err)
 		}
+	}
+	// A later archive may replace a tag loaded by an earlier one. Check the
+	// entire set only after every import has completed.
+	for _, in := range inputs {
 		if err := inspectStagedImage(ctx, docker, in.ref); err != nil {
 			return fmt.Errorf("stage-images: %s archive did not provide %s: %w", in.name, in.ref, err)
 		}

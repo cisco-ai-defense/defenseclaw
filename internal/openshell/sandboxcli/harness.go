@@ -272,6 +272,7 @@ func (a *App) detectLLM(spec *harness.Spec, choice, from, region string, reserve
 		cred := &sandboxapi.LLMCredential{Profile: c.profile, Credentials: map[string]string{c.envName: v}}
 		if c.llm == LLMBedrock {
 			cred.BedrockRegion = region
+			cred.HostMintedBedrock = choice == LLMBedrock
 		}
 		cp, err := spec.CredentialProfile(c.profile, cred.BedrockRegion)
 		if err != nil {
@@ -303,7 +304,7 @@ func (a *App) currentModelCredential(sb *sandboxapi.Sandbox) (*sandboxapi.LLMCre
 			continue
 		}
 		v := c.value()
-		if c.llm == LLMBedrock {
+		if c.llm == LLMBedrock && sb.Launch.HostMintedBedrock {
 			var err error
 			v, err = a.mintBedrockKey(sb.Launch.BedrockRegion)
 			if err != nil {
@@ -370,7 +371,7 @@ func (a *App) llmHint(spec *harness.Spec, choice string) string {
 func (a *App) providerHint(spec *harness.Spec, choice string) string {
 	switch harnessName := spec.Name; {
 	case choice == LLMBedrock:
-		return "set " + EnvBedrockToken
+		return "configure AWS credentials on this host (AWS_PROFILE or the default credential chain)"
 	case choice == LLMAnthropic:
 		return "set ANTHROPIC_API_KEY"
 	case choice == LLMClaudeOAuth:

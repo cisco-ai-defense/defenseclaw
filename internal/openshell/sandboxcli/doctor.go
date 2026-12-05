@@ -273,7 +273,7 @@ func (a *App) runDoctorFor(ctx context.Context, machine openshell.ComputeDriver)
 			if st.status != nil {
 				base = st.status.ImageBase
 			}
-			rep.Checks = append(rep.Checks, a.runtimeImageChecks(ctx, base)...)
+			rep.Checks = append(rep.Checks, a.runtimeImageChecks(ctx, base, firstNonEmpty(rep.GatewayVersion, rep.CLIVersion))...)
 		}
 		switch {
 		case st.managed != nil:
@@ -303,6 +303,9 @@ func (a *App) runDoctorFor(ctx context.Context, machine openshell.ComputeDriver)
 		default:
 			rep.Checks = append(rep.Checks, a.adminCheck())
 		}
+	}
+	if st == nil && rep.Driver == openshell.DriverDocker {
+		rep.Checks = append(rep.Checks, a.runtimeImageChecks(ctx, "", firstNonEmpty(rep.GatewayVersion, rep.CLIVersion))...)
 	}
 	if a.Cfg != nil || managed {
 		rep.Checks = append(rep.Checks, a.tlsTrustCheck(ctx, managed), a.hostGitCheck(ctx, managed, a.everyRunCopies(managed, string(rep.Driver))))
@@ -997,13 +1000,18 @@ func gatewayText(g *sandboxapi.Gateway) string {
 
 // runtimeImageChecks reports the three independent Docker inputs. A missing
 // image is fatal only when policy forbids pulling it on demand.
-func (a *App) runtimeImageChecks(ctx context.Context, daemonBase string) []openshell.Check {
+func (a *App) runtimeImageChecks(ctx context.Context, daemonBase string, release ...string) []openshell.Check {
 	managed := a.ManagedHost() || onManagedHost()
 	var cfg *config.Config
 	if !managed {
 		cfg = a.Cfg
 	}
-	base, supervisor, sandbox := configuredImageRefs(cfg)
+	version := ""
+	if len(release) > 0 {
+		version = release[0]
+	}
+	base, supervisor, sandbox := configuredImageRefsForRelease(cfg, version)
+	runtimeImage := true
 	policy := ""
 	if a.Cfg != nil {
 		i := a.Cfg.OpenShell.Image
@@ -1013,23 +1021,38 @@ func (a *App) runtimeImageChecks(ctx context.Context, daemonBase string) []opens
 	}
 	if a.ManagedHost() || onManagedHost() {
 		renderedBase := false
-		if paths := managedRenderedGateway(); paths != nil {
-			if r, _, err := openshell.ReadRenderedGateway(paths.TOML, paths.Env); err == nil {
-				if r.DefaultImage != "" {
-					base = r.DefaultImage
-					renderedBase = true
-				}
-				if r.SupervisorImage != "" {
-					supervisor = r.SupervisorImage
-				}
-				if r.SandboxRuntimeImage != "" {
-					sandbox = r.SandboxRuntimeImage
-				}
-				policy = r.ImagePullPolicy
+		if r, err := managedDockerImageGateway(); err == nil {
+			if r.DefaultImage != "" {
+				base = r.DefaultImage
+				renderedBase = true
 			}
+			if r.SupervisorImage != "" {
+				supervisor = r.SupervisorImage
+			}
+			if r.SandboxRuntimeImage != "" {
+				sandbox = r.SandboxRuntimeImage
+			}
+			policy = r.ImagePullPolicy
 		}
 		if daemonBase != "" && !renderedBase {
 			base = daemonBase
+		}
+	} else if a.Gateway != nil {
+		if st, err := a.Gateway.State(); err == nil {
+			im := st.DockerImageSettings()
+			if im.DefaultImage != "" {
+				base = im.DefaultImage
+			}
+			if im.SupervisorImage != "" {
+				supervisor = im.SupervisorImage
+			}
+			if im.SandboxRuntimeImage != "" {
+				sandbox = im.SandboxRuntimeImage
+			}
+			if im.ImagePullPolicy != "" {
+				policy = im.ImagePullPolicy
+			}
+			runtimeImage = im.SupervisorBin == ""
 		}
 	}
 	refs := []struct{ id, title, ref string }{
@@ -1049,6 +1072,16 @@ func (a *App) runtimeImageChecks(ctx context.Context, daemonBase string) []opens
 	var rows []openshell.Check
 	for _, item := range refs {
 		c := openshell.Check{ID: item.id, Title: item.title}
+		if policy == "always" {
+			c.Status, c.Detail = openshell.StatusFail, "gateway image_pull_policy always would fetch locally built sandbox overlays; use if_not_present or never"
+			rows = append(rows, c)
+			continue
+		}
+		if item.id == CheckIDSandboxRuntimeImage && !runtimeImage {
+			c.Status, c.Detail = openshell.StatusSkip, "the gateway uses supervisor_bin instead of a sandbox runtime image"
+			rows = append(rows, c)
+			continue
+		}
 		var err error
 		if a.ImageInspect != nil {
 			err = a.ImageInspect(ctx, item.ref)

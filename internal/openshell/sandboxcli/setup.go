@@ -493,6 +493,24 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 		return fmt.Errorf("read the OpenShell gateway configuration: %w", err)
 	}
 	changes := openshell.GatewayChanges{}
+	// The local gateway must consume the same refs that image build, doctor,
+	// and stage-images use. Keep OpenShell's version defaults when no image
+	// setting was given; a registry prefix needs the installed release tag.
+	images := a.Cfg.OpenShell.Image
+	if images.Base != "" || images.Supervisor != "" || images.SandboxRuntime != "" || images.RegistryPrefix != "" || images.PullPolicy != "" {
+		base, supervisor, sandbox := configuredImageRefsForRelease(a.Cfg, rep.CLIVersion)
+		im := &openshell.DockerImageSettings{ImagePullPolicy: images.PullPolicy}
+		if images.Base != "" || images.RegistryPrefix != "" {
+			im.DefaultImage = base
+		}
+		if images.Supervisor != "" || images.RegistryPrefix != "" {
+			im.SupervisorImage = supervisor
+		}
+		if images.SandboxRuntime != "" || images.RegistryPrefix != "" {
+			im.SandboxRuntimeImage = sandbox
+		}
+		changes.DockerImages = im
+	}
 	copyOnly := o.NoMounts
 	if microVM {
 		// A MicroVM mounts no host folders: nothing to ask.
@@ -594,7 +612,7 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 	leftVM := false
 	switched := false
 	if changes.EnableBindMounts || changes.ComputeDriver != "" || changes.ServiceUMask != "" || len(changes.Env) > 0 || len(changes.UnsetEnv) > 0 ||
-		changes.DockerNamespace != "" {
+		changes.DockerNamespace != "" || changes.DockerImages != nil {
 		plan, err := a.Gateway.Plan(ctx, changes)
 		if err != nil {
 			return fmt.Errorf("plan the gateway change: %w", err)

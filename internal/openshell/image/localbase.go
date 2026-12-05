@@ -68,10 +68,9 @@ func (b *Builder) localBase(ctx context.Context, c *Context) ([]ContextFile, ima
 		return nil, imageFacts{}, false, fmt.Errorf("openshell image: name the local base image %s: %w", ref, err)
 	}
 	files := slices.Clone(c.Files)
-	// A MicroVM image can also start with a pinned resolver-tool stage.
-	// The final base stage is the last matching FROM line.
-	index := bytes.LastIndex(files[0].Data, from)
-	files[0].Data = slices.Concat(files[0].Data[:index], []byte("FROM "+alias+"\n"), files[0].Data[index+len(from):])
+	// A MicroVM image also starts with a resolver-tool stage from the same
+	// base. Every stage must use the local alias when the registry is offline.
+	files[0].Data = bytes.ReplaceAll(files[0].Data, from, []byte("FROM "+alias+"\n"))
 	return files, facts, true, nil
 }
 

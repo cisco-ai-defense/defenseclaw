@@ -1200,8 +1200,8 @@ func (o *OpenShellConfig) Validate() error {
 }
 
 func validateOpenShellImage(i OpenShellImageConfig) error {
-	if i.PullPolicy != "" && i.PullPolicy != "always" && i.PullPolicy != "if_not_present" && i.PullPolicy != "never" {
-		return fmt.Errorf("image.pull_policy %q must be always, if_not_present or never", i.PullPolicy)
+	if i.PullPolicy != "" && i.PullPolicy != "if_not_present" && i.PullPolicy != "never" {
+		return fmt.Errorf("image.pull_policy %q must be if_not_present or never (always would fetch locally built sandbox overlays)", i.PullPolicy)
 	}
 	if i.Base != "" && !openShellImageDigest.MatchString(i.Base) {
 		return errors.New("image.base must be a digest-pinned image reference or a sha256 image ID")

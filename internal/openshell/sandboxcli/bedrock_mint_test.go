@@ -76,7 +76,7 @@ func TestExplicitBedrockMintsAndRefreshes(t *testing.T) {
 	}
 	spec, _ := harness.Get("claudecode")
 	got, err := ta.detectLLM(spec, LLMBedrock, llmFromFlag, "us-east-1", nil)
-	if err != nil || got.Credential == nil || count != 1 {
+	if err != nil || got.Credential == nil || !got.Credential.HostMintedBedrock || count != 1 {
 		t.Fatalf("run mint = %+v, %v, calls %d", got, err, count)
 	}
 	ta.BedrockKey = func(context.Context, string) (string, error) { return "", errors.New("test failure") }
@@ -92,7 +92,7 @@ func TestBedrockStartRenewsOrRefuses(t *testing.T) {
 		count++
 		return "bedrock-api-key-fresh", nil
 	}
-	sb := &sandboxapi.Sandbox{Harness: "claudecode", Launch: sandboxapi.Launch{CredentialProfile: profiles.ClaudeBedrockMantleID, BedrockRegion: "us-east-1"}}
+	sb := &sandboxapi.Sandbox{Harness: "claudecode", Launch: sandboxapi.Launch{CredentialProfile: profiles.ClaudeBedrockMantleID, BedrockRegion: "us-east-1", HostMintedBedrock: true}}
 	for range 2 {
 		got, err := ta.currentModelCredential(sb)
 		if err != nil || got == nil || got.Credentials["ANTHROPIC_API_KEY"] != "bedrock-api-key-fresh" {
@@ -105,5 +105,9 @@ func TestBedrockStartRenewsOrRefuses(t *testing.T) {
 	ta.BedrockKey = func(context.Context, string) (string, error) { return "", errors.New("session expired") }
 	if got, err := ta.currentModelCredential(sb); err == nil || got != nil {
 		t.Fatalf("failed renewal = %+v, %v", got, err)
+	}
+	sb.Launch.HostMintedBedrock = false
+	if got, err := ta.currentModelCredential(sb); err != nil || got != nil {
+		t.Fatalf("auto Bedrock changed to host mint: %+v, %v", got, err)
 	}
 }

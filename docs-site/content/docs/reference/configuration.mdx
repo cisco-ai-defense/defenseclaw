@@ -878,7 +878,7 @@ openshell:
     base: ""                   # "" = the pinned NVIDIA community base image
     supervisor: ""             # Preview: Docker gateway supervisor image
     sandbox_runtime: ""        # Preview: Docker sandbox runtime image
-    pull_policy: ""            # Preview: always | if_not_present | never
+    pull_policy: ""            # Preview: if_not_present | never
     registry_prefix: ""        # Preview: internal registry mirror prefix
     harness_versions: {}       # harness name -> exact version
   approvals:
@@ -936,7 +936,7 @@ openshell:
 | `image.harness_versions` | `{}` | Harness name to exact version, at most 64 entries. The image build refuses a version outside DefenseClaw's reviewed hook contract. |
 | `image.supervisor` | `""` | **Preview:** Docker supervisor image reference. |
 | `image.sandbox_runtime` | `""` | **Preview:** Docker sandbox runtime image reference. |
-| `image.pull_policy` | `""` | **Preview:** `always`, `if_not_present` (default), or `never`. `never` needs locally staged images. |
+| `image.pull_policy` | `""` | **Preview:** `if_not_present` (default) or `never`. `never` needs locally staged images. |
 | `image.registry_prefix` | `""` | **Preview:** Internal registry mirror prefix for the base, supervisor, and sandbox runtime images. Explicit image refs take precedence. |
 | `approvals.debounce_ms` | `3000` | 0–600000. How long hooks must be quiet before the sandbox manager applies a batch of approvals: every OpenShell policy reload closes open connections. |
 | `approvals.agent_proposals` | `null` | Whether the agent may submit its own connection requests for triage; `false` rejects them. `null` means `true`. |

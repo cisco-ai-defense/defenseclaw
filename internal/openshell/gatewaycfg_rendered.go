@@ -158,7 +158,7 @@ func (r RenderedGateway) Validate() error {
 	if r.DriverDir != "" && !filepath.IsAbs(r.DriverDir) {
 		return fmt.Errorf("openshell: driver_dir %q is not absolute", r.DriverDir)
 	}
-	if r.ImagePullPolicy != "" && r.ImagePullPolicy != "always" && r.ImagePullPolicy != "if_not_present" && r.ImagePullPolicy != "never" {
+	if r.ImagePullPolicy != "" && r.ImagePullPolicy != "if_not_present" && r.ImagePullPolicy != "never" {
 		return fmt.Errorf("openshell: image_pull_policy %q is invalid", r.ImagePullPolicy)
 	}
 	return nil
