@@ -590,6 +590,23 @@ func incompleteCopyMayWriteCurlSource(command CommandFact, facts *Facts, source 
 		words = append(words, argument.Value)
 	}
 	destination, attached, options := CopyOperandRoles(words)
+	dynamicTarget := false
+	for index, argument := range command.Arguments[1:] {
+		if argument.Value == "--" && !argument.Expands {
+			break
+		}
+		if !argument.Expands || argument.staticPrefix == "" {
+			continue
+		}
+		if _, _, target := copyOptionTarget(argument.staticPrefix); target {
+			// The expansion is part of an attached -tDIR (or its long
+			// spelling). Its static Value is empty, so the generic role
+			// parser would mistake the next source for the destination.
+			options[index] = true
+			destination = -1
+			dynamicTarget = true
+		}
+	}
 	if program == "ln" && attached == "" {
 		operand, count := -1, 0
 		for index := range words {
@@ -618,6 +635,20 @@ func incompleteCopyMayWriteCurlSource(command CommandFact, facts *Facts, source 
 	}
 	if !unknownSource {
 		return false
+	}
+	if dynamicTarget {
+		return true
+	}
+	// Before a literal --, an expanded word can itself become -r or -tDIR.
+	// Static operand roles then cannot bound either the copied tree or the
+	// destination, even when the words following it look ordinary.
+	for index, argument := range command.Arguments[1:] {
+		if argument.Value == "--" && !argument.Expands {
+			break
+		}
+		if argument.Expands && !options[index] {
+			return true
+		}
 	}
 	if destination >= 0 && command.Arguments[destination+1].Expands {
 		return true
