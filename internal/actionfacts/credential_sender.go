@@ -338,7 +338,7 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 			if files, known := uploadOptionFiles(command); known {
 				for _, file := range files {
 					for _, source := range facts.Paths {
-						if source.CommandID == sender.CommandID && source.Access == PathAccessRead &&
+						if source.CommandID == sender.CommandID && source.Access == PathAccessRead && !source.unresolvedFolder &&
 							source.Value == file && credentialPathOperand(source.Resolved, "", facts.ActiveHome) {
 							return CredentialSenderFile
 						}
@@ -480,7 +480,7 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 
 func resolvedCurlUploadSource(facts Facts, commandID int64, word string) string {
 	for _, source := range facts.Paths {
-		if source.CommandID == commandID && source.Access == PathAccessRead &&
+		if source.CommandID == commandID && source.Access == PathAccessRead && !source.unresolvedFolder &&
 			source.Value == word && (strings.HasPrefix(source.Resolved, "/") ||
 			len(source.Resolved) > 2 && source.Resolved[1] == ':') {
 			return source.Resolved
@@ -521,7 +521,7 @@ func unprovedWriteToCurlSource(facts Facts, senderID int64, source, cwd string) 
 	for _, candidate := range facts.Paths {
 		candidatePath := candidate.Normalized
 		resolved := strings.ReplaceAll(candidate.Resolved, `\`, "/")
-		if !strings.HasPrefix(candidatePath, "/") &&
+		if !candidate.unresolvedFolder && !strings.HasPrefix(candidatePath, "/") &&
 			(strings.HasPrefix(resolved, "/") || len(resolved) > 2 && resolved[1] == ':') {
 			candidatePath = resolved
 		}
@@ -537,6 +537,16 @@ func unprovedWriteToCurlSource(facts Facts, senderID int64, source, cwd string) 
 			matchesSource = len(volume) > 2 && volume[1] == ':' &&
 				strings.EqualFold(candidatePath[:2], volume[:2]) &&
 				strings.EqualFold(candidatePath[2:], literal)
+		}
+		if !matchesSource && !strings.HasPrefix(candidatePath, "/") &&
+			!(len(candidatePath) > 2 && candidatePath[1] == ':') {
+			// An earlier incomplete writer after an unread cd may have put
+			// the same relative filename at the source's later known path.
+			// Its unresolved destination cannot prove the cache file clean.
+			name := path.Base(strings.ReplaceAll(candidatePath, `\`, "/"))
+			base := path.Base(literal)
+			matchesSource = name != "." && name != "" && (name == base ||
+				len(facts.ActiveHome) > 2 && facts.ActiveHome[1] == ':' && strings.EqualFold(name, base))
 		}
 		if candidate.Access != PathAccessWrite && candidate.Access != PathAccessAppend ||
 			!matchesSource || candidate.CommandID == senderID {
@@ -564,7 +574,7 @@ func ordinaryCurlCacheSource(source, cwd, home string) bool {
 	// below / and make /.kube/cache look proved.
 	if !strings.HasPrefix(source, "/") && !strings.HasPrefix(source, "~/") &&
 		!strings.HasPrefix(source, "$HOME/") && !strings.HasPrefix(source, "${HOME}/") &&
-		!(len(source) > 2 && source[1] == ':') {
+		(len(source) <= 2 || source[1] != ':') {
 		if _, placed := curlLiteralCWD(cwd); !placed {
 			return false
 		}
