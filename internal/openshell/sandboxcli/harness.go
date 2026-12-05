@@ -17,6 +17,7 @@
 package sandboxcli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -317,14 +318,35 @@ func (a *App) sandboxLLM(spec *harness.Spec, sb *sandboxapi.Sandbox, run *runLau
 		return llmChoice{Note: run.ModelNote}
 	}
 	if id == "" {
-		for _, c := range a.llmCandidates(spec) {
+		candidates := a.llmCandidates(spec)
+		keyPresent := slices.ContainsFunc(candidates, func(c llmCandidate) bool { return c.value() != "" })
+		var allowed []string
+		if keyPresent && a.ManagedAccountPolicy != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			policy, err := a.ManagedAccountPolicy(ctx, spec.Name)
+			cancel()
+			if err != nil || policy == nil {
+				return llmChoice{Note: "this sandbox was created without a model credential; check your sandbox policy before deleting and recreating it"}
+			}
+			if !policy.Allowed {
+				return llmChoice{Note: "this sandbox was created without a model credential; your sandbox policy does not allow a new run"}
+			}
+			allowed = policy.AllowedCredentials
+		}
+		for _, c := range candidates {
 			if c.value() != "" {
+				if len(allowed) != 0 && !slices.ContainsFunc(allowed, func(name string) bool { return strings.EqualFold(name, c.llm) }) {
+					continue
+				}
 				note := "this sandbox was created without a model credential; delete it and run again with the key set"
 				if sb.WorkdirMode == "copy" {
 					note = "this sandbox was created without a model credential; save any work with " + CommandName + " pull " + sb.Name + " --branch or --patch-out FILE, then delete it and run again with the key set"
 				}
 				return llmChoice{Note: note}
 			}
+		}
+		if keyPresent && len(allowed) != 0 {
+			return llmChoice{Note: "this sandbox was created without a model credential; the available key is not allowed by your sandbox policy"}
 		}
 	}
 	if run != nil {

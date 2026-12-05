@@ -483,11 +483,19 @@ func emitSandboxDaemonEvent(ctx context.Context, a *APIServer, reg sandboxreg.Re
 		// sandbox ports. The daemon supplies only the harness: identify a
 		// holder from the gateway's own port and registration signals, never
 		// from the event payload. An unconfirmed holder stays unnamed.
+		if p.Reason != "" && p.Reason != SandboxPortBusyReason {
+			sandboxRecordFailed(ev.Kind, fmt.Errorf("unsupported slot refusal reason"))
+			return
+		}
 		holderAccount, recovery := a.sandboxDaemonSlotHolder(ctx, reg.UID)
+		reason := sandboxAccountBusyCode
+		if p.Reason == SandboxPortBusyReason && holderAccount == "" {
+			reason = SandboxPortBusyReason
+		}
 		recordForeign(ev.Kind, a.sandboxForeignIdentity(ctx, reg, "", "", p.Harness, ""),
 			func(busy audit.SandboxIdentity) error {
 				return r.RecordSandboxHostRunUnavailable(ctx, audit.SandboxHostRunUnavailableEvent{
-					Sandbox: busy, Subject: subject, Reason: sandboxAccountBusyCode,
+					Sandbox: busy, Subject: subject, Reason: reason,
 					HolderAccount: holderAccount, Recovery: recovery, Timestamp: at})
 			})
 	case sandboxrelay.EventSettingsDrift:

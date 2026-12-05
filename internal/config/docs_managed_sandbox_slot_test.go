@@ -49,8 +49,9 @@ func TestManagedSandboxDocsStateOneAccountSlotAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, phrase := range []string{
-		"The administrator record carries `defenseclaw.sandbox.slot.holder_account` and `defenseclaw.sandbox.slot.recovery`",
-		"A new holder or reason gets a new alert",
+		"When the gateway confirms the holder, the administrator record names the account and what to do",
+		"A changed holder or reason gets a new administrator record",
+		"An unconfirmed holder remains unnamed",
 	} {
 		if !strings.Contains(string(telemetry), phrase) {
 			t.Errorf("sandbox telemetry page omits %q", phrase)

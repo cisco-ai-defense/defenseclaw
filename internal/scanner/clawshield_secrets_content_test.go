@@ -91,6 +91,8 @@ func TestClawShieldAWSSecretRequiresKeyName(t *testing.T) {
 		"secretAccessKey := \"" + value + "\"",
 		"s3SecretKey=" + value,
 		"minioSecretKey=" + value,
+		"MinIOSecretKey=" + value,
+		"DOSecretKey=" + value,
 		"myAwsSecretKey=" + value,
 		"prodSecretAccessKey=" + value,
 		"<SecretAccessKey>" + value + "</SecretAccessKey>",

@@ -517,7 +517,7 @@ func TestRequireSandboxAlertReemitsWhenHolderBecomesKnown(t *testing.T) {
 	}
 }
 
-func TestRequireSandboxUnknownHolderAlertFollowsFloor(t *testing.T) {
+func TestRequireSandboxUnreadableHolderRemainsRequiredFor(t *testing.T) {
 	useSandboxAvailability(t, sandboxDevicesUsable)
 	oldHolder, oldOther := sandboxSlotHolder, sandboxSlotRegisteredOther
 	sandboxSlotHolder = func(int) (int, bool) { return -1, true }
@@ -528,17 +528,17 @@ func TestRequireSandboxUnknownHolderAlertFollowsFloor(t *testing.T) {
 	hook := requireSandboxHooks[0]
 	alertAPI, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
 	alert := postRequireSandboxHook(t, alertAPI, hook, requireSandboxProject(t), nil, nil)
-	if alert["action"] != "allow" || !strings.Contains(fmt.Sprint(alert), "holder cannot be verified") {
-		t.Fatalf("unverified occupied port under alert floor = %v", alert)
+	if alert["action"] != "block" || !strings.Contains(fmt.Sprint(alert), "stop your other DefenseClaw gateway or ask your administrator") {
+		t.Fatalf("unattributed listener under alert floor = %v", alert)
 	}
 	refuseAPI, _ := requireSandboxTestAPI(t, "", hook.connector)
 	refuse := postRequireSandboxHook(t, refuseAPI, hook, requireSandboxProject(t), nil, nil)
-	if refuse["action"] != "block" || !strings.Contains(fmt.Sprint(refuse), "holder cannot be verified") {
-		t.Fatalf("unverified occupied port under refuse floor = %v", refuse)
+	if refuse["action"] != "block" || !strings.Contains(fmt.Sprint(refuse), "stop your other DefenseClaw gateway or ask your administrator") {
+		t.Fatalf("unattributed listener under refuse floor = %v", refuse)
 	}
 }
 
-func TestRequireSandboxUnregisteredOccupiedPortFollowsAlertFloor(t *testing.T) {
+func TestRequireSandboxUnregisteredOccupiedPortRemainsRequiredFor(t *testing.T) {
 	useSandboxAvailability(t, sandboxDevicesUsable)
 	oldHolder, oldRegistered := sandboxSlotHolder, sandboxSlotRegistered
 	sandboxSlotHolder = func(int) (int, bool) { return 5002, true }
@@ -551,9 +551,27 @@ func TestRequireSandboxUnregisteredOccupiedPortFollowsAlertFloor(t *testing.T) {
 	hook := requireSandboxHooks[0]
 	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
 	out := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
-	if out["action"] != "allow" || len(records) != 1 || records[0].Reason != SandboxPortBusyReason ||
-		!records[0].Allowed || records[0].HolderAccount != "" {
-		t.Fatalf("unverified occupied port under alert floor = %v, records %+v", out, records)
+	if out["action"] != "block" || len(records) != 1 || records[0].Reason != requireSandboxReasonRequired ||
+		records[0].Unavailable || records[0].HolderAccount != "" ||
+		!strings.Contains(fmt.Sprint(out), "stop your other DefenseClaw gateway or ask your administrator") {
+		t.Fatalf("unattributed listener under alert floor = %v, records %+v", out, records)
+	}
+}
+
+func TestRequireSandboxHiddenIdleListenerFailsClosedUnderAlert(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesUsable)
+	oldHolder, oldOther, oldRegistered := sandboxSlotHolder, sandboxSlotRegisteredOther, sandboxSlotRegistered
+	sandboxSlotHolder = func(int) (int, bool) { return -1, true }
+	sandboxSlotRegisteredOther = func(*APIServer, int) (int, bool, error) { return 0, false, nil }
+	sandboxSlotRegistered = func(*APIServer, int) (bool, error) { return false, nil }
+	t.Cleanup(func() {
+		sandboxSlotHolder, sandboxSlotRegisteredOther, sandboxSlotRegistered = oldHolder, oldOther, oldRegistered
+	})
+	hook := requireSandboxHooks[0]
+	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
+	out := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
+	if out["action"] != "block" || !strings.Contains(fmt.Sprint(out), "stop your other DefenseClaw gateway or ask your administrator") {
+		t.Fatalf("hidden idle gateway under alert must remain a required sandbox refusal: %v", out)
 	}
 }
 
@@ -601,8 +619,9 @@ func TestRequireSandboxUnknownPortListenerIsNotNamedAsSandboxHolder(t *testing.T
 	hook := requireSandboxHooks[0]
 	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
 	out := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
-	if out["action"] != "allow" || strings.Contains(fmt.Sprint(out), "account 5002") ||
-		strings.Contains(fmt.Sprint(out), "holds this host's sandbox slot") {
+	if out["action"] != "block" || strings.Contains(fmt.Sprint(out), "account 5002") ||
+		strings.Contains(fmt.Sprint(out), "holds this host's sandbox slot") ||
+		!strings.Contains(fmt.Sprint(out), "stop your other DefenseClaw gateway") {
 		t.Fatalf("unrelated listener was called the sandbox holder: %v", out)
 	}
 }

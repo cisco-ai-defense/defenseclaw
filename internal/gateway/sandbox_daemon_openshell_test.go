@@ -1266,6 +1266,24 @@ func TestSandboxDaemonReportsAccountBusyRefusals(t *testing.T) {
 	}
 }
 
+func TestSandboxDaemonReportsUnverifiedGatewayPortConflict(t *testing.T) {
+	f := newSandboxDaemonFixture(t)
+	f.d.reportAccountBusy(context.Background(), "claudecode", gatewayPortBusyError(50051, -1))
+	f.relay.eventsMu.Lock()
+	defer f.relay.eventsMu.Unlock()
+	if len(f.relay.events) != 1 || len(f.relay.events[0].Events) != 1 {
+		t.Fatalf("unverified port conflict reports = %d, want one event", len(f.relay.events))
+	}
+	ev := f.relay.events[0].Events[0]
+	var payload map[string]string
+	if err := json.Unmarshal(ev.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if ev.Kind != sandboxrelay.EventAccountBusy || payload["reason"] != SandboxPortBusyReason || payload["harness"] != "claudecode" {
+		t.Fatalf("unverified port conflict report kind=%q reason=%q harness=%q", ev.Kind, payload["reason"], payload["harness"])
+	}
+}
+
 func TestDaemonBusySlotNamesThePortHolderAmongOtherManagedGateways(t *testing.T) {
 	r := newOpenShellRig(t, "linux")
 	r.holder = func(int) int { return 5002 }

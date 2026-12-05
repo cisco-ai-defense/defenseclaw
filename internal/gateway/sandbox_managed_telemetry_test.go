@@ -223,6 +223,31 @@ func TestManagedSandboxAccountBusyNamesGatewayVerifiedHolder(t *testing.T) {
 	}
 }
 
+func TestManagedSandboxUnverifiedPortConflictRecordsNeutralReason(t *testing.T) {
+	oldHolder := sandboxSlotHolder
+	t.Cleanup(func() { sandboxSlotHolder = oldHolder })
+	sandboxSlotHolder = func(int) (int, bool) { return -1, true }
+	capture := &rematchCapture{}
+	logger := audit.NewLogger(nil)
+	logger.SetRuntimeV8Emitter(capture)
+	a := &APIServer{logger: logger}
+	reg := sandboxreg.Registration{UID: 5001, UserName: "caller", SubjectKey: "hmac-sha256:" + strings.Repeat("a", 64)}
+	payload, _ := json.Marshal(map[string]string{"harness": "claudecode", "reason": SandboxPortBusyReason})
+	emitSandboxDaemonEvent(context.Background(), a, reg, sandboxrelay.Event{Kind: sandboxrelay.EventAccountBusy, Time: time.Now(), Payload: payload})
+	if capture.n != 1 {
+		t.Fatalf("unverified port conflict records = %d, want 1", capture.n)
+	}
+	encoded, err := capture.record.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(encoded)
+	if !strings.Contains(s, `"defenseclaw.sandbox.managed.reason":"`+SandboxPortBusyReason+`"`) ||
+		strings.Contains(s, `"defenseclaw.sandbox.slot.holder_account"`) {
+		t.Fatal("unverified port conflict record has the wrong reason or names an unverified holder")
+	}
+}
+
 // GAP-0677: the daemon's foreign-container event names the container's
 // image, and the record the gateway makes of it keeps it, so the alert says
 // which image runs the agent.

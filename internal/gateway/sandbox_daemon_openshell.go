@@ -1554,20 +1554,25 @@ type accountBusyReports struct {
 	timer    *time.Timer
 }
 
-// reportAccountBusy tells the managed gateway that a run of the account was
-// refused because another account is using the sandboxes of this computer
-// (err is the refusal), so the refusal is in the managed audit and telemetry
-// with the reason account_busy (GAP-0598). The refusal comes before any
-// registration exists, so the record goes without one; it names nobody else.
+// reportAccountBusy tells the managed gateway that a run was refused by a
+// confirmed account-busy slot or an unattributed occupied gateway port. The
+// gateway determines the final reason and any holder from its own signals;
+// the daemon sends no account name. The refusal comes before registration.
 // harnessName is the agent of the run when the refusal knows it. Every
 // refusal is kept until a batch reaches the gateway: one inside the pace goes
 // with the next batch, and a batch that failed is sent again (GAP-0660). The
 // refusal itself never depends on the report.
 func (d *SandboxDaemon) reportAccountBusy(ctx context.Context, harnessName string, err error) {
-	if e := sandboxapi.AsError(err); e == nil || e.Detail != SandboxAccountBusyReason || d.relay == nil {
+	e := sandboxapi.AsError(err)
+	if e == nil || d.relay == nil ||
+		(e.Detail != SandboxAccountBusyReason && e.Detail != SandboxPortBusyReason) {
 		return
 	}
-	raw, marshalErr := json.Marshal(map[string]string{"harness": harnessName})
+	payload := map[string]string{"harness": harnessName}
+	if e.Detail == SandboxPortBusyReason {
+		payload["reason"] = SandboxPortBusyReason
+	}
+	raw, marshalErr := json.Marshal(payload)
 	if marshalErr != nil {
 		return
 	}

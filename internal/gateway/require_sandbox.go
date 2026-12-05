@@ -673,13 +673,13 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 		}
 		holder, held := sandboxSlotHolder(port)
 		if held && holder != uid {
-			portBusy := func() requireSandboxOutcome {
-				why := "the sandbox gateway port is occupied, but its holder cannot be verified; ask your administrator to check the port"
-				if strings.TrimSpace(floor.WhenUnavailable) == config.OpenShellWhenUnavailableAlert {
-					return requireSandboxOutcome{Outcome: requireSandboxAlert, Why: why, Code: SandboxPortBusyReason, Profile: decision}
-				}
-				return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: why, Code: SandboxPortBusyReason, Profile: decision,
-					Message: word(sandboxapi.HostRunUnavailable(connectorName, why, SandboxPortBusyReason, floor.RequestAccess))}
+			// An unattributed listener may be this account's idle gateway.
+			// Without a trusted registration for another holder, the alert
+			// floor must not turn required_for into an unsandboxed host run.
+			unattributed := func() requireSandboxOutcome {
+				advice := "The sandbox gateway port has a listener whose account cannot be verified; stop your other DefenseClaw gateway or ask your administrator to check the listener.\n"
+				return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
+					Message: word(advice + sandboxapi.HostRunRefusedOn(connectorName, surface, requiredByProfile(cfg, profile, connectorName), cwd, floor.RequestAccess))}
 			}
 			hidden := holder < 0
 			var registered bool
@@ -690,7 +690,7 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 				registered, err = sandboxSlotRegistered(a, holder)
 			}
 			if err != nil {
-				return portBusy()
+				return unattributed()
 			}
 			if registered {
 				account := sandboxSlotAccountName(holder)
@@ -711,7 +711,7 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 				own, err = sandboxSlotRegistered(a, uid)
 			}
 			if !own || err != nil {
-				return portBusy()
+				return unattributed()
 			}
 		}
 	}

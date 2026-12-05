@@ -656,6 +656,29 @@ func TestExistingSandboxWithoutCredentialExplainsRecreation(t *testing.T) {
 	}
 }
 
+func TestExistingSandboxWithoutCredentialDoesNotPromiseDisallowedKey(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.env["ANTHROPIC_API_KEY"] = "key-present-on-host"
+	ta.ManagedAccountPolicy = func(context.Context, string) (*sandboxapi.ManagedExplain, error) {
+		return &sandboxapi.ManagedExplain{Allowed: true, AllowedCredentials: []string{"bedrock"}}, nil
+	}
+	spec, err := ResolveHarness("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb := sampleSandbox("box")
+	sb.Launch.CredentialProfile = ""
+	choice := ta.sandboxLLM(spec, &sb, nil)
+	if strings.Contains(choice.Note, "delete it and run again with the key set") {
+		t.Fatalf("disallowed host key prompted sandbox deletion: %q", choice.Note)
+	}
+	ta.env[EnvBedrockToken] = "allowed-bedrock-key"
+	choice = ta.sandboxLLM(spec, &sb, nil)
+	if !strings.Contains(choice.Note, "delete it and run again with the key set") {
+		t.Fatalf("allowed key did not explain recreation: %q", choice.Note)
+	}
+}
+
 func TestRunLLMFromConfig(t *testing.T) {
 	profileOf := func(t *testing.T, ta *testApp) string {
 		t.Helper()
