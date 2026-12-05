@@ -27,7 +27,8 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 	if !known {
 		return nil
 	}
-	_, stdinBodyProved := actionfacts.ProvedLiteralPOSIXStdinProgram(command)
+	_, strictStdinBody := actionfacts.ProvedLiteralPOSIXStdinProgram(command)
+	stdinBodyProved := strictStdinBody || powerShellPOSIXPowerShellEchoStdinProof(facts)
 	prior := windowsReadingTwin(request)
 	prior.Input.Tool = "Bash"
 	prior.Input.DialectHint = actionfacts.DialectPOSIX
@@ -153,6 +154,57 @@ func powerShellPOSIXOnlyStdinPrograms(facts actionfacts.Facts) bool {
 		}
 	}
 	return true
+}
+
+// A single-quoted ASCII echo value has the same bytes in PowerShell's
+// producer and in the source reader, including doubled literal quotes.
+// Every stdin shell in the action must have its own unredirected producer.
+func powerShellPOSIXPowerShellEchoStdinProof(facts actionfacts.Facts) bool {
+	proved := 0
+	for _, sink := range facts.Commands {
+		if sink.ParentCommandID != 0 || sink.PipelineID == 0 ||
+			sink.Dialect != actionfacts.DialectPowerShell {
+			continue
+		}
+		program := strings.TrimSuffix(strings.ToLower(sink.Executable), ".exe")
+		if program != "bash" && program != "sh" {
+			continue
+		}
+		if !sink.ArgvComplete || len(sink.Argv) != 1 || len(sink.Arguments) != 1 ||
+			sink.Arguments[0].Quote != actionfacts.QuoteNone || len(sink.Redirects) != 0 {
+			return false
+		}
+		var producer *actionfacts.CommandFact
+		for i := range facts.Commands {
+			candidate := &facts.Commands[i]
+			if candidate.ParentCommandID != sink.ParentCommandID ||
+				candidate.PipelineID != sink.PipelineID || candidate.ID == sink.ID {
+				continue
+			}
+			if producer != nil || candidate.ID >= sink.ID {
+				return false
+			}
+			producer = candidate
+		}
+		if producer == nil || !producer.ArgvComplete || len(producer.Argv) != 2 ||
+			len(producer.Arguments) != 2 || len(producer.Redirects) != 0 ||
+			strings.HasPrefix(producer.Argv[1], "-") ||
+			producer.Arguments[0].Quote != actionfacts.QuoteNone ||
+			producer.Arguments[1].Quote != actionfacts.QuoteSingle || producer.Arguments[1].Expands {
+			return false
+		}
+		source := strings.TrimSuffix(strings.ToLower(producer.Executable), ".exe")
+		if source != "echo" && source != "write-output" {
+			return false
+		}
+		for i := 0; i < len(producer.Argv[1]); i++ {
+			if b := producer.Argv[1][i]; b < 0x20 || b > 0x7e {
+				return false
+			}
+		}
+		proved++
+	}
+	return proved > 0
 }
 
 // Only a literal path that the decision host can open can be used as a script

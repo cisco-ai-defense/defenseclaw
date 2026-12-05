@@ -36,3 +36,34 @@ func TestPowerShellPOSIXPriorWriteMatchesMSYSDriveOperand(t *testing.T) {
 		})
 	}
 }
+
+func TestPowerShellPOSIXRootedWriteDoesNotProveMSYSOperand(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{
+		`Set-Content -Path /c/project/read.sh -Value 'git status'; bash /c/project/read.sh`,
+		`echo 'git status' > /c/project/read.sh; bash ./read.sh`,
+	} {
+		facts := Analyze(Input{Tool: "PowerShell", Command: command,
+			DialectHint: DialectPowerShell, WindowsHookHost: true,
+			CWD: `C:\project`, ActiveHome: `C:\profile`})
+		sources := PowerShellPOSIXSources(facts)
+		if len(sources) != 1 || !sources[0].Unread || sources[0].BodyKnown {
+			t.Errorf("rooted PowerShell write sources=%+v, want unread", sources)
+		}
+	}
+}
+
+func TestPowerShellPOSIXEchoParameterNeedsBindingProof(t *testing.T) {
+	t.Parallel()
+	facts := Analyze(Input{Tool: "PowerShell",
+		Command:     `echo -InputObject:'git status' | bash`,
+		DialectHint: DialectPowerShell, WindowsHookHost: true,
+		CWD: `C:\project`, ActiveHome: `C:\profile`})
+	sources := PowerShellPOSIXSources(facts)
+	if len(sources) != 1 || !sources[0].Unread || sources[0].BodyKnown {
+		t.Errorf("parameter-bound echo sources=%+v, want unread", sources)
+	}
+	if !PowerShellPOSIXChildUnread(facts) {
+		t.Error("parameter-bound echo must leave the child source unread")
+	}
+}

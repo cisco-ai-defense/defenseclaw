@@ -228,7 +228,7 @@ func staticPowerShellPOSIXSource(facts Facts, parent CommandFact) bool {
 	}
 	switch strings.TrimSuffix(strings.ToLower(producer.Executable), ".exe") {
 	case "echo":
-		return len(producer.Argv) == 2
+		return len(producer.Argv) == 2 && !strings.HasPrefix(producer.Argv[1], "-")
 	case "printf":
 		return len(producer.Argv) == 3 &&
 			(producer.Argv[1] == "%s" || producer.Argv[1] == `%s\n`)

@@ -141,7 +141,7 @@ func powerShellPOSIXLiteralOutput(command CommandFact) (string, bool) {
 	}
 	switch strings.TrimSuffix(strings.ToLower(command.Executable), ".exe") {
 	case "echo", "write-output":
-		if len(command.Argv) == 2 {
+		if len(command.Argv) == 2 && !strings.HasPrefix(command.Argv[1], "-") {
 			return command.Argv[1], true
 		}
 	case "printf":
@@ -340,6 +340,14 @@ func powerShellPOSIXWriteMatches(facts Facts, command CommandFact, target, opera
 	if target == "" || operand == "" {
 		return false, false
 	}
+	// A rooted path without a drive is interpreted by PowerShell on the
+	// current Windows drive. Only the launched POSIX shell uses MSYS mounts.
+	// An equal basename may still denote the launched file, but cannot
+	// certify the bytes PowerShell wrote there.
+	spelled := strings.ReplaceAll(target, `\`, "/")
+	if strings.HasPrefix(spelled, "/") && !strings.HasPrefix(spelled, "//") {
+		return powerShellPOSIXSameBase(target, operand), false
+	}
 	if !powerShellPOSIXRelativeScript(target) {
 		match = powerShellPOSIXSameScript(target, operand, facts.CWD)
 		return match, match
@@ -447,9 +455,10 @@ func powerShellPOSIXCmdletWrite(command CommandFact, program string) (target, va
 				modeled = false
 			}
 			canonical := key
-			if canonical == "-noc" {
+			switch canonical {
+			case "-noc":
 				canonical = "-noclobber"
-			} else if canonical == "-app" {
+			case "-app":
 				canonical = "-append"
 			}
 			if seenSwitch[canonical] {
@@ -474,15 +483,18 @@ func powerShellPOSIXSameScript(a, b, cwd string) bool {
 	if a == "" || b == "" {
 		return false
 	}
-	normalize := func(value string) string {
-		value = strings.ReplaceAll(strings.ToLower(MSYSDrivePath(value)), `\`, "/")
+	normalize := func(value string, posix bool) string {
+		if posix {
+			value = MSYSDrivePath(value)
+		}
+		value = strings.ReplaceAll(strings.ToLower(value), `\`, "/")
 		if !strings.HasPrefix(value, "/") && (len(value) < 2 || value[1] != ':') {
-			base := strings.ReplaceAll(strings.ToLower(MSYSDrivePath(cwd)), `\`, "/")
+			base := strings.ReplaceAll(strings.ToLower(cwd), `\`, "/")
 			if strings.HasPrefix(base, "/") || len(base) >= 2 && base[1] == ':' {
 				value = path.Join(base, value)
 			}
 		}
 		return path.Clean(value)
 	}
-	return normalize(a) == normalize(b)
+	return normalize(a, false) == normalize(b, true)
 }
