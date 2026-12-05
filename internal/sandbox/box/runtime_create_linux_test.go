@@ -16,6 +16,10 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
+func preparedFixtureRender(boxLayout) (compile.Rendered, error) {
+	return compile.Rendered{TOML: "name = 'test'\n", Policy: "permit true\n"}, nil
+}
+
 func TestBoxPreparedCreatePublishesPrivateInputsBeforeOwnedScope(t *testing.T) {
 	store := testRecordStore(t)
 	r, err := New(Options{DataDir: store.dataDir,
@@ -52,8 +56,7 @@ func TestBoxPreparedCreatePublishesPrivateInputsBeforeOwnedScope(t *testing.T) {
 		}
 		return "0123456789abcdef0123456789abcdef", done, nil
 	}
-	view, err := r.createPrepared(context.Background(), rec,
-		compile.Rendered{TOML: "name = 'test'\n", Policy: "permit true\n"},
+	view, err := r.createPrepared(context.Background(), rec, preparedFixtureRender,
 		map[string]string{"ANTHROPIC_API_KEY": "fixture-value"})
 	if err != nil || view == nil || view.Phase != "ready" || view.ID != rec.ID {
 		t.Fatalf("prepared Box create did not become ready: %+v, %v", view, err)
@@ -74,7 +77,7 @@ func TestBoxPreparedCreateKeepsFailedPublicationHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := testRecord("alpha", "bx-000000000021")
-	if _, err := r.createPrepared(context.Background(), rec, compile.Rendered{}, nil); !sandboxapi.IsCode(err, sandboxapi.CodeInvalid) {
+	if _, err := r.createPrepared(context.Background(), rec, nil, nil); !sandboxapi.IsCode(err, sandboxapi.CodeInvalid) {
 		t.Fatalf("empty launch input = %v", err)
 	}
 	if r.records[rec.Name] != nil {
@@ -82,8 +85,7 @@ func TestBoxPreparedCreateKeepsFailedPublicationHeld(t *testing.T) {
 	}
 	// This valid-looking pair reaches the private layout, but the missing
 	// audited credential values refuse before any scope can start.
-	if _, err := r.createPrepared(context.Background(), rec,
-		compile.Rendered{TOML: "name = 'test'\n", Policy: "permit true\n"},
+	if _, err := r.createPrepared(context.Background(), rec, preparedFixtureRender,
 		map[string]string{"BAD-NAME": "value"}); err == nil {
 		t.Fatal("invalid credential plan started Box")
 	}
@@ -94,8 +96,7 @@ func TestBoxPreparedCreateKeepsFailedPublicationHeld(t *testing.T) {
 		t.Fatalf("failed credential plan left a capability: %v", err)
 	}
 	other := testRecord("beta", "bx-000000000022")
-	if _, err := r.createPrepared(context.Background(), other,
-		compile.Rendered{TOML: "name = 'test'\n", Policy: "permit true\n"},
+	if _, err := r.createPrepared(context.Background(), other, preparedFixtureRender,
 		map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}); err == nil {
 		t.Fatal("missing installed Box binary started a scope")
 	}
@@ -105,10 +106,32 @@ func TestBoxPreparedCreateKeepsFailedPublicationHeld(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(r.boxRoot, other.ID, "private", "helper.cred")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("failed scope preparation left a capability: %v", err)
 	}
+	r.mu.Lock()
+	unavailable := r.unavailable
+	r.mu.Unlock()
+	if unavailable {
+		t.Fatal("ordinary credential cleanup made every Box name unavailable")
+	}
 	r.secretMu.Lock()
 	_, active := r.secrets[other.ID]
 	r.secretMu.Unlock()
 	if active {
 		t.Fatal("failed scope preparation left an active secret session")
+	}
+	third := testRecord("gamma", "bx-000000000023")
+	if _, err := r.createPrepared(context.Background(), third,
+		func(layout boxLayout) (compile.Rendered, error) {
+			if info, statErr := os.Lstat(layout.Private); statErr != nil || !info.IsDir() {
+				t.Fatal("policy compilation ran before private layout publication")
+			}
+			return compile.Rendered{}, errors.New("test policy refusal")
+		}, map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}); err == nil {
+		t.Fatal("policy compilation failure started Box")
+	}
+	if r.records[third.Name] == nil {
+		t.Fatal("policy compilation failure released its name")
+	}
+	if _, err := os.Lstat(filepath.Join(r.boxRoot, third.ID, "private", "helper.cred")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("policy compilation failure installed a capability: %v", err)
 	}
 }

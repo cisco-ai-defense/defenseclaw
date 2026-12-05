@@ -16,21 +16,30 @@ import (
 // createPrepared publishes a compiler-produced Box launch in recovery order.
 // The name stays held if any later step fails; only an owned scope with a
 // durable invocation can produce a ready response. The API Create path must
-// resolve admission and compile the launch before calling this transaction.
-func (r *Runtime) createPrepared(ctx context.Context, rec *record, rendered compile.Rendered,
+// resolve admission before calling this transaction; its render callback
+// compiles the launch against the reserved private layout.
+func (r *Runtime) createPrepared(ctx context.Context, rec *record, render func(boxLayout) (compile.Rendered, error),
 	credentials map[string]string) (*sandboxapi.Sandbox, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(rendered.TOML) == 0 || len(rendered.Policy) == 0 || len(credentials) == 0 {
+	if render == nil || len(credentials) == 0 {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "Box launch inputs are incomplete")
 	}
 	reserved, err := r.reserveCreatingRecord(rec)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := r.prepareLayout(reserved.ID); err != nil {
+	layout, err := r.prepareLayout(reserved.ID)
+	if err != nil {
 		return nil, err
+	}
+	rendered, err := render(layout)
+	if err != nil {
+		return nil, err
+	}
+	if len(rendered.TOML) == 0 || len(rendered.Policy) == 0 {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "Box policy compilation returned incomplete inputs")
 	}
 	if err := r.writeRendered(reserved.ID, rendered); err != nil {
 		return nil, err
