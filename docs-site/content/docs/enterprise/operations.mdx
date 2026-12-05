@@ -806,9 +806,11 @@ optional destination does not stop the local audit store or sibling destinations
 its retry resume.
 
 Before rollout, set `observability.defaults.redaction_profile` to `sensitive` or
-`strict` in the managed config. The default is `none`, which stores full content
-in local SQLite and can forward it to configured destinations. Review destination
-overrides as well: a route with `redaction_profile: none` can still send full content.
+`strict` in the managed config. The catalog default is `none`; managed installers
+may write `sensitive` explicitly. Check the effective plan before enrolling users.
+Without a stricter setting, full content stays in local SQLite and can reach
+configured destinations. Review bucket and destination overrides as well: a
+route with `redaction_profile: none` can still send full content.
 
 Managed gateways export metrics with cumulative temporality by default. Set
 `observability.metric_policy.temporality: delta` explicitly if your collector
