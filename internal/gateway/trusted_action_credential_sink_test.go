@@ -14,6 +14,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	privatekeyfixture "github.com/defenseclaw/defenseclaw/internal/secretshape/testfixture"
 )
 
 // disposition names what the call's credential findings amount to.
@@ -203,6 +204,38 @@ func TestCriticalCredentialEditPreservingExistingLiteralIsAdvisory(t *testing.T)
 			}
 			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 				Input: actionfacts.Input{Tool: tc.tool, Args: raw}, LegacyText: string(raw),
+				Connector: tc.connector, ActionMode: true, EnforcementCapable: true,
+			})
+			if got := credentialDispositionOf(findings); got != tc.want {
+				t.Fatalf("disposition = %s, want %s: %+v", got, tc.want, findings)
+			}
+		})
+	}
+}
+
+func TestCriticalCredentialEditRotatingPrivateKeyBlocks(t *testing.T) {
+	oldKey := syntheticPrivateKeyPEM("RSA PRIVATE KEY")
+	newKey := strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n")
+	for _, tc := range []struct {
+		name, connector string
+		old, next       string
+		want            credentialDisposition
+	}{
+		{"opencode unchanged key", "opencode", oldKey + "\nDEBUG=0", oldKey + "\nDEBUG=1", credAlert},
+		{"opencode rotated key", "opencode", oldKey, newKey, credBlock},
+		{"copilot rotated key", "copilot", oldKey, newKey, credBlock},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := map[string]any{"filePath": "/work/deploy.pem", "oldString": tc.old, "newString": tc.next}
+			if tc.connector == "copilot" {
+				args = map[string]any{"path": "/work/deploy.pem", "old_str": tc.old, "new_str": tc.next}
+			}
+			raw, err := json.Marshal(args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "edit", Args: raw}, LegacyText: string(raw),
 				Connector: tc.connector, ActionMode: true, EnforcementCapable: true,
 			})
 			if got := credentialDispositionOf(findings); got != tc.want {

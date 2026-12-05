@@ -157,6 +157,21 @@ func trustedActionAddedFileLines(old, next string) string {
 		}
 		added = append(added, line)
 	}
+	// A private key is a block: changing its body writes a new credential
+	// even when the BEGIN and END lines are unchanged context. Keep complete
+	// changed blocks together so the private-key rule can recognize them.
+	if strings.Contains(next, "PRIVATE KEY-----") {
+		seen := make(map[string]bool)
+		for _, block := range alignmentPrivateKeyRe.FindAllString(next, -1) {
+			if !strings.Contains(block, "-----END ") || seen[block] {
+				continue
+			}
+			seen[block] = true
+			for copies := strings.Count(next, block) - strings.Count(old, block); copies > 0; copies-- {
+				added = append(added, block)
+			}
+		}
+	}
 	return strings.Join(added, "\n")
 }
 
