@@ -1133,8 +1133,9 @@ func (s *Sidecar) observeObservabilityV8Delivery(transition delivery.HealthTrans
 		}
 	}
 	failed := transition.Current == delivery.HealthFailing
-	recovered := transition.Current == delivery.HealthHealthy && transition.Reason == delivery.HealthReasonRecovered
-	if failed || recovered {
+	healthy := transition.Current == delivery.HealthHealthy
+	recovered := healthy && transition.Reason == delivery.HealthReasonRecovered
+	if failed || healthy {
 		key := deliveryOutageKey{transition.Destination, transition.Signal, transition.Generation}
 		s.deliveryOutageMu.Lock()
 		if s.deliveryOutages == nil {
@@ -1163,6 +1164,9 @@ func (s *Sidecar) observeObservabilityV8Delivery(transition delivery.HealthTrans
 			delete(s.deliveryOutages, key)
 		}
 		s.deliveryOutageMu.Unlock()
+		if !failed && !recovered {
+			return
+		}
 		if err := s.persistObservabilityV8DeliveryTransition(transition, repeats); err != nil && failed {
 			// A failed local write must not suppress the next failure attempt.
 			s.deliveryOutageMu.Lock()

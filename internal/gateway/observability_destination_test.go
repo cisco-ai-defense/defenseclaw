@@ -381,6 +381,38 @@ func TestDeliveryFailureAndRecoveryPersistLocallyWithoutFanout(t *testing.T) {
 	}
 }
 
+func TestDeliveryHealthyTransitionResetsOutageWithoutRestoredRow(t *testing.T) {
+	fixture := newDestinationTestRuntimeFixture(t, true, true)
+	sidecar := &Sidecar{observabilityV8: fixture.runtime, health: NewSidecarHealth()}
+	generation := fixture.runtime.Active().Generation()
+	start := time.Date(2026, 8, 20, 20, 0, 0, 0, time.UTC)
+	transition := delivery.HealthTransition{
+		Destination: "must-not-export", Generation: generation, Signal: string(observability.SignalLogs),
+		Previous: delivery.HealthHealthy, Current: delivery.HealthFailing,
+		Reason: delivery.HealthReasonDeliveryFailed, FailureCode: delivery.FailureCodeProjectionInvalid,
+		OccurredAt: start,
+	}
+	sidecar.observeObservabilityV8Delivery(transition)
+	transition.Previous, transition.Current, transition.Reason = delivery.HealthFailing, delivery.HealthHealthy, delivery.HealthReasonActivated
+	transition.OccurredAt = start.Add(time.Second)
+	sidecar.observeObservabilityV8Delivery(transition)
+	transition.Previous, transition.Current, transition.Reason = delivery.HealthHealthy, delivery.HealthFailing, delivery.HealthReasonDeliveryFailed
+	transition.OccurredAt = start.Add(2 * time.Second)
+	sidecar.observeObservabilityV8Delivery(transition)
+	database, err := sql.Open("sqlite", fixture.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	var count int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action = ?`, sidecarDeliveryHealthAction).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("failure rows after healthy transition=%d, want 2", count)
+	}
+}
+
 func newDestinationTestRuntimeFixture(
 	t *testing.T,
 	collectCompliance bool,
