@@ -1839,6 +1839,44 @@ def test_a_downgrade_refuses_when_the_check_cannot_load_and_config_exists(
     assert "Cannot check older connector downgrade safety" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("ancestor", [False, True])
+def test_a_downgrade_refuses_broken_config_links_when_the_check_cannot_load(
+    home: Path, execs: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], ancestor: bool,
+) -> None:
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.6")
+    monkeypatch.setitem(sys.modules, "defenseclaw.migrations", None)
+    config = home / "config.yaml"
+    if ancestor:
+        parent = tmp_path / "broken-parent"
+        parent.symlink_to(tmp_path / "missing-parent", target_is_directory=True)
+        config = parent / "config.yaml"
+        monkeypatch.setenv("DEFENSECLAW_CONFIG", str(config))
+    else:
+        config.symlink_to(tmp_path / "missing-config")
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, "1.0.5")))
+
+    assert upgrade_shim.run(["upgrade", "--version", "1.0.5", "--yes"]) == 1
+    assert execs == []
+    assert "broken link" in capsys.readouterr().err
+
+
+def test_a_downgrade_refuses_box_state_when_the_check_cannot_load(
+    home: Path, execs: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.6")
+    monkeypatch.setitem(sys.modules, "defenseclaw.migrations", None)
+    root = home / "sandbox" / "box"
+    root.mkdir(parents=True)
+    (root / "existing").mkdir()
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, "1.0.5")))
+
+    assert upgrade_shim.run(["upgrade", "--version", "1.0.5", "--yes"]) == 1
+    assert execs == []
+    assert "Box state may remain" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(("installed", "target"), [("1.0.3", "1.0.4"), ("1.0.4", "1.0.3")])
 def test_upgrade_keeps_keys_the_target_release_has(
     home: Path, execs: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed: str, target: str

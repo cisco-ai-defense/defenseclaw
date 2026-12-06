@@ -803,6 +803,11 @@ def _box_recovery_preflight(data_dir: str, config_path: str, version: str) -> No
     candidates.append((config_path, os.path.realpath(os.path.expanduser(config_path)) != default_config))
     configs: dict[str, tuple[str, bool]] = {}
     for path, required in candidates:
+        if _recovery_path_has_dangling_link(path):
+            raise ShimError(
+                "Box or connector configuration cannot be checked through a broken link; nothing was changed. "
+                "Repair or reinstall this release, then retry."
+            )
         physical = os.path.realpath(os.path.expanduser(path))
         old = configs.get(physical)
         configs[physical] = (path, required or old is not None and old[1])
@@ -822,6 +827,8 @@ def _screen_box_recovery_config(config_path: str, required: bool) -> bool:
         with open(os.path.expanduser(config_path), "rb") as stream:
             raw = stream.read((1 << 20) + 1)
     except FileNotFoundError as exc:
+        if _recovery_path_has_dangling_link(config_path):
+            raise ShimError("Box or connector configuration cannot be checked through a broken link.") from exc
         if required:
             raise ShimError(
                 "Box configuration cannot be checked; the selected file is missing. Repair this release first."
@@ -851,6 +858,18 @@ def _screen_box_recovery_config(config_path: str, required: bool) -> bool:
             "Repair or reinstall this release, then retry."
         )
     return True
+
+
+def _recovery_path_has_dangling_link(path: str) -> bool:
+    """Detect a broken final link or ancestor before treating missing config as absent."""
+    current = os.path.abspath(os.path.expanduser(path))
+    while True:
+        if os.path.islink(current) and not os.path.exists(os.path.realpath(current)):
+            return True
+        parent = os.path.dirname(current)
+        if parent == current:
+            return False
+        current = parent
 
 
 def _yaml_decoded_probe(source: str) -> str:
