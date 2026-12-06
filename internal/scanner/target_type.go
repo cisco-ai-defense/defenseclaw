@@ -112,7 +112,7 @@ func NormalizeVerdictEnum(verdict string) string {
 	switch strings.ToLower(strings.TrimSpace(verdict)) {
 	case "clean", "pass", "ok", "success":
 		return "clean"
-	case "warn", "warning", "medium", "low":
+	case "warn", "warning", "alert", "confirm", "medium", "low":
 		return "warn"
 	case "block", "blocked", "fail", "failed", "critical", "high", "reject", "rejected":
 		return "block"

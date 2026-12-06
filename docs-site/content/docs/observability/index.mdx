@@ -25,6 +25,12 @@ DefenseClaw collects each event once and builds one record from it. Log records 
   <Card title="Redact before export" href="/docs/observability/redaction#redact-before-export" description="Pick a redaction profile for each destination." />
 </Cards>
 
+For managed and enterprise rollout, set `observability.defaults.redaction_profile` to
+`sensitive` or `strict` before enrolling users. The catalog default is `none`;
+installers may write a stricter value. Check the effective plan and any bucket or
+destination overrides. A route set to `none` keeps full content in local history
+and can forward it to a destination.
+
 ## How it works
 
 - **Buckets.** Every record belongs to one of 14 [buckets](#buckets), such as `security.finding`, `enforcement.action` or `model.io`. You can turn off collection per bucket.

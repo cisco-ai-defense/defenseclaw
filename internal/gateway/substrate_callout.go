@@ -169,12 +169,7 @@ func (a *APIServer) substrateMCPToolVerdict(ctx context.Context, reg registry.Re
 	if tv == nil {
 		return out
 	}
-	action := strings.ToLower(tv.Action)
-	if action == "" || action == "allow" || action == "alert" {
-		if strings.EqualFold(tv.RawAction, "block") {
-			action = "block" // observe mode never relaxes a sandboxed call
-		}
-	}
+	action := substrateMCPEnforcedAction(tv)
 	switch action {
 	case "block":
 		out.Verdict = "deny"
@@ -188,6 +183,20 @@ func (a *APIServer) substrateMCPToolVerdict(ctx context.Context, reg registry.Re
 	}
 	out.Source, out.Reason, out.Severity, out.Findings = "tool_rules", tv.Reason, tv.Severity, tv.Findings
 	return out
+}
+
+func substrateMCPEnforcedAction(tv *ToolInspectVerdict) string {
+	action := strings.ToLower(tv.Action)
+	if action == "" || action == "allow" || action == "alert" {
+		// A sandbox still enforces a block hidden by gateway observe mode.
+		// An observing member of a multi-profile meet cannot make the sandbox
+		// refuse a call the meet allowed.
+		if strings.EqualFold(tv.RawAction, "block") &&
+			!strings.EqualFold(tv.profileMeetRawAction, "block") {
+			action = "block"
+		}
+	}
+	return action
 }
 
 // substrateAssetDenies is an asset decision that holds the call in action

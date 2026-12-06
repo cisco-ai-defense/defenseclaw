@@ -223,6 +223,7 @@ defenseclaw = [
     "_data/local_observability_stack/loki/*.yaml",
     "_data/local_observability_stack/tempo/*.yaml",
     "_data/local_observability_stack/grafana/dashboards/*.json",
+    "_data/local_observability_stack/grafana/canonical-metric-labels.json",
     "_data/local_observability_stack/grafana/provisioning/dashboards/*.yml",
     "_data/local_observability_stack/grafana/provisioning/datasources/*.yml",
     "_data/splunk_o11y_dashboards/*.md",

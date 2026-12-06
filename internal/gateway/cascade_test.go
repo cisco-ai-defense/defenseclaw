@@ -17,15 +17,19 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
@@ -380,6 +384,37 @@ func TestCascadeHookPathPolicy(t *testing.T) {
 	allow.scannerCfg.Guardrail.Cascade.Policy.Lowest = "allow"
 	if got := run(allow, write); got.Action != "allow" && got.Action != "alert" {
 		t.Fatalf("lowest allow: %s", got.Action)
+	}
+}
+
+func TestCascadeInspectToolRawActionFollowsPolicyDowngrade(t *testing.T) {
+	root := t.TempDir()
+	writeActiveAgentTestFile(t, root, "CLAUDE.md")
+	args := json.RawMessage(`{"command":"printf changed >> CLAUDE.md"}`)
+	ctx := withAuthenticatedHookConnector(
+		instructionResolvedWriteContext(t, root, "Bash", map[string]interface{}{"command": "printf changed >> CLAUDE.md"}),
+		"claudecode")
+	api := cascadeModuleConfig(t, "default", cascadeTestModule, "")
+	api.inspectToolScanTimeout = 30 * time.Second
+	body, err := json.Marshal(ToolInspectRequest{Tool: "Bash", Args: args, Connector: "claudecode"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/inspect/tool", bytes.NewReader(body)).WithContext(ctx)
+	api.handleInspectTool(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("inspect status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var got ToolInspectVerdict
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Action != guardrailActionAlert && got.Action != guardrailActionAllow {
+		t.Fatalf("policy did not downgrade: %+v", got)
+	}
+	if got.RawAction != got.Action || got.WouldBlock {
+		t.Fatalf("inspect raw action stayed stale after downgrade: %+v", got)
 	}
 }
 

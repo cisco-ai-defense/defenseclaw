@@ -19,6 +19,8 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -243,6 +245,77 @@ func TestLogConnectorHookAuditEnvelope_PersistsStructuredPayload(t *testing.T) {
 	}
 	if _, repeated := got.Structured["rule_pack_dir"]; repeated || strings.Contains(got.Details, "alice@corp.example") {
 		t.Fatalf("rule-pack directory repeated in the envelope text: %#v / %q", got.Structured, got.Details)
+	}
+}
+
+func TestConnectorHookAuditCarriesResolvedPolicyIdentity(t *testing.T) {
+	store, logger := testStoreAndLogger(t)
+	api := &APIServer{store: store, logger: logger}
+	ctx := withPinnedGeneration(context.Background(), &Generation{
+		N: 7, Config: &config.Config{}, Digest: "sha256-policy",
+	})
+	if err := api.logConnectorHookAuditEnvelope(ctx, HookAuditEnvelope{
+		Connector: "codex", Event: "PreToolUse", Result: "ok",
+		ProfileName: "contractor", ProfileMatch: "group", ProfileMatchedGroup: "contractors",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := store.ListEvents(10)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("events=%d err=%v", len(events), err)
+	}
+	got := events[0]
+	if got.PolicyID != "sha256-policy" || got.Structured["defenseclaw.policy.id"] != "sha256-policy" ||
+		got.Structured["defenseclaw.guardrail.profile.name"] != "contractor" ||
+		got.Structured["defenseclaw.guardrail.profile.matched_group"] != "contractors" ||
+		got.Structured["defenseclaw.policy.effective.digest"] != "sha256-policy" ||
+		got.Structured["defenseclaw.policy.generation"] != float64(7) {
+		t.Fatalf("policy identity not persisted: column=%q structured=%v", got.PolicyID, got.Structured)
+	}
+}
+
+func TestConnectorHookAuditPolicyIDIgnoresCallerHeader(t *testing.T) {
+	for _, tc := range []struct {
+		name, header, digest, want string
+	}{
+		{name: "header-free", digest: "sha256:trusted-policy", want: "sha256:trusted-policy"},
+		{name: "spoofed-header", header: "caller-policy", digest: "sha256:trusted-policy", want: "sha256:trusted-policy"},
+		{name: "no-generation", header: "caller-policy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, logger := testStoreAndLogger(t)
+			api := &APIServer{store: store, logger: logger}
+			var auditErr error
+			handler := CorrelationMiddleware(nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				auditErr = api.logConnectorHookAuditEnvelope(r.Context(), HookAuditEnvelope{
+					Connector: "codex", Event: "PreToolUse", Result: "ok",
+				})
+			}))
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/hook", nil)
+			if tc.header != "" {
+				req.Header.Set(PolicyIDHeader, tc.header)
+			}
+			if tc.digest != "" {
+				req = req.WithContext(withPinnedGeneration(req.Context(), &Generation{
+					N: 7, Config: &config.Config{}, Digest: tc.digest,
+				}))
+			}
+			handler.ServeHTTP(httptest.NewRecorder(), req)
+			if auditErr != nil {
+				t.Fatal(auditErr)
+			}
+			events, err := store.ListEvents(1)
+			if err != nil || len(events) != 1 {
+				t.Fatalf("events=%d err=%v", len(events), err)
+			}
+			if got := events[0].PolicyID; got != tc.want {
+				t.Fatalf("policy_id=%q, want trusted %q", got, tc.want)
+			}
+			if got, exists := events[0].Structured["defenseclaw.policy.id"]; exists != (tc.want != "") ||
+				(tc.want != "" && got != tc.want) {
+				t.Fatalf("structured policy id=%v exists=%t, want %q", got, exists, tc.want)
+			}
+		})
 	}
 }
 

@@ -220,6 +220,16 @@ func TestScanV8FailureUsesFailedFamilyWithoutInventingFindingStatus(t *testing.T
 	}
 }
 
+func TestScanV8MatchedFindingNeverReportsClean(t *testing.T) {
+	result := &scanner.ScanResult{Findings: []scanner.Finding{{Severity: scanner.SeverityHigh}}}
+	for _, source := range []string{"", "alert", "confirm", "clean"} {
+		got := scanner.NormalizeVerdictEnum(scanV8Verdict(result, source))
+		if got != "warn" {
+			t.Errorf("source %q: verdict %q, want warn", source, got)
+		}
+	}
+}
+
 func TestScanV8ErrorSummaryIsOnePrintableLine(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, want string

@@ -183,8 +183,8 @@ type ToolInspectRequest struct {
 //   - RawAction preserves what the rule scanner would have decided
 //     before the mode downgrade, so audit, OTel, and dashboards can
 //     still see the latent verdict.
-//   - WouldBlock=true means rawAction was "block" but mode≠"action"
-//     suppressed the kill switch. Operators reading the response can
+//   - WouldBlock=true means a block was suppressed by observe mode or by
+//     an observing member of a profile meet. Operators reading the response can
 //     surface "we would have blocked this" without actually killing
 //     the agent's request.
 //
@@ -192,16 +192,19 @@ type ToolInspectRequest struct {
 // and claude-code hook responses use so a future generic inspect
 // hook script can read .raw_action / .would_block uniformly.
 type ToolInspectVerdict struct {
-	Action            string        `json:"action"`
-	RawAction         string        `json:"raw_action,omitempty"`
-	Severity          string        `json:"severity"`
-	Confidence        float64       `json:"confidence"`
-	Reason            string        `json:"reason"`
-	Findings          []string      `json:"findings"`
-	DetailedFindings  []RuleFinding `json:"detailed_findings,omitempty"`
-	Mode              string        `json:"mode"`
-	WouldBlock        bool          `json:"would_block,omitempty"`
-	ApprovalTimeoutMS int           `json:"approval_timeout_ms,omitempty"`
+	Action    string `json:"action"`
+	RawAction string `json:"raw_action,omitempty"`
+	// profileMeetRawAction is the one pre-downgrade action hooks must keep
+	// after the observing-member meet. RawAction can be stale after later lanes.
+	profileMeetRawAction string
+	Severity             string        `json:"severity"`
+	Confidence           float64       `json:"confidence"`
+	Reason               string        `json:"reason"`
+	Findings             []string      `json:"findings"`
+	DetailedFindings     []RuleFinding `json:"detailed_findings,omitempty"`
+	Mode                 string        `json:"mode"`
+	WouldBlock           bool          `json:"would_block,omitempty"`
+	ApprovalTimeoutMS    int           `json:"approval_timeout_ms,omitempty"`
 	// RedactionEnabled carries the cloud-controlled per-inspection
 	// redaction directive from the AID lane through the hook-side
 	// merge so the evaluate* callers can stamp it onto the request
@@ -324,7 +327,12 @@ func (v *ToolInspectVerdict) applyMode(mode string) {
 		mode = "observe"
 	}
 	v.Mode = mode
-	v.RawAction = v.Action
+	// RawAction may have been stamped before a later cascade decision.
+	// Only the observing-member exception survives to the final mode map.
+	v.RawAction = strongerGuardrailAction(v.Action, v.profileMeetRawAction)
+	if v.RawAction == guardrailActionBlock && v.Action != guardrailActionBlock {
+		v.WouldBlock = true
+	}
 	if mode == "action" {
 		return
 	}
@@ -1560,7 +1568,7 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 		severity, _ := aggregateCodeGuardSeverity(cgFindings, HighestSeverity(ruleFindings), "NONE")
 		confidence := highestInspectConfidence(ruleFindings, cgFindings, severity)
 
-		runtimeAction, floorConfirm := profileMeetDecisionForFindings(
+		runtimeAction, floorConfirm, rawRuntimeAction := profileMeetDecisionWithRawForFindings(
 			ctx, a.decisionConfig(ctx), req.Connector, ruleFindings, true, false,
 		)
 		// CodeGuard's findings carry no member and apply to every member.
@@ -1572,6 +1580,7 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 				ctx, a.decisionConfig(ctx), req.Connector, codeGuardSeverity, true, false,
 			)
 			runtimeAction = strongerGuardrailAction(runtimeAction, codeGuardAction)
+			rawRuntimeAction = strongerGuardrailAction(rawRuntimeAction, codeGuardAction)
 			// A CodeGuard confirm or block is the levels' own.
 			floorConfirm = floorConfirm && codeGuardAction != guardrailActionConfirm && runtimeAction == guardrailActionConfirm
 		}
@@ -1597,15 +1606,21 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 			findingStrs = append(findingStrs, fmt.Sprintf("codeguard:%s:%s", cf.RuleID, cf.Title))
 		}
 
+		profileMeetRawAction := ""
+		if strongerGuardrailAction(runtimeAction, rawRuntimeAction) != runtimeAction {
+			profileMeetRawAction = rawRuntimeAction
+		}
 		verdict = &ToolInspectVerdict{
-			Action:           runtimeAction,
-			Severity:         severity,
-			Confidence:       confidence,
-			Reason:           fmt.Sprintf("matched: %s", strings.Join(reasons, ", ")),
-			Findings:         findingStrs,
-			DetailedFindings: append(ruleFindings, cgFindings...),
-			decisionConfirm:  floorConfirm,
-			floorConfirm:     floorConfirm,
+			Action:               runtimeAction,
+			RawAction:            rawRuntimeAction,
+			profileMeetRawAction: profileMeetRawAction,
+			Severity:             severity,
+			Confidence:           confidence,
+			Reason:               fmt.Sprintf("matched: %s", strings.Join(reasons, ", ")),
+			Findings:             findingStrs,
+			DetailedFindings:     append(ruleFindings, cgFindings...),
+			decisionConfirm:      floorConfirm,
+			floorConfirm:         floorConfirm,
 		}
 		detectionOnly := len(ruleFindings) > 0 && len(cgFindings) == 0
 		for _, finding := range ruleFindings {
@@ -2429,6 +2444,7 @@ func clampSourceScopeVerdict(verdict *ToolInspectVerdict) {
 		!strings.EqualFold(strings.TrimSpace(verdict.Action), guardrailActionAllow)
 	verdict.Action = guardrailActionAllow
 	verdict.RawAction = ""
+	verdict.profileMeetRawAction = ""
 	verdict.WouldBlock = false
 	verdict.ApprovalTimeoutMS = 0
 	// Source-only content is never enforceable. Do not let a cloud block
