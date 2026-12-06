@@ -50,7 +50,7 @@ func TestBoxDataRootJunctionCannotHideBinaryOverlap(t *testing.T) {
 	if err := check(alias, privateUnderRoot); err != nil {
 		t.Fatalf("ordinary state under linked data root was refused: %v", err)
 	}
-	if err := check(dataRoot, alias); err == nil || !strings.Contains(err.Error(), "junction") {
+	if err := check(dataRoot, alias); err == nil || !strings.Contains(err.Error(), "reparse point in path:") {
 		t.Fatalf("Box state root through a junction = %v", err)
 	}
 }
@@ -72,9 +72,50 @@ func TestBoxDataRootSubstCannotHideBinaryOverlap(t *testing.T) {
 	if err := check(dataRoot, boxDrive+`\`); err == nil || !strings.Contains(err.Error(), "overlap the Box binary directory") {
 		t.Fatalf("Box binary overlap through state drive = %v", err)
 	}
+	child := filepath.Join(boxBin, "child")
+	if err := os.Mkdir(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(dataRoot, boxDrive+`\child`); err == nil || !strings.Contains(err.Error(), "overlap the Box binary directory") {
+		t.Fatalf("Box binary overlap through state drive descendant = %v", err)
+	}
 	dataDrive := boxConfigSubst(t, dataRoot)
 	if err := check(dataDrive+`\`, boxBin); err == nil || !strings.Contains(err.Error(), "overlap the Box binary directory") {
 		t.Fatalf("Box binary overlap through data drive = %v", err)
+	}
+	sandboxDrive := boxConfigSubst(t, filepath.Join(dataRoot, "sandbox"))
+	if err := check(dataRoot, sandboxDrive+`\`); err == nil || !strings.Contains(err.Error(), "overlap the Box binary directory") {
+		t.Fatalf("Box binary overlap through sandbox drive = %v", err)
+	}
+}
+
+func TestBoxDataRootResolvesExistingAncestorAndSandboxJunction(t *testing.T) {
+	base := testenv.PrivateTempDir(t)
+	check := func(dataDir, boxDir string) error {
+		cfg := DefaultConfig()
+		cfg.DataDir = dataDir
+		cfg.Sandbox.Box.DataDir = boxDir
+		return cfg.validateBoxDataDir()
+	}
+	physical := filepath.Join(base, "physical")
+	if err := os.Mkdir(physical, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "alias")
+	boxConfigJunction(t, alias, physical)
+	if err := check(filepath.Join(alias, "missing"), physical); err == nil || !strings.Contains(err.Error(), "overlap the Box binary directory") {
+		t.Fatalf("Box binary overlap under missing data-root suffix = %v", err)
+	}
+	dataRoot := filepath.Join(base, "data")
+	target := filepath.Join(base, "sandbox-target")
+	for _, dir := range []string{dataRoot, target} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	boxConfigJunction(t, filepath.Join(dataRoot, "sandbox"), target)
+	if err := check(dataRoot, target); err == nil || !strings.Contains(err.Error(), "overlap the Box binary directory") {
+		t.Fatalf("Box binary overlap through sandbox junction = %v", err)
 	}
 }
 
