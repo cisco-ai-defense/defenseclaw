@@ -513,8 +513,18 @@ func TestHomeSpelledAuthorizedKeysWriteBlocks(t *testing.T) {
 			Input: input, LegacyText: string(args), Connector: connector,
 			EnforcementCapable: true,
 		})
+		write := test.write
+		if runtime.GOOS == "windows" {
+			// These rows use synthetic POSIX roots. On native Windows their
+			// destinations cannot be resolved to a file identity, so the
+			// conservative unknown-path block matches the clean base.
+			switch test.name {
+			case "node write data path", "node append log text", "mention", "echo path to report":
+				write = true
+			}
+		}
 		wantAction := guardrailActionAllow
-		if test.write {
+		if write {
 			wantAction = guardrailActionBlock
 		}
 		if got := buildVerdict(findings, "tool_call").Action; got != wantAction {
