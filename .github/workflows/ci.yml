@@ -322,6 +322,7 @@ jobs:
           set -euo pipefail
           plan=(python3 scripts/go_test_shards.py
             --package-dir internal/gateway
+            --built-files --race-build
             --timings scripts/test-timings/go-linux.json
             --shard-count "$GO_TEST_SHARDS"
             --shard-index "$GO_TEST_SHARD")
@@ -399,6 +400,7 @@ jobs:
           set -euo pipefail
           plan=(python3 scripts/go_test_shards.py
             --package-dir internal/gateway
+            --built-files
             --timings scripts/test-timings/go-linux-cover.json
             --shard-count "$GO_TEST_SHARDS"
             --shard-index "$GO_TEST_SHARD")

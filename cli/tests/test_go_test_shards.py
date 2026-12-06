@@ -13,6 +13,7 @@ import scripts.go_test_shards as go_test_shards
 from scripts.go_test_shards import (
     MAX_RUN_PATTERN_CHARS,
     bounded_regexes,
+    built_test_files,
     check_exact_cover,
     discover_test_files,
     match_test_files,
@@ -51,6 +52,41 @@ def test_go_test_file_shards_are_deterministic_and_exhaustive(tmp_path: Path) ->
     ]
     assert set(first[0]).isdisjoint(first[1])
     assert {"TestLargeA", "TestLargeB"} in (set(first[0]), set(first[1]))
+
+
+def test_go_shard_discovery_excludes_package_setup_and_non_tests(tmp_path: Path) -> None:
+    (tmp_path / "sample_test.go").write_text(
+        "package sample\n"
+        "func TestMain(m *testing.M) {}\n"
+        "func Testhelper(t *testing.T) {}\n"
+        "func TestReal(t *testing.T) {}\n",
+        encoding="utf-8",
+    )
+    assert discover_test_files(tmp_path) == [(tmp_path / "sample_test.go", ("TestReal",))]
+
+
+def test_go_race_shard_uses_race_build_files() -> None:
+    root = Path(__file__).resolve().parents[2]
+    package = root / "internal/gateway"
+    files = [
+        (package / "gap0515_race_on_test.go", ("TestMarkerOn",)),
+        (package / "gap0515_race_off_test.go", ("TestMarkerOff",)),
+    ]
+    built = {path.name for path, _ in built_test_files(files, package, race=True)}
+    assert "gap0515_race_on_test.go" in built
+    assert "gap0515_race_off_test.go" not in built
+
+
+def test_hosted_gateway_plans_use_the_built_file_set() -> None:
+    root = Path(__file__).resolve().parents[2]
+    workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    for job_name, expected in (
+        ("go-test-gateway", "--built-files --race-build"),
+        ("go-test-gateway-coverage", "--built-files"),
+    ):
+        steps = workflow["jobs"][job_name]["steps"]
+        run = next(step["run"] for step in steps if "plan=(python3 scripts/go_test_shards.py" in step.get("run", ""))
+        assert expected in run
 
 
 def test_go_test_shards_reject_invalid_count() -> None:
