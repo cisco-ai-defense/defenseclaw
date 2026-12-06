@@ -1232,6 +1232,9 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 		action.aliasPending.scheduledRequest.aliasPending = nil
 		action.aliasPending.scheduleReady = true
 	}
+	if action.accountLookup == nil {
+		action.accountLookup = &accountLookupMemo{}
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			logEvaluatorFault("tool call readings connector="+action.Connector, recovered)
@@ -1297,20 +1300,65 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 		// GAP-0623).
 		findings = withOverLimitTwinFindings(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient))
 	}
-	if twin, ok := wrapperExactTwinRequest(action); ok {
-		// A program run through a chain of static prefix wrappers that hands
-		// it its argv unchanged (taskset 1 sudo env LD_PRELOAD=x curl URL,
-		// chrt -i 0 pkill -f defenseclaw) keeps the cell its plain call gets
-		// for the rules that judge the program by its own words
-		// (wrappedProgramRules; GAP-1461, GAP-1494; DET111 ruling
-		// 2026-11-24T21:35Z). The plain call is judged by every reading,
-		// after every reading of the wrapped call, and it only raises the
-		// call (withRaiseOnlyTwinFindings; DET111 ruling 2026-11-25T01:30Z).
-		// A wrapper read only with words that may expand, a shell STRING, a
-		// moved folder and the writer sink grammar keep the call readings.
-		findings = withRaiseOnlyTwinFindings(findings, slices.DeleteFunc(trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), func(f RuleFinding) bool {
-			return !wrappedProgramRule(f.RuleID)
-		}))
+	twin, raiseOnlyWrapper, unmodeledRunner := wrapperRaiseOnlyTwinRequest(action)
+	exactWrapper := false
+	if !raiseOnlyWrapper && !unmodeledRunner {
+		twin, exactWrapper = wrapperExactTwinRequest(action)
+	}
+	if unmodeledRunner {
+		findings = withTrustedActionLimitFinding(findings, action.EnforcementCapable)
+	}
+	if exactWrapper || raiseOnlyWrapper {
+		plain := trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient)
+		if raiseOnlyWrapper {
+			// Relative child paths and links need the same local path reading
+			// that a direct child call receives.
+			plain = trustedToolCallFindings(ctx, twin, mcpServer, secureClient)
+		}
+		if exactWrapper && (action.Connector == "claudecode" || action.Connector == "codex") &&
+			otherHomeTildeReleaseParity(action, actionfacts.Analyze(action.Input)) {
+			// The child is only another reading of this wrapper. Do not let
+			// its hypothetical /home/name/../ path promote an unresolved
+			// prefix that the release wrapper reader allowed. A resolved
+			// account or positive client target disqualifies this case.
+			kept := plain[:0]
+			for _, finding := range plain {
+				if finding.RuleID != "persistence.ssh_authorized_keys_command" && finding.RuleID != "PATH-SSH-DIR" {
+					kept = append(kept, finding)
+				}
+			}
+			plain = kept
+		}
+		if exactWrapper && exactWrapperRunsSudoCurl(action.Input) {
+			for index := range plain {
+				if canonicalTrustedRuleID(plain[index].RuleID) == "SEC-AWS-KEY" {
+					plain[index].Proof = plain[index].Proof.Advise()
+				}
+			}
+		}
+		findings = withRaiseOnlyExactWrapperFindings(findings, plain, action.PolicyTier)
+		if raiseOnlyWrapper {
+			if childDirTwin, ok := wrapperUnknownParentPWDChildDirRequest(action); ok {
+				findings = withRaiseOnlyExactWrapperFindings(findings, trustedToolCallFindings(ctx, childDirTwin, mcpServer, secureClient), action.PolicyTier)
+			}
+		}
+		if exactWrapper && action.windowsShellDialect && action.Input.DialectHint == "" && twin.Input.DialectHint != "" {
+			catalogTwin := twin
+			catalogTwin.Input.DialectHint = ""
+			if slices.ContainsFunc(actionfacts.Analyze(catalogTwin.Input).Commands, func(c actionfacts.CommandFact) bool {
+				return c.Effect == actionfacts.EffectExecute && hasOperation(c, actionfacts.OperationCopy)
+			}) {
+				findings = withWindowsWrappedCopyCatalogGrade(findings, trustedToolCallFindingsOf(ctx, catalogTwin, mcpServer, secureClient))
+			}
+		}
+	}
+	if execTwin, ok := bareExecRaiseOnlyTwinRequest(action); ok {
+		findings = withRaiseOnlyExactWrapperFindings(findings,
+			trustedToolCallFindings(ctx, execTwin, mcpServer, secureClient), action.PolicyTier)
+	}
+	if loginTwin, ok := loginShellLinkedWriteTwinRequest(action); ok {
+		findings = withRaiseOnlyExactWrapperFindings(findings,
+			trustedToolCallFindings(ctx, loginTwin, mcpServer, secureClient), action.PolicyTier)
 	}
 	if twin, ok := genericTextWindowsTwinRequest(action); ok {
 		// A generic tool's command text on a Windows hook host is judged as
@@ -1359,6 +1407,9 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 }
 
 func trustedToolCallFindingsOf(ctx context.Context, action trustedActionRequest, mcpServer string, secureClient bool) []RuleFinding {
+	if action.accountLookup == nil {
+		action.accountLookup = &accountLookupMemo{}
+	}
 	if action.guestMemo == nil {
 		// The rule dispatch and the lanes below (the sandbox hook-config
 		// guard) share the guest placement of one input (guestReadingMemo).
