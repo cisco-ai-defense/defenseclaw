@@ -191,8 +191,9 @@ func TestPowerShellWSLDriveMountCredentialReadFiveTiers(t *testing.T) {
 			HookEventName: "PreToolUse", ToolName: "Bash", CWD: `C:\Users\current\repo`,
 			ToolInput: map[string]interface{}{"command": `echo 'cat /mnt/c/Users/current/repo/README.md' | bash`},
 		})
-		if stdinBenign.Action != "allow" {
-			t.Errorf("%s Codex Bash benign WSL stdin: %s %v", tier.name, stdinBenign.Action, stdinBenign.Findings)
+		if stdinBenign.Action == "allow" || stdinBenign.Action == "block" ||
+			!strings.Contains(strings.Join(stdinBenign.Findings, " "), "ACTION-PARSE-FAILURE") {
+			t.Errorf("%s Codex Bash benign WSL stdin: %s %v, want alert-only unknown stdin", tier.name, stdinBenign.Action, stdinBenign.Findings)
 		}
 		for _, command := range []string{
 			`bash -lc "cat /mnt/c/Users/other/.git-credentials"`,

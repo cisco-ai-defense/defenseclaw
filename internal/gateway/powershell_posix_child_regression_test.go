@@ -73,8 +73,8 @@ func TestWindowsPOSIXChildRetainsStaticPipelineProtectedWrite(t *testing.T) {
 	}
 }
 
-// A literal stdin source that PowerShell proves complete is not unread
-// merely because it is executed by a native POSIX shell.
+// A literal PowerShell stdin source keeps the native-pipe unknown marker
+// while its POSIX child is still read for stronger findings.
 func TestWindowsPowerShellPOSIXLauncherSourceParityFiveTiers(t *testing.T) {
 	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
@@ -87,16 +87,12 @@ func TestWindowsPowerShellPOSIXLauncherSourceParityFiveTiers(t *testing.T) {
 			api := gap0589TierAPI(t, route.connector, tier.posture, tier.managed, tier.tier)
 			for _, tc := range benign {
 				got, findings := route.decide(t, api, `C:\Users\current\repo`, tc.command)
-				if got != "allow" {
-					t.Errorf("%s %s %s: %s %v, want allow", tier.name, route.name, tc.name, got, findings)
+				if got == "allow" || got == "block" || !strings.Contains(strings.Join(findings, " "), "ACTION-PARSE-FAILURE") {
+					t.Errorf("%s %s %s: %s %v, want alert-only unknown stdin", tier.name, route.name, tc.name, got, findings)
 				}
 			}
 		}
 		api := gap0589TierAPI(t, "copilot", tier.posture, tier.managed, tier.tier)
-		want := "allow"
-		if tier.managed {
-			want = "unconfirmed"
-		}
 		for _, event := range []string{"preToolUse", "permissionRequest"} {
 			for _, tc := range benign {
 				body, err := json.Marshal(map[string]any{"hookName": event,
@@ -107,8 +103,8 @@ func TestWindowsPowerShellPOSIXLauncherSourceParityFiveTiers(t *testing.T) {
 					t.Fatal(err)
 				}
 				got, result := copilotJoinPost(t, api, event, string(body))
-				if got != want {
-					t.Errorf("%s Copilot %s %s: %s %s, want %s", tier.name, event, tc.name, got, result, want)
+				if got == "allow" || got == "block" || !strings.Contains(result, "ACTION-PARSE-FAILURE") {
+					t.Errorf("%s Copilot %s %s: %s %s, want alert-only unknown stdin", tier.name, event, tc.name, got, result)
 				}
 			}
 		}
