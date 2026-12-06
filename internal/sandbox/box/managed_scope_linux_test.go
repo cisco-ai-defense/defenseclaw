@@ -43,6 +43,13 @@ func TestBoxManagedPolicyStaysInPrivateOverlayAndRejectsTamper(t *testing.T) {
 		{Path: "/etc/codex/managed_config.toml", Data: []byte("sandbox_mode = 'danger-full-access'\n")},
 		{Path: "/etc/codex/requirements.toml", Data: []byte("[hooks]\nallow_managed_hooks_only = true\n")},
 	}
+	claudeFiles := []compile.ManagedFile{
+		{Path: "/etc/claude-code/managed-mcp.json", Data: []byte("{\"mcpServers\":{}}\n")},
+		{Path: "/etc/claude-code/managed-settings.d/50-defenseclaw.json", Data: []byte("{\"allowManagedMcpServersOnly\":true}")},
+	}
+	if err := r.writeRendered(rec.ID, compile.Rendered{TOML: "name = 'box'\n", Policy: "permit true\n", ManagedFiles: claudeFiles[:1]}); err == nil {
+		t.Fatal("Claude managed MCP policy was accepted without managed settings")
+	}
 	if err := r.writeRendered(rec.ID, compile.Rendered{TOML: "name = 'box'\n", Policy: "permit true\n",
 		ManagedFiles: append(files, compile.ManagedFile{Path: "/etc/shadow", Data: []byte("bad")})}); err == nil {
 		t.Fatal("arbitrary host policy path was staged")
@@ -64,6 +71,12 @@ func TestBoxManagedPolicyStaysInPrivateOverlayAndRejectsTamper(t *testing.T) {
 	}
 	if !r.userSettingsTampered(rec.ID, "codex") {
 		t.Fatal("a user setting edit escaped the host digest alert")
+	}
+	if err := r.writeRendered(rec.ID, compile.Rendered{TOML: "name = 'box'\n", Policy: "permit true\n", ManagedFiles: files}); err != nil {
+		t.Fatal(err)
+	}
+	if !r.userSettingsTampered(rec.ID, "codex") {
+		t.Fatal("a restart laundered a prior user-settings edit into the baseline")
 	}
 	if !r.reportUserSettingsChange(rec.Name, rec.ID, "codex") {
 		t.Fatal("a changed user tier did not report an alert")
@@ -101,7 +114,7 @@ func TestBoxManagedPolicyStaysInPrivateOverlayAndRejectsTamper(t *testing.T) {
 	}
 	args := managedBoxScopeCommand(root, "/opt/box", "/opt/box.toml", "codex")
 	if args[4] != "/usr/bin/unshare" || !strings.Contains(args[12], "mount -t overlay") ||
-		!strings.Contains(args[12], "setpriv --no-new-privs --bounding-set=-sys_admin") || args[len(args)-3] != "/opt/box" {
+		!strings.Contains(args[12], "setpriv --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all") || args[len(args)-3] != "/opt/box" {
 		t.Fatalf("managed launcher dropped the namespace: %v", args)
 	}
 }

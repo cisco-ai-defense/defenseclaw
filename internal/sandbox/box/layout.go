@@ -115,10 +115,11 @@ func (r *Runtime) writeRendered(id string, rendered compile.Rendered) error {
 	}
 	var userSum [sha256.Size]byte
 	if harness != "" {
-		userSum, err = trustedUserSettingsDigest(boxUserSettingsPath(base, harness))
-		if err != nil {
+		baseline, ok := boxUserSettingsBaseline(harness)
+		if !ok {
 			return errors.New("box layout: user settings baseline is unavailable")
 		}
+		userSum = sha256.Sum256(baseline)
 	}
 	for _, dir := range []string{r.boxRoot, base, privateDir} {
 		if !noLinkedComponents(dir) || safefile.ValidatePrivateDirectory(dir) != nil {
@@ -169,7 +170,7 @@ func managedPolicyHarness(seen map[string]bool) (string, error) {
 	switch {
 	case len(seen) == 0:
 		return "", nil
-	case len(seen) == 1 && seen["/etc/claude-code/managed-settings.d/50-defenseclaw.json"]:
+	case len(seen) == 2 && seen["/etc/claude-code/managed-settings.d/50-defenseclaw.json"] && seen["/etc/claude-code/managed-mcp.json"]:
 		return "claudecode", nil
 	case len(seen) == 2 && seen["/etc/codex/managed_config.toml"] && seen["/etc/codex/requirements.toml"]:
 		return "codex", nil
@@ -186,6 +187,19 @@ func boxUserSettingsPath(base, harness string) string {
 		return filepath.Join(base, "agent", "home", ".codex", "config.toml")
 	default:
 		return ""
+	}
+}
+
+// The baseline is the renderer's immutable initial document, not whatever
+// writable user file happens to be present when a session is restarted.
+func boxUserSettingsBaseline(harness string) ([]byte, bool) {
+	switch harness {
+	case "claudecode":
+		return []byte("{}\n"), true
+	case "codex":
+		return []byte("# Box user settings\n"), true
+	default:
+		return nil, false
 	}
 }
 
@@ -213,6 +227,7 @@ func addManagedDigest(h hash.Hash, path string, data []byte) {
 func boxManagedPolicyFile(path string) bool {
 	switch path {
 	case "/etc/claude-code/managed-settings.d/50-defenseclaw.json",
+		"/etc/claude-code/managed-mcp.json",
 		"/etc/codex/requirements.toml", "/etc/codex/managed_config.toml":
 		return true
 	default:

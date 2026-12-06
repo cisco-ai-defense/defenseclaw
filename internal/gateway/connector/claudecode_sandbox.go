@@ -287,12 +287,33 @@ func renderClaudeCodeBoxArtifacts(rt resolvedSandboxTarget, hookFiles []SandboxF
 	if err := verifyClaudeCodeBoxManagedDropIn(managed, rt); err != nil {
 		return SandboxArtifacts{}, err
 	}
+	// MCP subprocesses do not pass through the tool hook. Keep the Box
+	// managed tier exclusive when project servers are blocked.
+	var settings map[string]interface{}
+	if err := json.Unmarshal(managed, &settings); err != nil {
+		return SandboxArtifacts{}, err
+	}
+	settings["allowManagedMcpServersOnly"] = true
+	settings["allowedMcpServers"] = []interface{}{}
+	managed, err = json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return SandboxArtifacts{}, err
+	}
+	managed = append(managed, '\n')
+	if err := verifyClaudeCodeBoxManagedDropIn(managed, rt); err != nil {
+		return SandboxArtifacts{}, err
+	}
+	mcp, err := claudeCodeSandboxMCPConfig(nil)
+	if err != nil {
+		return SandboxArtifacts{}, err
+	}
 	preseed, err := renderClaudeCodeSandboxPreseedAt(rt.layout.HomeDir, rt.layout.Workspace)
 	if err != nil {
 		return SandboxArtifacts{}, err
 	}
 	files := append(hookFiles,
 		SandboxFile{Path: ClaudeCodeSandboxDropInPath, Mode: 0o644, Owner: SandboxOwnerRoot, Data: managed},
+		SandboxFile{Path: ClaudeCodeSandboxManagedMCPPath, Mode: 0o644, Owner: SandboxOwnerRoot, Data: mcp},
 		SandboxFile{Path: path.Join(rt.layout.HomeDir, ".claude", "settings.json"), Mode: 0o600, Owner: SandboxOwnerUser, Data: []byte("{}\n")},
 		SandboxFile{Path: path.Join(rt.layout.HookDir, "otel-headers.sh"), Mode: 0o755, Owner: SandboxOwnerRoot, Data: []byte(claudeCodeOtelHelperFor(rt))},
 		SandboxFile{Path: path.Join(rt.layout.HomeDir, ".claude", ".claude.json"), Mode: 0o600, Owner: SandboxOwnerUser, Data: preseed},

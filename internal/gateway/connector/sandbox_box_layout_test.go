@@ -82,6 +82,21 @@ func TestBoxManagedSettingsPinTheSharedHookMatrix(t *testing.T) {
 		claude.Env["CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG"] != "1" {
 		t.Fatal("Claude Code Box managed hooks are not exclusive")
 	}
+	if managedClaude["allowManagedMcpServersOnly"] != true {
+		t.Fatal("Claude Code Box allowed user or project MCP servers")
+	}
+	allowed, ok := managedClaude["allowedMcpServers"].([]interface{})
+	if !ok || len(allowed) != 0 {
+		t.Fatal("Claude Code Box managed MCP allowlist was not empty")
+	}
+	var managedMCP map[string]interface{}
+	if err := json.Unmarshal(sandboxFile(t, claude, ClaudeCodeSandboxManagedMCPPath).Data, &managedMCP); err != nil {
+		t.Fatal(err)
+	}
+	servers, ok := managedMCP["mcpServers"].(map[string]interface{})
+	if !ok || len(servers) != 0 {
+		t.Fatal("Claude Code Box managed MCP file allowed a server")
+	}
 	codex, err := (&CodexConnector{}).SandboxArtifacts(SandboxRenderTarget{Ingress: ingress,
 		AgentVersion: "0.146.0", Layout: layout})
 	if err != nil {
@@ -108,6 +123,10 @@ func TestBoxManagedSettingsPinTheSharedHookMatrix(t *testing.T) {
 	hooks, ok := requirements["hooks"].(map[string]interface{})
 	if !ok || requirements["allow_managed_hooks_only"] != true || hooks["managed_dir"] != layout.HookDir {
 		t.Fatal("Codex Box requirements do not enforce the managed hook matrix")
+	}
+	allowedCodex, ok := requirements["mcp_servers"].(map[string]interface{})
+	if !ok || len(allowedCodex) != 0 {
+		t.Fatal("Codex Box requirements allowed user or project MCP servers")
 	}
 	for _, file := range codex.Files {
 		if strings.HasSuffix(file.Path, "/hooks.json") {

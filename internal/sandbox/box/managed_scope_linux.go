@@ -21,14 +21,14 @@ test "$(findmnt -n -o FSTYPE /etc)" = overlay
 mount --bind "$1/upper/$4" "/etc/$4"
 mount -o remount,bind,ro "/etc/$4"
 findmnt -n -o OPTIONS "/etc/$4" | tr ',' '\n' | grep -qx ro
-# The namespace root could otherwise remount this managed tier. Drop that
-# capability, and forbid gaining it through a later privileged executable.
-exec /usr/bin/setpriv --no-new-privs --bounding-set=-sys_admin "$2" run --config "$3"`
+# The namespace root needs capabilities only for the private mounts above.
+# Drop all of them before Box or any workload process starts.
+exec /usr/bin/setpriv --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all "$2" run --config "$3"`
 
 func managedBoxPolicyPaths(harness string) []string {
 	switch harness {
 	case "claudecode":
-		return []string{"/etc/claude-code/managed-settings.d/50-defenseclaw.json"}
+		return []string{"/etc/claude-code/managed-mcp.json", "/etc/claude-code/managed-settings.d/50-defenseclaw.json"}
 	case "codex":
 		return []string{"/etc/codex/managed_config.toml", "/etc/codex/requirements.toml"}
 	default:
@@ -95,7 +95,7 @@ func exactManagedOverlayEntries(upper, harness string) error {
 	want := []string{"managed_config.toml", "requirements.toml"}
 	if harness == "claudecode" {
 		selected = "claude-code"
-		want = []string{"managed-settings.d"}
+		want = []string{"managed-mcp.json", "managed-settings.d"}
 	}
 	for _, check := range []struct {
 		path string

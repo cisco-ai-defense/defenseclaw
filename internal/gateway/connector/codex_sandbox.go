@@ -165,6 +165,16 @@ func renderCodexBoxArtifacts(rt resolvedSandboxTarget, hookFiles []SandboxFile) 
 	if err != nil {
 		return SandboxArtifacts{}, fmt.Errorf("render Codex Box managed config: %w", err)
 	}
+	requirementCfg := map[string]interface{}{}
+	if err := toml.Unmarshal(requirements, &requirementCfg); err != nil {
+		return SandboxArtifacts{}, fmt.Errorf("decode Codex Box requirements: %w", err)
+	}
+	// An empty managed allowlist excludes user and project MCP subprocesses.
+	requirementCfg["mcp_servers"] = map[string]interface{}{}
+	requirements, err = toml.Marshal(requirementCfg)
+	if err != nil {
+		return SandboxArtifacts{}, fmt.Errorf("render Codex Box requirements: %w", err)
+	}
 	if err := verifyCodexSandboxPolicy(requirements, managedBody, rt, "box"); err != nil {
 		return SandboxArtifacts{}, err
 	}
