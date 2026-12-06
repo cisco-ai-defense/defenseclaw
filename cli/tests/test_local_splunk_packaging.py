@@ -366,6 +366,14 @@ def test_local_splunk_uses_amd64_image_on_native_and_emulated_engines(
 
 
 @pytest.mark.parametrize("architecture", ["arm64", "aarch64"])
+def test_native_local_splunk_refuses_arm64_before_image_actions(tmp_path: Path, architecture: str) -> None:
+    runner = ImagePreflightDocker(architecture, cached=True)
+    with pytest.raises(LocalStackError, match="needs a linux/amd64 Docker engine"):
+        _native_image_preflight(tmp_path, runner).verify_splunk_image()
+    assert runner.calls == [("info", "--format", "{{.Architecture}}")]
+
+
+@pytest.mark.parametrize("architecture", ["arm64", "aarch64"])
 @pytest.mark.parametrize("cached", [False, True])
 @pytest.mark.parametrize("emulation_exit", [1, 124])
 @pytest.mark.skipif(os.name == "nt", reason="exercises the Unix bridge")
@@ -399,9 +407,6 @@ def test_arm_shell_bridge_accepts_amd64_pin_with_comment(tmp_path: Path) -> None
     result, calls = _shell_image_preflight(tmp_path, "arm64", cached=True, inline_comment=True)
     assert result.returncode == 0, result.stderr
     assert any(call.startswith("run ") for call in calls)
-
-
-
 
 def test_local_splunk_pins_only_the_splunk_service_to_amd64() -> None:
     import yaml
