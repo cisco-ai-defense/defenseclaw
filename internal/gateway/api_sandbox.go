@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
@@ -103,6 +104,10 @@ func (a *APIServer) sandboxAPIHandler() http.Handler {
 		backend, err := a.checkedSandboxBackend(req.Backend, c)
 		if err != nil {
 			return nil, err
+		}
+		if required, ok := c.(interface{ SandboxIngressRequired(string) bool }); ok &&
+			required.SandboxIngressRequired(backend) && !a.SandboxIngressLive() {
+			return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "shared sandbox ingress is unavailable")
 		}
 		req.Backend = backend
 		return c.Create(ctx, req)
@@ -346,7 +351,7 @@ func (a *APIServer) handleSandboxStatus(w http.ResponseWriter, r *http.Request) 
 		if !st.Enabled {
 			st.GatewayElsewhere = sandboxGatewayElsewhere()
 		}
-		a.stampSandboxBackends(st)
+		a.stampSandboxBackends(st, cfg)
 		st.IngressAddr = a.SandboxIngressAddr()
 		st.DaemonUID = daemonUID()
 		a.writeJSON(w, http.StatusOK, st)
@@ -374,7 +379,7 @@ func (a *APIServer) handleSandboxStatus(w http.ResponseWriter, r *http.Request) 
 		if cfg != nil {
 			st.Enabled = cfg.Sandbox.Enabled
 		}
-		a.writeSandboxStatusOf(w, st, nil, configured, c)
+		a.writeSandboxStatusOf(w, st, nil, configured, cfg, c)
 		return
 	}
 	var st *sandboxapi.Status
@@ -389,10 +394,10 @@ func (a *APIServer) handleSandboxStatus(w http.ResponseWriter, r *http.Request) 
 	if st != nil && selected != configured && st.Reason == "" {
 		st.Reason = "the configured sandbox backend is not set up"
 	}
-	a.writeSandboxStatusOf(w, st, err, configured, c)
+	a.writeSandboxStatusOf(w, st, err, configured, cfg, c)
 }
 
-func (a *APIServer) writeSandboxStatusOf(w http.ResponseWriter, st *sandboxapi.Status, err error, selected string, controller ...SandboxController) {
+func (a *APIServer) writeSandboxStatusOf(w http.ResponseWriter, st *sandboxapi.Status, err error, selected string, cfg *config.Config, controller ...SandboxController) {
 	if err != nil {
 		writeSandboxError(w, err)
 		return
@@ -401,7 +406,7 @@ func (a *APIServer) writeSandboxStatusOf(w http.ResponseWriter, st *sandboxapi.S
 		writeSandboxError(w, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "sandbox status is unavailable"))
 		return
 	}
-	a.stampSandboxBackends(st, controller...)
+	a.stampSandboxBackends(st, cfg, controller...)
 	if selected != "" {
 		st.Backend = selected
 	}
@@ -431,7 +436,8 @@ func (a *APIServer) handleSandboxReady(w http.ResponseWriter, r *http.Request) {
 		writeSandboxError(w, err)
 		return
 	}
-	backend, err := a.checkedSandboxBackend(req.Backend, c)
+	cfg := a.runtimeConfigSnapshot()
+	backend, err := checkedSandboxBackendWithConfig(cfg, req.Backend, c)
 	if err != nil {
 		writeSandboxError(w, err)
 		return
@@ -443,7 +449,7 @@ func (a *APIServer) handleSandboxReady(w http.ResponseWriter, r *http.Request) {
 	} else {
 		st, err = c.Status(r.Context())
 	}
-	a.writeSandboxStatusOf(w, st, err, req.Backend, c)
+	a.writeSandboxStatusOf(w, st, err, req.Backend, cfg, c)
 }
 
 // daemonUID is the uid this process runs as, for the sandbox doctor's
@@ -488,6 +494,10 @@ func (a *APIServer) handleSandboxActivity(w http.ResponseWriter, r *http.Request
 	// would block a controller swap until every client disconnects.
 	release()
 	if !ok {
+		if cancel == nil {
+			writeSandboxError(w, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "sandbox activity feed is unavailable"))
+			return
+		}
 		writeSandboxError(w, &sandboxapi.Error{Code: sandboxapi.CodeUnavailable, Message: "too many activity streams are open", Status: http.StatusTooManyRequests})
 		return
 	}

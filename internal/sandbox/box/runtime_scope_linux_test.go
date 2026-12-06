@@ -459,6 +459,9 @@ func TestBoxRuntimeErrorPhaseScopeRemainsUnavailableUntilVerifiedStopped(t *test
 		t.Fatalf("uncertain stop cleared durable invocation: %+v", loaded)
 	}
 	allowStop = true
+	runtime.mu.Lock()
+	runtime.recoveryRetryAt = time.Time{}
+	runtime.mu.Unlock()
 	if got := runtime.RefreshHold("other"); got != backend.NotHeld || stops != 2 ||
 		(runtime.records[rec.Name].ScopeInvocation != "" || runtime.records[rec.Name].ScopeNonce != "") {
 		t.Fatalf("verified stop did not clear hold and invocation: hold=%v stops=%d record=%+v", got, stops, runtime.records[rec.Name])
@@ -880,6 +883,37 @@ func TestBoxRuntimeLaunchInvalidInvocationStopsNonceBoundScope(t *testing.T) {
 	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "uncertain" ||
 		loaded.records[0].ScopeNonce == "" {
 		t.Fatalf("restart/shutdown lost the ambiguous launch identity: %+v", loaded)
+	}
+}
+
+func TestBoxRuntimeLaunchNeverStartedClearsNonceWithoutQuarantine(t *testing.T) {
+	store := testRecordStore(t)
+	stops := 0
+	r, err := New(Options{DataDir: store.dataDir, scopeStopper: func(context.Context, string, string, string) error {
+		stops++
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000096")
+	reserved, err := r.reserveCreatingRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = r.beginScopeLaunch(t.Context(), reserved, func(context.Context, string, string) (string, error) {
+		return "", errBoxScopeNeverStarted
+	})
+	if !errors.Is(err, errBoxScopeNeverStarted) || r.unavailable || r.uncertainLaunch || stops != 0 {
+		t.Fatalf("prestart failure quarantined a never-launched scope: err=%v unavailable=%t uncertain=%t stops=%d",
+			err, r.unavailable, r.uncertainLaunch, stops)
+	}
+	loaded := store.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].ScopeNonce != "" || loaded.records[0].ScopeInvocation != "" {
+		t.Fatalf("never-launched scope kept a durable identity: %+v", loaded)
+	}
+	if err := r.discardUnstarted(rec.Name); err != nil || r.Holds(rec.Name) != backend.NotHeld {
+		t.Fatalf("never-launched create could not be discarded: err=%v hold=%v", err, r.Holds(rec.Name))
 	}
 }
 

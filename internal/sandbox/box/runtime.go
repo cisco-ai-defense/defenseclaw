@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
@@ -33,22 +35,30 @@ type Options struct {
 	// MasterToken is the configured main API credential. A helper capability
 	// equal to it cannot be minted, even if its random bytes collide.
 	MasterToken string
+	// IngressReady must be a nonblocking in-process read of the shared hook
+	// listener owned by this daemon. A configured port alone is insufficient.
+	IngressReady func() bool
 	// scopeStopper is a test seam for the host's cgroup stop operation.
 	// Production always uses stopBoxScope.
 	scopeStopper func(context.Context, string, string, string) error
 }
 
 type runtimeCore struct {
-	store          recordStore
-	config         func() *config.Config
-	logf           func(string, ...any)
-	reloadMu       sync.Mutex
-	mu             sync.Mutex
-	records        map[string]*record
-	activeCreates  map[string]string
-	renderedHashes map[string]renderedDigest
-	failed         map[string]bool
-	unavailable    bool
+	store         recordStore
+	config        func() *config.Config
+	logf          func(string, ...any)
+	reloadMu      sync.Mutex
+	mu            sync.Mutex
+	records       map[string]*record
+	activeCreates map[string]string
+	// watchedScopes are ready scopes launched by this daemon. A recovery
+	// reload must leave them alone while their process watchers are active.
+	watchedScopes    map[string]scopeIdentity
+	renderedHashes   map[string]renderedDigest
+	failed           map[string]bool
+	unavailable      bool
+	recoveryInFlight bool
+	recoveryRetryAt  time.Time
 	// scopeIsolated names scopes whose launch is uncertain while the complete
 	// record inventory is still known. Box admission stays unavailable, but
 	// the router can prove another backend's distinct name is not held here.
@@ -63,6 +73,8 @@ type runtimeCore struct {
 	masterToken  string
 	randomSource io.Reader
 	scopeStopper func(context.Context, string, string, string) error
+	ingressReady func() bool
+	ingressSeen  atomic.Bool
 }
 
 func New(opts Options) (*Runtime, error) {
@@ -82,10 +94,11 @@ func New(opts Options) (*Runtime, error) {
 		opts.scopeStopper = stopBoxScope
 	}
 	r := &Runtime{runtimeCore: runtimeCore{store: newRecordStore(opts.DataDir), config: opts.Config, logf: opts.Logf,
-		records: map[string]*record{}, activeCreates: map[string]string{}, renderedHashes: map[string]renderedDigest{}, failed: map[string]bool{},
+		records: map[string]*record{}, activeCreates: map[string]string{}, watchedScopes: map[string]scopeIdentity{}, renderedHashes: map[string]renderedDigest{}, failed: map[string]bool{},
 		boxRoot: opts.BoxRoot, auditSecret: opts.AuditSecret, feed: opts.Feed,
 		masterToken: opts.MasterToken, randomSource: rand.Reader,
 		secretState: newSecretState(), scopeStopper: opts.scopeStopper}}
+	r.ingressReady = opts.IngressReady
 	loaded := r.loadRecords()
 	r.installLoaded(loaded)
 	return r, nil
@@ -98,7 +111,51 @@ func (r *Runtime) loadRecords() recordLoad {
 		r.logf("%v", err)
 	}
 	r.reconcileRecordLoad(&loaded)
+	r.reconcileMissingMemoryScopes(&loaded)
 	return loaded
+}
+
+// A failed stop may leave a live scope in memory even when its private
+// record disappears. Reconstruct a stopped record only after this exact
+// identity is stopped again; a daemon restart must then see that proof.
+func (r *Runtime) reconcileMissingMemoryScopes(loaded *recordLoad) {
+	if !loaded.inventorySound {
+		return
+	}
+	onDisk := make(map[string]bool, len(loaded.records))
+	for _, rec := range loaded.records {
+		onDisk[rec.Name] = true
+	}
+	r.mu.Lock()
+	var missing []record
+	for name, rec := range r.records {
+		if !onDisk[name] && rec != nil && rec.Phase == "error" &&
+			rec.ScopeNonce != "" && rec.ScopeInvocation != "" {
+			// A watched ready scope is still this daemon's live session.
+			// Only a failed-stop identity may be retried from memory.
+			missing = append(missing, *rec)
+		}
+	}
+	r.mu.Unlock()
+	for _, rec := range missing {
+		before := scopeIdentity{id: rec.ID, nonce: rec.ScopeNonce, invocation: rec.ScopeInvocation}
+		phase := "error"
+		if rec.Options != nil && rec.RepoPolicyDigest != "" {
+			phase = "stopped"
+		}
+		updated, err := r.stopRecordScope(&rec, phase)
+		if err != nil {
+			loaded.globalUnavailable()
+			loaded.scopeAttemptFailed = true
+			r.logf("box runtime: missing record scope could not be reconciled for %s", rec.Name)
+			continue
+		}
+		loaded.records = append(loaded.records, updated)
+		if loaded.stoppedScopes == nil {
+			loaded.stoppedScopes = make(map[string]scopeIdentity)
+		}
+		loaded.stoppedScopes[rec.Name] = before
+	}
 }
 
 func (r *Runtime) installLoaded(loaded recordLoad) {
@@ -106,7 +163,9 @@ func (r *Runtime) installLoaded(loaded recordLoad) {
 	defer r.mu.Unlock()
 	wasUnavailable := r.unavailable
 	unsafeMismatch := false
+	loadedNames := make(map[string]bool, len(loaded.records))
 	for _, rec := range loaded.records {
+		loadedNames[rec.Name] = true
 		existing, held := r.records[rec.Name]
 		reconciled := false
 		if wasUnavailable && existing != nil && existing.ID == rec.ID {
@@ -138,11 +197,24 @@ func (r *Runtime) installLoaded(loaded recordLoad) {
 			r.records[rec.Name] = rec
 		}
 	}
+	for name, existing := range r.records {
+		if !loadedNames[name] && existing != nil &&
+			(existing.ScopeNonce != "" || existing.ScopeInvocation != "") {
+			// A failed stop can leave a live scope after its record file is
+			// removed. No disk read can prove that scope was stopped.
+			unsafeMismatch = true
+		}
+	}
 	// A live record remains held even if its file disappeared while this
 	// daemon ran. The store's failed names and unavailable state replace the
 	// old conservative view only after all repaired records are installed.
 	r.failed = loaded.failedNames
 	r.unavailable = loaded.unavailable || unsafeMismatch
+	if r.unavailable && loaded.scopeAttemptFailed {
+		r.recoveryRetryAt = time.Now().Add(30 * time.Second)
+	} else {
+		r.recoveryRetryAt = time.Time{}
+	}
 	r.scopeIsolated = nil
 	if loaded.inventorySound && !loaded.otherUnavailable && !unsafeMismatch && len(loaded.scopedUncertain) != 0 {
 		r.scopeIsolated = loaded.scopedUncertain
@@ -152,6 +224,21 @@ func (r *Runtime) installLoaded(loaded recordLoad) {
 func (r *Runtime) Name() string { return sandboxbackend.Box }
 
 func (r *Runtime) ApprovalPrefix() string { return "box-" }
+
+func (r *Runtime) RequiresIngress() bool { return true }
+
+func (r *Runtime) SandboxIngressRequired(name string) bool { return name == sandboxbackend.Box }
+
+func (r *Runtime) ingressLive() bool {
+	if r.ingressReady == nil {
+		return false
+	}
+	live := r.ingressReady()
+	if live {
+		r.ingressSeen.Store(true)
+	}
+	return live
+}
 
 func (r *Runtime) Holds(name string) backend.Hold {
 	r.mu.Lock()
@@ -167,9 +254,20 @@ func (r *Runtime) Holds(name string) backend.Hold {
 
 func (r *Runtime) RefreshHold(name string) backend.Hold {
 	r.mu.Lock()
-	if len(r.scopeIsolated) != 0 && name != "" && !r.scopeIsolated[name] {
-		// The router asks separately whether this known inventory excludes
-		// the name. Reloading an unrelated request can only broaden doubt.
+	if r.recoveryInFlight {
+		r.mu.Unlock()
+		return backend.Unavailable
+	}
+	if len(r.scopeIsolated) != 0 {
+		// This process may still watch other live Box scopes. A read must
+		// not invoke startup recovery, which would stop those scopes. The
+		// router can prove unrelated names through ExcludesName instead.
+		r.mu.Unlock()
+		return backend.Unavailable
+	}
+	if r.unavailable && time.Now().Before(r.recoveryRetryAt) {
+		// A failed scope stop has a bounded retry cadence. Repeated
+		// unrelated backend reads must not each wait on the same kill.
 		r.mu.Unlock()
 		return backend.Unavailable
 	}
@@ -178,21 +276,31 @@ func (r *Runtime) RefreshHold(name string) backend.Hold {
 		return backend.Unavailable
 	}
 	need := r.unavailable || r.failed[name] || name == "" && len(r.failed) != 0
+	if need {
+		r.recoveryInFlight = true
+	}
 	r.mu.Unlock()
 	if need {
 		r.reloadMu.Lock()
 		r.mu.Lock()
 		// A reload is crash recovery. It must not treat this process's
 		// in-flight create or restart as an abandoned transaction.
-		blocked := r.closing || r.uncertainLaunch || len(r.activeCreates) != 0
+		blocked := r.closing || r.uncertainLaunch || len(r.activeCreates) != 0 ||
+			len(r.scopeIsolated) != 0 || r.unavailable && time.Now().Before(r.recoveryRetryAt)
 		r.mu.Unlock()
 		if blocked {
 			r.reloadMu.Unlock()
+			r.mu.Lock()
+			r.recoveryInFlight = false
+			r.mu.Unlock()
 			return backend.Unavailable
 		}
 		loaded := r.loadRecords()
 		r.installLoaded(loaded)
 		r.reloadMu.Unlock()
+		r.mu.Lock()
+		r.recoveryInFlight = false
+		r.mu.Unlock()
 	}
 	return r.Holds(name)
 }
@@ -223,6 +331,13 @@ func (r *Runtime) knownScopedRecords(ctx context.Context) ([]sandboxapi.Sandbox,
 	if ctx.Err() != nil {
 		return nil, false
 	}
+	r.mu.Lock()
+	possible := !r.closing && !r.uncertainLaunch && r.unavailable &&
+		len(r.scopeIsolated) != 0 && len(r.failed) == 0 && len(r.activeCreates) == 0
+	r.mu.Unlock()
+	if !possible {
+		return nil, false
+	}
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
 	loaded := r.store.loadAll()
@@ -231,7 +346,7 @@ func (r *Runtime) knownScopedRecords(ctx context.Context) ([]sandboxapi.Sandbox,
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closing || !r.unavailable || len(r.scopeIsolated) == 0 || len(r.failed) != 0 ||
+	if r.closing || r.uncertainLaunch || !r.unavailable || len(r.scopeIsolated) == 0 || len(r.failed) != 0 ||
 		len(r.activeCreates) != 0 || len(loaded.records) != len(r.records) {
 		return nil, false
 	}
@@ -244,11 +359,16 @@ func (r *Runtime) knownScopedRecords(ctx context.Context) ([]sandboxapi.Sandbox,
 	}
 	for name := range r.scopeIsolated {
 		rec := r.records[name]
-		if rec == nil || rec.Phase != "uncertain" || !validScopeInvocation(rec.ScopeNonce) || rec.ScopeInvocation != "" {
+		if !isolatedScopeIdentity(rec) {
 			return nil, false
 		}
 	}
 	return r.listLocked(), true
+}
+
+func isolatedScopeIdentity(rec *record) bool {
+	return rec != nil && rec.Phase == "uncertain" &&
+		validScopeInvocation(rec.ScopeNonce) && rec.ScopeInvocation == ""
 }
 
 // recordsReadable is the inventory rule used by status and list. A failed
@@ -360,10 +480,52 @@ func (r *Runtime) Run(ctx context.Context) error {
 	}
 	r.runStarted = true
 	r.mu.Unlock()
-	<-ctx.Done()
+	ingressLost := false
+	if r.ingressReady != nil {
+		// The ingress can bind after Run starts. Once it has been live,
+		// losing it ends the Box runtime and stops every owned scope.
+		seenLive := r.ingressSeen.Load() || r.ingressLive()
+		// A slow but returning probe must still contain repeated failures.
+		// Production's probe is an in-process flag read.
+		var missed [10]bool
+		nextSample, missingSamples := 0, 0
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+	monitor:
+		for {
+			select {
+			case <-ctx.Done():
+				break monitor
+			case <-ticker.C:
+				live := r.ingressLive()
+				seenLive = seenLive || r.ingressSeen.Load()
+				if seenLive {
+					if missed[nextSample] {
+						missingSamples--
+					}
+					missed[nextSample] = !live
+					if !live {
+						missingSamples++
+					}
+					nextSample = (nextSample + 1) % len(missed)
+					if missingSamples >= 2 {
+						ingressLost = true
+						break monitor
+					}
+				}
+				seenLive = seenLive || live
+			}
+		}
+	} else {
+		<-ctx.Done()
+	}
 	r.mu.Lock()
 	r.closing = true
 	r.mu.Unlock()
+	// Revoke the in-memory helper capability before waiting for any slow
+	// recovery or scope stop. A lingering cgroup cannot fetch model keys
+	// after its hook ingress has disappeared.
+	r.disableSecretSessions()
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
 	r.mu.Lock()
@@ -384,6 +546,9 @@ func (r *Runtime) Run(ctx context.Context) error {
 	r.unavailable = true
 	r.mu.Unlock()
 	var failures []error
+	if ingressLost {
+		failures = append(failures, errors.New("box runtime: shared sandbox ingress stopped serving"))
+	}
 	if damagedRecords {
 		failures = append(failures, errors.New("box runtime: cannot prove all scopes stopped while records are damaged or unavailable"))
 	}

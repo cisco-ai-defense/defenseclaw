@@ -9,3 +9,5 @@ package box
 type secretState struct{}
 
 func newSecretState() secretState { return secretState{} }
+
+func (*Runtime) disableSecretSessions() {}

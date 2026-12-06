@@ -29,11 +29,10 @@ import (
 
 // stampSandboxBackends fills a status's configured backend and the runtimes
 // actually registered with the live controller.
-func (a *APIServer) stampSandboxBackends(st *sandboxapi.Status, controller ...SandboxController) {
+func (a *APIServer) stampSandboxBackends(st *sandboxapi.Status, cfg *config.Config, controller ...SandboxController) {
 	if st == nil {
 		return
 	}
-	cfg := a.runtimeConfigSnapshot()
 	st.Backends = registeredSandboxBackends(cfg, controller...)
 	st.Backend = resolveConfiguredSandboxBackend(cfg)
 }

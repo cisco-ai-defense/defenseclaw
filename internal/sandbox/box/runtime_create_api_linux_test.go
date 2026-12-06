@@ -25,7 +25,7 @@ func TestBoxAPICreateAdmitsBeforeDurableRenderAndKeepsFailureHeld(t *testing.T) 
 	cfg.DataDir = store.dataDir
 	cfg.Sandbox.Enabled = true
 	cfg.Sandbox.Backend = sandboxbackend.Box
-	r, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg }})
+	r, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg }, IngressReady: func() bool { return true }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,5 +61,28 @@ func TestBoxAPICreateAdmitsBeforeDurableRenderAndKeepsFailureHeld(t *testing.T) 
 	}
 	if err := r.discardUnstarted(req.Name); err != nil || r.Holds(req.Name) != backend.NotHeld {
 		t.Fatalf("Box failed render could not be discarded: %v", err)
+	}
+}
+
+func TestBoxCreateRefusesBeforeReserveWithoutIngress(t *testing.T) {
+	store := testRecordStore(t)
+	cfg := config.DefaultConfig()
+	cfg.DataDir = store.dataDir
+	cfg.Sandbox.Enabled = true
+	cfg.Sandbox.Backend = sandboxbackend.Box
+	r, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.renderLaunch = func(context.Context, *config.Config, sandboxapi.CreateRequest, createAdmission, boxLayout) (compile.Rendered, error) {
+		t.Fatal("Box rendered without a listener")
+		return compile.Rendered{}, nil
+	}
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(),
+		LLM: &sandboxapi.LLMCredential{Profile: profiles.AnthropicID,
+			Credentials: map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}}}
+	if _, err := r.Create(t.Context(), req); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) ||
+		r.Holds(req.Name) != backend.NotHeld || len(store.loadAll().records) != 0 {
+		t.Fatalf("unavailable ingress reserved a Box name: %v", err)
 	}
 }

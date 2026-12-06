@@ -25,6 +25,7 @@ func TestBoxStartReusesStoppedIdentityAndSavesNonceBeforeScope(t *testing.T) {
 	cfg.Sandbox.Enabled = true
 	cfg.Sandbox.Backend = sandboxbackend.Box
 	r, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg },
+		IngressReady: func() bool { return true },
 		AuditSecret:  func(context.Context, string, string, string) error { return nil },
 		scopeStopper: func(context.Context, string, string, string) error { return nil }})
 	if err != nil {

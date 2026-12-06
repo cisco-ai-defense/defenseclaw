@@ -24,6 +24,9 @@ func (r *Runtime) Create(ctx context.Context, req sandboxapi.CreateRequest) (*sa
 	if r.config == nil || r.renderLaunch == nil {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box launch is not configured")
 	}
+	if !r.ingressLive() {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "shared sandbox ingress is unavailable")
+	}
 	cfg := r.config()
 	admitted, err := r.admitCreate(ctx, cfg, req)
 	if err != nil {

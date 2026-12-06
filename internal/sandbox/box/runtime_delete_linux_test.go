@@ -200,9 +200,10 @@ func TestBoxDeleteRetainsUnprovenScopeIdentity(t *testing.T) {
 	}
 	r.mu.Lock()
 	r.records[rec.Name] = rec
+	r.unavailable = true
 	r.mu.Unlock()
 	if _, err := r.Delete(context.Background(), rec.Name, sandboxapi.DeleteRequest{}); err == nil ||
-		stops != 1 || r.Holds(rec.Name) != backend.Unavailable {
+		stops != 0 || r.Holds(rec.Name) != backend.Unavailable {
 		t.Fatalf("unproven Box scope identity was released: %v", err)
 	}
 	loaded := store.loadAll()

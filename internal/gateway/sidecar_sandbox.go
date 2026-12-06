@@ -185,6 +185,13 @@ type sandboxStatusController struct {
 	runtime *sandboxRuntime
 }
 
+func (c *sandboxStatusController) SandboxIngressRequired(name string) bool {
+	if required, ok := c.SandboxController.(interface{ SandboxIngressRequired(string) bool }); ok {
+		return required.SandboxIngressRequired(name)
+	}
+	return false
+}
+
 func (c *sandboxStatusController) Status(ctx context.Context) (*sandboxapi.Status, error) {
 	st, err := c.SandboxController.Status(ctx)
 	c.statusListenerAddressesFor(st, "")

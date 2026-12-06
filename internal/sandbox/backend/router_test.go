@@ -30,6 +30,19 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
+type ingressBackend struct{ *fake }
+
+func (*ingressBackend) RequiresIngress() bool { return true }
+
+func TestRouterNamesTheRuntimeThatNeedsIngress(t *testing.T) {
+	osb := newFake("openshell", "", "legacy")
+	box := &ingressBackend{newFake("box", "box-", "boxed")}
+	r, _ := router(t, "openshell", osb, box)
+	if !r.SandboxIngressRequired("box") || r.SandboxIngressRequired("openshell") {
+		t.Fatal("listener requirement did not follow the selected runtime")
+	}
+}
+
 func TestRouterOwnsTheSharedFeedClose(t *testing.T) {
 	shared := activityfeed.New(16, nil)
 	osb, bx := newFake("openshell", ""), newFake("box", "box-")

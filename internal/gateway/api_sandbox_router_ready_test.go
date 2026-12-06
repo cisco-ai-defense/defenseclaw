@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -26,6 +27,64 @@ type nilStatusRouteBackend struct{ *readyRouteBackend }
 func (*nilStatusRouteBackend) Status(context.Context) (*sandboxapi.Status, error) { return nil, nil }
 
 type registeredOpenShellController struct{ *fakeSandboxController }
+
+type ingressRequiredController struct{ *fakeSandboxController }
+
+type unavailableActivityController struct{ *fakeSandboxController }
+
+func (*unavailableActivityController) SubscribeActivity(uint64, string) ([]sandboxapi.ActivityEvent, <-chan sandboxapi.ActivityEvent, func(), bool) {
+	return nil, nil, nil, false
+}
+
+func TestSandboxUnavailableActivityFeedIsNotReportedAsCapacity(t *testing.T) {
+	ctl := &unavailableActivityController{fakeSandboxController: &fakeSandboxController{}}
+	_, h := sandboxTestAPI(t, ctl, true)
+	w := serve(h, sandboxRequest("GET", sandboxapi.PathActivity+"?follow=true", ""))
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "feed is unavailable") {
+		t.Fatalf("absent feed looked like capacity: status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func (*ingressRequiredController) RegisteredBackends() []string { return []string{sandboxbackend.Box} }
+func (*ingressRequiredController) SandboxIngressRequired(name string) bool {
+	return name == sandboxbackend.Box
+}
+func TestSandboxCreateRequiresLiveIngress(t *testing.T) {
+	ctl := &ingressRequiredController{fakeSandboxController: &fakeSandboxController{}}
+	api, h := sandboxTestAPI(t, ctl, true)
+	cfg := config.DefaultConfig()
+	cfg.Sandbox.Backend = sandboxbackend.Box
+	api.configSnapshot = func() *config.Config { return cfg }
+	w := serve(h, sandboxRequest("POST", sandboxapi.PathSandboxes,
+		`{"name":"needs-ingress","harness":"codex"}`))
+	if w.Code != http.StatusServiceUnavailable || len(ctl.calls) != 0 {
+		t.Fatalf("create launched without a live ingress listener: status=%d calls=%v", w.Code, ctl.calls)
+	}
+	st := &sandboxIngressState{}
+	st.serving.Store(true)
+	api.sandboxIngressMu.Lock()
+	api.sandboxIngress = st
+	api.sandboxIngressMu.Unlock()
+	w = serve(h, sandboxRequest("POST", sandboxapi.PathSandboxes,
+		`{"name":"needs-ingress","harness":"codex"}`))
+	if w.Code != http.StatusOK || len(ctl.calls) != 1 {
+		t.Fatalf("create did not reach a live ingress backend: status=%d calls=%v", w.Code, ctl.calls)
+	}
+}
+
+func TestSandboxWrappedControllerKeepsIngressRequirement(t *testing.T) {
+	ctl := &ingressRequiredController{fakeSandboxController: &fakeSandboxController{}}
+	wrapped := &sandboxStatusController{SandboxController: ctl}
+	api, h := sandboxTestAPI(t, wrapped, true)
+	cfg := config.DefaultConfig()
+	cfg.Sandbox.Backend = sandboxbackend.Box
+	api.configSnapshot = func() *config.Config { return cfg }
+	w := serve(h, sandboxRequest("POST", sandboxapi.PathSandboxes,
+		`{"name":"needs-ingress","harness":"codex"}`))
+	if w.Code != http.StatusServiceUnavailable || len(ctl.calls) != 0 {
+		t.Fatalf("wrapped controller lost the ingress gate: status=%d calls=%v", w.Code, ctl.calls)
+	}
+}
 
 func (*registeredOpenShellController) RegisteredBackends() []string {
 	return []string{sandboxbackend.OpenShell}
@@ -94,6 +153,50 @@ func TestSandboxStatusUsesCurrentConfiguredRegisteredBackend(t *testing.T) {
 	w := serve(h, sandboxRequest("GET", sandboxapi.PathStatus, ""))
 	if w.Code != http.StatusOK || len(bx.calls) != 1 || bx.calls[0] != "status" || len(osb.calls) != 0 {
 		t.Fatalf("current Box status: status=%d, box=%v, openshell=%v", w.Code, bx.calls, osb.calls)
+	}
+}
+
+func TestSandboxStatusAndReadyPinOneConfigSnapshot(t *testing.T) {
+	for _, method := range []string{"GET status", "POST ready"} {
+		t.Run(method, func(t *testing.T) {
+			osb := &readyRouteBackend{fakeSandboxController: &fakeSandboxController{}, name: sandboxbackend.OpenShell}
+			bx := &readyRouteBackend{fakeSandboxController: &fakeSandboxController{}, name: sandboxbackend.Box, prefix: "box-"}
+			router, err := backend.NewRouter(sandboxbackend.OpenShell, feed.New(16, nil), osb, bx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			api, h := sandboxTestAPI(t, router, true)
+			first, later := config.DefaultConfig(), config.DefaultConfig()
+			if method == "GET status" {
+				first.Sandbox.Backend = "invalid"
+			} else {
+				first.Sandbox.Backend = sandboxbackend.OpenShell
+			}
+			later.Sandbox.Backend = sandboxbackend.Box
+			reads := 0
+			api.configSnapshot = func() *config.Config {
+				reads++
+				if reads == 1 {
+					return first
+				}
+				return later
+			}
+			path, verb, body := sandboxapi.PathStatus, "GET", ""
+			if method == "POST ready" {
+				path, verb, body = sandboxapi.PathReady, "POST", `{"harness":"codex","backend":"openshell"}`
+			}
+			w := serve(h, sandboxRequest(verb, path, body))
+			if w.Code != http.StatusOK || reads != 1 {
+				t.Fatalf("status used multiple config snapshots: code=%d reads=%d", w.Code, reads)
+			}
+			var st sandboxapi.Status
+			if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil {
+				t.Fatal(err)
+			}
+			if method == "GET status" && st.Backend != "" || method == "POST ready" && st.Backend != sandboxbackend.OpenShell {
+				t.Fatalf("status label does not match selected snapshot: %q", st.Backend)
+			}
+		})
 	}
 }
 

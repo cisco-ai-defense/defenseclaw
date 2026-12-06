@@ -158,6 +158,18 @@ func (r *Router) RegisteredBackends() []string {
 	return names
 }
 
+// SandboxIngressRequired reports whether the selected runtime needs the
+// shared hook listener before a new sandbox can be created.
+func (r *Router) SandboxIngressRequired(name string) bool {
+	b, err := r.named(name)
+	return err == nil && backendRequiresIngress(b)
+}
+
+func backendRequiresIngress(b Backend) bool {
+	required, ok := b.(interface{ RequiresIngress() bool })
+	return ok && required.RequiresIngress()
+}
+
 // Ready probes the backend selected by this request. The API has already
 // resolved an omitted backend from the current configuration, so a stale
 // router default cannot redirect the readiness check.

@@ -36,6 +36,7 @@ type secretState struct {
 	secretMu sync.Mutex
 	secrets  map[string]activeSecretSession
 	sequence uint64
+	disabled bool
 }
 
 func newSecretState() secretState {
@@ -66,6 +67,9 @@ func (r *Runtime) beginSecretSession(name string, values map[string]string) (str
 	}
 	r.secretMu.Lock()
 	defer r.secretMu.Unlock()
+	if r.disabled {
+		return "", errors.New("box secret source: runtime is closing")
+	}
 	if _, exists := r.secrets[rec.ID]; exists {
 		return "", errors.New("box secret source: sandbox session is already active")
 	}
@@ -107,6 +111,16 @@ func (r *Runtime) beginSecretSession(name string, values map[string]string) (str
 	r.secrets[rec.ID] = activeSecretSession{name: name, id: rec.ID, token: token, generation: r.sequence,
 		values: copyValues}
 	return file, nil
+}
+
+// disableSecretSessions cuts every helper off before Run waits for slow
+// lifecycle locks. A lookup that began before this call rechecks its
+// generation after the audit and cannot return a value afterward.
+func (r *Runtime) disableSecretSessions() {
+	r.secretMu.Lock()
+	r.disabled = true
+	clear(r.secrets)
+	r.secretMu.Unlock()
 }
 
 // revokeSecretSession disables the callback before removing the helper file.

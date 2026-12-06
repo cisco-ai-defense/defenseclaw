@@ -18,6 +18,11 @@ import (
 // returned InvocationID must be saved before the record becomes ready.
 func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 	start func(context.Context, string, string) (string, error)) error {
+	return r.beginScopeLaunchWithReady(ctx, requested, start, nil)
+}
+
+func (r *Runtime) beginScopeLaunchWithReady(ctx context.Context, requested *record,
+	start func(context.Context, string, string) (string, error), onReady func(*record)) error {
 	if requested == nil || !requested.valid(requested.Name) || requested.Phase != "creating" ||
 		requested.ScopeNonce != "" || requested.ScopeInvocation != "" || start == nil {
 		return errors.New("box scope: invalid launch request")
@@ -73,10 +78,9 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 	nonceState := rec
 	r.records[rec.Name] = &nonceState
 	r.mu.Unlock()
-	if err := ctx.Err(); err != nil || closing {
-		// The scope starter has not been called. Clear the intent on disk
-		// while this launch still owns reloadMu, so the previous stopped
-		// identity can be restored by Start's failure path.
+	clearUnstarted := func() error {
+		// Clear only when the starter has not requested a host scope. Keep
+		// reloadMu through the durable clear and in-memory publication.
 		rec.ScopeNonce = ""
 		if saveErr := r.store.save(&rec); saveErr != nil {
 			// The first publication may have landed despite its error. A
@@ -93,6 +97,12 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 		unlaunchedState := rec
 		r.records[rec.Name] = &unlaunchedState
 		r.mu.Unlock()
+		return nil
+	}
+	if err := ctx.Err(); err != nil || closing {
+		if clearErr := clearUnstarted(); clearErr != nil {
+			return clearErr
+		}
 		return errors.New("box scope: launch was cancelled before start")
 	}
 	abort := func(reason string) error {
@@ -108,6 +118,9 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 	}
 
 	invocation, startErr := start(ctx, rec.ID, rec.ScopeNonce)
+	if invocation == "" && errors.Is(startErr, errBoxScopeNeverStarted) {
+		return errors.Join(startErr, clearUnstarted())
+	}
 	if !validScopeInvocation(invocation) {
 		// A starter that returns no valid InvocationID may have requested a
 		// unit that becomes visible later. An absent unit now cannot prove
@@ -127,6 +140,12 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 		r.records[rec.Name] = &uncertainState
 		if revokeErr == nil && stopErr == nil && saveErr == nil && len(r.failed) == 0 {
 			r.scopeIsolated = map[string]bool{rec.Name: true}
+			// The stop attempt found no owned live unit, and the uncertain
+			// identity is durable. A delayed start may still appear, so its
+			// name remains quarantined. Keep Box admission closed through
+			// unavailable, but allow the router to prove that an unrelated
+			// name belongs only to another backend.
+			r.uncertainLaunch = false
 		}
 		r.mu.Unlock()
 		return errors.Join(errors.New("box scope: launch identity is uncertain"), revokeErr, stopErr, saveErr)
@@ -167,6 +186,9 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 		return abort("box scope: launch was cancelled after ready save")
 	}
 	if !rec.Restarting {
+		if onReady != nil {
+			onReady(&rec)
+		}
 		return nil
 	}
 	// The first ready save retains the recovery marker until every abort
@@ -186,5 +208,8 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 	completedState := completed
 	r.records[rec.Name] = &completedState
 	r.mu.Unlock()
+	if onReady != nil {
+		onReady(&completed)
+	}
 	return nil
 }

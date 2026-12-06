@@ -125,7 +125,7 @@ func (r *Runtime) SubscribeActivity(since uint64, sandbox string) ([]sandboxapi.
 	if r.feed != nil {
 		return r.feed.Subscribe(since, sandbox)
 	}
-	closed := make(chan sandboxapi.ActivityEvent)
-	close(closed)
-	return nil, closed, func() {}, true
+	// A nil cancel distinguishes an unavailable feed from a full subscription
+	// pool, for which the shared Feed returns a no-op cancel and ok=false.
+	return nil, nil, nil, false
 }

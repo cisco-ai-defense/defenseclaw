@@ -159,7 +159,10 @@ type recordLoad struct {
 	// its recorded name instead.
 	inventorySound   bool
 	otherUnavailable bool
-	scopedUncertain  map[string]bool
+	// scopeAttemptFailed limits retries after a delegated scope could not
+	// be proved stopped. A damaged directory alone should retry promptly.
+	scopeAttemptFailed bool
+	scopedUncertain    map[string]bool
 	// stoppedScopes is populated only by this process's successful scope
 	// reconciliation, never by decoding a private record from disk.
 	stoppedScopes map[string]scopeIdentity

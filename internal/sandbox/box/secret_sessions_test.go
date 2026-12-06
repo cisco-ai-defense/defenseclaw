@@ -44,6 +44,26 @@ func TestBoxSecretSessionRejectsGatewayMasterAlias(t *testing.T) {
 	}
 }
 
+func TestBoxSecretSessionCannotRestartAfterRuntimeShutdown(t *testing.T) {
+	store := testRecordStore(t)
+	rec := testRecord("held", "bx-000000000101")
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	r, err := New(Options{DataDir: store.dataDir,
+		AuditSecret: func(context.Context, string, string, string) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.disableSecretSessions()
+	if _, err := r.beginSecretSession(rec.Name, map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}); err == nil {
+		t.Fatal("helper session was minted after runtime shutdown")
+	}
+	if _, err := os.Lstat(r.helperCredentialPath(rec.ID)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("helper credential file was published after shutdown: %v", err)
+	}
+}
+
 func TestBoxModelCredentialLivesUntilSessionRevocation(t *testing.T) {
 	store := testRecordStore(t)
 	rec := testRecord("alpha", "bx-000000000024")

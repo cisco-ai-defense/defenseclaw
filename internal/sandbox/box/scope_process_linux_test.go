@@ -42,6 +42,14 @@ func TestBoxScopeCommandRequiresCleanChildEnvironment(t *testing.T) {
 	}
 }
 
+func TestBoxScopeCommandInvalidInputNeverStarts(t *testing.T) {
+	invocation, done, err := startBoxScopeCommand(t.Context(), "bx-000000000097",
+		"0123456789abcdef0123456789abcdef", []string{"/bin/true"})
+	if invocation != "" || done != nil || !errors.Is(err, errBoxScopeNeverStarted) {
+		t.Fatalf("invalid prestart command did not prove no launch: invocation=%q done=%v err=%v", invocation, done, err)
+	}
+}
+
 func TestBoxPreparedLaunchRefusesChangedBinaryAndWeakConfig(t *testing.T) {
 	store := testRecordStore(t)
 	runtime, err := New(Options{DataDir: store.dataDir})

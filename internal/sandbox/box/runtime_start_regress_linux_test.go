@@ -29,7 +29,7 @@ func stoppedFromPreparedCreate(t *testing.T, cfg *config.Config, req sandboxapi.
 	cfg.DataDir = store.dataDir
 	cfg.Sandbox.Enabled = true
 	cfg.Sandbox.Backend = sandboxbackend.Box
-	r, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg }})
+	r, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg }, IngressReady: func() bool { return true }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +54,20 @@ func stoppedFromPreparedCreate(t *testing.T, cfg *config.Config, req sandboxapi.
 func freshStartCredential() *sandboxapi.LLMCredential {
 	return &sandboxapi.LLMCredential{Profile: profiles.AnthropicID,
 		Credentials: map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}}
+}
+
+func TestBoxStartRefusesBeforeRestartIntentWithoutIngress(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	r.ingressReady = func() bool { return false }
+	r.renderLaunch = func(context.Context, *config.Config, sandboxapi.CreateRequest, createAdmission, boxLayout) (compile.Rendered, error) {
+		t.Fatal("Box rendered a restart without ingress")
+		return compile.Rendered{}, nil
+	}
+	if _, err := r.Start(t.Context(), rec.Name, sandboxapi.StartRequest{LLM: freshStartCredential()}); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) || store.loadAll().records[0].Phase != "stopped" {
+		t.Fatalf("unavailable ingress changed a stopped record: %v", err)
+	}
 }
 
 type nonceReaderFunc func([]byte) (int, error)
@@ -577,7 +591,7 @@ func TestBoxRestartPolicyOptionsSurviveRecordReload(t *testing.T) {
 	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(),
 		NoMCP: true, LLM: freshStartCredential()}
 	_, rec, store := stoppedFromPreparedCreate(t, cfg, req)
-	reloaded, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg }})
+	reloaded, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg }, IngressReady: func() bool { return true }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -910,7 +924,7 @@ func TestBoxRecoveredReadyScopeCanRestartAfterProvenStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopped := false
-	reloaded, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg },
+	reloaded, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg }, IngressReady: func() bool { return true },
 		scopeStopper: func(context.Context, string, string, string) error { stopped = true; return nil }})
 	if err != nil {
 		t.Fatal(err)

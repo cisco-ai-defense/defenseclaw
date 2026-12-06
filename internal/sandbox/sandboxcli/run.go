@@ -831,7 +831,8 @@ func (a *App) checkSandboxes(ctx context.Context, api API, ready bool, run sandb
 				return nil, apiError(err)
 			}
 			if st == nil || st.Backend != selected {
-				return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "selected sandbox backend status is incomplete")
+				return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable,
+					"selected sandbox backend status is incomplete; restart or upgrade the sandbox daemon and try again")
 			}
 			a.noteManaged(st)
 		}

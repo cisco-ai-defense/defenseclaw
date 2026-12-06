@@ -58,6 +58,21 @@ func (r *Runtime) stopRecordScope(rec *record, phase string) (*record, error) {
 // scope must be stopped and its helper revoked before any name is served.
 func (r *Runtime) reconcileRecordLoad(loaded *recordLoad) {
 	for _, rec := range loaded.records {
+		r.mu.Lock()
+		watched, watching := r.watchedScopes[rec.Name]
+		memory := r.records[rec.Name]
+		stillReady := memory != nil && memory.Phase == "ready" && watched == (scopeIdentity{
+			id: memory.ID, nonce: memory.ScopeNonce, invocation: memory.ScopeInvocation,
+		})
+		r.mu.Unlock()
+		if watching && stillReady && rec.Phase == "ready" && watched == (scopeIdentity{
+			id: rec.ID, nonce: rec.ScopeNonce, invocation: rec.ScopeInvocation,
+		}) {
+			// This daemon owns and still watches this exact live scope.
+			// Recovery stops only scopes left by another daemon or whose
+			// durable identity no longer matches the watched one.
+			continue
+		}
 		if rec.Restarting && rec.ScopeInvocation == "" && rec.ScopeNonce == "" {
 			r.restoreLoadedRestart(rec, loaded)
 			r.reconcileMemoryScope(rec, loaded)
@@ -89,6 +104,7 @@ func (r *Runtime) reconcileRecordLoad(loaded *recordLoad) {
 		}
 		if err != nil {
 			loaded.unavailable = true
+			loaded.scopeAttemptFailed = true
 			if err == errDelayedBoxScope && before.Phase == "uncertain" &&
 				before.ScopeInvocation == "" && validScopeInvocation(before.ScopeNonce) {
 				if loaded.scopedUncertain == nil {
@@ -135,6 +151,7 @@ func (r *Runtime) reconcileMemoryScope(rec *record, loaded *recordLoad) {
 	updated, err := r.stopRecordScope(&prior, rec.Phase)
 	if err != nil {
 		loaded.globalUnavailable()
+		loaded.scopeAttemptFailed = true
 		r.logf("box runtime: in-memory scope could not be reconciled for %s", rec.Name)
 		return
 	}

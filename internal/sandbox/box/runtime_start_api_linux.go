@@ -29,6 +29,9 @@ func (r *Runtime) Start(ctx context.Context, name string, req sandboxapi.StartRe
 	if r.config == nil || r.renderLaunch == nil {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box launch is not configured")
 	}
+	if !r.ingressLive() {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "shared sandbox ingress is unavailable")
+	}
 	if req.NoSnapshot || req.NewSnapshot || req.EndVM {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeRuleUnenforceable, "Box Preview cannot apply this start override")
 	}

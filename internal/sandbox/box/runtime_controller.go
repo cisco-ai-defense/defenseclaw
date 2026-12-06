@@ -126,7 +126,7 @@ func (r *Runtime) Stop(ctx context.Context, name string) (*sandboxapi.Sandbox, e
 		r.mu.Unlock()
 		return view, nil
 	}
-	if rec.ScopeNonce == "" || (rec.ScopeInvocation == "" && rec.Phase != "creating" && rec.Phase != "uncertain") {
+	if rec.ScopeNonce == "" || (rec.ScopeInvocation == "" && rec.Phase != "creating") {
 		r.mu.Unlock()
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box scope identity is incomplete")
 	}

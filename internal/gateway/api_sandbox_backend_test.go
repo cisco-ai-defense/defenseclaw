@@ -134,7 +134,7 @@ func TestSandboxAPIImplicitBoxRequiresRegisteredRuntime(t *testing.T) {
 					t.Fatalf("implicit Box: %d %+v, calls %v", w.Code, e, ctl.calls)
 				}
 				st := &sandboxapi.Status{}
-				api.stampSandboxBackends(st)
+				api.stampSandboxBackends(st, cfg)
 				if st.Backend != sandboxbackend.Box || !slices.Equal(st.Backends, []string{sandboxbackend.OpenShell}) {
 					t.Fatalf("status backend=%q backends=%v", st.Backend, st.Backends)
 				}

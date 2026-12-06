@@ -256,8 +256,9 @@ type SandboxHookFailure struct {
 
 type sandboxIngressState struct {
 	// life ends when the ingress stops serving (RunSandboxIngressOn).
-	lifeMu sync.Mutex
-	life   context.Context
+	lifeMu  sync.Mutex
+	life    context.Context
+	serving atomic.Bool
 
 	addr     string
 	bindings sandboxauth.Matcher
@@ -372,6 +373,15 @@ func (a *APIServer) SandboxIngressAddr() string {
 	return ""
 }
 
+// SandboxIngressLive reports a listener this server currently owns. A
+// configured address alone does not prove that hooks can reach this daemon.
+func (a *APIServer) SandboxIngressLive() bool {
+	if st := a.sandboxIngressState(); st != nil {
+		return st.serving.Load()
+	}
+	return false
+}
+
 // SandboxIngressInFlight returns the in-flight tracker the ingress updates,
 // or nil when the ingress is not configured.
 func (a *APIServer) SandboxIngressInFlight() *sandboxauth.InFlight {
@@ -439,6 +449,12 @@ func (a *APIServer) RunSandboxIngressOn(ctx context.Context, ln net.Listener) er
 		_ = ln.Close()
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		_ = ln.Close()
+		return err
+	}
+	st.serving.Store(true)
+	defer st.serving.Store(false)
 	srv := &http.Server{
 		Addr:    st.addr,
 		Handler: handler,
@@ -471,6 +487,7 @@ func (a *APIServer) RunSandboxIngressOn(ctx context.Context, ln net.Listener) er
 		}
 		return nil
 	case <-ctx.Done():
+		st.serving.Store(false)
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), sandboxIngressShutdownTimeout)
 		defer cancel()
 		err := srv.Shutdown(shutdownCtx)
