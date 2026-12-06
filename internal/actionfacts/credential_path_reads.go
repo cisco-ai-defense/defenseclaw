@@ -1109,6 +1109,30 @@ func (r *credentialPathResolver) readCommand(command CommandFact, form credentia
 		}
 		if program == "rg" {
 			argv = rgArgvWords(command)
+			// --files omits the contents of listed files, but rg still opens
+			// each explicit ignore file. Account for those inputs before the
+			// filename-only return below. The final ignore-files switch is
+			// the one rg applies to the supplied ignore files.
+			line := parseRgCommandLine(argv)
+			for _, option := range line.enabledIgnoreFiles() {
+				if option.word >= len(command.Arguments) {
+					r.add(command.ID, "", true)
+					continue
+				}
+				argument := command.Arguments[option.word]
+				switch {
+				case option.word < len(argv) && argv[option.word] == option.value:
+					r.argument(command.ID, argument, false)
+				case argument.Expands || argument.StaticGlob != "":
+					if argument.homeSpelling != "" {
+						r.candidate(command.ID, argument.homeSpelling, false, false)
+					} else {
+						r.add(command.ID, "", true)
+					}
+				default:
+					r.candidate(command.ID, option.value, false, false)
+				}
+			}
 		}
 		fromOption, patternFiles := searchPatternOptions(argv, program)
 		for _, file := range patternFiles {
