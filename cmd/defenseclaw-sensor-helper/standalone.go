@@ -62,13 +62,17 @@ func resolveServiceAccount(name string) (int, int, error) {
 
 // manifestHomes returns the homes Plane C watches and a digest of the
 // inputs they come from: the enabled rows of the guardian manifest plus the
-// accounts the enumerator found eligible (eligibleHomes). A deployment whose
+// accounts the enumerator found eligible (eligibleFileScope). A deployment whose
 // agents are all on machine policy has no manifest rows, and its users'
 // homes went unwatched (GAP-1470). A missing manifest means "no homes yet";
 // an untrusted manifest or eligible-accounts record is an error.
 func manifestHomes(path string) ([]string, string, error) {
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-		return nil, "", nil
+		roots, _, err := managedFileDropRoots(path)
+		if err != nil || len(roots) == 0 {
+			return nil, "", err
+		}
+		return nil, manifestScopeDigest(nil, nil, roots), nil
 	}
 	if err := validateManifestTrust(path); err != nil {
 		return nil, "", err
@@ -111,7 +115,7 @@ func manifestHomes(path string) ([]string, string, error) {
 		}
 		add(home)
 	}
-	eligible, err := eligibleHomes(path, manifest)
+	eligible, roots, err := eligibleFileScope(path, manifest)
 	if err != nil {
 		return nil, "", err
 	}
@@ -123,20 +127,26 @@ func manifestHomes(path string) ([]string, string, error) {
 		homes = append(homes, home)
 	}
 	sort.Strings(homes)
-	// The digest covers the watched homes too, so watchManifest restarts
-	// the helper when an account becomes or stops being eligible.
+	return homes, manifestScopeDigest(data, homes, roots), nil
+}
+
+// The digest represents enrollment and the protected file-drop scope.
+func manifestScopeDigest(data []byte, homes, roots []string) string {
 	sum := sha256.New()
 	sum.Write(data)
 	for _, home := range homes {
 		sum.Write([]byte{0})
 		sum.Write([]byte(home))
 	}
-	return homes, hex.EncodeToString(sum.Sum(nil)), nil
+	for _, root := range roots {
+		sum.Write([]byte{1})
+		sum.Write([]byte(root))
+	}
+	return hex.EncodeToString(sum.Sum(nil))
 }
 
-// watchManifest cancels the returned context when the manifest bytes or
-// the watched homes change, so the helper exits cleanly and its service manager restarts it
-// with the new home set.
+// watchManifest cancels when the manifest or watched scope changes so the
+// service manager restarts the helper with the current scope.
 func watchManifest(parent context.Context, path, digest string, interval time.Duration, logger *slog.Logger) context.Context {
 	ctx, cancel := context.WithCancel(parent)
 	go func() {

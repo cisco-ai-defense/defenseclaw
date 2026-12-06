@@ -105,6 +105,8 @@ func run() error {
 			"path to listen on (default: the deployment's standard location)")
 		homeDirs = flag.String("home-dirs", "",
 			"comma-separated user homes whose credential paths Plane C watches")
+		fileDropRoots = flag.String("file-drop-roots", "",
+			"comma-separated private temporary directories for a standalone helper outside the installed layout")
 		allowUIDs = flag.String("allow-uid", "",
 			"comma-separated peer uids permitted to connect (default: this process's own)")
 		socketGID = flag.Int("socket-gid", -1,
@@ -147,7 +149,7 @@ func run() error {
 	logger.Info("sensor helper starting", "version", version, "commit", commit)
 
 	err := runHelper(logger, *socketPath, *homeDirs, *allowUIDs, *socketGID, *dataDir, *managedEnterprise,
-		*serviceAccount, *homesFromManifest)
+		*serviceAccount, *homesFromManifest, *fileDropRoots)
 	if err != nil {
 		// Under the Service Control Manager this line is the only record of
 		// why the helper, and therefore the gateway that depends on it,
@@ -170,7 +172,7 @@ func runHelper(
 	socketGID int,
 	dataDir string,
 	managedEnterprise bool,
-	serviceAccount, homesFromManifest string,
+	serviceAccount, homesFromManifest, fileDropRoots string,
 ) error {
 	path := socketPath
 	if path == "" {
@@ -194,6 +196,7 @@ func runHelper(
 		}
 	}
 	homes := splitList(homeDirs)
+	dropRoots := splitList(fileDropRoots)
 	manifestDigest := ""
 	if homesFromManifest != "" {
 		fromManifest, digest, err := manifestHomes(homesFromManifest)
@@ -201,6 +204,11 @@ func runHelper(
 			return err
 		}
 		homes, manifestDigest = append(homes, fromManifest...), digest
+		if configured, installed, err := managedFileDropRoots(homesFromManifest); err != nil {
+			return err
+		} else if installed {
+			dropRoots = configured
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -231,7 +239,7 @@ func runHelper(
 		discovery = discoveryReader(homes, logger)
 	}
 	return runUnderServiceManager(ctx, func(ctx context.Context) error {
-		return serve(ctx, path, uids, socketGID, homes, tetragonConfig, discovery, logger)
+		return serve(ctx, path, uids, socketGID, homes, dropRoots, tetragonConfig, discovery, logger)
 	})
 }
 
@@ -260,7 +268,7 @@ func serve(
 	path string,
 	uids []int,
 	socketGID int,
-	homeDirs []string,
+	homeDirs, fileDropRoots []string,
 	tetragonConfig *acquire.TetragonConfig,
 	discovery func(context.Context) (any, error),
 	logger *slog.Logger,
@@ -288,11 +296,12 @@ func serve(
 	}
 
 	server := acquire.NewServer(acquire.ServerConfig{
-		HomeDirs:    homeDirs,
-		AllowedUIDs: uids,
-		Logger:      logger,
-		Tetragon:    tetragonConfig,
-		Discovery:   discovery,
+		HomeDirs:      homeDirs,
+		FileDropRoots: fileDropRoots,
+		AllowedUIDs:   uids,
+		Logger:        logger,
+		Tetragon:      tetragonConfig,
+		Discovery:     discovery,
 	})
 
 	logger.Info("sensor helper listening",

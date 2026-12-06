@@ -4069,7 +4069,15 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
     """
 
     from defenseclaw.config_writer import ACTOR_MIGRATION, Change, apply, plain_error
-    from defenseclaw.upgrade_shim import IN_PROCESS_CLASSIFIERS, SET_ASIDE_FILE, config_value, newer_config_key
+    from defenseclaw.upgrade_shim import (
+        IN_PROCESS_CLASSIFIERS,
+        RUNTIME_ENABLED_KEY,
+        RUNTIME_PLANES_KEY,
+        SET_ASIDE_FILE,
+        config_value,
+        newer_config_key,
+        planes_without_d,
+    )
 
     path = os.path.join(data_dir, SET_ASIDE_FILE)
     try:
@@ -4086,7 +4094,15 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
         return
     items = record.get("items")
     items = items if isinstance(items, dict) else {}
-    current = yaml.safe_load(_read_config_text(config_path) or "") or {}
+    config_body: bytes | None = None
+    held_planes = keys.get(RUNTIME_PLANES_KEY)
+    if isinstance(held_planes, list) and "d" in held_planes:
+        try:
+            with open(config_path, "rb") as stream:
+                config_body = stream.read()
+        except OSError:
+            pass
+    current = yaml.safe_load(config_body if config_body is not None else _read_config_text(config_path) or "") or {}
     put: dict[str, object] = {}
     moved: dict[str, object] = {}
     for key, value in keys.items():
@@ -4099,6 +4115,29 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
             moved[key] = value
             continue
         put[key] = value
+    runtime_keys: dict[str, object] = {}
+    runtime_already_restored = False
+    if config_body is not None:
+        older_planes = planes_without_d(held_planes)
+        current_planes = config_value(current, RUNTIME_PLANES_KEY)
+        current_enabled = config_value(current, RUNTIME_ENABLED_KEY)
+        restore_enabled = not older_planes and keys.get(RUNTIME_ENABLED_KEY) is True
+        runtime_already_restored = current_planes == held_planes and (not restore_enabled or current_enabled is True)
+        unchanged = (
+            current_planes == older_planes
+            if older_planes
+            else current_planes in (None, []) and current_enabled in (None, False)
+        )
+        if unchanged:
+            runtime_keys[RUNTIME_PLANES_KEY] = held_planes
+            if restore_enabled:
+                runtime_keys[RUNTIME_ENABLED_KEY] = True
+            put.update(runtime_keys)
+        elif not runtime_already_restored:
+            ux.warn(
+                "AI Discovery runtime settings changed since the downgrade. "
+                f"The original Plane D selection is kept in {path}."
+            )
     # rel-1-0-10:GAP-0767: decisions set aside whole go back to their place, unless one with
     # the same name was added on the older release.
     held_decisions = record.get("decisions") if isinstance(record.get("decisions"), list) else []
@@ -4162,21 +4201,30 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
 
         def put_back(group: dict[str, object]) -> Exception | None:
             try:
-                apply([Change(key, value) for key, value in group.items()], ACTOR_MIGRATION, why, path=config_path)
+                apply(
+                    [Change(key, value) for key, value in group.items()],
+                    ACTOR_MIGRATION,
+                    why,
+                    expect_sha256=(
+                        hashlib.sha256(config_body).hexdigest() if RUNTIME_PLANES_KEY in group else None
+                    ),
+                    path=config_path,
+                )
             except Exception as exc:  # noqa: BLE001 - a refused value is named, the upgrade goes on
                 return exc
             return None
 
         # One try keeps the keys together, as one edit. A refused value must not hold back the
         # others: then the routing.* keys (an alias, a classifier, a threshold refer to each
-        # other) are retried as one group and every other key alone, each validated as before.
+        # other) and runtime keys are retried in groups, and every other key alone.
         failures: list[tuple[dict[str, object], Exception]] = []
         failure = put_back(put)
         if failure is None:
             ux.ok(f"Put back {', '.join(put)}, set aside by the downgrade", indent="    ")
         else:
             routing_keys = {key: value for key, value in put.items() if key.startswith("routing.")}
-            groups = [{key: value} for key, value in put.items() if key not in routing_keys]
+            groups = [runtime_keys] if runtime_keys else []
+            groups += [{key: value} for key, value in put.items() if key not in routing_keys and key not in runtime_keys]
             if routing_keys:
                 groups.append(routing_keys)
             if len(groups) == 1:
@@ -4236,6 +4284,9 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
                     f"({plain_error(exc)}). It is kept in {path}: {json.dumps(held['value'], sort_keys=True)}"
                 )
     later = {key: value for key, value in keys.items() if newer_config_key(key) is None or key in moved or key in refused}
+    if runtime_already_restored or (runtime_keys and RUNTIME_PLANES_KEY not in refused):
+        later.pop(RUNTIME_PLANES_KEY, None)
+        later.pop(RUNTIME_ENABLED_KEY, None)
     try:
         if later or kept_decisions or kept_assignments:
             from defenseclaw.upgrade_shim import _write_private_json
