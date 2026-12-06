@@ -1,0 +1,64 @@
+---
+title: Strands Box (Preview)
+description: The opt-in Strands Box sandbox backend for Claude Code and Codex on supported Linux hosts.
+keywords:
+  - DefenseClaw sandbox
+  - Strands Box
+  - Claude Code
+  - Codex
+---
+
+Strands Box is an opt-in Preview sandbox backend. OpenShell remains the default.
+Box is available for Claude Code and Codex on supported Linux x86-64 and
+ARM64 hosts when `doctor` reports that the host is ready.
+
+```bash
+defenseclaw sandbox doctor --backend box
+defenseclaw sandbox setup --backend box --install
+defenseclaw sandbox run claude --backend box
+```
+
+You can choose OpenShell explicitly with `--backend openshell`. A Box setup or
+launch refusal leaves OpenShell available.
+
+## Backend choices
+
+| | OpenShell | Strands Box (Preview) |
+| --- | --- | --- |
+| Default | Yes | No; select `--backend box` |
+| Harnesses | See the [sandbox guide](/docs/sandboxes/first-session) | Claude Code and Codex |
+| Host support | See the [Linux](/docs/sandboxes/linux) and [macOS](/docs/sandboxes/macos) guides | Supported Linux x86-64 and ARM64 hosts only |
+| Session shell command | Available | `sandbox exec` is unavailable |
+| Model credentials | Routed to the model destination | Routed to the model destination; the key is available to processes in the Box sandbox |
+
+Box is unavailable on Windows and WSL2. macOS Box support is unavailable in
+this release, including Apple silicon Macs. Use OpenShell on those hosts.
+
+## Preview limits
+
+- The model key is available to every process in the Box sandbox. Box routes
+  it only to its model destination, but a process inside the sandbox may
+  request that route. Box does not accept `--credential` for additional keys.
+- File masks apply to files that exist when the Box session starts. A masked
+  path that is absent then is forbidden rather than watched for a file
+  created later.
+- Box does not provide a separate `sandbox exec` command. Use the supported
+  agent session commands instead.
+- Box turns off its upstream phone-home behavior. Network access goes through
+  the policy routes; direct access to loopback, local networks and IPv6 is
+  refused.
+
+## Host checks and refusals
+
+`doctor --backend box` reports the installed binary, its version and pin,
+host support, and the host's user-namespace prerequisites. Setup checks host
+support before downloading anything. A missing prerequisite, a failed binary
+pin, an unsupported model route or a policy that Box cannot enforce produces
+a named refusal with a next step. It does not silently run the agent without
+the requested protection.
+
+On Ubuntu hosts that restrict unprivileged user namespaces, keep the host-wide
+AppArmor restriction enabled. Box refuses to start if its supported launch
+prerequisites are missing. `doctor` reports the missing prerequisite; it does
+not turn off the host restriction. You can use OpenShell while Box is
+unavailable.

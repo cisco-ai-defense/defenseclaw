@@ -1,9 +1,10 @@
 {
-  "title": "OpenShell sandboxes",
+  "title": "Sandboxes",
   "pages": [
     "linux",
     "macos",
     "first-session",
+    "box",
     "guide",
     "network",
     "vault",
