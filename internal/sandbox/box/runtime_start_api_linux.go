@@ -23,7 +23,7 @@ func (r *Runtime) Start(ctx context.Context, name string, req sandboxapi.StartRe
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if req.AcceptPolicyDigest != "" && !validPolicyDigest(req.AcceptPolicyDigest) {
+	if req.AcceptPolicyDigest != "" && !sandboxapi.ValidRepoPolicyDigest(req.AcceptPolicyDigest) {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "Box policy acknowledgement needs the digest shown by the changed-policy refusal")
 	}
 	if r.config == nil || r.renderLaunch == nil {
@@ -165,7 +165,7 @@ func (r *Runtime) restoreFailedRestart(prior *record) error {
 
 func (r *Runtime) reserveRestartRecord(prior *record, policyDigest string) (*record, error) {
 	if prior == nil || !prior.valid(prior.Name) || prior.Phase != "stopped" ||
-		prior.ScopeNonce != "" || prior.ScopeInvocation != "" || !validPolicyDigest(policyDigest) {
+		prior.ScopeNonce != "" || prior.ScopeInvocation != "" || !sandboxapi.ValidRepoPolicyDigest(policyDigest) {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "invalid Box restart record")
 	}
 	r.reloadMu.Lock()

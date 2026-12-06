@@ -18,6 +18,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/compile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
@@ -199,40 +200,67 @@ func TestBoxStartExplicitlyAcceptsChangedRepositoryPolicy(t *testing.T) {
 }
 
 func TestBoxAcceptedRepositoryPolicyPersistsAfterSuccessfulRestart(t *testing.T) {
-	cfg := config.DefaultConfig()
-	project := t.TempDir()
-	policy := filepath.Join(project, ".defenseclaw", "sandbox.yaml")
-	if err := os.MkdirAll(filepath.Dir(policy), 0o700); err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct {
+		name, replacement string
+		remove            bool
+	}{
+		{"removed", "", true},
+		{"changed", "version: 1\negress: {block: [other.invalid]}\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			project := t.TempDir()
+			policy := filepath.Join(project, ".defenseclaw", "sandbox.yaml")
+			if err := os.MkdirAll(filepath.Dir(policy), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(policy, []byte("version: 1\negress: {block: [example.invalid]}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: project, LLM: freshStartCredential()}
+			r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+			prepareRestartScopeFixture(t, r, store)
+			var changeErr error
+			if tc.remove {
+				changeErr = os.Remove(policy)
+			} else {
+				changeErr = os.WriteFile(policy, []byte(tc.replacement), 0o600)
+			}
+			if changeErr != nil {
+				t.Fatal(changeErr)
+			}
+			accepted := sandboxapi.NoRepoPolicy
+			if !tc.remove {
+				current, err := packs.LoadRepoPolicy(project)
+				if err != nil || current == nil {
+					t.Fatalf("load changed policy: %v", err)
+				}
+				accepted = current.Digest
+				if accepted == rec.RepoPolicyDigest || !sandboxapi.ValidRepoPolicyDigest(accepted) {
+					t.Fatalf("replacement has no new valid digest: %q", accepted)
+				}
+			}
+			done := make(chan error, 1)
+			r.scopeStarter = func(context.Context, string, string, []string) (string, <-chan error, error) {
+				return "0123456789abcdef0123456789abcdef", done, nil
+			}
+			view, err := r.Start(context.Background(), rec.Name, sandboxapi.StartRequest{
+				LLM: freshStartCredential(), AcceptPolicyDigest: accepted,
+			})
+			loaded := store.loadAll()
+			if err != nil || view == nil || view.Phase != "ready" || loaded.unavailable || len(loaded.records) != 1 ||
+				loaded.records[0].Phase != "ready" || loaded.records[0].Restarting ||
+				loaded.records[0].RepoPolicyDigest != accepted || loaded.records[0].PendingPolicyDigest != "" {
+				t.Fatalf("accepted policy was not committed on success: view=%+v err=%v records=%+v loadErrors=%v",
+					view, err, loaded.records, loaded.errs)
+			}
+			if _, err := r.Stop(context.Background(), rec.Name); err != nil {
+				t.Fatal(err)
+			}
+			done <- nil
+			close(done)
+		})
 	}
-	if err := os.WriteFile(policy, []byte("version: 1\negress: {block: [example.invalid]}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: project, LLM: freshStartCredential()}
-	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
-	prepareRestartScopeFixture(t, r, store)
-	if err := os.Remove(policy); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	r.scopeStarter = func(context.Context, string, string, []string) (string, <-chan error, error) {
-		return "0123456789abcdef0123456789abcdef", done, nil
-	}
-	view, err := r.Start(context.Background(), rec.Name, sandboxapi.StartRequest{
-		LLM: freshStartCredential(), AcceptPolicyDigest: sandboxapi.NoRepoPolicy,
-	})
-	loaded := store.loadAll()
-	if err != nil || view == nil || view.Phase != "ready" || loaded.unavailable || len(loaded.records) != 1 ||
-		loaded.records[0].Phase != "ready" || loaded.records[0].Restarting ||
-		loaded.records[0].RepoPolicyDigest != sandboxapi.NoRepoPolicy || loaded.records[0].PendingPolicyDigest != "" {
-		t.Fatalf("accepted policy was not committed on success: view=%+v err=%v records=%+v loadErrors=%v",
-			view, err, loaded.records, loaded.errs)
-	}
-	if _, err := r.Stop(context.Background(), rec.Name); err != nil {
-		t.Fatal(err)
-	}
-	done <- nil
-	close(done)
 }
 
 func TestBoxInterruptedAcceptedPolicyRestartKeepsPriorDigest(t *testing.T) {

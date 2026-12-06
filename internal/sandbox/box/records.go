@@ -83,27 +83,12 @@ func validScopeInvocation(value string) bool {
 	return true
 }
 
-func validPolicyDigest(value string) bool {
-	if value == sandboxapi.NoRepoPolicy {
-		return true
-	}
-	if len(value) != len("sha256:")+64 || !strings.HasPrefix(value, "sha256:") {
-		return false
-	}
-	for _, c := range value[len("sha256:"):] {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
-}
-
 func (r record) valid(name string) bool {
 	return r.Version == recordVersion && r.Name == name && openshell.ValidSandboxName(name) &&
 		validBoxID(r.ID) && (r.Harness == "claudecode" || r.Harness == "codex") &&
 		(r.Phase == "creating" || r.Phase == "ready" || r.Phase == "stopped" || r.Phase == "error" || r.Phase == "uncertain") &&
 		(!r.Restarting || r.Phase == "creating" || r.Phase == "ready" || r.Phase == "error" || r.Phase == "uncertain") &&
-		(r.PendingPolicyDigest == "" || r.Restarting && validPolicyDigest(r.PendingPolicyDigest)) &&
+		(r.PendingPolicyDigest == "" || r.Restarting && sandboxapi.ValidRepoPolicyDigest(r.PendingPolicyDigest)) &&
 		filepath.IsAbs(r.Project) && filepath.Clean(r.Project) == r.Project &&
 		(r.Mode == "mount" || r.Mode == "copy") && r.Tier == "user" && !r.CreatedAt.IsZero() &&
 		(r.Phase != "ready" || (!r.StartedAt.IsZero() && validScopeInvocation(r.ScopeInvocation) && validScopeInvocation(r.ScopeNonce))) &&

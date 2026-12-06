@@ -1311,6 +1311,9 @@ func (a *App) Start(ctx context.Context, name string, o StartOptions) error {
 		return errors.New("--accept-policy-change needs a stopped Box sandbox")
 	}
 	if o.AcceptPolicyDigest != "" {
+		if !sandboxapi.ValidRepoPolicyDigest(o.AcceptPolicyDigest) {
+			return errors.New("--accept-policy-change needs the policy digest shown by the changed-policy refusal")
+		}
 		policy, err := packs.LoadRepoPolicy(sb.Project)
 		if err != nil {
 			return fmt.Errorf("review the repository policy before accepting it: %w", err)

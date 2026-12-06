@@ -465,6 +465,24 @@ type CreateRequest struct {
 // repository policy.
 const NoRepoPolicy = "none"
 
+// ValidRepoPolicyDigest accepts only the repository policy identities an
+// admission can produce. The CLI and daemon use the same check before a
+// changed-policy restart.
+func ValidRepoPolicyDigest(value string) bool {
+	if value == NoRepoPolicy {
+		return true
+	}
+	if len(value) != len("sha256:")+64 || !strings.HasPrefix(value, "sha256:") {
+		return false
+	}
+	for _, c := range value[len("sha256:"):] {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // LLMCredential selects one of the harness's provider profiles and carries
 // its secret values keyed by the profile's environment variable names.
 type LLMCredential struct {

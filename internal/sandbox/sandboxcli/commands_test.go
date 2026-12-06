@@ -1312,6 +1312,10 @@ func TestStartRefusesPolicyChangedAfterDigestReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	ta := newTestApp(t, "", box)
+	if err := ta.Start(bg, box.Name, StartOptions{AcceptPolicyDigest: "untrusted"}); err == nil ||
+		!strings.Contains(err.Error(), "needs the policy digest") {
+		t.Fatalf("CLI gave a malformed policy digest stale-policy advice: %v", err)
+	}
 	if err := ta.Start(bg, box.Name, StartOptions{AcceptPolicyDigest: sandboxapi.NoRepoPolicy}); err == nil ||
 		!strings.Contains(err.Error(), "changed after the digest you reviewed") {
 		t.Fatalf("CLI accepted a different policy than the reviewed digest: %v", err)
