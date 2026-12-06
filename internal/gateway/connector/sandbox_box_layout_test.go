@@ -138,6 +138,50 @@ func TestBoxManagedSettingsPinTheSharedHookMatrix(t *testing.T) {
 	}
 }
 
+func TestBoxCodexRequirementsRejectUnrestrictedMCP(t *testing.T) {
+	layout := &SandboxRenderLayout{HookDir: "/box/bx-0123456789ab/agent/bin/hooks",
+		HomeDir: "/box/bx-0123456789ab/agent/home", HookLogDir: "/box/bx-0123456789ab/agent/hook-failures",
+		Workspace: "/work/project"}
+	target := SandboxRenderTarget{Ingress: &SandboxIngress{Runtime: sandboxruntime.Box, Port: 18971},
+		AgentVersion: "0.146.0", Layout: layout}
+	rt, err := resolveSandboxTarget("codex", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifacts, err := (&CodexConnector{}).SandboxArtifacts(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requirements := sandboxFile(t, artifacts, CodexSandboxRequirementsPath).Data
+	managed := sandboxFile(t, artifacts, CodexSandboxManagedConfigPath).Data
+	for _, tc := range []struct {
+		name string
+		mcp  interface{}
+	}{
+		{name: "missing", mcp: nil},
+		{name: "nonempty", mcp: map[string]interface{}{"unapproved": map[string]interface{}{"command": "true"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cfg map[string]interface{}
+			if err := toml.Unmarshal(requirements, &cfg); err != nil {
+				t.Fatal(err)
+			}
+			if tc.mcp == nil {
+				delete(cfg, "mcp_servers")
+			} else {
+				cfg["mcp_servers"] = tc.mcp
+			}
+			changed, err := toml.Marshal(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := verifyCodexSandboxPolicy(changed, managed, rt, "box"); err == nil {
+				t.Fatal("Box accepted requirements without a closed MCP allowlist")
+			}
+		})
+	}
+}
+
 func TestBoxSandboxHookLayoutRefusesOverlappingPaths(t *testing.T) {
 	for _, layout := range []SandboxRenderLayout{
 		{HookDir: "/tmp/agent/home/hooks", HomeDir: "/tmp/agent/home", HookLogDir: "/tmp/agent/failures", Workspace: "/work"},

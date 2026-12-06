@@ -133,9 +133,16 @@ func boxNamespaceChecks(read func(string) ([]byte, error)) []openshell.Check {
 		checks = append(checks, openshell.Check{ID: "box-unprivileged-userns", Title: "Unprivileged user namespaces", Status: openshell.StatusPass,
 			Detail: "unprivileged user namespaces are enabled"})
 	}
-	if restricted, err := parse("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"); err == nil && restricted == 1 {
-		checks = append(checks, openshell.Check{ID: "box-apparmor", Title: "AppArmor user namespace restriction", Status: openshell.StatusWarn,
-			Detail: "Ubuntu 24.04 may require an AppArmor profile bound to a root-owned copy of the Box trampoline with userns permission; this grants the launcher that permission while keeping the host-wide restriction on; DefenseClaw does not apply it"})
+	restricted, err := parse("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+	if !errors.Is(err, os.ErrNotExist) {
+		switch {
+		case err != nil || restricted != 0 && restricted != 1:
+			checks = append(checks, openshell.Check{ID: "box-apparmor", Title: "AppArmor user namespace restriction", Status: openshell.StatusFail,
+				Detail: "the AppArmor user namespace restriction cannot be read safely; Box launch will refuse"})
+		case restricted == 1:
+			checks = append(checks, openshell.Check{ID: "box-apparmor", Title: "AppArmor user namespace restriction", Status: openshell.StatusWarn,
+				Detail: "Ubuntu 24.04 may require an AppArmor profile bound to a root-owned copy of the Box trampoline with userns permission; this grants the launcher that permission while keeping the host-wide restriction on; DefenseClaw does not apply it"})
+		}
 	}
 	return checks
 }

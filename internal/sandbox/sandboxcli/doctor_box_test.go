@@ -178,21 +178,40 @@ func TestBoxDoctorNamespaceAndAppArmorMissingCases(t *testing.T) {
 		{"disabled", map[string]string{"/proc/sys/user/max_user_namespaces": "0\n", "/proc/sys/kernel/unprivileged_userns_clone": "0\n"}, openshell.StatusFail, openshell.StatusFail, false},
 		{"missing", map[string]string{}, openshell.StatusFail, openshell.StatusFail, false},
 		{"apparmor restriction", map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n", "/proc/sys/kernel/unprivileged_userns_clone": "1\n", "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n"}, openshell.StatusPass, openshell.StatusPass, true},
+		{"malformed AppArmor state", map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n", "/proc/sys/kernel/unprivileged_userns_clone": "1\n", "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "unknown\n"}, openshell.StatusPass, openshell.StatusPass, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			read := func(path string) ([]byte, error) {
 				if v, ok := tc.values[path]; ok {
 					return []byte(v), nil
 				}
-				return nil, errors.New("unavailable")
+				return nil, os.ErrNotExist
 			}
 			checks := boxNamespaceChecks(read)
 			if checks[0].Status != tc.userns || checks[1].Status != tc.unpriv || (len(checks) == 3) != tc.wantWarn {
 				t.Fatalf("namespace checks = %+v", checks)
 			}
-			if tc.wantWarn && !strings.Contains(checks[2].Detail, "root-owned copy") {
+			if tc.wantWarn && tc.name == "apparmor restriction" &&
+				(checks[2].Status != openshell.StatusWarn || !strings.Contains(checks[2].Detail, "root-owned copy")) {
 				t.Fatal("AppArmor recommendation omitted the bounded root-owned profile")
+			}
+			if tc.name == "malformed AppArmor state" &&
+				(checks[2].Status != openshell.StatusFail || !strings.Contains(checks[2].Detail, "cannot be read safely")) {
+				t.Fatal("malformed AppArmor state was not a failed doctor check")
 			}
 		})
 	}
+	t.Run("unreadable AppArmor state", func(t *testing.T) {
+		read := func(path string) ([]byte, error) {
+			if path == "/proc/sys/kernel/apparmor_restrict_unprivileged_userns" {
+				return nil, errors.New("read denied")
+			}
+			return []byte("1\n"), nil
+		}
+		checks := boxNamespaceChecks(read)
+		if len(checks) != 3 || checks[2].Status != openshell.StatusFail ||
+			!strings.Contains(checks[2].Detail, "cannot be read safely") {
+			t.Fatalf("unreadable restriction was not a failed doctor check: %+v", checks)
+		}
+	})
 }

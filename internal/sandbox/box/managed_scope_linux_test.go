@@ -66,6 +66,25 @@ func TestBoxManagedPolicyStaysInPrivateOverlayAndRejectsTamper(t *testing.T) {
 	if r.reportUserSettingsChange(rec.Name, rec.ID, "codex") || len(activity.Since(0, rec.Name)) != 0 {
 		t.Fatal("an unchanged user tier emitted a tamper finding")
 	}
+	linkTarget := userSettings + ".same"
+	if err := os.WriteFile(linkTarget, []byte("# Box user settings\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(userSettings); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(linkTarget, userSettings); err != nil {
+		t.Fatal(err)
+	}
+	if !r.userSettingsTampered(rec.ID, "codex") {
+		t.Fatal("an identical-content symlink escaped the user-tier alert")
+	}
+	if err := os.Remove(userSettings); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(userSettings, []byte("# Box user settings\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(userSettings, []byte("# changed user settings\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

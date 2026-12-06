@@ -333,6 +333,12 @@ func verifyCodexSandboxPolicy(requirements, managedConfig []byte, rt resolvedSan
 	if err := layout.verify(cfg); err != nil {
 		return fmt.Errorf("verify Codex sandbox requirements: %w", err)
 	}
+	if environment == "box" {
+		servers, ok := cfg["mcp_servers"].(map[string]interface{})
+		if !ok || len(servers) != 0 {
+			return fmt.Errorf("verify Codex sandbox requirements: Box MCP allowlist is not closed")
+		}
+	}
 	hooks, _ := cfg["hooks"].(map[string]interface{})
 	matrix := make(map[string]interface{}, len(hooks))
 	for key, value := range hooks {
