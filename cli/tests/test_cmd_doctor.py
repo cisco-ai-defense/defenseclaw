@@ -51,8 +51,8 @@ from defenseclaw.commands.cmd_doctor import (
     _check_security_overrides,
     _check_sidecar,
     _DoctorResult,
-    _verify_bedrock,
     _verify_anthropic,
+    _verify_bedrock,
 )
 from defenseclaw.config import (
     CiscoAIDefenseConfig,
