@@ -1900,6 +1900,7 @@ func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool
 	complete = true
 	inside := false
 	var current *codeGuardPatchFile
+	currentUpdate := false
 	var added, removed []string
 	flush := func() {
 		if current != nil {
@@ -1908,20 +1909,27 @@ func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool
 			files = append(files, *current)
 		}
 		current, added, removed = nil, nil, nil
+		currentUpdate = false
 	}
-	for _, raw := range strings.Split(text, "\n") {
+	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n")), "\n")
+	for index, raw := range lines {
 		line := strings.TrimRight(raw, "\r")
 		trimmed := strings.TrimSpace(line)
 		switch {
-		case strings.HasSuffix(trimmed, "*** Begin Patch"):
+		case !inside && trimmed == "*** Begin Patch":
 			flush()
 			inside = true
 			continue
 		case !inside:
 			continue
-		case strings.HasPrefix(trimmed, "*** End Patch"):
+		case trimmed == "*** End Patch" && (line == trimmed || index == len(lines)-1):
 			flush()
 			inside = false
+			continue
+		}
+		// In an Update File hunk a leading space makes the line context,
+		// even when its text resembles a file directive or an envelope marker.
+		if currentUpdate && strings.HasPrefix(line, " ") {
 			continue
 		}
 		directive := func(prefix string) (string, bool) {
@@ -1942,6 +1950,7 @@ func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool
 		if path, ok := directive("*** Update File:"); ok {
 			flush()
 			current = &codeGuardPatchFile{path: path}
+			currentUpdate = true
 			continue
 		}
 		if path, ok := directive("*** Move to:"); ok {

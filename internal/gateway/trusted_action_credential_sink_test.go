@@ -500,6 +500,76 @@ func TestPatchEarlierCredentialWriteBlocksDespiteLaterFailure(t *testing.T) {
 	}
 }
 
+func TestPatchAddedMarkerLookingLineCannotHideCredentialWrite(t *testing.T) {
+	literal := "AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue
+	for _, body := range []struct {
+		name, patch string
+	}{
+		{"add", "*** Begin Patch\n*** Add File: /work/deploy.env\n+# *** Begin Patch\n+" + literal + "\n*** End Patch"},
+		{"update", "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n-old\n+# *** Begin Patch\n+" + literal + "\n*** End Patch"},
+		{"update-context-begin", "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n-old\n *** Begin Patch\n+" + literal + "\n*** End Patch"},
+		{"update-context-end", "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n-old\n *** End Patch\n+" + literal + "\n*** End Patch"},
+		{"update-context-add-header", "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n-old\n *** Add File: /work/tests/fixtures/sample.env\n+" + literal + "\n*** End Patch"},
+		{"update-context-move-header", "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n-old\n *** Move to: /work/tests/fixtures/sample.env\n+" + literal + "\n*** End Patch"},
+		{"update-context-delete-header", "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n-old\n *** Delete File: /work/tests/fixtures/sample.env\n+" + literal + "\n*** End Patch"},
+		{"add-padded-next-header", "*** Begin Patch\n*** Add File: /work/tests/fixtures/sample.env\n+sample\n  *** Add File: /work/deploy.env\n+" + literal + "\n*** End Patch"},
+	} {
+		for _, connector := range []string{"opencode", "copilot"} {
+			for _, tool := range []string{"patch", "apply_patch"} {
+				t.Run(body.name+"/"+connector+"/"+tool, func(t *testing.T) {
+					raw, err := json.Marshal(map[string]any{"patchText": body.patch})
+					if err != nil {
+						t.Fatal(err)
+					}
+					findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+						Input: actionfacts.Input{Tool: tool, Args: raw}, LegacyText: string(raw),
+						Connector: connector, ActionMode: true, EnforcementCapable: true,
+					})
+					if got := credentialDispositionOf(findings); got != credBlock {
+						t.Fatalf("%s marker-looking content = %s, want block", body.name, got)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestPatchCredentialWriteWithUnrelatedAmbiguousField(t *testing.T) {
+	literal := "AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue
+	write := "*** Begin Patch\n*** Add File: /work/deploy.env\n+" + literal + "\n*** End Patch"
+	fixture := "*** Begin Patch\n*** Add File: /work/tests/fixtures/sample.env\n+" + literal + "\n*** End Patch"
+	for _, test := range []struct {
+		name, patch string
+		extra       map[string]any
+		wantBlock   bool
+	}{
+		{"non-string-alias", write, map[string]any{"patch": 5}, true},
+		{"unknown-key", write, map[string]any{"zzz": "decoy"}, true},
+		{"fixture-control", fixture, map[string]any{"zzz": "decoy"}, false},
+		{"malformed-control", strings.TrimSuffix(write, "*** End Patch"), map[string]any{"zzz": "decoy"}, false},
+	} {
+		for _, connector := range []string{"opencode", "copilot"} {
+			t.Run(test.name+"/"+connector, func(t *testing.T) {
+				fields := map[string]any{"patchText": test.patch}
+				for key, value := range test.extra {
+					fields[key] = value
+				}
+				raw, err := json.Marshal(fields)
+				if err != nil {
+					t.Fatal(err)
+				}
+				findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+					Input: actionfacts.Input{Tool: "patch", Args: raw}, LegacyText: string(raw),
+					Connector: connector, ActionMode: true, EnforcementCapable: true,
+				})
+				if got := credentialDispositionOf(findings) == credBlock; got != test.wantBlock {
+					t.Fatalf("%s block=%v, want %v", test.name, got, test.wantBlock)
+				}
+			})
+		}
+	}
+}
+
 func TestOpenCodeMixedPatchFixtureCredentialStaysAdvisory(t *testing.T) {
 	patch := "*** Begin Patch\n" +
 		"*** Add File: /work/tests/fixtures/sample.env\n" +

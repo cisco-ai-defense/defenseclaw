@@ -33,13 +33,30 @@ func withTrustedPatchAliasCredentialBlocks(ctx context.Context, request trustedA
 			candidates = append(candidates, key)
 		}
 	}
-	if len(candidates) < 2 {
+	if len(candidates) == 0 {
 		return findings
+	}
+	if len(candidates) == 1 {
+		// A non-string alias or an unrelated key also makes the whole
+		// ActionFacts call uncertain. The connector may ignore that sibling
+		// and execute the one complete patch candidate.
+		ambiguous := false
+		for key := range fields {
+			if key != candidates[0] && !trustedPatchMetadataField(key) {
+				ambiguous = true
+				break
+			}
+		}
+		if !ambiguous {
+			return findings
+		}
 	}
 	for _, key := range candidates {
 		args := map[string]json.RawMessage{key: fields[key]}
-		if cwd := fields["cwd"]; len(cwd) > 0 {
-			args["cwd"] = cwd
+		for field, value := range fields {
+			if trustedPatchMetadataField(field) {
+				args[field] = value
+			}
 		}
 		raw, err := json.Marshal(args)
 		if err != nil {
@@ -63,6 +80,15 @@ func withTrustedPatchAliasCredentialBlocks(ctx context.Context, request trustedA
 		findings = withSequenceProvenFindings(findings, proven)
 	}
 	return findings
+}
+
+func trustedPatchMetadataField(key string) bool {
+	switch strings.ToLower(key) {
+	case "cwd", "workdir", "work_dir", "work-dir", "workingdirectory", "working_directory", "working-directory":
+		return true
+	default:
+		return false
+	}
 }
 
 // A credential literal in a tool call is one of two things. It is data the

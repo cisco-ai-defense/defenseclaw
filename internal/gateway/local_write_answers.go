@@ -6,6 +6,7 @@ package gateway
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
@@ -71,6 +72,30 @@ func withLocalWriteAnswers(request trustedActionRequest, answers map[string]stri
 // reading happens only when the walk found a file other than the one the name
 // spells.
 func analyzeWithPatchHeaderAnswers(request *trustedActionRequest) actionfacts.Facts {
+	if request.ActionMode && !request.PromptCanBlock &&
+		(request.Connector == "opencode" || request.Connector == "copilot") &&
+		strings.EqualFold(request.Input.Tool, "patch") {
+		// ActionFacts deliberately leaves a bare patch tool generic. These
+		// two action connectors use it as the reviewed apply_patch grammar.
+		// Read that grammar only inside their tool boundary, while retaining
+		// the original tool name for the finding and audit path.
+		normalized := *request
+		normalized.Input.Tool = "apply_patch"
+		facts := actionfacts.Analyze(normalized.Input)
+		if len(facts.Commands) != 0 {
+			answered := len(normalized.Input.ClientResolvedTargets)
+			normalized.Input.ClientResolvedTargets = withLocalWriteAnswers(
+				normalized, normalized.Input.ClientResolvedTargets,
+				actionfacts.NativeCallWriteTargets(normalized.Input, facts),
+			)
+			request.Input.ClientResolvedTargets = normalized.Input.ClientResolvedTargets
+			if len(normalized.Input.ClientResolvedTargets) != answered {
+				facts = actionfacts.Analyze(normalized.Input)
+			}
+		}
+		facts.Tool = request.Input.Tool
+		return facts
+	}
 	facts := actionfacts.Analyze(request.Input)
 	if len(facts.Commands) == 0 {
 		return facts

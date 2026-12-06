@@ -1689,7 +1689,7 @@ func lookupToolArgumentSemantics(tool string) (toolArgumentSemantics, bool) {
 		"viewfile", "view_file", "view-file",
 		"getfile", "get_file", "get-file":
 		return pathToolSemantics(PathAccessRead, OperationRead), true
-	case "applypatch", "apply_patch", "apply-patch", "patch":
+	case "applypatch", "apply_patch", "apply-patch":
 		return toolArgumentSemantics{
 			acceptsPaths:  true,
 			pathShape:     toolPathPatch,
