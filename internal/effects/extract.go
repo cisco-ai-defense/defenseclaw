@@ -669,7 +669,13 @@ func (w *walker) walkScript(s *Script, depth int) {
 			if hide {
 				w.hidden++
 			}
+			start := len(w.res.Effects)
 			w.commandStage(c, s.Dialect, depth, st.Cond || c.Cond)
+			if st.ControlCond {
+				for j := start; j < len(w.res.Effects); j++ {
+					w.res.Effects[j].ControlCond = true
+				}
+			}
 			if hide {
 				w.hidden--
 			} else if w.hidden == 0 {
@@ -1506,6 +1512,23 @@ func printerArguments(words []Word) bool {
 	return len(words) > 1 && printerProgram(words)
 }
 
+// wgetOutputStdout reads the already classified output flags. Exactly one
+// known output option naming "-" means stdout; mixed or dynamic destinations
+// cannot establish an exact source-to-pipe edge.
+func wgetOutputStdout(ops []operand, unaccounted bool) bool {
+	if unaccounted {
+		return false
+	}
+	count, stdout := 0, false
+	for _, op := range ops {
+		if op.role == RoleOutput {
+			count++
+			stdout = op.static && op.value == "-"
+		}
+	}
+	return count == 1 && stdout
+}
+
 // fetchedStdout returns a literal fetch whose response is this command's
 // stdout. An output file or redirect severs the source-to-script edge.
 func (w *walker) fetchedStdout(c *Cmd, start, end int) int {
@@ -1522,18 +1545,12 @@ func (w *walker) fetchedStdout(c *Cmd, start, end int) int {
 			}
 		}
 	case "wget":
-		stdout := false
-		for i, word := range c.Words[1:] {
-			if !word.Static {
-				return 0
-			}
-			if word.Value == "-O-" || word.Value == "--output-document=-" ||
-				(word.Value == "-O" || word.Value == "--output-document") &&
-					i+2 < len(c.Words) && c.Words[i+2].Static && c.Words[i+2].Value == "-" {
-				stdout = true
-			}
+		entry, known := lookupProgram(program, w.o.flavor(), w.res.Dialect, false)
+		if !known {
+			return 0
 		}
-		if !stdout {
+		ops, _, unaccounted := w.classifyOperands(c.Words[1:], entry, w.res.Dialect)
+		if !wgetOutputStdout(ops, unaccounted) {
 			return 0
 		}
 	default:
@@ -2325,10 +2342,6 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		w.certutilEffects(inner[1:], origin, cond)
 	}
 	// (see the stage-link cases in secretflow_stage_test.go).
-	// basename is unknown (review R3-3).
-	if entry.DownloadRemote {
-		w.downloadRemoteWrite(program, inner[1:], origin, cond)
-	}
 	// unzip extracts unknown files into -d dir or the cwd (review R3-3 Z06).
 	if program == "unzip" {
 		dir, dirSet, dirDyn := "", false, false
@@ -2415,6 +2428,12 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		operandWords = w.joinNewItemName(operandWords)
 	}
 	ops, execCmds, opsUA := w.classifyOperands(operandWords, entry, dialect)
+	wgetStdout := program == "wget" && wgetOutputStdout(ops, opsUA)
+	// A remote download's default file write depends on parsed output flags.
+	// Reuse the option reading so joined short flags have the same meaning.
+	if entry.DownloadRemote {
+		w.downloadRemoteWrite(program, inner[1:], ops, origin, cond)
+	}
 	w.printsOut = stagePrints(entry, operandWords) || !known && c.PipeIn
 	if entry.Pos == PosInOut {
 		for _, op := range ops {
@@ -2456,6 +2475,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	w.nestedBodies(c, program, inner, dialect, depth, cond, origin)
 	emittedKinds := map[Kind]bool{}
 	for _, op := range ops {
+		if wgetStdout && op.role == RoleOutput && op.static && op.value == "-" {
+			continue // wget -O - sends bytes to stdout, not a file named "-"
+		}
 		if inlineCode && op.role == RoleExecProgram {
 			continue
 		}
@@ -5938,10 +5960,18 @@ func (w *walker) operandTarget(wd Word) Target {
 // -O/-J/--remote-name form (an -o output is already modeled), wget whenever no
 // -O is given. The basename comes from the URL, so the target is unknown; the
 // directory is --output-dir / -P, else cwd (review R3-3).
-func (w *walker) downloadRemoteWrite(program string, args []Word, origin Origin, cond bool) {
+func (w *walker) downloadRemoteWrite(program string, args []Word, ops []operand, origin Origin, cond bool) {
 	dir := ""
 	remoteName := program == "wget" // wget writes by default
 	hasOutput := false
+	if program == "wget" {
+		for _, op := range ops {
+			if op.role == RoleOutput {
+				hasOutput = true
+				break
+			}
+		}
+	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if !a.Static {

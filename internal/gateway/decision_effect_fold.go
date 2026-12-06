@@ -83,7 +83,8 @@ func isEffectFinding(f RuleFinding) bool {
 // effects proof keeps its provenance. A new floor reading and another
 // effects finding cannot stand in for 1.0.10 (GAP-1984).
 func foldsClassEffectIntoLegacy(f RuleFinding, other []RuleFinding) bool {
-	if f.proof.kind != findingProofEffect || !f.proof.authorizes(f.RuleID) || !f.Proof.IsZero() {
+	if !f.floorRaiseOnly || f.proof.kind != findingProofEffect ||
+		!f.proof.authorizes(f.RuleID) || !f.Proof.IsZero() {
 		return false
 	}
 	for _, g := range other {
