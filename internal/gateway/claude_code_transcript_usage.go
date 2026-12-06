@@ -9,6 +9,8 @@ import (
 	"math"
 	"path/filepath"
 	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 // claudeCodeTranscriptUsage reads bounded usage from the newest assistant
@@ -28,7 +30,7 @@ func claudeCodeTranscriptUsage(path, verifiedHome, messageID, lastAssistantMessa
 	// including absolute links. Open that resolved candidate through the held
 	// home root: a parent changed after resolution cannot redirect the open
 	// outside the authenticated home.
-	resolved, err := filepath.EvalSymlinks(path)
+	resolved, err := winpath.EvalLinks(path)
 	if err != nil || !insideHome(verifiedHome, resolved) {
 		return hookTokenUsage{}
 	}
