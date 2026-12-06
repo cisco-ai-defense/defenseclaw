@@ -148,7 +148,7 @@ func rejectReparseChain(path string, reject func(string) (bool, error)) error {
 		if attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 			blocked, err := reject(chain[i])
 			if err != nil {
-				return err
+				return fmt.Errorf("read reparse tag at %s: %w", chain[i], err)
 			}
 			if blocked {
 				return fmt.Errorf("reparse point in path: %s", chain[i])

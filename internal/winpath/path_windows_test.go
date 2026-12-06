@@ -224,6 +224,28 @@ func TestRejectNameSurrogateChainKeepsBenignReparsePoints(t *testing.T) {
 	}
 }
 
+func TestWindowsPathNameSurrogateReadsJunctionTag(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(base, "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "junction")
+	if output, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Fatalf("create junction: %v: %s", err, output)
+	}
+	blocked, err := windowsPathNameSurrogate(link)
+	if err != nil || !blocked {
+		t.Fatalf("junction tag: blocked=%v error=%v", blocked, err)
+	}
+	if err := RejectNameSurrogateChain(filepath.Join(link, "missing")); err == nil {
+		t.Fatal("junction ancestor was accepted")
+	}
+	if blocked, err := windowsPathNameSurrogate(target); err == nil || blocked {
+		t.Fatalf("ordinary directory tag: blocked=%v error=%v", blocked, err)
+	}
+}
+
 func TestRejectReparseChainRejectsSymlinkPaths(t *testing.T) {
 	t.Run("leaf file", func(t *testing.T) {
 		root := t.TempDir()
