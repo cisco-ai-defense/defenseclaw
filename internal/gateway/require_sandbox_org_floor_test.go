@@ -53,3 +53,28 @@ func TestRequireSandboxRefusalDoesNotBlameAProfileWithoutARule(t *testing.T) {
 		})
 	}
 }
+
+func TestRequireSandboxProfileRuntimeFloorNamesProfile(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesUsable)
+	for _, tc := range []struct {
+		name, runtime, want string
+	}{
+		{"box", config.SandboxRuntimeBox, sandboxapi.HostRunNoManagedRuntime("claudecode", "", "smkb-dev", "it-security@example.com")},
+		{"substrate", config.SandboxRuntimeSubstrate, sandboxapi.HostRunRefusedSubstrate("claudecode", "", "smkb-dev", "it-security@example.com")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api, _ := requireSandboxTestAPI(t, "", "claudecode")
+			cfg := api.scannerCfg
+			cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
+				"smkb-dev": {Description: "Developers", Sandbox: &config.SandboxAdminConfig{Runtimes: []string{tc.runtime}}},
+			}
+			cfg.Guardrail.DefaultProfile = "smkb-dev"
+			api.initGuardrailProfiles(cfg)
+			project := requireSandboxProject(t)
+			out := postRequireSandboxHook(t, api, requireSandboxHooks[0], project, nil, nil)
+			if out["reason"] != tc.want {
+				t.Fatalf("reason = %v, want %q", out["reason"], tc.want)
+			}
+		})
+	}
+}

@@ -576,13 +576,14 @@ func (a *APIServer) handleSandboxResolve(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	// A floor without a managed runtime cannot start a sandbox here.
+	ruleProfile := runtimeRefusalProfile(cfg, match.decision.Name, req.Harness, floor)
 	if floor.NoManagedRuntime() {
-		refuse(sandboxrelay.ReasonNotAllowed, sandboxapi.SandboxRunNoManagedRuntime(req.Harness, match.decision.Name), access)
+		refuse(sandboxrelay.ReasonNotAllowed, sandboxapi.SandboxRunNoManagedRuntime(req.Harness, ruleProfile), access)
 		return
 	}
 	if !floor.AllowsRuntime(config.SandboxRuntimeOpenShell) {
 		// Agent Substrate is allowed, so the launcher runs the agent there.
-		refuse(sandboxrelay.ReasonNotAllowed, sandboxapi.SandboxRunSubstrateOnly(req.Harness, match.decision.Name), access)
+		refuse(sandboxrelay.ReasonNotAllowed, sandboxapi.SandboxRunSubstrateOnly(req.Harness, ruleProfile), access)
 		return
 	}
 	// Where sandboxes can run for the caller, and on which driver: the

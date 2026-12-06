@@ -70,3 +70,53 @@ func TestSandboxAuthorityBoxOnlyFloorRefusesWithoutLauncherHint(t *testing.T) {
 		t.Fatalf("resolve under Box-only floor: status=%d message=%q", rec.Code, body.Message)
 	}
 }
+
+func TestSandboxAuthorityOrgRuntimeFloorDoesNotBlameProfile(t *testing.T) {
+	for _, tc := range []struct {
+		name, runtime, want string
+	}{
+		{"box", config.SandboxRuntimeBox, sandboxapi.SandboxRunNoManagedRuntime("claudecode", "")},
+		{"substrate", config.SandboxRuntimeSubstrate, sandboxapi.SandboxRunSubstrateOnly("claudecode", "")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
+			f.setGroups(sbxAlice, "dc-sbx-devs")
+			f.cfg.Sandbox.Admin.Runtimes = []string{tc.runtime}
+			rec := f.do(sbxAlice, http.MethodPost, sandboxrelay.PathPolicyResolve, claudeResolve(),
+				map[string]string{sandboxrelay.ConnectorHeader: "claudecode"})
+			var body struct {
+				Message string `json:"message"`
+			}
+			_ = json.Unmarshal(rec.Body.Bytes(), &body)
+			if rec.Code != http.StatusForbidden || errorReason(t, rec) != sandboxrelay.ReasonNotAllowed || body.Message != tc.want {
+				t.Fatalf("resolve under organization runtime %s: status=%d message=%q", tc.runtime, rec.Code, body.Message)
+			}
+		})
+	}
+}
+
+func TestSandboxAuthorityProfileRuntimeFloorNamesProfile(t *testing.T) {
+	for _, tc := range []struct {
+		name, runtime, want string
+	}{
+		{"box", config.SandboxRuntimeBox, sandboxapi.SandboxRunNoManagedRuntime("claudecode", "engineering")},
+		{"substrate", config.SandboxRuntimeSubstrate, sandboxapi.SandboxRunSubstrateOnly("claudecode", "engineering")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
+			f.setGroups(sbxAlice, "dc-sbx-devs")
+			p := f.cfg.Guardrail.Profiles["engineering"]
+			p.Sandbox = &config.SandboxAdminConfig{Runtimes: []string{tc.runtime}}
+			f.cfg.Guardrail.Profiles["engineering"] = p
+			rec := f.do(sbxAlice, http.MethodPost, sandboxrelay.PathPolicyResolve, claudeResolve(),
+				map[string]string{sandboxrelay.ConnectorHeader: "claudecode"})
+			var body struct {
+				Message string `json:"message"`
+			}
+			_ = json.Unmarshal(rec.Body.Bytes(), &body)
+			if rec.Code != http.StatusForbidden || errorReason(t, rec) != sandboxrelay.ReasonNotAllowed || body.Message != tc.want {
+				t.Fatalf("resolve under profile runtime %s: status=%d message=%q", tc.runtime, rec.Code, body.Message)
+			}
+		})
+	}
+}

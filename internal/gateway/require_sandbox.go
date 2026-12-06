@@ -412,7 +412,7 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 		}
 		return message
 	}
-	ruleProfile := requiredByProfile(cfg, profile, connectorName)
+	ruleProfile := runtimeRefusalProfile(cfg, profile, connectorName, floor)
 	if floor.NoManagedRuntime() {
 		return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
 			Message: word(sandboxapi.HostRunNoManagedRuntime(connectorName, surface, ruleProfile, floor.RequestAccess))}
@@ -450,6 +450,22 @@ func requiredByProfile(cfg *config.Config, profile, connectorName string) string
 			connectorListed(p.Sandbox.RequiredFor, connectorName) {
 			return profile
 		}
+	}
+	return ""
+}
+
+// runtimeRefusalProfile attributes a runtime refusal to the profile when
+// that profile either requires the connector or removes a managed runtime
+// the organization otherwise allows. An organization-only floor has no
+// profile attribution, even when the caller matched an unrelated profile.
+func runtimeRefusalProfile(cfg *config.Config, profile, connectorName string, floor config.SandboxAdminConfig) string {
+	if rule := requiredByProfile(cfg, profile, connectorName); rule != "" || profile == "" {
+		return rule
+	}
+	org, _, err := sandboxFloorFor(cfg, "")
+	if err == nil && org.AllowsRuntime(config.SandboxRuntimeOpenShell) &&
+		!floor.AllowsRuntime(config.SandboxRuntimeOpenShell) {
+		return profile
 	}
 	return ""
 }
