@@ -49,15 +49,14 @@ func localImageID(ref string) bool {
 
 func configuredImageRefsForRelease(cfg *config.Config, runningRelease string) (base, supervisor, sandbox string) {
 	var i config.OpenShellImageConfig
-	versionPin := ""
 	if cfg != nil {
 		i = cfg.OpenShell.Image
-		versionPin = cfg.Enterprise.OpenShell.Version
 	}
 	if runningRelease == "" {
 		runningRelease = openshell.InstallerVersion
 	}
-	resolved := config.ResolveEffectiveRuntimeImages(i, openshell.DockerImageSettings{}, openshell.DockerImageSettings{}, runningRelease, versionPin)
+	// Stage and doctor must select the same per-user release as setup.
+	resolved := config.ResolveEffectiveRuntimeImages(i, openshell.DockerImageSettings{}, openshell.DockerImageSettings{}, runningRelease, runningRelease)
 	return resolved.Effective.DefaultImage, resolved.Effective.SupervisorImage, resolved.Effective.SandboxRuntimeImage
 }
 

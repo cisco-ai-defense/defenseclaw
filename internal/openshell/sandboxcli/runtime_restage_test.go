@@ -54,6 +54,17 @@ func TestPerUserMirrorUsesInstalledReleaseDespiteEnterprisePin(t *testing.T) {
 	}
 }
 
+func TestPerUserStageAndDoctorUseRunningReleaseDespiteEnterprisePin(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.example/openshell"
+	ta.Cfg.Enterprise.OpenShell.Version = "0.1.6"
+	_, supervisor, sandbox := configuredImageRefsForRelease(ta.Cfg, "0.1.9")
+	if supervisor != "registry.example/openshell/nvidia/openshell/supervisor:0.1.9" ||
+		sandbox != "registry.example/openshell/nvidia/openshell/sandbox:0.1.9" {
+		t.Fatalf("stage and doctor chose supervisor=%q, sandbox=%q; want running release 0.1.9", supervisor, sandbox)
+	}
+}
+
 func TestCrashRetryChangingOnlySandboxImageKeepsOriginalRollback(t *testing.T) {
 	ta := newTestApp(t, "")
 	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.example/openshell"
