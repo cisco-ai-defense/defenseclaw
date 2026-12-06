@@ -45,6 +45,8 @@ func TestCredentialCopyEffectJoinIsSingularAcrossReadOrderAndProfile(t *testing.
 		proof: newFindingProof(findingProofEffect, legacy.RuleID, true)}
 	shown := copyFinding
 	shown.Proof.Flow = decide.FlowShown
+	otherHomeCopy := copyFinding
+	otherHomeCopy.Proof.Target = decide.TargetOtherHomeCredential
 	for _, tc := range []struct {
 		name    string
 		effects []RuleFinding
@@ -52,6 +54,8 @@ func TestCredentialCopyEffectJoinIsSingularAcrossReadOrderAndProfile(t *testing.
 		{"copy then shown", []RuleFinding{copyFinding, shown}},
 		{"shown then copy", []RuleFinding{shown, copyFinding}},
 		{"two copies", []RuleFinding{copyFinding, copyFinding}},
+		{"own and other home copies", []RuleFinding{copyFinding, otherHomeCopy}},
+		{"other and own home copies", []RuleFinding{otherHomeCopy, copyFinding}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := joinEffectFindings([]RuleFinding{legacy}, tc.effects)
