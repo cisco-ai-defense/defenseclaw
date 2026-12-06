@@ -294,7 +294,7 @@ verify_splunk_image() {
       # Probe without credentials, mounts or network before touching the stack.
       if ! run_with_time_limit 30 docker run --rm --pull=never --network none --platform linux/amd64 \
         --entrypoint /bin/true "${SPLUNK_IMAGE}" >/dev/null 2>&1; then
-        fail "Local Splunk cannot execute its linux/amd64 image on this ARM64 Docker engine; enable amd64 emulation in your Docker runtime or use setup splunk --enterprise with an existing Splunk server"
+        fail "Local Splunk could not start its linux/amd64 image on this ARM64 Docker engine; check amd64 emulation, Docker health and free disk, then retry or use setup splunk --enterprise with an existing Splunk server"
       fi
       ;;
   esac

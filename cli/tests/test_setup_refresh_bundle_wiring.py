@@ -503,7 +503,7 @@ class TestRefreshAndMaybeRestartSplunkBridge(unittest.TestCase):
         mock_run.return_value = SimpleNamespace(
             returncode=1,
             stdout="",
-            stderr="Local Splunk cannot execute its linux/amd64 image on this ARM64 Docker engine",
+            stderr="Local Splunk could not start its linux/amd64 image on this ARM64 Docker engine",
         )
         with self.assertRaisesRegex(ClickException, "local stack was left untouched"):
             _refresh_and_maybe_restart_splunk_bridge(

@@ -374,7 +374,7 @@ def test_arm_without_emulation_is_refused(
 ) -> None:
     result, calls = _shell_image_preflight(tmp_path, architecture, cached, emulation_exit)
     assert result.returncode != 0
-    assert "enable amd64 emulation" in result.stderr
+    assert "check amd64 emulation, Docker health and free disk" in result.stderr
     assert "--enterprise" in result.stderr
     assert any(call.startswith("run ") for call in calls)
 

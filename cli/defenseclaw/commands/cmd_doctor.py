@@ -15914,8 +15914,6 @@ def _anthropic_probe_model(configured_model: str) -> str:
     return entry.default
 
 
-
-
 def _verify_anthropic(api_key: str, r: _DoctorResult, configured_model: str = "") -> None:
     try:
         probe_model = _anthropic_probe_model(configured_model)
