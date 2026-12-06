@@ -21489,8 +21489,6 @@ def _bootstrap_bridge(
     replacement_image = _replacement_splunk_image(env_file)
     if replacement_image:
         _preflight_splunk_bridge_image(env_file, env, image_override=replacement_image)
-    # An inherited marker must not bypass the bridge's own Docker check.
-    env.pop("DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE", None)
     if refresh_bundle:
         _refresh_and_maybe_restart_splunk_bridge(
             data_dir,

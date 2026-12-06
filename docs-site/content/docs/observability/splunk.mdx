@@ -26,7 +26,7 @@ Each Splunk destination keeps its HEC token under its own reference in `~/.defen
 - For `--enterprise`: a HEC URL, a HEC token, and an index created ahead of time.
 - For `--o11y`: your realm (for example `us1`) and an access token.
 
-On ARM64, setup checks that the image can execute before changing an existing stack. If the check fails, enable amd64 emulation in your Docker runtime or use `--enterprise` with an existing Splunk server. See [Known limits](/docs/known-limits#local-splunk).
+On ARM64, setup checks that the image can execute before changing an existing stack. If the check fails, enable amd64 emulation in your Docker runtime or use `--enterprise` with an existing Splunk server. If a saved Compose file lacks `platform: linux/amd64`, restore that line or refresh the bundle. See [Known limits](/docs/known-limits#local-splunk).
 
 ## Flags
 

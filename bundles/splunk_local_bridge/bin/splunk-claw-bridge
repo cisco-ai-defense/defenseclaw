@@ -275,10 +275,15 @@ verify_splunk_image() {
       if ! awk '
         /^  splunk:[[:space:]]*$/ { in_splunk=1; next }
         in_splunk && /^  [^ ]/ { exit }
-        in_splunk && /^    platform:[[:space:]]*linux\/amd64[[:space:]]*$/ { pinned=1 }
+        in_splunk && /^    platform:/ {
+          value=$0
+          sub(/^    platform:[[:space:]]*/, "", value)
+          gsub(/["\047]/, "", value)
+          if (value == "linux/amd64") pinned=1
+        }
         END { exit !pinned }
       ' "$(compose_file)"; then
-        fail "Local Splunk on ARM64 needs a compose file with platform: linux/amd64; refresh the bundle before starting"
+        fail "Local Splunk on ARM64 needs a compose file with platform: linux/amd64; restore that line or refresh the bundle before starting"
       fi
       # Probe without credentials, mounts or network before touching the stack.
       if ! run_with_time_limit 30 docker run --rm --pull=never --network none --platform linux/amd64 \

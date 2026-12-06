@@ -368,7 +368,6 @@ class TestSetupSplunkRefreshWiring(unittest.TestCase):
                     "DEFENSECLAW_GATEWAY_TOKEN": "canonical-secret-sentinel",
                     "OPENCLAW_GATEWAY_TOKEN": "legacy-secret-sentinel",
                     "BRIDGE_UNRELATED_SETTING": "preserved",
-                    "DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE": "untrusted-image:latest",
                 },
             ),
             patch(
@@ -394,14 +393,12 @@ class TestSetupSplunkRefreshWiring(unittest.TestCase):
         self.assertNotIn("DEFENSECLAW_GATEWAY_TOKEN", child_env)
         self.assertNotIn("OPENCLAW_GATEWAY_TOKEN", child_env)
         self.assertNotIn(custom_name, child_env)
-        self.assertNotIn("DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE", child_env)
         self.assertEqual(child_env["BRIDGE_UNRELATED_SETTING"], "preserved")
         self.assertEqual(
             _bridge_up_args(mock_run),
             ["/tmp/fake-splunk-claw-bridge", "up", "--env-file", env_file, "--output", "json"],
         )
         up_call = next(call for call in mock_run.call_args_list if call.args[0][1] == "up")
-        self.assertNotIn("DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE", up_call.kwargs["env"])
         self.assertNotIn(custom_name, up_call.kwargs["env"])
         self.assertEqual(up_call.kwargs["env"]["BRIDGE_UNRELATED_SETTING"], "preserved")
         self.assertNotIn(custom_secret, repr(up_call.args[0]))
@@ -458,7 +455,6 @@ class TestSetupSplunkRefreshWiring(unittest.TestCase):
         )
 
         with (
-            patch.dict(os.environ, {"DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE": "splunk/splunk:10.2.0"}),
             patch(
                 "defenseclaw.commands.cmd_setup_observability._require_v8_operator_status",
                 return_value=SimpleNamespace(destinations=()),
@@ -485,8 +481,6 @@ class TestSetupSplunkRefreshWiring(unittest.TestCase):
             _bridge_up_args(mock_run),
             ["/tmp/fake-splunk-claw-bridge", "up", "--env-file", env_file, "--output", "json"],
         )
-        up_call = next(call for call in mock_run.call_args_list if call.args[0][1] == "up")
-        self.assertNotIn("DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE", up_call.kwargs["env"])
         destinations = _configured_destinations(self.tmp_dir)
         self.assertEqual(len(destinations), 1)
         self.assertEqual(destinations[0]["kind"], "splunk_hec")

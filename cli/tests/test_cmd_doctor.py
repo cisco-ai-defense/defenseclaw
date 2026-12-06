@@ -2080,11 +2080,21 @@ class AnthropicProbeModelTests(unittest.TestCase):
         probe.assert_not_called()
         self.assertEqual(result.warned, 1)
 
-    def test_unknown_model_404_proves_key_accepted(self):
+    def test_configured_unknown_model_404_warns(self):
         result = _DoctorResult(quiet=True)
         response = '{"error":{"type":"not_found_error","message":"model not found"}}'
         with patch("defenseclaw.commands.cmd_doctor._http_probe", return_value=(404, response)):
             _verify_anthropic("test-key", result, "anthropic/retired-model")
+        self.assertEqual(result.warned, 1)
+        self.assertIn("retired-model", result.checks[-1]["detail"])
+
+    def test_default_probe_model_404_proves_key_accepted(self):
+        result = _DoctorResult(quiet=True)
+        response = '{"error":{"type":"not_found_error","message":"model not found"}}'
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("DEFENSECLAW_ANTHROPIC_PROBE_MODEL", None)
+            with patch("defenseclaw.commands.cmd_doctor._http_probe", return_value=(404, response)):
+                _verify_anthropic("test-key", result)
         self.assertEqual(result.passed, 1)
 
     def test_unrelated_404_still_fails(self):

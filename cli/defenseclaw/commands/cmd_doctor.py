@@ -15951,7 +15951,13 @@ def _verify_anthropic(api_key: str, r: _DoctorResult, configured_model: str = ""
     elif code == 400:
         _emit("pass", "LLM API key (Anthropic)", "authenticated (model/request error, but key accepted)", r=r)
     elif code == 404 and _anthropic_model_not_found(body):
-        _emit("pass", "LLM API key (Anthropic)", "authenticated (model unavailable, but key accepted)", r=r)
+        if configured_model.startswith("anthropic/"):
+            _emit(
+                "warn", "LLM API key (Anthropic)",
+                f"key accepted, but configured model {probe_model} is unavailable", r=r,
+            )
+        else:
+            _emit("pass", "LLM API key (Anthropic)", "authenticated (probe model unavailable)", r=r)
     elif code == 0:
         _emit("warn", "LLM API key (Anthropic)", f"could not reach api.anthropic.com: {body}", r=r)
     else:

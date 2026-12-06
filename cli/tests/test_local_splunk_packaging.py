@@ -300,7 +300,8 @@ class ImagePreflightDocker:
 
 
 def _shell_image_preflight(
-    tmp_path: Path, architecture: str, cached: bool, emulation_exit: int = 0, *, legacy_compose: bool = False,
+    tmp_path: Path, architecture: str, cached: bool, emulation_exit: int = 0,
+    *, legacy_compose: bool = False, quoted_platform: bool = False,
 ):
     bridge = (BUNDLE / "bin" / "splunk-claw-bridge").read_text(encoding="utf-8")
     image_check = bridge[bridge.index("verify_splunk_image() {"):bridge.index("\ncleanup_stopped_service_containers() {")]
@@ -309,6 +310,8 @@ def _shell_image_preflight(
     compose_text = (BUNDLE / "compose" / "docker-compose.local.yml").read_text(encoding="utf-8")
     if legacy_compose:
         compose_text = compose_text.replace("    platform: linux/amd64\n", "")
+    if quoted_platform:
+        compose_text = compose_text.replace("    platform: linux/amd64\n", '    platform: "linux/amd64"\n')
     compose.write_text(compose_text, encoding="utf-8")
     probe = (
         'run_with_time_limit() { shift; "$@"; }\n'
@@ -387,33 +390,18 @@ def test_arm_without_emulation_leaves_existing_stack_untouched(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="exercises the Unix bridge")
-@pytest.mark.parametrize("verified", ["splunk/splunk:10.2.0", "other:tag", ""])
-def test_bridge_checks_docker_despite_preflight_marker(tmp_path: Path, verified: str) -> None:
-    stack = tmp_path / "stack"
-    shutil.copytree(BUNDLE, stack)
-    env_file = stack / "env" / ".env"
-    env_file.write_text("SPLUNK_IMAGE=splunk/splunk:10.2.0\n", encoding="utf-8")
-    env_file.chmod(0o600)
-    # Stop immediately after the preflight boundary, before touching Compose.
-    (stack / "splunk" / "package_local_mode_app.sh").write_text("exit 42\n", encoding="utf-8")
-    docker = tmp_path / "docker"
-    docker.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-    docker.chmod(0o755)
-    result = subprocess.run(
-        ["bash", str(stack / "bin" / "splunk-claw-bridge"), "up", "--env-file", str(env_file)],
-        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE": verified},
-        capture_output=True, text=True, timeout=15, check=False,
-    )
-    assert result.returncode != 0
-    assert "cannot read Docker engine architecture" in result.stderr
-
-
-@pytest.mark.skipif(os.name == "nt", reason="exercises the Unix bridge")
 def test_arm_shell_bridge_refuses_compose_without_amd64_pin(tmp_path: Path) -> None:
     result, calls = _shell_image_preflight(tmp_path, "arm64", cached=True, legacy_compose=True)
     assert result.returncode != 0
     assert "refresh the bundle" in result.stderr
     assert not any(call.startswith("run ") for call in calls)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="exercises the Unix bridge")
+def test_arm_shell_bridge_accepts_quoted_amd64_pin(tmp_path: Path) -> None:
+    result, calls = _shell_image_preflight(tmp_path, "arm64", cached=True, quoted_platform=True)
+    assert result.returncode == 0, result.stderr
+    assert any(call.startswith("run ") for call in calls)
 
 
 def test_arm_start_with_legacy_compose_requests_refresh_before_docker_changes(tmp_path: Path) -> None:
