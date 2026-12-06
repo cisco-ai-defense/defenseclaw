@@ -116,7 +116,8 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 		}
 		// The effects table resolves /dev/null redirects to TargetNone: they
 		// cannot retain the later read. Keep unresolved and file writes.
-		if effect.Target.Type == effects.TargetNone && effect.TargetState == effects.TargetStateKnown {
+		if effect.Origin.Dialect == effects.DialectPOSIX && effect.Target.Type == effects.TargetNone &&
+			effect.TargetState == effects.TargetStateKnown {
 			continue
 		}
 		span := effect.Origin.Span
@@ -1352,7 +1353,8 @@ func readOperandContextIsPlain(result effects.Result, home string) bool {
 			continue
 		}
 		if (effect.Kind == effects.KindWrite || effect.Kind == effects.KindAppend) &&
-			effect.Target.Type == effects.TargetNone && effect.TargetState == effects.TargetStateKnown {
+			effect.Origin.Dialect == effects.DialectPOSIX && effect.Target.Type == effects.TargetNone &&
+			effect.TargetState == effects.TargetStateKnown {
 			continue
 		}
 		for _, reason := range effect.Reasons {
