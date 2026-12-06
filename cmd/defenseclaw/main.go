@@ -34,6 +34,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/nativeinstallstate"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/secretclient"
 )
 
 var (
@@ -45,6 +46,11 @@ var (
 )
 
 func main() {
+	// Box invokes this tiny trusted path before any normal CLI/config or
+	// service startup can read ambient state or print a credential.
+	if secretclient.IsInvocation(os.Args[1:]) {
+		os.Exit(secretclient.Run(os.Args[3:], os.Stdout, os.Stderr))
+	}
 	initgc.Restore()
 	// An elevated per-user run creates its files as its user, as the CLI
 	// does (GAP-0063); before anything below writes or starts a process.

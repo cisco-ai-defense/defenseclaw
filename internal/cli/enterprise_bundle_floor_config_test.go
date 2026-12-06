@@ -105,6 +105,10 @@ func TestGAP2035FloorCheckNewerConfigKeyShapes(t *testing.T) {
 			want: []string{"guardrail.profiles.p1.cascade", "routing.models[1].bedrock"}},
 		{name: "a pre-release of the older release", version: "1.0.10-rc.1",
 			body: "enterprise:\n  openshell:\n    allow_downgrade: true\n", want: []string{"enterprise.openshell.allow_downgrade"}},
+		{name: "the Hermes connector block for a release before 1.0.12", version: "1.0.11",
+			body: "connectors:\n  hermes:\n    profiles:\n      beta: {mode: action}\n", want: []string{"connectors.hermes"}},
+		{name: "the Hermes connector block for 1.0.12", version: "1.0.12",
+			body: "connectors:\n  hermes:\n    profiles:\n      beta: {mode: action}\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			d := newRouteFloorDevice(t)
@@ -191,8 +195,10 @@ func TestGAP2035FloorCheckRefusesAnUnreadableConfigBeforeADowngrade(t *testing.T
 	d := newRouteFloorDevice(t)
 	writeFloorCheckConfig(t, "ai_discovery: [unclosed\n")
 	refusedWithFloorExit(t, d.floorCheck("1.0.10"), "could not be read")
+	// 1.0.11 lacks connectors.hermes (1.0.12), so it is a downgrade too.
+	refusedWithFloorExit(t, d.floorCheck("1.0.11"), "could not be read")
 	if err := d.floorCheck("1.0.12"); err != nil {
-		t.Fatalf("floor-check 1.0.12 = %v; an upgrade must not read the config", err)
+		t.Fatalf("floor-check 1.0.12 = %v; a release that has every key must not read the config", err)
 	}
 }
 

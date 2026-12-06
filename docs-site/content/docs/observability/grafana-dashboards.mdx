@@ -8,7 +8,16 @@ keywords:
   - dashboard catalog
 ---
 
-DefenseClaw provisions 21 Grafana dashboards into a **DefenseClaw** folder, or 22 from a source checkout (editable install), which also seeds the optional Fleet dashboard. The IoT Fleet board is the 22nd: it is not in the installed package and is added with the separate Fleet assets ([Fleet dashboard](/docs/edge-connector/api-reference#prometheus-metrics)). Start the stack with [Run Grafana locally](/docs/observability/local-observability); the links on this page assume `localhost:3000`.
+DefenseClaw provisions 21 Grafana dashboards into a **DefenseClaw** folder. The optional IoT Fleet board is the 22nd: it is not in the installed package and is added with the separate Fleet assets ([Fleet dashboard](/docs/edge-connector/api-reference#prometheus-metrics)). Start the stack with [Run Grafana locally](/docs/observability/local-observability); the links on this page assume `localhost:3000`.
+
+**Preview:** To import these boards into your own Grafana, run
+`defenseclaw observability dashboards export ./defenseclaw-dashboards` and import
+the JSON files in that new directory. Select your Prometheus, Loki and Tempo
+datasources using each board's datasource variables. The exported metric
+queries use the canonical labels sent to customer OTLP collectors. The export
+omits the separate Fleet board. Panels that depend on the local stack's span
+metrics or recording rules become notes explaining which collector processing
+you need for those views.
 
 ## Complete inventory
 
@@ -18,7 +27,7 @@ DefenseClaw provisions 21 Grafana dashboards into a **DefenseClaw** folder, or 2
 | **DefenseClaw - Agent Activity (Live)** (`defenseclaw-activity`) | What are agents doing: prompt, model, tool, destination, session. | Prometheus, Loki |
 | **DefenseClaw — Agent identity** (`defenseclaw-agent-identity`) | Which agents and instances were seen? Holds the Runtime Agent Directory that opens Agent360. | Prometheus, Loki |
 | **DefenseClaw — Identity & Users** (`defenseclaw-identity`) | Who runs which agents, how verified is the identity, and which guardrail profile decided? | Loki |
-| **DefenseClaw — Agent360** (`defenseclaw-agent-360`) | What happened inside one agent, one execution, or a whole descendant tree? See [Agent360](#agent360). | Prometheus, Loki, Tempo |
+| **DefenseClaw — Agent360** (`defenseclaw-agent-360`) | What happened inside one agent, one execution, or a whole descendant tree? See [Agent360](/docs/observability/agent360). | Prometheus, Loki, Tempo |
 | **DefenseClaw — Blocked Events & Analysis** (`defenseclaw-blocked-events`) | What was blocked, by which rules, and what recurs? Who was blocked on which machine, under which guardrail profile and directory group. Includes kernel denials on Linux with Tetragon. | Prometheus, Loki |
 | **DefenseClaw — AI Agent Usage & Detection** (`defenseclaw-ai-discovery`) | Which AI products, skills, MCP servers, IDE plugins and dependencies exist? | Prometheus, Loki, Tempo |
 | **DefenseClaw — AI Discovery Runtime Planes** (`defenseclaw-ai-runtime`) | What did those AI runtimes run on this host? Coverage first, so a blind host is not read as clean. | Prometheus, Loki |
@@ -54,7 +63,7 @@ The variables are **Connector**, **Host**, **Budget**, **Group budget** and **Us
 
 **How the saving is computed.** For each agent call the gateway prices the call's own tokens on the model the client asked for, from your `observability.pricing` table, next to what the call really cost. A call counts on both sides only when both prices are known (a free side adds nothing to its counter), so **Spent** and **The same calls on the requested model** always cover the same calls. The saving is the difference. It is negative when routing sent a call to a more expensive model, and the panel shows it in red. The same token counts are used for both models; a different tokenizer would count slightly differently. A call whose requested model has no price is not counted and appears in **Calls with no comparison** and the table of models to add. A missing price is never shown as a saving of zero.
 
-**Budgets.** The budget gauges are reported every 15 seconds for each budget in `routing.admin.budgets`, named by its id. A budget whose spend is still loading, or that the fleet store answers with "over the limit" only, shows a limit and no spend. **Budget stops** and **Refusals by reason** count requests a managed gateway refused; an open source gateway reports an exceeded `deny` budget and keeps routing, so those panels stay at 0 there. **Fleet budget store** reads `not enabled` until `routing.admin.budget_store` is set.
+**Budgets.** The budget gauges are reported for each budget in `routing.admin.budgets`, named by its id. A budget whose spend is still loading, or that the fleet store answers with "over the limit" only, shows a limit and no spend. **Budget stops** and **Refusals by reason** count requests a managed gateway refused; an open source gateway reports an exceeded `deny` budget and keeps routing, so those panels stay at 0 there. **Fleet budget store** reads `not enabled` until `routing.admin.budget_store` is set.
 
 ## Kernel controls and your Tetragon policies
 
@@ -125,7 +134,7 @@ The Environment, Host, Sandbox and OS boxes list Loki index labels, because Graf
 | Row | Panels | What they show |
 | --- | --- | --- |
 | Sandbox fleet | Active (all names), Sandboxes seen, Egress allowed, Egress blocked, Shadow-AI findings, Health degraded | Sandboxes provisioning, starting, ready or stopping now, from the `defenseclaw.sandbox.active` gauge (the largest value per host, so a restarted gateway is not counted twice); then counts for the range. Sandboxes seen counts a host and a name, so two computers' sandboxes with the same name count twice; pick a Host to read one computer's. Egress counts are one per decision; the end of a tunnel is not counted again. Health degraded shows two numbers: **sandboxes** for the sandboxes in the Sandbox box and **gateway-wide** for records about the whole integration. |
-| Managed fleet: who is governed by what | Governed sandboxes, Provisional share, Host runs refused, Sandbox unavailable, Access refused, Foreign items, Asks decided, Asks approved, Asks denied, Policy re-matches, Settings drift, OpenShell versions, Sandbox registrations without a guest, Managed sandbox events, Sandboxes by profile, Profile, match and group, Sandboxes by OS, Sandboxes by driver, OpenShell version and install mode | Enterprise hosts only. Governed sandboxes counts those whose records carry an effective sandbox policy digest, so a personal OpenShell setup is not included. Provisional share is the percent of policy resolutions made on the offline floor while the directory lookup was outstanding. Settings drift counts times the daemon found OpenShell settings that differ from `enterprise.openshell` and refused sandboxes; zero is healthy. More than one OpenShell version means the fleet is mid-upgrade or has drifted. Per-user values are never shown. |
+| Managed fleet: who is governed by what | Governed sandboxes, Provisional share, Host runs refused, Sandbox unavailable, Access refused, Foreign items, Asks decided, Asks approved, Asks denied, Policy re-matches, Settings drift, OpenShell versions, Sandbox registrations without a guest, Managed sandbox events, Sandboxes by profile, Profile, match and group, Sandboxes by OS, Sandboxes by driver, OpenShell version and install mode | Enterprise hosts only. Governed sandboxes counts those whose records carry an effective sandbox policy digest, so a personal OpenShell setup is not included. Provisional share is the percent of policy resolutions made on the offline floor while the directory lookup was outstanding. Settings drift counts times the daemon found OpenShell settings that differ from `enterprise.sandbox.openshell` and refused sandboxes; zero is healthy. More than one OpenShell version means the fleet is mid-upgrade or has drifted. Per-user values are never shown. |
 | Managed fleet: policy changes and drift | Policy re-matches by reason, Settings drift by OpenShell setting, Recent policy resolutions and re-matches | Re-matches by reason (`generation` for a configuration change, `facts` for a directory refresh, `lookup_resolved` for a provisional sandbox that left the offline floor), the name of each drifting OpenShell setting (never its value), and the newest resolutions with the profile and effective policy digest. |
 | Managed fleet: refusals, asks and foreign items | Required-sandbox refusals by reason, Asks decided by result, Refusals by profile, Access refusals by rule, Foreign sandboxes, containers and rules, Recent refusals, unavailable sandboxes and drift, Recent asks and foreign items | Host runs refused or unavailable by machine-readable reason (`required_for`, `os_unsupported`, `no_docker_group`, `no_kvm`, `prerequisite_missing`), how the managed gateway answered asks, and things found on a managed host that DefenseClaw did not create, by kind and what the managed layer did (stop, alert or remove). Containers are reported and never stopped. |
 | Lifecycle | Active sandboxes by connector (all names), Phase transitions, Recent lifecycle changes | The gauge over time, the phase each change entered (creating, provisioning, starting, ready, stopping, stopped, error, deleting, deleted), and the newest changes with trigger and OpenShell condition. |
@@ -166,31 +175,14 @@ The metric panels have no actor, atespace or person label, because those are nev
 
 ## How the drill-down works
 
-<Flow
-  direction="TB"
-  caption="The main investigation paths, each one a link on the board it starts from. Every board also links back to Overview, and Agent360 opens a selected trace in its Tempo waterfall."
->
-  <Node id="o" kind="generic" emphasis>{`Overview\nhealth and KPIs`}</Node>
-  <Node id="c" kind="generic">Hook Connectors</Node>
-  <Node id="i" kind="generic">Agent identity</Node>
-  <Node id="b" kind="generic">Blocked Events</Node>
-  <Node id="d" kind="generic">{`AI Agent Usage\n& Detection`}</Node>
-  <Node id="cd" kind="generic">Connector Detail</Node>
-  <Node id="a" kind="generic">Agent360</Node>
-  <Node id="p" kind="generic">Policy decisions</Node>
-  <Node id="r" kind="generic">{`Runtime Planes\nwhat actually ran`}</Node>
-  <Node id="t" kind="datastore">{`Tempo waterfall\none selected trace`}</Node>
-  <Edge from="o" to="c" />
-  <Edge from="o" to="i" />
-  <Edge from="o" to="b" />
-  <Edge from="o" to="d" />
-  <Edge from="c" to="cd" label="pick a connector" />
-  <Edge from="i" to="a" label="pick an agent" />
-  <Edge from="b" to="a" />
-  <Edge from="b" to="p" />
-  <Edge from="d" to="r" />
-  <Edge from="a" to="t" label="pick a trace" />
-</Flow>
+The main paths, each a link on the board it starts from:
+
+- **Overview** links to Hook Connectors, Agent identity, Blocked Events and AI Agent Usage & Detection. Most boards link back to Overview; Agent360, Blocked Events and the optional Fleet board do not.
+- **Hook Connectors** → pick a connector → **Connector Detail**.
+- **Agent identity** → pick an agent → **Agent360**.
+- **Blocked Events** → **Agent360** or **Policy decisions**.
+- **AI Agent Usage & Detection** → **Runtime Planes** (what actually ran).
+- **Agent360** → pick a trace → its Tempo waterfall, a panel on Agent360.
 
 Agent and trace IDs are links. An **Agent ID** opens Agent360 with the time range kept. A **Trace ID** sets the `trace` variable on the same board and fills the Tempo waterfall without losing the connector, agent, lifecycle or execution filters.
 
@@ -202,7 +194,7 @@ Agent and trace IDs are links. An **Agent ID** opens Agent360 with the time rang
 | Loki | Lifecycle graph, chronology, inputs and outputs, reasons, decisions | No matching event in the range and filters. |
 | Tempo | One request and its span timing | No valid Trace ID selected, or no matching spans. |
 
-Dashboards add no redaction, masking or field hiding. They show every field that reaches Loki, Tempo or Prometheus, including content when the producer supplied it. Set a [redaction profile](/docs/observability/redaction) on the `local-observability` destination to reduce what they receive.
+Dashboards add no redaction ([Redaction](/docs/observability/redaction)): set a profile on the `local-observability` destination to reduce what they receive.
 
 ## Read empty values correctly
 
@@ -218,8 +210,8 @@ If panels stay empty while Loki and Tempo have events, check the destination nam
 
 If rare events (a single block or finding) read `0` in Prometheus panels, counters are exported as deltas and `rate()` needs two samples. The Findings and Blocked Events tiles count Loki log records and are exact. For the others, set `observability.metric_policy.temporality: cumulative` ([Observability reference](/docs/observability/local-observability#troubleshooting)).
 
-## Source of truth and upgrades
+## Fleet dashboard and your edits
 
-The optional **DefenseClaw IoT Fleet** (`defenseclaw-fleet`) dashboard ships in the separate `defenseclaw-fleet-assets.tar.gz` release asset, alongside the authenticated Fleet scrape templates. See [Install the Edge Connector](/docs/edge-connector/install) for Fleet setup. The core wheel excludes these optional Fleet assets. A source checkout (editable install) seeds the Fleet dashboard from `bundles/` along with the other 18.
+The optional **DefenseClaw IoT Fleet** (`defenseclaw-fleet`) dashboard ships in the separate `defenseclaw-fleet-assets.tar.gz` release asset, alongside the authenticated Fleet scrape templates. See [Install the Edge Connector](/docs/edge-connector/install) for Fleet setup. The core wheel excludes these optional Fleet assets.
 
-The dashboard sources live in `bundles/local_observability_stack/grafana/dashboards/`. `up` refreshes the installed dashboards on every start; pass `--no-refresh-config` to keep your edits. Edits made in the Grafana UI are not written back to disk, so copy a changed board out with **Dashboard → JSON Model**.
+`defenseclaw setup local-observability up` refreshes the installed dashboards on every start; pass `--no-refresh-config` to keep your edits. Edits made in the Grafana UI are not written back to disk, so copy a changed board out with **Dashboard → JSON Model**.

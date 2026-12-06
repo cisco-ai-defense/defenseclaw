@@ -185,7 +185,7 @@ func TestSandboxAuthorityDecisionsAreRecorded(t *testing.T) {
 	f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
 	f.setGroups(sbxAlice, "dc-sbx-contractors")
 	prevCheck, prevRecord := sandboxDecisionCheck, sandboxRecordAskDecided
-	sandboxDecisionCheck = func(_ config.OpenShellAdminConfig, d sandboxrelay.DecisionRequest) error {
+	sandboxDecisionCheck = func(_ config.SandboxAdminConfig, d sandboxrelay.DecisionRequest) error {
 		if d.Scope == sandboxrelay.DecisionScopeAlways {
 			return &sandboxreg.DecisionRefusedError{Rule: "user_approvals", Message: "Your organization allows this only for the session."}
 		}
@@ -317,13 +317,13 @@ func TestSandboxAuthorityRefusedResolutionIsRecorded(t *testing.T) {
 	if code := resolve(claudeResolve()); code != http.StatusOK {
 		t.Fatalf("own resolve: %d", code)
 	}
-	f.cfg.OpenShell.Admin.AllowedHarnesses = []string{"codex"}
+	f.cfg.Sandbox.Admin.AllowedHarnesses = []string{"codex"}
 	if code := resolve(claudeResolve()); code == http.StatusOK {
 		t.Fatal("resolve of an agent the floor does not allow was accepted")
 	}
-	f.cfg.OpenShell.Admin.AllowedHarnesses = nil
+	f.cfg.Sandbox.Admin.AllowedHarnesses = nil
 	no := false
-	f.cfg.OpenShell.Admin.Allowed = &no
+	f.cfg.Sandbox.Admin.Allowed = &no
 	if code := resolve(claudeResolve()); code == http.StatusOK {
 		t.Fatal("resolve with sandboxes disallowed was accepted")
 	}

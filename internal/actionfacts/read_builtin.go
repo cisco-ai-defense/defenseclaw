@@ -4,6 +4,7 @@
 package actionfacts
 
 import (
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -86,11 +87,58 @@ var readOptionEffects = map[byte]readOptionEffect{
 // where the model takes an IFS value: no IFS can hold a NUL.
 const ReadUnsetIFS = "\x00"
 
+// ShellFlavors is the set of shells a body may run in, where the read
+// builtin, word expansion and pipelines differ (rel-1-0-10:GAP-2458,
+// GAP-2459, GAP-2460). The top level of an action runs in the agent's own
+// shell, which the hook does not know (bash on Linux, zsh by default on
+// macOS): both. A nested body runs in the shell that starts it (FlavorsOf).
+type ShellFlavors uint8
+
+const (
+	// FlavorBash is bash, also run as sh.
+	FlavorBash ShellFlavors = 1 << iota
+	// FlavorZsh is zsh in its own mode: the last name of read keeps a
+	// trailing separator and REPLY is trimmed as a name is, an unquoted
+	// parameter expansion is not split, the last stage of a pipeline runs
+	// in the shell, mapfile, readarray and read -a do not exist, and printf
+	// takes -v only with its name as a word of its own.
+	FlavorZsh
+)
+
+// FlavorsOf returns the flavors of a body that the shell program
+// interpreter runs, "" for the agent's own shell.
+func FlavorsOf(interpreter string) ShellFlavors {
+	switch path.Base(interpreter) {
+	case "", ".":
+		return FlavorBash | FlavorZsh
+	case "zsh":
+		return FlavorZsh
+	}
+	return FlavorBash
+}
+
+// Has reports whether the set holds flavor.
+func (flavors ShellFlavors) Has(flavor ShellFlavors) bool { return flavors&flavor != 0 }
+
+// Each returns the flavors of the set, bash first.
+func (flavors ShellFlavors) Each() []ShellFlavors {
+	out := make([]ShellFlavors, 0, 2)
+	for _, flavor := range []ShellFlavors{FlavorBash, FlavorZsh} {
+		if flavors.Has(flavor) {
+			out = append(out, flavor)
+		}
+	}
+	return out
+}
+
 // ReadCall is a call of the read builtin as the model reads it.
 type ReadCall struct {
 	// Names are the variables the call sets: its name operands, REPLY when it
 	// has none, the array of -a or -A.
 	Names []string
+	// NameWords are the original name operands, including names the value
+	// model cannot parse. A valued option such as -p is never a name operand.
+	NameWords []*syntax.Word
 	// Reply marks a call without name operands: REPLY takes the record as it
 	// is, not split. Array marks -a or -A: Names[0] is the array.
 	Reply, Array bool
@@ -109,8 +157,11 @@ type ReadCall struct {
 	// names then hold a value the walk does not know.
 	Unknown string
 	// Elsewhere marks a call that zsh reads from another source or does not
-	// assign (-p, -t, -n, -e): the values are bash's, and not certain.
+	// assign (-p, -t, -n, -e, -a): the values are bash's, and not certain.
 	Elsewhere bool
+	// ArrayOnly marks a bash read -a ARRAY whose only unknown is the array:
+	// the statement reads of the walk give it the fields (ArrayFields).
+	ArrayOnly bool
 	raw       bool
 	delim     rune
 	count     int
@@ -144,10 +195,13 @@ func ParseReadCall(call *syntax.CallExpr) (read ReadCall, ok bool) {
 		return ReadCall{}, false
 	}
 	read = ReadCall{FD: "0", Certain: true, delim: '\n'}
+	// other marks an unknown that is not the bash array (ArrayOnly).
+	other := false
 	unknown := func(reason string) {
 		if read.Unknown == "" {
 			read.Unknown = reason
 		}
+		other = other || reason != readArrayReason
 		read.Certain = false
 	}
 	var prefixed []string
@@ -182,7 +236,34 @@ func ParseReadCall(call *syntax.CallExpr) (read ReadCall, ok bool) {
 		word, static := simpleStaticWord(call.Args[index], nil)
 		if !static {
 			unknown("word made at run time")
+			projection := projectPOSIXWord(call.Args[index])
+			prefix := projection.staticPrefix
+			firstValue := byte(0)
+			if strings.HasPrefix(prefix, "-") {
+				for i := 1; i < len(prefix); i++ {
+					if strings.ContainsRune("aAptdnNui", rune(prefix[i])) {
+						firstValue = prefix[i]
+						break
+					}
+				}
+			}
+			many := false
+			syntax.Walk(call.Args[index], func(node syntax.Node) bool {
+				if param, ok := node.(*syntax.ParamExp); ok &&
+					(param.Param != nil && param.Param.Value == "@" || unmodeledIndexLit(param.Index) == "@") {
+					many = true
+				}
+				return true
+			})
+			if options && firstValue != 0 && firstValue != 'a' && firstValue != 'A' &&
+				projection.Quote != QuoteNone && !many {
+				// An attached run-time value of -p, -t and the other
+				// valued options cannot be a target when it stays one word.
+				options = false
+				continue
+			}
 			options = false
+			read.NameWords = append(read.NameWords, call.Args[index])
 			continue
 		}
 		if options && word == "--" {
@@ -206,6 +287,9 @@ func ParseReadCall(call *syntax.CallExpr) (read ReadCall, ok bool) {
 					case index+1 < len(call.Args):
 						index++
 						value, valueStatic = simpleStaticWord(call.Args[index], nil)
+						if letter == 'a' || letter == 'A' {
+							read.NameWords = append(read.NameWords, call.Args[index])
+						}
 					default:
 						unknown("option -" + string(letter) + " without its value")
 						read.none = true
@@ -221,6 +305,7 @@ func ParseReadCall(call *syntax.CallExpr) (read ReadCall, ok bool) {
 			continue
 		}
 		options = false
+		read.NameWords = append(read.NameWords, call.Args[index])
 		if !simpleVariableName(word) {
 			unknown("name " + word)
 			continue
@@ -231,6 +316,7 @@ func ParseReadCall(call *syntax.CallExpr) (read ReadCall, ok bool) {
 	case array != "":
 		// bash gives the fields to the array and ignores the names; zsh -A
 		// takes the first name as the array.
+		read.ArrayOnly = !other && len(read.Names) == 0
 		read.Names, read.Array = append([]string{array}, read.Names...), true
 	case len(read.Names) == 0:
 		read.Names, read.Reply = []string{"REPLY"}, true
@@ -262,7 +348,11 @@ func (read *ReadCall) apply(letter byte, effect readOptionEffect, value string, 
 		read.Certain = false
 	}
 	switch {
-	case effect.bash == readArray || effect.zsh == readArray && effect.bash == readInvalid:
+	case effect.bash == readArray:
+		// zsh has no -a: the read fails there and sets nothing.
+		unknown(readArrayReason)
+		read.Elsewhere = true
+	case effect.zsh == readArray && effect.bash == readInvalid:
 		unknown("array option -" + string(letter))
 	case effect.zsh == readElsewhere && effect.bash == readInvalid:
 		unknown("zsh option -" + string(letter))
@@ -307,9 +397,13 @@ func (read *ReadCall) apply(letter byte, effect readOptionEffect, value string, 
 		if static && simpleVariableName(value) {
 			return value
 		}
+		unknown("array name")
 	}
 	return ""
 }
+
+// readArrayReason is the unknown of bash's read -a (ArrayOnly).
+const readArrayReason = "array option -a"
 
 // Binds reports whether the call can set its names: it reads a record.
 func (read ReadCall) Binds() bool { return !read.none }
@@ -322,23 +416,73 @@ type readChar struct {
 }
 
 // Readings returns the values the names take from input with ifs
-// (ReadUnsetIFS for an unset IFS), one list per record: each call of read,
-// or each pass of a while read loop, takes the next record. The text after
-// the last delimiter is a record too: read assigns it and fails, so a loop
-// does not run its body with it, but no reading is lost by keeping it. At
-// most limit records are read; truncated reports more.
+// (ReadUnsetIFS for an unset IFS), one list per record, as bash reads them:
+// each call of read, or each pass of a while read loop, takes the next
+// record. The text after the last delimiter is a record too: read assigns it
+// and fails, so a loop does not run its body with it, but no reading is lost
+// by keeping it. At most limit records are read; truncated reports more.
 func (read ReadCall) Readings(input, ifs string, limit int) (readings [][]string, truncated bool) {
+	return read.ReadingsIn(FlavorBash, input, ifs, limit)
+}
+
+// ReadingsIn is Readings as the shell flavor reads the records: zsh keeps a
+// trailing separator in the last name and trims REPLY as a name.
+func (read ReadCall) ReadingsIn(flavor ShellFlavors, input, ifs string, limit int) (readings [][]string, truncated bool) {
+	records, truncated := read.records(input, limit)
+	for _, record := range records {
+		readings = append(readings, read.values(record, ifs, flavor == FlavorZsh))
+	}
+	return readings, truncated
+}
+
+// ArrayFields returns the elements bash's read -a gives its array from the
+// first record of input with ifs: every field of the record, split as the
+// names are (IFS whitespace around at most one other IFS character is one
+// separator, two other IFS characters in a row have an empty field between
+// them, a separator at the end only ends the last field). ok is false for an
+// input with no record.
+func (read ReadCall) ArrayFields(input, ifs string) (fields []string, ok bool) {
+	records, _ := read.records(input, 1)
+	if len(records) == 0 {
+		return nil, false
+	}
+	record := records[0]
+	separator, white := readSeparators(ifs)
+	at := 0
+	skipWhite := func() {
+		for at < len(record) && white(record[at]) {
+			at++
+		}
+	}
+	skipWhite()
+	for at < len(record) {
+		start := at
+		for at < len(record) && !separator(record[at]) {
+			at++
+		}
+		fields = append(fields, readText(record[start:at]))
+		skipWhite()
+		if at < len(record) && separator(record[at]) && !white(record[at]) {
+			at++
+			skipWhite()
+		}
+	}
+	return fields, true
+}
+
+// records splits input into the records the call reads, at most limit.
+func (read ReadCall) records(input string, limit int) (records [][]readChar, truncated bool) {
 	if read.none {
 		return nil, false
 	}
 	var record []readChar
 	runes := []rune(input)
 	add := func() bool {
-		if len(readings) == limit {
+		if len(records) == limit {
 			truncated = true
 			return false
 		}
-		readings = append(readings, read.values(record, ifs))
+		records = append(records, record)
 		record = nil
 		return true
 	}
@@ -358,20 +502,43 @@ func (read ReadCall) Readings(input, ifs string, limit int) (readings [][]string
 			record = append(record, readChar{runes[at], true})
 		case char == read.delim && !read.exact:
 			if !add() {
-				return readings, truncated
+				return records, truncated
 			}
 			continue
 		default:
 			record = append(record, readChar{char: char})
 		}
 		if read.count > 0 && len(record) == read.count && !add() {
-			return readings, truncated
+			return records, truncated
 		}
 	}
 	if len(record) != 0 {
 		add()
 	}
-	return readings, truncated
+	return records, truncated
+}
+
+// readText is the text of the characters of a record.
+func readText(chars []readChar) string {
+	var out strings.Builder
+	for _, char := range chars {
+		out.WriteRune(char.char)
+	}
+	return out.String()
+}
+
+// readSeparators returns the tests for an IFS character and an IFS
+// whitespace character of ifs (ReadUnsetIFS for an unset IFS); a quoted
+// character is neither.
+func readSeparators(ifs string) (separator, white func(readChar) bool) {
+	if ifs == ReadUnsetIFS {
+		ifs = " \t\n"
+	}
+	separator = func(char readChar) bool { return !char.quoted && strings.ContainsRune(ifs, char.char) }
+	white = func(char readChar) bool {
+		return separator(char) && (char.char == ' ' || char.char == '\t' || char.char == '\n')
+	}
+	return separator, white
 }
 
 // values splits one record into the values of the names, as bash does: each
@@ -379,27 +546,17 @@ func (read ReadCall) Readings(input, ifs string, limit int) (readings [][]string
 // without the IFS whitespace that ends it, or only the next field when
 // nothing but one separator follows that field (bash's get_word_from_string:
 // IFS whitespace, at most one other IFS character, IFS whitespace). REPLY and
-// -N take the record as it is.
-func (read ReadCall) values(record []readChar, ifs string) []string {
-	if ifs == ReadUnsetIFS {
-		ifs = " \t\n"
-	}
-	text := func(chars []readChar) string {
-		var out strings.Builder
-		for _, char := range chars {
-			out.WriteRune(char.char)
-		}
-		return out.String()
-	}
+// -N take the record as it is. zsh (rel-1-0-10:GAP-2460) keeps that
+// separator in the last name and trims REPLY as it trims a name (zsh 5.9:
+// IFS=: read u <<< "a:" sets u to "a:", where bash sets "a").
+func (read ReadCall) values(record []readChar, ifs string, zsh bool) []string {
+	text := readText
 	out := make([]string, len(read.Names))
-	if read.Reply || read.exact {
+	if read.exact || read.Reply && !zsh {
 		out[0] = text(record)
 		return out
 	}
-	separator := func(char readChar) bool { return !char.quoted && strings.ContainsRune(ifs, char.char) }
-	white := func(char readChar) bool {
-		return separator(char) && (char.char == ' ' || char.char == '\t' || char.char == '\n')
-	}
+	separator, white := readSeparators(ifs)
 	at := 0
 	skipWhite := func() {
 		for at < len(record) && white(record[at]) {
@@ -434,7 +591,7 @@ func (read ReadCall) values(record []readChar, ifs string) []string {
 		at++
 		skipWhite()
 	}
-	if at == len(record) {
+	if at == len(record) && !zsh {
 		rest = field
 	}
 	out[len(out)-1] = text(rest)
@@ -479,6 +636,13 @@ type readInputPart struct {
 // arguments splits at it. known is false when a word has no static value,
 // or a value echo or a glob would change.
 func (input ReadInput) Text(value func(word *syntax.Word, lines bool) (string, bool), ifs string) (string, bool) {
+	return input.TextIn(FlavorBash, value, ifs)
+}
+
+// TextIn is Text in a shell flavor: zsh does not split an unquoted
+// parameter expansion, only a command substitution (rel-1-0-10:GAP-2460:
+// X="x $USER"; printf '%s\n' $X writes one record in zsh).
+func (input ReadInput) TextIn(flavor ShellFlavors, value func(word *syntax.Word, lines bool) (string, bool), ifs string) (string, bool) {
 	if !input.Known {
 		return "", false
 	}
@@ -489,6 +653,13 @@ func (input ReadInput) Text(value func(word *syntax.Word, lines bool) (string, b
 			continue
 		}
 		text, known := value(part.word, part.lines)
+		if !known && part.argument && readUnquotedExpansion(part.word) {
+			// An unquoted expansion whose value has IFS characters is several
+			// words to the walk; the stage writes them as below.
+			if joined := readJoinedWord(part.word); joined != nil {
+				text, known = value(joined, part.lines)
+			}
+		}
 		if !known || part.echo && strings.ContainsRune(text, '\\') || part.option && strings.HasPrefix(text, "-") {
 			return "", false
 		}
@@ -496,7 +667,7 @@ func (input ReadInput) Text(value func(word *syntax.Word, lines bool) (string, b
 			// An unquoted glob makes the arguments the names it matches.
 			return "", false
 		}
-		if part.argument && readUnquotedExpansion(part.word) {
+		if part.argument && readUnquotedSplit(part.word, flavor == FlavorZsh) {
 			// The shell splits an unquoted expansion into arguments at IFS:
 			// printf writes each with its suffix, echo joins them with a
 			// space.
@@ -529,6 +700,38 @@ func (input ReadInput) Text(value func(word *syntax.Word, lines bool) (string, b
 func (input ReadInput) SplitsUnquoted() bool {
 	for _, part := range input.parts {
 		if part.argument && part.word != nil && readUnquotedExpansion(part.word) {
+			return true
+		}
+	}
+	return false
+}
+
+// readJoinedWord returns word in double quotes, the one value its
+// expansion has before the shell splits it, for a word of plain literals
+// and parameter expansions only; nil for any other word.
+func readJoinedWord(word *syntax.Word) *syntax.Word {
+	for _, part := range word.Parts {
+		switch typed := part.(type) {
+		case *syntax.Lit:
+			if !simplePlainLiteral(typed.Value) {
+				return nil
+			}
+		case *syntax.ParamExp:
+		default:
+			return nil
+		}
+	}
+	return &syntax.Word{Parts: []syntax.WordPart{&syntax.DblQuoted{Left: word.Pos(), Right: word.End(), Parts: word.Parts}}}
+}
+
+// readUnquotedSplit reports a word with an expansion outside quotes that
+// the shell splits into fields: in zsh only a command substitution.
+func readUnquotedSplit(word *syntax.Word, zsh bool) bool {
+	if !zsh {
+		return readUnquotedExpansion(word)
+	}
+	for _, part := range word.Parts {
+		if _, ok := part.(*syntax.CmdSubst); ok {
 			return true
 		}
 	}

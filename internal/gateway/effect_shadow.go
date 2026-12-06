@@ -151,6 +151,9 @@ type EffectShadowResult struct {
 	// FetchedScriptRule is a source-to-interpreter proof from the one effects
 	// read. It stays out of shadow telemetry; the live finding names the rule.
 	FetchedScriptRule string `json:"-"`
+	// FetchedScriptNoExec marks the shell that reads that script started
+	// with -n or -o noexec: it runs none of it.
+	FetchedScriptNoExec bool `json:"-"`
 	// CostUS is the wall-clock cost of the run in microseconds; Effects is the
 	// number of effects the extractor produced.
 	CostUS  int64 `json:"cost_us,omitempty"`
@@ -1405,8 +1408,8 @@ func effectReadFlowTo(result effects.Result, i int) (decide.ReadFlow, effects.Ta
 // cat .env > f && curl -d @f URL is the upload curl -d @.env URL is, and
 // takes the 1.0.10 rule of that plain spelling (GAP-1641). A read that is
 // only shown, copied or kept local raises nothing here (the 1.0.10 .env
-// reader still grades it), and a file of a protected credential class takes
-// its own read row (knownCredentialReadProof).
+// reader still grades it). A protected credential member keeps its separate
+// read row and also receives the exact upload proof when its content is sent.
 func knownCredentialFileUploadProof(result effects.Result, f *semanticpb.EffectFact) (decide.Proof, bool) {
 	if f == nil || f.GetKind() != string(effects.KindRead) || f.GetTargetState() != "known" ||
 		f.GetRoleState() != "known" || len(f.GetReasons()) != 0 {
@@ -1414,7 +1417,7 @@ func knownCredentialFileUploadProof(result effects.Result, f *semanticpb.EffectF
 	}
 	path := f.GetTarget().GetPath()
 	_, ok := actionfacts.MatchCredentialFileShape(path)
-	if !ok || decide.CredentialSet(effectCredentialMemberTail(path)) != "" {
+	if !ok {
 		return decide.Proof{}, false
 	}
 	flow, to := effectReadFlowTo(result, int(f.GetIndex())-1)
@@ -1539,11 +1542,15 @@ func effectFindingProof(res EffectShadowResult) decide.Proof {
 // reading its script. The frontend supplies that edge only when stdout reaches
 // the shell through a pipe, here-string or nested here-document. This does
 // not read remote content or infer a sink from mere co-occurrence.
-func effectFetchedScriptRule(result effects.Result) string {
+//
+// noExec reports that the shell reading the fetched script was started with
+// -n or -o noexec (effects.Data.NoExec): it reads the script and runs none of
+// it. Only that shell counts; another shell of the call does not.
+func effectFetchedScriptRule(result effects.Result) (ruleID string, noExec bool) {
 	const maxFetchScriptEffects = 256
 	if result.Dialect != effects.DialectPOSIX || len(result.Unknowns) != 0 ||
 		len(result.Effects) > maxFetchScriptEffects {
-		return ""
+		return "", false
 	}
 	for _, sink := range result.Effects {
 		if sink.Kind != effects.KindExec || sink.Data == nil ||
@@ -1577,12 +1584,30 @@ func effectFetchedScriptRule(result effects.Result) string {
 		}
 		switch fetch.Origin.Program {
 		case "curl", "curl.exe":
-			return "CMD-PIPE-CURL"
+			return "CMD-PIPE-CURL", sink.Data.NoExec
 		case "wget", "wget.exe":
-			return "CMD-PIPE-WGET"
+			return "CMD-PIPE-WGET", sink.Data.NoExec
 		}
 	}
-	return ""
+	return "", false
+}
+
+// A generic Windows shell call has no dialect hint. Its ordinary reading is
+// CMD or PowerShell, but Git Bash and WSL can run the same POSIX pipeline.
+// When the shared raw-command reader finds an unambiguous POSIX grammar, read
+// its exact source-to-shell edge a second time. The shell's own noexec mode
+// decides whether that proof is advisory or may enforce in the strict tier.
+// An ambiguous Windows command never enters this reading.
+func windowsPOSIXFetchedScriptRule(call effects.Call, opts effects.Options, primary effects.Result) (string, bool) {
+	if opts.Flavor != effects.FlavorWindows || opts.Dialect != effects.DialectNone ||
+		primary.Dialect == effects.DialectPOSIX || call.Surface != effects.SurfaceShell ||
+		!strings.Contains(call.Command, "|") ||
+		actionfacts.InferredRawCommandDialect(call.Command) != actionfacts.DialectPOSIX {
+		return "", false
+	}
+	posix := opts
+	posix.Dialect = effects.DialectPOSIX
+	return effectFetchedScriptRule(effects.Extract(call, posix))
 }
 
 // effectLiveFindings runs the ON lane for one outermost dispatch: the Known
@@ -1598,7 +1623,14 @@ func effectLiveFindings(request trustedActionRequest, mode effectRulesMode, tier
 		for _, scope := range effectRuleScopes(generation(), ruleID) {
 			f := RuleFinding{RuleID: ruleID, Title: "Fetched script supplied to a shell",
 				Severity: scope.severity, Confidence: 1, profile: scope.profile}
-			f.Proof = f.Proof.Advise() // the plain CMD-PIPE cell is alert-only
+			// The plain CMD-PIPE cell alerts, and blocks where the strict gate
+			// row enforces (strictBlocksProven); a live proof takes that cell.
+			// The shell that reads the script started with -n or -o noexec
+			// reads it without running it, so that proof keeps the alert.
+			if mode != effectRulesOn || !request.EnforcementCapable || !request.tierEnforces(tierGateStrict) ||
+				res.FetchedScriptNoExec {
+				f.Proof = f.Proof.Advise()
+			}
 			f.proof = newFindingProof(findingProofEffect, ruleID, mode == effectRulesOn)
 			findings = append(findings, f)
 		}

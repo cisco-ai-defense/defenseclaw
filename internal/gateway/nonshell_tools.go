@@ -15,7 +15,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/egress"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/toolshape"
 )
 
@@ -452,8 +452,11 @@ func shellToolFindings(ctx context.Context, request trustedActionRequest, findin
 	}
 	request.Input.CWD = managedClientCWD(ctx, request.Input.CWD, request.ResolvedWriteTargets)
 	facts := actionfacts.Analyze(request.Input)
+	wrappedWhole := slices.ContainsFunc(facts.Commands, func(command actionfacts.CommandFact) bool {
+		_, _, ok := actionfacts.ExactWrapperChild(command)
+		return ok
+	})
 	hard := request.tierEnforces(tierGateManaged)
-	otherAccount := nonShellNamesOtherAccountCredential(facts)
 	out := append([]RuleFinding(nil), findings...)
 	// A finding of the lane is merged as the dispatch merges the finding of a
 	// statement (withSimpleCommandFindings): it replaces a weaker finding of
@@ -476,6 +479,10 @@ func shellToolFindings(ctx context.Context, request trustedActionRequest, findin
 			}
 		}
 		if index := slices.IndexFunc(out, func(f RuleFinding) bool { return f.RuleID == ruleID }); index >= 0 {
+			// A wrapper's simple program has its own path facts. Derive the
+			// account relationship from this reading, not from the outer
+			// wrapper's facts, which may contain no path at all.
+			otherAccount := nonShellNamesOtherAccountCredential(facts)
 			// When the call names a credential file in another account's
 			// home, a finding of the same rule that is stronger by
 			// enforcement or severity replaces the one the call carries: the
@@ -507,7 +514,10 @@ func shellToolFindings(ctx context.Context, request trustedActionRequest, findin
 				return
 			}
 		}
-		out = withSimpleCommandFindings(out, []RuleFinding{finding})
+		// A placed statement of a compound call has its own path grade.
+		// Keep the whole reading's grade when a static wrapper runs it.
+		out = withSimpleCommandFindingsAtGrade(out, []RuleFinding{finding},
+			input.Command == request.Input.Command || wrappedWhole)
 	}
 	add := func(input actionfacts.Input, facts actionfacts.Facts, ruleID, note string) {
 		merge(input, facts, ruleID, note, ownTokenNone)
@@ -632,7 +642,7 @@ func shellToolFindings(ctx context.Context, request trustedActionRequest, findin
 // (GAP-1069). ok is false when no finding of the rule is left.
 func packTypedPathFinding(generation *compiledRulePackCategories, request trustedActionRequest, input actionfacts.Input, facts actionfacts.Facts, rule *PatternRule, note string) (RuleFinding, bool) {
 	typed := nonShellFinding(rule, note, request.Input.Tool, true)
-	proven := filterExactFallbackFindings([]RuleFinding{typed}, input, facts, request.EnforcementCapable)
+	proven := filterExactFallbackFindings([]RuleFinding{typed}, input, facts, request.EnforcementCapable, request.tierEnforces(tierGateStrict))
 	if len(proven) == 0 {
 		return RuleFinding{}, false
 	}

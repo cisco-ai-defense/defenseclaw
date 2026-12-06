@@ -22,7 +22,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // E26: on a managed computer whose floor requires an agent in a sandbox
@@ -38,7 +38,7 @@ func TestRequireSandboxSubstrateOnlyPointsToTheLauncher(t *testing.T) {
 		for _, hook := range requireSandboxHooks {
 			t.Run(devices.name+"/"+hook.connector, func(t *testing.T) {
 				api, store := requireSandboxTestAPI(t, "", hook.connector)
-				api.scannerCfg.OpenShell.Admin.Runtimes = []string{config.SandboxRuntimeSubstrate}
+				api.scannerCfg.Sandbox.Admin.Runtimes = []string{config.SandboxRuntimeSubstrate}
 				out := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
 				want := sandboxapi.HostRunRefusedSubstrate(hook.connector, "", "", "it-security@example.com")
 				if out["action"] != "block" || out["reason"] != want {
@@ -59,12 +59,55 @@ func TestRequireSandboxSubstrateOnlyPointsToTheLauncher(t *testing.T) {
 	}
 }
 
+func TestRequireSandboxMixedBoxSubstrateNeverAlertsAHostRun(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesMissing)
+	for _, when := range []string{config.OpenShellWhenUnavailableAlert, config.OpenShellWhenUnavailableRefuse} {
+		for _, hook := range requireSandboxHooks {
+			t.Run(when+"/"+hook.connector, func(t *testing.T) {
+				api, store := requireSandboxTestAPI(t, "", hook.connector)
+				api.scannerCfg.Sandbox.Admin.Runtimes = []string{config.SandboxRuntimeBox, config.SandboxRuntimeSubstrate}
+				api.scannerCfg.Sandbox.Admin.WhenUnavailable = when
+				out := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
+				reason, _ := out["reason"].(string)
+				if out["action"] != "block" || !strings.Contains(reason, "defenseclaw substrate run") {
+					t.Fatalf("mixed runtime floor did not refuse the host run: action=%v reason=%q", out["action"], reason)
+				}
+				if got := requireSandboxAuditOutcome(t, store); got != requireSandboxRefused {
+					t.Fatalf("audit require_sandbox = %q, want %q", got, requireSandboxRefused)
+				}
+			})
+		}
+	}
+}
+
+func TestRequireSandboxBoxOnlyFloorNeverAlertsManagedHostRun(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesMissing)
+	for _, when := range []string{config.OpenShellWhenUnavailableAlert, config.OpenShellWhenUnavailableRefuse} {
+		for _, hook := range requireSandboxHooks {
+			t.Run(when+"/"+hook.connector, func(t *testing.T) {
+				api, store := requireSandboxTestAPI(t, "", hook.connector)
+				api.scannerCfg.Sandbox.Admin.Runtimes = []string{config.SandboxRuntimeBox}
+				api.scannerCfg.Sandbox.Admin.WhenUnavailable = when
+				out := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
+				reason, _ := out["reason"].(string)
+				if out["action"] != "block" || !strings.Contains(reason, "no sandbox runtime available on this managed computer") ||
+					strings.Contains(reason, "defenseclaw substrate run") || strings.Contains(reason, "defenseclaw sandbox run") {
+					t.Fatalf("unavailable Box-only floor did not refuse the host run correctly: action=%v reason=%q", out["action"], reason)
+				}
+				if got := requireSandboxAuditOutcome(t, store); got != requireSandboxRefused {
+					t.Fatalf("audit require_sandbox = %q, want %q", got, requireSandboxRefused)
+				}
+			})
+		}
+	}
+}
+
 // runtimes: [openshell, substrate] keeps the OpenShell refusal.
 func TestRequireSandboxBothRuntimesKeepsTheSandboxCommand(t *testing.T) {
 	useSandboxAvailability(t, sandboxDevicesUsable)
 	hook := requireSandboxHooks[0]
 	api, _ := requireSandboxTestAPI(t, "", hook.connector)
-	api.scannerCfg.OpenShell.Admin.Runtimes = []string{config.SandboxRuntimeOpenShell, config.SandboxRuntimeSubstrate}
+	api.scannerCfg.Sandbox.Admin.Runtimes = []string{config.SandboxRuntimeOpenShell, config.SandboxRuntimeSubstrate}
 	project := requireSandboxProject(t)
 	out := postRequireSandboxHook(t, api, hook, project, nil, nil)
 	if want := sandboxapi.HostRunRefused(hook.connector, "", project, "it-security@example.com"); out["reason"] != want {

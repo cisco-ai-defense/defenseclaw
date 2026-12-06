@@ -140,7 +140,7 @@ class VerifiedHarnessContractTest(unittest.TestCase):
         self.assertIsNotNone(evidence)
 
     def test_the_default_base_image_is_the_go_one(self) -> None:
-        version_go = Path(__file__).resolve().parents[2] / "internal" / "openshell" / "version.go"
+        version_go = Path(__file__).resolve().parents[2] / "internal" / "sandbox" / "openshell" / "version.go"
         if not version_go.is_file():
             self.skipTest("Go sources are not next to this checkout")
         match = re.search(r'DefaultBaseImage = "([^"]+)"', version_go.read_text(encoding="utf-8"))

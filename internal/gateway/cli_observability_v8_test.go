@@ -626,10 +626,10 @@ func TestCLIObservabilityV8PluginScanRowNamesTargetAndConnector(t *testing.T) {
 	}
 }
 
-// GAP-0156: the CLI sends the admission decision it printed, and the scan row
-// reads that verdict instead of the one inferred from the findings.
+// The scan row keeps the CLI's block decision, while an explicit clean result
+// with findings is normalized to warn.
 func TestCLIObservabilityV8ScanRowCarriesTheCLIVerdict(t *testing.T) {
-	for _, tc := range []struct{ verdict, want string }{{"block", "verdict=block"}, {"clean", "verdict=clean"}, {"", "verdict=warn"}} {
+	for _, tc := range []struct{ verdict, want string }{{"block", "verdict=block"}, {"clean", "verdict=warn"}, {"", "verdict=warn"}} {
 		fixture, api, _ := newCLIObservabilityV8Fixture(t)
 		verdictField := ""
 		if tc.verdict != "" {

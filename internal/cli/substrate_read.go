@@ -35,7 +35,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/api"
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/auth"
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/safetext"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxcli"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxcli"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/asks"
 )
 

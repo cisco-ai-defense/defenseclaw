@@ -25,7 +25,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 
@@ -49,5 +49,112 @@ func TestSandboxAuthoritySubstrateOnlyRefusesASandboxHere(t *testing.T) {
 	}
 	if !strings.Contains(body.Message, "defenseclaw substrate run claude") {
 		t.Fatalf("refusal lacks the launcher command: %q", body.Message)
+	}
+}
+
+func TestSandboxAuthorityBoxOnlyFloorRefusesWithoutLauncherHint(t *testing.T) {
+	f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
+	f.setGroups(sbxAlice, "dc-sbx-devs")
+	p := f.cfg.Guardrail.Profiles["engineering"]
+	p.Sandbox = &config.SandboxAdminConfig{RequiredFor: []string{"claudecode"}, Runtimes: []string{config.SandboxRuntimeBox}}
+	f.cfg.Guardrail.Profiles["engineering"] = p
+	rec := f.do(sbxAlice, http.MethodPost, sandboxrelay.PathPolicyResolve, claudeResolve(),
+		map[string]string{sandboxrelay.ConnectorHeader: "claudecode"})
+	var body struct {
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if rec.Code != http.StatusForbidden || errorReason(t, rec) != sandboxrelay.ReasonNotAllowed ||
+		body.Message != sandboxapi.SandboxRunNoManagedRuntime("claudecode", "engineering") ||
+		strings.Contains(body.Message, "defenseclaw substrate run") {
+		t.Fatalf("resolve under Box-only floor: status=%d message=%q", rec.Code, body.Message)
+	}
+}
+
+func TestSandboxAuthorityOrgRuntimeFloorDoesNotBlameProfile(t *testing.T) {
+	for _, tc := range []struct {
+		name, runtime, want string
+	}{
+		{"box", config.SandboxRuntimeBox, sandboxapi.SandboxRunNoManagedRuntime("claudecode", "")},
+		{"substrate", config.SandboxRuntimeSubstrate, sandboxapi.SandboxRunSubstrateOnly("claudecode", "")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
+			f.setGroups(sbxAlice, "dc-sbx-devs")
+			f.cfg.Sandbox.Admin.Runtimes = []string{tc.runtime}
+			rec := f.do(sbxAlice, http.MethodPost, sandboxrelay.PathPolicyResolve, claudeResolve(),
+				map[string]string{sandboxrelay.ConnectorHeader: "claudecode"})
+			var body struct {
+				Message string `json:"message"`
+			}
+			_ = json.Unmarshal(rec.Body.Bytes(), &body)
+			if rec.Code != http.StatusForbidden || errorReason(t, rec) != sandboxrelay.ReasonNotAllowed || body.Message != tc.want {
+				t.Fatalf("resolve under organization runtime %s: status=%d message=%q", tc.runtime, rec.Code, body.Message)
+			}
+		})
+	}
+}
+
+func TestSandboxAuthorityProfileRuntimeFloorNamesProfile(t *testing.T) {
+	for _, tc := range []struct {
+		name, runtime, want string
+	}{
+		{"box", config.SandboxRuntimeBox, sandboxapi.SandboxRunNoManagedRuntime("claudecode", "engineering")},
+		{"substrate", config.SandboxRuntimeSubstrate, sandboxapi.SandboxRunSubstrateOnly("claudecode", "engineering")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
+			f.setGroups(sbxAlice, "dc-sbx-devs")
+			p := f.cfg.Guardrail.Profiles["engineering"]
+			p.Sandbox = &config.SandboxAdminConfig{Runtimes: []string{tc.runtime}}
+			f.cfg.Guardrail.Profiles["engineering"] = p
+			rec := f.do(sbxAlice, http.MethodPost, sandboxrelay.PathPolicyResolve, claudeResolve(),
+				map[string]string{sandboxrelay.ConnectorHeader: "claudecode"})
+			var body struct {
+				Message string `json:"message"`
+			}
+			_ = json.Unmarshal(rec.Body.Bytes(), &body)
+			if rec.Code != http.StatusForbidden || errorReason(t, rec) != sandboxrelay.ReasonNotAllowed || body.Message != tc.want {
+				t.Fatalf("resolve under profile runtime %s: status=%d message=%q", tc.runtime, rec.Code, body.Message)
+			}
+		})
+	}
+}
+
+func TestSandboxAuthorityProfileRemovesSubstrateRoute(t *testing.T) {
+	f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
+	f.setGroups(sbxAlice, "dc-sbx-devs")
+	f.cfg.Sandbox.Admin.Runtimes = []string{config.SandboxRuntimeBox, config.SandboxRuntimeSubstrate}
+	p := f.cfg.Guardrail.Profiles["engineering"]
+	p.Sandbox = &config.SandboxAdminConfig{Runtimes: []string{config.SandboxRuntimeBox}}
+	f.cfg.Guardrail.Profiles["engineering"] = p
+	rec := f.do(sbxAlice, http.MethodPost, sandboxrelay.PathPolicyResolve, claudeResolve(),
+		map[string]string{sandboxrelay.ConnectorHeader: "claudecode"})
+	var body struct {
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if rec.Code != http.StatusForbidden || errorReason(t, rec) != sandboxrelay.ReasonNotAllowed ||
+		body.Message != sandboxapi.SandboxRunNoManagedRuntime("claudecode", "engineering") {
+		t.Fatalf("profile Box-only floor lost attribution: status=%d message=%q", rec.Code, body.Message)
+	}
+}
+
+func TestSandboxAuthorityOrgBoxFloorProfileRequirementDoesNotBlameProfile(t *testing.T) {
+	f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
+	f.setGroups(sbxAlice, "dc-sbx-devs")
+	f.cfg.Sandbox.Admin.Runtimes = []string{config.SandboxRuntimeBox}
+	p := f.cfg.Guardrail.Profiles["engineering"]
+	p.Sandbox = &config.SandboxAdminConfig{RequiredFor: []string{"claudecode"}}
+	f.cfg.Guardrail.Profiles["engineering"] = p
+	rec := f.do(sbxAlice, http.MethodPost, sandboxrelay.PathPolicyResolve, claudeResolve(),
+		map[string]string{sandboxrelay.ConnectorHeader: "claudecode"})
+	var body struct {
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if rec.Code != http.StatusForbidden || errorReason(t, rec) != sandboxrelay.ReasonNotAllowed ||
+		body.Message != sandboxapi.SandboxRunNoManagedRuntime("claudecode", "") {
+		t.Fatalf("organization Box floor blamed profile requirement: status=%d message=%q", rec.Code, body.Message)
 	}
 }

@@ -234,8 +234,8 @@ func TestProfileMeetTable(t *testing.T) {
 // meet applies, never a refusal, and it keeps the sandbox limits of both.
 func TestProfileMeetOfDifferentSandboxSections(t *testing.T) {
 	set := meetTestSet(t, map[string]config.GuardrailProfile{
-		"a": {Mode: "action", BlockAt: "HIGH", Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"codex"}, EgressBlock: []string{"a.example"}}},
-		"b": {Mode: "action", BlockAt: "LOW", Sandbox: &config.OpenShellAdminConfig{EgressBlock: []string{"b.example"}, AllowedHarnesses: []string{"codex", "claudecode"}}},
+		"a": {Mode: "action", BlockAt: "HIGH", Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"codex"}, EgressBlock: []string{"a.example"}}},
+		"b": {Mode: "action", BlockAt: "LOW", Sandbox: &config.SandboxAdminConfig{EgressBlock: []string{"b.example"}, AllowedHarnesses: []string{"codex", "claudecode"}}},
 	})
 	name, single := set.meetOf([]string{"a", "b"}, set.profileCoverConnectors("codex"))
 	if single || !config.IsProfileMeet(name) {
@@ -307,7 +307,7 @@ func TestOverlappingProvenAssignmentsApplyTheirMeet(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Guardrail.Mode = "observe"
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"sandboxed": {Mode: "action", BlockAt: "HIGH", Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"codex"}}},
+		"sandboxed": {Mode: "action", BlockAt: "HIGH", Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"codex"}}},
 		"low":       {Mode: "action", BlockAt: "LOW"},
 	}
 	byUser := config.ProfileAssignment{Profile: "sandboxed", Match: config.ProfileMatch{Users: []string{p.id}}}

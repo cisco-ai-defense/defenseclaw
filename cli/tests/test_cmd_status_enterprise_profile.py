@@ -55,6 +55,25 @@ def test_enterprise_profile_resolution(
     assert cmd_status._enterprise_profile(SimpleNamespace(deployment_mode=mode)) in want
 
 
+@pytest.mark.parametrize(
+    ("version", "wrong", "valid"),
+    [(8, "sandbox", "openshell"), (9, "sandbox", "openshell"), (10, "openshell", "sandbox")],
+)
+@pytest.mark.parametrize("nested", [False, True])
+def test_enterprise_profile_ignores_refused_sandbox_shape(
+    config_file: Path, monkeypatch: pytest.MonkeyPatch, version: int, wrong: str, valid: str, nested: bool
+) -> None:
+    monkeypatch.setattr(cmd_status, "_default_enterprise_profile", lambda: "secure_client")
+    cfg = SimpleNamespace(deployment_mode="managed_enterprise")
+    for block, want in ((wrong, "secure_client"), (valid, "standalone")):
+        if nested:
+            sandbox = f"enterprise:\n  profile: standalone\n  {block}: {{}}\n"
+        else:
+            sandbox = f"enterprise:\n  profile: standalone\n{block}: {{}}\n"
+        config_file.write_text(f"config_version: {version}\n{sandbox}")
+        assert cmd_status._enterprise_profile(cfg) == want
+
+
 def _invoke_status(monkeypatch: pytest.MonkeyPatch, config_file: Path, *, profile_text: str, default: str, json_output: bool):
     """Run `defenseclaw status` for a managed_enterprise config with the given per-OS default profile."""
 

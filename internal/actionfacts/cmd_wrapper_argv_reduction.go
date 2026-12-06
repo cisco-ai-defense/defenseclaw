@@ -21,7 +21,7 @@ func OpaqueCMDWrapperArgvReduction(input Input, facts Facts) (Facts, bool) {
 	// describe one command, with no other uncertainty in the original.
 	commandText := input.Command
 	if commandText == "" && len(input.Args) > 0 {
-		extracted := extractArgsForTool(input.Args, input.Tool)
+		extracted := extractInputArgs(input)
 		if extracted.status == StatusComplete && len(extracted.argv) == 0 {
 			commandText = extracted.command
 		}

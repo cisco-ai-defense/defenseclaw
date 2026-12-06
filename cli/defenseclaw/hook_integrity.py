@@ -1398,7 +1398,8 @@ def _scanned_registration_problems(cfg: Any, connector: str) -> list[str]:
             continue
         unregistered.append(path)
     if unregistered and (not registered or not managed):
-        return [f"no DefenseClaw hooks are registered in {unregistered[0]}"]
+        return [_claude_missing_event_problem(cfg, connector, unregistered[0]) or
+                f"no DefenseClaw hooks are registered in {unregistered[0]}"]
     if registered:
         commands = [] if windows else hook_command_problems(cfg, connector)
         problems = commands or unguarded_tool_call_hooks(cfg, connector) or agent_hook_switch_problems(cfg, connector)
@@ -1406,6 +1407,41 @@ def _scanned_registration_problems(cfg: Any, connector: str) -> list[str]:
             return problems
         return []
     return agent_hook_switch_problems(cfg, connector)
+
+
+def _claude_missing_event_problem(cfg: Any, connector: str, path: Path) -> str:
+    """Name the Claude Code event a settings file lost while it keeps other DefenseClaw hooks, or "".
+
+    Status said "no DefenseClaw hooks are registered" for a file that only
+    lacked PreToolUse; doctor named the missing hook. Only a file that still
+    holds a DefenseClaw hook command is described this way; a file with none
+    keeps the plain wording (GAP-2372).
+    """
+
+    if connector != "claudecode":
+        return ""
+    try:
+        document = _load_agent_document(path, path.read_bytes())
+    except (OSError, ValueError):
+        return ""
+    from defenseclaw.fail_mode import _claude_owned_handler, claude_missing_registration
+
+    hooks = document.get("hooks") if isinstance(document, dict) else None
+    data_dir = str(getattr(cfg, "data_dir", "") or "")
+    if not isinstance(hooks, dict) or not any(
+        _claude_owned_handler(handler, data_dir)
+        for groups in hooks.values()
+        for group in (groups if isinstance(groups, list) else ())
+        for handler in (group.get("hooks") if isinstance(group, dict) and isinstance(group.get("hooks"), list) else ())
+        if isinstance(handler, dict)
+    ):
+        return ""
+
+    missing = claude_missing_registration(cfg, document)
+    if missing is None:
+        return ""
+    event, what = missing
+    return f"the DefenseClaw {event} {what} in {path}"
 
 
 def hook_registration_problems(cfg: Any, connector: str) -> list[str]:

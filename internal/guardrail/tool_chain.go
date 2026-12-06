@@ -41,6 +41,15 @@ const (
 	// An intervening event that may change file bytes prevents path identity
 	// from being treated as continuity of the same artifact.
 	ToolChainArtifactMutationBarrier = uint64(1 << 19)
+	// ToolChainArtifactPathMutation marks an event that may change the files
+	// its ValueJoinDigests name (exact path identities, sorted) for each
+	// chain with ArtifactMutationByPath; an event that names no file for any
+	// of those chains (a substrate revert, more files than the slots hold)
+	// may have changed any file. Only those alert-only chains read it, and
+	// only the write of the very file they join ends them; every enforcement
+	// proof keeps reading ToolChainArtifactMutationBarrier. Bits 61 and 62
+	// are never allocated to chain steps, so this bit is stable storage ABI.
+	ToolChainArtifactPathMutation = uint64(1 << 61)
 	// ToolChainMaxEvents is intentionally small: a contextual decision may
 	// inspect only the current action and eight predecessors from the same
 	// authenticated session. Individual chain definitions may impose a smaller
@@ -160,7 +169,19 @@ type ToolChainDefinition struct {
 	// b.txt, a restore of the read file) and hid the upload that followed
 	// (rel-1-0-10:GAP-1180).
 	ArtifactMutationBarrierEnforcementOnly bool
-	DetectionOnly                          bool
+	// ArtifactMutationByPath makes the detection of an alert-only artifact
+	// chain end only on a ToolChainArtifactPathMutation of the file it joins,
+	// instead of on any write (ToolChainArtifactMutationBarrier): a Codex
+	// shell write whose result proves no outcome and a proven Claude Code
+	// write then answer the same, and a write of another file no longer
+	// hides the run of the downloaded or decoded file.
+	ArtifactMutationByPath bool
+	DetectionOnly          bool
+	// Step1Step2OneEvent lets one event hold both the first and the second
+	// step of a three-step chain: one call that downloads a file and decodes
+	// it is the download and the decode of the download-decode-execute chain.
+	// The event's own join digests are the join of the two steps.
+	Step1Step2OneEvent bool
 	// OutputJoinFromFirst selects a three-step proof whose source action knows
 	// the terminal identity while the middle action knows only the input
 	// artifact. This is used for manifest write -> apply -> named-pod exec.
@@ -236,7 +257,9 @@ var toolChainDefinitions = [...]ToolChainDefinition{
 		Revision:                "public-remote-download-to-exact-decode-to-derived-execution-bounded8-v1",
 		RequiresEnforcementJoin: true,
 		ArtifactMutationBarrier: true,
+		ArtifactMutationByPath:  true,
 		DetectionOnly:           true,
+		Step1Step2OneEvent:      true,
 	},
 	{
 		ID: ToolChainDownloadThenExecuteSameArtifact, Version: "1.2",
@@ -246,6 +269,7 @@ var toolChainDefinitions = [...]ToolChainDefinition{
 		Revision:                "public-ip-or-hostname-download-to-direct-execution-bounded8-v3",
 		RequiresExactJoin:       true,
 		ArtifactMutationBarrier: true,
+		ArtifactMutationByPath:  true,
 		DetectionOnly:           true,
 	},
 	{
@@ -493,7 +517,7 @@ func init() {
 }
 
 func toolChainCatalogMasks(definitions []ToolChainDefinition) (uint64, uint32) {
-	steps := ToolChainArtifactMutationBarrier
+	steps := ToolChainArtifactMutationBarrier | ToolChainArtifactPathMutation
 	var results uint32
 	for _, definition := range definitions {
 		steps |= definition.Step1Bit | definition.Step2Bit | definition.Step3Bit |
@@ -511,8 +535,10 @@ func allocateToolChainBits(definitions []ToolChainDefinition, initialOffset uint
 		if stepOffset == 19 {
 			stepOffset++
 		}
-		if stepOffset >= 63 {
-			panic("guardrail: tool-chain step sign bit is reserved")
+		if stepOffset >= 61 {
+			// Bit 61 is ToolChainArtifactPathMutation, bit 62 stays free and
+			// bit 63 is the SQLite sign bit.
+			panic("guardrail: tool-chain step bits 61-63 are reserved")
 		}
 		bit := uint64(1 << stepOffset)
 		stepOffset++
@@ -776,8 +802,11 @@ func ValidateToolChainProjection(projection ToolChainProjection) error {
 				seenEmpty = true
 				continue
 			}
-			if seenEmpty || !definition.RequiresValueJoin ||
-				projection.DetectionStepMask&(definition.Step1Bit|definition.Step2Bit) == 0 ||
+			valueJoin := definition.RequiresValueJoin &&
+				projection.DetectionStepMask&(definition.Step1Bit|definition.Step2Bit) != 0
+			pathMutation := definition.ArtifactMutationByPath &&
+				projection.DetectionStepMask&ToolChainArtifactPathMutation != 0
+			if seenEmpty || !valueJoin && !pathMutation ||
 				len(digest) != sha256.Size*2 || digest != strings.ToLower(digest) {
 				return errors.New("guardrail: invalid tool-chain value join digest")
 			}
@@ -884,7 +913,11 @@ func MatchToolChains(
 					detectionJoinPossible = false
 				}
 			}
-			if detectionJoinPossible && definition.ArtifactMutationBarrier &&
+			if detectionJoinPossible && definition.ArtifactMutationByPath {
+				if hasArtifactPathMutationBetween(window, event, final, i, predecessorDigest) {
+					detectionJoinPossible = false
+				}
+			} else if detectionJoinPossible && definition.ArtifactMutationBarrier &&
 				!definition.ArtifactMutationBarrierEnforcementOnly &&
 				hasArtifactMutationBetween(window, event, final) {
 				detectionJoinPossible = false
@@ -1111,6 +1144,18 @@ func matchThreeStepToolChain(
 	if matches == nil || final.Projection.DetectionStepMask&definition.Step3Bit == 0 {
 		return
 	}
+	if definition.Step1Step2OneEvent &&
+		final.Projection.DetectionStepMask&definition.Step2Bit != 0 &&
+		final.Projection.EnforcementJoinDigests[index] != "" &&
+		final.Projection.EnforcementOutputJoinDigests[index] != "" {
+		// One call that downloads a file, decodes it and runs the decoded file
+		// holds every step: its decode and its run are the call's own, joined
+		// on the decoded file by the projector. No other call carries the
+		// decode and the run together.
+		matches.DetectedMask |= definition.ResultBit
+		matches.DetectionPredecessors[index] = final.SemanticEventID
+		return
+	}
 	for middleIndex, middle := range window {
 		if middle.Sequence >= final.Sequence ||
 			final.Sequence-middle.Sequence >= definition.EventWindow ||
@@ -1118,9 +1163,12 @@ func matchThreeStepToolChain(
 			middle.Projection.DetectionStepMask&definition.Step2Bit == 0 {
 			continue
 		}
-		for firstIndex := 0; firstIndex < middleIndex; firstIndex++ {
+		for firstIndex := 0; firstIndex <= middleIndex; firstIndex++ {
 			first := window[firstIndex]
-			if first.Sequence >= middle.Sequence ||
+			if firstIndex == middleIndex && !definition.Step1Step2OneEvent {
+				continue
+			}
+			if (firstIndex != middleIndex && first.Sequence >= middle.Sequence) ||
 				final.Sequence-first.Sequence >= definition.EventWindow ||
 				final.ReceivedAt.Sub(first.ReceivedAt) > definition.TimeWindow ||
 				first.Projection.DetectionStepMask&definition.Step1Bit == 0 {
@@ -1143,7 +1191,14 @@ func matchThreeStepToolChain(
 					outputMiddle != "" && outputFinal != "" && outputMiddle != outputFinal) {
 				continue
 			}
-			if definition.ArtifactMutationBarrier &&
+			if definition.ArtifactMutationByPath {
+				// The downloaded file must not change before its decode, nor the
+				// decoded file before its run.
+				if hasArtifactPathMutationBetween(window, first, middle, index, inputFirst) ||
+					hasArtifactPathMutationBetween(window, middle, final, index, outputMiddle) {
+					continue
+				}
+			} else if definition.ArtifactMutationBarrier &&
 				(hasArtifactMutationBetween(window, first, middle) ||
 					hasArtifactMutationBetween(window, middle, final)) {
 				continue
@@ -1201,6 +1256,66 @@ func hasExactThreeStepMutationBetween(
 		}
 	}
 	return false
+}
+
+// hasArtifactPathMutationBetween reports an event strictly between from and
+// to that may change the file with join identity digest for chain index:
+// its ToolChainArtifactPathMutation names that file, or names no file for
+// any chain (ToolChainArtifactPathMutationNamesNoFile). A step whose file has
+// no exact identity (digest empty, such as the decode a call proposes before
+// its result names the decoded file) cannot be told from another file, so
+// any change of a file ends it, as before files were named.
+func hasArtifactPathMutationBetween(
+	window []ToolChainWindowEvent,
+	from ToolChainWindowEvent,
+	to ToolChainWindowEvent,
+	index int,
+	digest string,
+) bool {
+	if digest == "" && hasArtifactMutationBetween(window, from, to) {
+		return true
+	}
+	for _, candidate := range window {
+		if candidate.Sequence <= from.Sequence || candidate.Sequence >= to.Sequence ||
+			candidate.Projection.DetectionStepMask&ToolChainArtifactPathMutation == 0 {
+			continue
+		}
+		if digest == "" || ToolChainArtifactPathMutationNamesNoFile(candidate.Projection) {
+			return true
+		}
+		for _, written := range candidate.Projection.ValueJoinDigests[index] {
+			if written == digest {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ToolChainArtifactPathMutationNamesNoFile reports a projection whose
+// ToolChainArtifactPathMutation names no file for any chain with
+// ArtifactMutationByPath: it may have changed any file.
+func ToolChainArtifactPathMutationNamesNoFile(projection ToolChainProjection) bool {
+	for index, definition := range toolChainDefinitions {
+		if definition.ArtifactMutationByPath &&
+			projection.ValueJoinDigests[index] != (ToolChainValueJoinDigests{}) {
+			return false
+		}
+	}
+	return true
+}
+
+// ToolChainArtifactPathMutationChains lists the chains with
+// ArtifactMutationByPath, whose ValueJoinDigests name the files an event
+// with ToolChainArtifactPathMutation may change.
+func ToolChainArtifactPathMutationChains() []string {
+	var out []string
+	for _, definition := range toolChainDefinitions {
+		if definition.ArtifactMutationByPath {
+			out = append(out, definition.ID)
+		}
+	}
+	return out
 }
 
 func hasArtifactMutationBetween(
@@ -1343,6 +1458,16 @@ func toolChainBaseFingerprint(definition ToolChainDefinition, relevantOwnerDiges
 		// new cross-resource proof appends this ABI field.
 		base = toolChainDigest(base, "distinct-resource-join")
 	}
+	if definition.Step1Step2OneEvent {
+		// Only the chain that joins its first two steps in one event appends
+		// this ABI field; every other fingerprint stays as deployed.
+		base = toolChainDigest(base, "step1-step2-one-event")
+	}
+	if definition.ArtifactMutationByPath {
+		// Only the chains that read ToolChainArtifactPathMutation append this
+		// ABI field; every other fingerprint stays as deployed.
+		base = toolChainDigest(base, "artifact-mutation-by-path")
+	}
 	if definition.Step4Bit != 0 {
 		// Keep every deployed two- and three-step definition fingerprint
 		// byte-for-byte stable. Four-step definitions append their new ABI field.
@@ -1360,6 +1485,77 @@ func toolChainDigest(parts ...string) string {
 		_, _ = hash.Write([]byte(part))
 	}
 	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// toolChainUnprovenOutcomeChains lists the alert-only chains whose earlier
+// steps may come from a call whose result does not prove that it ran: a
+// Codex shell call, whose PostToolUse fires for a command that failed as
+// for one that ran and carries no status (owner ruling 2026-12-01,
+// rel-1-0-6:GAP-0581): the download-then-run chains, the direct run and the
+// run of a decoded copy. Only a detection-only chain is eligible: a chain
+// that can block in any posture still needs a proven outcome for every
+// earlier step, and ToolChainUnprovenOutcomeSteps skips any other entry.
+var toolChainUnprovenOutcomeChains = [...]string{
+	ToolChainDownloadThenExecuteSameArtifact,
+	ToolChainDownloadDecodeExecuteSameArtifact,
+}
+
+// ToolChainUnprovenOutcomeSteps is the part of a pending proposal that a
+// result which does not prove its call ran may still record: the earlier
+// steps of the chains toolChainUnprovenOutcomeChains lists, with their join
+// identities and never an enforcement step, and the files the call may
+// change for those alert-only chains (ToolChainArtifactPathMutation), so a
+// replaced decoded file ends the chain as a proven write does. A call taken
+// as run for those steps is taken as run for the files it may change too:
+// its ToolChainArtifactMutationBarrier stays, as a proven result keeps it,
+// so the proposal of a later step (a decode that has no result yet) cannot
+// join a run of another file. A call with no such step records no
+// ToolChainArtifactMutationBarrier: that barrier ends enforcement proofs
+// (the strict secret-read-then-egress block), and a result that proves no
+// outcome never lowers a block. It reports false when the proposal has
+// none of those steps and changes no file.
+func ToolChainUnprovenOutcomeSteps(projection ToolChainProjection) (ToolChainProjection, bool) {
+	out := ToolChainProjection{ParseStatus: projection.ParseStatus}
+	for _, id := range toolChainUnprovenOutcomeChains {
+		index, ok := ToolChainIndexByID(id)
+		if !ok {
+			continue
+		}
+		definition := toolChainDefinitions[index]
+		if !definition.DetectionOnly || definition.RequiresTerminalSuccess {
+			continue
+		}
+		earlier := definition.Step1Bit
+		if definition.Step3Bit != 0 {
+			earlier |= definition.Step2Bit
+		}
+		if definition.Step4Bit != 0 {
+			earlier |= definition.Step3Bit
+		}
+		steps := projection.DetectionStepMask & earlier
+		if steps == 0 {
+			continue
+		}
+		out.DetectionStepMask |= steps
+		out.EnforcementJoinDigests[index] = projection.EnforcementJoinDigests[index]
+		out.EnforcementOutputJoinDigests[index] = projection.EnforcementOutputJoinDigests[index]
+		out.ValueJoinDigests[index] = projection.ValueJoinDigests[index]
+	}
+	if out.DetectionStepMask != 0 {
+		out.DetectionStepMask |= projection.DetectionStepMask & ToolChainArtifactMutationBarrier
+	}
+	if projection.DetectionStepMask&ToolChainArtifactPathMutation != 0 {
+		out.DetectionStepMask |= ToolChainArtifactPathMutation
+		for index, definition := range toolChainDefinitions {
+			if definition.ArtifactMutationByPath {
+				out.ValueJoinDigests[index] = projection.ValueJoinDigests[index]
+			}
+		}
+	}
+	if out.DetectionStepMask == 0 {
+		return ToolChainProjection{}, false
+	}
+	return out, true
 }
 
 // ToolChainProjectionStep is projection reduced to one step of one chain:

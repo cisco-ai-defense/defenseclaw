@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
 type Environment string
@@ -130,7 +131,7 @@ func DefaultConfig() *Config {
 			MaxRetries: 3,
 		},
 		CiscoAIDefense: CiscoAIDefenseConfig{
-			Endpoint:  "https://us.api.inspect.aidefense.security.cisco.com",
+			Endpoint:  DefaultCiscoAIDefenseEndpoint,
 			APIKeyEnv: "CISCO_AI_DEFENSE_API_KEY",
 			TimeoutMs: 3000,
 		},
@@ -148,20 +149,20 @@ func DefaultConfig() *Config {
 			PluginScanner: "defenseclaw",
 			CodeGuard:     filepath.Join(dataDir, "codeguard-rules"),
 		},
-		OpenShell: OpenShellConfig{
-			Binary:  DefaultOpenShellBinary,
+		Sandbox: SandboxConfig{
 			PackDir: filepath.Join(dataDir, "policies", DefaultOpenShellPackDirName),
-			Workdir: OpenShellWorkdirConfig{
+			Workdir: SandboxWorkdirConfig{
 				GitDepth: DefaultOpenShellGitDepth,
 				OnExit:   DefaultOpenShellOnExit,
-				UndoIgnored: OpenShellUndoIgnoredConfig{
+				UndoIgnored: SandboxUndoIgnoredConfig{
 					MaxMB: DefaultOpenShellUndoIgnoredMaxMB,
 					Dirs:  append([]string(nil), DefaultOpenShellUndoIgnoredDirs...),
 				},
 			},
-			Approvals:     OpenShellApprovalsConfig{DebounceMs: DefaultOpenShellApprovalDebounceMs},
-			TokenDelivery: DefaultOpenShellTokenDelivery,
-			LLM:           DefaultOpenShellLLM,
+			Approvals: SandboxApprovalsConfig{DebounceMs: DefaultOpenShellApprovalDebounceMs},
+			LLM:       DefaultOpenShellLLM,
+			Backend:   sandboxbackend.Default,
+			OpenShell: SandboxOpenShellConfig{Binary: DefaultOpenShellBinary, TokenDelivery: DefaultOpenShellTokenDelivery},
 		},
 		Watch: WatchConfig{
 			DebounceMs:         500,

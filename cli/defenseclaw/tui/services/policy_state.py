@@ -950,7 +950,7 @@ class PoliciesPanelModel:
     # ---- inputs -----------------------------------------------------------
 
     def set_config(self, config: object | None) -> None:
-        openshell = getattr(config, "openshell", None)
+        openshell = getattr(config, "sandbox", None)
         pack = str(getattr(openshell, "pack", "") or "").strip()
         self.sandbox_active = pack or DEFAULT_SANDBOX_PACK
         guardrail = getattr(config, "guardrail", None)
@@ -1585,7 +1585,7 @@ class PoliciesPanelModel:
                 return f"Could not list sandbox packs: {self.sandbox_error}"
             if not self.sandbox_loaded:
                 return "Loading sandbox packs…"
-            return f"New sandboxes use the {self.sandbox_active} pack (openshell.pack); change it in Setup."
+            return f"New sandboxes use the {self.sandbox_active} pack (sandbox.pack); change it in Setup."
         if self.error:
             return f"Could not read policies: {self.error}"
         if view in {"posture", "optin", "families", "chains"} and self.posture_error:

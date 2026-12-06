@@ -33,7 +33,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 
@@ -207,12 +207,12 @@ func TestSandboxDaemonStatusConfirmsAgainOnTheClosedFloor(t *testing.T) {
 	f := newSandboxDaemonFixture(t, func(o *SandboxDaemonOptions) { seedSandboxRecord(t, o.StateDir, "dc-a", created) })
 	runPastRevalidate(t, f)
 	ctx := context.Background()
-	floor := config.OpenShellAdminConfig{MinProfile: "balanced", RequestAccess: "it-help@example.com"}
+	floor := config.SandboxAdminConfig{MinProfile: "balanced", RequestAccess: "it-help@example.com"}
 	// On file but not confirmed: the managed gateway did not answer at start.
 	if err := f.d.regs.put(daemonRegistration{ID: "reg-1", Sandbox: "dc-a", Floor: floor, UpdatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if admin := f.d.config().OpenShell.Admin; admin.Allowed == nil || *admin.Allowed {
+	if admin := f.d.config().Sandbox.Admin; admin.Allowed == nil || *admin.Allowed {
 		t.Fatalf("the fixture does not start on the closed floor: %+v", admin)
 	}
 	// The configuration check's resolution on the closed floor: the deny the
@@ -252,7 +252,7 @@ func TestSandboxDaemonStatusConfirmsAgainOnTheClosedFloor(t *testing.T) {
 			t.Fatalf("while confirming, warnings = %q", v.Warnings)
 		}
 	}
-	if admin := f.d.config().OpenShell.Admin; admin.Allowed == nil || *admin.Allowed {
+	if admin := f.d.config().Sandbox.Admin; admin.Allowed == nil || *admin.Allowed {
 		t.Fatalf("adopted an unconfirmed registration's floor: %+v", admin)
 	}
 
@@ -269,7 +269,7 @@ func TestSandboxDaemonStatusConfirmsAgainOnTheClosedFloor(t *testing.T) {
 		sb.Profile == "strict" || sb.NetworkMode == "deny" || slices.Contains(sb.Warnings, sandboxConfirmingNote) {
 		t.Fatalf("after the confirmation: %+v %s/%s %q", sb.Violations, sb.Profile, sb.NetworkMode, sb.Warnings)
 	}
-	admin := f.d.config().OpenShell.Admin
+	admin := f.d.config().Sandbox.Admin
 	if admin.Allowed != nil || admin.MinProfile != "balanced" {
 		t.Fatalf("status kept the closed floor after the registration was confirmed: %+v", admin)
 	}
@@ -293,7 +293,7 @@ func TestSandboxDaemonStatusConfirmsAgainOnTheClosedFloor(t *testing.T) {
 	if r, _ := g.d.regs.get("dc-b"); !r.Revoked {
 		t.Fatalf("the revoked registration was not marked: %+v", r)
 	}
-	if admin := g.d.config().OpenShell.Admin; admin.Allowed == nil || *admin.Allowed {
+	if admin := g.d.config().Sandbox.Admin; admin.Allowed == nil || *admin.Allowed {
 		t.Fatalf("adopted a revoked registration's floor: %+v", admin)
 	}
 }
@@ -350,7 +350,7 @@ type closedFloorFixture struct {
 
 // closedFloorRegFloor is reg-1's floor: the organization's, which allows
 // dc-a's policy.
-var closedFloorRegFloor = config.OpenShellAdminConfig{MinProfile: "balanced", RequestAccess: "it-help@example.com"}
+var closedFloorRegFloor = config.SandboxAdminConfig{MinProfile: "balanced", RequestAccess: "it-help@example.com"}
 
 // newClosedFloorFixture seeds dc-a and the other sandboxes named (each
 // listed stopped by OpenShell; only dc-a has a registration) and runs the
@@ -473,7 +473,7 @@ func (c *closedFloorFixture) statusAndList(t *testing.T, name string) []sandboxa
 // assertRegistrationFloor fails unless the manager's floor is reg-1's.
 func (c *closedFloorFixture) assertRegistrationFloor(t *testing.T, what string) {
 	t.Helper()
-	if admin := c.d.config().OpenShell.Admin; c.d.floorClosed() || admin.Allowed != nil || admin.MinProfile != closedFloorRegFloor.MinProfile {
+	if admin := c.d.config().Sandbox.Admin; c.d.floorClosed() || admin.Allowed != nil || admin.MinProfile != closedFloorRegFloor.MinProfile {
 		t.Fatalf("%s: the manager's floor is %+v, want the confirmed registration's", what, admin)
 	}
 }
@@ -482,7 +482,7 @@ func (c *closedFloorFixture) assertRegistrationFloor(t *testing.T, what string) 
 // floor.
 func (c *closedFloorFixture) assertClosed(t *testing.T, what string) {
 	t.Helper()
-	if admin := c.d.config().OpenShell.Admin; !c.d.floorClosed() || admin.Allowed == nil || *admin.Allowed || admin.MinProfile != "strict" {
+	if admin := c.d.config().Sandbox.Admin; !c.d.floorClosed() || admin.Allowed == nil || *admin.Allowed || admin.MinProfile != "strict" {
 		t.Fatalf("%s: the manager's floor is %+v, want the closed one", what, admin)
 	}
 }
@@ -660,7 +660,7 @@ func TestSandboxDaemonUnlistedPollOpensOnlyTheClosedFloor(t *testing.T) {
 
 	// An open floor: an unlisted poll changes nothing.
 	g := newClosedFloorFixture(t)
-	open := config.OpenShellAdminConfig{MinProfile: "permissive"}
+	open := config.SandboxAdminConfig{MinProfile: "permissive"}
 	g.d.floorMu.Lock()
 	g.d.floor = &open
 	g.d.floorMu.Unlock()
@@ -668,7 +668,7 @@ func TestSandboxDaemonUnlistedPollOpensOnlyTheClosedFloor(t *testing.T) {
 	g.unlisted.Store(true)
 	g.relay.Store(relayAnswers)
 	g.d.pollOnce(context.Background())
-	if admin := g.d.config().OpenShell.Admin; admin.MinProfile != "permissive" {
+	if admin := g.d.config().Sandbox.Admin; admin.MinProfile != "permissive" {
 		t.Fatalf("an unlisted poll replaced the open floor: %+v", admin)
 	}
 }
@@ -679,7 +679,7 @@ func TestSandboxDaemonUnlistedPollOpensOnlyTheClosedFloor(t *testing.T) {
 func TestSandboxDaemonRevalidateKeepsAnAdoptedFloor(t *testing.T) {
 	c := newClosedFloorFixture(t)
 	c.relay.Store(relayAnswers)
-	created := config.OpenShellAdminConfig{MinProfile: "permissive", RequestAccess: "new@example.com"}
+	created := config.SandboxAdminConfig{MinProfile: "permissive", RequestAccess: "new@example.com"}
 	c.d.floorMu.Lock()
 	c.d.floor = &created
 	c.d.floorMu.Unlock()
@@ -690,7 +690,7 @@ func TestSandboxDaemonRevalidateKeepsAnAdoptedFloor(t *testing.T) {
 	if r, _ := c.d.regs.get("dc-a"); !r.Confirmed {
 		t.Fatalf("revalidate did not confirm the registration: %+v", r)
 	}
-	if admin := c.d.config().OpenShell.Admin; admin.MinProfile != "permissive" || admin.RequestAccess != "new@example.com" {
+	if admin := c.d.config().Sandbox.Admin; admin.MinProfile != "permissive" || admin.RequestAccess != "new@example.com" {
 		t.Fatalf("revalidate replaced the adopted floor with %+v", admin)
 	}
 }

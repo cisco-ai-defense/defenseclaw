@@ -44,6 +44,7 @@ from defenseclaw.paths import (
     bundled_guardrail_profiles_dir,
     bundled_guardrail_use_cases_dir,
     bundled_policies_dir,
+    bundled_self_protection_rules_file,
     bundled_tool_chains_file,
 )
 
@@ -1411,6 +1412,32 @@ def _int_field(value: object) -> int:
 
 def _str_field(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
+
+
+def gateway_owned_rule_ids(path: str | os.PathLike[str] | None = None) -> frozenset[str] | None:
+    """Canonical (upper-case) ids of the protections the gateway reports itself.
+
+    Reads ``self-protection-rules.json``, generated from the gateway's own
+    list (``selfProtectionRules``), so the CLI never keeps a second copy by
+    hand. These findings come from gateway code whatever ``guardrail.rules``
+    says. ``None`` when the file is missing or unreadable: the caller must
+    not guess that a rule can be turned off.
+    """
+    if path is None:
+        try:
+            path = bundled_self_protection_rules_file()
+        except Exception:  # noqa: BLE001 — packaging edge cases must not raise.
+            path = None
+        if path is None:
+            return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("rules"), list):
+        return None
+    return frozenset(str(rule).strip().upper() for rule in data["rules"] if isinstance(rule, str) and rule.strip())
 
 
 def tool_chains(path: str | os.PathLike[str] | None = None) -> list[ToolChain]:

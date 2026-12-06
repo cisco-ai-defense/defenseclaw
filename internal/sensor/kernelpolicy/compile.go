@@ -12,8 +12,10 @@ package kernelpolicy
 
 import (
 	"fmt"
+	"io/fs"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -57,6 +59,13 @@ type Input struct {
 	Controls      *Scope
 	Burnin        *Scope
 	BurninDeleted bool
+	// OptIn are the opt-in control ids the intent turns on. With any,
+	// Descendants mirrors Controls (its mode can differ by an operator
+	// override) and the descendants-burnin policy mirrors the burn-in one,
+	// unless DescendantsBurninDeleted.
+	OptIn                    []string
+	Descendants              *Scope
+	DescendantsBurninDeleted bool
 }
 
 // Compiled is the result of a Compile.
@@ -90,7 +99,15 @@ func Compile(in Input) (Compiled, error) {
 	out := Compiled{Anchored: map[int]int{}}
 	homes, notes := resolveHomes(fsys, in.Enrollment)
 	out.Notes = append(out.Notes, notes...)
+	// A descendants policy's header names the digest the helper approves for
+	// the opt-in selection it renders. The built-in policies keep the
+	// built-in digest, so turning an opt-in on never rewrites (and reloads)
+	// them.
+	optInDigest := kernel.DigestOf(kernel.Selection{Controls: in.OptIn})
 	add := func(family Family, mode PolicyMode, tp tracingPolicy, meta Policy, lintOpts LintOptions) error {
+		if family == FamilyDescendants || family == FamilyDescendantsBurnin {
+			meta.digest = optInDigest
+		}
 		policy, dropped, err := finalize(family, mode, tp, meta, lintOpts)
 		out.Notes = append(out.Notes, dropped...)
 		if err != nil {
@@ -179,6 +196,34 @@ func Compile(in Input) (Compiled, error) {
 	}
 	if err := compileFamily(FamilyBurnin, burnin); err != nil {
 		return Compiled{}, err
+	}
+	if len(in.OptIn) > 0 {
+		var optin []kernel.Control
+		for _, id := range in.OptIn {
+			if control, ok := set.OptInControl(id); ok {
+				optin = append(optin, control)
+			}
+		}
+		descendantsBurnin := burnin
+		if in.DescendantsBurninDeleted {
+			descendantsBurnin = nil
+		}
+		for _, f := range []struct {
+			family Family
+			scope  *Scope
+		}{{FamilyDescendants, in.Descendants}, {FamilyDescendantsBurnin, descendantsBurnin}} {
+			if f.scope == nil {
+				continue
+			}
+			tp, meta, notes := compileDescendants(fsys, in, *f.scope, homes, optin)
+			out.Notes = append(out.Notes, notes...)
+			if len(tp.Spec.LsmHooks) == 0 {
+				continue
+			}
+			if err := add(f.family, f.scope.Mode, tp, meta, lintOpts); err != nil {
+				return Compiled{}, err
+			}
+		}
 	}
 	countAnchored(&out, in)
 	sort.SliceStable(out.Policies, func(i, j int) bool {
@@ -326,14 +371,232 @@ func usablePath(resolved string, override bool) bool {
 	return !override || forbiddenOverride(resolved) == ""
 }
 
+// homeRooted reports whether value lies in the state root fragment names
+// directly under one of homes: /home/u/.kube/x for "/.kube/", never
+// /home/u/src/.kube/x.
+func homeRooted(value, fragment string, homes []string) bool {
+	lower := strings.ToLower(value)
+	if !strings.HasSuffix(lower, "/") {
+		lower += "/"
+	}
+	for _, home := range homes {
+		if strings.HasPrefix(lower, strings.ToLower(strings.TrimSuffix(home, "/"))+fragment) {
+			return true
+		}
+	}
+	return false
+}
+
+// descendantsWaived reports whether rule 4 lets a descendants Override name
+// value: its forbidden fragment is one the opt-in controls protect, it names
+// no other forbidden fragment, and it lies in that state root directly under
+// an enrolled home. Compile and lint use this one test, so lint never drops a
+// selector over a path compile kept.
+func descendantsWaived(value string, homes []string) bool {
+	fragment := forbiddenOverride(value)
+	return fragment != "" && descendantsWaivable[fragment] && waivableOnly(value) && homeRooted(value, fragment, homes)
+}
+
+// descendantsUsable reports whether the path a catalog name (home/rel)
+// resolves to may become a value of a descendants Override: a usable path
+// that names no fragment rule 4 forbids, or one in the same state root as the
+// name (~/.kube/config linked to ~/.kube/configs/prod.yaml stays denied). A
+// user who points a protected name elsewhere (into ~/.git, or into another
+// agent's state root) drops that one path with a note, never the selector
+// every other path shares.
+func descendantsUsable(home, rel, resolved string) bool {
+	if !usablePath(resolved, false) {
+		return false
+	}
+	fragment := forbiddenOverride(resolved)
+	if fragment == "" {
+		return true
+	}
+	homes := []string{home}
+	return descendantsWaived(resolved, homes) && forbiddenOverride(path.Join(home, rel)) == fragment
+}
+
+// linkReader is an FS that reads a symlink's own target.
+type linkReader interface {
+	Readlink(path string) (string, error)
+}
+
+// maxLinkHops bounds the links followed from one catalog name (the
+// kernel's own limit is 40).
+const maxLinkHops = 40
+
+// linkNamesOf are the symlinks on the way from each enrolled home to a
+// write control's file whose resolved path was kept: ~/.cursor/hooks.json
+// linked to ~/.cursor/hooks.d/real.json, ~/.cursor itself linked to a
+// dotfiles folder, and every link in a chain (~/.cursor/hooks.json to
+// ~/dotfiles/cursor/hooks.json with ~/dotfiles linked to ~/src/dotfiles).
+// A value of the open selector names the file a chain ends at, never a link,
+// so removing or replacing a link would free a name at which a new file
+// matches no selector. Each link is named the way Tetragon names its dentry:
+// its real folder and its own name. A link that cannot be named (outside
+// the home, in a root rule 4 does not waive, unreadable, dangling, or past
+// maxLinkHops) is reported with NoteSymlinkedName for its catalog name; the
+// file it points to stays denied.
+func linkNamesOf(fsys FS, homes []string, rels []string, kept map[string]bool) (names, notes []string) {
+	seen := map[string]bool{}
+	reader, canRead := fsys.(linkReader)
+	for _, home := range homes {
+		home = strings.TrimSuffix(home, "/")
+		for _, rel := range rels {
+			if resolved, ok := resolveUnder(fsys, home, rel, false); !ok || !kept[resolved] {
+				continue
+			}
+			uncovered, hops := false, 0
+			visited := map[string]bool{}
+			queue := []string{path.Join(home, rel)}
+			for len(queue) > 0 && !uncovered {
+				p := queue[0]
+				queue = queue[1:]
+				if !inside(home, p) || p == home {
+					// The chain left the home: its links cannot be values.
+					uncovered = true
+					break
+				}
+				for q := p; q != home && inside(home, q); q = path.Dir(q) {
+					parent, err := fsys.EvalSymlinks(path.Dir(q))
+					if err != nil {
+						continue
+					}
+					dn := path.Join(parent, path.Base(q))
+					info, err := fsys.Lstat(dn)
+					if err != nil || info.Mode()&fs.ModeSymlink == 0 || visited[dn] {
+						continue
+					}
+					visited[dn] = true
+					if !inside(home, dn) || !usablePath(dn, false) || (forbiddenOverride(dn) != "" && !descendantsWaived(dn, homes)) {
+						uncovered = true
+						break
+					}
+					seen[dn] = true
+					target, err := "", error(nil)
+					if canRead {
+						target, err = reader.Readlink(dn)
+					}
+					if hops++; !canRead || err != nil || hops > maxLinkHops {
+						uncovered = true
+						break
+					}
+					if !path.IsAbs(target) {
+						target = path.Join(path.Dir(dn), target)
+					}
+					// As written: an absolute target may end in a slash.
+					target = path.Clean(target)
+					// A dangling link: the file it would lead to is not
+					// made yet, and no value names where it would be.
+					if !linkTargetExists(fsys, target) {
+						uncovered = true
+						break
+					}
+					// The link replaces q in p: walk what the rest of p now
+					// goes through.
+					queue = append(queue, path.Clean(target+strings.TrimPrefix(p, q)))
+				}
+			}
+			if uncovered {
+				notes = append(notes, NoteSymlinkedName+":"+path.Join(home, rel))
+			}
+		}
+	}
+	return sortedKeys(seen), notes
+}
+
+// linkTargetExists reports whether a link's target exists, itself a link or
+// not: its folder resolves and its own name is there.
+func linkTargetExists(fsys FS, target string) bool {
+	parent, err := fsys.EvalSymlinks(path.Dir(target))
+	if err != nil {
+		return false
+	}
+	_, err = fsys.Lstat(path.Join(parent, path.Base(target)))
+	return err == nil
+}
+
+// DescendantPaths resolves a catalog control's per-home file names and
+// the directory entries used by name-changing operations. Homes must already
+// be resolved. Both kernel backends use this to apply the same home boundary
+// and symlink rules before translating paths into their own match format.
+func DescendantPaths(fsys FS, homes []string, control kernel.Control) (files, links, folders, notes []string) {
+	files, _, notes = pathsWith(fsys, homes, control.Files, nil, descendantsUsable)
+	if control.Access == kernel.AccessWrite {
+		// Removing or replacing a link frees the name the agent reads.
+		var linkNotes []string
+		links, linkNotes = linkNamesOf(fsys, homes, control.Files, toSet(files))
+		notes = append(notes, linkNotes...)
+	}
+	folders = foldersOf(append(append([]string(nil), files...), links...), homes)
+	return
+}
+
+// descendantsHomes are the homes the opt-in controls name. Enforce scope
+// already names one home (the binary user's). A monitor scope names only the
+// homes of the users its anchor follows: the owners of its live root pids, or
+// the binary user. Every other home names files no anchored process is
+// matched on, and listing every enrolled home overflowed the 512-value lists
+// past about eight users, which dropped the rename selector from burn-in.
+// At most MaxPIDs homes, so each list stays far under maxValues.
+func descendantsHomes(in Input, a anchorSet, homes map[int]string) []string {
+	owners := map[int]bool{}
+	switch {
+	case len(a.pids) > 0:
+		for _, root := range in.Roots {
+			if slices.Contains(a.pids, root.PID) {
+				owners[root.UID] = true
+			}
+		}
+	case len(a.binList) > 0:
+		owners[a.binaryUID] = true
+	}
+	var dirs []string
+	for _, uid := range a.uids {
+		if owners[uid] && homes[uid] != "" {
+			dirs = append(dirs, homes[uid])
+		}
+	}
+	return dirs
+}
+
+// foldersOf are the folders between each resolved file and the enrolled home
+// it is in: renaming one moves the file out from under the name the open
+// selector matches. They come from the resolved path, so with ~/.aws linked
+// to ~/dotfiles/aws, ~/dotfiles is one of them. A folder rule 4 forbids is
+// kept only when descendantsWaived allows it.
+func foldersOf(files, homes []string) []string {
+	seen := map[string]bool{}
+	for _, file := range files {
+		for _, home := range homes {
+			home = strings.TrimSuffix(home, "/")
+			if !strings.HasPrefix(file, home+"/") {
+				continue
+			}
+			for dir := path.Dir(file); dir != home && strings.HasPrefix(dir, home+"/"); dir = path.Dir(dir) {
+				if usablePath(dir, false) && (forbiddenOverride(dir) == "" || descendantsWaived(dir, homes)) {
+					seen[dir] = true
+				}
+			}
+		}
+	}
+	return sortedKeys(seen)
+}
+
 // pathsFor resolves a control's exact files and directories for every home.
 func pathsFor(fsys FS, homes []string, files, dirs []string, override bool) (exact, prefixes, notes []string) {
+	return pathsWith(fsys, homes, files, dirs, func(_, _, resolved string) bool { return usablePath(resolved, override) })
+}
+
+// pathsWith is pathsFor with the test a path must pass: the home, the
+// home-relative name and what it resolves to.
+func pathsWith(fsys FS, homes []string, files, dirs []string, usable func(home, rel, resolved string) bool) (exact, prefixes, notes []string) {
 	one := func(home, rel string, dir bool) (string, bool) {
 		resolved, ok := resolveUnder(fsys, home, strings.TrimSuffix(rel, "/"), dir)
 		switch {
 		case !ok:
 			notes = append(notes, "path_outside_home:"+filepath.Join(home, rel))
-		case !usablePath(resolved, override):
+		case !usable(home, rel, resolved):
 			notes = append(notes, "path_not_usable:"+filepath.Join(home, rel))
 			ok = false
 		}
@@ -352,6 +615,14 @@ func pathsFor(fsys FS, homes []string, files, dirs []string, override bool) (exa
 		}
 	}
 	return dedupe(exact), dedupe(prefixes), notes
+}
+
+func toSet(values []string) map[string]bool {
+	set := make(map[string]bool, len(values))
+	for _, value := range values {
+		set[value] = true
+	}
+	return set
 }
 
 func dedupe(values []string) []string {
@@ -467,18 +738,22 @@ func validBinary(p string) bool {
 	return p != "" && len(p) <= maxBinaryLen && path.IsAbs(p) && path.Clean(p) == p && !strings.ContainsRune(p, 0)
 }
 
-// compileControls renders one controls-family policy.
-//
-// Every selector shares one file_open hook: Tetragon 1.7.0 keeps only the
-// last lsmhooks entry of a hook name in a policy, so a second file_open entry
-// silently replaced the first, and the SSH key and shell profile selectors
-// never ran (GAP-0218, cilium/tetragon#4578). Equal and Prefix cannot share
-// one matchArgs entry, so the exact files and the directories are separate
-// selectors of that hook. An enforcing policy, or a monitor policy with no
-// live root, anchors on binaries; a monitor policy with live roots anchors on
-// one group of at most MaxPIDs pids instead. The SSH NoPost exemption comes
-// first. That is at most four selectors, within MaxSelectors.
-func compileControls(fsys FS, set kernel.Set, in Input, scope Scope, homes map[int]string) (tracingPolicy, Policy, []string, []int) {
+// anchorSet is who a controls-family policy covers and how it is anchored:
+// the enrolled users of the scope, the binaries of one uid (binaryUID) or a
+// group of live root pids (monitor only), and the homes its paths come from.
+// The controls policy and its opt-in mirror (descendants) share it, so both
+// cover exactly the same sessions.
+type anchorSet struct {
+	uids      []int
+	binList   []string
+	binaryUID int
+	pids      []int
+	over      []int
+	homeDirs  []string
+	notes     []string
+}
+
+func anchorsFor(in Input, scope Scope, homes map[int]string) anchorSet {
 	var notes []string
 	uidSet := map[int]bool{}
 	for _, uid := range scope.UIDs {
@@ -491,9 +766,8 @@ func compileControls(fsys FS, set kernel.Set, in Input, scope Scope, homes map[i
 		uids = append(uids, uid)
 	}
 	sort.Ints(uids)
-	tp := basePolicy()
 	if len(uids) == 0 {
-		return tp, Policy{}, append(notes, "controls: no enrolled user"), nil
+		return anchorSet{notes: append(notes, "controls: no enrolled user")}
 	}
 	// A binary selector can carry only one uid set. Keep its binaries from
 	// one uid: taking the union of both would deny one enrolled user's
@@ -580,6 +854,27 @@ func compileControls(fsys FS, set kernel.Set, in Input, scope Scope, homes map[i
 			homeDirs = append(homeDirs, homes[uid])
 		}
 	}
+	return anchorSet{uids: uids, binList: binList, binaryUID: binaryUID, pids: pids, over: over, homeDirs: homeDirs, notes: notes}
+}
+
+// compileControls renders one controls-family policy.
+//
+// Every selector shares one file_open hook: Tetragon 1.7.0 keeps only the
+// last lsmhooks entry of a hook name in a policy, so a second file_open entry
+// silently replaced the first, and the SSH key and shell profile selectors
+// never ran (GAP-0218, cilium/tetragon#4578). Equal and Prefix cannot share
+// one matchArgs entry, so the exact files and the directories are separate
+// selectors of that hook. An enforcing policy, or a monitor policy with no
+// live root, anchors on binaries; a monitor policy with live roots anchors on
+// one group of at most MaxPIDs pids instead. The SSH NoPost exemption comes
+// first. That is at most four selectors, within MaxSelectors.
+func compileControls(fsys FS, set kernel.Set, in Input, scope Scope, homes map[int]string) (tracingPolicy, Policy, []string, []int) {
+	a := anchorsFor(in, scope, homes)
+	tp := basePolicy()
+	if len(a.uids) == 0 {
+		return tp, Policy{}, a.notes, nil
+	}
+	notes, uids, binList, binaryUID, pids, over, homeDirs := a.notes, a.uids, a.binList, a.binaryUID, a.pids, a.over, a.homeDirs
 
 	ssh, _ := set.Control(kernel.ControlSSHPrivateKeyRead)
 	persist, _ := set.Control(kernel.ControlPersistenceWrite)
@@ -717,6 +1012,156 @@ func compileControls(fsys FS, set kernel.Set, in Input, scope Scope, homes map[i
 	return tp, meta, notes, over
 }
 
+// compileDescendants renders the opt-in controls into one descendants-family
+// policy with the anchors of the controls policy of the same scope. Every
+// hook starts with a NoPost selector for the agent process itself (its
+// binaries without followChildren, or its pids without followForks), so only
+// the processes it starts and their children are denied: the agent's own
+// in-process reads of its provider credentials and its writes of its own
+// settings never are (design 5.2). Lint refuses a provider-credential or
+// agent-state path in an Override selector unless that exemption leads the
+// hook. Selector budget per hook: the exemption plus at most four.
+func compileDescendants(fsys FS, in Input, scope Scope, homes map[int]string, optin []kernel.Control) (tracingPolicy, Policy, []string) {
+	a := anchorsFor(in, scope, homes)
+	tp := basePolicy()
+	if len(a.uids) == 0 || len(optin) == 0 {
+		return tp, Policy{}, nil
+	}
+	notes := []string(nil)
+	meta := Policy{UIDs: a.uids, PIDs: a.pids, BinaryUID: a.binaryUID, Binaries: a.binList,
+		Paths: PathIndex{Exact: map[string]string{}, Prefixes: map[string]string{}, Postfixes: map[string]string{}}}
+	if scope.Mode == PolicyEnforce {
+		meta.UIDs = []int{a.binaryUID}
+	}
+	homeDirs := descendantsHomes(in, a, homes)
+	var readFiles, writeFiles, writePostfixes, folders, linkNames []string
+	for _, control := range optin {
+		exact, names, dirs, n := DescendantPaths(fsys, homeDirs, control)
+		notes = append(notes, n...)
+		for _, p := range exact {
+			meta.Paths.Exact[p] = control.ID
+		}
+		for _, p := range names {
+			meta.Paths.Exact[p] = control.ID
+		}
+		linkNames = append(linkNames, names...)
+		for _, p := range dirs {
+			if _, named := meta.Paths.Exact[p]; !named {
+				meta.Paths.Exact[p] = control.ID
+			}
+		}
+		folders = append(folders, dirs...)
+		for _, p := range control.Postfixes {
+			meta.Paths.Postfixes[p] = control.ID
+		}
+		if control.Access == kernel.AccessWrite {
+			writeFiles = append(writeFiles, exact...)
+			writePostfixes = append(writePostfixes, control.Postfixes...)
+		} else {
+			readFiles = append(readFiles, exact...)
+		}
+	}
+	readFiles, writeFiles, writePostfixes = dedupe(readFiles), dedupe(writeFiles), dedupe(writePostfixes)
+	uidValues := make([]string, len(a.uids))
+	for i, uid := range a.uids {
+		uidValues[i] = strconv.Itoa(uid)
+	}
+	eperm := eperm
+	// root is the exemption of the agent process itself.
+	root := func() []tpSelector {
+		noPost := []tpAction{{Action: "NoPost"}}
+		switch {
+		case len(a.binList) > 0:
+			return []tpSelector{{MatchNamespaces: hostNS(), MatchBinaries: []tpBinaries{{Operator: "In", Values: a.binList}}, MatchActions: noPost}}
+		case len(a.pids) > 0:
+			return []tpSelector{{MatchNamespaces: hostNS(), MatchPIDs: []tpPIDs{{Operator: "In", Values: a.pids}}, MatchActions: noPost}}
+		}
+		return nil
+	}
+	// deny is one Override selector on the path argument at pathAt of a hook
+	// whose uid argument is at uidAt.
+	deny := func(pathAt, uidAt int, operator string, paths []string, write bool) []tpSelector {
+		if len(paths) == 0 {
+			return nil
+		}
+		sel := tpSelector{MatchNamespaces: hostNS()}
+		uidMatch := tpMatchArg{Args: []int{uidAt}, Operator: "InMap", Values: uidValues}
+		switch {
+		case len(a.binList) > 0:
+			sel.MatchBinaries = []tpBinaries{{Operator: "In", Values: a.binList, FollowChildren: true}}
+			uidMatch = tpMatchArg{Args: []int{uidAt}, Operator: "Equal", Values: []string{strconv.Itoa(a.binaryUID)}}
+		case len(a.pids) > 0:
+			sel.MatchPIDs = []tpPIDs{{Operator: "In", FollowForks: true, Values: a.pids}}
+		default:
+			return nil
+		}
+		sel.MatchArgs = []tpMatchArg{{Args: []int{pathAt}, Operator: operator, Values: paths}}
+		if write {
+			sel.MatchArgs = append(sel.MatchArgs, tpMatchArg{Args: []int{1}, Operator: "Mask", Values: []string{writeMask}})
+		}
+		sel.MatchArgs = append(sel.MatchArgs, uidMatch)
+		sel.MatchActions = []tpAction{{Action: "Override", ArgError: &eperm}, {Action: "Post"}}
+		return []tpSelector{sel}
+	}
+	hook := func(name string, args []tpArg, selectors []tpSelector) {
+		if len(selectors) == 0 {
+			return
+		}
+		tp.Spec.LsmHooks = append(tp.Spec.LsmHooks, tpLsm{Hook: name, Args: args, Selectors: append(root(), selectors...)})
+	}
+	var open []tpSelector
+	open = append(open, deny(0, 2, "Equal", readFiles, false)...)
+	open = append(open, deny(0, 2, "Equal", writeFiles, true)...)
+	open = append(open, deny(0, 2, "Postfix", writePostfixes, true)...)
+	hook("file_open", fileArgs(true), open)
+	// Every opt-in control denies the name changes of its files (the catalog
+	// requires links): a new hard link to a file or at its name, a rename
+	// onto or away from it or of a folder it is in, a symlink at its name.
+	// A credential file renamed or linked elsewhere is the same secret under
+	// a name no open selector matches.
+	files := dedupe(append(append([]string(nil), readFiles...), writeFiles...))
+	// A hard link made before the policy loaded is another name no selector
+	// matches: named, like the built-in controls' files.
+	notes = append(notes, extraLinkNotes(fsys, files)...)
+	linkFiles, n := dentryPaths(fsys, files)
+	renamePaths, n2 := dentryPaths(fsys, dedupe(append(append(append([]string(nil), files...), folders...), linkNames...)))
+	// A hook file, or a link on the way to it, removed: the agent loses its
+	// hooks, and a new file at the name is one no selector matches.
+	unlinkPaths, n3 := dentryPaths(fsys, dedupe(append(append([]string(nil), writeFiles...), linkNames...)))
+	notes = append(notes, n...)
+	notes = append(notes, n2...)
+	notes = append(notes, n3...)
+	for _, h := range []struct {
+		name    string
+		paths   []string
+		args    []tpArg
+		targets []int
+		uidAt   int
+	}{
+		{"path_link", linkFiles, dentryArgs(0, 2), []int{0, 1}, 2},
+		{"path_rename", renamePaths, dentryArgs(1, 3), []int{0, 1}, 2},
+		// A symlink at a file's name or at a folder on the way to it (a
+		// folder not made yet would otherwise lead the name elsewhere).
+		{"path_symlink", renamePaths, symlinkArgs(), []int{0}, 2},
+		// Delete and truncate(2) of a hook file (an open that truncates is
+		// a write open, denied above). Only the write control's files: a
+		// credential removed is no secret read.
+		{"path_unlink", unlinkPaths, unlinkArgs(), []int{0}, 1},
+		{"path_truncate", writeFiles, truncateArgs(), []int{0}, 1},
+	} {
+		var selectors []tpSelector
+		for _, at := range h.targets {
+			selectors = append(selectors, deny(at, h.uidAt, "Equal", h.paths, false)...)
+		}
+		for _, at := range h.targets {
+			selectors = append(selectors, deny(at, h.uidAt, "Postfix", writePostfixes, false)...)
+		}
+		hook(h.name, h.args, selectors)
+	}
+	// No hook: nothing to anchor, which the controls policy already reports.
+	return tp, meta, notes
+}
+
 // dentryArgs are the arguments of a path_link or path_rename hook: the
 // source dentry, the target dentry and the source inode's owner. The hooks
 // carry no credentials; the owner of the existing source is the user whose
@@ -727,6 +1172,25 @@ func dentryArgs(source, target int) []tpArg {
 		{Index: source, Type: "dentry"},
 		{Index: target, Type: "dentry"},
 		{Index: source, Type: "uint32", Resolve: "d_inode.i_uid.val", Label: "owner_uid"},
+	}
+}
+
+// unlinkArgs are the arguments of a path_unlink hook: the name removed and
+// the owner of its inode (the hook carries no credentials). For a symlink
+// that is the link's own inode.
+func unlinkArgs() []tpArg {
+	return []tpArg{
+		{Index: 1, Type: "dentry"},
+		{Index: 1, Type: "uint32", Resolve: "d_inode.i_uid.val", Label: "owner_uid"},
+	}
+}
+
+// truncateArgs are the arguments of a path_truncate hook (truncate(2), which
+// follows links, so the path is the file itself) and the file's owner.
+func truncateArgs() []tpArg {
+	return []tpArg{
+		{Index: 0, Type: "path"},
+		{Index: 0, Type: "uint32", Resolve: "dentry.d_inode.i_uid.val", Label: "owner_uid"},
 	}
 }
 
@@ -833,7 +1297,7 @@ func finalize(family Family, mode PolicyMode, tp tracingPolicy, meta Policy, opt
 			return nil, dropped, err
 		}
 		tp.Metadata.Name = policyName(family, hash)
-		data, err := render(family, tp, mode)
+		data, err := render(family, tp, mode, meta.digest)
 		if err != nil {
 			return nil, dropped, err
 		}

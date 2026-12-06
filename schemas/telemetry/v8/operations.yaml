@@ -1251,8 +1251,8 @@ attributes:
   normalization:
     id: enum-v1
     overrides:
-      enum: [tetragon, native]
-    notes: Plane C only. tetragon is the host's own Tetragon read by the root sensor helper; native is the cn_proc and fanotify sources, including after a fallback from Tetragon (the reason is in plane_reason or plane_mechanism)
+      enum: [tetragon, native, shirudo]
+    notes: Plane C only. tetragon is the host's own Tetragon read by the root sensor helper; native is the cn_proc and fanotify sources, including after a fallback from Tetragon (the reason is in plane_reason or plane_mechanism); shirudo is a Shirudo-enforcing host (Preview), the native sources plus the DefenseClaw agent shield records
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.ai.runtime.events_lost
   type: int64
@@ -1323,7 +1323,7 @@ attributes:
   normalization:
     id: enum-v1
     overrides:
-      enum: [tetragon, cn_proc, fanotify, endpoint_security, etw, poll]
+      enum: [tetragon, cn_proc, fanotify, shirudo, endpoint_security, etw, poll]
     notes: The backend of the latest observation behind the record. Absent when the backend does not say
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.ai.runtime.hook_seen
@@ -1384,8 +1384,8 @@ attributes:
   normalization:
     id: enum-v1
     overrides:
-      enum: [kernel.ssh_private_key_read, kernel.persistence_write, kernel.ssh_authorized_keys_write]
-    notes: The three built-in controls. kernel.ssh_private_key_read maps to the guardrail rule PATH-SSH-KEY, kernel.persistence_write to persistence.shell_profile_write and kernel.ssh_authorized_keys_write to persistence.ssh_authorized_keys_write
+      enum: [kernel.ssh_private_key_read, kernel.persistence_write, kernel.ssh_authorized_keys_write, kernel.credential_file_read.aws_credentials, kernel.credential_file_read.aws_config, kernel.credential_file_read.gcloud, kernel.credential_file_read.azure, kernel.credential_file_read.kube, kernel.credential_file_read.docker, kernel.agent_hook_config_write]
+    notes: The three built-in controls and the opt-in descendants controls (Preview; the kernel.credential_file_read.* ids map to PATH-AWS-CREDS, PATH-AWS-CONFIG, secrets.cloud_credential_read, PATH-KUBE and PATH-DOCKER, kernel.agent_hook_config_write to tamper.agent_hook_config_write). kernel.ssh_private_key_read maps to the guardrail rule PATH-SSH-KEY, kernel.persistence_write to persistence.shell_profile_write and kernel.ssh_authorized_keys_write to persistence.ssh_authorized_keys_write
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.ai.runtime.kernel.event
   type: string
@@ -1416,8 +1416,8 @@ attributes:
   normalization:
     id: enum-v1
     overrides:
-      enum: [observe, connect, controls, controls-burnin]
-    notes: observe records file accesses, connect records per-binary connections, controls holds the two enforce-capable controls for users whose burn-in is complete, and controls-burnin holds the same selectors in monitor mode for the rest
+      enum: [observe, connect, controls, controls-burnin, descendants, descendants-burnin]
+    notes: observe records file accesses, connect records per-binary connections, controls holds the two enforce-capable controls for users whose burn-in is complete, controls-burnin holds the same selectors in monitor mode for the rest, and descendants and descendants-burnin do the same for the opt-in controls, for the agent's descendants only
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.ai.runtime.kernel.mode
   type: string
@@ -1832,7 +1832,7 @@ attributes:
   normalization:
     id: enum-v1
     overrides:
-      enum: [kernel.ssh_private_key_read, kernel.persistence_write, kernel.ssh_authorized_keys_write, customer]
+      enum: [kernel.ssh_private_key_read, kernel.persistence_write, kernel.ssh_authorized_keys_write, kernel.credential_file_read.aws_credentials, kernel.credential_file_read.aws_config, kernel.credential_file_read.gcloud, kernel.credential_file_read.azure, kernel.credential_file_read.kube, kernel.credential_file_read.docker, kernel.agent_hook_config_write, customer]
     notes: The DefenseClaw control of a denial or would-block, or customer for an event of the host's own Tetragon policy
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.ai.model.provenance.quantized
@@ -2328,6 +2328,21 @@ attributes:
     id: identifier-v1
     notes: Parent server ID from the same endpoint inventory; no raw command or URL
   introduced_in: telemetry-registry-v1
+- id: defenseclaw.inventory.mcp.runtime_server_name
+  type: string
+  brief: MCP server name reported by configuration inventory or an authenticated tool call
+  examples: [github]
+  stability: stable
+  owner: defenseclaw
+  field_class: identifier
+  sensitivity: internal
+  cardinality: bounded
+  normalization:
+    id: bounded-v1
+    overrides:
+      max_utf8_bytes: 256
+    notes: Correlation indicator only; never interpreted as a local component parent ID
+  introduced_in: telemetry-registry-v1
 - id: defenseclaw.inventory.mcp.tool_source
   type: string
   brief: Whether a tool was advertised by tools/list or observed in an authenticated call
@@ -2395,7 +2410,7 @@ attributes:
   cardinality: low
   normalization:
     id: enum-v1
-    overrides: {enum: [none, scan_failed, incomplete, parent_unavailable, publish_error]}
+    overrides: {enum: [none, scan_failed, incomplete, publish_error]}
     notes: No server-controlled text or tool name
   introduced_in: telemetry-registry-v1
 - id: defenseclaw.inventory.mcp.auth_provider_type
@@ -6181,8 +6196,8 @@ attributes:
   cardinality: low
   normalization:
     id: enum-v1
-    overrides: {enum: [docker, podman, vm, k8s, gvisor, microvm]}
-    notes: On OpenShell, the gateway compute driver (DefenseClaw supports only docker today). On Agent Substrate, the actor sandbox runtime class, gvisor by default or microvm
+    overrides: {enum: [docker, vm, gvisor, microvm]}
+    notes: On OpenShell, the gateway compute driver (docker, or vm for the MicroVM driver). On Agent Substrate, the actor sandbox runtime class, gvisor by default or microvm
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.sandbox.driver_reason
   type: string
@@ -7811,6 +7826,8 @@ groups:
   - ref: defenseclaw.inventory.mcp.server_url
     requirement_level: recommended
   - ref: defenseclaw.inventory.mcp.tool_parent_id
+    requirement_level: recommended
+  - ref: defenseclaw.inventory.mcp.runtime_server_name
     requirement_level: recommended
   - ref: defenseclaw.inventory.mcp.tool_source
     requirement_level: recommended

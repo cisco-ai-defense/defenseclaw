@@ -603,9 +603,15 @@ func SimpleCommandsWith(input Input, facts Facts, operands *RelativeOperandMemo)
 			}
 		}
 	}
+	walkGap := slices.ContainsFunc(result, func(simple SimpleCommand) bool { return simple.EvaluationFailure == "parse" })
+	commandText := shellCommandText(input)
+	unmodeled := facts.Parse.Dialect != DialectPowerShell && simpleUnmodeledBinding(commandText, walkGap) != ""
 	if argsOnly && slices.ContainsFunc(result, isSyntaxTailUnread) {
 		// A text with a syntax error (syntaxTailCommands): its readings are
 		// all of the call that was read, a cap they stopped at included.
+		if unmodeled {
+			result = append(result, SimpleCommand{EvaluationFailure: EvaluationFailureUnresolvedBody})
+		}
 		return result
 	}
 	if argsOnly {
@@ -613,6 +619,9 @@ func SimpleCommandsWith(input Input, facts Facts, operands *RelativeOperandMemo)
 		// the shell parse reads it only to add readings (simpleCommands): a
 		// call it cannot read in full keeps the judgment it had without them.
 		if slices.ContainsFunc(result, func(simple SimpleCommand) bool { return simple.EvaluationFailure != "" }) {
+			if unmodeled {
+				return []SimpleCommand{{EvaluationFailure: EvaluationFailureUnresolvedBody}}
+			}
 			return nil
 		}
 		// A command that is a piece of the call as written adds nothing: the
@@ -630,7 +639,313 @@ func SimpleCommandsWith(input Input, facts Facts, operands *RelativeOperandMemo)
 			})
 		}
 	}
+	if unmodeled || (facts.Parse.Dialect != DialectPowerShell && readerOptionWordsUnmodeledIn(commandText, result)) {
+		// A binding the walk does not model reaches a write target
+		// (unmodeled_bindings.go), or a content search whose option words are
+		// not modeled, in a call that spells a credentials-file pattern, in the
+		// call or in a shell body it runs (reader_option_words.go): the call is
+		// unmodeled, the unresolved-body reading.
+		result = append(result, SimpleCommand{EvaluationFailure: EvaluationFailureUnresolvedBody})
+	}
+	if source := commandText; facts.Parse.Dialect == DialectPOSIX && source != "" {
+		projected := simpleFunctionArgumentWriteReadings(source, input.CWD, maxSimpleEvaluations-len(result))
+		projected = append(projected, simpleNamerefWriteReadings(source, input.CWD, maxSimpleEvaluations-len(result)-len(projected))...)
+		boundUser := map[string]bool{}
+		if len(projected) != 0 {
+			if file, parsed := shellparse.Parse(source); parsed {
+				boundUser = simpleBoundVariables(file)
+			}
+		}
+		for _, writer := range projected {
+			if len(result) >= maxSimpleEvaluations {
+				break
+			}
+			child := input
+			child.Command, child.Args = writer.Text, nil
+			children := simpleCommandsOfCall(child, Analyze(child), nil, nil)
+			if len(children) == 0 {
+				children = []SimpleCommand{writer}
+			}
+			for _, reading := range children {
+				if len(result) >= maxSimpleEvaluations {
+					break
+				}
+				result = append(result, reading)
+			}
+			if len(result) < maxSimpleEvaluations && !boundUser["USER"] && !boundUser["LOGNAME"] {
+				if resolved, ok := simpleResolvedVariables(writer.Text, simpleInitialUserVars(input.ActiveHome, nil), input.ActiveHome, writer.CWD); ok {
+					result = append(result, SimpleCommand{Text: resolved, CWD: writer.CWD, ResolvedVariable: true, LoginGuess: true})
+				}
+			}
+		}
+	}
 	return result
+}
+
+// simpleFunctionArgumentWriteReadings carries a writer's positional target
+// through a direct call of a one-statement function. The projected command
+// is judged by the ordinary command classifier, including its path and
+// active-home checks. Only the parameter in the writer's target is changed.
+func simpleFunctionArgumentWriteReadings(source, cwd string, limit int) []SimpleCommand {
+	if limit <= 0 || len(source) > maxCommandBytes || !strings.Contains(source, "$1") {
+		return nil
+	}
+	file, ok := shellparse.Parse(source)
+	if !ok {
+		return nil
+	}
+	order := newSimpleScriptOrder(file, true)
+	type writer struct {
+		stmt      *syntax.Stmt
+		positions [][2]int
+		declared  int
+	}
+	functions := map[string]writer{}
+	syntax.Walk(file, func(node syntax.Node) bool {
+		decl, ok := node.(*syntax.FuncDecl)
+		if !ok || decl.Name == nil {
+			return true
+		}
+		block, ok := decl.Body.Cmd.(*syntax.Block)
+		if !ok || len(block.Stmts) != 1 {
+			return true
+		}
+		stmt := block.Stmts[0]
+		var targets []*syntax.Word
+		if call, ok := stmt.Cmd.(*syntax.CallExpr); ok && len(call.Args) >= 2 {
+			if program, static := simpleStaticWord(call.Args[0], nil); static && unmodeledWriters[program] {
+				targets = unmodeledWriteTargets(program, call.Args[1:])
+			}
+		}
+		for _, redir := range stmt.Redirs {
+			switch redir.Op {
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll, syntax.RdrInOut:
+				targets = append(targets, redir.Word)
+			}
+		}
+		var positions [][2]int
+		for _, target := range targets {
+			if target == nil {
+				continue
+			}
+			syntax.Walk(target, func(part syntax.Node) bool {
+				if exp, ok := part.(*syntax.ParamExp); ok && exp.Param != nil && exp.Param.Value == "1" {
+					positions = append(positions, [2]int{int(exp.Pos().Offset()), int(exp.End().Offset())})
+				}
+				return true
+			})
+		}
+		if len(positions) != 0 {
+			functions[decl.Name.Value] = writer{stmt: stmt, positions: positions, declared: int(decl.Pos().Offset())}
+		}
+		return true
+	})
+	var readings []SimpleCommand
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if len(readings) >= limit {
+			return false
+		}
+		call, ok := node.(*syntax.CallExpr)
+		if !ok || len(call.Args) < 2 {
+			return true
+		}
+		if simpleEnclosingTopLevelFunction(file, int(call.Pos().Offset())) != "" {
+			return true
+		}
+		if order.neverRuns(call) {
+			return true
+		}
+		name, static := simpleStaticWord(call.Args[0], nil)
+		w, found := functions[name]
+		if !static || !found || len(call.Assigns) != 0 || int(call.Pos().Offset()) <= w.declared {
+			return true
+		}
+		arg := call.Args[1]
+		argStart, argEnd := int(arg.Pos().Offset()), int(arg.End().Offset())
+		start, end := int(w.stmt.Pos().Offset()), int(w.stmt.End().Offset())
+		if argStart < 0 || argEnd > len(source) || start < 0 || end > len(source) {
+			return true
+		}
+		projected := source[start:end]
+		for at := len(w.positions) - 1; at >= 0; at-- {
+			p := w.positions[at]
+			if p[0] < start || p[1] > end {
+				return true
+			}
+			projected = projected[:p[0]-start] + source[argStart:argEnd] + projected[p[1]-start:]
+		}
+		if _, parsed := shellparse.Parse(projected); parsed {
+			readings = append(readings, SimpleCommand{Text: projected, CWD: cwd})
+		}
+		return true
+	})
+	return readings
+}
+
+// simpleEnclosingTopLevelFunction names the declaration containing an AST
+// node. A call in an uncalled declaration cannot execute its writer.
+func simpleEnclosingTopLevelFunction(file *syntax.File, at int) string {
+	for _, stmt := range file.Stmts {
+		decl, ok := stmt.Cmd.(*syntax.FuncDecl)
+		if ok && decl.Name != nil && at > int(decl.Pos().Offset()) && at < int(decl.End().Offset()) {
+			return decl.Name.Value
+		}
+	}
+	return ""
+}
+
+// simpleNamerefWriteReadings projects a statically named reference at a
+// writer target. The ordinary classifier then decides whether the projected
+// path is protected. A local reference to $1 takes the first argument of a
+// direct call of its enclosing function.
+func simpleNamerefWriteReadings(source, cwd string, limit int) []SimpleCommand {
+	if limit <= 0 || len(source) > maxCommandBytes ||
+		!unmodeledSpellsAny(source, []string{"declare", "local", "typeset"}) {
+		return nil
+	}
+	file, ok := shellparse.Parse(source)
+	if !ok {
+		return nil
+	}
+	type reference struct {
+		name, target, function string
+		at                     int
+	}
+	var refs []reference
+	var calls []struct {
+		name, first string
+		at          int
+	}
+	syntax.Walk(file, func(node syntax.Node) bool {
+		switch typed := node.(type) {
+		case *syntax.DeclClause:
+			options, _ := simpleDeclOptions(typed)
+			refOption := false
+			for _, option := range options {
+				if !option.Expands && strings.HasPrefix(option.Value, "-") && strings.Contains(option.Value, "n") {
+					refOption = true
+				}
+			}
+			if !refOption {
+				break
+			}
+			function := simpleEnclosingTopLevelFunction(file, int(typed.Pos().Offset()))
+			for _, arg := range typed.Args {
+				if arg.Name == nil || arg.Value == nil {
+					continue
+				}
+				target, static := simpleStaticWord(arg.Value, nil)
+				if !static && len(arg.Value.Parts) == 1 {
+					if exp, ok := arg.Value.Parts[0].(*syntax.ParamExp); ok && exp.Param != nil && exp.Param.Value == "1" {
+						target = "$1"
+					}
+				}
+				if target != "" {
+					refs = append(refs, reference{name: arg.Name.Value, target: target, function: function, at: int(typed.End().Offset())})
+				}
+			}
+		case *syntax.CallExpr:
+			if len(typed.Args) >= 2 && simpleEnclosingTopLevelFunction(file, int(typed.Pos().Offset())) == "" {
+				name, static := simpleStaticWord(typed.Args[0], nil)
+				first, firstStatic := simpleStaticWord(typed.Args[1], nil)
+				if static && firstStatic {
+					calls = append(calls, struct {
+						name, first string
+						at          int
+					}{name, first, int(typed.Pos().Offset())})
+				}
+			}
+		}
+		return true
+	})
+	var readings []SimpleCommand
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if len(readings) >= limit {
+			return false
+		}
+		stmt, ok := node.(*syntax.Stmt)
+		if !ok || int(stmt.Pos().Offset()) < 0 || int(stmt.End().Offset()) > len(source) {
+			return true
+		}
+		writerFunction := simpleEnclosingTopLevelFunction(file, int(stmt.Pos().Offset()))
+		if writerFunction != "" {
+			called := false
+			for _, call := range calls {
+				called = called || call.name == writerFunction && call.at > int(stmt.Pos().Offset())
+			}
+			if !called {
+				return true
+			}
+		}
+		var targets []*syntax.Word
+		if call, ok := stmt.Cmd.(*syntax.CallExpr); ok && len(call.Args) >= 2 {
+			if program, static := simpleStaticWord(call.Args[0], nil); static && unmodeledWriters[program] {
+				targets = unmodeledWriteTargets(program, call.Args[1:])
+			}
+		}
+		for _, redir := range stmt.Redirs {
+			switch redir.Op {
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll, syntax.RdrInOut:
+				targets = append(targets, redir.Word)
+			}
+		}
+		for _, ref := range refs {
+			if ref.at >= int(stmt.Pos().Offset()) {
+				continue
+			}
+			if ref.function != "" && ref.function != writerFunction {
+				continue
+			}
+			if ref.function != "" {
+				called := false
+				for _, call := range calls {
+					called = called || call.name == ref.function && call.at > ref.at
+				}
+				if !called {
+					continue
+				}
+			}
+			target := ref.target
+			if target == "$1" {
+				for _, call := range calls {
+					if call.name == ref.function && call.at > ref.at && simpleVariableName(call.first) {
+						target = call.first
+						break
+					}
+				}
+			}
+			if target == "$1" {
+				continue
+			}
+			replacement := "$" + target
+			if strings.Contains(target, "[") {
+				replacement = "${" + target + "}"
+			}
+			for _, word := range targets {
+				if word == nil {
+					continue
+				}
+				syntax.Walk(word, func(part syntax.Node) bool {
+					exp, ok := part.(*syntax.ParamExp)
+					if !ok || exp.Param == nil || exp.Param.Value != ref.name {
+						return true
+					}
+					start, end := int(stmt.Pos().Offset()), int(stmt.End().Offset())
+					from, to := int(exp.Pos().Offset()), int(exp.End().Offset())
+					if from < start || to > end {
+						return false
+					}
+					projected := source[start:from] + replacement + source[to:end]
+					if _, parsed := shellparse.Parse(projected); parsed {
+						readings = append(readings, SimpleCommand{Text: projected, CWD: cwd})
+					}
+					return false
+				})
+			}
+		}
+		return true
+	})
+	return readings
 }
 
 // simpleTopLevelHereDocBodies gives a parsed here-document to the same
@@ -999,7 +1314,7 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 			// The POSIX reader rejects a construct only Bash has (select, a
 			// here-string), so it kept no source; the shell parse below reads
 			// it, and each command of it is judged as any other is.
-			if command := extractArgsForTool(input.Args, input.Tool).command; utf8.ValidString(command) && !strings.ContainsRune(command, 0) {
+			if command := extractInputArgs(input).command; utf8.ValidString(command) && !strings.ContainsRune(command, 0) {
 				source = command
 			}
 		}
@@ -1160,6 +1475,11 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 		}
 		return []SimpleCommand{{EvaluationFailure: "parse"}}
 	}
+	// flavors are the shells the body may run in (FlavorsOf); the last stage
+	// of a pipeline runs in the shell in zsh, and in bash with lastpipe,
+	// which the walk takes as set when the body names it.
+	flavors := FlavorsOf(interpreter)
+	lastStageInShell := flavors.Has(FlavorZsh) || strings.Contains(input.Command, "lastpipe")
 	previousScope := "0"
 	unreadLoops := make(map[string]bool)
 	var plainWords simplePlainWords
@@ -1218,6 +1538,14 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 				if ran {
 					states[parent] = uniqueSimpleStates(simpleEndFunctionBody(body, previousScope))
 				}
+			case lastPipelineStageScopeKind:
+				// zsh runs the last stage of a pipeline in the shell itself,
+				// and bash does with lastpipe: the state that stage leaves
+				// is a reading of the statements after the pipeline too,
+				// beside the one that dropped it (rel-1-0-10:GAP-2459).
+				if ran && lastStageInShell {
+					states[parent] = uniqueSimpleStates(append(slices.Clone(simpleScopeStates(states, parent)), body...))
+				}
 			}
 			// A pipeline sibling may inherit from an ancestor when this
 			// scope has no state of its own. Do not install an empty entry:
@@ -1235,7 +1563,7 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 		if slices.ContainsFunc(part.binds, func(bind simpleLoopBind) bool { return bind.fork }) {
 			reads = simpleParamNames(part.text)
 		}
-		if !simpleEnterForkedLoops(states, part, unreadLoops, &plainWords) {
+		if !simpleEnterForkedLoops(states, part, unreadLoops, &plainWords, flavors) {
 			return parseGap()
 		}
 		variants := simpleScopeStates(states, part.scope)
@@ -1661,7 +1989,7 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 				// original hook directory as an authoritative base.
 				if call, ok := stmt.Cmd.(*syntax.CallExpr); ok && len(call.Args) != 0 {
 					program, known := simpleStaticProgramWord(call.Args[0], effective)
-					if !known || program != "trap" &&
+					if !known || program != "trap" && !simpleWrappedBindingBuiltin(call, effective) &&
 						ChangesShellDirectory(CommandFact{Dialect: DialectPOSIX, Program: program}) {
 						nextCWD, changedDirectory = "", true
 					}
@@ -1688,21 +2016,16 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 				state.cwdUnknown = nextCWD == ""
 			}
 			if part.read != nil {
-				if values, ok := part.read.values(state.vars); ok {
-					if !part.read.call.Certain {
-						// The read may end before it sets its names (a prompt, a
-						// timeout, a count, a zsh meaning): the state without
-						// them stays a reading too.
-						nextVariants = append(nextVariants, simpleHomeReadings(state.clone())...)
-					}
-					for index, name := range part.read.call.Names {
-						if value := values[index]; strings.ContainsAny(value, " \t\n*?[") {
-							delete(state.vars, name)
-						} else {
-							state.vars[name] = value
-						}
-					}
+				// The read or mapfile sets its names as each shell flavor reads
+				// the input, printf -v the name it formats; the readings it may
+				// leave unset stay too (simpleReadWord.apply).
+				after := part.read.apply(state, flavors, interpreter)
+				for _, other := range after[1:] {
+					nextVariants = append(nextVariants, simpleHomeReadings(other)...)
 				}
+				state = after[0]
+			} else {
+				simpleForgetWrittenArrays(state.vars, stmt)
 			}
 			nextVariants = append(nextVariants, simpleHomeReadings(state)...)
 			if part.maySkip && (len(prior.forked) != 0 || simpleHomeChanged(prior, state)) {
@@ -1776,7 +2099,7 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 func windowsSimpleCommands(input Input, facts Facts) []SimpleCommand {
 	source := input.Command
 	if source == "" && argsExecutionTool(input.Tool) {
-		source = extractArgsForTool(input.Args, input.Tool).command
+		source = extractInputArgs(input).command
 	}
 	if source == "" {
 		return nil
@@ -2431,7 +2754,13 @@ func simpleEndFunctionBody(states []simpleShellState, scope string) []simpleShel
 // them set HOME and whether the walk read the value HOME has after them.
 func updateSimpleVariables(vars map[string]string, assigns []*syntax.Assign) (homeSet, homeKnown bool) {
 	for _, assign := range assigns {
-		if assign == nil || assign.Name == nil || assign.Index != nil || assign.Array != nil {
+		if assign == nil || assign.Name == nil {
+			continue
+		}
+		if assign.Index != nil || assign.Array != nil {
+			// a[i]=x, a=(...), a+=(...) of an array the walk holds
+			// (simpleAssignArray); a scalar keeps what it had.
+			simpleAssignArray(vars, assign)
 			continue
 		}
 		name := assign.Name.Value
@@ -2627,6 +2956,26 @@ func callBindsNames(call *syntax.CallExpr, match func(string) bool, every []stri
 		}
 	}
 	return names
+}
+
+// simpleWrappedBindingBuiltin reports builtin or command before read,
+// mapfile, readarray or printf: the call runs that builtin, which binds names
+// and leaves the folder of the shell as it is. Read as a builtin that may
+// move the shell, it left every later relative operand unplaced, so the walk
+// gave the call up and a binding the call makes was never read
+// (rel-1-0-10:GAP-2472).
+func simpleWrappedBindingBuiltin(call *syntax.CallExpr, vars map[string]string) bool {
+	if len(call.Args) < 2 {
+		return false
+	}
+	if wrapper, known := simpleStaticProgramWord(call.Args[0], vars); !known || wrapper != "builtin" && wrapper != "command" {
+		return false
+	}
+	switch program, known := simpleStaticProgramWord(call.Args[1], vars); program {
+	case "read", "mapfile", "readarray", "printf":
+		return known
+	}
+	return false
 }
 
 // simpleCallReadsHome reports a read, mapfile, readarray or printf -v call
@@ -2879,7 +3228,7 @@ func simpleStaticWordAs(word *syntax.Word, vars map[string]string, allowNewline,
 			return lit.Value, true
 		}
 	}
-	safe := true
+	safe, indexed := true, false
 	var quotedLits map[*syntax.Lit]bool
 	syntax.Walk(word, func(node syntax.Node) bool {
 		switch part := node.(type) {
@@ -2903,6 +3252,12 @@ func simpleStaticWordAs(word *syntax.Word, vars map[string]string, allowNewline,
 				safe = false
 				return false
 			}
+			if part.Index != nil {
+				// An element of an array the walk holds (simpleArrayWord),
+				// read once the word is spelled without it.
+				indexed = true
+				return false
+			}
 			_, known := vars[part.Param.Value]
 			// ${NAME:-word} and ${NAME-word} read NAME, or the static word
 			// when the walk holds no value for NAME (unset in the walk): the
@@ -2923,9 +3278,18 @@ func simpleStaticWordAs(word *syntax.Word, vars map[string]string, allowNewline,
 	if !safe {
 		return "", false
 	}
+	if indexed {
+		spelled, with, ok := simpleArrayWord(word, vars)
+		if !ok {
+			return "", false
+		}
+		return simpleStaticWordAs(spelled, with, allowNewline, allowPWDSuffix, quotedPattern)
+	}
 	names := make([]string, 0, len(vars))
 	for name := range vars {
-		names = append(names, name)
+		if !simpleArrayBookkeeping(name) {
+			names = append(names, name)
+		}
 	}
 	slices.Sort(names)
 	env := make([]string, 0, len(names))

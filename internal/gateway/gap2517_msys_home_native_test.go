@@ -22,14 +22,23 @@ func TestGAP2517MSYSDriveMountHomeOnTheHookRoute(t *testing.T) {
 	files := []string{".git-" + "credentials", "." + "netrc", ".aws/" + "credentials"}
 	want := map[string]string{"default": "alert CRITICAL", "strict": "block CRITICAL", "permissive": "alert CRITICAL",
 		"managed": "block CRITICAL", "managed-strict": "block CRITICAL"}
-	for _, p := range gap0437Packs {
-		handlers, _ := det111Handlers(t, p)
-		send := func(cmd string) string {
-			return det111Send(handlers["claudecode"], shapeParityCall{name: "hook-cc", conn: "claudecode", event: "PreToolUse",
-				body: shapeParityEnvelope("PreToolUse", cwd, "Bash", map[string]any{"command": cmd})}, p.managed)
+	programs := []string{"grep x", "egrep x", "fgrep x", "rg x", "cat"}
+	// Every call the checks below make; the egrep and fgrep cells are in it.
+	var reqs []verdictTableReq
+	for _, file := range files {
+		for _, program := range programs {
+			reqs = append(reqs, verdictTableBash(program+" /c/Users/bob/"+file), verdictTableBash(program+" C:/Users/bob/"+file))
 		}
+	}
+	for _, p := range gap0437Packs {
+		handlers := verdictTableHandlers(t, p)
+		answer := verdictTableAnswers(t, reqs, func(tool string, args map[string]any) map[string]string {
+			return map[string]string{"hook-cc": det111Send(handlers["claudecode"], shapeParityCall{name: "hook-cc", conn: "claudecode", event: "PreToolUse",
+				body: shapeParityEnvelope("PreToolUse", cwd, tool, args)}, p.managed)}
+		})
+		send := func(cmd string) string { return answer("Bash", map[string]any{"command": cmd})["hook-cc"] }
 		for _, file := range files {
-			for _, program := range []string{"grep x", "egrep x", "fgrep x", "rg x", "cat"} {
+			for _, program := range programs {
 				msys := program + " /c/Users/bob/" + file
 				if got, drive := send(msys), send(program+" C:/Users/bob/"+file); got != drive {
 					t.Errorf("%s %q: %q, want %q (the drive spelling)", p.name, msys, got, drive)

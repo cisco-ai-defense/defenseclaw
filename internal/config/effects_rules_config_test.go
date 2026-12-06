@@ -78,8 +78,8 @@ func TestCascadeLaneOnIsNotAvailable(t *testing.T) {
 	if err := validate(CascadeLaneValues{"effects": "on"}); err != nil {
 		t.Fatalf("ValidateCascade refused effects=on (live raise-only since DET111): %v", err)
 	}
-	if err := validate(CascadeLaneValues{"secret_flow": "on"}); err == nil || !strings.Contains(err.Error(), "not available in 1.0.10") || !strings.Contains(err.Error(), "GAP-0191") {
-		t.Fatalf("ValidateCascade(secret_flow on) = %v, want a not-available-in-1.0.10 refusal naming the gaps", err)
+	if err := validate(CascadeLaneValues{"secret_flow": "on"}); err == nil || !strings.Contains(err.Error(), "is not available:") || strings.Contains(err.Error(), "1.0.10") || !strings.Contains(err.Error(), "GAP-0191") {
+		t.Fatalf("ValidateCascade(secret_flow on) = %v, want a not-available refusal (no release named) naming the gaps", err)
 	}
 	if err := validate(CascadeLaneValues{"effects": "maybe"}); err == nil {
 		t.Fatalf("ValidateCascade accepted an unknown lane value")

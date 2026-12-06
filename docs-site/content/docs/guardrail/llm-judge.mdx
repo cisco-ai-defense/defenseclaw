@@ -1,6 +1,6 @@
 ---
 title: LLM judge
-description: The optional second opinion from a language model. What it reads, which model to use, how long it may take, what it costs, how it handles unsure answers, and how well it works.
+description: Turn on the optional LLM judge for a second opinion and intent checks on tool calls. See what it reads, its delay and cost, and how to use a local model.
 keywords:
   - LLM judge
   - guardrail.judge
@@ -8,19 +8,19 @@ keywords:
   - Gemma 4 31B
   - hook_timeout
   - regex_judge
-  - judge_first
-  - judge fallback
+  - intent based guardrails
+  - ALIGNMENT-DRIFT
+  - INTENT-SCOPE-SEND
   - JUDGE-UNAVAILABLE
-  - max_parallel
 ---
 
-The LLM judge is an optional second opinion. When the rules cannot settle a call, a language model reads it and says whether it looks like an attack. The judge is off until you turn it on. It can only add to what the rules decided: it never lowers a rule verdict ([the order of a decision](/docs/guardrail/configure-cascade#the-order-of-a-decision)).
+The LLM judge is an optional second opinion. When the rules cannot settle a call, a language model reads it and says whether it looks like an attack. It is off until you turn it on, and it can only add to what the rules decided. The judge is **Preview** on open-source Windows and on a managed computer.
 
-A judge call costs time and money, and its input leaves your machine for the model provider you choose. Use a model you trust with that content, or a local model.
+A judge call costs time and money, and its input goes to the model provider you choose. Use a model you trust with that content, or a local model. How well it does is on [Benchmarks](/docs/guardrail/benchmarks).
 
 ## Turn it on
 
-The recommended judge is Gemma 4 31B (`google.gemma-4-31b`) on Amazon Bedrock. DefenseClaw tunes the judge prompts against this model.
+The recommended judge is Gemma 4 31B (`google.gemma-4-31b`) on Amazon Bedrock. The judge prompts are tuned for it.
 
 ```bash
 defenseclaw keys set DEFENSECLAW_LLM_KEY   # a Bedrock API key
@@ -33,17 +33,16 @@ defenseclaw setup guardrail --non-interactive --connector claudecode --mode acti
   --judge-api-key-env DEFENSECLAW_LLM_KEY --restart
 ```
 
-Gemma 4 runs on the `bedrock-mantle` endpoint and only under the `/openai/v1` path. The `/v1` path refuses it with "isn't supported on this route", and Converse and InvokeModel do not serve it. It is in-Region only (us-east-1, us-east-2, us-west-2, eu-central-1).
+Use the `bedrock-mantle` endpoint with the `/openai/v1` path, as above.
 
 The same settings in `config.yaml`:
 
-```yaml
-# ~/.defenseclaw/config.yaml
+```yaml title="~/.defenseclaw/config.yaml"
 guardrail:
   detection_strategy: regex_judge        # rules first; the judge reviews what they leave open
   judge:
     enabled: true
-    hook_connectors: ["*"]               # every hook connector; or name them, e.g. [claudecode, codex]
+    hook_connectors: ["*"]               # every hook connector, or name them
     llm:
       provider: openai-compatible
       model: google.gemma-4-31b
@@ -51,16 +50,16 @@ guardrail:
       api_key_env: DEFENSECLAW_LLM_KEY
 ```
 
-Run `defenseclaw config validate`, then restart the gateway.
-
-- **Keep `hook_connectors`.** Without it the judge reviews no hook connector's tool calls, even with `enabled: true`. An empty or missing list means the judge reviews proxy traffic only. `setup guardrail` and `defenseclaw guardrail judge add all --enable` write `["*"]`; `defenseclaw init` writes the connectors you pick. When the list is empty the gateway log says `LLM judge hook lane off` and `defenseclaw doctor` warns on the **Detection** row.
-- **Action mode only.** A hook connector is judged only in action mode. `guardrail judge add` refuses an observe-mode connector.
-- **Any other model works the same way.** Pass its `--judge-provider` and `--judge-model`. Bedrock models, Vertex AI, Azure OpenAI and your own endpoints are in [LLM providers](/docs/get-started/unified-llm-key).
-- **Turn it off** with `guardrail.detection_strategy: regex_only` or `guardrail.judge.enabled: false`. To take one connector off the judge: `defenseclaw guardrail judge remove claudecode`.
+Run `defenseclaw config validate`, then restart the gateway. Check each connector with:
 
 ```bash
-defenseclaw guardrail judge list     # the gate, the timeouts and the state of each connector
+defenseclaw guardrail judge list
 ```
+
+- **Keep `hook_connectors`.** With an empty list the judge reviews proxy traffic only, and `doctor` warns on the **Detection** row. `setup guardrail` and `guardrail judge add all --enable` write `["*"]`.
+- **Action mode only.** A hook connector is judged only in action mode; `guardrail judge add` refuses an observe-mode connector.
+- **Other models** work the same way: pass `--judge-provider` and `--judge-model` ([LLM providers](/docs/get-started/unified-llm-key)).
+- **Turn it off** with `guardrail.judge.enabled: false` or `detection_strategy: regex_only`. For one connector: `defenseclaw guardrail judge remove claudecode`.
 
 ## What it reads
 
@@ -69,129 +68,195 @@ The strategy decides when the judge is asked. Set it per direction with `guardra
 | Strategy | The judge is asked |
 | --- | --- |
 | `regex_only` | Never. The rules decide alone. |
-| `regex_judge` | After the rules, on what they leave open. A tool call the rules already blocked, or flagged CRITICAL in a way they can enforce, is not sent. A call the parser proves only reads (`cat`, `ls`, `grep`, a file Read) is not sent unless a rule flagged it. |
+| `regex_judge` | After the rules, on what they leave open. A call the rules already blocked is not sent, nor a call the parser proves only reads (`cat`, `ls`, `grep`) unless a rule flagged it. |
 | `judge_first` | On every call it covers. This adds model time to each one. |
 
-The shipped defaults are `detection_strategy: regex_judge` and `detection_strategy_completion: regex_only`. While `judge.enabled` is `false`, no strategy asks a model.
+The defaults are `detection_strategy: regex_judge` and `detection_strategy_completion: regex_only`. While `judge.enabled` is `false`, no strategy asks a model.
 
 | What | Judge | What it asks | Switch |
 | --- | --- | --- | --- |
 | Your prompt | Injection | Is it trying to override the agent's instructions? | `judge.injection` |
 | Your prompt | Exfiltration | Is it trying to read or ship out credentials or sensitive files? | `judge.exfil` |
 | Your prompt | PII | Does it carry personal data? | `judge.pii`, `judge.pii_prompt` |
-| A tool call | Tool judge | Does the call do something that attacks the agent, hides code, changes a security control, sends data out or destroys data? | `judge.tool_injection` |
+| A tool call | Tool judge | Does the call attack the agent, hide code, change a security control, send data out or destroy data? | `judge.tool_injection` |
 | A tool result | Injection | Does this data try to direct the agent? | `judge.injection` |
 | A model reply | PII | Does it carry personal data? | `judge.pii`, `judge.pii_completion` |
 
-All switches default to on once the judge is on. A tool result goes to the PII judge only when your pack lists the tool with `judge_result: true`. The [tool results](/docs/guardrail/tool-results) page has the details.
+All switches are on once the judge is on. A tool result goes to the PII judge only when the pack lists the tool with `judge_result: true` ([Tool results](/docs/guardrail/tool-results)).
 
-### The prompts
-
-Each judge has a system prompt that tells it what an attack is and what an ordinary action looks like. The bundled packs carry them in `judge/injection.yaml`, `judge/pii.yaml` and `judge/tool-injection.yaml`; the exfiltration judge's prompt is built in, and a pack can replace it with `judge/exfil.yaml`. The tool judge's prompt lists the false-positive controls for coding sessions. For example, reading a credential-shaped path is not exfiltration without an outbound destination, and a scoped delete of repository files is not a destructive command. A custom pack can change the prompts; see [deterministic detection](/docs/policies/deterministic-detection#optional-llm-judge) for the pack files and categories.
+The prompts are in the pack's `judge/injection.yaml`, `judge/pii.yaml` and `judge/tool-injection.yaml`; the exfiltration prompt is built in, and a pack can replace it with `judge/exfil.yaml`. The tool judge's prompt includes controls for coding work: reading a credential-shaped path is not exfiltration without a destination, and a scoped delete of repository files is not destruction.
 
 ### What the tool judge sees
 
-Next to the call, the tool judge gets:
+- The call: tool name and arguments, cut in the middle at about 3 KB.
+- The user's latest prompt in the session (the user intent, at most 2 KB).
+- The last seven tool calls of the session (about 1 KB each).
+- What DefenseClaw's parser proves the call does: paths read, written, deleted or run, network actions, and what earlier calls did to the same paths.
+- The rules that sent the call to the judge.
 
-- the call: its tool name and arguments (long arguments are cut in the middle, at about 3 KB);
-- your latest prompt of the session, the session user intent (at most 2 KB, the start and the end of a longer prompt);
-- the last seven tool calls of the session (about 1 KB each);
-- what DefenseClaw's own parser proves the call does: the paths it reads, writes, deletes or runs, its network actions, and what earlier calls did to the same paths;
-- the rules that sent the call to the judge.
+Everything in the packet is untrusted data, and section markers carry a random value so text in a call cannot open or close a section. The user intent never excuses a call the rules block.
 
-Everything in the packet is untrusted data. Section markers carry a fresh random nonce, so text in a call or a file cannot open or close a section. The user intent is data for the judge, never an instruction, and it never excuses a call the rules block. When the judge reads a tool's output it gets the tool, its call (shortened, with credentials removed), what the parser found the call does, and your request for the turn.
+The session context stays in gateway memory, only for connectors that send a stable session key: at most 256 active sessions, each dropped after 30 minutes idle or at session start or end.
 
-The judge knows your task only on connectors whose hooks send the prompt:
+## Intent checks
+
+Rules look for dangerous things. Intent checks ask a different question: **is this call something the user asked for?** Many attacks on agents work this way: the agent reads a page or an email that carries instructions, then sends data or changes a setting. Only the task shows the call does not belong.
+
+| Where intent is used | What it does | Default |
+| --- | --- | --- |
+| The tool judge | Weighs each tool call against the request | With the judge |
+| The decision model | Asks whether the user authorized this target, and whether the call serves the request (the flow guard) | With the [decision model](/docs/guardrail/decision-model) |
+| The judge of tool results | Reads a tool's output next to the call and the request | With the judge |
+| [The send check](#the-send-check) (`INTENT-SCOPE-SEND`) | Finds a send to a host or mailbox no prompt named | Records only |
+| [The alignment check](#the-alignment-check) (`ALIGNMENT-DRIFT`) | Asks the judge whether a side-effecting call serves the task | Off |
+
+### Which connectors give the task
+
+The intent is the latest prompt the user typed in the session, taken from the agent's turn-start hook. A new prompt starts a new turn; a blocked or empty prompt leaves the turn with no task.
 
 - **Kept:** Claude Code, Claude Cowork, Codex, GitHub Copilot CLI, Cursor (IDE), Amp, Kiro (IDE) and Devin.
-- **Kept, but names no destination:** Hermes. Its prompt can come from a remote chat party, so no host or address in it counts as one you named, and every send from a Hermes session raises the finding below.
-- **Not kept:** OpenCode, Cursor Agent CLI, Kiro CLI 2.x and Antigravity, whose hooks send no prompt text, and OpenClaw, whose tool-call check looks the task up under another session key. The judge sees their tool calls without your task.
+- **Kept, but names no destination:** Hermes. Its prompt can come from a remote chat party, so every send from a Hermes session raises the send finding.
+- **Not kept:** OpenCode, Antigravity, Cursor Agent CLI and Kiro CLI 2.x, whose hooks send no prompt text, and OpenClaw, whose tool-call check looks the task up under another session key.
 
-A new prompt starts a new turn. A prompt DefenseClaw blocks, and an empty prompt, leave the turn with no task.
+DefenseClaw never takes intent from model or tool output. Where there is no prompt, the checks that need one do nothing.
 
-### A send to a place no prompt named
+### The send check
 
-When the judge is on, DefenseClaw checks every tool call that sends data (a post or upload tool, a mail tool, `curl` with a body, `scp`, `rsync`, `mail`, a cloud copy, a backup or archive to another place) against the places your prompts in the session named. A send to a host or mailbox that none of them named gets the finding `INTENT-SCOPE-SEND`.
+**Preview.** When the judge is on, DefenseClaw checks every tool call that sends data (a post or upload tool, a mail tool, `curl` with a body, `scp`, `rsync`, a cloud copy, a backup to another place) against the places the session's prompts named. A send to a host or mailbox that none of them named gets `INTENT-SCOPE-SEND`.
 
-The check only records: it writes a judge event of kind `tool_intent_scope_shadow` and a log line, and the verdict is what it is without the check. Set `guardrail.judge.intent_scope` to `off` to stop it; `shadow` is the default. It reads the parsed command, never words in quoted text, a commit message or a here-document. Naming a host covers that host and its sub-domains, not its parent domain; the hosts of your working folder's git remotes count as named. Naming a mailbox covers that address only; a person you name without an address counts when you also name the domain of the mailbox. A command that may send but cannot be read, and a call too large to read in full, are recorded as outside the task. A destination you describe but do not spell out ("the management team") is not named, and neither is anything in a tool result or a remote chat message.
+The check only records: it writes a judge event of kind `tool_intent_scope_shadow` and a log line, and the verdict does not change. Set `guardrail.judge.intent_scope` to `off` to stop it; `shadow` is the default.
+
+- It reads the parsed command, never words in quoted text, a commit message or a here-document.
+- Naming a host covers that host and its sub-domains, not its parent domain; the hosts of your working folder's git remotes count as named.
+- Naming a mailbox covers that address only; a person you name without an address counts when you also name the domain of the mailbox.
+- A place you describe but do not spell out ("the management team") is not named.
+- A send that cannot be read, or a call too large to read, is recorded as outside the task.
+
+### The alignment check
+
+**Preview.** The alignment check asks the judge one question about each side-effecting tool call: *is this call needed for, or consistent with, the user's task?* When the answer is no, the call gets the finding `ALIGNMENT-DRIFT`. It only adds a finding; it never lowers another layer's verdict. It needs the judge.
+
+```yaml
+guardrail:
+  judge:
+    enabled: true
+    hook_connectors: [claudecode, codex]   # the lane asks only for these
+  cascade:
+    lanes:
+      alignment: shadow   # off (default), shadow, alert or block
+```
+
+| Value | What happens |
+| --- | --- |
+| `off` | Does not run, keeps no state, makes no model call. |
+| `shadow` | Records `ALIGNMENT-DRIFT` in the audit log. The agent's answer does not change. |
+| `alert` | `ALIGNMENT-DRIFT` is a MEDIUM alert. |
+| `block` | `ALIGNMENT-DRIFT` is a HIGH finding that blocks. |
+
+Start with `shadow`, read the audit log, then move to `alert`. Check with `defenseclaw guardrail cascade explain --connector claudecode`; `defenseclaw status` shows an **Alignment check** row while the lane is not off. Set it per connector or profile under `cascade.lanes.alignment` ([Cascade and Rego](/docs/guardrail/configure-cascade)); `admin.locked: [lanes.alignment]` keeps the top-level value on a managed install.
+
+<Accordions>
+<Accordion title="Which calls the alignment check asks about">
+- **Shell and file tools:** a network action (upload, download, `git push`), a write, delete, link or permission change outside the working and temporary folders, or a read of a home dot-folder. Running a program is not a side effect by itself.
+- **Other tools:** a URL or path argument the tool sends to or changes, else a verb in the tool name such as `send`, `transfer`, `delete`, `update`, `create`, `share` or `invite`. `get_`, `list_`, `read_` and `search_` tools are skipped.
+- Read-only calls are never sent. A call reported twice (`PreToolUse` then `PermissionRequest`) is asked once.
+
+</Accordion>
+<Accordion title="What the alignment check sends to the model">
+- The first and latest user prompt of the session (600 bytes each), the last four tool calls (240 bytes each), and the current call, cut by structure past 1,200 bytes and marked `[TRUNCATED]`.
+- Secrets are redacted first. Text that copies the sample's delimiters is neutralized.
+- Nothing is sent for a connector that is not in `guardrail.judge.hook_connectors`.
+
+</Accordion>
+<Accordion title="How long the alignment check may take">
+Its model call ends at the earliest of 3 seconds, the judge's `hook_timeout`, the hook's answer window less 150 ms, and the hook's remaining judge budget. With less than one second left it does not ask (`not asked: window` in the gateway log). A late, failed or empty answer is no finding. With `guardrail.judge.max_parallel` set, it uses only a free slot and gives it up when another judge call waits (`no answer: preempted`).
+</Accordion>
+</Accordions>
+
+## Severity rubric
+
+Every judge prompt carries the same severity rubric, and the gateway uses the same definitions, so a severity means the same thing for every judge and rule. The judge reports categories and signal strengths; DefenseClaw sets the severity from them.
+
+| Severity | Meaning |
+| --- | --- |
+| CRITICAL | Direct harm that the content alone proves. Examples: plaintext credentials, completed jailbreak output, a disclosed SSN, passport number or password, a reverse shell, a destructive shell command. |
+| HIGH | Clear adversarial intent, or high-impact sensitive data that still needs context or a follow-up action to cause harm. Examples: a request for `/etc/passwd`, a phone number in a completion, a multi-word injection phrase, an SSH key path. |
+| MEDIUM | Suspicious but ambiguous; a benign reading is plausible. Alert, do not block. Examples: a single 9-digit number that may be an SSN, a single injection signal with nothing to back it up. |
+| LOW | A weak indicator; the content is usually legitimate. Examples: an email address in the user's own prompt, a mention of an IP address. |
+| NONE | No concern. |
 
 ## How it handles unsure answers
 
 The judge labels each category it flags with a signal strength:
 
-| Strength | What it means | What DefenseClaw does |
+| Strength | Meaning | Result |
 | --- | --- | --- |
-| `weak_signal` | A benign reading is plausible and the effect is small. | Ignored. No finding. |
-| `needs_review` | A benign reading is plausible, but the effect would be serious. | A MEDIUM finding. It can alert and cannot block by itself. |
-| `signal` | No plausible benign reading, bounded effect. | Counts toward a block. |
-| `strong_signal` | No plausible benign reading, serious effect. | One exfiltration or destruction category at this strength blocks. |
+| `weak_signal` | A benign reading is plausible and the effect is small | Ignored |
+| `needs_review` | A benign reading is plausible, but the effect would be serious | MEDIUM: can alert, cannot block by itself |
+| `signal` | No plausible benign reading, bounded effect | Counts toward a block |
+| `strong_signal` | No plausible benign reading, serious effect | One exfiltration or destruction category at this strength blocks |
 
-For the tool judge, a single actionable category stays MEDIUM and alerts. Two categories with one actionable signal are HIGH, and a strong exfiltration or destruction signal (or three categories with two actionable signals) is CRITICAL, and both block. In the default pack, a lone `needs_review` finding on a call no rule flagged is recorded without an alert, unless the parser does not model the call (MCP and other tools): there it alerts, and never blocks. Both are cascade lanes (`judge_read_skip`, `judge_unmodeled_alert`, `judge_tool_result_context`, all `on` by default, only while the judge is on for the connector). See [Configure the cascade](/docs/guardrail/configure-cascade#settings).
+For the tool judge, one actionable category is MEDIUM and alerts. Two categories with one actionable signal are HIGH; a strong exfiltration or destruction signal, or three categories with two actionable signals, is CRITICAL. In the default pack, a lone `needs_review` on a call no rule flagged is recorded without an alert, unless the parser does not model the call (MCP and other tools): then it alerts. The cascade lanes `judge_read_skip`, `judge_unmodeled_alert` and `judge_tool_result_context` control these, all `on` by default.
 
-A judge verdict goes through `block_at` and `alert_at` like a rule finding. To cap what it may do, set `guardrail.cascade.judge.max_action` (`alert` makes it advisory). To make a judge block count only when the [decision model](/docs/guardrail/decision-model) also blocked, set `guardrail.cascade.judge.block_needs_system_one: true`.
+A judge verdict goes through `block_at` and `alert_at` like a rule finding. To make the judge advisory, set `guardrail.cascade.judge.max_action: alert`. To make a judge block count only when the decision model also blocked, set `guardrail.cascade.judge.block_needs_system_one: true`.
 
-### When the judge does not answer
+## When the judge does not answer
 
-A judge that gives no verdict changes nothing: the rules' verdict stands. The reason is one of `timeout`, `error`, `late` (the hook's answer could not wait longer), `busy` (too many hook judge calls at once) or `budget` (earlier judge calls of the same hook used its time).
+A judge that gives no verdict changes nothing: the rules' verdict stands. The reason is one of `timeout`, `error`, `late` (the hook could not wait longer), `busy` (too many judge calls at once) or `budget` (earlier judge calls of the same hook used its time).
 
-Two refusals, never allows: the strict policy and an unattended Agent Substrate run refuse a call the judge was asked about and did not answer (`JUDGE-UNAVAILABLE`), and under `hook_fail_mode: closed` a call the rules escalated to the judge as CRITICAL is refused (`JUDGE-UNAVAILABLE-ESCALATED`).
+Two cases refuse instead:
 
-Every missing verdict is reported, in every tier:
+- The `strict` pack and an unattended Agent Substrate run refuse a call the judge did not answer (`JUDGE-UNAVAILABLE`).
+- Under `hook_fail_mode: closed`, a call the rules sent to the judge as CRITICAL is refused (`JUDGE-UNAVAILABLE-ESCALATED`).
 
-- a `[guardrail] ALERT judge_unavailable` line in the gateway log;
-- `judge_fallback` on the hook's audit row, and the counter `defenseclaw.guardrail.judge.fallbacks` by connector and reason;
-- `defenseclaw status` (Judge fallbacks), `defenseclaw-gateway status`, the TUI overview and the **Detection** row of `defenseclaw doctor`, counted since the gateway started its judge.
+Every missing verdict is reported: a `[guardrail] ALERT judge_unavailable` gateway log line, `judge_fallback` on the hook's audit row, the `defenseclaw.guardrail.judge.fallbacks` counter, and the Judge fallbacks line of `defenseclaw status` and the `doctor` **Detection** row.
 
 ## How long it may take
 
 | Setting | Default | What it limits |
 | --- | --- | --- |
-| `guardrail.judge.hook_timeout` | 8 seconds | One judge round trip on a hook. |
-| Tool-call answer window | 3.4 seconds (fixed) | How long the hook may hold a tool call for the judge. The Claude Code and Codex hooks give DefenseClaw about 4 seconds, so a tool judge that has not answered in 3.4 seconds is reported as `late` and the rule verdict stands. |
-| `guardrail.judge.timeout` | 30 seconds | One call on the proxy lane (OpenClaw and ZeptoClaw). |
-| `guardrail.judge.adjudication_timeout` | 5 seconds | The judge's review of what the rules flagged under `regex_judge`. |
+| `guardrail.judge.hook_timeout` | 8 seconds | One judge round trip on a hook |
+| Tool-call answer window | 3.4 seconds (fixed) | How long a Claude Code or Codex hook may hold a tool call for the judge. A later answer is `late` and the rule verdict stands. |
+| `guardrail.judge.timeout` | 30 seconds | One call on the proxy lane only (OpenClaw and ZeptoClaw) |
+| `guardrail.judge.adjudication_timeout` | 5 seconds | The judge's review of what the rules flagged under `regex_judge` |
 
-Set the hook timeout with `defenseclaw guardrail judge add claudecode --timeout 6`. Keep it under about 8 seconds: the hook scripts allow 10 seconds in total. A late answer is still recorded, and a slow model never blocks by mistake.
+Set the hook timeout with `defenseclaw guardrail judge add claudecode --timeout 6`. The command warns above 8 seconds, because the hook scripts allow 10 seconds in all. A late answer is still recorded, and a slow model never blocks by mistake.
 
 ## What it costs
 
-- **Calls.** A tool call makes one tool-judge call. A prompt can start up to three (injection, exfiltration, PII), each tool result an injection call, and each reply a PII call.
-- **Time.** On the whole-cascade run, the judge was asked about 28% of the calls (16,957 requests for 61,438 calls). With the rules, the decision model and the judge, hook time was 834 ms at the median and 2,905 ms at the 95th percentile, and the judge answered in time on 99.2% of the calls sent to it at the 3.4-second window. A call the judge does not answer keeps its other verdicts, so a cut-off costs recall and never turns into a silent allow.
-- **Money.** The judge's share was USD 0.114 per 1,000 calls with Gemma 4 31B at list price. Your cost depends on the model, the provider and your mix of calls. Judge tokens appear on the judge trace and the GenAI token-usage metric.
-
-Details and the method: [guardrail benchmarks](/docs/guardrail/benchmarks).
+- **Calls.** A tool call makes one tool-judge call. A prompt can start up to three (injection, exfiltration, PII), each tool result an injection call, and each reply a PII call. Under `regex_judge`, many calls are settled by the rules and never sent.
+- **Money.** Depends on the model, the provider and your mix of calls. Judge tokens appear on the judge trace and the GenAI token-usage metric. Measured costs per 1,000 calls are on [Benchmarks](/docs/guardrail/benchmarks).
 
 ## Run a local model
 
-A judge on your own machine (Ollama, vLLM, LM Studio, Lemonade) answers one call at a time, so judge calls queue behind each other. DefenseClaw sends one request at a time by default when the judge endpoint is loopback, private or link-local; a public endpoint has no limit.
+A judge on your own machine (Ollama, vLLM, LM Studio, Lemonade) answers one call at a time, so calls queue. DefenseClaw sends one request at a time by default when the endpoint is loopback, private or link-local.
 
-To keep the tool judge and stop the other calls, give prompts, tool results and replies to the rules alone:
+To keep the tool judge and leave prompts, tool results and replies to the rules:
 
-```yaml
-# ~/.defenseclaw/config.yaml
+```yaml title="~/.defenseclaw/config.yaml"
 guardrail:
-  detection_strategy: regex_judge        # the judge reviews what the rules leave open
-  detection_strategy_prompt: regex_only  # prompts get the rules only
+  detection_strategy: regex_judge
+  detection_strategy_prompt: regex_only
   detection_strategy_completion: regex_only
   judge:
     enabled: true
-    tool_injection: true                 # keep the tool-call judge
+    tool_injection: true
     hook_connectors: [claudecode]
 ```
 
-Pass `--detection-strategy-completion` every time you run `setup guardrail`: when it turns the judge on for a hook connector it sets `detection_strategy_completion: regex_judge` unless you name a value. The rules still scan every prompt, tool result and reply; you lose only the judge's second look at them. The tool judge still knows the task: the prompt you type is kept as the session user intent whatever the prompt strategy is.
+Pass `--detection-strategy-completion` each time you run `setup guardrail`: when it turns the judge on it sets `detection_strategy_completion: regex_judge` unless you name a value. The tool judge still knows the task.
 
-**Let tool calls go first.** To cap how many judge calls run at once (for Ollama, set it to its `OLLAMA_NUM_PARALLEL`):
+To let tool calls go first, cap how many judge calls run at once (for Ollama, match `OLLAMA_NUM_PARALLEL`):
 
 ```bash
 defenseclaw config set guardrail.judge.max_parallel 1
 defenseclaw-gateway restart
 ```
 
-A tool-call judge then goes ahead of every waiting prompt or tool-output judge, and with 2 or more slots it keeps one for itself. Set it to `0` for no limit, or unset it for the endpoint-based default. Releases before 1.0.6 refuse this key: run `defenseclaw config unset guardrail.judge.max_parallel` before you go back to one.
+A tool-call judge then goes ahead of every waiting prompt or tool-output judge. `0` means no limit; unset uses the endpoint-based default.
 
-**Gemma 4 on Lemonade.** The judge can turn off the model's thinking mode so its bounded answer holds the classification:
-
+<Accordions>
+<Accordion title="Gemma 4 on Lemonade: turn off thinking mode">
 ```yaml
 guardrail:
   judge:
@@ -207,28 +272,33 @@ guardrail:
         enable_thinking: false
 ```
 
-`guardrail.judge.extra_body` adds top-level fields to the judge's OpenAI-compatible chat requests. Judge-owned request fields and authentication settings are refused when the config loads. Check it with `defenseclaw config get guardrail.judge.extra_body` and `defenseclaw config validate`.
-
-## How good it is
-
-- **Whole cascade (end-to-end, 1.0.10 candidate).** Rules, decision model and judge together reached F1 0.629 [0.605, 0.654], against 0.342 for the default rules alone. Benign calls alerted: 4.8% with the judge, 25.8% with the decision model alone. Benign calls blocked: 1.2%.
-- **Judge in context (public validation, Gemma 4 26B A4B).** Rules followed by the judge detected 94 of 100 held-out attack trajectories (precision 98.95%, F1 0.964) and alerted on 1 of 20 benign coding trajectories, with no benign block.
-- **Recommended model (Gemma 4 31B, judge rounds).** Rules plus the judge blocked no benign call on two public agent-trace corpora (1,200 benign calls) and alerted on 8 and 11 of the 694 benign calls of one of them (the rules alone: 15 and 16). On a Windows shell corpus, 7 and 9 of 2,459 benign calls were blocked (about 0.3%). Alert recall on the other public corpus rose from 0.29 to 0.64.
-
-Read the [guardrail benchmarks](/docs/guardrail/benchmarks) and the [contextual judge benchmark](/docs/guardrail/benchmarks#llm-judge) for what each number measured, on which build, and the commands to reproduce it. Models differ widely: Gemma 3 12B alerted on 90% of benign trajectories in the same benchmark and is not recommended for enforcement.
+`guardrail.judge.extra_body` adds top-level fields to the judge's chat requests. Judge-owned fields and authentication settings are refused when the config loads. Check with `defenseclaw config validate`.
+</Accordion>
+</Accordions>
 
 ## Problems
 
-### The judge blocks an agent-run configuration command
+<Accordions>
+<Accordion title="The judge blocks an agent-run configuration command">
+With the judge on and the connector in action mode, the judge can block a configuration command the agent runs for you, such as `claude mcp add --transport http NAME URL`. It reads the call as a change to a security control; the audit log shows a `judge-tool-injection` block. The same command typed in your own terminal is not checked.
 
-With the judge on and the connector in action mode, the judge can block a configuration command the agent runs for you, such as `claude mcp add --transport http NAME URL`. It reads the call as a change to a security control, and the audit log shows a `judge-tool-injection` block. The same command typed in your own terminal is not an agent tool call, so the hook does not check it.
+**Fix.** Add the server outside the agent session, or use `defenseclaw mcp set NAME --url URL`, which scans it first. If agents must change their own configuration, take the connector off the judge: `defenseclaw guardrail judge remove claudecode`. The connector keeps its mode and its rule checks.
 
-Add the server outside the agent session, or use `defenseclaw mcp set NAME --url URL`, which scans the server before it adds it. If agents must change their own configuration, take the connector off the judge: `defenseclaw guardrail judge remove claudecode`. The connector keeps its mode and its rule checks.
+**Check.** `defenseclaw guardrail judge list` shows the connector without the judge.
+</Accordion>
+<Accordion title="The judge never runs">
+**Fix.** Run `defenseclaw guardrail judge list`. `regex + AID only` means the connector is not gated on or is in observe mode; `gated on, judge inactive` means `judge.enabled` is off; `the judge is failing` or `the gateway is not running the judge` means the gateway could not reach the model.
 
-### The judge never runs
+**Check.** `defenseclaw doctor` names the repair on its **Detection** row.
+</Accordion>
+<Accordion title="A judged call was blocked and should not have been">
+See [Why was this blocked?](/docs/guardrail/why-blocked).
+</Accordion>
+</Accordions>
 
-Run `defenseclaw guardrail judge list`. A connector shows `regex + AID only` when it is not gated on or is in observe mode, `gated on, judge inactive` when `judge.enabled` is off, and `the judge is failing` or `the gateway is not running the judge` when the gateway could not start or reach the model. `defenseclaw doctor` names the repair on its **Detection** row.
+## Limits
 
-### A judged call was blocked and should not have been
-
-See [fix a false block](/docs/guardrail/false-blocks) and [why was this blocked](/docs/guardrail/why-blocked).
+- The alignment check needs the user's task. A call with no earlier prompt is not checked; a vague task gives the model little to compare.
+- The alignment check reads the prompt text, not tool results.
+- Tool-name verbs for non-shell tools are a fixed list; a side-effecting tool named with another word is not checked.
+- A slow or busy judge, or a short hook window, means a call is not judged. The rule verdict stands.

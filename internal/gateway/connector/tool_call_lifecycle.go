@@ -271,6 +271,29 @@ func (contract ToolCallLifecycleContract) ClassifyTerminalOutcome(
 	}
 }
 
+// UnprovenShellResult reports a result event of a shell call whose outcome
+// this contract never proves: Codex fires PostToolUse for a shell command
+// that failed as for one that ran, with no status, so the call may have
+// run. An alert-only chain may take such a call as run (owner ruling
+// 2026-12-01, rel-1-0-6:GAP-0581); a block-eligible join still needs a
+// proven outcome, which this never is.
+func (contract ToolCallLifecycleContract) UnprovenShellResult(
+	connectorName string,
+	event string,
+	payload map[string]interface{},
+) bool {
+	if contract.OutcomeAuthority != ToolOutcomeSurfaceSpecific ||
+		normalizeConnectorName(connectorName) != "codex" ||
+		!containsExact(contract.AuthoritativeSuccessEvents, event) {
+		return false
+	}
+	toolName, ok := payload["tool_name"].(string)
+	if !ok || !IsShellTool("codex", toolName) {
+		return false
+	}
+	return contract.ClassifyTerminalOutcome(connectorName, event, payload) == ToolLifecycleOutcomeUnknown
+}
+
 func classifyAmpResult(payload map[string]interface{}) ToolLifecycleOutcome {
 	statusValue, ok := firstPresent(payload, "status")
 	if !ok {

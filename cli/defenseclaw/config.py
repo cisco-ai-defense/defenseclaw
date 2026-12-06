@@ -51,6 +51,7 @@ from defenseclaw import (
     credential_provenance,
     envvars,
     legacy_connector,
+    sandbox_keys,
 )
 from defenseclaw.config_writer import ManagedConfigWriteError
 
@@ -148,6 +149,9 @@ def parse_config_yaml(text: str) -> Any:
     one the v7 upgrade converter uses; v8 and v9 read the gateway's way.
     """
     raw = yaml.load(text, Loader=_GatewayBooleanLoader)
+    from defenseclaw.observability.v8_config import reject_sandbox_version_shape
+
+    reject_sandbox_version_shape(raw)
     if not isinstance(raw, dict) or _exact_config_version(raw.get("config_version")) >= FIRST_CURRENT_CONFIG_VERSION:
         return raw
     return yaml.load(text, Loader=YAML_LOADER)
@@ -243,18 +247,33 @@ class ConfigSaveError(OSError):
 
 
 
-# The ``config_version`` this build reads and writes. Raise it only together
-# with a ``defenseclaw.migrations.CONFIG_MIGRATIONS`` step and the Go
-# gateway's MaxSupportedConfigVersion.
-CURRENT_CONFIG_VERSION = 9
-#: The first config_version of the current schema family. A v8 file still
-#: loads (the gateway migrates it in memory) until ``defenseclaw migrate``
-#: rewrites it as 9.
+# The newest ``config_version`` this build reads and writes. Raise it only
+# together with the Go gateway's MaxSupportedConfigVersion and a migration (a
+# ``CONFIG_MIGRATIONS`` step, or for config_version 10 ``defenseclaw config
+# migrate``).
+CURRENT_CONFIG_VERSION = 10
+#: The config_version a new config.yaml (init, any first write) and an
+#: upgrade write. config_version 10 only moves the sandbox keys (openshell: to
+#: sandbox:); this release maps a version 9 file in memory and writes it back
+#: as 9, and releases before 1.0.12 read up to 9, so their installer still
+#: takes the file (a downgrade, or another version after a rollback). Only
+#: ``defenseclaw config migrate`` writes 10, which a key that only version 10
+#: holds needs.
+NEW_CONFIG_VERSION = 9
+#: The first config_version of the current schema family. A v8 or v9 file
+#: still loads (the gateway maps it in memory); an upgrade moves a v8 file to
+#: :data:`NEW_CONFIG_VERSION`.
 FIRST_CURRENT_CONFIG_VERSION = 8
 
 
+def new_config_version() -> int:
+    """The config_version a new config.yaml or an upgrade writes
+    (:data:`NEW_CONFIG_VERSION`, never past :data:`CURRENT_CONFIG_VERSION`)."""
+    return min(NEW_CONFIG_VERSION, CURRENT_CONFIG_VERSION)
+
+
 def is_current_schema(version: Any) -> bool:
-    """Whether ``config_version`` is one this build loads and writes (8 or 9)."""
+    """Whether ``config_version`` is one this build loads and writes (8 to 10)."""
     return type(version) is int and FIRST_CURRENT_CONFIG_VERSION <= version <= CURRENT_CONFIG_VERSION
 
 
@@ -1307,10 +1326,11 @@ def is_bedrock_model_id(model: str) -> bool:
 
 # Recognized "provider/" prefixes understood by both the Go gateway
 # (Bifrost routes by the provider prefix) and by the Python scanners
-# (LiteLLM accepts the same "provider/model" shape). Anything outside
-# this set triggers a one-shot warning so typos surface early. Keep in
-# lockstep with recognizedLLMProviders in internal/config/config.go.
-_RECOGNIZED_LLM_PROVIDERS = frozenset(
+# (LiteLLM accepts the same "provider/model" shape).
+_OPENAI_COMPATIBLE_PROVIDERS = frozenset({"openai-compatible", "custom-openai"})
+
+# Keep in lockstep with recognizedLLMProviders in internal/config/config.go.
+_RECOGNIZED_LLM_PROVIDERS = _OPENAI_COMPATIBLE_PROVIDERS | frozenset(
     {
         "openai",
         "anthropic",
@@ -1343,8 +1363,8 @@ _LOCAL_LLM_PROVIDERS = frozenset({"ollama", "vllm", "lm_studio", "lmstudio", "lo
 
 # Providers that speak the OpenAI chat-completions route (<base>/v1/chat/completions).
 # Keep in step with openAIStyleLLMProviders in internal/config/config.go.
-_OPENAI_STYLE_LLM_PROVIDERS = frozenset(
-    {"openai", "openai-compatible", "custom-openai", "vllm", "lm_studio", "lmstudio", "local"}
+_OPENAI_STYLE_LLM_PROVIDERS = (
+    frozenset({"openai", "vllm", "lm_studio", "lmstudio", "local"}) | _OPENAI_COMPATIBLE_PROVIDERS
 )
 
 _warned_llm_prefixes: set[tuple[str, str]] = set()
@@ -1365,7 +1385,7 @@ def _maybe_warn_unknown_provider(prefix: str, component_path: str, instance_name
     _warned_llm_prefixes.add(key)
     _log.warning(
         "config: unknown LLM provider prefix %r for %s — expected one of "
-        "openai/anthropic/azure/gemini/gemini-openai/vertex_ai/bedrock/"
+        "openai/openai-compatible/custom-openai/anthropic/azure/gemini/gemini-openai/vertex_ai/bedrock/"
         "groq/mistral/cohere/ollama/vllm/deepseek/xai/fireworks_ai/"
         "perplexity/huggingface/replicate/openrouter/together_ai/cerebras/"
         "lm_studio/local. Gateway (Bifrost) and scanners (LiteLLM) may "
@@ -1630,6 +1650,17 @@ class InspectLLMConfig:
             if val:
                 return val
         return self.api_key
+
+
+def cisco_ai_defense_api_base(endpoint: str) -> str:
+    """Accept either spelling of the API v1 base; leave an unset endpoint empty.
+
+    Mirrors the Go config helper for scanners and gateway clients.
+    """
+    base = (endpoint or "").strip().rstrip("/")
+    if base and not base.endswith("/api/v1"):
+        return base + "/api/v1"
+    return base
 
 
 @dataclass
@@ -2113,7 +2144,7 @@ class ScannersConfig:
 # Sandbox profiles, loosest to strictest (mirrors OpenShellProfile* in
 # internal/config/openshell.go).
 OPENSHELL_PROFILES = ("open", "balanced", "strict")
-# openshell.llm and ``sandbox run --llm`` (mirrors OpenShellLLMChoices).
+# sandbox.llm and ``sandbox run --llm`` (mirrors OpenShellLLMChoices).
 OPENSHELL_LLM_CHOICES = ("auto", "none", "anthropic", "claude-oauth", "openai", "bedrock", "gemini")
 # openshell keys an administrator can lock against ``sandbox run`` flags
 # (mirrors OpenShellLockableKeys).
@@ -2135,15 +2166,15 @@ class OpenShellGatewayConfig:
     workspace: str = ""
 
 
-# openshell.workdir.undo_ignored defaults (mirror
+# sandbox.workdir.undo_ignored defaults (mirror
 # DefaultOpenShellUndoIgnoredMaxMB and DefaultOpenShellUndoIgnoredDirs).
 OPENSHELL_UNDO_IGNORED_MAX_MB = 500
 OPENSHELL_UNDO_IGNORED_DIRS = ("node_modules", ".venv", "venv")
 
 
 @dataclass
-class OpenShellUndoIgnoredConfig:
-    """``openshell.workdir.undo_ignored``: keep, with a mounted project's undo
+class SandboxUndoIgnoredConfig:
+    """``sandbox.workdir.undo_ignored``: keep, with a mounted project's undo
     point, a copy of the dependency directories git ignores, so ``sandbox
     undo`` restores them (Linux mount mode; copy mode is unaffected)."""
 
@@ -2154,7 +2185,7 @@ class OpenShellUndoIgnoredConfig:
 
 
 @dataclass
-class OpenShellWorkdirConfig:
+class SandboxWorkdirConfig:
     # Empty/zero values inherit the selected sandbox policy pack.
     mode: str = ""
     masks: list[str] = field(default_factory=list)
@@ -2162,11 +2193,11 @@ class OpenShellWorkdirConfig:
     max_upload_mb: int = 0
     git_depth: int = 200
     on_exit: str = "ask"
-    undo_ignored: OpenShellUndoIgnoredConfig = field(default_factory=OpenShellUndoIgnoredConfig)
+    undo_ignored: SandboxUndoIgnoredConfig = field(default_factory=SandboxUndoIgnoredConfig)
 
 
 @dataclass
-class OpenShellEgressConfig:
+class SandboxEgressConfig:
     block: list[str] = field(default_factory=list)
     allow: list[str] = field(default_factory=list)
     ports: list[int] = field(default_factory=list)
@@ -2187,7 +2218,7 @@ class OpenShellImageConfig:
 
 
 @dataclass
-class OpenShellApprovalsConfig:
+class SandboxApprovalsConfig:
     debounce_ms: int = 3000
     agent_proposals: bool | None = None
 
@@ -2196,7 +2227,7 @@ class OpenShellApprovalsConfig:
 
 
 @dataclass
-class OpenShellVaultConfig:
+class SandboxVaultConfig:
     auto_capture: bool | None = None
 
     def auto_capture_enabled(self) -> bool:
@@ -2204,13 +2235,13 @@ class OpenShellVaultConfig:
 
 
 @dataclass
-class OpenShellResourcesConfig:
+class SandboxResourcesConfig:
     cpu: str = ""
     memory: str = ""
 
 
 @dataclass
-class OpenShellMCPConfig:
+class SandboxMCPConfig:
     # ``import`` is a Python keyword; the YAML key stays ``import``
     # (see _serialize_openshell).
     import_: bool | None = None
@@ -2219,14 +2250,14 @@ class OpenShellMCPConfig:
 
 @dataclass
 class SandboxAdminConfig:
-    """Administrator sandbox constraints (``openshell.admin``).
+    """Administrator sandbox constraints (``sandbox.admin``).
 
     Runtime-neutral (Go ``config.SandboxAdminConfig``): OpenShell sandboxes
-    read it from ``openshell.admin`` and ``guardrail.profiles.<p>.sandbox``,
+    read it from ``sandbox.admin`` and ``guardrail.profiles.<p>.sandbox``,
     and Agent Substrate actors take the same floor.
 
     Every field is optional; ``None`` / empty imposes no constraint. The Go
-    resolver (internal/openshell/packs) enforces them at every decision point;
+    resolver (internal/sandbox/packs) enforces them at every decision point;
     ``required_pack``'s posture is a floor user keys and run flags cannot
     loosen, and ``required_pack_digest`` pins its content.
     """
@@ -2245,10 +2276,10 @@ class SandboxAdminConfig:
     # True blocks large uploads to first-seen hosts for every sandbox.
     block_large_uploads: bool = False
     require_copy_for: list[str] = field(default_factory=list)
-    max_resources: OpenShellResourcesConfig = field(default_factory=OpenShellResourcesConfig)
+    max_resources: SandboxResourcesConfig = field(default_factory=SandboxResourcesConfig)
     locked: list[str] = field(default_factory=list)
     # Managed identity-based sandbox floor keys (mirrors the Go fields of
-    # the same names). The same type is ``openshell.admin`` (the organization
+    # the same names). The same type is ``sandbox.admin`` (the organization
     # floor) and ``guardrail.profiles.<p>.sandbox`` (a tighten-only overlay).
     # ``None`` is unset (no constraint); the schema refuses an explicit
     # empty list.
@@ -2269,8 +2300,8 @@ class SandboxAdminConfig:
     driver_fallback: str = ""  # docker | none ("" = unset)
     # The runtime keys (Go sandbox_runtime_keys.go, PLAN 7.3). ``runtimes``
     # applies on computers and in clusters; the others are Agent Substrate
-    # keys that ``openshell.admin`` refuses. None / "" is unset.
-    runtimes: list[str] | None = None  # openshell | substrate (unset = both)
+    # keys that ``sandbox.admin`` refuses. None / "" is unset.
+    runtimes: list[str] | None = None  # openshell | box | substrate (unset = no constraint)
     sandbox_class: str = ""  # gvisor | microvm (microvm wins)
     idle_suspend_after: str = ""  # Go duration, >= 1m (the shortest wins)
     idle_suspend_tasks: bool | None = None  # true opts --task runs into idle suspend (true wins)
@@ -2285,8 +2316,6 @@ class SandboxAdminConfig:
     url_rules: list[dict[str, Any]] | None = None  # {name, hosts, methods, path_prefix, action}
 
 
-# OpenShellAdminConfig is the name SandboxAdminConfig had through 1.0.9.
-OpenShellAdminConfig = SandboxAdminConfig
 
 
 # The managed sandbox floor keys of SandboxAdminConfig, unset when None or
@@ -2317,7 +2346,7 @@ _OPENSHELL_ADMIN_FLOOR_KEYS = (
     "git_push",
 )
 
-# The Agent Substrate floor keys, refused in openshell.admin (Go
+# The Agent Substrate floor keys, refused in sandbox.admin (Go
 # SandboxSubstrateOnlyKeys).
 _SANDBOX_SUBSTRATE_ONLY_KEYS = (
     "sandbox_class",
@@ -2334,7 +2363,7 @@ _SANDBOX_SUBSTRATE_ONLY_KEYS = (
 
 @dataclass
 class EnterpriseOpenShellConfig:
-    """``enterprise.openshell`` as far as Python reads it: the compute driver.
+    """``enterprise.sandbox.openshell`` as far as Python reads it: the compute driver.
 
     The other keys (``install``, ``driver_fallback``, ``version``,
     ``gateway_port``, ``e2fsprogs_dir``, ``allow_downgrade``) are the
@@ -2363,13 +2392,58 @@ class EnterpriseCoworkVMSensorConfig:
 
 
 @dataclass
-class OpenShellConfig:
-    """The NVIDIA OpenShell 0.1.x sandbox integration (``openshell:``).
+class SandboxOpenShellConfig:
+    """The keys only the OpenShell backend reads (``sandbox.openshell``;
+    config_version 9 kept them directly under ``openshell:``).
 
-    Mirrors ``OpenShellConfig`` in internal/config/openshell.go. Keys the
-    sandbox policy pack governs (``profile``, ``yolo``, ``workdir.mode``, upload
-    caps, egress lists, ``mcp.import``) stay empty unless the operator sets
-    them, so they inherit the pack. The legacy openshell-sandbox (0.0.x)
+    Mirrors ``SandboxOpenShellConfig`` in internal/config/openshell.go.
+    """
+
+    binary: str = "openshell"
+    gateway: OpenShellGatewayConfig = field(default_factory=OpenShellGatewayConfig)
+    egress_port: int = 0
+    # Keep the sandbox of a foreground one-prompt run (``sandbox run --keep``);
+    # by default it goes when nothing is left in it to bring back or undo.
+    keep_headless: bool = False
+    image: OpenShellImageConfig = field(default_factory=OpenShellImageConfig)
+    upstream_telemetry: bool = False
+    token_delivery: str = "provider"
+    # A PEM file of CA certificates sandboxes trust besides the image's public
+    # roots (a TLS-inspecting proxy's root): absolute or "~/...". Sandbox images
+    # built while it is set carry them; nothing comes from the host's store.
+    trusted_ca_bundle: str = ""
+
+    def effective_egress_port(self, api_port: int) -> int:
+        """DefenseClaw egress proxy port; 0 means ``api_port + 2``."""
+        if self.egress_port > 0:
+            return self.egress_port
+        return (api_port if api_port > 0 else 18970) + 2
+
+
+@dataclass
+class SandboxBoxDecisionLogConfig:
+    allows: bool = False
+
+
+@dataclass
+class SandboxBoxConfig:
+    """Preview Strands Box settings in a config_version 10 sandbox block."""
+
+    binary: str = ""
+    data_dir: str = ""
+    decision_log: SandboxBoxDecisionLogConfig = field(default_factory=SandboxBoxDecisionLogConfig)
+
+
+@dataclass
+class SandboxConfig:
+    """The sandbox integration (``sandbox:``; ``openshell:`` before
+    config_version 10, which the loader maps in memory).
+
+    Mirrors ``SandboxConfig`` in internal/config/openshell.go: the keys every
+    backend reads, plus ``openshell`` for the OpenShell-only keys. Keys the
+    sandbox policy pack governs (``profile``, ``yolo``, ``workdir.mode``,
+    upload caps, egress lists, ``mcp.import``) stay empty unless the operator
+    sets them, so they inherit the pack. The legacy openshell-sandbox (0.0.x)
     sub-keys ``policy_dir``, ``version``, ``auto_pair``, ``host_networking``,
     ``mode`` and ``sandbox_home`` are accepted and ignored (the v8 save only
     writes modeled fields that changed, so they stay on disk untouched; the
@@ -2377,10 +2451,10 @@ class OpenShellConfig:
     """
 
     enabled: bool = False
-    binary: str = "openshell"
-    gateway: OpenShellGatewayConfig = field(default_factory=OpenShellGatewayConfig)
+    # The backend new sandboxes use (sandbox_backends; --backend overrides
+    # it). A config_version 9 file has none: it is OpenShell.
+    backend: str = "openshell"
     ingress_port: int = 0
-    egress_port: int = 0
     pack: str = ""
     pack_dir: str = ""
     profile: str = ""
@@ -2388,37 +2462,23 @@ class OpenShellConfig:
     # The model credential a run shares (``sandbox run --llm``'s default,
     # which the shell wrappers, the TUI and the macOS app take too).
     llm: str = "auto"
-    # Keep the sandbox of a foreground one-prompt run (``sandbox run --keep``);
-    # by default it goes when nothing is left in it to bring back or undo.
-    keep_headless: bool = False
-    workdir: OpenShellWorkdirConfig = field(default_factory=OpenShellWorkdirConfig)
-    egress: OpenShellEgressConfig = field(default_factory=OpenShellEgressConfig)
-    image: OpenShellImageConfig = field(default_factory=OpenShellImageConfig)
-    approvals: OpenShellApprovalsConfig = field(default_factory=OpenShellApprovalsConfig)
-    vault: OpenShellVaultConfig = field(default_factory=OpenShellVaultConfig)
-    resources: OpenShellResourcesConfig = field(default_factory=OpenShellResourcesConfig)
+    workdir: SandboxWorkdirConfig = field(default_factory=SandboxWorkdirConfig)
+    egress: SandboxEgressConfig = field(default_factory=SandboxEgressConfig)
+    approvals: SandboxApprovalsConfig = field(default_factory=SandboxApprovalsConfig)
+    vault: SandboxVaultConfig = field(default_factory=SandboxVaultConfig)
+    resources: SandboxResourcesConfig = field(default_factory=SandboxResourcesConfig)
     harnesses: list[str] = field(default_factory=list)
     wrappers: list[str] = field(default_factory=list)
-    mcp: OpenShellMCPConfig = field(default_factory=OpenShellMCPConfig)
-    upstream_telemetry: bool = False
-    token_delivery: str = "provider"
-    # A PEM file of CA certificates sandboxes trust besides the image's public
-    # roots (a TLS-inspecting proxy's root): absolute or "~/...". Sandbox images
-    # built while it is set carry them; nothing comes from the host's store.
-    trusted_ca_bundle: str = ""
+    mcp: SandboxMCPConfig = field(default_factory=SandboxMCPConfig)
     admin: SandboxAdminConfig = field(default_factory=SandboxAdminConfig)
+    openshell: SandboxOpenShellConfig = field(default_factory=SandboxOpenShellConfig)
+    box: SandboxBoxConfig = field(default_factory=SandboxBoxConfig)
 
     def effective_ingress_port(self, api_port: int) -> int:
         """Sandbox hook ingress port; 0 means ``api_port + 1``."""
         if self.ingress_port > 0:
             return self.ingress_port
         return (api_port if api_port > 0 else 18970) + 1
-
-    def effective_egress_port(self, api_port: int) -> int:
-        """DefenseClaw egress proxy port; 0 means ``api_port + 2``."""
-        if self.egress_port > 0:
-            return self.egress_port
-        return (api_port if api_port > 0 else 18970) + 2
 
 
 def api_bind_host(cfg: Any) -> str:
@@ -3217,7 +3277,7 @@ class GuardrailProfile:
     rules: GuardrailRulesConfig | None = None
     block_message: str = ""
     connectors: dict[str, PerConnectorGuardrailConfig] = field(default_factory=dict)
-    # Tightens openshell.admin for subjects of this profile; None adds nothing.
+    # Tightens sandbox.admin for subjects of this profile; None adds nothing.
     sandbox: SandboxAdminConfig | None = None
     # Tightens routing.admin for subjects of this profile (Go
     # RoutingPolicyConfig); kept as a mapping, None adds nothing.
@@ -3696,11 +3756,11 @@ class GuardrailConfig:
         scope = (self.judge.intent_scope or "").strip().lower()
         if scope not in ("", "shadow", "off"):
             # Same refusal as the gateway loader (JudgeConfig.ValidateIntentScope):
-            # the task-scope lane is shadow-only in 1.0.10.
+            # the task-scope lane is shadow-only.
             if scope == "alert":
                 raise ValueError(
-                    "guardrail.judge.intent_scope: 'alert' is not available in 1.0.10: the task-scope lane "
-                    "is shadow-only (rel-1-0-10:GAP-0341, GAP-0372, GAP-0363); use shadow or off"
+                    "guardrail.judge.intent_scope: 'alert' is not available: the task-scope lane "
+                    "is shadow-only; use shadow or off"
                 )
             raise ValueError(f"guardrail.judge.intent_scope: unknown value {self.judge.intent_scope!r} (shadow or off)")
         _validate_guardrail_level("guardrail.block_at", self.block_at)
@@ -3788,7 +3848,7 @@ def validate_guardrail_profiles(gc: GuardrailConfig) -> None:
 
 # --- Sandbox floors ---------------------------------------------------------
 #
-# openshell.admin is the organization floor and guardrail.profiles.<p>.sandbox
+# sandbox.admin is the organization floor and guardrail.profiles.<p>.sandbox
 # tightens it (Go TightenSandboxAdmin). validate_sandbox_floors mirrors the Go
 # loader's refusals of the managed floor keys message for message (the shared
 # corpus internal/config/testdata/sandbox_floor_cases.yaml pins both). It reads
@@ -4045,8 +4105,8 @@ def _sandbox_runtime_keys_error(section: Mapping[str, Any], prefix: str) -> str 
     if isinstance(runtimes, list) and not runtimes:
         return f"{prefix}.runtimes: an empty list is refused; leave the key out for no constraint"
     for index, name in enumerate(runtimes if isinstance(runtimes, list) else []):
-        if name not in ("openshell", "substrate"):
-            return f"{prefix}.runtimes[{index}]: {_go_quote(name)} must be openshell or substrate"
+        if name not in ("openshell", "box", "substrate"):
+            return f"{prefix}.runtimes[{index}]: {_go_quote(name)} must be openshell, box, or substrate"
     for key, allowed in (
         ("sandbox_class", ("gvisor", "microvm")),
         ("unattended_asks", ("deny", "queue")),
@@ -4141,7 +4201,7 @@ def _sandbox_ask_keys_error(section: Mapping[str, Any], prefix: str) -> str | No
 
 
 def _sandbox_host_scope_error(admin: Mapping[str, Any]) -> str | None:
-    """openshell.admin refuses the Agent Substrate keys (Go hostScopeError)."""
+    """sandbox.admin refuses the Agent Substrate keys (Go hostScopeError)."""
     for key in _SANDBOX_SUBSTRATE_ONLY_KEYS:
         if admin.get(key) not in (None, ""):
             return (
@@ -4330,8 +4390,8 @@ def _sandbox_tighten_error(base: Mapping[str, Any], overlay: Mapping[str, Any]) 
 
     def intersection_error(key: str, noun: str, left: list[Any], right: list[Any]) -> str:
         return (
-            f"sandbox: combined with openshell.admin, {key} [{', '.join(str(v) for v in right)}] leaves no {noun} "
-            f"(openshell.admin allows [{', '.join(str(v) for v in left)}])"
+            f"sandbox: combined with sandbox.admin, {key} [{', '.join(str(v) for v in right)}] leaves no {noun} "
+            f"(sandbox.admin allows [{', '.join(str(v) for v in left)}])"
         )
 
     pack, pin = str(overlay.get("required_pack") or "").strip(), str(overlay.get("required_pack_digest") or "")
@@ -4339,7 +4399,7 @@ def _sandbox_tighten_error(base: Mapping[str, Any], overlay: Mapping[str, Any]) 
     same_pack = _sandbox_pack_key(pack) == _sandbox_pack_key(base.get("required_pack"))
     if pack and pin and base_pin and pin != base_pin and same_pack:
         return (
-            f"sandbox: combined with openshell.admin, required_pack_digest {pin} contradicts {base_pin} "
+            f"sandbox: combined with sandbox.admin, required_pack_digest {pin} contradicts {base_pin} "
             f"for the same pack {_go_quote(pack)}: no pack content matches both"
         )
     harnesses_base, harnesses = base.get("allowed_harnesses"), overlay.get("allowed_harnesses")
@@ -4364,7 +4424,7 @@ def _sandbox_tighten_error(base: Mapping[str, Any], overlay: Mapping[str, Any]) 
     required = _sandbox_union(base.get("required_for") or [], overlay.get("required_for") or [])
     if (base.get("allowed") is False or overlay.get("allowed") is False) and required:
         return (
-            f"sandbox: combined with openshell.admin, allowed: false contradicts required_for [{', '.join(required)}]: "
+            f"sandbox: combined with sandbox.admin, allowed: false contradicts required_for [{', '.join(required)}]: "
             "a required agent could not run anywhere"
         )
     if isinstance(harnesses_base, list) and isinstance(harnesses, list):
@@ -4377,7 +4437,7 @@ def _sandbox_tighten_error(base: Mapping[str, Any], overlay: Mapping[str, Any]) 
         outside = _sandbox_connectors_outside(_sandbox_canonical_names(required), allowed)
         if outside:
             return (
-                f"sandbox: combined with openshell.admin, required_for [{', '.join(outside)}] is outside "
+                f"sandbox: combined with sandbox.admin, required_for [{', '.join(outside)}] is outside "
                 f"allowed_harnesses [{', '.join(allowed)}]: a required agent could not run anywhere"
             )
     return None
@@ -4386,15 +4446,16 @@ def _sandbox_tighten_error(base: Mapping[str, Any], overlay: Mapping[str, Any]) 
 def validate_sandbox_floors(raw: Mapping[str, Any] | None) -> None:
     """Refuse what the Go loader refuses in the sandbox floors of a raw
     document: every profile ``sandbox`` section (alone and combined with
-    ``openshell.admin``), then ``openshell.admin``'s managed keys, and both
+    ``sandbox.admin``), then ``sandbox.admin``'s managed keys, and both
     under the Secure Client integration. Raises :class:`ValueError` with the
     Go message after its ``config: `` prefix."""
     from defenseclaw import config_writer
 
     if not isinstance(raw, Mapping):
         return
-    openshell = raw.get("openshell") if isinstance(raw.get("openshell"), Mapping) else {}
-    admin = openshell.get("admin") if isinstance(openshell.get("admin"), Mapping) else {}
+    view = sandbox_keys.sandbox_view(raw)
+    sandbox = view.get("sandbox") if isinstance(view.get("sandbox"), Mapping) else {}
+    admin = sandbox.get("admin") if isinstance(sandbox.get("admin"), Mapping) else {}
     guardrail = raw.get("guardrail") if isinstance(raw.get("guardrail"), Mapping) else {}
     profiles = guardrail.get("profiles") if isinstance(guardrail.get("profiles"), Mapping) else {}
     sections = {
@@ -5071,7 +5132,7 @@ class SubstrateConfig:
     self_service_secrets: SubstrateSelfServiceSecretsConfig = field(default_factory=SubstrateSelfServiceSecretsConfig)
     secret_templates: list[SubstrateSecretTemplate] = field(default_factory=list)
     allow_passthrough_for: list[str] = field(default_factory=list)
-    admin: OpenShellAdminConfig = field(default_factory=OpenShellAdminConfig)
+    admin: SandboxAdminConfig = field(default_factory=SandboxAdminConfig)
     bundles: SubstrateBundlesConfig = field(default_factory=SubstrateBundlesConfig)
     activity: SubstrateActivityConfig = field(default_factory=SubstrateActivityConfig)
     skills: SubstrateSkillsConfig = field(default_factory=SubstrateSkillsConfig)
@@ -5214,9 +5275,10 @@ def runtime_plane_c_selected(runtime: Any) -> bool:
     return not planes or "c" in planes
 
 
-# enterprise.tetragon: how the managed Linux sensor helper uses the Tetragon
-# the host already runs. Python has no enterprise mirror (only the lifecycle
-# acts on the block), so these read it as config.yaml writes it, for
+# enterprise.tetragon (the old name of enterprise.kernel, below): how the
+# managed Linux sensor helper uses the Tetragon the host already runs. Python
+# has no enterprise mirror (only the lifecycle acts on the block), so these
+# read it as config.yaml writes it, for
 # `config get --effective`. They mirror Go's
 # EnterpriseTetragonConfig.Effective and Config.TetragonMode.
 TETRAGON_DEFAULTS: dict[str, str] = {
@@ -5275,20 +5337,144 @@ def effective_tetragon(
     ``enforce``, and ``customer_events`` when the mode is ``off`` (no event
     stream). The caps that need the helper's own state (a stale ack, the
     Tetragon version) are reported by
-    ``sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon verify``.
+    ``sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel verify``.
     """
-    written = tetragon_block(document)
+    # The old name and enterprise.kernel are one block: a config that writes
+    # only enterprise.kernel runs those values, so this view shows them too.
+    block, key = kernel_block(document)
+    return _effective_kernel_block(block, key, deployment_mode=deployment_mode, runtime=runtime, os_name=os_name)
+
+
+# enterprise.kernel: the new name of enterprise.tetragon (accepted until
+# 1.2.0), plus backend. They mirror Go's EnterpriseConfig.KernelBlock and
+# EnterpriseKernelConfig.Effective.
+KERNEL_BACKENDS = ("auto", "tetragon", "shirudo", "native")
+
+# The opt-in kernel controls (Preview), by family, as Go's kernel.Expand reads
+# enterprise.kernel.controls. policies/kernel/optin/linux/controls.yaml is the
+# source; a CLI test keeps this table equal to it.
+KERNEL_OPTIN_FAMILIES: dict[str, tuple[str, ...]] = {
+    "kernel.agent_hook_config_write": ("kernel.agent_hook_config_write",),
+    "kernel.credential_file_read": (
+        "kernel.credential_file_read.aws_config",
+        "kernel.credential_file_read.aws_credentials",
+        "kernel.credential_file_read.azure",
+        "kernel.credential_file_read.docker",
+        "kernel.credential_file_read.gcloud",
+        "kernel.credential_file_read.kube",
+    ),
+}
+
+
+def expand_kernel_controls(names: list[Any]) -> list[str]:
+    """The sorted opt-in control ids ``names`` turn on: a family name or an id,
+    any case, repeats folded. Raises ValueError naming an unknown entry, as Go's
+    loader refuses it."""
+    ids = {control for family in KERNEL_OPTIN_FAMILIES.values() for control in family}
+    out: set[str] = set()
+    for item in names:
+        name = _tetragon_text(item).lower() if item is not None else ""
+        if not name:
+            continue
+        if name in KERNEL_OPTIN_FAMILIES:
+            out.update(KERNEL_OPTIN_FAMILIES[name])
+        elif name in ids:
+            out.add(name)
+        else:
+            raise ValueError(f"enterprise.kernel.controls: {name!r} is not an opt-in kernel control or family")
+    return sorted(out)
+
+
+_TETRAGON_KEYS = ("mode", "burn_in", "enforce_ack", "customer_events")
+_KERNEL_KEYS = (*_TETRAGON_KEYS, "backend", "controls")
+
+
+def _kernel_block_written(block: dict[str, Any], keys: tuple[str, ...]) -> bool:
+    """Whether a block sets any of ``keys``, as Go's tetragonEmpty and
+    kernelEmpty read it: a key written as an empty string (or an empty ack or
+    controls list) is not, and neither is a key the block does not have."""
+    for key, value in block.items():
+        if key not in keys or value is None:
+            continue
+        if key == "enforce_ack":
+            if _tetragon_acks(value):
+                return True
+        elif key == "controls":
+            if (value if isinstance(value, list) else [value]):
+                return True
+        elif _tetragon_text(value):
+            return True
+    return False
+
+
+def kernel_block(document: Any) -> tuple[dict[str, Any], str]:
+    """The kernel block the managed sensor helper runs, and the key it is read
+    from: ``enterprise.kernel``, or ``enterprise.tetragon`` (its old name)
+    when only that one is written. A document that writes both is refused,
+    as the Go loader refuses it."""
+    enterprise = document.get("enterprise") if isinstance(document, dict) else None
+    kernel = enterprise.get("kernel") if isinstance(enterprise, dict) else None
+    kernel = dict(kernel) if isinstance(kernel, dict) else {}
+    old = tetragon_block(document)
+    kernel_written = _kernel_block_written(kernel, _KERNEL_KEYS)
+    old_written = _kernel_block_written(old, _TETRAGON_KEYS)
+    if old_written and not kernel_written:
+        return old, "tetragon"
+    if kernel_written and old_written:
+        raise ValueError(
+            "enterprise.kernel and enterprise.tetragon are both set; enterprise.tetragon is the old name of "
+            "enterprise.kernel (accepted until 1.2.0): move its keys into enterprise.kernel and remove it"
+        )
+    return kernel, "kernel"
+
+
+def effective_kernel(
+    document: Any,
+    *,
+    deployment_mode: str,
+    runtime: Any,
+    os_name: str,
+) -> dict[str, tuple[str, str]]:
+    """Each ``enterprise.kernel`` key as the managed sensor helper runs it,
+    with its source, read from ``enterprise.kernel`` or its old name
+    ``enterprise.tetragon`` (which has no backend: auto). Caps as
+    :func:`effective_tetragon`. Raises ValueError when both blocks are set."""
+    block, key = kernel_block(document)
+    view = _effective_kernel_block(block, key, deployment_mode=deployment_mode, runtime=runtime, os_name=os_name)
+    backend = block.get("backend") if key == "kernel" else None
+    if backend is None:
+        view["backend"] = ("auto", "builtin")
+    else:
+        text = _tetragon_text(backend).lower()
+        view["backend"] = (text if text in KERNEL_BACKENDS else "auto", f"config:enterprise.{key}.backend")
+    controls = block.get("controls") if key == "kernel" else None
+    if not controls:
+        view["controls"] = ([], "builtin (no opt-in control)")
+    else:
+        names = expand_kernel_controls(controls if isinstance(controls, list) else [controls])
+        view["controls"] = (names, "config:enterprise.kernel.controls (Preview; changes the kernel_policy digest)")
+    return view
+
+
+def _effective_kernel_block(
+    written: dict[str, Any],
+    key_name: str,
+    *,
+    deployment_mode: str,
+    runtime: Any,
+    os_name: str,
+) -> dict[str, tuple[str, str]]:
     view: dict[str, tuple[Any, str]] = {}
     for key, default in TETRAGON_DEFAULTS.items():
         value = written.get(key)
         if value is None:
             view[key] = (default, "builtin")
         elif key == "enforce_ack":
-            view[key] = (_tetragon_acks(value), f"config:enterprise.tetragon.{key}")
+            view[key] = (_tetragon_acks(value), f"config:enterprise.{key_name}.{key}")
         elif key == "customer_events":
-            view[key] = (_tetragon_text(value).lower(), f"config:enterprise.tetragon.{key}")
+            view[key] = (_tetragon_text(value).lower(), f"config:enterprise.{key_name}.{key}")
         else:
-            view[key] = (_tetragon_text(value), f"config:enterprise.tetragon.{key}")
+            view[key] = (_tetragon_text(value), f"config:enterprise.{key_name}.{key}")
     mode, source = view["mode"]
     mode = mode.lower()
     managed = _is_managed_enterprise_mode(os.environ.get(DEPLOYMENT_MODE_ENV)) or _is_managed_enterprise_mode(
@@ -5296,7 +5482,7 @@ def effective_tetragon(
     )
     cap = ""
     if os_name != "linux":
-        cap = "macOS and Windows ignore enterprise.tetragon"
+        cap = f"macOS and Windows ignore enterprise.{key_name}"
     elif not managed:
         cap = "only the managed Linux sensor helper uses Tetragon"
     elif not runtime_plane_c_selected(runtime):
@@ -5558,7 +5744,8 @@ class Config:
     inspect_llm: InspectLLMConfig = field(default_factory=InspectLLMConfig)
     cisco_ai_defense: CiscoAIDefenseConfig = field(default_factory=CiscoAIDefenseConfig)
     scanners: ScannersConfig = field(default_factory=ScannersConfig)
-    openshell: OpenShellConfig = field(default_factory=OpenShellConfig)
+    # sandbox: (openshell: before config_version 10, mapped at load).
+    sandbox: SandboxConfig = field(default_factory=SandboxConfig)
     watch: WatchConfig = field(default_factory=WatchConfig)
     firewall: FirewallConfig = field(default_factory=FirewallConfig)
     guardrail: GuardrailConfig = field(default_factory=GuardrailConfig)
@@ -5600,7 +5787,8 @@ class Config:
     update: UpdateConfig = field(default_factory=UpdateConfig)
     # The unified decision model (decision_model:); off by default.
     decision_model: DecisionModelConfig = field(default_factory=DecisionModelConfig)
-    # enterprise.openshell as loaded. Load only: Python never writes the
+    # enterprise.sandbox.openshell as loaded (config_version 9: enterprise.openshell).
+    # Load only: Python never writes the
     # enterprise block (the lifecycle owns it), so saves leave it alone.
     enterprise_openshell: EnterpriseOpenShellConfig = field(
         default_factory=EnterpriseOpenShellConfig, repr=False, compare=False
@@ -5754,14 +5942,14 @@ class Config:
 
         Mirrors ``Config.PolicyConnectors`` in internal/config/openshell.go:
         :meth:`active_connectors` plus every harness enabled for OpenShell
-        sandboxes (``openshell.harnesses``), which can run in a sandbox without
+        sandboxes (``sandbox.harnesses``), which can run in a sandbox without
         being installed on the host. Normalized, deduplicated and sorted. Use
         it for rule packs and hook config only; roster, status and inventory
         surfaces keep using :meth:`active_connectors`.
         """
         names = set(self.active_connectors())
-        openshell = getattr(self, "openshell", None)
-        for harness in getattr(openshell, "harnesses", None) or []:
+        sandbox = getattr(self, "sandbox", None)
+        for harness in getattr(sandbox, "harnesses", None) or []:
             if str(harness).strip():
                 names.add(connector_paths.normalize(str(harness)))
         return sorted(names)
@@ -6120,7 +6308,7 @@ class Config:
             written = dataclass_data.setdefault("admission", {}).setdefault("mcp", {}).setdefault("actions", {})
             written[parts[-1]] = value
         if self._source_config_version == 0:
-            self._source_config_version = CURRENT_CONFIG_VERSION
+            self._source_config_version = new_config_version()
         self._loaded_v8_modeled_snapshot = copy.deepcopy(dataclass_data)
         return result
 
@@ -6135,7 +6323,7 @@ class Config:
             # canonical defaults as its structural baseline so explicit
             # caller choices are persisted while removed v7 fields remain
             # excluded. Existing unversioned/v7 files still fail closed below.
-            version = CURRENT_CONFIG_VERSION
+            version = new_config_version()
             baseline = _config_to_dict(default_config())
         if not is_current_schema(version):
             raise ConfigVersionError(
@@ -6143,6 +6331,11 @@ class Config:
                 " — run 'defenseclaw migrate' first."
             )
         existing = _existing_document_for_save(path, current)
+        on_disk = sandbox_keys.document_config_version(existing)
+        if on_disk >= CONFIG_VERSION_V9 and on_disk != version and is_current_schema(on_disk):
+            # config.yaml was migrated (or moved back) since this Config was
+            # loaded: the save keeps the shape the file has now.
+            version = on_disk
         # Lists are replaced as a unit by the modeled delta. If another
         # process changed registry sources after this Config was loaded, a
         # whole-list save would silently discard that process's source.
@@ -6162,6 +6355,11 @@ class Config:
         # rename to the on-disk document so any save persists it.
         legacy_connector.migrate_raw_config(existing, path)
         _drop_retired_connector_settings(existing, path)
+        if version < sandbox_keys.CONFIG_VERSION_V10:
+            # The model is the config_version 10 shape; a v9 file keeps its
+            # openshell: block (Go configwrite sandboxChangePath).
+            dataclass_data = sandbox_keys.map_sandbox_document_to_v9(dataclass_data)
+            baseline = sandbox_keys.map_sandbox_document_to_v9(baseline)
         merged = _merge_v8_modeled_changes(
             existing,
             dataclass_data,
@@ -6180,9 +6378,9 @@ class Config:
             acp_document["default_profile"] = self.acp.default_profile
         if version >= CONFIG_VERSION_V9:
             _project_v9_modeled_keys(merged)
-            openshell = merged.get("openshell")
-            if isinstance(openshell, dict):
-                openshell.pop("middleware", None)
+            section = merged.get(sandbox_keys.sandbox_section_key(merged))
+            if isinstance(section, dict):
+                section.pop("middleware", None)
         return merged
 
 
@@ -6220,7 +6418,7 @@ def write_config_yaml_secure(path: str, data: dict[str, Any], *, actor: str | No
         document = data
         if not current.strip() and "config_version" not in document:
             # A writer creating config.yaml writes a current-schema document.
-            document = {"config_version": CURRENT_CONFIG_VERSION, **document}
+            document = {"config_version": new_config_version(), **document}
             document.setdefault("observability", {})
         candidate = config_writer.render_document(current, document, source_name)
         return candidate, config_writer.diff_documents(current, candidate)
@@ -6523,7 +6721,7 @@ def _config_to_dict(cfg: Config) -> dict[str, Any]:
         sources = registries.get("sources") or []
         if not sources:
             d.pop("registries", None)
-    _serialize_openshell(d)
+    _serialize_sandbox(d)
     _serialize_substrate(cfg, d)
     _serialize_routing(d)
     return d
@@ -9083,51 +9281,51 @@ def _openshell_int_list(value: Any) -> list[int]:
     return out
 
 
-def _merge_openshell_resources(raw: Any) -> OpenShellResourcesConfig:
+def _merge_openshell_resources(raw: Any) -> SandboxResourcesConfig:
     raw = _openshell_mapping(raw)
-    return OpenShellResourcesConfig(
+    return SandboxResourcesConfig(
         cpu=_openshell_str(raw.get("cpu")),
         memory=_openshell_str(raw.get("memory")),
     )
 
 
-def _merge_openshell_undo_ignored(raw: Any) -> OpenShellUndoIgnoredConfig:
-    """``openshell.workdir.undo_ignored`` with the Go loader defaults for absent keys."""
+def _merge_openshell_undo_ignored(raw: Any) -> SandboxUndoIgnoredConfig:
+    """``sandbox.workdir.undo_ignored`` with the Go loader defaults for absent keys."""
     raw = _openshell_mapping(raw)
     dirs = raw.get("dirs")
-    return OpenShellUndoIgnoredConfig(
+    return SandboxUndoIgnoredConfig(
         enabled=_coerce_bool(raw.get("enabled", False)),
         max_mb=_openshell_int(raw.get("max_mb"), OPENSHELL_UNDO_IGNORED_MAX_MB),
         dirs=_openshell_str_list(dirs) if dirs is not None else list(OPENSHELL_UNDO_IGNORED_DIRS),
     )
 
 
-def _merge_openshell(raw: dict[str, Any] | None, data_dir: str = "") -> OpenShellConfig:
-    """Build :class:`OpenShellConfig` from the raw ``openshell:`` mapping.
+def _merge_sandbox(raw: dict[str, Any] | None, data_dir: str = "") -> SandboxConfig:
+    """Build :class:`SandboxConfig` from the raw ``sandbox:`` mapping in the
+    config_version 10 shape (the loader maps an older ``openshell:`` block
+    first, :func:`defenseclaw.sandbox_keys.sandbox_view`).
 
     Loader defaults mirror ``setDefaults`` in internal/config/config.go. The
     legacy sub-keys ``policy_dir``, ``version``, ``auto_pair`` and
     ``host_networking`` are accepted by the schema and deliberately ignored.
     """
     raw = _openshell_mapping(raw)
+    backend = _openshell_mapping(raw.get("openshell"))
+    box = _openshell_mapping(raw.get("box"))
+    box_decision_log = _openshell_mapping(box.get("decision_log"))
     pack_dir_default = os.path.join(data_dir, "policies", "sandbox") if data_dir else ""
-    gateway = _openshell_mapping(raw.get("gateway"))
+    gateway = _openshell_mapping(backend.get("gateway"))
     workdir = _openshell_mapping(raw.get("workdir"))
     egress = _openshell_mapping(raw.get("egress"))
-    image = _openshell_mapping(raw.get("image"))
+    image = _openshell_mapping(backend.get("image"))
     approvals = _openshell_mapping(raw.get("approvals"))
     vault_raw = _openshell_mapping(raw.get("vault"))
     mcp = _openshell_mapping(raw.get("mcp"))
     harness_versions = _openshell_mapping(image.get("harness_versions"))
-    return OpenShellConfig(
+    return SandboxConfig(
         enabled=_coerce_bool(raw.get("enabled", False)),
-        binary=_openshell_str(raw.get("binary")) or "openshell",
-        gateway=OpenShellGatewayConfig(
-            name=_openshell_str(gateway.get("name")),
-            workspace=_openshell_str(gateway.get("workspace")),
-        ),
+        backend=_openshell_str(raw.get("backend")) or "openshell",
         ingress_port=_openshell_int(raw.get("ingress_port")),
-        egress_port=_openshell_int(raw.get("egress_port")),
         pack=_openshell_str(raw.get("pack")),
         # Only an absent key takes the default: an explicit empty pack_dir
         # means no custom packs, as in Go.
@@ -9135,9 +9333,7 @@ def _merge_openshell(raw: dict[str, Any] | None, data_dir: str = "") -> OpenShel
         profile=_openshell_str(raw.get("profile")),
         yolo=_openshell_optional_bool(raw.get("yolo")),
         llm=_openshell_str(raw.get("llm")) or "auto",
-        keep_headless=_coerce_bool(raw.get("keep_headless", False)),
-        trusted_ca_bundle=_openshell_str(raw.get("trusted_ca_bundle")),
-        workdir=OpenShellWorkdirConfig(
+        workdir=SandboxWorkdirConfig(
             mode=_openshell_str(workdir.get("mode")),
             masks=_openshell_str_list(workdir.get("masks")),
             unmask=_openshell_str_list(workdir.get("unmask")),
@@ -9146,7 +9342,7 @@ def _merge_openshell(raw: dict[str, Any] | None, data_dir: str = "") -> OpenShel
             on_exit=_openshell_str(workdir.get("on_exit")) or "ask",
             undo_ignored=_merge_openshell_undo_ignored(workdir.get("undo_ignored")),
         ),
-        egress=OpenShellEgressConfig(
+        egress=SandboxEgressConfig(
             block=_openshell_str_list(egress.get("block")),
             allow=_openshell_str_list(egress.get("allow")),
             ports=_openshell_int_list(egress.get("ports")),
@@ -9155,27 +9351,44 @@ def _merge_openshell(raw: dict[str, Any] | None, data_dir: str = "") -> OpenShel
             feed=_openshell_str(egress.get("feed")),
             unblocked=_openshell_str_list(egress.get("unblocked")),
         ),
-        image=OpenShellImageConfig(
-            base=_openshell_str(image.get("base")),
-            harness_versions={str(k): str(v) for k, v in harness_versions.items() if v is not None},
-        ),
-        approvals=OpenShellApprovalsConfig(
+        approvals=SandboxApprovalsConfig(
             debounce_ms=_openshell_int(approvals.get("debounce_ms"), 3000),
             agent_proposals=_openshell_optional_bool(approvals.get("agent_proposals")),
         ),
-        vault=OpenShellVaultConfig(
+        vault=SandboxVaultConfig(
             auto_capture=_openshell_optional_bool(vault_raw.get("auto_capture")),
         ),
         resources=_merge_openshell_resources(raw.get("resources")),
         harnesses=_openshell_str_list(raw.get("harnesses")),
         wrappers=_openshell_str_list(raw.get("wrappers")),
-        mcp=OpenShellMCPConfig(
+        mcp=SandboxMCPConfig(
             import_=_openshell_optional_bool(mcp.get("import")),
             host_ports=_openshell_int_list(mcp.get("host_ports")),
         ),
-        upstream_telemetry=_coerce_bool(raw.get("upstream_telemetry", False)),
-        token_delivery=_openshell_str(raw.get("token_delivery")) or "provider",
         admin=_merge_openshell_admin(raw.get("admin")),
+        openshell=SandboxOpenShellConfig(
+            binary=_openshell_str(backend.get("binary")) or "openshell",
+            gateway=OpenShellGatewayConfig(
+                name=_openshell_str(gateway.get("name")),
+                workspace=_openshell_str(gateway.get("workspace")),
+            ),
+            egress_port=_openshell_int(backend.get("egress_port")),
+            keep_headless=_coerce_bool(backend.get("keep_headless", False)),
+            image=OpenShellImageConfig(
+                base=_openshell_str(image.get("base")),
+                harness_versions={str(k): str(v) for k, v in harness_versions.items() if v is not None},
+            ),
+            upstream_telemetry=_coerce_bool(backend.get("upstream_telemetry", False)),
+            token_delivery=_openshell_str(backend.get("token_delivery")) or "provider",
+            trusted_ca_bundle=_openshell_str(backend.get("trusted_ca_bundle")),
+        ),
+        box=SandboxBoxConfig(
+            binary=_openshell_str(box.get("binary")),
+            data_dir=_openshell_str(box.get("data_dir")),
+            decision_log=SandboxBoxDecisionLogConfig(
+                allows=_coerce_bool(box_decision_log.get("allows", False)),
+            ),
+        ),
     )
 
 
@@ -9188,7 +9401,7 @@ def _openshell_optional_str_list(value: Any) -> list[str] | None:
 
 
 def _merge_openshell_admin(raw: Any) -> SandboxAdminConfig:
-    """Parse ``openshell.admin`` or a profile's ``sandbox`` section (one type,
+    """Parse ``sandbox.admin`` or a profile's ``sandbox`` section (one type,
     as Go ``SandboxAdminConfig``)."""
     admin = _openshell_mapping(raw)
     return SandboxAdminConfig(
@@ -9255,8 +9468,9 @@ def _sandbox_url_rules(value: Any) -> list[dict[str, Any]] | None:
 
 
 def _merge_enterprise_openshell(raw: Any) -> EnterpriseOpenShellConfig:
-    """Parse ``enterprise.openshell`` (load only; Go validates it)."""
-    section = _openshell_mapping(_openshell_mapping(raw).get("openshell"))
+    """Parse ``enterprise.sandbox.openshell`` from the ``enterprise:`` mapping in
+    the config_version 10 shape (load only; Go validates it)."""
+    section = _openshell_mapping(_openshell_mapping(_openshell_mapping(raw).get("sandbox")).get("openshell"))
     return EnterpriseOpenShellConfig(driver=_openshell_str(section.get("driver")))
 
 
@@ -9337,15 +9551,19 @@ def _validate_enterprise_cowork_vm_sensor(raw: Mapping[str, Any]) -> None:
         raise ValueError(f"{prefix} arguments must match Anthropic's 1..256-byte ASCII format")
 
 
-def _serialize_openshell(d: dict[str, Any]) -> None:
+def _serialize_sandbox(d: dict[str, Any]) -> None:
     """Restore YAML key names the dataclass cannot spell (``mcp.import``)."""
-    openshell = d.get("openshell")
-    if not isinstance(openshell, dict):
+    sandbox = d.get("sandbox")
+    if not isinstance(sandbox, dict):
         return
-    mcp = openshell.get("mcp")
+    # An untouched Box dataclass must not add a v10-only block to a v9
+    # save. Explicit Box values remain and the version-aware writer refuses
+    # them until config migrate has run.
+    _prune_v9_block(sandbox, "box", drop_false=True)
+    mcp = sandbox.get("mcp")
     if isinstance(mcp, dict) and "import_" in mcp:
         mcp["import"] = mcp.pop("import_")
-    admin = openshell.get("admin")
+    admin = sandbox.get("admin")
     if isinstance(admin, dict):
         _strip_empty_keys(admin, _OPENSHELL_ADMIN_FLOOR_KEYS)
 
@@ -9689,8 +9907,8 @@ def _drop_retired_connector_settings(
     guardrail = child(raw, "guardrail")
     application = child(raw, "application_protection")
     observability = child(raw, "observability")
-    openshell = child(raw, "openshell")
-    admin = child(openshell, "admin")
+    sandbox = child(raw, sandbox_keys.sandbox_section_key(raw))
+    admin = child(sandbox, "admin")
 
     for mapping in (
         child(guardrail, "connectors"),
@@ -9706,8 +9924,8 @@ def _drop_retired_connector_settings(
     drop_names(application, "exclude_connectors")
     if drop_names(application, "include_connectors"):
         application["enabled"] = False
-    if drop_names(openshell, "harnesses"):
-        openshell["enabled"] = False
+    if drop_names(sandbox, "harnesses"):
+        sandbox["enabled"] = False
     drop_names(admin, "required_for", omit_empty=True)
     if drop_names(admin, "allowed_harnesses", omit_empty=True):
         admin["allowed"] = False
@@ -9804,6 +10022,10 @@ def load(
         # An unreadable file (root-owned after a sudo run) is not a missing
         # one: never judge the install against built-in defaults (GAP-0398).
         raise ConfigVersionError(_unreadable_config_message(cfg_file, exc)) from exc
+    if parsed_source is not None:
+        from defenseclaw.observability.v8_config import reject_sandbox_version_shape
+
+        reject_sandbox_version_shape(raw, cfg_file)
     _warn_untrusted_managed_config(cfg_file, raw)
     # Move the retired Desktop connector ID to devin before any connector key
     # is normalized or checked for duplicates. The Go loader applies the same
@@ -9818,6 +10040,9 @@ def load(
     ss_raw = scanners_raw.get("skill_scanner", {})
     gw_raw = raw.get("gateway", {})
     source_config_version = _exact_config_version(raw.get("config_version"))
+    # The sandbox blocks in the config_version 10 shape, whatever version the
+    # file is (Go MapLegacySandboxSource); raw itself keeps the file's shape.
+    sandbox_raw = sandbox_keys.sandbox_view(raw)
     # config.yaml stays in the install home; the stores and folders the file
     # leaves out are under the data_dir it names, as the gateway resolves them
     # (GAP-2126: the CLI seeded and read <home>/policies after config set
@@ -9874,7 +10099,7 @@ def load(
             plugin_llm=_merge_llm(scanners_raw.get("plugin_llm")),
             codeguard=scanners_raw.get("codeguard", os.path.join(data_dir, "codeguard-rules")),
         ),
-        openshell=_merge_openshell(raw.get("openshell"), data_dir),
+        sandbox=_merge_sandbox(sandbox_raw.get("sandbox"), data_dir),
         watch=WatchConfig(
             debounce_ms=raw.get("watch", {}).get("debounce_ms", 500),
             auto_block=raw.get("watch", {}).get("auto_block", True),
@@ -9918,7 +10143,7 @@ def load(
         llm_providers=_merge_llm_providers(raw.get("llm_providers")),
         update=_merge_update(raw.get("update")),
         decision_model=_merge_decision_model(raw.get("decision_model")),
-        enterprise_openshell=_merge_enterprise_openshell(raw.get("enterprise")),
+        enterprise_openshell=_merge_enterprise_openshell(sandbox_raw.get("enterprise")),
         enterprise_cowork_vm_sensor=_merge_enterprise_cowork_vm_sensor(raw.get("enterprise")),
         enterprise_profile=str((raw.get("enterprise") or {}).get("profile") or "")
         if isinstance(raw.get("enterprise"), dict)
@@ -10344,14 +10569,15 @@ def prepare_fresh_v8_config(cfg: Config) -> Config:
     """Mark a never-persisted default config as a current-schema source.
 
     Capturing dataclass defaults as the baseline means the first save writes
-    only explicit first-run choices, plus ``config_version`` (the current one,
-    so a fresh install has nothing to migrate) and the canonical
+    only explicit first-run choices, plus ``config_version``
+    (:func:`new_config_version`, so a fresh install has nothing to migrate and
+    an older release's installer still takes it) and the canonical
     ``observability`` block.
     """
 
     if cfg is None or cfg._source_config_version != 0:
         raise ValueError("fresh v8 configuration requires an unversioned default")
-    cfg._source_config_version = CURRENT_CONFIG_VERSION
+    cfg._source_config_version = new_config_version()
     cfg._loaded_v8_modeled_snapshot = copy.deepcopy(_config_to_dict(cfg))
     return cfg
 

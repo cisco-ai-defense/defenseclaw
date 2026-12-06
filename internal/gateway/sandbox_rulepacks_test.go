@@ -51,8 +51,8 @@ func sandboxHarnessConfig(t *testing.T) *config.Config {
 	cfg.Guardrail.Connectors = map[string]config.PerConnectorGuardrailConfig{
 		"claudecode": {RulePackDir: secretRulePackDir(t, "HOST-RULE", "dchost_token")},
 	}
-	cfg.OpenShell.Enabled = true
-	cfg.OpenShell.Harnesses = []string{"codex", "Claude-Code"}
+	cfg.Sandbox.Enabled = true
+	cfg.Sandbox.Harnesses = []string{"codex", "Claude-Code"}
 	return cfg
 }
 
@@ -66,7 +66,7 @@ func TestSandboxHarnessRulePackConnectors(t *testing.T) {
 	}
 
 	for name, edit := range map[string]func(*config.Config){
-		"sandboxes off": func(c *config.Config) { c.OpenShell.Enabled = false },
+		"sandboxes off": func(c *config.Config) { c.Sandbox.Enabled = false },
 		"guardrail off": func(c *config.Config) { c.Guardrail.Enabled = false },
 		// A guardrail.connectors entry makes the harness a host connector,
 		// whose setup owns its pack.
@@ -114,7 +114,7 @@ func TestSandboxHarnessScansWithItsOwnRulePack(t *testing.T) {
 	// Removing the harness retires its entry on the next reload.
 	next := sandboxHarnessConfig(t)
 	next.Guardrail = cfg.Guardrail
-	next.OpenShell.Harnesses = nil
+	next.Sandbox.Harnesses = nil
 	nextCandidate, err := preflightSidecarRulePacks(next)
 	if err != nil {
 		t.Fatalf("preflight without the harness: %v", err)

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	osw "github.com/defenseclaw/defenseclaw/internal/openshell/workspace"
+	osw "github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 )
 
 // shellExec runs the relay's exec requests with /bin/sh in a scratch

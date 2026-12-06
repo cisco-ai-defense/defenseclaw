@@ -392,7 +392,7 @@ func TestConfigV8BlankProfileSelectorNamesThePathOnce(t *testing.T) {
 
 // GAP-0553: a standalone config whose default OpenShell gateway port collides
 // with gateway.api_port was refused only as "configuration could not be
-// compiled safely" at "$". It names enterprise.openshell.gateway_port and the
+// compiled safely" at "$". It names enterprise.sandbox.openshell.gateway_port and the
 // port it collides with, and the same file with the managed API port validates.
 func TestConfigV8ValidateNamesTheOpenShellPortCollision(t *testing.T) {
 	validate := func(apiPort int) (configV8WireFailure, error) {
@@ -580,8 +580,13 @@ observability:
 	if err != nil {
 		t.Fatal(err)
 	}
+	managedPlan, err := config.WithObservabilityV8ManagedMetricTemporality(
+		base.Plan, managed.DeploymentModeManagedEnterprise, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	expected, err := config.WithObservabilityV8ManagedAIDDestination(
-		base.Plan,
+		managedPlan,
 		config.ObservabilityV8ManagedAIDOptions{
 			DeploymentMode: managed.DeploymentModeManagedEnterprise,
 			// Without an enterprise block the host default applies:

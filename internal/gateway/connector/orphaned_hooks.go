@@ -308,5 +308,5 @@ func (c *hookOnlyConnector) orphanedOtherHermesHomes(opts SetupOpts) ([]string, 
 			found = append(found, other)
 		}
 	}
-	return found, nil
+	return append(found, c.orphanedHermesProfileHomes(opts, configPath)...), nil
 }

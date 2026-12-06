@@ -8,6 +8,7 @@ import (
 	"context"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,24 +21,40 @@ import (
 // gap0088Gateway is a standalone managed Linux gateway with a real install
 // watcher listing the servers its hooks report, on store.
 type gap0088Gateway struct {
-	h      *reportedMCPHarness
-	w      *watcher.InstallWatcher
-	cancel context.CancelFunc
-	done   chan struct{}
+	h       *reportedMCPHarness
+	w       *watcher.InstallWatcher
+	sidecar *Sidecar
+	cancel  context.CancelFunc
+	done    chan struct{}
+
+	mu        sync.Mutex
+	lastQuery *watcher.MCPAdmissionQuery
 }
 
 func startGAP0088Gateway(t *testing.T, cfg *config.Config, store *audit.Store, logger *audit.Logger) *gap0088Gateway {
 	t.Helper()
+	sidecar := &Sidecar{}
+	initial := sidecar.publishConfig(cfg)
 	h := &reportedMCPHarness{reported: &hookReportedMCPServers{}}
-	h.api = &APIServer{scannerCfg: cfg, hookMCP: h.reported}
-	w := watcher.New(cfg, nil, nil, store, logger, nil, nil)
+	h.api = &APIServer{scannerCfg: initial, hookMCP: h.reported}
+	// Hook and watcher readers resolve the same snapshot that a reload publishes.
+	h.api.SetConfigRuntime(nil, sidecar.currentConfig)
+	h.api.SetGenerationSource(func() *Generation {
+		return &Generation{Config: sidecar.currentConfig()}
+	})
+	w := watcher.New(initial, nil, nil, store, logger, nil, nil)
+	w.SetConfigSource(sidecar.currentConfig)
 	w.SetMCPServerSource(h.reported.list)
 	w.SetMCPDiscoveryPoll(true)
-	h.api.SetMCPAdmissionStatus(func(connector, server, home, cwd string) watcher.MCPAdmissionStatus {
-		return w.MCPAdmissionStatus(watcher.MCPAdmissionQuery{Connector: connector, Server: server, Home: home, CWD: cwd})
-	})
 	ctx, cancel := context.WithCancel(context.Background())
-	g := &gap0088Gateway{h: h, w: w, cancel: cancel, done: make(chan struct{})}
+	g := &gap0088Gateway{h: h, w: w, sidecar: sidecar, cancel: cancel, done: make(chan struct{})}
+	h.api.SetMCPAdmissionStatus(func(connector, server, home, cwd string) watcher.MCPAdmissionStatus {
+		q := watcher.MCPAdmissionQuery{Connector: connector, Server: server, Home: home, CWD: cwd}
+		g.mu.Lock()
+		g.lastQuery = &q
+		g.mu.Unlock()
+		return w.MCPAdmissionStatus(q)
+	})
 	go func() { defer close(g.done); _ = w.Run(ctx) }()
 	t.Cleanup(g.stop)
 	return g
@@ -46,6 +63,27 @@ func startGAP0088Gateway(t *testing.T, cfg *config.Config, store *audit.Store, l
 func (g *gap0088Gateway) stop() {
 	g.cancel()
 	<-g.done
+}
+
+// watcherAdmitted waits until the watcher's own admission state, asked the
+// way the hook last asked it, holds a definition an allow admitted before any
+// scan, and says whether it did. The hook reads the published config itself,
+// so only this shows the watcher's admission input saw the published rule.
+func (g *gap0088Gateway) watcherAdmitted(t *testing.T) bool {
+	t.Helper()
+	for i := 0; i < 100; i++ {
+		g.mu.Lock()
+		q := g.lastQuery
+		g.mu.Unlock()
+		if q != nil && g.w.MCPAdmissionStatus(*q).Admitted != nil {
+			return true
+		}
+		if i%10 == 9 {
+			g.w.RequestRescan()
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return false
 }
 
 // settle calls the server in fresh sessions until the answer is want or the
@@ -88,14 +126,19 @@ func TestGAP0088ManagedGatewayRemovedAllowRuleBlocksTheAdmittedLoopbackServerAga
 	if resp := g.settle(t, server, "block"); resp.Action != "block" {
 		t.Fatalf("before any allow: %q %q, want block", resp.Action, resp.SourceReason)
 	}
-	cfg.AssetPolicy.MCP.Allowed = []config.AssetPolicyRule{{Name: server.Name, URL: server.URL}}
+	allowed := cloneConfig(cfg)
+	allowed.AssetPolicy.MCP.Allowed = []config.AssetPolicyRule{{Name: server.Name, URL: server.URL}}
+	g.sidecar.publishConfig(allowed)
 	if resp := g.settle(t, server, "allow"); resp.Action != "allow" {
 		t.Fatalf("with the allow rule: %q %q, want allow", resp.Action, resp.SourceReason)
 	}
 	// Let the admission the allow queued run.
 	time.Sleep(time.Second)
 	g.settle(t, server, "allow")
-	cfg.AssetPolicy.MCP.Allowed = nil
+	if !g.watcherAdmitted(t) {
+		t.Fatal("the watcher did not admit the server on the published allow rule")
+	}
+	g.sidecar.publishConfig(cfg)
 	if resp := g.settle(t, server, "block"); resp.Action != "block" {
 		t.Fatalf("after the rule was removed: %q %q, want block", resp.Action, resp.SourceReason)
 	}

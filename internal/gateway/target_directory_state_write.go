@@ -170,7 +170,7 @@ func targetDirectoryForms(command, home string) (reading targetDirectoryReading,
 		for index, arg := range call.Args[1:] {
 			words[index], named[index] = targetDirectoryWord(arg, view)
 		}
-		dir, sources, unknown, given := targetDirectoryOperands(words, named)
+		dir, sources, unknown, given := targetDirectoryOperands(program, words, named)
 		if !given || dir == "" || strings.Contains(dir, "\x00") {
 			return true
 		}
@@ -565,11 +565,11 @@ func targetDirectoryCmdlet(program string) string {
 // that name one entry (named), and the indexes of the source operands that
 // may name any entry (unknown). The value of a separate -S, -m, -o or -g
 // option (or of its long name) is no source.
-func targetDirectoryOperands(words []string, named []bool) (dir string, sources []string, unknown []int, given bool) {
-	destination, attached, option := actionfacts.CopyOperandRoles(words)
+func targetDirectoryOperands(program string, words []string, named []bool) (dir string, sources []string, unknown []int, given bool) {
+	destination, attached, option := actionfacts.CopyOperandRoles(program, words)
 	// With no target-directory option the destination is the last operand,
 	// so one more operand moves it; the folder of -t stays.
-	probe, probeAttached, _ := actionfacts.CopyOperandRoles(append(words[:len(words):len(words)], "\x00"))
+	probe, probeAttached, _ := actionfacts.CopyOperandRoles(program, append(words[:len(words):len(words)], "\x00"))
 	switch {
 	case attached != "":
 		dir, given = attached, true
@@ -585,7 +585,7 @@ func targetDirectoryOperands(words []string, named []bool) (dir string, sources 
 			if word == "--" {
 				optionsDone = true
 			}
-			if !optionsDone && targetDirectoryValuedOption(word) {
+			if !optionsDone && targetDirectoryValuedOption(program, word) {
 				index++
 			}
 			continue
@@ -605,15 +605,27 @@ func targetDirectoryOperands(words []string, named []bool) (dir string, sources 
 // targetDirectoryValuedOption reports an option word whose value is the next
 // word: a short cluster that ends in S, m, o or g (-S, -bS, -m) or the long
 // suffix, mode, owner, group and strip-program options without "=".
-func targetDirectoryValuedOption(word string) bool {
+func targetDirectoryValuedOption(program, word string) bool {
+	if len(word) < 2 || word[0] != '-' {
+		return false
+	}
 	if name, long := strings.CutPrefix(word, "--"); long {
 		if name == "" || strings.Contains(name, "=") {
 			return false
 		}
-		for _, valued := range []string{"suffix", "mode", "owner", "group", "strip-program"} {
-			if strings.HasPrefix(valued, name) {
+		if len(name) >= 2 && strings.HasPrefix("suffix", name) {
+			return true
+		}
+		programName := strings.ToLower(program[strings.LastIndexAny(program, `\/`)+1:])
+		programName = strings.TrimSuffix(programName, ".exe")
+		for _, valued := range []string{"mode", "owner", "group"} {
+			if (programName == "install" || len(name) >= 3) &&
+				strings.HasPrefix(valued, name) {
 				return true
 			}
+		}
+		if programName == "install" && len(name) >= len("strip-") && strings.HasPrefix("strip-program", name) {
+			return true
 		}
 		return false
 	}

@@ -34,7 +34,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/daemon"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxreg"
 )
 
@@ -113,7 +113,7 @@ func TestRequireSandboxKnownHolderChangeCannotAllowOwnListener(t *testing.T) {
 	sandboxSlotRegistered = func(_ *APIServer, uid int) (bool, error) { return uid == 5002, nil }
 	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, "claudecode")
 	const port = 19753 // separate from other slot fixtures and the default
-	api.scannerCfg.Enterprise.OpenShell.GatewayPort = port
+	api.scannerCfg.Enterprise.Sandbox.OpenShell.GatewayPort = port
 	if uid, held := sandboxSlotHolder(port); !held || uid != 5002 || finds != 1 {
 		t.Fatalf("first listener = uid %d held %v lookups %d", uid, held, finds)
 	}
@@ -141,10 +141,10 @@ func requireSandboxTestAPI(t *testing.T, whenUnavailable string, required ...str
 	cfg := &config.Config{DataDir: t.TempDir(), DeploymentMode: "managed_enterprise"}
 	cfg.Enterprise.Profile = managed.ProfileStandalone
 	cfg.Guardrail.Mode = "observe"
-	cfg.OpenShell.Enabled = true
-	cfg.OpenShell.Admin.RequiredFor = required
-	cfg.OpenShell.Admin.WhenUnavailable = whenUnavailable
-	cfg.OpenShell.Admin.RequestAccess = "it-security@example.com"
+	cfg.Sandbox.Enabled = true
+	cfg.Sandbox.Admin.RequiredFor = required
+	cfg.Sandbox.Admin.WhenUnavailable = whenUnavailable
+	cfg.Sandbox.Admin.RequestAccess = "it-security@example.com"
 	return &APIServer{scannerCfg: cfg, store: store, logger: logger}, store
 }
 
@@ -780,7 +780,7 @@ func TestRequireSandboxDecisionScope(t *testing.T) {
 	}
 
 	oss := &APIServer{scannerCfg: &config.Config{}}
-	oss.scannerCfg.OpenShell.Admin.RequiredFor = []string{"claudecode"}
+	oss.scannerCfg.Sandbox.Admin.RequiredFor = []string{"claudecode"}
 	if got := oss.requireSandboxDecision(peer, "claudecode", "UserPromptSubmit", "/p", ""); got.Outcome != "" {
 		t.Fatalf("per-user gateway gated: %+v", got)
 	}
@@ -810,12 +810,12 @@ func TestRequireSandboxDecisionScope(t *testing.T) {
 // request_access replaced by the profile's.
 func TestRequireSandboxFloorCombines(t *testing.T) {
 	cfg := &config.Config{}
-	cfg.OpenShell.Admin = config.OpenShellAdminConfig{RequiredFor: []string{"codex"},
+	cfg.Sandbox.Admin = config.SandboxAdminConfig{RequiredFor: []string{"codex"},
 		WhenUnavailable: config.OpenShellWhenUnavailableAlert, RequestAccess: "org@example.com"}
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"contractors": {Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"claudecode"},
+		"contractors": {Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"claudecode"},
 			WhenUnavailable: config.OpenShellWhenUnavailableRefuse, RequestAccess: "contractors@example.com"}},
-		"engineering": {Sandbox: &config.OpenShellAdminConfig{WhenUnavailable: config.OpenShellWhenUnavailableAlert}},
+		"engineering": {Sandbox: &config.SandboxAdminConfig{WhenUnavailable: config.OpenShellWhenUnavailableAlert}},
 		"plain":       {},
 	}
 	f, _, err := requireSandboxFloor(cfg, "contractors")
@@ -823,8 +823,8 @@ func TestRequireSandboxFloorCombines(t *testing.T) {
 		f.WhenUnavailable != config.OpenShellWhenUnavailableRefuse || f.RequestAccess != "contractors@example.com" {
 		t.Fatalf("contractors floor = %+v, %v", f, err)
 	}
-	if len(cfg.OpenShell.Admin.RequiredFor) != 1 {
-		t.Fatalf("the base floor was modified: %v", cfg.OpenShell.Admin.RequiredFor)
+	if len(cfg.Sandbox.Admin.RequiredFor) != 1 {
+		t.Fatalf("the base floor was modified: %v", cfg.Sandbox.Admin.RequiredFor)
 	}
 	if f, _, _ := requireSandboxFloor(cfg, "engineering"); f.WhenUnavailable != config.OpenShellWhenUnavailableAlert ||
 		f.RequestAccess != "org@example.com" {
@@ -845,7 +845,7 @@ func TestRequireSandboxFloorCombines(t *testing.T) {
 // driver checks, and the per-account cache.
 func TestSandboxAvailabilityProbe(t *testing.T) {
 	cfg := &config.Config{}
-	cfg.OpenShell.Enabled = true
+	cfg.Sandbox.Enabled = true
 	probe := func(goos, goarch string, access func(string, int) sandboxDeviceAccess) *sandboxAvailabilityProbe {
 		p := newSandboxAvailabilityProbe()
 		p.goos, p.goarch, p.access, p.prerequisite, p.cpuInfoPath = goos, goarch, access, nil, filepath.Join(t.TempDir(), "absent")
@@ -860,9 +860,9 @@ func TestSandboxAvailabilityProbe(t *testing.T) {
 		}
 	}
 	vm := &config.Config{}
-	vm.OpenShell.Enabled = true
-	vm.Enterprise.OpenShell.Driver = config.EnterpriseOpenShellDriverVM
-	vm.Enterprise.OpenShell.DriverFallback = config.EnterpriseOpenShellFallbackNone
+	vm.Sandbox.Enabled = true
+	vm.Enterprise.Sandbox.OpenShell.Driver = config.EnterpriseOpenShellDriverVM
+	vm.Enterprise.Sandbox.OpenShell.DriverFallback = config.EnterpriseOpenShellFallbackNone
 	off := &config.Config{}
 	docker := sandboxAvailability{Available: true, Driver: "docker", DriverReason: "configured"}
 	for name, tc := range map[string]struct {
@@ -914,7 +914,7 @@ func TestSandboxAvailabilityProbe(t *testing.T) {
 		}), vm, 1001, true,
 			sandboxAvailability{Available: true, Driver: "vm", DriverReason: "configured", Provisional: true}},
 	} {
-		if got := tc.p.check(tc.cfg, tc.uid, tc.known, config.OpenShellAdminConfig{}); got != tc.want {
+		if got := tc.p.check(tc.cfg, tc.uid, tc.known, config.SandboxAdminConfig{}); got != tc.want {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
 		}
 	}
@@ -923,7 +923,7 @@ func TestSandboxAvailabilityProbe(t *testing.T) {
 	p := probe("linux", "amd64", func(string, int) sandboxDeviceAccess { calls++; return sandboxDeviceAccess{State: sandboxDeviceUsable} })
 	p.prerequisite = func(*config.Config, int, string) string { return "OpenShell is not installed" }
 	for range 3 {
-		if got := p.check(cfg, 1001, true, config.OpenShellAdminConfig{}); got.Why != "OpenShell is not installed" {
+		if got := p.check(cfg, 1001, true, config.SandboxAdminConfig{}); got.Why != "OpenShell is not installed" {
 			t.Fatalf("prerequisite: %+v", got)
 		}
 	}
@@ -937,8 +937,8 @@ func TestSandboxAvailabilityProbe(t *testing.T) {
 		calls++
 		return sandboxDeviceAccess{State: sandboxDeviceGroupsUnknown}
 	})
-	p.check(cfg, 1001, true, config.OpenShellAdminConfig{})
-	p.check(cfg, 1001, true, config.OpenShellAdminConfig{})
+	p.check(cfg, 1001, true, config.SandboxAdminConfig{})
+	p.check(cfg, 1001, true, config.SandboxAdminConfig{})
 	if calls != 2 {
 		t.Fatalf("a failed lookup was cached (%d probes)", calls)
 	}
@@ -952,9 +952,9 @@ func TestRequireSandboxNamesOnlyTheCallersProfile(t *testing.T) {
 	api, store := requireSandboxTestAPI(t, "")
 	cfg := api.scannerCfg
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"contractors": {Description: "Contractors", Sandbox: &config.OpenShellAdminConfig{
+		"contractors": {Description: "Contractors", Sandbox: &config.SandboxAdminConfig{
 			RequiredFor: []string{"claudecode"}, RequestAccess: "contractors-help@example.com"}},
-		"secret-team": {Description: "Another group", Sandbox: &config.OpenShellAdminConfig{
+		"secret-team": {Description: "Another group", Sandbox: &config.SandboxAdminConfig{
 			RequiredFor: []string{"claudecode", "codex"}, RequestAccess: "secret@example.com"}},
 	}
 	cfg.Guardrail.DefaultProfile = "contractors"
@@ -987,7 +987,7 @@ func TestRequireSandboxProvisionalRefusal(t *testing.T) {
 	api, _ := requireSandboxTestAPI(t, "")
 	cfg := api.scannerCfg
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"offline-floor": {Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"claudecode"}}},
+		"offline-floor": {Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"claudecode"}}},
 	}
 	cfg.Guardrail.DefaultProfile = "offline-floor"
 	api.initGuardrailProfiles(cfg)

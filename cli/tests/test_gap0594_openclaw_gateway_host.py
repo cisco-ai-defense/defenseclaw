@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from defenseclaw.commands import cmd_doctor
 from defenseclaw.commands.cmd_doctor import _DoctorResult, _openclaw_plugin_host_is_loopback
-from defenseclaw.config import Config, GatewayConfig, GuardrailConfig, OpenShellConfig
+from defenseclaw.config import Config, GatewayConfig, GuardrailConfig, SandboxConfig
 
 
 @pytest.mark.parametrize(
@@ -46,7 +46,7 @@ def _cfg(host: str) -> Config:
         policy_dir="/tmp/defenseclaw/policies",
         guardrail=GuardrailConfig(enabled=True, connector="openclaw"),
         gateway=GatewayConfig(host=host),
-        openshell=OpenShellConfig(),
+        sandbox=SandboxConfig(),
     )
     cfg.claw.mode = "openclaw"
     return cfg

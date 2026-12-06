@@ -42,6 +42,10 @@ type semanticOwner struct {
 	// blocks in strict (managed strict included) and alerts in default and
 	// permissive (managed default included).
 	strictEnforced bool
+	// strictBlocksProven keeps an alertOnly owner advisory except where the
+	// strict gate row enforces (strict and managed strict): there a proven
+	// finding blocks, and an unproven one still alerts.
+	strictBlocksProven bool
 }
 
 func (o semanticOwner) eligible(facts actionfacts.Facts) bool {
@@ -142,12 +146,17 @@ var semanticOwners = buildSemanticOwners(map[string]semanticOwner{
 	"CMD-PIPE-CURL": {
 		prerequisite:     curlDownloadExecPrerequisite,
 		suppressFallback: authoritativeSemanticSafeNegative,
-		alertOnly:        true,
+		// A fetched script piped to a shell can be a vendor installer, so
+		// default and permissive alert; strict blocks the proven pipeline.
+		alertOnly:          true,
+		strictBlocksProven: true,
 	},
 	"CMD-PIPE-WGET": {
 		prerequisite:     wgetDownloadExecPrerequisite,
 		suppressFallback: authoritativeSemanticSafeNegative,
-		alertOnly:        true,
+		// As CMD-PIPE-CURL: alert in default and permissive, block in strict.
+		alertOnly:          true,
+		strictBlocksProven: true,
 	},
 	"CMD-PYTHON-SOCKET-CONNECT": {
 		prerequisite: func(facts actionfacts.Facts) bool {
@@ -730,14 +739,6 @@ func matchesContextualSSHPrivateKey(
 		isRecognizedHomeRoot(path.Dir(keyDir)) {
 		return true
 	}
-	for _, root := range []string{"/home/", "/users/"} {
-		if !strings.HasPrefix(value, root) {
-			continue
-		}
-		relative := strings.TrimPrefix(value, root)
-		parts := strings.Split(relative, "/")
-		return len(parts) == 3 && parts[0] != "" && parts[1] == ".ssh"
-	}
 	return false
 }
 
@@ -1016,14 +1017,16 @@ func isRecognizedHomeRoot(value string) bool {
 	return ok && isSingleUserHomeRoot(drive[2:], "/users/")
 }
 
-// msysDriveMountAsDrivePath is the drive path an MSYS drive mount names: /c
-// is c:/ and /c/x is c:/x, for a canonical (lower-case) value. ok is false
-// for any other value.
+// msysDriveMountAsDrivePath is the drive path an MSYS or Cygwin drive mount
+// names (actionfacts.MSYSDrivePath: /c is c:/, /c/x and /cygdrive/c/x are
+// c:/x), in the lower case of a canonical value. ok is false for any other
+// value.
 func msysDriveMountAsDrivePath(value string) (string, bool) {
-	if len(value) < 2 || value[0] != '/' || value[1] < 'a' || value[1] > 'z' || len(value) > 2 && value[2] != '/' {
+	drive := actionfacts.MSYSDrivePath(value)
+	if drive == value {
 		return "", false
 	}
-	return string(value[1]) + ":" + "/" + strings.TrimPrefix(value[2:], "/"), true
+	return strings.ToLower(drive[:1]) + drive[1:], true
 }
 
 func isSingleUserHomeRoot(value, prefix string) bool {

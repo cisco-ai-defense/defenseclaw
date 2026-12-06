@@ -403,9 +403,18 @@ def test_enterprise_package_ships_every_systemd_unit_at_0644() -> None:
         for pattern in ("*.service", "*.socket", "*.timer", "*.path")
         for p in [*SYSTEMD.glob(pattern), *(SYSTEMD / "user").glob(pattern)]
     }
+    # The Shirudo Preview status units are rendered only when that backend is
+    # selected. The managed lifecycle owns them under /etc, not the package.
+    conditional = {
+        "packaging/systemd/defenseclaw-shirudo-status.service",
+        "packaging/systemd/defenseclaw-shirudo-status.timer",
+    }
+    assert conditional <= units
+    package_units = units - conditional
     shipped = {c["src"]: c for c in _enterprise_nfpm_contents() if "src" in c}
-    assert len(units) >= 14 and units <= set(shipped), sorted(units - set(shipped))
-    for src in sorted(units):
+    assert conditional.isdisjoint(shipped)
+    assert len(package_units) >= 14 and package_units <= set(shipped), sorted(package_units - set(shipped))
+    for src in sorted(package_units):
         assert shipped[src]["file_info"]["mode"] == 0o644, src
         assert shipped[src]["dst"].startswith(("/usr/lib/systemd/system/", "/usr/lib/systemd/user/")), src
 
@@ -1211,7 +1220,7 @@ def test_linux_preinstall_refuses_a_config_newer_than_the_package(tmp_path: Path
     go_config = "\n".join(path.read_text(encoding="utf-8") for path in (ROOT / "internal" / "config").glob("*.go"))
     go_limit = re.search(r"const MaxSupportedConfigVersion = (\w+)", go_config)
     if go_limit and not go_limit.group(1).isdigit():
-        go_limit = re.search(rf"const {go_limit.group(1)} = (\d+)", go_config)
+        go_limit = re.search(rf"\b{go_limit.group(1)}\s*=\s*(\d+)", go_config)
     assert limit and go_limit and limit.group(1) == go_limit.group(1)
     host = _Host(tmp_path, apply_path_active=True)
     config = tmp_path / "config.yaml"
@@ -1592,7 +1601,10 @@ def test_macos_pkg_preinstall_records_a_refused_downgrade(tmp_path: Path, versio
 def _documented_lifecycle_codes() -> set[str]:
     # The codes the enterprise troubleshooting table and lifecycle page name.
     docs = ROOT / "docs-site" / "content" / "docs" / "enterprise"
-    text = "".join((docs / name).read_text(encoding="utf-8") for name in ("troubleshooting.mdx", "lifecycle.mdx"))
+    text = "".join(
+        (docs / name).read_text(encoding="utf-8")
+        for name in ("troubleshooting.mdx", "lifecycle/index.mdx", "lifecycle/reference.mdx", "error-codes.mdx")
+    )
     return set(re.findall(r"`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`", text))
 
 

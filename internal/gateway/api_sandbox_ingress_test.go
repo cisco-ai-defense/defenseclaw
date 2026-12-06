@@ -548,6 +548,37 @@ func TestSandboxIngressRefusesCredentialOutsideAuthorization(t *testing.T) {
 	}
 }
 
+func TestSandboxIngressListenerRejectsPairedBoxHelperBeforeHookWork(t *testing.T) {
+	var hookRequests int
+	f := newSandboxIngressFixture(t, func(cfg *SandboxIngressConfig) {
+		cfg.OnRequest = func(_ sandboxauth.Binding, route sandboxauth.Route) {
+			if route == sandboxauth.RouteHook {
+				hookRequests++
+			}
+		}
+	})
+	const path = "/api/v1/claude-code/hook"
+	const body = `{"hook_event_name":"SessionStart","session_id":"box-helper-control","cwd":"/work/app"}`
+	for _, tc := range []struct {
+		name, target string
+		headers      []string
+	}{
+		{"secondary header", path, []string{"X-Other", testBoxHelperBearer}},
+		{"encoded query", path + "?note=%64%63%62%78%5f" + strings.TrimPrefix(testBoxHelperBearer, boxHelperTokenPrefix), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := f.do(t, http.MethodPost, tc.target, f.claudeTok, body, tc.headers...)
+			if rec.Code != http.StatusBadRequest || hookRequests != 0 {
+				t.Fatalf("paired helper reached ingress hook: status=%d hook_requests=%d", rec.Code, hookRequests)
+			}
+		})
+	}
+	clean := f.do(t, http.MethodPost, path, f.claudeTok, body)
+	if clean.Code != http.StatusOK || hookRequests != 1 {
+		t.Fatalf("clean binding twin: status=%d hook_requests=%d", clean.Code, hookRequests)
+	}
+}
+
 // TestSandboxIngressAlwaysMintsRequestIDs pins that a sandbox cannot choose
 // the request ID that is echoed to it and stamped on every audit row.
 func TestSandboxIngressAlwaysMintsRequestIDs(t *testing.T) {
@@ -1206,6 +1237,7 @@ func mainAPIRoutePaths(t *testing.T) []string {
 		"/api/v1/sandbox/status", "/api/v1/sandbox/sandboxes", "/api/v1/sandbox/sandboxes/box",
 		"/api/v1/sandbox/sandboxes/box/stop", "/api/v1/sandbox/approvals", "/api/v1/sandbox/approvals/ap_1",
 		"/api/v1/sandbox/activity", "/api/v1/sandbox/egress/unblock", "/api/v1/sandbox/policy/explain",
+		"/api/v1/sandbox/policy/rendered",
 	}
 	registered := routesRegisteredInRun(t)
 	for _, path := range registered {
@@ -1335,6 +1367,14 @@ func TestMainAPIRefusesSandboxCredentialsOnEveryRoute(t *testing.T) {
 		}
 		return err == nil
 	})
+	resp, err := client.Get(base + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("unauthenticated GET /health: %d", resp.StatusCode)
+	}
 
 	send := func(method, path string, header http.Header) int {
 		req, err := http.NewRequest(method, base+path, strings.NewReader(`{}`))
@@ -1364,16 +1404,15 @@ func TestMainAPIRefusesSandboxCredentialsOnEveryRoute(t *testing.T) {
 		for slot, header := range slots {
 			for _, method := range []string{http.MethodGet, http.MethodPost} {
 				got := send(method, path, header(f.claudeTok))
-				if method == http.MethodGet && path == "/health" {
-					if got != http.StatusOK {
-						t.Errorf("GET /health: %d", got)
-					}
-					continue
-				}
 				if got != http.StatusUnauthorized {
 					t.Errorf("%s %s with binding credential in %s: status %d, want 401", method, path, slot, got)
 				}
 			}
+		}
+	}
+	for slot, header := range slots {
+		if got := send(http.MethodGet, "/health", header(sandboxTestMasterToken)); got != http.StatusOK {
+			t.Errorf("GET /health with the master credential in %s: status %d, want 200", slot, got)
 		}
 	}
 	// The credential as an OTLP path token is refused too.
@@ -1678,9 +1717,23 @@ func TestSandboxIngressCopyModeNeverTouchesHostFS(t *testing.T) {
 		t.Logf("git init unavailable (%v): %s", err, out)
 	}
 
+	// A process walking the shared test temp directory can open this tree at
+	// the same time as the hooks. A sibling detects that ambient walk without
+	// hiding directory opens made only in the host tree under test.
+	control := t.TempDir()
+	controlOpened := watchHostTreeOpens(t, control)
 	opened := watchHostTreeOpens(t, root)
 	readable := runCopyModeHooks(t, root)
-	if paths := opened(); len(paths) != 0 {
+	paths := opened()
+	if noise := controlOpened(); len(paths) != 0 && len(noise) != 0 {
+		t.Log("ambient temp-directory walk reached the control tree; retrying host-open check once")
+		controlOpened = watchHostTreeOpens(t, control)
+		opened = watchHostTreeOpens(t, root)
+		readable = runCopyModeHooks(t, root)
+		paths = opened()
+		_ = controlOpened()
+	}
+	if len(paths) != 0 {
 		t.Fatalf("copy-mode sandbox hooks opened host paths directly: %v", paths)
 	}
 	if readable.viewCalls != 0 {

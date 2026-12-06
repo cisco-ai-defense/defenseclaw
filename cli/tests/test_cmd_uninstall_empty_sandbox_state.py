@@ -70,7 +70,7 @@ def install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     gateway.chmod(0o755)
     cli = bin_dir / "defenseclaw"
     cli.write_text("launcher\n", encoding="utf-8")
-    cfg = SimpleNamespace(openshell=SimpleNamespace(enabled=False, wrappers=[]))
+    cfg = SimpleNamespace(sandbox=SimpleNamespace(enabled=False, wrappers=[]))
 
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
@@ -190,10 +190,10 @@ def test_real_state_still_refuses_unreadable_list_and_skip_works(
         (state_home / "openshell").mkdir(parents=True)
         monkeypatch.setenv("XDG_STATE_HOME", str(state_home))
     elif state == "enabled":
-        install.cfg.openshell.enabled = True
+        install.cfg.sandbox.enabled = True
         install.config_file.write_text("openshell:\n  enabled: true\n", encoding="utf-8")
     elif state == "wrappers":
-        install.cfg.openshell.wrappers = ["claude"]
+        install.cfg.sandbox.wrappers = ["claude"]
 
     result = CliRunner().invoke(cmd_uninstall.uninstall_cmd, ["--all", "--binaries", "--yes"])
     assert result.exit_code == 1, result.output

@@ -22,8 +22,10 @@ import (
 // nothing, no program word without a static spelling, no shell STRING
 // (sh -c, flock -c), no wrapper that moves the folder (env -C, sudo -D,
 // sudo -i) or changes how the program word is found (env PATH=...), and no
-// command, builtin or exec, which change what the word names or the argv
-// the program gets. The program's own rules may then judge the plain call
+// builtin or exec, which can change the argv the program gets. A static
+// command [-p | --] prefix runs the named program, bypassing shell functions
+// and aliases; the plain program's rules still apply. The program's own
+// rules may then judge the plain call
 // (GAP-1461, GAP-1494; DET111 ruling 2026-11-24T21:35Z). ok is false when no
 // call was rewritten.
 func WrapperUnwrapExactTwin(command string) (twin string, ok bool) {
@@ -38,6 +40,71 @@ func WrapperUnwrapExactTwin(command string) (twin string, ok bool) {
 	file, parsed := shellparse.Parse(command)
 	if !parsed {
 		return "", false
+	}
+	// The invoking shell opens a static output redirect before it starts the
+	// program. That target keeps its plain reading even when an external
+	// wrapper runs echo or printf rather than the shell builtin. A pipeline
+	// without a redirect still needs the program's own output proof.
+	var redirectedOutput *syntax.CallExpr
+	if len(file.Stmts) == 1 {
+		stmt := file.Stmts[0]
+		if call, direct := stmt.Cmd.(*syntax.CallExpr); direct && !stmt.Background &&
+			len(stmt.Redirs) == 1 &&
+			(stmt.Redirs[0].Op == syntax.RdrOut || stmt.Redirs[0].Op == syntax.AppOut) &&
+			!projectPOSIXWord(stmt.Redirs[0].Word).Expands {
+			redirectedOutput = call
+		}
+	}
+	// A top-level function declaration can replace a later bare wrapper
+	// name. Calls inside function bodies may run after every declaration,
+	// regardless of their textual position.
+	defined := make(map[string]int)
+	deferred := make(map[*syntax.CallExpr]bool)
+	for _, stmt := range file.Stmts {
+		decl, ok := stmt.Cmd.(*syntax.FuncDecl)
+		if !ok || decl.Name == nil {
+			continue
+		}
+		if at, found := defined[decl.Name.Value]; !found || int(stmt.Pos().Offset()) < at {
+			defined[decl.Name.Value] = int(stmt.Pos().Offset())
+		}
+		syntax.Walk(decl.Body, func(node syntax.Node) bool {
+			if call, ok := node.(*syntax.CallExpr); ok {
+				deferred[call] = true
+			}
+			return true
+		})
+	}
+	// A bare output command between shell statements is not a useful
+	// program twin. Rewriting "command echo IFS=x" as "echo IFS=x" can make
+	// the whole-script reader infer a shell binding that the original call
+	// never made. Keep redirects and pipelines eligible: their output may
+	// reach a protected target or a later program.
+	plainOutput := make(map[*syntax.CallExpr]bool)
+	if len(file.Stmts) > 1 {
+		for _, stmt := range file.Stmts {
+			call, direct := stmt.Cmd.(*syntax.CallExpr)
+			if !direct || len(stmt.Redirs) != 0 || len(call.Args) == 0 {
+				continue
+			}
+			index, exact := exactWrapperChild(call.Args)
+			if !exact || projectPOSIXWord(call.Args[0]).Value != "command" {
+				continue
+			}
+			child := projectPOSIXWord(call.Args[index])
+			if child.Expands || child.Value != "echo" && child.Value != "printf" {
+				continue
+			}
+			// Bash printf has -v and %n forms that assign a variable.
+			// Only the simple %s form is a pure output call here.
+			if child.Value == "printf" && (len(call.Args) != index+3 ||
+				projectPOSIXWord(call.Args[index+1]).Value != "%s") {
+				continue
+			}
+			plainOutput[call] = !slices.ContainsFunc(call.Args[index+1:], func(arg *syntax.Word) bool {
+				return projectPOSIXWord(arg).Expands
+			})
+		}
 	}
 	type edit struct{ start, end int }
 	var edits []edit
@@ -54,8 +121,32 @@ func WrapperUnwrapExactTwin(command string) (twin string, ok bool) {
 		if !isCall {
 			return true
 		}
+		if len(call.Assigns) != 0 {
+			// A binding before the wrapper word can change program lookup
+			// or runtime behavior; the child is no longer an exact reading.
+			return true
+		}
+		if len(call.Args) != 0 {
+			first := projectPOSIXWord(call.Args[0])
+			if at, found := defined[first.Value]; found && !first.Expands &&
+				(deferred[call] || at < int(call.Pos().Offset())) {
+				return true
+			}
+		}
+		if plainOutput[call] {
+			return true
+		}
 		index, exact := exactWrapperChild(call.Args)
 		if !exact {
+			return true
+		}
+		child := commandProgram(projectPOSIXWord(call.Args[index]).Value)
+		if (child == "echo" || child == "printf") && redirectedOutput != call && slices.ContainsFunc(call.Args[:index], func(word *syntax.Word) bool {
+			name := wrapperProgramName(projectPOSIXWord(word).Value)
+			return prefixWrapperPrograms[name] && name != "command"
+		}) {
+			// An external runner invokes an executable, not Bash's builtin.
+			// Its stdout is not the builtin's exact literal output proof.
 			return true
 		}
 		start, end := int(call.Args[0].Pos().Offset()), int(call.Args[index].Pos().Offset())
@@ -82,11 +173,10 @@ func WrapperUnwrapExactTwin(command string) (twin string, ok bool) {
 }
 
 // exactUnwrapExcluded are the prefix wrappers WrapperUnwrapExactTwin does
-// not read through: command and builtin change what the program word names
-// (a function of the call is skipped), and exec may rename argv[0]
+// not read through: builtin names a shell builtin and exec may rename argv[0]
 // (exec -a). A flock that runs a shell STRING (flock FILE -c STRING) is
 // refused by exactWrapperChild.
-var exactUnwrapExcluded = map[string]bool{"command": true, "builtin": true, "exec": true}
+var exactUnwrapExcluded = map[string]bool{"builtin": true, "exec": true}
 
 // exactWrapperChild is the index of the program a chain of static prefix
 // wrappers at the head of args runs with its argv unchanged, and whether
@@ -168,6 +258,11 @@ func exactWrapperChildIndex(words []string, static []bool) (int, bool) {
 			return index, true
 		}
 		if exactUnwrapExcluded[name] {
+			return 0, false
+		}
+		if name == "command" && index != 0 {
+			// Only the shell can run its command builtin. An external runner
+			// looks up this word as an executable instead.
 			return 0, false
 		}
 		next, known := wrapperChildIndex(name, value, len(words), index, &run)

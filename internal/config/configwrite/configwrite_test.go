@@ -378,17 +378,28 @@ func TestManagedConnectorSetRestartWhenPrimaryMoves(t *testing.T) {
 	}
 }
 
-// enterprise.openshell is lifecycle and restart-required on every host;
+// enterprise.sandbox.openshell is lifecycle and restart-required on every host;
 // openshell.* (the sandbox floor included) stays hot.
 func TestEnterpriseOpenShellRestartsAndSandboxFloorStaysHot(t *testing.T) {
-	changed := []string{"enterprise.openshell.install", "enterprise.openshell.gateway_port", "openshell.admin.required_for",
+	changed := []string{"enterprise.sandbox.openshell.install", "enterprise.sandbox.openshell.gateway_port", "sandbox.admin.required_for",
 		"guardrail.profiles.contractors.sandbox.allowed"}
-	want := "enterprise.openshell.install,enterprise.openshell.gateway_port"
+	want := "enterprise.sandbox.openshell.install,enterprise.sandbox.openshell.gateway_port"
 	if got := RestartRequired(changed); strings.Join(got, ",") != want {
 		t.Fatalf("RestartRequired = %v, want %s", got, want)
 	}
 	if got := ManagedRestartRequired(changed); strings.Join(got, ",") != want {
 		t.Fatalf("ManagedRestartRequired = %v, want %s", got, want)
+	}
+}
+
+func TestFleetStartupSettingsRequireRestart(t *testing.T) {
+	for _, path := range []string{"fleet.auto_register", "fleet.verdict_cache_size"} {
+		if got := RestartRequired([]string{path}); len(got) != 1 || got[0] != path {
+			t.Errorf("%s restart paths = %v", path, got)
+		}
+	}
+	if got := RestartRequired([]string{"fleet.allow_key_over_http", "fleet.trust_proxy_headers"}); len(got) != 0 {
+		t.Errorf("hot Fleet transport paths = %v", got)
 	}
 }
 

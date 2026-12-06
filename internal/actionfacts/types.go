@@ -97,12 +97,23 @@ type Input struct {
 	// Windows shell's home. Such a call must not take the POSIX PowerShell
 	// tool home rewrite.
 	WindowsHookHost bool `json:"-"`
+	// WindowsPowerShellShell is trusted gateway context for a shell tool that
+	// runs PowerShell on a Windows host. A Windows Git Bash call leaves it false.
+	WindowsPowerShellShell bool `json:"-"`
 	// SemicolonStatementsPartial is trusted caller context: the reading of
 	// a Windows shell call before rel-1-0-10:GAP-0446, where a single ;
 	// joining statements left the parse partial. The model-reply route
 	// judges a call in it too and keeps the stronger answer, so no finding
 	// of rel (a fallback severity) is given back.
 	SemicolonStatementsPartial bool `json:"-"`
+	// SpawnApart is trusted caller context: the reading of a generic tool's
+	// spawn call (a program word beside its argument list) before
+	// rel-1-0-10:GAP-2440, where the program and the list were two sources of
+	// the command rather than the one argv PROGRAM ARGS (joinSpawnProgram).
+	// The gateway judges such a call in it too and keeps the stronger answer,
+	// so no finding of rel is given back (rel-1-0-10:GAP-2646). ActionFacts
+	// never derives it from action input.
+	SpawnApart bool `json:"-"`
 	// LoopBindsStraightLine is trusted caller context set by a gateway that
 	// judges the call in a tier that blocks only what the shell certainly
 	// runs (the default and permissive tiers). A function that replaces read,
@@ -194,6 +205,17 @@ type Input struct {
 	// reflection over Input or Facts reaches its state or the call's
 	// context (substrate-1:GAP-1110).
 	CredentialWalkBudget CredentialWalkBudget `json:"-"`
+	// ClientSearchCredentialReads is trusted caller context: the
+	// credentials files the hook client's own run of this resolve recorded
+	// for the call in the caller's file system, absolute, "" for a read it
+	// could not name. Only a Substrate actor's kit sends them, for a gateway
+	// that cannot see the actor's files (substrate guest facts): a
+	// recursive search's walk here reads the gateway's own folders, so a
+	// search of an actor folder holding .env recorded no read. The first
+	// recursive search of the call adds them as its reads; a call with no
+	// recursive search ignores them. ActionFacts never derives it from
+	// action input.
+	ClientSearchCredentialReads []string `json:"-"`
 }
 
 // Facts contains the statically proven subset of one action. Attacker-
@@ -1272,6 +1294,9 @@ type ArgumentFact struct {
 	StaticGlob string
 	Quote      QuoteKind
 	Expands    bool
+	// maySplit is set for an unquoted expansion that can add argv words.
+	// A quoted expansion remains one word even when its value is unknown.
+	maySplit bool
 	// literalTilde is set by the POSIX parser when the source quoted or
 	// escaped a leading "~" (an unquoted one is an expansion), and kept on
 	// the argv a wrapper passes on. Such a word names "./~", not the home.

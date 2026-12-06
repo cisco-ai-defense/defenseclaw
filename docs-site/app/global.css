@@ -69,6 +69,30 @@
   --diagram-zone-untrusted-bg: #fbf5ea;
   --diagram-zone-external: #5d6b75;
   --diagram-zone-external-bg: #f3f5f7;
+  /* Role tints: a node's fill is its role color mixed into the node
+   * background at --diagram-tint (the second sheet of a stack at
+   * --diagram-tint-strong). Text stays AA on every tint. */
+  --diagram-tint: 5%;
+  --diagram-tint-strong: 13%;
+  --diagram-role-decision: var(--diagram-role-policy);
+  /* Outcome chips and the block edge: icon + word in the color, on the
+   * tint. Colors are AA as text on the canvas and on their tint. */
+  --diagram-outcome-allow: #087a55;
+  --diagram-outcome-allow-bg: #ebf6f1;
+  --diagram-outcome-alert: #8f5100;
+  --diagram-outcome-alert-bg: #fbf3e6;
+  --diagram-outcome-ask: #006f9d;
+  --diagram-outcome-ask-bg: #e8f3f8;
+  --diagram-outcome-block: #c8222d;
+  --diagram-outcome-block-bg: #fcecec;
+  /* Ink on a filled mark (the X on a stop mark). */
+  --diagram-on-strong: #ffffff;
+  /* Live path: label text, and the lighter dash that flows along it. */
+  --diagram-accent-blue-text: #00658f;
+  --diagram-flow-dash: #9fd3ea;
+  /* The frame around what runs inside the gateway, and brand tiles. */
+  --diagram-gateway-frame-bg: #f3f9fc;
+  --diagram-brand-tile: #ffffff;
 
   --color-fd-primary: var(--brand-cisco);
   /* Fumadocs paints hover, open and active rows (sidebar, TOC, search,
@@ -179,6 +203,22 @@
   --diagram-zone-untrusted-bg: #2a2720;
   --diagram-zone-external: #abb7bf;
   --diagram-zone-external-bg: #1f262c;
+  --diagram-tint: 9%;
+  --diagram-tint-strong: 20%;
+  --diagram-role-decision: var(--diagram-role-policy);
+  --diagram-outcome-allow: #45c894;
+  --diagram-outcome-allow-bg: #16302a;
+  --diagram-outcome-alert: #f2ad45;
+  --diagram-outcome-alert-bg: #2e2716;
+  --diagram-outcome-ask: #5fc4e8;
+  --diagram-outcome-ask-bg: #15303b;
+  --diagram-outcome-block: #ff737b;
+  --diagram-outcome-block-bg: #351d20;
+  --diagram-on-strong: #14191d;
+  --diagram-accent-blue-text: #6fcbec;
+  --diagram-flow-dash: #14313c;
+  --diagram-gateway-frame-bg: #182a32;
+  --diagram-brand-tile: #222c32;
 }
 
 /* Terminal windows (<TerminalAnimation>, <TerminalDemo>) stay dark in
@@ -303,8 +343,8 @@
  * the IntersectionObserver fires.
  */
 @keyframes flow-node-in {
-  from { opacity: 0; }
-  to   { opacity: 1; }
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
 }
 /* Edges fade in. They used to "draw" with stroke-dasharray: 600, which
  * left any edge longer than 600px with a permanent gap (the dangling
@@ -319,13 +359,13 @@
 }
 
 [data-animate='entered'] .fd-flow-node {
-  animation: flow-node-in 240ms ease-out both;
+  animation: flow-node-in 420ms cubic-bezier(0.2, 0.6, 0.2, 1) both;
 }
 [data-animate='entered'] .fd-flow-edge {
-  animation: flow-edge-draw 320ms ease-out both;
+  animation: flow-edge-draw 420ms cubic-bezier(0.2, 0.6, 0.2, 1) both;
 }
 [data-animate='entered'] .fd-flow-edge-label {
-  animation: flow-fade-in 240ms ease-out both;
+  animation: flow-fade-in 300ms ease-out both;
 }
 
 @keyframes seq-pill-in {
@@ -356,19 +396,33 @@
   animation: flow-fade-in 200ms ease-out both;
 }
 
-/* Enterprise diagram frame. The canvas is deliberately quiet: no graph
- * paper, no glow, no fake editor chrome. Semantic roles are communicated by
- * a consistent icon + text + rail system, and relationships stay primary. */
+/* Diagram figure panel (design system section 5 and 9): a sunken frame
+ * with a raised plot well, a short blue rule on the top edge, then the
+ * key and the caption in the frame. No graph paper, glow or editor
+ * chrome: roles are told apart by shape, glyph and a light tint, and the
+ * relationships stay primary. */
 .diagram-figure {
   position: relative;
   color: var(--diagram-text);
+  border: 1px solid var(--diagram-border);
+  background: var(--diagram-lane-bg);
+}
+
+.diagram-figure::before {
+  content: '';
+  position: absolute;
+  z-index: 2;
+  top: -1px;
+  left: -1px;
+  width: 56px;
+  height: 2px;
+  background: var(--diagram-accent-blue);
 }
 
 .diagram-canvas {
   position: relative;
-  padding: clamp(1.5rem, 3vw, 2.5rem);
-  border: 1px solid var(--diagram-border);
-  border-top: 2px solid var(--diagram-accent-blue);
+  padding: clamp(1.25rem, 3vw, 2.25rem);
+  border-bottom: 1px solid var(--diagram-border);
   background-color: var(--diagram-canvas);
 }
 
@@ -377,22 +431,102 @@
   z-index: 1;
 }
 
+.diagram-canvas svg text,
+.diagram-canvas svg foreignObject {
+  font-kerning: normal;
+}
+
 .diagram-caption {
   display: block;
   margin: 0;
-  padding: 0.85rem 1rem;
-  border: 1px solid var(--diagram-border);
-  border-top: 0;
-  background: var(--diagram-surface);
+  padding: 0.8rem 1rem 0.9rem;
+  background: transparent;
   color: var(--diagram-muted);
-  font-size: 0.82rem;
+  font-size: 0.8125rem;
   line-height: 1.55;
   text-align: left;
 }
 
+/* The key: role glyphs and the edge styles with a fixed meaning. */
+.diagram-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1.05rem;
+  margin: 0;
+  padding: 0.6rem 1rem 0;
+  color: var(--diagram-muted);
+  font-size: 0.75rem;
+  line-height: 1.3;
+}
+
+.diagram-legend-title {
+  color: var(--diagram-text);
+  font-weight: 650;
+}
+
+.diagram-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+
+.diagram-legend-glyph {
+  display: inline-flex;
+}
+
+.diagram-legend + .diagram-caption {
+  padding-top: 0.45rem;
+}
+
+/* A command-line flag in a caption stays on one line. */
+.diagram-nowrap {
+  white-space: nowrap;
+}
+
+/* Text version of an architecture diagram. */
+.diagram-text {
+  margin: 0;
+  padding: 0 1rem 0.85rem;
+  color: var(--diagram-text);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+
+.diagram-text > summary {
+  width: fit-content;
+  color: var(--diagram-accent-blue-text);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.diagram-text > summary:focus-visible {
+  outline: 2px solid var(--brand-cisco);
+  outline-offset: 3px;
+}
+
+.diagram-text ol,
+.diagram-text ul {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
+}
+
+.diagram-text li {
+  margin: 0.2rem 0;
+}
+
+.diagram-text li > ul {
+  margin-top: 0.15rem;
+}
+
+.diagram-text code {
+  font-size: 0.92em;
+}
+
 .diagram-expand {
   border: 1px solid var(--diagram-border);
-  border-radius: 4px;
+  border-radius: 2px;
   background: color-mix(in oklab, var(--diagram-surface) 92%, transparent);
   color: var(--diagram-muted);
   box-shadow: none;
@@ -406,7 +540,282 @@
 
 .diagram-modal-panel {
   border-color: var(--diagram-border);
-  border-radius: 4px;
+  border-radius: 2px;
+}
+
+.diagram-modal-surface {
+  background: var(--diagram-canvas);
+}
+
+/* The live path: a lighter dash flows along the one blue path of a
+ * diagram, only while the figure is in view and only when the reader has
+ * not asked for reduced motion (data-motion is set by the lightbox). The
+ * still drawing shows the solid blue path, so nothing depends on motion. */
+.fd-live-flow {
+  fill: none;
+  stroke: var(--diagram-flow-dash);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 4 12;
+  opacity: 0;
+  pointer-events: none;
+}
+
+@keyframes diagram-flow {
+  from { stroke-dashoffset: 32; }
+  to   { stroke-dashoffset: 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion='on'][data-inview='true'] .fd-live-flow {
+    opacity: 1;
+    animation: diagram-flow 1.4s linear infinite;
+  }
+}
+
+/* Monochrome connector marks in a scene (components/scene), dark mode. */
+.dark .bp-brand[data-monochrome='true'] {
+  filter: invert(0.94) sepia(0.05) saturate(0.2) hue-rotate(155deg) brightness(1.04);
+}
+
+.diagram-portrait > svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+/* Tabbed views (SceneViews, components/scene): one idea per tab. The tabs are radio
+ * buttons, so they work before scripts load and with the arrow keys. */
+.bp-views {
+  margin: 2rem 0;
+}
+
+.bp-views-radio {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.bp-views-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.15rem 0.35rem;
+  border-bottom: 1px solid var(--color-fd-border);
+}
+
+.bp-views-label {
+  margin: 0 0.4rem 0.45rem 0;
+  color: var(--diagram-muted);
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.bp-views-tab {
+  margin-bottom: -1px;
+  padding: 0.4rem 0.7rem 0.45rem;
+  border-bottom: 2px solid transparent;
+  color: var(--color-fd-muted-foreground);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bp-views-tab:hover {
+  color: var(--color-fd-foreground);
+}
+
+.bp-view {
+  display: none;
+}
+
+.bp-view > .diagram-figure {
+  margin-top: 0.75rem;
+}
+
+.bp-views-radio:nth-of-type(1):checked ~ .bp-views-panels > .bp-view:nth-child(1),
+.bp-views-radio:nth-of-type(2):checked ~ .bp-views-panels > .bp-view:nth-child(2),
+.bp-views-radio:nth-of-type(3):checked ~ .bp-views-panels > .bp-view:nth-child(3),
+.bp-views-radio:nth-of-type(4):checked ~ .bp-views-panels > .bp-view:nth-child(4),
+.bp-views-radio:nth-of-type(5):checked ~ .bp-views-panels > .bp-view:nth-child(5) {
+  display: block;
+}
+
+.bp-views-radio:nth-of-type(1):checked ~ .bp-views-tabs > .bp-views-tab:nth-of-type(1),
+.bp-views-radio:nth-of-type(2):checked ~ .bp-views-tabs > .bp-views-tab:nth-of-type(2),
+.bp-views-radio:nth-of-type(3):checked ~ .bp-views-tabs > .bp-views-tab:nth-of-type(3),
+.bp-views-radio:nth-of-type(4):checked ~ .bp-views-tabs > .bp-views-tab:nth-of-type(4),
+.bp-views-radio:nth-of-type(5):checked ~ .bp-views-tabs > .bp-views-tab:nth-of-type(5) {
+  border-bottom-color: var(--diagram-accent-blue);
+  color: var(--color-fd-foreground);
+}
+
+.bp-views-radio:nth-of-type(1):focus-visible ~ .bp-views-tabs > .bp-views-tab:nth-of-type(1),
+.bp-views-radio:nth-of-type(2):focus-visible ~ .bp-views-tabs > .bp-views-tab:nth-of-type(2),
+.bp-views-radio:nth-of-type(3):focus-visible ~ .bp-views-tabs > .bp-views-tab:nth-of-type(3),
+.bp-views-radio:nth-of-type(4):focus-visible ~ .bp-views-tabs > .bp-views-tab:nth-of-type(4),
+.bp-views-radio:nth-of-type(5):focus-visible ~ .bp-views-tabs > .bp-views-tab:nth-of-type(5) {
+  outline: 2px solid var(--brand-cisco);
+  outline-offset: 2px;
+}
+
+@media print {
+  .bp-view {
+    display: block;
+  }
+}
+
+/* Shared visual primitives: interaction states set by the d3 enhancer
+ * (components/visual/interactions.ts) on any [data-viz-graph] drawing.
+ * Hover or focus a node: its paths stay, the rest dims. */
+[data-viz-graph] [data-node-id],
+[data-viz-graph] [data-edge],
+[data-viz-graph] [data-edge-label],
+[data-viz-graph] [data-lifeline] {
+  transition: opacity var(--motion-base, 200ms) cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+[data-viz-graph] .is-dim {
+  opacity: 0.26;
+}
+
+[data-viz-graph][data-enhanced] [data-node-id] {
+  cursor: pointer;
+  outline: none;
+}
+
+.diagram-canvas svg[data-enhanced] {
+  cursor: zoom-in;
+}
+
+[data-viz-graph] [data-node-id]:focus-visible .fd-node-box {
+  stroke: var(--brand-cisco) !important;
+  stroke-width: 2.5px !important;
+  stroke-dasharray: none !important;
+}
+
+[data-viz-graph] [data-edge].is-hot > path:first-child {
+  stroke-width: 2.25px;
+}
+
+/* The one tooltip (design system 6): raised surface, hairline, pop
+ * shadow; the same content shows on keyboard focus. */
+.viz-tooltip {
+  position: absolute;
+  z-index: 30;
+  margin: 0;
+  padding: 0.6rem 0.75rem 0.65rem;
+  border: 1px solid var(--diagram-border);
+  background: var(--surface-raised, var(--diagram-canvas));
+  box-shadow: var(--shadow-pop, 0 12px 32px -16px rgb(10 13 16 / 0.28));
+  color: var(--diagram-text);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  pointer-events: none;
+}
+
+.viz-tooltip-kicker {
+  margin: 0;
+  color: var(--diagram-muted);
+  font-size: 0.68rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.viz-tooltip-title {
+  margin: 0.15rem 0 0;
+  font-weight: 650;
+}
+
+.viz-tooltip-detail {
+  margin: 0.2rem 0 0;
+  color: var(--diagram-muted);
+}
+
+.viz-tooltip-note {
+  margin: 0.35rem 0 0;
+}
+
+.viz-tooltip-links {
+  margin: 0.45rem 0 0;
+  padding: 0.4rem 0 0;
+  border-top: 1px solid var(--diagram-row-rule);
+  list-style: none;
+}
+
+.viz-tooltip-links > li {
+  margin: 0.1rem 0 0;
+}
+
+.viz-tooltip-verb {
+  color: var(--diagram-muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .viz-tooltip {
+    animation: flow-fade-in var(--motion-base, 200ms) ease-out both;
+  }
+}
+
+/* Expanded view: the drawing fills the panel and pans and zooms (d3-zoom). */
+.diagram-modal-surface > svg {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  cursor: grab;
+  touch-action: none;
+}
+
+.diagram-modal-surface > svg:active {
+  cursor: grabbing;
+}
+
+.diagram-zoom-btn {
+  min-width: 2rem;
+  height: 1.75rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--color-fd-border);
+  background: var(--color-fd-card);
+  color: var(--color-fd-muted-foreground);
+  font-size: 0.8rem;
+  font-weight: 650;
+  line-height: 1;
+}
+
+.diagram-zoom-btn:hover,
+.diagram-zoom-btn:focus-visible {
+  border-color: var(--brand-cisco);
+  color: var(--color-fd-foreground);
+}
+
+.diagram-zoom-hint {
+  position: absolute;
+  left: 1rem;
+  bottom: 0.6rem;
+  margin: 0;
+  color: var(--diagram-muted);
+  font-size: 0.72rem;
+  pointer-events: none;
+}
+
+.diagram-text-zone {
+  margin: 0.6rem 0 0;
+  color: var(--diagram-text);
+  font-weight: 650;
+}
+
+.diagram-text-role {
+  color: var(--diagram-muted);
+}
+
+.diagram-text-group + .diagram-text-group {
+  margin-top: 0.25rem;
 }
 
 .diagram-timeline {
@@ -467,6 +876,7 @@
  * labelled groups; each card lists its outgoing arrows. */
 .diagram-stack,
 .diagram-timeline,
+.diagram-portrait,
 .diagram-scroll-hint {
   display: none;
 }
@@ -484,9 +894,9 @@
 }
 
 .diagram-stack-group[data-zone-tone] {
-  padding: 0.6rem 0.6rem 0.2rem;
+  padding: 0.7rem 0.75rem 0.1rem;
   border: 1.25px solid color-mix(in oklab, var(--zone-accent) 62%, var(--diagram-border));
-  border-radius: 8px;
+  border-radius: 14px;
   background: var(--zone-fill);
 }
 
@@ -523,19 +933,31 @@
 }
 
 .diagram-stack-node {
+  position: relative;
   display: flex;
   flex-direction: column;
-  margin: 0 0 0.5rem;
-  padding: 0.55rem 0.7rem 0.6rem 0.8rem;
-  border: 1px solid var(--diagram-node-border);
-  border-left: 3px solid var(--node-accent, var(--diagram-node-border));
-  border-radius: 7px;
-  background: var(--diagram-node-bg);
+  margin: 0;
+  padding: 0.35rem 0.2rem 0.95rem 2.75rem;
 }
 
-.diagram-stack-node[data-emphasis='true'] {
-  border-color: var(--diagram-accent-blue);
-  background: var(--diagram-node-emphasis-bg);
+/* The spine: a line from each node's tile down to the next one. */
+.diagram-stack-node::before {
+  content: '';
+  position: absolute;
+  top: 2.35rem;
+  bottom: 0.15rem;
+  left: 0.95rem;
+  width: 1.5px;
+  border-radius: 1px;
+  background: color-mix(in oklab, var(--node-accent, var(--diagram-edge)) 35%, var(--diagram-border));
+}
+
+.diagram-stack-node:last-child::before {
+  display: none;
+}
+
+.diagram-stack-node[data-emphasis='true']::before {
+  background: color-mix(in oklab, var(--diagram-accent-blue) 55%, var(--diagram-border));
 }
 
 .diagram-stack-tag {
@@ -545,6 +967,9 @@
 }
 
 .diagram-stack-title {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
   color: var(--diagram-text);
   font-size: 0.9rem;
   font-weight: 620;
@@ -552,8 +977,47 @@
   overflow-wrap: anywhere;
 }
 
+.diagram-stack-glyph {
+  position: absolute;
+  top: 0.3rem;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.95rem;
+  height: 1.95rem;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in oklab, var(--node-accent, var(--diagram-muted)) 45%, var(--diagram-border));
+  border-radius: 0.6rem;
+  background: color-mix(in oklab, var(--node-accent, var(--diagram-muted)) 12%, var(--surface-raised, var(--diagram-canvas)));
+  color: var(--node-accent, var(--diagram-muted));
+}
+
+.diagram-stack-node[data-kind='external'] .diagram-stack-glyph {
+  border-style: dotted;
+  border-radius: 50%;
+  background: var(--surface-raised, var(--diagram-canvas));
+}
+
+.diagram-stack-node[data-kind='decision'] .diagram-stack-glyph {
+  border-radius: 0.35rem;
+  transform: rotate(45deg) scale(0.86);
+}
+
+.diagram-stack-node[data-kind='decision'] .diagram-stack-glyph > svg {
+  transform: rotate(-45deg);
+}
+
+.diagram-stack-node[data-emphasis='true'] .diagram-stack-glyph {
+  border: 1.5px solid var(--diagram-accent-blue);
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--diagram-accent-blue) 13%, var(--surface-raised, var(--diagram-canvas)));
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--diagram-accent-blue) 12%, transparent);
+  color: var(--diagram-accent-blue);
+}
+
 .diagram-stack-step {
-  margin-right: 0.35rem;
+  margin-right: 0.1rem;
   color: var(--diagram-row-number);
   font-variant-numeric: tabular-nums;
 }
@@ -565,10 +1029,16 @@
   overflow-wrap: anywhere;
 }
 
+.diagram-stack-outcomes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0.2rem 0 0.1rem;
+}
+
 .diagram-stack-edges {
-  margin: 0.4rem 0 0;
-  padding: 0.35rem 0 0;
-  border-top: 1px solid var(--diagram-row-rule);
+  margin: 0.3rem 0 0;
+  padding: 0;
   list-style: none;
 }
 
@@ -600,7 +1070,7 @@
 .diagram-stack-crossing {
   padding: 0 0.3rem;
   border: 1px solid var(--diagram-border);
-  border-radius: 4px;
+  border-radius: 2px;
   color: var(--diagram-muted);
   font-size: 0.7rem;
   font-weight: 600;
@@ -611,16 +1081,26 @@
     padding: 1rem;
   }
 
-  /* 'stack': the list (Flow) or timeline (Sequence) replaces the
-   * drawing inline. The expanded view is outside .diagram-canvas, so
-   * it always shows the drawing. */
+  .diagram-legend {
+    gap: 0.3rem 0.8rem;
+    padding: 0.55rem 0.85rem 0;
+  }
+
+  .diagram-caption {
+    padding: 0.7rem 0.85rem 0.8rem;
+  }
+
+  /* 'stack': the list (Flow), timeline (Sequence) or portrait drawing
+   * (architecture diagrams) replaces the drawing inline. The expanded
+   * view is outside .diagram-canvas, so it always shows the drawing. */
   .diagram-canvas[data-mobile='stack'] > svg {
     /* The Flow SVG sets display: block inline. */
     display: none !important;
   }
 
   .diagram-canvas[data-mobile='stack'] > .diagram-stack,
-  .diagram-canvas[data-mobile='stack'] > .diagram-timeline {
+  .diagram-canvas[data-mobile='stack'] > .diagram-timeline,
+  .diagram-canvas[data-mobile='stack'] > .diagram-portrait {
     display: block;
   }
 
@@ -683,6 +1163,10 @@
   [data-animate='entered'] .fd-seq-message-label,
   [data-animate='entered'] .fd-row {
     animation: none !important;
+  }
+
+  .fd-live-flow {
+    display: none !important;
   }
 }
 
@@ -1209,6 +1693,63 @@ article#nd-page .prose :where(code):not(pre code) {
   --editorial-green: #45c894;
   --editorial-on-blue: #081116;
   --editorial-install-accent: #00658f;
+}
+
+/* Design system v1: surface roles, chart roles and motion tokens, shared by
+ * the landing page, the benchmark charts and the comparison page. Each
+ * surface has one job: sunken for figure panels
+ * and stat strips, raised for tooltips and plot wells, accent for the one
+ * emphasised panel of a section, inverse for one landing band. Chart colors
+ * were checked with an OKLab/CVD validator: --viz-dc against --viz-other
+ * keeps a normal-vision ΔE above 15 and a CVD ΔE above 13 in both themes,
+ * and every mark clears 3:1 on its surface (--viz-dc-soft is the light step
+ * of an ordinal pair and is always drawn as a ring with a legend). */
+:root {
+  --surface-page: var(--editorial-paper);
+  --surface-raised: #ffffff;
+  --surface-sunken: #f5f7f8;
+  --surface-accent: #eef6fa;
+  --surface-inverse: #0b1117;
+  --surface-inverse-ink: #e6edf2;
+  --surface-inverse-muted: #a7b4be;
+  --surface-inverse-rule: #26333d;
+  --shadow-pop: 0 12px 32px -16px rgb(10 13 16 / 0.28), 0 2px 6px -2px rgb(10 13 16 / 0.12);
+
+  --viz-dc: #006f9d;
+  --viz-dc-soft: #64a8cc;
+  --viz-other: #8a96a0;
+  --viz-zone: color-mix(in oklab, var(--viz-dc) 7%, transparent);
+  --viz-grid: #e8edf0;
+  --viz-axis: #b3bec6;
+  --viz-ink: #0a0d10;
+  --viz-ink-2: #36424c;
+  --viz-ink-3: #5d6872;
+  --viz-ref: #36424c;
+
+  --motion-fast: 120ms;
+  --motion-base: 200ms;
+  --motion-data: 480ms;
+  --motion-enter: 640ms;
+  --ease-out: cubic-bezier(0.2, 0.6, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.dark {
+  --surface-raised: #1a2228;
+  --surface-sunken: #161d23;
+  --surface-accent: #15303b;
+  --shadow-pop: 0 16px 36px -14px rgb(0 0 0 / 0.6), 0 2px 8px -2px rgb(0 0 0 / 0.4);
+
+  --viz-dc: #5fc4e8;
+  --viz-dc-soft: #2f7596;
+  --viz-other: #7f8b95;
+  --viz-zone: color-mix(in oklab, var(--viz-dc) 10%, transparent);
+  --viz-grid: #26313a;
+  --viz-axis: #4d5b66;
+  --viz-ink: #e4e9ed;
+  --viz-ink-2: #c3ccd3;
+  --viz-ink-3: #a9b4bc;
+  --viz-ref: #c3ccd3;
 }
 
 .editorial-home {
@@ -2548,8 +3089,23 @@ article#nd-page .scenario-frame code {
     border-bottom: 1px solid var(--scenario-rule);
   }
 
+  /* Short code fits without scrolling; a long line still scrolls inside the
+     panel, and the pre grows with it so line highlights span the line. */
   .scenario-code-scroll pre {
-    min-width: 31rem;
+    width: max-content;
+    min-width: 100%;
+  }
+
+  /* 44 px touch targets and readable labels on phones. */
+  .scenario-controls button {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .scenario-outcome-kicker,
+  .scenario-step-count,
+  .scenario-evidence-label {
+    font-size: 0.75rem;
   }
 
   .scenario-connectors {
@@ -2715,5 +3271,20 @@ article#nd-page :not(pre) > code[data-inline='long'] {
 @media print {
   [data-animate] * {
     animation: none !important;
+  }
+}
+
+/* Scenes language in the generic renderer (DESIGN.md section 9): the dots
+ * that travel the edges in data direction. Dots never show under reduced
+ * motion or in print. */
+@media (prefers-reduced-motion: reduce) {
+  .fd-packet {
+    display: none;
+  }
+}
+
+@media print {
+  .fd-packet {
+    display: none;
   }
 }

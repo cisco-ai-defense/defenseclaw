@@ -43,9 +43,9 @@ func TestManagedSandboxAlwaysApprovalLiftsTheHookRuleLikeTheProxy(t *testing.T) 
 		t.Fatalf("after an approve-always: %q", got)
 	}
 	prev := sandboxFloorFor
-	sandboxFloorFor = func(*config.Config, string) (config.OpenShellAdminConfig, string, error) {
+	sandboxFloorFor = func(*config.Config, string) (config.SandboxAdminConfig, string, error) {
 		no := false
-		return config.OpenShellAdminConfig{AllowUnblock: &no}, "floor-no-unblock", nil
+		return config.SandboxAdminConfig{AllowUnblock: &no}, "floor-no-unblock", nil
 	}
 	got := relayedWebhookCurl(t, gw, reg.ID)
 	sandboxFloorFor = prev

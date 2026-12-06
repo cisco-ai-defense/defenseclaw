@@ -79,20 +79,44 @@ func TestSecureClientKeepsTheMigrationNotesOfMain(t *testing.T) {
 	}
 }
 
+func TestCaptureStderrDrainsWhileCommandRuns(t *testing.T) {
+	payload := bytes.Repeat([]byte("migration note\n"), 1<<16)
+	captured := captureStderr(t, func() {
+		if n, err := os.Stderr.Write(payload); err != nil || n != len(payload) {
+			t.Fatalf("write = %d, %v; want %d bytes", n, err, len(payload))
+		}
+	})
+	if captured != string(payload) {
+		t.Fatalf("captured %d bytes, want %d", len(captured), len(payload))
+	}
+}
+
 func captureStderr(t *testing.T, run func()) string {
 	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = r.Close() }()
 	saved := os.Stderr
 	os.Stderr = w
 	defer func() { os.Stderr = saved }()
+	type readResult struct {
+		captured []byte
+		err      error
+	}
+	result := make(chan readResult, 1)
+	go func() {
+		captured, readErr := io.ReadAll(r)
+		result <- readResult{captured: captured, err: readErr}
+	}()
 	run()
-	_ = w.Close()
-	captured, err := io.ReadAll(r)
-	if err != nil {
+	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return string(captured)
+	read := <-result
+	if read.err != nil {
+		t.Fatal(read.err)
+	}
+	return string(read.captured)
 }

@@ -87,6 +87,10 @@ type RuleFinding struct {
 	// explicitly advisory result from audit-only evidence without changing the
 	// public finding schema or allowing remote input to select enforcement.
 	disposition findingDisposition
+	// directLocalReadGrade marks the advisory grade of a proved local file
+	// read. A content search or copy of the same path keeps its catalog
+	// grade when simple-command findings join a wrapped call.
+	directLocalReadGrade bool
 	// proof is private, value-free enforcement provenance. It is intentionally
 	// absent from the public JSON contract: callers may emit the finding, but
 	// only the in-process trusted-action boundary may use the proof to decide

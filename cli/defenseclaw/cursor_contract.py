@@ -47,6 +47,33 @@ _MAX_CONFIG_BYTES = 2 * 1024 * 1024
 _ENTRY_KEYS = {"type", "command", "timeout", "failClosed"}
 
 
+CURSOR_PROMPT_HOOK_EVENT = "beforeSubmitPrompt"
+
+
+def cursor_prompt_hook_limitation(store: object | None) -> str:
+    """The Cursor prompt-hook limitation text, or "" once a prompt hook was answered.
+
+    Some Cursor Agent CLI builds send no beforeSubmitPrompt and newer ones
+    do, so only an answered prompt hook in the local audit shows that prompt
+    text reaches DefenseClaw. No store, or one that cannot be read, cannot
+    show it. The managed verify finding cursor_agent_prompt_hook_unavailable
+    follows the same rule from the gateway's answered hook events.
+    """
+
+    answered = getattr(store, "connector_hook_event_answered", None)
+    if answered is not None:
+        try:
+            if answered("cursor", CURSOR_PROMPT_HOOK_EVENT):
+                return ""
+        except Exception:  # noqa: BLE001 - an unreadable store keeps the warning
+            pass
+    return (
+        "no Cursor prompt hook (beforeSubmitPrompt) has been answered in the recent hook records; "
+        "Cursor Agent CLI builds that do not send it (2026.10.01 among them) have their prompt text not inspected, "
+        "and fail-closed applies only to hook events the CLI sends. Check hook_decision rows for actual coverage"
+    )
+
+
 @dataclass(frozen=True)
 class CursorRegistrationValidation:
     ok: bool

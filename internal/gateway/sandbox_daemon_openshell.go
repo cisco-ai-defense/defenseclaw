@@ -39,15 +39,15 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/daemon"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 
 // The sandbox daemon readies the account's OpenShell before every managed
 // create and start (spec 2.8).
 //
-// Setup mode (enterprise.openshell.install: setup): the daemon installs the
+// Setup mode (enterprise.sandbox.openshell.install: setup): the daemon installs the
 // pinned OpenShell release from NVIDIA's tarballs into the account's
 // ~/.local (openshell.TarballInstaller: NVIDIA's checksum file and the digest
 // this build pins must both match), starts the account's OpenShell gateway
@@ -59,7 +59,7 @@ import (
 // it stops that gateway again, so the gateway port is free for the next
 // account (D9).
 //
-// Prerequisite mode (enterprise.openshell.install: prerequisite): the
+// Prerequisite mode (enterprise.sandbox.openshell.install: prerequisite): the
 // administrator installed OpenShell machine-wide. The daemon does the same
 // as in setup mode except the install: the account's gateway unit runs the
 // administrator's openshell-gateway through the exec shim on the rendered
@@ -69,7 +69,7 @@ import (
 // that its managed unit did not start (NVIDIA's own unit on the account's
 // own files, say) runs whatever the account configured: the daemon compares
 // that configuration with the one the lifecycle rendered from
-// enterprise.openshell, and a difference pauses sandboxes
+// enterprise.sandbox.openshell, and a difference pauses sandboxes
 // (sandboxapi.SettingsDrift) and is reported to the managed gateway (event
 // settings_drift).
 
@@ -262,7 +262,7 @@ func openShellCLI(home string) string {
 	return filepath.Join(home, ".local", "bin", openshell.DefaultBinary)
 }
 
-// gatewayPort is enterprise.openshell.gateway_port (its default when 0).
+// gatewayPort is enterprise.sandbox.openshell.gateway_port (its default when 0).
 func gatewayPort(s sandboxrelay.DaemonSettings) int {
 	if p := s.Enterprise.GatewayPort; p > 0 {
 		return p
@@ -614,7 +614,7 @@ func (o *accountOpenShell) ensureInstalled(ctx context.Context, version string, 
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if version == "" {
-		return openShellPrerequisiteError("setup mode needs enterprise.openshell.version to be an exact release; ask IT to set it")
+		return openShellPrerequisiteError("setup mode needs enterprise.sandbox.openshell.version to be an exact release; ask IT to set it")
 	}
 	if o.installed == version && !recheck {
 		return nil

@@ -66,6 +66,7 @@ STOCK_REGO_DIGESTS: dict[str, frozenset[str]] = {
             "b7cc8b152464899618781de6ae23eb37efbac5c5f9717c0642068013f7e63011",
             "bf31313dded61d6de664ce71c15644c3817adc8d402d0a5c6805603eff653bf1",
             "c08676ddf79eafee6deae18589c30a2167c708bc8d2dc633b4992d8c8e7a97f2",
+            "ec563b5cb9ef1dea409f473a6fdcc539cc7b37e74687852ff07e7bb99dd4cb97",
         }
     ),
     "audit.rego": frozenset(

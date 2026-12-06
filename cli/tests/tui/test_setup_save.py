@@ -127,7 +127,7 @@ def test_keys_the_config_cannot_save_are_read_only_rows() -> None:
 def test_modeled_paths_through_dict_and_renamed_fields() -> None:
     assert is_python_modeled(None, "gateway.port")
     assert is_python_modeled(None, "guardrail.connectors.codex.mode")
-    assert is_python_modeled(None, "openshell.mcp.import")
+    assert is_python_modeled(None, "sandbox.mcp.import")
     assert not is_python_modeled(None, "openshell.middleware.enabled")
     assert not is_python_modeled(None, "gateway.nope")
     assert not is_python_modeled(None, "gateway.port.deeper")

@@ -2089,14 +2089,17 @@ class TestWaitForDefenseGatewayAPI(unittest.TestCase):
             0.0,
         )
 
-        self.assertTrue(
-            _wait_for_defense_gateway_api(
-                "/tmp/defenseclaw",
-                timeout=0.1,
-                previous_generation=previous,
-                expected_connectors=["claudecode"],
+        # Keep the deadline fixed while the two mocked health responses are read.
+        # A real 0.1-second deadline can expire under parallel-suite load.
+        with patch("defenseclaw.commands.cmd_setup.time.monotonic", return_value=100.0):
+            self.assertTrue(
+                _wait_for_defense_gateway_api(
+                    "/tmp/defenseclaw",
+                    timeout=0.1,
+                    previous_generation=previous,
+                    expected_connectors=["claudecode"],
+                )
             )
-        )
         self.assertEqual(health_probe.call_count, 2)
 
     @patch("defenseclaw.commands.cmd_setup.time.sleep")

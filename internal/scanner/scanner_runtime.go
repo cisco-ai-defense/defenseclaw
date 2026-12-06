@@ -106,7 +106,7 @@ func (s *MCPScanner) runtimeEnv() []string {
 	derived["NO_COLOR"] = "1"
 	derived["TERM"] = "dumb"
 	derived["DEFENSECLAW_SCANNER_AID_API_KEY"] = s.CiscoAIDefense.ResolvedAPIKey()
-	derived["DEFENSECLAW_SCANNER_AID_ENDPOINT"] = strings.TrimSpace(s.CiscoAIDefense.Endpoint)
+	derived["DEFENSECLAW_SCANNER_AID_ENDPOINT"] = config.CiscoAIDefenseAPIBase(s.CiscoAIDefense.Endpoint)
 	return scannerRuntimeEnv(base, derived, nil)
 }
 

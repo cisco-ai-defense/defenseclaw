@@ -19,6 +19,10 @@ for current behavior.
 - **Agent Substrate secrets.** A secret value must be one line of UTF-8 text, and a second secret of your own for a host where you already have one with the same header is refused (`secret_host_taken`). A binding that expires within a day warns in hours.
 - **Windows: `defenseclaw substrate` exits with the gateway's status.** It exited 0 on a usage error or a failed command before; Linux and macOS are unchanged.
 
+### Known limits
+
+- **Concurrent link swaps after a pre-tool check:** If another process changes a symlink or hard link after DefenseClaw checks a tool call but before the tool runs, the earlier verdict may not reflect the new target. Links present at the check or created by the tool call are assessed normally.
+
 ## [Unreleased] — 1.0.11
 
 DefenseClaw 1.0.11 follows 1.0.10. It is a fix release. It updates OpenShell to 0.1.9 and adds five config keys: `enterprise.openshell.allow_downgrade` for managed installs, `ai_discovery.include_skill_content_hashes` (on by default), the opt-ins `ai_discovery.include_skill_manifests` and `guardrail.include_hook_event_content` (off by default), and `substrate.bundles.oci` for Agent Substrate (Preview). It fixes how blocked tool calls end a streamed reply, Windows managed install, upgrade and uninstall, routing budgets and cost records, sandbox setup on macOS, and a set of smaller connector and CLI issues.
@@ -196,6 +200,7 @@ DefenseClaw 1.0.10 lets you decide what each guardrail layer does, adds model ro
 - **CLI and TUI:** `defenseclaw acp refresh` re-pins an ACP agent that updated itself. The TUI config editor covers routing and tokenomics. The main TUI tables fit 80x24. MCP inventory export works for local and remote servers (#1406).
 
 ### Changed
+- **MCP tool inventory correlates in AI Defense.** macOS and managed Windows now emit the same MCP server contract, while authenticated runtime tool observations are sent independently with device, agent, user, and runtime-server indicators. Config refreshes no longer delete observed tools or assign them an endpoint-generated server parent.
 - **A tool's output never blocks in the default pack.** A tool result is HIGH at most, so the default and permissive packs alert on it and only the strict pack blocks.
 - **A credential a tool call writes out now alerts.** This covers a `Write`, an `Edit`, a send-tool message and a redirected `echo`. Before, it stayed audit telemetry (rule `SEC-SECRET-ASSIGN` and related rules).
 - **Hook answers keep up under load.** A late hook answer no longer starts a 140 MB gateway process per call, the hook journal commits once per batch, and a hook no longer costs more the longer its session runs. macOS per-user Claude Code hooks use the native `defenseclaw-hook-user` launcher. Managed hook budgets are now 120 requests a second, a burst of 240 and 64 in flight per account (before: 60, 120 and 32).

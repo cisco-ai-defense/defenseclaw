@@ -10,9 +10,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 // lateOrdinaryProject is a project in a user's home with a link, a hard link
@@ -77,6 +82,71 @@ func lateOrdinaryPayload(t *testing.T, project string, command any) string {
 	return string(body)
 }
 
+// maxLateScanCPURatio bounds the median CPU time of the late scans of the
+// long call (2000 operands) over the median of the short one (250 operands),
+// measured in the same pass with the garbage collector paused. The work is
+// linear in the operands (8x here, plus fixed costs; 6.6-7.6x measured plain
+// at load ~80, 6.9-8.5x -race), and CPU time does not count the time the
+// process waits for a CPU, so load on the box cannot move the ratio the way
+// it moved a wall-clock ratio. The collector is paused because its CPU time
+// is the whole process's and lands in whichever reading it runs in: with it,
+// the plain long reading carried about 15 ms of collection the short one did
+// not, and the ratio spread over 5-16x on the unchanged code. Two points
+// catch a quadratic term above about a quarter of the long scan's cost; a
+// smaller one does not threaten the answer window (rel-1-0-10:GAP-2482).
+const maxLateScanCPURatio = 12
+
+// maxLateScanCPU bounds the median CPU time of the long call's late scans in
+// a build without the race detector (about 40 ms measured), so a scan that is
+// slower in every call, which the ratio does not see, fails here too. Time
+// spent off the CPU (a sleep, slow I/O) is not counted; the long rows below
+// catch that once it passes the product answer window.
+const maxLateScanCPU = time.Second
+
+// lateScanPairs is the number of short and long readings; the medians keep
+// one disturbed reading out of the ratio.
+const lateScanPairs = 5
+
+func medianDuration(values []time.Duration) time.Duration {
+	sorted := slices.Clone(values)
+	slices.Sort(sorted)
+	return sorted[len(sorted)/2]
+}
+
+// checkLateOrdinaryScanCost fails a late scan that costs more than a linear
+// share of its operands, by CPU time.
+func checkLateOrdinaryScanCost(t *testing.T, project, long, short string) {
+	t.Helper()
+	longPayload := []byte(lateOrdinaryPayload(t, project, long))
+	shortPayload := []byte(lateOrdinaryPayload(t, project, short))
+	longCPU := make([]time.Duration, 0, lateScanPairs)
+	shortCPU := make([]time.Duration, 0, lateScanPairs)
+	runtime.GC()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	for range lateScanPairs {
+		started, startedCPU := time.Now(), testenv.ProcessCPU(t)
+		shortOrdinary := LateOrdinaryBothScans("", "claudecode", "PreToolUse", shortPayload)
+		shortWall, shortUsed := time.Since(started), testenv.ProcessCPU(t)-startedCPU
+		started, startedCPU = time.Now(), testenv.ProcessCPU(t)
+		longOrdinary := LateOrdinaryBothScans("", "claudecode", "PreToolUse", longPayload)
+		longWall, longUsed := time.Since(started), testenv.ProcessCPU(t)-startedCPU
+		if !shortOrdinary || !longOrdinary {
+			t.Fatalf("an ordinary call did not pass both scans: short=%v long=%v", shortOrdinary, longOrdinary)
+		}
+		t.Logf("late scans: long cpu %s wall %s, short cpu %s wall %s", longUsed, longWall, shortUsed, shortWall)
+		longCPU, shortCPU = append(longCPU, longUsed), append(shortCPU, shortUsed)
+	}
+	longMedian, shortMedian := medianDuration(longCPU), medianDuration(shortCPU)
+	ratio := float64(longMedian) / float64(max(shortMedian, time.Microsecond))
+	t.Logf("late scans: median cpu long %s, short %s, ratio %.1f", longMedian, shortMedian, ratio)
+	if ratio > maxLateScanCPURatio {
+		t.Fatalf("the late scans of the long call took a median %.1fx the CPU time of the short one, want at most %dx", ratio, maxLateScanCPURatio)
+	}
+	if !raceBuild && longMedian > maxLateScanCPU {
+		t.Fatalf("the late scans of the long call took a median %s of CPU time, want at most %s", longMedian, maxLateScanCPU)
+	}
+}
+
 // TestGAP0518LateOrdinaryCallFollowsTheOutageMode: a per-user call that its
 // verified gateway took and did not answer by the deadline is no longer
 // denied when it plainly names nothing protected, in the tier whose outage
@@ -109,9 +179,10 @@ func TestGAP0518LateOrdinaryCallFollowsTheOutageMode(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	productBudget := hookAnswerBudget
 	shortAnswerBudget(t, 400*time.Millisecond)
 	addr := hungGateway(t)
-	client, err := NewPerUserGatewayHTTPClient(2*time.Second, addr)
+	client, err := NewPerUserGatewayHTTPClient(productBudget+time.Second, addr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +191,9 @@ func TestGAP0518LateOrdinaryCallFollowsTheOutageMode(t *testing.T) {
 		words[i] = fmt.Sprintf("lo%d.txt", i)
 	}
 	long := "touch " + strings.Join(words, " ")
+	t.Run("long scan cost", func(t *testing.T) {
+		checkLateOrdinaryScanCost(t, project, long, "touch "+strings.Join(words[:len(words)/8], " "))
+	})
 	for _, connector := range []string{"claudecode", "codex"} {
 		for _, tc := range []struct {
 			name    string
@@ -214,6 +288,12 @@ func TestGAP0518LateOrdinaryCallFollowsTheOutageMode(t *testing.T) {
 			{"cd, make, cd back, then the link, open tier", "cd sub && make && cd .. && cat keylink", "open", true},
 		} {
 			t.Run(connector+"/"+tc.name, func(t *testing.T) {
+				if command, ok := tc.command.(string); ok && strings.Contains(command, words[len(words)-1]) {
+					// Long inputs get the product's own answer window, so a
+					// scan that outlasts it fails here; the cost check above
+					// catches a smaller slowdown at any load.
+					shortAnswerBudget(t, productBudget)
+				}
 				result, _ := runAgainstGateway(t, connector, addr, func(opts *Options) {
 					opts.HTTPClient = client
 					opts.FailMode = "open"

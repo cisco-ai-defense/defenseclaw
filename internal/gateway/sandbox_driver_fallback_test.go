@@ -84,44 +84,44 @@ func TestSandboxAvailabilityDriverFallback(t *testing.T) {
 	}
 	host := func(driver, fallback string) *config.Config {
 		cfg := &config.Config{}
-		cfg.OpenShell.Enabled = true
-		cfg.Enterprise.OpenShell.Driver, cfg.Enterprise.OpenShell.DriverFallback = driver, fallback
+		cfg.Sandbox.Enabled = true
+		cfg.Enterprise.Sandbox.OpenShell.Driver, cfg.Enterprise.Sandbox.OpenShell.DriverFallback = driver, fallback
 		return cfg
 	}
-	none := config.OpenShellAdminConfig{DriverFallback: "none"}
+	none := config.SandboxAdminConfig{DriverFallback: "none"}
 	for name, tc := range map[string]struct {
 		cfg         *config.Config
-		floor       config.OpenShellAdminConfig
+		floor       config.SandboxAdminConfig
 		kvm, docker string
 		cpuinfo     string
 		want        sandboxAvailability
 	}{
-		"auto with KVM is vm": {host("auto", ""), config.OpenShellAdminConfig{}, "ok", "ok", cpu,
+		"auto with KVM is vm": {host("auto", ""), config.SandboxAdminConfig{}, "ok", "ok", cpu,
 			sandboxAvailability{Available: true, Driver: "vm", DriverReason: "kvm_available"}},
-		"auto without KVM is docker with the reason": {host("auto", ""), config.OpenShellAdminConfig{}, "missing", "ok", cpu,
+		"auto without KVM is docker with the reason": {host("auto", ""), config.SandboxAdminConfig{}, "missing", "ok", cpu,
 			sandboxAvailability{Available: true, Driver: "docker", DriverReason: "kvm_missing"}},
-		"vm without KVM access falls back": {host("vm", "docker"), config.OpenShellAdminConfig{}, "denied", "ok", cpu,
+		"vm without KVM access falls back": {host("vm", "docker"), config.SandboxAdminConfig{}, "denied", "ok", cpu,
 			sandboxAvailability{Available: true, Driver: "docker", DriverReason: "kvm_access"}},
-		"a CPU without virtualization falls back": {host("vm", ""), config.OpenShellAdminConfig{}, "ok", "ok", noVirt,
+		"a CPU without virtualization falls back": {host("vm", ""), config.SandboxAdminConfig{}, "ok", "ok", noVirt,
 			sandboxAvailability{Available: true, Driver: "docker", DriverReason: "cpu_virtualization"}},
 		// GAP-0462: where neither driver runs, both causes are named.
-		"the fallback needs docker access": {host("auto", ""), config.OpenShellAdminConfig{}, "missing", "denied", cpu,
+		"the fallback needs docker access": {host("auto", ""), config.SandboxAdminConfig{}, "missing", "denied", cpu,
 			sandboxAvailability{Code: "no_docker_access",
 				Why: "KVM not available on this computer; and the Docker fallback can't run either: the Docker socket isn't read-write for your account"}},
-		"unusable KVM and no docker group": {host("vm", "docker"), config.OpenShellAdminConfig{}, "denied", "docker group", cpu,
+		"unusable KVM and no docker group": {host("vm", "docker"), config.SandboxAdminConfig{}, "denied", "docker group", cpu,
 			sandboxAvailability{Code: "no_docker_group",
 				Why: "KVM not available for your account on this computer: /dev/kvm must be readable and writable for your account; and the Docker fallback can't run either: your account isn't in the docker group that can use Docker"}},
-		"no kvm group and no docker group": {host("auto", ""), config.OpenShellAdminConfig{}, "kvm group", "docker group", cpu,
+		"no kvm group and no docker group": {host("auto", ""), config.SandboxAdminConfig{}, "kvm group", "docker group", cpu,
 			sandboxAvailability{Code: "no_docker_group",
 				Why: "your account isn't in the kvm group that can use /dev/kvm; and the Docker fallback can't run either: your account isn't in the docker group that can use Docker"}},
 		// GAP-0507: groups that can't be looked up start a run provisionally.
-		"unknown groups on the fallback": {host("auto", ""), config.OpenShellAdminConfig{}, "missing", "unknown", cpu,
+		"unknown groups on the fallback": {host("auto", ""), config.SandboxAdminConfig{}, "missing", "unknown", cpu,
 			sandboxAvailability{Available: true, Driver: "docker", DriverReason: "kvm_missing", Provisional: true}},
-		"unknown groups on KVM": {host("vm", "none"), config.OpenShellAdminConfig{}, "unknown", "ok", cpu,
+		"unknown groups on KVM": {host("vm", "none"), config.SandboxAdminConfig{}, "unknown", "ok", cpu,
 			sandboxAvailability{Available: true, Driver: "vm", DriverReason: "configured", Provisional: true}},
-		"unknown groups on the MicroVM image docker": {host("vm", "none"), config.OpenShellAdminConfig{}, "ok", "unknown", cpu,
+		"unknown groups on the MicroVM image docker": {host("vm", "none"), config.SandboxAdminConfig{}, "ok", "unknown", cpu,
 			sandboxAvailability{Available: true, Driver: "vm", DriverReason: "configured", Provisional: true}},
-		"vm and fallback none without KVM is refused": {host("vm", "none"), config.OpenShellAdminConfig{}, "missing", "ok", cpu,
+		"vm and fallback none without KVM is refused": {host("vm", "none"), config.SandboxAdminConfig{}, "missing", "ok", cpu,
 			sandboxVMRequired("kvm_missing")},
 		"a profile tightens the fallback to none": {host("auto", "docker"), none, "denied", "ok", cpu,
 			sandboxVMRequired("kvm_access")},
@@ -164,7 +164,7 @@ func TestSandboxAvailabilityDriverFallback(t *testing.T) {
 	} {
 		p := newSandboxAvailabilityProbe()
 		p.goos, p.goarch, p.access, p.prerequisite, p.cpuInfoPath = "linux", "amd64", devices("ok", "ok"), vmMissing, cpu
-		if got := p.check(tc.cfg, 1001, true, config.OpenShellAdminConfig{}); got != tc.want {
+		if got := p.check(tc.cfg, 1001, true, config.SandboxAdminConfig{}); got != tc.want {
 			t.Errorf("prerequisites %s: %+v, want %+v", name, got, tc.want)
 		}
 	}
@@ -174,14 +174,14 @@ func TestSandboxAvailabilityDriverFallback(t *testing.T) {
 func TestSandboxDriverClaim(t *testing.T) {
 	host := func(driver, fallback string) *config.Config {
 		cfg := &config.Config{}
-		cfg.Enterprise.OpenShell.Driver, cfg.Enterprise.OpenShell.DriverFallback = driver, fallback
+		cfg.Enterprise.Sandbox.OpenShell.Driver, cfg.Enterprise.Sandbox.OpenShell.DriverFallback = driver, fallback
 		return cfg
 	}
 	gw := sandboxAvailability{Available: true, Driver: "docker", DriverReason: "kvm_missing"}
 	for name, tc := range map[string]struct {
 		cfg                    *config.Config
 		goos                   string
-		floor                  config.OpenShellAdminConfig
+		floor                  config.SandboxAdminConfig
 		driver, reason         string
 		wantDriver, wantReason string
 		wantRefusal            string
@@ -191,7 +191,7 @@ func TestSandboxDriverClaim(t *testing.T) {
 		"auto fallback":           {cfg: host("auto", ""), goos: "linux", driver: "docker", reason: "kvm_access", wantDriver: "docker", wantReason: "kvm_access"},
 		"no claim takes ours":     {cfg: host("auto", ""), goos: "linux", wantDriver: "docker", wantReason: "kvm_missing"},
 		"fallback none":           {cfg: host("vm", "none"), goos: "linux", driver: "docker", reason: "kvm_missing", wantRefusal: "requires MicroVM sandboxes"},
-		"profile none":            {cfg: host("auto", ""), goos: "linux", floor: config.OpenShellAdminConfig{DriverFallback: "none"}, driver: "docker", reason: "kvm_missing", wantRefusal: "requires MicroVM sandboxes"},
+		"profile none":            {cfg: host("auto", ""), goos: "linux", floor: config.SandboxAdminConfig{DriverFallback: "none"}, driver: "docker", reason: "kvm_missing", wantRefusal: "requires MicroVM sandboxes"},
 		"stale configured docker": {cfg: host("auto", ""), goos: "linux", driver: "docker", reason: "configured", wantRefusal: "configuration selects auto"},
 		"unknown docker reason":   {cfg: host("auto", ""), goos: "linux", driver: "docker", reason: "unknown", wantRefusal: "malformed"},
 		"docker on a vm host":     {cfg: host("vm", "none"), goos: "linux", driver: "docker", reason: "configured", wantRefusal: "configuration selects vm"},
@@ -224,11 +224,11 @@ func TestSandboxAuthorityDriverFallback(t *testing.T) {
 	}
 	f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
 	for _, cfg := range []*config.Config{f.cfg, f.api.scannerCfg} {
-		cfg.Enterprise.OpenShell.Driver = config.EnterpriseOpenShellDriverAuto
+		cfg.Enterprise.Sandbox.OpenShell.Driver = config.EnterpriseOpenShellDriverAuto
 		cfg.Guardrail.Profiles["engineering"] = config.GuardrailProfile{Description: "Engineering",
-			Sandbox: &config.OpenShellAdminConfig{DriverFallback: config.EnterpriseOpenShellFallbackNone}}
+			Sandbox: &config.SandboxAdminConfig{DriverFallback: config.EnterpriseOpenShellFallbackNone}}
 	}
-	sandboxHostAvailability = func(cfg *config.Config, _ managedHookPeer, floor config.OpenShellAdminConfig) sandboxAvailability {
+	sandboxHostAvailability = func(cfg *config.Config, _ managedHookPeer, floor config.SandboxAdminConfig) sandboxAvailability {
 		if sandboxDriverFallbackFor(cfg, "linux", floor) == config.EnterpriseOpenShellFallbackNone {
 			return sandboxVMRequired("kvm_missing")
 		}

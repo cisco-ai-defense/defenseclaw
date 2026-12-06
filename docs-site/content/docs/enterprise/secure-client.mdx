@@ -1,45 +1,27 @@
 ---
-title: Secure Client managed deployment
-description: How DefenseClaw runs as a Cisco Secure Client module on Windows and macOS, what it installs, and how to install, reconcile, verify, upgrade and remove it. The standalone profile is documented in the Enterprise section.
+title: Cisco Secure Client deployments
+description: "Run DefenseClaw as a Cisco Secure Client module on Windows and macOS: how it differs from the standalone profile, and how to install, configure and fix it."
+unlisted: true
 keywords:
   - DefenseClaw Secure Client
   - Cisco Secure Client module
   - secure_client profile
-  - managed_enterprise
   - DefenseClawSetup-Enterprise-x64.exe
-  - Windows SCM services
-  - LaunchDaemon
+  - CMID
   - hook guardian
 ---
 
-This page covers the **Secure Client profile**: DefenseClaw installed as a module
-of Cisco Secure Client on Windows or macOS. Cisco AI Defense makes every decision
-and the local detectors are off ([Secure Client profile](/docs/enterprise/concepts)).
-For any other MDM, use the standalone profile and start with
-[Deploy to a fleet](/docs/enterprise/get-started). The Secure Client profile is not
-supported on Linux. Services, paths, the config and the production checklist are in
-the [Secure Client deployment reference](/docs/enterprise/secure-client).
+This page covers DefenseClaw installed as a module of Cisco Secure Client on Windows
+or macOS: the **Secure Client profile** (`enterprise.profile: secure_client`). Cisco AI
+Defense makes every decision and the local detectors are off. The rest of the
+Enterprise section describes the standalone profile, which any MDM can deploy
+([Deploy to a fleet](/docs/enterprise/get-started)).
 
-## What is the same in both profiles
-
-Both profiles share the design in [Enterprise deployment](/docs/enterprise):
-a gateway, a privileged hook guardian, an enumerator and a sensor helper. What a
-standard user can and cannot do is the same ([Who can change what](/docs/enterprise),
-[threat model](/docs/enterprise/threat-model)). What is specific here:
-
-| Setting | Secure Client profile |
+| Term | Meaning |
 | --- | --- |
-| Platforms | Windows (x64) and macOS (Apple silicon) |
-| Who decides on each tool call | Cisco AI Defense, authenticated with the Secure Client machine identity (CMID). The local detectors are off |
-| Config | `enterprise.profile` is the only `enterprise.*` key allowed |
-| Default profile | With no profile set, Windows and macOS resolve to `secure_client` |
-| Windows | Five services, including the CMID credential broker, installed by `DefenseClawSetup-Enterprise-x64.exe` with Windows PowerShell 5.1 |
-| macOS | Root LaunchDaemons under `/opt/cisco/secureclient/defenseclaw` |
-| One profile per computer | The profiles share the gateway port and, on Windows, the service names. The standalone lifecycle refuses to install over a Secure Client deployment |
-
-Enterprise enforcement is opt-in: installing a release does not create a machine
-service until an administrator runs the lifecycle with a managed config. A per-user install is
-not affected: normal mode uses the existing per-user repair loop.
+| Secure Client profile | A `deployment_mode: managed_enterprise` install whose profile resolves to `secure_client`. Windows (x64) and macOS (Apple silicon) only; Linux refuses it |
+| CMID | Secure Client's cloud machine identity. The gateway uses it to authenticate to Cisco AI Defense. On Windows the `DefenseClawCMIDBroker` service holds access to it |
+| Standalone profile | `enterprise.profile: standalone`: the local policy engine decides. Documented in the rest of the Enterprise section |
 
 <Flow
   direction="TB"
@@ -64,74 +46,35 @@ not affected: normal mode uses the existing per-user repair loop.
   <Edge from="gw" to="aid" label="inspects, HTTPS" />
 </Flow>
 
-## Windows system-service layout
+## Install and enroll
 
-A Secure Client deployment on Windows runs five Service Control Manager (SCM)
-services. The standalone profile has the same services without the broker,
-its own roots and a PowerShell 7 lifecycle; see
-[Windows standalone deployment](/docs/enterprise/windows).
+<Accordions>
+<Accordion title="Before you start">
 
-| Service | Identity | Purpose |
-| --- | --- | --- |
-| `DefenseClawGateway` | LocalSystem, write-restricted by its `NT SERVICE\DefenseClawGateway` service SID, with only `SeChangeNotifyPrivilege` | Inspection, policy, audit, the loopback hook API and health |
-| `DefenseClawCMIDBroker` | LocalSystem, only `SeChangeNotifyPrivilege` | Holds access to the Secure Client machine-identity provider behind a gateway-only IPC channel |
-| `DefenseClawSensorHelper` | LocalSystem, only `SeChangeNotifyPrivilege` | Answers the gateway's fixed AI Discovery requests (process, connection, host-event and DNS observations). A request carries no path, pid, filter or command |
-| `DefenseClawHookGuardian` | LocalSystem | Impersonates each enrolled user to install and repair that user's hooks, then returns to LocalSystem for protected state |
-| `DefenseClawHookEnumerator` | LocalSystem | Finds eligible users in `HKLM` ProfileList and maintains the protected target manifest |
+- **One profile per computer.** The profiles share the gateway port and, on Windows,
+  the service names. The standalone installers refuse a computer that has a Secure
+  Client deployment (`profile_conflict`). To move between profiles, uninstall one
+  and install the other.
+- **Opt-in.** Enterprise enforcement is opt-in: installing a release does not create
+  a machine service until an administrator runs the lifecycle with a managed config.
+  A per-user install is not affected: normal mode uses the existing per-user repair loop.
+- **Profile default.** With neither `enterprise.profile` nor
+  `DEFENSECLAW_ENTERPRISE_PROFILE` set, a managed Windows or macOS computer resolves
+  to `secure_client`. The two must agree when both are set.
+- **Standard users.** AI agent users must be standard users, without administrator
+  rights or passwordless sudo.
 
-The AI agent runs as the interactive standard user. It invokes the hooks but
-cannot stop, reconfigure or replace any of these services.
+The shared design (gateway, hook guardian, enumerator, sensor helper) and who can
+change what are in [Enterprise deployment](/docs/enterprise#what-runs-where) and
+[Who can change what](/docs/enterprise#who-can-change-what).
 
-The LocalSystem gateway refuses reads and scans inside user profiles, with a
-message to scan as the signed-in user or move the folder outside the profile.
-This keeps the former virtual-account boundary around other users' profiles.
-It still scans readable paths outside profiles. Scanner children inherit its
-write-restricted LocalSystem token with only `SeChangeNotifyPrivilege`:
-the gateway lacks the privileges to start them as another user. The watcher
-skips profile roots and reports degraded health only when it skips one.
-Outside profiles, a caller-supplied path readable only by administrators is
-readable by the gateway as LocalSystem.
+</Accordion>
+<Accordion title="Windows: run the Setup">
 
-| Item | Path |
-| --- | --- |
-| Binaries (broker, gateway, sensor helper, hook, ACP adapter, lifecycle CLI) | `C:\Program Files\Cisco\Cisco Secure Client\DefenseClaw\bin` |
-| Lifecycle scripts | `C:\Program Files\Cisco\Cisco Secure Client\DefenseClaw\libexec\install-enterprise.ps1` and `DefenseClawEnterprise.psm1` |
-| Managed config | `C:\ProgramData\Cisco\Cisco Secure Client\DefenseClaw\etc\config.yaml` |
-| Runtime state and service-side scoped credentials | `C:\ProgramData\Cisco\Cisco Secure Client\DefenseClaw\runtime` |
-| Logs | `C:\ProgramData\Cisco\Cisco Secure Client\DefenseClaw\logs` |
-| Target manifest | `C:\ProgramData\Cisco\Cisco Secure Client\DefenseClaw\hook-guardian\targets.yaml` |
-| Authorization ledger | `C:\ProgramData\Cisco\Cisco Secure Client\DefenseClaw\hook-guardian-state\protected_targets.json` |
-| Deployment record | `C:\ProgramData\Cisco\Cisco Secure Client\DefenseClaw\install\deployment.json` |
-| IPC sockets (Secure Client UI, sensor helper) | `C:\Program Files\Cisco\Cisco Secure Client\DefenseClaw\ipc\` |
-| Codex machine policy | `C:\ProgramData\OpenAI\Codex\requirements.toml` |
-| Claude Code machine policy | `C:\Program Files\ClaudeCode\managed-settings.d\90-defenseclaw.json` |
-
-The roots are fixed. They come from the protected 64-bit machine registration in HKLM,
-not from the caller's environment, and the lifecycle refuses roots on
-network, substituted or aliased drives, reparse points, unsafe owners and
-unsafe DACLs. Environment poisoning therefore cannot redirect a deployment.
-
-### Windows enrollment and discovery
-
-`DefenseClawHookEnumerator` walks
-`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList` 30 seconds
-after it starts and then every five minutes, and rewrites `targets.yaml` only
-when its content changes. It considers interactive-user SIDs
-(`S-1-5-21-…`) with a valid, reparse-free profile path, and only the connector
-families enabled in the managed config. A new user and connector pair is
-enrolled once a supported agent and version are found in that profile, so a
-user who installs a supported agent is enrolled on the next cycle. Rows an
-administrator already set (`enabled`, `deferred`, `agent_version`) are kept.
-
-The enumerator also grants the gateway service read access to the connector
-folders it inventories (`.claude`, `.codex`, `.cursor`, `.agents`,
-`.config`), not to the whole profile. A folder that cannot be granted is
-logged and retried on the next cycle.
-
-## Install the Windows services
-
-`DefenseClawSetup-Enterprise-x64.exe` is one signed Setup. Run it elevated with the
-config and the first target manifest ([examples](#the-config-and-first-manifest)):
+`DefenseClawSetup-Enterprise-x64.exe` is the Secure Client Setup. It installs five
+services ([Windows service layout](#reference)) and runs its lifecycle on Windows
+PowerShell 5.1. Run it elevated with the config and the first target manifest
+(next item):
 
 ```powershell
 $Stage = 'C:\ProgramData\Cisco\Cisco Secure Client\DefenseClaw-Staging'
@@ -142,25 +85,32 @@ $Stage = 'C:\ProgramData\Cisco\Cisco Secure Client\DefenseClaw-Staging'
 
 | Action | What it does |
 | --- | --- |
-| `/install` | First install. Requires `CONFIG=` and `MANIFEST=` |
+| `/install` | First install. Give `CONFIG=` and `MANIFEST=` together. With neither, it stages a stopped deployment that a later `/repair` with both files activates |
 | `/upgrade` | Replace the payload with this release, transactionally |
 | `/repair` | Restore files, DACLs and services; also applies a new `CONFIG=` or `MANIFEST=` |
 | `/reconcile` | Run one guardian reconcile now |
-| `/status`, `/verify` | Report state; `verify` also checks every file, DACL and service |
+| `/status`, `/verify` | Report state; `/verify` also checks every file, DACL and service |
 | `/uninstall` | Remove the services and binaries. `PURGE=1` also removes managed state |
 
-`NOSTART=1` installs with the services stopped (activate with `/repair`, never
-`Start-Service`). `TIMEOUTSECONDS=` bounds the run. The Setup exits `0` on success
-and `1603` on any failure. It has no `/ensure` action and no `ALLOWEDSIGNERS=`;
-those belong to the standalone Setup.
+| Property | Use |
+| --- | --- |
+| `JSON=1` | Print a JSON result |
+| `NOSTART=1` | With `/install`, `/upgrade` or `/repair`: leave the services stopped. Activate with `/repair`, never `Start-Service` |
+| `TIMEOUTSECONDS=` | Bound the run: 60 to 7200 seconds, default 1800 |
+| `PURGE=1` | With `/uninstall` only |
+| `ATTESTCLAUDEEFFECTIVEPOLICY=1`, `ATTESTAGENTAPPLICATIONCONTROL=1` | Record a proof (see the Claude Code proof below) |
 
-A fresh install reports `security_complete=false` while a Claude Code target is
-enabled. Record the proof as in
-[Claude Code proof](#claude-code-proof-and-security_complete).
+`/quiet` and `/norestart` are accepted and change nothing. The Setup exits `0` on
+success and `1603` on any failure, including a command line it cannot parse. With
+`JSON=1` a failure prints a document with `schema_version: 1`, `ok: false` and an
+`error` field. It has no `/ensure` action and no `ALLOWEDSIGNERS=`; those belong to
+the standalone Setup.
 
-### The config and first manifest
+</Accordion>
+<Accordion title="Windows: the config and first manifest">
 
-A Secure Client config. Quote Windows paths in YAML:
+A Secure Client config sets `config_version` to `8`; the profile refuses any other
+version. Quote Windows paths in YAML:
 
 ```yaml
 config_version: 8
@@ -188,10 +138,10 @@ application_protection:
   enabled: false
 ```
 
-Keep `application_protection.enabled: false`: in managed mode the guardian,
-not the gateway, writes user hooks. The first manifest lists the users and
-connectors to enroll; the enumerator maintains it afterwards. For domain or
-renamed accounts, add the exact `sid`:
+Keep `application_protection.enabled: false`: in managed mode the guardian, not the
+gateway, writes user hooks. The first manifest lists the users and connectors to
+enroll; the enumerator maintains it afterwards. For domain or renamed accounts, add
+the exact `sid`:
 
 ```yaml
 version: 1
@@ -205,28 +155,31 @@ targets:
     agent_version: "2.1.207 (Claude Code)"
 ```
 
-### Claude Code proof and `security_complete`
+</Accordion>
+<Accordion title="Windows: record the Claude Code proof">
 
-Install is phase one. A fresh install reports
-`claude_effective_policy_verified=false` and `security_complete=false` while
-a Claude Code target is enabled. Run the approved Claude Code client as an
-enrolled user with `disableAllHooks` set in the user and project settings.
-When you see DefenseClaw's managed hooks run (or the client block the call),
-record the proof with `/repair ATTESTCLAUDEEFFECTIVEPOLICY=1`. The proof is
-bound to the manifest's hash, so a manifest change clears it.
+A fresh install reports `claude_effective_policy_verified=false` and
+`security_complete=false` while a Claude Code target is enabled. Record the proof:
 
-`ATTESTAGENTAPPLICATIONCONTROL=1` is optional. Pass it only after WDAC or
-AppLocker is deployed to allow approved agent builds and block old
-and unsigned ones. Without it, the managed hooks still run.
+1. Run the approved Claude Code client as an enrolled user with `disableAllHooks`
+   set in the user and project settings.
+2. Check that DefenseClaw's managed hooks run, or that the client blocks the call.
+3. Record the proof with `/repair ATTESTCLAUDEEFFECTIVEPOLICY=1`.
 
-The version floors on Windows are Codex 0.131.0 and Claude Code 2.1.152.
+The proof is bound to the manifest and to the installed Claude Code policy and hook
+binary. A change to any of them clears it; run the proof and the `/repair` again.
 
-## Reconcile and verify Windows targets
+`ATTESTAGENTAPPLICATIONCONTROL=1` is optional. Pass it only after WDAC or AppLocker
+is deployed to allow approved agent builds and block old and unsigned ones. Without
+it, the managed hooks still run.
+
+</Accordion>
+<Accordion title="Windows: reconcile and verify targets">
 
 Only `DefenseClawHookGuardian` writes user hooks, as the user, and only while the
 user has an active session. Do not run `enterprise hooks install`, `reconcile` or
-`watch` from an elevated shell. Run one service-mediated reconcile before you
-accept an endpoint:
+`watch` from an elevated shell. Run one service-mediated reconcile before you accept
+an endpoint:
 
 ```powershell
 $Gateway = 'C:\Program Files\Cisco\Cisco Secure Client\DefenseClaw\bin\defenseclaw-gateway.exe'
@@ -236,115 +189,63 @@ $Manifest = 'C:\ProgramData\Cisco\Cisco Secure Client\DefenseClaw\hook-guardian\
 & $Gateway enterprise hooks verify --manifest $Manifest --json
 ```
 
-A partial reconcile makes `status` and `verify` return `ok: false` and a nonzero
-exit. Service hardening checks: [Verify Windows service hardening](#verify-windows-service-hardening).
+A partial reconcile makes `status` and `verify` return `ok: false` and a nonzero exit.
 
-### Verify Windows service hardening
+Then run `.\DefenseClawSetup-Enterprise-x64.exe /verify JSON=1` from an elevated
+shell. A passing run means:
 
-From an elevated shell:
+- each service has the identity in the [layout table](#reference) and starts
+  automatically from its Secure Client image path;
+- each service restarts after a failure (5 s, 15 s, then 60 s);
+- the DACLs are protected, with no standard-user write entry.
 
-```powershell
-$Services = 'DefenseClawGateway', 'DefenseClawCMIDBroker', 'DefenseClawSensorHelper',
-  'DefenseClawHookGuardian', 'DefenseClawHookEnumerator'
-Get-CimInstance Win32_Service |
-  Where-Object { $Services -contains $_.Name } |
-  Select-Object Name, State, StartMode, StartName, PathName
-foreach ($Service in $Services) { sc.exe qc $Service; sc.exe qfailure $Service; sc.exe sdshow $Service }
-.\DefenseClawSetup-Enterprise-x64.exe /verify JSON=1
-```
+The lifecycle CLI takes the same actions: run
+`& 'C:\Program Files\Cisco\Cisco Secure Client\DefenseClaw\bin\defenseclaw.exe' enterprise windows <action>`
+from an elevated prompt. Its `--profile` defaults to the config's `enterprise.profile`,
+then the installed profile, then `secure_client`. `--broker-binary` names the source
+credential broker.
 
-Expect the identities in the table above, automatic start, the Secure Client
-image paths, three restart failure actions (5 s, 15 s, then 60 s), protected
-DACLs with no standard-user write entry, and a passing `/verify`.
-The full certification procedure, including live token and tamper checks, is
-in the repository's
-[Windows enterprise certification](https://github.com/cisco-ai-defense/defenseclaw/blob/main/docs/WINDOWS-ENTERPRISE-CERTIFICATION.md)
-runbook. Run it only on disposable validation endpoints.
-
-## Windows repair, upgrade, and removal
+</Accordion>
+<Accordion title="Windows: upgrade, change and remove">
 
 Run every change through the lifecycle, from a fresh copy of the release's Setup.
 
 - **Upgrade.** `/upgrade` with the approved `CONFIG=` and `MANIFEST=`. A failed
   validation leaves the previous deployment running; a failed activation rolls back.
-- **Change the config or manifest.** `/repair CONFIG=... MANIFEST=...`.
+- **Change the config or manifest.** `/repair CONFIG=... MANIFEST=...`, then `/verify`.
+  Do not use the per-user CLI or an HTTP PATCH.
 - **Remove.** `/uninstall` revokes the targets, removes the services and binaries,
   and removes DefenseClaw's Codex and Claude Code machine-policy entries. It keeps
   runtime state, logs and guardian evidence. `PURGE=1` also removes managed state;
-  use it only for an approved decommission. This is the Secure Client profile: the
-  standalone Setup's `/uninstall` always removes its machine state (see
-  [Remove](/docs/enterprise/windows#remove)).
+  use it only for an approved decommission. This differs from the standalone profile:
+  the standalone Setup's `/uninstall` always removes its machine state.
 
 Restart Codex and Claude Code sessions after a removal: a running session may still
 call the removed hook binary. After an upgrade, run `/status`, `/verify`, the
 guardian `status` and `verify`, and one allowed and one blocked tool call.
 
-## Native Windows Codex managed hooks
+</Accordion>
+<Accordion title="macOS: install the module">
 
-Codex is enrolled through machine policy, not by editing
-`<profile>\.codex\config.toml`. The lifecycle owns
-`C:\ProgramData\OpenAI\Codex\requirements.toml` with
-`allow_managed_hooks_only = true`, hooks enabled, and the ten hook events
-(`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`,
-`PostToolUse`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`,
-`Stop`). Each hook command runs the protected `defenseclaw-hook.exe` through
-the fixed System32 Windows PowerShell, so a user's `PATH`, config or project
-hooks cannot change it. Users can read the policy but not write it. The
-lifecycle creates `C:\ProgramData\OpenAI\Codex` when it is missing and never
-takes over an existing folder.
+The module runs as root LaunchDaemons, because the machine-identity provider needs
+root. There is no dedicated `defenseclaw` service user on macOS. The gateway bundle
+(`defenseclaw-macos-<version>-darwin-arm64`) carries `install.sh`, `uninstall.sh` and
+the three LaunchDaemon plists. `install.sh` renders the config and the target
+manifest:
 
-The guardian verifies and repairs the policy bytes, events, owner and DACL. A
-missing event, a deleted policy or DACL drift makes `status` and `verify` fail
-until it is repaired. Read-only check:
+| `install.sh` option | Use |
+| --- | --- |
+| `--mode observe\|action` | Guardrail and asset policy mode. Default `observe` |
+| `--connector LIST` | Comma-separated: `amp`, `codex`, `claudecode`, `copilot`, `cursor`, `opencode`. Default `codex` |
+| `--port PORT` | Loopback API port. Default `18970` |
+| `--user USER` | Target user for per-user hook wiring. Default `$SUDO_USER` |
+| `--skip-launchd` | Install the files without loading the daemons |
 
-```powershell
-& $Gateway enterprise windows codex-requirements verify --json
-```
+With no eligible local users (a pre-staged Mac) the install continues, and the
+enumerator enrolls users as they appear.
 
-For the standalone profile, see [Machine policy](/docs/enterprise/machine-policy).
-
-## Native Windows Claude Code managed hooks
-
-Claude Code is enrolled without writing `~/.claude/settings.json`. Add the
-`claudecode` target to the manifest and run the service-mediated reconcile
-above. The guardian writes the user's scoped runtime under
-`<profile>\.defenseclaw` as that user, then publishes the machine policy
-`C:\Program Files\ClaudeCode\managed-settings.d\90-defenseclaw.json` with
-`allowManagedHooksOnly: true`. Claude Code loads it without a hook trust
-prompt.
-
-- The policy applies to every user on the machine, but a hook call from a user
-  whose SID is not enrolled is refused before any credential is read. Test
-  this with a second, unenrolled standard account.
-- The per-user runtime is always `<profile>\.defenseclaw`. The managed hook
-  ignores `DEFENSECLAW_HOME` and `CLAUDE_CONFIG_DIR`.
-- DefenseClaw refuses to overwrite a foreign drop-in, a drop-in an
-  administrator edited, `disableAllHooks: true`, a file policy superseded by
-  `policyHelper`, or a higher-precedence `HKLM` policy. In those environments,
-  add the DefenseClaw hooks to the policy source that wins (server-managed,
-  then `HKLM`/MDM, then the Program Files file, then `HKCU`).
-- The policy file existing is not proof that it takes effect. Use the proof
-  step in [Claude Code proof and `security_complete`](#claude-code-proof-and-security_complete).
-
-To remove one user's already-owned registration after disabling their row and
-reconciling, an elevated administrator can run the installed gateway:
-
-```powershell
-& $Gateway enterprise hooks uninstall --user alice --connector claudecode --json
-```
-
-If the account is gone, pass the recorded `--sid S-1-5-21-...` instead of
-`--user`. The per-user runtime files stay behind, inert.
-
-For the standalone profile, see [Machine policy](/docs/enterprise/machine-policy).
-
-## Install on macOS
-
-The Secure Client module runs as root LaunchDaemons, because the machine-identity
-provider needs root. There is no dedicated `defenseclaw` service user on macOS. The
-gateway bundle (`defenseclaw-macos-<version>-darwin-arm64`) carries the module's
-`install.sh` and `uninstall.sh` and the three plists. For an administrator-staged
-config and manifest:
+To install an administrator-approved config and manifest instead, use the
+lifecycle script from the release source:
 
 ```bash
 sudo ./packaging/launchd/install-enterprise.sh \
@@ -353,38 +254,559 @@ sudo ./packaging/launchd/install-enterprise.sh \
   --manifest /path/to/approved-targets.yaml
 ```
 
-It is idempotent, checks the root-owned path chain, snapshots the deployment
-before replacing files, and on a failure restores the previous state.
-`--no-start` installs without loading the jobs. Check the daemons:
+It is idempotent, checks the root-owned path chain, snapshots the deployment before
+replacing files, and on a failure restores the previous state. `--no-start` installs
+without loading the jobs. Check the daemons:
 
 ```bash
 sudo launchctl print system/com.cisco.secureclient.defenseclaw
 sudo lsof -nP -iTCP:18970 -sTCP:LISTEN
 ```
 
-Owners, modes and logs are in the
-[macOS LaunchDaemon layout](#macos-launchdaemon-layout).
-To change the config, edit it and restart both daemons
-([restart-required controls](#restart-required-controls)).
+</Accordion>
+<Accordion title="macOS: change the config and remove">
 
-### Native Windows Claude Code managed hooks
+Edit the config, then restart both daemons:
 
-Claude Code is enrolled through machine policy
-(`C:\Program Files\ClaudeCode\managed-settings.d\90-defenseclaw.json`), not by
-editing `~/.claude/settings.json`. See
-[Native Windows Claude Code managed hooks](#native-windows-claude-code-managed-hooks).
+```bash
+sudoedit /opt/cisco/secureclient/defenseclaw/etc/config.yaml
+sudo launchctl kickstart -k system/com.cisco.secureclient.defenseclaw
+sudo launchctl kickstart -k system/com.cisco.secureclient.defenseclaw.hook-guardian
+```
 
-## macOS LaunchDaemon layout
+`sudo ./uninstall.sh` removes the module and keeps runtime state, so a reinstall keeps
+the audit history. `--purge` also deletes the config, runtime and logs, each managed
+user's `~/.defenseclaw`, and DefenseClaw's entries in the agents' own config files
+(other entries are kept). `--keep-agent-configs` skips that scrub; use it only when you
+reinstall at once, because the agents' hooks then point at removed scripts and fail
+closed.
 
-On macOS the Secure Client module runs as root LaunchDaemons, because the
-machine-identity provider needs root to read its credential store.
-There is no dedicated `defenseclaw` service user on macOS. The standalone macOS package is different (it runs the
-gateway as `_defenseclaw` under `/opt/cisco/defenseclaw`); see
-[macOS standalone deployment](/docs/enterprise/macos).
+</Accordion>
+<Accordion title="Production checklist">
+
+- [ ] AI agent users are standard users without administrator rights or passwordless sudo.
+- [ ] The Setup and its eight inner files are the signed release; the broker uses the signed Secure Client provider library.
+- [ ] The config, manifest and ledger have administrator-only path chains.
+- [ ] The enumerator's manifest lists only expected users and approved connectors.
+- [ ] The first reconcile succeeds for every enabled target before any connector moves to action mode.
+- [ ] On Windows, the Claude Code proof is recorded and `security_complete` is `true`.
+- [ ] Monitoring alerts on guardian errors, connector errors, repeated repair and enforcement downgrade.
+- [ ] Allowed and blocked tool calls, and the hook-repair time, are recorded for the deployed version.
+- [ ] MDM or EDR locks native agent config where repair-after-tamper is not enough.
+- [ ] Upgrades and incident response use an administrator channel the AI agent cannot reach.
+
+</Accordion>
+</Accordions>
+
+## What differs from standalone
+
+<Accordions>
+<Accordion title="Who decides">
+
+- Cisco AI Defense decides every tool call, authenticated with the CMID. The local
+  detectors are off.
+- The gateway keeps the rule pack's posture levels: `guardrail.block_at` and
+  `guardrail.alert_at` do not change them.
+- Skill, MCP and plugin admission reads its severity actions from the policy's
+  `data.json`. The `skill_actions`, `mcp_actions` and `plugin_actions` keys are checked
+  at load but do not decide. `scanners.mcp_scanner.unverified_server` does not apply:
+  Secure Client keeps its own closed admission for unverified MCP servers.
+- Hook contracts match agent versions exactly. A version newer than every reviewed
+  range, or a missing or malformed version, gets the reviewed best-effort contract
+  with open delivery. The standalone version floors do not apply.
+
+</Accordion>
+<Accordion title="Hook fail mode">
+
+With `guardrail.hook_fail_mode` unset, every Secure Client hook resolves to `open`,
+for every connector and in every guardrail mode. An explicit value, global or per
+connector, is kept: `open` is open and any other value is closed. The protected
+config sets it; the environment cannot. Only an authenticated Secure Client
+deployment gets this behavior: the profile the protected config resolves and, for
+the native Windows hook, a host whose Secure Client install marker, deployment record
+and gateway service check out.
+
+| Failure | Under `open` |
+| --- | --- |
+| Gateway service not running, restarting or giving no answer in time | Allow |
+| Gateway 5xx, also when the body after it is cut off | Allow |
+| Gateway 401 or 403 (a refused credential) | Allow, logged as `fail_open`. Under `closed` it blocks |
+| Other gateway 4xx (a 429 is not resent), malformed response JSON or no action | Allow where the connector supports fail-open |
+| Gateway refuses a call from an unverified hook surface | Block, in every fail mode |
+| Connector credential missing | Allow where the connector supports fail-open; Amp and OpenCode block an actionable call |
+| Hook input or gateway answer over its size cap | Allow, and the uninspected event is logged |
+| A recovered gateway panic or a failed audit write | Allow with `would_block`, a warning, an audit row with result `panic` and telemetry. An explicit `closed` blocks |
+| Valid gateway verdict | Honor the connector and event mapping |
+
+Secure Client hooks do not apply the per-user and standalone hook answer time
+budget. `defenseclaw status --json` prints no `fail_mode.on_failure` for Secure Client
+connectors. The standalone fail modes are in
+[Fail modes](/docs/reference/fail-modes).
+
+</Accordion>
+<Accordion title="Hooks and credentials">
+
+- Only the hook guardian writes user hooks, and it repairs them after a change.
+- Hook credentials are scoped per connector, not per user. One user can send events
+  attributed to another user of the same agent, so treat per-user attribution in
+  Secure Client telemetry as advisory.
+- Amp and OpenCode plugins call an administrator-owned native helper. It matches the
+  accepted connection to the protected gateway service before it sends a credential
+  or event, and blocks an unverified peer, also when the fail mode is open.
+- `defenseclaw.user.name` keeps the account name as the system reports it; it is not
+  reduced to the bare name. No directory, session, agent identity or guardrail
+  profile attributes are collected or sent.
+
+</Accordion>
+<Accordion title="Commands and routes a Secure Client host does not have">
+
+These return an unknown-command error or `404`:
+
+| Surface | Not on a Secure Client host |
+| --- | --- |
+| `defenseclaw-gateway` commands | `policy digest`, `scan skill`, `scan mcp`, `scan plugin`, `audit rejected`, `audit compact`, `audit export --db`, `enterprise acp setup`, `enterprise acp list` |
+| Gateway API | `/api/v1/guardrail/profiles/resolve`, `/api/v1/agents/identities`, `/api/v1/ai-usage/ide-plugins` and the identity refresh route |
+| Policy digest | No `policy` object in `/health`, `/status` or the lifecycle result, and no Policy line in `defenseclaw status` |
+
+A Secure Client device also serves `POST /config/patch`, which asks the connected
+upstream gateway to patch its config (`502` on an RPC failure, `503` when not
+connected), and its block and allow routes read and write the audit database's
+`actions` table.
+
+On a Secure Client computer, `defenseclaw guardrail hilt` and a `defenseclaw registry`
+command that changed the asset policy restart the gateway (`--no-restart` skips it
+for `hilt`). Elsewhere they apply without a restart.
+
+</Accordion>
+</Accordions>
+
+## Connectors
+
+<Accordions>
+<Accordion title="Per-connector differences">
+
+| Connector | Under Secure Client |
+| --- | --- |
+| Codex | DefenseClaw registers its top-level `notify` entry as the turn-complete bridge (no other install does). If the entry changes or is deleted, DefenseClaw writes it back. On Windows the bridge still runs a notifier you set yourself |
+| Claude Code | On Windows the managed hooks keep the exec form; enrollment goes through machine policy (next item) |
+| Claude Cowork | Cowork tools keep the generic MCP path; the Cowork tool mapping does not apply. `enterprise.cowork_vm_sensor` is refused |
+| Cursor | `failClosed` follows the resolved fail mode: `open`, the default, lets Cursor run the call when the hook process never answers; `closed` writes `failClosed: true` |
+| GitHub Copilot | The hook stays open |
+| Antigravity | The hook stays open |
+| Hermes | A hook that fails closed answers a block on every event, so from Hermes 0.22.6, which ends the turn on a `pre_llm_call` block, it also refuses the prompt |
+| Amp | The plugin's native helper verifies the gateway service and blocks an unverified peer in every fail mode |
+| OpenCode | The plugin follows the fail mode for transport and HTTP failures; a missing credential blocks an actionable call |
+| ACP guard | The enrollment reports `defenseclaw acp setup ... --managed --runtime-data-dir <dir>`. A user undoes it with `defenseclaw acp remove --managed --client <client> --agent <agent>` and the same `--runtime-data-dir`; this removes only the user-side files (the editor entry and the contract lock), not the central policy |
+
+</Accordion>
+<Accordion title="Codex and Claude Code on Windows">
+
+Codex and Claude Code are enrolled through machine policy, not by editing the user's
+own config. The lifecycle owns the Codex requirements file and the guardian publishes
+the Claude Code managed-settings drop-in (paths in the [layout table](#reference)).
+How each connector works on Windows is in
+[Connectors on Windows](/docs/enterprise/windows#connectors-on-windows) and
+[Machine policy](/docs/enterprise/machine-policy).
+
+- **Codex.** Each hook runs the protected `defenseclaw-hook.exe` through the fixed
+  System32 Windows PowerShell, so a user's `PATH`, config or project hooks cannot
+  change it. While a user holds the requirements file open, Setup does not wait for
+  it, and it never closes another program's handle. Check the policy read-only with
+  `& $Gateway enterprise windows codex-requirements verify --json`.
+- **Claude Code.** The policy applies to every user, but a hook call from a user
+  whose SID is not enrolled is refused before any credential is read. The policy
+  file existing is not proof that it takes effect: record the Claude Code proof.
+- **Claude Code policy conflicts.** DefenseClaw refuses to overwrite a foreign
+  drop-in, a drop-in an administrator edited, `disableAllHooks: true`, a file policy
+  superseded by `policyHelper`, or a higher-precedence `HKLM` policy. There, add
+  DefenseClaw's hooks to the policy source that wins (server-managed, then
+  `HKLM`/MDM, then the Program Files file, then `HKCU`).
+- **Per-user runtime.** Always `<profile>\.defenseclaw`; the managed hook ignores
+  `DEFENSECLAW_HOME` and `CLAUDE_CONFIG_DIR`.
+
+</Accordion>
+<Accordion title="Remove one user on Windows">
+
+Disable the user's row in the manifest and reconcile, then run:
+
+```powershell
+& $Gateway enterprise hooks uninstall --user alice --connector claudecode --json
+```
+
+Use `--sid S-1-5-21-...` instead of `--user` when the account is gone. The per-user
+runtime files stay behind, inert.
+
+</Accordion>
+</Accordions>
+
+## Discovery, inventory and the AI Defense export
+
+<Accordions>
+<Accordion title="The managed AI Defense destination">
+
+With a valid top-level `cisco_ai_defense.endpoint`, a Secure Client gateway creates
+the reserved `managed-enterprise-ai-defense` destination.
+
+- It uses the CMID, applies the built-in `sensitive` projection, and posts to the AI
+  Defense ingest path.
+- You cannot declare, disable, retarget or attach credentials to it through the
+  observability config.
+- The managed inventory actions go only to this destination and never to your own
+  remote destinations. The local SQLite audit stays authoritative.
+- `ai_discovery` records follow your destination policy and also reach this destination.
+
+| Collection | Action |
+| --- | --- |
+| Connectors | `managed_connector_inventory` |
+| MCP servers and their tools | `managed_mcp_inventory` |
+| Skills | `managed_skill_inventory` |
+| Plugins | `managed_plugin_inventory` |
+| Coding agents (on a discover request) | `managed_agent_inventory` |
+| Endpoint health report | `endpoint_health` |
+
+Every complete inventory collection is stored in local SQLite, with one
+`ai_component.observed` record per item. Incomplete or over-limit collections stay
+local as diagnostics. Per-user and standalone installs send the same collections
+under the operator names (`connector_inventory` and so on) to their own destinations
+([Endpoint inventory](/docs/ai-discovery/export#endpoint-inventory)). A Secure Client
+host has no IDE plugin inventory.
+
+</Accordion>
+<Accordion title="Skill inventory and SKILL.md text">
+
+The gateway sends Cisco AI Defense every skill the enrolled agents load, with its
+content hash, state, scope, home-relative location, the agents that read it and its
+publisher ([Skill inventory](/docs/ai-discovery/export#skill-inventory)). Nothing
+needs to be turned on.
+
+The Secure Client installers also send the text of each skill's SKILL.md: the config
+they render sets `ai_discovery.include_skill_manifests: true`. The text leaves the
+endpoint once per file version, through the `sensitive` redaction profile, which
+masks secrets before upload. Where skill text must stay on the device, turn it off in
+the config you install (`CONFIG=`, or later `/repair CONFIG=`):
+
+```yaml
+ai_discovery:
+  enabled: true
+  include_skill_manifests: false
+```
+
+The built-in default stays off for every other profile.
+
+</Accordion>
+<Accordion title="SKILL.md manifest receipts">
+
+With `include_skill_manifests` on, full scans can query
+`POST /api/v1/inspect/defense_claw/skill-manifest-receipts` on the same AI Defense
+HTTPS origin as event ingest. Allow this path through an outbound proxy that filters
+by URL.
+
+- The request carries one manifest hash and a fresh nonce. The response carries only
+  part indexes and SHA-256 digests, never the document.
+- It uses the CMID credential and transport, and follows no redirects.
+- A server that answers 404, 405 or 501 keeps the first upload and never causes
+  completed text to be sent again.
+- A part counts as stored only when storage reports its exact digest after redaction.
+  After a two-minute grace, a later full scan resends only parts a fresh receipt
+  still reports missing, one part per manifest per scan.
+- Failed receipt requests back off from 2 to 64 minutes. Each full scan checks at
+  most 16 hashes, rotated fairly, within ten seconds, so a large inventory can take
+  several cycles.
+- Recovery state covers up to 512 manifests of up to 128 parts each. A stored digest
+  that differs from the current text is a conflict, and the stored part is kept.
+
+</Accordion>
+<Accordion title="Local models">
+
+Only the Secure Client profile adds model identity to each `local_model` record, so
+AI Defense can keep one row per device and model.
+
+| Field | Meaning |
+| --- | --- |
+| `defenseclaw.ai.model.id` | A Hugging Face repo ID, an Ollama `model:tag`, a local API model ID, or a file or folder stem. Never a path: an ID that looks like one is dropped with the key. A `content` field, so `strict` removes it. At most 512 bytes |
+| `defenseclaw.ai.model.key` | `mdl_` plus a SHA-256 of the normalized runtime and the complete model ID. Stable across moves, reinstalls and `--purge`. Absent when the model has no usable ID |
+| `defenseclaw.ai.model.provider` | `ollama`, `lmstudio`, `huggingface`, `mlx`, `llamacpp`, `lemonade`, `jan`, `gpt4all`, `anythingllm`, `localai`, `vllm`, `coreml`, `flm`, `filesystem`, `other` |
+| `defenseclaw.ai.model.status` | `installed` or `loaded` |
+| `defenseclaw.ai.model.format` | `gguf`, `ggml`, `safetensors`, `mlx`, `coreml`, `q4nx`, `onnx`, `ort`, `tflite`, `pytorch`, `bin`, `ollama` (a manifest), `ollama-blob` (the blob store, not a model), `other` |
+| `defenseclaw.ai.model.size_bytes` | Artifact size, when known |
+| `defenseclaw.ai.model.modality` | `generative`, `speech`, `vision`, `embedding`, `audio`, `unknown` |
+| `defenseclaw.ai.model.owner_application` | Owning runtime or application label |
+| `defenseclaw.ai.model.relevance` | `primary`, `supporting`, `embedded` (inside a browser, conferencing app, app bundle or cache) or `unknown` |
+
+The `ai.discovery.completed` summary is sent after the scan's records and adds:
+
+- `defenseclaw.ai.discovery.snapshot_published`: `true` only when the scan published
+  its snapshot and the managed destination accepted every current signal. A rejected
+  summary marks the cycle degraded, so the next scan republishes.
+- `defenseclaw.ai.discovery.local_model_signals`: the accepted `local_model` records,
+  `0` when nothing was published.
+
+These report local acceptance, not delivery. AI Defense removes a model only when its
+`local_model` count for the `scan_id` matches and a complete, published snapshot no
+longer has it.
+
+</Accordion>
+<Accordion title="Partial MCP inventory">
+
+An MCP read that does not complete is a partial observation, never a removal:
+
+- An unreadable connector config, a malformed server entry, an invalid Codex or Amp
+  config, or an incomplete scan makes the collection partial.
+- The gateway emits a local, redacted diagnostic and keeps the last complete snapshot.
+  Missing entries are not reported as removed.
+- An empty inventory is published only after every connector config was read.
+- Complete sibling connectors can still submit their servers. Those are additive and
+  never remove the unreadable connector's rows.
+- On Windows, a LocalSystem gateway cannot read user-profile MCP files. That collection
+  stays partial until a per-user source provides them.
+
+</Accordion>
+<Accordion title="Endpoint health report">
+
+About every 30 minutes the gateway sends Cisco AI Defense an endpoint health report
+and writes the last one to `diagnostics/health_report_last.json` under its
+`data_dir`. Run elevated (as root on macOS), `enterprise windows status --json` and
+`enterprise macos status --json` show it in a `health_report` object, absent until
+the first report:
+
+| Field | Meaning |
+| --- | --- |
+| `status` | `healthy`, `degraded`, `unhealthy` or `starting` |
+| `observed_at`, `built_at` | When the report was built and written (RFC 3339 UTC) |
+| `sequence`, `trigger` | Report number, and `startup`, `scheduled` or `config_reload` |
+| `reason_codes` | The report's reason codes, such as `HOOKS_PARTIAL` |
+| `delivery` | `result` (`queued`, `not_routed` or `failed`), `at`, `failure_class`, `cloud_state` |
+| `stale` | More than three report intervals passed since `observed_at`: the gateway stopped reporting |
+| `error` | `unreadable`, `access_denied` or `invalid`: the file exists but could not be used |
+
+The text output adds one line, such as
+`Health report: degraded (HOOKS_PARTIAL) at 2026-11-12T11:30:00Z, delivery queued`.
+The report never changes `ok`, `warnings` or the exit code, and `verify` does not
+check it. Read `status`, `stale` and `delivery.result` to find a device that needs
+attention. The gateway sends nothing until the Cisco AI Defense endpoint is configured.
+
+</Accordion>
+</Accordions>
+
+## Configuration keys
+
+<Accordions>
+<Accordion title="Profile and config format">
+
+| Key | Under Secure Client |
+| --- | --- |
+| `config_version` | `8` only |
+| `deployment_mode` | `managed_enterprise` |
+| `enterprise.profile` | `secure_client`, the only `enterprise.*` key allowed |
+| `DEFENSECLAW_ENTERPRISE_PROFILE` | Pins the profile in every service; must agree with `enterprise.profile` |
+| `cisco_ai_defense.endpoint` | The AI Defense origin the gateway inspects with and exports to |
+| `gateway.config_reload.mode` | `restart` in the sample config: after a config change the gateway checks the new file, then exits so its service manager starts it with the full config |
+| `guardrail.hook_fail_mode` | Unset means `open` ([Hook fail mode](#what-differs-from-standalone)) |
+| `ai_discovery.include_skill_manifests` | `true` in the configs the installers render |
+
+</Accordion>
+<Accordion title="Keys and features the profile refuses">
+
+A Secure Client config that carries any of these fails to load:
+
+| Refused | Standalone or per-user feature |
+| --- | --- |
+| Every `enterprise.*` key except `profile` | Enrollment, machine policy, identity, Tetragon, OpenShell, account join key, Cowork VM sensor, `enterprise.inspection` credentials |
+| `llm_providers`, `decision_model` | Provider routing and the decision model |
+| `guardrail.profiles`, `guardrail.profile_assignments`, `guardrail.default_profile` | Guardrail profiles, including a profile's `sandbox` section |
+| `guardrail.cascade` | The detection cascade |
+| `routing.admin`, `routing.route_only` | Routing policy |
+| `connectors.agent_gateway`, `guardrail.chains.root_scope` | Trusted connectors |
+| `connectors.openclaw` | The OpenClaw connector block |
+| `fleet.enabled` | Fleet: the Secure Client installers do not ship the policy compiler and Python runtime |
+| The managed sandbox keys under `openshell.admin` (`required_for`, `when_unavailable`, `user_approvals`, `allowed_credentials`, `on_silence`, `process_tree` and the rest of the standalone sandbox policy) | Sandboxes on managed computers. Secure Client computers do not run them |
+
+To log every LLM judge prompt and response on a Secure Client host, set
+`DEFENSECLAW_JUDGE_TRACE`; `guardrail.judge.trace` is for other installs. The
+output may contain agent traffic and secrets.
+
+</Accordion>
+<Accordion title="Changes that need a restart">
+
+In managed mode, `config.yaml` is the only live configuration source. A change to
+connectors, listeners, scanners, policies or other enforcement settings needs a
+gateway restart, and so does a change to `ai_discovery.include_skill_content_hashes`.
+Apply a change through the administrator channel:
+
+- **Windows.** `/repair CONFIG=... MANIFEST=...` with the Setup, then `/verify`.
+- **macOS.** Edit the config and restart both daemons (see
+  [Install and enroll](#install-and-enroll)).
+
+</Accordion>
+</Accordions>
+
+## Troubleshooting
+
+<Accordions>
+<Accordion title="security_complete is false on Windows">
+
+Claude Code is enabled and its proof is not recorded, or no supported target is enabled.
+
+**Fix.** Record the Claude Code proof ([Install and enroll](#install-and-enroll)).
+
+**Check.** `/status JSON=1` reports `security_complete: true`.
+
+</Accordion>
+<Accordion title="One user's target fails">
+
+The user has no active session, the native config is missing, or a file in the
+footprint is owned by someone else.
+
+**Fix.** Read the error in `enterprise hooks status --json` and fix the file's provenance.
+
+**Check.** The next reconcile reports the target as installed.
+
+</Accordion>
+<Accordion title="HTTP 401 from one connector's hook">
+
+Its scoped credential is missing or drifted.
+
+**Fix.** Run `/repair` or a reconcile.
+
+**Check.** The next hook call is answered.
+
+</Accordion>
+<Accordion title="AI Discovery reports the sensor helper as not started">
+
+`DefenseClawSensorHelper` is stopped or its socket DACL is unhealthy, so runtime
+coverage reports degraded.
+
+**Fix.** Run `/verify`, then `/repair`.
+
+**Check.** `/verify` passes.
+
+</Accordion>
+<Accordion title="The Codex notify entry changed or was deleted">
+
+Under Secure Client the top-level `notify` entry is DefenseClaw's turn-complete bridge.
+
+**Fix.** Nothing: DefenseClaw writes it back at its next check.
+
+**Check.** `defenseclaw doctor` warns on the **Codex notify** row when the gateway is stopped.
+
+</Accordion>
+<Accordion title="A config fails to load after an edit">
+
+The config sets a key the profile refuses, or a `config_version` other than `8`.
+
+**Fix.** Remove the key ([Keys and features the profile refuses](#configuration-keys)).
+
+**Check.** `/repair` or the daemon restart succeeds and `/verify` passes.
+
+</Accordion>
+<Accordion title="The per-user installer or defenseclaw upgrade refuses">
+
+A managed deployment exists.
+
+**Fix.** Update through Secure Client.
+
+**Check.** [Managed command availability](/docs/enterprise/managed-commands) lists the commands a managed computer refuses.
+
+</Accordion>
+<Accordion title="A standalone install refuses with profile_conflict">
+
+A Cisco Secure Client DefenseClaw deployment is present: on macOS
+`/opt/cisco/secureclient/defenseclaw` or a `com.cisco.secureclient.defenseclaw*`
+LaunchDaemon, on Windows its services. On Windows, `--profile secure_client` on a
+standalone computer is refused the same way (exit `1639`).
+
+**Fix.** Uninstall the Secure Client deployment first, or keep the computer on
+Secure Client. A standalone uninstall never records or removes a folder that looks
+like Secure Client's.
+
+**Check.** The standalone install runs.
+
+</Accordion>
+</Accordions>
+
+Exit codes and error codes shared with the standalone profile are in
+[Troubleshooting](/docs/enterprise/troubleshooting). If an AI agent gained
+administrator rights, treat the endpoint as compromised
+([Contain an incident](/docs/enterprise/lifecycle)).
+
+## Reference
+
+<Accordions>
+<Accordion title="Windows service layout">
+
+A Secure Client deployment on Windows runs five Service Control Manager (SCM)
+services. The standalone profile has the same services without the broker, its own
+roots and a PowerShell 7 lifecycle ([Windows standalone deployment](/docs/enterprise/windows)).
+
+| Service | Identity | Purpose |
+| --- | --- | --- |
+| `DefenseClawGateway` | LocalSystem, write-restricted by its `NT SERVICE\DefenseClawGateway` service SID, with only `SeChangeNotifyPrivilege` | Inspection, policy, audit, the loopback hook API and health |
+| `DefenseClawCMIDBroker` | LocalSystem, only `SeChangeNotifyPrivilege` | Holds access to the Secure Client machine-identity provider behind a gateway-only IPC channel |
+| `DefenseClawSensorHelper` | LocalSystem, only `SeChangeNotifyPrivilege` | Answers the gateway's fixed AI Discovery requests (process, connection, host-event and DNS observations). A request carries no path, pid, filter or command |
+| `DefenseClawHookGuardian` | LocalSystem | Impersonates each enrolled user to install and repair that user's hooks, then returns to LocalSystem for protected state |
+| `DefenseClawHookEnumerator` | LocalSystem | Finds eligible users in `HKLM` ProfileList and maintains the protected target manifest |
+
+The AI agent runs as the interactive standard user. It invokes the hooks but cannot
+stop, reconfigure or replace any of these services.
+
+What the LocalSystem gateway reads:
+
+- It refuses reads and scans inside user profiles, with a message to scan as the
+  signed-in user or move the folder outside the profile.
+- It scans readable paths outside profiles. There, a caller-supplied path readable
+  only by administrators is readable by the gateway.
+- Scanner children inherit its write-restricted token with only
+  `SeChangeNotifyPrivilege`; the gateway cannot start them as another user.
+- The watcher skips profile roots and reports degraded health only when it skips one.
+
+</Accordion>
+<Accordion title="Windows paths">
+
+| Item | Path |
+| --- | --- |
+| Binaries (broker, gateway, sensor helper, hook, ACP adapter, lifecycle CLI) | `C:\Program Files\Cisco\Cisco Secure Client\DefenseClaw\bin` |
+| Lifecycle scripts | `C:\Program Files\Cisco\Cisco Secure Client\DefenseClaw\libexec\install-enterprise.ps1` and `DefenseClawEnterprise.psm1` |
+| Managed config | `C:\ProgramData\Cisco\Cisco Secure Client\DefenseClaw\etc\config.yaml` |
+| Runtime state and service-side scoped credentials | `C:\ProgramData\Cisco\Cisco Secure Client\DefenseClaw\runtime` |
+| Logs | `C:\ProgramData\Cisco\Cisco Secure Client\DefenseClaw\logs` |
+| Target manifest | `C:\ProgramData\Cisco\Cisco Secure Client\DefenseClaw\hook-guardian\targets.yaml` |
+| Authorization ledger | `C:\ProgramData\Cisco\Cisco Secure Client\DefenseClaw\hook-guardian-state\protected_targets.json` |
+| Deployment record | `C:\ProgramData\Cisco\Cisco Secure Client\DefenseClaw\install\deployment.json` |
+| IPC sockets (Secure Client UI, sensor helper) | `C:\Program Files\Cisco\Cisco Secure Client\DefenseClaw\ipc\` |
+| Install marker | `secure-client.install`, a SYSTEM-owned folder under the install root |
+| Codex machine policy | `C:\ProgramData\OpenAI\Codex\requirements.toml` |
+| Claude Code machine policy | `C:\Program Files\ClaudeCode\managed-settings.d\90-defenseclaw.json` |
+
+The roots are fixed. They come from the protected 64-bit machine registration in HKLM,
+not from the caller's environment, and the lifecycle refuses roots on network,
+substituted or aliased drives, reparse points, unsafe owners and unsafe DACLs.
+Environment poisoning therefore cannot redirect a deployment.
+
+</Accordion>
+<Accordion title="Windows enrollment and discovery">
+
+`DefenseClawHookEnumerator` walks
+`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList` 30 seconds after it
+starts and then every five minutes, and rewrites `targets.yaml` only when its content
+changes. It considers interactive-user SIDs (`S-1-5-21-…`) with a valid, reparse-free
+profile path, and only the connector families enabled in the managed config.
+
+- A new user and connector pair is enrolled once a supported agent is found in that
+  profile, so a user who installs a supported agent is enrolled on the next cycle.
+- Rows an administrator already set (`enabled`, `deferred`, `agent_version`) are kept.
+- The enumerator grants the gateway service read access to the connector folders it
+  inventories (such as `.claude`, `.codex` and `.cursor`), not to the whole profile. A
+  folder that cannot be granted is logged and retried on the next cycle.
+
+</Accordion>
+<Accordion title="macOS LaunchDaemon layout">
+
+The standalone macOS package is different: it runs the gateway as `_defenseclaw`
+under `/opt/cisco/defenseclaw` ([macOS standalone deployment](/docs/enterprise/macos)).
 
 | LaunchDaemon | Runs | Purpose |
 | --- | --- | --- |
-| `com.cisco.secureclient.defenseclaw` | The gateway, as root | Inspection, policy, audit, hook API and health |
+| `com.cisco.secureclient.defenseclaw` | The gateway, as root, `KeepAlive` | Inspection, policy, audit, hook API and health |
 | `com.cisco.secureclient.defenseclaw.hook-guardian` | `enterprise hooks watch`, as root, `KeepAlive` | Watches the enrolled footprints and reconciles every 60 seconds |
 | `com.cisco.secureclient.defenseclaw.hook-enumerator` | `render-targets.sh`, every 300 seconds | Rewrites the target manifest from the local users |
 
@@ -401,33 +823,21 @@ gateway as `_defenseclaw` under `/opt/cisco/defenseclaw`); see
 | `/Library/Logs/Cisco/SecureClient/DefenseClaw` | `root:wheel` | `0750` |
 | `/Library/LaunchDaemons/com.cisco.secureclient.defenseclaw*.plist` | `root:wheel` | `0644` |
 
-The gateway bundle (`defenseclaw-macos-<version>-darwin-arm64`) carries the
-module's `install.sh` and `uninstall.sh` and the three plists. For an
-administrator-staged config and manifest, the release also ships
-`packaging/launchd/install-enterprise.sh`, which installs the gateway and
-guardian daemons:
+The runtime directory is the config's `data_dir`, and `hook-guardian-state` holds the
+authorization ledger. `packaging/launchd/install-enterprise.sh`:
 
-```bash
-sudo ./packaging/launchd/install-enterprise.sh \
-  --binary ./defenseclaw \
-  --config /path/to/approved-config.yaml \
-  --manifest /path/to/approved-targets.yaml
-```
-
-It is idempotent, refuses symlinked sources and destinations, checks the
-root-owned path chain, keeps runtime state across reinstalls, and verifies
-the owners and modes above before launchd starts a job. The runtime directory is
-the config's `data_dir`, and `hook-guardian-state` holds the authorization
-ledger. Before replacing files it snapshots the deployment and records which
-jobs are loaded. A failure after jobs are stopped restores the previous binary, config, manifest, and plists,
-then re-bootstraps only the jobs that were loaded before. `--no-start` installs
-without loading the jobs.
+- is idempotent and keeps runtime state across reinstalls;
+- refuses symlinked sources and destinations and checks the root-owned path chain;
+- verifies the owners and modes above before launchd starts a job;
+- snapshots the deployment and records which jobs are loaded before it replaces files.
+  A failure after jobs are stopped restores the previous binary, config, manifest, and plists,
+  then re-bootstraps only the jobs that were loaded before.
 
 launchd has no equivalent of the Linux systemd sandbox. Protect the module with
-code-signing and notarization policy, MDM file ownership, Endpoint Security or
-EDR, and restricted local administrator membership.
+code-signing and notarization policy, MDM file ownership, Endpoint Security or EDR,
+and restricted local administrator membership.
 
-Verify:
+Check the daemons and logs:
 
 ```bash
 sudo launchctl print system/com.cisco.secureclient.defenseclaw
@@ -437,109 +847,5 @@ sudo tail -n 100 /Library/Logs/Cisco/SecureClient/DefenseClaw/gateway.err.log
 sudo tail -n 100 /Library/Logs/Cisco/SecureClient/DefenseClaw/hook-guardian.err.log
 ```
 
-## Endpoint health report
-
-From 1.0.10, about every 30 minutes the gateway sends Cisco AI Defense an endpoint health report and writes the last one to
-`diagnostics/health_report_last.json` under its `data_dir` (`runtime`). Run elevated (as root on macOS),
-`enterprise windows status --json` and `enterprise macos status --json` summarize it in a `health_report` object.
-The object is absent until the first report:
-
-| Field | Meaning |
-| --- | --- |
-| `status` | `healthy`, `degraded`, `unhealthy` or `starting` |
-| `observed_at`, `built_at` | When the report was built and written (RFC 3339 UTC) |
-| `sequence`, `trigger` | Report number, and `startup`, `scheduled` or `config_reload` |
-| `reason_codes` | The report's reason codes, such as `HOOKS_PARTIAL` |
-| `delivery` | `result` (`queued`, `not_routed` or `failed`), `at`, `failure_class`, `cloud_state` |
-| `stale` | More than three report intervals passed since `observed_at`: the gateway stopped reporting |
-| `error` | `unreadable`, `access_denied` or `invalid`: the file exists but could not be used |
-
-The text output adds one line, such as `Health report: degraded (HOOKS_PARTIAL) at 2026-11-12T11:30:00Z, delivery queued`.
-The report never changes `ok`, `warnings` or the exit code, and `verify` does not check it. Read `status`, `stale`
-and `delivery.result` to find a device that needs attention. The gateway sends nothing until the Cisco AI Defense endpoint is configured.
-
-## Skill inventory
-
-The gateway sends Cisco AI Defense every skill the enrolled agents load, with its content hash, state
-(new, changed, unchanged or removed), scope, home-relative location, the agents that read it and its
-publisher. The fields are listed in [Skill inventory](/docs/ai-discovery#skill-inventory).
-Nothing needs to be turned on.
-
-The Secure Client installers also send the text of each skill's SKILL.md by default: the config they render
-sets `ai_discovery.include_skill_manifests: true`. SKILL.md text leaves the endpoint once per file version,
-through the `sensitive` redaction profile, which masks secrets before upload. Where skill text must stay on
-the device, turn it off in the config you install with `CONFIG=`, or apply it later with `/repair CONFIG=`:
-
-```yaml
-ai_discovery:
-  enabled: true
-  include_skill_manifests: false
-```
-
-The built-in default stays off, so per-user and standalone managed installs do not send SKILL.md text unless
-an administrator turns it on.
-
-## Restart-required controls
-
-In managed mode, `config.yaml` is the only live configuration source. Hot
-reload applies only observability, sink, webhook, notification and
-identity-metadata fields. Connector topology, listeners, scanners, policies
-and other enforcement settings need a service restart;
-`gateway.config_reload.mode: restart` makes that the default. Apply a change
-through the administrator channel:
-
-- **Windows.** `/repair CONFIG=... MANIFEST=...` with the Setup, then
-  `/verify`. Do not use the per-user CLI or HTTP PATCH.
-- **macOS.** Edit the config, then restart both daemons:
-
-```bash
-sudoedit /opt/cisco/secureclient/defenseclaw/etc/config.yaml
-sudo launchctl kickstart -k system/com.cisco.secureclient.defenseclaw
-sudo launchctl kickstart -k system/com.cisco.secureclient.defenseclaw.hook-guardian
-```
-
-For the standalone profile, see
-[Change the config](/docs/enterprise/lifecycle).
-
-## Sandbox policy pushdown
-
-The `openshell.admin` block is documented in
-[Sandbox policy pushdown](/docs/enterprise/configuration).
-The keys added for sandboxes on managed computers (`required_for`,
-`when_unavailable`, `user_approvals`, `allowed_credentials`, `on_silence`,
-`process_tree` and the other keys of the standalone sandbox policy) are refused
-in this profile when the config loads, as is a `sandbox` section in a guardrail
-profile. Those belong to the standalone profile (see
-[Sandboxes on managed computers](/docs/enterprise/sandboxes)); the Secure Client
-behavior of `openshell.admin` is unchanged.
-In the Secure Client profile, apply a change to it as shown in
-[Restart-required controls](#restart-required-controls); on macOS the gateway
-reloads the `openshell` block without a restart.
-
-## Troubleshooting
-
-| Symptom | Likely cause | What to do |
-| --- | --- | --- |
-| `security_complete` is `false` on Windows | Claude Code is enabled and its proof is not recorded, or no supported target is enabled | Record the [Claude Code proof](#claude-code-proof-and-security_complete) |
-| One user's target fails | No active session, missing native config, or a foreign-owned file in the footprint | Read the error in `enterprise hooks status --json`; fix the file's provenance |
-| HTTP 401 from one connector's hook | Its scoped token is missing or drifted | Run `/repair` or a reconcile |
-| AI Discovery reports `sensor helper (not started)` | `DefenseClawSensorHelper` is stopped or its socket DACL is unhealthy | Run `/verify`, then `/repair` |
-| The per-user installer or `defenseclaw upgrade` refuses | A managed deployment exists | Update through Secure Client ([Managed command availability](/docs/enterprise/managed-commands) lists the commands a managed computer refuses) |
-
-Exit codes and error codes shared with the standalone profile are in
-[Troubleshooting](/docs/enterprise/troubleshooting). If an AI agent gained
-administrator rights, treat the endpoint as compromised
-([Contain an incident](/docs/enterprise/lifecycle)).
-
-## Production checklist
-
-- [ ] AI agent users are standard users without administrator rights or passwordless sudo.
-- [ ] The Setup and its eight inner files are the signed release; the broker uses the signed Secure Client provider library.
-- [ ] The config, manifest and ledger have administrator-only path chains.
-- [ ] The enumerator's manifest lists only expected users and approved connectors.
-- [ ] The first reconcile succeeds for every enabled target before any connector moves to action mode.
-- [ ] On Windows, the Claude Code proof is recorded and `security_complete` is `true`.
-- [ ] Monitoring alerts on guardian errors, connector errors, repeated repair and enforcement downgrade.
-- [ ] Allowed and blocked tool calls, and the hook-repair time, are recorded for the deployed version.
-- [ ] MDM or EDR locks native agent config where repair-after-tamper is not enough.
-- [ ] Upgrades and incident response use an administrator channel the AI agent cannot reach.
+</Accordion>
+</Accordions>

@@ -43,13 +43,23 @@ func joinEffectFindings(findings, effect []RuleFinding) []RuleFinding {
 // when it already enforces the same rule at least as strongly as the effects
 // proof. The added proof remains for spellings the legacy reader misses.
 func redundantFetchedScriptFinding(f RuleFinding, findings []RuleFinding) bool {
-	if f.proof.kind != findingProofEffect || !f.Proof.Advisory() ||
+	if f.proof.kind != findingProofEffect ||
 		(f.RuleID != "CMD-PIPE-CURL" && f.RuleID != "CMD-PIPE-WGET") {
+		return false
+	}
+	// An advisory proof is redundant beside an alert or a block of the rule;
+	// an enforcing one (strict) only beside a block.
+	need := 2
+	switch {
+	case f.Proof.Advisory():
+	case f.contributesToEnforcement():
+		need = 3
+	default:
 		return false
 	}
 	for _, prior := range findings {
 		if !strings.EqualFold(prior.RuleID, f.RuleID) || prior.profile != f.profile ||
-			isEffectFinding(prior) || prior.floorRaiseOnly || findingEnforcementRank(prior) < 2 {
+			isEffectFinding(prior) || prior.floorRaiseOnly || findingEnforcementRank(prior) < need {
 			continue
 		}
 		if decide.ParseSeverity(prior.Severity) >= decide.ParseSeverity(f.Severity) {
@@ -112,8 +122,9 @@ func findingEnforcementRank(f RuleFinding) int {
 // -EncodedCommand body with control blanks, GAP-1199; an evaluated loop
 // header, GAP-1550; the nested decoded persistence finding of gap-1576
 // f11/f12), so f stands beside it (rel-1-0-10:GAP-1984). A 1.0.10 finding
-// that grades the set lower than f still takes f (its own 1.0.10 cell,
-// ruling A), and so does one that acts on its own.
+// that grades the set lower than f normally takes the legacy cell. The
+// PATH-SSH-DIR reading cannot carry the protected-key effect: its HIGH
+// directory grade must not lower the effect's CRITICAL key-write grade.
 //
 // Fold targets are the findings of 1.0.10's own readings. A finding of a
 // reading 1.0.10 did not have (floorRaiseOnly: the -EncodedCommand body
@@ -129,7 +140,13 @@ func foldTargetsFor(f RuleFinding, other []RuleFinding) []decide.Finding {
 		if isEffectFinding(g) || g.floorRaiseOnly {
 			continue
 		}
-		if _, gs := verdictSeverity(g); strong && gs >= sev && findingEnforcementRank(g) == 1 {
+		protectSSHKeyEffect := f.RuleID == "effect.protected_target_restricted" && g.RuleID == "PATH-SSH-DIR"
+		// A credential copy can block where the same file's catalog reading
+		// only alerts. A read shown on stdout has a different decision row.
+		protectCredentialCopyEffect := f.RuleID == "PATH-GIT-CREDS" && g.RuleID == f.RuleID &&
+			f.Proof.Kind == decide.KindRead && f.Proof.Flow == decide.FlowCopied &&
+			findingEnforcementRank(g) < findingEnforcementRank(f)
+		if _, gs := verdictSeverity(g); (gs < sev && protectSSHKeyEffect) || protectCredentialCopyEffect || strong && gs >= sev && findingEnforcementRank(g) == 1 {
 			continue
 		}
 		out = append(out, decideFinding(g))

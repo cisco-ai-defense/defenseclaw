@@ -7955,7 +7955,7 @@ def test_hardening_harness_removes_the_cisco_folders_it_creates() -> None:
 # GAP-0900 / REVIEW-g900 S7: the inserted lines of the Secure Client-shared rollback
 # functions. Each entry is (the two lines before, the inserted block, the line after) as
 # they sit in the module; taking the blocks out leaves the text rel had, line for line
-# (checked once against rel in the round, evidence sc-text-diff-vs-rel109.txt).
+# (_SC_SHARED_REL_SHA256 pins it).
 _SC_SHARED_INSERTS = {
     'Assert-DefenseClawEnterpriseDeployment': [
         # GAP-2712: the step lines of GAP-2416, each gated by the standalone profile
@@ -8064,36 +8064,147 @@ _SC_SHARED_INSERTS = {
 }
 
 
+# The sha256 of each Secure Client-shared function with its _SC_SHARED_INSERTS blocks
+# taken out (LF line ends), recorded from rel/1.0.12 8a5515dbf7. Any change to these
+# functions outside a listed gated block changes the Secure Client path and fails
+# here; such a change needs a Secure Client review before a digest is updated.
+_SC_SHARED_REL_SHA256 = {
+    "Assert-DefenseClawEnterpriseDeployment": "921faa74798eb4017b02f0ce769de21e518cfa1bebd297ff6bfd715f1bf771d2",
+    "Restore-DefenseClawTransaction": "bc072dfc5ecd35bdb9d509caa435cbdc936b5f1c454876d43bf668388daf955b",
+    "Assert-DefenseClawRestoredTransactionReadyForActivation": "57251776d4ab8441b707c148d9724ba8db21600dfc4d4afbe2194b7bb0db5487",
+}
+
+
+def _psm1_definitions(module: str, name: str) -> list[str]:
+    """The lines of module that make a command answer to name: a function,
+    filter or workflow definition (any case, any scope prefix) outside a
+    here-string, and a line that writes the name through the function: drive
+    or an alias. A line that only reads function:NAME is not one. Windows also
+    asks PowerShell itself (the test below); this is the check every OS runs."""
+    text = re.sub(r"(?s)@(['\"])[ \t]*\r?\n.*?\r?\n\1@", "", module)
+    spelled = re.escape(name) + r"(?![\w-])"
+    found = re.findall(r"(?im)^[ \t]*(?:function|filter|workflow)[ \t]+(?:[a-z]+:)?" + spelled + r".*$", text)
+    writes = re.compile(
+        r"(?i)\b(?:New-Item|Set-Item|Copy-Item|Rename-Item|Move-Item|Set-Alias|New-Alias)\b"
+        r"|\$\{?function:(?:[a-z]+:)?" + spelled + r"\}?[ \t]*="
+    )
+    named = re.compile(r"(?i)(?:function:(?:[a-z]+:)?\\?|-Name[ \t:]+['\"]?|-Alias\b[ \t]+['\"]?)" + spelled)
+    alias_first = re.compile(r"(?i)\b(?:Set|New)-Alias[ \t]+['\"]?" + spelled)
+    for line in text.splitlines():
+        if writes.search(line) and (named.search(line) or alias_first.search(line)):
+            found.append(line)
+    return found
+
+
 def test_secure_client_shared_rollback_functions_only_gain_dead_gated_lines() -> None:
     """The three rollback functions Secure Client shares gain inserted lines only,
     and every inserted line is gated by the standalone-only link probe or the
-    standalone profile check: with the blocks taken out no reference to the probe,
-    the rollback switch, the link variables or the deployment-check step lines is
-    left, and a Secure Client profile never gets a link from the probe or passes the
-    profile check, so every inserted branch is dead there and the path is rel's."""
+    standalone profile check: with the blocks taken out each function is rel's text
+    exactly, and a Secure Client profile never gets a link from the probe or passes
+    the profile check, so every inserted branch is dead there and the path is rel's."""
     module = read(MODULE)
     probe = _psm1_function(module, "Get-DefenseClawVendorMachineFolderLink")
     assert "if (-not (Test-DefenseClawStandaloneProfile)) {" in probe
     assert probe.index("Test-DefenseClawStandaloneProfile") < probe.index("Get-DefenseClawLinkCheckAttributes")
+    assert set(_SC_SHARED_INSERTS) == set(_SC_SHARED_REL_SHA256)
     for name, blocks in _SC_SHARED_INSERTS.items():
+        # PowerShell runs the last definition of a name, and the body below is
+        # the first one: a second definition, in any spelling, would replace
+        # the pinned text on the Secure Client path.
+        definitions = _psm1_definitions(module, name)
+        assert len(definitions) == 1, (
+            f"{name} is defined {len(definitions)} times in the module: PowerShell runs the last one, "
+            "so the Secure Client path would not run the pinned text"
+        )
         body = _psm1_function(module, name)
         for before, block, after in blocks:
             anchored = before + block + after
             assert body.count(anchored) == 1, (name, block[:60])
             body = body.replace(anchored, before + after, 1)
-        for token in (
-            "Get-DefenseClawVendorMachineFolderLink",
-            "RollbackRestore",
-            "restoreCodexLink",
-            "codexFolderLink",
-            "GAP-0900",
-            "step: deployment check",
-        ):
-            assert token not in body, (name, token)
+        digest = hashlib.sha256(body.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+        assert digest == _SC_SHARED_REL_SHA256[name], (
+            f"{name} without its listed gated blocks is no longer the rel 8a5515dbf7 text "
+            f"(sha256 {digest}): a change outside a listed standalone-gated block reaches "
+            "the Secure Client path; gate it and list the block, or get a Secure Client review"
+        )
     # The only condition on any inserted branch is the probe, the switch only
     # Restore's readiness check passes, and the Codex target flag.
     assert module.count("-RollbackRestore `\n") == 1
     assert module.count("if ($RollbackRestore -and $codexTargetEnabled) {") == 1
+
+
+_SC_SHARED_RESOLUTION = r"""
+param([string]$ModulePath, [string]$Names)
+$ErrorActionPreference = 'Stop'
+$module = Microsoft.PowerShell.Core\Import-Module -Name $ModulePath -PassThru -Force -DisableNameChecking
+& $module {
+    param([string[]]$Names)
+    foreach ($name in $Names) {
+        foreach ($command in @(Microsoft.PowerShell.Core\Get-Command -Name $name -All -ErrorAction SilentlyContinue)) {
+            $line = 0
+            if ($command.CommandType -in @('Function', 'Filter')) {
+                $line = $command.ScriptBlock.Ast.Extent.StartLineNumber
+            }
+            "COMMAND`t$name`t$($command.CommandType)`t$($command.ModuleName)`t$line"
+        }
+    }
+} ($Names -split ',')
+"""
+
+
+@pytest.mark.skipif(os.name != "nt", reason="asks a Windows PowerShell engine which command answers to each name")
+@pytest.mark.parametrize(
+    "engine",
+    windows_powershell_engines() or (None,),
+    ids=lambda engine: Path(engine).stem if engine else "missing",
+)
+def test_secure_client_shared_functions_resolve_to_their_pinned_definition(engine: str | None, tmp_path: Path) -> None:
+    """The text checks above read the first definition of each Secure Client
+    shared function. Whatever the module does at import (a later definition,
+    an alias, a write through the function: drive), the command PowerShell
+    runs for each name must be that first definition, and the only command
+    answering to it."""
+    assert engine, "Windows CI must provide Windows PowerShell 5.1 or PowerShell 7"
+    module = read(MODULE)
+    lines = module.splitlines()
+    names = sorted(_SC_SHARED_REL_SHA256)
+    script = tmp_path / "resolve.ps1"
+    script.write_text(_SC_SHARED_RESOLUTION, encoding="utf-8")
+    result = subprocess.run(
+        [
+            engine,
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(script),
+            "-ModulePath",
+            str(MODULE),
+            "-Names",
+            ",".join(names),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8-sig",
+        errors="replace",
+        timeout=300,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    answers: dict[str, list[list[str]]] = {name: [] for name in names}
+    for row in result.stdout.splitlines():
+        fields = row.strip().split("\t")
+        if fields[0] == "COMMAND" and len(fields) == 5:
+            answers[fields[1]].append(fields[2:])
+    for name in names:
+        pinned = 1 + next(i for i, line in enumerate(lines) if line.startswith(f"function {name} {{"))
+        assert answers[name] == [["Function", "DefenseClawEnterprise", str(pinned)]], (
+            f"{name}: PowerShell answers with {answers[name]}, not only the definition at line {pinned} "
+            "that the Secure Client pin reads"
+        )
 
 
 def _powershell_approved_verbs() -> set[str]:

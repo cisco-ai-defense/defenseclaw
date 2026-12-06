@@ -53,7 +53,7 @@ var _ SandboxManagedTelemetry = (*SandboxRecorder)(nil)
 
 // Registered values of the managed sandbox attributes.
 const (
-	// defenseclaw.openshell.install_mode (enterprise.openshell.install).
+	// defenseclaw.openshell.install_mode (enterprise.sandbox.openshell.install).
 	SandboxInstallPrerequisite = "prerequisite"
 	SandboxInstallSetup        = "setup"
 
@@ -1100,7 +1100,7 @@ func (recorder *SandboxRecorder) RecordSandboxForeignContainer(ctx context.Conte
 }
 
 // SandboxSettingsDriftEvent is an OpenShell setting that no longer matches
-// enterprise.openshell (log.sandbox.settings_drift): the user's sandboxes are
+// enterprise.sandbox.openshell (log.sandbox.settings_drift): the user's sandboxes are
 // paused. Field is the setting's key (never its value). It is an enforced
 // outcome and therefore mandatory.
 type SandboxSettingsDriftEvent struct {

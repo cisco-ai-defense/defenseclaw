@@ -151,6 +151,24 @@ class OpenSessionHookDuringRemovalTest(unittest.TestCase):
             self.assertEqual(len(attempts), cmd_uninstall._DATA_DIR_REMOVAL_ATTEMPTS)
             self.assertIn("could not remove data directory", str(raised.exception))
 
+    def test_entry_goes_on_the_last_allowed_removal_attempt(self):
+        entry = object()
+        attempts = []
+
+        def busy_then_free(_entry):
+            attempts.append(1)
+            if len(attempts) < cmd_uninstall._DATA_DIR_REMOVAL_ATTEMPTS:
+                raise OSError(errno.ENOTEMPTY, "writer still active")
+
+        with (
+            patch.object(cmd_uninstall, "_remove_tree_entry", side_effect=busy_then_free),
+            patch.object(cmd_uninstall.time, "sleep") as sleep,
+        ):
+            gone = cmd_uninstall._remove_tree_entry_retrying(entry, lambda: False)
+        self.assertFalse(gone)
+        self.assertEqual(len(attempts), cmd_uninstall._DATA_DIR_REMOVAL_ATTEMPTS)
+        self.assertEqual(sleep.call_count, cmd_uninstall._DATA_DIR_REMOVAL_ATTEMPTS - 1)
+
     def test_an_error_that_is_not_a_late_write_is_not_retried(self):
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = _data_dir(tmp)
@@ -283,6 +301,165 @@ class DataFolderSwappedDuringRetryTest(unittest.TestCase):
             self._swap_during_the_pause_after_the_last_rmdir(data_dir, lambda: None)
 
             self.assertFalse(data_dir.exists())
+
+
+class DataFolderSwappedBetweenEntriesTest(unittest.TestCase):
+    """Each entry is removed by its path in the folder: the folder is checked again before every entry."""
+
+    def setUp(self):
+        sleeper = patch.object(cmd_uninstall.time, "sleep")
+        self.sleep = sleeper.start()
+        self.addCleanup(sleeper.stop)
+        self.removed: list[str] = []
+
+    def _remove_with(self, data_dir: Path, after_entry=None, before_entry=None) -> None:
+        """Run the removal; the hooks run around the removal of each entry (no timing involved)."""
+        real_remove = cmd_uninstall._remove_tree_entry
+
+        def remove_entry(entry):
+            if before_entry is not None:
+                before_entry(entry)
+            real_remove(entry)
+            self.removed.append(entry.name)
+            if after_entry is not None:
+                after_entry(entry)
+
+        with (
+            patch.object(cmd_uninstall, "_remove_tree_entry", side_effect=remove_entry),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            cmd_uninstall._remove_data_dir(str(data_dir))
+
+    def _assert_victim_kept(self, victim: Path) -> None:
+        self.assertEqual(sorted(p.name for p in victim.iterdir()), ["config.yaml", "keep.txt", "logs"])
+        self.assertTrue((victim / "logs" / "keep-log.txt").is_file())
+
+    @unittest.skipIf(sys.platform == "win32", "needs a symlink")
+    def test_folder_swapped_for_a_link_after_one_entry_stops_before_the_next(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            victim = _victim(tmp)
+
+            def swap_after_logs(entry):
+                if entry.name == "logs":
+                    _swap_for_link(data_dir, victim)
+
+            with self.assertRaises(click.ClickException) as raised:
+                self._remove_with(data_dir, after_entry=swap_after_logs)
+
+            self.assertIn("symlink or reparse-point", str(raised.exception.message))
+            self.assertEqual(self.removed, ["logs"], "no entry after the swap is removed")
+            self._assert_victim_kept(victim)
+
+    def test_folder_swapped_for_another_folder_after_one_entry_stops_before_the_next(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            victim = _victim(tmp)
+
+            def swap_after_logs(entry):
+                if entry.name == "logs":
+                    _swap_for_other_folder(data_dir, victim)
+
+            with self.assertRaises(click.ClickException) as raised:
+                self._remove_with(data_dir, after_entry=swap_after_logs)
+
+            self.assertIn("replaced while it was being removed", str(raised.exception.message))
+            self.assertEqual(self.removed, ["logs"])
+            self._assert_victim_kept(data_dir)
+            moved = data_dir.with_name(".defenseclaw-moved")
+            self.assertTrue((moved / "config.yaml").is_file(), "the moved data folder is not touched either")
+
+    @unittest.skipIf(sys.platform == "win32", "needs a symlink")
+    def test_folder_moved_away_after_one_entry_removes_nothing_through_a_later_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            victim = _victim(tmp)
+            moved = data_dir.with_name(".defenseclaw-moved")
+
+            def move_after_logs(entry):
+                if entry.name == "logs":
+                    os.rename(data_dir, moved)
+
+            def link_before_the_next_entry(entry):
+                if moved.exists() and not data_dir.is_symlink():
+                    os.symlink(victim, data_dir)
+
+            self._remove_with(data_dir, after_entry=move_after_logs, before_entry=link_before_the_next_entry)
+
+            self.assertEqual(self.removed, ["logs"], "a folder that is gone ends the removal")
+            self.assertFalse(data_dir.is_symlink())
+            self._assert_victim_kept(victim)
+            self.assertTrue((moved / "config.yaml").is_file())
+
+    @unittest.skipIf(sys.platform == "win32", "needs a symlink")
+    def test_folder_gone_during_an_entry_retry_then_a_link_removes_nothing_through_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            victim = _victim(tmp)
+            moved = data_dir.with_name(".defenseclaw-moved")
+            real_remove = cmd_uninstall._remove_tree_entry
+            calls: list[str] = []
+
+            def late_write_into_logs(entry):
+                calls.append(entry.name)
+                if entry.name == "logs" and calls.count("logs") == 1:
+                    raise OSError(errno.ENOTEMPTY, "Directory not empty", entry.path)
+                if moved.exists() and not data_dir.is_symlink():
+                    os.symlink(victim, data_dir)
+                return real_remove(entry)
+
+            self.sleep.side_effect = lambda *_: os.rename(data_dir, moved)
+            with (
+                patch.object(cmd_uninstall, "_remove_tree_entry", side_effect=late_write_into_logs),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                cmd_uninstall._remove_data_dir(str(data_dir))
+
+            self.assertEqual(calls, ["logs"], "the retry saw the folder gone and the removal ended")
+            self.assertFalse(data_dir.is_symlink())
+            self._assert_victim_kept(victim)
+
+    def test_folder_moved_away_during_the_retry_of_the_last_entry_is_reported_gone(self):
+        # The retry of the virtual environment (the last entry) saw the folder
+        # gone: the moved folder still holds the venv, so the result says the
+        # folder is gone, not that it was removed.
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            moved = data_dir.with_name(".defenseclaw-moved")
+            real_remove = cmd_uninstall._remove_tree_entry
+            calls: list[str] = []
+
+            def late_write_into_the_venv(entry):
+                calls.append(entry.name)
+                if entry.name == ".venv":
+                    raise OSError(errno.ENOTEMPTY, "Directory not empty", entry.path)
+                return real_remove(entry)
+
+            self.sleep.side_effect = lambda *_: os.rename(data_dir, moved)
+            out = io.StringIO()
+            with (
+                patch.object(cmd_uninstall, "_remove_tree_entry", side_effect=late_write_into_the_venv),
+                contextlib.redirect_stdout(out),
+            ):
+                cmd_uninstall._remove_data_dir(str(data_dir))
+            venv_kept = (moved / ".venv" / "bin" / "defenseclaw").is_file()
+
+        self.assertEqual(calls[-1], ".venv")
+        self.assertEqual(calls.count(".venv"), 1, "the retry saw the folder gone and did not try again")
+        self.assertIn(f"{data_dir} is gone: another program removed or moved it", out.getvalue())
+        self.assertNotIn(f"removed {data_dir}", out.getvalue())
+        self.assertTrue(venv_kept)
+
+    def test_unswapped_folder_loses_every_entry_and_the_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            victim = _victim(tmp)
+            self._remove_with(data_dir, after_entry=lambda _entry: None)
+
+            self.assertFalse(data_dir.exists())
+            self.assertEqual(sorted(self.removed), [".venv", "config.yaml", "logs", "policies"])
+            self.assertEqual(self.removed[-1], ".venv")
+            self._assert_victim_kept(victim)
 
 
 class WriterThatNeverStopsTest(unittest.TestCase):

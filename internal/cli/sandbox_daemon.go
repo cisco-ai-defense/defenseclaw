@@ -40,9 +40,9 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/manager"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 	"github.com/defenseclaw/defenseclaw/internal/systemd"
 )
@@ -169,7 +169,7 @@ type stopSyncTarget struct {
 var managedStopSyncSettingsWait = 5 * time.Second
 
 // managedStopSyncTarget resolves the registration the account's sandbox
-// daemon registered its managed gateway under (openshell.gateway.name of
+// daemon registered its managed gateway under (sandbox.openshell.gateway.name of
 // the managed settings, openshell.DefaultGatewayName when unset or when the
 // managed gateway does not answer) and the daemon's state directory, whose
 // feed reads RecordUnsyncedStops' file.

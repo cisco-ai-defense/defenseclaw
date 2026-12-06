@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
@@ -222,6 +223,7 @@ func TestEndpointInventoryIsSentOutsideSecureClient(t *testing.T) {
 		endpointMCPInventorySource:             "mcp_inventory",
 		"endpoint_discovered_mcp_inventory":    "mcp_inventory",
 		"endpoint_per_connector_mcp_inventory": "mcp_inventory",
+		"endpoint_mcp_observed_tool_inventory": "mcp_inventory",
 		endpointSkillInventorySource:           skillInventoryActionName,
 		"endpoint_plugin_inventory":            "plugin_inventory",
 	}
@@ -238,11 +240,19 @@ func TestEndpointInventoryIsSentOutsideSecureClient(t *testing.T) {
 			}
 			cfg.Enterprise.Profile = product.profile
 			gate := newManagedInventoryPublishState(cfg)
+			var tools mcpToolInventory
+			if _, recorded := tools.recordObserved("codex", "notes", "search", time.Now()); !recorded {
+				t.Fatal("fixture observed tool was not recorded")
+			}
 			emit := func(scanID string) []observability.Record {
 				t.Helper()
 				capture := &endpointInventoryCapture{}
-				err := emitEndpointInventory(t.Context(), cfg, connector.NewDefaultRegistry(), capture, false,
-					skillProductsReport(scanID, skillProductsPDF()), gate)
+				// Keep this routing/change-gate test independent of platform-native
+				// MCP readers. In particular, managed Windows inventory is sourced
+				// from the guardian spool; without a guardian fixture the default
+				// registry correctly yields a partial diagnostic on every scan.
+				err := emitEndpointInventory(t.Context(), cfg, connector.NewRegistry(), capture, false,
+					skillProductsReport(scanID, skillProductsPDF()), gate, &tools)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -255,6 +265,9 @@ func TestEndpointInventoryIsSentOutsideSecureClient(t *testing.T) {
 					t.Fatalf("%s used the managed action %q", source, record.Action())
 				}
 				if action, ok := want[source]; ok {
+					if record.Action() == string(config.ObservabilityV8LocalInventoryDiagnosticAction) {
+						continue
+					}
 					if record.Action() != string(action) {
 						t.Fatalf("%s action = %q, want %q", source, record.Action(), action)
 					}

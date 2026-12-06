@@ -20,7 +20,7 @@ func TestMeetConflictingReadKeepsEachMembersVerdictAndAudit(t *testing.T) {
 	profiles := map[string]config.GuardrailProfile{
 		"a": {Mode: "action", BlockAt: "HIGH", RulePackDir: meetRulePackDir(t, root, "READ-A")},
 		"b": {Mode: "observe", BlockAt: "HIGH", RulePackDir: meetRulePackDir(t, root, "READ-B"),
-			Sandbox: &config.OpenShellAdminConfig{EgressBlock: []string{"observer.example"}}},
+			Sandbox: &config.SandboxAdminConfig{EgressBlock: []string{"observer.example"}}},
 	}
 	set, ctx := meetOfTwoAssignments(t, "action", profiles, "a", "b", "codex")
 	for name, severity := range map[string]string{"a": "HIGH", "b": "CRITICAL"} {

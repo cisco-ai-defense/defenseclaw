@@ -466,7 +466,7 @@ func TestBlockRenderPanicKeepsTheNativeDenial(t *testing.T) {
 				cfg := config.DefaultConfig()
 				cfg.DeploymentMode, cfg.Enterprise.Profile = managed.DeploymentModeManagedEnterprise, managed.ProfileStandalone
 				cfg.Guardrail.Mode, cfg.Guardrail.HookFailMode = "action", "closed"
-				cfg.OpenShell.Admin.RequiredFor = []string{tc.connector}
+				cfg.Sandbox.Admin.RequiredFor = []string{tc.connector}
 				api := &APIServer{scannerCfg: cfg}
 				healthyProfile := api.hookProfileForConnector(tc.connector)
 				profile := healthyProfile

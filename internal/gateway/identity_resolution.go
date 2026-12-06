@@ -1032,7 +1032,7 @@ func (set *guardrailProfileSet) profileCoverage(a, b string, connectors []string
 
 func (set *guardrailProfileSet) profileRequiresSandbox(name string) bool {
 	if name == "" {
-		return len(set.base.OpenShell.Admin.RequiredFor) > 0
+		return len(set.base.Sandbox.Admin.RequiredFor) > 0
 	}
 	derived, ok := set.derivedProfile(name)
 	return ok && len(derived.Sandbox.RequiredFor) > 0
@@ -1136,9 +1136,9 @@ func hiltCovers(enabledA bool, minA int, enabledB bool, minB int) bool {
 // a combined profile. Reapplying b's floor to a must change nothing; a pack
 // conflict or any incomparable setting keeps the assignment uncertain.
 func (set *guardrailProfileSet) sandboxFloorCovers(a, b string) bool {
-	floor := func(name string) (config.OpenShellAdminConfig, bool) {
+	floor := func(name string) (config.SandboxAdminConfig, bool) {
 		if name == "" {
-			base, err := config.TightenOpenShellAdmin(set.base.OpenShell.Admin, nil)
+			base, err := config.TightenOpenShellAdmin(set.base.Sandbox.Admin, nil)
 			return base, err == nil
 		}
 		derived, ok := set.derivedProfile(name)
@@ -1158,7 +1158,7 @@ func (set *guardrailProfileSet) sandboxFloorCovers(a, b string) bool {
 
 // profileSandbox is the raw sandbox section of a named profile. A combined
 // profile has no raw section; its effective floor is checked separately.
-func (set *guardrailProfileSet) profileSandbox(name string) *config.OpenShellAdminConfig {
+func (set *guardrailProfileSet) profileSandbox(name string) *config.SandboxAdminConfig {
 	if set.base == nil {
 		return nil
 	}

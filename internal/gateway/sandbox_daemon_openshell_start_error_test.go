@@ -26,7 +26,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // rel-1-0-2:GAP-0170 (#1202 part a): a gateway unit that fails to start

@@ -10,8 +10,7 @@ export default function NotFound() {
         That page is not in the audit log.
       </h1>
       <p className="text-fd-muted-foreground">
-        Looks like you followed a stale link. Try the docs index or the Setup Guardrail flow —
-        those are the high-traffic surfaces.
+        Looks like you followed a stale link. Try the docs index or the Quickstart.
       </p>
       <div className="flex flex-wrap justify-center gap-3">
         <Link
@@ -21,10 +20,10 @@ export default function NotFound() {
           Open the docs
         </Link>
         <Link
-          href="/docs/guardrail"
+          href="/docs/get-started/quickstart"
           className="inline-flex items-center gap-2 rounded-md border border-fd-border bg-fd-card px-4 py-2 text-sm font-medium transition hover:bg-fd-muted"
         >
-          Setup Guardrail
+          Open the Quickstart
         </Link>
       </div>
     </main>

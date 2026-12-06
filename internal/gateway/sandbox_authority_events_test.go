@@ -142,7 +142,7 @@ func TestSandboxForeignIdentityCarriesConfiguredDriver(t *testing.T) {
 		}
 		t.Run(tc.configured, func(t *testing.T) {
 			f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
-			f.cfg.Enterprise.OpenShell.Driver = tc.configured
+			f.cfg.Enterprise.Sandbox.OpenShell.Driver = tc.configured
 			f.publishFirstGeneration()
 			reg := sandboxreg.Registration{UID: sbxAlice.UID, UserName: sbxAlice.Name, Connector: "claudecode"}
 			got := f.api.sandboxForeignIdentity(t.Context(), reg, "foreign-id", "foreign-name", "", "openshell")

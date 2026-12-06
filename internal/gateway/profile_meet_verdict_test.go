@@ -73,6 +73,129 @@ func meetVerdictRule(id, marker, severity string) *PatternRule {
 	return &PatternRule{ID: id, Title: id, Pattern: regexp.MustCompile(regexp.QuoteMeta(marker)), Severity: severity, Confidence: 0.99}
 }
 
+func TestProfileMeetPreservesObservedRawAction(t *testing.T) {
+	for _, connectorOnly := range []bool{false, true} {
+		a := config.GuardrailProfile{Mode: "action", BlockAt: "CRITICAL", AlertAt: "LOW"}
+		b := config.GuardrailProfile{Mode: "observe", BlockAt: "HIGH", AlertAt: "LOW",
+			Sandbox: &config.SandboxAdminConfig{EgressBlock: []string{"observe.example"}}}
+		if connectorOnly {
+			b.Mode = "action"
+			b.Connectors = map[string]config.PerConnectorGuardrailConfig{"codex": {Mode: "observe"}}
+		}
+		_, ctx := meetVerdictFixture(t, a, b, nil, nil)
+		cfg := resolvedGuardrailProfileFrom(ctx).derived
+		got, _, raw := profileMeetDecisionWithRawForFindings(ctx, cfg, "codex",
+			[]RuleFinding{{profile: "b", Severity: "CRITICAL"}}, true, false)
+		if got != guardrailActionAlert || raw != guardrailActionBlock {
+			t.Errorf("connectorOnly=%t: action=%q raw=%q, want alert/block", connectorOnly, got, raw)
+		}
+	}
+}
+
+func TestObserveModeHookReportsLatentBlockWithoutRefusing(t *testing.T) {
+	root := t.TempDir()
+	writeActiveAgentTestFile(t, root, "CLAUDE.md")
+	write := map[string]interface{}{"command": "printf changed >> CLAUDE.md"}
+	ctx := withAuthenticatedHookConnector(instructionResolvedWriteContext(t, root, "Bash", write), "claudecode")
+	api := instructionProtectionTestAPI(t, "claudecode", "observe", "HIGH")
+	resp := api.evaluateClaudeCodeHook(ctx, claudeCodeHookRequest{HookEventName: "PreToolUse",
+		SessionID: "observed-write", CWD: root, ToolName: "Bash", ToolInput: write})
+	if resp.Action != guardrailActionAllow || resp.RawAction != guardrailActionBlock || !resp.WouldBlock {
+		t.Fatalf("hook response=%+v, want allow with latent block", resp)
+	}
+}
+
+func TestObservedRawActionSurvivesModeMapping(t *testing.T) {
+	verdict := &ToolInspectVerdict{Action: guardrailActionAlert, RawAction: guardrailActionBlock,
+		profileMeetRawAction: guardrailActionBlock}
+	verdict.applyMode("observe")
+	if verdict.Action != guardrailActionAllow || verdict.RawAction != guardrailActionBlock || !verdict.WouldBlock {
+		t.Fatalf("observed verdict=%+v, want allow with raw block", verdict)
+	}
+}
+
+func TestFinalModeMapDiscardsStaleRawActionAfterCascadeDowngrade(t *testing.T) {
+	verdict := &ToolInspectVerdict{Action: guardrailActionAllow, RawAction: guardrailActionBlock}
+	verdict.applyMode("action")
+	if verdict.Action != guardrailActionAllow || verdict.RawAction != guardrailActionAllow || verdict.WouldBlock {
+		t.Fatalf("cascade-cleared verdict=%+v, want allow with raw allow", verdict)
+	}
+	observed := &ToolInspectVerdict{Action: guardrailActionAlert, RawAction: guardrailActionBlock,
+		profileMeetRawAction: guardrailActionBlock}
+	observed.applyMode("action")
+	if observed.Action != guardrailActionAlert || observed.RawAction != guardrailActionBlock || !observed.WouldBlock {
+		t.Fatalf("observing member verdict=%+v, want alert with latent block", observed)
+	}
+	cleared := &ToolInspectVerdict{Action: guardrailActionAlert, RawAction: guardrailActionBlock,
+		profileMeetRawAction: guardrailActionBlock}
+	cleared.applyCascadeOutcome(CascadeOutcome{DecidedBy: "policy", Final: "allow", Before: "alert", PolicyRule: "clear"}, nil)
+	cleared.applyMode("action")
+	if cleared.Action != guardrailActionAllow || cleared.RawAction != guardrailActionAllow || cleared.WouldBlock {
+		t.Fatalf("policy-cleared profile verdict=%+v, want allow with raw allow", cleared)
+	}
+}
+
+func TestSubstrateProfileMeetObserveMemberDoesNotEnforce(t *testing.T) {
+	for _, tc := range []struct {
+		name, action, raw, member, want string
+	}{
+		{"overall observe", "allow", "block", "", "block"},
+		{"observing member", "alert", "block", "block", "alert"},
+		{"independent final block", "block", "block", "block", "block"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			verdict := &ToolInspectVerdict{Action: tc.action, RawAction: tc.raw,
+				profileMeetRawAction: tc.member}
+			if got := substrateMCPEnforcedAction(verdict); got != tc.want {
+				t.Fatalf("action=%q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestHookLaneMergesKeepObservedMemberProvenance(t *testing.T) {
+	base := &ToolInspectVerdict{Action: guardrailActionAllow}
+	extra := &ToolInspectVerdict{Action: guardrailActionAlert,
+		profileMeetRawAction: guardrailActionBlock}
+	for name, merge := range map[string]func(*ToolInspectVerdict, *ToolInspectVerdict) *ToolInspectVerdict{
+		"cowork":       mergeToolInspectVerdicts,
+		"codex result": mergeCodexToolResultVerdicts,
+	} {
+		t.Run(name, func(t *testing.T) {
+			merged := merge(base, extra)
+			if merged.Action != guardrailActionAlert || hookRawActionForVerdict(merged) != guardrailActionBlock {
+				t.Fatalf("merged=%+v, want alert with observed raw block", merged)
+			}
+		})
+	}
+}
+
+func TestTrustedSourceClampClearsObservedMemberProvenance(t *testing.T) {
+	verdict := &ToolInspectVerdict{Action: guardrailActionAlert, RawAction: guardrailActionBlock,
+		profileMeetRawAction: guardrailActionBlock}
+	clampSourceScopeVerdict(verdict)
+	if verdict.Action != guardrailActionAllow || hookRawActionForVerdict(verdict) != guardrailActionAllow {
+		t.Fatalf("clamped source=%+v, want allow without latent block", verdict)
+	}
+}
+
+func TestHookRawActionUsesFinalLanesAndOnlyProfileMeetException(t *testing.T) {
+	for _, tc := range []struct {
+		name, action, stale, member, want string
+	}{
+		{"later block", "block", "allow", "", "block"},
+		{"observing member", "alert", "alert", "block", "block"},
+		{"later downgrade", "allow", "block", "", "allow"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := &ToolInspectVerdict{Action: tc.action, RawAction: tc.stale, profileMeetRawAction: tc.member}
+			if got := hookRawActionForVerdict(v); got != tc.want {
+				t.Fatalf("raw action=%q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func strongestMeetFinding(findings []RuleFinding, id string) *RuleFinding {
 	var strongest *RuleFinding
 	for i := range findings {
@@ -110,7 +233,7 @@ func TestProfileMeetObserverMainHookFindingCannotEnterEnforcingToolChain(t *test
 				}
 			}
 			if !tc.covered {
-				b.Sandbox = &config.OpenShellAdminConfig{EgressBlock: []string{"observer.example"}}
+				b.Sandbox = &config.SandboxAdminConfig{EgressBlock: []string{"observer.example"}}
 			}
 			aRule := meetVerdictRule("A-OTHER", "absent-marker", "HIGH")
 			if tc.sameID {
@@ -222,11 +345,11 @@ func TestProfileMeetAuditsObserveAndSameIDFindingsFromEveryMember(t *testing.T) 
 			idA, idB := "A-FINDING", "B-FINDING"
 			if tc.observeA {
 				a.Mode = "observe"
-				a.Sandbox = &config.OpenShellAdminConfig{EgressBlock: []string{"a.example"}}
+				a.Sandbox = &config.SandboxAdminConfig{EgressBlock: []string{"a.example"}}
 			}
 			if tc.observeB {
 				b.Mode = "observe"
-				b.Sandbox = &config.OpenShellAdminConfig{EgressBlock: []string{"observe.example"}}
+				b.Sandbox = &config.SandboxAdminConfig{EgressBlock: []string{"observe.example"}}
 			}
 			if tc.sameID {
 				idA, idB = "SHARED-ID", "SHARED-ID"
@@ -258,7 +381,7 @@ func TestProfileMeetAuditsObserveAndSameIDFindingsFromEveryMember(t *testing.T) 
 func TestProfileMeetHookJudgeKeepsEachMembersFinding(t *testing.T) {
 	a := config.GuardrailProfile{Mode: "action", BlockAt: "CRITICAL", AlertAt: "LOW"}
 	b := config.GuardrailProfile{Mode: "observe", BlockAt: "HIGH", AlertAt: "LOW",
-		Sandbox: &config.OpenShellAdminConfig{EgressBlock: []string{"observe.example"}}}
+		Sandbox: &config.SandboxAdminConfig{EgressBlock: []string{"observe.example"}}}
 	api, ctx := meetVerdictFixture(t, a, b, nil, nil)
 	judgeConfig := config.JudgeConfig{Enabled: true, Injection: true, HookConnectors: []string{"codex"}}
 	api.scannerCfg.Guardrail.Judge = judgeConfig
@@ -320,7 +443,7 @@ func (*delayedMemberJudgeProvider) ChatCompletionStream(context.Context, *ChatRe
 }
 
 func TestProfileMeetHookJudgePreservesLaterActionMemberUnderSharedDeadline(t *testing.T) {
-	a := config.GuardrailProfile{Mode: "observe", Sandbox: &config.OpenShellAdminConfig{EgressBlock: []string{"observer.example"}}}
+	a := config.GuardrailProfile{Mode: "observe", Sandbox: &config.SandboxAdminConfig{EgressBlock: []string{"observer.example"}}}
 	b := config.GuardrailProfile{Mode: "action", BlockAt: "HIGH", AlertAt: "LOW"}
 	api, ctx := meetVerdictFixture(t, a, b, nil, nil)
 	judgeConfig := config.JudgeConfig{Enabled: true, Injection: true, HookConnectors: []string{"codex"}, HookTimeout: 2}

@@ -17,6 +17,7 @@ var (
 	_ = bounded.Register("hookpaths.maxCommandPathBodyDepth", bounded.Depth, int(maxCommandPathBodyDepth))
 	_ = bounded.Register("hookpaths.maxCopyBraceWords", bounded.Items, int(maxCopyBraceWords))
 	_ = bounded.Register("hookpaths.maxCopyChildEntries", bounded.Paths, int(maxCopyChildEntries))
+	_ = bounded.Register("hookpaths.maxCopyFolderLandings", bounded.Paths, int(maxCopyFolderLandings))
 	_ = bounded.Register("hookpaths.maxDotDotWalkParts", bounded.Items, int(maxDotDotWalkParts))
 	_ = bounded.Register("hookpaths.maxEncodedTargets", bounded.Items, int(maxEncodedTargets))
 	_ = bounded.Register("hookpaths.maxEnterBases", bounded.Items, int(maxEnterBases))

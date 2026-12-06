@@ -221,7 +221,7 @@ func mainPackages(t *testing.T, gotool, goos string, files []moduleGoFile) []mai
 // that call connector Setup: a file that imports the connector package and
 // calls a method named Setup with two arguments (Setup(ctx, opts)). A
 // package that only builds a SetupOpts for Capabilities (internal/substrate/kit,
-// internal/openshell/workspace) does not run Setup. The match may name an
+// internal/sandbox/workspace) does not run Setup. The match may name an
 // unrelated Setup too, which only makes the check stricter.
 func connectorSetupCallers(t *testing.T, files []moduleGoFile) map[string]bool {
 	t.Helper()

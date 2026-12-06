@@ -52,7 +52,7 @@ func TestDefenseClawConfigRootsAreClassified(t *testing.T) {
 		}
 	}
 	for name := range defenseClawGuardConfigRoots {
-		if !roots[name] {
+		if !roots[name] && !defenseClawLegacyConfigRoots[name] {
 			stale = append(stale, name)
 		}
 	}

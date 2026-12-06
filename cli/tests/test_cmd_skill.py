@@ -1193,6 +1193,39 @@ class TestSkillScan(SkillCommandTestBase):
         scanner_cls.return_value.scan.assert_not_called()
         self.assertIsNone(self.app.store.get_action("skill", "imagegen"))
 
+    def test_bare_name_of_a_bundled_skill_on_another_connector_is_discovery_only(self):
+        # The skill list shows a Codex vendor skill and `--connector codex`
+        # says it is discovery-only; the bare name said it was not found.
+        bundled = os.path.join(self.tmp_dir, ".codex", "skills", ".system", "openai-docs")
+        self.app.cfg.active_connector = lambda: "claudecode"  # type: ignore[method-assign]
+        self.app.cfg.active_connectors = lambda: ["claudecode", "codex"]  # type: ignore[method-assign]
+        self.app.cfg.skill_dirs = lambda connector=None: []  # type: ignore[method-assign]
+
+        def listed(cfg, connector=None, **_kw):
+            if connector == "codex":
+                return [{"name": "openai-docs", "baseDir": bundled, "bundled": True}]
+            return []
+
+        with (
+            patch("defenseclaw.skill_list.list_skills", side_effect=listed),
+            patch("defenseclaw.scanner.skill.SkillScannerWrapper") as scanner_cls,
+        ):
+            result = self.invoke(["scan", "openai-docs"])
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("vendor-bundled skills are discovery-only", result.output)
+        self.assertNotIn("no skill named", result.output)
+        scanner_cls.return_value.scan.assert_not_called()
+
+    def test_bare_name_nobody_lists_is_still_not_found(self):
+        self.app.cfg.active_connector = lambda: "claudecode"  # type: ignore[method-assign]
+        self.app.cfg.active_connectors = lambda: ["claudecode", "codex"]  # type: ignore[method-assign]
+        self.app.cfg.skill_dirs = lambda connector=None: []  # type: ignore[method-assign]
+        with patch("defenseclaw.skill_list.list_skills", return_value=[]):
+            result = self.invoke(["scan", "no-such-skill"])
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn("no skill named", result.output)
+
     def test_explicit_arbitrary_system_directory_remains_scan_eligible(self):
         target = os.path.join(self.tmp_dir, "workspace", ".system", "operator-skill")
         os.makedirs(target, exist_ok=True)

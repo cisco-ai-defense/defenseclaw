@@ -20,7 +20,7 @@ import (
 func TestRequiredByProfile(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"a": {Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"claudecode"}}},
+		"a": {Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"claudecode"}}},
 		"b": {},
 	}
 	if got := requiredByProfile(cfg, "a", "claudecode"); got != "a" {
@@ -39,11 +39,11 @@ func TestRequiredByProfile(t *testing.T) {
 
 func TestSandboxRegistrationConstraintSourcesUsePinnedMembers(t *testing.T) {
 	cfg := &config.Config{}
-	cfg.OpenShell.Admin.UserApprovals = config.OpenShellUserApprovalsSession
-	cfg.OpenShell.Admin.EgressAllowOnly = []string{"org.example"}
+	cfg.Sandbox.Admin.UserApprovals = config.OpenShellUserApprovalsSession
+	cfg.Sandbox.Admin.EgressAllowOnly = []string{"org.example"}
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"current": {Sandbox: &config.OpenShellAdminConfig{EgressAllowOnly: []string{"profile.example"}}},
-		"created": {Sandbox: &config.OpenShellAdminConfig{EgressBlock: []string{"pinned.example"}}},
+		"current": {Sandbox: &config.SandboxAdminConfig{EgressAllowOnly: []string{"profile.example"}}},
+		"created": {Sandbox: &config.SandboxAdminConfig{EgressBlock: []string{"pinned.example"}}},
 	}
 	created := "withheld display label"
 	reg := sandboxreg.Registration{Profile: "strictest combination", ProfileMembers: []string{"current"},
@@ -64,22 +64,41 @@ func TestSandboxRegistrationConstraintSourcesUsePinnedMembers(t *testing.T) {
 func TestSandboxConstraintSources(t *testing.T) {
 	off := false
 	cfg := &config.Config{}
-	cfg.OpenShell.Admin.AllowUnblock = &off
+	cfg.Sandbox.Admin.AllowUnblock = &off
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"a": {Sandbox: &config.OpenShellAdminConfig{AllowUnblock: &off,
+		"a": {Sandbox: &config.SandboxAdminConfig{AllowUnblock: &off,
 			UserApprovals: config.OpenShellUserApprovalsNone, EgressBlock: []string{"blocked.example"}}},
 	}
 	got := sandboxConstraintSources(cfg, "a")
 	if got["allow_unblock"] != "organization" || got["user_approvals"] != "profile" || got["egress_block"] != "profile" {
 		t.Fatalf("constraint sources = %v", got)
 	}
-	cfg.OpenShell.Admin.UserApprovals = config.OpenShellUserApprovalsNone
-	cfg.OpenShell.Admin.EgressBlock = []string{"other.example"}
+	cfg.Sandbox.Admin.UserApprovals = config.OpenShellUserApprovalsNone
+	cfg.Sandbox.Admin.EgressBlock = []string{"other.example"}
 	got = sandboxConstraintSources(cfg, "a")
 	if got["user_approvals"] != "organization" || got["egress_block"] != "organization" {
 		t.Fatalf("base floor should own keys it sets: %v", got)
 	}
 	if got["egress_block:other.example"] != "organization" || got["egress_block:blocked.example"] != "profile" {
 		t.Fatalf("egress pattern sources = %v", got)
+	}
+}
+
+func TestRuntimeFloorProfileUsesCallerFloorLookup(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
+		"a": {Sandbox: &config.SandboxAdminConfig{Runtimes: []string{config.SandboxRuntimeBox}}},
+	}
+	floor := config.SandboxAdminConfig{Runtimes: []string{config.SandboxRuntimeBox}}
+	lookedUp := false
+	lookup := func(_ *config.Config, profile string) (config.SandboxAdminConfig, string, error) {
+		if profile != "" {
+			t.Fatalf("organization floor lookup profile = %q", profile)
+		}
+		lookedUp = true
+		return config.SandboxAdminConfig{Runtimes: []string{config.SandboxRuntimeBox, config.SandboxRuntimeSubstrate}}, "", nil
+	}
+	if got := runtimeFloorProfile(cfg, "a", floor, lookup); got != "a" || !lookedUp {
+		t.Fatalf("profile attribution = %q; caller lookup used = %t", got, lookedUp)
 	}
 }

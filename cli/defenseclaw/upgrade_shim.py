@@ -100,6 +100,8 @@ NEWER_CONFIG_KEYS = (
     ("guardrail.chains", (1, 0, 6)),
     ("connectors", (1, 0, 6)),
     ("connectors.openclaw", (1, 0, 10)),
+    # Hermes named profiles (connectors.hermes.profiles) are new in 1.0.12.
+    ("connectors.hermes", (1, 0, 12)),
     ("guardrail.cascade", (1, 0, 10)),
     ("guardrail.secret_flow", (1, 0, 10)),
     ("guardrail.effects_rules_tier", (1, 0, 10)),
@@ -171,6 +173,15 @@ NEWER_CONFIG_KEYS = (
     ("substrate.relay_tls", (1, 0, 11)),
     ("substrate.secret_templates", (1, 0, 11)),
     ("substrate.self_service_secrets", (1, 0, 11)),
+    # config_version 10 (1.0.12) holds the sandbox keys under sandbox: and
+    # enterprise.sandbox.openshell; config_version 9 under openshell: and
+    # enterprise.openshell. A downgrade maps a v10 file back before it sets
+    # keys aside, so these catch only what that mapping cannot carry.
+    ("sandbox", (1, 0, 12)),
+    ("enterprise.sandbox", (1, 0, 12)),
+    # enterprise.kernel (1.0.12) is the new name of enterprise.tetragon; a
+    # managed config, the only one that holds it, stays on config_version 9.
+    ("enterprise.kernel", (1, 0, 12)),
 )
 # More keys added after 1.0.9, in the same path language: a "*" segment is
 # one entry of a map of named entries (a connector, a profile). 1.0.9
@@ -478,13 +489,15 @@ def _source_url(source: str) -> str:
 
 
 def _configured_update_source() -> str:
-    try:
-        import yaml
+    from defenseclaw.sandbox_keys import checked_safe_load
 
+    try:
         home = os.path.expanduser(os.environ.get("DEFENSECLAW_HOME") or "~/.defenseclaw")
         config = os.environ.get("DEFENSECLAW_CONFIG", "").strip() or os.path.join(home, "config.yaml")
         with open(os.path.expanduser(config), encoding="utf-8") as stream:
-            raw = yaml.safe_load(stream)
+            raw = checked_safe_load(stream, refusal_error=ShimError)
+    except ShimError:
+        raise
     except Exception:  # noqa: BLE001 - a missing or unreadable config keeps the official source
         return ""
     update = raw.get("update") if isinstance(raw, dict) else None
@@ -544,6 +557,7 @@ def _upgrade(version: str | None, *, yes: bool) -> int:
     if _key(version) < _key(installed):
         try:
             released, was_running = _release_route_only(version, yes=yes)
+            _migrate_config_down(version)
             _set_aside_newer_keys(version)
         except BaseException:
             shutil.rmtree(workdir, ignore_errors=True)
@@ -873,6 +887,82 @@ def _switched_off(raw: object, target: tuple[int, int, int]) -> dict[str, object
     return {}
 
 
+def newer_config_values(raw: object, target: tuple[int, int, int]) -> dict[str, object]:
+    """The keys of config ``raw`` that release ``target`` does not have, by concrete key."""
+
+    found: dict[str, object] = {}
+    for pattern, since in (*NEWER_CONFIG_KEYS, *NEWER_CONFIG_SUBTREES):
+        if target < since:
+            found.update(_newer_key_values(raw, pattern)[0])
+    return found
+
+
+def is_newer_config_key(key: str) -> bool:
+    """Whether ``key`` (a concrete key a downgrade set aside) is one this release has."""
+
+    return newer_config_key(key) is not None
+
+
+#: The first release that reads config_version 10 (the sandbox: block).
+_CONFIG_V10_SINCE = (1, 0, 12)
+
+
+def _config_version_of(path: str) -> int | None:
+    """config_version of the config.yaml at ``path``, or None when it cannot be read."""
+    from defenseclaw.sandbox_keys import checked_safe_load
+
+    try:
+        with open(path, encoding="utf-8-sig") as stream:
+            raw = checked_safe_load(stream, refusal_error=ShimError)
+    except ShimError:
+        raise
+    except Exception:  # noqa: BLE001 - no config or one that does not parse: the installer names it
+        return None
+    version = raw.get("config_version") if isinstance(raw, dict) else None
+    return version if type(version) is int else None
+
+
+def _migrate_config_down(version: str) -> None:
+    """Move a config_version 10 config.yaml back to 9 for a release before 1.0.12.
+
+    That release refuses config_version 10, so its installer would stop. The
+    gateway of this release moves the sandbox: keys back to openshell:,
+    keeping every value (``config migrate --to 9``, config.yaml.v10.bak
+    keeps the replaced bytes), before the keys the older release lacks are
+    set aside. When it cannot, the downgrade stops and nothing changes.
+    """
+
+    if _key(version) >= _CONFIG_V10_SINCE:
+        return
+    config = _active_config_path()
+    current = _config_version_of(config)
+    if current is None or current < 10:
+        return
+    from defenseclaw.gateway_path import canonical_install_path, path_gateway
+
+    gateway = path_gateway(honor_override=False) or canonical_install_path()
+    command = f"defenseclaw-gateway config migrate --to 9 --config {config}"
+    try:
+        completed = subprocess.run(  # noqa: S603 - the installed gateway
+            [gateway, "config", "migrate", "--to", "9", "--config", config],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ShimError(
+            f"DefenseClaw {version} reads config_version 9, and config.yaml could not be moved back ({exc}); "
+            f"run {command}, then the downgrade again"
+        ) from None
+    if completed.returncode != 0:
+        why = (completed.stderr or completed.stdout or "").strip().splitlines()
+        raise ShimError(
+            f"DefenseClaw {version} reads config_version 9, and config.yaml could not be moved back"
+            + (f" ({why[-1]})" if why else "")
+            + f"; fix that, run {command}, then the downgrade again"
+        )
+
+
 def _set_aside_newer_keys(version: str) -> None:
     """Guard config.yaml before installing DefenseClaw ``version``.
 
@@ -886,11 +976,13 @@ def _set_aside_newer_keys(version: str) -> None:
 
     target = _key(version)
     config = _active_config_path()
-    try:
-        import yaml
+    from defenseclaw.sandbox_keys import checked_safe_load
 
+    try:
         with open(config, encoding="utf-8") as stream:
-            raw = yaml.safe_load(stream)
+            raw = checked_safe_load(stream, refusal_error=ShimError)
+    except ShimError:
+        raise
     except Exception:  # noqa: BLE001 - no config or one that does not parse: the installer's check names it
         return
     found: dict[str, object] = {}

@@ -8,27 +8,32 @@
         "name": "follow",
         "shorthand": "f",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "keep following the feed"
       },
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       },
       {
         "name": "sandbox",
-        "type": "string"
+        "type": "string",
+        "usage": "only this sandbox"
       },
       {
         "name": "since",
         "type": "uint64",
-        "default": "0"
+        "default": "0",
+        "usage": "start after this event sequence number"
       }
     ]
   },
@@ -40,22 +45,26 @@
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       },
       {
         "name": "sandbox",
-        "type": "string"
+        "type": "string",
+        "usage": "only this sandbox"
       },
       {
         "name": "watch",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "keep watching for new asks"
       }
     ]
   },
@@ -67,11 +76,34 @@
       {
         "name": "always",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "keep the decision for future sandboxes"
       },
       {
         "name": "reason",
-        "type": "string"
+        "type": "string",
+        "usage": "note recorded with the decision"
+      }
+    ]
+  },
+  {
+    "path": "sandbox backends",
+    "use": "backends",
+    "short": "List the sandbox backends: installed, supported here, enabled",
+    "long": "Lists the sandbox backends this DefenseClaw has: whether each is installed, its\nversion and the releases DefenseClaw supports, whether this platform runs it (and\nwhy not), whether sandboxes are on with it, and what it can do. It runs only the\nbackend's own version command: no daemon, network or container.",
+    "flags": [
+      {
+        "name": "json",
+        "type": "bool",
+        "default": "false",
+        "usage": "same as --output json"
+      },
+      {
+        "name": "output",
+        "shorthand": "o",
+        "type": "string",
+        "default": "text",
+        "usage": "output format: text or json"
       }
     ]
   },
@@ -85,28 +117,33 @@
       {
         "name": "prompt",
         "shorthand": "p",
-        "type": "string"
+        "type": "string",
+        "usage": "run the harness headless with this prompt"
       },
       {
         "name": "refresh",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "copy-mode: copy the folder into the sandbox again first"
       },
       {
         "name": "rm",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "delete the sandbox when the session ends"
       },
       {
         "name": "shell",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "open a shell in the sandbox instead of the harness"
       },
       {
         "name": "yes",
         "shorthand": "y",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "take the defaults at the end of the session (mount: keep the changes; copy: leave them in the sandbox for later pull --apply, --branch or --patch-out FILE)"
       }
     ]
   },
@@ -118,13 +155,15 @@
       {
         "name": "keep-snapshot",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "keep the pre-session snapshot"
       },
       {
         "name": "yes",
         "shorthand": "y",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "do not ask"
       }
     ]
   },
@@ -136,13 +175,15 @@
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       }
     ]
   },
@@ -153,11 +194,13 @@
     "flags": [
       {
         "name": "rc",
-        "type": "string"
+        "type": "string",
+        "usage": "rc file to edit (default: the shell's)"
       },
       {
         "name": "shell",
-        "type": "string"
+        "type": "string",
+        "usage": "bash, zsh or fish (default: $SHELL)"
       }
     ]
   },
@@ -170,13 +213,15 @@
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       }
     ]
   },
@@ -187,26 +232,41 @@
     "long": "Checks the platform, Landlock, Docker, the OpenShell service, CLI, registration,\nversion and compute driver (on a Mac, the MicroVM driver: e2fsprogs, its signature,\nthe sandbox identity and resources), bind mounts, telemetry, ports, the DefenseClaw\ndaemon, harness images, shell wrappers and the organization policy. Exits 1 when a\ncheck fails, with --output json too and with --json (both print ok=false).",
     "flags": [
       {
+        "name": "all",
+        "type": "bool",
+        "default": "false",
+        "usage": "every backend set up on this computer"
+      },
+      {
+        "name": "backend",
+        "type": "string",
+        "usage": "sandbox backend: openshell or box (default: sandbox.backend, else openshell)"
+      },
+      {
         "name": "fix",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "apply the fixes doctor can make as your user (asks first)"
       },
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       },
       {
         "name": "yes",
         "shorthand": "y",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "apply fixes without asking"
       }
     ]
   },
@@ -217,11 +277,13 @@
     "flags": [
       {
         "name": "rc",
-        "type": "string"
+        "type": "string",
+        "usage": "rc file to edit (default: the shell's)"
       },
       {
         "name": "shell",
-        "type": "string"
+        "type": "string",
+        "usage": "bash, zsh or fish (default: $SHELL)"
       }
     ]
   },
@@ -233,16 +295,19 @@
       {
         "name": "no-tty",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "never allocate a terminal"
       },
       {
         "name": "tty",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "allocate a terminal even when this one is not"
       },
       {
         "name": "workdir",
-        "type": "string"
+        "type": "string",
+        "usage": "working directory in the sandbox (default: the project)"
       }
     ]
   },
@@ -259,12 +324,14 @@
       {
         "name": "force",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "rebuild even when a verified image is current"
       },
       {
         "name": "verbose",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "stream the docker build output"
       }
     ]
   },
@@ -276,13 +343,15 @@
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       }
     ]
   },
@@ -294,7 +363,8 @@
       {
         "name": "dry-run",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "only show what would be removed"
       }
     ]
   },
@@ -307,13 +377,15 @@
       {
         "name": "dry-run",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "only show what would be removed"
       },
       {
         "name": "yes",
         "shorthand": "y",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "do not ask"
       }
     ]
   },
@@ -337,13 +409,15 @@
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       }
     ]
   },
@@ -360,13 +434,15 @@
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       }
     ]
   },
@@ -379,13 +455,15 @@
         "name": "follow",
         "shorthand": "f",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "keep following the output"
       },
       {
         "name": "lines",
         "shorthand": "n",
         "type": "int",
-        "default": "200"
+        "default": "200",
+        "usage": "lines to show"
       }
     ]
   },
@@ -402,13 +480,15 @@
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       }
     ]
   },
@@ -420,20 +500,29 @@
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       }
     ]
   },
   {
     "path": "sandbox pack validate",
     "use": "validate \u003cpath\u003e",
-    "short": "Validate a pack file strictly"
+    "short": "Validate a pack file strictly",
+    "flags": [
+      {
+        "name": "backend",
+        "type": "string",
+        "usage": "sandbox backend: openshell or box (default: sandbox.backend, else openshell)"
+      }
+    ]
   },
   {
     "path": "sandbox policy",
@@ -448,11 +537,13 @@
       {
         "name": "remove",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "remove the hosts from sandbox.egress.allow instead"
       },
       {
         "name": "sandbox",
-        "type": "string"
+        "type": "string",
+        "usage": "on a managed computer, use this sandbox's policy to check the decision"
       }
     ]
   },
@@ -464,11 +555,13 @@
       {
         "name": "remove",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "remove the hosts from sandbox.egress.block instead"
       },
       {
         "name": "sandbox",
-        "type": "string"
+        "type": "string",
+        "usage": "on a managed computer, use this sandbox's policy to check the decision"
       }
     ]
   },
@@ -478,51 +571,66 @@
     "short": "Show every resolved setting and where it comes from (pack, config, flag, organization)",
     "flags": [
       {
+        "name": "backend",
+        "type": "string",
+        "usage": "sandbox backend: openshell or box (default: sandbox.backend, else openshell)"
+      },
+      {
         "name": "copy",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "resolve for a copy-mode run"
       },
       {
         "name": "harness",
-        "type": "string"
+        "type": "string",
+        "usage": "resolve for this harness"
       },
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       },
       {
         "name": "pack",
-        "type": "string"
+        "type": "string",
+        "usage": "resolve with this pack"
       },
       {
         "name": "profile",
-        "type": "string"
+        "type": "string",
+        "usage": "resolve with this profile"
       },
       {
         "name": "safe",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "resolve for a --safe run"
       },
       {
         "name": "sandbox",
-        "type": "string"
+        "type": "string",
+        "usage": "the policy of this sandbox"
       },
       {
         "name": "sources",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "on a managed computer, say where each value of your policy comes from"
       },
       {
         "name": "unmask",
         "type": "stringArray",
-        "default": "[]"
+        "default": "[]",
+        "usage": "resolve with these --unmask globs"
       }
     ]
   },
@@ -532,46 +640,66 @@
     "short": "Show the effective sandbox policy",
     "flags": [
       {
+        "name": "backend",
+        "type": "string",
+        "usage": "sandbox backend: openshell or box (default: sandbox.backend, else openshell)"
+      },
+      {
         "name": "copy",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "resolve for a copy-mode run"
       },
       {
         "name": "harness",
-        "type": "string"
+        "type": "string",
+        "usage": "resolve for this harness"
       },
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       },
       {
         "name": "pack",
-        "type": "string"
+        "type": "string",
+        "usage": "resolve with this pack"
       },
       {
         "name": "profile",
-        "type": "string"
+        "type": "string",
+        "usage": "resolve with this profile"
+      },
+      {
+        "name": "rendered",
+        "type": "bool",
+        "default": "false",
+        "usage": "print the backend-native policy the sandbox runs with now, as the backend holds it (needs --sandbox)"
       },
       {
         "name": "safe",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "resolve for a --safe run"
       },
       {
         "name": "sandbox",
-        "type": "string"
+        "type": "string",
+        "usage": "the policy of this sandbox"
       },
       {
         "name": "unmask",
         "type": "stringArray",
-        "default": "[]"
+        "default": "[]",
+        "usage": "resolve with these --unmask globs"
       }
     ]
   },
@@ -584,26 +712,31 @@
       {
         "name": "diff",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "show what the suggested pack changes against the effective policy"
       },
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       },
       {
         "name": "pack-out",
-        "type": "string"
+        "type": "string",
+        "usage": "write the suggested pack (extends balanced) to this new file"
       },
       {
         "name": "sandbox",
-        "type": "string"
+        "type": "string",
+        "usage": "only this sandbox's destinations"
       }
     ]
   },
@@ -614,48 +747,63 @@
     "long": "Show what the egress policy decides for a destination: allowed or blocked, the rule\nof the egress proxy's order that decides, and the setting that holds it. It asks the\nsame decider the egress proxy uses. --sandbox tests that sandbox's policy (its\nunblocks included); otherwise --pack, --profile and --harness resolve the policy a\nrun in this folder would get, without the daemon. --fixture checks a YAML or JSON\nlist of {host, port, binary, expect: allow|block, rule} and exits 1 on any mismatch.",
     "flags": [
       {
+        "name": "backend",
+        "type": "string",
+        "usage": "sandbox backend: openshell or box (default: sandbox.backend, else openshell)"
+      },
+      {
         "name": "binary",
-        "type": "string"
+        "type": "string",
+        "usage": "the program that connects (shown in the report)"
       },
       {
         "name": "fixture",
-        "type": "string"
+        "type": "string",
+        "usage": "check every destination of this YAML or JSON list; exit 1 on a mismatch"
       },
       {
         "name": "harness",
-        "type": "string"
+        "type": "string",
+        "usage": "resolve for this harness"
       },
       {
         "name": "host",
-        "type": "string"
+        "type": "string",
+        "usage": "the destination host (or host:port), given once (list several with --fixture)"
       },
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       },
       {
         "name": "pack",
-        "type": "string"
+        "type": "string",
+        "usage": "resolve with this pack"
       },
       {
         "name": "port",
         "type": "int",
-        "default": "0"
+        "default": "0",
+        "usage": "the destination port (0: any port the policy carries)"
       },
       {
         "name": "profile",
-        "type": "string"
+        "type": "string",
+        "usage": "resolve with this profile"
       },
       {
         "name": "sandbox",
-        "type": "string"
+        "type": "string",
+        "usage": "test this sandbox's policy (its unblocks included)"
       }
     ]
   },
@@ -668,18 +816,21 @@
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       },
       {
         "name": "tree",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "show each process under its parent"
       }
     ]
   },
@@ -692,41 +843,49 @@
       {
         "name": "accept-sensitive",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "bring back changes that can run code on this machine"
       },
       {
         "name": "apply",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "merge the changes into your working tree (3-way)"
       },
       {
         "name": "branch",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "put the changes on branch dc/\u003cname\u003e"
       },
       {
         "name": "branch-name",
-        "type": "string"
+        "type": "string",
+        "usage": "put the changes on this branch"
       },
       {
         "name": "force",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "override blocking review gates, an existing branch or patch file"
       },
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       },
       {
         "name": "patch-out",
-        "type": "string"
+        "type": "string",
+        "usage": "write the changes to this patch file"
       }
     ]
   },
@@ -738,11 +897,13 @@
       {
         "name": "always",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "keep the decision for future sandboxes"
       },
       {
         "name": "reason",
-        "type": "string"
+        "type": "string",
+        "usage": "note recorded with the decision"
       }
     ]
   },
@@ -755,18 +916,21 @@
       {
         "name": "diff",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "print the unified diff too"
       },
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       }
     ]
   },
@@ -774,138 +938,170 @@
     "path": "sandbox run",
     "use": "run \u003charness\u003e [flags] [-- harness-args...]",
     "short": "Run a harness in a sandbox on this folder",
-    "long": "Runs the harness in a new sandbox on the current folder: on Linux (the Docker driver)\nlive-mounted by default with a pre-session snapshot, or a copy with --copy; on macOS\n(the MicroVM driver) every run works on a copy. The harness is claude, codex,\ncopilot, opencode, kiro, hermes or antigravity (its command, agy,\nworks too; amp, cursor-agent and devin are not verified yet, so they do not run).\nSkip-permissions mode is on by default;\n--safe keeps the harness's own prompts. The harness gets your terminal; when it exits\nyou get a summary, a review of changed files that can run code on your machine, and\nthe choice to keep or undo the changes (from a copy: to bring them back, or leave them\nin the sandbox for later pull --apply, --branch or --patch-out FILE). Arguments after -- go to the harness.\n\nA headless run in the foreground (--prompt, or the harness's own print flag after --)\ndeletes its sandbox when it ends and nothing is left in it to bring back or undo, as\n--rm does; --keep (or openshell.keep_headless) keeps it. Interactive sessions and\n--detach runs keep their sandbox.",
+    "long": "Runs the harness in a new sandbox on the current folder: on Linux (the Docker driver)\nlive-mounted by default with a pre-session snapshot, or a copy with --copy; on macOS\n(the MicroVM driver) every run works on a copy. The harness is claude, codex,\ncopilot, opencode, kiro, hermes or antigravity (its command, agy,\nworks too; amp, cursor-agent and devin are not verified yet, so they do not run).\nSkip-permissions mode is on by default;\n--safe keeps the harness's own prompts. The harness gets your terminal; when it exits\nyou get a summary, a review of changed files that can run code on your machine, and\nthe choice to keep or undo the changes (from a copy: to bring them back, or leave them\nin the sandbox for later pull --apply, --branch or --patch-out FILE). Arguments after -- go to the harness.\n\nA headless run in the foreground (--prompt, or the harness's own print flag after --)\ndeletes its sandbox when it ends and nothing is left in it to bring back or undo, as\n--rm does; --keep (or sandbox.openshell.keep_headless) keeps it. Interactive sessions and\n--detach runs keep their sandbox.",
     "example": "  defenseclaw sandbox run claude\n  defenseclaw sandbox run codex --copy --name fix-tests\n  defenseclaw sandbox run claude --detach --prompt \"fix the failing tests\"\n  defenseclaw sandbox run claude --credential STRIPE_API_KEY=api.stripe.com -- --model sonnet",
     "flags": [
       {
+        "name": "backend",
+        "type": "string",
+        "usage": "sandbox backend: openshell or box (default: sandbox.backend, else openshell)"
+      },
+      {
         "name": "bedrock-region",
-        "type": "string"
+        "type": "string",
+        "usage": "Amazon Bedrock region for --llm bedrock (default $AWS_REGION, then $AWS_DEFAULT_REGION, then us-east-1)"
       },
       {
         "name": "context",
         "type": "stringArray",
-        "default": "[]"
+        "default": "[]",
+        "usage": "extra folder mounted read-only (repeatable; mount mode only)"
       },
       {
         "name": "copy",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "work on a copy of the folder with secrets held back; bring changes back with pull --apply (or --branch or --patch-out FILE)"
       },
       {
         "name": "cpu",
-        "type": "string"
+        "type": "string",
+        "usage": "CPU limit, for example 2 or 500m"
       },
       {
         "name": "credential",
         "type": "stringArray",
-        "default": "[]"
+        "default": "[]",
+        "usage": "NAME=host[:port]: give the sandbox a placeholder for $NAME that works only against that host (repeatable)"
       },
       {
         "name": "detach",
         "shorthand": "d",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "run in the background (needs --prompt); follow with sandbox logs -f"
       },
       {
         "name": "env",
         "type": "stringArray",
-        "default": "[]"
+        "default": "[]",
+        "usage": "KEY=VALUE non-secret variable for the sandbox (repeatable)"
       },
       {
         "name": "github-write",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "bind your GitHub token (GH_TOKEN or GITHUB_TOKEN) to api.github.com so gh can call the GitHub API (for example to open pull requests) with everything the token may do; git push over HTTPS is not covered"
       },
       {
         "name": "host-port",
         "type": "intSlice",
-        "default": "[]"
+        "default": "[]",
+        "usage": "open this localhost port on your machine to the sandbox (repeatable)"
       },
       {
         "name": "keep",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "keep the sandbox of a headless run (--prompt), which is otherwise deleted at its end when nothing is left in it to bring back or undo"
       },
       {
         "name": "llm",
-        "type": "string"
+        "type": "string",
+        "usage": "model credential to share: auto, none, anthropic, claude-oauth, openai, bedrock or gemini (default: sandbox.llm, which is auto unless set)"
       },
       {
         "name": "memory",
-        "type": "string"
+        "type": "string",
+        "usage": "memory limit, for example 4Gi"
       },
       {
         "name": "name",
-        "type": "string"
+        "type": "string",
+        "usage": "sandbox name, at most 19 lowercase letters, digits and '-' (default \u003cfolder\u003e-\u003crandom\u003e)"
       },
       {
         "name": "new",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "start a new sandbox even when one already holds this folder"
       },
       {
         "name": "no-build",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "fail instead of building a missing harness image"
       },
       {
         "name": "no-mcp",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "leave the harness's MCP servers behind"
       },
       {
         "name": "no-snapshot",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "skip the pre-session snapshot (and so undo)"
       },
       {
         "name": "pack",
-        "type": "string"
+        "type": "string",
+        "usage": "sandbox policy pack (open, balanced, strict, or a custom pack)"
       },
       {
         "name": "process-tree",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "sample the sandbox's processes every 5 seconds (sandbox ps), even where the pack leaves it off"
       },
       {
         "name": "profile",
-        "type": "string"
+        "type": "string",
+        "usage": "network profile: open, balanced or strict"
       },
       {
         "name": "prompt",
         "shorthand": "p",
-        "type": "string"
+        "type": "string",
+        "usage": "run the harness headless with this prompt"
       },
       {
         "name": "refresh",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "when resuming a copy-mode sandbox, copy the folder again"
       },
       {
         "name": "rm",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "delete the sandbox when the session ends"
       },
       {
         "name": "safe",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "keep the harness's own permission prompts (skip-permissions off)"
       },
       {
         "name": "unmask",
         "type": "stringArray",
-        "default": "[]"
+        "default": "[]",
+        "usage": "share a masked secret file or glob with the sandbox (repeatable)"
       },
       {
         "name": "vault",
         "type": "stringArray",
-        "default": "[]"
+        "default": "[]",
+        "usage": "NAME: give the sandbox a placeholder for $NAME from your vault; it works only against the host the vault binds it to (repeatable; see sandbox vault)"
       },
       {
         "name": "yes",
         "shorthand": "y",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "take the defaults at the end of the session (mount: keep the changes; copy: leave them in the sandbox for later pull --apply, --branch or --patch-out FILE)"
       }
     ]
   },
@@ -916,55 +1112,82 @@
     "long": "Checks this machine, installs OpenShell with NVIDIA's installer when you agree and\nconfigures your local OpenShell gateway (backed up and restored by \"sandbox teardown\"):\non Linux it enables project-folder bind mounts and turns OpenShell's upstream telemetry\noff unless you keep it; on a Mac it switches the gateway to OpenShell's MicroVM driver.\nThen it records the harnesses, offers shell wrappers and builds the harness images.",
     "flags": [
       {
+        "name": "backend",
+        "type": "string",
+        "usage": "sandbox backend: openshell or box (default: sandbox.backend, else openshell)"
+      },
+      {
+        "name": "discard-recovery",
+        "type": "bool",
+        "default": "false",
+        "usage": "Box only: privately archive a stuck setup journal and print its path; review the current config, then run setup --install. The archive may hold the only earlier version 9 config; the config.yaml.v9.bak backup may be older."
+      },
+      {
         "name": "harness",
         "type": "stringSlice",
-        "default": "[]"
+        "default": "[]",
+        "usage": "harness to set up, added to sandbox.harnesses (repeatable; default: sandbox.harnesses, else claude and codex)"
+      },
+      {
+        "name": "install",
+        "type": "bool",
+        "default": "false",
+        "usage": "install the backend, or upgrade an older supported release in place (OpenShell: NVIDIA's pinned, sha256-verified installer, which uses sudo on Linux)"
       },
       {
         "name": "install-openshell",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --install with the OpenShell backend"
       },
       {
         "name": "no-mounts",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "leave bind mounts off (Linux); no Claude Code or Codex sandbox can then start, a --copy run included, and other harnesses run on a copy"
       },
       {
         "name": "no-wrappers",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "do not offer the shell wrappers"
       },
       {
         "name": "non-interactive",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "never prompt: take the defaults and skip steps that need consent"
       },
       {
         "name": "restart-gateway",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "restart the OpenShell gateway to apply its configuration even while sandboxes run on it"
       },
       {
         "name": "skip-images",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "do not build the harness images now (the first run builds them)"
       },
       {
         "name": "upstream-telemetry",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "keep OpenShell's anonymous usage telemetry on"
       },
       {
         "name": "wrappers",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "make the harness commands run sandboxed without asking"
       },
       {
         "name": "yes",
         "shorthand": "y",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "answer every question with its default"
       }
     ]
   },
@@ -977,17 +1200,20 @@
       {
         "name": "end-vm",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "start a MicroVM whose workload completed or failed though its VM still runs: OpenShell ends that VM with no flush first, so what it has not written to its disk is lost"
       },
       {
         "name": "new-snapshot",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "take a new snapshot even if the folder still has an earlier session's changes (undo no longer reverts them)"
       },
       {
         "name": "no-snapshot",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "keep the previous session's snapshot instead of taking a new one"
       }
     ]
   },
@@ -999,13 +1225,15 @@
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       }
     ]
   },
@@ -1018,13 +1246,15 @@
       {
         "name": "discard-unsynced",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "stop a MicroVM whose disk could not be synced first, losing what it wrote since its last sync"
       },
       {
         "name": "yes",
         "shorthand": "y",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "stop without asking when a detached run or a session in another terminal is still going"
       }
     ]
   },
@@ -1032,23 +1262,37 @@
     "path": "sandbox teardown",
     "use": "teardown",
     "short": "Remove every DefenseClaw sandbox, provider, profile, image, gateway change and wrapper",
-    "long": "Deletes DefenseClaw's sandboxes, OpenShell providers and provider profiles and its\nharness images, restores the OpenShell gateway configuration that setup changed (when\nnobody changed it since), removes the shell wrappers and turns openshell.enabled off.\nOpenShell itself stays installed. \"defenseclaw uninstall\" runs it.",
+    "long": "Deletes DefenseClaw's sandboxes, OpenShell providers and provider profiles and its\nharness images, restores the OpenShell gateway configuration that setup changed (when\nnobody changed it since), removes the shell wrappers and turns sandbox.enabled off.\nOpenShell itself stays installed. \"defenseclaw uninstall\" runs it.",
     "flags": [
+      {
+        "name": "all",
+        "type": "bool",
+        "default": "false",
+        "usage": "every backend set up on this computer"
+      },
+      {
+        "name": "backend",
+        "type": "string",
+        "usage": "sandbox backend: openshell or box (default: sandbox.backend, else openshell)"
+      },
       {
         "name": "dry-run",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "only show what would be removed"
       },
       {
         "name": "keep-images",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "keep the harness images"
       },
       {
         "name": "yes",
         "shorthand": "y",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "do not ask"
       }
     ]
   },
@@ -1056,16 +1300,18 @@
     "path": "sandbox unblock",
     "use": "unblock \u003chost\u003e",
     "short": "Lift an egress block for one sandbox or for every sandbox",
-    "long": "Lifts a block of the blocklist feed or of the profile's default (IP addresses under\nopen, hosts off the allowlist under balanced) for one sandbox (--sandbox NAME) or for\nevery sandbox (--always). With --always, --sandbox NAME names the sandbox whose policy\nchecks the unblock; on a managed computer, which keeps it for you through one of your\nsandboxes, your only sandbox is used without it. It cannot lift a block-list entry: remove your own with\n`defenseclaw sandbox policy block --remove HOST`; a pack's, the repository\npolicy's (.defenseclaw/sandbox.yaml) and your organization's stay. Nor does it open\na private network (add the exact host to openshell.egress.allow), this machine (run\nthe sandbox with --host-port PORT) or a cloud metadata or link-local address.",
+    "long": "Lifts a block of the blocklist feed or of the profile's default (IP addresses under\nopen, hosts off the allowlist under balanced) for one sandbox (--sandbox NAME) or for\nevery sandbox (--always). With --always, --sandbox NAME names the sandbox whose policy\nchecks the unblock; on a managed computer, which keeps it for you through one of your\nsandboxes, your only sandbox is used without it. It cannot lift a block-list entry: remove your own with\n`defenseclaw sandbox policy block --remove HOST`; a pack's, the repository\npolicy's (.defenseclaw/sandbox.yaml) and your organization's stay. Nor does it open\na private network (add the exact host to sandbox.egress.allow), this machine (run\nthe sandbox with --host-port PORT) or a cloud metadata or link-local address.",
     "flags": [
       {
         "name": "always",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "unblock for every sandbox from now on"
       },
       {
         "name": "sandbox",
-        "type": "string"
+        "type": "string",
+        "usage": "unblock for this sandbox only (with --always: the sandbox whose policy checks it)"
       }
     ]
   },
@@ -1073,39 +1319,45 @@
     "path": "sandbox undo",
     "use": "undo \u003cname\u003e",
     "short": "Restore the project folder to its pre-session snapshot",
-    "long": "Restore a mounted project folder to its pre-session snapshot, after a preview. Files git ignores\n(dependency directories, build output) have no copy in the snapshot: undo deletes what the session\nwrote to Python bytecode caches and names the rest, with what to do about them, unless\nopenshell.workdir.undo_ignored has the snapshot keep a copy of node_modules, .venv and the like,\nwhich undo then restores.\n\nFor a copy-mode sandbox (every sandbox on macOS), undo reverts its last `pull --apply` instead; edits you\nmade since stay.",
+    "long": "Restore a mounted project folder to its pre-session snapshot, after a preview. Files git ignores\n(dependency directories, build output) have no copy in the snapshot: undo deletes what the session\nwrote to Python bytecode caches and names the rest, with what to do about them, unless\nsandbox.workdir.undo_ignored has the snapshot keep a copy of node_modules, .venv and the like,\nwhich undo then restores.\n\nFor a copy-mode sandbox (every sandbox on macOS), undo reverts its last `pull --apply` instead; edits you\nmade since stay.",
     "flags": [
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "keep-refs",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "leave branches and tags as the session left them"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       },
       {
         "name": "preview",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "only show what undo would change"
       },
       {
         "name": "restart",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "start the sandbox again afterwards"
       },
       {
         "name": "yes",
         "shorthand": "y",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "do not ask after the preview"
       }
     ]
   },
@@ -1123,12 +1375,14 @@
     "flags": [
       {
         "name": "host",
-        "type": "string"
+        "type": "string",
+        "usage": "the only host the secret may be sent to (host or host:port)"
       },
       {
         "name": "value-stdin",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "read the value from standard input (one line)"
       }
     ]
   },
@@ -1139,7 +1393,8 @@
     "flags": [
       {
         "name": "host",
-        "type": "string"
+        "type": "string",
+        "usage": "the only host the secret may be sent to (host or host:port)"
       }
     ]
   },
@@ -1153,7 +1408,8 @@
         "name": "yes",
         "shorthand": "y",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "do not ask"
       }
     ]
   },
@@ -1165,13 +1421,15 @@
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       }
     ]
   },
@@ -1184,7 +1442,8 @@
         "name": "yes",
         "shorthand": "y",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "do not ask"
       }
     ]
   },
@@ -1201,7 +1460,8 @@
       {
         "name": "value-stdin",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "read the value from standard input (one line)"
       }
     ]
   },
@@ -1213,13 +1473,15 @@
       {
         "name": "json",
         "type": "bool",
-        "default": "false"
+        "default": "false",
+        "usage": "same as --output json"
       },
       {
         "name": "output",
         "shorthand": "o",
         "type": "string",
-        "default": "text"
+        "default": "text",
+        "usage": "output format: text or json"
       }
     ]
   }

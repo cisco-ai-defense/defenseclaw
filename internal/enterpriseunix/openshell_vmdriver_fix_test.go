@@ -22,7 +22,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 )
 
 // GAP-0481: verify's missing-driver warning carries the shared
@@ -43,7 +43,7 @@ func TestSandboxPrerequisiteDriverFixIsThePinnedInstall(t *testing.T) {
 			got = w.Message
 		}
 	}
-	for _, want := range []string{fix.Summary, fix.Command, "enterprise.openshell.install: setup"} {
+	for _, want := range []string{fix.Summary, fix.Command, "enterprise.sandbox.openshell.install: setup"} {
 		if want == "" || !strings.Contains(got, want) {
 			t.Errorf("driver warning lacks %q:\n%s", want, got)
 		}

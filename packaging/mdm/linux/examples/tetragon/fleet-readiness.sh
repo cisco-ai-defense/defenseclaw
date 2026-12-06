@@ -43,7 +43,7 @@ while IFS= read -r host; do
 	n=$((n + 1))
 	# -n keeps ssh from reading the host list on standard input.
 	ssh -n -o BatchMode=yes -o ConnectTimeout=10 "$host" \
-		"sudo $GW enterprise linux tetragon verify --ready-for $mode --json" >"$work/$n.verify" 2>/dev/null
+		"sudo $GW enterprise linux kernel verify --ready-for $mode --json" >"$work/$n.verify" 2>/dev/null
 	vrc=$?
 	jq -c . "$work/$n.verify" >"$work/$n.verify.json" 2>/dev/null || echo null >"$work/$n.verify.json"
 	# The users are each user's phase toward enforce (verify reports them

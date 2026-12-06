@@ -21,8 +21,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell/egress"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // The decision header an allowed request carries to its destination, and

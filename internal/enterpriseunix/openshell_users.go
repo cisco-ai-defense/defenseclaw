@@ -38,8 +38,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // Per-account sandbox lifecycle. The sandbox daemon, the account's OpenShell
@@ -947,7 +947,7 @@ func (l *lifecycle) settleOpenShell(ctx context.Context, op *openshellPlan) {
 	switch {
 	case cur == nil || !cur.Enabled:
 		if prev != nil && prev.Enabled {
-			kind, reason = "stop", "sandboxes were turned off (openshell.enabled)"
+			kind, reason = "stop", "sandboxes were turned off (sandbox.enabled)"
 		}
 	case prev == nil || !prev.Enabled:
 		// First time on: nothing runs yet. Accounts that are signed in start
@@ -1726,7 +1726,7 @@ func setupPinAtOrAbove(v openshell.Version) string {
 		return fmt.Sprintf("This DefenseClaw build installs no OpenShell release at or above %s (it installs %s); upgrade DefenseClaw first",
 			v.Release(), strings.Join(openshell.PinnedTarballReleases(), ", "))
 	}
-	return fmt.Sprintf("Set enterprise.openshell.version to %s or newer", best.Release())
+	return fmt.Sprintf("Set enterprise.sandbox.openshell.version to %s or newer", best.Release())
 }
 
 // setupPinDowngradeRefusal is ensure's refusal of a setup pin below what
@@ -1740,9 +1740,9 @@ func setupPinDowngradeRefusal(pin string, above []accountAbovePin) string {
 			newest = v
 		}
 	}
-	return fmt.Sprintf("enterprise.openshell.version %q is below the OpenShell these accounts already ran: %s. OpenShell has no down migration: "+
+	return fmt.Sprintf("enterprise.sandbox.openshell.version %q is below the OpenShell these accounts already ran: %s. OpenShell has no down migration: "+
 		"the %s gateway cannot open a database a newer OpenShell migrated, so their sandboxes would not start. %s; "+
-		"or, to go back anyway, set enterprise.openshell.allow_downgrade: true and have each of these accounts move "+
+		"or, to go back anyway, set enterprise.sandbox.openshell.allow_downgrade: true and have each of these accounts move "+
 		"~/.local/state/openshell/gateway/openshell.db (with openshell.db-wal and openshell.db-shm) aside, which loses that account's sandbox records",
 		pin, strings.Join(names, ", "), pin, setupPinAtOrAbove(newest))
 }
@@ -1751,15 +1751,15 @@ func setupPinDowngradeRefusal(pin string, above []accountAbovePin) string {
 // record names a release above the pin that this host never applied above
 // it: ensure does not refuse on that file alone.
 func setupPinRecordOnlyWarning(pin string, a accountAbovePin) string {
-	return fmt.Sprintf("%s's OpenShell install record names %s, above enterprise.openshell.version %s, but the setup pin this host last applied is not above %s, "+
+	return fmt.Sprintf("%s's OpenShell install record names %s, above enterprise.sandbox.openshell.version %s, but the setup pin this host last applied is not above %s, "+
 		"so ensure does not refuse on that record, which is the account's own file. If %s's sandboxes do not start, %s's sandbox doctor names the cause and the way back",
 		a.Name, a.Recorded, pin, pin, a.Name, a.Name)
 }
 
 // setupPinDowngradeWarning is the warning for one account that
-// enterprise.openshell.allow_downgrade lets a lower setup pin through for.
+// enterprise.sandbox.openshell.allow_downgrade lets a lower setup pin through for.
 func setupPinDowngradeWarning(pin string, a accountAbovePin) string {
-	return fmt.Sprintf("%s already ran OpenShell %s, above enterprise.openshell.version %s (enterprise.openshell.allow_downgrade): the %s gateway "+
+	return fmt.Sprintf("%s already ran OpenShell %s, above enterprise.sandbox.openshell.version %s (enterprise.sandbox.openshell.allow_downgrade): the %s gateway "+
 		"cannot open the database %s migrated, so %s's sandboxes do not start until that account moves "+
 		"~/.local/state/openshell/gateway/openshell.db (with openshell.db-wal and openshell.db-shm) aside, which loses its sandbox records",
 		a.Name, a.Ran, pin, pin, a.Ran, a.Name)

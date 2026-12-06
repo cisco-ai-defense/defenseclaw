@@ -82,15 +82,14 @@ const (
 // SandboxIngress is where a sandbox's hooks reach DefenseClaw. The zero
 // value with a port is the OpenShell ingress.
 type SandboxIngress struct {
-	// Runtime is sandboxruntime.OpenShell ("" selects it) or
-	// sandboxruntime.Substrate.
+	// Runtime is sandboxruntime.OpenShell ("" selects it), Box or Substrate.
 	Runtime string
-	// Host is the ingress host. OpenShell: empty or SandboxIngressHost.
+	// Host is the ingress host. OpenShell and Box use their runtime aliases.
 	// Substrate: required, the gateway's actor Service DNS name.
 	Host string
 	// Port is the ingress port. Required.
 	Port int
-	// Scheme is "http" (empty selects it) or "https". OpenShell relays
+	// Scheme is "http" (empty selects it) or "https". Local runtimes relay
 	// plain HTTP only; a Substrate actor may use https when its rule to the
 	// actor Service is an inspected https rule.
 	Scheme string
@@ -320,10 +319,10 @@ func sandboxOnlyHookContracts(connectorName string) []HookContract {
 // (SandboxIngressHost, plain HTTP, binding token) on IngressPort when
 // Ingress is nil, else Ingress with its defaults filled in.
 //
-// OpenShell refuses another host, https and the actor header: its relay
-// carries plain HTTP to host loopback and the binding token is its only
-// credential. Substrate needs a DNS host other than the OpenShell alias and
-// the actor header, and takes a CA bundle only with https.
+// OpenShell and Box refuse another host, https and the actor header: their
+// local ingress carries plain HTTP and the binding token is its credential.
+// Substrate needs the actor Service DNS host and actor header, and takes a CA
+// bundle only with https.
 func (t SandboxRenderTarget) ResolveIngress() (SandboxIngress, error) {
 	in := SandboxIngress{Port: t.IngressPort}
 	if t.Ingress != nil {
@@ -355,19 +354,27 @@ func (t SandboxRenderTarget) ResolveIngress() (SandboxIngress, error) {
 			return SandboxIngress{}, fmt.Errorf("sandbox ingress CA bundle %q is not an absolute, clean in-image path", in.CAFile)
 		}
 	}
-	if runtimeName == sandboxruntime.OpenShell {
-		switch {
-		case in.Host != "" && in.Host != SandboxIngressHost:
-			return SandboxIngress{}, fmt.Errorf("an OpenShell sandbox reaches DefenseClaw only at %s, not %q", SandboxIngressHost, in.Host)
-		case in.Scheme != "http":
-			return SandboxIngress{}, fmt.Errorf("the OpenShell relay carries plain HTTP only")
-		case in.ActorHeader:
-			return SandboxIngress{}, fmt.Errorf("an OpenShell sandbox authenticates with its binding token, not the actor header")
+	if runtimeName == sandboxruntime.OpenShell || runtimeName == sandboxruntime.Box {
+		host := sandboxruntime.DefaultIngressHost(runtimeName)
+		label, article := "OpenShell", "an"
+		if runtimeName == sandboxruntime.Box {
+			label, article = "Strands Box", "a"
 		}
-		in.Host = SandboxIngressHost
+		switch {
+		case in.Host != "" && in.Host != host:
+			return SandboxIngress{}, fmt.Errorf("%s %s sandbox reaches DefenseClaw only at %s, not %q", article, label, host, in.Host)
+		case in.Scheme != "http":
+			if runtimeName == sandboxruntime.OpenShell {
+				return SandboxIngress{}, fmt.Errorf("the OpenShell relay carries plain HTTP only")
+			}
+			return SandboxIngress{}, fmt.Errorf("the Strands Box ingress carries plain HTTP only")
+		case in.ActorHeader:
+			return SandboxIngress{}, fmt.Errorf("%s %s sandbox authenticates with its binding token, not the actor header", article, label)
+		}
+		in.Host = host
 		return in, nil
 	}
-	if !validSandboxIngressDNSName(in.Host) || sandboxruntime.IsOpenShellHostAlias(in.Host) {
+	if !validSandboxIngressDNSName(in.Host) || sandboxruntime.IsHostAlias(sandboxruntime.OpenShell, in.Host) || sandboxruntime.IsHostAlias(sandboxruntime.Box, in.Host) {
 		return SandboxIngress{}, fmt.Errorf("a Substrate sandbox ingress needs the gateway Service's DNS name, not %q", in.Host)
 	}
 	if !in.ActorHeader {
@@ -529,6 +536,8 @@ func renderSandboxHookFiles(connectorName string, rt resolvedSandboxTarget) ([]S
 		if rt.ingress.CAFile != "" {
 			data.SandboxCAFileSH = shellSingleQuote(rt.ingress.CAFile)
 		}
+	} else if rt.ingress.Runtime == sandboxruntime.Box {
+		data.SandboxBox = true
 	}
 	// One harness per image: the shared scripts bake the same connector.
 	scripts, err := renderHookScriptSet(data, data, extras)

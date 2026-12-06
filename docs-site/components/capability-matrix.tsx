@@ -34,7 +34,7 @@ interface ConnectorRow {
   // has run end to end in a sandbox; unverifiedReason says why not, and
   // untestedAuth lists the sign-in paths no live run exercised (provider
   // profile IDs, or "login" for the in-sandbox vendor login). All of it is
-  // checked against internal/openshell/harness by
+  // checked against internal/sandbox/harness by
   // TestDocsCapabilityMatrixSandboxColumn.
   sandbox: {
     status: 'artifacts' | 'pending';
@@ -159,7 +159,7 @@ export function SandboxHarnessTable() {
                   <span className="font-medium text-emerald-700 dark:text-emerald-400">Supported</span>
                 ) : (
                   <>
-                    <span className="font-medium text-[var(--brand-cisco-strong)]">Not available yet: cannot run yet.</span>{' '}
+                    <span className="font-medium text-[var(--brand-cisco-strong)]">Unsupported.</span>{' '}
                     <span className="text-fd-muted-foreground">{c.sandbox.unverifiedReason}.</span>
                   </>
                 )}

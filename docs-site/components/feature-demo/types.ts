@@ -2,6 +2,7 @@ export type ScenarioId =
   | 'runtime-secret-exfiltration'
   | 'modes-same-event'
   | 'policy-decision-trace'
+  | 'first-block-trace'
   | 'hitl-native-approval'
   | 'ai-discovery-evidence'
   | 'observability-correlation'

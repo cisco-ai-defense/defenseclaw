@@ -1,6 +1,6 @@
 ---
 title: GitHub Copilot CLI
-description: GitHub Copilot CLI connector installs hook files that can block before a tool runs, with a VS Code harness covered by enterprise policies.
+description: Connect DefenseClaw to GitHub Copilot CLI with a hook file that blocks tools before they run and replaces blocked prompts, plus VS Code on managed hosts.
 keywords:
   - DefenseClaw GitHub Copilot CLI connector
   - Copilot CLI hooks
@@ -10,30 +10,32 @@ keywords:
 
 import { ConnectorSupport } from '@/components/support-matrix';
 
-DefenseClaw installs a hook file that Copilot CLI runs on its lifecycle events, wiring into [Copilot CLI hooks](https://docs.github.com/en/copilot/reference/hooks-reference). This is a hook connector: Copilot talks to GitHub directly and no proxy is involved. There is no proxy path: blocking happens only through the `preToolUse`, `permissionRequest`, `agentStop` and `subagentStop` responses.
+DefenseClaw installs a hook file that Copilot CLI runs on its lifecycle events, using [Copilot CLI hooks](https://docs.github.com/en/copilot/reference/hooks-reference). This is a hook connector: Copilot talks to GitHub directly and no proxy is involved. Blocking happens only through the `preToolUse`, `permissionRequest`, `agentStop` and `subagentStop` responses, plus prompt replacement.
 
-On a per-user install, an explicitly saved `guardrail.hook_fail_mode` takes precedence over the selected tier. See the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage) and [Fail modes](/docs/reference/fail-modes).
 ## Platform support
 
 <ConnectorSupport id="copilot" />
 
-| Platform | Status | Connector path |
+| Platform | Open source | Connector path |
 | --- | --- | --- |
 | macOS and Linux | **Supported** | Global or workspace command hooks using the portable DefenseClaw hook. |
-| Native Windows x64 | **Supported** | Copilot's official `powershell` hook field synchronously invokes the protected `defenseclaw-hook.exe`. You still sign in to GitHub as usual. |
+| Native Windows x64 | **Supported** | Copilot's official `powershell` hook field runs the managed `copilot-hook.ps1` adapter, which starts the protected `defenseclaw-hook.exe`. You still sign in to GitHub as usual. |
+
+Copilot CLI 1.0.18 is the lowest supported version ([Hook contracts](/docs/connectors/compatibility)).
 
 ## Setup
 
-On a new install, run `defenseclaw init --connector copilot` first. Until DefenseClaw is initialized, `defenseclaw setup copilot` stops with `DefenseClaw is not initialized — run 'defenseclaw init' first.`
+On a new install run `defenseclaw init --connector copilot` first; until then setup stops with `DefenseClaw is not initialized — run 'defenseclaw init' first.` A re-run without `--mode` keeps the current mode; on a terminal it still asks, and `--yes` skips the questions ([Set up and change connectors](/docs/connectors/switching-connectors#add-or-reconfigure)).
 
 ```bash
-defenseclaw setup copilot  # first setup defaults to observe
-defenseclaw setup copilot --workspace /path/to/repo
+defenseclaw setup copilot                # first setup: observe, record only
+defenseclaw setup copilot --mode action  # block on policy hits
 ```
 
-A re-run without `--mode` keeps the current mode. On a terminal setup still asks for the mode, with the current one as the default (Enter keeps it), and whether to re-apply the hooks; in action mode it also asks whether to add the LLM judge. `--yes` skips the questions ([the questions setup asks](/docs/connectors/switching-connectors#the-questions-setup-asks)). On Windows, use PowerShell and a Windows path such as `'C:\path\to\repo'`. Hooks are global by default. `--workspace` writes them into one repository instead and pins the workspace for the whole install. Setup refuses it once another connector is configured. To scope every connector to a repository, run `defenseclaw setup guardrail --workspace /path/to/repo`.
-
-Interactive setup asks for the mode, whether to add to or replace an existing connector roster, and whether to add an LLM judge. For scripts, pass `--yes --mode observe` (or `--mode action`).
+- On Windows, use PowerShell and a Windows path such as `'C:\path\to\repo'`.
+- Hooks are global by default. `--workspace /path/to/repo` writes them into one repository instead and pins the workspace for the whole install (`claw.workspace_dir`; `defenseclaw config unset claw.workspace_dir` returns to global). Setup refuses it once another connector is configured, because it would move that connector's hooks. To scope every connector to a repository, run `defenseclaw setup guardrail --workspace /path/to/repo`.
+- If `COPILOT_HOME` is set, DefenseClaw uses it instead of `~/.copilot` for hooks, MCP, skills and agents.
+- Scanner, detection-strategy and judge settings are in [full guardrail setup](/docs/guardrail).
 
 ### Check it
 
@@ -43,56 +45,45 @@ defenseclaw status
 
 The agent appears under **Agents** with its mode. `defenseclaw doctor` reports no failed check for it.
 
-### What setup copilot actually does
+## Hook capabilities
 
-By default setup writes global hooks to `~/.copilot/hooks/defenseclaw.json`. `--workspace /path/to/repo` writes `<workspace>/.github/hooks/defenseclaw.json` instead, pins the workspace for the whole install, and sets `claw.workspace_dir` (later setups keep it; `defenseclaw config unset claw.workspace_dir` returns to global setup). Setup refuses it once another connector is configured, because it would move that connector's hooks. To scope all connectors together, run `defenseclaw setup guardrail --workspace /path/to/repo`. Use `setup copilot --workspace` only on a Copilot-only install whose repository should carry the hook file. If `COPILOT_HOME` is set, DefenseClaw uses it instead of `~/.copilot` for hooks, MCP, skills and agents.
+<HookEventsList connector="copilot" />
 
-DefenseClaw owns every handler in `~/.copilot/hooks/defenseclaw.json`. If an event DefenseClaw binds already holds a handler of yours, setup refuses for Copilot only and changes nothing. The gateway still starts and keeps its other connectors. The message names the event and the file. Move your handler to another file in the same hooks directory (Copilot reads every file there), then run `defenseclaw setup copilot --yes`.
+| Contract | Agent versions | Events | Can block | Can ask |
+| --- | --- | --- | --- | --- |
+| `copilot-hooks-v1` | `>=1.0.18, <1.0.76` | 13 | 4 | 0 |
+| `copilot-hooks-v2` | `>=1.0.76` | 14 | 4 | 0 |
 
-When Copilot sends several tool calls at once, DefenseClaw judges each call. The most restrictive verdict answers the hook. An edit whose diff changes no line is treated as that file's edit.
+`v2` adds `userPromptTransformed`. The gateway requires the exact event-specific registration header and never infers the event from stdin fields.
 
-A managed install before 1.0.4 may have left `enabledPlugins["defenseclaw@defenseclaw"]` in Copilot's machine `managed-settings.json`. Copilot then warns at every start that the marketplace `defenseclaw` is not found. A standard user cannot remove the entry. `defenseclaw setup copilot` and `defenseclaw setup remove copilot` print one warning that names the file and the entry. Ask an administrator to delete it. Nothing is printed on a managed computer.
+### What it can block or ask
 
-| Flag | Default | What it does |
-| --- | --- | --- |
-| `--yes / -y` | off | Skip the confirmation prompt. |
-| `--restart / --no-restart` | `--restart` | Bounce `defenseclaw-gateway` after applying changes. |
-| `--with-local-stack / --no-local-stack` | `--no-local-stack` | Also run `setup local-observability up`. Run its printed gateway-restart step before expecting exports. |
-| `--workspace / --workspace-dir` | unset | Opt into repo-local `.github/hooks`. |
+| Event | Can block | Can ask | What DefenseClaw does |
+| --- | --- | --- | --- |
+| `preToolUse` | Yes | No | Denies on a policy hit. A confirm in action mode is denied too and recorded as `action=block`, `raw_action=confirm`. |
+| `permissionRequest`, `agentStop`, `subagentStop` | Yes | No | Returns the official deny or block response. |
+| `userPromptTransformed` (1.0.76 and later) | Yes, by replacement | No | An action-mode block replaces the prompt with DefenseClaw's notice before the model receives it, recorded as `action=block`, `would_block=false`, `enforced=true`. |
+| `postToolUseFailure` | No | No | Can add recovery `additionalContext`. Cannot block or reverse the failed tool. |
+| Other events | No | No | Recorded. Confirm findings use a non-pausing audit and alert fallback. |
 
-The alias also accepts `--mode`, `--rule-pack`, `--fail-mode`, approval, block-message and add/replace options ([quick-alias reference](/docs/connectors/aliases)). For scanner, detection-strategy and judge settings use [full guardrail setup](/docs/guardrail). Example with the judge:
+- The prompt replacement works on per-user and standalone managed installs on Linux, macOS and Windows. Copilot's timeline still shows what the user typed. Observe mode does not replace the prompt.
+- Under the legacy contract (Copilot CLI before 1.0.76) DefenseClaw does not register `userPromptTransformed`, so a blocked prompt reaches the model there, also on Copilot CLI 1.0.72 to 1.0.75, which have that hook. Tool-call rules still block.
+- When Copilot sends several tool calls at once, DefenseClaw judges each and the most restrictive verdict answers the hook. An edit whose diff changes no line is treated as that file's edit.
 
-```bash
-export DEFENSECLAW_LLM_KEY='replace-with-your-key'
-defenseclaw setup copilot
-defenseclaw setup guardrail --connector copilot --rule-pack strict --scanner-mode local --detection-strategy regex_judge --judge-model anthropic/claude-sonnet-4-20250514 --judge-api-key-env DEFENSECLAW_LLM_KEY --judge-hook-connectors copilot --restart
-```
+### Native ask
 
-#### Windows adapter, telemetry and teardown
+Copilot CLI can accept `ask` on `preToolUse`, but [GitHub's hook reference](https://docs.github.com/en/copilot/reference/hooks-reference) says autopilot denies it without a prompt, and a `copilot -p` run cannot show one. The hook input does not prove that the user can answer, so `preToolUse` blocks an action-mode call that needs confirmation and gives the reason. DefenseClaw records the delivered denial as a block (`action=block`, `raw_action=confirm`). The VS Code Local harness keeps its native `ask` ([GitHub Copilot in VS Code](#github-copilot-in-vs-code)).
 
-On native Windows the prepared contract invokes a managed `copilot-hook.ps1` byte-stream adapter. It reads Copilot's JSON from console stdin, launches `defenseclaw-hook.exe` without a console and with redirected handles, waits, and writes the decision back unchanged. It normalizes Windows PowerShell 5.1's leading encoding marker and uses UTF-8 without a BOM. It needs no Bash or WSL; WSL, Git Bash, Cygwin, MSYS, Docker and VM workarounds are outside the native path.
+### Fail mode
 
-Copilot documents optional OpenTelemetry traces and metrics. DefenseClaw does not configure or certify that exporter and writes no Copilot OTel variables or credentials. Telemetry comes from authenticated hook events. GitHub's Copilot CLI 1.0.76 release notes state that per-path sandbox denials cannot be enforced on Windows, so do not treat Copilot's Windows sandbox as per-path containment.
+On a per-user install a gateway that is not running follows the policy tier: the default and permissive policies let the call run with one warning, and the strict policy denies it ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)). The unchecked call is recorded in `~/.defenseclaw/logs/hook-failures.jsonl`, and on a per-user install the gateway reports it as a `guardrail-degraded` alert when it starts again. A managed gateway raises no such alert: on a managed host whose administrator selected `open`, the call keeps only that account's `hook-failures.jsonl` line (`outcome` `fail_open`).
 
-Teardown restores the exact pre-Setup hook document when its managed copy is unchanged. If you edited it, DefenseClaw removes only its recognized handlers and keeps foreign entries, unknown events and the rest of the file. The same rule applies to the pinned workspace hook file.
+Every other failure DefenseClaw sees (an unusable answer, a missing token) is denied with Copilot's own `deny`, and the reason names the next step. Oversized input is denied on a managed host and in the strict policy; in the default and permissive policies the gateway judges a bounded review of it.
 
-<Accordions>
-<Accordion title="What DefenseClaw inventories for Copilot CLI">
+- Copilot itself runs a call when its hook times out or cannot start (see [Limits](#limits)).
+- On a managed standalone host the administrator-owned hook denies `preToolUse` and `permissionRequest` while the gateway service is not running. Wherever a tool call is denied this way, a prompt sent through `userPromptTransformed` is replaced with DefenseClaw's notice.
 
-DefenseClaw reads agents, skills, MCP servers and plugins without changing them ([AI Discovery](/docs/ai-discovery)).
-
-| Asset | Sources |
-| --- | --- |
-| Agents | `.github/agents` and `.claude/agents` at each ancestor up to the Git root, for a pinned workspace. Only `.md` and `.agent.md` files count, with the full suffix removed for identity. |
-| MCP | `.mcp.json` and `.github/mcp.json` at each ancestor, then the personal `mcp-config.json`, keeping name precedence. Workspace MCP needs folder trust, or `GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP=true` in untrusted prompt mode. These are declarations, not proof of activation. |
-| Skills | Immediate `.github`, `.agents` and `.claude` locations, inherited parent `.github/skills`, personal `~/.agents/skills`, and `COPILOT_SKILLS_DIRS`. |
-| Plugins | Read-only, through `copilot plugin list --json` (older CLIs: `copilot plugins list --kind plugin --json`). Never used to install, enable, disable or remove plugins. |
-| Built-in agents | The reviewed Copilot CLI 1.0.77 built-in agent IDs are immutable versioned rows. Local files cannot shadow them. |
-
-Plugin-contributed, built-in, organization and remote agents, skills and runtime MCP servers need a live official-client inspection. GitHub's custom-agent reference and plugin-reference diagram disagree on whether project or personal agents load first. DefenseClaw follows the custom-agent reference (project and ancestor first, `.github` before `.claude`). The effective order is unverified.
-
-</Accordion>
-</Accordions>
+Settings and edge cases are in [Fail modes](/docs/reference/fail-modes).
 
 ## Files DefenseClaw will modify
 
@@ -103,72 +94,55 @@ Plugin-contributed, built-in, organization and remote agents, skills and runtime
 | Hook program, macOS and Linux | `~/.defenseclaw/hooks/copilot-hook.sh` |
 | Hook program, Windows | The registration runs `%USERPROFILE%\.defenseclaw\hooks\copilot-hook.ps1`, which calls `%USERPROFILE%\.local\bin\defenseclaw-hook.exe` (one-line install) or `%LOCALAPPDATA%\DefenseClaw\HookRuntime\defenseclaw-hook.exe` (Setup installer) |
 
-A per-user Copilot setup removes the `enabledPlugins` entry `defenseclaw@defenseclaw` that an earlier managed install left in Copilot's machine `managed-settings.json`. If the account cannot write that file, setup names it; an administrator can delete that entry.
+DefenseClaw owns every handler in `~/.copilot/hooks/defenseclaw.json`. Teardown restores the exact earlier file when DefenseClaw's copy is unchanged. If you edited it, teardown removes only DefenseClaw's handlers and keeps foreign entries, unknown events and the rest of the file. The same rule applies to the pinned workspace hook file.
 
-Teardown restores the exact earlier file when DefenseClaw's copy is unchanged. Otherwise it removes only its own handlers.
+A per-user Copilot setup removes the `enabledPlugins` entry `defenseclaw@defenseclaw` that an earlier managed install left in Copilot's machine `managed-settings.json`. If the account cannot write that file, `setup copilot` and `setup remove copilot` print one warning that names the file and the entry; ask an administrator to delete it.
 
-## Hook capabilities
+DefenseClaw writes no Copilot OpenTelemetry variables or credentials. Telemetry comes from authenticated hook events. It also reads, without changing them, the files Copilot uses for agents, skills, MCP servers and plugins ([AI Discovery](/docs/ai-discovery)).
 
-<HookEventsList connector="copilot" />
+<Accordions>
+<Accordion title="How the hook runs on Windows">
 
-| Contract | Agent versions | Hook script | Events | Can block | Can ask |
-| --- | --- | --- | --- | --- | --- |
-| `copilot-hooks-v1` | `>=1.0.18, <1.0.76` | `v7` | 13 | 4 | 0 |
-| `copilot-hooks-v2` | `>=1.0.76` | `v7` | 14 | 4 | 0 |
+The registration invokes the `copilot-hook.ps1` byte-stream adapter. It reads Copilot's JSON from console stdin, launches `defenseclaw-hook.exe` without a console and with redirected handles, waits, and writes the decision back unchanged. It normalizes Windows PowerShell 5.1's leading encoding marker and writes UTF-8 without a BOM. It needs no Bash or WSL; WSL, Git Bash, Cygwin, MSYS, Docker and VM workarounds are outside the native path.
 
-| Contract | Events registered | Block events | Ask events |
-| --- | --- | --- | --- |
-| `copilot-hooks-v1` | `sessionStart`, `sessionEnd`, `userPromptSubmitted`, `preToolUse`, `postToolUse`, `permissionRequest`, `agentStop`, `subagentStart`, `subagentStop`, `postToolUseFailure`, `errorOccurred`, `preCompact`, `notification` | `preToolUse`, `permissionRequest`, `agentStop`, `subagentStop` | none |
-| `copilot-hooks-v2` | As the previous contract, plus `userPromptTransformed` | `preToolUse`, `permissionRequest`, `agentStop`, `subagentStop` | none |
+</Accordion>
+<Accordion title="What DefenseClaw inventories for Copilot CLI">
 
-| Fact | Value |
+| Asset | Sources |
 | --- | --- |
-| Hook script | `copilot-hook.sh` |
-| Hook config paths | `~/.copilot/hooks/defenseclaw.json`, `<workspace>/.github/hooks/defenseclaw.json` |
-| Response field | `hook_output` |
-| Native OTLP | no |
-| W3C traceparent | yes |
-| Fail closed | no |
+| Agents | `.github/agents` and `.claude/agents` at each ancestor up to the Git root, for a pinned workspace. Only `.md` and `.agent.md` files count, with the full suffix removed for identity. |
+| MCP | `.mcp.json` and `.github/mcp.json` at each ancestor, then the personal `mcp-config.json`, keeping name precedence. Workspace MCP needs folder trust, or `GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP=true` in untrusted prompt mode. These are declarations, not proof of activation. |
+| Skills | Immediate `.github`, `.agents` and `.claude` locations, inherited parent `.github/skills`, personal `~/.agents/skills`, and `COPILOT_SKILLS_DIRS`. |
+| Plugins | Read-only, through `copilot plugin list --json` (older CLIs: `copilot plugins list --kind plugin --json`). Never used to install, enable, disable or remove plugins. |
+| Built-in agents | The built-in agent IDs of Copilot CLI 1.0.77, as immutable versioned rows. Local files cannot shadow them. |
 
-### What it can block or ask
+GitHub's custom-agent reference and plugin-reference diagram disagree on whether project or personal agents load first. DefenseClaw follows the custom-agent reference (project and ancestor first, `.github` before `.claude`).
 
-What a gateway outage does to a GitHub Copilot CLI call, per install and fail mode, is in the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage).
-
-- `preToolUse` blocks an action-mode call that needs confirmation. Copilot CLI does not tell its hook whether it can show an approval prompt, so DefenseClaw records the delivered denial as a block.
-- `permissionRequest`, `agentStop` and `subagentStop` can return a deny or block.
-- `postToolUseFailure` is advisory. It can add recovery context after the tool failed.
-- Copilot CLI has no hook that can deny a prompt, so on every install (per-user, standalone managed and Secure Client, on Linux, macOS and Windows) an action-mode block replaces `userPromptTransformed` with DefenseClaw's notice before the model receives it. The blocked prompt never reaches the model; Copilot's timeline still shows what the user typed. DefenseClaw records that replacement as `action=block`, `raw_action=block`, `would_block=false`, and `enforced=true`. Observe mode does not replace the prompt. A prompt check that cannot complete and fails closed replaces the prompt in both modes, as it blocks a tool call (see [Fail mode](#fail-mode)), and the hook writes DefenseClaw's notice itself when a block arrives without a replacement. Tool-call rules still block normally.
-
-### Verdict mapping
-
-| Event | Behavior |
-| --- | --- |
-| `preToolUse` | A policy confirm in action mode returns a native deny and records audit action `block`, with raw action `confirm`. Confirm findings on other events use a non-pausing audit and alert fallback. |
-| `permissionRequest`, `agentStop`, `subagentStop` | Return the official deny or block response. |
-| `postToolUseFailure` | Can add recovery `additionalContext`. Cannot block or reverse the failed tool. |
-| Prompt | On every install an action-mode block replaces `userPromptTransformed` with DefenseClaw's notice before the model receives it and records the replacement as an enforced block. Observe mode remains advisory. The legacy contract (Copilot CLI before 1.0.76) has no `userPromptTransformed` hook, so a blocked prompt there reaches the model. |
-
-### Confirmations and prompt availability
-
-Copilot CLI can accept `ask` on `preToolUse`, but [GitHub's hook reference](https://docs.github.com/en/copilot/reference/hooks-reference) says autopilot denies it without showing a prompt. A `copilot -p` run cannot show a prompt either. The hook input does not prove whether the user can answer, so DefenseClaw denies action-mode confirmations at `preToolUse` and records `action=block`, `raw_action=confirm` with the reason. The separate VS Code Local harness retains its native `ask` response. Confirm findings on other CLI events use a non-pausing audit and alert fallback.
-
-If `disableAllHooks` appears in DefenseClaw's own Copilot hook file, status, doctor and verify fail because no handler in that file runs. Setup or repair removes that switch when it rewrites the owned file. A disabling setting in the user's Copilot settings remains the operator's choice and must be changed there before Setup can complete.
-
-### Fail mode
-
-Copilot runs a call when its hook times out or cannot start. On a per-user install a gateway that is not running follows the policy tier: the default and permissive policies let the call run with one warning and a record in `~/.defenseclaw/logs/hook-failures.jsonl`, and the gateway reports a `guardrail-degraded` alert when it starts again; the strict policy denies it ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)). Every other failure DefenseClaw sees (an unusable answer, a missing token) is denied with Copilot's own `deny`, and the reason names the next step. Oversized input is denied on a managed host and in the strict policy; in the default and permissive policies the gateway judges a bounded review of it ([Fail modes](/docs/reference/fail-modes)). On a managed standalone host the administrator-owned hook denies `preToolUse` and `permissionRequest` while the gateway service is not running. Wherever a tool call is denied this way, a prompt sent through `userPromptTransformed` is replaced with DefenseClaw's notice, so it does not reach the model unchecked. Under Secure Client the hook stays open. The gateway requires the exact trusted event-specific registration header and never infers the event from stdin fields.
+</Accordion>
+</Accordions>
 
 ## GitHub Copilot in VS Code
 
-VS Code runs Copilot agent sessions on one of two harnesses. The Copilot SDK harness reads the same `policy.d` hooks as Copilot CLI, so the enterprise drop-in covers it. The default Local harness does not read `policy.d`. It reads `.github/hooks/*.json` and `~/.copilot/hooks/*.json` in its own format: PascalCase event names, snake_case stdin fields (`tool_name`, `tool_input`, `tool_use_id`) and a `hookSpecificOutput.permissionDecision` of `allow`, `deny` or `ask` ([hooks](https://code.visualstudio.com/docs/copilot/customization/hooks), [reference](https://code.visualstudio.com/docs/agents/reference/hooks-reference), [policies](https://code.visualstudio.com/docs/enterprise/policies)).
+VS Code runs Copilot agent sessions on one of two harnesses ([hooks](https://code.visualstudio.com/docs/copilot/customization/hooks), [reference](https://code.visualstudio.com/docs/agents/reference/hooks-reference), [policies](https://code.visualstudio.com/docs/enterprise/policies)):
+
+- The **Copilot SDK harness** reads the same `policy.d` hooks as Copilot CLI, so the enterprise drop-in covers it.
+- The default **Local harness** does not read `policy.d`. It reads `.github/hooks/*.json` and `~/.copilot/hooks/*.json` in its own format: PascalCase event names, snake_case stdin fields (`tool_name`, `tool_input`, `tool_use_id`) and a `hookSpecificOutput.permissionDecision` of `allow`, `deny` or `ask`.
 
 | Topic | Behavior |
 | --- | --- |
-| Local dialect | A hook bound with `defenseclaw-hook hook --connector copilot --event PreToolUse --hook-surface vscode-local` speaks the Local format. The gateway rejects a body whose `hook_event_name` differs from the bound event. It maps the reviewed Local tools (`run_in_terminal`, `read_file`, `list_dir`, `create_file`, `replace_string_in_file`, `insert_edit_into_file`, `fetch_webpage`) to canonical actions and passes others through. A block is a structured `deny`, a confirm is a native `ask`, and an allow prints nothing, because a Local `allow` auto-approves. A fail-closed `PreToolUse` or `UserPromptSubmit` denies with exit code 0. `Stop` never fails closed. Without the flag a hook keeps the CLI contract. |
-| Per-user hook file | The Local harness also runs `~/.copilot/hooks/defenseclaw.json` and sends a Local payload. In the default and permissive per-user profiles, DefenseClaw accepts a Local event that exactly matches the command-bound CLI event, reads its Local tool fields, and judges it under the CLI policy. Ordinary tool calls proceed; policy blocks use both native decision shapes. Mixed or incomplete tool fields are denied. The strict profile retains the CLI file's exact-schema refusal. A command explicitly bound with `--hook-surface vscode-local` uses the separate Local profile, including its native `ask` response. |
-| Duplicate delivery | When the CLI runs the Local hook file while the machine policy is in force, the command allows without asking the gateway, because the machine policy hook already evaluates it. This includes VS Code's Copilot CLI agent host (engine `copilot-runtime`). Otherwise the gateway answers a second delivery of the same call with the first verdict, matched by `tool_use_id` or by session, event, tool and arguments within a few seconds. |
+| Local dialect | A hook bound with `defenseclaw-hook hook --connector copilot --event PreToolUse --hook-surface vscode-local` speaks the Local format. The gateway rejects a body whose `hook_event_name` differs from the bound event. It maps the Local tools `run_in_terminal`, `read_file`, `list_dir`, `create_file`, `replace_string_in_file`, `insert_edit_into_file` and `fetch_webpage` to canonical actions and passes others through. A block is a structured `deny`, a confirm is a native `ask`, and an allow prints nothing, because a Local `allow` auto-approves. A fail-closed `PreToolUse` or `UserPromptSubmit` denies with exit code 0. `Stop` never fails closed. Without the flag a hook keeps the CLI contract. |
+| Per-user hook file | The Local harness also runs `~/.copilot/hooks/defenseclaw.json` and sends a Local payload. In the default and permissive per-user profiles, DefenseClaw accepts a Local event that exactly matches the command-bound CLI event, reads its Local tool fields, and judges it under the CLI policy. Mixed or incomplete tool fields are denied. The strict profile keeps the CLI file's exact-schema refusal. |
+| Duplicate delivery | When the CLI runs the Local hook file while the machine policy is in force, the command allows without asking the gateway only where the machine policy hook surely runs: a native Copilot CLI 1.0.55 or later, or VS Code's Copilot CLI agent host (engine `copilot-runtime`), installed where the hook account cannot change it and unchanged since the agent started. With any other engine the Local file is judged too, which gives the same verdict a second time. Otherwise the gateway answers a second delivery of the same call with the first verdict, matched by `tool_use_id` or by session, event, tool and arguments within a few seconds. |
 
-### Enterprise standalone profile
+## On a managed computer
+
+On a managed computer the administrator sets this agent up in the managed config; see [On a managed computer](/docs/connectors/switching-connectors#on-a-managed-computer). Setup, Check it and Disable on this page are per-user commands: on native Windows `defenseclaw.exe` refuses `setup copilot`. The administrator manages Copilot CLI under `guardrail.connectors.copilot` and applies it as in [Change the config](/docs/enterprise/lifecycle#change-the-config).
+
+On managed computers, Copilot CLI below 1.0.21, and native builds below 1.0.55, do not run the machine policy hooks. They run the per-user Local hook file that `local_harness: govern` (the default) places, and DefenseClaw judges their tool calls through it. With `local_harness: retire` those builds run tool calls with no decision. Copilot CLI below 1.0.18 can skip machine policy.
+
+The lifecycle's `machine_policy.copilot` summary reports `ownership`, `owned_entries` and `foreign_entries`. It does not include harness settings, VS Code versions or Local hook and plugin coverage; for those, run the administrator's `enterprise policy show --connector copilot` command.
+
+### VS Code policies
 
 With `ownership: merge`, the Copilot machine policy also enables the VS Code policies `ChatHooks` (users cannot turn hooks off with `chat.useHooks`) and `ChatEditorPreferCopilotHarness` (VS Code 1.134 and later open new chats on the SDK harness).
 
@@ -180,66 +154,77 @@ With `ownership: merge`, the Copilot machine policy also enables the VS Code pol
 
 DefenseClaw adds a value only when absent, keeps any value the administrator set (and reports one that is not enabled), and records what it added. Uninstall removes only those, only while they still hold its value. `ownership: verify_only` reports missing values without writing them.
 
-| Item | Behavior |
-| --- | --- |
-| Local hook file and plugin | While the policy is not `ownership: off` and `local_harness` is `govern`, DefenseClaw places `~/.copilot/hooks/defenseclaw-vscode.json` for every enrolled user, binding `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop` to the administrator's hook binary with `--hook-surface vscode-local`. With `managed_hooks_only: enforce` it also enables `ChatPluginsEnabled` and, only while every VS Code on the host is 1.139.x, places the same hooks as a plugin under `~/.copilot/installed-plugins/defenseclaw/defenseclaw/` and adds `enabledPlugins["defenseclaw@defenseclaw"]` to Copilot's managed settings. From 1.0.92, Copilot CLI warns at every start about an enabled plugin with an unknown marketplace, so a host without such a VS Code gets neither key nor plugin folder. |
-| Ownership | The hook file is DefenseClaw's: the guardian rewrites it when deleted or edited and restores its permissions (0600, and a folder its owner can open) on Linux and macOS, status and verify fail while it is missing, modified or has changed permissions, and uninstall removes whatever is at that name. For plugin files it rewrites only files it rendered, including an earlier release's render. It keeps any other file at those paths, and the foreign-hook guard then denies that user's Copilot calls. Move the file aside and the guardian writes its plugin on the next pass. |
-| Leftover key | The `enabledPlugins` key is DefenseClaw's whenever it holds `true`. Uninstall (with or without `PURGE=1`) removes it, then the settings file and folder it created once nothing else is in them. On a computer with no enterprise deployment left, delete the `defenseclaw@defenseclaw` entry from `enabledPlugins` as an administrator. |
-| Local harness lock | `allowManagedHooksOnly` in `/etc/github-copilot/managed-settings.json` makes the Local harness run only managed hooks and plugins. DefenseClaw sets it only on Linux, with `managed_hooks_only: enforce`, when every enrolled user has the plugin and every VS Code is 1.139.x. On macOS it reports the keys to deploy. On Windows it does not write the lock. Administrator values are kept and uninstall removes only DefenseClaw's keys. |
-
 | Key under `enterprise.machine_policy.connectors.copilot` | Values | Effect |
 | --- | --- | --- |
 | `harness_preference` | `sdk` (default), `unmanaged` | `sdk` enables `ChatEditorPreferCopilotHarness`. `unmanaged` leaves the choice to the user. |
 | `local_harness` | `govern` (default), `retire` | `govern` places the Local hook file (and the plugin under `managed_hooks_only: enforce`). `retire` places neither and sets `sandbox.enabled` in Copilot's managed settings. |
 
-The lifecycle's `machine_policy.copilot` summary reports `ownership`, `owned_entries` and `foreign_entries`. It does not include harness settings, VS Code versions or Local hook and plugin coverage. For those details, run the administrator's `enterprise policy show --connector copilot` command. Its detail lines report the harness settings, detected VS Code installations and enrolled-user coverage. The Local harness lock also needs `managed_hooks_only: enforce`, `local_harness: govern`, verified plugins for every enrolled user and only VS Code 1.139.x installations. If any prerequisite is missing, check these details before expecting the lock.
+<Accordions>
+<Accordion title="Local hook file, plugin and lock on a managed computer">
+
+| Item | Behavior |
+| --- | --- |
+| Local hook file and plugin | While the policy is not `ownership: off` and `local_harness` is `govern`, DefenseClaw places `~/.copilot/hooks/defenseclaw-vscode.json` for every enrolled user, binding `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop` to the administrator's hook binary with `--hook-surface vscode-local`. With `managed_hooks_only: enforce` it also enables `ChatPluginsEnabled` and, only while every VS Code on the host is 1.139.x, places the same hooks as a plugin under `~/.copilot/installed-plugins/defenseclaw/defenseclaw/` and adds `enabledPlugins["defenseclaw@defenseclaw"]` to Copilot's managed settings. From 1.0.92, Copilot CLI warns at every start about an enabled plugin with an unknown marketplace, so a host without such a VS Code gets neither key nor plugin folder. |
+| Ownership | The hook file is DefenseClaw's: the guardian rewrites it when deleted or edited and restores its permissions (0600, and a folder its owner can open) on Linux and macOS; status and verify fail while it is missing, modified or has changed permissions; uninstall removes whatever is at that name. For plugin files it rewrites only files it rendered. It keeps any other file at those paths, and the foreign-hook guard then denies that user's Copilot calls. Move the file aside and the guardian writes its plugin on the next pass. |
+| Leftover key | The `enabledPlugins` key is DefenseClaw's whenever it holds `true`. Uninstall (with or without `PURGE=1`) removes it, then the settings file and folder it created once nothing else is in them. On a computer with no enterprise deployment left, delete the `defenseclaw@defenseclaw` entry from `enabledPlugins` as an administrator. |
+| Local harness lock (Preview) | `allowManagedHooksOnly` in `/etc/github-copilot/managed-settings.json` makes the Local harness run only managed hooks and plugins. DefenseClaw sets it only on Linux, with `managed_hooks_only: enforce` and `local_harness: govern`, when every enrolled user has a verified plugin and every VS Code is 1.139.x. On macOS it reports the keys to deploy. On Windows it does not write the lock. Administrator values are kept and uninstall removes only DefenseClaw's keys. |
 
 The foreign-hook guard also checks the Local harness's own sources, report-only: `~/.claude/settings.json`, `chat.hookFilesLocations` in VS Code settings, custom agents in `.github/agents/*.agent.md` that declare hooks, and installed Copilot plugins. A linked plugin directory cannot be verified and counts as unreadable.
 
-Not covered yet:
-
-- Under the lock, user-installed plugins and custom-agent hooks still count as foreign. Whether `allowManagedHooksOnly` also stops them is not confirmed live.
-- VS Code 1.140 and later keep plugin records in `~/.copilot/config.json`, which DefenseClaw does not write, so the lock is not set for them.
-- `retire` does not pick the editor's harness for the user.
-- VS Code publishes no list of built-in tool names. The mapped names follow the current tool set.
+</Accordion>
+</Accordions>
 
 ## In an OpenShell sandbox
 
-`defenseclaw sandbox run copilot` runs Copilot CLI in an OpenShell sandbox ([macOS](/docs/sandboxes/macos), [guide](/docs/sandboxes/first-session)). The first run builds the image. `defenseclaw sandbox image build copilot` builds it ahead of time. `defenseclaw sandbox setup --harness claudecode --harness codex --harness copilot` builds several, and its `--harness` replaces the `openshell.harnesses` list.
+`defenseclaw sandbox run copilot` runs Copilot CLI in an OpenShell sandbox ([macOS](/docs/sandboxes/macos), [guide](/docs/sandboxes/first-session)). The first run builds the image; `defenseclaw sandbox image build copilot` builds it ahead of time.
 
 | Item | Detail |
 | --- | --- |
 | Tier | Managed. Hooks are in `/etc/github-copilot/policy.d/50-defenseclaw.json`, and managed settings admit only managed hooks, so a user `disableAllHooks` and user or repository hooks change nothing. Hooks fail closed with a per-sandbox token. The image pre-extracts the pinned CLI into a root-owned package cache, so a newer package planted in the home cannot replace it. |
 | Skip permissions | On by default (`open` and `balanced` packs): `--yolo`. `--safe` or `strict` keeps prompts and drops `--yolo`, `--allow-all` and `--allow-all-tools`. A safe headless run (`--prompt`) still adds `--allow-all-tools`, because Copilot's non-interactive mode requires it. |
-| Sign-in | Bring-your-own-provider mode. `--llm auto` shares `ANTHROPIC_API_KEY` for the Anthropic Messages API (pick a model with `-- --model <model>`). `--llm bedrock`, and `auto` without it, shares `AWS_BEARER_TOKEN_BEDROCK` for the Bedrock Mantle Anthropic endpoint (default Claude Haiku 4.5). That endpoint refuses OpenAI models such as `openai.gpt-5.6-luna` with HTTP 400. Both run Copilot in offline mode, which skips GitHub sign-in, telemetry, web tools, the GitHub MCP server and updates. Copilot's own models through `COPILOT_GITHUB_TOKEN` have no `--llm` choice and are Preview. |
+| Sign-in | Bring-your-own-provider mode. `--llm auto` shares `ANTHROPIC_API_KEY` for the Anthropic Messages API (pick a model with `-- --model <model>`). `--llm bedrock`, and `auto` without it, shares `AWS_BEARER_TOKEN_BEDROCK` for the Bedrock Mantle Anthropic endpoint (default Claude Haiku 4.5), which refuses OpenAI models with HTTP 400. Both run Copilot in offline mode, which skips GitHub sign-in, telemetry, web tools, the GitHub MCP server and updates. Copilot's own models through `COPILOT_GITHUB_TOKEN` have no `--llm` choice and are **Preview**. |
 | MCP servers | DefenseClaw brings your MCP servers into Claude Code and Codex sandboxes only. |
-| Ctrl-Z | Copilot suspends itself by signalling its process group, which the sandbox refuses. DefenseClaw resumes Copilot at once. Copilot shows `✗ Error: kill EPERM` and keeps working, and the terminal title says Ctrl-Z cannot suspend a harness in an OpenShell sandbox. |
-| Hook latency | The sandbox refuses `pidfd_open`, so in the interactive TUI Copilot CLI 1.0.88 learns a hook exited only at the 30-second timeout. A small root-owned preload library answers the call for the pinned executable only, so hooks take milliseconds ([#966](https://github.com/cisco-ai-defense/defenseclaw/issues/966)). |
-| Image | Copilot CLI 1.0.88, replacing the base image's 1.0.16, which no contract covers. Hostile settings and planted packages do not take effect. A blocked call gets the gateway's verdict, the egress proxy blocks an exfiltration destination, and a connection around the proxy is refused. |
+| Ctrl-Z | Copilot suspends itself by signalling its process group, which the sandbox refuses. DefenseClaw resumes Copilot at once: Copilot shows `✗ Error: kill EPERM` and keeps working. |
+| Hook latency | The sandbox refuses `pidfd_open`, so in the interactive TUI Copilot CLI would learn a hook exited only at the 30-second timeout. A small root-owned preload library answers the call for the pinned executable only, so hooks take milliseconds ([#966](https://github.com/cisco-ai-defense/defenseclaw/issues/966)). |
+| Image | Copilot CLI 1.0.88, replacing the base image's 1.0.16, which no contract covers. |
 
 ## Limits
 
-- No hook can deny a prompt. An action-mode block replaces `userPromptTransformed` with DefenseClaw's notice before the model receives it, on every install, and is recorded as enforced; observe mode remains advisory. Copilot's timeline still shows the prompt the user typed. Copilot CLI before 1.0.76 has no `userPromptTransformed` hook, so there a blocked prompt reaches the model.
+- No hook can deny a prompt; DefenseClaw replaces it instead (see [What it can block or ask](#what-it-can-block-or-ask)).
 - `postToolUseFailure` cannot block or reverse the failed tool.
-- Copilot runs a call when its hook times out or cannot start. See the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage) for per-user and managed outage behavior. An unchecked call is recorded in `~/.defenseclaw/logs/hook-failures.jsonl`; on a per-user install it is reported as a `guardrail-degraded` alert when the gateway starts again. A managed gateway raises no such alert: on a managed host whose administrator selected `open`, the call keeps only that account's `hook-failures.jsonl` line (`outcome` `fail_open`). Every other failure DefenseClaw sees (unusable answer, missing token, oversized input) is denied, and the reason names the next step. Under Secure Client the hook stays open.
-- DefenseClaw does not configure Copilot's own OpenTelemetry exporter. Telemetry comes from hook events.
+- If `disableAllHooks` appears in DefenseClaw's own Copilot hook file, status, doctor and verify fail; setup or repair removes it. The same switch in your own Copilot settings is yours to change before setup can complete.
 - GitHub states that per-path sandbox denials cannot be enforced on Windows (Copilot CLI 1.0.76 release notes), so do not rely on Copilot's Windows sandbox for filesystem containment.
-- The VS Code Local harness reads its own hook format. The per-user default and permissive profiles judge reviewed Local tool calls delivered through the CLI hook file; the enterprise profile registers a separate Local surface. See [GitHub Copilot in VS Code](#github-copilot-in-vs-code).
-- Plugin-contributed, built-in, organization and remote agents, skills and runtime MCP servers need a live official-client inspection. The effective agent load order is unverified.
-- Copilot CLI can fail to deliver a tool's permission request after a long model turn, and the turn stops. Copilot CLI also runs a tool when its `preToolUse` hook times out or cannot start, even in fail mode `closed`. Both are Copilot CLI limits. See [Known limits](/docs/support-matrix#copilot-cli).
+- Some PowerShell command shapes are not fully read on Windows; the LLM judge is the second layer.
+- DefenseClaw cannot see plugin-contributed, built-in, organization and remote agents, skills and runtime MCP servers from files; they stay unverified, and so does the effective agent load order.
+- On a managed computer, user-installed plugins and custom-agent hooks still count as foreign under the Local harness lock. VS Code 1.140 and later keep plugin records in `~/.copilot/config.json`, which DefenseClaw does not write, so the lock is not set for them. `retire` does not pick the editor's harness for the user. VS Code publishes no list of built-in tool names, so the mapped names follow the current tool set.
+- Copilot CLI can fail to deliver a tool's permission request after a long model turn, and the turn stops. Copilot CLI also runs a tool when its `preToolUse` hook times out or cannot start, even in fail mode `closed`. Both are Copilot CLI limits. See [Known limits](/docs/known-limits#copilot-cli).
+- **Known issue:** on Linux and macOS, Copilot CLI 1.0.109 and later can refuse some file creates in action mode, reported as a tool call DefenseClaw could not read. A fix is planned for the next release ([Known issues](/docs/known-limits#known-issues)).
 
-## On a managed computer
+## Troubleshooting
 
-Set up, Check it and Turn it off on this page are per-user commands. On a computer with a standalone enterprise install they are refused: on Linux and macOS `defenseclaw` prints "This computer is managed; use `defenseclaw status` for your protection state, `defenseclaw sandbox status` for your sandboxes and `defenseclaw sandbox policy explain` for your policy." followed, on Linux and macOS, by the administrator views of that computer (the installed gateway's `enterprise linux status` or `enterprise macos status`, `verify` and `audit export --since 2h`) and exits 2; on native Windows the administrator's command is `defenseclaw.exe`, run by its full path because Setup puts nothing on `PATH`, and it refuses `setup copilot` ([Managed command availability](/docs/enterprise/managed-commands)). The administrator manages Copilot CLI in the managed `config.yaml` (`guardrail.connectors.copilot`) and applies it as in [Change the config](/docs/enterprise/lifecycle#change-the-config).
+<Accordions>
+<Accordion title="Setup refuses Copilot because an event already has a handler">
+**Fix.** An event DefenseClaw binds already holds a handler of yours in `~/.copilot/hooks/defenseclaw.json`. Setup refuses for Copilot only and changes nothing; the gateway still starts and keeps its other connectors. Move your handler to another file in the same hooks directory (Copilot reads every file there), then run `defenseclaw setup copilot --yes`.
+
+**Check.** The message names the event and the file; after the move, setup finishes.
+</Accordion>
+<Accordion title="Copilot warns at every start that the marketplace defenseclaw is not found">
+**Fix.** Copilot's machine `managed-settings.json` still holds `enabledPlugins["defenseclaw@defenseclaw"]`. A standard user cannot remove it. Ask an administrator to delete the entry from the file `setup copilot` names.
+
+**Check.** Copilot starts without the warning.
+</Accordion>
+</Accordions>
 
 ## Disable
 
-For a per-user, single-connector install:
-
 ```bash
-defenseclaw guardrail disable --yes
+defenseclaw guardrail disable --connector copilot --yes
 ```
 
-With the default gateway restart, disabling removes DefenseClaw's hooks from Copilot's global or configured workspace file and preserves your other Copilot settings. `defenseclaw guardrail enable` restores DefenseClaw's hooks. To remove the connector, run `defenseclaw setup remove copilot --yes` (add `--force` if it is the last one).
+This removes DefenseClaw's hooks from Copilot's global or pinned workspace file and preserves your other Copilot settings. `defenseclaw guardrail enable --connector copilot` restores DefenseClaw's hooks. [Turn a connector off](/docs/connectors/switching-connectors#turn-a-connector-off) covers `--no-restart`, the whole-guardrail switch and `setup remove`.
 
-On a multi-connector install, add `--connector copilot` to `guardrail disable` and `guardrail enable` to change only this agent.
+## Next
+
+- [Add a second agent](/docs/guardrail/multi-connector).
+- [Fail modes](/docs/reference/fail-modes): the fail-mode settings and how to set a closed posture.
+- [Support matrix](/docs/support-matrix): what runs where.

@@ -28,7 +28,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from defenseclaw import connector_paths
-from defenseclaw.config import SeverityAction
+from defenseclaw.config import AdmissionFirstParty, SeverityAction
 from defenseclaw.enforce._asset_name_fold import FOLD_RUNS
 
 
@@ -62,6 +62,9 @@ class CompiledAdmission:
     # "builtin"), for ``config get --effective``; ``source`` stays the label
     # of the actions.
     field_sources: dict[str, str] = field(default_factory=dict)
+    # Keep configured entries in order so a match can explain which entry
+    # won. The marker map also serves callers that display effective config.
+    first_party_entries: dict[str, list[AdmissionFirstParty]] = field(default_factory=dict)
 
 
 ADMISSION_SEVERITY_ORDER = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
@@ -510,6 +513,7 @@ def compile_admission(cfg: Any, target_type: str) -> CompiledAdmission:
                 sources["scanner_overrides"] = f"config:admission.{label}.scanner_overrides"
 
     first_party = dict(out.first_party_allow)
+    first_party_entries: dict[str, list[AdmissionFirstParty]] = {}
     sources["first_party_allow_list"] = "builtin"
     for label, layer in layers:
         entries = getattr(layer, "first_party_allow_list", None) if layer is not None else None
@@ -519,9 +523,14 @@ def compile_admission(cfg: Any, target_type: str) -> CompiledAdmission:
             # Entries that share a name all apply (Go and Rego match any of
             # them), so their markers are merged, not replaced.
             first_party = {}
-            for e in entries:
-                markers = first_party.setdefault(str(getattr(e, "name", "")), [])
-                markers.extend(m for m in (getattr(e, "source_path_contains", []) or []) if m not in markers)
+            for entry in entries:
+                name = str(getattr(entry, "name", ""))
+                entry_markers = list(getattr(entry, "source_path_contains", []) or [])
+                markers = first_party.setdefault(name, [])
+                markers.extend(marker for marker in entry_markers if marker not in markers)
+                first_party_entries.setdefault(name, []).append(AdmissionFirstParty(
+                    name=name, source_path_contains=entry_markers, reason=getattr(entry, "reason", ""),
+                ))
             sources["first_party_allow_list"] = f"config:admission.{label}.first_party_allow_list"
             break
     return CompiledAdmission(
@@ -530,6 +539,7 @@ def compile_admission(cfg: Any, target_type: str) -> CompiledAdmission:
         actions=actions,
         scanner_overrides=overrides,
         first_party_allow=first_party,
+        first_party_entries=first_party_entries,
         source=source,
         field_sources=sources,
     )
@@ -646,14 +656,22 @@ def evaluate_admission(
         configured = policy.field_sources.get("first_party_allow_list", "").startswith("config:")
         # GAP-1212: the shipped CodeGuard skill is trusted by its content in
         # every connector's skills folder, not only the folders the entry names.
-        path_matches = (not legacy and _content_verified_first_party(target_type, name)) or (
-            any(path_has_components(source_path, marker) for marker in fp_constraints)
-            if configured else _matches_provenance(fp_constraints, source_path)
-        )
+        verify_by_content = not legacy and _content_verified_first_party(target_type, name)
+        matched_entry = None
+        if configured:
+            matched_entry = next((
+                entry for entry in policy.first_party_entries[name]
+                if verify_by_content or any(
+                    path_has_components(source_path, marker) for marker in entry.source_path_contains
+                )
+            ), None)
+            path_matches = matched_entry is not None
+        else:
+            path_matches = verify_by_content or _matches_provenance(fp_constraints, source_path)
         if path_matches and (legacy or _own_first_party_content(target_type, name, content_path or source_path)):
-            return _done(AdmissionDecision(
-                "allowed", f"{target_type} '{name}' is on the allow list — scan skipped", source="policy-allow",
-            ))
+            default_reason = f"{target_type} '{name}' is trusted first-party content (first_party_allow_list)"
+            reason = default_reason if legacy else _action_reason(matched_entry, default=default_reason)
+            return _done(AdmissionDecision("allowed", reason, source="policy-allow"))
 
     if scan_result is None:
         if not policy.scan_on_install:

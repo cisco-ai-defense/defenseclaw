@@ -87,6 +87,10 @@ def _disabled() -> bool:
             raw = yaml.safe_load(stream)
     except Exception:  # noqa: BLE001 - missing or unreadable config keeps the default
         return False
+    from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+    if sandbox_version_shape_error(raw) is not None:
+        return False
     update = raw.get("update") if isinstance(raw, dict) else None
     return isinstance(update, dict) and update.get("check") is False
 

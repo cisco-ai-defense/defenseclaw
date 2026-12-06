@@ -35,7 +35,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/daemon"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxreg"
 )
 
@@ -332,8 +332,8 @@ func (o requireSandboxOutcome) auditExtra() map[string]string {
 }
 
 // requireSandboxFloor is F, the caller's sandbox floor for profile ("" =
-// openshell.admin alone): config.SandboxFloor (tests replace it).
-var requireSandboxFloor = func(cfg *config.Config, profile string) (config.OpenShellAdminConfig, string, error) {
+// sandbox.admin alone): config.SandboxFloor (tests replace it).
+var requireSandboxFloor = func(cfg *config.Config, profile string) (config.SandboxAdminConfig, string, error) {
 	return cfg.SandboxFloor(profile)
 }
 
@@ -411,10 +411,10 @@ func connectorListed(list []string, connectorName string) bool {
 	return false
 }
 
-// requiredAnywhere reports whether openshell.admin or any profile's
+// requiredAnywhere reports whether sandbox.admin or any profile's
 // sandbox section requires connectorName.
 func requiredAnywhere(cfg *config.Config, connectorName string) bool {
-	if connectorListed(cfg.OpenShell.Admin.RequiredFor, connectorName) {
+	if connectorListed(cfg.Sandbox.Admin.RequiredFor, connectorName) {
 		return true
 	}
 	for _, p := range cfg.Guardrail.Profiles {
@@ -621,16 +621,22 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 		}
 		return message
 	}
-	// runtimes: [substrate] (E26): the agent runs in an Agent Substrate
-	// actor, which the launcher starts; whether OpenShell could run here
+	if floor.NoManagedRuntime() {
+		return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
+			Message: word(sandboxapi.HostRunNoManagedRuntime(connectorName, surface,
+				runtimeFloorProfile(cfg, profile, floor, requireSandboxFloor), floor.RequestAccess))}
+	}
+	// With no OpenShell but Substrate allowed, the agent runs in an Agent
+	// Substrate actor started by the launcher. Whether OpenShell could run here
 	// does not matter, so the refusal points to `defenseclaw substrate run`.
 	if floor.SubstrateOnly() {
 		return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
-			Message: word(sandboxapi.HostRunRefusedSubstrate(connectorName, surface, profile, floor.RequestAccess))}
+			Message: word(sandboxapi.HostRunRefusedSubstrate(connectorName, surface,
+				runtimeFloorProfile(cfg, profile, floor, requireSandboxFloor), floor.RequestAccess))}
 	}
 	uid, known := requestPeerUID(ctx)
 	if known && uid > 0 {
-		port := cfg.Enterprise.OpenShell.GatewayPort
+		port := cfg.Enterprise.Sandbox.OpenShell.GatewayPort
 		if port == 0 {
 			port = config.DefaultEnterpriseOpenShellGatewayPort
 		}
@@ -681,12 +687,13 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 			Message: word(sandboxapi.HostRunUnavailable(connectorName, avail.Why, avail.Code, floor.RequestAccess))}
 	}
 	return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
-		Message: word(sandboxapi.HostRunRefusedOn(connectorName, surface, requiredByProfile(cfg, profile, connectorName), cwd, floor.RequestAccess))}
+		Message: word(sandboxapi.HostRunRefusedOn(connectorName, surface,
+			requiredByProfile(cfg, profile, connectorName), cwd, floor.RequestAccess))}
 }
 
 // requiredByProfile is profile when the profile's own sandbox section lists
 // connectorName in required_for (any member of a meet), and "" when the
-// requirement comes from the organization's openshell.admin alone, so the
+// requirement comes from the organization's sandbox.admin alone, so the
 // refusal does not blame a profile that has no sandbox rule (GAP-2395).
 func requiredByProfile(cfg *config.Config, profile, connectorName string) string {
 	names := []string{profile}
@@ -697,6 +704,25 @@ func requiredByProfile(cfg *config.Config, profile, connectorName string) string
 		if p, ok := cfg.Guardrail.Profiles[strings.TrimSpace(name)]; ok && p.Sandbox != nil &&
 			connectorListed(p.Sandbox.RequiredFor, connectorName) {
 			return profile
+		}
+	}
+	return ""
+}
+
+// runtimeFloorProfile attributes a missing local runtime to the profile only
+// when it removed a local route the organization otherwise allows. The
+// connector's required_for rule is unrelated to this runtime refusal.
+func runtimeFloorProfile(cfg *config.Config, profile string, floor config.SandboxAdminConfig,
+	lookup func(*config.Config, string) (config.SandboxAdminConfig, string, error)) string {
+	if profile == "" {
+		return ""
+	}
+	org, _, err := lookup(cfg, "")
+	if err == nil {
+		for _, runtime := range []string{config.SandboxRuntimeOpenShell, config.SandboxRuntimeSubstrate} {
+			if org.AllowsRuntime(runtime) && !floor.AllowsRuntime(runtime) {
+				return profile
+			}
 		}
 	}
 	return ""

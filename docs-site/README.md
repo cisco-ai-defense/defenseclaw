@@ -23,16 +23,18 @@ BASE_PATH=/defenseclaw npm run build       # static export to ./out
 npx serve out                              # smoke-test the export
 ```
 
-The build pre-renders every docs page, every dynamic OG image, the FlexSearch index, the sitemap, robots.txt, the `llms.txt` + `llms-full.txt` corpora, and a per-page `llms.md` Markdown sibling next to every `index.html` (emitted by the `postbuild` script).
+The build pre-renders every docs page, every dynamic OG image, the sitemap, robots.txt, the `llms.txt` + `llms-full.txt` corpora, and a per-page `llms.md` Markdown sibling next to every `index.html` (emitted by the `postbuild` script). `postbuild` also builds the Pagefind search bundle in `out/pagefind`.
 
 ## Quality gates
 
 ```bash
+npm run test:docs-style          # STYLE.md rules (lint-docs-style.ts) and their unit tests
 npm run validate-links          # internal MDX links and anchors
 npm run validate-snippets       # bash syntax in docs/ and site shell fences
 npm run test:policy-creator      # policy-creator unit tests
 npm run test:feature-demos       # feature-demo data/component tests
 npm run test:search              # lazy startup, prefix results, index budget
+npm run test:benchmark-data      # chart data matches the benchmarks page tables
 npm run build                    # static export plus postbuild checks
 ```
 
@@ -45,23 +47,36 @@ npm run build                    # static export plus postbuild checks
 
 Authoring contract for new diagrams lives in [`components/diagram/AUTHORING.md`](components/diagram/AUTHORING.md).
 
-## Search memory budget
+`validate-home-links` also runs in `postbuild`: every link on the built landing page (`out/index.html`), including `#fragment` targets, must resolve to a page in `out/`, and links that land on a "This page moved" stub are reported.
 
-Search initializes only after opening the dialog (`search.preload: false` in
-`components/root-provider.tsx`). The static index uses forward tokenization for
-word-prefix matching and compact, build-local record IDs. Page text and heading
-anchors are retained; arbitrary matches inside a word are no longer indexed.
-Do not restore full substring tokenization or URL-based index IDs without
-measuring the decoded payload and browser memory.
+## Search
 
-`npm run build` runs `check-search-index-size` on `out/api/search` and fails if
-it is missing or exceeds **32 MiB decoded**. Gzip size is not the budget:
-JSON parsing and FlexSearch import allocate from the expanded content. If the
-gate fails, reduce or split the index before deploying. Raising the limit
-requires new mobile memory measurements. Search regression tests run in the
-Pages workflow before the static export.
+Search is a [Pagefind](https://pagefind.app) bundle built from the exported
+HTML in `postbuild` (`scripts/build-search-index.ts`) into `out/pagefind`. Only
+listed docs pages are indexed, and only their title, description, keywords
+and article body (`searchRegions` in `lib/search-index.ts`): unlisted pages,
+legacy redirects, the home page and the site chrome stay out. Nothing loads
+until the dialog opens (`search.preload: false` in
+`components/root-provider.tsx`); then the browser fetches about 220 KB (the
+entry file, the WebAssembly runtime and the word list used for spelling
+correction), and each query fetches only the index shards and result
+fragments it needs, usually under 125 KB. Title and keyword matches rank
+above body text (`SEARCH_RANKING`).
+
+`postbuild` then runs `scripts/check-search-index.ts`, which fails the build if
+the bundle is missing or over budget, if a shard is over 512 KB, if the indexed
+pages differ from the listed pages, or if more than a tenth of the reader
+queries in `data/search-queries.json` miss their expected page in the top five.
+Add a query there when readers report a search that fails. Search tests
+(`npm run test:search`) build a small bundle from fixture pages and run before
+the static export.
 
 ## Authoring
+
+Read [`STYLE.md`](STYLE.md) before you write or review a page. It is the
+contract for voice, page shapes, status labels, what never goes on a public
+page, and when a diagram or chart earns its place. `npm run lint:style` prints
+every finding with its file and line.
 
 - All MDX lives under `content/docs/`. Add a page by dropping an MDX file and listing it in the local `meta.json`.
 - Frontmatter contract is defined in `source.config.ts` — extends Fumadocs' built-in schema with optional `keywords`, `updatedAt`, and `authors` arrays.
@@ -97,6 +112,14 @@ Regenerating before a release:
 
 OpenClaw, ZeptoClaw (proxy mode) and the Copilot VS Code extension are left out of these tables on purpose. Their own pages are unchanged.
 
+## Benchmark data and charts
+
+The charts and headline numbers on `/docs/guardrail/benchmarks/` and the landing page, and the numbers on their social cards, render from one typed file, `data/benchmarks.ts`. Its values are strings copied as the benchmarks page prints them, so a chart can never show a figure the page does not. Other docs pages link to the benchmarks page instead of repeating its numbers.
+
+- `npm run test:benchmark-data` (also in `postbuild`) reads the tables and sentences of `content/docs/guardrail/benchmarks.mdx` and fails when a value in the data file differs, or when a section anchor the charts link to is gone.
+- When the benchmark numbers change, edit the MDX tables first, then the data file, then run the test.
+- The renderers live in `components/benchmarks/`. Every chart keeps the table it summarizes on the page and has a caption and a "Show the numbers" or table text alternative.
+
 ## SEO assets
 
 | File | Purpose |
@@ -106,10 +129,10 @@ OpenClaw, ZeptoClaw (proxy mode) and the Copilot VS Code extension are left out 
 | `app/llms.txt/route.ts` | Index of the docs corpus per [llmstxt.org](https://llmstxt.org). Advertises both human URLs and per-page `llms.md` URLs. |
 | `app/llms-full.txt/route.ts` | Full processed-Markdown corpus (one-fetch ingestion). Uses Fumadocs's `getText('processed')` via `lib/get-llm-text.ts`. |
 | `scripts/build-page-markdown.ts` | Postbuild step that drops a per-page `llms.md` next to each page's `index.html`. Loader-free — walks `content/docs/` directly. |
-| `app/api/search/route.ts` | Static FlexSearch index (`fumadocs-core/search/flexsearch`). The dialog at `components/search.tsx` queries it through `flexsearchStaticClient`. |
+| `scripts/build-search-index.ts` | Postbuild step that builds the Pagefind search bundle in `out/pagefind` from the listed docs pages. The dialog at `components/search.tsx` loads it on first open. |
 | `app/icon.svg` | Cisco-blue bridge mark used for favicons + browser tab icon. |
 | `app/docs-og/[...slug]/route.tsx` | Per-page OG images, 1200x630 PNG, pre-rendered at build time. |
-| `components/structured-data.tsx` | JSON-LD: Organization, WebSite, BreadcrumbList, TechArticle, SoftwareSourceCode, FAQPage. |
+| `components/structured-data.tsx` | JSON-LD: Organization, WebSite, BreadcrumbList, TechArticle, SoftwareSourceCode, SoftwareApplication, and a Dataset on the benchmarks page. Add FAQPage only to a page with a real question-and-answer section. |
 
 ## Deployment
 

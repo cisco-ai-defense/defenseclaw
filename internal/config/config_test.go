@@ -1392,7 +1392,7 @@ func TestViperDefaultGuardrailHostIsEmpty(t *testing.T) {
 // follow.
 func TestRecognizedLLMProvidersLockstep(t *testing.T) {
 	mustHave := []string{
-		"openai", "anthropic", "azure", "gemini", "gemini-openai",
+		"openai", "openai-compatible", "custom-openai", "anthropic", "azure", "gemini", "gemini-openai",
 		"vertex_ai", "bedrock", "groq", "mistral", "cohere",
 		"ollama", "vllm", "deepseek", "xai",
 		"fireworks_ai", "perplexity", "huggingface", "replicate",

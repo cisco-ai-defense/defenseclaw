@@ -10,6 +10,7 @@ if a skill or doc disagrees with them, trust the code and say so in your PR.
 | Any change except a new or changed agent connector | `defenseclaw-develop` |
 | Adding or changing a connector (hook, plugin, proxy, ACP route) | `defenseclaw-add-connector` |
 | TUI panels, modals, Setup wizards | `defenseclaw-tui` |
+| Docs site pages, diagrams, charts, landing page, docs reviews | `defenseclaw-docs` |
 
 Start with `.claude/skills/defenseclaw-develop/SKILL.md`. It has the design
 principles, a routing table, the stop-and-ask triggers and the tiered
@@ -26,6 +27,9 @@ MUST/SHOULD/MAY checklist in `reference/checklist.md`.
 - Never install an external requirement silently; detect, explain, document it.
 - Remove dead and legacy code you touch. Keep a compatibility shim only for a
   supported upgrade and say until when.
+- Docs pages follow `docs-site/STYLE.md`: true to the code, plain words, no
+  test-run talk or internal ids, and every diagram earns its place.
+  `npm run test:docs-style` in `docs-site/` enforces the mechanical rules.
 
 ## Gates
 

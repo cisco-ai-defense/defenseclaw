@@ -499,8 +499,8 @@ ai_discovery:
 				// On a standalone deployment an omitted openshell.pack_dir is
 				// <policy_dir>/sandbox, not a folder in data_dir
 				// (rel-1-0-2:GAP-0099).
-				if want := path.Join(cfg.PolicyDir, config.DefaultOpenShellPackDirName); cfg.OpenShell.PackDir != want {
-					t.Errorf("openshell.pack_dir = %q, want <policy_dir>/sandbox %q", cfg.OpenShell.PackDir, want)
+				if want := path.Join(cfg.PolicyDir, config.DefaultOpenShellPackDirName); cfg.Sandbox.PackDir != want {
+					t.Errorf("openshell.pack_dir = %q, want <policy_dir>/sandbox %q", cfg.Sandbox.PackDir, want)
 				}
 				// This check loads a Linux target even on a Windows signer;
 				// its omitted policy_dir must use the Unix vendor tree.

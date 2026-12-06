@@ -36,9 +36,9 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/cliusage"
 	"github.com/defenseclaw/defenseclaw/internal/hookcli"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxcli"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxcli"
 )
 
 // A nested run (inside a sandbox) launches the harness natively: no
@@ -83,6 +83,7 @@ type sandboxManifestFlagJ struct {
 	Shorthand string `json:"shorthand,omitempty"`
 	Type      string `json:"type"`
 	Default   string `json:"default,omitempty"`
+	Usage     string `json:"usage"`
 }
 
 func sandboxManifest(root *cobra.Command) []sandboxManifestCommand {
@@ -99,7 +100,7 @@ func sandboxManifest(root *cobra.Command) []sandboxManifestCommand {
 				if f.Name == "help" {
 					return
 				}
-				m.Flags = append(m.Flags, sandboxManifestFlagJ{Name: f.Name, Shorthand: f.Shorthand, Type: f.Value.Type(), Default: f.DefValue})
+				m.Flags = append(m.Flags, sandboxManifestFlagJ{Name: f.Name, Shorthand: f.Shorthand, Type: f.Value.Type(), Default: f.DefValue, Usage: f.Usage})
 			})
 			sort.Slice(m.Flags, func(i, j int) bool { return m.Flags[i].Name < m.Flags[j].Name })
 			out = append(out, m)
@@ -145,7 +146,7 @@ func TestSandboxCommandTreeCoversThePlan(t *testing.T) {
 		paths = append(paths, strings.TrimPrefix(m.Path, "sandbox "))
 	}
 	for _, want := range []string{
-		"setup", "doctor", "run", "list", "status", "connect", "exec", "stop", "start", "delete", "logs", "activity",
+		"setup", "doctor", "backends", "run", "list", "status", "connect", "exec", "stop", "start", "delete", "logs", "activity",
 		"undo", "review", "approvals", "approve", "reject", "unblock", "pull", "policy show", "policy explain",
 		"policy suggest", "policy test", "policy allow", "policy block", "pack list", "pack show", "pack validate", "image build",
 		"image list", "image prune", "image rm", "enable", "disable", "teardown",
@@ -383,7 +384,7 @@ var (
 // (the first one holds the command's words), or a fmt verb standing for it.
 func sandboxHints(t *testing.T) map[string][]string {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join("..", "openshell", "sandboxcli", "*.go"))
+	files, err := filepath.Glob(filepath.Join("..", "sandbox", "sandboxcli", "*.go"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("sandboxcli sources: %v", err)
 	}
@@ -496,7 +497,7 @@ func TestSandboxPackCommandsWithoutAConfig(t *testing.T) {
 		if err := sandboxPreRun(cmd, nil); err != nil {
 			t.Fatalf("sandbox %s without config.yaml: %v", path, err)
 		}
-		if cfg == nil || cfg.OpenShell.PackDir != filepath.Join(home, "policies", "sandbox") {
+		if cfg == nil || cfg.Sandbox.PackDir != filepath.Join(home, "policies", "sandbox") {
 			t.Fatalf("sandbox %s: cfg = %+v", path, cfg)
 		}
 	}

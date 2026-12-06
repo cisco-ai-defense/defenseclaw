@@ -35,9 +35,10 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/hookcli"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxcli"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxcli"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
 // newSandboxApp builds the command implementation for one invocation;
@@ -95,6 +96,10 @@ const sandboxConfigOptional = "defenseclaw.sandbox.config-optional"
 // pack's digest before writing the file that pins it).
 const sandboxConfigDefault = "defenseclaw.sandbox.config-default"
 
+// sandboxAnyPlatform marks a command that runs on every operating system
+// (`sandbox backends`, which says by name why a platform is refused).
+const sandboxAnyPlatform = "defenseclaw.sandbox.any-platform"
+
 var sandboxCmd = &cobra.Command{
 	Use:   "sandbox",
 	Short: "Run coding agents in NVIDIA OpenShell sandboxes (Linux and macOS only)",
@@ -145,6 +150,8 @@ func applyManagedSandboxHelp() {
 			})
 		case "doctor":
 			cmd.Long = managedSandboxDoctorLong
+		case "backends":
+			cmd.Long = managedSandboxBackendsLong
 		case "run":
 			cmd.Long = launcherRunLong
 			hide = []string{"context", "no-snapshot"}
@@ -170,14 +177,35 @@ with --output json it prints the pull's result.`
 				flag.Hidden = true
 			}
 		}
+		managedBackendHelp(cmd)
 		if cmd.Name() == "run" || cmd.Name() == "connect" {
 			cmd.Flags().Lookup("yes").Usage = "take the defaults at the end of the session (leave the changes in the sandbox for later pull --apply, --branch or --patch-out FILE)"
 		}
 	}
 }
 
+const managedSandboxBackendsLong = `Lists the sandbox backends this DefenseClaw has: whether each is installed, its
+version and the releases DefenseClaw supports and whether this platform runs it.
+Your organization sets the backend on this computer and whether sandboxes are on;
+"defenseclaw sandbox doctor" shows whether they are ready for you.`
+
+// managedBackendHelp words --backend and --all of cmd and its subcommands
+// for a managed computer, where the organization's setting decides.
+func managedBackendHelp(cmd *cobra.Command) {
+	if f := cmd.Flags().Lookup("backend"); f != nil {
+		f.Usage = "sandbox backend; your organization sets it on this computer, and your sandbox service refuses another"
+	}
+	if f := cmd.Flags().Lookup("all"); f != nil {
+		f.Usage = "every backend your organization set up on this computer"
+	}
+	for _, sub := range cmd.Commands() {
+		managedBackendHelp(sub)
+	}
+}
+
 func sandboxPreRun(cmd *cobra.Command, _ []string) error {
-	if err := sandboxHostRefusal(runtime.GOOS, runtime.GOARCH, cmd.Annotations[sandboxConfigOptional] == "true"); err != nil {
+	if err := sandboxHostRefusal(runtime.GOOS, runtime.GOARCH, cmd.Annotations[sandboxConfigOptional] == "true"); err != nil &&
+		cmd.Annotations[sandboxAnyPlatform] != "true" {
 		return cliusage.WithExitCode(managedWindowsSandboxRefusal(err), 3)
 	}
 	// A nested `sandbox run` inside a sandbox runs the harness natively and
@@ -234,9 +262,9 @@ func managedSandboxCommandConfig() *config.Config {
 	c := config.DefaultConfig()
 	c.DeploymentMode = string(config.DeploymentModeManagedEnterprise)
 	c.Enterprise.Profile = managed.ProfileStandalone
-	c.OpenShell.Enabled = true
+	c.Sandbox.Enabled = true
 	if cli := setupModeOpenShellCLI(); cli != "" {
-		c.OpenShell.Binary = cli
+		c.Sandbox.OpenShell.Binary = cli
 	}
 	return c
 }
@@ -291,7 +319,13 @@ func managedWindowsSandboxRefusal(err error) error {
 func sandboxRunE(fn func(ctx context.Context, app *sandboxcli.App, cmd *cobra.Command, args []string) error) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		app := newSandboxApp(cmd)
-		err := fn(cmd.Context(), app, cmd, args)
+		var err error
+		if f := cmd.Flags().Lookup("backend"); f != nil {
+			_, err = app.UseBackend(f.Value.String())
+		}
+		if err == nil {
+			err = fn(cmd.Context(), app, cmd, args)
+		}
 		if err == nil {
 			return nil
 		}
@@ -447,7 +481,12 @@ Then it records the harnesses, offers shell wrappers and builds the harness imag
 		}),
 	}
 	f := cmd.Flags()
-	f.BoolVar(&o.InstallOpenShell, "install-openshell", false, "install OpenShell, or upgrade an older supported release in place, with NVIDIA's pinned, sha256-verified installer (uses sudo on Linux)")
+	f.BoolVar(&o.InstallOpenShell, "install", false, "install the backend, or upgrade an older supported release in place (OpenShell: NVIDIA's pinned, sha256-verified installer, which uses sudo on Linux)")
+	f.BoolVar(&o.DiscardRecovery, "discard-recovery", false, "Box only: privately archive a stuck setup journal and print its path; review the current config, then run setup --install. The archive may hold the only earlier version 9 config; the config.yaml.v9.bak backup may be older.")
+	// The flag of releases before --backend, kept for scripts and the setup
+	// wizards: --install with the OpenShell backend.
+	f.BoolVar(&o.InstallOpenShell, "install-openshell", false, "same as --install with the OpenShell backend")
+	backendFlag(cmd)
 	f.BoolVar(&o.NoMounts, "no-mounts", false, "leave bind mounts off (Linux); no Claude Code or Codex sandbox can then start, a --copy run included, and other harnesses run on a copy")
 	// A Secure Client computer keeps the usage of main (issue #1092, GAP-0270).
 	_ = f.SetAnnotation("no-mounts", secureClientUsageAnnotation, []string{"leave bind mounts off (Linux); every run then works on a copy"})
@@ -455,7 +494,7 @@ Then it records the harnesses, offers shell wrappers and builds the harness imag
 	f.BoolVar(&o.NoWrappers, "no-wrappers", false, "do not offer the shell wrappers")
 	f.BoolVar(&o.NonInteractive, "non-interactive", false, "never prompt: take the defaults and skip steps that need consent")
 	f.BoolVarP(&o.Yes, "yes", "y", false, "answer every question with its default")
-	f.StringSliceVar(&o.Harnesses, "harness", nil, "harness to set up, added to openshell.harnesses (repeatable; default: openshell.harnesses, else claude and codex)")
+	f.StringSliceVar(&o.Harnesses, "harness", nil, "harness to set up, added to sandbox.harnesses (repeatable; default: sandbox.harnesses, else claude and codex)")
 	f.BoolVar(&o.UpstreamTelemetry, "upstream-telemetry", false, "keep OpenShell's anonymous usage telemetry on")
 	f.BoolVar(&o.SkipImages, "skip-images", false, "do not build the harness images now (the first run builds them)")
 	f.BoolVar(&o.RestartGateway, "restart-gateway", false, "restart the OpenShell gateway to apply its configuration even while sandboxes run on it")
@@ -487,6 +526,8 @@ check fails, with --output json too and with --json (both print ok=false).`,
 		}),
 	}
 	outputFlag(cmd) // also registers --json
+	backendFlag(cmd)
+	allBackendsFlag(cmd)
 	cmd.Flags().BoolVar(&o.Fix, "fix", false, "apply the fixes doctor can make as your user (asks first)")
 	cmd.Flags().BoolVarP(&o.Yes, "yes", "y", false, "apply fixes without asking")
 	return cmd
@@ -510,7 +551,7 @@ in the sandbox for later pull --apply, --branch or --patch-out FILE). Arguments 
 
 A headless run in the foreground (--prompt, or the harness's own print flag after --)
 deletes its sandbox when it ends and nothing is left in it to bring back or undo, as
---rm does; --keep (or openshell.keep_headless) keeps it. Interactive sessions and
+--rm does; --keep (or sandbox.openshell.keep_headless) keeps it. Interactive sessions and
 --detach runs keep their sandbox.`,
 		Example: `  defenseclaw sandbox run claude
   defenseclaw sandbox run codex --copy --name fix-tests
@@ -557,7 +598,7 @@ deletes its sandbox when it ends and nothing is left in it to bring back or undo
 	f.BoolVar(&o.Keep, "keep", false, "keep the sandbox of a headless run (--prompt), which is otherwise deleted at its end when nothing is left in it to bring back or undo")
 	f.StringVarP(&o.Prompt, "prompt", "p", "", "run the harness headless with this prompt")
 	f.StringArrayVar(&o.Env, "env", nil, "KEY=VALUE non-secret variable for the sandbox (repeatable)")
-	f.StringVar(&o.LLM, "llm", "", "model credential to share: auto, none, anthropic, claude-oauth, openai, bedrock or gemini (default: openshell.llm, which is auto unless set)")
+	f.StringVar(&o.LLM, "llm", "", "model credential to share: auto, none, anthropic, claude-oauth, openai, bedrock or gemini (default: sandbox.llm, which is auto unless set)")
 	f.StringVar(&o.BedrockRegion, "bedrock-region", "", "Amazon Bedrock region for --llm bedrock (default $AWS_REGION, then $AWS_DEFAULT_REGION, then us-east-1)")
 	f.BoolVar(&o.NoSnapshot, "no-snapshot", false, "skip the pre-session snapshot (and so undo)")
 	f.BoolVar(&o.NoBuild, "no-build", false, "fail instead of building a missing harness image")
@@ -566,6 +607,7 @@ deletes its sandbox when it ends and nothing is left in it to bring back or undo
 	f.StringVar(&o.CPU, "cpu", "", "CPU limit, for example 2 or 500m")
 	f.StringVar(&o.Memory, "memory", "", "memory limit, for example 4Gi")
 	f.BoolVarP(&o.Yes, "yes", "y", false, sessionYesUsage)
+	backendFlag(cmd)
 	return cmd
 }
 
@@ -803,7 +845,7 @@ func newSandboxUndoCmd() *cobra.Command {
 		Long: "Restore a mounted project folder to its pre-session snapshot, after a preview. Files git ignores\n" +
 			"(dependency directories, build output) have no copy in the snapshot: undo deletes what the session\n" +
 			"wrote to Python bytecode caches and names the rest, with what to do about them, unless\n" +
-			"openshell.workdir.undo_ignored has the snapshot keep a copy of node_modules, .venv and the like,\n" +
+			"sandbox.workdir.undo_ignored has the snapshot keep a copy of node_modules, .venv and the like,\n" +
 			"which undo then restores.\n\n" +
 			"For a copy-mode sandbox (every sandbox on macOS), undo reverts its last `pull --apply` instead; edits you\n" +
 			"made since stay.",
@@ -902,7 +944,7 @@ checks the unblock; on a managed computer, which keeps it for you through one of
 sandboxes, your only sandbox is used without it. It cannot lift a block-list entry: remove your own with
 ` + "`defenseclaw sandbox policy block --remove HOST`" + `; a pack's, the repository
 policy's (.defenseclaw/sandbox.yaml) and your organization's stay. Nor does it open
-a private network (add the exact host to openshell.egress.allow), this machine (run
+a private network (add the exact host to sandbox.egress.allow), this machine (run
 the sandbox with --host-port PORT) or a cloud metadata or link-local address.`,
 		Args: cobra.ExactArgs(1),
 		RunE: sandboxRunE(func(ctx context.Context, app *sandboxcli.App, _ *cobra.Command, args []string) error {
@@ -986,8 +1028,11 @@ func newSandboxPolicyCmd() *cobra.Command {
 		})
 		outputFlag(sub)
 		policyFlags(sub, &o)
+		backendFlag(sub)
 		if explain {
 			sub.Flags().BoolVar(&o.Sources, "sources", false, "on a managed computer, say where each value of your policy comes from")
+		} else {
+			sub.Flags().BoolVar(&o.Rendered, "rendered", false, "print the backend-native policy the sandbox runs with now, as the backend holds it (needs --sandbox)")
 		}
 		cmd.AddCommand(sub)
 	}
@@ -1023,6 +1068,7 @@ list of {host, port, binary, expect: allow|block, rule} and exits 1 on any misma
 	tf.IntVar(&to.Port, "port", 0, "the destination port (0: any port the policy carries)")
 	tf.StringVar(&to.Binary, "binary", "", "the program that connects (shown in the report)")
 	tf.StringVar(&to.Fixture, "fixture", "", "check every destination of this YAML or JSON list; exit 1 on a mismatch")
+	backendFlag(test)
 	cmd.AddCommand(test)
 	var so sandboxcli.SuggestOptions
 	suggest := &cobra.Command{
@@ -1078,7 +1124,7 @@ is applied.`,
 				return app.PolicyEdit(ctx, list, args)
 			}),
 		}
-		edit.Flags().BoolVar(&remove, "remove", false, "remove the hosts from openshell.egress."+list+" instead")
+		edit.Flags().BoolVar(&remove, "remove", false, "remove the hosts from sandbox.egress."+list+" instead")
 		edit.Flags().StringVar(&decisionSandbox, "sandbox", "", "on a managed computer, use this sandbox's policy to check the decision")
 		cmd.AddCommand(edit)
 	}
@@ -1127,6 +1173,7 @@ func newSandboxPackCmd() *cobra.Command {
 			return app.PackValidate(args[0])
 		}),
 	}
+	backendFlag(validate)
 	cmd.AddCommand(list, show, validate)
 	return cmd
 }
@@ -1218,6 +1265,45 @@ func newSandboxWrapperCmd(enable bool) *cobra.Command {
 	return cmd
 }
 
+// backendFlag registers --backend, which sandboxRunE resolves
+// (sandboxcli.App.UseBackend) before the command runs.
+func backendFlag(cmd *cobra.Command) {
+	cmd.Flags().String("backend", "", "sandbox backend: "+strings.Join(sandboxbackend.Names(), " or ")+
+		" (default: sandbox.backend, else "+sandboxbackend.Default+")")
+}
+
+// allBackendsFlag registers --all on doctor and teardown: every backend set
+// up on this computer, which with one backend set up is the one the
+// command works on without it.
+func allBackendsFlag(cmd *cobra.Command) {
+	cmd.Flags().Bool("all", false, "every backend set up on this computer")
+	cmd.MarkFlagsMutuallyExclusive("backend", "all")
+}
+
+const sandboxBackendsLong = `Lists the sandbox backends this DefenseClaw has: whether each is installed, its
+version and the releases DefenseClaw supports, whether this platform runs it (and
+why not), whether sandboxes are on with it, and what it can do. It runs only the
+backend's own version command: no daemon, network or container.`
+
+func newSandboxBackendsCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:         "backends",
+		Short:       "List the sandbox backends: installed, supported here, enabled",
+		Long:        sandboxBackendsLong,
+		Args:        cobra.NoArgs,
+		Annotations: map[string]string{sandboxConfigOptional: "true", sandboxAnyPlatform: "true"},
+		RunE: sandboxRunE(func(ctx context.Context, app *sandboxcli.App, cmd *cobra.Command, _ []string) error {
+			out, err := parseOutput(cmd.Flag("output").Value.String())
+			if err != nil {
+				return err
+			}
+			return app.Backends(ctx, sandboxcli.BackendsOptions{Output: out})
+		}),
+	}
+	outputFlag(cmd)
+	return cmd
+}
+
 func newSandboxTeardownCmd() *cobra.Command {
 	var o sandboxcli.TeardownOptions
 	cmd := &cobra.Command{
@@ -1225,7 +1311,7 @@ func newSandboxTeardownCmd() *cobra.Command {
 		Short: "Remove every DefenseClaw sandbox, provider, profile, image, gateway change and wrapper",
 		Long: `Deletes DefenseClaw's sandboxes, OpenShell providers and provider profiles and its
 harness images, restores the OpenShell gateway configuration that setup changed (when
-nobody changed it since), removes the shell wrappers and turns openshell.enabled off.
+nobody changed it since), removes the shell wrappers and turns sandbox.enabled off.
 OpenShell itself stays installed. "defenseclaw uninstall" runs it.`,
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{sandboxConfigOptional: "true"},
@@ -1236,12 +1322,14 @@ OpenShell itself stays installed. "defenseclaw uninstall" runs it.`,
 	cmd.Flags().BoolVarP(&o.Yes, "yes", "y", false, "do not ask")
 	cmd.Flags().BoolVar(&o.DryRun, "dry-run", false, "only show what would be removed")
 	cmd.Flags().BoolVar(&o.KeepImages, "keep-images", false, "keep the harness images")
+	backendFlag(cmd)
+	allBackendsFlag(cmd)
 	return cmd
 }
 
 func init() {
 	sandboxCmd.AddCommand(
-		newSandboxSetupCmd(), newSandboxDoctorCmd(), newSandboxRunCmd(), newSandboxListCmd(), newSandboxStatusCmd(),
+		newSandboxSetupCmd(), newSandboxDoctorCmd(), newSandboxBackendsCmd(), newSandboxRunCmd(), newSandboxListCmd(), newSandboxStatusCmd(),
 		newSandboxConnectCmd(), newSandboxExecCmd(), newSandboxStopCmd(), newSandboxStartCmd(), newSandboxDeleteCmd(),
 		newSandboxLogsCmd(), newSandboxActivityCmd(), newSandboxDestinationsCmd(), newSandboxUndoCmd(), newSandboxReviewCmd(),
 		newSandboxApprovalsCmd(), newSandboxDecideCmd(true), newSandboxDecideCmd(false), newSandboxUnblockCmd(),

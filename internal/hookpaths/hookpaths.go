@@ -1122,6 +1122,31 @@ func LinkTextWriteTarget(path string) (string, bool) {
 	return linkTextWritePath(path)
 }
 
+// LinkTextNonDirectoryWritePath identifies a physical ancestor that cannot
+// be traversed by a write operand. It checks raw prefixes rather than
+// cleaning the path first, so a link is followed before a later dot-dot.
+// The target is a spelling for comparison only: the kernel cannot reach it.
+// LinkTextWriteTarget retains its fail-closed answer for such an operand.
+func LinkTextNonDirectoryWritePath(path string) (target, blocker string, ok bool) {
+	if runtime.GOOS == "windows" || !filepath.IsAbs(path) || len(path) > MaxWriteTargetPathBytes {
+		return "", "", false
+	}
+	// A deliberately deep spelling stays with the ordinary fail-closed
+	// answer; this proof runs on the hook path and must stay bounded.
+	const maxPrefixes = 64
+	for cut, prefixes := strings.LastIndexByte(path, '/'), 0; cut > 0 && prefixes < maxPrefixes; cut, prefixes = strings.LastIndexByte(path[:cut], '/'), prefixes+1 {
+		resolved, reached := linkTextWritePath(path[:cut])
+		if !reached {
+			continue
+		}
+		info, err := pathLstat(resolved)
+		if err == nil && !info.IsDir() {
+			return filepath.Clean(resolved + path[cut:]), resolved, true
+		}
+	}
+	return "", "", false
+}
+
 func linkTextWalk(base, path string, linkDepth int) (string, bool) {
 	if linkDepth > SystemLinkLimit() {
 		return "", false
@@ -2789,6 +2814,16 @@ func resolveConnector(connector, surface, event string, payload []byte, watch **
 				resolved = state
 			}
 		}
+		if runtime.GOOS == "windows" && !ok && aliasKnown && links.known && !links.opaque && !entryOnly &&
+			!nativePatch && !actionfacts.PathTool(tool) &&
+			strings.Contains(filepath.ToSlash(resolutionPath), "/../") {
+			// A dangling directory link before .. can later lead to a
+			// protected target. Carry the physical destination as a possible
+			// write target while the exact raw spelling remains the map key.
+			if physical, _, found := ResolveWriteTargetPastDanglingStepUp(resolutionPath); found {
+				resolved, ok = protected.target(physical)
+			}
+		}
 		linkText := ""
 		if !ok && aliasKnown && !entryOnly {
 			if text, reached := linkTextWritePath(resolutionPath); reached && text != filepath.Clean(path) {
@@ -2970,7 +3005,7 @@ func resolveConnector(connector, surface, event string, payload []byte, watch **
 		if path == "" {
 			path = candidate.Normalized
 		}
-		if raw, ok := RawDotDotOperand(candidate.Value, cwd); ok {
+		if raw, ok := RawDotDotOperandForFact(candidate, cwd); ok {
 			path = raw
 		} else if pathFactIsNativeWrite(tool, candidate, facts.Commands) &&
 			!strings.ContainsAny(candidate.Value, "*?[]$\x60~") {
@@ -3989,6 +4024,17 @@ func RawDotDotOperand(value, cwd string) (string, bool) {
 		return "", false
 	}
 	return operandRawSpelling(value, cwd), true
+}
+
+// RawDotDotOperandForFact uses the native drive path for a Git Bash mount
+// spelling before the raw walk. A /c path in PowerShell has different
+// meaning, so only a POSIX path fact may use this conversion.
+func RawDotDotOperandForFact(candidate actionfacts.PathFact, cwd string) (string, bool) {
+	value := candidate.Value
+	if runtime.GOOS == "windows" && candidate.Flavor == actionfacts.PathFlavorPOSIX {
+		value = actionfacts.MSYSDrivePath(value)
+	}
+	return RawDotDotOperand(value, cwd)
 }
 
 // operandRawSpelling is an operand with every dot-dot step kept: the operand
@@ -5266,10 +5312,12 @@ func commandLinksReadForGuest(command, cwd, home string, facts map[string]string
 			_, topLevelPlaced := linkDirs[call]
 			_, nestedPlaced := nestedCopyDirs[call]
 			var globDestinations []string
-			globSafe := len(file.Stmts) == 1 && file.Stmts[0].Cmd == call &&
-				len(file.Stmts[0].Redirs) == 0 && len(callDirs) > 0
+			// The copy alone, or after static top-level cd statements
+			// (rel-1-0-10:GAP-2429), lists every destination it may write.
+			globCall, _ := copySourceGlobCall(file, cwd, home)
+			globSafe := globCall == call && len(callDirs) > 0
 			for _, dir := range callDirs {
-				paths, safe := copySourceGlobDestinations(call, dir, home, facts, record)
+				paths, safe := copySourceGlobDestinations(call, dir, cwd, home, facts, record)
 				if !safe {
 					globSafe = false
 					break

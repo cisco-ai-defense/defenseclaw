@@ -351,6 +351,9 @@ func (c *Config) EffectiveGuardrailModeForConnector(connector string) string {
 	if c == nil {
 		return "observe"
 	}
+	if mode, ok := c.Guardrail.hermesProfileModeFor(connector); ok && !c.SecureClientIntegration() {
+		return mode
+	}
 	if pc, ok := c.appProtectionGuardrailOverride(connector); ok {
 		// guardrail.cascade.admin.locked [mode]: the top-level value decides
 		// for an automatically protected connector too. The load strips a

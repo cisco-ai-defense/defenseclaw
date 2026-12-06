@@ -19,7 +19,7 @@
   any_errors_fatal: true
   vars:
     # The release you deploy. It must include the Tetragon integration: it
-    # reads config_version 9 and enterprise.tetragon, which 1.0.0 refuses.
+    # reads config_version 9 and enterprise.kernel, which 1.0.0 refuses.
     defenseclaw_version: "<version>"
     # SHA-256 values from the release's cosign-verified checksums.txt
     defenseclaw_pins:

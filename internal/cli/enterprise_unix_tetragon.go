@@ -22,7 +22,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
-// unixTetragonOptions are the flags of `enterprise linux tetragon <action>`.
+// unixTetragonOptions are the flags of `enterprise linux kernel <action>`.
 type unixTetragonOptions struct {
 	pauseFor    time.Duration
 	untilReboot bool
@@ -30,20 +30,40 @@ type unixTetragonOptions struct {
 	readyFor    string
 	user        string
 	json        bool
+	out         string
+	observe     bool
 }
 
-// newUnixTetragonCommand is `enterprise linux tetragon`: the root view of the
+// newUnixKernelCommand is `enterprise linux kernel`: the root view of the
 // DefenseClaw kernel controls the managed sensor helper keeps in the host's
-// Tetragon, and the break-glass pause of their enforcement. It reads the
-// helper's state files and writes only the pause file; it never connects to
-// Tetragon.
-func newUnixTetragonCommand() *cobra.Command {
+// kernel backend (Tetragon today), and the break-glass pause of their
+// enforcement. It reads the helper's state files and writes only the pause
+// file; it never connects to Tetragon.
+func newUnixKernelCommand() *cobra.Command {
+	return newUnixKernelGroup("kernel")
+}
+
+// newUnixTetragonAliasCommand is `enterprise linux tetragon`, the old name of
+// `enterprise linux kernel`, kept (hidden) until 1.2.0 so existing plays keep
+// working. It runs the same code with the same output and exit codes, and
+// prints one line on stderr naming the new command.
+func newUnixTetragonAliasCommand() *cobra.Command {
+	group := newUnixKernelGroup("tetragon")
+	group.Hidden = true
+	group.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		fmt.Fprintln(cmd.ErrOrStderr(), "note: `enterprise linux tetragon` is the old name of `enterprise linux kernel`; use that (the old name is removed in 1.2.0)")
+		return nil
+	}
+	return group
+}
+
+func newUnixKernelGroup(use string) *cobra.Command {
 	group := &cobra.Command{
-		Use:   "tetragon",
-		Short: "Check, show or pause DefenseClaw's kernel controls in the host's Tetragon",
-		Long: `Check whether this host is ready for a Tetragon mode, show what the managed
-sensor helper does with the host's Tetragon (enterprise.tetragon), or pause and
-resume the enforcement of DefenseClaw's kernel controls.
+		Use:   use,
+		Short: "Check, show or pause DefenseClaw's kernel controls in the host's kernel backend",
+		Long: `Check whether this host is ready for a kernel mode, show what the managed
+sensor helper does with the host's kernel backend (enterprise.kernel; Tetragon
+today), or pause and resume the enforcement of DefenseClaw's kernel controls.
 
 verify is the readiness check: without --ready-for it checks the mode the
 config asks for; with --ready-for consume, observe or enforce it checks what
@@ -66,9 +86,15 @@ pause expires or resume removes it. It survives helper and Tetragon restarts,
 and reboots unless --until-reboot is given. It is a runtime action, not a
 config change.
 
-These commands read the helper's state files and write only the pause file;
-they never connect to Tetragon. Run as root:
-sudo ` + managed.StandaloneGatewayPath("linux") + ` enterprise linux tetragon ...
+shield-policy (Preview, Shirudo hosts) writes this host's policy for the
+DefenseClaw agent shield: dc_policy.bin, from enterprise.kernel.controls and
+the enrolled accounts' agent installs, and the rule table the sensor helper
+reads. You build and sign the shield with your own Shirudo key.
+
+These commands read the helper's state files and write only the pause file
+(shield-policy writes its two files into --out); they never connect to
+Tetragon. Run as root:
+sudo ` + managed.StandaloneGatewayPath("linux") + ` enterprise linux kernel ...
 
 Exit codes: 0 success, 1 failure, 2 invalid arguments.`,
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
@@ -82,10 +108,11 @@ Exit codes: 0 success, 1 failure, 2 invalid arguments.`,
 	}
 	group.SetFlagErrorFunc(lifecycleFlagError)
 	group.AddCommand(
-		newUnixTetragonActionCommand("verify", "Check that this host is ready for a Tetragon mode, with a fix for each failing check (read-only)"),
+		newUnixTetragonActionCommand("verify", "Check that this host is ready for a kernel mode, with a fix for each failing check (read-only)"),
 		newUnixTetragonActionCommand("status", "Show the kernel controls, the burn-in of each user, your policies, pauses, overrides and orphans (read-only)"),
 		newUnixTetragonActionCommand("pause", "Pause kernel enforcement for every user on this host until the pause expires (default 4h, at most 7d)"),
-		newUnixTetragonActionCommand("resume", "Remove the pause; the sensor helper re-applies enterprise.tetragon"),
+		newUnixTetragonActionCommand("resume", "Remove the pause; the sensor helper re-applies enterprise.kernel"),
+		newUnixTetragonActionCommand("shield-policy", "Write this host's Shirudo agent-shield policy and rule table for you to build and sign (Preview)"),
 	)
 	return group
 }
@@ -112,6 +139,9 @@ func newUnixTetragonActionCommand(action, summary string) *cobra.Command {
 		flags.Var(&readyForValue{mode: &opts.readyFor}, "ready-for", "check what moving to this mode needs: consume, observe or enforce (default: the mode the config asks for)")
 	case "status":
 		flags.StringVar(&opts.user, "user", "", "show one enrolled user, by name or uid")
+	case "shield-policy":
+		flags.StringVar(&opts.out, "out", "", "the folder to write dc_policy.bin and shirudo-rules.json into: absolute, owned by root, writable only by root")
+		flags.BoolVar(&opts.observe, "observe", false, "write an observe-only policy (would-deny records, nothing refused) whatever enterprise.kernel.mode is")
 	}
 	flags.BoolVar(&opts.json, "json", false, "print the result as JSON")
 	return cmd

@@ -19,6 +19,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/awkprog"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -164,6 +165,10 @@ type CredentialWalkBudget chan credentialWalkWait
 type credentialWalkWait struct {
 	done <-chan struct{} // the call's Done (nil: the call is never done)
 	left time.Duration
+	// cut: a walk stops, cut, once done is closed or until has passed
+	// (NewCredentialWalkDeadline).
+	cut   bool
+	until time.Time
 }
 
 // NewCredentialWalkBudget is the wait of one hook call judged within ctx.
@@ -175,10 +180,45 @@ func NewCredentialWalkBudget(ctx context.Context) CredentialWalkBudget {
 	return newCredentialWalkBudget(done, credentialPathWalkSlotWait)
 }
 
+// NewCredentialWalkDeadline is NewCredentialWalkBudget for a caller with a
+// time bound of its own: a walk also stops, cut, once ctx is done or its
+// deadline has passed, as at its entry bound, so the resolve ends soon after
+// the deadline. The walk reads the clock itself: a timer that closes Done
+// can wait for the walk's own goroutines on a one-CPU actor. Only a Substrate
+// actor's kit uses it, for the search reads it sends inside the hook facts
+// headroom (substrate-1 GAP-1153), and it sends none from a resolve whose
+// deadline passed (rel-1-0-10:GAP-2766). The gateway's own walks run to
+// their bounds, as before.
+func NewCredentialWalkDeadline(ctx context.Context) CredentialWalkBudget {
+	w := NewCredentialWalkBudget(ctx)
+	state := <-w
+	state.cut = true
+	if ctx != nil {
+		state.until, _ = ctx.Deadline()
+	}
+	w <- state
+	return w
+}
+
 func newCredentialWalkBudget(done <-chan struct{}, left time.Duration) CredentialWalkBudget {
 	w := make(CredentialWalkBudget, 1)
 	w <- credentialWalkWait{done: done, left: left}
 	return w
+}
+
+// cutAt is what cuts the budget's walks: the close of done, the passing of
+// until (zero: none); cut is false for a budget whose walks run to their
+// bounds.
+func (w CredentialWalkBudget) cutAt() (done <-chan struct{}, until time.Time, cut bool) {
+	if w == nil {
+		return nil, time.Time{}, false
+	}
+	state := <-w
+	w <- state
+	if !state.cut {
+		return nil, time.Time{}, false
+	}
+	return state.done, state.until, true
 }
 
 // take takes a walk slot: a free one at once, else the first one freed within
@@ -667,6 +707,12 @@ type credentialPathResolver struct {
 	rgIgnores *rgIgnoreReader
 	seen      map[PathFact]bool
 	reads     []PathFact
+	// client is the caller's own reads of the call's recursive searches,
+	// made in a file system this process cannot see
+	// (Input.ClientSearchCredentialReads); clientAdded is set once the
+	// first search took them.
+	client      []string
+	clientAdded bool
 }
 
 // credentialPathResult is the private record of one parse, made by the
@@ -687,25 +733,87 @@ type credentialPathResult struct {
 	// has its own, within the context it is read with). A channel: no
 	// reflection over Facts reaches its state (substrate-1:GAP-1110).
 	budget CredentialWalkBudget
+	// client is the caller's own reads of its recursive searches
+	// (Input.ClientSearchCredentialReads), dropped once resolved.
+	client []string
 	// The resolve's input, a copy of the parse's, dropped once resolved.
 	words    []credentialPathWord
 	cwd      string
 	home     string
 	commands []CommandFact
 	paths    []PathFact
+	twin     string
 }
 
 // lazyCredentialPathReads is the private record of a parse, resolved when
 // it is first read; nil when the call has nothing to resolve.
-func lazyCredentialPathReads(words []credentialPathWord, cwd, home string, commands []CommandFact, paths []PathFact) *credentialPathResult {
-	if !credentialPathResolveNeeded(words, commands) {
+func lazyCredentialPathReads(words []credentialPathWord, cwd, home string, commands []CommandFact, paths []PathFact, source string) *credentialPathResult {
+	var twin string
+	mayRebindWrapper := slices.ContainsFunc(commands, func(command CommandFact) bool {
+		switch command.Program {
+		case "alias", "unalias", "eval", "source", ".":
+			return true
+		}
+		return false
+	})
+	if source != "" && !mayRebindWrapper && slices.ContainsFunc(commands, func(command CommandFact) bool {
+		if !prefixWrapperPrograms[command.Program] {
+			return false
+		}
+		child, _, exact := ExactWrapperChild(command)
+		return exact && (credentialReaderFormOf(child) != 0 || child == "find")
+	}) {
+		twin, _ = WrapperUnwrapExactTwin(source)
+		if twin != "" {
+			if config := wrapperRipgrepConfigPrefix(source); config != "" {
+				twin = config + " " + twin
+			}
+		}
+	}
+	if !credentialPathResolveNeeded(words, commands) && twin == "" {
 		return nil
 	}
 	return &credentialPathResult{
 		pending: true,
 		words:   cloneSlice(words), cwd: cwd, home: home,
 		commands: cloneCommands(commands), paths: cloneSlice(paths),
+		twin: twin,
 	}
+}
+
+// A static env assignment is part of the program's configuration even when
+// the exact wrapper twin removes env from argv. Retain the assignment on a
+// single call's ripgrep twin; an unknown or multi-statement source stays on
+// the original conservative reading.
+func wrapperRipgrepConfigPrefix(source string) string {
+	file, parsed := shellparse.Parse(source)
+	if !parsed || len(file.Stmts) != 1 {
+		return ""
+	}
+	call, ok := file.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok {
+		return ""
+	}
+	index, exact := exactWrapperChild(call.Args)
+	if !exact || index == 0 {
+		return ""
+	}
+	program := commandProgram(projectPOSIXWord(call.Args[index]).Value)
+	if program != "rg" && program != "ripgrep" {
+		return ""
+	}
+	var prefix string
+	for _, arg := range call.Args[:index] {
+		word := projectPOSIXWord(arg)
+		if word.Expands || !strings.HasPrefix(word.Value, "RIPGREP_CONFIG_PATH=") {
+			continue
+		}
+		start, end := int(arg.Pos().Offset()), int(arg.End().Offset())
+		if start >= 0 && end > start && end <= len(source) {
+			prefix = source[start:end]
+		}
+	}
+	return prefix
 }
 
 func (l *credentialPathResult) get() *credentialPathRecord {
@@ -723,13 +831,44 @@ func (l *credentialPathResult) getWithin(ctx context.Context) *credentialPathRec
 			if wait == nil {
 				wait = NewCredentialWalkBudget(ctx)
 			}
-			l.record = resolveCredentialPathReads(wait, l.words, l.cwd, l.home, l.commands, l.paths)
+			l.record = resolveCredentialPathReadsFor(wait, defaultCredentialPathLimits, l.client, l.words, l.cwd, l.home, l.commands, l.paths)
+			if l.twin != "" {
+				parsed := parsePOSIX(l.twin, 1, 0)
+				if parsed.status != StatusInvalid && parsed.status != StatusLimitExceeded {
+					classifyOutput(&parsed)
+					facts := parsed.factsWithContext("", l.cwd, l.home)
+					extra := resolveCredentialPathReadsFor(wait, defaultCredentialPathLimits, nil, parsed.credentialWords, l.cwd, l.home, facts.Commands, facts.Paths)
+					l.record = unionCredentialPathRecords(l.record, extra)
+				}
+			}
 		}
-		l.pending, l.words, l.commands, l.paths = false, nil, nil, nil
+		l.pending, l.words, l.commands, l.paths, l.client, l.twin = false, nil, nil, nil, nil, ""
 	})
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.record
+}
+
+func unionCredentialPathRecords(first, second *credentialPathRecord) *credentialPathRecord {
+	if first == nil {
+		return second
+	}
+	if second == nil {
+		return first
+	}
+	seen := make(map[PathFact]bool, len(first.reads)+len(second.reads))
+	reads := make([]PathFact, 0, len(first.reads)+len(second.reads))
+	for _, read := range first.reads {
+		seen[read] = true
+		reads = append(reads, read)
+	}
+	for _, read := range second.reads {
+		if !seen[read] {
+			seen[read] = true
+			reads = append(reads, read)
+		}
+	}
+	return &credentialPathRecord{reads: reads, caps: first.caps.Union(second.caps)}
 }
 
 // resolveCredentialPathReads makes the private record of one call (nil when
@@ -755,10 +894,25 @@ func resolveCredentialPathReadsWithin(
 	commands []CommandFact,
 	paths []PathFact,
 ) *credentialPathRecord {
+	return resolveCredentialPathReadsFor(wait, limits, nil, words, cwd, home, commands, paths)
+}
+
+// resolveCredentialPathReadsFor is resolveCredentialPathReadsWithin with the
+// caller's own reads of its recursive searches (client, from
+// Input.ClientSearchCredentialReads).
+func resolveCredentialPathReadsFor(
+	wait CredentialWalkBudget,
+	limits credentialPathLimits,
+	client []string,
+	words []credentialPathWord,
+	cwd, home string,
+	commands []CommandFact,
+	paths []PathFact,
+) *credentialPathRecord {
 	if !credentialPathResolveNeeded(words, commands) {
 		return nil
 	}
-	r := &credentialPathResolver{cwd: cwd, home: home, commands: commands, wait: wait}
+	r := &credentialPathResolver{cwd: cwd, home: home, commands: commands, wait: wait, client: client}
 	counted := make(map[int64]bool)
 	for _, command := range commands {
 		if command.Effect == EffectExecute && slices.ContainsFunc(command.Operations, func(op OperationKind) bool {
@@ -1018,10 +1172,40 @@ func (r *credentialPathResolver) readCommand(command CommandFact, form credentia
 		}
 		if program == "rg" {
 			argv = rgArgvWords(command)
+			// --files omits the contents of listed files, but rg still opens
+			// each explicit ignore file. Account for those inputs before the
+			// filename-only return below. The final ignore-files switch is
+			// the one rg applies to the supplied ignore files.
+			line := parseRgCommandLine(argv)
+			for _, option := range line.enabledIgnoreFiles() {
+				if option.word >= len(command.Arguments) {
+					r.add(command.ID, "", true)
+					continue
+				}
+				argument := command.Arguments[option.word]
+				switch {
+				case option.word < len(argv) && argv[option.word] == option.value:
+					r.argument(command.ID, argument, false)
+				case argument.Expands || argument.StaticGlob != "":
+					if argument.homeSpelling != "" {
+						r.candidate(command.ID, argument.homeSpelling, false, false)
+					} else {
+						r.add(command.ID, "", true)
+					}
+				default:
+					r.candidate(command.ID, rgIgnoreFilePath(option, argv), false, false)
+				}
+			}
 		}
 		fromOption, patternFiles := searchPatternOptions(argv, program)
 		for _, file := range patternFiles {
 			r.candidate(command.ID, file, false, false)
+		}
+		// rg --files walks paths and prints names without opening file
+		// contents. Keep explicit pattern-file reads above, and retain the
+		// conservative search path for incomplete or config-driven calls.
+		if program == "rg" && !r.rgConfig && rgListsFilenamesOnly(command) {
+			return nil
 		}
 		operands = searchOperandIndexes(argv, program)
 		if !fromOption && len(operands) > 0 {
@@ -2083,6 +2267,7 @@ func (r *credentialPathResolver) searchFolderWord(argument ArgumentFact) string 
 // so the search itself is judged as it was before the walk (T6 ruling
 // 2026-11-18).
 func (r *credentialPathResolver) searchFolder(id int64, folder, base string, placed bool, filter credentialWalkFilter) {
+	r.addClientSearchReads(id)
 	folder = r.gitBashDrive(folder)
 	dir := folder
 	if strings.HasPrefix(dir, "~/") && r.home != "" {
@@ -2149,6 +2334,37 @@ func (r *credentialPathResolver) searchFolder(id int64, folder, base string, pla
 	if walk.cut {
 		r.probeUnder(id, dir, shown, filter)
 		r.add(id, "", true)
+	}
+}
+
+// addClientSearchReads adds, once per resolve, the reads the caller's own
+// resolve of the call recorded in its file system
+// (Input.ClientSearchCredentialReads) as reads of the search id: a Substrate
+// actor's folders are not this gateway's, so the walk below finds nothing in
+// them, and rg --hidden, rg -uu or grep -r of an actor folder holding .env
+// started no chain (rel-1-0-10:GAP-2600). The caller ran the same resolve
+// (rg's hidden rule, ignore files, globs and the walk's skips), so it names
+// what the search reads. Each one is still a candidate: the credentials
+// table decides, and the chain's own filters (fixtures, vendor folders)
+// apply as to any read. "" is the file-unknown read.
+//
+// They take nothing of the resolve's candidate and work bounds, and they are
+// added even to a resolve that has stopped: a claim only adds a read. The
+// gateway takes at most kit.MaxSearchReads of them, each at most
+// kit.MaxSearchReadBytes long; one long entry charged to the work bound
+// tripped it and dropped the reads of the call's later commands
+// (rel-1-0-10:GAP-2763).
+func (r *credentialPathResolver) addClientSearchReads(id int64) {
+	if r.clientAdded || len(r.client) == 0 {
+		return
+	}
+	r.clientAdded = true
+	for _, file := range r.client {
+		if file == "" {
+			r.add(id, "", true)
+		} else if _, ok := MatchCredentialFileShape(file); ok && credentialCandidateCounted(file) {
+			r.add(id, file, false)
+		}
 	}
 }
 
@@ -2372,6 +2588,7 @@ func credentialPathWalk(wait CredentialWalkBudget, dir, shown string, filter cre
 	defer func() { <-credentialPathWalkSlots }()
 	groups := credentialProbeFirstSegments()
 	budget := credentialPathWalkBudget{limits: limits}
+	budget.cutDone, budget.cutUntil, budget.cut = wait.cutAt()
 	folders := int64(0)
 	defer func() {
 		walk.cut = walk.cut || budget.stop.Load()
@@ -2387,6 +2604,9 @@ func credentialPathWalk(wait CredentialWalkBudget, dir, shown string, filter cre
 	// the same order every time.
 	level := []credentialWalkFolder{{dir, shown}}
 	for len(level) > 0 {
+		if budget.cutNow() {
+			break
+		}
 		folders += int64(len(level))
 		scans := make([]credentialPathFolderScan, len(level))
 		var next atomic.Int64
@@ -2404,7 +2624,10 @@ func credentialPathWalk(wait CredentialWalkBudget, dir, shown string, filter cre
 				scans[i] = budget.scan(level[i], filter, groups)
 			}
 		}
-		if workers := min(credentialPathWalkWorkers, len(level)); workers <= 1 {
+		// A walk with a deadline reads a small level in its own goroutine:
+		// waking workers on other CPUs cost more than the level's system
+		// calls in an ordinary project (rel-1-0-10:GAP-2766).
+		if workers := min(credentialPathWalkWorkers, len(level)); workers <= 1 || budget.cut && len(level) < credentialWalkInlineLevel {
 			work()
 		} else {
 			var wg sync.WaitGroup
@@ -2460,14 +2683,49 @@ type credentialPathWalkBudget struct {
 	limits           credentialPathWalkLimits
 	entries, lookups atomic.Int64
 	stop             atomic.Bool
+	// cut: the walk stops once cutDone is closed or cutUntil has passed
+	// (CredentialWalkBudget.cutAt), checked at each level and every
+	// credentialWalkCutEvery entries and lookups; every worker of such a
+	// walk stops at its next entry once the walk has stopped.
+	cut      bool
+	cutDone  <-chan struct{}
+	cutUntil time.Time
 }
 
+// credentialWalkCutEvery is how many entries and lookups a walk with a
+// deadline takes between two checks of it.
+const credentialWalkCutEvery = 64
+
+// credentialWalkInlineLevel is the fewest folders of a level that a walk with
+// a deadline reads with its workers.
+const credentialWalkInlineLevel = 64
+
 func (b *credentialPathWalkBudget) take(counter *atomic.Int64, limit int64) bool {
-	if counter.Add(1) > limit {
+	n := counter.Add(1)
+	if n > limit || b.cut && (b.stop.Load() || n%credentialWalkCutEvery == 0 && b.cutNow()) {
 		b.stop.Store(true)
 		return false
 	}
 	return true
+}
+
+// cutNow reports a walk with a deadline that has stopped or whose deadline
+// has passed, and stops it.
+func (b *credentialPathWalkBudget) cutNow() bool {
+	if !b.cut {
+		return false
+	}
+	if b.stop.Load() || !b.cutUntil.IsZero() && !time.Now().Before(b.cutUntil) {
+		b.stop.Store(true)
+		return true
+	}
+	select {
+	case <-b.cutDone:
+		b.stop.Store(true)
+		return true
+	default:
+		return false
+	}
 }
 
 // credentialWalkSearchChecked: the system checks a folder's search (x)

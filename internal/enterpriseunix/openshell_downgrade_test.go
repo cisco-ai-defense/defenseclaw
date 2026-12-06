@@ -25,13 +25,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 )
 
 // rel-1-0-10:GAP-1781: OpenShell has no down migration. A setup pin below
 // the release an account's gateway already ran (and migrated its database
 // with) is refused by ensure, naming the accounts and the way back; only
-// enterprise.openshell.allow_downgrade applies it, with a warning for each
+// enterprise.sandbox.openshell.allow_downgrade applies it, with a warning for each
 // such account. An account whose database is gone, or a host where no
 // account ran a newer release, is not refused.
 func TestGAP1781SetupPinBelowWhatAnAccountRan(t *testing.T) {
@@ -60,11 +60,11 @@ func TestGAP1781SetupPinBelowWhatAnAccountRan(t *testing.T) {
 
 	r := h.ensure(sandboxConfig(t, "linux", true, setup(openshell.SupportedMin, false)))
 	all := fmt.Sprint(r.Errors, r.Warnings)
-	if r.OK || !strings.Contains(all, fmt.Sprintf(`enterprise.openshell.version %q is below the OpenShell these accounts already ran: %s (OpenShell %s)`,
+	if r.OK || !strings.Contains(all, fmt.Sprintf(`enterprise.sandbox.openshell.version %q is below the OpenShell these accounts already ran: %s (OpenShell %s)`,
 		openshell.SupportedMin, h.alice.Name, openshell.InstallerVersion)) ||
 		!strings.Contains(all, "cannot open a database a newer OpenShell migrated") ||
 		!strings.Contains(all, "to "+openshell.InstallerVersion+" or newer") ||
-		!strings.Contains(all, "enterprise.openshell.allow_downgrade: true") ||
+		!strings.Contains(all, "enterprise.sandbox.openshell.allow_downgrade: true") ||
 		!strings.Contains(all, "openshell.db (with openshell.db-wal and openshell.db-shm) aside, which loses that account's sandbox records") {
 		t.Fatalf("the lower pin is not refused with the accounts and the way back: %+v", r)
 	}
@@ -80,7 +80,7 @@ func TestGAP1781SetupPinBelowWhatAnAccountRan(t *testing.T) {
 		t.Fatalf("applied version = %q", v)
 	}
 	if res := messagesOf(r.Warnings, "openshell_downgrade"); !strings.Contains(res, h.alice.Name+" already ran OpenShell "+openshell.InstallerVersion+
-		", above enterprise.openshell.version "+openshell.SupportedMin) || !strings.Contains(res, "moves ~/.local/state/openshell/gateway/openshell.db") {
+		", above enterprise.sandbox.openshell.version "+openshell.SupportedMin) || !strings.Contains(res, "moves ~/.local/state/openshell/gateway/openshell.db") {
 		t.Errorf("downgrade warning = %q", res)
 	}
 
@@ -127,14 +127,14 @@ func TestGAP1781ForgedInstallRecordCannotBlockEnsure(t *testing.T) {
 	r := h.ensure(sandboxConfig(t, "linux", true, setup(openshell.InstallerVersion)))
 	requireOK(t, r)
 	if w := messagesOf(r.Warnings, "openshell_downgrade"); !strings.Contains(w, h.alice.Name+"'s OpenShell install record names "+forged+
-		", above enterprise.openshell.version "+openshell.InstallerVersion) || strings.Contains(w, "allow_downgrade") {
+		", above enterprise.sandbox.openshell.version "+openshell.InstallerVersion) || strings.Contains(w, "allow_downgrade") {
 		t.Errorf("record-only warning = %q", w)
 	}
 
 	r = h.ensure(sandboxConfig(t, "linux", true, setup(openshell.SupportedMin)))
 	all := fmt.Sprint(r.Errors, r.Warnings)
 	if r.OK || !strings.Contains(all, h.alice.Name+" (OpenShell "+openshell.InstallerVersion+")") ||
-		!strings.Contains(all, "Set enterprise.openshell.version to "+openshell.InstallerVersion+" or newer") || strings.Contains(all, forged) {
+		!strings.Contains(all, "Set enterprise.sandbox.openshell.version to "+openshell.InstallerVersion+" or newer") || strings.Contains(all, forged) {
 		t.Fatalf("a lowering below the applied pin is not refused at the applied release: %+v", r)
 	}
 
@@ -152,7 +152,7 @@ func TestGAP1781RefusalNamesAnInstallableRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := setupPinAtOrAbove(min), "Set enterprise.openshell.version to "+openshell.SupportedMin+" or newer"; got != want {
+	if got, want := setupPinAtOrAbove(min), "Set enterprise.sandbox.openshell.version to "+openshell.SupportedMin+" or newer"; got != want {
 		t.Errorf("setupPinAtOrAbove(%s) = %q, want %q", openshell.SupportedMin, got, want)
 	}
 	far, err := openshell.ParseVersion("99.0.0")
@@ -164,7 +164,7 @@ func TestGAP1781RefusalNamesAnInstallableRelease(t *testing.T) {
 	}
 }
 
-// enterprise.openshell.allow_downgrade is a setup-mode key: with install:
+// enterprise.sandbox.openshell.allow_downgrade is a setup-mode key: with install:
 // prerequisite ensure says it is ignored (review P4-1).
 func TestAllowDowngradeWithPrerequisiteWarns(t *testing.T) {
 	h := newOSHost(t, "linux")
@@ -195,7 +195,7 @@ func TestGAP1799SetupPinLoweredAfterAPrerequisiteStepIsRefused(t *testing.T) {
 	r := h.ensure(sandboxConfig(t, "linux", true, setup(openshell.SupportedMin)))
 	all := fmt.Sprint(r.Errors, r.Warnings)
 	if r.OK || !strings.Contains(all, h.alice.Name+" (OpenShell "+openshell.InstallerVersion+")") ||
-		!strings.Contains(all, "Set enterprise.openshell.version to "+openshell.InstallerVersion+" or newer") {
+		!strings.Contains(all, "Set enterprise.sandbox.openshell.version to "+openshell.InstallerVersion+" or newer") {
 		t.Fatalf("setup %s -> prerequisite -> setup %s is not refused for %s: %+v", openshell.InstallerVersion, openshell.SupportedMin, h.alice.Name, r)
 	}
 }

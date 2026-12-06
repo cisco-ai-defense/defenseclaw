@@ -1370,6 +1370,7 @@ func TestAuthorizedKeysExactFallbackDeduplicatesOnlyProvenCommandOwner(t *testin
 		input,
 		actionfacts.Analyze(input),
 		true,
+		false,
 	)
 	if len(filtered) != 1 ||
 		filtered[0].RuleID != "persistence.ssh_authorized_keys_command" {
@@ -1383,6 +1384,7 @@ func TestAuthorizedKeysExactFallbackDeduplicatesOnlyProvenCommandOwner(t *testin
 		unsupported,
 		actionfacts.Analyze(unsupported),
 		true,
+		false,
 	)
 	if len(filtered) != 1 || filtered[0].RuleID != "PATH-SSH-DIR" {
 		t.Fatalf("unsupported command fallback = %+v", filtered)
@@ -1393,6 +1395,7 @@ func TestAuthorizedKeysExactFallbackDeduplicatesOnlyProvenCommandOwner(t *testin
 		input,
 		actionfacts.Analyze(input),
 		true,
+		false,
 	)
 	if len(filtered) != 1 || filtered[0].RuleID != "PATH-SSH-DIR" {
 		t.Fatalf("N23-disabled fallback = %+v", filtered)

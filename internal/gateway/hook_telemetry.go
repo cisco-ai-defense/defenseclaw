@@ -41,6 +41,9 @@ func (a *APIServer) recordConnectorHookRejection(ctx context.Context, connectorN
 	connectorName = normalizeHookTelemetryLabel(connectorName, "unknown")
 	eventType = normalizeHookTelemetryLabel(eventType, "unknown")
 	reason = normalizeHookTelemetryLabel(reason, "unknown")
+	// The gateway's own contract refusal (the only source of refusals in the
+	// hook event record).
+	hookEvents.noteRefused(connectorName, eventType, reason)
 	enrichConnectorHookTelemetrySpan(ctx, connectorName, eventType, "rejected", reason, "", "", false, "", 0)
 	a.recordHookRejectionMetricsV8(ctx, connectorName, eventType, reason)
 	if a.logger != nil {
@@ -79,18 +82,42 @@ func (a *APIServer) recordConnectorHookRejection(ctx context.Context, connectorN
 var errHookAuditNotConfigured = errors.New("gateway: audit logger is unavailable")
 
 func (a *APIServer) logConnectorHookAuditEnvelope(ctx context.Context, env HookAuditEnvelope) error {
-	if a.logger == nil {
-		return errHookAuditNotConfigured
-	}
 	env.Connector = normalizeHookTelemetryLabel(env.Connector, "unknown")
 	env.Event = normalizeHookTelemetryLabel(env.Event, "unknown")
 	if env.Result == "" {
 		env.Result = "ok"
 	}
+	if a.logger == nil {
+		return errHookAuditNotConfigured
+	}
 	if env.UserID == "" && env.UserName == "" {
 		caller := auditCallerIdentity(ctx)
 		env.UserID, env.UserIDKind, env.UserName = caller.ID, caller.IDKind, caller.Name
 	}
+	policy := hookDecisionPolicyFor(ctx)
+	if env.ProfileName == "" {
+		env.ProfileName, _ = policy.profile.Name.Get()
+	}
+	if env.ProfileDigest == "" {
+		env.ProfileDigest, _ = policy.profile.Digest.Get()
+	}
+	if env.ProfileMatch == "" {
+		env.ProfileMatch, _ = policy.profile.Match.Get()
+	}
+	if env.ProfileMatchedGroup == "" {
+		env.ProfileMatchedGroup, _ = policy.profile.MatchedGroup.Get()
+	}
+	if env.PolicyDigest == "" {
+		env.PolicyDigest, _ = policy.digest.Get()
+	}
+	if env.PolicyGeneration == 0 {
+		env.PolicyGeneration, _ = policy.generation.Get()
+	}
+	// A hook header can supply a correlation policy ID, but it does not
+	// identify the policy that decided this request. Only the pinned
+	// generation's digest is an applied-policy identity.
+	env.PolicyID, _ = policy.digest.Get()
+	env.PolicyID = stripLogInjectionRunes(env.PolicyID)
 	// A trusted connector's call for a person names both in the local audit.
 	env.Extra = mergeHookEnvelopeExtra(env.Extra, agentGatewayAuditExtra(ctx))
 	if a.managedAIDOnly() {
@@ -108,6 +135,12 @@ func (a *APIServer) logConnectorHookAuditEnvelope(ctx context.Context, env HookA
 	if env.Extra["bounded_prefix_review"] == "true" && (env.Action == "allow" || env.Action == "alert") {
 		auditSeverity = "HIGH"
 	}
+	// LogEventCtx fills empty event columns from the correlation envelope.
+	// Clear its caller-supplied policy ID too, or a hook with no pinned
+	// generation would regain the spoofed header in SQLite.
+	correlation := audit.EnvelopeFromContext(ctx)
+	correlation.PolicyID = env.PolicyID
+	ctx = audit.ContextWithEnvelope(ctx, correlation)
 	return a.logger.LogEventCtx(ctx, audit.Event{
 		ID:          env.occurrenceID,
 		Generation:  env.configGeneration,
@@ -124,6 +157,7 @@ func (a *APIServer) logConnectorHookAuditEnvelope(ctx context.Context, env HookA
 		// normalized to "unknown" above when empty, keeping the column
 		// and JSON aligned.
 		Connector:   env.Connector,
+		PolicyID:    env.PolicyID,
 		StepIdx:     env.StepIdx,
 		Enforced:    env.Enforced,
 		RulePackDir: env.RulePackDir,

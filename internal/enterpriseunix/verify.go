@@ -596,6 +596,9 @@ func (l *lifecycle) verifyDeployment(ctx context.Context, record *Deployment, st
 		// deployment left in /etc/systemd/system over a packaged unit, say)
 		// replaces the definition this deployment installed.
 		for _, unit := range env.Services.Units() {
+			if (unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer) && record.Files[env.Services.DefinitionPath(unit, record.Channel)] == "" {
+				continue
+			}
 			if unitMasked(ctx, env.Services, unit) {
 				add("%s is masked, so it cannot start; `%s` unmasks it (or run `systemctl unmask %s`)", unit.Name, env.lifecycleCommand("repair"), unit.Name)
 				continue
@@ -608,6 +611,9 @@ func (l *lifecycle) verifyDeployment(ctx context.Context, record *Deployment, st
 	}
 	if record.Channel == ChannelPackage && env.GOOS == "linux" {
 		for _, unit := range env.Services.Units() {
+			if (unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer) && record.Files[env.Services.DefinitionPath(unit, record.Channel)] == "" {
+				continue
+			}
 			embedded, _ := systemdunits.ReadFile(unit.Name)
 			if got, err := sha256File(env.P(env.Services.DefinitionPath(unit, ChannelPackage))); err != nil || got != sha256Bytes(embedded) {
 				add("%s does not match this build; reinstall the package", env.Services.DefinitionPath(unit, ChannelPackage))
@@ -627,6 +633,9 @@ func (l *lifecycle) verifyDeployment(ctx context.Context, record *Deployment, st
 		// once it is booted out: status and verify read ok while nothing
 		// would apply the next config push (GAP-0956).
 		for _, unit := range env.Services.Units() {
+			if unit.Name == unitShirudoTimer && record.Files[env.Services.DefinitionPath(unit, record.Channel)] == "" {
+				continue
+			}
 			if !unit.Required && unit.Activate && unit.Name != env.SelfUnit && !env.Services.Active(ctx, unit) {
 				switch unit.Kind {
 				case "path":
@@ -1222,8 +1231,11 @@ func (l *lifecycle) describe(ctx context.Context, record *Deployment, _ bool) {
 	sort.SliceStable(r.Services, func(i, j int) bool { return r.Services[i].Name < r.Services[j].Name })
 	if record != nil {
 		r.InstalledVersion = record.ProductVersion
-		if (r.Action == "status" || r.Action == "verify") && slices.Contains(record.MachinePolicyConnectors, "cursor") {
-			r.AddWarning("cursor_agent_prompt_hook_unavailable", "Cursor Agent CLI 2026.10.01 does not send beforeSubmitPrompt; prompt text is not inspected. Check hook_decision rows for actual coverage")
+		if r.Action == "status" || r.Action == "verify" {
+			if slices.Contains(record.MachinePolicyConnectors, "cursor") {
+				r.AddCursorPromptHookWarning(l.gatewayHookEvents)
+			}
+			r.AddHookEventWarnings(l.gatewayHookEvents)
 		}
 	}
 	r.Enrollment = l.enrollmentCounts()
@@ -1430,10 +1442,12 @@ func (l *lifecycle) readGatewayPosture(body []byte) {
 		Guardrail       *struct {
 			Details enterprisestatus.JudgeHealth `json:"details"`
 		} `json:"guardrail"`
+		HookEvents *enterprisestatus.HookEventHealth `json:"hook_events"`
 	}
 	if json.Unmarshal(body, &health) != nil {
 		return
 	}
+	l.gatewayHookEvents = health.HookEvents
 	l.gatewayAuditFailure = health.Telemetry.Details.EventHistoryFailure != ""
 	if l.gatewayAuditFailure {
 		failure := health.Telemetry.Details.EventHistoryFailure

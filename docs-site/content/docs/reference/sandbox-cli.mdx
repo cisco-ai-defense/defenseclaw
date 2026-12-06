@@ -1,6 +1,6 @@
 ---
 title: Sandbox CLI
-description: Every defenseclaw sandbox command and flag for NVIDIA OpenShell sandboxes, with an example for each. Covers setup and doctor, run and connect, the activity feed and asks, undo, review and pull, policy and packs, images, wrappers, and teardown.
+description: "Look up every defenseclaw sandbox command and flag for NVIDIA OpenShell sandboxes, with an example each: setup, run, activity, asks, undo and teardown."
 keywords:
   - defenseclaw sandbox
   - defenseclaw sandbox run
@@ -14,7 +14,7 @@ keywords:
 Every `defenseclaw sandbox` command and flag. For tasks see
 [sandboxes](/docs/sandboxes) and its how-tos. Packs and organization
 limits are in [Sandbox policy](/docs/sandboxes/policy-packs), the egress rules
-in [Sandbox network](/docs/sandboxes/network), and the `openshell:` keys
+in [Sandbox network](/docs/sandboxes/network), and the `sandbox:` keys
 in [Configuration](/docs/reference/configuration#openshell-sandbox-settings).
 On a managed computer the same commands run under your directory group's policy
 ([On a managed computer](#on-a-managed-computer)).
@@ -29,6 +29,7 @@ tree, and a test keeps them in step with it. `defenseclaw sandbox <command>
 | --- | --- |
 | [`sandbox setup`](#sandbox-setup) | One-time setup: OpenShell, bind mounts, telemetry, harnesses, wrappers and images. |
 | [`sandbox doctor`](#sandbox-doctor) | Check that this machine can run sandboxes. |
+| [`sandbox backends`](#sandbox-backends) | List the sandbox backends: installed, supported here, enabled. |
 | [`sandbox image`](#sandbox-image) | Build, list, prune and remove the harness images. |
 | [`sandbox enable`](#sandbox-enable), [`disable`](#sandbox-disable) | Add or remove the shell wrapper that runs a harness command in a sandbox. |
 | [`sandbox teardown`](#sandbox-teardown) | Remove everything DefenseClaw set up for sandboxes. |
@@ -58,10 +59,10 @@ Platform and software requirements are at the end of the page ([Requirements and
   status 3. `setup`, `run`, `image build` and `enable` also stop with status 3
   under WSL2 and as root. On an Intel Mac every command except `teardown` stops
   with status 3. A MicroVM mounts no host folders, so every run on a MicroVM
-  (every Mac) works on a copy.
+  works on a copy.
 - **The daemon does the work.** Commands that create, change or read sandboxes
   call the daemon's [sandbox API](/docs/reference/gateway-api#sandbox-api) on
-  the main API port with the gateway token, while `openshell.enabled` is
+  the main API port with the gateway token, while `sandbox.enabled` is
   `true`. The CLI keeps the terminal, the copy-mode workspace, the image builds
   and the installer. `pack`, `image`, `disable` and `doctor` work without the
   daemon.
@@ -70,7 +71,7 @@ Platform and software requirements are at the end of the page ([Requirements and
   `agy`, `amp`, `cursor-agent`, `devin`), by its
   connector name (`claudecode`, `kiro`, `antigravity`), or by its display name.
   Setup and the
-  image commands default to `openshell.harnesses`, then to Claude Code and Codex;
+  image commands default to `sandbox.harnesses`, then to Claude Code and Codex;
   `image rm` removes only the harnesses you name. OpenCode, Amp, Cursor Agent, and Devin CLI are not available
   yet: their images build, but they never pass the hook check, so
   no sandbox runs them. The
@@ -130,7 +131,7 @@ commands change in these ways. Everything else on this page works as written.
   Changes come back with [`sandbox pull`](#sandbox-pull) `--apply`, or are saved with `--branch` or `--patch-out FILE`.
 - **Setup is the administrator's.** `sandbox setup` is hidden from managed
   help and refuses a managed invocation with the administrator's contact.
-  The administrator turns sandboxes on with `openshell.enabled` and decides how
+  The administrator turns sandboxes on with `sandbox.enabled` and decides how
   OpenShell is provided; in `setup` install mode your daemon installs NVIDIA's
   release into `~/.local` at your first sandbox. The first-use progress line is
   "Installing OpenShell 0.1.9 for your account and starting it (first run only)…".
@@ -187,18 +188,21 @@ installer when you agree (`sudo`, sha256-verified). On Linux it enables
 project-folder bind mounts on your local OpenShell gateway, backing up the
 gateway config so that `teardown` can restore it, and turns OpenShell's
 anonymous usage telemetry off unless you keep it. On a Mac it installs
-OpenShell's Homebrew formula (and `e2fsprogs`, with the same consent) and
-asks instead whether to run sandboxes in OpenShell MicroVMs: yes switches the
-gateway to the MicroVM driver and sets its sandbox identity to your uid and
-gid, in one backed-up change with one restart. It then records the harnesses
+OpenShell's Homebrew formula, checks that Docker Desktop shares your home
+folder, and enables project-folder bind mounts on the Docker driver, the
+default there. It then asks whether to run sandboxes in OpenShell MicroVMs
+instead (**Preview**, default no, and it installs `e2fsprogs` with the same
+consent): yes switches the gateway to the MicroVM driver and sets its sandbox
+identity to your uid and gid, in one backed-up change with one restart. It then records the harnesses
 in `openshell.harnesses`, sets `openshell.enabled: true`, offers the shell
 wrappers and builds the harness images (the first build downloads about
 3 GB). On a Linux host where `/dev/kvm` exists it asks the same MicroVM
 question, with a default of yes only when the kernel lacks Landlock; if the
 host cannot start a MicroVM yet (KVM access, `e2fsprogs`, the driver binary),
-it stops with the way on and installs none of those itself. With OpenShell
-0.1.6, Linux KVM MicroVM sandboxes do not start on per-user or managed
-computers even when setup offers them; see [MicroVMs with KVM on Linux](#microvms-with-kvm-on-linux).
+it stops with the way on and installs none of those itself. MicroVMs on
+Linux are **Preview**. With OpenShell 0.1.6, Linux KVM MicroVM sandboxes do
+not start on per-user or managed computers even when setup offers them; see
+[MicroVMs with KVM on Linux](#microvms-with-kvm-on-linux).
 
 ```bash
 defenseclaw sandbox setup
@@ -209,8 +213,11 @@ defenseclaw sandbox setup --non-interactive --skip-images
 {/* AUTOGEN-BEGIN: sandbox-flags setup */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
-| `--harness` | text, repeatable or comma-separated |  | Harness to set up, added to openshell.harnesses (repeatable; default: openshell.harnesses, else claude and codex). |
-| `--install-openshell` | switch |  | Install OpenShell, or upgrade an older supported release in place, with NVIDIA's pinned, sha256-verified installer (uses sudo on Linux). |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
+| `--discard-recovery` | switch |  | Box only: privately archive a stuck setup journal and print its path; review the current config, then run setup --install. The archive may hold the only earlier version 9 config; the config.yaml.v9.bak backup may be older. |
+| `--harness` | text, repeatable or comma-separated |  | Harness to set up, added to sandbox.harnesses (repeatable; default: sandbox.harnesses, else claude and codex). |
+| `--install` | switch |  | Install the backend, or upgrade an older supported release in place (OpenShell: NVIDIA's pinned, sha256-verified installer, which uses sudo on Linux). |
+| `--install-openshell` | switch |  | Same as --install with the OpenShell backend. |
 | `--no-mounts` | switch |  | Leave bind mounts off (Linux); no Claude Code or Codex sandbox can then start, a --copy run included, and other harnesses run on a copy. |
 | `--no-wrappers` | switch |  | Do not offer the shell wrappers. |
 | `--non-interactive` | switch |  | Never prompt: take the defaults and skip steps that need consent. |
@@ -220,6 +227,15 @@ defenseclaw sandbox setup --non-interactive --skip-images
 | `--wrappers` | switch |  | Make the harness commands run sandboxed without asking. |
 | `-y`, `--yes` | switch |  | Answer every question with its default. |
 {/* AUTOGEN-END: sandbox-flags */}
+
+If you discard an interrupted Box setup, keep the private journal archive at
+the path printed by the command. It can hold the only copy of your earlier
+version 9 config. DefenseClaw retains the archive after setup succeeds so
+you can inspect it; remove it yourself once you no longer need that copy.
+An interrupted archive copy can also leave a file ending in `.partial`.
+After a successful retry, the command lists these private copies. A partial
+copy may contain an earlier config, so inspect it before removing its exact
+path.
 
 ### `sandbox doctor`
 
@@ -243,7 +259,7 @@ to install OpenShell), `openshell_upgrade` (setup would offer to upgrade a
 (the release setup installs), then every check with its id, title, status,
 detail and fix, the OpenShell and Docker versions found, and the compute driver. When a burst of sandbox commands hit the request limit while doctor read the organization policy, that row warns and asks you to run doctor again; it does not report a failed policy;
 the TUI's Setup wizard reads these fields. When sandboxes are on
-(`openshell.enabled: true`), `defenseclaw doctor` shows the same checks in its
+(`sandbox.enabled: true`), `defenseclaw doctor` shows the same checks in its
 Sandbox section; otherwise that section is one skipped row.
 
 ```bash
@@ -255,10 +271,45 @@ defenseclaw sandbox doctor --output json
 {/* AUTOGEN-BEGIN: sandbox-flags doctor */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
+| `--all` | switch |  | Every backend set up on this computer. |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--fix` | switch |  | Apply the fixes doctor can make as your user (asks first). |
 | `--json` | switch |  | Same as --output json. |
 | `-o`, `--output` | text | `text` | Output format: text or json. |
 | `-y`, `--yes` | switch |  | Apply fixes without asking. |
+{/* AUTOGEN-END: sandbox-flags */}
+
+### `sandbox backends`
+
+Lists the sandbox backends this DefenseClaw has (OpenShell and Box Preview):
+whether each is installed, its version and the releases
+DefenseClaw supports, whether this platform runs it (on Windows it says why
+not), whether sandboxes are on with it, and what it can do. It runs only the
+backend's own version command, with OpenShell's upstream telemetry off: no
+daemon, network or container, and it needs no configuration. `--json` prints
+the same as one object with a `backends` list; on a managed computer
+`managed` is `true` and `enabled` is `null`, because your organization sets
+the backend and whether sandboxes are on.
+
+`setup`, `doctor`, `run`, `teardown`, `policy show`, `policy explain`,
+`policy test` and `pack validate` take `--backend NAME` (default:
+`sandbox.backend`, else `openshell`); a name this build does not have exits
+`2`. `doctor --all` and `teardown --all` work on every backend set up on this
+computer. The commands that name a sandbox take no `--backend`. On a managed
+computer your organization's setting decides and the sandbox service refuses
+another backend. `setup --install` installs the backend; `--install-openshell`
+still works and means the same with OpenShell.
+
+```bash
+defenseclaw sandbox backends
+defenseclaw sandbox backends --json
+```
+
+{/* AUTOGEN-BEGIN: sandbox-flags backends */}
+| Flag | Takes | Default | Description |
+| --- | --- | --- | --- |
+| `--json` | switch |  | Same as --output json. |
+| `-o`, `--output` | text | `text` | Output format: text or json. |
 {/* AUTOGEN-END: sandbox-flags */}
 
 ### `sandbox image`
@@ -285,10 +336,10 @@ defenseclaw sandbox image list
 ### `sandbox image build`
 
 Builds and hook-checks the images of the named harnesses, or of
-`openshell.harnesses` (then Claude Code and Codex) when you name none. A
+`sandbox.harnesses` (then Claude Code and Codex) when you name none. A
 current, checked image is kept unless you pass `--force`. The build log is
 written to `<data_dir>/logs/sandbox-image-<harness>.log`. Some builds are
-refused before docker runs: an `openshell.image.harness_versions` pin that is
+refused before docker runs: an `sandbox.openshell.image.harness_versions` pin that is
 not an exact release, a pin with no reviewed hook contract for sandboxes, or a
 docker without BuildKit. Such a refusal says only why. It starts no build and
 keeps the previous build's log. On a MicroVM gateway
@@ -317,7 +368,7 @@ Lists the recorded harness images, newest first. An image removed from Docker
 (with `docker rmi`, say) is not in the table: a note names it, the next run of
 its harness builds the image again, and `sandbox image prune` forgets its
 record. The FOR column says which compute driver an image is for: `MicroVM`
-for the vm driver (a Mac's gateway, or a Linux host with KVM that chose it), `docker` for the docker driver. Images
+for the vm driver (a gateway that chose it), `docker` for the docker driver. Images
 recorded before DefenseClaw built MicroVM images are `docker`. A gateway boots
 only the images for its driver, and when the list can tell which driver that
 is, a note names the images the gateway does not use. The doctor does not
@@ -379,7 +430,7 @@ Removes the images this data directory recorded for the named harnesses,
 current ones included, and forgets their records: the harness image and, on a
 MicroVM (vm) gateway, the run images and aliases made from it. For an image
 already removed from Docker (with `docker rmi`, say) only the record goes. On
-a MicroVM gateway (a Mac, or Linux on the vm driver) it also removes the
+a MicroVM gateway (the vm driver) it also removes the
 MicroVM disks OpenShell prepared from these images
 (about 5 GB each), by the rules of `sandbox image prune`: only
 `sandbox-prepared-rootfs-*` directories of image IDs Docker no longer has, and
@@ -414,7 +465,7 @@ to your shell's rc file (`~/.bashrc`, `~/.zshrc` or `$ZDOTDIR/.zshrc`, or
 `~/.config/fish/config.fish`, which is `$XDG_CONFIG_HOME/fish/config.fish`
 when `XDG_CONFIG_HOME` is set). The block defines a shell function named after
 the command that runs `sandbox run <harness>` with your arguments after `--`.
-The harness is also recorded in `openshell.wrappers`. New shells pick the
+The harness is also recorded in `sandbox.wrappers`. New shells pick the
 block up. To skip the sandbox for one call, run the command with
 `DEFENSECLAW_NO_SANDBOX=1` set. Inside a sandbox the function runs the harness
 directly. The bash and zsh block first drops an alias of the same name (Claude
@@ -469,7 +520,7 @@ ingress profile is never removed. With the images it removes the MicroVM
 disks OpenShell prepared from them, once no sandbox that could boot one is
 left, as `sandbox image prune` does. Teardown restores the OpenShell gateway
 config that setup changed, unless the file changed since. It also removes the
-shell wrappers and sets `openshell.enabled: false`. OpenShell itself stays
+shell wrappers and sets `sandbox.enabled: false`. OpenShell itself stays
 installed. It works without a DefenseClaw config, so it can clean up a
 half-installed host.
 
@@ -508,6 +559,8 @@ defenseclaw sandbox teardown --yes --keep-images
 {/* AUTOGEN-BEGIN: sandbox-flags teardown */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
+| `--all` | switch |  | Every backend set up on this computer. |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--dry-run` | switch |  | Only show what would be removed. |
 | `--keep-images` | switch |  | Keep the harness images. |
 | `-y`, `--yes` | switch |  | Do not ask. |
@@ -641,8 +694,8 @@ the folder is mounted live by default, secret files are masked, `.git/hooks`
 and `.git/config` are read-only, and a snapshot is taken first for `undo`.
 `--copy` works on a copy with secrets held back, and you bring its work back
 with `defenseclaw sandbox pull NAME --apply` (or save it with `--branch`
-or `--patch-out FILE`). On a Mac, or wherever the gateway runs the MicroVM
-driver, every
+or `--patch-out FILE`). Wherever the gateway runs the MicroVM driver
+(an opt-in on a Mac), every
 run works on a copy. Skip-permissions mode is on by default and `--safe` keeps
 the harness's own prompts. The harness gets your terminal. Arguments after `--`
 go to the harness. The step-by-step version is
@@ -658,7 +711,7 @@ go to the harness. The step-by-step version is
 
 #### The run banner
 
-Before the harness takes over the terminal, `run` prints what the sandbox can see and use. The example is from Linux with a live mount; on a Mac the `Project` line says `(copy)` and the `Hidden` and `Protected` lines are absent.
+Before the harness takes over the terminal, `run` prints what the sandbox can see and use. The example is from Linux with a live mount; on a copy the `Project` line says `(copy)` and the `Hidden` and `Protected` lines are absent.
 
 ```text
 Sandbox myapp-7f3a · Claude Code · skip-permissions ON · network: open + blocklist
@@ -711,7 +764,7 @@ except those that only make sense for the first prompt: `--prompt` (OpenCode),
 
 `--prompt TEXT` (or `-p`) runs the harness headless with one prompt. When the
 run ends and nothing is left in the sandbox to bring back or undo, the sandbox
-is deleted. `--keep`, or `openshell.keep_headless: true` in `config.yaml`, keeps
+is deleted. `--keep`, or `sandbox.openshell.keep_headless: true` in `config.yaml`, keeps
 it.
 
 #### End of the session
@@ -734,7 +787,7 @@ Session ended · 57 tool calls (1 blocked: <reason>) · 23 new sites contacted �
   `defenseclaw: the harness exited with N command(s) still running in the sandbox; ended it, so the session's work is final: …`.
 - `run` exits `69` when no hook of the session reached DefenseClaw.
 
-`openshell.workdir.on_exit` (`ask`, `keep` or `undo`) sets what a live mount
+`sandbox.workdir.on_exit` (`ask`, `keep` or `undo`) sets what a live mount
 does at the end without asking.
 
 #### Continue a conversation
@@ -833,7 +886,7 @@ A few rules the flags follow:
   sandbox it created when it ends, by the rules of `--rm`: a mounted
   folder's undo point stays when nobody kept the changes, and a copy whose
   work was not brought back keeps its sandbox. `--keep`, or
-  `openshell.keep_headless: true`, keeps it; `--keep` with `--rm` is
+  `sandbox.openshell.keep_headless: true`, keeps it; `--keep` with `--rm` is
   refused. Interactive sessions, `--detach` runs and a run that resumes this
   folder's sandbox keep theirs.
 - `--llm auto` shares the first model credential it finds for the harness.
@@ -845,9 +898,9 @@ A few rules the flags follow:
   shares only that key, for Amazon Bedrock in `--bedrock-region`. OpenShell
   gives the harness a placeholder that works only against the provider's
   hosts.
-- Without `--llm`, a run takes `openshell.llm` (`auto` unless set). The shell
+- Without `--llm`, a run takes `sandbox.llm` (`auto` unless set). The shell
   wrappers, the TUI and the macOS app pass no `--llm`, so that key is how the
-  runs they start share a chosen credential. A provider in `openshell.llm`
+  runs they start share a chosen credential. A provider in `sandbox.llm`
   that the harness has no profile for gives way to `auto`, and the run says
   so (a harness that shares no model credential at all, such as Kiro CLI,
   takes `auto` without a note); one whose key is not set refuses the run, naming the key. With `--llm none`, or when nothing is found, you log in inside the
@@ -890,18 +943,18 @@ A few rules the flags follow:
   `sandbox policy explain` shows the outcome before you run. A flag the
   organization lowers, `--cpu` and `--memory` included, is confirmed before
   anything is created; answering no creates nothing. When the organization
-  puts the folder on a copy (`openshell.admin.require_copy_for`, or a
+  puts the folder on a copy (`sandbox.admin.require_copy_for`, or a
   required pack that works on copies), `run` says so before it copies.
 - In a safe run (`--safe`, or a policy that keeps the prompts), harness
   arguments that would turn the prompts off are dropped with a warning that
   names the organization when the policy is its.
 - A folder that can't be mounted live (a linked git worktree, a git
   directory outside it) runs on a copy, with one line saying why.
-- A copy larger than `openshell.workdir.max_upload_mb` (500 MB by default)
+- A copy larger than `sandbox.workdir.max_upload_mb` (500 MB by default)
   is refused before a sandbox exists, and the refusal names the setting; on
-  a Mac it also says that a copy is the only way the project runs there.
+  the MicroVM driver it also says that a copy is the only way the project runs there.
 - On a gateway whose compute driver mounts no host folders (the MicroVM
-  driver, which every Mac runs), `--context` is refused before anything is copied, `--no-snapshot`
+  driver, an opt-in on a Mac), `--context` is refused before anything is copied, `--no-snapshot`
   is said not to apply, and `--cpu` and `--memory` are said to have no
   effect: every MicroVM gets the gateway's `vcpus` and `mem_mib`, so an
   organization's limit on the flags is not applied to them. The first start
@@ -916,6 +969,7 @@ A few rules the flags follow:
 {/* AUTOGEN-BEGIN: sandbox-flags run */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--bedrock-region` | text |  | Amazon Bedrock region for --llm bedrock (default `$AWS_REGION`, then `$AWS_DEFAULT_REGION`, then us-east-1). |
 | `--context` | text, repeatable |  | Extra folder mounted read-only (repeatable; mount mode only). |
 | `--copy` | switch |  | Work on a copy of the folder with secrets held back; bring changes back with pull --apply (or --branch or --patch-out FILE). |
@@ -926,7 +980,7 @@ A few rules the flags follow:
 | `--github-write` | switch |  | Bind your GitHub token (GH_TOKEN or GITHUB_TOKEN) to api.github.com so gh can call the GitHub API (for example to open pull requests) with everything the token may do; git push over HTTPS is not covered. |
 | `--host-port` | port, repeatable or comma-separated |  | Open this localhost port on your machine to the sandbox (repeatable). |
 | `--keep` | switch |  | Keep the sandbox of a headless run (--prompt), which is otherwise deleted at its end when nothing is left in it to bring back or undo. |
-| `--llm` | text |  | Model credential to share: auto, none, anthropic, claude-oauth, openai, bedrock or gemini (default: openshell.llm, which is auto unless set). |
+| `--llm` | text |  | Model credential to share: auto, none, anthropic, claude-oauth, openai, bedrock or gemini (default: sandbox.llm, which is auto unless set). |
 | `--memory` | text |  | Memory limit, for example 4Gi. |
 | `--name` | text |  | Sandbox name, at most 19 lowercase letters, digits and '-' (default `<folder>-<random>`). |
 | `--new` | switch |  | Start a new sandbox even when one already holds this folder. |
@@ -1165,7 +1219,7 @@ defenseclaw sandbox stop myapp-7f3a
 
 ### `sandbox start`
 
-Starts a stopped sandbox as a new session. OpenShell 0.1.5 refuses `--end-vm` for a MicroVM whose workload completed or failed while its VM still runs: the start fails with Conflict ([A sandbox is in OpenShell's error state](/docs/sandboxes/guide#a-sandbox-is-in-openshells-error-state)). A mounted project gets a fresh
+Starts a stopped sandbox as a new session. An older OpenShell refuses `--end-vm` for a MicroVM whose workload completed or failed while its VM still runs: the start fails with Conflict ([A sandbox is in OpenShell's error state](/docs/sandboxes/troubleshooting#a-sandbox-is-in-openshells-error-state)). A mounted project gets a fresh
 snapshot only when nothing would be lost: there is no snapshot yet, the last
 one was undone, or the folder hasn't changed since it. If an earlier
 session's changes are still in the folder, the old snapshot is kept, so
@@ -1356,7 +1410,7 @@ defenseclaw sandbox approvals --sandbox myapp-7f3a --watch
 Approves an ask. The approval opens a direct OpenShell rule for the
 destination. It is applied at the sandbox's next quiet moment, because every
 OpenShell policy change closes the sandbox's open connections. `--always`
-also saves the hosts to `openshell.egress.unblocked` for future sandboxes.
+also saves the hosts to `sandbox.egress.unblocked` for future sandboxes.
 
 On a managed computer with `allow_unblock: false`, an approval lasts for the
 session only and `approve --always` is refused, even when `user_approvals` is
@@ -1368,8 +1422,8 @@ machine, a destination on your private network (a private address, an
 intranet name such as `*.corp`, or a name that resolves to a private
 address), or an ask with allowed IP addresses (`allowed_ips`). Those open for
 one sandbox only, so approve them without `--always`; to open a private
-destination for every sandbox, add it to `openshell.egress.allow`. For a port that future sandboxes need, pass `--host-port` to `run`
-or add it to `openshell.mcp.host_ports`.
+destination for every sandbox, add it to `sandbox.egress.allow`. For a port that future sandboxes need, pass `--host-port` to `run`
+or add it to `sandbox.mcp.host_ports`.
 
 ```bash
 defenseclaw sandbox approve myapp-7f3a ap_5f2c9a1e7b3d4c60
@@ -1385,7 +1439,7 @@ defenseclaw sandbox approve myapp-7f3a ap_5f2c9a1e7b3d4c60 --always --reason "te
 
 ### `sandbox reject`
 
-Rejects an ask. `--always` also adds the hosts to `openshell.egress.block`.
+Rejects an ask. `--always` also adds the hosts to `sandbox.egress.block`.
 
 ```bash
 defenseclaw sandbox reject myapp-7f3a ap_5f2c9a1e7b3d4c60 --reason "not needed"
@@ -1401,7 +1455,7 @@ defenseclaw sandbox reject myapp-7f3a ap_5f2c9a1e7b3d4c60 --reason "not needed"
 ### `sandbox unblock`
 
 Lifts an egress block for one sandbox (`--sandbox NAME`) or for every sandbox
-(`--always`, saved to `openshell.egress.unblocked`). With `--always`,
+(`--always`, saved to `sandbox.egress.unblocked`). With `--always`,
 `--sandbox NAME` names the sandbox whose policy checks the unblock. On a managed
 computer your organization's gateway keeps an `--always` unblock through one of
 your sandboxes: with several, name one. Only blocks from the blocklist feed or
@@ -1409,7 +1463,7 @@ the profile's default can be lifted: IP addresses under `open`, and hosts off
 the allowlist under `balanced`. Your own block list (remove an entry with
 [`sandbox policy block --remove`](#sandbox-policy-block)), private networks,
 this machine and your organization's lists cannot be unblocked, and neither can
-anything under `strict`. With `openshell.admin.allow_unblock: false`, nothing can
+anything under `strict`. With `sandbox.admin.allow_unblock: false`, nothing can
 be unblocked ([decision order](/docs/sandboxes/network)).
 A managed `unblock HOST --sandbox NAME` without `--always` lasts only for that
 sandbox's current session.
@@ -1462,7 +1516,7 @@ The pack's `workspace.review` list adds paths of its own; `sandbox pack show bal
 
 #### Copy-mode review
 
-For a copy-mode sandbox (every sandbox on a Mac) `review` previews what
+For a copy-mode sandbox (every sandbox on the MicroVM driver) `review` previews what
 `sandbox pull` would bring back, the same review and the changed files, and
 applies nothing; a stopped sandbox is started to read its work and stopped
 again. The review's flags and findings show, and `--diff` prints the diff
@@ -1492,7 +1546,7 @@ session's own state is kept in a commit, and the command `undo` prints
 (`git -C FOLDER checkout COMMIT -- .`) brings its files back. Files git
 ignores have no copy in the undo point: undo deletes what the session wrote
 to Python bytecode caches and names the rest, unless
-`openshell.workdir.undo_ignored` has the undo point keep a copy of
+`sandbox.workdir.undo_ignored` has the undo point keep a copy of
 dependency directories such as `node_modules` and `.venv`, which undo then
 restores as the session found them.
 
@@ -1581,7 +1635,7 @@ changed since its last pull read it (the pull, the session's end or the
 `stop` that stopped it saw its copy in that state, and it has not run since)
 is not started. That pull is made again, with its changes and review
 measured anew (`fix-tests's copy has not changed since its last pull at
-14:03; using that pull instead of starting it`). On a Mac this saves booting
+14:03; using that pull instead of starting it`). On the MicroVM driver this saves booting
 the MicroVM. If a session started the sandbox while that pull ran, the pull ends with
 `<name> keeps running: another command started it during this pull` and the
 command that stops it.
@@ -1679,8 +1733,8 @@ ran:
 
 ### `sandbox policy`
 
-The effective sandbox policy combines the pack, your `openshell` keys, the run
-flags, and the organization's `openshell.admin` limits. See
+The effective sandbox policy combines the pack, your `sandbox` keys, the run
+flags, and the organization's `sandbox.admin` limits. See
 [How the effective policy is computed](/docs/sandboxes/policy-packs).
 
 ```bash
@@ -1710,20 +1764,35 @@ Shows the effective policy of one sandbox (`--sandbox`), or the policy a
 its digest, the profile, network and approvals modes, the organization
 policy, the main settings, and any setting a limit refused.
 
+`--rendered --sandbox NAME` prints the policy the backend enforces for that
+sandbox now, in the backend's own format (for OpenShell, its policy YAML), as
+the daemon reads it from the backend: every approval and host-port change the
+backend applied since the sandbox started is in it. An unblock is not: it
+lifts DefenseClaw's own egress refusal and leaves the backend's policy as it
+is. Anything the backend holds that its file format has no key for shows as a
+`# not shown` comment line before the file, by field name only. `--json`
+wraps it as `backend`, `sandbox`, `source` (`live`) and `files` (each with
+`name`, `format`, `content` and, when there is any, `unshown`). It needs
+`--sandbox`, because host ports, mounts and the run-as user exist only per
+sandbox.
+
 ```bash
 defenseclaw sandbox policy show
 defenseclaw sandbox policy show --harness codex --profile balanced --copy
+defenseclaw sandbox policy show --rendered --sandbox dc-claude-app-1a2b
 ```
 
 {/* AUTOGEN-BEGIN: sandbox-flags policy show */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--copy` | switch |  | Resolve for a copy-mode run. |
 | `--harness` | text |  | Resolve for this harness. |
 | `--json` | switch |  | Same as --output json. |
 | `-o`, `--output` | text | `text` | Output format: text or json. |
 | `--pack` | text |  | Resolve with this pack. |
 | `--profile` | text |  | Resolve with this profile. |
+| `--rendered` | switch |  | Print the backend-native policy the sandbox runs with now, as the backend holds it (needs --sandbox). |
 | `--safe` | switch |  | Resolve for a --safe run. |
 | `--sandbox` | text |  | The policy of this sandbox. |
 | `--unmask` | text, repeatable |  | Resolve with these --unmask globs. |
@@ -1758,6 +1827,7 @@ defenseclaw sandbox policy explain --sandbox myapp-7f3a --output json
 {/* AUTOGEN-BEGIN: sandbox-flags policy explain */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--copy` | switch |  | Resolve for a copy-mode run. |
 | `--harness` | text |  | Resolve for this harness. |
 | `--json` | switch |  | Same as --output json. |
@@ -1821,7 +1891,7 @@ asks the same decider the egress proxy uses.
 - On a managed computer, without `--sandbox`, the daemon tests your own policy for
   a new run in this folder. `--harness` selects the agent. `--pack` and
   `--profile` are refused, and with `--sandbox` omit all three
-  ([managed policy tests](/docs/enterprise/sandboxes#what-users-see)).
+  ([managed policy tests](/docs/enterprise/sandboxes/what-users-see#doctor-and-policy-test)).
 - `--binary` names the program in the report. The proxy decides by destination.
 - `--fixture FILE` checks a YAML or JSON list of `{host, port, binary, expect:
   allow|block, rule}` (`port` and `rule` optional; `rule` pins the deciding
@@ -1837,6 +1907,7 @@ defenseclaw sandbox policy test --pack ~/.defenseclaw/policies/sandbox/myapp/pac
 {/* AUTOGEN-BEGIN: sandbox-flags policy test */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--binary` | text |  | The program that connects (shown in the report). |
 | `--fixture` | text |  | Check every destination of this YAML or JSON list; exit 1 on a mismatch. |
 | `--harness` | text |  | Resolve for this harness. |
@@ -1858,12 +1929,12 @@ gateway. The decision must fit the selected sandbox's policy. Use
 
 On a per-user computer, this command behaves as follows.
 
-Adds host patterns to `openshell.egress.allow` in `config.yaml`, and refuses
+Adds host patterns to `sandbox.egress.allow` in `config.yaml`, and refuses
 patterns that cover every host or a whole top-level domain. Allow entries
 matter under the `balanced` profile, which reaches only allowed hosts. Under
 `strict`, a direct connection to an allowed host is approved without asking.
 The daemon applies the change to running sandboxes within a few seconds.
-Under your organization's `openshell.admin` limits the command refuses an
+Under your organization's `sandbox.admin` limits the command refuses an
 entry, names the limit, and changes nothing: every entry when
 `allow_unblock` is `false` (your own allow entries would be ignored), and a
 host on `egress_block` (or a subdomain of a host name there) or outside
@@ -1876,7 +1947,7 @@ defenseclaw sandbox policy allow artifacts.example.com "*.docs.example.com"
 {/* AUTOGEN-BEGIN: sandbox-flags policy allow */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
-| `--remove` | switch |  | Remove the hosts from openshell.egress.allow instead. |
+| `--remove` | switch |  | Remove the hosts from sandbox.egress.allow instead. |
 | `--sandbox` | text |  | On a managed computer, use this sandbox's policy to check the decision. |
 {/* AUTOGEN-END: sandbox-flags */}
 
@@ -1888,7 +1959,7 @@ patterns and `--remove` are unavailable in managed mode.
 
 On a per-user computer, this command behaves as follows.
 
-Adds host patterns to `openshell.egress.block` in `config.yaml`. A host on the
+Adds host patterns to `sandbox.egress.block` in `config.yaml`. A host on the
 block list can't be unblocked; remove the entry to reach it again with
 `--remove`, which takes entries as written (`sandbox policy allow --remove`
 does the same for the allow list).
@@ -1901,7 +1972,7 @@ defenseclaw sandbox policy block --remove files.example.net
 {/* AUTOGEN-BEGIN: sandbox-flags policy block */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
-| `--remove` | switch |  | Remove the hosts from openshell.egress.block instead. |
+| `--remove` | switch |  | Remove the hosts from sandbox.egress.block instead. |
 | `--sandbox` | text |  | On a managed computer, use this sandbox's policy to check the decision. |
 {/* AUTOGEN-END: sandbox-flags */}
 
@@ -1927,7 +1998,7 @@ defenseclaw sandbox pack list
 
 ### `sandbox pack list`
 
-Lists the built-in packs and the custom packs under `openshell.pack_dir`, with
+Lists the built-in packs and the custom packs under `sandbox.pack_dir`, with
 their profile and `sha256` digest. A custom pack that fails to load shows why.
 
 ```bash
@@ -1944,8 +2015,8 @@ defenseclaw sandbox pack list
 ### `sandbox pack show`
 
 Prints a pack, normalized, with its source and digest. The digest is the one
-`openshell.admin.required_pack_digest` pins. It takes the same references as
-`openshell.pack`: a built-in name, a custom pack name, or an absolute path.
+`sandbox.admin.required_pack_digest` pins. It takes the same references as
+`sandbox.pack`: a built-in name, a custom pack name, or an absolute path.
 For a pack that extends another, it names each pack of the chain with its
 source and digest, and prints the merged settings.
 
@@ -1966,14 +2037,16 @@ defenseclaw sandbox pack show ~/.defenseclaw/policies/sandbox/team-web
 Loads a custom pack file strictly, with the same checks a run applies, and
 prints its name, profile, digest, and the packs it extends. It takes an
 absolute path (or one starting with `~/`) to a `pack.yaml` or its directory;
-a custom pack it extends is looked up in `openshell.pack_dir`.
+a custom pack it extends is looked up in `sandbox.pack_dir`.
 
 ```bash
 defenseclaw sandbox pack validate ~/.defenseclaw/policies/sandbox/team-web/pack.yaml
 ```
 
 {/* AUTOGEN-BEGIN: sandbox-flags pack validate */}
-This command has no flags.
+| Flag | Takes | Default | Description |
+| --- | --- | --- | --- |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 {/* AUTOGEN-END: sandbox-flags */}
 
 ## Secrets
@@ -2141,7 +2214,7 @@ defenseclaw sandbox vault remove STRIPE_API_KEY --yes
 
 ## Requirements and platform facts
 
-What a machine needs before `defenseclaw sandbox setup` can finish, and the facts that differ between the Docker driver on Linux and the MicroVM driver on a Mac. `sandbox doctor` checks all of it.
+What a machine needs before `defenseclaw sandbox setup` can finish, and the facts that differ between the Docker driver (the default on Linux and on a Mac) and the opt-in MicroVM driver. `sandbox doctor` checks all of it.
 
 ### Linux
 
@@ -2162,9 +2235,9 @@ sudo loginctl enable-linger $USER
 
 ### MicroVMs with KVM on Linux
 
-On a Linux host with KVM, OpenShell's MicroVM driver (`vm`) is intended to run each sandbox as a small virtual machine with a Linux kernel of its own, as it does on a Mac. The Docker driver stays the default. A MicroVM can supply Landlock when the host kernel lacks it. `sandbox setup` offers the switch on a host where `/dev/kvm` exists, and the answer defaults to yes only when Landlock is missing.
+On a Linux host with KVM, OpenShell's MicroVM driver (`vm`) runs each sandbox as a small virtual machine with a Linux kernel of its own, as it does on a Mac. It is **Preview** on Linux. The Docker driver stays the default. A MicroVM can supply Landlock when the host kernel lacks it. `sandbox setup` offers the switch on a host where `/dev/kvm` exists, and the answer defaults to yes only when Landlock is missing.
 
-With OpenShell 0.1.6, Linux KVM MicroVM sandboxes do not start on per-user or managed computers, even if setup selects the driver. Until a fixed OpenShell release is supported, use Docker on a host with Landlock ABI 3 or newer. On a per-user computer, run `defenseclaw sandbox setup` and answer no to MicroVMs. On a managed computer, ask your administrator to set `enterprise.openshell.driver: docker` and run `ensure`; `driver_fallback: docker` does not cover this refusal. See [the Linux sandbox guide](/docs/sandboxes/linux#run-sandboxes-in-microvms-with-kvm).
+With OpenShell 0.1.6, Linux KVM MicroVM sandboxes do not start on per-user or managed computers, even if setup selects the driver. Upgrade OpenShell with `defenseclaw sandbox setup --install-openshell` (setup installs 0.1.9), or use the Docker driver, which needs a host with Landlock ABI 3 or newer. On a per-user computer, run `defenseclaw sandbox setup` and answer no to MicroVMs. On a managed computer, ask your administrator to set `enterprise.openshell.driver: docker` and run `ensure`; `driver_fallback: docker` does not cover this refusal. See [the Linux sandbox guide](/docs/sandboxes/linux#run-sandboxes-in-microvms-with-kvm).
 
 | Needs | Details |
 | --- | --- |
@@ -2175,11 +2248,11 @@ With OpenShell 0.1.6, Linux KVM MicroVM sandboxes do not start on per-user or ma
 
 Setup installs none of this. KVM access and `e2fsprogs` need an administrator and the driver is a download you verify, so setup stops with the way on and asks you to run it again.
 
-With the MicroVM driver, every run works on a copy, `--context` is refused, `--cpu` and `--memory` have no effect, and the first start of an image prepares a disk of about 5 GB, which takes about a minute. [Sandboxes](/docs/sandboxes) compares the drivers. On a managed computer the organization chooses the driver, and a sandbox that starts where KVM does not work falls back to Docker under the same policy unless the organization requires MicroVMs: [the docker fallback](/docs/enterprise/sandboxes#the-docker-fallback).
+With the MicroVM driver, every run works on a copy, `--context` is refused, `--cpu` and `--memory` have no effect, and the first start of an image prepares a disk of about 5 GB, which takes a while. [Sandboxes](/docs/sandboxes) compares the drivers. On a managed computer the organization chooses the driver, and a sandbox that starts where KVM does not work falls back to Docker under the same policy unless the organization requires MicroVMs: [the docker fallback](/docs/enterprise/sandboxes#the-docker-fallback).
 
 ### One OpenShell gateway per machine (Linux)
 
-OpenShell's packaged gateway listens on the fixed port `127.0.0.1:17670` and runs as the `openshell-gateway` user service of the account that started it. A machine runs one gateway, so only that account can run sandboxes. In a second account, `sandbox setup` and `sandbox doctor` say that the port is held by another account's process, and setup installs and starts nothing. There is no per-account port setting: `openshell.gateway_port` is not a key (the config is refused with it), and an administrator's `enterprise.openshell.gateway_port` applies to managed computers only.
+OpenShell's packaged gateway listens on the fixed port `127.0.0.1:17670` and runs as the `openshell-gateway` user service of the account that started it. A machine runs one gateway, so only that account can run sandboxes. In a second account, `sandbox setup` and `sandbox doctor` say that the port is held by another account's process, and setup installs and starts nothing. There is no per-account port setting: `openshell.gateway_port` is not a key (the config is refused with it), and an administrator's `enterprise.sandbox.openshell.gateway_port` applies to managed computers only.
 
 To hand sandboxes to another account, stop the gateway in the account that runs it, then run `defenseclaw sandbox setup` in the other one. `disable --now` also keeps the gateway from starting again at the next login:
 
@@ -2197,13 +2270,13 @@ Membership in the `docker` group is root-equivalent on the machine. Every accoun
 
 | You need | Details |
 | --- | --- |
-| A Mac with Apple silicon | The MicroVM driver runs on Apple silicon only. On an Intel Mac sandboxes are refused. If you run the Intel build of DefenseClaw under Rosetta, install the arm64 build. |
+| A Mac with Apple silicon | Sandboxes run on Apple silicon only. On an Intel Mac they are refused. If you run the Intel build of DefenseClaw under Rosetta, install the arm64 build. |
 | DefenseClaw | Installed and initialized ([quickstart](/docs/get-started/quickstart)), with the daemon running. The [macOS app](/docs/macos-app) starts it for you. Run everything as your own user. |
 | [Homebrew](https://brew.sh) | OpenShell installs from NVIDIA's `nvidia/openshell` formula and its gateway runs as a Homebrew service. NVIDIA's installer runs Homebrew as you, without `sudo`, so your account must be able to write to Homebrew's folders ([another account's Homebrew](#a-homebrew-that-belongs-to-another-account)). |
 | Xcode or the Command Line Tools | Current for your macOS release. Homebrew may build the formula from source and checks them first ([developer tools](#developer-tools)). |
-| `e2fsprogs` | The MicroVM driver formats each MicroVM's disks with its `mke2fs` and `debugfs`. Setup offers to install it with Homebrew. The driver looks only in the Homebrew kegs under `/opt/homebrew` and `/usr/local`. |
-| Docker Desktop, running | DefenseClaw builds the harness images in Docker, and the MicroVM driver reads them from it. Start it once on your own account first ([first start](#docker-desktops-first-start)). |
-| Disk | At least 5 GiB free for Docker, 10 GiB recommended. The first image build downloads about 3 GB. A MicroVM image's first start uses about 12 GiB of free host space while it prepares its disk (the VM volume needs at least 13 GiB free, 24 GiB recommended). The driver then keeps a disk of about 5 GB per image it has started. |
+| Docker Desktop 29.8 or newer, running | The Docker driver, the default, runs sandboxes on it. Turn on host networking and file sharing of your home folder; setup checks both. DefenseClaw also builds the harness images in Docker, and the MicroVM driver reads them from it. Start it once on your own account first ([first start](#docker-desktops-first-start)). |
+| `e2fsprogs` (MicroVM driver only, **Preview**) | The MicroVM driver formats each MicroVM's disks with its `mke2fs` and `debugfs`. Setup offers to install it with Homebrew. The driver looks only in the Homebrew kegs under `/opt/homebrew` and `/usr/local`. |
+| Disk | At least 5 GiB free for Docker, 10 GiB recommended. The first image build downloads about 3 GB. On the MicroVM driver, an image's first start uses about 12 GiB of free host space while it prepares its disk (the VM volume needs at least 13 GiB free, 24 GiB recommended). The driver then keeps a disk of about 5 GB per image it has started. |
 
 On a Mac your organization manages with a standalone enterprise install, an administrator provides OpenShell and `e2fsprogs`, and the managed setup mode needs no Homebrew on your account: [Sandboxes on managed computers](/docs/enterprise/sandboxes).
 
@@ -2228,26 +2301,28 @@ Setup checks `Library/Taps` and `Cellar` under the Homebrew prefix before it run
   → ask admin (or an administrator) to make /opt/homebrew writable for you, or use a Homebrew of your own (…)
 ```
 
-Either have the owner give you write access, or install a Homebrew of your own in your home directory, put it first on `PATH` with `eval "$(~/homebrew/bin/brew shellenv)"`, and run setup again. A Homebrew of your own works with three differences. The install plan passes `OPENSHELL_LOCAL_TLS_DIR=<prefix>/var/openshell/tls` to NVIDIA's installer. Homebrew has no prebuilt packages for such a prefix, so it may build for many minutes. And the driver never finds an `e2fsprogs` installed there, so setup stops and asks an administrator to run `brew install e2fsprogs` with a Homebrew under `/opt/homebrew` or `/usr/local`. When the OpenShell CLI is outside `/usr/bin`, `/usr/local/bin` and `/opt/homebrew/bin`, setup records its path as `openshell.binary` in `~/.defenseclaw/config.yaml`.
+Either have the owner give you write access, or install a Homebrew of your own in your home directory, put it first on `PATH` with `eval "$(~/homebrew/bin/brew shellenv)"`, and run setup again. A Homebrew of your own works with three differences. The install plan passes `OPENSHELL_LOCAL_TLS_DIR=<prefix>/var/openshell/tls` to NVIDIA's installer. Homebrew has no prebuilt packages for such a prefix, so it may build for many minutes. And the driver never finds an `e2fsprogs` installed there, so setup stops and asks an administrator to run `brew install e2fsprogs` with a Homebrew under `/opt/homebrew` or `/usr/local`. When the OpenShell CLI is outside `/usr/bin`, `/usr/local/bin` and `/opt/homebrew/bin`, setup records its path as `sandbox.openshell.binary` in `~/.defenseclaw/config.yaml`.
 
-### MicroVM facts on a Mac
+### MicroVM driver on a Mac (Preview)
+
+The Docker driver is the default on a Mac. These facts apply only after you answer yes to the MicroVM question in `sandbox setup`.
 
 | Topic | What to know |
 | --- | --- |
 | Resources | Every MicroVM on the gateway gets the same vCPUs, memory and disk, set under `[openshell.drivers.vm]` in the gateway's `gateway.toml` (`/opt/homebrew/var/openshell/gateway.toml` for the Homebrew service, unless `~/.config/openshell/gateway.toml` exists). `--cpu` and `--memory` have no effect. The doctor warns when the disk for changes is under 8 GiB. |
-| The sandbox user | DefenseClaw prepares the image and policy for your uid and gid. OpenShell can refuse creation when its resolved VM workload identity differs (observed with OpenShell 0.1.5 resolving `1000:1000` for a Mac user with uid 509). The create error names both identities; `openshell sandbox get NAME` shows `WorkloadIdentity` if the sandbox remains. A ready doctor does not prove that a MicroVM can be created. Changing only the policy's uid is not a safe repair for an image prepared for your uid. |
+| The sandbox user | DefenseClaw prepares the image and policy for your uid and gid. OpenShell can refuse creation when its resolved VM workload identity differs. The create error names both identities; `openshell sandbox get NAME` shows `WorkloadIdentity` if the sandbox remains. A ready doctor does not prove that a MicroVM can be created. Changing only the policy's uid is not a safe repair for an image prepared for your uid. |
 | Disk use | About 5 GB per image the driver has started, in `~/.local/state/openshell/vm-driver`. `defenseclaw sandbox image prune` and `image rm` remove unused images and their disks. |
 | Per-run settings | Claude Code and Codex settings are baked, root-owned and read-only, into a small run image for each sandbox. A run with other `--env`, credentials or model provider prepares another disk. |
 | Stopping | Save or sync accessible work first, then `defenseclaw sandbox stop NAME` on a running MicroVM; it requests a disk sync before the stop; a failed sync may lose changes since the last successful one. A gateway restart stops every MicroVM on it, so setup asks before it restarts a gateway with sandboxes running. |
 | Disk full | The live session checks overlay use every two minutes and warns once if a check finds at least 90% use. A rapidly filling disk can reach full before that check; the warning cannot prevent a write from failing. Run `defenseclaw sandbox status NAME` for a current check or `defenseclaw sandbox exec NAME -- df -h /` to inspect space in the guest. If it fills, free space in the guest, then run `defenseclaw sandbox pull NAME --apply` (or `--branch` or `--patch-out FILE`) and confirm the project, branch or patch file contains the work before stopping it. |
 
-Limits on a Mac: there is no live mount and no pre-session snapshot, `sandbox undo` reverts the last `pull --apply`, `--context` is refused, the copy has no Git LFS, and OpenShell calls the driver experimental. A harness runs only after its image proves its hooks fire in a MicroVM ([which agents run](/docs/sandboxes)).
+Limits of the MicroVM driver: there is no live mount and no pre-session snapshot, `sandbox undo` reverts the last `pull --apply`, `--context` is refused, the copy has no Git LFS, and OpenShell calls the driver experimental. A harness runs only after its image proves its hooks fire in a MicroVM ([which agents run](/docs/sandboxes)).
 
 ### One OpenShell gateway per Mac
 
-OpenShell's gateway listens on the fixed port `127.0.0.1:17670` and runs as the Homebrew service of the account that started it. A Mac runs one gateway, so only that account can run sandboxes. In a second account, `defenseclaw sandbox doctor` says that the port is held by another account's process, skips the checks that follow from it, and setup installs and starts nothing. There is no per-account port setting: `openshell.gateway_port` is not a key (the config is refused with it), and an administrator's `enterprise.openshell.gateway_port` applies to managed computers only.
+OpenShell's gateway listens on the fixed port `127.0.0.1:17670` and runs as the Homebrew service of the account that started it. A Mac runs one gateway, so only that account can run sandboxes. In a second account, `defenseclaw sandbox doctor` says that the port is held by another account's process, skips the checks that follow from it, and setup installs and starts nothing. There is no per-account port setting: `openshell.gateway_port` is not a key (the config is refused with it), and an administrator's `enterprise.sandbox.openshell.gateway_port` applies to managed computers only.
 
-To hand sandboxes to another account, stop the gateway in the account that runs it, then run `defenseclaw sandbox setup` in the other one (add `--install-openshell` if OpenShell is not installed there). Several users on one machine are tracked upstream in [NVIDIA/OpenShell#4273](https://github.com/NVIDIA/OpenShell/issues/4273).
+To hand sandboxes to another account, stop the gateway in the account that runs it, then run `defenseclaw sandbox setup` in the other one (add `--install` if OpenShell is not installed there). Several users on one machine are tracked upstream in [NVIDIA/OpenShell#4273](https://github.com/NVIDIA/OpenShell/issues/4273).
 
 ```bash
 brew services stop nvidia/openshell/openshell
@@ -2258,7 +2333,7 @@ brew services stop nvidia/openshell/openshell
 The sandbox commands, policy file, network rules and telemetry.
 
 <Cards>
-  <Card title="Sandbox policy" href="/docs/sandboxes/policy-packs" description="Reference for sandbox policy packs, the pack file keys, how the effective policy is computed, repository policy and every openshell.admin limit." />
+  <Card title="Sandbox policy" href="/docs/sandboxes/policy-packs" description="Reference for sandbox policy packs, the pack file keys, how the effective policy is computed, repository policy and every sandbox.admin limit." />
   <Card title="Sandbox network" href="/docs/sandboxes/network" description="How the egress proxy decides each site a sandbox contacts, the open, balanced and strict profiles, the lists you control, large uploads and what the agent is told." />
   <Card title="Sandbox telemetry" href="/docs/observability/sandbox-telemetry" description="The records, attributes, health codes and metrics DefenseClaw writes for OpenShell sandboxes, and how to reconstruct a session from them." />
 </Cards>

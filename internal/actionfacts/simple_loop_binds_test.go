@@ -21,7 +21,8 @@ func TestSimpleCommandsReadLoopVariableWords(t *testing.T) {
 	// hereStringRows are the rows whose read of a here-string word binds the
 	// variable for certain.
 	hereStringRows := map[string]bool{"read from a here-string": true, "read with -r": true,
-		"read declared as a function after the loop": true, "read of a here-string outside a loop": true}
+		"read declared as a function after the loop": true, "read of a here-string outside a loop": true,
+		"read of a here-string when the action spells IFS": true}
 	const state = "sed -i x '/r/home/.defenseclaw/config.yaml'"
 	const other = "sed -i x '/r/other/.defenseclaw/config.yaml'"
 	for _, row := range []struct {
@@ -103,7 +104,10 @@ func TestSimpleCommandsReadLoopVariableWords(t *testing.T) {
 		{"read in a function declared before a later declaration", "f() { for u in home; do read u <<< other; sed -i x /r/$u/.defenseclaw/config.yaml; done; }; read() { :; }; f", []string{state}, nil},
 		// read of a here-string gives the name its word (the default IFS, the builtin).
 		{"read of a here-string outside a loop", "read u <<< other; sed -i x /r/$u/.defenseclaw/config.yaml", []string{other}, nil},
-		{"read of a here-string when the action spells IFS", "IFS=x; read u <<< other; sed -i x /r/$u/.defenseclaw/config.yaml", nil, []string{other}},
+		// Read in full, the script may run the read with the default IFS or
+		// with x: the word is other in each.
+		{"read of a here-string when the action spells IFS", "IFS=x; read u <<< other; sed -i x /r/$u/.defenseclaw/config.yaml", []string{other}, nil},
+		{"read of a here-string after an IFS the walk cannot read", "IFS=$X; read u <<< other; sed -i x /r/$u/.defenseclaw/config.yaml", nil, []string{other}},
 		{"read of a here-string shadowed by a function", "read() { :; }; read u <<< other; sed -i x /r/$u/.defenseclaw/config.yaml", nil, []string{other}},
 		{"select reads the words of its list", "select u in $USER; do sed -i x /r/$u/.defenseclaw/config.yaml; break; done", []string{state}, nil},
 		{"after the loop", "for u in home; do :; done; sed -i x /r/$u/.defenseclaw/config.yaml", nil, []string{state}},
@@ -112,6 +116,10 @@ func TestSimpleCommandsReadLoopVariableWords(t *testing.T) {
 			input := Input{Tool: "Bash", Command: row.command, ActiveHome: "/r/home", CWD: "/r/home/proj"}
 			var got []string
 			for _, simple := range SimpleCommands(input, Analyze(input)) {
+				if simple.EvaluationFailure == EvaluationFailureUnresolvedBody {
+					// The unmodeled-binding marker (unmodeled_bindings.go).
+					continue
+				}
 				if simple.EvaluationFailure != "" {
 					t.Fatalf("evaluation failure %q for %s", simple.EvaluationFailure, row.command)
 				}
@@ -215,7 +223,8 @@ func TestSimpleCommandsReadLoopIFSReachingTheRead(t *testing.T) {
 		{"assigned by a function called before", "f() { IFS=x; }; f; " + read, true, false},
 		{"assigned in a branch", "if test -f /x; then IFS=x; fi; " + read, true, true},
 		{"emptied for the read", "IFS=y; echo homex | while IFS= read -r d; do " + write + "; done", false, true},
-		{"set for the read", "echo homex | while IFS=x read -r d; do " + write + "; done", true, false},
+		// zsh keeps the delimiter (rel-1-0-10:GAP-2460): both readings.
+		{"set for the read", "echo homex | while IFS=x read -r d; do " + write + "; done", true, true},
 		{"loop that runs again", "while test -f /x; do " + read + "; IFS=x; done", true, true},
 		{"for loop over one word", "for i in 1; do " + read + "; IFS=x; done", false, true},
 		{"for loop over two words", "for i in 1 2; do " + read + "; IFS=x; done", true, true},
@@ -234,6 +243,10 @@ func TestSimpleCommandsReadLoopIFSReachingTheRead(t *testing.T) {
 			input := Input{Tool: "Bash", Command: row.command, ActiveHome: "/r/home", CWD: "/r/home/proj"}
 			var got []string
 			for _, simple := range SimpleCommands(input, Analyze(input)) {
+				if simple.EvaluationFailure == EvaluationFailureUnresolvedBody {
+					// The unmodeled-binding marker (unmodeled_bindings.go).
+					continue
+				}
 				if simple.EvaluationFailure != "" {
 					t.Fatalf("evaluation failure %q for %s", simple.EvaluationFailure, row.command)
 				}
@@ -282,6 +295,10 @@ func TestSimpleCommandsLoopVariableNearForms(t *testing.T) {
 			input := Input{Tool: "Bash", Command: row.command, ActiveHome: "/r/home", CWD: "/r/home/proj"}
 			read := false
 			for _, simple := range SimpleCommands(input, Analyze(input)) {
+				if simple.EvaluationFailure == EvaluationFailureUnresolvedBody {
+					// The unmodeled-binding marker (unmodeled_bindings.go).
+					continue
+				}
 				if simple.EvaluationFailure != "" {
 					t.Fatalf("evaluation failure %q for %s", simple.EvaluationFailure, row.command)
 				}
@@ -292,8 +309,10 @@ func TestSimpleCommandsLoopVariableNearForms(t *testing.T) {
 			}
 		})
 	}
-	// read drops one trailing delimiter of its IFS, and only when it is the one
-	// delimiter of the word (the shell reads aliasdir as aliasdi with IFS=r).
+	// bash's read drops one trailing delimiter of its IFS, and only when it
+	// is the one delimiter of the word (bash reads aliasdir as aliasdi with
+	// IFS=r); zsh keeps it (rel-1-0-10:GAP-2460). The agent's own shell may
+	// be either, so it has both readings; bash -c has bash's only.
 	for _, row := range []struct {
 		name, word, ifs, want string
 	}{
@@ -310,17 +329,24 @@ func TestSimpleCommandsLoopVariableNearForms(t *testing.T) {
 			if row.ifs != "" {
 				prefix = "IFS=" + row.ifs + " "
 			}
-			input := Input{Tool: "Bash", Command: "echo " + row.word + " | while " + prefix + "read -r u; do " + write + "; done", ActiveHome: "/r/home", CWD: "/r/home/proj"}
-			var got []string
-			for _, simple := range SimpleCommands(input, Analyze(input)) {
-				got = append(got, simple.Text)
-			}
-			if want := "sed -i x '/r/" + row.want + "/.defenseclaw/config.yaml'"; !slices.Contains(got, want) {
-				t.Errorf("missing %q in %q", want, got)
-			}
-			if row.want != row.word {
-				if unwanted := "sed -i x '/r/" + row.word + "/.defenseclaw/config.yaml'"; slices.Contains(got, unwanted) {
-					t.Errorf("unexpected %q in %q", unwanted, got)
+			loop := "echo " + row.word + " | while " + prefix + "read -r u; do " + write + "; done"
+			for _, shell := range []struct {
+				command string
+				zsh     bool
+			}{{loop, true}, {"bash -c '" + loop + "'", false}} {
+				input := Input{Tool: "Bash", Command: shell.command, ActiveHome: "/r/home", CWD: "/r/home/proj"}
+				var got []string
+				for _, simple := range SimpleCommands(input, Analyze(input)) {
+					got = append(got, simple.Text)
+				}
+				if want := "sed -i x '/r/" + row.want + "/.defenseclaw/config.yaml'"; !slices.Contains(got, want) {
+					t.Errorf("%s: missing %q in %q", shell.command, want, got)
+				}
+				if row.want != row.word {
+					whole := "sed -i x '/r/" + row.word + "/.defenseclaw/config.yaml'"
+					if has := slices.Contains(got, whole); has != shell.zsh {
+						t.Errorf("%s: reading of the whole word %t, want %t, in %q", shell.command, has, shell.zsh, got)
+					}
 				}
 			}
 		})
@@ -355,6 +381,10 @@ func TestSimpleCommandsLoopLongListReadsStateNamesFirst(t *testing.T) {
 			input := Input{Tool: "Bash", Command: row.command, ActiveHome: "/r/home", CWD: "/r/home/proj"}
 			read := false
 			for _, simple := range SimpleCommands(input, Analyze(input)) {
+				if simple.EvaluationFailure == EvaluationFailureUnresolvedBody {
+					// The unmodeled-binding marker (unmodeled_bindings.go).
+					continue
+				}
 				if simple.EvaluationFailure != "" {
 					t.Fatalf("evaluation failure %q for %.60s", simple.EvaluationFailure, row.command)
 				}

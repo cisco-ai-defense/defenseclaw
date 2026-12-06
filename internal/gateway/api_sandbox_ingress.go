@@ -18,14 +18,12 @@ package gateway
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -39,8 +37,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/manager"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 	"github.com/defenseclaw/defenseclaw/internal/vault"
@@ -201,7 +199,7 @@ type SandboxIngressConfig struct {
 	OnGeneration func(registration string, generation uint64)
 	// Vault is the account's vault that sandbox hook calls capture secrets
 	// into (sandbox_vault_capture.go); nil captures nothing. It is set from
-	// openshell.vault.auto_capture.
+	// sandbox.vault.auto_capture.
 	Vault *vault.Store
 }
 
@@ -742,46 +740,49 @@ func (a *APIServer) sandboxIngressAuthenticate(st *sandboxIngressState, next htt
 // credential material: another header's name or value, the host, the path
 // or the query. Percent-encoded and Basic-encoded forms count too.
 func sandboxCredentialOutsideAuthorization(r *http.Request) bool {
+	return sandboxCredentialOutsideAuthorizationWith(r, "", containsSandboxCredential, containsSandboxCredentialHeaderName)
+}
+
+// The main API permits its configured master credential in its two legacy
+// header slots even if that credential happens to have a sandbox prefix.
+// Ingress passes an empty master and never makes this exception.
+func sandboxCredentialOutsideAuthorizationExceptMaster(r *http.Request, master string) bool {
+	return sandboxCredentialOutsideAuthorizationWith(r, master, containsMainAPISecretCredential, containsMainAPISecretCredentialHeaderName)
+}
+
+func sandboxCredentialOutsideAuthorizationWith(r *http.Request, master string, containsValue, containsName func(string) bool) bool {
 	for name, values := range r.Header {
 		if name == "Authorization" {
 			continue
 		}
 		// Header names arrive canonicalised, which changes letter case.
-		if containsSandboxCredential(strings.ToLower(name)) {
+		if containsName(name) {
 			return true
 		}
 		for _, value := range values {
-			if containsSandboxCredential(value) {
+			if master != "" && (strings.EqualFold(name, "X-DefenseClaw-Token") || strings.EqualFold(name, "X-DC-Auth")) &&
+				constantTimeStringMatch(bearerValue(value), master) {
+				continue
+			}
+			if containsValue(value) {
 				return true
 			}
 		}
 	}
-	return containsSandboxCredential(r.Host) ||
-		containsSandboxCredential(r.RequestURI) ||
-		containsSandboxCredential(r.URL.Path) ||
-		containsSandboxCredential(r.URL.RawPath) ||
-		containsSandboxCredential(r.URL.RawQuery)
+	return containsValue(r.Host) ||
+		containsValue(r.RequestURI) ||
+		containsValue(r.URL.Path) ||
+		containsValue(r.URL.RawPath) ||
+		containsValue(r.URL.RawQuery)
 }
 
 func containsSandboxCredential(s string) bool {
-	if s == "" {
-		return false
-	}
-	if strings.Contains(s, sandboxauth.TokenPrefix) {
-		return true
-	}
-	if strings.Contains(s, "%") {
-		if decoded, err := url.PathUnescape(s); err == nil && strings.Contains(decoded, sandboxauth.TokenPrefix) {
-			return true
-		}
-	}
-	if scheme, rest, ok := strings.Cut(strings.TrimSpace(s), " "); ok && strings.EqualFold(scheme, "Basic") {
-		if decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(rest)); err == nil &&
-			strings.Contains(string(decoded), sandboxauth.TokenPrefix) {
-			return true
-		}
-	}
-	return false
+	return containsCredentialPrefix(s, sandboxauth.TokenPrefix) || containsBoxHelperCredential(s)
+}
+
+func containsSandboxCredentialHeaderName(name string) bool {
+	return containsCredentialPrefix(strings.ToLower(name), sandboxauth.TokenPrefix) ||
+		containsBoxHelperCredentialHeaderName(name)
 }
 
 // sandboxRequestIDMiddleware is requestIDMiddleware with every
