@@ -401,7 +401,7 @@ class TestSetupSplunkRefreshWiring(unittest.TestCase):
             ["/tmp/fake-splunk-claw-bridge", "up", "--env-file", env_file, "--output", "json"],
         )
         up_call = next(call for call in mock_run.call_args_list if call.args[0][1] == "up")
-        self.assertEqual(up_call.kwargs["env"]["DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE"], _read_dotenv(env_file)["SPLUNK_IMAGE"])
+        self.assertNotIn("DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE", up_call.kwargs["env"])
         self.assertNotIn(custom_name, up_call.kwargs["env"])
         self.assertEqual(up_call.kwargs["env"]["BRIDGE_UNRELATED_SETTING"], "preserved")
         self.assertNotIn(custom_secret, repr(up_call.args[0]))
