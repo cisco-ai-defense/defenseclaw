@@ -138,43 +138,110 @@ func addCopyChildLinkFacts(file *syntax.File, cwd, home string, facts map[string
 		if !pattern {
 			return true
 		}
-		index, directory, _ := actionfacts.CopyOperandRoles(texts)
-		if index >= 0 {
-			if _, static := StaticWord(args[index], home); !static {
-				return true
-			}
-			directory = texts[index]
-		}
-		if directory == "" || strings.HasPrefix(directory, "~") || strings.ContainsRune(directory, 0) {
-			return true
-		}
-		if !strings.HasPrefix(directory, "/") {
-			directory = strings.TrimRight(cwd, "/") + "/" + directory
-		}
-		directory = path.Clean(directory)
-		entries, err := pathReadDir(directory)
-		if err != nil || len(entries) > maxCopyChildEntries {
-			return true
-		}
-		for _, entry := range entries {
-			if entry.Type()&fs.ModeSymlink == 0 {
+		// A dynamic suffix can be attached to -S or --suffix, or can be
+		// empty and leave that option consuming the following word. Read both
+		// possibilities so a linked destination is not lost in either case.
+		variants := [][]string{texts}
+		overflow := false
+		for index, arg := range args {
+			if _, static := StaticWord(arg, home); static {
 				continue
 			}
-			child := strings.TrimRight(directory, "/") + "/" + entry.Name()
-			if _, seen := facts[WalkFactPrefix+child]; seen {
+			attached := copyAttachedSuffixOption(texts[index])
+			if attached == "" {
 				continue
 			}
-			physical, resolved := ResolveWriteTarget(child)
-			if !resolved || physical == child || len(child) > MaxWriteTargetPathBytes {
+			if len(variants) >= 64 {
+				overflow = true
+				break
+			}
+			count := len(variants)
+			for variant := 0; variant < count; variant++ {
+				words := append([]string(nil), variants[variant]...)
+				words[index] = attached
+				variants = append(variants, words)
+			}
+		}
+		directories := make(map[string]struct{})
+		for _, words := range variants {
+			index, directory, _ := actionfacts.CopyOperandRoles("cp", words)
+			if index >= 0 {
+				if _, static := StaticWord(args[index], home); !static {
+					continue
+				}
+				directory = texts[index]
+			}
+			if directory != "" {
+				directories[directory] = struct{}{}
+			}
+		}
+		if overflow {
+			// More than six uncertain suffixes can place a destination at
+			// any static word, including a value attached to -t or
+			// --target-directory. Keep each possible child walk.
+			for index, arg := range args {
+				if _, static := StaticWord(arg, home); static {
+					directories[texts[index]] = struct{}{}
+					_, attached, _ := actionfacts.CopyOperandRoles("cp", []string{texts[index]})
+					if attached != "" {
+						directories[attached] = struct{}{}
+					}
+				}
+			}
+		}
+		for directory := range directories {
+			if strings.HasPrefix(directory, "~") || strings.ContainsRune(directory, 0) {
 				continue
 			}
-			if len(facts) >= maxWalkFacts {
-				return false
+			if !strings.HasPrefix(directory, "/") {
+				directory = strings.TrimRight(cwd, "/") + "/" + directory
 			}
-			facts[WalkFactPrefix+child] = physical
+			directory = path.Clean(directory)
+			entries, err := pathReadDir(directory)
+			if err != nil || len(entries) > maxCopyChildEntries {
+				continue
+			}
+			for _, entry := range entries {
+				if entry.Type()&fs.ModeSymlink == 0 {
+					continue
+				}
+				child := strings.TrimRight(directory, "/") + "/" + entry.Name()
+				if _, seen := facts[WalkFactPrefix+child]; seen {
+					continue
+				}
+				physical, resolved := ResolveWriteTarget(child)
+				if !resolved || physical == child || len(child) > MaxWriteTargetPathBytes {
+					continue
+				}
+				if len(facts) >= maxWalkFacts {
+					return false
+				}
+				facts[WalkFactPrefix+child] = physical
+			}
 		}
 		return true
 	})
+}
+
+// copyAttachedSuffixOption returns a spelling for the possible attached-value
+// reading of a dynamic suffix option. Its literal prefix alone gives the
+// separate-value reading, which CopyOperandRoles also checks.
+func copyAttachedSuffixOption(prefix string) string {
+	if name, long := strings.CutPrefix(prefix, "--"); long {
+		if len(name) >= 2 && !strings.Contains(name, "=") && strings.HasPrefix("suffix", name) {
+			return prefix + "=x"
+		}
+		return ""
+	}
+	if len(prefix) < 2 || prefix[0] != '-' || prefix[len(prefix)-1] != 'S' {
+		return ""
+	}
+	for _, flag := range prefix[1 : len(prefix)-1] {
+		if !strings.ContainsRune("abdfilnprRsuvxHLPT", flag) {
+			return ""
+		}
+	}
+	return prefix + "x"
 }
 
 // wordHasPattern reports an unquoted filename pattern character or brace list

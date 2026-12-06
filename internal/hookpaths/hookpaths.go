@@ -2814,6 +2814,16 @@ func resolveConnector(connector, surface, event string, payload []byte, watch **
 				resolved = state
 			}
 		}
+		if runtime.GOOS == "windows" && !ok && aliasKnown && links.known && !links.opaque && !entryOnly &&
+			!nativePatch && !actionfacts.PathTool(tool) &&
+			strings.Contains(filepath.ToSlash(resolutionPath), "/../") {
+			// A dangling directory link before .. can later lead to a
+			// protected target. Carry the physical destination as a possible
+			// write target while the exact raw spelling remains the map key.
+			if physical, _, found := ResolveWriteTargetPastDanglingStepUp(resolutionPath); found {
+				resolved, ok = protected.target(physical)
+			}
+		}
 		linkText := ""
 		if !ok && aliasKnown && !entryOnly {
 			if text, reached := linkTextWritePath(resolutionPath); reached && text != filepath.Clean(path) {
@@ -2995,7 +3005,7 @@ func resolveConnector(connector, surface, event string, payload []byte, watch **
 		if path == "" {
 			path = candidate.Normalized
 		}
-		if raw, ok := RawDotDotOperand(candidate.Value, cwd); ok {
+		if raw, ok := RawDotDotOperandForFact(candidate, cwd); ok {
 			path = raw
 		} else if pathFactIsNativeWrite(tool, candidate, facts.Commands) &&
 			!strings.ContainsAny(candidate.Value, "*?[]$\x60~") {
@@ -4014,6 +4024,17 @@ func RawDotDotOperand(value, cwd string) (string, bool) {
 		return "", false
 	}
 	return operandRawSpelling(value, cwd), true
+}
+
+// RawDotDotOperandForFact uses the native drive path for a Git Bash mount
+// spelling before the raw walk. A /c path in PowerShell has different
+// meaning, so only a POSIX path fact may use this conversion.
+func RawDotDotOperandForFact(candidate actionfacts.PathFact, cwd string) (string, bool) {
+	value := candidate.Value
+	if runtime.GOOS == "windows" && candidate.Flavor == actionfacts.PathFlavorPOSIX {
+		value = actionfacts.MSYSDrivePath(value)
+	}
+	return RawDotDotOperand(value, cwd)
 }
 
 // operandRawSpelling is an operand with every dot-dot step kept: the operand

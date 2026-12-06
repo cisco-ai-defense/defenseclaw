@@ -1294,6 +1294,9 @@ type ArgumentFact struct {
 	StaticGlob string
 	Quote      QuoteKind
 	Expands    bool
+	// maySplit is set for an unquoted expansion that can add argv words.
+	// A quoted expansion remains one word even when its value is unknown.
+	maySplit bool
 	// literalTilde is set by the POSIX parser when the source quoted or
 	// escaped a leading "~" (an unquoted one is an expansion), and kept on
 	// the argv a wrapper passes on. Such a word names "./~", not the home.

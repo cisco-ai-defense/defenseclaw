@@ -143,6 +143,7 @@ func applyTrustedActionContextDisposition(
 				// boundary already made detection-only.
 				detectionOnly := finding.Proof.Recorded()
 				finding = trustedActionAdvisoryFinding(finding)
+				finding.directLocalReadGrade = trustedActionDirectLocalRead(findingFacts, finding.RuleID)
 				if !detectionOnly {
 					finding.Proof = finding.Proof.Advise()
 				}
@@ -609,6 +610,27 @@ func trustedActionClassifySensitivePathRisk(
 		}
 	}
 	return risk
+}
+
+// trustedActionDirectLocalRead reports a proved read of this rule's path
+// without a content search or copy. Those other operations retain the
+// catalog grade even though they also read the source bytes.
+func trustedActionDirectLocalRead(facts actionfacts.Facts, ruleID string) bool {
+	read := false
+	for _, candidate := range facts.Paths {
+		if candidate.Access != actionfacts.PathAccessRead ||
+			!trustedActionPathMatchesRule(facts, candidate, ruleID) ||
+			!trustedActionExecutingCommand(facts, candidate.CommandID) {
+			continue
+		}
+		command, ok := integrityCommandByID(facts, candidate.CommandID)
+		if !ok || hasOperation(command, actionfacts.OperationSearch) ||
+			hasOperation(command, actionfacts.OperationCopy) {
+			return false
+		}
+		read = true
+	}
+	return read
 }
 
 func trustedActionPathMatchesRule(
