@@ -1195,8 +1195,13 @@
     "path": "sandbox start",
     "use": "start \u003cname\u003e",
     "short": "Start a stopped sandbox for a new session",
-    "long": "Starts a stopped sandbox for a new session. A mounted project gets a fresh undo\nsnapshot, unless the folder still holds changes an earlier session made that were\nneither undone nor kept at its end (a detached run, or one without a terminal to ask\non): then the earlier undo point stays, so \"sandbox undo\" still reverts them.\n--new-snapshot accepts those changes and takes a fresh snapshot.",
+    "long": "Starts a stopped sandbox for a new session. A mounted project gets a fresh undo\nsnapshot, unless the folder still holds changes an earlier session made that were\nneither undone nor kept at its end (a detached run, or one without a terminal to ask\non): then the earlier undo point stays, so \"sandbox undo\" still reverts them.\n--new-snapshot accepts those changes and takes a fresh snapshot.\nFor a stopped Box whose repository policy changed since creation,\n--accept-policy-change DIGEST validates and uses exactly the reviewed policy.",
     "flags": [
+      {
+        "name": "accept-policy-change",
+        "type": "string",
+        "usage": "for a stopped Box, use this reviewed repository policy digest (or none if removed)"
+      },
       {
         "name": "end-vm",
         "type": "bool",

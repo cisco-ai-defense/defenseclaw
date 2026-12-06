@@ -96,14 +96,19 @@ const (
 type Status struct {
 	// Enabled mirrors sandbox.enabled.
 	Enabled bool `json:"enabled"`
-	// Backend is the configured sandbox backend (sandbox.backend, else
-	// openshell) and Backends the backends set up for the account. Both
-	// are empty from a daemon of a release before backends, which ran
-	// OpenShell only (BackendName).
+	// Backend is the configured backend for ordinary GET status, and the
+	// selected backend for GET status?backend= or POST ready. Backends lists the runtimes registered with
+	// this daemon. If the configured backend is not registered, GET status
+	// keeps live facts from a registered OpenShell runtime: Available then
+	// describes OpenShell, while Backend still names the unavailable default.
+	// A client must check Backends before using Backend as a default. Both
+	// fields are empty from a daemon of a release before backends.
 	Backend  string   `json:"backend,omitempty"`
 	Backends []string `json:"backends,omitempty"`
-	// Available reports that the daemon is connected to a supported local
-	// OpenShell gateway; Reason says why not.
+	// Available and Reason describe the selected runtime's readiness. GET
+	// status normally selects the configured backend, except that it keeps
+	// registered OpenShell facts visible while an unregistered Box default
+	// is reported above. GET status?backend= selects that runtime for a run.
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
 	// GatewayElsewhere says what holds this machine's OpenShell gateway
@@ -464,6 +469,24 @@ type CreateRequest struct {
 // NoRepoPolicy is CreateRequest.RepoPolicyDigest for a project without a
 // repository policy.
 const NoRepoPolicy = "none"
+
+// ValidRepoPolicyDigest accepts only the repository policy identities an
+// admission can produce. The CLI and daemon use the same check before a
+// changed-policy restart.
+func ValidRepoPolicyDigest(value string) bool {
+	if value == NoRepoPolicy {
+		return true
+	}
+	if len(value) != len("sha256:")+64 || !strings.HasPrefix(value, "sha256:") {
+		return false
+	}
+	for _, c := range value[len("sha256:"):] {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
 
 // LLMCredential selects one of the harness's provider profiles and carries
 // its secret values keyed by the profile's environment variable names.
@@ -999,6 +1022,10 @@ type StopRequest struct {
 
 // StartRequest is POST /sandboxes/{name}/start.
 type StartRequest struct {
+	// AcceptPolicyDigest is the exact digest of a changed repository policy
+	// the caller reviewed before a Box restart (NoRepoPolicy when removed).
+	// The runtime refuses a different current digest before changing state.
+	AcceptPolicyDigest string `json:"accept_policy_digest,omitempty"`
 	// NoSnapshot keeps the previous snapshot instead of taking a fresh one
 	// for the new session. Without it a start takes a fresh one only when
 	// nothing would be lost: no snapshot yet, the last one was undone, the

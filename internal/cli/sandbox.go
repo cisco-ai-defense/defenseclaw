@@ -159,7 +159,7 @@ func applyManagedSandboxHelp() {
 		case "start":
 			cmd.Long = "Starts a stopped sandbox for a new session on its copy of your project folder.\n" +
 				"Your project folder stays unchanged until you review and bring the changes back."
-			hide = []string{"no-snapshot", "new-snapshot"}
+			hide = []string{"no-snapshot", "new-snapshot", "accept-policy-change"}
 		case "delete":
 			cmd.Short = "Delete your sandboxes with their providers and credentials"
 			hide = []string{"keep-snapshot"}
@@ -752,7 +752,9 @@ func newSandboxStartCmd() *cobra.Command {
 snapshot, unless the folder still holds changes an earlier session made that were
 neither undone nor kept at its end (a detached run, or one without a terminal to ask
 on): then the earlier undo point stays, so "sandbox undo" still reverts them.
---new-snapshot accepts those changes and takes a fresh snapshot.`,
+--new-snapshot accepts those changes and takes a fresh snapshot.
+For a stopped Box whose repository policy changed since creation,
+--accept-policy-change DIGEST validates and uses exactly the reviewed policy.`,
 		Args: nameArg("sandbox"),
 		RunE: sandboxRunE(func(ctx context.Context, app *sandboxcli.App, _ *cobra.Command, args []string) error {
 			return app.Start(ctx, args[0], o)
@@ -761,6 +763,8 @@ on): then the earlier undo point stays, so "sandbox undo" still reverts them.
 	cmd.Flags().BoolVar(&o.NoSnapshot, "no-snapshot", false, "keep the previous session's snapshot instead of taking a new one")
 	cmd.Flags().BoolVar(&o.NewSnapshot, "new-snapshot", false,
 		"take a new snapshot even if the folder still has an earlier session's changes (undo no longer reverts them)")
+	cmd.Flags().StringVar(&o.AcceptPolicyDigest, "accept-policy-change", "",
+		"for a stopped Box, use this reviewed repository policy digest (or none if removed)")
 	cmd.Flags().BoolVar(&o.EndVM, "end-vm", false,
 		"start a MicroVM whose workload completed or failed though its VM still runs: OpenShell ends that VM with no flush first, so what it has not written to its disk is lost")
 	return cmd

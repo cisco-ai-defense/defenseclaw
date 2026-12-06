@@ -49,6 +49,20 @@ type ModelRoute struct {
 	MainAPIPort      int
 }
 
+// ModelDestination is the one provider endpoint the Box model route can
+// enforce. Admission compares this with the harness profile's endpoint set
+// before a launch; a later profile expansion must fail closed here.
+func ModelDestination(profileID string) (string, bool) {
+	switch profileID {
+	case profiles.AnthropicID:
+		return "api.anthropic.com", true
+	case profiles.OpenAIID:
+		return "api.openai.com", true
+	default:
+		return "", false
+	}
+}
+
 // Rendered is the pair of Box inputs and the filesystem preparation required
 // before Box loads its native deny_write entries.
 type Rendered struct {
@@ -124,11 +138,16 @@ func Render(eff *packs.Effective, plan LaunchPlan) (Rendered, error) {
 	}
 	destination, keyName, placement, header := "", "", "", ""
 	if plan.Model != nil {
+		var supported bool
+		destination, supported = ModelDestination(plan.Model.ProfileID)
+		if !supported {
+			return Rendered{}, ruleUnenforceable(eff, "credentials.profile."+plan.Model.ProfileID)
+		}
 		switch plan.Model.ProfileID {
 		case profiles.AnthropicID:
-			destination, keyName, placement, header = "api.anthropic.com", "ANTHROPIC_API_KEY", "header", "x-api-key"
+			keyName, placement, header = "ANTHROPIC_API_KEY", "header", "x-api-key"
 		case profiles.OpenAIID:
-			destination, keyName = "api.openai.com", "OPENAI_API_KEY"
+			keyName = "OPENAI_API_KEY"
 		default:
 			return Rendered{}, ruleUnenforceable(eff, "credentials.profile."+plan.Model.ProfileID)
 		}

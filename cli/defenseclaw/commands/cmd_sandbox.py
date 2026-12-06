@@ -432,10 +432,12 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
             "unless the folder still holds changes an earlier session made that were neither undone nor "
             "kept at its end (a detached run, or one without a terminal to ask on): then the earlier undo "
             'point stays, so "sandbox undo" still reverts them. --new-snapshot accepts those changes and '
-            "takes a fresh snapshot."
+            "takes a fresh snapshot. For a stopped Box whose repository policy changed since creation, "
+            "--accept-policy-change DIGEST validates and uses exactly the reviewed policy."
         ),
         args=(_Arg("name"),),
         flags=(
+            _Flag("accept-policy-change", "string", "for a stopped Box, use this reviewed repository policy digest (or none if removed)"),
             _Flag("no-snapshot", "bool", "keep the previous session's snapshot instead of taking a new one"),
             _Flag(
                 "new-snapshot",

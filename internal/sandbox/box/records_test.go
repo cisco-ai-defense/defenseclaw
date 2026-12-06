@@ -118,6 +118,7 @@ func TestBoxRecordStoreRefusesInvalidSaveWithoutWriting(t *testing.T) {
 		{"invalid-harness", func(r *record) { r.Harness = "other" }},
 		{"relative-project", func(r *record) { r.Project = "relative" }},
 		{"invalid-tier", func(r *record) { r.Tier = "admin" }},
+		{"stopped-with-restart-marker", func(r *record) { r.Phase = "stopped"; r.Restarting = true }},
 		{"ready-without-start", func(r *record) { r.Phase = "ready" }},
 		{"ready-without-scope-invocation", func(r *record) { r.Phase = "ready"; r.StartedAt = time.Now().UTC() }},
 		{"ready-without-prelaunch-nonce", func(r *record) {
@@ -147,6 +148,89 @@ func TestBoxRecordStoreRefusesInvalidSaveWithoutWriting(t *testing.T) {
 			}
 			if _, err := os.Lstat(path); !os.IsNotExist(err) {
 				t.Fatalf("invalid record was written: %v", err)
+			}
+		})
+	}
+}
+
+func TestBoxRecordStoreStrictlyDecodesRestartMarker(t *testing.T) {
+	s := testRecordStore(t)
+	rec := testRecord("alpha", "bx-000000000001")
+	rec.Phase = "stopped"
+	if err := s.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	path, err := s.path(rec.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		value string
+		valid bool
+	}{
+		{"false", "false", true},
+		{"null", "null", false},
+		{"string", `"true"`, false},
+		{"true-on-stopped", "true", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := bytes.Replace(good, []byte(`"tier":`), []byte(`"restarting":`+tc.value+`,"tier":`), 1)
+			if bytes.Equal(candidate, good) {
+				t.Fatal("fixture did not add restart marker")
+			}
+			if err := safefile.WritePrivate(path, candidate); err != nil {
+				t.Fatal(err)
+			}
+			loaded := s.loadAll()
+			if tc.valid && (loaded.unavailable || len(loaded.records) != 1 || loaded.failedNames[rec.Name]) ||
+				!tc.valid && (loaded.unavailable || len(loaded.records) != 0 || !loaded.failedNames[rec.Name]) {
+				t.Fatalf("restart marker decode=%q valid=%t loaded=%+v", tc.value, tc.valid, loaded)
+			}
+		})
+	}
+}
+
+func TestBoxRecordStoreRejectsAmbiguousCreationOptions(t *testing.T) {
+	s := testRecordStore(t)
+	rec := testRecord("alpha", "bx-000000000001")
+	rec.Options = &boxCreateOptions{NoMCP: true}
+	if err := s.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	path, err := s.path(rec.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		old  string
+		new  string
+	}{
+		{"duplicate", `"no_mcp":true`, `"no_mcp":true,"no_mcp":false`},
+		{"case-folded duplicate", `"no_mcp":true`, `"no_mcp":true,"NO_MCP":false`},
+		{"null array", `"no_mcp":true`, `"no_mcp":true,"unmask":null`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := bytes.Replace(good, []byte(tc.old), []byte(tc.new), 1)
+			if bytes.Equal(candidate, good) {
+				t.Fatal("fixture did not change options")
+			}
+			if err := safefile.WritePrivate(path, candidate); err != nil {
+				t.Fatal(err)
+			}
+			loaded := s.loadAll()
+			if loaded.unavailable || len(loaded.records) != 0 || !loaded.failedNames[rec.Name] {
+				t.Fatalf("ambiguous options were accepted: records=%d failed=%t errors=%v",
+					len(loaded.records), loaded.failedNames[rec.Name], loaded.errs)
 			}
 		})
 	}

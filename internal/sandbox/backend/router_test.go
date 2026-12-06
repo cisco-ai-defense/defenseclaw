@@ -30,6 +30,19 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
+type ingressBackend struct{ *fake }
+
+func (*ingressBackend) RequiresIngress() bool { return true }
+
+func TestRouterNamesTheRuntimeThatNeedsIngress(t *testing.T) {
+	osb := newFake("openshell", "", "legacy")
+	box := &ingressBackend{newFake("box", "box-", "boxed")}
+	r, _ := router(t, "openshell", osb, box)
+	if !r.SandboxIngressRequired("box") || r.SandboxIngressRequired("openshell") {
+		t.Fatal("listener requirement did not follow the selected runtime")
+	}
+}
+
 func TestRouterOwnsTheSharedFeedClose(t *testing.T) {
 	shared := activityfeed.New(16, nil)
 	osb, bx := newFake("openshell", ""), newFake("box", "box-")
@@ -455,12 +468,28 @@ func TestNoSandboxCallsGoToTheRequestedOrConfiguredBackend(t *testing.T) {
 	}
 }
 
+func TestUnnamedPolicyCallsUseTheCurrentBackendSelection(t *testing.T) {
+	osb, bx := newFake("openshell", ""), newFake("box", "box-")
+	r, _ := router(t, "box", osb, bx)
+	ctx := WithBackendSelection(t.Context(), "openshell")
+	_, e1 := r.Unblock(ctx, sandboxapi.UnblockRequest{Host: "example.invalid", Always: true})
+	_, e2 := r.PolicyDecision(ctx, sandboxapi.PolicyDecisionRequest{})
+	_, e3 := r.PolicyTest(ctx, sandboxapi.PolicyTestRequest{})
+	if e1 != nil || e2 != nil || e3 != nil ||
+		!slices.Equal(osb.callsOf(), []string{"Unblock ", "PolicyDecision ", "PolicyTest "}) || len(bx.callsOf()) != 0 {
+		t.Fatalf("current backend selection: errors=%v,%v,%v openshell=%v box=%v", e1, e2, e3, osb.callsOf(), bx.callsOf())
+	}
+}
+
 // Status is the configured backend's own (the gateway stamps the backends
 // set up from its configuration); no other backend is asked.
 func TestStatusIsTheConfiguredBackends(t *testing.T) {
 	ctx := context.Background()
 	osb, bx := newFake("openshell", ""), newFake("box", "box-")
 	r, _ := router(t, "box", osb, bx)
+	if got := r.RegisteredBackends(); !slices.Equal(got, []string{"box", "openshell"}) {
+		t.Fatalf("registered backends = %v", got)
+	}
 	st, err := r.Status(ctx)
 	if err != nil || st.Backend != "box" || len(st.Backends) != 0 || !slices.Equal(bx.callsOf(), []string{"Status "}) || len(osb.callsOf()) != 0 {
 		t.Fatalf("status = %+v, %v; box %v openshell %v", st, err, bx.callsOf(), osb.callsOf())
@@ -476,5 +505,32 @@ func TestActivityComesFromTheSharedFeed(t *testing.T) {
 	r.SubscribeActivity(42, "x")
 	if len(ev) != 1 || ev[0].Seq != 42 || !reflect.DeepEqual(fd.since, []uint64{41, 42}) || len(osb.callsOf())+len(bx.callsOf()) != 0 {
 		t.Fatalf("events %+v, feed %v, backend calls %v %v", ev, fd.since, osb.callsOf(), bx.callsOf())
+	}
+}
+
+func TestRouterExplainLabelsOwningBackend(t *testing.T) {
+	osb, bx := newFake("openshell", "", "old"), newFake("box", "box-")
+	r, _ := router(t, "box", osb, bx)
+	ex, err := r.Explain(t.Context(), sandboxapi.ExplainRequest{Sandbox: "old"})
+	if err != nil || ex == nil || ex.Backend != "openshell" {
+		t.Fatalf("OpenShell explanation = %+v, %v", ex, err)
+	}
+}
+
+func TestRouterExplainRefusesRequestedBackendThatDoesNotOwnName(t *testing.T) {
+	osb, bx := newFake("openshell", "", "old"), newFake("box", "box-")
+	r, _ := router(t, "box", osb, bx)
+	_, err := r.Explain(t.Context(), sandboxapi.ExplainRequest{Sandbox: "old", Backend: "box"})
+	if !sandboxapi.IsCode(err, sandboxapi.CodeInvalid) || len(osb.callsOf()) != 0 || len(bx.callsOf()) != 0 {
+		t.Fatalf("mismatched requested backend reached a controller: error=%v openshell=%v box=%v", err, osb.callsOf(), bx.callsOf())
+	}
+}
+
+func TestRouterExplainUnknownNameUsesExplicitBackend(t *testing.T) {
+	osb, bx := newFake("openshell", ""), newFake("box", "box-")
+	r, _ := router(t, "box", osb, bx)
+	_, err := r.Explain(t.Context(), sandboxapi.ExplainRequest{Sandbox: "absent", Backend: "openshell"})
+	if err != nil || !slices.Equal(osb.callsOf(), []string{"Explain absent"}) || len(bx.callsOf()) != 0 {
+		t.Fatalf("explicit backend for unknown name: error=%v openshell=%v box=%v", err, osb.callsOf(), bx.callsOf())
 	}
 }

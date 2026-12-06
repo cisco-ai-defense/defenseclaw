@@ -45,6 +45,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/triage"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxreg"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
@@ -1077,7 +1078,7 @@ func (m *Manager) ExplainUnder(ctx context.Context, cfg *config.Config, req sand
 		return nil, err
 	}
 	out := &sandboxapi.Explain{
-		Profile: eff.Profile, NetworkMode: eff.NetworkMode, Approvals: eff.Approvals,
+		Backend: sandboxbackend.OpenShell, Profile: eff.Profile, NetworkMode: eff.NetworkMode, Approvals: eff.Approvals,
 		Admin: wireAdmin(eff.Admin), Violations: wireViolations(violations),
 	}
 	out.Workspace = WorkspacePolicyOf(eff)

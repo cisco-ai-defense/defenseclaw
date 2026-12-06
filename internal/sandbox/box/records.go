@@ -18,6 +18,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 const (
@@ -29,19 +30,28 @@ const (
 // record contains only non-secret state needed to recover one Box sandbox.
 // The helper credential and rendered launch files remain in its private tree.
 type record struct {
-	Version   int       `json:"version"`
-	Name      string    `json:"name"`
-	ID        string    `json:"id"`
-	Harness   string    `json:"harness"`
-	Phase     string    `json:"phase"`
-	Project   string    `json:"project"`
-	Pack      string    `json:"pack"`
-	Profile   string    `json:"profile"`
-	Mode      string    `json:"mode"`
-	Tier      string    `json:"tier"`
-	CreatedAt time.Time `json:"created_at"`
-	StartedAt time.Time `json:"started_at"`
-	BindingID string    `json:"binding_id"`
+	// persisted is process-local: only the caller whose creating intent
+	// was saved successfully may publish a layout for this record.
+	persisted        bool
+	Version          int               `json:"version"`
+	Name             string            `json:"name"`
+	ID               string            `json:"id"`
+	Harness          string            `json:"harness"`
+	Phase            string            `json:"phase"`
+	Project          string            `json:"project"`
+	Pack             string            `json:"pack"`
+	Profile          string            `json:"profile"`
+	Mode             string            `json:"mode"`
+	Options          *boxCreateOptions `json:"options,omitempty"`
+	RepoPolicyDigest string            `json:"repo_policy_digest,omitempty"`
+	// PendingPolicyDigest is committed only when a restart becomes ready.
+	// A failed or interrupted restart keeps the policy of the prior stop.
+	PendingPolicyDigest string    `json:"pending_policy_digest,omitempty"`
+	Restarting          bool      `json:"restarting,omitempty"`
+	Tier                string    `json:"tier"`
+	CreatedAt           time.Time `json:"created_at"`
+	StartedAt           time.Time `json:"started_at"`
+	BindingID           string    `json:"binding_id"`
 	// ScopeInvocation binds this record to one systemd scope invocation.
 	ScopeInvocation string `json:"scope_invocation"`
 	// ScopeNonce is saved before launch and copied into the systemd unit
@@ -77,6 +87,8 @@ func (r record) valid(name string) bool {
 	return r.Version == recordVersion && r.Name == name && openshell.ValidSandboxName(name) &&
 		validBoxID(r.ID) && (r.Harness == "claudecode" || r.Harness == "codex") &&
 		(r.Phase == "creating" || r.Phase == "ready" || r.Phase == "stopped" || r.Phase == "error" || r.Phase == "uncertain") &&
+		(!r.Restarting || r.Phase == "creating" || r.Phase == "ready" || r.Phase == "error" || r.Phase == "uncertain") &&
+		(r.PendingPolicyDigest == "" || r.Restarting && sandboxapi.ValidRepoPolicyDigest(r.PendingPolicyDigest)) &&
 		filepath.IsAbs(r.Project) && filepath.Clean(r.Project) == r.Project &&
 		(r.Mode == "mount" || r.Mode == "copy") && r.Tier == "user" && !r.CreatedAt.IsZero() &&
 		(r.Phase != "ready" || (!r.StartedAt.IsZero() && validScopeInvocation(r.ScopeInvocation) && validScopeInvocation(r.ScopeNonce))) &&
@@ -88,6 +100,8 @@ func (r record) valid(name string) bool {
 type recordStore struct {
 	dataDir string
 	dir     string
+	// afterSave injects a post-publication failure in recovery tests.
+	afterSave func(*record) error
 }
 
 func newRecordStore(dataDir string) recordStore {
@@ -140,41 +154,112 @@ type recordLoad struct {
 	failedNames map[string]bool
 	unavailable bool
 	errs        []error
+	// An unreadable inventory cannot prove that an unrelated backend owns a
+	// name. A failed scope with a fully read inventory can be quarantined by
+	// its recorded name instead.
+	inventorySound   bool
+	otherUnavailable bool
+	// scopeAttemptFailed limits retries after a delegated scope could not
+	// be proved stopped. A damaged directory alone should retry promptly.
+	scopeAttemptFailed bool
+	scopedUncertain    map[string]bool
+	// stoppedScopes is populated only by this process's successful scope
+	// reconciliation, never by decoding a private record from disk.
+	stoppedScopes map[string]scopeIdentity
 }
 
-func canonicalRecordJSON(data []byte) bool {
-	want := map[string]bool{
-		"version": true, "name": true, "id": true, "harness": true, "phase": true,
-		"project": true, "pack": true, "profile": true, "mode": true, "tier": true,
-		"created_at": true, "started_at": true, "binding_id": true, "scope_invocation": true, "scope_nonce": true,
-	}
+func (loaded *recordLoad) globalUnavailable() {
+	loaded.unavailable = true
+	loaded.otherUnavailable = true
+}
+
+type scopeIdentity struct {
+	id         string
+	nonce      string
+	invocation string
+}
+
+// canonicalObject applies the same exact-key, unique-key and non-null rule
+// to every persisted object level. A later typed decode checks value types.
+func canonicalObject(data []byte, allowed, required map[string]bool, validate func(string, json.RawMessage) bool) bool {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	start, err := dec.Token()
 	if err != nil || start != json.Delim('{') {
 		return false
 	}
-	seen := make(map[string]bool, len(want))
+	seen := make(map[string]bool, len(allowed))
 	for dec.More() {
 		keyToken, err := dec.Token()
 		if err != nil {
 			return false
 		}
 		key, ok := keyToken.(string)
-		if !ok || !want[key] || seen[key] {
+		if !ok || !allowed[key] || seen[key] {
 			return false
 		}
 		seen[key] = true
 		var value json.RawMessage
-		if err := dec.Decode(&value); err != nil || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+		if err := dec.Decode(&value); err != nil || bytes.Equal(bytes.TrimSpace(value), []byte("null")) ||
+			validate != nil && !validate(key, value) {
 			return false
 		}
 	}
 	end, err := dec.Token()
-	if err != nil || end != json.Delim('}') || len(seen) != len(want) {
+	if err != nil || end != json.Delim('}') {
 		return false
+	}
+	for key := range required {
+		if !seen[key] {
+			return false
+		}
 	}
 	var trailing any
 	return errors.Is(dec.Decode(&trailing), io.EOF)
+}
+
+func canonicalOptionsJSON(data []byte) bool {
+	allowed := map[string]bool{
+		"safe": true, "yolo": true, "unmask": true, "host_ports": true,
+		"no_mcp": true, "learn": true, "cpu": true, "memory": true, "process_tree": true,
+	}
+	if !canonicalObject(data, allowed, nil, func(key string, value json.RawMessage) bool {
+		if key != "unmask" && key != "host_ports" {
+			return true
+		}
+		var elements []json.RawMessage
+		if err := json.Unmarshal(value, &elements); err != nil || elements == nil {
+			return false
+		}
+		for _, element := range elements {
+			if bytes.Equal(bytes.TrimSpace(element), []byte("null")) {
+				return false
+			}
+		}
+		return true
+	}) {
+		return false
+	}
+	var options boxCreateOptions
+	return json.Unmarshal(data, &options) == nil
+}
+
+func canonicalRecordJSON(data []byte) bool {
+	required := map[string]bool{
+		"version": true, "name": true, "id": true, "harness": true, "phase": true,
+		"project": true, "pack": true, "profile": true, "mode": true, "tier": true,
+		"created_at": true, "started_at": true, "binding_id": true, "scope_invocation": true, "scope_nonce": true,
+	}
+	allowed := make(map[string]bool, len(required)+4)
+	for key := range required {
+		allowed[key] = true
+	}
+	allowed["options"] = true
+	allowed["repo_policy_digest"] = true
+	allowed["pending_policy_digest"] = true
+	allowed["restarting"] = true
+	return canonicalObject(data, allowed, required, func(key string, value json.RawMessage) bool {
+		return key != "options" || canonicalOptionsJSON(value)
+	})
 }
 
 // loadAll keeps a valid filename reserved even when its content cannot be
@@ -280,5 +365,11 @@ func (s recordStore) save(r *record) error {
 	if len(data)+1 > maxRecordBytes {
 		return errors.New("box record: state exceeds the recovery read limit")
 	}
-	return safefile.WritePrivate(path, append(data, '\n'))
+	if err := safefile.WritePrivate(path, append(data, '\n')); err != nil {
+		return err
+	}
+	if s.afterSave != nil {
+		return s.afterSave(r)
+	}
+	return nil
 }

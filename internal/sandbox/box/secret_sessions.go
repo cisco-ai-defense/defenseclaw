@@ -16,28 +16,27 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/credplan"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
-const boxHelperCredentialTTL = 15 * time.Minute
-
 // Secret values stay in this process. A restarted daemon requires a new
 // StartRequest credential before it can begin another session.
 type activeSecretSession struct {
-	name      string
-	id        string
-	token     string
-	values    map[string]string
-	expiresAt time.Time
+	name       string
+	id         string
+	token      string
+	generation uint64
+	values     map[string]string
 }
 
 type secretState struct {
 	secretMu sync.Mutex
 	secrets  map[string]activeSecretSession
+	sequence uint64
+	disabled bool
 }
 
 func newSecretState() secretState {
@@ -68,8 +67,14 @@ func (r *Runtime) beginSecretSession(name string, values map[string]string) (str
 	}
 	r.secretMu.Lock()
 	defer r.secretMu.Unlock()
+	if r.disabled {
+		return "", errors.New("box secret source: runtime is closing")
+	}
 	if _, exists := r.secrets[rec.ID]; exists {
 		return "", errors.New("box secret source: sandbox session is already active")
+	}
+	if r.sequence == ^uint64(0) {
+		return "", errors.New("box secret source: session generation exhausted")
 	}
 	file := r.helperCredentialPath(rec.ID)
 	privateDir := filepath.Dir(file)
@@ -102,9 +107,20 @@ func (r *Runtime) beginSecretSession(name string, values map[string]string) (str
 	for key, value := range values {
 		copyValues[key] = value
 	}
-	r.secrets[rec.ID] = activeSecretSession{name: name, id: rec.ID, token: token,
-		values: copyValues, expiresAt: time.Now().Add(boxHelperCredentialTTL)}
+	r.sequence++
+	r.secrets[rec.ID] = activeSecretSession{name: name, id: rec.ID, token: token, generation: r.sequence,
+		values: copyValues}
 	return file, nil
+}
+
+// disableSecretSessions cuts every helper off before Run waits for slow
+// lifecycle locks. A lookup that began before this call rechecks its
+// generation after the audit and cannot return a value afterward.
+func (r *Runtime) disableSecretSessions() {
+	r.secretMu.Lock()
+	r.disabled = true
+	clear(r.secrets)
+	r.secretMu.Unlock()
 }
 
 // revokeSecretSession disables the callback before removing the helper file.
@@ -128,28 +144,38 @@ func (r *Runtime) revokeSecretSession(id string) error {
 
 // ResolveBoxSecret checks a bearer against exactly one active Box and one
 // declared name. The audit record is committed before the value is returned.
+// It records an admitted lookup attempt: a concurrent revocation may still
+// withhold the value after the audit succeeds.
 func (r *Runtime) ResolveBoxSecret(ctx context.Context, token, id, name string) (string, bool, error) {
 	if !validBoxID(id) || !credplan.ValidEnvName(name) || len(name) > 128 {
 		return "", false, nil
 	}
 	r.secretMu.Lock()
-	defer r.secretMu.Unlock()
 	session, ok := r.secrets[id]
 	if !ok || subtle.ConstantTimeCompare([]byte(token), []byte(session.token)) != 1 {
-		return "", false, nil
-	}
-	if !time.Now().Before(session.expiresAt) {
-		delete(r.secrets, id)
+		r.secretMu.Unlock()
 		return "", false, nil
 	}
 	value, ok := session.values[name]
 	if !ok {
+		r.secretMu.Unlock()
 		return "", false, nil
 	}
+	r.secretMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return "", false, err
 	}
 	if err := r.auditSecret(ctx, session.name, session.id, name); err != nil {
+		return "", false, err
+	}
+	r.secretMu.Lock()
+	defer r.secretMu.Unlock()
+	current, ok := r.secrets[id]
+	if !ok || current.generation != session.generation ||
+		subtle.ConstantTimeCompare([]byte(token), []byte(current.token)) != 1 {
+		return "", false, nil
+	}
+	if err := ctx.Err(); err != nil {
 		return "", false, err
 	}
 	return value, true, nil

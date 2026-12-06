@@ -20,23 +20,27 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/install"
 )
 
+// Only failures before exec.Cmd.Start return this marker. A caller can
+// clear its saved launch nonce because no scope request reached the host.
+var errBoxScopeNeverStarted = errors.New("box scope: launcher never started")
+
 // startBoxScopeCommand starts one process in an owned delegated scope. A
 // caller must hold a durable nonce intent and stop the scope on any error.
 // The command is reaped independently from the request context.
 func startBoxScopeCommand(ctx context.Context, id, nonce string, inner []string) (string, <-chan error, error) {
 	args, err := boxScopeCommandArgs(id, nonce, inner)
 	if err != nil {
-		return "", nil, err
+		return "", nil, errors.Join(errBoxScopeNeverStarted, err)
 	}
 	unit, _ := boxScopeUnit(id) // boxScopeCommandArgs validated the id.
 	if err := boxScopePrerequisites(); err != nil {
-		return "", nil, err
+		return "", nil, errors.Join(errBoxScopeNeverStarted, err)
 	}
 	cmd := exec.Command(boxSystemdRunPath, args...)
 	cmd.Env = boxScopeUserEnv()
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	if err := cmd.Start(); err != nil {
-		return "", nil, errors.New("box scope: trusted launcher did not start")
+		return "", nil, errors.Join(errBoxScopeNeverStarted, errors.New("box scope: trusted launcher did not start"))
 	}
 	done := make(chan error, 1)
 	go func() {
@@ -186,12 +190,18 @@ func (r *Runtime) startPreparedBox(ctx context.Context, rec *record) error {
 	}
 	var done <-chan error
 	var launchedNonce string
-	err = r.beginScopeLaunch(ctx, rec, func(ctx context.Context, id, nonce string) (string, error) {
+	err = r.beginScopeLaunchWithReady(ctx, rec, func(ctx context.Context, id, nonce string) (string, error) {
 		launchedNonce = nonce
 		var invocation string
 		invocation, done, err = starter(ctx, id, nonce,
 			[]string{boxEnvPath, "-i", "PATH=/usr/bin:/bin", "LANG=C", binary, "run", "--config", config})
 		return invocation, err
+	}, func(ready *record) {
+		r.mu.Lock()
+		r.watchedScopes[ready.Name] = scopeIdentity{
+			id: ready.ID, nonce: ready.ScopeNonce, invocation: ready.ScopeInvocation,
+		}
+		r.mu.Unlock()
 	})
 	if err != nil {
 		return err
@@ -205,6 +215,9 @@ func (r *Runtime) watchBoxScope(name, id, nonce string, done <-chan error) {
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
 	r.mu.Lock()
+	if watched, ok := r.watchedScopes[name]; ok && watched.id == id && watched.nonce == nonce {
+		delete(r.watchedScopes, name)
+	}
 	rec := r.records[name]
 	if rec == nil || rec.ID != id || rec.ScopeNonce != nonce || rec.Phase != "ready" {
 		r.mu.Unlock()
@@ -217,6 +230,9 @@ func (r *Runtime) watchBoxScope(name, id, nonce string, done <-chan error) {
 	r.records[name] = updated
 	if err != nil {
 		r.unavailable = true
+		// Retry this failed stop through the next recovery read. Other
+		// scopes still watched by this daemon keep running during reload.
+		r.scopeIsolated = nil
 	}
 	r.mu.Unlock()
 	if err != nil {

@@ -179,6 +179,9 @@ func TestClientActivity(t *testing.T) {
 }
 
 func TestQueryRoundTrips(t *testing.T) {
+	if got := ParseExplainQuery(url.Values{"backend": {"  "}, "sandbox": {"old"}}); got.Backend != "" {
+		t.Fatalf("blank backend selector changed named explanation ownership: %q", got.Backend)
+	}
 	req := ExplainRequest{Harness: "claudecode", Pack: "balanced", Project: "/p", Copy: true, Unmask: []string{".env.local", "a"}}
 	if got := ParseExplainQuery(req.Query()); got.Harness != req.Harness || got.Pack != req.Pack || !got.Copy || len(got.Unmask) != 2 || got.Run != nil {
 		t.Fatalf("explain = %+v", got)

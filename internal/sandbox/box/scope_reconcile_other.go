@@ -23,7 +23,7 @@ func (r *Runtime) reconcileRecordLoad(loaded *recordLoad) {
 				updated.Phase = "error"
 			}
 			*rec = updated
-			loaded.unavailable = true
+			loaded.globalUnavailable()
 		}
 	}
 }

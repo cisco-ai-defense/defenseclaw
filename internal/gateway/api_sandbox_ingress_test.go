@@ -332,6 +332,9 @@ func TestRunSandboxIngressDrainsInFlightRequests(t *testing.T) {
 			if err := api.SetSandboxIngress(SandboxIngressConfig{Addr: addr, Bindings: staticMatcher{}}); err != nil {
 				t.Fatal(err)
 			}
+			if api.SandboxIngressLive() {
+				t.Fatal("a configured address was treated as a live listener")
+			}
 			if tc.overrun {
 				previous := sandboxIngressShutdownTimeout
 				sandboxIngressShutdownTimeout = 200 * time.Millisecond
@@ -383,6 +386,9 @@ func TestRunSandboxIngressDrainsInFlightRequests(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("request never reached the handler")
 			}
+			if !api.SandboxIngressLive() {
+				t.Fatal("the serving listener was not reported live")
+			}
 			cancel()
 			select {
 			case <-canceled:
@@ -410,6 +416,9 @@ func TestRunSandboxIngressDrainsInFlightRequests(t *testing.T) {
 			case err := <-runErr:
 				if tc.overrun != (err != nil) {
 					t.Fatalf("RunSandboxIngress = %v", err)
+				}
+				if api.SandboxIngressLive() {
+					t.Fatal("a stopped listener was still reported live")
 				}
 			case <-time.After(10 * time.Second):
 				t.Fatal("ingress did not shut down")
