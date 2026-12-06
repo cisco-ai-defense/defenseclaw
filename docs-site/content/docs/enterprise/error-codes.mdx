@@ -160,7 +160,7 @@ Warnings do not fail an action. They appear in `warnings[]`.
 | `opencode_port_contested` | Linux, macOS, Windows | A port stays held because several files named it. Repair the account file and run the clear command the warning names |
 | `opencode_port_record_unreadable` | Linux, macOS, Windows | The guardian's OpenCode port record cannot be read, so no account gets a new port. Repair or remove it; the next pass rebuilds it |
 | `opencode_port_record_unchecked` | Linux, macOS, Windows | A non-root or non-elevated `status` cannot open the guardian's folder. Run `status` as root or elevated |
-| `opencode_v1_unprotected` | all | A user can run OpenCode V1 (`opencode-ai` 1.x), which never runs DefenseClaw's plugin. Remove V1, install V2 (`npm install -g @opencode/cli@2`), and run `opencode service restart` as the user |
+| `opencode_v1_unprotected` | all | A user can run OpenCode V1 (`opencode-ai` 1.x), which never runs DefenseClaw's plugin. Remove V1, install V2 (`npm install -g @opencode/cli@2.2`), and run `opencode service restart` as the user |
 | `agent_install_scan_incomplete` | Linux, macOS, Windows | The bounded scan of a user's agent installs could not finish; the warning names the part. Review the home and block unapproved agent binaries with application control |
 | `agent_install_scan_partial` | Linux, macOS, Windows | The same scan gap, but the agent's managed hook is verified for the account, so the account is covered. Review the named folder |
 | `agent_unprotected` | all | An agent is installed for a user but could not be enrolled. `verify` warns and does not fail. See [Enrollment](/docs/enterprise/enrollment#agents-that-cannot-be-enrolled) |
