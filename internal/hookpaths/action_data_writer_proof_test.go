@@ -76,6 +76,24 @@ func TestDataWriterProofAgreesWithPowerShellOnOrdinaryWindowsPaths(t *testing.T)
 	}
 }
 
+func TestNodeWriterDataMayContainEscapedWindowsPath(t *testing.T) {
+	const home, cwd = `C:\Users\alice`, `C:\Users\alice\project`
+	protected := home + `\.ssh\authorized_keys`
+	ordinary := fmt.Sprintf(`node -e 'require("fs").appendFileSync("log.txt", %q)'`, protected)
+	if got := ActionCommandDecisionWithDialectAndGlobFacts(ordinary, cwd, home, actionfacts.DialectPOSIX, nil); got != "" {
+		t.Errorf("ordinary destination with protected data text: %q", got)
+	}
+	for _, command := range []string{
+		fmt.Sprintf(`node -e 'require("fs").appendFileSync("~/.ssh/authorized_keys", %q)'`, protected),
+		`node -e 'require("fs").writeFileSync("log.txt", "x\n")'`,
+		`node -e 'require("fs").writeFileSync(process.argv[1], "x\\\\y")'`,
+	} {
+		if actionStandaloneInterpreterOrdinaryWrite(command, cwd, home, actionfacts.DialectPOSIX, true, ShellStartup{}) {
+			t.Errorf("unproved Node destination or data entered ordinary proof")
+		}
+	}
+}
+
 func TestDataWriterProofDefersToShellStartup(t *testing.T) {
 	const cwd, home = "/repo", "/home/alice"
 	for _, startup := range []ShellStartup{{File: true}, {Other: true}, {Functions: []string{"echo"}}} {

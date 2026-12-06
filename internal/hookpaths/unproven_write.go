@@ -1370,7 +1370,7 @@ func interpreterProtectedUseSafe(code, language, cwd, home string) bool {
 		}
 		if match := safeNodeWriteData.FindStringSubmatch(code); match != nil {
 			destination, ok := literalString(match[1])
-			_, dataOK := literalString(match[2])
+			dataOK := nodeStaticDataLiteral(match[2])
 			return ok && dataOK && !protectedReachPath(OperandPath(destination, cwd), newProtectedFiles(home), filepath.Join(home, ".ssh"))
 		}
 	case "ruby":
@@ -1379,6 +1379,33 @@ func interpreterProtectedUseSafe(code, language, cwd, home string) bool {
 		return safePerlLocalCopy.MatchString(code)
 	}
 	return false
+}
+
+// nodeStaticDataLiteral accepts only inert quoted text. A Windows path in a
+// JavaScript data string uses paired backslashes; other escapes remain outside
+// the complete ordinary-writer proof.
+func nodeStaticDataLiteral(value string) bool {
+	value = strings.TrimSpace(value)
+	if len(value) < 2 || value[0] != value[len(value)-1] || value[0] != '\'' && value[0] != '"' {
+		return false
+	}
+	quote := value[0]
+	for i := 1; i < len(value)-1; i++ {
+		switch value[i] {
+		case '\\':
+			if i+1 >= len(value)-1 || value[i+1] != '\\' {
+				return false
+			}
+			i++
+		case '\r', '\n':
+			return false
+		default:
+			if value[i] == quote {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // pythonLiteralData proves one Python string literal is inert data. The

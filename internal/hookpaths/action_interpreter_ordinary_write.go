@@ -116,7 +116,7 @@ func actionStandaloneInterpreterOrdinaryWrite(command, cwd, home string, dialect
 		return false
 	}
 	code, known := StaticWord(call.Args[2], home)
-	if !known || strings.ContainsAny(code, "\\`") {
+	if !known || strings.ContainsRune(code, '`') {
 		return false
 	}
 	// This is a positive code grammar: one built-in fs write with two
@@ -124,8 +124,12 @@ func actionStandaloneInterpreterOrdinaryWrite(command, cwd, home string, dialect
 	// Node APIs, aliases, computed members, modules and child execution
 	// never enter a negative proof.
 	parts := strings.Split(code, ";")
-	if len(parts) < 1 || len(parts) > 2 || !safeNodeWriteData.MatchString(strings.TrimSpace(parts[0])) ||
+	if len(parts) < 1 || len(parts) > 2 ||
 		len(parts) == 2 && !safeNodeStaticConsoleLog.MatchString(strings.TrimSpace(parts[1])) {
+		return false
+	}
+	write := safeNodeWriteData.FindStringSubmatch(strings.TrimSpace(parts[0]))
+	if write == nil || !nodeStaticDataLiteral(write[2]) {
 		return false
 	}
 	if actionWindowsHome(home) || dialect == actionfacts.DialectPowerShell {
