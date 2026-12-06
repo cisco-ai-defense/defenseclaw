@@ -26,6 +26,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/destinations"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
@@ -215,6 +216,9 @@ func (m *Manager) reconcile(ctx context.Context, startup bool) (err error) {
 	m.mu.Unlock()
 	for _, binding := range bindings {
 		if known[binding.ID] || creating[binding.SandboxName] {
+			continue
+		}
+		if m.opts.BindingHeldElsewhere != nil && m.opts.BindingHeldElsewhere(binding) != backend.NotHeld {
 			continue
 		}
 		if _, ok := live[binding.SandboxName]; ok {

@@ -28,7 +28,6 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
-	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 )
 
 // LaunchPlan is the host-checked input used to render a Box start. The
@@ -43,12 +42,11 @@ type LaunchPlan struct {
 	Ingress     *IngressBinding
 }
 
-// IngressBinding is the per-start hook credential. The caller obtains it
-// from the shared binding store after reserving the Box identity. It cannot
-// be supplied through LaunchPlan.Env.
+// IngressBinding names the per-start hook credential without carrying its
+// value. The caller puts the real bearer in the private Box secret session;
+// the rendered route gives the agent only a destination-scoped placeholder.
 type IngressBinding struct {
 	SandboxID string
-	Token     string
 }
 
 // ModelRoute contains only public routing facts. The key stays in the
@@ -180,14 +178,16 @@ func Render(eff *packs.Effective, plan LaunchPlan) (Rendered, error) {
 	}
 	env := map[string]string{"HOME": plan.Files.SandboxHome}
 	if plan.Ingress != nil {
-		if plan.Ingress.SandboxID != name || !sandboxauth.LooksLikeToken(plan.Ingress.Token) {
+		if plan.Ingress.SandboxID != name || plan.Model == nil || plan.Model.MainAPIPort == plan.IngressPort {
 			return Rendered{}, ruleUnenforceable(eff, "box.ingress_binding")
 		}
 		if _, supplied := plan.Env["DEFENSECLAW_SANDBOX_ID"]; supplied {
 			return Rendered{}, ruleUnenforceable(eff, "box.ingress_binding")
 		}
+		if _, supplied := plan.Env["DEFENSECLAW_SANDBOX_TOKEN"]; supplied {
+			return Rendered{}, ruleUnenforceable(eff, "box.ingress_binding")
+		}
 		env["DEFENSECLAW_SANDBOX_ID"] = plan.Ingress.SandboxID
-		env["DEFENSECLAW_SANDBOX_TOKEN"] = plan.Ingress.Token
 	}
 	for name, value := range plan.Env {
 		if !allowedBoxEnv(name) || strings.ContainsRune(value, 0) || len(value) > 16<<10 || name == "HOME" && value != plan.Files.SandboxHome {
@@ -254,6 +254,13 @@ func Render(eff *packs.Effective, plan LaunchPlan) (Rendered, error) {
 			Destinations: []string{destination},
 			Secret:       tomlEgressSecret{Ref: "defenseclaw://" + keyName, Env: keyName, Placement: placement, Header: header},
 		}}
+		if plan.Ingress != nil {
+			config.Egress["ingress"] = tomlEgress{
+				Destinations: []string{fmt.Sprintf("host.box.internal:%d", plan.IngressPort)},
+				Secret: tomlEgressSecret{Ref: "defenseclaw://DEFENSECLAW_SANDBOX_TOKEN",
+					Env: "DEFENSECLAW_SANDBOX_TOKEN", Placement: "header", Header: "Authorization", Prefix: "Bearer "},
+			}
+		}
 		modelHost := strconv.Quote(destination)
 		modelPort := `context.input.port == 443`
 		modelWhen := `context.input.host == ` + modelHost + ` && ` + modelPort

@@ -45,6 +45,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/destinations"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/feed"
@@ -52,6 +53,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/triage"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/catalog"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
@@ -121,6 +123,11 @@ type Options struct {
 	Connect Connector
 	// Bindings is the ingress binding store. Required.
 	Bindings Bindings
+	// BindingHeldElsewhere keeps this backend's orphan sweep from revoking a
+	// binding owned by another registered backend. An unavailable inventory
+	// also keeps it held until its owner can prove whether it is orphaned.
+	// That backend is responsible for sweeping its own bindings.
+	BindingHeldElsewhere func(sandboxauth.Binding) backend.Hold
 	// Feed is the daemon-owned activity feed shared with other backends.
 	// When nil, this manager owns a private feed and closes it on Run exit.
 	Feed *feed.Feed

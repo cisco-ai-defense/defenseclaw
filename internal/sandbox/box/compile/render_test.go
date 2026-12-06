@@ -25,6 +25,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
@@ -103,7 +104,12 @@ func TestRenderBoxIsPrivateAndDoesNotCopyAmbientEnvironment(t *testing.T) {
 
 func TestRenderBoxIngressBindingScoped(t *testing.T) {
 	plan := renderFixture(t)
-	plan.Ingress = &IngressBinding{SandboxID: "bx-0123456789ab", Token: "dcsb_" + strings.Repeat("A", 43)}
+	helper := filepath.Join(t.TempDir(), "defenseclaw")
+	if err := os.WriteFile(helper, []byte("fixture"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	plan.Model = &ModelRoute{ProfileID: profiles.OpenAIID, HelperExecutable: helper, MainAPIPort: 51875}
+	plan.Ingress = &IngressBinding{SandboxID: "bx-0123456789ab"}
 	eff := resolvedNetwork(t, "balanced", "codex")
 	out, err := Render(eff, plan)
 	if err != nil {
@@ -117,21 +123,22 @@ func TestRenderBoxIngressBindingScoped(t *testing.T) {
 	if err := toml.Unmarshal([]byte(out.TOML), &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if decoded.Agent.Env["DEFENSECLAW_SANDBOX_ID"] != plan.Ingress.SandboxID ||
-		decoded.Agent.Env["DEFENSECLAW_SANDBOX_TOKEN"] != plan.Ingress.Token {
-		t.Fatal("the scoped ingress binding was not passed to the agent")
+	_, tokenPresent := decoded.Agent.Env["DEFENSECLAW_SANDBOX_TOKEN"]
+	if decoded.Agent.Env["DEFENSECLAW_SANDBOX_ID"] != plan.Ingress.SandboxID || tokenPresent {
+		t.Fatal("the scoped ingress identity or secret placeholder changed")
 	}
 	for _, tc := range []struct {
 		name string
 		edit func(*LaunchPlan)
 	}{
 		{"wrong sandbox", func(p *LaunchPlan) { p.Ingress.SandboxID = "bx-000000000001" }},
-		{"malformed token", func(p *LaunchPlan) { p.Ingress.Token = "invalid" }},
-		{"generic token override", func(p *LaunchPlan) { p.Env["DEFENSECLAW_SANDBOX_TOKEN"] = p.Ingress.Token }},
+		{"missing secret source", func(p *LaunchPlan) { p.Model = nil }},
+		{"generic token override", func(p *LaunchPlan) { p.Env["DEFENSECLAW_SANDBOX_TOKEN"] = "untrusted" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bad := renderFixture(t)
-			bad.Ingress = &IngressBinding{SandboxID: "bx-0123456789ab", Token: "dcsb_" + strings.Repeat("A", 43)}
+			bad.Model = &ModelRoute{ProfileID: profiles.OpenAIID, HelperExecutable: helper, MainAPIPort: 51875}
+			bad.Ingress = &IngressBinding{SandboxID: "bx-0123456789ab"}
 			tc.edit(&bad)
 			if _, err := Render(eff, bad); err == nil {
 				t.Fatal("untrusted ingress binding was accepted")

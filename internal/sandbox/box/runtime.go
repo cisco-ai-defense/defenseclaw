@@ -22,6 +22,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
@@ -222,6 +223,27 @@ func (r *Runtime) installLoaded(loaded recordLoad) {
 }
 
 func (r *Runtime) Name() string { return sandboxbackend.Box }
+
+// BindingHold answers the OpenShell orphan sweep for bindings in Box's ID
+// namespace. A missing or unreadable Box record is uncertain until Box's
+// own binding-index sweep can prove it orphaned; OpenShell must not revoke
+// that credential merely because it has no OpenShell sandbox by this name.
+func (r *Runtime) BindingHold(binding sandboxauth.Binding) backend.Hold {
+	id, boxOwned := strings.CutPrefix(binding.SandboxID, "box:")
+	if !boxOwned || !validBoxID(id) {
+		return backend.NotHeld
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closing || r.unavailable || r.uncertainLaunch || r.failed[binding.SandboxName] {
+		return backend.Unavailable
+	}
+	rec := r.records[binding.SandboxName]
+	if rec != nil && rec.ID == id && rec.BindingID == binding.ID {
+		return backend.Held
+	}
+	return backend.Unavailable
+}
 
 func (r *Runtime) ApprovalPrefix() string { return "box-" }
 
