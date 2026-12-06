@@ -67,10 +67,41 @@ func PrivateTempDir(t *testing.T) string {
 			t.Errorf("remove private temp dir %s: %v", dir, cleanupErr)
 		}
 	})
-	// Some Windows CI images assign newly created objects to the built-in
-	// Administrators group. This path was just created by this helper, so make
-	// the current user its explicit owner before exercising the production
-	// refusal to rewrite genuinely foreign-owned directories.
+	protectNewPrivateDirectory(t, dir)
+	return dir
+}
+
+// PrivateSubdir creates fixture children whose owner remains the test user
+// even when an elevated token would otherwise assign the Administrators
+// group as their owner. Existing children must already be private.
+func PrivateSubdir(t *testing.T, root string, names ...string) string {
+	t.Helper()
+	if err := safefile.ValidatePrivateDirectory(root); err != nil {
+		t.Fatalf("private fixture root: %v", err)
+	}
+	dir := root
+	for _, name := range names {
+		if name == "" || name == "." || name == ".." || filepath.Base(name) != name {
+			t.Fatal("invalid private fixture component")
+		}
+		dir = filepath.Join(dir, name)
+		if err := os.Mkdir(dir, 0o700); os.IsExist(err) {
+			if err := safefile.ValidatePrivateDirectory(dir); err != nil {
+				t.Fatalf("existing private fixture directory: %v", err)
+			}
+			continue
+		} else if err != nil {
+			t.Fatalf("create private fixture directory: %v", err)
+		}
+		protectNewPrivateDirectory(t, dir)
+	}
+	return dir
+}
+
+func protectNewPrivateDirectory(t *testing.T, dir string) {
+	t.Helper()
+	// Some Windows CI images assign new objects to the Administrators group.
+	// This helper handles only a directory it just created for the fixture.
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil || user == nil || user.User.Sid == nil {
 		t.Fatalf("current token user: %v", err)
@@ -108,7 +139,6 @@ func PrivateTempDir(t *testing.T) string {
 	if err := safefile.ProtectDirectory(dir); err != nil {
 		t.Fatalf("protect private temp dir: %v", err)
 	}
-	return dir
 }
 
 func assertPrivateDACL(t testing.TB, path string) {
