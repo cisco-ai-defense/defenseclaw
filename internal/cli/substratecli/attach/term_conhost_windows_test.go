@@ -54,6 +54,7 @@ func TestWindowsConsoleModesPerHost(t *testing.T) {
 	if mode := os.Getenv(conhostHelperEnv); mode != "" {
 		os.Exit(conhostHelper(mode))
 	}
+	unavailable := 0
 	for _, tc := range []struct {
 		mode string
 		want int
@@ -71,7 +72,7 @@ func TestWindowsConsoleModesPerHost(t *testing.T) {
 			code = exit.ExitCode()
 		}
 		if code == 10 {
-			t.Logf("conhost %s: classic conhost unavailable on this runner", mode)
+			unavailable++
 			continue
 		}
 		if code != tc.want {
@@ -86,6 +87,25 @@ func TestWindowsConsoleModesPerHost(t *testing.T) {
 	if code != 0 {
 		t.Errorf("pseudo console: the copy exited %d (%s)", code, conhostHelperExits[code])
 	}
+	if unavailable > 0 && unavailable < 5 {
+		t.Errorf("classic conhost availability changed across modes: %d of 5 unavailable", unavailable)
+	}
+	if unavailable == 5 && !t.Failed() {
+		t.Skip("classic conhost window unavailable on this runner; pseudo console case passed")
+	}
+}
+
+// A positive, non-classic window class means the runner supplied a pseudo
+// console despite CREATE_NEW_CONSOLE. This intentionally does not call the
+// product's consoleIsConhost detector: a broken detector must fail the test.
+func independentlyNonClassicConsole() bool {
+	hwnd, _, _ := procGetConsoleWindow.Call()
+	if hwnd == 0 {
+		return false
+	}
+	var buf [64]uint16
+	n, err := windows.GetClassName(windows.HWND(hwnd), &buf[0], int32(len(buf)))
+	return err == nil && n > 0 && windows.UTF16ToString(buf[:n]) != "ConsoleWindowClass"
 }
 
 func conhostHelper(mode string) int {
@@ -98,7 +118,7 @@ func conhostHelper(mode string) int {
 		return 3
 	}
 	h := windows.Handle(in.Fd())
-	if mode != "pty" && !consoleIsConhost() {
+	if mode != "pty" && independentlyNonClassicConsole() {
 		return 10
 	}
 	switch mode {

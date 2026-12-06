@@ -62,7 +62,8 @@ WHEEL_SECURITY_FLOOR_CONTRACT = {
     "opentelemetry-api": (">=1.45.2", None),
 }
 
-# Current filelock advisories are fixed in 4.3.0. Every fixed release requires Python >=3.11: 1.0.5 dropped
+# CVE-2026-144395 and related filelock advisories are fixed in 4.3.0.
+# Every fixed release requires Python >=3.11: 1.0.5 dropped
 # Python 3.10 so no supported wheel installs a vulnerable filelock (GAP-1715).
 FILELOCK_SECURITY_FLOOR = ">=4.3.0"
 
