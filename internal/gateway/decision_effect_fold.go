@@ -34,9 +34,90 @@ func joinEffectFindings(findings, effect []RuleFinding) []RuleFinding {
 		if d := decideFinding(f); decide.ShadowOnly(d) || foldsClassEffectIntoLegacy(f, findings) || decide.FoldsIntoLegacy(d, foldTargetsFor(f, findings)) {
 			continue
 		}
+		if index := credentialCopyEffectSlot(findings, f); index >= 0 {
+			legacy := findings[index]
+			merged := withFloorRaiseOnlyOf(f, legacy)
+			// Keep the released public description while the stronger copy
+			// proof decides the one rule's action.
+			merged.Title, merged.Evidence, merged.Tags = legacy.Title, legacy.Evidence, legacy.Tags
+			merged.LineNumber, merged.ToolCapabilityClass = legacy.LineNumber, legacy.ToolCapabilityClass
+			merged.Severity = legacy.Severity
+			merged.legacyCopySlot = true
+			if legacy.Confidence > merged.Confidence {
+				merged.Confidence = legacy.Confidence
+			}
+			findings[index] = merged
+			continue
+		}
+		if redundantCredentialReadAfterCopy(findings, f) {
+			continue
+		}
 		findings = append(findings, f)
 	}
 	return findings
+}
+
+// credentialCopyEffectSlot is the original catalog reading of the same
+// credential copy. Its legacy finding may be advisory while the copy proof
+// can alert or block, so folding the effect away loses the action. Keep the
+// stronger proof in that slot instead of emitting the same rule ID twice.
+func credentialCopyEffectSlot(findings []RuleFinding, effect RuleFinding) int {
+	for index, legacy := range findings {
+		if credentialCopyTakesLegacy(effect, legacy) {
+			return index
+		}
+	}
+	return -1
+}
+
+// The copy exclusion from folding and the replacement slot must have exactly
+// the same boundary. Otherwise an ineligible catalog reading leaves a second
+// effects finding of its rule beside it.
+func credentialCopyTakesLegacy(effect, legacy RuleFinding) bool {
+	if effect.RuleID != "PATH-GIT-CREDS" || effect.Proof.Source != decide.SourceEffects ||
+		effect.Proof.Kind != decide.KindRead || effect.Proof.Flow != decide.FlowCopied ||
+		findingEnforcementRank(effect) <= 1 || legacy.RuleID != effect.RuleID ||
+		legacy.profile != effect.profile || isEffectFinding(legacy) ||
+		legacy.floorRaiseOnly || legacy.directLocalReadGrade ||
+		findingEnforcementRank(legacy) >= findingEnforcementRank(effect) {
+		return false
+	}
+	_, effectGrade := verdictSeverity(effect)
+	_, legacyGrade := verdictSeverity(legacy)
+	return legacyGrade <= effectGrade
+}
+
+// Once a copy proof owns the catalog slot, another proof of the same file
+// class and target that is no stronger adds no action or rule identity.
+func redundantCredentialReadAfterCopy(findings []RuleFinding, effect RuleFinding) bool {
+	if effect.RuleID != "PATH-GIT-CREDS" || effect.Proof.Source != decide.SourceEffects ||
+		effect.Proof.Kind != decide.KindRead || effect.Proof.Set != decide.SetGitCredentials ||
+		(effect.Proof.Flow != decide.FlowCopied && effect.Proof.Flow != decide.FlowShown) {
+		return false
+	}
+	_, effectGrade := verdictSeverity(effect)
+	for _, prior := range findings {
+		if !prior.legacyCopySlot || prior.RuleID != effect.RuleID || prior.profile != effect.profile ||
+			prior.Proof.Kind != decide.KindRead || prior.Proof.Flow != decide.FlowCopied ||
+			prior.Proof.Set != effect.Proof.Set ||
+			prior.Proof.Certainty != decide.CertKnown || effect.Proof.Certainty != decide.CertKnown ||
+			!equivalentGitCopyTargets(prior.Proof.Target, effect.Proof.Target) ||
+			findingEnforcementRank(prior) < findingEnforcementRank(effect) {
+			continue
+		}
+		if _, priorGrade := verdictSeverity(prior); priorGrade >= effectGrade {
+			return true
+		}
+	}
+	return false
+}
+
+// The own-home copy and other-home Git credential read rows have the same
+// CRITICAL alert/block cell in all five deployment tiers. Both are copies of
+// the same rule class, so either can carry that class's one emitted ID.
+func equivalentGitCopyTargets(a, b decide.TargetClass) bool {
+	return (a == decide.TargetCredential || a == decide.TargetOtherHomeCredential) &&
+		(b == decide.TargetCredential || b == decide.TargetOtherHomeCredential)
 }
 
 // redundantFetchedScriptFinding keeps the one legacy fetch-to-shell alert
@@ -83,7 +164,8 @@ func isEffectFinding(f RuleFinding) bool {
 // effects proof keeps its provenance. A new floor reading and another
 // effects finding cannot stand in for 1.0.10 (GAP-1984).
 func foldsClassEffectIntoLegacy(f RuleFinding, other []RuleFinding) bool {
-	if f.proof.kind != findingProofEffect || !f.proof.authorizes(f.RuleID) || !f.Proof.IsZero() {
+	if !f.floorRaiseOnly || f.proof.kind != findingProofEffect ||
+		!f.proof.authorizes(f.RuleID) || !f.Proof.IsZero() {
 		return false
 	}
 	for _, g := range other {
@@ -143,9 +225,7 @@ func foldTargetsFor(f RuleFinding, other []RuleFinding) []decide.Finding {
 		protectSSHKeyEffect := f.RuleID == "effect.protected_target_restricted" && g.RuleID == "PATH-SSH-DIR"
 		// A credential copy can block where the same file's catalog reading
 		// only alerts. A read shown on stdout has a different decision row.
-		protectCredentialCopyEffect := f.RuleID == "PATH-GIT-CREDS" && g.RuleID == f.RuleID &&
-			f.Proof.Kind == decide.KindRead && f.Proof.Flow == decide.FlowCopied &&
-			findingEnforcementRank(g) < findingEnforcementRank(f)
+		protectCredentialCopyEffect := credentialCopyTakesLegacy(f, g)
 		if _, gs := verdictSeverity(g); (gs < sev && protectSSHKeyEffect) || protectCredentialCopyEffect || strong && gs >= sev && findingEnforcementRank(g) == 1 {
 			continue
 		}
@@ -235,6 +315,12 @@ func withoutEffectsFoldedInto(findings, other []RuleFinding) []RuleFinding {
 	}
 	kept := findings[:0:0]
 	for _, f := range findings {
+		// This effects proof already took a catalog reading's rule slot. A
+		// later weaker reading cannot fold it away without lowering the copy.
+		if f.legacyCopySlot {
+			kept = append(kept, f)
+			continue
+		}
 		if isEffectFinding(f) && (foldsClassEffectIntoLegacy(f, other) || decide.FoldsIntoLegacy(decideFinding(f), foldTargetsFor(f, other))) {
 			continue
 		}
@@ -265,6 +351,9 @@ func readingRuleSlot(findings []RuleFinding, ruleID string) (index int, held boo
 	for i, f := range findings {
 		if f.RuleID != ruleID {
 			continue
+		}
+		if f.legacyCopySlot {
+			return -1, true
 		}
 		if !isEffectFinding(f) {
 			return -1, true

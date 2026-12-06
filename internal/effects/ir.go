@@ -41,8 +41,11 @@ type Stmt struct {
 	Cmds []*Cmd
 	Op   Op
 	// Cond is true when the statement runs only on some execution paths.
-	Cond       bool
-	Background bool
+	Cond bool
+	// ControlCond excludes the conservative Cond added to every command
+	// substitution body. It records actual shell control flow.
+	ControlCond bool
+	Background  bool
 	// Link is OpAnd / OpOr when this statement runs only on the success /
 	// failure of the statement before it (the right side of `a && b`, `a || b`).
 	// The walker uses it to know a cd's outcome (round 8 F); OpNone otherwise.
