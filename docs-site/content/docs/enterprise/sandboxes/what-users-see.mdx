@@ -100,13 +100,13 @@ What a person may approve is set by `user_approvals` and `allow_unblock` ([Asks 
 
 ## One account at a time
 
-Sandboxes on a computer serve one account at a time. While one person has a sandbox running, another person's `sandbox run` is refused until it ends. A running sandbox daemon of another account is named as "another account", without that account's name, UID or PID.
+Sandboxes on a computer serve one account at a time. While one person has a sandbox running, another person's `sandbox run` is refused until it ends. When DefenseClaw can confirm the holder, the refusal names that account and asks it to stop its sandboxes, or tells you to use another host. If the gateway listener's account cannot be confirmed, the refusal stays neutral and the administrator record describes the port conflict.
 
-![A second account on a managed Linux computer is refused: another account is using sandboxes (one account at a time), with the organization's help contacts, then sandbox doctor ending not ready for sandboxes yet](/images/sandboxes/managed/account-busy.png)
+When DefenseClaw confirms that another account holds the slot, an agent whose policy requires a sandbox treats that slot as unavailable. With `when_unavailable: refuse`, the host run is refused and names the holding account. With `when_unavailable: alert`, the host run proceeds outside a sandbox and an administrator alert names that account and what to do. Claude Code and Codex can show the alert in their hook response. Cursor and Copilot allow hooks do not show a notice to the person; the administrator's alert record names the account and the recovery action.
 
 ## Privacy
 
-- **Own policy only.** Each person sees only their own policy. Sandbox explain, status and banners name a combination of profiles as "strictest combination".
+- **Own policy only.** A busy-slot refusal names the account holding the slot but does not show its process ID or policy. Each person sees only their own policy. Sandbox explain, status and banners name a combination of profiles as "strictest combination".
 - **Routes and packs.** Policy routes, `pack list` and `pack show` show the caller's own policy, profile, matched group and `request_access`. Another person's registration is "not found".
 - **Files.** `config.yaml` is 0640, packs 0750, the stores are service-owned and 0600, and daemon state is 0700.
 - **What the OS still shows.** Other accounts can see in the process list that a sandbox daemon runs, and on Linux a `docker` group member can read everything; see [Limits of managed sandboxes](/docs/enterprise/sandboxes#limits-of-managed-sandboxes).

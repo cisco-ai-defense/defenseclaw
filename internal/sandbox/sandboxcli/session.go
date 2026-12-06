@@ -23,8 +23,10 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,6 +36,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
@@ -2225,7 +2228,26 @@ func (s *session) endCopy(ctx context.Context, after *sandboxapi.Sandbox, endedE
 	case "branch":
 		opts.Branch = true
 	case "patch":
-		opts.PatchOut = after.Name + ".patch"
+		patchDir := filepath.Join(a.dataDir(), "patches", after.Name)
+		if err := safefile.ProtectDirectory(patchDir); err != nil {
+			return fmt.Errorf("prepare private patch folder: %w", err)
+		}
+		for i := 1; i <= 100; i++ {
+			filename := after.Name + ".patch"
+			if i > 1 {
+				filename = fmt.Sprintf("%s-%d.patch", after.Name, i)
+			}
+			candidate := filepath.Join(patchDir, filename)
+			if _, err := os.Stat(candidate); errors.Is(err, os.ErrNotExist) {
+				opts.PatchOut = candidate
+				break
+			} else if err != nil {
+				return fmt.Errorf("check private patch file: %w", err)
+			}
+		}
+		if opts.PatchOut == "" {
+			return fmt.Errorf("no free private patch file name for %s", after.Name)
+		}
 	}
 	// A branch that holds this work already takes nothing new: nothing to
 	// confirm; nor does a branch or a patch file, which change nothing that

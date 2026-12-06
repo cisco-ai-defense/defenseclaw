@@ -1246,6 +1246,31 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			// decision, but make its audit and telemetry severity conspicuous.
 			resp.Severity = "HIGH"
 		}
+		if sandboxGate.Notice && (resp.Action == "allow" || resp.Action == "alert") {
+			caller, userName := requireSandboxCaller(ctx)
+			if caller == "" {
+				caller = userName
+			}
+			var record bool
+			sandboxGate.Notice, record = a.requireSandboxAlerts.first(caller, config.NormalizeConnectorName(connectorName),
+				firstNonEmpty(req.SessionID, req.RootSessionID, req.AgentID), sandboxGate.Code, sandboxGate.HolderAccount)
+			if record {
+				a.requireSandboxEmit(ctx, connectorName, sandboxGate)
+			}
+		}
+		if sandboxGate.Notice && (resp.Action == "allow" || resp.Action == "alert") {
+			notice := "DefenseClaw: this session is running outside your organization's sandbox requirement because " +
+				strings.TrimRight(sandboxGate.Why, ". ") + "; your administrators were alerted."
+			resp.AdditionalContext = strings.TrimSpace(resp.AdditionalContext + " " + notice)
+			if profile.Respond != nil {
+				resp.HookOutput = profile.Respond(connector.HookRespondInput{
+					Req: hookProfileRequestFromAgentHook(req), Action: resp.Action, RawAction: resp.RawAction,
+					Reason: resp.Reason, AdditionalContext: resp.AdditionalContext, Caps: profile.Capabilities,
+				}).Output
+			} else {
+				resp.HookOutput = hookOutputFor(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext, profile.Capabilities)
+			}
+		}
 		if setupWarning != "" && (resp.Action == "allow" || resp.Action == "alert") {
 			resp.Reason = strings.TrimSpace(resp.Reason + " " + setupWarning)
 			resp.AdditionalContext = strings.TrimSpace(resp.AdditionalContext + " " + setupWarning)
@@ -1256,6 +1281,20 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				}).Output
 			} else {
 				resp.HookOutput = hookOutputFor(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext, profile.Capabilities)
+			}
+		}
+		if sandboxGate.Notice && (connectorName == "claudecode" || connectorName == "codex") &&
+			(resp.Action == "allow" || resp.Action == "alert") {
+			// AdditionalContext can reach only the model on early hooks.
+			// These connectors show a top-level systemMessage to the person.
+			if resp.HookOutput == nil {
+				resp.HookOutput = make(map[string]interface{})
+			}
+			notice := "DefenseClaw: this session is running outside your organization's sandbox requirement because " +
+				strings.TrimRight(sandboxGate.Why, ". ") + "; your administrators were alerted."
+			shown, _ := resp.HookOutput["systemMessage"].(string)
+			if !strings.Contains(shown, notice) {
+				resp.HookOutput["systemMessage"] = strings.TrimSpace(shown + " " + notice)
 			}
 		}
 		// Re-inject the cloud-controlled per-inspection redaction

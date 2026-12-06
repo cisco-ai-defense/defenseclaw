@@ -79,8 +79,9 @@ const DisabledMessage = "OpenShell sandboxes are off; run `defenseclaw sandbox s
 //
 // On a managed computer (Status.Managed set) the user can neither run setup
 // nor see another account's gateway: the message says what the user may know
-// (another account, or the unavailable reason), never the other account's
-// name, uid or PID, and ends with the organization's contact.
+// (another account, or the unavailable reason), and ends with the
+// organization's contact. A confirmed one-account sandbox slot refusal
+// names the holder and the recovery step in Status.Reason.
 func (st *Status) OffMessage() string {
 	if st != nil && st.Managed != nil {
 		return st.managedOffMessage()

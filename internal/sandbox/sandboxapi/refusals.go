@@ -379,7 +379,90 @@ func AccessRefused(rule, host, profile, sandbox, requestAccess string) string {
 // approval or an unblock has this one shape: reason, "You can't approve
 // this.", the request-access contact and the Quote line (GAP-0508).
 func AccessRefusedWhy(why, rule, host, profile, sandbox, requestAccess string) string {
+	return accessRefusedWhy(why, rule, host, profile, sandbox, requestAccess, "")
+}
+
+// AccessRefusedForLayer uses the same refusal shape while naming the layer
+// that actually set a managed constraint. An administrator floor must not
+// be attributed to an unrelated matching profile.
+func AccessRefusedForLayer(rule, host, profile, sandbox, requestAccess, layer string) string {
+	return accessRefusedWhy("", rule, host, profile, sandbox, requestAccess, layer)
+}
+
+// AccessRefusedWhyForLayer preserves the refusing check's detail while
+// naming the layer that set the particular constraint.
+func AccessRefusedWhyForLayer(why, rule, host, profile, sandbox, requestAccess, layer string) string {
+	return accessRefusedWhy(why, rule, host, profile, sandbox, requestAccess, layer)
+}
+
+// ConstraintLayer resolves egress-block provenance for the attempted host.
+// The per-key source is retained for older daemons but is too broad when
+// the organization and profile each block different hosts.
+func ConstraintLayer(sources map[string]string, rule, host string) string {
+	if rule != "egress_block" && rule != "egress_allow_only" {
+		return sources[rule]
+	}
+	h, addr := config.NormalizeOpenShellHost(host)
+	if h == "" {
+		return sources[rule]
+	}
+	if rule == "egress_allow_only" {
+		var orgListed, orgMatches, profileListed, profileMatches bool
+		for key := range sources {
+			layer, pattern, ok := strings.Cut(strings.TrimPrefix(key, "egress_allow_only:"), ":")
+			if !strings.HasPrefix(key, "egress_allow_only:") || !ok {
+				continue
+			}
+			parsed, err := config.ParseOpenShellEgressPattern(pattern)
+			if err != nil {
+				continue
+			}
+			switch layer {
+			case "organization":
+				orgListed, orgMatches = true, orgMatches || parsed.Matches(h, addr)
+			case "profile":
+				profileListed, profileMatches = true, profileMatches || parsed.Matches(h, addr)
+			}
+		}
+		switch {
+		case orgListed && !orgMatches:
+			return "organization"
+		case profileListed && !profileMatches:
+			return "profile"
+		default:
+			return sources[rule]
+		}
+	}
+	seenPatterns, matchedProfile := false, false
+	for key, layer := range sources {
+		pattern, ok := strings.CutPrefix(key, "egress_block:")
+		if !ok {
+			continue
+		}
+		seenPatterns = true
+		parsed, err := config.ParseOpenShellEgressPattern(pattern)
+		if err != nil || !parsed.Matches(h, addr) {
+			continue
+		}
+		if layer == "organization" {
+			return layer
+		}
+		matchedProfile = matchedProfile || layer == "profile"
+	}
+	if matchedProfile {
+		return "profile"
+	}
+	if seenPatterns {
+		return ""
+	}
+	return sources[rule]
+}
+
+func accessRefusedWhy(why, rule, host, profile, sandbox, requestAccess, layer string) string {
 	rule, host, sandbox = refusalValue(rule), refusalValue(host), refusalValue(sandbox)
+	if layer == "organization" {
+		profile = ""
+	}
 	// Egress list refusals use the same sentence for activity and unblock;
 	// a check's alternate list wording adds no facts to the access request.
 	if rule == "egress_allow_only" || rule == "egress_block" {
@@ -392,6 +475,30 @@ func AccessRefusedWhy(why, rule, host, profile, sandbox, requestAccess string) s
 	}
 	if why == "" {
 		text, ok := accessRuleTexts[rule]
+		switch layer {
+		case "organization":
+			switch rule {
+			case "egress_allow_only":
+				text, ok = "is not on your organization's allowed hosts", true
+			case "allow_unblock":
+				text, ok = "can't be unblocked under your organization's sandbox policy", true
+			case "user_approvals":
+				text, ok = "needs an approval your organization's sandbox policy doesn't let you give", true
+			case "egress_block":
+				text, ok = "is blocked by your organization's sandbox policy", true
+			case "allow_host_ports":
+				text, ok = "is a port on this computer your organization's sandbox policy doesn't open to sandboxes", true
+			}
+		case "profile":
+			switch rule {
+			case "egress_block":
+				text, ok = "is blocked by your profile's sandbox policy", true
+			case "min_profile":
+				text, ok = "can't be kept for future sandboxes under the strict profile your profile requires", true
+			case "required_pack":
+				text, ok = "is not allowed by the sandbox pack your profile requires", true
+			}
+		}
 		if !ok {
 			text = "is not allowed by your profile"
 		}
