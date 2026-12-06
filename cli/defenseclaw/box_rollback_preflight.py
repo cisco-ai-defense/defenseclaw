@@ -7,7 +7,6 @@ import re
 import stat
 
 BOX_SINCE = (1, 0, 12)
-OPENCODE_V2_SINCE = (1, 0, 6)
 
 
 def needs_guard(version: str, since: tuple[int, int, int]) -> bool:
