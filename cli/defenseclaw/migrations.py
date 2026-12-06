@@ -3346,6 +3346,96 @@ def _opencode_v2_in_known_places(data_dir: str) -> tuple[str, str] | None:
     return None
 
 
+_BOX_SINCE = (1, 0, 12)
+
+
+def _box_target_needs_preflight(back_to: str) -> bool:
+    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(.*)", (back_to or "").strip())
+    if match is None:
+        raise MigrationError("Box downgrade safety cannot be checked for an invalid target version.")
+    target = tuple(int(part) for part in match.groups()[:3])
+    if target != _BOX_SINCE:
+        return target < _BOX_SINCE
+    suffix = match.group(4)
+    # A prerelease may predate Box; a final release or post/local build does not.
+    return suffix != "" and not suffix.startswith(("+", ".post"))
+
+
+def check_box_rollback(data_dir: str, back_to: str, *, config_path: str | None = None) -> None:
+    """Refuse an older release while any Box state may still need this one.
+
+    The older installer cannot inspect Box records. Both its rollback and
+    downgrade preflights inspect the default root, the record index and the
+    configured custom root before changing files. Unknown state refuses.
+    """
+    if not _box_target_needs_preflight(back_to):
+        return
+
+    data_dir = os.path.realpath(os.path.expanduser(data_dir))
+    roots = [os.path.join(data_dir, "sandbox", name) for name in ("box-records", "box")]
+    default_config_path = os.path.join(data_dir, "config.yaml")
+    override = os.environ.get("DEFENSECLAW_CONFIG")
+    config_path = config_path or override or default_config_path
+    explicit_config = bool(override) or os.path.realpath(os.path.expanduser(config_path)) != default_config_path
+    try:
+        with open(os.path.expanduser(config_path), encoding="utf-8") as stream:
+            parsed = yaml.safe_load(stream)
+    except FileNotFoundError as exc:
+        if explicit_config:
+            raise MigrationError("Box state cannot be checked; the selected configuration is missing. Nothing was changed.") from exc
+        parsed = {}
+    except (OSError, ValueError, RecursionError, yaml.YAMLError) as exc:
+        raise MigrationError("Box state cannot be checked; the configuration is unreadable. Nothing was changed.") from exc
+    if parsed is None:
+        parsed = {}
+    if not isinstance(parsed, Mapping):
+        raise MigrationError("Box state cannot be checked; the configuration is invalid. Nothing was changed.")
+    sandbox = parsed.get("sandbox")
+    if sandbox is None:
+        sandbox = {}
+    if not isinstance(sandbox, Mapping):
+        raise MigrationError("Box state cannot be checked; the sandbox configuration is invalid. Nothing was changed.")
+    box = sandbox.get("box")
+    if box is None:
+        box = {}
+    if not isinstance(box, Mapping):
+        raise MigrationError("Box state cannot be checked; the Box configuration is invalid. Nothing was changed.")
+    custom = box.get("data_dir")
+    if custom is not None and custom != "":
+        if not isinstance(custom, str) or "\x00" in custom or not os.path.isabs(os.path.expanduser(custom)):
+            raise MigrationError("Box state cannot be checked; its data directory is invalid. Nothing was changed.")
+        roots.append(os.path.expanduser(custom))
+
+    for root in roots:
+        try:
+            info = os.lstat(root)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise MigrationError("Box state cannot be checked; a state directory is unreadable. Nothing was changed.") from exc
+        if not stat.S_ISDIR(info.st_mode):
+            raise MigrationError("Box state cannot be checked; a state path is not a directory. Nothing was changed.")
+        try:
+            with os.scandir(root) as entries:
+                present = next(entries, None) is not None
+        except OSError as exc:
+            raise MigrationError("Box state cannot be checked; a state directory is unreadable. Nothing was changed.") from exc
+        if present:
+            raise MigrationError(
+                f"DefenseClaw {back_to} cannot manage Box state here; nothing was changed. "
+                "Use 'defenseclaw sandbox list --backend box', stop and delete each Box sandbox with "
+                "'defenseclaw sandbox stop NAME' and 'defenseclaw sandbox delete NAME', "
+                "then inspect and remove any incomplete Box state before trying again."
+            )
+
+
+def check_rollback_prerequisites(data_dir: str, back_to: str, *, downgrade: bool = False,
+                                 config_path: str | None = None) -> None:
+    """Run every older-release safety preflight through one entry point."""
+    check_box_rollback(data_dir, back_to, config_path=config_path)
+    check_opencode_rollback(data_dir, back_to, downgrade=downgrade)
+
+
 def check_opencode_rollback(data_dir: str, back_to: str, *, downgrade: bool = False) -> None:
     """Refuse a move to a release that cannot guard the OpenCode V2 here (rel-1-0-6 GAP-0028).
 

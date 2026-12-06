@@ -718,11 +718,19 @@ def _refuse_unguarding_downgrade(version: str) -> None:
     """
 
     try:
-        from defenseclaw.migrations import MigrationError, check_opencode_rollback
-    except Exception:  # noqa: BLE001 - a broken CLI must not block the way back
-        return
+        from defenseclaw.migrations import MigrationError, check_rollback_prerequisites
+    except Exception as exc:  # noqa: BLE001 - an unreadable preflight cannot prove Box state absent
+        target = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(.*)", version.strip())
+        if target is not None:
+            numbers = tuple(int(part) for part in target.groups()[:3])
+            suffix = target.group(4)
+            if numbers > (1, 0, 12) or numbers == (1, 0, 12) and (
+                suffix == "" or suffix.startswith(("+", ".post"))
+            ):
+                return  # This target can manage Box; preserve the legacy recovery path.
+        raise ShimError("Cannot check sandbox downgrade safety; nothing was changed.") from exc
     try:
-        check_opencode_rollback(_data_home(), version, downgrade=True)
+        check_rollback_prerequisites(_data_home(), version, downgrade=True, config_path=_active_config_path())
     except MigrationError as exc:
         raise ShimError(str(exc)) from None
 
