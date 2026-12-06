@@ -1185,7 +1185,6 @@
    "TestCredentialOperandKeepsItsVerdictPastTheArgvBound": 19.2,
    "TestCredentialOperandNearTheArgvBoundBlocksInsideTheAnswerBudget": 4.2,
    "TestCredentialReadKeepsEachFlowFiveTiers": 9.0,
-   "TestCredentialSearchCellsArePinned": 439.0,
    "TestCredentialedNetExecBuiltInAndPackAcrossShells": 2.2,
    "TestCriticalScopeWrapperChainIsReadToTheBound": 16.6,
    "TestCurrentFolderTildeReadsGetTheVerdictOfCat": 13.3,
