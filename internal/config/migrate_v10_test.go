@@ -36,7 +36,7 @@ const v9SandboxSource = `config_version: 9
 # the sandbox settings
 openshell:
   enabled: true # on
-  binary: /opt/os/openshell
+  binary: openshell
   gateway:
     name: team
   ingress_port: 19101
@@ -65,7 +65,7 @@ sandbox:
   admin:
     min_profile: balanced
   openshell:
-    binary: /opt/os/openshell
+    binary: openshell
     gateway:
       name: team
     egress_port: 19102
@@ -323,7 +323,7 @@ func TestMigrateV10ToV9KeepsEveryValue(t *testing.T) {
 	}
 	// The result loads as config_version 9, as a release that reads up to 9 would.
 	cfg, err := LoadFromFile(path)
-	if err != nil || cfg.ConfigVersion != ConfigVersionV9 || cfg.Sandbox.OpenShell.Binary != "/opt/os/openshell" {
+	if err != nil || cfg.ConfigVersion != ConfigVersionV9 || cfg.Sandbox.OpenShell.Binary != "openshell" {
 		t.Fatalf("down-migrated file: %v %+v", err, cfg)
 	}
 	if err := rejectV10RemovedKeysBytes(got); err != nil {
