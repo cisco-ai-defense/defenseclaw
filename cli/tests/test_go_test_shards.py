@@ -86,6 +86,13 @@ def test_hosted_gateway_plans_use_the_built_file_set() -> None:
         and step.get("with", {}).get("go-version-file") == "go.mod"
         for step in python_steps
     ), "Python shard planner tests need the Go toolchain from go.mod"
+    windows_workflow = yaml.safe_load((root / ".github/workflows/windows-native.yml").read_text(encoding="utf-8"))
+    windows_python_steps = windows_workflow["jobs"]["windows-python"]["steps"]
+    assert any(
+        step.get("uses", "").startswith("actions/setup-go@")
+        and step.get("with", {}).get("go-version-file") == "go.mod"
+        for step in windows_python_steps
+    ), "Windows Python shard planner tests need the Go toolchain from go.mod"
     for job_name, expected in (
         ("go-test-gateway", "--built-files --race-build"),
         ("go-test-gateway-coverage", "--built-files"),
