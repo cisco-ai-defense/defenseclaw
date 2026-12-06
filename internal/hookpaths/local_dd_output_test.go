@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 func TestLocalLinkPlacementReadsAssignedOutput(t *testing.T) {
@@ -17,8 +19,8 @@ func TestLocalLinkPlacementReadsAssignedOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := filepath.Join(root, "project-link")
-	if err := os.Symlink(filepath.Join(home, "project"), link); err != nil {
-		t.Fatal(err)
+	if fixture := testenv.TrySymlink(t, filepath.Join(home, "project"), link); !fixture.Made {
+		testenv.Junction(t, filepath.Join(home, "project"), link)
 	}
 	command := "dd if=/tmp/input of=" + filepath.ToSlash(link) + "/../.bashrc"
 	places := LocalCommandWordPlaces(command, home, home, ResolveWriteTarget)
