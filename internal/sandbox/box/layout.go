@@ -200,19 +200,6 @@ func trustedUserSettingsDigest(path string) ([sha256.Size]byte, error) {
 	return sha256.Sum256(data), nil
 }
 
-// The user tier may change during a session. This check is an alert source;
-// the read-only managed tier remains the enforcing control.
-func (r *Runtime) userSettingsTampered(id, harness string) bool {
-	r.mu.Lock()
-	want, ok := r.renderedHashes[id]
-	r.mu.Unlock()
-	if !ok || !want.UserSet {
-		return false
-	}
-	got, err := trustedUserSettingsDigest(boxUserSettingsPath(filepath.Join(r.boxRoot, id), harness))
-	return err != nil || got != want.User
-}
-
 func addManagedDigest(h hash.Hash, path string, data []byte) {
 	var length [8]byte
 	binary.LittleEndian.PutUint64(length[:], uint64(len(path)))

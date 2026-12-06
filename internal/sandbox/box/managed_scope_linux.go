@@ -77,6 +77,19 @@ func (r *Runtime) managedOverlayReady(id, harness string) (string, error) {
 	return root, nil
 }
 
+// The user tier may change during a session. This is an alert source;
+// the read-only managed tier remains the enforcing control.
+func (r *Runtime) userSettingsTampered(id, harness string) bool {
+	r.mu.Lock()
+	want, ok := r.renderedHashes[id]
+	r.mu.Unlock()
+	if !ok || !want.UserSet {
+		return false
+	}
+	got, err := trustedUserSettingsDigest(boxUserSettingsPath(filepath.Join(r.boxRoot, id), harness))
+	return err != nil || got != want.User
+}
+
 func exactManagedOverlayEntries(upper, harness string) error {
 	selected := "codex"
 	want := []string{"managed_config.toml", "requirements.toml"}
