@@ -108,13 +108,11 @@ func (e *Env) renderGatewayFiles(op *openshellPlan, previous *openshellApplied) 
 	return nil
 }
 
-// checkRuntimeRefsForVersionChange refuses a version bump whose explicit
-// supervisor or sandbox runtime ref still names the image the last applied
-// gateway used. An ID has no release in its spelling, so a local Docker
-// inspect alone cannot prove that the new gateway can run that old image.
+// checkRuntimeRefsForVersionChange compares the images the two gateway
+// releases would actually use, including their implicit defaults.
 func (e *Env) checkRuntimeRefsForVersionChange(op *openshellPlan, previous *openshellApplied) error {
 	s := op.settings
-	if s.Image.Supervisor == "" && s.Image.SandboxRuntime == "" {
+	if !s.Image.HasRuntimeRefSelection() {
 		return nil
 	}
 	if s.Driver != config.EnterpriseOpenShellDriverDocker && !s.dockerFallback() {
@@ -137,15 +135,14 @@ func (e *Env) checkRuntimeRefsForVersionChange(op *openshellPlan, previous *open
 		}
 		after = s.fallbackSettings().rendered("")
 	}
-	// Before 1.0.12, the applied record had no runtime refs because it could
-	// not configure them. The rendered file may already contain the target
-	// refs from an interrupted apply, so only the committed record is safe.
-	before := openshell.RenderedGateway{SupervisorImage: previous.SupervisorImage, SandboxRuntimeImage: previous.SandboxRuntimeImage}
-	if s.Image.Supervisor != "" && before.SupervisorImage == after.SupervisorImage {
-		return errors.New("the managed supervisor image is unchanged across the OpenShell version change; stage the target release and update openshell.image.supervisor")
-	}
-	if s.Image.SandboxRuntime != "" && before.SandboxRuntimeImage == after.SandboxRuntimeImage {
-		return errors.New("the managed sandbox runtime image is unchanged across the OpenShell version change; stage the target release and update openshell.image.sandbox_runtime")
+	// The rendered file may already contain a partial target write. Only the
+	// committed applied record describes the preceding release's image refs.
+	beforeSettings := openshell.DockerImageSettings{SupervisorImage: previous.SupervisorImage, SandboxRuntimeImage: previous.SandboxRuntimeImage}
+	afterSettings := openshell.DockerImageSettings{SupervisorImage: after.SupervisorImage, SandboxRuntimeImage: after.SandboxRuntimeImage}
+	before := config.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, beforeSettings, beforeSettings, previous.Version, "")
+	target := config.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, afterSettings, afterSettings, s.Version, "")
+	if reused := target.ReusedRuntimeRef(before); reused != nil {
+		return fmt.Errorf("the managed %s image is unchanged across the OpenShell version change; stage the target release and update openshell.image.%s", reused.Label, reused.Field)
 	}
 	return nil
 }

@@ -49,19 +49,16 @@ func localImageID(ref string) bool {
 
 func configuredImageRefsForRelease(cfg *config.Config, runningRelease string) (base, supervisor, sandbox string) {
 	var i config.OpenShellImageConfig
-	release := openshell.InstallerVersion
-	if v, err := openshell.ParseVersion(runningRelease); err == nil {
-		release = v.String()
-	}
+	versionPin := ""
 	if cfg != nil {
 		i = cfg.OpenShell.Image
-		if v, err := openshell.ParseVersion(cfg.Enterprise.OpenShell.Version); err == nil {
-			release = v.String()
-		}
+		versionPin = cfg.Enterprise.OpenShell.Version
 	}
-	return i.ResolveRef(i.Base, openshell.DefaultBaseImage),
-		i.ResolveRef(i.Supervisor, "ghcr.io/nvidia/openshell/supervisor:"+release),
-		i.ResolveRef(i.SandboxRuntime, "ghcr.io/nvidia/openshell/sandbox:"+release)
+	if runningRelease == "" {
+		runningRelease = openshell.InstallerVersion
+	}
+	resolved := config.ResolveEffectiveRuntimeImages(i, openshell.DockerImageSettings{}, openshell.DockerImageSettings{}, runningRelease, versionPin)
+	return resolved.Effective.DefaultImage, resolved.Effective.SupervisorImage, resolved.Effective.SandboxRuntimeImage
 }
 
 // managedDockerImageGateway reads the administrator's Docker configuration.

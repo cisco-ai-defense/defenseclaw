@@ -819,32 +819,60 @@ func (i *Installer) ResignVMDriver(ctx context.Context) error {
 func (i *Installer) prepareUpgrade(ctx context.Context, release Version) error {
 	reg, err := Discover(i.Discover)
 	if err != nil {
-		return unreachableRefusal(ctx, ErrSandboxesRunning, fmt.Errorf("no usable registration: %w", err), i.CountMicroVMs, "upgrade")
+		if refusal := unreachableRefusal(ctx, ErrSandboxesRunning, fmt.Errorf("no usable registration: %w", err), i.CountMicroVMs, "upgrade"); refusal != nil {
+			return refusal
+		}
+		undo, prepErr := i.prepareRuntimeImages(ctx, release)
+		return i.finishRuntimeImagePreparation(ctx, undo, prepErr)
 	}
 	c, err := Dial(reg, ClientOptions{RPCTimeout: 10 * time.Second})
 	if err != nil {
-		return unreachableRefusal(ctx, ErrSandboxesRunning, fmt.Errorf("no connection: %w", err), i.CountMicroVMs, "upgrade")
+		if refusal := unreachableRefusal(ctx, ErrSandboxesRunning, fmt.Errorf("no connection: %w", err), i.CountMicroVMs, "upgrade"); refusal != nil {
+			return refusal
+		}
+		undo, prepErr := i.prepareRuntimeImages(ctx, release)
+		return i.finishRuntimeImagePreparation(ctx, undo, prepErr)
 	}
 	defer c.Close()
 	var undo func(context.Context) error
+	prepared := false
 	err = PrepareUpgrade(ctx, c, func(ctx context.Context) error {
-		st, err := (&GatewayConfigurator{Dir: i.Discover.ConfigDir, GOOS: i.GOOS, Runner: i.Runner}).Read()
-		if err != nil {
-			return fmt.Errorf("openshell: read gateway images before upgrade: %w", err)
-		}
-		images, policy := st.RuntimeImages(release), st.RuntimeImagePullPolicy()
-		if i.UpgradeRuntimeImages != nil {
-			images, policy = i.UpgradeRuntimeImages(release, st)
-		}
-		if err := PullRuntimeImages(ctx, i.Runner, images, policy); err != nil {
-			return err
-		}
-		if i.StageRuntimeImages != nil {
-			undo, err = i.StageRuntimeImages(ctx, release, st)
-			return err
-		}
-		return nil
+		prepared = true
+		var prepErr error
+		undo, prepErr = i.prepareRuntimeImages(ctx, release)
+		return prepErr
 	}, i.CountMicroVMs)
+	if err == nil && !prepared {
+		undo, err = i.prepareRuntimeImages(ctx, release)
+	}
+	return i.finishRuntimeImagePreparation(ctx, undo, err)
+}
+
+// prepareRuntimeImages reads the gateway's local Docker settings, checks the
+// images and stages target refs before the installer restarts it. A stopped
+// gateway still has this file, so the check does not need a live connection.
+func (i *Installer) prepareRuntimeImages(ctx context.Context, release Version) (func(context.Context) error, error) {
+	st, err := (&GatewayConfigurator{Dir: i.Discover.ConfigDir, GOOS: i.GOOS, Runner: i.Runner}).Read()
+	if err != nil {
+		return nil, fmt.Errorf("openshell: read gateway images before upgrade: %w", err)
+	}
+	if st.ComputeDriver == DriverVM {
+		return nil, nil
+	}
+	images, policy := st.RuntimeImages(release), st.RuntimeImagePullPolicy()
+	if i.UpgradeRuntimeImages != nil {
+		images, policy = i.UpgradeRuntimeImages(release, st)
+	}
+	if err := PullRuntimeImages(ctx, i.Runner, images, policy); err != nil {
+		return nil, err
+	}
+	if i.StageRuntimeImages != nil {
+		return i.StageRuntimeImages(ctx, release, st)
+	}
+	return nil, nil
+}
+
+func (i *Installer) finishRuntimeImagePreparation(ctx context.Context, undo func(context.Context) error, err error) error {
 	if err != nil && undo != nil {
 		if undoErr := undo(context.WithoutCancel(ctx)); undoErr != nil {
 			err = errors.Join(err, fmt.Errorf("restore the previous gateway image refs after failed preparation: %w", undoErr))

@@ -208,20 +208,11 @@ func (s openshellSettings) rendered(driverDir string) openshell.RenderedGateway 
 		TelemetryEnabled: s.TelemetryAllowed,
 	}
 	if r.ComputeDriver == openshell.DriverDocker {
-		if s.Image.Base != "" || s.Image.RegistryPrefix != "" {
-			r.DefaultImage = s.Image.ResolveRef(s.Image.Base, openshell.DefaultBaseImage)
-		}
-		release := openshell.InstallerVersion
-		if version, err := openshell.ParseVersion(s.Version); err == nil {
-			release = version.String()
-		}
-		if s.Image.Supervisor != "" || s.Image.RegistryPrefix != "" {
-			r.SupervisorImage = s.Image.ResolveRef(s.Image.Supervisor, "ghcr.io/nvidia/openshell/supervisor:"+release)
-		}
-		if s.Image.SandboxRuntime != "" || s.Image.RegistryPrefix != "" {
-			r.SandboxRuntimeImage = s.Image.ResolveRef(s.Image.SandboxRuntime, "ghcr.io/nvidia/openshell/sandbox:"+release)
-		}
-		r.ImagePullPolicy = s.Image.PullPolicy
+		images := config.ResolveEffectiveRuntimeImages(s.Image, openshell.DockerImageSettings{}, openshell.DockerImageSettings{}, s.Version, s.Version)
+		r.DefaultImage = images.Gateway.DefaultImage
+		r.SupervisorImage = images.Gateway.SupervisorImage
+		r.SandboxRuntimeImage = images.Gateway.SandboxRuntimeImage
+		r.ImagePullPolicy = images.Gateway.ImagePullPolicy
 	}
 	return r
 }

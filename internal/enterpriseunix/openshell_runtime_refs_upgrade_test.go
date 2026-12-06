@@ -84,6 +84,20 @@ func TestManagedRuntimeRefsUseCommittedRecordDuringRetry(t *testing.T) {
 	}
 }
 
+func TestManagedImplicitRuntimePromotionRefusesOldRelease(t *testing.T) {
+	h := newOSHost(t, "linux")
+	previous := &openshellApplied{Enabled: true, Driver: config.EnterpriseOpenShellDriverDocker,
+		Version: "0.1.6", SupervisorImage: "ghcr.io/nvidia/openshell/supervisor:0.1.6"}
+	s := openshellSettings{Enabled: true, Driver: config.EnterpriseOpenShellDriverDocker, Version: "0.1.9",
+		Image: config.OpenShellImageConfig{
+			Supervisor:     "ghcr.io/nvidia/openshell/supervisor:0.1.9",
+			SandboxRuntime: "ghcr.io/nvidia/openshell/sandbox:0.1.6",
+		}}
+	if err := h.env.checkRuntimeRefsForVersionChange(&openshellPlan{settings: s, rendered: s.rendered("")}, previous); err == nil || !strings.Contains(err.Error(), "sandbox_runtime") {
+		t.Fatalf("promoted prior default runtime accepted: %v", err)
+	}
+}
+
 func TestManagedRuntimeRefsIgnorePartialTargetRenderForEmptyAppliedRefs(t *testing.T) {
 	h := newOSHost(t, "linux")
 	target := "sha256:" + strings.Repeat("b", 64)

@@ -26,6 +26,44 @@ import (
 	"testing"
 )
 
+type offlineImageProbeRunner struct{ inspections int }
+
+func (r *offlineImageProbeRunner) Output(_ context.Context, cmd Command) ([]byte, error) {
+	if cmd.Name == "docker" && len(cmd.Args) >= 2 && cmd.Args[0] == "image" && cmd.Args[1] == "inspect" {
+		r.inspections++
+		return []byte("sha256:local"), nil
+	}
+	return nil, errors.New("unexpected command")
+}
+
+func (*offlineImageProbeRunner) Run(context.Context, Command) error { return nil }
+
+func TestUnreachableGatewayStillStagesOfflineRuntimeImages(t *testing.T) {
+	runner := &offlineImageProbeRunner{}
+	staged := 0
+	target, err := ParseVersion("0.1.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	installer := &Installer{
+		Discover: DiscoverOptions{ConfigDir: t.TempDir()}, Runner: runner,
+		CountMicroVMs: func(context.Context) (int, error) { return 0, nil },
+		UpgradeRuntimeImages: func(Version, *GatewayConfigState) ([]string, string) {
+			return []string{"sha256:local"}, "never"
+		},
+		StageRuntimeImages: func(context.Context, Version, *GatewayConfigState) (func(context.Context) error, error) {
+			staged++
+			return func(context.Context) error { return nil }, nil
+		},
+	}
+	if err := installer.prepareUpgrade(context.Background(), target); err != nil {
+		t.Fatal(err)
+	}
+	if staged != 1 || runner.inspections != 1 || installer.undoRuntimeImages == nil {
+		t.Fatalf("staged=%d, inspections=%d, undo=%t; want one local image check and undo", staged, runner.inspections, installer.undoRuntimeImages != nil)
+	}
+}
+
 func TestFailedUpgradeRestoresStagedImagesOnlyWhenOldCLIStillRuns(t *testing.T) {
 	target, err := ParseVersion("0.1.9")
 	if err != nil {

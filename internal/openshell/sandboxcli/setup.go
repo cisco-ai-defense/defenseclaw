@@ -146,18 +146,23 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 					return nil
 				}
 			}
-			if configured && !alreadyStaged && a.Cfg.OpenShell.Image.Supervisor != "" && desired.SupervisorImage == restoreFrom.SupervisorImage {
-				return nil, errors.New("the configured supervisor image is still the current gateway image; stage the target release and update openshell.image.supervisor before upgrading")
-			}
-			if configured && !alreadyStaged && before.SupervisorBin == "" && a.Cfg.OpenShell.Image.SandboxRuntime != "" &&
-				desired.SandboxRuntimeImage == restoreFrom.SandboxRuntimeImage {
-				return nil, errors.New("the configured sandbox runtime image is still the current gateway image; stage the target release and update openshell.image.sandbox_runtime before upgrading")
-			}
-			if configured && receipt.ImageUpgradeTarget != "" && receipt.ImageUpgradeTarget != release.String() &&
-				receipt.ImageUpgradeRefs != nil && *receipt.ImageUpgradeRefs == before &&
-				((a.Cfg.OpenShell.Image.Supervisor != "" && desired.SupervisorImage == before.SupervisorImage) ||
-					(before.SupervisorBin == "" && a.Cfg.OpenShell.Image.SandboxRuntime != "" && desired.SandboxRuntimeImage == before.SandboxRuntimeImage)) {
-				return nil, errors.New("the configured runtime images were staged for an earlier OpenShell release; stage image refs for the new target before upgrading")
+			if configured && !alreadyStaged && a.Cfg.OpenShell.Image.HasRuntimeRefSelection() {
+				fromVersion := ""
+				if installer.UpgradeFromVersion != (openshell.Version{}) {
+					fromVersion = installer.UpgradeFromVersion.String()
+				}
+				target := config.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, desired, desired, release.String(), "")
+				prior := config.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, restoreFrom, restoreFrom, fromVersion, "")
+				previous := []config.ResolvedRuntimeImages{prior}
+				if receipt.ImageUpgradeTarget != "" && receipt.ImageUpgradeTarget != release.String() &&
+					receipt.ImageUpgradeRefs != nil && *receipt.ImageUpgradeRefs == before {
+					previous = append(previous, config.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, before, before, receipt.ImageUpgradeTarget, ""))
+				}
+				for _, old := range previous {
+					if reused := target.ReusedRuntimeRef(old); reused != nil {
+						return nil, fmt.Errorf("the configured %s image is still an earlier gateway image; stage the target release and update openshell.image.%s before upgrading", reused.Label, reused.Field)
+					}
+				}
 			}
 			if configured {
 				if err := a.recordDockerImageSettings(before, true); err != nil {
@@ -218,30 +223,13 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 	return installer
 }
 
-func configuredDockerImageSettings(cfg *config.Config, original openshell.DockerImageSettings, release string) (openshell.DockerImageSettings, bool) {
+func configuredDockerImageSettings(cfg *config.Config, original, current openshell.DockerImageSettings, release string) (openshell.DockerImageSettings, bool) {
 	if cfg == nil {
+		original.SupervisorBin = current.SupervisorBin
 		return original, false
 	}
-	images := cfg.OpenShell.Image
-	configured := images.Base != "" || images.Supervisor != "" || images.SandboxRuntime != "" || images.RegistryPrefix != "" || images.PullPolicy != ""
-	if !configured {
-		return original, false
-	}
-	base, supervisor, sandbox := configuredImageRefsForRelease(cfg, release)
-	desired := original
-	if images.Base != "" || images.RegistryPrefix != "" {
-		desired.DefaultImage = base
-	}
-	if images.Supervisor != "" || images.RegistryPrefix != "" {
-		desired.SupervisorImage = supervisor
-	}
-	if images.SandboxRuntime != "" || images.RegistryPrefix != "" {
-		desired.SandboxRuntimeImage = sandbox
-	}
-	if images.PullPolicy != "" {
-		desired.ImagePullPolicy = images.PullPolicy
-	}
-	return desired, true
+	resolved := config.ResolveEffectiveRuntimeImages(cfg.OpenShell.Image, original, current, release, cfg.Enterprise.OpenShell.Version)
+	return resolved.Gateway, resolved.Configured
 }
 
 // A supported but older gateway must keep its runtime refs until its CLI
@@ -249,9 +237,12 @@ func configuredDockerImageSettings(cfg *config.Config, original openshell.Docker
 // the old gateway, and the later upgrade cannot distinguish them from stale
 // refs that belonged to the old release.
 func refuseRuntimeRefsOnOlderGateway(cfg *config.Config, before, desired openshell.DockerImageSettings, installed string) error {
-	if cfg == nil ||
-		(cfg.OpenShell.Image.Supervisor == "" || before.SupervisorImage == desired.SupervisorImage) &&
-			(cfg.OpenShell.Image.SandboxRuntime == "" || before.SandboxRuntimeImage == desired.SandboxRuntimeImage) {
+	if cfg == nil {
+		return nil
+	}
+	beforeImages := config.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, before, before, installed, "")
+	desiredImages := config.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, desired, desired, installed, "")
+	if !desiredImages.ChangesRuntimeRefs(beforeImages) {
 		return nil
 	}
 	current, err := openshell.ParseVersion(installed)
@@ -261,6 +252,9 @@ func refuseRuntimeRefsOnOlderGateway(cfg *config.Config, before, desired openshe
 	target, err := openshell.ParseVersion(openshell.InstallerVersion)
 	if err != nil {
 		return fmt.Errorf("the supported OpenShell installer version is invalid: %w", err)
+	}
+	if pinned, err := openshell.ParseVersion(cfg.Enterprise.OpenShell.Version); err == nil && pinned.Compare(target) > 0 {
+		target = pinned
 	}
 	if current.Compare(target) < 0 {
 		return fmt.Errorf("OpenShell %s is still installed; run `%s setup --install-openshell` before applying new supervisor or sandbox runtime image refs", installed, CommandName)
@@ -299,10 +293,7 @@ func (a *App) upgradeDockerImageSettings(st *openshell.GatewayConfigState, relea
 	if receipt.ImageSettingsBefore != nil {
 		original = *receipt.ImageSettingsBefore
 	}
-	desired, configured := configuredDockerImageSettings(a.Cfg, original, release)
-	// The pre-pull and the gateway write must agree on whether the current
-	// supervisor uses a binary or a sandbox runtime image.
-	desired.SupervisorBin = before.SupervisorBin
+	desired, configured := configuredDockerImageSettings(a.Cfg, original, before, release)
 	return desired, configured || receipt.ImageSettingsBefore != nil, configured, nil
 }
 
@@ -750,7 +741,7 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 	// The local gateway must consume the same refs that image build, doctor,
 	// and stage-images use. Keep OpenShell's version defaults when no image
 	// setting was given; a registry prefix needs the installed release tag.
-	im, imageConfigured := configuredDockerImageSettings(a.Cfg, imageOriginal, rep.CLIVersion)
+	im, imageConfigured := configuredDockerImageSettings(a.Cfg, imageOriginal, imageBefore, rep.CLIVersion)
 	if !microVM && imageConfigured {
 		if err := refuseRuntimeRefsOnOlderGateway(a.Cfg, imageBefore, im, rep.CLIVersion); err != nil {
 			return err

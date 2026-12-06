@@ -152,6 +152,39 @@ func TestRetryForNewReleaseRefusesPreviousStagedRefs(t *testing.T) {
 	}
 }
 
+func TestEffectiveRuntimeImageResolutionMatrix(t *testing.T) {
+	for _, mode := range []string{"default", "explicit", "mirrored"} {
+		for _, pin := range []string{"0.1.6", "0.1.9", "0.1.10"} {
+			for _, gateway := range []string{"0.1.6", "0.1.9"} {
+				t.Run(mode+"/pin="+pin+"/gateway="+gateway, func(t *testing.T) {
+					ta := newTestApp(t, "")
+					ta.Cfg.Enterprise.OpenShell.Version = pin
+					ta.Cfg.OpenShell.Image.PullPolicy = "never"
+					switch mode {
+					case "explicit":
+						ta.Cfg.OpenShell.Image.Supervisor = "ghcr.io/nvidia/openshell/supervisor:" + pin
+						ta.Cfg.OpenShell.Image.SandboxRuntime = "ghcr.io/nvidia/openshell/sandbox:" + pin
+					case "mirrored":
+						ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.example/mirror"
+					}
+					before := openshell.DockerImageSettings{}
+					desired := openshell.DockerImageSettings{ImagePullPolicy: "never"}
+					if mode != "default" {
+						_, desired.SupervisorImage, desired.SandboxRuntimeImage = configuredImageRefsForRelease(ta.Cfg, gateway)
+					}
+					refused := refuseRuntimeRefsOnOlderGateway(ta.Cfg, before, desired, gateway) != nil
+					wantRefused := mode != "default" &&
+						((gateway == "0.1.6" && (mode == "mirrored" || pin != "0.1.6")) ||
+							(gateway == "0.1.9" && pin == "0.1.10"))
+					if refused != wantRefused {
+						t.Fatalf("refused=%t, want %t; desired=%+v", refused, wantRefused, desired)
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestChangedRuntimeStageRetryRestoresOriginalGatewayRefs(t *testing.T) {
 	ta := newTestApp(t, "")
 	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.first/openshell"
