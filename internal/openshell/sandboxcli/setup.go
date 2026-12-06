@@ -105,10 +105,15 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 			if err != nil || !update {
 				return nil, err
 			}
-			if configured && a.Cfg.OpenShell.Image.Supervisor != "" && desired.SupervisorImage == before.SupervisorImage {
+			receipt, err := a.loadReceipt()
+			if err != nil {
+				return nil, err
+			}
+			alreadyStaged := before == desired && receipt.ImageUpgradeTarget == release.String() && receipt.ImageUpgradeRefs != nil && *receipt.ImageUpgradeRefs == desired
+			if configured && !alreadyStaged && a.Cfg.OpenShell.Image.Supervisor != "" && desired.SupervisorImage == before.SupervisorImage {
 				return nil, errors.New("the configured supervisor image is still the current gateway image; stage the target release and update openshell.image.supervisor before upgrading")
 			}
-			if configured && before.SupervisorBin == "" && a.Cfg.OpenShell.Image.SandboxRuntime != "" &&
+			if configured && !alreadyStaged && before.SupervisorBin == "" && a.Cfg.OpenShell.Image.SandboxRuntime != "" &&
 				desired.SandboxRuntimeImage == before.SandboxRuntimeImage {
 				return nil, errors.New("the configured sandbox runtime image is still the current gateway image; stage the target release and update openshell.image.sandbox_runtime before upgrading")
 			}
@@ -127,17 +132,38 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 			if plan.Empty() {
 				return nil, nil
 			}
-			if _, err := a.Gateway.Write(ctx, plan); err != nil {
-				return nil, fmt.Errorf("stage the target-release gateway images: %w", err)
-			}
-			return func(undoCtx context.Context) error {
+			undo := func(undoCtx context.Context) error {
 				plan, err := a.Gateway.Plan(undoCtx, openshell.GatewayChanges{DockerImages: &before})
 				if err != nil {
 					return err
 				}
 				_, err = a.Gateway.Write(undoCtx, plan)
-				return err
-			}, nil
+				if err != nil {
+					return err
+				}
+				r, err := a.loadReceipt()
+				if err != nil {
+					return err
+				}
+				if r.ImageUpgradeTarget == release.String() && r.ImageUpgradeRefs != nil && *r.ImageUpgradeRefs == desired {
+					r.ImageUpgradeTarget, r.ImageUpgradeRefs = "", nil
+					return a.saveReceipt(r)
+				}
+				return nil
+			}
+			if _, err := a.Gateway.Write(ctx, plan); err != nil {
+				return undo, fmt.Errorf("stage the target-release gateway images: %w", err)
+			}
+			receipt, err = a.loadReceipt()
+			if err != nil {
+				return undo, fmt.Errorf("read the gateway image receipt after staging: %w", err)
+			}
+			receipt.ImageUpgradeTarget = release.String()
+			receipt.ImageUpgradeRefs = &desired
+			if err := a.saveReceipt(receipt); err != nil {
+				return undo, fmt.Errorf("record the staged gateway image refs: %w", err)
+			}
+			return undo, nil
 		}
 	}
 	return installer
@@ -1244,7 +1270,7 @@ func (a *App) offerOpenShellUpgrade(ctx context.Context, o SetupOptions, rep *op
 	// owner.
 	how := a.installerHow() + "; sha256 verified; "
 	if !microVM {
-		how += "pulls OpenShell's " + openshell.InstallerVersion + " supervisor images from ghcr.io; "
+		how += "checks the target release's runtime images with the configured image pull policy; "
 	}
 	stops := "it drops the connections of every sandbox on it"
 	switch {

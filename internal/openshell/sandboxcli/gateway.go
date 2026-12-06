@@ -117,8 +117,12 @@ type setupReceipt struct {
 	// ImageSettingsBefore restores operator image refs when the DefenseClaw
 	// image settings are removed from config.yaml.
 	ImageSettingsBefore *openshell.DockerImageSettings `json:"image_settings_before,omitempty"`
-	Wrappers            []receiptEntry                 `json:"wrappers,omitempty"`
-	UpdatedAt           time.Time                      `json:"updated_at"`
+	// ImageUpgradeTarget records refs staged for an interrupted OpenShell
+	// upgrade. A retry can recognize them without treating them as stale refs.
+	ImageUpgradeTarget string                         `json:"image_upgrade_target,omitempty"`
+	ImageUpgradeRefs   *openshell.DockerImageSettings `json:"image_upgrade_refs,omitempty"`
+	Wrappers           []receiptEntry                 `json:"wrappers,omitempty"`
+	UpdatedAt          time.Time                      `json:"updated_at"`
 }
 
 func (a *App) recordDockerImageSettings(before openshell.DockerImageSettings, active bool) error {

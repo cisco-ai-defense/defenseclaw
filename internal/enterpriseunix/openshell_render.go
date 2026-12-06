@@ -52,9 +52,10 @@ import (
 // allow_upstream_telemetry: false is per user and is enforced where the user's
 // settings are known, in the sandbox daemon, not here.
 func (e *Env) renderGatewayFiles(op *openshellPlan, previous *openshellApplied) error {
-	if op.settings.Image.RegistryPrefix != "" && (op.settings.Driver == config.EnterpriseOpenShellDriverDocker || op.settings.Fallback == config.EnterpriseOpenShellDriverDocker) {
+	if (op.settings.Image.RegistryPrefix != "" || op.settings.Image.Supervisor != "" || op.settings.Image.SandboxRuntime != "") &&
+		(op.settings.Driver == config.EnterpriseOpenShellDriverDocker || op.settings.Fallback == config.EnterpriseOpenShellDriverDocker) {
 		if _, err := openshell.ParseVersion(op.settings.Version); err != nil {
-			return errors.New("openshell.image.registry_prefix needs an exact enterprise.openshell.version so the supervisor and sandbox runtime tags match the installed gateway")
+			return errors.New("explicit OpenShell runtime images need an exact enterprise.openshell.version so they match the installed gateway")
 		}
 	}
 	root := rootOwner()
@@ -116,9 +117,17 @@ func (e *Env) checkRuntimeRefsForVersionChange(
 	read func(string, string) (openshell.RenderedGateway, string, error),
 ) error {
 	s := op.settings
-	if previous == nil || !previous.Enabled || !previous.usesDocker() ||
-		previous.Version == "" || s.Version == "" || previous.Version == s.Version ||
-		(s.Image.Supervisor == "" && s.Image.SandboxRuntime == "") {
+	if s.Image.Supervisor == "" && s.Image.SandboxRuntime == "" {
+		return nil
+	}
+	nextVersion, err := openshell.ParseVersion(s.Version)
+	if err != nil {
+		return errors.New("explicit OpenShell runtime images need an exact enterprise.openshell.version so they match the installed gateway")
+	}
+	if previous == nil || !previous.Enabled || !previous.usesDocker() {
+		return nil
+	}
+	if oldVersion, err := openshell.ParseVersion(previous.Version); err == nil && oldVersion.Compare(nextVersion) == 0 {
 		return nil
 	}
 	after := op.rendered
@@ -128,13 +137,18 @@ func (e *Env) checkRuntimeRefsForVersionChange(
 		}
 		after = s.fallbackSettings().rendered("")
 	}
-	path := e.renderedTOMLPath()
-	if previous.Driver != config.EnterpriseOpenShellDriverDocker {
-		path = e.renderedFallbackTOMLPath()
-	}
-	before, _, err := read(e.P(path), e.P(e.renderedEnvPath()))
-	if err != nil {
-		return fmt.Errorf("check the previously applied OpenShell runtime images before changing version: %w", err)
+	before := openshell.RenderedGateway{SupervisorImage: previous.SupervisorImage, SandboxRuntimeImage: previous.SandboxRuntimeImage}
+	if before.SupervisorImage == "" && before.SandboxRuntimeImage == "" {
+		// Records from earlier releases did not carry the refs. Read the
+		// rendered file once for that migration path.
+		path := e.renderedTOMLPath()
+		if previous.Driver != config.EnterpriseOpenShellDriverDocker {
+			path = e.renderedFallbackTOMLPath()
+		}
+		before, _, err = read(e.P(path), e.P(e.renderedEnvPath()))
+		if err != nil {
+			return fmt.Errorf("check the previously applied OpenShell runtime images before changing version: %w", err)
+		}
 	}
 	if s.Image.Supervisor != "" && before.SupervisorImage == after.SupervisorImage {
 		return errors.New("the managed supervisor image is unchanged across the OpenShell version change; stage the target release and update openshell.image.supervisor")

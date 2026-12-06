@@ -93,8 +93,9 @@ func managedDockerImageGatewayFrom(paths *openshell.RenderedPaths, read func(str
 }
 
 // StageImages imports administrator-provided docker save archives. It never
-// fetches an image or binary. Each archive must have the configured image
-// identity after import. The CLI may run before any sandbox exists.
+// fetches an image or binary. After import, each configured ref must exist;
+// a local sha256: ID checks content, while a tag checks only the tag name.
+// The CLI may run before any sandbox exists.
 func (a *App) StageImages(ctx context.Context, dir string) error {
 	a.defaults()
 	goos := a.GOOS

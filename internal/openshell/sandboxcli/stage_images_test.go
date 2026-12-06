@@ -211,6 +211,79 @@ func TestUpgradeStagesTheRuntimeRefsItCheckedBeforeRestart(t *testing.T) {
 	}
 }
 
+type partialStageGateway struct {
+	*fakeGateway
+	writes int
+}
+
+func (g *partialStageGateway) Write(ctx context.Context, plan *openshell.GatewayPlan) (*openshell.GatewayApplyResult, error) {
+	g.writes++
+	res, err := g.fakeGateway.Write(ctx, plan)
+	if g.writes == 1 {
+		return res, errors.New("write failed after file replacement")
+	}
+	return res, err
+}
+
+func TestFailedRuntimeStageReturnsUndoForPartiallyWrittenConfig(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.internal/openshell"
+	ta.Cfg.OpenShell.Image.PullPolicy = "never"
+	ta.gateway.state.ComputeDriver = openshell.DriverDocker
+	gw := &partialStageGateway{fakeGateway: ta.gateway}
+	ta.Gateway = gw
+	installer := ta.defaultInstaller(nil).(*openshell.Installer)
+	target, err := openshell.ParseVersion("0.1.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	undo, err := installer.StageRuntimeImages(context.Background(), target, &ta.gateway.state)
+	if err == nil || undo == nil {
+		t.Fatalf("partial write = undo %t, err %v", undo != nil, err)
+	}
+	if err := undo(context.Background()); err != nil || gw.writes != 2 {
+		t.Fatalf("undo partial write: %v, writes %d", err, gw.writes)
+	}
+}
+
+func TestUpgradeRetryRecognizesItsPreviouslyStagedRuntimeRefs(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.Cfg.OpenShell.Image.Supervisor = "sha256:" + strings.Repeat("a", 64)
+	ta.Cfg.OpenShell.Image.SandboxRuntime = "sha256:" + strings.Repeat("b", 64)
+	ta.Cfg.OpenShell.Image.PullPolicy = "never"
+	ta.gateway.state.ComputeDriver = openshell.DriverDocker
+	installer := ta.defaultInstaller(nil).(*openshell.Installer)
+	target, err := openshell.ParseVersion("0.1.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	undo, err := installer.StageRuntimeImages(context.Background(), target, &ta.gateway.state)
+	if err != nil || undo == nil {
+		t.Fatalf("first stage: undo %t, err %v", undo != nil, err)
+	}
+	staged := ta.gateway.planned[0].DockerImages
+	dir := t.TempDir()
+	toml := "[openshell.gateway]\ncompute_driver = \"docker\"\n[openshell.drivers.docker]\n" +
+		"supervisor_image = \"" + staged.SupervisorImage + "\"\nsandbox_runtime_image = \"" + staged.SandboxRuntimeImage + "\"\nimage_pull_policy = \"never\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "gateway.toml"), []byte(toml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	retryState, err := (&openshell.GatewayConfigurator{Dir: dir, GOOS: "linux"}).Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retryUndo, err := installer.StageRuntimeImages(context.Background(), target, retryState); err != nil || retryUndo != nil {
+		t.Fatalf("retry of staged target refs = undo %t, err %v", retryUndo != nil, err)
+	}
+	if err := undo(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := ta.loadReceipt()
+	if err != nil || receipt.ImageUpgradeTarget != "" || receipt.ImageUpgradeRefs != nil {
+		t.Fatalf("undo left staged marker: %+v, %v", receipt, err)
+	}
+}
+
 func TestUpgradeUsesConfiguredRuntimeImageIDs(t *testing.T) {
 	ta := newTestApp(t, "")
 	ta.Cfg.OpenShell.Image.Supervisor = "sha256:" + strings.Repeat("a", 64)

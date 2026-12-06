@@ -805,6 +805,10 @@ type openshellApplied struct {
 	Driver   string `json:"driver"`
 	Fallback string `json:"driver_fallback,omitempty"`
 	Version  string `json:"version,omitempty"`
+	// Image refs come from the last committed apply. The rendered file may
+	// already hold a newer target after an interrupted ensure.
+	SupervisorImage     string `json:"supervisor_image,omitempty"`
+	SandboxRuntimeImage string `json:"sandbox_runtime_image,omitempty"`
 	// RaisedFrom is the setup-mode pin Version was raised from
 	// (openshellSettings.RaisedFrom), so status and verify name it too.
 	RaisedFrom   string `json:"raised_from,omitempty"`
@@ -838,6 +842,12 @@ func appliedOf(op *openshellPlan) *openshellApplied {
 		DefaultNamespaceBridge: op.defaultNamespaceBridge}
 	if a.usesDocker() {
 		a.DockerNamespace = openshell.ManagedDockerNamespace
+		imageRender := op.rendered
+		if imageRender.ComputeDriver != openshell.DriverDocker {
+			imageRender = s.fallbackSettings().rendered("")
+		}
+		a.SupervisorImage = imageRender.SupervisorImage
+		a.SandboxRuntimeImage = imageRender.SandboxRuntimeImage
 	}
 	return a
 }

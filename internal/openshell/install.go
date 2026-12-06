@@ -809,6 +809,11 @@ func (i *Installer) prepareUpgrade(ctx context.Context, release Version) error {
 		}
 		return nil
 	}, i.CountMicroVMs)
+	if err != nil && undo != nil {
+		if undoErr := undo(context.WithoutCancel(ctx)); undoErr != nil {
+			err = errors.Join(err, fmt.Errorf("restore the previous gateway image refs after failed preparation: %w", undoErr))
+		}
+	}
 	if err == nil {
 		i.undoRuntimeImages = undo
 	}

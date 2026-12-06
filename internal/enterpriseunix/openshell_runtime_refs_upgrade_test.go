@@ -19,6 +19,7 @@
 package enterpriseunix
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -81,5 +82,61 @@ func TestManagedVersionChangeRefusesUnchangedExplicitRuntimeIDs(t *testing.T) {
 				t.Fatalf("updated target release refs refused: %v", err)
 			}
 		})
+	}
+}
+
+func TestManagedRuntimeRefsUseCommittedRecordDuringRetry(t *testing.T) {
+	h := newOSHost(t, "linux")
+	old := "sha256:" + strings.Repeat("a", 64)
+	next := "sha256:" + strings.Repeat("b", 64)
+	previous := &openshellApplied{Enabled: true, Driver: config.EnterpriseOpenShellDriverDocker, Version: "0.1.6"}
+	field := reflect.ValueOf(previous).Elem().FieldByName("SupervisorImage")
+	if !field.IsValid() {
+		t.Fatal("committed record does not store supervisor image")
+	}
+	field.SetString(old)
+	s := openshellSettings{Enabled: true, Driver: config.EnterpriseOpenShellDriverDocker, Version: "0.1.9",
+		Image: config.OpenShellImageConfig{Supervisor: next}}
+	// The on-disk file was written during a failed first apply. The committed
+	// record remains the source of truth for the retry.
+	read := func(string, string) (openshell.RenderedGateway, string, error) {
+		return openshell.RenderedGateway{SupervisorImage: next}, "", nil
+	}
+	if err := h.env.checkRuntimeRefsForVersionChange(&openshellPlan{settings: s, rendered: s.rendered("")}, previous, read); err != nil {
+		t.Fatalf("retry with target refs refused: %v", err)
+	}
+}
+
+func TestManagedAppliedRecordCapturesDockerRuntimeRefs(t *testing.T) {
+	for _, driver := range []string{config.EnterpriseOpenShellDriverDocker, config.EnterpriseOpenShellDriverVM} {
+		s := openshellSettings{Enabled: true, Driver: driver, Version: "0.1.9", GatewayPort: 18972,
+			Image: config.OpenShellImageConfig{Supervisor: "sha256:" + strings.Repeat("a", 64), SandboxRuntime: "sha256:" + strings.Repeat("b", 64)}}
+		if driver == config.EnterpriseOpenShellDriverVM {
+			s.Fallback = config.EnterpriseOpenShellFallbackDocker
+		}
+		got := appliedOf(&openshellPlan{settings: s, rendered: s.rendered("")})
+		if got.SupervisorImage != s.Image.Supervisor || got.SandboxRuntimeImage != s.Image.SandboxRuntime {
+			t.Fatalf("%s committed refs = %s, %s", driver, got.SupervisorImage, got.SandboxRuntimeImage)
+		}
+	}
+}
+
+func TestManagedRuntimeRefsRequireExactVersionAndCompareNormalizedVersions(t *testing.T) {
+	h := newOSHost(t, "linux")
+	old := "sha256:" + strings.Repeat("a", 64)
+	previous := &openshellApplied{Enabled: true, Driver: config.EnterpriseOpenShellDriverDocker, Version: "0.1.6"}
+	s := openshellSettings{Enabled: true, Driver: config.EnterpriseOpenShellDriverDocker, Version: "", Image: config.OpenShellImageConfig{Supervisor: old}}
+	check := func() error {
+		return h.env.checkRuntimeRefsForVersionChange(&openshellPlan{settings: s, rendered: s.rendered("")}, previous,
+			func(string, string) (openshell.RenderedGateway, string, error) {
+				return openshell.RenderedGateway{}, "", nil
+			})
+	}
+	if err := check(); err == nil || !strings.Contains(err.Error(), "exact enterprise.openshell.version") {
+		t.Fatalf("inexact version accepted with explicit runtime ref: %v", err)
+	}
+	s.Version = "v0.1.6"
+	if err := check(); err != nil {
+		t.Fatalf("same normalized version refused: %v", err)
 	}
 }
