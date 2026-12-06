@@ -436,6 +436,53 @@ func TestPatchSectionsForSameFileCountTogether(t *testing.T) {
 	}
 }
 
+// Patch argument names are alternative envelopes. A removal in one cannot
+// make a credential addition in another safe, even when both name one file.
+func TestPatchAliasFieldsCannotCreditCredentialWrite(t *testing.T) {
+	literal := "AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue
+	removed := "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n-" + literal +
+		"\n+AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}\n*** End Patch"
+	added := "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n-old\n+" + literal + "\n*** End Patch"
+	aliases := []string{"command", "patch", "patchText", "patch_text", "input"}
+	for _, connector := range []string{"opencode", "copilot"} {
+		for _, writeField := range aliases {
+			t.Run(connector+"/single-"+writeField, func(t *testing.T) {
+				raw, err := json.Marshal(map[string]any{writeField: added})
+				if err != nil {
+					t.Fatal(err)
+				}
+				findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+					Input: actionfacts.Input{Tool: "patch", Args: raw}, LegacyText: string(raw),
+					Connector: connector, ActionMode: true, EnforcementCapable: true,
+				})
+				if got := credentialDispositionOf(findings); got != credBlock {
+					t.Fatalf("%s only write = %s, want block", writeField, got)
+				}
+			})
+		}
+		for _, removalField := range aliases {
+			for _, writeField := range aliases {
+				if removalField == writeField {
+					continue
+				}
+				t.Run(connector+"/"+removalField+"-then-"+writeField, func(t *testing.T) {
+					raw, err := json.Marshal(map[string]any{removalField: removed, writeField: added})
+					if err != nil {
+						t.Fatal(err)
+					}
+					findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+						Input: actionfacts.Input{Tool: "patch", Args: raw}, LegacyText: string(raw),
+						Connector: connector, ActionMode: true, EnforcementCapable: true,
+					})
+					if got := credentialDispositionOf(findings); got != credBlock {
+						t.Fatalf("%s removal and %s write = %s, want block", removalField, writeField, got)
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestPatchEarlierCredentialWriteBlocksDespiteLaterFailure(t *testing.T) {
 	literal := "AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue
 	patch := "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n-old\n+" + literal +

@@ -58,7 +58,7 @@ func isApplyPatchTool(tool string) bool {
 		return false
 	}
 	switch strings.ToLower(tool) {
-	case "apply_patch", "applypatch", "apply-patch":
+	case "apply_patch", "applypatch", "apply-patch", "patch":
 		return true
 	default:
 		return false

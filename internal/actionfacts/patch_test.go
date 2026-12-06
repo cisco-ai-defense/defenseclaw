@@ -41,6 +41,7 @@ func TestAnalyzeApplyPatchEnvelopeProjectsExactChanges(t *testing.T) {
 		{tool: "applypatch", field: "patch"},
 		{tool: "apply-patch", field: "patchText"},
 		{tool: "apply_patch", field: "patch_text"},
+		{tool: "patch", field: "patchText"},
 	} {
 		t.Run(test.tool+"/"+test.field, func(t *testing.T) {
 			args, err := json.Marshal(map[string]any{

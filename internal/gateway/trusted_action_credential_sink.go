@@ -7,12 +7,63 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"path"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
+
+func withTrustedPatchAliasCredentialBlocks(ctx context.Context, request trustedActionRequest, findings []RuleFinding) []RuleFinding {
+	if !request.ActionMode || request.PromptCanBlock ||
+		(request.Connector != "opencode" && request.Connector != "copilot") ||
+		!codeGuardPatchTool(request.Input.Tool) {
+		return findings
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(request.Input.Args, &fields) != nil {
+		return findings
+	}
+	aliases := []string{"command", "patch", "patchText", "patch_text", "input"}
+	var candidates []string
+	for _, key := range aliases {
+		var value string
+		if json.Unmarshal(fields[key], &value) == nil {
+			candidates = append(candidates, key)
+		}
+	}
+	if len(candidates) < 2 {
+		return findings
+	}
+	for _, key := range candidates {
+		args := map[string]json.RawMessage{key: fields[key]}
+		if cwd := fields["cwd"]; len(cwd) > 0 {
+			args["cwd"] = cwd
+		}
+		raw, err := json.Marshal(args)
+		if err != nil {
+			continue
+		}
+		child := request
+		child.Input.Args = raw
+		child.Input.Command = ""
+		child.Input.Argv = nil
+		child.LegacyText = string(raw)
+		child.conflictSource = nil
+		child.record, child.recordTelemetry = nil, nil
+		var proven []RuleFinding
+		for _, finding := range dispatchTrustedActionOnce(ctx, child) {
+			if trustedActionCredentialLiteralRule(finding) &&
+				strings.EqualFold(finding.Severity, "CRITICAL") &&
+				finding.contributesToEnforcement() && finding.proof.authorizes(finding.RuleID) {
+				proven = append(proven, finding)
+			}
+		}
+		findings = withSequenceProvenFindings(findings, proven)
+	}
+	return findings
+}
 
 // A credential literal in a tool call is one of two things. It is data the
 // action only looks at (a grep, a read, a pattern in a search) or it is data
@@ -109,21 +160,23 @@ func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfact
 		}
 	}
 	if codeGuardPatchTool(input.Tool) {
-		var patches []trustedActionFileText
+		// These keys are alternative tool payloads, not one ordered patch.
+		// A removal in one field cannot credit a write in another field.
 		for _, key := range []string{"command", "patch", "patchText", "patch_text", "input"} {
 			if patch, ok := fields[key].(string); ok {
 				if files, complete := codeGuardPatchFiles(patch); complete {
+					var patches []trustedActionFileText
 					for _, file := range files {
 						if trustedActionFixtureTarget(file.path) {
 							continue
 						}
 						patches = append(patches, trustedActionFileText{path: file.path, old: file.oldContent, next: file.content})
 					}
+					if trustedActionSequentialCredentialWrite(patches, generation, ruleID, input.Tool) {
+						return true
+					}
 				}
 			}
-		}
-		if trustedActionSequentialCredentialWrite(patches, generation, ruleID, input.Tool) {
-			return true
 		}
 	}
 	return false

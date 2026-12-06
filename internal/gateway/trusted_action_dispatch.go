@@ -604,6 +604,14 @@ func dispatchTrustedActionOnceIn(
 	if request.Input.CredentialWalkBudget == nil {
 		request.Input.CredentialWalkBudget = actionfacts.NewCredentialWalkBudget(parent)
 	}
+	// A patch tool may receive several alternative payload fields. Judge each
+	// candidate independently for a critical credential write: the whole
+	// ActionFacts parse is ambiguous, but one complete candidate still proves
+	// the write that the tool may perform. The candidate goes through the same
+	// policy and proof boundary as an ordinary single-field call.
+	defer func() {
+		findings = withTrustedPatchAliasCredentialBlocks(parent, request, findings)
+	}()
 	request = windowsStatementsOnePerLine(request)
 	if request.Input.ActiveShell == "" {
 		request.Input.ActiveShell = trustedActiveShell(parent)
