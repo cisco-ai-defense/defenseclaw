@@ -18,6 +18,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 const (
@@ -43,11 +44,14 @@ type record struct {
 	Mode             string            `json:"mode"`
 	Options          *boxCreateOptions `json:"options,omitempty"`
 	RepoPolicyDigest string            `json:"repo_policy_digest,omitempty"`
-	Restarting       bool              `json:"restarting,omitempty"`
-	Tier             string            `json:"tier"`
-	CreatedAt        time.Time         `json:"created_at"`
-	StartedAt        time.Time         `json:"started_at"`
-	BindingID        string            `json:"binding_id"`
+	// PendingPolicyDigest is committed only when a restart becomes ready.
+	// A failed or interrupted restart keeps the policy of the prior stop.
+	PendingPolicyDigest string    `json:"pending_policy_digest,omitempty"`
+	Restarting          bool      `json:"restarting,omitempty"`
+	Tier                string    `json:"tier"`
+	CreatedAt           time.Time `json:"created_at"`
+	StartedAt           time.Time `json:"started_at"`
+	BindingID           string    `json:"binding_id"`
 	// ScopeInvocation binds this record to one systemd scope invocation.
 	ScopeInvocation string `json:"scope_invocation"`
 	// ScopeNonce is saved before launch and copied into the systemd unit
@@ -79,11 +83,27 @@ func validScopeInvocation(value string) bool {
 	return true
 }
 
+func validPolicyDigest(value string) bool {
+	if value == sandboxapi.NoRepoPolicy {
+		return true
+	}
+	if len(value) != len("sha256:")+64 || !strings.HasPrefix(value, "sha256:") {
+		return false
+	}
+	for _, c := range value[len("sha256:"):] {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func (r record) valid(name string) bool {
 	return r.Version == recordVersion && r.Name == name && openshell.ValidSandboxName(name) &&
 		validBoxID(r.ID) && (r.Harness == "claudecode" || r.Harness == "codex") &&
 		(r.Phase == "creating" || r.Phase == "ready" || r.Phase == "stopped" || r.Phase == "error" || r.Phase == "uncertain") &&
 		(!r.Restarting || r.Phase == "creating" || r.Phase == "ready" || r.Phase == "error" || r.Phase == "uncertain") &&
+		(r.PendingPolicyDigest == "" || r.Restarting && validPolicyDigest(r.PendingPolicyDigest)) &&
 		filepath.IsAbs(r.Project) && filepath.Clean(r.Project) == r.Project &&
 		(r.Mode == "mount" || r.Mode == "copy") && r.Tier == "user" && !r.CreatedAt.IsZero() &&
 		(r.Phase != "ready" || (!r.StartedAt.IsZero() && validScopeInvocation(r.ScopeInvocation) && validScopeInvocation(r.ScopeNonce))) &&
@@ -230,12 +250,13 @@ func canonicalRecordJSON(data []byte) bool {
 		"project": true, "pack": true, "profile": true, "mode": true, "tier": true,
 		"created_at": true, "started_at": true, "binding_id": true, "scope_invocation": true, "scope_nonce": true,
 	}
-	allowed := make(map[string]bool, len(required)+3)
+	allowed := make(map[string]bool, len(required)+4)
 	for key := range required {
 		allowed[key] = true
 	}
 	allowed["options"] = true
 	allowed["repo_policy_digest"] = true
+	allowed["pending_policy_digest"] = true
 	allowed["restarting"] = true
 	return canonicalObject(data, allowed, required, func(key string, value json.RawMessage) bool {
 		return key != "options" || canonicalOptionsJSON(value)

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
@@ -21,6 +22,9 @@ import (
 func (r *Runtime) Start(ctx context.Context, name string, req sandboxapi.StartRequest) (view *sandboxapi.Sandbox, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if req.AcceptPolicyDigest != "" && !validPolicyDigest(req.AcceptPolicyDigest) {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "Box policy acknowledgement needs the digest shown by the changed-policy refusal")
 	}
 	if r.config == nil || r.renderLaunch == nil {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box launch is not configured")
@@ -50,15 +54,15 @@ func (r *Runtime) Start(ctx context.Context, name string, req sandboxapi.StartRe
 	createReq := sandboxapi.CreateRequest{Name: prior.Name, Backend: sandboxbackend.Box,
 		Harness: prior.Harness, Project: prior.Project, Pack: prior.Pack, Profile: prior.Profile,
 		RepoPolicyDigest: prior.RepoPolicyDigest, LLM: req.LLM}
-	if req.AcceptPolicyChange {
-		// The caller explicitly accepts the policy on disk now. Admission
-		// resolves and validates that policy before a restart intent is saved.
-		createReq.RepoPolicyDigest = ""
+	if req.AcceptPolicyDigest != "" {
+		// Admission resolves the policy again and requires the exact digest
+		// the caller reviewed before the restart intent can be saved.
+		createReq.RepoPolicyDigest = req.AcceptPolicyDigest
 	}
 	prior.Options.applyTo(&createReq)
 	admitted, err := r.admitCreate(ctx, cfg, createReq)
 	if err != nil {
-		return nil, err
+		return nil, r.restartPolicyRefusal(&prior, req.AcceptPolicyDigest, err)
 	}
 	createReq.RepoPolicyDigest = admitted.repoDigest
 	if admitted.name != prior.Name || admitted.project != prior.Project ||
@@ -161,7 +165,7 @@ func (r *Runtime) restoreFailedRestart(prior *record) error {
 
 func (r *Runtime) reserveRestartRecord(prior *record, policyDigest string) (*record, error) {
 	if prior == nil || !prior.valid(prior.Name) || prior.Phase != "stopped" ||
-		prior.ScopeNonce != "" || prior.ScopeInvocation != "" || policyDigest == "" {
+		prior.ScopeNonce != "" || prior.ScopeInvocation != "" || !validPolicyDigest(policyDigest) {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "invalid Box restart record")
 	}
 	r.reloadMu.Lock()
@@ -178,7 +182,9 @@ func (r *Runtime) reserveRestartRecord(prior *record, policyDigest string) (*rec
 		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "Box state changed before start")
 	}
 	reserved := *prior
-	reserved.RepoPolicyDigest = policyDigest
+	if policyDigest != prior.RepoPolicyDigest {
+		reserved.PendingPolicyDigest = policyDigest
+	}
 	reserved.Phase = "creating"
 	reserved.Restarting = true
 	reserved.persisted = false
@@ -197,6 +203,34 @@ func (r *Runtime) reserveRestartRecord(prior *record, policyDigest string) (*rec
 	r.mu.Unlock()
 	result := reserved
 	return &result, nil
+}
+
+// restartPolicyRefusal gives a durable Box restart actionable advice when
+// the repository policy no longer matches the digest it was created with.
+// The second read is only for advice: admission remains the authority.
+func (r *Runtime) restartPolicyRefusal(prior *record, accepted string, cause error) error {
+	if !sandboxapi.IsCode(cause, sandboxapi.CodeConflict) {
+		return cause
+	}
+	current, err := packs.LoadRepoPolicy(prior.Project)
+	if err != nil {
+		return cause
+	}
+	digest := sandboxapi.NoRepoPolicy
+	if current != nil {
+		digest = current.Digest
+	}
+	if accepted == "" && digest != prior.RepoPolicyDigest {
+		return sandboxapi.Errorf(sandboxapi.CodeConflict,
+			"the repository policy %s changed since this Box was created (saved digest %s, current digest %s); review it, then run defenseclaw sandbox start %s --accept-policy-change %s",
+			packs.RepoPolicyPath, prior.RepoPolicyDigest, digest, prior.Name, digest)
+	}
+	if accepted != "" && digest != accepted {
+		return sandboxapi.Errorf(sandboxapi.CodeConflict,
+			"the repository policy %s changed after you reviewed digest %s (current digest %s); review it again before restarting this Box",
+			packs.RepoPolicyPath, accepted, digest)
+	}
+	return cause
 }
 
 // existingLayout accepts only the original private tree. Start never makes

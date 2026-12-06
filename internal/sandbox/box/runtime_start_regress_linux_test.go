@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,12 +109,50 @@ func TestBoxStartRefusesChangedRepositoryPolicyBeforeChangingRecord(t *testing.T
 		t.Fatal(err)
 	}
 	_, err := r.Start(context.Background(), rec.Name, sandboxapi.StartRequest{LLM: freshStartCredential()})
-	if !sandboxapi.IsCode(err, sandboxapi.CodeConflict) {
+	if !sandboxapi.IsCode(err, sandboxapi.CodeConflict) || !strings.Contains(err.Error(), "--accept-policy-change none") ||
+		!strings.Contains(err.Error(), rec.RepoPolicyDigest) {
 		t.Fatalf("changed repository policy did not refuse restart before side effects: %v", err)
 	}
 	loaded := store.loadAll()
 	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "stopped" {
 		t.Fatalf("changed policy modified the stopped record: %+v errors=%v", loaded, loaded.errs)
+	}
+}
+
+func TestBoxAcceptedPolicyMustStillMatchAndValidate(t *testing.T) {
+	for _, tc := range []struct {
+		name, content, accepted string
+		code                    string
+	}{
+		{"changed after review", "version: 1\negress: {block: [other.invalid]}\n", sandboxapi.NoRepoPolicy, sandboxapi.CodeConflict},
+		{"invalid policy", "version: [not a mapping]\n", sandboxapi.NoRepoPolicy, sandboxapi.CodePackInvalid},
+		{"invalid digest", "version: 1\negress: {block: [other.invalid]}\n", "untrusted", sandboxapi.CodeInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			project := t.TempDir()
+			policy := filepath.Join(project, ".defenseclaw", "sandbox.yaml")
+			if err := os.MkdirAll(filepath.Dir(policy), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(policy, []byte("version: 1\negress: {block: [example.invalid]}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: project, LLM: freshStartCredential()}
+			r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+			if err := os.WriteFile(policy, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := r.Start(context.Background(), rec.Name, sandboxapi.StartRequest{LLM: freshStartCredential(), AcceptPolicyDigest: tc.accepted})
+			if !sandboxapi.IsCode(err, tc.code) {
+				t.Fatalf("invalid accepted policy was admitted: %v", err)
+			}
+			loaded := store.loadAll()
+			if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "stopped" ||
+				loaded.records[0].RepoPolicyDigest != rec.RepoPolicyDigest || loaded.records[0].PendingPolicyDigest != "" {
+				t.Fatalf("refused policy changed the stopped record: records=%+v errors=%v", loaded.records, loaded.errs)
+			}
+		})
 	}
 }
 
@@ -141,20 +180,20 @@ func TestBoxStartExplicitlyAcceptsChangedRepositoryPolicy(t *testing.T) {
 		loaded := store.loadAll()
 		if got.RepoPolicyDigest != sandboxapi.NoRepoPolicy || admitted.repoDigest != sandboxapi.NoRepoPolicy ||
 			loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "creating" ||
-			loaded.records[0].RepoPolicyDigest != sandboxapi.NoRepoPolicy {
+			loaded.records[0].RepoPolicyDigest != oldDigest || loaded.records[0].PendingPolicyDigest != sandboxapi.NoRepoPolicy {
 			t.Fatalf("accepted policy was not saved with the restart intent: request=%q admitted=%q records=%+v errors=%v",
 				got.RepoPolicyDigest, admitted.repoDigest, loaded.records, loaded.errs)
 		}
 		return compile.Rendered{}, stoppedByRenderer
 	}
 	if _, err := r.Start(context.Background(), rec.Name, sandboxapi.StartRequest{
-		LLM: freshStartCredential(), AcceptPolicyChange: true,
+		LLM: freshStartCredential(), AcceptPolicyDigest: sandboxapi.NoRepoPolicy,
 	}); !errors.Is(err, stoppedByRenderer) || !called {
 		t.Fatalf("explicit policy acceptance did not reach the renderer: called=%t err=%v", called, err)
 	}
 	loaded := store.loadAll()
 	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "stopped" ||
-		loaded.records[0].RepoPolicyDigest != oldDigest {
+		loaded.records[0].RepoPolicyDigest != oldDigest || loaded.records[0].PendingPolicyDigest != "" {
 		t.Fatalf("failed accepted restart did not restore prior policy: records=%+v errors=%v", loaded.records, loaded.errs)
 	}
 }
@@ -180,12 +219,12 @@ func TestBoxAcceptedRepositoryPolicyPersistsAfterSuccessfulRestart(t *testing.T)
 		return "0123456789abcdef0123456789abcdef", done, nil
 	}
 	view, err := r.Start(context.Background(), rec.Name, sandboxapi.StartRequest{
-		LLM: freshStartCredential(), AcceptPolicyChange: true,
+		LLM: freshStartCredential(), AcceptPolicyDigest: sandboxapi.NoRepoPolicy,
 	})
 	loaded := store.loadAll()
 	if err != nil || view == nil || view.Phase != "ready" || loaded.unavailable || len(loaded.records) != 1 ||
 		loaded.records[0].Phase != "ready" || loaded.records[0].Restarting ||
-		loaded.records[0].RepoPolicyDigest != sandboxapi.NoRepoPolicy {
+		loaded.records[0].RepoPolicyDigest != sandboxapi.NoRepoPolicy || loaded.records[0].PendingPolicyDigest != "" {
 		t.Fatalf("accepted policy was not committed on success: view=%+v err=%v records=%+v loadErrors=%v",
 			view, err, loaded.records, loaded.errs)
 	}
@@ -194,6 +233,34 @@ func TestBoxAcceptedRepositoryPolicyPersistsAfterSuccessfulRestart(t *testing.T)
 	}
 	done <- nil
 	close(done)
+}
+
+func TestBoxInterruptedAcceptedPolicyRestartKeepsPriorDigest(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	rec.RepoPolicyDigest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	reserved, err := r.reserveRestartRecord(rec, sandboxapi.NoRepoPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reserved.RepoPolicyDigest != rec.RepoPolicyDigest || reserved.PendingPolicyDigest != sandboxapi.NoRepoPolicy {
+		t.Fatalf("restart intent did not preserve old and pending policy digests: %+v", reserved)
+	}
+	reloaded, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := reloaded.Get(context.Background(), rec.Name)
+	loaded := store.loadAll()
+	if err != nil || view == nil || view.Phase != "stopped" || loaded.unavailable || len(loaded.records) != 1 ||
+		loaded.records[0].RepoPolicyDigest != rec.RepoPolicyDigest || loaded.records[0].PendingPolicyDigest != "" ||
+		loaded.records[0].Restarting {
+		t.Fatalf("crashed accepted restart changed prior policy: view=%+v err=%v records=%+v errors=%v", view, err, loaded.records, loaded.errs)
+	}
 }
 
 func TestBoxFailedRestartRestoresStoppedRecordWithoutDeletingLayout(t *testing.T) {
@@ -341,7 +408,12 @@ func TestBoxRestartCrashStopsScopeBeforeRestoringIdentity(t *testing.T) {
 	cfg := config.DefaultConfig()
 	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
 	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
-	reserved, err := r.reserveRestartRecord(rec, rec.RepoPolicyDigest)
+	priorDigest := "sha256:" + strings.Repeat("a", 64)
+	rec.RepoPolicyDigest = priorDigest
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	reserved, err := r.reserveRestartRecord(rec, sandboxapi.NoRepoPolicy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +439,8 @@ func TestBoxRestartCrashStopsScopeBeforeRestoringIdentity(t *testing.T) {
 	loaded := store.loadAll()
 	if !stopped || reloaded.unavailable || loaded.unavailable || len(loaded.records) != 1 ||
 		loaded.records[0].Phase != "stopped" || loaded.records[0].Restarting ||
-		loaded.records[0].ScopeNonce != "" || loaded.records[0].ScopeInvocation != "" {
+		loaded.records[0].ScopeNonce != "" || loaded.records[0].ScopeInvocation != "" ||
+		loaded.records[0].RepoPolicyDigest != priorDigest || loaded.records[0].PendingPolicyDigest != "" {
 		t.Fatalf("scope crash did not restore stopped identity: stopped=%t records=%+v errors=%v",
 			stopped, loaded.records, loaded.errs)
 	}

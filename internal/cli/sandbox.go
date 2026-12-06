@@ -754,7 +754,7 @@ neither undone nor kept at its end (a detached run, or one without a terminal to
 on): then the earlier undo point stays, so "sandbox undo" still reverts them.
 --new-snapshot accepts those changes and takes a fresh snapshot.
 For a stopped Box whose repository policy changed since creation,
---accept-policy-change validates and uses the policy present now.`,
+--accept-policy-change DIGEST validates and uses exactly the reviewed policy.`,
 		Args: nameArg("sandbox"),
 		RunE: sandboxRunE(func(ctx context.Context, app *sandboxcli.App, _ *cobra.Command, args []string) error {
 			return app.Start(ctx, args[0], o)
@@ -763,8 +763,8 @@ For a stopped Box whose repository policy changed since creation,
 	cmd.Flags().BoolVar(&o.NoSnapshot, "no-snapshot", false, "keep the previous session's snapshot instead of taking a new one")
 	cmd.Flags().BoolVar(&o.NewSnapshot, "new-snapshot", false,
 		"take a new snapshot even if the folder still has an earlier session's changes (undo no longer reverts them)")
-	cmd.Flags().BoolVar(&o.AcceptPolicyChange, "accept-policy-change", false,
-		"for a stopped Box, validate and use the repository policy present now if it changed since creation")
+	cmd.Flags().StringVar(&o.AcceptPolicyDigest, "accept-policy-change", "",
+		"for a stopped Box, use this reviewed repository policy digest (or none if removed)")
 	cmd.Flags().BoolVar(&o.EndVM, "end-vm", false,
 		"start a MicroVM whose workload completed or failed though its VM still runs: OpenShell ends that VM with no flush first, so what it has not written to its disk is lost")
 	return cmd

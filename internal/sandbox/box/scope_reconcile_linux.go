@@ -38,6 +38,7 @@ func (r *Runtime) stopRecordScope(rec *record, phase string) (*record, error) {
 		candidate.ScopeNonce = ""
 		if phase == "stopped" {
 			candidate.Restarting = false
+			candidate.PendingPolicyDigest = ""
 		}
 		err = r.store.save(&candidate)
 		if err == nil {
@@ -145,6 +146,7 @@ func (r *Runtime) restoreLoadedRestart(rec *record, loaded *recordLoad) {
 	candidate := *rec
 	candidate.Phase = "stopped"
 	candidate.Restarting = false
+	candidate.PendingPolicyDigest = ""
 	if err := r.store.save(&candidate); err != nil {
 		loaded.unavailable = true
 		return

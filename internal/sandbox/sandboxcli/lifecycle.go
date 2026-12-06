@@ -1278,9 +1278,8 @@ func (a *App) printOverlayDisk(ctx context.Context, sb *sandboxapi.Sandbox) {
 
 // StartOptions are the `sandbox start` flags.
 type StartOptions struct {
-	// AcceptPolicyChange explicitly accepts the project's current repository
-	// policy for a Box restart after the policy changed since creation.
-	AcceptPolicyChange bool
+	// AcceptPolicyDigest is the digest shown after a changed-policy refusal.
+	AcceptPolicyDigest string
 	// NoSnapshot keeps the previous snapshot; NewSnapshot replaces it even
 	// when the folder still holds an earlier session's changes.
 	NoSnapshot  bool
@@ -1304,12 +1303,26 @@ func (a *App) Start(ctx context.Context, name string, o StartOptions) error {
 	if err != nil {
 		return apiError(err)
 	}
-	if o.AcceptPolicyChange && sandboxapi.BackendName(sb.Backend) != "box" {
+	if o.AcceptPolicyDigest != "" && sandboxapi.BackendName(sb.Backend) != "box" {
 		return errors.New("--accept-policy-change applies only to a stopped Box sandbox")
 	}
 	sb = a.settledSandbox(ctx, api, sb)
-	if o.AcceptPolicyChange && sb.Phase != "stopped" {
+	if o.AcceptPolicyDigest != "" && sb.Phase != "stopped" {
 		return errors.New("--accept-policy-change needs a stopped Box sandbox")
+	}
+	if o.AcceptPolicyDigest != "" {
+		policy, err := packs.LoadRepoPolicy(sb.Project)
+		if err != nil {
+			return fmt.Errorf("review the repository policy before accepting it: %w", err)
+		}
+		current := sandboxapi.NoRepoPolicy
+		if policy != nil {
+			current = policy.Digest
+		}
+		if current != o.AcceptPolicyDigest {
+			return fmt.Errorf("the repository policy changed after the digest you reviewed (current digest %s); review %s again", current, packs.RepoPolicyPath)
+		}
+		a.note("Box repository policy " + packs.RepoPolicyPath + " accepted at digest " + current)
 	}
 	if sb.Phase == "ready" {
 		a.ok(sb.Name + " is already running → attach with `" + CommandName + " connect " + sb.Name + "`")

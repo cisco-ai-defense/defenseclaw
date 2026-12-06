@@ -66,7 +66,7 @@ func (a *App) startSandbox(ctx context.Context, api API, sb *sandboxapi.Sandbox,
 		return nil, false, err
 	}
 	req := sandboxapi.StartRequest{NoSnapshot: o.NoSnapshot, NewSnapshot: o.NewSnapshot, EndVM: o.EndVM,
-		AcceptPolicyChange: o.AcceptPolicyChange, LLM: a.currentModelCredential(sb)}
+		AcceptPolicyDigest: o.AcceptPolicyDigest, LLM: a.currentModelCredential(sb)}
 	// The session can change the copy: what it held as the sandbox stopped
 	// is not known after this (a start that fails may still have started
 	// it).

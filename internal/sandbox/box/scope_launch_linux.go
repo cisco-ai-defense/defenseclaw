@@ -172,6 +172,10 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 	// crash afterward recovers an ordinary ready scope.
 	completed := rec
 	completed.Restarting = false
+	if completed.PendingPolicyDigest != "" {
+		completed.RepoPolicyDigest = completed.PendingPolicyDigest
+		completed.PendingPolicyDigest = ""
+	}
 	if err := r.store.save(&completed); err != nil {
 		return abort("box scope: completed restart could not be saved")
 	}
