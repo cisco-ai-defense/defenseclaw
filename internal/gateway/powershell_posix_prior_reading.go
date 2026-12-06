@@ -42,6 +42,7 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 		wslCapable    bool
 	}
 	stdinRead := false
+	var stdinSourceBodies []string
 	unread := actionfacts.PowerShellPOSIXChildUnread(facts)
 	for _, source := range actionfacts.PowerShellPOSIXSources(facts) {
 		if source.Unread {
@@ -56,6 +57,9 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 		}
 		if source.BodyKnown {
 			stdinRead = stdinRead || source.Stdin
+			if source.Stdin {
+				stdinSourceBodies = append(stdinSourceBodies, source.Body)
+			}
 			bodies := []string{source.Body}
 			if mapped, ok := actionfacts.MSYSDrivePathTwin(source.Body, facts.ActiveHome); ok {
 				bodies = append(bodies, mapped)
@@ -194,10 +198,22 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 				"POSIX shell source could not be read completely before execution",
 				"posix_shell_source_unread", request.EnforcementCapable))
 		} else if stdinRead && stdinBodyProved && powerShellPOSIXOnlyStdinPrograms(facts) {
-			request.stdinProgramProof.markComplete(request)
+			request.stdinProgramProof.markCompleteWithBodies(request, stdinSourceBodies)
 		}
 		return findings
 	}
+}
+
+// markCompleteWithBodies records the exact stdin bodies whose PowerShell
+// producer bytes were proved. A downstream child reader can certify those
+// bodies before the outer Windows stdin marker is discharged.
+func (proof *trustedStdinProgramProof) markCompleteWithBodies(request trustedActionRequest, bodies []string) {
+	if proof == nil || len(bodies) == 0 || proof.tool != request.Input.Tool ||
+		proof.command != request.Input.Command || request.readingTwin {
+		return
+	}
+	proof.sourceBodies = append(proof.sourceBodies[:0], bodies...)
+	proof.markComplete(request)
 }
 
 // A Git Bash executable without a written suffix may resolve to .exe on a

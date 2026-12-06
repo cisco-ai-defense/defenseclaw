@@ -13996,6 +13996,7 @@ func withTwinRuleProofs(findings, twin []RuleFinding) []RuleFinding {
 type trustedStdinProgramProof struct {
 	tool, command string
 	complete      bool
+	sourceBodies  []string
 }
 
 func (proof *trustedStdinProgramProof) markComplete(request trustedActionRequest) {
