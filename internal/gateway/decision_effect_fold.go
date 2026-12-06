@@ -34,9 +34,45 @@ func joinEffectFindings(findings, effect []RuleFinding) []RuleFinding {
 		if d := decideFinding(f); decide.ShadowOnly(d) || foldsClassEffectIntoLegacy(f, findings) || decide.FoldsIntoLegacy(d, foldTargetsFor(f, findings)) {
 			continue
 		}
+		if index := credentialCopyEffectSlot(findings, f); index >= 0 {
+			legacy := findings[index]
+			merged := withFloorRaiseOnlyOf(f, legacy)
+			// Keep the released public description while the stronger copy
+			// proof decides the one rule's action.
+			merged.Title, merged.Evidence, merged.Tags = legacy.Title, legacy.Evidence, legacy.Tags
+			if legacy.Confidence > merged.Confidence {
+				merged.Confidence = legacy.Confidence
+			}
+			findings[index] = merged
+			continue
+		}
 		findings = append(findings, f)
 	}
 	return findings
+}
+
+// credentialCopyEffectSlot is the original catalog reading of the same
+// credential copy. Its legacy finding may be advisory while the copy proof
+// can alert or block, so folding the effect away loses the action. Keep the
+// stronger proof in that slot instead of emitting the same rule ID twice.
+func credentialCopyEffectSlot(findings []RuleFinding, effect RuleFinding) int {
+	if effect.RuleID != "PATH-GIT-CREDS" || effect.Proof.Source != decide.SourceEffects ||
+		effect.Proof.Kind != decide.KindRead || effect.Proof.Flow != decide.FlowCopied ||
+		findingEnforcementRank(effect) <= 1 {
+		return -1
+	}
+	_, effectGrade := verdictSeverity(effect)
+	for index, legacy := range findings {
+		if legacy.RuleID != effect.RuleID || legacy.profile != effect.profile ||
+			isEffectFinding(legacy) || legacy.floorRaiseOnly || legacy.directLocalReadGrade ||
+			findingEnforcementRank(legacy) >= findingEnforcementRank(effect) {
+			continue
+		}
+		if _, legacyGrade := verdictSeverity(legacy); legacyGrade <= effectGrade {
+			return index
+		}
+	}
+	return -1
 }
 
 // redundantFetchedScriptFinding keeps the one legacy fetch-to-shell alert
