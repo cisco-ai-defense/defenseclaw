@@ -105,6 +105,8 @@ func TestGAP2035FloorCheckNewerConfigKeyShapes(t *testing.T) {
 			want: []string{"guardrail.profiles.p1.cascade", "routing.models[1].bedrock"}},
 		{name: "a pre-release of the older release", version: "1.0.10-rc.1",
 			body: "enterprise:\n  openshell:\n    allow_downgrade: true\n", want: []string{"enterprise.openshell.allow_downgrade"}},
+		{name: "bare local base ID requires 1.0.12", version: "1.0.11",
+			body: "openshell:\n  image:\n    base: sha256:" + strings.Repeat("a", 64) + "\n", want: []string{"openshell.image.base"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			d := newRouteFloorDevice(t)

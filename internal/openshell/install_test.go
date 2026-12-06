@@ -822,6 +822,21 @@ func TestInstallOnMacTMUXHandlesBrewServicesRefusal(t *testing.T) {
 	}
 }
 
+func TestUpgradeInTMUXDoesNotAcceptOldCLIWhenGatewayAnswers(t *testing.T) {
+	t.Setenv("TMUX", "/tmp/test-tmux")
+	f := newInstallFixture(t, fakeScript, "openshell 0.1.6", "")
+	f.inst.GOOS = "darwin"
+	f.runner.On("/bin/sh", "Error: `brew services` cannot run under tmux!\n", nil)
+	f.inst.VerifyGateway = func(context.Context) error { return nil }
+	res, err := f.inst.Upgrade(context.Background())
+	if res != nil || !errors.Is(err, openshell.ErrBrewServicesTmux) {
+		t.Fatalf("old CLI and healthy old gateway = %+v, %v", res, err)
+	}
+	if f.prepared != 1 {
+		t.Fatalf("upgrade preparation ran %d times", f.prepared)
+	}
+}
+
 // TestInstallInAHomebrewOfYourOwn: with Homebrew outside /opt/homebrew and
 // /usr/local (a standard user's own, GAP-0110) the formula installed and
 // the gateway ran, then NVIDIA's script failed registering it ("mTLS

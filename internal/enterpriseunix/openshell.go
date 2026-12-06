@@ -512,7 +512,8 @@ func (l *lifecycle) planOpenShell(ctx context.Context, p *plan) error {
 	}
 	settings := openshellSettingsOf(env.GOOS, p.config.Loaded)
 	op := &openshellPlan{settings: settings}
-	op.defaultNamespaceBridge = dockerBridgeHolds(env.GOOS, settings, l.openShellAppliedForPlan())
+	previous := l.openShellAppliedForPlan()
+	op.defaultNamespaceBridge = dockerBridgeHolds(env.GOOS, settings, previous)
 	p.openshell = op
 	l.osPlan = op
 
@@ -558,7 +559,7 @@ func (l *lifecycle) planOpenShell(ctx context.Context, p *plan) error {
 	}
 	root := rootOwner()
 	op.dirs = append(op.dirs, desiredDir{Path: env.openshellDir(), Mode: 0o755, Owner: root})
-	if err := env.renderGatewayFiles(op); err != nil {
+	if err := env.renderGatewayFiles(op, previous); err != nil {
 		return err
 	}
 	units, socket, err := env.renderUserUnits(p, op)

@@ -32,11 +32,12 @@ func TestFailedUpgradeRestoresStagedImagesOnlyWhenOldCLIStillRuns(t *testing.T) 
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name, version string
-		wantUndo      bool
+		name, version, candidate string
+		wantUndo                 bool
 	}{
 		{name: "old CLI remains", version: "0.1.5", wantUndo: true},
 		{name: "new CLI installed before failure", version: "0.1.9"},
+		{name: "unrelated newer CLI candidate", version: "0.1.5", candidate: "0.1.9", wantUndo: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			binary := filepath.Join(t.TempDir(), "openshell")
@@ -44,9 +45,18 @@ func TestFailedUpgradeRestoresStagedImagesOnlyWhenOldCLIStillRuns(t *testing.T) 
 				t.Fatal(err)
 			}
 			undos := 0
+			var candidates []string
+			if tc.candidate != "" {
+				other := filepath.Join(t.TempDir(), "other-openshell")
+				if err := os.WriteFile(other, []byte("#!/bin/sh\necho openshell "+tc.candidate+"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				candidates = append(candidates, other)
+			}
 			installer := &Installer{
 				Runner:     ExecRunner{},
 				PackageCLI: binary,
+				Candidates: candidates,
 				LookPath: func(string) (string, error) {
 					return binary, nil
 				},

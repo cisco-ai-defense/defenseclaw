@@ -638,7 +638,7 @@ func (i *Installer) install(ctx context.Context, upgrade bool) (_ *InstallResult
 			defer cancel()
 			if i.VerifyGateway(probeCtx) == nil {
 				after, err := i.installedCLI(ctx)
-				if err == nil {
+				if err == nil && (!upgrading || after.Version.Compare(target) >= 0) {
 					return &InstallResult{Plan: plan, Installed: true, CLIVersion: after.Version}, nil
 				}
 			}
@@ -680,8 +680,14 @@ func (i *Installer) install(ctx context.Context, upgrade bool) (_ *InstallResult
 func (i *Installer) restoreRuntimeImagesIfOld(ctx context.Context, target Version, cause error) error {
 	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
+	paths := []string{i.PackageCLI}
+	if i.PackageCLI == "" && i.GOOS == "darwin" && filepath.IsAbs(i.BrewPrefix) {
+		paths = append(paths, filepath.Join(i.BrewPrefix, "bin", DefaultBinary))
+	}
+	paths = append(paths, i.onPath())
+	paths = append(paths, i.Candidates...)
 	knownOld := false
-	for _, path := range append([]string{i.PackageCLI, i.onPath()}, i.Candidates...) {
+	for _, path := range paths {
 		if path == "" {
 			continue
 		}
@@ -693,6 +699,10 @@ func (i *Installer) restoreRuntimeImagesIfOld(ctx context.Context, target Versio
 			return cause
 		}
 		knownOld = true
+		// The first installed package or formula binary is the one this
+		// upgrade would replace. An unrelated newer CLI must not suppress
+		// restoring refs for the older gateway service.
+		break
 	}
 	if !knownOld {
 		return fmt.Errorf("%w; gateway image refs were staged for %s, but the installed CLI version could not be checked; rerun sandbox setup", cause, target)

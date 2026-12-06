@@ -51,7 +51,7 @@ import (
 // (openshell.admin.allow_upstream_telemetry). A profile's tighter
 // allow_upstream_telemetry: false is per user and is enforced where the user's
 // settings are known, in the sandbox daemon, not here.
-func (e *Env) renderGatewayFiles(op *openshellPlan) error {
+func (e *Env) renderGatewayFiles(op *openshellPlan, previous *openshellApplied) error {
 	if op.settings.Image.RegistryPrefix != "" && (op.settings.Driver == config.EnterpriseOpenShellDriverDocker || op.settings.Fallback == config.EnterpriseOpenShellDriverDocker) {
 		if _, err := openshell.ParseVersion(op.settings.Version); err != nil {
 			return errors.New("openshell.image.registry_prefix needs an exact enterprise.openshell.version so the supervisor and sandbox runtime tags match the installed gateway")
@@ -63,6 +63,9 @@ func (e *Env) renderGatewayFiles(op *openshellPlan) error {
 		driverDir = e.systemDriverDir()
 	}
 	op.rendered = op.settings.rendered(driverDir)
+	if err := e.checkRuntimeRefsForVersionChange(op, previous, openshell.ReadRenderedGateway); err != nil {
+		return err
+	}
 	tomlData, err := op.rendered.TOML()
 	if err != nil {
 		return fmt.Errorf("render the OpenShell gateway configuration from enterprise.openshell: %w", err)
@@ -100,6 +103,44 @@ func (e *Env) renderGatewayFiles(op *openshellPlan) error {
 	}
 	if envData != nil {
 		op.files = append(op.files, desiredFile{Path: e.renderedEnvPath(), Data: envData, SHA: sha256Bytes(envData), Mode: 0o644, Owner: root, Kind: "openshell-gateway-env"})
+	}
+	return nil
+}
+
+// checkRuntimeRefsForVersionChange refuses a version bump whose explicit
+// supervisor or sandbox runtime ref still names the image the last applied
+// gateway used. An ID has no release in its spelling, so a local Docker
+// inspect alone cannot prove that the new gateway can run that old image.
+func (e *Env) checkRuntimeRefsForVersionChange(
+	op *openshellPlan, previous *openshellApplied,
+	read func(string, string) (openshell.RenderedGateway, string, error),
+) error {
+	s := op.settings
+	if previous == nil || !previous.Enabled || !previous.usesDocker() ||
+		previous.Version == "" || s.Version == "" || previous.Version == s.Version ||
+		(s.Image.Supervisor == "" && s.Image.SandboxRuntime == "") {
+		return nil
+	}
+	after := op.rendered
+	if after.ComputeDriver != openshell.DriverDocker {
+		if !s.dockerFallback() {
+			return nil
+		}
+		after = s.fallbackSettings().rendered("")
+	}
+	path := e.renderedTOMLPath()
+	if previous.Driver != config.EnterpriseOpenShellDriverDocker {
+		path = e.renderedFallbackTOMLPath()
+	}
+	before, _, err := read(e.P(path), e.P(e.renderedEnvPath()))
+	if err != nil {
+		return fmt.Errorf("check the previously applied OpenShell runtime images before changing version: %w", err)
+	}
+	if s.Image.Supervisor != "" && before.SupervisorImage == after.SupervisorImage {
+		return errors.New("the managed supervisor image is unchanged across the OpenShell version change; stage the target release and update openshell.image.supervisor")
+	}
+	if s.Image.SandboxRuntime != "" && before.SandboxRuntimeImage == after.SandboxRuntimeImage {
+		return errors.New("the managed sandbox runtime image is unchanged across the OpenShell version change; stage the target release and update openshell.image.sandbox_runtime")
 	}
 	return nil
 }

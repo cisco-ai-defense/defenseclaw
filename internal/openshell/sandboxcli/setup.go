@@ -105,6 +105,13 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 			if err != nil || !update {
 				return nil, err
 			}
+			if configured && a.Cfg.OpenShell.Image.Supervisor != "" && desired.SupervisorImage == before.SupervisorImage {
+				return nil, errors.New("the configured supervisor image is still the current gateway image; stage the target release and update openshell.image.supervisor before upgrading")
+			}
+			if configured && before.SupervisorBin == "" && a.Cfg.OpenShell.Image.SandboxRuntime != "" &&
+				desired.SandboxRuntimeImage == before.SandboxRuntimeImage {
+				return nil, errors.New("the configured sandbox runtime image is still the current gateway image; stage the target release and update openshell.image.sandbox_runtime before upgrading")
+			}
 			if configured {
 				if err := a.recordDockerImageSettings(before, true); err != nil {
 					return nil, fmt.Errorf("record the gateway image settings before upgrade: %w", err)

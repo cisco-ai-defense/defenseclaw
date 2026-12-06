@@ -177,6 +177,20 @@ func TestBuildRunsOnALocalBaseImage(t *testing.T) {
 	}
 }
 
+func TestBareLocalImageIDMustExistBeforeOnlineBuild(t *testing.T) {
+	spec := testSpec(harness.Codex)
+	spec.BaseImage = "sha256:" + strings.Repeat("1", 64)
+	docker := &fakeDocker{handler: func([]string, []byte) (string, int) { return "", 1 }}
+	b := &Builder{Docker: docker, Store: testStore(t)}
+	_, err := b.Build(context.Background(), spec, BuildOptions{SkipHookFire: true})
+	if err == nil || !strings.Contains(err.Error(), "absent locally") {
+		t.Fatalf("missing bare image ID error = %v", err)
+	}
+	if docker.count("build") != 0 {
+		t.Fatal("a bare image ID absent locally reached Docker build")
+	}
+}
+
 func TestMicroVMLocalBaseUsesFinalStage(t *testing.T) {
 	spec := testSpec(harness.Codex)
 	spec.MicroVM = true

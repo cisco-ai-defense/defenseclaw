@@ -227,6 +227,37 @@ func TestUpgradeUsesConfiguredRuntimeImageIDs(t *testing.T) {
 	}
 }
 
+func TestUpgradeRefusesOldExplicitRuntimeIDs(t *testing.T) {
+	ta := newTestApp(t, "")
+	supervisor := "sha256:" + strings.Repeat("a", 64)
+	sandbox := "sha256:" + strings.Repeat("b", 64)
+	ta.Cfg.OpenShell.Image.Supervisor = supervisor
+	ta.Cfg.OpenShell.Image.SandboxRuntime = sandbox
+	ta.Cfg.OpenShell.Image.PullPolicy = "never"
+	dir := t.TempDir()
+	toml := "[openshell.gateway]\ncompute_driver = \"docker\"\n[openshell.drivers.docker]\nsupervisor_image = \"" +
+		supervisor + "\"\nsandbox_runtime_image = \"" + sandbox + "\"\nimage_pull_policy = \"never\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "gateway.toml"), []byte(toml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := (&openshell.GatewayConfigurator{Dir: dir, GOOS: "linux"}).Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	installer := ta.defaultInstaller(nil).(*openshell.Installer)
+	target, err := openshell.ParseVersion("0.1.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installer.StageRuntimeImages(context.Background(), target, state); err == nil ||
+		!strings.Contains(err.Error(), "update") {
+		t.Fatalf("unchanged explicit runtime IDs accepted: %v", err)
+	}
+	if len(ta.gateway.written) != 0 {
+		t.Fatal("stale runtime refs were written")
+	}
+}
+
 func TestGatewayImageReceiptPreservesOriginalSettingsForReset(t *testing.T) {
 	ta := newTestApp(t, "")
 	original := openshell.DockerImageSettings{SupervisorImage: "operator/supervisor:1"}

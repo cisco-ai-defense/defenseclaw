@@ -898,6 +898,12 @@ def _set_aside_newer_keys(version: str) -> None:
             raw = yaml.safe_load(stream)
     except Exception:  # noqa: BLE001 - no config or one that does not parse: the installer's check names it
         return
+    base = config_value(raw, "openshell.image.base")
+    if target < (1, 0, 12) and isinstance(base, str) and base.startswith("sha256:"):
+        raise ShimError(
+            f"DefenseClaw {version} cannot use the bare local image ID in openshell.image.base. "
+            "Set a name@sha256: image reference or remove this setting before downgrading."
+        )
     found: dict[str, object] = {}
     items: dict[str, object] = {}
 

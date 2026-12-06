@@ -172,6 +172,22 @@ func newerConfigDowngradeRefusal(env *enterpriseunix.Env, version string) error 
 			"Fix or restore the managed config (%s ensure --config <file>), then install the older package again", err, version, gateway)
 	}
 	set := setConfigKeys(doc, lacking)
+	// Older releases know openshell.image.base, but their parser accepts
+	// only name@sha256: references. A bare local image ID is a 1.0.12
+	// value, so it needs the same pre-install refusal as a new key.
+	if !known || releaseBefore(target, [3]int{1, 0, 12}) {
+		if root, ok := doc.(map[string]any); ok {
+			if shell, ok := root["openshell"].(map[string]any); ok {
+				if images, ok := shell["image"].(map[string]any); ok {
+					if base, ok := images["base"].(string); ok && strings.HasPrefix(base, "sha256:") {
+						set = append(set, "openshell.image.base")
+					}
+				}
+			}
+		}
+	}
+	slices.Sort(set)
+	set = slices.Compact(set)
 	if len(set) == 0 {
 		return nil
 	}
