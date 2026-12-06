@@ -83,10 +83,7 @@ func actionOrdinaryWriterTarget(path, cwd, home string) bool {
 	}
 	memo := NewTargetMemo()
 	target := OperandPath(path, cwd)
-	if ProtectedReach(target, home, memo) != GradeNone {
-		return false
-	}
-	return true
+	return ProtectedReach(target, home, memo) == GradeNone
 }
 
 // actionStandaloneInterpreterOrdinaryWrite proves a single inline Node call
