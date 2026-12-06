@@ -33,6 +33,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/audit"
@@ -1911,12 +1912,12 @@ func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool
 		current, added, removed = nil, nil, nil
 		currentUpdate = false
 	}
-	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n")), "\n")
+	lines := strings.Split(normalizeConnectorPatchText(text), "\n")
 	for index, raw := range lines {
 		line := strings.TrimRight(raw, "\r")
 		trimmed := strings.TrimSpace(line)
 		switch {
-		case !inside && trimmed == "*** Begin Patch":
+		case !inside && strings.TrimPrefix(trimmed, "\uFEFF") == "*** Begin Patch":
 			flush()
 			inside = true
 			continue
@@ -1925,6 +1926,10 @@ func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool
 		case trimmed == "*** End Patch" && (line == trimmed || index == len(lines)-1):
 			flush()
 			inside = false
+			continue
+		}
+		if currentUpdate && line == "*** End of File" {
+			flush()
 			continue
 		}
 		// In an Update File hunk a leading space makes the line context,
@@ -1975,6 +1980,60 @@ func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool
 	}
 	flush()
 	return files, complete
+}
+
+// normalizeConnectorPatchText makes the text seen by the CodeGuard patch scan
+// and the private OpenCode/Copilot action proof match the reviewed patch tool.
+func normalizeConnectorPatchText(text string) string {
+	markerSpace := func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }
+	text = strings.TrimFunc(strings.ReplaceAll(text, "\r\n", "\n"), markerSpace)
+	text = codeGuardPatchHeredocBody(text)
+	lines := strings.Split(text, "\n")
+	lines[0] = strings.TrimFunc(lines[0], markerSpace)
+	lines[len(lines)-1] = strings.TrimFunc(lines[len(lines)-1], markerSpace)
+	return strings.Join(lines, "\n")
+}
+
+// OpenCode accepts a patchText wrapped in a quoted or bare here-document.
+// Strip only a complete wrapper with a matching delimiter, as its patch
+// parser does before reading the Begin and End lines. Other text stays raw.
+func codeGuardPatchHeredocBody(text string) string {
+	lines := strings.Split(text, "\n")
+	if len(lines) < 4 {
+		return text
+	}
+	open := strings.TrimSpace(lines[0])
+	if strings.HasPrefix(open, "cat ") || strings.HasPrefix(open, "cat\t") {
+		open = strings.TrimSpace(open[3:])
+	}
+	if !strings.HasPrefix(open, "<<") {
+		return text
+	}
+	open = open[2:]
+	quote := byte(0)
+	if len(open) > 0 && (open[0] == '\'' || open[0] == '"') {
+		quote, open = open[0], open[1:]
+	}
+	end := 0
+	for end < len(open) && (open[end] >= 'a' && open[end] <= 'z' ||
+		open[end] >= 'A' && open[end] <= 'Z' ||
+		open[end] >= '0' && open[end] <= '9' || open[end] == '_') {
+		end++
+	}
+	if end == 0 {
+		return text
+	}
+	delimiter := open[:end]
+	if quote != 0 {
+		if end >= len(open) || open[end] != quote {
+			return text
+		}
+		end++
+	}
+	if strings.TrimSpace(open[end:]) != "" || strings.TrimSpace(lines[len(lines)-1]) != delimiter {
+		return text
+	}
+	return strings.Join(lines[1:len(lines)-1], "\n")
 }
 
 // decodeCodeGuardArgsObject preserves every field occurrence so proof-relevant

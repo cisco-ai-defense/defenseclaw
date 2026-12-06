@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -74,13 +75,16 @@ func withLocalWriteAnswers(request trustedActionRequest, answers map[string]stri
 func analyzeWithPatchHeaderAnswers(request *trustedActionRequest) actionfacts.Facts {
 	if request.ActionMode && !request.PromptCanBlock &&
 		(request.Connector == "opencode" || request.Connector == "copilot") &&
-		strings.EqualFold(request.Input.Tool, "patch") {
-		// ActionFacts deliberately leaves a bare patch tool generic. These
-		// two action connectors use it as the reviewed apply_patch grammar.
-		// Read that grammar only inside their tool boundary, while retaining
-		// the original tool name for the finding and audit path.
+		codeGuardPatchTool(request.Input.Tool) {
+		// These action connectors accept patch text with a leading BOM or a
+		// complete here-document wrapper. Read the same text in ActionFacts
+		// as in the CodeGuard proof. ActionFacts deliberately leaves a bare
+		// patch tool generic, so only this connector boundary maps its name.
 		normalized := *request
-		normalized.Input.Tool = "apply_patch"
+		if strings.EqualFold(normalized.Input.Tool, "patch") {
+			normalized.Input.Tool = "apply_patch"
+		}
+		normalized.Input.Args = connectorPatchArgsForAnalysis(normalized.Input.Args)
 		facts := actionfacts.Analyze(normalized.Input)
 		if len(facts.Commands) != 0 {
 			answered := len(normalized.Input.ClientResolvedTargets)
@@ -96,6 +100,7 @@ func analyzeWithPatchHeaderAnswers(request *trustedActionRequest) actionfacts.Fa
 		facts.Tool = request.Input.Tool
 		return facts
 	}
+
 	facts := actionfacts.Analyze(request.Input)
 	if len(facts.Commands) == 0 {
 		return facts
@@ -109,6 +114,56 @@ func analyzeWithPatchHeaderAnswers(request *trustedActionRequest) actionfacts.Fa
 		return facts
 	}
 	return actionfacts.Analyze(request.Input)
+}
+
+// Only a single exact patch candidate is normalized here. Calls with several
+// alternatives keep their ambiguity; the credential sink checks each child
+// independently and carries back only an authorized critical block.
+func connectorPatchArgsForAnalysis(raw json.RawMessage) json.RawMessage {
+	fields, complete := decodeCodeGuardArgsObject(raw)
+	if !complete || len(fields) == 0 {
+		return raw
+	}
+	for _, values := range fields {
+		if len(values) != 1 {
+			return raw
+		}
+	}
+	key, patch := "", ""
+	for _, candidate := range []string{"command", "patch", "patchText", "patch_text", "input"} {
+		values := fields[candidate]
+		if len(values) == 0 {
+			continue
+		}
+		var value string
+		if json.Unmarshal(values[0], &value) == nil && value != "" {
+			if key != "" {
+				return raw
+			}
+			key, patch = candidate, value
+		}
+	}
+	if key == "" {
+		return raw
+	}
+	normalized := normalizeConnectorPatchText(patch)
+	if normalized == patch {
+		return raw
+	}
+	encoded, err := json.Marshal(normalized)
+	if err != nil {
+		return raw
+	}
+	fields[key][0] = encoded
+	object := make(map[string]json.RawMessage, len(fields))
+	for field, values := range fields {
+		object[field] = values[0]
+	}
+	encoded, err = json.Marshal(object)
+	if err != nil {
+		return raw
+	}
+	return encoded
 }
 
 // clientStepUpAnswers maps the lexical placement of each name a native call

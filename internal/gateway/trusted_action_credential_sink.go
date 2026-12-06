@@ -513,7 +513,7 @@ var trustedActionFixtureDirs = map[string]bool{
 // file is not exempt: a placeholder or a reference in it never raises a
 // finding, so a credential literal in one is a real one.
 func trustedActionFixtureTarget(p string) bool {
-	p = strings.ToLower(strings.ReplaceAll(p, `\`, "/"))
+	p = path.Clean(strings.ToLower(strings.ReplaceAll(p, `\`, "/")))
 	segments := strings.Split(p, "/")
 	for _, segment := range segments[:len(segments)-1] {
 		if trustedActionFixtureDirs[segment] {

@@ -286,6 +286,33 @@ func TestOpenCodeToolHookBlocksCriticalCredentialWrite(t *testing.T) {
 	}
 }
 
+func TestPatchToolHookBlocksReviewedValidEnvelope(t *testing.T) {
+	literal := "AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue
+	for _, row := range []struct {
+		name, connector, event, tool, field, patch string
+	}{
+		{"opencode-bom", "opencode", "tool.execute.before", "patch", "patchText", "\uFEFF*** Begin Patch\n*** Add File: /work/deploy.env\n+" + literal + "\n*** End Patch"},
+		{"copilot-heredoc", "copilot", "preToolUse", "apply_patch", "patch", "<<'EOF'\n*** Begin Patch\n*** Add File: /work/deploy.env\n+" + literal + "\n *** End Patch\nEOF"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			cfg := &config.Config{}
+			cfg.Guardrail.Mode = "action"
+			cfg.Guardrail.Connector = row.connector
+			raw, err := json.Marshal(map[string]any{row.field: row.patch})
+			if err != nil {
+				t.Fatal(err)
+			}
+			api := &APIServer{scannerCfg: cfg}
+			resp := api.evaluateAgentHook(t.Context(), agentHookRequest{
+				ConnectorName: row.connector, HookEventName: row.event, ToolName: row.tool, ToolArgs: raw,
+			})
+			if resp.Action != "block" || resp.RawAction != "block" {
+				t.Fatalf("%s patch hook action=%s raw=%s, want block", row.name, resp.Action, resp.RawAction)
+			}
+		})
+	}
+}
+
 func TestCredentialLiteralPosixDollarNullTargetIsAWrite(t *testing.T) {
 	if trustedActionDiscardTarget("$null", actionfacts.DialectPOSIX) {
 		t.Fatal("a POSIX shell can assign $null to a real file path")
@@ -505,6 +532,7 @@ func TestPatchAddedMarkerLookingLineCannotHideCredentialWrite(t *testing.T) {
 	for _, body := range []struct {
 		name, patch string
 	}{
+		{"bom-begin", "\uFEFF*** Begin Patch\n*** Add File: /work/deploy.env\n+" + literal + "\n*** End Patch"},
 		{"add", "*** Begin Patch\n*** Add File: /work/deploy.env\n+# *** Begin Patch\n+" + literal + "\n*** End Patch"},
 		{"update", "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n-old\n+# *** Begin Patch\n+" + literal + "\n*** End Patch"},
 		{"update-context-begin", "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n-old\n *** Begin Patch\n+" + literal + "\n*** End Patch"},
@@ -513,6 +541,9 @@ func TestPatchAddedMarkerLookingLineCannotHideCredentialWrite(t *testing.T) {
 		{"update-context-move-header", "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n-old\n *** Move to: /work/tests/fixtures/sample.env\n+" + literal + "\n*** End Patch"},
 		{"update-context-delete-header", "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n-old\n *** Delete File: /work/tests/fixtures/sample.env\n+" + literal + "\n*** End Patch"},
 		{"add-padded-next-header", "*** Begin Patch\n*** Add File: /work/tests/fixtures/sample.env\n+sample\n  *** Add File: /work/deploy.env\n+" + literal + "\n*** End Patch"},
+		{"update-eof-padded-next-header", "*** Begin Patch\n*** Update File: /work/tests/fixtures/sample.env\n@@\n-old\n+new\n*** End of File\n  *** Add File: /work/deploy.env\n+" + literal + "\n*** End Patch"},
+		{"heredoc-padded-end", "<<'EOF'\n*** Begin Patch\n*** Add File: /work/deploy.env\n+" + literal + "\n *** End Patch\nEOF"},
+		{"dotdot-escape-fixture", "*** Begin Patch\n*** Add File: /work/tests/../deploy.env\n+" + literal + "\n*** End Patch"},
 	} {
 		for _, connector := range []string{"opencode", "copilot"} {
 			for _, tool := range []string{"patch", "apply_patch"} {
@@ -521,10 +552,11 @@ func TestPatchAddedMarkerLookingLineCannotHideCredentialWrite(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+					request := trustedActionRequest{
 						Input: actionfacts.Input{Tool: tool, Args: raw}, LegacyText: string(raw),
 						Connector: connector, ActionMode: true, EnforcementCapable: true,
-					})
+					}
+					findings := dispatchTrustedAction(t.Context(), request)
 					if got := credentialDispositionOf(findings); got != credBlock {
 						t.Fatalf("%s marker-looking content = %s, want block", body.name, got)
 					}
