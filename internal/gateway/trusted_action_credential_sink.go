@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/secretshape"
 )
 
 func withTrustedPatchAliasCredentialBlocks(ctx context.Context, request trustedActionRequest, findings []RuleFinding) []RuleFinding {
@@ -160,7 +161,8 @@ func withTrustedConnectorPatchReading(ctx context.Context, request trustedAction
 				continue
 			}
 			for _, file := range reading.files {
-				if trustedActionFixtureTarget(file.path) || file.content == "" || !file.armorHint {
+				if trustedActionFixtureTarget(file.path) || file.content == "" ||
+					(!file.armorHint && !trustedPatchValidPrivateKey(file.content)) {
 					continue
 				}
 				if trustedPatchPrivateKeysOnlyPreservedOrRemoved(file.oldContent, file.content) {
@@ -197,7 +199,7 @@ func withTrustedConnectorPatchReading(ctx context.Context, request trustedAction
 						proved = true
 					}
 				}
-				if !proved {
+				if !proved && (file.contextUncertain || file.adjacencyUncertain || file.moved) {
 					findings = withUnknownFinding(findings, unknownReasonFinding(
 						"Patch write content unread", "private key armor context is incomplete", request.EnforcementCapable))
 				}
@@ -205,6 +207,24 @@ func withTrustedConnectorPatchReading(ctx context.Context, request trustedAction
 		}
 	}
 	return findings
+}
+
+// A quoted dotenv or source-code assignment can place text before BEGIN and
+// after END. Validate the clean file content, not the patch's '+'-prefixed
+// lines, before deciding whether it needs a credential write proof.
+func trustedPatchValidPrivateKey(content string) bool {
+	for from := 0; from < len(content); {
+		at := strings.Index(content[from:], "-----BEGIN ")
+		if at < 0 {
+			return false
+		}
+		at += from
+		if secretshape.ValidPrivateKeyPEMAt(content, at) {
+			return true
+		}
+		from = at + len("-----BEGIN ")
+	}
+	return false
 }
 
 // An Update may keep one key and add or rotate another in the same hunk.
@@ -228,7 +248,9 @@ func trustedPatchPrivateKeysOnlyPreservedOrRemoved(before, after string) bool {
 	}
 	remainder := alignmentPrivateKeyRe.ReplaceAllString(after, "")
 	for _, line := range strings.Split(remainder, "\n") {
-		if connectorPatchArmorLine(line) {
+		if connectorPatchArmorLine(line) ||
+			(strings.Contains(line, "-----BEGIN ") || strings.Contains(line, "-----END ")) &&
+				strings.Contains(line, "PRIVATE KEY-----") {
 			return false
 		}
 	}
@@ -363,20 +385,13 @@ func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfact
 	if codeGuardPatchTool(input.Tool) {
 		// These keys are alternative tool payloads, not one ordered patch.
 		// A removal in one field cannot credit a write in another field.
+		// The only caller that can promote this proof is OpenCode or Copilot;
+		// their connector patch reader is the one permitted to establish it.
 		for _, key := range []string{"command", "patch", "patchText", "patch_text", "input"} {
 			if patch, ok := fields[key].(string); ok {
-				var files []codeGuardPatchFile
-				var complete bool
-				if connector == "opencode" || connector == "copilot" {
-					if reading, accepted := readConnectorPatch(patch); accepted {
-						files, complete = reading.files, true
-					}
-				} else {
-					files, complete = codeGuardPatchFiles(patch)
-				}
-				if complete {
+				if reading, accepted := readConnectorPatch(patch); accepted {
 					var patches []trustedActionFileText
-					for _, file := range files {
+					for _, file := range reading.files {
 						if trustedActionFixtureTarget(file.path) {
 							continue
 						}

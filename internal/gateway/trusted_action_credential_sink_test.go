@@ -1300,3 +1300,133 @@ func TestPatchTwoPreservedPrivateKeysWithUnrelatedEditStayAdvisory(t *testing.T)
 		})
 	}
 }
+
+func TestPatchQuotedPrivateKeyAddBlocks(t *testing.T) {
+	key := strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n")
+	quoted := "PRIVATE_KEY=\"" + key + "\""
+	patch := "*** Begin Patch\n*** Add File: /work/deploy.env\n+" + strings.ReplaceAll(quoted, "\n", "\n+") + "\n*** End Patch"
+	for _, connector := range []string{"opencode", "copilot"} {
+		t.Run(connector, func(t *testing.T) {
+			directTool := "Write"
+			directFields := map[string]string{"file_path": "/work/deploy.env", "content": quoted}
+			if connector == "copilot" {
+				directTool = "create"
+				directFields = map[string]string{"path": "/work/deploy.env", "file_text": quoted}
+			}
+			for _, row := range []struct {
+				name, tool string
+				fields     map[string]string
+			}{
+				{"direct", directTool, directFields},
+				{"patch", "apply_patch", map[string]string{"patchText": patch}},
+			} {
+				t.Run(row.name, func(t *testing.T) {
+					raw, err := json.Marshal(row.fields)
+					if err != nil {
+						t.Fatal(err)
+					}
+					findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+						Input: actionfacts.Input{Tool: row.tool, Args: raw}, LegacyText: string(raw),
+						Connector: connector, ActionMode: true, EnforcementCapable: true,
+					})
+					if got := credentialDispositionOf(findings); got != credBlock {
+						t.Fatalf("quoted key %s = %s, want block", row.name, got)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestPatchQuotedPrivateKeyRotationWithContextBlocks(t *testing.T) {
+	oldKey := strings.TrimSuffix(syntheticPrivateKeyPEM("RSA PRIVATE KEY"), "\n")
+	newKey := strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n")
+	oldLines, newLines := strings.Split(oldKey, "\n"), strings.Split(newKey, "\n")
+	if oldLines[0] != newLines[0] || oldLines[len(oldLines)-1] != newLines[len(newLines)-1] {
+		t.Fatal("fixture armor mismatch")
+	}
+	var patch strings.Builder
+	patch.WriteString("*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n")
+	patch.WriteString(" PRIVATE_KEY=\"" + oldLines[0] + "\n")
+	for _, line := range oldLines[1 : len(oldLines)-1] {
+		patch.WriteString("-" + line + "\n")
+	}
+	for _, line := range newLines[1 : len(newLines)-1] {
+		patch.WriteString("+" + line + "\n")
+	}
+	patch.WriteString(" " + oldLines[len(oldLines)-1] + "\"\n*** End Patch")
+	for _, connector := range []string{"opencode", "copilot"} {
+		t.Run(connector, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]string{"patchText": patch.String()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+				Connector: connector, ActionMode: true, EnforcementCapable: true,
+			})
+			if got := credentialDispositionOf(findings); got != credBlock {
+				t.Fatalf("quoted key rotation = %s, want block", got)
+			}
+		})
+	}
+}
+
+func TestPatchQuotedPrivateKeyKeptIsAdvisory(t *testing.T) {
+	key := strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n")
+	lines := strings.Split("PRIVATE_KEY=\""+key+"\"", "\n")
+	var patch strings.Builder
+	patch.WriteString("*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n")
+	for _, line := range lines {
+		patch.WriteString(" " + line + "\n")
+	}
+	patch.WriteString("-label=old\n+label=new\n*** End Patch")
+	for _, connector := range []string{"opencode", "copilot"} {
+		t.Run(connector, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]string{"patchText": patch.String()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+				Connector: connector, ActionMode: true, EnforcementCapable: true,
+			})
+			if got := credentialDispositionOf(findings); got == credBlock {
+				t.Fatal("unchanged quoted key blocked")
+			}
+			for _, finding := range findings {
+				if finding.RuleID == evaluationLimitRuleID && strings.Contains(finding.Evidence, "private key armor context is incomplete") {
+					t.Fatal("unchanged quoted key entered unknown tier")
+				}
+			}
+		})
+	}
+}
+
+func TestPatchReadablePlaceholderArmorStaysAdvisory(t *testing.T) {
+	for _, row := range []struct{ name, patch string }{
+		{"add", "*** Begin Patch\n*** Add File: /work/README.md\n+-----BEGIN RSA PRIVATE KEY-----\n+placeholder\n+-----END RSA PRIVATE KEY-----\n*** End Patch"},
+		{"pure-update", "*** Begin Patch\n*** Update File: /work/README.md\n@@\n+-----BEGIN RSA PRIVATE KEY-----\n+placeholder\n+-----END RSA PRIVATE KEY-----\n*** End Patch"},
+	} {
+		for _, connector := range []string{"opencode", "copilot"} {
+			t.Run(row.name+"/"+connector, func(t *testing.T) {
+				raw, err := json.Marshal(map[string]string{"patchText": row.patch})
+				if err != nil {
+					t.Fatal(err)
+				}
+				findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+					Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+					Connector: connector, ActionMode: true, EnforcementCapable: true,
+				})
+				for _, finding := range findings {
+					if finding.RuleID == evaluationLimitRuleID && strings.Contains(finding.Evidence, "private key armor context is incomplete") {
+						t.Fatal("complete readable placeholder entered unknown tier")
+					}
+				}
+				if got := credentialDispositionOf(findings); got == credBlock {
+					t.Fatal("placeholder blocked as credential")
+				}
+			})
+		}
+	}
+}
