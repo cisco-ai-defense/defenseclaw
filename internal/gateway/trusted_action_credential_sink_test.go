@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1707,6 +1708,10 @@ func TestPatchSectionCompositionBudgetIsUnknown(t *testing.T) {
 
 func TestPatchMissingCWDPathAliasIsUnknown(t *testing.T) {
 	key := strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n")
+	absKey, err := filepath.Abs(filepath.Join("work", "id_rsa"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	lines := strings.Split(key, "\n")
 	body := strings.Join(lines[1:len(lines)-1], "\n+")
 	add := func(path string) string {
@@ -1719,8 +1724,8 @@ func TestPatchMissingCWDPathAliasIsUnknown(t *testing.T) {
 		name, patch string
 		unknown     bool
 	}{
-		{"relative-then-absolute", add("id_rsa") + update("/work/id_rsa"), true},
-		{"absolute-then-relative", add("/work/id_rsa") + update("id_rsa"), true},
+		{"relative-then-absolute", add("id_rsa") + update(absKey), true},
+		{"absolute-then-relative", add(absKey) + update("id_rsa"), true},
 		{"different-name", add("first.pem") + update("/work/second.pem"), false},
 	} {
 		for _, connector := range []string{"opencode", "copilot"} {
@@ -1816,5 +1821,84 @@ func TestPatchMoveInvalidatesEarlierDestination(t *testing.T) {
 				t.Fatal("stale destination content produced a false proven block")
 			}
 		})
+	}
+}
+
+func TestPatchMoveTargetAliasInvalidatesDestination(t *testing.T) {
+	key := strings.Split(strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n"), "\n")
+	absKey, err := filepath.Abs(filepath.Join("work", "id_rsa"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch := "*** Begin Patch\n*** Add File: id_rsa\n+" + key[0] + "\n+placeholder\n+" + key[len(key)-1] +
+		"\n*** Update File: source\n*** Move to: " + absKey + "\n@@\n-old\n+new\n" +
+		"*** Update File: id_rsa\n@@\n-placeholder\n+" + strings.Join(key[1:len(key)-1], "\n+") + "\n*** End Patch"
+	for _, connector := range []string{"opencode", "copilot"} {
+		t.Run(connector, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]string{"patchText": patch})
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+				Connector: connector, ActionMode: true, EnforcementCapable: true,
+			})
+			if got := credentialDispositionOf(findings); got == credBlock {
+				t.Fatal("unresolved Move target reused stale destination for a false block")
+			}
+			if !slices.ContainsFunc(findings, func(f RuleFinding) bool {
+				return f.RuleID == evaluationLimitRuleID && strings.Contains(f.Evidence, "private key patch path alias")
+			}) {
+				t.Fatal("unresolved Move target did not enter unknown tier")
+			}
+		})
+	}
+}
+
+func TestPatchWindowsRootedAndDriveRelativeAliases(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows path resolution")
+	}
+	key := strings.Split(strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n"), "\n")
+	cwd, err := filepath.Abs("work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd = filepath.Join(filepath.VolumeName(cwd)+string(filepath.Separator), "work")
+	rooted := string(filepath.Separator) + filepath.Join("work", "id_rsa")
+	driveRelative := filepath.VolumeName(cwd) + "id_rsa"
+	add := func(path string) string {
+		return "*** Add File: " + path + "\n+" + key[0] + "\n+placeholder\n+" + key[len(key)-1] + "\n"
+	}
+	update := "*** Update File: id_rsa\n@@\n-placeholder\n+" + strings.Join(key[1:len(key)-1], "\n+") + "\n"
+	for _, row := range []struct {
+		name, path string
+		block      bool
+	}{
+		{"rooted", rooted, true},
+		{"drive-relative", driveRelative, false},
+	} {
+		for _, connector := range []string{"opencode", "copilot"} {
+			t.Run(row.name+"/"+connector, func(t *testing.T) {
+				patch := "*** Begin Patch\n" + add(row.path) + update + "*** End Patch"
+				raw, err := json.Marshal(map[string]string{"patchText": patch})
+				if err != nil {
+					t.Fatal(err)
+				}
+				findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+					Input: actionfacts.Input{Tool: "apply_patch", Args: raw, CWD: cwd}, LegacyText: string(raw),
+					Connector: connector, ActionMode: true, EnforcementCapable: true,
+				})
+				gotBlock := credentialDispositionOf(findings) == credBlock
+				if gotBlock != row.block {
+					t.Fatalf("Windows %s composed block=%v, want %v", row.name, gotBlock, row.block)
+				}
+				if !row.block && !slices.ContainsFunc(findings, func(f RuleFinding) bool {
+					return f.RuleID == evaluationLimitRuleID && strings.Contains(f.Evidence, "private key patch path alias")
+				}) {
+					t.Fatal("drive-relative uncertainty did not enter unknown tier")
+				}
+			})
+		}
 	}
 }

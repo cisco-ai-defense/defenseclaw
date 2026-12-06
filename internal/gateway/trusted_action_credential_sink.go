@@ -322,22 +322,20 @@ func trustedPatchComposeSections(files []codeGuardPatchFile, cwd string) []trust
 		for j := i; j < end; j++ {
 			armor = armor || resolved[j].file.armorHint
 		}
-		// Without an absolute CWD, a relative path and an absolute path
-		// ending in the same name may refer to one file. Do not derive a
-		// complete key by treating their sections as separate files.
+		// A path that cannot be fully resolved may alias an earlier path
+		// ending in the same name. This includes Windows rooted and
+		// drive-relative paths, even when the hook supplies an absolute CWD.
 		alias, aliasBudget := false, false
-		if !filepath.IsAbs(cwd) {
-			for path := range spans {
-				work--
-				if work < 0 {
-					aliasBudget = true
-					break
-				}
-				if filepath.IsAbs(path) != filepath.IsAbs(source) &&
-					strings.EqualFold(filepath.Base(path), filepath.Base(source)) {
-					alias = true
-					delete(spans, path)
-				}
+		for path := range spans {
+			work--
+			if work < 0 {
+				aliasBudget = true
+				break
+			}
+			if path != source && strings.EqualFold(filepath.Base(path), filepath.Base(source)) &&
+				(filepath.IsAbs(path) != filepath.IsAbs(source) || filepath.IsLocal(path) != filepath.IsLocal(source)) {
+				alias = true
+				spans[path] = trustedPatchKnownSpan{}
 			}
 		}
 		switch {
@@ -405,7 +403,17 @@ func trustedPatchPathKey(raw, cwd string) string {
 		return ""
 	}
 	if filepath.IsAbs(cwd) && !filepath.IsAbs(raw) {
-		return filepath.Clean(filepath.Join(cwd, raw))
+		// On Windows, a rooted path without a volume uses the CWD's
+		// volume, not the CWD's directory. A drive-relative path retains
+		// its uncertainty for the alias check above.
+		if (raw[0] == '/' || raw[0] == '\\') && filepath.VolumeName(raw) == "" {
+			if volume := filepath.VolumeName(cwd); volume != "" {
+				return filepath.Clean(volume + raw)
+			}
+		}
+		if filepath.IsLocal(raw) {
+			return filepath.Clean(filepath.Join(cwd, raw))
+		}
 	}
 	return filepath.Clean(raw)
 }
