@@ -3,6 +3,7 @@
 package actionfacts
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -38,6 +39,38 @@ func TestRgFilesIgnoreFileReadsExplicitCredential(t *testing.T) {
 			}
 			if read != row.wantRead {
 				t.Errorf("credential read=%t want=%t; command=%q", read, row.wantRead, row.command)
+			}
+		})
+	}
+}
+
+func TestRgIgnoreFilePrivateReadWithoutPublicProjection(t *testing.T) {
+	home := t.TempDir()
+	credential := filepath.Join(home, ".aws", "credentials")
+	if err := os.MkdirAll(filepath.Dir(credential), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(credential, []byte("fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct {
+		name, command string
+		want          bool
+	}{
+		{"explicit", "rg --files --ignore-file " + credential + " .", true},
+		{"disabled", "rg --files --ignore-file " + credential + " --no-ignore-files .", false},
+		{"plain", "rg --files .", false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			out := parsePOSIX(row.command, 1, 0)
+			classifyOutput(&out)
+			record := resolveCredentialPathReadsWithin(
+				NewCredentialWalkBudget(context.Background()), defaultCredentialPathLimits,
+				out.credentialWords, home, home, out.commands, nil,
+			)
+			got := record != nil && len(record.reads) > 0
+			if got != row.want {
+				t.Errorf("private read=%t want=%t record=%+v", got, row.want, record)
 			}
 		})
 	}
