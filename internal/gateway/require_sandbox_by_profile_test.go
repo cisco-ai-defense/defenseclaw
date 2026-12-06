@@ -35,3 +35,22 @@ func TestRequiredByProfile(t *testing.T) {
 		t.Errorf("no profile = %q, want empty", got)
 	}
 }
+
+func TestRuntimeFloorProfileUsesCallerFloorLookup(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
+		"a": {Sandbox: &config.SandboxAdminConfig{Runtimes: []string{config.SandboxRuntimeBox}}},
+	}
+	floor := config.SandboxAdminConfig{Runtimes: []string{config.SandboxRuntimeBox}}
+	lookedUp := false
+	lookup := func(_ *config.Config, profile string) (config.SandboxAdminConfig, string, error) {
+		if profile != "" {
+			t.Fatalf("organization floor lookup profile = %q", profile)
+		}
+		lookedUp = true
+		return config.SandboxAdminConfig{Runtimes: []string{config.SandboxRuntimeBox, config.SandboxRuntimeSubstrate}}, "", nil
+	}
+	if got := runtimeFloorProfile(cfg, "a", floor, lookup); got != "a" || !lookedUp {
+		t.Fatalf("profile attribution = %q; caller lookup used = %t", got, lookedUp)
+	}
+}

@@ -389,7 +389,7 @@ func (m *Manager) vmImageCache(d openshell.Driver) string {
 func (m *Manager) newestRunInputs(harnessName, imageID string) (map[string]string, []string, *connector.SandboxModelProvider) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var newest *box
+	var newest *liveSandbox
 	for _, b := range m.boxes {
 		r := b.rec
 		if r.Harness != harnessName || r.ImageID != imageID || r.RunConfig == nil || b.sb == nil {

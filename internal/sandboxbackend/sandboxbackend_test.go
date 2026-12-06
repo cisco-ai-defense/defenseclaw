@@ -33,8 +33,8 @@ func TestResolve(t *testing.T) {
 		{"", "openshell", OpenShell, ""},
 		{" openshell ", "", OpenShell, ""},
 		{"openshell", "elsewhere", OpenShell, ""},
-		{"", "box", "", `unknown sandbox backend "box"; this build has: openshell`},
-		{"box", "openshell", "", `unknown sandbox backend "box"; this build has: openshell`},
+		{"", "box", Box, ""},
+		{"box", "openshell", Box, ""},
 	} {
 		got, err := Resolve(tc.flag, tc.configured)
 		if tc.err != "" {
@@ -46,6 +46,18 @@ func TestResolve(t *testing.T) {
 		}
 		if err != nil || got != tc.want {
 			t.Errorf("Resolve(%q, %q) = %q, %v; want %q", tc.flag, tc.configured, got, err, tc.want)
+		}
+	}
+}
+
+func TestBoxPreviewHasNoUnimplementedCapabilities(t *testing.T) {
+	box, ok := Lookup(Box)
+	if !ok || box.DisplayName != "Strands Box" || !box.Preview {
+		t.Fatalf("Box table entry = %+v, found %t", box, ok)
+	}
+	for _, capability := range Capabilities {
+		if box.Can(capability) {
+			t.Errorf("Box advertises %s before its runtime enforces it", capability)
 		}
 	}
 }

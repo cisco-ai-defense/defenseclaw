@@ -1,0 +1,127 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package compile
+
+import (
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/pelletier/go-toml/v2"
+
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+)
+
+func renderFixture(t *testing.T) LaunchPlan {
+	t.Helper()
+	files := fileFixture(t)
+	oldBase := filepath.Dir(files.BoxDir)
+	newBase := filepath.Join(filepath.Dir(oldBase), "bx-0123456789ab")
+	if err := os.Rename(oldBase, newBase); err != nil {
+		t.Fatal(err)
+	}
+	files.BoxDir = filepath.Join(newBase, "view")
+	files.PrivateDir = filepath.Join(newBase, "private")
+	files.SandboxHome = filepath.Join(newBase, "agent", "home")
+	files.HookFailures = filepath.Join(newBase, "agent", "hook-failures")
+	program := filepath.Join(newBase, "agent", "bin", "codex")
+	if err := os.MkdirAll(filepath.Dir(program), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(program, []byte("fixture"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	files.Executables = []string{program}
+	return LaunchPlan{
+		Files: files, Host: hostSnapshot(netip.MustParseAddr("198.51.100.9")),
+		IngressPort: 48189, Command: []string{program, "exec"},
+		Env: map[string]string{"LANG": "C.UTF-8", "CODEX_HOME": files.SandboxHome},
+	}
+}
+
+func TestRenderBoxIsPrivateAndDoesNotCopyAmbientEnvironment(t *testing.T) {
+	t.Setenv("DEFENSECLAW_GATEWAY_TOKEN", "canary")
+	plan := renderFixture(t)
+	eff := resolvedNetwork(t, "balanced", "codex")
+	out, err := Render(eff, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Name   string `toml:"name"`
+		BoxDir string `toml:"box_dir"`
+		Policy string `toml:"policy"`
+		Agent  struct {
+			Env        map[string]string `toml:"env"`
+			Filesystem struct {
+				Exec []string `toml:"exec"`
+				Deny []string `toml:"deny"`
+			} `toml:"filesystem"`
+		} `toml:"agent"`
+		Telemetry map[string]struct {
+			Kind        string `toml:"kind"`
+			Destination string `toml:"destination"`
+		} `toml:"telemetry"`
+	}
+	if err := toml.Unmarshal([]byte(out.TOML), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Name != "bx-0123456789ab" || decoded.BoxDir != plan.Files.BoxDir ||
+		decoded.Policy != filepath.Join(plan.Files.PrivateDir, "policy.dw") ||
+		decoded.Telemetry["decisions"].Destination != filepath.Join(plan.Files.PrivateDir, "telemetry", "records.jsonl") ||
+		decoded.Telemetry["decisions"].Kind != "file" {
+		t.Fatal("Box state or telemetry escaped the private layout")
+	}
+	if _, copied := decoded.Agent.Env["DEFENSECLAW_GATEWAY_TOKEN"]; copied ||
+		strings.Contains(out.TOML, "canary") || decoded.Agent.Env["HOME"] != plan.Files.SandboxHome ||
+		pathContains(plan.Files.BoxDir, decoded.Agent.Env["HOME"]) ||
+		len(decoded.Agent.Filesystem.Exec) != 1 {
+		t.Fatal("agent env or native executable grants changed")
+	}
+	if !strings.Contains(out.Policy, `@id("guard_host_ipv4")`) ||
+		!strings.Contains(out.Policy, `@id("command_spawn_0")`) ||
+		!strings.Contains(out.Policy, `@id("mask_0")`) {
+		t.Fatal("rendered policy lost an enforcement layer")
+	}
+}
+
+func TestRenderBoxRejectsUntrustedLaunchInputs(t *testing.T) {
+	eff := resolvedNetwork(t, "balanced", "codex")
+	for _, tc := range []struct {
+		name string
+		edit func(*LaunchPlan)
+	}{
+		{"private path moved", func(p *LaunchPlan) { p.Files.PrivateDir = filepath.Join(p.Files.Workspace, "private") }},
+		{"ambient secret variable", func(p *LaunchPlan) { p.Env["DEFENSECLAW_GATEWAY_TOKEN"] = "canary" }},
+		{"command argument NUL", func(p *LaunchPlan) { p.Command = append(p.Command, "bad\x00arg") }},
+		{"missing command", func(p *LaunchPlan) { p.Command = nil }},
+		{"ungranted command", func(p *LaunchPlan) { p.Command[0] = "/usr/bin/env" }},
+		{"granted but denied command", func(p *LaunchPlan) {
+			p.Files.DeniedExecutables = append(p.Files.DeniedExecutables, p.Command[0])
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := renderFixture(t)
+			tc.edit(&plan)
+			if _, err := Render(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
+				t.Fatalf("unsafe launch plan = %v", err)
+			}
+		})
+	}
+}

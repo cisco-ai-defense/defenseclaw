@@ -20,10 +20,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/config/boxsetup"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/install"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
@@ -57,7 +62,12 @@ func (a *App) backendName() string {
 	if a.Backend != "" {
 		return a.Backend
 	}
-	return sandboxapi.BackendName(firstNonEmpty(sandboxapi.SetUpBackends(a.Cfg)...))
+	configured := ""
+	if a.Cfg != nil {
+		configured = a.Cfg.Sandbox.Backend
+	}
+	name, _ := sandboxbackend.Resolve("", configured)
+	return name
 }
 
 // BackendsOptions are `sandbox backends`'s.
@@ -70,6 +80,57 @@ type BackendsOptions struct {
 // network, no container (the doctor's probes start some of those).
 var backendProbes = map[string]func(a *App, ctx context.Context, row *sandboxapi.BackendRow){
 	sandboxbackend.OpenShell: (*App).probeOpenShell,
+	sandboxbackend.Box:       (*App).probeBox,
+}
+
+// probeBox reports the host classes known before the facts gates. Box is
+// listed for discovery, but it is not installed or registered as a runtime
+// by the backend table alone.
+func (a *App) probeBox(_ context.Context, row *sandboxapi.BackendRow) {
+	row.Supported = install.Version
+	pending, pendingErr := boxsetup.Pending(boxsetup.Input{ConfigPath: a.ConfigPath, DataDir: a.dataDir()})
+	row.RecoveryPending = pending || pendingErr != nil
+	switch {
+	case a.GOOS == "linux" && (a.GOARCH == "amd64" || a.GOARCH == "arm64") && !a.WSL():
+		row.Driver = "namespaces"
+	case a.GOOS == "darwin" && a.GOARCH == "arm64":
+		row.Platform = sandboxapi.BackendPlatformRefused
+		row.PlatformReason = "Strands Box (preview) on macOS is not available in this build yet"
+	case a.GOOS == "darwin":
+		row.Platform = sandboxapi.BackendPlatformRefused
+		row.PlatformReason = "Strands Box requires macOS 15 or later on Apple silicon; this Mac uses an unsupported architecture"
+	case a.GOOS == "windows" || a.GOOS == "linux" && a.WSL():
+		row.Platform = sandboxapi.BackendPlatformRefused
+		row.PlatformReason = "Strands Box (preview) is unavailable on Windows and WSL2 in this build"
+	default:
+		row.Platform = sandboxapi.BackendPlatformRefused
+		row.PlatformReason = "Strands Box (preview) requires Linux on amd64 or arm64 in this build"
+	}
+	if row.Platform != sandboxapi.BackendPlatformSupported {
+		return
+	}
+	path := filepath.Join(a.dataDir(), "sandbox", "box-bin", "box")
+	info, err := os.Lstat(path)
+	if err != nil {
+		return
+	}
+	row.Installed = true
+	verifyPin := a.boxPinVerifier
+	if verifyPin == nil {
+		verifyPin = install.PinnedBinary
+	}
+	pinned := info.Mode().IsRegular() && install.VerifyPinnedSet(filepath.Dir(path), a.GOOS, a.GOARCH, verifyPin) == nil
+	if pinned && a.Cfg != nil && a.Cfg.Sandbox.Box.Binary != "" {
+		custom := a.Cfg.Sandbox.Box.Binary
+		customInfo, customErr := os.Lstat(custom)
+		pinned = customErr == nil && customInfo.Mode().IsRegular() &&
+			verifyPin(custom, a.GOOS, a.GOARCH, "box") == nil
+	}
+	row.PinVerified = &pinned
+	if pinned {
+		row.Version = install.Version
+		row.VersionSupported = true
+	}
 }
 
 // openShellDrivers is the compute driver OpenShell runs sandboxes with per
@@ -88,19 +149,20 @@ func (a *App) BackendsReport(ctx context.Context) *sandboxapi.BackendsReport {
 	a.defaults()
 	managed := a.ManagedHost()
 	setUp := sandboxapi.SetUpBackends(a.Cfg)
+	configured := a.backendName()
 	rep := &sandboxapi.BackendsReport{Managed: managed, Backends: []sandboxapi.BackendRow{}}
 	for _, info := range sandboxbackend.All() {
 		row := sandboxapi.BackendRow{
 			Name: info.Name, DisplayName: info.DisplayName, Preview: info.Preview,
 			Platform:     sandboxapi.BackendPlatformSupported,
-			Configured:   len(setUp) > 0 && setUp[0] == info.Name,
+			Configured:   configured == info.Name,
 			Capabilities: map[string]bool{},
 		}
 		for c, ok := range info.Capabilities {
 			row.Capabilities[string(c)] = ok
 		}
 		if !managed {
-			on := row.Configured && a.Cfg != nil && a.Cfg.Sandbox.Enabled
+			on := row.Configured && slices.Contains(setUp, info.Name) && a.Cfg != nil && a.Cfg.Sandbox.Enabled
 			row.Enabled = &on
 		}
 		if probe := backendProbes[info.Name]; probe != nil {
@@ -190,6 +252,12 @@ func (a *App) Backends(ctx context.Context, o BackendsOptions) error {
 		if row.PlatformReason != "" {
 			notes = append(notes, label+": "+row.PlatformReason)
 		}
+		if row.Name == sandboxbackend.Box && row.Platform == sandboxapi.BackendPlatformSupported {
+			notes = append(notes, label+": "+boxIntegrityNote(row))
+		}
+		if row.Name == sandboxbackend.Box && row.RecoveryPending {
+			notes = append(notes, label+": setup needs recovery or a fresh install before Box can run")
+		}
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -201,4 +269,17 @@ func (a *App) Backends(ctx context.Context, o BackendsOptions) error {
 		fmt.Fprintln(a.IO.Out, "Your organization sets the sandbox backend on this computer; `"+CommandName+" doctor` shows whether sandboxes are ready for you.")
 	}
 	return nil
+}
+
+// boxIntegrityNote is shared by the backends table and doctor. A false
+// PinVerified can mean a digest mismatch, an incomplete set, or a path that
+// cannot be launched privately; the row does not distinguish those causes.
+func boxIntegrityNote(row sandboxapi.BackendRow) string {
+	if !row.Installed {
+		return "pin not checked (Box is not installed)"
+	}
+	if row.PinVerified != nil && *row.PinVerified {
+		return fmt.Sprintf("installed Box %s files match their SHA-256 pins and launch prerequisites", row.Version)
+	}
+	return "the installed Box set cannot be verified for launch; check private directory permissions and executable files, then reinstall Box if its files changed"
 }

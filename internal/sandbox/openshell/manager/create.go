@@ -33,6 +33,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/admission"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/credplan"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
@@ -269,7 +271,7 @@ type createInput struct {
 	resources *packs.Resources
 }
 
-func (m *Manager) create(ctx context.Context, gw *Gateway, b *box, in createInput, rb *rollback) (*sandboxapi.Sandbox, error) {
+func (m *Manager) create(ctx context.Context, gw *Gateway, b *liveSandbox, in createInput, rb *rollback) (*sandboxapi.Sandbox, error) {
 	cfg := m.createConfig(ctx)
 	eff, spec, name := in.eff, in.harness, in.name
 	egressDec, err := m.egressDecider(cfg, eff)
@@ -303,7 +305,7 @@ func (m *Manager) create(ctx context.Context, gw *Gateway, b *box, in createInpu
 	}
 	if llm != nil {
 		for _, ep := range llm.profile.Spec.Endpoints {
-			if err := modelEndpointRefusal(eff, triage.NormalizeHost(ep.Host)); err != nil {
+			if err := credplan.ModelEndpointRefusal(eff, triage.NormalizeHost(ep.Host)); err != nil {
 				return nil, m.violationError(ctx, err, name)
 			}
 		}
@@ -317,10 +319,10 @@ func (m *Manager) create(ctx context.Context, gw *Gateway, b *box, in createInpu
 		reservedNames[k] = true
 	}
 	if llm != nil {
-		for k, v := range llm.cp.Env {
+		for k, v := range llm.Harness.Env {
 			pinned[k] = v
 		}
-		for k := range llm.credentials {
+		for k := range llm.Credentials {
 			reservedNames[k] = true
 		}
 	}
@@ -369,7 +371,7 @@ func (m *Manager) create(ctx context.Context, gw *Gateway, b *box, in createInpu
 		// The harness's name for the credential (a template ID); the
 		// provider's gateway profile may be a regional one.
 		rec.CredentialProfile, rec.BedrockRegion = llm.profile.Template, in.req.LLM.BedrockRegion
-		rec.LLMDigest = credentialDigest(llm.credentials)
+		rec.LLMDigest = credentialDigest(llm.Credentials)
 	}
 	for _, c := range creds {
 		rec.Credentials = append(rec.Credentials, sandboxapi.CredentialGrant{Name: c.binding.Name, Host: c.binding.Host, Port: c.binding.Port})
@@ -500,7 +502,7 @@ func (m *Manager) create(ctx context.Context, gw *Gateway, b *box, in createInpu
 	// baked into the run image on a driver without host mounts.
 	var modelProvider *connector.SandboxModelProvider
 	if llm != nil {
-		modelProvider = llm.cp.ModelProvider
+		modelProvider = llm.Harness.ModelProvider
 	}
 	credNames := credentialNames(llm, creds)
 	rc, err := m.planRunConfig(ctx, runConfigInput{
@@ -839,7 +841,7 @@ func (m *Manager) liveGateway(ctx context.Context, gw *Gateway) *Gateway {
 // errorSummary: the end of a failed docker build's output is in err, which
 // the caller gets, and in the OPENSHELL_IMAGE_BUILD_FAILED line before
 // this, not here.
-func (m *Manager) createFailed(ctx context.Context, b *box, name string, err error) {
+func (m *Manager) createFailed(ctx context.Context, b *liveSandbox, name string, err error) {
 	summary := errorSummary(err)
 	m.logf("%s: create %s: %s", gatewaylog.ErrCodeOpenShellSandboxFailed, name, summary)
 	m.mu.Lock()
@@ -928,7 +930,7 @@ func (m *Manager) providers(ctx context.Context, gw *Gateway, cfg *config.Config
 		if err := m.ensureProfile(ctx, gw, llm.profile, render); err != nil {
 			return nil, nil, err
 		}
-		if err := create(roleLLM, 0, llm.profile.ID, llm.credentials); err != nil {
+		if err := create(roleLLM, 0, llm.profile.ID, llm.Credentials); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -1099,7 +1101,7 @@ func (m *Manager) runAs() (uid, gid int) {
 func credentialNames(llm *llmPlan, creds []credentialPlan) []string {
 	var names []string
 	if llm != nil {
-		for name := range llm.credentials {
+		for name := range llm.Credentials {
 			names = append(names, name)
 		}
 	}
@@ -1148,9 +1150,16 @@ func (m *Manager) principal(bindingID, sandboxID, name string, d *egress.Decider
 
 // reserve claims name for a create.
 // reserve claims name for a create of project in the given workdir mode.
-func (m *Manager) reserve(name, project, mode string) (*box, error) {
+func (m *Manager) reserve(name, project, mode string) (*liveSandbox, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.recordsUnavailable {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "the OpenShell sandbox records could not be read; try again")
+	}
+	if m.failedRecordNames[name] {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict,
+			"the OpenShell sandbox record for %s is unreadable; repair or remove it before reusing the name", name)
+	}
 	if old, ok := m.boxes[name]; ok {
 		if old.retained {
 			return nil, sandboxapi.Errorf(sandboxapi.CodeConflict,
@@ -1158,7 +1167,7 @@ func (m *Manager) reserve(name, project, mode string) (*box, error) {
 		}
 		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "a sandbox named %s already exists", name)
 	}
-	b := &box{rec: record{Name: name, Project: project, WorkdirMode: mode}, creating: true, seenChunks: map[string]struct{}{}}
+	b := &liveSandbox{rec: record{Name: name, Project: project, WorkdirMode: mode}, creating: true, seenChunks: map[string]struct{}{}}
 	m.boxes[name] = b
 	return b, nil
 }
@@ -1167,7 +1176,7 @@ func (m *Manager) reserve(name, project, mode string) (*box, error) {
 // inside or around it, live; with running, only one whose workload may
 // still run (not stopped, and not only a kept snapshot). Callers must not
 // hold Manager.mu: the comparison reads the filesystem.
-func (m *Manager) sharingMount(b *box, project string, running bool) string {
+func (m *Manager) sharingMount(b *liveSandbox, project string, running bool) string {
 	type share struct{ name, project string }
 	var others []share
 	m.mu.Lock()
@@ -1192,7 +1201,7 @@ func (m *Manager) sharingMount(b *box, project string, running bool) string {
 
 // stoppedAuditPhase reports a box whose workload does not run. Callers hold
 // Manager.mu.
-func stoppedAuditPhase(b *box) bool {
+func stoppedAuditPhase(b *liveSandbox) bool {
 	phase := b.phase
 	if phase == "" {
 		phase = audit.SandboxPhase(b.rec.Phase)
@@ -1204,7 +1213,7 @@ func stoppedAuditPhase(b *box) bool {
 	return false
 }
 
-func (m *Manager) release(name string, b *box) {
+func (m *Manager) release(name string, b *liveSandbox) {
 	m.mu.Lock()
 	if m.boxes[name] == b {
 		m.forgetPending(name)
@@ -1214,27 +1223,10 @@ func (m *Manager) release(name string, b *box) {
 	_ = m.removeRecord(b)
 }
 
-// repoPolicy reads a project's repository policy (packs.LoadRepoPolicy)
-// for a new sandbox. want is the digest the client resolved the run with
-// (sandboxapi.NoRepoPolicy when the project had none, "" when the client
-// does not say): a policy that changed since refuses the create, since the
-// client staged a copy with the one it read.
+// repoPolicy reads a project's repository policy for a new sandbox, with
+// the digest pin of the run (admission.RepoPolicy).
 func (m *Manager) repoPolicy(project, want string) (*packs.RepoPolicy, error) {
-	rp, err := packs.LoadRepoPolicy(project)
-	if err != nil {
-		m.logf("%s: %v", gatewaylog.ErrCodeOpenShellPackInvalid, err)
-		return nil, &sandboxapi.Error{Code: sandboxapi.CodePackInvalid,
-			Message: "the repository policy " + packs.RepoPolicyPath + " of this project cannot be used", Detail: err.Error()}
-	}
-	got := sandboxapi.NoRepoPolicy
-	if rp != nil {
-		got = rp.Digest
-	}
-	if want != "" && want != got {
-		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict,
-			"the repository policy %s of this project changed while the run started; run it again", packs.RepoPolicyPath)
-	}
-	return rp, nil
+	return admission.RepoPolicy(project, want, m.logf)
 }
 
 func realProject(p string) (string, error) {
@@ -1566,7 +1558,7 @@ func templateResources(r packs.Resources) map[string]any {
 
 // recordMountTelemetry emits the workspace records of a new mount: the
 // masks it applied and the snapshot it took.
-func (m *Manager) recordMountTelemetry(ctx context.Context, b *box, plan *workspace.MountPlan, snapshot bool) {
+func (m *Manager) recordMountTelemetry(ctx context.Context, b *liveSandbox, plan *workspace.MountPlan, snapshot bool) {
 	if plan == nil {
 		return
 	}

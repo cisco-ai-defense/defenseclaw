@@ -2301,7 +2301,7 @@ class SandboxAdminConfig:
     # The runtime keys (Go sandbox_runtime_keys.go, PLAN 7.3). ``runtimes``
     # applies on computers and in clusters; the others are Agent Substrate
     # keys that ``sandbox.admin`` refuses. None / "" is unset.
-    runtimes: list[str] | None = None  # openshell | substrate (unset = both)
+    runtimes: list[str] | None = None  # openshell | box | substrate (unset = no constraint)
     sandbox_class: str = ""  # gvisor | microvm (microvm wins)
     idle_suspend_after: str = ""  # Go duration, >= 1m (the shortest wins)
     idle_suspend_tasks: bool | None = None  # true opts --task runs into idle suspend (true wins)
@@ -2421,6 +2421,20 @@ class SandboxOpenShellConfig:
 
 
 @dataclass
+class SandboxBoxDecisionLogConfig:
+    allows: bool = False
+
+
+@dataclass
+class SandboxBoxConfig:
+    """Preview Strands Box settings in a config_version 10 sandbox block."""
+
+    binary: str = ""
+    data_dir: str = ""
+    decision_log: SandboxBoxDecisionLogConfig = field(default_factory=SandboxBoxDecisionLogConfig)
+
+
+@dataclass
 class SandboxConfig:
     """The sandbox integration (``sandbox:``; ``openshell:`` before
     config_version 10, which the loader maps in memory).
@@ -2458,6 +2472,7 @@ class SandboxConfig:
     mcp: SandboxMCPConfig = field(default_factory=SandboxMCPConfig)
     admin: SandboxAdminConfig = field(default_factory=SandboxAdminConfig)
     openshell: SandboxOpenShellConfig = field(default_factory=SandboxOpenShellConfig)
+    box: SandboxBoxConfig = field(default_factory=SandboxBoxConfig)
 
     def effective_ingress_port(self, api_port: int) -> int:
         """Sandbox hook ingress port; 0 means ``api_port + 1``."""
@@ -4090,8 +4105,8 @@ def _sandbox_runtime_keys_error(section: Mapping[str, Any], prefix: str) -> str 
     if isinstance(runtimes, list) and not runtimes:
         return f"{prefix}.runtimes: an empty list is refused; leave the key out for no constraint"
     for index, name in enumerate(runtimes if isinstance(runtimes, list) else []):
-        if name not in ("openshell", "substrate"):
-            return f"{prefix}.runtimes[{index}]: {_go_quote(name)} must be openshell or substrate"
+        if name not in ("openshell", "box", "substrate"):
+            return f"{prefix}.runtimes[{index}]: {_go_quote(name)} must be openshell, box, or substrate"
     for key, allowed in (
         ("sandbox_class", ("gvisor", "microvm")),
         ("unattended_asks", ("deny", "queue")),
@@ -9296,6 +9311,8 @@ def _merge_sandbox(raw: dict[str, Any] | None, data_dir: str = "") -> SandboxCon
     """
     raw = _openshell_mapping(raw)
     backend = _openshell_mapping(raw.get("openshell"))
+    box = _openshell_mapping(raw.get("box"))
+    box_decision_log = _openshell_mapping(box.get("decision_log"))
     pack_dir_default = os.path.join(data_dir, "policies", "sandbox") if data_dir else ""
     gateway = _openshell_mapping(backend.get("gateway"))
     workdir = _openshell_mapping(raw.get("workdir"))
@@ -9364,6 +9381,13 @@ def _merge_sandbox(raw: dict[str, Any] | None, data_dir: str = "") -> SandboxCon
             upstream_telemetry=_coerce_bool(backend.get("upstream_telemetry", False)),
             token_delivery=_openshell_str(backend.get("token_delivery")) or "provider",
             trusted_ca_bundle=_openshell_str(backend.get("trusted_ca_bundle")),
+        ),
+        box=SandboxBoxConfig(
+            binary=_openshell_str(box.get("binary")),
+            data_dir=_openshell_str(box.get("data_dir")),
+            decision_log=SandboxBoxDecisionLogConfig(
+                allows=_coerce_bool(box_decision_log.get("allows", False)),
+            ),
         ),
     )
 
@@ -9532,6 +9556,10 @@ def _serialize_sandbox(d: dict[str, Any]) -> None:
     sandbox = d.get("sandbox")
     if not isinstance(sandbox, dict):
         return
+    # An untouched Box dataclass must not add a v10-only block to a v9
+    # save. Explicit Box values remain and the version-aware writer refuses
+    # them until config migrate has run.
+    _prune_v9_block(sandbox, "box", drop_false=True)
     mcp = sandbox.get("mcp")
     if isinstance(mcp, dict) and "import_" in mcp:
         mcp["import"] = mcp.pop("import_")

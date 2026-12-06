@@ -30,7 +30,7 @@ so they join that session's hook decisions.
 | `defenseclaw.sandbox.id` | OpenShell sandbox ID; absent until the gateway accepted the sandbox |
 | `defenseclaw.sandbox.name` | DefenseClaw sandbox name; required on every record except gateway-wide health |
 | `defenseclaw.sandbox.runtime` | `openshell` |
-| `defenseclaw.sandbox.driver` | OpenShell compute driver: `docker`, `podman`, `vm`, `k8s` |
+| `defenseclaw.sandbox.driver` | OpenShell compute driver: `docker` or `vm` (on Agent Substrate, the sandbox class: `gvisor` or `microvm`) |
 | `defenseclaw.sandbox.image.digest` | Workload image digest (`sha256:<64 hex>`) |
 | `defenseclaw.sandbox.container.image` | Image reference of an agent container started outside DefenseClaw (`log.sandbox.foreign_container` only); dropped when it is not a plain reference |
 | `defenseclaw.sandbox.policy.version` | OpenShell policy revision in force; omitted when unknown, never reported as 0 |

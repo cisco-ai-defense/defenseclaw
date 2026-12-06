@@ -28,6 +28,7 @@ import (
 	v1 "github.com/ai-openshell/sdk-go/openshell/v1"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/destinations"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/ocsf"
@@ -74,7 +75,7 @@ func hostPortProposal(sandbox string, port int, binary string) triage.Proposal {
 // covers (republished under the connection), reaches nothing new and is
 // left alone. Every other denial is a blocked request: a declared port the
 // policy opens becomes an ask, any other port gets its feed line.
-func (m *Manager) hostPortDenied(ctx context.Context, b *box, r ocsf.Record, at time.Time) {
+func (m *Manager) hostPortDenied(ctx context.Context, b *liveSandbox, r ocsf.Record, at time.Time) {
 	if policyReloadCut(r) {
 		return
 	}
@@ -132,8 +133,8 @@ func (m *Manager) hostPortDenied(ctx context.Context, b *box, r ocsf.Record, at 
 	}
 	// The feed names it blocked (now, or when the port was first denied),
 	// and so do the sandbox's destinations and its egress counts.
-	m.observeDestination(ctx, b, destinationSighting{host: openshellHostAlias, port: port, at: at, denied: true,
-		binary: r.Binary, pid: ocsfPID(r)})
+	m.observeDestination(ctx, b, destinations.Sighting{Host: openshellHostAlias, Port: port, At: at, Denied: true,
+		Binary: r.Binary, PID: ocsfPID(r)})
 	m.mu.Lock()
 	news := b.newPortLine(port, false)
 	m.mu.Unlock()
@@ -150,7 +151,7 @@ func (m *Manager) hostPortDenied(ctx context.Context, b *box, r ocsf.Record, at 
 // of eff doesn't let the user answer it (user_approvals: none,
 // allow_host_ports: false), "" when the user may. Callers must not hold
 // m.mu.
-func (m *Manager) hostPortAskRefusal(b *box, eff *packs.Effective, port int) string {
+func (m *Manager) hostPortAskRefusal(b *liveSandbox, eff *packs.Effective, port int) string {
 	f := m.floor(eff)
 	err := sandboxreg.CheckDecision(f, sandboxrelay.DecisionRequest{Kind: sandboxrelay.DecisionEgressAllow, Host: openshellHostAlias,
 		Scope: sandboxrelay.DecisionScopeSession})
@@ -168,7 +169,7 @@ func (m *Manager) hostPortAskRefusal(b *box, eff *packs.Effective, port int) str
 // of the sandbox's destinations. The feed shows the session's first
 // connection to the port, as it shows a host's first request through the
 // proxy: the ask, its approval and the use read as one story (GAP-0154).
-func (m *Manager) hostPortAllowed(ctx context.Context, b *box, r ocsf.Record, at time.Time) {
+func (m *Manager) hostPortAllowed(ctx context.Context, b *liveSandbox, r ocsf.Record, at time.Time) {
 	m.mu.Lock()
 	id, name := b.identity(), b.rec.Name
 	news := b.newPortLine(r.Port, true)
@@ -180,8 +181,8 @@ func (m *Manager) hostPortAllowed(ctx context.Context, b *box, r ocsf.Record, at
 			PolicyOutcome: truncate(r.Policy, 256), Timestamp: at, Executable: r.Binary, PID: ocsfPID(r),
 		})
 	}
-	m.observeDestination(ctx, b, destinationSighting{host: openshellHostAlias, port: r.Port, at: at, rule: r.Policy,
-		binary: r.Binary, pid: ocsfPID(r)})
+	m.observeDestination(ctx, b, destinations.Sighting{Host: openshellHostAlias, Port: r.Port, At: at, Rule: r.Policy,
+		Binary: r.Binary, PID: ocsfPID(r)})
 	if news {
 		m.publishEgress(sandboxapi.ActivityEvent{Time: at, Kind: sandboxapi.ActivityEgressAllowed, Sandbox: name,
 			Host: openshellHostAlias, Port: r.Port, Source: sandboxapi.SourceOpenShell, Rule: truncate(r.Policy, 256),
@@ -193,7 +194,7 @@ func (m *Manager) hostPortAllowed(ctx context.Context, b *box, r ocsf.Record, at
 // closed, and reports whether that is news: the feed's last line about the
 // port this session said otherwise, or there was none. Callers hold
 // Manager.mu.
-func (b *box) newPortLine(port int, reached bool) bool {
+func (b *liveSandbox) newPortLine(port int, reached bool) bool {
 	if said, ok := b.portLines[port]; ok && said == reached {
 		return false
 	}
@@ -229,7 +230,7 @@ func hostPortClosedMessage(port int, declared bool, refusal error, orgRefused bo
 // the declared host port port, unless one is waiting or being applied, the
 // port was approved moments ago (the mapping is being republished), or the
 // user rejected it within collapseWindow.
-func (m *Manager) hostPortAsk(ctx context.Context, b *box, port int, binary string) {
+func (m *Manager) hostPortAsk(ctx context.Context, b *liveSandbox, port int, binary string) {
 	now := m.now()
 	m.mu.Lock()
 	name := b.rec.Name
@@ -281,7 +282,7 @@ func (m *Manager) hostPortAsk(ctx context.Context, b *box, port int, binary stri
 // through the proxy read "✗ … (this machine)", and the agent told the user
 // to relaunch with the --host-port it had (GAP-0233). It reports whether it
 // did.
-func (m *Manager) declaredHostPortAsk(ctx context.Context, b *box, e egress.Event) bool {
+func (m *Manager) declaredHostPortAsk(ctx context.Context, b *liveSandbox, e egress.Event) bool {
 	if triage.NormalizeHost(m.namedHost(b, e.Host, e.Port)) != openshellHostAlias {
 		return false
 	}

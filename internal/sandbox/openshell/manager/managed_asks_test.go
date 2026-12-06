@@ -34,6 +34,8 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/admission"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/credplan"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/openshelltest"
@@ -1177,43 +1179,9 @@ func TestManagedForeignSandboxOutlivingItsDelete(t *testing.T) {
 	}
 }
 
-// allowed_credentials: the --llm credential's provider and any
-// --credential binding must be allowed; [none] allows none; unset allows
-// all. A create is refused before anything is imported, and a start of a
-// sandbox made before the floor tightened is refused too.
+// allowed_credentials (credplan.Refusal): a create is refused before
+// anything is imported.
 func TestAllowedCredentials(t *testing.T) {
-	for profile, provider := range map[string]string{
-		profiles.ClaudeBedrockMantleID: "bedrock", profiles.CodexBedrockMantleID: "bedrock", profiles.BedrockMantleOpenAIID: "bedrock",
-		profiles.AnthropicID: "anthropic", profiles.OpenCodeAnthropicID: "anthropic", profiles.CopilotAnthropicID: "anthropic",
-		profiles.OpenAIID: "openai", profiles.OpenCodeOpenAIID: "openai", profiles.CopilotGitHubID: "github",
-		profiles.ClaudeOAuthID: "claude-oauth", profiles.CursorID: "cursor", "": "",
-	} {
-		if got := credentialProvider(profile); got != provider {
-			t.Errorf("credentialProvider(%q) = %q, want %q", profile, got, provider)
-		}
-	}
-	only := func(names ...string) config.SandboxAdminConfig {
-		return config.SandboxAdminConfig{AllowedCredentials: names}
-	}
-	for _, tc := range []struct {
-		f       config.SandboxAdminConfig
-		llm     string
-		custom  bool
-		refused bool
-	}{
-		{config.SandboxAdminConfig{}, profiles.AnthropicID, true, false},
-		{only("bedrock"), profiles.ClaudeBedrockMantleID, false, false},
-		{only("bedrock"), profiles.AnthropicID, false, true},
-		{only("bedrock"), "", true, true},
-		{only("bedrock", "credential"), "", true, false},
-		{only(config.OpenShellCredentialsNone), "", false, false},
-		{only(config.OpenShellCredentialsNone), profiles.ClaudeBedrockMantleID, false, true},
-	} {
-		v := credentialsRefusal(tc.f, tc.llm, tc.custom)
-		if (v != nil) != tc.refused || (v != nil && (!v.Admin() || v.Constraint != "openshell.admin.allowed_credentials")) {
-			t.Errorf("credentialsRefusal(%v, %q, %v) = %+v, want refused %v", tc.f.AllowedCredentials, tc.llm, tc.custom, v, tc.refused)
-		}
-	}
 	e := newEnv(t, func(c *config.Config) { c.Sandbox.Admin.AllowedCredentials = []string{"bedrock"} })
 	_, err := e.tryCreate(sandboxapi.CreateRequest{Name: "credbox",
 		LLM: &sandboxapi.LLMCredential{Profile: profiles.AnthropicID, Credentials: map[string]string{"ANTHROPIC_API_KEY": "dccert-block-marker"}}})
@@ -1240,7 +1208,7 @@ func (e *harnessEnv) addNetworkRule(sandbox, rule, host string, port uint32) {
 // with no floor there, a profile floor that allows only Bedrock refuses an
 // --llm anthropic create, and its user_approvals none removes a rule the
 // person approved. A managed sandbox whose policy carries no floor gets
-// none of it (closedFloor); outside managed mode sandbox.admin bounds it.
+// none of it (admission.ClosedFloor); outside managed mode sandbox.admin bounds it.
 func TestManagedFloorIsTheSandboxs(t *testing.T) {
 	e, auth := managedEnv(t, func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileBalanced })
 	e.live(sandboxapi.CreateRequest{Name: "floorbox"})
@@ -1271,11 +1239,11 @@ func TestManagedFloorIsTheSandboxs(t *testing.T) {
 	}
 	auth.noFloor.Store(true)
 	for _, eff := range []*packs.Effective{nil, {}} {
-		if got := e.m.floor(eff); !reflect.DeepEqual(got, closedFloor()) {
+		if got := e.m.floor(eff); !reflect.DeepEqual(got, admission.ClosedFloor()) {
 			t.Fatalf("a managed floor without one of its own = %+v, want the closed floor", got)
 		}
 	}
-	if v := credentialsRefusal(e.m.floor(nil), profiles.ClaudeBedrockMantleID, false); v == nil {
+	if v := credplan.Refusal(e.m.floor(nil), profiles.ClaudeBedrockMantleID, false); v == nil {
 		t.Fatal("the closed floor hands over a credential")
 	}
 	if err := sandboxreg.CheckApprovals(e.m.floor(nil), sandboxrelay.DecisionEgressAllow, sandboxrelay.DecisionScopeSession); err == nil {

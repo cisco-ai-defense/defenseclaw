@@ -159,9 +159,12 @@ type Registration struct {
 	// DriverReason is why the sandbox runs on Driver (openshell.DriverReason*:
 	// configured, kvm_available, or the KVM probe's reason when the docker
 	// fallback replaced the MicroVM driver).
-	DriverReason  string    `json:"driver_reason,omitempty"`
-	OpenShell     string    `json:"openshell_version"`
-	InstallMode   string    `json:"install_mode"`
+	DriverReason string `json:"driver_reason,omitempty"`
+	OpenShell    string `json:"openshell_version"`
+	InstallMode  string `json:"install_mode"`
+	// Runtime is present for Box; the empty OpenShell value leaves older
+	// registrations byte-for-byte compatible with previous releases.
+	Runtime       string    `json:"runtime,omitempty"`
 	SandboxID     string    `json:"sandbox_id,omitempty"`
 	SandboxName   string    `json:"sandbox_name,omitempty"`
 	BindingID     string    `json:"binding_id,omitempty"`

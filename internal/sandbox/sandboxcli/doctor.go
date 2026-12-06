@@ -35,6 +35,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/wrapper"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 
@@ -1295,6 +1296,9 @@ func adminConstraints(ad config.SandboxAdminConfig) []string {
 // Doctor is `sandbox doctor`.
 func (a *App) RunDoctor(ctx context.Context, o DoctorOptions) error {
 	a.defaults()
+	if a.backendName() == sandboxbackend.Box {
+		return a.runBoxDoctor(o)
+	}
 	rep := a.runDoctor(ctx)
 	if o.Fix {
 		outcomes, err := rep.ApplyFixes(ctx, func(c openshell.Check) (bool, error) {

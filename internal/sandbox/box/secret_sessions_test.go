@@ -1,0 +1,172 @@
+//go:build !windows
+
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package box
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/defenseclaw/defenseclaw/internal/safefile"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+)
+
+func TestBoxSecretSessionRejectsGatewayMasterAlias(t *testing.T) {
+	store := testRecordStore(t)
+	rec := testRecord("alpha", "bx-000000000001")
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	random := bytes.Repeat([]byte{0x42}, 32)
+	master := sandboxapi.BoxHelperTokenPrefix + base64.RawURLEncoding.EncodeToString(random)
+	rt, err := New(Options{DataDir: store.dataDir, MasterToken: master,
+		AuditSecret: func(context.Context, string, string, string) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt.randomSource = bytes.NewReader(random)
+	if _, err := rt.beginSecretSession(rec.Name, map[string]string{"ANTHROPIC_API_KEY": "fixture-model-secret"}); err == nil {
+		t.Fatal("a helper capability equal to the gateway master credential was minted")
+	}
+	if _, err := os.Lstat(rt.helperCredentialPath(rec.ID)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("conflicting helper capability reached disk")
+	}
+}
+
+func TestBoxSecretSessionIsScopedAuditedAndRevoked(t *testing.T) {
+	store := testRecordStore(t)
+	rec := testRecord("alpha", "bx-000000000001")
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	audits := 0
+	auditFails := false
+	var logs, auditRows bytes.Buffer
+	newRuntime := func() *Runtime {
+		t.Helper()
+		rt, err := New(Options{DataDir: store.dataDir,
+			Logf: func(format string, args ...any) {
+				_, _ = fmt.Fprintf(&logs, format, args...)
+			},
+			AuditSecret: func(_ context.Context, name, id, key string) error {
+				if name != rec.Name || id != rec.ID || key != "ANTHROPIC_API_KEY" {
+					t.Fatal("secret audit scope changed")
+				}
+				if auditFails {
+					return errors.New("audit unavailable")
+				}
+				audits++
+				_, _ = fmt.Fprintf(&auditRows, "%s %s %s\n", name, id, key)
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rt
+	}
+	rt := newRuntime()
+	if _, err := rt.beginSecretSession(rec.Name, nil); err == nil {
+		t.Fatal("absent model credential plan was accepted")
+	}
+	const value = "fixture-model-secret"
+	file, err := rt.beginSecretSession(rec.Name, map[string]string{"ANTHROPIC_API_KEY": value})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(file) != "helper.cred" || filepath.Base(filepath.Dir(file)) != "private" ||
+		filepath.Base(filepath.Dir(filepath.Dir(file))) != rec.ID ||
+		safefile.ValidatePrivateFile(file) != nil {
+		t.Fatal("helper credential file is not private under the intended Box")
+	}
+	tokenBytes, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := string(tokenBytes)
+	for _, tc := range []struct {
+		name, token, id, key string
+		want                 bool
+	}{
+		{"valid", token, rec.ID, "ANTHROPIC_API_KEY", true},
+		{"other bearer", "dcbx_other", rec.ID, "ANTHROPIC_API_KEY", false},
+		{"other box", token, "bx-000000000002", "ANTHROPIC_API_KEY", false},
+		{"other name", token, rec.ID, "OPENAI_API_KEY", false},
+	} {
+		got, ok, err := rt.ResolveBoxSecret(context.Background(), tc.token, tc.id, tc.key)
+		if err != nil || ok != tc.want || (ok && got != value) || (!ok && got != "") {
+			t.Fatalf("%s: answer=%t error=%v", tc.name, ok, err)
+		}
+	}
+	if audits != 1 {
+		t.Fatalf("audited answers=%d, want one", audits)
+	}
+	auditFails = true
+	if got, ok, err := rt.ResolveBoxSecret(context.Background(), token, rec.ID, "ANTHROPIC_API_KEY"); err == nil || ok || got != "" {
+		t.Fatal("audit failure disclosed a credential")
+	}
+	auditFails = false
+	rt.secretMu.Lock()
+	expired := rt.secrets[rec.ID]
+	expired.expiresAt = time.Now().Add(-time.Second)
+	rt.secrets[rec.ID] = expired
+	rt.secretMu.Unlock()
+	if got, ok, err := rt.ResolveBoxSecret(context.Background(), token, rec.ID, "ANTHROPIC_API_KEY"); err != nil || ok || got != "" {
+		t.Fatal("expired helper credential answered")
+	}
+	if err := rt.revokeSecretSession(rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(file); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("revoked helper credential remains on disk")
+	}
+	if got, ok, err := rt.ResolveBoxSecret(context.Background(), token, rec.ID, "ANTHROPIC_API_KEY"); err != nil || ok || got != "" {
+		t.Fatal("revoked helper credential answered")
+	}
+
+	// A daemon restart never reconstructs a credential plan from disk. The
+	// caller supplies the model key anew and receives a fresh capability.
+	restarted := newRuntime()
+	if got, ok, err := restarted.ResolveBoxSecret(context.Background(), token, rec.ID, "ANTHROPIC_API_KEY"); err != nil || ok || got != "" {
+		t.Fatal("daemon restart resurrected the old capability")
+	}
+	newFile, err := restarted.beginSecretSession(rec.Name, map[string]string{"ANTHROPIC_API_KEY": value})
+	if err != nil || newFile != file {
+		t.Fatalf("recredential after restart: error=%v", err)
+	}
+	newToken, err := os.ReadFile(newFile)
+	if err != nil || string(newToken) == token {
+		t.Fatal("restart reused the helper capability")
+	}
+	if err := filepath.WalkDir(store.dataDir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if bytes.Contains(data, []byte(value)) {
+			return errors.New("raw model credential was persisted")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(logs.Bytes(), []byte(value)) || bytes.Contains(auditRows.Bytes(), []byte(value)) {
+		t.Fatal("raw model credential appeared in a runtime log or audit row")
+	}
+}

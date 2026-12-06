@@ -1,0 +1,208 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+// Package box owns the host-side Strands Box runtime. A Box record is
+// installed before its conservative name hold can be released.
+package box
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"io"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
+)
+
+type Options struct {
+	DataDir     string
+	BoxRoot     string
+	Logf        func(string, ...any)
+	AuditSecret func(context.Context, string, string, string) error
+	// MasterToken is the configured main API credential. A helper capability
+	// equal to it cannot be minted, even if its random bytes collide.
+	MasterToken string
+	// scopeStopper is a test seam for the host's cgroup stop operation.
+	// Production always uses stopBoxScope.
+	scopeStopper func(context.Context, string, string, string) error
+}
+
+type runtimeCore struct {
+	store           recordStore
+	logf            func(string, ...any)
+	reloadMu        sync.Mutex
+	mu              sync.Mutex
+	records         map[string]*record
+	failed          map[string]bool
+	unavailable     bool
+	runStarted      bool
+	closing         bool
+	uncertainLaunch bool
+	boxRoot         string
+	auditSecret     func(context.Context, string, string, string) error
+	secretState
+	masterToken  string
+	randomSource io.Reader
+	scopeStopper func(context.Context, string, string, string) error
+}
+
+func New(opts Options) (*Runtime, error) {
+	if !filepath.IsAbs(opts.DataDir) || filepath.Clean(opts.DataDir) != opts.DataDir {
+		return nil, errors.New("box runtime: a clean absolute data directory is required")
+	}
+	if opts.Logf == nil {
+		opts.Logf = func(string, ...any) {}
+	}
+	if opts.BoxRoot == "" {
+		opts.BoxRoot = filepath.Join(opts.DataDir, "sandbox", "box")
+	}
+	if !filepath.IsAbs(opts.BoxRoot) || filepath.Clean(opts.BoxRoot) != opts.BoxRoot {
+		return nil, errors.New("box runtime: a clean absolute Box root is required")
+	}
+	if opts.scopeStopper == nil {
+		opts.scopeStopper = stopBoxScope
+	}
+	r := &Runtime{runtimeCore: runtimeCore{store: newRecordStore(opts.DataDir), logf: opts.Logf,
+		records: map[string]*record{}, failed: map[string]bool{},
+		boxRoot: opts.BoxRoot, auditSecret: opts.AuditSecret,
+		masterToken: opts.MasterToken, randomSource: rand.Reader,
+		secretState: newSecretState(), scopeStopper: opts.scopeStopper}}
+	loaded := r.store.loadAll()
+	for _, err := range loaded.errs {
+		r.logf("%v", err)
+	}
+	r.reconcileRecordLoad(&loaded)
+	r.installLoaded(loaded)
+	return r, nil
+}
+
+func (r *Runtime) installLoaded(loaded recordLoad) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	wasUnavailable := r.unavailable
+	for _, rec := range loaded.records {
+		existing, held := r.records[rec.Name]
+		if !held || (wasUnavailable && existing.ID == rec.ID && rec.Phase == "error" &&
+			((existing.Phase == "ready" || existing.Phase == "creating") ||
+				existing.ScopeInvocation != rec.ScopeInvocation || existing.ScopeNonce != rec.ScopeNonce)) {
+			r.records[rec.Name] = rec
+		}
+	}
+	// A live record remains held even if its file disappeared while this
+	// daemon ran. The store's failed names and unavailable state replace the
+	// old conservative view only after all repaired records are installed.
+	r.failed = loaded.failedNames
+	r.unavailable = loaded.unavailable
+}
+
+func (r *Runtime) Name() string { return sandboxbackend.Box }
+
+func (r *Runtime) ApprovalPrefix() string { return "box-" }
+
+func (r *Runtime) Holds(name string) backend.Hold {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closing || r.uncertainLaunch || r.unavailable {
+		return backend.Unavailable
+	}
+	if r.records[name] != nil || r.failed[name] {
+		return backend.Held
+	}
+	return backend.NotHeld
+}
+
+func (r *Runtime) RefreshHold(name string) backend.Hold {
+	r.mu.Lock()
+	if r.closing || r.uncertainLaunch {
+		r.mu.Unlock()
+		return backend.Unavailable
+	}
+	need := r.unavailable || r.failed[name]
+	r.mu.Unlock()
+	if need {
+		r.reloadMu.Lock()
+		r.mu.Lock()
+		closing := r.closing || r.uncertainLaunch
+		r.mu.Unlock()
+		if !closing {
+			loaded := r.store.loadAll()
+			for _, err := range loaded.errs {
+				r.logf("%v", err)
+			}
+			r.reconcileRecordLoad(&loaded)
+			r.installLoaded(loaded)
+		}
+		r.reloadMu.Unlock()
+	}
+	return r.Holds(name)
+}
+
+func (r *Runtime) CreateName(req sandboxapi.CreateRequest) (string, error) {
+	if name := strings.TrimSpace(req.Name); name != "" {
+		return name, nil
+	}
+	if !filepath.IsAbs(req.Project) || filepath.Clean(req.Project) != req.Project {
+		return "", errors.New("box runtime: a clean absolute project path is required")
+	}
+	project, err := filepath.EvalSymlinks(req.Project)
+	if err != nil {
+		return "", err
+	}
+	return manager.GenerateName(project)
+}
+
+// Run owns the runtime lifetime. A daemon shutdown cannot return cleanly
+// while a Box cgroup is still known to be live.
+func (r *Runtime) Run(ctx context.Context) error {
+	r.mu.Lock()
+	if r.runStarted {
+		r.mu.Unlock()
+		return errors.New("box runtime is already running")
+	}
+	r.runStarted = true
+	r.mu.Unlock()
+	<-ctx.Done()
+	r.mu.Lock()
+	r.closing = true
+	r.mu.Unlock()
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
+	r.mu.Lock()
+	damagedRecords := r.unavailable || r.uncertainLaunch || len(r.failed) != 0
+	var active []*record
+	for name, rec := range r.records {
+		if rec.ScopeNonce == "" && rec.ScopeInvocation == "" && rec.Phase != "ready" {
+			continue
+		}
+		copy := *rec
+		active = append(active, &copy)
+		pending := copy
+		pending.Phase = "error"
+		r.records[name] = &pending
+	}
+	// Once Run is ending, the router must never route a new name here or to
+	// another backend through a stale NotHeld answer.
+	r.unavailable = true
+	r.mu.Unlock()
+	var failures []error
+	if damagedRecords {
+		failures = append(failures, errors.New("box runtime: cannot prove all scopes stopped while records are damaged or unavailable"))
+	}
+	for _, rec := range active {
+		updated, err := r.stopRecordScope(rec, "stopped")
+		r.mu.Lock()
+		r.records[rec.Name] = updated
+		r.mu.Unlock()
+		if err != nil {
+			failures = append(failures, err)
+			r.logf("box runtime: scope could not be stopped during shutdown for %s", rec.Name)
+		}
+	}
+	return errors.Join(failures...)
+}

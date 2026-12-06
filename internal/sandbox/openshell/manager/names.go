@@ -84,7 +84,7 @@ func managedBy(labels map[string]string, owner string) bool {
 // when b knows its ID. A sandbox deleted outside DefenseClaw can be
 // followed by another of the same name (another daemon's, or anyone's),
 // which operations on b must never act on. Callers hold Manager.mu.
-func (m *Manager) sameSandboxLocked(b *box, sb *openshell.Sandbox) bool {
+func (m *Manager) sameSandboxLocked(b *liveSandbox, sb *openshell.Sandbox) bool {
 	if sb == nil || !managedBy(sb.Labels, b.rec.Owner) {
 		return false
 	}
@@ -93,7 +93,7 @@ func (m *Manager) sameSandboxLocked(b *box, sb *openshell.Sandbox) bool {
 
 // sameSandbox is sameSandboxLocked for callers that do not hold
 // Manager.mu.
-func (m *Manager) sameSandbox(b *box, sb *openshell.Sandbox) bool {
+func (m *Manager) sameSandbox(b *liveSandbox, sb *openshell.Sandbox) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.sameSandboxLocked(b, sb)
