@@ -412,8 +412,8 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 		}
 		return message
 	}
-	// runtimes: [substrate] (E26): the agent runs in an Agent Substrate
-	// actor, which the launcher starts; whether OpenShell could run here
+	// With no OpenShell but Substrate allowed, the agent runs in an Agent
+	// Substrate actor started by the launcher. Whether OpenShell could run here
 	// does not matter, so the refusal points to `defenseclaw substrate run`.
 	if floor.SubstrateOnly() {
 		return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,

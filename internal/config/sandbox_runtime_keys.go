@@ -279,12 +279,11 @@ func (a SandboxAdminConfig) AllowsRuntime(rt string) bool {
 	return a.Runtimes == nil || containsFold(a.Runtimes, rt)
 }
 
-// SubstrateOnly reports a floor whose agents may run on Agent Substrate
-// only (runtimes: [substrate]): a required_for host run is pointed to
-// `defenseclaw substrate run`, and an OpenShell sandbox is refused.
+// SubstrateOnly reports a floor that excludes OpenShell but permits Agent
+// Substrate. Its managed-host caller also treats [box, substrate] this way:
+// Box cannot run on a managed host in this release.
 func (a SandboxAdminConfig) SubstrateOnly() bool {
-	return a.Runtimes != nil && !a.AllowsRuntime(SandboxRuntimeOpenShell) &&
-		!a.AllowsRuntime(SandboxRuntimeBox) && a.AllowsRuntime(SandboxRuntimeSubstrate)
+	return a.Runtimes != nil && !a.AllowsRuntime(SandboxRuntimeOpenShell) && a.AllowsRuntime(SandboxRuntimeSubstrate)
 }
 
 // EffectiveSandboxClass is the stronger of the floor's sandbox_class and
