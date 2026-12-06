@@ -28,6 +28,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 )
 
 // LaunchPlan is the host-checked input used to render a Box start. The
@@ -39,6 +40,15 @@ type LaunchPlan struct {
 	Command     []string
 	Env         map[string]string
 	Model       *ModelRoute
+	Ingress     *IngressBinding
+}
+
+// IngressBinding is the per-start hook credential. The caller obtains it
+// from the shared binding store after reserving the Box identity. It cannot
+// be supplied through LaunchPlan.Env.
+type IngressBinding struct {
+	SandboxID string
+	Token     string
 }
 
 // ModelRoute contains only public routing facts. The key stays in the
@@ -169,6 +179,16 @@ func Render(eff *packs.Effective, plan LaunchPlan) (Rendered, error) {
 		}
 	}
 	env := map[string]string{"HOME": plan.Files.SandboxHome}
+	if plan.Ingress != nil {
+		if plan.Ingress.SandboxID != name || !sandboxauth.LooksLikeToken(plan.Ingress.Token) {
+			return Rendered{}, ruleUnenforceable(eff, "box.ingress_binding")
+		}
+		if _, supplied := plan.Env["DEFENSECLAW_SANDBOX_ID"]; supplied {
+			return Rendered{}, ruleUnenforceable(eff, "box.ingress_binding")
+		}
+		env["DEFENSECLAW_SANDBOX_ID"] = plan.Ingress.SandboxID
+		env["DEFENSECLAW_SANDBOX_TOKEN"] = plan.Ingress.Token
+	}
 	for name, value := range plan.Env {
 		if !allowedBoxEnv(name) || strings.ContainsRune(value, 0) || len(value) > 16<<10 || name == "HOME" && value != plan.Files.SandboxHome {
 			return Rendered{}, ruleUnenforceable(eff, "box.env")

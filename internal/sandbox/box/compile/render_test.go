@@ -101,6 +101,45 @@ func TestRenderBoxIsPrivateAndDoesNotCopyAmbientEnvironment(t *testing.T) {
 	}
 }
 
+func TestRenderBoxIngressBindingScoped(t *testing.T) {
+	plan := renderFixture(t)
+	plan.Ingress = &IngressBinding{SandboxID: "bx-0123456789ab", Token: "dcsb_" + strings.Repeat("A", 43)}
+	eff := resolvedNetwork(t, "balanced", "codex")
+	out, err := Render(eff, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Agent struct {
+			Env map[string]string `toml:"env"`
+		} `toml:"agent"`
+	}
+	if err := toml.Unmarshal([]byte(out.TOML), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Agent.Env["DEFENSECLAW_SANDBOX_ID"] != plan.Ingress.SandboxID ||
+		decoded.Agent.Env["DEFENSECLAW_SANDBOX_TOKEN"] != plan.Ingress.Token {
+		t.Fatal("the scoped ingress binding was not passed to the agent")
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*LaunchPlan)
+	}{
+		{"wrong sandbox", func(p *LaunchPlan) { p.Ingress.SandboxID = "bx-000000000001" }},
+		{"malformed token", func(p *LaunchPlan) { p.Ingress.Token = "invalid" }},
+		{"generic token override", func(p *LaunchPlan) { p.Env["DEFENSECLAW_SANDBOX_TOKEN"] = p.Ingress.Token }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := renderFixture(t)
+			bad.Ingress = &IngressBinding{SandboxID: "bx-0123456789ab", Token: "dcsb_" + strings.Repeat("A", 43)}
+			tc.edit(&bad)
+			if _, err := Render(eff, bad); err == nil {
+				t.Fatal("untrusted ingress binding was accepted")
+			}
+		})
+	}
+}
+
 func TestRenderBoxRejectsUntrustedLaunchInputs(t *testing.T) {
 	eff := resolvedNetwork(t, "balanced", "codex")
 	for _, tc := range []struct {
