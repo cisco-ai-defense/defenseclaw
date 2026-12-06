@@ -6,6 +6,7 @@ package hookpaths
 import (
 	"math"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -1185,10 +1186,12 @@ func respellCommandWords(command string, words []CommandPathWord, place func(Com
 		if word.FollowsLink {
 			target = place.Followed
 		}
-		if !path.IsAbs(target) || path.Clean(target) != target {
+		posixClean := path.IsAbs(target) && path.Clean(target) == target
+		nativeClean := filepath.IsAbs(target) && filepath.Clean(target) == target
+		if !posixClean && !nativeClean {
 			continue
 		}
-		spelled, ok := shellPathSpelling(target, word.quote)
+		spelled, ok := shellPathSpelling(filepath.ToSlash(target), word.quote)
 		if !ok {
 			continue
 		}

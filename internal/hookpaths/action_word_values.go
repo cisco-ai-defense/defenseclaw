@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -721,6 +722,19 @@ func actionWordValueWithGlob(word *syntax.Word, values actionValues, cwd, home s
 		return "", false
 	}
 	value := out.String()
+	// A drive path written with native separators is a second possible
+	// reading on Windows. POSIX quote removal turns C:\dir into C:dir,
+	// which is a drive-relative name and loses the protected absolute
+	// target. Keep that native reading only when the POSIX spelling is
+	// drive-relative: an escaped POSIX spelling that is itself absolute
+	// may name a different protected file and must keep its reading.
+	if runtime.GOOS == "windows" && actionWindowsHome(home) {
+		if native, static := nativeWindowsStaticWord(word.Parts); static && len(native) >= 3 &&
+			((native[0] >= 'A' && native[0] <= 'Z') || (native[0] >= 'a' && native[0] <= 'z')) &&
+			native[1] == ':' && native[2] == '\\' && !filepath.IsAbs(value) {
+			value = native
+		}
+	}
 	if actionWordTildePrefix(word) {
 		// A preceding HOME assignment changes how the shell expands ~/.
 		// The active user's home remains the protection root, but the

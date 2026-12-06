@@ -91,6 +91,17 @@ var shippedToolCallRegexIDs = map[string]bool{
 	"PAGE-SCRIPT-SESSION-EGRESS": true,
 }
 
+// These shipped Windows rules have a never-matching regex because their
+// action-fact checks supply the block. An operator rule that reuses an ID
+// with a real regex still needs the customer fallback warning.
+var shippedWindowsActionFallbackIDs = map[string]bool{
+	"persistence.windows_autostart_registry_write": true,
+	"tamper.windows_security_control_weaken":       true,
+	"tamper.windows_event_log_clear":               true,
+	"credential.windows_credential_store_copy":     true,
+	"credential.windows_attack_tool_run":           true,
+}
+
 type rulePackWireDiagnostic struct {
 	Path   string `json:"path"`
 	Code   string `json:"code"`
@@ -295,7 +306,8 @@ func rulePackDetectionOnlyWarnings(rp *guardrail.RulePack) (warnings []string, n
 				continue
 			}
 			id := safeRulePackWireText(rule.ID, 64, "(unsafe rule id)")
-			if shippedToolCallRegexIDs[rule.ID] {
+			if shippedToolCallRegexIDs[rule.ID] ||
+				shippedWindowsActionFallbackIDs[rule.ID] && rule.Pattern == "a^" {
 				shippedIDs = append(shippedIDs, id)
 			} else {
 				customerIDs = append(customerIDs, id)

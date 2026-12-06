@@ -345,7 +345,9 @@ func readShieldFile(t *testing.T, name string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(src)
+	// The native Windows test checkout can use CRLF. The header's C layout
+	// declarations and assertions are the same after newline normalization.
+	return strings.ReplaceAll(string(src), "\r\n", "\n")
 }
 
 // The decoder reads every field of the shield's event key and value at the
