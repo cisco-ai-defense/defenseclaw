@@ -39,4 +39,21 @@ func TestCredentialCopySlotOnProxyMergeStaysUnique(t *testing.T) {
 	if got := mergeBoundedFindings(joined, []RuleFinding{otherProfile}); len(got) != 2 {
 		t.Errorf("a distinct profile was removed: %+v", got)
 	}
+	strong := RuleFinding{RuleID: rule, Severity: "CRITICAL"}
+	strong.proof = newFindingProof(findingProofResolvedTarget, rule, true)
+	for _, reverse := range []bool{false, true} {
+		var got []RuleFinding
+		if reverse {
+			got = mergeBoundedFindings([]RuleFinding{strong}, joined)
+		} else {
+			got = mergeBoundedFindings(joined, []RuleFinding{strong})
+		}
+		if len(got) != 2 {
+			t.Errorf("reverse=%v: an equally ranked stronger proof was removed: %+v", reverse, got)
+		}
+	}
+	got := mergeBoundedFindings([]RuleFinding{joined[0], localRead}, joined)
+	if len(got) != 1 || !got[0].legacyCopySlot {
+		t.Errorf("a second copy slot was emitted: %+v", got)
+	}
 }
