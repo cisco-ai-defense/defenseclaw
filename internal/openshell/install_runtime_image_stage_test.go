@@ -33,10 +33,10 @@ func TestFailedUpgradeRestoresStagedImagesOnlyWhenOldCLIStillRuns(t *testing.T) 
 	}
 	for _, tc := range []struct {
 		name, version, candidate string
-		wantUndo                 bool
+		wantUndo, wantCommit     bool
 	}{
 		{name: "old CLI remains", version: "0.1.5", wantUndo: true},
-		{name: "new CLI installed before failure", version: "0.1.9"},
+		{name: "new CLI installed before failure", version: "0.1.9", wantCommit: true},
 		{name: "unrelated newer CLI candidate", version: "0.1.5", candidate: "0.1.9", wantUndo: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -44,7 +44,7 @@ func TestFailedUpgradeRestoresStagedImagesOnlyWhenOldCLIStillRuns(t *testing.T) 
 			if err := os.WriteFile(binary, []byte("#!/bin/sh\necho openshell "+tc.version+"\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			undos := 0
+			undos, commits := 0, 0
 			var candidates []string
 			if tc.candidate != "" {
 				other := filepath.Join(t.TempDir(), "other-openshell")
@@ -60,7 +60,8 @@ func TestFailedUpgradeRestoresStagedImagesOnlyWhenOldCLIStillRuns(t *testing.T) 
 				LookPath: func(string) (string, error) {
 					return binary, nil
 				},
-				undoRuntimeImages: func(context.Context) error { undos++; return nil },
+				undoRuntimeImages:   func(context.Context) error { undos++; return nil },
+				CommitRuntimeImages: func(context.Context, Version) error { commits++; return nil },
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
@@ -70,6 +71,9 @@ func TestFailedUpgradeRestoresStagedImagesOnlyWhenOldCLIStillRuns(t *testing.T) 
 			}
 			if (undos == 1) != tc.wantUndo {
 				t.Fatalf("restore called %d times, want %t", undos, tc.wantUndo)
+			}
+			if (commits == 1) != tc.wantCommit {
+				t.Fatalf("commit called %d times, want %t", commits, tc.wantCommit)
 			}
 		})
 	}

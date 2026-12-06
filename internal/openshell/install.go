@@ -253,7 +253,14 @@ type Installer struct {
 	// before the installer's restart. It returns an undo for a failed install
 	// that left the old CLI in place. The lifecycle lock is held by Install.
 	StageRuntimeImages func(ctx context.Context, release Version, state *GatewayConfigState) (undo func(context.Context) error, err error)
-	undoRuntimeImages  func(context.Context) error
+	// CommitRuntimeImages retires the rollback record only after the target
+	// CLI and gateway have been verified as healthy.
+	CommitRuntimeImages func(ctx context.Context, release Version) error
+	undoRuntimeImages   func(context.Context) error
+	// UpgradeFromVersion is the installed CLI version observed before the
+	// upgrade. A staged-image callback can distinguish an interrupted stage
+	// from a marker left behind after a completed earlier release.
+	UpgradeFromVersion Version
 	// CountMicroVMs counts the MicroVMs that run as this account, which
 	// PrepareUpgrade's default trusts only when it cannot read the
 	// gateway's sandboxes (default CountMicroVMs with Runner).
@@ -445,6 +452,7 @@ func (i *Installer) Upgrade(ctx context.Context) (*InstallResult, error) {
 func (i *Installer) install(ctx context.Context, upgrade bool) (_ *InstallResult, retErr error) {
 	i.defaults()
 	i.undoRuntimeImages = nil
+	i.UpgradeFromVersion = Version{}
 	if err := CheckPlatform(i.GOOS); err != nil {
 		return nil, err
 	}
@@ -455,6 +463,9 @@ func (i *Installer) install(ctx context.Context, upgrade bool) (_ *InstallResult
 		return nil, fmt.Errorf("openshell: installer URL must be https, got %q", i.URL)
 	}
 	existing := i.findExisting(ctx)
+	if existing != nil {
+		i.UpgradeFromVersion = existing.Version
+	}
 	ownBrew := i.adoptBrewOfCLI(existing)
 	plan := &InstallPlan{Release: i.Release, URL: i.URL, SHA256: i.SHA256, Existing: existing, GOOS: i.GOOS, ConfigDir: i.configDir()}
 	target, targetErr := ParseVersion(i.Release)
@@ -639,6 +650,11 @@ func (i *Installer) install(ctx context.Context, upgrade bool) (_ *InstallResult
 			if i.VerifyGateway(probeCtx) == nil {
 				after, err := i.installedCLI(ctx)
 				if err == nil && (!upgrading || after.Version.Compare(target) >= 0) {
+					if upgrading {
+						if err := i.commitRuntimeImages(ctx, target); err != nil {
+							return nil, err
+						}
+					}
 					return &InstallResult{Plan: plan, Installed: true, CLIVersion: after.Version}, nil
 				}
 			}
@@ -674,7 +690,24 @@ func (i *Installer) install(ctx context.Context, upgrade bool) (_ *InstallResult
 	if err := i.VerifyGateway(ctx); err != nil {
 		return nil, fmt.Errorf("openshell: %s installed but the gateway is not healthy: %w", after.Version, err)
 	}
+	if upgrading {
+		if err := i.commitRuntimeImages(ctx, target); err != nil {
+			return nil, err
+		}
+	}
 	return &InstallResult{Plan: plan, Installed: true, CLIVersion: after.Version}, nil
+}
+
+func (i *Installer) commitRuntimeImages(ctx context.Context, target Version) error {
+	if i.CommitRuntimeImages == nil {
+		return nil
+	}
+	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := i.CommitRuntimeImages(commitCtx, target); err != nil {
+		return fmt.Errorf("openshell: record completed runtime image upgrade: %w", err)
+	}
+	return nil
 }
 
 func (i *Installer) restoreRuntimeImagesIfOld(ctx context.Context, target Version, cause error) error {
@@ -696,6 +729,9 @@ func (i *Installer) restoreRuntimeImagesIfOld(ctx context.Context, target Versio
 			continue
 		}
 		if found.Version.Compare(target) >= 0 {
+			if err := i.commitRuntimeImages(checkCtx, target); err != nil {
+				return fmt.Errorf("%w; %v", cause, err)
+			}
 			return cause
 		}
 		knownOld = true

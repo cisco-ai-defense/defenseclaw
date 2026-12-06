@@ -27,6 +27,22 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/openshell"
 )
 
+func runtimeStateForSettings(t *testing.T, settings openshell.DockerImageSettings) *openshell.GatewayConfigState {
+	t.Helper()
+	dir := t.TempDir()
+	toml := "[openshell.gateway]\ncompute_driver = \"docker\"\n[openshell.drivers.docker]\n" +
+		"default_image = \"" + settings.DefaultImage + "\"\nsupervisor_image = \"" + settings.SupervisorImage + "\"\n" +
+		"sandbox_runtime_image = \"" + settings.SandboxRuntimeImage + "\"\nimage_pull_policy = \"" + settings.ImagePullPolicy + "\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "gateway.toml"), []byte(toml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := (&openshell.GatewayConfigurator{Dir: dir, GOOS: "linux"}).Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
 func TestChangedRuntimeStageRetryRestoresOriginalGatewayRefs(t *testing.T) {
 	ta := newTestApp(t, "")
 	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.first/openshell"
@@ -42,17 +58,7 @@ func TestChangedRuntimeStageRetryRestoresOriginalGatewayRefs(t *testing.T) {
 		t.Fatalf("first stage: undo %t, plans %d, err %v", firstUndo != nil, len(ta.gateway.planned), err)
 	}
 	first := *ta.gateway.planned[0].DockerImages
-	dir := t.TempDir()
-	toml := "[openshell.gateway]\ncompute_driver = \"docker\"\n[openshell.drivers.docker]\n" +
-		"default_image = \"" + first.DefaultImage + "\"\nsupervisor_image = \"" + first.SupervisorImage + "\"\n" +
-		"sandbox_runtime_image = \"" + first.SandboxRuntimeImage + "\"\nimage_pull_policy = \"if_not_present\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "gateway.toml"), []byte(toml), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	retryState, err := (&openshell.GatewayConfigurator{Dir: dir, GOOS: "linux"}).Read()
-	if err != nil {
-		t.Fatal(err)
-	}
+	retryState := runtimeStateForSettings(t, first)
 	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.second/openshell"
 	retryUndo, err := installer.StageRuntimeImages(context.Background(), target, retryState)
 	if err != nil || retryUndo == nil || len(ta.gateway.planned) != 2 {
@@ -67,5 +73,83 @@ func TestChangedRuntimeStageRetryRestoresOriginalGatewayRefs(t *testing.T) {
 	}
 	if n := len(ta.gateway.planned); n != 3 || ta.gateway.planned[n-1].DockerImages == nil || *ta.gateway.planned[n-1].DockerImages != (openshell.DockerImageSettings{}) {
 		t.Fatalf("changed retry restored the first target rather than original refs: %+v", ta.gateway.planned)
+	}
+}
+
+func TestCommittedRuntimeStageStartsNextUpgradeFromCurrentRefs(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.first/openshell"
+	ta.Cfg.OpenShell.Image.PullPolicy = "if_not_present"
+	ta.gateway.state.ComputeDriver = openshell.DriverDocker
+	installer := ta.defaultInstaller(nil).(*openshell.Installer)
+	firstTarget, err := openshell.ParseVersion("0.1.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installer.StageRuntimeImages(context.Background(), firstTarget, &ta.gateway.state); err != nil {
+		t.Fatal(err)
+	}
+	first := *ta.gateway.planned[0].DockerImages
+	state := runtimeStateForSettings(t, first)
+	ta.gateway.state = *state
+	if err := installer.CommitRuntimeImages(context.Background(), firstTarget); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := ta.loadReceipt()
+	if err != nil || receipt.ImageUpgradeTarget != "" || receipt.ImageUpgradeRefs != nil || receipt.ImageUpgradeFrom != nil {
+		t.Fatalf("committed upgrade left rollback marker: %+v, %v", receipt, err)
+	}
+	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.second/openshell"
+	secondTarget, err := openshell.ParseVersion("0.1.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	undo, err := installer.StageRuntimeImages(context.Background(), secondTarget, state)
+	if err != nil || undo == nil {
+		t.Fatalf("next stage: undo %t, err %v", undo != nil, err)
+	}
+	receipt, err = ta.loadReceipt()
+	if err != nil || receipt.ImageUpgradeFrom == nil || *receipt.ImageUpgradeFrom != first {
+		t.Fatalf("next upgrade restore point = %+v, want current refs %+v: %v", receipt, first, err)
+	}
+	if err := undo(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(ta.gateway.planned); n != 3 || ta.gateway.planned[n-1].DockerImages == nil || *ta.gateway.planned[n-1].DockerImages != first {
+		t.Fatalf("next upgrade restored older refs: %+v", ta.gateway.planned)
+	}
+}
+
+func TestOldCompletedMarkerCannotBecomeNextUpgradeRestorePoint(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.first/openshell"
+	ta.Cfg.OpenShell.Image.PullPolicy = "if_not_present"
+	ta.gateway.state.ComputeDriver = openshell.DriverDocker
+	installer := ta.defaultInstaller(nil).(*openshell.Installer)
+	firstTarget, err := openshell.ParseVersion("0.1.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installer.StageRuntimeImages(context.Background(), firstTarget, &ta.gateway.state); err != nil {
+		t.Fatal(err)
+	}
+	first := *ta.gateway.planned[0].DockerImages
+	state := runtimeStateForSettings(t, first)
+	// The CLI has committed the first release, but the receipt write was
+	// interrupted. The next upgrade must treat its current refs as the old
+	// state, even while the old marker is still on disk.
+	installer.UpgradeFromVersion = firstTarget
+	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.second/openshell"
+	secondTarget, err := openshell.ParseVersion("0.1.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	undo, err := installer.StageRuntimeImages(context.Background(), secondTarget, state)
+	if err != nil || undo == nil {
+		t.Fatalf("next stage: undo %t, err %v", undo != nil, err)
+	}
+	receipt, err := ta.loadReceipt()
+	if err != nil || receipt.ImageUpgradeFrom == nil || *receipt.ImageUpgradeFrom != first {
+		t.Fatalf("next upgrade used the older release as restore point: %+v, %v", receipt, err)
 	}
 }

@@ -454,6 +454,25 @@ func TestInstallUpgradesInPlace(t *testing.T) {
 	})
 }
 
+func TestUpgradeCommitsRuntimeImagesAfterHealthyGateway(t *testing.T) {
+	f := newInstallFixture(t, fakeScript, "openshell 0.1.1", "openshell "+openshell.InstallerVersion)
+	f.inst.Release = openshell.InstallerTag
+	commits := 0
+	f.inst.CommitRuntimeImages = func(_ context.Context, target openshell.Version) error {
+		commits++
+		if target.String() != openshell.InstallerVersion {
+			t.Fatalf("committed release = %s", target)
+		}
+		return nil
+	}
+	if _, err := f.inst.Upgrade(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if commits != 1 {
+		t.Fatalf("healthy upgrade committed runtime images %d times, want once", commits)
+	}
+}
+
 // TestUpgradeHoldsTheLifecycleLock: NVIDIA's script restarts the gateway
 // minutes after PrepareUpgrade's check, and a sandbox DefenseClaw started
 // meanwhile was stopped by that restart without a flush. The upgrade now

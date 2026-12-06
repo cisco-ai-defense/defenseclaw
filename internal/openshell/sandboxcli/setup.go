@@ -112,13 +112,19 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 			alreadyStaged := before == desired && receipt.ImageUpgradeTarget == release.String() && receipt.ImageUpgradeRefs != nil && *receipt.ImageUpgradeRefs == desired
 			restoreFrom := before
 			if receipt.ImageUpgradeTarget != "" && receipt.ImageUpgradeRefs != nil && *receipt.ImageUpgradeRefs == before {
-				if receipt.ImageUpgradeFrom == nil {
-					return nil, errors.New("the previous gateway image refs were not saved; inspect the OpenShell gateway configuration before retrying the upgrade")
+				markerRelease, err := openshell.ParseVersion(receipt.ImageUpgradeTarget)
+				if err != nil {
+					return nil, fmt.Errorf("the staged gateway image target is invalid: %w", err)
 				}
-				// A crashed first attempt may have left target refs in the old
-				// gateway. Re-staging different refs must still restore its
-				// original state if this attempt fails.
-				restoreFrom = *receipt.ImageUpgradeFrom
+				if installer.UpgradeFromVersion == (openshell.Version{}) || installer.UpgradeFromVersion.Compare(markerRelease) < 0 {
+					if receipt.ImageUpgradeFrom == nil {
+						return nil, errors.New("the previous gateway image refs were not saved; inspect the OpenShell gateway configuration before retrying the upgrade")
+					}
+					// A crashed first attempt may have left target refs in the old
+					// gateway. Re-staging different refs must still restore its
+					// original state if this attempt fails.
+					restoreFrom = *receipt.ImageUpgradeFrom
+				}
 			}
 			undoFor := func(previous openshell.DockerImageSettings) func(context.Context) error {
 				return func(undoCtx context.Context) error {
@@ -180,6 +186,27 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 				return undo, fmt.Errorf("stage the target-release gateway images: %w", err)
 			}
 			return undo, nil
+		}
+		installer.CommitRuntimeImages = func(_ context.Context, release openshell.Version) error {
+			receipt, err := a.loadReceipt()
+			if err != nil {
+				return err
+			}
+			if receipt.ImageUpgradeTarget != release.String() {
+				return nil
+			}
+			if receipt.ImageUpgradeRefs == nil || a.Gateway == nil {
+				return errors.New("the completed OpenShell upgrade has no staged gateway image record")
+			}
+			state, err := a.Gateway.State()
+			if err != nil {
+				return fmt.Errorf("read the upgraded gateway image refs: %w", err)
+			}
+			if *receipt.ImageUpgradeRefs != state.DockerImageSettings() {
+				return errors.New("the upgraded gateway image refs differ from those staged before the restart")
+			}
+			receipt.ImageUpgradeTarget, receipt.ImageUpgradeRefs, receipt.ImageUpgradeFrom = "", nil, nil
+			return a.saveReceipt(receipt)
 		}
 	}
 	return installer
