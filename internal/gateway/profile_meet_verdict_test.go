@@ -77,7 +77,7 @@ func TestProfileMeetPreservesObservedRawAction(t *testing.T) {
 	for _, connectorOnly := range []bool{false, true} {
 		a := config.GuardrailProfile{Mode: "action", BlockAt: "CRITICAL", AlertAt: "LOW"}
 		b := config.GuardrailProfile{Mode: "observe", BlockAt: "HIGH", AlertAt: "LOW",
-			Sandbox: &config.OpenShellAdminConfig{EgressBlock: []string{"observe.example"}}}
+			Sandbox: &config.SandboxAdminConfig{EgressBlock: []string{"observe.example"}}}
 		if connectorOnly {
 			b.Mode = "action"
 			b.Connectors = map[string]config.PerConnectorGuardrailConfig{"codex": {Mode: "observe"}}
