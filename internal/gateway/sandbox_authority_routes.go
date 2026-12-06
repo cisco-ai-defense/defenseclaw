@@ -578,6 +578,10 @@ func (a *APIServer) handleSandboxResolve(w http.ResponseWriter, r *http.Request)
 	// runtimes without openshell (E26): the caller's agents run on Agent
 	// Substrate, so no sandbox starts on this computer, whatever OpenShell
 	// could do here.
+	if floor.NoManagedRuntime() {
+		refuse(sandboxrelay.ReasonNotAllowed, sandboxapi.SandboxRunNoManagedRuntime(req.Harness, match.decision.Name), access)
+		return
+	}
 	if !floor.AllowsRuntime(config.SandboxRuntimeOpenShell) {
 		refuse(sandboxrelay.ReasonNotAllowed, sandboxapi.SandboxRunSubstrateOnly(req.Harness, match.decision.Name), access)
 		return

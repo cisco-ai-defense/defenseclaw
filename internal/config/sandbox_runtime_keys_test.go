@@ -27,6 +27,11 @@ import (
 )
 
 func TestSandboxAdminBoxRuntimeFloor(t *testing.T) {
+	if !(SandboxAdminConfig{Runtimes: []string{"box"}}).NoManagedRuntime() ||
+		(SandboxAdminConfig{Runtimes: []string{"box", "substrate"}}).NoManagedRuntime() ||
+		(SandboxAdminConfig{}).NoManagedRuntime() {
+		t.Fatal("managed runtime availability did not follow the effective runtime floor")
+	}
 	for _, runtimes := range [][]string{{"box"}, {"openshell", "box"}} {
 		admin := SandboxAdminConfig{Runtimes: runtimes}
 		if err := admin.validateRuntimeKeys("sandbox.admin"); err != nil {

@@ -51,3 +51,22 @@ func TestSandboxAuthoritySubstrateOnlyRefusesASandboxHere(t *testing.T) {
 		t.Fatalf("refusal lacks the launcher command: %q", body.Message)
 	}
 }
+
+func TestSandboxAuthorityBoxOnlyFloorRefusesWithoutLauncherHint(t *testing.T) {
+	f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
+	f.setGroups(sbxAlice, "dc-sbx-devs")
+	p := f.cfg.Guardrail.Profiles["engineering"]
+	p.Sandbox = &config.SandboxAdminConfig{RequiredFor: []string{"claudecode"}, Runtimes: []string{config.SandboxRuntimeBox}}
+	f.cfg.Guardrail.Profiles["engineering"] = p
+	rec := f.do(sbxAlice, http.MethodPost, sandboxrelay.PathPolicyResolve, claudeResolve(),
+		map[string]string{sandboxrelay.ConnectorHeader: "claudecode"})
+	var body struct {
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if rec.Code != http.StatusForbidden || errorReason(t, rec) != sandboxrelay.ReasonNotAllowed ||
+		body.Message != sandboxapi.SandboxRunNoManagedRuntime("claudecode", "engineering") ||
+		strings.Contains(body.Message, "defenseclaw substrate run") {
+		t.Fatalf("resolve under Box-only floor: status=%d message=%q", rec.Code, body.Message)
+	}
+}

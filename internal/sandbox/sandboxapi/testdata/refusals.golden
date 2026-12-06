@@ -58,6 +58,11 @@ Need an exception? Contact it-security@example.com
 == HostRunUnavailable
 Blocked by your organization's DefenseClaw policy: Claude Code must run in a sandbox, and sandboxes aren't available on this computer (OpenShell is not installed).
 Need an exception? Contact it-security@example.com (quote reason prerequisite_missing)
+== HostRunNoManagedRuntime
+Blocked by your organization's DefenseClaw policy: Claude Code can't run on this computer (profile engineering): no sandbox runtime available on this managed computer under your organization's policy.
+Need an exception? Contact your IT help desk
+== SandboxRunNoManagedRuntime
+Blocked by your organization's DefenseClaw policy: Claude Code can't run in a sandbox on this computer (profile engineering): no sandbox runtime available on this managed computer under your organization's policy.
 == HostRunUnavailable no reason
 Blocked by your organization's DefenseClaw policy: GitHub Copilot CLI must run in a sandbox, and sandboxes aren't available on this computer.
 Need an exception? Contact your IT help desk

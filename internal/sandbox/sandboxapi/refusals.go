@@ -216,6 +216,28 @@ func HostRunRefusedOn(conn, surface, profile, projectDir, requestAccess string) 
 // substrateRunCommand starts an agent in an Agent Substrate actor.
 const substrateRunCommand = "defenseclaw substrate run"
 
+// HostRunNoManagedRuntime refuses a required host run when none of the
+// organization's allowed runtimes can run on this managed computer.
+func HostRunNoManagedRuntime(conn, surface, profile, requestAccess string) string {
+	h := harnessFor(conn)
+	product := h.display
+	if where, embedded := refusalSurfaces[strings.ToLower(strings.TrimSpace(surface))]; embedded {
+		if p, ok := refusalProducts[strings.ToLower(strings.TrimSpace(conn))]; ok {
+			product = p
+		}
+		product += " " + where
+	}
+	return adminSentence() + product + " can't run on this computer" + profileNote(profile) +
+		": no sandbox runtime available on this managed computer under your organization's policy.\n" +
+		"Need an exception? Contact " + contact(requestAccess)
+}
+
+// SandboxRunNoManagedRuntime refuses a local sandbox for the same floor.
+func SandboxRunNoManagedRuntime(conn, profile string) string {
+	return adminSentence() + harnessFor(conn).display + " can't run in a sandbox on this computer" + profileNote(profile) +
+		": no sandbox runtime available on this managed computer under your organization's policy."
+}
+
 // HostRunRefusedSubstrate is the hook refusal of a host run of conn that
 // must run in a sandbox where the caller's floor allows only Agent
 // Substrate (runtimes: [substrate], E26): it points to the launcher, which

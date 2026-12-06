@@ -286,6 +286,13 @@ func (a SandboxAdminConfig) SubstrateOnly() bool {
 	return a.Runtimes != nil && !a.AllowsRuntime(SandboxRuntimeOpenShell) && a.AllowsRuntime(SandboxRuntimeSubstrate)
 }
 
+// NoManagedRuntime reports a floor that offers no runtime for an agent on
+// this managed computer. Box is a local preview backend, not a managed host
+// runtime; Agent Substrate is the only other route for a required agent.
+func (a SandboxAdminConfig) NoManagedRuntime() bool {
+	return a.Runtimes != nil && !a.AllowsRuntime(SandboxRuntimeOpenShell) && !a.AllowsRuntime(SandboxRuntimeSubstrate)
+}
+
 // EffectiveSandboxClass is the stronger of the floor's sandbox_class and
 // def (the cluster's substrate.default_sandbox_class): a profile requires
 // an isolation class (D7), it never weakens the cluster's.

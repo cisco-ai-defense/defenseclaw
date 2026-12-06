@@ -45,6 +45,8 @@ func TestRefusalMessagesGolden(t *testing.T) {
 		{"HostRunRefusedOn desktop, relative project", sandboxapi.HostRunRefusedOn("cursor", "desktop", "", "src/api", "")},
 		{"HostRunRefusedOn extension, no product", sandboxapi.HostRunRefusedOn("opencode", "extension", "contractors", "/srv", "it-security@example.com")},
 		{"HostRunUnavailable", sandboxapi.HostRunUnavailable("claudecode", "OpenShell is not installed", "prerequisite_missing", "it-security@example.com")},
+		{"HostRunNoManagedRuntime", sandboxapi.HostRunNoManagedRuntime("claudecode", "", "engineering", "")},
+		{"SandboxRunNoManagedRuntime", sandboxapi.SandboxRunNoManagedRuntime("claudecode", "engineering")},
 		{"HostRunUnavailable no reason", sandboxapi.HostRunUnavailable("copilot", "", "", "")},
 		{"HostRunUnavailable kvm group", sandboxapi.HostRunUnavailable("claudecode", "your account isn't in the kvm group that can use /dev/kvm", "no_kvm_group", "it-security@example.com")},
 		{"HostRunUnavailable reason with a period, bad code", sandboxapi.HostRunUnavailable("codex", "this computer has no KVM.", "No KVM!", "")},

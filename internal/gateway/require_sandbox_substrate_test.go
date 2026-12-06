@@ -80,6 +80,28 @@ func TestRequireSandboxMixedBoxSubstrateNeverAlertsAHostRun(t *testing.T) {
 	}
 }
 
+func TestRequireSandboxBoxOnlyFloorNeverAlertsManagedHostRun(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesMissing)
+	for _, when := range []string{config.OpenShellWhenUnavailableAlert, config.OpenShellWhenUnavailableRefuse} {
+		for _, hook := range requireSandboxHooks {
+			t.Run(when+"/"+hook.connector, func(t *testing.T) {
+				api, store := requireSandboxTestAPI(t, "", hook.connector)
+				api.scannerCfg.Sandbox.Admin.Runtimes = []string{config.SandboxRuntimeBox}
+				api.scannerCfg.Sandbox.Admin.WhenUnavailable = when
+				out := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
+				reason, _ := out["reason"].(string)
+				if out["action"] != "block" || !strings.Contains(reason, "no sandbox runtime available on this managed computer") ||
+					strings.Contains(reason, "defenseclaw substrate run") || strings.Contains(reason, "defenseclaw sandbox run") {
+					t.Fatalf("unavailable Box-only floor did not refuse the host run correctly: action=%v reason=%q", out["action"], reason)
+				}
+				if got := requireSandboxAuditOutcome(t, store); got != requireSandboxRefused {
+					t.Fatalf("audit require_sandbox = %q, want %q", got, requireSandboxRefused)
+				}
+			})
+		}
+	}
+}
+
 // runtimes: [openshell, substrate] keeps the OpenShell refusal.
 func TestRequireSandboxBothRuntimesKeepsTheSandboxCommand(t *testing.T) {
 	useSandboxAvailability(t, sandboxDevicesUsable)
