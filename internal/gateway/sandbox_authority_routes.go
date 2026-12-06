@@ -575,14 +575,13 @@ func (a *APIServer) handleSandboxResolve(w http.ResponseWriter, r *http.Request)
 		refuse(sandboxrelay.ReasonDaemonOutdated, sandboxTextDaemonOutdated, access)
 		return
 	}
-	// runtimes without openshell (E26): the caller's agents run on Agent
-	// Substrate, so no sandbox starts on this computer, whatever OpenShell
-	// could do here.
+	// A floor without a managed runtime cannot start a sandbox here.
 	if floor.NoManagedRuntime() {
 		refuse(sandboxrelay.ReasonNotAllowed, sandboxapi.SandboxRunNoManagedRuntime(req.Harness, match.decision.Name), access)
 		return
 	}
 	if !floor.AllowsRuntime(config.SandboxRuntimeOpenShell) {
+		// Agent Substrate is allowed, so the launcher runs the agent there.
 		refuse(sandboxrelay.ReasonNotAllowed, sandboxapi.SandboxRunSubstrateOnly(req.Harness, match.decision.Name), access)
 		return
 	}

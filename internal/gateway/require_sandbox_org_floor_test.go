@@ -35,9 +35,21 @@ func TestRequireSandboxRefusalDoesNotBlameAProfileWithoutARule(t *testing.T) {
 		t.Fatal("profiles did not load")
 	}
 	project := requireSandboxProject(t)
-	out := postRequireSandboxHook(t, api, requireSandboxHooks[0], project, nil, nil)
-	want := sandboxapi.HostRunRefused("claudecode", "", project, "it-security@example.com")
-	if out["reason"] != want {
-		t.Fatalf("reason = %v, want %q (no profile named)", out["reason"], want)
+	for _, tc := range []struct {
+		name     string
+		runtimes []string
+		want     string
+	}{
+		{"openshell", []string{config.SandboxRuntimeOpenShell}, sandboxapi.HostRunRefused("claudecode", "", project, "it-security@example.com")},
+		{"box", []string{config.SandboxRuntimeBox}, sandboxapi.HostRunNoManagedRuntime("claudecode", "", "", "it-security@example.com")},
+		{"substrate", []string{config.SandboxRuntimeSubstrate}, sandboxapi.HostRunRefusedSubstrate("claudecode", "", "", "it-security@example.com")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api.scannerCfg.Sandbox.Admin.Runtimes = tc.runtimes
+			out := postRequireSandboxHook(t, api, requireSandboxHooks[0], project, nil, nil)
+			if out["reason"] != tc.want {
+				t.Fatalf("reason = %v, want %q (no profile named)", out["reason"], tc.want)
+			}
+		})
 	}
 }

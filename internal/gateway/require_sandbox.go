@@ -412,16 +412,17 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 		}
 		return message
 	}
+	ruleProfile := requiredByProfile(cfg, profile, connectorName)
 	if floor.NoManagedRuntime() {
 		return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
-			Message: word(sandboxapi.HostRunNoManagedRuntime(connectorName, surface, profile, floor.RequestAccess))}
+			Message: word(sandboxapi.HostRunNoManagedRuntime(connectorName, surface, ruleProfile, floor.RequestAccess))}
 	}
 	// With no OpenShell but Substrate allowed, the agent runs in an Agent
 	// Substrate actor started by the launcher. Whether OpenShell could run here
 	// does not matter, so the refusal points to `defenseclaw substrate run`.
 	if floor.SubstrateOnly() {
 		return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
-			Message: word(sandboxapi.HostRunRefusedSubstrate(connectorName, surface, profile, floor.RequestAccess))}
+			Message: word(sandboxapi.HostRunRefusedSubstrate(connectorName, surface, ruleProfile, floor.RequestAccess))}
 	}
 	uid, known := requestPeerUID(ctx)
 	if avail := defaultSandboxAvailability.check(cfg, uid, known, floor); !avail.Available {
@@ -432,7 +433,7 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 			Message: word(sandboxapi.HostRunUnavailable(connectorName, avail.Why, avail.Code, floor.RequestAccess))}
 	}
 	return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
-		Message: word(sandboxapi.HostRunRefusedOn(connectorName, surface, requiredByProfile(cfg, profile, connectorName), cwd, floor.RequestAccess))}
+		Message: word(sandboxapi.HostRunRefusedOn(connectorName, surface, ruleProfile, cwd, floor.RequestAccess))}
 }
 
 // requiredByProfile is profile when the profile's own sandbox section lists

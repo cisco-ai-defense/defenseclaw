@@ -61,6 +61,12 @@ Need an exception? Contact it-security@example.com (quote reason prerequisite_mi
 == HostRunNoManagedRuntime
 Blocked by your organization's DefenseClaw policy: Claude Code can't run on this computer (profile engineering): no sandbox runtime available on this managed computer under your organization's policy.
 Need an exception? Contact your IT help desk
+== HostRunNoManagedRuntime desktop
+Blocked by your organization's DefenseClaw policy: Cursor desktop app can't run on this computer: no sandbox runtime available on this managed computer under your organization's policy.
+Need an exception? Contact your IT help desk
+== HostRunNoManagedRuntime extension
+Blocked by your organization's DefenseClaw policy: GitHub Copilot IDE extension can't run on this computer: no sandbox runtime available on this managed computer under your organization's policy.
+Need an exception? Contact your IT help desk
 == SandboxRunNoManagedRuntime
 Blocked by your organization's DefenseClaw policy: Claude Code can't run in a sandbox on this computer (profile engineering): no sandbox runtime available on this managed computer under your organization's policy.
 == HostRunUnavailable no reason

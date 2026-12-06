@@ -1413,7 +1413,7 @@ type ManagedExplain struct {
 	// WhenUnavailable is refuse or alert.
 	RequiredFor     []string `json:"required_for,omitempty"`
 	WhenUnavailable string   `json:"when_unavailable,omitempty"`
-	// Runtimes is the floor's runtimes, unset when it allows both:
+	// Runtimes is the floor's runtimes, unset when it allows every runtime:
 	// [substrate] runs the required agents on Agent Substrate
 	// (`defenseclaw substrate run`), never on this computer.
 	Runtimes []string `json:"runtimes,omitempty"`
