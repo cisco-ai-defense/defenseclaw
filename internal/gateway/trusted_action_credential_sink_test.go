@@ -624,6 +624,224 @@ func TestOpenCodeReviewedPatchExtensionsStillBlockCredentialWrite(t *testing.T) 
 	}
 }
 
+func TestConnectorPatchPinnedGrammarTable(t *testing.T) {
+	const begin = "*** Begin Patch\n"
+	const end = "*** End Patch"
+	for _, row := range []struct {
+		name, body string
+		accept     bool
+	}{
+		{"environment-id", "*** Environment ID: env-1\n*** Add File: /work/a.env\n+x\n", true},
+		{"empty-environment-id", "*** Environment ID: \n*** Add File: /work/a.env\n+x\n", false},
+		{"add", "  *** Add File: /work/a.env  \n+x\n", true},
+		{"add-minus", "*** Add File: /work/a.env\n-x\n", false},
+		{"delete", "*** Delete File: /work/a.env\n", true},
+		{"delete-body", "*** Delete File: /work/a.env\n+x\n", false},
+		{"update-no-marker", "*** Update File: /work/a.env\n+x\n", true},
+		{"update-empty", "*** Update File: /work/a.env\n@@\n", false},
+		{"update-move", "*** Update File: /work/a.env\n*** Move to: /work/b.env\n@@\n-x\n+y\n", true},
+		{"update-late-move", "*** Update File: /work/a.env\n@@\n-x\n+y\n*** Move to: /work/b.env\n", false},
+		{"update-eof-resume", "*** Update File: /work/a.env\n@@\n+x\n*** End of File\n@@\n+y\n", true},
+		{"update-eof-unmarked-resume", "*** Update File: /work/a.env\n@@\n+x\n*** End of File\n+y\n", false},
+		{"update-leading-eof", "*** Update File: /work/a.env\n*** End of File\n@@\n+x\n", true},
+		{"bom-file-header", "\uFEFF*** Add File: /work/a.env\n+x\n", true},
+		{"nbsp-eof-and-marker", "*** Update File: /work/a.env\n@@\n+x\n*** End of File\u00a0\n@@\u00a0\n+y\n", true},
+		{"update-eof-padded-next-header", "*** Update File: /work/a.env\n@@\n+x\n*** End of File\n  *** Add File: /work/b.env\n+y\n", false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			_, got := readConnectorPatch(begin + row.body + end)
+			if got != row.accept {
+				t.Fatalf("accepted=%v, want %v", got, row.accept)
+			}
+		})
+	}
+	for _, row := range []struct {
+		name, text string
+		accept     bool
+	}{
+		{"bare-heredoc", "<<PATCH\n" + begin + "*** Add File: /work/a.env\n+x\n" + end + "\nPATCH", true},
+		{"quoted-heredoc", "cat <<'PATCH'\n" + begin + "*** Add File: /work/a.env\n+x\n" + end + "\nPATCH", true},
+		{"cat-newline-heredoc", "cat\n<<PATCH\n" + begin + "*** Add File: /work/a.env\n+x\n" + end + "\nPATCH", true},
+		{"indented-heredoc-end", "cat <<'PATCH'\n" + begin + "*** Add File: /work/a.env\n+x\n" + end + "\n PATCH", false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			_, got := readConnectorPatch(row.text)
+			if got != row.accept {
+				t.Fatalf("accepted=%v, want %v", got, row.accept)
+			}
+		})
+	}
+}
+
+func TestConnectorPatchUnreadGrammarTakesUnknownTier(t *testing.T) {
+	patch := "*** Begin Patch\n*** Add File: /work/deploy.env\n-x\n+AWS_SECRET_ACCESS_KEY=" +
+		awsRandomSecretValue + "\n*** End Patch"
+	for _, connector := range []string{"opencode", "copilot"} {
+		t.Run(connector, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]any{"patchText": patch})
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "patch", Args: raw}, LegacyText: string(raw),
+				Connector: connector, ActionMode: true, EnforcementCapable: true,
+			})
+			seen := false
+			for _, finding := range findings {
+				if finding.RuleID == evaluationLimitRuleID && strings.Contains(finding.Evidence, "patch grammar is unmodeled") {
+					seen = true
+				}
+			}
+			if !seen {
+				t.Fatalf("missing unknown-tier patch reading: %v", FindingStrings(findings))
+			}
+			for _, row := range []struct {
+				strict bool
+				want   string
+			}{{false, guardrailActionAlert}, {true, guardrailActionBlock}} {
+				got := guardrailActionForProfile(findings, false, func() bool { return row.strict }, boundedTestActionFor)
+				if got != row.want {
+					t.Errorf("strict=%v action=%s, want %s", row.strict, got, row.want)
+				}
+			}
+		})
+	}
+}
+
+func TestConnectorPatchSeparateKeyArmorChunksStayUnknown(t *testing.T) {
+	patch := "*** Begin Patch\n*** Update File: /work/deploy.pem\n@@\n -----BEGIN RSA PRIVATE KEY-----\n+body\n@@\n -----END RSA PRIVATE KEY-----\n*** End Patch"
+	reading, accepted := readConnectorPatch(patch)
+	if !accepted || !reading.unmodeledContent || len(reading.files) != 2 {
+		t.Fatalf("separate key chunks: accepted=%v unknown=%v chunks=%d", accepted, reading.unmodeledContent, len(reading.files))
+	}
+	for _, connector := range []string{"opencode", "copilot"} {
+		raw, err := json.Marshal(map[string]any{"patchText": patch})
+		if err != nil {
+			t.Fatal(err)
+		}
+		findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+			Input: actionfacts.Input{Tool: "patch", Args: raw}, LegacyText: string(raw),
+			Connector: connector, ActionMode: true, EnforcementCapable: true,
+		})
+		seen := false
+		for _, finding := range findings {
+			seen = seen || finding.RuleID == evaluationLimitRuleID &&
+				strings.Contains(finding.Evidence, "private key context spans update chunks")
+		}
+		if !seen {
+			t.Errorf("%s separate key chunks missing unknown-tier finding", connector)
+		}
+	}
+}
+
+func TestPinnedOpenCodePatchUsesVendorField(t *testing.T) {
+	secret := "*** Begin Patch\n*** Add File: /work/deploy.env\n+AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue + "\n*** End Patch"
+	benign := "*** Begin Patch\n*** Add File: /work/notes.txt\n+hello\n*** End Patch"
+	for _, row := range []struct {
+		name        string
+		fields      map[string]any
+		pinned      bool
+		wantBlock   bool
+		wantUnknown bool
+	}{
+		{"ignored-only", map[string]any{"command": secret}, true, false, true},
+		{"ignored-sibling", map[string]any{"patchText": benign, "patch": secret}, true, false, true},
+		{"primary-write", map[string]any{"patchText": secret, "patch": benign}, true, true, false},
+		{"unknown-version-all-candidates", map[string]any{"patchText": benign, "patch": secret}, false, true, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			raw, err := json.Marshal(row.fields)
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "patch", Args: raw}, LegacyText: string(raw),
+				Connector: "opencode", ActionMode: true, EnforcementCapable: true,
+				PinnedOpenCodePatch: row.pinned,
+			})
+			if got := credentialDispositionOf(findings) == credBlock; got != row.wantBlock {
+				t.Errorf("credential block=%v, want %v", got, row.wantBlock)
+			}
+			unknown := false
+			for _, finding := range findings {
+				unknown = unknown || finding.RuleID == evaluationLimitRuleID &&
+					strings.Contains(finding.Evidence, "pinned tool ignores credential-bearing sibling field")
+			}
+			if unknown != row.wantUnknown {
+				t.Errorf("ignored-field unknown=%v, want %v: %v", unknown, row.wantUnknown, FindingStrings(findings))
+			}
+			if row.wantUnknown {
+				for _, tier := range []struct {
+					strict bool
+					action string
+				}{{false, guardrailActionAlert}, {true, guardrailActionBlock}} {
+					got := guardrailActionForProfile(findings, false, func() bool { return tier.strict }, boundedTestActionFor)
+					if got != tier.action {
+						t.Errorf("strict=%v action=%s, want %s", tier.strict, got, tier.action)
+					}
+				}
+			}
+		})
+	}
+	for _, row := range []struct {
+		version string
+		pinned  bool
+	}{
+		{"2.0.0", true}, {"2.1.4", true}, {"2.2.7", true}, {"2.3.0", false}, {"", false},
+	} {
+		profile := connector.HookProfile{ContractID: "opencode-hooks-v2", NormalizedAgentVersion: row.version}
+		if got := pinnedOpenCodePatchProfile(profile); got != row.pinned {
+			t.Errorf("version %q pinned=%v, want %v", row.version, got, row.pinned)
+		}
+	}
+}
+
+func TestPatchRotatingPrivateKeyWithArmorAsContextBlocks(t *testing.T) {
+	oldKey := syntheticPrivateKeyPEM("RSA PRIVATE KEY")
+	newKey := strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n")
+	patch := func(oldText, newText string) string {
+		oldLines := strings.Split(oldText, "\n")
+		newLines := strings.Split(newText, "\n")
+		if len(oldLines) < 3 || len(newLines) < 3 ||
+			oldLines[0] != newLines[0] || oldLines[len(oldLines)-1] != newLines[len(newLines)-1] {
+			t.Fatal("private key fixture armor mismatch")
+		}
+		var body strings.Builder
+		body.WriteString("*** Begin Patch\n*** Update File: /work/deploy.pem\n@@\n " + oldLines[0] + "\n")
+		for _, line := range oldLines[1 : len(oldLines)-1] {
+			body.WriteString("-" + line + "\n")
+		}
+		for _, line := range newLines[1 : len(newLines)-1] {
+			body.WriteString("+" + line + "\n")
+		}
+		body.WriteString(" " + oldLines[len(oldLines)-1] + "\n*** End Patch")
+		return body.String()
+	}
+	for _, row := range []struct {
+		name, body string
+		wantBlock  bool
+	}{
+		{"rotated", patch(oldKey, newKey), true},
+		{"preserved", patch(oldKey, oldKey), false},
+	} {
+		for _, connector := range []string{"opencode", "copilot"} {
+			t.Run(row.name+"/"+connector, func(t *testing.T) {
+				raw, err := json.Marshal(map[string]any{"patchText": row.body})
+				if err != nil {
+					t.Fatal(err)
+				}
+				findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+					Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+					Connector: connector, ActionMode: true, EnforcementCapable: true,
+				})
+				if got := credentialDispositionOf(findings) == credBlock; got != row.wantBlock {
+					t.Fatalf("%s private key block = %v, want %v", row.name, got, row.wantBlock)
+				}
+			})
+		}
+	}
+}
+
 func TestPatchCredentialWriteWithUnrelatedAmbiguousField(t *testing.T) {
 	literal := "AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue
 	write := "*** Begin Patch\n*** Add File: /work/deploy.env\n+" + literal + "\n*** End Patch"

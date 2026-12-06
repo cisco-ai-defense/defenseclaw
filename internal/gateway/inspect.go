@@ -34,6 +34,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/audit"
@@ -1891,7 +1892,10 @@ func codeGuardScanPatch(rulesDir string, parsed map[string][]json.RawMessage, be
 	return out
 }
 
-type codeGuardPatchFile struct{ path, content, oldContent string }
+type codeGuardPatchFile struct {
+	path, content, oldContent string
+	moved                     bool
+}
 
 // codeGuardPatchFiles reads the files of every apply_patch envelope in text
 // (*** Add File / *** Update File, then a *** Move to: target) and the lines
@@ -2013,9 +2017,19 @@ func codeGuardPatchHeredocBody(text string) string {
 	if len(lines) < 4 {
 		return text
 	}
-	open := strings.TrimSpace(lines[0])
-	if strings.HasPrefix(open, "cat ") || strings.HasPrefix(open, "cat\t") {
-		open = strings.TrimSpace(open[3:])
+	opener := 0
+	open := connectorPatchTrim(lines[opener])
+	if open == "cat" {
+		for opener+1 < len(lines)-2 && connectorPatchTrim(lines[opener+1]) == "" {
+			opener++
+		}
+		opener++
+		open = connectorPatchTrim(lines[opener])
+	} else if strings.HasPrefix(open, "cat") && len(open) > 3 {
+		r, _ := utf8.DecodeRuneInString(open[3:])
+		if unicode.IsSpace(r) || r == '\uFEFF' {
+			open = connectorPatchTrim(open[3:])
+		}
 	}
 	if !strings.HasPrefix(open, "<<") {
 		return text
@@ -2041,10 +2055,10 @@ func codeGuardPatchHeredocBody(text string) string {
 		}
 		end++
 	}
-	if strings.TrimSpace(open[end:]) != "" || strings.TrimSpace(lines[len(lines)-1]) != delimiter {
+	if strings.TrimSpace(open[end:]) != "" || lines[len(lines)-1] != delimiter {
 		return text
 	}
-	return strings.Join(lines[1:len(lines)-1], "\n")
+	return strings.Join(lines[opener+1:len(lines)-1], "\n")
 }
 
 // decodeCodeGuardArgsObject preserves every field occurrence so proof-relevant

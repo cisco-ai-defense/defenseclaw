@@ -4435,6 +4435,7 @@ func (a *APIServer) inspectAgentHookToolCall(
 		Connector:               req.ConnectorName,
 		ActionMode:              sandboxHookMode(ctx, req.ConnectorName, a.agentHookMode(ctx, req.ConnectorName)) == "action",
 		PromptCanBlock:          hookProfilePromptCanBlock(profile),
+		PinnedOpenCodePatch:     pinnedOpenCodePatchProfile(profile),
 		sessionID:               req.SessionID,
 		CopilotSharedLocalFile:  copilotSharedLocalFileCall(ctx, req),
 		EnforcementCapable:      enforcementCapable,
@@ -4467,6 +4468,18 @@ func (a *APIServer) inspectAgentHookToolCall(
 func agentHookShellToolNamesNoShell(connectorName, actionTool string) bool {
 	return strings.EqualFold(strings.TrimSpace(connectorName), "antigravity") &&
 		strings.EqualFold(strings.TrimSpace(actionTool), "run_command")
+}
+
+// This range is the reviewed V2 patch contract. A missing or newer version
+// keeps the conservative all-candidate reading because its tool schema is
+// unpinned. The version comes from the hook contract, not tool arguments.
+func pinnedOpenCodePatchProfile(profile connector.HookProfile) bool {
+	if profile.ContractID != "opencode-hooks-v2" {
+		return false
+	}
+	version := profile.NormalizedAgentVersion
+	return strings.HasPrefix(version, "2.0.") || strings.HasPrefix(version, "2.1.") ||
+		strings.HasPrefix(version, "2.2.")
 }
 
 // agentHookTrustedActionTool preserves the official connector tool label for

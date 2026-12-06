@@ -21,6 +21,9 @@ func withTrustedPatchAliasCredentialBlocks(ctx context.Context, request trustedA
 		!codeGuardPatchTool(request.Input.Tool) {
 		return findings
 	}
+	if request.PinnedOpenCodePatch {
+		return findings
+	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(request.Input.Args, &fields) != nil {
 		return findings
@@ -78,6 +81,102 @@ func withTrustedPatchAliasCredentialBlocks(ctx context.Context, request trustedA
 			}
 		}
 		findings = withSequenceProvenFindings(findings, proven)
+	}
+	return findings
+}
+
+// A patch body is read against the grammar accepted by the pinned connector
+// versions before a write is proved. If the reader cannot account for the
+// whole call, the unknown tier applies to the whole call. For an Update hunk,
+// context survives the edit: scan the resulting hunk as one Edit so a key
+// whose armor is context and whose body is added is still a credential write.
+func withTrustedConnectorPatchReading(ctx context.Context, request trustedActionRequest, findings []RuleFinding) []RuleFinding {
+	if !request.ActionMode || request.PromptCanBlock ||
+		(request.Connector != "opencode" && request.Connector != "copilot") ||
+		!codeGuardPatchTool(request.Input.Tool) {
+		return findings
+	}
+	fields, complete := decodeCodeGuardArgsObject(request.Input.Args)
+	if !complete {
+		return withUnknownFinding(findings, unknownReasonFinding(
+			"Patch write content unread", "patch arguments are not a complete object", request.EnforcementCapable))
+	}
+	if request.PinnedOpenCodePatch {
+		if len(fields["patchText"]) > 1 {
+			return withUnknownFinding(findings, unknownReasonFinding(
+				"Patch write field unpinned", "duplicate patchText fields", request.EnforcementCapable))
+		}
+		generation := request.generation
+		if generation == nil {
+			generation = snapshotRulePackGenerationFor(ctx, request.Connector)
+		}
+		for _, key := range []string{"command", "patch", "patch_text", "input"} {
+			for _, raw := range fields[key] {
+				var ignored string
+				if json.Unmarshal(raw, &ignored) != nil || ignored == "" {
+					continue
+				}
+				for _, hit := range scanRuleGeneration(generation, ignored, request.Input.Tool, ruleScanOptions{}) {
+					if trustedActionCredentialLiteralRule(hit) && strings.EqualFold(hit.Severity, "CRITICAL") {
+						findings = withUnknownFinding(findings, unknownReasonFinding(
+							"Patch write field unpinned", "pinned tool ignores credential-bearing sibling field", request.EnforcementCapable))
+						break
+					}
+				}
+			}
+		}
+	}
+	for _, key := range []string{"command", "patch", "patchText", "patch_text", "input"} {
+		if request.PinnedOpenCodePatch && key != "patchText" {
+			continue
+		}
+		for _, raw := range fields[key] {
+			var text string
+			if json.Unmarshal(raw, &text) != nil || text == "" {
+				continue
+			}
+			reading, accepted := readConnectorPatch(text)
+			if !accepted {
+				findings = withUnknownFinding(findings, unknownReasonFinding(
+					"Patch write content unread", "patch grammar is unmodeled", request.EnforcementCapable))
+				continue
+			}
+			if reading.unmodeledContent {
+				findings = withUnknownFinding(findings, unknownReasonFinding(
+					"Patch write content unread", "private key context spans update chunks", request.EnforcementCapable))
+			}
+			for _, file := range reading.files {
+				if file.content == "" || trustedActionFixtureTarget(file.path) {
+					continue
+				}
+				if file.oldContent == "" && !file.moved {
+					continue
+				}
+				tool := "Edit"
+				fields := map[string]string{"file_path": file.path, "old_string": file.oldContent, "new_string": file.content}
+				if file.moved {
+					tool = "Write"
+					fields = map[string]string{"file_path": file.path, "content": file.content}
+				}
+				args, err := json.Marshal(fields)
+				if err != nil {
+					continue
+				}
+				child := request
+				child.Input.Tool, child.Input.Args = tool, args
+				child.Input.Command, child.Input.Argv = "", nil
+				child.LegacyText = string(args)
+				child.conflictSource = nil
+				child.record, child.recordTelemetry = nil, nil
+				for _, finding := range dispatchTrustedActionOnce(ctx, child) {
+					if trustedActionCredentialLiteralRule(finding) &&
+						strings.EqualFold(finding.Severity, "CRITICAL") &&
+						finding.contributesToEnforcement() && finding.proof.authorizes(finding.RuleID) {
+						findings = withSequenceProvenFindings(findings, []RuleFinding{finding})
+					}
+				}
+			}
+		}
 	}
 	return findings
 }
@@ -190,13 +289,26 @@ func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfact
 		// A removal in one field cannot credit a write in another field.
 		for _, key := range []string{"command", "patch", "patchText", "patch_text", "input"} {
 			if patch, ok := fields[key].(string); ok {
-				if files, complete := codeGuardPatchFiles(patch); complete {
+				var files []codeGuardPatchFile
+				var complete bool
+				if connector == "opencode" || connector == "copilot" {
+					if reading, accepted := readConnectorPatch(patch); accepted {
+						files, complete = reading.files, true
+					}
+				} else {
+					files, complete = codeGuardPatchFiles(patch)
+				}
+				if complete {
 					var patches []trustedActionFileText
 					for _, file := range files {
 						if trustedActionFixtureTarget(file.path) {
 							continue
 						}
-						patches = append(patches, trustedActionFileText{path: file.path, old: file.oldContent, next: file.content})
+						old := file.oldContent
+						if file.moved {
+							old = ""
+						}
+						patches = append(patches, trustedActionFileText{path: file.path, old: old, next: file.content})
 					}
 					if trustedActionSequentialCredentialWrite(patches, generation, ruleID, input.Tool) {
 						return true

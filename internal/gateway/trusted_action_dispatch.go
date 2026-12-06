@@ -169,6 +169,9 @@ type trustedActionRequest struct {
 	// argument. A prompt-blocking surface keeps the existing alert disposition.
 	PromptCanBlock     bool
 	EnforcementCapable bool
+	// PinnedOpenCodePatch comes from the authenticated hook contract/version,
+	// never from model arguments. The pinned tool reads patchText only.
+	PinnedOpenCodePatch bool
 	// StrictPolicy grades an unverifiable extra argument as a block.
 	StrictPolicy bool
 	// PolicyTier and Tiers are the hook or proxy tier of the call and its
@@ -604,14 +607,28 @@ func dispatchTrustedActionOnceIn(
 	if request.Input.CredentialWalkBudget == nil {
 		request.Input.CredentialWalkBudget = actionfacts.NewCredentialWalkBudget(parent)
 	}
-	// A patch tool may receive several alternative payload fields. Judge each
-	// candidate independently for a critical credential write: the whole
-	// ActionFacts parse is ambiguous, but one complete candidate still proves
-	// the write that the tool may perform. The candidate goes through the same
-	// policy and proof boundary as an ordinary single-field call.
-	defer func() {
-		findings = withTrustedPatchAliasCredentialBlocks(parent, request, findings)
-	}()
+	if request.ActionMode && !request.PromptCanBlock &&
+		(request.Connector == "opencode" || request.Connector == "copilot") &&
+		codeGuardPatchTool(request.Input.Tool) {
+		rawArgs, rawLegacy := request.Input.Args, request.LegacyText
+		if request.PinnedOpenCodePatch {
+			request.Input.Args = pinnedOpenCodePatchArgs(rawArgs)
+			request.LegacyText = string(request.Input.Args)
+		}
+		// The pinned tool executes patchText only; the other versions and
+		// Copilot keep the alternative-field proof. Both readers judge the
+		// original call with the context resolved during this dispatch.
+		defer func() {
+			reading := request
+			reading.Input.Args, reading.LegacyText = rawArgs, rawLegacy
+			findings = withTrustedPatchAliasCredentialBlocks(parent, reading, findings)
+		}()
+		defer func() {
+			reading := request
+			reading.Input.Args, reading.LegacyText = rawArgs, rawLegacy
+			findings = withTrustedConnectorPatchReading(parent, reading, findings)
+		}()
+	}
 	request = windowsStatementsOnePerLine(request)
 	if request.Input.ActiveShell == "" {
 		request.Input.ActiveShell = trustedActiveShell(parent)

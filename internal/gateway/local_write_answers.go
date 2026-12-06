@@ -147,12 +147,12 @@ func connectorPatchArgsForAnalysis(raw json.RawMessage, connector string) json.R
 		return raw
 	}
 	normalized := normalizeConnectorPatchText(patch)
-	if connector == "opencode" {
-		var accepted bool
-		normalized, accepted = openCodePatchTextForActionFacts(normalized)
-		if !accepted {
-			// The reviewed patch tool rejects this shape. Give ActionFacts no
-			// write proof even if its own, different grammar would accept it.
+	if connector == "opencode" || connector == "copilot" {
+		if parsed, accepted := readConnectorPatch(normalized); accepted {
+			normalized = parsed.canonical
+		} else {
+			// Keep the ordinary reader from granting proof for a different
+			// grammar. The dispatch adds the unknown-tier finding.
 			normalized = ""
 		}
 	}
@@ -175,99 +175,25 @@ func connectorPatchArgsForAnalysis(raw json.RawMessage, connector string) json.R
 	return encoded
 }
 
-// OpenCode 2.0.0..2.2.x accepts a few patch spellings that ActionFacts does
-// not: one environment ID, an Update's first chunk without @@, and EOF
-// markers around chunks. Those markers only guide matching within the same
-// file; stripping them preserves the target and every added/removed line.
-// Reject the known inverse mismatch: after EOF, a padded next header is not
-// a boundary in OpenCode even though ActionFacts would accept it as one.
-func openCodePatchTextForActionFacts(text string) (string, bool) {
-	lines := strings.Split(text, "\n")
-	if len(lines) < 2 || lines[0] != "*** Begin Patch" || lines[len(lines)-1] != "*** End Patch" {
-		return text, true // Let the ordinary ActionFacts reader refuse it.
+// The pinned OpenCode patch tool executes only patchText. Keep the metadata
+// needed for target placement; ignored candidate fields are judged separately
+// at the unknown tier by withTrustedConnectorPatchReading.
+func pinnedOpenCodePatchArgs(raw json.RawMessage) json.RawMessage {
+	fields, complete := decodeCodeGuardArgsObject(raw)
+	if !complete || len(fields["patchText"]) != 1 {
+		return json.RawMessage(`{}`)
 	}
-	isHeader := func(line string, inUpdate bool) bool {
-		if inUpdate && !strings.HasPrefix(line, "***") {
-			return false
+	projected := map[string]json.RawMessage{"patchText": fields["patchText"][0]}
+	for key, values := range fields {
+		if trustedPatchMetadataField(key) && len(values) == 1 {
+			projected[key] = values[0]
 		}
-		header := strings.TrimSpace(line)
-		return strings.HasPrefix(header, "*** Add File: ") ||
-			strings.HasPrefix(header, "*** Update File: ") ||
-			strings.HasPrefix(header, "*** Delete File: ")
 	}
-	out := make([]string, 0, len(lines)+1)
-	out = append(out, lines[0])
-	state := ""
-	seenHunk, hunkContent, afterEOF := false, false, false
-	for index, line := range lines[1 : len(lines)-1] {
-		trimmed := strings.TrimSpace(line)
-		trimmedEnd := strings.TrimRight(line, " \t")
-		if index == 0 && strings.HasPrefix(trimmed, "*** Environment ID:") &&
-			strings.TrimSpace(strings.TrimPrefix(trimmed, "*** Environment ID:")) != "" {
-			continue
-		}
-		if state == "update" {
-			if afterEOF {
-				if trimmedEnd == "" {
-					continue
-				}
-				if trimmedEnd == "@@" || strings.HasPrefix(trimmedEnd, "@@ ") {
-					afterEOF, seenHunk, hunkContent = false, true, false
-					out = append(out, line)
-					continue
-				}
-				if !isHeader(line, true) {
-					return text, false
-				}
-			}
-			if trimmedEnd == "*** End of File" {
-				if seenHunk && !hunkContent {
-					return text, false
-				}
-				afterEOF = seenHunk
-				continue
-			}
-			if isHeader(line, true) {
-				if !seenHunk || !hunkContent {
-					return text, false
-				}
-				state = ""
-			} else if trimmedEnd == "@@" || strings.HasPrefix(trimmedEnd, "@@ ") {
-				if seenHunk && !hunkContent {
-					return text, false
-				}
-				seenHunk, hunkContent = true, false
-				out = append(out, line)
-				continue
-			} else if line == "" || strings.HasPrefix(line, "+") ||
-				strings.HasPrefix(line, "-") || strings.HasPrefix(line, " ") {
-				if !seenHunk {
-					out = append(out, "@@")
-					seenHunk = true
-				}
-				hunkContent = true
-				out = append(out, line)
-				continue
-			}
-		}
-		if isHeader(line, false) {
-			switch {
-			case strings.HasPrefix(trimmed, "*** Update File: "):
-				state = "update"
-				seenHunk, hunkContent, afterEOF = false, false, false
-			case strings.HasPrefix(trimmed, "*** Add File: "):
-				state = "add"
-			case strings.HasPrefix(trimmed, "*** Delete File: "):
-				state = "delete"
-			}
-		}
-		out = append(out, line)
+	encoded, err := json.Marshal(projected)
+	if err != nil {
+		return json.RawMessage(`{}`)
 	}
-	if state == "update" && (!seenHunk || !hunkContent) {
-		return text, false
-	}
-	out = append(out, lines[len(lines)-1])
-	return strings.Join(out, "\n"), true
+	return encoded
 }
 
 // clientStepUpAnswers maps the lexical placement of each name a native call
