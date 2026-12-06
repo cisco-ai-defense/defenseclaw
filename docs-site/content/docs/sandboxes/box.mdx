@@ -9,8 +9,8 @@ keywords:
 ---
 
 Strands Box is an opt-in Preview sandbox backend. OpenShell remains the default.
-Box is available for Claude Code and Codex on supported Linux x86-64 and
-ARM64 hosts when `doctor` reports that the host is ready.
+It is intended for Claude Code and Codex on Linux x86-64 and ARM64 hosts.
+Run `doctor --backend box` to check the host before selecting it.
 
 ```bash
 defenseclaw sandbox doctor --backend box
@@ -61,9 +61,8 @@ pin match this release. The binary's checksum is checked again at launch;
 a custom binary must match the pin.
 
 On Ubuntu hosts that restrict unprivileged user namespaces, keep the host-wide
-AppArmor restriction enabled. `doctor --backend box` recommends an AppArmor
-profile bound to a root-owned copy of the Box launcher and explains that this
-grants user-namespace permission to the launcher. DefenseClaw does not apply
-the profile or change the host setting. An administrator must configure a
-supported launch boundary; until one is available, Box refuses to start and
-OpenShell remains available.
+AppArmor restriction enabled. `doctor --backend box` notes that a profile
+bound to a root-owned copy of the Box trampoline may be required and explains
+the trade-off. DefenseClaw does not apply the profile or change the host
+setting. Applying that profile alone does not enable Box on a host with this
+restriction in this release: Box refuses to start. OpenShell remains available.
