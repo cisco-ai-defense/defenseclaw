@@ -787,6 +787,16 @@ func TestAIUsageScanReadsItsRequestBody(t *testing.T) {
 	}
 }
 
+func TestAIUsageScanRejectsOversizedRequestBody(t *testing.T) {
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/ai-usage/scan", strings.NewReader("{}"))
+	r.Body = http.MaxBytesReader(w, r.Body, 1)
+	(&APIServer{}).handleAIUsageScan(w, r)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413", w.Code)
+	}
+}
+
 type eofReader struct {
 	r   io.Reader
 	eof bool
