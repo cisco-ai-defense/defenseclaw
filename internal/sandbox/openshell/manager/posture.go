@@ -156,7 +156,7 @@ func hostList(hosts []string) string {
 // (refreshEgress re-resolves it on every change): which settings moved,
 // and whether the organization's policy did it. The first policy a box is
 // seen with is its baseline.
-func (m *Manager) announcePosture(b *box, eff *packs.Effective) {
+func (m *Manager) announcePosture(b *liveSandbox, eff *packs.Effective) {
 	managed := m.managedMode()
 	if eff == nil || (managed && placeholderFloor(eff)) {
 		return

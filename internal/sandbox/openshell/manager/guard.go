@@ -19,7 +19,6 @@ package manager
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"time"
 
@@ -42,9 +41,6 @@ const (
 // read back would lose the sandbox's policy on the next restart.
 const guardBaselineBytes = 4 << 20
 
-// guardRestart paces restarting a guard that failed.
-const guardRestart = 30 * time.Second
-
 // guardRecord is the nested-repository guard state of a mounted sandbox's
 // current session.
 type guardRecord struct {
@@ -53,23 +49,11 @@ type guardRecord struct {
 	Baseline   nestguard.Baseline    `json:"baseline"`
 	TakenAt    time.Time             `json:"taken_at"`
 	Detections []nestguard.Detection `json:"detections,omitempty"`
-	// Unswept marks a session whose final pass (finalSweep) has not run
+	// Unswept marks a session whose final pass (nestguard.Runner) has not run
 	// yet: the workload may have left a repository after the guard's last
 	// event or poll, and the next session's baseline would take it in.
 	Unswept bool `json:"unswept,omitempty"`
 }
-
-// guardRun is one running guard of a box.
-type guardRun struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	// final, guarded by Manager.mu, asks for the final pass once the guard
-	// ended (the workload stopped).
-	final bool
-}
-
-// guardFinalTimeout bounds the final pass of a session's guard.
-const guardFinalTimeout = 2 * time.Minute
 
 // GuardFunc runs the nested-repository guard of one project until ctx ends,
 // or once with opts.Once (the final pass).
@@ -153,20 +137,20 @@ func boundBaseline(b nestguard.Baseline, limit int) nestguard.Baseline {
 // final pass over the project that catches what the workload left after
 // the guard's last event or poll. A session that ended without a final
 // pass (it stopped while the daemon was down) gets it when the daemon sees
-// it stopped. A delete runs the final pass itself (finishGuard). Callers
+// it stopped. A delete runs the final pass itself (Runner.Finish). Callers
 // must not hold Manager.mu.
-func (m *Manager) syncGuard(b *box, phase audit.SandboxPhase) {
+func (m *Manager) syncGuard(b *liveSandbox, phase audit.SandboxPhase) {
 	m.mu.Lock()
 	guardable := guarded(b.rec) && !b.deleted && m.opts.Guard != nil
 	want := guardable && workloadPhase(phase)
-	running := b.guard != nil
+	running := b.guard.Running()
 	final := guardable && stoppedWorkload(phase) && b.rec.Guard != nil && b.rec.Guard.Unswept
 	m.mu.Unlock()
 	switch {
 	case want && !running:
-		m.startGuard(b)
+		b.guard.Start(m.guardHost(b))
 	case !want && (running || final):
-		m.endGuard(b, final)
+		b.guard.End(m.guardHost(b), final)
 	}
 }
 
@@ -188,198 +172,60 @@ func stoppedWorkload(p audit.SandboxPhase) bool {
 	return false
 }
 
-func (m *Manager) startGuard(b *box) {
-	runCtx := m.running()
-	if runCtx == nil {
-		return
-	}
-	m.mu.Lock()
-	if b.guard != nil || b.deleted {
-		m.mu.Unlock()
-		return
-	}
-	ctx, cancel := context.WithCancel(runCtx)
-	run := &guardRun{cancel: cancel, done: make(chan struct{})}
-	b.guard = run
-	ending := b.guardEnding
-	b.guardEnding = run.done
-	m.mu.Unlock()
-	go func() {
-		defer close(run.done)
-		defer cancel()
-		if ending != nil {
-			// The previous session's final pass first.
-			<-ending
-		}
-		m.guardLoop(ctx, b)
-		m.mu.Lock()
-		final := run.final
-		m.mu.Unlock()
-		if final {
-			m.finalSweep(runCtx, b)
-		}
-	}()
+// guardHost is a sandbox's side of its nestguard.Runner, under Manager.mu.
+func (m *Manager) guardHost(b *liveSandbox) nestguard.Host { return guardHost{m: m, b: b} }
+
+type guardHost struct {
+	m *Manager
+	b *liveSandbox
 }
 
-// endGuard ends the running guard without waiting for it; with final, a
-// final pass follows (on the guard's goroutine, or on one of its own when
-// no guard runs). waitGuard waits for both.
-func (m *Manager) endGuard(b *box, final bool) {
-	m.mu.Lock()
-	run := b.guard
-	b.guard = nil
-	if run != nil {
-		run.final = final
-		m.mu.Unlock()
-		run.cancel()
-		return
+func (h guardHost) Lock()                    { h.m.mu.Lock() }
+func (h guardHost) Unlock()                  { h.m.mu.Unlock() }
+func (h guardHost) Running() context.Context { return h.m.running() }
+func (h guardHost) Released() bool           { return h.b.deleted }
+
+func (h guardHost) Session() nestguard.Session {
+	rec := h.b.rec
+	s := nestguard.Session{Name: rec.Name, Root: rec.Project, Guarded: guarded(rec) && h.m.opts.Guard != nil}
+	if g := rec.Guard; g != nil {
+		s.HasBaseline, s.Baseline, s.TakenAt, s.Unswept = true, g.Baseline, g.TakenAt, g.Unswept
 	}
-	runCtx := m.running()
-	if !final || runCtx == nil {
-		m.mu.Unlock()
-		return
-	}
-	ending := b.guardEnding
-	done := make(chan struct{})
-	b.guardEnding = done
-	m.mu.Unlock()
-	go func() {
-		defer close(done)
-		if ending != nil {
-			<-ending
-		}
-		m.finalSweep(runCtx, b)
-	}()
+	return s
 }
 
-// waitGuard waits until the box's last guard ended, its final pass
-// included. Callers must not hold Manager.mu.
-func (m *Manager) waitGuard(b *box) {
-	m.mu.Lock()
-	ending := b.guardEnding
-	m.mu.Unlock()
-	if ending != nil {
-		<-ending
-	}
+func (h guardHost) Guard(ctx context.Context, opts nestguard.Options) error {
+	return h.m.opts.Guard(ctx, opts)
 }
 
-// finishGuard ends the session's guard once its workload is gone (a start
-// of a stopped sandbox, before the new baseline; a delete) and runs the
-// final pass the session still lacks, waiting for both.
-func (m *Manager) finishGuard(ctx context.Context, b *box) {
-	m.mu.Lock()
-	run := b.guard
-	b.guard = nil
-	if run != nil {
-		run.final = true
-	}
-	m.mu.Unlock()
-	if run != nil {
-		run.cancel()
-	}
-	m.waitGuard(b)
-	m.finalSweep(ctx, b)
-}
-
-// stopGuard stops the guard for good (the daemon stops, the sandbox is
-// released) and waits for it; no final pass runs.
-func (m *Manager) stopGuard(b *box) {
-	m.mu.Lock()
-	run := b.guard
-	b.guard = nil
-	if run != nil {
-		run.final = false
-	}
-	m.mu.Unlock()
-	if run != nil {
-		run.cancel()
-	}
-	m.waitGuard(b)
-}
-
-// finalSweep runs the guard's final pass over a session whose workload
-// stopped (guardRecord.Unswept): once, with the session's baseline, so
-// the next session's baseline never takes in a repository the workload
-// left at the end. It is recorded as done unless it failed (a later
-// start runs it again).
-func (m *Manager) finalSweep(ctx context.Context, b *box) {
-	m.mu.Lock()
-	rec := b.rec
-	m.mu.Unlock()
-	if !guarded(rec) || rec.Guard == nil || !rec.Guard.Unswept || m.opts.Guard == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, guardFinalTimeout)
-	defer cancel()
-	opts := m.guardOptions(ctx, b, rec)
-	opts.Once = true
-	if err := m.opts.Guard(ctx, opts); err != nil && !errors.Is(err, nestguard.ErrUnsupported) {
-		m.logf("sandbox %s: nested-repository guard: the final pass failed: %v", rec.Name, err)
-		return
-	}
-	if ctx.Err() != nil {
-		return
-	}
-	m.mu.Lock()
-	if g := b.rec.Guard; g != nil && g.Unswept && g.TakenAt.Equal(rec.Guard.TakenAt) {
-		next := *g
-		next.Unswept = false
-		b.rec.Guard = &next
-	}
-	m.mu.Unlock()
-	if err := m.saveRecord(b); err != nil {
-		m.logf("sandbox %s: save the nested-repository guard state: %v", rec.Name, err)
-	}
-}
-
-// guardOptions are the guard options of rec's session.
-func (m *Manager) guardOptions(ctx context.Context, b *box, rec record) nestguard.Options {
+// Options are the guard options of the session s.
+func (h guardHost) Options(ctx context.Context, s nestguard.Session) nestguard.Options {
+	m, b := h.m, h.b
 	return nestguard.Options{
-		Root: rec.Project, Baseline: rec.Guard.Baseline, Now: m.now, Gitlinks: m.opts.GuardGitlinks,
+		Root: s.Root, Baseline: s.Baseline, Now: m.now, Gitlinks: m.opts.GuardGitlinks,
 		OnDetect: func(d nestguard.Detection) { m.nestedRepo(ctx, b, d) },
 		OnMerge:  func(d nestguard.Detection) { m.nestedRepoMerged(b, d) },
 		Logf: func(format string, args ...any) {
-			m.logf("sandbox %s: "+format, append([]any{rec.Name}, args...)...)
+			m.logf("sandbox %s: "+format, append([]any{s.Name}, args...)...)
 		},
 	}
 }
 
-func (m *Manager) guardLoop(ctx context.Context, b *box) {
-	for ctx.Err() == nil {
-		m.mu.Lock()
-		rec := b.rec
-		m.mu.Unlock()
-		if rec.Guard == nil {
-			// Create and start take the baseline before the workload runs;
-			// one taken now could take in what the workload planted.
-			m.logf("sandbox %s: nested-repository guard: the session has no baseline, so the guard does not run", rec.Name)
-			return
-		}
-		err := m.opts.Guard(ctx, m.guardOptions(ctx, b, rec))
-		if ctx.Err() != nil {
-			return
-		}
-		if errors.Is(err, nestguard.ErrUnsupported) {
-			m.logf("sandbox %s: %v", rec.Name, err)
-			return
-		}
-		if err != nil {
-			m.logf("sandbox %s: nested-repository guard stopped: %v", rec.Name, err)
-		}
-		t := time.NewTimer(guardRestart)
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return
-		case <-t.C:
-		}
+func (h guardHost) MarkSwept(takenAt time.Time) {
+	if g := h.b.rec.Guard; g != nil && g.Unswept && g.TakenAt.Equal(takenAt) {
+		next := *g
+		next.Unswept = false
+		h.b.rec.Guard = &next
 	}
 }
+
+func (h guardHost) Save() error                     { return h.m.saveRecord(h.b) }
+func (h guardHost) Logf(format string, args ...any) { h.m.logf(format, args...) }
 
 // nestedRepo records one guard detection: on the sandbox record (the
 // end-of-session review lists it), as workspace and finding telemetry, and
 // on the activity feed (the run UI and the TUI show it).
-func (m *Manager) nestedRepo(ctx context.Context, b *box, d nestguard.Detection) {
+func (m *Manager) nestedRepo(ctx context.Context, b *liveSandbox, d nestguard.Detection) {
 	m.mu.Lock()
 	if g := b.rec.Guard; g == nil || len(g.Detections) < maxGuardDetections {
 		// Record copies taken under the lock share the guard record and
@@ -457,7 +303,7 @@ const maxDetectionAlso = 8
 // was quarantined again under another name (the guard merged it into the
 // detection): the record's detection gets the name, so the review and undo
 // know it, without a second finding or feed line.
-func (m *Manager) nestedRepoMerged(b *box, d nestguard.Detection) {
+func (m *Manager) nestedRepoMerged(b *liveSandbox, d nestguard.Detection) {
 	m.mu.Lock()
 	g := b.rec.Guard
 	found := false

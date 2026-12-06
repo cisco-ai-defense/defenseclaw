@@ -345,6 +345,8 @@ func managedExplainRowsFor(m *sandboxapi.ManagedExplain, ex *sandboxapi.Explain,
 		names := commandNames(m.RequiredFor)
 		add("Required", andList(names)+" run only on Agent Substrate, not on this computer: start one with "+
 			"defenseclaw substrate run "+names[0], "required_for", "runtimes")
+	case len(m.RequiredFor) > 0 && (config.SandboxAdminConfig{Runtimes: m.Runtimes}).NoManagedRuntime():
+		add("Required", andList(commandNames(m.RequiredFor))+" cannot run on this managed computer: no allowed sandbox runtime is available here", "required_for", "runtimes")
 	case len(m.RequiredFor) > 0:
 		text := andList(commandNames(m.RequiredFor)) + " run only in a sandbox on this computer"
 		keys := []string{"required_for"}

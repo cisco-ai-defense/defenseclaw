@@ -216,9 +216,31 @@ func HostRunRefusedOn(conn, surface, profile, projectDir, requestAccess string) 
 // substrateRunCommand starts an agent in an Agent Substrate actor.
 const substrateRunCommand = "defenseclaw substrate run"
 
+// HostRunNoManagedRuntime refuses a required host run when none of the
+// organization's allowed runtimes can run on this managed computer.
+func HostRunNoManagedRuntime(conn, surface, profile, requestAccess string) string {
+	h := harnessFor(conn)
+	product := h.display
+	if where, embedded := refusalSurfaces[strings.ToLower(strings.TrimSpace(surface))]; embedded {
+		if p, ok := refusalProducts[strings.ToLower(strings.TrimSpace(conn))]; ok {
+			product = p
+		}
+		product += " " + where
+	}
+	return adminSentence() + product + " can't run on this computer" + profileNote(profile) +
+		": no sandbox runtime available on this managed computer under your organization's policy.\n" +
+		"Need an exception? Contact " + contact(requestAccess)
+}
+
+// SandboxRunNoManagedRuntime refuses a local sandbox for the same floor.
+func SandboxRunNoManagedRuntime(conn, profile string) string {
+	return adminSentence() + harnessFor(conn).display + " can't run in a sandbox on this computer" + profileNote(profile) +
+		": no sandbox runtime available on this managed computer under your organization's policy."
+}
+
 // HostRunRefusedSubstrate is the hook refusal of a host run of conn that
-// must run in a sandbox where the caller's floor allows only Agent
-// Substrate (runtimes: [substrate], E26): it points to the launcher, which
+// must run in a sandbox where the caller's floor allows Agent Substrate
+// but not a managed runtime (for example, [substrate] or [box, substrate]): it points to the launcher, which
 // runs the agent in a cluster actor and not on this computer. surface words
 // it for a desktop app or IDE extension, as HostRunRefusedOn.
 func HostRunRefusedSubstrate(conn, surface, profile, requestAccess string) string {
@@ -238,12 +260,12 @@ func HostRunRefusedSubstrate(conn, surface, profile, requestAccess string) strin
 }
 
 // SandboxRunSubstrateOnly is the refusal of a sandbox on this computer for
-// conn where the caller's floor allows only Agent Substrate (runtimes:
-// [substrate]). The contact travels beside it (the refusal's
+// conn where the caller's floor allows Agent Substrate but no managed runtime.
+// The contact travels beside it (the refusal's
 // request_access), as for the other managed resolve refusals.
 func SandboxRunSubstrateOnly(conn, profile string) string {
 	h := harnessFor(conn)
-	return adminSentence() + h.display + " runs on Agent Substrate under your profile" + profileNote(profile) +
+	return adminSentence() + h.display + " runs on Agent Substrate under your organization's policy" + profileNote(profile) +
 		", not in a sandbox on this computer.\nStart it there: " + substrateRunCommand + " " + h.command
 }
 

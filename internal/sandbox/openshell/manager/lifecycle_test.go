@@ -1053,6 +1053,30 @@ func TestOrphanedSandboxData(t *testing.T) {
 	}
 }
 
+func TestOpenShellOrphanSweepKeepsBoxRoots(t *testing.T) {
+	dataDir := t.TempDir()
+	openRoot := filepath.Join(dataDir, "sandboxes")
+	writeFile(t, filepath.Join(openRoot, "orphan", "run-config", "settings.json"), "{}")
+	defaultRoot := filepath.Join(dataDir, "sandbox", "box")
+	customRoot := filepath.Join(t.TempDir(), "custom-box")
+	for _, root := range []string{defaultRoot, customRoot} {
+		writeFile(t, filepath.Join(root, "bx-000000000001", "private", "box.toml"), "private Box state")
+	}
+	if got := OrphanedSandboxData(dataDir); !slices.Equal(got, []string{"orphan"}) {
+		t.Fatalf("OpenShell orphan sweep included Box state: %v", got)
+	}
+	if err := RemoveOrphanedSandboxData(dataDir, "orphan"); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{defaultRoot, customRoot} {
+		path := filepath.Join(root, "bx-000000000001", "private", "box.toml")
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != "private Box state" {
+			t.Fatalf("OpenShell orphan sweep changed Box state %s: %v", root, err)
+		}
+	}
+}
+
 // A kept snapshot is reachable under the sandbox's name, across a restart
 // too, until the box is deleted, which drops the record and its directory.
 func TestDeleteKeepSnapshot(t *testing.T) {

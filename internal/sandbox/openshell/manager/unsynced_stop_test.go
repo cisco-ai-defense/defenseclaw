@@ -57,19 +57,19 @@ func TestNoStopAfterAFailedSyncUnlessTheUserAcceptsTheLoss(t *testing.T) {
 	}
 	type stopper struct {
 		name    string
-		stop    func(e *harnessEnv, b *box) error
+		stop    func(e *harnessEnv, b *liveSandbox) error
 		finding string
 	}
 	stoppers := []stopper{
-		{name: "the user's stop", stop: func(e *harnessEnv, _ *box) error {
+		{name: "the user's stop", stop: func(e *harnessEnv, _ *liveSandbox) error {
 			_, err := e.m.Stop(context.Background(), "vmbox")
 			return err
 		}},
-		{name: "a hook alarm", finding: string(audit.SandboxFindingHookTamper), stop: func(e *harnessEnv, b *box) error {
+		{name: "a hook alarm", finding: string(audit.SandboxFindingHookTamper), stop: func(e *harnessEnv, b *liveSandbox) error {
 			e.m.stopForAlarm("vmbox", b.rec.BindingID, audit.SandboxFindingHookTamper)
 			return nil
 		}},
-		{name: "foreign network rules", finding: policyReasonForeignRule, stop: func(e *harnessEnv, b *box) error {
+		{name: "foreign network rules", finding: policyReasonForeignRule, stop: func(e *harnessEnv, b *liveSandbox) error {
 			e.m.scheduleForeignStop("vmbox", b.rec.BindingID)
 			e.m.tamperStops.Wait()
 			return nil

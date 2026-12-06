@@ -83,7 +83,7 @@ func (e *Effective) EgressOptions(unblocks egress.Unblocks) (egress.DeciderOptio
 		AdminBlock: deciderPatterns(eg.AdminBlock),
 		AllowOnly:  deciderPatterns(eg.AllowOnly),
 		Block:      deciderPatterns(eg.Block),
-		Allow:      deciderPatterns(withoutEntries(eg.Allow, e.curatedAllow)),
+		Allow:      deciderPatterns(e.OperatorEgressAllow()),
 		NoUnblock:  isFalse(e.admin.AllowUnblock),
 		Unblocks:   unblocks,
 	}
@@ -115,6 +115,16 @@ func (e *Effective) EgressOptions(unblocks egress.Unblocks) (egress.DeciderOptio
 		opts.Blocklists = append(opts.Blocklists, feed)
 	}
 	return opts, nil
+}
+
+// OperatorEgressAllow is the exact-name and wildcard allow list an operator
+// supplied, excluding DefenseClaw's curated developer allowlist. Only these
+// names may exempt a private resolved address in a backend's address guard.
+func (e *Effective) OperatorEgressAllow() []string {
+	if e == nil {
+		return nil
+	}
+	return slices.Clone(withoutEntries(e.Egress.Allow, e.curatedAllow))
 }
 
 // EgressDecider builds the egress proxy decider for this policy

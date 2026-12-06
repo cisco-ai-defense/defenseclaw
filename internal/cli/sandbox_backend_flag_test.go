@@ -81,14 +81,21 @@ func TestSandboxBackendFlagResolvesBeforeTheCommand(t *testing.T) {
 	})}
 	backendFlag(cmd)
 	cmd.SetContext(t.Context())
-	if err := cmd.Flags().Set("backend", "box"); err != nil {
+	if err := cmd.Flags().Set("backend", "future"); err != nil {
 		t.Fatal(err)
 	}
 	err := cmd.RunE(cmd, nil)
 	var coded interface{ ExitCode() int }
-	if ran || !errors.As(err, &coded) || coded.ExitCode() != 2 || !strings.Contains(err.Error(), `unknown sandbox backend "box"; this build has: openshell`) {
+	if ran || !errors.As(err, &coded) || coded.ExitCode() != 2 || !strings.Contains(err.Error(), `unknown sandbox backend "future"; this build has: openshell, box`) {
 		t.Fatalf("ran=%t err=%v", ran, err)
 	}
+	if err := cmd.Flags().Set("backend", "box"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.RunE(cmd, nil); err != nil || !ran {
+		t.Fatalf("box table row: ran=%t err=%v", ran, err)
+	}
+	ran = false
 	if err := cmd.Flags().Set("backend", "openshell"); err != nil {
 		t.Fatal(err)
 	}

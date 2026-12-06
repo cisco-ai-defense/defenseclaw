@@ -50,6 +50,9 @@ func TestPatchDocumentSpellsSandboxPathsForTheFileVersion(t *testing.T) {
 	if _, _, err := patchDocument(v9, []Change{{Path: "sandbox.backend", Value: "openshell"}}); err == nil || !strings.Contains(err.Error(), "run `defenseclaw config migrate` first") {
 		t.Errorf("sandbox.backend on a config_version 9 file: err = %v, want the migrate hint", err)
 	}
+	if _, _, err := patchDocument(v9, []Change{{Path: "sandbox.box.binary", Value: "/opt/box/bin/box"}}); err == nil || !strings.Contains(err.Error(), "run `defenseclaw config migrate` first") {
+		t.Errorf("sandbox.box.binary on a config_version 9 file: err = %v, want the migrate hint", err)
+	}
 
 	v10 := []byte("config_version: 10\nsandbox:\n  enabled: false\n")
 	out, _, err = patchDocument(v10, []Change{{Path: "sandbox.enabled", Value: true}, {Path: "sandbox.openshell.egress_port", Value: 19002}})
@@ -58,6 +61,21 @@ func TestPatchDocumentSpellsSandboxPathsForTheFileVersion(t *testing.T) {
 	}
 	if got := string(out); !strings.Contains(got, "sandbox:\n  enabled: true\n  openshell:\n    egress_port: 19002\n") {
 		t.Errorf("v10 patch:\n%s", got)
+	}
+	out, _, err = patchDocument(v10, []Change{
+		{Path: "sandbox.backend", Value: "box"},
+		{Path: "sandbox.box.binary", Value: "/opt/box/bin/box"},
+		{Path: "sandbox.box.decision_log.allows", Value: true},
+	})
+	if err != nil || !strings.Contains(string(out), "  backend: box\n  box:\n    binary: /opt/box/bin/box\n    decision_log:\n      allows: true\n") {
+		t.Errorf("v10 Box patch = %v:\n%s", err, out)
+	}
+	boxChanges := []string{"sandbox.box.binary", "sandbox.box.data_dir"}
+	if got := RestartRequired(boxChanges); strings.Join(got, ",") != strings.Join(boxChanges, ",") {
+		t.Errorf("Box restart paths = %v, want %v", got, boxChanges)
+	}
+	if got := RestartSettingPatterns(boxChanges); strings.Join(got, ",") != "sandbox.box" {
+		t.Errorf("Box restart class = %v, want sandbox.box", got)
 	}
 	for _, old := range []string{"openshell.pack", "openshell", "enterprise.openshell.driver"} {
 		if _, _, err := patchDocument(v10, []Change{{Path: old, Value: "x"}}); err == nil || !strings.Contains(err.Error(), "config_version 10") {

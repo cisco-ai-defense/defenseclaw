@@ -122,13 +122,13 @@ type hookReach struct {
 
 // sessionOn reports whether b is in a session the reachability check
 // covers. Callers hold Manager.mu.
-func (b *box) sessionOn() bool {
+func (b *liveSandbox) sessionOn() bool {
 	return !b.deleted && !b.creating && b.phase == audit.SandboxPhaseReady && !b.started.IsZero()
 }
 
 // noteWorkLocked records a sign of harness work at the manager's clock.
 // Callers hold Manager.mu.
-func (m *Manager) noteWorkLocked(b *box) {
+func (m *Manager) noteWorkLocked(b *liveSandbox) {
 	if b.sessionOn() && b.reach.firstWork.IsZero() {
 		b.reach.firstWork = m.now()
 	}
@@ -158,7 +158,7 @@ const (
 // explains (reloadMappingLocked) is neither a refusal nor an attempt. A
 // record from before the session (replayed after a watch resumed) only
 // counts.
-func (m *Manager) observeHookConnection(ctx context.Context, b *box, outcome hookConnection, at time.Time, hookPost bool) {
+func (m *Manager) observeHookConnection(ctx context.Context, b *liveSandbox, outcome hookConnection, at time.Time, hookPost bool) {
 	now := m.now()
 	m.mu.Lock()
 	current := b.sessionOn() && !at.Before(b.started)
@@ -199,7 +199,7 @@ func (m *Manager) observeHookConnection(ctx context.Context, b *box, outcome hoo
 
 // noteSettingsReload records OpenShell reloading the sandbox's settings
 // (its policy or its provider environment), reported at at.
-func (m *Manager) noteSettingsReload(b *box, at time.Time) {
+func (m *Manager) noteSettingsReload(b *liveSandbox, at time.Time) {
 	now := m.now()
 	m.mu.Lock()
 	if b.sessionOn() && !at.Before(b.started) {
@@ -214,7 +214,7 @@ func (m *Manager) noteSettingsReload(b *box, at time.Time) {
 // reported covers the ingress port. A mapping that leaves the port out
 // (another daemon's ingress profile) explains no denial. Callers hold
 // Manager.mu.
-func (m *Manager) reloadMappingLocked(b *box, now time.Time) bool {
+func (m *Manager) reloadMappingLocked(b *liveSandbox, now time.Time) bool {
 	return b.reloadedLocked(now) && b.rec.HostAlias != nil && slices.Contains(b.rec.HostAlias.Ports, m.opts.IngressPort)
 }
 
@@ -222,7 +222,7 @@ func (m *Manager) reloadMappingLocked(b *box, now time.Time) bool {
 // reloadMappingWindow of now (noteSettingsReload), or that a global
 // provider profile import of this daemon's reset them (beforeGlobalImport).
 // Callers hold Manager.mu.
-func (b *box) reloadedLocked(now time.Time) bool {
+func (b *liveSandbox) reloadedLocked(now time.Time) bool {
 	at := b.reach.reloaded
 	return !at.IsZero() && now.Sub(at) < reloadMappingWindow
 }
@@ -230,7 +230,7 @@ func (b *box) reloadedLocked(now time.Time) bool {
 // confirmMappingDenialLocked turns an ingress mapping denial nothing
 // answered within hookAttemptGrace into a refusal. Callers hold
 // Manager.mu.
-func (b *box) confirmMappingDenialLocked(now time.Time) {
+func (b *liveSandbox) confirmMappingDenialLocked(now time.Time) {
 	at := b.reach.mappingDenied
 	if at.IsZero() || now.Sub(at) < hookAttemptGrace {
 		return
@@ -243,7 +243,7 @@ func (b *box) confirmMappingDenialLocked(now time.Time) {
 // ingressAnsweredLocked records an authenticated ingress request: a mapping
 // denial before it was OpenShell republishing the mapping. Callers hold
 // Manager.mu.
-func (b *box) ingressAnsweredLocked(now time.Time) {
+func (b *liveSandbox) ingressAnsweredLocked(now time.Time) {
 	if !b.reach.mappingDenied.IsZero() && !now.Before(b.reach.mappingDenied) {
 		b.reach.mappingDenied = time.Time{}
 	}
@@ -252,7 +252,7 @@ func (b *box) ingressAnsweredLocked(now time.Time) {
 // unreachableLocked returns why b's session hooks do not reach DefenseClaw,
 // or "" when they do or nothing shows otherwise; noHookYet reports that no
 // hook request of the session was seen at all. Callers hold Manager.mu.
-func (m *Manager) unreachableLocked(b *box, now time.Time) (reason string, noHookYet bool) {
+func (m *Manager) unreachableLocked(b *liveSandbox, now time.Time) (reason string, noHookYet bool) {
 	inSession := func(t time.Time) bool { return !t.IsZero() && !t.Before(b.started) }
 	reached := inSession(b.hooks.lastHook)
 	refused := inSession(b.hooks.lastIngressRefused) && (!reached || b.hooks.lastIngressRefused.After(b.hooks.lastHook))
@@ -282,7 +282,7 @@ func (m *Manager) unreachableLocked(b *box, now time.Time) (reason string, noHoo
 // checkHookReach runs the reachability check of every session.
 func (m *Manager) checkHookReach(ctx context.Context) {
 	m.mu.Lock()
-	boxes := make([]*box, 0, len(m.boxes))
+	boxes := make([]*liveSandbox, 0, len(m.boxes))
 	for _, b := range m.boxes {
 		boxes = append(boxes, b)
 	}
@@ -295,7 +295,7 @@ func (m *Manager) checkHookReach(ctx context.Context) {
 // checkReach flags b's session when its hooks do not reach DefenseClaw
 // and warns once: on the activity feed and as a HIGH hook_silence
 // finding.
-func (m *Manager) checkReach(ctx context.Context, b *box) {
+func (m *Manager) checkReach(ctx context.Context, b *liveSandbox) {
 	now := m.now()
 	m.mu.Lock()
 	if !b.sessionOn() || !b.reach.since.IsZero() {
@@ -352,7 +352,7 @@ func upperFirst(s string) string {
 
 // hookReachedLocked clears b's unreachable flag after an authenticated
 // hook and reports whether it was set. Callers hold Manager.mu.
-func (b *box) hookReachedLocked() bool {
+func (b *liveSandbox) hookReachedLocked() bool {
 	if b.reach.since.IsZero() {
 		return false
 	}

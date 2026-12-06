@@ -55,7 +55,7 @@ func TestRegistrationJSON(t *testing.T) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatal(err)
 	}
-	for _, absent := range []string{"bound_at", "revoked_at", "sandbox_id", "binding_id", "revoked_reason"} {
+	for _, absent := range []string{"bound_at", "revoked_at", "sandbox_id", "binding_id", "revoked_reason", "runtime"} {
 		if _, ok := m[absent]; ok {
 			t.Errorf("unset %q is serialized", absent)
 		}
@@ -71,5 +71,16 @@ func TestRegistrationJSON(t *testing.T) {
 	}
 	if !reflect.DeepEqual(back, r) {
 		t.Fatalf("round trip:\n got %+v\nwant %+v", back, r)
+	}
+	r.Runtime = "box"
+	raw, err = json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || string(m["runtime"]) != `"box"` {
+		t.Fatalf("Box runtime missing from registration: %s, %v", raw, err)
+	}
+	if err := json.Unmarshal(raw, &back); err != nil || !reflect.DeepEqual(back, r) {
+		t.Fatalf("Box registration did not round trip: %+v, %v", back, err)
 	}
 }

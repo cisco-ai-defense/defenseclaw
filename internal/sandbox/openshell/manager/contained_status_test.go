@@ -70,7 +70,7 @@ func wantNamedUnprotected(t *testing.T, e *harnessEnv, name string, phase audit.
 // containedVM creates the MicroVM name and contains it: a security stop
 // (a revoked registration) whose sync fails. Its guest's sync keeps
 // failing.
-func containedVM(t *testing.T, e *harnessEnv, name string) *box {
+func containedVM(t *testing.T, e *harnessEnv, name string) *liveSandbox {
 	t.Helper()
 	e.create(sandboxapi.CreateRequest{Name: name, Copy: true})
 	e.fake.HandleExec(e.workloadChecks(nil, guestAnswers("exited\n", true)))
@@ -125,7 +125,7 @@ func TestEveryAccountNamesAContainedVMUntilOpenShellShowsItGone(t *testing.T) {
 		{name: "legacy, gone from its gateway", rec: legacy, box: flags{phase: ready, missing: true, gone: true}},
 		{name: "protected", rec: record{Name: "vm", Driver: vm, SessionRelease: openshell.SupportedMin}, box: flags{phase: ready}},
 	} {
-		b := &box{rec: c.rec, phase: c.box.phase, missing: c.box.missing, gone: c.box.gone, deleted: c.box.deleted, retained: c.box.retained,
+		b := &liveSandbox{rec: c.rec, phase: c.box.phase, missing: c.box.missing, gone: c.box.gone, deleted: c.box.deleted, retained: c.box.retained,
 			creating: c.box.creating, elsewhere: c.box.elsewhere}
 		if got, _ := unprotectedKind(b, nil); got != c.want {
 			t.Errorf("%s: unprotectedKind = %q, want %q", c.name, got, c.want)
@@ -266,7 +266,7 @@ func awayGateway(e *harnessEnv) (*Gateway, *openshelltest.Fake) {
 
 // unprotectedNames is who the status names unprotected, and whether the
 // run refusal and b's view name the contained guest b too.
-func unprotectedNames(t *testing.T, e *harnessEnv, b *box) (names []string, refused, warned bool) {
+func unprotectedNames(t *testing.T, e *harnessEnv, b *liveSandbox) (names []string, refused, warned bool) {
 	t.Helper()
 	st, err := e.m.Status(t.Context())
 	must(t, err)

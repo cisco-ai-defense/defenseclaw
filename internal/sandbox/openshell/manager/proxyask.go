@@ -47,7 +47,7 @@ import (
 // the sandbox has too many waiting. allow_unblock: false takes "always" and
 // unblocks from the user, not the session approval (plan §6.2), so it still
 // asks. Callers must not hold m.mu.
-func (m *Manager) proxyAsk(ctx context.Context, b *box, eff *packs.Effective, e egress.Event) {
+func (m *Manager) proxyAsk(ctx context.Context, b *liveSandbox, eff *packs.Effective, e egress.Event) {
 	host := triage.NormalizeHost(e.Host)
 	if eff == nil || host == "" || eff.Approvals == packs.ApprovalsAuto || triage.IsHostLocal(host) {
 		return
@@ -110,7 +110,7 @@ func (m *Manager) proxyAsk(ctx context.Context, b *box, eff *packs.Effective, e 
 // stands under allow_unblock: false. The managed gateway re-checks it
 // against the floor and records the person and the ask. Callers must not
 // hold m.mu.
-func (m *Manager) approveProxyAsk(ctx context.Context, b *box, eff *packs.Effective, host string, port int, approvalID string) (string, error) {
+func (m *Manager) approveProxyAsk(ctx context.Context, b *liveSandbox, eff *packs.Effective, host string, port int, approvalID string) (string, error) {
 	if err := triage.CheckApproval(eff, host, port, false); err != nil {
 		return "", m.decisionViolation(ctx, err, b, eff, audit.SandboxPolicyRuleAdd, host)
 	}

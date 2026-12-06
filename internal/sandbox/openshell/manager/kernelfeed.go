@@ -106,7 +106,7 @@ func newKernelFeed(dial KernelFeedDialer, version string, logf func(string, ...a
 // kernelFeedApplies reports whether a sandbox's tree can take the feed: a
 // docker sandbox on Linux (the vm driver's guest kernel is not the host's).
 // Callers hold Manager.mu.
-func kernelFeedApplies(b *box) bool {
+func kernelFeedApplies(b *liveSandbox) bool {
 	if runtime.GOOS != "linux" {
 		return false
 	}
@@ -128,7 +128,7 @@ func (m *Manager) kernelFeedWanted() bool {
 }
 
 // boxBySandboxID is the live box OpenShell knows by id.
-func (m *Manager) boxBySandboxID(id string) *box {
+func (m *Manager) boxBySandboxID(id string) *liveSandbox {
 	if id == "" {
 		return nil
 	}

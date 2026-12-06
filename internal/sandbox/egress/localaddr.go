@@ -199,6 +199,30 @@ func interfaceAddrSet(list []net.Addr) (map[netip.Addr]struct{}, []netip.Prefix)
 	return set, subnets
 }
 
+// BoxInterfaceGuardSnapshot reads the same own-address and public on-link
+// classes as the proxy guard. The Box policy compiler consumes a snapshot at
+// launch; its runtime must stop the box when a later snapshot changes.
+func BoxInterfaceGuardSnapshot() ([]netip.Addr, []netip.Prefix, error) {
+	list, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, nil, err
+	}
+	set, subnets := interfaceAddrSet(list)
+	subnets = append([]netip.Prefix{}, subnets...)
+	addrs := make([]netip.Addr, 0, len(set))
+	for addr := range set {
+		addrs = append(addrs, addr)
+	}
+	slices.SortFunc(addrs, netip.Addr.Compare)
+	slices.SortFunc(subnets, func(a, b netip.Prefix) int {
+		if c := a.Addr().Compare(b.Addr()); c != 0 {
+			return c
+		}
+		return a.Bits() - b.Bits()
+	})
+	return addrs, subnets, nil
+}
+
 // onLinkSubnet returns the subnet other hosts on a public interface
 // address's link are in: its interface prefix, and for IPv6 at least the
 // /64. Private, loopback and link-local interface addresses need none; their

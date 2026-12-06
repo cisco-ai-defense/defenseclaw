@@ -6196,8 +6196,8 @@ attributes:
   cardinality: low
   normalization:
     id: enum-v1
-    overrides: {enum: [docker, podman, vm, k8s, gvisor, microvm]}
-    notes: On OpenShell, the gateway compute driver (DefenseClaw supports only docker today). On Agent Substrate, the actor sandbox runtime class, gvisor by default or microvm
+    overrides: {enum: [docker, vm, gvisor, microvm]}
+    notes: On OpenShell, the gateway compute driver (docker, or vm for the MicroVM driver). On Agent Substrate, the actor sandbox runtime class, gvisor by default or microvm
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.sandbox.driver_reason
   type: string

@@ -275,11 +275,28 @@
         "admin": { "$ref": "#/$defs/openShell/properties/admin" },
         "backend": {
           "type": "string",
-          "enum": ["openshell"],
+          "enum": ["openshell", "box"],
           "default": "openshell",
           "description": "The sandbox backend `sandbox setup` and `sandbox run` use when no --backend is given. Restart-required; running sandboxes keep the backend they started with."
         },
-        "openshell": { "$ref": "#/$defs/sandboxOpenShell" }
+        "openshell": { "$ref": "#/$defs/sandboxOpenShell" },
+        "box": { "$ref": "#/$defs/sandboxBox" }
+      }
+    },
+    "sandboxBox": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Preview Strands Box settings; only config_version 10 may hold this block.",
+      "properties": {
+        "binary": { "type": "string", "description": "Custom Box executable path. The SHA-256 release pin is checked before setup and every launch." },
+        "data_dir": { "type": "string", "description": "Private Box data root, validated for ownership, symlinks and grant overlap before launch." },
+        "decision_log": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "allows": { "type": "boolean", "default": false }
+          }
+        }
       }
     },
     "sandboxOpenShell": {
@@ -1546,7 +1563,7 @@
           ]
         },
         "runtimes": {
-          "description": "The sandbox runtimes the subject's agents may use: openshell (a sandbox on the computer) and substrate (an Agent Substrate actor). Unset allows both; profiles intersect it. With required_for, [substrate] points a refused host run to defenseclaw substrate run and refuses an OpenShell sandbox.",
+          "description": "The sandbox runtimes the subject's agents may use: openshell (managed sandboxes), box (local preview sandboxes), and substrate (an Agent Substrate actor). Unset leaves the runtime unconstrained; profiles intersect it. On managed computers, required_for with substrate but without openshell points refused host runs to defenseclaw substrate run; with only box it refuses host runs because no allowed managed runtime is available.",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
@@ -1554,6 +1571,7 @@
             "type": "string",
             "enum": [
               "openshell",
+              "box",
               "substrate"
             ]
           }

@@ -30,6 +30,9 @@ import (
 // OpenShell is the NVIDIA OpenShell backend, the default.
 const OpenShell = "openshell"
 
+// Box is the Strands Box backend. Its runtime is registered separately.
+const Box = "box"
+
 // Default is the backend when neither --backend nor sandbox.backend names one.
 const Default = OpenShell
 
@@ -109,6 +112,17 @@ var table = []Info{
 			EndVM: true, LivePolicyReload: true,
 			// url_rules and ask_hosts are Agent Substrate keys; OpenShell ignores them.
 			URLRules: false, AskHosts: false,
+		},
+	},
+	{
+		Name: Box, DisplayName: "Strands Box", Preview: true,
+		// E3 makes the backend known, but no runtime capability is exposed
+		// until the implementation that enforces it is registered.
+		Capabilities: map[Capability]bool{
+			HostPorts: false, ProcessTree: false, Context: false, Copy: false,
+			CPU: false, Memory: false, ResourceLimits: false, Images: false,
+			KernelFeed: false, PolicySuggest: false, Discover: false, EndVM: false,
+			LivePolicyReload: false, URLRules: false, AskHosts: false,
 		},
 	},
 }

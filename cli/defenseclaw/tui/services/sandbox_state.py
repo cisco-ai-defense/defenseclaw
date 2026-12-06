@@ -1373,6 +1373,12 @@ def _substrate_only(runtimes: Any) -> bool:
     return bool(names) and "openshell" not in names and "substrate" in names
 
 
+def _no_managed_runtime(runtimes: Any) -> bool:
+    """A floor with no runtime usable by an agent on this managed computer."""
+    names = [_text(v) for v in _list(runtimes)]
+    return bool(names) and "openshell" not in names and "substrate" not in names
+
+
 def managed_policy_pairs(explain: dict[str, Any], now: datetime | None = None) -> tuple[tuple[str, str], ...]:
     """The caller's own sandbox policy as label/value pairs.
 
@@ -1418,6 +1424,8 @@ def managed_policy_pairs(explain: dict[str, Any], now: datetime | None = None) -
             f"{_and_list(required)} run only on Agent Substrate, not on this computer: "
             f"start one with defenseclaw substrate run {required[0]}",
         ))
+    elif required and _no_managed_runtime(explain.get("runtimes")):
+        pairs.append(("Required", f"{_and_list(required)} cannot run on this managed computer: no allowed sandbox runtime is available here"))
     elif required:
         required_text = f"{_and_list(required)} run only in a sandbox on this computer"
         if explain.get("when_unavailable") == "alert":

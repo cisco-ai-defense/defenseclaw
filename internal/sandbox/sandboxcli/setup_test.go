@@ -2455,6 +2455,30 @@ func TestTeardownDryRunWithAnotherAccountsGatewayAndNoSandboxRecord(t *testing.T
 	})
 	// Anything short of "no sandbox state at all" stays unknown (clirev P3).
 	unknown := "  sandboxes         unknown (neither the sandbox daemon nor the OpenShell gateway listed them)\n"
+	t.Run("a Box sandbox under the default root", func(t *testing.T) {
+		ta := setup(t)
+		if err := os.MkdirAll(filepath.Join(ta.Cfg.DataDir, "sandbox", "box", "bx-000000000001"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		ta.ok(t, ta.Teardown(bg, TeardownOptions{DryRun: true}))
+		has(t, ta.output(), unknown)
+	})
+	t.Run("a Box sandbox under a custom root", func(t *testing.T) {
+		ta := setup(t)
+		root := filepath.Join(t.TempDir(), "custom-box")
+		ta.Cfg.Sandbox.Box.DataDir = root
+		if err := os.MkdirAll(filepath.Join(root, "bx-000000000001"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		ta.ok(t, ta.Teardown(bg, TeardownOptions{DryRun: true}))
+		has(t, ta.output(), unknown)
+	})
+	t.Run("a Box name record", func(t *testing.T) {
+		ta := setup(t)
+		writeFile(t, filepath.Join(ta.Cfg.DataDir, "sandbox", "box-records", "alpha.json"), "{}")
+		ta.ok(t, ta.Teardown(bg, TeardownOptions{DryRun: true}))
+		has(t, ta.output(), unknown)
+	})
 	t.Run("a malformed record", func(t *testing.T) {
 		ta := setup(t)
 		writeFile(t, filepath.Join(ta.Cfg.DataDir, "sandboxes", "manager", "dc-claude-mine.json"), "{not json")
