@@ -53,7 +53,14 @@ func TestCredentialCopySlotOnProxyMergeStaysUnique(t *testing.T) {
 		}
 	}
 	got := mergeBoundedFindings([]RuleFinding{joined[0], localRead}, joined)
-	if len(got) != 1 || !got[0].legacyCopySlot {
-		t.Errorf("a second copy slot was emitted: %+v", got)
+	copySlots := 0
+	for _, finding := range got {
+		if finding.legacyCopySlot {
+			copySlots++
+		}
+	}
+	if len(got) != 2 || copySlots != 1 || got[0].Proof != copyProof ||
+		got[1].Proof != localRead.Proof || !got[1].directLocalReadGrade {
+		t.Errorf("a duplicate copy slot or lost independent read: %+v", got)
 	}
 }
