@@ -160,8 +160,10 @@ commands change in these ways. Everything else on this page works as written.
 - **What you are told stays yours.** When DefenseClaw can confirm another
   account holds the sandbox slot, the commands
   name that account and ask it to stop its sandboxes or use another host.
-  When the gateway listener's account cannot be verified, sandbox commands
-  name no account and ask an administrator to identify and free the port.
+  If a listener belongs to another account but DefenseClaw cannot confirm it
+  is a sandbox gateway, sandbox commands ask that account to free the port.
+  If the listener's owner is unknown, they ask an administrator to identify
+  and free the port. Neither message names an unverified account.
   If an agent must use a sandbox, trying to run it directly asks you to stop
   your other gateway or ask an administrator to check the listener.
   A configuration error says
