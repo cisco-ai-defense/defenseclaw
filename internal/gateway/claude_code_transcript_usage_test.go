@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 func TestClaudeCodeTranscriptUsageConfinedToVerifiedHome(t *testing.T) {
@@ -75,9 +77,7 @@ func TestClaudeCodeTranscriptUsageConfinedToVerifiedHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := filepath.Join(home, "outside.jsonl")
-	if err := os.Symlink(outside, link); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Symlink(t, outside, link)
 	if got := claudeCodeTranscriptUsage(link, home, "current-message", "current response"); got != (hookTokenUsage{}) {
 		t.Fatalf("symlink usage=%+v", got)
 	}
@@ -100,9 +100,7 @@ func TestClaudeCodeTranscriptUsageParentSwapStaysInVerifiedHome(t *testing.T) {
 		}
 	}
 	link := filepath.Join(home, "current")
-	if err := os.Symlink(inside, link); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Symlink(t, inside, link)
 	path := filepath.Join(link, "session.jsonl")
 	if got := claudeCodeTranscriptUsage(path, home, "current-message", ""); got.PromptTokens != 14 {
 		t.Fatalf("internal absolute link usage=%+v", got)
