@@ -80,6 +80,12 @@ def test_go_race_shard_uses_race_build_files() -> None:
 def test_hosted_gateway_plans_use_the_built_file_set() -> None:
     root = Path(__file__).resolve().parents[2]
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    python_steps = workflow["jobs"]["python-test"]["steps"]
+    assert any(
+        step.get("uses", "").startswith("actions/setup-go@")
+        and step.get("with", {}).get("go-version-file") == "go.mod"
+        for step in python_steps
+    ), "Python shard planner tests need the Go toolchain from go.mod"
     for job_name, expected in (
         ("go-test-gateway", "--built-files --race-build"),
         ("go-test-gateway-coverage", "--built-files"),
