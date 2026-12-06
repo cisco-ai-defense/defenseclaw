@@ -232,7 +232,7 @@ func TestUnresolvedOtherHomeTildeOrdinaryWriteIsNotBlocked(t *testing.T) {
 	}
 }
 
-func TestUnresolvedOtherHomeTildeOrdinaryWriteFromNestedFolder(t *testing.T) {
+func TestUnresolvedOtherHomeTildeNestedFolderDoubt(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
@@ -256,8 +256,11 @@ func TestUnresolvedOtherHomeTildeOrdinaryWriteFromNestedFolder(t *testing.T) {
 		for _, pack := range gap0437Packs {
 			handlers, _ := det111Handlers(t, pack)
 			for route, got := range wrapNLDecisions(handlers, pack.managed, cwd, command) {
-				if strings.HasPrefix(got, "block ") {
-					t.Errorf("%s %s: ordinary nested-folder write blocked: %q", pack.name, route, got)
+				// Managed hook peers have no authoritative local CWD in this
+				// write reading. Their unresolved literal prefix remains doubt.
+				wantBlock := pack.managed && (route == "hook-cc" || route == "hook-codex")
+				if blocked := strings.HasPrefix(got, "block "); blocked != wantBlock {
+					t.Errorf("%s %s: nested-folder doubt block=%t, want %t: %q", pack.name, route, blocked, wantBlock, got)
 				}
 			}
 		}

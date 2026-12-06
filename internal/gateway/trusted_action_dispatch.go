@@ -14258,6 +14258,13 @@ func withRaiseOnlyExactWrapperFindings(findings, twin []RuleFinding, tier decide
 			// recorded. Other advisory child findings still raise a weaker
 			// wrapper action, including nonpermissive protected copies.
 			continue
+		case tier == decide.TierPermissive && !findings[index].contributesToEnforcement() &&
+			plain.contributesToEnforcement() &&
+			guardrailSeverityRank(findings[index].Severity) > guardrailSeverityRank(plain.Severity):
+			// A proved child read can take a lower permissive grade than
+			// the wrapper's catalog finding. Keep both readings so the
+			// child cannot replace and lower that existing grade.
+			findings = append(findings, plain)
 		case findings[index].contributesToEnforcement() && !plain.contributesToEnforcement():
 			if guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity) {
 				findings = append(findings, plain)
