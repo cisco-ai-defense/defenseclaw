@@ -95,9 +95,20 @@ func (r *Runtime) installLoaded(loaded recordLoad) {
 	wasUnavailable := r.unavailable
 	for _, rec := range loaded.records {
 		existing, held := r.records[rec.Name]
-		if !held || (wasUnavailable && existing.ID == rec.ID && rec.Phase == "error" &&
-			((existing.Phase == "ready" || existing.Phase == "creating") ||
-				existing.ScopeInvocation != rec.ScopeInvocation || existing.ScopeNonce != rec.ScopeNonce)) {
+		reconciled := false
+		if wasUnavailable && existing != nil && existing.ID == rec.ID {
+			reconciled = rec.Phase == "error" &&
+				(existing.Phase == "ready" || existing.Phase == "creating" ||
+					existing.ScopeInvocation != rec.ScopeInvocation || existing.ScopeNonce != rec.ScopeNonce)
+			// A failed restart can recover after Start returned, and a
+			// ready scope can be stopped on reload. Both transitions must
+			// publish the proven stopped record in memory as well as on disk.
+			reconciled = reconciled || rec.Phase == "stopped" && !rec.Restarting &&
+				rec.ScopeNonce == "" && rec.ScopeInvocation == "" &&
+				(existing.Restarting && (existing.Phase == "creating" || existing.Phase == "error") ||
+					existing.Phase == "ready" && rec.Options != nil && rec.RepoPolicyDigest != "")
+		}
+		if !held || reconciled {
 			r.records[rec.Name] = rec
 		}
 	}

@@ -12,10 +12,31 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/compile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
+
+func TestBoxDiscardRefusesAStoppedIdentityInRestartIntent(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	if _, err := r.reserveRestartRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	r.finishActiveCreate(rec.Name, rec.ID)
+	if err := r.discardUnstarted(rec.Name); !sandboxapi.IsCode(err, sandboxapi.CodeConflict) {
+		t.Fatalf("restart intent was discarded: %v", err)
+	}
+	loaded := store.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || !loaded.records[0].Restarting {
+		t.Fatalf("restart intent lost the prior identity: records=%+v errors=%v", loaded.records, loaded.errs)
+	}
+	if info, err := os.Lstat(filepath.Join(r.boxRoot, rec.ID, "agent", "home")); err != nil || !info.IsDir() {
+		t.Fatalf("discard removed the prior home: %v", err)
+	}
+}
 
 func TestBoxDiscardUnstartedCreationKeepsNameHeldUntilIndexRemoved(t *testing.T) {
 	store := testRecordStore(t)

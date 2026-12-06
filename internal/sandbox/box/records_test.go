@@ -194,3 +194,44 @@ func TestBoxRecordStoreStrictlyDecodesRestartMarker(t *testing.T) {
 		})
 	}
 }
+
+func TestBoxRecordStoreRejectsAmbiguousCreationOptions(t *testing.T) {
+	s := testRecordStore(t)
+	rec := testRecord("alpha", "bx-000000000001")
+	rec.Options = &boxCreateOptions{NoMCP: true}
+	if err := s.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	path, err := s.path(rec.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		old  string
+		new  string
+	}{
+		{"duplicate", `"no_mcp":true`, `"no_mcp":true,"no_mcp":false`},
+		{"case-folded duplicate", `"no_mcp":true`, `"no_mcp":true,"NO_MCP":false`},
+		{"null array", `"no_mcp":true`, `"no_mcp":true,"unmask":null`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := bytes.Replace(good, []byte(tc.old), []byte(tc.new), 1)
+			if bytes.Equal(candidate, good) {
+				t.Fatal("fixture did not change options")
+			}
+			if err := safefile.WritePrivate(path, candidate); err != nil {
+				t.Fatal(err)
+			}
+			loaded := s.loadAll()
+			if loaded.unavailable || len(loaded.records) != 0 || !loaded.failedNames[rec.Name] {
+				t.Fatalf("ambiguous options were accepted: records=%d failed=%t errors=%v",
+					len(loaded.records), loaded.failedNames[rec.Name], loaded.errs)
+			}
+		})
+	}
+}

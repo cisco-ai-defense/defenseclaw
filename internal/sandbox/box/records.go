@@ -149,19 +149,9 @@ type recordLoad struct {
 	errs        []error
 }
 
-func canonicalRecordJSON(data []byte) bool {
-	required := map[string]bool{
-		"version": true, "name": true, "id": true, "harness": true, "phase": true,
-		"project": true, "pack": true, "profile": true, "mode": true, "tier": true,
-		"created_at": true, "started_at": true, "binding_id": true, "scope_invocation": true, "scope_nonce": true,
-	}
-	allowed := make(map[string]bool, len(required)+3)
-	for key := range required {
-		allowed[key] = true
-	}
-	allowed["options"] = true
-	allowed["repo_policy_digest"] = true
-	allowed["restarting"] = true
+// canonicalObject applies the same exact-key, unique-key and non-null rule
+// to every persisted object level. A later typed decode checks value types.
+func canonicalObject(data []byte, allowed, required map[string]bool, validate func(string, json.RawMessage) bool) bool {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	start, err := dec.Token()
 	if err != nil || start != json.Delim('{') {
@@ -179,7 +169,8 @@ func canonicalRecordJSON(data []byte) bool {
 		}
 		seen[key] = true
 		var value json.RawMessage
-		if err := dec.Decode(&value); err != nil || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+		if err := dec.Decode(&value); err != nil || bytes.Equal(bytes.TrimSpace(value), []byte("null")) ||
+			validate != nil && !validate(key, value) {
 			return false
 		}
 	}
@@ -194,6 +185,50 @@ func canonicalRecordJSON(data []byte) bool {
 	}
 	var trailing any
 	return errors.Is(dec.Decode(&trailing), io.EOF)
+}
+
+func canonicalOptionsJSON(data []byte) bool {
+	allowed := map[string]bool{
+		"safe": true, "yolo": true, "unmask": true, "host_ports": true,
+		"no_mcp": true, "learn": true, "cpu": true, "memory": true, "process_tree": true,
+	}
+	if !canonicalObject(data, allowed, nil, func(key string, value json.RawMessage) bool {
+		if key != "unmask" && key != "host_ports" {
+			return true
+		}
+		var elements []json.RawMessage
+		if err := json.Unmarshal(value, &elements); err != nil || elements == nil {
+			return false
+		}
+		for _, element := range elements {
+			if bytes.Equal(bytes.TrimSpace(element), []byte("null")) {
+				return false
+			}
+		}
+		return true
+	}) {
+		return false
+	}
+	var options boxCreateOptions
+	return json.Unmarshal(data, &options) == nil
+}
+
+func canonicalRecordJSON(data []byte) bool {
+	required := map[string]bool{
+		"version": true, "name": true, "id": true, "harness": true, "phase": true,
+		"project": true, "pack": true, "profile": true, "mode": true, "tier": true,
+		"created_at": true, "started_at": true, "binding_id": true, "scope_invocation": true, "scope_nonce": true,
+	}
+	allowed := make(map[string]bool, len(required)+3)
+	for key := range required {
+		allowed[key] = true
+	}
+	allowed["options"] = true
+	allowed["repo_policy_digest"] = true
+	allowed["restarting"] = true
+	return canonicalObject(data, allowed, required, func(key string, value json.RawMessage) bool {
+		return key != "options" || canonicalOptionsJSON(value)
+	})
 }
 
 // loadAll keeps a valid filename reserved even when its content cannot be

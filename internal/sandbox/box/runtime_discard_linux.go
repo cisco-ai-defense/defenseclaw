@@ -47,6 +47,7 @@ func (r *Runtime) removeBoxRecord(name string, allowProvenStopped bool) error {
 		return sandboxapi.Errorf(sandboxapi.CodeNotFound, "Box sandbox was not found")
 	}
 	if !removableBoxPhase(rec.Phase, allowProvenStopped) ||
+		rec.Restarting && !allowProvenStopped ||
 		rec.ScopeNonce != "" || rec.ScopeInvocation != "" {
 		r.mu.Unlock()
 		return sandboxapi.Errorf(sandboxapi.CodeConflict, "Box sandbox scope must be verified stopped before deletion")
@@ -98,6 +99,7 @@ func (r *Runtime) removeBoxRecord(name string, allowProvenStopped bool) error {
 	r.mu.Lock()
 	if current := r.records[name]; current == nil || current.ID != id ||
 		!removableBoxPhase(current.Phase, allowProvenStopped) ||
+		current.Restarting && !allowProvenStopped ||
 		current.ScopeNonce != "" || current.ScopeInvocation != "" {
 		r.unavailable = true
 		r.mu.Unlock()

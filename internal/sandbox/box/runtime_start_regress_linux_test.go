@@ -54,6 +54,23 @@ func freshStartCredential() *sandboxapi.LLMCredential {
 		Credentials: map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}}
 }
 
+type nonceReaderFunc func([]byte) (int, error)
+
+func (f nonceReaderFunc) Read(p []byte) (int, error) { return f(p) }
+
+type cancelOnReadyRecord struct {
+	context.Context
+	store recordStore
+}
+
+func (c cancelOnReadyRecord) Err() error {
+	loaded := c.store.loadAll()
+	if !loaded.unavailable && len(loaded.records) == 1 && loaded.records[0].Phase == "ready" {
+		return context.Canceled
+	}
+	return c.Context.Err()
+}
+
 func TestBoxStartPreservesCreationSafetyFlags(t *testing.T) {
 	cfg := config.DefaultConfig()
 	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(),
@@ -469,5 +486,153 @@ func TestBoxRefreshHoldDoesNotRecoverAnActiveRestart(t *testing.T) {
 	}
 	if _, err := os.Lstat(capability); err != nil {
 		t.Fatalf("active restart capability was revoked: %v", err)
+	}
+}
+
+func TestBoxRefreshHoldPublishesARecoveredStoppedRestart(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	interrupted := errors.New("fixture makes the runtime unavailable before scope entry")
+	r.renderLaunch = func(context.Context, *config.Config, sandboxapi.CreateRequest, createAdmission, boxLayout) (compile.Rendered, error) {
+		r.mu.Lock()
+		r.unavailable = true
+		r.mu.Unlock()
+		return compile.Rendered{}, interrupted
+	}
+	if _, err := r.Start(context.Background(), rec.Name, sandboxapi.StartRequest{LLM: freshStartCredential()}); !errors.Is(err, interrupted) {
+		t.Fatalf("restart did not fail before scope entry: %v", err)
+	}
+	if hold := r.RefreshHold(rec.Name); hold != backend.Held {
+		t.Fatalf("recovered Box name is not held: %v", hold)
+	}
+	loaded := store.loadAll()
+	view, err := r.Get(context.Background(), rec.Name)
+	phase := ""
+	if view != nil {
+		phase = view.Phase
+	}
+	if err != nil || view == nil || phase != "stopped" || view.ID != rec.ID ||
+		loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "stopped" || loaded.records[0].Restarting {
+		t.Fatalf("recovered memory and disk differ: phase=%q err=%v recordCount=%d loadErrors=%v",
+			phase, err, len(loaded.records), loaded.errs)
+	}
+	if info, err := os.Lstat(filepath.Join(r.boxRoot, rec.ID, "agent", "home")); err != nil || !info.IsDir() {
+		t.Fatalf("recovery removed the prior home: %v", err)
+	}
+}
+
+func TestBoxCancelledBeforeScopeStarterClearsUnlaunchedNonce(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	reserved, err := r.reserveRestartRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.randomSource = nonceReaderFunc(func(p []byte) (int, error) {
+		for i := range p {
+			p[i] = 0x42
+		}
+		cancel()
+		return len(p), nil
+	})
+	called := false
+	err = r.beginScopeLaunch(ctx, reserved, func(context.Context, string, string) (string, error) {
+		called = true
+		return "0123456789abcdef0123456789abcdef", nil
+	})
+	if err == nil || called {
+		t.Fatalf("cancelled launch reached scope starter: called=%t err=%v", called, err)
+	}
+	loaded := store.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].ScopeNonce != "" ||
+		loaded.records[0].ScopeInvocation != "" {
+		t.Fatalf("unlaunched cancellation retained an ambiguous scope: records=%+v errors=%v", loaded.records, loaded.errs)
+	}
+}
+
+func TestBoxRecoveredReadyScopeCanRestartAfterProvenStop(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	rec.Phase = "ready"
+	rec.StartedAt = time.Now().UTC()
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	reloaded, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg },
+		scopeStopper: func(context.Context, string, string, string) error { stopped = true; return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded := store.loadAll()
+	if !stopped || reloaded.unavailable || loaded.unavailable || len(loaded.records) != 1 ||
+		loaded.records[0].Phase != "stopped" || loaded.records[0].ScopeNonce != "" || loaded.records[0].ScopeInvocation != "" {
+		t.Fatalf("proven stopped ready Box cannot restart: stopped=%t records=%+v errors=%v",
+			stopped, loaded.records, loaded.errs)
+	}
+	if info, err := os.Lstat(filepath.Join(r.boxRoot, rec.ID, "agent", "home")); err != nil || !info.IsDir() {
+		t.Fatalf("recovery removed the prior home: %v", err)
+	}
+}
+
+func TestBoxRestartCrashBetweenReadySavesRestoresStopped(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	rec.Phase = "ready"
+	rec.Restarting = true
+	rec.StartedAt = time.Now().UTC()
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	_, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg },
+		scopeStopper: func(context.Context, string, string, string) error { stopped = true; return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded := store.loadAll()
+	if !stopped || loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "stopped" ||
+		loaded.records[0].Restarting || loaded.records[0].ScopeNonce != "" || loaded.records[0].ScopeInvocation != "" {
+		t.Fatalf("interrupted ready restart was not reconciled: stopped=%t records=%+v errors=%v",
+			stopped, loaded.records, loaded.errs)
+	}
+	if info, err := os.Lstat(filepath.Join(r.boxRoot, rec.ID, "agent", "home")); err != nil || !info.IsDir() {
+		t.Fatalf("interrupted ready recovery removed the prior home: %v", err)
+	}
+}
+
+func TestBoxRestartCancellationAfterReadySaveRestoresStopped(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	reserved, err := r.reserveRestartRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	r.scopeStopper = func(context.Context, string, string, string) error { stopped = true; return nil }
+	ctx := cancelOnReadyRecord{Context: context.Background(), store: store}
+	err = r.beginScopeLaunch(ctx, reserved, func(context.Context, string, string) (string, error) {
+		return "0123456789abcdef0123456789abcdef", nil
+	})
+	if err == nil || !stopped {
+		t.Fatalf("ready-save cancellation did not stop the scope: stopped=%t err=%v", stopped, err)
+	}
+	if err := r.restoreFailedRestart(rec); err != nil {
+		t.Fatal(err)
+	}
+	loaded := store.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "stopped" || loaded.records[0].Restarting {
+		t.Fatalf("ready-save cancellation lost the stopped identity: records=%+v errors=%v", loaded.records, loaded.errs)
 	}
 }

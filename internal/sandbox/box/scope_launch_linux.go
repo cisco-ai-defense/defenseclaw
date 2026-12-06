@@ -69,6 +69,19 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 	closing := r.closing
 	r.mu.Unlock()
 	if err := ctx.Err(); err != nil || closing {
+		// The scope starter has not been called. Clear the intent on disk
+		// while this launch still owns reloadMu, so the previous stopped
+		// identity can be restored by Start's failure path.
+		rec.ScopeNonce = ""
+		if saveErr := r.store.save(&rec); saveErr != nil {
+			r.mu.Lock()
+			r.unavailable = true
+			r.mu.Unlock()
+			return errors.Join(errors.New("box scope: unlaunched intent could not be cleared"), saveErr)
+		}
+		r.mu.Lock()
+		r.records[rec.Name] = &rec
+		r.mu.Unlock()
 		return errors.New("box scope: launch was cancelled before start")
 	}
 	abort := func(reason string) error {
@@ -130,6 +143,9 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 	r.mu.Unlock()
 	if closing || ctx.Err() != nil {
 		return abort("box scope: launch was cancelled after ready save")
+	}
+	if !rec.Restarting {
+		return nil
 	}
 	// The first ready save retains the recovery marker until every abort
 	// condition has been checked. A second durable save is the success

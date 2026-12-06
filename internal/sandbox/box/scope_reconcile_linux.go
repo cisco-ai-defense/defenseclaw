@@ -60,7 +60,14 @@ func (r *Runtime) reconcileRecordLoad(loaded *recordLoad) {
 		if rec.ScopeInvocation == "" && rec.ScopeNonce == "" && rec.Phase != "ready" {
 			continue
 		}
-		updated, err := r.stopRecordScope(rec, "error")
+		phase := "error"
+		// A complete creation-policy provenance lets Start recheck the
+		// policy and credentials after a daemon crash. Keep the prior home
+		// only when the scope was proven stopped first.
+		if rec.Phase == "ready" && rec.Options != nil && rec.RepoPolicyDigest != "" {
+			phase = "stopped"
+		}
+		updated, err := r.stopRecordScope(rec, phase)
 		if err != nil {
 			loaded.unavailable = true
 			r.logf("box runtime: recovered scope could not be reconciled for %s", rec.Name)
