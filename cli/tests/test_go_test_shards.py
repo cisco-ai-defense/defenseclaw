@@ -87,6 +87,8 @@ def test_hosted_gateway_plans_use_the_built_file_set() -> None:
         steps = workflow["jobs"][job_name]["steps"]
         run = next(step["run"] for step in steps if "plan=(python3 scripts/go_test_shards.py" in step.get("run", ""))
         assert expected in run
+        if job_name == "go-test-gateway-coverage":
+            assert "--race-build" not in run
 
 
 def test_go_test_shards_reject_invalid_count() -> None:
@@ -389,7 +391,8 @@ def test_linux_gateway_shards_keep_ordinary_tests_covered() -> None:
     seconds = json.loads((root / "scripts/test-timings/go-linux.json").read_text(encoding="utf-8"))["tests"][
         "internal/gateway"
     ]
-    files = discover_test_files(root / "internal/gateway")
+    package = root / "internal/gateway"
+    files = built_test_files(discover_test_files(package), package, race=True)
     shards = partition_test_files(files, _gateway_shard_count(root), seconds)
     names = [name for _, file_names in files for name in file_names]
     assert check_exact_cover(shards, names) == []
@@ -415,7 +418,8 @@ def test_linux_gateway_shard_timeouts_fit_the_job() -> None:
         "TestRouteOnlyHumanTextMatchesTheFullDecodeRandom",
     ):
         assert seconds[name] > 30, name
-    files = discover_test_files(root / "internal/gateway")
+    package = root / "internal/gateway"
+    files = built_test_files(discover_test_files(package), package, race=True)
     weigh = go_test_shards.test_weigher(seconds)
     for index, shard in enumerate(partition_test_files(files, _gateway_shard_count(root), seconds)):
         planned = sum(weigh(name) for name in shard)
@@ -442,7 +446,8 @@ def test_linux_gateway_coverage_shards_cover_every_test_inside_the_job() -> None
     seconds = json.loads((root / "scripts/test-timings/go-linux-cover.json").read_text(encoding="utf-8"))["tests"][
         "internal/gateway"
     ]
-    files = discover_test_files(root / "internal/gateway")
+    package = root / "internal/gateway"
+    files = built_test_files(discover_test_files(package), package)
     shards = partition_test_files(files, _gateway_coverage_shard_count(root), seconds)
     names = [name for _, file_names in files for name in file_names]
     assert check_exact_cover(shards, names) == []
