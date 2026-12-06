@@ -32,21 +32,20 @@ launch refusal leaves OpenShell available.
 | Model credentials | Routed to the model destination | Routed to the model destination; the key is available to processes in the Box sandbox |
 
 Box is unavailable on Windows and WSL2. macOS Box support is unavailable in
-this release, including Apple silicon Macs. Use OpenShell on those hosts.
+this release, including Apple silicon Macs. Box is also unavailable on
+computers managed by your organization. Use OpenShell on supported hosts.
 
 ## Preview limits
 
-- The model key is available to every process in the Box sandbox. Box routes
-  it only to its model destination, but a process inside the sandbox may
-  request that route. Box does not accept `--credential` for additional keys.
+- Any process in the Box sandbox can make requests to the model destination
+  using the Box-wide key. Box does not accept `--credential` for additional
+  keys.
 - File masks apply to files that exist when the Box session starts. A masked
   path that is absent then is forbidden rather than watched for a file
   created later.
 - Box does not provide a separate `sandbox exec` command. Use the supported
   agent session commands instead.
-- Box turns off its upstream phone-home behavior. Network access goes through
-  the policy routes; direct access to loopback, local networks and IPv6 is
-  refused.
+- Box turns off its upstream phone-home behavior. `doctor` reports that state.
 
 ## Host checks and refusals
 
@@ -57,8 +56,14 @@ pin, an unsupported model route or a policy that Box cannot enforce produces
 a named refusal with a next step. It does not silently run the agent without
 the requested protection.
 
+`sandbox backends` shows whether Box is installed and whether its version and
+pin match this release. The binary's checksum is checked again at launch;
+a custom binary must match the pin.
+
 On Ubuntu hosts that restrict unprivileged user namespaces, keep the host-wide
-AppArmor restriction enabled. Box refuses to start if its supported launch
-prerequisites are missing. `doctor` reports the missing prerequisite; it does
-not turn off the host restriction. You can use OpenShell while Box is
-unavailable.
+AppArmor restriction enabled. `doctor --backend box` recommends an AppArmor
+profile bound to a root-owned copy of the Box launcher and explains that this
+grants user-namespace permission to the launcher. DefenseClaw does not apply
+the profile or change the host setting. An administrator must configure a
+supported launch boundary; until one is available, Box refuses to start and
+OpenShell remains available.
