@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -332,8 +333,13 @@ func trustedPatchComposeSections(files []codeGuardPatchFile, cwd string) []trust
 				aliasBudget = true
 				break
 			}
-			if path != source && strings.EqualFold(filepath.Base(path), filepath.Base(source)) &&
-				(filepath.IsAbs(path) != filepath.IsAbs(source) || filepath.IsLocal(path) != filepath.IsLocal(source)) {
+			pathVolume, sourceVolume := filepath.VolumeName(path), filepath.VolumeName(source)
+			possibleVolume := pathVolume == "" || sourceVolume == "" || strings.EqualFold(pathVolume, sourceVolume)
+			unresolvedPair := trustedPatchPathUnresolved(path) && trustedPatchPathUnresolved(source)
+			caseOnly := (runtime.GOOS == "windows" || runtime.GOOS == "darwin") && strings.EqualFold(path, source)
+			if path != source && possibleVolume && strings.EqualFold(filepath.Base(path), filepath.Base(source)) &&
+				(filepath.IsAbs(path) != filepath.IsAbs(source) || filepath.IsLocal(path) != filepath.IsLocal(source) ||
+					unresolvedPair || caseOnly) {
 				alias = true
 				spans[path] = trustedPatchKnownSpan{}
 			}
@@ -411,11 +417,15 @@ func trustedPatchPathKey(raw, cwd string) string {
 				return filepath.Clean(volume + raw)
 			}
 		}
-		if filepath.IsLocal(raw) {
+		if filepath.VolumeName(raw) == "" {
 			return filepath.Clean(filepath.Join(cwd, raw))
 		}
 	}
 	return filepath.Clean(raw)
+}
+
+func trustedPatchPathUnresolved(path string) bool {
+	return !filepath.IsAbs(path) && !filepath.IsLocal(path)
 }
 
 func trustedPatchVendorAddContent(content string) string {
