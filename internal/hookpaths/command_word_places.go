@@ -97,7 +97,7 @@ func localCommandWordPlace(value, physicalCWD string, resolve func(string) (stri
 	if processRelativeLink(full) {
 		return CommandWordPlace{}, false
 	}
-	if !strings.HasPrefix(full, "/") {
+	if !strings.HasPrefix(full, "/") && !filepath.IsAbs(full) {
 		full = strings.TrimRight(physicalCWD, "/") + "/" + full
 	}
 	lexical := filepath.Clean(full)
