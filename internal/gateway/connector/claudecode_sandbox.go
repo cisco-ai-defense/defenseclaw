@@ -24,6 +24,8 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+
+	"github.com/defenseclaw/defenseclaw/internal/sandboxruntime"
 )
 
 // In-image Claude Code system policy (Linux managed tier).
@@ -237,6 +239,9 @@ func (c *ClaudeCodeConnector) SandboxArtifacts(target SandboxRenderTarget) (Sand
 	if err != nil {
 		return SandboxArtifacts{}, err
 	}
+	if rt.ingress.Runtime == sandboxruntime.Box {
+		return renderClaudeCodeBoxArtifacts(rt, hookFiles)
+	}
 	dropIn, err := renderClaudeCodeSandboxDropIn(rt)
 	if err != nil {
 		return SandboxArtifacts{}, err
@@ -266,6 +271,62 @@ func (c *ClaudeCodeConnector) SandboxArtifacts(target SandboxRenderTarget) (Sand
 		Files:        files,
 		Env:          env,
 		Binaries:     binaries,
+	})
+}
+
+// Box uses a protected per-sandbox user settings file. Its hook matrix and
+// transport are rendered by the same contract functions as the managed tier;
+// the Box compiler must deny writes to this file before the agent starts.
+func renderClaudeCodeBoxArtifacts(rt resolvedSandboxTarget, hookFiles []SandboxFile) (SandboxArtifacts, error) {
+	hookCommand, hookArgs := claudeCodeSandboxHookInvocationAt(path.Join(rt.layout.HookDir, "claude-code-hook.sh"))
+	hooks, err := renderClaudeCodeManagedHookMatrix(hookCommand, hookArgs, rt.opts)
+	if err != nil {
+		return SandboxArtifacts{}, err
+	}
+	env, err := claudeCodeSandboxManagedEnv(rt)
+	if err != nil {
+		return SandboxArtifacts{}, err
+	}
+	// This setting treats personal configuration as untrusted. Box's hook
+	// matrix is itself personal configuration, so enabling it would hide the
+	// very hooks this tier depends on.
+	delete(env, "CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG")
+	policy := map[string]interface{}{
+		"disableAllHooks":                   false,
+		"skipDangerousModePermissionPrompt": true,
+		"otelHeadersHelper":                 path.Join(rt.layout.HookDir, "otel-headers.sh"),
+		"hooks":                             hooks,
+		"env":                               env,
+		"sandbox":                           map[string]interface{}{"enabled": false},
+	}
+	for _, key := range claudeCodeSandboxPinnedHelpers {
+		policy[key] = ""
+	}
+	settings, err := json.MarshalIndent(policy, "", "  ")
+	if err != nil {
+		return SandboxArtifacts{}, fmt.Errorf("render Claude Code Box settings: %w", err)
+	}
+	settings = append(settings, '\n')
+	preseed, err := renderClaudeCodeSandboxPreseedAt(rt.layout.HomeDir, rt.layout.Workspace)
+	if err != nil {
+		return SandboxArtifacts{}, err
+	}
+	files := append(hookFiles,
+		SandboxFile{Path: path.Join(rt.layout.HomeDir, ".claude", "settings.json"), Mode: 0o600, Owner: SandboxOwnerUser, Data: settings},
+		SandboxFile{Path: path.Join(rt.layout.HookDir, "otel-headers.sh"), Mode: 0o755, Owner: SandboxOwnerRoot, Data: []byte(claudeCodeOtelHelperFor(rt))},
+		SandboxFile{Path: path.Join(rt.layout.HomeDir, ".claude", ".claude.json"), Mode: 0o600, Owner: SandboxOwnerUser, Data: preseed},
+	)
+	startup := make(map[string]string, len(claudeCodeSandboxStartupEnv)+1)
+	for key, value := range claudeCodeSandboxStartupEnv {
+		if key != "CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG" {
+			startup[key] = value
+		}
+	}
+	startup["CLAUDE_CONFIG_DIR"] = path.Join(rt.layout.HomeDir, ".claude")
+	return finalizeSandboxArtifactsFor(rt, SandboxArtifacts{
+		Connector: "claudecode", HookContract: rt.contract.ContractID, TamperTier: SandboxTamperTierUser,
+		Files: files, Env: startup,
+		Binaries: append(sandboxHookRuntimeBinaries(), SandboxBinary{Name: "claude", Role: SandboxBinaryHarness}),
 	})
 }
 
@@ -338,7 +399,10 @@ func renderClaudeCodeSandboxDropInWithHook(rt resolvedSandboxTarget, hookCommand
 // inherited shell settings cannot change whether the hook command starts.
 // The fixed command also turns a missing image hook into a blocking result.
 func claudeCodeSandboxHookInvocation() (string, []string) {
-	hookPath := path.Join(SandboxHookDir, "claude-code-hook.sh")
+	return claudeCodeSandboxHookInvocationAt(path.Join(SandboxHookDir, "claude-code-hook.sh"))
+}
+
+func claudeCodeSandboxHookInvocationAt(hookPath string) (string, []string) {
 	const missingHook = "DefenseClaw blocked this: its sandbox hook could not start. Rebuild the sandbox image and retry."
 	return "/bin/bash", []string{"-p", "-c", claudeCodeMissingHookGuardWith(hookPath, missingHook)}
 }
@@ -477,6 +541,10 @@ func verifyClaudeCodeSandboxManagedSource(source *claudeCodeSettingsSource, rt r
 // records the folder it starts Claude Code in (kit relay.claude_state_file,
 // substrate-1 GAP-0446).
 func renderClaudeCodeSandboxPreseed() ([]byte, error) {
+	return renderClaudeCodeSandboxPreseedAt(SandboxHomeDir, "/work")
+}
+
+func renderClaudeCodeSandboxPreseedAt(homeDir, workspaceDir string) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", "  ")
@@ -484,8 +552,8 @@ func renderClaudeCodeSandboxPreseed() ([]byte, error) {
 		"hasCompletedOnboarding": true,
 		"theme":                  "dark",
 		"projects": map[string]interface{}{
-			"/work":        map[string]interface{}{"hasTrustDialogAccepted": true},
-			SandboxHomeDir: map[string]interface{}{"hasTrustDialogAccepted": true},
+			workspaceDir: map[string]interface{}{"hasTrustDialogAccepted": true},
+			homeDir:      map[string]interface{}{"hasTrustDialogAccepted": true},
 		},
 	})
 	if err != nil {

@@ -52,7 +52,27 @@ func renderFixture(t *testing.T) LaunchPlan {
 	return LaunchPlan{
 		Files: files, Host: hostSnapshot(netip.MustParseAddr("198.51.100.9")),
 		IngressPort: 48189, Command: []string{program, "exec"},
-		Env: map[string]string{"LANG": "C.UTF-8", "CODEX_HOME": files.SandboxHome},
+		Env: map[string]string{"LANG": "C.UTF-8", "CODEX_HOME": filepath.Join(files.SandboxHome, ".codex")},
+	}
+}
+
+func TestRenderBoxAcceptsOnlyFixedHarnessStartupEnvironment(t *testing.T) {
+	plan := renderFixture(t)
+	plan.Env["DISABLE_UPDATES"] = "1"
+	plan.Env["CLAUDE_CONFIG_DIR"] = filepath.Join(plan.Files.SandboxHome, ".claude")
+	if _, err := Render(resolvedNetwork(t, "balanced", "codex"), plan); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, value string }{
+		{"DISABLE_UPDATES", "0"},
+		{"CLAUDE_CONFIG_DIR", filepath.Join(plan.Files.Workspace, ".claude")},
+		{"CODEX_HOME", plan.Files.SandboxHome},
+	} {
+		bad := renderFixture(t)
+		bad.Env[tc.name] = tc.value
+		if _, err := Render(resolvedNetwork(t, "balanced", "codex"), bad); err == nil {
+			t.Fatalf("untrusted %s value was accepted", tc.name)
+		}
 	}
 }
 

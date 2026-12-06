@@ -190,7 +190,7 @@ func Render(eff *packs.Effective, plan LaunchPlan) (Rendered, error) {
 		env["DEFENSECLAW_SANDBOX_ID"] = plan.Ingress.SandboxID
 	}
 	for name, value := range plan.Env {
-		if !allowedBoxEnv(name) || strings.ContainsRune(value, 0) || len(value) > 16<<10 || name == "HOME" && value != plan.Files.SandboxHome {
+		if !allowedBoxEnv(name, value, plan.Files.SandboxHome) || strings.ContainsRune(value, 0) || len(value) > 16<<10 || name == "HOME" && value != plan.Files.SandboxHome {
 			return Rendered{}, ruleUnenforceable(eff, "box.env")
 		}
 		env[name] = value
@@ -320,9 +320,16 @@ func validBoxName(s string) bool {
 	return true
 }
 
-func allowedBoxEnv(name string) bool {
+func allowedBoxEnv(name, value, home string) bool {
 	switch name {
-	case "HOME", "PATH", "LANG", "TERM", "TMPDIR", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "DEFENSECLAW_SANDBOX_ID", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "OTEL_TRACES_EXPORTER", "OTEL_LOGS_EXPORTER", "OTEL_METRICS_EXPORTER":
+	case "CLAUDE_CONFIG_DIR":
+		return value == filepath.Join(home, ".claude")
+	case "CODEX_HOME":
+		return value == filepath.Join(home, ".codex")
+	case "DISABLE_AUTOUPDATER", "DISABLE_UPDATES", "DISABLE_INSTALLATION_CHECKS",
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL":
+		return value == "1"
+	case "HOME", "PATH", "LANG", "TERM", "TMPDIR", "DEFENSECLAW_SANDBOX_ID", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "OTEL_TRACES_EXPORTER", "OTEL_LOGS_EXPORTER", "OTEL_METRICS_EXPORTER":
 		return true
 	}
 	return false

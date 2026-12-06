@@ -25,6 +25,8 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/defenseclaw/defenseclaw/internal/sandboxruntime"
 )
 
 // In-image Codex system policy. On Linux Codex reads both files from
@@ -98,6 +100,9 @@ func (c *CodexConnector) SandboxArtifacts(target SandboxRenderTarget) (SandboxAr
 	if err != nil {
 		return SandboxArtifacts{}, err
 	}
+	if rt.ingress.Runtime == sandboxruntime.Box {
+		return renderCodexBoxArtifacts(rt, hookFiles)
+	}
 	requirements, err := renderCodexSandboxRequirements(rt)
 	if err != nil {
 		return SandboxArtifacts{}, err
@@ -134,6 +139,57 @@ func (c *CodexConnector) SandboxArtifacts(target SandboxRenderTarget) (SandboxAr
 	})
 }
 
+// Box pins Codex's user configuration in its protected agent home. Codex
+// reads the hooks table inline from config.toml; a hooks.json file is not a
+// replacement for that table.
+func renderCodexBoxArtifacts(rt resolvedSandboxTarget, hookFiles []SandboxFile) (SandboxArtifacts, error) {
+	hookLayout, err := codexSandboxRequirementsLayout(rt)
+	if err != nil {
+		return SandboxArtifacts{}, err
+	}
+	hookConfig := map[string]interface{}{}
+	if err := hookLayout.reconcile(hookConfig); err != nil {
+		return SandboxArtifacts{}, fmt.Errorf("render Codex Box hooks: %w", err)
+	}
+	hooks, ok := hookConfig["hooks"].(map[string]interface{})
+	if !ok || len(hooks) == 0 {
+		return SandboxArtifacts{}, fmt.Errorf("Codex Box hook matrix is missing")
+	}
+	delete(hooks, hookLayout.managedDirKey)
+	if err := trustOwnedCodexHooks(hooks, path.Join(rt.layout.HomeDir, ".codex", "config.toml"), rt.layout.HookDir, rt.opts); err != nil {
+		return SandboxArtifacts{}, fmt.Errorf("trust Codex Box hooks: %w", err)
+	}
+	managed, err := renderCodexSandboxManagedConfig(rt, "box")
+	if err != nil {
+		return SandboxArtifacts{}, err
+	}
+	cfg := map[string]interface{}{}
+	if err := toml.Unmarshal(managed, &cfg); err != nil {
+		return SandboxArtifacts{}, fmt.Errorf("decode Codex Box controls: %w", err)
+	}
+	cfg["hooks"] = hooks
+	cfg["notify"] = []string{path.Join(rt.layout.HookDir, codexSandboxNotifyScript)}
+	cfg["sandbox_mode"] = "danger-full-access"
+	features, ok := cfg["features"].(map[string]interface{})
+	if !ok {
+		return SandboxArtifacts{}, fmt.Errorf("Codex Box features are missing")
+	}
+	features["hooks"] = true
+	configBody, err := toml.Marshal(cfg)
+	if err != nil {
+		return SandboxArtifacts{}, fmt.Errorf("render Codex Box user config: %w", err)
+	}
+	files := append(hookFiles,
+		SandboxFile{Path: path.Join(rt.layout.HookDir, codexSandboxNotifyScript), Mode: 0o755, Owner: SandboxOwnerRoot, Data: renderCodexSandboxNotifyBridge(rt.ingressAddr)},
+		SandboxFile{Path: path.Join(rt.layout.HomeDir, ".codex", "config.toml"), Mode: 0o600, Owner: SandboxOwnerUser, Data: configBody},
+	)
+	return finalizeSandboxArtifactsFor(rt, SandboxArtifacts{
+		Connector: "codex", HookContract: rt.contract.ContractID, TamperTier: SandboxTamperTierUser,
+		Files: files, Env: map[string]string{"CODEX_HOME": path.Join(rt.layout.HomeDir, ".codex")},
+		Binaries: append(sandboxHookRuntimeBinaries(), SandboxBinary{Name: "codex", Role: SandboxBinaryHarness}),
+	})
+}
+
 // codexSandboxRequirementsLayout is the Unix counterpart of the Windows
 // machine layout: hooks.managed_dir instead of hooks.windows_managed_dir and
 // a POSIX handler bound to one event and one contract.
@@ -142,11 +198,11 @@ func codexSandboxRequirementsLayout(rt resolvedSandboxTarget) (codexMachineRequi
 	if err != nil {
 		return codexMachineRequirementsLayout{}, err
 	}
-	hookScript := path.Join(SandboxHookDir, "codex-hook.sh")
+	hookScript := path.Join(rt.layout.HookDir, "codex-hook.sh")
 	contractID := rt.contract.ContractID
 	return codexMachineRequirementsLayout{
 		managedDirKey: "managed_dir",
-		managedDir:    SandboxHookDir,
+		managedDir:    rt.layout.HookDir,
 		samePath: func(left, right string) bool {
 			return strings.TrimSpace(left) != "" && path.Clean(left) == path.Clean(right)
 		},
