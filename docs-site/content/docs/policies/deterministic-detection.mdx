@@ -132,6 +132,13 @@ disposition follows what the call does with it:
 | Only looks at it: `grep`, `cat`, `Read`, `Grep`, a read-only MCP tool, an `echo` without a redirect | Audit telemetry (LOW, no alert) |
 | Writes it into test code or its sample data: a `test`, `tests`, `fixtures`, `testdata`, `mocks`, `examples` or `samples` folder, or a file named `test_x.py`, `x_test.go`, `x.test.js`, `x.spec.ts` or `conftest.py` | Audit telemetry |
 
+**Preview:** If OpenCode V2 or Copilot CLI sends a patch DefenseClaw cannot
+read completely, DefenseClaw reports an uncertain outcome: an alert in balanced mode
+and a block in strict mode. This includes private-key armor split across patch
+sections whose order cannot be proved. A credential in a patch field that a
+pinned OpenCode version ignores has the same result. When either connector
+cannot stop a prompt, the audit record explains why a raw block was allowed.
+
 `SEC-SECRET-ASSIGN` finds the credentials that carry no provider prefix: a
 credential-named key (`password`, `secret`, `token`, `api_key`, `client_secret`
 and their prefixed, suffixed or camel case forms such as `DB_PASSWORD`,

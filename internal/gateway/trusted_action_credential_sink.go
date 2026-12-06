@@ -163,7 +163,7 @@ func withTrustedConnectorPatchReading(ctx context.Context, request trustedAction
 				if trustedActionFixtureTarget(file.path) || file.content == "" || !file.armorHint {
 					continue
 				}
-				if before, after := alignmentPrivateKeyRe.FindString(file.oldContent), alignmentPrivateKeyRe.FindString(file.content); before != "" && before == after {
+				if trustedPatchPrivateKeysOnlyPreservedOrRemoved(file.oldContent, file.content) {
 					continue
 				}
 				credentialChunks++
@@ -205,6 +205,34 @@ func withTrustedConnectorPatchReading(ctx context.Context, request trustedAction
 		}
 	}
 	return findings
+}
+
+// An Update may keep one key and add or rotate another in the same hunk.
+// Compare every block, including its multiplicity, before skipping a nested
+// credential write proof. An unmatched armor line still needs the unknown
+// tier because the hunk may not contain enough context to reconstruct a key.
+func trustedPatchPrivateKeysOnlyPreservedOrRemoved(before, after string) bool {
+	prior := alignmentPrivateKeyRe.FindAllString(before, -1)
+	if len(prior) == 0 {
+		return false
+	}
+	counts := make(map[string]int, len(prior))
+	for _, block := range prior {
+		counts[block]++
+	}
+	for _, block := range alignmentPrivateKeyRe.FindAllString(after, -1) {
+		if !strings.Contains(block, "-----END ") || counts[block] == 0 {
+			return false
+		}
+		counts[block]--
+	}
+	remainder := alignmentPrivateKeyRe.ReplaceAllString(after, "")
+	for _, line := range strings.Split(remainder, "\n") {
+		if connectorPatchArmorLine(line) {
+			return false
+		}
+	}
+	return true
 }
 
 func trustedPatchCriticalLiteral(generation *compiledRulePackCategories, text, tool string) bool {

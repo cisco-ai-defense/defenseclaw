@@ -1203,3 +1203,100 @@ func TestPatchUnreadGrammarAppearsInHookAudit(t *testing.T) {
 		t.Fatalf("unknown patch audit = %+v", row.Structured)
 	}
 }
+
+func TestPatchAddsSecondPrivateKeyAfterPreservedFirst(t *testing.T) {
+	oldKey := strings.TrimSuffix(syntheticPrivateKeyPEM("RSA PRIVATE KEY"), "\n")
+	newKey := strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n")
+	var patch strings.Builder
+	patch.WriteString("*** Begin Patch\n*** Update File: /work/deploy.pem\n@@\n")
+	for _, line := range strings.Split(oldKey, "\n") {
+		patch.WriteString(" " + line + "\n")
+	}
+	for _, line := range strings.Split(newKey, "\n") {
+		patch.WriteString("+" + line + "\n")
+	}
+	patch.WriteString("*** End Patch")
+	for _, connector := range []string{"opencode", "copilot"} {
+		t.Run(connector, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]string{"patchText": patch.String()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+				Connector: connector, ActionMode: true, EnforcementCapable: true,
+			})
+			if got := credentialDispositionOf(findings); got != credBlock {
+				t.Fatalf("second complete private key = %s, want block", got)
+			}
+		})
+	}
+}
+
+func TestPatchRotatedSecondKeyAfterPreservedDecoyBlocks(t *testing.T) {
+	oldKey := strings.TrimSuffix(syntheticPrivateKeyPEM("RSA PRIVATE KEY"), "\n")
+	newKey := strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n")
+	oldLines, newLines := strings.Split(oldKey, "\n"), strings.Split(newKey, "\n")
+	if oldLines[0] != newLines[0] || oldLines[len(oldLines)-1] != newLines[len(newLines)-1] {
+		t.Fatal("fixture armor mismatch")
+	}
+	var patch strings.Builder
+	patch.WriteString("*** Begin Patch\n*** Update File: /work/deploy.pem\n@@\n")
+	patch.WriteString(" -----BEGIN RSA PRIVATE KEY-----\n -----END RSA PRIVATE KEY-----\n")
+	patch.WriteString(" " + oldLines[0] + "\n")
+	for _, line := range oldLines[1 : len(oldLines)-1] {
+		patch.WriteString("-" + line + "\n")
+	}
+	for _, line := range newLines[1 : len(newLines)-1] {
+		patch.WriteString("+" + line + "\n")
+	}
+	patch.WriteString(" " + oldLines[len(oldLines)-1] + "\n*** End Patch")
+	for _, connector := range []string{"opencode", "copilot"} {
+		t.Run(connector, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]string{"patchText": patch.String()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+				Connector: connector, ActionMode: true, EnforcementCapable: true,
+			})
+			if got := credentialDispositionOf(findings); got != credBlock {
+				t.Fatalf("rotated second complete private key = %s, want block", got)
+			}
+		})
+	}
+}
+
+func TestPatchTwoPreservedPrivateKeysWithUnrelatedEditStayAdvisory(t *testing.T) {
+	first := strings.TrimSuffix(syntheticPrivateKeyPEM("RSA PRIVATE KEY"), "\n")
+	second := strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n")
+	var patch strings.Builder
+	patch.WriteString("*** Begin Patch\n*** Update File: /work/deploy.pem\n@@\n")
+	for _, key := range []string{first, second} {
+		for _, line := range strings.Split(key, "\n") {
+			patch.WriteString(" " + line + "\n")
+		}
+	}
+	patch.WriteString("-label=old\n+label=new\n*** End Patch")
+	for _, connector := range []string{"opencode", "copilot"} {
+		t.Run(connector, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]string{"patchText": patch.String()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+				Connector: connector, ActionMode: true, EnforcementCapable: true,
+			})
+			if got := credentialDispositionOf(findings); got == credBlock {
+				t.Fatalf("preserved private keys became a credential block")
+			}
+			for _, finding := range findings {
+				if finding.RuleID == evaluationLimitRuleID && strings.Contains(finding.Evidence, "private key armor context is incomplete") {
+					t.Fatalf("preserved private keys entered unknown tier")
+				}
+			}
+		})
+	}
+}
