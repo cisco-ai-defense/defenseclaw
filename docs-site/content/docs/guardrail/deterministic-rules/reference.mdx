@@ -108,11 +108,18 @@ A small structural floor for text that reaches the model as user content (a prom
 
 | The call | Result |
 | --- | --- |
-| Writes the literal into a file, a memory entity, a database row or a message | Alert, never a block. A provider key alerts in every pack; `SEC-SECRET-ASSIGN` alerts in `default` and `strict` |
+| Writes the literal into a file, a memory entity, a database row or a message | Alert. **Preview:** In action mode, OpenCode V2 and Copilot CLI block a tool or shell write of a CRITICAL credential literal to a file because their prompt hook cannot stop the prompt. Copilot in VS Code, Claude Code and Codex keep the alert. A provider key alerts in every pack otherwise; `SEC-SECRET-ASSIGN` alerts in `default` and `strict` |
 | Uses it without writing it down (an `export` before a build, a connection string) | Audit record (LOW, no alert) |
 | Sends it to an external host, or writes it to a sensitive path | Enforceable |
 | Only reads it (`grep`, `cat`, `Read`, a read-only MCP tool) | Audit record (LOW, no alert) |
 | Writes it into test code or sample data (`tests`, `fixtures`, `testdata`, `x_test.go`, `conftest.py` and similar) | Audit record |
+
+**Preview:** If OpenCode V2 or Copilot CLI sends a patch DefenseClaw cannot
+read completely, DefenseClaw reports an uncertain outcome: an alert in balanced mode
+and a block in strict mode. This includes private-key armor split across patch
+sections whose order cannot be proved. A credential in a patch field that a
+pinned OpenCode version ignores has the same result. When either connector
+cannot stop a prompt, the audit record explains why a raw block was allowed.
 
 `SEC-SECRET-ASSIGN` finds credentials with no provider prefix: a credential-named key (`password`, `token`, `api_key`, `DB_PASSWORD`, `dbPassword`) followed by `:`, `=`, `,` or `is` and a 12 to 128 character value that mixes letters and digits and passes an entropy floor. Placeholders (`changeme`, `YOUR_API_KEY_HERE`), variable references, paths and setting names (`max_tokens`) are not findings. It is MEDIUM.
 

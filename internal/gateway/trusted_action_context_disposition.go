@@ -26,6 +26,10 @@ import (
 // trustedActionDispositionScope is what the dispatch knows of the request
 // beyond its facts. The zero value is a plain call.
 type trustedActionDispositionScope struct {
+	connector      string
+	actionMode     bool
+	promptCanBlock bool
+	input          actionfacts.Input
 	// protectedLocalFileRead: the Copilot Local file tool opens the file
 	// (trustedActionRequest.CopilotSharedLocalFile).
 	protectedLocalFileRead bool
@@ -178,7 +182,16 @@ func applyTrustedActionContextDisposition(
 		if !trustedActionContentFindingHasRiskPair(findingFacts, rule) {
 			if trustedActionCredentialLiteralRule(finding) &&
 				!finding.Proof.Recorded() &&
-				trustedActionPersistsCredentialLiteral(findingFacts, scope.sendDestination) {
+				trustedActionPersistsCredentialLiteral(findingFacts, scope.sendDestination, scope.connector) {
+				if scope.actionMode && !scope.promptCanBlock && strings.EqualFold(finding.Severity, "CRITICAL") &&
+					(scope.connector == "opencode" || scope.connector == "copilot") &&
+					trustedActionWritesCredentialRule(scope.input, findingFacts, generation, finding.RuleID, scope.connector) {
+					// These connectors cannot block the prompt event. A proven tool write
+					// is their last chance to stop a critical credential literal.
+					finding = finding.withTrustedActionProof(trustedActionContextFindingProof(finding.RuleID, findingFacts))
+					adjusted[index] = finding
+					continue
+				}
 				// A credential value the action writes into a file, a store
 				// or a process alerts: it leaves the context for a place that
 				// keeps it. Without proof of where it goes it never blocks.

@@ -379,7 +379,7 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 		// Anthropic sends the displayed assistant text incrementally in delta.
 		// DefenseClaw registers this event async, so findings are observation
 		// only and can never retract text already being displayed.
-		verdict = a.inspectMessageContent(ctx, &ToolInspectRequest{Tool: "message", Content: req.Delta, Direction: "response", Connector: "claudecode"})
+		verdict = a.inspectMessageContent(ctx, &ToolInspectRequest{Tool: "message", Content: req.Delta, Direction: "response", Connector: "claudecode", assistantDisplay: true})
 	case "StopFailure":
 		// StopFailure's inspected error/error_details are distinct from the
 		// optional last_assistant_message emitted as a model.response companion.

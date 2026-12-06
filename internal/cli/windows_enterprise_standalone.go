@@ -3020,16 +3020,23 @@ var windowsEnterpriseUnprotectedAgentsReader = func() ([]enterprisehooks.Unprote
 	return enterprisehooks.ReadWindowsUnprotectedAgents(layout.ManifestPath)
 }
 
+var windowsEnterpriseUnprotectedPolicyReader = func() (*config.Config, error) {
+	return loadWindowsEnterpriseStandaloneConfig("")
+}
+
 // applyWindowsEnterpriseUnprotectedAgents names every agent the enumerator
 // found installed for an eligible user but could not enroll (no verified
 // hook contract, below the platform minimum, an install the guardian cannot
 // manage, or an unreadable version) and marks the deployment
-// security-incomplete. Each is one account's agent, so every action, verify
-// included, reports it as a warning for that account: the rest of the host
-// stays compliant, and ensure never loops on a state only the user or
-// administrator can change. An unreadable record hides which agents they
-// are, so verify fails on it.
+// security-incomplete. Under unverified_versions: refuse, status and verify
+// fail for each known uncovered agent. Other actions report warnings, so
+// ensure does not loop on a state only the user or administrator can change.
+// An unreadable record hides which agents they are, so verify fails on it.
 func applyWindowsEnterpriseUnprotectedAgents(result *enterprisestatus.Result) {
+	installedConfig, policyErr := windowsEnterpriseUnprotectedPolicyReader()
+	refuseUnverified := func(connector string) bool {
+		return installedConfig != nil && installedConfig.Enterprise.Enrollment.UnverifiedVersionsFor(connector) == config.EnterpriseUnverifiedRefuse
+	}
 	agents, err := windowsEnterpriseUnprotectedAgentsReader()
 	if stale := (enterprisehooks.UnprotectedAgentsStaleError{}); errors.As(err, &stale) || errors.Is(err, os.ErrNotExist) {
 		age := stale.Age
@@ -3056,11 +3063,17 @@ func applyWindowsEnterpriseUnprotectedAgents(result *enterprisestatus.Result) {
 		result.MarkCoverageIncomplete(enterprisehooks.UnprotectedCodeInstallScanIncomplete)
 		return
 	}
+	if (policyErr != nil || installedConfig == nil) && len(agents) > 0 &&
+		(result.Action == "status" || result.Action == "verify") {
+		result.AddError("config_invalid", "the installed config could not be read to determine whether the unprotected agents must be refused")
+	}
 	// One machine-wide OpenCode V1 copy is one warning with the user count
 	// (GAP-0071); every account still counts below.
 	sharedLines, sharedEntry := enterprisehooks.CollapseSharedOpenCodeV1(agents, "")
 	for _, line := range sharedLines {
-		result.AddWarning(line.Code, line.Message())
+		if result.Action != "status" && result.Action != "verify" || !refuseUnverified("opencode") {
+			result.AddWarning(line.Code, line.Message())
+		}
 	}
 	hookVerified := windowsEnterpriseEnrolledHookVerified(result.Enrollment.Accounts)
 	for _, agent := range agents {
@@ -3076,8 +3089,11 @@ func applyWindowsEnterpriseUnprotectedAgents(result *enterprisestatus.Result) {
 			// OpenCode V1 (rel-1-0-6 GAP-0037).
 			result.MarkCoverageIncomplete(agent.Code)
 		}
-		// unverified_versions: refuse that nothing enforces fails verify.
-		if result.Action == "verify" && (agent.Refusal == enterprisehooks.RefusalMissing ||
+		if (result.Action == "status" || result.Action == "verify") &&
+			agent.Code != enterprisehooks.UnprotectedCodeInstallScanIncomplete &&
+			agent.Refusal != enterprisehooks.RefusalEnforced && refuseUnverified(agent.Connector) {
+			result.AddError(agent.Code, agent.Message())
+		} else if result.Action == "verify" && (agent.Refusal == enterprisehooks.RefusalMissing ||
 			agent.Code == enterprisehooks.UnprotectedCodeKiroCLIBelowHookFloor ||
 			agent.Code == enterprisehooks.UnprotectedCodeKiroIDEBelowGlobalHooksFloor) {
 			result.AddError(agent.Code, agent.Message())

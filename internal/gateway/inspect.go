@@ -33,6 +33,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/audit"
@@ -138,6 +139,10 @@ type ToolInspectRequest struct {
 	// the legacy public inspect API; native adapters opt in after establishing a
 	// prompt or tool-result boundary.
 	contentScope ruleContentScope
+	// assistantDisplay is set only by the Claude Code MessageDisplay adapter.
+	// A generic response inspection has no proof that the bytes are the
+	// assistant's own display text rather than an actionable instruction.
+	assistantDisplay bool
 	// callerCWD is the agent's working folder from a connector adapter's
 	// typed hook payload (never from the public inspect wire). It picks the
 	// project of an enrolled account's MCP server (mcpAccountRuntimeBlock).
@@ -2026,37 +2031,73 @@ func codeGuardScanPatch(rulesDir string, parsed map[string][]json.RawMessage, be
 	return out
 }
 
-type codeGuardPatchFile struct{ path, content string }
+type codeGuardPatchFile struct {
+	path, sourcePath    string
+	content, oldContent string
+	section             int
+	moved               bool
+	deleted             bool
+	armorHint           bool
+	anchorArmor         bool
+	existingFile        bool
+	oldLines, newLines  []string
+	changeContext       string
+	endOfFile           bool
+}
 
 // codeGuardPatchFiles reads the files of every apply_patch envelope in text
 // (*** Add File / *** Update File, then a *** Move to: target) and the lines
-// each adds (+). complete is false when an envelope is left open or a file
-// directive names no path.
+// each adds (+) and removes (-). complete is false when an envelope is left
+// open or a file directive names no path.
 func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool) {
 	complete = true
 	inside := false
 	var current *codeGuardPatchFile
-	var added []string
+	currentUpdate := false
+	afterUpdateEOF := false
+	var added, removed []string
 	flush := func() {
 		if current != nil {
 			current.content = strings.Join(added, "\n")
+			current.oldContent = strings.Join(removed, "\n")
 			files = append(files, *current)
 		}
-		current, added = nil, nil
+		current, added, removed = nil, nil, nil
+		currentUpdate = false
+		afterUpdateEOF = false
 	}
-	for _, raw := range strings.Split(text, "\n") {
+	lines := strings.Split(normalizeConnectorPatchText(text), "\n")
+	for index, raw := range lines {
 		line := strings.TrimRight(raw, "\r")
 		trimmed := strings.TrimSpace(line)
 		switch {
-		case strings.HasSuffix(trimmed, "*** Begin Patch"):
+		case !inside && strings.TrimPrefix(trimmed, "\uFEFF") == "*** Begin Patch":
 			flush()
 			inside = true
 			continue
 		case !inside:
 			continue
-		case strings.HasPrefix(trimmed, "*** End Patch"):
+		case trimmed == "*** End Patch" && (line == trimmed || index == len(lines)-1):
 			flush()
 			inside = false
+			continue
+		}
+		if currentUpdate && strings.TrimRight(line, " \t") == "*** End of File" {
+			currentUpdate = false
+			afterUpdateEOF = true
+			continue
+		}
+		if afterUpdateEOF && (line == "@@" || strings.HasPrefix(line, "@@ ")) {
+			currentUpdate = true
+			afterUpdateEOF = false
+			continue
+		}
+		if afterUpdateEOF && strings.TrimSpace(line) == "" {
+			continue
+		}
+		// In an Update File hunk a leading space makes the line context,
+		// even when its text resembles a file directive or an envelope marker.
+		if currentUpdate && strings.HasPrefix(line, " ") {
 			continue
 		}
 		directive := func(prefix string) (string, bool) {
@@ -2077,6 +2118,7 @@ func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool
 		if path, ok := directive("*** Update File:"); ok {
 			flush()
 			current = &codeGuardPatchFile{path: path}
+			currentUpdate = true
 			continue
 		}
 		if path, ok := directive("*** Move to:"); ok {
@@ -2092,12 +2134,82 @@ func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool
 		if current != nil && strings.HasPrefix(line, "+") {
 			added = append(added, line[1:])
 		}
+		if current != nil && strings.HasPrefix(line, "-") {
+			removed = append(removed, line[1:])
+		}
 	}
 	if inside {
 		complete = false
 	}
 	flush()
 	return files, complete
+}
+
+// normalizeConnectorPatchText makes the text seen by the CodeGuard patch scan
+// and the private OpenCode/Copilot action proof match the reviewed patch tool.
+func normalizeConnectorPatchText(text string) string {
+	text = strings.TrimFunc(text, connectorPatchSpace)
+	text = codeGuardPatchHeredocBody(text)
+	lines := strings.Split(text, "\n")
+	lines[0] = strings.TrimFunc(lines[0], connectorPatchSpace)
+	lines[len(lines)-1] = strings.TrimFunc(lines[len(lines)-1], connectorPatchSpace)
+	return strings.Join(lines, "\n")
+}
+
+// OpenCode accepts a patchText wrapped in a quoted or bare here-document.
+// Strip only a complete wrapper with a matching delimiter, as its patch
+// parser does before reading the Begin and End lines. Other text stays raw.
+func codeGuardPatchHeredocBody(text string) string {
+	lines := strings.Split(text, "\n")
+	if len(lines) < 4 {
+		return text
+	}
+	opener := 0
+	open := connectorPatchTrim(lines[opener])
+	if open == "cat" {
+		for opener+1 < len(lines)-2 && connectorPatchTrim(lines[opener+1]) == "" {
+			opener++
+		}
+		opener++
+		open = connectorPatchTrim(lines[opener])
+	} else if strings.HasPrefix(open, "cat") && len(open) > 3 {
+		r, _ := utf8.DecodeRuneInString(open[3:])
+		if connectorPatchSpace(r) {
+			open = connectorPatchTrim(open[3:])
+		}
+	}
+	if !strings.HasPrefix(open, "<<") {
+		return text
+	}
+	open = open[2:]
+	quote := byte(0)
+	if len(open) > 0 && (open[0] == '\'' || open[0] == '"') {
+		quote, open = open[0], open[1:]
+	}
+	end := 0
+	for end < len(open) && (open[end] >= 'a' && open[end] <= 'z' ||
+		open[end] >= 'A' && open[end] <= 'Z' ||
+		open[end] >= '0' && open[end] <= '9' || open[end] == '_') {
+		end++
+	}
+	if end == 0 {
+		return text
+	}
+	delimiter := open[:end]
+	if quote != 0 {
+		if end >= len(open) || open[end] != quote {
+			return text
+		}
+		end++
+	}
+	if connectorPatchTrim(open[end:]) != "" || lines[len(lines)-1] != delimiter {
+		return text
+	}
+	first := opener + 1
+	for first < len(lines)-1 && connectorPatchTrim(lines[first]) == "" {
+		first++
+	}
+	return strings.Join(lines[first:len(lines)-1], "\n")
 }
 
 // decodeCodeGuardArgsObject preserves every field occurrence so proof-relevant
@@ -2405,6 +2517,15 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 		} else {
 			ruleFindings = unionRuleFindings(ruleFindings,
 				messageRuleFindings(generation, joined, joinedFolded, req.contentScope, !ManagedEnterpriseActive()))
+		}
+	}
+	if req.assistantDisplay && strings.EqualFold(req.Direction, "response") {
+		// Assistant display text can mention a sensitive path while refusing
+		// the request. It is not an action against that path.
+		for i := range ruleFindings {
+			if strings.HasPrefix(ruleFindings[i].RuleID, "PATH-") {
+				ruleFindings[i] = trustedActionAdvisoryFinding(ruleFindings[i])
+			}
 		}
 	}
 
