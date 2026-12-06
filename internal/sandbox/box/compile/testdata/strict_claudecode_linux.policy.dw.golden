@@ -64,7 +64,15 @@ when { context.input.path == "~/project/future.env" };
 
 @id("protect_0")
 forbid (principal, action in [Box::Action::"fs:write", Box::Action::"fs:delete", Box::Action::"fs:move"], resource)
+when { (context.input.path == "~/project/.git" || context.input.path like "~/project/.git/*") };
+
+@id("protect_1")
+forbid (principal, action in [Box::Action::"fs:write", Box::Action::"fs:delete", Box::Action::"fs:move"], resource)
 when { (context.input.path == "~/project/.claude" || context.input.path like "~/project/.claude/*") };
+
+@id("protect_2")
+forbid (principal, action in [Box::Action::"fs:write", Box::Action::"fs:delete", Box::Action::"fs:move"], resource)
+when { (context.input.path == "~/project/.codex" || context.input.path like "~/project/.codex/*") };
 
 @id("ingress")
 permit (principal, action == Box::Action::"net:connect", resource)

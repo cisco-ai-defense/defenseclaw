@@ -214,7 +214,20 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 			out.Warnings = append(out.Warnings, "Box cannot natively mask a file absent at launch: "+mask.Rel)
 		}
 	}
-	for i, p := range plan.Protected {
+	// The agent's project hook sources are always protected. The renderer may
+	// add further pack and repository control directories, but omitting a
+	// standard harness directory cannot silently make its hook settings
+	// writable in a newly registered Box backend.
+	protected := make([]string, 0, len(plan.Protected)+3)
+	for _, name := range []string{".git", ".claude", ".codex"} {
+		protected = append(protected, filepath.Join(plan.Workspace, name))
+	}
+	for _, p := range plan.Protected {
+		if !slices.Contains(protected, p) {
+			protected = append(protected, p)
+		}
+	}
+	for i, p := range protected {
 		if !absoluteClean(p) || !pathContains(plan.Workspace, p) || p == plan.Workspace || pathHasSymlink(p) {
 			return FilePolicy{}, ruleUnenforceable(eff, "workspace.protected")
 		}

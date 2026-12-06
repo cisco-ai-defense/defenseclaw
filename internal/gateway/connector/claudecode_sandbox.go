@@ -306,6 +306,17 @@ func renderClaudeCodeBoxArtifacts(rt resolvedSandboxTarget, hookFiles []SandboxF
 	if err != nil {
 		return SandboxArtifacts{}, fmt.Errorf("render Claude Code Box settings: %w", err)
 	}
+	var decoded map[string]interface{}
+	if err := json.Unmarshal(settings, &decoded); err != nil {
+		return SandboxArtifacts{}, fmt.Errorf("verify Claude Code Box settings: %w", err)
+	}
+	source := &claudeCodeSettingsSource{name: "Box user settings", settings: decoded}
+	if err := validateClaudeCodeManagedHookControls(source, false); err != nil {
+		return SandboxArtifacts{}, fmt.Errorf("verify Claude Code Box hook controls: %w", err)
+	}
+	// renderClaudeCodeManagedHookMatrix already checks the complete event
+	// contract against this Box-specific hook command and layout. The host
+	// source auditor targets the default host hook path, not this layout.
 	settings = append(settings, '\n')
 	preseed, err := renderClaudeCodeSandboxPreseedAt(rt.layout.HomeDir, rt.layout.Workspace)
 	if err != nil {

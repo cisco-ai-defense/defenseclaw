@@ -493,12 +493,12 @@ func resolveSandboxTarget(connectorName string, target SandboxRenderTarget) (res
 			boxLayoutPathsOverlap(layout.Workspace, layout.HomeDir) ||
 			boxLayoutPathsOverlap(layout.Workspace, layout.HookDir) ||
 			boxLayoutPathsOverlap(layout.Workspace, layout.HookLogDir) {
-			return resolvedSandboxTarget{}, fmt.Errorf("Box hook layout paths overlap")
+			return resolvedSandboxTarget{}, fmt.Errorf("box hook layout paths overlap")
 		}
 	}
 	name := normalizeConnectorName(connectorName)
 	if ingress.Runtime == sandboxruntime.Box && name != "claudecode" && name != "codex" {
-		return resolvedSandboxTarget{}, fmt.Errorf("Strands Box supports only Claude Code and Codex hook layouts")
+		return resolvedSandboxTarget{}, fmt.Errorf("box supports only Claude Code and Codex hook layouts")
 	}
 	if _, shell := sandboxHookScriptsByConnector[name]; ingress.Substrate() && !shell && !substratePluginTransports[name] {
 		// The shared shell transport (_sandbox.sh) and the plugins that exec
