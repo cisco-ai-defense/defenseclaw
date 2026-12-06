@@ -132,7 +132,7 @@ def test_migration_config_reads_refuse_wrong_shape(tmp_path: Path, shapes: tuple
     config = tmp_path / "config.yaml"
     for block in (wrong, valid):
         document = _document(version, block, "claw:\n  home_dir: /safe/openclaw\n")
-        config.write_text(document)
+        config.write_bytes(document.encode("utf-8"))
         if block == wrong:
             with pytest.raises(migrations.MigrationError, match="config migrate|openshell|sandbox"):
                 migrations._read_config_text(str(config))
