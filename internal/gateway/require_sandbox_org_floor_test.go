@@ -97,3 +97,21 @@ func TestRequireSandboxProfileRemovesSubstrateRoute(t *testing.T) {
 		t.Fatalf("profile Box-only floor reason = %v, want %q", out["reason"], want)
 	}
 }
+
+func TestRequireSandboxOrgRequirementProfileOpenShellFloorDoesNotBlameProfile(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesUsable)
+	api, _ := requireSandboxTestAPI(t, "", "claudecode")
+	cfg := api.scannerCfg
+	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
+		"smkb-dev": {Description: "Developers", Sandbox: &config.SandboxAdminConfig{
+			Runtimes: []string{config.SandboxRuntimeOpenShell}}},
+	}
+	cfg.Guardrail.DefaultProfile = "smkb-dev"
+	api.initGuardrailProfiles(cfg)
+	project := requireSandboxProject(t)
+	out := postRequireSandboxHook(t, api, requireSandboxHooks[0], project, nil, nil)
+	want := sandboxapi.HostRunRefused("claudecode", "", project, "it-security@example.com")
+	if out["reason"] != want {
+		t.Fatalf("organization-only requirement reason = %v, want %q", out["reason"], want)
+	}
+}

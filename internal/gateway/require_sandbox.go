@@ -412,17 +412,18 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 		}
 		return message
 	}
-	ruleProfile := runtimeRefusalProfile(cfg, profile, connectorName, floor, requireSandboxFloor)
 	if floor.NoManagedRuntime() {
 		return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
-			Message: word(sandboxapi.HostRunNoManagedRuntime(connectorName, surface, ruleProfile, floor.RequestAccess))}
+			Message: word(sandboxapi.HostRunNoManagedRuntime(connectorName, surface,
+				runtimeFloorProfile(cfg, profile, floor, requireSandboxFloor), floor.RequestAccess))}
 	}
 	// With no OpenShell but Substrate allowed, the agent runs in an Agent
 	// Substrate actor started by the launcher. Whether OpenShell could run here
 	// does not matter, so the refusal points to `defenseclaw substrate run`.
 	if floor.SubstrateOnly() {
 		return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
-			Message: word(sandboxapi.HostRunRefusedSubstrate(connectorName, surface, ruleProfile, floor.RequestAccess))}
+			Message: word(sandboxapi.HostRunRefusedSubstrate(connectorName, surface,
+				runtimeFloorProfile(cfg, profile, floor, requireSandboxFloor), floor.RequestAccess))}
 	}
 	uid, known := requestPeerUID(ctx)
 	if avail := defaultSandboxAvailability.check(cfg, uid, known, floor); !avail.Available {
@@ -433,7 +434,8 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 			Message: word(sandboxapi.HostRunUnavailable(connectorName, avail.Why, avail.Code, floor.RequestAccess))}
 	}
 	return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
-		Message: word(sandboxapi.HostRunRefusedOn(connectorName, surface, ruleProfile, cwd, floor.RequestAccess))}
+		Message: word(sandboxapi.HostRunRefusedOn(connectorName, surface,
+			requiredByProfile(cfg, profile, connectorName), cwd, floor.RequestAccess))}
 }
 
 // requiredByProfile is profile when the profile's own sandbox section lists
@@ -454,14 +456,13 @@ func requiredByProfile(cfg *config.Config, profile, connectorName string) string
 	return ""
 }
 
-// runtimeRefusalProfile attributes a runtime refusal to the profile when
-// that profile either requires the connector or removes a managed runtime
-// the organization otherwise allows. An organization-only floor has no
-// profile attribution, even when the caller matched an unrelated profile.
-func runtimeRefusalProfile(cfg *config.Config, profile, connectorName string, floor config.SandboxAdminConfig,
+// runtimeFloorProfile attributes a missing local runtime to the profile only
+// when it removed a local route the organization otherwise allows. The
+// connector's required_for rule is unrelated to this runtime refusal.
+func runtimeFloorProfile(cfg *config.Config, profile string, floor config.SandboxAdminConfig,
 	lookup func(*config.Config, string) (config.SandboxAdminConfig, string, error)) string {
-	if rule := requiredByProfile(cfg, profile, connectorName); rule != "" || profile == "" {
-		return rule
+	if profile == "" {
+		return ""
 	}
 	org, _, err := lookup(cfg, "")
 	if err == nil {

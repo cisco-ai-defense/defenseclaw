@@ -139,3 +139,22 @@ func TestSandboxAuthorityProfileRemovesSubstrateRoute(t *testing.T) {
 		t.Fatalf("profile Box-only floor lost attribution: status=%d message=%q", rec.Code, body.Message)
 	}
 }
+
+func TestSandboxAuthorityOrgBoxFloorProfileRequirementDoesNotBlameProfile(t *testing.T) {
+	f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
+	f.setGroups(sbxAlice, "dc-sbx-devs")
+	f.cfg.Sandbox.Admin.Runtimes = []string{config.SandboxRuntimeBox}
+	p := f.cfg.Guardrail.Profiles["engineering"]
+	p.Sandbox = &config.SandboxAdminConfig{RequiredFor: []string{"claudecode"}}
+	f.cfg.Guardrail.Profiles["engineering"] = p
+	rec := f.do(sbxAlice, http.MethodPost, sandboxrelay.PathPolicyResolve, claudeResolve(),
+		map[string]string{sandboxrelay.ConnectorHeader: "claudecode"})
+	var body struct {
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if rec.Code != http.StatusForbidden || errorReason(t, rec) != sandboxrelay.ReasonNotAllowed ||
+		body.Message != sandboxapi.SandboxRunNoManagedRuntime("claudecode", "") {
+		t.Fatalf("organization Box floor blamed profile requirement: status=%d message=%q", rec.Code, body.Message)
+	}
+}

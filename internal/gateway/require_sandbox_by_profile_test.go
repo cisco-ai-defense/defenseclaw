@@ -36,7 +36,7 @@ func TestRequiredByProfile(t *testing.T) {
 	}
 }
 
-func TestRuntimeRefusalProfileUsesCallerFloorLookup(t *testing.T) {
+func TestRuntimeFloorProfileUsesCallerFloorLookup(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
 		"a": {Sandbox: &config.SandboxAdminConfig{Runtimes: []string{config.SandboxRuntimeBox}}},
@@ -50,7 +50,7 @@ func TestRuntimeRefusalProfileUsesCallerFloorLookup(t *testing.T) {
 		lookedUp = true
 		return config.SandboxAdminConfig{Runtimes: []string{config.SandboxRuntimeBox, config.SandboxRuntimeSubstrate}}, "", nil
 	}
-	if got := runtimeRefusalProfile(cfg, "a", "claudecode", floor, lookup); got != "a" || !lookedUp {
+	if got := runtimeFloorProfile(cfg, "a", floor, lookup); got != "a" || !lookedUp {
 		t.Fatalf("profile attribution = %q; caller lookup used = %t", got, lookedUp)
 	}
 }
