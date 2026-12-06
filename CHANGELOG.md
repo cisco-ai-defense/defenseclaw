@@ -11,6 +11,7 @@ for current behavior.
 ## [Unreleased] — 1.0.12
 
 ### Changed
+- **Windows AI usage scan.** The scan endpoint reads its request body before answering, so a client closing the connection receives the result.
 - **Anthropic doctor probe.** The API key check uses the current Haiku model by default; accounts with restricted model access can still set a probe model.
 - **Python dependency security.** The packaged Python requirements now require filelock 4.3.0 or later to avoid recently reported upstream vulnerabilities.
 - **Preview: Bare Windows group names follow the account domain.** A bare group name selects only accounts in the same SID domain as that group. Built-in, well-known and Entra SID groups require a qualified name or SID. A domain account in a local machine group also needs the qualified name or SID. Status and doctor explain this scope when a bare group is configured.
