@@ -458,7 +458,7 @@ func privateHomeTempHiddenParent(target string) string {
 	if !filepath.IsAbs(temp) || !strings.HasPrefix(filepath.Clean(target), temp+string(filepath.Separator)) {
 		return ""
 	}
-	resolved, err := filepath.EvalSymlinks(temp)
+	resolved, err := pathEvalSymlinks(temp)
 	if err != nil || resolved != temp {
 		return ""
 	}
@@ -469,7 +469,7 @@ func privateHomeTempHiddenParent(target string) string {
 		return ""
 	}
 	parent := filepath.Join("/", parts[0], parts[1], parts[2])
-	info, err := os.Lstat(parent)
+	info, err := pathLstat(parent)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
 		return ""
 	}
