@@ -823,7 +823,7 @@ attributes:
       - posix_uid
       - oidc_subject
       - k8s_user
-    notes: closed namespace so a consumer can join user.id without inferring the platform from its shape; on Agent Substrate, oidc_subject is the subject claim of an OIDC person verified by the gateway, scoped by the issuer the gateway trusts, and k8s_user is the Kubernetes user name the gateway verified with a TokenReview (open source clusters without an OIDC provider)
+    notes: closed namespace so a consumer can join user.id without inferring the platform from its shape; on Agent Substrate, oidc_subject is the subject claim of an OIDC person or workload verified by the gateway, scoped by the issuer the gateway trusts, and k8s_user is the Kubernetes user name the gateway verified with a TokenReview (open source clusters without an OIDC provider)
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.user.principal
   type: string
@@ -900,7 +900,7 @@ attributes:
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.user.identity.source
   type: string
-  brief: OS facility that resolved the end-user directory facts
+  brief: Facility that verified the end-user directory facts or the Agent Substrate sign-in
   examples:
   - sssd
   stability: stable
@@ -913,7 +913,7 @@ attributes:
     overrides:
       max_utf8_bytes: 64
       pattern: '^[a-z][a-z0-9_]{0,63}$'
-    notes: bounded lowercase source token such as nss_files, sssd, winbind, nss_ldap, sssd_infopipe, windows_lsa, windows_identity_store, macos_opendirectory, macos_platform_sso or hook_reported; on Agent Substrate oidc (a person verified from an OIDC token) or workload_oidc (a workload identity bound to a live actor UID)
+    notes: bounded lowercase source token such as nss_files, sssd, winbind, nss_ldap, sssd_infopipe, windows_lsa, windows_identity_store, macos_opendirectory, macos_platform_sso or hook_reported; on Agent Substrate oidc (a person verified from an OIDC token), k8s_token_review (a Kubernetes user verified with a TokenReview), or workload_oidc (an OIDC workload identity bound to a live actor UID)
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.user.principal.assurance
   type: string

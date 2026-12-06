@@ -32,7 +32,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 

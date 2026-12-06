@@ -174,11 +174,13 @@ func removeWindowsReplacementCopies(dir string) []string {
 // keepWindowsStandaloneHookBinary keeps the guardian copy of the recorded
 // hook binary and restores the binary from it when it is damaged. With
 // onlyWhenDamaged it does not refresh the copy. The audit rows of the
-// guardian's handle closes go to the gateway after windowsHookBinaryMu is
-// released, so a gateway that is down or slow never holds up the guardian.
+// guardian's handle closes, and those of the rights-only heals any process
+// saved, go to the gateway after windowsHookBinaryMu is released, so a
+// gateway that is down or slow never holds up the guardian.
 func keepWindowsStandaloneHookBinary(stderr io.Writer, onlyWhenDamaged bool) {
 	windowsHookBinaryKeep(stderr, onlyWhenDamaged)
 	flushWindowsHolderAudit(stderr)
+	deliverWindowsRightsOnlyHealAudit(stderr)
 }
 
 // windowsHookBinaryKeep is the guardian's check under windowsHookBinaryMu;

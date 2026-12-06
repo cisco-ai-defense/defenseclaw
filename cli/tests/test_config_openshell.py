@@ -27,17 +27,18 @@ import yaml
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
+from defenseclaw import sandbox_keys
 from defenseclaw.config import (
     OPENSHELL_LOCKABLE_KEYS,
     OPENSHELL_PROFILES,
     Config,
     GuardrailConfig,
-    OpenShellAdminConfig,
-    OpenShellConfig,
-    OpenShellMCPConfig,
-    OpenShellResourcesConfig,
-    OpenShellUndoIgnoredConfig,
-    _merge_openshell,
+    SandboxAdminConfig,
+    SandboxConfig,
+    SandboxMCPConfig,
+    SandboxResourcesConfig,
+    SandboxUndoIgnoredConfig,
+    _merge_sandbox,
     load,
 )
 from defenseclaw.observability.v8_config import V8ConfigError, load_validate_v8
@@ -117,21 +118,21 @@ _FULL_SECTION = {
 
 class TestOpenShellMerge(unittest.TestCase):
     def test_loader_defaults_mirror_go(self):
-        oc = _merge_openshell(None, "/var/dc")
+        oc = _merge_sandbox(None, "/var/dc")
         self.assertFalse(oc.enabled)
-        self.assertEqual(oc.binary, "openshell")
+        self.assertEqual(oc.openshell.binary, "openshell")
         self.assertEqual(oc.pack_dir, os.path.join("/var/dc", "policies", "sandbox"))
         self.assertEqual(oc.workdir.git_depth, 200)
         self.assertEqual(oc.workdir.on_exit, "ask")
         self.assertEqual(
             oc.workdir.undo_ignored,
-            OpenShellUndoIgnoredConfig(enabled=False, max_mb=500, dirs=["node_modules", ".venv", "venv"]),
+            SandboxUndoIgnoredConfig(enabled=False, max_mb=500, dirs=["node_modules", ".venv", "venv"]),
         )
         self.assertEqual(oc.approvals.debounce_ms, 3000)
         self.assertTrue(oc.approvals.agent_proposals_enabled())
-        self.assertEqual(oc.token_delivery, "provider")
+        self.assertEqual(oc.openshell.token_delivery, "provider")
         self.assertEqual(oc.llm, "auto")
-        self.assertFalse(oc.keep_headless)
+        self.assertFalse(oc.openshell.keep_headless)
         # Pack-governed keys stay unset so the selected pack supplies them.
         self.assertEqual(oc.pack, "")
         self.assertEqual(oc.profile, "")
@@ -142,58 +143,59 @@ class TestOpenShellMerge(unittest.TestCase):
         self.assertEqual(oc.egress.feed, "")
         self.assertFalse(oc.egress.block_large_uploads)
         self.assertIsNone(oc.mcp.import_)
-        self.assertEqual(oc.admin, OpenShellAdminConfig())
+        self.assertEqual(oc.admin, SandboxAdminConfig())
 
     def test_explicit_empty_pack_dir_means_no_custom_packs(self):
         # As in Go (TestOpenShellExplicitEmptyPackDir): only an absent key
         # takes the default.
-        self.assertEqual(_merge_openshell({"pack_dir": ""}, "/var/dc").pack_dir, "")
-        self.assertEqual(_merge_openshell({"pack_dir": " "}, "/var/dc").pack_dir, "")
-        self.assertEqual(_merge_openshell({}, "/var/dc").pack_dir, os.path.join("/var/dc", "policies", "sandbox"))
+        self.assertEqual(_merge_sandbox({"pack_dir": ""}, "/var/dc").pack_dir, "")
+        self.assertEqual(_merge_sandbox({"pack_dir": " "}, "/var/dc").pack_dir, "")
+        self.assertEqual(_merge_sandbox({}, "/var/dc").pack_dir, os.path.join("/var/dc", "policies", "sandbox"))
 
     def test_full_section(self):
-        oc = _merge_openshell(_FULL_SECTION, "/var/dc")
+        # The loader maps the config_version 9 openshell: block first.
+        oc = _merge_sandbox(sandbox_keys.map_legacy_sandbox_document({"openshell": _FULL_SECTION})["sandbox"], "/var/dc")
         self.assertTrue(oc.enabled)
-        self.assertEqual(oc.binary, "/usr/bin/openshell")
-        self.assertEqual(oc.gateway.workspace, "team")
+        self.assertEqual(oc.openshell.binary, "/usr/bin/openshell")
+        self.assertEqual(oc.openshell.gateway.workspace, "team")
         self.assertEqual(oc.ingress_port, 0)
-        self.assertEqual(oc.egress_port, 19500)
+        self.assertEqual(oc.openshell.egress_port, 19500)
         self.assertEqual(oc.pack, "balanced")
         self.assertEqual(oc.pack_dir, "/etc/defenseclaw/packs")
         self.assertEqual(oc.profile, "strict")
         self.assertIs(oc.yolo, False)
         self.assertEqual(oc.llm, "bedrock")
-        self.assertTrue(oc.keep_headless)
-        self.assertEqual(oc.trusted_ca_bundle, "/etc/defenseclaw/corp-root-ca.pem")
+        self.assertTrue(oc.openshell.keep_headless)
+        self.assertEqual(oc.openshell.trusted_ca_bundle, "/etc/defenseclaw/corp-root-ca.pem")
         self.assertEqual(oc.workdir.mode, "copy")
         self.assertEqual(oc.workdir.masks, [".env*"])
         self.assertEqual(oc.workdir.on_exit, "keep")
-        self.assertEqual(oc.workdir.undo_ignored, OpenShellUndoIgnoredConfig(enabled=True, max_mb=64, dirs=["vendor"]))
+        self.assertEqual(oc.workdir.undo_ignored, SandboxUndoIgnoredConfig(enabled=True, max_mb=64, dirs=["vendor"]))
         self.assertEqual(oc.egress.ports, [443, 8443])
         self.assertEqual(oc.egress.feed, "none")
         self.assertEqual(oc.egress.unblocked, ["webhook.site"])
         self.assertTrue(oc.egress.block_large_uploads)
         self.assertTrue(oc.admin.block_large_uploads)
-        self.assertEqual(oc.image.harness_versions, {"codex": "0.146.0"})
+        self.assertEqual(oc.openshell.image.harness_versions, {"codex": "0.146.0"})
         self.assertFalse(oc.approvals.agent_proposals_enabled())
-        self.assertEqual(oc.resources, OpenShellResourcesConfig(cpu="2", memory="4Gi"))
+        self.assertEqual(oc.resources, SandboxResourcesConfig(cpu="2", memory="4Gi"))
         self.assertEqual(oc.harnesses, ["claude-code", "codex"])
         self.assertIs(oc.mcp.import_, False)
         self.assertEqual(oc.mcp.host_ports, [5432])
-        self.assertTrue(oc.upstream_telemetry)
-        self.assertEqual(oc.token_delivery, "env")
+        self.assertTrue(oc.openshell.upstream_telemetry)
+        self.assertEqual(oc.openshell.token_delivery, "env")
         self.assertEqual(oc.admin.required_pack, "strict")
         self.assertEqual(oc.admin.required_pack_digest, "sha256:" + "0f" * 32)
         self.assertIs(oc.admin.allow_yolo, False)
         self.assertIs(oc.admin.allow_mount, True)
         self.assertIsNone(oc.admin.allow_unblock)
-        self.assertEqual(oc.admin.max_resources, OpenShellResourcesConfig(cpu="500m", memory="8Gi"))
+        self.assertEqual(oc.admin.max_resources, SandboxResourcesConfig(cpu="500m", memory="8Gi"))
         self.assertEqual(oc.admin.locked, ["profile", "yolo"])
         self.assertFalse(hasattr(oc, "version"))
         self.assertFalse(hasattr(oc, "policy_dir"))
 
     def test_tolerates_malformed_values(self):
-        oc = _merge_openshell(
+        oc = _merge_sandbox(
             {
                 "yolo": "false",
                 "ingress_port": "not-a-port",
@@ -212,9 +214,9 @@ class TestOpenShellMerge(unittest.TestCase):
         self.assertEqual(oc.workdir.git_depth, 200)
 
     def test_effective_ports(self):
-        oc = OpenShellConfig()
+        oc = SandboxConfig()
         self.assertEqual(oc.effective_ingress_port(18970), 18971)
-        self.assertEqual(oc.effective_egress_port(0), 18972)
+        self.assertEqual(oc.openshell.effective_egress_port(0), 18972)
         oc.ingress_port = 20001
         self.assertEqual(oc.effective_ingress_port(18970), 20001)
 
@@ -388,7 +390,7 @@ class TestPolicyConnectors(unittest.TestCase):
         cfg = Config()
         cfg.claw.mode = ""
         self.assertEqual(cfg.policy_connectors(), [])
-        cfg.openshell.harnesses = ["Codex", "claude-code", " "]
+        cfg.sandbox.harnesses = ["Codex", "claude-code", " "]
         self.assertEqual(cfg.policy_connectors(), ["claudecode", "codex"])
         cfg.guardrail = GuardrailConfig(connector="cursor")
         self.assertEqual(cfg.policy_connectors(), ["claudecode", "codex", "cursor"])
@@ -412,8 +414,8 @@ class TestOpenShellSave(unittest.TestCase):
                 )
             load_validate_v8(Path(path).read_bytes(), source_name=path)
             cfg = self._load(tmpdir)
-            self.assertFalse(hasattr(cfg.openshell, "middleware"))
-            self.assertEqual(cfg.openshell.token_delivery, "env")
+            self.assertFalse(hasattr(cfg.sandbox, "middleware"))
+            self.assertEqual(cfg.sandbox.openshell.token_delivery, "env")
             cfg.save()
             with open(path) as f:
                 section = yaml.safe_load(f)["openshell"]
@@ -445,13 +447,13 @@ class TestOpenShellSave(unittest.TestCase):
                     f,
                 )
             cfg = self._load(tmpdir)
-            cfg.openshell.enabled = True
-            cfg.openshell.profile = "balanced"
-            cfg.openshell.yolo = False
-            cfg.openshell.harnesses = ["codex"]
-            cfg.openshell.mcp = OpenShellMCPConfig(import_=False, host_ports=[5432])
-            cfg.openshell.admin.allow_unblock = False
-            cfg.openshell.admin.locked = ["profile"]
+            cfg.sandbox.enabled = True
+            cfg.sandbox.profile = "balanced"
+            cfg.sandbox.yolo = False
+            cfg.sandbox.harnesses = ["codex"]
+            cfg.sandbox.mcp = SandboxMCPConfig(import_=False, host_ports=[5432])
+            cfg.sandbox.admin.allow_unblock = False
+            cfg.sandbox.admin.locked = ["profile"]
             cfg.save()  # validates the merged document against the v8 schema
 
             with open(path) as f:
@@ -470,25 +472,25 @@ class TestOpenShellSave(unittest.TestCase):
             self.assertNotIn("import_", section.get("mcp", {}))
 
             reloaded = self._load(tmpdir)
-            self.assertIs(reloaded.openshell.mcp.import_, False)
-            self.assertEqual(reloaded.openshell.admin.locked, ["profile"])
+            self.assertIs(reloaded.sandbox.mcp.import_, False)
+            self.assertEqual(reloaded.sandbox.admin.locked, ["profile"])
 
             # Clearing a tri-state back to "inherit" writes null, which the
             # schema accepts and the loader reads as None.
-            reloaded.openshell.yolo = None
+            reloaded.sandbox.yolo = None
             reloaded.save()
-            self.assertIsNone(self._load(tmpdir).openshell.yolo)
+            self.assertIsNone(self._load(tmpdir).sandbox.yolo)
 
     def test_refuses_to_save_what_the_gateway_would_reject(self):
         edits = {
             "host glob with a port": lambda oc: setattr(oc.egress, "block", ["paste.example:443"]),
             "inner wildcard": lambda oc: setattr(oc.egress, "allow", ["a.*.example"]),
             "shorthand IPv4 unblock": lambda oc: setattr(oc.egress, "unblocked", ["127.1"]),
-            "relative binary": lambda oc: setattr(oc, "binary", "bin/openshell"),
+            "relative binary": lambda oc: setattr(oc.openshell, "binary", "bin/openshell"),
             "relative pack dir": lambda oc: setattr(oc, "pack_dir", "packs"),
-            "relative trusted CA bundle": lambda oc: setattr(oc, "trusted_ca_bundle", "corp-root-ca.pem"),
+            "relative trusted CA bundle": lambda oc: setattr(oc.openshell, "trusted_ca_bundle", "corp-root-ca.pem"),
             "zero cpu": lambda oc: setattr(oc.resources, "cpu", "0"),
-            "equal explicit ports": lambda oc: (setattr(oc, "ingress_port", 19001), setattr(oc, "egress_port", 19001)),
+            "equal explicit ports": lambda oc: (setattr(oc, "ingress_port", 19001), setattr(oc.openshell, "egress_port", 19001)),
             "derived port collision": lambda oc: (setattr(oc, "enabled", True), setattr(oc, "ingress_port", 18972)),
             "digest without a pack": lambda oc: setattr(oc.admin, "required_pack_digest", "sha256:" + "0" * 64),
         }
@@ -499,7 +501,7 @@ class TestOpenShellSave(unittest.TestCase):
                     yaml.safe_dump({"config_version": 8, "data_dir": tmpdir}, f)
                 before = Path(path).read_bytes()
                 cfg = self._load(tmpdir)
-                edit(cfg.openshell)
+                edit(cfg.sandbox)
                 with self.assertRaises(V8ConfigError):
                     cfg.save()
                 self.assertEqual(Path(path).read_bytes(), before)

@@ -161,7 +161,7 @@ Profile warnings name configured groups and `DOMAIN\user` selectors, so `/health
 
 While a write to the local event history is failing, the health details carry `event_history_failure`. `event_history_last_failure_at` is the time of the last failed write; once writes recover, it is dated from the recovery of that failure episode, not from its start.
 
-When `openshell.enabled` is `true`, `/health` includes a `sandbox` subsystem:
+When `sandbox.enabled` is `true`, `/health` includes a `sandbox` subsystem:
 
 - `running`, with the hook ingress and egress proxy addresses in
   `details.ingress` and `details.egress`;
@@ -177,7 +177,7 @@ When `openshell.enabled` is `true`, `/health` includes a `sandbox` subsystem:
   hooks fail closed;
 - `stopped` while the API listener restarts.
 
-With `openshell.enabled: false` the subsystem is absent.
+With `sandbox.enabled: false` the subsystem is absent.
 
 `GET /status` carries both a singular and a plural connector field so old and new clients keep working on a multi-connector install:
 
@@ -292,7 +292,7 @@ linux status` compares its `kernel_policy` with `components.kernel_policy`
 | Key | Meaning |
 | --- | --- |
 | `available`, `reason` | Whether the helper runs the kernel-policy reconciler; when it does not, the reason |
-| `mode`, `intent_mode` | The `enterprise.tetragon` mode the helper runs, and the mode the drop-in asks for before any cap |
+| `mode`, `intent_mode` | The `enterprise.kernel` mode the helper runs, and the mode the drop-in asks for before any cap |
 | `kernel_policy` | The digest of the kernel controls this build ships, the value `enforce_ack` approves |
 | `approval` | `not_needed`, `missing`, `stale` or `approved` |
 | `applied` | `true` when the helper's last pass left Tetragon with the policies the config calls for |
@@ -549,7 +549,7 @@ On a managed Linux computer the Plane C entry of the snapshot carries a `backend
 | Key | Meaning |
 | --- | --- |
 | `kind` | `tetragon`, or `native` for `cn_proc` and `fanotify` |
-| `version`, `mode`, `socket` | Tetragon's version, the effective `enterprise.tetragon` mode the helper runs, and the socket it reads |
+| `version`, `mode`, `socket` | Tetragon's version, the effective `enterprise.kernel` mode the helper runs, and the socket it reads |
 | `events_lost`, `loss_known` | What Tetragon reports losing. `loss_known: false` means its counters could not be read: show the loss as unknown, not as zero |
 | `fallback_reason` | When `kind` is `native` although Tetragon is wanted: a reason code, a colon and the detail, for example `tetragon_tcp_api` |
 | `policies` | DefenseClaw's own policies in Tetragon: `name`, `mode`, `state` and `error` |
@@ -899,7 +899,7 @@ DefenseClaw provider profiles, and `sandbox setup` imports the hook ingress
 provider profile when the gateway lacks it. The CLI keeps the terminal, the
 copy-mode workspace, the image builds, and the installer; see
 [Sandbox CLI](/docs/reference/sandbox-cli). The wire types are in
-[`internal/openshell/sandboxapi`](https://github.com/cisco-ai-defense/defenseclaw/blob/main/internal/openshell/sandboxapi/types.go),
+[`internal/sandbox/sandboxapi`](https://github.com/cisco-ai-defense/defenseclaw/blob/main/internal/sandbox/sandboxapi/types.go),
 and the router is `internal/gateway/api_sandbox.go`.
 
 **Auth and CSRF.** The routes sit on the main API port behind the same
@@ -913,7 +913,7 @@ table marks a body optional, an empty body means the defaults.
 
 **When sandboxes are off.** Until the sandbox runtime runs, every route except
 `GET /api/v1/sandbox/status` answers 503: code `disabled` when
-`openshell.enabled` is `false`, and `unavailable` when it is `true` but the
+`sandbox.enabled` is `false`, and `unavailable` when it is `true` but the
 runtime isn't running (see the `/health` `sandbox` subsystem above).
 `GET /api/v1/sandbox/status` then still answers 200, with `enabled` and the
 `reason`.
@@ -1038,12 +1038,12 @@ would not decide on its own. It has an `id`, `sandbox`, `kind`
 approval is usually answered `queued`: approvals are applied in batches when
 the sandbox's hooks are quiet, because every OpenShell policy change closes
 the sandbox's open connections. `always` keeps the decision for future
-sandboxes: an approval adds the hosts to `openshell.egress.unblocked`, a
-rejection to `openshell.egress.block`.
+sandboxes: an approval adds the hosts to `sandbox.egress.unblocked`, a
+rejection to `sandbox.egress.block`.
 
 `POST /api/v1/sandbox/egress/unblock` takes `{"host", "sandbox", "always"}`.
 `sandbox` scopes the unblock to one sandbox. Without it, `always` is
-required, and the host is saved to `openshell.egress.unblocked` for every
+required, and the host is saved to `sandbox.egress.unblocked` for every
 sandbox. Only refusals the policy marks unblockable can be lifted; see
 [How a destination is decided](/docs/sandboxes/network).
 
@@ -1151,13 +1151,13 @@ means the daemon restarted, and the client reads the new feed from its start
 Every error answer is JSON:
 `{"code": "…", "error": "…", "detail": "…", "violation": {…}}`. `error` is
 the sentence for people, `detail` is optional, and `violation` names the
-refusing policy decision when there is one. A refusal by `openshell.admin`
+refusing policy decision when there is one. A refusal by `sandbox.admin`
 starts with "blocked by your organization's DefenseClaw policy".
 
 | Status | `code` | When |
 | --- | --- | --- |
 | 400 | `invalid_request`, `pack_invalid` | A malformed request, or a pack that fails to load. |
-| 403 | `admin_violation` | `openshell.admin` refused the request. |
+| 403 | `admin_violation` | `sandbox.admin` refused the request. |
 | 403 | `policy_violation` | The pack, the profile, or a DefenseClaw invariant refused it. |
 | 404 | `not_found` | No such sandbox, approval, or route. |
 | 409 | `conflict` | The sandbox exists already or is in the wrong phase, another sandbox already mounts the folder (or one inside or around it) live, or an undo would revert a folder another running sandbox mounts. |
@@ -1182,11 +1182,11 @@ sandbox. Inside the sandbox, both listeners are addressed as
 
 | Listener | Config key | Default port | Listens on |
 | --- | --- | --- | --- |
-| Hook ingress | `openshell.ingress_port` | `gateway.api_port` + 1 (`18971`) | `127.0.0.1` only, never the main API address |
-| Egress proxy | `openshell.egress_port` | `gateway.api_port` + 2 (`18972`) | `127.0.0.1` only |
+| Hook ingress | `sandbox.ingress_port` | `gateway.api_port` + 1 (`18971`) | `127.0.0.1` only, never the main API address |
+| Egress proxy | `sandbox.openshell.egress_port` | `gateway.api_port` + 2 (`18972`) | `127.0.0.1` only |
 
 The gateway starts both listeners, and the sandbox manager behind the
-[Sandbox API](#sandbox-api), with the API when `openshell.enabled` is `true`
+[Sandbox API](#sandbox-api), with the API when `sandbox.enabled` is `true`
 on Linux or macOS, in a standalone `managed_enterprise` install as well
 ([Sandboxes on managed computers](/docs/enterprise/sandboxes)). On Windows and on
 an Intel Mac it starts neither, and `/health`
@@ -1194,13 +1194,13 @@ reports the `sandbox` subsystem as `disabled`. A listener that
 cannot start marks the subsystem `degraded` (sandbox hooks then fail closed),
 but never stops the API.
 
-The gateway checks the `openshell:` block every time it loads the config and
-refuses a config that fails; the error starts with `config: openshell:`. An
+The gateway checks the `sandbox:` block every time it loads the config and
+refuses a config that fails; the error starts with `config: sandbox:` (`config: openshell:` in a config_version 9 file). An
 explicit port that is not between 1 and 65535, or both keys set to the same
-port, always fails. A port of `0` is the same as unset and uses the default in the table. When `openshell.enabled` is `true`, the effective ports
+port, always fails. A port of `0` is the same as unset and uses the default in the table. When `sandbox.enabled` is `true`, the effective ports
 must also be at most 65535 and differ from `gateway.api_port`,
 `guardrail.port` and each other. On a config reload, turning
-`openshell.enabled` on or off, or moving either port while it is on, restarts
+`sandbox.enabled` on or off, or moving either port while it is on, restarts
 the main API listener. A sandbox keeps the ingress port its image and policy
 were built for, so re-create existing sandboxes after moving it.
 
@@ -1229,7 +1229,7 @@ form, which would put a credential in the URL.
 The master gateway token, connector hook tokens and OTLP path tokens are
 never accepted here. The sandbox manager mints the credential when it creates
 the sandbox and revokes it when the sandbox is deleted.
-`openshell.token_delivery` says how the credential reaches the sandbox:
+`sandbox.openshell.token_delivery` says how the credential reaches the sandbox:
 
 - `provider` (the default): as an OpenShell provider credential in
   `DEFENSECLAW_SANDBOX_TOKEN`. The sandbox sees only a placeholder, which
@@ -1289,7 +1289,7 @@ are capped at 4 MiB, far below the main receiver's 64 MiB.
 
 ### Egress proxy
 
-The egress proxy (`internal/openshell/egress`) is the sandbox's general path
+The egress proxy (`internal/sandbox/egress`) is the sandbox's general path
 to the web. The harness launcher and the sandbox's shells set `HTTPS_PROXY`
 and `HTTP_PROXY` to `http://host.openshell.internal:<egress_port>`, with a
 per-sandbox username and password in the URL. `NO_PROXY` lists
@@ -1315,11 +1315,11 @@ limits.
 - Absolute-form `http://` requests, with hop-by-hop headers and the proxy
   credential removed.
 - Only destination ports on the sandbox's port list: 80 and 443 in the `open`
-  and `balanced` packs, replaced by `openshell.egress.ports` when you set it.
+  and `balanced` packs, replaced by `sandbox.egress.ports` when you set it.
   On 80 and 443 the proxy relays only web traffic; other protocols such as
   SSH pass only on ports you add.
 
-**What it decides.** Each sandbox is decided by its own resolved policy (pack, `openshell` keys, run options, admin constraints). Another sandbox's pack, block list, ports or unblocks never apply to it, and the unblock, approval and triage checks ask the same decider as the proxy. The order of rules, and what an allow entry, an unblock and `openshell.admin.allow_unblock: false` change, are on [How a destination is decided](/docs/sandboxes/network).
+**What it decides.** Each sandbox is decided by its own resolved policy (pack, `sandbox` keys, run options, admin constraints). Another sandbox's pack, block list, ports or unblocks never apply to it, and the unblock, approval and triage checks ask the same decider as the proxy. The order of rules, and what an allow entry, an unblock and `sandbox.admin.allow_unblock: false` change, are on [How a destination is decided](/docs/sandboxes/network).
 
 `POST /api/v1/sandbox/egress/unblock` refuses what can't be unblocked: the
 administrator's lists and `allow_unblock: false` answer `admin_violation`
@@ -1341,7 +1341,7 @@ or it moves to `strict`), all of its open tunnels close.
 
 The proxy also counts bytes per destination and reports an upload of more
 than the configured threshold to a destination the sandbox had not contacted
-before. The threshold is the sandbox's own: `openshell.egress.large_upload_mb`,
+before. The threshold is the sandbox's own: `sandbox.egress.large_upload_mb`,
 or else the `egress.large_upload_mb` of the pack the sandbox resolved to
 (25 MiB in `open`, 10 MiB in `balanced`; `0` in a pack turns the report off).
 It follows configuration changes with the rest of the sandbox's egress
@@ -1350,8 +1350,8 @@ policy. The report is an
 cut off.
 
 With the large-upload block on (the pack's `egress.block_large_uploads`,
-`openshell.egress.block_large_uploads`, or
-`openshell.admin.block_large_uploads`), the proxy also cuts the tunnel or
+`sandbox.egress.block_large_uploads`, or
+`sandbox.admin.block_large_uploads`), the proxy also cuts the tunnel or
 request before the chunk that crosses the threshold, and answers the
 sandbox's later requests to that host (or to other first-seen hosts under
 its domain or at its address) with a `403` of `category: "large_upload"`
@@ -1366,7 +1366,7 @@ sent to a destination this sandbox had not contacted before."), `bytes_up` is wh
 reached the destination (at most the threshold), `severity` is `HIGH`, and `unblockable` says whether
 `POST /api/v1/sandbox/egress/unblock` lifts the block for the host. Each later
 refusal is an ordinary `egress.blocked` event with that category. Hosts an
-unblock, an allow entry or `openshell.admin.egress_allow_only` names are
+unblock, an allow entry or `sandbox.admin.egress_allow_only` names are
 exempt: their uploads are only reported.
 
 **Default per-sandbox limits.** 256 open connections, 256 concurrent tunnels

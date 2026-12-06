@@ -450,6 +450,58 @@
       "since": "1.0.6"
     },
     {
+      "name": "DEFENSECLAW_SENSOR_KERNEL_BACKEND",
+      "category": "discovery",
+      "purpose": "The kernel backend the managed Linux sensor helper uses for DefenseClaw's kernel controls (enterprise.kernel.backend): tetragon (the host's Tetragon), shirudo (a Shirudo-enforcing host, Preview) or native (cn_proc and fanotify, observation only). Unset is auto, which uses the host's Tetragon in this release. A named backend the host lacks, or a value this build does not know, is never replaced by another one: the helper opens no Tetragon session and reports kernel_backend_unavailable. Rendered by the enterprise lifecycle into the helper's systemd drop-in 30-defenseclaw-tetragon.conf only when it is not auto; read only by defenseclaw-sensor-helper --managed-enterprise.",
+      "default": "unset (auto)",
+      "accepted_values": [
+        "tetragon",
+        "shirudo",
+        "native",
+        "unset"
+      ],
+      "security_impact": "medium",
+      "surface_in_doctor": false,
+      "managed": "allow",
+      "consumers": [
+        {
+          "location": "internal/enterpriseunix/tetragon_cli.go",
+          "description": "The lifecycle renders enterprise.kernel.backend when it is not auto (the only writer)"
+        },
+        {
+          "location": "internal/sensor/kernelpolicy/types.go",
+          "description": "IntentFromLookup reads it; a value it does not know is kept as unknown, which the backend selection caps"
+        }
+      ],
+      "since": "1.0.12",
+      "security_note": "Read from the root-owned drop-in only; the helper never reads config.yaml. A malformed value and a named backend that is absent both cap the helper at no kernel controls (kernel_backend_unavailable) rather than switching backends."
+    },
+    {
+      "name": "DEFENSECLAW_SENSOR_KERNEL_CONTROLS",
+      "category": "discovery",
+      "purpose": "The opt-in kernel controls (Preview) the managed Linux sensor helper renders, from enterprise.kernel.controls expanded to control ids: kernel.credential_file_read.* (cloud and cluster credential files) and kernel.agent_hook_config_write (agent hook and settings files), for the processes an agent starts and never the agent itself. They change the kernel_policy digest. Rendered by the enterprise lifecycle into 30-defenseclaw-tetragon.conf only when the list is not empty; read only by defenseclaw-sensor-helper --managed-enterprise.",
+      "default": "unset (none)",
+      "accepted_values": [
+        "comma-separated opt-in control ids",
+        "unset"
+      ],
+      "security_impact": "medium",
+      "surface_in_doctor": false,
+      "managed": "allow",
+      "consumers": [
+        {
+          "location": "internal/enterpriseunix/tetragon_cli.go",
+          "description": "The lifecycle renders enterprise.kernel.controls expanded (the only writer)"
+        },
+        {
+          "location": "internal/sensor/kernelpolicy/types.go",
+          "description": "IntentFromLookup reads it; a list with an unknown id turns on nothing"
+        }
+      ],
+      "since": "1.0.12",
+      "security_note": "Read from the root-owned drop-in only. It can only add denials for agent descendants; a malformed list turns on none, and any opt-in changes the digest enforce_ack must approve, so a host never enforces a control set nobody approved."
+    },
+    {
       "name": "DEFENSECLAW_TASK_FAULTS",
       "category": "hook_internal",
       "purpose": "Path of the fault file the Agent Substrate relay gives a --task run; the actor kit hook adds one line for each hook call the gateway did not answer, so an agent that still exits 0 is not reported as a success. Set by the relay, not by people.",
@@ -470,9 +522,9 @@
       "since": "1.0.10"
     },
     {
-      "name": "DEFENSECLAW_TEST_GAP1733_LOCALSYSTEM_CHILD",
+      "name": "DEFENSECLAW_TEST_LOCALSYSTEM_CHILD",
       "category": "test_fixture",
-      "purpose": "Marks the LocalSystem child run that the elevated Windows test TestGAP1733PerUserInstallFoldersWithTheirOwnDACLAreSkipped starts, so the child runs the per-user install folder checks as LocalSystem.",
+      "purpose": "Marks the LocalSystem child run that the elevated Windows test TestPerUserInstallFoldersWithTheirOwnDACLAreSkipped starts, so the child runs the per-user install folder checks as LocalSystem.",
       "default": "unset",
       "accepted_values": [
         "1",
@@ -483,16 +535,16 @@
       "managed": "ignore",
       "consumers": [
         {
-          "location": "internal/enterprisehooks/target_runtime_peruser_dacl_gap1733_windows_test.go",
-          "description": "TestGAP1733PerUserInstallFoldersWithTheirOwnDACLAreSkipped sets it on the LocalSystem child process it starts"
+          "location": "internal/enterprisehooks/target_runtime_peruser_dacl_windows_test.go",
+          "description": "TestPerUserInstallFoldersWithTheirOwnDACLAreSkipped sets it on the LocalSystem child process it starts"
         }
       ],
       "since": "1.0.11"
     },
     {
-      "name": "DEFENSECLAW_TEST_GAP1885_CHILD_DATA_DIR",
+      "name": "DEFENSECLAW_TEST_GUARDIAN_CHILD_DATA_DIR",
       "category": "test_fixture",
-      "purpose": "Data folder of the second guardian state writer that the Windows test TestGAP1885SecondGuardianWriterWaitsForTheFirst starts as a child process; the child writes the guardian state of that folder.",
+      "purpose": "Data folder of the second guardian state writer that the Windows test TestSecondGuardianWriterWaitsForTheFirst starts as a child process; the child writes the guardian state of that folder.",
       "default": "unset",
       "accepted_values": [
         "test-defined absolute path",
@@ -503,16 +555,16 @@
       "managed": "ignore",
       "consumers": [
         {
-          "location": "internal/cli/enterprise_hooks_guardian_state_lock_gap1885_windows_test.go",
-          "description": "TestGAP1885SecondGuardianWriterWaitsForTheFirst sets it on the child it starts; TestGAP1885GuardianStateChildWriter reads it"
+          "location": "internal/cli/enterprise_hooks_guardian_state_lock_windows_test.go",
+          "description": "TestSecondGuardianWriterWaitsForTheFirst sets it on the child it starts; TestGuardianStateChildWriter reads it"
         }
       ],
       "since": "1.0.11"
     },
     {
-      "name": "DEFENSECLAW_TEST_GAP1885_CHILD_STARTED",
+      "name": "DEFENSECLAW_TEST_GUARDIAN_CHILD_STARTED",
       "category": "test_fixture",
-      "purpose": "File the child guardian state writer of the Windows test TestGAP1885SecondGuardianWriterWaitsForTheFirst writes its process id to, so the parent knows the child has started.",
+      "purpose": "File the child guardian state writer of the Windows test TestSecondGuardianWriterWaitsForTheFirst writes its process id to, so the parent knows the child has started.",
       "default": "unset",
       "accepted_values": [
         "test-defined absolute path",
@@ -523,16 +575,16 @@
       "managed": "ignore",
       "consumers": [
         {
-          "location": "internal/cli/enterprise_hooks_guardian_state_lock_gap1885_windows_test.go",
-          "description": "TestGAP1885SecondGuardianWriterWaitsForTheFirst sets it on the child it starts; TestGAP1885GuardianStateChildWriter writes its pid there"
+          "location": "internal/cli/enterprise_hooks_guardian_state_lock_windows_test.go",
+          "description": "TestSecondGuardianWriterWaitsForTheFirst sets it on the child it starts; TestGuardianStateChildWriter writes its pid there"
         }
       ],
       "since": "1.0.11"
     },
     {
-      "name": "DEFENSECLAW_TEST_GAP1911_FOLDER",
+      "name": "DEFENSECLAW_TEST_ADMIN_PLUGIN_FOLDER",
       "category": "test_fixture",
-      "purpose": "Folder of the Administrators-owned plugin tree that the elevated Windows test TestGAP1911AdministratorsOwnedFolderInTheProfileKeepsItsCommandWhenNotElevated hands to the filtered-token child process it starts, so the child judges that folder without elevation.",
+      "purpose": "Folder of the Administrators-owned plugin tree that the elevated Windows test TestAdministratorsOwnedFolderInTheProfileKeepsItsCommandWhenNotElevated hands to the filtered-token child process it starts, so the child judges that folder without elevation.",
       "default": "unset",
       "accepted_values": [
         "test-defined absolute path",
@@ -544,7 +596,7 @@
       "consumers": [
         {
           "location": "internal/gateway/connector/plugin_custody_admin_scope_windows_test.go",
-          "description": "TestGAP1911AdministratorsOwnedFolderInTheProfileKeepsItsCommandWhenNotElevated sets it on the filtered-token child it starts; the child reads it and judges the folder"
+          "description": "TestAdministratorsOwnedFolderInTheProfileKeepsItsCommandWhenNotElevated sets it on the filtered-token child it starts; the child reads it and judges the folder"
         }
       ],
       "since": "1.0.11"
@@ -1540,7 +1592,7 @@
       "managed": "ignore",
       "consumers": [
         {
-          "location": "internal/openshell/image/claudecode_runconfig_integration_test.go",
+          "location": "internal/sandbox/openshell/image/claudecode_runconfig_integration_test.go",
           "description": "Live Claude Code run-config probe in the real overlay image (openshell_integration build tag)"
         }
       ],
@@ -1581,11 +1633,11 @@
       "managed": "allow",
       "consumers": [
         {
-          "location": "internal/openshell/sandbox_env.go",
+          "location": "internal/sandbox/openshell/sandbox_env.go",
           "description": "Go constant used when building the sandbox environment"
         },
         {
-          "location": "internal/openshell/harness/harness.go",
+          "location": "internal/sandbox/harness/harness.go",
           "description": "SetNoProxy sets it with NO_PROXY; the harness launchers export NO_PROXY from it"
         }
       ],
@@ -1605,15 +1657,15 @@
       "managed": "allow",
       "consumers": [
         {
-          "location": "internal/openshell/sandbox_env.go",
+          "location": "internal/sandbox/openshell/sandbox_env.go",
           "description": "Go constant used when building the sandbox environment"
         },
         {
-          "location": "internal/openshell/harness/harness.go",
+          "location": "internal/sandbox/harness/harness.go",
           "description": "Spec.Env sets it; the harness launchers export the proxy variables from it"
         },
         {
-          "location": "internal/openshell/harness/shellenv.go",
+          "location": "internal/sandbox/harness/shellenv.go",
           "description": "egressEnvScript exports the proxy variables from it for the launchers, login shells and sandbox exec"
         }
       ],
@@ -2151,11 +2203,11 @@
       "managed": "allow",
       "consumers": [
         {
-          "location": "internal/openshell/timezone.go",
+          "location": "internal/sandbox/openshell/timezone.go",
           "description": "Go constant and the host's zone the CLI sends with a create"
         },
         {
-          "location": "internal/openshell/harness/shellenv.go",
+          "location": "internal/sandbox/harness/shellenv.go",
           "description": "timeZoneScript: the in-image shells export TZ from it"
         }
       ],
@@ -3881,15 +3933,15 @@
       "managed": "ignore",
       "consumers": [
         {
-          "location": "internal/openshell/wrapper/wrapper.go",
+          "location": "internal/sandbox/wrapper/wrapper.go",
           "description": "Shell wrapper block bypass"
         },
         {
-          "location": "internal/openshell/sandboxcli/wrappers.go",
+          "location": "internal/sandbox/sandboxcli/wrappers.go",
           "description": "sandbox enable/disable wrapper management"
         },
         {
-          "location": "internal/openshell/sandboxcli/doctor.go",
+          "location": "internal/sandbox/sandboxcli/doctor.go",
           "description": "Doctor reports an active bypass"
         }
       ],
@@ -4346,7 +4398,7 @@
       "managed": "ignore",
       "consumers": [
         {
-          "location": "internal/openshell/harness/pin_reachability_test.go",
+          "location": "internal/sandbox/harness/pin_reachability_test.go",
           "description": "TestPinnedArchivesAreReachable runs only when the variable is 1"
         }
       ],
@@ -4753,11 +4805,11 @@
       "managed": "allow",
       "consumers": [
         {
-          "location": "internal/openshell/trustedca.go",
+          "location": "internal/sandbox/openshell/trustedca.go",
           "description": "Go constant naming the sandbox shell's original CA bundle variable"
         },
         {
-          "location": "internal/openshell/harness/shellenv.go",
+          "location": "internal/sandbox/harness/shellenv.go",
           "description": "Launcher and login-shell fragment records the original bundle to preserve caller overrides in nested shells"
         }
       ],
@@ -4779,11 +4831,11 @@
       "replacement_hint": "Unset it outside a DefenseClaw sandbox.",
       "consumers": [
         {
-          "location": "internal/openshell/sandbox_env.go",
+          "location": "internal/sandbox/openshell/sandbox_env.go",
           "description": "Go constant used when building the sandbox environment"
         },
         {
-          "location": "internal/openshell/harness/harness.go",
+          "location": "internal/sandbox/harness/harness.go",
           "description": "Spec.Env passes it to the sandbox so nested DefenseClaw invocations can detect the sandbox"
         },
         {
@@ -4811,11 +4863,11 @@
       "managed": "allow",
       "consumers": [
         {
-          "location": "internal/openshell/sandbox_env.go",
+          "location": "internal/sandbox/openshell/sandbox_env.go",
           "description": "Go constant used when building the sandbox environment"
         },
         {
-          "location": "internal/openshell/harness/harness.go",
+          "location": "internal/sandbox/harness/harness.go",
           "description": "Spec.Env passes it to the sandbox for attribution"
         }
       ],
@@ -4856,7 +4908,7 @@
       "managed": "allow",
       "consumers": [
         {
-          "location": "internal/openshell/sandbox_env.go",
+          "location": "internal/sandbox/openshell/sandbox_env.go",
           "description": "Go constant naming the provider credential and sandbox env var"
         },
         {
@@ -4880,7 +4932,7 @@
           "description": "Rendered Codex notify bridge authenticates with it"
         },
         {
-          "location": "internal/openshell/harness/codex.go",
+          "location": "internal/sandbox/harness/codex.go",
           "description": "Codex launcher adds it as the OTLP exporter Authorization with -c flags"
         }
       ],
@@ -5151,7 +5203,7 @@
     {
       "name": "DEFENSECLAW_SENSOR_TETRAGON_BURN_IN",
       "category": "discovery",
-      "purpose": "Covered agent time each enrolled user needs, with no would-block hit, before the managed Linux sensor helper lets DefenseClaw's kernel controls deny for that user's agents. Rendered by the enterprise lifecycle from enterprise.tetragon.burn_in into the helper's systemd drop-in 30-defenseclaw-tetragon.conf; read only by defenseclaw-sensor-helper --managed-enterprise. Never set it by hand: ensure rewrites the drop-in from config.yaml.",
+      "purpose": "Covered agent time each enrolled user needs, with no would-block hit, before the managed Linux sensor helper lets DefenseClaw's kernel controls deny for that user's agents. Rendered by the enterprise lifecycle from enterprise.kernel.burn_in into the helper's systemd drop-in 30-defenseclaw-tetragon.conf; read only by defenseclaw-sensor-helper --managed-enterprise. Never set it by hand: ensure rewrites the drop-in from config.yaml.",
       "default": "unset (168h)",
       "accepted_values": [
         "0",
@@ -5164,7 +5216,7 @@
       "consumers": [
         {
           "location": "internal/enterpriseunix/render.go",
-          "description": "The lifecycle renders it from enterprise.tetragon.burn_in (the only writer)"
+          "description": "The lifecycle renders it from enterprise.kernel.burn_in (the only writer)"
         },
         {
           "location": "internal/sensor/kernelpolicy/types.go",
@@ -5177,7 +5229,7 @@
     {
       "name": "DEFENSECLAW_SENSOR_TETRAGON_CUSTOMER_EVENTS",
       "category": "discovery",
-      "purpose": "What the managed Linux sensor helper does with the kprobe and LSM events of the customer's own Tetragon policies (enterprise.tetragon.customer_events): agent forwards those that fall under an AI agent's process lineage, attributed to the agent, the user and the hook decision; off only counts them. The helper never manages, changes or deletes a customer policy in either case. Rendered by the enterprise lifecycle into the helper's systemd drop-in 30-defenseclaw-tetragon.conf only when it is off; read only by defenseclaw-sensor-helper --managed-enterprise.",
+      "purpose": "What the managed Linux sensor helper does with the kprobe and LSM events of the customer's own Tetragon policies (enterprise.kernel.customer_events): agent forwards those that fall under an AI agent's process lineage, attributed to the agent, the user and the hook decision; off only counts them. The helper never manages, changes or deletes a customer policy in either case. Rendered by the enterprise lifecycle into the helper's systemd drop-in 30-defenseclaw-tetragon.conf only when it is off; read only by defenseclaw-sensor-helper --managed-enterprise.",
       "default": "unset (agent)",
       "accepted_values": [
         "agent",
@@ -5190,7 +5242,7 @@
       "consumers": [
         {
           "location": "internal/enterpriseunix/tetragon_cli.go",
-          "description": "The lifecycle renders it from enterprise.tetragon.customer_events, only when it is off (the only writer)"
+          "description": "The lifecycle renders it from enterprise.kernel.customer_events, only when it is off (the only writer)"
         },
         {
           "location": "internal/sensor/kernelpolicy/types.go",
@@ -5203,7 +5255,7 @@
     {
       "name": "DEFENSECLAW_SENSOR_TETRAGON_ENFORCE_ACK",
       "category": "discovery",
-      "purpose": "The kernel_policy digests the administrator approved (enterprise.tetragon.enforce_ack), as a comma-separated list: one digest, or up to 4 while a ring upgrade runs two builds. With mode enforce, the managed Linux sensor helper lets its kernel controls deny only while the list contains the digest of the control set it ships. Rendered by the enterprise lifecycle into the helper's systemd drop-in 30-defenseclaw-tetragon.conf; read only by defenseclaw-sensor-helper --managed-enterprise.",
+      "purpose": "The kernel_policy digests the administrator approved (enterprise.kernel.enforce_ack), as a comma-separated list: one digest, or up to 4 while a ring upgrade runs two builds. With mode enforce, the managed Linux sensor helper lets its kernel controls deny only while the list contains the digest of the control set it ships. Rendered by the enterprise lifecycle into the helper's systemd drop-in 30-defenseclaw-tetragon.conf; read only by defenseclaw-sensor-helper --managed-enterprise.",
       "default": "unset (no approval: enforce runs in monitor mode)",
       "accepted_values": [
         "comma-separated list of 1 to 4 digests, each sha256: and 12 lowercase hex digits",
@@ -5216,7 +5268,7 @@
       "consumers": [
         {
           "location": "internal/enterpriseunix/render.go",
-          "description": "The lifecycle renders it from enterprise.tetragon.enforce_ack (the only writer)"
+          "description": "The lifecycle renders it from enterprise.kernel.enforce_ack (the only writer)"
         },
         {
           "location": "internal/sensor/kernelpolicy/types.go",
@@ -5281,7 +5333,7 @@
     {
       "name": "DEFENSECLAW_SENSOR_TETRAGON_MODE",
       "category": "discovery",
-      "purpose": "How the managed Linux sensor helper uses the host's Tetragon (enterprise.tetragon.mode, with the Plane C cap applied): off (cn_proc and fanotify only), consume (read Tetragon's process events), observe (also load DefenseClaw's kernel controls in monitor mode) or enforce (let them deny once enforce_ack matches). Rendered by the enterprise lifecycle into the helper's systemd drop-in 30-defenseclaw-tetragon.conf only when enterprise.tetragon differs from the default; read only by defenseclaw-sensor-helper --managed-enterprise.",
+      "purpose": "How the managed Linux sensor helper uses the host's Tetragon (enterprise.kernel.mode, with the Plane C cap applied): off (cn_proc and fanotify only), consume (read Tetragon's process events), observe (also load DefenseClaw's kernel controls in monitor mode) or enforce (let them deny once enforce_ack matches). Rendered by the enterprise lifecycle into the helper's systemd drop-in 30-defenseclaw-tetragon.conf only when enterprise.kernel differs from the default; read only by defenseclaw-sensor-helper --managed-enterprise.",
       "default": "unset (consume)",
       "accepted_values": [
         "off",
@@ -5296,7 +5348,7 @@
       "consumers": [
         {
           "location": "internal/enterpriseunix/render.go",
-          "description": "The lifecycle renders the effective mode from enterprise.tetragon (the only writer)"
+          "description": "The lifecycle renders the effective mode from enterprise.kernel (the only writer)"
         },
         {
           "location": "internal/sensor/kernelpolicy/types.go",
@@ -6179,6 +6231,46 @@
       "since": "1.0.0"
     },
     {
+      "name": "DEFENSECLAW_TEST_COPILOT_ENGINE_PROBE",
+      "category": "test_fixture",
+      "purpose": "Selects the Copilot local-hook probe child in the Linux engine-binding test.",
+      "default": "unset",
+      "accepted_values": [
+        "1",
+        "unset"
+      ],
+      "security_impact": "none",
+      "surface_in_doctor": false,
+      "managed": "ignore",
+      "consumers": [
+        {
+          "location": "internal/hookcli/hook_copilot_engine_linux_test.go",
+          "description": "Test-only probe child selector"
+        }
+      ],
+      "since": "1.0.12"
+    },
+    {
+      "name": "DEFENSECLAW_TEST_COPILOT_ENGINE_PROBE_SLACK",
+      "category": "test_fixture",
+      "purpose": "Sets the change-time slack of the Copilot local-hook probe child during the Linux engine-binding test.",
+      "default": "unset",
+      "accepted_values": [
+        "Go duration",
+        "unset"
+      ],
+      "security_impact": "none",
+      "surface_in_doctor": false,
+      "managed": "ignore",
+      "consumers": [
+        {
+          "location": "internal/hookcli/hook_copilot_engine_linux_test.go",
+          "description": "Test-only probe change-time slack"
+        }
+      ],
+      "since": "1.0.12"
+    },
+    {
       "name": "DEFENSECLAW_TEST_CODEX_MANAGED_DATA",
       "category": "test_fixture",
       "purpose": "Passes the isolated Codex managed data root from the Windows connector-reconcile Go test to its re-execed subprocess so the child resolves managed-Codex artifacts under t.TempDir().",
@@ -6981,6 +7073,26 @@
       "security_note": "Unix managed-runtime writer identity — a misconfigured value silently drops trust for the real service account. Change only in coordinated custom-packaging setups; never expose to per-user shells."
     },
     {
+      "name": "DEFENSECLAW_UPDATE_CREDENTIAL_SEARCH_CELLS",
+      "category": "test_fixture",
+      "purpose": "Rewrites the pinned verdict table of every credential-file search and plain read instead of comparing against it. The diff to the released table is reviewed with the change.",
+      "default": "unset",
+      "accepted_values": [
+        "1",
+        "unset"
+      ],
+      "security_impact": "none",
+      "surface_in_doctor": false,
+      "managed": "ignore",
+      "consumers": [
+        {
+          "location": "internal/gateway/credential_search_cells_test.go",
+          "description": "Rewrites the credential search cell table"
+        }
+      ],
+      "since": "1.0.12"
+    },
+    {
       "name": "DEFENSECLAW_UPDATE_GOLDEN",
       "category": "test_fixture",
       "purpose": "Regenerates the host hook, sandbox artifact, OpenShell policy and provider profile golden files, the bounded chain catalog and the kernel-control digest pin, instead of comparing against them.",
@@ -7006,11 +7118,11 @@
           "description": "Rewrites the sandbox artifact goldens"
         },
         {
-          "location": "internal/openshell/policy/policy_test.go",
+          "location": "internal/sandbox/openshell/policy/policy_test.go",
           "description": "Rewrites the policy YAML goldens"
         },
         {
-          "location": "internal/openshell/profiles/profiles_test.go",
+          "location": "internal/sandbox/openshell/profiles/profiles_test.go",
           "description": "Rewrites the provider profile goldens"
         },
         {
@@ -7977,11 +8089,11 @@
       "managed": "allow",
       "consumers": [
         {
-          "location": "internal/openshell/sshshim.go",
+          "location": "internal/sandbox/openshell/sshshim.go",
           "description": "Shim probe: set for the probe run, stripped from the OpenShell CLI's environment"
         },
         {
-          "location": "internal/openshell/sshshim_test.go",
+          "location": "internal/sandbox/openshell/sshshim_test.go",
           "description": "Tests the probe answer and that the CLI never sees it"
         }
       ],

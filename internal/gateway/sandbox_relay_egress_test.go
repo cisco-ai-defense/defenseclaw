@@ -30,8 +30,8 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/manager"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/packs"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxreg"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
@@ -253,9 +253,9 @@ func TestManagedSandboxUnblockLiftsOnlyAnUnblockTheGatewayKeeps(t *testing.T) {
 	}
 	// A floor that no longer allows unblocks takes it back.
 	prev := sandboxFloorFor
-	sandboxFloorFor = func(*config.Config, string) (config.OpenShellAdminConfig, string, error) {
+	sandboxFloorFor = func(*config.Config, string) (config.SandboxAdminConfig, string, error) {
 		no := false
-		return config.OpenShellAdminConfig{AllowUnblock: &no}, "floor-no-unblock", nil
+		return config.SandboxAdminConfig{AllowUnblock: &no}, "floor-no-unblock", nil
 	}
 	got := action()
 	sandboxFloorFor = prev
@@ -263,8 +263,8 @@ func TestManagedSandboxUnblockLiftsOnlyAnUnblockTheGatewayKeeps(t *testing.T) {
 		t.Fatalf("under allow_unblock: false: %q", got)
 	}
 	// So does a floor that now blocks the host.
-	sandboxFloorFor = func(*config.Config, string) (config.OpenShellAdminConfig, string, error) {
-		return config.OpenShellAdminConfig{EgressBlock: []string{"webhook.site"}}, "floor-block", nil
+	sandboxFloorFor = func(*config.Config, string) (config.SandboxAdminConfig, string, error) {
+		return config.SandboxAdminConfig{EgressBlock: []string{"webhook.site"}}, "floor-block", nil
 	}
 	got = action()
 	sandboxFloorFor = prev
@@ -382,7 +382,7 @@ func TestManagedSandboxUnblockLiftsNothingTheSandboxPolicyBlocks(t *testing.T) {
 	}
 	prev := sandboxResolveEffective
 	t.Cleanup(func() { sandboxResolveEffective = prev })
-	sandboxResolveEffective = func(cfg *config.Config, floor config.OpenShellAdminConfig, in sandboxResolveInput) (*packs.Effective, []packs.Violation, error) {
+	sandboxResolveEffective = func(cfg *config.Config, floor config.SandboxAdminConfig, in sandboxResolveInput) (*packs.Effective, []packs.Violation, error) {
 		in.Repo = repo
 		return prev(cfg, floor, in)
 	}

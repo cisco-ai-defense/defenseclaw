@@ -15,6 +15,8 @@
     "ready_for": { "enum": ["", "off", "consume", "observe", "enforce"] },
     "ready": { "type": "boolean", "description": "No check failed." },
     "kernel_policy": { "$ref": "#/$defs/digest", "description": "The kernel-control digest this build ships: the value enforce_ack approves, the same on every host of the build." },
+    "backend": { "description": "shirudo when the Shirudo agent shield runs this host's kernel controls (the Tetragon checks are then skipped); absent for Tetragon.", "enum": ["shirudo"] },
+    "shirudo_checks": { "description": "The agent shield's findings on a Shirudo backend, in the order status names them; a problem fails.", "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["id", "status", "message", "fix"], "properties": { "id": { "type": "string", "pattern": "^[a-z_]+$" }, "status": { "enum": ["pass", "fail"] }, "message": { "type": "string" }, "fix": { "$ref": "#/$defs/strings" } } } },
     "checks": {
       "type": "array",
       "items": {

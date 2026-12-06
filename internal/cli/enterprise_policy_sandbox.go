@@ -21,8 +21,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/enterprisepolicy"
 	"github.com/defenseclaw/defenseclaw/internal/gateway"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/packs"
 	"github.com/defenseclaw/defenseclaw/internal/posixacl"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 )
 
 // The sandbox rows of `enterprise <os> policy verify --user U`: whether the
@@ -139,7 +139,7 @@ func sandboxPolicyConfigured(c *config.Config) bool {
 	if c == nil {
 		return false
 	}
-	if c.OpenShell.Enabled || !c.OpenShell.Admin.IsZero() {
+	if c.Sandbox.Enabled || !c.Sandbox.Admin.IsZero() {
 		return true
 	}
 	for _, p := range c.Guardrail.Profiles {
@@ -231,8 +231,8 @@ func buildEnterprisePolicySandbox(c *config.Config, goos, account string, uid in
 		add("floor", "", sandboxRowOK, "the sandbox floor of "+profileLabel(name)+" resolves to "+view.Digest+"; "+sandboxSourcesSummary(view.Sources))
 	}
 	if goos == "linux" && uid >= 0 {
-		driver := c.Enterprise.OpenShell.SandboxDriver(goos)
-		fallback := c.Enterprise.OpenShell.SandboxDriverFallback(goos, floor)
+		driver := c.Enterprise.Sandbox.OpenShell.SandboxDriver(goos)
+		fallback := c.Enterprise.Sandbox.OpenShell.SandboxDriverFallback(goos, floor)
 		// The MicroVM driver needs read-write access to /dev/kvm, which the
 		// kvm group, a user ACL or an open mode gives; its agent images are
 		// built in Docker for each account, so it needs docker too, as do
@@ -311,7 +311,7 @@ func buildEnterprisePolicySandbox(c *config.Config, goos, account string, uid in
 // deployment), and its content matches required_pack_digest. A pack nobody
 // pinned is a warning that names the digest to pin. source is the layer that
 // set required_pack.
-func addRequiredPackRow(out *enterprisePolicySandbox, c *config.Config, uid int, floor config.OpenShellAdminConfig, source, broken string) {
+func addRequiredPackRow(out *enterprisePolicySandbox, c *config.Config, uid int, floor config.SandboxAdminConfig, source, broken string) {
 	ref := strings.TrimSpace(floor.RequiredPack)
 	if ref == "" {
 		return
@@ -326,7 +326,7 @@ func addRequiredPackRow(out *enterprisePolicySandbox, c *config.Config, uid int,
 	}
 	// The account's own subject, as the gateway resolves for it; it has no
 	// home here, so a "~/" pack refuses (a managed pack is the policy dir's).
-	pack, err := packs.LoadRequired(packs.Subject{UID: uid}, ref, c.OpenShell.PackDir, managed.IsManagedEnterprise(c.DeploymentMode))
+	pack, err := packs.LoadRequired(packs.Subject{UID: uid}, ref, c.Sandbox.PackDir, managed.IsManagedEnterprise(c.DeploymentMode))
 	if err != nil {
 		add(broken, "the required pack "+ref+from+" does not load, so no sandbox under it starts: "+err.Error())
 		return

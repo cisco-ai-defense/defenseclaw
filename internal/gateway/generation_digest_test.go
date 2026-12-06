@@ -36,14 +36,14 @@ func TestConfigDigestNormalizesImplicitLegacySandboxPack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.OpenShell.PackDir != legacy {
-		t.Fatalf("runtime pack path = %q, want legacy folder %q", cfg.OpenShell.PackDir, legacy)
+	if cfg.Sandbox.PackDir != legacy {
+		t.Fatalf("runtime pack path = %q, want legacy folder %q", cfg.Sandbox.PackDir, legacy)
 	}
 	canonical, err := cfg.DeepCopy()
 	if err != nil {
 		t.Fatal(err)
 	}
-	canonical.OpenShell.PackDir = filepath.Join(policyDir, config.DefaultOpenShellPackDirName)
+	canonical.Sandbox.PackDir = filepath.Join(policyDir, config.DefaultOpenShellPackDirName)
 	scope := newDigestScope(cfg, runtime.GOOS, "")
 	legacyDigest, err := configDigest(cfg, scope)
 	if err != nil {
@@ -56,7 +56,7 @@ func TestConfigDigestNormalizesImplicitLegacySandboxPack(t *testing.T) {
 	if legacyDigest != canonicalDigest {
 		t.Fatalf("implicit legacy pack changed digest: live %s, signer %s", legacyDigest, canonicalDigest)
 	}
-	canonical.OpenShell.PackDir = filepath.Join(policyDir, "custom-packs")
+	canonical.Sandbox.PackDir = filepath.Join(policyDir, "custom-packs")
 	explicitDigest, err := configDigest(canonical, scope)
 	if err != nil {
 		t.Fatal(err)
@@ -377,7 +377,7 @@ func TestKernelPolicyComponent(t *testing.T) {
 			}
 		})
 	}
-	if got := kernelPolicyComponent(build(standalone, "observe", true), "linux"); !kernelcontrols.AckMatches(got) {
+	if got := kernelPolicyComponent(build(standalone, "observe", true), "linux"); !kernelcontrols.AckMatchesFor(kernelcontrols.Selection{}, got) {
 		t.Fatalf("component %q is not the value enforce_ack approves", got)
 	}
 	// The digest scope names the platform, so every host computes the

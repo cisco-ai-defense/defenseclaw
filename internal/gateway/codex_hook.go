@@ -328,6 +328,7 @@ func (a *APIServer) evaluateCodexHookForProfile(
 			(cfg == nil || !cfg.SecureClientIntegration())
 		var windowsPowerShellReading *windowsHintedReading
 		if windowsReadings {
+			actionInput.WindowsPowerShellShell = windowsToolRunsPowerShell("codex", actionTool)
 			actionInput.DialectHint, windowsPowerShellReading = selectWindowsShellDialectReading(
 				toolName, codexExactMapString(req.ToolInput, "command"), actionInput,
 			)
@@ -374,6 +375,9 @@ func (a *APIServer) evaluateCodexHookForProfile(
 	// verdict/hook_decision events) and the OS toast honor it. No-op
 	// outside managed_enterprise / when the AID lane returned no
 	// directive.
+	// A link walk stopped at its size bound before it met a link is an alert
+	// in the tool verdict, never an asset block (foldSkillWalkAlerts).
+	verdict, assetDecisions = foldSkillWalkAlerts(verdict, assetDecisions, req.HookEventName)
 	ctx = withRedactionDecision(ctx, verdict.RedactionEnabled)
 	verdict = a.applyCascadeFinal(ctx, "codex", hookCascadeSurface(req.HookEventName), req.HookEventName, req.ToolName, verdict)
 	verdict = a.applyAlignmentLane(ctx, "codex", req.HookEventName, req.ToolName, req.ToolUseID, codexAlignmentArgs(req.ToolInput), req.CWD, verdict)

@@ -30,7 +30,7 @@ On laptops, an MDM (Intune, Jamf) delivers DefenseClaw, its config and its polic
 
 ```bash
 helm install defenseclaw oci://ghcr.io/cisco-ai-defense/charts/defenseclaw-substrate \
-  --version 1.0.11 -n defenseclaw-system -f defenseclaw-values.yaml
+  --version 1.0.12 -n defenseclaw-system -f defenseclaw-values.yaml
 defenseclaw substrate setup --install-file install.yaml --namespace defenseclaw-system --yes
 ate-setup deploy ate-system --config install.yaml
 ```
@@ -47,7 +47,7 @@ Two settings are off by default, because only some Substrate builds have them. A
 Check the signature before installing, the same way as release downloads:
 
 ```bash
-cosign verify ghcr.io/cisco-ai-defense/defenseclaw-gateway:1.0.11 \
+cosign verify ghcr.io/cisco-ai-defense/defenseclaw-gateway:1.0.12 \
   --certificate-identity "https://github.com/cisco-ai-defense/defenseclaw/.github/workflows/release.yaml@refs/heads/main" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -85,7 +85,7 @@ Policy lives in the chart values (`config:`) and in the profiles. Change them th
 |---|---|
 | DefenseClaw | `helm upgrade` checks the new config, refuses to skip a minor version, and rolls the gateway under its disruption budget, so hooks keep being answered. The leader migrates its store at start, after a backup. `helm rollback` to a release with an older store schema is refused, and the message names the backup |
 | Agent Substrate | Each DefenseClaw release names the Substrate versions it supports (`>=1.0.0 <1.1.0`). `verify` warns on any other. Upgrade Substrate with the upstream runbook, then run `setup` and `verify` |
-| The agent kit | The cluster accepts a kit whose release version (`template build --kit-version`) has the cluster's major version and a minor version no lower than one below its own (a newer minor too), so a 1.0.x cluster takes every 1.x kit. It refuses any other kit, such as one built with the default `dev`: a new agent with it is refused at start and nothing runs, and an agent already running loses its network, with the audit event `sandbox.kit_refused`. The refusal message names `defenseclaw substrate migrate`, which can't move an agent in place. Bring a running agent's work home with `defenseclaw substrate pull NAME --apply`, rebuild the template with `template build --kit-version` set to an accepted release (ideally in the CI pipeline that builds your agent images), publish it with `template publish ... --template ATESPACE/NAME` (an administrator step; the old template stays pinned to the refused image), and start a new agent from the template that command names. The fleet view lists templates with an older kit |
+| The agent kit | The cluster accepts a kit whose release version (`template build --kit-version`) has the cluster's major version and a minor version no lower than one below its own (a newer minor too), so a 1.0.x cluster takes every 1.x kit. It refuses any other kit, such as one built with `dev`: a new agent with it is refused at start and nothing runs, and an agent already running loses its network: `list` and `status` show it as `kit_refused`, and `doctor` names it. `defenseclaw substrate migrate` can't move an agent in place, and says so. Bring a running agent's work home with `defenseclaw substrate pull NAME --apply`, rebuild the template with `template build --kit-version` set to an accepted release (ideally in the CI pipeline that builds your agent images), publish it with `template publish ... --template ATESPACE/NAME` (an administrator step; the old template stays pinned to the refused image), and start a new agent from the template that command names. The fleet view lists templates with an older kit |
 | Template allowlist | Since 1.0.10, the cluster checks the template's environment, entrypoint and volume mounts against an allowlist ([below](#keeping-it-in-place)). A template built by 1.0.10 or later passed it at build, so one that fails it was edited since: its new and running actors are refused. A template built before 1.0.10 that fails it refuses new actors, while its running actors keep running and keep their network, with a warning row. A failing template is named once in the audit alert `sandbox.template_allowlist` and in `doctor` (`substrate.template_allowlist`). Remove the variable or command, run `template publish` again, and recreate the actors |
 | Relay and agent users | The image runs the relay as root and the agent as its own user. A template where they share one user is named once in the audit warning `sandbox.relay_unseparated` and in `doctor` (`substrate.relay_separation`). Rebuild it with `template build` |
 | Capabilities | A Substrate actor's container gets `AUDIT_WRITE`, `KILL` and `NET_BIND_SERVICE` by default. `template publish` writes `security_context.capabilities` with `add: [SETUID, SETGID]` and `drop: [AUDIT_WRITE, NET_BIND_SERVICE]`, so the relay gets exactly `SETUID`, `SETGID` and `KILL`, keeps only those, and starts everything else with none. Admission refuses a template built by 1.0.10 or later that lacks them or adds any other. Publish templates with `template publish`, not by hand |

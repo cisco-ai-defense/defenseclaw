@@ -1046,7 +1046,7 @@ var enterpriseWindowsMCPRefresh mcpasuser.Coalescer
 // user's failed record does not refuse other users' or other connectors'
 // calls.
 func publishEnterpriseWindowsMCPServers(cfg *config.Config, manifest enterprisehooks.Manifest, stderr io.Writer) error {
-	if cfg == nil || !(cfg.StandaloneEnterprise() || cfg.SecureClientIntegration() && cfg.AIDiscovery.Enabled) {
+	if cfg == nil || (!cfg.StandaloneEnterprise() && (!cfg.SecureClientIntegration() || !cfg.AIDiscovery.Enabled)) {
 		return nil
 	}
 	enterpriseWindowsMCPPublishMu.Lock()

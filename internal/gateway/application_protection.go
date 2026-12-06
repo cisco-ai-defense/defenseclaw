@@ -228,7 +228,7 @@ func (c *applicationProtectionController) OnDiscoveryReport(ctx context.Context,
 			}
 			continue
 		}
-		if strings.EqualFold(cfg.EffectiveGuardrailModeForConnector(name), "action") {
+		if strings.EqualFold(cfg.SetupGuardrailModeForConnector(name), "action") {
 			opts, err := c.sidecar.connectorSetupOptsChecked(conn, c.apiToken, c.proxyAddr, c.apiAddr)
 			if err != nil {
 				skipped = append(skipped, skippedRow(name, "scoped_token_error", err.Error(), sig))
@@ -427,7 +427,7 @@ func (c *applicationProtectionController) hookContractPreflightLocked(conn conne
 	if cfg == nil {
 		return true, "", ""
 	}
-	mode := cfg.EffectiveGuardrailModeForConnector(conn.Name())
+	mode := cfg.SetupGuardrailModeForConnector(conn.Name())
 	if !strings.EqualFold(mode, "action") || envvars.Getenv("DEFENSECLAW_ALLOW_HOOK_CONTRACT_DRIFT") == "1" {
 		return true, "", ""
 	}

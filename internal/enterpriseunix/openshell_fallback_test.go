@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 )
 
 // The Linux docker fallback (owner decision 2026-10-10): driver vm or auto

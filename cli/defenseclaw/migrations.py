@@ -1634,7 +1634,16 @@ def _read_config_text(cfg_path: str) -> str | None:
         # utf-8-sig drops a byte order mark (GAP-0386), so a rewrite of the
         # first key matches and the file is written back without it.
         with open(cfg_path, encoding="utf-8-sig", newline="") as f:
-            return f.read()
+            text = f.read()
+        from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+        try:
+            refused = sandbox_version_shape_error(yaml.safe_load(text))
+        except yaml.YAMLError:
+            refused = None  # The migration's existing parser reports malformed YAML.
+        if refused is not None:
+            raise MigrationError(refused[1])
+        return text
     except OSError as exc:
         ux.warn(f"could not read {cfg_path}: {exc}", indent="    ")
         return None
@@ -3776,16 +3785,21 @@ def _legacy_providers_overlay_pending(config_path: str, data_dir: str) -> bool:
 
 def _fold_legacy_providers_overlay(ctx: MigrationContext) -> None:
     """Fold a legacy custom-providers.json into llm_providers of a config
-    that is already config_version 9 (GAP-0163). The one implementation is
-    Go (``defenseclaw-gateway config migrate --to 9``): the lists are unioned,
-    config.yaml keeps its values, and a field both set to different values
-    folds nothing. That refusal is a warning, not a failure: config.yaml and
-    the file stay as they are and the gateway keeps merging the file."""
-    from defenseclaw.config_inspect import ConfigInspectError, migrate_config_v9
+    that is already on its target config_version (GAP-0163). The one
+    implementation is Go (``defenseclaw-gateway config migrate``, which folds
+    before it moves anything): the lists are unioned, config.yaml keeps its
+    values, and a field both set to different values folds nothing. That
+    refusal is a warning, not a failure: config.yaml and the file stay as
+    they are and the gateway keeps merging the file. A config_version 9 file
+    is folded with ``--to 9`` so it stays on 9; ``--to 9`` would move a
+    config_version 10 file back, so that one is folded with ``--to 10``."""
+    from defenseclaw.config import CONFIG_VERSION_V9, source_config_version
+    from defenseclaw.config_inspect import ConfigInspectError, migrate_config_v9, migrate_config_v10
 
     config_path = os.path.abspath(os.path.expanduser(ctx.active_config_path()))
+    fold = migrate_config_v9 if (source_config_version(path=config_path) or 0) <= CONFIG_VERSION_V9 else migrate_config_v10
     try:
-        result = migrate_config_v9(config_path=config_path)
+        result = fold(config_path=config_path)
     except ConfigInspectError as exc:
         raise MigrationError(f"folding the legacy custom-providers.json into config.yaml failed: {exc}") from exc
     _report_providers_fold(ctx, result)
@@ -3925,8 +3939,10 @@ def migrate(
     from defenseclaw import __version__
     from defenseclaw.config import (
         CURRENT_CONFIG_VERSION,
+        NEW_CONFIG_VERSION,
         ConfigVersionError,
         config_damage_message,
+        new_config_version,
         source_config_version,
     )
 
@@ -3943,7 +3959,7 @@ def migrate(
     except ConfigVersionError as exc:
         raise MigrationError(str(exc)) from exc
     if version is None:
-        return MigrateResult(None, CURRENT_CONFIG_VERSION)
+        return MigrateResult(None, new_config_version())
     if version == 0 and (damage := config_damage_message(config_path)):
         # An empty file is not a 0.x install to import (GAP-1633).
         raise MigrationError(damage)
@@ -3955,11 +3971,13 @@ def migrate(
         )
     ctx.openclaw_home = os.path.expanduser(openclaw_home or _configured_openclaw_home(config_path))
 
-    target = (
-        _FIRST_V8_CONFIG_VERSION
-        if version <= _FIRST_V8_CONFIG_VERSION and _secure_client_stays_on_v8(config_path)
-        else CURRENT_CONFIG_VERSION
-    )
+    if version <= _FIRST_V8_CONFIG_VERSION and _secure_client_stays_on_v8(config_path):
+        target = _FIRST_V8_CONFIG_VERSION
+    elif version <= NEW_CONFIG_VERSION:
+        # An upgrade writes what a new config.yaml gets (config.NEW_CONFIG_VERSION).
+        target = new_config_version()
+    else:
+        target = CURRENT_CONFIG_VERSION
     steps = _pending_migration_steps(version, from_version, data_dir, config_path, target)
     names = [name for name, _step in steps]
     if check:
@@ -3981,7 +3999,7 @@ def migrate(
                 raise MigrationError(f"the v8 conversion check failed: {exc}") from exc
         if version >= _FIRST_V8_CONFIG_VERSION and gateway_binary:
             if _V9_STEP_NAME in names:
-                # The staged migration validates the resulting v9 document and
+                # The staged migration validates the resulting document and
                 # its assets. The original v8 document may still contain keys
                 # that the migration removes, such as update_check.
                 _preview_config_v9(config_path, gateway_binary)
@@ -4087,15 +4105,24 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
     items = record.get("items")
     items = items if isinstance(items, dict) else {}
     current = yaml.safe_load(_read_config_text(config_path) or "") or {}
+    from defenseclaw import sandbox_keys
+
     put: dict[str, object] = {}
     moved: dict[str, object] = {}
+    spelled: dict[str, str] = {}  # held name -> the name in this file
     for key, value in keys.items():
         entry = newer_config_key(key)
+        held = key
+        if sandbox_keys.document_config_version(current) >= sandbox_keys.CONFIG_VERSION_V10:
+            # Set aside from a config_version 9 file (openshell.*); this file
+            # holds it under sandbox: (config_version 10).
+            key = sandbox_keys.sandbox_key_v10(key)[0] or key
+        spelled[held] = key
         if entry is None or config_value(current, key) not in (None, ""):
             continue
-        if entry[0] != key and not _set_aside_owner_is_there(current, key, items):
+        if entry[0] != held and not _set_aside_owner_is_there(current, key, items):
             # A key inside a list item or a map value (rel-1-0-10:GAP-0644) goes back only onto
-            # the item it came from: same place, same name. Never onto another model.
+            # the item it came from: same place and identity. Never onto another model.
             moved[key] = value
             continue
         put[key] = value
@@ -4149,7 +4176,12 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
         # Kept in the record (below), named by the item they belonged to, never by an index that moved.
         for key, value in moved.items():
             owner = next((name for item, name in items.items() if key.startswith(item + ".")), "")
-            where = f"the routing model named {owner}" if owner else "its block"
+            if isinstance(owner, dict):
+                where = f"the price row for {owner.get('provider')}/{owner.get('model')}"
+            elif owner and key.startswith("routing.admin.budgets["):
+                where = f"the routing budget {owner}"
+            else:
+                where = f"the routing model named {owner}" if owner else "its block"
             setting = key.rsplit(".", 1)[-1]
             ux.warn(
                 f"Did not put back {setting} of {where} (set aside by the downgrade as {key}): it is gone or "
@@ -4235,7 +4267,11 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
                     f"Could not put back the Substrate profile assignment of {held.get('profile')} "
                     f"({plain_error(exc)}). It is kept in {path}: {json.dumps(held['value'], sort_keys=True)}"
                 )
-    later = {key: value for key, value in keys.items() if newer_config_key(key) is None or key in moved or key in refused}
+    later = {
+        key: value
+        for key, value in keys.items()
+        if newer_config_key(key) is None or spelled.get(key, key) in moved or spelled.get(key, key) in refused
+    }
     try:
         if later or kept_decisions or kept_assignments:
             from defenseclaw.upgrade_shim import _write_private_json
@@ -4261,20 +4297,18 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
 
 
 def _set_aside_owner_is_there(current: object, key: str, items: dict) -> bool:
-    """A set-aside key inside a list item or a map value can go back: its parent is still a
-    mapping, and every list item on the way has the name it had at the downgrade."""
+    """Check that a held key still has a mapping parent and the original list-item identity."""
 
-    from defenseclaw.upgrade_shim import config_value
+    from defenseclaw.upgrade_shim import config_value, list_item_identity
 
     parent = key.rsplit(".", 1)[0]
     if not isinstance(config_value(current, parent), dict):
         return False
-    for item, name in items.items():
-        if key.startswith(item + "."):
-            node = config_value(current, item)
-            if not isinstance(node, dict) or node.get("name") != name:
-                return False
-    return True
+    return all(
+        list_item_identity(item, config_value(current, item)) == identity
+        for item, identity in items.items()
+        if key.startswith(item + ".")
+    )
 
 
 def _seal_windows_hook_credentials(data_dir: str) -> None:
@@ -4322,17 +4356,30 @@ def _refresh_guardrail_profiles(data_dir: str, config_path: str) -> None:
 
     from defenseclaw.guardrail_profiles import refresh_stock_profiles
 
-    policy_dir = _configured_policy_dir(data_dir, _read_config_text(config_path) or "")
-    result = refresh_stock_profiles(policy_dir, os.path.join(data_dir, "backups"))
+    text = _read_config_text(config_path) or ""
+    policy_dir = _configured_policy_dir(data_dir, text)
+    guardrail_dir = os.path.join(policy_dir, "guardrail")
+    copies = _rebased_profile_copies(config_path, guardrail_dir)
+    result = refresh_stock_profiles(
+        policy_dir,
+        os.path.join(data_dir, "backups"),
+        # A managed host's administrator owns policy_dir, and so does whoever owns a folder outside the data home:
+        # nothing is put back there (as for Rego).
+        seed_missing=not _guardrail_runtime_migration_is_managed(text) and _path_within(guardrail_dir, data_dir),
+        # GAP-1480: an edited pack the 1.0 migration made a copy of stays as the 0.8.x rollback needs it.
+        frozen=frozenset(copies),
+    )
     if result.refreshed:
         ux.ok(
             f"Updated guardrail rule packs {', '.join(result.refreshed)} to this release "
             f"(previous copies in {result.backup_dir})",
             indent="    ",
         )
-    guardrail_dir = os.path.join(policy_dir, "guardrail")
-    copies = _rebased_profile_copies(config_path, guardrail_dir)
-    kept = [name for name in result.kept_modified if name not in copies]
+    if result.seeded:
+        ux.ok(
+            f"Put back the guardrail rule packs {', '.join(result.seeded)} that were missing from {guardrail_dir}",
+            indent="    ",
+        )
     for name in result.kept_modified:
         if name in copies:
             # GAP-1480: the config_version 9 migration made the edited folder
@@ -4345,13 +4392,21 @@ def _refresh_guardrail_profiles(data_dir: str, config_path: str) -> None:
                 "custom pack it does not get the rule changes of later releases",
                 indent="    ",
             )
-    if kept:
-        ux.warn(
-            f"kept edited guardrail rule packs {', '.join(kept)} in {guardrail_dir}; "
-            "they do not get this release's rule changes. To use the new rules, move the folder "
-            "aside and run 'defenseclaw init' to seed it again",
-            indent="    ",
-        )
+        elif name in result.kept_whole:
+            ux.warn(
+                f"kept guardrail rule pack {name} in {guardrail_dir} as it is: bringing its unedited files to this "
+                f"release's would make the pack refused ({result.kept_whole[name]}). Fix that, then run "
+                "'defenseclaw migrate' to bring the pack to this release's rules",
+                indent="    ",
+            )
+        elif files := result.kept_files.get(name):
+            # GAP-2342: the other files of the pack were brought to this release; only these stay as they are.
+            ux.warn(
+                f"kept your edited {', '.join(files)} in guardrail rule pack {name} ({guardrail_dir}); "
+                "a kept file does not get this release's rule changes. To use this release's copy, "
+                "move the file out of the pack folder and run 'defenseclaw migrate'",
+                indent="    ",
+            )
     for error in result.errors:
         ux.warn(f"guardrail rule pack was not updated ({error})", indent="    ")
 
@@ -4825,7 +4880,9 @@ def _pending_migration_steps(
         if step is None:
             raise MigrationError(f"no migration from config_version {number} to {number + 1}")
         steps.append((f"config_version {number} → {number + 1}", _config_version_step(step, number + 1, config_path)))
-    if not steps and current >= 9 and _legacy_providers_overlay_pending(config_path, data_dir):
+    # Once config.yaml is on its target (the 8 -> 9 step folds the overlay
+    # itself).
+    if current >= 9 and not steps and _legacy_providers_overlay_pending(config_path, data_dir):
         steps.append((_PROVIDERS_FOLD_STEP_NAME, _fold_legacy_providers_overlay))
     if _connector_roster_pending(config_path, data_dir):
         steps.append(("update renamed and removed connectors", _migrate_connector_roster))
@@ -4950,6 +5007,11 @@ def _configured_openclaw_home(config_path: str) -> str:
             raw = yaml.safe_load(stream)
     except (OSError, UnicodeError, yaml.YAMLError):
         raw = None
+    from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+    refused = sandbox_version_shape_error(raw)
+    if refused is not None:
+        raise MigrationError(refused[1])
     claw = raw.get("claw") if isinstance(raw, dict) else None
     home = claw.get("home_dir") if isinstance(claw, dict) else None
     return home if isinstance(home, str) and home.strip() else "~/.openclaw"

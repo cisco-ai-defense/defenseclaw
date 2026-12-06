@@ -65,7 +65,7 @@ func TestRetiredConnectorUpgradeDropsPolicyReferences(t *testing.T) {
 	cfg.Guardrail.Connectors = map[string]PerConnectorGuardrailConfig{"open-hands": {}, "codex": {}}
 	cfg.Guardrail.Profiles = map[string]GuardrailProfile{"workers": {
 		Connectors: map[string]PerConnectorGuardrailConfig{"OmniGent": {}, "codex": {}},
-		Sandbox:    &OpenShellAdminConfig{RequiredFor: []string{"omnigent", "codex"}},
+		Sandbox:    &SandboxAdminConfig{RequiredFor: []string{"omnigent", "codex"}},
 	}}
 	cfg.Guardrail.ProfileAssignments = []ProfileAssignment{{Profile: "workers", Match: ProfileMatch{Connectors: []string{"openhands"}}}}
 	cfg.Guardrail.Judge.HookConnectors = []string{"openhands", "codex"}
@@ -75,8 +75,8 @@ func TestRetiredConnectorUpgradeDropsPolicyReferences(t *testing.T) {
 	cfg.Observability.Connectors = map[string]PerConnectorObservability{"omnigent": {}, "codex": {}}
 	cfg.ConnectorHooks = map[string]AgentHookConfig{"openhands": {}, "codex": {}}
 	cfg.Enterprise.MachinePolicy.Connectors = map[string]EnterpriseConnectorPolicy{"omnigent": {}, "codex": {}}
-	cfg.OpenShell.Harnesses = []string{"omnigent", "codex"}
-	cfg.OpenShell.Admin.AllowedHarnesses = []string{"openhands", "codex"}
+	cfg.Sandbox.Harnesses = []string{"omnigent", "codex"}
+	cfg.Sandbox.Admin.AllowedHarnesses = []string{"openhands", "codex"}
 	dropRetiredConnectorSettings(cfg)
 	if len(cfg.Guardrail.Connectors) != 1 || len(cfg.AssetPolicy.Connectors) != 1 ||
 		len(cfg.ApplicationProtection.Connectors) != 1 || len(cfg.Observability.Connectors) != 1 ||
@@ -84,8 +84,8 @@ func TestRetiredConnectorUpgradeDropsPolicyReferences(t *testing.T) {
 		len(cfg.Guardrail.Profiles["workers"].Connectors) != 1 || len(cfg.Guardrail.ProfileAssignments) != 0 ||
 		strings.Join(cfg.Guardrail.Judge.HookConnectors, ",") != "codex" ||
 		strings.Join(cfg.ApplicationProtection.IncludeConnectors, ",") != "codex" ||
-		strings.Join(cfg.OpenShell.Harnesses, ",") != "codex" ||
-		strings.Join(cfg.OpenShell.Admin.AllowedHarnesses, ",") != "codex" {
+		strings.Join(cfg.Sandbox.Harnesses, ",") != "codex" ||
+		strings.Join(cfg.Sandbox.Admin.AllowedHarnesses, ",") != "codex" {
 		t.Fatalf("retired connector survived policy cleanup: %+v", cfg)
 	}
 }
@@ -110,16 +110,16 @@ func TestRetiredConnectorUpgradeDoesNotBroadenAllowLists(t *testing.T) {
 	cfg := &Config{}
 	cfg.ApplicationProtection.Enabled = true
 	cfg.ApplicationProtection.IncludeConnectors = []string{"openhands"}
-	cfg.OpenShell.Enabled = true
-	cfg.OpenShell.Harnesses = []string{"omnigent"}
-	cfg.OpenShell.Admin.AllowedHarnesses = []string{"openhands"}
+	cfg.Sandbox.Enabled = true
+	cfg.Sandbox.Harnesses = []string{"omnigent"}
+	cfg.Sandbox.Admin.AllowedHarnesses = []string{"openhands"}
 	cfg.Guardrail.Profiles = map[string]GuardrailProfile{"workers": {
-		Sandbox: &OpenShellAdminConfig{AllowedHarnesses: []string{"omnigent"}},
+		Sandbox: &SandboxAdminConfig{AllowedHarnesses: []string{"omnigent"}},
 	}}
 	dropRetiredConnectorSettings(cfg)
 	profile := cfg.Guardrail.Profiles["workers"]
-	if cfg.ApplicationProtection.Enabled || cfg.OpenShell.Enabled ||
-		cfg.OpenShell.Admin.Allowed == nil || *cfg.OpenShell.Admin.Allowed ||
+	if cfg.ApplicationProtection.Enabled || cfg.Sandbox.Enabled ||
+		cfg.Sandbox.Admin.Allowed == nil || *cfg.Sandbox.Admin.Allowed ||
 		profile.Sandbox.Allowed == nil || *profile.Sandbox.Allowed {
 		t.Fatalf("retired-only allow-list became unrestricted: %+v", cfg)
 	}
@@ -215,7 +215,7 @@ func TestRetiredConnectorUpgradeOmitsEmptiedSandboxLists(t *testing.T) {
 			if err != nil {
 				t.Fatalf("load after removed-connector cleanup: %v", err)
 			}
-			closed := cfg.OpenShell.Admin
+			closed := cfg.Sandbox.Admin
 			if name == "profile" {
 				closed = *cfg.Guardrail.Profiles["workers"].Sandbox
 				mixed := cfg.Guardrail.Profiles["mixed"].Sandbox

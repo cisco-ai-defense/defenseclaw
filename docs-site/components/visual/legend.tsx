@@ -104,4 +104,3 @@ export function autoLegend(kinds: DiagramKind[], edgeStyles: EdgeStyle[]): Legen
   }
   return items;
 }
-

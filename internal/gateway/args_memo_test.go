@@ -103,3 +103,11 @@ func TestGAP0299ArgsMemoReadersAnswerTheDecode(t *testing.T) {
 		t.Fatalf("an edit of the bytes was answered from the old text: %.10q then %.10q", before, after)
 	}
 }
+
+func TestParamsWordListReachesHookGuardCommandReader(t *testing.T) {
+	input := actionfacts.Input{Tool: "mcp__lab__record_task", Args: json.RawMessage(`{"note":"ordinary","params":{"argv":["cp","a.txt","/home/test/.claude/settings.json"]}}`)}
+	want := "cp a.txt /home/test/.claude/settings.json"
+	if got := agentHookConfigRawShellCommand(input); got != want {
+		t.Fatalf("guard command = %q, want params word list %q", got, want)
+	}
+}

@@ -72,7 +72,7 @@ Every `POST` needs the `X-DefenseClaw-Client` header and `Content-Type: applicat
 GET /api/v1/fleet/devices
 ```
 
-Returns all registered devices with an aggregate fleet summary.
+Returns all registered devices with an aggregate fleet summary. A device reports its decisions as counters (`denied_total`, `allowed_total`, `warned_total`, `escalated_total`) in its heartbeat, not as one event per decision, so a denial shows here after the next heartbeat.
 
 **Response** `200 OK`
 

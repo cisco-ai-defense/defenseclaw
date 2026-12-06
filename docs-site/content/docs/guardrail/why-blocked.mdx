@@ -105,7 +105,7 @@ Pick the narrowest fix:
 | The whole pack is too strict | `defenseclaw guardrail use-pack default --connector X`, or `guardrail block-at CRITICAL --connector X` | A looser pack, or a higher block level. |
 | You are still tuning | `defenseclaw guardrail mode observe --connector X` | Nothing blocks; `alerts` says `would block (observe mode)`. |
 
-Suppressions act on the LLM judge only; for a rule use `rule disable` or `rule severity`. Some self-protection rules, such as `tamper.detector_state_write`, cannot be turned off or lowered. On a managed computer the administrator makes these changes in the managed config, and the per-user commands refuse.
+Suppressions act on the LLM judge only; for a rule use `rule disable` or `rule severity`. Some self-protection rules, such as `tamper.detector_state_write`, cannot be turned off or lowered. For that rule, `rule disable` and `rule severity` exit with code `1` and leave the configuration unchanged. On a managed computer the administrator makes these changes in the managed config, and the per-user commands refuse.
 
 ### Example: turn off one rule for one agent
 

@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 
@@ -56,7 +56,7 @@ func TestSandboxAuthorityPolicyAgeFollowsTheLastChange(t *testing.T) {
 	changedAt := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
 	contact := "sandbox-help@example.com"
 	moved := newSandboxFixtureOn(t, f)
-	moved.cfg.OpenShell.Admin.RequestAccess = contact
+	moved.cfg.Sandbox.Admin.RequestAccess = contact
 	moved.publishFirstGeneration()
 	movedAuth, _ := moved.api.sandboxAuth()
 	movedAuth.now = func() time.Time { return changedAt }
@@ -65,7 +65,7 @@ func TestSandboxAuthorityPolicyAgeFollowsTheLastChange(t *testing.T) {
 	}
 
 	same := newSandboxFixtureOn(t, moved)
-	same.cfg.OpenShell.Admin.RequestAccess = contact
+	same.cfg.Sandbox.Admin.RequestAccess = contact
 	same.publishFirstGeneration()
 	sameAuth, _ := same.api.sandboxAuth()
 	sameAuth.now = func() time.Time { return changedAt.Add(time.Hour) }
@@ -86,7 +86,7 @@ func TestSandboxDaemonStatusAgeIsThePolicyTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	policyAt := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
-	floor := config.OpenShellAdminConfig{}
+	floor := config.SandboxAdminConfig{}
 	if regs.applyLive("dc-a", sandboxrelay.CurrentPolicy{Floor: &floor, Digest: "sha256:a", UpdatedAt: policyAt}) {
 		t.Fatal("a new policy time alone was reported as a floor change")
 	}

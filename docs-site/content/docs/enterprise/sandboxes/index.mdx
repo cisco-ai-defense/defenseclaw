@@ -163,6 +163,8 @@ Use real folders and files owned by root, with no symlinks or ACL entries that g
 
 Add the keys to the admin `config.yaml`. The policy keys under `openshell.admin` and `guardrail.profiles.<name>.sandbox` are in [Sandbox policy](/docs/enterprise/sandboxes/policy).
 
+The version 10 sandbox layout is **Preview** in DefenseClaw 1.0.12. Init and upgrade continue to write `config_version: 9` unless a version 10-only sandbox key is set. Version 10 reads `sandbox:` with OpenShell-only keys under `sandbox.openshell:`, and `enterprise.sandbox.openshell` replaces `enterprise.openshell`. Keep version 9 while any device runs 1.0.11 or older; those releases refuse version 10.
+
 ```yaml title="config.yaml"
 openshell:
   enabled: true

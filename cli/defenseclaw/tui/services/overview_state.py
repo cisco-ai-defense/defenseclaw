@@ -314,7 +314,7 @@ class OverviewConfig:
     # roster silently collapsing (chip vanishes, ``m`` stops cycling, tiles
     # disappear). Empty (the common case) renders nothing.
     roster_error: str = ""
-    # ``openshell.enabled``: a sandbox is set up. Without one the Sandbox
+    # ``sandbox.enabled``: a sandbox is set up. Without one the Sandbox
     # row reads "disabled" whether or not the gateway runs (GAP-2361).
     sandbox_enabled: bool = False
     # ``ai_discovery.enabled``: discovery is turned on. Off, the AI Discovery

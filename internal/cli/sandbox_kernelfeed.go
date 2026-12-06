@@ -30,7 +30,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/cliusage"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxcli"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxcli"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/sandboxfeed"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )

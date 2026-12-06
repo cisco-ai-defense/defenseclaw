@@ -21,6 +21,8 @@ const (
 	TokenomicsMaxPriceModels = 2000
 	// TokenomicsMaxPerMTok bounds one price (USD per million tokens).
 	TokenomicsMaxPerMTok = 100000.0
+	// TokenomicsMaxLongContextTokens bounds a long_context threshold.
+	TokenomicsMaxLongContextTokens = 100_000_000
 	// TokenomicsMinRetentionDays and TokenomicsMaxRetentionDays bound
 	// observability.tokenomics.local_store.retention_days.
 	TokenomicsMinRetentionDays = 1
@@ -104,10 +106,22 @@ type PriceRatesConfig struct {
 }
 
 // PriceEntryConfig prices one provider/model. Model may end with * (longest
-// prefix wins).
+// prefix wins). LongContext, when set, is the one tier of the row: a call
+// whose prompt is over AboveInputTokens is priced entirely at its rates.
 type PriceEntryConfig struct {
 	Provider         string `mapstructure:"provider" yaml:"provider,omitempty"`
 	Model            string `mapstructure:"model" yaml:"model,omitempty"`
+	PriceRatesConfig `mapstructure:",squash" yaml:",inline"`
+	// The json tag keeps the table digest of a row without a tier unchanged.
+	LongContext *LongContextPriceConfig `mapstructure:"long_context" yaml:"long_context,omitempty" json:"long_context,omitempty"`
+}
+
+// LongContextPriceConfig is the long-context tier of one price row: the
+// prompt size (input tokens, cached ones included) above which the whole
+// call is billed at these rates, and the rates. Cache and reasoning rates
+// fall back inside the tier the way they do on the row.
+type LongContextPriceConfig struct {
+	AboveInputTokens int64 `mapstructure:"above_input_tokens" yaml:"above_input_tokens" json:"above_input_tokens"`
 	PriceRatesConfig `mapstructure:",squash" yaml:",inline"`
 }
 
@@ -263,6 +277,21 @@ func (r PriceRatesConfig) validate(path string, requireBase bool) error {
 		}
 	}
 	return nil
+}
+
+// validate checks the row's rates and its long-context tier.
+func (m PriceEntryConfig) validate(path string, requireBase bool) error {
+	if err := m.PriceRatesConfig.validate(path, requireBase); err != nil {
+		return err
+	}
+	lc := m.LongContext
+	if lc == nil {
+		return nil
+	}
+	if lc.AboveInputTokens < 1 || lc.AboveInputTokens > TokenomicsMaxLongContextTokens {
+		return fmt.Errorf("%s.long_context.above_input_tokens: %d is outside 1..%d", path, lc.AboveInputTokens, TokenomicsMaxLongContextTokens)
+	}
+	return lc.validate(path+".long_context", true)
 }
 
 // Validate checks observability.pricing. Every refusal names the key.

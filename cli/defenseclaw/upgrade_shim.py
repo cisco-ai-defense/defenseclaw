@@ -100,6 +100,8 @@ NEWER_CONFIG_KEYS = (
     ("guardrail.chains", (1, 0, 6)),
     ("connectors", (1, 0, 6)),
     ("connectors.openclaw", (1, 0, 10)),
+    # Hermes named profiles (connectors.hermes.profiles) are new in 1.0.12.
+    ("connectors.hermes", (1, 0, 12)),
     ("guardrail.cascade", (1, 0, 10)),
     ("guardrail.secret_flow", (1, 0, 10)),
     ("guardrail.effects_rules_tier", (1, 0, 10)),
@@ -114,8 +116,10 @@ NEWER_CONFIG_KEYS = (
     ("observability.local.keep_rejected_records", (1, 0, 10)),
     ("observability.local.rejected_records_max_rows", (1, 0, 10)),
     ("observability.pricing", (1, 0, 10)),
+    ("observability.pricing.models[].long_context", (1, 0, 12)),
     ("observability.tokenomics", (1, 0, 10)),
     ("routing.admin", (1, 0, 10)),
+    ("routing.admin.budgets[].warn_at_percent", (1, 0, 11)),
     ("routing.allow_user_override", (1, 0, 10)),
     ("routing.categories", (1, 0, 10)),
     ("routing.classifier", (1, 0, 10)),
@@ -169,6 +173,15 @@ NEWER_CONFIG_KEYS = (
     ("substrate.relay_tls", (1, 0, 11)),
     ("substrate.secret_templates", (1, 0, 11)),
     ("substrate.self_service_secrets", (1, 0, 11)),
+    # config_version 10 (1.0.12) holds the sandbox keys under sandbox: and
+    # enterprise.sandbox.openshell; config_version 9 under openshell: and
+    # enterprise.openshell. A downgrade maps a v10 file back before it sets
+    # keys aside, so these catch only what that mapping cannot carry.
+    ("sandbox", (1, 0, 12)),
+    ("enterprise.sandbox", (1, 0, 12)),
+    # enterprise.kernel (1.0.12) is the new name of enterprise.tetragon; a
+    # managed config, the only one that holds it, stays on config_version 9.
+    ("enterprise.kernel", (1, 0, 12)),
 )
 # More keys added after 1.0.9, in the same path language: a "*" segment is
 # one entry of a map of named entries (a connector, a profile). 1.0.9
@@ -216,9 +229,16 @@ IN_PROCESS_CLASSIFIERS_SINCE = (1, 0, 10)
 #   refuses config.yaml) or selects the host subjects of its other keys, which a Substrate
 #   assignment never selects.
 NEWER_ITEM_KEYS = (("guardrail.profile_assignments[].match.substrate", (1, 0, 10)),)
+# The shim cannot set these fields aside without changing a security control.
+# A routing match must retain its scope, and an older release cannot honor the
+# secret binding's explicit echo setting.
+NEWER_CONFIG_REFUSAL_KEYS = (
+    ("routing.admin.rules[].match.substrate", (1, 0, 11)),
+    ("substrate.secrets[].inject.allow_echo", (1, 0, 11)),
+)
 # Where a downgrade keeps the keys it set aside, in the data folder:
 # {"version": 1, "for": "<older release>", "keys": {"<dotted key>": value},
-#  "items": {"<list item key>": "<its name>"},  (keys inside a list item)
+#  "items": {"<list item key>": identity},  (name, budget ID or provider/model mapping)
 #  "decisions": [{"index": N, "value": {...}}],  (routing.decisions items set aside whole)
 #  "assignments": [{"index": N, "profile": "<profile>", "value": {...}}],  (NEWER_ITEM_KEYS)
 #  "switched": {"routing.enabled": true}}        (values switched off for the older release)
@@ -469,13 +489,15 @@ def _source_url(source: str) -> str:
 
 
 def _configured_update_source() -> str:
-    try:
-        import yaml
+    from defenseclaw.sandbox_keys import checked_safe_load
 
+    try:
         home = os.path.expanduser(os.environ.get("DEFENSECLAW_HOME") or "~/.defenseclaw")
         config = os.environ.get("DEFENSECLAW_CONFIG", "").strip() or os.path.join(home, "config.yaml")
         with open(os.path.expanduser(config), encoding="utf-8") as stream:
-            raw = yaml.safe_load(stream)
+            raw = checked_safe_load(stream, refusal_error=ShimError)
+    except ShimError:
+        raise
     except Exception:  # noqa: BLE001 - a missing or unreadable config keeps the official source
         return ""
     update = raw.get("update") if isinstance(raw, dict) else None
@@ -535,6 +557,7 @@ def _upgrade(version: str | None, *, yes: bool) -> int:
     if _key(version) < _key(installed):
         try:
             released, was_running = _release_route_only(version, yes=yes)
+            _migrate_config_down(version)
             _set_aside_newer_keys(version)
         except BaseException:
             shutil.rmtree(workdir, ignore_errors=True)
@@ -770,14 +793,29 @@ def newer_config_key(path: str) -> tuple[str, tuple[int, int, int]] | None:
     return None
 
 
-def _newer_key_values(raw: object, pattern: str) -> tuple[dict[str, object], dict[str, str]]:
-    """The concrete keys of ``raw`` a NEWER_CONFIG_KEYS entry names, set to a value, and the name of
+def list_item_identity(path: str, item: object) -> str | dict[str, str] | None:
+    """The identity a list item must still have when a held key is put back."""
+
+    if not isinstance(item, dict):
+        return None
+    if path.startswith("observability.pricing.models["):
+        provider, model = item.get("provider"), item.get("model")
+        if isinstance(provider, str) and isinstance(model, str):
+            return {"provider": provider, "model": model}
+        return None
+    field = "id" if path.startswith("routing.admin.budgets[") else "name"
+    identity = item.get(field)
+    return identity if isinstance(identity, str) else None
+
+
+def _newer_key_values(raw: object, pattern: str) -> tuple[dict[str, object], dict[str, object]]:
+    """The concrete keys of ``raw`` a NEWER_CONFIG_KEYS entry names, set to a value, and the identity of
     every list item on the way to one (so it can be put back on the same item)."""
 
     found: dict[str, object] = {}
-    items: dict[str, str] = {}
+    items: dict[str, object] = {}
 
-    def walk(node: object, segments: list[str | int | None], path: str, names: dict[str, str]) -> None:
+    def walk(node: object, segments: list[str | int | None], path: str, names: dict[str, object]) -> None:
         if not segments:
             if node not in (None, ""):
                 found[path] = node
@@ -787,8 +825,8 @@ def _newer_key_values(raw: object, pattern: str) -> tuple[dict[str, object], dic
         if head is _EVERY_ITEM:
             for index, item in enumerate(node if isinstance(node, list) else []):
                 key = f"{path}[{index}]"
-                name = item.get("name") if isinstance(item, dict) else None
-                walk(item, rest, key, {**names, key: name} if isinstance(name, str) else names)
+                identity = list_item_identity(key, item)
+                walk(item, rest, key, {**names, key: identity} if identity is not None else names)
         elif head == "*":
             for name in sorted(k for k in node if isinstance(k, str)) if isinstance(node, dict) else ():
                 # Connector and profile names have no dots (the schema), so the
@@ -865,33 +903,125 @@ def is_newer_config_key(key: str) -> bool:
     return newer_config_key(key) is not None
 
 
-def _set_aside_newer_keys(version: str) -> None:
-    """Take the keys DefenseClaw ``version`` does not have out of config.yaml.
+#: The first release that reads config_version 10 (the sandbox: block).
+_CONFIG_V10_SINCE = (1, 0, 12)
 
-    Its installer would refuse the configuration ("unknown field", GAP-0137).
+
+def _config_version_of(path: str) -> int | None:
+    """config_version of the config.yaml at ``path``, or None when it cannot be read."""
+    from defenseclaw.sandbox_keys import checked_safe_load
+
+    try:
+        with open(path, encoding="utf-8-sig") as stream:
+            raw = checked_safe_load(stream, refusal_error=ShimError)
+    except ShimError:
+        raise
+    except Exception:  # noqa: BLE001 - no config or one that does not parse: the installer names it
+        return None
+    version = raw.get("config_version") if isinstance(raw, dict) else None
+    return version if type(version) is int else None
+
+
+def _migrate_config_down(version: str) -> None:
+    """Move a config_version 10 config.yaml back to 9 for a release before 1.0.12.
+
+    That release refuses config_version 10, so its installer would stop. The
+    gateway of this release moves the sandbox: keys back to openshell:,
+    keeping every value (``config migrate --to 9``, config.yaml.v10.bak
+    keeps the replaced bytes), before the keys the older release lacks are
+    set aside. When it cannot, the downgrade stops and nothing changes.
+    """
+
+    if _key(version) >= _CONFIG_V10_SINCE:
+        return
+    config = _active_config_path()
+    current = _config_version_of(config)
+    if current is None or current < 10:
+        return
+    from defenseclaw.gateway_path import canonical_install_path, path_gateway
+
+    gateway = path_gateway(honor_override=False) or canonical_install_path()
+    command = f"defenseclaw-gateway config migrate --to 9 --config {config}"
+    try:
+        completed = subprocess.run(  # noqa: S603 - the installed gateway
+            [gateway, "config", "migrate", "--to", "9", "--config", config],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ShimError(
+            f"DefenseClaw {version} reads config_version 9, and config.yaml could not be moved back ({exc}); "
+            f"run {command}, then the downgrade again"
+        ) from None
+    if completed.returncode != 0:
+        why = (completed.stderr or completed.stdout or "").strip().splitlines()
+        raise ShimError(
+            f"DefenseClaw {version} reads config_version 9, and config.yaml could not be moved back"
+            + (f" ({why[-1]})" if why else "")
+            + f"; fix that, run {command}, then the downgrade again"
+        )
+
+
+def _set_aside_newer_keys(version: str) -> None:
+    """Guard config.yaml before installing DefenseClaw ``version``.
+
+    Refuse the downgrade if removing a key would change a security control.
+    The older installer would refuse other unsupported keys (GAP-0137).
     The values go to ``SET_ASIDE_FILE`` first, then one validated write
     removes the keys; ``defenseclaw migrate`` of a release that has them
     puts them back. When the keys cannot be set aside, the upgrade stops
-    with the command that removes them, and nothing is changed.
+    with guidance for those settings and leaves config.yaml unchanged.
     """
 
     target = _key(version)
     config = _active_config_path()
-    try:
-        import yaml
+    from defenseclaw.sandbox_keys import checked_safe_load
 
+    try:
         with open(config, encoding="utf-8") as stream:
-            raw = yaml.safe_load(stream)
+            raw = checked_safe_load(stream, refusal_error=ShimError)
+    except ShimError:
+        raise
     except Exception:  # noqa: BLE001 - no config or one that does not parse: the installer's check names it
         return
     found: dict[str, object] = {}
-    items: dict[str, str] = {}
+    items: dict[str, object] = {}
+
+    def parent_is_held(path: str) -> bool:
+        return any(path.startswith((key + ".", key + "[")) for key in found)
+
     for pattern, since in (*NEWER_CONFIG_KEYS, *NEWER_CONFIG_SUBTREES):
         if target >= since:
+            continue
+        # A registered parent held whole already carries its nested settings.
+        if "[]" in pattern and parent_is_held(pattern):
             continue
         values, names = _newer_key_values(raw, pattern)
         found.update(values)
         items.update(names)
+
+    unsupported: list[str] = []
+    advice = ["Choose a release that supports the listed settings (1.0.11 or later)."]
+    for pattern, since in NEWER_CONFIG_REFUSAL_KEYS:
+        if target >= since:
+            continue
+        values, _ = _newer_key_values(raw, pattern)
+        keys = [key for key in values if not parent_is_held(key)]
+        if not keys:
+            continue
+        unsupported.extend(keys)
+        if pattern == "routing.admin.rules[].match.substrate":
+            advice.append(
+                "To install the older release, ask the administrator to edit or remove the listed routing rules. "
+                "Removing the Substrate match alone broadens the rule to all callers selected by its other "
+                "criteria or leaves an invalid empty match."
+            )
+        elif pattern == "substrate.secrets[].inject.allow_echo":
+            unset_keys = " ".join(f'"{key}"' for key in keys)
+            advice.append(f"For the echo settings, run defenseclaw config unset {unset_keys} before retrying.")
+    if unsupported:
+        raise ShimError(f"DefenseClaw {version} cannot preserve {', '.join(unsupported)}. " + " ".join(advice))
     decisions = _newer_decisions(raw, target)
     assignments = _newer_assignments(raw, target)
     switched = _switched_off(raw, target)
@@ -1101,12 +1231,12 @@ def _fetch_checksums(repo: str, version: str, local_dir: str | None, workdir: st
 def _restore_rule_packs(
     repo: str, version: str, local_dir: str | None, workdir: str, result: ProfileRefreshResult | None = None
 ) -> None:
-    from defenseclaw.guardrail_profiles import restore_unedited_profiles, unedited_profiles
+    from defenseclaw.guardrail_profiles import restore_unedited_profiles, seeded_profiles
     from defenseclaw.migrations import _configured_policy_dir, _read_config_text
 
     data = _data_home()
     policy_dir = _configured_policy_dir(data, _read_config_text(_active_config_path()) or "")
-    if not unedited_profiles(policy_dir):
+    if not seeded_profiles(policy_dir):
         return
     name = f"defenseclaw-{version}-py3-none-any.whl"
     wheel = os.path.join(workdir, name)
@@ -1124,7 +1254,20 @@ def _restore_rule_packs(
         raise ShimError(f"{name} does not match checksums.txt")
     packs = os.path.join(workdir, "target-rule-packs")
     _extract_rule_packs(wheel, packs)
-    result = restore_unedited_profiles(policy_dir, os.path.join(data, "backups"), packs, result)
+    from defenseclaw.migrations import _guardrail_runtime_migration_is_managed, _path_within, _rebased_profile_copies
+
+    config_text = _read_config_text(_active_config_path()) or ""
+    guardrail_dir = os.path.join(policy_dir, "guardrail")
+    result = restore_unedited_profiles(
+        policy_dir,
+        os.path.join(data, "backups"),
+        packs,
+        result,
+        # As the upgrade's migrate does: nothing is put back in an administrator's folder or one outside the data home,
+        # and a folder the 1.0 migration made a rollback copy of stays whole.
+        seed_missing=not _guardrail_runtime_migration_is_managed(config_text) and _path_within(guardrail_dir, data),
+        frozen=frozenset(_rebased_profile_copies(_active_config_path(), guardrail_dir)),
+    )
     for error in result.errors:
         print(f"  ! Rule pack not replaced: {error}")
     if result.refreshed:
@@ -1132,8 +1275,15 @@ def _restore_rule_packs(
             f"  → Rule packs {', '.join(result.refreshed)} are DefenseClaw {version}'s again "
             f"(previous copies in {result.backup_dir})"
         )
-    if result.kept_modified:
-        print(f"  → Kept your edited rule packs {', '.join(result.kept_modified)}")
+    if result.seeded:
+        print(f"  → Rule packs {', '.join(result.seeded)} were missing and are DefenseClaw {version}'s again")
+    for name in result.kept_modified:
+        if name in result.kept_whole:
+            print(f"  → Kept rule pack {name} as it is ({result.kept_whole[name]})")
+        elif files := result.kept_files.get(name):
+            print(f"  → Kept your edited {', '.join(files)} in rule pack {name}")
+        else:
+            print(f"  → Kept your edited rule pack {name}")
 
 
 def _extract_rule_packs(wheel: str, destination: str) -> None:

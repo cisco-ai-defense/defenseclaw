@@ -79,7 +79,7 @@ func TestRouteOnlyManagedWaitsForAColdDirectoryLookup(t *testing.T) {
 		r = r.WithContext(routeOnlyManagedContext(r.Context(), uid, "claudecode"))
 		caller, profiles := routeOnlyCaller(r.Context(), uid)
 		body := []byte(`{"model":"claude-sonnet-4-5","max_tokens":16,"messages":[{"role":"user","content":"a quick question"}]}`)
-		_, out, _ := f.srv.decide(r, f.cfg, "claudecode", "/v1/messages", config.RoutingAPIMessages, f.cfg.Routing.RouteOnly.Upstreams["claudecode"], engine.CredentialAPIKey, nil, body, caller, profiles)
+		_, out, _, _ := f.srv.decide(r, f.cfg, "claudecode", "/v1/messages", config.RoutingAPIMessages, f.cfg.Routing.RouteOnly.Upstreams["claudecode"], engine.CredentialAPIKey, nil, body, caller, profiles)
 		return out
 	}
 	ruleIDs := func(o SemanticRouteOutcome) []string {

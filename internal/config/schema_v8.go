@@ -163,6 +163,16 @@ func ValidateV8SchemaBytes(source string, raw []byte) error {
 	return validateV8Schema(source, document)
 }
 
+// ValidateV8SchemaBytesForPlatform is ValidateV8SchemaBytes for a document a
+// device on goos loads (ParseV8YAMLForPlatform).
+func ValidateV8SchemaBytesForPlatform(source string, raw []byte, goos string) error {
+	document, err := ParseV8YAMLForPlatform(source, raw, goos)
+	if err != nil {
+		return err
+	}
+	return validateV8Schema(source, document)
+}
+
 func validateV8Schema(source string, document *V8YAMLDocument) error {
 	check, err := v8SchemaCheckFunc()
 	if err == nil {
@@ -173,6 +183,9 @@ func validateV8Schema(source string, document *V8YAMLDocument) error {
 	}
 	if document == nil {
 		return &V8SchemaError{Source: source, Path: "$", Summary: "configuration document is unavailable", Action: "parse the v8 YAML source before schema validation"}
+	}
+	if err := rejectSandboxBlockBeforeV10(source, v8DocumentRoot(document.Document)); err != nil {
+		return err
 	}
 	validation, invalid, err := check(document.Plain)
 	if err != nil {
@@ -572,7 +585,7 @@ func v8SchemaDeclaredExpectation(validation *V8SchemaViolation) string {
 			return words
 		}
 		if v8SchemaPathPatterns[fmt.Sprint(current)] {
-			// openshell.trusted_ca_bundle and pack_dir (rel-1-0-4 GAP-0590).
+			// sandbox.openshell.trusted_ca_bundle and pack_dir (rel-1-0-4 GAP-0590).
 			return "an absolute path or one starting with ~/"
 		}
 		return "a value matching the schema-declared pattern"

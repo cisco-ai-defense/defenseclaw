@@ -51,7 +51,7 @@ func PowerShellCappedRuns(input Input, facts Facts) (runs []Input) {
 	}
 	source := input.Command
 	if source == "" {
-		extracted := extractArgsForTool(input.Args, input.Tool)
+		extracted := extractInputArgs(input)
 		if len(extracted.issues) != 0 || extracted.status != StatusComplete || len(extracted.argv) != 0 {
 			return nil
 		}

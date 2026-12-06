@@ -366,7 +366,7 @@ The service may list those install folders but not read them.
 
 ### Inside OpenShell sandboxes
 
-While sandboxes are on (`openshell.enabled`), the gateway also inventories what the agent in each running [sandbox](/docs/sandboxes) installed and configured there, which the host scan never sees.
+While sandboxes are on (`openshell.enabled` in a version 9 config, or `sandbox.enabled` in a version 10 config), the gateway also inventories what the agent in each running [sandbox](/docs/sandboxes) installed and configured there, which the host scan never sees.
 
 **When it reads.** Once a sandbox is ready, every `scan_interval_min` while it runs, and on demand with `defenseclaw sandbox discover NAME`.
 

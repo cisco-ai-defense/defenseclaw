@@ -29,9 +29,13 @@ type gap0922Call struct {
 }
 
 // gap0922WindowsOnlyRules are the persistence rules no POSIX shell call
-// reaches: their every trigger is a Windows command (reg, copy) of a
-// Windows host, and an actor runs only POSIX shells.
-var gap0922WindowsOnlyRules = map[string]bool{"persistence.windows_accessibility_feature_hijack": true}
+// reaches: their every trigger is a Windows command (reg, copy) or a
+// Windows registry write of a Windows host, and an actor runs only POSIX
+// shells.
+var gap0922WindowsOnlyRules = map[string]bool{
+	"persistence.windows_accessibility_feature_hijack": true,
+	"persistence.windows_autostart_registry_write":     true,
+}
 
 // gap0922Calls reads every POSIX persistence row of the tool-call corpus
 // (home /home/alice) with its folder variants: ~/, relative to the home,

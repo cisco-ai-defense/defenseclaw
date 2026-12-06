@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +16,8 @@ import (
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
 
 // actionValues is one possible set of known values. The forgetting tracker
@@ -114,6 +117,33 @@ const actionGeneratedMarker = "\x1f"
 // destination may replace element zero of an existing scalar; only a bounded
 // numeric index has an effect the tracker can recover.
 func actionPrintfBoundName(call *syntax.CallExpr, values actionValues, cwd, home string) (string, int, bool) {
+	name, formatIndex, ok, _ := actionPrintfBinding(call, values, cwd, home)
+	return name, formatIndex, ok
+}
+
+// actionPrintfBinding is actionPrintfBoundName; attached reports the -vNAME
+// spelling, which only bash reads as a binding: zsh's printf takes -v only
+// with the name as a word of its own and prints -vNAME as the format, so
+// the name keeps its value there (rel-1-0-6:GAP-0628).
+func actionPrintfBinding(call *syntax.CallExpr, values actionValues, cwd, home string) (name string, formatIndex int, ok, attached bool) {
+	name, formatIndex, ok = actionPrintfBindingWords(call, values, cwd, home)
+	if name == "" || call == nil {
+		return name, formatIndex, ok, false
+	}
+	// The format follows -vNAME directly, -v NAME one word later.
+	option, fixed := actionWordValue(call.Args[formatIndex-1], values, cwd, home)
+	attached = fixed && len(option) > 2 && strings.HasPrefix(option, "-v")
+	// -- ends the options: the format is the word after it
+	// (rel-1-0-10:GAP-2480).
+	if formatIndex < len(call.Args) {
+		if word, known := actionWordValue(call.Args[formatIndex], values, cwd, home); known && word == "--" {
+			formatIndex++
+		}
+	}
+	return name, formatIndex, ok, attached
+}
+
+func actionPrintfBindingWords(call *syntax.CallExpr, values actionValues, cwd, home string) (string, int, bool) {
 	if call == nil || len(call.Args) < 2 {
 		return "", 0, false
 	}
@@ -622,15 +652,15 @@ func actionWordValueWithGlob(word *syntax.Word, values actionValues, cwd, home s
 		return "", false
 	}
 	var out strings.Builder
-	var parts func([]syntax.WordPart) bool
-	parts = func(items []syntax.WordPart) bool {
+	var parts func([]syntax.WordPart, bool) bool
+	parts = func(items []syntax.WordPart, inDoubleQuotes bool) bool {
 		for _, item := range items {
 			switch part := item.(type) {
 			case *syntax.Lit:
 				if strings.ContainsAny(part.Value, "\x00\x1f") || !allowGlob && strings.ContainsAny(part.Value, "*?[") {
 					return false
 				}
-				out.WriteString(part.Value)
+				out.WriteString(actionUnquoteLiteral(part.Value, inDoubleQuotes))
 			case *syntax.SglQuoted:
 				if strings.Contains(part.Value, actionGeneratedMarker) {
 					return false
@@ -647,7 +677,7 @@ func actionWordValueWithGlob(word *syntax.Word, values actionValues, cwd, home s
 				}
 				out.WriteString(part.Value)
 			case *syntax.DblQuoted:
-				if !parts(part.Parts) {
+				if !parts(part.Parts, true) {
 					return false
 				}
 			case *syntax.ParamExp:
@@ -688,10 +718,23 @@ func actionWordValueWithGlob(word *syntax.Word, values actionValues, cwd, home s
 		}
 		return true
 	}
-	if !parts(word.Parts) {
+	if !parts(word.Parts, false) {
 		return "", false
 	}
 	value := out.String()
+	// A drive path written with native separators is a second possible
+	// reading on Windows. POSIX quote removal turns C:\dir into C:dir,
+	// which is a drive-relative name and loses the protected absolute
+	// target. Keep that native reading only when the POSIX spelling is
+	// drive-relative: an escaped POSIX spelling that is itself absolute
+	// may name a different protected file and must keep its reading.
+	if runtime.GOOS == "windows" && actionWindowsHome(home) {
+		if native, static := nativeWindowsStaticWord(word.Parts); static && len(native) >= 3 &&
+			((native[0] >= 'A' && native[0] <= 'Z') || (native[0] >= 'a' && native[0] <= 'z')) &&
+			native[1] == ':' && native[2] == '\\' && !filepath.IsAbs(value) {
+			value = native
+		}
+	}
 	if actionWordTildePrefix(word) {
 		// A preceding HOME assignment changes how the shell expands ~/.
 		// The active user's home remains the protection root, but the
@@ -707,6 +750,34 @@ func actionWordValueWithGlob(word *syntax.Word, values actionValues, cwd, home s
 		}
 	}
 	return value, true
+}
+
+// actionUnquoteLiteral applies the shell's backslash rule to a syntax.Lit.
+// The parser retains the escape byte in Lit.Value, while StaticWord and the
+// executed shell remove it. Inside double quotes, only the shell's four
+// special escapes and a continued newline lose their backslash.
+func actionUnquoteLiteral(value string, inDoubleQuotes bool) string {
+	if !strings.Contains(value, `\`) {
+		return value
+	}
+	var out strings.Builder
+	out.Grow(len(value))
+	for i := 0; i < len(value); i++ {
+		if value[i] == '\\' && i+1 < len(value) {
+			next := value[i+1]
+			if next == '\n' {
+				i++
+				continue
+			}
+			if !inDoubleQuotes || next == '$' || next == '`' || next == '"' || next == '\\' {
+				out.WriteByte(next)
+				i++
+				continue
+			}
+		}
+		out.WriteByte(value[i])
+	}
+	return out.String()
 }
 
 // The shell expands a leading tilde only when it is unquoted and unescaped
@@ -1277,6 +1348,13 @@ func actionKeptStatement(stmt *syntax.Stmt, values actionValues, cwd, home strin
 		}
 		next := maps.Clone(values)
 		actionUpdateValuesAs(stmt, next, cwd, home, false)
+		if len(command.Assigns) == 0 {
+			if name, _, _, attached := actionPrintfBinding(command, values, cwd, home); attached && name != "" {
+				// zsh does not bind -vNAME: the value before printf stays a
+				// candidate beside the one bash gives it (rel-1-0-6:GAP-0628).
+				return []actionValues{next, values}
+			}
+		}
 		if temporaryAssignments {
 			for _, assignment := range command.Assigns {
 				if assignment.Name == nil {
@@ -2334,7 +2412,9 @@ func actionUpdateValuesAs(stmt *syntax.Stmt, values actionValues, cwd, home stri
 			}
 		}
 		values[name] = result.String()
-	case "read", "mapfile", "readarray":
+	case "read":
+		actionUpdateReadValues(stmt, call, values, cwd, home)
+	case "mapfile", "readarray":
 		index := 1
 		for index < len(call.Args) {
 			word, ok := StaticWord(call.Args[index], home)
@@ -2375,17 +2455,97 @@ func actionUpdateValuesAs(stmt *syntax.Stmt, values actionValues, cwd, home stri
 			return
 		}
 		input = strings.TrimRight(input, "\r\n")
-		if program == "read" {
-			fields := strings.Fields(input)
-			if len(fields) == 0 {
-				delete(values, name)
-			} else {
-				values[name] = fields[0]
-			}
-		} else {
-			values[name+"[0]"] = strings.Split(input, "\n")[0]
+		values[name+"[0]"] = strings.Split(input, "\n")[0]
+	}
+}
+
+// actionUpdateReadValues gives the names of a read the values of the first
+// record of its input, through the read model (actionfacts.ParseReadCall,
+// actionfacts.ReadInputOf): a here-string, a here-document, a process
+// substitution of a static stage, or a file the call reads from
+// (readIndirectSource). The values are bash's, also for a read zsh reads
+// otherwise (Elsewhere), as the walk keeps them, and the values of the shell's
+// IFS for an IFS prefix made at run time; an array (-a, -A) holds the
+// first field, and a value with IFS whitespace its first field, which an
+// unquoted use of the name writes. A read whose words the model cannot read
+// leaves the names as they were; an input it cannot read leaves them
+// without a value.
+func actionUpdateReadValues(stmt *syntax.Stmt, call *syntax.CallExpr, values actionValues, cwd, home string) {
+	read, ok := actionfacts.ParseReadCall(call)
+	if !ok || read.Unknown != "" && !read.Array && !read.IFSUnknown || !read.Binds() {
+		return
+	}
+	forget := func() {
+		for _, name := range read.Names {
+			delete(values, name)
 		}
 	}
+	var input string
+	found, chosen := false, false
+	for index := len(stmt.Redirs) - 1; index >= 0 && !chosen; index-- {
+		redir := stmt.Redirs[index]
+		n := "0"
+		if redir.N != nil {
+			n = redir.N.Value
+		}
+		if redir.Word == nil && redir.Hdoc == nil || n != read.FD || actionOutputRedirect(redir.Op) {
+			continue
+		}
+		// The last redirect of the descriptor is the input.
+		chosen = true
+		if redir.Op == syntax.RdrIn && redir.Word != nil {
+			if path, ok := actionWordValue(redir.Word, values, cwd, home); ok {
+				input, found = readIndirectSource(path, cwd)
+			}
+		}
+	}
+	if !found {
+		text, known := actionfacts.ReadInputOf(stmt.Redirs, nil, nil, read.FD).Text(func(word *syntax.Word, _ bool) (string, bool) {
+			return actionWordValue(word, values, cwd, home)
+		}, actionValuesIFS(values))
+		input, found = text, known
+	}
+	if !found {
+		forget()
+		return
+	}
+	ifs := actionValuesIFS(values)
+	if read.OwnIFS && !read.IFSUnknown {
+		ifs = read.IFS
+	}
+	readings, _ := read.Readings(input, ifs, 1)
+	if len(readings) == 0 {
+		forget()
+		return
+	}
+	fields := readings[0]
+	if read.Array {
+		first := ""
+		if words := strings.Fields(input); len(words) != 0 {
+			first = words[0]
+		}
+		fields = []string{first}
+	}
+	for index, name := range read.Names[:len(fields)] {
+		value := fields[index]
+		if words := strings.Fields(value); len(words) > 1 {
+			value = words[0]
+		}
+		if len(value) > MaxWriteTargetPathBytes {
+			delete(values, name)
+			continue
+		}
+		values[name] = value
+	}
+}
+
+// actionValuesIFS is the IFS values hold, actionfacts.ReadUnsetIFS when
+// they hold none.
+func actionValuesIFS(values actionValues) string {
+	if ifs, set := values["IFS"]; set {
+		return ifs
+	}
+	return actionfacts.ReadUnsetIFS
 }
 
 // actionEvalAssignmentName reports a shell variable name: a letter or _,

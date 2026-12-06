@@ -671,6 +671,17 @@ def test_restart_keys_match_the_go_writer():
     assert list(config_writer.RESTART_KEYS) == _go_restart_keys()
 
 
+def test_fleet_startup_settings_need_restart_and_transport_settings_stay_hot():
+    assert config_writer.restart_required(
+        [
+            "fleet.auto_register",
+            "fleet.verdict_cache_size",
+            "fleet.allow_key_over_http",
+            "fleet.trust_proxy_headers",
+        ]
+    ) == ["fleet.auto_register", "fleet.verdict_cache_size"]
+
+
 def test_an_enterprise_openshell_change_needs_a_restart_and_the_sandbox_floor_stays_hot():
     """Mirrors configwrite TestEnterpriseOpenShellRestartsAndSandboxFloorStaysHot."""
     changed = [
@@ -1377,7 +1388,7 @@ def test_every_policy_source_compiles_a_chosen_quarantine_as_written(tmp_path, m
 @pytest.mark.parametrize("value", ["on", "ON", " On "])
 def test_shadow_only_cascade_lane_refusal_says_on_is_not_available(tmp_path, monkeypatch, lane, value):
     # GAP-0546: `config set guardrail.cascade.lanes.secret_flow on` said only "not in the expected
-    # format"; the gateway says "not available in 1.0.10". The CLI names the same reason.
+    # format"; the gateway says "not available". The CLI names the same reason.
     monkeypatch.delenv("DEFENSECLAW_DEPLOYMENT_MODE", raising=False)
     path = _config(tmp_path)
     before = (tmp_path / "config.yaml").read_bytes()
@@ -1386,7 +1397,8 @@ def test_shadow_only_cascade_lane_refusal_says_on_is_not_available(tmp_path, mon
         config_writer.apply([Change(key, value)], "cli:test", "t", path=path)
     message = config_writer.plain_error(refused.value, value=value)
     assert message.startswith(key)
-    assert "not available in 1.0.10" in message
+    assert "is not available:" in message
+    assert "1.0.1" not in message  # no hard-coded release in the text
     assert "off, shadow" in message
     assert "expected format" not in message
     assert (tmp_path / "config.yaml").read_bytes() == before

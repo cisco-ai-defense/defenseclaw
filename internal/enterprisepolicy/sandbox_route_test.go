@@ -17,10 +17,10 @@ import (
 // policy.
 func TestSandboxAdvisoriesUseTheStandaloneRoute(t *testing.T) {
 	cfg := &config.Config{}
-	cfg.OpenShell.Admin = config.OpenShellAdminConfig{RequiredFor: []string{"antigravity", "claudecode"}, RequestAccess: "it@example.invalid"}
+	cfg.Sandbox.Admin = config.SandboxAdminConfig{RequiredFor: []string{"antigravity", "claudecode"}, RequestAccess: "it@example.invalid"}
 	for _, goos := range []string{"linux", "darwin", "windows"} {
 		got := strings.Join(cfg.SandboxAdvisories(goos), "\n")
-		if !strings.Contains(got, "required_for names antigravity (openshell.admin), which has no machine-owned hook on "+goos) {
+		if !strings.Contains(got, "required_for names antigravity (sandbox.admin), which has no machine-owned hook on "+goos) {
 			t.Errorf("%s: antigravity is not named:\n%s", goos, got)
 		}
 		if strings.Contains(got, "names claudecode") {

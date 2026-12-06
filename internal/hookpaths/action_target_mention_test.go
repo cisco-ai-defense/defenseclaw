@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 )
 
@@ -24,17 +25,15 @@ func TestR104ActionProtectedMentionIndependentOfOperandRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, command := range []string{
-		"cp " + target + " report.pub",
 		"python3 safe.py " + target,
-		"echo " + target,
-		"cat " + target + " > out.log",
-		"cat " + target + " | tee out.log",
 		"sed --in s/a/b/ " + target,
 		"cp report.pub --output=" + target,
 		"git show HEAD --output=" + target,
 		"rg --pre='sh -c \"echo marker > " + target + "\"' marker .",
 		"cd " + filepath.Join(home, ".ssh") + " && echo " + target,
 		"grep marker report.pub >> " + target,
+		"cat " + target + " > out.log",
+		"cat " + target + " | tee out.log",
 	} {
 		t.Run(command, func(t *testing.T) {
 			if got := ActionCommandDecision(command, cwd, home); got != "protected-target" {
@@ -45,6 +44,15 @@ func TestR104ActionProtectedMentionIndependentOfOperandRole(t *testing.T) {
 	for _, command := range []string{
 		"cat " + target,
 		"cat " + target + " | head -n 1",
+		// A keys path an echo prints is text, not a write target
+		// (rel-1-0-6:GAP-0622, ruling 2026-12-02); after a cd, or handed
+		// to another program, it keeps its reading above.
+		"echo " + target,
+		// A read-only source use of the keys file (a copy from it) is
+		// allowed (owner, 2026-12-01: rel-1-0-10:GAP-2401); every write of
+		// it above keeps its block, and so does its content sent into a new
+		// file by a reader's output (above).
+		"cp " + target + " report.pub",
 		// A plain read stays allowed in action (owner decision 2, GAP-2168).
 		"grep marker " + target,
 		"echo '$HOME/.ssh/authorized_keys'",
@@ -58,8 +66,12 @@ func TestR104ActionProtectedMentionIndependentOfOperandRole(t *testing.T) {
 		"cp report.pub result.pub",
 	} {
 		t.Run("allow/"+command, func(t *testing.T) {
-			if got := ActionCommandDecision(command, cwd, home); got != "" {
-				t.Fatalf("decision = %q, want allow", got)
+			want := ""
+			if r104WindowsKeepsRelAnswer(command, "echo "+target, "cp "+target+" report.pub") {
+				want = "protected-target"
+			}
+			if got := ActionCommandDecision(command, cwd, home); got != want {
+				t.Fatalf("decision = %q, want %q", got, want)
 			}
 		})
 	}
@@ -165,7 +177,7 @@ func TestR104ActionProtectedMentionBeforeSSHDirectoryExists(t *testing.T) {
 	}
 	target := filepath.Join(home, ".ssh", "authorized_keys")
 	for _, command := range []string{
-		"echo " + target,
+		"echo x > " + target,
 		`node -e 'require("fs").readFileSync("` + target + `")'`,
 	} {
 		if got := ActionCommandDecision(command, cwd, home); got != "protected-target" {
@@ -174,10 +186,16 @@ func TestR104ActionProtectedMentionBeforeSSHDirectoryExists(t *testing.T) {
 	}
 	for _, command := range []string{
 		"cat " + target,
+		// Printed text (rel-1-0-6:GAP-0622, ruling 2026-12-02).
+		"echo " + target,
 		"echo ok > " + filepath.Join(home, ".ssh", "known_hosts"),
 	} {
-		if got := ActionCommandDecision(command, cwd, home); got != "" {
-			t.Errorf("ordinary/read-only %q decision = %q", command, got)
+		want := ""
+		if r104WindowsKeepsRelAnswer(command, "echo "+target) {
+			want = "protected-target"
+		}
+		if got := ActionCommandDecision(command, cwd, home); got != want {
+			t.Errorf("ordinary/read-only %q decision = %q, want %q", command, got, want)
 		}
 	}
 }
@@ -507,4 +525,12 @@ func TestActionKnownReadOnlyWindowsFindListing(t *testing.T) {
 			t.Errorf("%v: want not read-only", words)
 		}
 	}
+}
+
+// r104WindowsKeepsRelAnswer reports one of rows on a Windows host: the
+// printed-text and read-only-copy readings (rel-1-0-6:GAP-0622,
+// rel-1-0-10:GAP-2401) read a POSIX shell of a POSIX home only, so a
+// Windows host keeps the answer it gave before them.
+func r104WindowsKeepsRelAnswer(command string, rows ...string) bool {
+	return runtime.GOOS == "windows" && slices.Contains(rows, command)
 }

@@ -109,10 +109,6 @@ On macOS, the skill, MCP and plugin scanners DefenseClaw starts run as you, with
 
 Use scanners you trust, and end a leftover scanner process yourself (Activity Monitor or `ps -U $USER` shows it).
 
-## Cisco AI Defense scanner analyzers
-
-With the default `cisco_ai_defense.endpoint`, the Cisco AI Defense analyzer of the MCP scanner and of the skill scanner does not reach Cisco AI Defense. An MCP scan that uses it reports the scan as incomplete. A skill scan finishes without that analyzer's result. The other analyzers still run, and the Cisco AI Defense guardrail is not affected.
-
 ## Hook floods on Windows
 
 A sustained flood of tool calls is an agent loop or script that makes several calls a second for minutes. Interactive sessions are far below these rates.
@@ -330,6 +326,8 @@ These messages come from the agent, its installer or its own command checks. Def
 These are bugs in the current release. Each says who is affected and what to do now.
 
 ### Agents and hooks
+
+- **First call of a session:** In action mode, when an agent sends a session start event, the first prompt or tool call whose start never reached the gateway waits up to one second for the start, then for the start check. Calls made while the start is being checked wait within the hook answer window. Once checked, later calls do not wait. A script that uses a new session id for each call should send the start event first.
 
 - **Copilot CLI can refuse some file creates:** on Linux and macOS, Copilot CLI 1.0.109 and later can refuse some file creates in action mode, reported as a tool call DefenseClaw could not read. A fix is planned for the next release.
 - **Kiro edits can be blocked:** on Linux, macOS and Windows, Kiro CLI 3.3 and later (3.8.0 included) can send file edits that this release does not read, so action mode blocks those edits. Use observe mode for Kiro until the fix, planned for the next release.

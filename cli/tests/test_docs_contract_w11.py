@@ -45,7 +45,7 @@ def test_sandbox_exit_status_names_usage_errors():
     exit_code = (REPO / "internal/cli/exit_code.go").read_text(encoding="utf-8")
     assert "rootCmd.SetFlagErrorFunc(usageFlagError)" in exit_code
     assert '"sandbox"' not in exit_code.split("usageFlagErrorExempt = ", 1)[1].split("\n", 1)[0]
-    ui = (REPO / "internal/openshell/sandboxcli/ui.go").read_text(encoding="utf-8")
+    ui = (REPO / "internal/sandbox/sandboxcli/ui.go").read_text(encoding="utf-8")
     assert "--output must be text or json" in ui
     text = _page("reference/sandbox-cli.mdx")
     bullet = text.split("**Exit status.**", 1)[1].split("## ", 1)[0]
@@ -56,7 +56,7 @@ def test_sandbox_exit_status_names_usage_errors():
 def test_sandbox_doctor_help_states_the_json_exit_status():
     # GAP-0549 class: sandbox doctor exits 1 on a failed check with --output
     # json too (GAP-0308), but its help said the JSON run exits 0.
-    doctor = (REPO / "internal/openshell/sandboxcli/doctor.go").read_text(encoding="utf-8")
+    doctor = (REPO / "internal/sandbox/sandboxcli/doctor.go").read_text(encoding="utf-8")
     assert "a failed check exits 1 in either format" in doctor
     for rel in (
         "internal/cli/sandbox.go",

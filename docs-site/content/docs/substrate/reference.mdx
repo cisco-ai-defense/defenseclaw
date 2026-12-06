@@ -43,8 +43,8 @@ An end is audited as `substrate.signin.revoked` (`MEDIUM`, also for a person's o
 |---|---|
 | `run <agent> [-- args]` | Start an agent in an actor and attach. `<agent>` is `claude`, `codex`, `copilot`, `opencode`, `hermes`, `kiro`, `antigravity`, `cursor-agent`, `amp` or `devin` |
 | `connect <name>` | Attach to an actor, resuming it first if it is suspended. It reconnects by itself if the connection drops. Only the agent's own person can connect: an administrator gets `not_your_agent` for another person's agent |
-| `list` | Your actors: `NAME`, `AGENT`, `PROFILE`, `STATE`, `ACTIVITY` (Preview), `AGE` and `BATCH`. `--all` (administrators) adds `OWNER`, which is `not launcher (atespace only)` for an agent made outside DefenseClaw. `--batch ID` shows one batch. `--json` has `attribution` (`person`, `workload` or `atespace`) and `foreign` |
-| `status [name]` | Without a name, the cluster and account in use and how many agents you have. With a name, that agent, with `Activity`, `Last` and `Answer` lines (Preview). `--batch ID` shows a batch. `--cluster` is the cluster and fleet document for administrators: it reads the cluster with `kubectl`, so give `--install-file` |
+| `list` | Your actors: `NAME`, `AGENT`, `PROFILE`, `STATE`, `ACTIVITY` (Preview), `AGE` and `BATCH`. `STATE` adds `kit_refused` for an agent whose DefenseClaw kit the cluster no longer accepts, so it has no network: rebuild its template and start a new agent. `--all` (administrators) adds `OWNER`, which is `not launcher (atespace only)` for an agent made outside DefenseClaw. `--batch ID` shows one batch. `--json` has `attribution` (`person`, `workload` or `atespace`) and `foreign` |
+| `status [name]` | Without a name, the cluster and account in use and how many agents you have. With a name, that agent, with `Activity`, `Last` and `Answer` lines (Preview). An agent whose kit the cluster refuses gets a `Kit:` line that says so and how to fix it. `--batch ID` shows a batch. `--cluster` is the cluster and fleet document for administrators: it reads the cluster with `kubectl`, so give `--install-file` |
 | `watch [name]` | Preview. Follows your agents and prints a line when one raises an ask or a `--task` run ends. `--every D` sets how often it looks (default `10s`), `--once` looks once. A desktop notification appears only when you turned notifications on, and it names the kind and the host or tool of an ask, never its arguments |
 | `logs <name> [-f]` | What the headless task printed, and its exit code. `--task` picks a task |
 | `checkpoint <name> [--every D]` | Save a restore point of the agent's folder. With `--every` it saves on that schedule while the command runs |
@@ -52,7 +52,7 @@ An end is audited as `substrate.signin.revoked` (`MEDIUM`, also for a person's o
 | `recover <name>` | **Preview.** Owner or administrator. Clears the cluster's record of the agent's relay certificate, so the relay's next request gets a first certificate. It also brings a crashed agent back to its last snapshot, and asks first (`--yes` skips). See [Troubleshooting](/docs/substrate/troubleshooting#attach-fails-after-a-relay-restart-reissue_refused-preview) |
 | `port <name> <port[:local]>...` | **Preview.** Forward an agent port to this computer. See [Forward a port](#forward-a-port) |
 | `delete <name>... \| --batch ID` | Delete actors, their allow lists and their snapshots. Pull first |
-| `migrate <name>` | Meant to move an actor with an old kit to the current kit. The cluster cannot do that in place yet: it answers that the cluster has no such item. To move an agent off a kit the cluster no longer accepts, pull its work (`pull NAME --apply`), rebuild the template with `template build --kit-version` set to a release the cluster accepts (for a 1.0.x cluster, for example `1.0.11`), publish it with `template publish ... --template ATESPACE/NAME` (an administrator step; the old template stays pinned to the refused image), and start a new agent from that template |
+| `migrate <name>` | Meant to move an actor with an old kit to the current kit. The cluster cannot do that in place yet: `migrate` says so and exits 3. To move an agent off a kit the cluster no longer accepts, pull its work (`pull NAME --apply`), rebuild the template with `template build --kit-version` set to a release the cluster accepts (for a 1.0.x cluster, for example `1.0.11`), publish it with `template publish ... --template ATESPACE/NAME` (an administrator step; the old template stays pinned to the refused image), and start a new agent from that template (`run --template TEMPLATE`) |
 
 `run` flags:
 
@@ -117,15 +117,15 @@ On the computer you ran `run` on, `pull` compares with the folder you sent. On a
 
 | Command | What it does |
 |---|---|
-| `approvals` | Lists `ID`, `AGENT`, `WHAT`, `SEVERITY`, `AGE` and `RUN`. An ask an unattended run queued shows `unattended` and the time left in `RUN`. `--standing` lists the `--always` approvals in force (`AGENT`, `HOST`, `COVERS`, `APPROVED BY`, `AGE`). `--all` (administrators) adds `OWNER` |
+| `approvals` | Lists `ID`, `AGENT`, `WHAT`, `SEVERITY`, `AGE` and `RUN`. An ask an unattended run queued shows `unattended` and the time left in `RUN`; a person's ask to bind their own secret shows `secret binding` there and names the person in `WHAT`. `--standing` lists the `--always` approvals in force (`AGENT`, `HOST`, `COVERS`, `APPROVED BY`, `AGE`). `--all` (administrators) adds `OWNER` |
 | `approve <id> [--always] [--reason]` | `approve` lets one request through, and the next one asks again. `--always` covers every later request of the agent that asks the same thing |
 | `reject <id> [--reason]` | Deny the ask |
 | `revoke <name> <host>` | Takes back the `--always` approvals of a host for one agent. Its next request there asks again, and the cluster drops the host from the agent's network rules within about a minute. An administrator names another person's agent as `ATESPACE/NAME`. Exit code 3 when nothing of that host is in force |
-| `usage [--by actor\|model\|batch\|atespace\|day\|connector\|provider\|person] [--since 7d] [--batch ID] [--all]` | Your usage and cost as a table (Preview). `person` and `--all` are for administrators. See [Feature coverage](/docs/substrate/agents#routing-budgets-and-cost) |
+| `usage [--by actor\|model\|batch\|atespace\|day\|connector\|provider\|person] [--since 7d] [--batch ID] [--all]` | Your usage and cost as a table (Preview). A cost under a cent shows four decimals (`$0.0042`). `person` and `--all` are for administrators. See [Feature coverage](/docs/substrate/agents#routing-budgets-and-cost) |
 | `secrets templates`, `secrets add NAME --template T --host H [--expires 90d] [--user U] [source]` | Preview. Bind a token of your own to one host. See [Secrets](/docs/substrate/secrets#add-your-own-for-a-host-preview) |
 | `secrets list [--mine]`, `set NAME [source]`, `rm NAME`, `test NAME [--agent A]` | Names of your secrets and their bindings. Values are never shown. See [Secrets](/docs/substrate/secrets) |
 | `policy explain [NAME]`, `policy show` | Your own effective policy and where each value comes from. With no `NAME`: the profile you get for a new agent, the assignment that gave it (or that none selected you and `default_profile` applies), and the assignments checked first that did not select you, by place and selector, never another person's group or account |
-| `policy test NAME --host H [--method M] \| --tool T` | Ask whether a host, method or tool would be allowed for an agent |
+| `policy test NAME --host H [--method M] \| --tool T` | Ask whether a host, method or tool would be allowed for an agent. For a host the answer's `decision` is `allow`, `ask` (the host is in `ask_hosts`: each request waits for a person's approval) or `deny` |
 | `policy reset ATESPACE/NAME [--reason TEXT] [--yes]` | Administrators. Clear a `policy_conflict` once the other writer is stopped. The controller writes the full policy again and the count of three reverts starts over. Audited under your own name |
 
 Value sources for `secrets add` and `secrets set` (exactly one; none reads the terminal without echo): `--from-gh` (with `--gh-host`), `--from-keychain SERVICE` (with `--account`), `--from-op REF`, `--from-file PATH`, `--stdin`, `--from-env VAR`. `secrets add` also takes `--allow-echo`.
@@ -134,7 +134,7 @@ Value sources for `secrets add` and `secrets set` (exactly one; none reads the t
 
 | Command | What it does |
 |---|---|
-| `doctor` | Checks this computer and your sign-in. For an administrator, `signin_revocation` shows whether the cluster ends sign-ins (Preview). It ends with `ready for agents` only when the cluster components were checked (`--install-file`). Without it, when nothing failed, it ends with `... the cluster components were not checked`. Otherwise `not ready` and exit 1 |
+| `doctor` | Checks this computer and your sign-in. For an administrator, `signin_revocation` shows whether the cluster ends sign-ins (Preview). A `kit_refused` row (a warning) names your agents whose DefenseClaw kit the cluster refuses, so they have no network. It ends with `ready for agents` only when the cluster components were checked (`--install-file`). Without it, when nothing failed, it ends with `... the cluster components were not checked`. Otherwise `not ready` and exit 1 |
 | `verify` | Administrators. Checks the cluster side, the same checks as `status --cluster` and `doctor --install-file`. See [Verify checks](#verify-checks) |
 | `setup` | Administrators. Adds the callout and the router client to the `SubstrateInstall` file |
 | `bundle` with `apply FILE`, `rollback` or `status` | **Preview.** Administrators. Send a signed policy bundle, put a stage's previous bundle back, or list what is in force |
@@ -239,7 +239,7 @@ The launcher starts the command when the agent opens the server and ends it when
 | `NAME` | a-z, 0-9, `_` and `-`, up to 32 characters. Use each name once |
 | Servers per agent | `substrate.interactive.mcp_bridge.max_servers` (4 by default, up to 32) |
 | `COMMAND` | Split like a shell would, with quotes and backslashes only, and run without a shell: `$HOME`, `*`, `~`, pipes and redirects are not expanded or run. On Windows a backslash escapes only a double quote. The program must be on your `PATH` or be an existing file, checked before anything connects |
-| Lifetime | While the launcher is attached. Detaching (Ctrl-]) or leaving closes every stream and ends every command. A stream with no traffic for `substrate.interactive.idle_close` is closed |
+| Lifetime | While the launcher is attached. Detaching (Ctrl-]) or leaving closes every stream and ends every command. A stream that carries no data for `substrate.interactive.idle_close` is closed (keepalive pings don't count) |
 | Not allowed with | `--detach` and `--batch`. It is not a setting: no configuration key or environment variable gives it a value |
 | `connect NAME --mcp ...` | Bridges servers to an agent that already runs. The agent reads its MCP servers when a session starts, so start a new session in it |
 | Command output | What the command prints on stderr appears in your terminal with the prefix `[mcp NAME]`, a few lines a second at most. The cluster does not record it |
@@ -266,7 +266,7 @@ These refusals come from the cluster or from the launcher:
 
 ### Template flags
 
-`template` commands run on this computer and need no sign-in.
+Starting with DefenseClaw 1.0.12, the release archive `defenseclaw-VERSION-linux-ARCH.tar.gz` contains the statically linked actor kit. Choose the archive for your gateway release and the target actor image architecture (`amd64` or `arm64`). Extract `defenseclaw-actor-hook` and `defenseclaw-actor-relay` from the archive root. From that directory, pass `--hook-binary ./defenseclaw-actor-hook` and `--relay-binary ./defenseclaw-actor-relay` to `template build`.
 
 | Command | Flags that matter |
 |---|---|
@@ -308,7 +308,7 @@ These refusals come from the cluster or from the launcher:
 | `--provider` | The model route. Claude Code: `bedrock` or `anthropic`. Codex: `bedrock` (GPT-5.6 Luna, `us.openai.gpt-5.6-luna`, on Bedrock's OpenAI-compatible API) or `openai`. The other agents: `bedrock` only. Without it: `bedrock`, unless `substrate.llm.providers` lists the vendor's API and not Bedrock |
 | `--model` | The default model ID |
 | `--fail-mode open\|closed` | The interactive outage mode |
-| `--kit-version`, `--policy-generation N`, `--builder-id ID` | Recorded in the attestation. `--kit-version` defaults to `dev`, which a released cluster refuses: pass your DefenseClaw version. `--policy-generation` defaults to 1 |
+| `--kit-version`, `--policy-generation N`, `--builder-id ID` | Recorded in the attestation. `--kit-version` defaults to this DefenseClaw build's version. A development build uses `dev`, which a released cluster refuses: pass an accepted release version. `--policy-generation` defaults to 1 |
 | `--keep-entrypoint` | Keep the base image's entrypoint (for tests: a real actor image starts the relay) |
 | `--dry-run`, `--json` | Scan the composed image and stop before pushing, and print JSON |
 
@@ -324,8 +324,6 @@ All five registry commands take `--registry-user`, `--registry-password-file`, `
 | 3 | Unsupported or refused (a profile or setting forbids it) |
 | 4 | Not signed in. Run `defenseclaw substrate login` |
 | 75 | The cluster is unreachable (`verify`, `status --cluster`, `template publish`) |
-
-On Windows, `defenseclaw substrate` gives the prompt back before the command ends and always exits 0. A script that needs the exit code runs `defenseclaw-gateway substrate` with the same arguments.
 
 ### Environment variables
 
@@ -441,7 +439,7 @@ The `substrate` section of the DefenseClaw configuration. On a cluster it comes 
 | `notifications.substrate.asks`, `.task_end` | `true`, `true` | Preview. On a laptop with `notifications.enabled: true`: whether `substrate watch` shows a desktop notification for each new ask and for each finished `--task` run. It needs `notify-send` on Linux or `osascript` on macOS (`substrate doctor` has a `notifier` row) |
 | `substrate.interactive.port_forward.enabled` | `auto` (on, also on managed installs) | **Preview.** `on`, `off` or `auto`. `off` turns `substrate port` off |
 | `substrate.interactive.port_forward.ports`, `.max_streams` | `1024-65535`, `32` | **Preview.** The agent ports a forward may reach (ports and `lo-hi` ranges, comma-separated; below 1024 and the relay's own port are always refused) and the most open streams per agent |
-| `substrate.interactive.idle_close` | `30m` | **Preview.** A forward or MCP bridge stream with no traffic for this long is closed |
+| `substrate.interactive.idle_close` | `30m` | **Preview.** A forward or MCP bridge stream that carries no data for this long is closed. WebSocket keepalive pings don't count as data |
 | `substrate.interactive.mcp_bridge.enabled` | `auto` (on in open source, off on managed installs) | **Preview.** `on`, `off` or `auto`. `off` turns `--mcp` off |
 | `substrate.interactive.mcp_bridge.max_servers`, `.message_max_bytes` | `4`, `1048576` | **Preview.** The most laptop MCP servers bridged to one agent (up to 32) and the biggest JSON-RPC message the gateway carries (up to 16 MiB; a bigger one is refused, never cut). The launcher itself carries lines up to 1 MiB |
 

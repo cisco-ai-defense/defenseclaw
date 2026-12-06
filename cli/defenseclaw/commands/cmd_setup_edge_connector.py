@@ -178,6 +178,11 @@ def _enable_fleet_config(data_dir: str) -> None:
             if os.path.exists(cfg_path):
                 with open(cfg_path) as stream:
                     raw = yaml.safe_load(stream) or {}
+                from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+                refused = sandbox_version_shape_error(raw)
+                if refused is not None:
+                    raise ValueError(refused[1])
             fleet_sec = raw.setdefault("fleet", {})
             fleet_sec["enabled"] = True
             fleet_sec["api_token_env"] = _TOKEN_ENV

@@ -71,8 +71,18 @@ class _FakeReadOnly:
     clearing the attribute works.
     """
 
+    @staticmethod
+    def _key(path: str | Path) -> str:
+        """Match the same entry through ordinary and extended Windows paths."""
+        name = str(path)
+        if name.startswith("\\\\?\\UNC\\"):
+            name = "\\\\" + name[len("\\\\?\\UNC\\") :]
+        elif name.startswith("\\\\?\\"):
+            name = name[len("\\\\?\\") :]
+        return os.path.normcase(name)
+
     def __init__(self, *paths: Path, handle_delete: bool = True) -> None:
-        self.readonly = {os.path.normcase(str(path)) for path in paths}
+        self.readonly = {self._key(path) for path in paths}
         self.handle_delete = handle_delete
         self.cleared: list[str] = []
         self.handle_deleted: list[str] = []
@@ -80,15 +90,15 @@ class _FakeReadOnly:
         self._rmdir = os.rmdir
 
     def attributes(self, path: str) -> int:
-        return _READONLY if os.path.normcase(str(path)) in self.readonly else 0
+        return _READONLY if self._key(path) in self.readonly else 0
 
     def clear(self, path: str) -> bool:
-        self.cleared.append(os.path.normcase(str(path)))
-        self.readonly.discard(os.path.normcase(str(path)))
+        self.cleared.append(self._key(path))
+        self.readonly.discard(self._key(path))
         return True
 
     def delete_by_handle(self, path: str) -> str:
-        key = os.path.normcase(str(path))
+        key = self._key(path)
         if key not in self.readonly:
             return helper._READONLY_NOT_SET
         if not self.handle_delete:
@@ -106,12 +116,12 @@ class _FakeReadOnly:
         return self.cleared + self.handle_deleted
 
     def unlink(self, path, *args, **kwargs):
-        if os.path.normcase(str(path)) in self.readonly:
+        if self._key(path) in self.readonly:
             raise _denied(str(path))
         return self._unlink(path, *args, **kwargs)
 
     def rmdir(self, path, *args, **kwargs):
-        if os.path.normcase(str(path)) in self.readonly:
+        if self._key(path) in self.readonly:
             raise _denied(str(path))
         return self._rmdir(path, *args, **kwargs)
 

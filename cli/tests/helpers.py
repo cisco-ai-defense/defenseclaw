@@ -39,7 +39,7 @@ from defenseclaw.config import (
     Config,
     GatewayConfig,
     MCPScannerConfig,
-    OpenShellConfig,
+    SandboxConfig,
     ScannersConfig,
     SkillScannerConfig,
     default_config,
@@ -306,7 +306,7 @@ def make_temp_config(tmp_dir: str | None = None) -> Config:
         skill_scanner=SkillScannerConfig(),
         mcp_scanner=MCPScannerConfig(),
     )
-    cfg.openshell = OpenShellConfig()
+    cfg.sandbox = SandboxConfig()
     cfg.gateway = GatewayConfig(host="127.0.0.1", api_port=18970)
     return cfg
 

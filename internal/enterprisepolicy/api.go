@@ -104,7 +104,7 @@ func Publish(opts Options, connectors []string) (Result, error) {
 				fixed, fixErr := restoreRecordedPolicyFileMode(opts, record.Path, record.PostimageSHA256)
 				if fixErr != nil {
 					if recordName == claudeVersionFloorRecord && errors.Is(fixErr, errRecordedPolicyBytesChanged) {
-						continue // the administrator changed this optional floor drop-in
+						continue // a changed floor drop-in: the administrator's on Windows; on Linux and macOS the next publish puts its bytes back
 					}
 					errs = append(errs, fmt.Errorf("%s policy mode: %w", recordName, fixErr))
 					continue

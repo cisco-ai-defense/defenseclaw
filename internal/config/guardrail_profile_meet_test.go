@@ -51,8 +51,8 @@ func TestStoredLongMeetMembersBindTheFloorAfterRestart(t *testing.T) {
 	t.Cleanup(func() { ProfileMeetName(members) })
 	cfg := &Config{}
 	cfg.Guardrail.Profiles = map[string]GuardrailProfile{
-		a: {Sandbox: &OpenShellAdminConfig{EgressBlock: []string{"a.example"}}},
-		b: {Sandbox: &OpenShellAdminConfig{EgressBlock: []string{"b.example"}}},
+		a: {Sandbox: &SandboxAdminConfig{EgressBlock: []string{"a.example"}}},
+		b: {Sandbox: &SandboxAdminConfig{EgressBlock: []string{"b.example"}}},
 	}
 	if _, _, err := cfg.SandboxFloor(name); err == nil {
 		t.Fatal("fixture: hashed name unexpectedly resolved without stored members")
@@ -70,20 +70,20 @@ func TestStoredLongMeetMembersBindTheFloorAfterRestart(t *testing.T) {
 	}
 }
 
-// The meet's sandbox floor tightens openshell.admin by every member: false
+// The meet's sandbox floor tightens sandbox.admin by every member: false
 // wins, blocks and requirements are unions, allows intersections. Where no
 // sandbox satisfies every member, no sandbox runs and an agent a member
 // requires in one does not run on the host either.
 func TestProfileMeetSandboxFloor(t *testing.T) {
 	off := false
 	cfg := &Config{}
-	cfg.OpenShell.Admin.RequestAccess = "ask IT"
+	cfg.Sandbox.Admin.RequestAccess = "ask IT"
 	cfg.Guardrail.Profiles = map[string]GuardrailProfile{
-		"a":       {Sandbox: &OpenShellAdminConfig{RequiredFor: []string{"codex"}, EgressBlock: []string{"a.example"}, AllowedHarnesses: []string{"codex", "claudecode"}, RequestAccess: "ask team a"}},
-		"b":       {Sandbox: &OpenShellAdminConfig{EgressBlock: []string{"b.example"}, AllowedHarnesses: []string{"codex"}, AllowYolo: &off}},
-		"nobox":   {Sandbox: &OpenShellAdminConfig{Allowed: &off}},
-		"pack-1":  {Sandbox: &OpenShellAdminConfig{RequiredPack: "/etc/packs/one"}},
-		"pack-2":  {Sandbox: &OpenShellAdminConfig{RequiredPack: "/etc/packs/two"}},
+		"a":       {Sandbox: &SandboxAdminConfig{RequiredFor: []string{"codex"}, EgressBlock: []string{"a.example"}, AllowedHarnesses: []string{"codex", "claudecode"}, RequestAccess: "ask team a"}},
+		"b":       {Sandbox: &SandboxAdminConfig{EgressBlock: []string{"b.example"}, AllowedHarnesses: []string{"codex"}, AllowYolo: &off}},
+		"nobox":   {Sandbox: &SandboxAdminConfig{Allowed: &off}},
+		"pack-1":  {Sandbox: &SandboxAdminConfig{RequiredPack: "/etc/packs/one"}},
+		"pack-2":  {Sandbox: &SandboxAdminConfig{RequiredPack: "/etc/packs/two"}},
 		"no-rule": {},
 	}
 	floor, _, err := cfg.SandboxFloor(ProfileMeetName([]string{"a", "b", "no-rule"}))

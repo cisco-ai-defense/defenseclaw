@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 )
 
 // ensure accepts an e2fsprogs_dir only by the rule the gateway's exec shim

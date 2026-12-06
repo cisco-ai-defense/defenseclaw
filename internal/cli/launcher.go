@@ -25,6 +25,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 
 	"github.com/spf13/cobra"
@@ -33,9 +34,9 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/cliusage"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/packs"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxcli"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxcli"
 )
 
 // The launcher is the standard user's `defenseclaw` on a standalone managed
@@ -112,13 +113,12 @@ func prepareLauncherRoot(root *cobra.Command) {
 	}
 	root.RemoveCommand(others...)
 	// The substrate launcher only talks to a cluster, so the user's commands
-	// stay; the administrator tools (setup, bundle, template) are not offered
-	// here, as managedCommands says.
+	// stay; the administrator tools (managedCommands' administrator row) are
+	// not offered here.
 	if substrate, _, err := root.Find([]string{"substrate"}); err == nil && substrate != root {
 		var admin []*cobra.Command
 		for _, command := range substrate.Commands() {
-			switch command.Name() {
-			case "setup", "bundle", "template":
+			if slices.Contains(substrateAdminTools(), command.Name()) {
 				admin = append(admin, command)
 			}
 		}
@@ -304,38 +304,38 @@ func launcherManagedConfig(base *config.Config, status *sandboxapi.Status) *conf
 	}
 	out := *base
 	if port := launcherAddrPort(status.IngressAddr); port > 0 {
-		out.OpenShell.IngressPort = port
+		out.Sandbox.IngressPort = port
 	}
 	if port := launcherAddrPort(status.EgressAddr); port > 0 {
-		out.OpenShell.EgressPort = port
+		out.Sandbox.OpenShell.EgressPort = port
 	}
 	if gateway := status.Gateway; gateway != nil {
 		if gateway.Name != "" {
-			out.OpenShell.Gateway.Name = gateway.Name
+			out.Sandbox.OpenShell.Gateway.Name = gateway.Name
 		}
 		if gateway.Workspace != "" {
-			out.OpenShell.Gateway.Workspace = gateway.Workspace
+			out.Sandbox.OpenShell.Gateway.Workspace = gateway.Workspace
 		}
 	}
 	if packs.IsBuiltin(status.Pack) {
 		// An organization pack is the administrator's file, which this
 		// process cannot read: the daemon applies it, and a command that
 		// needs its settings asks the daemon (GAP-0478).
-		out.OpenShell.Pack = status.Pack
+		out.Sandbox.Pack = status.Pack
 	}
 	if status.Profile != "" {
-		out.OpenShell.Profile = status.Profile
+		out.Sandbox.Profile = status.Profile
 	}
 	// The image inputs the daemon's own builds use (a run's): `sandbox
 	// image build` built on the launcher's default base and kept the old
 	// tag (rel-1-0-10:GAP-2064).
 	if status.ImageBase != "" {
-		out.OpenShell.Image.Base = status.ImageBase
+		out.Sandbox.OpenShell.Image.Base = status.ImageBase
 	}
 	if len(status.HarnessVersions) > 0 {
-		out.OpenShell.Image.HarnessVersions = maps.Clone(status.HarnessVersions)
+		out.Sandbox.OpenShell.Image.HarnessVersions = maps.Clone(status.HarnessVersions)
 	}
-	out.OpenShell.Enabled = status.Enabled
+	out.Sandbox.Enabled = status.Enabled
 	return &out
 }
 

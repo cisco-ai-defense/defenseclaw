@@ -69,6 +69,17 @@ func TestArchiveBeforeWriteBlockKeepsItsGuidance(t *testing.T) {
 	}
 }
 
+// GAP-2464: the block of a write call DefenseClaw cannot read reaches the
+// user as that, with the no-retry sentence, not as raw or redacted text.
+func TestUnreadWriteToolCallBlockKeepsItsTitle(t *testing.T) {
+	reason := "matched: persistence.ssh_authorized_keys_command:" + unreadWriteToolCallTitle
+	got := agentVerdictReason("block", reason, defaultSinkDisplayReason(reason, redaction.SinkPolicyDefault), redaction.SinkPolicyDefault)
+	if strings.Contains(got, "<redacted") || strings.Contains(got, "matched:") ||
+		!strings.Contains(got, "argument shape DefenseClaw cannot read") || !strings.Contains(got, agentBlockNoRetry) {
+		t.Fatalf("unread write call block reason = %q", got)
+	}
+}
+
 func TestTrustedBuiltInMatchReason(t *testing.T) {
 	tests := []struct {
 		name   string

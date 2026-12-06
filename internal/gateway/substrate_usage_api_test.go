@@ -57,7 +57,8 @@ func (f usageFunc) Usage(ctx context.Context, q SubstrateUsageQuery) (SubstrateU
 }
 
 // TestSubstrateUsageAdminAllAudited: an administrator's all=1 read sees every
-// owner and is audited; a non-administrator's all=1 is their own read.
+// owner and is audited; a non-administrator's all=1 is refused
+// (usage_forbidden, GAP-1179), with any rollup.
 func TestSubstrateUsageAdminAllAudited(t *testing.T) {
 	var all []bool
 	fu := usageFunc(func(_ context.Context, q SubstrateUsageQuery) (SubstrateUsageAnswer, error) {
@@ -78,6 +79,21 @@ func TestSubstrateUsageAdminAllAudited(t *testing.T) {
 	(&APIServer{}).substrateUsage(st)(w, r)
 	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "usage_forbidden") {
 		t.Fatalf("non-admin per-person view: status %d %s", w.Code, w.Body.String())
+	}
+	for _, by := range []string{"actor", "model", ""} {
+		r, w = usageReq(withSubstratePerson(context.Background(), p, false), "all=1&by="+by)
+		(&APIServer{}).substrateUsage(st)(w, r)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "usage_forbidden") {
+			t.Fatalf("non-admin all=1 by=%q: status %d %s (GAP-1179: must not answer own rows as everyone's)", by, w.Code, w.Body.String())
+		}
+	}
+	if len(all) != 1 {
+		t.Fatalf("a refused all=1 reached the usage reader: %v", all)
+	}
+	r, w = usageReq(withSubstratePerson(context.Background(), p, false), "by=actor")
+	(&APIServer{}).substrateUsage(st)(w, r)
+	if w.Code != http.StatusOK || len(all) != 2 || all[1] {
+		t.Fatalf("non-admin own read: status %d all=%v", w.Code, all)
 	}
 }
 

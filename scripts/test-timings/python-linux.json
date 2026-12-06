@@ -403,7 +403,7 @@
   "cli/tests/test_mcp_scan_audit_verdict.py": 0.16,
   "cli/tests/test_mcp_scan_incomplete.py": 7.47,
   "cli/tests/test_mcp_scanner_env.py": 0.09,
-  "cli/tests/test_mcp_scanner_litellm_override.py": 1.28,
+  "cli/tests/test_python_dependency_metadata.py": 1.28,
   "cli/tests/test_mcp_skill_scanner_failures.py": 15.31,
   "cli/tests/test_mcp_skill_writer_gaps.py": 0.62,
   "cli/tests/test_mcp_stdio_process_group.py": 29.63,

@@ -25,7 +25,7 @@ The version rules are in [Version contract](#version-contract) and [Hook contrac
 
 ## Setup
 
-1. Install OpenCode V2 before you run setup; setup stops when OpenCode is missing. V1 (`opencode-ai`) and V2 use the same `opencode` command, so remove V1 when npm installed it:
+1. Install OpenCode V2 before you run setup; setup stops without changing anything when OpenCode is missing. Other agent setups can write their configuration and warn that OpenCode is not ready until installed. DefenseClaw chooses the hook contract by OpenCode’s installed version. V1 (`opencode-ai`) and V2 use the same `opencode` command, so remove V1 when npm installed it:
 
    ```bash
    npm uninstall -g opencode-ai

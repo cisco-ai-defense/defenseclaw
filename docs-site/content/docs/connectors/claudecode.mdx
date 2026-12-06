@@ -130,7 +130,7 @@ Setup changes only these files. DefenseClaw also reads, without changing them, t
 | --- | --- | --- |
 | `disableAllHooks: true` in `~/.claude/settings.json` | Every hook off. | Guardrail-degraded alert, DEGRADED in `defenseclaw status`, **Claude Code hooks** row fails in `defenseclaw doctor`. Remove the key and restart Claude Code. |
 | Same key in `.claude/settings.local.json`, `.claude/settings.json` or a `claude --settings` file | Hooks off for that project or file. DefenseClaw records nothing for those sessions. | `status` and `doctor` check the current folder's project settings. A `--settings` file is invisible. |
-| `settings.json` keeps other DefenseClaw hooks but not `PreToolUse` | Tool calls uninspected until the hook is put back. | While the gateway runs it puts `PreToolUse` back within about a second. With the gateway stopped, `doctor` fails the **Claude Code hooks** row and says `PreToolUse` is missing, and `status` reports the hooks as missing too. Start the gateway, or run `defenseclaw setup claude-code --yes`. |
+| `settings.json` keeps other DefenseClaw hooks but not `PreToolUse` | Tool calls uninspected until the hook is put back. | While the gateway runs it puts `PreToolUse` back within about a second. With the gateway stopped, `doctor` fails the **Claude Code hooks** row and says `PreToolUse` is missing, and `status` names the missing `PreToolUse` hook too. Start the gateway, or run `defenseclaw setup claude-code --yes`. |
 | `settings.json` is a symlink | Works on Linux and macOS. On a per-user install setup writes the hooks through a link to a file you own, also when that file is outside your home folder. A link or target that another account owns is refused, and setup changes nothing. On a managed install a link that leads out of your home folder is refused too. On Windows setup refuses a `settings.json` that is a symbolic link or junction, wherever it points, and changes nothing; `doctor` fails the **Claude Code hooks** row. | The refusal names the link and its target. Point the link at a file you own, or replace it with the file, then run setup again. On Windows replace the link with the file it points to, then run setup again. |
 
 ## Secrets in tool results
@@ -258,12 +258,16 @@ See [Claude Code version floor](/docs/enterprise/machine-policy).
 
 ## Limits
 
-- `disableAllHooks: true` in any Claude Code settings file, a project's `.claude/settings.json` or a `claude --settings` file turns the hooks off for those sessions ([Settings that turn the hooks off](#settings-that-turn-the-hooks-off)). DefenseClaw cannot see a `--settings` file.
+- `disableAllHooks: true` in any Claude Code settings file turns every hook off. The gateway raises a guardrail-degraded alert, `defenseclaw status` shows DEGRADED, and `defenseclaw doctor` fails the **Claude Code hooks** row. Remove the key and restart Claude Code.
+- A project's `.claude/settings.json`, or a file passed with `claude --settings`, can do the same for its sessions. DefenseClaw cannot see a `--settings` file.
 - Claude Code does not run its hook for a command you type with `!` in shell mode, as input from you. DefenseClaw cannot inspect or block that command; host filesystem permissions still apply. See [Known limits](/docs/known-limits#claude-code-shell).
-- No result event can undo a finished tool or take its result back from the model.
-- In action mode, the first prompt or tool call of each new session can take about one second while the gateway waits for that session's `SessionStart`, so a blocked start still blocks the session. Later calls of the session do not wait.
+- No result event can undo a finished tool or take its result back from the model. A `PostToolUse` block tells the agent and you; `PostToolUseFailure` and `PermissionDenied` are advisory.
+- `ConfigChange` is blockable, except when `source=policy_settings`, where Claude Code ignores blocking decisions.
+- `Setup` and `WorktreeCreate` are not registered.
+- In action mode, the first prompt or tool call of a session whose `SessionStart` never reached the gateway waits up to 1 second for that start to arrive, then for the start check DefenseClaw runs in its place, so a start that is blocked still blocks the session. Calls of a session whose start is still being checked wait for that check, inside the hook's answer window. Once a session's start is checked, its calls do not wait.
 - Some PowerShell command shapes are not fully read on Windows; the LLM judge is the second layer.
-- Keep the gateway running while Claude Code runs, and give each account on a shared computer its own gateway port.
+- Keep the gateway running while Claude Code runs. Give each account on a shared computer its own gateway port. Per-user hooks verify the connected gateway account before sending an event. What an outage does is in [What it can block or ask](#what-it-can-block-or-ask).
+- Per-user hooks live in a file you own. The [enterprise standalone profile](/docs/enterprise/machine-policy) puts them in machine policy instead.
 
 ## Disable
 

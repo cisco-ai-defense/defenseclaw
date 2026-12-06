@@ -36,6 +36,7 @@ from defenseclaw.config import (
     InspectLLMConfig,
     LLMConfig,
     SkillScannerConfig,
+    cisco_ai_defense_api_base,
 )
 from defenseclaw.models import Finding, ScanResult
 from defenseclaw.scanner import settings, skill_metadata
@@ -328,10 +329,11 @@ class SkillScannerWrapper:
             build_kwargs["use_virustotal"] = True
             build_kwargs["vt_upload_files"] = bool(cfg.analyzers.virustotal.upload_files)
             env["VIRUSTOTAL_API_KEY"] = cfg.resolved_virustotal_api_key()
-        if settings.aidefense_enabled(cfg):
+        use_aidefense = settings.aidefense_enabled(cfg)
+        if use_aidefense:
             build_kwargs["use_aidefense"] = True
             env["AI_DEFENSE_API_KEY"] = self.cisco_ai_defense.resolved_api_key()
-            env["AI_DEFENSE_API_URL"] = self.cisco_ai_defense.endpoint or ""
+            env["AI_DEFENSE_API_URL"] = cisco_ai_defense_api_base(self.cisco_ai_defense.endpoint)
         if settings.osv_enabled(cfg):
             build_kwargs["use_osv"] = True
         dm_kwargs, dm_env = self.decision_model
@@ -351,7 +353,12 @@ class SkillScannerWrapper:
                 # Importing LiteLLM costs about 2 s; a scan with no judge
                 # model makes no LLM call, so it skips the import.
                 drop_unsupported_litellm_params()
-            analyzers = build_analyzers(**build_kwargs)
+            if use_aidefense:
+                from defenseclaw.scanner._skill_aidefense import build_checked_analyzers
+
+                analyzers = build_checked_analyzers(build_analyzers, **build_kwargs)
+            else:
+                analyzers = build_analyzers(**build_kwargs)
             scanner = SkillScanner(analyzers=analyzers, policy=policy)
 
             start = time.monotonic()

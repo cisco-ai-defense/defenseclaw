@@ -132,7 +132,7 @@ X-Semantic-Router-Reason: source=… rule=… model=…
 | --- | --- |
 | `X-Semantic-Router-Reason` | Guardrail proxy only, and only for chat completions. |
 | `X-Semantic-Router: routed` | Every routed response. |
-| `X-Semantic-Router: fallback` | Route-only mode, when the request was sent to the routed model, that model failed before its first byte, and the original request was sent instead. A fallback before anything is sent (gateway signing or the model's credential is not ready) returns the original model's response with no `X-Semantic-Router` header. |
+| `X-Semantic-Router: fallback` | Route-only mode, when a routed attempt cannot be prepared (for example, its credential or signing is unavailable), or when the routed model fails before its first byte and the original request is sent. A call with no matching route has no `X-Semantic-Router` header. |
 
 Routing metrics and audit rows are listed in [Advanced routing](/docs/routing/advanced-routing#metrics-and-audit-rows).
 
@@ -176,7 +176,7 @@ Before you install a release older than 1.0.10 with its own installer (`install.
 **Check.** `defenseclaw routing test PROMPT` shows the category and why.
 </Accordion>
 <Accordion title="Requests of one alias are answered by the original model">
-The alias fails before its first byte: its endpoint is down or answers 404, 503 or 529, or gateway signing or its credential is not ready. Route-only then sends the original request and records `fallback` with the warning `routed_alias_failed:ALIAS:CAUSE`. Only a failure after the routed request was sent adds `X-Semantic-Router: fallback` to the response. When signing or the credential is not ready, nothing goes to the alias, the response has no `X-Semantic-Router` header, and `defenseclaw routing explain` shows the warning `route_only_fallback:CAUSE`.
+The alias fails before its first byte: its endpoint is down or answers 404, 503 or 529, or gateway signing or its credential is not ready. Route-only then sends the original request and records `fallback` with the warning `routed_alias_failed:ALIAS:CAUSE`. The response carries `X-Semantic-Router: fallback` whether the routed request failed before its first byte or could not be prepared for a credential or signing reason. When the attempt could not be prepared, nothing goes to the alias, and `defenseclaw routing explain` shows `route_only_fallback:CAUSE`.
 
 **Fix.** Correct the alias's `base_url` and key (`defenseclaw routing models list`), or remove the route.
 

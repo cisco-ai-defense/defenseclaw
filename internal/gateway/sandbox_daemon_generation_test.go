@@ -39,7 +39,7 @@ func TestSandboxDaemonNewGenerationAppliesTheLiveFieldsAtOnce(t *testing.T) {
 	if err := f.d.regs.put(daemonRegistration{ID: "reg-1", Sandbox: "dc-a", Digest: "sha256:v1", UpdatedAt: time.Now(), Confirmed: true}); err != nil {
 		t.Fatal(err)
 	}
-	floor := config.OpenShellAdminConfig{EgressBlock: []string{"github.com"}}
+	floor := config.SandboxAdminConfig{EgressBlock: []string{"github.com"}}
 	f.relay.current = func(string) (sandboxrelay.CurrentPolicy, error) {
 		return sandboxrelay.CurrentPolicy{V: 1, Generation: 9, Digest: "sha256:v2", Floor: &floor}, nil
 	}
@@ -70,7 +70,7 @@ func TestSandboxDaemonNewGenerationAppliesTheLiveFieldsAtOnce(t *testing.T) {
 	wait("sha256:v2", floor.EgressBlock)
 	// Loosened again, under a smaller generation digest.
 	f.relay.current = func(string) (sandboxrelay.CurrentPolicy, error) {
-		return sandboxrelay.CurrentPolicy{V: 1, Generation: 4, Digest: "sha256:v3", Floor: &config.OpenShellAdminConfig{}}, nil
+		return sandboxrelay.CurrentPolicy{V: 1, Generation: 4, Digest: "sha256:v3", Floor: &config.SandboxAdminConfig{}}, nil
 	}
 	f.d.observeGeneration("reg-1", 4)
 	wait("sha256:v3", nil)

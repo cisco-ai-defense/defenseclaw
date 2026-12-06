@@ -97,7 +97,7 @@ func NewCiscoDefenseClawInspectClient(cfg *config.CiscoAIDefenseConfig, provider
 	if cfg == nil {
 		return nil
 	}
-	endpoint := strings.TrimRight(cfg.Endpoint, "/")
+	endpoint := config.CiscoAIDefenseEndpointOrigin(cfg.Endpoint)
 	if endpoint == "" {
 		// The installer renders cisco_ai_defense.endpoint per
 		// environment. If it's missing, we refuse to construct — the
@@ -355,7 +355,7 @@ func (c *CiscoDefenseClawInspectClient) Inspect(ctx context.Context, messages []
 	verdict := doInspectHTTP(ctx, runtime, inspectCall{
 		client:   c.client,
 		endpoint: c.endpoint,
-		urlPath:  "/api/v1/inspect/defense_claw",
+		urlPath:  config.CiscoAIDefenseAPIV1Path + "/inspect/defense_claw",
 		payload:  payload,
 		setAuth: func(req *http.Request) {
 			req.Header.Set("Authorization", "Bearer "+currentToken)

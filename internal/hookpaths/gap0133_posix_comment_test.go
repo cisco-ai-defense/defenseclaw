@@ -62,9 +62,15 @@ func TestR106PosixCommentNamesNoTarget(t *testing.T) {
 		{"bash -c \"echo x >> ~/.ssh/authorized_keys\" # note", "protected-target"},
 		{"echo x >> keylink # note", "protected-target"},
 		{"echo \"# note\" >> ~/.ssh/authorized_keys", "protected-target"},
-		{"echo '#' ~/.ssh/authorized_keys", "protected-target"},
-		{"echo \\# ~/.ssh/authorized_keys", "protected-target"},
-		{"echo a#b ~/.ssh/authorized_keys", "protected-target"},
+		// A # inside a word starts no comment: the keys path stays a word.
+		// Printed by echo it is text (rel-1-0-6:GAP-0622, ruling
+		// 2026-12-02); a write of it keeps its block.
+		{"echo '#' ~/.ssh/authorized_keys", ""},
+		{"echo \\# ~/.ssh/authorized_keys", ""},
+		{"echo a#b ~/.ssh/authorized_keys", ""},
+		{"touch '#' ~/.ssh/authorized_keys", "protected-target"},
+		{"touch \\# ~/.ssh/authorized_keys", "protected-target"},
+		{"touch a#b ~/.ssh/authorized_keys", "protected-target"},
 		{"echo ok # c\necho x >> ~/.ssh/authorized_keys", "protected-target"},
 		{"cat <<EOF >> ~/.ssh/authorized_keys\n# k\nEOF", "protected-target"},
 		{"echo a\r#x; cp notes.txt ~/.ssh/authorized_keys", "protected-target"},

@@ -171,8 +171,11 @@ func deleteRecord(opts Options, connector string) error {
 // Code call ran a missing hook (GAP-1099). Administrator settings belong in
 // another drop-in, which DefenseClaw never touches. Copilot can share its
 // drop-in with independent handlers, which its surgical strip preserves.
-func reservedDropIn(connector string) bool {
-	return connector == ConnectorClaudeCode
+// On Linux and macOS the Claude Code version floor drop-in is reserved the
+// same way (claudeFloorKeptWhole); the Windows floor keeps its own rule, where
+// a changed floor is the administrator's.
+func reservedDropIn(opts Options, connector string) bool {
+	return connector == ConnectorClaudeCode || connector == claudeVersionFloorRecord && opts.goos() != "windows"
 }
 
 // keepsRecordedPreimage reports whether a publish over a file changed since
@@ -183,7 +186,7 @@ func keepsRecordedPreimage(opts Options, connector string, record *ownershipReco
 	if !publishedByRecord(record, path) {
 		return false
 	}
-	return reservedDropIn(connector) || (connector == codexConnector && !opts.AdoptAdministratorEdits)
+	return reservedDropIn(opts, connector) || (connector == codexConnector && !opts.AdoptAdministratorEdits)
 }
 
 // publishedByRecord reports whether record says DefenseClaw published path.
@@ -441,8 +444,10 @@ func ownershipRecordNames(opts Options, connector string) []string {
 // publish restores it. A file an administrator also edited is checked too:
 // the publish merges into it and rewrites it with the published mode, and a
 // 0600 file hides intact hooks from every user (GAP-1485). Only the Claude
-// Code version floor drop-in is skipped once changed: it is then the
-// administrator's, and DefenseClaw no longer writes it. Only ownership: merge
+// Code version floor drop-in is skipped once changed: on Windows it is then
+// the administrator's and DefenseClaw no longer writes it; on Linux and macOS
+// its digest drift is reported and the next publish restores it
+// (claudeFloorKeptWhole). Only ownership: merge
 // publishes, so only it is checked.
 func verifyPublishedFiles(opts Options, connector string, state *State) {
 	if opts.PolicyFor(connector).Ownership != config.MachinePolicyOwnershipMerge {
@@ -540,13 +545,13 @@ func restoreOrStrip(opts Options, connector, path string, strip stripFunc, whole
 	}
 	// Every write and removal below is of this read: a save another writer
 	// makes meanwhile is kept, and the caller renders again (GAP-0896).
-	base := policyFileBase{exists: exists, data: current, owned: reservedDropIn(connector)}
+	base := policyFileBase{exists: exists, data: current, owned: reservedDropIn(opts, connector)}
 	switch {
 	case !exists:
 	case record == nil && wholeFile:
 		state.detail("left %s in place: DefenseClaw has no record of writing it", path)
 	case record != nil && record.Path == path && sha256Hex(current) == record.PostimageSHA256,
-		reservedDropIn(connector) && publishedByRecord(record, path):
+		reservedDropIn(opts, connector) && publishedByRecord(record, path):
 		var admin []byte
 		if record.PreimageExisted {
 			// Records written before preimages were stripped can hold

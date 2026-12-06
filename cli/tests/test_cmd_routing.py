@@ -16,6 +16,7 @@ import yaml
 from click.testing import CliRunner
 from defenseclaw.commands import cmd_routing
 from defenseclaw.gateway import RoutingAPIError
+from defenseclaw.tokenomics_seed import load_default_pricing
 
 BODY = """config_version: 9
 routing:
@@ -127,6 +128,38 @@ def test_pricing_set_bumps_the_version(home: Path) -> None:
     assert cmd_routing._next_version("", dt.date(2026, 11, 12)) == "2026-11-12.1"
     assert cmd_routing._next_version("2026-11-12.3", dt.date(2026, 11, 12)) == "2026-11-12.4"
     assert cmd_routing._next_version("2026-11-11.3", dt.date(2026, 11, 12)) == "2026-11-12.1"
+
+
+def test_pricing_set_keeps_the_seeded_long_context_tier(home: Path) -> None:
+    pricing = load_default_pricing()
+    config = written(home)
+    config["observability"] = {"pricing": pricing}
+    (home / "config.yaml").write_text(yaml.safe_dump(config))
+    provider, model = "anthropic", "claude-haiku-5-5*"
+    seeded = next(p for p in pricing["models"] if (p["provider"], p["model"]) == (provider, model))
+    result = run("pricing", "set", f"{provider}/{model}", "--input", "0.2", "--output", "0.8")
+    assert result.exit_code == 0, result.output
+    models = written(home)["observability"]["pricing"]["models"]
+    assert [p for p in models if (p["provider"], p["model"]) == (provider, model)] == [
+        {"provider": provider, "model": model, "input_per_mtok": 0.2,
+         "output_per_mtok": 0.8, "long_context": seeded["long_context"]}
+    ]
+
+
+@pytest.mark.parametrize("command", ["show", "list"])
+def test_pricing_listing_displays_the_seeded_long_context_tier(home: Path, command: str) -> None:
+    pricing = load_default_pricing()
+    config = written(home)
+    config["observability"] = {"pricing": pricing}
+    (home / "config.yaml").write_text(yaml.safe_dump(config))
+    result = run("pricing", command)
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    for provider in ("anthropic", "bedrock"):
+        index = next(i for i, line in enumerate(lines) if f"{provider}/claude-haiku-5-5*" in line)
+        assert "Long context (>100,000 input tokens): in 0.5  out 2.5  cache read 0.05  cache write 0.625" in lines[index + 1]
+    assert sum("Long context" in line for line in lines) == 2
+    assert json.loads(run("pricing", command, "--json").output) == pricing
 
 
 def test_status_json_reports_budget_and_off_warnings(home: Path, monkeypatch) -> None:

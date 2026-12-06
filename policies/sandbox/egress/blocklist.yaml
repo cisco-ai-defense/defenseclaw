@@ -1,6 +1,6 @@
 # DefenseClaw sandbox egress blocklist feed.
 #
-# The DefenseClaw egress proxy (internal/openshell/egress) embeds this file and
+# The DefenseClaw egress proxy (internal/sandbox/egress) embeds this file and
 # blocks matching destinations for every sandbox in every profile. Entries are
 # services whose main use from an unattended coding agent is moving data off
 # the machine to a place anyone can read (paste sites, anonymous file drops,

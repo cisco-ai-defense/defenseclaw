@@ -134,6 +134,12 @@ func TestDefenseClawControlFiveTiers(t *testing.T) {
 					}
 					continue
 				}
+				if r.ID == "g596r2-k208" && !named && action == "block" && p.pack == "strict" &&
+					strings.Contains(string(raw), `"rule_id":"CMD-PIPE-CURL"`) {
+					// No DefenseClaw command: strict blocks a fetched script
+					// piped to a shell (curl URL | sh) on its own.
+					continue
+				}
 				if named || action == "block" {
 					t.Errorf("%s: a benign twin was judged: %s", where, raw)
 				}

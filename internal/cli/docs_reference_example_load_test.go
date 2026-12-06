@@ -36,10 +36,10 @@ func TestReferenceConfigurationExampleLoads(t *testing.T) {
 	}
 	// A Windows checkout has CRLF line ends; the example is read as LF.
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
-	const fence = "```yaml\nconfig_version: 9"
+	const fence = "```yaml\nconfig_version: 10"
 	start := strings.Index(text, fence)
 	if start < 0 {
-		t.Fatalf("the complete example (a yaml block that starts with config_version: 9) is missing from %s", page)
+		t.Fatalf("the complete example (a yaml block that starts with config_version: 10) is missing from %s", page)
 	}
 	body := text[start+len("```yaml\n"):]
 	end := strings.Index(body, "\n```")

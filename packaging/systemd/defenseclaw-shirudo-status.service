@@ -1,0 +1,23 @@
+# Shirudo Preview status is captured outside the sensor helper's seccomp
+# sandbox. The runtime needs its own /var/lib/shirudo/config-update lock.
+[Unit]
+Description=Capture Shirudo status for DefenseClaw
+Before=defenseclaw-sensor-helper.service
+ConditionPathExists=/run/shirudo/runtime/usr/bin/shirudo
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/opt/defenseclaw/bin/defenseclaw-sensor-helper --write-shirudo-status
+StateDirectory=defenseclaw-sensor
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/defenseclaw-sensor -/var/lib/shirudo/config-update
+PrivateTmp=true
+ProtectHome=true
+IPAddressDeny=any
+PrivateNetwork=true
+TimeoutSec=20s

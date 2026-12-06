@@ -38,7 +38,7 @@ Install the signed chart in its own namespace. Substrate admits only namespaces 
 kubectl create namespace defenseclaw-system
 kubectl label namespace defenseclaw-system ate.dev/api-access=true
 helm install defenseclaw oci://ghcr.io/cisco-ai-defense/charts/defenseclaw-substrate \
-  --version 1.0.11 -n defenseclaw-system -f defenseclaw-values.yaml
+  --version 1.0.12 -n defenseclaw-system -f defenseclaw-values.yaml
 defenseclaw substrate setup --install-file install.yaml --namespace defenseclaw-system --yes
 defenseclaw substrate verify --install-file install.yaml
 ```
@@ -155,19 +155,20 @@ Two rules keep the scopes apart. `openshell.admin` on a laptop refuses the Subst
 
 ### Publish the templates
 
-Build the approved agent images once, sign them with the company attestation key, and publish them to the registry the cluster pulls from:
+Extract the [actor kit binaries](/docs/substrate/reference#template-flags) from the Linux release archive and run `template build` from the directory containing them.
+
+The platform team builds the approved agent images once, signs them with the company attestation key, and publishes them to the registry the cluster pulls from:
 
 ```bash
 defenseclaw substrate template build --connector claudecode --from REGISTRY/harness/claudecode@sha256:... \
-  --to REGISTRY/actors/claudecode:1.0.11 --kit-version 1.0.11 \
-  --hook-binary defenseclaw-actor-hook --relay-binary defenseclaw-actor-relay \
-  --key attestation.key --session-key relay-session.pub
+  --to REGISTRY/actors/claudecode:1.0.12 --hook-binary ./defenseclaw-actor-hook --relay-binary ./defenseclaw-actor-relay \
+  --key attestation.key --session-key relay-session.pub --kit-version 1.0.12
 defenseclaw substrate template verify REGISTRY/actors/claudecode@sha256:... --anchors attestation.pub
 defenseclaw substrate template publish REGISTRY/actors/claudecode@sha256:... TARGET:TAG --anchors attestation.pub \
   --template eng-payments/claude --class microvm
 ```
 
-`--kit-version` is the DefenseClaw release the kit comes from. Always give it: the default, `dev`, is not a release, and a released cluster refuses its agents (`sandbox.kit_refused`).
+`--kit-version` is the DefenseClaw release the kit comes from. A release build defaults to its own version; a development build defaults to `dev`, which a released cluster refuses (`sandbox.kit_refused`).
 
 `relay-session.pub` is the public half of the gateway's relay session key (Secret `defenseclaw-relay-session`, which the chart creates). Each build is scanned and attested, and the controller admits only an image whose attestation verifies against the anchors. A finding at HIGH or above stops the build. A known false positive can be accepted with `--accept-finding RULE-ID --reason "..."`, and both are recorded in the attestation.
 

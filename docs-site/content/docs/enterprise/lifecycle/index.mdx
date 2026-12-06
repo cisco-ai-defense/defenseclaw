@@ -127,7 +127,7 @@ After the upgrade:
 
 - **Tetragon.** On a computer that runs [Tetragon](/docs/enterprise/tetragon) with
   `mode: enforce`, a release that changes a kernel control changes the digest that
-  `enterprise.tetragon.enforce_ack` approves. Every user falls back to monitor mode
+  `enterprise.kernel.enforce_ack` approves. Every user falls back to monitor mode
   (`kernel_enforce_ack_stale`) until the approval matches. Push the old and the new digest
   as a list while the rings upgrade ([Upgrades](/docs/enterprise/tetragon#upgrades)).
 - **Sandboxes (Linux and macOS).** A user's sandbox daemon is not restarted while that user

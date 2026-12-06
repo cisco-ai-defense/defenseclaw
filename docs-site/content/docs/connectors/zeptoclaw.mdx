@@ -14,7 +14,7 @@ DefenseClaw rewrites the provider `api_base` values in `~/.zeptoclaw/config.json
 
 | Platform | Status | Notes |
 | --- | --- | --- |
-| macOS and Linux | **Supported** | DefenseClaw hosts the required guardrail proxy. Subprocess policy is shell shims on both. |
+| macOS and Linux | **Supported** | DefenseClaw hosts the required guardrail proxy. Subprocess policy is shell shims on both. ZeptoClaw's published Linux build needs glibc 2.39 or later (for example Ubuntu 24.04 or Debian 13), so it does not start on RHEL 9 or another older distribution. |
 | Native Windows x64 | **Unsupported** | ZeptoClaw publishes macOS and Linux builds and no native Windows build, and the integration requires the guardrail proxy, which DefenseClaw does not host on Windows. There is no supported WSL, Docker, VM or mixed workaround. |
 
 Setup does not gate ZeptoClaw by a hook contract version.

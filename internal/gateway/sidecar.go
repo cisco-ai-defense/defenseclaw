@@ -653,6 +653,7 @@ func NewSidecar(cfg *config.Config, store *audit.Store, logger *audit.Logger) (*
 	SetUserEmailCollectionEnabled(cfg.AIDiscovery.IncludeUserEmail || cfg.SecureClientIntegration())
 	setAgentIdentityConfig(cfg)
 	applyIdentityPosture(cfg)
+	applyHermesProfilePosture(cfg)
 	setProviderRegistryManagedEnterprise(managed.IsManagedEnterprise(cfg.DeploymentMode))
 	return sidecar, nil
 }
@@ -1095,6 +1096,9 @@ func (s *Sidecar) Run(ctx context.Context) (runErr error) {
 	// While it runs, report the hook calls that ran fail-open since
 	// (rel-1-0-2 GAP-0446 item 3); no timer on a managed gateway.
 	go s.watchHookFailureCalls(ctx)
+	// The first watch list of a Claude Code session started in the home
+	// folder is the whole one (GAP-2099).
+	s.prewarmClaudeCodeHomeSkillWalk()
 	if cfg := s.currentConfig(); cfg.StandaloneEnterprise() && !cfg.SecureClientIntegration() {
 		// The first count of the managed hook's host records, so status and
 		// doctor have it once the gateway answers (rel-1-0-10:GAP-2042).
@@ -2538,6 +2542,7 @@ func (s *Sidecar) applyConfigReloadSnapshot(
 	SetUserEmailCollectionEnabled(next.AIDiscovery.IncludeUserEmail || next.SecureClientIntegration())
 	setAgentIdentityConfig(&next)
 	applyIdentityPosture(&next)
+	applyHermesProfilePosture(&next)
 	setProviderRegistryManagedEnterprise(nextManagedEnterprise)
 
 	// The judge is wired before the generation is published: a request
@@ -2955,6 +2960,8 @@ func hookRuntimePolicyChanged(oldCfg, newCfg *config.Config, name string) bool {
 		oldCfg.EffectiveHookOutageFailModeForConnectorAtTier(name, oldTier) != newCfg.EffectiveHookOutageFailModeForConnectorAtTier(name, newTier) ||
 		oldTier != newTier ||
 		oldCfg.EffectiveGuardrailModeForConnector(name) != newCfg.EffectiveGuardrailModeForConnector(name) ||
+		oldCfg.SetupGuardrailModeForConnector(name) != newCfg.SetupGuardrailModeForConnector(name) ||
+		(config.NormalizeConnectorName(name) == "hermes" && !slices.Equal(oldCfg.HermesProfileNames(), newCfg.HermesProfileNames())) ||
 		oldCfg.EffectiveHILTForConnector(name).Enabled != newCfg.EffectiveHILTForConnector(name).Enabled
 }
 
@@ -2996,10 +3003,10 @@ func apiNeedsRestart(oldCfg, newCfg *config.Config) bool {
 // proxy listener must be rebound: the integration was switched on or off, or
 // an enabled integration moved either port.
 func openShellListenersChanged(oldCfg, newCfg *config.Config) bool {
-	if !oldCfg.OpenShell.Enabled && !newCfg.OpenShell.Enabled {
+	if !oldCfg.Sandbox.Enabled && !newCfg.Sandbox.Enabled {
 		return false
 	}
-	return oldCfg.OpenShell.Enabled != newCfg.OpenShell.Enabled ||
+	return oldCfg.Sandbox.Enabled != newCfg.Sandbox.Enabled ||
 		oldCfg.OpenShellIngressPort() != newCfg.OpenShellIngressPort() ||
 		oldCfg.OpenShellEgressPort() != newCfg.OpenShellEgressPort()
 }
@@ -3029,7 +3036,7 @@ func aiDiscoveryNeedsRestart(oldCfg, newCfg *config.Config) bool {
 	// application_protection acts on discovery reports, so the rebuilt
 	// service's first report applies an edit at once. The scan record
 	// folders a full scan reads are fixed when the service is built: the
-	// sandboxes' one exists only while openshell.enabled is on, which a
+	// sandboxes' one exists only while sandbox.enabled is on, which a
 	// hot-reloaded `sandbox setup` turns on, so what a sandbox scan found
 	// never reached the inventory until the gateway restarted (GAP-1962).
 	return !reflect.DeepEqual(oldCfg.AIDiscovery, newCfg.AIDiscovery) ||
@@ -3141,9 +3148,11 @@ func (s *Sidecar) bindHookRuntimePolicyResolver(guard *HookConfigGuard) {
 		}
 		tier := cfg.HookPolicyTierForConnector(connectorName)
 		return hookRuntimePolicy{
-			hookFailMode:  cfg.EffectiveHookOutageFailModeForConnectorAtTier(connectorName, tier),
-			policyTier:    tier,
-			guardrailMode: cfg.EffectiveGuardrailModeForConnector(connectorName),
+			hookFailMode: cfg.EffectiveHookOutageFailModeForConnectorAtTier(connectorName, tier),
+			policyTier:   tier,
+			// The mode Setup renders with (for Hermes, the strictest named-profile
+			// mode), so a guard check compares like with like.
+			guardrailMode: cfg.SetupGuardrailModeForConnector(connectorName),
 			hiltEnabled:   cfg.EffectiveHILTForConnector(connectorName).Enabled,
 			// As connectorSetupOptsChecked renders it (rel-1-0-10:GAP-1664).
 			routeOnly: func(apiAddr string) *connector.RouteOnlySetup {
@@ -5418,7 +5427,7 @@ func (s *Sidecar) runGuardrail(ctx context.Context) error {
 	if guardianManagedLifecycle {
 		fmt.Fprintf(os.Stderr, "[guardrail] managed_enterprise: connector lifecycle for %s is owned by the enterprise hook guardian; gateway will not write user hook files\n", conn.Name())
 	}
-	actionMode := strings.EqualFold(s.currentConfig().EffectiveGuardrailModeForConnector(conn.Name()), "action")
+	actionMode := strings.EqualFold(s.currentConfig().SetupGuardrailModeForConnector(conn.Name()), "action")
 	refuseAdmission := func(err error) error {
 		return &hookContractAdmissionRefusal{connectors: []string{conn.Name()}, err: err}
 	}
@@ -7720,12 +7729,14 @@ func (s *Sidecar) connectorSetupOptsChecked(conn connector.Connector, apiToken, 
 		HookAPITokenScoped:       setupTokens.hookTokenScoped,
 		GatewayToken:             strings.TrimSpace(apiToken),
 		WorkspaceDir:             cfg.ConnectorWorkspaceDir(),
+		// The Hermes named profiles Setup registers besides the default one.
+		HermesProfiles: cfg.HermesProfileNames(),
 		// The hooks' outage mode (config.HookOutageFailMode); Secure Client
 		// renders the resolved mode as is (#1163).
 		HookFailMode:                     cfg.EffectiveHookOutageFailModeForConnectorAtTier(conn.Name(), policyTier),
 		PolicyTier:                       policyTier,
 		SecureClientHookDelivery:         cfg.SecureClientIntegration(),
-		GuardrailMode:                    cfg.EffectiveGuardrailModeForConnector(conn.Name()),
+		GuardrailMode:                    cfg.SetupGuardrailModeForConnector(conn.Name()),
 		HILTEnabled:                      cfg.EffectiveHILTForConnector(conn.Name()).Enabled,
 		InstallCodeGuard:                 false,
 		AgentVersion:                     agentVersion,
@@ -7844,7 +7855,8 @@ func (s *Sidecar) setupOneConnector(ctx context.Context, conn connector.Connecto
 	// surface a warning, keeping the other connectors running (DN1), instead of
 	// shipping an unverified enforcing hook.
 	contractResolution := connector.ResolveHookContract(conn.Name(), opts.AgentVersion)
-	actionMode := strings.EqualFold(s.currentConfig().EffectiveGuardrailModeForConnector(conn.Name()), "action")
+	// The strictest mode: a Hermes profile in action gets enforcing hooks.
+	actionMode := strings.EqualFold(s.currentConfig().SetupGuardrailModeForConnector(conn.Name()), "action")
 	strictUnknownVersion := strings.EqualFold(strings.TrimSpace(conn.Name()), "opencode")
 	previousLock := connector.LoadHookContractLockEntry(s.currentConfig().DataDir, conn.Name())
 	// See runGuardrail: an unchanged agent refused by this release's contract
@@ -8377,15 +8389,13 @@ func (s *Sidecar) removeCreatedDirsOfRemoved(registry *connector.Registry, previ
 	}
 	var keepDirs []string
 	for _, name := range keep {
-		keepDirs = append(keepDirs, cfg.SkillDirsForConnector(name)...)
-		keepDirs = append(keepDirs, cfg.PluginDirsForConnector(name)...)
+		keepDirs = append(keepDirs, cfg.CreatedDirsForConnector(name)...)
 	}
 	for _, name := range previous {
 		if name = strings.TrimSpace(name); name == "" || containsFold(keep, name) || containsFold(failed, name) {
 			continue
 		}
-		dirs := append(cfg.SkillDirsForConnector(name), cfg.PluginDirsForConnector(name)...)
-		connector.RemoveWatcherCreatedDirsFor(cfg.DataDir, dirs, keepDirs)
+		connector.RemoveWatcherCreatedDirsFor(cfg.DataDir, cfg.CreatedDirsForConnector(name), keepDirs)
 		if registry == nil {
 			continue
 		}
@@ -9617,8 +9627,8 @@ func (s *Sidecar) runAPI(ctx context.Context) error {
 	}
 	api.SetConnectorRegistry(reg)
 	// Wire the Edge Connector fleet management API only when explicitly enabled.
-	fleetEnabled := s.currentConfig().Fleet.Enabled
-	if fleetEnabled {
+	fleetStartup := s.currentConfig()
+	if fleetStartup.Fleet.Enabled {
 		fleetMgr := fleetmanager.New(func(alert fleetmanager.Alert) {
 			// Stderr line for immediate local visibility (unchanged).
 			fmt.Fprintf(os.Stderr, "[fleet-alert] type=%s device=%d severity=%s: %s\n",
@@ -9789,15 +9799,14 @@ func (s *Sidecar) runAPI(ctx context.Context) error {
 			fmt.Fprintf(os.Stderr, "[sidecar] fleet MQTT bridge started (broker=%s)\n", s.currentConfig().Fleet.EffectiveMQTTBrokerURL())
 		}
 
-		fleetSettings := fleet.FleetSettings{
-			APIToken:          s.currentConfig().Fleet.ResolvedAPIToken(),
-			TenantTokens:      s.currentConfig().Fleet.ResolvedTenantTokens(),
-			AllowKeyOverHTTP:  s.currentConfig().Fleet.AllowKeyOverHTTP,
-			TrustProxyHeaders: s.currentConfig().Fleet.TrustProxyHeaders,
-		}
+		perUser := !managed.IsManagedEnterprise(fleetStartup.DeploymentMode) && !fleetStartup.Substrate.Enabled
 		fleetOpts := []fleet.APIOption{
 			fleet.WithPolicyService(policySvc),
-			fleet.WithFleetSettings(fleetSettings),
+			fleet.WithFleetSettings(fleet.FleetSettings{
+				APIToken:     fleetStartup.Fleet.ResolvedAPIToken(),
+				TenantTokens: fleetStartup.Fleet.ResolvedTenantTokens(),
+			}),
+			fleet.WithCredentialTransport(s.fleetCredentialTransportSource(ctx, perUser)),
 		}
 		if fleetBridge != nil {
 			fleetOpts = append(fleetOpts, fleet.WithMQTTBridge(fleetBridge))
@@ -9810,7 +9819,7 @@ func (s *Sidecar) runAPI(ctx context.Context) error {
 			fleetOpts = append(fleetOpts, fleet.WithDecommissionStore(deviceStore))
 		}
 		api.SetFleetAPI(fleet.NewAPI(ctx, fleetMgr, fleetCache, fleetOpts...))
-	} // end fleetEnabled
+	}
 	// Load scoped tokens that connector setup or the enterprise hook guardian
 	// previously minted. Failures are non-fatal: tokenAuth still accepts the
 	// master gateway bearer for legacy/manual installs, while scoped-token

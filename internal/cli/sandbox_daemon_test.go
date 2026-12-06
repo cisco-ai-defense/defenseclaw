@@ -34,8 +34,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/cliusage"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
@@ -301,7 +301,7 @@ func TestSandboxPreRunOnAManagedComputer(t *testing.T) {
 	if err := sandboxPreRun(list, nil); err != nil {
 		t.Fatalf("managed computer: %v", err)
 	}
-	if cfg == nil || cfg.DeploymentMode != "managed_enterprise" || !cfg.OpenShell.Enabled {
+	if cfg == nil || cfg.DeploymentMode != "managed_enterprise" || !cfg.Sandbox.Enabled {
 		t.Fatalf("managed cfg = %+v", cfg)
 	}
 	untrusted := errors.New("sandboxapi: the managed runtime descriptor is not trusted: owner")
@@ -761,7 +761,7 @@ func envValue(env []string, key string) string {
 
 // The managed gateway unit's stop sync dials the registration the account's
 // sandbox daemon registered its managed gateway under (the managed
-// openshell.gateway.name, the default name when unset or unread), not the
+// sandbox.openshell.gateway.name, the default name when unset or unread), not the
 // openshell CLI's active one, and notes an unsynced sandbox in the daemon's
 // own state directory, whose feed reads it (GAP-0380, GAP-2081).
 func TestManagedGatewayStopSyncsTheDaemonsRegistration(t *testing.T) {

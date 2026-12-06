@@ -3,10 +3,10 @@
 
 // Package workcount counts the costly steps of a hook call: full parses of
 // a large command, request argument decodes, whole-text lower-cased copies,
-// memo key builds and file lookups. Each counter is one atomic add where the
-// work is done. Cost tests assert bounds on these counts for one call, never
-// on wall-clock time, so a bound holds on any machine and under any load
-// (rel-1-0-10:GAP-0299).
+// memo key builds, file lookups and hook calls begun. Each counter is one
+// atomic add where the work is done. Cost tests assert bounds on these
+// counts for one call, never on wall-clock time, so a bound holds on any
+// machine and under any load (rel-1-0-10:GAP-0299).
 package workcount
 
 import "sync/atomic"
@@ -31,6 +31,9 @@ const (
 	WordLookup
 	// RegexRun is a rule regex run over a text of 64 KiB or more.
 	RegexRun
+	// HookCall is a hook call begun (hookpaths.HookCall): one decision is
+	// one call, whose file system answers its readings share.
+	HookCall
 	kinds
 )
 

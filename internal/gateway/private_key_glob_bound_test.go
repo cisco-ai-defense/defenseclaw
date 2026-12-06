@@ -292,3 +292,14 @@ func readHostRootCapped(limit int) {
 		}
 	}
 }
+
+// processCPUTime is the CPU time this process has used (user plus system),
+// or zero when it cannot be read.
+func processCPUTime() time.Duration {
+	cpu, err := processCPUTimeErr()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "process CPU time: %v\n", err)
+		return 0
+	}
+	return cpu
+}

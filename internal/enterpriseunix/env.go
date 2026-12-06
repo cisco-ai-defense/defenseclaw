@@ -32,6 +32,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/peercred"
+	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend/shirudo"
 )
 
 // CommandResult is the captured outcome of one external command.
@@ -214,6 +215,15 @@ type Env struct {
 	// LinuxFleetPythonCheck has the same test seam for the distro Python and
 	// PyYAML prerequisite of a Fleet-enabled managed Linux deployment.
 	LinuxFleetPythonCheck func() (string, error)
+
+	// ShirudoStatus reads `shirudo status --json` from the runtime binary.
+	// Nil runs it (only when enterprise.kernel.backend is shirudo); tests
+	// replace it.
+	ShirudoStatus func(ctx context.Context) (shirudo.Status, error)
+	// ShirudoPlanStale says why the installed shield build no longer
+	// describes this host (shirudo.PlanStale). Nil compares the installed
+	// rule table to the host; tests replace it.
+	ShirudoPlanStale func() []string
 
 	Now     func() time.Time
 	Geteuid func() int

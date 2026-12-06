@@ -159,11 +159,52 @@ indirect enum YAMLNode: Sendable {
 
     subscript(path: String) -> YAMLNode? {
         var node: YAMLNode = self
-        for key in path.split(separator: ".").map(String.init) {
+        for key in YAMLNode.documentPath(path, in: self).split(separator: ".").map(String.init) {
             guard case .mapping(let m) = node, let next = m[key] else { return nil }
             node = next
         }
         return node
+    }
+
+    /// The sandbox keys that config_version 10 holds under sandbox: (the rest
+    /// of the old openshell: block is under sandbox.openshell).
+    static let sandboxSharedKeys: Set<String> = [
+        "admin",
+        "approvals",
+        "egress",
+        "enabled",
+        "harnesses",
+        "ingress_port",
+        "llm",
+        "mcp",
+        "pack",
+        "pack_dir",
+        "profile",
+        "resources",
+        "vault",
+        "workdir",
+        "wrappers",
+        "yolo",
+    ]
+
+    /// path (a config_version 10 key) as the document spells it: a root
+    /// mapping that declares a config_version below 10 holds the sandbox keys
+    /// under openshell: and enterprise.openshell, the config_version 9 spelling (SandboxKeyV9 in
+    /// internal/config/sandbox_keys.go). Other paths and nodes are unchanged.
+    static func documentPath(_ path: String, in root: YAMLNode) -> String {
+        guard case .mapping(let m) = root, let version = m["config_version"]?.int, version < 10 else { return path }
+        if path == "enterprise.sandbox.openshell" || path.hasPrefix("enterprise.sandbox.openshell.") {
+            return "enterprise.openshell" + path.dropFirst("enterprise.sandbox.openshell".count)
+        }
+        if path == "sandbox.openshell" || path.hasPrefix("sandbox.openshell.") {
+            return "openshell" + path.dropFirst("sandbox.openshell".count)
+        }
+        if path.hasPrefix("sandbox.") {
+            let rest = path.dropFirst("sandbox.".count)
+            let head = rest.split(separator: ".", maxSplits: 1).first.map(String.init) ?? ""
+            if sandboxSharedKeys.contains(head) { return "openshell." + rest }
+        }
+        return path
     }
 
     var string: String? {

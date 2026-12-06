@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // kitgen renders the build context of a wave-1 actor image: the connector's
-// OpenShell harness overlay (internal/openshell/image, unchanged) as the
+// OpenShell harness overlay (internal/sandbox/openshell/image, unchanged) as the
 // first stage, and the actor kit layer (internal/substrate/kit) on top. The
 // template build (A9) does the same through the kit package; this tool is
 // for building and testing the images by hand.
@@ -22,8 +22,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/image"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/image"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/kit"
 )
 

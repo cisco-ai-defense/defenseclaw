@@ -46,6 +46,31 @@ func TestManagedUnitsMatchEmbeddedDefinitions(t *testing.T) {
 	}
 }
 
+func TestShirudoStatusUnitKeepsTheHelperSandboxSeparate(t *testing.T) {
+	service, err := systemdunits.ReadFile("defenseclaw-shirudo-status.service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(service)
+	for _, directive := range []string{
+		"NoNewPrivileges=true", "ProtectSystem=strict", "PrivateTmp=true",
+		"ProtectHome=true", "PrivateNetwork=true", "IPAddressDeny=any",
+		"TimeoutSec=20s", "ReadWritePaths=/var/lib/defenseclaw-sensor -/var/lib/shirudo/config-update",
+		"ExecStart=/opt/defenseclaw/bin/defenseclaw-sensor-helper --write-shirudo-status",
+	} {
+		if !strings.Contains(text, directive+"\n") {
+			t.Fatalf("status unit lacks %s", directive)
+		}
+	}
+	if strings.Contains(text, "SystemCallFilter=") || strings.Contains(text, "RestrictAddressFamilies=") {
+		t.Fatal("status unit would inherit seccomp and Shirudo would refuse its runtime")
+	}
+	timer, err := systemdunits.ReadFile("defenseclaw-shirudo-status.timer")
+	if err != nil || !strings.Contains(string(timer), "OnUnitActiveSec=30s\n") {
+		t.Fatalf("status timer: %v", err)
+	}
+}
+
 // Activation order: sensor helper, then the gateway sockets and gateway,
 // then the guardian and enumerator.
 func TestActivationStagesFollowDependencies(t *testing.T) {

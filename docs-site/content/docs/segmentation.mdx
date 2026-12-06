@@ -215,7 +215,10 @@ Hook settings and per-event limits: [Fail modes](/docs/reference/fail-modes).
 
 [Tetragon](https://tetragon.io) is an open-source eBPF agent you may already run. On a managed Linux computer, the root sensor helper reads its events over Tetragon's root-owned Unix socket. The per-user product never connects, because the socket grants control of kernel policy.
 
-| Mode (`enterprise.tetragon.mode`) | What it does |
+It works in four modes, set with `enterprise.kernel.mode`. `consume` is the
+default. Each mode adds to the one before it:
+
+| Mode | What it does |
 | --- | --- |
 | `off` | Uses `cn_proc` and `fanotify` |
 | `consume` (default) | Reads Tetragon's process events instead of `cn_proc`. No policy is loaded |

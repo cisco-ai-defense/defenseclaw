@@ -53,7 +53,7 @@ import (
 // sandboxrelay.VaultCaptureHeader, so the managed gateway answers and audits
 // the call as the capture it is. It runs only for sandbox hook calls of the
 // harnesses that run in a sandbox, and only when the ingress has a vault
-// (openshell.vault.auto_capture, on by default).
+// (sandbox.vault.auto_capture, on by default).
 
 const (
 	// maxVaultCaptureHeaderEntries bounds the relay header's entries.

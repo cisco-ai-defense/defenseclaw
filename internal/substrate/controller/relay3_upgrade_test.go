@@ -66,6 +66,14 @@ func TestAllowlistKeepsRunningActorsAndRefusesNewOnes(t *testing.T) {
 	if n := countMsg(r, controller.EventWarning, "keeps running on template eng-web/claude"); n != 1 {
 		t.Fatalf("warning rows for the running actor = %d", n)
 	}
+	// The warning says what this release does, and promises nothing
+	// about a later one.
+	if n := countMsg(r, controller.EventWarning, "it keeps its network, and new actors from the template are refused"); n != 1 {
+		t.Fatalf("warning rows that say the actor keeps its network = %d", n)
+	}
+	if n := countMsg(r, controller.EventWarning, "next release"); n != 0 {
+		t.Fatalf("warning rows that promise a later release = %d", n)
+	}
 	if n := countMsg(r, controller.EventTemplateAllowlist, "template eng-web/claude fails the actor allowlist"); n != 1 {
 		t.Fatalf("template alerts = %d", n)
 	}
@@ -122,8 +130,20 @@ func TestDoctorListsTemplatesFailingTheAllowlist(t *testing.T) {
 		t.Fatalf("templates = %+v %v", ts, err)
 	}
 	status, detail, fix := controller.AllowlistCheck(ts, nil)
-	if status != "warn" || !strings.Contains(detail, "eng-web/bad (container 0: command") || !strings.Contains(fix, "refused from the next release") {
+	if status != "warn" || !strings.Contains(detail, "eng-web/bad (container 0: command") {
 		t.Fatalf("doctor row %s %q %q", status, detail, fix)
+	}
+	for _, want := range []string{
+		"New actors from it are refused",
+		"For templates built before 1.0.10, actors already admitted keep running and keep their network",
+		"For templates built with 1.0.10 or later, including development builds, an edit that fails the allowlist also causes running actors to be refused and lose network access",
+	} {
+		if !strings.Contains(fix, want) {
+			t.Errorf("doctor fix %q is missing %q", fix, want)
+		}
+	}
+	if strings.Contains(fix, "next release") {
+		t.Errorf("doctor fix %q promises future behavior", fix)
 	}
 	if status, _, _ := controller.AllowlistCheck(nil, nil); status != "pass" {
 		t.Fatalf("no template: %s", status)

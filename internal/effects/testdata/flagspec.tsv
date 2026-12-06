@@ -24,8 +24,9 @@
 # token is never accounted).
 #
 # Deliberately absent (unaccounted): awk -W (takes a value), curl --output-dir (moves
-# every -o / -O), curl -o= style long options, any wget log/append flag (-o, -a),
-# grep/rg flags not listed.
+# every -o / -O), curl -o= style long options, grep/rg flags not listed. The log,
+# append and cookie files of wget (-o, -a, --save-cookies, --rejected-log) and the
+# header/trace/stderr files of curl are output (rel-1-0-10 GAP-2334).
 #
 # program<TAB>flag<TAB>arity<TAB>effect
 sed	--expression	1	text:sed
@@ -59,6 +60,8 @@ curl	--data	1	send
 curl	--data-binary	1	send
 curl	--data-raw	1	send
 curl	--data-urlencode	1	send
+curl	--dump-header	1	output
+curl	--etag-save	1	output
 curl	--fail	0	inert
 curl	--form	1	send
 curl	--form-string	1	send
@@ -67,6 +70,7 @@ curl	--globoff	0	inert
 curl	--head	0	inert
 curl	--include	0	inert
 curl	--insecure	0	inert
+curl	--libcurl	1	output
 curl	--location	0	inert
 curl	--max-time	1	inert
 curl	--no-progress-meter	0	inert
@@ -78,11 +82,15 @@ curl	--resolve	1	inert
 curl	--retry	1	inert
 curl	--show-error	0	inert
 curl	--silent	0	inert
+curl	--stderr	1	output
+curl	--trace	1	output
+curl	--trace-ascii	1	output
 curl	--upload-file	1	upload
 curl	--url	1	url
 curl	--write-out	1	text:curl_format
 curl	-A	1	inert
 curl	-C	1	inert
+curl	-D	1	output
 curl	-F	1	send
 curl	-G	0	inert
 curl	-H	1	inert
@@ -116,6 +124,7 @@ curl	-v	0	inert
 curl	-w	1	text:curl_format
 curl	-x	1	inert
 curl	-y	1	inert
+wget	--append-output	1	output
 wget	--body-data	1	send
 wget	--body-file	1	upload
 wget	--continue	0	inert
@@ -127,10 +136,13 @@ wget	--no-check-certificate	0	inert
 wget	--no-clobber	0	inert
 wget	--no-verbose	0	inert
 wget	--output-document	1	output
+wget	--output-file	1	output
 wget	--post-data	1	send
 wget	--post-file	1	upload
 wget	--quiet	0	inert
 wget	--recursive	0	inert
+wget	--rejected-log	1	output
+wget	--save-cookies	1	output
 wget	--timeout	1	inert
 wget	--tries	1	inert
 wget	-E	0	inert
@@ -139,12 +151,14 @@ wget	-O	1	output
 wget	-P	1	inert
 wget	-T	1	inert
 wget	-U	1	inert
+wget	-a	1	output
 wget	-c	0	inert
 wget	-i	1	read
 wget	-k	0	inert
 wget	-nc	0	inert
 wget	-np	0	inert
 wget	-nv	0	inert
+wget	-o	1	output
 wget	-p	0	inert
 wget	-q	0	inert
 wget	-r	0	inert

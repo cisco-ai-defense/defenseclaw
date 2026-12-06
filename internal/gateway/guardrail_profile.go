@@ -1505,9 +1505,9 @@ func (a *APIServer) decisionConfigFrom(ctx context.Context, base *config.Config)
 		return base
 	}
 	if resolved := a.resolvedProfile(ctx); resolved != nil && resolved.derived != nil {
-		return resolved.derived
+		return hermesProfileDecisionConfig(ctx, resolved.derived)
 	}
-	return base
+	return hermesProfileDecisionConfig(ctx, base)
 }
 
 // snapshotRulePackGenerationFor is snapshotRulePackGeneration for a request:
@@ -1939,7 +1939,9 @@ func (a *APIServer) serveGuardrailProfileResolve(w http.ResponseWriter, r *http.
 		}
 		sort.Strings(known)
 		known = slices.Compact(known)
-		a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("unknown connector %q; valid connectors: %s", connectorName, strings.Join(known, ", "))})
+		// The name is bounded: a long argument made the answer too long for
+		// the CLI to read, which then printed a bare 400 (GAP-2421).
+		a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("unknown connector %q; valid connectors: %s", truncatePendingHookText(connectorName, 64), strings.Join(known, ", "))})
 		return
 	}
 	out := map[string]any{

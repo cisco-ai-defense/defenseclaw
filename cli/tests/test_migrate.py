@@ -99,12 +99,12 @@ def test_current_config_is_a_no_op(data_dir: Path, recorded: list[str]) -> None:
 
 
 def test_config_from_a_newer_release_is_refused(data_dir: Path) -> None:
-    config = _write_config(data_dir, "config_version: 10\n")
+    config = _write_config(data_dir, "config_version: 11\n")
 
     with pytest.raises(ConfigTooNewError):
         migrate(str(data_dir), check=True)
 
-    assert config.read_text(encoding="utf-8") == "config_version: 10\n"
+    assert config.read_text(encoding="utf-8") == "config_version: 11\n"
 
 
 def test_v7_import_runs_only_steps_after_the_previous_version(data_dir: Path, recorded: list[str]) -> None:
@@ -220,6 +220,36 @@ def test_v8_update_check_preflight_uses_migrated_document(
 
     assert result.applied == ["config_version 8 → 9"]
     assert seen == [str(config)]
+
+
+def test_the_upgrade_preview_dry_runs_the_config_version_9_migration(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The upgrade check previews `config migrate --to 9 --dry-run`: an
+    upgrade leaves config.yaml on 9, so a --to 10 preview names sandbox
+    moves the upgrade never makes."""
+    from defenseclaw import config_inspect
+
+    seen: list[tuple[int, dict]] = []
+
+    def go_migrate(to: int):
+        def run(**kwargs) -> dict:
+            seen.append((to, kwargs))
+            return {"record": {"moved": [{"from": "update_check", "to": "update.check"}], "conflicts": []}}
+
+        return run
+
+    # migrate_config_v9 runs `defenseclaw-gateway config migrate --to 9`, migrate_config_v10 `--to 10`.
+    monkeypatch.setattr(config_inspect, "migrate_config_v9", go_migrate(9))
+    monkeypatch.setattr(config_inspect, "migrate_config_v10", go_migrate(10))
+    migrations._preview_config_v9("/data/config.yaml", "/staged/defenseclaw-gateway")
+
+    assert seen == [
+        (9, {"config_path": "/data/config.yaml", "dry_run": True, "gateway_binary": "/staged/defenseclaw-gateway"})
+    ]
+    out = capsys.readouterr().out
+    assert "config_version 9: 1 policy values move into config.yaml, 0 conflicts" in out
+    assert "config_version 10" not in out
 
 
 def test_failing_step_names_itself(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -766,11 +796,14 @@ def _legacy_overlay(data_dir: Path, payload: dict) -> Path:
 @pytest.mark.parametrize(
     ("config", "overlay", "pending"),
     [
-        ("config_version: 9\n", {"providers": [{"name": "acme-gw", "domains": ["alt.acme.test"]}]}, True),
-        ("config_version: 9\n", {"providers": [], "ollama_ports": [11500]}, True),
-        ("config_version: 9\n", {"_derived_from": "sha256:x", "providers": [{"name": "acme-gw"}]}, False),
-        ("config_version: 9\n", {"providers": [{"name": "acme-gw", "request_overrides": {"x": 1}}]}, False),
+        ("config_version: 10\n", {"providers": [{"name": "acme-gw", "domains": ["alt.acme.test"]}]}, True),
+        ("config_version: 10\n", {"providers": [], "ollama_ports": [11500]}, True),
+        ("config_version: 10\n", {"_derived_from": "sha256:x", "providers": [{"name": "acme-gw"}]}, False),
+        ("config_version: 10\n", {"providers": [{"name": "acme-gw", "request_overrides": {"x": 1}}]}, False),
         ("config_version: 9\ndeployment_mode: managed_enterprise\n", {"providers": [{"name": "acme-gw"}]}, False),
+        ("config_version: 10\n", {"providers": []}, False),
+        # An upgrade leaves a config_version 9 file on 9 and folds the overlay into it.
+        ("config_version: 9\n", {"providers": [{"name": "acme-gw", "domains": ["alt.acme.test"]}]}, True),
         ("config_version: 9\n", {"providers": []}, False),
     ],
 )
@@ -797,7 +830,7 @@ def test_the_fold_step_warns_and_changes_nothing_when_fields_disagree(
     monkeypatch.setattr(migrations, "_refresh_local_observability_bundle", lambda *_args: None)
     monkeypatch.setattr(migrations, "_refresh_guardrail_profiles", lambda *_args: None)
     monkeypatch.setattr(migrations, "_refresh_rego_policies", lambda *_args: None)
-    config = _write_config(data_dir, "config_version: 9\n")
+    config = _write_config(data_dir, "config_version: 10\n")
     overlay = _legacy_overlay(data_dir, {"providers": [{"name": "acme-gw", "base_url": "https://legacy.test"}]})
     refusal = (
         f"{overlay} was not folded into config.yaml: config.yaml and the file set different values for "
@@ -807,17 +840,21 @@ def test_the_fold_step_warns_and_changes_nothing_when_fields_disagree(
 
     def go_migrate(*, config_path: str, dry_run: bool = False, ack: bool = False, gateway_binary=None) -> dict:
         calls.append(config_path)
-        return {"migrated": False, "dry_run": False, "written": [], "record": {"from_version": 9},
+        return {"migrated": False, "dry_run": False, "written": [], "record": {"from_version": 10, "to_version": 10},
                 "providers_fold": {"overlay": str(overlay), "refused": refusal,
                                    "conflicts": [{"provider": "acme-gw", "fields": ["base_url"],
                                                   "in_use": {"base_url": "config.yaml"}}]}}
 
-    monkeypatch.setattr(config_inspect, "migrate_config_v9", go_migrate)
+    # The fold runs `config migrate --to 10`: `--to 9` on a config_version 10
+    # file is the move back to 9.
+    monkeypatch.setattr(config_inspect, "migrate_config_v10", go_migrate)
+    monkeypatch.setattr(config_inspect, "migrate_config_v9", lambda **_kwargs: pytest.fail("the fold ran --to 9"))
 
     result = migrate(str(data_dir))
 
     assert calls == [str(config)]
     assert result.applied == [migrations._PROVIDERS_FOLD_STEP_NAME]
+    assert config.read_text(encoding="utf-8") == "config_version: 10\n"
     out = capsys.readouterr().out
     assert "acme-gw (base_url: config.yaml's value is in use)" in out
     assert "Neither file was changed" in out
@@ -834,20 +871,23 @@ def test_the_fold_step_reports_the_providers_config_yaml_took(
     monkeypatch.setattr(migrations, "_refresh_local_observability_bundle", lambda *_args: None)
     monkeypatch.setattr(migrations, "_refresh_guardrail_profiles", lambda *_args: None)
     monkeypatch.setattr(migrations, "_refresh_rego_policies", lambda *_args: None)
-    _write_config(data_dir, "config_version: 9\n")
+    config = _write_config(data_dir, "config_version: 9\n")
     overlay = _legacy_overlay(data_dir, {"providers": [{"name": "acme-gw", "domains": ["alt.acme.test"]}]})
     retired = f"{overlay}.migrated-v9"
-    monkeypatch.setattr(
-        config_inspect,
-        "migrate_config_v9",
-        lambda **_kwargs: {"migrated": False, "dry_run": False, "written": [retired], "record": {"from_version": 9},
-                           "providers_fold": {"overlay": str(overlay), "folded": ["acme-gw"], "retired": retired,
-                                              "headers_after_fold": [{"provider": "openai",
-                                                                      "fields": ["extra_headers.X-Team"]}]}},
-    )
+
+    def go_migrate(**_kwargs) -> dict:
+        # `config migrate --to 9` on a config_version 9 file folds and moves nothing.
+        return {"migrated": False, "dry_run": False, "written": [retired], "record": {"from_version": 9},
+                "providers_fold": {"overlay": str(overlay), "folded": ["acme-gw"], "retired": retired,
+                                   "headers_after_fold": [{"provider": "openai", "fields": ["extra_headers.X-Team"]}]}}
+
+    monkeypatch.setattr(config_inspect, "migrate_config_v9", go_migrate)
+    monkeypatch.setattr(config_inspect, "migrate_config_v10", lambda **_kwargs: pytest.fail("the fold ran --to 10"))
 
     result = migrate(str(data_dir))
 
+    assert result.applied == [migrations._PROVIDERS_FOLD_STEP_NAME]
+    assert config.read_text(encoding="utf-8") == "config_version: 9\n"
     assert result.changed
     out = capsys.readouterr().out
     assert f"moved provider(s) acme-gw from {overlay} into config.yaml llm_providers.custom" in out
@@ -877,7 +917,10 @@ def test_migrate_puts_back_the_keys_a_downgrade_set_aside(data_dir: Path, monkey
 
     migrate(str(data_dir))
 
-    assert yaml.safe_load(config.read_text(encoding="utf-8"))["openshell"]["trusted_ca_bundle"] == "~/proxy-root-ca.pem"
+    # The upgrade leaves the config_version 9 file on 9: the key goes back under openshell:.
+    got = yaml.safe_load(config.read_text(encoding="utf-8"))
+    assert got["config_version"] == 9
+    assert got["openshell"]["trusted_ca_bundle"] == "~/proxy-root-ca.pem"
     assert not record.exists()
 
 
@@ -1112,6 +1155,78 @@ def test_one_refused_set_aside_key_does_not_hold_back_the_valid_ones(
     assert "defenseclaw config set openshell.trusted_ca_bundle relative.pem" in shown
     assert "Could not put back guardrail.effects_rules_tier" not in shown
     assert "Put back guardrail.effects_rules_tier" in shown and "Put back routing.min_confidence" in shown
+
+
+def test_a_refused_set_aside_key_stays_in_the_record_on_a_v10_config(
+    data_dir: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """A key set aside from a config_version 9 file is put back under its
+    config_version 10 name; refused, it stays in the record as it was held."""
+    import yaml
+
+    config = _write_config(data_dir, "config_version: 10\n")
+    record = _set_aside_record(
+        data_dir, {"guardrail.effects_rules_tier": "restricted", "openshell.trusted_ca_bundle": "relative.pem"}
+    )
+
+    migrations._restore_set_aside_keys(str(data_dir), str(config))
+
+    got = yaml.safe_load(config.read_text(encoding="utf-8"))
+    assert got["guardrail"]["effects_rules_tier"] == "restricted"
+    assert "trusted_ca_bundle" not in ((got.get("sandbox") or {}).get("openshell") or {})
+    assert json.loads(record.read_text(encoding="utf-8"))["keys"] == {"openshell.trusted_ca_bundle": "relative.pem"}
+    shown = " ".join((lambda c: c.out + c.err)(capsys.readouterr()).split())
+    assert "Could not put back sandbox.openshell.trusted_ca_bundle (" in shown
+
+
+@pytest.mark.parametrize("extra", ["", "deployment_mode: managed_enterprise\n"])
+def test_an_upgrade_leaves_a_v9_config_on_9(data_dir: Path, monkeypatch: pytest.MonkeyPatch, extra: str) -> None:
+    """config_version 10 only moves the sandbox keys, and releases before
+    1.0.12 read up to 9: an upgrade leaves a config_version 9 file on 9, so
+    the installer of an older release still takes it (a downgrade, or
+    another version after a rollback). The file is not rewritten."""
+    from defenseclaw import config_inspect
+
+    monkeypatch.delenv("DEFENSECLAW_DEPLOYMENT_MODE", raising=False)
+    monkeypatch.setattr(migrations, "_connector_roster_pending", lambda *_args: False)
+    for name in ("_refresh_local_observability_bundle", "_refresh_guardrail_profiles", "_refresh_rego_policies"):
+        monkeypatch.setattr(migrations, name, lambda *_args: None)
+    monkeypatch.setattr(config_inspect, "migrate_config_v10", lambda **_kwargs: pytest.fail("the upgrade ran --to 10"))
+    text = "config_version: 9\n" + extra + "openshell:\n  enabled: true\n  binary: /opt/openshell\n"
+    config = _write_config(data_dir, text)
+
+    checked = migrate(str(data_dir), check=True)
+    result = migrate(str(data_dir), from_version="1.0.11")
+
+    assert checked.applied == [] and checked.to_config_version == 9
+    assert result.applied == [] and result.to_config_version == 9 and not result.changed
+    assert config.read_text(encoding="utf-8") == text
+    assert 9 not in migrations.CONFIG_MIGRATIONS
+
+
+def test_a_v8_config_is_upgraded_to_9_not_10(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The 8 -> 9 step runs; nothing moves the file on to 10."""
+    from defenseclaw import config_inspect
+
+    monkeypatch.delenv("DEFENSECLAW_DEPLOYMENT_MODE", raising=False)
+    monkeypatch.setattr(migrations, "_connector_roster_pending", lambda *_args: False)
+    monkeypatch.setattr(config_inspect, "migrate_config_v10", lambda **_kwargs: pytest.fail("the upgrade ran --to 10"))
+    _write_config(data_dir, "config_version: 8\nobservability: {}\n")
+
+    result = migrate(str(data_dir), check=True)
+
+    assert result.applied == ["config_version 8 → 9"] and result.to_config_version == 9
+
+
+def test_a_v10_config_stays_on_10(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A file a fresh init or ``defenseclaw config migrate`` wrote as 10 is current."""
+    monkeypatch.delenv("DEFENSECLAW_DEPLOYMENT_MODE", raising=False)
+    monkeypatch.setattr(migrations, "_connector_roster_pending", lambda *_args: False)
+    _write_config(data_dir, "config_version: 10\n")
+
+    result = migrate(str(data_dir), check=True)
+
+    assert result.applied == [] and result.to_config_version == 10
 
 
 def _sealed_codex_lock(data_dir: Path, exe: Path, digest: str) -> None:

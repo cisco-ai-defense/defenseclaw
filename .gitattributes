@@ -23,12 +23,12 @@ internal/gatewaylog/schemas/*.json text eol=lf
 schemas/telemetry/v8/registry.yaml text eol=lf
 schemas/telemetry/v8/semconv.lock.yaml text eol=lf
 policies/sandbox/egress/*.yaml text eol=lf
-internal/openshell/profiles/testdata/** text eol=lf
+internal/sandbox/openshell/profiles/testdata/** text eol=lf
 # TestRenderGolden renders the embedded profile templates and compares the
 # result with the LF goldens above byte for byte; a CRLF checkout of the
 # templates (Windows Native CI, core.autocrlf=true) made every golden drift.
-internal/openshell/profiles/templates/** text eol=lf
-internal/openshell/policy/testdata/** text eol=lf
+internal/sandbox/openshell/profiles/templates/** text eol=lf
+internal/sandbox/openshell/policy/testdata/** text eol=lf
 # The signed Windows standalone module pins this exact compiler source by
 # SHA-256; Windows checkout newline conversion must not change its bytes.
 edge-connector/tools/policy_compiler.py text eol=lf
@@ -144,9 +144,9 @@ packaging/windows/DefenseClawEnterprise.psm1 text eol=lf
 # The sandbox golden texts are compared byte-for-byte; keep them LF on
 # Windows checkouts too.
 internal/config/testdata/*.golden text eol=lf
-internal/openshell/packs/testdata/*.golden text eol=lf
-internal/openshell/profiles/testdata/*.yaml text eol=lf
-internal/openshell/sandboxapi/testdata/*.golden text eol=lf
+internal/sandbox/packs/testdata/*.golden text eol=lf
+internal/sandbox/openshell/profiles/testdata/*.yaml text eol=lf
+internal/sandbox/sandboxapi/testdata/*.golden text eol=lf
 
 # enterprise bundle CLI goldens are compared byte-for-byte with the command
 # output (LF); keep them LF on Windows checkouts too.

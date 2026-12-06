@@ -118,6 +118,9 @@ const (
 	SourceCNProc EventSource = "cn_proc"
 	// SourceFanotify is a fanotify notification group.
 	SourceFanotify EventSource = "fanotify"
+	// SourceShirudo is a record of the DefenseClaw agent shield on a
+	// Shirudo-enforcing host, read from the Shirudo map export.
+	SourceShirudo EventSource = "shirudo"
 )
 
 // KernelOutcome is what a kernel policy did to the access an event reports.
@@ -304,6 +307,9 @@ type Coverage struct {
 const (
 	BackendTetragon = "tetragon"
 	BackendNative   = "native"
+	// BackendShirudo is a Shirudo-enforcing host (Preview): native process
+	// and file events plus the DefenseClaw agent shield's records.
+	BackendShirudo = "shirudo"
 )
 
 // Backend is what the managed Linux helper's Plane C process half runs on.

@@ -27,12 +27,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // SandboxController is the OpenShell sandbox manager behind the sandbox REST
-// API (/api/v1/sandbox/...). internal/openshell/manager implements it.
+// API (/api/v1/sandbox/...). internal/sandbox/openshell/manager implements it.
 // Errors are *sandboxapi.Error; anything else is reported as internal.
 type SandboxController interface {
 	Status(ctx context.Context) (*sandboxapi.Status, error)
@@ -53,6 +53,9 @@ type SandboxController interface {
 	// Destinations returns what the sandbox reached or tried to reach, by
 	// host and kind (model provider, shadow AI, ...).
 	Destinations(ctx context.Context, name string) (*sandboxapi.Destinations, error)
+	// RenderedPolicy is the backend-native policy one of this daemon's
+	// sandboxes runs with now (policy show --rendered).
+	RenderedPolicy(ctx context.Context, name string) (*sandboxapi.RenderedPolicy, error)
 	// ReportWorkspace records a copy-mode workspace step the CLI ran.
 	ReportWorkspace(ctx context.Context, name string, report sandboxapi.WorkspaceReport) error
 	// ReportDisk names in the feed a filling MicroVM disk a session found.
@@ -134,6 +137,9 @@ func (a *APIServer) sandboxAPIHandler() http.Handler {
 	mux.HandleFunc("POST "+sandboxapi.PathSandboxes, a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
 		var req sandboxapi.CreateRequest
 		if err := decodeSandboxBody(r, &req, false); err != nil {
+			return nil, err
+		}
+		if err := a.checkSandboxBackend(req.Backend); err != nil {
 			return nil, err
 		}
 		return c.Create(ctx, req)
@@ -258,8 +264,23 @@ func (a *APIServer) sandboxAPIHandler() http.Handler {
 		}
 		return c.PolicyDecision(ctx, req)
 	}))
+	mux.HandleFunc("GET "+sandboxapi.PathPolicyRendered, a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
+		name := strings.TrimSpace(r.URL.Query().Get("name"))
+		if name == "" {
+			return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "name the sandbox: ?name=<sandbox>")
+		}
+		return c.RenderedPolicy(ctx, name)
+	}))
 	mux.HandleFunc("GET "+sandboxapi.PathPolicyExplain, a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
-		return c.Explain(ctx, sandboxapi.ParseExplainQuery(r.URL.Query()))
+		req := sandboxapi.ParseExplainQuery(r.URL.Query())
+		if err := a.checkSandboxBackend(req.Backend); err != nil {
+			return nil, err
+		}
+		ex, err := c.Explain(ctx, req)
+		if ex != nil && ex.Backend == "" {
+			ex.Backend = a.configuredSandboxBackend()
+		}
+		return ex, err
 	}))
 	mux.HandleFunc("POST "+sandboxapi.PathPolicyTest, a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
 		var req sandboxapi.PolicyTestRequest
@@ -271,7 +292,7 @@ func (a *APIServer) sandboxAPIHandler() http.Handler {
 	mux.HandleFunc("POST "+sandboxapi.PathReady, a.handleSandboxReady)
 	mux.HandleFunc("GET "+sandboxapi.PathActivity, a.handleSandboxActivity)
 	mux.HandleFunc(sandboxapi.PathPrefix, func(w http.ResponseWriter, r *http.Request) {
-		writeSandboxError(w, sandboxapi.Errorf(sandboxapi.CodeNotFound, "no sandbox API route %s %s", r.Method, r.URL.Path))
+		writeSandboxError(w, sandboxapi.Errorf(sandboxapi.CodeNotFound, sandboxapi.RouteMissingPrefix+"%s %s", r.Method, r.URL.Path))
 	})
 	return mux
 }
@@ -295,7 +316,7 @@ func (a *APIServer) sandboxCall(fn func(context.Context, SandboxController, *htt
 }
 
 func (a *APIServer) sandboxDisabledError() *sandboxapi.Error {
-	if cfg := a.runtimeConfigSnapshot(); cfg != nil && cfg.OpenShell.Enabled {
+	if cfg := a.runtimeConfigSnapshot(); cfg != nil && cfg.Sandbox.Enabled {
 		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "the sandbox subsystem is not running; see `defenseclaw sandbox doctor`")
 	}
 	st := sandboxapi.Status{GatewayElsewhere: sandboxGatewayElsewhere()}
@@ -328,11 +349,12 @@ func (a *APIServer) handleSandboxStatus(w http.ResponseWriter, r *http.Request) 
 		cfg := a.runtimeConfigSnapshot()
 		st := &sandboxapi.Status{Reason: a.sandboxDisabledError().Message}
 		if cfg != nil {
-			st.Enabled = cfg.OpenShell.Enabled
+			st.Enabled = cfg.Sandbox.Enabled
 		}
 		if !st.Enabled {
 			st.GatewayElsewhere = sandboxGatewayElsewhere()
 		}
+		a.stampSandboxBackends(st)
 		st.IngressAddr = a.SandboxIngressAddr()
 		st.DaemonUID = daemonUID()
 		a.writeJSON(w, http.StatusOK, st)
@@ -348,6 +370,7 @@ func (a *APIServer) writeSandboxStatus(w http.ResponseWriter, st *sandboxapi.Sta
 		writeSandboxError(w, err)
 		return
 	}
+	a.stampSandboxBackends(st)
 	st.DaemonUID = daemonUID()
 	st.DockerGroupMissing = openshell.DockerGroupMissingInProcess()
 	a.writeJSON(w, http.StatusOK, st)
@@ -371,6 +394,10 @@ func (a *APIServer) handleSandboxReady(w http.ResponseWriter, r *http.Request) {
 	}
 	var req sandboxapi.ReadyRequest
 	if err := decodeSandboxBody(r, &req, true); err != nil {
+		writeSandboxError(w, err)
+		return
+	}
+	if err := a.checkSandboxBackend(req.Backend); err != nil {
 		writeSandboxError(w, err)
 		return
 	}

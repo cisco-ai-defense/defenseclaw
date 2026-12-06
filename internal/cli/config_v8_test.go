@@ -392,7 +392,7 @@ func TestConfigV8BlankProfileSelectorNamesThePathOnce(t *testing.T) {
 
 // GAP-0553: a standalone config whose default OpenShell gateway port collides
 // with gateway.api_port was refused only as "configuration could not be
-// compiled safely" at "$". It names enterprise.openshell.gateway_port and the
+// compiled safely" at "$". It names enterprise.sandbox.openshell.gateway_port and the
 // port it collides with, and the same file with the managed API port validates.
 func TestConfigV8ValidateNamesTheOpenShellPortCollision(t *testing.T) {
 	validate := func(apiPort int) (configV8WireFailure, error) {

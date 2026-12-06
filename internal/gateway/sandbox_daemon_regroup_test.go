@@ -42,7 +42,7 @@ func TestDaemonRegistrationTakesTheRematchedProfile(t *testing.T) {
 		UpdatedAt: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
-	floor := config.OpenShellAdminConfig{}
+	floor := config.SandboxAdminConfig{}
 	if !regs.applyLive("dc-a", sandboxrelay.CurrentPolicy{V: 1, Digest: "sha256:new", Profile: "contractors", Floor: &floor}) {
 		t.Fatal("the re-matched answer changed nothing")
 	}

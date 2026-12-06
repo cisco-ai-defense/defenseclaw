@@ -339,7 +339,7 @@ func (e *Engine) RecordNative(rec Record) (out Record, ok bool) {
 		rec.Outcome = "completed"
 	}
 	reported := rec.Cost.ReportedUSD
-	rec.Cost = s.price(rec.Facts, rec.Status, rec.Usage, reported)
+	rec.Cost = s.price(rec.Facts, rec.Status, &rec.Usage, reported)
 	s.bound(&rec)
 	switch e.rc.native(e, rec) {
 	case nativeMatched:
@@ -483,9 +483,9 @@ func (c *call) build(err error) Record {
 		c.streamUse = c.parser.Usage()
 	}
 	u := c.pickUsage()
-	rec.Usage = u
 	rec.openingUsage = (c.given == nil || c.given.Has == 0) && c.parser.Opening()
-	rec.Cost = c.s.price(c.f, c.status, u, nil)
+	rec.Cost = c.s.price(c.f, c.status, &u, nil)
+	rec.Usage = u
 	rec.Cost.BaselineUSD = c.s.baseline(c.f, u, rec.Cost)
 	c.s.bound(&rec)
 	return rec
@@ -507,8 +507,10 @@ func (c *call) pickUsage() Usage {
 }
 
 // price prices one call with the snapshot table. reported is a per-call cost
-// the agent or provider reported; it is never a running total.
-func (s *snapshot) price(f CallFacts, status int, u Usage, reported *float64) Cost {
+// the agent or provider reported; it is never a running total. A call priced
+// at its row's long-context tier gets the long_context reason on u unless a
+// billing feature the table cannot price already names one.
+func (s *snapshot) price(f CallFacts, status int, u *Usage, reported *float64) Cost {
 	if !s.cost {
 		return Resolve(s.table, nil, "", reported, s.keepRep, u.Partial)
 	}
@@ -519,12 +521,22 @@ func (s *snapshot) price(f CallFacts, status int, u Usage, reported *float64) Co
 		return Resolve(s.table, nil, "", reported, s.keepRep, "")
 	}
 	provider, model := f.SelectedProvider, f.SelectedModel
-	if usd, key, ok := s.table.Compute(provider, model, u); ok {
-		return Resolve(s.table, &usd, key, reported, s.keepRep, u.Partial)
+	priced := func(m string) (Cost, bool) {
+		usd, key, tier, ok := s.table.ComputeTier(provider, m, *u)
+		if !ok {
+			return Cost{}, false
+		}
+		if u.Partial == "" {
+			u.Partial = tier
+		}
+		return Resolve(s.table, &usd, key, reported, s.keepRep, u.Partial), true
+	}
+	if c, ok := priced(model); ok {
+		return c
 	}
 	if u.ResponseModel != "" && u.ResponseModel != model {
-		if usd, key, ok := s.table.Compute(provider, u.ResponseModel, u); ok {
-			return Resolve(s.table, &usd, key, reported, s.keepRep, u.Partial)
+		if c, ok := priced(u.ResponseModel); ok {
+			return c
 		}
 	}
 	return Resolve(s.table, nil, "", reported, s.keepRep, u.Partial)

@@ -20,6 +20,7 @@
 package attach
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -389,18 +390,17 @@ func newAttacher(ctx context.Context, o Options) (*attacher, error) {
 		return nil, err
 	}
 	a := &attacher{link: l, stop: make(chan struct{})}
-	a.term = newTerminal(o.In, o.Out)
-	a.term.enableVT()
+	a.term, a.hub = openKeyboard(o.In, o.Out)
 	a.mode = TransportWebSocket
 	if o.Transport == TransportLongPoll {
 		a.mode = TransportLongPoll
 	}
 	a.scr = newScreen(o.Out, a.currentSize)
+	a.scr.host = a.term.host
 	a.size = o.InitialSize
 	if sz, ok := a.term.size(); ok {
 		a.size = sz
 	}
-	a.hub = newInputHub(o.In, a.term.guard)
 	if o.Asks != nil && !o.NoAsks && a.term.tty {
 		// The last row is the launcher's: the agent is told about one row
 		// less and cannot draw there (GAP-0100).
@@ -688,17 +688,16 @@ func (a *attacher) drainInput(ctx context.Context) (context.Context, func(), con
 			case <-a.hub.eof:
 				return
 			case b := <-a.hub.ch:
-				for i, c := range b {
-					switch c {
-					case relay.DetachKey:
-						a.outage.addTyped(b[:i], a.o.Now())
-						cancel(errOutageDetach)
-						return
-					case 0x03:
-						a.outage.addTyped(b[:i], a.o.Now())
-						cancel(errOutageStop)
-						return
-					}
+				d, c := bytes.IndexByte(b, relay.DetachKey), ctrlCAt(b)
+				switch {
+				case d >= 0 && (c < 0 || d < c):
+					a.outage.addTyped(b[:d], a.o.Now())
+					cancel(errOutageDetach)
+					return
+				case c >= 0:
+					a.outage.addTyped(b[:c], a.o.Now())
+					cancel(errOutageStop)
+					return
 				}
 				a.outage.addTyped(b, a.o.Now())
 				if a.errTTY || !noted {
@@ -838,6 +837,7 @@ func (a *attacher) once(ctx context.Context) (relay.AttachResult, bool, error) {
 		OnControl: func(c relay.Control) {
 			if c.Type == relay.CtlHello {
 				connected.Store(true)
+				a.term.hold()
 				a.noteWarning(c.Warning)
 				a.helloAt.Store(a.o.Now().UnixNano())
 				a.resumeHello(resume, prevSent, c.Received)
@@ -859,7 +859,7 @@ func (a *attacher) once(ctx context.Context) (relay.AttachResult, bool, error) {
 		},
 		OnUnsent: func(b []byte) { a.outage.addUnsent(b, a.o.Now()) },
 	}
-	if err := a.term.raw(); err != nil {
+	if err := a.term.startReading(a.hub); err != nil {
 		return relay.AttachResult{}, false, &fatalError{fmt.Errorf("could not switch the terminal to raw mode: %w", err)}
 	}
 	defer a.term.restore()

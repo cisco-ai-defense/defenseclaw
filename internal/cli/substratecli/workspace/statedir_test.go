@@ -26,7 +26,7 @@ import (
 	"strings"
 	"testing"
 
-	osw "github.com/defenseclaw/defenseclaw/internal/openshell/workspace"
+	osw "github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 )
 
 var stateDirName = regexp.MustCompile(`^\.dc-state-[a-z0-9-]+-[0-9a-f]{8}$`)

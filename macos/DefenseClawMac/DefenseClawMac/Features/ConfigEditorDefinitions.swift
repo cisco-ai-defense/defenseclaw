@@ -77,7 +77,8 @@ enum ConfigRestartPolicy {
         "gateway", "guardrail.host", "guardrail.port", "guardrail.enabled", "guardrail.connector",
         "guardrail.scanner_mode", "guardrail.retain_judge_bodies", "guardrail.hook_self_heal", "guardrail.protected_files",
         "guardrail.hook_self_heal_debounce_ms", "claw", "agent", "routing", "plugin_dir",
-        "deployment_mode", "enterprise.profile", "enterprise.network", "enterprise.openshell",
+        "deployment_mode", "enterprise.profile", "enterprise.network", "enterprise.openshell", "enterprise.sandbox",
+        "sandbox.backend",
         "environment", "tenant_id", "workspace_id", "discovery_source",
         "fleet.mqtt_broker_url", "fleet.mqtt_require_tls", "fleet.ota_key_env", "fleet.emergency_key_env",
         "fleet.device_key_env", "fleet.mqtt_user_env", "fleet.mqtt_pass_env", "fleet.enabled",
@@ -168,17 +169,17 @@ enum ConfigFieldValidation {
             guard let number = Int(value) else {
                 return Result(severity: "error", message: "expected an integer")
             }
-            // openshell ingress/egress ports: 0 derives them from gateway.api_port.
-            let derivable = ["openshell.ingress_port", "openshell.egress_port"].contains(field.key)
+            // sandbox ingress/egress ports: 0 derives them from gateway.api_port.
+            let derivable = ["sandbox.ingress_port", "sandbox.openshell.egress_port"].contains(field.key)
             if field.key.contains("port"), !(1...65535).contains(number), !(derivable && number == 0) {
                 return Result(severity: "error", message: derivable
                     ? "port must be 0 (derived) or between 1 and 65535"
                     : "port must be between 1 and 65535")
             }
-            if field.key.hasPrefix("openshell."), number < 0 {
+            if field.key.hasPrefix("sandbox."), number < 0 {
                 return Result(severity: "error", message: "value must be zero or greater")
             }
-            if (field.key.hasPrefix("openshell.") || ["timeout", "interval", "retries", "max_"].contains(where: field.key.contains)), number < 0 {
+            if (field.key.hasPrefix("sandbox.") || ["timeout", "interval", "retries", "max_"].contains(where: field.key.contains)), number < 0 {
                 return Result(severity: "error", message: "value must be zero or greater")
             }
         }
@@ -285,12 +286,12 @@ enum ConfigEditorCatalog {
         ]
     }
 
-    /// The `openshell:` keys (OpenShell 0.1 sandboxes), a port of the TUI's
+    /// The `sandbox:` keys (OpenShell 0.1 sandboxes), a port of the TUI's
     /// `_openshell_section`. Pack-governed keys offer "(inherit)"; keys an
-    /// administrator constrains (openshell.admin) are read-only with the
+    /// administrator constrains (sandbox.admin) are read-only with the
     /// reason, and every key is in managed_enterprise.
     static func openShellSection(config: YAMLNode?) -> ConfigEditorSection {
-        let admin = config?["openshell.admin"]?.mapping ?? [:]
+        let admin = config?["sandbox.admin"]?.mapping ?? [:]
         var adminValues: [String: Any] = [:]
         for (key, node) in admin {
             switch node {
@@ -307,72 +308,72 @@ enum ConfigEditorCatalog {
         let inheritBool = ["", "true", "false"]
 
         var fields: [ConfigEditorField] = [
-            .init(label: "Enabled", key: "openshell.enabled", kind: .bool,
+            .init(label: "Enabled", key: "sandbox.enabled", kind: .bool,
                   hint: "Sandbox listeners and API on the daemon (sandbox setup turns it on)."),
-            .init(label: "OpenShell Binary", key: "openshell.binary", hint: "The upstream openshell CLI."),
-            .init(label: "Gateway Name", key: "openshell.gateway.name",
+            .init(label: "OpenShell Binary", key: "sandbox.openshell.binary", hint: "The upstream openshell CLI."),
+            .init(label: "Gateway Name", key: "sandbox.openshell.gateway.name",
                   hint: "OpenShell gateway registration; empty uses the active one."),
-            .init(label: "Gateway Workspace", key: "openshell.gateway.workspace", hint: "OpenShell workspace; empty is default."),
-            .init(label: "Ingress Port", key: "openshell.ingress_port", kind: .int, hint: "Sandbox hook ingress; 0 is api_port+1."),
-            .init(label: "Egress Port", key: "openshell.egress_port", kind: .int, hint: "DefenseClaw egress proxy; 0 is api_port+2."),
-            .init(label: "Pack", key: "openshell.pack", hint: "Policy pack: open, balanced, strict, a custom pack, or a path."),
-            .init(label: "Pack Dir", key: "openshell.pack_dir", hint: "Custom packs as <name>/pack.yaml."),
-            .init(label: "Profile", key: "openshell.profile", kind: .choice, options: [""] + Array(profiles[floor...]),
+            .init(label: "Gateway Workspace", key: "sandbox.openshell.gateway.workspace", hint: "OpenShell workspace; empty is default."),
+            .init(label: "Ingress Port", key: "sandbox.ingress_port", kind: .int, hint: "Sandbox hook ingress; 0 is api_port+1."),
+            .init(label: "Egress Port", key: "sandbox.openshell.egress_port", kind: .int, hint: "DefenseClaw egress proxy; 0 is api_port+2."),
+            .init(label: "Pack", key: "sandbox.pack", hint: "Policy pack: open, balanced, strict, a custom pack, or a path."),
+            .init(label: "Pack Dir", key: "sandbox.pack_dir", hint: "Custom packs as <name>/pack.yaml."),
+            .init(label: "Profile", key: "sandbox.profile", kind: .choice, options: [""] + Array(profiles[floor...]),
                   hint: "Network profile; (inherit) takes the pack's."
                       + (minProfile.isEmpty ? "" : " Your organization requires at least \(minProfile).")),
-            .init(label: "Skip-permissions (yolo)", key: "openshell.yolo", kind: .choice, options: inheritBool,
+            .init(label: "Skip-permissions (yolo)", key: "sandbox.yolo", kind: .choice, options: inheritBool,
                   hint: "--dangerously-skip-permissions by default."),
-            .init(label: "Model Credential", key: "openshell.llm", kind: .choice,
+            .init(label: "Model Credential", key: "sandbox.llm", kind: .choice,
                   options: ["auto", "none", "anthropic", "claude-oauth", "openai", "bedrock", "gemini"],
                   hint: "What a run shares (sandbox run --llm; the wrappers, TUI and app too). auto: the first key found, Bedrock last."),
-            .init(label: "Keep Headless Sandboxes", key: "openshell.keep_headless", kind: .bool,
+            .init(label: "Keep Headless Sandboxes", key: "sandbox.openshell.keep_headless", kind: .bool,
                   hint: "Keep a --prompt run's sandbox (sandbox run --keep); off deletes it when nothing is left to bring back or undo."),
-            .init(label: "Workdir Mode", key: "openshell.workdir.mode", kind: .choice, options: ["", "mount", "copy"],
+            .init(label: "Workdir Mode", key: "sandbox.workdir.mode", kind: .choice, options: ["", "mount", "copy"],
                   hint: "mount: live folder (Docker driver); copy: untrusted repos, and every run on a MicroVM (vm) gateway."),
-            .init(label: "Secret Masks", key: "openshell.workdir.masks", hint: "Extra secret-file globs, comma-separated."),
-            .init(label: "Unmask", key: "openshell.workdir.unmask", hint: "Masked paths to share, comma-separated."),
-            .init(label: "Max Upload MB", key: "openshell.workdir.max_upload_mb", kind: .int, hint: "Copy-mode upload cap; 0 inherits."),
-            .init(label: "Git Depth", key: "openshell.workdir.git_depth", kind: .int, hint: "Copy-mode history depth."),
-            .init(label: "On Exit", key: "openshell.workdir.on_exit", kind: .choice, options: ["ask", "keep", "undo"],
+            .init(label: "Secret Masks", key: "sandbox.workdir.masks", hint: "Extra secret-file globs, comma-separated."),
+            .init(label: "Unmask", key: "sandbox.workdir.unmask", hint: "Masked paths to share, comma-separated."),
+            .init(label: "Max Upload MB", key: "sandbox.workdir.max_upload_mb", kind: .int, hint: "Copy-mode upload cap; 0 inherits."),
+            .init(label: "Git Depth", key: "sandbox.workdir.git_depth", kind: .int, hint: "Copy-mode history depth."),
+            .init(label: "On Exit", key: "sandbox.workdir.on_exit", kind: .choice, options: ["ask", "keep", "undo"],
                   hint: "End-of-session default."),
-            .init(label: "Undo Restores Ignored Dirs", key: "openshell.workdir.undo_ignored.enabled", kind: .bool,
+            .init(label: "Undo Restores Ignored Dirs", key: "sandbox.workdir.undo_ignored.enabled", kind: .bool,
                   hint: "Keep a copy of node_modules/.venv with each undo point so undo restores them (Linux mount mode; not on a Mac)."),
-            .init(label: "Undo Ignored Max MB", key: "openshell.workdir.undo_ignored.max_mb", kind: .int,
+            .init(label: "Undo Ignored Max MB", key: "sandbox.workdir.undo_ignored.max_mb", kind: .int,
                   hint: "Cap on one undo point's copies; a directory past it is only reported. 0 is 500."),
-            .init(label: "Undo Ignored Dirs", key: "openshell.workdir.undo_ignored.dirs",
+            .init(label: "Undo Ignored Dirs", key: "sandbox.workdir.undo_ignored.dirs",
                   hint: "Directory names kept at any depth, comma-separated; empty is node_modules, .venv, venv."),
-            .init(label: "Egress Block", key: "openshell.egress.block", hint: "Blocked hosts, comma-separated."),
-            .init(label: "Egress Allow", key: "openshell.egress.allow", hint: "Allowlist for balanced/strict, comma-separated."),
-            .init(label: "Egress Unblocked", key: "openshell.egress.unblocked",
+            .init(label: "Egress Block", key: "sandbox.egress.block", hint: "Blocked hosts, comma-separated."),
+            .init(label: "Egress Allow", key: "sandbox.egress.allow", hint: "Allowlist for balanced/strict, comma-separated."),
+            .init(label: "Egress Unblocked", key: "sandbox.egress.unblocked",
                   hint: "'Always' unblocks the daemon wrote, comma-separated."),
-            .init(label: "Egress Ports", key: "openshell.egress.ports", hint: "Proxy ports, comma-separated; empty inherits."),
-            .init(label: "Large Upload MB", key: "openshell.egress.large_upload_mb", kind: .int,
+            .init(label: "Egress Ports", key: "sandbox.egress.ports", hint: "Proxy ports, comma-separated; empty inherits."),
+            .init(label: "Large Upload MB", key: "sandbox.egress.large_upload_mb", kind: .int,
                   hint: "First-seen-host upload alert; 0 inherits."),
-            .init(label: "Block Large Uploads", key: "openshell.egress.block_large_uploads", kind: .bool,
+            .init(label: "Block Large Uploads", key: "sandbox.egress.block_large_uploads", kind: .bool,
                   hint: "Also cut that upload and refuse the host until it is unblocked; off follows the pack."),
-            .init(label: "Blocklist Feed", key: "openshell.egress.feed", kind: .choice, options: ["", "builtin", "none"],
+            .init(label: "Blocklist Feed", key: "sandbox.egress.feed", kind: .choice, options: ["", "builtin", "none"],
                   hint: "The pack's feeds unless set."),
-            .init(label: "Base Image", key: "openshell.image.base", hint: "Overlay base image; empty is the pinned NVIDIA base."),
-            .init(label: "Trusted CA Bundle", key: "openshell.trusted_ca_bundle",
+            .init(label: "Base Image", key: "sandbox.openshell.image.base", hint: "Overlay base image; empty is the pinned NVIDIA base."),
+            .init(label: "Trusted CA Bundle", key: "sandbox.openshell.trusted_ca_bundle",
                   hint: "PEM file of your TLS-inspecting proxy's root CA (absolute or ~/); images are rebuilt to trust it."),
-            .init(label: "Approval Debounce ms", key: "openshell.approvals.debounce_ms", kind: .int,
+            .init(label: "Approval Debounce ms", key: "sandbox.approvals.debounce_ms", kind: .int,
                   hint: "Batch approvals until hooks are quiet."),
-            .init(label: "Agent Proposals", key: "openshell.approvals.agent_proposals", kind: .choice, options: inheritBool,
+            .init(label: "Agent Proposals", key: "sandbox.approvals.agent_proposals", kind: .choice, options: inheritBool,
                   hint: "Let the agent propose rules (default on)."),
-            .init(label: "CPU", key: "openshell.resources.cpu", hint: "Per-sandbox CPU, for example 2 or 500m."),
-            .init(label: "Memory", key: "openshell.resources.memory", hint: "Per-sandbox memory, for example 4Gi."),
-            .init(label: "Harnesses", key: "openshell.harnesses", hint: "claudecode, codex (feeds the policy connectors)."),
-            .init(label: "Shell Wrappers", key: "openshell.wrappers", kind: .header,
+            .init(label: "CPU", key: "sandbox.resources.cpu", hint: "Per-sandbox CPU, for example 2 or 500m."),
+            .init(label: "Memory", key: "sandbox.resources.memory", hint: "Per-sandbox memory, for example 4Gi."),
+            .init(label: "Harnesses", key: "sandbox.harnesses", hint: "claudecode, codex (feeds the policy connectors)."),
+            .init(label: "Shell Wrappers", key: "sandbox.wrappers", kind: .header,
                   headerValue: "Change with: defenseclaw sandbox enable|disable <harness>"),
-            .init(label: "MCP Import", key: "openshell.mcp.import", kind: .choice, options: inheritBool,
+            .init(label: "MCP Import", key: "sandbox.mcp.import", kind: .choice, options: inheritBool,
                   hint: "Bring the harness's MCP servers along."),
-            .init(label: "MCP Host Ports", key: "openshell.mcp.host_ports",
+            .init(label: "MCP Host Ports", key: "sandbox.mcp.host_ports",
                   hint: "Localhost ports opened for host MCP servers, comma-separated."),
-            .init(label: "Upstream Telemetry", key: "openshell.upstream_telemetry", kind: .bool,
+            .init(label: "Upstream Telemetry", key: "sandbox.openshell.upstream_telemetry", kind: .bool,
                   hint: "Keep OpenShell's anonymous usage telemetry."),
-            .init(label: "Token Delivery", key: "openshell.token_delivery", kind: .choice, options: ["provider", "env"],
+            .init(label: "Token Delivery", key: "sandbox.openshell.token_delivery", kind: .choice, options: ["provider", "env"],
                   hint: "How the sandbox token reaches hooks."),
-            .init(label: "Organization Policy", key: "openshell.admin", kind: .header,
+            .init(label: "Organization Policy", key: "sandbox.admin", kind: .header,
                   headerValue: managed ? "Administrator-owned (managed_enterprise)" : "Edit config.yaml directly"),
         ]
         let locks = SandboxAdminLocks.locks(admin: adminValues, managed: managed, keys: fields.map(\.key))

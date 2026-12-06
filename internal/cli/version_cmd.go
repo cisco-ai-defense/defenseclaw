@@ -24,6 +24,9 @@ var versionCmd = &cobra.Command{
 	Short: "Print the version",
 	Long:  "Print the version, commit and build date, as --version does.",
 	Args:  cobra.NoArgs,
+	// It reads no configuration, so a managed computer, which has no per-user
+	// configuration, still prints the version (GAP-2455).
+	Annotations: map[string]string{"defenseclaw.skip-daemon-bootstrap": "true"},
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		root := cmd.Root()
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s version %s (commit=%s, built=%s)\n",

@@ -39,7 +39,7 @@ Several things in DefenseClaw are called a policy. This table separates them.
 
 | Term | What it is | Set it with |
 | --- | --- | --- |
-| **Rule pack** | The guardrail's rules, judge prompts and suppressions, plus default block and alert levels. Ships as `default`, `strict` and `permissive`. The `default` pack enables 283 local rules. Regexes compile during [rule-pack validation](/docs/guardrail/rules#validate-a-pack); an invalid expression rejects the complete candidate. | `defenseclaw guardrail use-pack` ([Packs and rules](/docs/guardrail/rules)) |
+| **Rule pack** | The guardrail's rules, judge prompts and suppressions, plus default block and alert levels. Ships as `default`, `strict` and `permissive`. The `default` pack enables 288 local rules. Regexes compile during [rule-pack validation](/docs/guardrail/rules#validate-a-pack); an invalid expression rejects the complete candidate. | `defenseclaw guardrail use-pack` ([Packs and rules](/docs/guardrail/rules)) |
 | **Admission preset** | What happens to a skill, MCP server or plugin at install time, by scan severity. Also named `default`, `strict` and `permissive`, but separate from the rule pack. | `defenseclaw policy activate` ([Admission](/docs/scanning/admission)) |
 | **Levels** | `block_at` and `alert_at`: the lowest severity that blocks and the lowest that alerts. | `defenseclaw guardrail block-at`, `alert-at` ([Block and alert levels](/docs/guardrail/thresholds)) |
 | **Mode** | `observe` records findings and enforces none, except the `strict` pack's [self-protection rule](/docs/guardrail/setup#modes). `action` enforces them. | `defenseclaw guardrail mode` ([Set up and modes](/docs/guardrail/setup#modes)) |

@@ -74,7 +74,7 @@ from defenseclaw import (
 from defenseclaw.audit_actions import ACTION_DOCTOR
 from defenseclaw.audit_time_order import audit_time_order
 from defenseclaw.cause_text import single_line
-from defenseclaw.config import gateway_home_for_data_dir, gateway_pid_path
+from defenseclaw.config import _OPENAI_COMPATIBLE_PROVIDERS, gateway_home_for_data_dir, gateway_pid_path
 from defenseclaw.connector_contracts import (
     HOOK_CONTRACT_MANIFEST,
     HOOK_CONTRACTS,
@@ -98,7 +98,9 @@ from defenseclaw.connector_paths import (
     devin_hook_config_path,
     devin_user_config_path,
     hermes_config_path,
+    hermes_profile_config_paths,
     hermes_profile_unsupported_reason,
+    hermes_selected_profiles,
     managed_plugin_path,
     normalize,
     opencode_custody_text,
@@ -1180,10 +1182,33 @@ def sandbox_doctor_report(binary: str) -> tuple[dict | None, str]:
     return report, ""
 
 
+def sandbox_backends_report(binary: str) -> dict | None:
+    """Run ``sandbox backends --json`` (probes only, no daemon) and return its report, or None."""
+    try:
+        completed = subprocess.run(
+            [binary, "sandbox", "backends", "--json"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=SANDBOX_DOCTOR_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError, UnicodeError):
+        return None
+    stdout = completed.stdout if isinstance(completed.stdout, str) else ""
+    if completed.returncode != 0 or len(stdout) > _SANDBOX_DOCTOR_MAX_OUTPUT_CHARS:
+        return None
+    try:
+        report = json.loads(stdout)
+    except json.JSONDecodeError:
+        return None
+    return report if isinstance(report, dict) else None
+
+
 # The Gateway row's words for an OpenShell release DefenseClaw starts no
 # sandbox on (openshell.ErrSandboxRelease: older than 0.1.5, or a prerelease).
 _SANDBOX_RELEASE_REFUSED = "runs no DefenseClaw sandbox"
-_OPENSHELL_UPGRADE_COMMAND = "defenseclaw sandbox setup --install-openshell"
+_OPENSHELL_UPGRADE_COMMAND = "defenseclaw sandbox setup --install"
 
 
 def openshell_floor_upgrade_notice(cfg) -> str:
@@ -1198,7 +1223,7 @@ def openshell_floor_upgrade_notice(cfg) -> str:
     from defenseclaw.gateway import resolve_gateway_binary
     from defenseclaw.platform_support import host_os
 
-    if host_os() == "windows" or getattr(getattr(cfg, "openshell", None), "enabled", False) is not True:
+    if host_os() == "windows" or getattr(getattr(cfg, "sandbox", None), "enabled", False) is not True:
         return ""
     binary = resolve_gateway_binary()
     report = sandbox_doctor_report(binary)[0] if binary else None
@@ -1322,7 +1347,7 @@ def _prefetch_sandbox_report(
     cfg,
 ) -> tuple[ThreadPoolExecutor | None, tuple[str, Future[tuple[dict | None, str]], str | None] | None]:
     """Start the read-only Go probe without letting a worker emit doctor rows."""
-    if getattr(getattr(cfg, "openshell", None), "enabled", False) is not True:
+    if getattr(getattr(cfg, "sandbox", None), "enabled", False) is not True:
         return None, None
     from defenseclaw.gateway import resolve_gateway_binary
     from defenseclaw.platform_support import host_os
@@ -1363,23 +1388,23 @@ def _check_sandbox(
 ) -> None:
     """The Sandbox section: the Go ``sandbox doctor`` checks, one row each.
 
-    Skipped (one row) while ``openshell.enabled`` is off, so hosts that never
+    Skipped (one row) while ``sandbox.enabled`` is off, so hosts that never
     set sandboxes up do not pay for Docker and OpenShell probes.
     """
     from defenseclaw.gateway import resolve_gateway_binary
     from defenseclaw.platform_support import host_os
 
-    openshell = getattr(cfg, "openshell", None)
+    openshell = getattr(cfg, "sandbox", None)
     # Identity check: a stand-in config object must not read as enabled.
     enabled = getattr(openshell, "enabled", False) is True
     if host_os() == "windows":
-        # Skipped whatever openshell.enabled holds: a team config can carry
+        # Skipped whatever sandbox.enabled holds: a team config can carry
         # it from Linux or macOS, and the platform wins (GAP-0246).
         _emit(
             "skip",
             "Sandboxes",
             "OpenShell sandboxes run on Linux and macOS only; Windows and WSL2 are not supported"
-            + ("; openshell.enabled has no effect here" if enabled else ""),
+            + ("; sandbox.enabled has no effect here" if enabled else ""),
             r=r,
             check_id="doctor.sandbox.platform",
             reason_code="sandbox-platform-unsupported",
@@ -1389,7 +1414,7 @@ def _check_sandbox(
         _emit(
             "skip",
             "Sandboxes",
-            "off (openshell.enabled is false); run 'defenseclaw sandbox setup' to run agents in OpenShell sandboxes",
+            "off (sandbox.enabled is false); run 'defenseclaw sandbox setup' to run agents in OpenShell sandboxes",
             r=r,
             check_id="doctor.sandbox.enabled",
             reason_code="sandbox-disabled",
@@ -1486,7 +1511,7 @@ def _check_sandbox_kernel_feed(
     from defenseclaw.gateway import resolve_gateway_binary
     from defenseclaw.platform_support import host_os
 
-    openshell = getattr(cfg, "openshell", None)
+    openshell = getattr(cfg, "sandbox", None)
     if (os_name or host_os()) != "linux" or getattr(openshell, "enabled", False) is not True:
         return
     if not os.path.exists(unit_path or _SANDBOX_FEED_UNIT):
@@ -5736,11 +5761,11 @@ def _subsystem_expected_enabled(cfg, sub: str) -> bool | None:
         return True
     if sub == "sandbox":
         # The gateway runs the sandbox subsystem when OpenShell sandboxes are
-        # on (openshell.enabled: running, or degraded while a listener or the
+        # on (sandbox.enabled: running, or degraded while a listener or the
         # manager fails). Where sandboxes are unsupported (a platform other
         # than Linux or macOS, managed_enterprise) it reports them disabled
         # on purpose, which is no stale sidecar.
-        oc = getattr(cfg, "openshell", None)
+        oc = getattr(cfg, "sandbox", None)
         if oc is None:
             return None
         if not bool(getattr(oc, "enabled", False)):
@@ -10777,7 +10802,12 @@ def _check_hermes_hooks(
             r=r, remediation="run 'defenseclaw setup hermes --yes --restart' for the current HERMES_HOME",
         )
         return
-    unsupported = hermes_profile_unsupported_reason(selected_config)
+    profiles = sorted(hermes_selected_profiles(_hermes_profiles_config_file(cfg)))
+    _check_hermes_profiles_applied(cfg, profiles, r)
+    unsupported = (
+        hermes_profile_unsupported_reason(selected_config, profiles)
+        if profiles else hermes_profile_unsupported_reason(selected_config)
+    )
     if unsupported:
         _emit(
             "fail",
@@ -10821,6 +10851,58 @@ def _check_hermes_hooks(
         )
         return
     _check_hook_health(cfg, "hermes", r)
+    # Each selected named profile (Preview) has its own hooks and approvals.
+    for name, profile_config in zip(profiles, hermes_profile_config_paths(selected_config, profiles)):
+        label = f"{_HERMES_HOOKS_LABEL} [{name}]"
+        if not os.path.isfile(profile_config):
+            _emit("fail", label, f"Hermes profile {name} has no registration at {profile_config}", r=r,
+                  remediation="run 'defenseclaw setup hermes --yes' to register the hooks in every selected profile")
+            continue
+        state, problem = unix_hermes_hook_problem(profile_config, script, check_approvals=True)
+        if state:
+            _emit("fail", label, f"{problem}; a Hermes tool call in profile {name} can run unchecked", r=r,
+                  remediation="run 'defenseclaw setup hermes --yes' to re-register the hooks")
+            continue
+        _emit("warn" if _hermes_host_running() else "pass", label,
+              f"registered at {profile_config}; loaded hooks cannot be verified; a new Hermes session or "
+              "gateway restart loads the current hooks; live=false", r=r)
+
+
+def _hermes_profiles_config_file(cfg) -> str | None:
+    """The config.yaml of cfg's data directory, where setup saves
+    connectors.hermes.profiles."""
+    data_dir = getattr(cfg, "data_dir", "") or ""
+    if not data_dir:
+        return None
+    from defenseclaw.config import config_path_for_data_dir
+
+    return str(config_path_for_data_dir(data_dir))
+
+
+def _check_hermes_profiles_applied(cfg, profiles: list[str], r: _DoctorResult) -> None:
+    """Warn when the saved Hermes profile selection is not the one the last
+    setup applied (hermes-home-setup.json), for example a profile removed from
+    config.yaml by hand while its folder still exists."""
+    data_dir = getattr(cfg, "data_dir", "") or ""
+    record = os.path.join(data_dir, "hermes-home-setup.json") if data_dir else ""
+    applied: list[str] = []
+    try:
+        with open(record, encoding="utf-8") as handle:
+            document = json.load(handle)
+        if isinstance(document, dict) and isinstance(document.get("profiles"), list):
+            applied = sorted(str(name) for name in document["profiles"])
+    except (OSError, ValueError):
+        applied = []
+    if not profiles and not applied:
+        return
+    if applied != profiles:
+        _emit(
+            "warn", "Hermes profiles",
+            f"selected {', '.join(profiles) or 'none'} but the last setup applied {', '.join(applied) or 'none'}",
+            r=r, remediation="run 'defenseclaw setup hermes --yes' to apply the selection",
+        )
+        return
+    _emit("pass", "Hermes profiles", f"guarded besides the default profile: {', '.join(profiles)} (Preview)", r=r)
 
 
 def _check_devin_hooks(
@@ -12570,7 +12652,12 @@ def _check_hook_health(cfg, connector: str, r: _DoctorResult) -> None:
                 remediation="set HERMES_HOME to the home in use, then run 'defenseclaw setup hermes --yes --restart'",
             )
             return
-        if locked_paths != [current_config]:
+        # The lock also lists each selected named profile's config (Preview).
+        expected = [
+            current_config,
+            *hermes_profile_config_paths(current_config, hermes_selected_profiles(_hermes_profiles_config_file(cfg))),
+        ]
+        if sorted(locked_paths) != sorted(expected):
             _emit("fail", label,
                   f"Hermes lock does not bind its current effective config {current_config}; live=false", r=r,
                   remediation="run 'defenseclaw setup hermes --yes --restart' for the current HERMES_HOME")
@@ -14746,9 +14833,8 @@ def _check_llm_reachable(cfg, r: _DoctorResult) -> None:
 
     Complements :func:`_check_llm_api_key`: where that probe asserts the
     key is *plausible* against provider-specific introspection endpoints,
-    this probe sends a single ``max_tokens=1`` chat to LiteLLM with the
-    full resolved provider routing — exactly the path the gateway and
-    scanners exercise at runtime. Skipped when the guardrail is off or
+    this probe sends a single ``max_tokens=1`` chat to the resolved
+    provider endpoint. Skipped when the guardrail is off or
     the model is unset because there's nothing meaningful to ping.
 
     Implementation detail: ``defenseclaw.llm.ping`` returns
@@ -14805,8 +14891,11 @@ def _check_llm_reachable(cfg, r: _DoctorResult) -> None:
 
         try:
             parsed = urlsplit(llm.base_url)
-            if not parsed.scheme or not parsed.hostname:
-                raise ValueError("missing URL scheme or host")
+            if not parsed.scheme or not parsed.hostname or (
+                parsed.scheme not in {"http", "https"}
+                and llm.provider_prefix() in _OPENAI_COMPATIBLE_PROVIDERS
+            ):
+                raise ValueError("invalid base URL scheme or host")
         except ValueError:
             _emit("fail", "LLM reachable", prefix + "configured llm.base_url is malformed", r=r,
                   remediation="correct llm.base_url in config.yaml, then rerun 'defenseclaw doctor'")
@@ -16025,9 +16114,12 @@ def _check_cisco_ai_defense(cfg, r: _DoctorResult) -> None:
         _emit("skip", "Cisco AI Defense", "not configured for remote scanning", r=r)
         return
 
+    from defenseclaw.config import cisco_ai_defense_api_base
+
     endpoint = cfg.cisco_ai_defense.endpoint
+    api_base = cisco_ai_defense_api_base(endpoint)
     key_env = cfg.cisco_ai_defense.api_key_env
-    if not endpoint:
+    if not api_base:
         _emit("fail", "Cisco AI Defense", "endpoint not configured", r=r)
         return
 
@@ -16078,7 +16170,7 @@ def _check_cisco_ai_defense(cfg, r: _DoctorResult) -> None:
     #    load-bearing on every deployment because the runtime uses
     #    it, so probing it here exercises the same code path an
     #    operator's real traffic will hit.
-    probe_url = endpoint.rstrip("/") + "/api/v1/inspect/chat"
+    probe_url = api_base + "/inspect/chat"
     probe_body = b'{"messages":[{"role":"user","content":"defenseclaw-doctor-probe"}],"metadata":{},"config":{}}'
     code, body = _http_probe(
         probe_url,
@@ -19750,7 +19842,7 @@ def _prompt_block_capability(connector: str) -> str:
     A proxy connector's LLM proxy inspects every model request, so its
     prompts block. A hook connector blocks prompts only when one of its
     contract's ``block_events`` is a prompt event (the gateway's own test,
-    internal/openshell/manager/hooks.go isPromptEvent: the name contains
+    internal/sandbox/openshell/manager/hooks.go isPromptEvent: the name contains
     "prompt"). A connector whose contracts disagree, or that the manifest
     does not know, gets no claim either way.
 
@@ -19878,6 +19970,29 @@ def _detection_only_prompt_clause(connector: str) -> str:
         )
         return f"; {detail}"
     return ""
+
+
+def _emit_pack_differs_row(policy_dir: str, name: str, r: _DoctorResult) -> None:
+    """Warn when a seeded built-in pack has files that are not this release's (GAP-2342).
+
+    An upgrade keeps a file the user edited; the pack then no longer is "the shipped baseline"
+    and may lack rules this release added. Read-only, from the files.
+    """
+    try:
+        from defenseclaw.guardrail_profiles import pack_differs_from_bundle
+
+        differs = pack_differs_from_bundle(policy_dir, name)
+    except Exception:  # noqa: BLE001 - doctor stays usable.
+        return
+    if differs:
+        _emit(
+            "warn",
+            "Rule pack",
+            f"seeded {name} pack differs from this release's: {', '.join(differs)}; a file you edited does not get "
+            "this release's rule changes (move it out of the pack folder and run 'defenseclaw migrate' to use "
+            "this release's copy)",
+            r=r,
+        )
 
 
 def _emit_rule_pack_row(
@@ -20310,6 +20425,7 @@ def _check_connector_inventory(
             data_dir = getattr(cfg, "data_dir", "") or ""
             if data_dir:
                 default_dir = os.path.join(data_dir, "policies", "guardrail", "default")
+                _emit_pack_differs_row(os.path.join(data_dir, "policies"), "default", r)
                 _emit_rule_pack_row(
                     default_dir,
                     "built-in default rule pack",

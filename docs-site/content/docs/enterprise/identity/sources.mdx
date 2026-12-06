@@ -218,7 +218,8 @@ Windows groups follow the sign-in token:
 - A user added to or removed from a group gets a new token after signing out and back in. A new Entra group SID may also need `dsregcmd /refreshprt` and another sign-in.
 - After the sign-in the enumerator records the new groups. The next hook request, a few seconds later at most, uses the new profile.
 - Windows groups are known only while the user has a desktop session (console or Remote Desktop). An SSH, scheduled-task or `runas` session does not count.
-- For a user who is signed out or never signed in at the desktop, `profile-explain --user` shows `group_count` `0` and `groups` `null`: the groups are unknown, not empty. When a `groups` assignment exists, `match` is `default_lookup_failed`, `unproven_facts` lists `groups:unknown`, `refused` is `true`, and a warning names the cause (no active desktop session, or no identity record yet).
+- Just after a sign-out, until the enumerator records that the session ended (a few minutes), `profile-explain --user` still shows the groups and profile of the last sign-in.
+- After that, and for a user who never signed in at the desktop, `profile-explain --user` shows `group_count` `0` and `groups` `null`: the groups are unknown, not empty. When a `groups` assignment exists, `match` is `default_lookup_failed`, `unproven_facts` lists `groups:unknown`, `refused` is `true`, and a warning names the cause (no active desktop session, or no identity record yet).
 
 So a domain group applies only after the user signs in at the desktop. Until then, and again after they sign out, `profile-explain` refuses for a `groups` assignment and the strictest of the candidate profiles applies. To check a group assignment, explain the user while they are signed in at the desktop.
 

@@ -102,9 +102,9 @@ This writes `admission.plugin.actions.medium`. Read it back with `defenseclaw co
 
 | Pack | Rules on | Block and alert levels | Judge prompts | `suppressions.yaml` |
 | --- | --- | --- | --- | --- |
-| `permissive` | 279 of 287 | Block CRITICAL, alert HIGH and up | `pii` and `tool-injection` with higher thresholds; `injection` follows `guardrail.judge.injection` | 12 entries, including all IP findings and some file-inspection PII |
-| `default` | 283 of 287 | Block CRITICAL, alert MEDIUM and up | `injection`, `pii`, `tool-injection` | 9 entries: private and loopback IPs, platform IDs, system metadata |
-| `strict` | 299 of 299 | Block MEDIUM and up, alert LOW and up | The same three, lower thresholds | 4 entries; no tool suppressions |
+| `permissive` | 284 of 292 | Block CRITICAL, alert HIGH and up | `pii` and `tool-injection` with higher thresholds; `injection` follows `guardrail.judge.injection` | 12 entries, including all IP findings and some file-inspection PII |
+| `default` | 288 of 292 | Block CRITICAL, alert MEDIUM and up | `injection`, `pii`, `tool-injection` | 9 entries: private and loopback IPs, platform IDs, system metadata |
+| `strict` | 304 of 304 | Block MEDIUM and up, alert LOW and up | The same three, lower thresholds | 4 entries; no tool suppressions |
 
 All three have the same rule files, the same `local-patterns.yaml` and the same six sensitive tools. Switching packs does not turn the LLM judge on (`guardrail.judge.enabled`, default `false`). On Windows, `strict` keeps blocking `.example`, `.bak` and `.template` copies of credential files, like the files themselves; `default` and `permissive` do not block them. Pack differences rule by rule are on [Deterministic detection](/docs/guardrail/deterministic-rules/reference#action-mode-rule-details); the levels and their scopes on [Block and alert levels](/docs/guardrail/thresholds).
 

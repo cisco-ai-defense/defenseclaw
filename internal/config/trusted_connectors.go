@@ -173,6 +173,9 @@ func ValidateTrustedConnectors(identity EnterpriseIdentityConfig) error {
 type ConnectorsConfig struct {
 	AgentGateway AgentGatewayConnectorConfig `mapstructure:"agent_gateway" yaml:"agent_gateway,omitempty"`
 	OpenClaw     OpenClawConnectorConfig     `mapstructure:"openclaw"      yaml:"openclaw,omitempty"`
+	// Hermes is connectors.hermes (Preview, 1.0.12): the Hermes named
+	// profiles DefenseClaw guards (hermes_connector.go).
+	Hermes HermesConnectorConfig `mapstructure:"hermes" yaml:"hermes,omitempty"`
 }
 
 // AgentGatewayConnectorConfig is connectors.agent_gateway (issue #1394): a

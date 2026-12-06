@@ -1050,6 +1050,10 @@ def _fleet_enabled_for_bundle(data_root: Path) -> bool:
         if not config_path.exists():
             return False
         config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+        if sandbox_version_shape_error(config) is not None:
+            return True
         if not isinstance(config, dict):
             return True
         fleet = config.get("fleet")

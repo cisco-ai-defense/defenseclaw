@@ -283,12 +283,12 @@ def test_mcp_scan_says_the_scanner_is_installed_but_does_not_import() -> None:
 
     damaged = {"litellm": ["litellm/rust_bridge/__init__.py (264 bytes, the wheel has 320)"]}
     with (
-        patch("importlib.metadata.version", return_value="4.8.7"),
+        patch("importlib.metadata.version", return_value="4.8.8"),
         patch.object(venv_integrity, "damaged_files", return_value=damaged),
     ):
         text = mcp.mcp_scanner_import_error(ImportError(_UNIMPORTABLE.split(": ", 1)[1]))
     assert "not installed" not in text
-    assert text.startswith("error: cisco-ai-mcp-scanner 4.8.7 is installed but does not import: " + _UNIMPORTABLE)
+    assert text.startswith("error: cisco-ai-mcp-scanner 4.8.8 is installed but does not import: " + _UNIMPORTABLE)
     assert "litellm/rust_bridge/__init__.py (264 bytes, the wheel has 320)" in text
     assert venv_integrity.install_repair_hint("the Python environment", windows=os.name == "nt") in text
     assert "mcp_scanner_import_error(exc)" in Path(mcp.__file__).read_text(encoding="utf-8")

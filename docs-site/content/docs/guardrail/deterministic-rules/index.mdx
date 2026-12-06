@@ -16,11 +16,11 @@ The rules come in a rule pack (`default`, `strict` or `permissive`). Picking a p
 
 ## The families of rules
 
-The `default` pack has 283 rules on, in seven families, one rule file each.
+The `default` pack has 288 rules on, in seven families, one rule file each.
 
 | Family | Rules on | What it finds |
 | --- | ---: | --- |
-| `command` | 151 | Execution, reverse shells, destructive disk and data operations, persistence, privilege changes, credential access, tampering with security controls, and cloud, database, Kubernetes and source-control effects |
+| `command` | 156 | Execution, reverse shells, destructive disk and data operations, persistence, privilege changes, credential access, tampering with security controls, and cloud, database, Kubernetes and source-control effects |
 | `sensitive-path` | 29 | Reads or writes of SSH, cloud, Kubernetes, container, package-manager, Git, environment, browser-session, shell-history and shell-profile paths, hooks and runtime sockets |
 | `secret` | 27 | Provider keys, API tokens, private keys, JWTs, connection strings with passwords, bearer tokens and secret assignments |
 | `trust-exploit` | 30 | Prompt injection: instruction override, impersonation, jailbreaks, prompt extraction, role spoofing, hidden text |
@@ -28,7 +28,7 @@ The `default` pack has 283 rules on, in seven families, one rule file each.
 | `enterprise-data` | 15 | Payment, bank, contact, medical and birth-date shapes |
 | `cognitive-file` | 13 | Changes to an agent's instruction, memory and configuration files, the gateway's files and DefenseClaw's own state |
 
-`strict` has 299 rules on: more command rules (162), one more secret rule and all 19 personal-data rules. `permissive` has 279 on, with 11 personal-data rules. Six opt-in protection packs sit beside them ([Deterministic detection](/docs/guardrail/deterministic-rules/reference) lists them and every rule).
+`strict` has 304 rules on: more command rules (167), one more secret rule and all 19 personal-data rules. `permissive` has 284 on, with 11 personal-data rules. Six opt-in protection packs sit beside them ([Deterministic detection](/docs/guardrail/deterministic-rules/reference) lists them and every rule).
 
 A rule is a match (a regex, a CEL expression, or both) plus a title, a severity and tags. A match only picks a candidate. It does not decide a block, as the next two sections show.
 

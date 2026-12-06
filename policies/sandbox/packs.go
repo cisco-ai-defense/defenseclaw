@@ -15,7 +15,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package sandbox embeds DefenseClaw's built-in OpenShell sandbox policy
-// packs. Each pack lives at <name>/pack.yaml; internal/openshell/packs loads
+// packs. Each pack lives at <name>/pack.yaml; internal/sandbox/packs loads
 // and validates them with the same strict rules as custom packs.
 package sandbox
 

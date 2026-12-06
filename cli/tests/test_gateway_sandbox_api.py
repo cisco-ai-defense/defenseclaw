@@ -11,7 +11,7 @@
 """OrchestratorClient's sandbox API methods against a fake daemon.
 
 The fake speaks the wire contract of internal/gateway/api_sandbox.go and
-internal/openshell/sandboxapi: JSON bodies, the {"code","error"} error body,
+internal/sandbox/sandboxapi: JSON bodies, the {"code","error"} error body,
 and the server-sent activity stream.
 """
 

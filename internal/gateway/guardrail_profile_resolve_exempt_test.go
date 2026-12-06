@@ -59,7 +59,7 @@ func TestProfileResolveWithoutProfilesReportsHookExemption(t *testing.T) {
 	}
 	cfg := &config.Config{DeploymentMode: string(config.DeploymentModeManagedEnterprise)}
 	cfg.Enterprise.Profile = managed.ProfileStandalone
-	cfg.OpenShell.Admin.RequiredFor = []string{"claudecode"}
+	cfg.Sandbox.Admin.RequiredFor = []string{"claudecode"}
 	cfg.Enterprise.Enrollment.ExemptUsers = []string{"alice", "root", `CORP\carol`}
 	api := newAPIServer("127.0.0.1:0", nil, nil, nil, nil, cfg)
 	if api.guardrailProfileSet() != nil || !cfg.StandaloneEnterprise() {

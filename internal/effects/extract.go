@@ -5,6 +5,7 @@
 package effects
 
 import (
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -100,6 +101,9 @@ func extractShell(call Call, o Options) Result {
 	if inferred && dialect != DialectPOSIX && o.flavor() == FlavorWindows && posixOnlySyntax(call.Command) {
 		unionPOSIXReading(&res, dialect, script.RunsNothing, call, o)
 	}
+	// After the union: the POSIX reading's mutations keep the slots they
+	// have without the per-item readings (CHK-FX12-CANON round 6 re-check P2).
+	w.runLoopCopies()
 	return res
 }
 
@@ -144,6 +148,7 @@ func unionPOSIXReading(res *Result, guessed Dialect, runsNothing bool, call Call
 	w.pathDialect = DialectNone
 	w.applyWorkdir(call.Workdir)
 	w.walkScript(parsePOSIX(call.Command, o), 0)
+	w.runLoopCopies()
 	posixRuns := guessed == DialectPowerShell && runsNothing && len(alt.Unknowns) == 0 && onlyParseErrors(res.Unknowns)
 	have := make(map[unionKey]bool, len(res.Effects))
 	for _, e := range res.Effects {
@@ -321,6 +326,7 @@ func extractArgv(call Call, o Options) Result {
 	w.pathDialect = DialectPOSIX // argv is an explicit POSIX-style command vector
 	w.applyWorkdir(call.Workdir)
 	w.walkScript(s, 0)
+	w.runLoopCopies()
 	return res
 }
 
@@ -362,6 +368,18 @@ type walker struct {
 	redirOut   []int
 	work       int // remaining work budget; 0 -> stop and emit a limit unknown (R3-1)
 	overBudget bool
+	// inCopy is set on the walker copy that reads a for loop per item
+	// (loopCopies); copyWork and copyEffects are what the per-item readings of
+	// the call may still use and have added, apart from work and the effect
+	// cap, so the plain reading and the text after a loop are read as without
+	// them (CHK-FX12-CANON round 6).
+	inCopy      bool
+	copyWork    int
+	copyEffects int
+	// pending holds the per-item loop readings met by the walk, each on its
+	// own snapshot of the walker, for runLoopCopies once the walk is done.
+	// Every struct copy of a walker of the call shares it.
+	pending *[]pendingCopy
 	// pathDialect is the dialect of the frontend currently walking the text,
 	// used only to decide how a leading / is placed on Windows (review 6 #1). It
 	// is DialectNone when the top-level dialect was only guessed, so a guessed
@@ -462,10 +480,11 @@ type walker struct {
 	// curProgram is the program of the command being classified (a table row can
 	// serve several names, e.g. gzip and gunzip).
 	curProgram string
-	// edStdin is the static standard input of the ed call being read (its
-	// script, edOperands); edStdinOK is false when it is not known.
-	edStdin   string
-	edStdinOK bool
+	// scriptStdin is the static standard input of the ed or sqlite3 call
+	// being read (its script, edOperands and sqliteOperands); scriptStdinOK
+	// is false when it is not known.
+	scriptStdin   string
+	scriptStdinOK bool
 	// spec is the environment change the command being walked applies to the
 	// child process it starts (prefix assignments, env/sudo wrapper options).
 	spec *childSpec
@@ -523,6 +542,25 @@ func (s *childSpec) set(name, val string, ok bool) {
 
 const walkWorkBudget = 20000
 
+// loopCopyWork is the walk work the per-item readings of for loops may use in
+// one call, on top of walkWorkBudget; loopCopyEffects the most effects they
+// may add, and maxPendingCopies the most loops a call reads per item
+// (walker.loopCopies). The effects they add also stay within maxEffects.
+const (
+	loopCopyWork     = 2000
+	loopCopyEffects  = 64
+	maxPendingCopies = 16
+)
+
+// pendingCopy is one per-item loop reading waiting for runLoopCopies: the
+// walker snapshot taken where the loop runs, and the LoopCopy statement.
+type pendingCopy struct {
+	w     *walker
+	st    *Stmt
+	d     Dialect
+	depth int
+}
+
 func newWalker(res *Result, o Options) *walker {
 	env := map[string]string{}
 	for k, v := range o.Env {
@@ -541,7 +579,8 @@ func newWalker(res *Result, o Options) *walker {
 	return &walker{res: res, o: o, funcs: map[string]bool{}, aliases: map[string]string{},
 		links: map[string]string{}, writeByKey: map[string]int{},
 		env: env, exported: exported, varsOwned: true, spec: &childSpec{},
-		curCWD: o.CWD, curHome: o.Home, work: walkWorkBudget, pathDialect: o.Dialect, curDialect: o.Dialect}
+		curCWD: o.CWD, curHome: o.Home, work: walkWorkBudget, copyWork: loopCopyWork, pending: &[]pendingCopy{},
+		pathDialect: o.Dialect, curDialect: o.Dialect}
 }
 
 // spend consumes one unit of the per-call work budget. It returns false once
@@ -550,6 +589,15 @@ func newWalker(res *Result, o Options) *walker {
 func (w *walker) spend() bool {
 	if w.overBudget {
 		return false
+	}
+	if w.inCopy {
+		// A per-item loop reading stops at its own allowance, quietly: the
+		// plain reading of the loop is walked beside it.
+		if w.copyWork <= 0 {
+			return false
+		}
+		w.copyWork--
+		return true
 	}
 	w.work--
 	if w.work <= 0 {
@@ -589,6 +637,10 @@ func (w *walker) walkScript(s *Script, depth int) {
 		w.res.addUnknown(u.Reason)
 	}
 	for _, st := range s.Stmts {
+		if st.LoopCopy {
+			w.loopCopies(st, s.Dialect, depth)
+			continue
+		}
 		if st.ExecMark {
 			if w.execMarks == nil {
 				w.execMarks = map[*Stmt][2]bool{}
@@ -635,6 +687,82 @@ func (w *walker) walkScript(s *Script, depth int) {
 			}
 		}
 	}
+}
+
+// loopCopies takes the per-item reading of a for loop (Stmt.LoopCopy) for
+// runLoopCopies: a snapshot of the walker where the loop runs, so the cwd,
+// variables, functions, links, written files and execution state it reads
+// are those of the loop, and none it sets reaches the plain reading or the
+// text after the loop. A copy inside a copy (a loop in text the body runs,
+// such as sh -c or eval) is not taken: its plain reading is (CHK-FX12-CANON
+// round 6: nested text multiplied the walk).
+func (w *walker) loopCopies(st *Stmt, d Dialect, depth int) {
+	if w.inCopy || w.overBudget || w.pending == nil || len(*w.pending) >= maxPendingCopies ||
+		len(st.Cmds) != 1 || st.Cmds[0].Sub == nil {
+		return
+	}
+	cw := new(walker)
+	*cw = *w
+	cw.inCopy = true
+	cw.wrapOuts = slices.Clone(w.wrapOuts)
+	cw.funcs, cw.aliases, cw.links = maps.Clone(w.funcs), maps.Clone(w.aliases), maps.Clone(w.links)
+	cw.writeByKey, cw.fileText = maps.Clone(w.writeByKey), maps.Clone(w.fileText)
+	cw.aliasDrive, cw.disabled, cw.execMarks = maps.Clone(w.aliasDrive), maps.Clone(w.disabled), maps.Clone(w.execMarks)
+	// The main walk goes on writing its own env, exported and captured maps
+	// in place before the copy is read: the snapshot owns copies of them.
+	cw.env, cw.exported, cw.captured = cloneEnv(w.env), cloneBools(w.exported), cloneCaptured(w.captured)
+	cw.varsOwned = true
+	cw.capturedOut, cw.redirOut = slices.Clone(w.capturedOut), slices.Clone(w.redirOut)
+	cw.cwdStack, cw.cwdAlt = slices.Clone(w.cwdStack), slices.Clone(w.cwdAlt)
+	cw.stageIn, cw.stageOut = w.stageIn.clone(), w.stageOut.clone()
+	cw.positional = slices.Clone(w.positional)
+	if w.cdChain != nil {
+		ch := *w.cdChain
+		cw.cdChain = &ch
+	}
+	if w.spec != nil {
+		sp := *w.spec
+		sp.assigns = maps.Clone(w.spec.assigns)
+		cw.spec = &sp
+	}
+	*w.pending = append(*w.pending, pendingCopy{w: cw, st: st, d: d, depth: depth})
+}
+
+// runLoopCopies reads the per-item loop readings the walk took, after the
+// whole call is read, from the call's own allowance (loopCopyWork,
+// loopCopyEffects) and only into the effect slots the call left free
+// (maxEffects): so they take neither work nor effect slots from the call,
+// every effect of the call keeps the place it has without them, and the
+// Result stays within the cap every reader of it assumes (effectrules
+// Project, the fetched-script rule). A per-item reading only adds effects
+// (CHK-FX12-CANON round 6).
+func (w *walker) runLoopCopies() {
+	if w.pending == nil {
+		return
+	}
+	work, effs, cmdNo := loopCopyWork, 0, w.cmdNo
+	// A copy reads nested text the plain reading does not (sh -c "$x" with x
+	// bound), so it may meet a structure-level unknown (a limit, a parse
+	// failure) that turns whole-call rules off. Such unknowns are the
+	// copy's own: the call keeps the ones its plain reading has (round 6
+	// re-check P3).
+	unknowns := slices.Clone(w.res.Unknowns)
+	defer func() { w.res.Unknowns = unknowns }()
+	for _, p := range *w.pending {
+		if work <= 0 || effs >= loopCopyEffects || len(w.res.Effects) >= w.o.maxEffects() {
+			break
+		}
+		cw := p.w
+		cw.copyWork, cw.copyEffects, cw.cmdNo = work, effs, cmdNo
+		if cw.deadStatement(p.st, p.d) {
+			cw.dead++
+		}
+		cw.enterStmt(p.st)
+		cw.walkScript(p.st.Cmds[0].Sub, p.depth)
+		work, effs, cmdNo = cw.copyWork, cw.copyEffects, cw.cmdNo
+	}
+	*w.pending = nil
+	w.cmdNo = cmdNo
 }
 
 // walkCaptured walks a command substitution body: its output is the value
@@ -1006,7 +1134,14 @@ func (w *walker) leaveStmt() {
 }
 
 func (w *walker) emit(e Effect) int {
-	if len(w.res.Effects) >= w.o.maxEffects() {
+	if w.inCopy {
+		// A per-item loop reading stops quietly at its allowance or at the
+		// cap: the plain reading of the loop is in the Result already.
+		if w.copyEffects >= loopCopyEffects || len(w.res.Effects) >= w.o.maxEffects() {
+			return 0
+		}
+		w.copyEffects++
+	} else if len(w.res.Effects) >= w.o.maxEffects() {
 		w.res.addUnknown(ReasonLimit)
 		return 0
 	}
@@ -1228,6 +1363,13 @@ type stageData struct {
 	// exactOutput), so a shell reading the pipe runs that text.
 	exact bool
 	text  string
+}
+
+// clone copies the slices of a stage's data (walker.loopCopies).
+func (s stageData) clone() stageData {
+	s.reads, s.fetches = slices.Clone(s.reads), slices.Clone(s.fetches)
+	s.content, s.agentContent = slices.Clone(s.content), slices.Clone(s.agentContent)
+	return s
 }
 
 // maxStageSources bounds the sources one stage carries, so a long pipeline of
@@ -1635,6 +1777,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		}
 		w.ownVars()
 		delete(w.captured, a.Name)
+		if a.Split && rv.Static && (rv.Value == "" || rv.Glob || looksGlob(rv.Value) || strings.ContainsAny(rv.Value, " \t\n")) {
+			rv.Static = false
+		}
 		if rv.Static {
 			w.ownVars()
 			w.env[a.Name] = rv.Value
@@ -1739,6 +1884,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 					for i := possibleStart; i < nestedStart; i++ {
 						if w.res.Effects[i].Kind == KindExec && w.res.Effects[i].Data == nil &&
 							w.res.Effects[i].TargetState == TargetStateUnknown {
+							// The variable program has no option words (one word only).
 							w.res.Effects[i].Data = &Data{Kind: DataCode, Sources: []Source{{Kind: SourceEffect, Effect: fetch}}}
 						}
 					}
@@ -2217,9 +2363,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 
 	// 7. Operands.
 	w.curProgram = program
-	w.edStdin, w.edStdinOK = "", false
-	if program == "ed" && dialect == DialectPOSIX {
-		w.edStdin, _, w.edStdinOK = w.stdinText(c)
+	w.scriptStdin, w.scriptStdinOK = "", false
+	if (program == "ed" || program == "sqlite3") && dialect == DialectPOSIX {
+		w.scriptStdin, _, w.scriptStdinOK = w.stdinText(c)
 	}
 	operandWords := inner[1:]
 	// xargs appends stdin words after its command. When the preceding stage
@@ -2749,7 +2895,7 @@ func (w *walker) interpreterStdin(c *Cmd, entry Program, known bool, args []Word
 			source = w.stageIn.fetches[0]
 		}
 		if source > 0 {
-			e.Data = &Data{Kind: DataCode, Sources: []Source{{Kind: SourceEffect, Effect: source}}}
+			e.Data = &Data{Kind: DataCode, Sources: []Source{{Kind: SourceEffect, Effect: source}}, NoExec: shellWordsNoExec(args)}
 		}
 	}
 	w.emit(e)
@@ -3764,7 +3910,7 @@ func (w *walker) positionalOperands(ps []Word, p Program, ctx posCtx) []operand 
 	case PosGit:
 		out = append(out, gitOperands(ps)...)
 	case PosSQLite:
-		out = append(out, sqliteOperands(ps, ctx, mk)...)
+		out = append(out, w.sqliteOperands(ps, ctx, mk)...)
 	case PosEd:
 		out = append(out, w.edOperands(ps, mk)...)
 	case PosRobocopy:
@@ -3835,7 +3981,21 @@ func (w *walker) positionalOperands(ps []Word, p Program, ctx posCtx) []operand 
 			out = append(out, mk(wd, RolePerm))
 		}
 	case PosSourcesDest:
-		out = append(out, sourcesDestOperands(ps, ctx.destDir, p, hasRowFlag(ctx.words, p, rowFlags(p, noTargetDirFlags)))...)
+		operands := sourcesDestOperands(ps, ctx.destDir, p, hasRowFlag(ctx.words, p, rowFlags(p, noTargetDirFlags)))
+		if hasRowFlag(ctx.words, p, rowFlags(p, p.LinkFlags)) {
+			// cp -l / -s links each source at the destination (LinkFlags).
+			for index := range operands {
+				switch operands[index].role {
+				case RoleRead:
+					if !operands[index].remote {
+						operands[index].role = RoleLinkTarget
+					}
+				case RoleWrite:
+					operands[index].role = RoleLink
+				}
+			}
+		}
+		out = append(out, operands...)
 	case PosLinkTargetLink:
 		if len(ps) == 2 {
 			out = append(out, mk(ps[0], RoleLinkTarget))
@@ -4092,8 +4252,8 @@ func (w *walker) effectForOperand(op operand, p Program, origin Origin, cond, fo
 	e.Target.Type = TargetPath
 	e.Target.Subtree = op.subtree
 	e.Target.Spelling = cap4k(op.value)
-	if abs, ok, reason := placePath(op.value, w.opts()); ok {
-		e.Target.Path = abs
+	if placeTarget(e, op.value, w.opts()) {
+		abs := e.Target.Path
 		e.Target.Physical = w.callLinkPhysical(e.Target)
 		if op.findFiltered {
 			// find deletes only the files below the root its predicates select:
@@ -4115,16 +4275,20 @@ func (w *walker) effectForOperand(op operand, p Program, origin Origin, cond, fo
 		if w.onAliasedDrive(abs) {
 			e.addReason(ReasonNonCanonicalPath, ScopeTarget)
 		}
-	} else {
-		if reason == ReasonNonCanonicalPath {
-			e.Target.Lexical = cap4k(lexicalCandidate(e.Target.Spelling, w.opts()))
-		}
-		e.addReason(reason, ScopeTarget)
 	}
 	// a destination that may be a directory: the real target is dir/basename,
 	// so the known path alone is not trusted (review R3-2).
 	if op.destMaybeDir {
 		e.addReason(ReasonDestMayBeDir, ScopeTarget)
+		// cp SRC DIR writes DIR/basename(SRC) when DIR is a folder: record
+		// that landing name so the resolver can place the file the call
+		// writes, not only the folder (an rsync SRC/ copies contents, under
+		// names the call does not spell, and records none).
+		if src := op.copyFrom; src != "" && !strings.HasSuffix(src, "/") && !strings.HasSuffix(src, `\`) && !looksGlob(src) {
+			if name := baseName2(src); name != "" && name != "." && name != ".." && name != "~" {
+				e.IntoName = cap4k(name)
+			}
+		}
 	}
 	return e
 }
@@ -4388,17 +4552,11 @@ func (w *walker) fillRedirTarget(e *Effect, t Word) {
 		return
 	}
 	e.Target.Spelling = cap4k(t.Value)
-	if abs, ok, reason := placePath(t.Value, w.opts()); ok {
-		e.Target.Path = abs
+	if placeTarget(e, t.Value, w.opts()) {
 		e.Target.Physical = w.callLinkPhysical(e.Target)
-		if w.onAliasedDrive(abs) {
+		if w.onAliasedDrive(e.Target.Path) {
 			e.addReason(ReasonNonCanonicalPath, ScopeTarget)
 		}
-	} else {
-		if reason == ReasonNonCanonicalPath {
-			e.Target.Lexical = cap4k(lexicalCandidate(e.Target.Spelling, w.opts()))
-		}
-		e.addReason(reason, ScopeTarget)
 	}
 }
 
@@ -5795,14 +5953,40 @@ func (w *walker) downloadRemoteWrite(program string, args []Word, origin Origin,
 				dir = args[i+1].Value
 				i++
 			}
+		case program == "wget":
+			// wget names its document from the URL unless -O (--output-document)
+			// names it; its -o is the log file, never the document (rel-1-0-10
+			// GAP-2334). -O takes the rest of a short cluster (-qO-, -Ofile) or
+			// the next word.
+			if v := a.Value; v == "--output-document" || strings.HasPrefix(v, "--output-document=") {
+				hasOutput = true
+				if v == "--output-document" && i+1 < len(args) {
+					i++
+				}
+			} else if len(v) > 1 && v[0] == '-' && v[1] != '-' {
+				// A short cluster ends at the first letter that takes a value
+				// (the wget row says which); the rest is that value.
+				for k := 1; k < len(v); k++ {
+					f, flag := posixTable["wget"].Flags["-"+v[k:k+1]]
+					if v[k] == 'O' {
+						hasOutput = true
+					}
+					if v[k] == 'O' || flag && f.Value {
+						if k == len(v)-1 && i+1 < len(args) {
+							i++
+						}
+						break
+					}
+				}
+			}
 		case a.Value == "-O" || a.Value == "-J" || a.Value == "-OJ" || a.Value == "--remote-name" || a.Value == "--remote-header-name":
 			remoteName = true
-		case a.Value == "-o" || a.Value == "--output" || a.Value == "--output-document":
-			hasOutput = true
+		case a.Value == "-o" || a.Value == "--output":
+			// curl's output file is modeled by its table row; skip its value.
 			if i+1 < len(args) {
 				i++
 			}
-		case program == "curl" && strings.HasPrefix(a.Value, "-O"):
+		case strings.HasPrefix(a.Value, "-O"):
 			remoteName = true
 		}
 	}

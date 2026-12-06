@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import os
 import re
+import signal
+import subprocess
 import sys
 from collections.abc import Sequence
 from typing import Any, NoReturn
@@ -79,8 +81,9 @@ class _SubstrateCommand(GatewayCommand):
         super().__init__(*args, **kwargs)
 
 
-# Tests replace this to capture the argv instead of replacing the process.
+# Tests replace these to capture the argv instead of replacing or waiting for the process.
 _execv = os.execv
+_run = subprocess.run
 
 ROOT_SHORT = "Run coding agents on Agent Substrate, in your organization's cluster"
 ROOT_HELP = (
@@ -352,6 +355,9 @@ SUBSTRATE_COMMANDS: tuple[_Cmd, ...] = (
             "they are read with\n"
             "kubectl and your own cloud credentials, the same as defenseclaw substrate verify. --cluster without "
             "it says what is missing.\n"
+            "With --cluster an administrator also gets every row of the gateway's own doctor (the secret echo "
+            "host, the secret binding\n"
+            "form and the rest of what the gateway checks from where it runs), under the gateway's names.\n"
             "\n"
             'The last line is "ready for agents" when no check failed and the cluster components (gateway, '
             "leader, controller,\n"
@@ -533,11 +539,15 @@ SUBSTRATE_COMMANDS: tuple[_Cmd, ...] = (
     ),
     _Cmd(
         ("migrate",),
-        "Move an agent made by an older DefenseClaw kit to the current kit",
+        "Ask the cluster to move an agent made by an older DefenseClaw kit to the current kit",
         long=(
-            "An agent that was suspended for weeks may carry an older DefenseClaw kit. The cluster keeps\n"
-            'running the current kit and the one before it; "migrate" moves an agent that is older than\n'
-            "that onto the current kit without losing its work."
+            "An agent that was suspended for weeks may carry an older DefenseClaw kit. The cluster runs\n"
+            "agents of the current kit and the one before it; an older agent is refused and has no network.\n"
+            "\n"
+            '"migrate" asks the cluster to move the agent onto the current kit in place. A cluster that\n'
+            "cannot (the DefenseClaw gateway of this release does not) says so and exits 3. Then rebuild\n"
+            "the agent's template with the current kit (defenseclaw substrate template build) and start a\n"
+            "new agent from it (defenseclaw substrate run --template TEMPLATE)."
         ),
         args=(_Arg("name"),),
         flags=(_Flag("context", "string", "cluster to use (default: the one you signed in to last)", metavar="NAME"),),
@@ -1172,7 +1182,15 @@ SUBSTRATE_COMMANDS: tuple[_Cmd, ...] = (
             ),
             _Flag("kube-context", "string", "kubectl context for the --issuer check"),
             _Flag("kubeconfig", "string", "kubectl configuration file for the --issuer check (default: kubectl's own)"),
-            _Flag("namespace", "string", "the namespace DefenseClaw is installed in", default="defenseclaw"),
+            _Flag(
+                "namespace",
+                "string",
+                (
+                    "the namespace DefenseClaw is installed in; when not given, a DefenseClaw callout the install "
+                    "file already names keeps its namespace"
+                ),
+                default="defenseclaw-system",
+            ),
             _Flag("no-chart", "bool", "same as --overlay-only", hidden=True),
             _Flag("output", "string", "output format: text or json", short="o", default="text", metavar="FORMAT"),
             _Flag(
@@ -1314,7 +1332,9 @@ SUBSTRATE_COMMANDS: tuple[_Cmd, ...] = (
             "  --from IMAGE                    base image (the OpenShell harness image for the connector, with "
             "tmux)\n"
             "  --to REPO:TAG                   target repository and tag\n"
-            "  --kit-version VERSION           kit version (default dev)\n"
+            "  --kit-version VERSION           kit version (default this DefenseClaw's version; a controller "
+            "refuses a kit\n"
+            "                                  older than its own release line and the one before it)\n"
             "  --hook-binary FILE              defenseclaw-actor-hook (linux static)\n"
             "  --relay-binary FILE             defenseclaw-actor-relay (linux static)\n"
             "  --key FILE                      attestation private key (PEM, mode 0600); not needed with "
@@ -1669,7 +1689,7 @@ def _option(flag: _Flag) -> GatewayOption:
 
 
 def exec_gateway(argv: Sequence[str]) -> NoReturn:
-    """Replace this process with ``defenseclaw-gateway <argv>``."""
+    """Replace this process with ``defenseclaw-gateway <argv>`` (on Windows: run it and exit with its status)."""
     from defenseclaw.gateway import GATEWAY_NOT_FOUND_MESSAGE, resolve_gateway_binary
 
     binary = resolve_gateway_binary()
@@ -1681,11 +1701,36 @@ def exec_gateway(argv: Sequence[str]) -> NoReturn:
         except (OSError, ValueError):
             pass
     try:
+        if os.name == "nt":
+            # Windows has no exec: os.execv starts a new process and this one exits 0 at once, so a script
+            # lost the gateway's exit code (a usage error or a failed template scan read as success,
+            # GAP-2349) and the console got its prompt back early.
+            raise SystemExit(_run_leaving_ctrl_c_to_it([binary, *argv]))
         _execv(binary, [binary, *argv])
     except OSError as exc:
         ux.echo(f"could not start {binary}: {exc.strerror or exc}", err=True)
         raise SystemExit(1) from exc
     raise SystemExit(0)  # only reached when a test replaces _execv
+
+
+def _run_leaving_ctrl_c_to_it(argv: list[str]) -> int:
+    """Run the gateway on Windows, wait for it and return its exit code; Ctrl+C is the gateway's to handle.
+
+    Ctrl+C on a console reaches every process attached to it. The gateway handles it: a run deletes the
+    half-made agent and puts the terminal back, a wait for room stops cleanly. While this process waits, it ignores
+    Ctrl+C and Ctrl+Break, so it neither kills the gateway (subprocess.run kills its child a quarter second after a
+    KeyboardInterrupt) nor ends before it and gives the console back to the shell while the gateway still runs.
+    """
+    previous: dict[int, Any] = {}
+    for name in ("SIGINT", "SIGBREAK"):
+        number = getattr(signal, name, None)
+        if number is not None:
+            previous[number] = signal.signal(number, signal.SIG_IGN)
+    try:
+        return _run(argv, check=False).returncode
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
 
 
 def _forward(ctx: click.Context, **_params: Any) -> NoReturn:

@@ -65,9 +65,9 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/image"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/manager"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/image"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
 )
 
 // sandboxEvidenceInspectTimeout bounds the one `docker image inspect` the
@@ -120,19 +120,19 @@ func dockerImageID(ctx context.Context, tag string) (string, error) {
 // sandboxEvidenceTargets lists the image kinds (MicroVM or not) a sandbox
 // of this host can run: macOS runs the MicroVM driver only (unless the
 // docker driver is configured), Linux the docker driver or the MicroVM
-// driver, and only the docker driver when enterprise.openshell.driver says
+// driver, and only the docker driver when enterprise.sandbox.openshell.driver says
 // docker (GAP-0451; vm and auto may fall back to docker). Other platforms
 // run no OpenShell sandbox. cli/defenseclaw/sandbox_images.py image_kinds
 // mirrors it.
 func sandboxEvidenceTargets(cfg *config.Config, goos string) []bool {
 	switch goos {
 	case "darwin":
-		if cfg.Enterprise.OpenShell.SandboxDriver(goos) == config.EnterpriseOpenShellDriverDocker {
+		if cfg.Enterprise.Sandbox.OpenShell.SandboxDriver(goos) == config.EnterpriseOpenShellDriverDocker {
 			return []bool{false}
 		}
 		return []bool{true}
 	case "linux":
-		if strings.EqualFold(strings.TrimSpace(cfg.Enterprise.OpenShell.Driver), config.EnterpriseOpenShellDriverDocker) {
+		if strings.EqualFold(strings.TrimSpace(cfg.Enterprise.Sandbox.OpenShell.Driver), config.EnterpriseOpenShellDriverDocker) {
 			return []bool{false}
 		}
 		return []bool{false, true}
@@ -184,7 +184,7 @@ func sandboxHarnessHookContractFor(cfg *config.Config, connectorName string, hos
 		// The same BuildSpec the sandbox manager selects its image with
 		// (manager.Manager.image, sandboxcli builderImages.spec).
 		c, err := image.NewContext(image.BuildSpec{
-			Harness: spec, HarnessVersion: cfg.OpenShell.Image.HarnessVersions[spec.Name], BaseImage: cfg.OpenShell.Image.Base,
+			Harness: spec, HarnessVersion: cfg.Sandbox.OpenShell.Image.HarnessVersions[spec.Name], BaseImage: cfg.Sandbox.OpenShell.Image.Base,
 			UID: host.UID, GID: host.GID, IngressPort: cfg.OpenShellIngressPort(), FailMode: connector.SandboxFailMode,
 			DefenseClawVersion: host.Release, Owner: owner, MicroVM: microVM, TrustedCAs: trusted,
 		})
@@ -262,7 +262,7 @@ func (s *Sidecar) applySandboxHarnessEvidence(connectorName, agentVersion, agent
 	if strings.TrimSpace(agentExecutable) != "" || !connector.CachedAgentNotFound(cfg.DataDir, connectorName) {
 		return agentVersion, resolution
 	}
-	if !strings.EqualFold(strings.TrimSpace(cfg.EffectiveGuardrailModeForConnector(connectorName)), "action") {
+	if !strings.EqualFold(strings.TrimSpace(cfg.SetupGuardrailModeForConnector(connectorName)), "action") {
 		return agentVersion, resolution
 	}
 	evidence, ok, err := sandboxHarnessHookContract(cfg, connectorName)

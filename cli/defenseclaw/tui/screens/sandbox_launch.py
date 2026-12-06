@@ -27,7 +27,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Button, Checkbox, Input, Select, Static
 
 from defenseclaw.tui.modal import GuardedModalScreen
-from defenseclaw.tui.services.sandbox_state import SANDBOX_HARNESS_SPECS, harness_command
+from defenseclaw.tui.services.sandbox_state import SANDBOX_HARNESS_SPECS, backend_label, harness_command
 from defenseclaw.tui.theme import DEFAULT_TOKENS
 
 # The harnesses the Go tree runs, as (connector name, display name). A run
@@ -87,6 +87,9 @@ class SandboxLaunchValues:
     copy: bool = False
     safe: bool = False
     profile: str = ""
+    # The backend picked on the launch screen; empty keeps the configured one
+    # (the argv then has no --backend).
+    backend: str = ""
 
     def build(self) -> SandboxLaunch:
         harness = self.harness.strip()
@@ -110,6 +113,9 @@ class SandboxLaunchValues:
             if profile not in SANDBOX_PROFILES:
                 raise SandboxLaunchError(f"unknown profile {profile!r}")
             argv += ["--profile", profile]
+        backend = self.backend.strip()
+        if backend:
+            argv += ["--backend", backend]
         return SandboxLaunch(tuple(argv), folder, f"sandbox run {command} in {folder}")
 
 
@@ -194,6 +200,7 @@ class SandboxLaunchScreen(GuardedModalScreen[SandboxLaunch | None]):
         *,
         folder: str = "",
         copy_only: str = "",
+        backends: tuple[str, ...] = (),
     ) -> None:
         super().__init__()
         self.harnesses = harnesses or tuple((label, name) for name, label in SANDBOX_HARNESSES)
@@ -201,6 +208,9 @@ class SandboxLaunchScreen(GuardedModalScreen[SandboxLaunch | None]):
         # Why every run works on a copy (the gateway's compute driver mounts
         # no host folders): the copy box is then ticked and locked.
         self.copy_only = copy_only
+        # The backends set up, the configured one first; a picker only with
+        # more than one (launch_backends).
+        self.backends = backends if len(backends) > 1 else ()
 
     def compose(self) -> ComposeResult:
         with VerticalScroll(id="sandbox-launch-dialog"):
@@ -213,6 +223,14 @@ class SandboxLaunchScreen(GuardedModalScreen[SandboxLaunch | None]):
             )
             yield Static("Harness", classes="sandbox-launch-label")
             yield Select(self.harnesses, value=self.harnesses[0][1], allow_blank=False, id="sandbox-launch-harness")
+            if self.backends:
+                yield Static("Sandbox backend", classes="sandbox-launch-label")
+                yield Select(
+                    tuple((backend_label(name), name) for name in self.backends),
+                    value=self.backends[0],
+                    allow_blank=False,
+                    id="sandbox-launch-backend",
+                )
             yield Static("Project folder (the agent sees only this folder)", classes="sandbox-launch-label")
             yield Input(
                 value=self.folder, placeholder="a project folder, e.g. ~/code/myapp", id="sandbox-launch-folder"
@@ -261,7 +279,16 @@ class SandboxLaunchScreen(GuardedModalScreen[SandboxLaunch | None]):
             copy=bool(self.copy_only) or self.query_one("#sandbox-launch-copy", Checkbox).value,
             safe=self.query_one("#sandbox-launch-safe", Checkbox).value,
             profile=str(profile) if profile not in (None, Select.BLANK) else "",
+            backend=self._picked_backend(),
         )
+
+    def _picked_backend(self) -> str:
+        """The backend picked when it is not the configured one (the first), else \"\"."""
+        if not self.backends:
+            return ""
+        value = self.query_one("#sandbox-launch-backend", Select).value
+        picked = str(value) if value not in (None, Select.BLANK) else ""
+        return "" if picked == self.backends[0] else picked
 
     def action_submit(self) -> None:
         try:

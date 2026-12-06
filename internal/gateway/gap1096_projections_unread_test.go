@@ -53,7 +53,7 @@ func TestGAP1096ProjectionsReportUnread(t *testing.T) {
 				t.Fatal("test arguments are not JSON")
 			}
 			for _, readOnly := range []bool{false, true} {
-				out, unread := substrateMCPProjectionsRead(json.RawMessage(tc.args), substrateMCPMaxProjections, readOnly)
+				out, unread := substrateMCPProjectionsRead(json.RawMessage(tc.args), substrateMCPMaxProjections, readOnly, false)
 				if len(out) == 0 {
 					t.Fatalf("readOnly=%v: no projection", readOnly)
 				}

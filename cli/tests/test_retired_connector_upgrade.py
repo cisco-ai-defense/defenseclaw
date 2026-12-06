@@ -219,9 +219,8 @@ def test_upgrade_persists_retired_only_telemetry_cleanup(tmp_path, monkeypatch, 
         "        - {name: current, signals: [logs], selector: {connectors: [codex]}}\n",
         encoding="utf-8",
     )
-    expected_backup = path.read_bytes()
-    if version == 8:
-        expected_backup = expected_backup.replace(b"config_version: 8", b"config_version: 9", 1)
+    # The roster step runs after the 8 -> 9 step, so its backup is on 9.
+    expected_backup = path.read_bytes().replace(b"config_version: %d" % version, b"config_version: 9", 1)
 
     def v9_step(ctx):
         current = path.read_text(encoding="utf-8")

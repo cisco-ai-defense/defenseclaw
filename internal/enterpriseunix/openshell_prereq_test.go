@@ -21,7 +21,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 )
 
 // writeExecutables creates executable stand-ins at the canonical paths.
@@ -100,7 +100,7 @@ func TestSandboxPrerequisiteVersions(t *testing.T) {
 		r := h.ensure(sandboxConfig(t, "darwin", true, map[string]any{"install": "prerequisite", "version": "0.1.7"}))
 		requireOK(t, r)
 		for _, row := range []string{"sandbox openshell cli", "sandbox openshell gateway", "sandbox microvm driver"} {
-			if state, _ := rowState(r, row); !strings.HasPrefix(state, "missing:") || !strings.Contains(state, "0.1.6 is installed, enterprise.openshell.version pins 0.1.7") {
+			if state, _ := rowState(r, row); !strings.HasPrefix(state, "missing:") || !strings.Contains(state, "0.1.6 is installed, enterprise.sandbox.openshell.version pins 0.1.7") {
 				t.Errorf("%s = %q, want the pin mismatch", row, state)
 			}
 		}

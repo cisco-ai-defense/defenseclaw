@@ -1,11 +1,11 @@
 ---
 title: Policy packs and admin controls
-description: Pick the open, balanced, or strict OpenShell sandbox policy pack, write a custom pack, and set organization-wide limits with openshell.admin.
+description: Pick the open, balanced, or strict OpenShell sandbox policy pack, write a custom pack, and set organization-wide limits with sandbox.admin.
 keywords:
   - DefenseClaw sandbox policy
   - sandbox policy pack
   - OpenShell sandbox profile
-  - openshell.admin
+  - sandbox.admin
   - required_pack
   - sandbox admin constraints
   - managed_enterprise sandbox
@@ -64,7 +64,7 @@ For one run:
 defenseclaw sandbox run claude --pack balanced
 ```
 
-For every run, set `openshell.pack: balanced` in `~/.defenseclaw/config.yaml`. `defenseclaw sandbox pack list` lists the packs with their digests.
+For every run, set `sandbox.pack: balanced` in `~/.defenseclaw/config.yaml`. `defenseclaw sandbox pack list` lists the packs with their digests.
 
 ### Add one host at a time
 
@@ -83,7 +83,7 @@ registry.npmjs.org:443  allowed   allow registry.npmjs.org  DefenseClaw's curate
 
 ### Return to the default pack
 
-Remove `--pack`, or delete `openshell.pack` from `config.yaml`, to return to `open`. Delete the pack directory to remove a custom pack.
+Remove `--pack`, or delete `sandbox.pack` from `config.yaml`, to return to `open`. Delete the pack directory to remove a custom pack.
 
 ## Write a custom pack
 
@@ -121,16 +121,16 @@ A pack names one parent with `extends:`. It then sets only what it changes.
 - These lists add to the parent's: `egress.allow`, `egress.block`, `workspace.masks`, `workspace.unmask`, `workspace.review`, `mcp.blocked_tools`. A pack cannot remove a parent's entry.
 - Every other key replaces the parent's value, including `egress.ports`, `egress.feeds` and `harness.allowed`.
 - A parent can extend another pack, up to four above the one you run. A chain that returns to a pack it already holds is refused.
-- The merged pack is checked as a whole before your `openshell` keys, the run's options and `openshell.admin` apply.
+- The merged pack is checked as a whole before your `sandbox` keys, the run's options and `sandbox.admin` apply.
 - Allow entries inherited from a built-in pack stay DefenseClaw's curated entries: they admit their names but open no private network, and `allow_unblock: false` keeps them. The pack's own entries are yours, which that setting drops.
 
 A custom pack without `extends` gets only what it lists. Its `masks`, `unmask` and `review` lists replace the built-in ones.
 
 ### Pack file reference
 
-A pack lives at `<openshell.pack_dir>/<name>/pack.yaml`. `openshell.pack_dir` defaults to `<data_dir>/policies/sandbox` and must be an absolute path or start with `~/`. An empty value turns custom pack names off.
+A pack lives at `<sandbox.pack_dir>/<name>/pack.yaml`. `sandbox.pack_dir` defaults to `<data_dir>/policies/sandbox` and must be an absolute path or start with `~/`. An empty value turns custom pack names off.
 
-| `openshell.pack` value | Loads |
+| `sandbox.pack` value | Loads |
 | --- | --- |
 | Empty or omitted | The `open` pack. |
 | `open`, `balanced`, `strict` | The embedded pack. |
@@ -195,29 +195,29 @@ On macOS use `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos`. 
 Five layers. The first three can override the one before; the last two only tighten.
 
 1. The pack supplies every default.
-2. Your `openshell` keys in `config.yaml` override the pack ([Configuration](/docs/reference/configuration)).
+2. Your `sandbox` keys in `config.yaml` override the pack ([Configuration](/docs/reference/configuration)).
 3. Per-run options of [`sandbox run`](/docs/reference/sandbox-cli): `--pack`, `--profile`, `--copy`, `--safe`, `--unmask`, `--host-port`, `--no-mcp`, `--cpu`, `--memory`.
 4. The repository policy narrows the result. A looser one refuses the run.
-5. `openshell.admin` clamps the result. A harness it does not allow is refused.
+5. `sandbox.admin` clamps the result. A harness it does not allow is refused.
 
 | Setting | How the layers combine |
 | --- | --- |
-| Profile | The pack's network mode, then `openshell.profile`, then `--profile`. Each replaces the one before. Admin floors raise it. |
+| Profile | The pack's network mode, then `sandbox.profile`, then `--profile`. Each replaces the one before. Admin floors raise it. |
 | Approvals | The pack's mode, never looser than the profile: `balanced` triages at least, `strict` is `manual`. |
-| Skip-permissions | The pack's `harness.yolo`, then `openshell.yolo`, then the run. Keeping the prompts for a run always wins. |
+| Skip-permissions | The pack's `harness.yolo`, then `sandbox.yolo`, then the run. Keeping the prompts for a run always wins. |
 | Allowed harnesses | The pack's list and `admin.allowed_harnesses`. Only harnesses on both run. |
 | Process tree | The pack's value, `--process-tree`, or a repository policy with `observe.process_tree: true`. Nothing turns a pack's `true` off. |
-| Workspace mode | The pack's mode, then `openshell.workdir.mode`, then copy mode for a run. |
-| Secret masks | The pack's plus `openshell.workdir.masks`. Masks can be added, not removed. |
-| Unmask | The pack's plus `openshell.workdir.unmask` plus the run's entries. |
+| Workspace mode | The pack's mode, then `sandbox.workdir.mode`, then copy mode for a run. |
+| Secret masks | The pack's plus `sandbox.workdir.masks`. Masks can be added, not removed. |
+| Unmask | The pack's plus `sandbox.workdir.unmask` plus the run's entries. |
 | Review list | The pack's plus DefenseClaw's own list, which no pack can drop. |
-| Block list | The pack's plus `openshell.egress.block`. |
-| Proxy ports | The pack's, or `openshell.egress.ports`, which replaces them. |
-| MCP import | The pack's, then `openshell.mcp.import`, then leaving MCP servers behind for a run. |
-| Host ports | `openshell.mcp.host_ports` plus the run's ports. Each port is checked. |
-| Resources | `openshell.resources`, then the run's request, capped by `admin.max_resources`. |
+| Block list | The pack's plus `sandbox.egress.block`. |
+| Proxy ports | The pack's, or `sandbox.egress.ports`, which replaces them. |
+| MCP import | The pack's, then `sandbox.mcp.import`, then leaving MCP servers behind for a run. |
+| Host ports | `sandbox.mcp.host_ports` plus the run's ports. Each port is checked. |
+| Resources | `sandbox.resources`, then the run's request, capped by `admin.max_resources`. |
 
-`openshell.workdir.max_upload_mb` and `openshell.egress.large_upload_mb` replace the pack's value when above 0. `openshell.workdir.git_depth` and `openshell.workdir.on_exit` are not part of a pack. `openshell.profile` replaces the pack's profile, so `profile: open` on the `strict` pack turns the web on. Only an admin floor (`min_profile`, `egress_allow_only`, `required_pack`) limits that. When the effective profile is `balanced` and the pack is not in `allowlist` mode, DefenseClaw adds the balanced pack's curated allowlist.
+`sandbox.workdir.max_upload_mb` and `sandbox.egress.large_upload_mb` replace the pack's value when above 0. `sandbox.workdir.git_depth` and `sandbox.workdir.on_exit` are not part of a pack. `sandbox.profile` replaces the pack's profile, so `profile: open` on the `strict` pack turns the web on. Only an admin floor (`min_profile`, `egress_allow_only`, `required_pack`) limits that. When the effective profile is `balanced` and the pack is not in `allowlist` mode, DefenseClaw adds the balanced pack's curated allowlist.
 
 ### Large-upload alert threshold
 
@@ -232,7 +232,7 @@ How the user sees a cut: [sandbox network](/docs/sandboxes/network#large-uploads
 
 ### The allow list
 
-The allow list is built from the entries of a built-in or required pack (always applied); the balanced curated list when the profile is `balanced` and the pack is not in `allowlist` mode; and the entries of a custom pack you chose plus your `openshell.egress.allow` (dropped when `allow_unblock` is `false`). Entries covering every host or a top-level domain are ignored.
+The allow list is built from the entries of a built-in or required pack (always applied); the balanced curated list when the profile is `balanced` and the pack is not in `allowlist` mode; and the entries of a custom pack you chose plus your `sandbox.egress.allow` (dropped when `allow_unblock` is `false`). Entries covering every host or a top-level domain are ignored.
 
 ## Repository policy (`.defenseclaw/sandbox.yaml`)
 
@@ -348,10 +348,10 @@ The Pack row names your pack, and each setting shows the layer that set it.
 
 ## Admin constraints
 
-The `openshell.admin` block holds the administrator's limits. Every key is optional. The `allow_*` switches restrict only when `false`.
+The `sandbox.admin` block holds the administrator's limits. Every key is optional. The `allow_*` switches restrict only when `false`.
 
 ```yaml
-openshell:
+sandbox:
   admin:
     required_pack: ""          # a pack every run must use; its posture is a floor
     required_pack_digest: ""   # sha256:<64 hex> pins the required pack's content
@@ -390,7 +390,7 @@ A malformed value, such as an unknown `locked` key or a bad digest, is a configu
 | `block_large_uploads` | **Preview.** Turns the large-upload block on for every sandbox. A pack with `large_upload_mb: 0` gets 25 MiB, and a threshold above 25 MiB is lowered to 25 MiB (or the required pack's own, when higher). Users can lift the block for one host unless `allow_unblock` is `false`. |
 | `require_copy_for` | Project path globs that must run in copy mode. `*` and `?` match within a segment, `**` any number. A pattern without wildcards covers the folder and everything below it. `~/` expands to the home of the account that computes the policy. Mounting a parent of a covered folder counts. Matching ignores case and follows symbolic links. |
 | `max_resources` | Ceilings. `cpu`: cores up to three decimals or millicores (`"2"`, `"1.5"`, `"500m"`). `memory`: bytes with a `Ki`, `Mi`, `Gi`, `Ti` or `k`, `K`, `M`, `G`, `T` suffix. A run that asks for nothing gets the ceiling. |
-| `locked` | `openshell` keys per-run options may not loosen. |
+| `locked` | `sandbox` keys per-run options may not loosen. |
 
 ### Authoritative and advisory admin blocks
 
@@ -412,15 +412,15 @@ On a standalone managed install the block is authoritative and a guardrail profi
 | `profile` | Choose a stricter profile. |
 | `yolo` | Keep the harness prompts. |
 | `workdir.mode` | Switch to copy mode. |
-| `workdir.unmask` | Unmask only entries the pack or `openshell.workdir.unmask` already lists. |
+| `workdir.unmask` | Unmask only entries the pack or `sandbox.workdir.unmask` already lists. |
 | `mcp.import` | Leave MCP servers behind. |
-| `mcp.host_ports` | Open only ports already in `openshell.mcp.host_ports`. |
-| `resources` | Ask for at most the CPU and memory in `openshell.resources`. |
+| `mcp.host_ports` | Open only ports already in `sandbox.mcp.host_ports`. |
+| `resources` | Ask for at most the CPU and memory in `sandbox.resources`. |
 
-Locking `pack` alone keeps no floor: a run could still choose the `open` profile, turn skip-permissions on, reveal masked files and open host ports. To let users pick any pack at least as strict, set `openshell.pack` and lock every key a run could loosen:
+Locking `pack` alone keeps no floor: a run could still choose the `open` profile, turn skip-permissions on, reveal masked files and open host ports. To let users pick any pack at least as strict, set `sandbox.pack` and lock every key a run could loosen:
 
 ```yaml
-openshell:
+sandbox:
   pack: balanced
   admin:
     locked: [pack, profile, yolo, workdir.unmask, mcp.host_ports, resources]
@@ -475,7 +475,7 @@ sandbox policy: openshell.admin.required_pack strict has digest sha256:9af8…, 
 A balanced organization: fast development on the web allowlist, customer code never mounted live, one file-sharing service off limits.
 
 ```yaml
-openshell:
+sandbox:
   enabled: true
   pack: balanced
   egress:
@@ -503,7 +503,7 @@ Developers get the curated allowlist plus `artifacts.example.com`, can unblock o
 A strict organization: no web, no host access, every change reviewed.
 
 ```yaml
-openshell:
+sandbox:
   enabled: true
   admin:
     required_pack: strict

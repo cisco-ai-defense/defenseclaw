@@ -83,8 +83,12 @@ type SubstrateFacts struct {
 	ProjectHooks []kit.ProjectHooks `json:"project_hooks,omitempty"`
 	// Proofs are the laptop's file-system proofs the kit made in the
 	// actor's file system (kit.ProofPrivateKeyRead, substrate-1 GAP-0471).
-	Proofs    []string `json:"proofs,omitempty"`
-	Truncated bool     `json:"truncated,omitempty"`
+	Proofs []string `json:"proofs,omitempty"`
+	// SearchReads are the credentials files the kit's run of the laptop's
+	// resolve of the event's shell command records in the actor's file
+	// system (kit.Facts.SearchReads, rel-1-0-10:GAP-2600).
+	SearchReads []string `json:"search_reads,omitempty"`
+	Truncated   bool     `json:"truncated,omitempty"`
 }
 
 // SubstrateSkillFingerprint is one skill folder's content digest

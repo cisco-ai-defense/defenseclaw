@@ -176,7 +176,7 @@ What still blocks with `open`:
 On Windows, a change of fail mode reaches signed-out and disconnected users as follows:
 
 - A switch to `open` reaches them at their next sign-in, when the guardian re-renders their hooks. Until then they keep fail-closed hooks.
-- A switch back to `closed` re-renders their hooks right away, under their session or a Windows S4U logon. If Windows refuses the S4U logon, as it does for a Microsoft Entra ID (Preview) account, that user's hooks stay `open` until their next sign-in; `enterprise hooks status` names them. The change still applies to every other user, and `ensure` does not roll back.
+- A switch back to `closed` re-renders their hooks right away, under their session or a Windows S4U logon. If Windows gives no S4U logon for the account, as for a Microsoft Entra ID (Preview) account or a domain account whose domain controller does not support it, that user's hooks stay `open` until their next sign-in, and `enterprise windows status` shows `guardian_repair_pending` for that account's connectors. The change still applies to every other user, and `ensure` does not roll back.
 
 The exact boundary is in [Fail modes](/docs/reference/fail-modes#refusals-that-ignore-the-fail-mode).
 
@@ -200,7 +200,7 @@ Under `enterprise.enrollment`. See [Enrollment](/docs/enterprise/enrollment).
 | Key | Values and default | What it does |
 | --- | --- | --- |
 | `mode` | `auto`, `manifest`. Default: `auto` | `manifest` stops the enumerator; you write the target manifest yourself. On Windows the first install then needs `--manifest` (Setup: `MANIFEST=`). |
-| `include_users` | List of user names. Default: empty | Linux and macOS: also enroll these accounts. An account still gets a row only for an agent installed in it. Windows: accepted, but every profile is already a candidate, so it changes nothing. |
+| `include_users` | List of user names. Default: empty | Linux and macOS: also enroll these accounts. An account still gets a row only for an agent installed in it. `root` is never enrolled; an entry that names it or matches no account is reported as `enrollment_include_unmatched`. Windows: accepted, but every profile is already a candidate, so it changes nothing. |
 | `exclude_users` | List of user names (Linux and macOS: or numeric uids). Default: empty | Never enroll these accounts. Wins over every include. An entry that matches no account on the host is reported as `enrollment_exclude_unmatched` by status and verify. |
 | `include_groups` | Linux and macOS: group names or numeric IDs, written as quoted strings (`"820619151"`; an unquoted number is refused). Windows: group names or SIDs. Default: empty | When not empty, enroll only members of these groups. Windows covers local and Active Directory groups, and the Microsoft Entra ID (Preview) groups a built-in local group lists; see [Enrollment](/docs/enterprise/enrollment#group-filters-on-windows). |
 | `exclude_groups` | As `include_groups`. Default: empty | Never enroll members. Wins over `include_groups`. |
@@ -262,23 +262,25 @@ DefenseClaw has no setting that writes host-wide kernel values. `status` and `ve
 
 Codex always gets its lock on Windows, whatever the key says. Claude Code's Windows drop-in follows the key as on Linux and macOS: `enforce` (the default) sets `allowManagedHooksOnly: true`, and `preserve` leaves the lock out. The key also decides whether the foreign-hook guard covers Codex and Claude Code on every OS. See [Machine policy](/docs/enterprise/machine-policy).
 
-### Tetragon (Linux)
+### Kernel controls (Linux)
 
-Under `enterprise.tetragon`. See [Tetragon on a Linux fleet](/docs/enterprise/tetragon) and the [Tetragon reference](/docs/enterprise/tetragon/reference). The block applies to the standalone profile on Linux. Windows and macOS accept it and ignore it (on macOS `status --json` and `verify` report `tetragon_not_applicable`).
+Under `enterprise.kernel` (its old name `enterprise.tetragon` is accepted until 1.2.0; do not write both). See [Tetragon on a Linux fleet](/docs/enterprise/tetragon) and the [Tetragon reference](/docs/enterprise/tetragon). The block applies to the standalone profile on Linux. Windows and macOS accept it and ignore it (on macOS `status --json` and `verify` report `tetragon_not_applicable`).
 
 | Key | Values and default | What it does |
 | --- | --- | --- |
-| `mode` | `off`, `consume`, `observe`, `enforce`. Default: `consume` | **Linux.** `off` keeps `cn_proc` and `fanotify`. `consume` reads the Tetragon the computer already runs as Plane C's process source. `observe` (Preview) also loads DefenseClaw's read-only policies and the three kernel controls in monitor mode. `enforce` (Preview) lets the controls deny, once `enforce_ack` matches. With Plane C off (`ai_discovery.runtime.enable_host_plane`), the effective mode is `off`. |
-| `burn_in` | `0`, or whole hours from `24h` to `2160h`. Default: `168h` | **Linux.** Covered agent time each enrolled user must accumulate, with no would-block hit, before that user is enforced. `0` skips the wait and status warns `kernel_burn_in_skipped`. It counts hours of agent use, not calendar time, so a pilot ring uses a shorter value such as `40h`. |
-| `enforce_ack` | One `sha256:` and 12 lowercase hex digits, a list of up to 4 of them, or empty. Default: empty | **Linux.** The `kernel_policy` digest you approved, as `enterprise linux tetragon verify --ready-for enforce` prints it. Push a list of the old and the new digest while a ring upgrades. A one-item list equals the string. Only `mode: enforce` reads it. Without a matching value the controls stay in monitor mode. |
+| `mode` | `off`, `consume`, `observe`, `enforce`. Default: `consume` | **Linux.** `off` keeps `cn_proc` and `fanotify`. `consume` reads the Tetragon the computer already runs as Plane C's process source. `observe` also loads DefenseClaw's read-only policies and the two kernel controls in monitor mode. `enforce` lets the controls deny, once `enforce_ack` matches. With Plane C off (`ai_discovery.runtime.enable_host_plane`), the effective mode is `off`. |
+| `burn_in` | `0`, or whole hours from `24h` to `2160h`. Default: `168h` | **Linux.** Covered agent time each enrolled user must accumulate, with no would-block hit, before that user is enforced. `0` skips the wait and status warns `kernel_burn_in_skipped`. It counts hours of agent use, not calendar time: `168h` is about five to six working weeks for a full-time agent user, so a pilot ring uses a shorter value such as `40h`. |
+| `enforce_ack` | One `sha256:` and 12 lowercase hex digits, a list of up to 4 of them, or empty. Default: empty | **Linux.** The `kernel_policy` digest you approved, as `enterprise linux kernel verify --ready-for enforce` prints it. Push a list of the old and the new digest while a ring upgrades. A one-item list equals the string. Only `mode: enforce` reads it; with another mode it is kept and ignored. Without a matching value the controls stay in monitor mode. |
 | `customer_events` | `agent`, `off`. Default: `agent` | **Linux.** Report the events of your own Tetragon policies (kprobe and LSM) when they hit an AI agent, tagged with the policy name and tied to the agent, the user and the hook decision. `off` forwards nothing and keeps the counts. DefenseClaw never manages, changes or deletes your policies. Works in `consume`, `observe` and `enforce`. |
+| `backend` | `auto`, `tetragon`, `shirudo`, `native`. Default: `auto` | **Linux.** The kernel backend. `auto` uses the host's Tetragon. A named backend the host does not have loads no kernel control and is never replaced by another one; status says why. `native` observes with `cn_proc` and `fanotify` only. `shirudo` names the Shirudo backend (Preview) |
+| `controls` | A list of `kernel.credential_file_read`, `kernel.agent_hook_config_write` or their parts. Default: empty | **Linux. Preview.** Opt-in kernel controls for the processes an agent starts, never the agent itself. Turning one on changes the digest `enforce_ack` approves and starts a new burn-in. See [Opt-in controls](/docs/enterprise/tetragon#opt-in-controls-preview) |
 
-An absent block and `mode: consume` with the default `burn_in` are the same policy and produce the same effective digest. There are no socket, path, filter or per-control keys: the helper finds Tetragon from `/var/run/tetragon/tetragon-info.json`, and the controls ship in the binary. A condition that stops enforcement, such as a stale ack, never rejects the config; it keeps the controls in monitor mode and status says why.
+An absent block and `mode: consume` with the default `burn_in` are the same policy and produce the same effective digest. There are no socket, path or filter keys, and no key removes a built-in control: the helper finds Tetragon from `/var/run/tetragon/tetragon-info.json`, and the controls ship in the binary. A condition that stops enforcement, such as a stale ack, never rejects the config; it keeps the controls in monitor mode and status says why.
 
 ```yaml title="config.yaml (excerpt)"
 enterprise:
   profile: standalone
-  tetragon:
+  kernel:
     mode: observe
 ```
 

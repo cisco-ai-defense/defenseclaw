@@ -116,6 +116,8 @@ cluster changes.
 Administrators add the cluster's own checks (version, issuer, snapshot bucket, access policies, egress callout, router
 clients, routes, API access) with --install-file, the SubstrateInstall file you gave ate-setup: they are read with
 kubectl and your own cloud credentials, the same as defenseclaw substrate verify. --cluster without it says what is missing.
+With --cluster an administrator also gets every row of the gateway's own doctor (the secret echo host, the secret binding
+form and the rest of what the gateway checks from where it runs), under the gateway's names.
 
 The last line is "ready for agents" when no check failed and the cluster components (gateway, leader, controller,
 callout) were checked, which needs --install-file. Without it the last line says that the checks on this computer pass
@@ -185,8 +187,11 @@ func runSubstrateDoctor(cmd *cobra.Command, out *substrateOutput, com *substrate
 		}
 	} else {
 		name = s.Name
-		doctorCluster(ctx, d, s)
+		doctorCluster(ctx, d, s, clusterFlag)
 		if c, ok := doctorPolicyConflicts(ctx, s, clusterFlag); ok {
+			d.checks = append(d.checks, c)
+		}
+		if c, ok := doctorKitRefused(ctx, s); ok {
 			d.checks = append(d.checks, c)
 		}
 	}
@@ -270,6 +275,35 @@ func printSubstrateDoctor(w io.Writer, rep substrateDoctorReport) {
 	}
 }
 
+// doctorKitRefused names your agents whose DefenseClaw kit the cluster
+// does not accept (not of its release or the one before), so they have no network
+// (GAP-1177). The row is added only when one is; ok is false otherwise.
+func doctorKitRefused(ctx context.Context, s *substrateSession) (substrateCheck, bool) {
+	actors, err := s.Client.List(ctx, api.ListOptions{})
+	if err != nil {
+		return substrateCheck{}, false
+	}
+	var names []string
+	fix := ""
+	for _, a := range actors {
+		if a.Deleted || a.KitRefused == nil {
+			continue
+		}
+		names = append(names, fmt.Sprintf("%s/%s (kit %s)", a.Atespace, a.Name, substrateDash(a.KitRefused.Kit)))
+		if fix == "" {
+			fix = a.KitRefused.Fix
+		}
+	}
+	if len(names) == 0 {
+		return substrateCheck{}, false
+	}
+	if fix == "" {
+		fix = "rebuild the template with the current kit (defenseclaw substrate template build) and start a new agent from it"
+	}
+	return substrateCheck{ID: "kit_refused", Status: doctorWarn, Fix: fix,
+		Summary: fmt.Sprintf("%d agent(s) of yours run a DefenseClaw kit the cluster refuses, so they have no network: %s", len(names), strings.Join(names, "; "))}, true
+}
+
 // doctorPolicyConflicts names the agents in policy_conflict: repeated foreign
 // changes to their network policy put them on the DefenseClaw rule only
 // (deny-only) until an administrator resets it (GAP-0398).
@@ -328,8 +362,9 @@ func doctorPolicyConflicts(ctx context.Context, s *substrateSession, cluster boo
 		Fix: "stop whatever else writes the agent's egress policy, then an administrator runs: " + strings.Join(fixes, "; ")}, true
 }
 
-// doctorCluster runs the checks that need the cluster and the context.
-func doctorCluster(ctx context.Context, d *doctorRun, s *substrateSession) {
+// doctorCluster runs the checks that need the cluster and the context;
+// with --cluster (cluster) it adds every row of the gateway's own doctor.
+func doctorCluster(ctx context.Context, d *doctorRun, s *substrateSession, cluster bool) {
 	c := s.Ctx
 
 	// 3. The admin address answers over TLS.
@@ -390,8 +425,15 @@ func doctorCluster(ctx context.Context, d *doctorRun, s *substrateSession) {
 	d.checks = append(d.checks, doctorRegistryFiles(ctx, s, mine, signedIn))
 
 	// 7. Ended sign-ins (B5.1).
-	if c, ok := doctorSignInRevocation(ctx, s, signedIn, listStale); ok {
-		d.checks = append(d.checks, c)
+	c7, ok, gatewayRows := doctorSignInRevocation(ctx, s, signedIn, listStale)
+	if ok {
+		d.checks = append(d.checks, c7)
+	}
+	// 7b. The gateway's other rows (administrators, --cluster): the secret
+	// echo host, the secret binding form and the rest of what the gateway
+	// checks from where it runs.
+	if cluster {
+		d.checks = append(d.checks, doctorGatewayRows(gatewayRows)...)
 	}
 
 	// 8. Policy bundles (administrators, when the cluster has them on).
@@ -481,7 +523,8 @@ const (
 // Otherwise an administrator gets the gateway's own
 // substrate.signin_revocation row; a gateway without that row is older
 // than 1.0.11 and does not end sign-ins. A non-administrator gets no row.
-func doctorSignInRevocation(ctx context.Context, s *substrateSession, signedIn, listStale bool) (substrateCheck, bool) {
+// rows is the gateway's whole answer, nil when it gave none.
+func doctorSignInRevocation(ctx context.Context, s *substrateSession, signedIn, listStale bool) (_ substrateCheck, ok bool, rows []api.GatewayCheck) {
 	const id = "signin_revocation"
 	stale := substrateCheck{ID: id, Status: doctorFail, Fix: doctorRevocationStaleFix,
 		Summary: "the cluster can't read its list of ended sign-ins right now, so it refuses every sign-in until it reads the list again"}
@@ -490,9 +533,9 @@ func doctorSignInRevocation(ctx context.Context, s *substrateSession, signedIn, 
 			"your sign-in token, which keeps working until it expires (up to 24 h)"}
 	switch {
 	case listStale:
-		return stale, true
+		return stale, true, nil
 	case !signedIn:
-		return substrateCheck{}, false
+		return substrateCheck{}, false, nil
 	}
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -501,30 +544,53 @@ func doctorSignInRevocation(ctx context.Context, s *substrateSession, signedIn, 
 		if e, ok := api.AsError(err); ok {
 			switch {
 			case e.Status == http.StatusForbidden:
-				return substrateCheck{}, false
+				return substrateCheck{}, false, nil
 			case e.Status == http.StatusNotFound || e.NotImplemented():
-				return old, true
+				return old, true, nil
 			case e.Status == http.StatusServiceUnavailable && e.Reason == revocation.ReasonUnavailable:
-				return stale, true
+				return stale, true, nil
 			}
 		}
 		return substrateCheck{ID: id, Status: doctorWarn, Summary: "whether the cluster ends sign-ins could not be read: " + doctorFirstLine(err),
-			Fix: "run doctor again in a minute"}, true
+			Fix: "run doctor again in a minute"}, true, nil
 	}
 	for _, r := range rows {
 		if r.ID != "substrate.signin_revocation" {
 			continue
 		}
-		c := substrateCheck{ID: id, Status: doctorWarn, Summary: "the gateway says: " + safetext.Line(r.Detail), Fix: safetext.Line(r.Fix)}
-		switch r.Status {
-		case "pass":
-			c.Status = doctorOK
-		case "fail":
-			c.Status = doctorFail
-		}
-		return c, true
+		c := substrateCheck{ID: id, Status: doctorGatewayStatus(r.Status), Summary: "the gateway says: " + safetext.Line(r.Detail), Fix: safetext.Line(r.Fix)}
+		return c, true, rows
 	}
-	return old, true
+	return old, true, rows
+}
+
+// doctorGatewayStatus maps a gateway doctor status (pass, warn, fail) to a
+// doctor row status; anything else is a warning.
+func doctorGatewayStatus(status string) string {
+	switch status {
+	case "pass":
+		return doctorOK
+	case "fail":
+		return doctorFail
+	}
+	return doctorWarn
+}
+
+// doctorGatewayRows are the rows of the gateway's own doctor other than
+// substrate.signin_revocation (its own row above), under the gateway's ids.
+func doctorGatewayRows(rows []api.GatewayCheck) []substrateCheck {
+	var out []substrateCheck
+	for _, r := range rows {
+		if r.ID == "substrate.signin_revocation" {
+			continue
+		}
+		id := safetext.Line(r.ID)
+		if id == "" {
+			id = "gateway"
+		}
+		out = append(out, substrateCheck{ID: id, Status: doctorGatewayStatus(r.Status), Summary: safetext.Line(r.Detail), Fix: safetext.Line(r.Fix)})
+	}
+	return out
 }
 
 const doctorBundleFix = "apply a bundle signed by a key of the bundle-anchors Secret (defenseclaw substrate bundle apply), " +

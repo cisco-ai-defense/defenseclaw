@@ -30,15 +30,15 @@ The proxy checks each request in a fixed order, and the first match decides. Eve
 | --- | --- | --- |
 | 1 | This machine, link-local and cloud metadata addresses | Blocked. Nothing opens them. Use `--host-port PORT` for one service on your machine, then approve the ask. |
 | 2 | Private networks such as `10.x`, `192.168.x` and intranet names | Blocked unless an allow entry names them. An unblock never opens them. |
-| 3 | Ports other than the proxy port list (default 80 and 443; `openshell.egress.ports`) | Blocked. |
+| 3 | Ports other than the proxy port list (default 80 and 443; `sandbox.egress.ports`) | Blocked. |
 | 4 | Your organization's block list, then its allow-only list | Blocked. Nothing you do unblocks these. |
-| 5 | Your block list: the pack's entries plus `openshell.egress.block` | Blocked. An unblock does not lift it. Remove the entry. |
+| 5 | Your block list: the pack's entries plus `sandbox.egress.block` | Blocked. An unblock does not lift it. Remove the entry. |
 | 6 | Your unblocks | Allowed. |
-| 7 | The allow list (`openshell.egress.allow`) | Allowed, and exempt from the blocklist feed. |
+| 7 | The allow list (`sandbox.egress.allow`) | Allowed, and exempt from the blocklist feed. |
 | 8 | The blocklist feed: paste sites, anonymous file drops, webhook catchers, tunnels, anonymizers | Blocked. You can unblock these. |
 | 9 | The profile's default | `open` allows any host name but blocks a bare IP address until you unblock it. `balanced` blocks anything outside its curated allowlist (you can unblock). `strict` has no egress proxy, so a strict sandbox never reaches this step. |
 
-Under `openshell.admin.allow_unblock: false`, unblocks and your allow entries do not count, and the feed is checked before your allow list. [Sandbox policy](/docs/sandboxes/policy-packs) lists the organization keys.
+Under `sandbox.admin.allow_unblock: false`, unblocks and your allow entries do not count, and the feed is checked before your allow list. [Sandbox policy](/docs/sandboxes/policy-packs) lists the organization keys.
 
 ## Network profiles
 
@@ -70,7 +70,7 @@ With `open`, an agent tricked by a prompt injection could send your code to any 
 ## Allow and block your own sites
 
 ```yaml
-openshell:
+sandbox:
   egress:
     allow:
       - npm.mirror.corp.example   # an exact name or address, for an intranet host
@@ -94,15 +94,15 @@ The connection that raised an ask fails at once, and the agent's next tool hook 
 | Setting | Effect on asks |
 | --- | --- |
 | `approve --always` | Keeps the decision for future sandboxes, except for your own machine and private networks, which open per sandbox only. |
-| `openshell.admin.allow_unblock: false` | Approvals last for the session only and `approve --always` is refused. |
-| `openshell.admin.user_approvals: none` | No ask is raised. |
+| `sandbox.admin.allow_unblock: false` | Approvals last for the session only and `approve --always` is refused. |
+| `sandbox.admin.user_approvals: none` | No ask is raised. |
 
 ## Large uploads
 
 The proxy counts what each sandbox sends. When a sandbox sends more than the threshold to a site it had not contacted before, DefenseClaw reports it in the feed and as a finding, and the upload goes on. To cut such uploads off, turn the block on. **Preview:** the block (`block_large_uploads`) is a Preview feature.
 
 ```yaml
-openshell:
+sandbox:
   egress:
     large_upload_mb: 10
     block_large_uploads: true
@@ -114,7 +114,7 @@ With the block on, the upload stops before the chunk that would pass the thresho
 ✗ files.example.net (large upload blocked: this sandbox tried to send more than 10 MiB to a destination it had not contacted before)  → unblock: defenseclaw sandbox unblock files.example.net --sandbox myapp-7f3a
 ```
 
-Sites you unblocked or put on an allow list are exempt: uploads there are only reported. The balanced pack's own curated hosts are not exempt, so a first large push to `github.com` is cut too. Add such hosts to `openshell.egress.allow` before you turn the block on. An organization turns the block on for every sandbox with `openshell.admin.block_large_uploads` ([sandbox policy](/docs/sandboxes/policy-packs)).
+Sites you unblocked or put on an allow list are exempt: uploads there are only reported. The balanced pack's own curated hosts are not exempt, so a first large push to `github.com` is cut too. Add such hosts to `sandbox.egress.allow` before you turn the block on. An organization turns the block on for every sandbox with `sandbox.admin.block_large_uploads` ([sandbox policy](/docs/sandboxes/policy-packs)).
 
 ## What the agent is told
 
@@ -230,12 +230,12 @@ The sandbox sends all traffic through DefenseClaw. These are the network failure
   ✗ Sandbox TLS trust          TLS inspection: api.anthropic.com, api.openai.com present a certificate from "Corp Root CA", which this computer trusts but sandboxes do not, …
 ```
 
-**Cause:** a proxy that decrypts TLS (Cisco Secure Access, Umbrella, Zscaler) re-signs certificates with your organization's root CA. Your computer trusts it, a sandbox does not. Two programs make a sandbox's connections: OpenShell's supervisor makes the model calls with its own trust store, which cannot be extended; everything else (package installs, git, MCP servers, web fetches) trusts the CAs you name in `openshell.trusted_ca_bundle`.
+**Cause:** a proxy that decrypts TLS (Cisco Secure Access, Umbrella, Zscaler) re-signs certificates with your organization's root CA. Your computer trusts it, a sandbox does not. Two programs make a sandbox's connections: OpenShell's supervisor makes the model calls with its own trust store, which cannot be extended; everything else (package installs, git, MCP servers, web fetches) trusts the CAs you name in `sandbox.openshell.trusted_ca_bundle`.
 
 **Fix.** ask IT to exempt the model provider hosts your agents use from TLS inspection (`api.anthropic.com`, `api.openai.com`, `api.githubcopilot.com`, `bedrock-mantle.<region>.api.aws`). For everything else, save the proxy's root CA as a PEM file and name it:
 
 ```bash
-defenseclaw config set openshell.trusted_ca_bundle ~/certs/proxy-root-ca.pem
+defenseclaw config set sandbox.openshell.trusted_ca_bundle ~/certs/proxy-root-ca.pem
 defenseclaw sandbox doctor
 ```
 

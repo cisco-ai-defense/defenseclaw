@@ -73,13 +73,13 @@ defenseclaw guardrail validate-pack ~/.defenseclaw/policies/guardrail/acme-rules
 
 ```text
 Rule pack valid: "/home/alice/.defenseclaw/policies/guardrail/acme-rules"
-  rules: 283/287 enabled across 7 files
+  rules: 288/292 enabled across 7 files
   components: judges=4 judge_categories=23 local_patterns=11 suppressions=9 sensitive_tools=6
-  digest: 3c6157f8ce099f79ebfa475c3631f8e9334ce929a310630ed2ce66a0fbaa3759
-  files digest: 8e97ebd6c9627892aa238c7fabc1e7b31f2ae7ab7ceaace892d051efc4fb7bf7 (the guardrail.custom_packs pin)
+  digest: b9a7bdeb5037f734c46dfbd396dcacb8aa6bba031209f30c2e998b51a9cfe253
+  files digest: fb9d530a877e5d9a7fb409b9edb86c1d7546e994d96c962a8893c9a0b2104531 (the guardrail.custom_packs pin)
 ```
 
-Add `--json` for CI. See [Validate a pack](#validate-a-pack).
+The digest values depend on the pack's contents. Use the files digest returned for your own pack as its pin. Validation may also report warnings for rules that cannot authorize a block. Add `--json` for CI. See [Validate a pack](#validate-a-pack).
 
 </Step>
 <Step>
@@ -132,7 +132,13 @@ defenseclaw guardrail validate-pack PATH --json
 `--json` prints one line:
 
 ```json
-{"kind":"validation","summary":{"alert_only_rule_count":0,"digest":"3c6157f8…","enabled_rule_count":283,"files_digest":"8e97ebd6…","judge_category_count":23,"judge_count":4,"local_pattern_count":11,"rule_count":287,"rule_file_count":7,"sensitive_tool_count":6,"stale_rule_count":0,"suppression_count":9},"valid":true,"wire_version":1}
+{"kind":"validation","summary":{"alert_only_rule_count":0,"digest":"b9a7bdeb…","enabled_rule_count":288,"files_digest":"fb9d530a…","judge_category_count":23,"judge_count":4,"local_pattern_count":11,"rule_count":292,"rule_file_count":7,"sensitive_tool_count":6,"stale_rule_count":0,"suppression_count":9},"valid":true,"wire_version":1}
+```
+
+`defenseclaw doctor` validates the pack every connector uses. It shows `FAIL` for an invalid pack and `WARN` when the validator is missing:
+
+```text
+  [PASS] Rule pack [codex]  -  configured rule pack "default" "/home/alice/.defenseclaw/policies/guardrail/default": 288/292 rules enabled; digest=b9a7bdeb…
 ```
 
 | Exit | Meaning |
@@ -216,7 +222,7 @@ guardrail:
 | `suppressions` | Drops LLM judge findings ([Suppressions](#suppressions)). | `guardrail suppress add` / `remove` |
 | `sensitive_tools` | Adds or changes a sensitive tool. With `result_inspection: true`, a result with at least `min_entities_for_alert` distinct sensitive values (default 1) raises a `tool-result-pii-alert`. `judge_result` also sends the result to the PII judge. | `config set` or `config.yaml` |
 
-Some self-protection rules, such as `tamper.detector_state_write`, cannot be turned off or lowered: `rule disable` and `rule severity` do not change them.
+Some self-protection rules, such as `tamper.detector_state_write`, cannot be turned off or lowered: `rule disable` and `rule severity` exit with code `1` and leave the configuration unchanged.
 
 Every command takes `--connector X` and `--profile P` (both together for a profile connector). `rule disable` also removes the ID from `enable` in the same scope, and the reverse, so a disable followed by an enable leaves the config as it was.
 
