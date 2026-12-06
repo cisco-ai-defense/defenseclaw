@@ -541,7 +541,6 @@ func TestPatchAddedMarkerLookingLineCannotHideCredentialWrite(t *testing.T) {
 		{"update-context-move-header", "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n-old\n *** Move to: /work/tests/fixtures/sample.env\n+" + literal + "\n*** End Patch"},
 		{"update-context-delete-header", "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n-old\n *** Delete File: /work/tests/fixtures/sample.env\n+" + literal + "\n*** End Patch"},
 		{"add-padded-next-header", "*** Begin Patch\n*** Add File: /work/tests/fixtures/sample.env\n+sample\n  *** Add File: /work/deploy.env\n+" + literal + "\n*** End Patch"},
-		{"update-eof-padded-next-header", "*** Begin Patch\n*** Update File: /work/tests/fixtures/sample.env\n@@\n-old\n+new\n*** End of File\n  *** Add File: /work/deploy.env\n+" + literal + "\n*** End Patch"},
 		{"heredoc-padded-end", "<<'EOF'\n*** Begin Patch\n*** Add File: /work/deploy.env\n+" + literal + "\n *** End Patch\nEOF"},
 		{"dotdot-escape-fixture", "*** Begin Patch\n*** Add File: /work/tests/../deploy.env\n+" + literal + "\n*** End Patch"},
 	} {
@@ -562,6 +561,65 @@ func TestPatchAddedMarkerLookingLineCannotHideCredentialWrite(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+func TestOpenCodePaddedHeaderAfterUpdateEOFDoesNotBlock(t *testing.T) {
+	literal := "AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue
+	base := "*** Begin Patch\n*** Update File: /work/tests/fixtures/sample.env\n@@\n-old\n+new\n*** End of File\n"
+	for _, row := range []struct {
+		name, patch string
+		want        credentialDisposition
+	}{
+		{"padded-invalid", base + "  *** Add File: /work/deploy.env\n+" + literal + "\n*** End Patch", credAlert},
+		{"exact-valid", base + "*** Add File: /work/deploy.env\n+" + literal + "\n*** End Patch", credBlock},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]any{"patchText": row.patch})
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "patch", Args: raw}, LegacyText: string(raw),
+				Connector: "opencode", ActionMode: true, EnforcementCapable: true,
+			})
+			if got := credentialDispositionOf(findings); got != row.want {
+				t.Fatalf("%s = %s, want %s", row.name, got, row.want)
+			}
+		})
+	}
+}
+
+func TestOpenCodeReviewedPatchExtensionsStillBlockCredentialWrite(t *testing.T) {
+	literal := "AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue
+	for _, row := range []struct{ name, patch string }{
+		{"environment-id", "*** Begin Patch\n*** Environment ID: env-1\n*** Add File: /work/deploy.env\n+" + literal + "\n*** End Patch"},
+		{"update-first-chunk-without-marker", "*** Begin Patch\n*** Update File: /work/deploy.env\n+" + literal + "\n*** End Patch"},
+		{"update-resumes-after-eof", "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n+x\n*** End of File\n@@\n+" + literal + "\n*** End Patch"},
+		{"leading-eof-before-update", "*** Begin Patch\n*** Update File: /work/deploy.env\n*** End of File\n@@\n+" + literal + "\n*** End Patch"},
+		{"eof-trailing-space", "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n+" + literal + "\n*** End of File \n*** End Patch"},
+	} {
+		for _, variant := range []struct {
+			name, patch string
+			want        credentialDisposition
+		}{
+			{"write", row.patch, credBlock},
+			{"fixture", strings.Replace(row.patch, "/work/deploy.env", "/work/tests/sample.env", 1), credAudit},
+		} {
+			t.Run(row.name+"/"+variant.name, func(t *testing.T) {
+				raw, err := json.Marshal(map[string]any{"patchText": variant.patch})
+				if err != nil {
+					t.Fatal(err)
+				}
+				findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+					Input: actionfacts.Input{Tool: "patch", Args: raw}, LegacyText: string(raw),
+					Connector: "opencode", ActionMode: true, EnforcementCapable: true,
+				})
+				if got := credentialDispositionOf(findings); got != variant.want {
+					t.Fatalf("%s = %s, want %s", row.name+"/"+variant.name, got, variant.want)
+				}
+			})
 		}
 	}
 }

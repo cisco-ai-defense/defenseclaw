@@ -1902,6 +1902,7 @@ func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool
 	inside := false
 	var current *codeGuardPatchFile
 	currentUpdate := false
+	afterUpdateEOF := false
 	var added, removed []string
 	flush := func() {
 		if current != nil {
@@ -1911,6 +1912,7 @@ func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool
 		}
 		current, added, removed = nil, nil, nil
 		currentUpdate = false
+		afterUpdateEOF = false
 	}
 	lines := strings.Split(normalizeConnectorPatchText(text), "\n")
 	for index, raw := range lines {
@@ -1928,8 +1930,17 @@ func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool
 			inside = false
 			continue
 		}
-		if currentUpdate && line == "*** End of File" {
-			flush()
+		if currentUpdate && strings.TrimRight(line, " \t") == "*** End of File" {
+			currentUpdate = false
+			afterUpdateEOF = true
+			continue
+		}
+		if afterUpdateEOF && (line == "@@" || strings.HasPrefix(line, "@@ ")) {
+			currentUpdate = true
+			afterUpdateEOF = false
+			continue
+		}
+		if afterUpdateEOF && strings.TrimSpace(line) == "" {
 			continue
 		}
 		// In an Update File hunk a leading space makes the line context,
