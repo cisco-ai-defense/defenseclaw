@@ -32,10 +32,11 @@ func carrySameCallLinkSources(result Result, opts Options, command string) Resul
 	removed := make(map[string]bool)
 	failedDirs := make(map[string]bool)
 	movedNames := make(map[string]bool)
+	linkedNames := make(map[string]bool)
 	unmodeledBefore := false
 	preCallEntryUnstable := func(name string) bool {
 		for parent := key(name); parent != "" && parent != "/"; {
-			if removed[parent] || movedNames[parent] {
+			if removed[parent] || movedNames[parent] || linkedNames[parent] {
 				return true
 			}
 			next := path.Dir(parent)
@@ -133,6 +134,10 @@ func carrySameCallLinkSources(result Result, opts Options, command string) Resul
 						}
 					} else if _, exists := aliases[name]; !exists || forced {
 						aliases[name] = target
+						// A link created here can replace an ancestor of a later
+						// path. Pre-call child occupancy then describes the old
+						// directory and cannot prove a later link failed.
+						linkedNames[name] = true
 					}
 				}
 			}
