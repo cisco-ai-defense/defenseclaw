@@ -73,6 +73,9 @@ func profileMatchKey(subject *profileSubject, source, connectorName string, scan
 		put(subject.UPN)
 		put(subject.Domain)
 		put(subject.AccountDomain)
+		// A registered workload and a human can carry the same OIDC subject
+		// and groups, but a workloads assignment selects only the former.
+		put(subject.substrateWorkload)
 		// A local account and a directory account of one name select apart
 		// (GAP-0305), as do a confirmed and an unconfirmed name.
 		put(string(subject.Directory))

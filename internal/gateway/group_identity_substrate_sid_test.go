@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/identity"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
@@ -57,6 +58,47 @@ func TestLiteralSIDGroupProvenanceSeparatesMatchCache(t *testing.T) {
 	actorKey := profileMatchKey(&actor, profileSubjectVerified, "codex", nil, profilePathAny, "")
 	if localKey == actorKey {
 		t.Fatal("verified actor SID decision reused a local account cache key")
+	}
+}
+
+func TestWorkloadSubjectSeparatesProfileDecisionCache(t *testing.T) {
+	const subjectID = "repo:acme/ci:ref:refs/heads/main"
+	cfg := config.DefaultConfig()
+	cfg.DataDir = t.TempDir()
+	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{"baseline": {}, "workload": {}}
+	cfg.Guardrail.DefaultProfile = "baseline"
+	cfg.Guardrail.ProfileAssignments = []config.ProfileAssignment{{Profile: "workload",
+		Match: config.ProfileMatch{Substrate: &config.ProfileMatchSubstrate{Workloads: []string{"repo:acme/ci:*"}}}}}
+	newSet := func() *guardrailProfileSet {
+		set, err := newGuardrailProfileSet(cfg, guardrail.NewRulePackCache(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if set.matches == nil {
+			t.Fatal("profile decision cache was not enabled")
+		}
+		return set
+	}
+	human := &profileSubject{UserID: subjectID}
+	workload := *human
+	workload.substrateWorkload = subjectID
+	for _, first := range []bool{false, true} {
+		set := newSet()
+		if first {
+			if got := set.match(&workload, profileSubjectVerified, "claudecode", ""); got.Name != "workload" {
+				t.Fatalf("workload first: %q", got.Name)
+			}
+			if got := set.match(human, profileSubjectVerified, "claudecode", ""); got.Name != "baseline" {
+				t.Fatalf("human reused a workload decision: %q", got.Name)
+			}
+		} else {
+			if got := set.match(human, profileSubjectVerified, "claudecode", ""); got.Name != "baseline" {
+				t.Fatalf("human first: %q", got.Name)
+			}
+			if got := set.match(&workload, profileSubjectVerified, "claudecode", ""); got.Name != "workload" {
+				t.Fatalf("workload reused a human decision: %q", got.Name)
+			}
+		}
 	}
 }
 
