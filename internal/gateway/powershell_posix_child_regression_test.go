@@ -5,6 +5,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -33,7 +34,14 @@ func TestWindowsBashWrappedPowerShellWriterRetainsRule(t *testing.T) {
 				HookEventName: "PreToolUse", ToolName: "Bash", CWD: `C:\repo`,
 				ToolInput: map[string]interface{}{"command": command},
 			})
-			if resp.Action != "allow" {
+			// On native Windows, Codex runs the call through PowerShell.
+			// Its native pipe may alter the bytes sh receives, so this
+			// literal source has an unknown-body alert in every tier.
+			if runtime.GOOS == "windows" && codexShellRunsPowerShell && command == "echo 'git status' | sh" {
+				if resp.Action != "alert" || !strings.Contains(strings.Join(resp.Findings, " "), "ACTION-PARSE-FAILURE") {
+					t.Errorf("%s benign %s: action=%s findings=%v, want alert-only unknown input", tier.name, command, resp.Action, resp.Findings)
+				}
+			} else if resp.Action != "allow" {
 				t.Errorf("%s benign %s: action=%s findings=%v", tier.name, command, resp.Action, resp.Findings)
 			}
 		}
