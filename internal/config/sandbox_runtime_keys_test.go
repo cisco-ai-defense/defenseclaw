@@ -149,6 +149,10 @@ func TestSandboxRuntimeKeysEffective(t *testing.T) {
 	if only.AllowsRuntime("openshell") || !only.SubstrateOnly() {
 		t.Fatal("runtimes [substrate] must refuse openshell")
 	}
+	mixed := SandboxAdminConfig{Runtimes: []string{"box", "substrate"}}
+	if !mixed.AllowsRuntime("box") || mixed.SubstrateOnly() {
+		t.Fatal("runtimes [box, substrate] must not direct a host refusal only to Substrate")
+	}
 	if unset.EffectiveSandboxClass("gvisor") != "gvisor" || (SandboxAdminConfig{SandboxClass: "microvm"}).EffectiveSandboxClass("gvisor") != "microvm" ||
 		(SandboxAdminConfig{SandboxClass: "gvisor"}).EffectiveSandboxClass("microvm") != "microvm" {
 		t.Fatal("EffectiveSandboxClass must take the stronger class")

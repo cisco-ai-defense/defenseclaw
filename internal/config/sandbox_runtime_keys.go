@@ -283,7 +283,8 @@ func (a SandboxAdminConfig) AllowsRuntime(rt string) bool {
 // only (runtimes: [substrate]): a required_for host run is pointed to
 // `defenseclaw substrate run`, and an OpenShell sandbox is refused.
 func (a SandboxAdminConfig) SubstrateOnly() bool {
-	return a.Runtimes != nil && !a.AllowsRuntime(SandboxRuntimeOpenShell) && a.AllowsRuntime(SandboxRuntimeSubstrate)
+	return a.Runtimes != nil && !a.AllowsRuntime(SandboxRuntimeOpenShell) &&
+		!a.AllowsRuntime(SandboxRuntimeBox) && a.AllowsRuntime(SandboxRuntimeSubstrate)
 }
 
 // EffectiveSandboxClass is the stronger of the floor's sandbox_class and

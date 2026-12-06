@@ -217,10 +217,10 @@ func TestBoxSetupReinstallsDamagedManagedBinary(t *testing.T) {
 				},
 				HostClient: func(string) (API, error) { t.Fatal("Box setup entered the OpenShell gateway"); return nil, nil },
 			}
-			options := SetupOptions{InstallOpenShell: true, Yes: true}
-			if err := a.Setup(context.Background(), options); err != nil {
+			if err := a.Setup(context.Background(), SetupOptions{InstallOpenShell: true, Yes: true}); err != nil {
 				t.Fatal(err)
 			}
+			options := SetupOptions{InstallOpenShell: true}
 			binary := filepath.Join(sandboxDir, "box-bin", "box")
 			if a.Cfg.Sandbox.Box.Binary != binary {
 				t.Fatalf("installed path = %q", a.Cfg.Sandbox.Box.Binary)

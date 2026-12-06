@@ -247,7 +247,7 @@ func TestMapLegacySandboxSourceOnlyBelowV10(t *testing.T) {
 func TestLoadV9OpenShellBlockOntoSandboxModel(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	src := "config_version: 9\nopenshell:\n  enabled: true\n  binary: /opt/os/openshell\n  pack: strict\n  ingress_port: 19101\n  egress_port: 19102\n  upstream_telemetry: true\n  egress:\n    block: [paste.example]\n"
+	src := "config_version: 9\nopenshell:\n  enabled: true\n  binary: openshell-cli\n  pack: strict\n  ingress_port: 19101\n  egress_port: 19102\n  upstream_telemetry: true\n  egress:\n    block: [paste.example]\n"
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +259,7 @@ func TestLoadV9OpenShellBlockOntoSandboxModel(t *testing.T) {
 	if !s.Enabled || s.Pack != "strict" || s.IngressPort != 19101 || len(s.Egress.Block) != 1 {
 		t.Fatalf("shared keys = %+v", s)
 	}
-	if s.OpenShell.Binary != "/opt/os/openshell" || s.OpenShell.EgressPort != 19102 || !s.OpenShell.UpstreamTelemetry {
+	if s.OpenShell.Binary != "openshell-cli" || s.OpenShell.EgressPort != 19102 || !s.OpenShell.UpstreamTelemetry {
 		t.Fatalf("OpenShell-only keys = %+v", s.OpenShell)
 	}
 	if s.OpenShell.TokenDelivery != DefaultOpenShellTokenDelivery {

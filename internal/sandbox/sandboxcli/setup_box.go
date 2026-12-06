@@ -110,18 +110,18 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 				return refuse("the configured Box binary is not a private managed install target",
 					"Choose a pinned Box binary or remove sandbox.box.binary before reinstalling.")
 			}
-			if !options.InstallOpenShell || !options.Yes {
+			if !boxInstallConsented(options) {
 				var pin *install.PinFailure
 				if errors.As(err, &pin) {
 					return refuse("the installed box no longer matches its SHA-256 pin",
 						"Run `defenseclaw sandbox setup --backend box --install` again.")
 				}
 				return refuse("the configured Box binary cannot be read and checked",
-					"Choose a pinned Box binary or leave sandbox.box.binary out.")
+					"Run `defenseclaw sandbox setup --backend box --install` again.")
 			}
 		}
 	}
-	if !options.InstallOpenShell && !options.Yes {
+	if !boxInstallConsented(options) {
 		return refuse("the Box runtime is not set up on this computer", "Run `defenseclaw sandbox setup --backend box --install`, or use `--backend openshell`.")
 	}
 	setup.BinaryPath = a.Cfg.Sandbox.Box.Binary
@@ -171,6 +171,10 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 	a.Cfg.Sandbox.Box.Binary = setup.BinaryPath
 	a.println("Strands Box (preview) installed from the pinned release.")
 	return nil
+}
+
+func boxInstallConsented(options SetupOptions) bool {
+	return options.InstallOpenShell || options.Yes
 }
 
 // A consented reinstall may replace DefenseClaw's own damaged or missing
