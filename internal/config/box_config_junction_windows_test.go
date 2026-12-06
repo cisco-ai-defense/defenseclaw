@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/sys/windows"
+
 	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
@@ -117,6 +119,50 @@ func TestBoxDataRootResolvesExistingAncestorAndSandboxJunction(t *testing.T) {
 	if err := check(dataRoot, target); err == nil || !strings.Contains(err.Error(), "overlap the Box binary directory") {
 		t.Fatalf("Box binary overlap through sandbox junction = %v", err)
 	}
+}
+
+func TestBoxDataRootAcceptsShortNameWithoutHidingOverlap(t *testing.T) {
+	base := testenv.PrivateTempDir(t)
+	dataRoot := filepath.Join(base, "Box Data Long Name")
+	boxBin := filepath.Join(dataRoot, "sandbox", "box-bin")
+	state := filepath.Join(base, "Box State Long Name")
+	for _, dir := range []string{boxBin, state} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(dataDir, boxDir string) error {
+		cfg := DefaultConfig()
+		cfg.DataDir = dataDir
+		cfg.Sandbox.Box.DataDir = boxDir
+		return cfg.validateBoxDataDir()
+	}
+	shortState := boxConfigShortName(t, state)
+	if err := check(dataRoot, shortState); err != nil {
+		t.Fatalf("private state through short name was refused: %v", err)
+	}
+	shortRoot := boxConfigShortName(t, dataRoot)
+	if err := check(shortRoot, boxBin); err == nil || !strings.Contains(err.Error(), "overlap the Box binary directory") {
+		t.Fatalf("binary overlap through short data-root spelling = %v", err)
+	}
+}
+
+func boxConfigShortName(t *testing.T, path string) string {
+	t.Helper()
+	ptr, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buffer := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetShortPathName(ptr, &buffer[0], uint32(len(buffer)))
+	if err != nil || n == 0 || int(n) >= len(buffer) {
+		t.Fatalf("GetShortPathName: %v", err)
+	}
+	short := windows.UTF16ToString(buffer[:n])
+	if !strings.Contains(short, "~") {
+		t.Log("volume has no distinct short path spelling; long-path controls still apply")
+	}
+	return short
 }
 
 func boxConfigSubst(t *testing.T, target string) string {
