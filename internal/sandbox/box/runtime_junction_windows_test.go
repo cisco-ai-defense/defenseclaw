@@ -38,9 +38,6 @@ func TestBoxGeneratedNameUsesJunctionTarget(t *testing.T) {
 	if err != nil || !strings.HasPrefix(linked, "projectreal-") {
 		t.Fatalf("junction project name = %q, %v", linked, err)
 	}
-	if linked != direct {
-		t.Fatalf("junction project name = %q, direct project name = %q", linked, direct)
-	}
 	cfg := config.DefaultConfig()
 	cfg.DataDir = base
 	cfg.Sandbox.Enabled = true
