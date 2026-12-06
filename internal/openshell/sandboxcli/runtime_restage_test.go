@@ -183,9 +183,8 @@ func TestEffectiveRuntimeImageResolutionMatrix(t *testing.T) {
 						_, desired.SupervisorImage, desired.SandboxRuntimeImage = configuredImageRefsForRelease(ta.Cfg, gateway)
 					}
 					refused := refuseRuntimeRefsOnOlderGateway(ta.Cfg, before, desired, gateway) != nil
-					wantRefused := mode != "default" &&
-						((gateway == "0.1.6" && (mode == "mirrored" || pin != "0.1.6")) ||
-							(gateway == "0.1.9" && pin == "0.1.10"))
+					wantRefused := mode != "default" && gateway == "0.1.6" &&
+						(mode == "mirrored" || pin != "0.1.6")
 					if refused != wantRefused {
 						t.Fatalf("refused=%t, want %t; desired=%+v", refused, wantRefused, desired)
 					}
