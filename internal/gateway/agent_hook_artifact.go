@@ -448,11 +448,9 @@ type promotedArtifactCandidate struct {
 	wslSource    bool
 }
 
-// A login Bash invocation can leave the ordinary POSIX parse partial because
-// Bash may read startup files. The PowerShell native-shell reader still proves
-// the literal direct script operand. Reuse that source proof to inspect the
-// current script bytes on Windows hook hosts, without replacing the original
-// POSIX reading or treating an unresolved operand as a present script.
+// POSIX shell startup and compound forms can leave the ordinary parse partial.
+// Reuse the PowerShell native-shell reader's direct-script source proof on
+// Windows hook hosts without replacing the original POSIX reading.
 func promotedArtifactNativeShellSourceCandidates(
 	ctx context.Context,
 	req agentHookRequest,
@@ -472,10 +470,7 @@ func promotedArtifactNativeShellSourceCandidates(
 		ActiveHome: hookActiveHome(ctx), DialectHint: actionfacts.DialectPowerShell,
 		WindowsHookHost: true,
 	})
-	seen := make(map[string]bool, len(ordinary))
-	for _, candidate := range ordinary {
-		seen[candidate.path] = true
-	}
+	seen := make(map[string]bool)
 	var extra []promotedArtifactCandidate
 	for _, source := range actionfacts.PowerShellPOSIXSources(probe) {
 		if source.Unread || !source.DirectProgram ||
@@ -496,14 +491,16 @@ func promotedArtifactNativeShellSourceCandidates(
 		if matchedOrdinary || seen[path] {
 			continue
 		}
+		// The cap limits new readers; later sources may still match and
+		// strengthen an ordinary reader's source proof.
+		if len(extra) >= 4 {
+			continue
+		}
 		seen[path] = true
 		extra = append(extra, promotedArtifactCandidate{
 			path: path, dialect: actionfacts.DialectNone,
 			sourceProved: true, wslSource: source.WSLCapable,
 		})
-		if len(extra) == 4 {
-			break
-		}
 	}
 	return extra
 }
