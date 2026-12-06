@@ -3,11 +3,22 @@
 
 package gateway
 
-import "testing"
+import (
+	"runtime"
+	"testing"
+)
+
+func positivePasswdTestHome() string {
+	if runtime.GOOS == "windows" {
+		// A UNC path is absolute on Windows and keeps the passwd fields intact.
+		return `\\server\share\alice`
+	}
+	return "/home/alice"
+}
 
 func TestAccountLookupClassificationKeepsDirectoryAndUnavailableUnknown(t *testing.T) {
 	const name = "alice@example.test"
-	const positive = "alice@canonical.test:x:123:123::/home/alice:/bin/bash\n"
+	positive := "alice@canonical.test:x:123:123::" + positivePasswdTestHome() + ":/bin/bash\n"
 	for _, row := range []struct {
 		name, sources, output string
 		status                int
@@ -46,13 +57,14 @@ func TestAccountTildeNameRejectsDirectoryStackAndOptions(t *testing.T) {
 
 func TestPositivePasswdHomeIncludesDirectoryAccount(t *testing.T) {
 	const name = "alice@example.test"
+	home := positivePasswdTestHome()
 	for _, row := range []struct {
 		out  string
 		want bool
 	}{
-		{name + ":x:123:123::/home/alice:/bin/bash\n", true},
+		{name + ":x:123:123::" + home + ":/bin/bash\n", true},
 		{name + ":x:123:123::relative/home:/bin/bash\n", false},
-		{"alice@canonical.test:x:123:123::/home/alice:/bin/bash\n", true},
+		{"alice@canonical.test:x:123:123::" + home + ":/bin/bash\n", true},
 		{"", false},
 	} {
 		_, got := parsePositivePasswdHome(name, []byte(row.out))
