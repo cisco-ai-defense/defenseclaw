@@ -115,3 +115,22 @@ func TestRequireSandboxOrgRequirementProfileOpenShellFloorDoesNotBlameProfile(t 
 		t.Fatalf("organization-only requirement reason = %v, want %q", out["reason"], want)
 	}
 }
+
+func TestRequireSandboxOrgBoxFloorProfileRequirementDoesNotBlameProfile(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesUsable)
+	api, _ := requireSandboxTestAPI(t, "", "claudecode")
+	cfg := api.scannerCfg
+	cfg.Sandbox.Admin.Runtimes = []string{config.SandboxRuntimeBox}
+	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
+		"smkb-dev": {Description: "Developers", Sandbox: &config.SandboxAdminConfig{
+			RequiredFor: []string{"claudecode"}}},
+	}
+	cfg.Guardrail.DefaultProfile = "smkb-dev"
+	api.initGuardrailProfiles(cfg)
+	project := requireSandboxProject(t)
+	out := postRequireSandboxHook(t, api, requireSandboxHooks[0], project, nil, nil)
+	want := sandboxapi.HostRunNoManagedRuntime("claudecode", "", "", "it-security@example.com")
+	if out["reason"] != want {
+		t.Fatalf("organization Box floor blamed profile requirement: reason=%v, want=%q", out["reason"], want)
+	}
+}
