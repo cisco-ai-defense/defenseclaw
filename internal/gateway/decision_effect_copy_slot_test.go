@@ -18,7 +18,7 @@ func TestCredentialCopyEffectKeepsLegacySlotThroughTwin(t *testing.T) {
 		LineNumber: 7, Proof: advisoryProof,
 	}
 	effect := RuleFinding{
-		RuleID: "PATH-GIT-CREDS", Title: "effect", Severity: "CRITICAL", Confidence: 0.9,
+		RuleID: "PATH-GIT-CREDS", Title: "effect", Severity: "HIGH", Confidence: 0.9,
 		Proof: decide.Proof{Kind: decide.KindRead, Target: decide.TargetCredential,
 			Certainty: decide.CertKnown, Set: decide.SetGitCredentials,
 			Flow: decide.FlowCopied, Source: decide.SourceEffects},
@@ -27,11 +27,51 @@ func TestCredentialCopyEffectKeepsLegacySlotThroughTwin(t *testing.T) {
 	joined := joinEffectFindings([]RuleFinding{legacy}, []RuleFinding{effect})
 	if len(joined) != 1 || joined[0].Proof != effect.Proof || joined[0].Title != legacy.Title ||
 		joined[0].Evidence != legacy.Evidence || joined[0].Confidence != legacy.Confidence ||
-		joined[0].LineNumber != legacy.LineNumber {
+		joined[0].LineNumber != legacy.LineNumber || joined[0].Severity != legacy.Severity {
 		t.Fatalf("credential-copy join lost a finding field or proof: %+v", joined)
 	}
 	got := withOverLimitTwinFindings(joined, []RuleFinding{legacy})
 	if len(got) != 1 || got[0].Proof != effect.Proof || got[0].proof != effect.proof {
 		t.Fatalf("later twin replaced the credential-copy proof: %+v", got)
+	}
+}
+
+func TestCredentialCopyEffectJoinIsSingularAcrossReadOrderAndProfile(t *testing.T) {
+	legacy := RuleFinding{RuleID: "PATH-GIT-CREDS", Title: "catalog", Severity: "CRITICAL", Proof: advisoryProof}
+	copyProof := decide.Proof{Kind: decide.KindRead, Target: decide.TargetCredential,
+		Certainty: decide.CertKnown, Set: decide.SetGitCredentials,
+		Flow: decide.FlowCopied, Source: decide.SourceEffects}
+	copyFinding := RuleFinding{RuleID: legacy.RuleID, Severity: "HIGH", Proof: copyProof,
+		proof: newFindingProof(findingProofEffect, legacy.RuleID, true)}
+	shown := copyFinding
+	shown.Proof.Flow = decide.FlowShown
+	for _, tc := range []struct {
+		name    string
+		effects []RuleFinding
+	}{
+		{"copy then shown", []RuleFinding{copyFinding, shown}},
+		{"shown then copy", []RuleFinding{shown, copyFinding}},
+		{"two copies", []RuleFinding{copyFinding, copyFinding}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := joinEffectFindings([]RuleFinding{legacy}, tc.effects)
+			if len(got) != 1 || got[0].Proof.Flow != decide.FlowCopied || got[0].Severity != legacy.Severity {
+				t.Fatalf("copy effect duplicated or lost: %+v", got)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		legacy RuleFinding
+	}{
+		{"profile mismatch", func() RuleFinding { f := legacy; f.profile = "member-a"; return f }()},
+		{"direct local grade", func() RuleFinding { f := legacy; f.directLocalReadGrade = true; return f }()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := joinEffectFindings([]RuleFinding{tc.legacy}, []RuleFinding{copyFinding})
+			if len(got) != 1 || got[0].Proof != tc.legacy.Proof {
+				t.Fatalf("ineligible catalog reading did not fold the effect: %+v", got)
+			}
+		})
 	}
 }
