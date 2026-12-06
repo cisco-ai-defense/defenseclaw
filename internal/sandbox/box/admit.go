@@ -18,6 +18,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 type createAdmission struct {
@@ -82,7 +83,7 @@ func (r *Runtime) admitCreate(ctx context.Context, cfg *config.Config, req sandb
 	if !filepath.IsAbs(req.Project) || filepath.Clean(req.Project) != req.Project {
 		return createAdmission{}, sandboxapi.Errorf(sandboxapi.CodeInvalid, "a clean absolute project path is required")
 	}
-	project, err := filepath.EvalSymlinks(req.Project)
+	project, err := winpath.EvalLinks(req.Project)
 	if err != nil {
 		return createAdmission{}, sandboxapi.Errorf(sandboxapi.CodeInvalid, "the project path cannot be resolved")
 	}

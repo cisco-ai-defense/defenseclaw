@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 // DowngradeState lists Box names that must be removed before a release that
@@ -105,7 +106,7 @@ func physicalStatePath(path string) (string, error) {
 	}
 	var missing []string
 	for {
-		physical, err := filepath.EvalSymlinks(path)
+		physical, err := winpath.EvalLinks(path)
 		if err == nil {
 			return filepath.Join(append([]string{physical}, missing...)...), nil
 		}

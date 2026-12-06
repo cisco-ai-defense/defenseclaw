@@ -165,6 +165,23 @@ func boxConfigShortName(t *testing.T, path string) string {
 	return short
 }
 
+func TestBoxBinaryOverlapRefusesNonDriveResolvedSpelling(t *testing.T) {
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{`C:\data\sandbox\box-bin`, true},
+		{`S:\box-state`, true},
+		{`\\localhost\C$\data\sandbox\box-bin`, false},
+		{`\\?\UNC\localhost\C$\data`, false},
+		{`\\?\Volume{00000000-0000-0000-0000-000000000000}\data`, false},
+	} {
+		if got := boxLocalVolumeSpelling(tc.path); got != tc.want {
+			t.Errorf("local drive spelling %q = %v, want %v", tc.path, got, tc.want)
+		}
+	}
+}
+
 func boxConfigSubst(t *testing.T, target string) string {
 	t.Helper()
 	for letter := 'Y'; letter >= 'M'; letter-- {
