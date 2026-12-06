@@ -314,6 +314,12 @@ func withoutEffectsFoldedInto(findings, other []RuleFinding) []RuleFinding {
 	}
 	kept := findings[:0:0]
 	for _, f := range findings {
+		// This effects proof already took a catalog reading's rule slot. A
+		// later weaker reading cannot fold it away without lowering the copy.
+		if f.legacyCopySlot {
+			kept = append(kept, f)
+			continue
+		}
 		if isEffectFinding(f) && (foldsClassEffectIntoLegacy(f, other) || decide.FoldsIntoLegacy(decideFinding(f), foldTargetsFor(f, other))) {
 			continue
 		}
