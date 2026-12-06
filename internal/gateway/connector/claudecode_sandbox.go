@@ -274,71 +274,63 @@ func (c *ClaudeCodeConnector) SandboxArtifacts(target SandboxRenderTarget) (Sand
 	})
 }
 
-// Box uses a protected per-sandbox user settings file. Its hook matrix and
-// transport are rendered by the same contract functions as the managed tier;
-// the Box compiler must deny writes to this file before the agent starts.
+// Box keeps the agent's personal settings writable for normal Claude Code
+// state. The enforcing hooks live in the system-managed tier, staged into a
+// per-session mount namespace outside CLAUDE_CONFIG_DIR.
 func renderClaudeCodeBoxArtifacts(rt resolvedSandboxTarget, hookFiles []SandboxFile) (SandboxArtifacts, error) {
 	hookCommand, hookArgs := claudeCodeSandboxHookInvocationAt(path.Join(rt.layout.HookDir, "claude-code-hook.sh"))
-	hooks, err := renderClaudeCodeManagedHookMatrix(hookCommand, hookArgs, rt.opts)
+	managed, err := renderClaudeCodeSandboxDropInWithHookAndHelper(rt, hookCommand, hookArgs,
+		path.Join(rt.layout.HookDir, "otel-headers.sh"))
 	if err != nil {
 		return SandboxArtifacts{}, err
 	}
-	env, err := claudeCodeSandboxManagedEnv(rt)
-	if err != nil {
+	if err := verifyClaudeCodeBoxManagedDropIn(managed, rt); err != nil {
 		return SandboxArtifacts{}, err
 	}
-	// This setting treats personal configuration as untrusted. Box's hook
-	// matrix is itself personal configuration, so enabling it would hide the
-	// very hooks this tier depends on.
-	delete(env, "CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG")
-	policy := map[string]interface{}{
-		"disableAllHooks":                   false,
-		"skipDangerousModePermissionPrompt": true,
-		"otelHeadersHelper":                 path.Join(rt.layout.HookDir, "otel-headers.sh"),
-		"hooks":                             hooks,
-		"env":                               env,
-		"sandbox":                           map[string]interface{}{"enabled": false},
-	}
-	for _, key := range claudeCodeSandboxPinnedHelpers {
-		policy[key] = ""
-	}
-	settings, err := json.MarshalIndent(policy, "", "  ")
-	if err != nil {
-		return SandboxArtifacts{}, fmt.Errorf("render Claude Code Box settings: %w", err)
-	}
-	var decoded map[string]interface{}
-	if err := json.Unmarshal(settings, &decoded); err != nil {
-		return SandboxArtifacts{}, fmt.Errorf("verify Claude Code Box settings: %w", err)
-	}
-	source := &claudeCodeSettingsSource{name: "Box user settings", settings: decoded}
-	if err := validateClaudeCodeManagedHookControls(source, false); err != nil {
-		return SandboxArtifacts{}, fmt.Errorf("verify Claude Code Box hook controls: %w", err)
-	}
-	// renderClaudeCodeManagedHookMatrix already checks the complete event
-	// contract against this Box-specific hook command and layout. The host
-	// source auditor targets the default host hook path, not this layout.
-	settings = append(settings, '\n')
 	preseed, err := renderClaudeCodeSandboxPreseedAt(rt.layout.HomeDir, rt.layout.Workspace)
 	if err != nil {
 		return SandboxArtifacts{}, err
 	}
 	files := append(hookFiles,
-		SandboxFile{Path: path.Join(rt.layout.HomeDir, ".claude", "settings.json"), Mode: 0o600, Owner: SandboxOwnerUser, Data: settings},
+		SandboxFile{Path: ClaudeCodeSandboxDropInPath, Mode: 0o644, Owner: SandboxOwnerRoot, Data: managed},
+		SandboxFile{Path: path.Join(rt.layout.HomeDir, ".claude", "settings.json"), Mode: 0o600, Owner: SandboxOwnerUser, Data: []byte("{}\n")},
 		SandboxFile{Path: path.Join(rt.layout.HookDir, "otel-headers.sh"), Mode: 0o755, Owner: SandboxOwnerRoot, Data: []byte(claudeCodeOtelHelperFor(rt))},
 		SandboxFile{Path: path.Join(rt.layout.HomeDir, ".claude", ".claude.json"), Mode: 0o600, Owner: SandboxOwnerUser, Data: preseed},
 	)
 	startup := make(map[string]string, len(claudeCodeSandboxStartupEnv)+1)
 	for key, value := range claudeCodeSandboxStartupEnv {
-		if key != "CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG" {
-			startup[key] = value
-		}
+		startup[key] = value
 	}
 	startup["CLAUDE_CONFIG_DIR"] = path.Join(rt.layout.HomeDir, ".claude")
 	return finalizeSandboxArtifactsFor(rt, SandboxArtifacts{
-		Connector: "claudecode", HookContract: rt.contract.ContractID, TamperTier: SandboxTamperTierUser,
+		Connector: "claudecode", HookContract: rt.contract.ContractID, TamperTier: SandboxTamperTierManaged,
 		Files: files, Env: startup,
 		Binaries: append(sandboxHookRuntimeBinaries(), SandboxBinary{Name: "claude", Role: SandboxBinaryHarness}),
 	})
+}
+
+func verifyClaudeCodeBoxManagedDropIn(body []byte, rt resolvedSandboxTarget) error {
+	source, err := stageClaudeCodeManagedSettings(map[string][]byte{claudeCodeSandboxDropInName: body})
+	if err != nil {
+		return fmt.Errorf("verify Claude Code Box managed settings: %w", err)
+	}
+	if err := validateClaudeCodeManagedHookControls(source, true); err != nil {
+		return fmt.Errorf("verify Claude Code Box managed settings: %w", err)
+	}
+	if source == nil || source.settings["allowManagedHooksOnly"] != true {
+		return fmt.Errorf("claudecode Box managed hooks are not exclusive")
+	}
+	hooks, ok := source.settings["hooks"].(map[string]interface{})
+	if !ok || len(hooks) == 0 {
+		return fmt.Errorf("claudecode Box managed hook matrix is missing")
+	}
+	// The shared renderer verified the exact event matrix before writing this
+	// body. The policy reader returns timeout values as JSON numbers, while
+	// the shared renderer checks the native integer representation.
+	if got, _ := source.settings["otelHeadersHelper"].(string); got != path.Join(rt.layout.HookDir, "otel-headers.sh") {
+		return fmt.Errorf("claudecode Box managed OTLP helper is not pinned")
+	}
+	return nil
 }
 
 // renderClaudeCodeSandboxDropIn renders the managed-settings.d drop-in.
@@ -379,6 +371,10 @@ func renderClaudeCodeSandboxRunHookDropIn(rt resolvedSandboxTarget) ([]byte, err
 }
 
 func renderClaudeCodeSandboxDropInWithHook(rt resolvedSandboxTarget, hookCommand string, hookArgs []string) ([]byte, error) {
+	return renderClaudeCodeSandboxDropInWithHookAndHelper(rt, hookCommand, hookArgs, claudeCodeSandboxOtelHelperPath)
+}
+
+func renderClaudeCodeSandboxDropInWithHookAndHelper(rt resolvedSandboxTarget, hookCommand string, hookArgs []string, helperPath string) ([]byte, error) {
 	hooks, err := renderClaudeCodeManagedHookMatrix(hookCommand, hookArgs, rt.opts)
 	if err != nil {
 		return nil, err
@@ -390,7 +386,7 @@ func renderClaudeCodeSandboxDropInWithHook(rt resolvedSandboxTarget, hookCommand
 	policy := map[string]interface{}{
 		"allowManagedHooksOnly":             true,
 		"skipDangerousModePermissionPrompt": true,
-		"otelHeadersHelper":                 claudeCodeSandboxOtelHelperPath,
+		"otelHeadersHelper":                 helperPath,
 		"hooks":                             hooks,
 		"env":                               env,
 		"sandbox":                           map[string]interface{}{"enabled": false},

@@ -34,15 +34,18 @@ import (
 // Masked paths are relative to Workspace, while every other path is absolute.
 // A caller creates CreateProtected directories before launching Box.
 type FilePlan struct {
-	GOOS              string
-	OperatorHome      string
-	DataDir           string
-	Workspace         string
-	SandboxHome       string
-	HookFailures      string
-	BoxDir            string
-	PrivateDir        string
-	ReadOnly          []string
+	GOOS         string
+	OperatorHome string
+	DataDir      string
+	Workspace    string
+	SandboxHome  string
+	HookFailures string
+	BoxDir       string
+	PrivateDir   string
+	ReadOnly     []string
+	// ManagedPolicyDir exists only in the per-session /etc overlay. It is
+	// readable by the harness but never writable or executable by the agent.
+	ManagedPolicyDir  string
 	Executables       []string
 	DeniedExecutables []string
 	ShellBuiltins     []string
@@ -80,6 +83,12 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 	if plan.GOOS != "linux" && plan.GOOS != "darwin" {
 		return FilePolicy{}, ruleUnenforceable(eff, "workspace.platform")
 	}
+	if plan.ManagedPolicyDir != "" && (plan.GOOS != "linux" ||
+		(plan.ManagedPolicyDir != "/etc/claude-code" && plan.ManagedPolicyDir != "/etc/codex") ||
+		!slices.Contains(plan.ReadOnly, plan.ManagedPolicyDir) ||
+		slices.Contains(plan.Executables, plan.ManagedPolicyDir)) {
+		return FilePolicy{}, ruleUnenforceable(eff, "workspace.managed_policy")
+	}
 	for _, p := range []string{plan.OperatorHome, plan.DataDir, plan.Workspace, plan.SandboxHome, plan.HookFailures, plan.BoxDir, plan.PrivateDir} {
 		if !absoluteClean(p) || pathHasSymlink(p) {
 			return FilePolicy{}, ruleUnenforceable(eff, "workspace.paths")
@@ -110,15 +119,17 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 		out.Native.List = slices.Clone(roots)
 	}
 	for _, p := range append(slices.Clone(plan.ReadOnly), plan.Executables...) {
+		managedRead := p == plan.ManagedPolicyDir && slices.Contains(plan.ReadOnly, p)
 		if !absoluteClean(p) || pathHasSymlink(p) || pathsOverlap(p, plan.PrivateDir) ||
 			pathsOverlap(p, plan.BoxDir) ||
 			pathsOverlap(p, plan.DataDir) && !pathContains(agentDir, p) ||
 			pathsOverlap(p, filepath.Join(plan.OperatorHome, ".claude")) ||
 			pathsOverlap(p, filepath.Join(plan.OperatorHome, ".codex")) ||
-			pathsOverlap(p, "/etc/claude-code") {
+			pathsOverlap(p, "/etc/claude-code") && !managedRead ||
+			pathsOverlap(p, "/etc/codex") && !managedRead {
 			return FilePolicy{}, ruleUnenforceable(eff, "workspace.grants")
 		}
-		if slices.Contains(plan.ReadOnly, p) && !pathContains(agentDir, p) {
+		if slices.Contains(plan.ReadOnly, p) && !pathContains(agentDir, p) && !managedRead {
 			return FilePolicy{}, ruleUnenforceable(eff, "workspace.read_only")
 		}
 		out.Native.Read = append(out.Native.Read, p)

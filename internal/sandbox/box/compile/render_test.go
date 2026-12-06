@@ -20,6 +20,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -59,12 +60,14 @@ func renderFixture(t *testing.T) LaunchPlan {
 func TestRenderBoxAcceptsOnlyFixedHarnessStartupEnvironment(t *testing.T) {
 	plan := renderFixture(t)
 	plan.Env["DISABLE_UPDATES"] = "1"
+	plan.Env["CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG"] = "1"
 	plan.Env["CLAUDE_CONFIG_DIR"] = filepath.Join(plan.Files.SandboxHome, ".claude")
 	if _, err := Render(resolvedNetwork(t, "balanced", "codex"), plan); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ name, value string }{
 		{"DISABLE_UPDATES", "0"},
+		{"CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG", "0"},
 		{"CLAUDE_CONFIG_DIR", filepath.Join(plan.Files.Workspace, ".claude")},
 		{"CODEX_HOME", plan.Files.SandboxHome},
 	} {
@@ -189,5 +192,28 @@ func TestRenderBoxRejectsUntrustedLaunchInputs(t *testing.T) {
 				t.Fatalf("unsafe launch plan = %v", err)
 			}
 		})
+	}
+}
+
+func TestRenderBoxInitialHarnessCannotBeNestedExecGrant(t *testing.T) {
+	plan := renderFixture(t)
+	program := plan.Command[0]
+	plan.InitialCommandOnly = true
+	plan.Files.Executables = nil
+	eff := resolvedNetwork(t, "balanced", "codex")
+	rendered, err := Render(eff, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var box tomlBox
+	if err := toml.Unmarshal([]byte(rendered.TOML), &box); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(box.Agent.Filesystem.Exec, program) {
+		t.Fatal("the initial harness can be launched again from inside Box")
+	}
+	plan.Files.Executables = []string{program}
+	if _, err := Render(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
+		t.Fatalf("initial harness was also nested-executable: %v", err)
 	}
 }

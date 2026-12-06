@@ -37,9 +37,13 @@ type LaunchPlan struct {
 	Host        HostNetworkSnapshot
 	IngressPort int
 	Command     []string
-	Env         map[string]string
-	Model       *ModelRoute
-	Ingress     *IngressBinding
+	// InitialCommandOnly keeps the pinned harness outside nested exec grants.
+	// Box implicitly executes [agent].command once; the workload cannot
+	// launch another copy from a tool or another configuration source.
+	InitialCommandOnly bool
+	Env                map[string]string
+	Model              *ModelRoute
+	Ingress            *IngressBinding
 }
 
 // IngressBinding names the per-start hook credential without carrying its
@@ -78,6 +82,14 @@ type Rendered struct {
 	Policy          string
 	CreateProtected []string
 	Warnings        []string
+	// ManagedFiles are staged outside the agent's grants and mounted at their
+	// system paths only in this Box process's private mount namespace.
+	ManagedFiles []ManagedFile
+}
+
+type ManagedFile struct {
+	Path string
+	Data []byte
 }
 
 type tomlBox struct {
@@ -168,7 +180,8 @@ func Render(eff *packs.Effective, plan LaunchPlan) (Rendered, error) {
 	if !validBoxName(name) || filepath.Base(plan.Files.BoxDir) != "view" ||
 		filepath.Join(filepath.Dir(plan.Files.BoxDir), "private") != plan.Files.PrivateDir ||
 		len(plan.Command) == 0 || !absoluteClean(plan.Command[0]) || pathHasSymlink(plan.Command[0]) ||
-		!commandGranted(plan.Command[0], files.Native) {
+		(plan.InitialCommandOnly && !initialCommandIsolated(plan) ||
+			!plan.InitialCommandOnly && !commandGranted(plan.Command[0], files.Native)) {
 		return Rendered{}, ruleUnenforceable(eff, "box.launch")
 	}
 	for _, arg := range plan.Command {
@@ -285,6 +298,26 @@ when { ` + modelWhen + ` };
 	}, nil
 }
 
+func initialCommandIsolated(plan LaunchPlan) bool {
+	if !plan.InitialCommandOnly || len(plan.Command) == 0 {
+		return false
+	}
+	program := plan.Command[0]
+	info, err := os.Lstat(program)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 ||
+		pathsOverlap(program, plan.Files.Workspace) || pathsOverlap(program, plan.Files.SandboxHome) ||
+		pathsOverlap(program, plan.Files.HookFailures) || pathsOverlap(program, plan.Files.BoxDir) ||
+		pathsOverlap(program, plan.Files.PrivateDir) || slices.Contains(plan.Files.DeniedExecutables, program) {
+		return false
+	}
+	for _, grant := range plan.Files.Executables {
+		if pathContains(grant, program) {
+			return false
+		}
+	}
+	return true
+}
+
 func commandGranted(command string, grants NativeFiles) bool {
 	info, err := os.Lstat(command)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
@@ -327,7 +360,8 @@ func allowedBoxEnv(name, value, home string) bool {
 	case "CODEX_HOME":
 		return value == filepath.Join(home, ".codex")
 	case "DISABLE_AUTOUPDATER", "DISABLE_UPDATES", "DISABLE_INSTALLATION_CHECKS",
-		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL":
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL",
+		"CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG":
 		return value == "1"
 	case "HOME", "PATH", "LANG", "TERM", "TMPDIR", "DEFENSECLAW_SANDBOX_ID", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "OTEL_TRACES_EXPORTER", "OTEL_LOGS_EXPORTER", "OTEL_METRICS_EXPORTER":
 		return true

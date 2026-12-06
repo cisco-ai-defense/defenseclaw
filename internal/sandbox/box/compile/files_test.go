@@ -184,6 +184,28 @@ func TestCompileFilesProtectsHarnessProjectControlsWithoutCallerList(t *testing.
 	}
 }
 
+func TestCompileFilesGrantsOnlyIsolatedManagedPolicyDirectory(t *testing.T) {
+	plan := fileFixture(t)
+	eff := resolvedNetwork(t, "balanced", "codex")
+	plan.ReadOnly = []string{"/etc/codex"}
+	if _, err := CompileFiles(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
+		t.Fatalf("host system policy granted without a namespace claim: %v", err)
+	}
+	plan.ManagedPolicyDir = "/etc/codex"
+	policy, err := CompileFiles(eff, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(policy.Native.Read, "/etc/codex") || slices.Contains(policy.Native.Write, "/etc/codex") ||
+		slices.Contains(policy.Native.Exec, "/etc/codex") {
+		t.Fatal("isolated managed policy was not read-only")
+	}
+	plan.Executables = append(plan.Executables, "/etc/codex")
+	if _, err := CompileFiles(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
+		t.Fatalf("managed policy directory became executable: %v", err)
+	}
+}
+
 func TestCompileFilesAddsNativeListOnlyOnMacOS(t *testing.T) {
 	plan := fileFixture(t)
 	plan.GOOS = "darwin"

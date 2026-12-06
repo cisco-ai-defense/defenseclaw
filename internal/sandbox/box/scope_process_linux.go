@@ -18,6 +18,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/install"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // Only failures before exec.Cmd.Start return this marker. A caller can
@@ -182,6 +183,28 @@ func (r *Runtime) startPreparedBox(ctx context.Context, rec *record) error {
 		return err
 	}
 	starter := r.scopeStarter
+	inner := []string{boxEnvPath, "-i", "PATH=/usr/bin:/bin", "LANG=C", binary, "run", "--config", config}
+	r.mu.Lock()
+	managed := r.renderedHashes[rec.ID].ManagedSet
+	r.mu.Unlock()
+	if starter == nil || managed {
+		if err := managedBoxPolicyScopeReady(); err != nil {
+			return err
+		}
+		if err := managedBoxHostPolicyClean(rec.Harness); err != nil {
+			return err
+		}
+		managedRoot, err := r.managedOverlayReady(rec.ID, rec.Harness)
+		if err != nil {
+			return err
+		}
+		if starter == nil {
+			if err := probeManagedBoxNamespace(managedRoot); err != nil {
+				return err
+			}
+		}
+		inner = managedBoxScopeCommand(managedRoot, binary, config, rec.Harness)
+	}
 	if starter == nil {
 		if err := boxScopePrerequisites(); err != nil {
 			return err
@@ -193,8 +216,7 @@ func (r *Runtime) startPreparedBox(ctx context.Context, rec *record) error {
 	err = r.beginScopeLaunchWithReady(ctx, rec, func(ctx context.Context, id, nonce string) (string, error) {
 		launchedNonce = nonce
 		var invocation string
-		invocation, done, err = starter(ctx, id, nonce,
-			[]string{boxEnvPath, "-i", "PATH=/usr/bin:/bin", "LANG=C", binary, "run", "--config", config})
+		invocation, done, err = starter(ctx, id, nonce, inner)
 		return invocation, err
 	}, func(ready *record) {
 		r.mu.Lock()
@@ -211,7 +233,26 @@ func (r *Runtime) startPreparedBox(ctx context.Context, rec *record) error {
 }
 
 func (r *Runtime) watchBoxScope(name, id, nonce string, done <-chan error) {
-	<-done
+	r.mu.Lock()
+	harness := ""
+	if rec := r.records[name]; rec != nil && rec.ID == id {
+		harness = rec.Harness
+	}
+	r.mu.Unlock()
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	alerted := false
+	watching := true
+	for watching {
+		select {
+		case <-done:
+			watching = false
+		case <-ticker.C:
+			if !alerted && r.reportUserSettingsChange(name, id, harness) {
+				alerted = true
+			}
+		}
+	}
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
 	r.mu.Lock()
@@ -238,4 +279,19 @@ func (r *Runtime) watchBoxScope(name, id, nonce string, done <-chan error) {
 	if err != nil {
 		r.logf("box runtime: scope could not be reconciled after process exit for %s", name)
 	}
+}
+
+func (r *Runtime) reportUserSettingsChange(name, id, harness string) bool {
+	if !r.userSettingsTampered(id, harness) {
+		return false
+	}
+	r.logf("box runtime: user settings changed during a managed session for %s", name)
+	if publisher, ok := r.feed.(interface {
+		Publish(sandboxapi.ActivityEvent) sandboxapi.ActivityEvent
+	}); ok {
+		publisher.Publish(sandboxapi.ActivityEvent{Kind: sandboxapi.ActivityFinding, Sandbox: name,
+			Severity: "MEDIUM", Reason: "user_settings_changed",
+			Message: "Box user settings changed; system-managed hooks remain enforced."})
+	}
+	return true
 }

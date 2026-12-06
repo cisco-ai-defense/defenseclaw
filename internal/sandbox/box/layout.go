@@ -5,18 +5,26 @@ package box
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
+	"hash"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/compile"
 )
 
 type renderedDigest struct {
-	TOML   [sha256.Size]byte
-	Policy [sha256.Size]byte
+	TOML       [sha256.Size]byte
+	Policy     [sha256.Size]byte
+	Managed    [sha256.Size]byte
+	ManagedSet bool
+	User       [sha256.Size]byte
+	UserSet    bool
 }
 
 type boxLayout struct {
@@ -27,6 +35,8 @@ type boxLayout struct {
 	HookFailures string
 	Private      string
 	Telemetry    string
+	ManagedUpper string
+	ManagedWork  string
 }
 
 // prepareLayout creates only the generated id's tree beneath an existing
@@ -59,9 +69,14 @@ func (r *Runtime) prepareLayout(id string) (boxLayout, error) {
 		HookFailures: filepath.Join(base, "agent", "hook-failures"),
 		Private:      filepath.Join(base, "private"),
 		Telemetry:    filepath.Join(base, "private", "telemetry"),
+		ManagedUpper: filepath.Join(base, "private", "managed-etc", "upper"),
+		ManagedWork:  filepath.Join(base, "private", "managed-etc", "work"),
 	}
 	for _, path := range []string{layout.View, filepath.Join(base, "agent"), layout.AgentHome,
-		layout.AgentBin, layout.HookFailures, layout.Private, layout.Telemetry} {
+		layout.AgentBin, layout.HookFailures, layout.Private, layout.Telemetry,
+		filepath.Join(layout.Private, "managed-etc"), layout.ManagedUpper, layout.ManagedWork,
+		filepath.Join(layout.ManagedUpper, "claude-code"), filepath.Join(layout.ManagedUpper, "claude-code", "managed-settings.d"),
+		filepath.Join(layout.ManagedUpper, "codex")} {
 		if err := os.Mkdir(path, 0o700); err != nil {
 			return boxLayout{}, err
 		}
@@ -85,6 +100,26 @@ func (r *Runtime) writeRendered(id string, rendered compile.Rendered) error {
 	}
 	base := filepath.Join(r.boxRoot, id)
 	privateDir := filepath.Join(base, "private")
+	managedUpper := filepath.Join(privateDir, "managed-etc", "upper")
+	managed := slices.Clone(rendered.ManagedFiles)
+	seenManaged := make(map[string]bool, len(managed))
+	for _, file := range managed {
+		if !boxManagedPolicyFile(file.Path) || seenManaged[file.Path] || len(file.Data) == 0 || len(file.Data) > 1<<20 {
+			return errors.New("box layout: managed policy file is invalid")
+		}
+		seenManaged[file.Path] = true
+	}
+	harness, err := managedPolicyHarness(seenManaged)
+	if err != nil {
+		return err
+	}
+	var userSum [sha256.Size]byte
+	if harness != "" {
+		userSum, err = trustedUserSettingsDigest(boxUserSettingsPath(base, harness))
+		if err != nil {
+			return errors.New("box layout: user settings baseline is unavailable")
+		}
+	}
 	for _, dir := range []string{r.boxRoot, base, privateDir} {
 		if !noLinkedComponents(dir) || safefile.ValidatePrivateDirectory(dir) != nil {
 			return errors.New("box layout: rendered policy directory is not private")
@@ -105,12 +140,95 @@ func (r *Runtime) writeRendered(id string, rendered compile.Rendered) error {
 	if err := safefile.WritePrivate(config, []byte(rendered.TOML)); err != nil {
 		return err
 	}
+	managedHash := sha256.New()
+	slices.SortFunc(managed, func(a, b compile.ManagedFile) int { return strings.Compare(a.Path, b.Path) })
+	for _, file := range managed {
+		path := filepath.Join(managedUpper, file.Path[5:])
+		if !noLinkedComponents(path) {
+			return errors.New("box layout: managed policy path contains a link")
+		}
+		if err := safefile.WritePrivate(path, file.Data); err != nil {
+			return err
+		}
+		addManagedDigest(managedHash, file.Path, file.Data)
+	}
+	var managedSum [sha256.Size]byte
+	copy(managedSum[:], managedHash.Sum(nil))
 	r.mu.Lock()
 	if r.renderedHashes == nil {
 		r.renderedHashes = map[string]renderedDigest{}
 	}
 	r.renderedHashes[id] = renderedDigest{TOML: sha256.Sum256([]byte(rendered.TOML)),
-		Policy: sha256.Sum256([]byte(rendered.Policy))}
+		Policy: sha256.Sum256([]byte(rendered.Policy)), Managed: managedSum, ManagedSet: len(managed) != 0,
+		User: userSum, UserSet: harness != ""}
 	r.mu.Unlock()
 	return nil
+}
+
+func managedPolicyHarness(seen map[string]bool) (string, error) {
+	switch {
+	case len(seen) == 0:
+		return "", nil
+	case len(seen) == 1 && seen["/etc/claude-code/managed-settings.d/50-defenseclaw.json"]:
+		return "claudecode", nil
+	case len(seen) == 2 && seen["/etc/codex/managed_config.toml"] && seen["/etc/codex/requirements.toml"]:
+		return "codex", nil
+	default:
+		return "", errors.New("box layout: managed policy set is incomplete")
+	}
+}
+
+func boxUserSettingsPath(base, harness string) string {
+	switch harness {
+	case "claudecode":
+		return filepath.Join(base, "agent", "home", ".claude", "settings.json")
+	case "codex":
+		return filepath.Join(base, "agent", "home", ".codex", "config.toml")
+	default:
+		return ""
+	}
+}
+
+func trustedUserSettingsDigest(path string) ([sha256.Size]byte, error) {
+	if path == "" || !noLinkedComponents(path) || safefile.ValidatePrivateFile(path) != nil {
+		return [sha256.Size]byte{}, errors.New("box user settings: file is not private")
+	}
+	data, err := safefile.ReadRegularFileBounded(path, 1<<20)
+	if err != nil || len(data) == 0 {
+		return [sha256.Size]byte{}, errors.New("box user settings: file is unreadable")
+	}
+	return sha256.Sum256(data), nil
+}
+
+// The user tier may change during a session. This check is an alert source;
+// the read-only managed tier remains the enforcing control.
+func (r *Runtime) userSettingsTampered(id, harness string) bool {
+	r.mu.Lock()
+	want, ok := r.renderedHashes[id]
+	r.mu.Unlock()
+	if !ok || !want.UserSet {
+		return false
+	}
+	got, err := trustedUserSettingsDigest(boxUserSettingsPath(filepath.Join(r.boxRoot, id), harness))
+	return err != nil || got != want.User
+}
+
+func addManagedDigest(h hash.Hash, path string, data []byte) {
+	var length [8]byte
+	binary.LittleEndian.PutUint64(length[:], uint64(len(path)))
+	_, _ = h.Write(length[:])
+	_, _ = h.Write([]byte(path))
+	binary.LittleEndian.PutUint64(length[:], uint64(len(data)))
+	_, _ = h.Write(length[:])
+	_, _ = h.Write(data)
+}
+
+func boxManagedPolicyFile(path string) bool {
+	switch path {
+	case "/etc/claude-code/managed-settings.d/50-defenseclaw.json",
+		"/etc/codex/requirements.toml", "/etc/codex/managed_config.toml":
+		return true
+	default:
+		return false
+	}
 }

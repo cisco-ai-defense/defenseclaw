@@ -139,25 +139,12 @@ func (c *CodexConnector) SandboxArtifacts(target SandboxRenderTarget) (SandboxAr
 	})
 }
 
-// Box pins Codex's user configuration in its protected agent home. Codex
-// reads the hooks table inline from config.toml; a hooks.json file is not a
-// replacement for that table.
+// Box keeps CODEX_HOME writable for normal Codex state. The enforcing hook
+// contract lives in per-session system requirements outside CODEX_HOME.
 func renderCodexBoxArtifacts(rt resolvedSandboxTarget, hookFiles []SandboxFile) (SandboxArtifacts, error) {
-	hookLayout, err := codexSandboxRequirementsLayout(rt)
+	requirements, err := renderCodexSandboxRequirements(rt)
 	if err != nil {
 		return SandboxArtifacts{}, err
-	}
-	hookConfig := map[string]interface{}{}
-	if err := hookLayout.reconcile(hookConfig); err != nil {
-		return SandboxArtifacts{}, fmt.Errorf("render Codex Box hooks: %w", err)
-	}
-	hooks, ok := hookConfig["hooks"].(map[string]interface{})
-	if !ok || len(hooks) == 0 {
-		return SandboxArtifacts{}, fmt.Errorf("codex Box hook matrix is missing")
-	}
-	delete(hooks, hookLayout.managedDirKey)
-	if err := trustOwnedCodexHooks(hooks, path.Join(rt.layout.HomeDir, ".codex", "config.toml"), rt.layout.HookDir, rt.opts); err != nil {
-		return SandboxArtifacts{}, fmt.Errorf("trust Codex Box hooks: %w", err)
 	}
 	managed, err := renderCodexSandboxManagedConfig(rt, "box")
 	if err != nil {
@@ -167,7 +154,6 @@ func renderCodexBoxArtifacts(rt resolvedSandboxTarget, hookFiles []SandboxFile) 
 	if err := toml.Unmarshal(managed, &cfg); err != nil {
 		return SandboxArtifacts{}, fmt.Errorf("decode Codex Box controls: %w", err)
 	}
-	cfg["hooks"] = hooks
 	cfg["notify"] = []string{path.Join(rt.layout.HookDir, codexSandboxNotifyScript)}
 	cfg["sandbox_mode"] = "danger-full-access"
 	features, ok := cfg["features"].(map[string]interface{})
@@ -175,16 +161,21 @@ func renderCodexBoxArtifacts(rt resolvedSandboxTarget, hookFiles []SandboxFile) 
 		return SandboxArtifacts{}, fmt.Errorf("codex Box features are missing")
 	}
 	features["hooks"] = true
-	configBody, err := toml.Marshal(cfg)
+	managedBody, err := toml.Marshal(cfg)
 	if err != nil {
-		return SandboxArtifacts{}, fmt.Errorf("render Codex Box user config: %w", err)
+		return SandboxArtifacts{}, fmt.Errorf("render Codex Box managed config: %w", err)
+	}
+	if err := verifyCodexSandboxPolicy(requirements, managedBody, rt, "box"); err != nil {
+		return SandboxArtifacts{}, err
 	}
 	files := append(hookFiles,
 		SandboxFile{Path: path.Join(rt.layout.HookDir, codexSandboxNotifyScript), Mode: 0o755, Owner: SandboxOwnerRoot, Data: renderCodexSandboxNotifyBridge(rt.ingressAddr)},
-		SandboxFile{Path: path.Join(rt.layout.HomeDir, ".codex", "config.toml"), Mode: 0o600, Owner: SandboxOwnerUser, Data: configBody},
+		SandboxFile{Path: CodexSandboxRequirementsPath, Mode: 0o644, Owner: SandboxOwnerRoot, Data: requirements},
+		SandboxFile{Path: CodexSandboxManagedConfigPath, Mode: 0o644, Owner: SandboxOwnerRoot, Data: managedBody},
+		SandboxFile{Path: path.Join(rt.layout.HomeDir, ".codex", "config.toml"), Mode: 0o600, Owner: SandboxOwnerUser, Data: []byte("# Box user settings\n")},
 	)
 	return finalizeSandboxArtifactsFor(rt, SandboxArtifacts{
-		Connector: "codex", HookContract: rt.contract.ContractID, TamperTier: SandboxTamperTierUser,
+		Connector: "codex", HookContract: rt.contract.ContractID, TamperTier: SandboxTamperTierManaged,
 		Files: files, Env: map[string]string{"CODEX_HOME": path.Join(rt.layout.HomeDir, ".codex")},
 		Binaries: append(sandboxHookRuntimeBinaries(), SandboxBinary{Name: "codex", Role: SandboxBinaryHarness}),
 	})
@@ -340,7 +331,7 @@ func verifyCodexSandboxPolicy(requirements, managedConfig []byte, rt resolvedSan
 		}
 		matrix[key] = value
 	}
-	if err := verifyManagedCodexHookMatrix(matrix, CodexSandboxRequirementsPath, SandboxHookDir, rt.opts); err != nil {
+	if err := verifyManagedCodexHookMatrix(matrix, CodexSandboxRequirementsPath, rt.layout.HookDir, rt.opts); err != nil {
 		return fmt.Errorf("verify Codex sandbox hook matrix: %w", err)
 	}
 
@@ -351,7 +342,7 @@ func verifyCodexSandboxPolicy(requirements, managedConfig []byte, rt resolvedSan
 	if managed["check_for_update_on_startup"] != false {
 		return fmt.Errorf("verify Codex sandbox managed config: update check is not disabled")
 	}
-	wantNotify := []interface{}{path.Join(SandboxHookDir, codexSandboxNotifyScript)}
+	wantNotify := []interface{}{path.Join(rt.layout.HookDir, codexSandboxNotifyScript)}
 	if !reflect.DeepEqual(managed["notify"], wantNotify) {
 		return fmt.Errorf("verify Codex sandbox managed config: notify = %#v", managed["notify"])
 	}

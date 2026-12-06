@@ -1,6 +1,8 @@
 // Copyright 2026 Cisco Systems, Inc. and its affiliates
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build !windows
+
 package connector
 
 import (
@@ -55,7 +57,7 @@ func TestBoxSandboxHookLayoutUsesItsAgentTree(t *testing.T) {
 	}
 }
 
-func TestBoxUserSettingsPinTheSharedHookMatrix(t *testing.T) {
+func TestBoxManagedSettingsPinTheSharedHookMatrix(t *testing.T) {
 	layout := &SandboxRenderLayout{HookDir: "/box/bx-0123456789ab/agent/bin/hooks",
 		HomeDir: "/box/bx-0123456789ab/agent/home", HookLogDir: "/box/bx-0123456789ab/agent/hook-failures",
 		Workspace: "/work/project"}
@@ -69,14 +71,16 @@ func TestBoxUserSettingsPinTheSharedHookMatrix(t *testing.T) {
 	if err := json.Unmarshal(sandboxFile(t, claude, path.Join(layout.HomeDir, ".claude/settings.json")).Data, &settings); err != nil {
 		t.Fatal(err)
 	}
-	if _, present := settings["allowManagedHooksOnly"]; present {
-		t.Fatal("Box user settings claimed managed precedence")
+	if _, present := settings["hooks"]; present {
+		t.Fatal("Claude Code Box left enforcing hooks in writable user settings")
 	}
-	if _, present := settings["hooks"]; !present {
-		t.Fatal("Claude Code Box settings omitted hooks")
+	var managedClaude map[string]interface{}
+	if err := json.Unmarshal(sandboxFile(t, claude, ClaudeCodeSandboxDropInPath).Data, &managedClaude); err != nil {
+		t.Fatal(err)
 	}
-	if _, present := claude.Env["CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG"]; present {
-		t.Fatal("Box launch disabled its own personal hook source")
+	if managedClaude["allowManagedHooksOnly"] != true || managedClaude["hooks"] == nil ||
+		claude.Env["CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG"] != "1" {
+		t.Fatal("Claude Code Box managed hooks are not exclusive")
 	}
 	codex, err := (&CodexConnector{}).SandboxArtifacts(SandboxRenderTarget{Ingress: ingress,
 		AgentVersion: "0.146.0", Layout: layout})
@@ -87,23 +91,23 @@ func TestBoxUserSettingsPinTheSharedHookMatrix(t *testing.T) {
 	if err := toml.Unmarshal(sandboxFile(t, codex, path.Join(layout.HomeDir, ".codex/config.toml")).Data, &config); err != nil {
 		t.Fatal(err)
 	}
-	if config["sandbox_mode"] != "danger-full-access" {
-		t.Fatal("Codex attempted a nested sandbox")
+	if _, present := config["hooks"]; present {
+		t.Fatal("Codex Box left enforcing hooks in writable user config")
 	}
-	hooks, ok := config["hooks"].(map[string]interface{})
-	if !ok || len(hooks) == 0 {
-		t.Fatal("Codex Box inline hook matrix is missing")
-	}
-	rt, err := resolveSandboxTarget("codex", SandboxRenderTarget{Ingress: ingress,
-		AgentVersion: "0.146.0", Layout: layout})
-	if err != nil {
+	var managedCodex map[string]interface{}
+	if err := toml.Unmarshal(sandboxFile(t, codex, CodexSandboxManagedConfigPath).Data, &managedCodex); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyTrustedCodexHookMatrix(hooks, path.Join(layout.HomeDir, ".codex/config.toml"), layout.HookDir, rt.opts); err != nil {
-		t.Fatalf("Codex Box hooks are not trusted: %v", err)
+	if managedCodex["sandbox_mode"] != "danger-full-access" {
+		t.Fatal("Codex attempted a nested sandbox")
 	}
-	if _, present := hooks["managed_dir"]; present {
-		t.Fatal("Codex Box user hooks claimed a managed directory")
+	var requirements map[string]interface{}
+	if err := toml.Unmarshal(sandboxFile(t, codex, CodexSandboxRequirementsPath).Data, &requirements); err != nil {
+		t.Fatal(err)
+	}
+	hooks, ok := requirements["hooks"].(map[string]interface{})
+	if !ok || requirements["allow_managed_hooks_only"] != true || hooks["managed_dir"] != layout.HookDir {
+		t.Fatal("Codex Box requirements do not enforce the managed hook matrix")
 	}
 	for _, file := range codex.Files {
 		if strings.HasSuffix(file.Path, "/hooks.json") {

@@ -111,13 +111,12 @@ func TestBoxRenderBakesLocalIngressForClaudeAndCodex(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", tc.connector, err)
 		}
-		if artifacts.TamperTier != SandboxTamperTierUser {
-			t.Fatalf("%s: Box hooks did not use the user tier", tc.connector)
+		if artifacts.TamperTier != SandboxTamperTierManaged {
+			t.Fatalf("%s: Box hooks did not use the managed tier", tc.connector)
 		}
 		for _, file := range artifacts.Files {
-			if strings.HasPrefix(file.Path, SandboxLibDir+"/") || strings.HasPrefix(file.Path, "/etc/claude-code/") ||
-				strings.HasPrefix(file.Path, "/etc/codex/") {
-				t.Fatalf("%s: Box artifact uses a host-managed path: %s", tc.connector, file.Path)
+			if strings.HasPrefix(file.Path, SandboxLibDir+"/") {
+				t.Fatalf("%s: Box artifact uses the OpenShell image path: %s", tc.connector, file.Path)
 			}
 		}
 		transport := string(sandboxFile(t, artifacts, layout.HookDir+"/_sandbox.sh").Data)
