@@ -84,7 +84,30 @@ func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfact
 	if err := json.Unmarshal(input.Args, &fields); err != nil || fields == nil {
 		return false
 	}
-	contents := trustedActionNewFileText(fields)
+	for _, content := range trustedActionNewFileText(fields) {
+		for _, matched := range scanRuleGeneration(generation, content.next, input.Tool, ruleScanOptions{
+			onlyRuleIDs: map[string]struct{}{ruleID: {}},
+		}) {
+			if matched.RuleID == ruleID && trustedActionCredentialLiteralRule(matched) &&
+				trustedActionNewCredentialValue(generation, ruleID, content.old, content.next) {
+				return true
+			}
+		}
+	}
+	if edits, ok := fields["edits"].([]any); ok {
+		var nested []trustedActionFileText
+		target := trustedActionFileTextPath(fields)
+		for _, edit := range edits {
+			if item, ok := edit.(map[string]any); ok {
+				// A per-item path in MultiEdit is metadata; the call's path
+				// is the target of every edit.
+				nested = append(nested, trustedActionNewFileTextAtPath(item, target)...)
+			}
+		}
+		if trustedActionSequentialCredentialWrite(nested, generation, ruleID, input.Tool) {
+			return true
+		}
+	}
 	if codeGuardPatchTool(input.Tool) {
 		var patches []trustedActionFileText
 		for _, key := range []string{"command", "patch", "patchText", "patch_text", "input"} {
@@ -99,16 +122,8 @@ func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfact
 				}
 			}
 		}
-		contents = append(contents, trustedActionCombineFileEdits(patches)...)
-	}
-	for _, content := range contents {
-		for _, matched := range scanRuleGeneration(generation, content.next, input.Tool, ruleScanOptions{
-			onlyRuleIDs: map[string]struct{}{ruleID: {}},
-		}) {
-			if matched.RuleID == ruleID && trustedActionCredentialLiteralRule(matched) &&
-				trustedActionNewCredentialValue(generation, ruleID, content.old, content.next) {
-				return true
-			}
+		if trustedActionSequentialCredentialWrite(patches, generation, ruleID, input.Tool) {
+			return true
 		}
 	}
 	return false
@@ -121,14 +136,16 @@ type trustedActionFileText struct {
 }
 
 func trustedActionNewFileText(fields map[string]any) []trustedActionFileText {
-	var target string
+	return trustedActionNewFileTextAtPath(fields, trustedActionFileTextPath(fields))
+}
+
+func trustedActionFileTextPath(fields map[string]any) string {
 	for _, key := range []string{"filePath", "file_path", "path"} {
 		if value, ok := fields[key].(string); ok && value != "" {
-			target = value
-			break
+			return value
 		}
 	}
-	return trustedActionNewFileTextAtPath(fields, target)
+	return ""
 }
 
 func trustedActionNewFileTextAtPath(fields map[string]any, target string) []trustedActionFileText {
@@ -149,41 +166,51 @@ func trustedActionNewFileTextAtPath(fields map[string]any, target string) []trus
 		old, _ := fields[pair.oldKey].(string)
 		content = append(content, trustedActionFileText{path: target, old: old, next: text})
 	}
-	if edits, ok := fields["edits"].([]any); ok {
-		var nestedContent []trustedActionFileText
-		for _, edit := range edits {
-			if nested, ok := edit.(map[string]any); ok {
-				// MultiEdit's per-item path is metadata. The call's path is
-				// the target for every edit in the batch.
-				nestedContent = append(nestedContent, trustedActionNewFileTextAtPath(nested, target)...)
-			}
-		}
-		content = append(content, trustedActionCombineFileEdits(nestedContent)...)
-	}
 	return content
 }
 
-// Each prefix of a batch may be written before a later edit fails. Compare
-// every prefix for one file: removing a credential before adding it elsewhere
-// stays advisory, while an addition before a later removal still blocks. An
-// unknown target stays separate because its edits may affect different files.
-func trustedActionCombineFileEdits(edits []trustedActionFileText) []trustedActionFileText {
-	var combined []trustedActionFileText
-	byPath := make(map[string]trustedActionFileText)
+// Earlier edits can persist when a later patch section fails. Keep a running
+// count of values removed from each target, and block at the first prefix
+// that adds more copies than the preceding removals can account for. Each
+// input segment is scanned once, keeping cost linear in the tool body size.
+func trustedActionSequentialCredentialWrite(edits []trustedActionFileText, generation *compiledRulePackCategories, ruleID, tool string) bool {
+	_, rule, mapped := trustedActionCatalogRule(generation, ruleID)
+	available := make(map[string]map[string]int)
 	for _, edit := range edits {
-		if edit.path == "" {
-			combined = append(combined, edit)
+		if trustedActionFixtureTarget(edit.path) {
 			continue
 		}
-		prefix := edit
-		if previous, ok := byPath[edit.path]; ok {
-			prefix.old = previous.old + "\n" + edit.old
-			prefix.next = previous.next + "\n" + edit.next
+		balance := available[edit.path]
+		if edit.path == "" || balance == nil {
+			balance = make(map[string]int)
+			if edit.path != "" {
+				available[edit.path] = balance
+			}
 		}
-		byPath[edit.path] = prefix
-		combined = append(combined, prefix)
+		if mapped && rule.Pattern != nil {
+			for _, value := range trustedActionCredentialValues(*rule, edit.old) {
+				balance[value]++
+			}
+			newValues := trustedActionCredentialValues(*rule, edit.next)
+			for _, value := range newValues {
+				if balance[value] == 0 {
+					return true
+				}
+				balance[value]--
+			}
+			if len(newValues) > 0 {
+				continue
+			}
+		}
+		for _, matched := range scanRuleGeneration(generation, edit.next, tool, ruleScanOptions{
+			onlyRuleIDs: map[string]struct{}{ruleID: {}},
+		}) {
+			if matched.RuleID == ruleID && trustedActionCredentialLiteralRule(matched) {
+				return true // a normalized match has no raw value to compare
+			}
+		}
 	}
-	return combined
+	return false
 }
 
 // trustedActionNewCredentialValue compares every accepted match of this rule
