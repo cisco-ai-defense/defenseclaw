@@ -1088,7 +1088,9 @@ class OrchestratorClient:
             raise ValueError("gateway returned a malformed secret-flow view")
         return data
 
-    def guardrail_profile_resolve(self, *, user: str = "", connector: str = "", agent: str = "", fresh_groups: bool = False) -> dict[str, Any]:
+    def guardrail_profile_resolve(
+        self, *, user: str = "", connector: str = "", agent: str = "", fresh_groups: bool = False
+    ) -> dict[str, Any]:
         """GET /api/v1/guardrail/profiles/resolve: the profile a subject would get."""
         params = {key: value for key, value in (("user", user), ("connector", connector), ("agent", agent)) if value}
         if fresh_groups:
