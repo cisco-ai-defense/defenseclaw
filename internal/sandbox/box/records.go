@@ -147,6 +147,15 @@ type recordLoad struct {
 	failedNames map[string]bool
 	unavailable bool
 	errs        []error
+	// stoppedScopes is populated only by this process's successful scope
+	// reconciliation, never by decoding a private record from disk.
+	stoppedScopes map[string]scopeIdentity
+}
+
+type scopeIdentity struct {
+	id         string
+	nonce      string
+	invocation string
 }
 
 // canonicalObject applies the same exact-key, unique-key and non-null rule

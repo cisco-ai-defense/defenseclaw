@@ -63,6 +63,30 @@ type cancelOnReadyRecord struct {
 	store recordStore
 }
 
+type failReadyWriteContext struct {
+	context.Context
+	store  recordStore
+	phase  string
+	armed  bool
+	armErr error
+}
+
+func (c *failReadyWriteContext) Err() error {
+	if c.armed {
+		return c.Context.Err()
+	}
+	loaded := c.store.loadAll()
+	if !loaded.unavailable && len(loaded.records) == 1 {
+		rec := loaded.records[0]
+		if (c.phase == "creating" && rec.Phase == "creating" && rec.ScopeInvocation != "") ||
+			(c.phase == "ready" && rec.Phase == "ready") {
+			c.armed = true
+			c.armErr = os.Chmod(c.store.dir, 0o500)
+		}
+	}
+	return c.Context.Err()
+}
+
 func (c cancelOnReadyRecord) Err() error {
 	loaded := c.store.loadAll()
 	if !loaded.unavailable && len(loaded.records) == 1 && loaded.records[0].Phase == "ready" {
@@ -554,6 +578,39 @@ func TestBoxCancelledBeforeScopeStarterClearsUnlaunchedNonce(t *testing.T) {
 	}
 }
 
+func TestBoxFreshCreateCancellationBeforeStarterCanBeDiscarded(t *testing.T) {
+	store := testRecordStore(t)
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000039")
+	reserved, err := r.reserveCreatingRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.randomSource = nonceReaderFunc(func(p []byte) (int, error) {
+		for i := range p {
+			p[i] = 0x42
+		}
+		cancel()
+		return len(p), nil
+	})
+	called := false
+	err = r.beginScopeLaunch(ctx, reserved, func(context.Context, string, string) (string, error) {
+		called = true
+		return "0123456789abcdef0123456789abcdef", nil
+	})
+	if err == nil || called {
+		t.Fatalf("cancelled create reached scope starter: called=%t err=%v", called, err)
+	}
+	if err := r.discardUnstarted(rec.Name); err != nil || r.Holds(rec.Name) != backend.NotHeld {
+		t.Fatalf("unlaunched create could not be discarded: err=%v hold=%v", err, r.Holds(rec.Name))
+	}
+}
+
 func TestBoxRecoveredReadyScopeCanRestartAfterProvenStop(t *testing.T) {
 	cfg := config.DefaultConfig()
 	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
@@ -580,6 +637,13 @@ func TestBoxRecoveredReadyScopeCanRestartAfterProvenStop(t *testing.T) {
 	if info, err := os.Lstat(filepath.Join(r.boxRoot, rec.ID, "agent", "home")); err != nil || !info.IsDir() {
 		t.Fatalf("recovery removed the prior home: %v", err)
 	}
+	stoppedByRenderer := errors.New("fixture reached the restarted renderer")
+	reloaded.renderLaunch = func(context.Context, *config.Config, sandboxapi.CreateRequest, createAdmission, boxLayout) (compile.Rendered, error) {
+		return compile.Rendered{}, stoppedByRenderer
+	}
+	if _, err := reloaded.Start(context.Background(), rec.Name, sandboxapi.StartRequest{LLM: freshStartCredential()}); !errors.Is(err, stoppedByRenderer) {
+		t.Fatalf("recovered Box could not enter Start again: %v", err)
+	}
 }
 
 func TestBoxRestartCrashBetweenReadySavesRestoresStopped(t *testing.T) {
@@ -595,7 +659,7 @@ func TestBoxRestartCrashBetweenReadySavesRestoresStopped(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopped := false
-	_, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg },
+	reloaded, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg },
 		scopeStopper: func(context.Context, string, string, string) error { stopped = true; return nil }})
 	if err != nil {
 		t.Fatal(err)
@@ -609,30 +673,69 @@ func TestBoxRestartCrashBetweenReadySavesRestoresStopped(t *testing.T) {
 	if info, err := os.Lstat(filepath.Join(r.boxRoot, rec.ID, "agent", "home")); err != nil || !info.IsDir() {
 		t.Fatalf("interrupted ready recovery removed the prior home: %v", err)
 	}
+	view, err := reloaded.Get(context.Background(), rec.Name)
+	if err != nil || view == nil || view.Phase != "stopped" {
+		t.Fatalf("interrupted ready recovery did not publish the stopped view: view=%+v err=%v", view, err)
+	}
 }
 
 func TestBoxRestartCancellationAfterReadySaveRestoresStopped(t *testing.T) {
 	cfg := config.DefaultConfig()
 	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
 	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
-	reserved, err := r.reserveRestartRecord(rec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	prepareRestartScopeFixture(t, r, store)
 	stopped := false
 	r.scopeStopper = func(context.Context, string, string, string) error { stopped = true; return nil }
+	r.scopeStarter = func(context.Context, string, string, []string) (string, <-chan error, error) {
+		return "0123456789abcdef0123456789abcdef", make(chan error), nil
+	}
 	ctx := cancelOnReadyRecord{Context: context.Background(), store: store}
-	err = r.beginScopeLaunch(ctx, reserved, func(context.Context, string, string) (string, error) {
-		return "0123456789abcdef0123456789abcdef", nil
-	})
+	_, err := r.Start(ctx, rec.Name, sandboxapi.StartRequest{LLM: freshStartCredential()})
 	if err == nil || !stopped {
 		t.Fatalf("ready-save cancellation did not stop the scope: stopped=%t err=%v", stopped, err)
-	}
-	if err := r.restoreFailedRestart(rec); err != nil {
-		t.Fatal(err)
 	}
 	loaded := store.loadAll()
 	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "stopped" || loaded.records[0].Restarting {
 		t.Fatalf("ready-save cancellation lost the stopped identity: records=%+v errors=%v", loaded.records, loaded.errs)
+	}
+}
+
+func TestBoxRestartReadyWriteFailuresRestoreStopped(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		phase string
+	}{
+		{"first ready save", "creating"},
+		{"completed ready save", "ready"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+			r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+			prepareRestartScopeFixture(t, r, store)
+			t.Cleanup(func() { _ = os.Chmod(store.dir, 0o700) })
+			stops := 0
+			r.scopeStopper = func(context.Context, string, string, string) error {
+				stops++
+				return os.Chmod(store.dir, 0o700)
+			}
+			r.scopeStarter = func(context.Context, string, string, []string) (string, <-chan error, error) {
+				return "0123456789abcdef0123456789abcdef", make(chan error), nil
+			}
+			ctx := &failReadyWriteContext{Context: context.Background(), store: store, phase: tc.phase}
+			if _, err := r.Start(ctx, rec.Name, sandboxapi.StartRequest{LLM: freshStartCredential()}); err == nil {
+				t.Fatal("failed ready write returned a ready Box")
+			}
+			loaded := store.loadAll()
+			if !ctx.armed || ctx.armErr != nil || stops != 1 || loaded.unavailable || len(loaded.records) != 1 ||
+				loaded.records[0].Phase != "stopped" || loaded.records[0].Restarting ||
+				loaded.records[0].ScopeNonce != "" || loaded.records[0].ScopeInvocation != "" {
+				t.Fatalf("failed ready write lost stopped identity: armed=%t armErr=%v stops=%d records=%+v errors=%v",
+					ctx.armed, ctx.armErr, stops, loaded.records, loaded.errs)
+			}
+			if info, err := os.Lstat(filepath.Join(r.boxRoot, rec.ID, "agent", "home")); err != nil || !info.IsDir() {
+				t.Fatalf("failed ready write removed the prior home: %v", err)
+			}
+		})
 	}
 }

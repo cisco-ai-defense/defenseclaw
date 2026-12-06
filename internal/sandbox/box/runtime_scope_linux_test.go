@@ -43,6 +43,102 @@ func TestBoxRuntimeDoesNotServeRecoveredReadyRecordBeforeScopeReconciliation(t *
 	}
 }
 
+func TestBoxRefreshPublishesProvenStoppedReadyScopeAfterFailedStop(t *testing.T) {
+	store := testRecordStore(t)
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000037")
+	rec.Phase = "ready"
+	rec.StartedAt = time.Now().UTC()
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	rec.Options = &boxCreateOptions{}
+	rec.RepoPolicyDigest = sandboxapi.NoRepoPolicy
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	r.records[rec.Name] = rec
+	r.mu.Unlock()
+	stops := 0
+	r.scopeStopper = func(context.Context, string, string, string) error {
+		stops++
+		if stops == 1 {
+			return errors.New("fixture first stop failed")
+		}
+		return nil
+	}
+	if _, err := r.Stop(context.Background(), rec.Name); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
+		t.Fatalf("first stop did not fail closed: %v", err)
+	}
+	if hold := r.RefreshHold(rec.Name); hold != backend.Held {
+		t.Fatalf("reconciled name was not held: %v", hold)
+	}
+	view, err := r.Get(context.Background(), rec.Name)
+	loaded := store.loadAll()
+	phase := ""
+	if view != nil {
+		phase = view.Phase
+	}
+	if stops != 2 || err != nil || phase != "stopped" || loaded.unavailable || len(loaded.records) != 1 ||
+		loaded.records[0].Phase != "stopped" || loaded.records[0].ScopeNonce != "" {
+		t.Fatalf("failed stop recovery diverged: stops=%d phase=%q err=%v records=%+v loadErrors=%v",
+			stops, phase, err, loaded.records, loaded.errs)
+	}
+}
+
+func TestBoxScopeLaunchConcurrentReaders(t *testing.T) {
+	store := testRecordStore(t)
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000038")
+	reserved, err := r.reserveCreatingRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	starterEntered := make(chan struct{})
+	releaseStarter := make(chan struct{})
+	launchDone := make(chan error, 1)
+	go func() {
+		launchDone <- r.beginScopeLaunch(context.Background(), reserved, func(context.Context, string, string) (string, error) {
+			close(starterEntered)
+			<-releaseStarter
+			return "0123456789abcdef0123456789abcdef", nil
+		})
+	}()
+	select {
+	case <-starterEntered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("scope starter was not entered")
+	}
+	readerStarted := make(chan struct{})
+	readerDone := make(chan error, 1)
+	go func() {
+		for i := 0; i < 100000; i++ {
+			if _, err := r.Get(context.Background(), rec.Name); err != nil {
+				readerDone <- err
+				return
+			}
+			if i == 0 {
+				close(readerStarted)
+			}
+		}
+		readerDone <- nil
+	}()
+	<-readerStarted
+	close(releaseStarter)
+	if err := <-launchDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-readerDone; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestBoxRuntimeStopsRecoveredScopeBeforeDurableDemotion(t *testing.T) {
 	store := testRecordStore(t)
 	rec := testRecord("alpha", "bx-000000000002")

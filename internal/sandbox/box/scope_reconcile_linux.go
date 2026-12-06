@@ -67,7 +67,17 @@ func (r *Runtime) reconcileRecordLoad(loaded *recordLoad) {
 		if rec.Phase == "ready" && rec.Options != nil && rec.RepoPolicyDigest != "" {
 			phase = "stopped"
 		}
+		before := *rec
 		updated, err := r.stopRecordScope(rec, phase)
+		if err == nil && before.ScopeNonce != "" && before.ScopeInvocation != "" &&
+			updated.ScopeNonce == "" && updated.ScopeInvocation == "" {
+			if loaded.stoppedScopes == nil {
+				loaded.stoppedScopes = make(map[string]scopeIdentity)
+			}
+			loaded.stoppedScopes[rec.Name] = scopeIdentity{
+				id: before.ID, nonce: before.ScopeNonce, invocation: before.ScopeInvocation,
+			}
+		}
 		if err != nil {
 			loaded.unavailable = true
 			r.logf("box runtime: recovered scope could not be reconciled for %s", rec.Name)

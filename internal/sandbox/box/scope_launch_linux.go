@@ -46,7 +46,10 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 	}
 	// Reserve before reading randomness or writing the intent so every
 	// concurrent router name check sees this create in flight.
-	r.records[rec.Name] = &rec
+	// Never publish the mutable transaction value itself. Readers use mu,
+	// while the launch changes rec between durable checkpoints.
+	reservedState := rec
+	r.records[rec.Name] = &reservedState
 	r.mu.Unlock()
 
 	var nonceBytes [16]byte
@@ -67,6 +70,8 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 	}
 	r.mu.Lock()
 	closing := r.closing
+	nonceState := rec
+	r.records[rec.Name] = &nonceState
 	r.mu.Unlock()
 	if err := ctx.Err(); err != nil || closing {
 		// The scope starter has not been called. Clear the intent on disk
@@ -80,14 +85,16 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 			return errors.Join(errors.New("box scope: unlaunched intent could not be cleared"), saveErr)
 		}
 		r.mu.Lock()
-		r.records[rec.Name] = &rec
+		unlaunchedState := rec
+		r.records[rec.Name] = &unlaunchedState
 		r.mu.Unlock()
 		return errors.New("box scope: launch was cancelled before start")
 	}
 	abort := func(reason string) error {
 		updated, stopErr := r.stopRecordScope(&rec, "error")
 		r.mu.Lock()
-		r.records[rec.Name] = updated
+		stoppedState := *updated
+		r.records[rec.Name] = &stoppedState
 		if stopErr != nil {
 			r.unavailable = true
 		}
@@ -111,13 +118,19 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 		rec.Phase = "uncertain"
 		saveErr := r.store.save(&rec)
 		r.mu.Lock()
-		r.records[rec.Name] = &rec
+		uncertainState := rec
+		r.records[rec.Name] = &uncertainState
 		r.mu.Unlock()
 		return errors.Join(errors.New("box scope: launch identity is uncertain"), revokeErr, stopErr, saveErr)
 	}
 	rec.ScopeInvocation = invocation
 	if err := r.store.save(&rec); err != nil {
 		startErr = errors.New("box scope: invocation identity could not be saved")
+	} else {
+		r.mu.Lock()
+		invocationState := rec
+		r.records[rec.Name] = &invocationState
+		r.mu.Unlock()
 	}
 	if startErr != nil || ctx.Err() != nil {
 		return abort("box scope: launch did not complete")
@@ -139,7 +152,8 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 	}
 	r.mu.Lock()
 	closing = r.closing
-	r.records[rec.Name] = &rec
+	readyState := rec
+	r.records[rec.Name] = &readyState
 	r.mu.Unlock()
 	if closing || ctx.Err() != nil {
 		return abort("box scope: launch was cancelled after ready save")
@@ -157,7 +171,8 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 		return abort("box scope: completed restart could not be saved")
 	}
 	r.mu.Lock()
-	r.records[rec.Name] = &completed
+	completedState := completed
+	r.records[rec.Name] = &completedState
 	r.mu.Unlock()
 	return nil
 }

@@ -93,6 +93,7 @@ func (r *Runtime) installLoaded(loaded recordLoad) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	wasUnavailable := r.unavailable
+	unsafeMismatch := false
 	for _, rec := range loaded.records {
 		existing, held := r.records[rec.Name]
 		reconciled := false
@@ -100,13 +101,24 @@ func (r *Runtime) installLoaded(loaded recordLoad) {
 			reconciled = rec.Phase == "error" &&
 				(existing.Phase == "ready" || existing.Phase == "creating" ||
 					existing.ScopeInvocation != rec.ScopeInvocation || existing.ScopeNonce != rec.ScopeNonce)
-			// A failed restart can recover after Start returned, and a
-			// ready scope can be stopped on reload. Both transitions must
-			// publish the proven stopped record in memory as well as on disk.
-			reconciled = reconciled || rec.Phase == "stopped" && !rec.Restarting &&
-				rec.ScopeNonce == "" && rec.ScopeInvocation == "" &&
-				(existing.Restarting && (existing.Phase == "creating" || existing.Phase == "error") ||
-					existing.Phase == "ready" && rec.Options != nil && rec.RepoPolicyDigest != "")
+			// A stopped record can replace a live one only if this reload
+			// stopped the same scope identity, or the failed restart never
+			// published any scope identity at all.
+			stopped, provedStop := loaded.stoppedScopes[rec.Name]
+			identityMatches := provedStop && stopped == (scopeIdentity{
+				id: existing.ID, nonce: existing.ScopeNonce, invocation: existing.ScopeInvocation,
+			})
+			noScopeRestart := existing.Restarting &&
+				(existing.Phase == "creating" || existing.Phase == "error") &&
+				existing.ScopeNonce == "" && existing.ScopeInvocation == ""
+			if rec.Phase == "stopped" && !rec.Restarting &&
+				rec.ScopeNonce == "" && rec.ScopeInvocation == "" {
+				reconciled = reconciled || noScopeRestart || identityMatches &&
+					(rec.Options != nil && rec.RepoPolicyDigest != "" || existing.Restarting)
+				if !reconciled && (existing.ScopeNonce != "" || existing.ScopeInvocation != "") {
+					unsafeMismatch = true
+				}
+			}
 		}
 		if !held || reconciled {
 			r.records[rec.Name] = rec
@@ -116,7 +128,7 @@ func (r *Runtime) installLoaded(loaded recordLoad) {
 	// daemon ran. The store's failed names and unavailable state replace the
 	// old conservative view only after all repaired records are installed.
 	r.failed = loaded.failedNames
-	r.unavailable = loaded.unavailable
+	r.unavailable = loaded.unavailable || unsafeMismatch
 }
 
 func (r *Runtime) Name() string { return sandboxbackend.Box }
