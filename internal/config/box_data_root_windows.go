@@ -12,7 +12,7 @@ import (
 )
 
 func boxDataDirNoLinks(dir string) error {
-	return winpath.RejectReparseChain(dir)
+	return winpath.RejectNameSurrogateChain(dir)
 }
 
 // An SMB loopback spelling of a local folder does not compare equal to its
