@@ -583,11 +583,9 @@ def test_failed_upgrade_stop_restores_prior_running_stack_before_returning(
     )
     package_splunk_app(stable)
     compose = stable / COMPOSE_FILE_REL
-    legacy = compose.read_bytes().replace(b"    platform: linux/amd64", b"")
-    compose.write_bytes(legacy)
+    original_compose = compose.read_bytes()
     previous_env = (stable / ENV_FILE_REL).read_bytes()
     runner = FakeDockerRunner()
-    runner.info["Architecture"] = "aarch64"
     runner.add_owned(stable, container_id="prior-container")
     runner.fail_down = True
     monkeypatch.setattr(NativeLocalSplunkController, "_port_in_use", staticmethod(lambda _port: True))
@@ -606,10 +604,10 @@ def test_failed_upgrade_stop_restores_prior_running_stack_before_returning(
             environment={},
             timeout=2,
         )
-    assert compose.read_bytes() == legacy
+    assert compose.read_bytes() == original_compose
     restart = next(call[0] for call in reversed(runner.calls) if "up" in call[0])
     files = [restart[i + 1] for i, arg in enumerate(restart) if arg == "--file"]
-    assert files == [str(compose.resolve()), str(bundled_splunk_bridge_dir() / "compose/docker-compose.recovery-amd64.yml")]
+    assert files == [str(compose.resolve())]
     assert (stable / ENV_FILE_REL).read_bytes() == previous_env
     assert runner.containers
     assert all(state["running"] for state in runner.containers.values())
@@ -710,12 +708,10 @@ def test_upgrade_rollback_restores_prior_assets_running_stack_and_volumes(
     )
     package_splunk_app(stable)
     compose = stable / COMPOSE_FILE_REL
-    legacy = compose.read_bytes().replace(b"    platform: linux/amd64", b"")
-    compose.write_bytes(legacy)
+    original_compose = compose.read_bytes()
     previous_env = (stable / ENV_FILE_REL).read_bytes()
 
     runner = FakeDockerRunner()
-    runner.info["Architecture"] = "aarch64"
     runner.add_owned(stable, container_id="prior-container")
     runner.add_owned_exporter(stable, container_id="prior-exporter", bucket="restore-me")
     volumes_before = set(runner.volumes)
@@ -748,10 +744,10 @@ def test_upgrade_rollback_restores_prior_assets_running_stack_and_volumes(
         transaction = start()
         assert b"replacement_index" in (stable / ENV_FILE_REL).read_bytes()
         transaction.rollback()
-    assert compose.read_bytes() == legacy
+    assert compose.read_bytes() == original_compose
     restart = next(call[0] for call in reversed(runner.calls) if "up" in call[0])
     files = [restart[i + 1] for i, arg in enumerate(restart) if arg == "--file"]
-    assert files == [str(compose.resolve()), str(bundled_splunk_bridge_dir() / "compose/docker-compose.recovery-amd64.yml")]
+    assert files == [str(compose.resolve())]
     assert (stable / ENV_FILE_REL).read_bytes() == previous_env
     assert runner.volumes == volumes_before
     assert set(runner.containers) == {"owned-splunk", "owned-exporter"}

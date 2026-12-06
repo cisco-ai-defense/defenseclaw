@@ -278,7 +278,9 @@ verify_splunk_image() {
         in_splunk && /^    platform:/ {
           value=$0
           sub(/^    platform:[[:space:]]*/, "", value)
+          sub(/[[:space:]]+#.*/, "", value)
           gsub(/["\047]/, "", value)
+          gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
           if (value == "linux/amd64") pinned=1
         }
         END { exit !pinned }

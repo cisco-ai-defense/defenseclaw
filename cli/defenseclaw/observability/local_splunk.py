@@ -625,8 +625,8 @@ class NativeLocalSplunkController:
         suffix = f": {detail}" if detail else ""
         raise LocalStackError(f"{description} failed with exit code {result.returncode}{suffix}")
 
-    def verify_splunk_image(self, *, restore_previous: bool = False) -> Path | None:
-        """Verify the selected image and return any required recovery Compose override."""
+    def verify_splunk_image(self) -> None:
+        """Verify the selected image before starting the Windows local stack."""
         environment = self._compose_environment()
         image = environment.get("SPLUNK_IMAGE", "")
         if not image:
@@ -640,24 +640,11 @@ class NativeLocalSplunkController:
         if architecture.returncode != 0:
             raise LocalStackError("cannot read Docker engine architecture; check that the Docker daemon is running")
         engine_arch = architecture.stdout.strip().lower()
-        if engine_arch not in {"amd64", "x86_64", "arm64", "aarch64"}:
+        if engine_arch not in {"amd64", "x86_64"}:
             raise LocalStackError(
-                "Local Splunk needs an amd64 or arm64 Docker engine; use setup splunk --enterprise "
+                "Local Splunk needs a linux/amd64 Docker engine; use setup splunk --enterprise "
                 f"with an existing Splunk server on {engine_arch or 'unknown'} hosts"
             )
-        override = None
-        if engine_arch in {"arm64", "aarch64"}:
-            compose = _load_yaml_mapping(self.compose_file, description="Local Splunk Compose file")
-            if compose["services"]["splunk"].get("platform") != "linux/amd64":
-                if not restore_previous:
-                    raise LocalStackError("Local Splunk on ARM64 needs --refresh-bundle to select linux/amd64")
-                # A rollback keeps the prior bundle intact. Pin just its Splunk
-                # service with a second Compose file for the recovery startup.
-                override = bundled_splunk_bridge_dir() / "compose" / "docker-compose.recovery-amd64.yml"
-                if _load_yaml_mapping(override, description="Splunk recovery override") != {
-                    "services": {"splunk": {"platform": "linux/amd64"}}
-                }:
-                    raise LocalStackError("Invalid Local Splunk recovery platform override")
         cached = self.runner.run(
             [self.docker_path, "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image],
             timeout=10, env=environment,
@@ -680,25 +667,6 @@ class NativeLocalSplunkController:
                     f"check daemon proxy, registry mirror, access, and the image tag with "
                     f"'docker pull --platform linux/amd64 {image}'"
                 )
-        if engine_arch in {"arm64", "aarch64"}:
-            # Check the image's executable before touching an existing stack.
-            # No credentials, volumes or network access are needed for this probe.
-            hint = (
-                "Local Splunk cannot execute its linux/amd64 image on this ARM64 Docker engine; "
-                "enable amd64 emulation in your Docker runtime or use setup splunk --enterprise "
-                "with an existing Splunk server"
-            )
-            try:
-                emulation = self.runner.run(
-                    [self.docker_path, "run", "--rm", "--pull=never", "--network", "none", "--platform", "linux/amd64",
-                     "--entrypoint", "/bin/true", image],
-                    timeout=30, env=environment,
-                )
-            except CommandTimeoutError as exc:
-                raise LocalStackError(hint) from exc
-            if emulation.returncode != 0:
-                raise LocalStackError(hint)
-        return override
 
     def _project_container_ids(self, *, running_only: bool = False) -> set[str]:
         argv = [
@@ -899,15 +867,13 @@ class NativeLocalSplunkController:
         overrides: Mapping[str, str] | None = None,
         emit_startup_telemetry: bool = True,
         image_preflighted: bool = False,
-        restore_previous: bool = False,
     ) -> tuple[NativeSplunkContract, set[str]]:
-        override = None if image_preflighted else self.verify_splunk_image(restore_previous=restore_previous)
-        compose_files = ["--file", str(override)] if override is not None else []
+        if not image_preflighted:
+            self.verify_splunk_image()
         before = self._project_container_ids()
         try:
             self._checked(
                 self._run_compose(
-                    *compose_files,
                     "up",
                     "--detach",
                     "--remove-orphans",
@@ -1142,7 +1108,6 @@ class NativeSplunkSetupTransaction:
                         s3_export=self.previous_s3_export,
                         overrides=self.previous_s3_overrides,
                         emit_startup_telemetry=False,
-                        restore_previous=True,
                     )
                 except LocalStackError as exc:
                     errors.append(str(exc))
@@ -1343,7 +1308,6 @@ def start_native_local_splunk(
                         s3_export=previous_s3_export,
                         overrides=previous_s3_overrides,
                         emit_startup_telemetry=False,
-                        restore_previous=True,
                     )
                 except LocalStackError as restart_exc:
                     recovery_errors.append(str(restart_exc))
@@ -1363,7 +1327,6 @@ def start_native_local_splunk(
                         s3_export=previous_s3_export,
                         overrides=previous_s3_overrides,
                         emit_startup_telemetry=False,
-                        restore_previous=True,
                     )
             except LocalStackError as restart_exc:
                 recovery_errors.append(str(restart_exc))
