@@ -621,6 +621,10 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
       - name: Initialize isolated paths
         run: ./scripts/initialize-windows-native-ci-paths.ps1 -Leaf ('py-' + $env:PYTHON_SHARD) -DiagnosticsLeaf ('windows-native-diagnostics-python-' + $env:PYTHON_SHARD)
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
@@ -703,6 +707,41 @@ jobs:
           if (-not $shardFiles) {
             throw "Python test shard $($shardIndex + 1) selected no ordinary test files"
           }
+          # The uninstall file proves removal with long paths disabled. Run
+          # it alone, then restore the runner's registry value before other
+          # shard files; choose by file so a timing refresh can move it.
+          $uninstallFile = 'cli/tests/test_cmd_uninstall_windows_native.py'
+          $ordinaryFiles = @($shardFiles | Where-Object { $_ -ne $uninstallFile })
+          if ($shardFiles -contains $uninstallFile) {
+            $key = 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem'
+            $registryKey = Get-Item -LiteralPath $key -ErrorAction Stop
+            $hadValue = $registryKey.GetValueNames() -contains 'LongPathsEnabled'
+            if ($hadValue) {
+              $oldValue = $registryKey.GetValue('LongPathsEnabled')
+              $oldKind = $registryKey.GetValueKind('LongPathsEnabled')
+            }
+            try {
+              New-ItemProperty -Path $key -Name LongPathsEnabled -Value 0 -PropertyType DWord -Force | Out-Null
+              $value = Get-ItemPropertyValue -Path $key -Name LongPathsEnabled
+              if ($value -isnot [int] -or $value -ne 0 -or
+                  (Get-Item -LiteralPath $key).GetValueKind('LongPathsEnabled') -ne [Microsoft.Win32.RegistryValueKind]::DWord) {
+                throw 'LongPathsEnabled must be a DWORD 0 for the uninstall regression'
+              }
+              $uninstallJunitPath = Join-Path $env:DC_STATE_ROOT ('junit-windows-py-shard-{0}-uninstall.xml' -f $env:PYTHON_SHARD)
+              $uninstallPytestArgs = @('run', '--frozen', 'python', '-m', 'pytest', $uninstallFile, '-q', "--junitxml=$uninstallJunitPath")
+              Invoke-WindowsNativeProcess $uv $uninstallPytestArgs -TimeoutSeconds 960 -LogPath (Join-Path $env:DC_STATE_ROOT ('pytest-shard-{0}-uninstall.log' -f $env:PYTHON_SHARD)) | Out-Null
+            } finally {
+              if ($hadValue) {
+                New-ItemProperty -Path $key -Name LongPathsEnabled -Value $oldValue -PropertyType $oldKind -Force | Out-Null
+                $restored = Get-Item -LiteralPath $key
+                if ($restored.GetValueKind('LongPathsEnabled') -ne $oldKind -or $restored.GetValue('LongPathsEnabled') -ne $oldValue) {
+                  throw 'LongPathsEnabled was not restored after the uninstall regression'
+                }
+              } else {
+                Remove-ItemProperty -Path $key -Name LongPathsEnabled -ErrorAction Stop
+              }
+            }
+          }
           # Run focused suites in fresh interpreters before the ordinary file
           # shard so their process-global state cannot leak across suites.
           if ($nativeTelemetryTargets) {
@@ -712,8 +751,10 @@ jobs:
           # The JUnit report refreshes python-windows.json
           # (scripts/update_test_timings.py python --out ...).
           $junitPath = Join-Path $env:DC_STATE_ROOT ('junit-windows-py-shard-{0}.xml' -f $env:PYTHON_SHARD)
-          $ordinaryPytestArgs = @('run', '--frozen', 'python', '-m', 'pytest') + $shardFiles + $windowsInapplicableTests + @('-q', "--junitxml=$junitPath")
-          Invoke-WindowsNativeProcess $uv $ordinaryPytestArgs -TimeoutSeconds 960 -LogPath (Join-Path $env:DC_STATE_ROOT ('pytest-shard-{0}-ordinary.log' -f $env:PYTHON_SHARD)) | Out-Null
+          if ($ordinaryFiles) {
+            $ordinaryPytestArgs = @('run', '--frozen', 'python', '-m', 'pytest') + $ordinaryFiles + $windowsInapplicableTests + @('-q', "--junitxml=$junitPath")
+            Invoke-WindowsNativeProcess $uv $ordinaryPytestArgs -TimeoutSeconds 960 -LogPath (Join-Path $env:DC_STATE_ROOT ('pytest-shard-{0}-ordinary.log' -f $env:PYTHON_SHARD)) | Out-Null
+          }
       - name: Capture bounded diagnostics
         if: ${{ failure() || cancelled() }}
         run: |
@@ -724,7 +765,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-python-junit-${{ matrix.shard }}
-          path: ${{ env.DC_STATE_ROOT }}\junit-windows-py-shard-${{ matrix.shard }}.xml
+          path: ${{ env.DC_STATE_ROOT }}\junit-windows-py-shard-${{ matrix.shard }}*.xml
           if-no-files-found: ignore
           retention-days: 3
       - name: Upload diagnostics on failure

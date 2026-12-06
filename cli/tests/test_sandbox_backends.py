@@ -22,7 +22,6 @@ import re
 from pathlib import Path
 
 import pytest
-
 from defenseclaw import sandbox_backends
 from defenseclaw.config import load
 

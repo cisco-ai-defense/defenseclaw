@@ -210,7 +210,8 @@ def test_a_v9_file_with_a_sandbox_block_too_is_refused() -> None:
 
 def test_saving_a_v9_file_keeps_its_openshell_shape() -> None:
     with tempfile.TemporaryDirectory() as tmpdir:
-        path = _write(tmpdir, {"config_version": 9, "openshell": {"pack": "open", "binary": "/opt/openshell"}})
+        binary = str(Path(tmpdir) / "openshell")
+        path = _write(tmpdir, {"config_version": 9, "openshell": {"pack": "open", "binary": binary}})
         cfg = _load(tmpdir)
         cfg.sandbox.pack = "strict"
         cfg.sandbox.openshell.token_delivery = "env"
@@ -220,7 +221,7 @@ def test_saving_a_v9_file_keeps_its_openshell_shape() -> None:
         assert "sandbox" not in saved
         assert saved["config_version"] == 9
         assert saved["openshell"]["pack"] == "strict"
-        assert saved["openshell"]["binary"] == "/opt/openshell"
+        assert saved["openshell"]["binary"] == binary
         assert saved["openshell"]["token_delivery"] == "env"
         assert saved["openshell"]["egress"]["block"] == ["paste.example"]
         again = _load(tmpdir)
