@@ -431,10 +431,6 @@ type trustedActionRequest struct {
 	windowsPowerShellReading *windowsHintedReading
 	// readingTwin marks a request that is itself one of those readings.
 	readingTwin bool
-	// stdinProgramProof is set only on the original Windows stdin-program
-	// call. A later complete PowerShell source reader may discharge this
-	// call's own unresolved-body marker after all its sources are judged.
-	stdinProgramProof *trustedStdinProgramProof
 	// posixReadingTwin is a Windows-dialect call of a shell tool that does
 	// not name its shell (agy run_command): it is also judged in the POSIX
 	// reading it had before the Windows dialect, and what that reading
@@ -703,14 +699,9 @@ func dispatchTrustedActionOnceIn(
 	// A shell fed its program on standard input, or Windows PowerShell given
 	// its command as a plain argument, on a Windows host is marked unmodeled
 	// (windowsStdinProgramMarked, windowsPositionalCommandMarked): an alert,
-	// never a block. A complete literal POSIX child source is read as a
-	// separate call before the stdin marker can be omitted.
+	// never a block. A complete literal POSIX child source is also read as a
+	// separate call, while the uncertain native pipe keeps its marker.
 	stdinMarked := windowsStdinProgramMarked(request)
-	if stdinMarked {
-		request.stdinProgramProof = &trustedStdinProgramProof{
-			tool: request.Input.Tool, command: request.Input.Command,
-		}
-	}
 	if stdinMarked && request.Input.DialectHint == actionfacts.DialectPowerShell {
 		if command, known := trustedBashCommandInput(request.Input); known {
 			if rewritten, proved := actionfacts.ProvedLiteralPOSIXStdinProgram(command); proved {
@@ -726,12 +717,7 @@ func dispatchTrustedActionOnceIn(
 	}
 	positionalMarked := windowsPositionalCommandMarked(request)
 	if stdinMarked || positionalMarked {
-		markerRequest := request
 		defer func() {
-			if stdinMarked && markerRequest.stdinProgramProof.proves(markerRequest) &&
-				!positionalMarked {
-				return
-			}
 			findings = withTwinAlerts(findings, trustedActionUnresolvedBodyFindings(request.EnforcementCapable))
 		}()
 	}
@@ -11233,7 +11219,6 @@ func dynamicOperandTwinRequests(request trustedActionRequest) []trustedActionReq
 // another reading of it; the reading records nothing of its own.
 func bashReadingRequest(request trustedActionRequest, command, rewritten string) trustedActionRequest {
 	twin := request
-	twin.stdinProgramProof = nil
 	twin.record, twin.recordTelemetry = nil, nil
 	twin.Input.Command, twin.Input.Args, twin.Input.Argv = rewritten, nil, nil
 	twin.conflictSource = nil
@@ -13990,36 +13975,7 @@ func withTwinRuleProofs(findings, twin []RuleFinding) []RuleFinding {
 // rel did, and the mark turned thousands of ordinary piped commands into a
 // CRITICAL alert in every tier. dispatchTrustedAction also reads a complete,
 // literal echo/printf source into a bare POSIX child on a PowerShell route;
-// dynamic or unread stdin still takes this marker.
-type trustedStdinProgramProof struct {
-	tool, command string
-	complete      bool
-	sourceBodies  []string
-}
-
-func (proof *trustedStdinProgramProof) markComplete(request trustedActionRequest) {
-	if proof != nil && proof.tool == request.Input.Tool &&
-		proof.command == request.Input.Command && !request.readingTwin {
-		proof.complete = true
-	}
-}
-
-func (proof *trustedStdinProgramProof) proves(request trustedActionRequest) bool {
-	if proof == nil || !proof.complete || proof.tool != request.Input.Tool ||
-		proof.command != request.Input.Command || request.readingTwin {
-		return false
-	}
-	// A PowerShell native pipe can re-encode stdin according to session state.
-	// The source reader proves the source text, but it cannot certify those
-	// bytes at a POSIX child when the session's encoding is unknown.
-	if request.Input.DialectHint == actionfacts.DialectPowerShell || request.windowsShellDialect ||
-		trustedPowerShellExecutionTool(request.Input.Tool) ||
-		request.Connector == "codex" && codexShellRunsPowerShell {
-		return false
-	}
-	return true
-}
-
+// the outer native pipe keeps its marker because its bytes can change.
 func windowsStdinProgramMarked(request trustedActionRequest) bool {
 	if !windowsHookHost() || request.readingTwin || request.simpleCommandPass {
 		return false

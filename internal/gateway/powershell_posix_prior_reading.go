@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
-	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
 
 // powerShellPOSIXPriorReading judges the earlier POSIX reading of every
@@ -41,8 +40,6 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 		directProgram bool
 		wslCapable    bool
 	}
-	stdinRead := false
-	var stdinSourceBodies []string
 	unread := actionfacts.PowerShellPOSIXChildUnread(facts)
 	for _, source := range actionfacts.PowerShellPOSIXSources(facts) {
 		if source.Unread {
@@ -51,15 +48,11 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 		}
 		if source.Stdin && !stdinBodyProved {
 			// PowerShell and POSIX must agree on the producer's exact bytes
-			// before either the child body or the stdin marker is discharged.
+			// before the child body can be read as a proven script.
 			unread = true
 			continue
 		}
 		if source.BodyKnown {
-			stdinRead = stdinRead || source.Stdin
-			if source.Stdin {
-				stdinSourceBodies = append(stdinSourceBodies, source.Body)
-			}
 			bodies := []string{source.Body}
 			if mapped, ok := actionfacts.MSYSDrivePathTwin(source.Body, facts.ActiveHome); ok {
 				bodies = append(bodies, mapped)
@@ -197,23 +190,9 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 			findings = withUnknownFinding(findings, unknownReasonFinding(
 				"POSIX shell source could not be read completely before execution",
 				"posix_shell_source_unread", request.EnforcementCapable))
-		} else if stdinRead && stdinBodyProved && powerShellPOSIXOnlyStdinPrograms(facts) {
-			request.stdinProgramProof.markCompleteWithBodies(request, stdinSourceBodies)
 		}
 		return findings
 	}
-}
-
-// markCompleteWithBodies records the exact stdin bodies whose PowerShell
-// producer bytes were proved. A downstream child reader can certify those
-// bodies before the outer Windows stdin marker is discharged.
-func (proof *trustedStdinProgramProof) markCompleteWithBodies(request trustedActionRequest, bodies []string) {
-	if proof == nil || len(bodies) == 0 || proof.tool != request.Input.Tool ||
-		proof.command != request.Input.Command || request.readingTwin {
-		return
-	}
-	proof.sourceBodies = append(proof.sourceBodies[:0], bodies...)
-	proof.markComplete(request)
 }
 
 // A Git Bash executable without a written suffix may resolve to .exe on a
@@ -225,29 +204,6 @@ func powerShellPOSIXDirectProgramMissing(path string, windows bool) bool {
 	}
 	if windows && filepath.Ext(path) == "" {
 		if _, err := os.Stat(path + ".exe"); err == nil {
-			return false
-		}
-	}
-	return true
-}
-
-// The Windows stdin marker covers more interpreters than Bash and sh. A
-// complete Bash body cannot discharge an unread cmd, PowerShell or wrapped
-// shell stage elsewhere in the same call.
-func powerShellPOSIXOnlyStdinPrograms(facts actionfacts.Facts) bool {
-	for _, command := range facts.Commands {
-		if command.ParentCommandID != 0 || command.PipelineID == 0 ||
-			command.Dialect != actionfacts.DialectPowerShell {
-			continue
-		}
-		if !command.ArgvComplete || len(command.Argv) == 0 {
-			return false
-		}
-		program := strings.TrimSuffix(strings.ToLower(command.Executable), ".exe")
-		if program == "bash" || program == "sh" {
-			continue
-		}
-		if hookpaths.WindowsStageReadsStdinProgram(command.Argv) {
 			return false
 		}
 	}

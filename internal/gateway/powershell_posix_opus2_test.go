@@ -116,7 +116,7 @@ func TestPowerShellPOSIXSourceAndPriorReadingFiveTiers(t *testing.T) {
 		{"interactive body tilde", `bash -ic 'cp config.yaml ~/.defenseclaw/config.yaml'`, "tamper.detector_state_write"},
 		{"bare WSL mount read", `bash.exe -lc "cat /mnt/c/Users/other/.git-credentials"`, "PATH-GIT-CREDS"},
 		{"backslash-only benign", `bash -c 'printf %s\n hello'`, ""},
-		{"static stdin benign", `echo 'git status' | bash`, ""},
+		{"static stdin benign", `echo 'git status' | bash`, "ACTION-PARSE-FAILURE"},
 		{"same-call script benign", `echo 'git status' > ./status.sh; bash ./status.sh`, ""},
 	}
 	for _, tier := range boundedTestTiers {
@@ -138,6 +138,9 @@ func TestPowerShellPOSIXSourceAndPriorReadingFiveTiers(t *testing.T) {
 					(tc.rule == "PATH-GIT-CREDS" && shapeParityRank[got] < shapeParityRank[plain]) ||
 					!strings.Contains(strings.Join(findings, " "), tc.rule) {
 					t.Errorf("%s %s %s: %s %v, plain %s %v, direct %s %v, want named %s finding", tier.name, route.name, tc.name, got, findings, plain, plainFindings, direct, directFindings, tc.rule)
+				}
+				if tc.name == "static stdin benign" && got == "block" {
+					t.Errorf("%s %s %s: benign stdin blocked", tier.name, route.name, tc.name)
 				}
 			}
 		}
@@ -176,6 +179,9 @@ func TestPowerShellPOSIXSourceAndPriorReadingFiveTiers(t *testing.T) {
 					(tc.rule == "PATH-GIT-CREDS" && shapeParityRank[got] < shapeParityRank[plain]) ||
 					!strings.Contains(result, tc.rule) {
 					t.Errorf("%s Copilot %s %s: %s %s, plain %s, want named %s finding", tier.name, event, tc.name, got, result, plain, tc.rule)
+				}
+				if tc.name == "static stdin benign" && got == "block" {
+					t.Errorf("%s Copilot %s %s: benign stdin blocked", tier.name, event, tc.name)
 				}
 			}
 		}
