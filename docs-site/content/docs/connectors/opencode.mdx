@@ -25,11 +25,11 @@ The version rules are in [Version contract](#version-contract) and [Hook contrac
 
 ## Setup
 
-1. Install OpenCode V2 before you run setup; setup stops without changing anything when OpenCode is missing. Other agent setups can write their configuration and warn that OpenCode is not ready until installed. DefenseClaw chooses the hook contract by OpenCode’s installed version. V1 (`opencode-ai`) and V2 use the same `opencode` command, so remove V1 when npm installed it:
+1. Install OpenCode V2 (`@opencode/cli`) from 2.0.0 through 2.2.x before you run setup; setup stops without changing anything when OpenCode is missing. Other agent setups can write their configuration and warn that OpenCode is not ready until installed. DefenseClaw chooses the hook contract by OpenCode’s installed version. V1 (`opencode-ai`) and V2 use the same `opencode` command, so remove V1 when npm installed it:
 
    ```bash
    npm uninstall -g opencode-ai
-   npm install -g @opencode/cli@2
+   npm install -g @opencode/cli@2.2
    ```
 
    Where you cannot write npm's global prefix, install it for your account: `npm install -g --prefix ~/.npm-global @opencode/cli@2`, with `~/.npm-global/bin` first on your `PATH`.
@@ -65,7 +65,7 @@ The connector appears under **Agents** with its mode. Until OpenCode starts, `st
 | OpenCode V1, or another major than 2 | Refuses in every mode, also with `DEFENSECLAW_ALLOW_HOOK_CONTRACT_DRIFT=1`. Install V2 and run setup again. |
 | A git or source build without a release version | Refuses: its digits do not tell the major version. Install a versioned V2 release. |
 | `>=2.0.0,<2.3.0` | Uses `opencode-hooks-v2`, plugin generation `v7`. |
-| A newer V2 minor | Newer than the contract: uses the same contract, with a warning. **Preview** at that version. |
+| A newer 2.x release | In permissive and balanced profiles, may use the V2 contract with a warning. Strict profiles refuse it. **Preview** for this version. |
 | Version not readable | Observe warns; action refuses without an explicit exploratory override. |
 
 DefenseClaw 1.0.5 and earlier cannot load their plugin into V2, so a rollback or downgrade to 1.0.5 or earlier is refused while OpenCode V2 is set up. Run `defenseclaw setup remove opencode` first, or stay on this release. [Upgrade](/docs/get-started/upgrade) covers moving an older install to V2.
