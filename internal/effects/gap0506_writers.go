@@ -23,42 +23,179 @@ const (
 // sqliteOperands models sqlite3 [OPTIONS] FILENAME [SQL...]: the database
 // file is written when a statement changes it, read when every statement
 // only reads (or -readonly opened it), and has an unknown role when the SQL
-// comes from standard input or the closed reading does not accept it. An
-// in-memory database names no file.
-func sqliteOperands(ps []Word, ctx posCtx, mk func(Word, Role) operand) []operand {
-	if len(ps) == 0 || ps[0].Static && (ps[0].Value == ":memory:" || ps[0].Value == "") {
+// comes from an input the call does not show or the closed reading does not
+// accept it. An in-memory database names no file. sqlite3 runs the -init
+// file, then each -cmd text, then the SQL arguments, or with none of them
+// its standard input; every one is read alike, a script line by line. A
+// dot-command of the closed set that names a file it writes (sqliteDotFile)
+// adds that file as a write operand (rel-1-0-10:GAP-2403: .output FILE was
+// no target, so the output written onto a hook config file was no write of
+// it; rel-1-0-10:GAP-2792: the same dot-command in -cmd, an -init file or on standard
+// input).
+func (w *walker) sqliteOperands(ps []Word, ctx posCtx, mk func(Word, Role) operand) []operand {
+	if len(ps) == 0 {
 		return nil
 	}
-	role, known := sqlReads, len(ps) > 1
-	for _, s := range ps[1:] {
-		if !s.Static {
-			known = false
-			break
+	memory := ps[0].Static && (ps[0].Value == ":memory:" || ps[0].Value == "")
+	role, known := sqlReads, true
+	var files, reads []operand
+	run := func(text string) {
+		if file, ok, dot := sqliteDotFile(text); dot {
+			switch {
+			case !ok:
+				known = false
+			case file != "":
+				files = append(files, mk(Word{Value: file, Static: true, Quoted: true}, RoleWrite))
+			}
+			return
 		}
-		switch r := sqlTextRole(s.Value); r {
+		switch r := sqlTextRole(text); r {
 		case sqlUnknown:
 			known = false
 		case sqlWrites:
 			role = sqlWrites
 		}
 	}
+	// A script runs a dot-command on each line that starts with one; the
+	// other lines are SQL.
+	script := func(text string) {
+		var sql strings.Builder
+		for _, line := range strings.Split(text, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), ".") {
+				run(line)
+				continue
+			}
+			sql.WriteString(line)
+			sql.WriteByte('\n')
+		}
+		if strings.TrimSpace(sql.String()) != "" {
+			run(sql.String())
+		}
+	}
+	for i := 0; i < len(ctx.words); i++ {
+		option := ctx.words[i].Value
+		if strings.HasPrefix(option, "--") {
+			option = option[1:]
+		}
+		option = strings.ToLower(option)
+		if option != "-cmd" && option != "-init" || !ctx.words[i].Static {
+			continue
+		}
+		if i+1 >= len(ctx.words) || !ctx.words[i+1].Static {
+			known = false
+			continue
+		}
+		i++
+		value := ctx.words[i]
+		if option == "-cmd" {
+			run(value.Value)
+			continue
+		}
+		reads = append(reads, mk(value, RoleRead))
+		if body, ok := w.scriptBody(value.Value); ok && !body.cond {
+			script(body.text)
+		} else {
+			known = false
+		}
+	}
+	for _, s := range ps[1:] {
+		if !s.Static {
+			known = false
+			break
+		}
+		run(s.Value)
+	}
+	if len(ps) == 1 {
+		if w.scriptStdinOK {
+			script(w.scriptStdin)
+		} else {
+			known = false
+		}
+	}
+	files = append(reads, files...)
+	if memory {
+		return files
+	}
 	readOnly := hasWordFold(ctx.words, "-readonly") || hasWordFold(ctx.words, "--readonly")
 	switch {
 	case !known:
 		op := mk(ps[0], RoleWrite)
 		op.roleUncertain = true
-		return []operand{op}
+		return append([]operand{op}, files...)
 	case role == sqlWrites && !readOnly:
-		return []operand{mk(ps[0], RoleWrite)}
+		return append([]operand{mk(ps[0], RoleWrite)}, files...)
 	}
-	return []operand{mk(ps[0], RoleRead)}
+	return append([]operand{mk(ps[0], RoleRead)}, files...)
 }
 
-// sqlTextRole reads one SQL argument: its statements split at semicolons
-// outside quotes and comments. A dot-command (.shell, .output, .import ...)
-// is unknown.
+// sqliteDotFile reads one sqlite3 argument that is a dot-command (dot is
+// false for SQL). The closed set names a file the command writes and never
+// changes the database: .output and .once FILE (with --bom or -bom), .save
+// and .backup [DB] FILE, .clone FILE, .log FILE; sqlite3 also takes a
+// command by a prefix of its name, so .o (sqlite3 reads it as .once), a
+// prefix of two or more letters of output, or three or more of save, backup
+// or clone, is read as that command. file is empty for one that names no
+// file (.output alone, stdout, stderr or off; .log on, off, stdout or
+// stderr). ok is false for any other dot-command, an option the set does not
+// list, a |command target, quoting, or a second line.
+func sqliteDotFile(text string) (file string, ok, dot bool) {
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, ".") {
+		return "", false, false
+	}
+	if len(text) > maxGrammarSource || strings.ContainsAny(text, "'\"`|;\n\r\\") {
+		return "", false, true
+	}
+	fields := strings.Fields(text[1:])
+	if len(fields) == 0 {
+		return "", false, true
+	}
+	name, args := strings.ToLower(fields[0]), fields[1:]
+	prefixOf := func(full string, least int) bool {
+		return len(name) >= least && strings.HasPrefix(full, name)
+	}
+	switch {
+	case prefixOf("output", 2) || prefixOf("once", 1):
+		if len(args) > 0 && (args[0] == "--bom" || args[0] == "-bom") {
+			args = args[1:]
+		}
+		switch {
+		case len(args) == 0:
+			return "", true, true
+		case len(args) > 1 || strings.HasPrefix(args[0], "-"):
+			return "", false, true
+		case args[0] == "stdout" || args[0] == "stderr" || args[0] == "off":
+			return "", true, true
+		}
+	case prefixOf("save", 3) || prefixOf("backup", 3):
+		if len(args) == 2 && !strings.HasPrefix(args[0], "-") {
+			args = args[1:] // the schema name of an attached database
+		}
+		if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+			return "", false, true
+		}
+	case prefixOf("clone", 3):
+		if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+			return "", false, true
+		}
+	case name == "log":
+		if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+			return "", false, true
+		}
+		switch args[0] {
+		case "on", "off", "stdout", "stderr":
+			return "", true, true
+		}
+	default:
+		return "", false, true
+	}
+	return args[0], true, true
+}
+
+// sqlTextRole reads one SQL argument (a dot-command is sqliteDotFile's):
+// its statements split at semicolons outside quotes and comments.
 func sqlTextRole(text string) sqlRole {
-	if strings.HasPrefix(strings.TrimSpace(text), ".") || len(text) > maxGrammarSource {
+	if len(text) > maxGrammarSource {
 		return sqlUnknown
 	}
 	role := sqlReads
@@ -408,8 +545,8 @@ func (w *walker) edOperands(ps []Word, mk func(Word, Role) operand) []operand {
 	if len(ps) != 1 {
 		return []operand{{role: RoleWrite, roleUncertain: true}}
 	}
-	rd := readEdScript(w.edStdin)
-	if !w.edStdinOK || !rd.ok {
+	rd := readEdScript(w.scriptStdin)
+	if !w.scriptStdinOK || !rd.ok {
 		op := mk(ps[0], RoleWrite)
 		op.roleUncertain = true
 		return []operand{op}

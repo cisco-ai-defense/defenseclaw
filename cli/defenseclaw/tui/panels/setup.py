@@ -5749,6 +5749,7 @@ def sandbox_wizard_fields(
         # Setup's MicroVM question defaults to no on a Mac, which
         # --non-interactive takes: the docker driver, also for a gateway on
         # vm, which it moves (sandboxcli/setup.go, GAP-1704).
+        minimum_vm_version = ".".join(map(str, _MICROVM_STARTS_ON_MAC_MIN))
         fields.append(
             WizardFormField(
                 "Compute Driver",
@@ -5756,11 +5757,12 @@ def sandbox_wizard_fields(
                 value="docker (Docker Desktop 29.8 or newer)",
                 hint=(
                     "This OpenShell starts MicroVMs on a Mac: run `defenseclaw sandbox setup` and answer yes to its MicroVM "
-                    "question to use them. This form keeps sandboxes on "
+                    "question to use them. "
                     if machine is not None and machine.microvm_starts
-                    else "MicroVMs do not start on a Mac until OpenShell fixes its MicroVM driver, so setup runs sandboxes on "
+                    else f"MicroVMs need OpenShell {minimum_vm_version} or later. "
                 )
-                + 'the docker driver and moves a gateway on the MicroVM driver to it (compute_driver = "docker"'
+                + 'This form keeps sandboxes on the docker driver and moves a gateway on the MicroVM driver to it '
+                + '(compute_driver = "docker"'
                 + driver_restart
                 + "; sandboxes made on the MicroVM driver cannot start after the switch). Setup first checks Docker "
                 "Desktop's Landlock, host networking and file sharing.",

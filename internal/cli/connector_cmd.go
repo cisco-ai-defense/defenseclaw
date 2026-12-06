@@ -499,6 +499,7 @@ func resolveConnectorOptsFor(dataDir, name string) connector.SetupOpts {
 		opts.ProxyAddr = fmt.Sprintf("127.0.0.1:%d", cfg.Guardrail.Port)
 	}
 	opts.WorkspaceDir = cfg.ConnectorWorkspaceDir()
+	opts.HermesProfiles = cfg.HermesProfileNames()
 	opts.OpenClawHome = cfg.OpenClawHome()
 	opts.OpenClawConfigPath = cfg.OpenClawConfigPath()
 	opts.OpenClawPluginDir = cfg.OpenClawExternalPluginDir()
@@ -676,7 +677,9 @@ func reconcileConnectorOpts(dataDir, name string) connector.SetupOpts {
 		opts.CodexOtelEnvironment = cfg.Environment
 		opts.HookFailMode = cfg.EffectiveHookOutageFailModeForConnector(name)
 		opts.SecureClientHookDelivery = cfg.SecureClientIntegration()
-		opts.GuardrailMode = cfg.EffectiveGuardrailModeForConnector(name)
+		// The mode setup renders with (for Hermes, the strictest named-profile
+		// mode), so reconcile records the same posture.
+		opts.GuardrailMode = cfg.SetupGuardrailModeForConnector(name)
 		opts.HILTEnabled = cfg.EffectiveHILTForConnector(name).Enabled
 		opts.ManagedEnterprise = managed.IsManagedEnterprise(cfg.DeploymentMode)
 	}
@@ -736,9 +739,7 @@ func reconcileConnectorRuntime(
 		return err
 	}
 	opts.HookContractID = resolution.Contract.ContractID
-	actionMode := cfg != nil && strings.EqualFold(
-		strings.TrimSpace(cfg.EffectiveGuardrailModeForConnector(name)), "action",
-	)
+	actionMode := strings.EqualFold(strings.TrimSpace(opts.GuardrailMode), "action")
 	if connector.HookContractNeedsActionOverride(resolution) && actionMode &&
 		envvars.Getenv("DEFENSECLAW_ALLOW_HOOK_CONTRACT_DRIFT") != "1" {
 		return fmt.Errorf(

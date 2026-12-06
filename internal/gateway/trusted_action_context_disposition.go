@@ -200,7 +200,9 @@ func applyTrustedActionContextDisposition(
 }
 
 func trustedActionActiveSSHPrivateKeyContentRead(facts actionfacts.Facts) bool {
-	return sshPrivateKeyContentReadBy(facts, matchesActiveSSHPrivateKey)
+	return sshPrivateKeyContentReadBy(facts, func(facts actionfacts.Facts, candidate actionfacts.PathFact) bool {
+		return matchesActiveSSHPrivateKey(facts, candidate) || activeSSHKeyFolderContentSearch(facts, candidate)
+	})
 }
 
 // trustedActionOtherHomeSSHPrivateKeyContentRead is the same proof for a key
@@ -270,6 +272,10 @@ func pathContentReadBy(
 			}
 			return true
 		case slices.Contains(readers, program):
+			return true
+		case hasOperation(command, actionfacts.OperationSearch) && hasOperation(command, actionfacts.OperationRead):
+			// A content search returns what it finds, as cat does: the fact
+			// model says so, no program list (rel-1-0-10:GAP-2408).
 			return true
 		}
 	}
@@ -844,6 +850,16 @@ func trustedActionPathReadFeedsExternalUpload(
 	return false
 }
 
+// uploadSourceIsPath reports an upload source that names the file of a path
+// fact: by the spelling the call has, or by the path it resolves to. A home
+// word rewritten to the active home ($HOME/f, @$HOME/f) reads as the absolute
+// path in the command and keeps its own spelling in the path fact, so one
+// file has two names; the resolved path is the one identity
+// (rel-1-0-10:GAP-2364).
+func uploadSourceIsPath(source string, candidate actionfacts.PathFact) bool {
+	return source == candidate.Value || candidate.Resolved != "" && source == candidate.Resolved
+}
+
 func trustedActionSameCommandPathReadFeedsExternalEgress(
 	facts actionfacts.Facts,
 	candidate actionfacts.PathFact,
@@ -860,7 +876,7 @@ func trustedActionSameCommandPathReadFeedsExternalEgress(
 		// upload, and a global "no SOCKS observer" check would treat
 		// HTTPS-through-SOCKS bodies as direct NetworkUpload facts.
 		for _, source := range actionfacts.StaticCurlProxyUploadFileSources(command) {
-			if source.Path != candidate.Value {
+			if !uploadSourceIsPath(source.Path, candidate) {
 				continue
 			}
 			for _, network := range facts.Network {
@@ -874,7 +890,7 @@ func trustedActionSameCommandPathReadFeedsExternalEgress(
 			}
 		}
 		for _, source := range actionfacts.StaticCurlDirectUploadFileSources(command) {
-			if source.Path != candidate.Value {
+			if !uploadSourceIsPath(source.Path, candidate) {
 				continue
 			}
 			for _, network := range facts.Network {

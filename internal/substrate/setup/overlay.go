@@ -276,6 +276,20 @@ func (d *installDoc) unset(report *OverlayReport, key string) {
 	report.Changes = append(report.Changes, Change{Key: key, Old: old})
 }
 
+// CalloutNamespace returns the namespace of the DefenseClaw callout that the
+// SubstrateInstall document existing already sends egress to, if any.
+func CalloutNamespace(existing []byte) (string, bool) {
+	doc, err := parseInstall(existing)
+	if err != nil {
+		return "", false
+	}
+	ns, rest, ok := strings.Cut(doc.settings[KeyExtprocService], "/")
+	if !ok || ns == "" || !strings.HasPrefix(rest, "defenseclaw-callout:") {
+		return "", false
+	}
+	return ns, true
+}
+
 // isOurCallout reports whether service names the DefenseClaw callout of
 // namespace, on any port.
 func isOurCallout(service, namespace string) bool {

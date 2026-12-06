@@ -438,10 +438,27 @@ def test_the_section_validation_names_the_path_the_document_spells() -> None:
     assert openshell_error({"config_version": 9, "openshell": {}, "sandbox": {}})[0] == "sandbox"
 
 
-def test_no_text_names_a_sandbox_key_by_its_v9_path() -> None:
+def test_sandbox_key_text_respects_versioned_paths() -> None:
     import subprocess
     import sys
 
     script = Path(__file__).resolve().parents[2] / "scripts" / "check_sandbox_key_names.py"
     run = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, check=False)
     assert run.returncode == 0, run.stdout + run.stderr
+
+
+def test_version_10_yaml_example_rejects_retired_blocks() -> None:
+    from scripts.check_sandbox_key_names import version_10_yaml_legacy_paths
+
+    v9 = "```yaml\nconfig_version: 9\nopenshell:\n  enabled: true\n```"
+    v10_bad = (
+        "```yaml\nconfig_version: 10\nopenshell:\n  enabled: true\n"
+        "enterprise:\n  openshell:\n    driver: docker\n```"
+    )
+    v10_good = (
+        "```yaml\nconfig_version: 10\nsandbox:\n  openshell:\n    binary: openshell\n"
+        "enterprise:\n  sandbox:\n    openshell:\n      driver: docker\n```"
+    )
+    assert version_10_yaml_legacy_paths(v9) == []
+    assert [path for _, path in version_10_yaml_legacy_paths(v10_bad)] == ["openshell", "enterprise.openshell"]
+    assert version_10_yaml_legacy_paths(v10_good) == []

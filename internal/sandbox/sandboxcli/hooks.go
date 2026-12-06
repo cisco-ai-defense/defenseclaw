@@ -17,9 +17,9 @@
 package sandboxcli
 
 import (
-	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,29 +27,9 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
-// Hook reachability of a session. Sandbox hooks fail closed, so a session
-// whose hooks never reach DefenseClaw blocks every tool call while the
-// harness itself may exit cleanly. The run says so three times: live, as
-// soon as the daemon flags the session or the session's first hook is
-// overdue (HookWindow); in the end-of-session summary; and through its exit
-// status (ExitHooksUnreachable) when not one hook got through.
-
-// DefaultHookWindow is how long a session may run before its first hook is
-// overdue. Claude Code posts SessionStart as it starts; the Codex TUI posts
-// it only with the first prompt, but exports OTLP from its start, which
-// proves the path (telemetryReached).
-const DefaultHookWindow = 45 * time.Second
-
 // runHookSlack absorbs the difference between the sandbox's clock, which
 // stamps a detached run's start, and the daemon's, which stamps hooks.
 const runHookSlack = 2 * time.Second
-
-func (a *App) hookWindow() time.Duration {
-	if a.HookWindow > 0 {
-		return a.HookWindow
-	}
-	return DefaultHookWindow
-}
 
 // hooksWarningText is the warning about hooks that do not reach
 // DefenseClaw, with the likely cause and the doctor hint.
@@ -198,45 +178,12 @@ func (s *session) printNotices() {
 	}
 }
 
-// warnHooksOnce prints the session's first live warning about its hooks:
-// the daemon's feed line, or the run's own once the first hook is overdue.
-func (s *session) warnHooksOnce(msg string) {
-	s.hooksMu.Lock()
-	warned := s.hooksWarned
-	s.hooksWarned = true
-	s.hooksMu.Unlock()
-	if !warned {
-		s.notice("", msg, "")
+// hookBaseline is the hook snapshot taken before this harness session.
+func (s *session) hookBaseline() *sandboxapi.Sandbox {
+	if s.before != nil {
+		return s.before
 	}
-}
-
-// checkHooksAfter warns when not one hook of the session reached
-// DefenseClaw by the end of window (unless ctx ends first).
-func (s *session) checkHooksAfter(ctx context.Context, window time.Duration) {
-	t := time.NewTimer(window)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return
-	case <-t.C:
-	}
-	sb, err := s.api.Get(ctx, s.sb.Name)
-	if err != nil || s.hooksReached(sb) || s.telemetryReached(sb) {
-		// A daemon that does not answer is announced by the activity
-		// watch.
-		return
-	}
-	if !sb.Hooks.Unreachable {
-		// A daemon that restarted during the window and did not stop
-		// cleanly lost its last minute of hook counts: no hook since then
-		// says nothing of the hooks before (the summary says it cannot
-		// tell).
-		if st, err := s.api.Status(ctx); err == nil && s.startedBefore(st.StartedAt) {
-			return
-		}
-	}
-	s.warnHooksOnce("⚠ " + hooksWarningText(firstNonEmpty(sb.Hooks.UnreachableReason,
-		"not one hook request reached DefenseClaw in the session's first "+window.Round(time.Second).String())))
+	return s.sb
 }
 
 // hooksReached reports whether at least one hook of the session reached
@@ -247,10 +194,7 @@ func (s *session) hooksReached(after *sandboxapi.Sandbox) bool {
 	if s.sawHooks.Load() {
 		return true
 	}
-	before := s.before
-	if before == nil {
-		before = s.sb
-	}
+	before := s.hookBaseline()
 	reached := after.Hooks.HookRequests > before.Hooks.HookRequests || after.Hooks.LastHookAt.After(before.Hooks.LastHookAt)
 	if reached {
 		s.sawHooks.Store(true)
@@ -271,10 +215,7 @@ func (s *session) hookReachUnknown(after *sandboxapi.Sandbox) bool {
 	if after.Hooks.Unreachable {
 		return false
 	}
-	before := s.before
-	if before == nil {
-		before = s.sb
-	}
+	before := s.hookBaseline()
 	return s.restartedDuring() || after.Hooks.HookRequests < before.Hooks.HookRequests
 }
 
@@ -285,10 +226,7 @@ func (s *session) hookReachUnknown(after *sandboxapi.Sandbox) bool {
 // daemon still flags a session that works without hooks, and the run shows
 // its feed line.
 func (s *session) telemetryReached(after *sandboxapi.Sandbox) bool {
-	before := s.before
-	if before == nil {
-		before = s.sb
-	}
+	before := s.hookBaseline()
 	return after.Hooks.LastOTLPAt.After(before.Hooks.LastOTLPAt)
 }
 
@@ -329,6 +267,16 @@ func (s *session) printHookReach(after *sandboxapi.Sandbox, endedElsewhere bool)
 				a.println(a.style("✗ DefenseClaw refused to start OpenCode; see the launcher message above", ansiRed, ansiBold))
 				return
 			}
+			if s.leftBeforeModelCall(after, code) {
+				// An interactive harness that exits with a plain error status
+				// before its first model call is what leaving Claude Code's
+				// trust question ("No, exit") looks like: nothing says it
+				// failed, so no failure verdict (GAP-2396's Esc twin).
+				a.note("no hook of this session reached DefenseClaw: " + s.harnessName() + " exited with status " + strconv.Itoa(code) +
+					" before it made a model call, as it does when you leave its trust question; if it failed, its output is above, and " +
+					CommandName + " doctor checks the sandbox")
+				return
+			}
 			why := "the harness itself failed (its output is above)"
 			if s.startWhy != "" {
 				why = s.startWhy
@@ -347,10 +295,7 @@ func (s *session) printHookReach(after *sandboxapi.Sandbox, endedElsewhere bool)
 		a.note("no hook of this session reached DefenseClaw: " + s.harnessName() + " sends its first one with your first prompt")
 		return
 	}
-	s.hooksMu.Lock()
-	warned := s.hooksWarned
-	s.hooksMu.Unlock()
-	if s.passArgs && !s.headless && !warned && !after.Hooks.Unreachable {
+	if s.passArgs && !s.headless && !s.hooksWarned.Load() && !after.Hooks.Unreachable {
 		// Arguments the harness may answer without starting a session
 		// (`connect NAME -- --version`), and nothing showed a session at work
 		// without its hooks: no live warning, no verdict of the daemon's
@@ -359,7 +304,10 @@ func (s *session) printHookReach(after *sandboxapi.Sandbox, endedElsewhere bool)
 			"if it did, run: " + CommandName + " doctor")
 		return
 	}
-	if after.Hooks.NoModelCall && !after.Hooks.Unreachable && after.Hooks.HookFailed == 0 && after.Hooks.IngressRefused == 0 {
+	hooks, before := after.Hooks, s.hookBaseline().Hooks
+	if hooks.NoModelCall && !hooks.Unreachable && hooks.HookFailed <= before.HookFailed &&
+		hooks.IngressRefused <= before.IngressRefused && hooks.ToolCalls <= before.ToolCalls &&
+		hooks.Tampered <= before.Tampered {
 		// The harness ended before it made one model call (the user left
 		// Claude Code's trust question, say): it ran nothing, so nothing was
 		// blocked and the hooks have not failed (GAP-2396).
@@ -370,6 +318,18 @@ func (s *session) printHookReach(after *sandboxapi.Sandbox, endedElsewhere bool)
 	s.noHooks = true
 	reason := firstNonEmpty(after.Hooks.UnreachableReason, "not one hook request of this session reached DefenseClaw")
 	a.println(a.style("✗ "+hooksWarningText(reason), ansiRed, ansiBold))
+}
+
+// leftBeforeModelCall reports an interactive session whose harness exited
+// with a plain error status (not a signal, a missing or unrunnable program,
+// 126 and up) before it made one model call, with no failed or refused hook
+// and no start failure DefenseClaw found (startWhy): the user may have left
+// the harness's own first question, so the summary claims no failure. A
+// headless harness answers no question, so its error stays a failure.
+func (s *session) leftBeforeModelCall(after *sandboxapi.Sandbox, code int) bool {
+	h := after.Hooks
+	return !s.headless && s.startWhy == "" && code > 0 && code < 126 &&
+		h.NoModelCall && h.HookFailed == 0 && h.IngressRefused == 0
 }
 
 // exit is the status of a finished session: the harness's own, else

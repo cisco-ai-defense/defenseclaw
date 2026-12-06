@@ -109,7 +109,7 @@ func TestCodexTrustedMatrixAcceptsCodexRecordedTrust(t *testing.T) {
 	configPath := filepath.Join(root, "codex", "config.toml")
 	hooksDir := filepath.Join(root, "dc", "hooks")
 	command := filepath.ToSlash(filepath.Join(hooksDir, "codex-hook.sh"))
-	groups, err := codexHookGroupsForOptions(SetupOpts{HookContractID: "codex-hooks-v4"})
+	groups, err := codexHookGroupsForSetup(SetupOpts{HookContractID: "codex-hooks-v4"})
 	if err != nil {
 		t.Fatalf("resolve codex-hooks-v4 groups: %v", err)
 	}

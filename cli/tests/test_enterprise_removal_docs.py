@@ -31,7 +31,7 @@ def test_cli_uninstall_row_keeps_sandboxes() -> None:
 
 
 def test_dnf_row_explains_kept_sandbox_state() -> None:
-    text = page("enterprise/linux.mdx")
+    text = page("enterprise/linux/reference.mdx")
     start = text.index("| `dnf remove defenseclaw-enterprise` |")
     dnf = text[start : start + 600]
     assert "sandbox store and key that an account's kept sandboxes leave behind" in dnf
@@ -44,20 +44,20 @@ def test_linux_removal_keeps_administrator_policies() -> None:
 
 
 def test_restore_notice_lifetime_is_explained() -> None:
-    text = page("enterprise/troubleshooting.mdx")
+    text = page("enterprise/error-codes.mdx")
     assert "The warning clears at the next successful guardian refresh." in text
     assert "`settings_lost`" in text
 
 
 def test_rpm_architecture_is_checked_before_install() -> None:
-    text = page("enterprise/troubleshooting.mdx")
+    text = page("enterprise/error-codes.mdx")
     assert "`.deb` and for an RPM, before installation" in text
     assert "reaches `rpm -U`" not in text
 
 
 def test_standalone_setup_refusals_are_1639() -> None:
-    mdm = page("enterprise/mdm/index.mdx")
-    assert "`invalid_arguments` and exit `1639`" in mdm
+    mdm = page("enterprise/mdm/reference.mdx")
+    assert "`invalid_arguments`" in mdm and "`1639`" in mdm
     assert "`/ensure BOGUS=1 JSON=1` still returns the JSON refusal" in mdm
     assert "Setup stops reading arguments at the first unknown one" not in mdm
     for name in ("enterprise/mdm/configmgr.mdx", "enterprise/mdm/workspace-one.mdx"):
@@ -66,7 +66,7 @@ def test_standalone_setup_refusals_are_1639() -> None:
 
 
 def test_macos_detection_documents_busy_and_unknown() -> None:
-    mdm = page("enterprise/mdm/index.mdx")
+    mdm = page("enterprise/mdm/reference.mdx")
     assert "`unknown` (not run as root) or `busy`" in mdm
     assert "`busy`" in page("enterprise/mdm/jamf.mdx")
     # GAP-1536: the upload row names the edited wrapper, not a size that goes stale.
@@ -83,6 +83,6 @@ def test_configmgr_config_change_checks_the_config_hash() -> None:
 
 
 def test_group_names_match_without_regard_to_case() -> None:
-    text = page("enterprise/identity-entra-id.mdx")
+    text = page("enterprise/identity/entra-id.mdx")
     assert "without regard to case" in text
     assert "exactly, including case" not in text

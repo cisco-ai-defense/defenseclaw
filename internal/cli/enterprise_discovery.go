@@ -461,6 +461,9 @@ func enterpriseGatewayRequest(method, path string, body []byte, out any) (string
 			if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&refusal) == nil && refusal.Error != "" {
 				return "", invalidLifecycleArguments(errors.New(refusal.Error))
 			}
+			// An answer without a readable reason still names what to
+			// check, not only the status (GAP-2421).
+			return "", invalidLifecycleArguments(fmt.Errorf("the gateway at %s refused the request (%s); check the command's arguments", host, resp.Status))
 		}
 		return "", fmt.Errorf("the gateway at %s answered %s", host, resp.Status)
 	}

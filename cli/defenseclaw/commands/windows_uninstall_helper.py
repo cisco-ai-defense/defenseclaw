@@ -60,6 +60,9 @@ _MAX_LAUNCHER_DEPTH = 4
 _SHIM_MAX_BYTES = 16_384
 # cmd.exe would interpret these in a path (paths cannot hold a quote anyway).
 _CMD_METACHARACTERS = set('"%!^&|<>()')
+# PowerShell expands these inside a double-quoted string, and reads the curly
+# double quotes as quotes.
+_POWERSHELL_DOUBLE_QUOTED_SPECIAL = set('$`"\u201c\u201d\u201e')
 
 
 class _ProcessEntry(ctypes.Structure):
@@ -374,6 +377,14 @@ _DENIED_ENTRIES_MAX_PROBED = 20000
 
 class _SupersededError(Exception):
     """A new install started in the data dir; the cleanup must not touch it."""
+
+
+class _DataFolderReplacedError(Exception):
+    """The data folder at the planned path is not the one the first check approved.
+
+    Not an OSError or ValueError, so _retry does not wait it out: the cleanup
+    stops at once and removes nothing more.
+    """
 
 
 def _superseded_detail(data_dir: str) -> str:
@@ -732,38 +743,130 @@ def remove_clearing_readonly(path: str, remove) -> None:
             raise
 
 
-def _remove_tree(path: str, *, marker_names: set[str] | None = None, skip: set[str] | None = None) -> None:
+def _removal_pass(name: str, marker_names: set[str]) -> int:
+    """0: other entries, 1: ownership markers, 2: the virtual environment the launchers run."""
+    if name not in marker_names:
+        return 0
+    return 2 if name == ".venv" else 1
+
+
+def _stat_is_reparse(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    )
+
+
+def _long_path(path: str) -> str:
+    """Use the Win32 extended-length form for an absolute removal path."""
+    if os.name != "nt":
+        return path
+    absolute = os.path.abspath(path)
+    if absolute.startswith("\\\\?\\"):
+        return absolute
+    if absolute.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + absolute[2:]
+    return "\\\\?\\" + absolute
+
+
+def _set_venv_aside(path: str) -> str:
+    """Rename the virtual environment to a tombstone beside it; return the tombstone (GAP-2624).
+
+    Windows refuses to rename a folder while a program holds a file in it
+    open, so a held file leaves the venv whole and the launchers still run
+    it. Removed file by file, a held file in .venv\\Lib stopped the walk after
+    the packages listed before it, and the launchers ran a broken CLI.
+    """
+    for _ in range(32):
+        # Keep the name no longer than .venv, even when long paths are disabled.
+        tombstone = os.path.join(os.path.dirname(path), f".v{os.urandom(2).hex()[:3]}")
+        if os.path.lexists(_long_path(tombstone)):
+            continue
+        try:
+            os.rename(_long_path(path), _long_path(tombstone))
+        except FileExistsError:
+            continue
+        return tombstone
+    raise FileExistsError("could not choose an unused virtual environment tombstone", path)
+
+
+def _check_same_folder(path: str, identity: tuple[int, int], label: str) -> None:
+    """Stop unless path is still the folder identity names, reached as no link or junction (GAP-2621).
+
+    identity is (volume serial, file id). Every entry is removed by its path
+    inside the folder, so a folder swapped for a link, a junction or another
+    folder between two entries would send every later removal there. Raises
+    FileNotFoundError when the folder is gone.
+    """
+    now = os.lstat(_long_path(path))
+    if (now.st_dev, now.st_ino) != identity or _stat_is_reparse(now):
+        raise _DataFolderReplacedError(f"{label} {path} was replaced while it was being removed: stopped")
+
+
+def _remove_tree(
+    path: str,
+    *,
+    marker_names: set[str] | None = None,
+    skip: set[str] | None = None,
+    identity: tuple[int, int] | None = None,
+    label: str = "the folder",
+) -> None:
     """Remove a tree without traversing a reparse-point entry.
 
     The paths in skip (normalized) stay, and so does each folder above them.
-    A ReadOnly entry loses the attribute first (GAP-1609).
+    A ReadOnly entry loses the attribute first (GAP-1609). With marker_names,
+    the other entries go first, then the markers, then .venv, renamed aside
+    whole first (_set_venv_aside): a removal that stops earlier leaves the
+    CLI the launchers run (GAP-2574). Before every
+    entry, and before the folder itself, the folder must still be the one
+    with identity (the one it is now, without it): _check_same_folder.
     """
-    if _is_reparse(path):
+    info = os.lstat(_long_path(path))
+    if _stat_is_reparse(info):
         raise ValueError(f"refusing reparse-point data root: {path}")
-    with os.scandir(path) as entries:
+    if identity is None:
+        identity = (info.st_dev, info.st_ino)
+    _check_same_folder(path, identity, label)
+    with os.scandir(_long_path(path)) as entries:
         children = list(entries)
     marker_names = marker_names or set()
     skip = skip or set()
     if _norm(path) in skip:
         return
-    for marker_pass in (False, True):
+    for removal_pass in (0, 1, 2):
         for entry in children:
-            if (entry.name in marker_names) != marker_pass:
+            if _removal_pass(entry.name, marker_names) != removal_pass:
                 continue
-            if _norm(entry.path) in skip:
+            child = os.path.join(path, entry.name)
+            if _norm(child) in skip:
                 continue
-            if _is_reparse(entry.path):
-                if entry.is_dir(follow_symlinks=False):
-                    remove_clearing_readonly(entry.path, os.rmdir)
+            _check_same_folder(path, identity, label)
+            child_io = _long_path(child)
+            try:
+                if _is_reparse(child_io):
+                    if entry.is_dir(follow_symlinks=False):
+                        remove_clearing_readonly(child_io, os.rmdir)
+                    else:
+                        remove_clearing_readonly(child_io, os.unlink)
+                elif removal_pass == 2 and entry.is_dir(follow_symlinks=False):
+                    _remove_tree(_set_venv_aside(child), skip=skip)
+                elif entry.is_dir(follow_symlinks=False):
+                    _remove_tree(child, skip=skip)
                 else:
-                    remove_clearing_readonly(entry.path, os.unlink)
-            elif entry.is_dir(follow_symlinks=False):
-                _remove_tree(entry.path, skip=skip)
-            else:
-                remove_clearing_readonly(entry.path, os.unlink)
+                    remove_clearing_readonly(child_io, os.unlink)
+            except FileNotFoundError:
+                # A long-path error can also be FileNotFoundError. Only an
+                # entry absent through the extended-length path has vanished.
+                try:
+                    os.lstat(child_io)
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise
+                continue
     if any(_contains(_norm(path), kept) for kept in skip):
         return
-    remove_clearing_readonly(path, os.rmdir)
+    _check_same_folder(path, identity, label)
+    remove_clearing_readonly(_long_path(path), os.rmdir)
 
 
 def _contains(parent: str, child: str) -> bool:
@@ -805,6 +908,13 @@ def _held_reason(error: BaseException | None) -> tuple[str, str]:
     if winerror == _ERROR_DIR_NOT_EMPTY or (winerror is None and code == errno.ENOTEMPTY):
         return "is not empty: a program is still writing in it", "Close that program"
     if winerror == _ERROR_ACCESS_DENIED:
+        held = getattr(error, "filename", None)
+        if held and not _delete_denied(str(held)):
+            # Windows refuses to delete a program file a running process
+            # loaded (a native module) with access denied too, though this
+            # account may delete it: it is in use, and an elevated prompt
+            # could not remove it either.
+            return "is in use by another program", "Close that program"
         return (
             "cannot be removed by your account (Windows denied access)",
             "Remove it from an elevated prompt, or give your account full control of it",
@@ -949,24 +1059,61 @@ def _delete_denied(path: str) -> bool:
     return not _readonly_delete_by_handle_expected() and _link_count(path) > 1
 
 
-def _data_left_detail(plan: dict[str, object], data_dir: str, error: OSError) -> str:
-    """Say what is left of a data folder that could not go and what to do (GAP-2055)."""
+def _cli_still_runs(plan: dict[str, object]) -> bool:
+    """The launchers run .venv\\Scripts\\defenseclaw.exe: without it, running them again fails.
+
+    The venv goes whole or not at all (_set_venv_aside), so one that is still
+    there is the one the launchers ran.
+    """
+    return os.path.isfile(os.path.join(str(plan["managed_venv"]), "Scripts", "defenseclaw.exe"))
+
+
+def _data_left_detail(
+    plan: dict[str, object], data_dir: str, error: OSError, *, launchers_removed: bool = False
+) -> str:
+    """Say what is left of a data folder that could not go and what to do (GAP-2055).
+
+    With launchers_removed the virtual environment was already gone, so the
+    launchers went too and the step is a removal by hand (GAP-2574).
+    """
     cause = error.__cause__
     held = getattr(cause, "filename", "") or ""
-    shim = os.path.join(str(plan["install_root"]), "defenseclaw.cmd")
+    install_root = str(plan["install_root"])
+    shim = os.path.join(install_root, "defenseclaw.cmd")
     flags = " --binaries" if plan.get("remove_empty_install_root") else ""
-    # PowerShell (the Windows Terminal default) needs the & call operator
-    # before a quoted command path; Command Prompt rejects it (GAP-2082).
-    rerun = (
-        f'run & "{shim}" uninstall --all{flags} --yes again in PowerShell (in Command Prompt, leave out the &)'
-        if os.path.isfile(shim)
-        else "remove it by hand"
-    )
+    # A printed command holds a path only when the shell it is for reads that
+    # path as typed: Command Prompt expands %NAME% even inside quotes, so rd
+    # /s /q on a path with a literal %USERNAME% removes another folder
+    # (GAP-2623). Otherwise the step names the folder and gives no command
+    # with its path. A PowerShell line in single quotes would need winquote,
+    # which this standard-library-only helper cannot import.
+    if launchers_removed:
+        if _CMD_METACHARACTERS & set(data_dir):
+            rerun = f"remove the folder {data_dir} in File Explorer"
+        else:
+            rerun = f'remove the folder: in Command Prompt, run rd /s /q "{data_dir}"'
+    elif os.path.isfile(shim):
+        if (_CMD_METACHARACTERS | _POWERSHELL_DOUBLE_QUOTED_SPECIAL) & set(shim):
+            rerun = (
+                f"open a terminal in the folder {install_root} (in File Explorer: right-click it, Open in Terminal) "
+                f"and run .\\defenseclaw.cmd uninstall --all{flags} --yes again"
+            )
+        else:
+            # PowerShell (the Windows Terminal default) needs the & call
+            # operator before a quoted command path; Command Prompt rejects it
+            # (GAP-2082).
+            rerun = (
+                f'run & "{shim}" uninstall --all{flags} --yes again in PowerShell (in Command Prompt, leave out the &)'
+            )
+    else:
+        rerun = "remove it by hand"
     if held:
         reason, remedy = _held_reason(cause)
         detail = f"could not remove {data_dir}: {held} {reason}. {remedy}, then {rerun}."
     else:
         detail = f"could not remove {data_dir}: {cause or error}. To finish, {rerun}."
+    if launchers_removed:
+        detail += " The rest of DefenseClaw is removed, its launchers included."
     try:
         left = sorted(os.listdir(data_dir))
     except OSError:
@@ -1060,19 +1207,46 @@ def main() -> int:
         time.sleep(_LAUNCHER_UNWIND_GRACE_SECONDS)
 
         install_root, data_dir, targets = _validate_plan(plan)
+        data_left: OSError | None = None
         if bool(plan.get("remove_data_dir")) and os.path.lexists(data_dir):
+            first = os.lstat(data_dir)
+            identity = (first.st_dev, first.st_ino)
+            tries: list[None] = []
 
             def remove_data() -> None:
-                _validate_plan(plan)
+                # A new install that took the folder over between two tries
+                # (its own folder, with its lock) is not a swap: the result
+                # says superseded, as for a lock in the same folder (GAP-2149).
                 _check_not_superseded(data_dir, started_at)
-                _remove_tree(data_dir, marker_names=_OWNERSHIP_MARKERS, skip=set(interpreter_dirs))
+                # A try whose last rmdir lost to a late write (an open agent
+                # session's hook logging into logs/) already took the ownership
+                # markers. Later tries prove the folder by identity instead:
+                # the same folder (volume serial and file id) the first check
+                # approved, still reached through no link (GAP-2574).
+                _check_same_folder(data_dir, identity, "the data folder")
+                _validate_plan({**plan, "remove_data_dir": False} if tries else plan)
+                tries.append(None)
+                _remove_tree(
+                    data_dir,
+                    marker_names=_OWNERSHIP_MARKERS,
+                    skip=set(interpreter_dirs),
+                    identity=identity,
+                    label="the data folder",
+                )
 
-            # Data first: if it cannot go, the launchers stay, so the
-            # uninstall can run again (GAP-2055).
+            # Data before the launchers, the venv last and whole: while it is
+            # there the launchers stay, so the uninstall can run again
+            # (GAP-2055); once it went they go too (GAP-2574).
             try:
                 _retry(remove_data, f"remove {data_dir}", _DATA_RETRY_DELAYS)
             except OSError as exc:
-                raise OSError(_data_left_detail(plan, data_dir, exc)) from exc
+                if _cli_still_runs(plan):
+                    raise OSError(_data_left_detail(plan, data_dir, exc)) from exc
+                # The virtual environment goes last, so it is gone only when
+                # everything else of ours went first. Launchers left behind
+                # would run a removed CLI and "run it again" would fail: they
+                # go as well, and the result says what is left (GAP-2574).
+                data_left = exc
         # The data dir is gone (or only the helper's .uv is left in it), so
         # the ownership-marker check no longer applies.
         targets_plan = {**plan, "remove_data_dir": False}
@@ -1096,7 +1270,12 @@ def main() -> int:
             os.path.dirname(path) for path in interpreter_dirs if os.path.basename(path) == "python"
         )
         gone = [data_dir] if bool(plan.get("remove_data_dir")) else []
-        if after_exit:
+        if data_left is not None:
+            # Python writes this result: the after-exit cmd.exe step would
+            # only say "remove it by hand".
+            detail = _data_left_detail(plan, data_dir, data_left, launchers_removed=True)
+            _write_json(status_path, {"status": "failed", "detail": detail})
+        elif after_exit:
             # The folders that hold this Python go after it exits; cmd.exe
             # rewrites this file once that ran (GAP-1960).
             _write_json(

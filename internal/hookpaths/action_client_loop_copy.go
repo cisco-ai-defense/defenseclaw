@@ -89,13 +89,17 @@ func (s *actionClientLoopScan) loop(loop *syntax.ForClause, cwd string) bool {
 	if !ok || iter.Name == nil || len(iter.Items) == 0 {
 		return false
 	}
-	var named []*syntax.Word
+	type namedDestination struct {
+		call        *syntax.CallExpr
+		destination *syntax.Word
+	}
+	var named []namedDestination
 	for _, stmt := range loop.Do {
 		syntax.Walk(stmt, func(node syntax.Node) bool {
 			if call, ok := node.(*syntax.CallExpr); ok {
 				for _, destination := range actionClientLoopWriterDestinations(call, s.home) {
 					if actionClientWordNamesVariable(destination, iter.Name.Value) {
-						named = append(named, destination)
+						named = append(named, namedDestination{call: call, destination: destination})
 					}
 				}
 			}
@@ -110,14 +114,44 @@ func (s *actionClientLoopScan) loop(loop *syntax.ForClause, cwd string) bool {
 			continue
 		}
 		loopValues := actionValues{"HOME": s.home, "PWD": cwd, iter.Name.Value: value}
-		for _, destination := range named {
-			if target, known := actionWordValue(destination, loopValues, cwd, s.home); known &&
-				actionClientProtectedPath(target, cwd, s.protected, s.keyDir) {
+		for _, n := range named {
+			target, known := actionWordValue(n.destination, loopValues, cwd, s.home)
+			if !known {
+				continue
+			}
+			if actionClientProtectedPath(target, cwd, s.protected, s.keyDir) {
 				return true
+			}
+			// A copy into a folder writes the file each source lands on in
+			// it (rel-1-0-10:GAP-2447).
+			for _, landing := range s.copyLandings(n.call, loopValues, cwd, OperandPath(target, cwd)) {
+				if actionClientProtectedPath(landing, cwd, s.protected, s.keyDir) {
+					return true
+				}
 			}
 		}
 	}
 	return false
+}
+
+// copyLandings is cpFolderLandings for a cp call of the loop body with the
+// loop value bound: nothing for another program or a word with no known value.
+func (s *actionClientLoopScan) copyLandings(call *syntax.CallExpr, values actionValues, cwd, dest string) []string {
+	if len(call.Args) < 3 || !filepath.IsAbs(dest) {
+		return nil
+	}
+	words := make([]string, len(call.Args))
+	for i, arg := range call.Args {
+		value, known := actionWordValue(arg, values, cwd, s.home)
+		if !known {
+			return nil
+		}
+		words[i] = value
+	}
+	if program := programBase(words[0]); program != "cp" && program != "gcp" {
+		return nil
+	}
+	return cpFolderLandings(words[1:], dest)
 }
 
 func actionClientWordNamesVariable(word *syntax.Word, name string) bool {

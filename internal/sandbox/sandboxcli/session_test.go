@@ -862,11 +862,9 @@ func TestSessionEndNamesRuntimeAndOtherGateway(t *testing.T) {
 // first hook comes with the first prompt (Codex with telemetry, Kiro:
 // manual R2-66) are not warned about.
 func TestSessionHookWarnings(t *testing.T) {
-	quiet := func(window time.Duration) func(*testApp) {
-		return func(ta *testApp) {
-			noChanges(ta)
-			ta.term.hooks, ta.HookWindow = nil, window
-		}
+	quiet := func(ta *testApp) {
+		noChanges(ta)
+		ta.term.hooks = nil
 	}
 	unreachable := func(name, why string) func(*testing.T, *testApp) {
 		return func(_ *testing.T, ta *testApp) {
@@ -878,24 +876,18 @@ func TestSessionHookWarnings(t *testing.T) {
 	}
 	idle := func(_ *testing.T, ta *testApp) {
 		ta.daemon.edit(sbName, func(sb *sandboxapi.Sandbox) { sb.Hooks.LastOTLPAt = time.Now() })
-		time.Sleep(50 * time.Millisecond) // past the window
 	}
 	reason := "OpenShell refused the hooks' connections to the DefenseClaw ingress (host.openshell.internal:18971)"
 	kiro := RunOptions{Harness: "kiro", Name: "r2c1-kiro"}
 	runCases(t, []runCase{
-		{name: "hooks never reach DefenseClaw", setup: quiet(10 * time.Millisecond), opts: RunOptions{Harness: "claude"}, exit: ExitHooksUnreachable,
-			during: func(t *testing.T, ta *testApp) {
-				waitFor(t, "the live warning", func() bool { return strings.Contains(ta.live.String(), "[defenseclaw] ⚠ DefenseClaw hooks") })
+		{name: "Claude Code idle at trust or login", setup: quiet, opts: RunOptions{Harness: "claude"},
+			during: func(_ *testing.T, ta *testApp) {
+				ta.daemon.edit(sbName, func(sb *sandboxapi.Sandbox) {
+					sb.Hooks = sandboxapi.HookCoverage{NoModelCall: true}
+				})
 			},
-			live: []string{"[defenseclaw] ⚠ DefenseClaw hooks are not reaching the daemon; every tool call is being blocked",
-				"not one hook request reached DefenseClaw in the session's first", "Run: defenseclaw sandbox doctor"},
-			want: []string{"Session ended · 0 tool calls", "✗ DefenseClaw hooks are not reaching the daemon; every tool call is being blocked " +
-				"(not one hook request of this session reached DefenseClaw). Run: defenseclaw sandbox doctor"},
-			check: func(t *testing.T, ta *testApp) {
-				if n := strings.Count(ta.live.String(), "\x1b]9;DefenseClaw: ⚠ DefenseClaw hooks are not reaching"); n != 1 {
-					t.Errorf("live warnings = %d, want 1", n)
-				}
-			}},
+			want: []string{"DefenseClaw saw Claude Code make no model call"},
+			not:  []string{"hooks are not reaching"}, notLive: []string{"hooks are not reaching"}},
 		{name: "the daemon's verdict", opts: RunOptions{Harness: "claude"}, exit: 3, setup: func(ta *testApp) {
 			noChanges(ta)
 			ta.term.hooks, ta.term.code = nil, 3
@@ -913,35 +905,33 @@ func TestSessionHookWarnings(t *testing.T) {
 		}},
 		{name: "hooks reach DefenseClaw", opts: RunOptions{Harness: "claude"}, setup: func(ta *testApp) {
 			noChanges(ta)
-			ta.HookWindow = 10 * time.Millisecond
 		}, during: func(_ *testing.T, ta *testApp) {
 			ta.daemon.hookTraffic([]string{"--name", sbName})
-			time.Sleep(50 * time.Millisecond) // past the window
 		}, not: []string{"not reaching"}, notLive: []string{"not reaching"}},
-		{name: "an idle codex with telemetry", opts: RunOptions{Harness: "codex"}, setup: quiet(10 * time.Millisecond), during: idle,
+		{name: "an idle codex with telemetry", opts: RunOptions{Harness: "codex"}, setup: quiet, during: idle,
 			not: []string{"not reaching"}, notLive: []string{"not reaching"}},
-		{name: "telemetry does not hide the daemon's verdict", opts: RunOptions{Harness: "codex"}, setup: quiet(time.Hour), exit: ExitHooksUnreachable,
+		{name: "telemetry does not hide the daemon's verdict", opts: RunOptions{Harness: "codex"}, setup: quiet, exit: ExitHooksUnreachable,
 			during: unreachable(sbName, "the hook token was refused"), want: []string{"✗ " + hooksWarningText("the hook token was refused")}},
 		{name: "a copy-mode session", input: "s\n", opts: RunOptions{Harness: "claude", Copy: true, Name: "copybox"}, exit: ExitHooksUnreachable,
 			setup: func(ta *testApp) { ta.term.hooks = nil }, want: []string{"✗ DefenseClaw hooks are not reaching the daemon"}},
-		{name: "an idle kiro", opts: kiro, setup: quiet(time.Millisecond), during: func(*testing.T, *testApp) { time.Sleep(30 * time.Millisecond) },
+		{name: "an idle kiro", opts: kiro, setup: quiet,
 			want: []string{"no hook of this session reached DefenseClaw: Kiro CLI sends its first one with your first prompt"},
 			not:  []string{"hooks are not reaching"}, notLive: []string{"hooks are not reaching"}},
-		{name: "kiro the daemon found unreachable", opts: kiro, setup: quiet(0), exit: ExitHooksUnreachable,
+		{name: "kiro the daemon found unreachable", opts: kiro, setup: quiet, exit: ExitHooksUnreachable,
 			during: unreachable("r2c1-kiro", "no hook request")},
 		// GAP-0157: `-- --version` prints and exits without a session; it
 		// sent no hook and nothing showed a session at work without them.
 		{name: "a connect that only asks the version", do: func(ta *testApp) error {
 			return ta.Connect(bg, ConnectOptions{Name: "verbox", Args: []string{"--version"}})
 		}, setup: func(ta *testApp) {
-			quiet(time.Hour)(ta)
+			quiet(ta)
 			sb := sampleSandbox("verbox")
 			sb.Phase = "stopped"
 			ta.daemon.add(sb)
 		}, want: []string{"no hook of this session reached DefenseClaw: Claude Code ran with the arguments after -- and may not have started a session; " +
 			"if it did, run: defenseclaw sandbox doctor"},
 			not: []string{"hooks are not reaching"}},
-		{name: "a pass-through run the daemon found unreachable", opts: RunOptions{Harness: "claude", Args: []string{"--model", "m"}}, setup: quiet(time.Hour),
+		{name: "a pass-through run the daemon found unreachable", opts: RunOptions{Harness: "claude", Args: []string{"--model", "m"}}, setup: quiet,
 			exit: ExitHooksUnreachable, during: unreachable(sbName, "the hook token was refused"),
 			want: []string{"✗ " + hooksWarningText("the hook token was refused")}},
 		// PR 1022 review of N1: a daemon restart during the session left
@@ -950,18 +940,18 @@ func TestSessionHookWarnings(t *testing.T) {
 		// calls, without the continue line; Claude Code with
 		// ExitHooksUnreachable). That cannot be told.
 		{name: "a copilot session across a daemon restart", opts: RunOptions{Harness: "copilot"}, setup: func(ta *testApp) {
-			quiet(time.Hour)(ta)
+			quiet(ta)
 			ta.env["OPENAI_API_KEY"] = "sk-mock"
 		}, during: restartedAt(5 * time.Minute),
 			want: []string{"Session ended · 0 tool calls · ", restartNote, "continue this conversation"},
 			not:  []string{"no hook of this session reached", "not reaching"}},
 		{name: "a claude session across a daemon restart", opts: RunOptions{Harness: "claude"}, setup: func(ta *testApp) {
-			quiet(10 * time.Millisecond)(ta)
-			restartedAt(5*time.Minute)(t, ta) // before the hook window ends
-		}, during: func(*testing.T, *testApp) { time.Sleep(50 * time.Millisecond) }, // past the window
+			quiet(ta)
+			restartedAt(5*time.Minute)(t, ta)
+		},
 			want: []string{restartNote, "continue this conversation"}, not: []string{"not reaching"}, notLive: []string{"not reaching"}},
 		// The new daemon's own verdict still counts.
-		{name: "a daemon restart and the new daemon's verdict", opts: RunOptions{Harness: "claude"}, setup: quiet(time.Hour), exit: ExitHooksUnreachable,
+		{name: "a daemon restart and the new daemon's verdict", opts: RunOptions{Harness: "claude"}, setup: quiet, exit: ExitHooksUnreachable,
 			during: func(t *testing.T, ta *testApp) {
 				restartedAt(5*time.Minute)(t, ta)
 				unreachable(sbName, "the hook token was refused")(t, ta)
@@ -1261,6 +1251,19 @@ func TestSessionEndedBeforeAnyRequestIsNotAHookFailure(t *testing.T) {
 	lacks(t, ta.output(), "not reaching the daemon", "every tool call is being blocked")
 	if s.noHooks || s.exit(0) != nil {
 		t.Fatalf("a session that did no work ended as a hook failure: noHooks=%v exit=%v", s.noHooks, s.exit(0))
+	}
+	// Lifetime counters from an earlier session do not establish a failure in this one.
+	sb.Hooks.IngressRefused = 2
+	before := sb
+	s = session{app: ta.App, spec: harness.ClaudeCode, sb: &sb, before: &before}
+	s.printHookReach(&sb, false)
+	if s.noHooks {
+		t.Fatal("past ingress refusals were attributed to an idle session")
+	}
+	sb.Hooks.IngressRefused++
+	s.printHookReach(&sb, false)
+	if !s.noHooks {
+		t.Fatal("an ingress refusal in the current session must be reported")
 	}
 	// The daemon's own verdict, or a daemon that does not say, keeps the warning.
 	sb.Hooks.NoModelCall = false
@@ -2289,6 +2292,26 @@ func TestSessionSummary(t *testing.T) {
 			ta.term.hooks, ta.term.code = nil, 1
 		}, want: []string{"✗ Claude Code exited with status 1 before any of its hooks reached DefenseClaw: the harness itself failed (its output is above)"},
 			not: []string{"hooks are not reaching", "continue this conversation"}},
+		// rel-1-0-10:GAP-2461: "No, exit" at Claude Code's trust question
+		// exits 1 before any model call: no failure verdict. A crash (a
+		// signal) or a headless run that made no model call stays a failure.
+		{name: "the user left the trust question", opts: claude, exit: 1, setup: func(ta *testApp) {
+			noChanges(ta)
+			ta.term.hooks, ta.term.code = nil, 1
+			ta.term.during = func() { ta.daemon.edit(sbName, func(sb *sandboxapi.Sandbox) { sb.Hooks.NoModelCall = true }) }
+		}, want: []string{"no hook of this session reached DefenseClaw: Claude Code exited with status 1 before it made a model call, as it does when you leave its trust question"},
+			not: []string{"✗", "the harness itself failed", "hooks are not reaching"}},
+		{name: "a harness killed before its first model call", opts: claude, exit: 139, setup: func(ta *testApp) {
+			noChanges(ta)
+			ta.term.hooks, ta.term.code = nil, 139
+			ta.term.during = func() { ta.daemon.edit(sbName, func(sb *sandboxapi.Sandbox) { sb.Hooks.NoModelCall = true }) }
+		}, want: []string{"✗ Claude Code exited with status 139 before any of its hooks reached DefenseClaw: the harness itself failed"},
+			not: []string{"trust question"}},
+		{name: "a headless harness that failed before its first model call", opts: RunOptions{Harness: "claude", Prompt: "fix it"}, exit: 1,
+			setup: func(ta *testApp) {
+				failsAtStart("Error: invalid API key", "resolves")(ta)
+				ta.stream.hooks = func([]string) { ta.daemon.edit(sbName, func(sb *sandboxapi.Sandbox) { sb.Hooks.NoModelCall = true }) }
+			}, want: []string{"before any of its hooks reached DefenseClaw: the harness itself failed (its output is above)"}, not: []string{"trust question"}},
 		{name: "the OpenCode launcher refused the run", opts: RunOptions{Harness: "opencode"}, exit: harness.LauncherRefusedExitCode,
 			setup: func(ta *testApp) { noChanges(ta); ta.term.hooks, ta.term.code = nil, harness.LauncherRefusedExitCode },
 			want:  []string{"DefenseClaw refused to start OpenCode; see the launcher message above"},

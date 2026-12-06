@@ -1,6 +1,6 @@
 ---
 title: Prepare your Intune tenant
-description: What to set up in Microsoft Intune and Microsoft Entra ID before you deploy DefenseClaw with the Intune pages - licences, automatic enrollment, the Apple push certificate, device groups, assigning the package and the Remediations - and how identity-based guardrail profiles work on Intune-managed devices. Includes a Graph helper with a preview mode.
+description: "Prepare Microsoft Intune and Entra ID before you deploy DefenseClaw: licences, enrollment, Apple push certificate, device groups and Remediations."
 keywords:
   - DefenseClaw Intune tenant
   - Intune prerequisites
@@ -13,13 +13,6 @@ keywords:
 This page covers what has to be true in the tenant before the Intune recipes work,
 and a helper that checks it and does the repeatable parts with Microsoft Graph.
 DefenseClaw never calls Intune or Graph; the helper is for you, the administrator.
-
-<Callout type="warn" title="Status">
-This page covers licences, users and groups, automatic
-enrollment, the Apple push certificate, enrolled Windows 11, Ubuntu 24.04 Desktop and
-macOS devices, every helper command, and delivery of
-DefenseClaw to all three OSes.
-</Callout>
 
 ## What to prepare
 
@@ -136,25 +129,22 @@ profile only.
 
 | Device | Accounts | What DefenseClaw records | Groups for a profile |
 | --- | --- | --- | --- |
-| Windows, Entra-joined | Entra accounts | The same as any Entra-joined computer: directory `entra_id`, the SID, the UPN and the tenant ([the Entra guide](/docs/enterprise/identity-entra-id)) | An Entra group only after a built-in local group lists it |
-| Linux, enrolled with the Intune app | Local accounts. The Entra user is only the device's primary user | Directory `local`, source `nss_files`, verified assurance and no principal (observed live) | Local groups and accounts; no Entra groups. A root Intune script maintained a local group and its profile assignment matched live |
-| macOS, enrolled with Company Portal | Local accounts; with Platform SSO, local accounts linked to Entra users | Directory `local`; with Platform SSO and standalone enterprise, `entra_id` and the UPN for a registered account (observed live) | macOS groups only: Platform SSO gives no Entra groups (observed live; [Entra on macOS](/docs/enterprise/identity-entra-id)) |
+| Windows, Entra-joined | Entra accounts | The same as any Entra-joined computer: directory `entra_id`, the SID, the UPN and the tenant ([the Entra guide](/docs/enterprise/identity/entra-id)) | An Entra group only after a built-in local group lists it |
+| Linux, enrolled with the Intune app | Local accounts. The Entra user is only the device's primary user | Directory `local`, source `nss_files`, verified assurance and no principal | Local groups and accounts; no Entra groups. A root Intune script can maintain the local group |
+| macOS, enrolled with Company Portal | Local accounts; with Platform SSO, local accounts linked to Entra users | Directory `local`; with Platform SSO and standalone enterprise, `entra_id` and the UPN for a registered account | macOS groups only: Platform SSO gives no Entra groups ([Entra on macOS](/docs/enterprise/identity/entra-id-macos)) |
 
 For that Linux pattern, edit and upload `packaging/mdm/intune/linux/sync-local-group.sh`
-as a separate root platform script. Its `MEMBERS` setting is the complete local group
-membership list; the script refuses an existing group it did not create or a root
-administrator did not explicitly claim ([Linux setup](/docs/enterprise/mdm/intune-linux)).
-Intune enrollment alone does not synchronize Entra group membership to Linux. Example
-profiles, the Entra group mapping on Windows and a config-only change are in
-[Guardrail profiles and Entra groups](#guardrail-profiles-and-entra-groups) below.
-A device in bundle mode takes config changes only as signed bundles and refuses a
-plain config with `bundle_required`.
+as a separate root platform script ([Linux setup](/docs/enterprise/mdm/intune-linux)).
+Its `MEMBERS` setting is the complete local group membership list. Intune enrollment
+alone does not synchronize Entra group membership to Linux. Example profiles and the
+Entra group mapping on Windows are in
+[Guardrail profiles and Entra groups](#guardrail-profiles-and-entra-groups).
 
 ### Guardrail profiles and Entra groups
 
 Put the profiles in the `config.yaml` you give the package builder (Windows), or in
 the config block of the macOS and Linux wrapper. For an Entra-joined Windows fleet,
-assign by user, or by group SID after the local group step below:
+assign by user, or by group SID once the group is in a local group (below):
 
 ```yaml
 guardrail:
@@ -170,34 +160,30 @@ ai_discovery:
   include_user_principal: true
 ```
 
-`ensure` validates the file before it applies it. A config with an unknown profile
-fails, on Linux and macOS with `config_invalid` and on standalone Windows with
-`invalid_arguments` and exit `1639`, and leaves the installed config in force
-([Deliver it to managed hosts](/docs/guardrail/user-and-group-policies)).
-A complete starting point is `admin-config.windows.example.yaml` in
-`packaging/identity/entra`.
-
-Entra groups on Windows need one more thing from Intune: a policy that puts the
-group into a built-in local group, with the group's SID. The recipe (an Account
-protection policy, Local user group membership, the group **Users**, action
-**Add (Update)**) is in
-[Entra groups on Windows](/docs/enterprise/identity-sources);
-delivering it through Intune is Preview. On a single computer,
-`Add-EntraGroupToLocalGroup.ps1` in `packaging/identity/entra` makes the same
-membership with the same Windows API. After the mapping and the user's Entra
-membership are in place, sign out and back in. If the new token still lacks the
-SID, run `dsregcmd /refreshprt` in the user's session, wait for the refresh, then
-sign out and back in again; a plain sign-in alone can still lack
-the SID. Live hook decisions can then wait up to 15 minutes for the gateway's
-directory cache.
-
-A config-only change on Windows needs a new package and a detection script that
-checks the config hash; see
-[Change the config, upgrade and roll back](/docs/enterprise/mdm/intune-windows#6-change-the-config-upgrade-and-roll-back).
-A device in bundle mode refuses that package with `bundle_required`; deliver a new
-signed bundle instead.
+- **Validation.** `ensure` validates the file before it applies it. A config with an
+  unknown profile fails (`config_invalid` on Linux and macOS; `invalid_arguments` and
+  exit `1639` on standalone Windows) and leaves the installed config in force
+  ([Deliver it to managed hosts](/docs/guardrail/user-and-group-policies)). A complete
+  starting point is `admin-config.windows.example.yaml` in `packaging/identity/entra`.
+- **Entra groups on Windows** need an Intune policy that puts the group's SID into a
+  built-in local group: an Account protection policy, Local user group membership,
+  the group **Users**, action **Add (Update)**. The recipe is in
+  [Entra groups on Windows](/docs/enterprise/identity/sources); delivering it through
+  Intune is Preview. On a single computer, `Add-EntraGroupToLocalGroup.ps1` in
+  `packaging/identity/entra` makes the same membership.
+- **After the mapping**, the user signs out and back in. If the new token still lacks
+  the SID, run `dsregcmd /refreshprt` in the user's session, wait for the refresh,
+  then sign out and back in again. Hook decisions can then wait up to 15 minutes for
+  the gateway's directory cache.
+- **A config-only change** on Windows needs a new package and a detection script that
+  checks the config hash
+  ([Change the config, upgrade and roll back](/docs/enterprise/mdm/intune-windows#6-change-the-config-upgrade-and-roll-back)).
+  A device in bundle mode refuses that package with `bundle_required`; deliver a new
+  signed bundle instead.
 
 ## The helper
+
+<Callout type="info" title="Preview">The Graph helper is Preview. Intune support covers the kit's install and verify scripts running as SYSTEM or root; setting up the tenant is your own MDM work.</Callout>
 
 The helper is
 [`packaging/mdm/intune/tenant/intune_tenant.py`](https://github.com/cisco-ai-defense/defenseclaw/tree/main/packaging/mdm/intune/tenant),

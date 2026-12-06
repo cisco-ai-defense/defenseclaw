@@ -475,7 +475,7 @@ func TestTetragonReadinessTextFixtures(t *testing.T) {
 	paused.State.Pause = &kernelpolicy.PauseState{Pause: &kernelpolicy.Pause{UntilReboot: true, SetByUID: 1001, SetAt: readinessNow, Reason: "dccert"}}
 	text = readinessText(t, tetragonReadiness(paused, "enforce", readyProbes, readinessNow))
 	if !strings.Contains(text, "  ! Kernel enforcement on this host is paused until the next reboot (set by\n    dcr-std1 (uid 1001)") ||
-		!strings.Contains(text, "      sudo "+adminBinDir+"/defenseclaw-gateway enterprise linux tetragon resume\n") {
+		!strings.Contains(text, "      sudo "+adminBinDir+"/defenseclaw-gateway enterprise linux kernel resume\n") {
 		t.Fatalf("paused text:\n%s", text)
 	}
 	assertColumns(t, text, 80)
@@ -491,7 +491,7 @@ func TestTetragonReadinessTextFixtures(t *testing.T) {
 		"      sudo systemctl restart tetragon   # this drops policies added with tetra; tetragon.tp.d policies reload\n",
 		"      ai_discovery:\n        runtime:\n          enabled: true\n          enable_host_plane: true\n",
 		"Not ready for observe: 2 checks fail (tetragon.api, defenseclaw.plane_c). Fix\nthem, then run again:\n" +
-			"  sudo " + adminBinDir + "/defenseclaw-gateway enterprise linux tetragon verify --ready-for observe\n",
+			"  sudo " + adminBinDir + "/defenseclaw-gateway enterprise linux kernel verify --ready-for observe\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("failing text lacks %q:\n%s", want, text)
@@ -569,7 +569,7 @@ func TestTetragonReadyForEnforceFromConsumeSaysObserveFirst(t *testing.T) {
 	for _, want := range []string{
 		"  ✗ No burn-in is measured on this host yet (it runs consume); run mode observe\n    first, where every enrolled user's burn-in accrues\n",
 		"Not ready for enforce: this host runs consume, and the burn-in is measured in\nobserve. Move to observe first; check it with:\n" +
-			"  sudo " + adminBinDir + "/defenseclaw-gateway enterprise linux tetragon verify --ready-for observe\n",
+			"  sudo " + adminBinDir + "/defenseclaw-gateway enterprise linux kernel verify --ready-for observe\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("text lacks %q:\n%s", want, text)

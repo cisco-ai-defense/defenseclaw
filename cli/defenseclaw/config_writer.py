@@ -141,7 +141,8 @@ RESTART_KEYS = (
     "tenant_id",
     "workspace_id",
     "discovery_source",
-    # Fleet keys that require a restart (MQTT connections, signing keys).
+    # Fleet keys that require a restart (MQTT connections, signing keys,
+    # registration and verdict cache initialized at startup).
     "fleet.mqtt_broker_url",
     "fleet.mqtt_require_tls",
     "fleet.ota_key_env",
@@ -149,6 +150,8 @@ RESTART_KEYS = (
     "fleet.device_key_env",
     "fleet.mqtt_user_env",
     "fleet.mqtt_pass_env",
+    "fleet.auto_register",
+    "fleet.verdict_cache_size",
     "fleet.enabled",
 )
 
@@ -950,7 +953,7 @@ def _cascade_lane_refusal(name: str, lane: str, value: Any) -> str:
     """
     allowed = "off, shadow" if lane == "secret_flow" else "on, shadow, off"
     if lane == "secret_flow" and isinstance(value, str) and value.strip().lower() == "on":
-        return f'{name} "{value}" is not available in 1.0.10; allowed: {allowed}.'
+        return f'{name} "{value}" is not available: the lane ships shadow-only; allowed: {allowed}.'
     return f"{name} must be one of {allowed}."
 
 

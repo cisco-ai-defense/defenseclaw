@@ -213,6 +213,75 @@ func TestSecretNames(t *testing.T) {
 	}
 }
 
+// TestSecretNamesToolCredentialFiles is GAP-1186: the tool credential
+// files people keep in a project folder, renamed key copies, backups and a
+// trailing-space name are held back; their public or template twins and
+// ordinary source files are not.
+func TestSecretNamesToolCredentialFiles(t *testing.T) {
+	held := []string{
+		".envrc", "terraform.tfvars", "envs/prod.auto.tfvars", "terraform.tfvars.json",
+		".config/gh/hosts.yml", "home/.config/gh/hosts.yml",
+		".config/gcloud/application_default_credentials.json", ".config/gcloud/credentials.db",
+		".cargo/credentials.toml", "credentials.toml", ".m2/settings.xml", ".m2/settings-security.xml",
+		".oci/config", ".boto", ".s3cfg", ".terraform.d/credentials.tfrc.json", ".dockerconfigjson",
+		"id_rsa_work", "id_rsa.bak", "id_ed25519.old", ".netrc.bak", ".pgpass.old",
+		".git-credentials.bak", ".vault-token.bak", ".ansible-vault-pass", ".vault_pass.txt",
+		"client_secret.json", "client_secret_123-abc.apps.googleusercontent.com.json",
+		".secret_key_base", "wp-config.php", ".env ", "config/.env.", "secrets.yaml~",
+		// Held at base (.env.*): trimming must not turn them into a template.
+		".env.example.", ".env.sample ", ".env.test.example.",
+	}
+	for _, rel := range held {
+		if _, ok := isSecretName(rel); !ok {
+			if !secretByName(nil, rel) {
+				t.Errorf("%q is not held back", rel)
+			}
+		}
+	}
+	kept := []string{
+		"id_rsa_work.pub", "id_ed25519.pub", ".env.example", "main.tf", "variables.tf",
+		"settings.xml", "pom.xml", ".config/gh/config.yml", "config", "README.md.bak",
+		"main.go.orig", "vault.go", "terraform.tfvars.example", ".yarnrc.yml",
+	}
+	for _, rel := range kept {
+		if secretByName(nil, rel) {
+			t.Errorf("%q is held back, want copied", rel)
+		}
+	}
+}
+
+// TestGAP1186FolderNamesAndBackupChains: a credential folder with trailing
+// spaces or dots in its name, a backup of a backup and a backup suffix
+// after a trailing space are held back like the names they stand for.
+func TestGAP1186FolderNamesAndBackupChains(t *testing.T) {
+	held := []string{
+		".kube /config", ".docker /config.json", ".aws./credentials", ".ssh . /id_rsa",
+		"proj/.gnupg /pubring.kbx", "credentials.json.bak.old", ".pgpass ~", ".netrc.old.bak ",
+		".env.bak.bak.bak.bak.bak.bak.bak.bak.bak.bak",
+	}
+	for _, rel := range held {
+		if !secretByName(nil, rel) {
+			t.Errorf("%q is not held back", rel)
+		}
+	}
+	kept := []string{"kube/config", "docker /config.json", "README.md.bak.old", "main.go~ ", "./.", "a/..", "notes.txt.orig.bak"}
+	for _, rel := range kept {
+		if secretByName(nil, rel) {
+			t.Errorf("%q is held back, want copied", rel)
+		}
+	}
+	for _, d := range []string{".kube ", ".AWS.", ".ssh. ."} {
+		if !isSecretDirName(d) {
+			t.Errorf("isSecretDirName(%q) = false, want true", d)
+		}
+	}
+	for _, d := range []string{".", "..", " ", "kube", ".kubex"} {
+		if isSecretDirName(d) {
+			t.Errorf("isSecretDirName(%q) = true, want false", d)
+		}
+	}
+}
+
 // TestNamesAndLabels keeps the workspace name rule and the one OpenShell
 // calls use identical: a name one accepts and the other refuses would write
 // host state for a sandbox that can never be created or addressed.

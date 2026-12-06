@@ -133,7 +133,7 @@ func tableEffect(p Program, name string, fl Flag) string {
 		return "inert"
 	case RoleRead:
 		return "read"
-	case RoleWrite, RoleOutput:
+	case RoleWrite, RoleOutput, RoleAppend:
 		return "output"
 	case RoleSendData:
 		return "send"

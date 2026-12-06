@@ -186,6 +186,8 @@ const (
 	unitGuardianOneshot   = "defenseclaw-hook-guardian-reconcile.service"
 	unitEnumerator        = "defenseclaw-hook-enumerator.service"
 	unitSensorHelper      = "defenseclaw-sensor-helper.service"
+	unitShirudoStatus     = "defenseclaw-shirudo-status.service"
+	unitShirudoTimer      = "defenseclaw-shirudo-status.timer"
 	unitApplyPath         = "defenseclaw-enterprise-apply.path"
 	unitApplyService      = "defenseclaw-enterprise-apply.service"
 	unitVerifyTimer       = "defenseclaw-enterprise-verify.timer"
@@ -196,6 +198,8 @@ const (
 
 // linuxUnits is the standalone unit set in activation order.
 var linuxUnits = []Unit{
+	{Name: unitShirudoStatus, Kind: "oneshot", Stage: 0},
+	{Name: unitShirudoTimer, Kind: "timer", Activate: true, Stage: 0},
 	{Name: unitSensorHelper, Kind: "sensor_helper", Required: true, Activate: true, Stage: 1},
 	{Name: unitAPISocket, Kind: "socket", Required: true, Activate: true, Stage: 2},
 	{Name: unitHookSocket, Kind: "socket", Required: true, Activate: true, Stage: 2},
@@ -217,6 +221,10 @@ type systemdManager struct {
 func (m *systemdManager) Units() []Unit { return append([]Unit{}, linuxUnits...) }
 
 func (m *systemdManager) DefinitionPath(unit Unit, channel string) string {
+	if unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer {
+		// Package deployments render these optional units only when selected.
+		return filepath.Join("/etc/systemd/system", unit.Name)
+	}
 	if channel == ChannelPackage {
 		return filepath.Join("/usr/lib/systemd/system", unit.Name)
 	}

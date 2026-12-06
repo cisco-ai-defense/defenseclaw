@@ -41,7 +41,9 @@ type hermesTaskSessions struct {
 	lastCall map[string]hermesLastToolCall
 }
 
-type hermesTaskKey struct{ identity, task string }
+// profile is the Hermes named profile of the hook (hermesProfileSessionScope):
+// the profiles one multiplexed gateway serves share its agent identity.
+type hermesTaskKey struct{ identity, profile, task string }
 
 type hermesLastToolCall struct {
 	session string
@@ -66,7 +68,12 @@ func (m *hermesTaskSessions) fill(req *agentHookRequest) {
 		return
 	}
 	task = strings.TrimSpace(task)
-	key := hermesTaskKey{identity: req.AgentIdentityID, task: task}
+	key := hermesTaskKey{identity: req.AgentIdentityID, profile: hermesProfileSessionScope(req), task: task}
+	// A default-only install keys the last call by identity alone, as before.
+	caller := req.AgentIdentityID
+	if scope := hermesProfileSessionScope(req); scope != "" {
+		caller += "\x00" + scope
+	}
 	event := canonicalEvent(req.HookEventName)
 	now := time.Now()
 	m.mu.Lock()
@@ -79,20 +86,20 @@ func (m *hermesTaskSessions) fill(req *agentHookRequest) {
 			if m.lastCall == nil {
 				m.lastCall = make(map[string]hermesLastToolCall)
 			}
-			if _, known := m.lastCall[req.AgentIdentityID]; !known && len(m.lastCall) >= hermesTaskSessionsMax {
+			if _, known := m.lastCall[caller]; !known && len(m.lastCall) >= hermesTaskSessionsMax {
 				for old := range m.lastCall {
 					delete(m.lastCall, old)
 					break
 				}
 			}
 			call := hermesLastToolCall{session: req.SessionID, at: now}
-			if last, ok := m.lastCall[req.AgentIdentityID]; ok {
+			if last, ok := m.lastCall[caller]; ok {
 				call.sharedAt = last.sharedAt
 				if last.session != req.SessionID && now.Sub(last.at) <= hermesLastToolCallTTL {
 					call.sharedAt = now
 				}
 			}
-			m.lastCall[req.AgentIdentityID] = call
+			m.lastCall[caller] = call
 		}
 		if task == "" {
 			return
@@ -113,7 +120,7 @@ func (m *hermesTaskSessions) fill(req *agentHookRequest) {
 	if task != "" {
 		session = m.sessions[key]
 	}
-	if last, ok := m.lastCall[req.AgentIdentityID]; session == "" && event == "transformterminaloutput" && ok &&
+	if last, ok := m.lastCall[caller]; session == "" && event == "transformterminaloutput" && ok &&
 		now.Sub(last.at) <= hermesLastToolCallTTL &&
 		(last.sharedAt.IsZero() || now.Sub(last.sharedAt) > hermesLastToolCallTTL) {
 		session = last.session

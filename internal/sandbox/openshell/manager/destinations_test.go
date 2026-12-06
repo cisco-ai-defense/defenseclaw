@@ -35,6 +35,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/destinations"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/ocsf"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
@@ -437,6 +438,80 @@ func TestProxiedDestinationsNameTheirProgram(t *testing.T) {
 	}
 	if r := got["api.openai.com"]; len(r.Binaries) != 0 || r.PID != 0 {
 		t.Fatalf("api.openai.com, two programs at once = %+v", r)
+	}
+}
+
+// rel-1-0-10:GAP-2352: a harness session reaches the egress proxy through
+// DefenseClaw's local proxy, which runs on the system python, so OpenShell
+// named /usr/bin/python3.12 for the curl the agent ran. Without a process
+// tree that tells the proxy apart, such an open names no program (and makes
+// a nearby open of another program no guess); a python the tree shows is
+// not the proxy, and any other program, keep their name.
+func TestRequestsTheLocalProxyRelaysNameNoProgram(t *testing.T) {
+	e := newEnv(t, nil)
+	now, advance := e.fakeClock(time.Now())
+	e.live(sandboxapi.CreateRequest{Name: "lbox"})
+	b := e.boxOf("lbox")
+	opened := func(bin string, pid int) {
+		e.m.ocsfEvent(t.Context(), b, ocsf.Record{Class: ocsf.ClassNetwork, Binary: bin, PID: pid, HasPID: true, Host: openshellHostAlias,
+			Port: testEgressPort, Action: ocsf.ActionAllowed, Policy: "defenseclaw_egress"}, now())
+	}
+	request := func(host string) {
+		e.m.egressEvent(t.Context(), egress.Event{Kind: egress.EventAllowed, SandboxName: "lbox", Host: host, Port: 443, Method: "CONNECT",
+			Time: now(), FirstSeen: true}, 0)
+	}
+	request("github.com")
+	opened("/usr/bin/python3.12", 95)
+	advance(time.Minute)
+	request("example.com")
+	opened("/usr/bin/python3.12", 95)
+	opened("/usr/bin/node", 60)
+	advance(time.Minute)
+	request("pypi.org")
+	opened("/opt/venv/bin/python3.12", 120)
+	advance(time.Minute)
+	request("example.org")
+	opened("/usr/bin/curl", 130)
+	advance(time.Minute)
+	d, err := e.m.Destinations(t.Context(), "lbox")
+	must(t, err)
+	got := map[string]sandboxapi.DestinationRow{}
+	for _, r := range d.Destinations {
+		got[r.Host] = r
+	}
+	for _, host := range []string{"github.com", "example.com"} {
+		if r := got[host]; len(r.Binaries) != 0 || r.PID != 0 {
+			t.Errorf("%s, relayed by the local proxy = %+v; want no program", host, r)
+		}
+	}
+	if r := got["pypi.org"]; !slices.Equal(r.Binaries, []string{"/opt/venv/bin/python3.12"}) {
+		t.Errorf("pypi.org, a venv python = %+v", r)
+	}
+	if r := got["example.org"]; !slices.Equal(r.Binaries, []string{"/usr/bin/curl"}) || r.PID != 130 {
+		t.Errorf("example.org, curl = %+v", r)
+	}
+}
+
+func TestRelayedOpenTellsTheLocalProxyFromAPythonProgram(t *testing.T) {
+	proxy := []sandboxapi.DestinationProcess{{PID: 95, Exe: "/usr/bin/python3.12", Comm: harness.LocalProxyComm}}
+	script := []sandboxapi.DestinationProcess{{PID: 96, Exe: "/usr/bin/python3.12", Comm: "python3"}}
+	for _, tc := range []struct {
+		binary  string
+		lineage []sandboxapi.DestinationProcess
+		want    bool
+	}{
+		{"/usr/bin/python3.12", nil, true},
+		{"/usr/bin/python3", nil, true},
+		{"/usr/bin/python3.12", proxy, true},
+		{"/usr/bin/python3.12", script, false},
+		{"/opt/venv/bin/python3.12", nil, false},
+		{"/usr/bin/python3x", nil, false},
+		{"/usr/bin/curl", nil, false},
+		{"", nil, false},
+	} {
+		if got := relayedOpen(tc.binary, tc.lineage); got != tc.want {
+			t.Errorf("relayedOpen(%q, %v) = %v, want %v", tc.binary, tc.lineage, got, tc.want)
+		}
 	}
 }
 

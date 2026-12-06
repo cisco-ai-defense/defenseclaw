@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -33,6 +34,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/destinations"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
@@ -213,6 +215,16 @@ func (m *Manager) tableLocked(name string) *destinations.Table {
 		m.dests[name] = t
 	}
 	return t
+}
+
+// relayedOpen identifies the local proxy's interpreter. Its connection to
+// the egress proxy says nothing about the program behind that proxy, so the
+// shared destinations aggregator must leave the request unattributed.
+func relayedOpen(binary string, lineage []sandboxapi.DestinationProcess) bool {
+	if path.Dir(binary) != "/usr/bin" || !pythonInterpreterAlias("/usr/bin/python3", binary) && path.Base(binary) != "python3" {
+		return false
+	}
+	return len(lineage) == 0 || lineage[0].Comm == harness.LocalProxyComm
 }
 
 // observeDestination folds one boundary's sighting into the sandbox's

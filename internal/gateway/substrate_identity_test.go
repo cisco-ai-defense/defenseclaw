@@ -29,6 +29,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/substrate/identity"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/registry"
+	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
 
 const substrateHaikuPath = "/model/us.anthropic.claude-haiku-4-5-20251001-v1:0/invoke-with-response-stream"
@@ -85,7 +86,7 @@ func TestSubstrateLLMCallerIsTheVerifiedPerson(t *testing.T) {
 	}
 	s := seen.subject
 	if !seen.verified || s.UserID != "alice" || s.Source != subjectSourceSubstrateActor || s.IDKind != substrateSubjectIDKind ||
-		s.Directory.Principal != "alice@example.com" || s.Directory.Source != substrateIdentitySourceOIDC || s.Directory.ResolvedAt.IsZero() {
+		s.Directory.Principal != "alice@example.com" || s.Directory.Source != useridentity.SourceOIDC || s.Directory.ResolvedAt.IsZero() {
 		t.Fatalf("subject %+v verified=%v", s, seen.verified)
 	}
 	if seen.userHdr != "" || seen.agentUser != "alice" {

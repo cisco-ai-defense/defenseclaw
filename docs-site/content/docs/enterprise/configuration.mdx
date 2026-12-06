@@ -1,6 +1,6 @@
 ---
 title: Configure a standalone deployment
-description: Where the standalone enterprise config lives on Windows, Linux and macOS, the keys every config needs, how to choose the AI agents to protect, every enterprise setting with its default, and how the network proxy works.
+description: Find where the standalone enterprise config lives on Windows, Linux and macOS, the required keys, how to choose agents, each setting and the proxy.
 keywords:
   - DefenseClaw enterprise config
   - config.yaml managed_enterprise
@@ -10,7 +10,9 @@ keywords:
   - HTTPS proxy
 ---
 
-A standalone deployment reads one administrator-owned `config.yaml` per host. The keys are the same on every OS. The lifecycle validates the whole file before it changes anything: an invalid config is refused and the host keeps the config it has. Every `enterprise` key is in the [Settings reference](#settings-reference). Terms are in [Concepts](/docs/enterprise/concepts).
+A standalone deployment reads one administrator-owned `config.yaml` per host. The keys are the same on every OS. The lifecycle validates the whole file before it changes anything: an invalid config is refused and the host keeps the config it has.
+
+Every `enterprise` key is in the [Settings reference](#settings-reference). Terms are in [Concepts](/docs/enterprise/concepts).
 
 ## Where the config lives
 
@@ -20,12 +22,17 @@ A standalone deployment reads one administrator-owned `config.yaml` per host. Th
 | macOS | `/opt/cisco/defenseclaw/etc/config.yaml` (`0640`, root, group `_defenseclaw`) | The `com.cisco.defenseclaw.apply` LaunchDaemon watches the file and runs `ensure --reason path`. |
 | Windows | `C:\ProgramData\Cisco\DefenseClaw\etc\config.yaml` (Administrators and SYSTEM full control; the gateway service, `NT SERVICE\DefenseClawGateway`, can only read it) | Nothing watches it. Run ensure again with the new file, as in [Change the config](/docs/enterprise/lifecycle#change-the-config). |
 
-- In bundle mode (bundle trust anchors installed), the config comes only from signed bundles: a plain config is refused with `bundle_required` and an edit of the file on Linux and macOS is reverted.
-- From 1.0.6 the gateway loads a new config or policy file in bundle mode only when it is what a signed bundle in the bundle store produces. It checks the bundle signature against the trust anchors and the files the bundle ships. Anything else is refused, the running policy stays, and a HIGH alert is logged. If the gateway starts on a config that is not a signed bundle, it runs the stored signed bundle in memory and `status` reports the problem until `ensure` puts the file back. If no stored bundle passes the check, it keeps the config it started with and reports not ok, and hooks keep their fail modes. Installs without trust anchors (`CONFIG=`) keep the older rule: the lifecycle records each change, and a hand edit is refused.
 - The package ships no config. Write it as root and keep it unwritable by other users. The MDM wrapper refuses a config file a non-administrator can write (`mdm_untrusted_input`); see [Deliver the config](/docs/enterprise/mdm#deliver-the-config).
 - Linux and macOS take the config from `--config`, else the file already at the path, else a built-in default that observes and protects nothing.
 - On Windows, supply the file to ensure (`--config`, Setup's `CONFIG=` or the wrapper's `-ConfigPath`). Do not edit the installed copy: ensure only compares the file you supply.
-- The file may be at most 4 MiB and 65,536 parsed YAML nodes. A larger file is refused before anything changes. On Linux and macOS, ensure refuses it as `config_invalid` (exit `1`) with `config exceeds 4194304 bytes`, or with `<file> line <n>: parsed YAML exceeds the 65,536-node limit`. On Windows, Setup and `enterprise windows ensure` refuse it as `invalid_arguments` (exit `1639`) with `configuration source exceeds the 4 MiB limit` or `parsed YAML exceeds the 65,536-node limit`. Shorten long lists, or move rules into a [custom rule pack](#custom-rule-packs).
+
+**Bundle mode.** With bundle trust anchors installed, the config comes only from signed bundles: a plain config is refused with `bundle_required` and an edit of the file on Linux and macOS is reverted.
+
+- The gateway loads a new config or policy file only when it is what a signed bundle in the bundle store produces. Anything else is refused, the running policy stays, and a HIGH alert is logged.
+- If the gateway starts on a config that is not a signed bundle, it runs the stored signed bundle in memory and `status` reports the problem until `ensure` puts the file back. If no stored bundle passes the check, it keeps the config it started with and reports not ok.
+- Without trust anchors (`CONFIG=`), the lifecycle records each change, and a hand edit is refused.
+
+**Size limits.** The file may be at most 4 MiB and 65,536 parsed YAML nodes. A larger file is refused before anything changes. On Linux and macOS, ensure refuses it as `config_invalid` (exit `1`) with `config exceeds 4194304 bytes`, or with `<file> line <n>: parsed YAML exceeds the 65,536-node limit`. On Windows, Setup and `enterprise windows ensure` refuse it as `invalid_arguments` (exit `1639`) with `configuration source exceeds the 4 MiB limit` or `parsed YAML exceeds the 65,536-node limit`. Shorten long lists, or move rules into a [custom rule pack](#custom-rule-packs).
 
 ## Files next to the config
 
@@ -33,12 +40,17 @@ The config is the only file you write. The lifecycle keeps these records next to
 
 | File | What it holds |
 | --- | --- |
-| `config.generation.json` | The config generation: `generation`, `config_sha256`, `previous_config_sha256` (the digest of the config the record replaced, empty when there was no readable record, as after a reset), `actor` (`lifecycle`, `migration`, or a user), `reason` and `written_at`. Some writes add more fields: `local_actor` (the local account behind the actor), `generation_reset` (`true` when the lifecycle recorded a generation with no readable earlier record, as at a first install; on Windows an `ensure` that repairs a missing record keeps the proven count and says `(recovered config generation)` in `reason` instead), `bundle_id`, `bundle_version` and `signer_key_id` (the signed policy bundle the lifecycle installed), `bundle_dir` (the bundle store folder that holds that version, which the gateway opens by name because it cannot list the store), and the `transaction_*` fields (the bundle a rollback generation tried to install). |
+| `config.generation.json` | The config generation: `generation`, `config_sha256`, `previous_config_sha256` (the digest of the config the record replaced, empty when there was no readable record), `actor` (`lifecycle`, `migration`, or a user), `reason` and `written_at`. Some writes add `local_actor` (the local account behind the actor) and `generation_reset` (`true` when there was no readable earlier record, as at a first install; on Windows an `ensure` that repairs a missing record keeps the proven count and says `(recovered config generation)` in `reason` instead). Bundle installs add `bundle_id`, `bundle_version`, `signer_key_id` and `bundle_dir` (the bundle store folder for that version), and a rollback generation adds the `transaction_*` fields. |
+| `migration-v9.json` | Written when `ensure` migrates a `config_version: 8` file: what moved, what conflicted and what was left out. `/opt/defenseclaw/bin/defenseclaw-gateway config migrate --config /etc/defenseclaw/config.yaml --ack` marks it read on Linux; on macOS run `/opt/cisco/defenseclaw/bin/defenseclaw-gateway config migrate --config /opt/cisco/defenseclaw/etc/config.yaml --ack`. |
 | `config.yaml.lock` | The lock every config writer takes. |
-| `config.yaml.v8.bak` | The `config_version: 8` file the first migration replaced (root-only), if the host needed that migration. |
-| `migration-v9.json` | What the migration moved, what conflicted and what it left out. `/opt/defenseclaw/bin/defenseclaw-gateway config migrate --config /etc/defenseclaw/config.yaml --ack` marks it read on Linux; on macOS run `/opt/cisco/defenseclaw/bin/defenseclaw-gateway config migrate --config /opt/cisco/defenseclaw/etc/config.yaml --ack`. |
 
-On Linux and macOS the lifecycle directory (`/var/lib/defenseclaw-enterprise` on Linux, root-only; `/opt/cisco/defenseclaw/lifecycle` on macOS) is not the config folder. It holds `committed-config.yaml` (a copy of the last applied config), `rejected-config.yaml` (an in-place edit that was reverted) and `policy-state.json` (the last applied effective policy digest). See [What `ensure` does with the config](/docs/enterprise/lifecycle#what-ensure-does-with-the-config) and [Effective policy digest](/docs/enterprise/operations#effective-policy-digest-and-config-generation).
+On Linux and macOS the lifecycle directory (`/var/lib/defenseclaw-enterprise` on Linux, root-only; `/opt/cisco/defenseclaw/lifecycle` on macOS) is separate from the config folder. It holds:
+
+- `committed-config.yaml`: a copy of the last applied config.
+- `rejected-config.yaml`: an in-place edit that was reverted.
+- `policy-state.json`: the last applied effective policy digest.
+
+See [What `ensure` does with the config](/docs/enterprise/lifecycle#what-ensure-does-with-the-config) and [Effective policy digest](/docs/enterprise/operations#effective-policy-digest-and-config-generation).
 
 ## Required keys
 
@@ -46,18 +58,28 @@ Set these in every standalone config. On Linux and macOS the lifecycle fills in 
 
 | Key | Value |
 | --- | --- |
-| `config_version` | `9` (a `8` file is migrated). DefenseClaw 1.0.12 also reads `10`; 1.0.11 and older refuse it. |
+| `config_version` | `9` |
 | `deployment_mode` | `managed_enterprise` |
 | `enterprise.profile` | `standalone` |
 | `data_dir` | Linux: exactly `/var/lib/defenseclaw` or unset. macOS: exactly `/opt/cisco/defenseclaw/runtime` or unset. Windows: leave unset. |
 | `gateway.api_bind`, `gateway.api_port` | `127.0.0.1` and `18970`, or unset. Every OS refuses another bind address; Linux and macOS also refuse another port. |
-| `guardrail.rule_pack` | Unset, a preset (`default`, `strict`, `permissive`) or a [custom pack](#custom-rule-packs). On Windows only `default` needs nothing else: `strict` and `permissive` need a `policy_dir` that holds the pack ([Strict and permissive rule packs](/docs/enterprise/windows#strict-and-permissive-rule-packs)) |
+| `guardrail.rule_pack` | Unset, a preset (`default`, `strict`, `permissive`) or a [custom pack](#custom-rule-packs). The three presets need no other setting on any OS; Windows Setup ships `strict` and `permissive` ([Strict and permissive rule packs](/docs/enterprise/windows/reference#strict-and-permissive-rule-packs)). |
 
-Always set `enterprise.profile`. When it is unset, Windows and macOS resolve to the Secure Client profile and the `enterprise policy` commands refuse to run. The profile cannot change without a reinstall. For `policy_dir` and the rule-pack lookup rules, see [Custom rule packs](#custom-rule-packs).
+<Callout type="warn" title="Always set enterprise.profile">
+When it is unset, Windows and macOS do not resolve to `standalone` and the `enterprise policy` commands refuse to run. The profile cannot change without a reinstall.
+</Callout>
+
+## AI Defense class policies
+
+Managed inspection automatically sends the authenticated connector class for Codex, Cursor, Claude Code, and GitHub Copilot to AI Defense. No additional setting is required. The gateway sends only the canonical class, never a client-selected connection ID.
+
+AI Defense uses an enabled policy attached to the matching class connection when one is configured. Otherwise, it uses the policy attached to the existing global/default connection. Missing, unsupported or conflicting authenticated connector context also retains the global policy route.
+
+The existing inspection controls continue to govern when remote inspection runs. OSS and API-key inspection do not send this managed class field.
 
 ## Choose the agents to protect
 
-List each agent under `guardrail.connectors`. The key is the connector name; an empty value (`{}`) enables it with the defaults, and only `enabled: false` turns a listed agent off. A config without this map protects nothing, and `verify` fails on it (`no_connectors_enabled`).
+List each agent under `guardrail.connectors`. The key is the connector name. An empty value (`{}`) enables it with the defaults, and only `enabled: false` turns a listed agent off. A config without this map protects nothing, and `verify` fails on it (`no_connectors_enabled`).
 
 ```yaml title="config.yaml (excerpt)"
 guardrail:
@@ -73,7 +95,7 @@ guardrail:
       mode: action       # this agent blocks; the others only observe
 ```
 
-`observe` logs the verdict without blocking; `action` blocks what policy denies. A connector's own `mode` overrides the global value. `block_message` may contain at most 4096 characters. A longer one is refused and nothing changes. On Linux and macOS, ensure prints `guardrail.block_message must be a string of at most 4096 characters (it has 4097)`. On Windows, `enterprise windows ensure` refuses it as `invalid_arguments` (exit `1639`) at `$.guardrail.block_message` with `configuration violates the maxLength constraint; expected a string of at most 4096 characters (it has 4097)`.
+`observe` logs the verdict without blocking; `action` blocks what policy denies. A connector's own `mode` overrides the global value.
 
 | Route | Connectors | What DefenseClaw changes |
 | --- | --- | --- |
@@ -82,22 +104,33 @@ guardrail:
 
 `openclaw` and `zeptoclaw` need the guardrail proxy, which a managed host does not run, so they are not managed. Per-user enrollment also depends on the [enrollment settings](/docs/enterprise/enrollment) and on a supported agent version. The full route table is in [Machine policy](/docs/enterprise/machine-policy#routes-by-connector).
 
-<Callout type="warn" title="Removing a connector removes its protection">
-`guardrail.connectors.<name>.enabled: false` disables the connector and removes its machine policy and hooks. An empty entry (`{}`) enables it. Removing a connector from both `guardrail.connectors` and `enterprise.machine_policy.connectors` also removes its protection, so stop agent use before making either change. On Linux and macOS, `ownership: "off"` leaves machine-policy agents without DefenseClaw hooks. On Windows, `ownership: "off"` does not disable configured Claude Code, Codex and Cursor machine hooks; `enterprise policy verify` checks them even with zero enrolled users. After a configuration change, run `enterprise policy show --json` and the OS-specific coverage check: `enterprise linux verify --json`, `enterprise macos verify --json` or `enterprise windows verify --json`, using the installed gateway as administrator, by its full path (`/opt/defenseclaw/bin/defenseclaw-gateway` on Linux, `/opt/cisco/defenseclaw/bin/defenseclaw-gateway` on macOS, `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe'` from an elevated PowerShell prompt on Windows).
+**Block message.** `block_message` may contain at most 4096 characters. A longer one is refused and nothing changes. On Linux and macOS, ensure prints `guardrail.block_message must be a string of at most 4096 characters (it has 4097)`. On Windows, `enterprise windows ensure` refuses it as `invalid_arguments` (exit `1639`) at `$.guardrail.block_message` with `configuration violates the maxLength constraint; expected a string of at most 4096 characters (it has 4097)`.
 
-On managed Linux and macOS, a connector enabled, disabled, added or removed by a config push applies to the running gateway when the primary connector stays the same, no other restart-required setting or deployment file changes, and the gateway confirms the new policy generation. The lifecycle still refreshes machine policy and the hook guardian. The config-apply trigger waits for six seconds of quiet config writes before it plans a change, so pushes five seconds apart are applied together; a later queued ensure sees the committed config and does nothing. If the gateway cannot confirm the hot reload, `ensure` restarts it.
+<Callout type="warn" title="Removing a connector removes its protection">
+`guardrail.connectors.<name>.enabled: false` disables the connector and removes its machine policy and hooks. Removing a connector from both `guardrail.connectors` and `enterprise.machine_policy.connectors` also removes its protection. Stop agent use before making either change.
 </Callout>
+
+- On Linux and macOS, `ownership: "off"` leaves machine-policy agents without DefenseClaw hooks.
+- On Windows, `ownership: "off"` does not disable configured Claude Code, Codex and Cursor machine hooks; `enterprise policy verify` checks them even with zero enrolled users.
+- On managed Linux and macOS, a connector change applies to the running gateway when the primary connector stays the same, no other restart-required setting or deployment file changes, and the gateway confirms the new policy generation. Otherwise `ensure` restarts the gateway. The lifecycle refreshes machine policy and the hook guardian either way.
+- The config-apply trigger waits for six seconds of quiet config writes before it plans a change, so pushes five seconds apart are applied together.
 
 ## Apply and check
 
-Write the file, then apply it (Linux and macOS apply it for you when it changes):
+Write the file, then apply it. Linux and macOS apply it for you when it changes. Run the installed gateway as administrator, by its full path:
 
 ```bash
 sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux ensure --config /etc/defenseclaw/config.yaml
 sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux verify
 ```
 
-`verify` must pass with no `no_connectors_enabled`. On macOS and Windows use `enterprise macos` or `enterprise windows` with the binary paths in [Lifecycle](/docs/enterprise/lifecycle).
+| OS | Gateway binary | Check after a change |
+| --- | --- | --- |
+| Linux | `/opt/defenseclaw/bin/defenseclaw-gateway` | `enterprise policy show --json`, then `enterprise linux verify --json` |
+| macOS | `/opt/cisco/defenseclaw/bin/defenseclaw-gateway` | `enterprise policy show --json`, then `enterprise macos verify --json` |
+| Windows | `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe'` from an elevated PowerShell prompt | `enterprise policy show --json`, then `enterprise windows verify --json` |
+
+`verify` must pass with no `no_connectors_enabled`. Ensure and verify on each OS are in [Lifecycle](/docs/enterprise/lifecycle).
 
 ## Policy in the config
 
@@ -105,12 +138,12 @@ The config also holds the policy the gateway enforces. On a managed host these a
 
 | What | Keys | Details |
 | --- | --- | --- |
-| Severity thresholds | `guardrail.block_at` and `alert_at`, and the same keys under `guardrail.connectors.<name>`, `guardrail.profiles.<name>` and `guardrail.profiles.<name>.connectors.<name>` | The only threshold source. [Thresholds](/docs/policies/thresholds) |
-| Rules and rule packs | `guardrail.rules`, `guardrail.rule_pack`, `guardrail.custom_packs` | [Rules](/docs/policies/rules) and [Custom rule packs](#custom-rule-packs) |
-| Block and allow lists | `asset_policy.skill`, `.mcp`, `.plugin` and `.tool`, with `denied` and `allowed` rules | The only block and allow list. [Admission](/docs/policies/admission) |
-| Admission of skills, MCP servers and plugins | `admission.skill`, `.mcp`, `.plugin` and `.defaults` | Scan on install and the action per severity. [Admission](/docs/policies/admission) |
+| Severity thresholds | `guardrail.block_at` and `alert_at`, and the same keys under `guardrail.connectors.<name>`, `guardrail.profiles.<name>` and `guardrail.profiles.<name>.connectors.<name>` | The only threshold source. [Thresholds](/docs/guardrail/thresholds) |
+| Rules and rule packs | `guardrail.rules`, `guardrail.rule_pack`, `guardrail.custom_packs` | [Rules](/docs/guardrail/rules) and [Custom rule packs](#custom-rule-packs) |
+| Block and allow lists | `asset_policy.skill`, `.mcp`, `.plugin` and `.tool`, with `denied` and `allowed` rules | The only block and allow list. [Admission](/docs/scanning/admission) |
+| Admission of skills, MCP servers and plugins | `admission.skill`, `.mcp`, `.plugin` and `.defaults` | Scan on install and the action per severity. [Admission](/docs/scanning/admission) |
 | Policy per user or group | `guardrail.profiles`, `guardrail.profile_assignments` and `guardrail.default_profile` | [Guardrail profiles at scale](/docs/guardrail/user-and-group-policies) |
-| Release source | `update.source` (an `https://` URL), `update.check`, `update.channel` | Changes where bytes are fetched, never who must have signed them. [Where releases come from](/docs/enterprise/rollout#where-releases-come-from) |
+| Release source | `update.source` (an `https://` URL), `update.check`, `update.channel` | Changes where bytes are fetched, never who must have signed them. [Install from a mirror](/docs/get-started/upgrade#install-from-a-mirror) |
 
 For example, to block a skill and raise the blocking level of one agent:
 
@@ -128,9 +161,24 @@ asset_policy:
         reason: not approved
 ```
 
-A threshold comes from the most specific place that sets it: profile connector, profile, `guardrail.connectors`, application protection, global, then the rule pack's default. The file is checked against the closed config schema: a key that does not exist, or that a version 9 file no longer accepts (for example `skill_actions`, `mcp_actions`, `plugin_actions` or `guardrail.rule_pack_dir`), fails validation and the host keeps its current config.
+A threshold comes from the most specific place that sets it: profile connector, profile, `guardrail.connectors`, application protection, global, then the rule pack's default. The file is checked against the closed config schema: a key that does not exist fails validation and the host keeps its current config.
 
-On managed standalone hosts the default is `closed`. An administrator can select `guardrail.hook_fail_mode: open` to let supported hooks allow a call while the hook proves the gateway service is stopped (an outage: no gateway took the call), with an inspection-bypassed warning. DefenseClaw honors that choice also under the strict policy tier. A gateway that took the call and gives no answer in time still blocks. Runtime integrity, peer identity and credential refusals stay fail-closed. An unusable gateway answer also blocks on standalone hosts. On Windows, a user who is signed out or disconnected when `ensure` selects `open` keeps fail-closed hooks until their next sign-in, when the guardian re-renders them. Going back to `closed` re-renders a disconnected or signed-out user's hooks right away, under their session or a Windows S4U logon. If Windows refuses the S4U logon, as it does for a Microsoft Entra ID account, that user's hooks stay `open` until their next sign-in, when the guardian closes them; `enterprise hooks status` names them. The change still applies to every other user, and `ensure` does not roll back. See [Fail modes](/docs/reference/fail-modes#refusals-that-ignore-the-fail-mode) for the exact boundary.
+### Hook fail mode
+
+On managed standalone hosts the default is `closed`. An administrator can set `guardrail.hook_fail_mode: open` so supported hooks allow a call while the hook proves the gateway service is stopped (an outage: no gateway took the call). The call runs with an inspection-bypassed warning, also under the strict policy tier.
+
+What still blocks with `open`:
+
+- A gateway that took the call and gives no answer in time.
+- An unusable gateway answer.
+- Runtime integrity, peer identity and credential refusals, which stay fail-closed.
+
+On Windows, a change of fail mode reaches signed-out and disconnected users as follows:
+
+- A switch to `open` reaches them at their next sign-in, when the guardian re-renders their hooks. Until then they keep fail-closed hooks.
+- A switch back to `closed` re-renders their hooks right away, under their session or a Windows S4U logon. If Windows gives no S4U logon for the account, as for a Microsoft Entra ID (Preview) account or a domain account whose domain controller does not support it, that user's hooks stay `open` until their next sign-in, and `enterprise windows status` shows `guardian_repair_pending` for that account's connectors. The change still applies to every other user, and `ensure` does not roll back.
+
+The exact boundary is in [Fail modes](/docs/reference/fail-modes#refusals-that-ignore-the-fail-mode).
 
 ## Settings reference
 
@@ -140,10 +188,10 @@ Reference for the keys under `enterprise` in the standalone `config.yaml`. An un
 
 | Key | Values and default | What it does |
 | --- | --- | --- |
-| `profile` | `standalone`, `secure_client`. Default: Linux `standalone`; Windows and macOS `secure_client` | Selects the profile. Must match the profile the services were installed with. Set `standalone`. |
+| `profile` | `standalone`. Default: Linux `standalone`; Windows and macOS have no standalone default | Selects the profile. Must match the profile the services were installed with. Set `standalone`. |
 | `inspection.ai_defense.enabled` | `true`, `false`. Default: `false` | Adds Cisco AI Defense to the local engine. See [AI Defense key](/docs/enterprise/ai-defense-key). |
 | `inspection.ai_defense.credential` | A credential name: lowercase letters, digits and dashes, starting with a letter or digit, up to 63 characters. No default | Names the stored key. Required when `enabled` is `true`. |
-| `inspection.llm.credential` | A credential name, as above. No default | **Standalone.** Names the stored API key of the top-level `llm:` block. The LLM judge and the skill, MCP and plugin scanners take their key from it, never from `llm.api_key_env` or a `.env` file; a missing credential leaves them without a key. Store the key with `enterprise secret set`. The Secure Client profile refuses the key. See [Windows: add the LLM judge](/docs/enterprise/windows#5-add-the-llm-judge). |
+| `inspection.llm.credential` | A credential name, as above. No default | **Standalone.** Names the stored API key of the top-level `llm:` block. The LLM judge and the skill, MCP and plugin scanners take their key from it, never from `llm.api_key_env` or a `.env` file. Store the key with `enterprise secret set`. See [Windows: add the LLM judge](/docs/enterprise/windows#5-add-the-llm-judge). |
 
 ### Enrollment
 
@@ -152,13 +200,13 @@ Under `enterprise.enrollment`. See [Enrollment](/docs/enterprise/enrollment).
 | Key | Values and default | What it does |
 | --- | --- | --- |
 | `mode` | `auto`, `manifest`. Default: `auto` | `manifest` stops the enumerator; you write the target manifest yourself. On Windows the first install then needs `--manifest` (Setup: `MANIFEST=`). |
-| `include_users` | List of user names. Default: empty | Linux and macOS: also enroll these accounts. An account still gets a row only for an agent installed in it. Windows: accepted, but every profile is already a candidate, so it changes nothing. |
+| `include_users` | List of user names. Default: empty | Linux and macOS: also enroll these accounts. An account still gets a row only for an agent installed in it. `root` is never enrolled; an entry that names it or matches no account is reported as `enrollment_include_unmatched`. Windows: accepted, but every profile is already a candidate, so it changes nothing. |
 | `exclude_users` | List of user names (Linux and macOS: or numeric uids). Default: empty | Never enroll these accounts. Wins over every include. An entry that matches no account on the host is reported as `enrollment_exclude_unmatched` by status and verify. |
-| `include_groups` | Linux and macOS: group names or numeric IDs, written as quoted strings (`"820619151"`; an unquoted number is refused as not a string). Windows: group names or SIDs. Default: empty | When not empty, enroll only members of these groups. Windows covers local and Active Directory groups, and the Microsoft Entra ID groups a built-in local group lists; see [Enrollment](/docs/enterprise/enrollment#group-filters-on-windows). |
+| `include_groups` | Linux and macOS: group names or numeric IDs, written as quoted strings (`"820619151"`; an unquoted number is refused). Windows: group names or SIDs. Default: empty | When not empty, enroll only members of these groups. Windows covers local and Active Directory groups, and the Microsoft Entra ID (Preview) groups a built-in local group lists; see [Enrollment](/docs/enterprise/enrollment#group-filters-on-windows). |
 | `exclude_groups` | As `include_groups`. Default: empty | Never enroll members. Wins over `include_groups`. |
-| `exempt_users` | List of user names (Linux and macOS: or numeric uids). Default: empty | Linux and macOS: not enrolled and never refused for enrollment or by a sandbox `required_for`, but their calls are still inspected under their guardrail profile, which blocks as for anyone, and logged. Windows: the machine-policy agents keep their rows, so the user is inspected; per-user agents get no new rows. |
+| `exempt_users` | List of user names (Linux and macOS: or numeric uids). Default: empty | Linux and macOS: not enrolled and never refused for enrollment or by a sandbox `required_for`. Their calls are still inspected under their guardrail profile, which blocks as for anyone, and logged. Windows: the machine-policy agents keep their rows, so the user is inspected; per-user agents get no new rows. |
 | `unenrolled_users` | `inspect`, `deny`. Default: `inspect` | **Linux and macOS.** How the gateway treats a user without an enrollment who calls a machine-policy agent's hook. |
-| `unverified_versions` | `report`, `refuse`. Default: `report` | How a desktop app or editor extension whose hook delivery DefenseClaw has not live-verified is treated; see [Desktop apps and editor extensions](/docs/enterprise/enrollment#desktop-apps-and-editor-extensions). |
+| `unverified_versions` | `report`, `refuse`. Default: `report` | How a desktop app or editor extension whose hook delivery is not verified is treated; see [Desktop apps and editor extensions](/docs/enterprise/enrollment#desktop-apps-and-editor-extensions). |
 | `unverified_versions_by_connector` | Map of connector to `report` or `refuse`. Default: empty | Per-connector override of `unverified_versions`. |
 | `root` | `inspect`, `deny`, `exempt`. Default: `inspect` | **Linux and macOS.** How the gateway treats calls from uid 0. `exempt` is accepted and behaves like `inspect`. |
 | `uid_min` | Integer, 0 or more. Default: `0` | **Linux and macOS.** Lowest uid the enumerator considers. `0` means Linux reads `UID_MIN` from `/etc/login.defs` (1000 if absent) and macOS uses 501. |
@@ -173,27 +221,27 @@ Under `enterprise.machine_policy`. See [Machine policy](/docs/enterprise/machine
 | Key | Values and default | What it does |
 | --- | --- | --- |
 | `default.ownership` | `merge`, `verify_only`, `off`. Default: `merge` | **Linux and macOS; Copilot, OpenCode and the Claude Code version floor on Windows.** Whether DefenseClaw writes its entries, only checks them, or leaves the agent's machine policy alone. |
-| `default.managed_hooks_only` | `enforce`, `preserve`. Default: `enforce` | **Codex and Claude Code.** Sets the vendor lock that stops user and project hooks. For Claude Code it also stops the hooks in Claude Cowork plugins, as Anthropic documents (under `enforce` an organization plugin's hooks do not run, under `preserve` they do); see [Claude Cowork](/docs/enterprise/machine-policy#claude-cowork). See [`managed_hooks_only` on Windows](#managed_hooks_only-on-windows). |
+| `default.managed_hooks_only` | `enforce`, `preserve`. Default: `enforce` | **Codex and Claude Code.** Sets the vendor lock that stops user and project hooks. For Claude Code it also stops the hooks in Claude Cowork plugins: under `enforce` an organization plugin's hooks do not run, under `preserve` they do. See [Claude Cowork](/docs/enterprise/machine-policy/connectors#claude-cowork) and [`managed_hooks_only` on Windows](#managed_hooks_only-on-windows). |
 | `default.foreign_hooks` | `remove`, `report`, `allow`. Default: `remove` | What the [foreign-hook guard](/docs/enterprise/foreign-hook-guard) does with unapproved hooks. |
 | `default.higher_precedence_sources` | `fail`, `warn`. Default: `fail` | **macOS (Codex, Claude Code); Windows (Claude Code, in `policy show` and `verify` only).** Whether a policy source that outranks DefenseClaw's file counts as a coverage failure or only a warning. |
 | `default.allowed_hooks` | List of SHA-256 digests, 64 hex characters, with or without `sha256:`. Default: empty | Hooks the foreign-hook guard approves. |
 | `connectors.<name>.*` | The same five keys. Default: inherited | Overrides for one connector. Each key falls back to `default`, then to the built-in value. `allowed_hooks` lists are merged. |
-| `connectors.claudecode.version_floor` | `enforce`, `report`, `off`. Default: `enforce` | Whether DefenseClaw sets Claude Code's `requiredMinimumVersion` to its lowest verified hook contract while no other source sets it. Only `connectors.claudecode` takes this key; it does not inherit from `default`. See [Claude Code version floor](/docs/enterprise/machine-policy#claude-code-version-floor). |
+| `connectors.claudecode.version_floor` | `enforce`, `report`, `off`. Default: `enforce` | Whether DefenseClaw sets Claude Code's `requiredMinimumVersion` to its lowest verified hook contract while no other source sets it. Only `connectors.claudecode` takes this key; it does not inherit from `default`. See [Claude Code version floor](/docs/enterprise/machine-policy/connectors#claude-code-version-floor). |
 
 #### Agent sessions in WSL (Windows)
 
-Under `enterprise.machine_policy.windows_wsl`. See [Agent sessions in WSL](/docs/enterprise/windows#agent-sessions-in-wsl).
+Under `enterprise.machine_policy.windows_wsl`. See [Agent sessions in WSL](/docs/enterprise/windows/reference#agent-sessions-in-wsl).
 
 | Key | Values and default | What it does |
 | --- | --- | --- |
-| `agent_sessions` | `block`, `allow`. Default: `block` | **Windows.** `block` keeps Claude Desktop WSL sessions off through `HKLM\SOFTWARE\Policies\Claude\disableWslSessions` and makes `policy verify` fail on each WSL gap that is known to let a session escape (an administrator value that turns WSL sessions on, `wslInheritsWindowsSettings`, the Codex extension's WSL mode, or a Claude Desktop policy key a standard account can change). An unset gate on an empty key is reported as pending, not a failure. `allow` accepts agent sessions in WSL running without DefenseClaw. |
+| `agent_sessions` | `block`, `allow`. Default: `block` | **Windows.** `block` keeps Claude Desktop WSL sessions off through `HKLM\SOFTWARE\Policies\Claude\disableWslSessions`, and makes `policy verify` fail on each known WSL gap (an administrator value that turns WSL sessions on, `wslInheritsWindowsSettings`, the Codex extension's WSL mode, or a Claude Desktop policy key a standard account can change). An unset gate on an empty key is reported as pending. `allow` accepts agent sessions in WSL running without DefenseClaw. |
 | `platform` | `leave`, `disable`. Default: `leave` | **Windows.** `disable` sets `HKLM\SOFTWARE\Policies\WSL\AllowWSL=0`, which turns WSL off for every account, including other WSL tooling such as Docker Desktop's WSL backend. |
 | `editor_settings` | `repair`, `report`, `allow`. Default: `repair` | **Windows.** What the guardian does with `chatgpt.runCodexInWindowsSubsystemForLinux: true` in enrolled users' VS Code, VS Code Insiders and Cursor settings: reset it to `false`, only report it, or ignore it. |
 | `claude_desktop_key` | `merge`, `create`. Default: `merge` | **Windows.** `merge` adds `disableWslSessions` only where `HKLM\SOFTWARE\Policies\Claude` already holds machine policy. `create` also writes it to an empty key, which makes Claude Desktop ignore every account's HKCU policy and local third-party configuration. |
 
 ### Claude Cowork VM sensor
 
-Under `enterprise.cowork_vm_sensor`. Standalone profile only; off when absent. macOS and Windows only. See [Cowork VM sensor](/docs/connectors/cowork-vm-sensor#settings).
+**Preview.** Under `enterprise.cowork_vm_sensor`. Off when absent. macOS and Windows only. See [Cowork VM sensor](/docs/connectors/cowork/vm-sensor#settings).
 
 | Key | Values and default | What it does |
 | --- | --- | --- |
@@ -208,32 +256,31 @@ Under `enterprise.cowork_vm_sensor`. Standalone profile only; off when absent. m
 
 #### Linux kernel settings
 
-DefenseClaw has no setting that writes host-wide kernel values. `status` and
-`verify` report the observed user namespace and ptrace settings. An
-administrator may harden the host with their own tools; see
-[User namespaces](/docs/enterprise/linux#user-namespaces).
+DefenseClaw has no setting that writes host-wide kernel values. `status` and `verify` report the observed user namespace and ptrace settings. An administrator may harden the host with their own tools; see [User namespaces](/docs/enterprise/linux#user-namespaces).
 
 #### `managed_hooks_only` on Windows
 
-Codex always gets its lock on Windows, whatever the key says. Claude Code's Windows drop-in follows the key as on Linux and macOS: `enforce` (the default) sets `allowManagedHooksOnly: true`, and `preserve` leaves the lock out. The key also decides whether the foreign-hook guard covers Codex and Claude Code on every OS. See [Machine policy](/docs/enterprise/machine-policy#windows-differences).
+Codex always gets its lock on Windows, whatever the key says. Claude Code's Windows drop-in follows the key as on Linux and macOS: `enforce` (the default) sets `allowManagedHooksOnly: true`, and `preserve` leaves the lock out. The key also decides whether the foreign-hook guard covers Codex and Claude Code on every OS. See [Machine policy](/docs/enterprise/machine-policy).
 
-### Tetragon (Linux)
+### Kernel controls (Linux)
 
-Under `enterprise.tetragon`. See [Tetragon on a Linux fleet](/docs/enterprise/tetragon) and the [Tetragon reference](/docs/enterprise/tetragon). The block applies to the standalone profile on Linux. Windows and macOS accept it and ignore it (on macOS `status --json` and `verify` report `tetragon_not_applicable`). The Secure Client profile refuses a config that carries it.
+Under `enterprise.kernel` (its old name `enterprise.tetragon` is accepted until 1.2.0; do not write both). See [Tetragon on a Linux fleet](/docs/enterprise/tetragon) and the [Tetragon reference](/docs/enterprise/tetragon). The block applies to the standalone profile on Linux. Windows and macOS accept it and ignore it (on macOS `status --json` and `verify` report `tetragon_not_applicable`).
 
 | Key | Values and default | What it does |
 | --- | --- | --- |
 | `mode` | `off`, `consume`, `observe`, `enforce`. Default: `consume` | **Linux.** `off` keeps `cn_proc` and `fanotify`. `consume` reads the Tetragon the computer already runs as Plane C's process source. `observe` also loads DefenseClaw's read-only policies and the two kernel controls in monitor mode. `enforce` lets the controls deny, once `enforce_ack` matches. With Plane C off (`ai_discovery.runtime.enable_host_plane`), the effective mode is `off`. |
 | `burn_in` | `0`, or whole hours from `24h` to `2160h`. Default: `168h` | **Linux.** Covered agent time each enrolled user must accumulate, with no would-block hit, before that user is enforced. `0` skips the wait and status warns `kernel_burn_in_skipped`. It counts hours of agent use, not calendar time: `168h` is about five to six working weeks for a full-time agent user, so a pilot ring uses a shorter value such as `40h`. |
-| `enforce_ack` | One `sha256:` and 12 lowercase hex digits, a list of up to 4 of them, or empty. Default: empty | **Linux.** The `kernel_policy` digest you approved, as `enterprise linux tetragon verify --ready-for enforce` prints it. Push a list of the old and the new digest while a ring upgrades. A one-item list equals the string. Only `mode: enforce` reads it; with another mode it is kept and ignored. Without a matching value the controls stay in monitor mode. |
+| `enforce_ack` | One `sha256:` and 12 lowercase hex digits, a list of up to 4 of them, or empty. Default: empty | **Linux.** The `kernel_policy` digest you approved, as `enterprise linux kernel verify --ready-for enforce` prints it. Push a list of the old and the new digest while a ring upgrades. A one-item list equals the string. Only `mode: enforce` reads it; with another mode it is kept and ignored. Without a matching value the controls stay in monitor mode. |
 | `customer_events` | `agent`, `off`. Default: `agent` | **Linux.** Report the events of your own Tetragon policies (kprobe and LSM) when they hit an AI agent, tagged with the policy name and tied to the agent, the user and the hook decision. `off` forwards nothing and keeps the counts. DefenseClaw never manages, changes or deletes your policies. Works in `consume`, `observe` and `enforce`. |
+| `backend` | `auto`, `tetragon`, `shirudo`, `native`. Default: `auto` | **Linux.** The kernel backend. `auto` uses the host's Tetragon. A named backend the host does not have loads no kernel control and is never replaced by another one; status says why. `native` observes with `cn_proc` and `fanotify` only. `shirudo` names the Shirudo backend (Preview) |
+| `controls` | A list of `kernel.credential_file_read`, `kernel.agent_hook_config_write` or their parts. Default: empty | **Linux. Preview.** Opt-in kernel controls for the processes an agent starts, never the agent itself. Turning one on changes the digest `enforce_ack` approves and starts a new burn-in. See [Opt-in controls](/docs/enterprise/tetragon#opt-in-controls-preview) |
 
-An absent block and `mode: consume` with the default `burn_in` are the same policy and produce the same effective digest. There are no socket, path, filter or per-control keys: the helper finds Tetragon from `/var/run/tetragon/tetragon-info.json`, and the controls ship in the binary. A condition that stops enforcement, such as a stale ack, never rejects the config; it keeps the controls in monitor mode and status says why.
+An absent block and `mode: consume` with the default `burn_in` are the same policy and produce the same effective digest. There are no socket, path or filter keys, and no key removes a built-in control: the helper finds Tetragon from `/var/run/tetragon/tetragon-info.json`, and the controls ship in the binary. A condition that stops enforcement, such as a stale ack, never rejects the config; it keeps the controls in monitor mode and status says why.
 
 ```yaml title="config.yaml (excerpt)"
 enterprise:
   profile: standalone
-  tetragon:
+  kernel:
     mode: observe
 ```
 
@@ -245,7 +292,7 @@ enterprise:
 | `trust.allowed_signers` | List of SHA-256 certificate thumbprints. Default: empty | **Windows.** Accept only payloads signed by these certificates, like `--allowed-signer`. |
 | `coexistence.per_user_install` | `migrate`, `block`, `ignore`. No default | Reserved: accepted and validated, no effect. |
 | `coexistence.disable_self_update` | `true`, `false`. Default: `true` | **Windows.** Sets the Windows `DisableSelfUpdate` policy value. See [`disable_self_update`](#disable_self_update). |
-| `network.https_proxy` | `http://host[:port]` or `https://host[:port]`. Default: empty | Proxy for outbound HTTPS. See [Network proxy](/docs/enterprise/configuration#network-proxy). |
+| `network.https_proxy` | `http://host[:port]` or `https://host[:port]`. Default: empty | Proxy for outbound HTTPS. See [Network proxy](#network-proxy). |
 | `network.no_proxy` | Comma-separated hosts, domains, IP addresses or CIDR ranges. Default: empty | Destinations that bypass the proxy. |
 
 #### Payload trust
@@ -261,9 +308,11 @@ How the lifecycle verifies the payload is chosen at the entry point:
 
 On Windows, `enterprise.trust` in the config then narrows what the standalone lifecycle accepts. It is read from the config you supply, or, for an install, upgrade, repair or `ensure` without one, from the installed config.
 
-- **`mode: authenticode`** admits only Authenticode-signed payloads. The lifecycle refuses with `1639`, before any change, a hash-pinned run (such as the unsigned `DefenseClawSetup-Enterprise-Standalone-x64.exe`, which passes `--trust-mode hash_pinned`), and any install, upgrade, repair or `ensure` over a deployment that was installed hash-pinned. Such a deployment keeps admitting its installed payload by the SHA-256 pins it recorded. To move it to `authenticode`, remove it with `uninstall --purge` and install a signed Setup.
-- **`mode: hash_pinned`**, like an unset or empty mode, is the minimum: it admits the unsigned payload by its pins, and a signed payload is still verified by its signature.
-- **`allowed_signers`** restricts signed payloads to the listed signer certificates, like `--allowed-signer`. When both are given they must list the same thumbprints, or the run stops with `1639`.
+| Setting | Effect |
+| --- | --- |
+| `mode: authenticode` | Admits only Authenticode-signed payloads. Before any change, the lifecycle refuses with `1639` a hash-pinned run (such as the unsigned `DefenseClawSetup-Enterprise-Standalone-x64.exe`, which passes `--trust-mode hash_pinned`) and any install, upgrade, repair or `ensure` over a deployment that was installed hash-pinned. To move such a deployment to `authenticode`, remove it with `uninstall --purge` and install a signed Setup. |
+| `mode: hash_pinned`, empty or unset | The minimum: admits the unsigned payload by its pins. A signed payload is still verified by its signature. |
+| `allowed_signers` | Restricts signed payloads to the listed signer certificates. When `--allowed-signer` is also given, both must list the same thumbprints, or the run stops with `1639`. |
 
 Linux and macOS accept and validate `enterprise.trust` but do not use it; their MDM wrapper checks the package.
 
@@ -271,49 +320,98 @@ Linux and macOS accept and validate `enterprise.trust` but do not use it; their 
 
 `enterprise.coexistence.disable_self_update` controls only the Windows `HKLM\SOFTWARE\Policies\Cisco\DefenseClaw\DisableSelfUpdate` policy value. When the key is `true` and the value is absent, the lifecycle sets it to `1` and records that it did. It removes the value later only if it set it, so an existing Group Policy value is never changed. The value also stops the per-user `install.ps1` on that computer.
 
-Setting the key to `false` does not bring back update notices or `defenseclaw upgrade` on any OS. On every host with a managed deployment the update notice stays off, and the per-user installer, the per-user upgrade and rollback commands and a per-user gateway refuse to run, whatever this key says. See [Per-user installs](/docs/enterprise/linux#per-user-installs).
+Setting the key to `false` does not bring back update notices or `defenseclaw upgrade` on any OS. On every host with a managed deployment, the update notice stays off, and the per-user installer, the per-user upgrade and rollback commands and a per-user gateway refuse to run. See [Per-user installs](/docs/enterprise/linux#per-user-installs).
 
 ## Custom rule packs
 
-Pattern-only custom rules alert on tool-call matches but can block matching prompts and content. To block a tool call, add a CEL expression over complete action facts, for example `tool_call_only: true` with `expression: f.commands.exists(c, c.argv_complete && c.program == 'pg_dump')`. `tool_call_only` alone does not make a regex match enforceable. The text `rulepack validate` output names each enabled `tool_call_only` rule you added that has no expression. See [CEL rule authoring](/docs/policies/cel/authoring).
+The gateway ships three rule packs, `default`, `strict` and `permissive`, under `/opt/defenseclaw/share/policies/guardrail` on Linux and `/opt/cisco/defenseclaw/share/policies/guardrail` on macOS. To use your own rules on Linux and macOS, follow these steps. Windows is at the end of this section.
 
-The gateway ships three rule packs, `default`, `strict` and `permissive`, under `/opt/defenseclaw/share/policies/guardrail` on Linux and `/opt/cisco/defenseclaw/share/policies/guardrail` on macOS. To use your own rules on Linux and macOS:
+<Callout type="info" title="Blocking a tool call needs an expression">
+Pattern-only custom rules alert on tool-call matches but can block matching prompts and content. To block a tool call, add a CEL expression over complete action facts, for example `tool_call_only: true` with `expression: f.commands.exists(c, c.argv_complete && c.program == 'pg_dump')`. `tool_call_only` alone does not make a regex match enforceable. See [CEL rule authoring](/docs/guardrail/cel).
+</Callout>
 
-1. **Create the pack in the administrator policy folder**, as root: `/etc/defenseclaw/policies/guardrail/<name>` on Linux, `/opt/cisco/defenseclaw/etc/policies/guardrail/<name>` on macOS. Packages do not create the `policies/guardrail` directory. Copy a shipped pack under `umask 022` so the gateway can read it. Replace `my-pack` with your pack name in every command below.
+<Steps>
+<Step>
 
-   ```bash title="macOS"
-   sudo sh -c 'umask 022 && mkdir -p /opt/cisco/defenseclaw/etc/policies/guardrail && cp -R /opt/cisco/defenseclaw/share/policies/guardrail/default /opt/cisco/defenseclaw/etc/policies/guardrail/my-pack'
-   ```
+### Create the pack in the administrator policy folder
 
-   ```bash title="Linux"
-   sudo sh -c 'umask 022 && mkdir -p /etc/defenseclaw/policies/guardrail && cp -R /opt/defenseclaw/share/policies/guardrail/default /etc/defenseclaw/policies/guardrail/my-pack'
-   ```
+As root, copy a shipped pack under `umask 022` so the gateway can read it. The folder is `/etc/defenseclaw/policies/guardrail/<name>` on Linux and `/opt/cisco/defenseclaw/etc/policies/guardrail/<name>` on macOS. Packages do not create the `policies/guardrail` directory. Replace `my-pack` with your pack name in every command below.
 
-   For a first install, put the pack in place before the package (with your MDM, for example), or install with the built-in packs first and switch `rule_pack` afterwards.
+```bash title="Linux"
+sudo sh -c 'umask 022 && mkdir -p /etc/defenseclaw/policies/guardrail && cp -R /opt/defenseclaw/share/policies/guardrail/default /etc/defenseclaw/policies/guardrail/my-pack'
+```
 
-   The lifecycle refuses a pack inside `data_dir`. Before it changes anything it also refuses a pack whose folder, a folder above it, or any folder or file inside it is a symlink, is writable by group or others, has an ACL entry that grants write, or belongs to an account other than root (a pack copied with `cp -a` keeps its owner). It names the path and the reason. `status` and `verify` report a pack in use that no longer passes these checks. To repair modes, change only the `guardrail` folder and the pack (for example `sudo chmod 0755 <policies>/guardrail` and `sudo chmod -R u=rwX,go=rX <policies>/guardrail/my-pack`), and leave `policies` itself to the lifecycle, which keeps it at `0750`.
-2. **Choose the levels.** The pack's posture (its manifest's posture, else its folder name) sets the default levels: `strict` blocks findings of MEDIUM severity and above and alerts on LOW ones, `permissive` blocks only CRITICAL findings and alerts on HIGH ones, and any other pack blocks CRITICAL findings and alerts on MEDIUM and above. `guardrail.block_at` and `alert_at` (or a connector's own) override them; see [Thresholds](/docs/policies/thresholds). The manifest is part of the pack's pin, so validate the pack again after you change it.
-3. **Validate the pack** you just created, `my-pack` here (use your own folder name), with the gateway's own loader. On macOS the binary is `/opt/cisco/defenseclaw/bin/defenseclaw-gateway` and the folder is `/opt/cisco/defenseclaw/etc/policies/guardrail/my-pack`.
+```bash title="macOS"
+sudo sh -c 'umask 022 && mkdir -p /opt/cisco/defenseclaw/etc/policies/guardrail && cp -R /opt/cisco/defenseclaw/share/policies/guardrail/default /opt/cisco/defenseclaw/etc/policies/guardrail/my-pack'
+```
 
-   ```bash
-   sudo /opt/defenseclaw/bin/defenseclaw-gateway rulepack validate --dir /etc/defenseclaw/policies/guardrail/my-pack
-   ```
+For a first install, put the pack in place before the package (with your MDM, for example), or install with the built-in packs first and switch `rule_pack` afterwards.
 
-   `--json` prints a versioned result. The `defenseclaw` command of the enterprise packages runs only the commands in [Managed command availability](/docs/enterprise/managed-commands), so `defenseclaw guardrail validate-pack` and `defenseclaw setup guardrail` from the [per-user workflow](/docs/policies/rulepack-validation) are not available.
-4. **Point the config at it.** Add the pack under `guardrail.custom_packs` with its path and the `custom_packs pin` value `rulepack validate` prints (`sha256:` and the digest of the pack's own files), select it with `guardrail.rule_pack` (or `guardrail.connectors.<name>.rule_pack` for one agent), and apply the config with `ensure --config` or through your MDM.
+</Step>
+<Step>
 
-   ```yaml
-   guardrail:
-     rule_pack: my-pack
-     custom_packs:
-       my-pack: {path: /etc/defenseclaw/policies/guardrail/my-pack, digest: "sha256:<digest>"}
-   ```
+### Choose the levels
 
-   The lifecycle refuses a pack that does not exist or whose digest does not match. On a normal `ensure` run (without `--no-start`), a custom pack switch can apply in an already running gateway without a restart when it changes only hot config values, the existing gateway is healthy, and that gateway confirms the new policy digest. If the gateway was running but those conditions are not met, `ensure` restarts it to load the valid change, including when a hot reload cannot be confirmed. If the gateway was stopped, `ensure` starts it. With `--no-start`, `ensure` does not start or restart the gateway. If the gateway cannot load the pack, `ensure` fails and the previous config stays in force.
+The pack's posture (its manifest's posture, else its folder name) sets the default levels:
 
-To change a pack that is in use, create the edited copy in a new folder (for example `my-pack-v2`), validate it, and switch `rule_pack` and `custom_packs` to it, so `ensure` applies it with rollback. A pack edited in place no longer matches its pinned digest, so the gateway refuses it until you pin the new digest.
+| Posture | Blocks | Alerts |
+| --- | --- | --- |
+| `strict` | MEDIUM and above | LOW |
+| `permissive` | CRITICAL only | HIGH |
+| Any other name | CRITICAL | MEDIUM and above |
 
-On Windows, give the pack its own folder (not `data_dir` or the staging folder), quote its path with single quotes, and pin the digest that Setup prints when it refuses a placeholder, or that `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw-gateway.exe' rulepack validate --dir <pack>` prints once DefenseClaw is installed. See [Write the config](/docs/enterprise/windows#2-write-the-config).
+`guardrail.block_at` and `alert_at` (or a connector's own) override them; see [Thresholds](/docs/guardrail/thresholds). The manifest is part of the pack's pin, so validate the pack again after you change it.
+
+</Step>
+<Step>
+
+### Validate the pack
+
+Use the gateway's own loader. On macOS the binary is `/opt/cisco/defenseclaw/bin/defenseclaw-gateway` and the folder is `/opt/cisco/defenseclaw/etc/policies/guardrail/my-pack`.
+
+```bash
+sudo /opt/defenseclaw/bin/defenseclaw-gateway rulepack validate --dir /etc/defenseclaw/policies/guardrail/my-pack
+```
+
+`--json` prints a versioned result. The text output names each enabled `tool_call_only` rule you added that has no expression. The managed `defenseclaw` command runs only the commands in [Managed command availability](/docs/enterprise/managed-commands), so `defenseclaw guardrail validate-pack` and `defenseclaw setup guardrail` from the [per-user workflow](/docs/guardrail/rules) are not available.
+
+</Step>
+<Step>
+
+### Point the config at it
+
+Add the pack under `guardrail.custom_packs` with its path and the `custom_packs pin` value `rulepack validate` prints (`sha256:` and the digest of the pack's own files). Select it with `guardrail.rule_pack`, or `guardrail.connectors.<name>.rule_pack` for one agent. Apply the config with `ensure --config` or through your MDM.
+
+```yaml
+guardrail:
+  rule_pack: my-pack
+  custom_packs:
+    my-pack: {path: /etc/defenseclaw/policies/guardrail/my-pack, digest: "sha256:<digest>"}
+```
+
+The lifecycle refuses a pack that does not exist or whose digest does not match. If the gateway cannot load the pack, `ensure` fails and the previous config stays in force.
+
+</Step>
+</Steps>
+
+**How `ensure` loads a pack switch.**
+
+- On a normal `ensure` run (without `--no-start`), a custom pack switch can apply in an already running gateway without a restart when it changes only hot config values, the existing gateway is healthy, and that gateway confirms the new policy digest.
+- If the gateway was running but those conditions are not met, `ensure` restarts it to load the valid change, including when a hot reload cannot be confirmed.
+- If the gateway was stopped, `ensure` starts it.
+- With `--no-start`, `ensure` does not start or restart the gateway.
+
+**Change a pack that is in use.** Create the edited copy in a new folder (for example `my-pack-v2`), validate it, and switch `rule_pack` and `custom_packs` to it, so `ensure` applies it with rollback. A pack edited in place no longer matches its pinned digest, so the gateway refuses it until you pin the new digest.
+
+**Pack ownership checks.** Before it changes anything, the lifecycle refuses a pack and names the path and the reason when:
+
+- the pack is inside `data_dir`;
+- the pack folder, a folder above it, or anything inside it is a symlink, is writable by group or others, or has an ACL entry that grants write;
+- any of them belongs to an account other than root (a pack copied with `cp -a` keeps its owner).
+
+`status` and `verify` report a pack in use that no longer passes these checks. To repair modes, change only the `guardrail` folder and the pack (for example `sudo chmod 0755 <policies>/guardrail` and `sudo chmod -R u=rwX,go=rX <policies>/guardrail/my-pack`). Leave `policies` itself to the lifecycle, which keeps it at `0750`.
+
+**Windows.** Give the pack its own folder (not `data_dir` or the staging folder), quote its path with single quotes, and pin the digest that Setup prints when it refuses a placeholder, or that `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw-gateway.exe' rulepack validate --dir <pack>` prints once DefenseClaw is installed. See [Write the config](/docs/enterprise/windows#2-write-the-config).
 
 ## Network proxy
 
@@ -326,13 +424,17 @@ enterprise:
     no_proxy: .corp.example.com,10.0.0.0/8
 ```
 
-With `https_proxy` set, the gateway reaches Cisco AI Defense, LLM providers (the judge and the guardrail proxy), the LLM passthrough, webhooks, the remote model router and the telemetry exporters (OTLP over HTTP and gRPC, Splunk HEC, HTTP JSONL) through the proxy. It opens an HTTP `CONNECT` tunnel to the destination host name, so the proxy's host rules apply and TLS stays end to end. The gateway's other HTTPS clients take the proxy from `HTTPS_PROXY`, `https_proxy`, `NO_PROXY` and `no_proxy`:
+With `https_proxy` set, the gateway reaches these through the proxy: Cisco AI Defense, LLM providers (the judge and the guardrail proxy), the LLM passthrough, webhooks, the remote model router and the telemetry exporters (OTLP over HTTP and gRPC, Splunk HEC, HTTP JSONL). It opens an HTTP `CONNECT` tunnel to the destination host name, so the proxy's host rules apply and TLS stays end to end.
+
+The gateway's other HTTPS clients take the proxy from `HTTPS_PROXY`, `https_proxy`, `NO_PROXY` and `no_proxy`:
 
 | OS | Where those variables are set |
 | --- | --- |
 | Linux | The gateway unit (drop-in `70-defenseclaw-network.conf`) |
 | macOS | The gateway LaunchDaemon's environment |
 | Windows | The gateway sets them in its own process when it starts |
+
+Rules:
 
 - `https_proxy` must be `http://` or `https://` with a host and optional port. A user name, password, path or query is refused.
 - LLM provider calls need an `http://` proxy URL. With an `https://` URL the gateway refuses those calls rather than connecting directly; the other destinations work with either.
@@ -355,45 +457,72 @@ A telemetry destination under `observability.destinations` often needs a credent
 
 `NAME` is 1 to 63 lowercase letters, digits or dashes, starting with a letter or digit. A destination sets either the credential field or the environment field, not both.
 
-1. **Store the credential**, the same way as the AI Defense key (see [Store the key](/docs/enterprise/ai-defense-key#store-the-key) for macOS, Windows and `--from-file`). On Linux:
+<Steps>
+<Step>
 
-   ```bash
-   read -rs GALILEO_API_KEY
-   printf '%s' "$GALILEO_API_KEY" | sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise secret set --name galileo-api-key --from-stdin
-   unset GALILEO_API_KEY
-   ```
+### Store the credential
 
-   `enterprise secret set` needs an installed deployment. On a new host, install with a config that does not reference the credential yet, or with the destination set to `enabled: false`, which resolves no credentials. The value is never printed. With `--json`, a refused source file, empty or oversized value, or invalid name returns `ok: false` and an `errors` entry.
-2. **Reference it in the config** and apply the config as usual:
+Store it the same way as the AI Defense key (see [Store the key](/docs/enterprise/ai-defense-key#store-the-key) for macOS, Windows and `--from-file`). On Linux:
 
-   ```yaml title="config.yaml (excerpt)"
-   observability:
-     destinations:
-       - name: galileo
-         kind: otlp
-         preset: galileo
-         protocol: http/protobuf
-         endpoint: https://api.galileo.ai/otel/traces
-         headers:
-           Galileo-API-Key: {credential: galileo-api-key}
-           project: defenseclaw
-           logstream: production
-   ```
+```bash
+read -rs GALILEO_API_KEY
+printf '%s' "$GALILEO_API_KEY" | sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise secret set --name galileo-api-key --from-stdin
+unset GALILEO_API_KEY
+```
 
-The gateway reads the credential the same way as the AI Defense key. The value never appears in the config, the effective configuration, status output or logs. Before it applies a config, the lifecycle checks that every credential an enabled destination references is stored and passes the file checks in [Where the key is stored](/docs/enterprise/ai-defense-key#where-the-key-is-stored). Otherwise it refuses the config, names the credential and the destination field, and keeps the running config.
+`enterprise secret set` needs an installed deployment. On a new host, install with a config that does not reference the credential yet, or with the destination set to `enabled: false`, which resolves no credentials. The value is never printed. With `--json`, a refused source file, empty or oversized value, or invalid name returns `ok: false` and an `errors` entry.
 
-`enterprise secret remove` refuses when it cannot read the installed config, when an enabled destination still references the credential, or when `enterprise.inspection.llm.credential` (or an enabled `enterprise.inspection.ai_defense.credential`) names it. Remove the reference and apply the config first. To rotate a credential, run `enterprise secret set` again with the same name. On a device that applies signed policy bundles, the confirmed bundle signs each credential's value (from 1.0.4): `secret set` takes a new value only with `--bundle <new>.dcbundle`, a newer bundle that signs it, and the apply refuses a stored value the bundle does not sign (`secret_ref_mismatch`). See [Rotate the key](/docs/enterprise/ai-defense-key#rotate-the-key). On Windows, status and verify report `credential_missing` while the config names a credential that is not stored. Outside the standalone profile a credential reference never resolves, so a config with an enabled destination that uses one is refused.
+</Step>
+<Step>
+
+### Reference it in the config
+
+Apply the config as usual.
+
+```yaml title="config.yaml (excerpt)"
+observability:
+  destinations:
+    - name: galileo
+      kind: otlp
+      preset: galileo
+      protocol: http/protobuf
+      endpoint: https://api.galileo.ai/otel/traces
+      headers:
+        Galileo-API-Key: {credential: galileo-api-key}
+        project: defenseclaw
+        logstream: production
+```
+
+</Step>
+</Steps>
+
+The value never appears in the config, the effective configuration, status output or logs. Before it applies a config, the lifecycle checks that every credential an enabled destination references is stored and passes the file checks in [Where the key is stored](/docs/enterprise/ai-defense-key#where-the-key-is-stored). Otherwise it refuses the config, names the credential and the destination field, and keeps the running config.
+
+**Rotate or remove.**
+
+- To rotate a credential, run `enterprise secret set` again with the same name.
+- `enterprise secret remove` refuses when it cannot read the installed config, when an enabled destination still references the credential, or when `enterprise.inspection.llm.credential` (or an enabled `enterprise.inspection.ai_defense.credential`) names it. Remove the reference and apply the config first.
+- On a device that applies signed policy bundles, the confirmed bundle signs each credential's value. `secret set` takes a new value only with `--bundle <new>.dcbundle`, a newer bundle that signs it, and the apply refuses a stored value the bundle does not sign (`secret_ref_mismatch`). See [Rotate the key](/docs/enterprise/ai-defense-key#rotate-the-key).
+- On Windows, status and verify report `credential_missing` while the config names a credential that is not stored.
+- Outside the standalone profile a credential reference never resolves, so a config with an enabled destination that uses one is refused.
 
 ## Sandbox policy pushdown
 
-A managed config also accepts the `openshell.admin` block (organization-wide limits for agents that run in NVIDIA OpenShell sandboxes), the `sandbox` section of each guardrail profile, and the `enterprise.openshell` block that says how OpenShell is provided. DefenseClaw 1.0.12 also reads config_version 10, where the `openshell:` block is `sandbox:` (the OpenShell-only keys under `sandbox.openshell:`) and `enterprise.openshell` is `enterprise.sandbox.openshell`. Keep config_version 9 while any device runs 1.0.11 or older, because those releases refuse config_version 10. A standalone install runs sandboxes for its standard users under the policy their directory group selects. [Sandboxes on managed computers](/docs/enterprise/sandboxes) covers the install modes, requiring sandboxes and what users see; the [sandbox reference](/docs/enterprise/sandboxes) has the keys. The Secure Client profile does not run sandboxes and refuses every `sandbox` section and every `openshell.admin` key added for managed sandboxes. The trust rules for a custom required pack on a managed host, and two complete examples, are in [Sandbox policy packs and admin controls](/docs/sandboxes/policy-packs/).
+A managed config also accepts three sandbox blocks:
+
+- `openshell.admin`: organization-wide limits for agents that run in NVIDIA OpenShell sandboxes.
+- The `sandbox` section of each guardrail profile.
+- `enterprise.openshell`: how OpenShell is provided.
+
+A standalone install runs sandboxes for its standard users under the policy their directory group selects. [Sandboxes on managed computers](/docs/enterprise/sandboxes) covers the install modes, requiring sandboxes and what users see; [Sandbox policy](/docs/enterprise/sandboxes/policy) has the keys. The trust rules for a custom required pack, and two complete examples, are in [Sandbox policy packs and admin controls](/docs/sandboxes/policy-packs/).
 
 ## Sample configs
 
 Each sample is an observe-mode starter: it inspects Codex, Claude Code, Cursor, Copilot and OpenCode, logs every verdict and does not block. Change `guardrail.mode` to `action` when you are ready to block. Each sample also turns on AI Discovery (`ai_discovery.enabled: true`), which is off when the key is not set.
 
 <Tabs items={['Linux', 'macOS', 'Windows']}>
-  <Tab value="Linux">
+
+<Tab value="Linux">
 
 ```yaml title="/etc/defenseclaw/config.yaml"
 config_version: 9
@@ -438,8 +567,9 @@ enterprise:
     no_proxy: ""
 ```
 
-  </Tab>
-  <Tab value="macOS">
+</Tab>
+
+<Tab value="macOS">
 
 ```yaml title="/opt/cisco/defenseclaw/etc/config.yaml"
 config_version: 9
@@ -461,7 +591,7 @@ guardrail:
 ai_discovery:
   enabled: true                             # AI Discovery is off without it
 enterprise:
-  profile: standalone                       # macOS otherwise means Secure Client
+  profile: standalone                       # set it on every OS
   inspection:
     ai_defense:
       enabled: false                        # true after you store the key
@@ -484,8 +614,9 @@ enterprise:
     no_proxy: ""
 ```
 
-  </Tab>
-  <Tab value="Windows">
+</Tab>
+
+<Tab value="Windows">
 
 ```yaml title="config.yaml (Windows: the file you pass to ensure)"
 config_version: 9
@@ -505,7 +636,7 @@ guardrail:
 ai_discovery:
   enabled: true                         # AI Discovery is off without it
 enterprise:
-  profile: standalone                   # Windows otherwise means Secure Client
+  profile: standalone                   # set it on every OS
   inspection:
     ai_defense:
       enabled: false                    # true after you store the key
@@ -520,10 +651,10 @@ enterprise:
     disable_self_update: true
 ```
 
-  </Tab>
-</Tabs>
-
 On Windows, keep the file as your input to ensure, not as a hand-edited copy under `C:\ProgramData`. Deliver it as shown in [Deliver the config](/docs/enterprise/mdm#deliver-the-config).
+
+</Tab>
+</Tabs>
 
 ## Next steps
 

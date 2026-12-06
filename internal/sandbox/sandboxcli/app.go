@@ -203,10 +203,6 @@ type App struct {
 	// gateway restart or rollback exclusively ("" is
 	// openshell.UserConfigDir; openshell.LockGatewayShared).
 	LifecycleDir string
-	// HookWindow is how long a harness session may run before its first
-	// authenticated hook is overdue and the run warns that the hooks do
-	// not reach DefenseClaw (DefaultHookWindow).
-	HookWindow time.Duration
 
 	// Host integrations, replaceable in tests. HostDoctor runs the host
 	// checks of d (default d.Run).

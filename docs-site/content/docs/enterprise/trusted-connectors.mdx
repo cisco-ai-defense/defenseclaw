@@ -1,6 +1,6 @@
 ---
 title: Trusted connectors
-description: Let a gateway that runs agents for many people say which person it acts for, so each person gets their own guardrail profile. Managed devices only, off by default.
+description: Let a gateway that runs agents for many people name the person it acts for, so each gets their own guardrail profile. Managed devices only; off by default.
 keywords:
   - DefenseClaw trusted connectors
   - acting_for
@@ -9,7 +9,12 @@ keywords:
 
 A gateway that runs agents for many people calls DefenseClaw as one service account, so every person gets that account's profile. A trusted connector entry names that service account and the people it may act for. On the [agent-gateway route](/docs/connectors/agent-gateway) the account then names the person in `acting_for`, and DefenseClaw selects that person's guardrail profile from the person's own directory facts.
 
-The list is empty by default. It is a standalone managed setting, set by your administrator's managed policy, and is honoured only on a device with trust anchors installed. On a `CONFIG=` install it is ignored and the gateway logs why.
+| Need | Details |
+| --- | --- |
+| Profile | Standalone managed devices only |
+| Delivery | Your administrator's signed managed policy. The device must have trust anchors installed; on a `CONFIG=` install the list is ignored and the gateway logs why |
+| Platform | Linux and macOS. Not honoured on Windows ([Limits](#limits)) |
+| Default | The list is empty |
 
 ## Configure
 
@@ -24,7 +29,6 @@ enterprise:
           users: ["eng2"]
 ```
 
-- Builds before 1.0.6 refuse the key as unknown, so the managed policy that sets it must require release 1.0.6 or later; DefenseClaw will not package a policy with the key that allows older releases.
 - `account` must not be root, an administrator, SYSTEM, LOCAL SERVICE, NETWORK SERVICE, an `NT SERVICE` account or a member of an admin group (`wheel`, `sudo`, `admin`, `Administrators`, `Domain Admins`). This is checked at start and every five minutes; an entry that becomes an administrator is disabled. Grants in sudoers outside these groups are not visible to DefenseClaw: do not give the service account sudo.
 - On a host joined to a directory, a bare account name that the directory could also hold is ambiguous: the entry is disabled and logged as `account_ambiguous_user`. Name a local service account by its uid (`account: "990"`) and directory accounts by their qualified name (`svc-gas@corp.example.com`).
 - `may_act_for` names groups and users. They resolve to ids at start and on every refresh; an ambiguous name or one that does not resolve is dropped with a warning. A connector cannot act for its own account or another connector's account.
@@ -58,12 +62,11 @@ With `guardrail.chains.root_scope` on, a trusted connector's call that carries `
 
 - A chain completed in the root window gets the verdict and rule ids it gets within one session. The local audit row says so: `chain_scope=session,root`, and `root_chain_ids` names the chains only the root window completed.
 - Only a trusted connector's `root_session_id` counts. Anyone else's is ignored and recorded as `root_session_ignored=untrusted_caller`, as before.
-- The setting adds no rule and changes no profile. It has no effect on a per-user install and is refused under Secure Client. It takes effect without a restart.
-- Releases before 1.0.6 refuse the setting. After a rollback to 1.0.5 or 1.0.4 the audit store stays readable: the older release ignores the root-chain tables, and root chains in flight are lost. Session chains carry on.
+- The setting adds no rule and changes no profile. It has no effect on a per-user install. It takes effect without a restart.
 
 ## Limits
 
 - A compromised gateway process can act as any person in its `may_act_for` list. Keep the list small.
-- Windows has no hook socket, so `acting_for` is not honoured on Windows in 1.0.6 and the list is reported as not honoured there.
-- Rolling back to 1.0.4 or 1.0.5: the release floor of that policy refuses the rollback on Linux and macOS. A Windows Setup rollback to 1.0.5 does not check the floor on the rendered config; ask your administrator to remove the key before a Windows rollback.
+- Windows has no hook socket, so `acting_for` is not honoured on Windows, and status reports the list as not honoured there (`platform_unsupported`).
+- On Linux and macOS the policy's release floor refuses a rollback to a release that does not read this key. A Windows Setup rollback does not check that floor: remove the key from the managed policy before a Windows rollback to such a release.
 - Dashboards that count by `agt-` see new ids for these calls.

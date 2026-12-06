@@ -334,7 +334,7 @@ func gap1307MaskedOnly(got, want string, pauseAt int) bool {
 	return true
 }
 
-// TestGAP1307QuietOpenRunReachesClient: on every route (/llm, passthrough
+// TestGAP1307QuietOpenRunReachesClientPart1..3: on every route (/llm, passthrough
 // in every format, raw forward) and in every tier, a reply whose text ends
 // in an open digit run or token while the upstream is quiet for 30 s gives
 // the client bytes within the hold's idle bound plus slack (a keep-alive,
@@ -343,7 +343,19 @@ func gap1307MaskedOnly(got, want string, pauseAt int) bool {
 // and no raw byte of a card number or a token the upstream pauses inside
 // reaches the client before its verdict. A benign reply reaches the client
 // whole (masked only on the masked route), with no TRUNCATED verdict.
-func TestGAP1307QuietOpenRunReachesClient(t *testing.T) {
+//
+// Each path's rows run side by side through one upstream pause
+// (gap1307Pause, 30 s), one path after another: as one test the paths took
+// 278 s plain with -cover and 338 s under -race, the largest test of the
+// package and a CI shard on its own. The three parts run every third path
+// each; together they run the same rows and checks (CI-FAST2).
+func TestGAP1307QuietOpenRunReachesClientPart1(t *testing.T) { gap1307QuietOpenRun(t, 0) }
+func TestGAP1307QuietOpenRunReachesClientPart2(t *testing.T) { gap1307QuietOpenRun(t, 1) }
+func TestGAP1307QuietOpenRunReachesClientPart3(t *testing.T) { gap1307QuietOpenRun(t, 2) }
+
+// gap1307QuietOpenRun runs the paths of gap1307Paths whose index is part
+// modulo 3.
+func gap1307QuietOpenRun(t *testing.T, part int) {
 	bound := streamHoldMaxPartialAge + gap1307Slack
 	prose := gap0429Pieces(retestFiller(1500)[:1500], 24, nil)
 	portThenText := append(append([]string(nil), prose...), "The service listens on port 8080", " and the tests passed.\n")
@@ -351,7 +363,10 @@ func TestGAP1307QuietOpenRunReachesClient(t *testing.T) {
 	cardPieces, cardAt := gap1265Split(retestFiller(1100)[:1100], card, 9, " is the value. The build passed on the second run.\n")
 	tok := gap0429Tokens(t)[0]
 	tokPieces, tokAt := gap1265Split(retestFiller(1100)[:1100], tok, (tok.end-tok.body)/2, " is the value. The build passed on the second run.\n")
-	for _, path := range gap1307Paths() {
+	for i, path := range gap1307Paths() {
+		if i%3 != part {
+			continue
+		}
 		t.Run(path.name, func(t *testing.T) {
 			var rows []gap1265Row
 			for _, tier := range streamTailTiers {

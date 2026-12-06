@@ -288,7 +288,7 @@ func testCodexExplicitSetupRestoresCopiedHomeRoot(t *testing.T, oldHomeState str
 		t.Fatal(err)
 	}
 	if runtime.GOOS == "windows" {
-		groups, err := codexHookGroupsForOptions(opts)
+		groups, err := codexHookGroupsForSetup(opts)
 		if err != nil {
 			t.Fatal(err)
 		}

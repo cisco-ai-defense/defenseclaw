@@ -144,29 +144,32 @@ var managedCommands = []managedCommand{
 			{words: []string{"substrate", "-h"}}, {words: []string{"substrate", "--help"}},
 			{words: []string{"substrate", "login"}}, {words: []string{"substrate", "logout"}}, {words: []string{"substrate", "whoami"}},
 			{words: []string{"substrate", "run"}}, {words: []string{"substrate", "connect"}}, {words: []string{"substrate", "list"}},
-			{words: []string{"substrate", "status"}}, {words: []string{"substrate", "logs"}}, {words: []string{"substrate", "pull"}},
-			{words: []string{"substrate", "checkpoint"}}, {words: []string{"substrate", "undo"}}, {words: []string{"substrate", "delete"}},
-			{words: []string{"substrate", "migrate"}}, {words: []string{"substrate", "approvals"}}, {words: []string{"substrate", "approve"}},
-			{words: []string{"substrate", "reject"}}, {words: []string{"substrate", "usage"}}, {words: []string{"substrate", "secrets"}},
-			{words: []string{"substrate", "policy"}}, {words: []string{"substrate", "doctor"}}, {words: []string{"substrate", "port"}},
+			{words: []string{"substrate", "status"}}, {words: []string{"substrate", "watch"}}, {words: []string{"substrate", "logs"}},
+			{words: []string{"substrate", "pull"}}, {words: []string{"substrate", "push"}}, {words: []string{"substrate", "sync"}},
+			{words: []string{"substrate", "checkpoint"}}, {words: []string{"substrate", "undo"}}, {words: []string{"substrate", "recover"}},
+			{words: []string{"substrate", "delete"}}, {words: []string{"substrate", "migrate"}}, {words: []string{"substrate", "approvals"}},
+			{words: []string{"substrate", "approve"}}, {words: []string{"substrate", "reject"}}, {words: []string{"substrate", "revoke"}},
+			{words: []string{"substrate", "usage"}}, {words: []string{"substrate", "secrets"}}, {words: []string{"substrate", "policy"}},
+			{words: []string{"substrate", "doctor"}}, {words: []string{"substrate", "port"}},
 		},
 		Windows: managedOffered,
 		Probes: [][]string{
 			{"substrate", "login"}, {"substrate", "logout"}, {"substrate", "whoami"}, {"substrate", "run"}, {"substrate", "connect"},
-			{"substrate", "list"}, {"substrate", "status"}, {"substrate", "logs"}, {"substrate", "pull"}, {"substrate", "checkpoint"},
-			{"substrate", "undo"}, {"substrate", "delete"}, {"substrate", "migrate"}, {"substrate", "approvals"}, {"substrate", "approve"},
-			{"substrate", "reject"}, {"substrate", "usage"}, {"substrate", "secrets"}, {"substrate", "policy"}, {"substrate", "doctor"},
+			{"substrate", "list"}, {"substrate", "status"}, {"substrate", "watch"}, {"substrate", "logs"}, {"substrate", "pull"},
+			{"substrate", "push"}, {"substrate", "sync"}, {"substrate", "checkpoint"}, {"substrate", "undo"}, {"substrate", "recover"},
+			{"substrate", "delete"}, {"substrate", "migrate"}, {"substrate", "approvals"}, {"substrate", "approve"}, {"substrate", "reject"},
+			{"substrate", "revoke"}, {"substrate", "usage"}, {"substrate", "secrets"}, {"substrate", "policy"}, {"substrate", "doctor"},
 			{"substrate", "port"},
 		},
 		PerUser: perUserEverywhere, PerUserPath: []string{"substrate"},
 		Note: "Runs your coding agents in your organization's Agent Substrate cluster, for the account that signed in to it. It talks only to that cluster, so it needs no managed install, daemon or sandbox on this computer.",
 	},
 	{
-		Command: "defenseclaw substrate setup",
+		Command: substrateAdminRow,
 		Windows: managedOffered,
-		Probes:  [][]string{{"substrate", "setup"}, {"substrate", "bundle"}, {"substrate", "template"}, {"substrate", "verify"}},
+		Probes:  [][]string{{"substrate", "setup"}, {"substrate", "bundle"}, {"substrate", "template"}, {"substrate", "verify"}, {"substrate", "admin"}},
 		PerUser: perUserEverywhere, PerUserPath: []string{"substrate", "setup"},
-		Note: "Cluster administrator tools: setup, bundle, template and verify. They read and write the files named on the command line and, for `bundle`, use the administrator's own sign-in, so they need no managed install. The Linux and macOS launcher does not offer them; an administrator runs them with `defenseclaw-gateway` or on their own computer.",
+		Note: "Cluster administrator tools: setup, bundle, template, verify and admin. They read and write the files named on the command line and, for `bundle` and `admin`, use the administrator's own sign-in, so they need no managed install. The Linux and macOS launcher does not offer them; an administrator runs them with `defenseclaw-gateway` or on their own computer.",
 	},
 	{
 		Command:  "defenseclaw guardrail profile explain",
@@ -302,6 +305,25 @@ var managedCommands = []managedCommand{
 		PerUser: perUserEverywhere, PerUserPath: []string{"audit", "rejected"},
 		Note: "The records the schema gate refused are part of the managed audit store, which is administrator-only.",
 	},
+}
+
+// substrateAdminRow is the Command of the cluster administrator row.
+const substrateAdminRow = "defenseclaw substrate setup"
+
+// substrateAdminTools names the substrate commands of the administrator
+// row; the launcher neither offers nor lists them.
+func substrateAdminTools() []string {
+	for _, command := range managedCommands {
+		if command.Command != substrateAdminRow {
+			continue
+		}
+		names := make([]string, 0, len(command.Probes))
+		for _, probe := range command.Probes {
+			names = append(names, probe[len(probe)-1])
+		}
+		return names
+	}
+	return nil
 }
 
 // launcherOffers reports whether the launcher runs args at all. The bare

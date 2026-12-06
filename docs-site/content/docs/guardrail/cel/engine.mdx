@@ -1,0 +1,115 @@
+---
+title: CEL engine
+description: "Look up how DefenseClaw runs CEL rules: the evaluation pipeline, what a rule pack must pass to load, the supported CEL subset, resource limits and results."
+keywords:
+  - DefenseClaw CEL engine
+  - CEL runtime limits
+  - ActionFacts engine
+  - CEL regex fallback
+---
+
+DefenseClaw uses CEL as a bounded matcher, not a general policy language. The gateway turns a tool call into typed `ActionFacts` and runs one Boolean expression per rule. How to write a rule: [Custom rules with CEL](/docs/guardrail/cel).
+
+## Evaluation pipeline
+
+Each rule is checked on its own. CEL runs only on calls the parser understood in full. A match is checked a second time against only the commands that will really run.
+
+<Flow
+  direction="TB"
+  caption="How one rule is checked. The execute-only view drops previews such as --help or --dry-run. A match also stays detection-only when the connector cannot block or the rule is detection-only. A regex match stays detection-only unless a bounded exact proof backs it."
+>
+  <Node id="parse" kind="gateway">{`Parses the arguments\ninto ActionFacts`}</Node>
+  <Node id="complete" kind="decision">{`Fully understood?\nnothing unsupported\nor ambiguous`}</Node>
+  <Node id="full" kind="decision">{`CEL matches?\non the full facts`}</Node>
+  <Node id="regex" kind="policy">{`Regex pattern runs\ninstead of CEL`}</Node>
+  <Node id="none" kind="generic">{`No finding\nregex fallback skipped`}</Node>
+  <Node id="exec" kind="decision">{`Matches what really runs?\nexecute-only view`}</Node>
+  <Node id="detect" kind="generic">{`Detection only\nrecorded, action unchanged`}</Node>
+  <Node id="candidate" kind="generic">{`Enforcement candidate\nto the final proof check`}</Node>
+  <Edge from="parse" to="complete" label="checks" />
+  <Edge from="complete" to="full" label="yes" />
+  <Edge from="complete" to="regex" label="no" variant="dashed" />
+  <Edge from="full" to="regex" label="error, over budget" variant="dashed" />
+  <Edge from="full" to="none" label="false" />
+  <Edge from="full" to="exec" label="true" />
+  <Edge from="exec" to="candidate" label="yes" />
+  <Edge from="exec" to="detect" label="no" />
+  <Edge from="regex" to="detect" label="raw match" variant="dashed" />
+</Flow>
+
+Every finding, from CEL or a fallback, then passes one final check: it can change the action only with a complete proof pinned to the same rule ID, on a connector that can block. The check never removes a finding. A built-in rule marked alert-only can raise at most `alert`.
+
+`ActionFacts` and raw tool arguments stay inside the gateway. They are not exposed through an endpoint, logged as CEL input or written to the state ledger.
+
+## Loading a rule pack
+
+The loader compiles every `expression`, disabled rules included. Each must be Boolean, have no surrounding whitespace and use only the subset below, and its rule must have a valid `pattern` fallback.
+
+- A custom category with a new name adds rules.
+- A category with the name of a shipped category replaces that whole category.
+- Any schema, regex, type, enum or cost failure rejects the whole pack. A gateway that already runs a pack keeps it.
+
+## Supported CEL subset
+
+| Supported | Examples and constraints |
+| --- | --- |
+| Boolean logic | `&&`, `\|\|`, `!` |
+| Scalar comparison | `==`, `!=`, and `in` for Boolean, integer and string values |
+| Collection predicates | `exists` and `all` comprehensions; nesting is limited to two levels. A comprehension must give a Boolean, so `validate-pack` refuses `map`, `filter` and `exists_one` (`semantic_surface`) |
+| String predicates | `startsWith`, `endsWith`, `contains`, and member-form `matches` |
+| Literals | Boolean, integer, string and scalar lists |
+| Field selection | Typed fields reachable from `f`, in snake case |
+
+Refused: arithmetic, ordering comparisons, indexing, ternaries, maps, `has`, null, float, unsigned and byte literals, other functions, and message or list equality. There are no custom helper functions. `matches` takes a literal RE2 pattern of at most 512 bytes; dynamic patterns and `matches(value, pattern)` are refused.
+
+## Resource limits
+
+| Limit | Maximum |
+| --- | --- |
+| Expression size | 16 KiB |
+| Checked syntax tree | 4,096 nodes; depth 64 |
+| Comprehension nesting | 2 |
+| CEL regex literal | 512 bytes |
+| Fallback regex | 2,048 bytes |
+| Static cost per rule | 6,000,000 |
+| Runtime cost per rule | 1,250,000 |
+| CEL rules per pack | 256 |
+| Static cost of all enabled rules | 32,000,000 |
+| Total cost per tool call | 24,000,000 (a cost bound, not a time limit) |
+
+A pack over a load limit is refused. A rule over a runtime limit falls back to its regex; other rules keep running.
+
+The 512-byte CEL regex limit caps its size; the static cost limit can reject a shorter pattern. Check the whole rule with `defenseclaw guardrail validate-pack`. Its refusal messages:
+
+| Problem | Message |
+| --- | --- |
+| Nesting too deep | `it nests exists() and all() too deeply; flatten the check or split it into separate rules` |
+| Over the static cost | `estimated worst-case evaluation cost is above the per-rule limit`. Test one list, prefer `==`, `in` or `startsWith` over `contains` or `matches` in a nested comprehension, or split the rule. |
+
+## Runtime results
+
+| Result | What happens |
+| --- | --- |
+| The pack fails to compile or load | It is not used. |
+| The call was not parsed in full | The rule's regex fallback runs; a match is detection-only. |
+| CEL returns `false` | No finding from this rule. |
+| CEL matches all facts but not the execute-only view | Detection only: a preview cannot block. |
+| CEL matches both on a connector that can block | Enforcement candidate, subject to the final proof check. |
+| CEL matches on a connector that cannot block | Detection only. |
+| CEL errors, times out or runs over cost | The regex fallback runs; other rules continue. |
+
+Some partly parsed commands are still read in full for CEL:
+
+- **A redirect target expanded at run time** (`> "$HOME/out.txt"`): the command is analyzed with a stand-in target. A match counts when the expression does not depend on the redirect or path.
+- **`&&` and `||` lists** (`cd dir && cmd`): a block stops the whole call, so each list is judged as if every command runs. A rule that blocks `a; b` also blocks `a && b`.
+- **A PowerShell list that is partial because of one statement**: statements are read in order up to the first that cannot be proved.
+
+A fallback match and a CEL match never produce two findings for the same rule. Custom rules own their own rule ID.
+
+## Single calls and chains
+
+A CEL rule matches one call. The 26 ordered chains are a fixed, built-in list; a rule pack cannot add one. Only authenticated connector hook events with a session and invocation ID can advance a chain. Inspect, proxy and telemetry traffic never do. The chain list is on [Deterministic detection](/docs/guardrail/deterministic-rules/reference#bounded-tool-call-chains), and which connector events count is on [Tool-call state](/docs/guardrail/tool-call-state).
+
+## Test engine behavior
+
+`defenseclaw guardrail validate-pack` checks schema, regex, CEL typing and cost. It does not inject facts or prove that a connector supplies the fields an expression reads, so test a match and a near miss on each connector in observe mode.

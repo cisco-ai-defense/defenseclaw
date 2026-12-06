@@ -1,5 +1,5 @@
 ---
-title: Policies
+title: Edge Connector policies
 description: Write Edge Connector policies with capability sequences, destination rules, and canary thresholds.
 keywords:
   - Edge Connector policy
@@ -9,7 +9,7 @@ keywords:
   - IoT policy
 ---
 
-Edge Connector policies are YAML files compiled into binary DFA tables by the policy compiler. The compiled tables are either statically linked into the binary or distributed via OTA.
+**Preview.** Edge Connector policies are YAML files compiled into binary DFA tables by the policy compiler. The compiled tables are either statically linked into the binary or distributed via OTA.
 
 ## Policy structure
 
@@ -50,7 +50,14 @@ iot_extensions:
       action: block
 ```
 
-The policy compiler converts these into deterministic finite automata (DFA) tables evaluated in constant time per input symbol. Sequences are tracked per `session_id`. Each sequence must list one to four known capabilities; actions must be `allow`, `block`, `warn`, or `escalate`. Unknown capabilities, actions, severity names and malformed values are rejected before either artifact is written. Invalid policy data returns exit 65; an unreadable input returns a concise error and exit 1.
+The compiler turns these into DFA tables, evaluated in constant time per input symbol. Sequences are tracked per `session_id`.
+
+| Rule | Limit |
+| --- | --- |
+| Capabilities per sequence | One to four known capabilities |
+| `action` | `allow`, `block`, `warn` or `escalate` |
+| Unknown capabilities, actions, severity names, malformed values | Rejected before any output is written; exit code 65 |
+| Unreadable input file | Short error; exit code 1 |
 
 ## Destination rules
 
@@ -62,18 +69,29 @@ iot_extensions:
 ```
 
 <Callout type="info">
-The compiler rejects `destination_denylist`, `ssrf_protection`, and hostname entries rather than treating them as working controls. The built-in SSRF guard blocks private and metadata addresses across profiles. Replace `1.1.1.1` with an approved public literal for your service.
+`1.1.1.1` and the IPv6 address are examples. Replace them with addresses approved for your service.
 </Callout>
 
-The on-device SSRF check blocks hostname destinations on every build profile. Network tools need a nonempty destination, so the allowlist needs a public IPv4 or globally scoped IPv6 literal. Write an IPv6 entry without brackets (`2606:4700:4700::1111`, not `[2606:4700:4700::1111]`): the device takes the host out of each destination, removes the brackets and compares it with the entries as text (case-insensitive), so `https://[2606:4700:4700::1111]:443/` matches the unbracketed entry, and the compiler refuses a bracketed one. Write the address in the form the tool sends. The parser does not prove the address is routable. Private, loopback and link-local addresses, numeric aliases such as octal, hex or decimal forms, and malformed ports are blocked even if listed. A destination absent from the allowlist is also blocked. `1.1.1.1` in the examples is only an illustration; use an address approved for your service.
+How the device matches a destination:
 
-## Built-in rate and escalation behavior
+- Hostname destinations are blocked on every build profile. Network tools need a nonempty destination, so list a public IPv4 or globally scoped IPv6 literal.
+- Write an IPv6 entry without brackets (`2606:4700:4700::1111`, not `[2606:4700:4700::1111]`); the compiler refuses a bracketed one. The device takes the host out of each destination, removes any brackets and compares it with the entries as text, ignoring case. So `https://[2606:4700:4700::1111]:443/` matches the unbracketed entry.
+- Write the address in the form the tool sends. The parser does not prove the address is routable.
+- Private, loopback and link-local addresses, numeric aliases (octal, hex or decimal forms) and malformed ports are blocked even if listed.
+- A destination that is not on the allowlist is blocked.
 
-The C runtime has fixed token-bucket limits of 60 tool calls, 30 network requests, and 10 actuations per minute. Production uses synchronous Fleet escalation by default: an undecided call stays blocked when the gateway is unreachable. `DCLAW_STRICT_MODE=0` permits speculative execution on builds that support it, including on MQTT publication failure, so leave the production default enabled. OTA policy cannot change the rates or select per-capability escalation modes. The compiler rejects `iot_extensions.rate_limits` and `iot_extensions.escalation_mode` instead of signing controls that the receiver would ignore.
+## What policy cannot change
 
-## Content inspection
+These are fixed in the C build. The compiler rejects the matching YAML keys, so a policy cannot appear to turn on a control the device would ignore.
 
-The C build uses fixed content patterns for secrets, credentials, PII, exfiltration indicators, injection text, and dangerous commands. These patterns are generated from constants in the compiler source and are not configured by the policy YAML. The compiler rejects `content_inspection` and custom regex settings so a policy cannot appear to enable a protection the device will ignore. There is no YAML toggle to disable the built-in SSRF guard.
+| Fixed behavior | Rejected keys |
+| --- | --- |
+| Rate limits: 60 tool calls, 30 network requests and 10 actuations per minute ([Stage 2](/docs/edge-connector/architecture#stage-2--rate-limiting)) | `iot_extensions.rate_limits` |
+| Escalation mode per capability ([Stage 7](/docs/edge-connector/architecture#stage-7--fleet-escalation)) | `iot_extensions.escalation_mode` |
+| Content patterns for secrets, credentials, PII, exfiltration, injection text and dangerous commands | `content_inspection` and custom regex settings |
+| The SSRF guard for private and metadata addresses | `destination_denylist`, `ssrf_protection`, hostname entries |
+
+By default an undecided call stays blocked when the gateway is unreachable. `DCLAW_STRICT_MODE=0` allows speculative execution on builds that support it, also when the MQTT publish fails; keep the default in production.
 
 ## Compile the policy
 
@@ -86,9 +104,12 @@ python3 edge-connector/tools/policy_compiler.py \
   --output-binary policy.bin
 ```
 
-The compiler produces:
-- **C header** (`policy_tables.h`) — for static linking into the binary
-- **Binary blob** (`policy.bin`) — an unsigned development stub when no signing key is given. Do not publish this file directly to production devices. Use the Fleet policy-push API to compile and HMAC-sign an OTA update with `DCLAW_OTA_HMAC_KEY`. The compiler's optional Ed25519 `--signing-key` output is not accepted by the current C receiver.
+| Output | Use |
+| --- | --- |
+| C header (`policy_tables.h`) | Static linking into the binary. |
+| Binary blob (`policy.bin`) | An unsigned development stub when no signing key is given. Do not publish it to production devices. |
+
+For production, push the policy with `defenseclaw edge-connector policy push` or the [Fleet policy-push API](/docs/edge-connector/api-reference#push-policy), which compiles it and HMAC-signs the update with `DCLAW_OTA_HMAC_KEY`. The C receiver does not accept the compiler's optional Ed25519 `--signing-key` output.
 
 ## Canary deployment
 
@@ -100,4 +121,10 @@ iot_extensions:
     baseline_blocks_per_min: 5
 ```
 
-The device restores its previous policy partition if its block count exceeds **five times** the configured per-minute baseline for **three consecutive minutes** in that window. It reports a persistent `CANARY_ROLLBACK` flag in signed heartbeats; the gateway does not initiate the rollback. The reported `policy_version` remains the highest accepted version as an anti-rollback watermark, not the active partition version after rollback. The flag remains until a newer signed policy installs, so operators should investigate the active device policy before interpreting the Fleet version count as successful enforcement.
+The device restores its previous policy if its block count exceeds **five times** the per-minute baseline for **three consecutive minutes** in that window. The device decides this; the gateway does not start a rollback.
+
+After a rollback:
+
+- Signed heartbeats carry a persistent `CANARY_ROLLBACK` flag until a newer signed policy installs.
+- The reported `policy_version` stays at the highest accepted version (the anti-rollback watermark), not the version now active.
+- So check the flag and the device's active policy before you read the Fleet version count as policy adoption.

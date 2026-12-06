@@ -44,10 +44,9 @@ import (
 //     to the address it looked up before is denied until it looks it up
 //     again. A hook that is not retried (OpenCode's plugin event as it
 //     opens) or a harness that quits leaves no request after it.
-//   - OpenShell let a hook connect to the ingress, but no authenticated
-//     request (hook, OTLP or notify) followed within hookAttemptGrace: the
-//     ingress does not answer, or the sandbox token never reached the hook.
-//     A connection OpenShell closed on a policy reload counts as an attempt.
+//   - OpenShell saw a POST to the harness's hook route but no hook
+//     authenticated within hookAttemptGrace. A TCP connection to the
+//     shared ingress alone could be telemetry or a probe.
 //   - The harness called its model for HookReachWindow without a single
 //     hook request reaching DefenseClaw. Only the harness's own model calls
 //     count (harnessModelCall): its start-up and onboarding traffic (update
@@ -67,7 +66,7 @@ const (
 	// the harness's prompt or tool hooks around its first model turn, so
 	// the window only absorbs a slow turn.
 	DefaultHookReachWindow = 30 * time.Second
-	// hookAttemptGrace is how long an ingress connection OpenShell reported
+	// hookAttemptGrace is how long an ingress hook request OpenShell reported
 	// may go without an authenticated request.
 	hookAttemptGrace = 15 * time.Second
 	// reloadMappingWindow is how long after OpenShell reloads a sandbox's
@@ -94,11 +93,11 @@ const (
 // Guarded by Manager.mu.
 type hookReach struct {
 	// firstWork is the session's first model call of the harness;
-	// firstAttempt the first hook connection OpenShell reported, and
-	// lastAttempt the latest.
-	firstWork    time.Time
-	firstAttempt time.Time
-	lastAttempt  time.Time
+	// firstHookPost is the first POST OpenShell saw to its hook route.
+	// lastAttempt is the latest such POST or explicit ingress refusal.
+	firstWork     time.Time
+	firstHookPost time.Time
+	lastAttempt   time.Time
 	// modelConns says, for each host:port the session connected to under
 	// a provider rule or on the host alias, whether the harness made the
 	// last connection OpenShell allowed there: the layer-7 records on it,
@@ -159,7 +158,7 @@ const (
 // explains (reloadMappingLocked) is neither a refusal nor an attempt. A
 // record from before the session (replayed after a watch resumed) only
 // counts.
-func (m *Manager) observeHookConnection(ctx context.Context, b *liveSandbox, outcome hookConnection, at time.Time) {
+func (m *Manager) observeHookConnection(ctx context.Context, b *liveSandbox, outcome hookConnection, at time.Time, hookPost bool) {
 	now := m.now()
 	m.mu.Lock()
 	current := b.sessionOn() && !at.Before(b.started)
@@ -170,13 +169,15 @@ func (m *Manager) observeHookConnection(ctx context.Context, b *liveSandbox, out
 	if outcome == hookConnReloadCut && current {
 		b.reach.reloaded = now
 	}
-	if current && b.reach.firstAttempt.IsZero() {
-		b.reach.firstAttempt = now
-	}
-	if current {
-		b.reach.lastAttempt = now
-	}
 	refused := outcome == hookConnRefused
+	if current {
+		if hookPost && b.reach.firstHookPost.IsZero() {
+			b.reach.firstHookPost = now
+		}
+		if hookPost || refused || outcome == hookConnMappingDenied {
+			b.reach.lastAttempt = now
+		}
+	}
 	switch {
 	case refused:
 		b.hooks.ingressRefused++
@@ -255,11 +256,6 @@ func (m *Manager) unreachableLocked(b *liveSandbox, now time.Time) (reason strin
 	inSession := func(t time.Time) bool { return !t.IsZero() && !t.Before(b.started) }
 	reached := inSession(b.hooks.lastHook)
 	refused := inSession(b.hooks.lastIngressRefused) && (!reached || b.hooks.lastIngressRefused.After(b.hooks.lastHook))
-	// An authenticated OTLP or notify request proves the ingress answers
-	// and the sandbox token arrives: the connections OpenShell reported may
-	// be the harness's telemetry (the Codex TUI exports from its start and
-	// fires its first hooks only with the first prompt).
-	authenticated := inSession(b.hooks.lastOTLP) || inSession(b.hooks.lastNotify)
 	switch {
 	case refused && b.hooks.refusedByMapping:
 		return fmt.Sprintf("OpenShell denied the hooks' connections to the DefenseClaw ingress (%s:%d): its mapping of %s in the sandbox "+
@@ -271,12 +267,12 @@ func (m *Manager) unreachableLocked(b *liveSandbox, now time.Time) (reason strin
 			openshellHostAlias, m.opts.IngressPort), false
 	case reached:
 		return "", false
-	case !authenticated && !b.reach.firstAttempt.IsZero() && now.Sub(b.reach.firstAttempt) >= hookAttemptGrace:
-		return fmt.Sprintf("the hooks connect to the DefenseClaw ingress (port %d), but not one request authenticated: "+
-			"the ingress does not answer, or the sandbox token did not reach the hook", m.opts.IngressPort), false
-	case !b.reach.firstWork.IsZero() && now.Sub(b.reach.firstWork) >= m.opts.HookReachWindow:
-		// No hook was seen failing: none was refused, and a connection
-		// that never authenticated would have been reported above.
+	case !b.reach.firstHookPost.IsZero() && now.Sub(b.reach.firstHookPost) >= hookAttemptGrace:
+		return fmt.Sprintf("OpenShell saw a request to the hook endpoint (port %d), but no hook request authenticated: "+
+			"the ingress did not answer or the sandbox token was missing or rejected", m.opts.IngressPort), false
+	case b.reach.firstHookPost.IsZero() && !b.reach.firstWork.IsZero() && now.Sub(b.reach.firstWork) >= m.opts.HookReachWindow:
+		// No hook was seen failing. Keep a known pending hook POST in
+		// its own grace period before reporting it.
 		return fmt.Sprintf("the harness has been calling its model for %s without a single hook request reaching DefenseClaw",
 			now.Sub(b.reach.firstWork).Round(time.Second)), true
 	}

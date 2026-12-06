@@ -1406,6 +1406,26 @@ def routing_pricing_show(as_json: bool) -> None:
                 f" out {p.get('output_per_mtok')}"
                 + (f"  cache read {p['cache_read_per_mtok']}" if p.get("cache_read_per_mtok") is not None else "")
             )
+            tier = p.get("long_context")
+            if isinstance(tier, dict):
+                threshold = tier.get("above_input_tokens")
+                tokens = f"{threshold:,}" if isinstance(threshold, int) else str(threshold)
+                optional = "".join(
+                    f"  {label} {tier[key]}"
+                    for label, key in (
+                        ("cache read", "cache_read_per_mtok"),
+                        ("cache write", "cache_write_per_mtok"),
+                        ("reasoning", "reasoning_per_mtok"),
+                    )
+                    if tier.get(key) is not None
+                )
+                click.echo(
+                    f"    Long context (>{tokens} input tokens): in {tier.get('input_per_mtok')}"
+                    f"  out {tier.get('output_per_mtok')}{optional}"
+                )
+
+
+routing_pricing.add_command(routing_pricing_show, "list")
 
 
 def _next_version(current: str, today: _dt.date | None = None) -> str:
@@ -1434,7 +1454,7 @@ def routing_pricing_set(
     cache_write: float | None,
     reasoning: float | None,
 ) -> None:
-    """Add or change one model's prices (bumps the table version)."""
+    """Add or change base prices, keeping any long-context tier (bumps the table version)."""
     _refuse_on_managed(["observability.pricing"])
     provider, sep, model = target.partition("/")
     if not sep or not provider or not model:
@@ -1453,11 +1473,13 @@ def routing_pricing_set(
     ):
         if value is not None:
             entry[key] = value
-    models = [
-        p
-        for p in _list(pricing.get("models"))
-        if not (isinstance(p, dict) and p.get("provider") == provider and p.get("model") == model)
-    ]
+    models = []
+    for row in _list(pricing.get("models")):
+        if isinstance(row, dict) and row.get("provider") == provider and row.get("model") == model:
+            if "long_context" in row:
+                entry["long_context"] = row["long_context"]
+        else:
+            models.append(row)
     models.append(entry)
     _write(
         app,

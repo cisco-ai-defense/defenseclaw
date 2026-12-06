@@ -7,12 +7,13 @@ keywords:
   - defenseclaw migrate
   - DefenseClaw update.source
   - DefenseClaw update.check
-  - DefenseClaw config_version 9 migration
-  - DefenseClaw 1.0 upgrade
+  - DefenseClaw upgrade to the latest release
   - renamed and removed connectors
 ---
 
-`defenseclaw upgrade` installs the latest release and keeps your configuration, audit data, device key and agent setup. 1.0.5 upgrades any 1.0 release. An upgrade from 0.8.8, 0.8.9 or 0.8.10 still runs, but it is a legacy path that is no longer supported; see [Upgrading from 0.x to 1.0](/docs/get-started/upgrade#upgrading-from-0x-to-10).
+`defenseclaw upgrade` installs the latest release and keeps your configuration, audit data, device key and agent setup. Any 1.0 release upgrades to the latest one.
+
+Still on a 0.x beta? Run the install command for your OS from the [Quickstart](/docs/get-started/quickstart#install). It moves your configuration to 1.0 and keeps your data, but starts a new audit history.
 
 ## Upgrade
 
@@ -25,9 +26,69 @@ The command downloads the latest release's installer (`install.sh` on macOS and 
 1. Downloads the release and checks every file. With `cosign` 2.0 or later installed, it also verifies the Sigstore signature and stops if that fails.
 2. Builds the new version next to the running one and checks that it starts and that your configuration can be migrated.
 3. Stops the gateway, keeps the current install in `~/.defenseclaw/previous`, swaps in the new version and runs `defenseclaw migrate`.
-4. Starts the gateway and waits for it to report healthy.
+4. Restarts the gateway if it was running and waits for it to report healthy. A stopped gateway stays stopped.
 
-An upgrade refreshes the installed hooks. Per-user hooks honor an explicitly saved outage mode; when it is unset, the default and permissive policies let a gateway outage run with a warning, and strict blocks it. A verified gateway that gives no final decision blocks. An answered or local failure blocks; restart running agents so they discard old hook and native telemetry settings already loaded in memory. 1.0.0–1.0.3 setup also saved `open` on its own for an observe-mode Cursor, and those releases did not record whether the user chose it. The upgrade keeps that saved `open`, so strict does not close it, and names it with the `defenseclaw config unset` command that lets the policy tier decide. Managed standalone hooks default closed and honor an administrator's explicit outage-only `open`; Secure Client keeps its managed fail mode.
+### Operator block and allow entries from audit.db
+
+For an install from a 0.x beta, the migration moves operator block and allow
+entries from the `actions` table of `audit.db` into `asset_policy` in
+`config.yaml`. Scanner entries remain in the audit journal. For example:
+
+| Row | Type | Name | State | Reason |
+| --- | --- | --- | --- | --- |
+| `r1` | skill | `acme-notes` (connector `claudecode`) | `install: block` | vendor not reviewed |
+| `r2` | skill | `acme-lint` | `install: allow` | reviewed by security |
+| `r3` | mcp | `acme-wiki` | `install: block` | sends data to an unknown host |
+| `r4` | skill | `scratch-tool` | `install: block`, `file: quarantine` | `auto-block: watch detected HIGH findings` |
+| `r5` | tool | `@claudecode/WebFetch` | `install: block` | no web fetch in CI |
+
+```yaml title="config.yaml (v9, excerpt)"
+asset_policy:
+  skill:
+    denied:
+      - name: acme-notes
+        connector: claudecode
+        reason: vendor not reviewed
+    allowed:
+      - name: acme-lint
+        reason: reviewed by security
+        source_path_contains: [/skills/acme-lint]
+  mcp:
+    denied:
+      - name: acme-wiki
+        reason: sends data to an unknown host
+  tool:
+    denied:
+      - name: WebFetch
+        connector: claudecode
+        reason: no web fetch in CI
+```
+
+- Row `r4` stays in `audit.db`. Its reason is one the scanners write, so it is
+  part of the audit journal. The scanner reasons are
+  `auto-block: watch detected <SEV> findings` (which may end with
+  ` (scanner=<name>)`, `: ` or `; `), `post-scan: <N> findings, max=<SEV>`,
+  `post-install scan: <N> findings, max=<SEV>`, `scan: <N> findings, max=<SEV>`
+  and `scan clean or within policy`, plus reasons beginning
+  `scanner failure (fail-closed): `, `quarantine failed: ` or `link removed: `.
+  Any other reason is moved, even if it begins with `auto-block`.
+- A moved row loses its `install` field after `config.yaml` is committed. A
+  row left with no state is deleted; a failed migration leaves the row in
+  `audit.db` so the operator's choice is not lost.
+- An allow entry keeps its recorded source path. A block entry matches by
+  name. Tool names recorded as `@<connector>/<tool>` become a connector and a
+  name. On a managed computer, administrator policy takes precedence and
+  local action rows are not moved.
+
+### What an upgrade changes in your hooks
+
+An upgrade refreshes the installed hooks. Restart running agents afterwards so they drop old hook and native telemetry settings already loaded in memory.
+
+- Per-user hooks honor an explicitly saved outage mode. When it is unset, the default and permissive policies let a gateway outage run with a warning, and strict blocks it.
+- A verified gateway that gives no final decision blocks, except an ordinary per-user Claude Code or Codex tool call in `open` mode ([Fail modes](/docs/reference/fail-modes#per-user-installs)). An answered or local failure blocks.
+- Managed standalone hooks default closed and honor an administrator's explicit outage-only `open`.
+
+### Agent calls during the upgrade
 
 While an install or upgrade of your account runs, DefenseClaw refuses every agent call that gets no answer from the gateway. The window lasts as long as the installer holds its install lock (`.install.lock` in `~/.defenseclaw`); in practice it is the time the gateway is stopped for the swap. It holds in every policy tier, with a saved `open` too: an install or upgrade is not a gateway outage, so the default policy's warning-and-run does not apply to a call that gets no answer. The strict policy tier also refuses calls the running gateway could answer. The agent shows this message (`tool call` reads `prompt`, `tool result` or `request` for other events):
 
@@ -35,21 +96,19 @@ While an install or upgrade of your account runs, DefenseClaw refuses every agen
 DefenseClaw blocked this tool call: DefenseClaw is being installed or upgraded for this account, and its gateway starts again when that is done. Try again in a moment; if the installer has stopped, run the installer again to finish or undo the interrupted install.
 ```
 
-For a few seconds while the installer swaps the hooks, a hook from the release you upgrade from (1.0.4 or earlier) can show its own generic text instead, for example that the gateway is unreachable, that a gateway cold start failed, or that you should run `defenseclaw-gateway restart`. That text comes from the older release and cannot change; you do not need to restart anything, wait for the installer to finish and retry. How long the window lasts depends on the machine. The installer waits up to 3 minutes for a slow gateway start, and the window ends when the installer exits, also if it fails. Calls the gateway answers before the stop or after the start are not affected. Retry the step after the installer prints `Installed DefenseClaw`, or check with `defenseclaw-gateway status`. If the installer was killed, its lock counts only while the process that made it still runs; once that process is gone, calls follow the normal outage rule again, and you run the installer again to finish or undo the change.
+For a few seconds while the installer swaps the hooks, a hook from the release you upgrade from can show its own generic text instead, for example that the gateway is unreachable, that a gateway cold start failed, or that you should run `defenseclaw-gateway restart`. That text comes from the older release and cannot change; you do not need to restart anything, wait for the installer to finish and retry.
 
-An upgrade from 1.0.3 or an earlier 1.0 release prints this line once, after `Upgraded from`, when your configuration saves no hook fail mode for an active connector and its policy tier now lets a gateway outage run:
+How long the window lasts depends on the machine. The installer waits up to 3 minutes for a slow gateway start, and the window ends when the installer exits, also if it fails. Calls the gateway answers before the stop or after the start are not affected. Retry the step after the installer prints `Installed DefenseClaw`, or check with `defenseclaw-gateway status`. If the installer was killed, its lock counts only while the process that made it still runs; once that process is gone, calls follow the normal outage rule again, and you run the installer again to finish or undo the change.
 
-```text
-Gateway outages now let calls run with a warning (the default and permissive policies). Run `defenseclaw guardrail fail-mode closed` to keep blocking them.
-```
-
-Releases before 1.0.4 blocked those calls. The line is not printed when a fail mode is saved (globally or for a connector), in the strict tier, or on a managed install. How the saved mode and the policy tier combine is in [Fail modes](/docs/reference/fail-modes).
+How the saved outage mode and the policy tier combine is in [Fail modes](/docs/reference/fail-modes).
 
 When sandboxes are on (`sandbox.enabled: true`) and your OpenShell gateway runs a release older than 0.1.6, the upgrade also prints, after `Upgraded from`, why no sandbox runs and the fix. `defenseclaw doctor` fails its **Gateway** check until OpenShell is upgraded:
 
 ```text
 Sandboxes: OpenShell 0.1.3 runs no DefenseClaw sandbox: OpenShell 0.1.6 or later is required; upgrade OpenShell to 0.1.9 in place. Until then DefenseClaw starts no sandbox and `defenseclaw doctor` fails its Gateway check. Stop running sandboxes first, then run: defenseclaw sandbox setup --install
 ```
+
+### Close your agents first
 
 End every running agent session before upgrading. Quit OpenCode and Amp
 processes completely, then start a new agent process after the installer
@@ -62,7 +121,7 @@ allow tool calls if the gateway is stopped, even after the installer replaces
 the plugin on disk. Keep those agents closed until the gateway is healthy.
 Managed installs keep the fail mode the administrator set.
 
-If a step fails, the installer puts the previous version back, restarts it and keeps the failed attempt's data in `~/.defenseclaw/.failed-<time>` (on Linux and macOS without its Python environment, which the release rebuilds). Every run writes a log to `~/.defenseclaw/logs/`. On Windows the installer continues in a new PowerShell window so the running command can release its files.
+If a step fails, the installer puts the previous version back, restarts its gateway if it was running and keeps the failed attempt's data in `~/.defenseclaw/.failed-<time>` (on Linux and macOS without its Python environment, which the release rebuilds). Every run writes a log to `~/.defenseclaw/logs/`. On Windows the installer continues in a new PowerShell window so the running command can release its files.
 
 | Command | What it does |
 | --- | --- |
@@ -72,11 +131,11 @@ If a step fails, the installer puts the previous version back, restarts it and k
 | `defenseclaw rollback` | Put back the install that the last upgrade replaced. Run it again to roll forward. |
 | `defenseclaw migrate --check` | List pending config migrations. Exit 0: can be applied. 1: cannot. 2: the config is from a newer release. |
 
-To go back to an earlier release, use `defenseclaw rollback` or `defenseclaw upgrade --version X.Y.Z`. Running an older release's installer (`install.sh` or `install.ps1` of that release) directly over a newer install is not a supported downgrade: the older installer does not know the hook entries the newer release wrote. On Windows it adds its own Claude Code hook beside them: until the repair below, Claude Code tool calls fail in the older release's hook (`unknown flag: --connector`), and `defenseclaw doctor` reports two DefenseClaw PreToolUse handlers. If that happened, run the newer release's install command again, then go back with one of the two commands above.
+### Going back to an earlier release
 
-An older release refuses settings it does not have, so `defenseclaw upgrade --version` to an older release first sets them aside in `~/.defenseclaw/config-set-aside.json` and says which ones; `defenseclaw migrate` of a release that has them puts them back (the installer runs it). Going back to 1.0.9 from 1.0.10 this covers the new keys, also those inside a routing model or a profile (they go back only onto the model or profile of the same name), a `routing.decisions` entry with a `connector`, `api_family` or `request` condition (set aside whole and put back in its place), and routing itself when it uses the `rules` or `systemone` classifier: 1.0.9 would need Docker for its only classifier, so routing is switched off for it and switched back on later.
+To go back, run `defenseclaw rollback`: it puts back the previous install, the one the last upgrade replaced. Running an older release's installer (`install.sh` or `install.ps1` of that release) directly over a newer install is not a supported downgrade: the older installer does not know the hook entries the newer release wrote. On Windows it adds its own Claude Code hook beside them: until the repair below, Claude Code tool calls fail in the older release's hook (`unknown flag: --connector`), and `defenseclaw doctor` reports two DefenseClaw PreToolUse handlers. If that happened, run the newer release's install command again, then run `defenseclaw rollback`.
 
-Going from 1.0.4 straight to 1.0.2 on macOS or Linux, with either command or with the 1.0.2 installer, leaves a hook helper that 1.0.2 cannot use, so every agent hook call prints an error. See [`defenseclaw_api_listener_foreign: command not found` after going back to 1.0.2](#defenseclaw_api_listener_foreign-command-not-found-after-going-back-to-102-macos-and-linux). From 1.0.5 on, going back to 1.0.2 is clean.
+An older release refuses settings it does not have, so `defenseclaw upgrade --version` to an older release first sets them aside in `~/.defenseclaw/config-set-aside.json` and says which ones; `defenseclaw migrate` of a release that has them puts them back (the installer runs it).
 
 If the `defenseclaw` command does not start, run the install command again. It repairs any install and keeps your data:
 
@@ -86,9 +145,18 @@ If the `defenseclaw` command does not start, run the install command again. It r
 A running OpenShell sandbox keeps running, but its hooks fail closed while the gateway is stopped (usually under a minute). Upgrade between sessions, or let the agent retry afterwards.
 </Callout>
 
-An upgrade from 1.0.3 or earlier refuses, and changes nothing, while that release's gateway runs a sandbox. Those sessions keep the network broker of the OpenShell release they started with, which DefenseClaw cannot contain. The installer names each one with the command that ends it: `defenseclaw sandbox stop NAME`, or `defenseclaw sandbox delete NAME` for a completed or failed MicroVM, which deletes its work. Save the work you need, end them, then run the upgrade again. When the gateway is not running the installer cannot ask it, so end your sandboxes before you upgrade.
+Save the work in your sandboxes before you upgrade. An upgrade from 1.0.3 or earlier refuses, and changes nothing, while that release's gateway runs a sandbox. Stop or delete each one first with `defenseclaw sandbox stop NAME`, or `defenseclaw sandbox delete NAME`. When the gateway is not running the installer cannot ask it, so end your sandboxes before you upgrade.
 
-For a legacy MicroVM guest, save accessible work before upgrading. If it is ready afterward, keep the guest: run `defenseclaw sandbox stop NAME` and `defenseclaw sandbox start NAME`. See [Known limits](/docs/support-matrix#upgrade-and-policy-limits) for completed or failed guests and data-loss risks.
+For a legacy MicroVM guest, save accessible work before upgrading. If it is ready afterward, keep the guest: run `defenseclaw sandbox stop NAME` and `defenseclaw sandbox start NAME`. See [Known limits](/docs/known-limits#upgrade-and-policy-limits) for completed or failed guests and data-loss risks.
+
+### Check the upgrade
+
+```bash
+defenseclaw version
+defenseclaw doctor
+```
+
+`version` prints the release you now run, and `doctor` reports anything that needs a fix.
 
 ## Update notices
 
@@ -101,6 +169,8 @@ When a newer release exists, interactive commands and the TUI show one line: `De
 | `update.check` | `true` | Show the update notice. Also off with `DEFENSECLAW_NO_UPDATE_CHECK=1`. |
 | `update.channel` | `stable` | The release channel. `stable` is the only one. |
 | `update.source` | `https://github.com/cisco-ai-defense/defenseclaw` | Where release files come from. Set an `https://` base URL for a mirror. |
+
+`config.yaml` stores no value for `update.channel` or `update.source` until you set one, and `defenseclaw config get` shows the defaults above. An empty value means the same default.
 
 ```bash
 defenseclaw config set update.check false
@@ -118,39 +188,6 @@ The mirror must serve the paths GitHub serves: `releases/latest` (a redirect to 
 
 `update.source` changes only where files come from. The certificate identity that signed the official releases is built into DefenseClaw, so a mirror must serve the official signed `checksums.txt` and its bundle, and the machine needs `cosign` 2.0 or later. Without it, the upgrade stops before it runs anything. `update.source` must be an `https://` URL: `defenseclaw config set` refuses an `http://` one and asks for an `https://` URL. `DEFENSECLAW_REPO` is the deprecated alias and takes a GitHub `owner/name` or an `https://` URL, with the same refusal for anything else; `update.source` wins when both are set. A first install has no `config.yaml`, so use `DEFENSECLAW_REPO` for the installer there ([Installer](/docs/reference/setup-commands)).
 
-## Upgrading from 0.x to 1.0
-
-1.x replaces the 0.x upgrade system. Every path below keeps your configuration and data. The 0.8.10 release is the bridge: a 0.8.8, 0.8.9 or 0.8.10 install finds the 1.x release through its own `defenseclaw upgrade`. This is a legacy path that is no longer supported. On Windows, the 0.8.10 Claude Code hook can let tool calls run without a check while the upgrade runs, and the upgrade does not check that every hook an agent registered was replaced: end every agent session before you upgrade from 0.8.x and start new ones afterwards.
-
-### Which command to run
-
-| Installed | Run |
-| --- | --- |
-| 0.8.8, 0.8.9 or 0.8.10 on macOS or Linux | `defenseclaw upgrade --yes` |
-| 0.8.7 or older on macOS or Linux | The `install.sh` command on [Install](/docs/get-started/download) |
-| Any 0.x version on Windows | The `install.ps1` command on [Install](/docs/get-started/download) |
-| The 0.8.x macOS app | Download `DefenseClawMac-<version>-macos-arm64.dmg` from the latest release once; later updates use the app's Update button |
-
-`defenseclaw upgrade` on 0.8.7 or older, and on Windows, stops with a message such as `missing release-provenance.json; refusing before services are stopped`. Nothing was changed; use the install command.
-
-### What changes
-
-- **`config.yaml` becomes the only place your policy lives** (`config_version: 9`). Under the derived admission gate, LOW and INFO skill findings now allow. With a judge, the skill scanner defaults to `quiet`; `warn` findings enter the review queue.
-- **Audit retention** (`observability.local.retention_days`) defaults to 7 days; 0.8.x used 90. Restore it with `defenseclaw config set observability.local.retention_days 90`.
-- **A new audit history starts.** The first time 1.x opens the audit database it deletes the audit events, scan results and findings 0.x recorded (a one-time privacy cutover: 0.x history can hold unredacted content). The installer says so before it upgrades. Configuration, inventory and connector setup are kept. The 0.x database stays in `~/.defenseclaw/previous/data/audit.db`, and `defenseclaw rollback` brings it back. The next upgrade moves it to `~/.defenseclaw/backups/audit-history-<version>-<time>`; remove that folder when you no longer need it. After `defenseclaw rollback`, the next upgrade likewise moves the data written while the rolled-back release ran to `~/.defenseclaw/backups/rolled-back-<version>-<time>`. A later rollback never restores either folder; remove them when you no longer need them.
-- **A damaged 0.8.x audit database** (SQLite "Rowid N out of order") is rebuilt in place. One that cannot be rebuilt is kept as `audit.db.corrupt-<time>`, and `defenseclaw doctor` lists it. Work on a copy of the main file with its `-wal`, `-shm` and `-journal` files; never repair the archive itself.
-- **Existing MCP servers keep running.** At its first start the gateway records a baseline for each one (one scan; findings raise alerts) instead of admitting it again. A server the scanner cannot start shows `scan failed` in `defenseclaw mcp list` and is not blocked. A server on a block list stays blocked. See [MCP servers that can no longer be scanned](/docs/reference/migrate-v9).
-- **Installs older than 0.8.5** get the schema-v8 observability conversion first, and an installed local observability bundle is refreshed.
-- **Shared hosts:** `defenseclaw-gateway start` and `restart` in 0.8.4 and older stop every gateway process the account may signal. Do not run them with `sudo` on a shared host. 0.8.5 and later stop only their own.
-
-### Windows: moving from the Setup package
-
-Run the `install.ps1` command. The installer imports a 0.8.x `DefenseClawSetup-x64.exe` installation: it stops its gateway, removes its program folder, sign-in entry, Add/Remove Programs entry and `PATH` entry, keeps your configuration and data in `%USERPROFILE%\.defenseclaw`, and keeps the old program files in `%USERPROFILE%\.defenseclaw\previous\legacy-setup`. Connector hooks are rewritten to the new paths when the gateway starts. The `/repair`, `/uninstall` and `DELETEUSERDATA=1` options of the old Setup do not apply.
-
-The installer's summary says the audit history 0.8.10 recorded is not carried over and names the copy under `previous\data\audit.db`.
-
-To check an old `DefenseClawSetup-x64.exe`, compare its SHA-256 (`Get-FileHash -Algorithm SHA256`) with its entry in that release's `checksums.txt`, after verifying the signature of `checksums.txt`. The 0.8.x Setup files are not Authenticode-signed, so their own `/verify` always fails; that does not mean the file changed.
-
 ## Rollback
 
 ```bash
@@ -164,36 +201,28 @@ A previous install that never ran `defenseclaw init` has no configuration, and w
 - If the gateway is running, rollback must start the previous gateway, which refuses with `no config.yaml exists yet`. Rollback then undoes itself and exits 1; the current install stays, with its gateway. The installer also says the previous install's files are in `~/.defenseclaw/previous/data` and to fix the cause and run rollback again. There is nothing to fix there: stay on the current install, or stop the gateway with `defenseclaw-gateway stop` and roll back as below.
 - If the gateway is stopped, rollback completes and exits 0, and the previous install runs with no `config.yaml`. Run `defenseclaw init` to set it up, or run `defenseclaw rollback` again to roll forward to your current install and its configuration.
 
-- Between releases from 1.0.1 on, rollback also carries your sandbox setup: sandbox records, hook bindings and harness images. A release before 1.0.1 cannot take over that setup.
+- Rollback also carries your sandbox setup: sandbox records, hook bindings and harness images.
+- Rollback does not downgrade OpenShell. If the older release cannot open the OpenShell database that a newer OpenShell migrated, `defenseclaw status` and `defenseclaw doctor` say so. To start the older OpenShell, stop your sandboxes and move `~/.local/state/openshell/gateway/openshell.db` (with the `-wal` and `-shm` files beside it) to another folder. OpenShell then starts on a new database and no longer lists your sandboxes. Pull your sandbox work back first.
 - After rolling forward again, a retained sandbox can still run the older release's supervisor even when the restored gateway is healthy. If `sandbox connect NAME` says `legacy sandbox running`, save accessible work first (`defenseclaw sandbox pull NAME --apply` for a copy, or `--branch` or `--patch-out FILE`) and confirm the project, branch or patch file contains it, then run `defenseclaw sandbox stop NAME`, `defenseclaw sandbox start NAME` and `defenseclaw sandbox connect NAME`. A MicroVM stop requests a disk sync; if the sync fails, changes since its last successful sync may be lost. Keep the gateway running until you have saved work you need.
 - Each install shows only its own audit events. Read the other install's with `~/.defenseclaw/previous/bin/defenseclaw-gateway audit export --db ~/.defenseclaw/previous/data/audit.db`.
-- Rollback restarts the restored gateway if the current gateway is running or the saved install records that it was running, and waits up to 3 minutes. If both were stopped, the restored gateway stays stopped; start it with `defenseclaw-gateway start` when you are ready to resume agent work. This also applies when rolling back to 0.8.x and rolling forward again. If a required restart does not start or, on Windows, cannot be proven, rollback exits `1` and the installer undoes the rollback. On Windows that exit code is the installer's: from a desktop terminal, `defenseclaw rollback` exits `0` once the installer window has opened its log (it waits up to 450 seconds, and exits `1` when the installer ends before it opens a log or is still running without one after the wait), so read the result in that window or its log (`%USERPROFILE%\.defenseclaw\logs\install-<time>.log`), then check `defenseclaw --version` and `defenseclaw doctor`. On Windows, it tries to restart and prove the install it started from. If recovery remains pending, the installer keeps the lifecycle record and install lock. On Windows, when recovery is unfinished, the gateway is down and a hooks directory exists, the installer tries to close installed hooks. If hook closure succeeds, they block tool calls until the gateway runs again. If the gateway is running or no hooks directory exists, the installer does not force hooks closed. If the installer warns that hooks could not be closed, they follow the configured outage fail mode, so a hook configured open may allow tool calls. Stop agent activity, fix the reported cause and run the recovery command the installer prints. Then retry `defenseclaw rollback`.
+- Rollback restarts the restored gateway if the current gateway is running or the saved install records that it was running, and waits up to 3 minutes. If both were stopped, the restored gateway stays stopped; start it with `defenseclaw-gateway start` when you are ready to resume agent work.
+- If a required restart does not start or, on Windows, cannot be proven, rollback exits `1` and the installer undoes the rollback. On Windows, it tries to restart and prove the install it started from. If recovery remains pending, the installer keeps the lifecycle record and install lock.
+- On Windows that exit code is the installer's: from a desktop terminal, `defenseclaw rollback` exits `0` once the installer window has opened its log (it waits up to 450 seconds, and exits `1` when the installer ends before it opens a log or is still running without one after the wait). Read the result in that window or its log (`%USERPROFILE%\.defenseclaw\logs\install-<time>.log`), then check `defenseclaw --version` and `defenseclaw doctor`.
+- On Windows, when recovery is unfinished, the gateway is down and a hooks directory exists, the installer tries to close installed hooks. If hook closure succeeds, they block tool calls until the gateway runs again. If the gateway is running or no hooks directory exists, the installer does not force hooks closed. If the installer warns that hooks could not be closed, they follow the configured outage fail mode, so a hook configured open may allow tool calls. Stop agent activity, fix the reported cause and run the recovery command the installer prints. Then retry `defenseclaw rollback`.
 - On Linux and macOS, an incomplete restore leaves an unfinished snapshot or rollback hold; run the same install command again to put the previous install back. The installer does not force hooks closed during that pending recovery. Existing hooks that run while the gateway stays down follow their configured outage mode: in `closed` they block calls they receive, and in `open` they may allow them. Stop agent activity until recovery finishes.
 - If undoing the rollback also fails, either installer can report the rollback target installed with its gateway down and agent hooks not guarded. Windows then attempts the hook closure above if its conditions are met. Stop agent activity and follow the recovery command the installer prints.
 - If an upgrade or rollback is interrupted, run the same command again. The installer first restores the install it was replacing.
-- Rolling back to 0.8.x, and the Windows 0.8.7-0.8.10 Setup case, are covered in [Roll back to 0.8.x](/docs/get-started/upgrade#roll-back-to-08x).
 - Running the installer again for the build you have is a repair: it keeps the rollback copy you have. Installing another build of the same version, such as the next release candidate, works like an upgrade: the installer says before the swap that it keeps the installed build in `~/.defenseclaw/previous`, and rollback returns to that build.
-- On Windows, `defenseclaw rollback` to a release that checks the Codex program it set up (1.0.4 and later) is refused before anything changes when Codex was updated after DefenseClaw set it up, or is no longer where it was. The refusal names Codex and the file, then says: `DefenseClaw <version> does not start with an agent program it did not set up, so the rollback would stop half-way. Nothing was changed. Put that version back and run 'defenseclaw rollback' again, or stay on DefenseClaw <current>`. A rollback to 1.0.0-1.0.3 or 0.8.10 completes with a warning instead: that release starts without Codex hooks until you run `defenseclaw setup codex` after the rollback.
+- On Windows, `defenseclaw rollback` is refused before anything changes when Codex was updated after DefenseClaw set it up, or is no longer where it was. The refusal names Codex and the file, then says: `DefenseClaw <version> does not start with an agent program it did not set up, so the rollback would stop half-way. Nothing was changed. Put that version back and run 'defenseclaw rollback' again, or stay on DefenseClaw <current>`.
 - On Windows, when the previous install's folder belongs to another account and cannot be removed or set aside, the new rollback copy is kept in `.failed-kept-previous-<time>-new` (or the older one in `.failed-kept-previous-<time>`). The summary then replaces `Undo with: defenseclaw rollback` with the steps to undo: an administrator removes `previous`, you rename the kept folder to `previous`, then run `defenseclaw rollback`. Remove the kept folder when you no longer need it.
 - Before it runs the saved installer, rollback checks it against the SHA-256 the install recorded in `~/.defenseclaw/receipts/installer.sha256`. If the installer was changed after the install, rollback stops and changes nothing. `defenseclaw upgrade --version <your version> --yes` saves a verified copy again.
 
-### Roll back to 0.8.x
+### Managed computers and agent hooks
 
 On a managed Linux or macOS computer with bundle trust anchors, a rollback must
 also meet the confirmed bundle's `min_product_version`. See [Roll
 back](/docs/enterprise/lifecycle#roll-back) and the [release floor
-limits](/docs/enterprise/lifecycle#release-floor-limits), including
-packages older than 1.0.4 and Windows Setup.
-
-`defenseclaw rollback` restores the version 8 `config.yaml` saved when the upgrade started, with `data.json` and the block and allow entries in `audit.db`. Policy edits you made after the upgrade stay in `~/.defenseclaw/previous` and return when you roll forward. 0.8.x has no rollback command. To return to 1.x, run the command the rollback prints, or run the install command again:
-
-```bash
-bash ~/.defenseclaw/previous/installer/install.sh --rollback
-```
-
-A 0.8.x release you install yourself, without `defenseclaw rollback`, refuses a version 9 file (`Configuration schema v8 is required`); [Going back to 0.8.x](/docs/reference/migrate-v9) lists the manual steps.
-
-A Windows 0.8.7-0.8.10 Setup install cannot be restored by `defenseclaw rollback`; it refuses and changes nothing. Run `defenseclaw uninstall`, download that release's `DefenseClawSetup-x64.exe` and run it in your desktop session. Your data from before the upgrade is in `%USERPROFILE%\.defenseclaw\previous`.
+limits](/docs/enterprise/lifecycle/reference#release-floor-limits).
 
 Agent hook entries live in each agent's own settings, so the swap does not restore them. Before it restores the older install, the rollback has the current gateway rewrite every hook entry the older release would not recognise, so that release's `defenseclaw uninstall` still removes it. The settings file from before the change is kept in `~/.defenseclaw/previous/data/backups/claudecode-settings.before-rollback.json`. If the rewrite fails, the rollback still completes and warns; remove those entries from the agent's settings by hand.
 
@@ -204,22 +233,14 @@ Agent hook entries live in each agent's own settings, so the swap does not resto
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Done, or nothing to do |
-| `1` | A step failed; the installer restores the previous install |
+| `1` | A step failed. During an upgrade the installer then restores the previous install |
 | `2` | The configuration was written by a newer DefenseClaw than this one |
 
-### Config migration
-
-The step from `config_version: 8` to `9` moves the decisions 0.8.x kept outside `config.yaml` into it: admission and thresholds from `policies/rego/data.json`, the `skill_actions`, `mcp_actions` and `plugin_actions` keys, `rule_pack_dir`, the scanner switches, and your skill, MCP server and plugin block and allow entries from `audit.db`. It keeps `config.yaml.v8.bak`, renames `data.json` to `data.json.migrated-v9`, and writes `migration-v9.json` with every value it moved and every conflict it settled. An unmodified install moves one value. `defenseclaw doctor` shows a **Config migration** row until you run `defenseclaw config migrate --ack`. Preview with `defenseclaw config migrate --dry-run`. Until the file is migrated, the gateway reads a version 8 file as if it were migrated, in memory only.
-
-[Migrate config.yaml from v8 to v9](/docs/reference/migrate-v9) shows before and after for every key and covers going back. On a managed standalone host, the [lifecycle](/docs/enterprise/lifecycle) migrates the administrator config.
-
-Block and allow entries keep applying across an upgrade, but `config.yaml` records no time for them: `tool list` shows UPDATED as `-` for every entry there, before and after an upgrade, and an entry moved from 0.8.x `audit.db` does not keep its 0.8.x time.
-
-One built-in policy is retired: 0.8.x listed the host-firewall template `firewall-deny-default` as a policy. 1.0 has three named policies, `default`, `strict` and `permissive`; `policy list` no longer shows the template and `policy activate` refuses it.
+Block and allow entries keep applying across an upgrade, but `config.yaml` records no time for them: `tool list` shows UPDATED as `-` for every entry there, before and after an upgrade.
 
 ### Shipped policy files
 
-Every upgrade brings the Rego modules in `~/.defenseclaw/policies/rego` (`admission.rego`, `guardrail.rego`) to the new release. The previous copies go to `~/.defenseclaw/backups/rego-<time>/`. A module you edited is replaced too, and the upgrade names it; re-apply your change from the backup, or keep your own rules in a file of another name. An unmodified module the release no longer ships, such as the 0.8 `sandbox.rego`, moves to the same backup. Unedited guardrail rule packs in `~/.defenseclaw/policies/guardrail` are updated the same way; an edited pack is kept.
+Every upgrade brings the Rego modules in `~/.defenseclaw/policies/rego` (`admission.rego`, `guardrail.rego`) to the new release. The previous copies go to `~/.defenseclaw/backups/rego-<time>/`. A module you edited is replaced too, and the upgrade names it; re-apply your change from the backup, or keep your own rules in a file of another name. An unmodified module the release no longer ships moves to the same backup. The guardrail rule packs in `~/.defenseclaw/policies/guardrail` are updated file by file: a file you did not edit follows the release (the previous copies go to `~/.defenseclaw/backups/guardrail-profiles-<time>/`), a file you edited is kept and the upgrade names it, and a pack folder you moved aside is put back. A kept file does not get the rule changes of the release; to use the release's copy, move the file out of the pack folder and run `defenseclaw migrate`. `defenseclaw guardrail list-packs` and `defenseclaw doctor` show a seeded pack whose files differ from the release's.
 
 `defenseclaw init` writes a missing module, updates an unedited one and keeps an edited one. A `policy_dir` outside `~/.defenseclaw` is left alone; the upgrade lists the modules there that differ. A `policy_dir` written as `~/<folder>` is saved as an absolute path.
 
@@ -227,7 +248,7 @@ Every upgrade brings the Rego modules in `~/.defenseclaw/policies/rego` (`admiss
 
 Fixes for installer messages and failed upgrades on macOS, Linux and Windows.
 
-- [Known limits](/docs/support-matrix): Claude Code's typed shell, Codex, Copilot CLI, Antigravity, the local Splunk bridge, managed Linux and macOS scans, scanners on macOS, Linux sign-out, identity, upgrade and policy limits, agent messages that are not from DefenseClaw, and sandboxes.
+- [Known limits](/docs/known-limits): Claude Code's typed shell, Codex, Copilot CLI, Antigravity, the local Splunk bridge, managed Linux and macOS scans, scanners on macOS, Linux sign-out, identity, upgrade and policy limits, agent messages that are not from DefenseClaw, and sandboxes.
 
 ### `defenseclaw: command not found`
 
@@ -241,13 +262,13 @@ Fixes for installer messages and failed upgrades on macOS, Linux and Windows.
 
 **Cause.** The platform is unsupported: an Intel Mac, Windows on ARM64 or x86. Rosetta and x64 emulation do not change that.
 
-**Fix.** Use a supported computer ([Install](/docs/get-started/download)).
+**Fix.** Use a supported computer ([Install](/docs/get-started/quickstart)).
 
 **Check.** The installer's message names the unsupported architecture.
 
 ### Installer exit code 3
 
-**Cause.** DefenseClaw is installed, but a connector refused to start, usually because the agent updated. The installer says `A connector needs attention before it is guarded again (see the gateway output above)`.
+**Cause.** DefenseClaw is installed, but a connector refused to start, usually because the agent updated. The installer says `A connector needs attention before it is guarded again (see the gateway output above)`. It also exits 3 when you asked for OpenClaw and it is not installed: install OpenClaw, then run `defenseclaw setup openclaw`.
 
 **Fix.** `defenseclaw doctor`, then the next step on the failing row.
 
@@ -343,21 +364,6 @@ If the command prints `is still running and has not opened its log after 450 sec
 
 **Check.** `defenseclaw migrate --check` exits 0.
 
-### `defenseclaw_api_listener_foreign: command not found` after going back to 1.0.2 (macOS and Linux)
-
-**Cause.** You went from 1.0.4 straight to 1.0.2. 1.0.2 keeps the newer hook helper `~/.defenseclaw/hooks/_hardening.sh` that 1.0.4 wrote, and that helper lacks a function the 1.0.2 hooks call. Each agent hook call then prints `~/.defenseclaw/hooks/<agent>-hook.sh: line <n>: defenseclaw_api_listener_foreign: command not found`. The gateway still checks the call.
-
-**Fix.** On 1.0.2, remove the helper and restart the gateway, which writes 1.0.2's own:
-
-```bash
-rm ~/.defenseclaw/hooks/_hardening.sh
-defenseclaw-gateway restart
-```
-
-Or go from 1.0.4 to 1.0.5 first, then back to 1.0.2: the 1.0.5 helper keeps that function.
-
-**Check.** The next agent tool call prints no `command not found` line.
-
 ### `The running gateway did not stop`
 
 **Cause.** The old gateway ignored the stop. Nothing was changed.
@@ -365,14 +371,6 @@ Or go from 1.0.4 to 1.0.5 first, then back to 1.0.2: the 1.0.5 helper keeps that
 **Fix.** `defenseclaw-gateway stop`, then run the upgrade again.
 
 **Check.** The upgrade completes.
-
-### `missing release-provenance.json; refusing before services are stopped`
-
-**Cause.** `defenseclaw upgrade` cannot upgrade 0.8.7 or older, or any 0.x on Windows.
-
-**Fix.** Run the install command from [Install](/docs/get-started/download). See [Upgrading from 0.x to 1.0](/docs/get-started/upgrade#upgrading-from-0x-to-10).
-
-**Check.** `defenseclaw --version` shows the new version.
 
 ### An upgrade failed
 
@@ -384,14 +382,13 @@ Or go from 1.0.4 to 1.0.5 first, then back to 1.0.2: the 1.0.5 helper keeps that
 
 ## Renamed and removed connectors
 
-Windsurf became [Devin](/docs/connectors/devin), and Gemini CLI, OpenHands and OmniGent were removed. The upgrade handles Windsurf for you, and removes what DefenseClaw wrote for OpenHands and OmniGent: DefenseClaw no longer guards them.
+This applies if you used Windsurf, Gemini CLI, OpenHands or OmniGent with an older 1.0 release.
 
-This applies if you used Windsurf, Gemini CLI, OpenHands or OmniGent before 1.0.5.
-
-- **Windsurf is now Devin.** The upgrade moves your `windsurf` settings to the [`devin` connector](/docs/connectors/devin) and replaces the old hooks. You do nothing.
-- **Gemini CLI was removed.** Use [Antigravity](/docs/connectors/antigravity). Remove DefenseClaw's hooks from Gemini CLI's settings once.
-- **OpenHands and OmniGent are no longer supported.** 1.0.4 removed their setup, and 1.0.5 also removes what an older DefenseClaw wrote for them: DefenseClaw no longer guards either agent and never blocks it. The `config_version` 9 migration drops their entries from `config.yaml`, including a telemetry destination whose every route selected only these connectors (`defenseclaw migrate` saves that), and records them in `migration-v9.json`. On the first gateway start after the upgrade, during `defenseclaw upgrade` and the installers, and in `defenseclaw uninstall`, DefenseClaw removes only what it wrote, by identity: its hooks in OpenHands' `hooks.json` (`~/.openhands/hooks.json` or a workspace `.openhands/hooks.json`; every hook whose command runs `openhands-hook.sh`, a copy or hard link of DefenseClaw's hook script, or `defenseclaw-hook --connector openhands`), `defenseclaw_omnigent_policy` in OmniGent's `policy_modules` and every policy that calls it (in `~/.omnigent/config.yaml` or the file `OMNIGENT_CONFIG` or `OMNIGENT_CONFIG_HOME` selects), its line in `defenseclaw_omnigent.pth`, its hook script or policy module in `~/.defenseclaw/hooks` (including the stub 1.0.4 wrote there), its tokens, `.hookcfg.<connector>`, its setup receipts in `~/.defenseclaw/connector_backups/<connector>` and its entry in the hook contract lock. Your own hooks, policies and import-path lines stay, and so does any other connector's file. None of these steps fails an upgrade, repair, ensure or uninstall. They print one line, `OpenHands/OmniGent support was removed in 1.0.5; DefenseClaw no longer guards it.`, and `defenseclaw status` and `defenseclaw doctor` show it as one information row (never a failure) while something is left that DefenseClaw could not remove, such as a `hooks.json` it cannot parse or an edited policy module 1.0.4 saved in `connector_backups`, each with the step to remove it by hand. `defenseclaw uninstall --all` moves anything left in `connector_backups/<connector>` to `~/.defenseclaw-removed-connector-backups/<connector>` before it removes the data folder. That folder is your copy and no uninstall deletes it; every later `defenseclaw uninstall` lists the folders still there under a heading, each with the command that deletes it. If a link stands where that folder should be, the uninstall says so and does not follow it. Restart OmniGent after the upgrade if it was running: a process that loaded the old policy module keeps it until then. A rollback to a release before 1.0.5 puts back the OpenHands `hooks.json` entries and OmniGent settings the teardown changed, as long as each file is still what the teardown left; the originals are kept in `removed_connectors_rollback.json` in the data folder. Managed installs have no rollback and record nothing. A `config.yaml` that still lists either agent prints one note per command that names the file and says they are ignored. The upgrade accepts a `config.yaml` that still lists them next to another connector. If OpenHands or OmniGent is the only connector it lists, the upgrade stops before it changes anything, because the new gateway would have no connector to start: with the DefenseClaw you have now, run `defenseclaw setup remove openhands --yes --force` (or `omnigent`), or set up another connector, then upgrade again.
-
+| Old connector | Now | What you do |
+| --- | --- | --- |
+| Windsurf | Renamed [Devin](/docs/connectors/devin) | Nothing. The upgrade moves your `windsurf` settings to the `devin` connector and replaces the old hooks. |
+| Gemini CLI | Removed | Use [Antigravity](/docs/connectors/antigravity). Remove DefenseClaw's hooks from Gemini CLI's settings once (steps below). |
+| OpenHands, OmniGent | No longer supported | Nothing, unless one of them is your only connector (below). The upgrade removes what DefenseClaw wrote for them. |
 
 <Accordions type="multiple">
 
@@ -404,7 +401,7 @@ Windsurf was renamed Devin Desktop (Cognition). The [`devin` connector](/docs/co
 - It deletes `~/.defenseclaw/hooks/windsurf-hook.sh` (and `windsurf-hook.ps1`) and `~/.defenseclaw/connector_backups/windsurf/`.
 - It installs the Devin hooks in `~/.config/devin/config.json` (Windows: `%APPDATA%\devin\config.json`).
 - On a managed Windows computer, DefenseClaw also keeps its Devin entry in the pre-rename machine folder `C:\ProgramData\Windsurf` when that file exists, next to `C:\ProgramData\Devin`. The uninstall decides each folder on its own: a link an administrator made at one of them is kept and named, and DefenseClaw's entry in the other is still removed.
-- Releases 1.0.5 to 1.0.8 also wrote a refusal for the legacy Cascade agent into the pre-rename machine hooks file (`/etc/windsurf/hooks.json`, `/Library/Application Support/Windsurf/hooks.json` or `C:\ProgramData\Windsurf\hooks.json`), which current Devin Local also imports. 1.0.9 writes nothing there, and `enterprise policy ensure` removes only those entries; `verify` reports one that is left. Set the `devincascade` ownership to `verify_only` to report without editing.
+- On a managed computer, `enterprise policy ensure` removes the refusal older releases wrote for the legacy Cascade agent into the pre-rename machine hooks file (`/etc/windsurf/hooks.json`, `/Library/Application Support/Windsurf/hooks.json` or `C:\ProgramData\Windsurf\hooks.json`), and `verify` reports one that is left. Set the `devincascade` ownership to `verify_only` to report without editing.
 - The gateway log records one line that starts with `Windsurf is now Devin Desktop:` and names what moved, for example `Windsurf is now Devin Desktop: moved connector "windsurf" to "devin" in <settings> of <config path>`.
 
 Devin Desktop builds before 3.9.19 still run the legacy Cascade agent without DefenseClaw hooks. To confirm, run `defenseclaw doctor`, check that the Devin hook row passes, then open a new Devin tab or session.
@@ -441,4 +438,22 @@ If `config.yaml` still names `geminicli`, the gateway refuses to start and its e
 
 </Accordion>
 
+<Accordion title="OpenHands and OmniGent: what the upgrade removes" id="openhands-and-omnigent">
+
+DefenseClaw no longer guards either agent and never blocks it.
+
+- The upgrade, the installers and `defenseclaw uninstall` remove only what DefenseClaw wrote, by identity: its hooks in OpenHands' `hooks.json`, `defenseclaw_omnigent_policy` in OmniGent's policies and its `.pth` line, its hook scripts, tokens, setup receipts and hook-contract entries. Your own hooks, policies and import-path lines stay, and so does any other connector's file.
+- `defenseclaw migrate` drops their entries from `config.yaml`, including a telemetry destination whose every route selected only these connectors.
+- None of these steps fails an upgrade, repair, ensure or uninstall. They print one line, `OpenHands/OmniGent support was removed in 1.0.5; DefenseClaw no longer guards it.`, and `defenseclaw status` and `defenseclaw doctor` show it as one information row (never a failure) while something is left that DefenseClaw could not remove, each with the step to remove it by hand.
+- `defenseclaw uninstall --all` moves anything left in `connector_backups/<connector>` to `~/.defenseclaw-removed-connector-backups/<connector>` before it removes the data folder. That folder is your copy and no uninstall deletes it; every later uninstall lists it with the command that deletes it.
+- Restart OmniGent after the upgrade if it was running: a process that loaded the old policy module keeps it until then.
+- If OpenHands or OmniGent is the only connector it lists, the upgrade stops before it changes anything, because the new gateway would have no connector to start. With the DefenseClaw you have now, run `defenseclaw setup remove openhands --yes --force` (or `omnigent`), or set up another connector, then upgrade again.
+
+</Accordion>
+
 </Accordions>
+
+## Next
+
+- [Connectors](/docs/connectors): add or change an agent.
+- [Support matrix](/docs/support-matrix): what runs where in this release.

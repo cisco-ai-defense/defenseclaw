@@ -1657,6 +1657,12 @@ const windowsHolderAuditMaxRejects = 5
 // postWindowsHolderAudit sends the row to the managed gateway's audit route
 // with the administrator token, to the gateway service's own socket only.
 func postWindowsHolderAudit(row windowsHolderAuditRow) error {
+	return postWindowsManagedAuditEvent(row.event())
+}
+
+// postWindowsManagedAuditEvent sends one guardian audit event to the managed
+// gateway; an HTTP status other than 200 is a windowsHolderAuditRefusal.
+func postWindowsManagedAuditEvent(event audit.Event) error {
 	base, token, managedHost, err := windowsManagedLaunchAuditEndpoint()
 	if err != nil {
 		return err
@@ -1664,7 +1670,7 @@ func postWindowsHolderAudit(row windowsHolderAuditRow) error {
 	if !managedHost || token == "" {
 		return errors.New("managed gateway audit endpoint is unavailable")
 	}
-	body, err := json.Marshal(row.event())
+	body, err := json.Marshal(event)
 	if err != nil {
 		return err
 	}

@@ -72,10 +72,16 @@ MAX_RUN_PATTERN_CHARS = 16_000
 # unrecorded tests ran 1.58x. 1.5x covers a runner that slow, or about
 # 250 s of new tests in one shard. The pad covers the race binary's start.
 # The cap keeps a shard and the slowest measured job set-up (377 s: checkout,
-# Go cache, plugin build, race compile) inside the 20-minute job.
+# Go cache, plugin build, race compile) inside the 20-minute job. The floor
+# is the -timeout of a shard that plans less: the -timeout is there to catch
+# a hang with Go's goroutine dump, not to time a shard. A tight floor (240 s)
+# failed shards whose plan was short only because new tests weighed the
+# 0.24 s of "*" until a refresh recorded them (Linux gateway shards on #1493,
+# 34 jobs over 712c31be08..69b5dae9ce, CI-FAST2 MEASURE): 600 s leaves a
+# shard of about 250 s room for about 350 s of tests no timing knows yet.
 TIMEOUT_HEADROOM = 1.5
 TIMEOUT_PAD_SECONDS = 60
-TIMEOUT_FLOOR_SECONDS = 240
+TIMEOUT_FLOOR_SECONDS = 600
 TIMEOUT_CAP_SECONDS = 720
 # Test mode with several --timings: a test the first file that records the
 # package does not name weighs a later file's time for it when that time is

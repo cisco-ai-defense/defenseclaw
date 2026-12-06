@@ -202,7 +202,9 @@ func TestLoopVariableOrderLinksAndDelimiters(t *testing.T) {
 		{"comment-file-link", `for u in $USER; do ` + fileBody + `; done # ` + fileReading, true},
 		{"comment-redirect-link", `for u in $USER; do ` + redirectBody + `; done # ` + redirectReading, true},
 		{"comment-directory-link", `for u in $USER; do ` + dirBody + `; done # ` + dirReading, true},
-		{"trailing-delimiter-ordinary-directory", `echo aliasdir | while IFS=r read -r d; do sed -i s/a/b/ ` + home + `/$d/config.yaml; done`, false},
+		// bash's read drops the trailing r (aliasdi, an ordinary name); zsh
+		// keeps it, and aliasdir is the state folder (rel-1-0-10:GAP-2460).
+		{"trailing-delimiter-directory-link-in-zsh", `echo aliasdir | while IFS=r read -r d; do sed -i s/a/b/ ` + home + `/$d/config.yaml; done`, true},
 		{"second-delimiter-keeps-file-link", `echo statealias | while IFS=s read -r f; do sed -i s/a/b/ ` + home + `/$f; done`, true},
 		{"trailing-delimiter-ordinary-file", `echo statealiax | while IFS=x read -r f; do sed -i s/a/b/ ` + home + `/$f; done`, false},
 		{"empty-delimiter-directory-link", `echo aliasdir | while IFS= read -r d; do sed -i s/a/b/ ` + home + `/$d/config.yaml; done`, true},

@@ -64,6 +64,7 @@ import stat
 import subprocess
 import sys
 import uuid
+from collections.abc import Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -1519,17 +1520,94 @@ def hermes_profile_entry_name(name: str) -> bool:
     return True
 
 
-def hermes_profile_unsupported_reason(config_path: str | None = None) -> str:
-    """Return why a selected Hermes home is outside the single-profile contract."""
+HERMES_PROFILE_MAX = 64
+"""The most Hermes named profiles DefenseClaw guards (Go hermesProfileMax)."""
 
+
+def hermes_profile_id(name: str) -> bool:
+    """Return whether ``name`` is a canonical Hermes profile id a configuration
+    may select (Go config.HermesProfileID): the Hermes id pattern, lowercase,
+    no trailing newline, never ``default``."""
+    return (
+        isinstance(name, str)
+        and name == name.lower()
+        and not name.endswith("\n")
+        and hermes_profile_entry_name(name)
+    )
+
+
+def hermes_selected_profiles(config_file: str | None = None) -> dict[str, str]:
+    """Return ``connectors.hermes.profiles`` of DefenseClaw's config.yaml as
+    ``{profile id: mode}`` (mode ``""`` inherits). Unreadable or absent is
+    ``{}``, the default-profile connector."""
+    try:
+        import yaml
+
+        if config_file is None:
+            from defenseclaw.config import config_path
+
+            config_file = str(config_path())
+        with open(config_file, encoding="utf-8") as stream:
+            raw = yaml.safe_load(stream) or {}
+    except Exception:  # noqa: BLE001 - a selection that cannot be read is none
+        return {}
+    connectors = raw.get("connectors") if isinstance(raw, dict) else None
+    hermes = connectors.get("hermes") if isinstance(connectors, dict) else None
+    profiles = hermes.get("profiles") if isinstance(hermes, dict) else None
+    if not isinstance(profiles, dict):
+        return {}
+    out: dict[str, str] = {}
+    for name, entry in profiles.items():
+        if hermes_profile_id(str(name)):
+            mode = entry.get("mode") if isinstance(entry, dict) else ""
+            out[str(name)] = str(mode or "").strip().lower()
+    return out
+
+
+def hermes_profile_config_paths(config_path: str, selected: Iterable[str]) -> list[str]:
+    """The config.yaml of each selected named profile under the root config."""
+    profiles_dir = os.path.join(os.path.dirname(os.path.abspath(config_path)), "profiles")
+    return [os.path.join(profiles_dir, name, "config.yaml") for name in sorted(selected)]
+
+
+def hermes_profile_unsupported_reason(
+    config_path: str | None = None, selected: Iterable[str] | None = None
+) -> str:
+    """Return why the Hermes home is outside what the connector covers.
+
+    With no ``selected`` profiles this is the single-profile contract: any
+    named profile Hermes can run is refused. With a selection it mirrors Go
+    validateHermesProfiles: every named profile must be selected, every
+    selected one a real directory under profiles/, on Linux or macOS, with
+    HERMES_HOME unset or the default root. The Hermes release floor and the
+    managed refusal are checked by the gateway, which knows them.
+    """
+
+    chosen = sorted(set(selected or ()))
     target = os.path.abspath(config_path or hermes_config_path())
     home = os.path.dirname(target)
     if os.path.basename(os.path.dirname(home)).casefold() == "profiles":
         return (
             "Hermes named profiles are unsupported by the single-HERMES_HOME "
             "connector; point HERMES_HOME at the default profile (run "
-            "'hermes profile use default') and retry"
+            "'hermes profile use default') and retry (select named profiles "
+            "with 'defenseclaw setup hermes --profile NAME')"
         )
+    if chosen:
+        bad = [name for name in chosen if not hermes_profile_id(name)]
+        if bad:
+            return f"{bad[0]!r} is not a Hermes profile id"
+        if os.name == "nt":
+            return (
+                "Hermes named profiles are not supported on Windows yet; run "
+                "'defenseclaw setup hermes --no-profiles'"
+            )
+        default_root = os.path.join(os.path.expanduser("~"), ".hermes")
+        if os.path.normcase(os.path.realpath(home)) != os.path.normcase(os.path.realpath(default_root)):
+            return (
+                "Hermes named profiles are supported only in the default Hermes "
+                f"root (~/.hermes), and HERMES_HOME names {home}; unset HERMES_HOME and retry"
+            )
 
     active_profile = os.path.join(home, "active_profile")
     try:
@@ -1539,11 +1617,17 @@ def hermes_profile_unsupported_reason(config_path: str | None = None) -> str:
         descriptor = open_regular_file_no_follow(active_profile)
         with os.fdopen(descriptor, encoding="utf-8") as handle:
             profile = handle.read(4097).strip()
-        if profile and profile.casefold() != "default":
+        if profile and profile.casefold() != "default" and profile not in chosen:
+            if not chosen:
+                return (
+                    f"Hermes active named profile {profile!r} is unsupported by the "
+                    "single-HERMES_HOME connector; switch back with "
+                    "'hermes profile use default' and retry"
+                )
             return (
-                f"Hermes active named profile {profile!r} is unsupported by the "
-                "single-HERMES_HOME connector; switch back with "
-                "'hermes profile use default' and retry"
+                f"Hermes active named profile {profile!r} is not selected; select it "
+                f"with 'defenseclaw setup hermes --profile {profile}' or switch back "
+                "with 'hermes profile use default' and retry"
             )
     except FileNotFoundError:
         pass
@@ -1559,23 +1643,59 @@ def hermes_profile_unsupported_reason(config_path: str | None = None) -> str:
         return f"Hermes profiles directory cannot be safely inspected: {exc}"
     if len(entries) > _HERMES_PROFILE_ENTRY_LIMIT:
         return "Hermes profiles directory exceeds the bounded inspection limit"
+    found: dict[str, str] = {}
+    profiles = 0
     for entry in entries:
         if not hermes_profile_entry_name(entry.name):
             continue
         try:
-            if entry.is_dir(follow_symlinks=False) or entry.is_symlink():
-                return (
-                    f"Hermes named profile {entry.name!r} is unsupported by the "
-                    f"single-HERMES_HOME connector; remove it with 'hermes profile "
-                    f"delete {entry.name}' (or move it out of {profiles_dir}) and retry"
-                )
+            is_dir = entry.is_dir(follow_symlinks=False)
+            is_link = entry.is_symlink()
         except OSError as exc:
             return f"Hermes profile entry cannot be safely inspected: {exc}"
+        if not (is_dir or is_link):
+            continue
+        profiles += 1
+        profile_id = entry.name.replace("\u0130", "i").lower().removesuffix("\n")
+        if not chosen:
+            return (
+                f"Hermes named profile {entry.name!r} is unsupported by the "
+                f"single-HERMES_HOME connector; select it with 'defenseclaw setup "
+                f"hermes --profile {profile_id}' (Preview), remove it with 'hermes profile "
+                f"delete {entry.name}' (or move it out of {profiles_dir}) and retry"
+            )
+        if profile_id not in chosen:
+            return (
+                f"Hermes named profile {entry.name!r} is not selected, and a multiplexed "
+                f"Hermes gateway would run it unguarded; select it with 'defenseclaw setup "
+                f"hermes --profile {profile_id}', or remove it with 'hermes profile delete "
+                f"{entry.name}', and retry"
+            )
+        if profile_id in found or entry.name != profile_id:
+            return (
+                f"Hermes named profile {profile_id!r} is ambiguous: two entries name it "
+                "on this file system; rename one with 'hermes profile rename' and retry"
+            )
+        if is_link:
+            return (
+                f"Hermes named profile {profile_id!r} is a symbolic link; DefenseClaw "
+                f"guards only a profile directory inside {profiles_dir}"
+            )
+        found[profile_id] = entry.name
+    if profiles > HERMES_PROFILE_MAX:
+        return f"Hermes home holds {profiles} named profiles; DefenseClaw guards at most {HERMES_PROFILE_MAX}"
+    for name in chosen:
+        if name not in found:
+            return (
+                f"Hermes named profile {name!r} is selected but "
+                f"{os.path.join(profiles_dir, name)} is not a profile directory; create it with "
+                f"'hermes profile create {name}', or deselect it, and retry"
+            )
 
     # gateway.multiplex_profiles is not checked: Hermes writes its default
     # (true) into config.yaml on its own, and a multiplexing gateway serves the
-    # default profile plus the named profiles under profiles/, refused above.
-    # With none, it serves only this HERMES_HOME (GAP-1844).
+    # default profile plus the named profiles under profiles/, every one of
+    # which is selected or refused above (GAP-1844).
     return ""
 
 

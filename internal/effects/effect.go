@@ -43,6 +43,11 @@ type Effect struct {
 	// program on the way prints only a count, a test or a digest (DET111
 	// GAP-1846: an own credential read raises only when its content flows).
 	Shown bool `json:"shown,omitempty"`
+	// IntoName is the name a copy lands under when its one bare destination
+	// may be a folder (dest_may_be_dir with a single literal source): the
+	// source's base name, which the call writes as DIR/IntoName when DIR is
+	// a folder on disk. Only the resolver step reads it.
+	IntoName string `json:"into_name,omitempty"`
 }
 
 // Target is what an effect acts on.
@@ -93,6 +98,11 @@ type Data struct {
 	// any transform). It is excluded from JSON so the harness never logs call
 	// content.
 	Text string `json:"-"`
+	// NoExec, on the code a shell reads from a pipe, marks
+	// a shell started with -n or -o noexec among its options (sh -n,
+	// bash -nv, bash -o noexec): it reads the code and runs none of it. It is
+	// the reading of that one shell, not of other commands of the call.
+	NoExec bool `json:"-"`
 }
 
 // Source is one producer of an effect's data (review R6). Effect is a 1-based

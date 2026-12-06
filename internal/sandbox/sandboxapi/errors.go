@@ -110,6 +110,18 @@ const UnavailableSetupChanging = "your organization changed how sandboxes run on
 // while the organization has turned sandboxes off (sandbox.enabled false).
 const OrganizationOffReason = "sandboxes are turned off by your organization"
 
+// AccountBusyReason and ManagedSettingOffReason are ManagedStatus.Unavailable
+// in the JSON `sandbox status` prints while another account holds the
+// computer's gateway, or while sandboxes are off under a setting the
+// organization manages (the status of an older daemon): the field says why
+// sandboxes can't run for the caller and is "" only when they can
+// (rel-1-0-10:GAP-2110). A daemon never sends them; ManagedOff reads those
+// two cases from gateway_elsewhere and enabled.
+const (
+	AccountBusyReason       = "another account is using this computer's sandboxes right now"
+	ManagedSettingOffReason = "sandboxes are off on this computer, and your organization manages this setting"
+)
+
 // accountNotAllowedTail is shared by the two forms of the refusal an account
 // gets when its profile sets sandbox.allowed false: a sentence (what `sandbox
 // run` says) and a clause (the Sandboxes row of `sandbox status`).
@@ -177,6 +189,31 @@ func (st *Status) ManagedOff() ManagedOffKind {
 		return ManagedOffNone
 	}
 	return ManagedOffSetting
+}
+
+// ManagedAsOff is the managed object as it must read while ManagedOff closes
+// sandboxes for the account by decision (the organization's switch or the
+// account's profile): no install recovery step the account could take, and
+// for the profile its refusal in Unavailable, not the install text the daemon
+// found first. The object then names the reason that holds, and Unavailable
+// is never "" (which means sandboxes can run). Otherwise it is st.Managed
+// itself. The daemon's status and `sandbox status --output json` both read
+// it, so the daemon, the CLI and the TUI agree (rel-1-0-10:GAP-2109,
+// GAP-2068).
+func (st *Status) ManagedAsOff() *ManagedStatus {
+	if st == nil || st.Managed == nil {
+		return nil
+	}
+	kind := st.ManagedOff()
+	if kind != ManagedOffOrganization && kind != ManagedOffProfile {
+		return st.Managed
+	}
+	m := *st.Managed
+	if kind == ManagedOffProfile {
+		m.Unavailable = AccountNotAllowedReason
+	}
+	m.Recovery = ""
+	return &m
 }
 
 // OrganizationOffMessage is what the caller is told while the organization

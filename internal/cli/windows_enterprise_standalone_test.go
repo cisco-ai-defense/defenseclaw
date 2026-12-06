@@ -4609,3 +4609,42 @@ func TestWindowsEnterpriseUninstallNamesAKeptLinkOnceWithItsFix(t *testing.T) {
 		t.Fatalf("a kept folder beside the link was dropped: %+v", result.Warnings)
 	}
 }
+
+// rel-1-0-10 GAP-2416: step lines are kept wherever they fall, so the
+// minutes a compliant ensure spends between native calls can be placed. A
+// run with more steps than the limit keeps its last ones (a slow last
+// stretch is where the time went); the ordinary window still keeps its last
+// 12 lines.
+func TestWindowsEnterprisePhaseLinesKeepSteps(t *testing.T) {
+	var stderr strings.Builder
+	for i := 0; i < 30; i++ {
+		fmt.Fprintf(&stderr, "DC_LIFECYCLE_PHASE: 2026-11-01T00:00:%02dZ step: deployment check: s%d\n", i, i)
+		fmt.Fprintf(&stderr, "DC_LIFECYCLE_PHASE: 2026-11-01T00:00:%02dZ native process wait %d\n", i, i)
+	}
+	lines := windowsEnterprisePhaseLines([]byte(stderr.String()))
+	if len(lines) != windowsEnterpriseStepPhaseLimit+12 {
+		t.Fatalf("got %d lines, want %d steps and 12 ordinary lines: %q", len(lines), windowsEnterpriseStepPhaseLimit, lines)
+	}
+	if lines[0] != "DC_LIFECYCLE_PHASE: 2026-11-01T00:00:06Z step: deployment check: s6" ||
+		lines[windowsEnterpriseStepPhaseLimit-1] != "DC_LIFECYCLE_PHASE: 2026-11-01T00:00:29Z step: deployment check: s29" ||
+		lines[windowsEnterpriseStepPhaseLimit] != "DC_LIFECYCLE_PHASE: 2026-11-01T00:00:18Z native process wait 18" {
+		t.Fatalf("steps or the ordinary window changed: %q", lines)
+	}
+	if windowsEnterpriseStepPhaseLine("step: without a timestamp") || !windowsEnterpriseStepPhaseLine("2026-11-01T00:00:00Z step: x") {
+		t.Fatal("step detection reads the stage after the timestamp")
+	}
+}
+
+// The deployment check marks each of its steps, so the lifecycle log places
+// a slow one (GAP-2416).
+func TestWindowsEnterpriseDeploymentCheckMarksItsSteps(t *testing.T) {
+	module, err := os.ReadFile(filepath.Join("..", "..", "packaging", "windows", "DefenseClawEnterprise.psm1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range []string{"metadata", "manifest adoption", "access lists", "installed artifacts", "services", "installed config", "guardian readiness"} {
+		if !strings.Contains(string(module), "Write-DefenseClawLifecyclePhase -Stage 'step: deployment check: "+stage+"'") {
+			t.Fatalf("the deployment check does not mark its %s step", stage)
+		}
+	}
+}

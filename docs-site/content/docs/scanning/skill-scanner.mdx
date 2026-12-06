@@ -1,6 +1,6 @@
 ---
 title: Skill scanner
-description: Scan connector skills on demand and whenever one is installed or changed. DefenseClaw wraps cisco-ai-skill-scanner with the recommended quiet policy and an LLM judge, and writes its verdicts into the same admission policy as the watcher.
+description: Scan connector skills on demand and on every install or change with cisco-ai-skill-scanner and an LLM judge, with verdicts written to the admission policy.
 keywords:
   - DefenseClaw skill scanner
   - cisco-ai-skill-scanner
@@ -16,22 +16,30 @@ keywords:
 
 Scan a skill before you trust it, and bring back one the scanner quarantined.
 
-Every scanner setting lives in `config.yaml` under `scanners.skill_scanner`. DefenseClaw builds each scan from those keys and nothing else. What a severity does is set under `admission:` (see [Admission](/docs/policies/admission)). The MCP scanner has its own page: [MCP scanner](/docs/scanning/mcp-scanner).
+Scanner settings live in `config.yaml` under `scanners.skill_scanner`. What a severity does is set under `admission:` ([Admission](/docs/scanning/admission)). The judge, a local judge, versions and repair are shared with the MCP scanner on [Scanner settings](/docs/scanning/scanner-settings).
 
 ## What it scans
 
-The wrapper at [`cli/defenseclaw/scanner/skill.py`](https://github.com/cisco-ai-defense/defenseclaw/blob/main/cli/defenseclaw/scanner/skill.py) accepts four target shapes — all **positional** except `--path`. URL fetches in particular take the URL itself as the positional target (no `--remote` involved). The `--remote` flag does exist, but for a different scenario: it forwards the scan request to a sidecar API for a skill installed on a remote host.
+`defenseclaw skill scan` takes one of four targets:
 
-- **Local skill name** (`my-skill`) — resolves through configured connector skill directories. On a multi-connector install, a bare name checks matching connector copies; pass `--connector <name>` to force one connector's skill source.
-- **`--path <dir>`** — scan a directory you specify, useful inside a skill repo's pre-commit hook.
-- **`https://...`** — fetch a remote skill bundle into a temp dir, scan, then clean up. The downloaded bytes never touch your skill directory.
-- **`clawhub://skill`** — same fetch-to-temp flow. DefenseClaw downloads the latest `openclaw` package from the public npm registry and scans `skills/<skill>/` from it. It does not use your configured registry sources. An `@version` suffix is refused before the download because this source cannot select that revision. The name is a single segment: a slash, as in `clawhub://author/skill`, is refused with `invalid clawhub URI` before anything is fetched. The scanner inspects the package with bounded work and extracts only the requested skill under the usual member, file and byte limits. To scan a particular revision or configured registry source, obtain that exact skill from the intended source and run `defenseclaw skill scan --path <reviewed-skill-directory>`.
+| Target | Example | What happens |
+| --- | --- | --- |
+| Installed skill name | `my-skill` | Resolved through the configured connectors' skill folders. With several connectors, a bare name checks every matching copy; `--connector <name>` picks one. Skills a connector's vendor bundles with the agent are listed but not scanned or blocked; `skill scan NAME --connector <name>` says so. |
+| A folder | `--path ~/code/my-skill` | Scans that folder, for example in a skill repository's pre-commit hook. |
+| An archive URL | `https://...` | Downloaded to a temporary folder, scanned, then removed. It never touches your skill folders. |
+| ClawHub | `clawhub://skill` | Scans `skills/<skill>/` from the latest `openclaw` package on the public npm registry. It does not use your registry sources. |
 
-For each skill it runs:
+`--all` scans every skill of every configured connector. `--remote` sends the scan to a sidecar API, for a skill installed on a remote host.
 
-1. Static checks — prompt injection in `SKILL.md`, malicious shell and Python invocations, untrusted bundled binaries and policy violations (the `Scanner coverage (skill)` row of `defenseclaw doctor` lists them).
-2. The **LLM judge**, which reads the skill the way an agent would and confirms or discards what the rules flagged. It uses DefenseClaw's top-level `llm:` settings. The upstream scanner routes by the LiteLLM-shaped `provider/model` string, so Anthropic, OpenAI, Bedrock, Gemini, Vertex AI, Azure, Groq, Mistral, DeepSeek, OpenRouter, Ollama, vLLM, and other LiteLLM-supported providers work without special-casing.
-3. A consolidated `ScanResult` with severity and findings. DefenseClaw then applies the gate (below) to turn the top severity into a verdict.
+A `clawhub://` name is one segment: `@version` and `clawhub://author/skill` are refused before anything is fetched. To scan another revision, get that exact skill and run `defenseclaw skill scan --path <folder>`.
+
+Each scan runs:
+
+1. Static checks: prompt injection in `SKILL.md`, dangerous shell and Python calls, untrusted bundled binaries and policy violations. The `Scanner coverage (skill)` row of `defenseclaw doctor` lists them.
+2. The LLM judge, which reads the skill the way an agent would and confirms or discards what the rules flagged.
+3. The gate, which turns the top severity into a verdict ([Gate and review queue](#gate-and-review-queue)).
+
+On top of the scanner, the watcher and `skill scan` apply the connector's guardrail rule pack to the skill's text files. Python files are matched as raw source, comments and docstrings included, so an example key in a docstring is a finding. Move the example out of the skill, or accept the skill with `skill allow` after review.
 
 ## Recommended setup
 
@@ -47,18 +55,20 @@ These are the defaults. Your one job is to give the scanner a judge (`defensecla
 | Meta-analyzer | off (it costs recall) | `enable_meta: false` |
 | VirusTotal, AI Defense, OSV | off | `analyzers.*.enabled: false` |
 
-The `quiet` preset is the one with the fewest false positives, and it is meant to run with the judge. The scanner's own [recommended settings page](https://cisco-ai-defense.github.io/docs/skill-scanner/recommended-settings) has the benchmark numbers behind these choices.
+The `quiet` preset has the fewest false positives and is meant to run with the judge. The scanner's [recommended settings page](https://cisco-ai-defense.github.io/docs/skill-scanner/recommended-settings) has the benchmark numbers.
 
 ## One-shot scan
 
 ### Before you start
 
-These `defenseclaw skill` steps are for a per-user installation. On managed Linux and macOS, the standard user's `defenseclaw` launcher refuses `skill` ([Managed command availability](/docs/enterprise/managed-commands)), so an administrator scans the skill with the managed gateway: `sudo /opt/defenseclaw/bin/defenseclaw-gateway scan skill /path/to/skill` on Linux or `sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway scan skill /path/to/skill` on macOS, for a folder outside home folders (and, on Linux, temporary folders; see [Known limits](/docs/support-matrix#managed-linux-and-macos-scans)), and sets any allow rule in the admin config. On managed Windows, use the administrator's `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' scan skill FOLDER` command from an elevated PowerShell prompt for a folder outside user profiles. An administrator scan outside the watcher never blocks or quarantines the skill. It prints the preset (`preset: quiet`), the highest severity (for example `verdict: INFO (1 findings)`), the findings, and a `policy:` line with what install admission would decide for the skill, as the per-user scan does: `policy: rejected - the policy would refuse this skill at install (...)` for a skill the policy refuses (a CRITICAL one with the default policy), `policy: accepted - the policy would admit this skill at install (...)` for one it admits (an INFO-only one). The scan's audit row carries that decision, as an install-time scan's row does: `verdict=block` for a skill the policy refuses, `verdict=clean` for one it admits, `verdict=warn` for one it admits with a warning.
+- A per-user install. On a managed computer, see [Managed computers](#managed-computers).
+- A judge: `defenseclaw setup llm` and `defenseclaw keys set DEFENSECLAW_LLM_KEY`. Without one the scan runs the static rules only and `defenseclaw doctor` warns:
 
-`defenseclaw-gateway scan code` needs to read the whole folder. A directory it cannot list or a file it cannot read, including a macOS privacy-protected folder, makes the scan incomplete: it prints `code scan incomplete: part of <folder> could not be read, so nothing was reported as clean`, exits 1 and reports nothing.
+  ```text
+    [WARN] Scanner settings  —  the skill-scanner LLM judge is off; Add an LLM judge ('defenseclaw setup llm') or the local vLLM option
+  ```
 
-- A judge makes the scan accurate: `defenseclaw setup llm` and `defenseclaw keys set DEFENSECLAW_LLM_KEY`. Without one the scan runs the static rules only and `defenseclaw doctor` warns.
-- Python 3.11 or newer. See [Versions, platforms and availability](#versions-platforms-and-availability).
+- Python 3.11 to 3.13, which every installer ships ([Versions and platforms](/docs/scanning/scanner-settings#versions-and-platforms)).
 
 ### Steps
 
@@ -83,7 +93,7 @@ These `defenseclaw skill` steps are for a per-user installation. On managed Linu
      …
    ```
 
-   `judge off` shows because no judge is configured, so the scan ran the static rules only. With a judge, the line reads `judge on`; `--no-use-llm` turns the judge off for one run. A folder that no connector loads reads `would refuse this skill at install`. For an installed skill the line adds that the copy already on disk stays loaded until you act, and `Block it` names the skill's `--connector`. `defenseclaw skill scan --all` scans every skill of every configured connector.
+   `judge off` shows because no judge is configured, so the scan ran the static rules only. With a judge, the line reads `judge on`; `--no-use-llm` turns the judge off for one run. For an installed skill, the policy line adds that the copy on disk stays loaded until you act.
 
 2. Read the verdict.
 
@@ -93,24 +103,62 @@ These `defenseclaw skill` steps are for a per-user installation. On managed Linu
    | `warning` | Installed and queued for review. See `defenseclaw alerts`. |
    | `rejected` | The policy refuses it. The watcher quarantines the files. |
 
-3. Check the install watcher. It runs inside the gateway, is on by default, and scans new or changed skills in watched folders. A skill stays in place while it is scanned and moves to quarantine on a block-list match, a failed scan or a blocking verdict.
+3. Check the install watcher, which scans new and changed skills on its own ([The install watcher](#continuous-protection-the-install-watcher)).
 
    ```bash
    defenseclaw skill list
    ```
 
-   A skill shows `pending` or `scanning` until its verdict. To record verdicts without acting on them, set `gateway.watcher.skill.take_action` to `false`. Denied names and scanner failures are still blocked.
+   A skill shows `pending` or `scanning` until its verdict.
+
+### Managed computers
+
+The standard user's `defenseclaw` launcher refuses `skill` on managed Linux and macOS ([Managed command availability](/docs/enterprise/managed-commands)). An administrator scans the skill instead, from a folder outside home folders, and sets any allow rule in the admin config.
+
+<Tabs items={['Linux', 'macOS', 'Windows']}>
+<Tab value="Linux">
+
+```bash
+sudo /opt/defenseclaw/bin/defenseclaw-gateway scan skill /path/to/skill
+```
+
+The folder must also be outside temporary folders ([Known limits](/docs/known-limits#managed-linux-and-macos-scans)).
+
+</Tab>
+<Tab value="macOS">
+
+```bash
+sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway scan skill /path/to/skill
+```
+
+</Tab>
+<Tab value="Windows">
+
+From an elevated PowerShell prompt, for a folder outside user profiles:
+
+```powershell
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' scan skill FOLDER
+```
+
+</Tab>
+</Tabs>
+
+An administrator scan outside the watcher never blocks or quarantines the skill. It prints the preset (`preset: quiet`), the highest severity (for example `verdict: INFO (1 findings)`), the findings, and a `policy:` line with what install admission would decide for the skill, as the per-user scan does:
+
+- `policy: rejected - the policy would refuse this skill at install (...)` for a skill the policy refuses (a CRITICAL one with the default policy).
+- `policy: accepted - the policy would admit this skill at install (...)` for one it admits (an INFO-only one).
+
+The scan's audit row carries that decision, as an install-time scan's row does: `verdict=block` for a skill the policy refuses, `verdict=clean` for one it admits, `verdict=warn` for one it admits with a warning.
+
+`defenseclaw-gateway scan code` must read the whole folder. A folder it cannot list or a file it cannot read, such as a macOS privacy-protected folder, prints `code scan incomplete: part of <folder> could not be read, so nothing was reported as clean`, exits 1 and reports nothing.
 
 ## Configure the scanner
 
-You can set every scanner key three ways: `defenseclaw config set` (one key, validated and applied at once), the `defenseclaw setup skill-scanner` wizard, or an edit to `config.yaml`. They all go through the same validator, and a change that does not validate is refused without touching the file.
+Set a key with `defenseclaw config set`, the wizard or an edit to `config.yaml` ([Change a setting](/docs/scanning/scanner-settings#change-a-setting)). Changes apply without a restart.
 
 ```bash
 defenseclaw config set scanners.skill_scanner.policy quiet
-defenseclaw config set scanners.skill_scanner.use_llm true
 defenseclaw config set scanners.skill_scanner.fail_on_severity HIGH
-defenseclaw config set scanners.skill_scanner.review_queue_min MEDIUM
-defenseclaw config set scanners.skill_scanner.enable_meta false
 defenseclaw config set scanners.skill_scanner.timeouts.scan_s 300
 ```
 
@@ -119,222 +167,95 @@ Set scanners.skill_scanner.fail_on_severity (config generation 7, sha256 aa620e6
 Effective policy digest: sha256:bdc6c32f73f85668d5bcbaa3886f33fd6fb60e0906813bf2765a415a2ddcf3d2
 ```
 
-The same settings, written out (every value shown is the default):
-
-```yaml title="~/.defenseclaw/config.yaml (excerpt)"
-scanners:
-  skill_scanner:
-    policy: quiet
-    use_llm: true
-    judge_source: inherit
-    fail_on_severity: HIGH
-    review_queue_min: MEDIUM
-    enable_meta: false
-    use_behavioral: false
-    use_trigger: false
-    llm_consensus_runs: 0
-    lenient: true
-    analyzers:
-      virustotal:
-        enabled: false
-        api_key_env: VIRUSTOTAL_API_KEY
-        upload_files: false
-      aidefense:
-        enabled: false
-      osv:
-        enabled: false
-    timeouts:
-      scan_s: 300
-```
-
 | Key | Default | What it does |
 | --- | --- | --- |
-| `policy` | `quiet` | The scan policy: `strict`, `balanced`, `permissive`, `low-noise`, `quiet` or `custom` (see [Custom policy](#custom-policy-by-digest)). |
+| `policy` | `quiet` | The scan policy: `strict`, `balanced`, `permissive`, `low-noise`, `quiet` or `custom` ([Custom policy](#custom-policy-by-digest)). |
 | `policy_file` | unset | `path` and `digest` of the custom policy. Only valid with `policy: custom`. |
-| `use_llm` | `true` | Run the LLM judge in scans the gateway starts. It only runs when a model and its key resolve. |
-| `judge_source` | `inherit` | `inherit` uses the top-level `llm:` block. `override` uses `scanners.skill_scanner.llm`. |
-| `llm` | empty | The scanner's own judge settings. It must be empty with `inherit` and needs a `model` with `override`. |
+| `use_llm` | `true` | Run the LLM judge in scans the gateway starts. It runs only when a model and its key resolve. |
+| `judge_source` | `inherit` | `inherit` uses the top-level `llm:` block; `override` uses `scanners.skill_scanner.llm` ([The judge](/docs/scanning/scanner-settings#the-judge)). |
+| `llm` | empty | The scanner's own judge. Empty with `inherit`; needs a `model` with `override`. |
 | `fail_on_severity` | `HIGH` | Severities at or above this are blocking findings (the gate). |
 | `review_queue_min` | `MEDIUM` | Severities from here up to the gate are review findings. It cannot be above `fail_on_severity`. |
-| `enable_meta` | `false` | Second LLM pass that drops likely false positives. It costs recall. It runs only when a judge is usable; otherwise the static findings stand. |
+| `enable_meta` | `false` | A second LLM pass that drops likely false positives. It costs recall and is skipped without a usable judge. |
 | `use_behavioral` | `false` | Behavioral (dataflow) analyzer. |
 | `use_trigger` | `false` | Trigger analyzer that flags vague skill descriptions. |
 | `llm_consensus_runs` | `0` | Run the judge this many times and combine the answers (`0` is off). |
 | `lenient` | `true` | Tolerate malformed skills instead of failing them. |
-| `analyzers.virustotal`, `.aidefense`, `.osv` | off | Optional analyzers (see below). |
-| `timeouts.scan_s` | `300` | Seconds one scan the gateway starts may run: the install watcher and its rescans, the REST scan endpoint and the scans an agent hook starts (`0` means the default). Raise it for large skills scanned with the judge. `defenseclaw skill scan` has no time limit. |
+| `analyzers.virustotal`, `.aidefense`, `.osv` | off | [Optional analyzers](#optional-analyzers). |
+| `timeouts.scan_s` | `300` | Seconds a scan the gateway starts may run: the watcher and its rescans, the REST scan endpoint and scans an agent hook starts (`0` means the default). `defenseclaw skill scan` has no time limit. |
 
-`defenseclaw config get scanners.skill_scanner.policy --effective` prints the value in force. For a key you have not set it prints the default and says so; the gate keys print nothing when unset, so read the resolved gate with `defenseclaw config get admission.skill.actions --effective` (see [Gate and review queue](#gate-and-review-queue)).
+`defenseclaw config get scanners.skill_scanner.policy --effective` prints the value in force, and says when it is the default. The gate keys print nothing when unset; read the resolved gate with `defenseclaw config get admission.skill.actions --effective`.
 
 ### The setup wizard
 
-`defenseclaw setup skill-scanner` walks through the same choices. Run it bare, or pass flags with `--non-interactive`:
+`defenseclaw setup skill-scanner` asks for the same choices. In scripts, pass flags with `--non-interactive`; a flag changes only what it names.
 
 ```bash
-defenseclaw setup skill-scanner                    # interactive
-
-defenseclaw setup skill-scanner \
-  --non-interactive \
+defenseclaw setup skill-scanner --non-interactive \
   --use-llm --llm-provider anthropic --llm-model claude-sonnet-5-5 \
   --policy quiet --fail-on-severity high --review-queue-min medium
 ```
 
 | Flag | What it sets |
 | --- | --- |
-| `--use-llm` / `--no-use-llm` | The LLM judge. |
-| `--use-behavioral` / `--no-use-behavioral` | Behavioral (dataflow) analyzer. |
-| `--enable-meta` / `--no-enable-meta` | Meta-analyzer. |
-| `--use-trigger` / `--no-use-trigger` | Trigger analyzer. |
-| `--use-virustotal` / `--no-use-virustotal` | `analyzers.virustotal.enabled`. The key is read from `VIRUSTOTAL_API_KEY`. |
-| `--use-aidefense` / `--no-use-aidefense` | `analyzers.aidefense.enabled`. |
-| `--use-osv` / `--no-use-osv` | `analyzers.osv.enabled`. |
-| `--llm-provider <name>` | Judge provider: any provider `defenseclaw setup llm` knows (`anthropic`, `openai`, `bedrock`, `vertex_ai`, `azure`, `gemini`, `ollama`, `vllm`, `lm_studio` and more), or `openai-compatible` with `--llm-base-url`. |
-| `--llm-model <id>`, `--llm-base-url <url>` | Judge model and, for `vllm` and `openai-compatible`, the server URL. |
+| `--use-llm`, `--use-behavioral`, `--enable-meta`, `--use-trigger` (each with a `--no-` form) | The judge and the analyzers of the same name. |
+| `--use-virustotal`, `--use-aidefense`, `--use-osv` (each with a `--no-` form) | `analyzers.<name>.enabled`. The VirusTotal key is read from `VIRUSTOTAL_API_KEY`. |
+| `--llm-provider`, `--llm-model`, `--llm-base-url` | The judge. Any provider `defenseclaw setup llm` knows, or `openai-compatible`; the base URL is for `vllm` and `openai-compatible`. |
 | `--llm-consensus-runs <n>` | `llm_consensus_runs`. |
-| `--policy <preset>` | `strict`, `balanced`, `permissive`, `low-noise` or `quiet`. A custom policy is set with `config set`. |
-| `--fail-on-severity <level>`, `--review-queue-min <level>` | The gate and the review floor (`info` to `critical`). A review floor above the gate is refused. |
+| `--policy <preset>` | `strict`, `balanced`, `permissive`, `low-noise` or `quiet`. Set a custom policy with `config set`. |
+| `--fail-on-severity`, `--review-queue-min` | The gate and the review floor (`info` to `critical`). A floor above the gate is refused. |
 | `--lenient` / `--no-lenient` | `lenient`. |
 | `--verify` / `--no-verify` | Run the doctor scanner checks after saving (default on). |
 
-With `--non-interactive`, a flag changes only what it names; everything else stays as it is. The LLM flags write the **top-level** `llm:` block, which the guardrail judge and the MCP and plugin scanners share. To give the skill scanner its own judge, use `judge_source: override` (below). The TUI Setup panel offers the same fields.
+The LLM flags write the top-level `llm:` block, which every scanner and the guardrail judge share. The TUI Setup panel offers the same fields.
 
 ## The judge
 
-With `judge_source: inherit` (the default) the judge is DefenseClaw's `llm:` block: provider, model, key and base URL. Set it once with `defenseclaw setup llm` and every scanner and the guardrail judge use it. The recommended model is `anthropic/claude-sonnet-5-5`. See [Unified LLM key](/docs/get-started/unified-llm-key) for the key resolution order.
+The judge is set up once for both scanners: see [The judge](/docs/scanning/scanner-settings#the-judge) and [A local judge](/docs/scanning/scanner-settings#a-local-judge).
 
-```bash
-defenseclaw keys set DEFENSECLAW_LLM_KEY
-```
-
-To give the skill scanner its own judge, fill the scanner's `llm` block and switch the source. `judge_source` and `llm` are checked together, so unset `judge_source` first when it is set to `inherit`:
-
-```bash
-defenseclaw config unset scanners.skill_scanner.judge_source
-defenseclaw config set scanners.skill_scanner.llm.provider anthropic
-defenseclaw config set scanners.skill_scanner.llm.model claude-sonnet-5-5
-defenseclaw config set scanners.skill_scanner.llm.api_key_env ACME_SKILL_JUDGE_KEY
-defenseclaw config set scanners.skill_scanner.judge_source override
-```
-
-```yaml title="~/.defenseclaw/config.yaml (excerpt)"
-scanners:
-  skill_scanner:
-    judge_source: override
-    llm:
-      provider: anthropic
-      model: claude-sonnet-5-5
-      api_key_env: ACME_SKILL_JUDGE_KEY
-```
-
-Fields you leave empty in the scanner's `llm` block fall back to the top-level block. To go back to the shared judge, unset both keys, in this order:
-
-```bash
-defenseclaw config unset scanners.skill_scanner.judge_source
-defenseclaw config unset scanners.skill_scanner.llm
-```
-
-The rules, which the validator enforces: `inherit` with a filled `llm` block is refused, and `override` without `llm.model` is refused.
-
-<Callout type="info" title="A refused change names the rule">
-When one of these cross-key rules fails, `config set` names the key and the rule and leaves the file as it was, for example `config.yaml was not changed: scanners.skill_scanner.llm.model: judge_source: override needs a model. Correct the value, then run again.` The `inherit` case names `scanners.skill_scanner.llm` instead. Follow the order above and it goes through.
-</Callout>
-
-### Decision model score
-
-With the [decision model](/docs/guardrail/decision-model) on, `defenseclaw skill scan` also asks it whether the skill is unsafe to install and prints the score (`Decision model: ... scored 0.12 unsafe`). The score is advisory: it never adds a finding or changes the verdict, because the skill scanner's own measurements found it does not separate malicious from benign skills. The judge above still decides.
-
-## No LLM configured
-
-Start with a judge. Run `defenseclaw setup llm` and pick a provider, or serve a local model and point DefenseClaw at it.
-
-```bash
-defenseclaw setup llm
-defenseclaw keys set DEFENSECLAW_LLM_KEY
-```
-
-For a local judge, serve an OpenAI-compatible model with vLLM and use the `vllm` provider with its base URL. The server flag matters: the judge answers in JSON, and without `disable_any_whitespace` vLLM can pad the answer with whitespace until it hits the token limit and the analysis is lost.
-
-```bash
-vllm serve /models/acme-judge-8b --served-model-name acme-judge-8b \
-  --structured-outputs-config '{"backend": "xgrammar", "disable_any_whitespace": true}'
-
-defenseclaw setup skill-scanner --non-interactive \
-  --llm-provider vllm --llm-model acme-judge-8b --llm-base-url http://127.0.0.1:8000/v1
-```
-
-When the provider is `vllm`, the wizard prints the serve line for you:
-
-```text
-  vLLM: serve the judge model with
-    vllm serve <weights> --served-model-name <name> --structured-outputs-config '{"backend": "xgrammar", "disable_any_whitespace": true}'
-```
-
-Until a judge works, the scanner still runs its static rules with the same `quiet` policy, so a skill is not left unscanned. Treat that as a gap to close, not a setup: `quiet` is meant to run with the judge, and the rules alone miss most malicious skills. `defenseclaw doctor` and the wizard say so:
-
-```text
-  [WARN] Scanner settings  —  the skill-scanner LLM judge is off; Add an LLM judge ('defenseclaw setup llm') or the local vLLM option
-```
+With the [decision model](/docs/guardrail/decision-model) on, `defenseclaw skill scan` also prints its score, for example `Decision model: ... scored 0.12 unsafe`. The score is advisory: it never adds a finding or changes the verdict, because it does not separate malicious from benign skills. The judge still decides.
 
 ## Optional analyzers
 
-Three extra analyzers are off by default. Each one sends data to a service outside the machine, so turn on only the ones you have approved.
+Three extra analyzers are off by default. Each sends data to a service outside the machine, so turn on only the ones you have approved.
 
-```bash
-# VirusTotal: hash lookups for bundled binaries. The key stays in .env, never in config.yaml.
-defenseclaw keys set VIRUSTOTAL_API_KEY
-defenseclaw config set scanners.skill_scanner.analyzers.virustotal.enabled true
-defenseclaw config set scanners.skill_scanner.analyzers.virustotal.upload_files false   # true also uploads unknown files
+| Analyzer | Turn it on | Notes |
+| --- | --- | --- |
+| VirusTotal | `defenseclaw keys set VIRUSTOTAL_API_KEY`, then `config set scanners.skill_scanner.analyzers.virustotal.enabled true` | Hash lookups for bundled binaries. `upload_files: true` also uploads unknown files. `doctor` warns when it is on without its key. |
+| Cisco AI Defense (Preview) | `defenseclaw keys set CISCO_AI_DEFENSE_API_KEY`, then `config set scanners.skill_scanner.analyzers.aidefense.enabled true` | Endpoint and key come from `cisco_ai_defense`. If the analyzer cannot start or its calls fail, the scan is reported incomplete (`the skill scan is incomplete: Cisco AI Defense analyzer ...`). |
+| OSV.dev | `config set scanners.skill_scanner.analyzers.osv.enabled true` | Dependency vulnerability lookups. No key; needs network. |
 
-# Cisco AI Defense: endpoint and key come from cisco_ai_defense
-defenseclaw keys set CISCO_AI_DEFENSE_API_KEY
-defenseclaw config set scanners.skill_scanner.analyzers.aidefense.enabled true
-
-# OSV.dev: dependency vulnerability lookups (no key, needs network)
-defenseclaw config set scanners.skill_scanner.analyzers.osv.enabled true
-```
-
-`defenseclaw doctor` shows a `VirusTotal API` row that warns when the analyzer is on and `VIRUSTOTAL_API_KEY` (or the name in `analyzers.virustotal.api_key_env`) is not set.
-
-`enable_meta` stays off in the recommended setup. It adds a second LLM pass that drops likely false positives, and the scanner's own measurements show it costs more recall than it saves in noise. It also needs a working judge. With `enable_meta: true` and no usable judge, the meta pass is skipped and the scan finishes with the static findings; the scan does not fail. Nothing is hidden, since the meta pass only removes false positives. A judge that is configured but cannot start still exits 2, and that scan fails closed.
+Keys stay in `.env`, never in `config.yaml`. The key's variable name is `analyzers.virustotal.api_key_env`.
 
 ## Custom policy by digest
 
-A custom policy file is used only when its SHA-256 matches the digest in `config.yaml`. Generate a starting point from a preset with the scanner's own `generate-policy`, edit it, then pin it:
+**Preview.** A custom policy file is used only when its SHA-256 matches the digest in `config.yaml`.
 
-```bash
-skill-scanner generate-policy --preset quiet -o /etc/acme/defenseclaw/skill-policy.yaml
-sha256sum /etc/acme/defenseclaw/skill-policy.yaml
-```
+1. Generate a starting point from a preset, edit it, and take its digest.
 
-`policy` and `policy_file` are validated together, so set them in one write. `config set` on the whole `scanners.skill_scanner` block replaces the block, so include every key you want to keep:
+   ```bash
+   skill-scanner generate-policy --preset quiet -o /etc/acme/defenseclaw/skill-policy.yaml
+   sha256sum /etc/acme/defenseclaw/skill-policy.yaml
+   ```
 
-```bash
-defenseclaw config set scanners.skill_scanner --json '{
-  "policy": "custom",
-  "policy_file": {"path": "/etc/acme/defenseclaw/skill-policy.yaml", "digest": "sha256:<digest from sha256sum>"},
-  "fail_on_severity": "HIGH",
-  "review_queue_min": "MEDIUM"
-}'
-```
+2. Set `policy` and `policy_file` in one write. `config set` on the whole block replaces it, so include every key you want to keep.
 
-```yaml title="~/.defenseclaw/config.yaml (excerpt)"
-scanners:
-  skill_scanner:
-    policy: custom
-    policy_file:
-      path: /etc/acme/defenseclaw/skill-policy.yaml
-      digest: sha256:4262f674604ba09d7d2f7459a70084a8ae42bf98a231475d25ef1b374cd5ac3f
-    fail_on_severity: HIGH
-    review_queue_min: MEDIUM
-```
+   ```bash
+   defenseclaw config set scanners.skill_scanner --json '{
+     "policy": "custom",
+     "policy_file": {"path": "/etc/acme/defenseclaw/skill-policy.yaml", "digest": "sha256:<digest from sha256sum>"},
+     "fail_on_severity": "HIGH",
+     "review_queue_min": "MEDIUM"
+   }'
+   ```
 
-The digest is checked on every scan, not when you save. If the file has changed, the scan fails closed with a `scan_error` instead of running with some other policy:
+The digest is checked on every scan. If the file changed, the scan fails closed with a `scan_error`, and the watcher blocks the skill:
 
 ```text
 error: scan failed: /etc/acme/defenseclaw/skill-policy.yaml: digest mismatch (file is sha256:1910c0c4984a0aaf6eb2ff4e867f79a05a32b4e010a55bac480efcd38b9fd19c)
 ```
 
-The install watcher treats the same failure as a failed scan and blocks the skill (`scanner failure (fail-closed): ... custom policy refused ... digest mismatch`). To accept an edit, run `sha256sum` again and write the new digest. A policy path in the `policy` key is migration input only; see [Upgrading from v8](#upgrading-from-v8).
+To accept an edit, run `sha256sum` again and write the new digest.
 
 ## Gate and review queue
 
@@ -346,7 +267,7 @@ DefenseClaw, not the scanner, decides what a severity means. The gate turns the 
 | From `review_queue_min` up to the gate | `warn`: installed and queued for review | MEDIUM |
 | Below `review_queue_min` | `allow` | LOW, INFO |
 
-These become the skill's action map whenever `admission.skill.actions` is not set. The resolved map and where it comes from are one command away:
+These become the skill's action map whenever `admission.skill.actions` is not set. To see the map in force and where it comes from:
 
 ```bash
 defenseclaw config set scanners.skill_scanner.review_queue_min LOW
@@ -362,7 +283,15 @@ low: warn
 medium: warn
 ```
 
-The review queue is the `warn` verdict, with no store of its own. A skill that lands there stays installed and runs; its findings are recorded and raise alerts for an operator to look at. `defenseclaw skill scan` prints the verdict:
+<Callout type="warn" title="An explicit action map replaces the gate">
+`admission.skill.actions` wins over `fail_on_severity` and `review_queue_min`. `defenseclaw policy activate <name>` writes an explicit map for every asset type, so after you activate a named policy the gate keys no longer change what happens to a skill. To return to the gate, run `defenseclaw config unset admission.skill.actions`. The full action map is in [Admission](/docs/scanning/admission#actions).
+</Callout>
+
+The review queue is the `warn` verdict, with no store of its own. A skill there stays installed and runs; its findings raise alerts for an operator. Find it here:
+
+- `defenseclaw alerts` and the TUI Alerts panel list LOW and higher findings as `scan-finding` rows. `alerts acknowledge` or `alerts dismiss` clears a reviewed one. INFO findings are never alerts.
+- `defenseclaw audit findings --scanner skill-scanner` reports the distinct current findings, INFO included.
+- `defenseclaw skill list`, `skill info` and `skill scan` show the `warning` verdict.
 
 ```text
     [WARN] net-skill (2 findings) — max severity: MEDIUM
@@ -370,191 +299,111 @@ The review queue is the `warn` verdict, with no store of its own. A skill that l
           Block it: defenseclaw skill block net-skill --connector openclaw
 ```
 
-Find the queue in these places:
-
-- `defenseclaw alerts` (and the Alerts panel of `defenseclaw tui`) lists scan findings of LOW and above as `scan-finding` rows, so the review findings are there; `alerts acknowledge` or `alerts dismiss` clears one once it is reviewed. INFO findings are never alerts.
-- `defenseclaw audit findings --scanner skill-scanner` reports the distinct current findings, INFO included.
-- `defenseclaw skill list`, `skill info` and `skill scan` show the `warning` verdict.
-
-```text title="defenseclaw alerts -n 3"
-                              Security Alerts (last 3)
-┏━━━┳━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ # ┃ Severity ┃ Time  ┃ Action       ┃ Target    ┃ Details [--show #]              ┃
-┡━━━╇━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ 1 │ MEDIUM   │ 18:18 │ scan-finding │ net-skill │ connector=openclaw rule=DATA_E… │
-│ 2 │ MEDIUM   │ 18:18 │ scan-finding │ net-skill │ connector=openclaw rule=TOOL_A… │
-│ 3 │ MEDIUM   │ 18:18 │ scan-finding │ net-skill │ rule=DATA_EXFIL_NETWORK_REQUES… │
-└───┴──────────┴───────┴──────────────┴───────────┴─────────────────────────────────┘
-```
-
-<Callout type="warn" title="An explicit action map replaces the gate">
-`admission.skill.actions` wins over `fail_on_severity` and `review_queue_min`. `defenseclaw policy activate <name>` writes an explicit map for every asset type, so after you activate a named policy, the gate keys no longer change what happens to a skill. To return to the gate, remove the map:
-
-```bash
-defenseclaw config unset admission.skill.actions
-```
-</Callout>
-
 ## Continuous protection: the install watcher
 
-Running a one-shot scan is a starting point. The **install watcher** runs
-inside the gateway, is on by default, and watches skill folders it can read
-for configured connectors and active projects
-([project skill folders](/docs/policies/admission#where-a-denied-skill-is-refused)).
-On managed Windows, the LocalSystem gateway skips enrolled users' profile
-roots, so skills there receive no watcher scan. Administrators can
-[scan a copy outside profiles](/docs/enterprise/windows#scan-skills-mcp-servers-and-plugins)
-and keep shared skills outside profiles. On managed Linux and macOS, connector
-skill folders are not watched; eligible project folders and explicit watcher
-folders can still be watched. For watched folders:
+The install watcher runs inside the gateway and is on by default. It watches the skill folders it can read for configured connectors and active projects ([project skill folders](/docs/scanning/admission#where-a-denied-skill-is-refused)).
 
-The order is **check the lists → scan in place → act on the verdict**. The skill is not hidden while the scan runs (a scan is cut off after `timeouts.scan_s`), so an agent session that is already open can see it in that window; `defenseclaw skill list` and the TUI show it as `pending` or `scanning` until the verdict. The watcher scans up to three new skills at once, and the skills that arrived while the gateway was stopped have two more slots of their own, so a bulk copy of skills is not admitted one after another. A scan that fails counts as a block. A scan cut off because the gateway stops, or because a config change restarts the watcher, decides nothing: the skill is not blocked, and the watcher admits it at its next start. Watcher implementation lives in [`internal/watcher/watcher.go`](https://github.com/cisco-ai-defense/defenseclaw/blob/main/internal/watcher/watcher.go).
+1. **Check the lists.** A block-list match is quarantined at once.
+2. **Scan in place.** The skill is not hidden while it is scanned, so an open agent session can see it; `skill list` and the TUI show `pending` or `scanning`. A scan is cut off after `timeouts.scan_s`.
+3. **Act on the verdict.** A blocking verdict or a failed scan quarantines the skill.
 
-A `SKILL.md` saved as UTF-16 (Notepad's "Unicode", PowerShell 5.1 redirection) or as UTF-8 with a byte order mark is read as text: the watcher and `defenseclaw skill scan` scan a copy re-encoded as UTF-8 (the skill's own file is not changed), and `skill list` shows its front matter description. A skill too large to copy (64 MiB, 2,000 files) or holding links is refused with that reason instead.
-
-Files the operating system adds when a skill is copied from macOS or through Windows Explorer do not count against the skill: a macOS AppleDouble file (`._SKILL.md`, also under `__MACOSX/`), a Finder `.DS_Store` and an Explorer `Thumbs.db` are checked by format and left out of the content scan, each reported as an INFO `OS_METADATA_FILE` finding; a UTF-16 `desktop.ini` is scanned as UTF-8 text. A file with one of those names that can hold content (an AppleDouble file with a data fork, resource data or an unknown attribute, or without the file it describes next to it) is scanned like any other file. To leave the AppleDouble files out of a macOS archive, create it with `COPYFILE_DISABLE=1 tar ...`.
-
-On top of the skill scanner, the install watcher and `defenseclaw skill scan` both apply the connector's guardrail rule pack to the skill's text files, and they agree on what it finds: Python files are matched as raw source, comments and docstrings included, so an example key in a docstring is a finding in both. That false positive is accepted to keep install admission and `skill scan` on one verdict; move the example out of the skill or accept the skill with `skill allow` after review. Only the rules for writes to a path (such as `MEMORY.md`) skip Python comments and docstrings, because they need a write call that uses the path.
-
-Two cases do not end in quarantine storage, and both say so in `defenseclaw alerts`, `defenseclaw skill list` and `defenseclaw skill info`:
-
-- **A skill folder that is a link** (a symlink, or a junction on Windows) is not copied: the watcher removes the link from a watched skills folder and never changes the folder it points to. The verdict reads `link removed` and the reason names the target. Recreate the link once you trust the skill (`defenseclaw skill allow` first). A link is scanned through its target only when the target is in a watched skills folder of the same account. For a per-user install, a link outside that account's watched skill folders is not read: the watcher removes the link and the `install-rejected` row says `reason=link-outside-own-folders user=this account target="<path>"`, with the target path quoted, whatever it holds. Managed computers do not watch users' connector skill folders: managed Windows skips profile roots, while managed Linux and macOS run no connector skill-folder watcher.
-- **A quarantine that fails before publishing a copy** (for example, the quarantine folder is not writable or the disk is full) leaves the source in place. The verdict reads `quarantine failed` with the error, and the install block and runtime disable stay.
-
-A quarantine can also fail after publishing its copy if source cleanup fails. In that case, inspect both the source and the quarantine copy: the source may be partially removed. The install block and runtime disable still apply.
-
-You don't have to wire any of that yourself. To record the severity verdicts without acting on them, set `gateway.watcher.skill.take_action` to `false`; block-list matches and failed scans are still quarantined.
-
-```bash
-defenseclaw config set gateway.watcher.skill.take_action false
-```
-
-An edit inside an installed skill (its `SKILL.md`, or a file in it up to three folders down, saved in place or by an editor's rename) is admitted again within seconds, as a new install is: a change that makes the skill HIGH or CRITICAL quarantines it. Hidden files, editor swap and backup files and `node_modules` trees are left to the rescan below.
-
-The watcher also rescans the skills it already knows. When it starts, and then every `watch.rescan_interval_min` minutes (60 by default), it rescans a skill whose content or scanner fingerprint changed. The fingerprint covers the scanner version, the policy, the judge model, the enabled analyzers and the connector's rule pack; other keys (`watch.rescan_interval_min`, `admission` actions) and a gateway restart do not rescan unchanged skills. Every config reload restarts the watcher in place with the new settings, so a changed scanner setting reaches skills that were installed under the old one at once. The gateway log shows `restarting watcher after config reload` and then `[rescan] scanning skill <name> (scanner-fingerprint-changed)`; `defenseclaw audit logs --grep rescan` finds them.
-
-## Configure the action mapping
-
-The skill action map and the shorthand table are in [Admission](/docs/policies/admission#actions). A skill resolves each severity from `admission.skill.actions`, then the scanner gate, then `admission.defaults.actions`. A named policy (`defenseclaw policy activate strict|default|permissive`) writes an explicit map for every asset type, which replaces the gate.
-
-## How the settings reach the scanner
-
-Everything the scanner does comes from `config.yaml`. Your shell environment and the files of the skill being scanned do not change which settings a scan uses.
-
-- **The environment is built from config.** The gateway starts `skill-scanner` with a short allowlist of process variables (`PATH`, home and temp directories, locale, proxy and CA settings, and the AWS, Azure and Google credential chains that keyless Bedrock, Azure and Vertex judges sign with) plus the `SKILL_SCANNER_LLM_*` values derived from the judge, and `VIRUSTOTAL_API_KEY` or `AI_DEFENSE_*` only when those analyzers are on. `defenseclaw skill scan` runs the scanner in-process and removes any inherited `SKILL_SCANNER_*`, `ENABLE_*_ANALYZER`, `AI_DEFENSE_*`, `MCP_SCANNER_*` and `VIRUSTOTAL_*` variable for the duration of the scan. A value you export in your shell no longer leaks in, and where config and the shell both set a value, config wins.
-- **`.skill_scannerrc` is not read.** The upstream scanner reads that file only in its own pre-commit hook. DefenseClaw never generates it or reads it, so an rc file in a skill directory changes nothing.
-- **DefenseClaw never passes `--fail-on-severity`.** It applies the gate itself from the scanner's JSON findings (the scanner's own exit code for that option would turn findings into a failure).
-- **Exit codes fail closed.** The scanner exits 2 when the judge, behavioral or meta analyzer cannot start (a missing key, an unreachable model, a bad option). Any non-zero exit makes the scan a `scan_error`, and the message carries the scanner's stderr. The watcher blocks a skill whose scan errors; the CLI exits non-zero.
-- **A judge that does not answer fails the scan too.** When the judge starts but its calls fail (an outage, blocked egress, a model error), the scanner finishes with the static rules and reports an INFO `LLM_ANALYSIS_FAILED` finding. DefenseClaw treats that scan as failed: the watcher blocks the skill (`scanner failure (fail-closed): ... the LLM judge did not run`), `defenseclaw alerts` lists it, `defenseclaw skill info` shows the reason, `defenseclaw doctor` warns about the outage for a day, and `defenseclaw skill scan` exits non-zero. Once the judge answers again, `defenseclaw skill restore <name>` brings the skill back and it is scanned again. Pass `--no-use-llm` to `skill scan` to scan with the static rules alone on purpose.
-
-### Changes apply without a restart
-
-Scanner settings are part of the effective policy digest. When `defenseclaw config set` returns, the gateway builds a new policy generation in the background and swaps it in, and it restarts only its install watcher, in place, so the next scan and the rescan of installed skills use the new settings. None of the `scanners.skill_scanner` keys needs a gateway restart, and `config set` prints a restart hint only for the keys that do. A bad change is refused before it is written, or, if a hand edit slips through, the old generation keeps running and `defenseclaw doctor` reports the failed reload. The digest also covers the custom policy file's pinned digest.
-
-### Scanner processes are supervised
-
-The gateway starts every external scanner under a process-tree supervisor: a child-subreaper custodian on Linux, a supervisor that follows each process with kqueue on macOS, and a kill-on-close Job Object on Windows. Scanners may start the helpers they need (skill-scanner starts its CEL helper on every scan; a local stdio MCP server or a subprocess-based judge also runs). When the supervisor stays alive, it ends the scanner and its descendants when the scan ends, is canceled, or the gateway exits or is killed, including a child that started a session of its own. If it cannot establish cleanup, the scan fails closed with a scan error.
-
-On Linux, if a scanner SIGKILLs its child-subreaper custodian, a detached child can keep running even though the scan fails closed. After such a failure, inspect and stop any leftover scanner processes. macOS has one known limit: a child that forks, starts a new session and exits between two reads of the process table (about 100 ms apart) can hand its own child to launchd before the gateway sees it. If that child keeps a descriptor it inherited, the scan fails closed; if it closes every descriptor, it is not found and keeps running. Processes a scanner asks launchd or a system service to start (for example with `open` or `launchctl` on macOS) are not its descendants. Direct CLI scans run in the CLI process, not under the gateway.
-
-## Versions, platforms and availability
-
-DefenseClaw pins the scanner versions below. `defenseclaw doctor` compares the installed package with the pin and warns on a mismatch, with the repair command.
-
-| Package | Pinned | Needs |
-| --- | --- | --- |
-| `cisco-ai-skill-scanner` | 2.3.2 | Python 3.11 to 3.13 |
-| `cisco-ai-mcp-scanner` | 4.3.0 | Python 3.11 or newer; see [MCP scanner](/docs/scanning/mcp-scanner#pinned-version) |
-
-`cisco-ai-skill-scanner` 2.3.2 ships platform wheels only, each bundling a native helper, so there is no pure-Python wheel. DefenseClaw pins the wheel for macOS 13 or newer (Apple silicon and Intel), Linux with glibc (x86_64 and aarch64) and Windows x64. There is no wheel for Windows on ARM or for musl-based Linux, and DefenseClaw does not ship for either.
-
-DefenseClaw needs Python 3.11 to 3.13 (the package refuses Python 3.10), so every supported runtime includes the scanner. The installers ship Python 3.12 or 3.13.
-
-The scanner is a hard runtime dependency, and supported release-managed runtimes include it. If it is absent from a packaged runtime, treat the installation as damaged; do not patch its managed virtual environment with `pip`. Use the [supported install or repair path](/docs/get-started/download). Source contributors should synchronize the checkout's locked environment with `uv sync`. If the SDK is missing when you run a scan, DefenseClaw prints a concise dependency error and exits cleanly; it does not crash the gateway.
-
-## Upgrading from v8
-
-`defenseclaw config migrate` (and `defenseclaw upgrade`, which runs it) moves the v8 scanner keys to the ones above. The gateway reads a v8 file in memory until you migrate it; a v9 file rejects the old keys. Full record: [Migrating to v9](/docs/reference/migrate-v9).
-
-| v8 key | v9 |
+| Event | What the watcher does |
 | --- | --- |
-| `policy` empty or missing | `policy: quiet` |
-| `policy` a preset name | kept as it is |
-| `policy` a file path | `policy: custom` with `policy_file` (`path` and the file's `digest`) |
-| `use_virustotal` | `analyzers.virustotal.enabled` |
-| `virustotal_api_key_env` | `analyzers.virustotal.api_key_env` |
-| `virustotal_api_key` (inline) | moved to `.env` as `VIRUSTOTAL_API_KEY`, and blanked in the config |
-| `use_aidefense` | `analyzers.aidefense.enabled` |
-| a filled `llm` block | `judge_source: override` |
-| `binary` | removed; DefenseClaw runs the scanner it ships |
+| A new skill | Scanned. Up to three at once, plus two more slots for skills that arrived while the gateway was stopped. |
+| An edit inside a skill | `SKILL.md` or a file up to three folders down, saved in place or by rename, is admitted again within seconds. Hidden files, editor swap files and `node_modules` are left to the rescan. |
+| Rescan | At start, then every `watch.rescan_interval_min` minutes (60 by default), for a skill whose content or scanner fingerprint changed. The fingerprint covers the scanner version, policy, judge model, enabled analyzers and the connector's rule pack. |
+| A config change | The watcher restarts in place with the new settings, so a changed scanner setting reaches installed skills at once. The log shows `restarting watcher after config reload`, then `[rescan] scanning skill <name> (scanner-fingerprint-changed)`. |
+| A scan cut off by a gateway stop or a config restart | Decides nothing. The skill is not blocked and is admitted at the next start. |
+
+To record verdicts without acting on them, run `defenseclaw config set gateway.watcher.skill.take_action false`. Block-list matches and failed scans are still quarantined.
+
+Managed computers watch fewer folders:
+
+- **Managed Windows.** The LocalSystem gateway skips enrolled users' profile roots, so skills there receive no watcher scan. Administrators can [scan a copy outside profiles](/docs/enterprise/managed-scanning#scan-a-copy-as-an-administrator) and keep shared skills outside profiles.
+- **Managed Linux and macOS.** Connector skill folders are not watched. Eligible project folders and explicit watcher folders can still be watched.
+
+<Accordions>
+<Accordion title="A skill folder is a link">
+
+The watcher does not copy it. It removes the link from the watched folder and never changes the folder it points to. The verdict reads `link removed` and the reason names the target.
+
+A link is scanned through its target only when the target is in a watched skills folder of the same account. Otherwise the `install-rejected` row says `reason=link-outside-own-folders user=this account target="<path>"`.
+
+**Fix.** Run `defenseclaw skill allow` for the skill, then recreate the link.
+
+</Accordion>
+<Accordion title="The quarantine failed">
+
+When a quarantine fails before it publishes a copy (the quarantine folder is not writable, or the disk is full), the source stays in place. The verdict reads `quarantine failed` with the error, and the install block and runtime disable stay.
+
+A quarantine can also fail after its copy is published, if source cleanup fails. The source may then be partly removed.
+
+**Check.** Inspect both the source and the quarantine copy. `defenseclaw alerts`, `skill list` and `skill info` name the failure.
+
+</Accordion>
+<Accordion title="SKILL.md is UTF-16 or has a byte order mark">
+
+A `SKILL.md` saved as UTF-16 (Notepad's "Unicode", PowerShell 5.1 redirection) or as UTF-8 with a byte order mark is read as text. The watcher and `skill scan` scan a UTF-8 copy; the skill's own file is not changed. A skill too large to copy (64 MiB, 2,000 files) or one holding links is refused with that reason.
+
+</Accordion>
+<Accordion title="Files the OS added when the skill was copied">
+
+A macOS AppleDouble file (`._SKILL.md`, also under `__MACOSX/`), a Finder `.DS_Store` and an Explorer `Thumbs.db` are checked by format, left out of the content scan, and reported as an INFO `OS_METADATA_FILE` finding. A UTF-16 `desktop.ini` is scanned as UTF-8 text.
+
+A file with one of those names that can hold content (an AppleDouble file with a data fork, resource data or an unknown attribute, or with no file it describes next to it) is scanned like any other file.
+
+**Fix.** To leave AppleDouble files out of a macOS archive, create it with `COPYFILE_DISABLE=1 tar ...`.
+
+</Accordion>
+</Accordions>
 
 ## Manage individual skills
 
 The watcher's verdict is the default. Manual commands:
 
-```bash
-defenseclaw skill list                              # on-disk skills + state, across ALL active connectors
-defenseclaw skill list --connector codex            # one connector
-defenseclaw skill scan my-skill --connector codex   # scan Codex's matching copy
-defenseclaw skill block my-skill --reason "untrusted publisher"
-defenseclaw skill block my-skill --connector codex --reason "Codex-only override"
-defenseclaw skill quarantine my-skill --reason "review pending"
-defenseclaw skill restore my-skill                    # un-quarantine
-defenseclaw skill allow my-skill --reason "vetted"
-defenseclaw skill unblock my-skill                    # clear block, file and runtime state
-defenseclaw skill disable my-skill                    # runtime off, file untouched
-defenseclaw skill enable my-skill
-defenseclaw skill info my-skill                       # detailed view
-```
+| Command | What it does |
+| --- | --- |
+| `skill list [--connector <name>]` | On-disk skills and their state, across all active connectors or one. |
+| `skill info <name>` | The detailed view. |
+| `skill scan <name> [--connector <name>]` | Scan one copy. |
+| `skill block <name> --reason "..."` | Add a `denied` entry in `asset_policy.skill`. |
+| `skill allow <name> --reason "..."` | Add an `allowed` entry, pinned to that copy's path. |
+| `skill unblock <name>` | Clear the entry, file and runtime state. |
+| `skill quarantine <name>` / `skill restore <name>` | Move to quarantine, or bring back. |
+| `skill disable <name>` / `skill enable <name>` | Turn the skill off at runtime; the files stay. |
+| `skill install <name>` | Install a copy into each connector's skill folder and scan it. It reports findings; `--action` applies the admission actions, `--force` overwrites, `--connector` picks one connector. |
+| `skill search <query>` | Search ClawHub with a local or npx-cached `clawhub` client. `--allow-remote-fetch` lets npx download and run `clawhub` from npm. |
 
-`skill block`, `skill allow` and `skill unblock` write the skill's entry in `asset_policy.skill` (`denied` or `allowed`) in `config.yaml`, and the gateway applies it at once; on a managed device they are refused, and the entry goes in the administrator's config. [Admission](/docs/policies/admission) covers `asset_policy`. `quarantine`, `restore`, `disable` and `enable` are runtime state, recorded in the audit database rather than in `config.yaml`.
+All commands are `defenseclaw skill ...`. Without `--connector`, a command applies to every matching connector copy; pass `--connector` when the same skill exists under several connectors.
 
-To install a skill through the scanner, use `defenseclaw skill install <name>`. It installs a copy into each configured connector's skill directory and scans each copy. By default it only reports findings; pass `--action` to apply the admission actions. Pass `--force` to overwrite an existing skill and `--connector` to install for one connector. `defenseclaw skill search <query>` searches the ClawHub registry with a locally installed or npx-cached `clawhub` client. Add `--allow-remote-fetch` only if you accept that npx downloads and runs the `clawhub` package from the npm registry.
+`block`, `allow` and `unblock` write `config.yaml` and the gateway applies them at once ([Admission](/docs/scanning/admission)). `quarantine`, `restore`, `disable` and `enable` are runtime state in the audit database. On a managed device these commands are refused; the entry goes in the administrator's config. Every action is audited.
 
-Without `--connector`, policy and runtime commands apply to matching configured connector copies where present or the unscoped fallback policy where that command uses one. Pass `--connector <name>` when the same skill exists under more than one connector and you want only that connector's copy.
+`skill list`, `skill info`, `skill scan` and the AIBOM show the same policy verdict: `blocked`, `quarantined` or `allowed` from an explicit action, otherwise `rejected`, `warning` or `clean` from the latest scan. The Status column only says whether the skill is loaded (`ready`), removed or missing. A copy already on disk stays loaded until you block, disable, quarantine or allow it.
 
-`skill list`, `skill info`, `skill scan` and the AIBOM inventory report the same policy verdict: `blocked`, `quarantined` or `allowed` from an explicit action, otherwise `rejected`, `warning` or `clean` from the latest scan and the admission actions. The list's Status column only says whether the skill is loaded (`ready`), removed from disk (`removed`) or missing. A `rejected` verdict means the policy refuses the skill at install time. A copy that is already on disk stays loaded until you run `skill block`, `skill disable` or `skill quarantine`, or accept it with `skill allow`.
+### Release a quarantined skill
 
-Every action is audited (`skill-block`, `skill-quarantine`, etc.) so the trail is intact even when the manual override contradicts the watcher.
-
-### A skill you trust that the scanner quarantines
-
-Some published skills run helper code the scanner's rules flag, for example `os.system` with string formatting, `subprocess` calls, `shell=True` or a long-running loop (several skills in `anthropics/skills` do). Those findings come from cisco-ai-skill-scanner itself. Once you have reviewed the skill, allow that copy and bring it back:
+Some published skills run helper code the scanner flags, such as `os.system` with string formatting, `subprocess`, `shell=True` or a long-running loop. After you have read the findings and trust the skill, allow that copy and restore it:
 
 ```bash
 defenseclaw skill allow docx --connector claudecode --reason "reviewed: helper scripts are expected"
 defenseclaw skill restore docx --connector claudecode
-defenseclaw config get asset_policy.skill.allowed      # the entry and the path it is pinned to
 ```
 
-The allow entry is pinned to the path of that copy (`source_path_contains`), so a skill with the same name in another folder is still scanned and blocked. Do not lower `admission.skill.actions` or turn the scanner off to get one skill through.
-
-### Release a quarantined skill
-
-After you have read the findings and decided the skill is fine, allow that copy and restore it:
-
-```bash
-defenseclaw skill allow risky-skill --connector claudecode --reason "reviewed"
-defenseclaw skill restore risky-skill --connector claudecode
-```
-
-`skill allow` pins the rule to the path of that copy, so another folder with the same name is still scanned. Do not lower `admission.skill.actions` to get one skill through. On a managed device these commands are refused; put the rule in the admin config.
+The allow entry is pinned to the path of that copy (`source_path_contains`), so a skill with the same name in another folder is still scanned. Do not lower `admission.skill.actions` or turn the scanner off to get one skill through.
 
 ### Check it worked
 
 ```bash
 defenseclaw config get asset_policy.skill.allowed
-defenseclaw skill info risky-skill
+defenseclaw skill info docx
 ```
 
 `skill info` shows `Policy: allowed`.
 
 ## See also
 
-- [MCP scanner](/docs/scanning/mcp-scanner): the sibling scanner for MCP servers, with the same admission pattern through `admission.mcp`
-- [Unified LLM key](/docs/get-started/unified-llm-key): the `llm:` block the judge inherits and how its key resolves
-- [Admission](/docs/policies/admission): the `admission:` block and `asset_policy`, the only block and allow list
-- [Defaults](/docs/policies/defaults): the admission actions of each shipped policy
-- [Policies](/docs/policies): how the policy layers fit together
-- [Migrating to v9](/docs/reference/migrate-v9): the v8 to v9 key moves
-- [CLI reference](/docs/reference/cli): every `defenseclaw skill` subcommand
+- [Scanner settings](/docs/scanning/scanner-settings): the judge, a local judge, how settings reach a scan, versions and repair.
+- [MCP scanner](/docs/scanning/mcp-scanner): the sibling scanner for MCP servers.
+- [Admission](/docs/scanning/admission): the `admission:` block and `asset_policy`.
+- [Defaults](/docs/guardrail/defaults): the admission actions of each shipped policy.
+- [CLI reference](/docs/reference/cli): every `defenseclaw skill` subcommand.

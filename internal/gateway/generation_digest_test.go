@@ -377,7 +377,7 @@ func TestKernelPolicyComponent(t *testing.T) {
 			}
 		})
 	}
-	if got := kernelPolicyComponent(build(standalone, "observe", true), "linux"); !kernelcontrols.AckMatches(got) {
+	if got := kernelPolicyComponent(build(standalone, "observe", true), "linux"); !kernelcontrols.AckMatchesFor(kernelcontrols.Selection{}, got) {
 		t.Fatalf("component %q is not the value enforce_ack approves", got)
 	}
 	// The digest scope names the platform, so every host computes the

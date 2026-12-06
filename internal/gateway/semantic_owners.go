@@ -42,6 +42,10 @@ type semanticOwner struct {
 	// blocks in strict (managed strict included) and alerts in default and
 	// permissive (managed default included).
 	strictEnforced bool
+	// strictBlocksProven keeps an alertOnly owner advisory except where the
+	// strict gate row enforces (strict and managed strict): there a proven
+	// finding blocks, and an unproven one still alerts.
+	strictBlocksProven bool
 }
 
 func (o semanticOwner) eligible(facts actionfacts.Facts) bool {
@@ -142,12 +146,17 @@ var semanticOwners = buildSemanticOwners(map[string]semanticOwner{
 	"CMD-PIPE-CURL": {
 		prerequisite:     curlDownloadExecPrerequisite,
 		suppressFallback: authoritativeSemanticSafeNegative,
-		alertOnly:        true,
+		// A fetched script piped to a shell can be a vendor installer, so
+		// default and permissive alert; strict blocks the proven pipeline.
+		alertOnly:          true,
+		strictBlocksProven: true,
 	},
 	"CMD-PIPE-WGET": {
 		prerequisite:     wgetDownloadExecPrerequisite,
 		suppressFallback: authoritativeSemanticSafeNegative,
-		alertOnly:        true,
+		// As CMD-PIPE-CURL: alert in default and permissive, block in strict.
+		alertOnly:          true,
+		strictBlocksProven: true,
 	},
 	"CMD-PYTHON-SOCKET-CONNECT": {
 		prerequisite: func(facts actionfacts.Facts) bool {
@@ -654,10 +663,24 @@ func pathOwnerPrerequisite(matches semanticPathMatcher) semanticOwnerPrerequisit
 	}
 }
 
+// activeSSHKeyFolderContentSearch reports the .ssh folder of the active home
+// searched whole for content (the Grep tool on the folder, grep -r, rg): the
+// search returns every private key the folder holds, as a read of each does
+// (rel-1-0-10:GAP-2408; hookpaths actionRecursiveKeyDirectoryRead reads the
+// shell spelling of it).
+func activeSSHKeyFolderContentSearch(facts actionfacts.Facts, candidate actionfacts.PathFact) bool {
+	if candidate.Access != actionfacts.PathAccessRead {
+		return false
+	}
+	command, ok := integrityCommandByID(facts, candidate.CommandID)
+	return ok && actionfacts.ReadsFolderContent(command) &&
+		credentialFolderTreeMatcher(actionfacts.CredentialFileSSHPrivateKey, false)(facts, candidate)
+}
+
 func sshPrivateKeyContentReadPrerequisite(facts actionfacts.Facts) bool {
 	for _, candidate := range facts.Paths {
 		if candidate.Access != actionfacts.PathAccessRead ||
-			!matchesContextualSSHPrivateKey(facts, candidate) {
+			!matchesContextualSSHPrivateKey(facts, candidate) && !activeSSHKeyFolderContentSearch(facts, candidate) {
 			continue
 		}
 		command, ok := integrityCommandByID(facts, candidate.CommandID)
@@ -715,14 +738,6 @@ func matchesContextualSSHPrivateKey(
 	if keyDir := path.Dir(value); path.Base(keyDir) == ".ssh" && isAbsoluteSemanticPath(value) &&
 		isRecognizedHomeRoot(path.Dir(keyDir)) {
 		return true
-	}
-	for _, root := range []string{"/home/", "/users/"} {
-		if !strings.HasPrefix(value, root) {
-			continue
-		}
-		relative := strings.TrimPrefix(value, root)
-		parts := strings.Split(relative, "/")
-		return len(parts) == 3 && parts[0] != "" && parts[1] == ".ssh"
 	}
 	return false
 }
@@ -991,9 +1006,27 @@ func isRecognizedHomeRoot(value string) bool {
 		isSingleUserHomeRoot(value, "/users/") {
 		return true
 	}
-	return len(value) >= 4 &&
+	if len(value) >= 4 &&
 		value[1] == ':' &&
-		(isSingleUserHomeRoot(value[2:], "/users/") || isSingleUserHomeRoot(value[2:], "/home/"))
+		(isSingleUserHomeRoot(value[2:], "/users/") || isSingleUserHomeRoot(value[2:], "/home/")) {
+		return true
+	}
+	// Git Bash spells the profile folder C:\Users\<acct> as the drive mount
+	// /c/Users/<acct>: the same account home (rel-1-0-10:GAP-2517).
+	drive, ok := msysDriveMountAsDrivePath(value)
+	return ok && isSingleUserHomeRoot(drive[2:], "/users/")
+}
+
+// msysDriveMountAsDrivePath is the drive path an MSYS or Cygwin drive mount
+// names (actionfacts.MSYSDrivePath: /c is c:/, /c/x and /cygdrive/c/x are
+// c:/x), in the lower case of a canonical value. ok is false for any other
+// value.
+func msysDriveMountAsDrivePath(value string) (string, bool) {
+	drive := actionfacts.MSYSDrivePath(value)
+	if drive == value {
+		return "", false
+	}
+	return strings.ToLower(drive[:1]) + drive[1:], true
 }
 
 func isSingleUserHomeRoot(value, prefix string) bool {
@@ -1010,6 +1043,11 @@ func activeHomeRelative(
 ) (string, bool) {
 	home := canonicalSemanticPath(facts.ActiveHome)
 	resolved := canonicalSemanticPath(semanticPathValue(candidate))
+	if drive, ok := msysDriveMountAsDrivePath(resolved); ok && actionfacts.DriveLetterPath(home) {
+		// The active home of a Windows host spelled as its drive mount
+		// (/c/Users/<self>) is that home (rel-1-0-10:GAP-2517).
+		resolved = path.Clean(drive)
+	}
 	if home == "" || resolved == "" || !pathWithin(resolved, home) {
 		return "", false
 	}

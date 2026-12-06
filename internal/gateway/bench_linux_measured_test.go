@@ -39,6 +39,13 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 )
 
+// The measured benchmarks use this counter on Linux and macOS only.
+func (p *judgeBenchmarkProvider) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.records)
+}
+
 // hookBench turns on TestAgentHookBenignPreToolUseCost.
 var hookBench = flag.Bool("hookbench", false, "measure the per-hook gateway cost (TestAgentHookBenignPreToolUseCost)")
 

@@ -1501,6 +1501,7 @@ def _metric_policy(
         metrics.get("export_interval_s"), 60, "$.otel.metrics.export_interval_s", ctx
     )
     global_temporality = _legacy_temporality(metrics.get("temporality"), "$.otel.metrics.temporality", ctx)
+    explicit_temporality = "temporality" in metrics
     intervals: dict[int, list[str]] = {}
     temporalities: dict[str, list[str]] = {}
     if flat_destination is not None:
@@ -1516,6 +1517,7 @@ def _metric_policy(
             else {}
         )
         if master_enabled and destination.get("enabled") is True and signal.get("enabled") is True:
+            explicit_temporality = explicit_temporality or "temporality" in signal
             raw_name = destination.get("name")
             safe_name = raw_name if isinstance(raw_name, str) and _NAME_RE.fullmatch(raw_name) else str(index)
             prefix = f"$.otel.destinations[{safe_name}].metrics"
@@ -1536,10 +1538,12 @@ def _metric_policy(
             " <-> ".join(paths),
             "align policies or keep only one metric-export destination",
         )
-    return {
+    result = {
         "export_interval_seconds": next(iter(intervals), global_interval),
-        "temporality": next(iter(temporalities), global_temporality),
     }
+    if explicit_temporality:
+        result["temporality"] = next(iter(temporalities), global_temporality)
+    return result
 
 
 def _legacy_connectors(

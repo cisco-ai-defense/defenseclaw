@@ -182,11 +182,18 @@ async function run() {
     decodeXml(match[1]),
   );
   const mdxFiles = await listMdxFiles(CONTENT_DIR);
-  const expectedPages = mdxFiles.length + 1;
+  // A page with `unlisted: true` in its frontmatter is reachable by URL but
+  // never in the sitemap (lib/source.ts listedPages).
+  const unlisted: string[] = [];
+  for (const file of mdxFiles) {
+    const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(await readFile(file, 'utf8'))?.[1] ?? '';
+    if (/^unlisted:\s*true\s*$/m.test(frontmatter)) unlisted.push(file);
+  }
+  const expectedPages = mdxFiles.length - unlisted.length + 1;
 
   if (locations.length !== expectedPages) {
     errors.push(
-      `sitemap has ${locations.length} URLs; expected ${expectedPages} (${mdxFiles.length} docs + home)`,
+      `sitemap has ${locations.length} URLs; expected ${expectedPages} (${mdxFiles.length} docs - ${unlisted.length} unlisted + home)`,
     );
   }
   if (new Set(locations).size !== locations.length) {

@@ -295,6 +295,9 @@ func TestPurgeWindowsNamespaceRootValidatesThenRemovesPinnedTree(t *testing.T) {
 func TestPurgeWindowsNamespaceRootExclusivePinRejectsSharedReadHandle(t *testing.T) {
 	request, root := newWindowsNamespacePurgeTestTree(t)
 	shortenWindowsNamespacePurgeSharingWait(t, 200*time.Millisecond)
+	previousHolders := windowsNamespacePurgeHolders
+	t.Cleanup(func() { windowsNamespacePurgeHolders = previousHolders })
+	windowsNamespacePurgeHolders = func(string) []string { return nil }
 	payload := filepath.Join(root, "nested", "payload.bin")
 	handle, err := openWindowsTargetsManifestObject(payload, false, windows.GENERIC_READ)
 	if err != nil {
@@ -1061,4 +1064,33 @@ func differentWindowsNamespacePurgeIdentity(identity string) string {
 		return "1" + identity[1:]
 	}
 	return "0" + identity[1:]
+}
+
+// rel-1-0-10 GAP-2332: the refusal names the program that holds the entry
+// when Restart Manager can tell, here this test process itself.
+func TestPurgeWindowsNamespaceRootNamesTheHolder(t *testing.T) {
+	request, root := newWindowsNamespacePurgeTestTree(t)
+	shortenWindowsNamespacePurgeSharingWait(t, 200*time.Millisecond)
+	payload := filepath.Join(root, "nested", "payload.bin")
+	handle, err := openWindowsTargetsManifestObject(payload, false, windows.GENERIC_READ)
+	if err != nil {
+		t.Fatalf("open ordinary shared read handle: %v", err)
+	}
+	defer windows.CloseHandle(handle)
+	request.ValidateOnly = false
+	_, err = PurgeWindowsNamespaceRoot(request)
+	if err == nil {
+		t.Fatal("purge of a held tree succeeded")
+	}
+	holder := fmt.Sprintf("(PID %d)", os.Getpid())
+	if len(windowsNamespacePurgeHolders(payload)) == 0 {
+		// Restart Manager cannot tell here; the text keeps "another program".
+		if !strings.Contains(err.Error(), payload+" is held open by another program") {
+			t.Fatalf("purge error without a holder: %v", err)
+		}
+		return
+	}
+	if !strings.Contains(err.Error(), payload+" is held open by ") || !strings.Contains(err.Error(), holder) {
+		t.Fatalf("purge error does not name the holder %s: %v", holder, err)
+	}
 }

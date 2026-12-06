@@ -4122,7 +4122,7 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
             continue
         if entry[0] != held and not _set_aside_owner_is_there(current, key, items):
             # A key inside a list item or a map value (rel-1-0-10:GAP-0644) goes back only onto
-            # the item it came from: same place, same name. Never onto another model.
+            # the item it came from: same place and identity. Never onto another model.
             moved[key] = value
             continue
         put[key] = value
@@ -4176,7 +4176,12 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
         # Kept in the record (below), named by the item they belonged to, never by an index that moved.
         for key, value in moved.items():
             owner = next((name for item, name in items.items() if key.startswith(item + ".")), "")
-            where = f"the routing model named {owner}" if owner else "its block"
+            if isinstance(owner, dict):
+                where = f"the price row for {owner.get('provider')}/{owner.get('model')}"
+            elif owner and key.startswith("routing.admin.budgets["):
+                where = f"the routing budget {owner}"
+            else:
+                where = f"the routing model named {owner}" if owner else "its block"
             setting = key.rsplit(".", 1)[-1]
             ux.warn(
                 f"Did not put back {setting} of {where} (set aside by the downgrade as {key}): it is gone or "
@@ -4292,20 +4297,18 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
 
 
 def _set_aside_owner_is_there(current: object, key: str, items: dict) -> bool:
-    """A set-aside key inside a list item or a map value can go back: its parent is still a
-    mapping, and every list item on the way has the name it had at the downgrade."""
+    """Check that a held key still has a mapping parent and the original list-item identity."""
 
-    from defenseclaw.upgrade_shim import config_value
+    from defenseclaw.upgrade_shim import config_value, list_item_identity
 
     parent = key.rsplit(".", 1)[0]
     if not isinstance(config_value(current, parent), dict):
         return False
-    for item, name in items.items():
-        if key.startswith(item + "."):
-            node = config_value(current, item)
-            if not isinstance(node, dict) or node.get("name") != name:
-                return False
-    return True
+    return all(
+        list_item_identity(item, config_value(current, item)) == identity
+        for item, identity in items.items()
+        if key.startswith(item + ".")
+    )
 
 
 def _seal_windows_hook_credentials(data_dir: str) -> None:
@@ -4353,17 +4356,30 @@ def _refresh_guardrail_profiles(data_dir: str, config_path: str) -> None:
 
     from defenseclaw.guardrail_profiles import refresh_stock_profiles
 
-    policy_dir = _configured_policy_dir(data_dir, _read_config_text(config_path) or "")
-    result = refresh_stock_profiles(policy_dir, os.path.join(data_dir, "backups"))
+    text = _read_config_text(config_path) or ""
+    policy_dir = _configured_policy_dir(data_dir, text)
+    guardrail_dir = os.path.join(policy_dir, "guardrail")
+    copies = _rebased_profile_copies(config_path, guardrail_dir)
+    result = refresh_stock_profiles(
+        policy_dir,
+        os.path.join(data_dir, "backups"),
+        # A managed host's administrator owns policy_dir, and so does whoever owns a folder outside the data home:
+        # nothing is put back there (as for Rego).
+        seed_missing=not _guardrail_runtime_migration_is_managed(text) and _path_within(guardrail_dir, data_dir),
+        # GAP-1480: an edited pack the 1.0 migration made a copy of stays as the 0.8.x rollback needs it.
+        frozen=frozenset(copies),
+    )
     if result.refreshed:
         ux.ok(
             f"Updated guardrail rule packs {', '.join(result.refreshed)} to this release "
             f"(previous copies in {result.backup_dir})",
             indent="    ",
         )
-    guardrail_dir = os.path.join(policy_dir, "guardrail")
-    copies = _rebased_profile_copies(config_path, guardrail_dir)
-    kept = [name for name in result.kept_modified if name not in copies]
+    if result.seeded:
+        ux.ok(
+            f"Put back the guardrail rule packs {', '.join(result.seeded)} that were missing from {guardrail_dir}",
+            indent="    ",
+        )
     for name in result.kept_modified:
         if name in copies:
             # GAP-1480: the config_version 9 migration made the edited folder
@@ -4376,13 +4392,21 @@ def _refresh_guardrail_profiles(data_dir: str, config_path: str) -> None:
                 "custom pack it does not get the rule changes of later releases",
                 indent="    ",
             )
-    if kept:
-        ux.warn(
-            f"kept edited guardrail rule packs {', '.join(kept)} in {guardrail_dir}; "
-            "they do not get this release's rule changes. To use the new rules, move the folder "
-            "aside and run 'defenseclaw init' to seed it again",
-            indent="    ",
-        )
+        elif name in result.kept_whole:
+            ux.warn(
+                f"kept guardrail rule pack {name} in {guardrail_dir} as it is: bringing its unedited files to this "
+                f"release's would make the pack refused ({result.kept_whole[name]}). Fix that, then run "
+                "'defenseclaw migrate' to bring the pack to this release's rules",
+                indent="    ",
+            )
+        elif files := result.kept_files.get(name):
+            # GAP-2342: the other files of the pack were brought to this release; only these stay as they are.
+            ux.warn(
+                f"kept your edited {', '.join(files)} in guardrail rule pack {name} ({guardrail_dir}); "
+                "a kept file does not get this release's rule changes. To use this release's copy, "
+                "move the file out of the pack folder and run 'defenseclaw migrate'",
+                indent="    ",
+            )
     for error in result.errors:
         ux.warn(f"guardrail rule pack was not updated ({error})", indent="    ")
 

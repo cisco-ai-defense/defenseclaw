@@ -252,7 +252,7 @@ def test_support_docs_state_the_breaking_architecture_boundary() -> None:
     for path in (
         "docs/INSTALL.md",
         "docs/RELEASE_RUNBOOK.md",
-        "docs-site/content/docs/get-started/install.mdx",
+        "docs-site/content/docs/get-started/quickstart.mdx",
     ):
         body = _text(path)
         assert "Intel" in body, path

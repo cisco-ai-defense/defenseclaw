@@ -151,7 +151,7 @@ func TestFnvOpenClawLargeAttachmentStaysInTheScanBudget(t *testing.T) {
 		bin := make([]byte, mb*1024*1024)
 		rng.Read(bin)
 		api := fnvOCAPI(t, "default")
-		api.inspectToolScanTimeout = inspectScanTimeout * raceLargeAttachmentScale // production budget; scaled under -race only
+		api.inspectToolScanTimeout = inspectScanTimeout * raceLargeAttachmentScale() // production budget; scaled under -race only
 		code, v := fnvOCPost(t, api, map[string]any{"action": "sendAttachment", "to": "+15551230000", "message": "see file", "filename": "a.jpg", "buffer": base64.StdEncoding.EncodeToString(bin)})
 		if code != http.StatusOK || v.Action == "block" {
 			t.Errorf("%d MB attachment: http %d action %q findings %v, want 200 and no block", mb, code, v.Action, v.Findings)

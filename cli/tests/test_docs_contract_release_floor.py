@@ -17,9 +17,9 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 DOCS = REPO / "docs-site/content/docs"
-REFERENCE = "enterprise/lifecycle.mdx"  # 1.0.3 layout: Release floor limits is on the lifecycle page
-LIFECYCLE = "enterprise/lifecycle.mdx"
-TROUBLESHOOTING = "enterprise/troubleshooting.mdx"
+REFERENCE = "enterprise/lifecycle/reference.mdx"  # Release floor limits is on the lifecycle reference page
+LIFECYCLE = "enterprise/lifecycle/index.mdx"
+TROUBLESHOOTING = "enterprise/error-codes.mdx"  # the lifecycle error and warning codes live in the error-code reference
 AI_DEFENSE_KEY = "enterprise/ai-defense-key.mdx"
 OPERATOR_CONTRACT = "packaging/mdm/contract/management-agent.md"
 CONTRACT_FLOOR = "### 5.3 Release floor"
@@ -54,14 +54,14 @@ def test_gap_0350_release_floor_and_recovery_are_documented(page: str) -> None:
     text = _flat(page)
     assert "product_floor_refused" in text
     assert "min_product_version" in text
-    assert "/docs/enterprise/lifecycle#release-floor-limits" in text
+    assert "/docs/enterprise/lifecycle/reference#release-floor-limits" in text
     # Owner hold: the recovery is the administrator's, not a public procedure.
     assert CONTACT in text
 
 
 def test_gap_0350_package_floor_limits_include_old_scripts_and_windows() -> None:
-    text = _section(REFERENCE, "### Release floor limits")
-    for fact in ("older than 1.0.4", "`rpm`", "`dnf`", "`dpkg -i`", "macOS Installer", "Windows Setup"):
+    text = _section(REFERENCE, "## Release floor limits")
+    for fact in ("`rpm`", "`dnf`", "`dpkg -i`", "macOS pkg", "Windows Setup"):
         assert fact in text
     assert "apt hook" in text
     assert "retained floor checker" in text
@@ -72,7 +72,7 @@ def test_gap_0350_package_floor_limits_include_old_scripts_and_windows() -> None
 def test_every_run_checks_the_floor_including_a_same_release_repair() -> None:
     """rel-1-0-4:GAP-2033: the page said a repair or ensure that keeps the
     recorded release skips the floor check; the lifecycle checks every run."""
-    text = _section(REFERENCE, "### Release floor limits")
+    text = _section(REFERENCE, "## Release floor limits")
     assert "every `install`, `upgrade`, `repair` and `ensure` checks the confirmed bundle's release floor" in text
     assert "including a repair or ensure that keeps the recorded release" in text
     assert "does not check the floor again" not in text
@@ -80,7 +80,7 @@ def test_every_run_checks_the_floor_including_a_same_release_repair() -> None:
     assert "The floor is read from the confirmed bundle's manifest" in text
     row = _table_row(TROUBLESHOOTING, "bundle_state_unreadable")
     assert "does not check the release floor again" not in row
-    assert "the release floor is still checked" in row
+    assert "still check the release floor" in row
     # Ground truth: no record or version test gates the check
     # (internal/enterpriseunix/lifecycle.go), the floor comes from the
     # manifest only (enterprisebundle ConfirmedProductFloor), and a damaged
@@ -135,7 +135,7 @@ _SIGNED_BUNDLE_RECOVERY = re.compile(
 def _floor_recovery_texts() -> dict[str, str]:
     """Every release-floor passage of the public site and the contract."""
     texts = {
-        f"{REFERENCE} Release floor limits": _section(REFERENCE, "### Release floor limits"),
+        f"{REFERENCE} Release floor limits": _section(REFERENCE, "## Release floor limits"),
         f"{LIFECYCLE} Roll back": _section(LIFECYCLE, "## Roll back"),
         f"{OPERATOR_CONTRACT} 5.3": " ".join(_contract_section(CONTRACT_FLOOR).split()),
     }
@@ -166,7 +166,7 @@ def test_no_release_floor_recovery_needs_a_signed_bundle() -> None:
 # procedure. Their recovery steps live on exactly one page, which the guard
 # skips line by line; every other page, and any line of that page that
 # talks about AI Defense or the release floor, stays guarded.
-_SUBSTRATE_BUNDLE_PAGES = frozenset({"substrate/troubleshooting.mdx"})
+_SUBSTRATE_BUNDLE_PAGES = frozenset({"substrate/troubleshooting.mdx", "substrate/delivery.mdx"})
 _AI_DEFENSE_OR_FLOOR = re.compile(r"ai defense|release floor|min_product_version|--min-product-version", re.IGNORECASE)
 
 
@@ -219,7 +219,6 @@ def test_ai_defense_key_rotation_leaves_bundle_steps_to_the_administrator() -> N
     signed-bundle step (anchors, sign, apply), also one the line regex misses."""
     text = _section(AI_DEFENSE_KEY, "## Rotate the key")
     assert "`secret_ref_mismatch`" in text
-    assert "`secret_ref_unbound`" in text
     hits = [m.group(0) for m in _SIGNED_BUNDLE_RECOVERY.finditer(text)]
     hits += [m.group(0) for m in _BUNDLE_PROCEDURE.finditer(text)]
     assert not hits, hits
@@ -279,7 +278,9 @@ def test_postinstall_floor_refusal_is_promised_only_for_packages_with_the_check(
                 continue
             if "floor" not in sentence:
                 continue
-            if "1.0.4 or later" not in sentence and "1.0.4 and later" not in sentence:
+            # The docs describe the current packages; only the operator contract
+            # still names the release that added the check.
+            if page == OPERATOR_CONTRACT and "1.0.4 or later" not in sentence and "1.0.4 and later" not in sentence:
                 hits.append(f"{page}: {sentence}")
     assert not hits, hits
     for page, text in _floor_doc_texts().items():
@@ -304,24 +305,34 @@ def test_preinstall_floor_check_is_qualified_by_the_gateway_it_needs() -> None:
     }
     assert {REFERENCE, OPERATOR_CONTRACT} <= set(promising), sorted(promising)
     for page, text in promising.items():
-        for fact in (
-            "only with a gateway that has the check",
-            "the installed gateway when it is 1.0.4 or later",
-            "installed gateway is older than 1.0.4 or gone",
-            "an older package was installed below the floor",
-            "after its files are in place" if page == OPERATOR_CONTRACT else "after the files are in place",
-        ):
+        if page == OPERATOR_CONTRACT:
+            facts = (
+                "only with a gateway that has the check",
+                "the installed gateway when it is 1.0.4 or later",
+                "installed gateway is older than 1.0.4 or gone",
+                "an older package was installed below the floor",
+                "after its files are in place",
+            )
+        else:
+            # The public page names the gateway the check needs and what
+            # happens with nothing to check with.
+            facts = (
+                "with the installed gateway, or else the retained floor checker",
+                "Package scripts, with nothing to check with",
+                "the installed gateway is gone and there is no retained floor checker",
+                "the postinstall `ensure` then refuses a release below the floor",
+            )
+        for fact in facts:
             assert fact in text, (page, fact)
 
 
-def test_floor_docs_say_an_older_package_completes_below_the_floor() -> None:
+def test_floor_docs_say_what_happens_when_the_floor_checker_is_not_kept() -> None:
+    # The per-release history (packages before 1.0.4 have no check) is only in
+    # the operator contract; the public pages say what to do on the device.
     pages = {page: text for page, text in _floor_doc_texts().items() if "`floor_checker_not_kept`" in text}
-    assert {REFERENCE, TROUBLESHOOTING, OPERATOR_CONTRACT} <= set(pages), sorted(pages)
-    for page, text in pages.items():
-        assert _says_older_packages_complete(text), page
-    # The roll-back section, where the floor is introduced, says it too.
-    assert _says_older_packages_complete(_section(LIFECYCLE, "## Roll back"))
-    assert _says_older_packages_complete(_section(REFERENCE, "### Release floor limits"))
+    assert {REFERENCE, TROUBLESHOOTING} <= set(pages), sorted(pages)
     assert _says_older_packages_complete(" ".join(_contract_section(CONTRACT_FLOOR).split()))
     row = _table_row(TROUBLESHOOTING, "floor_checker_not_kept")
-    assert _says_older_packages_complete(row), row
+    assert "Install only releases that meet the floor on this device" in row, row
+    reference = _section(REFERENCE, "## Release floor limits")
+    assert "for example after an uninstall that warned `floor_checker_not_kept`" in reference

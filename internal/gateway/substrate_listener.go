@@ -987,18 +987,26 @@ func contextWithSubstratePerson(ctx context.Context, reg registry.Registration) 
 	if reg.Person.Subject != "" {
 		id.UserID = sanitizeLLMEventUser(reg.Person.Subject)
 		id.UserName = sanitizeLLMEventUser(reg.Person.Principal)
-		// The person's principal on the records' identity group
-		// (defenseclaw.user.principal, identity.source oidc, assurance
-		// verified): the registration holds what the OIDC token verified
-		// (GAP-0454). It feeds telemetry only, never profile selection.
-		ctx = context.WithValue(ctx, substratePersonIdentityKey{}, substratePersonIdentity{userID: id.UserID, principal: reg.Person.Principal})
+		// The registration supplies the verified principal and its sign-in
+		// source to the record's identity group. It feeds telemetry only,
+		// never profile selection.
+		// The actor the same registration names rides with the person, so a
+		// record that names the person names the actor UID too (model, tool
+		// and lifecycle rows as well as the hook decision, rel-1-0-10:GAP-2337).
+		ctx = context.WithValue(ctx, substratePersonIdentityKey{}, substratePersonIdentity{
+			userID: id.UserID, principal: reg.Person.Principal,
+			source: substrateDirectorySource(reg.Person.Kind), actor: hookV8SubstrateOf(reg),
+		})
 	}
 	return ContextWithAgentIdentity(ctx, id)
 }
 
 type substratePersonIdentityKey struct{}
 
-type substratePersonIdentity struct{ userID, principal string }
+type substratePersonIdentity struct {
+	userID, principal, source string
+	actor                     hookV8SubstrateFields
+}
 
 // substrateRequestIdentity is the identity group of a record of userID on a
 // request a verified actor made for its person.
@@ -1008,7 +1016,7 @@ func substrateRequestIdentity(ctx context.Context, userID string) (*llmEventIden
 		return nil, false
 	}
 	return &llmEventIdentity{Directory: useridentity.DirectoryFacts{Principal: p.principal,
-		Source: useridentity.SourceOIDC, Assurance: useridentity.AssuranceVerified}}, true
+		Source: p.source, Assurance: useridentity.AssuranceVerified}, Actor: p.actor}, true
 }
 
 func (a *APIServer) serveSubstrateActorRoute(w http.ResponseWriter, r *http.Request) {

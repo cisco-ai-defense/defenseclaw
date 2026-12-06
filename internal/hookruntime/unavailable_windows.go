@@ -71,9 +71,14 @@ func answerUnavailableDelegation(args []string, stdin io.Reader, stdout, stderr 
 		if surface == "vscode-local" {
 			switch event {
 			case "PreToolUse", "":
-				return write(map[string]any{"hookSpecificOutput": map[string]any{
-					"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": message,
-				}}, 0)
+				// The Copilot CLI also runs this hook file and reads only
+				// the top-level decision; VS Code reads hookSpecificOutput.
+				return write(map[string]any{
+					"permissionDecision": "deny", "permissionDecisionReason": message,
+					"hookSpecificOutput": map[string]any{
+						"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": message,
+					},
+				}, 0)
 			case "UserPromptSubmit":
 				return write(map[string]any{"continue": false, "stopReason": message}, 0)
 			}

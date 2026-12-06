@@ -1,0 +1,425 @@
+/* One tool call, end to end: the stage spine (SVG) beside the step
+ * inspector (HTML). Below 700px the spine gives way to a numbered strip
+ * and the inspector takes the full width. */
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  margin: 0 0 1.1rem;
+}
+
+.barTitle {
+  margin: 0;
+  color: var(--eng-ink);
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.barTitle span {
+  color: var(--eng-ink-3);
+  font-weight: 500;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 300px) minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.spine {
+  display: block;
+  width: 100%;
+  max-width: 300px;
+  height: auto;
+  overflow: visible;
+}
+
+.spine text {
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+.nodeTitle {
+  fill: var(--diagram-text);
+  font-size: 12.5px;
+  font-weight: 620;
+}
+
+.nodeLine {
+  fill: var(--diagram-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.node {
+  cursor: pointer;
+}
+
+.node[data-status='skipped'] > .nodeBody,
+.node[data-status='bypassed'] > .nodeBody {
+  opacity: 0.5;
+}
+
+.node[data-current='true'] .nodeTitle {
+  fill: var(--eng-accent-text);
+}
+
+.ring {
+  fill: none;
+  stroke: var(--diagram-accent-blue);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.frameLabel {
+  fill: var(--eng-accent-text);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.packet {
+  transition: transform var(--eng-data) var(--eng-ease);
+}
+
+.packetDot {
+  fill: var(--eng-accent);
+  stroke: var(--diagram-canvas);
+  stroke-width: 2.5;
+}
+
+.packetHalo {
+  fill: color-mix(in oklab, var(--eng-accent) 18%, transparent);
+}
+
+.packet[data-tone='block'] .packetDot {
+  fill: var(--diagram-outcome-block);
+}
+
+.packet[data-tone='block'] .packetHalo {
+  fill: color-mix(in oklab, var(--diagram-outcome-block) 18%, transparent);
+}
+
+.strip {
+  display: none;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.stripButton {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--eng-control-border);
+  border-radius: 50%;
+  background: var(--eng-raised);
+  color: var(--eng-ink-2);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.stripButton[data-status='skipped'],
+.stripButton[data-status='bypassed'] {
+  border-style: dashed;
+  color: var(--eng-ink-3);
+}
+
+.stripButton[data-passed='true'] {
+  border-color: var(--eng-accent);
+  color: var(--eng-accent-text);
+}
+
+.stripButton[aria-current='step'] {
+  border-color: var(--eng-accent);
+  background: var(--eng-accent);
+  color: var(--eng-on-accent);
+}
+
+.stripButton:focus-visible {
+  outline: 2px solid var(--brand-cisco);
+  outline-offset: 2px;
+}
+
+/* The inspector. */
+.inspector {
+  min-width: 0;
+  border: 1px solid var(--eng-rule);
+  background: var(--eng-raised);
+}
+
+.inspectorHead {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.75rem 1rem 0.65rem;
+  border-bottom: 1px solid var(--eng-hair);
+}
+
+.inspectorGlyph {
+  display: inline-flex;
+  flex: none;
+}
+
+.inspectorKicker {
+  margin: 0;
+  color: var(--eng-ink-3);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.inspectorTitle {
+  margin: 0;
+  color: var(--eng-ink);
+  font-size: 0.95rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.inspectorBody {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem 1rem;
+  color: var(--eng-ink);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+
+.inspectorBody p {
+  margin: 0;
+}
+
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+}
+
+.muted {
+  color: var(--eng-ink-3);
+}
+
+.command {
+  margin: 0;
+  padding: 0.55rem 0.7rem;
+  overflow-x: auto;
+  border: 1px solid var(--eng-hair);
+  background: var(--eng-sunken);
+  color: var(--eng-ink);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.factList {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.factRow {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  gap: 0.6rem;
+  align-items: baseline;
+  padding: 0.35rem 0.5rem;
+  border-left: 2px solid color-mix(in oklab, var(--diagram-role-policy) 55%, transparent);
+  background: var(--eng-sunken);
+}
+
+.factList code {
+  color: var(--eng-ink-2);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.74rem;
+}
+
+.factFields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.75rem;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.74rem;
+}
+
+.factFields span {
+  white-space: nowrap;
+}
+
+.factFields b {
+  color: var(--eng-ink-3);
+  font-weight: 500;
+}
+
+.finding {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid color-mix(in oklab, var(--diagram-role-policy) 35%, var(--eng-rule));
+  border-left-width: 3px;
+  border-left-color: var(--diagram-role-policy);
+}
+
+.findingTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem 0.75rem;
+}
+
+.ladder {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ladderRow {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr) auto;
+  gap: 0.6rem;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0.2rem 0.5rem;
+  background: var(--eng-sunken);
+}
+
+.ladderRow[data-here='true'] {
+  outline: 2px solid var(--eng-accent);
+  outline-offset: -2px;
+}
+
+.ladderMark {
+  color: var(--eng-ink-3);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.7rem;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.checks {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checks li {
+  display: grid;
+  grid-template-columns: 1.1rem minmax(0, 1fr);
+  gap: 0.45rem;
+  align-items: start;
+}
+
+.checks li > span:first-child {
+  display: inline-flex;
+  padding-top: 0.15rem;
+  color: var(--eng-ink-3);
+}
+
+.answer {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.7rem 0.75rem;
+  border: 1px solid var(--eng-rule);
+  background: var(--eng-sunken);
+}
+
+.quote {
+  margin: 0;
+  padding: 0.5rem 0.65rem;
+  border-left: 3px solid var(--eng-rule);
+  background: var(--diagram-canvas);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+.reads {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.4rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--eng-hair);
+  color: var(--eng-ink-3);
+  font-size: 0.75rem;
+}
+
+.reads a {
+  margin-left: auto;
+  color: var(--eng-accent-text);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.reads a:focus-visible {
+  outline: 2px solid var(--brand-cisco);
+  outline-offset: 2px;
+}
+
+.illustrative {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  width: fit-content;
+  padding: 0.05rem 0.45rem;
+  border: 1px dashed var(--eng-control-border);
+  color: var(--eng-ink-2);
+  font-size: 0.7rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+@media (max-width: 700px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .spineWrap {
+    display: none;
+  }
+
+  .strip {
+    display: flex;
+  }
+
+  .factRow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.15rem;
+  }
+
+  .ladderRow {
+    grid-template-columns: 4.75rem minmax(0, 1fr);
+  }
+
+  .ladderMark {
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+}

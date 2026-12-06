@@ -20,7 +20,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const regexCookbookPage = "../../docs-site/content/docs/policies/regex-cookbook.mdx"
+// regexCookbookPage holds the regex cookbook, its "## Regex patterns"
+// section (it was policies/regex-cookbook.mdx until the 1.0.12 docs).
+const regexCookbookPage = "../../docs-site/content/docs/guardrail/recipes.mdx"
 
 var (
 	cookbookExcerpt  = regexp.MustCompile("(?s)```yaml title=\"policies/guardrail/strict/rules/([a-z-]+\\.yaml) \\(excerpt\\)\"\n(.*?)```")
@@ -155,5 +157,10 @@ func readCookbookPage(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(data)
+	_, section, ok := strings.Cut(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n## Regex patterns\n")
+	if !ok {
+		t.Fatal("guardrail/recipes.mdx has no Regex patterns section")
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	return section
 }

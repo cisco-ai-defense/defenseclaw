@@ -99,16 +99,22 @@ func cloneSequenceStatements(statements []sequenceStatement) []sequenceStatement
 		statement.callStarts = slices.Clip(slices.Clone(statement.callStarts))
 		if statement.read != nil {
 			read := *statement.read
+			read.call.Names = slices.Clip(slices.Clone(read.call.Names))
 			statement.read = &read
 		}
 		if statement.binds != nil {
 			statement.binds = slices.Clip(slices.Clone(statement.binds))
 			for index := range statement.binds {
 				bind := &statement.binds[index]
+				bind.names = slices.Clip(slices.Clone(bind.names))
+				bind.call.Names = slices.Clip(slices.Clone(bind.call.Names))
 				bind.items = slices.Clip(slices.Clone(bind.items))
 				bind.ifs = slices.Clip(slices.Clone(bind.ifs))
 				bind.outerIFS = slices.Clip(slices.Clone(bind.outerIFS))
 				bind.rebound = slices.Clip(slices.Clone(bind.rebound))
+				for name := range bind.rebound {
+					bind.rebound[name] = slices.Clip(slices.Clone(bind.rebound[name]))
+				}
 			}
 		}
 	}

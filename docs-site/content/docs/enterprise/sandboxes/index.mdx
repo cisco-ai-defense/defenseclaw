@@ -1,0 +1,411 @@
+---
+title: Sandboxes on managed computers
+description: Let people on managed Linux and macOS computers run Claude Code, Codex and other agents in NVIDIA OpenShell sandboxes under their directory group's policy.
+keywords:
+  - managed sandboxes
+  - enterprise OpenShell
+  - required_for
+  - sandbox profile
+  - enterprise.openshell
+  - tighten only
+  - request_access
+  - OpenShell MicroVM RHEL
+  - identity-based sandbox policy
+---
+
+A standalone managed install can run coding agents in [NVIDIA OpenShell](https://github.com/NVIDIA/OpenShell) sandboxes. The directory group that picks a person's guardrail profile also picks their sandbox policy: whether they may use sandboxes, which agents must run in one, which hosts the agent may reach and what the person may approve.
+
+Everything is set in the one admin `config.yaml`. The user types `defenseclaw sandbox run claude` and gets a sandbox that runs as them and enforces their profile. For the per-user open-source feature, see [OpenShell sandboxes](/docs/sandboxes).
+
+This page installs OpenShell and turns sandboxes on. The policy keys are in [Sandbox policy](/docs/enterprise/sandboxes/policy), the person's view in [What users see](/docs/enterprise/sandboxes/what-users-see), and fixes in [Sandbox troubleshooting](/docs/enterprise/sandboxes/troubleshooting).
+
+## Where this applies
+
+| Edition | Sandboxes |
+| --- | --- |
+| Standalone, Linux (RHEL, Ubuntu and similar, amd64 and arm64) | Yes, with the Docker driver. The MicroVM driver (`vm`) needs KVM and is optional. |
+| Standalone, macOS (Apple silicon) | Yes. The default driver is MicroVMs (`vm`, Preview). `driver: docker` also works, on Docker Desktop 29.8 or newer. Intel Macs refuse. |
+| Standalone, Windows | No. A required agent is refused with a neutral message, or alerted, per `when_unavailable`. |
+| Open-source per-user install | Yes. The user owns `config.yaml`, so the admin block is advisory there. See [Authoritative and advisory admin blocks](/docs/sandboxes/policy-packs). |
+
+This page assumes a standalone install with an admin-owned `config.yaml`. Policy reaches the host with the package and `enterprise <os> ensure --config`; there is no MDM step. Identity is what the host's account database says; see [How DefenseClaw knows who a user is](/docs/enterprise/identity/sources).
+
+## How it works
+
+The managed gateway is the policy authority and starts no sandbox. Each user's sandbox daemon and OpenShell gateway run as that user.
+
+1. The user runs `defenseclaw sandbox run claude`. The root-owned `defenseclaw` launcher starts the user's sandbox daemon if it is not running.
+2. The daemon asks the managed gateway, as the user, for the policy of this run. The gateway reads the peer's uid from the kernel, matches the profile with the same rules as the guardrails, combines the floor and the profile (tighten only) and answers. Nothing the daemon or the sandbox sends is trusted as identity.
+3. The daemon creates the sandbox and binds it to the registration the gateway made.
+4. Every hook the agent sends inside the sandbox goes to the daemon, then unchanged to the managed gateway, which judges it under the person's verified identity. A broken relay or an unreachable gateway fails the hook closed.
+5. When the config or the person's group changes, the gateway re-matches the live registrations ([Changes while sandboxes run](/docs/enterprise/sandboxes/policy#changes-while-sandboxes-run)).
+
+### Pieces of a managed sandbox
+
+| Piece | Runs as | Job |
+| --- | --- | --- |
+| Managed gateway | The service account | Decides each person's profile, resolves the sandbox policy, keeps the registrations and decisions, judges relayed hooks. Starts no sandbox. |
+| Sandbox daemon, `defenseclaw-gateway sandbox-daemon` | The user | Runs the sandbox manager, the hook ingress, the egress proxy, discovery and the process tree. No API port, no guardrails, no config file. |
+| OpenShell gateway | The user | Creates the sandboxes. Rendered from `enterprise.openshell`. |
+| Lifecycle (`ensure`, `verify`, `repair`, `uninstall`) | root | Verifies or installs the pieces, renders the OpenShell gateway settings, enables the user units, checks group membership. |
+
+### Where things live
+
+| What | Linux | macOS |
+| --- | --- | --- |
+| Launcher (a link to `defenseclaw-gateway`) | `/usr/bin/defenseclaw` | `/usr/local/bin/defenseclaw` |
+| User units | `/usr/lib/systemd/user/defenseclaw-sandbox.socket`, `defenseclaw-sandbox.service`, `defenseclaw-openshell-gateway.service` | `/Library/LaunchAgents/com.cisco.defenseclaw.sandbox.<tag>.plist`, `com.cisco.defenseclaw.openshell-gateway.<tag>.plist` (`<tag>`: the first 12 digits of the gateway's SHA-256) |
+| Rendered OpenShell gateway settings | `/etc/defenseclaw/openshell/gateway.toml` | `/opt/cisco/defenseclaw/etc/openshell/gateway.toml` |
+| Sandbox packs | `/etc/defenseclaw/policies/sandbox/` | `/opt/cisco/defenseclaw/etc/policies/sandbox/` |
+| Daemon socket | `$XDG_RUNTIME_DIR/defenseclaw/sandbox.sock` | `~/Library/Application Support/DefenseClaw Sandbox/sandbox.sock` |
+| Daemon state (mode 0700, outside `~/.defenseclaw`) | `~/.local/state/defenseclaw-sandbox` | `~/Library/Application Support/DefenseClaw Sandbox` |
+| Registrations and decisions (service-owned, mode 0600) | `/var/lib/defenseclaw/sandbox/` | `/opt/cisco/defenseclaw/runtime/sandbox/` |
+
+- **Ports.** The daemon binds the ingress and egress ports (18971 and 18972 by default) at the first sandbox create and releases them when the user has no sandbox running.
+- **Restarts.** A daemon restart (an upgrade, a changed setting) waits while any sandbox of that user runs: `ensure` reports "pending restart", and the launcher restarts an idle, outdated daemon on the next command.
+- **User restarts and logout.** A user's own `systemctl --user restart defenseclaw-sandbox.service` keeps the running sandboxes (their hooks fail closed in between). A stop, or logging out, stops them.
+- **Idle exit.** A daemon with no sandbox and no CLI connection for 30 minutes exits; the next command starts it again.
+
+## Before you start
+
+- A standalone managed install with an admin-owned `config.yaml` on Linux or macOS.
+- OpenShell 0.1.6 or later, below 0.2.0. `setup` mode installs 0.1.9.
+- Host Git 2.29 or newer for every account that runs sandboxes. Every run copies the project into the sandbox, and keeps its pre-session snapshot, with the host's Git. `defenseclaw sandbox doctor` checks it (**Host Git**).
+- On Linux, sandboxes stop when the user's last login session ends. To keep them running after logout, run `sudo loginctl enable-linger alice`. For a long task the user runs `sandbox run --detach --prompt "TASK"` and follows it with `sandbox logs NAME -f`.
+- On macOS the sandbox services are LaunchAgents: the user signs in to the desktop session (the console or Screen Sharing) before using `defenseclaw sandbox`. An SSH-only account is not supported.
+
+## Install OpenShell
+
+DefenseClaw never ships OpenShell. `enterprise.openshell.install` says who provides it:
+
+- **`prerequisite` (default).** You install one reviewed OpenShell build on every host. `ensure` verifies the version, binaries, driver, `e2fsprogs` (macOS), Docker or `/dev/kvm`, and the service settings. A miss refuses sandboxes with `openshell_prerequisite_missing` and a fix line. It never installs anything.
+- **`setup`.** Each user's daemon downloads NVIDIA's release at the first sandbox, into that user's home, with no sudo. Use it when you want no per-host packaging. It needs an exact `version` pin.
+
+### Per-OS prerequisites
+
+| | Linux, Docker driver | Linux, MicroVM driver (optional, Preview) | macOS, Docker driver | macOS, MicroVM driver (default, Preview) |
+| --- | --- | --- | --- | --- |
+| Hardware | Any supported host | KVM. On EC2, a nested-virtualization type or a `.metal` size. | Apple silicon | Apple silicon |
+| Group membership | The user is in `docker` | Read-write access to `/dev/kvm` through the `kvm` group or a named user ACL, and `docker` (agent images are built in Docker for each user) | None | None |
+| Also needed | Docker Engine 28 or newer with BuildKit, Landlock ABI 3 or newer (`sandbox doctor` reports the ABI of the running kernel) | `e2fsprogs` 1.43 or newer, a Docker socket for image builds | Docker Desktop 29.8 or newer running for the user, with host networking on. No `e2fsprogs`. | `e2fsprogs` (the pkg includes a fallback), and Docker Desktop running for the user |
+| `prerequisite`: you install | NVIDIA's `openshell` and `openshell-gateway` rpm or deb | The same, plus the `openshell-driver-vm` tarball (NVIDIA's packages do not include it) | Both binaries in `/usr/local/bin` as root | Both binaries in `/usr/local/bin` as root, plus NVIDIA's macOS driver build |
+| `setup`: the daemon installs | OpenShell into `~/.local/bin` | The same, plus the driver into `~/.local/libexec/openshell` | The same. NVIDIA publishes no tarballs for Intel Macs, so `setup` is refused there. | The same, plus the driver |
+
+`ensure` never changes group membership or device ACLs; `ensure` and `verify` report accounts that lack it.
+
+```bash
+sudo usermod -aG docker alice
+sudo usermod -aG kvm alice
+```
+
+Put only the accounts that run sandboxes in `docker`, never an administrator or service account that does not: members can read and change the administrator policy, the protected credentials and the services' environment. `ensure`, `status` and `verify` count the enrolled accounts in the group (`docker_group_members`, a number, no names).
+
+A managed config refuses inline values for `llm.api_key`, `inspect_llm.api_key`, `guardrail.llm.api_key`, `guardrail.judge.llm.api_key`, `scanners.mcp_scanner.llm.api_key`, `scanners.skill_scanner.llm.api_key`, `scanners.plugin_llm.api_key`, `cisco_ai_defense.api_key` and `gateway.token`. Use credential references.
+
+### Prerequisite mode
+
+Do this once per host, as root. Nothing is per account.
+
+1. **Install NVIDIA's `openshell` and `openshell-gateway` packages** at a supported release. On Linux use the rpm or deb. On macOS copy both binaries into `/usr/local/bin` as root; do not point at a Homebrew prefix, because `ensure` refuses a binary an account could have changed. An installed release older than 0.1.6 is a failed row, whatever the pin allows.
+2. **MicroVM driver only.** Download `openshell-driver-vm-<arch>-unknown-linux-gnu.tar.gz` (or the macOS build) from the OpenShell release. `sandbox doctor` prints the install command with the SHA-256 digest this DefenseClaw build pins; check it with `sha256sum -c -` before you extract it. Make the folder root-owned, because `tar` keeps the builder's owner. On Linux also install `e2fsprogs` 1.43 or newer, and keep Docker for the image builds.
+
+   ```bash
+   sudo mkdir -p /usr/local/libexec/openshell
+   sudo tar -xzf openshell-driver-vm-x86_64-unknown-linux-gnu.tar.gz -C /usr/local/libexec/openshell
+   sudo chown -R root:root /usr/local/libexec/openshell
+   ```
+
+3. **Run `ensure`** with the config ([Turn it on](#turn-it-on)). It expects the policies folder to be `root:defenseclaw` mode 0750 and the rule pack folders owned by root.
+4. **Add the people who need a group** (`docker` for the Docker driver, `kvm` for MicroVMs). A person's first `defenseclaw sandbox run` starts their gateway unit and registers it.
+
+`status` and `verify` print a fix line for each missing piece (`openshell_prerequisite_missing`) and list what they checked when all is in place:
+
+![The sandbox rows of defenseclaw-gateway enterprise linux verify on a RHEL host: openshell enabled with install prerequisite, driver vm and fallback docker, the OpenShell CLI, gateway and MicroVM driver, e2fsprogs, kvm, the gateway umask and the docker fallback, each ok](/images/sandboxes/managed/verify-prerequisite.png)
+
+### Setup mode
+
+You install nothing per host. Each person's daemon installs the pinned release at their first sandbox.
+
+1. **Pin an exact release.** Set `enterprise.openshell.version` to `"0.1.9"` or `"0.1.6"`. A range, an empty value or an unknown release is a failed row in `ensure` that lists the releases it can install. A pin below 0.1.6 is raised to 0.1.9 (the warning `openshell_pin_raised`); each person moves once none of their sandboxes runs.
+2. **Prepare what OpenShell needs and DefenseClaw does not bring:** Docker for the agent images, and on Linux the `docker` and `kvm` groups plus `e2fsprogs` for the people who need them.
+3. **Allow the download.** The daemon checks NVIDIA's SHA-256 file and a digest pinned in DefenseClaw, and uses the proxy settings in `enterprise.network`. With no route it fails with a message that says so.
+4. **Run `ensure`** with the config. Until a user runs a first sandbox, `status` shows the version pin and no per-user row. After that, `status` and `verify` list each account's copy as "user-installed, unmanaged".
+
+A person sees the first-use step once: `Installing OpenShell 0.1.9 for your account and starting it (first run only)…`.
+
+## Turn it on
+
+<Steps>
+<Step>
+
+### Stage packs (fresh Linux package install with custom packs only)
+
+If the config names custom sandbox packs, create the service group before you stage them, because the package creates the service account with that group. Put your complete admin config in `config.yaml` and the pack folders in `packs/` in the current folder, then run:
+
+```bash
+getent group defenseclaw >/dev/null || sudo groupadd --system defenseclaw
+sudo install -d -o root -g defenseclaw -m 0750 /etc/defenseclaw /etc/defenseclaw/policies /etc/defenseclaw/policies/sandbox
+sudo cp -R "$PWD/packs/." /etc/defenseclaw/policies/sandbox/
+sudo chown -R root:defenseclaw /etc/defenseclaw/policies/sandbox
+sudo find /etc/defenseclaw/policies/sandbox -type d -exec chmod 0750 {} +
+sudo find /etc/defenseclaw/policies/sandbox -type f -exec chmod 0640 {} +
+sudo install -o root -g defenseclaw -m 0640 "$PWD/config.yaml" /etc/defenseclaw/config.yaml
+sudo dnf install ./defenseclaw-enterprise-*.rpm
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux ensure --from-package --json
+```
+
+Use real folders and files owned by root, with no symlinks or ACL entries that grant write. Each pack is under `sandbox/<name>/`. Mode 0755 is refused because "every account can read the sandbox policy of every profile".
+
+</Step>
+<Step>
+
+### Add the sandbox keys
+
+Add the keys to the admin `config.yaml`. The policy keys under `openshell.admin` and `guardrail.profiles.<name>.sandbox` are in [Sandbox policy](/docs/enterprise/sandboxes/policy).
+
+The version 10 sandbox layout is **Preview** in DefenseClaw 1.0.12. Init and upgrade continue to write `config_version: 9` unless a version 10-only sandbox key is set. Version 10 reads `sandbox:` with OpenShell-only keys under `sandbox.openshell:`, and `enterprise.sandbox.openshell` replaces `enterprise.openshell`. Keep version 9 while any device runs 1.0.11 or older; those releases refuse version 10.
+
+```yaml title="config.yaml"
+openshell:
+  enabled: true
+  admin:
+    egress_block: [pastebin.com, transfer.sh]
+    allow_upstream_telemetry: false
+    foreign_sandboxes: stop
+    request_access: "it-security@example.com, https://help.example.com/ai-sandbox"
+
+enterprise:
+  openshell:
+    install: setup            # or prerequisite
+    driver: auto              # docker, vm or auto; default: vm on macOS, docker on Linux
+    driver_fallback: docker   # Linux, vm or auto: docker (default) or none where KVM is not available
+    version: "0.1.9"          # exact pin for setup; a range inside ">=0.1.6 <0.2.0" for prerequisite
+    gateway_port: 17670       # OpenShell gateway, loopback only
+```
+
+</Step>
+<Step>
+
+### Validate the file
+
+Run `/opt/defenseclaw/bin/defenseclaw-gateway config validate ./config.yaml` (`/opt/cisco/defenseclaw/bin/defenseclaw-gateway` on macOS). See [Check a candidate config before you apply it](#check-a-candidate-config-before-you-apply-it).
+
+</Step>
+<Step>
+
+### Apply it
+
+Run the first command on Linux and the second on macOS:
+
+```bash
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux ensure --from-package --config "$PWD/config.yaml" --json
+sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos ensure --from-package --config "$PWD/config.yaml" --json
+```
+
+The apply service then re-runs `ensure` whenever `config.yaml` changes ([Change the config](/docs/enterprise/lifecycle)).
+
+</Step>
+<Step>
+
+### Look at one person
+
+`enterprise <os> profile-explain --user alice --connector claudecode` and `enterprise <os> policy verify --user alice` show the profile that person gets and the sandbox rows. The person can run `defenseclaw sandbox policy explain` to see the same policy in plain words.
+
+</Step>
+</Steps>
+
+### `enterprise.openshell` keys
+
+The words these settings take (`prerequisite`, `setup`, `docker`, `vm`, `auto`, `none`, `stop`, `alert`, `refuse`, `session`, `open`, `balanced`, `strict`, ...) can be written in any letter case: `VM` is `vm`.
+
+| Key | Meaning |
+| --- | --- |
+| `install` | `prerequisite` (default) or `setup`. |
+| `driver` | `docker`, `vm` or `auto`. The default is `vm` on macOS and `docker` on Linux. On Linux, `auto` chooses the MicroVM driver where the user's KVM probe passes and `docker` where it does not. On macOS, `auto` resolves to `vm`; an explicit `docker` uses Docker and does not need MicroVM `e2fsprogs`. `vm` or `auto` with `install: prerequisite` on Linux needs the driver binary, which the stock OpenShell rpm lacks. |
+| `driver_fallback` | Linux, `driver: vm` or `auto`. What a sandbox gets when KVM is not available for the user: `docker` (the default) or `none`. |
+| `version` | The OpenShell release. `setup` needs an exact version such as `"0.1.9"`; `prerequisite` also accepts a range inside `>=0.1.6 <0.2.0`. OpenShell upgrades are one-way: `ensure` refuses a `setup` version below the release an account already ran, and names those accounts (see `allow_downgrade`). |
+| `gateway_port` | The OpenShell gateway's loopback port, 1024 to 65535, default 17670. It may not equal the API, hook, ingress or egress port. Only the administrator sets it: a per-user config has no `openshell.gateway_port`. |
+| `e2fsprogs_dir` | macOS only. Optional: an absolute root-owned e2fsprogs install prefix (`mke2fs` and `debugfs` in its `sbin` or `bin`) or the folder that holds both. A broken explicit value is refused with `openshell_prerequisite_missing`. When unset, an account's `~/.local/opt/e2fsprogs/sbin` build or the package tools are used. Another account's Homebrew keg is never a source. |
+| `allow_downgrade` | `setup` only. `true` lets `ensure` apply a `version` below a release an account already ran, with a warning for each such account (`openshell_downgrade`). The older gateway cannot open a database a newer OpenShell migrated, so that account's sandboxes start only after it moves `~/.local/state/openshell/gateway/openshell.db` aside, which loses its sandbox records; `sandbox doctor` says so on that account. Default `false`. |
+| `openshell.image.base` | Admin config. The base image for every agent image, by digest: `name@sha256:<digest>`. For an image built on the computer, the digest is its image ID (`docker image inspect --format '{{.Id}}' name:tag`). A tag alone is refused. A base the engine already has is never pulled. |
+
+These are lifecycle settings: `ensure` applies a change and restarts the user daemons once running sandboxes stop. The `openshell.*` keys stay hot-reloadable.
+
+### Check a candidate config before you apply it
+
+A profile with a contradiction never reaches your people: the gateway refuses the whole file and keeps the previous one. You can find out first.
+
+1. **Validate the file.** `/opt/defenseclaw/bin/defenseclaw-gateway config validate ./config.yaml` checks its schema and profile contradictions with the compiler and loader the gateway runs, including every profile's sandbox section combined with `openshell.admin`, and the layout rules `ensure` applies. It exits 1 where the gateway or `ensure` would refuse, and names the setting and the profile. Without a file it checks the installed managed config. Off a managed computer, use the `defenseclaw-gateway` on your `PATH`.
+2. **Apply it.** `ensure --config ./config.yaml` validates again and checks install prerequisites, including the exact OpenShell version pin required by `install: setup`, before applying; `config validate` does not check that pin. A missing pin fails with `openshell_failed`, and the running config stays.
+
+Layout rules `config validate` applies:
+
+- Every OS refuses a `gateway.api_bind` other than `127.0.0.1`.
+- Linux and macOS also refuse a `gateway.api_port` other than `18970`. Off a managed computer, a file that could be for Windows gets a warning instead.
+- On a managed computer, `data_dir` and the rule pack and jsonl folders must fit its layout.
+
+A config that names a required pack that does not load fails validation the same way: `/opt/defenseclaw/bin/defenseclaw-gateway config validate FILE` refuses it, naming the pack and what it lacks, and `ensure` fails with `config_invalid` and keeps the previous config and the running gateway.
+
+`ensure` refusing a profile whose `allowed: false` would leave a required agent nowhere to run:
+
+![ensure failed with config_invalid: guardrail.profiles engineering, sandbox: allowed: false contradicts required_for claudecode, a required agent could not run anywhere; the previous config generation stays in force](/images/sandboxes/managed/ensure-refuses-contradiction.png)
+
+The combinations it refuses are listed in [Sandbox policy](/docs/enterprise/sandboxes/policy#combinations-that-ensure-refuses).
+
+### Behind a TLS-inspecting proxy
+
+When your network decrypts TLS, sandboxes need the proxy's root CA. Put it in an administrator-owned PEM file (root-owned, not writable by group or others, with root-owned parent folders) and name it in the admin `config.yaml`:
+
+```yaml
+openshell:
+  trusted_ca_bundle: /etc/defenseclaw/proxy-root-ca.pem   # /Library/... on macOS
+```
+
+- **What it covers.** The managed gateway hands the certificates to each user's daemon, which builds every harness image with them. They cover what programs in a sandbox reach: package installs, git, MCP servers, the agent's tools. A user cannot add a CA of their own.
+- **What it does not cover.** The agents' model calls use OpenShell's own trust store. Exempt the model provider hosts your agents use from TLS inspection (for example `api.anthropic.com`, `api.openai.com`, `api.githubcopilot.com`, `bedrock-mantle.<region>.api.aws`).
+- **When it fails.** A file that fails the ownership check, or holds anything but CA certificates, stops image builds for everyone. Each user's `defenseclaw sandbox doctor` shows the reason in the **Sandbox TLS trust** row, which also fails, by name, while any host it checks is inspected.
+
+### The docker fallback
+
+On Linux, `driver: vm` or `driver: auto` wants OpenShell's MicroVM driver. When KVM does not work for the user, the sandbox runs on the `docker` driver instead, so it is still sandboxed. This is the default (`driver_fallback: docker`).
+
+- **When the check runs.** For each user when a sandbox starts, never at login. It looks for the CPU's virtualization flags (`vmx` or `svm`), opens `/dev/kvm` for reading and writing as the user, and looks for `openshell-driver-vm` in the rendered `driver_dir`, `~/.local/libexec/openshell` and the system folders. If any of these fails, the sandbox uses the fallback.
+- **Same policy.** The fallback needs the user in the `docker` group and Docker running. Every floor of the user's profile applies unchanged; only the MicroVM isolation is missing. A running sandbox never switches driver.
+- **Refuse instead.** `driver_fallback: none` refuses the sandbox with the reason and the contact in `request_access`. A profile can set `sandbox.driver_fallback: none` for its users (tighten only); no profile can turn the fallback back on when the host or `openshell.admin` says `none`.
+- **Where it shows.** The launch banner, `sandbox status`, `sandbox policy explain`, the `Sandbox driver` row of `sandbox doctor` (a warning while the fallback runs), and `enterprise linux status` and `verify`. A MicroVM prerequisite the host lacks while the fallback is ready is the warning `openshell_driver_fallback`, not `openshell_prerequisite_missing`: users still get sandboxes.
+
+<Callout type="warn" title="MicroVMs on Linux with KVM">
+MicroVM sandboxes on Linux with KVM are a Preview. With OpenShell 0.1.6 they do not start on either per-user or managed computers. OpenShell gives the sandbox's account ownership of the guest root folder, so DefenseClaw cannot trust its `localhost` resolver and refuses and deletes the sandbox. `driver_fallback: docker` does not cover this refusal, because KVM is available and the MicroVM was selected. Set `enterprise.openshell.driver: docker` (the Linux default) and run `ensure`. On a per-user computer, run `defenseclaw sandbox setup` and answer no to MicroVMs.
+</Callout>
+
+![The banner of defenseclaw sandbox run claude on Linux: the Driver line reads docker (fallback: KVM not available on this computer: its CPU shows no hardware virtualization)](/images/sandboxes/managed/driver-fallback-banner.png)
+
+With `driver_fallback: none` and an account outside the `kvm` group, `status` says why sandboxes are not available, `doctor` fails the runtime row with the contact, and `sandbox run` refuses with the same sentence:
+
+![defenseclaw sandbox status, sandbox doctor and sandbox run on Linux with driver_fallback none: Sandboxes not available on this computer because your organization requires MicroVM sandboxes and the account isn't in the kvm group](/images/sandboxes/managed/driver-fallback-none.png)
+
+### The MicroVM driver
+
+The MicroVM driver runs each sandbox in a small virtual machine instead of a container. It is the default on macOS (Apple silicon) and an option on Linux. The MicroVM driver is a Preview on both. On a Mac it needs OpenShell 0.1.9 or later. Docker is the driver to choose where you need a supported setup.
+
+| Check | Linux | macOS |
+| --- | --- | --- |
+| Hardware | `/dev/kvm` exists and the CPU shows `vmx` or `svm`. On a cloud VM that takes nested virtualization or a bare-metal size. | Apple silicon. An Intel Mac is refused (`os_unsupported`). |
+| Access | `/dev/kvm` is readable and writable for the person, directly or through the `kvm` group | Nothing to arrange |
+| Driver binary | `openshell-driver-vm` at the OpenShell release you run | The same, from NVIDIA's macOS build |
+| `e2fsprogs` | 1.43 or newer on the host | The `e2fsprogs_dir` override, the person's `~/.local/opt/e2fsprogs`, or the package fallback |
+| Docker | Needed for the agent images, and for the fallback | Docker Desktop running for the person |
+| When it can't run | The Docker fallback (default) or a refusal with `driver_fallback: none` | No fallback: the sandbox is refused with the reason |
+
+- **Driver folder.** `ensure` renders `driver_dir` from the first of `/usr/libexec/openshell`, `/usr/lib/openshell` and `/usr/local/libexec/openshell` (macOS: `/opt/homebrew/libexec/openshell`, `/usr/local/libexec/openshell`) that holds `openshell-driver-vm`.
+- **Group changes.** Changes to `kvm` and `docker` reach a running host within about 30 seconds.
+- **Records.** Each sandbox records `defenseclaw.sandbox.driver` and `defenseclaw.sandbox.driver_reason` (`configured`, `kvm_available`, `kvm_missing`, `kvm_access`, `cpu_virtualization`, `vm_driver_missing`, `vm_prerequisite_missing`). `enterprise <os> sandbox list` and `sandbox explain --registration` show them too.
+- **Docker on a managed Mac.** `enterprise.openshell.driver: docker` needs Docker Desktop 29.8 or newer (its Linux VM has Landlock) running in each user's desktop session, with **Settings → Resources → Network → Enable host networking** turned on.
+
+The `defenseclaw sandbox` commands a managed computer offers are listed in [Managed command availability](/docs/enterprise/managed-commands).
+
+## Require sandboxes
+
+`required_for` in a profile's `sandbox` section lists the agents that must run in a sandbox on this computer. Only standalone managed gateways enforce it; on an unmanaged per-user gateway a user-owned `required_for` is advisory.
+
+When such an agent starts on the host, its machine-owned hook refuses the first blockable event (session start where the agent has one, otherwise the prompt and every tool call) before any evaluation, and records it. A sandboxed run of the same agent is not refused, because its hooks arrive from a live registration through the relay.
+
+```text
+Blocked by your organization's DefenseClaw policy: Claude Code must run in a sandbox on this computer (profile contractors).
+Start it sandboxed from this project:
+  cd '/home/alice/src/api' && defenseclaw sandbox run claude
+To always start it sandboxed: defenseclaw sandbox enable claude
+Need an exception? Contact it-security@example.com
+```
+
+![Claude Code on a Linux computer, blocked at its first prompt: Blocked by your organization's DefenseClaw policy, Claude Code must run in a sandbox on this computer (profile contractors), the command to start it sandboxed from this project, the command that always starts it sandboxed, and the request-access contact](/images/sandboxes/managed/host-refusal-linux.png)
+
+- **Where sandboxes cannot run** (Windows, an Intel Mac, no OpenShell, no Docker group or KVM access for the user): `when_unavailable: refuse` (the default) gives "Claude Code must run in a sandbox, and sandboxes aren't available on this computer (OpenShell is not installed)", with a reason code to quote ([reason codes](/docs/enterprise/sandboxes/troubleshooting)). While a change of the sandbox setup is still being applied, the refusal says to try again in a few minutes instead.
+- **Alert instead.** `alert` lets the run through and logs `log.sandbox.host_run_unavailable`. It takes effect only when the organization floor (`openshell.admin.when_unavailable`) and the matched profile both say `alert`. An unset floor counts as `refuse`, so a profile alone cannot loosen it.
+- **Exempt users.** `exempt_users` ([enrollment](/docs/enterprise/enrollment)) are not refused for a required agent, but their guardrail profile still inspects their calls.
+- **Nested claims.** For a non-exempt account, a host run is refused even when it claims to be nested in a sandbox, unless sandboxes are unavailable to the account and the effective `when_unavailable` is `alert`.
+- **It is a policy control, not an exec deny.** It covers the connectors with a machine-owned hook, such as Claude Code, Codex, Cursor and Copilot. An agent without one is not stopped, and `ensure` warns about a `required_for` connector with no machine-owned hook on the OS.
+- **Root is refused** on every sandbox route, including when you inspect.
+
+### Windows computers
+
+Sandboxes do not run on Windows or under WSL2, but `required_for` is still enforced by the agent's machine-owned hook. A person whose profile requires Claude Code or Codex in a sandbox is refused with the reason `os_unsupported`:
+
+![Claude Code in Windows Terminal on a managed Windows computer, blocked at its first prompt: Claude Code must run in a sandbox, and sandboxes aren't available on this computer (sandboxes don't run on Windows), with the request-access contact and the reason os_unsupported](/images/sandboxes/managed/windows-host-refusal.png)
+
+- Give people on Windows a profile without `required_for` if they should keep working. A group that spans Windows and Linux computers gets the refusal on Windows and a sandbox on Linux.
+- `enterprise windows profile-explain` shows the profile and its sandbox section.
+- The administrator's sandbox commands exist on Windows too, from an elevated prompt. No Windows computer registers a sandbox, so `list` and `explain` have nothing to show; `pack-digest` works.
+
+## Check it works
+
+Run these as root. On macOS use `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos` instead.
+
+```bash
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux profile-explain --user alice --connector claudecode
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux sandbox list --user alice
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux sandbox explain --registration reg-example
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux policy verify --user alice
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux sandbox pack-digest /etc/defenseclaw/policies/sandbox/contractors/pack.yaml
+```
+
+| Command | What it shows |
+| --- | --- |
+| `profile-explain` | Adds `effective.sandbox`, with the source of each value. |
+| `sandbox list` | The registrations of every account, or of one with `--user`. Filter with `--state pending\|expired\|live\|stopped\|revoked`; `--json` prints JSON. A pending registration that no sandbox bound to within 30 minutes is `expired`; one whose sandbox is not running is `stopped`. A foreign sandbox has no registration, so look for `sandbox.foreign_sandbox` in the audit log. |
+| `sandbox explain --registration` | One registration the way the person sees it, then the sources: organization (the floor for everyone) and profile. |
+| `policy verify --user` | Adds the sandbox rows: each required agent, the required pack (present, and its digest matches `required_pack_digest`; an unpinned pack is a warning that prints the digest), the resolved floor's digest, and on Linux what a MicroVM needs for that account: read and write access to `/dev/kvm` (the `kvm` group, a user ACL entry or an open mode) and the `docker` group. Without `/dev/kvm` access on the `auto` driver with `driver_fallback: docker`, the row is a warning and the account gets the docker fallback. |
+| `sandbox pack-digest` | The digest that `required_pack_digest` pins. It reads only the file and needs no sandbox daemon. |
+
+`ensure` and `verify` print warnings, never failures, for configurations that work but that you probably did not intend. The codes are in [Sandbox troubleshooting](/docs/enterprise/sandboxes/troubleshooting).
+
+![enterprise linux sandbox explain --registration for a live sandbox: the user, agent, sandbox and driver, the matched profile and its digests, the MCP servers kept and skipped, what the user sees, and where each setting comes from](/images/sandboxes/managed/admin-sandbox-explain.png)
+
+![enterprise linux sandbox list as root: four registrations of one user in the revoked state, each with the engineering profile, matched by group, the claudecode agent, its sandbox name and the docker driver](/images/sandboxes/managed/admin-sandbox-list.png)
+
+![The help of enterprise windows sandbox from an elevated prompt: explain, list and pack-digest, read-only, with the note that a user sees only their own policy through defenseclaw sandbox policy explain](/images/sandboxes/managed/windows-admin-sandbox-help.png)
+
+## Change the driver, install mode or version
+
+In both modes `ensure` renders the OpenShell gateway settings into a root-owned `gateway.toml` that the user's daemon reads and never edits.
+
+- **Settings drift pauses sandboxes.** A gateway that runs another file or extra flags, or a gateway of the user's own whose settings differ from `enterprise.openshell`, pauses the user's sandboxes (`log.sandbox.settings_drift`).
+- **A hand edit does not pause.** A hand edit of the rendered `gateway.toml` itself (only root can make it) is reported with the same record, and status and doctor show the drift, but it does not pause: sandboxes keep starting until you repair the file with `ensure`.
+- **A switch waits for every MicroVM.** Switching modes or drivers waits until OpenShell reports every MicroVM of that user stopped, deleting or gone. Elapsed time does not count. A sandbox that is starting or stopping counts as running, and so does a MicroVM that completed or is in OpenShell's error state, because its VM keeps running and the switch stops the user's OpenShell gateway.
+- **Sandboxes left on the old driver** cannot start, and OpenShell drops them a few minutes after the switch.
+
+Before a switch, ask users to save their work. Users save accessible work first (`defenseclaw sandbox pull NAME --apply` for a copy, or `--branch` or `--patch-out FILE`) and confirm the project, branch or patch file contains it before stopping a running sandbox with `defenseclaw sandbox stop`. A MicroVM that completed, or failed with its VM still running, may not stop (its `--end-vm` start fails with Conflict). Its user saves or syncs the work they can reach, keeps the VM while they need what it holds (the switch waits), and only then removes it with `defenseclaw sandbox delete <name>`, which deletes it and its work. For another error reason, follow the `sandbox status` and `sandbox doctor` advice.
+
+During the switch the lifecycle stops the user's sandbox daemon and socket and holds the user's OpenShell lifecycle lock until the gateway stops. A sandbox started meanwhile keeps the switch waiting, and `sandbox start` says the gateway is being restarted or upgraded. The next `defenseclaw sandbox` command starts the daemon again.
+
+## Upgrade, roll back, uninstall
+
+| Action | What happens to sandboxes |
+| --- | --- |
+| **Upgrade** | `ensure` restarts each user's daemon only when no sandbox of that user runs; otherwise it reports "pending restart". A MicroVM upgrade waits for running sandboxes. |
+| **Roll back** | The lifecycle snapshot covers the user units and the launcher. A `setup`-installed OpenShell under `~/.local` is removed with the user's teardown. |
+| **Uninstall** | Without `--purge`, uninstall stops running sandboxes through the sandbox daemon (which requests a MicroVM disk sync first), then stops the daemon and the OpenShell gateway. Sandbox records and disks stay; unpulled copy-mode work remains only through the last successful disk sync if the guest sync fails. |
+| **Purge** | `--purge` runs each user's teardown as that user and removes the daemon state, MicroVM disks, images, both stores, the kept registrations, decisions and key, the kept setup record and the rendered `gateway.toml`. |
+
+- **What uninstall keeps.** The gateway data folder (`/var/lib/defenseclaw` on Linux, `/opt/cisco/defenseclaw/runtime` on macOS) keeps the sandbox registrations and decisions (`sandbox/registrations`, `sandbox/decisions`) and their key (`redaction-correlation.key`). The lifecycle folder keeps the record of the sandbox setup (`openshell-state.kept.json`). The next `ensure` adopts them again, also after a package reinstall, and compares the new setup with the kept record, so a driver or version change waits for running sandboxes.
+- **Purge and Docker on Linux.** Purge first asks host Docker as root to remove the containers and volumes of each account's sandboxes in both managed Docker namespaces, matched by OpenShell's sandbox labels and the account's DefenseClaw uid and owner labels (a container that names another account stays, with a warning), then the account's DefenseClaw-labelled image tags. If Docker is missing or cannot remove an image, the result names the tag and the root `docker image rm <tag>` command; purge still finishes. A non-purge uninstall keeps the images. On macOS, each account's Docker Desktop teardown is responsible for its images.
+
+## Limits of managed sandboxes
+
+- **Copy mode only.** A managed sandbox always works on a copy of the project, and `sandbox run` has no flag that asks for a live mount. A pack or repository policy with `workspace.mode: mount` is clamped to copy, `--context` is refused, and the changes come back with `defenseclaw sandbox pull NAME --apply` (or `--branch` or `--patch-out FILE`). Skip-permissions mode is the default; a profile with `allow_yolo: false` keeps the agent's own prompts (the same as `--safe`).
+- **One sandbox account per host at a time.** The first account to run a sandbox holds the sandbox ports. Another account is told that sandboxes are not available for it right now, without the name of the first.
+- **At most 32 running sandboxes per account** on one computer. Stopped and deleted sandboxes do not count.
+- **Docker is root-equivalent.** On Linux a member of the `docker` group can do anything root can. Sandboxes need the group with either driver, and a member can read the protected credentials, the organization's `config.yaml`, the profiles and packs, and other people's files. A member can also run an agent in a plain container and bypass `required_for`. Where `required_for` must hold against deliberate users, do not give them Docker access.
+- **Processes of one account share a trust boundary.** A registration vouches for the account, not for a VM. A user can deliberately create a registration for their own account. It never reaches another account's policy, the audit record names the account, and the registration tripwire flags one that no guest backs. Hooks relayed for it are judged under that person's own profile, so `required_for` stops normal host use of an agent, not a user who deliberately does this.
+- **Other accounts can see a sandbox daemon.** The daemon is an ordinary process of its account. macOS has no `hidepid`: any account can run `ps -axo user,comm` and see that another account runs a sandbox daemon. Linux shows the same by default; mount `/proc` with `hidepid=2` to hide other accounts' processes (DefenseClaw does not change the host's mount options).
+- **MicroVMs on Linux with KVM** are a Preview and do not start with OpenShell 0.1.6; see [The docker fallback](#the-docker-fallback).
+- **No bundling.** DefenseClaw never ships OpenShell in its packages. You provide it (`prerequisite`) or let each user's daemon download NVIDIA's release at first use (`setup`).
+
+## Next
+
+<Cards>
+  <Card title="Sandbox policy" href="/docs/enterprise/sandboxes/policy" description="The floor and profile keys, packs, asks, foreign sandboxes and changes while sandboxes run." />
+  <Card title="What users see" href="/docs/enterprise/sandboxes/what-users-see" description="The launcher, banner, policy explain, doctor, privacy and telemetry." />
+  <Card title="Sandbox troubleshooting" href="/docs/enterprise/sandboxes/troubleshooting" description="Reason codes, ensure codes, relay refusals and the messages people get." />
+  <Card title="Sandbox CLI reference" href="/docs/reference/sandbox-cli" description="Every defenseclaw sandbox command and flag." />
+</Cards>

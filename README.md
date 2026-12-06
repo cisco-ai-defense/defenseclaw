@@ -44,7 +44,7 @@ defenseclaw quickstart
 ```
 
 Then read the [docs](https://cisco-ai-defense.github.io/defenseclaw/docs/). On
-native Windows, see [Install DefenseClaw](https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/install/).
+native Windows, see [Install DefenseClaw](https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/quickstart/).
 
 ## Documentation
 
@@ -54,7 +54,7 @@ operator workflows:
 
 | Topic | Canonical guide |
 | --- | --- |
-| Install | [Install DefenseClaw](https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/install/) |
+| Install | [Install DefenseClaw](https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/quickstart/) |
 | First run | [Quickstart](https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/quickstart/) |
 | Upgrade | [Upgrade](https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/upgrade/) |
 | Windows | [Native Windows](https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/windows/) |

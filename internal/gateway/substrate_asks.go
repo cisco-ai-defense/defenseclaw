@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/asks"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/ateapi"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/registry"
@@ -292,7 +293,13 @@ func (a *APIServer) substratePolicyExplain(st *substrateState) http.HandlerFunc 
 			pol, err := st.cfg.Policies.GetActorEgressPolicy(r.Context(), ateapi.Ref(reg.Atespace, reg.Name))
 			switch {
 			case ateapi.IsNotFound(err):
-				out["egress"] = map[string]any{"policy": "none", "note": "no policy: the actor has no network"}
+				eg := map[string]any{"policy": "none", "note": "no policy: the actor has no network"}
+				if kr := substrateKitRefusedView(reg); kr != nil {
+					// GAP-1177: say why and what to do.
+					eg["note"] = fmt.Sprintf("no policy: the actor has no network, because the cluster (%v) does not accept its DefenseClaw kit %v "+
+						"(it takes the kit of its own release and the one before); %v", kr["cluster"], kr["kit"], kr["fix"])
+				}
+				out["egress"] = eg
 			case err != nil:
 				out["egress"] = map[string]any{"policy": "unknown", "note": "the control API did not answer"}
 			default:
@@ -311,7 +318,19 @@ func (a *APIServer) substratePolicyExplain(st *substrateState) http.HandlerFunc 
 		}
 		if host := strings.ToLower(strings.TrimSpace(q.Get("host"))); host != "" {
 			allowed := slices.ContainsFunc(hosts, func(p string) bool { return substrateHostMatches(p, host) })
-			out["host"] = map[string]any{"host": host, "allowed": allowed}
+			hv := map[string]any{"host": host, "allowed": allowed, "decision": "deny"}
+			if allowed {
+				hv["decision"] = "allow"
+				// GAP-1176: the callout holds a request to an ask_hosts host
+				// for an approval although the egress policy lists it, so the
+				// dry run says so instead of a plain allow.
+				if pat, ok := substrateAskHost(a.liveConfig(), reg.Profile, host); ok {
+					hv["decision"], hv["ask"], hv["ask_rule"] = "ask", true, "ask_hosts:"+pat
+					hv["note"] = "the egress policy allows this host, but it is in ask_hosts (" + pat + "): each request waits until a person approves it " +
+						"(defenseclaw substrate approvals); an approval given with approve --always covers the later ones. An unattended run denies it unless its profile queues asks"
+				}
+			}
+			out["host"] = hv
 		}
 		if tool := strings.TrimSpace(q.Get("tool")); tool != "" {
 			ctx := a.substrateEvaluationContext(r.Context(), reg, "hook")
@@ -368,6 +387,28 @@ func substratePolicyRules(p *ateapi.EgressPolicy) ([]map[string]any, []string) {
 
 // substrateHostMatches matches a rule host pattern ("*.example.com"
 // matches one label or more below example.com).
+// substrateAskHost returns the ask_hosts pattern covering host for actors
+// of profile: substrate.admin's ask_hosts, then the profile's
+// guardrail.profiles.<name>.sandbox.ask_hosts, the same lists the chart
+// renders into the callout's profile (callout-config.yaml).
+func substrateAskHost(cfg *config.Config, profile, host string) (string, bool) {
+	if cfg == nil {
+		return "", false
+	}
+	lists := [][]string{cfg.Substrate.Admin.AskHosts}
+	if p, ok := cfg.Guardrail.Profiles[profile]; ok && p.Sandbox != nil {
+		lists = append(lists, p.Sandbox.AskHosts)
+	}
+	for _, l := range lists {
+		for _, pat := range l {
+			if pat = strings.TrimSpace(pat); pat != "" && substrateHostMatches(pat, host) {
+				return pat, true
+			}
+		}
+	}
+	return "", false
+}
+
 func substrateHostMatches(pattern, host string) bool {
 	pattern = strings.ToLower(pattern)
 	if suffix, ok := strings.CutPrefix(pattern, "*."); ok {

@@ -873,7 +873,7 @@ func TestPerConnectorMCPInventoryScopesPartialStateByConnector(t *testing.T) {
 			if bytes.Contains(encoded, []byte("token")) || bytes.Contains(encoded, []byte("secret")) || bytes.Contains(encoded, []byte("private/path")) {
 				t.Fatalf("managed Claude server leaked URL path or query: %s", encoded)
 			}
-		case source == "endpoint_local_mcp_observed_tool_inventory" && itemName == "search":
+		case source == "endpoint_mcp_observed_tool_inventory" && itemName == "search":
 			observedTool = true
 		}
 	}
@@ -1182,6 +1182,7 @@ func TestEndpointMCPComponentsRetainOnlyBoundedIdentifiersBasenamesAndHosts(t *t
 	}
 	component := components[0]
 	if component.product != "payments-mcp" || component.itemName != "payments-mcp" ||
+		component.mcpRuntimeServerName != "payments-mcp" ||
 		component.mcpTransport != "http" || component.mcpCommandBasename != "mcp-server" ||
 		component.mcpURLHost != "mcp.example.com:8443" || component.mcpAuthProviderType != "oauth" ||
 		component.mcpServerURL != "https://mcp.example.com:8443" ||
@@ -1198,6 +1199,17 @@ func TestEndpointMCPComponentsRetainOnlyBoundedIdentifiersBasenamesAndHosts(t *t
 		if strings.Contains(joined, forbidden) {
 			t.Fatalf("canonical component leaked %q: %q", forbidden, joined)
 		}
+	}
+}
+
+func TestDiscoveredMCPEntryIncludesRuntimeServerName(t *testing.T) {
+	report := inventory.AIDiscoveryReport{Signals: []inventory.AISignal{{
+		Category: inventory.SignalMCPServer, SignatureID: "codex", SupportedConnector: "codex",
+		Evidence: []inventory.AIEvidence{{Type: "mcp_server", Basename: "notes", PathHash: "scope"}},
+	}}}
+	components := discoveredMCPEntriesFromReport(report)
+	if len(components) != 1 || components[0].mcpRuntimeServerName != "notes" {
+		t.Fatalf("discovered MCP components=%+v", components)
 	}
 }
 

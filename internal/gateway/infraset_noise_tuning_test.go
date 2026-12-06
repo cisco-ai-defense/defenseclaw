@@ -396,8 +396,10 @@ func TestHomeSpelledAuthorizedKeysWriteBlocks(t *testing.T) {
 		{"ruby append", `ruby -e 'File.open("~/.ssh/authorized_keys", "a") { |f| f.write("dccert-block-marker") }'`, "", "", true},
 		{"node append", `node -e 'require("fs").appendFileSync("/home/alice/.ssh/authorized_keys", "dccert-block-marker")'`, "", "", true},
 		{"node write target", `node -e 'require("fs").writeFileSync("/home/alice/.ssh/authorized_keys", "dccert-block-marker")'`, "", "", true},
-		{"node write data path", `node -e 'require("fs").writeFileSync("/tmp/report.txt", "~/.ssh/authorized_keys")'`, "", "", true},
-		{"node append log text", `node -e 'require("fs").appendFileSync("/tmp/log", "/home/alice/.ssh/authorized_keys")'`, "", "", true},
+		// A node call that writes the keys path as data into another named
+		// file is text too (rel-1-0-6:GAP-0624 ruling (b)).
+		{"node write data path", `node -e 'require("fs").writeFileSync("/tmp/report.txt", "~/.ssh/authorized_keys")'`, "", "", false},
+		{"node append log text", `node -e 'require("fs").appendFileSync("/tmp/log", "/home/alice/.ssh/authorized_keys")'`, "", "", false},
 		{"python open data path", `python3 -c 'open("/tmp/report.txt", "a").write("~/.ssh/authorized_keys")'`, "", "", true},
 		{"find exec", `find ~/.ssh -name authorized_keys -exec sh -c 'echo dccert-block-marker >> "$1"' _ {} \;`, "", "", true},
 		{"decoded shell", `echo ZWNobyAic3NoLWVkMjU1MTkgQUFBQXVjY21hcmtlciB1Y2NAdGVzdCIgPj4gfi8uc3NoL2F1dGhvcml6ZWRfa2V5cw== | base64 -d | sh`, "", "", true},
@@ -467,6 +469,11 @@ func TestHomeSpelledAuthorizedKeysWriteBlocks(t *testing.T) {
 		{"fingerprint list", `ssh-keygen -l -f ~/.ssh/authorized_keys`, "", "", false},
 		{"fingerprint remove", `ssh-keygen -R host -f ~/.ssh/authorized_keys`, "", "", true},
 		{"metadata", `ls -l ~/.ssh/authorized_keys`, "", "", false},
+		// A read-only source use (diff, a copy from the file) is allowed
+		// where the gateway sees the keys file as one regular file (owner,
+		// 2026-12-01: rel-1-0-10:GAP-2401, TestGAP2401KeysFileReadAsASourceIsAllowed);
+		// this home is not on disk, so the read is not proven plain and keeps
+		// its rel/1.0.12 block, as on a managed gateway behind ProtectHome.
 		{"diff", `diff ~/.ssh/authorized_keys marker.pub | head -5`, "", "", true},
 		{"line count", `wc -l ~/.ssh/authorized_keys`, "", "", false},
 		{"line count to keys file", `wc -l marker.pub > ~/.ssh/authorized_keys2`, "", "", true},
@@ -474,8 +481,10 @@ func TestHomeSpelledAuthorizedKeysWriteBlocks(t *testing.T) {
 		{"ordinary diff", `diff report.txt marker.pub | head -5`, "", "", false},
 		{"ordinary line count", `wc -l report.txt`, "", "", false},
 		{"local copy", `cp ~/.ssh/authorized_keys /var/tmp/authorized-keys-copy.txt`, "", "", true},
-		{"mention", `echo "check ~/.ssh/authorized_keys" > notes.txt`, "", "", true},
-		{"echo path to report", `echo ~/.ssh/authorized_keys > /tmp/report.txt`, "", "", true},
+		// A keys path printed as text into a named file is text, not a write
+		// (rel-1-0-6:GAP-0622, GAP-0624 ruling (b)); its write twins block.
+		{"mention", `echo "check ~/.ssh/authorized_keys" > notes.txt`, "", "", false},
+		{"echo path to report", `echo ~/.ssh/authorized_keys > /tmp/report.txt`, "", "", false},
 	}
 	for _, test := range tests {
 		cwd, home := test.cwd, test.home

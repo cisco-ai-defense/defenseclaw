@@ -1281,8 +1281,8 @@
     },
     "hermes-hook.sh": {
       "mode": "-rwx------",
-      "size": 24568,
-      "sha256": "b09e24d7d00eb87a56ae752f0b97e5053dfe4b1040f1454bba0e0f640521d6f4"
+      "size": 25985,
+      "sha256": "8a3e7f966826693ecdaf59dee75d083bcab1feabd4ab4be30c2da73f83a6d14e"
     },
     "inspect-request.sh": {
       "mode": "-rwx------",
@@ -1328,8 +1328,8 @@
     },
     "hermes-hook.sh": {
       "mode": "-rwx------",
-      "size": 13995,
-      "sha256": "d94d484d25e083c1ad5d8999aff2bec308fdafad2f96d48bd83390f05214e422"
+      "size": 15378,
+      "sha256": "4ddd25688fba2dd3661f19609d8a8ff933626389e068a873aad0cbdb45bf53e4"
     },
     "inspect-request.sh": {
       "mode": "-rwx------",
@@ -1509,8 +1509,8 @@
     },
     "hermes-hook.sh": {
       "mode": "-rwx------",
-      "size": 24371,
-      "sha256": "a5c8dc1104abce4fd24f88e2363bfa0c8755c0f54c146bc3c5a93b0380535a21"
+      "size": 25788,
+      "sha256": "a0544585985fb78d1e21b8c5fcce3cc78195713a30e8dc7c99dad47fe66f13f9"
     },
     "inspect-request.sh": {
       "mode": "-rwx------",
@@ -1596,8 +1596,8 @@
     },
     "hermes-hook.sh": {
       "mode": "-rwx------",
-      "size": 24371,
-      "sha256": "de2bdc3e92ff6aa4ac0e5fe17da730c618f19049342fd0f7ef150fe5a5d77ccc"
+      "size": 25788,
+      "sha256": "8d1540deefa1093acf586d7fb5306f53d81f0045e0facbb171bd962cef242e50"
     },
     "inspect-request.sh": {
       "mode": "-rwx------",

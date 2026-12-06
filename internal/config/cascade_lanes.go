@@ -162,7 +162,7 @@ func checkCascadeLanesSource(plain map[string]any) error {
 			return fmt.Errorf("config: guardrail.cascade.lanes.%s is empty; set it to one of %s or remove the key", s.Name, allowed)
 		case ok && slices.Contains(CascadeLaneAllowed(s.Name), str):
 		case ok && str == CascadeLaneOn && s.ShadowOnly != "":
-			return fmt.Errorf("config: guardrail.cascade.lanes.%s: on is not available in 1.0.10: the lane ships shadow-only (%s); allowed: %s", s.Name, s.ShadowOnly, allowed)
+			return fmt.Errorf("config: guardrail.cascade.lanes.%s: on is not available: the lane ships shadow-only (%s); allowed: %s", s.Name, s.ShadowOnly, allowed)
 		default:
 			return fmt.Errorf("config: guardrail.cascade.lanes.%s %v is not one of %s (exact values)", s.Name, v, allowed)
 		}

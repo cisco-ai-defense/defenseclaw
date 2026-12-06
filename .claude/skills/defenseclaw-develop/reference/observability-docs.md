@@ -23,7 +23,7 @@ IDs live only in `reference/checklist.md`. These rows add detail and carry no ID
 | Update `CHANGELOG.md` under Unreleased for operator-visible changes: a bold lead sentence naming the symptom and the fix. No line numbers. Standalone-only changes need no entry unless per-user installs change. | It is a development rollup. | review the diff | `CHANGELOG.md` |
 | Add a doctor check or status field for any new observability destination: configured, reachable, redaction profile. | Operators must see a dead exporter. | `defenseclaw doctor` | `cli/defenseclaw/commands/cmd_doctor.py` |
 | Add dashboards only under `bundles/local_observability_stack/grafana/dashboards` and keep the packaged copy in sync; queries must use metrics that exist. | The checker rejects queries that render plausible zeroes. | `make check-grafana-dashboards` | `scripts/check_grafana_dashboards.py` |
-| Use plain imperative sentences; keep a Details table for requirements. | Consistency. | read the page | `docs-site/content/docs/get-started/install.mdx` |
+| Write pages to `docs-site/STYLE.md` and use the `defenseclaw-docs` skill for page work: true to the code, plain words, the four status labels, no test-run talk or internal ids, every visual checked. | Public pages drift into test logs and walls of text when each author picks their own style. | `cd docs-site && npm run test:docs-style` | `docs-site/STYLE.md`, `docs-site/scripts/lint-docs-style.ts` |
 
 ## Checklist: new audit action
 

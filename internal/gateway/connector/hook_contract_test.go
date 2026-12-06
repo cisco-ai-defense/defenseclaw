@@ -88,7 +88,7 @@ func TestPlatformHookContractsPreservePR655Bands(t *testing.T) {
 		},
 		"hermes": {
 			{"hermes-hooks-v1", "0.19.0", "0.21.0", false, "v6", 23},
-			{"hermes-hooks-v2", "0.21.0", "0.22.0", true, "v6", 23},
+			{"hermes-hooks-v2", "0.21.0", "0.23.6", true, "v6", 23},
 		},
 		"antigravity": {{"antigravity-hooks-v2", "1.1.8", "", true, "v8", 5}},
 		"opencode":    {{"opencode-hooks-v2", "2.0.0", "2.3.0", false, "v7", 9}},
@@ -555,11 +555,19 @@ func TestHermesHookContractV019V020ClassifiesAllValidEventsWithoutInventingBlock
 	if exactAgentVersionMatch("devin", "Hermes Agent vunknown (2026.9.24)", []string{"2026.9.24"}) {
 		t.Fatal("a Hermes git release must not satisfy another connector's exact pin")
 	}
-	if got := ResolveHookContractStrict("hermes", "0.22.0").Status; got != HookCompatibilityUnknown {
-		t.Fatalf("Hermes 0.22 strict compatibility = %q, want unknown beyond source-reviewed ceiling", got)
+	// 0.22.x and 0.23.0 to 0.23.5 were source-reviewed at v0.23.5: inside
+	// the range. 0.23.6, released after that review, is the first above it.
+	for _, raw := range []string{"0.22.0", "0.22.6", "Hermes Agent v0.23.5", "0.23.5+12.gabcdef0"} {
+		if got := ResolveHookContractStrict("hermes", raw); got.Status != HookCompatibilityKnown ||
+			got.Contract.ContractID != "hermes-hooks-v2" || got.UntestedVersion {
+			t.Fatalf("Hermes %q = %+v, want hermes-hooks-v2 inside the reviewed range", raw, got)
+		}
 	}
-	if got := ResolveHookContract("hermes", "0.22.0"); !got.UntestedVersion || got.Contract.ContractID != "hermes-hooks-v2" {
-		t.Fatalf("Hermes 0.22 = %+v, want untested newer version on hermes-hooks-v2", got)
+	if got := ResolveHookContractStrict("hermes", "0.23.6").Status; got != HookCompatibilityUnknown {
+		t.Fatalf("Hermes 0.23.6 strict compatibility = %q, want unknown beyond source-reviewed ceiling", got)
+	}
+	if got := ResolveHookContract("hermes", "0.23.6"); !got.UntestedVersion || got.Contract.ContractID != "hermes-hooks-v2" {
+		t.Fatalf("Hermes 0.23.6 = %+v, want untested newer version on hermes-hooks-v2", got)
 	}
 	if len(contract.Events) != 23 {
 		t.Fatalf("Hermes event count = %d, want 23: %v", len(contract.Events), contract.Events)
@@ -3328,7 +3336,7 @@ func TestBestEffortHookContractExcludesNewerGatedContracts(t *testing.T) {
 func TestUntestedNewerVersionPolicy(t *testing.T) {
 	got := ResolveHookContract("hermes", "Hermes Agent v0.30.1")
 	if got.Status != HookCompatibilityKnown || !got.UntestedVersion || got.Contract.ContractID != "hermes-hooks-v2" ||
-		got.NewestTestedVersion != "<0.22.0" || !strings.HasPrefix(got.Reason, UntestedNewerVersionReasonPrefix) {
+		got.NewestTestedVersion != "<0.23.6" || !strings.HasPrefix(got.Reason, UntestedNewerVersionReasonPrefix) {
 		t.Fatalf("hermes 0.30.1 = %+v", got)
 	}
 	if strict := ResolveHookContractStrict("hermes", "Hermes Agent v0.30.1"); strict.Status != HookCompatibilityUnknown || strict.Contract.ContractID != "" {

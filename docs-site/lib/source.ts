@@ -11,3 +11,16 @@ export const source = loader({
   baseUrl: '/docs',
   source: docs.toFumadocsSource(),
 });
+
+type DocsPage = (typeof source)['$inferPage'];
+
+// A page whose frontmatter sets `unlisted: true` stays reachable by its URL
+// but is left out of site search, the sitemap, llms.txt and llms-full.txt.
+export function isListed(page: DocsPage): boolean {
+  return page.data.unlisted !== true;
+}
+
+// Every page that search, the sitemap and the llms.txt files advertise.
+export function listedPages(): DocsPage[] {
+  return source.getPages().filter(isListed);
+}

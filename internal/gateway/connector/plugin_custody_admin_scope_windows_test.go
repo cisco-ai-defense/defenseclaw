@@ -127,7 +127,7 @@ func TestGAP1910AdministratorsOwnedFolderOutsideTheProfileGetsNoCommand(t *testi
 
 // custodyTestChildEnv names the Administrators-owned folder the filtered-token
 // child of TestGAP1911 judges.
-const custodyTestChildEnv = "DEFENSECLAW_TEST_GAP1911_FOLDER"
+const custodyTestChildEnv = "DEFENSECLAW_TEST_ADMIN_PLUGIN_FOLDER"
 
 // GAP-1911: a folder in this account's own profile that an elevated run made
 // (so Administrators owns it) keeps its command when the next run is not
@@ -137,9 +137,9 @@ const custodyTestChildEnv = "DEFENSECLAW_TEST_GAP1911_FOLDER"
 // privileges, Administrators deny-only), as a normal run of a UAC
 // administrator does. A standard account cannot give a folder to
 // Administrators, so the test cannot run Limited.
-func TestGAP1911AdministratorsOwnedFolderInTheProfileKeepsItsCommandWhenNotElevated(t *testing.T) {
+func TestAdministratorsOwnedFolderInTheProfileKeepsItsCommandWhenNotElevated(t *testing.T) {
 	if config := os.Getenv(custodyTestChildEnv); config != "" {
-		custodyTestGAP1911NotElevated(t, config)
+		custodyTestAdministratorsOwnedPluginNotElevated(t, config)
 		return
 	}
 	if !windows.GetCurrentProcessToken().IsElevated() {
@@ -167,7 +167,7 @@ func TestGAP1911AdministratorsOwnedFolderInTheProfileKeepsItsCommandWhenNotEleva
 		t.Fatalf("filtered token: %v", err)
 	}
 	defer token.Close() //nolint:errcheck
-	cmd := exec.Command(child, "-test.run=^TestGAP1911AdministratorsOwnedFolderInTheProfileKeepsItsCommandWhenNotElevated$", "-test.count=1", "-test.timeout=5m")
+	cmd := exec.Command(child, "-test.run=^TestAdministratorsOwnedFolderInTheProfileKeepsItsCommandWhenNotElevated$", "-test.count=1", "-test.timeout=5m")
 	cmd.Dir = filepath.Dir(child)
 	cmd.Env = append(os.Environ(), custodyTestChildEnv+"="+config)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(token)}
@@ -180,8 +180,8 @@ func TestGAP1911AdministratorsOwnedFolderInTheProfileKeepsItsCommandWhenNotEleva
 	}
 }
 
-// custodyTestGAP1911NotElevated is the filtered-token child's judgement.
-func custodyTestGAP1911NotElevated(t *testing.T, config string) {
+// custodyTestAdministratorsOwnedPluginNotElevated is the filtered-token child's judgement.
+func custodyTestAdministratorsOwnedPluginNotElevated(t *testing.T, config string) {
 	if windows.GetCurrentProcessToken().IsElevated() {
 		t.Fatal("the child runs elevated; want the filtered token of a normal run")
 	}

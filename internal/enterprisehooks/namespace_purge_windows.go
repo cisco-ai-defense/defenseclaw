@@ -19,6 +19,7 @@ import (
 	"unsafe"
 
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/processutil"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"golang.org/x/sys/windows"
 )
@@ -923,14 +924,24 @@ func openWindowsNamespacePurgeExclusive(
 			budget.sharingDeadline = now.Add(windowsNamespacePurgeSharingWait)
 		}
 		if !now.Before(budget.sharingDeadline) {
+			// Name the holder when Windows can tell (GAP-2332): the error
+			// said only "another program".
+			holder := "another program"
+			if names := windowsNamespacePurgeHolders(label); len(names) != 0 {
+				holder = strings.Join(names, ", ")
+			}
 			return 0, fmt.Errorf(
-				"%s is held open by another program (still open after waiting %s; close or end that program and run the same command again): %w",
-				label, windowsNamespacePurgeSharingWait, err,
+				"%s is held open by %s (still open after waiting %s; close or end that program and run the same command again): %w",
+				label, holder, windowsNamespacePurgeSharingWait, err,
 			)
 		}
 		time.Sleep(windowsNamespacePurgeSharingPoll)
 	}
 }
+
+// windowsNamespacePurgeHolders names the processes Restart Manager reports
+// holding a path open; tests replace it.
+var windowsNamespacePurgeHolders = processutil.FileHolders
 
 func windowsNamespacePurgeSharingViolation(err error) bool {
 	return errors.Is(err, windows.STATUS_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)

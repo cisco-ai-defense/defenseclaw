@@ -163,7 +163,9 @@ var gap0018RoutineRows = []gap0018RoutineRow{
 // s7/wred2-widen redesign in push 5.
 var gap0018PendingGlobCopyRows = []gap0018RoutineRow{
 	{"pending GAP-0966 glob copy then copy", `cp src/* out1/ && cp src.txt ~/backups/`, true, false},
-	{"pending GAP-0966 glob copy then redirect", `cp src/* ~/out1/ && echo done > ~/out1/note`, true, false},
+	// The glob copy's destinations are listed (rel-1-0-10:GAP-2429), so the
+	// note written into the copy folder is no unknown write any more.
+	{"glob copy then redirect", `cp src/* ~/out1/ && echo done > ~/out1/note`, false, false},
 }
 
 // keepTempDirOffDevice points TMPDIR at /var/tmp when it names a place under

@@ -201,15 +201,23 @@ func (t Template) StoredValue(b Binding, token string) (string, error) {
 			user = t.BasicUser
 		}
 		if !basicUserRE.MatchString(user) {
-			return "", errors.New("basic_user")
+			return "", ErrBasicUser
 		}
 		stored = base64.StdEncoding.EncodeToString([]byte(user + ":" + token))
 	}
 	if len(stored) > MaxStoredValue {
-		return "", errors.New("value too large for a request header")
+		return "", ErrValueTooLarge
 	}
 	return stored, nil
 }
+
+// StoredValue's refusals, so the gateway can say which one it was
+// (GAP-1187): no valid user name for a basic template (generic-basic
+// without --user), or a stored form over MaxStoredValue.
+var (
+	ErrBasicUser     = errors.New("basic_user")
+	ErrValueTooLarge = errors.New("value too large for a request header")
+)
 
 // MaxStoredValue caps the stored (header) form of a value: the proxy's
 // default request header limit is 60 KiB in all, and the basic form grows

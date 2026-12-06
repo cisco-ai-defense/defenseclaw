@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/acp"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
@@ -352,6 +353,12 @@ func acpToolCallUpdateCalls(raw json.RawMessage, goos string, permission bool, c
 	content, hasContent := acpInputTextOf(input, "content", "file_text", "fileText", "text")
 	oldText, hasOld := acpInputTextOf(input, "old_string", "old_str", "oldStr", "oldString")
 	newText, hasNew := acpInputTextOf(input, "new_string", "new_str", "newStr", "newString")
+	// The replace-all flag of a replacement, read as the hook route reads
+	// it (rel-1-0-10:GAP-2466): the edit view carries it, so the hook config
+	// guard applies the replacement to every match, as the agent does. A
+	// null flag is not given, as a null text is not (acpInputText): Hermes
+	// sends null for an unset replace_all.
+	replaceAll, replaceAllOK := connector.EditReplaceAll(acpWithoutNulls(input))
 	kind := call.Kind
 	alsoWrite := false
 	if kind == "" {
@@ -394,6 +401,13 @@ func acpToolCallUpdateCalls(raw json.RawMessage, goos string, permission bool, c
 	// write it, and the hook judges it as the written content
 	// (connector.kiroRequiredWriteFileView; ACP review round 5, P4-1).
 	addEdits := func() {
+		if hasOld && hasNew && !replaceAllOK {
+			// Which matches the replacement rewrites is not shown: the action
+			// is unread, and its edit is also judged as a replacement of every
+			// match, so a stronger finding on its file still decides.
+			calls = append(calls, acpToolCall{unread: true})
+			replaceAll = true
+		}
 		first := len(calls)
 		addPaths("Write", func(path string) map[string]string {
 			switch {
@@ -408,6 +422,10 @@ func acpToolCallUpdateCalls(raw json.RawMessage, goos string, permission bool, c
 		})
 		if hasOld && hasNew && len(calls) > first {
 			calls[first].tool = "Edit"
+			if replaceAll {
+				calls[first].args = acpMarshal(map[string]any{"file_path": paths[0],
+					"old_string": oldText, "new_string": newText, "replace_all": true})
+			}
 		}
 	}
 	switch kind {
@@ -622,6 +640,18 @@ func acpInputTextOf(input map[string]json.RawMessage, keys ...string) (string, b
 		}
 	}
 	return "", false
+}
+
+// acpWithoutNulls is input without its JSON null values, which an ACP input
+// reads as not given.
+func acpWithoutNulls(input map[string]json.RawMessage) map[string]json.RawMessage {
+	out := make(map[string]json.RawMessage, len(input))
+	for key, raw := range input {
+		if strings.TrimSpace(string(raw)) != "null" {
+			out[key] = raw
+		}
+	}
+	return out
 }
 
 func acpInputText(input map[string]json.RawMessage, key string) (string, bool) {

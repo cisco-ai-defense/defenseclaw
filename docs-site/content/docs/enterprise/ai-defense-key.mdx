@@ -1,6 +1,6 @@
 ---
 title: AI Defense key
-description: Store the Cisco AI Defense API key of a standalone deployment as a protected credential on Windows, Linux and macOS, turn AI Defense on, check and rotate the key, and deliver it with an MDM.
+description: Store the Cisco AI Defense API key as a protected credential on Windows, Linux and macOS, turn AI Defense on, check and rotate the key, or use an MDM.
 keywords:
   - DefenseClaw AI Defense API key
   - enterprise secret set
@@ -20,8 +20,6 @@ line, or in the environment.
   profile.
 - If the key is missing or fails its trust check, the gateway logs an error
   and the local engine keeps deciding alone.
-
-See [Concepts](/docs/enterprise/concepts) for the terms.
 
 ## Before you start
 
@@ -64,7 +62,8 @@ Pick a credential name: lowercase letters, digits and dashes, starting with
 a letter or digit. The examples use `ai-defense-api-key`.
 
 <Tabs items={['Linux', 'macOS', 'Windows']}>
-  <Tab value="Linux">
+
+<Tab value="Linux">
 
 Read the key without echoing it, then pipe it in:
 
@@ -80,18 +79,9 @@ Or read it from a root-only file:
 sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise secret set --name ai-defense-api-key --from-file /root/ai-defense-api-key
 ```
 
-The command stores the key, then runs `ensure` with reason `secret`, which
-restarts the gateway so it reads the key. The apply path unit would also
-pick up the change. The output starts with `✓ secret set: done` and
-`- stored credential ai-defense-api-key`, followed by the apply steps. On most
-Linux hosts it starts with `! secret set: done with N warnings` and the
-warning lines instead (for example `hook_process_fail_open`,
-`unprivileged_user_namespaces`, `unprivileged_ptrace`), then
-`- stored credential ai-defense-api-key`. The warnings are the host's normal
-status, not a failed store.
+</Tab>
 
-  </Tab>
-  <Tab value="macOS">
+<Tab value="macOS">
 
 ```bash
 read -rs AID_KEY
@@ -99,18 +89,9 @@ printf '%s' "$AID_KEY" | sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway ent
 unset AID_KEY
 ```
 
-The command stores the key, then runs `ensure` with reason `secret`, which
-restarts the gateway so it reads the key. On a host whose status has
-warnings the output starts with `! secret set: done with N warnings` and the
-warning lines (for example `openshell_prerequisite_missing`,
-`hook_process_fail_open`, `security_incomplete`), then
-`- stored credential ai-defense-api-key`; on a host without warnings it starts
-with `✓ secret set: done` and `- stored credential ai-defense-api-key`. The
-warnings are the host's normal status, not a failed store, and
-`secret remove` prints the same header.
+</Tab>
 
-  </Tab>
-  <Tab value="Windows">
+<Tab value="Windows">
 
 Run from an elevated PowerShell 7 session. `--from-file` accepts only a
 file that non-administrators cannot write. On Windows client editions a new
@@ -135,11 +116,15 @@ This is the same staging folder the
 The command stores the key and restarts the `DefenseClawGateway` service
 if it is running. A stopped gateway reads the key when it next starts.
 
-  </Tab>
+</Tab>
 </Tabs>
 
 Pass exactly one of `--from-stdin` or `--from-file`. Add `--json` for a
 machine-readable result.
+
+On Linux and macOS the command then runs `ensure` with reason `secret`, which
+restarts the gateway so it reads the key. On a host whose status has warnings the output starts with `! secret set: done with N warnings` and the warning lines (for example `openshell_prerequisite_missing`, `hook_process_fail_open` or `unprivileged_user_namespaces`).
+The warnings are the host's normal status, not a failed store. `secret remove` prints the same header.
 
 ## Turn on AI Defense
 
@@ -194,17 +179,24 @@ or `enterprise windows status`, with `--json`) has an
 
 On Linux and macOS the value comes from the gateway's own `/health`, so `ok`
 means the key works. On Windows, `ok` reflects the config and gateway
-readiness and does not prove the key was accepted: check the gateway log for
-an error from the `cisco-inspect` subsystem after the restart, where a
-missing or untrusted key is logged. To prove the key on any OS without waiting for a prompt, run
-`enterprise secret check --name <credential> --json` as root (Linux, macOS) or
-from an elevated PowerShell prompt (Windows,
-`& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw-gateway.exe' enterprise secret check --name ai-defense-api-key --json`):
-it makes one request whose only content is a full stop and prints `ok` when
-the key is accepted, `rejected` when AI Defense answers HTTP 401 or 403, or
-`unavailable:<code>` when the credential or request cannot be checked. It exits
-0 when the key is accepted, 1 (Windows 1603) otherwise. See
-[Logs and events](/docs/enterprise/operations#logs-and-events).
+readiness and does not prove the key was accepted. A missing or untrusted key
+is logged by the `cisco-inspect` subsystem after the restart
+([Logs and events](/docs/enterprise/operations#logs-and-events)).
+
+To prove the key on any OS without waiting for a prompt, run `enterprise secret
+check` as root (Linux, macOS) or from an elevated PowerShell prompt (Windows):
+
+```powershell
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw-gateway.exe' enterprise secret check --name ai-defense-api-key --json
+```
+
+It makes one request whose only content is a full stop.
+
+| Output | Meaning | Exit |
+| --- | --- | --- |
+| `ok` | The key is accepted | `0` |
+| `rejected` | AI Defense answered HTTP 401 or 403 | `1` (Windows `1603`) |
+| `unavailable:<code>` | The credential or request cannot be checked | `1` (Windows `1603`) |
 
 ## Rotate the key
 
@@ -212,14 +204,9 @@ Run `enterprise secret set` again with the same name and the new value.
 The file is replaced atomically and the gateway restarts, as above. Revoke
 the old key in AI Defense after `secret status` shows the new digest.
 
-A device that applies signed policy bundles keeps the key the confirmed
-bundle binds: from 1.0.4 each bundle binds the value of every credential it
-names, and `secret set` refuses another value with `secret_ref_mismatch`. A
-bundle signed before 1.0.4 names the key without its value, so `secret set`
-refuses it with `secret_ref_unbound`. After an upgrade from 1.0.2 or 1.0.3
-the confirmed bundle keeps enforcing, but every delivery of it is refused
-until a bundle signed for 1.0.4 is in place. To rotate the key on a device
-that applies signed policy bundles, contact your administrator: `secret set`
+A device that applies signed policy bundles keeps the key the confirmed bundle
+binds, and `secret set` refuses another value (`secret_ref_mismatch`). To rotate
+the key on a device that applies signed policy bundles, contact your administrator: `secret set`
 alone cannot change it.
 
 ## Remove the key
@@ -244,13 +231,8 @@ On macOS use `sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise sec
 
 If enabled AI Defense inspection still names the key, the command exits `1` (`1603` on Windows)
 with `the installed config still references credential ai-defense-api-key`, and
-nothing is removed. On Linux and macOS a successful removal prints
-`- removed credential ai-defense-api-key`, or
-`- credential ai-defense-api-key was not stored; nothing to remove`.
-When the host has status warnings it first prints `! secret remove: done with N warnings`
-(or `! secret remove: nothing to do (up_to_date), N warnings`) and the warning lines.
-On Windows, removal reads the installed config to check for references.
-If it cannot read that config, it refuses and leaves the credential in place;
+nothing is removed. On Windows, removal reads the installed config to check for
+references. If it cannot read that config, it refuses and leaves the credential in place;
 restore config access, then run the command again.
 
 ## Deliver the key with an MDM

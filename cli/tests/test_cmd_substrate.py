@@ -169,12 +169,17 @@ def test_bool_and_repeatable_flags_have_the_matching_click_shape() -> None:
 
 @pytest.fixture
 def exec_capture(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Capture the exec on every host: Windows runs the gateway instead (its own test below), so pin the POSIX path."""
+    from tests.os_view import os_view
+
     calls: list[list[str]] = []
 
     def fake_execv(path: str, argv: list[str]) -> None:
         calls.append([path, *argv])
 
     monkeypatch.setattr(cmd_substrate, "_execv", fake_execv)
+    monkeypatch.setattr(cmd_substrate, "_run", lambda *_a, **_k: pytest.fail("ran the gateway on the POSIX path"))
+    monkeypatch.setattr(cmd_substrate, "os", os_view("posix"))
     monkeypatch.setattr("defenseclaw.gateway.resolve_gateway_binary", lambda: "/opt/dc/defenseclaw-gateway")
     return calls
 
@@ -249,6 +254,72 @@ def test_the_no_op_mine_flag_is_accepted_but_hidden(sub: str) -> None:
     assert result.exit_code == 0 and "--mine" not in result.output, result.output
     listing = [p for p in _python_tree()["substrate secrets list"].params if isinstance(p, click.Option)]
     assert [p.hidden for p in listing if "--mine" in p.opts] == [False]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["template", "scan", "--bogus-flag"],
+        ["template", "build", "--bogus-flag"],
+        ["list", "--json"],
+    ],
+)
+def test_windows_waits_for_the_gateway_and_keeps_its_exit_code(
+    monkeypatch: pytest.MonkeyPatch, args: list[str]
+) -> None:
+    """GAP-2349: on Windows os.execv returns 0 at once, so the stub must run the gateway and exit with its status."""
+    from tests.os_view import os_view
+
+    monkeypatch.setattr("defenseclaw.gateway.resolve_gateway_binary", lambda: "C:/dc/defenseclaw-gateway.exe")
+    monkeypatch.setattr(cmd_substrate, "os", os_view("nt"))
+    monkeypatch.setattr(cmd_substrate, "_execv", lambda *_: pytest.fail("exec on Windows"))
+    calls: list[tuple[list[str], bool]] = []
+
+    def fake_run(argv: list[str], check: bool) -> subprocess.CompletedProcess:
+        # As subprocess.run does: with check the gateway's non-zero status
+        # raises instead of becoming the stub's exit code.
+        calls.append((argv, check))
+        if check:
+            raise subprocess.CalledProcessError(2, argv)
+        return subprocess.CompletedProcess(argv, 2)
+
+    monkeypatch.setattr(cmd_substrate, "_run", fake_run)
+    result = CliRunner().invoke(substrate, args, obj=AppContext())
+    assert result.exit_code == 2, result.output
+    assert calls == [(["C:/dc/defenseclaw-gateway.exe", "substrate", *args], False)]
+
+
+def test_windows_leaves_ctrl_c_to_the_gateway_while_it_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ctrl+C reaches every process on the console. The gateway handles it (a run deletes its half-made agent);
+    the stub must neither turn it into a KeyboardInterrupt, which made subprocess.run kill the gateway, nor end
+    before the gateway. It ignores SIGINT and SIGBREAK while the gateway runs and puts the handlers back after."""
+    import signal
+
+    from tests.os_view import os_view
+
+    monkeypatch.setattr("defenseclaw.gateway.resolve_gateway_binary", lambda: "C:/dc/defenseclaw-gateway.exe")
+    monkeypatch.setattr(cmd_substrate, "os", os_view("nt"))
+    monkeypatch.setattr(cmd_substrate, "_execv", lambda *_: pytest.fail("exec on Windows"))
+    numbers = [getattr(signal, name) for name in ("SIGINT", "SIGBREAK") if hasattr(signal, name)]
+    original = {number: signal.getsignal(number) for number in numbers}
+    for number in numbers:
+        signal.signal(number, signal.default_int_handler if number == signal.SIGINT else signal.SIG_DFL)
+    before = {number: signal.getsignal(number) for number in numbers}
+    during: dict[int, Any] = {}
+
+    def fake_run(argv: list[str], check: bool) -> subprocess.CompletedProcess:
+        during.update({number: signal.getsignal(number) for number in numbers})
+        return subprocess.CompletedProcess(argv, 7)
+
+    try:
+        monkeypatch.setattr(cmd_substrate, "_run", fake_run)
+        result = CliRunner().invoke(substrate, ["list"], obj=AppContext())
+        assert result.exit_code == 7, result.output
+        assert during == {number: signal.SIG_IGN for number in numbers}
+        assert {number: signal.getsignal(number) for number in numbers} == before
+    finally:
+        for number, handler in original.items():
+            signal.signal(number, handler)
 
 
 def test_a_missing_gateway_binary_is_a_plain_error(monkeypatch: pytest.MonkeyPatch) -> None:

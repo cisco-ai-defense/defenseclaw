@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -217,6 +218,31 @@ func TestManagedRouteOnlyVerifiedCaller(t *testing.T) {
 	}
 	if atomic.LoadInt32(&f.origHits) != hits {
 		t.Fatal("a refused request or the agent key on managed macOS reached the upstream")
+	}
+	// The held credential can disappear after the original target is prepared.
+	// The routed attempt then falls back to that original target.
+	f.cfg.Routing.Models[0].BaseURL = f.orig.URL
+	f.cfg.Routing.Models[0].APIKeyEnv = ""
+	f.cfg.Routing.Models = append(f.cfg.Routing.Models, config.RoutingModelBackend{
+		Name: "original-credential", Provider: "anthropic", Model: "claude-sonnet-4-5", BaseURL: f.orig.URL, Credential: "test-held",
+	})
+	f.srv.router = newEngineRouter(f.cfg, nil, "")
+	prevCredential := routingCredentialValue
+	lookups := 0
+	routingCredentialValue = func(_ *config.Config, name string) string {
+		if name != "test-held" {
+			return ""
+		}
+		lookups++
+		if lookups == 1 {
+			return "held-for-original"
+		}
+		return ""
+	}
+	t.Cleanup(func() { routingCredentialValue = prevCredential })
+	rec := f.post(t, "/r/claudecode/v1/messages", messagesBody("quick question"), placeholder)
+	if rec.Code != http.StatusOK || lookups < 2 || atomic.LoadInt32(&f.origHits) != hits+1 || !slices.Equal(rec.Header().Values("X-Semantic-Router"), []string{"fallback"}) {
+		t.Fatalf("custody fallback: status=%d lookups=%d original=%d header=%q", rec.Code, lookups, f.origHits, rec.Header().Values("X-Semantic-Router"))
 	}
 	api.managedHookAuthz.Store(nil)
 	f.srv.goos = "linux"

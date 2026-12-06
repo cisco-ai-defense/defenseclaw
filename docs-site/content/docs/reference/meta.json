@@ -3,14 +3,16 @@
   "pages": [
     "cli",
     "setup-commands",
+    "first-run",
+    "build-from-source",
     "setup-guardrail",
     "sandbox-cli",
     "source-of-truth",
     "configuration",
-    "migrate-v9",
     "env-vars",
     "keys",
     "fail-modes",
-    "gateway-api"
+    "gateway-api",
+    "for-agents"
   ]
 }

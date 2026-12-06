@@ -112,7 +112,10 @@ func TestSimpleCommandsActionBoundVariableProofBoundary(t *testing.T) {
 		// export NAME=value binds NAME as NAME=value does (gas-ux-r1 GAP-0076).
 		{"export assignment", `export OUTPUT_DIR=out; printf ready > "$OUTPUT_DIR/status.txt"`, `printf ready > 'out/status.txt'`, false},
 		{"export with an attribute option", `export -i OUTPUT_DIR=out; printf ready > "$OUTPUT_DIR/status.txt"`, `printf ready > "$OUTPUT_DIR/status.txt"`, true},
-		{"printf assignment", `printf -v f '%s' out/report.txt; echo ok >> "$f"`, `echo ok >> "$f"`, true},
+		// printf -v NAME binds NAME to the text it formats, as NAME=value
+		// does (rel-1-0-10:GAP-2480).
+		{"printf assignment", `printf -v f '%s' out/report.txt; echo ok >> "$f"`, `echo ok >> 'out/report.txt'`, false},
+		{"printf assignment made at run time", `printf -v f %s "$(cat name.txt)"; echo ok >> "$f"`, `echo ok >> "$f"`, true},
 		{"read assignment", `read f < report.txt; printf ok > "out/$f"`, `printf ok > "out/$f"`, true},
 		{"function parameter", `stage_file() { cp "$1" "build/$2"; }; stage_file payload staged.bin`, `cp "$1" "build/$2"`, true},
 		{"resolved assignment", `f=out/report.txt; echo ok >> "$f"`, `echo ok >> 'out/report.txt'`, false},

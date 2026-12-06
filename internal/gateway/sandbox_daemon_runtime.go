@@ -2312,6 +2312,17 @@ func (c *managedSandboxController) Status(ctx context.Context) (*sandboxapi.Stat
 		}
 		c.d.neutralGatewayStatus(st)
 		c.d.statusListenerAddresses(st)
+		if st.ManagedOff() == sandboxapi.ManagedOffProfile {
+			// The account's profile refuses sandboxes: the managed object
+			// and the reason name that, not the install text found first
+			// or another account's gateway, as `sandbox status` and the
+			// TUI do (rel-1-0-10:GAP-2109). Available stays the daemon's
+			// view of its OpenShell.
+			st.Managed = st.ManagedAsOff()
+			if !st.Available {
+				st.Reason = st.Managed.Unavailable
+			}
+		}
 		// The daemon's own resolution knows neither the caller's required
 		// pack nor its profile minimum: the pack and profile are the
 		// managed gateway's for the caller's newest sandbox, else for a

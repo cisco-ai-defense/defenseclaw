@@ -226,6 +226,11 @@ type APIServer struct {
 	// tests that exercise policy semantics can use a larger budget so
 	// race-detector scheduler latency is not mistaken for a scanner verdict.
 	inspectToolScanTimeout time.Duration
+	// inspectScanDeadline is a test seam: when set it starts the scan
+	// deadline of /api/v1/inspect/tool and of the ACP content scan in place of
+	// context.WithTimeout, for the same budget (inspectScanContext). Runtime
+	// constructors leave it nil, so the product deadline is the wall clock.
+	inspectScanDeadline func(parent context.Context, budget time.Duration) (context.Context, context.CancelFunc)
 	// inspectToolWorkerDone is a test-only completion barrier for the detached
 	// scan worker. Production constructors leave it nil. It lets timeout tests
 	// prove that post-cancellation worker completion cannot record a fail-open
@@ -2027,6 +2032,9 @@ func (a *APIServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 		// The hook decisions the managed hook took on its own in the last
 		// 24 h, counted from the host log (rel-1-0-10:GAP-2042).
 		body["host_records"] = hostRecords.snapshot()
+		// The hook events answered and refused since the gateway started:
+		// verify names an agent build whose events miss the hook contract.
+		body["hook_events"] = hookEvents.snapshot()
 	}
 	if ledger := agentIdentityLedgerHealth(); ledger != nil {
 		body["agent_identities"] = ledger

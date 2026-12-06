@@ -302,7 +302,9 @@ func TestStandaloneCleanupKeepsUntrustedRecordedHomeAndReportsPending(t *testing
 			uid, gid := rehomedTestUID(t, newHome)
 			oldName := "sample-user-old"
 			if kind == "long-path" {
-				oldName += strings.Repeat("x", 180)
+				// As long as a folder name can be (255 bytes), so that the path
+				// is shortened whichever folder the fixture is made in.
+				oldName += strings.Repeat("x", 255-len(oldName))
 			}
 			oldHome := f.home(t, oldName, 0o700)
 			if kind != "wrong-owner" {

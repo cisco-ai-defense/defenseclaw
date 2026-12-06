@@ -583,6 +583,17 @@ func tarArchiveMembers(path string) ([]string, bool) {
 	}
 }
 
+// discardRedirectsOnly reports redirects that each write no file
+// (actionDiscardRedirect).
+func discardRedirectsOnly(redirects []*syntax.Redirect, home string) bool {
+	for _, redirect := range redirects {
+		if !actionDiscardRedirect(redirect, home) {
+			return false
+		}
+	}
+	return true
+}
+
 // onlyDirectoryStatementsBefore reports that every top-level statement
 // before the one holding call is a static cd or mkdir, which write no file,
 // so nothing in the command can rewrite an archive call reads before it
@@ -599,10 +610,12 @@ func onlyDirectoryStatementsBefore(file *syntax.File, call *syntax.CallExpr, hom
 	for _, stmt := range statements {
 		if stmt.Cmd == syntax.Command(call) {
 			// A redirection is evaluated before the call and may rewrite the
-			// archive through another name, including a hard link.
-			return len(stmt.Redirs) == 0
+			// archive through another name, including a hard link. One to
+			// /dev/null or a descriptor copy (2>/dev/null, 2>&1) writes no
+			// file (rel-1-0-6:GAP-0392).
+			return discardRedirectsOnly(stmt.Redirs, home)
 		}
-		if len(stmt.Redirs) != 0 || stmt.Background || stmt.Negated {
+		if !discardRedirectsOnly(stmt.Redirs, home) || stmt.Background || stmt.Negated {
 			return false
 		}
 		earlier, ok := stmt.Cmd.(*syntax.CallExpr)

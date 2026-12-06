@@ -20,6 +20,32 @@
     "demos": [
       "ai-discovery-evidence"
     ],
+    "replays": 0,
+    "retired": {
+      "/images/grafana/ai-discovery-sandbox.png": "Moved to ai-discovery/export, which covers the Grafana and Splunk views.",
+      "/images/splunk/ai-discovery-inventory.png": "Moved to ai-discovery/export, which covers the Grafana and Splunk views.",
+      "/images/sandboxes/screens/terminal-agent-usage-sandbox.png": "Moved to ai-discovery/inventory, which covers the sandbox inventory.",
+      "/images/sandboxes/screens/terminal-sandbox-discover.png": "Moved to ai-discovery/inventory, which covers the sandbox inventory.",
+      "/images/sandboxes/screens/tui-ai-discovery-sandbox.png": "Moved to ai-discovery/inventory, which covers the sandbox inventory."
+    }
+  },
+  "ai-discovery/export": {
+    "videos": [],
+    "images": [
+      "/images/grafana/ai-discovery-sandbox.png",
+      "/images/splunk/ai-discovery-inventory.png"
+    ],
+    "demos": [],
+    "replays": 0
+  },
+  "ai-discovery/inventory": {
+    "videos": [],
+    "images": [
+      "/images/sandboxes/screens/terminal-agent-usage-sandbox.png",
+      "/images/sandboxes/screens/terminal-sandbox-discover.png",
+      "/images/sandboxes/screens/tui-ai-discovery-sandbox.png"
+    ],
+    "demos": [],
     "replays": 0
   },
   "connectors/cowork": {
@@ -39,7 +65,7 @@
     "demos": [],
     "replays": 0
   },
-  "connectors/cowork-vm-sensor": {
+  "connectors/cowork/vm-sensor": {
     "videos": [
       "cowork-claude-desktop"
     ],
@@ -90,7 +116,19 @@
       "/images/sandboxes/managed/windows-host-refusal.png"
     ],
     "demos": [],
-    "replays": 0
+    "replays": 0,
+    "retired": {
+      "/images/sandboxes/managed/access-refused.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
+      "/images/sandboxes/managed/account-busy.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
+      "/images/sandboxes/managed/ask-waiting.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
+      "/images/sandboxes/managed/policy-explain.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
+      "/images/sandboxes/managed/privacy-own-policy-only.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
+      "/images/sandboxes/managed/run-banner.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
+      "/images/sandboxes/managed/session-end.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
+      "/images/sandboxes/managed/always-refused.png": "Moved to enterprise/sandboxes/policy, where the refusal and removal cases are described.",
+      "/images/sandboxes/managed/foreign-sandbox-removed.png": "Moved to enterprise/sandboxes/policy, where the refusal and removal cases are described.",
+      "/images/sandboxes/managed/sandbox-stopped.png": "Moved to enterprise/sandboxes/policy, where the refusal and removal cases are described."
+    }
   },
   "enterprise/tetragon": {
     "videos": [],
@@ -105,7 +143,11 @@
       "/images/tetragon/terminal-tetragon-verify-enforce.png"
     ],
     "demos": [],
-    "replays": 3
+    "replays": 3,
+    "retired": {
+      "/images/tetragon/terminal-fleet-readiness.png": "Moved to enterprise/tetragon/automation, which documents the fleet readiness script.",
+      "replays": "The pause replay was removed: the text block next to it shows the same output."
+    }
   },
   "get-started/quickstart": {
     "videos": [],
@@ -133,7 +175,10 @@
     "videos": [],
     "images": [],
     "demos": [],
-    "replays": 1
+    "replays": 1,
+    "retired": {
+      "replays": "The setup wizard replay was recorded on 1.0.4 and its picker and prompts were not re-recorded for 1.0.11. The Setup page lists the same steps and flags as text."
+    }
   },
   "guardrail/multi-connector": {
     "videos": [
@@ -265,14 +310,24 @@
   "sandboxes": {
     "videos": [
       "openshell-defenseclaw",
-      "openshell-isolation"
+      "openshell-isolation",
+      "sandbox-vault",
+      "sandbox-vault-codex"
     ],
     "images": [
       "/images/posters/openshell-defenseclaw.jpg",
-      "/images/posters/openshell-isolation.jpg"
+      "/images/posters/openshell-isolation.jpg",
+      "/images/posters/sandbox-vault-codex.jpg",
+      "/images/posters/sandbox-vault.jpg"
     ],
     "demos": [],
-    "replays": 0
+    "replays": 0,
+    "retired": {
+      "sandbox-vault": "Moved to sandboxes/vault, which shows both videos.",
+      "sandbox-vault-codex": "Moved to sandboxes/vault, which shows both videos.",
+      "/images/posters/sandbox-vault.jpg": "Moved to sandboxes/vault, which shows both videos.",
+      "/images/posters/sandbox-vault-codex.jpg": "Moved to sandboxes/vault, which shows both videos."
+    }
   },
   "sandboxes/apps": {
     "videos": [],
@@ -286,7 +341,10 @@
       "/images/sandboxes/screens/tui-sandboxes.png"
     ],
     "demos": [],
-    "replays": 3
+    "replays": 3,
+    "retired": {
+      "replays": "The three CLI replays carried capture notes (a test sandbox name, RHEL 9, Bedrock); the same commands are shown as text."
+    }
   },
   "sandboxes/first-session": {
     "videos": [],
@@ -300,13 +358,21 @@
       "/images/sandboxes/screens/terminal-session-summary.png"
     ],
     "demos": [],
-    "replays": 1
+    "replays": 1,
+    "retired": {
+      "/images/sandboxes/screens/terminal-hook-silence-stop.png": "Moved to sandboxes/troubleshooting, where the hook silence case is described.",
+      "/images/sandboxes/screens/terminal-host-port-banner.png": "Moved to sandboxes/guide, where the host-port banner is described.",
+      "replays": "The replay was recorded on DefenseClaw 1.0.4 with OpenShell 0.1.5 and carried a capture caption; the page shows the banner screenshots instead."
+    }
   },
   "sandboxes/guide": {
     "videos": [],
     "images": [],
     "demos": [],
-    "replays": 2
+    "replays": 2,
+    "retired": {
+      "replays": "The ask replay and its recorded caption were removed; the ask keys are a table."
+    }
   },
   "sandboxes/linux": {
     "videos": [],
@@ -315,7 +381,10 @@
       "/images/sandboxes/screens/tui-setup-linux.png"
     ],
     "demos": [],
-    "replays": 1
+    "replays": 1,
+    "retired": {
+      "replays": "The setup replay and its RHEL 9 recording caption were removed; the setup changes are a table."
+    }
   },
   "sandboxes/macos": {
     "videos": [],
@@ -323,7 +392,10 @@
       "/images/sandboxes/screens/tui-setup.png"
     ],
     "demos": [],
-    "replays": 1
+    "replays": 1,
+    "retired": {
+      "replays": "The MicroVM setup replay showed an account name and uid; setup is five numbered steps and a Preview table."
+    }
   },
   "sandboxes/network": {
     "videos": [],
@@ -340,7 +412,10 @@
       "/images/sandboxes/screens/terminal-policy-test.png"
     ],
     "demos": [],
-    "replays": 2
+    "replays": 2,
+    "retired": {
+      "replays": "Both replays carried 1.0.4 recording captions; the page shows the pack contents as text."
+    }
   },
   "sandboxes/vault": {
     "videos": [
@@ -441,7 +516,10 @@
       "/images/substrate/oss/whoami-doctor.png"
     ],
     "demos": [],
-    "replays": 0
+    "replays": 0,
+    "retired": {
+      "/images/substrate/oss/run-banner-macos.png": "Showed a folder-trust screen that Claude Code no longer shows in an actor; the banner text above it shows the same lines."
+    }
   },
   "substrate/troubleshooting": {
     "videos": [],
@@ -468,11 +546,16 @@
       "/images/sandboxes/screens/tui-ai-discovery-sandbox.png",
       "/images/sandboxes/screens/tui-alerts-sandbox.png",
       "/images/sandboxes/screens/tui-sandboxes-windows-unsupported.png",
+      "/images/sandboxes/screens/vault-tui-panel.png",
       "/images/tui/overview.png",
       "/images/tui/policies-posture.png",
       "/images/tui/setup.png"
     ],
     "demos": [],
-    "replays": 0
+    "replays": 0,
+    "retired": {
+      "/images/sandboxes/screens/tui-sandboxes-windows-unsupported.png": "Moved to tui/sandboxes, which covers the Sandboxes and Vault panels.",
+      "/images/sandboxes/screens/vault-tui-panel.png": "Moved to tui/sandboxes, which covers the Sandboxes and Vault panels."
+    }
   }
 }

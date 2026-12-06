@@ -1,0 +1,727 @@
+---
+title: Upgrade, repair and remove
+description: Upgrade, roll back, change the config, repair and uninstall a standalone DefenseClaw enterprise deployment on Windows, Linux and macOS, with a checklist.
+keywords:
+  - DefenseClaw enterprise upgrade
+  - DefenseClaw rollback
+  - DefenseClaw uninstall
+  - enterprise repair
+  - decommission DefenseClaw
+---
+
+This page covers every change to a standalone deployment after the install: a new
+release, a rollback, a new config, a repair and the removal. Standard users cannot make
+these changes. Details and rare cases are in the
+[Lifecycle reference](/docs/enterprise/lifecycle/reference).
+
+## Before you start
+
+Run the lifecycle commands as root on Linux and macOS, and from an elevated PowerShell
+prompt on Windows. The examples use these programs:
+
+| OS | Command |
+| --- | --- |
+| Linux | `/opt/defenseclaw/bin/defenseclaw-gateway`, as root |
+| macOS | `/opt/cisco/defenseclaw/bin/defenseclaw-gateway`, as root |
+| Windows | The standalone Setup, `DefenseClawSetup-Enterprise-Standalone-x64.exe`, or the installed `C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe`, from an elevated PowerShell |
+
+If you deploy through an MDM, its wrapper scripts run these same actions; see
+[Upgrades, rollback and config changes](/docs/enterprise/mdm#upgrades-rollback-and-config-changes).
+
+### How every action runs
+
+Every action that changes the deployment is a transaction:
+
+- It takes the lifecycle lock. Only one lifecycle run works at a time. On Linux and macOS a
+  run that finds another in progress waits 5 seconds, then exits `75` (busy);
+  `--lock-wait <duration>` (at most `15m`) waits longer. On Windows a busy run exits
+  `1618`. MDM agents retry both.
+- It records what it will change, applies the change, starts the services in order and
+  verifies them.
+- If any step fails, it rolls back. A failed action has already put the previous deployment
+  back. Its result names the error and, on Linux and macOS, carries a `rolled_back` warning.
+  Look up the code in [Error codes](/docs/enterprise/error-codes).
+
+The rest of this page does not repeat this. Lock waits, follow-up runs and the apply
+retry timer are in
+[Transactions and the lifecycle lock](/docs/enterprise/lifecycle/reference#transactions-and-the-lifecycle-lock).
+
+## Upgrade
+
+An upgrade keeps the installed config. Upgrade one test computer first, then the fleet.
+
+<Tabs items={['Windows', 'Linux', 'macOS']}>
+
+<Tab value="Windows">
+
+1. Copy the new release's Setup to a staging folder. Setup accepts only absolute paths.
+2. Run it with `/ensure`. When the Setup is newer than the installed version, `ensure`
+   upgrades in place and keeps the installed config unless you also pass `CONFIG=`.
+
+   ```powershell
+   & 'C:\ProgramData\DefenseClaw-Staging\DefenseClawSetup-Enterprise-Standalone-x64.exe' /ensure JSON=1
+   $LASTEXITCODE
+   ```
+
+3. Check that the exit code is `0`.
+
+For Intune, see
+[Intune on Windows](/docs/enterprise/mdm/intune-windows#6-change-the-config-upgrade-and-roll-back).
+An account that is signed out during the upgrade can show as pending until it signs in;
+see [Windows accounts signed out during an upgrade](/docs/enterprise/lifecycle/reference#windows-accounts-signed-out-during-an-upgrade).
+
+</Tab>
+
+<Tab value="Linux">
+
+1. Upgrade with the channel you installed from. A host where the package owns the
+   binaries refuses a payload upgrade (`package_owned_binaries`). For a payload install,
+   follow [Linux payload upgrade](#linux-payload-upgrade) instead.
+
+   ```bash title="Debian and Ubuntu package"
+   VERSION=X.Y.Z   # the release you deploy
+   sudo apt install "./defenseclaw-enterprise-${VERSION}-linux-amd64.deb"
+   ```
+
+   ```bash title="RHEL package"
+   VERSION=X.Y.Z   # the release you deploy
+   sudo dnf upgrade "./defenseclaw-enterprise-${VERSION}-linux-amd64.rpm"
+   ```
+
+2. Read the result. The package's install script runs `ensure --from-package` and writes
+   the result to `/var/lib/defenseclaw-enterprise/last-package-result.json`. The script
+   never fails the package transaction, so read that file or run `verify`:
+
+   ```bash
+   sudo cat /var/lib/defenseclaw-enterprise/last-package-result.json
+   sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux verify --json
+   ```
+
+A later `ensure` or `repair` that applies the deployment removes a failed result.
+
+</Tab>
+
+<Tab value="macOS">
+
+1. Install the new `.pkg`. Its install script runs `ensure --from-package`. If the
+   lifecycle fails, the script fails the installation, so your MDM reports it.
+
+   ```bash
+   VERSION=X.Y.Z   # the release you deploy
+   sudo installer -pkg "./defenseclaw-enterprise-${VERSION}-darwin-arm64.pkg" -target /
+   ```
+
+2. Read the result:
+
+   ```bash
+   sudo cat /opt/cisco/defenseclaw/lifecycle/last-package-result.json
+   ```
+
+</Tab>
+</Tabs>
+
+The macOS `.pkg` and the Windows Setup are not code-signed in this release. Pin each by its
+SHA-256 from the cosign-signed `checksums.txt` before you deploy it.
+
+After the upgrade:
+
+- **Tetragon.** On a computer that runs [Tetragon](/docs/enterprise/tetragon) with
+  `mode: enforce`, a release that changes a kernel control changes the digest that
+  `enterprise.kernel.enforce_ack` approves. Every user falls back to monitor mode
+  (`kernel_enforce_ack_stale`) until the approval matches. Push the old and the new digest
+  as a list while the rings upgrade ([Upgrades](/docs/enterprise/tetragon#upgrades)).
+- **Sandboxes (Linux and macOS).** A user's sandbox daemon is not restarted while that user
+  has a sandbox running. `ensure` reports "pending restart", and the launcher restarts an
+  idle, outdated daemon on the next command. See
+  [Upgrade, roll back, uninstall](/docs/enterprise/sandboxes#upgrade-roll-back-uninstall).
+- **Agents.** Ask users to restart running agents. An agent reads its hooks when it starts.
+
+More upgrade cases are in
+[Upgrade notes](/docs/enterprise/lifecycle/reference#upgrade-notes).
+
+### Linux payload upgrade
+
+1. Extract the new release into a root-only folder. The payload must be owned by root and
+   not writable by group or others, so never use a shared folder such as `/var/tmp`. The
+   folder must also allow execution: on a CIS host `/tmp` and `/var/tmp` are mounted
+   `noexec`.
+
+   ```bash title="Payload archive"
+   VERSION=X.Y.Z   # the release you deploy
+   ARCH=amd64      # or arm64
+   PAYLOAD="/root/defenseclaw-enterprise-${VERSION}"
+   sudo install -d -o root -g root -m 0700 "$PAYLOAD"
+   sudo tar -xzf "defenseclaw-enterprise-${VERSION}-linux-${ARCH}.tar.gz" \
+     -C "$PAYLOAD" --no-same-owner --no-same-permissions
+   sudo chmod -R go-w "$PAYLOAD"
+   ```
+
+2. Without fapolicyd, run the new release's `defenseclaw-gateway` from the extracted folder:
+
+   ```bash
+   sudo "$PAYLOAD/defenseclaw-gateway" enterprise linux upgrade --payload "$PAYLOAD" --json
+   ```
+
+3. With fapolicyd, trust the staged payload **before** you run its gateway. Add an entry
+   for a new payload path, update it if you extracted again into that path, or reuse it
+   for an unchanged folder. The [tarball steps](/docs/enterprise/linux#3b-or-install-from-the-tarball)
+   give both trust commands. Then stage the upgrade without starting services, update the
+   installed-tree trust entry, check execution as the service user, and start and verify:
+
+   ```bash
+   sudo "$PAYLOAD/defenseclaw-gateway" enterprise linux ensure --payload "$PAYLOAD" --no-start --json
+   sudo fapolicyd-cli --file update /opt/defenseclaw/ --trust-file defenseclaw && sudo fapolicyd-cli --update
+   sudo -u defenseclaw /opt/defenseclaw/bin/defenseclaw-gateway --version-json
+   sudo "$PAYLOAD/defenseclaw-gateway" enterprise linux ensure --payload "$PAYLOAD" --json
+   sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux verify --json
+   ```
+
+   The fapolicyd update is asynchronous. If the service-user check is denied right after
+   `--update`, retry it once fapolicyd finishes syncing. It must pass before the final
+   `ensure`.
+
+4. Check that `defenseclaw-gateway.service` is active.
+
+## Roll back
+
+A failed action rolls itself back. Use these steps only to go back on purpose to the
+previous install, the release this one replaced. Try the rollback on one test computer
+before the fleet, and roll back while agents are idle.
+
+### Before you roll back
+
+- **Check the release floor.** DefenseClaw refuses to install a release below the confirmed
+  bundle's `min_product_version` (`product_floor_refused`). The rollback marker,
+  `--allow-downgrade` and `uninstall --keep-state` do not lift this floor, and a floor that
+  cannot be read refuses the install too. `bundle status` shows the floor as
+  `current.min_product_version`. The confirmed floor must be unset, or no higher than the
+  release you go back to. If the floor is higher, contact your administrator before the
+  rollback. Keep package deployment under administrator control, and check that the release
+  you install meets the floor first. See
+  [Release floor limits](/docs/enterprise/lifecycle/reference#release-floor-limits).
+- **Check that the previous install knows your config.** An older release that does not
+  know a setting refuses the package. See
+  [Before you roll back](/docs/enterprise/lifecycle/reference#before-you-roll-back).
+- **Intune.** For an Intune Win32 deployment, remove the superseding **Required** assignment
+  before assigning the older app; otherwise Intune can reapply the newer release.
+
+### Steps
+
+Every lifecycle refuses an older release unless you ask for the rollback
+(`downgrade_refused`).
+
+<Tabs items={['Windows', 'Debian and Ubuntu', 'RHEL', 'macOS']}>
+
+<Tab value="Windows">
+
+1. Run the older release's Setup with `/upgrade`. `/ensure` refuses an older version
+   (`downgrade_refused`, exit `1603`); an explicit `/upgrade` does not compare versions.
+   If the older release refuses the installed config, pass `CONFIG=` with a config that it
+   accepts.
+
+   ```powershell
+   & 'C:\ProgramData\DefenseClaw-Staging\DefenseClawSetup-Enterprise-Standalone-x64.exe' /upgrade JSON=1
+   ```
+
+2. Run `/verify JSON=1` with the same Setup.
+3. Ask users to restart their agent sessions.
+
+Uninstalling and then installing the older release also works.
+
+</Tab>
+
+<Tab value="Debian and Ubuntu">
+
+1. Create the root-owned rollback marker, then install the older package with `apt`, not
+   `dpkg -i`:
+
+   ```bash
+   sudo touch /var/lib/defenseclaw-enterprise/allow-downgrade
+   sudo apt install --allow-downgrades ./defenseclaw-enterprise-<older>-linux-amd64.deb
+   ```
+
+2. Its postinstall applies the installed config. If it refuses the config, finish with a
+   config that the older release accepts:
+
+   ```bash
+   sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux ensure --from-package --allow-downgrade --config <file> --json
+   ```
+
+</Tab>
+
+<Tab value="RHEL">
+
+1. Create the root-owned rollback marker, then downgrade. `rpm -U` refuses an older package.
+
+   ```bash
+   sudo touch /var/lib/defenseclaw-enterprise/allow-downgrade
+   sudo dnf downgrade ./defenseclaw-enterprise-<older>-linux-amd64.rpm
+   ```
+
+2. If its postinstall refuses the config, use the same
+   `ensure --from-package --allow-downgrade --config <file>` command as on Debian.
+
+</Tab>
+
+<Tab value="macOS">
+
+1. Create the root-owned rollback marker, then install the older package:
+
+   ```bash
+   sudo touch /opt/cisco/defenseclaw/lifecycle/allow-downgrade
+   sudo installer -pkg ./defenseclaw-enterprise-<older>-darwin-arm64.pkg -target /
+   ```
+
+2. Check that `last-package-result.json` reads `ok`. If the older release refuses the
+   config, run:
+
+   ```bash
+   sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos ensure --from-package --allow-downgrade --config <file> --json
+   ```
+
+</Tab>
+</Tabs>
+
+The postinstall deletes the marker, so each package rollback needs a new one. For a Linux
+payload install, follow [Linux payload rollback](#linux-payload-rollback). How each
+package channel refuses and records a rollback is in
+[Rollback notes per channel](/docs/enterprise/lifecycle/reference#rollback-notes-per-channel).
+
+### Linux payload rollback
+
+1. Extract the older release as in [Linux payload upgrade](#linux-payload-upgrade), and
+   choose a config that its release accepts.
+2. Without fapolicyd, run:
+
+   ```bash
+   COMPATIBLE_CONFIG=/root/compatible-config.yaml  # a config the older release accepts
+   sudo "$PAYLOAD/defenseclaw-gateway" enterprise linux upgrade --payload "$PAYLOAD" --allow-downgrade --config "$COMPATIBLE_CONFIG" --json
+   ```
+
+3. With fapolicyd, first trust the staged older payload as in the
+   [tarball steps](/docs/enterprise/linux#3b-or-install-from-the-tarball). Then stage the
+   rollback without starting services, update the installed-tree entry, check execution as
+   `defenseclaw`, and activate the older release:
+
+   ```bash
+   COMPATIBLE_CONFIG=/root/compatible-config.yaml  # a config the older release accepts
+   sudo "$PAYLOAD/defenseclaw-gateway" enterprise linux ensure --payload "$PAYLOAD" --allow-downgrade --config "$COMPATIBLE_CONFIG" --no-start --json
+   sudo fapolicyd-cli --file update /opt/defenseclaw/ --trust-file defenseclaw && sudo fapolicyd-cli --update
+   sudo -u defenseclaw /opt/defenseclaw/bin/defenseclaw-gateway --version-json
+   sudo "$PAYLOAD/defenseclaw-gateway" enterprise linux ensure --payload "$PAYLOAD" --allow-downgrade --config "$COMPATIBLE_CONFIG" --json
+   sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux verify --json
+   ```
+
+   If the service-user check is denied, retry it after fapolicyd finishes syncing. It must
+   pass before the final `ensure`.
+
+4. Check that `defenseclaw-gateway.service` is active.
+
+## Change the config
+
+The managed config is administrator-owned. For what it contains, see
+[Configuration](/docs/enterprise/configuration).
+
+| OS | Config file | How a change is applied |
+| --- | --- | --- |
+| Linux | `/etc/defenseclaw/config.yaml` | `defenseclaw-enterprise-apply.path` runs `ensure --reason path` when the file changes, or when a file directly inside `/etc/defenseclaw/secrets` or `/etc/defenseclaw/policies` is added, removed or replaced |
+| macOS | `/opt/cisco/defenseclaw/etc/config.yaml` | The `com.cisco.defenseclaw.apply` daemon runs `ensure --reason path` when the file changes, or when an entry directly inside `etc/secrets` or `etc/policies` is added, removed or replaced, at most once every 30 seconds |
+| Windows | `C:\ProgramData\Cisco\DefenseClaw\etc\config.yaml` | The lifecycle does not watch it. Run Setup `/ensure` again with the new file |
+
+<Callout type="warn">
+**Bundle mode.** On a device whose MDM installed bundle trust anchors, the config comes only from signed bundles. `ensure --config`, Setup `CONFIG=` or a wrapper run with a config that is not the current bundle's is refused with `bundle_required`, and on Linux and macOS an edit of the installed file is reverted to the bundle's config. Deliver a new bundle instead. The steps below are for devices without bundle trust anchors.
+</Callout>
+
+<Tabs items={['Linux and macOS', 'Windows']}>
+
+<Tab value="Linux and macOS">
+
+1. Hand the new file to `ensure`. It validates the file, installs it as the managed config
+   (mode `0640`, owner root, group of the service account) and applies it:
+
+   ```bash
+   sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux ensure --config /root/defenseclaw-config.yaml --json
+   ```
+
+   On macOS use `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos ensure`.
+   Or replace the managed `config.yaml` in place as root, keeping its mode and owner; the
+   apply trigger runs `ensure` for you.
+
+2. Run `status` or `verify`. `status` waits up to 5 seconds for a running apply trigger,
+   then reports the change as pending apply (`ok: true`, `pending_apply: true`, a
+   `lifecycle_busy` warning) and exits `75`. `verify` waits up to 2 minutes for it, then
+   reports `lifecycle_busy` and exits `75`. That is not a failure: run it again when the
+   apply ends.
+
+</Tab>
+
+<Tab value="Windows">
+
+1. Pass the new file to the installed release's Setup. `ensure` sees that the config
+   differs from the installed one and applies it:
+
+   ```powershell
+   & 'C:\ProgramData\DefenseClaw-Staging\DefenseClawSetup-Enterprise-Standalone-x64.exe' /ensure CONFIG=C:\ProgramData\DefenseClaw-Staging\config.yaml JSON=1
+   ```
+
+2. Check that the exit code is `0`. Do not edit the installed copy: nothing watches it, and
+   `ensure` compares only the file you supply.
+
+</Tab>
+</Tabs>
+
+**Check it worked.** On Linux and macOS the result's `changes` list says what was written.
+Windows Setup results report `policy` and the installed version, and a `changes` list when
+the run wrote something. A run that wrote nothing has no `changes` key. A change that needs
+a gateway restart (`gateway.*`, `enterprise.network` and the other `enterprise` keys) can
+take several minutes, so give the MDM script a time limit of several minutes. See
+[How a config change is applied](/docs/enterprise/lifecycle/reference#how-a-config-change-is-applied).
+
+**If the config is refused.** An invalid config fails `ensure` and the installed config
+stays (`config_invalid` on Linux and macOS; on Windows the reason is in `errors[].message`).
+On Linux and macOS a rejected in-place edit is put back to the last applied config and kept
+as `rejected-config.yaml`. On every OS, a refused or failed `ensure --config` or Setup
+`/ensure CONFIG=` makes `verify` fail with `config_rejected` until a later run applies a
+config. See
+[Invalid and rejected configs](/docs/enterprise/lifecycle/reference#invalid-and-rejected-configs).
+
+**Rule packs.** A custom pack edited in place no longer matches its pinned digest and is
+refused, and the gateway keeps the previous policy. Stage the edited pack in a new folder,
+validate and pin its new digest, then apply it with `ensure --config`. A restart alone
+cannot apply a mismatched pack and may leave the gateway unable to start. See
+[Custom rule packs](/docs/enterprise/configuration#custom-rule-packs).
+
+**Limits.** A change to `enterprise.network` (the outbound proxy) takes effect when the
+gateway restarts; see [Network proxy](/docs/enterprise/configuration#network-proxy). The
+profile cannot change in place.
+
+### What `ensure` does with the config
+
+The lifecycle is the only writer of `config.yaml` on a managed host: the local config tools
+refuse, as [Policy changes on a managed host](/docs/enterprise#policy-changes-on-a-managed-host)
+lists. `ensure`, `install`, `upgrade` and `repair` apply a config the same way:
+
+1. Validate the file before anything changes. A failure leaves the installed config in place.
+2. Write the changed files under the writer lock and record the new config generation.
+3. Regenerate everything derived from the config: service definitions, the runtime
+   descriptor, DefenseClaw's machine-policy entries and, through the guardian, each user's
+   hooks.
+4. Report the effective policy digest and config generation (`policy`). See
+   [Effective policy digest](/docs/enterprise/operations#effective-policy-digest-and-config-generation).
+
+The order and the files involved are in
+[What ensure does in order](/docs/enterprise/lifecycle/reference#what-ensure-does-in-order).
+
+### Edits made on the host
+
+On Linux and macOS `config.yaml` is root-owned (`0640`, group of the service account), so a
+standard user cannot edit it. An administrator's in-place edit is handled like a push from
+the MDM:
+
+- **A valid edit** is applied by the apply trigger's `ensure --reason path` and recorded as
+  the next generation. A hand edit of the config is applied, not reported as drift.
+- **A rejected edit** (validation fails, or the services do not come up healthy) is reverted
+  to the last applied config and kept as `rejected-config.yaml`. `status` warns and `verify`
+  fails with `config_rejected` until `config.yaml` is written again.
+- **A derived file** (a service definition, a machine-policy entry, a hook script) is not
+  read back. The next `ensure` or `repair`, or the guardian's next pass, rewrites it, and
+  `verify` fails on the drift until then.
+
+On Windows nothing watches the installed config; run Setup `/ensure` with the new file.
+
+In bundle mode (bundle trust anchors installed), the managed config is the current bundle's config. On Linux and macOS the apply trigger reverts an edit to that config. Windows does not watch the file: the edit stays until a later Setup `/ensure` or `/repair` without `CONFIG=` puts the bundle's config back and keeps the edit as `rejected-config.yaml`.
+
+### Leave bundle mode on Windows
+
+**Leave bundle mode on Windows.** `/repair`, a new `CONFIG=` and moving the anchor file away do not turn bundle mode off: while a signed bundle is current, Setup still refuses `CONFIG=` with `bundle_required`. To go back to a local admin config:
+
+1. Stop delivering bundles to the computer in your MDM (remove the bundle app or package
+   assignment). A later `BUNDLE=` with `TRUSTANCHORS=` puts it back in bundle mode.
+2. Run Setup as LocalSystem ([Run Setup as LocalSystem](/docs/enterprise/windows/reference#run-setup-as-localsystem))
+   with `/uninstall JSON=1`, without `PURGE=1`. Each user's `%USERPROFILE%\.defenseclaw`
+   keeps the user's own files and loses only the files the managed runtime wrote there
+   ([Windows: Remove](/docs/enterprise/windows#remove)). It removes the trust anchors, the
+   bundle state and the rest of the machine state, and the connector registrations of each
+   user with an active (connected) session. A user who is signed out, or whose session is disconnected, keeps an inert registration and is named in the `user_registrations_pending` warning; that is expected here and needs no `/repair`.
+   From an elevated prompt instead of LocalSystem every user is named, except the Claude Code registration of the account running Setup, which is removed.
+3. Run Setup as LocalSystem with `/ensure CONFIG=<file> JSON=1`. It installs again from that
+   config and enrolls the users again: a signed-in user at once, a signed-out user at their
+   next sign-in (until then `status` counts their connectors as pending). Later changes go
+   through `/ensure CONFIG=` as on any device without anchors.
+
+## Rotate the AI Defense key
+
+Store the new value under the same credential name. On Linux and macOS the command then runs
+`ensure`; on Windows it restarts the gateway. See
+[AI Defense key](/docs/enterprise/ai-defense-key).
+
+## Add or remove users
+
+The enumerator enrolls users automatically, within 5 minutes of their sign-in. On Windows,
+Claude Code is enrolled within 5 minutes of its first start in that account (its build is
+verified then), so a user who opens Claude Code later waits from that start; until then its
+calls are refused.
+
+To force a user in or keep one out, change `enterprise.enrollment` in the config and apply
+it as in [Change the config](#change-the-config). See
+[Enrollment](/docs/enterprise/enrollment).
+
+## Repair
+
+`repair` re-applies the installed deployment: files, owners and modes, service definitions
+and machine-policy entries. Then it starts and verifies the services, and lists what it
+changed (`nothing to repair` on a healthy deployment). It stops and restarts every
+DefenseClaw service for a few seconds; `ensure` leaves a healthy deployment running.
+
+<Tabs items={['Linux', 'macOS', 'Windows']}>
+
+<Tab value="Linux">
+
+```bash
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux repair --json
+```
+
+To restore the binaries of a package install, reinstall the package:
+`sudo apt install --reinstall ./<package>.deb` or `sudo dnf reinstall ./<package>.rpm`.
+
+</Tab>
+
+<Tab value="macOS">
+
+```bash
+sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos repair --json
+```
+
+</Tab>
+
+<Tab value="Windows">
+
+```powershell
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows repair --profile standalone
+```
+
+The installed CLI repairs without a payload, so it cannot put back a missing file. For that,
+run the installed release's Setup with `/repair JSON=1` from an elevated PowerShell prompt
+(`& .\DefenseClawSetup-Enterprise-Standalone-x64.exe /repair JSON=1` in its folder). Setup
+is not installed on the computer: use the copy in your MDM package or the release download.
+`/ensure` also repairs a deployment whose `verify` fails.
+
+</Tab>
+</Tabs>
+
+To re-run the guardian now, and repair DefenseClaw's machine-policy entries, without
+re-applying the deployment files, use `reconcile`. On Windows it restarts the guardian and
+waits for a fresh reconcile.
+
+```bash title="Linux"
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux reconcile --json
+```
+
+```powershell title="Windows"
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows reconcile --profile standalone --json
+```
+
+### Repair notes
+
+<Accordions>
+<Accordion title="repair stops with payload_invalid (Linux and macOS payload installs)">
+
+**Fix.** `repair` keeps the installed binaries. When they no longer match the deployment
+record, run `repair --payload <dir>` with the same release's payload. On a Linux tarball
+host with fapolicyd, trust the staged payload and use the
+[two-stage flow](#linux-payload-upgrade) to restore the binaries before starting services.
+
+**Check.** `verify` passes.
+
+</Accordion>
+<Accordion title="Binaries or units are empty after a power loss during a package upgrade (Linux)">
+
+**Fix.** Reinstall the package the upgrade was installing. It also finishes the interrupted
+lifecycle transaction (`recovered_interrupted_transaction`). If `rpm -q defenseclaw-enterprise`
+lists two versions, run `sudo dnf remove --duplicates defenseclaw-enterprise`, then
+`sudo dnf reinstall defenseclaw-enterprise`. `ensure --from-package` does not repair the
+package database.
+
+**Check.** `rpm -V defenseclaw-enterprise` flags nothing and no DefenseClaw unit is masked.
+
+</Accordion>
+<Accordion title="A unit is disabled or masked (Linux)">
+
+**Fix.** `repair` enables or unmasks a DefenseClaw unit that an administrator disabled or
+masked, and says so.
+
+**Check.** `verify` no longer names the unit.
+
+</Accordion>
+<Accordion title="A deleted account still has guardian targets (Linux and macOS)">
+
+**Fix.** Run `repair`; it removes the guardian targets of accounts that no longer exist.
+Otherwise they stay 10 to 15 minutes, with the warning `guardian_target_account_removed`.
+See [New, changed and removed users](/docs/enterprise/enrollment#new-changed-and-removed-users).
+
+**Check.** The warning is gone from `status`.
+
+</Accordion>
+<Accordion title="Record the Claude Code attestation (Windows)">
+
+**Fix.** After you confirm that a real Claude Code session runs DefenseClaw's managed hooks,
+run Setup `/repair ATTESTCLAUDEEFFECTIVEPOLICY=1 JSON=1` (the Setup form of
+`--attest-claude-effective-policy`).
+
+**Check.** See [Health fields](/docs/enterprise/operations#health-fields).
+
+</Accordion>
+</Accordions>
+
+What `repair` restores in detail is in
+[What repair restores](/docs/enterprise/lifecycle/reference#what-repair-restores).
+
+## Restart the managed gateway
+
+`defenseclaw-gateway start`, `stop` and `restart` control the per-user gateway, and on a
+managed host they refuse, also as root. The refusal points to deployment status. Use the
+commands below instead.
+
+| OS | Restart the gateway | Re-apply the deployment and restart every service |
+| --- | --- | --- |
+| Linux | `sudo systemctl restart defenseclaw-gateway.service` | `sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux repair --json` |
+| macOS | `sudo launchctl kickstart -k system/com.cisco.defenseclaw.gateway` | `sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos repair --json` |
+| Windows | From an elevated PowerShell prompt: `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows repair --profile standalone` | The same |
+
+To stop the managed gateway, for example to see what your users get while it is down, and
+to start it again:
+
+| OS | Stop the gateway | Start it again |
+| --- | --- | --- |
+| Linux | `sudo systemctl stop defenseclaw-gateway-hook.socket defenseclaw-gateway-api.socket defenseclaw-gateway.service` | `sudo systemctl start defenseclaw-gateway-hook.socket defenseclaw-gateway-api.socket defenseclaw-gateway.service` |
+| macOS | `sudo launchctl bootout system/com.cisco.defenseclaw.gateway` | `sudo launchctl bootstrap system /Library/LaunchDaemons/com.cisco.defenseclaw.gateway.plist` |
+
+On Linux stop the two sockets with the service: a socket that still listens starts the
+gateway again at the next hook. The gateway stays stopped until you start it again or run
+`repair`. While it is stopped, `status` exits `1` with `verify_failed` errors that name the
+gateway as not active.
+
+What agents see during an outage:
+
+- A managed hook that meets a restarting gateway retries for about 3 seconds, so a quick
+  restart is not visible to the agent.
+- With the default closed fail mode, a longer outage blocks each call
+  (`enterprise_managed_gateway_not_running`, or `enterprise_managed_gateway_no_answer` when
+  the gateway does not answer in time).
+- The administrator's `hook_fail_mode: open` allows a call only while the hook proves the
+  gateway service is stopped. A restart the hook cannot prove stopped, no answer in time,
+  and integrity, peer-verification, credential and rate-limit refusals still block.
+- For connectors whose foreign-hook guard checks the session with the gateway (`foreign_hooks: remove`, the default), `open` runs a call only on Linux and macOS, for an agent process with a current clean-session note.
+- `DEFENSECLAW_STRICT_AVAILABILITY=1` closes outages too. See
+  [Fail modes](/docs/reference/fail-modes).
+
+Hook time budgets and capacity are in
+[Gateway restarts and hook timing](/docs/enterprise/lifecycle/reference#gateway-restarts-and-hook-timing).
+
+## Uninstall
+
+Uninstall stops what could put registrations back, removes DefenseClaw's hook registrations
+from each user's agent config, removes DefenseClaw's entries from vendor machine policy
+(your own entries stay), and stops and removes the services.
+
+A standalone uninstall also removes the config, credentials, most machine state and logs.
+Each user's `~/.defenseclaw` and per-user binaries stay. `--purge` removes everything DefenseClaw installed, and `--keep-state` keeps machine state for a reinstall.
+
+| Install channel | Remove the deployment and keep each user's data (Linux/macOS may keep sandbox state) | Remove everything |
+| --- | --- | --- |
+| Linux payload | `sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux uninstall --json` | Add `--purge` |
+| Debian and Ubuntu package | `sudo apt remove defenseclaw-enterprise` | Run the lifecycle `uninstall --purge --json` first, then `sudo apt purge defenseclaw-enterprise` |
+| RHEL package | `sudo dnf remove defenseclaw-enterprise` | Run the lifecycle `uninstall --purge --json` first, then `sudo dnf remove defenseclaw-enterprise` |
+| macOS | `sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos uninstall --json` | Add `--purge` |
+| Windows | Setup `/uninstall JSON=1`, or `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows uninstall --profile standalone --json` from an elevated PowerShell prompt | Setup `/uninstall JSON=1 PURGE=1`, or add `--purge` |
+
+Removing a Linux package runs the lifecycle `uninstall` first, without purge. Purge in the
+first removal: the purge runs the deployment's own binary, which a removal deletes. A
+removal refused with `uninstall_precheck_refused` or stopped with `uninstall_incomplete`
+keeps the package files: read `/var/lib/defenseclaw-enterprise/last-package-result.json`,
+fix the named cause and run the removal again.
+
+```bash title="Linux: remove everything"
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux uninstall --purge --json
+```
+
+```powershell title="Windows: remove everything"
+& 'C:\ProgramData\DefenseClaw-Staging\DefenseClawSetup-Enterprise-Standalone-x64.exe' /uninstall JSON=1 PURGE=1
+```
+
+<Callout type="warn">
+Restart agents after an uninstall or a reinstall. A session that started earlier keeps the
+hook it read at its start, and once the hook binary is gone its tool calls run without
+DefenseClaw. To go back to an older release without that window, use
+[Roll back](#roll-back).
+</Callout>
+
+On macOS, only a process with Full Disk Access can delete the `_defenseclaw` account. From
+an ssh session or an MDM agent without it, the delete is refused (`eDSPermissionError`), and
+the uninstall completes with a `service_account` warning that gives the two `dscl` commands
+to run from a Terminal or MDM script that has Full Disk Access.
+
+What an uninstall keeps, and the refusals and warnings it can give, are in
+[What uninstall keeps](/docs/enterprise/lifecycle/reference#what-uninstall-keeps) and
+[Uninstall notes](/docs/enterprise/lifecycle/reference#uninstall-notes).
+
+## Decommission checklist
+
+1. **Remove the device from the MDM assignment first.** Otherwise the next scheduled `ensure`
+   installs DefenseClaw again.
+2. **Keep what you need.** A purge deletes the config, the data directory (with the audit
+   database), the guardian state, the lifecycle state and DefenseClaw's log directory. Copy
+   them first. On Windows, uninstall also unregisters the `DefenseClaw` event log. The
+   systemd journal, the Windows Application event log and `%WINDIR%\Logs\DefenseClaw` are
+   not removed. See [Logs and events](/docs/enterprise/operations#logs-and-events).
+3. **Uninstall with purge**, as in [Uninstall](#uninstall).
+4. **Confirm that nothing remains:**
+
+   | OS | Check | Expected |
+   | --- | --- | --- |
+   | Linux | `systemctl list-unit-files 'defenseclaw*'` | No units |
+   | Linux | `dpkg -s defenseclaw-enterprise` or `rpm -q defenseclaw-enterprise` | Not installed |
+   | macOS | `pkgutil --pkg-info com.cisco.defenseclaw.enterprise` | No receipt |
+   | macOS | `ls /opt/cisco/defenseclaw/lifecycle` | Only `lifecycle.lock` |
+   | Windows | `Test-Path 'HKLM:\SOFTWARE\Cisco\DefenseClaw\Enterprise'` | `False` |
+   | Windows | `Get-Service DefenseClaw*` | No services |
+
+5. **Ask users to restart their agents.**
+
+To review a kept audit database after the purge, keep `audit.db` with its `audit.db-wal`
+and `audit.db-shm` files, then export it. The export opens the copy read-only and does not
+need the former deployment's config.
+
+| OS | Command |
+| --- | --- |
+| Linux, as root | `/opt/defenseclaw/bin/defenseclaw-gateway audit export --db <copied-audit.db>` |
+| macOS, as root | `/opt/cisco/defenseclaw/bin/defenseclaw-gateway audit export --db <copied-audit.db>` |
+| Windows, elevated | `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw-gateway.exe' audit export --db <copied-audit.db>` |
+
+## Contain an incident
+
+- **Disable the account** in your directory or on the host, then remove it from enrollment.
+  DefenseClaw inspects and blocks agent actions; it does not disable accounts. Per-user hook
+  and telemetry credentials are bound to their uid or SID and stop authenticating on the
+  guardian's next pass after removal. They never reach management routes, other connectors
+  or another user's identity. On Linux and macOS, machine-policy hooks keep inspecting a
+  removed account by default; set `enterprise.enrollment.unenrolled_users: deny` to refuse
+  its calls. On Windows, a cut-off SID must be refused, with an audited
+  `enterprise_managed_sid_unregistered` decision while the hook is in force (see
+  [Review the audit log](/docs/enterprise/windows/reference#review-the-audit-log)).
+- **Check the machine policy after removal.** On managed Windows, Claude Code, Codex and Cursor must
+  refuse the cut-off account even with zero enrolled users for that agent. Run
+  `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise policy verify --json`
+  and review each enabled agent. If its policy is missing, keep the account disabled, stop
+  that agent with application control, and repair the deployment before allowing agent use.
+  On Linux and macOS the policy stays machine-wide; use `unenrolled_users: deny` when
+  enrollment alone must refuse a call.
+- **Rotate the per-user credentials** on Linux and macOS when a user's credentials may have
+  been copied to another account or host. See
+  [Rotate per-user credentials](/docs/enterprise/operations#rotate-per-user-credentials).
+- **Keep the evidence.** Copy the audit database and the logs before you uninstall or purge
+  anything.
+- **Treat root or administrator compromise as an endpoint incident.** The deployment's
+  protections assume that the administrator boundary holds (see the
+  [threat model](/docs/enterprise/threat-model)). Reimage the host rather than repairing it
+  in place.

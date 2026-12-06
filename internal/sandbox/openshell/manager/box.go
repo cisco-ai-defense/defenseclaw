@@ -244,7 +244,6 @@ func (m *Manager) removeRecord(b *liveSandbox) error {
 type hookStats struct {
 	lastHook    time.Time
 	lastOTLP    time.Time
-	lastNotify  time.Time
 	requests    int64
 	toolCalls   int64
 	toolBlocked int64

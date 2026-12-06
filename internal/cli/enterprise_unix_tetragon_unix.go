@@ -25,7 +25,7 @@ import (
 
 func runUnixTetragon(cmd *cobra.Command, action string, opts *unixTetragonOptions) error {
 	if goos := enterpriseunix.CurrentGOOS(); goos != "linux" {
-		return cliusage.WithExitCode(fmt.Errorf("`enterprise linux tetragon` reads Linux hosts; this host is %s", goos), enterprisestatus.UnixExitInvalidArgs)
+		return cliusage.WithExitCode(fmt.Errorf("`enterprise linux kernel` reads Linux hosts; this host is %s", goos), enterprisestatus.UnixExitInvalidArgs)
 	}
 	env, err := newUnixLifecycleEnv("linux")
 	if err != nil {
@@ -47,6 +47,7 @@ func runUnixTetragon(cmd *cobra.Command, action string, opts *unixTetragonOption
 	}
 	report := enterpriseunix.RunTetragon(cmd.Context(), env, enterpriseunix.TetragonOptions{
 		Action: action, For: opts.pauseFor, UntilReboot: opts.untilReboot, Reason: opts.reason, User: opts.user,
+		Out: opts.out, Observe: opts.observe,
 	})
 	reportTetragonNotRoot(action, report.Errors)
 	if err := enterpriseunix.WriteTetragonReport(cmd.OutOrStdout(), report, opts.json); err != nil {
@@ -61,7 +62,7 @@ func runUnixTetragon(cmd *cobra.Command, action string, opts *unixTetragonOption
 func reportTetragonNotRoot(action string, errors []enterprisestatus.Message) {
 	for _, problem := range errors {
 		if problem.Code == "not_root" {
-			reportManagedCommandRefusal("enterprise linux tetragon "+action, "not_root")
+			reportManagedCommandRefusal("enterprise linux kernel "+action, "not_root")
 			return
 		}
 	}

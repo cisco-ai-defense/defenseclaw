@@ -252,20 +252,55 @@ builds:
     ldflags:
       - -s -w -buildid=defenseclaw-scanners-{{.Commit}}-{{.Os}}-{{.Arch}}
 
+  - id: defenseclaw-actor-hook
+    main: ./cmd/defenseclaw-actor-hook
+    binary: defenseclaw-actor-hook
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+      - -buildvcs=false
+    ldflags:
+      - -s -w -buildid=defenseclaw-actor-hook-{{.Commit}}-{{.Os}}-{{.Arch}} -X github.com/defenseclaw/defenseclaw/internal/substrate/kit.Version={{.Version}}
+
+  - id: defenseclaw-actor-relay
+    main: ./cmd/defenseclaw-actor-relay
+    binary: defenseclaw-actor-relay
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+      - -buildvcs=false
+    ldflags:
+      - -s -w -buildid=defenseclaw-actor-relay-{{.Commit}}-{{.Os}}-{{.Arch}} -X github.com/defenseclaw/defenseclaw/internal/substrate/kit.Version={{.Version}}
+
 # Release asset names are flat and permanent: installers fetch
 # defenseclaw-<version>-<os>-<arch>.{tar.gz,zip} by name.
 archives:
   # The per-user archive carries the sensor helper too: on Linux it is the
   # sandbox kernel feed (`sudo defenseclaw-gateway sandbox kernel-feed
   # install` copies it into a root service); install.sh keeps it on Linux
-  # only.
+  # only. Linux also carries the static agent kit for Substrate template builds.
   - id: default
+    allow_different_binary_count: true
     ids:
       - defenseclaw
       - defenseclaw-hook-post
       - defenseclaw-hook-user-posix
       - defenseclaw-acp-posix
       - defenseclaw-sensor-helper-posix
+      - defenseclaw-actor-hook
+      - defenseclaw-actor-relay
     formats:
       - tar.gz
     name_template: "{{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ .Arch }}"

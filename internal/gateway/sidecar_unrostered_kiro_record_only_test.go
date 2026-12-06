@@ -52,9 +52,13 @@ func bootReclaimOf(t *testing.T, dataDir, workspace string) string {
 }
 
 // reclaimLogLine is a line the boot reclaim itself writes: every one of its
-// messages starts "[guardrail] connector <name>" or "[guardrail] WARNING:
-// connector <name>" (sidecar_unrostered_hooks.go).
-var reclaimLogLine = regexp.MustCompile(`^\[guardrail\] (WARNING: )?connector [a-z0-9_-]+ `)
+// messages is "[guardrail] connector <name> is not guarded ...", the same
+// with "WARNING: " in front, or "... hook script and token were not removed"
+// (sidecar_unrostered_hooks.go). The connector prefix alone is not enough:
+// another test's config-change teardown of the same connector writes
+// "[guardrail] connector kiro no longer active - tearing down" to the same
+// process-wide stderr (rel-1-0-10:GAP-2467).
+var reclaimLogLine = regexp.MustCompile(`^\[guardrail\] (WARNING: )?connector [a-z0-9_-]+ (is not guarded|hook script and token were not removed)`)
 
 // bootReclaimDuring is bootReclaimOf with alongside run while the reclaim
 // is captured. The stderr tee is process-wide, so a line another test's
@@ -99,6 +103,9 @@ func TestBootReclaimOutputIgnoresAnotherTestsTeardownLine(t *testing.T) {
 	}
 	foreign := func() {
 		fmt.Fprintf(os.Stderr, "[guardrail] removed connector devin teardown verified clean\n")
+		// What another test's config-change teardown of Kiro writes
+		// (sidecar.go): the same connector name, not the reclaim's wording.
+		fmt.Fprintf(os.Stderr, "[guardrail] connector kiro no longer active — tearing down\n")
 	}
 	if out := bootReclaimDuring(t, dataC, "", foreign); out != "" {
 		t.Errorf("a boot with no Kiro residue was charged with another test's line: %q", out)
