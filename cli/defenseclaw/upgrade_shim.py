@@ -864,7 +864,7 @@ def _recovery_path_has_dangling_link(path: str) -> bool:
     """Detect a broken final link or ancestor before treating missing config as absent."""
     current = os.path.abspath(os.path.expanduser(path))
     while True:
-        if os.path.islink(current) and not os.path.exists(os.path.realpath(current)):
+        if os.path.lexists(current) and not os.path.exists(current):
             return True
         parent = os.path.dirname(current)
         if parent == current:
