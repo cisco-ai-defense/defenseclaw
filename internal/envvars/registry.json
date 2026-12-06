@@ -187,8 +187,8 @@
     {
       "name": "DEFENSECLAW_ANTHROPIC_PROBE_MODEL",
       "category": "discovery",
-      "purpose": "Override the model used by 'defenseclaw doctor' to probe Anthropic API key validity. Default is claude-haiku-4-5-20251001; override for accounts with restricted model lists.",
-      "default": "claude-haiku-4-5-20251001",
+      "purpose": "Override the model used by 'defenseclaw doctor' to probe Anthropic API key validity. Default is claude-haiku-5-5; override for accounts with restricted model lists.",
+      "default": "claude-haiku-5-5",
       "accepted_values": [
         "any-anthropic-model-id"
       ],

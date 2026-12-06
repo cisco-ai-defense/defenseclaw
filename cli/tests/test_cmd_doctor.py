@@ -2061,14 +2061,14 @@ class AnthropicProbeModelTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("DEFENSECLAW_ANTHROPIC_PROBE_MODEL", None)
             got = _anthropic_probe_model("")
-        self.assertEqual(got, "claude-haiku-4-5-20251001")
+        self.assertEqual(got, "claude-haiku-5-5")
 
     def test_default_is_not_a_retired_model(self):
         # claude-3-5-haiku-* was retired by Anthropic (2026-02-19); probing
         # with it returns 404 and doctor reports a valid key as failed.
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("DEFENSECLAW_ANTHROPIC_PROBE_MODEL", None)
-            self.assertEqual(_anthropic_probe_model(""), "claude-haiku-4-5-20251001")
+            self.assertEqual(_anthropic_probe_model(""), "claude-haiku-5-5")
 
     def test_missing_registry_warns_without_probing(self):
         result = _DoctorResult(quiet=True)
