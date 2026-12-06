@@ -705,7 +705,7 @@ func (i *Installer) restoreRuntimeImagesIfOld(ctx context.Context, target Versio
 		break
 	}
 	if !knownOld {
-		return fmt.Errorf("%w; gateway image refs were staged for %s, but the installed CLI version could not be checked; rerun sandbox setup", cause, target)
+		return fmt.Errorf("%w; gateway image refs were staged for %s, but the installed CLI version could not be checked; check the OpenShell CLI before setting up or restarting the gateway", cause, target)
 	}
 	if err := i.undoRuntimeImages(checkCtx); err != nil {
 		return fmt.Errorf("%w; restoring the previous gateway image refs also failed: %v", cause, err)

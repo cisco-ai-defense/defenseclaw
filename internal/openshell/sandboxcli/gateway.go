@@ -121,8 +121,11 @@ type setupReceipt struct {
 	// upgrade. A retry can recognize them without treating them as stale refs.
 	ImageUpgradeTarget string                         `json:"image_upgrade_target,omitempty"`
 	ImageUpgradeRefs   *openshell.DockerImageSettings `json:"image_upgrade_refs,omitempty"`
-	Wrappers           []receiptEntry                 `json:"wrappers,omitempty"`
-	UpdatedAt          time.Time                      `json:"updated_at"`
+	// ImageUpgradeFrom is the exact gateway state to restore if an upgrade
+	// stops after writing the target refs but before replacing the old CLI.
+	ImageUpgradeFrom *openshell.DockerImageSettings `json:"image_upgrade_from,omitempty"`
+	Wrappers         []receiptEntry                 `json:"wrappers,omitempty"`
+	UpdatedAt        time.Time                      `json:"updated_at"`
 }
 
 func (a *App) recordDockerImageSettings(before openshell.DockerImageSettings, active bool) error {

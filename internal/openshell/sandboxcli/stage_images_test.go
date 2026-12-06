@@ -242,14 +242,14 @@ func TestFailedRuntimeStageReturnsUndoForPartiallyWrittenConfig(t *testing.T) {
 		t.Fatalf("partial write = undo %t, err %v", undo != nil, err)
 	}
 	receipt, err := ta.loadReceipt()
-	if err != nil || receipt.ImageUpgradeTarget != target.String() || receipt.ImageUpgradeRefs == nil {
+	if err != nil || receipt.ImageUpgradeTarget != target.String() || receipt.ImageUpgradeRefs == nil || receipt.ImageUpgradeFrom == nil {
 		t.Fatalf("partial write lacks retry marker: %+v, %v", receipt, err)
 	}
 	if err := undo(context.Background()); err != nil || gw.writes != 2 {
 		t.Fatalf("undo partial write: %v, writes %d", err, gw.writes)
 	}
 	receipt, err = ta.loadReceipt()
-	if err != nil || receipt.ImageUpgradeTarget != "" || receipt.ImageUpgradeRefs != nil {
+	if err != nil || receipt.ImageUpgradeTarget != "" || receipt.ImageUpgradeRefs != nil || receipt.ImageUpgradeFrom != nil {
 		t.Fatalf("undo left retry marker: %+v, %v", receipt, err)
 	}
 }
@@ -280,14 +280,18 @@ func TestUpgradeRetryRecognizesItsPreviouslyStagedRuntimeRefs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if retryUndo, err := installer.StageRuntimeImages(context.Background(), target, retryState); err != nil || retryUndo != nil {
+	retryUndo, err := installer.StageRuntimeImages(context.Background(), target, retryState)
+	if err != nil || retryUndo == nil {
 		t.Fatalf("retry of staged target refs = undo %t, err %v", retryUndo != nil, err)
 	}
-	if err := undo(context.Background()); err != nil {
+	if err := retryUndo(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	if n := len(ta.gateway.planned); n != 2 || ta.gateway.planned[n-1].DockerImages == nil || *ta.gateway.planned[n-1].DockerImages != (openshell.DockerImageSettings{}) {
+		t.Fatalf("retry undo did not restore the original refs: %+v", ta.gateway.planned)
+	}
 	receipt, err := ta.loadReceipt()
-	if err != nil || receipt.ImageUpgradeTarget != "" || receipt.ImageUpgradeRefs != nil {
+	if err != nil || receipt.ImageUpgradeTarget != "" || receipt.ImageUpgradeRefs != nil || receipt.ImageUpgradeFrom != nil {
 		t.Fatalf("undo left staged marker: %+v, %v", receipt, err)
 	}
 }
@@ -310,6 +314,47 @@ func TestSetupKeepsOldGatewayRefsWhenUpgradeIsDeclined(t *testing.T) {
 	}
 	if len(ta.gateway.planned) != 0 || len(ta.gateway.written) != 0 || ta.gateway.applied != 0 {
 		t.Fatalf("old gateway was changed before upgrade: plans %d, writes %d, applies %d", len(ta.gateway.planned), len(ta.gateway.written), ta.gateway.applied)
+	}
+}
+
+func TestSetupRefusesInterruptedRuntimeStageOnOldCLI(t *testing.T) {
+	ta := setupApp(t, "", "", true)
+	useGateway(ta)
+	ta.HostDoctor = hostReport(func(r *openshell.DoctorReport) {
+		r.CLIVersion, r.GatewayVersion = "0.1.6", "0.1.6"
+		c := r.Get(openshell.CheckIDCLI)
+		c.Status, c.Detail = openshell.StatusWarn, "0.1.6 at /usr/bin/openshell; a newer release is available"
+		c.Fix = &openshell.Fix{Summary: "upgrade OpenShell", Command: "defenseclaw sandbox setup --install-openshell"}
+	})
+	configured := openshell.DockerImageSettings{
+		SupervisorImage:     "sha256:" + strings.Repeat("a", 64),
+		SandboxRuntimeImage: "sha256:" + strings.Repeat("b", 64),
+		ImagePullPolicy:     "never",
+	}
+	ta.Cfg.OpenShell.Image.Supervisor = configured.SupervisorImage
+	ta.Cfg.OpenShell.Image.SandboxRuntime = configured.SandboxRuntimeImage
+	ta.Cfg.OpenShell.Image.PullPolicy = configured.ImagePullPolicy
+	dir := t.TempDir()
+	toml := "[openshell.gateway]\ncompute_driver = \"docker\"\n[openshell.drivers.docker]\n" +
+		"supervisor_image = \"" + configured.SupervisorImage + "\"\nsandbox_runtime_image = \"" + configured.SandboxRuntimeImage + "\"\nimage_pull_policy = \"never\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "gateway.toml"), []byte(toml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := (&openshell.GatewayConfigurator{Dir: dir, GOOS: "linux"}).Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ta.gateway.state = *state
+	previous := openshell.DockerImageSettings{}
+	if err := ta.saveReceipt(&setupReceipt{ImageUpgradeTarget: openshell.InstallerVersion, ImageUpgradeRefs: &configured, ImageUpgradeFrom: &previous}); err != nil {
+		t.Fatal(err)
+	}
+	err = ta.Setup(context.Background(), SetupOptions{NonInteractive: true, SkipImages: true, NoWrappers: true})
+	if err == nil || !strings.Contains(err.Error(), "setup --install-openshell") {
+		t.Fatalf("interrupted stage accepted on old CLI: %v\n%s", err, ta.output())
+	}
+	if len(ta.gateway.planned) != 0 || len(ta.gateway.written) != 0 || ta.gateway.applied != 0 {
+		t.Fatalf("old gateway was changed: plans %d, writes %d, applies %d", len(ta.gateway.planned), len(ta.gateway.written), ta.gateway.applied)
 	}
 }
 
