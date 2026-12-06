@@ -5291,10 +5291,12 @@ func commandLinksReadForGuest(command, cwd, home string, facts map[string]string
 			_, topLevelPlaced := linkDirs[call]
 			_, nestedPlaced := nestedCopyDirs[call]
 			var globDestinations []string
-			globSafe := len(file.Stmts) == 1 && file.Stmts[0].Cmd == call &&
-				len(file.Stmts[0].Redirs) == 0 && len(callDirs) > 0
+			// The copy alone, or after static top-level cd statements
+			// (rel-1-0-10:GAP-2429), lists every destination it may write.
+			globCall, _ := copySourceGlobCall(file, cwd, home)
+			globSafe := globCall == call && len(callDirs) > 0
 			for _, dir := range callDirs {
-				paths, safe := copySourceGlobDestinations(call, dir, home, facts, record)
+				paths, safe := copySourceGlobDestinations(call, dir, cwd, home, facts, record)
 				if !safe {
 					globSafe = false
 					break

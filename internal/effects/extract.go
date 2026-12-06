@@ -3981,7 +3981,21 @@ func (w *walker) positionalOperands(ps []Word, p Program, ctx posCtx) []operand 
 			out = append(out, mk(wd, RolePerm))
 		}
 	case PosSourcesDest:
-		out = append(out, sourcesDestOperands(ps, ctx.destDir, p, hasRowFlag(ctx.words, p, rowFlags(p, noTargetDirFlags)))...)
+		operands := sourcesDestOperands(ps, ctx.destDir, p, hasRowFlag(ctx.words, p, rowFlags(p, noTargetDirFlags)))
+		if hasRowFlag(ctx.words, p, rowFlags(p, p.LinkFlags)) {
+			// cp -l / -s links each source at the destination (LinkFlags).
+			for index := range operands {
+				switch operands[index].role {
+				case RoleRead:
+					if !operands[index].remote {
+						operands[index].role = RoleLinkTarget
+					}
+				case RoleWrite:
+					operands[index].role = RoleLink
+				}
+			}
+		}
+		out = append(out, operands...)
 	case PosLinkTargetLink:
 		if len(ps) == 2 {
 			out = append(out, mk(ps[0], RoleLinkTarget))
@@ -4266,6 +4280,15 @@ func (w *walker) effectForOperand(op operand, p Program, origin Origin, cond, fo
 	// so the known path alone is not trusted (review R3-2).
 	if op.destMaybeDir {
 		e.addReason(ReasonDestMayBeDir, ScopeTarget)
+		// cp SRC DIR writes DIR/basename(SRC) when DIR is a folder: record
+		// that landing name so the resolver can place the file the call
+		// writes, not only the folder (an rsync SRC/ copies contents, under
+		// names the call does not spell, and records none).
+		if src := op.copyFrom; src != "" && !strings.HasSuffix(src, "/") && !strings.HasSuffix(src, `\`) && !looksGlob(src) {
+			if name := baseName2(src); name != "" && name != "." && name != ".." && name != "~" {
+				e.IntoName = cap4k(name)
+			}
+		}
 	}
 	return e
 }

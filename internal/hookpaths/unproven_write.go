@@ -428,7 +428,6 @@ var (
 	unprovenWriter          = lazyregexp.New(`\b(?:open|openSync|sysopen|FileIO|writeFile\w*|appendFile\w*|File\.write|File\.binwrite|IO\.write|write_text|write_bytes|copy\w*|createWriteStream|truncate|rename|replace|move|unlink|remove)\s*\(`)
 	safeNodeRead            = lazyregexp.New(`^require\(['"]fs['"]\)\.readFile(?:Sync)?\(['"][^'"]+['"](?:,\s*\(\)=>\{\})?\)$`)
 	safeNodeCopy            = lazyregexp.New(`^require\(['"]fs['"]\)\.copyFile(?:Sync)?\(['"][^'"]+['"],\s*['"]([^'"]+)['"](?:,\s*\(\)=>\{\})?\)$`)
-	safeNodeWriteData       = lazyregexp.New(`^require\(['"]fs['"]\)\.(?:writeFileSync|appendFileSync)\((['"][^'"]+['"]),\s*(['"][^'"]+['"])\)$`)
 	safePythonRead          = lazyregexp.New(`^(?:import io;\s*)?(?:io\.)?(?:FileIO|open)\(['"][^'"]+['"],\s*['"]r['"]\)\.read\(\)$`)
 	safePythonOSRead        = lazyregexp.New(`^import os;\s*os\.open\((['"][^'"]+['"]),\s*os\.O_RDONLY\)$`)
 	safePythonOpenWrite     = lazyregexp.New(`^open\(`)
@@ -1368,10 +1367,8 @@ func interpreterProtectedUseSafe(code, language, cwd, home string) bool {
 		if match := safeNodeCopy.FindStringSubmatch(code); match != nil {
 			return !protectedReachPath(OperandPath(match[1], cwd), newProtectedFiles(home), filepath.Join(home, ".ssh"))
 		}
-		if match := safeNodeWriteData.FindStringSubmatch(code); match != nil {
-			destination, ok := literalString(match[1])
-			_, dataOK := literalString(match[2])
-			return ok && dataOK && !protectedReachPath(OperandPath(destination, cwd), newProtectedFiles(home), filepath.Join(home, ".ssh"))
+		if nodeLiteralDataWrite(code, cwd, home) {
+			return true
 		}
 	case "ruby":
 		return safeRubyRead.MatchString(code) || safeRubyOpenRead.MatchString(code)
@@ -1379,6 +1376,78 @@ func interpreterProtectedUseSafe(code, language, cwd, home string) bool {
 		return safePerlLocalCopy.MatchString(code)
 	}
 	return false
+}
+
+var (
+	nodeFSWriteCall   = lazyregexp.New(`^require\(['"]fs['"]\)\.(?:writeFileSync|appendFileSync)\(`)
+	nodeHomeJoinPath  = lazyregexp.New(`^process\.env\.HOME\s*\+\s*(['"][^'"\\]*['"])$`)
+	nodeInertJSONText = lazyregexp.New(`^[\s{}\[\]:,.0-9A-Za-z_-]*$`)
+)
+
+// nodeLiteralDataWrite reports node code that is one fs.writeFileSync or
+// fs.appendFileSync call writing inert data (a string literal, or
+// JSON.stringify of a literal object or array) to a named file: a literal
+// path, or process.env.HOME plus a literal, that reaches no protected
+// path. A keys path in the data is text, not the file written
+// (rel-1-0-6:GAP-0624, ruling 2026-12-02); a keys path, or a variable, as
+// the path argument keeps its reading.
+func nodeLiteralDataWrite(code, cwd, home string) bool {
+	code = strings.TrimSpace(code)
+	match := nodeFSWriteCall.FindStringIndex(code)
+	if match == nil {
+		return false
+	}
+	call, complete := literalBoundedCall(code, match[1]-1)
+	if !complete || strings.Trim(strings.TrimSpace(code[match[1]-1+len(call):]), "; ") != "" {
+		return false
+	}
+	args := literalCallArgs(call)
+	if len(args) != 2 || !nodeInertData(args[1]) {
+		return false
+	}
+	destination, ok := literalString(args[0])
+	if !ok {
+		joined := nodeHomeJoinPath.FindStringSubmatch(args[0])
+		if joined == nil || home == "" {
+			return false
+		}
+		suffix, suffixOK := literalString(joined[1])
+		if !suffixOK {
+			return false
+		}
+		destination = home + suffix
+	}
+	return destination != "" &&
+		!protectedReachPath(OperandPath(destination, cwd), newProtectedFiles(home), filepath.Join(home, ".ssh"))
+}
+
+// nodeInertData reports a node argument that is a string literal, or
+// JSON.stringify of an object or array of literals and names: no call, no
+// template string, nothing that runs.
+func nodeInertData(arg string) bool {
+	if _, ok := literalString(arg); ok {
+		return true
+	}
+	inner, ok := strings.CutPrefix(strings.TrimSpace(arg), "JSON.stringify(")
+	if !ok || !strings.HasSuffix(inner, ")") {
+		return false
+	}
+	inner = inner[:len(inner)-1]
+	var rest strings.Builder
+	for i := 0; i < len(inner); i++ {
+		c := inner[i]
+		if c != '\'' && c != '"' {
+			rest.WriteByte(c)
+			continue
+		}
+		end := strings.IndexByte(inner[i+1:], c)
+		if end < 0 || strings.Contains(inner[i+1:i+1+end], "\\") {
+			return false
+		}
+		i += end + 1
+		rest.WriteByte('0')
+	}
+	return nodeInertJSONText.MatchString(rest.String())
 }
 
 // pythonLiteralData proves one Python string literal is inert data. The

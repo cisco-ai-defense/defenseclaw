@@ -150,7 +150,8 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 		if nestedFound {
 			return true
 		}
-		if !stateOnly && actionInterpreterBuildsKeyPath(file, cwd, home) {
+		if !stateOnly && actionInterpreterBuildsKeyPath(file, cwd, home) &&
+			(depth != 0 || actionNodeDataWriteWord(file, cwd, home) == nil) {
 			return true
 		}
 	}
@@ -249,6 +250,28 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 		effectiveCWD := cwd
 		var directoryStack []string
 		var judgedWords []*syntax.Word
+		// The words the program table proves a call only reads
+		// (actionReadOperands, rel-1-0-10:GAP-2401): a POSIX reading of a
+		// POSIX home, for the protected-target scan (the state scan keeps
+		// its own reading).
+		var readOperands *actionReadOperands
+		// A call that rebinds a reader name runs another program under it
+		// (rel-1-0-10:GAP-0790): no word of it is a proven read.
+		if !stateOnly && !windowsHost && !spelledWindows && !actionPosixWindowsHome(home) && !actionRebindsReaderNames(file, home) {
+			readOperands = newActionReadOperands(file, command, cwd, home)
+		}
+		// The echo and printf calls of a command that only prints, and the
+		// code of one node -e call that writes inert data to a named file:
+		// their words are printed text, not write targets
+		// (actionPrintedTextCalls, actionNodeDataWriteWord, rel-1-0-6:GAP-0622,
+		// GAP-0624). A shell body is read at a deeper depth and keeps its
+		// reading: another program runs it.
+		var printed map[*syntax.CallExpr]bool
+		var nodeData *syntax.Word
+		if depth == 0 && !stateOnly && !windowsHost && !spelledWindows && !actionPosixWindowsHome(home) {
+			printed = actionPrintedTextCalls(file, home)
+			nodeData = actionNodeDataWriteWord(file, cwd, home)
+		}
 		// replacedEntries: the link entries plain mv calls replaced so far,
 		// in the order the walk reads the statements.
 		var replacedEntries []string
@@ -631,6 +654,10 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 				groupedCD := groupedReads[stmt] && actionCallChangesDirectory(call, home)
 				globRead = readOnly || pwdRead
 				for _, word := range call.Args {
+					if printed[call] && !actionUnquotedPatternWord(word) || word == nodeData {
+						judgedWords = append(judgedWords, word)
+						continue
+					}
 					if blankReads && len(removedEntries) == 0 && len(replacedEntries) == 0 {
 						judgedWords = append(judgedWords, word)
 					}
@@ -674,6 +701,18 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 							pendingReads = append(pendingReads, pendingRead{word: word, cwd: effectiveCWD, vals: maps.Clone(values), enters: actionCallChangesDirectory(call, home) || callHasGlob, read: read})
 							judgedWords = append(judgedWords, word)
 							continue
+						}
+						// A word the program table proves the call only reads
+						// (the source of cp, both files of diff) is no write
+						// target; a call that removed or replaced a link keeps
+						// the GAP-2590 reading (rel-1-0-10:GAP-2401).
+						if len(removedEntries) == 0 && len(replacedEntries) == 0 && moved == nil &&
+							!actionWordHasUnquotedGlob(word, command) {
+							if value, known := actionWordValue(word, values, effectiveCWD, home); known &&
+								readOperands.wordIsRead(stmt, value, effectiveCWD) {
+								judgedWords = append(judgedWords, word)
+								continue
+							}
 						}
 						found = true
 						return false
@@ -915,6 +954,13 @@ func actionPlainReadStatements(file *syntax.File, home string) map[*syntax.Stmt]
 	}
 	for _, stmt := range file.Stmts {
 		visit(stmt)
+	}
+	// A persistent exec redirect affects only a later read whose output
+	// actually flows through that descriptor. Other reads stay plain.
+	for stmt := range reads {
+		if actionExecRebindsOutput(file, home, stmt) {
+			delete(reads, stmt)
+		}
 	}
 	return reads
 }
@@ -2615,6 +2661,16 @@ func actionExpandGlobWalk(pattern, literal string, hidden, userView bool, dots f
 	}
 	paths := []string{start}
 	reads := 0
+	// probes counts the matches that turned out to be no folder: they give
+	// their folder read back (rel-1-0-10:GAP-2360), but each is still an open
+	// or a stat, so they have a bound of their own (the name bound). Past it
+	// the walk is capped, as every such walk was before.
+	probes := 0
+	fileProbe := func() bool {
+		reads--
+		probes++
+		return probes > actionGlobMaxNames
+	}
 	// entries counts the names read from every folder of this expansion.
 	entries := 0
 	complete = true
@@ -2656,19 +2712,33 @@ func actionExpandGlobWalk(pattern, literal string, hidden, userView bool, dots f
 		}
 		var next []string
 		for _, dir := range paths {
+			// reads counts the folders this step read; a match that is a
+			// file gives its count back below (rel-1-0-10:GAP-2360).
 			if reads++; reads > actionGlobMaxReads || len(next) >= actionGlobMaxNames {
 				complete, capped = false, true
 				break
 			}
 			directory, err := actionGlobOpenDir(dir)
 			if err != nil {
-				if errors.Is(err, fs.ErrNotExist) && !hidden || errors.Is(err, syscall.ENOTDIR) || actionGlobInvalidName(err) {
+				if errors.Is(err, syscall.ENOTDIR) {
+					// A file is no folder read (rel-1-0-10:GAP-2360).
+					if fileProbe() {
+						complete, capped = false, true
+						break
+					}
+					continue
+				}
+				if errors.Is(err, fs.ErrNotExist) && !hidden || actionGlobInvalidName(err) {
 					continue
 				}
 				// A file the previous component matched that cannot be
 				// opened (NTUSER.DAT, which Windows holds open in a profile)
 				// has no entries either (rel-1-0-6:GAP-0211).
 				if !hidden && actionGlobNotDirectory(dir, err) {
+					if fileProbe() {
+						complete, capped = false, true
+						break
+					}
 					continue
 				}
 				// A process that runs as the user cannot list what the
@@ -2717,7 +2787,15 @@ func actionExpandGlobWalk(pattern, literal string, hidden, userView bool, dots f
 			_ = directory.Close()
 			if err != nil && err != io.EOF && actionGlobNotDirectory(dir, err) {
 				// A file the previous component matched has no entries;
-				// the shell skips it (*/* in a project with files).
+				// the shell skips it (*/* in a project with files). It is
+				// no folder read either: the read bound counts folders, and
+				// counting the files made git add */* in a project of 64
+				// files a capped walk, a protected write
+				// (rel-1-0-10:GAP-2360).
+				if fileProbe() {
+					complete, capped = false, true
+					break
+				}
 				continue
 			}
 			if err != nil && err != io.EOF {
@@ -4384,7 +4462,7 @@ func actionDiscardRedirect(redirect *syntax.Redirect, home string) bool {
 	case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob:
 		return target == "/dev/null"
 	case syntax.DplOut:
-		return target == "-" || target != "" && strings.Trim(target, "0123456789") == ""
+		return target == "-" || target == "/dev/null" || target != "" && strings.Trim(target, "0123456789") == ""
 	}
 	return false
 }
@@ -6209,7 +6287,8 @@ var actionWindowsCandidateChecks atomic.Int64
 func actionWindowsWordNamesTarget(word, cwd, home string, stateOnly, sshDirectory bool, memo *TargetMemo) bool {
 	var check, checkOnce func(candidate string) bool
 	check = func(candidate string) bool {
-		key := memoWordKey{candidate: candidate, cwd: cwd, home: home, stateOnly: stateOnly, sshDirectory: sshDirectory}
+		key := memoWordKey{candidate: candidate, cwd: cwd, home: home, stateOnly: stateOnly, sshDirectory: sshDirectory,
+			globFree: !memo.windowsGlobsArePaths()}
 		if answer, ok := memo.word(key); ok {
 			return answer
 		}
@@ -6239,7 +6318,7 @@ func actionWindowsWordNamesTarget(word, cwd, home string, stateOnly, sshDirector
 			return false
 		}
 		if strings.ContainsAny(candidate, "*?[]") {
-			return !stateOnly && (actionWindowsProtectedGlobReach(candidate, cwd, home) ||
+			return !stateOnly && memo.windowsGlobsArePaths() && (actionWindowsProtectedGlobReach(candidate, cwd, home) ||
 				actionWindowsDynamicKeyPath(candidate))
 		}
 		resolved, ok := actionWindowsPath(candidate, cwd, home)
