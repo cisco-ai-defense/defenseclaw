@@ -53,11 +53,13 @@ func (r *Runtime) reconcileRecordLoad(loaded *recordLoad) {
 	for _, rec := range loaded.records {
 		if rec.Restarting && rec.ScopeInvocation == "" && rec.ScopeNonce == "" {
 			r.restoreLoadedRestart(rec, loaded)
+			r.reconcileMemoryScope(rec, loaded)
 			continue
 		}
 		// A creating record with neither identity was saved before scope
 		// entry. There is no process to stop, but its name remains held.
 		if rec.ScopeInvocation == "" && rec.ScopeNonce == "" && rec.Phase != "ready" {
+			r.reconcileMemoryScope(rec, loaded)
 			continue
 		}
 		phase := "error"
@@ -86,7 +88,45 @@ func (r *Runtime) reconcileRecordLoad(loaded *recordLoad) {
 		if err == nil && rec.Restarting && rec.ScopeInvocation == "" && rec.ScopeNonce == "" {
 			r.restoreLoadedRestart(rec, loaded)
 		}
+		r.reconcileMemoryScope(rec, loaded)
 	}
+}
+
+// reconcileMemoryScope handles a save that published a stopped/error record
+// but reported failure after publication. The previous in-memory identity
+// remains authoritative until this process stops that exact scope again.
+func (r *Runtime) reconcileMemoryScope(rec *record, loaded *recordLoad) {
+	if rec.ScopeNonce != "" || rec.ScopeInvocation != "" ||
+		(rec.Phase != "stopped" && rec.Phase != "error") {
+		return
+	}
+	r.mu.Lock()
+	existing := r.records[rec.Name]
+	wasUnavailable := r.unavailable
+	var prior record
+	if existing != nil {
+		prior = *existing
+	}
+	r.mu.Unlock()
+	if !wasUnavailable || existing == nil || prior.ID != rec.ID ||
+		prior.ScopeNonce == "" || prior.ScopeInvocation == "" {
+		return
+	}
+	identity := scopeIdentity{id: prior.ID, nonce: prior.ScopeNonce, invocation: prior.ScopeInvocation}
+	if stopped, ok := loaded.stoppedScopes[rec.Name]; ok && stopped == identity {
+		return
+	}
+	updated, err := r.stopRecordScope(&prior, rec.Phase)
+	if err != nil {
+		loaded.unavailable = true
+		r.logf("box runtime: in-memory scope could not be reconciled for %s", rec.Name)
+		return
+	}
+	*rec = *updated
+	if loaded.stoppedScopes == nil {
+		loaded.stoppedScopes = make(map[string]scopeIdentity)
+	}
+	loaded.stoppedScopes[rec.Name] = identity
 }
 
 // restoreLoadedRestart closes a crash window after a stopped Box saved a

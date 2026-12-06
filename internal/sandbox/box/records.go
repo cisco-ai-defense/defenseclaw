@@ -95,6 +95,8 @@ func (r record) valid(name string) bool {
 type recordStore struct {
 	dataDir string
 	dir     string
+	// afterSave injects a post-publication failure in recovery tests.
+	afterSave func(*record) error
 }
 
 func newRecordStore(dataDir string) recordStore {
@@ -343,5 +345,11 @@ func (s recordStore) save(r *record) error {
 	if len(data)+1 > maxRecordBytes {
 		return errors.New("box record: state exceeds the recovery read limit")
 	}
-	return safefile.WritePrivate(path, append(data, '\n'))
+	if err := safefile.WritePrivate(path, append(data, '\n')); err != nil {
+		return err
+	}
+	if s.afterSave != nil {
+		return s.afterSave(r)
+	}
+	return nil
 }

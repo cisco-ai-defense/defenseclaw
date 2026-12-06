@@ -98,27 +98,30 @@ func (r *Runtime) installLoaded(loaded recordLoad) {
 		existing, held := r.records[rec.Name]
 		reconciled := false
 		if wasUnavailable && existing != nil && existing.ID == rec.ID {
-			reconciled = rec.Phase == "error" &&
-				(existing.Phase == "ready" || existing.Phase == "creating" ||
-					existing.ScopeInvocation != rec.ScopeInvocation || existing.ScopeNonce != rec.ScopeNonce)
-			// A stopped record can replace a live one only if this reload
-			// stopped the same scope identity, or the failed restart never
-			// published any scope identity at all.
+			// A demoted record can replace a live one only if this reload
+			// stopped the same scope identity. Neither an error phase nor a
+			// different identity in a file proves the old scope is gone.
 			stopped, provedStop := loaded.stoppedScopes[rec.Name]
 			identityMatches := provedStop && stopped == (scopeIdentity{
 				id: existing.ID, nonce: existing.ScopeNonce, invocation: existing.ScopeInvocation,
 			})
+			noScopeBoth := existing.ScopeNonce == "" && existing.ScopeInvocation == "" &&
+				rec.ScopeNonce == "" && rec.ScopeInvocation == ""
 			noScopeRestart := existing.Restarting &&
 				(existing.Phase == "creating" || existing.Phase == "error") &&
 				existing.ScopeNonce == "" && existing.ScopeInvocation == ""
+			if rec.Phase == "error" && rec.ScopeNonce == "" && rec.ScopeInvocation == "" {
+				reconciled = identityMatches || noScopeBoth
+			}
 			if rec.Phase == "stopped" && !rec.Restarting &&
 				rec.ScopeNonce == "" && rec.ScopeInvocation == "" {
 				reconciled = reconciled || noScopeRestart || identityMatches &&
 					(rec.Options != nil && rec.RepoPolicyDigest != "" || existing.Restarting)
-				if !reconciled && (existing.ScopeNonce != "" || existing.ScopeInvocation != "") {
-					unsafeMismatch = true
-				}
 			}
+		}
+		if held && existing != nil && !reconciled && (existing.ID != rec.ID ||
+			existing.ScopeNonce != rec.ScopeNonce || existing.ScopeInvocation != rec.ScopeInvocation) {
+			unsafeMismatch = true
 		}
 		if !held || reconciled {
 			r.records[rec.Name] = rec

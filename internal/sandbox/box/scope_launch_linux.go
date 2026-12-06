@@ -79,10 +79,15 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 		// identity can be restored by Start's failure path.
 		rec.ScopeNonce = ""
 		if saveErr := r.store.save(&rec); saveErr != nil {
-			r.mu.Lock()
-			r.unavailable = true
-			r.mu.Unlock()
-			return errors.Join(errors.New("box scope: unlaunched intent could not be cleared"), saveErr)
+			// The first publication may have landed despite its error. A
+			// second durable save resolves that uncertainty while the starter
+			// is still known never to have run.
+			if retryErr := r.store.save(&rec); retryErr != nil {
+				r.mu.Lock()
+				r.uncertainLaunch = true
+				r.mu.Unlock()
+				return errors.Join(errors.New("box scope: unlaunched intent could not be cleared"), saveErr, retryErr)
+			}
 		}
 		r.mu.Lock()
 		unlaunchedState := rec
