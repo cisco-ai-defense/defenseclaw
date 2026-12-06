@@ -6,6 +6,7 @@ package sensor
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -50,7 +51,11 @@ func TestFileDropSourceOptInPrecedesStartAndReplacement(t *testing.T) {
 func TestFileDropEvidence(t *testing.T) {
 	t.Parallel()
 	base := time.Unix(1_760_000_000, 0)
-	path := filepath.Join(t.TempDir(), "staged-note.txt")
+	dir := fileDropTestDirectory(t)
+	if err := os.Mkdir(filepath.Join(dir, ".cache"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "staged-note.txt")
 	uid, alternateUID := 1001, 1002
 	write := plane.Event{Kind: plane.KindFileWrite, FileAccess: plane.FileAccessWrite,
 		FileAccessEvidence: plane.FileAccessEvidenceESWrite,
@@ -149,13 +154,56 @@ func TestFileDropEvidence(t *testing.T) {
 	}
 }
 
+func TestDirectFileDropWithholdsUnresolvedLinkedWorktree(t *testing.T) {
+	t.Parallel()
+	uid := os.Geteuid()
+	if (runtime.GOOS != "darwin" && runtime.GOOS != "linux") || uid <= 0 {
+		t.Skip("requires a non-root Unix account")
+	}
+	root := fileDropTestDirectory(t)
+	linked := filepath.Join(root, "linked")
+	if err := os.Mkdir(linked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "main", ".git", "worktrees", "missing")
+	if err := os.WriteFile(filepath.Join(linked, ".git"), []byte("gitdir: "+target+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	host := newHost(nil)
+	host.enableFileDropDetection = true
+	base := time.Unix(1_760_000_000, 0)
+	host.handle(plane.Event{Kind: plane.KindExec, PID: 10, PPID: 1, Name: "codex", UID: &uid, At: base})
+	event := plane.Event{Kind: plane.KindFileWrite, PID: 10, UID: &uid, At: base.Add(time.Second),
+		Path: filepath.Join(linked, "note.txt"), FileAccess: plane.FileAccessWrite,
+		FileAccessEvidence: plane.FileAccessEvidenceESWrite, FileDevice: 1, FileInode: 20}
+	host.handle(event)
+	if len(host.fileDrops) != 0 {
+		t.Fatal("the direct sensor retained a write from an unresolved linked worktree")
+	}
+	event.Path = filepath.Join(root, "note.txt")
+	host.handle(event)
+	if len(host.fileDrops) != 1 {
+		t.Fatal("the direct sensor discarded a write outside a worktree")
+	}
+}
+
+func fileDropTestDirectory(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestFileDropWritesAreBoundedAndExpire(t *testing.T) {
 	t.Parallel()
 	host := newHost(nil)
 	host.enableFileDropDetection = true
 	base := time.Unix(1_760_000_000, 0)
 	uid := 1001
-	path := filepath.Join(t.TempDir(), "note.txt")
+	path := filepath.Join(fileDropTestDirectory(t), "note.txt")
 	host.handle(plane.Event{Kind: plane.KindExec, PID: 10, PPID: 1,
 		Name: "codex", UID: &uid, At: base})
 	for inode := 1; inode <= maxFileDropWrites+1; inode++ {
@@ -191,7 +239,7 @@ func TestFileDropUsesVerifiedPreexistingSessionOwners(t *testing.T) {
 	host.tracker.ObserveProcessTable([]agentchain.ProcessRow{
 		{PID: 10, PPID: 1, Name: "claude", Start: base, UID: &otherUID},
 	})
-	path := filepath.Join(t.TempDir(), "note.txt")
+	path := filepath.Join(fileDropTestDirectory(t), "note.txt")
 	host.handle(plane.Event{Kind: plane.KindFileRead, FileAccess: plane.FileAccessWrite,
 		FileAccessEvidence: plane.FileAccessEvidenceESWrite,
 		FileDevice:         1, FileInode: 20, Path: path, UID: &uid, PID: 10, At: base.Add(time.Second)})
@@ -206,7 +254,7 @@ func TestFileDropPlatformEvidenceKeepsAccountAndBirthBoundaries(t *testing.T) {
 	t.Parallel()
 	base := time.Unix(1_760_000_000, 0)
 	uid := 501
-	kernelPath := filepath.Join(t.TempDir(), "note.txt")
+	kernelPath := filepath.Join(fileDropTestDirectory(t), "note.txt")
 	const sid = "S-1-5-21-11-22-33-1001"
 	for _, tc := range []struct {
 		name       string

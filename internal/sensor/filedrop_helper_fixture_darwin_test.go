@@ -113,6 +113,10 @@ func startMacFileDropFixtureHelper(t *testing.T, fixture acquire.Acquirer) *acqu
 
 func TestMacFileDropManagedHelperFixture(t *testing.T) {
 	t.Parallel()
+	uid := os.Geteuid()
+	if uid <= 0 {
+		t.Skip("requires a non-root fixture owner")
+	}
 	for _, test := range []struct {
 		name    string
 		enabled bool
@@ -127,7 +131,7 @@ func TestMacFileDropManagedHelperFixture(t *testing.T) {
 			birth := time.Unix(1_760_000_000, 0)
 			now := birth.Add(3 * time.Second)
 			source := &macFileDropFixtureSource{fakeSource: newFake(fullCoverage())}
-			fixture := &macFileDropFixtureAcquirer{source: source, started: birth, uid: 501}
+			fixture := &macFileDropFixtureAcquirer{source: source, started: birth, uid: uid}
 			helper := startMacFileDropFixtureHelper(t, fixture)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
@@ -148,7 +152,11 @@ func TestMacFileDropManagedHelperFixture(t *testing.T) {
 			if !running || coverage.FileDropAccess != test.enabled {
 				t.Fatalf("unexpected broker coverage: running=%v, coverage=%+v, start error=%s", running, coverage, service.hostPlaneStartErr)
 			}
-			const fixturePath = "/synthetic-home/.docker/fixture-note.txt"
+			directory := filepath.Join(fileDropTestDirectory(t), ".docker")
+			if err := os.Mkdir(directory, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			fixturePath := filepath.Join(directory, "fixture-note.txt")
 			if got := service.Poll(ctx); len(got.Findings) != 0 {
 				t.Fatalf("unexpected findings before access: %+v", got.Findings)
 			}

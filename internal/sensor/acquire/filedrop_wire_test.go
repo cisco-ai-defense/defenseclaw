@@ -8,7 +8,10 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 	"time"
 
@@ -59,7 +62,8 @@ func TestFileDropEventStreamOptInAndLegacyFallback(t *testing.T) {
 		{name: "helper without file-drop stream", selected: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			want := plane.Event{Kind: plane.KindFileRead, PID: 20, Path: "/watched/note.txt", At: time.Unix(10, 20), UID: intPtr(501)}
+			path := filepath.Join(fileDropEventTestDirectory(t), "note.txt")
+			want := plane.Event{Kind: plane.KindFileRead, PID: 20, Path: path, At: time.Unix(10, 20), UID: intPtr(501)}
 			stub := newStubSource(plane.Coverage{Mechanism: "fixture"})
 			var source plane.Source = stub
 			if test.supports {
@@ -96,6 +100,66 @@ func TestFileDropEventStreamOptInAndLegacyFallback(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBrokeredFileDropWithholdsUnresolvedLinkedWorktree(t *testing.T) {
+	t.Parallel()
+	uid := os.Geteuid()
+	if (runtime.GOOS != "darwin" && runtime.GOOS != "linux") || uid <= 0 {
+		t.Skip("requires a non-root Unix account")
+	}
+	root := fileDropEventTestDirectory(t)
+	linked := filepath.Join(root, "linked")
+	if err := os.Mkdir(linked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "main", ".git", "worktrees", "missing")
+	if err := os.WriteFile(filepath.Join(linked, ".git"), []byte("gitdir: "+target+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write := plane.Event{Kind: plane.KindFileAccess, PID: 20, UID: &uid, At: time.Unix(10, 20),
+		Path: filepath.Join(linked, "note.txt"), FileAccess: plane.FileAccessWrite,
+		FileAccessEvidence: plane.FileAccessEvidenceESWrite, FileDevice: 12, FileInode: 35}
+	source := &brokeredFileAccessSource{stubSource: newStubSource(plane.Coverage{Mechanism: "fixture"}), event: write}
+	client := eventTestHelper(t, stubAcquirer{source: source}).PlaneSource(nil).(plane.FileDropSource)
+	client.EnableFileDropAccess()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := client.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if !client.Coverage().FileDropAccess {
+		t.Fatal("the helper stream did not enable file-drop acquisition")
+	}
+
+	ordinary := write
+	ordinary.Kind = plane.KindFileWrite
+	outside := write
+	outside.Path = filepath.Join(root, "note.txt")
+	source.events <- ordinary
+	source.events <- outside
+	ordinary.FileAccess, ordinary.FileAccessEvidence = "", ""
+	ordinary.FileDevice, ordinary.FileInode = 0, 0
+	for _, want := range []plane.Event{ordinary, outside} {
+		select {
+		case got := <-client.Events():
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("event = %+v, want %+v", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatal("timed out reading the remaining helper events")
+		}
+	}
+}
+
+func fileDropEventTestDirectory(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 func TestFileDropProcessNativeBirthWireOptional(t *testing.T) {

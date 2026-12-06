@@ -8,6 +8,7 @@ package plane
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,14 +17,22 @@ import (
 
 func TestFileDropWorktreeBackoffWithholdsEvidence(t *testing.T) {
 	t.Parallel()
-	worktrees := FileDropWorktrees{retryAfter: time.Now().Add(time.Minute)}
 	uid := 1001
+	dir := worktreeDirectory{path: t.TempDir(), uid: uint32(uid)}
+	nextLookup := time.Now().Add(time.Minute)
+	worktrees := FileDropWorktrees{retryAfter: nextLookup}
 	event := Event{
-		Path: filepath.Join(t.TempDir(), "fixture"), UID: &uid,
+		Path: filepath.Join(dir.path, "fixture"), UID: &uid,
 		FileAccess: FileAccessRead, FileDevice: 1, FileInode: 2,
 	}
 	if !worktrees.Suppresses(event) {
 		t.Fatal("an unfinished worktree lookup admitted file-drop evidence")
+	}
+	worktrees.directories = map[worktreeDirectory]worktreeCacheEntry{
+		dir: {result: worktreeAbsent, expires: nextLookup},
+	}
+	if worktrees.Suppresses(event) {
+		t.Fatal("backoff suppressed evidence with a fresh result outside a worktree")
 	}
 }
 
@@ -69,26 +78,32 @@ func TestFileDropWorktreeRequiresOwnedMetadata(t *testing.T) {
 	write(filepath.Join(spoof, ".git"), "gitdir: "+admin+"\n")
 	empty := mkdir(root, "empty")
 	mkdir(empty, ".git")
+	malformed := mkdir(root, "malformed")
+	write(filepath.Join(malformed, ".git"), "broken\n")
 	symlink := mkdir(root, "symlink")
 	if err := os.Symlink(git, filepath.Join(symlink, ".git")); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
+		name      string
 		directory string
-		want      bool
+		want      worktreeLookupResult
 	}{
-		{nested, true},
-		{linked, true},
-		{spoof, false},
-		{empty, false},
-		{symlink, false},
-		{root, false},
+		{"enclosing repository", nested, worktreePresent},
+		{"linked worktree", linked, worktreePresent},
+		{"broken backlink", spoof, worktreeUnresolved},
+		{"incomplete repository", empty, worktreeUnresolved},
+		{"malformed marker", malformed, worktreeUnresolved},
+		{"symbolic marker", symlink, worktreeUnresolved},
+		{"missing event directory", filepath.Join(root, "missing"), worktreeUnresolved},
+		{"depth limit", mkdir(root, strings.Repeat("dir/", worktreeDepth)), worktreeUnresolved},
+		{"outside a worktree", root, worktreeAbsent},
 	} {
 		// Verify ownership and marker semantics independently of the
 		// event-stream lookup deadline on a busy test host.
 		dir := worktreeDirectory{path: tc.directory, uid: uint32(uid)}
 		if got := enclosingWorktree(dir); got != tc.want {
-			t.Errorf("%s worktree = %t, want %t", filepath.Base(tc.directory), got, tc.want)
+			t.Errorf("%s worktree result = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

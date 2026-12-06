@@ -35,9 +35,17 @@ type worktreeDirectory struct {
 	uid  uint32
 }
 
+type worktreeLookupResult uint8
+
+const (
+	worktreeUnresolved worktreeLookupResult = iota
+	worktreeAbsent
+	worktreePresent
+)
+
 type worktreeCacheEntry struct {
-	contains bool
-	expires  time.Time
+	result  worktreeLookupResult
+	expires time.Time
 }
 
 // FileDropWorktrees checks Git metadata for scoped file-drop observations.
@@ -59,7 +67,7 @@ func (w *FileDropWorktrees) Suppresses(event Event) bool {
 	dir := worktreeDirectory{path: filepath.Dir(event.Path), uid: uint32(*event.UID)}
 	now := time.Now()
 	if entry, ok := w.directories[dir]; ok && now.Before(entry.expires) {
-		return entry.contains
+		return entry.result != worktreeAbsent
 	}
 	if now.Before(w.retryAfter) {
 		return true
@@ -71,16 +79,16 @@ func (w *FileDropWorktrees) Suppresses(event Event) bool {
 		w.retryAfter = now.Add(worktreeCacheTTL)
 		return true
 	}
-	lookup := make(chan bool, 1)
+	lookup := make(chan worktreeLookupResult, 1)
 	go func() {
 		defer func() { <-slots }()
 		lookup <- enclosingWorktree(dir)
 	}()
 	timer := time.NewTimer(worktreeLookupLimit)
 	defer timer.Stop()
-	var contains bool
+	var result worktreeLookupResult
 	select {
-	case contains = <-lookup:
+	case result = <-lookup:
 	case <-timer.C:
 		w.retryAfter = now.Add(worktreeCacheTTL)
 		return true
@@ -88,32 +96,39 @@ func (w *FileDropWorktrees) Suppresses(event Event) bool {
 	if w.directories == nil || len(w.directories) >= worktreeCacheCap {
 		w.directories = make(map[worktreeDirectory]worktreeCacheEntry)
 	}
-	w.directories[dir] = worktreeCacheEntry{contains: contains, expires: now.Add(worktreeCacheTTL)}
-	return contains
+	w.directories[dir] = worktreeCacheEntry{result: result, expires: now.Add(worktreeCacheTTL)}
+	return result != worktreeAbsent
 }
 
-func enclosingWorktree(dir worktreeDirectory) bool {
+func enclosingWorktree(dir worktreeDirectory) worktreeLookupResult {
 	fd, err := openWorktreeDirectory(dir.path)
 	if err != nil {
-		return false
+		return worktreeUnresolved
 	}
 	defer func() { _ = unix.Close(fd) }()
 	for depth := 0; depth < worktreeDepth && dir.path != "/"; depth++ {
 		var info unix.Stat_t
-		if unix.Fstat(fd, &info) != nil || info.Uid != dir.uid {
-			return false
+		if unix.Fstat(fd, &info) != nil {
+			return worktreeUnresolved
 		}
-		if hasGitWorktree(fd, dir) {
-			return true
+		// The walk is limited to contiguous directories owned by the account.
+		if info.Uid != dir.uid {
+			return worktreeAbsent
+		}
+		if result := lookupGitWorktree(fd, dir); result != worktreeAbsent {
+			return result
 		}
 		parent, err := unix.Openat(fd, "..", worktreeOpenDirMode, 0)
 		if err != nil {
-			return false
+			return worktreeUnresolved
 		}
 		_ = unix.Close(fd)
 		fd, dir.path = parent, filepath.Dir(dir.path)
 	}
-	return false
+	if dir.path == "/" {
+		return worktreeAbsent
+	}
+	return worktreeUnresolved
 }
 
 func openWorktreeDirectory(path string) (int, error) {
@@ -138,15 +153,29 @@ func openWorktreeDirectory(path string) (int, error) {
 	return fd, nil
 }
 
-func hasGitWorktree(parent int, dir worktreeDirectory) bool {
-	if git, err := unix.Openat(parent, ".git", worktreeOpenDirMode, 0); err == nil {
+func lookupGitWorktree(parent int, dir worktreeDirectory) worktreeLookupResult {
+	var info unix.Stat_t
+	if err := unix.Fstatat(parent, ".git", &info, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		if err == unix.ENOENT {
+			return worktreeAbsent
+		}
+		return worktreeUnresolved
+	}
+	if info.Mode&unix.S_IFMT == unix.S_IFDIR {
+		git, err := unix.Openat(parent, ".git", worktreeOpenDirMode, 0)
+		if err != nil {
+			return worktreeUnresolved
+		}
 		defer unix.Close(git)
-		return gitStore(git, dir.uid)
+		if !gitStore(git, dir.uid) {
+			return worktreeUnresolved
+		}
+		return worktreePresent
 	}
 	raw, ok := gitMarker(parent, ".git", dir.uid)
 	target, valid := strings.CutPrefix(raw, "gitdir: ")
 	if !ok || !valid || target == "" {
-		return false
+		return worktreeUnresolved
 	}
 	target = worktreeAbsolute(dir.path, target)
 	adminParent := filepath.Dir(target)
@@ -154,32 +183,35 @@ func hasGitWorktree(parent int, dir worktreeDirectory) bool {
 	// Linked worktrees store their per-tree records below .git/worktrees.
 	// Ask for this fixed shape before examining any target metadata.
 	if filepath.Base(adminParent) != "worktrees" || filepath.Base(storePath) != ".git" {
-		return false
+		return worktreeUnresolved
 	}
 	store, err := openWorktreeDirectory(storePath)
 	if err != nil {
-		return false
+		return worktreeUnresolved
 	}
 	defer unix.Close(store)
 	if !gitStore(store, dir.uid) || !ownedGitEntry(store, "worktrees", dir.uid, unix.S_IFDIR) {
-		return false
+		return worktreeUnresolved
 	}
 	entries, err := unix.Openat(store, "worktrees", worktreeOpenDirMode, 0)
 	if err != nil {
-		return false
+		return worktreeUnresolved
 	}
 	defer unix.Close(entries)
-	if name := filepath.Base(target); !ownedGitEntry(entries, name, dir.uid, unix.S_IFDIR) {
-		return false
+	name := filepath.Base(target)
+	if !ownedGitEntry(entries, name, dir.uid, unix.S_IFDIR) {
+		return worktreeUnresolved
 	}
-	admin, err := unix.Openat(entries, filepath.Base(target), worktreeOpenDirMode, 0)
+	admin, err := unix.Openat(entries, name, worktreeOpenDirMode, 0)
 	if err != nil {
-		return false
+		return worktreeUnresolved
 	}
 	defer unix.Close(admin)
 	backlink, ok := gitMarker(admin, "gitdir", dir.uid)
-	return ok && worktreeAbsolute(target, backlink) == filepath.Join(dir.path, ".git") &&
-		gitHead(admin, dir.uid)
+	if !ok || worktreeAbsolute(target, backlink) != filepath.Join(dir.path, ".git") || !gitHead(admin, dir.uid) {
+		return worktreeUnresolved
+	}
+	return worktreePresent
 }
 
 func worktreeAbsolute(base, path string) string {
