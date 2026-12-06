@@ -139,6 +139,44 @@ func TestBoxRefreshRetriesLiveMemoryIdentityAfterStoppedSaveLands(t *testing.T) 
 	}
 }
 
+func TestBoxRefreshProvesStoppedReadyWithoutRestartProvenance(t *testing.T) {
+	store := testRecordStore(t)
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000043")
+	rec.Phase = "ready"
+	rec.StartedAt = time.Now().UTC()
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	r.records[rec.Name] = rec
+	r.mu.Unlock()
+	r.scopeStopper = func(context.Context, string, string, string) error { return nil }
+	failedAfterWrite := false
+	r.store.afterSave = func(saved *record) error {
+		if !failedAfterWrite && saved.Phase == "stopped" {
+			failedAfterWrite = true
+			return errors.New("fixture stopped save reported failure after publication")
+		}
+		return nil
+	}
+	if _, err := r.Stop(context.Background(), rec.Name); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) || !failedAfterWrite {
+		t.Fatalf("post-publication save error did not fail closed: failed=%t err=%v", failedAfterWrite, err)
+	}
+	if got := r.RefreshHold(rec.Name); got != backend.Held {
+		t.Fatalf("proven stop did not restore service: %v", got)
+	}
+	view, err := r.Get(context.Background(), rec.Name)
+	if err != nil || view == nil || view.Phase != "stopped" {
+		t.Fatalf("proven stop did not publish stopped: view=%+v err=%v", view, err)
+	}
+}
+
 func TestBoxRefreshKeepsLiveMemoryIdentityWhenDifferentDiskStopFails(t *testing.T) {
 	store := testRecordStore(t)
 	r, err := New(Options{DataDir: store.dataDir})
@@ -172,6 +210,48 @@ func TestBoxRefreshKeepsLiveMemoryIdentityWhenDifferentDiskStopFails(t *testing.
 	r.mu.Unlock()
 	if kept == nil || kept.ScopeNonce != live.ScopeNonce || kept.ScopeInvocation != live.ScopeInvocation {
 		t.Fatalf("failed stop lost the known live identity: %+v", kept)
+	}
+}
+
+func TestBoxRefreshStopsBothKnownScopeIdentitiesBeforePublishing(t *testing.T) {
+	store := testRecordStore(t)
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := testRecord("alpha", "bx-000000000045")
+	live.Phase = "ready"
+	live.StartedAt = time.Now().UTC()
+	live.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	live.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	disk := *live
+	disk.Phase = "error"
+	disk.ScopeNonce = "11111111111111111111111111111111"
+	disk.ScopeInvocation = "22222222222222222222222222222222"
+	if err := store.save(&disk); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	r.records[live.Name] = live
+	r.unavailable = true
+	r.mu.Unlock()
+	var stopped []string
+	r.scopeStopper = func(_ context.Context, id, nonce, invocation string) error {
+		if id != live.ID || invocation == "" {
+			t.Fatal("recovery tried to stop an unrecognized scope")
+		}
+		stopped = append(stopped, nonce)
+		return nil
+	}
+	if got := r.RefreshHold(live.Name); got != backend.Held {
+		t.Fatalf("both proven stops did not restore the name hold: %v", got)
+	}
+	if len(stopped) != 2 || stopped[0] != disk.ScopeNonce || stopped[1] != live.ScopeNonce {
+		t.Fatalf("reload did not stop both distinct identities: %v", stopped)
+	}
+	view, err := r.Get(context.Background(), live.Name)
+	if err != nil || view == nil || view.Phase != "error" || r.Holds("another") != backend.NotHeld {
+		t.Fatalf("both proven stops did not publish an available error record: view=%+v err=%v", view, err)
 	}
 }
 

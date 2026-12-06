@@ -539,16 +539,27 @@ func TestBoxCancelledBeforeScopeStarterClearsUnlaunchedNonce(t *testing.T) {
 		cancel()
 		return len(p), nil
 	})
+	failedAfterWrite := false
+	r.store.afterSave = func(saved *record) error {
+		if !failedAfterWrite && saved.Phase == "creating" && saved.ScopeNonce == "" {
+			failedAfterWrite = true
+			return errors.New("fixture restart clear reported failure after publication")
+		}
+		return nil
+	}
 	called := false
 	err = r.beginScopeLaunch(ctx, reserved, func(context.Context, string, string) (string, error) {
 		called = true
 		return "0123456789abcdef0123456789abcdef", nil
 	})
-	if err == nil || called {
-		t.Fatalf("cancelled launch reached scope starter: called=%t err=%v", called, err)
+	if err == nil || called || !failedAfterWrite {
+		t.Fatalf("cancelled launch reached scope starter or missed the save fault: called=%t failed=%t err=%v", called, failedAfterWrite, err)
+	}
+	if err := r.restoreFailedRestart(rec); err != nil {
+		t.Fatalf("cleared unlaunched restart did not restore stopped state: %v", err)
 	}
 	loaded := store.loadAll()
-	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].ScopeNonce != "" ||
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "stopped" || loaded.records[0].ScopeNonce != "" ||
 		loaded.records[0].ScopeInvocation != "" {
 		t.Fatalf("unlaunched cancellation retained an ambiguous scope: records=%+v errors=%v", loaded.records, loaded.errs)
 	}
@@ -625,6 +636,46 @@ func TestBoxUnlaunchedClearRetriesPostPublicationSaveError(t *testing.T) {
 	}
 	if err := r.discardUnstarted(rec.Name); err != nil || r.Holds(rec.Name) != backend.NotHeld {
 		t.Fatalf("retried clear did not release the unlaunched name: err=%v hold=%v", err, r.Holds(rec.Name))
+	}
+}
+
+func TestBoxUnlaunchedClearFailsClosedAfterTwoSaveErrors(t *testing.T) {
+	store := testRecordStore(t)
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000044")
+	reserved, err := r.reserveCreatingRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.randomSource = nonceReaderFunc(func(p []byte) (int, error) {
+		for i := range p {
+			p[i] = 0x42
+		}
+		cancel()
+		return len(p), nil
+	})
+	failures := 0
+	r.store.afterSave = func(saved *record) error {
+		if saved.Phase == "creating" && saved.ScopeNonce == "" {
+			failures++
+			return errors.New("fixture clear save reported failure")
+		}
+		return nil
+	}
+	called := false
+	err = r.beginScopeLaunch(ctx, reserved, func(context.Context, string, string) (string, error) {
+		called = true
+		return "0123456789abcdef0123456789abcdef", nil
+	})
+	if err == nil || called || failures != 2 || !r.uncertainLaunch ||
+		r.Holds(rec.Name) != backend.Unavailable || r.RefreshHold("another") != backend.Unavailable {
+		t.Fatalf("two failed clear saves did not quarantine the launch: called=%t failures=%d uncertain=%t err=%v",
+			called, failures, r.uncertainLaunch, err)
 	}
 }
 

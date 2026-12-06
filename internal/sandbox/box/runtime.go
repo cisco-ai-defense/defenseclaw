@@ -115,8 +115,7 @@ func (r *Runtime) installLoaded(loaded recordLoad) {
 			}
 			if rec.Phase == "stopped" && !rec.Restarting &&
 				rec.ScopeNonce == "" && rec.ScopeInvocation == "" {
-				reconciled = reconciled || noScopeRestart || identityMatches &&
-					(rec.Options != nil && rec.RepoPolicyDigest != "" || existing.Restarting)
+				reconciled = reconciled || noScopeRestart || identityMatches
 			}
 		}
 		if held && existing != nil && !reconciled && (existing.ID != rec.ID ||
