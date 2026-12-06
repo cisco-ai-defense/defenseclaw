@@ -11,6 +11,8 @@ for current behavior.
 ## [Unreleased] — 1.0.12
 
 ### Changed
+- **Local Splunk on ARM64.** Setup selects the amd64 Splunk image and checks that Docker can emulate it before changing a local stack.
+- **Managed AI Defense acknowledgements.** The gateway accepts full batch replies within a 1 MiB cap, so accepted records are counted as delivered.
 - **Windows AI usage scan.** The scan endpoint reads its request body before answering, so a client closing the connection receives the result.
 - **Anthropic doctor probe.** The API key check uses the current Haiku model by default; accounts with restricted model access can still set a probe model.
 - **Python dependency security.** The packaged Python requirements now require filelock 4.3.0 or later to avoid recently reported upstream vulnerabilities.
@@ -102,7 +104,6 @@ DefenseClaw 1.0.11 follows 1.0.10. It is a fix release. It updates OpenShell to 
 - **Codex machine requirements on managed Linux and macOS, more repairs:** the hook guardian now also puts back `/etc/codex/requirements.toml` when an edit leaves the file unreadable as a whole (for example a table that clashes with DefenseClaw's hooks) or when a symbolic link replaces it. `ensure` and `repair` now replace such a link instead of failing, and never write to the file it points at. When `ensure`, `repair`, an upgrade or a config-apply job puts back the file over an edit, the edited file is saved first in `/etc/codex/defenseclaw-replaced/` (root only, last 10 kept), and the change line names it.
 
 ### Fixed
-- **Local Splunk setup works on ARM64 Docker engines with amd64 emulation again.** Setup selects the `linux/amd64` Splunk image and checks it can execute before changing an existing stack. If emulation is unavailable, it explains how to enable it or connect to an existing Splunk server.
 - **Secrets stay out of the audit store.** The audit store and every log destination now redact each secret a hook flags and every value found next to a credential name, including escaped JSON keys and single-quoted values. Tokenizer output and code names are no longer taken for credentials.
 - **An AWS secret access key raises `SEC-AWS-SECRET` in a prompt and a tool result, not only as an unquoted `aws_secret_access_key=` line.** The rule also reads the key names the AWS CLI, SDKs and console write (`SecretAccessKey`, `secretAccessKey`, `AWS_SECRET_KEY`, `AWS Secret Access Key`, quoted or JSON-escaped values) and a 40-character secret after an `AKIA`/`ASIA` key id on the same line. A random 40-character run with no key name or key id, and a git SHA after a key id, do not match.
 - **Agent Substrate approvals.** `approve` lets one request through and the next one asks again; `--always` covers the later requests of that agent. `approvals --standing` lists the `--always` approvals in force, and `revoke <name> <host>` takes them back, including one given on an earlier agent of the same profile that still answers this one. An ask closed by a crash is logged, audited and posted with its reason.
