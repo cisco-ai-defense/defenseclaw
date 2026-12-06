@@ -51,6 +51,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
@@ -3090,6 +3091,7 @@ func (c *managedSandboxController) Explain(ctx context.Context, req sandboxapi.E
 		out.Workspace = me.Workspace
 	}
 	out.Managed = &me
+	out.Backend = sandboxbackend.OpenShell
 	return out, nil
 }
 

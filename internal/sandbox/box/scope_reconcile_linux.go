@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+var errDelayedBoxScope = errors.New("box scope: ambiguous launch remains quarantined")
+
 // stopRecordScope is shared by startup recovery and orderly daemon shutdown.
 // Identity is retained in memory and on disk until both kill and the durable
 // record update succeed, so a later recovery can retry an uncertain stop.
@@ -26,9 +28,13 @@ func (r *Runtime) stopRecordScope(rec *record, phase string) (*record, error) {
 	if rec.Phase == "uncertain" || (rec.ScopeNonce != "" && rec.ScopeInvocation == "") {
 		// A crash can occur after the manager starts the unit but before its
 		// InvocationID is saved. An absent unit now cannot rule out a
-		// delayed user-manager start. Keep the nonce on disk and refuse all
-		// names until explicit remediation.
-		return &updated, errors.Join(errors.New("box scope: ambiguous launch remains quarantined"), err)
+		// delayed user-manager start. Keep the nonce on disk and refuse this
+		// Box name and Box admission until explicit remediation. A complete
+		// record inventory can still exclude unrelated backend names.
+		if err == nil {
+			return &updated, errDelayedBoxScope
+		}
+		return &updated, errors.Join(errDelayedBoxScope, err)
 	}
 	updated.Phase = "error"
 	if err == nil {
@@ -83,6 +89,15 @@ func (r *Runtime) reconcileRecordLoad(loaded *recordLoad) {
 		}
 		if err != nil {
 			loaded.unavailable = true
+			if err == errDelayedBoxScope && before.Phase == "uncertain" &&
+				before.ScopeInvocation == "" && validScopeInvocation(before.ScopeNonce) {
+				if loaded.scopedUncertain == nil {
+					loaded.scopedUncertain = make(map[string]bool)
+				}
+				loaded.scopedUncertain[rec.Name] = true
+			} else {
+				loaded.otherUnavailable = true
+			}
 			r.logf("box runtime: recovered scope could not be reconciled for %s", rec.Name)
 		}
 		*rec = *updated
@@ -119,7 +134,7 @@ func (r *Runtime) reconcileMemoryScope(rec *record, loaded *recordLoad) {
 	}
 	updated, err := r.stopRecordScope(&prior, rec.Phase)
 	if err != nil {
-		loaded.unavailable = true
+		loaded.globalUnavailable()
 		r.logf("box runtime: in-memory scope could not be reconciled for %s", rec.Name)
 		return
 	}
@@ -136,11 +151,11 @@ func (r *Runtime) reconcileMemoryScope(rec *record, loaded *recordLoad) {
 // may retain the old home without trusting a partial rendered policy.
 func (r *Runtime) restoreLoadedRestart(rec *record, loaded *recordLoad) {
 	if rec.Phase != "creating" && rec.Phase != "error" {
-		loaded.unavailable = true
+		loaded.globalUnavailable()
 		return
 	}
 	if err := r.revokeSecretSession(rec.ID); err != nil {
-		loaded.unavailable = true
+		loaded.globalUnavailable()
 		return
 	}
 	candidate := *rec
@@ -148,7 +163,7 @@ func (r *Runtime) restoreLoadedRestart(rec *record, loaded *recordLoad) {
 	candidate.Restarting = false
 	candidate.PendingPolicyDigest = ""
 	if err := r.store.save(&candidate); err != nil {
-		loaded.unavailable = true
+		loaded.globalUnavailable()
 		return
 	}
 	*rec = candidate

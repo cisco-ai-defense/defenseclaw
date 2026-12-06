@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/compile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
@@ -22,3 +23,5 @@ type Runtime struct {
 	// hook artifacts and compiler. A missing renderer refuses before reserve.
 	renderLaunch func(context.Context, *config.Config, sandboxapi.CreateRequest, createAdmission, boxLayout) (compile.Rendered, error)
 }
+
+var _ backend.Backend = (*Runtime)(nil)

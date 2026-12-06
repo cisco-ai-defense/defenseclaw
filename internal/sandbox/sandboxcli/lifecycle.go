@@ -34,6 +34,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
 // List is `sandbox list`.
@@ -281,15 +282,22 @@ func (a *App) printStatus(st *sandboxapi.Status) {
 	}
 	row("Sandboxes", state)
 	if st.Enabled {
+		label, availableWord := "OpenShell", "connected"
+		if st.Backend == sandboxbackend.Box && slices.Contains(st.Backends, sandboxbackend.Box) {
+			label, availableWord = sandboxapi.BackendText(st.Backend), "ready"
+		}
 		if st.Available {
-			row("OpenShell", "connected")
-		} else if st.Managed != nil {
+			row(label, availableWord)
+		} else if label == "OpenShell" && st.Managed != nil {
 			if text, ok := a.managedOpenShellRow(st); ok {
 				row("OpenShell", text)
 			}
 		} else {
-			row("OpenShell", "unavailable: "+firstNonEmpty(st.Reason, "not connected"))
+			row(label, "unavailable: "+firstNonEmpty(st.Reason, "not connected"))
 		}
+	}
+	if st.Enabled && st.Backend != "" && !slices.Contains(st.Backends, sandboxapi.BackendName(st.Backend)) {
+		row("Default backend", sandboxapi.BackendText(st.Backend)+" unavailable: not set up")
 	}
 	if g := st.Gateway; g != nil {
 		health := "healthy"

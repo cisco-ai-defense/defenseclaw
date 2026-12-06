@@ -26,6 +26,7 @@ import (
 type Options struct {
 	DataDir     string
 	Config      func() *config.Config
+	Feed        backend.Feed
 	BoxRoot     string
 	Logf        func(string, ...any)
 	AuditSecret func(context.Context, string, string, string) error
@@ -38,21 +39,26 @@ type Options struct {
 }
 
 type runtimeCore struct {
-	store           recordStore
-	config          func() *config.Config
-	logf            func(string, ...any)
-	reloadMu        sync.Mutex
-	mu              sync.Mutex
-	records         map[string]*record
-	activeCreates   map[string]string
-	renderedHashes  map[string]renderedDigest
-	failed          map[string]bool
-	unavailable     bool
+	store          recordStore
+	config         func() *config.Config
+	logf           func(string, ...any)
+	reloadMu       sync.Mutex
+	mu             sync.Mutex
+	records        map[string]*record
+	activeCreates  map[string]string
+	renderedHashes map[string]renderedDigest
+	failed         map[string]bool
+	unavailable    bool
+	// scopeIsolated names scopes whose launch is uncertain while the complete
+	// record inventory is still known. Box admission stays unavailable, but
+	// the router can prove another backend's distinct name is not held here.
+	scopeIsolated   map[string]bool
 	runStarted      bool
 	closing         bool
 	uncertainLaunch bool
 	boxRoot         string
 	auditSecret     func(context.Context, string, string, string) error
+	feed            backend.Feed
 	secretState
 	masterToken  string
 	randomSource io.Reader
@@ -77,16 +83,22 @@ func New(opts Options) (*Runtime, error) {
 	}
 	r := &Runtime{runtimeCore: runtimeCore{store: newRecordStore(opts.DataDir), config: opts.Config, logf: opts.Logf,
 		records: map[string]*record{}, activeCreates: map[string]string{}, renderedHashes: map[string]renderedDigest{}, failed: map[string]bool{},
-		boxRoot: opts.BoxRoot, auditSecret: opts.AuditSecret,
+		boxRoot: opts.BoxRoot, auditSecret: opts.AuditSecret, feed: opts.Feed,
 		masterToken: opts.MasterToken, randomSource: rand.Reader,
 		secretState: newSecretState(), scopeStopper: opts.scopeStopper}}
+	loaded := r.loadRecords()
+	r.installLoaded(loaded)
+	return r, nil
+}
+
+func (r *Runtime) loadRecords() recordLoad {
 	loaded := r.store.loadAll()
+	loaded.inventorySound = !loaded.unavailable && len(loaded.failedNames) == 0
 	for _, err := range loaded.errs {
 		r.logf("%v", err)
 	}
 	r.reconcileRecordLoad(&loaded)
-	r.installLoaded(loaded)
-	return r, nil
+	return loaded
 }
 
 func (r *Runtime) installLoaded(loaded recordLoad) {
@@ -131,6 +143,10 @@ func (r *Runtime) installLoaded(loaded recordLoad) {
 	// old conservative view only after all repaired records are installed.
 	r.failed = loaded.failedNames
 	r.unavailable = loaded.unavailable || unsafeMismatch
+	r.scopeIsolated = nil
+	if loaded.inventorySound && !loaded.otherUnavailable && !unsafeMismatch && len(loaded.scopedUncertain) != 0 {
+		r.scopeIsolated = loaded.scopedUncertain
+	}
 }
 
 func (r *Runtime) Name() string { return sandboxbackend.Box }
@@ -151,11 +167,17 @@ func (r *Runtime) Holds(name string) backend.Hold {
 
 func (r *Runtime) RefreshHold(name string) backend.Hold {
 	r.mu.Lock()
+	if len(r.scopeIsolated) != 0 && name != "" && !r.scopeIsolated[name] {
+		// The router asks separately whether this known inventory excludes
+		// the name. Reloading an unrelated request can only broaden doubt.
+		r.mu.Unlock()
+		return backend.Unavailable
+	}
 	if r.closing || r.uncertainLaunch {
 		r.mu.Unlock()
 		return backend.Unavailable
 	}
-	need := r.unavailable || r.failed[name]
+	need := r.unavailable || r.failed[name] || name == "" && len(r.failed) != 0
 	r.mu.Unlock()
 	if need {
 		r.reloadMu.Lock()
@@ -168,15 +190,76 @@ func (r *Runtime) RefreshHold(name string) backend.Hold {
 			r.reloadMu.Unlock()
 			return backend.Unavailable
 		}
-		loaded := r.store.loadAll()
-		for _, err := range loaded.errs {
-			r.logf("%v", err)
-		}
-		r.reconcileRecordLoad(&loaded)
+		loaded := r.loadRecords()
 		r.installLoaded(loaded)
 		r.reloadMu.Unlock()
 	}
 	return r.Holds(name)
+}
+
+// ExcludesName is a narrow proof for the router when one Box scope is
+// uncertain but the record directory was read completely. The uncertain
+// name and every other Box-held name still fail closed.
+func (r *Runtime) ExcludesName(name string) bool {
+	if name == "" {
+		return false
+	}
+	records, sound := r.knownScopedRecords(context.Background())
+	if !sound {
+		return false
+	}
+	for _, rec := range records {
+		if rec.Name == name {
+			return false
+		}
+	}
+	return true
+}
+
+// knownScopedRecords re-reads the private directory while holding the same
+// lock as lifecycle writes. A scope-only failure is not permission to trust
+// a stale in-memory name set if a record appeared or changed on disk.
+func (r *Runtime) knownScopedRecords(ctx context.Context) ([]sandboxapi.Sandbox, bool) {
+	if ctx.Err() != nil {
+		return nil, false
+	}
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
+	loaded := r.store.loadAll()
+	if loaded.unavailable || len(loaded.failedNames) != 0 || len(loaded.errs) != 0 || ctx.Err() != nil {
+		return nil, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closing || !r.unavailable || len(r.scopeIsolated) == 0 || len(r.failed) != 0 ||
+		len(r.activeCreates) != 0 || len(loaded.records) != len(r.records) {
+		return nil, false
+	}
+	for _, disk := range loaded.records {
+		memory := r.records[disk.Name]
+		if memory == nil || memory.ID != disk.ID || memory.Phase != disk.Phase ||
+			memory.ScopeNonce != disk.ScopeNonce || memory.ScopeInvocation != disk.ScopeInvocation {
+			return nil, false
+		}
+	}
+	for name := range r.scopeIsolated {
+		rec := r.records[name]
+		if rec == nil || rec.Phase != "uncertain" || !validScopeInvocation(rec.ScopeNonce) || rec.ScopeInvocation != "" {
+			return nil, false
+		}
+	}
+	return r.listLocked(), true
+}
+
+// recordsReadable is the inventory rule used by status and list. A failed
+// individual record makes an unnamed Box operation unsafe even when the
+// whole directory is readable; a repair gets the same refresh opportunity
+// as a named ownership check.
+func (r *Runtime) recordsReadable() bool {
+	r.RefreshHold("")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.closing && !r.uncertainLaunch && !r.unavailable && len(r.failed) == 0
 }
 
 func (r *Runtime) CreateName(req sandboxapi.CreateRequest) (string, error) {

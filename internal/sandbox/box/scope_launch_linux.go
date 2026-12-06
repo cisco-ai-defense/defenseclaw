@@ -125,6 +125,9 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 		r.mu.Lock()
 		uncertainState := rec
 		r.records[rec.Name] = &uncertainState
+		if revokeErr == nil && stopErr == nil && saveErr == nil && len(r.failed) == 0 {
+			r.scopeIsolated = map[string]bool{rec.Name: true}
+		}
 		r.mu.Unlock()
 		return errors.Join(errors.New("box scope: launch identity is uncertain"), revokeErr, stopErr, saveErr)
 	}

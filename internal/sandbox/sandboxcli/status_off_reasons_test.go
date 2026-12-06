@@ -35,6 +35,27 @@ func managedFromJSON(t *testing.T, doc string) *sandboxapi.ManagedStatus {
 	return m
 }
 
+func TestStatusShowsUnavailableDefaultAlongsideRegisteredRuntime(t *testing.T) {
+	ta := newTestApp(t, "")
+	st := &sandboxapi.Status{Enabled: true, Available: true, Backend: "box",
+		Backends: []string{"openshell"}, Reason: "the configured sandbox backend is not set up"}
+	ta.printStatus(st)
+	has(t, ta.output(), "OpenShell", "connected", "Default backend", "Strands Box", "not set up")
+
+	registered := newTestApp(t, "")
+	st.Backends = []string{"box", "openshell"}
+	registered.printStatus(st)
+	lacks(t, registered.output(), "Default backend")
+}
+
+func TestStatusLabelsRegisteredBoxAvailabilityAsBox(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.printStatus(&sandboxapi.Status{Enabled: true, Available: true, Backend: "box",
+		Backends: []string{"box", "openshell"}})
+	has(t, ta.output(), "Strands Box", "ready")
+	lacks(t, ta.output(), "OpenShell", "connected")
+}
+
 // GAP-1987: sandbox.enabled false is the organization's switch. It holds
 // for every account, so status and run say so even while another account's
 // gateway holds the port.

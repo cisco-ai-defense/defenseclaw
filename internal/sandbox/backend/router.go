@@ -148,6 +148,46 @@ func label(b Backend) string {
 	return b.Name()
 }
 
+// RegisteredBackends is the set this router can actually dispatch to, in
+// configured-first order. API admission and status use the same set.
+func (r *Router) RegisteredBackends() []string {
+	names := make([]string, 0, len(r.backends))
+	for _, b := range r.backends {
+		names = append(names, b.Name())
+	}
+	return names
+}
+
+// Ready probes the backend selected by this request. The API has already
+// resolved an omitted backend from the current configuration, so a stale
+// router default cannot redirect the readiness check.
+func (r *Router) Ready(ctx context.Context, req sandboxapi.ReadyRequest) (*sandboxapi.Status, error) {
+	b := r.configured
+	if req.Backend != "" {
+		var err error
+		b, err = r.named(req.Backend)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if ready, ok := b.(interface {
+		Ready(context.Context, sandboxapi.ReadyRequest) (*sandboxapi.Status, error)
+	}); ok {
+		return ready.Ready(ctx, req)
+	}
+	return b.Status(ctx)
+}
+
+// StatusForBackend reads the backend selected by the daemon's current
+// configuration, which may differ from the router's construction-time default.
+func (r *Router) StatusForBackend(ctx context.Context, name string) (*sandboxapi.Status, error) {
+	b, err := r.named(name)
+	if err != nil {
+		return nil, err
+	}
+	return b.Status(ctx)
+}
+
 func unavailable(b Backend) error {
 	return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "the %s sandbox records could not be read; try again", label(b))
 }
@@ -159,6 +199,13 @@ func unavailable(b Backend) error {
 // cannot tell which sandbox the caller means. Two backends that both hold
 // it get a conflict, and neither is called, for the same reason.
 func (r *Router) owner(name string) (Backend, error) {
+	b, _, err := r.ownerWithHold(name)
+	return b, err
+}
+
+// ownerWithHold also reports whether the returned backend actually owns the
+// name. An unknown name uses the default only for its not-found answer.
+func (r *Router) ownerWithHold(name string) (Backend, bool, error) {
 	var holder, second, blind Backend
 	for _, b := range r.backends {
 		switch freshHold(b, name) {
@@ -177,16 +224,16 @@ func (r *Router) owner(name string) (Backend, error) {
 		}
 	}
 	if blind != nil {
-		return nil, unavailable(blind)
+		return nil, false, unavailable(blind)
 	}
 	if second != nil {
-		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict,
+		return nil, false, sandboxapi.Errorf(sandboxapi.CodeConflict,
 			"%s and %s both have a sandbox named %s, so DefenseClaw acts on neither; remove one of them first", label(holder), label(second), name)
 	}
 	if holder != nil {
-		return holder, nil
+		return holder, true, nil
 	}
-	return r.configured, nil
+	return r.configured, false, nil
 }
 
 func freshHold(b Backend, name string) Hold {
@@ -196,15 +243,30 @@ func freshHold(b Backend, name string) Hold {
 			hold = refresher.RefreshHold(name)
 		}
 	}
+	if hold == Unavailable {
+		if scoped, ok := b.(interface{ ExcludesName(string) bool }); ok && scoped.ExcludesName(name) {
+			return NotHeld
+		}
+	}
 	return hold
 }
 
-// byName is owner, else the configured backend when name is empty.
-func (r *Router) byName(name string) (Backend, error) {
-	if name == "" {
-		return r.configured, nil
+type selectedBackendKey struct{}
+
+// WithBackendSelection pins the daemon's current configured backend for one
+// unnamed request. Named requests continue to route by record ownership.
+func WithBackendSelection(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, selectedBackendKey{}, name)
+}
+
+func (r *Router) forRequest(ctx context.Context, name string) (Backend, error) {
+	if strings.TrimSpace(name) != "" {
+		return r.owner(name)
 	}
-	return r.owner(name)
+	if selected, _ := ctx.Value(selectedBackendKey{}).(string); selected != "" {
+		return r.named(selected)
+	}
+	return r.configured, nil
 }
 
 func (r *Router) named(name string) (Backend, error) {
@@ -216,10 +278,9 @@ func (r *Router) named(name string) (Backend, error) {
 	return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "sandbox backend %q is not set up here", name)
 }
 
-// Status is the configured backend's status. Its Backend and Backends
-// (the configured backend and every backend set up) come from the
-// daemon's configuration, which the gateway stamps on every status it
-// serves (sandboxapi.SetUpBackends), so the router asks no backend for them.
+// Status is the router's construction-time default status. The gateway
+// selects the current configured backend with StatusForBackend and stamps
+// the live registered set in its response.
 func (r *Router) Status(ctx context.Context) (*sandboxapi.Status, error) {
 	return r.configured.Status(ctx)
 }
@@ -229,6 +290,15 @@ func (r *Router) List(ctx context.Context) ([]sandboxapi.Sandbox, error) {
 	var all []sandboxapi.Sandbox
 	for _, b := range r.backends {
 		l, err := b.List(ctx)
+		if sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
+			if scoped, ok := b.(interface {
+				ListKnown(context.Context) ([]sandboxapi.Sandbox, bool)
+			}); ok {
+				if known, sound := scoped.ListKnown(ctx); sound {
+					l, err = known, nil
+				}
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -445,7 +515,7 @@ func (r *Router) DecideApproval(ctx context.Context, id string, d sandboxapi.App
 }
 
 func (r *Router) Unblock(ctx context.Context, req sandboxapi.UnblockRequest) (*sandboxapi.UnblockResponse, error) {
-	b, err := r.byName(req.Sandbox)
+	b, err := r.forRequest(ctx, req.Sandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -453,7 +523,7 @@ func (r *Router) Unblock(ctx context.Context, req sandboxapi.UnblockRequest) (*s
 }
 
 func (r *Router) PolicyDecision(ctx context.Context, req sandboxapi.PolicyDecisionRequest) (*sandboxapi.PolicyDecisionResponse, error) {
-	b, err := r.byName(req.Sandbox)
+	b, err := r.forRequest(ctx, req.Sandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -461,7 +531,7 @@ func (r *Router) PolicyDecision(ctx context.Context, req sandboxapi.PolicyDecisi
 }
 
 func (r *Router) PolicyTest(ctx context.Context, req sandboxapi.PolicyTestRequest) (*sandboxapi.PolicyTestResult, error) {
-	b, err := r.byName(req.Sandbox)
+	b, err := r.forRequest(ctx, req.Sandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -477,7 +547,15 @@ func (r *Router) Explain(ctx context.Context, req sandboxapi.ExplainRequest) (*s
 	)
 	switch {
 	case req.Sandbox != "":
-		b, err = r.owner(req.Sandbox)
+		var held bool
+		b, held, err = r.ownerWithHold(req.Sandbox)
+		if err == nil && req.Backend != "" && b.Name() != req.Backend {
+			if held {
+				return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid,
+					"sandbox %q belongs to %s, not %s", req.Sandbox, label(b), req.Backend)
+			}
+			b, err = r.named(req.Backend)
+		}
 	case req.Backend != "":
 		b, err = r.named(req.Backend)
 	default:
@@ -486,7 +564,11 @@ func (r *Router) Explain(ctx context.Context, req sandboxapi.ExplainRequest) (*s
 	if err != nil {
 		return nil, err
 	}
-	return b.Explain(ctx, req)
+	ex, err := b.Explain(ctx, req)
+	if ex != nil && ex.Backend == "" {
+		ex.Backend = b.Name()
+	}
+	return ex, err
 }
 
 func (r *Router) ActivitySince(since uint64, sandbox string) []sandboxapi.ActivityEvent {

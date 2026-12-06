@@ -53,12 +53,23 @@ func (r *Runtime) List(ctx context.Context) ([]sandboxapi.Sandbox, error) {
 	if r.closing || r.unavailable || r.uncertainLaunch || len(r.failed) != 0 {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box records cannot be read safely")
 	}
+	return r.listLocked(), nil
+}
+
+// ListKnown is the router's narrow fallback when a scope is uncertain but
+// the complete Box name inventory was read. It preserves the uncertain
+// record in merged lists without claiming Box itself is available.
+func (r *Runtime) ListKnown(ctx context.Context) ([]sandboxapi.Sandbox, bool) {
+	return r.knownScopedRecords(ctx)
+}
+
+func (r *Runtime) listLocked() []sandboxapi.Sandbox {
 	out := make([]sandboxapi.Sandbox, 0, len(r.records))
 	for _, rec := range r.records {
 		out = append(out, *sandboxOf(rec))
 	}
 	slices.SortFunc(out, func(a, b sandboxapi.Sandbox) int { return strings.Compare(a.Name, b.Name) })
-	return out, nil
+	return out
 }
 
 // Get holds an unreadable name as unavailable. It never asks another backend

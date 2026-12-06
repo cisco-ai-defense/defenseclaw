@@ -100,9 +100,11 @@ func (a *APIServer) sandboxAPIHandler() http.Handler {
 		if err := decodeSandboxBody(r, &req, false); err != nil {
 			return nil, err
 		}
-		if err := a.checkSandboxBackend(req.Backend); err != nil {
+		backend, err := a.checkedSandboxBackend(req.Backend, c)
+		if err != nil {
 			return nil, err
 		}
+		req.Backend = backend
 		return c.Create(ctx, req)
 	}))
 	mux.HandleFunc("GET "+sandboxapi.PathSandboxes+"/{name}", a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
@@ -216,11 +218,19 @@ func (a *APIServer) sandboxAPIHandler() http.Handler {
 		if err := decodeSandboxBody(r, &req, false); err != nil {
 			return nil, err
 		}
+		ctx, err := a.sandboxContextForName(ctx, req.Sandbox, c)
+		if err != nil {
+			return nil, err
+		}
 		return c.Unblock(ctx, req)
 	}))
 	mux.HandleFunc("POST "+sandboxapi.PathPolicyDecision, a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
 		var req sandboxapi.PolicyDecisionRequest
 		if err := decodeSandboxBody(r, &req, false); err != nil {
+			return nil, err
+		}
+		ctx, err := a.sandboxContextForName(ctx, req.Sandbox, c)
+		if err != nil {
 			return nil, err
 		}
 		return c.PolicyDecision(ctx, req)
@@ -234,18 +244,30 @@ func (a *APIServer) sandboxAPIHandler() http.Handler {
 	}))
 	mux.HandleFunc("GET "+sandboxapi.PathPolicyExplain, a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
 		req := sandboxapi.ParseExplainQuery(r.URL.Query())
-		if err := a.checkSandboxBackend(req.Backend); err != nil {
-			return nil, err
+		if req.Sandbox == "" || strings.TrimSpace(req.Backend) != "" {
+			backend, err := a.checkedSandboxBackend(req.Backend, c)
+			if err != nil {
+				return nil, err
+			}
+			req.Backend = backend
 		}
 		ex, err := c.Explain(ctx, req)
 		if ex != nil && ex.Backend == "" {
-			ex.Backend = a.configuredSandboxBackend()
+			if req.Sandbox != "" {
+				return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "the owning sandbox backend did not identify its explanation")
+			} else {
+				ex.Backend = req.Backend
+			}
 		}
 		return ex, err
 	}))
 	mux.HandleFunc("POST "+sandboxapi.PathPolicyTest, a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
 		var req sandboxapi.PolicyTestRequest
 		if err := decodeSandboxBody(r, &req, false); err != nil {
+			return nil, err
+		}
+		ctx, err := a.sandboxContextForName(ctx, req.Sandbox, c)
+		if err != nil {
 			return nil, err
 		}
 		return c.PolicyTest(ctx, req)
@@ -304,9 +326,18 @@ var sandboxGatewayElsewhere = func() func() string {
 }()
 
 func (a *APIServer) handleSandboxStatus(w http.ResponseWriter, r *http.Request) {
+	backendQuery := r.URL.Query()["backend"]
+	if len(backendQuery) > 1 || len(backendQuery) == 1 && strings.TrimSpace(backendQuery[0]) == "" {
+		writeSandboxError(w, sandboxapi.Errorf(sandboxapi.CodeInvalid, "status needs one named backend"))
+		return
+	}
 	c, release := a.leaseSandboxController()
 	defer release()
 	if c == nil {
+		if len(backendQuery) != 0 {
+			writeSandboxError(w, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "no sandbox backend is registered"))
+			return
+		}
 		cfg := a.runtimeConfigSnapshot()
 		st := &sandboxapi.Status{Reason: a.sandboxDisabledError().Message}
 		if cfg != nil {
@@ -321,17 +352,59 @@ func (a *APIServer) handleSandboxStatus(w http.ResponseWriter, r *http.Request) 
 		a.writeJSON(w, http.StatusOK, st)
 		return
 	}
-	st, err := c.Status(r.Context())
-	a.writeSandboxStatus(w, st, err)
+	cfg := a.runtimeConfigSnapshot()
+	configured, selected, _ := selectedRegisteredSandboxBackend(cfg, c)
+	if len(backendQuery) == 1 {
+		var err error
+		selected, err = checkedSandboxBackendWithConfig(cfg, backendQuery[0], c)
+		if err != nil {
+			writeSandboxError(w, err)
+			return
+		}
+		configured = selected
+	}
+	// An explicit run can still use a registered backend. Keep its live
+	// status, including containment and listener facts, visible to the CLI.
+	if selected == "" {
+		reason := "the configured sandbox backend is not set up"
+		if configured == "" {
+			reason = "the configured sandbox backend is invalid"
+		}
+		st := &sandboxapi.Status{Reason: reason}
+		if cfg != nil {
+			st.Enabled = cfg.Sandbox.Enabled
+		}
+		a.writeSandboxStatusOf(w, st, nil, configured, c)
+		return
+	}
+	var st *sandboxapi.Status
+	var err error
+	if selector, ok := c.(interface {
+		StatusForBackend(context.Context, string) (*sandboxapi.Status, error)
+	}); ok {
+		st, err = selector.StatusForBackend(r.Context(), selected)
+	} else {
+		st, err = c.Status(r.Context())
+	}
+	if st != nil && selected != configured && st.Reason == "" {
+		st.Reason = "the configured sandbox backend is not set up"
+	}
+	a.writeSandboxStatusOf(w, st, err, configured, c)
 }
 
-// writeSandboxStatus answers a status, or the error that stopped it.
-func (a *APIServer) writeSandboxStatus(w http.ResponseWriter, st *sandboxapi.Status, err error) {
+func (a *APIServer) writeSandboxStatusOf(w http.ResponseWriter, st *sandboxapi.Status, err error, selected string, controller ...SandboxController) {
 	if err != nil {
 		writeSandboxError(w, err)
 		return
 	}
-	a.stampSandboxBackends(st)
+	if st == nil {
+		writeSandboxError(w, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "sandbox status is unavailable"))
+		return
+	}
+	a.stampSandboxBackends(st, controller...)
+	if selected != "" {
+		st.Backend = selected
+	}
 	st.DaemonUID = daemonUID()
 	st.DockerGroupMissing = openshell.DockerGroupMissingInProcess()
 	a.writeJSON(w, http.StatusOK, st)
@@ -358,20 +431,19 @@ func (a *APIServer) handleSandboxReady(w http.ResponseWriter, r *http.Request) {
 		writeSandboxError(w, err)
 		return
 	}
-	if err := a.checkSandboxBackend(req.Backend); err != nil {
+	backend, err := a.checkedSandboxBackend(req.Backend, c)
+	if err != nil {
 		writeSandboxError(w, err)
 		return
 	}
-	var (
-		st  *sandboxapi.Status
-		err error
-	)
+	req.Backend = backend
+	var st *sandboxapi.Status
 	if rc, ok := c.(sandboxReadier); ok {
 		st, err = rc.Ready(r.Context(), req)
 	} else {
 		st, err = c.Status(r.Context())
 	}
-	a.writeSandboxStatus(w, st, err)
+	a.writeSandboxStatusOf(w, st, err, req.Backend, c)
 }
 
 // daemonUID is the uid this process runs as, for the sandbox doctor's

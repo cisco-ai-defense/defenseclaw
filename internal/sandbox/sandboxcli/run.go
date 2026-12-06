@@ -810,6 +810,32 @@ func (a *App) checkSandboxes(ctx context.Context, api API, ready bool, run sandb
 	if !st.Enabled {
 		return nil, &DisabledError{Message: st.OffMessage() + sandboxRuntimeMissing()}
 	}
+	// GET status describes the configured default. An explicit run may use
+	// another registered runtime, and an unregistered default may leave
+	// OpenShell's status visible as a fallback. Judge the run's own backend
+	// before readiness or availability can block the wrong runtime.
+	if st.Backend != "" {
+		selected := run.Backend
+		if selected == "" {
+			selected = st.Backend
+		}
+		if selected != st.Backend || !slices.Contains(st.Backends, selected) {
+			selector, ok := api.(interface {
+				StatusForBackend(context.Context, string) (*sandboxapi.Status, error)
+			})
+			if !ok {
+				return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "selected sandbox backend status is unavailable")
+			}
+			st, err = selector.StatusForBackend(ctx, selected)
+			if err != nil {
+				return nil, apiError(err)
+			}
+			if st == nil || st.Backend != selected {
+				return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "selected sandbox backend status is incomplete")
+			}
+			a.noteManaged(st)
+		}
+	}
 	if !ready && readiesAtRun(api, st) {
 		return st, nil
 	}

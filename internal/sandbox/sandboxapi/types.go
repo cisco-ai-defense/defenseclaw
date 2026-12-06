@@ -96,14 +96,19 @@ const (
 type Status struct {
 	// Enabled mirrors sandbox.enabled.
 	Enabled bool `json:"enabled"`
-	// Backend is the configured sandbox backend (sandbox.backend, else
-	// openshell) and Backends the backends set up for the account. Both
-	// are empty from a daemon of a release before backends, which ran
-	// OpenShell only (BackendName).
+	// Backend is the configured backend for ordinary GET status, and the
+	// selected backend for GET status?backend= or POST ready. Backends lists the runtimes registered with
+	// this daemon. If the configured backend is not registered, GET status
+	// keeps live facts from a registered OpenShell runtime: Available then
+	// describes OpenShell, while Backend still names the unavailable default.
+	// A client must check Backends before using Backend as a default. Both
+	// fields are empty from a daemon of a release before backends.
 	Backend  string   `json:"backend,omitempty"`
 	Backends []string `json:"backends,omitempty"`
-	// Available reports that the daemon is connected to a supported local
-	// OpenShell gateway; Reason says why not.
+	// Available and Reason describe the selected runtime's readiness. GET
+	// status normally selects the configured backend, except that it keeps
+	// registered OpenShell facts visible while an unregistered Box default
+	// is reported above. GET status?backend= selects that runtime for a run.
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
 	// GatewayElsewhere says what holds this machine's OpenShell gateway

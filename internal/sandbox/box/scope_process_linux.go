@@ -217,6 +217,7 @@ func (r *Runtime) watchBoxScope(name, id, nonce string, done <-chan error) {
 	r.records[name] = updated
 	if err != nil {
 		r.unavailable = true
+		r.scopeIsolated = nil
 	}
 	r.mu.Unlock()
 	if err != nil {

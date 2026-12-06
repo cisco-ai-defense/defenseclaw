@@ -154,9 +154,20 @@ type recordLoad struct {
 	failedNames map[string]bool
 	unavailable bool
 	errs        []error
+	// An unreadable inventory cannot prove that an unrelated backend owns a
+	// name. A failed scope with a fully read inventory can be quarantined by
+	// its recorded name instead.
+	inventorySound   bool
+	otherUnavailable bool
+	scopedUncertain  map[string]bool
 	// stoppedScopes is populated only by this process's successful scope
 	// reconciliation, never by decoding a private record from disk.
 	stoppedScopes map[string]scopeIdentity
+}
+
+func (loaded *recordLoad) globalUnavailable() {
+	loaded.unavailable = true
+	loaded.otherUnavailable = true
 }
 
 type scopeIdentity struct {

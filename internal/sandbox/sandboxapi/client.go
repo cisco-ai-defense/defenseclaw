@@ -409,6 +409,18 @@ func (c *Client) Status(ctx context.Context) (*Status, error) {
 	return &out, nil
 }
 
+// StatusForBackend reads the runtime a run selected without changing the
+// daemon's configured default. A GET keeps preflight free of install/start
+// side effects and lets an explicit OpenShell run proceed when Box is down.
+func (c *Client) StatusForBackend(ctx context.Context, backend string) (*Status, error) {
+	var out Status
+	query := url.Values{"backend": {backend}}
+	if err := c.do(ctx, http.MethodGet, PathStatus, query, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // Ready asks a managed computer's sandbox daemon to ready the account's
 // OpenShell for a run and returns the status after it (PathReady). A daemon
 // of DefenseClaw 1.0.3 or older, whose decoder refuses any field it does
