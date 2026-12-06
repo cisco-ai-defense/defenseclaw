@@ -321,6 +321,39 @@ func TestBoxRestartProvenStoppedAbortRecoversPriorIdentity(t *testing.T) {
 	}
 }
 
+func TestBoxRestartAbortRecoversPublishedErrorSave(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	prepareRestartScopeFixture(t, r, store)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.scopeStarter = func(context.Context, string, string, []string) (string, <-chan error, error) {
+		cancel()
+		return "0123456789abcdef0123456789abcdef", make(chan error), nil
+	}
+	failedAfterWrite := false
+	r.store.afterSave = func(saved *record) error {
+		if !failedAfterWrite && saved.Phase == "error" && saved.Restarting {
+			failedAfterWrite = true
+			return errors.New("fixture abort save reported failure after publication")
+		}
+		return nil
+	}
+	if _, err := r.Start(ctx, rec.Name, sandboxapi.StartRequest{LLM: freshStartCredential()}); err == nil || !failedAfterWrite {
+		t.Fatalf("abort save fault did not fail closed: failed=%t err=%v", failedAfterWrite, err)
+	}
+	if got := r.RefreshHold(rec.Name); got != backend.Held {
+		t.Fatalf("published abort did not recover a held stopped Box: %v", got)
+	}
+	view, err := r.Get(context.Background(), rec.Name)
+	loaded := store.loadAll()
+	if err != nil || view == nil || view.Phase != "stopped" || loaded.unavailable || len(loaded.records) != 1 ||
+		loaded.records[0].Phase != "stopped" || loaded.records[0].Restarting || loaded.records[0].ScopeNonce != "" || loaded.records[0].ScopeInvocation != "" {
+		t.Fatalf("published abort was not restored: view=%+v err=%v records=%+v loadErrors=%v", view, err, loaded.records, loaded.errs)
+	}
+}
+
 func prepareRestartScopeFixture(t *testing.T, r *Runtime, store recordStore) {
 	t.Helper()
 	r.auditSecret = func(context.Context, string, string, string) error { return nil }
@@ -562,6 +595,12 @@ func TestBoxCancelledBeforeScopeStarterClearsUnlaunchedNonce(t *testing.T) {
 	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "stopped" || loaded.records[0].ScopeNonce != "" ||
 		loaded.records[0].ScopeInvocation != "" {
 		t.Fatalf("unlaunched cancellation retained an ambiguous scope: records=%+v errors=%v", loaded.records, loaded.errs)
+	}
+	if got := r.Holds(rec.Name); got != backend.Held {
+		t.Fatalf("restored restart is not held in memory: %v", got)
+	}
+	if view, err := r.Get(context.Background(), rec.Name); err != nil || view == nil || view.Phase != "stopped" {
+		t.Fatalf("restored restart is not stopped in memory: view=%+v err=%v", view, err)
 	}
 }
 

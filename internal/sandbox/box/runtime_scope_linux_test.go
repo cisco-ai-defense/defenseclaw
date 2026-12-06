@@ -156,7 +156,8 @@ func TestBoxRefreshProvesStoppedReadyWithoutRestartProvenance(t *testing.T) {
 	r.mu.Lock()
 	r.records[rec.Name] = rec
 	r.mu.Unlock()
-	r.scopeStopper = func(context.Context, string, string, string) error { return nil }
+	stops := 0
+	r.scopeStopper = func(context.Context, string, string, string) error { stops++; return nil }
 	failedAfterWrite := false
 	r.store.afterSave = func(saved *record) error {
 		if !failedAfterWrite && saved.Phase == "stopped" {
@@ -172,8 +173,11 @@ func TestBoxRefreshProvesStoppedReadyWithoutRestartProvenance(t *testing.T) {
 		t.Fatalf("proven stop did not restore service: %v", got)
 	}
 	view, err := r.Get(context.Background(), rec.Name)
-	if err != nil || view == nil || view.Phase != "stopped" {
-		t.Fatalf("proven stop did not publish stopped: view=%+v err=%v", view, err)
+	if err != nil || view == nil || view.Phase != "stopped" || stops != 2 {
+		t.Fatalf("proven stop did not publish stopped: stops=%d view=%+v err=%v", stops, view, err)
+	}
+	if _, err := r.Start(context.Background(), rec.Name, sandboxapi.StartRequest{}); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
+		t.Fatalf("start without creation provenance was not refused: %v", err)
 	}
 }
 
