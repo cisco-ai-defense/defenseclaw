@@ -902,9 +902,9 @@ jobs:
           mapfile -t coverage_parts < <(
             find coverage-parts -type f -name 'coverage-go-*.out' -print | sort
           )
-          # 40 gateway coverage + 5 audit + 32 remaining-package shards, plus
+          # 40 gateway coverage + 6 audit + 32 remaining-package shards, plus
           # the frozen-gateway job.
-          test "${#coverage_parts[@]}" -eq 78
+          test "${#coverage_parts[@]}" -eq 79
           python3 scripts/merge_go_coverage.py \
             --output coverage.out \
             "${coverage_parts[@]}"
