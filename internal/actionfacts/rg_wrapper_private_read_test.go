@@ -54,9 +54,13 @@ func TestNiceRgSafeListingDoesNotInventCredentialRead(t *testing.T) {
 	if err := os.MkdirAll(ordinary, 0700); err != nil {
 		t.Fatal(err)
 	}
-	call := "nice rg --files " + rgTestShellPath(ordinary)
-	if Analyze(Input{Command: call, CWD: home, ActiveHome: home}).HasCredentialPathReads() {
-		t.Fatal("ordinary listing invented a credential read")
+	for _, call := range []string{
+		"nice rg --files " + rgTestShellPath(ordinary),
+		"RIPGREP_CONFIG_PATH=$UNKNOWN nice rg --files " + rgTestShellPath(ordinary),
+	} {
+		if Analyze(Input{Command: call, CWD: home, ActiveHome: home}).HasCredentialPathReads() {
+			t.Fatal("ordinary listing invented a credential read")
+		}
 	}
 }
 
