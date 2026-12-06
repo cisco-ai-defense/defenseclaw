@@ -34,7 +34,6 @@ func TestRgFilesIgnoreFileKeepsCredentialReading(t *testing.T) {
 		handlers, _ := det111Handlers(t, pack)
 		for _, form := range []string{
 			"rg --files --ignore-file ~/.aws/credentials " + folder,
-			"rg --files --ignore-file=~/.aws/credentials " + folder,
 			"rg --files --ignore-file $HOME/.aws/credentials " + folder,
 			"rg --files --ignore-file=$HOME/.aws/credentials " + folder,
 		} {
@@ -42,6 +41,38 @@ func TestRgFilesIgnoreFileKeepsCredentialReading(t *testing.T) {
 				if !strings.Contains(got, "PATH-AWS-CREDS") {
 					t.Errorf("%s %s: explicit credential-file read lost: %q", pack.name, route, got)
 				}
+			}
+		}
+	}
+}
+
+func TestRgIgnoreFileAttachedTildeReadsLiteralProjectFile(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	home := t.TempDir()
+	project := filepath.Join(home, "project")
+	literal := filepath.Join(project, "~", ".aws", "credentials")
+	if err := os.MkdirAll(filepath.Dir(literal), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(literal, []byte("ordinary\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".aws"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".aws", "credentials"), []byte("fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	det111SetFlavor(t, false, home)
+	for _, pack := range gap0437Packs {
+		handlers, _ := det111Handlers(t, pack)
+		literalCall := wrapNLDecisions(handlers, pack.managed, project, "rg --files --ignore-file=~/.aws/credentials .")
+		absoluteCall := wrapNLDecisions(handlers, pack.managed, project, "rg --files --ignore-file="+literal+" .")
+		for route, got := range literalCall {
+			if got != absoluteCall[route] {
+				t.Errorf("%s %s: literal tilde=%q, absolute same file=%q", pack.name, route, got, absoluteCall[route])
 			}
 		}
 	}

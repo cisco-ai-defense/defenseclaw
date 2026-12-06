@@ -2960,14 +2960,15 @@ func classifySearchPaths(out *parseOutput, command *CommandFact, program string)
 		// Even a filename listing opens an explicit --ignore-file. Publish
 		// that read as a path fact so the gateway can judge its contents
 		// independently of the listed files.
-		line := parseRgCommandLine(rgArgvWords(*command))
+		lineArgv := rgArgvWords(*command)
+		line := parseRgCommandLine(lineArgv)
 		for _, option := range line.enabledIgnoreFiles() {
 			if option.word >= len(command.Arguments) {
 				out.markPartial(IssueDynamicWord)
 				continue
 			}
 			argument := command.Arguments[option.word]
-			value := option.value
+			value := rgIgnoreFilePath(option, lineArgv)
 			if argument.Expands || argument.StaticGlob != "" {
 				value = argument.homeSpelling
 				if value == "" {

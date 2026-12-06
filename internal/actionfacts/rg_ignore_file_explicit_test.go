@@ -42,3 +42,24 @@ func TestRgFilesIgnoreFileReadsExplicitCredential(t *testing.T) {
 		})
 	}
 }
+
+func TestRgIgnoreFileEqualsTildeStaysRelative(t *testing.T) {
+	home := t.TempDir()
+	cwd := t.TempDir()
+	for _, dir := range []string{filepath.Join(home, ".aws"), filepath.Join(cwd, "~", ".aws")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command := "rg --files --ignore-file=~/.aws/credentials ."
+	facts := Analyze(Input{Command: command, CWD: cwd, ActiveHome: home})
+	found := false
+	for _, path := range facts.Paths {
+		if path.Access == PathAccessRead && path.Value == "./~/.aws/credentials" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("literal option path not preserved: %+v", facts.Paths)
+	}
+}

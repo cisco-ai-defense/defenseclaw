@@ -1130,7 +1130,7 @@ func (r *credentialPathResolver) readCommand(command CommandFact, form credentia
 						r.add(command.ID, "", true)
 					}
 				default:
-					r.candidate(command.ID, option.value, false, false)
+					r.candidate(command.ID, rgIgnoreFilePath(option, argv), false, false)
 				}
 			}
 		}

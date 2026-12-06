@@ -198,6 +198,18 @@ func (l rgCommandLine) enabledIgnoreFiles() []rgOption {
 	return files
 }
 
+// An attached value is part of the option word. Bash expands a leading ~
+// only at the beginning of a word, so --ignore-file=~/x names ./~/x in the
+// working directory, not a file beneath the active home directory.
+func rgIgnoreFilePath(option rgOption, argv []string) string {
+	if option.word < len(argv) &&
+		strings.HasPrefix(argv[option.word], "--ignore-file=") &&
+		strings.HasPrefix(option.value, "~") {
+		return "./" + option.value
+	}
+	return option.value
+}
+
 // rgListsFilenamesOnly is true when a complete ripgrep command names only
 // files to enumerate. Pattern, preprocess and content-output options keep
 // the call on the conservative content-read path.
