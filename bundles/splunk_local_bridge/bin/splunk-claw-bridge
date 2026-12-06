@@ -260,16 +260,6 @@ verify_splunk_image() {
     amd64|x86_64|arm64|aarch64) ;;
     *) fail "Local Splunk needs an amd64 or arm64 Docker engine; use setup splunk --enterprise with an existing Splunk server on ${architecture:-unknown} hosts" ;;
   esac
-  cached_platform="$(run_with_time_limit 10 docker image inspect --format '{{.Os}}/{{.Architecture}}' "${SPLUNK_IMAGE}" 2>/dev/null)" || cached_platform=""
-  # A multi-platform store may default to its native variant. Older engines
-  # lack inspect --platform but can still report their single cached variant.
-  if [[ "${cached_platform}" != "linux/amd64" ]] && ! run_with_time_limit 10 docker image inspect \
-    --platform linux/amd64 "${SPLUNK_IMAGE}" >/dev/null 2>&1; then
-    printf 'Pulling Splunk image %s (the first download can take a while)...\n' "${SPLUNK_IMAGE}" >&2
-    if ! docker pull --platform linux/amd64 "${SPLUNK_IMAGE}" >&2; then
-      fail "cannot pull Splunk image ${SPLUNK_IMAGE} from the registry through the Docker daemon; check daemon proxy, registry mirror, access, and the image tag with 'docker pull --platform linux/amd64 ${SPLUNK_IMAGE}'"
-    fi
-  fi
   case "${architecture}" in
     arm64|aarch64)
       if ! awk '
@@ -287,6 +277,20 @@ verify_splunk_image() {
       ' "$(compose_file)"; then
         fail "Local Splunk on ARM64 needs a compose file with platform: linux/amd64; restore that line or refresh the bundle before starting"
       fi
+      ;;
+  esac
+  cached_platform="$(run_with_time_limit 10 docker image inspect --format '{{.Os}}/{{.Architecture}}' "${SPLUNK_IMAGE}" 2>/dev/null)" || cached_platform=""
+  # A multi-platform store may default to its native variant. Older engines
+  # lack inspect --platform but can still report their single cached variant.
+  if [[ "${cached_platform}" != "linux/amd64" ]] && ! run_with_time_limit 10 docker image inspect \
+    --platform linux/amd64 "${SPLUNK_IMAGE}" >/dev/null 2>&1; then
+    printf 'Pulling Splunk image %s (the first download can take a while)...\n' "${SPLUNK_IMAGE}" >&2
+    if ! docker pull --platform linux/amd64 "${SPLUNK_IMAGE}" >&2; then
+      fail "cannot pull Splunk image ${SPLUNK_IMAGE} from the registry through the Docker daemon; check daemon proxy, registry mirror, access, and the image tag with 'docker pull --platform linux/amd64 ${SPLUNK_IMAGE}'"
+    fi
+  fi
+  case "${architecture}" in
+    arm64|aarch64)
       # Probe without credentials, mounts or network before touching the stack.
       if ! run_with_time_limit 30 docker run --rm --pull=never --network none --platform linux/amd64 \
         --entrypoint /bin/true "${SPLUNK_IMAGE}" >/dev/null 2>&1; then

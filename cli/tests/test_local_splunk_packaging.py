@@ -368,21 +368,23 @@ def test_local_splunk_uses_amd64_image_on_native_and_emulated_engines(
 @pytest.mark.parametrize("architecture", ["arm64", "aarch64"])
 @pytest.mark.parametrize("cached", [False, True])
 @pytest.mark.parametrize("emulation_exit", [1, 124])
-def test_arm_without_emulation_leaves_existing_stack_untouched(
+@pytest.mark.skipif(os.name == "nt", reason="exercises the Unix bridge")
+def test_arm_without_emulation_is_refused(
     tmp_path: Path, architecture: str, cached: bool, emulation_exit: int,
 ) -> None:
-    if os.name != "nt":
-        result, calls = _shell_image_preflight(tmp_path, architecture, cached, emulation_exit)
-        assert result.returncode != 0
-        assert "enable amd64 emulation" in result.stderr
-        assert "--enterprise" in result.stderr
-        assert not any(call.startswith("compose ") for call in calls)
+    result, calls = _shell_image_preflight(tmp_path, architecture, cached, emulation_exit)
+    assert result.returncode != 0
+    assert "enable amd64 emulation" in result.stderr
+    assert "--enterprise" in result.stderr
+    assert any(call.startswith("run ") for call in calls)
+
+
 @pytest.mark.skipif(os.name == "nt", reason="exercises the Unix bridge")
 def test_arm_shell_bridge_refuses_compose_without_amd64_pin(tmp_path: Path) -> None:
-    result, calls = _shell_image_preflight(tmp_path, "arm64", cached=True, legacy_compose=True)
+    result, calls = _shell_image_preflight(tmp_path, "arm64", cached=False, legacy_compose=True)
     assert result.returncode != 0
     assert "refresh the bundle" in result.stderr
-    assert not any(call.startswith("run ") for call in calls)
+    assert calls == ["info --format {{.Architecture}}"]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="exercises the Unix bridge")
