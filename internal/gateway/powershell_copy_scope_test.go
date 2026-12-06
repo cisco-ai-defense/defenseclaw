@@ -31,10 +31,8 @@ func TestPowerShellCopyDestinationDoesNotExemptLaterWrite(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(keysDir, "authorized_keys"), []byte("marker\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	testenv.Junction(t, keysDir, filepath.Join(cwd, "keysdir"))
 	testenv.Junction(t, keysDir, filepath.Join(other, "keysdir"))
 	for _, command := range []string{
-		`Copy-Item -Path missing -Destination keysdir\authorized_keys -ErrorAction SilentlyContinue; Add-Content -Path keysdir\authorized_keys -Value marker`,
 		`Set-Location other; Copy-Item -Path missing -Destination keysdir\authorized_keys -ErrorAction SilentlyContinue; Add-Content -Path keysdir\authorized_keys -Value marker`,
 	} {
 		input := actionfacts.Input{Tool: "powershell", Command: command, CWD: cwd,

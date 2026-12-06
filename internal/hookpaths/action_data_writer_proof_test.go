@@ -138,3 +138,39 @@ func TestDataWriterProofDefersVirtualAndUnresolvedTargets(t *testing.T) {
 		}
 	}
 }
+
+func TestDataWriterProofRejectsWindowsAliasSpellings(t *testing.T) {
+	const home, cwd = `C:\Users\alice`, `C:\Users\alice\project`
+	for _, target := range []string{
+		`/c/Users/alice/.ssh/authorized_keys`,
+		`/cygdrive/c/Users/alice/.ssh/authorized_keys`,
+		`.ssh/AUTHOR~1`,
+		`SSH~1/authorized_keys`,
+		`.ssh./authorized_keys`,
+		`.ssh/authorized_keys. `,
+	} {
+		if actionOrdinaryWriterTarget(target, cwd, home) {
+			t.Errorf("Windows alias target was proved ordinary")
+		}
+		for _, command := range []string{
+			`echo marker >> "` + target + `"`,
+			`node -e 'require("fs").appendFileSync("` + target + `","marker")'`,
+		} {
+			if actionStandaloneInterpreterOrdinaryWrite(command, cwd, home, actionfacts.DialectPOSIX, true, ShellStartup{}) ||
+				actionStaticDisplayOrdinaryRedirect(command, cwd, home, actionfacts.DialectPOSIX, true, ShellStartup{}) {
+				t.Errorf("Windows alias target bypassed the ordinary-writer guard")
+			}
+		}
+	}
+	for _, command := range []string{
+		`ECHO ~/.ssh/authorized_keys > report.txt`,
+		`echo.exe ~/.ssh/authorized_keys > report.txt`,
+		`NODE -e 'require("fs").writeFileSync("report.txt","~/.ssh/authorized_keys")'`,
+		`Node.exe -e 'require("fs").writeFileSync("report.txt","~/.ssh/authorized_keys")'`,
+	} {
+		if actionStandaloneInterpreterOrdinaryWrite(command, cwd, home, actionfacts.DialectPOSIX, true, ShellStartup{}) ||
+			actionStaticDisplayOrdinaryRedirect(command, cwd, home, actionfacts.DialectPOSIX, true, ShellStartup{}) {
+			t.Errorf("noncanonical executable name bypassed the ordinary-writer guard")
+		}
+	}
+}

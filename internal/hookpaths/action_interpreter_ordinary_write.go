@@ -62,15 +62,44 @@ func actionOrdinaryWriterTarget(path, cwd, home string) bool {
 		if part == ".." || part == "proc" || part == "dev" {
 			return false
 		}
+		if actionWindowsHome(home) && part != "." &&
+			(strings.Contains(part, "~") || strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ")) {
+			return false
+		}
 	}
-	if actionWindowsHome(home) && runtime.GOOS != "windows" {
-		// A cross-OS synthetic Windows home has no host file identity to
-		// read. The Windows spelling check below still rejects protected
-		// aliases; only a local relative name enters this case.
-		return !strings.HasPrefix(path, "/") &&
-			!actionWindowsWordMentionsTarget(path, cwd, home, false, NewTargetMemo())
+	if actionWindowsHome(home) {
+		// Git Bash mount spellings are rooted even though OperandPath
+		// places them under the current drive. A native Windows write may
+		// also resolve a short or trailing-dot component to another file.
+		if strings.HasPrefix(path, "/") || strings.Contains(path, "~") ||
+			actionWindowsWordMentionsTarget(path, cwd, home, false, NewTargetMemo()) {
+			return false
+		}
+		if runtime.GOOS != "windows" {
+			// A cross-OS synthetic Windows home has no host file identity
+			// to read. Only its strictly local relative spelling enters.
+			return true
+		}
 	}
-	return ProtectedReach(OperandPath(path, cwd), home, NewTargetMemo()) == GradeNone
+	memo := NewTargetMemo()
+	target := OperandPath(path, cwd)
+	if ProtectedReach(target, home, memo) != GradeNone {
+		return false
+	}
+	if runtime.GOOS == "windows" && actionWindowsHome(home) {
+		if lateWindowsAlias(path) || lateWindowsNumberedLink(path) {
+			return false
+		}
+		if drive := lateWindowsDrivePath(path); drive != path &&
+			ProtectedReach(OperandPath(drive, cwd), home, memo) != GradeNone {
+			return false
+		}
+		if long, changed := lateWindowsLongSpelling(target); changed &&
+			ProtectedReach(long, home, memo) != GradeNone {
+			return false
+		}
+	}
+	return true
 }
 
 // actionStandaloneInterpreterOrdinaryWrite proves a single inline Node call
@@ -95,8 +124,7 @@ func actionStandaloneInterpreterOrdinaryWrite(command, cwd, home string, dialect
 		return false
 	}
 	program, known := staticProgramWord(call.Args[0], home)
-	if !known || strings.ContainsAny(program, `/\`) ||
-		programBase(program) != "node" && programBase(program) != "nodejs" {
+	if !known || program != "node" && program != "nodejs" {
 		return false
 	}
 	option, known := StaticWord(call.Args[1], home)
@@ -171,9 +199,7 @@ func actionStaticDisplayOrdinaryRedirect(command, cwd, home string, dialect acti
 		return false
 	}
 	program, known := staticProgramWord(call.Args[0], home)
-	if !known || strings.ContainsAny(program, `/\`) ||
-		programBase(program) != "echo" && programBase(program) != "printf" &&
-			programBase(program) != "write-output" {
+	if !known || program != "echo" && program != "printf" {
 		return false
 	}
 	for _, arg := range call.Args[1:] {
