@@ -793,3 +793,20 @@ def test_sandbox_cli_backend_reference_names_every_accepted_box_option() -> None
     assert len(rows) >= 8, "generated sandbox CLI backend options disappeared"
     for row in rows:
         assert "openshell or box" in row, row
+
+
+def test_box_discard_recovery_help_matches_generated_reference() -> None:
+    """The Box recovery archive path must be explained in Python, Go and docs."""
+    from defenseclaw.commands import cmd_sandbox
+
+    setup = next(cmd for cmd in cmd_sandbox.SANDBOX_COMMANDS if cmd.path == ("setup",))
+    python_help = next(flag.help for flag in setup.flags if flag.name == "discard-recovery")
+    instruction = python_help.split(" The archive", 1)[0]
+    assert "archive a stuck setup journal and print its path" in instruction
+    reference = (DOCS / "reference/sandbox-cli.mdx").read_text(encoding="utf-8")
+    row = next(line for line in reference.splitlines() if line.startswith("| `--discard-recovery` |"))
+    assert instruction in row
+    go_source = (ROOT / "internal/cli/sandbox.go").read_text(encoding="utf-8")
+    assert instruction in go_source
+    for text in (python_help, row, go_source):
+        assert "config.yaml.v9.bak" in text and "may be older" in text
