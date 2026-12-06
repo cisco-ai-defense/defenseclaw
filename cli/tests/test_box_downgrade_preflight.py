@@ -6,10 +6,9 @@ import builtins
 
 import pytest
 from click.testing import CliRunner
-
-from defenseclaw import migrations
+from defenseclaw import migrations, upgrade_shim
+from defenseclaw.box_rollback_preflight import box_state_root, needs_guard
 from defenseclaw.commands.cmd_migrate import migrate_cmd
-from defenseclaw import upgrade_shim
 from defenseclaw.migrations import MigrationError
 
 
@@ -54,6 +53,39 @@ def test_box_custom_root_and_upgrade_shim_refuse_older_release(tmp_path, monkeyp
     upgrade_shim._refuse_unguarding_downgrade("1.0.12")
 
 
+def test_config_override_cannot_hide_the_data_dirs_custom_root(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    data.mkdir()
+    custom = tmp_path / "custom"
+    (custom / "bx-0123456789ab").mkdir(parents=True)
+    (data / "config.yaml").write_text(
+        f"config_version: 10\nsandbox:\n  box:\n    data_dir: {custom}\n", encoding="utf-8"
+    )
+    override = tmp_path / "other.yaml"
+    override.write_text("config_version: 10\nsandbox:\n  backend: openshell\n", encoding="utf-8")
+    monkeypatch.setenv("DEFENSECLAW_CONFIG", str(override))
+
+    result = CliRunner().invoke(migrate_cmd, ["--check-downgrade-to", "1.0.11", "--data-dir", str(data)])
+    assert result.exit_code == 1, result.output
+    assert "cannot manage Box state" in result.output
+    result = CliRunner().invoke(migrate_cmd, ["--check-rollback-to", "1.0.11", "--data-dir", str(data)])
+    assert result.exit_code == 1, result.output
+    assert "cannot manage Box state" in result.output
+
+    monkeypatch.setattr(upgrade_shim, "_data_home", lambda: str(data))
+    monkeypatch.setattr(upgrade_shim, "_active_config_path", lambda: str(override))
+    imported = builtins.__import__
+
+    def fail_migrations(name, *args, **kwargs):
+        if name == "defenseclaw.migrations":
+            raise ImportError("fixture")
+        return imported(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fail_migrations)
+    with pytest.raises(upgrade_shim.ShimError, match="configuration cannot be ruled out"):
+        upgrade_shim._refuse_unguarding_downgrade("1.0.11")
+
+
 def test_box_record_index_and_linked_root_refuse_older_release(tmp_path):
     index = tmp_path / "sandbox" / "box-records"
     index.mkdir(parents=True)
@@ -66,7 +98,7 @@ def test_box_record_index_and_linked_root_refuse_older_release(tmp_path):
     target = tmp_path / "target"
     target.mkdir()
     root.symlink_to(target, target_is_directory=True)
-    with pytest.raises(MigrationError, match="not a directory"):
+    with pytest.raises(MigrationError, match="symbolic link"):
         migrations.check_box_rollback(str(tmp_path), "1.0.11")
 
 
@@ -103,7 +135,23 @@ def test_box_target_version_is_conservative(tmp_path):
         migrations.check_box_rollback(str(tmp_path), "unknown")
 
 
-def test_upgrade_shim_keeps_newer_recovery_when_preflight_module_is_broken(monkeypatch):
+def test_shared_recovery_version_and_root_states(tmp_path):
+    for version in ("1.0.5", "1.0.6-rc1", "1.0.6", "1.0.11", "1.0.12-rc1", "1.0.12"):
+        assert needs_guard(version, (1, 0, 6)) == (version in ("1.0.5", "1.0.6-rc1"))
+        assert needs_guard(version, (1, 0, 12)) == (version in ("1.0.5", "1.0.6-rc1", "1.0.6", "1.0.11", "1.0.12-rc1"))
+    root = tmp_path / "sandbox" / "box-records"
+    assert box_state_root(str(root)) == "missing"
+    root.mkdir(parents=True)
+    assert box_state_root(str(root)) == "empty"
+    (root / "held.json").write_text("{}", encoding="utf-8")
+    assert box_state_root(str(root)) == "present"
+
+
+def test_upgrade_shim_fallback_proves_empty_state_when_migrations_is_broken(tmp_path, monkeypatch):
+    config = tmp_path / "config.yaml"
+    config.write_text("config_version: 10\nsandbox:\n  backend: openshell\ncache: C:\\Utils\\scratch\n", encoding="utf-8")
+    monkeypatch.setattr(upgrade_shim, "_data_home", lambda: str(tmp_path))
+    monkeypatch.setattr(upgrade_shim, "_active_config_path", lambda: str(config))
     imported = builtins.__import__
 
     def fail_migrations(name, *args, **kwargs):
@@ -113,5 +161,96 @@ def test_upgrade_shim_keeps_newer_recovery_when_preflight_module_is_broken(monke
 
     monkeypatch.setattr(builtins, "__import__", fail_migrations)
     upgrade_shim._refuse_unguarding_downgrade("1.0.12")
-    with pytest.raises(upgrade_shim.ShimError, match="safety"):
+    upgrade_shim._refuse_unguarding_downgrade("1.0.11")
+
+    root = tmp_path / "sandbox" / "box"
+    (root / "bx-0123456789ab").mkdir(parents=True)
+    with pytest.raises(upgrade_shim.ShimError, match="Box state may remain"):
+        upgrade_shim._refuse_unguarding_downgrade("1.0.11")
+    (root / "bx-0123456789ab").rmdir()
+    config.write_text("config_version: 10\nsandbox:\n  box:\n    data_dir: /custom\n", encoding="utf-8")
+    with pytest.raises(upgrade_shim.ShimError, match="configuration cannot be ruled out"):
+        upgrade_shim._refuse_unguarding_downgrade("1.0.11")
+    config.write_text(
+        f'config_version: 10\nnote: \'say "hi\'\nsandbox:\n  "\\x62ox":\n    data_dir: {tmp_path / "custom"}\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(upgrade_shim.ShimError, match="configuration cannot be ruled out"):
+        upgrade_shim._refuse_unguarding_downgrade("1.0.11")
+
+
+def test_upgrade_shim_fallback_survives_broken_shared_module(tmp_path, monkeypatch):
+    config = tmp_path / "config.yaml"
+    config.write_text("config_version: 10\nsandbox:\n  backend: openshell\n", encoding="utf-8")
+    monkeypatch.setattr(upgrade_shim, "_data_home", lambda: str(tmp_path))
+    monkeypatch.setattr(upgrade_shim, "_active_config_path", lambda: str(config))
+    imported = builtins.__import__
+
+    def fail_both(name, *args, **kwargs):
+        if name in ("defenseclaw.migrations", "defenseclaw.box_rollback_preflight"):
+            raise ImportError("fixture")
+        return imported(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fail_both)
+    upgrade_shim._refuse_unguarding_downgrade("1.0.12")
+    upgrade_shim._refuse_unguarding_downgrade("1.0.11")
+    (tmp_path / "sandbox" / "box-records").mkdir(parents=True)
+    (tmp_path / "sandbox" / "box-records" / "held.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(upgrade_shim.ShimError, match="Box state may remain"):
+        upgrade_shim._refuse_unguarding_downgrade("1.0.11")
+    (tmp_path / "sandbox" / "box-records" / "held.json").unlink()
+    root = tmp_path / "sandbox" / "box"
+    target = tmp_path / "target"
+    target.mkdir()
+    root.symlink_to(target, target_is_directory=True)
+    with pytest.raises(upgrade_shim.ShimError, match="Box state may remain"):
+        upgrade_shim._refuse_unguarding_downgrade("1.0.11")
+    root.unlink()
+    root.write_text("not a directory", encoding="utf-8")
+    with pytest.raises(upgrade_shim.ShimError, match="Box state may remain"):
+        upgrade_shim._refuse_unguarding_downgrade("1.0.11")
+    root.unlink()
+    root.mkdir()
+    original_scandir = upgrade_shim.os.scandir
+
+    def unreadable_box_root(path):
+        if path == str(root):
+            raise OSError("fixture")
+        return original_scandir(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(upgrade_shim.os, "scandir", unreadable_box_root)
+        with pytest.raises(upgrade_shim.ShimError, match="Box state may remain"):
+            upgrade_shim._refuse_unguarding_downgrade("1.0.11")
+    root.rmdir()
+    config.write_text("config_version: 10\nconnectors: [opencode]\n", encoding="utf-8")
+    upgrade_shim._refuse_unguarding_downgrade("1.0.11")
+    with pytest.raises(upgrade_shim.ShimError, match="older connector downgrade safety"):
+        upgrade_shim._refuse_unguarding_downgrade("1.0.5")
+    with pytest.raises(upgrade_shim.ShimError, match="older connector downgrade safety"):
+        upgrade_shim._refuse_unguarding_downgrade("1.0.6-rc1")
+    upgrade_shim._refuse_unguarding_downgrade("1.0.6")
+
+
+@pytest.mark.parametrize("linebreak", ["\r", "\x85", "\u2028", "\u2029"])
+def test_recovery_refuses_box_key_hidden_by_yaml_linebreak(tmp_path, monkeypatch, linebreak):
+    config = tmp_path / "config.yaml"
+    custom = tmp_path / "custom"
+    (custom / "bx-0123456789ab").mkdir(parents=True)
+    config.write_text(
+        'sandbox:\n  ? "b\\' + linebreak + f'   ox"\n  :\n    data_dir: {custom}\n', encoding="utf-8"
+    )
+    with pytest.raises(MigrationError, match="cannot manage Box state"):
+        migrations.check_box_rollback(str(tmp_path), "1.0.11")
+    monkeypatch.setattr(upgrade_shim, "_data_home", lambda: str(tmp_path))
+    monkeypatch.setattr(upgrade_shim, "_active_config_path", lambda: str(config))
+    imported = builtins.__import__
+
+    def fail_migrations(name, *args, **kwargs):
+        if name == "defenseclaw.migrations":
+            raise ImportError("fixture")
+        return imported(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fail_migrations)
+    with pytest.raises(upgrade_shim.ShimError, match="configuration cannot be ruled out"):
         upgrade_shim._refuse_unguarding_downgrade("1.0.11")

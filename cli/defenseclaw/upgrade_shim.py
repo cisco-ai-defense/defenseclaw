@@ -719,20 +719,146 @@ def _refuse_unguarding_downgrade(version: str) -> None:
 
     try:
         from defenseclaw.migrations import MigrationError, check_rollback_prerequisites
-    except Exception as exc:  # noqa: BLE001 - an unreadable preflight cannot prove Box state absent
-        target = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(.*)", version.strip())
-        if target is not None:
-            numbers = tuple(int(part) for part in target.groups()[:3])
-            suffix = target.group(4)
-            if numbers > (1, 0, 12) or numbers == (1, 0, 12) and (
-                suffix == "" or suffix.startswith(("+", ".post"))
-            ):
-                return  # This target can manage Box; preserve the legacy recovery path.
-        raise ShimError("Cannot check sandbox downgrade safety; nothing was changed.") from exc
+    except Exception:  # noqa: BLE001 - an unreadable preflight cannot prove Box state absent
+        try:
+            _box_recovery_preflight(_data_home(), _active_config_path(), version)
+        except ShimError:
+            raise
+        except Exception as fallback_exc:  # noqa: BLE001 - recovery uncertainty must refuse
+            raise ShimError(
+                "Cannot check sandbox downgrade safety; nothing was changed. "
+                "Repair or reinstall this release, then retry."
+            ) from fallback_exc
+        return  # The older release is safe only when the fallback proves Box absent.
     try:
         check_rollback_prerequisites(_data_home(), version, downgrade=True, config_path=_active_config_path())
     except MigrationError as exc:
         raise ShimError(str(exc)) from None
+    except Exception as exc:  # noqa: BLE001 - an unclassified preflight error must refuse
+        raise ShimError(
+            "Cannot check sandbox downgrade safety; nothing was changed. "
+            "Repair or reinstall this release, then retry."
+        ) from exc
+
+
+def _box_recovery_preflight(data_dir: str, config_path: str, version: str) -> None:
+    """Prove Box absent without the YAML-dependent migrations module.
+
+    Only a small, unambiguous subset of config text can pass this fallback.
+    A Box key or an encoded YAML key needs the full parser, so it refuses.
+    """
+    try:
+        from defenseclaw.box_rollback_preflight import box_state_root, needs_box_preflight, needs_guard
+    except Exception:  # noqa: BLE001 - a partial install still needs a safe recovery path
+        # This emergency branch uses only the standard library already loaded
+        # by the shim. Keep the rules identical to box_rollback_preflight.py.
+        def needs_guard(target_version: str, since: tuple[int, int, int]) -> bool:
+            match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(.*)", (target_version or "").strip())
+            if match is None:
+                raise ValueError("invalid target version")
+            target = tuple(int(part) for part in match.groups()[:3])
+            if target != since:
+                return target < since
+            suffix = match.group(4)
+            return suffix != "" and not suffix.startswith(("+", ".post"))
+
+        def needs_box_preflight(target_version: str) -> bool:
+            return needs_guard(target_version, (1, 0, 12))
+
+        def box_state_root(root: str) -> str:
+            try:
+                info = os.lstat(root)
+            except FileNotFoundError:
+                return "missing"
+            except (OSError, ValueError):
+                return "unreadable"
+            if stat.S_ISLNK(info.st_mode):
+                return "linked"
+            if not stat.S_ISDIR(info.st_mode):
+                return "invalid"
+            try:
+                with os.scandir(root) as entries:
+                    return "present" if next(entries, None) is not None else "empty"
+            except (OSError, ValueError):
+                return "unreadable"
+
+    try:
+        if not needs_box_preflight(version):
+            return
+        if needs_guard(version, (1, 0, 6)):
+            raise ShimError(
+                "Cannot check older connector downgrade safety while the full preflight is unavailable; "
+                "nothing was changed. Repair or reinstall this release, then retry."
+            )
+    except ValueError as exc:
+        raise ShimError("Cannot check Box downgrade safety for an invalid target version.") from exc
+    data_dir = os.path.realpath(os.path.expanduser(data_dir))
+    for root in (os.path.join(data_dir, "sandbox", "box-records"), os.path.join(data_dir, "sandbox", "box")):
+        if box_state_root(root) not in ("missing", "empty"):
+            raise ShimError(
+                "Box state may remain; nothing was changed. Repair or reinstall this release, "
+                "then stop and delete Box sandboxes before retrying."
+            )
+    default_config = os.path.join(data_dir, "config.yaml")
+    override = os.environ.get("DEFENSECLAW_CONFIG")
+    candidates = [(default_config, False)]
+    if override:
+        candidates.append((override, True))
+    candidates.append((config_path, os.path.realpath(os.path.expanduser(config_path)) != default_config))
+    configs: dict[str, tuple[str, bool]] = {}
+    for path, required in candidates:
+        physical = os.path.realpath(os.path.expanduser(path))
+        old = configs.get(physical)
+        configs[physical] = (path, required or old is not None and old[1])
+    for path, required in configs.values():
+        _screen_box_recovery_config(path, required)
+
+
+def _screen_box_recovery_config(config_path: str, required: bool) -> None:
+    """Allow plain benign YAML text when the full parser cannot import."""
+    try:
+        with open(os.path.expanduser(config_path), "rb") as stream:
+            raw = stream.read((1 << 20) + 1)
+    except FileNotFoundError as exc:
+        if required:
+            raise ShimError(
+                "Box configuration cannot be checked; the selected file is missing. Repair this release first."
+            ) from exc
+        return
+    except (OSError, ValueError) as exc:
+        raise ShimError(
+            "Box configuration cannot be checked; the file is unreadable. Repair this release first."
+        ) from exc
+    if len(raw) > 1 << 20 or b"\x00" in raw:
+        raise ShimError(
+            "Box or connector configuration cannot be ruled out without the full parser; nothing was changed. "
+            "Repair or reinstall this release, then retry."
+        )
+    try:
+        source = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ShimError(
+            "Box configuration cannot be checked; the file is unreadable. Repair this release first."
+        ) from exc
+    expanded = _yaml_decoded_probe(source)
+    if re.search(r"(?<![a-z0-9_])box(?![a-z0-9_])", source.lower()) or re.search(
+        r"(?<![a-z0-9_])box(?![a-z0-9_])", expanded.lower()
+    ):
+        raise ShimError(
+            "Box or connector configuration cannot be ruled out without the full parser; nothing was changed. "
+            "Repair or reinstall this release, then retry."
+        )
+
+
+def _yaml_decoded_probe(source: str) -> str:
+    """Expand YAML escapes that could hide a Box key from a text scan."""
+    unfolded = re.sub(r"\\(?:\r\n|\r|\n|\x85|\u2028|\u2029)[ \t]*", "", source)
+
+    def decode(match: re.Match[str]) -> str:
+        point = int(match.group(0)[2:], 16)
+        return chr(point) if point <= 0x10FFFF else "\ufffd"
+
+    return re.sub(r"\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})", decode, unfolded)
 
 
 def _active_config_path() -> str:
