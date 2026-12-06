@@ -9,6 +9,8 @@ package gateway
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1531,6 +1533,11 @@ func TestPatchSectionsComposePrivateKey(t *testing.T) {
 		return out.String()
 	}
 	validBody := strings.Join(lines[1:len(lines)-1], "\n")
+	workDir, err := filepath.Abs("work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	absKey := filepath.Join(workDir, "id_rsa")
 	contextual := "*** Update File: /work/id_rsa\n@@\n heading\n+" + strings.Join(armor, "\n+") + "\n"
 	moved := "*** Update File: /work/source.pem\n*** Move to: /work/id_rsa\n@@\n " + strings.Join(armor, "\n ") + "\n-label=old\n+label=new\n"
 	kept := "*** Update File: /work/id_rsa\n@@\n " + strings.Join(lines, "\n ") + "\n-label=old\n+label=new\n"
@@ -1542,7 +1549,7 @@ func TestPatchSectionsComposePrivateKey(t *testing.T) {
 		{"update-update", contextual + update("/work/id_rsa", validBody), "", false, true},
 		{"move-update", moved + update("/work/id_rsa", validBody), "", false, true},
 		{"normalized-path", add("/work/./id_rsa") + update("/work/id_rsa", validBody), "", true, false},
-		{"cwd-relative-path", add("id_rsa") + update("/work/id_rsa", validBody), "/work", true, false},
+		{"cwd-relative-path", add("id_rsa") + update(absKey, validBody), workDir, true, false},
 		{"different-file", add("/work/first.pem") + update("/work/second.pem", validBody), "", false, false},
 		{"same-file-non-key", add("/work/id_rsa") + update("/work/id_rsa", "still-placeholder"), "", false, false},
 		{"delete-clears-prior", add("/work/id_rsa") + "*** Delete File: /work/id_rsa\n" + update("/work/id_rsa", validBody), "", false, false},
@@ -1693,6 +1700,120 @@ func TestPatchSectionCompositionBudgetIsUnknown(t *testing.T) {
 			}
 			if !unknown {
 				t.Fatal("unbounded same-file patch did not enter unknown tier")
+			}
+		})
+	}
+}
+
+func TestPatchMissingCWDPathAliasIsUnknown(t *testing.T) {
+	key := strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n")
+	lines := strings.Split(key, "\n")
+	body := strings.Join(lines[1:len(lines)-1], "\n+")
+	add := func(path string) string {
+		return "*** Add File: " + path + "\n+" + lines[0] + "\n+placeholder\n+" + lines[len(lines)-1] + "\n"
+	}
+	update := func(path string) string {
+		return "*** Update File: " + path + "\n@@\n-placeholder\n+" + body + "\n"
+	}
+	for _, row := range []struct {
+		name, patch string
+		unknown     bool
+	}{
+		{"relative-then-absolute", add("id_rsa") + update("/work/id_rsa"), true},
+		{"absolute-then-relative", add("/work/id_rsa") + update("id_rsa"), true},
+		{"different-name", add("first.pem") + update("/work/second.pem"), false},
+	} {
+		for _, connector := range []string{"opencode", "copilot"} {
+			t.Run(row.name+"/"+connector, func(t *testing.T) {
+				patch := "*** Begin Patch\n" + row.patch + "*** End Patch"
+				raw, err := json.Marshal(map[string]string{"patchText": patch})
+				if err != nil {
+					t.Fatal(err)
+				}
+				findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+					Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+					Connector: connector, ActionMode: true, EnforcementCapable: true,
+				})
+				unknown := false
+				for _, finding := range findings {
+					unknown = unknown || finding.RuleID == evaluationLimitRuleID &&
+						strings.Contains(finding.Evidence, "private key patch path alias")
+				}
+				if unknown != row.unknown {
+					t.Fatalf("missing-CWD alias unknown tier=%v, want %v", unknown, row.unknown)
+				}
+			})
+		}
+	}
+}
+
+func TestPatchVendorCarriageReturnSeek(t *testing.T) {
+	key := strings.Split(strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n"), "\n")
+	patch := "*** Begin Patch\n*** Add File: /work/id_rsa\n+placeholder\r\r\n+" + key[0] +
+		"\n+placeholder\n+" + key[len(key)-1] + "\n*** Update File: /work/id_rsa\n@@\n-placeholder\n+" +
+		strings.Join(key[1:len(key)-1], "\n+") + "\n*** End Patch"
+	for _, connector := range []string{"opencode", "copilot"} {
+		t.Run(connector, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]string{"patchText": patch})
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+				Connector: connector, ActionMode: true, EnforcementCapable: true,
+			})
+			if got := credentialDispositionOf(findings); got != credBlock {
+				t.Fatalf("vendor CR seek wrote a full key: got %s, want block", got)
+			}
+		})
+	}
+}
+
+func TestPatchJSONSurrogateSeekIsUnknown(t *testing.T) {
+	key := strings.Split(strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n"), "\n")
+	patch := "*** Begin Patch\n*** Add File: /work/id_rsa\n+HIGH_SURROGATE\n+" + key[0] +
+		"\n+LOW_SURROGATE\n+" + key[len(key)-1] + "\n*** Update File: /work/id_rsa\n@@\n-LOW_SURROGATE\n+" +
+		strings.Join(key[1:len(key)-1], "\n+") + "\n*** End Patch"
+	encoded, err := json.Marshal(map[string]string{"patchText": patch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte(strings.NewReplacer("HIGH_SURROGATE", `\ud800`, "LOW_SURROGATE", `\udc00`).Replace(string(encoded)))
+	for _, connector := range []string{"opencode", "copilot"} {
+		t.Run(connector, func(t *testing.T) {
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+				Connector: connector, ActionMode: true, EnforcementCapable: true,
+			})
+			if got := credentialDispositionOf(findings); got == credBlock {
+				t.Fatal("surrogate alias was promoted as a proven block")
+			}
+			if !slices.ContainsFunc(findings, func(f RuleFinding) bool {
+				return f.RuleID == evaluationLimitRuleID && strings.Contains(f.Evidence, "private key patch surrogate")
+			}) {
+				t.Fatal("surrogate alias did not enter unknown tier")
+			}
+		})
+	}
+}
+
+func TestPatchMoveInvalidatesEarlierDestination(t *testing.T) {
+	key := strings.Split(strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n"), "\n")
+	patch := "*** Begin Patch\n*** Add File: /work/id_rsa\n+" + key[0] + "\n+placeholder\n+" + key[len(key)-1] +
+		"\n*** Update File: /work/source\n*** Move to: /work/id_rsa\n@@\n-old\n+new\n" +
+		"*** Update File: /work/id_rsa\n@@\n-placeholder\n+" + strings.Join(key[1:len(key)-1], "\n+") + "\n*** End Patch"
+	for _, connector := range []string{"opencode", "copilot"} {
+		t.Run(connector, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]string{"patchText": patch})
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+				Connector: connector, ActionMode: true, EnforcementCapable: true,
+			})
+			if got := credentialDispositionOf(findings); got == credBlock {
+				t.Fatal("stale destination content produced a false proven block")
 			}
 		})
 	}

@@ -2008,7 +2008,7 @@ func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool
 // normalizeConnectorPatchText makes the text seen by the CodeGuard patch scan
 // and the private OpenCode/Copilot action proof match the reviewed patch tool.
 func normalizeConnectorPatchText(text string) string {
-	text = strings.TrimFunc(strings.ReplaceAll(text, "\r\n", "\n"), connectorPatchSpace)
+	text = strings.TrimFunc(text, connectorPatchSpace)
 	text = codeGuardPatchHeredocBody(text)
 	lines := strings.Split(text, "\n")
 	lines[0] = strings.TrimFunc(lines[0], connectorPatchSpace)

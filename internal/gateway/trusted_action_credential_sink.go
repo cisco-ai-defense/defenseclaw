@@ -156,6 +156,14 @@ func withTrustedConnectorPatchReading(ctx context.Context, request trustedAction
 					"Patch write content unread", "empty patch text", request.EnforcementCapable))
 				continue
 			}
+			// JSON decoding replaces a lone UTF-16 surrogate with U+FFFD.
+			// JavaScript keeps that surrogate, so seeking decoded lines could
+			// select a different hunk than the connector's patch tool.
+			if strings.ContainsRune(text, '\uFFFD') {
+				findings = withUnknownFinding(findings, unknownReasonFinding(
+					"Patch write content unread", "private key patch surrogate cannot be modeled", request.EnforcementCapable))
+				continue
+			}
 			reading, accepted := readConnectorPatch(text)
 			if !accepted {
 				findings = withUnknownFinding(findings, unknownReasonFinding(
@@ -314,7 +322,32 @@ func trustedPatchComposeSections(files []codeGuardPatchFile, cwd string) []trust
 		for j := i; j < end; j++ {
 			armor = armor || resolved[j].file.armorHint
 		}
+		// Without an absolute CWD, a relative path and an absolute path
+		// ending in the same name may refer to one file. Do not derive a
+		// complete key by treating their sections as separate files.
+		alias, aliasBudget := false, false
+		if !filepath.IsAbs(cwd) {
+			for path := range spans {
+				work--
+				if work < 0 {
+					aliasBudget = true
+					break
+				}
+				if filepath.IsAbs(path) != filepath.IsAbs(source) &&
+					strings.EqualFold(filepath.Base(path), filepath.Base(source)) {
+					alias = true
+					delete(spans, path)
+				}
+			}
+		}
 		switch {
+		case alias || aliasBudget:
+			if aliasBudget {
+				resolved[end-1].reason = "private key patch path alias budget"
+			} else {
+				resolved[end-1].reason = "private key patch path alias unresolved"
+			}
+			spans[target] = trustedPatchKnownSpan{}
 		case first.deleted:
 			delete(spans, target)
 		case !first.existingFile:
@@ -324,6 +357,10 @@ func trustedPatchComposeSections(files []codeGuardPatchFile, cwd string) []trust
 			} else {
 				delete(spans, target)
 			}
+		case first.moved && !hadPrior:
+			// The destination now contains the source file's unknown bytes,
+			// even if an earlier Add made the destination fully known.
+			spans[target] = trustedPatchKnownSpan{}
 		case hadPrior:
 			composedSections++
 			budget := composedSections > maxComposedSections || len(prior.content) > maxComposedBytes ||
