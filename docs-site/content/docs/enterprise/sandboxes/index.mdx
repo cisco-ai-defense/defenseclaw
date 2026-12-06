@@ -76,7 +76,9 @@ The managed gateway is the policy authority and starts no sandbox. Each user's s
 
 ## Install OpenShell
 
-The standalone rpm and pkg packages do not include OpenShell. The offline bundle includes the `openshell`, `openshell-gateway` and `openshell-driver-vm` binaries and installs them in `/usr/local/bin`, outside package ownership. The bundle records the version in `payload/openshell/VERSION`. Upgrade OpenShell with a bundle carrying the intended version; removing a standalone package does not remove the bundle's binaries. Follow the bundle's uninstall instructions to remove its installation. `enterprise.openshell.install` says who provides OpenShell:
+The standalone rpm and pkg packages do not include OpenShell. The offline bundle includes the `openshell`, `openshell-gateway` and `openshell-driver-vm` binaries and installs them in `/usr/local/bin`, outside package ownership. The bundle records the version in `payload/openshell/VERSION`.
+
+Upgrade OpenShell with a bundle carrying the intended version. Removing a standalone package does not remove the bundle's binaries; follow the bundle's uninstall instructions to remove its installation. `enterprise.openshell.install` says who provides OpenShell:
 
 - **`prerequisite` (default).** You install one reviewed OpenShell build on every host. `ensure` verifies the version, binaries, driver, `e2fsprogs` (macOS), Docker or `/dev/kvm`, and the service settings. A miss refuses sandboxes with `openshell_prerequisite_missing` and a fix line. It never installs anything.
 - **`setup`.** Each user's daemon downloads NVIDIA's release at the first sandbox, into that user's home, with no sudo. Use it when you want no per-host packaging. It needs an exact `version` pin.
