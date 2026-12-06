@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -177,7 +178,7 @@ func TestRoutingOwnRulesAndBudgetsListWhatAppliesToTheCaller(t *testing.T) {
 	routingAdminRuntime.Charge([]string{"group:b-devs:" + routingadmin.LocalSubjectHash("eng")}, 50, now)
 	a := &APIServer{scannerCfg: cfg}
 
-	for _, tc := range []struct {
+	cases := []struct {
 		name        string
 		ctx         context.Context
 		rules       []string
@@ -196,7 +197,17 @@ func TestRoutingOwnRulesAndBudgetsListWhatAppliesToTheCaller(t *testing.T) {
 		{"contractor over the Windows pipe", withRoutingPipeCaller(context.Background(), ownViewSID3),
 			[]string{"contractors-no-cloud", "codex-everyone"}, []string{"b-all", "b-ctr"},
 			[]string{"eng1", "eng2", "b-devs", "\"groups\""}},
-	} {
+	}
+	if runtime.GOOS != "windows" {
+		// A gateway on another OS cannot resolve a Windows group name to a
+		// SID. The verified user and connector selectors still apply, while
+		// bare group selectors fail closed without that proof.
+		cases[2].rules = []string{"eng1-claude-fast", "codex-everyone"}
+		cases[2].budgets = []string{"b-all", "b-eng1"}
+		cases[3].rules = []string{"codex-everyone"}
+		cases[3].budgets = []string{"b-all"}
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			v, raw := readOwnView(t, a, tc.ctx, "/api/v1/routing/effective")
 			if v.Admin {
@@ -262,7 +273,11 @@ func TestUsageRecordsCarryTheProvedRoutingAdminGroups(t *testing.T) {
 		}
 		return f.Groups
 	}
-	for subject, want := range map[string][]string{"4101": {"eng"}, "4103": {"contractors"}, ownViewSID1: {"eng"}} {
+	windowsGroups := []string{"eng"}
+	if runtime.GOOS != "windows" {
+		windowsGroups = nil // no Windows name-to-SID proof on this gateway
+	}
+	for subject, want := range map[string][]string{"4101": {"eng"}, "4103": {"contractors"}, ownViewSID1: windowsGroups} {
 		if got := groupsOf(t, ctx, subject); !slices.Equal(got, want) {
 			t.Fatalf("%s: groups %v, want %v", subject, got, want)
 		}

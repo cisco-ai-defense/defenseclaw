@@ -1422,8 +1422,10 @@ func (g *subjectGroups) has(want string) bool {
 	}
 	if useridentity.KindForID(g.accountSID) == useridentity.KindWindowsSID && profileGroupBareName(want) {
 		// A gateway on another OS cannot resolve this Windows group name
-		// to a SID. A literal SID or qualified name remains available.
-		return false
+		// to a SID. Its verified own-domain spelling still proves the name;
+		// a bare or trusted-domain group does not.
+		_, ok := g.qualified[groupQualifiedKey{name: key, own: true}]
+		return ok
 	}
 	if _, ok := g.exact[key]; ok {
 		return true

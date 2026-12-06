@@ -81,16 +81,23 @@ func TestBareGroupAliasCannotSatisfyASIDSelector(t *testing.T) {
 	}
 }
 
-func TestRemoteWindowsSubjectNeedsSIDForBareGroup(t *testing.T) {
+func TestRemoteWindowsSubjectUsesVerifiedDomainWithoutGroupSID(t *testing.T) {
 	const accountSID = "S-1-5-21-1-2-3-1100"
 	const ownGroupSID = "S-1-5-21-1-2-3-5000"
-	groups := &subjectGroups{accountSID: accountSID, domains: gap1124Domains,
-		list: []string{ownGroupSID, `DCLAB\Team`}}
-	if groups.has("Team") {
-		t.Fatal("remote Windows subject selected a bare group without a resolved SID")
+	for _, spelling := range []string{`DCLAB\Team`, "tEaM@DcLaB.TeSt"} {
+		groups := &subjectGroups{accountSID: accountSID, domains: gap1124Domains,
+			list: []string{ownGroupSID, spelling}}
+		if !groups.has("TEAM") || !groups.has(ownGroupSID) || !groups.has(spelling) {
+			t.Errorf("remote Windows subject lost own-domain or exact group %q", spelling)
+		}
 	}
-	if !groups.has(ownGroupSID) || !groups.has(`DCLAB\Team`) {
-		t.Fatal("remote Windows subject lost exact SID or qualified-name selection")
+	for _, listed := range [][]string{{ownGroupSID, `TRUST\Team`}, {ownGroupSID, "Team@trust.test"}, {ownGroupSID, "Team"}} {
+		if (&subjectGroups{accountSID: accountSID, domains: gap1124Domains, list: listed}).has("Team") {
+			t.Fatalf("remote Windows subject selected an unproved group from %q", listed)
+		}
+	}
+	if (&subjectGroups{accountSID: accountSID, list: []string{`DCLAB\Team`}}).has("Team") {
+		t.Fatal("unverified domain selected a remote Windows group")
 	}
 }
 
