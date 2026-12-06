@@ -107,7 +107,7 @@ func (r *BackendRefusal) APIError() *Error {
 func BoxExecRefusal() *BackendRefusal {
 	return &BackendRefusal{
 		Code: ReasonBackendCapability, What: "sandbox exec", Backend: sandboxbackend.Box,
-		Why: "separate commands are not available for a running Box in this Preview release",
+		Why: "this Preview release does not support separate commands",
 		Fix: "Use the initial Box session, or use an OpenShell sandbox for separate commands.",
 	}
 }
