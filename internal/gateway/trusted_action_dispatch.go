@@ -711,7 +711,6 @@ func dispatchTrustedActionOnceIn(
 			tool: request.Input.Tool, command: request.Input.Command,
 		}
 	}
-	stdinRead := false
 	if stdinMarked && request.Input.DialectHint == actionfacts.DialectPowerShell {
 		if command, known := trustedBashCommandInput(request.Input); known {
 			if rewritten, proved := actionfacts.ProvedLiteralPOSIXStdinProgram(command); proved {
@@ -722,12 +721,11 @@ func dispatchTrustedActionOnceIn(
 				defer func() {
 					findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, child))
 				}()
-				stdinRead = true
 			}
 		}
 	}
 	positionalMarked := windowsPositionalCommandMarked(request)
-	if stdinMarked && !stdinRead || positionalMarked {
+	if stdinMarked || positionalMarked {
 		markerRequest := request
 		defer func() {
 			if stdinMarked && markerRequest.stdinProgramProof.proves(markerRequest) &&

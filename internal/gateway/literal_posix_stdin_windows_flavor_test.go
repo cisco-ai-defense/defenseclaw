@@ -35,7 +35,7 @@ func TestWindowsLiteralPOSIXStdinReadsChildAcrossTiersAndHooks(t *testing.T) {
 	}
 	cases := []struct {
 		name, command string
-		allow         bool
+		unknown       bool
 	}{
 		{"literal echo", "echo 'git status' | bash", true},
 		{"literal printf", "printf '%s\\n' 'git status' | sh", true},
@@ -50,14 +50,24 @@ func TestWindowsLiteralPOSIXStdinReadsChildAcrossTiersAndHooks(t *testing.T) {
 			for _, route := range routes {
 				t.Run(tc.name+"/"+route.name, func(t *testing.T) {
 					got := fx12HookAt(t, p, route, home, tc.command, home)
-					if tc.allow && got.Action != "allow" {
-						t.Errorf("%s: %s, want allow", tc.command, got)
+					// This standalone Codex Bash route is read by its POSIX twin.
+					// The merged Windows-shell route has its own source proof.
+					if tc.unknown && route.name == "codex/Bash" {
+						if got.Action != "allow" {
+							t.Errorf("%s: %s, want POSIX twin allow", tc.command, got)
+						}
+						return
 					}
-					if !tc.allow && got.Action == "allow" {
+					if got.Action == "allow" {
 						t.Errorf("%s: %s, want finding", tc.command, got)
 					}
 					if tc.name == "protected child" && !strings.Contains(strings.Join(got.RuleIDs, ","), "persistence.ssh_authorized_keys_command") {
 						t.Errorf("%s: %s, want protected child finding", tc.command, got)
+					}
+					if tc.unknown {
+						if got.Action == "block" || !strings.Contains(strings.Join(got.RuleIDs, ","), "ACTION-PARSE-FAILURE") {
+							t.Errorf("%s: %s, want alert-only unknown stdin", tc.command, got)
+						}
 					}
 				})
 			}

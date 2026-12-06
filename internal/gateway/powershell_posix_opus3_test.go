@@ -132,6 +132,8 @@ func TestPowerShellPOSIXSourceCompletenessFiveTiers(t *testing.T) {
 		{"folder move may miss original script", `Set-Location ./child; Set-Content -Path ./read.sh -Value 'git status'; bash '` + absoluteScript + `'`, cwd, "ACTION-COMPOUND-LIMIT", false},
 		{"folder move may write launched script", `Set-Location ./child; Set-Content -Path ./read.sh -Value 'cat /c/Users/other/.git-credentials'; bash '` + movedScript + `'`, cwd, "ACTION-COMPOUND-LIMIT", false},
 		{"doubled quote benign", `echo 'git ''status''' | bash`, cwd, "ACTION-PARSE-FAILURE", false},
+		{"native echo benign", `echo 'git status' | bash`, cwd, "ACTION-PARSE-FAILURE", false},
+		{"native printf benign", `printf '%s\n' 'git status' | sh`, cwd, "ACTION-PARSE-FAILURE", false},
 		{"login-c benign status", `bash -lc 'git status'`, cwd, "", false},
 		{"login-c benign file", `bash -lc 'cat README.md'`, cwd, "", false},
 		{"timeout wrapped benign", `bash -c 'timeout 60 git status'`, cwd, "", false},
