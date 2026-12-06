@@ -56,7 +56,7 @@ Open-ended contracts leave `max_exclusive` empty until an upstream release publi
 
 ## Version policy
 
-OpenCode supports the V2 `@opencode/cli` package only, from 2.0.0 up to, but not including, 2.3.0. OpenCode V1 (`opencode-ai`) is never protectable by DefenseClaw because it cannot run the V2 plugin; its tool calls do not reach DefenseClaw. Detected V1 and future majors are refused even with the exploratory drift override. Newer V2 minors use the V2 contract with an untested-version warning outside strict profiles.
+OpenCode supports the V2 `@opencode/cli` package only. The supported range is 2.0.0 through 2.2.x. A newer 2.x version may use the V2 contract with a version warning in permissive and balanced profiles; strict profiles refuse versions outside the supported range. OpenCode V1 (`opencode-ai`) is never protectable by DefenseClaw because it cannot run the V2 plugin; its tool calls do not reach DefenseClaw. Detected V1 and future majors are refused even with the exploratory drift override.
 
 DefenseClaw assumes a connector version works unless it knows otherwise.
 
