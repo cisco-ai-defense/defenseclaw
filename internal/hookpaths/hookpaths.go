@@ -6574,7 +6574,7 @@ func CommandLinksWithFacts(tool, command, cwd, home string, facts map[string]str
 // CommandLinksWithDialectAndFacts binds a PowerShell Copy-Item before the
 // POSIX link reader sees its cp alias. A POSIX cp retains GNU option grammar.
 func CommandLinksWithDialectAndFacts(tool, command, cwd, home string, dialect actionfacts.Dialect, facts map[string]string) Links {
-	if dialect == actionfacts.DialectPowerShell {
+	if dialect == actionfacts.DialectPowerShell && runtime.GOOS == "windows" && filepath.IsAbs(cwd) {
 		command = powerShellCopyLinkTwin(command)
 	}
 	return commandLinksWithGuestFacts(tool, command, cwd, home, facts, false)
@@ -6587,7 +6587,7 @@ func GuestCommandLinksWithFacts(tool, command, cwd, home string, facts map[strin
 }
 
 func GuestCommandLinksWithDialectAndFacts(tool, command, cwd, home string, dialect actionfacts.Dialect, facts map[string]string) Links {
-	if dialect == actionfacts.DialectPowerShell {
+	if dialect == actionfacts.DialectPowerShell && runtime.GOOS == "windows" && filepath.IsAbs(cwd) {
 		command = powerShellCopyLinkTwin(command)
 	}
 	return commandLinksWithGuestFacts(tool, command, cwd, home, facts, true)

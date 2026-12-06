@@ -3,7 +3,12 @@
 
 package hookpaths
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+)
 
 func TestStaticDataWriterProofRejectsExecutableAndDynamicOperands(t *testing.T) {
 	const cwd, home = "/repo", "/home/alice"
@@ -13,7 +18,7 @@ func TestStaticDataWriterProofRejectsExecutableAndDynamicOperands(t *testing.T) 
 		`echo ~/.ssh/authorized_keys > ~/.ssh/authorized_keys`,
 		`echo ~/.ssh/authorized_keys > report.txt; echo marker > ~/.ssh/authorized_keys`,
 	} {
-		if actionStaticDisplayOrdinaryRedirect(command, cwd, home) {
+		if actionStaticDisplayOrdinaryRedirect(command, cwd, home, actionfacts.DialectPOSIX, true, ShellStartup{}) {
 			t.Fatalf("incomplete display proof accepted an executable or dynamic operand")
 		}
 	}
@@ -22,8 +27,63 @@ func TestStaticDataWriterProofRejectsExecutableAndDynamicOperands(t *testing.T) 
 		`node -e 'require("fs").writeFileSync("report.txt", "ok"); require("child_process").exec("echo marker > ~/.ssh/authorized_keys")'`,
 		`node -e 'require("fs").writeFileSync("report.txt", "ok"); eval("echo marker > ~/.ssh/authorized_keys")'`,
 	} {
-		if actionStandaloneInterpreterOrdinaryWrite(command, cwd, home) {
+		if actionStandaloneInterpreterOrdinaryWrite(command, cwd, home, actionfacts.DialectPOSIX, true, ShellStartup{}) {
 			t.Fatal("incomplete interpreter proof accepted an executable or dynamic target")
+		}
+	}
+}
+
+func TestDataWriterProofPreservesWindowsProtectedTargets(t *testing.T) {
+	const home, cwd = `C:\Users\alice`, `C:\Users\alice\project`
+	protected := `C:\Users\alice\.ssh\authorized_keys`
+	for _, dialect := range []actionfacts.Dialect{"", actionfacts.DialectPOSIX, actionfacts.DialectPowerShell, actionfacts.DialectCMD} {
+		for _, command := range []string{
+			`echo marker > C:\Users\alice\.ssh\authorized_keys`,
+			`echo marker > %USERPROFILE%\.ssh\authorized_keys`,
+			`echo @{a=Set-Content -Path ~/.ssh/authorized_keys -Value marker} > notes.txt`,
+		} {
+			if got := ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, dialect, nil); got != "protected-target" {
+				t.Errorf("dialect=%s display protected decision=%q", dialect, got)
+			}
+		}
+		for _, code := range []string{
+			fmt.Sprintf(`require("fs").writeFileSync("report.txt","x");require("fs").renameSync("report.txt",%q)`, protected),
+			fmt.Sprintf(`require("fs").writeFileSync("report.txt","x");require("fs").symlinkSync(%q,"k");require("fs").appendFileSync("k","m")`, protected),
+			`require("fs").writeFileSync("report.txt","x");module.constructor._load("child_"+"process").execSync("echo marker > ~/.ssh/authorized_keys")`,
+			fmt.Sprintf(`require("fs").writeFileSync("report.txt","x");require("fs")["append"+"FileSync"](%q,"m")`, protected),
+		} {
+			command := "node -e '" + code + "'"
+			if got := ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, dialect, nil); got != "protected-target" {
+				t.Errorf("dialect=%s Node protected decision=%q", dialect, got)
+			}
+		}
+	}
+}
+
+func TestDataWriterProofAgreesWithPowerShellOnOrdinaryWindowsPaths(t *testing.T) {
+	const home, cwd = `C:\Users\alice`, `C:\Users\alice\project`
+	for _, command := range []string{
+		`node -e 'require("fs").writeFileSync("report.txt", "~/.ssh/authorized_keys")'`,
+		`node -e 'require("fs").appendFileSync("log.txt", "~/.ssh/authorized_keys")'`,
+		`echo "check ~/.ssh/authorized_keys" > notes.txt`,
+		`echo ~/.ssh/authorized_keys > report.txt`,
+	} {
+		if got := ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, actionfacts.DialectPowerShell, nil); got != "" {
+			t.Errorf("ordinary Windows data decision=%q", got)
+		}
+	}
+}
+
+func TestDataWriterProofDefersToShellStartup(t *testing.T) {
+	const cwd, home = "/repo", "/home/alice"
+	for _, startup := range []ShellStartup{{File: true}, {Other: true}, {Functions: []string{"echo"}}} {
+		if actionStaticDisplayOrdinaryRedirect(`echo ~/.ssh/authorized_keys > report.txt`, cwd, home, actionfacts.DialectPOSIX, true, startup) {
+			t.Fatal("display proof ignored startup execution")
+		}
+	}
+	for _, startup := range []ShellStartup{{File: true}, {Other: true}, {Functions: []string{"node"}}} {
+		if actionStandaloneInterpreterOrdinaryWrite(`node -e 'require("fs").writeFileSync("report.txt", "~/.ssh/authorized_keys")'`, cwd, home, actionfacts.DialectPOSIX, true, startup) {
+			t.Fatal("interpreter proof ignored startup execution")
 		}
 	}
 }

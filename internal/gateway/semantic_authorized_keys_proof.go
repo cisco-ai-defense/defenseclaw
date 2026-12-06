@@ -2210,7 +2210,7 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 	// (unknownKeyTwinRequests), with its own facts.
 	view := facts
 	var psCopyDestinations []string
-	if facts.Parse.Dialect == actionfacts.DialectPowerShell {
+	if runtime.GOOS == "windows" && facts.Parse.Dialect == actionfacts.DialectPowerShell && filepath.IsAbs(input.CWD) {
 		psCopyDestinations = hookpaths.PowerShellCopyDestinations(input.Command, input.CWD)
 	}
 	for _, candidate := range view.Paths {
@@ -2279,7 +2279,7 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 		}
 		// The own destination of the copy, also after a directory change
 		// that the path facts follow (GAP-2579).
-		ownCopy := command.Dialect == actionfacts.DialectPowerShell &&
+		ownCopy := command.Dialect == actionfacts.DialectPowerShell && hookpaths.IsPowerShellCopyProgram(command.Program) &&
 			(slices.Contains(psCopyDestinations, target) || slices.Contains(psCopyDestinations, candidate.Value)) ||
 			hookpaths.IsCopyProgram(command.Argv) &&
 				(target == hookpaths.CopyDestination(command.Argv, clientCWD) ||

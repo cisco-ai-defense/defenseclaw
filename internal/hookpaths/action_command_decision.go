@@ -188,8 +188,8 @@ func actionTargetDecision(command, cwd, home string, dialect actionfacts.Dialect
 		// Every reading of this decision shares one memo.
 		memo = NewTargetMemo()
 	}
-	if actionStandaloneInterpreterOrdinaryWrite(command, cwd, home) ||
-		actionStaticDisplayOrdinaryRedirect(command, cwd, home) {
+	if actionStandaloneInterpreterOrdinaryWrite(command, cwd, home, dialect, posixShell, startup) ||
+		actionStaticDisplayOrdinaryRedirect(command, cwd, home, dialect, posixShell, startup) {
 		return ""
 	}
 	var globs *actionGlobs

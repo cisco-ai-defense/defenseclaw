@@ -19,6 +19,9 @@ func TestPowerShellCopyLinkTwinBindsStaticOperands(t *testing.T) {
 		{"dynamic_source", `cp -Destination tools -Path $source -Recurse; bash tools/ci/run.sh`, false},
 		{"unknown_switch", `cp -Destination tools -Path C:\stage\other -Unknown; bash tools/ci/run.sh`, false},
 		{"ambiguous_prefix", `cp -D tools -Path C:\stage\other; bash tools/ci/run.sh`, false},
+		{"changed_directory", `Set-Location C:\other; cp -Destination tools -Path C:\stage\other -Recurse`, false},
+		{"provider_path", `cp -Destination FileSystem::C:\tools -Path C:\stage\other -Recurse`, false},
+		{"tilde_source", `cp -Destination tools -Path ~\other -Recurse`, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			twin := powerShellCopyLinkTwin(row.command)

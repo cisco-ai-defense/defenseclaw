@@ -20,6 +20,14 @@ type powerShellCopy struct {
 	recurse    bool
 }
 
+func IsPowerShellCopyProgram(program string) bool {
+	switch strings.ToLower(program) {
+	case "copy-item", "cpi", "cp", "copy":
+		return true
+	}
+	return false
+}
+
 var powerShellCopyParams = map[string]bool{
 	"path": true, "literalpath": true, "destination": true,
 	"recurse": false, "force": false, "container": false, "passthru": false,
@@ -62,9 +70,7 @@ func boundPowerShellCopy(cmd *psparse.Command) (powerShellCopy, bool) {
 	if !static {
 		return powerShellCopy{}, false
 	}
-	switch strings.ToLower(name) {
-	case "copy-item", "cpi", "cp", "copy":
-	default:
+	if !IsPowerShellCopyProgram(name) {
 		return powerShellCopy{}, false
 	}
 	if cmd.StopParsing != "" {
@@ -126,7 +132,8 @@ func boundPowerShellCopy(cmd *psparse.Command) (powerShellCopy, bool) {
 		dest, positional = positional[0], positional[1:]
 	}
 	if source == "" || dest == "" || len(positional) != 0 ||
-		strings.ContainsAny(source+dest, "*?[]") {
+		strings.HasPrefix(source, "~") || strings.HasPrefix(dest, "~") ||
+		strings.ContainsAny(source+dest, "*?[]$`%") || strings.Contains(source+dest, "::") {
 		return powerShellCopy{}, false
 	}
 	start, end := cmd.Span()
@@ -149,11 +156,24 @@ func powerShellCopies(command string) []powerShellCopy {
 		return nil
 	}
 	var copies []powerShellCopy
+	changedDirectory := false
 	psparse.WalkCommands(script, func(cmd *psparse.Command) {
+		name, known := psparse.LiteralString(cmd.Name)
+		if !known {
+			changedDirectory = true
+			return
+		}
+		switch strings.ToLower(name) {
+		case "set-location", "cd", "chdir", "sl", "push-location", "pushd", "pop-location", "popd":
+			changedDirectory = true
+		}
 		if copy, ok := boundPowerShellCopy(cmd); ok {
 			copies = append(copies, copy)
 		}
 	})
+	if changedDirectory {
+		return nil
+	}
 	sort.Slice(copies, func(i, j int) bool { return copies[i].start < copies[j].start })
 	for i, copy := range copies {
 		if copy.start < 0 || copy.end > len(command) || copy.start >= copy.end ||
