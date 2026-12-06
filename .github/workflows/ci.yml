@@ -322,6 +322,7 @@ jobs:
           set -euo pipefail
           plan=(python3 scripts/go_test_shards.py
             --package-dir internal/gateway
+            --built-files --race-build
             --timings scripts/test-timings/go-linux.json
             --shard-count "$GO_TEST_SHARDS"
             --shard-index "$GO_TEST_SHARD")
@@ -399,6 +400,7 @@ jobs:
           set -euo pipefail
           plan=(python3 scripts/go_test_shards.py
             --package-dir internal/gateway
+            --built-files
             --timings scripts/test-timings/go-linux-cover.json
             --shard-count "$GO_TEST_SHARDS"
             --shard-index "$GO_TEST_SHARD")
@@ -446,13 +448,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Five time-balanced shards finish with the gateway shards. Four
-        # planned 523 s each against the flat 11m -timeout (1.26x headroom):
-        # a whole-package run took 60 minutes on a loaded box and the CI
-        # shards ran up to 10 minutes (rel-1-0-10:GAP-1216). Five plan 418 s,
-        # inside the 440 s budget of the gateway shards, with the same
-        # planned -timeout (planned x1.5 + 60 s, at most 12 minutes).
-        shard: [0, 1, 2, 3, 4]
+        # Six time-balanced shards keep the recorded audit weights under the
+        # 12-minute test timeout cap after 1.5x headroom and a 60 s pad.
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -468,7 +466,7 @@ jobs:
       - name: Run audit race/coverage shard
         env:
           GO_TEST_SHARD: ${{ matrix.shard }}
-          GO_TEST_SHARDS: 5
+          GO_TEST_SHARDS: 6
         run: |
           set -euo pipefail
           plan=(python3 scripts/go_test_shards.py
@@ -904,9 +902,9 @@ jobs:
           mapfile -t coverage_parts < <(
             find coverage-parts -type f -name 'coverage-go-*.out' -print | sort
           )
-          # 40 gateway coverage + 5 audit + 32 remaining-package shards, plus
+          # 40 gateway coverage + 6 audit + 32 remaining-package shards, plus
           # the frozen-gateway job.
-          test "${#coverage_parts[@]}" -eq 78
+          test "${#coverage_parts[@]}" -eq 79
           python3 scripts/merge_go_coverage.py \
             --output coverage.out \
             "${coverage_parts[@]}"
@@ -979,6 +977,10 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
           enable-cache: true

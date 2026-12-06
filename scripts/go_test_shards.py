@@ -58,6 +58,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST_FUNCTION_RE = re.compile(r"^func\s+((?:Test|Fuzz|Example)[A-Za-z0-9_]*)\s*\(", re.MULTILINE)
+
+
+def _runnable_test_name(name: str) -> bool:
+    if name == "TestMain":
+        return False
+    return any(name.startswith(prefix) and (len(name) == len(prefix) or not name[len(prefix)].islower())
+               for prefix in ("Test", "Fuzz", "Example"))
 # A package part's -run regex is one argument of a go test run, and Windows
 # caps a whole command line at 32,767 characters (go.exe, then the test
 # binary it starts). Windows Native CI run 42974860632 could not start
@@ -99,14 +106,15 @@ FALLBACK_MIN_PAIRS = 10
 def discover_test_files(package_dir: Path) -> list[tuple[Path, tuple[str, ...]]]:
     discovered: list[tuple[Path, tuple[str, ...]]] = []
     for path in sorted(package_dir.glob("*_test.go")):
-        names = tuple(sorted(set(TEST_FUNCTION_RE.findall(path.read_text(encoding="utf-8")))))
+        names = tuple(sorted(name for name in set(TEST_FUNCTION_RE.findall(path.read_text(encoding="utf-8")))
+                             if _runnable_test_name(name)))
         if names:
             discovered.append((path, names))
     return discovered
 
 
 def built_test_files(
-    files: list[tuple[Path, tuple[str, ...]]], package_dir: Path
+    files: list[tuple[Path, tuple[str, ...]]], package_dir: Path, race: bool = False
 ) -> list[tuple[Path, tuple[str, ...]]]:
     """Keep the files `go list` builds into the package's test binary on this
     GOOS/GOARCH: a guarded run (go_test_report.py --expect-run) then expects
@@ -116,6 +124,7 @@ def built_test_files(
         [
             "go",
             "list",
+            *(["-tags=race"] if race else []),
             "-f",
             "{{range .TestGoFiles}}{{println .}}{{end}}{{range .XTestGoFiles}}{{println .}}{{end}}",
             ".",
@@ -429,6 +438,7 @@ def main() -> int:
             " (for go_test_report.py --expect-run)"
         ),
     )
+    parser.add_argument("--race-build", action="store_true", help="with --built-files, use the race build tag")
     parser.add_argument("--split-tests", action="store_true", help="test mode: balance each test separately")
     parser.add_argument(
         "--bounded",
@@ -461,8 +471,10 @@ def main() -> int:
             shards, expected, problems = _package_mode(args, timings[0] if timings else {})
         else:
             files = discover_test_files(args.package_dir)
+            if args.race_build and not args.built_files:
+                parser.error("--race-build requires --built-files")
             if args.built_files:
-                files = built_test_files(files, args.package_dir)
+                files = built_test_files(files, args.package_dir, race=args.race_build)
             if args.match is not None:
                 files = match_test_files(files, args.match)
             package_dir = args.package_dir.resolve()
