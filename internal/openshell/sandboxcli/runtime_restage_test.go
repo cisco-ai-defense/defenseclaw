@@ -32,7 +32,8 @@ func runtimeStateForSettings(t *testing.T, settings openshell.DockerImageSetting
 	dir := t.TempDir()
 	toml := "[openshell.gateway]\ncompute_driver = \"docker\"\n[openshell.drivers.docker]\n" +
 		"default_image = \"" + settings.DefaultImage + "\"\nsupervisor_image = \"" + settings.SupervisorImage + "\"\n" +
-		"sandbox_runtime_image = \"" + settings.SandboxRuntimeImage + "\"\nimage_pull_policy = \"" + settings.ImagePullPolicy + "\"\n"
+		"sandbox_runtime_image = \"" + settings.SandboxRuntimeImage + "\"\nimage_pull_policy = \"" + settings.ImagePullPolicy + "\"\n" +
+		"supervisor_bin = \"" + settings.SupervisorBin + "\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "gateway.toml"), []byte(toml), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -41,6 +42,63 @@ func runtimeStateForSettings(t *testing.T, settings openshell.DockerImageSetting
 		t.Fatal(err)
 	}
 	return state
+}
+
+func TestCrashRetryChangingOnlySandboxImageKeepsOriginalRollback(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.example/openshell"
+	ta.Cfg.OpenShell.Image.Supervisor = "registry.example/openshell/supervisor:0.1.9"
+	ta.Cfg.OpenShell.Image.PullPolicy = "if_not_present"
+	ta.gateway.state.ComputeDriver = openshell.DriverDocker
+	installer := ta.defaultInstaller(nil).(*openshell.Installer)
+	target, err := openshell.ParseVersion("0.1.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installer.StageRuntimeImages(context.Background(), target, &ta.gateway.state); err != nil {
+		t.Fatal(err)
+	}
+	first := *ta.gateway.planned[0].DockerImages
+	installer.UpgradeFromVersion, err = openshell.ParseVersion("0.1.8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ta.Cfg.OpenShell.Image.SandboxRuntime = "registry.example/openshell/sandbox:new"
+	undo, err := installer.StageRuntimeImages(context.Background(), target, runtimeStateForSettings(t, first))
+	if err != nil || undo == nil {
+		t.Fatalf("retry after crash: undo %t, err %v", undo != nil, err)
+	}
+	receipt, err := ta.loadReceipt()
+	if err != nil || receipt.ImageUpgradeFrom == nil || *receipt.ImageUpgradeFrom != (openshell.DockerImageSettings{}) {
+		t.Fatalf("retry lost original rollback point: %+v, %v", receipt, err)
+	}
+}
+
+func TestRuntimeStageKeepsCurrentSupervisorBin(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.example/openshell"
+	ta.gateway.state.ComputeDriver = openshell.DriverDocker
+	current := openshell.DockerImageSettings{SupervisorBin: "/new/supervisor"}
+	state := runtimeStateForSettings(t, current)
+	receipt, err := ta.loadReceipt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt.ImageSettingsBefore = &openshell.DockerImageSettings{SupervisorBin: "/old/supervisor"}
+	if err := ta.saveReceipt(receipt); err != nil {
+		t.Fatal(err)
+	}
+	installer := ta.defaultInstaller(nil).(*openshell.Installer)
+	target, err := openshell.ParseVersion("0.1.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installer.StageRuntimeImages(context.Background(), target, state); err != nil {
+		t.Fatal(err)
+	}
+	if len(ta.gateway.planned) != 1 || ta.gateway.planned[0].DockerImages.SupervisorBin != current.SupervisorBin {
+		t.Fatalf("stage changed supervisor_bin: %+v", ta.gateway.planned)
+	}
 }
 
 func TestChangedRuntimeStageRetryRestoresOriginalGatewayRefs(t *testing.T) {

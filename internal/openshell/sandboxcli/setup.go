@@ -105,6 +105,9 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 			if err != nil || !update {
 				return nil, err
 			}
+			// supervisor_bin is not part of the managed image settings that
+			// this stage writes; preserve its current gateway value.
+			desired.SupervisorBin = before.SupervisorBin
 			receipt, err := a.loadReceipt()
 			if err != nil {
 				return nil, err
@@ -146,11 +149,11 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 					return nil
 				}
 			}
-			if configured && !alreadyStaged && a.Cfg.OpenShell.Image.Supervisor != "" && desired.SupervisorImage == before.SupervisorImage {
+			if configured && !alreadyStaged && a.Cfg.OpenShell.Image.Supervisor != "" && desired.SupervisorImage == restoreFrom.SupervisorImage {
 				return nil, errors.New("the configured supervisor image is still the current gateway image; stage the target release and update openshell.image.supervisor before upgrading")
 			}
 			if configured && !alreadyStaged && before.SupervisorBin == "" && a.Cfg.OpenShell.Image.SandboxRuntime != "" &&
-				desired.SandboxRuntimeImage == before.SandboxRuntimeImage {
+				desired.SandboxRuntimeImage == restoreFrom.SandboxRuntimeImage {
 				return nil, errors.New("the configured sandbox runtime image is still the current gateway image; stage the target release and update openshell.image.sandbox_runtime before upgrading")
 			}
 			if configured {
