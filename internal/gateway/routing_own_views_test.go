@@ -206,6 +206,14 @@ func TestRoutingOwnRulesAndBudgetsListWhatAppliesToTheCaller(t *testing.T) {
 		cases[2].budgets = []string{"b-all", "b-eng1"}
 		cases[3].rules = []string{"codex-everyone"}
 		cases[3].budgets = []string{"b-all"}
+	} else {
+		// These hook-peer UID contexts are POSIX fixtures, not Windows pipe
+		// callers with a verified SID domain. On Windows their named user
+		// selectors still apply, but bare group selectors fail closed.
+		cases[0].rules = []string{"eng1-claude-fast", "codex-everyone"}
+		cases[0].budgets = []string{"b-all", "b-eng1"}
+		cases[1].rules = []string{"eng2-only", "codex-everyone"}
+		cases[1].budgets = []string{"b-all", "b-eng2"}
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
