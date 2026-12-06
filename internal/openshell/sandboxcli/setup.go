@@ -195,6 +195,30 @@ func configuredDockerImageSettings(cfg *config.Config, original openshell.Docker
 	return desired, true
 }
 
+// A supported but older gateway must keep its runtime refs until its CLI
+// upgrade stages the target release. Otherwise setup can put target IDs in
+// the old gateway, and the later upgrade cannot distinguish them from stale
+// refs that belonged to the old release.
+func refuseRuntimeRefsOnOlderGateway(cfg *config.Config, before, desired openshell.DockerImageSettings, installed string) error {
+	if cfg == nil ||
+		(cfg.OpenShell.Image.Supervisor == "" || before.SupervisorImage == desired.SupervisorImage) &&
+			(cfg.OpenShell.Image.SandboxRuntime == "" || before.SandboxRuntimeImage == desired.SandboxRuntimeImage) {
+		return nil
+	}
+	current, err := openshell.ParseVersion(installed)
+	if err != nil {
+		return errors.New("the installed OpenShell version could not be checked; keep the current gateway runtime images and rerun sandbox setup after checking the CLI")
+	}
+	target, err := openshell.ParseVersion(openshell.InstallerVersion)
+	if err != nil {
+		return fmt.Errorf("the supported OpenShell installer version is invalid: %w", err)
+	}
+	if current.Compare(target) < 0 {
+		return fmt.Errorf("OpenShell %s is still installed; run `%s setup --install-openshell` before applying new supervisor or sandbox runtime image refs", installed, CommandName)
+	}
+	return nil
+}
+
 func (a *App) upgradeDockerImageSettings(st *openshell.GatewayConfigState, release string) (openshell.DockerImageSettings, bool, bool, error) {
 	if st == nil {
 		return openshell.DockerImageSettings{}, false, false, errors.New("missing gateway configuration")
@@ -652,6 +676,11 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 	// and stage-images use. Keep OpenShell's version defaults when no image
 	// setting was given; a registry prefix needs the installed release tag.
 	im, imageConfigured := configuredDockerImageSettings(a.Cfg, imageOriginal, rep.CLIVersion)
+	if !microVM && imageConfigured {
+		if err := refuseRuntimeRefsOnOlderGateway(a.Cfg, imageBefore, im, rep.CLIVersion); err != nil {
+			return err
+		}
+	}
 	if !microVM && (imageConfigured || imageReceipt.ImageSettingsBefore != nil) {
 		changes.DockerImages = &im
 	}

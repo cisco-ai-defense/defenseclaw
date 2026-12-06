@@ -292,6 +292,27 @@ func TestUpgradeRetryRecognizesItsPreviouslyStagedRuntimeRefs(t *testing.T) {
 	}
 }
 
+func TestSetupKeepsOldGatewayRefsWhenUpgradeIsDeclined(t *testing.T) {
+	ta := setupApp(t, "", "", true)
+	useGateway(ta)
+	ta.HostDoctor = hostReport(func(r *openshell.DoctorReport) {
+		r.CLIVersion, r.GatewayVersion = "0.1.6", "0.1.6"
+		c := r.Get(openshell.CheckIDCLI)
+		c.Status, c.Detail = openshell.StatusWarn, "0.1.6 at /usr/bin/openshell; a newer release is available"
+		c.Fix = &openshell.Fix{Summary: "upgrade OpenShell", Command: "defenseclaw sandbox setup --install-openshell"}
+	})
+	ta.Cfg.OpenShell.Image.Supervisor = "sha256:" + strings.Repeat("a", 64)
+	ta.Cfg.OpenShell.Image.SandboxRuntime = "sha256:" + strings.Repeat("b", 64)
+	ta.Cfg.OpenShell.Image.PullPolicy = "never"
+	err := ta.Setup(context.Background(), SetupOptions{NonInteractive: true, SkipImages: true, NoWrappers: true})
+	if err == nil || !strings.Contains(err.Error(), "setup --install-openshell") {
+		t.Fatalf("old gateway accepted target release refs: %v\n%s", err, ta.output())
+	}
+	if len(ta.gateway.planned) != 0 || len(ta.gateway.written) != 0 || ta.gateway.applied != 0 {
+		t.Fatalf("old gateway was changed before upgrade: plans %d, writes %d, applies %d", len(ta.gateway.planned), len(ta.gateway.written), ta.gateway.applied)
+	}
+}
+
 func TestUpgradeUsesConfiguredRuntimeImageIDs(t *testing.T) {
 	ta := newTestApp(t, "")
 	ta.Cfg.OpenShell.Image.Supervisor = "sha256:" + strings.Repeat("a", 64)
