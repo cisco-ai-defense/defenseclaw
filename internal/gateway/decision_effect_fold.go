@@ -99,7 +99,9 @@ func redundantCredentialReadAfterCopy(findings []RuleFinding, effect RuleFinding
 	for _, prior := range findings {
 		if !prior.legacyCopySlot || prior.RuleID != effect.RuleID || prior.profile != effect.profile ||
 			prior.Proof.Kind != decide.KindRead || prior.Proof.Flow != decide.FlowCopied ||
-			prior.Proof.Set != effect.Proof.Set || prior.Proof.Target != effect.Proof.Target ||
+			prior.Proof.Set != effect.Proof.Set ||
+			prior.Proof.Certainty != decide.CertKnown || effect.Proof.Certainty != decide.CertKnown ||
+			!equivalentGitCopyTargets(prior.Proof.Target, effect.Proof.Target) ||
 			findingEnforcementRank(prior) < findingEnforcementRank(effect) {
 			continue
 		}
@@ -108,6 +110,14 @@ func redundantCredentialReadAfterCopy(findings []RuleFinding, effect RuleFinding
 		}
 	}
 	return false
+}
+
+// The own-home copy and other-home Git credential read rows have the same
+// CRITICAL alert/block cell in all five deployment tiers. Both are copies of
+// the same rule class, so either can carry that class's one emitted ID.
+func equivalentGitCopyTargets(a, b decide.TargetClass) bool {
+	return (a == decide.TargetCredential || a == decide.TargetOtherHomeCredential) &&
+		(b == decide.TargetCredential || b == decide.TargetOtherHomeCredential)
 }
 
 // redundantFetchedScriptFinding keeps the one legacy fetch-to-shell alert

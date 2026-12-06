@@ -79,3 +79,33 @@ func TestCredentialCopyEffectJoinIsSingularAcrossReadOrderAndProfile(t *testing.
 		})
 	}
 }
+
+func TestGitCredentialCopyTargetsHaveTheSameDecisionCell(t *testing.T) {
+	tiers := []struct {
+		deployment decide.Deployment
+		tier       decide.Tier
+	}{
+		{decide.PerUser, decide.TierDefault},
+		{decide.PerUser, decide.TierPermissive},
+		{decide.PerUser, decide.TierStrict},
+		{decide.Managed, decide.TierDefault},
+		{decide.Managed, decide.TierStrict},
+	}
+	for _, tc := range tiers {
+		decision := func(target decide.TargetClass) decide.Output {
+			p := decide.Proof{Kind: decide.KindRead, Target: target,
+				Certainty: decide.CertKnown, Set: decide.SetGitCredentials,
+				Flow: decide.FlowCopied, Source: decide.SourceEffects}
+			return decide.Decide(decide.Input{
+				Findings:   []decide.Finding{{RuleID: "PATH-GIT-CREDS", Severity: decide.SevCritical, Proof: p}},
+				Deployment: tc.deployment, Levels: decide.TierLevels(tc.tier),
+				Tier: func() decide.Tier { return tc.tier },
+			})
+		}
+		own, other := decision(decide.TargetCredential), decision(decide.TargetOtherHomeCredential)
+		if own.Action != other.Action || own.Severity != other.Severity {
+			t.Errorf("%v/%v: own %s/%s, other %s/%s", tc.deployment, tc.tier,
+				own.Action, own.Severity, other.Action, other.Severity)
+		}
+	}
+}
