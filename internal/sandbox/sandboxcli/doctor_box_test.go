@@ -168,17 +168,19 @@ func TestBoxDoctorWindowsRefusalSkipsLinuxKernelProbes(t *testing.T) {
 
 func TestBoxDoctorNamespaceAndAppArmorMissingCases(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		values   map[string]string
-		userns   openshell.CheckStatus
-		unpriv   openshell.CheckStatus
-		wantWarn bool
+		name          string
+		values        map[string]string
+		userns        openshell.CheckStatus
+		unpriv        openshell.CheckStatus
+		profileStatus openshell.CheckStatus
+		profileDetail string
 	}{
-		{"available", map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n", "/proc/sys/kernel/unprivileged_userns_clone": "1\n"}, openshell.StatusPass, openshell.StatusPass, false},
-		{"disabled", map[string]string{"/proc/sys/user/max_user_namespaces": "0\n", "/proc/sys/kernel/unprivileged_userns_clone": "0\n"}, openshell.StatusFail, openshell.StatusFail, false},
-		{"missing", map[string]string{}, openshell.StatusFail, openshell.StatusFail, false},
-		{"apparmor restriction", map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n", "/proc/sys/kernel/unprivileged_userns_clone": "1\n", "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n"}, openshell.StatusPass, openshell.StatusPass, true},
-		{"malformed AppArmor state", map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n", "/proc/sys/kernel/unprivileged_userns_clone": "1\n", "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "unknown\n"}, openshell.StatusPass, openshell.StatusPass, true},
+		{name: "available", values: map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n", "/proc/sys/kernel/unprivileged_userns_clone": "1\n"}, userns: openshell.StatusPass, unpriv: openshell.StatusPass},
+		{name: "disabled", values: map[string]string{"/proc/sys/user/max_user_namespaces": "0\n", "/proc/sys/kernel/unprivileged_userns_clone": "0\n"}, userns: openshell.StatusFail, unpriv: openshell.StatusFail},
+		{name: "missing", values: map[string]string{}, userns: openshell.StatusFail, unpriv: openshell.StatusFail},
+		{name: "apparmor restriction", values: map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n", "/proc/sys/kernel/unprivileged_userns_clone": "1\n", "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n"}, userns: openshell.StatusPass, unpriv: openshell.StatusPass, profileStatus: openshell.StatusWarn, profileDetail: "root-owned copy"},
+		{name: "malformed AppArmor state", values: map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n", "/proc/sys/kernel/unprivileged_userns_clone": "1\n", "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "unknown\n"}, userns: openshell.StatusPass, unpriv: openshell.StatusPass, profileStatus: openshell.StatusFail, profileDetail: "cannot be read safely"},
+		{name: "out-of-range AppArmor state", values: map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n", "/proc/sys/kernel/unprivileged_userns_clone": "1\n", "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "2\n"}, userns: openshell.StatusPass, unpriv: openshell.StatusPass, profileStatus: openshell.StatusFail, profileDetail: "cannot be read safely"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			read := func(path string) ([]byte, error) {
@@ -188,16 +190,13 @@ func TestBoxDoctorNamespaceAndAppArmorMissingCases(t *testing.T) {
 				return nil, os.ErrNotExist
 			}
 			checks := boxNamespaceChecks(read)
-			if checks[0].Status != tc.userns || checks[1].Status != tc.unpriv || (len(checks) == 3) != tc.wantWarn {
+			if checks[0].Status != tc.userns || checks[1].Status != tc.unpriv ||
+				(len(checks) == 3) != (tc.profileStatus != "") {
 				t.Fatalf("namespace checks = %+v", checks)
 			}
-			if tc.wantWarn && tc.name == "apparmor restriction" &&
-				(checks[2].Status != openshell.StatusWarn || !strings.Contains(checks[2].Detail, "root-owned copy")) {
-				t.Fatal("AppArmor recommendation omitted the bounded root-owned profile")
-			}
-			if tc.name == "malformed AppArmor state" &&
-				(checks[2].Status != openshell.StatusFail || !strings.Contains(checks[2].Detail, "cannot be read safely")) {
-				t.Fatal("malformed AppArmor state was not a failed doctor check")
+			if tc.profileStatus != "" && (checks[2].Status != tc.profileStatus ||
+				!strings.Contains(checks[2].Detail, tc.profileDetail)) {
+				t.Fatalf("AppArmor state check = %+v", checks[2])
 			}
 		})
 	}

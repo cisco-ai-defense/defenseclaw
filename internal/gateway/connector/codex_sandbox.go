@@ -333,7 +333,7 @@ func verifyCodexSandboxPolicy(requirements, managedConfig []byte, rt resolvedSan
 	if err := layout.verify(cfg); err != nil {
 		return fmt.Errorf("verify Codex sandbox requirements: %w", err)
 	}
-	if environment == "box" {
+	if rt.ingress.Runtime == sandboxruntime.Box {
 		servers, ok := cfg["mcp_servers"].(map[string]interface{})
 		if !ok || len(servers) != 0 {
 			return fmt.Errorf("verify Codex sandbox requirements: Box MCP allowlist is not closed")

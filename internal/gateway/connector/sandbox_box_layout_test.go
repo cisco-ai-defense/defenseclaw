@@ -154,6 +154,17 @@ func TestBoxCodexRequirementsRejectUnrestrictedMCP(t *testing.T) {
 	}
 	requirements := sandboxFile(t, artifacts, CodexSandboxRequirementsPath).Data
 	managed := sandboxFile(t, artifacts, CodexSandboxManagedConfigPath).Data
+	var roundTrip map[string]interface{}
+	if err := toml.Unmarshal(requirements, &roundTrip); err != nil {
+		t.Fatal(err)
+	}
+	unchanged, err := toml.Marshal(roundTrip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyCodexSandboxPolicy(unchanged, managed, rt, sandboxruntime.Box); err != nil {
+		t.Fatalf("an unchanged round trip lost the Box requirements contract: %v", err)
+	}
 	for _, tc := range []struct {
 		name string
 		mcp  interface{}
@@ -175,8 +186,9 @@ func TestBoxCodexRequirementsRejectUnrestrictedMCP(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := verifyCodexSandboxPolicy(changed, managed, rt, "box"); err == nil {
-				t.Fatal("Box accepted requirements without a closed MCP allowlist")
+			if err := verifyCodexSandboxPolicy(changed, managed, rt, sandboxruntime.Box); err == nil ||
+				!strings.Contains(err.Error(), "Box MCP allowlist is not closed") {
+				t.Fatalf("Box did not refuse the changed MCP allowlist: %v", err)
 			}
 		})
 	}
