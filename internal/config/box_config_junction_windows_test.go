@@ -62,7 +62,7 @@ func TestBoxDataRootSubstCannotHideBinaryOverlap(t *testing.T) {
 	if err := check(dataRoot, boxDrive+`\`); err == nil || !strings.Contains(err.Error(), "overlap the Box binary directory") {
 		t.Fatalf("Box binary overlap through state drive = %v", err)
 	}
-	child := testenv.PrivateSubdir(t, boxBin, "child")
+	testenv.PrivateSubdir(t, boxBin, "child")
 	if err := check(dataRoot, boxDrive+`\child`); err == nil || !strings.Contains(err.Error(), "overlap the Box binary directory") {
 		t.Fatalf("Box binary overlap through state drive descendant = %v", err)
 	}
