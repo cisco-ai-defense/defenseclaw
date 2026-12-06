@@ -781,3 +781,15 @@ def test_defenseclaw_folder_rule_names_the_accounts_it_holds_for() -> None:
     assert "reports no `guardian_target_user_path`" in machine_text
     assert "`agent_install_scan_incomplete`" in machine_text
     assert "`enterprise hooks status`" in machine_text
+
+
+def test_sandbox_cli_backend_reference_names_every_accepted_box_option() -> None:
+    """Every generated backend flag row must name the Box Preview backend."""
+    from defenseclaw import sandbox_backends
+
+    assert sandbox_backends.lookup(sandbox_backends.BOX) is not None
+    page = (DOCS / "reference/sandbox-cli.mdx").read_text(encoding="utf-8")
+    rows = [line for line in page.splitlines() if line.startswith("| `--backend` |")]
+    assert len(rows) >= 8, "generated sandbox CLI backend options disappeared"
+    for row in rows:
+        assert "openshell or box" in row, row
