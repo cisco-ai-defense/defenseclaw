@@ -91,6 +91,10 @@ type RuleFinding struct {
 	// read. A content search or copy of the same path keeps its catalog
 	// grade when simple-command findings join a wrapped call.
 	directLocalReadGrade bool
+	// legacyCopySlot marks an enforcing credential-copy proof that took its
+	// weaker catalog reading's rule slot. A later twin reading must see that
+	// slot as held, or it can replace the stronger copy proof.
+	legacyCopySlot bool
 	// proof is private, value-free enforcement provenance. It is intentionally
 	// absent from the public JSON contract: callers may emit the finding, but
 	// only the in-process trusted-action boundary may use the proof to decide

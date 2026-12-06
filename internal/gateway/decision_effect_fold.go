@@ -40,6 +40,8 @@ func joinEffectFindings(findings, effect []RuleFinding) []RuleFinding {
 			// Keep the released public description while the stronger copy
 			// proof decides the one rule's action.
 			merged.Title, merged.Evidence, merged.Tags = legacy.Title, legacy.Evidence, legacy.Tags
+			merged.LineNumber, merged.ToolCapabilityClass = legacy.LineNumber, legacy.ToolCapabilityClass
+			merged.legacyCopySlot = true
 			if legacy.Confidence > merged.Confidence {
 				merged.Confidence = legacy.Confidence
 			}
@@ -301,6 +303,9 @@ func readingRuleSlot(findings []RuleFinding, ruleID string) (index int, held boo
 	for i, f := range findings {
 		if f.RuleID != ruleID {
 			continue
+		}
+		if f.legacyCopySlot {
+			return -1, true
 		}
 		if !isEffectFinding(f) {
 			return -1, true
