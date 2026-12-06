@@ -138,23 +138,27 @@ func (a *App) StageImages(ctx context.Context, dir string) error {
 	} else if a.Gateway != nil {
 		if st, err := a.Gateway.State(); err == nil {
 			im := st.DockerImageSettings()
-			if im.ImagePullPolicy != "" {
+			if im.ImagePullPolicy != "" && (cfg == nil || cfg.OpenShell.Image.PullPolicy == "") {
 				policy = im.ImagePullPolicy
 			}
-			if im.ImagePullPolicy == "always" {
-				return errors.New("stage-images: gateway image_pull_policy always would fetch locally built sandbox overlays; use if_not_present or never")
-			}
-			if im.DefaultImage != "" {
+			// Configuration can name the next release before the running gateway
+			// changes. Use current gateway refs only where no target ref or
+			// registry prefix has been configured.
+			preferConfigured := cfg != nil && cfg.OpenShell.Image.RegistryPrefix != ""
+			if im.DefaultImage != "" && !preferConfigured && (cfg == nil || cfg.OpenShell.Image.Base == "") {
 				base = im.DefaultImage
 			}
-			if im.SupervisorImage != "" {
+			if im.SupervisorImage != "" && !preferConfigured && (cfg == nil || cfg.OpenShell.Image.Supervisor == "") {
 				supervisor = im.SupervisorImage
 			}
-			if im.SandboxRuntimeImage != "" {
+			if im.SandboxRuntimeImage != "" && !preferConfigured && (cfg == nil || cfg.OpenShell.Image.SandboxRuntime == "") {
 				sandbox = im.SandboxRuntimeImage
 			}
 			runtimeImage = im.SupervisorBin == ""
 		}
+	}
+	if !managed && policy == "always" {
+		return errors.New("stage-images: image_pull_policy always would fetch locally built sandbox overlays; use if_not_present or never")
 	}
 	if policy == "never" {
 		refs := []string{base, supervisor}

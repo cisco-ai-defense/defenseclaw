@@ -142,6 +142,46 @@ func TestOfflineRuntimeDefaultsFollowGatewayRelease(t *testing.T) {
 	}
 }
 
+func TestStageImagesUsesConfiguredTargetRefsBeforeCurrentGatewayRefs(t *testing.T) {
+	for _, tc := range []struct {
+		name, gatewayPolicy string
+		registryPrefix      bool
+	}{
+		{name: "explicit refs", gatewayPolicy: "never"},
+		{name: "configured policy", gatewayPolicy: "always"},
+		{name: "registry prefix", gatewayPolicy: "never", registryPrefix: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ta := newTestApp(t, "")
+			if tc.registryPrefix {
+				ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.internal/openshell"
+				ta.Cfg.OpenShell.Image.PullPolicy = "if_not_present"
+			} else {
+				ta.Cfg.OpenShell.Image.Base = "sha256:" + strings.Repeat("a", 64)
+				ta.Cfg.OpenShell.Image.Supervisor = "sha256:" + strings.Repeat("b", 64)
+				ta.Cfg.OpenShell.Image.SandboxRuntime = "sha256:" + strings.Repeat("c", 64)
+				ta.Cfg.OpenShell.Image.PullPolicy = "never"
+			}
+			dir := t.TempDir()
+			toml := "[openshell.gateway]\ncompute_driver = \"docker\"\n[openshell.drivers.docker]\n" +
+				"default_image = \"old/base:0.1.6\"\nsupervisor_image = \"old/supervisor:0.1.6\"\n" +
+				"sandbox_runtime_image = \"old/sandbox:0.1.6\"\nimage_pull_policy = \"" + tc.gatewayPolicy + "\"\n"
+			if err := os.WriteFile(filepath.Join(dir, "gateway.toml"), []byte(toml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			state, err := (&openshell.GatewayConfigurator{Dir: dir, GOOS: "linux"}).Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ta.gateway.state = *state
+			err = ta.StageImages(context.Background(), t.TempDir())
+			if err == nil || !strings.Contains(err.Error(), "base.tar") {
+				t.Fatalf("staging used the old gateway refs or policy: %v", err)
+			}
+		})
+	}
+}
+
 func TestOfflineRuntimePrereleaseTagsMatchGateway(t *testing.T) {
 	_, supervisor, sandbox := configuredImageRefsForRelease(nil, "0.1.9-pre.1")
 	if supervisor != "ghcr.io/nvidia/openshell/supervisor:0.1.9-pre.1" || sandbox != "ghcr.io/nvidia/openshell/sandbox:0.1.9-pre.1" {

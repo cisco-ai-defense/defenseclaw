@@ -110,6 +110,16 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 				return nil, err
 			}
 			alreadyStaged := before == desired && receipt.ImageUpgradeTarget == release.String() && receipt.ImageUpgradeRefs != nil && *receipt.ImageUpgradeRefs == desired
+			restoreFrom := before
+			if receipt.ImageUpgradeTarget != "" && receipt.ImageUpgradeRefs != nil && *receipt.ImageUpgradeRefs == before {
+				if receipt.ImageUpgradeFrom == nil {
+					return nil, errors.New("the previous gateway image refs were not saved; inspect the OpenShell gateway configuration before retrying the upgrade")
+				}
+				// A crashed first attempt may have left target refs in the old
+				// gateway. Re-staging different refs must still restore its
+				// original state if this attempt fails.
+				restoreFrom = *receipt.ImageUpgradeFrom
+			}
 			undoFor := func(previous openshell.DockerImageSettings) func(context.Context) error {
 				return func(undoCtx context.Context) error {
 					plan, err := a.Gateway.Plan(undoCtx, openshell.GatewayChanges{DockerImages: &previous})
@@ -130,9 +140,6 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 					return nil
 				}
 			}
-			if alreadyStaged && receipt.ImageUpgradeFrom == nil {
-				return nil, errors.New("the previous gateway image refs were not saved; inspect the OpenShell gateway configuration before retrying the upgrade")
-			}
 			if configured && !alreadyStaged && a.Cfg.OpenShell.Image.Supervisor != "" && desired.SupervisorImage == before.SupervisorImage {
 				return nil, errors.New("the configured supervisor image is still the current gateway image; stage the target release and update openshell.image.supervisor before upgrading")
 			}
@@ -147,7 +154,7 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 			}
 			if desired == before {
 				if alreadyStaged {
-					return undoFor(*receipt.ImageUpgradeFrom), nil
+					return undoFor(restoreFrom), nil
 				}
 				return nil, nil
 			}
@@ -158,14 +165,14 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 			if plan.Empty() {
 				return nil, nil
 			}
-			undo := undoFor(before)
+			undo := undoFor(restoreFrom)
 			receipt, err = a.loadReceipt()
 			if err != nil {
 				return nil, fmt.Errorf("read the gateway image receipt before staging: %w", err)
 			}
 			receipt.ImageUpgradeTarget = release.String()
 			receipt.ImageUpgradeRefs = &desired
-			receipt.ImageUpgradeFrom = &before
+			receipt.ImageUpgradeFrom = &restoreFrom
 			if err := a.saveReceipt(receipt); err != nil {
 				return nil, fmt.Errorf("record the target gateway image refs before staging: %w", err)
 			}
