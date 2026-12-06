@@ -59,6 +59,9 @@ const (
 	// ReasonBackendNotSetUp: this build has the backend, but this computer
 	// has not set it up.
 	ReasonBackendNotSetUp = "backend_not_set_up"
+	// ReasonBackendCapability: the selected backend is set up, but this
+	// command is outside its available capabilities.
+	ReasonBackendCapability = "backend_capability"
 )
 
 // backendLabel names a backend in a message: the table's display name (with
@@ -98,6 +101,15 @@ func (r *BackendRefusal) Error() string {
 // APIError is the refusal as the daemon answers it.
 func (r *BackendRefusal) APIError() *Error {
 	return &Error{Code: CodeBackendUnsupported, Message: r.Error()}
+}
+
+// BoxExecRefusal names the Preview limit for separate commands in a Box.
+func BoxExecRefusal() *BackendRefusal {
+	return &BackendRefusal{
+		Code: ReasonBackendCapability, What: "sandbox exec", Backend: sandboxbackend.Box,
+		Why: "separate commands are not available for a running Box in this Preview release",
+		Fix: "Use the initial Box session, or use an OpenShell sandbox for separate commands.",
+	}
 }
 
 // SetUpBackends lists the backends whose runtimes this daemon has registered.

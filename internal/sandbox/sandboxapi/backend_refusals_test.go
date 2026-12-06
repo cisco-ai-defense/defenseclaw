@@ -49,8 +49,9 @@ func TestBackendRefusalsGolden(t *testing.T) {
 		{"known backend, nothing set up", CheckBackend("openshell", nil, false, "")},
 		{"managed, not set up", CheckBackend("openshell", []string{"elsewhere"}, true, "it-security@example.com")},
 		{"managed, not set up, no contact", CheckBackend("openshell", []string{"elsewhere"}, true, "")},
-		{"capability (step 6 form)", &BackendRefusal{Code: "backend_capability", What: "--memory", Backend: "openshell",
+		{"capability (step 6 form)", &BackendRefusal{Code: ReasonBackendCapability, What: "--memory", Backend: "openshell",
 			Why: "it sets no memory limit.", Fix: "Leave --memory out."}},
+		{"box separate command", BoxExecRefusal()},
 	}
 	box := func(what, why, fix string) *BackendRefusal {
 		return &BackendRefusal{Code: ReasonBackendNotSetUp, Backend: sandboxbackend.Box,

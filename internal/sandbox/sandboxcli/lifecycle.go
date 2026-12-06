@@ -831,6 +831,9 @@ func (a *App) Exec(ctx context.Context, o ExecOptions) error {
 	if err != nil {
 		return apiError(err)
 	}
+	if sb.Backend == sandboxbackend.Box {
+		return sandboxapi.BoxExecRefusal()
+	}
 	if sb.Phase == "ready" && sb.OldSupervisor {
 		return oldSupervisorRefusal(sb)
 	}

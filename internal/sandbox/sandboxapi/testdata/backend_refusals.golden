@@ -21,6 +21,9 @@ Need an exception? Contact your IT help desk   (reason: sandbox.backend_not_set_
 == capability (step 6 form)
 sandbox: --memory is not available with OpenShell: it sets no memory limit.
 Leave --memory out.   (reason: sandbox.backend_capability)
+== box separate command
+sandbox: sandbox exec is not available with Strands Box (preview): separate commands are not available for a running Box in this Preview release.
+Use the initial Box session, or use an OpenShell sandbox for separate commands.   (reason: sandbox.backend_capability)
 == box Team ID pin
 sandbox: this download is not available with Strands Box (preview): its Team ID pin check failed for box.
 Nothing was installed; use `--backend openshell`.   (reason: sandbox.backend_not_set_up)
