@@ -183,6 +183,47 @@ func TestRejectReparseChainChecksRootDownAndStopsAtFirstBarrier(t *testing.T) {
 	}
 }
 
+func TestRejectNameSurrogateChainKeepsBenignReparsePoints(t *testing.T) {
+	root := t.TempDir()
+	placeholder := filepath.Join(root, "placeholder")
+	leaf := filepath.Join(placeholder, "child")
+	oldAttributes := windowsPathAttributes
+	oldSurrogate := windowsPathNameSurrogate
+	t.Cleanup(func() {
+		windowsPathAttributes = oldAttributes
+		windowsPathNameSurrogate = oldSurrogate
+	})
+	windowsPathAttributes = func(path string) (uint32, error) {
+		if path == placeholder {
+			return windows.FILE_ATTRIBUTE_REPARSE_POINT, nil
+		}
+		return 0, nil
+	}
+	for _, tc := range []struct {
+		name      string
+		surrogate bool
+		readErr   error
+		wantErr   bool
+	}{
+		{name: "cloud placeholder"},
+		{name: "junction", surrogate: true, wantErr: true},
+		{name: "unreadable tag", readErr: windows.ERROR_ACCESS_DENIED, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			windowsPathNameSurrogate = func(path string) (bool, error) {
+				if path != placeholder {
+					t.Fatalf("tag read at %q, want %q", path, placeholder)
+				}
+				return tc.surrogate, tc.readErr
+			}
+			err := RejectNameSurrogateChain(leaf)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("name surrogate result = %v, want error %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestRejectReparseChainRejectsSymlinkPaths(t *testing.T) {
 	t.Run("leaf file", func(t *testing.T) {
 		root := t.TempDir()
