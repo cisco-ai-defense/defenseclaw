@@ -20,18 +20,30 @@ import (
 
 func TestBoxLaunchRefusesUnknownAppArmorStateBeforePaths(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		read func(string) ([]byte, error)
+		name    string
+		read    func(string) ([]byte, error)
+		wantErr string
 	}{
-		{name: "malformed", read: func(string) ([]byte, error) { return []byte("unknown\n"), nil }},
-		{name: "unreadable", read: func(string) ([]byte, error) { return nil, os.ErrPermission }},
+		{name: "malformed", read: func(string) ([]byte, error) { return []byte("unknown\n"), nil }, wantErr: "AppArmor user namespace restriction cannot be read safely"},
+		{name: "unreadable", read: func(string) ([]byte, error) { return nil, os.ErrPermission }, wantErr: "AppArmor user namespace restriction cannot be read safely"},
+		{name: "absent", read: func(string) ([]byte, error) { return nil, os.ErrNotExist }, wantErr: "a private launch directory is unavailable"},
+		{name: "off", read: func(string) ([]byte, error) { return []byte("0\n"), nil }, wantErr: "a private launch directory is unavailable"},
+		{name: "on", read: func(string) ([]byte, error) { return []byte("1\n"), nil }, wantErr: "a private launch directory is unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := testRecord("alpha", "bx-000000000019")
-			r := &Runtime{runtimeCore: runtimeCore{records: map[string]*record{rec.Name: rec}}, appArmorRead: tc.read}
+			readCalled := false
+			r := &Runtime{
+				runtimeCore: runtimeCore{records: map[string]*record{rec.Name: rec},
+					store: newRecordStore(filepath.Join(t.TempDir(), "missing"))},
+				appArmorRead: func(path string) ([]byte, error) {
+					readCalled = true
+					return tc.read(path)
+				},
+			}
 			err := r.startPreparedBox(t.Context(), rec)
-			if err == nil || !strings.Contains(err.Error(), "AppArmor user namespace restriction cannot be read safely") {
-				t.Fatalf("launch did not refuse the unknown state before reading launch paths: %v", err)
+			if !readCalled || err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("launch preflight did not reach the expected boundary: read=%v err=%v want=%q", readCalled, err, tc.wantErr)
 			}
 		})
 	}
