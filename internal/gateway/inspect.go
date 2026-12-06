@@ -1900,6 +1900,9 @@ type codeGuardPatchFile struct {
 	armorHint           bool
 	anchorArmor         bool
 	existingFile        bool
+	oldLines, newLines  []string
+	changeContext       string
+	endOfFile           bool
 }
 
 // codeGuardPatchFiles reads the files of every apply_patch envelope in text

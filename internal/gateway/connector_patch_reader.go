@@ -133,13 +133,17 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 			}
 			var old, next []string
 			chunks, populated, afterEOF := 0, false, false
-			chunkArmor, chunkAnchorArmor := false, false
+			chunkArmor, chunkAnchorArmor, chunkEOF := false, false, false
+			chunkContext := ""
 			flushChunk := func() {
 				result.files = append(result.files, codeGuardPatchFile{path: target, sourcePath: sourcePath, section: section, moved: moved,
 					oldContent: strings.Join(old, "\n"), content: strings.Join(next, "\n"),
+					oldLines: append([]string(nil), old...), newLines: append([]string(nil), next...),
+					changeContext: chunkContext, endOfFile: chunkEOF,
 					armorHint: chunkArmor, anchorArmor: chunkAnchorArmor, existingFile: true})
 				old, next = nil, nil
-				chunkArmor, chunkAnchorArmor = false, false
+				chunkArmor, chunkAnchorArmor, chunkEOF = false, false, false
+				chunkContext = ""
 			}
 			for i < end {
 				line := lines[i]
@@ -163,6 +167,7 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 					}
 					if chunks > 0 {
 						afterEOF = true
+						chunkEOF = true
 					}
 					i++
 					continue
@@ -181,6 +186,9 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 					populated = false
 					chunkAnchorArmor = connectorPatchArmorLine(strings.TrimPrefix(trimEnd, "@@"))
 					chunkArmor = chunkAnchorArmor
+					if strings.HasPrefix(trimEnd, "@@ ") {
+						chunkContext = strings.TrimPrefix(trimEnd, "@@ ")
+					}
 					out = append(out, trimEnd)
 					i++
 					continue

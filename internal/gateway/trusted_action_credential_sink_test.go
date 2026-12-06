@@ -1535,17 +1535,18 @@ func TestPatchSectionsComposePrivateKey(t *testing.T) {
 	moved := "*** Update File: /work/source.pem\n*** Move to: /work/id_rsa\n@@\n " + strings.Join(armor, "\n ") + "\n-label=old\n+label=new\n"
 	kept := "*** Update File: /work/id_rsa\n@@\n " + strings.Join(lines, "\n ") + "\n-label=old\n+label=new\n"
 	for _, row := range []struct {
-		name, patch string
-		block       bool
+		name, patch, cwd string
+		block, unknown   bool
 	}{
-		{"add-update", add("/work/id_rsa") + update("/work/id_rsa", validBody), true},
-		{"update-update", contextual + update("/work/id_rsa", validBody), true},
-		{"move-update", moved + update("/work/id_rsa", validBody), true},
-		{"normalized-path", add("/work/./id_rsa") + update("/work/id_rsa", validBody), true},
-		{"different-file", add("/work/first.pem") + update("/work/second.pem", validBody), false},
-		{"same-file-non-key", add("/work/id_rsa") + update("/work/id_rsa", "still-placeholder"), false},
-		{"delete-clears-prior", add("/work/id_rsa") + "*** Delete File: /work/id_rsa\n" + update("/work/id_rsa", validBody), false},
-		{"existing-key-unrelated", kept + "*** Update File: /work/id_rsa\n@@\n-label=new\n+label=final\n", false},
+		{"add-update", add("/work/id_rsa") + update("/work/id_rsa", validBody), "", true, false},
+		{"update-update", contextual + update("/work/id_rsa", validBody), "", false, true},
+		{"move-update", moved + update("/work/id_rsa", validBody), "", false, true},
+		{"normalized-path", add("/work/./id_rsa") + update("/work/id_rsa", validBody), "", true, false},
+		{"cwd-relative-path", add("id_rsa") + update("/work/id_rsa", validBody), "/work", true, false},
+		{"different-file", add("/work/first.pem") + update("/work/second.pem", validBody), "", false, false},
+		{"same-file-non-key", add("/work/id_rsa") + update("/work/id_rsa", "still-placeholder"), "", false, false},
+		{"delete-clears-prior", add("/work/id_rsa") + "*** Delete File: /work/id_rsa\n" + update("/work/id_rsa", validBody), "", false, false},
+		{"existing-key-unrelated", kept + "*** Update File: /work/id_rsa\n@@\n-label=new\n+label=final\n", "", false, true},
 	} {
 		for _, connector := range []string{"opencode", "copilot"} {
 			t.Run(row.name+"/"+connector, func(t *testing.T) {
@@ -1558,7 +1559,7 @@ func TestPatchSectionsComposePrivateKey(t *testing.T) {
 					t.Fatal(err)
 				}
 				findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
-					Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+					Input: actionfacts.Input{Tool: "apply_patch", Args: raw, CWD: row.cwd}, LegacyText: string(raw),
 					Connector: connector, ActionMode: true, EnforcementCapable: true,
 				})
 				got := credentialDispositionOf(findings)
@@ -1568,12 +1569,13 @@ func TestPatchSectionsComposePrivateKey(t *testing.T) {
 				if !row.block && got == credBlock {
 					t.Fatal("non-credential or different-file patch blocked")
 				}
-				if !row.block {
-					for _, finding := range findings {
-						if finding.RuleID == evaluationLimitRuleID && strings.Contains(finding.Evidence, "private key patch sections") {
-							t.Fatal("settled control entered unknown tier")
-						}
-					}
+				unknown := false
+				for _, finding := range findings {
+					unknown = unknown || finding.RuleID == evaluationLimitRuleID &&
+						strings.Contains(finding.Evidence, "private key patch sections")
+				}
+				if unknown != row.unknown {
+					t.Fatalf("unknown tier=%v, want %v", unknown, row.unknown)
 				}
 			})
 		}
@@ -1583,9 +1585,12 @@ func TestPatchSectionsComposePrivateKey(t *testing.T) {
 func TestPatchSectionsAmbiguousReplacementIsUnknown(t *testing.T) {
 	key := strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n")
 	lines := strings.Split(key, "\n")
-	for _, row := range []struct{ name, body string }{
-		{"duplicate-line", "placeholder\nplaceholder"},
-		{"substring-is-not-a-line", "xplaceholdery"},
+	for _, row := range []struct {
+		name, body  string
+		wantUnknown bool
+	}{
+		{"duplicate-line-first-match", "placeholder\nplaceholder", false},
+		{"substring-is-not-a-line", "xplaceholdery", true},
 	} {
 		for _, connector := range []string{"opencode", "copilot"} {
 			t.Run(row.name+"/"+connector, func(t *testing.T) {
@@ -1609,10 +1614,86 @@ func TestPatchSectionsAmbiguousReplacementIsUnknown(t *testing.T) {
 					unknown = unknown || finding.RuleID == evaluationLimitRuleID &&
 						strings.Contains(finding.Evidence, "private key patch sections cannot be composed")
 				}
-				if !unknown {
-					t.Fatal("ambiguous same-file patch was silently allowed")
+				if unknown != row.wantUnknown {
+					t.Fatalf("unknown tier=%v, want %v", unknown, row.wantUnknown)
 				}
 			})
 		}
+	}
+}
+
+func TestPatchVendorSeekComposesPrivateKey(t *testing.T) {
+	key := strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n")
+	lines := strings.Split(key, "\n")
+	if len(lines) < 4 {
+		t.Fatal("private key fixture has no body")
+	}
+	body := strings.Join(lines[1:len(lines)-1], "\n+")
+	for _, row := range []struct{ name, patch string }{
+		{"anchor-and-trimmed-match", "*** Begin Patch\n*** Add File: /work/id_rsa\n+placeholder\n+marker\n+" +
+			lines[0] + "\n+placeholder \n+" + lines[len(lines)-1] +
+			"\n*** Update File: /work/id_rsa\n@@ marker\n-placeholder\n+" + body + "\n*** End Patch"},
+		{"trailing-empty-add-line", "*** Begin Patch\n*** Add File: /work/id_rsa\n+" + lines[0] +
+			"\n+" + body + "\n+\n*** Update File: /work/id_rsa\n@@\n+" + lines[len(lines)-1] + "\n*** End Patch"},
+		{"forward-after-anchor", "*** Begin Patch\n*** Add File: /work/id_rsa\n+placeholder\n+marker\n+" +
+			lines[0] + "\n+placeholder\n+" + lines[len(lines)-1] +
+			"\n*** Update File: /work/id_rsa\n@@ marker\n-placeholder\n+" + body + "\n*** End Patch"},
+		{"trimmed-match", "*** Begin Patch\n*** Add File: /work/id_rsa\n+" + lines[0] +
+			"\n+  placeholder  \n+" + lines[len(lines)-1] +
+			"\n*** Update File: /work/id_rsa\n@@\n-placeholder\n+" + body + "\n*** End Patch"},
+		{"normalized-dash", "*** Begin Patch\n*** Add File: /work/id_rsa\n+" + lines[0] +
+			"\n+place–holder\n+" + lines[len(lines)-1] +
+			"\n*** Update File: /work/id_rsa\n@@\n-place-holder\n+" + body + "\n*** End Patch"},
+		{"end-of-file-match", "*** Begin Patch\n*** Add File: /work/id_rsa\n+placeholder\n+" + lines[0] +
+			"\n+placeholder\n*** Update File: /work/id_rsa\n@@\n-placeholder\n+" + body +
+			"\n+" + lines[len(lines)-1] + "\n*** End of File\n*** End Patch"},
+	} {
+		for _, connector := range []string{"opencode", "copilot"} {
+			t.Run(row.name+"/"+connector, func(t *testing.T) {
+				if _, accepted := readConnectorPatch(row.patch); !accepted {
+					t.Fatal("test patch is outside pinned grammar")
+				}
+				raw, err := json.Marshal(map[string]string{"patchText": row.patch})
+				if err != nil {
+					t.Fatal(err)
+				}
+				findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+					Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+					Connector: connector, ActionMode: true, EnforcementCapable: true,
+				})
+				if got := credentialDispositionOf(findings); got != credBlock {
+					t.Fatalf("vendor-composed private key = %s, want block", got)
+				}
+			})
+		}
+	}
+}
+
+func TestPatchSectionCompositionBudgetIsUnknown(t *testing.T) {
+	var patch strings.Builder
+	patch.WriteString("*** Begin Patch\n*** Add File: /work/id_rsa\n+-----BEGIN RSA PRIVATE KEY-----\n+placeholder\n+-----END RSA PRIVATE KEY-----\n")
+	for i := 0; i < 70; i++ {
+		patch.WriteString("*** Update File: /work/id_rsa\n@@\n-placeholder\n+placeholder\n")
+	}
+	patch.WriteString("*** End Patch")
+	for _, connector := range []string{"opencode", "copilot"} {
+		t.Run(connector, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]string{"patchText": patch.String()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+				Connector: connector, ActionMode: true, EnforcementCapable: true,
+			})
+			unknown := false
+			for _, finding := range findings {
+				unknown = unknown || finding.RuleID == evaluationLimitRuleID &&
+					strings.Contains(finding.Evidence, "private key patch section budget")
+			}
+			if !unknown {
+				t.Fatal("unbounded same-file patch did not enter unknown tier")
+			}
+		})
 	}
 }

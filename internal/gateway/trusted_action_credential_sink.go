@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -166,10 +167,9 @@ func withTrustedConnectorPatchReading(ctx context.Context, request trustedAction
 				if file.deleted || trustedActionFixtureTarget(file.path) {
 					continue
 				}
-				if section.uncertain {
+				if section.reason != "" {
 					findings = withUnknownFinding(findings, unknownReasonFinding(
-						"Patch write content unread", "private key patch sections cannot be composed", request.EnforcementCapable))
-					continue
+						"Patch write content unread", section.reason, request.EnforcementCapable))
 				}
 				if content == "" ||
 					(!file.armorHint && !trustedPatchValidPrivateKey(content)) {
@@ -268,13 +268,11 @@ func trustedPatchUnmatchedArmor(content string) bool {
 type trustedPatchSectionFile struct {
 	file      codeGuardPatchFile
 	old, next string
-	uncertain bool
+	reason    string
 }
 
 type trustedPatchKnownSpan struct {
 	content string
-	armor   bool
-	full    bool
 	known   bool
 }
 
@@ -295,6 +293,9 @@ func trustedPatchComposeSections(files []codeGuardPatchFile, cwd string) []trust
 		resolved[i] = trustedPatchSectionFile{file: file, old: file.oldContent, next: file.content}
 	}
 	spans := make(map[string]trustedPatchKnownSpan)
+	const maxComposedSections = 64
+	const maxComposedBytes = 256 << 10
+	work, composedSections := 1<<16, 0
 	for i := 0; i < len(resolved); {
 		end := i + 1
 		for end < len(resolved) && resolved[end].file.section == resolved[i].file.section {
@@ -317,31 +318,42 @@ func trustedPatchComposeSections(files []codeGuardPatchFile, cwd string) []trust
 		case first.deleted:
 			delete(spans, target)
 		case !first.existingFile:
-			spans[target] = trustedPatchKnownSpan{content: resolved[i].next, armor: armor, full: true, known: true}
-		case hadPrior:
-			content, ok := prior.content, prior.known && end-i <= 16
-			for j := i; ok && j < end; j++ {
-				content, ok = trustedPatchReplaceKnown(content, prior.full, resolved[j].old,
-					resolved[j].next, resolved[j].file.anchorArmor)
-			}
-			if ok {
-				if prior.armor || armor {
-					resolved[end-1].old, resolved[end-1].next = prior.content, content
-				}
-				spans[target] = trustedPatchKnownSpan{content: content, armor: connectorPatchArmorLine(content),
-					full: prior.full, known: true}
-			} else if prior.armor || armor {
-				resolved[end-1].uncertain = true
-				spans[target] = trustedPatchKnownSpan{armor: true}
+			if armor {
+				content := trustedPatchVendorAddContent(resolved[i].next)
+				spans[target] = trustedPatchKnownSpan{content: content, known: len(content) <= maxComposedBytes}
 			} else {
 				delete(spans, target)
 			}
-		case armor:
-			if end-i == 1 {
-				spans[target] = trustedPatchKnownSpan{content: resolved[i].next, armor: true, known: true}
-			} else {
-				spans[target] = trustedPatchKnownSpan{armor: true}
+		case hadPrior:
+			composedSections++
+			budget := composedSections > maxComposedSections || len(prior.content) > maxComposedBytes ||
+				end-i > 16 || work <= 0
+			var content string
+			ok := false
+			if !budget && prior.known {
+				content, ok = trustedPatchDeriveKnown(prior.content, resolved[i:end], &work)
+				budget = work < 0 || len(content) > maxComposedBytes
 			}
+			if ok {
+				resolved[end-1].old, resolved[end-1].next = prior.content, content
+				if connectorPatchArmorLine(content) {
+					spans[target] = trustedPatchKnownSpan{content: content, known: !budget}
+				} else {
+					delete(spans, target)
+				}
+			} else {
+				if budget {
+					resolved[end-1].reason = "private key patch section budget"
+				} else {
+					resolved[end-1].reason = "private key patch sections cannot be composed"
+				}
+				spans[target] = trustedPatchKnownSpan{}
+			}
+		case armor:
+			// Existing file bytes outside this section are unknown. A later
+			// section may edit a decoy before this fragment, so it cannot
+			// promote a derived key to a proven block.
+			spans[target] = trustedPatchKnownSpan{}
 		}
 		if first.moved && source != target {
 			delete(spans, source)
@@ -361,38 +373,135 @@ func trustedPatchPathKey(raw, cwd string) string {
 	return filepath.Clean(raw)
 }
 
-func trustedPatchReplaceKnown(prior string, full bool, old, next string, anchorArmor bool) (string, bool) {
-	if old == "" {
-		if !full || anchorArmor {
+func trustedPatchVendorAddContent(content string) string {
+	if content == "" || strings.HasSuffix(content, "\n") {
+		return content
+	}
+	return content + "\n"
+}
+
+type trustedPatchReplacement struct {
+	start, remove int
+	insert        []string
+}
+
+// Follow the pinned patch derive order on an Add's complete in-memory file:
+// seek each chunk against the original lines, then apply replacements from
+// the end. The shared work counter makes a long or repetitive patch unknown.
+func trustedPatchDeriveKnown(prior string, chunks []trustedPatchSectionFile, work *int) (string, bool) {
+	bom := strings.HasPrefix(prior, "\uFEFF")
+	prior = strings.TrimPrefix(prior, "\uFEFF")
+	lines := strings.Split(prior, "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	replacements := make([]trustedPatchReplacement, 0, len(chunks))
+	lineIndex := 0
+	for _, chunk := range chunks {
+		if chunk.file.changeContext != "" {
+			at := trustedPatchSeek(lines, []string{chunk.file.changeContext}, lineIndex, false, work)
+			if at < 0 {
+				return "", false
+			}
+			lineIndex = at + 1
+		}
+		oldLines, newLines := chunk.file.oldLines, chunk.file.newLines
+		if len(oldLines) == 0 {
+			replacements = append(replacements, trustedPatchReplacement{start: len(lines), insert: newLines})
+			continue
+		}
+		at := trustedPatchSeek(lines, oldLines, lineIndex, chunk.file.endOfFile, work)
+		if at < 0 && len(oldLines) > 0 && oldLines[len(oldLines)-1] == "" {
+			oldLines = oldLines[:len(oldLines)-1]
+			if len(newLines) > 0 && newLines[len(newLines)-1] == "" {
+				newLines = newLines[:len(newLines)-1]
+			}
+			at = trustedPatchSeek(lines, oldLines, lineIndex, chunk.file.endOfFile, work)
+		}
+		if at < 0 {
 			return "", false
 		}
-		if prior == "" {
-			return next, true
-		}
-		return prior + "\n" + next, true
+		replacements = append(replacements, trustedPatchReplacement{start: at, remove: len(oldLines), insert: newLines})
+		lineIndex = at + len(oldLines)
 	}
-	lines, oldLines := strings.Split(prior, "\n"), strings.Split(old, "\n")
-	match, count := -1, 0
-	for at := 0; at+len(oldLines) <= len(lines); at++ {
-		found := true
-		for offset, line := range oldLines {
-			if lines[at+offset] != line {
-				found = false
+	sort.SliceStable(replacements, func(i, j int) bool { return replacements[i].start < replacements[j].start })
+	for i := len(replacements) - 1; i >= 0; i-- {
+		r := replacements[i]
+		if r.start < 0 || r.start+r.remove > len(lines) {
+			return "", false
+		}
+		next := make([]string, 0, len(lines)-r.remove+len(r.insert))
+		next = append(next, lines[:r.start]...)
+		next = append(next, r.insert...)
+		lines = append(next, lines[r.start+r.remove:]...)
+	}
+	if len(lines) == 0 || lines[len(lines)-1] != "" {
+		lines = append(lines, "")
+	}
+	content := strings.Join(lines, "\n")
+	if bom {
+		content = "\uFEFF" + content
+	}
+	return content, true
+}
+
+func trustedPatchSeek(lines, pattern []string, start int, eof bool, work *int) int {
+	if len(pattern) == 0 || start < 0 || start+len(pattern) > len(lines) {
+		return -1
+	}
+	for mode := 0; mode < 4; mode++ {
+		from, to := start, len(lines)-len(pattern)
+		if eof {
+			from = to
+			if from < start {
+				return -1
+			}
+		}
+		for at := from; at <= to; at++ {
+			if trustedPatchLinesMatch(lines, pattern, at, mode, work) {
+				return at
+			}
+			if *work < 0 || eof {
 				break
 			}
 		}
-		if found {
-			match, count = at, count+1
+		if *work < 0 {
+			return -1
 		}
 	}
-	if count != 1 {
-		return "", false
+	return -1
+}
+
+var trustedPatchNormalizeReplacer = strings.NewReplacer(
+	"‘", "'", "’", "'", "‚", "'", "‛", "'",
+	"“", "\"", "”", "\"", "„", "\"", "‟", "\"",
+	"‐", "-", "‑", "-", "‒", "-", "–", "-", "—", "-", "―", "-", "−", "-",
+	"\u00A0", " ", "\u2002", " ", "\u2003", " ", "\u2004", " ", "\u2005", " ",
+	"\u2006", " ", "\u2007", " ", "\u2008", " ", "\u2009", " ", "\u200A", " ",
+	"\u202F", " ", "\u205F", " ", "\u3000", " ",
+)
+
+func trustedPatchLinesMatch(lines, pattern []string, at, mode int, work *int) bool {
+	for i, want := range pattern {
+		(*work)--
+		if *work < 0 {
+			return false
+		}
+		got := lines[at+i]
+		switch mode {
+		case 1:
+			got, want = connectorPatchTrimEnd(got), connectorPatchTrimEnd(want)
+		case 2:
+			got, want = connectorPatchTrim(got), connectorPatchTrim(want)
+		case 3:
+			got = trustedPatchNormalizeReplacer.Replace(connectorPatchTrim(got))
+			want = trustedPatchNormalizeReplacer.Replace(connectorPatchTrim(want))
+		}
+		if got != want {
+			return false
+		}
 	}
-	result := make([]string, 0, len(lines)-len(oldLines)+strings.Count(next, "\n")+1)
-	result = append(result, lines[:match]...)
-	result = append(result, strings.Split(next, "\n")...)
-	result = append(result, lines[match+len(oldLines):]...)
-	return strings.Join(result, "\n"), true
+	return true
 }
 
 // An Update may keep one key and add or rotate another in the same hunk.
@@ -438,7 +547,7 @@ func trustedPatchCriticalLiteral(generation *compiledRulePackCategories, text, t
 	if reading, accepted := readConnectorPatch(text); accepted {
 		for _, section := range trustedPatchComposeSections(reading.files, "") {
 			if !section.file.deleted && !trustedActionFixtureTarget(section.file.path) &&
-				(section.uncertain || critical(section.next)) {
+				(section.reason != "" || critical(section.next)) {
 				return true
 			}
 		}
@@ -563,7 +672,7 @@ func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfact
 						if file.deleted || trustedActionFixtureTarget(file.path) {
 							continue
 						}
-						if section.uncertain {
+						if section.reason != "" {
 							continue
 						}
 						old := section.old
