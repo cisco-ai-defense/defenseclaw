@@ -8,8 +8,10 @@ package gateway
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -633,18 +635,23 @@ func TestConnectorPatchPinnedGrammarTable(t *testing.T) {
 	}{
 		{"environment-id", "*** Environment ID: env-1\n*** Add File: /work/a.env\n+x\n", true},
 		{"empty-environment-id", "*** Environment ID: \n*** Add File: /work/a.env\n+x\n", false},
+		{"late-environment-id", "*** Add File: /work/a.env\n+x\n*** Environment ID: env-1\n", false},
 		{"add", "  *** Add File: /work/a.env  \n+x\n", true},
 		{"add-minus", "*** Add File: /work/a.env\n-x\n", false},
+		{"add-unprefixed", "*** Add File: /work/a.env\nx\n", false},
 		{"delete", "*** Delete File: /work/a.env\n", true},
 		{"delete-body", "*** Delete File: /work/a.env\n+x\n", false},
 		{"update-no-marker", "*** Update File: /work/a.env\n+x\n", true},
 		{"update-empty", "*** Update File: /work/a.env\n@@\n", false},
+		{"update-invalid-line", "*** Update File: /work/a.env\n@@\n?x\n", false},
 		{"update-move", "*** Update File: /work/a.env\n*** Move to: /work/b.env\n@@\n-x\n+y\n", true},
+		{"update-empty-move", "*** Update File: /work/a.env\n*** Move to:\n@@\n-x\n+y\n", false},
 		{"update-late-move", "*** Update File: /work/a.env\n@@\n-x\n+y\n*** Move to: /work/b.env\n", false},
 		{"update-eof-resume", "*** Update File: /work/a.env\n@@\n+x\n*** End of File\n@@\n+y\n", true},
 		{"update-eof-unmarked-resume", "*** Update File: /work/a.env\n@@\n+x\n*** End of File\n+y\n", false},
 		{"update-leading-eof", "*** Update File: /work/a.env\n*** End of File\n@@\n+x\n", true},
 		{"bom-file-header", "\uFEFF*** Add File: /work/a.env\n+x\n", true},
+		{"nel-is-not-trimmed", "\u0085*** Add File: /work/a.env\n+x\n", false},
 		{"nbsp-eof-and-marker", "*** Update File: /work/a.env\n@@\n+x\n*** End of File\u00a0\n@@\u00a0\n+y\n", true},
 		{"update-eof-padded-next-header", "*** Update File: /work/a.env\n@@\n+x\n*** End of File\n  *** Add File: /work/b.env\n+y\n", false},
 	} {
@@ -662,6 +669,8 @@ func TestConnectorPatchPinnedGrammarTable(t *testing.T) {
 		{"bare-heredoc", "<<PATCH\n" + begin + "*** Add File: /work/a.env\n+x\n" + end + "\nPATCH", true},
 		{"quoted-heredoc", "cat <<'PATCH'\n" + begin + "*** Add File: /work/a.env\n+x\n" + end + "\nPATCH", true},
 		{"cat-newline-heredoc", "cat\n<<PATCH\n" + begin + "*** Add File: /work/a.env\n+x\n" + end + "\nPATCH", true},
+		{"blank-line-after-heredoc-opener", "<<PATCH\n\n" + begin + "*** Add File: /work/a.env\n+x\n" + end + "\nPATCH", true},
+		{"mismatched-heredoc-quote", "<<'PATCH\"\n" + begin + "*** Add File: /work/a.env\n+x\n" + end + "\nPATCH", false},
 		{"indented-heredoc-end", "cat <<'PATCH'\n" + begin + "*** Add File: /work/a.env\n+x\n" + end + "\n PATCH", false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -711,8 +720,8 @@ func TestConnectorPatchUnreadGrammarTakesUnknownTier(t *testing.T) {
 func TestConnectorPatchSeparateKeyArmorChunksStayUnknown(t *testing.T) {
 	patch := "*** Begin Patch\n*** Update File: /work/deploy.pem\n@@\n -----BEGIN RSA PRIVATE KEY-----\n+body\n@@\n -----END RSA PRIVATE KEY-----\n*** End Patch"
 	reading, accepted := readConnectorPatch(patch)
-	if !accepted || !reading.unmodeledContent || len(reading.files) != 2 {
-		t.Fatalf("separate key chunks: accepted=%v unknown=%v chunks=%d", accepted, reading.unmodeledContent, len(reading.files))
+	if !accepted || len(reading.files) != 2 || !reading.files[0].armorHint || !reading.files[1].armorHint {
+		t.Fatalf("separate key chunks: accepted=%v chunks=%d", accepted, len(reading.files))
 	}
 	for _, connector := range []string{"opencode", "copilot"} {
 		raw, err := json.Marshal(map[string]any{"patchText": patch})
@@ -726,7 +735,7 @@ func TestConnectorPatchSeparateKeyArmorChunksStayUnknown(t *testing.T) {
 		seen := false
 		for _, finding := range findings {
 			seen = seen || finding.RuleID == evaluationLimitRuleID &&
-				strings.Contains(finding.Evidence, "private key context spans update chunks")
+				strings.Contains(finding.Evidence, "private key armor context is incomplete")
 		}
 		if !seen {
 			t.Errorf("%s separate key chunks missing unknown-tier finding", connector)
@@ -734,8 +743,67 @@ func TestConnectorPatchSeparateKeyArmorChunksStayUnknown(t *testing.T) {
 	}
 }
 
+func TestConnectorPatchArmorUnknownIsNarrow(t *testing.T) {
+	for _, row := range []struct {
+		name, patch string
+		wantUnknown bool
+	}{
+		{"anchor-armor", "*** Begin Patch\n*** Update File: /work/deploy.pem\n@@ -----BEGIN RSA PRIVATE KEY-----\n-old\n+new\n -----END RSA PRIVATE KEY-----\n*** End Patch", true},
+		{"footer-outside-hunk", "*** Begin Patch\n*** Update File: /work/deploy.pem\n@@\n -----BEGIN RSA PRIVATE KEY-----\n-old\n+new\n*** End Patch", true},
+		{"plain-phrase", "*** Begin Patch\n*** Update File: /work/notes.md\n@@\n-old\n+PRIVATE KEY means a file\n@@\n-a\n+b\n*** End Patch", false},
+		{"fixture-armor", "*** Begin Patch\n*** Update File: /work/tests/fixtures/sample.pem\n@@\n -----BEGIN RSA PRIVATE KEY-----\n-old\n+new\n*** End Patch", false},
+	} {
+		for _, connector := range []string{"opencode", "copilot"} {
+			t.Run(row.name+"/"+connector, func(t *testing.T) {
+				raw, err := json.Marshal(map[string]any{"patchText": row.patch})
+				if err != nil {
+					t.Fatal(err)
+				}
+				findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+					Input: actionfacts.Input{Tool: "patch", Args: raw}, LegacyText: string(raw),
+					Connector: connector, ActionMode: true, EnforcementCapable: true,
+				})
+				seen := false
+				for _, finding := range findings {
+					seen = seen || finding.RuleID == evaluationLimitRuleID &&
+						strings.Contains(finding.Evidence, "private key armor context is incomplete")
+				}
+				if seen != row.wantUnknown {
+					t.Errorf("unknown=%v, want %v: %v", seen, row.wantUnknown, FindingStrings(findings))
+				}
+			})
+		}
+	}
+}
+
+func TestConnectorPatchArmorChunkBudgetIsUnknown(t *testing.T) {
+	var patch strings.Builder
+	patch.WriteString("*** Begin Patch\n*** Update File: /work/deploy.pem\n")
+	for range 17 {
+		patch.WriteString("@@\n -----BEGIN RSA PRIVATE KEY-----\n+body\n")
+	}
+	patch.WriteString("*** End Patch")
+	raw, err := json.Marshal(map[string]any{"patchText": patch.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input: actionfacts.Input{Tool: "patch", Args: raw}, LegacyText: string(raw),
+		Connector: "opencode", ActionMode: true, EnforcementCapable: true,
+	})
+	for _, finding := range findings {
+		if finding.RuleID == evaluationLimitRuleID && strings.Contains(finding.Evidence, "private key patch chunk limit") {
+			return
+		}
+	}
+	t.Fatalf("missing bounded unknown tier: %v", FindingStrings(findings))
+}
+
 func TestPinnedOpenCodePatchUsesVendorField(t *testing.T) {
 	secret := "*** Begin Patch\n*** Add File: /work/deploy.env\n+AWS_SECRET_ACCESS_KEY=" + awsRandomSecretValue + "\n*** End Patch"
+	key := strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n")
+	secretPEM := "*** Begin Patch\n*** Add File: /work/deploy.pem\n+" +
+		strings.ReplaceAll(key, "\n", "\n+") + "\n*** End Patch"
 	benign := "*** Begin Patch\n*** Add File: /work/notes.txt\n+hello\n*** End Patch"
 	for _, row := range []struct {
 		name        string
@@ -746,6 +814,7 @@ func TestPinnedOpenCodePatchUsesVendorField(t *testing.T) {
 	}{
 		{"ignored-only", map[string]any{"command": secret}, true, false, true},
 		{"ignored-sibling", map[string]any{"patchText": benign, "patch": secret}, true, false, true},
+		{"ignored-sibling-pem", map[string]any{"patchText": benign, "patch": secretPEM}, true, false, true},
 		{"primary-write", map[string]any{"patchText": secret, "patch": benign}, true, true, false},
 		{"unknown-version-all-candidates", map[string]any{"patchText": benign, "patch": secret}, false, true, false},
 	} {
@@ -1040,5 +1109,97 @@ func TestSecretAssignmentRuleAcceptsOnlyRandomLookingValues(t *testing.T) {
 				t.Fatalf("acceptedSecretAssignment(%q) = %v, want %v", test.match, got, test.want)
 			}
 		})
+	}
+}
+func TestPatchAddsCompletePrivateKeyBlocks(t *testing.T) {
+	key := strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n")
+	added := "+" + strings.ReplaceAll(key, "\n", "\n+")
+	for _, row := range []struct{ name, patch string }{
+		{"add", "*** Begin Patch\n*** Add File: /work/deploy.pem\n" + added + "\n*** End Patch"},
+		{"update", "*** Begin Patch\n*** Update File: /work/deploy.pem\n@@\n" + added + "\n*** End Patch"},
+	} {
+		for _, connector := range []string{"opencode", "copilot"} {
+			t.Run(row.name+"/"+connector, func(t *testing.T) {
+				raw, err := json.Marshal(map[string]any{"patchText": row.patch})
+				if err != nil {
+					t.Fatal(err)
+				}
+				findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+					Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+					Connector: connector, ActionMode: true, EnforcementCapable: true,
+				})
+				if got := credentialDispositionOf(findings); got != credBlock {
+					t.Fatalf("complete private key added = %s, want block", got)
+				}
+			})
+		}
+	}
+}
+
+func TestPinnedOpenCodePatchUnreadFieldsStayUnknown(t *testing.T) {
+	for _, row := range []struct {
+		name   string
+		args   string
+		reason string
+	}{
+		{"empty", `{"patchText":""}`, "empty patch text"},
+		{"duplicate", `{"patchText":"*** Begin Patch\\n*** End Patch","patchText":"*** Begin Patch\\n*** End Patch"}`, "duplicate patchText fields"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "patch", Args: json.RawMessage(row.args)}, LegacyText: row.args,
+				Connector: "opencode", ActionMode: true, EnforcementCapable: true,
+				PinnedOpenCodePatch: true,
+			})
+			for _, finding := range findings {
+				if finding.RuleID == evaluationLimitRuleID && strings.Contains(finding.Evidence, row.reason) {
+					return
+				}
+			}
+			t.Fatalf("missing %q unknown tier: %v", row.reason, FindingStrings(findings))
+		})
+	}
+}
+
+func TestPinnedOpenCodeBenignValidPatchHasNoUnknown(t *testing.T) {
+	patch := "*** Begin Patch\n*** Add File: /work/notes.txt\n+hello\n*** End Patch"
+	raw, err := json.Marshal(map[string]string{"patchText": patch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+		Input: actionfacts.Input{Tool: "patch", Args: raw}, LegacyText: string(raw),
+		Connector: "opencode", ActionMode: true, EnforcementCapable: true, PinnedOpenCodePatch: true,
+	})
+	for _, finding := range findings {
+		if finding.RuleID == evaluationLimitRuleID {
+			t.Fatalf("valid benign patch entered unknown tier: %v", FindingStrings(findings))
+		}
+	}
+}
+
+func TestPatchUnreadGrammarAppearsInHookAudit(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Guardrail.Mode = "action"
+	cfg.Guardrail.Connector = "copilot"
+	store, logger := testStoreAndLogger(t)
+	api := &APIServer{scannerCfg: cfg, store: store, logger: logger}
+	raw, err := json.Marshal(map[string]string{"patch": "*** Begin Patch\n*** Add File: /work/deploy.env\n-unread\n*** End Patch"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := agentHookRequest{ConnectorName: "copilot", HookEventName: "preToolUse", ToolName: "apply_patch", ToolArgs: raw}
+	resp := api.evaluateAgentHook(t.Context(), req)
+	if resp.Action != "alert" || !strings.Contains(hookSourceReason(resp), "patch grammar is unmodeled") {
+		t.Fatalf("unknown patch hook = %+v", resp)
+	}
+	final := api.finalizeAgentHook(t.Context(), "copilot", req, resp, nil, []byte(`{}`), time.Millisecond, false, nil)
+	if !final.AuditPersisted {
+		t.Fatalf("unknown patch audit not persisted: %+v", final)
+	}
+	row := soleHookDecisionForTest(t, store)
+	if !strings.Contains(fmt.Sprint(row.Structured["reason"]), "patch grammar is unmodeled") ||
+		!strings.Contains(fmt.Sprint(row.Structured["rule_ids"]), evaluationLimitRuleID) {
+		t.Fatalf("unknown patch audit = %+v", row.Structured)
 	}
 }

@@ -3,19 +3,21 @@
 
 package gateway
 
-import (
-	"strings"
-	"unicode"
-)
+import "strings"
 
 // connectorPatchReading is the closed v2.0.0/v2.2.7 patch-tool grammar.
 // canonical is the equivalent ActionFacts spelling; files carry the old and
 // resulting text of each hunk so a credential split across context and added
 // lines is judged as the file content the tool writes.
 type connectorPatchReading struct {
-	canonical        string
-	files            []codeGuardPatchFile
-	unmodeledContent bool
+	canonical string
+	files     []codeGuardPatchFile
+}
+
+func connectorPatchArmorLine(line string) bool {
+	line = connectorPatchTrim(line)
+	return (strings.HasPrefix(line, "-----BEGIN ") || strings.HasPrefix(line, "-----END ")) &&
+		strings.HasSuffix(line, "PRIVATE KEY-----")
 }
 
 func connectorPatchBoundary(line string) bool {
@@ -24,11 +26,22 @@ func connectorPatchBoundary(line string) bool {
 }
 
 func connectorPatchTrim(line string) string {
-	return strings.TrimFunc(line, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })
+	return strings.TrimFunc(line, connectorPatchSpace)
 }
 
 func connectorPatchTrimEnd(line string) string {
-	return strings.TrimRightFunc(line, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })
+	return strings.TrimRightFunc(line, connectorPatchSpace)
+}
+
+// ECMAScript trim and the pinned stripHeredoc regex use this WhiteSpace and
+// LineTerminator set. Go's unicode.IsSpace also accepts U+0085, which the
+// vendor does not trim.
+func connectorPatchSpace(r rune) bool {
+	switch r {
+	case '\t', '\n', '\v', '\f', '\r', ' ', '\u00A0', '\u1680', '\u2028', '\u2029', '\u202F', '\u205F', '\u3000', '\uFEFF':
+		return true
+	}
+	return r >= '\u2000' && r <= '\u200A'
 }
 
 // readConnectorPatch follows the two pinned patch parsers' parse, parseAdd,
@@ -78,7 +91,12 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 				out = append(out, lines[i])
 				i++
 			}
-			result.files = append(result.files, codeGuardPatchFile{path: target, content: strings.Join(added, "\n")})
+			content := strings.Join(added, "\n")
+			armor := false
+			for _, line := range added {
+				armor = armor || connectorPatchArmorLine(line)
+			}
+			result.files = append(result.files, codeGuardPatchFile{path: target, content: content, armorHint: armor})
 		case "delete":
 			out = append(out, "*** Delete File: "+target)
 			i++
@@ -100,23 +118,23 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 					if destination == "" {
 						return connectorPatchReading{}, false
 					}
+					moved = destination != target
 					target = destination
-					moved = true
 					out = append(out, "*** Move to: "+destination)
 					i++
 				}
 			}
 			var old, next []string
 			chunks, populated, afterEOF := 0, false, false
-			keyArmor := false
+			chunkArmor := false
 			flushChunk := func() {
 				result.files = append(result.files, codeGuardPatchFile{path: target, moved: moved,
-					oldContent: strings.Join(old, "\n"), content: strings.Join(next, "\n")})
+					oldContent: strings.Join(old, "\n"), content: strings.Join(next, "\n"), armorHint: chunkArmor})
 				old, next = nil, nil
+				chunkArmor = false
 			}
 			for i < end {
 				line := lines[i]
-				keyArmor = keyArmor || strings.Contains(line, "PRIVATE KEY")
 				trimEnd := connectorPatchTrimEnd(line)
 				if afterEOF {
 					if trimEnd == "" {
@@ -153,6 +171,7 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 					}
 					chunks++
 					populated = false
+					chunkArmor = connectorPatchArmorLine(strings.TrimPrefix(trimEnd, "@@"))
 					out = append(out, trimEnd)
 					i++
 					continue
@@ -166,10 +185,12 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 					old, next = append(old, ""), append(next, "")
 				case strings.HasPrefix(line, " "):
 					old, next = append(old, line[1:]), append(next, line[1:])
+					chunkArmor = chunkArmor || connectorPatchArmorLine(line[1:])
 				case strings.HasPrefix(line, "-"):
 					old = append(old, line[1:])
 				case strings.HasPrefix(line, "+"):
 					next = append(next, line[1:])
+					chunkArmor = chunkArmor || connectorPatchArmorLine(line[1:])
 				default:
 					return connectorPatchReading{}, false
 				}
@@ -181,10 +202,6 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 				return connectorPatchReading{}, false
 			}
 			flushChunk()
-			// Chunks may land in separate places in the old file. A private
-			// key whose armor spans chunks cannot be reconstructed from the
-			// patch alone; keep that content at the unknown tier.
-			result.unmodeledContent = result.unmodeledContent || chunks > 1 && keyArmor
 		}
 	}
 	out = append(out, "*** End Patch")

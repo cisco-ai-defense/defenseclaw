@@ -33,7 +33,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -1895,6 +1894,7 @@ func codeGuardScanPatch(rulesDir string, parsed map[string][]json.RawMessage, be
 type codeGuardPatchFile struct {
 	path, content, oldContent string
 	moved                     bool
+	armorHint                 bool
 }
 
 // codeGuardPatchFiles reads the files of every apply_patch envelope in text
@@ -2000,12 +2000,11 @@ func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool
 // normalizeConnectorPatchText makes the text seen by the CodeGuard patch scan
 // and the private OpenCode/Copilot action proof match the reviewed patch tool.
 func normalizeConnectorPatchText(text string) string {
-	markerSpace := func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }
-	text = strings.TrimFunc(strings.ReplaceAll(text, "\r\n", "\n"), markerSpace)
+	text = strings.TrimFunc(strings.ReplaceAll(text, "\r\n", "\n"), connectorPatchSpace)
 	text = codeGuardPatchHeredocBody(text)
 	lines := strings.Split(text, "\n")
-	lines[0] = strings.TrimFunc(lines[0], markerSpace)
-	lines[len(lines)-1] = strings.TrimFunc(lines[len(lines)-1], markerSpace)
+	lines[0] = strings.TrimFunc(lines[0], connectorPatchSpace)
+	lines[len(lines)-1] = strings.TrimFunc(lines[len(lines)-1], connectorPatchSpace)
 	return strings.Join(lines, "\n")
 }
 
@@ -2027,7 +2026,7 @@ func codeGuardPatchHeredocBody(text string) string {
 		open = connectorPatchTrim(lines[opener])
 	} else if strings.HasPrefix(open, "cat") && len(open) > 3 {
 		r, _ := utf8.DecodeRuneInString(open[3:])
-		if unicode.IsSpace(r) || r == '\uFEFF' {
+		if connectorPatchSpace(r) {
 			open = connectorPatchTrim(open[3:])
 		}
 	}
@@ -2055,10 +2054,14 @@ func codeGuardPatchHeredocBody(text string) string {
 		}
 		end++
 	}
-	if strings.TrimSpace(open[end:]) != "" || lines[len(lines)-1] != delimiter {
+	if connectorPatchTrim(open[end:]) != "" || lines[len(lines)-1] != delimiter {
 		return text
 	}
-	return strings.Join(lines[opener+1:len(lines)-1], "\n")
+	first := opener + 1
+	for first < len(lines)-1 && connectorPatchTrim(lines[first]) == "" {
+		first++
+	}
+	return strings.Join(lines[first:len(lines)-1], "\n")
 }
 
 // decodeCodeGuardArgsObject preserves every field occurrence so proof-relevant
