@@ -146,6 +146,8 @@ NEWER_CONFIG_KEYS = (
     ("ai_discovery.include_skill_content_hashes", (1, 0, 11)),
     ("ai_discovery.include_skill_manifests", (1, 0, 11)),
     ("guardrail.include_hook_event_content", (1, 0, 11)),
+    ("guardrail.detection_strategy_tool_result", (1, 0, 11)),
+    ("guardrail.semantic_tool_result_threshold", (1, 0, 11)),
     ("notifications.substrate", (1, 0, 11)),
     # Under substrate (1.0.10), so a downgrade to 1.0.10 kept it (GAP-2035).
     ("substrate.bundles.oci", (1, 0, 11)),
@@ -776,10 +778,12 @@ def _newer_key_values(raw: object, pattern: str) -> tuple[dict[str, object], dic
 
     found: dict[str, object] = {}
     items: dict[str, str] = {}
+    # Older schemas reject these keys even when explicitly set to the unset value.
+    include_unset = pattern in ("guardrail.detection_strategy_tool_result", "guardrail.semantic_tool_result_threshold")
 
     def walk(node: object, segments: list[str | int | None], path: str, names: dict[str, str]) -> None:
         if not segments:
-            if node not in (None, ""):
+            if include_unset or node not in (None, ""):
                 found[path] = node
                 items.update(names)
             return
@@ -795,8 +799,8 @@ def _newer_key_values(raw: object, pattern: str) -> tuple[dict[str, object], dic
                 # dotted key of an entry is never ambiguous.
                 if name and "." not in name:
                     walk(node[name], rest, f"{path}.{name}", names)
-        elif isinstance(node, dict):
-            walk(node.get(head), rest, f"{path}.{head}" if path else str(head), names)
+        elif isinstance(node, dict) and head in node:
+            walk(node[head], rest, f"{path}.{head}" if path else str(head), names)
 
     walk(raw, _path_segments(pattern), "", {})
     return found, items

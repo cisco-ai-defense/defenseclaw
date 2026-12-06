@@ -287,6 +287,10 @@ func (v *ToolInspectVerdict) markOversizeUninspected() {
 // the uninspected marker for the cascade's floors (the ONE BOUND RULE,
 // GAP-0579). What the prefix proved still decides.
 func (v *ToolInspectVerdict) markContentCut(unknownAction string) {
+	v.markIncompleteInspection(unknownAction, contentCutReason)
+}
+
+func (v *ToolInspectVerdict) markIncompleteInspection(unknownAction, reason string) {
 	v.addUninspectedMarker()
 	if unknownAction != guardrailActionBlock {
 		unknownAction = guardrailActionAlert
@@ -303,9 +307,9 @@ func (v *ToolInspectVerdict) markContentCut(unknownAction string) {
 		v.Severity = sev
 	}
 	if v.Reason == "" {
-		v.Reason = contentCutReason
+		v.Reason = reason
 	} else {
-		v.Reason = contentCutReason + "; " + v.Reason
+		v.Reason = reason + "; " + v.Reason
 	}
 	v.uninspectedRaised = true
 }
