@@ -401,7 +401,9 @@ A record is dropped without cleanup when the account no longer exists, its name 
 
 The enumerator records the version it finds, and the guardian installs the hook contract for that version. The lowest and newest supported version of each agent are in the [compatibility table](/docs/connectors/compatibility#current-contracts); per-agent pages give the details.
 
-OpenCode V1 (`opencode-ai`) is never protectable by DefenseClaw: it cannot run the OpenCode V2 plugin, so its tool calls do not reach DefenseClaw. For managed protection, install V2 from `@opencode/cli` or, on Windows, the `SST.opencode` WinGet package. Versions 2.0.0 through 2.2.x are in the supported range. The standalone profile may use a newer 2.x version with the V2 contract and an untested version warning (**Preview**). The Secure Client profile uses strict version matching and refuses setup until the newer version is listed. An enabled OpenCode policy alone does not protect V1.
+OpenCode V1 (`opencode-ai`) is never protectable by DefenseClaw: it cannot run the OpenCode V2 plugin, so its tool calls do not reach DefenseClaw. For managed protection, install V2 from `@opencode/cli` or, on Windows, the `SST.opencode` WinGet package. Versions 2.0.0 through 2.2.x are in the supported range. The standalone profile may use a newer 2.x version with the V2 contract and an untested version warning (**Preview**). Strict version matching finds no supported contract for that newer version. An enabled OpenCode policy alone does not protect V1.
+
+Cisco Secure Client deployments: see [Secure Client](/docs/enterprise/secure-client).
 
 ## Check it worked
 

@@ -77,7 +77,9 @@ Open-ended contracts leave `max_exclusive` empty until an upstream release publi
 
 DefenseClaw assumes a connector version works unless it knows otherwise. OpenCode supports V2 from the `@opencode/cli` npm package or, on Windows, the `SST.opencode` WinGet package. Versions 2.0.0 through 2.2.x are in the supported range.
 
-A newer 2.x version is outside that range. In the standalone profile, setup reports it as an untested newer version and uses the V2 contract. Treat that version as **Preview**. The Secure Client profile uses strict version matching and refuses setup until the newer version is listed.
+A newer 2.x version is outside that range. In the standalone profile, setup reports it as an untested newer version and uses the V2 contract. Treat that version as **Preview**. Strict version matching finds no supported contract for that newer version.
+
+Cisco Secure Client deployments: see [Secure Client](/docs/enterprise/secure-client).
 
 OpenCode V1 (`opencode-ai`) is never protectable by DefenseClaw because it cannot run the V2 plugin; its tool calls do not reach DefenseClaw. Detected V1 and future majors are refused even with the drift override.
 
