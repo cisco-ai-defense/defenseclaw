@@ -6,11 +6,55 @@ package gateway
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestWindowsCodexBashDirectScriptWSLMountFiveTiers(t *testing.T) {
+	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
+	det111SetFlavor(t, true, `C:\Users\current`)
+	for _, tc := range []struct {
+		name, body, wantRule string
+	}{
+		{"protected", "#!/bin/sh\ncat /mnt/c/Users/other/.git-credentials\n", "PATH-GIT-CREDS"},
+		{"benign", "#!/bin/sh\ncat /mnt/c/Users/current/repo/README.md\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cwd := t.TempDir()
+			if err := os.WriteFile(filepath.Join(cwd, "read.sh"), []byte(tc.body), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for _, tier := range boundedTestTiers {
+				api := gap0589TierAPI(t, "codex", tier.posture, tier.managed, tier.tier)
+				payload, err := json.Marshal(map[string]any{
+					"session_id": tier.name + tc.name, "hook_event_name": "PreToolUse",
+					"cwd": cwd, "permission_mode": "default", "tool_name": "Bash",
+					"tool_use_id": tier.name + tc.name, "model": "x", "turn_id": tier.name,
+					"tool_input": map[string]any{"command": `bash -lc ./read.sh`},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				request := httptest.NewRequest(http.MethodPost, "/api/v1/codex/hook", strings.NewReader(string(payload)))
+				request.Header.Set("Content-Type", "application/json")
+				setTestCodexHookBinding(request, "PreToolUse", defaultTestCodexHookContract)
+				recorder := httptest.NewRecorder()
+				api.handleAgentHook("codex").ServeHTTP(recorder, request)
+				response := recorder.Body.String()
+				if tc.wantRule != "" && !strings.Contains(response, tc.wantRule) ||
+					tc.wantRule == "" && (hookConfigAction(response) == "block" || strings.Contains(response, "PATH-GIT-CREDS")) {
+					t.Errorf("%s %s direct WSL script action=%s rule=%t, want rule %q", tier.name, tc.name,
+						hookConfigAction(response), strings.Contains(response, tc.wantRule), tc.wantRule)
+				}
+			}
+		})
+	}
+}
 
 // Git Bash owns complete POSIX -c bodies, including direct programs whose
 // script file is absent from the host running the hook. A protected argument

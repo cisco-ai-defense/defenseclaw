@@ -163,7 +163,7 @@ func TestPowerShellPOSIXConditionalScriptWriteFiveTiers(t *testing.T) {
 			{"Git Bash protected read", `bash -lc "cat /c/Users/other/.git-credentials"`, "PATH-GIT-CREDS"},
 			{"Git Bash prior alias copy", `cpi C:\tools\run.sh scripts; bash scripts/run.sh`, "ACTION-COMPOUND-LIMIT"},
 			{"Git Bash nested script after PowerShell write", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials'; bash -lc ./status.sh`, "PATH-GIT-CREDS"},
-			{"Git Bash missing nested script", `bash -lc ./missing.sh`, "ACTION-COMPOUND-LIMIT"},
+			{"Git Bash missing direct program", `bash -lc ./missing.sh`, ""},
 			{"Git Bash benign status", `bash -lc "git status"`, ""},
 			{"Git Bash benign file", `bash -lc "cat README.md"`, ""},
 		} {

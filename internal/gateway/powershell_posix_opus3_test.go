@@ -165,7 +165,7 @@ func TestWindowsCodexBashLauncherPlacementKeepsPurePOSIX(t *testing.T) {
 		{"home credential copy keeps POSIX", `sh -c 'cp ~/.aws/credentials ./out'`, ""},
 		{"Windows drive credential read keeps POSIX", `bash -lc "cat C:/Users/other/.git-credentials"`, ""},
 		{"WSL drive-mounted read", `bash.exe -lc "cat /mnt/c/Users/other/.git-credentials"`, actionfacts.DialectPowerShell},
-		{"missing nested script", `bash -lc ./missing.sh`, actionfacts.DialectPowerShell},
+		{"missing direct program stays POSIX", `bash -lc ./missing.sh`, ""},
 		{"ordinary status", `bash -lc 'git status'`, ""},
 		{"ordinary timeout", `bash -c 'timeout 60 git status'`, ""},
 		{"PowerShell writer", `Set-Content -Path ./status.sh -Value 'git status'; bash -c 'bash ./status.sh'`, actionfacts.DialectPowerShell},
