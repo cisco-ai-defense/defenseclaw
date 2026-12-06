@@ -1153,7 +1153,11 @@ func TestAnUpgradeOverAGatewayItCannotReadWaitsForItsMicroVMs(t *testing.T) {
 		}
 		f = newInstallFixture(t, fakeScript, existing, "openshell "+openshell.InstallerVersion)
 		f.inst.PrepareUpgrade = nil
-		f.inst.Discover = openshell.DiscoverOptions{ConfigDir: t.TempDir()}
+		configDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(configDir, "gateway.toml"), []byte("[openshell.gateway]\ncompute_driver = \"vm\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.inst.Discover = openshell.DiscoverOptions{ConfigDir: configDir}
 		f.inst.CountMicroVMs = noMicroVMs
 		if res, err := f.inst.Install(context.Background()); err != nil || !res.Installed || !f.ran() {
 			t.Fatalf("%s, no MicroVM: Install = %+v, %v", existing, res, err)
