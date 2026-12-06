@@ -18,6 +18,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 type Options struct {
@@ -150,7 +151,7 @@ func (r *Runtime) CreateName(req sandboxapi.CreateRequest) (string, error) {
 	if !filepath.IsAbs(req.Project) || filepath.Clean(req.Project) != req.Project {
 		return "", errors.New("box runtime: a clean absolute project path is required")
 	}
-	project, err := filepath.EvalSymlinks(req.Project)
+	project, err := winpath.EvalLinks(req.Project)
 	if err != nil {
 		return "", err
 	}

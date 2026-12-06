@@ -60,6 +60,9 @@ func TestEvalLinksFollowsJunctionsAndSymbolicLinks(t *testing.T) {
 		if _, err := EvalLinks(missing); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("EvalLinks(%q) error %v, want fs.ErrNotExist", missing, err)
 		}
+		if _, err := FinalPath(missing); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("FinalPath(%q) error %v, want fs.ErrNotExist", missing, err)
+		}
 	}
 	dangling := filepath.Join(base, "dangling")
 	gone := filepath.Join(base, "gone")
