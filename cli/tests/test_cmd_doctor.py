@@ -2063,6 +2063,11 @@ class AnthropicProbeModelTests(unittest.TestCase):
             got = _anthropic_probe_model("")
         self.assertEqual(got, _ANTHROPIC_DEFAULT_PROBE_MODEL)
 
+    def test_default_is_not_a_retired_model(self):
+        # claude-3-5-haiku-* was retired by Anthropic (2026-02-19); probing
+        # with it returns 404 and doctor reports a valid key as failed.
+        self.assertEqual(_ANTHROPIC_DEFAULT_PROBE_MODEL, "claude-haiku-4-5-20251001")
+
 
 class DoctorCacheWriteTests(unittest.TestCase):
     """`_write_doctor_cache` must emit an atomic Textual-TUI snapshot."""

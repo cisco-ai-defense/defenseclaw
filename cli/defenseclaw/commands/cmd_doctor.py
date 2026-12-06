@@ -15809,7 +15809,7 @@ def _check_custom_provider_overlay(cfg, r: _DoctorResult) -> None:
 # stable identifier that the OpenClaw docs list as generally available.
 # Operators running against an older plan can override via
 # DEFENSECLAW_ANTHROPIC_PROBE_MODEL.
-_ANTHROPIC_DEFAULT_PROBE_MODEL = "claude-3-5-haiku-latest"
+_ANTHROPIC_DEFAULT_PROBE_MODEL = "claude-haiku-4-5-20251001"
 
 
 def _anthropic_probe_model(configured_model: str) -> str:
@@ -15830,7 +15830,7 @@ def _anthropic_probe_model(configured_model: str) -> str:
 # stable identifier that the OpenClaw docs list as generally available.
 # Operators running against an older plan can override via
 # DEFENSECLAW_ANTHROPIC_PROBE_MODEL.
-_ANTHROPIC_DEFAULT_PROBE_MODEL = "claude-3-5-haiku-latest"
+_ANTHROPIC_DEFAULT_PROBE_MODEL = "claude-haiku-4-5-20251001"
 
 
 def _verify_anthropic(api_key: str, r: _DoctorResult, configured_model: str = "") -> None:
