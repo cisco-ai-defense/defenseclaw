@@ -50,7 +50,7 @@ func TestManifestEntrypointsCommandPerLauncher(t *testing.T) {
 // opens again, and the scanner answer is returned as given.
 func TestDeclaredEntrypointsSendsManifestBytesAndReadsTheAnswer(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture")
+		t.Skip("POSIX shell script fixture cannot execute on native Windows")
 	}
 	dir := t.TempDir()
 	seen := filepath.Join(dir, "seen")
@@ -75,7 +75,7 @@ func TestDeclaredEntrypointsSendsManifestBytesAndReadsTheAnswer(t *testing.T) {
 // not treat it as declaring nothing.
 func TestDeclaredEntrypointsErrorIsNotAnEmptyAnswer(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture")
+		t.Skip("POSIX shell script fixture cannot execute on native Windows")
 	}
 	dir := t.TempDir()
 	for name, body := range map[string]string{
