@@ -44,6 +44,16 @@ func runtimeStateForSettings(t *testing.T, settings openshell.DockerImageSetting
 	return state
 }
 
+func TestPerUserMirrorUsesInstalledReleaseDespiteEnterprisePin(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.example/openshell"
+	ta.Cfg.Enterprise.OpenShell.Version = "0.1.6"
+	settings, configured := configuredDockerImageSettings(ta.Cfg, openshell.DockerImageSettings{}, openshell.DockerImageSettings{}, "0.1.9")
+	if !configured || settings.SupervisorImage != "registry.example/openshell/nvidia/openshell/supervisor:0.1.9" || settings.SandboxRuntimeImage != "registry.example/openshell/nvidia/openshell/sandbox:0.1.9" {
+		t.Fatalf("installed 0.1.9 mirror selection: %+v, configured=%t", settings, configured)
+	}
+}
+
 func TestCrashRetryChangingOnlySandboxImageKeepsOriginalRollback(t *testing.T) {
 	ta := newTestApp(t, "")
 	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.example/openshell"

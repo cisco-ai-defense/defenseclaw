@@ -228,7 +228,9 @@ func configuredDockerImageSettings(cfg *config.Config, original, current openshe
 		original.SupervisorBin = current.SupervisorBin
 		return original, false
 	}
-	resolved := config.ResolveEffectiveRuntimeImages(cfg.OpenShell.Image, original, current, release, cfg.Enterprise.OpenShell.Version)
+	// Per-user setup writes refs for the OpenShell release it actually runs.
+	// Managed ensure evaluates the enterprise version pin separately.
+	resolved := config.ResolveEffectiveRuntimeImages(cfg.OpenShell.Image, original, current, release, release)
 	return resolved.Gateway, resolved.Configured
 }
 
@@ -252,9 +254,6 @@ func refuseRuntimeRefsOnOlderGateway(cfg *config.Config, before, desired openshe
 	target, err := openshell.ParseVersion(openshell.InstallerVersion)
 	if err != nil {
 		return fmt.Errorf("the supported OpenShell installer version is invalid: %w", err)
-	}
-	if pinned, err := openshell.ParseVersion(cfg.Enterprise.OpenShell.Version); err == nil && pinned.Compare(target) > 0 {
-		target = pinned
 	}
 	if current.Compare(target) < 0 {
 		return fmt.Errorf("OpenShell %s is still installed; run `%s setup --install-openshell` before applying new supervisor or sandbox runtime image refs", installed, CommandName)

@@ -843,6 +843,13 @@ func (i *Installer) prepareUpgrade(ctx context.Context, release Version) error {
 		return prepErr
 	}, i.CountMicroVMs)
 	if err == nil && !prepared {
+		// PrepareUpgrade skips the pull callback for a live VM driver. The
+		// gateway file can omit compute_driver when VM is the default.
+		if info, infoErr := c.GatewayInfo(ctx); infoErr == nil {
+			if driver, driverErr := GatewayDriver(info); driverErr == nil && driver.Name == DriverVM {
+				return nil
+			}
+		}
 		undo, err = i.prepareRuntimeImages(ctx, release)
 	}
 	return i.finishRuntimeImagePreparation(ctx, undo, err)
@@ -856,7 +863,7 @@ func (i *Installer) prepareRuntimeImages(ctx context.Context, release Version) (
 	if err != nil {
 		return nil, fmt.Errorf("openshell: read gateway images before upgrade: %w", err)
 	}
-	if st.ComputeDriver == DriverVM {
+	if st.ComputeDriver == DriverVM || (st.ComputeDriver == "" && i.GOOS == "darwin") {
 		return nil, nil
 	}
 	images, policy := st.RuntimeImages(release), st.RuntimeImagePullPolicy()

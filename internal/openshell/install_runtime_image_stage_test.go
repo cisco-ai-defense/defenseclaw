@@ -64,6 +64,24 @@ func TestUnreachableGatewayStillStagesOfflineRuntimeImages(t *testing.T) {
 	}
 }
 
+func TestImplicitMacVMUpgradeDoesNotPrepareDockerImages(t *testing.T) {
+	runner := &offlineImageProbeRunner{}
+	target, err := ParseVersion("0.1.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	installer := &Installer{
+		Discover: DiscoverOptions{ConfigDir: t.TempDir()}, GOOS: "darwin", Runner: runner,
+		UpgradeRuntimeImages: func(Version, *GatewayConfigState) ([]string, string) {
+			return []string{"sha256:local"}, "never"
+		},
+	}
+	undo, err := installer.prepareRuntimeImages(context.Background(), target)
+	if err != nil || undo != nil || runner.inspections != 0 {
+		t.Fatalf("implicit VM preparation: undo=%t, inspections=%d, err=%v; want no Docker work", undo != nil, runner.inspections, err)
+	}
+}
+
 func TestFailedUpgradeRestoresStagedImagesOnlyWhenOldCLIStillRuns(t *testing.T) {
 	target, err := ParseVersion("0.1.9")
 	if err != nil {
