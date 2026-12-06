@@ -6269,9 +6269,9 @@ def _connector_contract_upgrade_guidance(
             else ""
         )
         return (
-            f"{remove_v1}Install OpenCode V2 with 'npm install -g @opencode/cli@2' "
+            f"{remove_v1}Install OpenCode V2 with 'npm install -g @opencode/cli@2.2' "
             "(where you cannot write npm's global "
-            "prefix, for your account: 'npm install -g --prefix ~/.npm-global @opencode/cli@2', with "
+            "prefix, for your account: 'npm install -g --prefix ~/.npm-global @opencode/cli@2.2', with "
             f"~/.npm-global/bin first on PATH), then run: {rerun}."
         )
     broken, _ = known_broken_entry(key, normalized_version)

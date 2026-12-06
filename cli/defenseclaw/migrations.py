@@ -3225,7 +3225,7 @@ def _remove_or_replace_hint(removable: list[str], *, force: bool, can_remove: bo
 # DefenseClaw guards OpenCode V2 only since this release (#1373); earlier
 # releases guard V1 only. Remove both checks with the 1.0.x upgrade path.
 _OPENCODE_V2_SINCE = (1, 0, 6)
-_OPENCODE_V2_INSTALL = "npm uninstall -g opencode-ai && npm install -g @opencode/cli@2"
+_OPENCODE_V2_INSTALL = "npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.2"
 
 
 def _opencode_configured(data_dir: str) -> bool:

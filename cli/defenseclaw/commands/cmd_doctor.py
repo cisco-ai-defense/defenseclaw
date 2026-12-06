@@ -11338,7 +11338,7 @@ def _cursor_health_row(document: str) -> dict[str, object] | None:
 
 
 _OPENCODE_V1_REMEDY = (
-    "install OpenCode V2 (`npm uninstall -g opencode-ai && npm install -g @opencode/cli@2`), "
+    "install OpenCode V2 (`npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.2`), "
     "then run `opencode service restart`"
 )
 

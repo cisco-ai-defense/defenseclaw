@@ -52,7 +52,7 @@ func TestOpenCodeV1MakesManagedStatusVerifyAndEnsureIncomplete(t *testing.T) {
 				requireOK(t, result)
 				message := messagesOf(result.Warnings, enterprisehooks.UnprotectedCodeOpenCodeV1)
 				for _, want := range []string{"opencode 1.18.34 at " + install + " for user alice is not protected: it is OpenCode V1",
-					"OpenCode is NOT protected until OpenCode V2 (@opencode/cli 2.x) is installed", "npm install -g @opencode/cli@2"} {
+					"OpenCode is NOT protected until OpenCode V2 (@opencode/cli 2.x) is installed", "npm install -g @opencode/cli@2.2"} {
 					if !strings.Contains(message, want) {
 						t.Fatalf("%s %s: warning %q lacks %q (warnings %+v)", platform, action, message, want, result.Warnings)
 					}

@@ -59,7 +59,7 @@ func TestCollapseSharedOpenCodeV1FoldsTheLaunchersUnversionedAccounts(t *testing
 	}
 	message := line.Message()
 	for _, want := range []string{"machine-wide copy and is not protected for 15 users", "For 11 of these users the version check of " + launcher,
-		"hook_contract_unverified", "the same fix covers them", "npm install -g @opencode/cli@2"} {
+		"hook_contract_unverified", "the same fix covers them", "npm install -g @opencode/cli@2.2"} {
 		if !strings.Contains(message, want) {
 			t.Fatalf("line %q lacks %q", message, want)
 		}

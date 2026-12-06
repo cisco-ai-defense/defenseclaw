@@ -65,7 +65,7 @@ The connector appears under **Agents** with its mode. Until OpenCode starts, `st
 | OpenCode V1, or another major than 2 | Refuses in every mode, also with `DEFENSECLAW_ALLOW_HOOK_CONTRACT_DRIFT=1`. Install V2 and run setup again. |
 | A git or source build without a release version | Refuses: its digits do not tell the major version. Install a versioned V2 release. |
 | `>=2.0.0,<2.3.0` | Uses `opencode-hooks-v2`, plugin generation `v7`. |
-| A newer 2.x release | Uses the V2 contract. Setup warns that the version is newer than the supported range. **Preview** for this version. |
+| A newer 2.x release | Uses the V2 contract. Setup reports it as an untested newer version. **Preview** for this version. |
 | Version not readable | Observe warns; action refuses without an explicit exploratory override. |
 
 DefenseClaw 1.0.5 and earlier cannot load their plugin into V2, so a rollback or downgrade to 1.0.5 or earlier is refused while OpenCode V2 is set up. Run `defenseclaw setup remove opencode` first, or stay on this release. [Upgrade](/docs/get-started/upgrade) covers moving an older install to V2.

@@ -54,7 +54,7 @@ def test_v1_after_setup_fails_with_the_v2_remedy(tmp_path: Path, monkeypatch: py
     detail = rows[0]["detail"]
     assert "OpenCode 1.18.34" in detail and "OpenCode V1" in detail and "NOT protected" in detail
     remedy = rows[0].get("remediation") or ""
-    assert "@opencode/cli@2" in remedy and "opencode service restart" in remedy
+    assert "@opencode/cli@2.2" in remedy and "opencode service restart" in remedy
 
 
 @pytest.mark.parametrize("installed", [("2.2.4", "/opt/dc-agents/bin/opencode"), None])
