@@ -306,6 +306,12 @@ func TestDeliveryFailureAndRecoveryPersistLocallyWithoutFanout(t *testing.T) {
 	})
 	sidecar.observeObservabilityV8Delivery(delivery.HealthTransition{
 		Destination: "must-not-export", Generation: generation, Signal: string(observability.SignalLogs),
+		Previous: delivery.HealthDegraded, Current: delivery.HealthFailing,
+		Reason: delivery.HealthReasonDeliveryFailed, FailureCode: delivery.FailureCodeProjectionInvalid,
+		OccurredAt: occurredAt.Add(500 * time.Millisecond),
+	})
+	sidecar.observeObservabilityV8Delivery(delivery.HealthTransition{
+		Destination: "must-not-export", Generation: generation, Signal: string(observability.SignalLogs),
 		Previous: delivery.HealthFailing, Current: delivery.HealthHealthy,
 		Reason: delivery.HealthReasonRecovered, FailureCode: delivery.FailureCodeProjectionInvalid,
 		OccurredAt: occurredAt.Add(time.Second),
@@ -346,7 +352,8 @@ func TestDeliveryFailureAndRecoveryPersistLocallyWithoutFanout(t *testing.T) {
 		t.Fatalf("failure record=%s", records[0])
 	}
 	if strings.Contains(records[1], "projection_invalid") ||
-		!strings.Contains(records[1], `"defenseclaw.health.state":"restored"`) {
+		!strings.Contains(records[1], `"defenseclaw.health.state":"restored"`) ||
+		!strings.Contains(records[1], "1 repeated failure transitions during outage") {
 		t.Fatalf("recovery record=%s", records[1])
 	}
 	if got := fixture.optionalAdapter.deliveries.Load(); got != 0 {
@@ -368,9 +375,41 @@ func TestDeliveryFailureAndRecoveryPersistLocallyWithoutFanout(t *testing.T) {
 	}
 	if !reflect.DeepEqual(details, []string{
 		"must-not-export/logs failed: projection_invalid",
-		"must-not-export/logs restored",
+		"must-not-export/logs restored: 1 repeated failure transitions during outage",
 	}) {
 		t.Fatalf("details=%q", details)
+	}
+}
+
+func TestDeliveryHealthyTransitionResetsOutageWithoutRestoredRow(t *testing.T) {
+	fixture := newDestinationTestRuntimeFixture(t, true, true)
+	sidecar := &Sidecar{observabilityV8: fixture.runtime, health: NewSidecarHealth()}
+	generation := fixture.runtime.Active().Generation()
+	start := time.Date(2026, 8, 20, 20, 0, 0, 0, time.UTC)
+	transition := delivery.HealthTransition{
+		Destination: "must-not-export", Generation: generation, Signal: string(observability.SignalLogs),
+		Previous: delivery.HealthHealthy, Current: delivery.HealthFailing,
+		Reason: delivery.HealthReasonDeliveryFailed, FailureCode: delivery.FailureCodeProjectionInvalid,
+		OccurredAt: start,
+	}
+	sidecar.observeObservabilityV8Delivery(transition)
+	transition.Previous, transition.Current, transition.Reason = delivery.HealthFailing, delivery.HealthHealthy, delivery.HealthReasonActivated
+	transition.OccurredAt = start.Add(time.Second)
+	sidecar.observeObservabilityV8Delivery(transition)
+	transition.Previous, transition.Current, transition.Reason = delivery.HealthHealthy, delivery.HealthFailing, delivery.HealthReasonDeliveryFailed
+	transition.OccurredAt = start.Add(2 * time.Second)
+	sidecar.observeObservabilityV8Delivery(transition)
+	database, err := sql.Open("sqlite", fixture.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	var count int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action = ?`, sidecarDeliveryHealthAction).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("failure rows after healthy transition=%d, want 2", count)
 	}
 }
 

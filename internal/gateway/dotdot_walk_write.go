@@ -5,11 +5,51 @@ package gateway
 
 import (
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
+
+// nativeLinkedStepUpTargetFacts gives the existing path rules a second
+// spelling of a POSIX shell write whose raw Windows drive walk passes a
+// dangling link before .. . The authenticated hook's answer is preferred;
+// a per-user gateway can read the link itself. Ordinary physical targets
+// remain ordinary path facts.
+func nativeLinkedStepUpTargetFacts(facts actionfacts.Facts, request trustedActionRequest) actionfacts.Facts {
+	if runtime.GOOS != "windows" {
+		return facts
+	}
+	count := len(facts.Paths)
+	for index := 0; index < count; index++ {
+		candidate := facts.Paths[index]
+		if candidate.Flavor != actionfacts.PathFlavorPOSIX ||
+			candidate.Access != actionfacts.PathAccessWrite && candidate.Access != actionfacts.PathAccessAppend {
+			continue
+		}
+		command, found := integrityCommandByID(facts, candidate.CommandID)
+		if !found || !integrityCommandMutatesPath(command, candidate) {
+			continue
+		}
+		raw, ok := hookpaths.RawDotDotOperandForFact(candidate, dotDotWalkCWD(request))
+		if !ok || !filepath.IsAbs(raw) {
+			continue
+		}
+		physical := request.ResolvedWriteTargets[raw]
+		if !filepath.IsAbs(physical) && !request.SkipLocalFilesystemResolution && !request.ProtectedHomeHook {
+			physical, _, _ = hookpaths.ResolveWriteTargetPastDanglingStepUp(raw)
+		}
+		if !filepath.IsAbs(physical) {
+			continue
+		}
+		linked := actionfacts.LinkedPathFact(candidate, physical)
+		if linked.Resolved != candidate.Resolved {
+			facts.Paths = append(facts.Paths, linked)
+		}
+	}
+	return facts
+}
 
 // A write operand with a .. component names the file the kernel reaches by
 // walking it: a .. after a link or a Windows junction ascends from the
@@ -31,7 +71,7 @@ import (
 // not clean to the path fact's resolved path (an operand placed after a cd
 // keeps its lexical reading), as for stateWalkSpelling.
 func dotDotWalkSpelling(candidate actionfacts.PathFact, request trustedActionRequest) (string, bool) {
-	raw, ok := hookpaths.RawDotDotOperand(candidate.Value, dotDotWalkCWD(request))
+	raw, ok := hookpaths.RawDotDotOperandForFact(candidate, dotDotWalkCWD(request))
 	if !ok {
 		return "", false
 	}

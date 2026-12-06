@@ -109,9 +109,7 @@ const (
 
 	// OpenShell gateway compute drivers.
 	SandboxDriverDocker = "docker"
-	SandboxDriverPodman = "podman"
 	SandboxDriverVM     = "vm"
-	SandboxDriverK8s    = "k8s"
 	// Agent Substrate sandbox classes.
 	SandboxDriverGVisor  = "gvisor"
 	SandboxDriverMicroVM = "microvm"
@@ -129,7 +127,7 @@ const (
 var (
 	SandboxRuntimes = []string{SandboxRuntimeOpenShell, SandboxRuntimeSubstrate}
 	SandboxDrivers  = []string{
-		SandboxDriverDocker, SandboxDriverPodman, SandboxDriverVM, SandboxDriverK8s, SandboxDriverGVisor, SandboxDriverMicroVM,
+		SandboxDriverDocker, SandboxDriverVM, SandboxDriverGVisor, SandboxDriverMicroVM,
 	}
 )
 

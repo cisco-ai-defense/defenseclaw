@@ -3961,15 +3961,17 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 	verdict = a.applyCascadeFinal(ctx, req.ConnectorName, hookCascadeSurface(req.HookEventName), req.HookEventName, req.ToolName, verdict)
 	verdict = a.applyAlignmentLane(ctx, req.ConnectorName, req.HookEventName, req.ToolName, req.ToolInvocationID, string(req.ToolArgs), req.CWD, verdict)
 
-	rawAction := normalizeCodexAction(verdict.Action)
+	rawAction := hookRawActionForVerdict(verdict)
 	rawActionBeforeAssets := rawAction
+	effectiveRawAction := normalizeCodexAction(verdict.Action)
 	caps := profile.Capabilities
 	effectiveMode := mode
 	if mode != "action" && a.hookActionMustEnforce(ctx, verdict) {
 		effectiveMode = "action"
 	}
-	action, wouldBlock := mapHookActionForProfile(rawAction, effectiveMode, req.HookEventName, caps, profile, req.Payload)
-	if rawAction == "confirm" {
+	action, wouldBlock := mapHookActionForProfile(effectiveRawAction, effectiveMode, req.HookEventName, caps, profile, req.Payload)
+	wouldBlock = wouldBlock || (rawAction == "block" && effectiveRawAction != "block")
+	if effectiveRawAction == "confirm" {
 		action = decisionConfirmWithoutAsk(verdict, action)
 	}
 	aiDefenseEnforced := verdict.aiDefenseBlock && action == "block"

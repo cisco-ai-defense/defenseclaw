@@ -107,6 +107,16 @@ def test_stub_flags_match_the_go_flags(path: str) -> None:
 
 
 @pytest.mark.parametrize("path", sorted(_manifest()))
+def test_flag_help_matches_the_go_flags(path: str) -> None:
+    """The Go manifest is the source for Python's visible flag descriptions."""
+    by_name = {flag["name"]: flag["usage"] for flag in _manifest()[path].get("flags") or []}
+    for param in _python_tree()[path].params:
+        if isinstance(param, GatewayOption):
+            name = next(opt[2:] for opt in param.opts if opt.startswith("--"))
+            assert " ".join(param.help.split()) == " ".join(by_name[name].split()), (path, name)
+
+
+@pytest.mark.parametrize("path", sorted(_manifest()))
 def test_groups_and_leaves_match(path: str) -> None:
     manifest = _manifest()
     has_children = any(other.startswith(path + " ") for other in manifest)

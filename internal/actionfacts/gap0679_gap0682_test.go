@@ -82,6 +82,8 @@ const (
 	g0679Words = "count when unsure: a word known only when it runs may be --hidden"
 	// rg reads a -f pattern file; rg -l lists only the files it searches.
 	g0679PatternFile = "rg reads the -f pattern file, rg -l does not list it"
+	// The same output probe cannot list an explicit --ignore-file input.
+	g0679IgnoreFile = "rg reads the supplied ignore file, rg -l does not list it"
 )
 
 var g0679Every = []string{".aws/credentials", ".env", ".npmrc", ".ssh/id_rsa", "sub/.env"}
@@ -187,7 +189,7 @@ var g0673RV4Rows = []g0679Row{
 	{"rg -g '{.aws,credentials}' KEY", []string{".aws/credentials"}, ""},
 	{"rg -L KEY", []string{}, ""},
 	{"rg -L KEY lnk", []string{}, ""},
-	{"rg --ignore-file .aws/credentials KEY src", []string{}, ""},
+	{"rg --ignore-file .aws/credentials KEY src", []string{}, g0679IgnoreFile},
 	{"rg -f .aws/credentials src", []string{}, g0679PatternFile},
 	{"rg -lf .aws/credentials src", []string{}, g0679PatternFile},
 	{"rg -f=.aws/credentials src", []string{}, g0679PatternFile},

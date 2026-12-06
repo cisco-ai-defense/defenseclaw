@@ -44,4 +44,5 @@ func TestManagedExplainOfASubstrateOnlyFloor(t *testing.T) {
 	lacks(t, only, "run only in a sandbox on this computer")
 	has(t, rows("openshell", "substrate"), "Required | claude and codex run only in a sandbox on this computer")
 	has(t, rows(), "Required | claude and codex run only in a sandbox on this computer")
+	has(t, rows("box"), "Required | claude and codex cannot run on this managed computer: no allowed sandbox runtime is available here")
 }

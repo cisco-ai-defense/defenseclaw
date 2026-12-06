@@ -43,7 +43,7 @@ func TestBackendRefusalsGolden(t *testing.T) {
 		name string
 		r    *BackendRefusal
 	}{
-		{"unknown backend", CheckBackend("box", []string{"openshell"}, false, "")},
+		{"unknown backend", CheckBackend("future", []string{"openshell"}, false, "")},
 		{"unknown backend with escapes", CheckBackend("bo\x1b[31mx\nnext line", []string{"openshell"}, false, "")},
 		{"known backend not set up", CheckBackend("openshell", []string{"elsewhere"}, false, "")},
 		{"known backend, nothing set up", CheckBackend("openshell", nil, false, "")},
@@ -51,6 +51,32 @@ func TestBackendRefusalsGolden(t *testing.T) {
 		{"managed, not set up, no contact", CheckBackend("openshell", []string{"elsewhere"}, true, "")},
 		{"capability (step 6 form)", &BackendRefusal{Code: "backend_capability", What: "--memory", Backend: "openshell",
 			Why: "it sets no memory limit.", Fix: "Leave --memory out."}},
+	}
+	box := func(what, why, fix string) *BackendRefusal {
+		return &BackendRefusal{Code: ReasonBackendNotSetUp, Backend: sandboxbackend.Box,
+			What: what, Why: why, Fix: fix}
+	}
+	for _, tc := range []struct {
+		name, what, why, fix string
+	}{
+		{"box Team ID pin", "this download", "its Team ID pin check failed for box", "Nothing was installed; use `--backend openshell`."},
+		{"box hardened runtime pin", "this download", "its hardened runtime pin check failed for box", "Nothing was installed; use `--backend openshell`."},
+		{"box binary SHA-256 pin", "this download", "its SHA-256 pin check failed for box", "Nothing was installed; use `--backend openshell`."},
+		{"box Linux archive SHA-256 pin", "this download", "its SHA-256 pin check failed for the Linux tarball", "Nothing was installed; use `--backend openshell`."},
+		{"box Linux binary SHA-256 pin", "this download", "its SHA-256 pin check failed for box", "Nothing was installed; use `--backend openshell`."},
+		{"box changed installed binary", "this command", "the installed box no longer matches its SHA-256 pin", "Run `defenseclaw sandbox setup --backend box --install` again."},
+		{"box Windows or WSL2", "this command", "Strands Box is unsupported on Windows and WSL2 in this build", "Use `--backend openshell`."},
+		{"box unsupported macOS", "this command", "Strands Box requires macOS 15 or later on Apple silicon in this build", "Use `--backend openshell`."},
+		{"box managed host", "this command", "your organization has not enabled Strands Box on this computer", "Use `--backend openshell`; ask your administrator for access."},
+		{"box admin runtime", "this command", "the sandbox administrator does not allow the box runtime", "Use a runtime your administrator allows."},
+		{"box failed Linux x86-64 facts", "this command", "its IPv6 guard check did not pass on Linux x86_64 in this build", "Use `--backend openshell`; this build does not support Strands Box on Linux x86_64."},
+		{"box failed Linux arm64 facts", "this command", "its DNS before permit check did not pass on Linux arm64 in this build", "Use `--backend openshell`; this build does not support Strands Box on Linux arm64."},
+		{"box failed macOS arm64 facts", "this command", "its IPv6 by-name address guard check did not pass on macOS arm64 in this build", "Use `--backend openshell`; this build does not support Strands Box on macOS arm64."},
+	} {
+		cases = append(cases, struct {
+			name string
+			r    *BackendRefusal
+		}{tc.name, box(tc.what, tc.why, tc.fix)})
 	}
 	var b strings.Builder
 	for _, c := range cases {
@@ -91,7 +117,7 @@ func TestCheckBackendPasses(t *testing.T) {
 func TestBackendRefusalOnTheWire(t *testing.T) {
 	e := CheckBackend("box", []string{"openshell"}, false, "").APIError()
 	if e.Code != CodeBackendUnsupported || e.HTTPStatus() != http.StatusBadRequest ||
-		!strings.HasSuffix(e.Message, "(reason: sandbox."+ReasonBackendUnknown+")") {
+		!strings.HasSuffix(e.Message, "(reason: sandbox."+ReasonBackendNotSetUp+")") {
 		t.Fatalf("wire error = %+v (status %d)", e, e.HTTPStatus())
 	}
 }
@@ -107,6 +133,14 @@ func TestSetUpBackends(t *testing.T) {
 	bad.Sandbox.Backend = "nonesuch"
 	if got := SetUpBackends(bad); got != nil {
 		t.Errorf("unknown sandbox.backend: SetUpBackends = %v; want none", got)
+	}
+	box := config.DefaultConfig()
+	box.Sandbox.Backend = sandboxbackend.Box
+	if got := SetUpBackends(box); !slices.Equal(got, []string{sandboxbackend.OpenShell}) {
+		t.Errorf("Box without a registered runtime: SetUpBackends = %v; want OpenShell only", got)
+	}
+	if refusal := CheckBackend(sandboxbackend.Box, SetUpBackends(box), false, ""); refusal == nil || refusal.Code != ReasonBackendNotSetUp {
+		t.Errorf("Box before runtime registration = %v; want backend_not_set_up", refusal)
 	}
 }
 

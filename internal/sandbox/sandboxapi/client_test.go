@@ -223,7 +223,7 @@ func TestErrorStatus(t *testing.T) {
 	for code, status := range map[string]int{
 		CodeDisabled: 503, CodeUnavailable: 503, CodeInvalid: 400, CodeNotFound: 404, CodeConflict: 409,
 		CodeAdminViolation: 403, CodePolicyViolation: 403, CodePolicyRejected: 422, CodeUpstream: 502, CodeInternal: 500,
-		CodeImageUnavailable: 409, CodePackInvalid: 400,
+		CodeImageUnavailable: 409, CodePackInvalid: 400, CodeRuleUnenforceable: 400,
 	} {
 		if got := (&Error{Code: code}).HTTPStatus(); got != status {
 			t.Errorf("%s = %d, want %d", code, got, status)

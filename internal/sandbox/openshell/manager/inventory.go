@@ -87,7 +87,7 @@ func mayBeUnprotected(rec record) bool {
 // atConnectedPlace reports whether b's place is here, the gateway
 // DefenseClaw is connected to or was last (nil before any: a box then has
 // no state but what its place's reads gave).
-func atConnectedPlace(b *box, here *Gateway) bool {
+func atConnectedPlace(b *liveSandbox, here *Gateway) bool {
 	return here == nil || gatewayMismatch(b.rec, here) == ""
 }
 
@@ -104,7 +104,7 @@ func atConnectedPlace(b *box, here *Gateway) bool {
 // is that it holds no compute, which a read of the place that failed since
 // or a daemon restart does not take back (GAP-1176), else the box's phase.
 // The caller holds m.mu.
-func provenPhase(b *box, here *Gateway) (audit.SandboxPhase, bool) {
+func provenPhase(b *liveSandbox, here *Gateway) (audit.SandboxPhase, bool) {
 	if b.gone {
 		return phaseMissing, true
 	}
@@ -132,7 +132,7 @@ func provenPhase(b *box, here *Gateway) (audit.SandboxPhase, bool) {
 // it is that b holds no compute there (stopped, deleted, missing), else "":
 // a guest last said running, or never said anything of, stays held while
 // its place cannot be read. The caller holds m.mu.
-func releasedWord(b *box) audit.SandboxPhase {
+func releasedWord(b *liveSandbox) audit.SandboxPhase {
 	w := audit.SandboxPhase(b.rec.PlacePhase)
 	if w == "" || b.rec.PlacePhaseOf != recordPlace(b.rec) || holdsCompute(w, b.rec.Driver, b.rec.PhaseReason) {
 		return ""
@@ -156,7 +156,7 @@ func (m *Manager) proveGuests(ctx context.Context) {
 	here := m.lastGw.Load()
 	now := m.now()
 	type guest struct {
-		b     *box
+		b     *liveSandbox
 		rec   record
 		place string
 		word  uint64
@@ -181,7 +181,7 @@ func (m *Manager) proveGuests(ctx context.Context) {
 		away[g.place] = append(away[g.place], g)
 	}
 	m.mu.Unlock()
-	reads := map[*box]guestRead{}
+	reads := map[*liveSandbox]guestRead{}
 	if len(local) > 0 {
 		rctx, cancel := context.WithTimeout(ctx, otherGatewayTimeout)
 		gw, err := m.gateway(rctx)
@@ -210,7 +210,7 @@ func (m *Manager) proveGuests(ctx context.Context) {
 		}
 		cancel()
 	}
-	var said []*box
+	var said []*liveSandbox
 	var names []string
 	m.mu.Lock()
 	for b, r := range reads {
@@ -234,7 +234,7 @@ func (m *Manager) proveGuests(ctx context.Context) {
 
 // readGuest asks gw, the gateway of place, what it holds of b's sandbox
 // (rec is b's record and word its word count, as read).
-func (m *Manager) readGuest(ctx context.Context, gw *Gateway, b *box, rec record, place string, word uint64) guestRead {
+func (m *Manager) readGuest(ctx context.Context, gw *Gateway, b *liveSandbox, rec record, place string, word uint64) guestRead {
 	r := guestRead{place: place, at: m.now(), word: word}
 	sb, err := m.getSandbox(ctx, gw, rec.Name)
 	switch {
@@ -286,7 +286,7 @@ func (m *Manager) openPlace(ctx context.Context, rec record, here *Gateway) (*Ga
 // atConnectedPlace): a read taken before no longer outranks the box's
 // lookups (provenPhase). A phase given while DefenseClaw is connected
 // elsewhere is not its place's word. The caller holds m.mu.
-func heardLocked(b *box, here *Gateway) {
+func heardLocked(b *liveSandbox, here *Gateway) {
 	if atConnectedPlace(b, here) {
 		b.word++
 	}
@@ -295,7 +295,7 @@ func heardLocked(b *box, here *Gateway) {
 // unknownWhy says what DefenseClaw cannot see of the unknown guest b
 // (unprotectedKind sandboxapi.UnprotectedUnknown), why, and what its user
 // does about it; here is unprotectedKind's. The caller holds m.mu.
-func unknownWhy(b *box, here *Gateway) string {
+func unknownWhy(b *liveSandbox, here *Gateway) string {
 	what := "its session may run the supervisor of an OpenShell release older than " + openshell.SupportedMin +
 		", whose network broker can let its connections bypass sandbox policy (NVIDIA/OpenShell#4494)"
 	if b.rec.Contained != "" {

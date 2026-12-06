@@ -277,6 +277,38 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 		if cwd, changed := cwdBefore(facts, sender.CommandID); changed {
 			scoped.CWD, moved = cwd, true
 		}
+		// Keep the directory used to classify each ordinary source. An
+		// unprojected sender has no command ID, so scoped.CWD may include a
+		// later cd that did not affect the upload.
+		type curlSourceRef struct{ word, cwd, resolved string }
+		var ordinaryCurlFiles []curlSourceRef
+		if sender.CommandID == 0 && sender.Origin == SenderUnprojected &&
+			(sender.Program == "curl" || sender.Program == "wget") {
+			// A wrapper can leave the upload in the sender reader's unprojected
+			// text, with no command ID or file operand there. An exact static
+			// child still names its file sources in the projected command.
+			for _, candidate := range facts.Commands {
+				program, argv, ok := ExactWrapperChild(candidate)
+				if !ok || program != sender.Program {
+					continue
+				}
+				files, known := uploadOptionFiles(CommandFact{Program: program, Argv: argv})
+				if !known {
+					continue
+				}
+				cwd := scoped.CWD
+				if before, changed := cwdBefore(facts, candidate.ID); changed {
+					cwd = before
+				}
+				for _, file := range files {
+					if ordinaryCurlCacheSource(file, cwd, facts.ActiveHome) {
+						ordinaryCurlFiles = append(ordinaryCurlFiles, curlSourceRef{word: file, cwd: cwd})
+					} else if credentialMayHold(file, cwd, facts.ActiveHome) {
+						reason = CredentialSenderDirectory
+					}
+				}
+			}
+		}
 		// A projected upload or remote copy (curl, scp, rsync, wget: the
 		// exact credential-file upload rule judges its files) keeps that
 		// rule's reach; the file check here is for the senders it does not
@@ -299,13 +331,107 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 		if sender.Program == "scp" && remoteOperandCount(sender.Operands) >= 2 {
 			exact = true // scp -3: the file goes through the local host to a second remote
 		}
+		if sender.Program == "curl" && sender.CommandID != 0 && exact {
+			// The path projection knows the child's actual directory under
+			// env -C and sudo -D. cwdBefore only follows shell cd, so it must
+			// not override a resolved file-source path from that child.
+			if files, known := uploadOptionFiles(command); known {
+				for _, file := range files {
+					for _, source := range facts.Paths {
+						if source.CommandID == sender.CommandID && source.Access == PathAccessRead && !source.unresolvedFolder &&
+							source.Value == file && credentialPathOperand(source.Resolved, "", facts.ActiveHome) {
+							return CredentialSenderFile
+						}
+					}
+				}
+			}
+		}
+		if sender.Program == "curl" {
+			// A static file source in the Kubernetes HTTP cache is not a
+			// credential-folder transfer. Other files below a credential
+			// folder may hold credentials even when named statically.
+			for _, source := range StaticCurlUploadFileSources(command) {
+				resolved := resolvedCurlUploadSource(facts, sender.CommandID, source.Path)
+				classified := source.Path
+				if resolved != "" {
+					classified = resolved
+				}
+				if ordinaryCurlCacheSource(classified, scoped.CWD, facts.ActiveHome) {
+					ordinaryCurlFiles = append(ordinaryCurlFiles, curlSourceRef{source.Path, scoped.CWD, resolved})
+				}
+			}
+		}
+		if sender.CommandID != 0 {
+			// The option table can still identify a static ordinary file in
+			// a partial or mixed upload whose whole request is not eligible
+			// for StaticCurlUploadFileSources. This classification applies
+			// only to the file-source operands, never to support or TLS files.
+			if files, known := uploadOptionFiles(command); known {
+				for _, file := range files {
+					resolved := resolvedCurlUploadSource(facts, sender.CommandID, file)
+					classified := file
+					if resolved != "" {
+						classified = resolved
+					}
+					if ordinaryCurlCacheSource(classified, scoped.CWD, facts.ActiveHome) {
+						ordinaryCurlFiles = append(ordinaryCurlFiles, curlSourceRef{file, scoped.CWD, resolved})
+					}
+				}
+			}
+		}
+		if program, argv, ok := ExactWrapperChild(command); ok && (program == "curl" || program == "wget") {
+			// A static wrapper hands the upload client the same file-source words.
+			files, _ := uploadOptionFiles(CommandFact{Program: program, Argv: argv})
+			for _, file := range files {
+				if ordinaryCurlCacheSource(file, scoped.CWD, facts.ActiveHome) {
+					ordinaryCurlFiles = append(ordinaryCurlFiles, curlSourceRef{word: file, cwd: scoped.CWD})
+				} else if credentialMayHold(file, scoped.CWD, facts.ActiveHome) {
+					reason = CredentialSenderDirectory
+				}
+			}
+		}
+		if sender.Program == "runuser" && sender.Origin == SenderUnprovenRole &&
+			len(operands) >= 5 && operands[0] == "-u" && operands[1] != "" &&
+			operands[2] == "--" && senderProgramName(operands[3]) == "curl" {
+			// runuser changes identity, so it is not an exact wrapper twin.
+			// This static argv form still names curl's file sources. The
+			// invoking shell expands $HOME before runuser sees the words.
+			files, _ := uploadOptionFiles(CommandFact{Program: "curl", Argv: operands[3:]})
+			for _, file := range files {
+				if ordinaryCurlCacheSource(file, scoped.CWD, facts.ActiveHome) {
+					ordinaryCurlFiles = append(ordinaryCurlFiles, curlSourceRef{word: file, cwd: scoped.CWD})
+				}
+			}
+		}
 		unreadDirectory := moved && scoped.CWD == ""
 		for _, operand := range operands {
 			if exact && (credentialPathOperand(operand, scoped.CWD, facts.ActiveHome) ||
 				unreadDirectory && relativeCredentialLeaf(operand)) {
 				return CredentialSenderFile
 			}
-			if credentialMayHold(operand, scoped.CWD, facts.ActiveHome) {
+			ordinarySource := false
+			for _, source := range ordinaryCurlFiles {
+				if sameCurlSourceOperand(source.word, operand, source.cwd, facts.ActiveHome) {
+					ordinarySource = true
+					break
+				}
+			}
+			if !ordinarySource && sender.Program == "curl" && sender.CommandID == 0 &&
+				sender.Origin == SenderUnprojected &&
+				(strings.HasPrefix(operand, "/") || strings.HasPrefix(operand, "~/") ||
+					strings.HasPrefix(operand, "$HOME/") || strings.HasPrefix(operand, "${HOME}/") ||
+					len(operand) > 2 && operand[1] == ':') {
+				// The sender reader's curl option table has already reduced
+				// the unprojected call to its file-source operands. A runner
+				// such as runuser has no exact child. Only a cwd-independent
+				// spelling can receive an ordinary-cache excuse here: env -C,
+				// sudo -D and sudo -i may run a relative source elsewhere.
+				ordinarySource = ordinaryCurlCacheSource(operand, scoped.CWD, facts.ActiveHome)
+				if ordinarySource {
+					ordinaryCurlFiles = append(ordinaryCurlFiles, curlSourceRef{word: operand, cwd: scoped.CWD})
+				}
+			}
+			if !ordinarySource && credentialMayHold(operand, scoped.CWD, facts.ActiveHome) {
 				reason = CredentialSenderDirectory
 			}
 		}
@@ -335,8 +461,379 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 				reason = CredentialSenderDirectory
 			}
 		}
+		// An ordinary cache filename is only ordinary while its source is
+		// proved. An earlier write whose argv is incomplete may have copied
+		// credential data into that exact file before the upload.
+		for _, source := range ordinaryCurlFiles {
+			writerSource := source.word
+			if source.resolved != "" {
+				writerSource = source.resolved
+			}
+			if unprovedWriteToCurlSource(facts, sender.CommandID, writerSource, source.cwd) {
+				reason = CredentialSenderDirectory
+				break
+			}
+		}
 	}
 	return reason
+}
+
+func resolvedCurlUploadSource(facts Facts, commandID int64, word string) string {
+	for _, source := range facts.Paths {
+		if source.CommandID == commandID && source.Access == PathAccessRead && !source.unresolvedFolder &&
+			source.Value == word && (strings.HasPrefix(source.Resolved, "/") ||
+			len(source.Resolved) > 2 && source.Resolved[1] == ':') {
+			return source.Resolved
+		}
+	}
+	return ""
+}
+
+func unprovedWriteToCurlSource(facts Facts, senderID int64, source, cwd string) bool {
+	file, ok := canonicalCurlSourcePath(source, cwd, facts.ActiveHome)
+	if !ok {
+		return false
+	}
+	// canonicalCurlSourcePath folds case to classify credential-shaped
+	// names. The filesystem identity of a source must retain case on POSIX.
+	literal := strings.ReplaceAll(strings.TrimSpace(source), `\`, "/")
+	for _, prefix := range []string{"~/", "$HOME/", "${HOME}/"} {
+		if strings.HasPrefix(literal, prefix) {
+			literal = path.Join(facts.ActiveHome, strings.TrimPrefix(literal, prefix))
+			break
+		}
+	}
+	if len(literal) > 2 && literal[1] == ':' {
+		literal = literal[2:]
+	}
+	if !strings.HasPrefix(literal, "/") {
+		base, placed := curlLiteralCWD(cwd)
+		if !placed {
+			return true // an ordinary relative source with no known root is unproved
+		}
+		literal = path.Join(base, literal)
+	}
+	literal = path.Clean(literal)
+	if !strings.EqualFold(literal, file) {
+		return false
+	}
+	writers := make(map[int64]struct{})
+	for _, candidate := range facts.Paths {
+		candidatePath := candidate.Normalized
+		resolved := strings.ReplaceAll(candidate.Resolved, `\`, "/")
+		if !candidate.unresolvedFolder && !strings.HasPrefix(candidatePath, "/") &&
+			(strings.HasPrefix(resolved, "/") || len(resolved) > 2 && resolved[1] == ':') {
+			candidatePath = resolved
+		}
+		matchesSource := candidatePath == literal
+		if !matchesSource && len(candidatePath) > 2 && candidatePath[1] == ':' {
+			// Git Bash may keep the drive in a path fact even though the
+			// sender's canonical source omits it. Keep the drive identity
+			// and use Windows filename comparison for that spelling.
+			volume := facts.ActiveHome
+			if len(source) > 2 && source[1] == ':' {
+				volume = source
+			}
+			matchesSource = len(volume) > 2 && volume[1] == ':' &&
+				strings.EqualFold(candidatePath[:2], volume[:2]) &&
+				strings.EqualFold(candidatePath[2:], literal)
+		}
+		if !matchesSource && !strings.HasPrefix(candidatePath, "/") &&
+			(len(candidatePath) <= 2 || candidatePath[1] != ':') {
+			// An earlier incomplete writer after an unread cd may have put
+			// the same relative filename at the source's later known path.
+			// Its unresolved destination cannot prove the cache file clean.
+			name := path.Base(strings.ReplaceAll(candidatePath, `\`, "/"))
+			base := path.Base(literal)
+			matchesSource = name != "." && name != "" && (name == base ||
+				len(facts.ActiveHome) > 2 && facts.ActiveHome[1] == ':' && strings.EqualFold(name, base))
+		}
+		if candidate.Access != PathAccessWrite && candidate.Access != PathAccessAppend ||
+			!matchesSource || candidate.CommandID == senderID {
+			continue
+		}
+		writers[candidate.CommandID] = struct{}{}
+	}
+	for _, command := range facts.Commands {
+		if senderID != 0 && command.ID >= senderID {
+			break
+		}
+		if _, writes := writers[command.ID]; writes && !command.ArgvComplete {
+			return true
+		}
+		if incompleteCopyMayWriteCurlSource(command, &facts, literal) {
+			return true
+		}
+	}
+	return false
+}
+
+// An unresolved copy source may become the uploaded cache file when its
+// destination is dynamic or names a containing directory. A known source
+// remains ordinary even when only its destination is unknown.
+func incompleteCopyMayWriteCurlSource(command CommandFact, facts *Facts, source string) bool {
+	if command.ArgvComplete || len(command.Arguments) < 2 {
+		return false
+	}
+	program := senderProgramName(command.Program)
+	switch program {
+	case "cp", "mv", "install", "ln":
+	default:
+		return false
+	}
+	if len(command.Arguments) < 3 && program != "ln" {
+		return false
+	}
+	home := facts.ActiveHome
+	words := make([]string, 0, len(command.Arguments)-1)
+	for _, argument := range command.Arguments[1:] {
+		words = append(words, argument.Value)
+	}
+	destination, attached, options := CopyOperandRoles(program, words)
+	optionBoundary := copyOptionBoundary(program, words)
+	// A separate option value may split into more argv words.
+	// Its first shell word is the option value; later words can be sources.
+	// Keep quoted values out of this guard: they cannot add operands.
+	valueMayAddSource := make([]bool, len(words))
+	for index := 0; index < len(words); index++ {
+		if index >= optionBoundary {
+			break
+		}
+		if !options[index] || !copyOptionConsumesNext(program, words[index]) || index+1 >= len(words) {
+			continue
+		}
+		valueMayAddSource[index+1] = true
+		index++
+	}
+	dynamicTarget := false
+	for index, argument := range command.Arguments[1:] {
+		if index >= optionBoundary {
+			break
+		}
+		if !argument.Expands || argument.staticPrefix == "" {
+			continue
+		}
+		if _, _, target := copyOptionTarget(argument.staticPrefix); target {
+			// The expansion is part of an attached -tDIR (or its long
+			// spelling). Its static Value is empty, so the generic role
+			// parser would mistake the next source for the destination.
+			options[index] = true
+			destination = -1
+			dynamicTarget = true
+		}
+	}
+	if program == "ln" && attached == "" {
+		operand, count := -1, 0
+		for index := range words {
+			if !options[index] {
+				operand, count = index, count+1
+			}
+		}
+		if count == 1 && operand == destination && command.Arguments[operand+1].Expands {
+			writerCWD, _ := cwdBefore(*facts, command.ID)
+			root, placed := curlLiteralCWD(writerCWD)
+			if !placed {
+				return true
+			}
+			if len(home) > 2 && home[1] == ':' {
+				return strings.EqualFold(path.Clean(root), path.Dir(source))
+			}
+			return path.Clean(root) == path.Dir(source)
+		}
+	}
+	unknownSource := false
+	for index, argument := range command.Arguments[1:] {
+		if argument.Expands &&
+			(index != destination && !options[index] || valueMayAddSource[index] && argument.maySplit) {
+			unknownSource = true
+			break
+		}
+	}
+	if !unknownSource {
+		return false
+	}
+	if dynamicTarget {
+		return true
+	}
+	// Before a literal --, an expanded word can itself become -r or -tDIR.
+	// Static operand roles then cannot bound either the copied tree or the
+	// destination, even when the words following it look ordinary.
+	for index, argument := range command.Arguments[1:] {
+		if index >= optionBoundary {
+			break
+		}
+		if argument.Expands && (!options[index] || valueMayAddSource[index] && argument.maySplit) {
+			return true
+		}
+	}
+	if destination >= 0 && command.Arguments[destination+1].Expands {
+		return true
+	}
+	if attached != "" && strings.ContainsAny(attached, "$`*?[") {
+		return true
+	}
+	mayCarryTree := copyMayCarryDirectory(program, command.Arguments, options)
+	destinationMayHoldSource := func(directory string) bool {
+		directory = strings.ReplaceAll(directory, `\`, "/")
+		if len(directory) > 2 && directory[1] == ':' {
+			if len(home) <= 2 || home[1] != ':' || !strings.EqualFold(directory[:2], home[:2]) {
+				return false
+			}
+			directory = directory[2:]
+		}
+		if !strings.HasPrefix(directory, "/") {
+			return false
+		}
+		directory = path.Clean(directory)
+		parent := path.Dir(source)
+		same := parent == directory
+		ancestor := strings.HasPrefix(parent, directory+"/") || directory == "/" && strings.HasPrefix(parent, "/")
+		if len(home) > 2 && home[1] == ':' {
+			same = strings.EqualFold(parent, directory)
+			ancestor = len(parent) > len(directory) && parent[len(directory)] == '/' &&
+				strings.EqualFold(parent[:len(directory)], directory)
+			if directory == "/" {
+				ancestor = strings.HasPrefix(parent, "/")
+			}
+		}
+		return same || mayCarryTree && ancestor
+	}
+	for _, candidate := range facts.Paths {
+		if candidate.CommandID != command.ID || candidate.Access != PathAccessWrite {
+			continue
+		}
+		if candidate.unresolvedFolder && !strings.HasPrefix(candidate.Normalized, "/") {
+			return true
+		}
+		directory := candidate.Resolved
+		if directory == "" {
+			directory = candidate.Normalized
+		}
+		if destinationMayHoldSource(directory) {
+			return true
+		}
+	}
+	// An unknown link source has no target basename, so the link classifier
+	// cannot emit a destination path fact. An attached -t target can also lack
+	// one. Their static destination still bounds the write.
+	if program == "ln" && destination >= 0 && !command.Arguments[destination+1].Expands {
+		return destinationMayHoldSource(command.Arguments[destination+1].Value)
+	}
+	if destination < 0 && attached != "" {
+		return destinationMayHoldSource(attached)
+	}
+	return false
+}
+
+// A move may relocate a directory, and a link may expose one. Copy needs
+// recursive or symlink-preserving options to carry a nested file.
+func copyMayCarryDirectory(program string, arguments []ArgumentFact, options []bool) bool {
+	if program == "mv" || program == "ln" {
+		return true
+	}
+	if program != "cp" {
+		return false
+	}
+	for index, argument := range arguments[1:] {
+		if !options[index] {
+			continue
+		}
+		word := argument.Value
+		if strings.HasPrefix(word, "--") {
+			name, _, _ := strings.Cut(word[2:], "=")
+			for _, option := range []string{"recursive", "archive", "no-dereference"} {
+				if len(name) >= 3 && strings.HasPrefix(option, name) {
+					return true
+				}
+			}
+			continue
+		}
+		if len(word) < 2 || word[0] != '-' {
+			continue
+		}
+		for index := 1; index < len(word); index++ {
+			if strings.ContainsRune("rRaPdP", rune(word[index])) {
+				return true
+			}
+			if strings.ContainsRune("Smogt", rune(word[index])) {
+				break
+			}
+		}
+	}
+	return false
+}
+
+// ordinaryCurlCacheSource identifies a static file source below a Kubernetes
+// HTTP cache. It is a file upload, not a credential-folder transfer; other
+// credential folders retain their conservative directory reading.
+func ordinaryCurlCacheSource(source, cwd, home string) bool {
+	// A relative path cannot receive the ordinary-file excuse from an
+	// unknown hook directory. senderOperandPath would otherwise place it
+	// below / and make /.kube/cache look proved.
+	if !strings.HasPrefix(source, "/") && !strings.HasPrefix(source, "~/") &&
+		!strings.HasPrefix(source, "$HOME/") && !strings.HasPrefix(source, "${HOME}/") &&
+		(len(source) <= 2 || source[1] != ':') {
+		if _, placed := curlLiteralCWD(cwd); !placed {
+			return false
+		}
+	}
+	file, ok := canonicalCurlSourcePath(source, cwd, home)
+	if !ok {
+		return false
+	}
+	if _, credential := MatchCredentialFileShape(file); credential {
+		return false
+	}
+	_, cachePath, underCache := strings.Cut(file, "/.kube/cache/")
+	if !underCache {
+		return false
+	}
+	// Credential plugins also store login and refresh tokens below cache.
+	// Only the known non-secret cache trees and a direct notes file receive
+	// the ordinary-file reading; every other source keeps the folder guard.
+	return cachePath == "notes.txt" || strings.HasPrefix(cachePath, "discovery/") ||
+		strings.HasPrefix(cachePath, "http/")
+}
+
+// curlLiteralCWD removes a Windows drive from a known hook directory while
+// retaining case for file-identity checks against path facts.
+func curlLiteralCWD(cwd string) (string, bool) {
+	cwd = strings.ReplaceAll(cwd, `\`, "/")
+	if len(cwd) > 2 && cwd[1] == ':' {
+		cwd = cwd[2:]
+	}
+	return cwd, strings.HasPrefix(cwd, "/")
+}
+
+func canonicalCurlSourcePath(source, cwd, home string) (string, bool) {
+	if home == "" || strings.ContainsAny(source, "*?[") || strings.HasSuffix(source, "/") {
+		return "", false
+	}
+	if base, valid := senderOperandPath(cwd, "/", ""); valid {
+		cwd = base
+	}
+	for _, prefix := range []string{"~/", "$HOME/", "${HOME}/"} {
+		if strings.HasPrefix(source, prefix) {
+			source = path.Join(home, strings.TrimPrefix(source, prefix))
+			break
+		}
+	}
+	file, ok := senderOperandPath(source, cwd, home)
+	return file, ok
+}
+
+func sameCurlSourceOperand(source, operand, cwd, home string) bool {
+	if source == operand || "@"+source == operand || strings.HasSuffix(operand, "=@"+source) {
+		return true
+	}
+	if at := strings.LastIndex(operand, "=@"); at >= 0 {
+		operand = operand[at+2:]
+	} else {
+		operand = strings.TrimPrefix(operand, "@")
+	}
+	file, fileOK := canonicalCurlSourcePath(source, cwd, home)
+	other, otherOK := canonicalCurlSourcePath(operand, cwd, home)
+	return fileOK && otherOK && file == other
 }
 
 // judgedByUploadRule reports a command the exact credential-file upload rule

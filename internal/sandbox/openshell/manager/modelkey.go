@@ -49,7 +49,7 @@ func modelKeyRejected(d HookDecision) bool {
 // that OpenShell's refusal of a credential placeholder ended (placeholder,
 // the first of the session), or a turn that ended normally (Stop), which
 // proves the credential works again and the conversation goes on.
-func (b *box) observeModelAnswerLocked(d HookDecision, now time.Time) (rejected string, placeholder bool) {
+func (b *liveSandbox) observeModelAnswerLocked(d HookDecision, now time.Time) (rejected string, placeholder bool) {
 	switch {
 	case d.ModelError == sandboxapi.ModelErrorPlaceholder:
 		return "", b.notePlaceholderLocked(now)
@@ -80,7 +80,7 @@ func (b *box) observeModelAnswerLocked(d HookDecision, now time.Time) (rejected 
 // body carried a credential placeholder, and reports whether it is the
 // first of the session (since b last became ready), which the feed
 // announces (placeholderFinding). Callers hold Manager.mu.
-func (b *box) notePlaceholderLocked(now time.Time) bool {
+func (b *liveSandbox) notePlaceholderLocked(now time.Time) bool {
 	first := !b.placeholderInSessionLocked()
 	b.hooks.placeholderAt = now
 	b.notePlaceholderFailureLocked()
@@ -100,7 +100,7 @@ const placeholderFailureWindow = 5 * time.Second
 // status said "DefenseClaw answered HTTP 400" (GAP-0377), and the hooks do
 // not work again while the conversation goes on (noteHookAnsweredLocked).
 // Callers hold Manager.mu.
-func (b *box) notePlaceholderFailureLocked() {
+func (b *liveSandbox) notePlaceholderFailureLocked() {
 	failed := b.hooks.lastFailureAt
 	if failed.IsZero() || failed.Before(b.started) || !b.placeholderInSessionLocked() {
 		return
@@ -112,7 +112,7 @@ func (b *box) notePlaceholderFailureLocked() {
 
 // placeholderInSessionLocked reports a placeholder refusal since b last
 // became ready. Callers hold Manager.mu.
-func (b *box) placeholderInSessionLocked() bool {
+func (b *liveSandbox) placeholderInSessionLocked() bool {
 	return !b.hooks.placeholderAt.IsZero() && !b.hooks.placeholderAt.Before(b.started)
 }
 
@@ -125,7 +125,7 @@ func placeholderFinding(name string) sandboxapi.ActivityEvent {
 
 // notePlaceholderRefusal records OpenShell's refusal of a request of b's
 // that carried a credential placeholder (an OCSF record).
-func (m *Manager) notePlaceholderRefusal(b *box) {
+func (m *Manager) notePlaceholderRefusal(b *liveSandbox) {
 	m.mu.Lock()
 	first := b.sessionOn() && b.notePlaceholderLocked(m.now())
 	name := b.rec.Name

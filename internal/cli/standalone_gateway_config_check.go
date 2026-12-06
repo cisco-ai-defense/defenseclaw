@@ -93,6 +93,10 @@ func validateStandaloneGatewayConfigWith(configPath, dataDir, credentialsDir str
 		}
 		runtimeConfig, err = config.LoadRuntimeV8InspectionCandidateFromBytes(configPath, raw)
 		if err == nil {
+			compiled.Plan, err = config.WithObservabilityV8ManagedMetricTemporality(
+				compiled.Plan, runtimeConfig.DeploymentMode, compiled.Observability.MetricPolicy.Temporality)
+		}
+		if err == nil {
 			compiled.Plan, err = config.WithObservabilityV8ManagedAIDDestination(
 				compiled.Plan, config.ObservabilityV8ManagedAIDOptionsFromConfig(runtimeConfig, raw))
 		}

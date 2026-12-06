@@ -454,9 +454,8 @@ def test_linux_gateway_coverage_shards_cover_every_test_inside_the_job() -> None
 
 
 def test_linux_audit_shard_timeouts_fit_the_job() -> None:
-    # Four audit shards planned 523 s each against a flat 11m -timeout
-    # (rel-1-0-10:GAP-1216); five keep the planned time and its 1.5x headroom
-    # under the cap, as the gateway shards do.
+    # The audit matrix must keep each measured shard below the timeout cap
+    # after headroom and the fixed pad, even when new test weights arrive.
     root = Path(__file__).resolve().parents[2]
     seconds = json.loads((root / "scripts/test-timings/go-linux.json").read_text(encoding="utf-8"))["tests"][
         "internal/audit"

@@ -760,6 +760,8 @@ var spawnSites = map[string]string{
 	"sandboxcli/gitidentity.go":   "git config",
 	"sandboxcli/ui.go":            "the pager",
 	"sandboxcli/terminal_unix.go": "execs a harness in place for a nested run inside a sandbox",
+	"box/scope_linux.go":          "queries the owned Box systemd scope; it does not open an OpenShell SSH session",
+	"box/scope_process_linux.go":  "starts the owned Box systemd scope; it does not open an OpenShell SSH session",
 }
 
 func TestOnlyKnownFilesStartProcesses(t *testing.T) {

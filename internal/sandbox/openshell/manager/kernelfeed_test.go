@@ -57,7 +57,7 @@ func sampleHandler(sample *atomic.Pointer[string]) openshelltest.ExecHandler {
 // kernelBox is a running manager with one ready docker sandbox whose
 // process tree is on, and its OpenShell id. Its feed connection waits
 // forever, so the test drives the frames and the feed's state itself.
-func kernelBox(t *testing.T, name string, sample *atomic.Pointer[string]) (*harnessEnv, *box, string) {
+func kernelBox(t *testing.T, name string, sample *atomic.Pointer[string]) (*harnessEnv, *liveSandbox, string) {
 	t.Helper()
 	e := newEnv(t, nil)
 	e.handleExec(sampleHandler(sample))
@@ -72,7 +72,7 @@ func kernelBox(t *testing.T, name string, sample *atomic.Pointer[string]) (*harn
 
 // sandboxIDOf is the box's OpenShell sandbox id, which the feed names it by
 // (the fake gateway gives its sandboxes none, so the test does).
-func sandboxIDOf(e *harnessEnv, b *box) string {
+func sandboxIDOf(e *harnessEnv, b *liveSandbox) string {
 	e.m.mu.Lock()
 	defer e.m.mu.Unlock()
 	if b.rec.ID == "" {
@@ -619,7 +619,7 @@ func TestVerifiedHookKeepsWorkloadInExitedList(t *testing.T) {
 
 // The vm driver's guest kernel is not the host's: no feed there.
 func TestKernelFeedAppliesToDockerSandboxesOnly(t *testing.T) {
-	b := &box{}
+	b := &liveSandbox{}
 	b.rec.Driver = "vm"
 	if kernelFeedApplies(b) {
 		t.Fatal("the feed applies to a vm sandbox")

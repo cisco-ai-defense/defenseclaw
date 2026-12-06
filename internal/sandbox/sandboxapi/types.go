@@ -32,11 +32,14 @@ import (
 
 // REST paths, all on the daemon's main API port.
 const (
-	PathPrefix         = "/api/v1/sandbox/"
-	PathStatus         = "/api/v1/sandbox/status"
-	PathSandboxes      = "/api/v1/sandbox/sandboxes"
-	PathApprovals      = "/api/v1/sandbox/approvals"
-	PathActivity       = "/api/v1/sandbox/activity"
+	PathPrefix    = "/api/v1/sandbox/"
+	PathStatus    = "/api/v1/sandbox/status"
+	PathSandboxes = "/api/v1/sandbox/sandboxes"
+	PathApprovals = "/api/v1/sandbox/approvals"
+	PathActivity  = "/api/v1/sandbox/activity"
+	// PathSecret is the local-only Box secret-source callback. It accepts
+	// only a scoped helper bearer, never the main API token.
+	PathSecret         = "/api/v1/sandbox/secret"
 	PathEgressUnblock  = "/api/v1/sandbox/egress/unblock"
 	PathPolicyExplain  = "/api/v1/sandbox/policy/explain"
 	PathPolicyDecision = "/api/v1/sandbox/policy/decision"
@@ -49,6 +52,10 @@ const (
 	// the Status.
 	PathReady = "/api/v1/sandbox/ready"
 )
+
+// BoxHelperTokenPrefix marks a per-start capability that is valid only on
+// PathSecret. Other API and ingress routes refuse it.
+const BoxHelperTokenPrefix = "dcbx_"
 
 // ReadyRequest names the agent whose policy must allow a first run before
 // the managed daemon installs or starts the account's OpenShell. A request
@@ -1408,7 +1415,7 @@ type ManagedExplain struct {
 	// WhenUnavailable is refuse or alert.
 	RequiredFor     []string `json:"required_for,omitempty"`
 	WhenUnavailable string   `json:"when_unavailable,omitempty"`
-	// Runtimes is the floor's runtimes, unset when it allows both:
+	// Runtimes is the floor's runtimes, unset when it allows every runtime:
 	// [substrate] runs the required agents on Agent Substrate
 	// (`defenseclaw substrate run`), never on this computer.
 	Runtimes []string `json:"runtimes,omitempty"`

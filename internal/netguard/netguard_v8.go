@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +37,13 @@ var (
 	ErrV8ConnectionFailed  = errors.New("netguard: v8 push connection failed")
 	ErrV8RedirectBlocked   = errors.New("netguard: v8 push redirect blocked")
 )
+
+// V8PermanentAddressBlocks returns the CIDR parts of the address policy
+// that no destination override can open. Callers must also cover the
+// IsLoopback, IsLinkLocal, IsMulticast and IsUnspecified checks in allowsAddr.
+func V8PermanentAddressBlocks() []netip.Prefix {
+	return slices.Concat(slices.Clone(v8MetadataPrefixes), slices.Clone(v8ReservedPrefixes))
+}
 
 // V8AddressProhibitedError is ErrV8AddressProhibited with the opt-in that
 // would allow the address, so a caller can name the fix without seeing the

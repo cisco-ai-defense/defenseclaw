@@ -621,34 +621,59 @@ func revokeStoredBinding(dataDir, id string) error {
 	return nil
 }
 
+type recordLoad struct {
+	records     []*record
+	errs        []error
+	failedNames map[string]bool
+	unavailable bool
+}
+
 // loadAll reads every record; unreadable files are reported and skipped.
+// Callers that also route names use loadAllDetailed so skipped files still
+// reserve their names and a failed ReadDir holds every name.
 func (s recordStore) loadAll() ([]*record, []error) {
+	loaded := s.loadAllDetailed()
+	return loaded.records, loaded.errs
+}
+
+func (s recordStore) loadAllDetailed() recordLoad {
+	if err := safefile.ValidatePrivateDirectory(s.dir); errors.Is(err, fs.ErrNotExist) {
+		return recordLoad{}
+	} else if err != nil {
+		return recordLoad{errs: []error{err}, unavailable: true}
+	}
 	entries, err := os.ReadDir(s.dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return recordLoad{}
 	}
 	if err != nil {
-		return nil, []error{err}
+		return recordLoad{errs: []error{err}, unavailable: true}
 	}
-	var out []*record
-	var errs []error
+	loaded := recordLoad{failedNames: map[string]bool{}}
 	for _, e := range entries {
 		name, ok := strings.CutSuffix(e.Name(), ".json")
-		if !ok || e.IsDir() || !openshell.ValidSandboxName(name) {
+		if !ok || !openshell.ValidSandboxName(name) {
+			continue
+		}
+		if e.IsDir() {
+			loaded.errs = append(loaded.errs, fmt.Errorf("sandbox record %s is a directory", name))
+			loaded.failedNames[name] = true
 			continue
 		}
 		data, err := safefile.ReadRegularFileBounded(filepath.Join(s.dir, e.Name()), recordMaxBytes)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("sandbox record %s: %w", name, err))
+			loaded.errs = append(loaded.errs, fmt.Errorf("sandbox record %s: %w", name, err))
+			loaded.failedNames[name] = true
 			continue
 		}
 		var r record
 		if err := json.Unmarshal(data, &r); err != nil || r.Name != name {
-			errs = append(errs, fmt.Errorf("sandbox record %s is malformed", name))
+			loaded.errs = append(loaded.errs, fmt.Errorf("sandbox record %s is malformed", name))
+			loaded.failedNames[name] = true
 			continue
 		}
-		out = append(out, &r)
+		loaded.records = append(loaded.records, &r)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, errs
+	sort.Slice(loaded.records, func(i, j int) bool { return loaded.records[i].Name < loaded.records[j].Name })
+	return loaded
 }

@@ -97,7 +97,7 @@ _SESSION_YES = _Flag(
 
 # --backend on the commands that choose a backend (sandboxcli.App.UseBackend).
 _BACKEND = _Flag(
-    "backend", "string", "sandbox backend: openshell (default: sandbox.backend, else openshell)", metavar="BACKEND"
+    "backend", "string", "sandbox backend: openshell or box (default: sandbox.backend, else openshell)", metavar="BACKEND"
 )
 # --all on doctor and teardown: every backend set up on this computer.
 _ALL_BACKENDS = _Flag("all", "bool", "every backend set up on this computer")
@@ -150,6 +150,13 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
                 "NVIDIA's pinned, sha256-verified installer, which uses sudo on Linux)",
             ),
             _Flag("install-openshell", "bool", "same as --install with the OpenShell backend"),
+            _Flag(
+                "discard-recovery",
+                "bool",
+                "Box only: privately archive a stuck setup journal and print its path; "
+                "review the current config, then run setup --install. The archive may "
+                "hold the only earlier version 9 config; the config.yaml.v9.bak backup may be older.",
+            ),
             _BACKEND,
             _Flag(
                 "no-mounts",

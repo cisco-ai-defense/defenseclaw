@@ -367,3 +367,7 @@ def test_substrate_only_floor_names_the_launcher() -> None:
     )
     both = {**EXPLAIN, "runtimes": ["openshell", "substrate"]}
     assert dict(managed_policy_pairs(both, NOW))["Required"] == "claude and codex run only in a sandbox on this computer"
+    box_only = {**EXPLAIN, "runtimes": ["box"]}
+    assert dict(managed_policy_pairs(box_only, NOW))["Required"] == (
+        "claude and codex cannot run on this managed computer: no allowed sandbox runtime is available here"
+    )

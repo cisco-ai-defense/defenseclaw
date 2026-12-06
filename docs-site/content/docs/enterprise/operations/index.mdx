@@ -336,6 +336,17 @@ The gateway records every hook decision in its local audit store, the SQLite dat
 
 To forward records to a SIEM, add `observability.destinations` to the managed config you deploy. Destination kinds include OTLP, Splunk HEC, HTTP JSONL and JSONL files; see [Observability](/docs/observability).
 
+Before rollout, set `observability.defaults.redaction_profile` to `sensitive` or
+`strict` in the managed config. The catalog default is `none`; managed installers
+may write `sensitive` explicitly. Check the effective plan before enrolling users.
+Without a stricter setting, full content stays in local SQLite and can reach
+configured destinations. A route with `redaction_profile: none` can still send
+full content.
+
+Managed gateways export metrics with cumulative temporality by default. Set
+`observability.metric_policy.temporality: delta` if your collector requires delta
+metrics. Per-user installs continue to default to delta.
+
 - `enterprise <os> status` and `verify` warn when an optional destination is failing. A failed optional destination does not stop the local audit store or sibling destinations.
 - For the destination name, circuit state, last failure code and rejected count, run `/opt/defenseclaw/bin/defenseclaw-gateway status` (`/opt/cisco/defenseclaw/bin/defenseclaw-gateway status` on macOS, `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw-gateway.exe' status` on Windows), or read its loopback `/health` `telemetry.details.destinations` object.
 - `no_space` means a JSONL file destination's volume is full; free space there and let its retry resume.

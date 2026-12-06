@@ -1,0 +1,63 @@
+//go:build linux
+
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package box
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// stopRecordScope is shared by startup recovery and orderly daemon shutdown.
+// Identity is retained in memory and on disk until both kill and the durable
+// record update succeed, so a later recovery can retry an uncertain stop.
+func (r *Runtime) stopRecordScope(rec *record, phase string) (*record, error) {
+	// Disable the helper capability before the potentially slow cgroup stop.
+	// A failed stop must never leave this daemon serving the old credential.
+	revokeErr := r.revokeSecretSession(rec.ID)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	stopErr := r.scopeStopper(ctx, rec.ID, rec.ScopeNonce, rec.ScopeInvocation)
+	cancel()
+	err := errors.Join(revokeErr, stopErr)
+	updated := *rec
+	if rec.Phase == "uncertain" || (rec.ScopeNonce != "" && rec.ScopeInvocation == "") {
+		// A crash can occur after the manager starts the unit but before its
+		// InvocationID is saved. An absent unit now cannot rule out a
+		// delayed user-manager start. Keep the nonce on disk and refuse all
+		// names until explicit remediation.
+		return &updated, errors.Join(errors.New("box scope: ambiguous launch remains quarantined"), err)
+	}
+	updated.Phase = "error"
+	if err == nil {
+		candidate := updated
+		candidate.Phase = phase
+		candidate.ScopeInvocation = ""
+		candidate.ScopeNonce = ""
+		err = r.store.save(&candidate)
+		if err == nil {
+			updated = candidate
+		}
+	}
+	return &updated, err
+}
+
+// reconcileRecordLoad runs before a load is published. A previous daemon's
+// scope must be stopped and its helper revoked before any name is served.
+func (r *Runtime) reconcileRecordLoad(loaded *recordLoad) {
+	for _, rec := range loaded.records {
+		// A creating record with neither identity was saved before scope
+		// entry. There is no process to stop, but its name remains held.
+		if rec.ScopeInvocation == "" && rec.ScopeNonce == "" && rec.Phase != "ready" {
+			continue
+		}
+		updated, err := r.stopRecordScope(rec, "error")
+		if err != nil {
+			loaded.unavailable = true
+			r.logf("box runtime: recovered scope could not be reconciled for %s", rec.Name)
+		}
+		*rec = *updated
+	}
+}

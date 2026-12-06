@@ -476,21 +476,22 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 	// (cascade lane alignment, off by default).
 	verdict = a.applyAlignmentLane(ctx, "claudecode", req.HookEventName, claudeCodeToolName(req), req.ToolUseID, string(claudeCodeToolArgs(req)), req.CWD, verdict)
 
-	rawAction := normalizeCodexAction(verdict.Action)
+	rawAction := hookRawActionForVerdict(verdict)
 	rawActionBeforeAssets := rawAction
-	action := rawAction
+	effectiveRawAction := normalizeCodexAction(verdict.Action)
+	action := effectiveRawAction
 	stateMutation := a.hookActionMustEnforce(ctx, verdict) && claudeCodeCanEnforce(req)
-	wouldBlock := rawAction == "block" && mode != "action" && !stateMutation
-	if rawAction == "block" && !claudeCodeCanEnforce(req) {
+	wouldBlock := rawAction == "block" && (mode != "action" || effectiveRawAction != "block") && !stateMutation
+	if effectiveRawAction == "block" && !claudeCodeCanEnforce(req) {
 		action = "allow"
 		wouldBlock = true
-	} else if mode != "action" && rawAction == "block" && !stateMutation {
+	} else if mode != "action" && effectiveRawAction == "block" && !stateMutation {
 		action = "allow"
 	}
-	if mode != "action" && (rawAction == "alert" || rawAction == "confirm") {
+	if mode != "action" && (effectiveRawAction == "alert" || effectiveRawAction == "confirm") {
 		action = "allow"
 	}
-	if mode == "action" && rawAction == "confirm" && req.HookEventName != "PreToolUse" {
+	if mode == "action" && effectiveRawAction == "confirm" && req.HookEventName != "PreToolUse" {
 		action = "alert"
 	}
 	aiDefenseEnforced := verdict.aiDefenseBlock && action == "block"

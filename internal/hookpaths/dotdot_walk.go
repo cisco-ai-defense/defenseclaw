@@ -22,6 +22,15 @@ const DotDotWalkUnresolvedKey = "\x00dotdot-walk-unresolved"
 // follow. A longer operand is past the bound: TRUNCATED (the one bound rule).
 const maxDotDotWalkParts = 256
 
+// DotDotWalkWithinBound reports whether a raw path is short enough for the
+// protected-write walk. A proof that cleans missing/.. steps must use the
+// same limit before it can turn an unknown target into an ordinary one.
+func DotDotWalkWithinBound(raw string) bool {
+	volume := filepath.VolumeName(raw)
+	parts := strings.Split(filepath.ToSlash(strings.TrimPrefix(raw, volume)), "/")
+	return len(parts) <= maxDotDotWalkParts
+}
+
 // DotDotWalkUnresolved reports a write or append operand of facts with a ..
 // component whose walk cannot be resolved, on every system and in every tier
 // (rel-1-0-10:GAP-1007). A .. after a link or junction ascends from the
@@ -39,7 +48,7 @@ func DotDotWalkUnresolved(facts actionfacts.Facts, cwd string) bool {
 		if candidate.Access != actionfacts.PathAccessWrite && candidate.Access != actionfacts.PathAccessAppend {
 			continue
 		}
-		raw, ok := RawDotDotOperand(candidate.Value, cwd)
+		raw, ok := RawDotDotOperandForFact(candidate, cwd)
 		if ok && dotDotWalkUnresolved(raw) {
 			return true
 		}
@@ -53,11 +62,11 @@ func dotDotWalkUnresolved(raw string) bool {
 	if _, ok := ResolveWriteTarget(raw); ok {
 		return false
 	}
-	volume := filepath.VolumeName(raw)
-	parts := strings.Split(filepath.ToSlash(strings.TrimPrefix(raw, volume)), "/")
-	if len(parts) > maxDotDotWalkParts {
+	if !DotDotWalkWithinBound(raw) {
 		return true
 	}
+	volume := filepath.VolumeName(raw)
+	parts := strings.Split(filepath.ToSlash(strings.TrimPrefix(raw, volume)), "/")
 	parent := ""
 	for index, part := range parts {
 		if part == "" || part == "." {

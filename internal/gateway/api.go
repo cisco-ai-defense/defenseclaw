@@ -59,6 +59,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	"github.com/defenseclaw/defenseclaw/internal/observability/destinationtest"
 	"github.com/defenseclaw/defenseclaw/internal/policy"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/scanner"
 	"github.com/defenseclaw/defenseclaw/internal/scanoutput"
 	"github.com/defenseclaw/defenseclaw/internal/sensor"
@@ -483,6 +484,9 @@ type APIServer struct {
 	// (api_sandbox.go); nil when sandboxes are off.
 	sandboxCtlMu sync.RWMutex
 	sandboxCtl   SandboxController
+	// boxSecrets is installed only while an OSS Box runtime is serving.
+	boxSecretsMu sync.RWMutex
+	boxSecrets   SandboxSecretResolver
 }
 
 // SetCiscoInspector wires the Cisco AI Defense client onto the API
@@ -1650,7 +1654,11 @@ func (a *APIServer) Run(ctx context.Context) error {
 	handler = routeOnlyDispatch(a.routeOnly.Load, handler)
 	// request-ID then scoped W3C extraction so generated hook spans retain the
 	// agent parent without creating an unregistered SDK server span.
-	handler = requestIDMiddleware(handler)
+	masterToken := ""
+	if a.scannerCfg != nil {
+		masterToken = a.scannerCfg.Gateway.Token
+	}
+	handler = apiRequestIDMiddleware(handler, masterToken)
 	handler = inboundTraceContextMiddleware(handler)
 
 	baseCtx := ctx
@@ -4561,6 +4569,28 @@ func requestGatewayToken(r *http.Request) string {
 // and never reaches next.
 func (a *APIServer) tokenAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A helper bearer has one purpose. Handle it before health and the
+		// other listener-proof carve-outs, so pairing it with a master token
+		// cannot authorize another route.
+		if r.URL.Path == sandboxapi.PathSecret {
+			if r.Method != http.MethodGet || !connector.IsLoopback(r) || !soleBoxHelperBearer(r) ||
+				a.requestUsesMasterAsBoxHelper(r) {
+				writeSandboxSecretNotFound(w)
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		masterToken := ""
+		if a.scannerCfg != nil {
+			masterToken = a.scannerCfg.Gateway.Token
+		}
+		if authorizationCarriesForeignSandboxCredential(r, masterToken) ||
+			requestCarriesBoxHelperCredential(r, masterToken) || sandboxCredentialOutsideAuthorizationExceptMaster(r, masterToken) {
+			a.emitHTTPAuthFailure(r.Context(), r, sanitizeRouteForTelemetry(r.URL.Path), gatewaylog.ErrCodeAuthInvalidToken, "invalid_token")
+			writeJSONRefusal(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
 		// The receipt capability is a transport property. Advertise it
 		// before credential and admission work can use the hook's short
 		// compatibility wait. Authentication still decides the final answer.

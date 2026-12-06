@@ -580,8 +580,13 @@ observability:
 	if err != nil {
 		t.Fatal(err)
 	}
+	managedPlan, err := config.WithObservabilityV8ManagedMetricTemporality(
+		base.Plan, managed.DeploymentModeManagedEnterprise, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	expected, err := config.WithObservabilityV8ManagedAIDDestination(
-		base.Plan,
+		managedPlan,
 		config.ObservabilityV8ManagedAIDOptions{
 			DeploymentMode: managed.DeploymentModeManagedEnterprise,
 			// Without an enterprise block the host default applies:

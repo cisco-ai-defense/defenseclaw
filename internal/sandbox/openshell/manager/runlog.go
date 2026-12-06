@@ -89,7 +89,7 @@ func (m *Manager) runLogDir(name string) string {
 
 // sandboxID is the OpenShell id of a box's sandbox. Callers hold
 // Manager.mu.
-func (b *box) sandboxID() string {
+func (b *liveSandbox) sandboxID() string {
 	if b.rec.ID != "" {
 		return b.rec.ID
 	}
@@ -108,7 +108,7 @@ func (b *box) sandboxID() string {
 // workload's, and that stop waits on nothing the workload controls, so it
 // does not look at the run either (endHarness), and the log kept of an
 // earlier run goes, since it may not be the latest run's.
-func (m *Manager) keepRunLog(ctx context.Context, gw *Gateway, b *box, run harness.DetachedRun) {
+func (m *Manager) keepRunLog(ctx context.Context, gw *Gateway, b *liveSandbox, run harness.DetachedRun) {
 	m.mu.Lock()
 	name, id := b.rec.Name, b.sandboxID()
 	tamper := b.tamperStop

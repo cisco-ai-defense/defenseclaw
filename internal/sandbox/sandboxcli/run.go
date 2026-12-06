@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/config/boxsetup"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
@@ -39,6 +40,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/wrapper"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 
@@ -115,6 +117,26 @@ func (a *App) Run(ctx context.Context, o RunOptions) (err error) {
 	}
 	if hostArgs(spec, o) {
 		return a.runHost(spec, o.Args)
+	}
+	if a.backendName() == sandboxbackend.Box {
+		recovered, recoveryErr := a.recoverBoxSetup(ctx, "this run")
+		if recoveryErr != nil {
+			return recoveryErr
+		}
+		if recovered {
+			return boxRecoveryRefusal("this run",
+				"an interrupted Box setup was restored, so Box needs setup again",
+				"Run `defenseclaw sandbox setup --backend box --install` again.")
+		}
+		pending, pendingErr := boxsetup.Pending(boxsetup.Input{ConfigPath: a.ConfigPath, DataDir: a.dataDir()})
+		if pendingErr != nil {
+			return boxRecoveryRefusal("this run", fmt.Sprintf("Box setup state cannot be read safely: %v", pendingErr),
+				"Repair the Box setup directory and run `defenseclaw sandbox setup --backend box --install` before running Box.")
+		}
+		if pending {
+			return boxRecoveryRefusal("this run", "Box setup needs a fresh installation after recovery was discarded",
+				"Run `defenseclaw sandbox setup --backend box --install` before running Box.")
+		}
 	}
 	if err := a.CheckSupported(); err != nil {
 		return err
