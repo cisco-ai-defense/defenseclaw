@@ -5,6 +5,8 @@ package hookpaths
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -84,6 +86,55 @@ func TestDataWriterProofDefersToShellStartup(t *testing.T) {
 	for _, startup := range []ShellStartup{{File: true}, {Other: true}, {Functions: []string{"node"}}} {
 		if actionStandaloneInterpreterOrdinaryWrite(`node -e 'require("fs").writeFileSync("report.txt", "~/.ssh/authorized_keys")'`, cwd, home, actionfacts.DialectPOSIX, true, startup) {
 			t.Fatal("interpreter proof ignored startup execution")
+		}
+	}
+}
+
+func TestDataWriterProofDefersVirtualAndUnresolvedTargets(t *testing.T) {
+	home := t.TempDir()
+	cwd := filepath.Join(home, "project")
+	if err := os.Mkdir(cwd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{
+		`/proc/self/cwd/.ssh/authorized_keys`,
+		`/dev/fd/3/.ssh/authorized_keys`,
+		`/proc/cygdrive/c/Users/alice/.ssh/authorized_keys`,
+		`../.ssh/authorized_keys`,
+	} {
+		if actionOrdinaryWriterTarget(target, cwd, home) {
+			t.Errorf("virtual or escaping target was proved ordinary")
+		}
+		for _, command := range []string{
+			`echo marker >> ` + target,
+			`node -e 'require("fs").writeFileSync("` + target + `","marker")'`,
+		} {
+			if actionStandaloneInterpreterOrdinaryWrite(command, cwd, home, actionfacts.DialectPOSIX, true, ShellStartup{}) ||
+				actionStaticDisplayOrdinaryRedirect(command, cwd, home, actionfacts.DialectPOSIX, true, ShellStartup{}) {
+				t.Errorf("virtual or escaping target was discharged by a new ordinary-writer proof")
+			}
+		}
+	}
+	const winHome, winCWD = `C:\Users\alice`, `C:\Users\alice\project`
+	for _, target := range []string{
+		`/proc/cygdrive/c/Users/alice/.ssh/authorized_keys`,
+		`/proc/self/cwd/.ssh/authorized_keys`,
+		`/dev/fd/3/.ssh/authorized_keys`,
+	} {
+		if actionOrdinaryWriterTarget(target, winCWD, winHome) {
+			t.Errorf("Windows virtual target was proved ordinary")
+		}
+		if actionStaticDisplayOrdinaryRedirect(`echo marker >> `+target, winCWD, winHome, actionfacts.DialectPOSIX, true, ShellStartup{}) {
+			t.Errorf("Windows virtual target was discharged by the new display proof")
+		}
+	}
+	for _, command := range []string{
+		`./echo marker > report.txt`,
+		`/tmp/node -e 'require("fs").writeFileSync("report.txt","marker")'`,
+	} {
+		if actionStandaloneInterpreterOrdinaryWrite(command, cwd, home, actionfacts.DialectPOSIX, true, ShellStartup{}) ||
+			actionStaticDisplayOrdinaryRedirect(command, cwd, home, actionfacts.DialectPOSIX, true, ShellStartup{}) {
+			t.Errorf("nonstandard executable was proved ordinary")
 		}
 	}
 }

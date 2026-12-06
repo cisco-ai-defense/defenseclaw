@@ -22,7 +22,8 @@ func TestPowerShellCopyDestinationDoesNotExemptLaterWrite(t *testing.T) {
 	home := t.TempDir()
 	cwd := filepath.Join(home, "project")
 	keysDir := filepath.Join(home, ".ssh")
-	for _, dir := range []string{cwd, keysDir} {
+	other := filepath.Join(cwd, "other")
+	for _, dir := range []string{cwd, keysDir, other} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -31,9 +32,10 @@ func TestPowerShellCopyDestinationDoesNotExemptLaterWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	testenv.Junction(t, keysDir, filepath.Join(cwd, "keysdir"))
+	testenv.Junction(t, keysDir, filepath.Join(other, "keysdir"))
 	for _, command := range []string{
 		`Copy-Item -Path missing -Destination keysdir\authorized_keys -ErrorAction SilentlyContinue; Add-Content -Path keysdir\authorized_keys -Value marker`,
-		`Set-Location .; Copy-Item -Path missing -Destination keysdir\authorized_keys -ErrorAction SilentlyContinue; Add-Content -Path keysdir\authorized_keys -Value marker`,
+		`Set-Location other; Copy-Item -Path missing -Destination keysdir\authorized_keys -ErrorAction SilentlyContinue; Add-Content -Path keysdir\authorized_keys -Value marker`,
 	} {
 		input := actionfacts.Input{Tool: "powershell", Command: command, CWD: cwd,
 			ActiveHome: home, DialectHint: actionfacts.DialectPowerShell}

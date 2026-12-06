@@ -4,7 +4,7 @@
 package hookpaths
 
 import (
-	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -16,8 +16,9 @@ import (
 var safeNodeStaticConsoleLog = lazyregexp.New(`^console\.log\((?:"[^"\\]*"|'[^'\\]*')\)$`)
 
 func actionDataProofDialect(command string, dialect actionfacts.Dialect, posixShell bool, home string) bool {
-	if dialect != actionfacts.DialectPOSIX && dialect != actionfacts.DialectPowerShell &&
-		!(dialect == "" && posixShell) {
+	allowed := dialect == actionfacts.DialectPOSIX || dialect == actionfacts.DialectPowerShell ||
+		dialect == "" && posixShell
+	if !allowed {
 		return false
 	}
 	// A Windows home has two shell readings; they must agree on the one
@@ -46,6 +47,32 @@ func actionPowerShellSimpleCommand(command string) *psparse.Command {
 	return cmd
 }
 
+// actionOrdinaryWriterTarget is a negative proof: an unanswered link or
+// virtual path is not an ordinary file. Keep rooted POSIX paths, dot-dot,
+// tilde and process-backed names in the normal conservative target reading.
+func actionOrdinaryWriterTarget(path, cwd, home string) bool {
+	slash := strings.ReplaceAll(path, `\`, "/")
+	if path == "" || strings.HasPrefix(path, "~") || strings.ContainsAny(path, "$%`*?[]") ||
+		strings.HasPrefix(path, `\`) || strings.Contains(path, ":") ||
+		slash == "/proc" || strings.HasPrefix(slash, "/proc/") ||
+		slash == "/dev" || strings.HasPrefix(slash, "/dev/") {
+		return false
+	}
+	for _, part := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if part == ".." || part == "proc" || part == "dev" {
+			return false
+		}
+	}
+	if actionWindowsHome(home) && runtime.GOOS != "windows" {
+		// A cross-OS synthetic Windows home has no host file identity to
+		// read. The Windows spelling check below still rejects protected
+		// aliases; only a local relative name enters this case.
+		return !strings.HasPrefix(path, "/") &&
+			!actionWindowsWordMentionsTarget(path, cwd, home, false, NewTargetMemo())
+	}
+	return ProtectedReach(OperandPath(path, cwd), home, NewTargetMemo()) == GradeNone
+}
+
 // actionStandaloneInterpreterOrdinaryWrite proves a single inline Node call
 // whose complete, static writer paths are ordinary. The code word is data to
 // the outer shell; a protected path in the writer's content or console text
@@ -68,7 +95,8 @@ func actionStandaloneInterpreterOrdinaryWrite(command, cwd, home string, dialect
 		return false
 	}
 	program, known := staticProgramWord(call.Args[0], home)
-	if !known || programBase(program) != "node" && programBase(program) != "nodejs" {
+	if !known || strings.ContainsAny(program, `/\`) ||
+		programBase(program) != "node" && programBase(program) != "nodejs" {
 		return false
 	}
 	option, known := StaticWord(call.Args[1], home)
@@ -115,11 +143,8 @@ func actionStandaloneInterpreterOrdinaryWrite(command, cwd, home string, dialect
 	if len(writes) != 1 {
 		return false
 	}
-	protected := newProtectedFiles(home)
-	ssh := filepath.Join(home, ".ssh")
 	for _, path := range writes {
-		if protectedReachPath(OperandPath(path, cwd), protected, ssh) ||
-			actionWindowsHome(home) && actionWindowsWordMentionsTarget(path, cwd, home, false, NewTargetMemo()) {
+		if !actionOrdinaryWriterTarget(path, cwd, home) {
 			return false
 		}
 	}
@@ -146,8 +171,9 @@ func actionStaticDisplayOrdinaryRedirect(command, cwd, home string, dialect acti
 		return false
 	}
 	program, known := staticProgramWord(call.Args[0], home)
-	if !known || programBase(program) != "echo" && programBase(program) != "printf" &&
-		programBase(program) != "write-output" {
+	if !known || strings.ContainsAny(program, `/\`) ||
+		programBase(program) != "echo" && programBase(program) != "printf" &&
+			programBase(program) != "write-output" {
 		return false
 	}
 	for _, arg := range call.Args[1:] {
@@ -165,7 +191,7 @@ func actionStaticDisplayOrdinaryRedirect(command, cwd, home string, dialect acti
 	if !known || target == "" || strings.ContainsAny(target, "*?[]") {
 		return false
 	}
-	if protectedReachPath(OperandPath(target, cwd), newProtectedFiles(home), filepath.Join(home, ".ssh")) {
+	if !actionOrdinaryWriterTarget(target, cwd, home) {
 		return false
 	}
 	if actionWindowsHome(home) || dialect == actionfacts.DialectPowerShell {
@@ -183,9 +209,7 @@ func actionStaticDisplayOrdinaryRedirect(command, cwd, home string, dialect acti
 			}
 		}
 		psTarget, known := psparse.LiteralString(ps.Redirs[0].Target)
-		if !known || psTarget == "" || strings.ContainsAny(psTarget, "*?[]") ||
-			protectedReachPath(OperandPath(psTarget, cwd), newProtectedFiles(home), filepath.Join(home, ".ssh")) ||
-			actionWindowsHome(home) && actionWindowsWordMentionsTarget(psTarget, cwd, home, false, NewTargetMemo()) {
+		if !known || !actionOrdinaryWriterTarget(psTarget, cwd, home) {
 			return false
 		}
 	}
