@@ -52,6 +52,7 @@ from defenseclaw.commands.cmd_doctor import (
     _check_sidecar,
     _DoctorResult,
     _verify_bedrock,
+    _verify_anthropic,
 )
 from defenseclaw.config import (
     CiscoAIDefenseConfig,
@@ -2065,7 +2066,33 @@ class AnthropicProbeModelTests(unittest.TestCase):
     def test_default_is_not_a_retired_model(self):
         # claude-3-5-haiku-* was retired by Anthropic (2026-02-19); probing
         # with it returns 404 and doctor reports a valid key as failed.
-        self.assertEqual(_anthropic_probe_model(""), "claude-haiku-4-5-20251001")
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("DEFENSECLAW_ANTHROPIC_PROBE_MODEL", None)
+            self.assertEqual(_anthropic_probe_model(""), "claude-haiku-4-5-20251001")
+
+    def test_missing_registry_warns_without_probing(self):
+        result = _DoctorResult(quiet=True)
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("DEFENSECLAW_ANTHROPIC_PROBE_MODEL", None)
+            with patch("defenseclaw.commands.cmd_doctor.envvars.load_registry", side_effect=ValueError("bad registry")):
+                with patch("defenseclaw.commands.cmd_doctor._http_probe") as probe:
+                    _verify_anthropic("test-key", result)
+        probe.assert_not_called()
+        self.assertEqual(result.warned, 1)
+
+    def test_unknown_model_404_proves_key_accepted(self):
+        result = _DoctorResult(quiet=True)
+        response = '{"error":{"type":"not_found_error","message":"model not found"}}'
+        with patch("defenseclaw.commands.cmd_doctor._http_probe", return_value=(404, response)):
+            _verify_anthropic("test-key", result, "anthropic/retired-model")
+        self.assertEqual(result.passed, 1)
+
+    def test_unrelated_404_still_fails(self):
+        result = _DoctorResult(quiet=True)
+        response = '{"error":{"type":"not_found_error","message":"endpoint not found"}}'
+        with patch("defenseclaw.commands.cmd_doctor._http_probe", return_value=(404, response)):
+            _verify_anthropic("test-key", result, "anthropic/retired-model")
+        self.assertEqual(result.failed, 1)
 
 
 class DoctorCacheWriteTests(unittest.TestCase):

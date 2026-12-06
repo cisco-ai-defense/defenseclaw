@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -298,13 +299,21 @@ class ImagePreflightDocker:
         raise AssertionError(f"unexpected Docker call: {command}")
 
 
-def _shell_image_preflight(tmp_path: Path, architecture: str, cached: bool, emulation_exit: int = 0):
+def _shell_image_preflight(
+    tmp_path: Path, architecture: str, cached: bool, emulation_exit: int = 0, *, legacy_compose: bool = False,
+):
     bridge = (BUNDLE / "bin" / "splunk-claw-bridge").read_text(encoding="utf-8")
     image_check = bridge[bridge.index("verify_splunk_image() {"):bridge.index("\ncleanup_stopped_service_containers() {")]
     calls = tmp_path / "docker-calls"
+    compose = tmp_path / "docker-compose.local.yml"
+    compose_text = (BUNDLE / "compose" / "docker-compose.local.yml").read_text(encoding="utf-8")
+    if legacy_compose:
+        compose_text = compose_text.replace("    platform: linux/amd64\n", "")
+    compose.write_text(compose_text, encoding="utf-8")
     probe = (
         'run_with_time_limit() { shift; "$@"; }\n'
         'fail() { printf "%s\\n" "$1" >&2; exit 1; }\n'
+        + f'compose_file() {{ printf %s {shlex.quote(str(compose))}; }}\n'
         + image_check + "\n"
         + 'docker() { printf "%s\\n" "$*" >> "$DOCKER_CALLS"; '
         + 'case "$1 $2" in "info --format") echo "$ENGINE_ARCH" ;; '
@@ -378,8 +387,8 @@ def test_arm_without_emulation_leaves_existing_stack_untouched(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="exercises the Unix bridge")
-@pytest.mark.parametrize("verified,matches", [("splunk/splunk:10.2.0", True), ("other:tag", False), ("", False)])
-def test_bridge_reuses_only_the_selected_image_preflight(tmp_path: Path, verified: str, matches: bool) -> None:
+@pytest.mark.parametrize("verified", ["splunk/splunk:10.2.0", "other:tag", ""])
+def test_bridge_checks_docker_despite_preflight_marker(tmp_path: Path, verified: str) -> None:
     stack = tmp_path / "stack"
     shutil.copytree(BUNDLE, stack)
     env_file = stack / "env" / ".env"
@@ -395,11 +404,16 @@ def test_bridge_reuses_only_the_selected_image_preflight(tmp_path: Path, verifie
         env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE": verified},
         capture_output=True, text=True, timeout=15, check=False,
     )
-    if matches:
-        assert result.returncode == 42, result.stderr
-    else:
-        assert result.returncode != 0
-        assert "cannot read Docker engine architecture" in result.stderr
+    assert result.returncode != 0
+    assert "cannot read Docker engine architecture" in result.stderr
+
+
+@pytest.mark.skipif(os.name == "nt", reason="exercises the Unix bridge")
+def test_arm_shell_bridge_refuses_compose_without_amd64_pin(tmp_path: Path) -> None:
+    result, calls = _shell_image_preflight(tmp_path, "arm64", cached=True, legacy_compose=True)
+    assert result.returncode != 0
+    assert "refresh the bundle" in result.stderr
+    assert not any(call.startswith("run ") for call in calls)
 
 
 def test_arm_start_with_legacy_compose_requests_refresh_before_docker_changes(tmp_path: Path) -> None:

@@ -272,6 +272,14 @@ verify_splunk_image() {
   fi
   case "${architecture}" in
     arm64|aarch64)
+      if ! awk '
+        /^  splunk:[[:space:]]*$/ { in_splunk=1; next }
+        in_splunk && /^  [^ ]/ { exit }
+        in_splunk && /^    platform:[[:space:]]*linux\/amd64[[:space:]]*$/ { pinned=1 }
+        END { exit !pinned }
+      ' "$(compose_file)"; then
+        fail "Local Splunk on ARM64 needs a compose file with platform: linux/amd64; refresh the bundle before starting"
+      fi
       # Probe without credentials, mounts or network before touching the stack.
       if ! run_with_time_limit 30 docker run --rm --pull=never --network none --platform linux/amd64 \
         --entrypoint /bin/true "${SPLUNK_IMAGE}" >/dev/null 2>&1; then
@@ -601,9 +609,7 @@ emit_product_telemetry() {
 
 cmd_up() {
   local package_path
-  if [[ -z "${DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE:-}" || "${DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE}" != "${SPLUNK_IMAGE}" ]]; then
-    verify_splunk_image
-  fi
+  verify_splunk_image
   package_path="$(package_app)"
   cleanup_stopped_service_containers
   run_compose up -d --remove-orphans

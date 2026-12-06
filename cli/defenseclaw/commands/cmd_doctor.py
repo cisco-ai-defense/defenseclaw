@@ -15905,13 +15905,23 @@ def _anthropic_probe_model(configured_model: str) -> str:
     override = (envvars.lookup(_ANTHROPIC_PROBE_ENV) or "").strip()
     if override:
         return override
-    return envvars.load_registry().get(_ANTHROPIC_PROBE_ENV).default
+    try:
+        entry = envvars.load_registry().get(_ANTHROPIC_PROBE_ENV)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError("Anthropic probe model registry unavailable") from exc
+    if entry is None or not entry.default:
+        raise ValueError("Anthropic probe model registry entry missing")
+    return entry.default
 
 
 
 
 def _verify_anthropic(api_key: str, r: _DoctorResult, configured_model: str = "") -> None:
-    probe_model = _anthropic_probe_model(configured_model)
+    try:
+        probe_model = _anthropic_probe_model(configured_model)
+    except ValueError as exc:
+        _emit("warn", "LLM API key (Anthropic)", str(exc), r=r)
+        return
     payload = json.dumps(
         {
             "model": probe_model,
@@ -15940,6 +15950,8 @@ def _verify_anthropic(api_key: str, r: _DoctorResult, configured_model: str = ""
         _emit("pass", "LLM API key (Anthropic)", "authenticated (rate limited, but key is valid)", r=r)
     elif code == 400:
         _emit("pass", "LLM API key (Anthropic)", "authenticated (model/request error, but key accepted)", r=r)
+    elif code == 404 and _anthropic_model_not_found(body):
+        _emit("pass", "LLM API key (Anthropic)", "authenticated (model unavailable, but key accepted)", r=r)
     elif code == 0:
         _emit("warn", "LLM API key (Anthropic)", f"could not reach api.anthropic.com: {body}", r=r)
     else:
@@ -15949,6 +15961,18 @@ def _verify_anthropic(api_key: str, r: _DoctorResult, configured_model: str = ""
         except (json.JSONDecodeError, TypeError):
             msg = body[:120]
         _emit("fail", "LLM API key (Anthropic)", f"HTTP {code}: {msg}", r=r)
+
+
+def _anthropic_model_not_found(body: str) -> bool:
+    try:
+        error = json.loads(body).get("error", {})
+    except (json.JSONDecodeError, TypeError, AttributeError):
+        return False
+    return (
+        isinstance(error, dict)
+        and error.get("type") == "not_found_error"
+        and "model" in str(error.get("message", "")).lower()
+    )
 
 
 def _verify_openai(api_key: str, r: _DoctorResult) -> None:

@@ -5758,7 +5758,7 @@
     {
       "name": "DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE",
       "category": "splunk_bridge",
-      "purpose": "Internal. Local Splunk setup passes the image it verified to the bridge when starting the stack. Setup discards any inherited value.",
+      "purpose": "Legacy internal preflight marker. Setup discards any inherited value; the bridge always checks Docker itself.",
       "default": "unset",
       "accepted_values": [
         "Docker image reference",
@@ -5770,11 +5770,7 @@
       "consumers": [
         {
           "location": "cli/defenseclaw/commands/cmd_setup.py",
-          "description": "Passes a successful preflight to bridge startup"
-        },
-        {
-          "location": "bundles/splunk_local_bridge/bin/splunk-claw-bridge",
-          "description": "Reuses the preflight when the selected image matches"
+          "description": "Discards an inherited marker before bridge startup"
         }
       ],
       "since": "1.0.12"
