@@ -2260,6 +2260,7 @@ func trustedUnreadPatchCall(input actionfacts.Input, facts actionfacts.Facts) bo
 	_, known := hookpaths.ApplyPatchWriteTargets(input.Tool, input.Args, "", facts.CWD, facts.ActiveHome)
 	return !known
 }
+
 // unreadWriteTargetTitle is the title of the authorized-keys block of a
 // write the hook client could not describe and that nothing proves reaches an
 // authorized_keys file (rel-1-0-10:GAP-2386). Like the other ship-authored
