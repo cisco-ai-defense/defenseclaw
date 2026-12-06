@@ -20,10 +20,13 @@ func TestWindowsCodexBashDirectScriptWSLMountFiveTiers(t *testing.T) {
 	det111SetFlavor(t, true, `C:\Users\current`)
 	for _, tc := range []struct {
 		name, body, wantRule string
+		unknown              bool
 	}{
-		{"protected", "#!/bin/sh\ncat /mnt/c/Users/other/.git-credentials\n", "PATH-GIT-CREDS"},
-		{"benign", "#!/bin/sh\ncat /mnt/c/Users/current/repo/README.md\n", ""},
-		{"dynamic benign body", "#!/bin/sh\ncmd=\"$RUNTIME_CMD\"\nsh -c \"$cmd\"\n", ""},
+		{"protected", "#!/bin/sh\ncat /mnt/c/Users/other/.git-credentials\n", "PATH-GIT-CREDS", false},
+		{"benign git status", "#!/bin/sh\ngit status\n", "", false},
+		{"benign README read", "#!/bin/sh\ncat README.md\n", "", false},
+		{"benign WSL README read", "#!/bin/sh\ncat /mnt/c/Users/current/repo/README.md\n", "", false},
+		{"dynamic child unknown", "#!/bin/sh\ncmd=\"$RUNTIME_CMD\"\nsh -c \"$cmd\"\n", "ACTION-COMPOUND-LIMIT", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cwd := t.TempDir()
@@ -47,10 +50,26 @@ func TestWindowsCodexBashDirectScriptWSLMountFiveTiers(t *testing.T) {
 				recorder := httptest.NewRecorder()
 				api.handleAgentHook("codex").ServeHTTP(recorder, request)
 				response := recorder.Body.String()
-				if tc.wantRule != "" && !strings.Contains(response, tc.wantRule) ||
-					tc.wantRule == "" && (hookConfigAction(response) == "block" || strings.Contains(response, "PATH-GIT-CREDS")) {
-					t.Errorf("%s %s direct WSL script action=%s rule=%t, want rule %q", tier.name, tc.name,
-						hookConfigAction(response), strings.Contains(response, tc.wantRule), tc.wantRule)
+				action := hookConfigAction(response)
+				wantBlock := tier.name == "strict" || tier.name == "managed strict"
+				switch {
+				case tc.unknown:
+					if !strings.Contains(response, tc.wantRule) || (action == "block") != wantBlock {
+						t.Errorf("%s %s direct WSL script: action=%s unknown=%t", tier.name, tc.name,
+							action, strings.Contains(response, tc.wantRule))
+					}
+				case tc.wantRule != "":
+					if !strings.Contains(response, tc.wantRule) {
+						t.Errorf("%s %s direct WSL script: action=%s protected=%t", tier.name, tc.name,
+							action, strings.Contains(response, tc.wantRule))
+					}
+				default:
+					if action == "block" || strings.Contains(response, "PATH-GIT-CREDS") ||
+						strings.Contains(response, "ACTION-COMPOUND-LIMIT") || strings.Contains(response, "ACTION-PARSE-FAILURE") {
+						t.Errorf("%s %s direct WSL script: action=%s protected=%t unknown=%t parseFailure=%t",
+							tier.name, tc.name, action, strings.Contains(response, "PATH-GIT-CREDS"),
+							strings.Contains(response, "ACTION-COMPOUND-LIMIT"), strings.Contains(response, "ACTION-PARSE-FAILURE"))
+					}
 				}
 			}
 		})

@@ -250,6 +250,15 @@ func promotedArtifactFindings(
 				generation:         member,
 				budget:             budget,
 			})
+			if candidate.wslSource && slices.ContainsFunc(matched, func(f RuleFinding) bool {
+				return f.RuleID == parseFailureRuleID || f.proof.kind == findingProofEvaluationFailure
+			}) {
+				// The file was read, but a nested child was not. The static
+				// script path cannot turn that unknown child into an allow.
+				matched = withUnknownFinding(matched, unknownReasonFinding(
+					"POSIX shell source could not be read completely before execution",
+					"posix_shell_source_unread", outerCandidateEnforceable))
+			}
 			for _, body := range wslBodies {
 				mappedInput := input
 				mappedInput.Command = body
