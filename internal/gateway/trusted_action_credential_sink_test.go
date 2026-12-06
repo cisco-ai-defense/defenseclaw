@@ -1430,3 +1430,79 @@ func TestPatchReadablePlaceholderArmorStaysAdvisory(t *testing.T) {
 		}
 	}
 }
+
+func TestPatchDecoratedArmorOutsideHunkIsUnknown(t *testing.T) {
+	for _, row := range []struct{ name, patch string }{
+		{"context", "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n PRIVATE_KEY=\"-----BEGIN RSA PRIVATE KEY-----\n-old-body\n+new-body\n*** End Patch"},
+		{"anchor", "*** Begin Patch\n*** Update File: /work/deploy.env\n@@ PRIVATE_KEY=\"-----BEGIN RSA PRIVATE KEY-----\n-old-body\n+new-body\n*** End Patch"},
+	} {
+		for _, connector := range []string{"opencode", "copilot"} {
+			t.Run(row.name+"/"+connector, func(t *testing.T) {
+				raw, err := json.Marshal(map[string]string{"patchText": row.patch})
+				if err != nil {
+					t.Fatal(err)
+				}
+				findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+					Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+					Connector: connector, ActionMode: true, EnforcementCapable: true,
+				})
+				unknown := false
+				for _, finding := range findings {
+					unknown = unknown || finding.RuleID == evaluationLimitRuleID &&
+						strings.Contains(finding.Evidence, "private key armor context is incomplete")
+				}
+				if !unknown {
+					t.Fatalf("decorated partial armor was silently allowed: %v", FindingStrings(findings))
+				}
+			})
+		}
+	}
+}
+
+func TestPatchContextualPlaceholderStaysAdvisory(t *testing.T) {
+	patch := "*** Begin Patch\n*** Update File: /work/README.md\n@@\n heading\n+-----BEGIN RSA PRIVATE KEY-----\n+placeholder\n+-----END RSA PRIVATE KEY-----\n*** End Patch"
+	for _, connector := range []string{"opencode", "copilot"} {
+		t.Run(connector, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]string{"patchText": patch})
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+				Connector: connector, ActionMode: true, EnforcementCapable: true,
+			})
+			for _, finding := range findings {
+				if finding.RuleID == evaluationLimitRuleID && strings.Contains(finding.Evidence, "private key armor context is incomplete") {
+					t.Fatal("complete readable placeholder entered unknown tier")
+				}
+			}
+			if got := credentialDispositionOf(findings); got == credBlock {
+				t.Fatal("placeholder blocked as credential")
+			}
+		})
+	}
+}
+
+func TestPatchPureAppendUnpairedArmorIsUnknown(t *testing.T) {
+	patch := "*** Begin Patch\n*** Update File: /work/deploy.env\n@@\n+body\n+-----END RSA PRIVATE KEY-----\n*** End Patch"
+	for _, connector := range []string{"opencode", "copilot"} {
+		t.Run(connector, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]string{"patchText": patch})
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+				Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+				Connector: connector, ActionMode: true, EnforcementCapable: true,
+			})
+			unknown := false
+			for _, finding := range findings {
+				unknown = unknown || finding.RuleID == evaluationLimitRuleID &&
+					strings.Contains(finding.Evidence, "private key armor context is incomplete")
+			}
+			if !unknown {
+				t.Fatalf("unpaired append armor was silently allowed: %v", FindingStrings(findings))
+			}
+		})
+	}
+}

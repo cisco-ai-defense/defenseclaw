@@ -15,9 +15,8 @@ type connectorPatchReading struct {
 }
 
 func connectorPatchArmorLine(line string) bool {
-	line = connectorPatchTrim(line)
-	return (strings.HasPrefix(line, "-----BEGIN ") || strings.HasPrefix(line, "-----END ")) &&
-		strings.HasSuffix(line, "PRIVATE KEY-----")
+	return (strings.Contains(line, "-----BEGIN ") || strings.Contains(line, "-----END ")) &&
+		strings.Contains(line, "PRIVATE KEY-----")
 }
 
 func connectorPatchBoundary(line string) bool {
@@ -126,13 +125,13 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 			}
 			var old, next []string
 			chunks, populated, afterEOF := 0, false, false
-			chunkArmor, chunkContext := false, false
+			chunkArmor, chunkAnchorArmor := false, false
 			flushChunk := func() {
 				result.files = append(result.files, codeGuardPatchFile{path: target, moved: moved,
 					oldContent: strings.Join(old, "\n"), content: strings.Join(next, "\n"),
-					armorHint: chunkArmor, contextUncertain: chunkContext})
+					armorHint: chunkArmor, anchorArmor: chunkAnchorArmor, existingFile: true})
 				old, next = nil, nil
-				chunkArmor, chunkContext = false, false
+				chunkArmor, chunkAnchorArmor = false, false
 			}
 			for i < end {
 				line := lines[i]
@@ -172,8 +171,8 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 					}
 					chunks++
 					populated = false
-					chunkArmor = connectorPatchArmorLine(strings.TrimPrefix(trimEnd, "@@"))
-					chunkContext = connectorPatchTrim(strings.TrimPrefix(trimEnd, "@@")) != ""
+					chunkAnchorArmor = connectorPatchArmorLine(strings.TrimPrefix(trimEnd, "@@"))
+					chunkArmor = chunkAnchorArmor
 					out = append(out, trimEnd)
 					i++
 					continue
@@ -185,14 +184,11 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 				switch {
 				case line == "":
 					old, next = append(old, ""), append(next, "")
-					chunkContext = true
 				case strings.HasPrefix(line, " "):
 					old, next = append(old, line[1:]), append(next, line[1:])
-					chunkContext = true
 					chunkArmor = chunkArmor || connectorPatchArmorLine(line[1:])
 				case strings.HasPrefix(line, "-"):
 					old = append(old, line[1:])
-					chunkContext = true
 				case strings.HasPrefix(line, "+"):
 					next = append(next, line[1:])
 					chunkArmor = chunkArmor || connectorPatchArmorLine(line[1:])
@@ -208,13 +204,6 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 			}
 			flushChunk()
 		}
-	}
-	counts := make(map[string]int, len(result.files))
-	for _, file := range result.files {
-		counts[file.path]++
-	}
-	for i := range result.files {
-		result.files[i].adjacencyUncertain = counts[result.files[i].path] > 1
 	}
 	out = append(out, "*** End Patch")
 	result.canonical = strings.Join(out, "\n")

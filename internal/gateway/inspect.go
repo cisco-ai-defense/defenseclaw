@@ -1895,8 +1895,8 @@ type codeGuardPatchFile struct {
 	path, content, oldContent string
 	moved                     bool
 	armorHint                 bool
-	contextUncertain          bool
-	adjacencyUncertain        bool
+	anchorArmor               bool
+	existingFile              bool
 }
 
 // codeGuardPatchFiles reads the files of every apply_patch envelope in text

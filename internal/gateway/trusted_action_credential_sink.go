@@ -199,7 +199,11 @@ func withTrustedConnectorPatchReading(ctx context.Context, request trustedAction
 						proved = true
 					}
 				}
-				if !proved && (file.contextUncertain || file.adjacencyUncertain || file.moved) {
+				// An Update can join a partial marker in the hunk to text
+				// outside it, even when the hunk contains only additions.
+				// A complete block in the readable hunk needs no such guess.
+				if !proved && file.existingFile &&
+					(file.anchorArmor || trustedPatchUnmatchedArmor(file.content)) {
 					findings = withUnknownFinding(findings, unknownReasonFinding(
 						"Patch write content unread", "private key armor context is incomplete", request.EnforcementCapable))
 				}
@@ -227,6 +231,30 @@ func trustedPatchValidPrivateKey(content string) bool {
 	return false
 }
 
+// Remove complete armor pairs, including placeholders that are not valid
+// credentials. A remaining BEGIN or END can join bytes outside an Update
+// hunk; a complete pair cannot acquire another boundary from that context.
+func trustedPatchUnmatchedArmor(content string) bool {
+	remainder := alignmentPrivateKeyRe.ReplaceAllStringFunc(content, func(block string) string {
+		const begin = "-----BEGIN "
+		labelEnd := strings.Index(block[len(begin):], "-----")
+		if labelEnd < 0 {
+			return block
+		}
+		label := block[len(begin) : len(begin)+labelEnd]
+		if strings.Contains(block, "-----END "+label+"-----") {
+			return ""
+		}
+		return block
+	})
+	for _, line := range strings.Split(remainder, "\n") {
+		if connectorPatchArmorLine(line) {
+			return true
+		}
+	}
+	return false
+}
+
 // An Update may keep one key and add or rotate another in the same hunk.
 // Compare every block, including its multiplicity, before skipping a nested
 // credential write proof. An unmatched armor line still needs the unknown
@@ -248,9 +276,7 @@ func trustedPatchPrivateKeysOnlyPreservedOrRemoved(before, after string) bool {
 	}
 	remainder := alignmentPrivateKeyRe.ReplaceAllString(after, "")
 	for _, line := range strings.Split(remainder, "\n") {
-		if connectorPatchArmorLine(line) ||
-			(strings.Contains(line, "-----BEGIN ") || strings.Contains(line, "-----END ")) &&
-				strings.Contains(line, "PRIVATE KEY-----") {
+		if connectorPatchArmorLine(line) {
 			return false
 		}
 	}
