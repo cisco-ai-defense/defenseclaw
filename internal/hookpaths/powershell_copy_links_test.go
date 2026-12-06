@@ -22,6 +22,8 @@ func TestPowerShellCopyLinkTwinBindsStaticOperands(t *testing.T) {
 		{"changed_directory", `Set-Location C:\other; cp -Destination tools -Path C:\stage\other -Recurse`, false},
 		{"provider_path", `cp -Destination FileSystem::C:\tools -Path C:\stage\other -Recurse`, false},
 		{"tilde_source", `cp -Destination tools -Path ~\other -Recurse`, false},
+		{"mixed_bound_unbound", `Copy-Item -Path other -Destination tools; Copy-Item -Path missing -Destination tools -Force:$unknown`, false},
+		{"nested_bound_after_unbound", `Copy-Item -Path other -Destination tools -Force:$unknown; Write-Output $(Copy-Item -Path missing -Destination tools)`, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			twin := powerShellCopyLinkTwin(row.command)
@@ -38,5 +40,15 @@ func TestPowerShellCopyLinkTwinBindsStaticOperands(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPowerShellCopyLinkTwinMultipleBoundCalls(t *testing.T) {
+	command := `Copy-Item -Path a.txt -Destination b.txt; Copy-Item -Path c.txt -Destination d.txt`
+	if got := len(PowerShellCopyDestinations(command, `C:\work`)); got != 4 {
+		t.Fatalf("static copy destinations = %d, want 4", got)
+	}
+	if got := powerShellCopyLinkTwin(command); got == command || strings.Count(got, "cp ") != 2 {
+		t.Fatal("two statically bound calls were not preserved")
 	}
 }

@@ -157,6 +157,7 @@ func powerShellCopies(command string) []powerShellCopy {
 	}
 	var copies []powerShellCopy
 	changedDirectory := false
+	unknownCopy := false
 	psparse.WalkCommands(script, func(cmd *psparse.Command) {
 		name, known := psparse.LiteralString(cmd.Name)
 		if !known {
@@ -167,11 +168,15 @@ func powerShellCopies(command string) []powerShellCopy {
 		case "set-location", "cd", "chdir", "sl", "push-location", "pushd", "pop-location", "popd":
 			changedDirectory = true
 		}
-		if copy, ok := boundPowerShellCopy(cmd); ok {
-			copies = append(copies, copy)
+		if IsPowerShellCopyProgram(name) {
+			if copy, ok := boundPowerShellCopy(cmd); ok {
+				copies = append(copies, copy)
+			} else {
+				unknownCopy = true
+			}
 		}
 	})
-	if changedDirectory {
+	if changedDirectory || unknownCopy {
 		return nil
 	}
 	sort.Slice(copies, func(i, j int) bool { return copies[i].start < copies[j].start })
