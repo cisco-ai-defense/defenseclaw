@@ -1,0 +1,3 @@
+services:
+  splunk:
+    platform: linux/amd64

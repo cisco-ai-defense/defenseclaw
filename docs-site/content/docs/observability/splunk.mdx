@@ -22,11 +22,11 @@ Each Splunk destination keeps its HEC token under its own reference in `~/.defen
 
 ## Before you start
 
-- For `--logs`: Docker running on a Linux x86-64 engine, and ports 8000 and 8088 free. On Windows, use Docker Desktop with Linux containers. The bundled `splunk/splunk:10.2.0` image is published for `linux/amd64`; use `--enterprise` with an existing Splunk server from another architecture.
+- For `--logs`: Docker with Linux containers, and ports 8000 and 8088 free. The bundled `splunk/splunk:10.2.0` image runs on x86-64 or ARM64 with amd64 emulation enabled in your Docker runtime. On Windows, local setup requires an x64 host and Docker Desktop using Linux containers with the Hyper-V backend.
 - For `--enterprise`: a HEC URL, a HEC token, and an index created ahead of time.
 - For `--o11y`: your realm (for example `us1`) and an access token.
 
-The local Splunk bridge works only with an x86_64 Docker engine. On an ARM64 Docker engine, use `--enterprise` with an existing Splunk HTTP Event Collector (HEC) endpoint. See [Known limits](/docs/known-limits#local-splunk).
+On ARM64, setup checks that the image can execute before changing an existing stack. If the check fails, enable amd64 emulation in your Docker runtime or use `--enterprise` with an existing Splunk server. See [Known limits](/docs/known-limits#local-splunk).
 
 ## Flags
 
