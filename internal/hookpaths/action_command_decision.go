@@ -188,6 +188,10 @@ func actionTargetDecision(command, cwd, home string, dialect actionfacts.Dialect
 		// Every reading of this decision shares one memo.
 		memo = NewTargetMemo()
 	}
+	if actionStandaloneInterpreterOrdinaryWrite(command, cwd, home) ||
+		actionStaticDisplayOrdinaryRedirect(command, cwd, home) {
+		return ""
+	}
 	var globs *actionGlobs
 	if facts != nil {
 		globs = &actionGlobs{facts: facts}

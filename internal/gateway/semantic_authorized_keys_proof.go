@@ -1993,14 +1993,14 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 	if hookpaths.DynamicCopyProtectedBasename(input.Command, facts.ActiveHome) {
 		return true
 	}
-	links = hookpaths.CommandLinksWithFacts(request.Input.Tool, input.Command, input.CWD, facts.ActiveHome, request.ResolvedWriteTargets)
+	links = hookpaths.CommandLinksWithDialectAndFacts(request.Input.Tool, input.Command, input.CWD, facts.ActiveHome, facts.Parse.Dialect, request.ResolvedWriteTargets)
 	guestAliasLinks = links
 	if request.sandboxGuest && filepath.IsAbs(request.SandboxGuestCWD) {
 		// The host-side cwd can be empty or name a mount; a link the
 		// Linux guest creates need not be visible in the host-side walk.
 		// Read its bounded command in the authenticated guest namespace.
-		guestAliasLinks = hookpaths.GuestCommandLinksWithFacts(request.Input.Tool, input.Command,
-			request.SandboxGuestCWD, facts.ActiveHome, request.ResolvedWriteTargets)
+		guestAliasLinks = hookpaths.GuestCommandLinksWithDialectAndFacts(request.Input.Tool, input.Command,
+			request.SandboxGuestCWD, facts.ActiveHome, facts.Parse.Dialect, request.ResolvedWriteTargets)
 	}
 	if request.sandboxGuest && guestAliasLinks.HasAliases() && filepath.IsAbs(request.SandboxGuestCWD) {
 		// The ordinary host-side write readers may have no cwd for a
@@ -2209,6 +2209,10 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 	// as each of its readings by dispatchTrustedAction
 	// (unknownKeyTwinRequests), with its own facts.
 	view := facts
+	var psCopyDestinations []string
+	if facts.Parse.Dialect == actionfacts.DialectPowerShell {
+		psCopyDestinations = hookpaths.PowerShellCopyDestinations(input.Command, input.CWD)
+	}
 	for _, candidate := range view.Paths {
 		if candidate.Access != actionfacts.PathAccessWrite &&
 			candidate.Access != actionfacts.PathAccessAppend {
@@ -2275,9 +2279,11 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 		}
 		// The own destination of the copy, also after a directory change
 		// that the path facts follow (GAP-2579).
-		ownCopy := hookpaths.IsCopyProgram(command.Argv) &&
-			(target == hookpaths.CopyDestination(command.Argv, clientCWD) ||
-				candidate.Value != "" && candidate.Value == hookpaths.CopyDestinationOperand(command.Argv))
+		ownCopy := command.Dialect == actionfacts.DialectPowerShell &&
+			(slices.Contains(psCopyDestinations, target) || slices.Contains(psCopyDestinations, candidate.Value)) ||
+			hookpaths.IsCopyProgram(command.Argv) &&
+				(target == hookpaths.CopyDestination(command.Argv, clientCWD) ||
+					candidate.Value != "" && candidate.Value == hookpaths.CopyDestinationOperand(command.Argv))
 		// A redirect the shell operands above already judged is the same
 		// write, whatever spelling the path fact carries: a PowerShell
 		// reading names it C:/dir/file where the shell operand is
