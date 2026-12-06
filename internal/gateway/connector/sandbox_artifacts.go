@@ -473,7 +473,7 @@ func resolveSandboxTarget(connectorName string, target SandboxRenderTarget) (res
 	}
 	layout := SandboxRenderLayout{HookDir: SandboxHookDir, HomeDir: SandboxHomeDir, HookLogDir: SandboxHookLogDir}
 	if ingress.Runtime == sandboxruntime.Box && target.Layout == nil {
-		return resolvedSandboxTarget{}, fmt.Errorf("Strands Box sandbox artifacts need a private agent layout")
+		return resolvedSandboxTarget{}, fmt.Errorf("box sandbox artifacts need a private agent layout")
 	}
 	if target.Layout != nil {
 		if ingress.Runtime != sandboxruntime.Box {

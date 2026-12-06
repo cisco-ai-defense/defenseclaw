@@ -153,7 +153,7 @@ func renderCodexBoxArtifacts(rt resolvedSandboxTarget, hookFiles []SandboxFile) 
 	}
 	hooks, ok := hookConfig["hooks"].(map[string]interface{})
 	if !ok || len(hooks) == 0 {
-		return SandboxArtifacts{}, fmt.Errorf("Codex Box hook matrix is missing")
+		return SandboxArtifacts{}, fmt.Errorf("codex Box hook matrix is missing")
 	}
 	delete(hooks, hookLayout.managedDirKey)
 	if err := trustOwnedCodexHooks(hooks, path.Join(rt.layout.HomeDir, ".codex", "config.toml"), rt.layout.HookDir, rt.opts); err != nil {
@@ -172,7 +172,7 @@ func renderCodexBoxArtifacts(rt resolvedSandboxTarget, hookFiles []SandboxFile) 
 	cfg["sandbox_mode"] = "danger-full-access"
 	features, ok := cfg["features"].(map[string]interface{})
 	if !ok {
-		return SandboxArtifacts{}, fmt.Errorf("Codex Box features are missing")
+		return SandboxArtifacts{}, fmt.Errorf("codex Box features are missing")
 	}
 	features["hooks"] = true
 	configBody, err := toml.Marshal(cfg)
