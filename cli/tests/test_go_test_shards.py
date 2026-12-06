@@ -909,7 +909,9 @@ def test_plain_gateway_shards_plan_on_plain_times() -> None:
     # test binary's start and a slower box). 1.0.11 grew the package to
     # 9,824 planned plain seconds (one plain run of every gateway test, 16
     # shards at GOMAXPROCS=4 on dc-build-1, 2026-11-29: 554-706 s a shard):
-    # 16 shards plan 614 s each, 18 plan 546 s.
+    # 16 shards plan 614 s each, 18 plan 546 s. The measured 1.0.12 race
+    # timings of new tests feed the plain plan when a plain measurement is
+    # absent; 18 shards now exceed the 560 s bound, so plan 20.
     root = Path(__file__).resolve().parents[2]
     plain, linux = (
         json.loads((root / "scripts/test-timings" / name).read_text(encoding="utf-8"))
@@ -920,7 +922,7 @@ def test_plain_gateway_shards_plan_on_plain_times() -> None:
         assert recorded[name] >= linux["tests"]["internal/gateway"][name], name
     tests = package_test_seconds([plain, linux], "internal/gateway")
     weigh = weigher_of(tests)
-    shards = partition_test_files(discover_test_files(root / "internal/gateway"), 18, tests)
+    shards = partition_test_files(discover_test_files(root / "internal/gateway"), 20, tests)
     jobs = [sum(weigh(name) for name in names) for names in shards]
     assert max(jobs) <= 560, [round(seconds) for seconds in jobs]
 
