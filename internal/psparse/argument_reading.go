@@ -45,11 +45,41 @@ func ArgumentCommandReadingWithGroup(source string) (string, bool, bool, bounded
 	return text, r.changed, r.group, trunc.Set()
 }
 
+// EvaluatedHashtableValueCommands returns only commands evaluated while a
+// hashtable value is built. Literal data and uninvoked script blocks produce
+// no commands. A parse diagnostic or a reading bound makes the proof unusable.
+func EvaluatedHashtableValueCommands(source string) ([]string, bool, bounded.CapSet) {
+	var trunc bounded.Truncated
+	if !trunc.Within(bounded.Bytes, len(source), 64<<10) {
+		return nil, false, trunc.Set()
+	}
+	script, _ := Parse(source, Options{Dialect: DialectUnknown})
+	if len(script.Diagnostics) != 0 {
+		return nil, false, trunc.Set()
+	}
+	r := argumentReader{trunc: &trunc, nodes: bounded.NewCounter(&trunc, bounded.Nodes, 8192), collectHashtable: true}
+	r.statements(script.Statements, source, 0)
+	if trunc.Set().Any() {
+		return nil, false, trunc.Set()
+	}
+	total := 0
+	for _, command := range r.hashtableValues {
+		total += len(command)
+		if !trunc.Within(bounded.Bytes, total, 128<<10) {
+			return nil, false, trunc.Set()
+		}
+	}
+	return r.hashtableValues, true, trunc.Set()
+}
+
 type argumentReader struct {
-	trunc   *bounded.Truncated
-	nodes   bounded.Counter
-	changed bool
-	group   bool
+	trunc            *bounded.Truncated
+	nodes            bounded.Counter
+	changed          bool
+	group            bool
+	collectHashtable bool
+	hashtableDepth   int
+	hashtableValues  []string
 }
 type argumentEdit struct {
 	start, end int
@@ -223,12 +253,19 @@ func (r *argumentReader) expression(e Expr, src string, depth int) []string {
 		return out
 	case *Hashtable:
 		var out []string
+		r.hashtableDepth++
 		for _, a := range v.Keys {
 			out = append(out, r.expression(a, src, depth+1)...)
 		}
+		var values []string
 		for _, a := range v.Values {
-			out = append(out, r.expression(a, src, depth+1)...)
+			values = append(values, r.expression(a, src, depth+1)...)
 		}
+		r.hashtableDepth--
+		if r.collectHashtable && r.hashtableDepth == 0 {
+			r.hashtableValues = append(r.hashtableValues, values...)
+		}
+		out = append(out, values...)
 		return out
 	case *Unary:
 		return r.expression(v.Operand, src, depth+1)
