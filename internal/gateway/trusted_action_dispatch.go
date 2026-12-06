@@ -14007,8 +14007,19 @@ func (proof *trustedStdinProgramProof) markComplete(request trustedActionRequest
 }
 
 func (proof *trustedStdinProgramProof) proves(request trustedActionRequest) bool {
-	return proof != nil && proof.complete && proof.tool == request.Input.Tool &&
-		proof.command == request.Input.Command && !request.readingTwin
+	if proof == nil || !proof.complete || proof.tool != request.Input.Tool ||
+		proof.command != request.Input.Command || request.readingTwin {
+		return false
+	}
+	// A PowerShell native pipe can re-encode stdin according to session state.
+	// The source reader proves the source text, but it cannot certify those
+	// bytes at a POSIX child when the session's encoding is unknown.
+	if request.Input.DialectHint == actionfacts.DialectPowerShell || request.windowsShellDialect ||
+		trustedPowerShellExecutionTool(request.Input.Tool) ||
+		request.Connector == "codex" && codexShellRunsPowerShell {
+		return false
+	}
+	return true
 }
 
 func windowsStdinProgramMarked(request trustedActionRequest) bool {

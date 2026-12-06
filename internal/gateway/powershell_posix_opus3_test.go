@@ -131,7 +131,7 @@ func TestPowerShellPOSIXSourceCompletenessFiveTiers(t *testing.T) {
 		{"relative write absolute launch", `Set-Content -Path ./read.sh -Value 'cat /c/Users/other/.git-credentials'; bash '` + absoluteScript + `'`, cwd, "PATH-GIT-CREDS", false},
 		{"folder move may miss original script", `Set-Location ./child; Set-Content -Path ./read.sh -Value 'git status'; bash '` + absoluteScript + `'`, cwd, "ACTION-COMPOUND-LIMIT", false},
 		{"folder move may write launched script", `Set-Location ./child; Set-Content -Path ./read.sh -Value 'cat /c/Users/other/.git-credentials'; bash '` + movedScript + `'`, cwd, "ACTION-COMPOUND-LIMIT", false},
-		{"doubled quote benign", `echo 'git ''status''' | bash`, cwd, "", false},
+		{"doubled quote benign", `echo 'git ''status''' | bash`, cwd, "ACTION-PARSE-FAILURE", false},
 		{"login-c benign status", `bash -lc 'git status'`, cwd, "", false},
 		{"login-c benign file", `bash -lc 'cat README.md'`, cwd, "", false},
 		{"timeout wrapped benign", `bash -c 'timeout 60 git status'`, cwd, "", false},
@@ -142,7 +142,7 @@ func TestPowerShellPOSIXSourceCompletenessFiveTiers(t *testing.T) {
 		{"env shell body benign", `bash -c "env X=1 bash -c 'git status'"`, cwd, "", false},
 		{"env folder change benign", `bash -c 'env -C ./child git status'`, cwd, "", false},
 		{"env binary benign", `bash -c 'env X=1 ./bin/server --version'`, cwd, "", false},
-		{"independent benign", `bash ./status.sh; echo 'git status' | bash`, cwd, "", false},
+		{"independent benign", `bash ./status.sh; echo 'git status' | bash`, cwd, "ACTION-PARSE-FAILURE", false},
 		{"folder move unrelated write benign", `Set-Location ./child; Set-Content -Path ./other.sh -Value 'git status'; bash '` + filepath.Join(cwd, "status.sh") + `'`, cwd, "", false},
 		{"complete detection-only stdin", `echo 'cat C:/Users/other/.config/gcloud/application_default_credentials.json' | bash`, cwd, "secrets.cloud_credential_read", true},
 	}
@@ -174,6 +174,9 @@ func TestPowerShellPOSIXSourceCompletenessFiveTiers(t *testing.T) {
 				if tc.rule == "" && got != "allow" || tc.rule != "" && (!seen || got == "allow") {
 					t.Errorf("%s %s %s: %s, named=%t", tier.name, route.name, tc.name, got, seen)
 				}
+				if tc.rule == "ACTION-PARSE-FAILURE" && got == "block" {
+					t.Errorf("%s %s %s: unknown stdin blocked benign call", tier.name, route.name, tc.name)
+				}
 			}
 		}
 		api := gap0589TierAPI(t, "copilot", tier.posture, tier.managed, tier.tier)
@@ -200,6 +203,9 @@ func TestPowerShellPOSIXSourceCompletenessFiveTiers(t *testing.T) {
 				}
 				if tc.rule == "" && got != wantBenign || tc.rule != "" && (!seen || got == "allow") {
 					t.Errorf("%s Copilot %s %s: %s, named=%t", tier.name, event, tc.name, got, seen)
+				}
+				if tc.rule == "ACTION-PARSE-FAILURE" && got == "block" {
+					t.Errorf("%s Copilot %s %s: unknown stdin blocked benign call", tier.name, event, tc.name)
 				}
 			}
 		}
