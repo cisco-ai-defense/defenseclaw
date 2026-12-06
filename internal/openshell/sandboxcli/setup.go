@@ -151,17 +151,17 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 				}
 				return nil
 			}
-			if _, err := a.Gateway.Write(ctx, plan); err != nil {
-				return undo, fmt.Errorf("stage the target-release gateway images: %w", err)
-			}
 			receipt, err = a.loadReceipt()
 			if err != nil {
-				return undo, fmt.Errorf("read the gateway image receipt after staging: %w", err)
+				return nil, fmt.Errorf("read the gateway image receipt before staging: %w", err)
 			}
 			receipt.ImageUpgradeTarget = release.String()
 			receipt.ImageUpgradeRefs = &desired
 			if err := a.saveReceipt(receipt); err != nil {
-				return undo, fmt.Errorf("record the staged gateway image refs: %w", err)
+				return nil, fmt.Errorf("record the target gateway image refs before staging: %w", err)
+			}
+			if _, err := a.Gateway.Write(ctx, plan); err != nil {
+				return undo, fmt.Errorf("stage the target-release gateway images: %w", err)
 			}
 			return undo, nil
 		}

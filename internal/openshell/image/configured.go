@@ -43,6 +43,7 @@ func ConfigureBuildSpec(bs *BuildSpec, cfg *config.Config, dataDir string) error
 	}
 	bs.HarnessVersion = i.HarnessVersions[bs.Harness.Name]
 	bs.BaseImage = i.ResolveRef(i.Base, openshell.DefaultBaseImage)
+	bs.ResolverToolBase = i.ResolveRef("", openshell.DefaultBaseImage)
 	bs.Offline = i.EffectivePullPolicy() == "never"
 	bs.StagedClaude = staged
 	return nil

@@ -64,7 +64,7 @@ func (e *Env) renderGatewayFiles(op *openshellPlan, previous *openshellApplied) 
 		driverDir = e.systemDriverDir()
 	}
 	op.rendered = op.settings.rendered(driverDir)
-	if err := e.checkRuntimeRefsForVersionChange(op, previous, openshell.ReadRenderedGateway); err != nil {
+	if err := e.checkRuntimeRefsForVersionChange(op, previous); err != nil {
 		return err
 	}
 	tomlData, err := op.rendered.TOML()
@@ -112,12 +112,12 @@ func (e *Env) renderGatewayFiles(op *openshellPlan, previous *openshellApplied) 
 // supervisor or sandbox runtime ref still names the image the last applied
 // gateway used. An ID has no release in its spelling, so a local Docker
 // inspect alone cannot prove that the new gateway can run that old image.
-func (e *Env) checkRuntimeRefsForVersionChange(
-	op *openshellPlan, previous *openshellApplied,
-	read func(string, string) (openshell.RenderedGateway, string, error),
-) error {
+func (e *Env) checkRuntimeRefsForVersionChange(op *openshellPlan, previous *openshellApplied) error {
 	s := op.settings
 	if s.Image.Supervisor == "" && s.Image.SandboxRuntime == "" {
+		return nil
+	}
+	if s.Driver != config.EnterpriseOpenShellDriverDocker && !s.dockerFallback() {
 		return nil
 	}
 	nextVersion, err := openshell.ParseVersion(s.Version)
@@ -137,19 +137,10 @@ func (e *Env) checkRuntimeRefsForVersionChange(
 		}
 		after = s.fallbackSettings().rendered("")
 	}
+	// Before 1.0.12, the applied record had no runtime refs because it could
+	// not configure them. The rendered file may already contain the target
+	// refs from an interrupted apply, so only the committed record is safe.
 	before := openshell.RenderedGateway{SupervisorImage: previous.SupervisorImage, SandboxRuntimeImage: previous.SandboxRuntimeImage}
-	if before.SupervisorImage == "" && before.SandboxRuntimeImage == "" {
-		// Records from earlier releases did not carry the refs. Read the
-		// rendered file once for that migration path.
-		path := e.renderedTOMLPath()
-		if previous.Driver != config.EnterpriseOpenShellDriverDocker {
-			path = e.renderedFallbackTOMLPath()
-		}
-		before, _, err = read(e.P(path), e.P(e.renderedEnvPath()))
-		if err != nil {
-			return fmt.Errorf("check the previously applied OpenShell runtime images before changing version: %w", err)
-		}
-	}
 	if s.Image.Supervisor != "" && before.SupervisorImage == after.SupervisorImage {
 		return errors.New("the managed supervisor image is unchanged across the OpenShell version change; stage the target release and update openshell.image.supervisor")
 	}

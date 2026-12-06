@@ -98,6 +98,9 @@ type BuildSpec struct {
 	// BaseImage defaults to openshell.DefaultBaseImage and must be
 	// digest-pinned or an immutable local image ID.
 	BaseImage string
+	// ResolverToolBase is the mirrored community image used to compile the
+	// MicroVM localhost resolver when the selected base is a custom image.
+	ResolverToolBase string
 	// UID/GID are the sandbox run-as identity (the host user in mount mode);
 	// /sandbox is chowned to them. Root is refused.
 	UID int
@@ -537,6 +540,9 @@ func microVMResolverToolBase(spec BuildSpec) string {
 	if spec.BaseImage != "" && (spec.Offline || spec.BaseImage == openshell.DefaultBaseImage ||
 		strings.HasSuffix(spec.BaseImage, "/"+strings.TrimPrefix(openshell.DefaultBaseImage, "ghcr.io/"))) {
 		return spec.BaseImage
+	}
+	if spec.ResolverToolBase != "" {
+		return spec.ResolverToolBase
 	}
 	return openshell.DefaultBaseImage
 }

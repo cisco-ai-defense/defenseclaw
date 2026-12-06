@@ -33,6 +33,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
 )
@@ -48,6 +49,21 @@ func TestMicroVMResolverToolUsesMirroredBase(t *testing.T) {
 	spec.BaseImage = "registry.internal/custom@sha256:" + strings.Repeat("a", 64)
 	if got := microVMResolverToolStage(spec); !strings.HasPrefix(got, "FROM "+openshell.DefaultBaseImage+" AS dc-localhost-tool\n") {
 		t.Fatalf("custom online resolver stage = %q", got)
+	}
+}
+
+func TestMicroVMCustomBaseUsesRegistryPrefixForResolverTool(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.OpenShell.Image.Base = "registry.internal/corp-base@sha256:" + strings.Repeat("a", 64)
+	cfg.OpenShell.Image.RegistryPrefix = "registry.internal/mirror"
+	spec := testSpec(harness.Codex)
+	spec.MicroVM = true
+	if err := ConfigureBuildSpec(&spec, cfg, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	want := cfg.OpenShell.Image.ResolveRef("", openshell.DefaultBaseImage)
+	if got := microVMResolverToolStage(spec); !strings.HasPrefix(got, "FROM "+want+" AS dc-localhost-tool\n") {
+		t.Fatalf("custom-base resolver stage = %q, want %q", got, want)
 	}
 }
 

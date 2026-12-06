@@ -19,12 +19,10 @@
 package enterpriseunix
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
 )
 
 func TestManagedVersionChangeRefusesUnchangedExplicitRuntimeIDs(t *testing.T) {
@@ -37,15 +35,10 @@ func TestManagedVersionChangeRefusesUnchangedExplicitRuntimeIDs(t *testing.T) {
 			h := newOSHost(t, "linux")
 			oldSupervisor := "sha256:" + strings.Repeat("a", 64)
 			oldRuntime := "sha256:" + strings.Repeat("b", 64)
-			before := openshell.RenderedGateway{
-				BindAddress: "127.0.0.1:18972", ComputeDriver: openshell.DriverDocker, SupervisorImage: oldSupervisor,
-				SandboxRuntimeImage: oldRuntime,
-			}
-			path := h.env.renderedTOMLPath()
 			driver := config.EnterpriseOpenShellDriverDocker
-			previous := &openshellApplied{Enabled: true, Driver: driver, Version: "0.1.6"}
+			previous := &openshellApplied{Enabled: true, Driver: driver, Version: "0.1.6",
+				SupervisorImage: oldSupervisor, SandboxRuntimeImage: oldRuntime}
 			if fallback {
-				path = h.env.renderedFallbackTOMLPath()
 				driver = config.EnterpriseOpenShellDriverVM
 				previous.Driver = driver
 				previous.Fallback = config.EnterpriseOpenShellFallbackDocker
@@ -58,15 +51,9 @@ func TestManagedVersionChangeRefusesUnchangedExplicitRuntimeIDs(t *testing.T) {
 			if fallback {
 				s.Fallback = config.EnterpriseOpenShellFallbackDocker
 			}
-			read := func(toml, env string) (openshell.RenderedGateway, string, error) {
-				if toml != h.env.P(path) || env != h.env.P(h.env.renderedEnvPath()) {
-					t.Fatalf("read old render at %q, %q; want %q", toml, env, h.env.P(path))
-				}
-				return before, "", nil
-			}
 			check := func() error {
 				next := s.rendered("")
-				return h.env.checkRuntimeRefsForVersionChange(&openshellPlan{settings: s, rendered: next}, previous, read)
+				return h.env.checkRuntimeRefsForVersionChange(&openshellPlan{settings: s, rendered: next}, previous)
 			}
 			if err := check(); err == nil ||
 				!strings.Contains(err.Error(), "update openshell.image.supervisor") {
@@ -89,21 +76,22 @@ func TestManagedRuntimeRefsUseCommittedRecordDuringRetry(t *testing.T) {
 	h := newOSHost(t, "linux")
 	old := "sha256:" + strings.Repeat("a", 64)
 	next := "sha256:" + strings.Repeat("b", 64)
-	previous := &openshellApplied{Enabled: true, Driver: config.EnterpriseOpenShellDriverDocker, Version: "0.1.6"}
-	field := reflect.ValueOf(previous).Elem().FieldByName("SupervisorImage")
-	if !field.IsValid() {
-		t.Fatal("committed record does not store supervisor image")
-	}
-	field.SetString(old)
+	previous := &openshellApplied{Enabled: true, Driver: config.EnterpriseOpenShellDriverDocker, Version: "0.1.6", SupervisorImage: old}
 	s := openshellSettings{Enabled: true, Driver: config.EnterpriseOpenShellDriverDocker, Version: "0.1.9",
 		Image: config.OpenShellImageConfig{Supervisor: next}}
-	// The on-disk file was written during a failed first apply. The committed
-	// record remains the source of truth for the retry.
-	read := func(string, string) (openshell.RenderedGateway, string, error) {
-		return openshell.RenderedGateway{SupervisorImage: next}, "", nil
-	}
-	if err := h.env.checkRuntimeRefsForVersionChange(&openshellPlan{settings: s, rendered: s.rendered("")}, previous, read); err != nil {
+	if err := h.env.checkRuntimeRefsForVersionChange(&openshellPlan{settings: s, rendered: s.rendered("")}, previous); err != nil {
 		t.Fatalf("retry with target refs refused: %v", err)
+	}
+}
+
+func TestManagedRuntimeRefsIgnorePartialTargetRenderForEmptyAppliedRefs(t *testing.T) {
+	h := newOSHost(t, "linux")
+	target := "sha256:" + strings.Repeat("b", 64)
+	previous := &openshellApplied{Enabled: true, Driver: config.EnterpriseOpenShellDriverDocker, Version: "0.1.6"}
+	s := openshellSettings{Enabled: true, Driver: config.EnterpriseOpenShellDriverDocker, Version: "0.1.9",
+		Image: config.OpenShellImageConfig{Supervisor: target}}
+	if err := h.env.checkRuntimeRefsForVersionChange(&openshellPlan{settings: s, rendered: s.rendered("")}, previous); err != nil {
+		t.Fatalf("retry read a partial target render instead of empty committed refs: %v", err)
 	}
 }
 
@@ -127,10 +115,7 @@ func TestManagedRuntimeRefsRequireExactVersionAndCompareNormalizedVersions(t *te
 	previous := &openshellApplied{Enabled: true, Driver: config.EnterpriseOpenShellDriverDocker, Version: "0.1.6"}
 	s := openshellSettings{Enabled: true, Driver: config.EnterpriseOpenShellDriverDocker, Version: "", Image: config.OpenShellImageConfig{Supervisor: old}}
 	check := func() error {
-		return h.env.checkRuntimeRefsForVersionChange(&openshellPlan{settings: s, rendered: s.rendered("")}, previous,
-			func(string, string) (openshell.RenderedGateway, string, error) {
-				return openshell.RenderedGateway{}, "", nil
-			})
+		return h.env.checkRuntimeRefsForVersionChange(&openshellPlan{settings: s, rendered: s.rendered("")}, previous)
 	}
 	if err := check(); err == nil || !strings.Contains(err.Error(), "exact enterprise.openshell.version") {
 		t.Fatalf("inexact version accepted with explicit runtime ref: %v", err)
@@ -138,5 +123,10 @@ func TestManagedRuntimeRefsRequireExactVersionAndCompareNormalizedVersions(t *te
 	s.Version = "v0.1.6"
 	if err := check(); err != nil {
 		t.Fatalf("same normalized version refused: %v", err)
+	}
+	s.Driver = config.EnterpriseOpenShellDriverVM
+	s.Version = ""
+	if err := check(); err != nil {
+		t.Fatalf("VM-only settings should not need Docker image version: %v", err)
 	}
 }

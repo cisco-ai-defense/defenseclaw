@@ -241,8 +241,16 @@ func TestFailedRuntimeStageReturnsUndoForPartiallyWrittenConfig(t *testing.T) {
 	if err == nil || undo == nil {
 		t.Fatalf("partial write = undo %t, err %v", undo != nil, err)
 	}
+	receipt, err := ta.loadReceipt()
+	if err != nil || receipt.ImageUpgradeTarget != target.String() || receipt.ImageUpgradeRefs == nil {
+		t.Fatalf("partial write lacks retry marker: %+v, %v", receipt, err)
+	}
 	if err := undo(context.Background()); err != nil || gw.writes != 2 {
 		t.Fatalf("undo partial write: %v, writes %d", err, gw.writes)
+	}
+	receipt, err = ta.loadReceipt()
+	if err != nil || receipt.ImageUpgradeTarget != "" || receipt.ImageUpgradeRefs != nil {
+		t.Fatalf("undo left retry marker: %+v, %v", receipt, err)
 	}
 }
 
