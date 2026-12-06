@@ -785,11 +785,7 @@ def _box_recovery_preflight(data_dir: str, config_path: str, version: str) -> No
     try:
         if not needs_box_preflight(version):
             return
-        if needs_guard(version, (1, 0, 6)):
-            raise ShimError(
-                "Cannot check older connector downgrade safety while the full preflight is unavailable; "
-                "nothing was changed. Repair or reinstall this release, then retry."
-            )
+        older_connector = needs_guard(version, (1, 0, 6))
     except ValueError as exc:
         raise ShimError("Cannot check Box downgrade safety for an invalid target version.") from exc
     data_dir = os.path.realpath(os.path.expanduser(data_dir))
@@ -810,11 +806,17 @@ def _box_recovery_preflight(data_dir: str, config_path: str, version: str) -> No
         physical = os.path.realpath(os.path.expanduser(path))
         old = configs.get(physical)
         configs[physical] = (path, required or old is not None and old[1])
+    configured = False
     for path, required in configs.values():
-        _screen_box_recovery_config(path, required)
+        configured = _screen_box_recovery_config(path, required) or configured
+    if older_connector and configured:
+        raise ShimError(
+            "Cannot check older connector downgrade safety while the full preflight is unavailable; "
+            "nothing was changed. Repair or reinstall this release, then retry."
+        )
 
 
-def _screen_box_recovery_config(config_path: str, required: bool) -> None:
+def _screen_box_recovery_config(config_path: str, required: bool) -> bool:
     """Allow plain benign YAML text when the full parser cannot import."""
     try:
         with open(os.path.expanduser(config_path), "rb") as stream:
@@ -824,7 +826,7 @@ def _screen_box_recovery_config(config_path: str, required: bool) -> None:
             raise ShimError(
                 "Box configuration cannot be checked; the selected file is missing. Repair this release first."
             ) from exc
-        return
+        return False
     except (OSError, ValueError) as exc:
         raise ShimError(
             "Box configuration cannot be checked; the file is unreadable. Repair this release first."
@@ -848,6 +850,7 @@ def _screen_box_recovery_config(config_path: str, required: bool) -> None:
             "Box or connector configuration cannot be ruled out without the full parser; nothing was changed. "
             "Repair or reinstall this release, then retry."
         )
+    return True
 
 
 def _yaml_decoded_probe(source: str) -> str:
