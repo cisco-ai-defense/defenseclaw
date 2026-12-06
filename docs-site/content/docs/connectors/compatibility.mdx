@@ -81,7 +81,7 @@ OpenCode V1 (`opencode-ai`) is never protectable by DefenseClaw because it canno
 
 | Case | What happens |
 | --- | --- |
-| Newer than the contract: above every supported range, or between two exact pins of one contract | Uses the newest contract. Setup keeps your mode. Doctor and setup print one informational line (`untested newer version`). Treat that version as **Preview** until the contract lists it. |
+| Newer than the contract: above every supported range, or between two exact pins of one contract | In permissive and balanced profiles, uses the newest contract with a version warning and keeps your mode. Strict profiles refuse it. OpenCode uses this fallback only for newer 2.x; another major is refused in every profile. Treat the newer version as **Preview** until the contract lists it. |
 | Below the lowest supported version, in a gap between ranges, or the same version as an exact-build pin with another build ID | No contract. Setup refuses the connector in observe and action mode and changes nothing. |
 | Known broken: listed in `known_broken_versions` with a reason and an issue link | Treated like a version below the floor, and the refusal names the reason. An entry with `warn_only` is not refused: the version keeps its contract, and setup and doctor warn with the reason. Today the list holds one warning: Hermes 0.19.0 to 0.21.0 on the host (see above). |
 | Compatible update after setup | Doctor reports information. `defenseclaw setup <connector>` or the next gateway start refreshes the lock. |
