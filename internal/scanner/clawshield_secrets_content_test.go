@@ -42,3 +42,87 @@ func TestClawShieldSecretsScanContentMatchesInMemoryBytes(t *testing.T) {
 		t.Fatalf("clean content produced %d findings", len(got))
 	}
 }
+
+func TestClawShieldAWSSecretRequiresKeyName(t *testing.T) {
+	s := NewClawShieldSecretsScanner()
+	value := strings.Repeat("Q7", 20)
+	for _, content := range []string{
+		`"integrity": "sha512-` + value + `"`,
+		`"integrity": "sha512-` + strings.Repeat("z", 24) + "key" + value + `"`,
+		"notasecretkey=" + value,
+	} {
+		for _, finding := range s.ScanContent("package-lock.json", []byte(content)) {
+			if finding.RuleID == "CS-SEC-AWS-SECRET" {
+				t.Fatalf("integrity hash flagged as AWS secret: %q", content)
+			}
+		}
+	}
+	for _, name := range []string{"aws_secret_access_key", "secret_access_key", "SecretAccessKey", "PROD_AWS_SECRET_ACCESS_KEY", "TF_VAR_aws_secret_access_key"} {
+		for _, secret := range []string{value, strings.Repeat("Q7", 19) + "Q=", strings.Repeat("Q7", 19) + "Q/"} {
+			findings := s.ScanContent("config.ini", []byte(name+"="+secret+"\n"))
+			found := false
+			for _, finding := range findings {
+				found = found || finding.RuleID == "CS-SEC-AWS-SECRET"
+			}
+			if !found {
+				t.Fatalf("labeled AWS secret %q with terminal %q not found", name, secret[len(secret)-1:])
+			}
+		}
+		for _, longer := range []string{strings.Repeat("Q7", 21), strings.Repeat("Q", 38) + "/QQQQ"} {
+			for _, finding := range s.ScanContent("config.ini", []byte(name+"="+longer+"\n")) {
+				if finding.RuleID == "CS-SEC-AWS-SECRET" {
+					t.Fatalf("longer base64 run flagged as a 40-byte AWS secret for %q", name)
+				}
+			}
+		}
+	}
+	for _, content := range []string{
+		"aws configure set aws_secret_access_key " + value,
+		"aws configure set aws_secret_access_key \"" + value + "\"",
+		"setenv AWS_SECRET_ACCESS_KEY \"" + value + "\"",
+		"--aws-secret-access-key '" + value + "'",
+		"-SecretKey \"" + value + "\"",
+		"aws_secret_access_key:\n\"" + value + "\"",
+		"<SecretAccessKey>\n" + value + "</SecretAccessKey>",
+		"ENV AWS_SECRET_ACCESS_KEY " + value,
+		"aws-secret-access-key: " + value,
+		"cloud.aws.credentials.secret-key=" + value,
+		"setenv AWS_SECRET_ACCESS_KEY " + value,
+		"secretAccessKey := \"" + value + "\"",
+		"s3SecretKey=" + value,
+		"minioSecretKey=" + value,
+		"MinIOSecretKey=" + value,
+		"DOSecretKey=" + value,
+		"myAwsSecretKey=" + value,
+		"prodSecretAccessKey=" + value,
+		"<SecretAccessKey>" + value + "</SecretAccessKey>",
+		"'secret_key' => '" + value + "'",
+	} {
+		found := false
+		for _, finding := range s.ScanContent("config.ini", []byte(content)) {
+			found = found || finding.RuleID == "CS-SEC-AWS-SECRET"
+		}
+		if !found {
+			t.Fatalf("AWS secret in common assignment form was missed: %q", content)
+		}
+	}
+	sts := `{"AccessKeyId":"ASIA` + strings.Repeat("A", 16) + `","SecretAccessKey":"` + value + `"}`
+	spans := s.ScanContentSpans([]byte(sts))
+	if len(spans) != 1 || sts[spans[0].Start:spans[0].End] != value {
+		t.Fatalf("STS secret value span = %+v, want only the credential", spans)
+	}
+	adjacent := "SecretAccessKey=" + value + "\nSecretAccessKey=" + strings.Repeat("R9", 20) + "\n"
+	findings := s.ScanContent("config.ini", []byte(adjacent))
+	secretFindings := 0
+	for _, finding := range findings {
+		if finding.RuleID == "CS-SEC-AWS-SECRET" {
+			secretFindings++
+		}
+	}
+	spans = s.ScanContentSpans([]byte(adjacent))
+	if secretFindings != 2 || len(spans) != 2 ||
+		adjacent[spans[0].Start:spans[0].End] != value ||
+		adjacent[spans[1].Start:spans[1].End] != strings.Repeat("R9", 20) {
+		t.Fatalf("adjacent secrets findings=%d spans=%+v", secretFindings, spans)
+	}
+}

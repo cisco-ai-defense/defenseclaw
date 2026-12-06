@@ -1491,7 +1491,12 @@ func (m *Manager) accessRefusal(b *liveSandbox, f config.SandboxAdminConfig, why
 		name = b.rec.Name
 		m.mu.Unlock()
 	}
-	return sandboxapi.AccessRefusedWhy(why, rule, host, m.profileOf(b), name, f.RequestAccess)
+	var sources map[string]string
+	if m.opts.ConstraintSourcesForSandbox != nil {
+		sources = m.opts.ConstraintSourcesForSandbox(name)
+	}
+	layer := sandboxapi.ConstraintLayer(sources, rule, host)
+	return sandboxapi.AccessRefusedWhyForLayer(why, rule, host, m.profileOf(b), name, f.RequestAccess, layer)
 }
 
 // adminRule is the floor rule (the sandbox.admin key) that refuses with

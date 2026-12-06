@@ -42,6 +42,28 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 
+func TestSandboxDaemonConstraintSourcesRequireConfirmedRegistration(t *testing.T) {
+	f := newSandboxDaemonFixture(t)
+	if got := f.d.constraintSourcesForSandbox("box"); got != nil {
+		t.Fatalf("unregistered sources = %v", got)
+	}
+	r := daemonRegistration{ID: "reg-sources", Sandbox: "box", Confirmed: true,
+		ConstraintSources: map[string]string{"allow_unblock": "organization", "egress_block:profile.example": "profile"}}
+	if err := f.d.regs.put(r); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.d.constraintSourcesForSandbox("box"); got["allow_unblock"] != "organization" || got["egress_block:profile.example"] != "profile" {
+		t.Fatalf("confirmed sources = %v", got)
+	}
+	r.Revoked = true
+	if err := f.d.regs.put(r); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.d.constraintSourcesForSandbox("box"); got != nil {
+		t.Fatalf("revoked sources = %v", got)
+	}
+}
+
 // GAP-0579: a request the relay client refused as invalid input is the
 // user's to fix; it is not reported as an unreachable gateway.
 func TestManagedRelayErrorKeepsInvalidInputApartFromAnUnreachableGateway(t *testing.T) {

@@ -465,6 +465,9 @@ type DaemonSettings struct {
 	Generation  uint64              `json:"generation"`
 	// RequestAccess is the caller's own request-access contact.
 	RequestAccess string `json:"request_access"`
+	// ConstraintSources names whether a refusal key came from the base
+	// administrator floor or the caller's profile overlay.
+	ConstraintSources map[string]string `json:"constraint_sources,omitempty"`
 	// SelectedDriver and DriverReason are the compute driver the gateway's
 	// view of the caller's account would give a sandbox now, and why
 	// (openshell.DriverReason*; the gate's availability probe: /dev/kvm
@@ -552,10 +555,13 @@ type BindRequest struct {
 // CurrentPolicy answers GET policy/current: the registration's complete
 // policy floor now.
 type CurrentPolicy struct {
-	V             int    `json:"v"`
-	Generation    uint64 `json:"generation"`
-	Revoked       bool   `json:"revoked,omitempty"`
-	RevokedReason string `json:"revoked_reason,omitempty"`
+	// ConstraintSources is the source of each managed floor constraint,
+	// including egress patterns. It travels with the confirmed floor.
+	ConstraintSources map[string]string `json:"constraint_sources,omitempty"`
+	V                 int               `json:"v"`
+	Generation        uint64            `json:"generation"`
+	Revoked           bool              `json:"revoked,omitempty"`
+	RevokedReason     string            `json:"revoked_reason,omitempty"`
 	// Floor is the complete gateway-owned policy floor. A managed daemon
 	// adopts it after confirmation instead of its user-writable cache.
 	Floor *config.SandboxAdminConfig `json:"floor,omitempty"`

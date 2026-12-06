@@ -48,7 +48,7 @@ type csSecretRule struct {
 var csSecretRules = []csSecretRule{
 	// AWS
 	{id: "CS-SEC-AWS-KEY", provider: "aws", pattern: lazyregexp.New(`\bAKIA[0-9A-Z]{16}\b`), severity: SeverityCritical, remediation: "Rotate the key and store in AWS Secrets Manager or environment variables"},
-	{id: "CS-SEC-AWS-SECRET", provider: "aws", pattern: lazyregexp.New(`(?i)(?:aws)?_?(?:secret)?_?(?:access)?_?key['":\s=]*[A-Za-z0-9/+=]{40}`), severity: SeverityCritical, remediation: "Rotate the secret and use IAM roles or environment variables"},
+	{id: "CS-SEC-AWS-SECRET", provider: "aws", pattern: lazyregexp.New(`(?:[A-Za-z0-9](?:Aws|AWS)(?i:Secret[-_. ]?(?:Access[-_. ]?)?Key)|[A-Za-z0-9](?:Secret|SECRET)(?i:[-_. ]?(?:Access[-_. ]?)?Key)|(?i:(?:^|[^A-Za-z0-9])(?:aws[-_. ]?)?secret[-_. ]?(?:access[-_. ]?)?key))(?:['"]?[ \t]*(?::=|=>|[:=])[ \t\r\n]*['"]?|[ \t]+['"]?|>[ \t\r\n]*['"]?)[A-Za-z0-9/+=]{40}`), severity: SeverityCritical, remediation: "Rotate the secret and use IAM roles or environment variables"},
 	{id: "CS-SEC-AWS-SESSION", provider: "aws", pattern: lazyregexp.New(`(?i)aws_session_token['":\s=]*[A-Za-z0-9/+=]{100,}`), severity: SeverityCritical, remediation: "Session tokens are short-lived; rotate immediately and audit access"},
 	{id: "CS-SEC-AWS-ARN", provider: "aws", pattern: lazyregexp.New(`\barn:aws:[a-z0-9\-]+:[a-z0-9\-]*:[0-9]{12}:[a-zA-Z0-9\-_/:.]+\b`), severity: SeverityMedium, remediation: "Avoid hardcoding ARNs; use configuration or IAM roles"},
 
@@ -154,6 +154,9 @@ func csSecretsScanContent(content []byte, path string) []Finding {
 	for _, rule := range csSecretRules {
 		matches := rule.pattern.FindAllStringIndex(text, -1)
 		for _, loc := range matches {
+			if rule.id == "CS-SEC-AWS-SECRET" && !csAWSSecretEndsAt(text, loc[1]) {
+				continue
+			}
 			if strings.HasPrefix(rule.id, "CS-SEC-KEY-") && !secretshape.ValidPrivateKeyPEMAt(text, loc[0]) {
 				continue
 			}
@@ -173,6 +176,18 @@ func csSecretsScanContent(content []byte, path string) []Finding {
 	}
 
 	return findings
+}
+
+// csAWSSecretEndsAt rejects a 40-character prefix of a longer base64 run.
+// Keeping the separator outside the regex also lets FindAll see the next
+// key-value pair immediately after a newline or semicolon.
+func csAWSSecretEndsAt(text string, end int) bool {
+	if end >= len(text) {
+		return true
+	}
+	c := text[end]
+	return (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') &&
+		(c < '0' || c > '9') && c != '/' && c != '+' && c != '='
 }
 
 // csTruncateSecret shows first 8 + "..." + last 4 chars for audit logging.

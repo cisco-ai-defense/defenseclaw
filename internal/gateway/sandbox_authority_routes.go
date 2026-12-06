@@ -199,8 +199,120 @@ func sandboxDriverSwitchRefusal(running, selected string) *sandboxrelay.Refusal 
 			". Stop your sandboxes with `defenseclaw sandbox stop NAME`, then retry the command so the authorized update can finish."}
 }
 
+// sandboxConstraintSources keeps the provenance of the managed floor's
+// refusal keys after profile tightening. The administrator floor wins when
+// both layers set a key, so a refusal never attributes that constraint to
+// a profile that merely tightened another part of the policy.
+func sandboxConstraintSources(cfg *config.Config, profile string) map[string]string {
+	names := []string{profile}
+	if members, ok := config.ProfileMeetMembers(profile); ok {
+		names = members
+	}
+	return sandboxConstraintSourcesForProfiles(cfg, names)
+}
+
+// A registration can keep both its current profile and the profile its
+// floor was pinned to at create. Use their stored member names, not the
+// caller-facing display label (which may hide a meet or a group).
+func sandboxRegistrationConstraintSources(cfg *config.Config, reg sandboxreg.Registration) map[string]string {
+	names := slices.Clone(reg.ProfileMembers)
+	if len(names) == 0 {
+		names = []string{reg.Profile}
+		if members, ok := config.ProfileMeetMembers(reg.Profile); ok {
+			names = members
+		}
+	}
+	if reg.CreateProfile != nil && *reg.CreateProfile != reg.Profile {
+		created := slices.Clone(reg.CreateProfileMembers)
+		if len(created) == 0 {
+			created = []string{*reg.CreateProfile}
+			if members, ok := config.ProfileMeetMembers(*reg.CreateProfile); ok {
+				created = members
+			}
+		}
+		names = append(names, created...)
+	}
+	return sandboxConstraintSourcesForProfiles(cfg, names)
+}
+
+func sandboxConstraintSourcesForProfiles(cfg *config.Config, names []string) map[string]string {
+	if cfg == nil {
+		return nil
+	}
+	sources := make(map[string]string, 3)
+	base := &cfg.Sandbox.Admin
+	if base.AllowUnblock != nil && !*base.AllowUnblock {
+		sources["allow_unblock"] = "organization"
+	}
+	if base.UserApprovals != "" {
+		sources["user_approvals"] = "organization"
+	}
+	if base.AllowHostPorts != nil && !*base.AllowHostPorts {
+		sources["allow_host_ports"] = "organization"
+	}
+	if base.MinProfile != "" {
+		sources["min_profile"] = "organization"
+	}
+	if base.RequiredPack != "" {
+		sources["required_pack"] = "organization"
+	}
+	if len(base.EgressAllowOnly) > 0 {
+		sources["egress_allow_only"] = "organization"
+		for _, pattern := range base.EgressAllowOnly {
+			sources["egress_allow_only:organization:"+config.NormalizeOpenShellEgressPattern(pattern)] = "organization"
+		}
+	}
+	if len(base.EgressBlock) > 0 {
+		sources["egress_block"] = "organization"
+		for _, pattern := range base.EgressBlock {
+			sources["egress_block:"+config.NormalizeOpenShellEgressPattern(pattern)] = "organization"
+		}
+	}
+	for _, name := range names {
+		p, ok := cfg.Guardrail.Profiles[strings.TrimSpace(name)]
+		if !ok || p.Sandbox == nil {
+			continue
+		}
+		o := p.Sandbox
+		if o.AllowUnblock != nil && !*o.AllowUnblock && sources["allow_unblock"] == "" {
+			sources["allow_unblock"] = "profile"
+		}
+		if o.UserApprovals == config.OpenShellUserApprovalsNone && base.UserApprovals != config.OpenShellUserApprovalsNone {
+			sources["user_approvals"] = "profile"
+		} else if o.UserApprovals != "" && sources["user_approvals"] == "" {
+			sources["user_approvals"] = "profile"
+		}
+		if o.AllowHostPorts != nil && !*o.AllowHostPorts && sources["allow_host_ports"] == "" {
+			sources["allow_host_ports"] = "profile"
+		}
+		if o.MinProfile != "" && sources["min_profile"] == "" {
+			sources["min_profile"] = "profile"
+		}
+		if o.RequiredPack != "" && sources["required_pack"] == "" {
+			sources["required_pack"] = "profile"
+		}
+		if len(o.EgressAllowOnly) > 0 && sources["egress_allow_only"] == "" {
+			sources["egress_allow_only"] = "profile"
+		}
+		for _, pattern := range o.EgressAllowOnly {
+			sources["egress_allow_only:profile:"+config.NormalizeOpenShellEgressPattern(pattern)] = "profile"
+		}
+		if len(o.EgressBlock) > 0 && sources["egress_block"] == "" {
+			sources["egress_block"] = "profile"
+		}
+		for _, pattern := range o.EgressBlock {
+			key := "egress_block:" + config.NormalizeOpenShellEgressPattern(pattern)
+			if sources[key] == "" {
+				sources[key] = "profile"
+			}
+		}
+	}
+	return sources
+}
+
 func sandboxOperational(cfg *config.Config, floor config.SandboxAdminConfig) sandboxrelay.OperationalSettings {
 	o := cfg.Sandbox
+
 	out := sandboxrelay.OperationalSettings{
 		IngressPort:      cfg.OpenShellIngressPort(),
 		EgressPort:       cfg.OpenShellEgressPort(),
@@ -327,7 +439,8 @@ func (a *APIServer) handleSandboxSettings(w http.ResponseWriter, r *http.Request
 		V: sandboxrelay.WireVersion, Enabled: cfg.Sandbox.Enabled, Available: available, Unavailable: why,
 		Operational: sandboxOperational(cfg, floor), Enterprise: sandboxEnterprise(cfg, floor),
 		Generation: a.sandboxViewGeneration(cfg, view), RequestAccess: sandboxRequestAccess(floor),
-		SelectedDriver: avail.Driver, DriverReason: avail.DriverReason, ForeignSandboxes: sandboxForeignAction(floor),
+		ConstraintSources: sandboxConstraintSources(cfg, match.decision.Name),
+		SelectedDriver:    avail.Driver, DriverReason: avail.DriverReason, ForeignSandboxes: sandboxForeignAction(floor),
 	})
 }
 
@@ -969,7 +1082,8 @@ func (a *APIServer) serveSandboxCurrent(w http.ResponseWriter, r *http.Request, 
 	current := sandboxrelay.CurrentPolicy{
 		V: sandboxrelay.WireVersion, Generation: a.sandboxViewGeneration(cfg, reg),
 		Floor: &floor, RequiredPack: requiredPack, Digest: reg.EffectiveDigest, Profile: sandboxUserProfile(cfg, reg),
-		PinnedProfile: sandboxPinnedProfile(cfg, reg), Provisional: &provisional,
+		ConstraintSources: sandboxRegistrationConstraintSources(cfg, reg),
+		PinnedProfile:     sandboxPinnedProfile(cfg, reg), Provisional: &provisional,
 		UpdatedAt: sandboxreg.PolicyUpdatedAt(reg),
 	}
 	minProfile := floor.MinProfile
@@ -1180,7 +1294,8 @@ func (a *APIServer) handleSandboxExplain(w http.ResponseWriter, r *http.Request)
 	}
 	out := sandboxapi.ManagedExplain{
 		Profile: label, PinnedProfile: pinned, Description: description,
-		Match: scope.match.decision.Match, MatchedGroup: scope.match.decision.MatchedGroup,
+		ConstraintSources: sandboxConstraintSources(cfg, profile),
+		Match:             scope.match.decision.Match, MatchedGroup: scope.match.decision.MatchedGroup,
 		Provisional: scope.match.provisional, Allowed: floor.Allowed == nil || *floor.Allowed,
 		RequiredFor: slices.Clone(floor.RequiredFor), WhenUnavailable: floor.WhenUnavailable, Runtimes: slices.Clone(floor.Runtimes),
 		AllowedHarnesses: slices.Clone(floor.AllowedHarnesses), AllowedCredentials: slices.Clone(floor.AllowedCredentials),

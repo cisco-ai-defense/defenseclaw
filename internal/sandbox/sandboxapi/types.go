@@ -204,10 +204,16 @@ func (c *PortConflict) Message() string {
 	case "sandbox_daemon":
 		return where + " is held by another account's sandbox daemon (one account at a time). Try again when that account has no sandbox running."
 	case "other_account":
+		if c.Name == "gateway" {
+			return where + " is held by another account's process. Ask that account to free the port. If it is a sandbox gateway, ask them to stop their sandboxes or use another host."
+		}
 		return where + " is held by another account's process. Free the port, or ask your administrator to set a different openshell." + c.Name + "_port."
 	case "own_process":
 		return where + " is held by another process of your account. Free the port, or ask your administrator to set a different openshell." + c.Name + "_port."
 	default:
+		if c.Name == "gateway" {
+			return where + " is held by another process. Ask your administrator to identify and free the port before starting a sandbox."
+		}
 		return where + " is held by another process. Free the port, or ask your administrator to set a different openshell." + c.Name + "_port."
 	}
 }
@@ -274,6 +280,7 @@ func (s *Status) Busy() int {
 // ManagedStatus is the managed part of Status: the caller's own sandbox
 // policy as the managed gateway resolved it, and the daemon's OpenShell.
 type ManagedStatus struct {
+	ConstraintSources map[string]string `json:"constraint_sources,omitempty"`
 	// Profile is the caller's matched guardrail profile ("" = the
 	// organization's floor alone) and Description its description.
 	Profile     string `json:"profile"`
@@ -1390,6 +1397,7 @@ type WorkspacePolicy struct {
 }
 
 type ManagedExplain struct {
+	ConstraintSources map[string]string `json:"constraint_sources,omitempty"`
 	// Profile is the caller's matched guardrail profile ("" = the
 	// organization's floor alone); Match is how it matched (agent, user,
 	// group, connector, default, default_unverified,

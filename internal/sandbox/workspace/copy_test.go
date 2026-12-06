@@ -299,7 +299,7 @@ func TestPullDiff(t *testing.T) {
 
 // TestCopyReapplyKeepsThePreApplyState: applying the same work again, or a
 // conflicting apply (which falls back to a branch and a patch in the
-// project folder, under fresh names each time, kept when the copy is
+// project's git directory, under fresh names each time, kept when the copy is
 // deleted), leaves the undo point alone; a real second apply moves it and
 // the reflog keeps the first one.
 func TestCopyReapplyKeepsThePreApplyState(t *testing.T) {
@@ -332,16 +332,17 @@ func TestCopyReapplyKeepsThePreApplyState(t *testing.T) {
 	writeFile(t, e.project, "README.md", "host version\n")
 	fs.write(remoteRepo+"/README.md", "agent version 2\n")
 	pull(t, e, fs, "c1")
+	patchDir := filepath.Join(e.project, ".git", "defenseclaw")
 	res, err := apply(e, "c1", ApplyMerge, nil)
 	if err != nil || res.Applied || strings.Join(res.Conflicts, ",") != "README.md" || res.Branch != "dc/c1" ||
-		res.PatchPath != filepath.Join(e.project, "c1.patch") {
+		res.PatchPath != filepath.Join(patchDir, "c1.patch") {
 		t.Fatalf("conflict result: %+v, %v", res, err)
 	}
 	wantFiles(t, e.project, "README.md", "host version\n")
-	if got := e.git(e.project, "show", "dc/c1:README.md"); got != "agent version 2" || !strings.Contains(readFile(t, e.project, "c1.patch"), "+agent version 2") {
+	if got := e.git(e.project, "show", "dc/c1:README.md"); got != "agent version 2" || !strings.Contains(readFile(t, patchDir, "c1.patch"), "+agent version 2") {
 		t.Fatalf("fallback branch content = %q", got)
 	}
-	if res, err := apply(e, "c1", ApplyMerge, nil); err != nil || res.Branch != "dc/c1-2" || res.PatchPath != filepath.Join(e.project, "c1-2.patch") {
+	if res, err := apply(e, "c1", ApplyMerge, nil); err != nil || res.Branch != "dc/c1-2" || res.PatchPath != filepath.Join(patchDir, "c1-2.patch") {
 		t.Fatalf("second fallback: %+v, %v", res, err)
 	}
 	unmoved("a conflicting apply")
@@ -358,7 +359,8 @@ func TestCopyReapplyKeepsThePreApplyState(t *testing.T) {
 		t.Fatalf("the reflog of %s lost the first apply's state:\n%s", first.PreApplyRef, log)
 	}
 	must(t, DeleteCopy(e.data, "c1"))
-	wantFiles(t, e.project, "c1.patch", present, "c1-2.patch", present)
+	wantFiles(t, e.project, "c1.patch", absent, "c1-2.patch", absent)
+	wantFiles(t, patchDir, "c1.patch", present, "c1-2.patch", present)
 }
 
 // TestCopyPullStartsFromTheLastApply: once an apply put the sandbox's work
@@ -1069,6 +1071,8 @@ func TestCopyPlainFolder(t *testing.T) {
 	pull(t, e, fs, "p1")
 	if res, err := apply(e, "p1", ApplyMerge, nil); err != nil || res.Applied || res.Branch != "" || !pathExists(res.PatchPath) {
 		t.Fatalf("plain conflict: %+v %v", res, err)
+	} else if res.PatchPath != filepath.Join(e.data, "patches", "p1", "p1.patch") {
+		t.Fatalf("plain fallback patch = %q, want private state path", res.PatchPath)
 	}
 }
 
