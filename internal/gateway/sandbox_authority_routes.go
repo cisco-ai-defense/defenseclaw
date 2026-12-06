@@ -576,7 +576,7 @@ func (a *APIServer) handleSandboxResolve(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	// A floor without a managed runtime cannot start a sandbox here.
-	ruleProfile := runtimeRefusalProfile(cfg, match.decision.Name, req.Harness, floor)
+	ruleProfile := runtimeRefusalProfile(cfg, match.decision.Name, req.Harness, floor, sandboxFloorFor)
 	if floor.NoManagedRuntime() {
 		refuse(sandboxrelay.ReasonNotAllowed, sandboxapi.SandboxRunNoManagedRuntime(req.Harness, ruleProfile), access)
 		return

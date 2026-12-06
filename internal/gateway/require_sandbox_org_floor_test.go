@@ -78,3 +78,22 @@ func TestRequireSandboxProfileRuntimeFloorNamesProfile(t *testing.T) {
 		})
 	}
 }
+
+func TestRequireSandboxProfileRemovesSubstrateRoute(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesUsable)
+	api, _ := requireSandboxTestAPI(t, "", "claudecode")
+	cfg := api.scannerCfg
+	cfg.Sandbox.Admin.Runtimes = []string{config.SandboxRuntimeBox, config.SandboxRuntimeSubstrate}
+	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
+		"smkb-dev": {Description: "Developers", Sandbox: &config.SandboxAdminConfig{
+			Runtimes: []string{config.SandboxRuntimeBox}}},
+	}
+	cfg.Guardrail.DefaultProfile = "smkb-dev"
+	api.initGuardrailProfiles(cfg)
+	project := requireSandboxProject(t)
+	out := postRequireSandboxHook(t, api, requireSandboxHooks[0], project, nil, nil)
+	want := sandboxapi.HostRunNoManagedRuntime("claudecode", "", "smkb-dev", "it-security@example.com")
+	if out["reason"] != want {
+		t.Fatalf("profile Box-only floor reason = %v, want %q", out["reason"], want)
+	}
+}

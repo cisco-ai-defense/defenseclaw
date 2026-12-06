@@ -265,11 +265,7 @@ func HostRunRefusedSubstrate(conn, surface, profile, requestAccess string) strin
 // request_access), as for the other managed resolve refusals.
 func SandboxRunSubstrateOnly(conn, profile string) string {
 	h := harnessFor(conn)
-	under := "under your organization's policy"
-	if profile != "" {
-		under = "under your profile" + profileNote(profile)
-	}
-	return adminSentence() + h.display + " runs on Agent Substrate " + under +
+	return adminSentence() + h.display + " runs on Agent Substrate under your organization's policy" + profileNote(profile) +
 		", not in a sandbox on this computer.\nStart it there: " + substrateRunCommand + " " + h.command
 }
 

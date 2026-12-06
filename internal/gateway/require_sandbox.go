@@ -412,7 +412,7 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 		}
 		return message
 	}
-	ruleProfile := runtimeRefusalProfile(cfg, profile, connectorName, floor)
+	ruleProfile := runtimeRefusalProfile(cfg, profile, connectorName, floor, requireSandboxFloor)
 	if floor.NoManagedRuntime() {
 		return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
 			Message: word(sandboxapi.HostRunNoManagedRuntime(connectorName, surface, ruleProfile, floor.RequestAccess))}
@@ -458,14 +458,18 @@ func requiredByProfile(cfg *config.Config, profile, connectorName string) string
 // that profile either requires the connector or removes a managed runtime
 // the organization otherwise allows. An organization-only floor has no
 // profile attribution, even when the caller matched an unrelated profile.
-func runtimeRefusalProfile(cfg *config.Config, profile, connectorName string, floor config.SandboxAdminConfig) string {
+func runtimeRefusalProfile(cfg *config.Config, profile, connectorName string, floor config.SandboxAdminConfig,
+	lookup func(*config.Config, string) (config.SandboxAdminConfig, string, error)) string {
 	if rule := requiredByProfile(cfg, profile, connectorName); rule != "" || profile == "" {
 		return rule
 	}
-	org, _, err := sandboxFloorFor(cfg, "")
-	if err == nil && org.AllowsRuntime(config.SandboxRuntimeOpenShell) &&
-		!floor.AllowsRuntime(config.SandboxRuntimeOpenShell) {
-		return profile
+	org, _, err := lookup(cfg, "")
+	if err == nil {
+		for _, runtime := range []string{config.SandboxRuntimeOpenShell, config.SandboxRuntimeSubstrate} {
+			if org.AllowsRuntime(runtime) && !floor.AllowsRuntime(runtime) {
+				return profile
+			}
+		}
 	}
 	return ""
 }
