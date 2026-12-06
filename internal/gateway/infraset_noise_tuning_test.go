@@ -530,7 +530,7 @@ func TestHomeSpelledAuthorizedKeysWriteBlocks(t *testing.T) {
 		if got := buildVerdict(findings, "tool_call").Action; got != wantAction {
 			t.Errorf("%s: verdict %s, want %s", test.name, got, wantAction)
 		}
-		if !test.write {
+		if !write {
 			if len(findings) != 0 {
 				t.Errorf("%s: unexpected findings %v", test.name, findingIDs(findings))
 			}
