@@ -40,7 +40,8 @@ func profileExplainWarnings(set *guardrailProfileSet, decision profileDecision, 
 		prefixes := map[string]bool{}
 		var groups *subjectGroups
 		if subject != nil && !subject.LookupFailed {
-			groups = &subjectGroups{list: subject.Groups, domains: groupDomainsOf(subject), accountSID: subject.UserID}
+			groups = &subjectGroups{list: subject.Groups, domains: groupDomainsOf(subject),
+				accountSID: subject.UserID, literalGroupSIDs: subject.literalGroupSIDs}
 			if set != nil {
 				groups.sids = set.groupSIDs
 			}
@@ -247,7 +248,8 @@ func bareGroupDomainWarnings(assignments []config.ProfileAssignment, subject *pr
 	domains := groupDomainsOf(subject)
 	var matched *subjectGroups
 	if platform == "windows" && sids != nil {
-		matched = &subjectGroups{list: subject.Groups, domains: domains, sids: sids, accountSID: subject.UserID}
+		matched = &subjectGroups{list: subject.Groups, domains: domains, sids: sids,
+			accountSID: subject.UserID, literalGroupSIDs: subject.literalGroupSIDs}
 	}
 	for i, assignment := range assignments {
 		for _, want := range assignment.Match.Groups {
@@ -362,7 +364,8 @@ func bareWindowsGroupDomainWarnings(set *guardrailProfileSet, subject *profileSu
 		return nil
 	}
 	var warnings []string
-	groups := &subjectGroups{list: subject.Groups, sids: set.groupSIDs, domains: groupDomainsOf(subject), accountSID: subject.UserID}
+	groups := &subjectGroups{list: subject.Groups, sids: set.groupSIDs, domains: groupDomainsOf(subject),
+		accountSID: subject.UserID, literalGroupSIDs: subject.literalGroupSIDs}
 	for i, assignment := range set.assignments {
 		for _, want := range assignment.Match.Groups {
 			want = strings.TrimSpace(want)
@@ -626,8 +629,9 @@ func staticGroupWarnings(assignments []config.ProfileAssignment, platform string
 				warnings = append(warnings, fmt.Sprintf("assignment %d: group %q is not a valid SID (S-1-<authority>-<sub-authority>...), "+
 					"so it selects nobody; correct it, or name the group", i+1, group))
 			case platform != "windows" && strings.HasPrefix(strings.ToUpper(group), "S-1-"):
-				warnings = append(warnings, fmt.Sprintf("assignment %d: group %q is a Windows SID, which selects nobody on this host: "+
-					"account groups are names here; write the group name as %s lists it", i+1, group, check))
+				warnings = append(warnings, fmt.Sprintf("assignment %d: group %q is a Windows SID: it selects only a verified "+
+					"remote subject whose group list contains that exact SID; local account groups use names, so write their "+
+					"group name as %s lists it", i+1, group, check))
 			case platform != "windows" && strings.Trim(group, "0123456789") == "":
 				warnings = append(warnings, fmt.Sprintf("assignment %d: group %q is a group id: it matches only while no name answers "+
 					"for that group, so it selects nobody once the directory names it; write the group name as %s lists it", i+1, group, check))

@@ -471,6 +471,11 @@ func TestGuardrailProfileSelectionIgnoresClaimedIdentity(t *testing.T) {
 		{name: "failed directory lookup", ctx: []func(context.Context) context.Context{verified(profileSubject{UserID: "1001", UPN: "alice@corp.example", LookupFailed: true})}, connector: "cursor", profile: "strict", match: profileMatchDefaultLookupFailed},
 		{name: "failed directory lookup on a connector-only assignment", ctx: []func(context.Context) context.Context{verified(profileSubject{UserID: "1002", LookupFailed: true})}, connector: "codex", profile: "strict", match: profileMatchDefaultLookupFailed},
 	}
+	if runtime.GOOS == "windows" {
+		// The synthetic remote subject has no native LSA resolver entry.
+		// Native Windows SID-backed matching is covered by its own test.
+		cases = slices.Delete(cases, 2, 3)
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -1353,11 +1358,10 @@ func TestUnknownAssignmentGroupsAreReported(t *testing.T) {
 	}
 }
 
-// GAP-0306, GAP-0409, GAP-0356: group spellings that select nobody are named
-// without a lookup (a malformed SID everywhere; a SID or a gid outside
-// Windows), and a bare name the host knows as a local group next to the
-// directory group of that name says which one it selects.
-func TestGroupSpellingsThatSelectNobodyWarn(t *testing.T) {
+// GAP-0306, GAP-0409, GAP-0356: invalid group spellings and a gid whose
+// host group now has a name warn without a lookup. A valid SID can still
+// select a verified remote subject that lists that exact group SID.
+func TestGroupSpellingWarnings(t *testing.T) {
 	assignments := []config.ProfileAssignment{{Profile: "contractors", Match: config.ProfileMatch{
 		Groups: []string{"S-1-5-21-malformed", "S-1-5-21-1-2-3-1105", "2501", "dc-sbx-contractors"}}}}
 	for platform, want := range map[string][]string{
@@ -1370,7 +1374,8 @@ func TestGroupSpellingsThatSelectNobodyWarn(t *testing.T) {
 			t.Fatalf("%s: static warnings = %q", platform, got)
 		}
 		for i := range want {
-			if !strings.Contains(got[i], want[i]) || !strings.Contains(got[i], "selects nobody") {
+			mustSayNobody := platform == "windows" || i != 1
+			if !strings.Contains(got[i], want[i]) || strings.Contains(got[i], "selects nobody") != mustSayNobody {
 				t.Fatalf("%s: warning %d = %q, want %q", platform, i, got[i], want[i])
 			}
 		}

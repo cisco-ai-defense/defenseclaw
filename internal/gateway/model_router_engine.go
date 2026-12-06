@@ -468,6 +468,12 @@ func (p *GuardrailProxy) routerActive(ctx context.Context) bool {
 // routeCallerFromContext builds the routing caller from the identity the
 // authentication paths attached. Headers never contribute.
 func routeCallerFromContext(ctx context.Context) (engine.Caller, []string) {
+	return routeCallerFromContextForConfig(ctx, nil)
+}
+
+// routeCallerFromContextForConfig keeps a handler's loaded config through
+// identity matching when the request itself has no pinned generation.
+func routeCallerFromContextForConfig(ctx context.Context, cfg *config.Config) (engine.Caller, []string) {
 	var caller engine.Caller
 	if s, ok := verifiedSubjectFromContext(ctx); ok {
 		caller = engine.Caller{Verified: true, Key: s.UserID, Source: s.Source}
@@ -476,7 +482,11 @@ func routeCallerFromContext(ctx context.Context) (engine.Caller, []string) {
 			// and actors, never to the bare OIDC subject.
 			caller.Key = key
 		}
-		caller.Matches = routingCallerMatcher(ctx)
+		if cfg == nil {
+			caller.Matches = routingCallerMatcher(ctx)
+		} else {
+			caller.Matches = routingCallerMatcherForConfig(ctx, cfg)
+		}
 		// Name the fact an unconfirmed selector waits on (directory,
 		// groups) in identity_unconfirmed:<fact>, not the bare identity
 		// (rel-1-0-10:GAP-1155).

@@ -67,6 +67,10 @@ type profileSubject struct {
 	AccountDomain string
 	// Groups are verified directory group names and SIDs.
 	Groups []string
+	// literalGroupSIDs marks groups bound to a verified Substrate actor's
+	// person registration. Its exact SID strings are group identities even
+	// when the OIDC person ID is not a Windows account SID.
+	literalGroupSIDs bool
 	// GroupsUnknown means the Windows enumerator has no current desktop
 	// token for group matching; other verified identity fields remain usable.
 	GroupsUnknown bool
@@ -727,10 +731,12 @@ func profileRequestSubject(ctx context.Context) (*profileSubject, string) {
 	if isSubstrateActorRequest(ctx) {
 		if s, ok := verifiedSubjectFromContext(ctx); ok && isSubstrateSubjectSource(s.Source) {
 			subject := profileSubjectFromVerified(s, identityLookupBlocking.Load())
+			subject.literalGroupSIDs = true
 			subject.substrateWorkload = substrateWorkloadSubject(ctx)
 			return &subject, profileSubjectVerified
 		}
 		if subject, ok := substrateProfileSubject(ctx); ok {
+			subject.literalGroupSIDs = true
 			subject.substrateWorkload = substrateWorkloadSubject(ctx)
 			return &subject, profileSubjectVerified
 		}
@@ -1370,6 +1376,9 @@ type subjectGroups struct {
 	// accountSID is the verified Windows account SID. A bare group name may
 	// select only a group in this account's own SID domain.
 	accountSID string
+	// literalGroupSIDs permits exact SID group strings from a verified
+	// Substrate actor registration, without creating a bare-name alias.
+	literalGroupSIDs bool
 	// domains is the subject's own verified domain, for qualified names.
 	domains groupDomains
 	// exact holds the groups as listed. qualified holds domain and group
@@ -1410,11 +1419,11 @@ func (g *subjectGroups) has(want string) bool {
 		return ok
 	}
 	key := foldKey(want)
-	// A verified Windows subject can reach a gateway on another OS. Keep
-	// its literal group SID match, while a Unix subject cannot turn a
-	// SID-shaped directory group name into a SID alias.
+	// A verified Windows subject or a Substrate actor with registered group
+	// SIDs can reach a gateway on another OS. A local Unix group whose name
+	// looks like a SID never becomes a SID identity.
 	if !profileGroupNeedsSID(want) {
-		if useridentity.KindForID(g.accountSID) != useridentity.KindWindowsSID {
+		if useridentity.KindForID(g.accountSID) != useridentity.KindWindowsSID && !g.literalGroupSIDs {
 			return false
 		}
 		_, ok := g.exact[key]

@@ -93,6 +93,6 @@ func TestWindowsUnverifiedOwnDomainWarnsDoctor(t *testing.T) {
 	}
 	record.Facts.AccountDomain = "CORP"
 	if warnings = standaloneProfileWarnings(set, nil); strings.Contains(strings.Join(warnings, "\n"), "not confirmed") {
-		t.Fatalf("verified own-domain group was warned as unmatched: %q", warnings)
+		t.Fatalf("confirmed domain was still warned as unconfirmed: %q", warnings)
 	}
 }

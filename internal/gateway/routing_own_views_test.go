@@ -277,7 +277,13 @@ func TestUsageRecordsCarryTheProvedRoutingAdminGroups(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		windowsGroups = nil // no Windows name-to-SID proof on this gateway
 	}
-	for subject, want := range map[string][]string{"4101": {"eng"}, "4103": {"contractors"}, ownViewSID1: windowsGroups} {
+	posixEng, posixContractors := []string{"eng"}, []string{"contractors"}
+	if runtime.GOOS == "windows" {
+		// A synthetic POSIX UID has no verified Windows SID domain, so a
+		// bare group name cannot match its token group by SID.
+		posixEng, posixContractors = nil, nil
+	}
+	for subject, want := range map[string][]string{"4101": posixEng, "4103": posixContractors, ownViewSID1: windowsGroups} {
 		if got := groupsOf(t, ctx, subject); !slices.Equal(got, want) {
 			t.Fatalf("%s: groups %v, want %v", subject, got, want)
 		}
@@ -285,7 +291,11 @@ func TestUsageRecordsCarryTheProvedRoutingAdminGroups(t *testing.T) {
 
 	// Bounded: configured names only, at most 16 (usageGroupsMax).
 	many := ownViewConfig(t)
-	member := ownViewAccounts()["4101"]
+	memberID := "4101"
+	if runtime.GOOS == "windows" {
+		memberID = ownViewSID1
+	}
+	member := ownViewAccounts()[memberID]
 	for i := 0; i < 20; i++ {
 		name := fmt.Sprintf("g%02d", i)
 		member.Groups = append(member.Groups, name, ownViewGroupSID(name))
@@ -295,7 +305,7 @@ func TestUsageRecordsCarryTheProvedRoutingAdminGroups(t *testing.T) {
 	prev := profileSubjectSource
 	t.Cleanup(func() { profileSubjectSource = prev })
 	profileSubjectSource = func(context.Context) (profileSubject, bool) { return member, true }
-	got := groupsOf(t, withPinnedGeneration(context.Background(), &Generation{Config: many, N: 1}), "4101")
+	got := groupsOf(t, withPinnedGeneration(context.Background(), &Generation{Config: many, N: 1}), memberID)
 	profileSubjectSource = prev
 	if len(got) != 16 || got[0] != "eng" || slices.Contains(got, "not-in-config") {
 		t.Fatalf("bounded groups: %v", got)

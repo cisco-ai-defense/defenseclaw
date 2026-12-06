@@ -90,6 +90,9 @@ func profileMatchKey(subject *profileSubject, source, connectorName string, scan
 		if subject.GroupsUnknown {
 			put("groups-unknown")
 		}
+		if subject.literalGroupSIDs {
+			put("literal-group-sids")
+		}
 		binary.LittleEndian.PutUint64(n[:], uint64(len(subject.Groups)))
 		h.Write(n[:])
 		for _, g := range subject.Groups {

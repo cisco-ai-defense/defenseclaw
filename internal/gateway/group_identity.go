@@ -199,12 +199,7 @@ func foldedGroupQualify(exists func(context.Context, string) (bool, error), qual
 		}
 		folds := groupSpellingsFold(name, listed, pairs)
 		if _, _, form := splitGroupName(name); form == groupNameBare && exists != nil {
-			known, err := exists(ctx, name)
-			if err == nil && !known {
-				if lower := strings.ToLower(norm.NFC.String(name)); lower != norm.NFC.String(name) {
-					known, err = exists(ctx, lower)
-				}
-			}
+			known, err := groupExistsWithLowercase(ctx, exists, name)
 			if err == nil && known {
 				return listed // the bare spelling itself resolves too
 			}
@@ -348,19 +343,45 @@ func matcherFoldedGroupChecks(spoolDir string) (func(context.Context, string) (b
 		}
 }
 
+// groupExistsWithLowercase asks a case-sensitive host for the spelling as
+// written and for its lowercase form, which the case-insensitive matcher
+// also accepts. A failed lookup remains unknown unless another spelling
+// proves the group exists.
+func groupExistsWithLowercase(ctx context.Context, exists func(context.Context, string) (bool, error), name string) (bool, error) {
+	known, err := exists(ctx, name)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if known {
+		return true, err
+	}
+	lower := strings.ToLower(norm.NFC.String(name))
+	if lower == norm.NFC.String(name) {
+		return false, err
+	}
+	other, otherErr := exists(ctx, lower)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if otherErr == nil && other {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return false, otherErr
+}
+
 // foldedGroupExists is exists for a group the matcher also selects by its
-// paired spelling: it is known when the host knows either spelling, so a
-// group name written dc-devs@corp.example.com on a Mac that lists
-// CORP\dc-devs is not reported as unknown.
+// paired spelling or lowercase form: it is known when the host knows any
+// selected spelling, so a group written dc-devs@corp.example.com on a Mac
+// that lists CORP\dc-devs is not reported as unknown.
 func foldedGroupExists(exists func(context.Context, string) (bool, error), pairs []groupDomains) func(context.Context, string) (bool, error) {
 	if len(pairs) == 0 {
 		return exists
 	}
 	return func(ctx context.Context, name string) (bool, error) {
-		known, err := exists(ctx, name)
-		if ctx.Err() != nil {
-			return false, ctx.Err()
-		}
+		known, err := groupExistsWithLowercase(ctx, exists, name)
 		if known {
 			return known, err
 		}
@@ -369,10 +390,7 @@ func foldedGroupExists(exists func(context.Context, string) (bool, error), pairs
 			if ctx.Err() != nil {
 				return false, ctx.Err()
 			}
-			other, otherErr := exists(ctx, spelling)
-			if ctx.Err() != nil {
-				return false, ctx.Err()
-			}
+			other, otherErr := groupExistsWithLowercase(ctx, exists, spelling)
 			if otherErr == nil && other {
 				return true, nil
 			}
