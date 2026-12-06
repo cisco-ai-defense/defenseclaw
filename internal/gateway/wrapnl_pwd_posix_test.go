@@ -127,15 +127,15 @@ func TestUnknownParentPWDChildReadingCannotInventCredentialAlias(t *testing.T) {
 	home := t.TempDir()
 	parent := filepath.Join(home, "parent")
 	child := filepath.Join(home, "child")
-	for _, dir := range []string{parent, filepath.Join(child, ".aws"), filepath.Join(child, "prefix", "dev")} {
+	for _, dir := range []string{parent, filepath.Join(home, ".aws"), filepath.Join(child, "prefix", "dev")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(child, ".aws", "credentials"), []byte("fixture\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, ".aws", "credentials"), []byte("fixture\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(child, ".aws"), filepath.Join(child, "prefix", "dev", "null")); err != nil {
+	if err := os.Symlink(filepath.Join(home, ".aws"), filepath.Join(child, "prefix", "dev", "null")); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
