@@ -6,6 +6,7 @@ package hookpaths
 import (
 	"math"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -117,6 +118,15 @@ const maxCommandPathBodyDepth = 4
 // its work by the distinct words (LocalCommandWordPlaces).
 func CommandPathWords(command, home string) []CommandPathWord {
 	words, scan := scanCommandPathWords(command, home, false)
+	scan.markUnplaced(words, nil)
+	return words
+}
+
+// localCommandPathWords includes assigned output paths when the gateway
+// places and respells a command against the local filesystem. Both readers
+// must use the same words, including the value of dd's of= operand.
+func localCommandPathWords(command, home string) []CommandPathWord {
+	words, scan := scanCommandPathWords(command, home, true)
 	scan.markUnplaced(words, nil)
 	return words
 }
@@ -1108,7 +1118,7 @@ type CommandWordPlace struct {
 	Followed, Entry string
 }
 
-// LinkResolvedCommand returns command with each word CommandPathWords finds
+// LinkResolvedCommand returns command with each word localCommandPathWords finds
 // whose Text has a place in places spelled as that place (Followed where the
 // command follows the word's link, else Entry): the command as the shell runs
 // it once the file system has resolved its links. An unplaced word (its
@@ -1119,7 +1129,7 @@ func LinkResolvedCommand(command, home string, places map[string]CommandWordPlac
 	if len(places) == 0 {
 		return command, false
 	}
-	return respellCommandWords(command, CommandPathWords(command, home), func(word CommandPathWord) (CommandWordPlace, bool) {
+	return respellCommandWords(command, localCommandPathWords(command, home), func(word CommandPathWord) (CommandWordPlace, bool) {
 		place, found := places[word.Text]
 		return place, found && !word.Unplaced
 	})
@@ -1176,10 +1186,12 @@ func respellCommandWords(command string, words []CommandPathWord, place func(Com
 		if word.FollowsLink {
 			target = place.Followed
 		}
-		if !path.IsAbs(target) || path.Clean(target) != target {
+		posixClean := path.IsAbs(target) && path.Clean(target) == target
+		nativeClean := filepath.IsAbs(target) && filepath.Clean(target) == target
+		if !posixClean && !nativeClean {
 			continue
 		}
-		spelled, ok := shellPathSpelling(target, word.quote)
+		spelled, ok := shellPathSpelling(filepath.ToSlash(target), word.quote)
 		if !ok {
 			continue
 		}

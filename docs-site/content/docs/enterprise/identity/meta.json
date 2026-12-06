@@ -1,0 +1,13 @@
+{
+  "title": "Identity",
+  "pages": [
+    "index",
+    "sources",
+    "active-directory",
+    "okta",
+    "entra-id",
+    "entra-id-windows",
+    "entra-id-macos",
+    "entra-id-linux"
+  ]
+}

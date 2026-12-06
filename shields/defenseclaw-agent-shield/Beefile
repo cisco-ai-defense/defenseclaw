@@ -1,0 +1,20 @@
+[package]
+name = "defenseclaw-agent-shield"
+description = "DefenseClaw agent shield: refuses hook-configuration writes and credential reads by the processes an AI agent starts."
+license = "GPL-2.0 OR BSD-2-Clause"
+authors = ["Cisco Systems, Inc. and its affiliates"]
+
+[[files]]
+source = "policy.h"
+
+[[files]]
+source = "gen_rodata.py"
+
+[[upatches]]
+source = "agent-shield.bpf.c"
+
+[[upatches.rodata]]
+symbol = "dc_policy"
+input = "dc_policy.bin"
+generator = ["python3", "gen_rodata.py"]
+update = ["python3", "gen_rodata.py"]

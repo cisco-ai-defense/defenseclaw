@@ -319,7 +319,7 @@ def test_from_config_is_lazy_and_builds_authenticated_gateway_client_on_emit() -
         api_port=18970,
         resolved_token=lambda: "gateway-token",
     )
-    cfg = SimpleNamespace(config_version=8, gateway=gateway, openshell=None, guardrail=None)
+    cfg = SimpleNamespace(config_version=8, gateway=gateway, sandbox=None, guardrail=None)
     recorder = _Recorder()
     with patch("defenseclaw.logger.OrchestratorClient", return_value=recorder) as client:
         logger = Logger.from_config(cfg)
@@ -338,7 +338,7 @@ def test_from_config_defers_missing_auth_failure_until_emit() -> None:
             api_port=18970,
             resolved_token=lambda: "",
         ),
-        openshell=None,
+        sandbox=None,
         guardrail=None,
     )
     logger = Logger.from_config(cfg)
@@ -363,7 +363,7 @@ def test_from_config_classifies_only_preconnect_failure_as_unavailable(
             api_port=18970,
             resolved_token=lambda: "gateway-token",
         ),
-        openshell=None,
+        sandbox=None,
         guardrail=None,
     )
 
@@ -401,7 +401,7 @@ def test_from_config_keeps_ambiguous_transport_failure_fail_closed(
             api_port=18970,
             resolved_token=lambda: "gateway-token",
         ),
-        openshell=None,
+        sandbox=None,
         guardrail=None,
     )
 
@@ -432,7 +432,7 @@ def test_from_config_keeps_server_rejection_fail_closed(tmp_path: Path) -> None:
             token_env="DEFENSECLAW_GATEWAY_TOKEN",
             resolved_token=lambda: "gateway-token",
         ),
-        openshell=None,
+        sandbox=None,
         guardrail=None,
     )
     (tmp_path / ".env").write_text(
@@ -482,7 +482,7 @@ def test_from_config_refreshes_token_created_after_logger_initialization(
         config_version=8,
         data_dir=str(tmp_path),
         gateway=gateway,
-        openshell=None,
+        sandbox=None,
         guardrail=None,
     )
     logger = Logger.from_config(cfg)
@@ -537,7 +537,7 @@ def test_from_config_retries_stale_builtin_token_after_gateway_restart(
         config_version=8,
         data_dir=str(tmp_path),
         gateway=gateway,
-        openshell=None,
+        sandbox=None,
         guardrail=None,
     )
     (tmp_path / ".env").write_text(dotenv, encoding="utf-8")
@@ -590,7 +590,7 @@ def test_from_config_second_401_after_token_refresh_remains_fail_closed(
         config_version=8,
         data_dir=str(tmp_path),
         gateway=gateway,
-        openshell=None,
+        sandbox=None,
         guardrail=None,
     )
     (tmp_path / ".env").write_text(
@@ -647,7 +647,7 @@ def test_from_config_does_not_replace_custom_token_env_after_401(
         config_version=8,
         data_dir=str(tmp_path),
         gateway=gateway,
-        openshell=None,
+        sandbox=None,
         guardrail=None,
     )
     (tmp_path / ".env").write_text(

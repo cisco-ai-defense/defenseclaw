@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 )
 
 // GAP-0529: the kit's npmrc carries a placeholder token for each registry

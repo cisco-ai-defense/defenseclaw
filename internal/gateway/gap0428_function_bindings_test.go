@@ -70,7 +70,9 @@ func TestGAP0428IndexedPrintfBindingsFourCell(t *testing.T) {
 		{"separate_index_protected", `f=out.txt; printf -v 'f[0]' %s keylink; echo m >> "$f"`, "block"},
 		{"separate_index_ordinary", `f=keylink; printf -v 'f[0]' %s out.txt; echo m >> "$f"`, "allow"},
 		{"attached_index_protected", `f=out.txt; printf '-vf[0]' %s keylink; echo m >> "$f"`, "block"},
-		{"attached_index_ordinary", `f=keylink; printf '-vf[0]' %s out.txt; echo m >> "$f"`, "allow"},
+		// zsh prints '-vf[0]' and leaves f as it was, so the write goes
+		// through keylink there (rel-1-0-6:GAP-0628): only bash rebinds it.
+		{"attached_index_ordinary_in_bash_only", `f=keylink; printf '-vf[0]' %s out.txt; echo m >> "$f"`, "block"},
 		{"dynamic_name_protected", `f=out.txt; dest='f[0]'; printf -v "$dest" %s keylink; echo m >> "$f"`, "block"},
 		{"dynamic_name_ordinary", `f=keylink; dest='f[0]'; printf -v "$dest" %s out.txt; echo m >> "$f"`, "allow"},
 		{"positive_index_protected", `f=keylink; printf -v 'f[1]' %s out.txt; echo m >> "$f"`, "block"},
@@ -108,22 +110,26 @@ func TestGAP0428FunctionBindingEffectsFourCell(t *testing.T) {
 		{"colon_command_assign_protected", `f=out.txt; command() { f=keylink; }; :() { command printf %s -xf; }; printf() { :; :; }; printf -vf %s out2.txt; echo m >> "$f"`, "block"},
 		{"colon_command_assign_ordinary", `f=keylink; command() { f=out.txt; }; :() { command printf %s -xf; }; printf() { :; :; }; printf -vf %s keylink; echo m >> "$f"`, "allow"},
 		{"external_builtin_output_protected", `f=out.txt; builtin() { /usr/bin/printf %s -vf; }; echo() { builtin printf %s -vf; }; opt=$(echo -vf); printf "$opt" %s keylink; echo m >> "$f"`, "block"},
-		{"external_builtin_output_ordinary", `f=keylink; builtin() { /usr/bin/printf %s -vf; }; echo() { builtin printf %s -vf; }; opt=$(echo -vf); printf "$opt" %s out.txt; echo m >> "$f"`, "allow"},
+		// zsh prints an attached -vf and leaves f as it was, so the write goes
+		// through keylink there (rel-1-0-6:GAP-0628): only bash rebinds it.
+		{"external_builtin_output_ordinary_in_bash_only", `f=keylink; builtin() { /usr/bin/printf %s -vf; }; echo() { builtin printf %s -vf; }; opt=$(echo -vf); printf "$opt" %s out.txt; echo m >> "$f"`, "block"},
 		{"printf_function_protected", `f=keylink; printf() { :; :; }; printf -vf %s out.txt; echo m >> "$f"`, "block"},
 		{"printf_function_ordinary", `f=out.txt; printf() { :; :; }; printf -vf %s keylink; echo m >> "$f"`, "allow"},
 		{"builtin_binding_protected", `f=out.txt; builtin printf -vf %s keylink; echo m >> "$f"`, "block"},
-		{"builtin_binding_ordinary", `f=out.txt; builtin printf -vf %s out2.txt; echo m >> "$f"`, "allow"},
+		{"builtin_binding_ordinary", `f=out.txt; builtin printf -vf %s out2.txt; echo m >> "$f"`, "allow"}, // the walk reads the wrapped builtin (rel-1-0-10:GAP-2472)
 		{"command_binding_protected", `f=out.txt; command printf -vf %s keylink; echo m >> "$f"`, "block"},
-		{"command_binding_ordinary", `f=out.txt; command printf -vf %s out2.txt; echo m >> "$f"`, "allow"},
+		{"command_binding_ordinary", `f=out.txt; command printf -vf %s out2.txt; echo m >> "$f"`, "allow"}, // the walk reads the wrapped builtin (rel-1-0-10:GAP-2472)
 		{"end_options_protected", `f=keylink; printf -- %s x; echo m >> "$f"`, "block"},
 		{"end_options_ordinary", `f=out.txt; printf -- %s x; echo m >> "$f"`, "allow"},
 		{"function_redirect_protected", `f=keylink; swap() { f=out.txt; }; swap >> "$f"`, "block"},
 		{"percent_b_protected", `f=out.txt; printf -vf %b 'key\154ink'; echo m >> "$f"`, "block"},
-		{"percent_b_ordinary", `f=keylink; printf -vf %b 'out\056txt'; echo m >> "$f"`, "allow"},
+		// The attached -vf binds in bash only (rel-1-0-6:GAP-0628).
+		{"percent_b_ordinary_in_bash_only", `f=keylink; printf -vf %b 'out\056txt'; echo m >> "$f"`, "block"},
+		{"percent_b_separate_ordinary", `f=keylink; printf -v f %b 'out\056txt'; echo m >> "$f"`, "allow"},
 		{"readonly_protected", `f=keylink; readonly f; printf -vf %b 'out\056txt'; echo m >> "$f"`, "block"},
 		{"readonly_ordinary", `f=out.txt; readonly f; printf -vf %b 'key\154ink'; echo m >> "$f"`, "allow"},
 		{"function_option_protected", `f=keylink; echo() { builtin printf %s -xf; }; opt=$(echo -vf); printf "$opt" %s out.txt; echo m >> "$f"`, "block"},
-		{"function_option_ordinary", `f=out.txt; echo() { builtin printf %s -xf; }; opt=$(echo -vf); printf "$opt" %s keylink; echo m >> "$f"`, "allow"},
+		{"function_option_ordinary", `f=out.txt; echo() { builtin printf %s -xf; }; opt=$(echo -vf); printf "$opt" %s keylink; echo m >> "$f"`, "alert"}, // the unmodeled-binding alert (T6/T7), never a block
 	}
 	payloads := make([][]byte, len(rows))
 	for i, row := range rows {

@@ -26,7 +26,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/safetext"
-	osw "github.com/defenseclaw/defenseclaw/internal/openshell/workspace"
+	osw "github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 )
 
 // largeChangeLines is the size of a change, in added plus deleted lines,

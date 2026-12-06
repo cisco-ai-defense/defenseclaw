@@ -16,6 +16,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"log/slog"
 	"strings"
 	"testing"
@@ -31,6 +34,46 @@ type recordingSink struct {
 	losses int
 	execs  []kernelpolicy.Exec
 	exits  []int
+}
+
+// The helper's seccomp profile is unchanged. Its Shirudo probe must read the
+// root-published snapshot instead of executing the runtime inside that profile.
+func TestKernelPolicyConfinedShirudoUsesStatusSnapshot(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "tetragon_seam_linux.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "startKernelPolicy" {
+			continue
+		}
+		ast.Inspect(fn.Body, func(node ast.Node) bool {
+			assign, ok := node.(*ast.AssignStmt)
+			if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+				return true
+			}
+			name, ok := assign.Lhs[0].(*ast.Ident)
+			if !ok || name.Name != "run" {
+				return true
+			}
+			call, ok := assign.Rhs[0].(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			selector, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			pkg, ok := selector.X.(*ast.Ident)
+			found = ok && pkg.Name == "shirudo" && selector.Sel.Name == "StatusFileRunner"
+			return true
+		})
+	}
+	if !found {
+		t.Fatal("confined helper does not select the Shirudo status snapshot runner")
+	}
 }
 
 func (s *recordingSink) RecordHit(h kernelpolicy.Hit)   { s.hits = append(s.hits, h) }

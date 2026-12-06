@@ -19,7 +19,7 @@ import (
 func TestRequiredByProfile(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"a": {Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"claudecode"}}},
+		"a": {Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"claudecode"}}},
 		"b": {},
 	}
 	if got := requiredByProfile(cfg, "a", "claudecode"); got != "a" {

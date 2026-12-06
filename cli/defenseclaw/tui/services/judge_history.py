@@ -289,6 +289,10 @@ def _config_mapping(config: object | None) -> dict[str, Any]:
             path = config_module.config_path()
             with path.open(encoding="utf-8") as stream:
                 raw = yaml.safe_load(stream) or {}
+            from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+            if sandbox_version_shape_error(raw) is not None:
+                return {}
             if isinstance(raw, dict):
                 return raw
     except (OSError, TypeError, ValueError, yaml.YAMLError):

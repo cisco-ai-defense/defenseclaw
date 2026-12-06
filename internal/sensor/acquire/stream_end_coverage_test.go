@@ -16,6 +16,13 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sensor/plane"
 )
 
+// streamEndHangBound is how long these tests wait for an event that must
+// happen (the helper to stop, the stream to end, the header to be sent). It
+// tells a hang from a slow box; it is not a latency bound: a hosted Windows
+// runner stalls for seconds at a time, and the stream ends by its own signals
+// (the helper's stop, the source's end), not by a clock (rel-1-0-10:GAP-2469).
+const streamEndHangBound = time.Minute
+
 // cowork-1-0-8 GAP-0080: an event stream ends with its coverage. The
 // losses the helper's source counted after the last coverage frame (sent
 // every coverageRefresh, and only when it changed) went with a helper that
@@ -45,7 +52,7 @@ func TestAnEndingEventStreamSendsItsLastCoverage(t *testing.T) {
 				cancel()
 				select {
 				case <-done:
-				case <-time.After(10 * time.Second):
+				case <-time.After(streamEndHangBound):
 					t.Error("helper did not stop")
 				}
 			})
@@ -67,7 +74,7 @@ func TestAnEndingEventStreamSendsItsLastCoverage(t *testing.T) {
 			} else {
 				_ = stub.Close()
 			}
-			deadline := time.After(10 * time.Second)
+			deadline := time.After(streamEndHangBound)
 			for open := true; open; {
 				select {
 				case _, open = <-source.Events():
@@ -123,7 +130,7 @@ func TestABrokenEventStreamSendsNoLastCoverage(t *testing.T) {
 		defer close(done)
 		server.serveEvents(context.Background(), conn, Request{Version: protocolVersion, Op: OpEvents})
 	}()
-	waitUntil := time.Now().Add(5 * time.Second)
+	waitUntil := time.Now().Add(streamEndHangBound)
 	for conn.count() < 2 {
 		if time.Now().After(waitUntil) {
 			t.Fatal("the stream sent no coverage header")
@@ -139,7 +146,7 @@ func TestABrokenEventStreamSendsNoLastCoverage(t *testing.T) {
 	stub.events <- plane.Event{Kind: plane.KindExec, PID: 42}
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(streamEndHangBound):
 		t.Fatal("the stream did not end after a failed write")
 	}
 	if got := conn.count(); got != 3 {

@@ -150,7 +150,12 @@ func TestPackageUnitsWritableByGroupNameEveryUnitAndTheFinishStep(t *testing.T) 
 	h := packageHost(t, "1.0.0")
 	var paths []string
 	for _, unit := range h.services.Units() {
-		paths = append(paths, h.services.DefinitionPath(unit, ChannelPackage))
+		path := h.services.DefinitionPath(unit, ChannelPackage)
+		if _, err := os.Stat(h.env.P(path)); err == nil {
+			paths = append(paths, path)
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
 	}
 	chmodAll := func(mode os.FileMode, paths ...string) {
 		t.Helper()

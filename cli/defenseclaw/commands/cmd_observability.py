@@ -33,6 +33,7 @@ from defenseclaw.observability.custody_status import (
     inspect_connector_custody,
     native_evidence_row_limit,
 )
+from defenseclaw.observability.dashboard_export import export_dashboards
 from defenseclaw.observability.destination_test import (
     NETWORK_FAILURE_CLASSES,
     NETWORK_PATH_NOTE,
@@ -74,6 +75,22 @@ class _PlanFilters:
 @click.group("observability")
 def observability_cmd() -> None:
     """Inspect canonical observability collection and routing policy."""
+
+
+@observability_cmd.group("dashboards")
+def observability_dashboards() -> None:
+    """Manage importable Grafana dashboards."""
+
+
+@observability_dashboards.command("export")
+@click.argument("output", type=click.Path(path_type=Path))
+def observability_dashboards_export(output: Path) -> None:
+    """Export boards with datasource variables and canonical OTLP labels."""
+    try:
+        count = export_dashboards(output)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Exported {count} dashboards to {output}")
 
 
 @observability_cmd.group("destination")

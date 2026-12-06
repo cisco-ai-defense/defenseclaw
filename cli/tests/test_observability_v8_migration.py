@@ -143,6 +143,12 @@ def _document(result: object) -> dict[str, object]:
     return document
 
 
+def test_v7_implicit_delta_stays_implicit_for_managed_runtime_default() -> None:
+    result = _convert(_FRESH_080_NAMED_OTEL_CONFIG)
+    policy = _document(result)["observability"]["metric_policy"]
+    assert "temporality" not in policy
+
+
 def test_v7_upgrade_drops_retired_connector_telemetry() -> None:
     # until 1.1: an older installation may still have these connector blocks.
     result = _convert(

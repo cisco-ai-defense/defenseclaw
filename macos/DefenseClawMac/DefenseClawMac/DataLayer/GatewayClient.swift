@@ -715,7 +715,7 @@ actor GatewayClient {
         try await post("/api/v1/ai-usage/runtime/scan", timeout: Self.scanTimeout)
     }
 
-    // MARK: - OpenShell sandboxes (/api/v1/sandbox, internal/openshell/sandboxapi)
+    // MARK: - OpenShell sandboxes (/api/v1/sandbox, internal/sandbox/sandboxapi)
 
     static let sandboxPrefix = "/api/v1/sandbox/"
     // Stop and undo run the CLI (SandboxesView), which says when the stop

@@ -111,11 +111,11 @@ func dropRetiredConnectorSettings(cfg *Config) {
 	}
 	cfg.Guardrail.ProfileAssignments = assignments
 	apOnlyRetired := isOnlyRetiredNames(cfg.ApplicationProtection.IncludeConnectors)
-	harnessOnlyRetired := isOnlyRetiredNames(cfg.OpenShell.Harnesses)
-	adminOnlyRetired := isOnlyRetiredNames(cfg.OpenShell.Admin.AllowedHarnesses)
+	harnessOnlyRetired := isOnlyRetiredNames(cfg.Sandbox.Harnesses)
+	adminOnlyRetired := isOnlyRetiredNames(cfg.Sandbox.Admin.AllowedHarnesses)
 	for _, names := range []*[]string{&cfg.Guardrail.Judge.HookConnectors, &cfg.ApplicationProtection.IncludeConnectors,
-		&cfg.ApplicationProtection.ExcludeConnectors, &cfg.OpenShell.Harnesses,
-		&cfg.OpenShell.Admin.RequiredFor, &cfg.OpenShell.Admin.AllowedHarnesses} {
+		&cfg.ApplicationProtection.ExcludeConnectors, &cfg.Sandbox.Harnesses,
+		&cfg.Sandbox.Admin.RequiredFor, &cfg.Sandbox.Admin.AllowedHarnesses} {
 		var dropped bool
 		*names, dropped = dropRetiredNames(*names)
 		changed = dropped || changed
@@ -125,11 +125,11 @@ func dropRetiredConnectorSettings(cfg *Config) {
 		cfg.ApplicationProtection.Enabled = false
 	}
 	if harnessOnlyRetired {
-		cfg.OpenShell.Enabled = false
+		cfg.Sandbox.Enabled = false
 	}
 	if adminOnlyRetired {
 		allowed := false
-		cfg.OpenShell.Admin.Allowed = &allowed
+		cfg.Sandbox.Admin.Allowed = &allowed
 	}
 	if IsRetiredConnector(cfg.Guardrail.Connector) {
 		cfg.Guardrail.Connector = ""

@@ -195,20 +195,20 @@ func TestGAP0276PerInput(t *testing.T) {
 	}{
 		{name: "egress allow list", mut: func(c *config.Config) { c.Substrate.Egress.Allow = without(c.Substrate.Egress.Allow, j9Host) }},
 		{name: "profile egress_block", mut: func(c *config.Config) {
-			c.Guardrail.Profiles["eng"] = config.GuardrailProfile{Sandbox: &config.OpenShellAdminConfig{EgressBlock: []string{j9Host}}}
+			c.Guardrail.Profiles["eng"] = config.GuardrailProfile{Sandbox: &config.SandboxAdminConfig{EgressBlock: []string{j9Host}}}
 		}},
 		{name: "substrate.admin egress_block (the floor)", mut: func(c *config.Config) {
 			c.Substrate.Admin.EgressBlock = []string{j9Host}
 		}},
 		{name: "profile egress_allow_only", mut: func(c *config.Config) {
-			c.Guardrail.Profiles["eng"] = config.GuardrailProfile{Sandbox: &config.OpenShellAdminConfig{EgressAllowOnly: []string{"github.com"}}}
+			c.Guardrail.Profiles["eng"] = config.GuardrailProfile{Sandbox: &config.SandboxAdminConfig{EgressAllowOnly: []string{"github.com"}}}
 		}},
 		{name: "launcher atespace removed", mut: func(c *config.Config) {
 			c.Substrate.LauncherAtespaces = map[string][]string{"eng": {"eng-other"}}
 		}, gone: true},
 		{name: "profile no longer allows sandboxes", mut: func(c *config.Config) {
 			no := false
-			c.Guardrail.Profiles["eng"] = config.GuardrailProfile{Sandbox: &config.OpenShellAdminConfig{Allowed: &no}}
+			c.Guardrail.Profiles["eng"] = config.GuardrailProfile{Sandbox: &config.SandboxAdminConfig{Allowed: &no}}
 		}, gone: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

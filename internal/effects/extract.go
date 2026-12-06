@@ -480,10 +480,11 @@ type walker struct {
 	// curProgram is the program of the command being classified (a table row can
 	// serve several names, e.g. gzip and gunzip).
 	curProgram string
-	// edStdin is the static standard input of the ed call being read (its
-	// script, edOperands); edStdinOK is false when it is not known.
-	edStdin   string
-	edStdinOK bool
+	// scriptStdin is the static standard input of the ed or sqlite3 call
+	// being read (its script, edOperands and sqliteOperands); scriptStdinOK
+	// is false when it is not known.
+	scriptStdin   string
+	scriptStdinOK bool
 	// spec is the environment change the command being walked applies to the
 	// child process it starts (prefix assignments, env/sudo wrapper options).
 	spec *childSpec
@@ -1883,6 +1884,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 					for i := possibleStart; i < nestedStart; i++ {
 						if w.res.Effects[i].Kind == KindExec && w.res.Effects[i].Data == nil &&
 							w.res.Effects[i].TargetState == TargetStateUnknown {
+							// The variable program has no option words (one word only).
 							w.res.Effects[i].Data = &Data{Kind: DataCode, Sources: []Source{{Kind: SourceEffect, Effect: fetch}}}
 						}
 					}
@@ -2361,9 +2363,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 
 	// 7. Operands.
 	w.curProgram = program
-	w.edStdin, w.edStdinOK = "", false
-	if program == "ed" && dialect == DialectPOSIX {
-		w.edStdin, _, w.edStdinOK = w.stdinText(c)
+	w.scriptStdin, w.scriptStdinOK = "", false
+	if (program == "ed" || program == "sqlite3") && dialect == DialectPOSIX {
+		w.scriptStdin, _, w.scriptStdinOK = w.stdinText(c)
 	}
 	operandWords := inner[1:]
 	// xargs appends stdin words after its command. When the preceding stage
@@ -2893,7 +2895,7 @@ func (w *walker) interpreterStdin(c *Cmd, entry Program, known bool, args []Word
 			source = w.stageIn.fetches[0]
 		}
 		if source > 0 {
-			e.Data = &Data{Kind: DataCode, Sources: []Source{{Kind: SourceEffect, Effect: source}}}
+			e.Data = &Data{Kind: DataCode, Sources: []Source{{Kind: SourceEffect, Effect: source}}, NoExec: shellWordsNoExec(args)}
 		}
 	}
 	w.emit(e)
@@ -3908,7 +3910,7 @@ func (w *walker) positionalOperands(ps []Word, p Program, ctx posCtx) []operand 
 	case PosGit:
 		out = append(out, gitOperands(ps)...)
 	case PosSQLite:
-		out = append(out, sqliteOperands(ps, ctx, mk)...)
+		out = append(out, w.sqliteOperands(ps, ctx, mk)...)
 	case PosEd:
 		out = append(out, w.edOperands(ps, mk)...)
 	case PosRobocopy:
@@ -3979,7 +3981,21 @@ func (w *walker) positionalOperands(ps []Word, p Program, ctx posCtx) []operand 
 			out = append(out, mk(wd, RolePerm))
 		}
 	case PosSourcesDest:
-		out = append(out, sourcesDestOperands(ps, ctx.destDir, p, hasRowFlag(ctx.words, p, rowFlags(p, noTargetDirFlags)))...)
+		operands := sourcesDestOperands(ps, ctx.destDir, p, hasRowFlag(ctx.words, p, rowFlags(p, noTargetDirFlags)))
+		if hasRowFlag(ctx.words, p, rowFlags(p, p.LinkFlags)) {
+			// cp -l / -s links each source at the destination (LinkFlags).
+			for index := range operands {
+				switch operands[index].role {
+				case RoleRead:
+					if !operands[index].remote {
+						operands[index].role = RoleLinkTarget
+					}
+				case RoleWrite:
+					operands[index].role = RoleLink
+				}
+			}
+		}
+		out = append(out, operands...)
 	case PosLinkTargetLink:
 		if len(ps) == 2 {
 			out = append(out, mk(ps[0], RoleLinkTarget))
@@ -4264,6 +4280,15 @@ func (w *walker) effectForOperand(op operand, p Program, origin Origin, cond, fo
 	// so the known path alone is not trusted (review R3-2).
 	if op.destMaybeDir {
 		e.addReason(ReasonDestMayBeDir, ScopeTarget)
+		// cp SRC DIR writes DIR/basename(SRC) when DIR is a folder: record
+		// that landing name so the resolver can place the file the call
+		// writes, not only the folder (an rsync SRC/ copies contents, under
+		// names the call does not spell, and records none).
+		if src := op.copyFrom; src != "" && !strings.HasSuffix(src, "/") && !strings.HasSuffix(src, `\`) && !looksGlob(src) {
+			if name := baseName2(src); name != "" && name != "." && name != ".." && name != "~" {
+				e.IntoName = cap4k(name)
+			}
+		}
 	}
 	return e
 }

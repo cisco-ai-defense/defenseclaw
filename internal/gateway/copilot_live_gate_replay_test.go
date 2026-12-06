@@ -90,12 +90,12 @@ func TestCopilotDedupeReplaysAnAllowOnlyUnderTheLiveGates(t *testing.T) {
 			project := requireSandboxProject(t)
 			f := newManagedHookAuditFixtureFor(t, "copilot", nil)
 			cfg := f.api.liveBaseConfig(t.Context())
-			cfg.OpenShell.Enabled = true
-			cfg.OpenShell.Admin.RequestAccess = "it-security@example.com"
+			cfg.Sandbox.Enabled = true
+			cfg.Sandbox.Admin.RequestAccess = "it-security@example.com"
 			if line := copilotJoinManagedPost(t, f, "preToolUse", tc.first("floor", project)); !strings.Contains(line, `"action":"allow"`) {
 				t.Fatalf("first delivery: %s", line)
 			}
-			cfg.OpenShell.Admin.RequiredFor = []string{"copilot"}
+			cfg.Sandbox.Admin.RequiredFor = []string{"copilot"}
 			line := copilotJoinManagedPost(t, f, "preToolUse", tc.second("floor", project))
 			if strings.Contains(line, `"action":"allow"`) || !strings.Contains(strings.ToLower(line), "sandbox") {
 				t.Fatalf("second delivery replayed an allow past the newly required sandbox gate: %s", line)
@@ -153,7 +153,7 @@ func TestCopilotDedupeReplayableReadsTheLiveGates(t *testing.T) {
 	if !api.copilotDedupeReplayable(ctx, "copilot", req, "", allow) {
 		t.Fatal("an allow was not replayable with no floor")
 	}
-	api.liveBaseConfig(ctx).OpenShell.Admin.RequiredFor = []string{"copilot"}
+	api.liveBaseConfig(ctx).Sandbox.Admin.RequiredFor = []string{"copilot"}
 	if api.copilotDedupeReplayable(ctx, "copilot", req, "", allow) {
 		t.Fatal("an allow was replayable past a floor that requires Copilot in a sandbox")
 	}

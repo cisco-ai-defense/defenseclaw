@@ -1,4 +1,4 @@
 {
   "title": "Native Windows",
-  "pages": ["install-lifecycle", "telemetry-security", "paths-troubleshooting"]
+  "pages": ["telemetry-security", "paths-troubleshooting"]
 }

@@ -25,7 +25,7 @@
 # The output includes effective.sandbox, with the source of each value.
 #
 # How the sandbox part works:
-#   * openshell.admin is the floor: the loosest anyone gets.
+#   * sandbox.admin is the floor: the loosest anyone gets.
 #   * A profile's sandbox section can only TIGHTEN the floor. It uses the same keys plus
 #     required_for, when_unavailable, user_approvals, allowed_credentials, on_silence,
 #     max_silence_after, process_tree, foreign_sandboxes, allow_upstream_telemetry,
@@ -41,31 +41,35 @@
 # A profile's pack must be at least as strict as the
 # floor's pack. The packs directory must not be readable by users.
 #
+# This is the config_version 10 form. For a fleet with DefenseClaw 1.0.11 or older, use
+# sandbox-profiles.v9.example.yaml (the same settings under openshell:).
+#
 # Not for the Secure Client integration: it refuses every sandbox section. Windows
 # computers cannot run sandboxes; a required_for agent there is refused (or alerted,
 # with when_unavailable: alert).
 
-config_version: 9
+config_version: 10
 deployment_mode: managed_enterprise
 data_dir: /var/lib/defenseclaw
 policy_dir: /etc/defenseclaw/policies      # macOS: /opt/cisco/defenseclaw/etc/policies
 enterprise:
   profile: standalone
-  openshell:
-    # prerequisite: you provide OpenShell (deb, rpm plus the driver, Homebrew or your own
-    #   package); ensure verifies it and refuses sandboxes with a fix line when it is
-    #   missing.
-    # setup: each user's daemon installs NVIDIA's release into ~/.local at the first
-    #   sandbox (needs an exact version).
-    install: setup
-    driver: docker            # docker, vm or auto; the default is vm on macOS, docker on Linux
-    # driver_fallback: docker # Linux, driver vm or auto: docker (default) or none where KVM is not available
-    version: "0.1.5"
-    gateway_port: 17670
-    # macOS only, for the vm driver: a directory whose whole chain is owned by root, the
-    # e2fsprogs install prefix (mke2fs and debugfs in its sbin or bin) or the folder that
-    # holds both. Without it each user needs ~/.local/opt/e2fsprogs.
-    # e2fsprogs_dir: /opt/cisco/defenseclaw-deps/e2fsprogs
+  sandbox:
+    openshell:
+      # prerequisite: you provide OpenShell (deb, rpm plus the driver, Homebrew or your own
+      #   package); ensure verifies it and refuses sandboxes with a fix line when it is
+      #   missing.
+      # setup: each user's daemon installs NVIDIA's release into ~/.local at the first
+      #   sandbox (needs an exact version).
+      install: setup
+      driver: docker            # docker, vm or auto; the default is vm on macOS, docker on Linux
+      # driver_fallback: docker # Linux, driver vm or auto: docker (default) or none where KVM is not available
+      version: "0.1.5"
+      gateway_port: 17670
+      # macOS only, for the vm driver: a directory whose whole chain is owned by root, the
+      # e2fsprogs install prefix (mke2fs and debugfs in its sbin or bin) or the folder that
+      # holds both. Without it each user needs ~/.local/opt/e2fsprogs.
+      # e2fsprogs_dir: /opt/cisco/defenseclaw-deps/e2fsprogs
 gateway:
   api_bind: 127.0.0.1
   api_port: 18970
@@ -74,7 +78,7 @@ gateway:
 # ai_discovery:
 #   include_user_principal: true
 
-openshell:
+sandbox:
   enabled: true
   # The floor for everyone.
   admin:

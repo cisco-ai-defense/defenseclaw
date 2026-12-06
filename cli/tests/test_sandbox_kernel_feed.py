@@ -93,7 +93,7 @@ def test_hook_post_transport_ships_and_is_removed_with_per_user_install() -> Non
 # defenseclaw doctor: the "Sandbox kernel feed" row (spec 11.3)
 # ---------------------------------------------------------------------------
 
-_SANDBOXES_ON = SimpleNamespace(openshell=SimpleNamespace(enabled=True))
+_SANDBOXES_ON = SimpleNamespace(sandbox=SimpleNamespace(enabled=True))
 _GATEWAY = "/home/u/.local/bin/defenseclaw-gateway"
 _INSTALL = f"sudo {_GATEWAY} sandbox kernel-feed install"
 
@@ -118,7 +118,7 @@ def _feed_rows(tmp_path: Path, report: object, *, installed: bool = True, cfg=_S
 
 
 def test_feed_row_only_when_the_feed_is_installed_on_linux(tmp_path: Path) -> None:
-    sandboxes_off = SimpleNamespace(openshell=SimpleNamespace(enabled=False))
+    sandboxes_off = SimpleNamespace(sandbox=SimpleNamespace(enabled=False))
     for index, kwargs in enumerate(({"installed": False}, {"os_name": "darwin"}, {"cfg": sandboxes_off})):
         workdir = tmp_path / str(index)
         workdir.mkdir()

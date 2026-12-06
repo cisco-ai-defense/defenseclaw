@@ -39,8 +39,8 @@ from defenseclaw.config import (
     JudgeConfig,
     LLMConfig,
     MCPScannerConfig,
-    OpenShellConfig,
     PerConnectorGuardrailConfig,
+    SandboxConfig,
     ScannersConfig,
     SkillScannerAnalyzers,
     SkillScannerConfig,
@@ -58,7 +58,7 @@ def _make_cfg(data_dir: str, **overrides) -> Config:
         policy_dir=os.path.join(data_dir, "policies"),
         guardrail=GuardrailConfig(),
         gateway=GatewayConfig(),
-        openshell=OpenShellConfig(),
+        sandbox=SandboxConfig(),
     )
     kwargs.update(overrides)
     return Config(**kwargs)

@@ -59,13 +59,14 @@ const (
 	auditKeyRotated         = string(audit.ActionFleetDeviceKeyRotated)
 )
 
-// FleetSettings carries fleet configuration values resolved from
-// config.yaml by the gateway sidecar. Defined here (not imported from
-// internal/config) to avoid circular imports. The sidecar populates
-// this from config.FleetConfig and passes it via WithFleetSettings.
+// FleetSettings holds the gateway's startup authentication settings.
 type FleetSettings struct {
-	APIToken          string // resolved bearer token (empty = reject all)
-	TenantTokens      string // "token:tid,token:tid,..." format
+	APIToken     string // resolved bearer token (empty = reject all)
+	TenantTokens string // "token:tid,token:tid,..." format
+}
+
+// CredentialTransportSettings holds the current TLS exceptions for Fleet.
+type CredentialTransportSettings struct {
 	AllowKeyOverHTTP  bool
 	TrustProxyHeaders bool
 }
@@ -94,15 +95,16 @@ type MQTTBridge interface {
 
 // API handles fleet REST endpoints.
 type API struct {
-	manager     *manager.FleetManager
-	cache       *verdict.Cache
-	policy      *policy.Service
-	bridge      MQTTBridge
-	audit       AuditEmitter
-	keyStore    DeviceKeyStore
-	decommStore DecommissionStore
-	mux         *http.ServeMux
-	settings    FleetSettings
+	manager             *manager.FleetManager
+	cache               *verdict.Cache
+	policy              *policy.Service
+	bridge              MQTTBridge
+	audit               AuditEmitter
+	keyStore            DeviceKeyStore
+	decommStore         DecommissionStore
+	mux                 *http.ServeMux
+	settings            FleetSettings
+	credentialTransport func(context.Context) CredentialTransportSettings
 
 	currentToken atomic.Pointer[string]
 
@@ -199,12 +201,18 @@ func WithDecommissionStore(ds DecommissionStore) APIOption {
 	}
 }
 
-// WithFleetSettings passes config.yaml-resolved fleet settings so the API
-// reads tokens, flags, and behavioral toggles from the single source of
-// truth instead of environment variables.
+// WithFleetSettings passes the authentication settings resolved at startup.
 func WithFleetSettings(s FleetSettings) APIOption {
 	return func(a *API) {
 		a.settings = s
+	}
+}
+
+// WithCredentialTransport binds the live configuration for credential delivery.
+// Without a source, Fleet requires direct TLS.
+func WithCredentialTransport(source func(context.Context) CredentialTransportSettings) APIOption {
+	return func(a *API) {
+		a.credentialTransport = source
 	}
 }
 
@@ -536,7 +544,7 @@ func (a *API) registerDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	// Validate the credential delivery channel before RegisterDevice can change
 	// in-memory metadata or durable state on either registration path.
-	if !credentialDeliveryAllowed(r, a.settings) {
+	if !a.credentialDeliveryAllowed(r) {
 		writeJSONError(w, `{"error":"key_delivery_requires_tls"}`, http.StatusForbidden)
 		return
 	}
@@ -1236,18 +1244,16 @@ func (a *API) decommissionBatch(w http.ResponseWriter, r *http.Request) {
 }
 
 // rotateToken handles POST /token/rotate — generates a new 32-byte random
-// fleet API token, updates DCLAW_FLEET_API_TOKEN in the process environment,
+// fleet API token and replaces the current in-memory token.
 func (a *API) rotateToken(w http.ResponseWriter, r *http.Request) {
 	tid, ok := a.tenantFromRequest(r)
 	if !ok || tid != 0 {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "token rotation requires admin credentials"})
 		return
 	}
-	if r.TLS == nil {
-		if !credentialDeliveryAllowed(r, a.settings) {
-			writeJSONError(w, `{"error":"token_delivery_requires_tls"}`, http.StatusForbidden)
-			return
-		}
+	if !a.credentialDeliveryAllowed(r) {
+		writeJSONError(w, `{"error":"token_delivery_requires_tls"}`, http.StatusForbidden)
+		return
 	}
 
 	a.rotationMu.Lock()
@@ -1301,17 +1307,13 @@ func (a *API) rotateToken(w http.ResponseWriter, r *http.Request) {
 
 // rotateDeviceKey handles POST /devices/{id}/rotate-key — generates a new 32-byte
 func (a *API) rotateDeviceKey(w http.ResponseWriter, r *http.Request) {
-	callerTID, ok := a.tenantFromRequest(r)
-	if !ok {
+	if _, ok := a.tenantFromRequest(r); !ok {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "device key rotation requires valid credentials"})
 		return
 	}
-	_ = callerTID
-	if r.TLS == nil {
-		if !credentialDeliveryAllowed(r, a.settings) {
-			writeJSONError(w, `{"error":"key_delivery_requires_tls"}`, http.StatusForbidden)
-			return
-		}
+	if !a.credentialDeliveryAllowed(r) {
+		writeJSONError(w, `{"error":"key_delivery_requires_tls"}`, http.StatusForbidden)
+		return
 	}
 
 	idStr := r.PathValue("id")
@@ -1458,25 +1460,24 @@ func sanitizeString(s string, maxLen int) string {
 	return b.String()
 }
 
-// isTrustedProxy returns true if the request comes from a trusted proxy.
-// Only a configured local reverse proxy may attest to the outer TLS hop.
-func isTrustedProxy(r *http.Request, settings FleetSettings) bool {
-	if !settings.TrustProxyHeaders {
+// credentialDeliveryAllowed requires direct TLS or an explicit exception.
+// Only a loopback peer may attest to the outer TLS hop.
+func (a *API) credentialDeliveryAllowed(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if a.credentialTransport == nil {
+		return false
+	}
+	settings := a.credentialTransport(r.Context())
+	if settings.AllowKeyOverHTTP {
+		return true
+	}
+	if !settings.TrustProxyHeaders || !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		return false
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return false
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
-// credentialDeliveryAllowed requires a private transport unless the gateway's
-// resolved Fleet settings explicitly permit plaintext credential delivery.
-func credentialDeliveryAllowed(r *http.Request, settings FleetSettings) bool {
-	return r.TLS != nil || settings.AllowKeyOverHTTP ||
-		(isTrustedProxy(r, settings) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"))
+	return err == nil && net.ParseIP(host).IsLoopback()
 }
 
 // writeJSONError writes a fixed JSON error body as application/json.

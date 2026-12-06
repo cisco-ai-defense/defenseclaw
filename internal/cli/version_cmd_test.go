@@ -34,6 +34,15 @@ func TestVersionSubcommandPrintsTheVersion(t *testing.T) {
 	}
 }
 
+// The version command reads no DefenseClaw state, so on a managed computer it
+// prints the version like --version instead of the refusal for a command with
+// no per-user gateway to check.
+func TestVersionCommandSkipsTheDaemonBootstrap(t *testing.T) {
+	if !skipsDaemonBootstrap(versionCmd) {
+		t.Fatal("version loads the config and registers a process: on a managed computer it is refused")
+	}
+}
+
 // GAP-2405: the managed launcher's help lists -v, --version, so -v and the
 // version command run there like --version.
 func TestLauncherOffersTheVersionForms(t *testing.T) {

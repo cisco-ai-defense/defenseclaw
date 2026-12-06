@@ -14,7 +14,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
-// On a managed standalone host an undeclared openshell.pack_dir is
+// On a managed standalone host an undeclared sandbox.pack_dir is
 // <policy_dir>/sandbox, the administrator's folder that ensure and verify
 // check and the docs stage packs in, not the service-writable
 // <data_dir>/policies/sandbox (rel-1-0-2:GAP-0099, #1206). A custom required
@@ -50,8 +50,8 @@ guardrail:
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.OpenShell.PackDir != want {
-				t.Fatalf("openshell.pack_dir = %q, want <policy_dir>/sandbox %q", cfg.OpenShell.PackDir, want)
+			if cfg.Sandbox.PackDir != want {
+				t.Fatalf("sandbox.pack_dir = %q, want <policy_dir>/sandbox %q", cfg.Sandbox.PackDir, want)
 			}
 			if advisory := cfg.OpenShellPackDirAdvisory(); advisory != "" {
 				t.Fatalf("advisory without a legacy folder: %q", advisory)
@@ -64,8 +64,8 @@ guardrail:
 			if err != nil {
 				t.Fatalf("a required pack staged as documented is refused: %v", err)
 			}
-			if staged := filepath.Join(layout.PolicyDir, DefaultOpenShellPackDirName); cfg.OpenShell.PackDir != staged {
-				t.Fatalf("openshell.pack_dir with the documented policy_dir = %q, want %q", cfg.OpenShell.PackDir, staged)
+			if staged := filepath.Join(layout.PolicyDir, DefaultOpenShellPackDirName); cfg.Sandbox.PackDir != staged {
+				t.Fatalf("sandbox.pack_dir with the documented policy_dir = %q, want %q", cfg.Sandbox.PackDir, staged)
 			}
 
 			explicit := minimal + "openshell:\n  pack_dir: /opt/corp/sandbox-packs\n"
@@ -73,8 +73,8 @@ guardrail:
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.OpenShell.PackDir != "/opt/corp/sandbox-packs" {
-				t.Fatalf("an explicit openshell.pack_dir must be kept: got %q", cfg.OpenShell.PackDir)
+			if cfg.Sandbox.PackDir != "/opt/corp/sandbox-packs" {
+				t.Fatalf("an explicit sandbox.pack_dir must be kept: got %q", cfg.Sandbox.PackDir)
 			}
 		})
 	}
@@ -100,7 +100,7 @@ func TestStandaloneSandboxPackDirKeepsAPackStagedAtTheOldDefault(t *testing.T) {
 		if mode != "" {
 			cfg.Enterprise.Profile = managed.ProfileStandalone
 		}
-		cfg.OpenShell.PackDir = packDir
+		cfg.Sandbox.PackDir = packDir
 		cfg.openShellPackDirDeclared = declared
 		if err := resolveEnterpriseConfig(cfg, runtime.GOOS, ""); err != nil {
 			t.Fatal(err)
@@ -109,23 +109,23 @@ func TestStandaloneSandboxPackDirKeepsAPackStagedAtTheOldDefault(t *testing.T) {
 	}
 
 	cfg := resolve(t, "managed_enterprise", policyDir, legacy, false)
-	if cfg.OpenShell.PackDir != current || cfg.OpenShellPackDirAdvisory() != "" {
-		t.Fatalf("no packs anywhere: pack_dir %q (advisory %q), want %q", cfg.OpenShell.PackDir, cfg.OpenShellPackDirAdvisory(), current)
+	if cfg.Sandbox.PackDir != current || cfg.OpenShellPackDirAdvisory() != "" {
+		t.Fatalf("no packs anywhere: pack_dir %q (advisory %q), want %q", cfg.Sandbox.PackDir, cfg.OpenShellPackDirAdvisory(), current)
 	}
 
 	if err := os.MkdirAll(legacy, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if cfg := resolve(t, "managed_enterprise", policyDir, legacy, false); cfg.OpenShell.PackDir != current {
-		t.Fatalf("an empty old folder: pack_dir %q, want %q", cfg.OpenShell.PackDir, current)
+	if cfg := resolve(t, "managed_enterprise", policyDir, legacy, false); cfg.Sandbox.PackDir != current {
+		t.Fatalf("an empty old folder: pack_dir %q, want %q", cfg.Sandbox.PackDir, current)
 	}
 
 	if err := os.MkdirAll(filepath.Join(legacy, "corp-dev"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cfg = resolve(t, "managed_enterprise", policyDir, legacy, false)
-	if cfg.OpenShell.PackDir != legacy {
-		t.Fatalf("a pack staged at the old default: pack_dir %q, want the old folder %q", cfg.OpenShell.PackDir, legacy)
+	if cfg.Sandbox.PackDir != legacy {
+		t.Fatalf("a pack staged at the old default: pack_dir %q, want the old folder %q", cfg.Sandbox.PackDir, legacy)
 	}
 	advisory := cfg.OpenShellPackDirAdvisory()
 	if !strings.Contains(advisory, legacy) || !strings.Contains(advisory, "move them to "+current) {
@@ -136,18 +136,18 @@ func TestStandaloneSandboxPackDirKeepsAPackStagedAtTheOldDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg = resolve(t, "managed_enterprise", policyDir, legacy, false)
-	if cfg.OpenShell.PackDir != current || cfg.OpenShellPackDirAdvisory() != "" {
-		t.Fatalf("with <policy_dir>/sandbox present: pack_dir %q (advisory %q), want %q", cfg.OpenShell.PackDir, cfg.OpenShellPackDirAdvisory(), current)
+	if cfg.Sandbox.PackDir != current || cfg.OpenShellPackDirAdvisory() != "" {
+		t.Fatalf("with <policy_dir>/sandbox present: pack_dir %q (advisory %q), want %q", cfg.Sandbox.PackDir, cfg.OpenShellPackDirAdvisory(), current)
 	}
 
-	if cfg := resolve(t, "managed_enterprise", policyDir, legacy, true); cfg.OpenShell.PackDir != legacy {
-		t.Fatalf("an explicit pack_dir equal to the old default must be kept: got %q", cfg.OpenShell.PackDir)
+	if cfg := resolve(t, "managed_enterprise", policyDir, legacy, true); cfg.Sandbox.PackDir != legacy {
+		t.Fatalf("an explicit pack_dir equal to the old default must be kept: got %q", cfg.Sandbox.PackDir)
 	}
-	if cfg := resolve(t, "managed_enterprise", filepath.Join(dataDir, "policies"), legacy, false); cfg.OpenShell.PackDir != legacy {
-		t.Fatalf("policy_dir inside data_dir: pack_dir %q, want it unchanged", cfg.OpenShell.PackDir)
+	if cfg := resolve(t, "managed_enterprise", filepath.Join(dataDir, "policies"), legacy, false); cfg.Sandbox.PackDir != legacy {
+		t.Fatalf("policy_dir inside data_dir: pack_dir %q, want it unchanged", cfg.Sandbox.PackDir)
 	}
-	if cfg := resolve(t, "", policyDir, legacy, false); cfg.OpenShell.PackDir != legacy {
-		t.Fatalf("a per-user install must keep its pack_dir: got %q", cfg.OpenShell.PackDir)
+	if cfg := resolve(t, "", policyDir, legacy, false); cfg.Sandbox.PackDir != legacy {
+		t.Fatalf("a per-user install must keep its pack_dir: got %q", cfg.Sandbox.PackDir)
 	}
 }
 
@@ -158,18 +158,18 @@ func TestOfflineSandboxPackDefaultIgnoresSignerFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &Config{DataDir: dataDir, PolicyDir: policyDir, offlineInspection: true}
-	cfg.OpenShell.PackDir = legacy
+	cfg.Sandbox.PackDir = legacy
 	standaloneOpenShellPackDirDefault(cfg, dataDir, runtime.GOOS)
 	want := filepath.Join(policyDir, DefaultOpenShellPackDirName)
-	if cfg.OpenShell.PackDir != want || cfg.OpenShellPackDirAdvisory() != "" {
-		t.Fatalf("offline default = %q (advisory %q), want %q", cfg.OpenShell.PackDir, cfg.OpenShellPackDirAdvisory(), want)
+	if cfg.Sandbox.PackDir != want || cfg.OpenShellPackDirAdvisory() != "" {
+		t.Fatalf("offline default = %q (advisory %q), want %q", cfg.Sandbox.PackDir, cfg.OpenShellPackDirAdvisory(), want)
 	}
 
 	live := &Config{DataDir: dataDir, PolicyDir: policyDir}
-	live.OpenShell.PackDir = legacy
+	live.Sandbox.PackDir = legacy
 	standaloneOpenShellPackDirDefault(live, dataDir, runtime.GOOS)
-	if live.OpenShell.PackDir != legacy || live.OpenShellPackDirForDigest() != want {
-		t.Fatalf("live pack path %q, digest path %q; want legacy runtime and %q digest", live.OpenShell.PackDir, live.OpenShellPackDirForDigest(), want)
+	if live.Sandbox.PackDir != legacy || live.OpenShellPackDirForDigest() != want {
+		t.Fatalf("live pack path %q, digest path %q; want legacy runtime and %q digest", live.Sandbox.PackDir, live.OpenShellPackDirForDigest(), want)
 	}
 	copy, err := live.DeepCopy()
 	if err != nil {
@@ -178,8 +178,8 @@ func TestOfflineSandboxPackDefaultIgnoresSignerFolder(t *testing.T) {
 	if copy.OpenShellPackDirForDigest() != want {
 		t.Fatalf("copy lost legacy digest path: %q", copy.OpenShellPackDirForDigest())
 	}
-	copy.OpenShell.PackDir = "/administrator/sandbox-packs"
-	if copy.OpenShellPackDirForDigest() != copy.OpenShell.PackDir || copy.OpenShellPackDirAdvisory() != "" {
+	copy.Sandbox.PackDir = "/administrator/sandbox-packs"
+	if copy.OpenShellPackDirForDigest() != copy.Sandbox.PackDir || copy.OpenShellPackDirAdvisory() != "" {
 		t.Fatalf("an explicit change must clear the legacy digest and advisory: %q, %q", copy.OpenShellPackDirForDigest(), copy.OpenShellPackDirAdvisory())
 	}
 }

@@ -19,7 +19,7 @@ package gateway
 import (
 	"testing"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // TestSandboxDaemonKeepsTheGatewayForComputeThatMayStillRun: the daemon

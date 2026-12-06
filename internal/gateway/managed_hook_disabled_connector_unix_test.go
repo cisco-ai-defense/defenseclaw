@@ -273,9 +273,9 @@ func TestManagedHookSocketAnswersADisabledConnectorAllowWithoutAScan(t *testing.
 	useSandboxAvailability(t, sandboxDevicesUsable)
 	project := requireSandboxProject(t)
 	_, floored, _ := disabledConnectorAPI(t, false, config.EnterpriseEnrollmentConfig{}, func(cfg *config.Config) {
-		cfg.OpenShell.Enabled = true
-		cfg.OpenShell.Admin.RequiredFor = []string{"codex"}
-		cfg.OpenShell.Admin.RequestAccess = "it-security@example.com"
+		cfg.Sandbox.Enabled = true
+		cfg.Sandbox.Admin.RequiredFor = []string{"codex"}
+		cfg.Sandbox.Admin.RequestAccess = "it-security@example.com"
 	})
 	body := strings.Replace(disabledCodexPreToolUse, `"cwd":"/tmp"`, `"cwd":"`+project+`"`, 1)
 	w = postDisabledConnectorHook(t, floored, "/api/v1/codex/hook", body, disabledCodexHeaders, alice)

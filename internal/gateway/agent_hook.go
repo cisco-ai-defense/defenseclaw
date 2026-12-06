@@ -177,6 +177,11 @@ type agentHookRequest struct {
 	// audit. Empty when the connector installs a single config, or when the
 	// config predates the marker.
 	HookSurface string
+	// HermesProfile and HermesProfileStatus are the Hermes named profile a
+	// Hermes hook came from and how it was told (hermesProfileAttribution);
+	// both empty for another connector and a default-only install.
+	HermesProfile       string
+	HermesProfileStatus string
 	// AgentIdentityID is the agent identity (agt-) the request runs under, ""
 	// when it has none. It scopes the agent ids the request mints.
 	AgentIdentityID    string
@@ -770,6 +775,9 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				req.ToolCallUnparsed = true
 			}
 		}
+		if strings.EqualFold(connectorName, "hermes") {
+			req.HermesProfile, req.HermesProfileStatus = hermesProfileAttribution(req.Payload, a.decisionConfig(r.Context()).HermesProfileNames())
+		}
 		a.hermesTasks.fill(&req)
 		if req.HookEventName == "" {
 			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", "missing_event", int64(len(b)))
@@ -900,6 +908,9 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			ctx = withCowork(ctx, r.Header, connectorName)
 		}
 		ctx = enrichAgentHookContext(ctx, req)
+		// The Hermes named profile decides the mode of every decision of the
+		// request from here on (hermesProfileDecisionConfig).
+		ctx = withHermesProfile(ctx, a.decisionConfig(ctx), &req)
 		ctx = withHookToolCallCapture(ctx, &hookToolCallCapture{})
 		ctx = withHookPanicCapture(ctx)
 		ctx = withHookJudgeFallbackNote(ctx)
@@ -1862,6 +1873,11 @@ func (a *APIServer) finalizeAgentHookAnswer(
 				connectorCtx, decisionCtx, decisionOutcome, decisionInAudit = a.writeHookDecisionRowOfRecord(auditCtx, req, resp, env)
 			}
 			hookStageForTest(ctx, "finalize_audit_row_of_record")
+			if env.Result == "ok" && !clientLeft {
+				// Only a delivered answer clears a refusal. A canceled client
+				// without a delivery receipt has not received this verdict.
+				hookEvents.noteAnswered(connectorName, req.HookEventName)
+			}
 			auditErr = a.logConnectorHookAuditEnvelope(connectorCtx, env)
 			if auditErr != nil && decisionInAudit {
 				// The connector-hook record failed beside the row of record:
@@ -3938,19 +3954,24 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 	// Inject the cloud-controlled per-inspection redaction directive
 	// onto the context so the downstream emit choke points and the OS
 	// toast honor it (managed_enterprise only; no-op otherwise).
+	// A link walk stopped at its size bound before it met a link is an alert
+	// in the tool verdict, never an asset block (foldSkillWalkAlerts).
+	verdict, assetDecisions = foldSkillWalkAlerts(verdict, assetDecisions, req.HookEventName)
 	ctx = withRedactionDecision(ctx, verdict.RedactionEnabled)
 	verdict = a.applyCascadeFinal(ctx, req.ConnectorName, hookCascadeSurface(req.HookEventName), req.HookEventName, req.ToolName, verdict)
 	verdict = a.applyAlignmentLane(ctx, req.ConnectorName, req.HookEventName, req.ToolName, req.ToolInvocationID, string(req.ToolArgs), req.CWD, verdict)
 
-	rawAction := normalizeCodexAction(verdict.Action)
+	rawAction := hookRawActionForVerdict(verdict)
 	rawActionBeforeAssets := rawAction
+	effectiveRawAction := normalizeCodexAction(verdict.Action)
 	caps := profile.Capabilities
 	effectiveMode := mode
 	if mode != "action" && a.hookActionMustEnforce(ctx, verdict) {
 		effectiveMode = "action"
 	}
-	action, wouldBlock := mapHookActionForProfile(rawAction, effectiveMode, req.HookEventName, caps, profile, req.Payload)
-	if rawAction == "confirm" {
+	action, wouldBlock := mapHookActionForProfile(effectiveRawAction, effectiveMode, req.HookEventName, caps, profile, req.Payload)
+	wouldBlock = wouldBlock || (rawAction == "block" && effectiveRawAction != "block")
+	if effectiveRawAction == "confirm" {
 		action = decisionConfirmWithoutAsk(verdict, action)
 	}
 	aiDefenseEnforced := verdict.aiDefenseBlock && action == "block"
@@ -4225,10 +4246,7 @@ func trustedUnparsedToolCallReason(reason string) bool {
 // the call again (windowsReadingTwinRequests).
 func selectWindowsShellDialectReading(tool, command string, input actionfacts.Input) (actionfacts.Dialect, *windowsHintedReading) {
 	tool = strings.ToLower(strings.TrimSpace(tool))
-	switch tool {
-	case "bash", "exec_command", "shell_command", "shell", "powershell", "execute_command", "run_command", "terminal",
-		"exec", "execute", "run_shell", "run_shell_command", "runshellcommand", "shell_exec", "run_terminal_cmd", "async_shell_command":
-	default:
+	if !windowsShellToolName(tool) {
 		return "", nil
 	}
 	if command == "" {
@@ -4254,6 +4272,16 @@ func selectWindowsShellDialectReading(tool, command string, input actionfacts.In
 		return actionfacts.DialectPowerShell, nil
 	}
 	return "", &windowsHintedReading{input: powerShellInput, facts: powerShell}
+}
+
+func windowsShellToolName(tool string) bool {
+	switch strings.ToLower(strings.TrimSpace(tool)) {
+	case "bash", "exec_command", "shell_command", "shell", "powershell", "execute_command", "run_command", "terminal",
+		"exec", "execute", "run_shell", "run_shell_command", "runshellcommand", "shell_exec", "run_terminal_cmd", "async_shell_command":
+		return true
+	default:
+		return false
+	}
 }
 
 // powerShellRejectsHereDocument reports a call PowerShell cannot read (its
@@ -4322,8 +4350,27 @@ func withWindowsShellDialect(action *trustedActionRequest, enabled bool) {
 	if !enabled {
 		return
 	}
+	action.Input.WindowsPowerShellShell = action.Input.WindowsPowerShellShell ||
+		windowsToolRunsPowerShell(action.Connector, action.Input.Tool)
 	action.Input.DialectHint, action.windowsPowerShellReading = agentHookWindowsShellDialectReading(action.Input)
 	action.windowsShellDialect, action.windowsDialectReadings = true, true
+}
+
+// The tool and connector are gateway-projected, never supplied by command text.
+// Claude Code's Bash tool runs Git Bash on Windows; Codex and OpenClaw shell
+// tools run PowerShell there even when their names say Bash or exec.
+func windowsToolRunsPowerShell(connectorName, tool string) bool {
+	if !windowsShellToolName(tool) {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(connectorName)) {
+	case "claudecode":
+		return strings.EqualFold(strings.TrimSpace(tool), "powershell")
+	case "codex", "openclaw":
+		return true
+	default:
+		return false
+	}
 }
 
 // inspectAgentHookToolCall judges one structured tool call as the trusted
@@ -4415,6 +4462,7 @@ func (a *APIServer) inspectAgentHookToolCall(
 		CredentialLineageHMACKey: activeToolValueLineageProcessKey.material,
 	}
 	dialectHint := a.agentHookWindowsDialectHint(ctx)
+	actionInput.WindowsPowerShellShell = dialectHint && windowsToolRunsPowerShell(req.ConnectorName, req.ToolName)
 	hookTier, hookTiers := configTierTable(a.decisionConfig(ctx), req.ConnectorName)
 	var conflictSource *conflictingToolArgumentSource
 	if bytes.Equal(trustedArgs, shellProjectedArgs) {

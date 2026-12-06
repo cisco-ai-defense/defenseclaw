@@ -1,14 +1,12 @@
 ---
 title: Intune on Linux
-description: Deploy the standalone DefenseClaw enterprise profile to Intune-managed Ubuntu and Red Hat Enterprise Linux devices with a root platform script, report its health, deliver the AI Defense key and remove it.
+description: Deploy standalone DefenseClaw enterprise to Intune-managed Ubuntu and Red Hat Linux with a root script, report health, and deliver the AI Defense key.
 keywords:
   - DefenseClaw Intune Linux
   - Intune platform script
   - Ubuntu RHEL Intune
   - Linux Bash script Intune
 ---
-
-<Callout title="Status">An Intune-managed Ubuntu device runs the root platform script, and DefenseClaw identity checks run on it. See [Prepare your Intune tenant](/docs/enterprise/mdm/intune-tenant).</Callout>
 
 Intune manages Ubuntu and Red Hat Enterprise Linux devices enrolled with the Microsoft
 Intune app. It deploys Bash **platform scripts** but no Linux app packages, so one
@@ -20,18 +18,10 @@ differs, and runs `ensure`. Health is the script's run status plus a second root
 platform script with `detect.sh`. Removal is a root platform script with
 `packaging/mdm/linux/uninstall.sh`.
 
-On an enforcing fapolicyd host, use the deb or rpm with this script. Its
-payload-archive path runs one `ensure` and does not update staged-payload and
-installed-tree trust before activation. To use a tarball on such a host, follow
-the [two-stage tarball flow](/docs/enterprise/linux#3b-or-install-from-the-tarball)
-outside this wrapper.
+This recipe follows the [MDM contract](/docs/enterprise/mdm) for exit codes,
+detection and logs.
 
-This recipe follows the [MDM contract](/docs/enterprise/mdm); read it first for exit
-codes, detection and logs.
-
-After the first install or a reinstall, ask users to restart agent sessions that
-were already open. Those sessions keep running without DefenseClaw until restarted.
-`status` and `ensure` report `agent_sessions_restart_required` while they remain open.
+<Callout type="info" title="Restart open agent sessions">After the first install or a reinstall, ask users to restart agent sessions that were already open. Those sessions keep running without DefenseClaw until restarted. `status` and `ensure` report `agent_sessions_restart_required` while they remain open.</Callout>
 
 ## Before you start
 
@@ -42,9 +32,13 @@ were already open. Those sessions keep running without DefenseClaw until restart
   platforms, enrolled with the Microsoft Intune app, running systemd 239 or later.
 - **Release:** verify `checksums.txt` and read the pin of the artifact you deploy
   ([What you deliver](/docs/enterprise/mdm#what-you-deliver)). Ubuntu needs the
-  `.deb`, RHEL the `.rpm`. On an enforcing fapolicyd host use the package with
-  this script. The payload archive runs its gateway from
+  `.deb`, RHEL the `.rpm`. The payload archive runs its gateway from
   `/var/lib/defenseclaw-mdm`, which must allow execution.
+- **fapolicyd:** on an enforcing fapolicyd host use the deb or rpm with this script.
+  Its payload-archive path does not update the staged-payload and installed-tree
+  trust; a tarball there needs the
+  [two-stage tarball flow](/docs/enterprise/linux#3b-or-install-from-the-tarball)
+  outside this wrapper.
 - **Config:** write the config ([Settings](/docs/enterprise/configuration)),
   without the AI Defense key.
 
@@ -72,7 +66,7 @@ Ubuntu and RHEL need different packages: create one script per distribution and
 assign each to a device group that holds only that distribution, or use the payload
 archive in a single script on hosts without fapolicyd. For GPG trust, set
 `DC_TRUST_MODE=signed`, `DC_GPG_KEYRING`
-and `DC_SIGNATURE_URL` ([reference](/docs/enterprise/mdm#wrapper-options)).
+and `DC_SIGNATURE_URL` ([wrapper options](/docs/enterprise/mdm/reference#wrapper-options)).
 
 Then paste the config between the `DEFENSECLAW_CONFIG` markers in `dc_inline_config`:
 
@@ -159,39 +153,26 @@ reason other than `hook_process_fail_open`, `unprivileged_user_namespaces` and `
 `DC_REQUIRE_SECURITY_COMPLETE=1` instead to also require `security_complete: true`.
 Set its retries to **No retries**.
 
-Intune's custom compliance cannot run `detect.sh` (Microsoft runs Linux discovery
-scripts as the signed-in user, and DefenseClaw's status is readable only by root),
-and a failed platform script does not make a Linux device noncompliant. Read each
+Intune's custom compliance cannot run `detect.sh`: Microsoft runs Linux discovery
+scripts as the signed-in user, and DefenseClaw's status is readable only by root. A
+failed platform script does not make a Linux device noncompliant either. Read each
 script's per-device status instead (open the configuration profile and select
 **Device status**). The package database answers inventory:
-
-DefenseClaw leaves Linux kernel settings as found. If the observed values
-allow unprivileged namespaces or ptrace, `status` and `verify` report
-incomplete security. `detect.sh --require-healthy` still exits `0` and prints the
-warnings; `--require-security-complete` reports `unhealthy`.
-An administrator may apply optional host hardening with their own tools.
-There is no DefenseClaw pending-reboot state.
 
 ```bash
 dpkg-query -W -f='${Status} ${Version}\n' defenseclaw-enterprise
 rpm -q defenseclaw-enterprise
 ```
 
+Hosts whose kernel settings allow unprivileged namespaces or ptrace pass
+`--require-healthy` with warnings ([Detection](/docs/enterprise/mdm#detection)).
+
 ## Deliver the Cisco AI Defense key
 
-After DefenseClaw is installed, deliver the key once through an administrator
-channel such as SSH or a secrets agent that runs as root, after the config turns the
-feature on ([Cisco AI Defense key](/docs/enterprise/ai-defense-key)):
-
-```bash
-sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise secret set \
-  --name ai-defense-api-key --from-file /root/ai-defense.key
-sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise secret status
-```
-
-Delete the source file afterwards. Storing the key re-runs `ensure`, which applies it.
-
-When you deliver a credential with a bundle, the script first writes what it replaces to a root-only journal (`/var/lib/defenseclaw-mdm/rotation` on Linux, `/var/db/defenseclaw-mdm/rotation` on macOS). If the bundle does not apply, it puts the earlier value back, or removes a credential it added. If the run is stopped before it finishes, the next ensure does that before it changes anything. The new value stays only when the gateway reports that a bundle confirmed since uses it. If the gateway refuses the put-back for another reason, the journal entry stays, the wrapper log says why, and the script rotates no other credential until it is resolved.
+Store the key once after the install, through an administrator channel such as SSH or
+a secrets agent that runs as root
+([Deliver the AI Defense key](/docs/enterprise/mdm#deliver-the-ai-defense-key)).
+Microsoft states that custom scripts must not carry sensitive information.
 
 ## Change the config, upgrade and roll back
 
@@ -206,21 +187,22 @@ When you deliver a credential with a bundle, the script first writes what it rep
   fapolicyd, use the [staged-payload trust and two-stage upgrade](/docs/enterprise/lifecycle#linux-payload-upgrade)
   outside this wrapper.
 - **Roll back:** `rpm -U` refuses an older rpm. See
-  [Roll back](/docs/enterprise/lifecycle).
+  [Upgrades, rollback and config changes](/docs/enterprise/mdm#upgrades-rollback-and-config-changes).
 
 ## Remove DefenseClaw
 
-If the config names a custom rule pack, run and confirm the pack-delivery script
-before the package and config script. After an uninstall with purge,
-`/etc/defenseclaw` and its pack are gone. Reassign or change the pack script so
-Intune executes it again, confirm the pack is staged, then reassign the install
-script. A missing pack causes `config_invalid`.
+1. Remove the devices from the install script's assignment.
+2. Assign a root platform script with `packaging/mdm/linux/uninstall.sh`; set
+   `DC_PURGE=1` in its settings block for a purge
+   ([what it removes](/docs/enterprise/mdm#uninstall)). On a host with nothing
+   installed it exits `0`. A plain removal keeps your policies in
+   `/etc/defenseclaw/policies`.
 
-First remove the devices from the install script's assignment. Then assign a root
-platform script with `packaging/mdm/linux/uninstall.sh`; set `DC_PURGE=1` in its
-settings block for a purge ([what it removes](/docs/enterprise/mdm#uninstall)).
-On a host with nothing installed it exits `0`. A plain removal keeps your policies in
-`/etc/defenseclaw/policies`.
+**Reinstall with a custom rule pack.** Run and confirm the pack-delivery script
+before the package and config script. After an uninstall with purge,
+`/etc/defenseclaw` and its pack are gone: reassign or change the pack script so
+Intune runs it again, confirm the pack is staged, then reassign the install script.
+A missing pack causes `config_invalid`.
 
 ## Check it worked
 

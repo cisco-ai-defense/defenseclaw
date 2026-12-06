@@ -91,6 +91,17 @@ func actionProtectedTargetMentionIn(command, cwd, home string, depth int, stateO
 // Windows host it also reads a POSIX shell's command (Git Bash, MSYS) under
 // a Windows home, on the Windows file system (ActionCommandDecisionWithDialectAndGlobFacts).
 func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bool, globs *actionGlobs) bool {
+	return actionPosixTargetMentionAs(command, cwd, home, depth, stateOnly, false, globs)
+}
+
+// actionPosixTargetMentionAs is actionPosixTargetMention; hinted is a call
+// with the POSIX dialect hint, the Git Bash of Claude Code and Codex on a
+// native Windows host. There the printed-text and read-operand readings of
+// a POSIX home hold for the call itself (rel-1-0-10:GAP-2637); a call with
+// no hint, and a command that spells a variable ($HOME, or %USERPROFILE%,
+// the home to every Windows tool that reads the text, GAP-1628), keep the
+// reading they had.
+func actionPosixTargetMentionAs(command, cwd, home string, depth int, stateOnly, hinted bool, globs *actionGlobs) bool {
 	// spelledWindows: a Windows home this host cannot open (the gateway is
 	// not on Windows). Its paths are judged by their spelling
 	// (actionWindowsPath), as the Windows reading judges them (GAP-1504).
@@ -150,7 +161,8 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 		if nestedFound {
 			return true
 		}
-		if !stateOnly && actionInterpreterBuildsKeyPath(file, cwd, home) {
+		if !stateOnly && actionInterpreterBuildsKeyPath(file, cwd, home) &&
+			(depth != 0 || actionNodeDataWriteWord(file, cwd, home) == nil) {
 			return true
 		}
 	}
@@ -162,6 +174,9 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 	// the request cwd for the text scan.
 	// Git Bash spells a Windows drive /c/... (GAP-0781 RV8-1).
 	windowsHost := runtime.GOOS == "windows" && actionWindowsHome(home)
+	// posixReadings: the printed-text and read-operand readings of a POSIX
+	// home apply (a POSIX home, or the hinted call of a Windows host).
+	posixReadings := !windowsHost || hinted && !strings.ContainsAny(command, "$%")
 	// globRead: the value is a word of a statement the scan reads as
 	// read-only, where a pattern walk stopped at its bound is TRUNCATED; in
 	// every other position (a writer operand, a redirect, an assignment, a
@@ -249,6 +264,31 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 		effectiveCWD := cwd
 		var directoryStack []string
 		var judgedWords []*syntax.Word
+		// The words the program table proves a call only reads
+		// (actionReadOperands, rel-1-0-10:GAP-2401): a reading of a home
+		// this host opens (a POSIX home, or the Windows home of a hinted
+		// call, posixReadings, rel-1-0-10:GAP-2637), for the
+		// protected-target scan (the state scan keeps its own reading).
+		var readOperands *actionReadOperands
+		// A call that rebinds a reader name runs another program under it
+		// (rel-1-0-10:GAP-0790): no word of it is a proven read.
+		if !stateOnly && posixReadings && !spelledWindows && !actionPosixWindowsHome(home) && !actionRebindsReaderNames(file, home) {
+			readOperands = newActionReadOperands(file, command, cwd, home)
+		}
+		// The echo and printf calls of a command that only prints, and the
+		// code of one node -e call that writes inert data to a named file:
+		// their words are printed text, not write targets
+		// (actionPrintedTextCalls, actionNodeDataWriteWord, rel-1-0-6:GAP-0622,
+		// GAP-0624), on a POSIX home and for a hinted call on a Windows
+		// host alike (posixReadings, rel-1-0-10:GAP-2637). A shell body is
+		// read at a deeper depth and keeps its reading: another program
+		// runs it.
+		var printed map[*syntax.CallExpr]bool
+		var nodeData *syntax.Word
+		if depth == 0 && !stateOnly && posixReadings && !spelledWindows && !actionPosixWindowsHome(home) {
+			printed = actionPrintedTextCalls(file, home)
+			nodeData = actionNodeDataWriteWord(file, cwd, home)
+		}
 		// replacedEntries: the link entries plain mv calls replaced so far,
 		// in the order the walk reads the statements.
 		var replacedEntries []string
@@ -631,6 +671,10 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 				groupedCD := groupedReads[stmt] && actionCallChangesDirectory(call, home)
 				globRead = readOnly || pwdRead
 				for _, word := range call.Args {
+					if printed[call] && !actionUnquotedPatternWord(word) || word == nodeData {
+						judgedWords = append(judgedWords, word)
+						continue
+					}
 					if blankReads && len(removedEntries) == 0 && len(replacedEntries) == 0 {
 						judgedWords = append(judgedWords, word)
 					}
@@ -674,6 +718,18 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 							pendingReads = append(pendingReads, pendingRead{word: word, cwd: effectiveCWD, vals: maps.Clone(values), enters: actionCallChangesDirectory(call, home) || callHasGlob, read: read})
 							judgedWords = append(judgedWords, word)
 							continue
+						}
+						// A word the program table proves the call only reads
+						// (the source of cp, both files of diff) is no write
+						// target; a call that removed or replaced a link keeps
+						// the GAP-2590 reading (rel-1-0-10:GAP-2401).
+						if len(removedEntries) == 0 && len(replacedEntries) == 0 && moved == nil &&
+							!actionWordHasUnquotedGlob(word, command) {
+							if value, known := actionWordValue(word, values, effectiveCWD, home); known &&
+								readOperands.wordIsRead(stmt, value, effectiveCWD) {
+								judgedWords = append(judgedWords, word)
+								continue
+							}
 						}
 						found = true
 						return false
@@ -915,6 +971,13 @@ func actionPlainReadStatements(file *syntax.File, home string) map[*syntax.Stmt]
 	}
 	for _, stmt := range file.Stmts {
 		visit(stmt)
+	}
+	// A persistent exec redirect affects only a later read whose output
+	// actually flows through that descriptor. Other reads stay plain.
+	for stmt := range reads {
+		if actionExecRebindsOutput(file, home, stmt) {
+			delete(reads, stmt)
+		}
 	}
 	return reads
 }
@@ -2615,6 +2678,16 @@ func actionExpandGlobWalk(pattern, literal string, hidden, userView bool, dots f
 	}
 	paths := []string{start}
 	reads := 0
+	// probes counts the matches that turned out to be no folder: they give
+	// their folder read back (rel-1-0-10:GAP-2360), but each is still an open
+	// or a stat, so they have a bound of their own (the name bound). Past it
+	// the walk is capped, as every such walk was before.
+	probes := 0
+	fileProbe := func() bool {
+		reads--
+		probes++
+		return probes > actionGlobMaxNames
+	}
 	// entries counts the names read from every folder of this expansion.
 	entries := 0
 	complete = true
@@ -2656,19 +2729,33 @@ func actionExpandGlobWalk(pattern, literal string, hidden, userView bool, dots f
 		}
 		var next []string
 		for _, dir := range paths {
+			// reads counts the folders this step read; a match that is a
+			// file gives its count back below (rel-1-0-10:GAP-2360).
 			if reads++; reads > actionGlobMaxReads || len(next) >= actionGlobMaxNames {
 				complete, capped = false, true
 				break
 			}
 			directory, err := actionGlobOpenDir(dir)
 			if err != nil {
-				if errors.Is(err, fs.ErrNotExist) && !hidden || errors.Is(err, syscall.ENOTDIR) || actionGlobInvalidName(err) {
+				if errors.Is(err, syscall.ENOTDIR) {
+					// A file is no folder read (rel-1-0-10:GAP-2360).
+					if fileProbe() {
+						complete, capped = false, true
+						break
+					}
+					continue
+				}
+				if errors.Is(err, fs.ErrNotExist) && !hidden || actionGlobInvalidName(err) {
 					continue
 				}
 				// A file the previous component matched that cannot be
 				// opened (NTUSER.DAT, which Windows holds open in a profile)
 				// has no entries either (rel-1-0-6:GAP-0211).
 				if !hidden && actionGlobNotDirectory(dir, err) {
+					if fileProbe() {
+						complete, capped = false, true
+						break
+					}
 					continue
 				}
 				// A process that runs as the user cannot list what the
@@ -2717,7 +2804,15 @@ func actionExpandGlobWalk(pattern, literal string, hidden, userView bool, dots f
 			_ = directory.Close()
 			if err != nil && err != io.EOF && actionGlobNotDirectory(dir, err) {
 				// A file the previous component matched has no entries;
-				// the shell skips it (*/* in a project with files).
+				// the shell skips it (*/* in a project with files). It is
+				// no folder read either: the read bound counts folders, and
+				// counting the files made git add */* in a project of 64
+				// files a capped walk, a protected write
+				// (rel-1-0-10:GAP-2360).
+				if fileProbe() {
+					complete, capped = false, true
+					break
+				}
 				continue
 			}
 			if err != nil && err != io.EOF {
@@ -4384,7 +4479,7 @@ func actionDiscardRedirect(redirect *syntax.Redirect, home string) bool {
 	case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob:
 		return target == "/dev/null"
 	case syntax.DplOut:
-		return target == "-" || target != "" && strings.Trim(target, "0123456789") == ""
+		return target == "-" || target == "/dev/null" || target != "" && strings.Trim(target, "0123456789") == ""
 	}
 	return false
 }
@@ -4708,6 +4803,11 @@ func actionLessWritesFile(option string) bool {
 // (actionWindowsReadingWritesNothing): a path that is only printed there is
 // not a write, so Git Bash echo \$HOME/.ssh/authorized_keys and a PowerShell
 // comment are not blocked by the reading of a shell that does not run them.
+// The PowerShell reading of a PowerShell-hinted call takes the same test
+// for the call itself (a nested -Command body keeps its reading), so printed
+// key paths and a copy from the keys file read there as they do in a POSIX
+// shell (rel-1-0-10:GAP-2637). A call with no hint keeps every reading that
+// names a protected target.
 func actionWindowsTargetMention(command, cwd, home string, depth int, stateOnly bool, dialect actionfacts.Dialect, memo *TargetMemo) bool {
 	if depth == 0 && actionWindowsPowerShellListOnlyLaunch(command, home) {
 		return false
@@ -4728,8 +4828,8 @@ func actionWindowsTargetMention(command, cwd, home string, depth int, stateOnly 
 		if !actionWindowsTargetMentionAs(command, cwd, home, depth, stateOnly, grammar, memo) {
 			continue
 		}
-		hinted := dialect == actionfacts.DialectPOSIX || dialect == actionfacts.DialectPowerShell && grammar != 0
-		if !hinted || !actionWindowsReadingWritesNothing(command, cwd, home, grammar, dialect, memo) {
+		hinted := dialect == actionfacts.DialectPOSIX || dialect == actionfacts.DialectPowerShell && (grammar != 0 || depth == 0)
+		if !hinted || !actionWindowsReadingWritesNothing(command, cwd, home, grammar, dialect, true, memo) {
 			return true
 		}
 	}
@@ -4737,10 +4837,18 @@ func actionWindowsTargetMention(command, cwd, home string, depth int, stateOnly 
 }
 
 // actionWindowsReadingWritesNothing holds when, in this reading, every
-// statement prints or reads (actionWindowsTextStatement,
-// actionKnownReadOnlyWindowsStatement) with no nested command or script
-// block, and every output redirect names no protected target.
-func actionWindowsReadingWritesNothing(command, cwd, home string, grammar actionWindowsGrammar, dialect actionfacts.Dialect, memo *TargetMemo) bool {
+// statement prints, reads or copies a file to a plain file
+// (actionWindowsTextStatement, actionKnownReadOnlyWindowsStatement,
+// actionWindowsPlainCopy) with no nested command or script block, and every
+// output redirect names no protected target. Only the decision of a call
+// (decision) reads a copy, and not after a change of directory; a
+// print-only body test does not. In that decision the PowerShell reading of
+// a PowerShell-hinted call is the shell that runs it: there only a print
+// (echo, Write-Output, printf) and a plain copy count, with no variable
+// ($HOME expands, as in a POSIX shell) and no redirect this scan does not
+// split (*>), and a redirect into a file counts only when every statement
+// prints (rel-1-0-10:GAP-2637).
+func actionWindowsReadingWritesNothing(command, cwd, home string, grammar actionWindowsGrammar, dialect actionfacts.Dialect, decision bool, memo *TargetMemo) bool {
 	scan := actionWindowsScan(actionWindowsBlankPatchText(command), grammar|actionWindowsLiteralDollar)
 	if !scan.ok || len(scan.words) == 0 {
 		// A POSIX-hinted command that the POSIX grammar reads completely
@@ -4754,7 +4862,9 @@ func actionWindowsReadingWritesNothing(command, cwd, home string, grammar action
 		return parsed
 	}
 	words := scan.words
+	runs := decision && dialect == actionfacts.DialectPowerShell && grammar == 0
 	var statement []string
+	moved, redirected, onlyPrints := false, false, true
 	end := func() bool {
 		if len(statement) == 0 {
 			return true
@@ -4766,8 +4876,20 @@ func actionWindowsReadingWritesNothing(command, cwd, home string, grammar action
 			if strings.ContainsAny(word, "({") || grammar&actionWindowsPlainGrammar != 0 && strings.Count(word, "`") >= 2 {
 				return false
 			}
+			if runs && strings.ContainsAny(word, "<>$%") {
+				return false
+			}
 		}
-		ok := actionWindowsTextStatement(statement) || actionKnownReadOnlyWindowsStatement(statement)
+		prints := actionWindowsTextStatement(statement) && programBase(statement[0]) != "git"
+		ok := !runs && (actionWindowsTextStatement(statement) || actionKnownReadOnlyWindowsStatement(statement)) ||
+			runs && prints || decision && !moved && actionWindowsPlainCopy(statement, cwd, home, memo)
+		if !prints {
+			onlyPrints = false
+		}
+		switch programBase(statement[0]) {
+		case "cd", "chdir", "pushd", "popd", "set-location", "sl", "push-location", "pop-location":
+			moved = true
+		}
 		statement = statement[:0]
 		return ok
 	}
@@ -4785,14 +4907,149 @@ func actionWindowsReadingWritesNothing(command, cwd, home string, grammar action
 				break // A redirect with no target writes no file.
 			}
 			i++
-			if operator[0] == '>' && actionWindowsWordMentionsTarget(words[i], cwd, home, false, memo) {
-				return false
+			if operator[0] == '>' {
+				if actionWindowsWordMentionsTarget(words[i], cwd, home, false, memo) {
+					return false
+				}
+				if !actionWindowsDiscardTarget(words[i]) {
+					redirected = true
+				}
 			}
 			continue
 		}
 		statement = append(statement, word)
 	}
-	return end()
+	return end() && (!runs || !redirected || onlyPrints)
+}
+
+// actionWindowsPlainCopy reports a copy that only reads its source: cp,
+// copy or Copy-Item (cpi) with one source, one destination and no option
+// (Copy-Item may name them with -Path, -LiteralPath and -Destination), or dd
+// with if= and of= (and bs=, count=, status=). The destination is a plain
+// file of the cwd or the home (actionWindowsPlainCopyDestination). This is
+// the read-only copy of a POSIX shell (rel-1-0-10:GAP-2401) on a Windows
+// host (GAP-2637).
+func actionWindowsPlainCopy(words []string, cwd, home string, memo *TargetMemo) bool {
+	var source, destination string
+	switch program := programBase(words[0]); program {
+	case "cp", "copy", "copy-item", "cpi":
+		named := program == "copy-item" || program == "cpi"
+		var positional []string
+		for i := 1; i < len(words); i++ {
+			word := words[i]
+			if named && strings.HasPrefix(word, "-") {
+				option := strings.ToLower(word)
+				if option != "-path" && option != "-literalpath" && option != "-lp" && option != "-destination" || i+1 >= len(words) {
+					return false
+				}
+				i++
+				if option == "-destination" {
+					if destination != "" {
+						return false
+					}
+					destination = words[i]
+				} else {
+					if source != "" {
+						return false
+					}
+					source = words[i]
+				}
+				continue
+			}
+			// An option, a cmd switch or a cmd concatenation (a+b) is no
+			// plain copy.
+			if word == "" || word[0] == '-' || word[0] == '/' || strings.ContainsRune(word, '+') {
+				return false
+			}
+			positional = append(positional, word)
+		}
+		for _, word := range positional {
+			switch {
+			case source == "":
+				source = word
+			case destination == "":
+				destination = word
+			default:
+				return false
+			}
+		}
+	case "dd":
+		for _, word := range words[1:] {
+			key, value, found := strings.Cut(word, "=")
+			switch {
+			case !found || value == "":
+				return false
+			case key == "if" && source == "":
+				source = value
+			case key == "of" && destination == "":
+				destination = value
+			case key == "bs" || key == "count" || key == "status":
+			default:
+				return false
+			}
+		}
+	default:
+		return false
+	}
+	return source != "" && destination != "" && actionWindowsPlainCopyDestination(source, destination, cwd, home, memo)
+}
+
+// actionWindowsPlainCopyDestination reports a copy destination that is a
+// plain file: a static path in the cwd or the home, not rooted, not a share,
+// a device or a stream, outside ~/.ssh and every folder a login or the
+// desktop runs from (readCopyDestinationPersists: dot folders, AppData,
+// Start Menu, the PowerShell profile folders), on the host also through its
+// links and junctions, that names no protected target alone or with the
+// source's name joined to it, as a copy into a directory writes
+// (rel-1-0-10:GAP-2824).
+func actionWindowsPlainCopyDestination(source, destination, cwd, home string, memo *TargetMemo) bool {
+	slashed := strings.ReplaceAll(destination, `\`, "/")
+	if slashed == "" || slashed[0] == '/' || strings.ContainsAny(slashed, "$%*?[]`{}()@,;'\"") ||
+		strings.Contains(slashed[min(2, len(slashed)):], ":") {
+		return false
+	}
+	resolved, ok := actionWindowsPath(destination, cwd, home)
+	root, rootOK := actionWindowsPath(home, cwd, home)
+	base, baseOK := actionWindowsPath(cwd, cwd, home)
+	if !ok || !rootOK || !baseOK || strings.HasPrefix(resolved, "//") {
+		return false
+	}
+	within := func(value, dir string) bool {
+		value, dir = strings.ToLower(value), strings.ToLower(dir)
+		return value == dir || strings.HasPrefix(value, strings.TrimSuffix(dir, "/")+"/")
+	}
+	if !within(resolved, root) && !within(resolved, base) || within(resolved, root+"/.ssh") ||
+		readCopyDestinationPersists(filepath.FromSlash(resolved)) {
+		return false
+	}
+	name, _, _ := strings.Cut(strings.ToLower(path.Base(resolved)), ".")
+	switch name {
+	case "con", "nul", "prn", "aux", "conin$", "conout$", "clock$":
+		return false
+	}
+	if len(name) == 4 && (strings.HasPrefix(name, "com") || strings.HasPrefix(name, "lpt")) && name[3] >= '0' && name[3] <= '9' {
+		return false
+	}
+	joined := strings.TrimRight(slashed, "/") + "/" + path.Base(strings.ReplaceAll(source, `\`, "/"))
+	if actionWindowsWordMentionsTarget(destination, cwd, home, false, memo) ||
+		actionWindowsWordMentionsTarget(joined, cwd, home, false, memo) {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		// Apply the same on-disk plain-destination rule as the POSIX copy
+		// reader. In particular, a second hard link can name a startup file.
+		if !readCopyDestinationIsPlain(filepath.FromSlash(resolved), cwd, source) {
+			return false
+		}
+		// A link or junction on the way may lead into ~\.ssh.
+		ssh, sshOK := memo.resolveWriteTarget(filepath.FromSlash(root + "/.ssh"))
+		physical, physicalOK := memo.resolveWriteTarget(filepath.FromSlash(resolved))
+		if !sshOK || !physicalOK || within(filepath.ToSlash(physical), filepath.ToSlash(ssh)) ||
+			readCopyDestinationPersists(physical) {
+			return false
+		}
+	}
+	return true
 }
 
 func actionWindowsTargetMentionAs(command, cwd, home string, depth int, stateOnly bool, grammar actionWindowsGrammar, memo *TargetMemo) bool {
@@ -5016,7 +5273,7 @@ func actionWindowsTargetMentionAs(command, cwd, home string, depth int, stateOnl
 // Any writer body keeps the whole-text reading of its outer word.
 func actionWindowsPrintOnlyCommandBody(body, cwd, home string, memo *TargetMemo) bool {
 	return actionPowerShellPrintOnlyBody(body, home) &&
-		actionWindowsReadingWritesNothing(body, cwd, home, 0, actionfacts.DialectPowerShell, memo)
+		actionWindowsReadingWritesNothing(body, cwd, home, 0, actionfacts.DialectPowerShell, false, memo)
 }
 
 // actionWindowsPOSIXShellMention reads the script that a POSIX shell (Git
@@ -6209,7 +6466,8 @@ var actionWindowsCandidateChecks atomic.Int64
 func actionWindowsWordNamesTarget(word, cwd, home string, stateOnly, sshDirectory bool, memo *TargetMemo) bool {
 	var check, checkOnce func(candidate string) bool
 	check = func(candidate string) bool {
-		key := memoWordKey{candidate: candidate, cwd: cwd, home: home, stateOnly: stateOnly, sshDirectory: sshDirectory}
+		key := memoWordKey{candidate: candidate, cwd: cwd, home: home, stateOnly: stateOnly, sshDirectory: sshDirectory,
+			globFree: !memo.windowsGlobsArePaths()}
 		if answer, ok := memo.word(key); ok {
 			return answer
 		}
@@ -6239,7 +6497,7 @@ func actionWindowsWordNamesTarget(word, cwd, home string, stateOnly, sshDirector
 			return false
 		}
 		if strings.ContainsAny(candidate, "*?[]") {
-			return !stateOnly && (actionWindowsProtectedGlobReach(candidate, cwd, home) ||
+			return !stateOnly && memo.windowsGlobsArePaths() && (actionWindowsProtectedGlobReach(candidate, cwd, home) ||
 				actionWindowsDynamicKeyPath(candidate))
 		}
 		resolved, ok := actionWindowsPath(candidate, cwd, home)

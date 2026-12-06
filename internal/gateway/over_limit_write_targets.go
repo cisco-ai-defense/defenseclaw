@@ -293,6 +293,13 @@ func withOverLimitTwinFindings(findings, twin []RuleFinding) []RuleFinding {
 			continue
 		}
 		if finding.Proof.Source != decide.SourceEffects {
+			if finding.RuleID == parseFailureRuleID && finding.Title == argvBodyUncheckedTitle {
+				// This mark is emitted only after the list's command reading
+				// proves an unchecked body. A weaker parse record from the
+				// call's other reading must not hold its rule slot.
+				findings = withSimpleCommandFindings(findings, []RuleFinding{finding})
+				continue
+			}
 			// The twin's 1.0.10 reading takes the slot of the effects-lane
 			// finding of its rule (readingRuleSlot).
 			findings = withReadingFinding(findings, finding)

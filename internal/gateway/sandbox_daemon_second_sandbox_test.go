@@ -25,7 +25,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 
@@ -42,7 +42,7 @@ func TestSandboxDaemonSecondSandboxOfTheAccountIsRegistered(t *testing.T) {
 	f := newSandboxDaemonFixture(t)
 	runPastRevalidate(t, f)
 	no := false
-	floor := config.OpenShellAdminConfig{MinProfile: "balanced", AllowYolo: &no}
+	floor := config.SandboxAdminConfig{MinProfile: "balanced", AllowYolo: &no}
 	if err := f.d.regs.put(daemonRegistration{ID: "reg-first", Sandbox: "first", Confirmed: true, Floor: floor,
 		Digest: "sha256:same", UpdatedAt: time.Now()}); err != nil {
 		t.Fatal(err)

@@ -214,8 +214,23 @@ func (p *parker) wait(ctx context.Context, re *RouteError) error {
 	if rem := o.MaxWait - waited; d > rem {
 		d = rem
 	}
-	return ctxErr(ctx, o.Sleep(ctx, d))
+	if err := ctxErr(ctx, o.Sleep(ctx, d)); err != nil {
+		// Ctrl-C at the wait: the counter line ends before the answer.
+		p.l.endLine()
+		return &stoppedWaitError{err: err, msg: "stopped waiting; nothing changed. Come back with: " + connectHint(o.Target.Name)}
+	}
+	return nil
 }
+
+// stoppedWaitError is a wait for room or for the agent that the person
+// stopped (or its context ended); it unwraps to the context's error.
+type stoppedWaitError struct {
+	err error
+	msg string
+}
+
+func (e *stoppedWaitError) Error() string { return e.msg }
+func (e *stoppedWaitError) Unwrap() error { return e.err }
 
 func fmtDur(d time.Duration) string {
 	if d >= time.Minute && d%time.Minute == 0 {

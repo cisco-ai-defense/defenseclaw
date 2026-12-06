@@ -21,20 +21,31 @@ import (
 // through its own inReader, which ends (EOF) when the connection does, so a
 // connection that is gone never swallows a keystroke meant for the next.
 type inputHub struct {
-	f     *os.File
-	ch    chan []byte
-	quit  chan struct{}
-	eof   chan struct{}
-	done  chan struct{}
-	once  sync.Once
-	guard func()
+	f       *os.File
+	ch      chan []byte
+	quit    chan struct{}
+	eof     chan struct{}
+	done    chan struct{}
+	once    sync.Once
+	started sync.Once
+	guard   func()
+	// host, on conhost, turns Ctrl+V into a paste of the clipboard.
+	host *conhost
 }
 
 func newInputHub(f *os.File, guard func()) *inputHub {
-	h := &inputHub{f: f, ch: make(chan []byte), quit: make(chan struct{}), eof: make(chan struct{}), done: make(chan struct{}), guard: guard}
-	go h.loop()
+	h := newIdleInputHub(f, guard)
+	h.start()
 	return h
 }
+
+// newIdleInputHub is a hub whose reader starts with start.
+func newIdleInputHub(f *os.File, guard func()) *inputHub {
+	return &inputHub{f: f, ch: make(chan []byte), quit: make(chan struct{}), eof: make(chan struct{}), done: make(chan struct{}), guard: guard}
+}
+
+// start runs the reader (once).
+func (h *inputHub) start() { h.started.Do(func() { go h.loop() }) }
 
 func (h *inputHub) loop() {
 	defer close(h.done)
@@ -42,8 +53,10 @@ func (h *inputHub) loop() {
 	buf := make([]byte, 4096)
 	for {
 		n, err := h.f.Read(buf)
-		if n > 0 {
-			b := append([]byte(nil), buf[:n]...)
+		// A terminal in the kitty keyboard protocol sends the
+		// launcher's keys as sequences (launcherKeys).
+		// On conhost, Ctrl+V pastes (conhost does not in raw mode).
+		if b := h.host.pasteKeys(launcherKeys(append([]byte(nil), buf[:n]...))); len(b) > 0 {
 			select {
 			case h.ch <- b:
 			case <-h.quit:
@@ -76,6 +89,7 @@ func (h *inputHub) ended() bool {
 func (h *inputHub) close() {
 	h.once.Do(func() {
 		close(h.quit)
+		h.started.Do(func() { close(h.done) })
 		if h.f.SetReadDeadline(time.Now()) == nil {
 			select {
 			case <-h.done:
@@ -153,11 +167,14 @@ func (r *inReader) answerOffer() error {
 		}
 		return err
 	}
-	sent := len(b) > 0 && (b[0] == '\r' || b[0] == '\n')
+	enter := plainKey(b, kittyEnter, '\r')
+	sent := enter || len(b) > 0 && (b[0] == '\r' || b[0] == '\n')
 	switch {
+	case enter:
+		r.replay = r.offer
 	case sent:
 		r.replay, r.pending = r.offer, b[1:]
-	case len(b) == 1 && b[0] == 0x1b:
+	case plainKey(b, kittyEsc, 0x1b):
 		zero(r.offer)
 	default:
 		zero(r.offer)

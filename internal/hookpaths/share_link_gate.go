@@ -24,6 +24,44 @@ import "github.com/defenseclaw/defenseclaw/internal/assetfacts"
 func init() {
 	assetfacts.ShareGate = shareAnswersForLinks
 	assetfacts.UnprovenLinkNote = noteSkillLinksUnproven
+	assetfacts.WalkLimitNote = noteSkillWalkLimit
+}
+
+// noteSkillWalkLimit records, for the hook call on the calling goroutine,
+// that a link-following tree read or a glob word stopped at the size bound of
+// its walk: after it met a link (linked, the links are unproven) or before
+// (the tree was not read to the end).
+func noteSkillWalkLimit(linked bool) {
+	if call := currentHookCall(); call != nil {
+		if linked {
+			call.walkLinks = true
+		} else {
+			call.walkUnfinished = true
+		}
+	}
+}
+
+// SkillLinksWalkBound reports that the links of the hook call are unproven
+// because a walk that met a link stopped at its size bound
+// (SkillLinksUnproven includes it).
+func SkillLinksWalkBound() bool {
+	call := currentHookCall()
+	return call != nil && call.walkLinks
+}
+
+// SkillLinksUnprovenByShare reports SkillLinksUnproven for a cause other than
+// the size bound of a walk: a share that did not answer, or a path that could
+// not be placed.
+func SkillLinksUnprovenByShare() bool {
+	call := currentHookCall()
+	return call != nil && call.linksUnproven
+}
+
+// SkillWalkUnfinished reports that a walk of the hook call stopped at its
+// size bound before it met any link.
+func SkillWalkUnfinished() bool {
+	call := currentHookCall()
+	return call != nil && call.walkUnfinished
 }
 
 // noteSkillLinksUnproven records, for the hook call on the calling goroutine,
@@ -63,5 +101,5 @@ func shareAnswersForLinks(path string) bool {
 // path leads to is unknown, not shown to be an ordinary one.
 func SkillLinksUnproven() bool {
 	call := currentHookCall()
-	return call != nil && call.linksUnproven
+	return call != nil && (call.linksUnproven || call.walkLinks)
 }

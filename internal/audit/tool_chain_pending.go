@@ -117,6 +117,14 @@ type ToolChainResolvePendingInput struct {
 	// secret-read step 1 alone is promoted, as a success promotes it; every
 	// other step of the proposal is dropped, as for any unsuccessful result.
 	UnsuccessfulMayHaveRead bool `json:"-"`
+	// UnprovenShellMayHaveRun marks an unknown result of a shell call whose
+	// connector never proves a shell outcome (Codex fires PostToolUse for a
+	// command that failed as for one that ran): the call may have run. The
+	// proposal's earlier steps of the alert-only chains that
+	// guardrail.ToolChainUnprovenOutcomeSteps admits are promoted with no
+	// enforcement step; a block-eligible step still needs a success (owner
+	// ruling 2026-12-01, rel-1-0-6:GAP-0581).
+	UnprovenShellMayHaveRun bool `json:"-"`
 	// ResultMayHaveRead marks a result, of any outcome but denied or
 	// cancelled, whose content does not prove its call read nothing. Only the
 	// Substrate leader reads it, for a further result of a call it already
@@ -462,7 +470,7 @@ func (repo *ToolChainRepository) resolvePendingTx(
 	}
 	if input.Outcome != ToolChainPendingOutcomeSuccess {
 		var observation ToolChainObserveResult
-		if projection, ok := unsuccessfulSecretReadProjection(pending, input); ok {
+		if projection, ok := unsuccessfulPromotedProjection(pending, input); ok {
 			observation, err = repo.observeTx(ctx, tx, ToolChainObserveInput{
 				SemanticEventID:     input.TerminalSemanticEventID,
 				ConnectorInstanceID: input.ConnectorInstanceID,
@@ -1073,6 +1081,16 @@ func validateToolChainResolvePendingInput(input ToolChainResolvePendingInput) er
 	); err != nil {
 		return err
 	}
+	if input.UnprovenShellMayHaveRun {
+		if input.Outcome != ToolChainPendingOutcomeUnknown {
+			// A success is proven, and a failure, denial or cancellation is
+			// proven not to be a run.
+			return errors.New("audit: only an unknown result may be an unproven shell run")
+		}
+		if err := validateSHA256("tool-chain ruleset fingerprint", input.RulesetFingerprint, true); err != nil {
+			return err
+		}
+	}
 	if input.UnsuccessfulMayHaveRead {
 		if input.Outcome != ToolChainPendingOutcomeFailure &&
 			input.Outcome != ToolChainPendingOutcomeUnknown {
@@ -1620,7 +1638,8 @@ func validatePendingToolChainProjection(projection guardrail.ToolChainProjection
 	if err := guardrail.ValidateToolChainProjection(projection); err != nil {
 		return err
 	}
-	predecessorMask := guardrail.ToolChainArtifactMutationBarrier
+	predecessorMask := guardrail.ToolChainArtifactMutationBarrier |
+		guardrail.ToolChainArtifactPathMutation
 	for _, definition := range guardrail.ToolChainDefinitions() {
 		predecessorMask |= definition.Step1Bit
 		if definition.Step3Bit != 0 {
@@ -1926,6 +1945,66 @@ func (repo *ToolChainRepository) advanceCutoffBarrier(
 		return persistedToolChainCutoffBarrier{}, err
 	}
 	return barrier, nil
+}
+
+// unsuccessfulPromotedProjection is the part of a pending proposal an
+// unsuccessful result promotes: the secret-read start of a call that may
+// have read (unsuccessfulSecretReadProjection) and the alert-only steps of
+// an unproven shell run (unprovenShellRunProjection), merged. The two never
+// share a chain: the secret-read chain can block, so it is no alert-only
+// chain.
+func unsuccessfulPromotedProjection(
+	pending persistedToolChainPending,
+	input ToolChainResolvePendingInput,
+) (guardrail.ToolChainProjection, bool) {
+	projection, ok := unsuccessfulSecretReadProjection(pending, input)
+	unproven, unprovenOK := unprovenShellRunProjection(pending, input)
+	if !unprovenOK {
+		return projection, ok
+	}
+	if !ok {
+		return unproven, true
+	}
+	projection.DetectionStepMask |= unproven.DetectionStepMask
+	for index, digest := range unproven.EnforcementJoinDigests {
+		if digest != "" {
+			projection.EnforcementJoinDigests[index] = digest
+		}
+	}
+	for index, digest := range unproven.EnforcementOutputJoinDigests {
+		if digest != "" {
+			projection.EnforcementOutputJoinDigests[index] = digest
+		}
+	}
+	for index, digests := range unproven.ValueJoinDigests {
+		if digests != (guardrail.ToolChainValueJoinDigests{}) {
+			projection.ValueJoinDigests[index] = digests
+		}
+	}
+	return projection, true
+}
+
+// unprovenShellRunProjection is the part of a pending proposal an unknown
+// result of an unproven shell run promotes: the earlier steps of the
+// alert-only chains guardrail.ToolChainUnprovenOutcomeSteps admits, with no
+// enforcement step. A proposal of another ruleset promotes nothing.
+func unprovenShellRunProjection(
+	pending persistedToolChainPending,
+	input ToolChainResolvePendingInput,
+) (guardrail.ToolChainProjection, bool) {
+	if !input.UnprovenShellMayHaveRun ||
+		input.Outcome != ToolChainPendingOutcomeUnknown ||
+		pending.ruleset != input.RulesetFingerprint {
+		return guardrail.ToolChainProjection{}, false
+	}
+	return guardrail.ToolChainUnprovenOutcomeSteps(guardrail.ToolChainProjection{
+		ParseStatus:                  actionfacts.ParseStatus(pending.parseStatus),
+		DetectionStepMask:            pending.detectionSteps,
+		EnforcementStepMask:          pending.enforcementSteps,
+		EnforcementJoinDigests:       pending.enforcementJoinDigests,
+		EnforcementOutputJoinDigests: pending.enforcementOutputJoinDigests,
+		ValueJoinDigests:             pending.valueJoinDigests,
+	})
 }
 
 // unsuccessfulSecretReadProjection is the part of a pending proposal an

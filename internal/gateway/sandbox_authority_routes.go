@@ -16,8 +16,8 @@ import (
 	"errors"
 	"fmt"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/image"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/image"
 	"io"
 	"maps"
 	"net/http"
@@ -32,11 +32,11 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/egress"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/manager"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/packs"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxreg"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
@@ -142,7 +142,7 @@ func sandboxRefuseRun(w http.ResponseWriter, reason, message, requestAccess stri
 // verdict. The reason is bare ("OpenShell is not installed") and names only
 // the caller's own facts; sandboxapi.UnavailableSentence frames it
 // (GAP-0175).
-var sandboxHostAvailability = func(cfg *config.Config, peer managedHookPeer, floor config.OpenShellAdminConfig) sandboxAvailability {
+var sandboxHostAvailability = func(cfg *config.Config, peer managedHookPeer, floor config.SandboxAdminConfig) sandboxAvailability {
 	return defaultSandboxAvailability.check(cfg, peer.UID, true, floor)
 }
 
@@ -153,13 +153,13 @@ func sandboxUnavailableText(avail sandboxAvailability) string {
 
 // sandboxDriverClaim checks the compute driver the caller's daemon chose
 // at sandbox start (its own KVM probe, as the user) against
-// enterprise.openshell.driver and the caller's driver_fallback under floor
+// enterprise.sandbox.openshell.driver and the caller's driver_fallback under floor
 // F, and returns the driver and reason to register, or a typed refusal. A
 // daemon that names no driver gets the gateway's own view (avail). The
 // docker fallback is only for a MicroVM configuration on Linux whose
 // fallback is docker, and only with a fallback reason; a profile's
 // driver_fallback: none refuses it.
-func sandboxDriverClaim(cfg *config.Config, goos string, floor config.OpenShellAdminConfig, driver, reason string, avail sandboxAvailability) (string, string, *sandboxrelay.Refusal) {
+func sandboxDriverClaim(cfg *config.Config, goos string, floor config.SandboxAdminConfig, driver, reason string, avail sandboxAvailability) (string, string, *sandboxrelay.Refusal) {
 	want := sandboxDriverFor(cfg, goos)
 	if driver == "" {
 		driver, reason = avail.Driver, avail.DriverReason
@@ -199,25 +199,25 @@ func sandboxDriverSwitchRefusal(running, selected string) *sandboxrelay.Refusal 
 			". Stop your sandboxes with `defenseclaw sandbox stop NAME`, then retry the command so the authorized update can finish."}
 }
 
-func sandboxOperational(cfg *config.Config, floor config.OpenShellAdminConfig) sandboxrelay.OperationalSettings {
-	o := cfg.OpenShell
+func sandboxOperational(cfg *config.Config, floor config.SandboxAdminConfig) sandboxrelay.OperationalSettings {
+	o := cfg.Sandbox
 	out := sandboxrelay.OperationalSettings{
 		IngressPort:      cfg.OpenShellIngressPort(),
 		EgressPort:       cfg.OpenShellEgressPort(),
-		GatewayName:      o.Gateway.Name,
-		GatewayWorkspace: o.Gateway.Workspace,
-		Image:            sandboxrelay.ImageSettings{Base: o.Image.Base, HarnessVersions: maps.Clone(o.Image.HarnessVersions)},
+		GatewayName:      o.OpenShell.Gateway.Name,
+		GatewayWorkspace: o.OpenShell.Gateway.Workspace,
+		Image:            sandboxrelay.ImageSettings{Base: o.OpenShell.Image.Base, HarnessVersions: maps.Clone(o.OpenShell.Image.HarnessVersions)},
 		Approvals:        sandboxrelay.ApprovalsSettings{DebounceMs: o.Approvals.DebounceMs, AgentProposals: o.Approvals.AgentProposals},
 		MCP:              sandboxrelay.MCPSettings{Import: o.MCP.Import, HostPorts: slices.Clone(o.MCP.HostPorts)},
 		Harnesses:        slices.Clone(o.Harnesses),
 		Wrappers:         slices.Clone(o.Wrappers),
-		TokenDelivery:    o.TokenDelivery,
+		TokenDelivery:    o.OpenShell.TokenDelivery,
 		LLM:              o.LLM,
-		KeepHeadless:     o.KeepHeadless,
+		KeepHeadless:     o.OpenShell.KeepHeadless,
 		VaultAutoCapture: o.Vault.AutoCapture,
 		// OpenShell's own telemetry stays off on a managed host unless the
 		// caller's floor allows it.
-		UpstreamTelemetry: o.UpstreamTelemetry && floor.AllowUpstreamTelemetry != nil && *floor.AllowUpstreamTelemetry,
+		UpstreamTelemetry: o.OpenShell.UpstreamTelemetry && floor.AllowUpstreamTelemetry != nil && *floor.AllowUpstreamTelemetry,
 	}
 	// The administrator's trusted CAs, read here as the gateway's service
 	// account from an administrator-owned file.
@@ -229,10 +229,10 @@ func sandboxOperational(cfg *config.Config, floor config.OpenShellAdminConfig) s
 	return out
 }
 
-// sandboxEnterprise is enterprise.openshell as the caller's daemon runs
+// sandboxEnterprise is enterprise.sandbox.openshell as the caller's daemon runs
 // with it under floor F: the wanted driver and the caller's own fallback.
-func sandboxEnterprise(cfg *config.Config, floor config.OpenShellAdminConfig) sandboxrelay.EnterpriseOpenShell {
-	e := cfg.Enterprise.OpenShell
+func sandboxEnterprise(cfg *config.Config, floor config.SandboxAdminConfig) sandboxrelay.EnterpriseOpenShell {
+	e := cfg.Enterprise.Sandbox.OpenShell
 	out := sandboxrelay.EnterpriseOpenShell{
 		Install: e.Install, Driver: e.SandboxDriver(runtime.GOOS), DriverFallback: e.SandboxDriverFallback(runtime.GOOS, floor),
 		Version: e.Version, GatewayPort: e.GatewayPort, E2fsprogsDir: e.E2fsprogsDir,
@@ -250,7 +250,7 @@ func sandboxEnterprise(cfg *config.Config, floor config.OpenShellAdminConfig) sa
 }
 
 // sandboxRenderedGateway is the gateway.toml the lifecycle renders from
-// enterprise.openshell and its independent pinned digest. Reading a digest
+// enterprise.sandbox.openshell and its independent pinned digest. Reading a digest
 // of gateway.toml itself would accept a hand edit as its own baseline.
 var sandboxRenderedGateway = func(goos string) (path, digest string) {
 	layout, err := managed.StandaloneLayoutFor(goos)
@@ -271,7 +271,7 @@ var sandboxRenderedGateway = func(goos string) (path, digest string) {
 
 // sandboxSettingsDigest digests the host sandbox settings a daemon runs
 // with for floor.
-func sandboxSettingsDigest(cfg *config.Config, floor config.OpenShellAdminConfig) string {
+func sandboxSettingsDigest(cfg *config.Config, floor config.SandboxAdminConfig) string {
 	if cfg == nil {
 		return ""
 	}
@@ -279,7 +279,7 @@ func sandboxSettingsDigest(cfg *config.Config, floor config.OpenShellAdminConfig
 		Enabled     bool
 		Operational sandboxrelay.OperationalSettings
 		Enterprise  sandboxrelay.EnterpriseOpenShell
-	}{cfg.OpenShell.Enabled, sandboxOperational(cfg, floor), sandboxEnterprise(cfg, floor)})
+	}{cfg.Sandbox.Enabled, sandboxOperational(cfg, floor), sandboxEnterprise(cfg, floor)})
 }
 
 // handleSandboxSettings answers GET settings: what the caller's daemon runs
@@ -319,12 +319,12 @@ func (a *APIServer) handleSandboxSettings(w http.ResponseWriter, r *http.Request
 	if !available {
 		why = strings.TrimSpace(avail.Why)
 	}
-	if !cfg.OpenShell.Enabled {
+	if !cfg.Sandbox.Enabled {
 		available, why = false, sandboxUnavailableOff
 	}
 	view := sandboxreg.Registration{Profile: match.decision.Name, ProfileDigest: match.decision.Digest, EffectiveDigest: floorDigest}
 	a.writeJSON(w, http.StatusOK, sandboxrelay.DaemonSettings{
-		V: sandboxrelay.WireVersion, Enabled: cfg.OpenShell.Enabled, Available: available, Unavailable: why,
+		V: sandboxrelay.WireVersion, Enabled: cfg.Sandbox.Enabled, Available: available, Unavailable: why,
 		Operational: sandboxOperational(cfg, floor), Enterprise: sandboxEnterprise(cfg, floor),
 		Generation: a.sandboxViewGeneration(cfg, view), RequestAccess: sandboxRequestAccess(floor),
 		SelectedDriver: avail.Driver, DriverReason: avail.DriverReason, ForeignSandboxes: sandboxForeignAction(floor),
@@ -333,7 +333,7 @@ func (a *APIServer) handleSandboxSettings(w http.ResponseWriter, r *http.Request
 
 // sandboxForeignAction is floor F's foreign_sandboxes: alert only when F
 // says so, else stop (an empty value is stop on a managed computer).
-func sandboxForeignAction(f config.OpenShellAdminConfig) string {
+func sandboxForeignAction(f config.SandboxAdminConfig) string {
 	if strings.EqualFold(strings.TrimSpace(f.ForeignSandboxes), config.OpenShellForeignSandboxesAlert) {
 		return config.OpenShellForeignSandboxesAlert
 	}
@@ -376,7 +376,7 @@ func sandboxInputProblem(err error) (string, bool) {
 // F: the resolver reads no pack the subject named with the gateway's own
 // file access (a --pack file arrives as the bytes the daemon read as the
 // user, UserPack) and matches require_copy_for on the resolved project.
-var sandboxResolveEffective = func(cfg *config.Config, floor config.OpenShellAdminConfig, in sandboxResolveInput) (*packs.Effective, []packs.Violation, error) {
+var sandboxResolveEffective = func(cfg *config.Config, floor config.SandboxAdminConfig, in sandboxResolveInput) (*packs.Effective, []packs.Violation, error) {
 	f := in.Req.Flags
 	subject := in.Subject
 	return packs.Resolve(cfg, packs.Flags{
@@ -491,7 +491,7 @@ func sandboxCleanAbsPath(p string) bool {
 		!strings.ContainsFunc(p, func(c rune) bool { return c < 0x20 || c == 0x7f })
 }
 
-func sandboxHarnessAllowed(floor config.OpenShellAdminConfig, harnessName string) bool {
+func sandboxHarnessAllowed(floor config.SandboxAdminConfig, harnessName string) bool {
 	if len(floor.AllowedHarnesses) == 0 {
 		return true
 	}
@@ -525,7 +525,7 @@ func (a *APIServer) handleSandboxResolve(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	cfg := a.liveBaseConfig(r.Context())
-	baseAccess := sandboxRequestAccess(cfg.OpenShell.Admin)
+	baseAccess := sandboxRequestAccess(cfg.Sandbox.Admin)
 	// The subject key binds a registration to the account name; without one a
 	// recycled uid could not be told apart (GAP-0109). While the account
 	// database gives none (a directory outage), the name the uid last
@@ -547,7 +547,7 @@ func (a *APIServer) handleSandboxResolve(w http.ResponseWriter, r *http.Request)
 		refuse(sandboxrelay.ReasonUnavailable, sandboxTextAccountUnknown, baseAccess)
 		return
 	}
-	if !cfg.OpenShell.Enabled {
+	if !cfg.Sandbox.Enabled {
 		refuse(sandboxrelay.ReasonUnavailable, "Sandboxes are turned off on this computer.", baseAccess)
 		return
 	}
@@ -983,7 +983,7 @@ func (a *APIServer) serveSandboxCurrent(w http.ResponseWriter, r *http.Request, 
 // sandboxRegistrationEffective resolves a registered sandbox's policy
 // again with the run it was created with (its run record); a scope without
 // a registration resolves its harness and project alone.
-func sandboxRegistrationEffective(cfg *config.Config, auth *sandboxAuthority, peer managedHookPeer, reg sandboxreg.Registration, floor config.OpenShellAdminConfig) (*packs.Effective, []packs.Violation, error) {
+func sandboxRegistrationEffective(cfg *config.Config, auth *sandboxAuthority, peer managedHookPeer, reg sandboxreg.Registration, floor config.SandboxAdminConfig) (*packs.Effective, []packs.Violation, error) {
 	run, ok, err := auth.store.Run(reg.UID, reg.ID)
 	if err != nil {
 		return nil, nil, err
@@ -1057,7 +1057,7 @@ func sandboxRefuseView(w http.ResponseWriter, decision profileDecision) {
 // sandboxScopeFloor is the floor of scope: its sandbox's registration floor
 // (sandboxRegistrationFloor), or for a caller without one the floor of the
 // profile it matches now.
-func sandboxScopeFloor(cfg *config.Config, scope sandboxOwnScope) (config.OpenShellAdminConfig, string, error) {
+func sandboxScopeFloor(cfg *config.Config, scope sandboxOwnScope) (config.SandboxAdminConfig, string, error) {
 	if scope.registered {
 		return sandboxRegistrationFloor(cfg, scope.reg)
 	}
@@ -1311,11 +1311,11 @@ var sandboxExplainKeys = []string{"allowed", "required_for", "when_unavailable",
 // one equal to it, is the organization's (GAP-0518). allow_mount and the
 // copy-only workdir_mode are the organization's on every managed computer
 // (SPEC D2).
-func sandboxExplainSources(cfg *config.Config, profile string, floor config.OpenShellAdminConfig) map[string]string {
+func sandboxExplainSources(cfg *config.Config, profile string, floor config.SandboxAdminConfig) map[string]string {
 	overlay := sandboxOverlayKeys(cfg, profile)
-	base := config.OpenShellAdminConfig{}
+	base := config.SandboxAdminConfig{}
 	if cfg != nil {
-		base = cfg.OpenShell.Admin
+		base = cfg.Sandbox.Admin
 	}
 	baseFields, floorFields := sandboxAdminFields(base), sandboxAdminFields(floor)
 	out := map[string]string{"workdir_mode": sandboxapi.ExplainSourceOrganization}
@@ -1332,7 +1332,7 @@ func sandboxExplainSources(cfg *config.Config, profile string, floor config.Open
 }
 
 // sandboxAdminFields are f's fields by their configuration key.
-func sandboxAdminFields(f config.OpenShellAdminConfig) map[string]any {
+func sandboxAdminFields(f config.SandboxAdminConfig) map[string]any {
 	v := reflect.ValueOf(f)
 	t := v.Type()
 	out := make(map[string]any, t.NumField())
@@ -1510,7 +1510,7 @@ var sandboxDecisionCheck = sandboxreg.CheckDecision
 
 // sandboxCheckDecision re-checks d against floor; a user block always
 // passes (it only tightens).
-func sandboxCheckDecision(floor config.OpenShellAdminConfig, d sandboxrelay.DecisionRequest) error {
+func sandboxCheckDecision(floor config.SandboxAdminConfig, d sandboxrelay.DecisionRequest) error {
 	if d.Kind == sandboxrelay.DecisionEgressBlock {
 		return nil
 	}

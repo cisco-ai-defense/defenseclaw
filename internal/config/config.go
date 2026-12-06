@@ -42,6 +42,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/envvars"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/netguard"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 	"github.com/defenseclaw/defenseclaw/internal/version"
 )
@@ -301,7 +302,7 @@ type Config struct {
 	// never rewrites an explicit value. Set only by the loader.
 	rulePackDirDeclared bool
 	// openShellPackDirDeclared records that the config source sets
-	// openshell.pack_dir, which the standalone sandbox packs default never
+	// sandbox.pack_dir, which the standalone sandbox packs default never
 	// rewrites; legacyOpenShellPackDir is the pre-1.0.2 default folder a
 	// standalone host still reads its packs from
 	// (standaloneOpenShellPackDirDefault). Set only by the loader.
@@ -397,7 +398,7 @@ type Config struct {
 	InspectLLM      InspectLLMConfig     `mapstructure:"inspect_llm"      yaml:"inspect_llm,omitempty"`
 	CiscoAIDefense  CiscoAIDefenseConfig `mapstructure:"cisco_ai_defense" yaml:"cisco_ai_defense"`
 	Scanners        ScannersConfig       `mapstructure:"scanners"         yaml:"scanners"`
-	OpenShell       OpenShellConfig      `mapstructure:"openshell"        yaml:"openshell"`
+	Sandbox         SandboxConfig        `mapstructure:"sandbox"          yaml:"sandbox"`
 	Watch           WatchConfig          `mapstructure:"watch"            yaml:"watch"`
 	Firewall        FirewallConfig       `mapstructure:"firewall"         yaml:"firewall"`
 	Guardrail       GuardrailConfig      `mapstructure:"guardrail"        yaml:"guardrail"`
@@ -1253,6 +1254,10 @@ var recognizedLLMProviders = map[string]struct{}{
 	"lm_studio":     {},
 	"lmstudio":      {},
 	"local":         {},
+
+	// Explicit OpenAI-compatible endpoints use the gateway's OpenAI adapter.
+	"openai-compatible": {},
+	"custom-openai":     {},
 }
 
 // warnedPrefixes keeps one-shot-per-process warning state.
@@ -1280,7 +1285,7 @@ func maybeWarnUnknownProvider(prefix, componentPath, instanceName string) {
 	}
 	warnedPrefixes[key] = struct{}{}
 	log.Printf("WARNING: config: unknown LLM provider prefix %q for %s — "+
-		"expected one of openai/anthropic/azure/gemini/vertex_ai/bedrock/"+
+		"expected one of openai/openai-compatible/custom-openai/anthropic/azure/gemini/vertex_ai/bedrock/"+
 		"groq/mistral/cohere/ollama/vllm/deepseek/xai/fireworks_ai/"+
 		"perplexity/huggingface/replicate/openrouter/together_ai/cerebras/"+
 		"lm_studio/local. Gateway (Bifrost) and scanners (LiteLLM) may "+
@@ -1710,6 +1715,27 @@ type GatewayWatcherConfig struct {
 	MCP     GatewayWatcherMCPConfig    `mapstructure:"mcp"     yaml:"mcp"`
 }
 
+// DefaultCiscoAIDefenseEndpoint is the US inspection service origin.
+const DefaultCiscoAIDefenseEndpoint = "https://us.api.inspect.aidefense.security.cisco.com"
+
+// CiscoAIDefenseAPIV1Path is the prefix for inspection routes.
+const CiscoAIDefenseAPIV1Path = "/api/v1"
+
+// CiscoAIDefenseEndpointOrigin removes the optional API version suffix from
+// the configured endpoint. A reverse proxy's path prefix is retained.
+func CiscoAIDefenseEndpointOrigin(endpoint string) string {
+	return strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(endpoint), "/"), CiscoAIDefenseAPIV1Path)
+}
+
+// CiscoAIDefenseAPIBase returns the base expected by the scanner SDKs.
+// Keep in sync with cisco_ai_defense_api_base in the Python config.
+func CiscoAIDefenseAPIBase(endpoint string) string {
+	if origin := CiscoAIDefenseEndpointOrigin(endpoint); origin != "" {
+		return origin + CiscoAIDefenseAPIV1Path
+	}
+	return ""
+}
+
 type CiscoAIDefenseConfig struct {
 	Endpoint     string   `mapstructure:"endpoint"       yaml:"endpoint"`
 	APIKey       string   `mapstructure:"api_key"        yaml:"api_key"`
@@ -2074,6 +2100,11 @@ type GuardrailConfig struct {
 	// derived configuration ("" when it inherits). ProfileModeForConnector
 	// reads it. Unexported like profileConnectors.
 	profileMode string
+	// hermesProfileMode is the guardrail mode of the Hermes named profile a
+	// hook request came from, on the per-request copy WithHermesProfileMode
+	// returns ("" everywhere else). hermesProfileModeFor applies it below the
+	// identity profile and the cascade lock. Unexported like profileMode.
+	hermesProfileMode string
 	// profileCascade and profileName are the profile's own cascade scope and
 	// its name on a derived configuration (ResolveCascade).
 	profileCascade *CascadeScope
@@ -2239,6 +2270,9 @@ func (g *GuardrailConfig) NamesConnector(connector string) bool {
 func (g *GuardrailConfig) EffectiveMode(connector string) string {
 	if g == nil {
 		return "observe"
+	}
+	if mode, ok := g.hermesProfileModeFor(connector); ok {
+		return mode
 	}
 	if pc, ok := g.policyOverride(connector); ok {
 		if m := strings.TrimSpace(pc.Mode); m != "" {
@@ -2569,7 +2603,7 @@ func (j JudgeConfig) ValidateIntentScope() error {
 	case "", IntentScopeShadow, IntentScopeOff:
 		return nil
 	case IntentScopeAlert:
-		return fmt.Errorf("config: guardrail.judge.intent_scope: %q is not available in 1.0.10: the task-scope lane is shadow-only (rel-1-0-10:GAP-0341, GAP-0372, GAP-0363); use shadow or off", j.IntentScope)
+		return fmt.Errorf("config: guardrail.judge.intent_scope: %q is not available: the task-scope lane is shadow-only; use shadow or off", j.IntentScope)
 	}
 	return fmt.Errorf("config: guardrail.judge.intent_scope: unknown value %q (shadow or off)", j.IntentScope)
 }
@@ -3190,8 +3224,8 @@ func applyRuntimeV8DataDirDefaultsForPlatform(candidate *Config, document *V8YAM
 			}
 		}
 	}
-	if !has("openshell", "pack_dir") {
-		candidate.OpenShell.PackDir = join(dataDir, "policies", DefaultOpenShellPackDirName)
+	if !has(sandboxSectionKey(root), "pack_dir") {
+		candidate.Sandbox.PackDir = join(dataDir, "policies", DefaultOpenShellPackDirName)
 		if candidate.StandaloneEnterprise() {
 			standaloneOpenShellPackDirDefault(candidate, dataDir, goos)
 		}
@@ -3298,9 +3332,18 @@ func loadConfigSourceCheckedWithLayout(
 
 	setDefaultsForPlatform(dataDir, targetGOOS, deterministicDefaults)
 
+	// The typed decode reads the config_version 10 sandbox shape; an older
+	// document's openshell: block is mapped onto it in memory.
+	decodeBytes, err := MapLegacySandboxSource(sourceBytes)
+	if err != nil {
+		if ReportConfigLoadError != nil {
+			ReportConfigLoadError(context.Background(), "read_config")
+		}
+		return nil, fmt.Errorf("config: read %s: %w", configFile, err)
+	}
 	var cfg Config
 	read := false
-	if split := splitProfileSubtrees(sourceBytes); split != nil {
+	if split := splitProfileSubtrees(decodeBytes); split != nil {
 		// Secure Client and a source the direct decode refuses keep the
 		// whole-source viper read.
 		if read = split.load(&cfg) && !secureClient(&cfg, pinnedDeploymentMode); !read {
@@ -3312,7 +3355,7 @@ func loadConfigSourceCheckedWithLayout(
 		}
 	}
 	if !read {
-		if err := viper.ReadConfig(bytes.NewReader(sourceBytes)); err != nil {
+		if err := viper.ReadConfig(bytes.NewReader(decodeBytes)); err != nil {
 			if ReportConfigLoadError != nil {
 				ReportConfigLoadError(context.Background(), "read_config")
 			}
@@ -3359,7 +3402,7 @@ func loadConfigSourceCheckedWithLayout(
 	cfg.offlineInspection = inspection
 	cfg.rulePackDirDeclared = viper.InConfig("guardrail.rule_pack_dir")
 	cfg.CheckCustomRulePacks()
-	cfg.openShellPackDirDeclared = viper.InConfig("openshell.pack_dir")
+	cfg.openShellPackDirDeclared = viper.InConfig(SandboxKey + ".pack_dir")
 	cfg.legacyConnectorRouteSelectors = legacyConnectorRouteSelectorPaths(viper.Get("observability.destinations"))
 	// Move retired connector IDs to their replacement before any connector
 	// key is normalized or checked for duplicates.
@@ -3505,6 +3548,12 @@ func loadConfigSourceCheckedWithLayout(
 		}
 		return nil, err
 	}
+	if err := cfg.ValidateHermesConnector(); err != nil {
+		if ReportConfigLoadError != nil {
+			ReportConfigLoadError(context.Background(), "connectors_invalid")
+		}
+		return nil, err
+	}
 	if err := cfg.Guardrail.ProtectedFiles.Validate(); err != nil {
 		if ReportConfigLoadError != nil {
 			ReportConfigLoadError(context.Background(), "guardrail_invalid")
@@ -3545,7 +3594,11 @@ func loadConfigSourceCheckedWithLayout(
 		if ReportConfigLoadError != nil {
 			ReportConfigLoadError(context.Background(), "openshell_invalid")
 		}
-		return nil, fmt.Errorf("config: openshell: %w", settingErrorAt("openshell", err))
+		section := SandboxKey
+		if cfg.ConfigVersion < ConfigVersionV10 {
+			section = LegacySandboxKey
+		}
+		return nil, fmt.Errorf("config: %s: %w", section, settingErrorAt(section, err))
 	}
 	if subErr := cfg.Substrate.Validate(); subErr != nil {
 		if ReportConfigLoadError != nil {
@@ -4212,7 +4265,7 @@ func setDefaultsForPlatform(dataDir, goos string, deterministic bool) {
 	viper.SetDefault("inspect_llm.timeout", 30)
 	viper.SetDefault("inspect_llm.max_retries", 3)
 
-	viper.SetDefault("cisco_ai_defense.endpoint", "https://us.api.inspect.aidefense.security.cisco.com")
+	viper.SetDefault("cisco_ai_defense.endpoint", DefaultCiscoAIDefenseEndpoint)
 	viper.SetDefault("cisco_ai_defense.api_key", "")
 	viper.SetDefault("cisco_ai_defense.api_key_env", "CISCO_AI_DEFENSE_API_KEY")
 	viper.SetDefault("cisco_ai_defense.timeout_ms", 3000)
@@ -4236,15 +4289,16 @@ func setDefaultsForPlatform(dataDir, goos string, deterministic bool) {
 	// Pack-governed openshell keys (profile, yolo, workdir.mode, upload caps,
 	// egress lists, mcp.import) deliberately have no loader default so an
 	// unset key inherits the selected sandbox policy pack.
-	viper.SetDefault("openshell.binary", DefaultOpenShellBinary)
-	viper.SetDefault("openshell.pack_dir", join(dataDir, "policies", DefaultOpenShellPackDirName))
-	viper.SetDefault("openshell.workdir.git_depth", DefaultOpenShellGitDepth)
-	viper.SetDefault("openshell.workdir.on_exit", DefaultOpenShellOnExit)
-	viper.SetDefault("openshell.workdir.undo_ignored.max_mb", DefaultOpenShellUndoIgnoredMaxMB)
-	viper.SetDefault("openshell.workdir.undo_ignored.dirs", DefaultOpenShellUndoIgnoredDirs)
-	viper.SetDefault("openshell.approvals.debounce_ms", DefaultOpenShellApprovalDebounceMs)
-	viper.SetDefault("openshell.token_delivery", DefaultOpenShellTokenDelivery)
-	viper.SetDefault("openshell.llm", DefaultOpenShellLLM)
+	viper.SetDefault(SandboxOpenShellKey+".binary", DefaultOpenShellBinary)
+	viper.SetDefault(SandboxKey+".pack_dir", join(dataDir, "policies", DefaultOpenShellPackDirName))
+	viper.SetDefault(SandboxKey+".workdir.git_depth", DefaultOpenShellGitDepth)
+	viper.SetDefault(SandboxKey+".workdir.on_exit", DefaultOpenShellOnExit)
+	viper.SetDefault(SandboxKey+".workdir.undo_ignored.max_mb", DefaultOpenShellUndoIgnoredMaxMB)
+	viper.SetDefault(SandboxKey+".workdir.undo_ignored.dirs", DefaultOpenShellUndoIgnoredDirs)
+	viper.SetDefault(SandboxKey+".approvals.debounce_ms", DefaultOpenShellApprovalDebounceMs)
+	viper.SetDefault(SandboxOpenShellKey+".token_delivery", DefaultOpenShellTokenDelivery)
+	viper.SetDefault(SandboxKey+".llm", DefaultOpenShellLLM)
+	viper.SetDefault(SandboxKey+".backend", sandboxbackend.Default)
 
 	viper.SetDefault("watch.debounce_ms", 500)
 	viper.SetDefault("watch.auto_block", true)

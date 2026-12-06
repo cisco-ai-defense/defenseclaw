@@ -31,7 +31,10 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/scanner"
 )
 
-const builtInMatchReasonPrefix = "matched: "
+const (
+	builtInMatchReasonPrefix          = "matched: "
+	detectionOnlyToolCallReasonPrefix = "detection-only: tool-call patterns alone cannot block; "
+)
 
 // A period keeps this fixed title inside one finding label. Semicolons split
 // independent verdicts in agentMatchedRules.
@@ -89,10 +92,11 @@ func trustedBuiltInFindingLabel(label string) bool {
 		}
 	}
 	// The authorized-keys block after an archive extraction (GAP-1555), of an
-	// unresolved write target and of an unread write tool call (GAP-2464).
+	// unresolved write target and of unread writes (GAP-2464, GAP-2386).
 	if label == "persistence.ssh_authorized_keys_command:"+archiveBeforeWriteTitle ||
 		label == "persistence.ssh_authorized_keys_command:"+unresolvedWriteTargetTitle ||
 		label == "persistence.ssh_authorized_keys_command:"+unreadWriteToolCallTitle ||
+		label == "persistence.ssh_authorized_keys_command:"+unreadWriteTargetTitle ||
 		label == "persistence.ssh_authorized_keys_command:"+sandboxRuntimeWriteTargetTitle {
 		return true
 	}
@@ -286,6 +290,9 @@ func agentVerdictReasonOf(action, sourceReason, displayReason string, policy red
 		if sentence := agentProjectSkillPendingSentence(sourceReason); sentence != "" {
 			return sentence
 		}
+		if subject := agentJudgeUnavailableSubject(sourceReason); subject != "" {
+			return agentBlockSentence(subject)
+		}
 	}
 	subject := agentReasonSubject(sourceReason)
 	if action == "block" && subject != "" {
@@ -399,6 +406,51 @@ func agentObservedReason(action, sourceReason, displayReason string, policy reda
 // itself called; any other text fails the match and stays redacted.
 var agentBlockListReasonPattern = lazyregexp.New(
 	`^(tool|mcp server) "([A-Za-z0-9][A-Za-z0-9._:@/-]{0,127})" (?:is on the static block list|is blocked)$`)
+
+// agentJudgeUnavailableSubject only projects a complete, product-authored
+// strict refusal. Preserve rule IDs from the leading local match only.
+// Other lanes may add arbitrary reasons after it.
+func agentJudgeUnavailableSubject(reason string) string {
+	if !strings.Contains(reason, judgeNoVerdictReasonPrefix) {
+		return ""
+	}
+	for part := range strings.SplitSeq(reason, "; ") {
+		body, ok := strings.CutPrefix(part, judgeNoVerdictReasonPrefix)
+		if !ok {
+			continue
+		}
+		how, _, _ := strings.Cut(body, "): ")
+		if part != judgeNoVerdictReason(judgeNoVerdictStrict, how) {
+			continue
+		}
+		var explanation string
+		switch how {
+		case judgeFallbackError:
+			explanation = "the LLM judge returned an error"
+		case judgeFallbackTimeout:
+			explanation = "the LLM judge timed out"
+		case judgeFallbackLate:
+			explanation = "the LLM judge answered too late"
+		case judgeFallbackBusy:
+			explanation = "the LLM judge was busy"
+		case judgeFallbackBudget:
+			explanation = "the hook ran out of time to consult the LLM judge"
+		case "no verdict":
+			explanation = "the LLM judge gave no verdict"
+		default:
+			continue
+		}
+		subject := judgeUnavailableFinding + ": " + explanation + " and strict policy requires a verdict"
+		local, _, _ := strings.Cut(strings.TrimPrefix(reason, detectionOnlyToolCallReasonPrefix), "; ")
+		if strings.HasPrefix(local, builtInMatchReasonPrefix) {
+			if rules := agentMatchedRuleSubject(local, false); rules != "" {
+				return rules + ". " + subject
+			}
+		}
+		return subject
+	}
+	return ""
+}
 
 // agentJudgeKinds words the LLM judge reasons (llm_judge.go) for the agent.
 // The judge's own text can quote the prompt, so only its kind is named.
@@ -786,6 +838,10 @@ func activeRulePackLabel(id, title string) bool {
 // (an AI Defense or judge reason merged after the local match): naming only
 // the local rule would drop the reason that decided.
 func agentMatchedRules(reason string) string {
+	return agentMatchedRuleSubject(reason, true)
+}
+
+func agentMatchedRuleSubject(reason string, includeTitles bool) string {
 	for _, note := range []string{approvalUnsupportedNote, approvalNativeOpenClawNote} {
 		reason = strings.ReplaceAll(reason, "; "+note, "")
 	}
@@ -807,7 +863,7 @@ func agentMatchedRules(reason string) string {
 					continue
 				}
 				item := id
-				if trustedBuiltInFindingLabel(label) || activeRulePackLabel(id, title) {
+				if includeTitles && (trustedBuiltInFindingLabel(label) || activeRulePackLabel(id, title)) {
 					item = id + ": " + title
 				}
 				add(id, item)

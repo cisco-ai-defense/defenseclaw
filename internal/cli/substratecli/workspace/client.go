@@ -17,7 +17,7 @@
 // Package workspace is the launcher's copy-mode glue for an actor on Agent
 // Substrate: a workspace.Transport over the relay's file routes, and the
 // start, pull, apply, checkpoint and undo steps built on the OpenShell
-// copy-mode pipeline (internal/openshell/workspace). The project is copied
+// copy-mode pipeline (internal/sandbox/workspace). The project is copied
 // into the actor with the secrets held back, the agent's work comes back as
 // a verified git bundle, and nothing lands in the project until the person
 // has seen the review and accepted it.
@@ -42,8 +42,8 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/safetext"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	osw "github.com/defenseclaw/defenseclaw/internal/openshell/workspace"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	osw "github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/relay"
 )
 

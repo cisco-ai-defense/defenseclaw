@@ -1,0 +1,367 @@
+---
+title: Verify and monitor
+description: Check the health of a standalone DefenseClaw enterprise deployment, read the lifecycle result, and find the logs, events and audit records to alert on.
+keywords:
+  - DefenseClaw enterprise monitoring
+  - enterprise verify
+  - coverage_complete
+  - security_complete
+  - DefenseClaw logs
+  - DefenseClaw event log
+---
+
+This page is for administrators who run a standalone deployment day to day. Everything on it is read-only except [rotating per-user credentials](#rotate-per-user-credentials).
+
+- To upgrade, change the config, repair or remove a deployment, see [Upgrade, repair and remove](/docs/enterprise/lifecycle).
+- For a failed check, look up the code in [Error codes](/docs/enterprise/error-codes).
+- Every field, the digest internals and the guardian's repairs are in the [Operations reference](/docs/enterprise/operations/reference).
+- Terms such as *guardian*, *enumerator* and *machine policy* are in [Concepts](/docs/enterprise/concepts).
+
+## Status and verify
+
+Two lifecycle actions report on a deployment. Neither changes the host.
+
+| Action | What it does | Use it for |
+| --- | --- | --- |
+| `status` | Reports the recorded state: installed version, services, readiness, machine policy and enrollment counts. On Linux and macOS it also runs the basic checks (files, services, gateway health); each problem is an error and the command exits non-zero | Inventory and dashboards |
+| `verify` | Runs every check. Linux and macOS: file digests, owners and modes, the config and credentials against what was last applied, the runtime descriptor, the service account, required services, gateway health and the guardian's authorization ledger. Windows: files, DACLs, service settings, the mode pin and readiness. Each problem is an error and the command exits non-zero | Compliance and alerting |
+
+```bash title="Linux"
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux status --json
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux verify --json
+```
+
+```bash title="macOS"
+sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos status --json
+sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos verify --json
+```
+
+```powershell title="Windows (elevated PowerShell)"
+$DefenseClaw = 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe'
+& $DefenseClaw enterprise windows status --profile standalone --json
+& $DefenseClaw enterprise windows verify --profile standalone --json
+```
+
+Run these as root on Linux and macOS, and from an elevated prompt on Windows, so every check can read the protected files. On Windows the lifecycle runs on PowerShell 7, which must be installed; you can start the CLI from any shell by its full path.
+
+On managed Linux and macOS, the packaged `defenseclaw` launcher gives each account its own connector status and sandbox views. It runs only the commands in [Managed command availability](/docs/enterprise/managed-commands), and refuses `doctor`, `alerts` and `tui` even for root. Administrators use the installed gateway's `enterprise linux status` or `enterprise macos status`, `verify`, and `audit export` commands shown here.
+
+| Result of `verify` | Linux and macOS | Windows |
+| --- | --- | --- |
+| Healthy | `0` | `0` |
+| A check failed | `1` | `1603` |
+| Invalid arguments | `2` | `1639` |
+| Another lifecycle run is in progress | `75` with `lifecycle_busy` (not a failure) | `1603` while the other run's transaction is pending |
+
+On Windows, a misspelled flag (such as `--bogus`) on an `enterprise windows` lifecycle command, for example `enterprise windows status` or `verify`, exits `1639`, like an argument the lifecycle rejects (`--profile bogus`). It prints `unknown flag` and the usage, or with `--json` one result whose only error is `invalid_arguments`. Other commands keep their own code: another `enterprise` command (`enterprise policy show --bogus`) exits `1`, and the rest of `defenseclaw.exe` (`& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' --bogus`) exits `2` with the usage line.
+
+### Verify waits and schedules
+
+- **Linux and macOS.** `verify` waits up to 2 minutes for the config apply trigger (the run every config-changing `ensure` starts) and up to 5 seconds for any other lifecycle run, and holds no lock while it checks. If that run is still going, it skips its checks and exits `75` with `lifecycle_busy`. `status` run as root waits up to 5 seconds, then reports the change as pending apply (`ok: true`, `pending_apply: true`, a `lifecycle_busy` warning) and exits `75`. `uninstall` waits for the apply trigger the same way.
+- **Windows.** `verify` does not wait: while another run's transaction is pending it fails (`1603`); run it again after that run finishes.
+- **Interrupted runs.** A transaction an interrupted run left pending fails `verify` (`1` with `verify_failed`, or `1603`) until the next changing run recovers it.
+
+| OS | Scheduled verify |
+| --- | --- |
+| Linux | `defenseclaw-enterprise-verify.timer`: daily, with up to one hour of random delay. The unit accepts exit `75`, so a run that met an administrator's change is not left failed |
+| macOS | `com.cisco.defenseclaw.verify`: daily at 03:17 local time |
+| Windows | None built in. Run `verify` from your MDM, for example with `detect.ps1 -RequireHealthy` (see [Detection](/docs/enterprise/mdm#detection)) |
+
+The scheduled result goes to the logs in [Logs and events](#logs-and-events).
+
+### Warnings you will see often
+
+- **Scan pending.** When the enumerator's record of unprotected agents is missing, more than 16 minutes old, or (on Linux and macOS) from a different configuration generation, `status` and `verify` show one `agent_install_scan_incomplete` warning that starts `NOT COVERED (scan pending)`, and set `coverage_complete` and `security_complete` to `false`. This can follow a fresh install, upgrade or connector change. The warning alone does not fail `verify`. The scan runs every five minutes; to run one now, restart the enumerator (`sudo systemctl restart defenseclaw-hook-enumerator.service`, `sudo launchctl kickstart -k system/com.cisco.defenseclaw.hook-enumerator`, or `Restart-Service DefenseClawHookEnumerator`).
+- **Incomplete account scan.** When an account's private agent installs cannot be scanned completely, the warning reads `<connector> for user <user> is not protected: the bounded scan of this account's private agent installs was incomplete (<reason>)`. On macOS the scan does not open the folders privacy protection holds for a background service (Desktop, Documents, Downloads, Movies, Music, the Photos library, and the Mail, Messages, Safari and other personal-data folders under ~/Library), so an agent copy kept there is not found.
+- **Audit write failures.** After later records are written, `audit_write_failed` stays for 16 minutes after the last failed write, then clears without a gateway restart.
+- **Route-only connectors.** The `routing` block of the result lists each `routing.route_only` connector with its readiness. A connector that is not ready (`reason_code` `not_ready`) can carry a `cause`: `route_epoch`, `credential_not_stored`, `credential_not_configured`, `signing_not_ready`, `upstream_not_set`, `allowed_alias_no_credential` or `no_enrolled_account`. The text output shows it as `claudecode not ready (route_epoch)`.
+
+## Review activity from the CLI (Linux and macOS)
+
+To see the gateway, who is enrolled and what the gateway decided, run these as root. No extra environment variables are needed: on a standalone host, `status`, `audit` and `enterprise hooks` read the managed config, data directory, target manifest and guardian state, and `audit` opens the gateway's audit database read-only.
+
+```bash title="Linux"
+sudo /opt/defenseclaw/bin/defenseclaw-gateway status
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise hooks status
+sudo /opt/defenseclaw/bin/defenseclaw-gateway audit export --since 2h --connector claudecode --output /root/claudecode-audit.jsonl
+```
+
+```bash title="macOS"
+sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway status
+sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise hooks status
+sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway audit export --since 2h --connector claudecode --output /var/root/claudecode-audit.jsonl
+```
+
+| Command | What it shows |
+| --- | --- |
+| `status` | The gateway's health, its subsystems, and its connectors and their modes |
+| `enterprise hooks status` | The guardian's summary, then an Enrollment section: one line per account with each connector's state from the last reconcile (enrolled, pending, skipped for a per-user DefenseClaw install, or failed). `--json` adds the same list as `enrollment`. When every connector uses machine policy the section can be absent while eligible users remain protected; check `status` and `verify` for coverage |
+| `audit export` | The audit records as JSONL, oldest first. `--since` and `--until` take an RFC3339 time or a duration ago (`30m`, `2h`). `--limit N` keeps the first N matching rows, or with `--newest` the N most recent. `--connector` keeps one agent's rows, and `--output` writes a file (it refuses to replace one unless you pass `--force`). `--db <copied-audit.db>` reads a retained database copy read-only after decommission; keep its WAL and SHM companions with it |
+| `audit findings` | The distinct current scan findings: skill, MCP, plugin, code, AIBOM and inventory scans. Guardrail decisions are not tracked here; use `alerts` or `audit export` |
+| `audit compact` | Gives the disk space of deleted audit history back (`--dry-run` shows how much). Stop the gateway service first; the command refuses while the store is open and names the stop and start commands for the OS. Run as root, it runs as the gateway service account, which owns the store |
+| `audit rejected` | The records the v8 schema gate refused, newest first as JSONL (reason code, failing field, error, redacted fields). Kept only while `observability.local.keep_rejected_records` is `true` in the managed config. `--since` and `--limit` as above |
+
+`scan skill`, `scan plugin` and `scan mcp` also run as root on a managed Linux or macOS host, through the managed gateway. A folder the service cannot read is refused (exit `3`) until you copy it to one it can. On Linux that is a folder inside a home folder, `/root`, `/tmp`, `/var/tmp` or `/run/user`; on macOS one inside `/Users` or `/var/root`. On macOS a folder in `/tmp` is scanned. See [Managed scanning](/docs/enterprise/managed-scanning#scan-a-copy-as-an-administrator).
+
+On managed Windows, run this from an elevated PowerShell prompt (Setup puts no DefenseClaw command on `PATH`). The `enrollment.accounts` field lists each account's connectors and their enrolled, pending or failed state.
+
+```powershell title="Elevated PowerShell prompt"
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows status --profile standalone --json
+```
+
+### Audit fields on a standalone host
+
+- Hook decisions, rejected connector hooks, direct inspect-tool calls and refused hook-socket requests carry the verified account (`user.id`, `defenseclaw.user.name`); a refused request also names its route and reason.
+- Each tool call the foreign-hook guard denies adds a `connector-hook` row with `event: foreign_hook_session` that names the file. Its trace spans carry `defenseclaw.guardrail.rule_id` `ENTERPRISE-FOREIGN-HOOK-BLOCKED`, so a dashboard can count foreign-hook blocks apart from rule-pack blocks.
+- Scan-finding and scan-verdict rows do not carry the account ([#921](https://github.com/cisco-ai-defense/defenseclaw/issues/921)); join them to the hook decision on `evaluation_id`.
+- A standard user who runs `enterprise hooks` gets the managed-host message, which names the administrator command.
+
+## Health fields
+
+With `--json`, every lifecycle action prints one result document, defined by [`packaging/mdm/contract/lifecycle-result.schema.json`](https://github.com/cisco-ai-defense/defenseclaw/blob/main/packaging/mdm/contract/lifecycle-result.schema.json). The MDM wrapper scripts print the same document. These are the fields to read first; every field is in [Health fields reference](/docs/enterprise/operations/reference#health-fields).
+
+| Field | Healthy value | Meaning |
+| --- | --- | --- |
+| `ok` | `true` | `true` only when `errors` is empty |
+| `coverage_complete` | `true` | The core services are ready and no installed agent runs on an unverified hook contract |
+| `security_complete` | `true`, or `false` with only `hook_process_fail_open` | Everything `coverage_complete` needs, plus the sensor helper, no errors, and no unprotected agent or user |
+| `warnings[]`, `errors[]` | No codes other than the known limits | Each has a stable `code` and a human `message`; see [Error codes](/docs/enterprise/error-codes) |
+| `policy.applied` | `true` (Linux, macOS) | The running gateway reports the installed policy |
+| `transaction_pending` | `false` | An earlier run was interrupted; the next `ensure` or `repair` recovers it |
+| `enrollment` | `failed: 0` | `targets`, `pending`, `failed`, `exempt` |
+
+With Codex, Claude Code, Copilot, Devin, Hermes, Kiro or Antigravity enabled, `security_complete` stays `false` and names `hook_process_fail_open`, the residual risk of a hook process the user stops or kills ([Known vendor limits](/docs/enterprise/machine-policy/connectors#known-vendor-limits)). On Windows with Claude Code enabled it also stays `false` until the [Claude Code attestation](/docs/enterprise/operations/reference#claude-code-attestation) is recorded. On Linux and macOS, neither summary field depends on whether any user is enrolled; check `enrollment` for that.
+
+### What to alert on
+
+| Signal | Alert when |
+| --- | --- |
+| `verify` exit code | Not `0` |
+| `coverage_complete` | `false` |
+| `security_complete` | `false` for longer than one enumerator cycle for a reason other than `hook_process_fail_open`, or, on Windows with Claude Code, before the attestation is recorded |
+| `warnings[].code` | `machine_policy_incomplete` (Linux, macOS): DefenseClaw's hooks are missing from a vendor policy file. `agent_unprotected`, `hook_contract_unverified`: an installed agent runs without DefenseClaw hooks. `config_rejected`: the config you pushed is not the one running, because the run that applied it failed and rolled back. On Linux and macOS, `status` and changing actions warn with `policy_not_applied` when the gateway reports another effective policy, or `policy_reload_rejected` when it rejected a reload. `verify` reports either as an error and exits nonzero. On Windows also alert on `policy_not_buildable` and `config_edited_outside_lifecycle`. |
+| `policy.effective_digest` | Differs between hosts of one OS that received the same config |
+| `machine_policy.<connector>.conflicts` or `.higher_precedence` | Not empty |
+| `enrollment.failed` | Greater than `0` (Linux, macOS) |
+| `transaction_pending` | `true` on two runs in a row |
+| Kernel controls (Linux with Tetragon) | One of the five Prometheus rules over `defenseclaw_kernel_*` that ship in the local observability stack fires: `DefenseClawKernelDenials`, `DefenseClawKernelAckStale`, `DefenseClawKernelPausedLong`, `DefenseClawTetragonFallback`, `DefenseClawCustomerPolicyBlocksAgents`. See [Tetragon on a Linux fleet](/docs/enterprise/tetragon#check-the-fleet) |
+
+## Effective policy digest and config generation
+
+A host enforces only the administrator config and the policy assets it names. To prove a host runs the config you pushed, compare two numbers: the **config generation** (counts writes to `config.yaml`, recorded in `config.generation.json`) and the **effective policy digest** (`sha256:` of the canonical config and its assets). Every lifecycle result carries both in the `policy` object, and `applied: true` means the running gateway reports the same digest:
+
+```bash
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux status --json | jq .policy
+```
+
+`status` reports `applied: false` but does not fail on it; alert on the field. `verify` reports `policy_not_applied` or `policy_reload_rejected` as an error and exits nonzero until the intended policy applies.
+
+On a managed standalone computer `/health` carries the `policy` object only for an administrator: root or the gateway's own account on the hook socket (Linux and macOS), or a request with the gateway token. A plain `curl http://127.0.0.1:18970/health`, even under `sudo`, has no `policy` key. As root, read it from the hook socket:
+
+```bash title="Linux"
+sudo curl -s --unix-socket /run/defenseclaw-hook/hook.sock http://localhost/health
+```
+
+```bash title="macOS"
+sudo curl -s --unix-socket /opt/cisco/defenseclaw/run/hook.sock http://localhost/health
+```
+
+**Compare a fleet by digest.** Collect `policy.effective_digest` from each host's `status --json` (or your MDM wrapper's result) and group by value. Hosts of one OS on the same release that received the same config and assets report the same digest. Do not compare Linux with macOS: the config names different paths on each OS. For a host that differs, see [Policy digest detail](/docs/enterprise/operations/reference#policy-digest-detail).
+
+## Machine policy status
+
+*Machine policy* is the vendor policy file (Codex requirements, Claude Code managed settings, Cursor enterprise hooks, Copilot `policy.d`, OpenCode's managed config) where DefenseClaw places its hooks for the connectors that support it; see [Machine policy](/docs/enterprise/machine-policy). The `machine_policy` block of the result summarizes it. The `enterprise policy` commands show each connector's route, lock and coverage in detail. They never write, and need no environment variables. Run them as root on Linux and macOS, or from an elevated prompt on Windows.
+
+```bash title="Linux"
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise policy show --json
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise policy verify --json
+```
+
+```bash title="macOS"
+sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise policy show --json
+```
+
+```powershell title="Windows (elevated PowerShell)"
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise policy show --json
+```
+
+- `policy show` prints the effective policy line after its header, for example `Effective policy sha256:7b38f1df3862, config generation 3`, and adds a `policy` object (`effective_digest`, `config_generation`) to `--json`. The lifecycle `status --json` and `verify --json` results carry the same digest as `policy.effective_digest` on every OS ([Health fields](#health-fields)); `policy verify` does not print it.
+- `policy verify` exits `1` when coverage is incomplete. `--connector <name>` checks one connector, and `--user <name>` also checks that user's own agent config for hooks DefenseClaw has not approved.
+- `policy verify --live` proves a real Codex or Claude Code client loads the hooks, on Linux and macOS; see [Inspect, export and verify](/docs/enterprise/machine-policy#inspect-export-and-verify).
+
+## Per-user connector state
+
+Connectors without a machine policy file, such as Devin, Antigravity, Hermes, Amp and Kiro (and OpenCode while its [managed plugin](/docs/enterprise/machine-policy/connectors#managed-opencode-plugin) is not in force), are wired into each user's own agent config by the *guardian*. The *enumerator* decides which users to protect.
+
+1. The enumerator runs every 5 minutes on every OS and writes the target manifest (`targets.yaml`), one row per user and connector. A new user or newly enabled connector first appears on its next cycle, so allow up to 5 minutes.
+2. The guardian then installs or repairs the hooks for each row. It reacts to file changes and also reconciles every minute.
+3. On Linux and macOS, the guardian records each protected user in its authorization ledger. The gateway accepts per-user hook calls only from users in that ledger.
+
+To reconcile now instead of waiting for the next minute, run the `reconcile` action (`sudo … enterprise linux reconcile --json`, or the macOS or Windows equivalent). It does not wait for the enumerator.
+
+| OS | Target manifest | Notes |
+| --- | --- | --- |
+| Linux | `/etc/defenseclaw/hook-guardian/targets.yaml` | A deleted user is removed at the third enumerator cycle in a row that reports "no such user" (10 to 15 minutes), or at once by `repair`. A directory outage does not remove anyone |
+| macOS | `/opt/cisco/defenseclaw/etc/hook-guardian/targets.yaml` | Same as Linux |
+| Windows | `C:\ProgramData\Cisco\DefenseClaw\hook-guardian\targets.yaml` | The guardian writes a user's hooks only while that user has an active (connected) session. Rows for a signed-out or disconnected user wait |
+
+If a user you expect is missing, see [A user is not enrolled](/docs/enterprise/troubleshooting#a-user-is-not-enrolled) and [Enrollment](/docs/enterprise/enrollment). What the guardian repairs in an account, and what it leaves, is in [What the guardian repairs](/docs/enterprise/operations/reference#what-the-guardian-repairs-in-a-user-account).
+
+### When a user breaks their own setup (Linux and macOS)
+
+A user can break files DefenseClaw needs in their own account, for example by replacing an agent's config folder with a link, or leaving an agent config the agent cannot parse. That account is then unprotected for the affected per-user agents; every other account and the services stay ready. Once the account is fixed, the next reconcile (within a minute) clears the warning.
+
+| Warning | Cause | Effect |
+| --- | --- | --- |
+| `guardian_target_user_path` | A path in the user's own home refused the guardian: a link, a file where a folder belongs, a folder where a file belongs, or a folder the worker cannot read, other than `~/.defenseclaw` and its hooks folder, which the guardian sets back to `0700` | Names the path. Does not fail `reconcile`, `verify`, `detect.sh --require-healthy` or `security_complete`, because only that account is affected |
+| `guardian_target_failed` | Any other reason the account cannot be protected | Sets `security_complete: false`; `verify` fails and `detect.sh --require-healthy` reports the device as not compliant |
+
+To find the account, read `warnings[]` in `status --json` or `verify --json`: each entry names the user, the connector and the reason. As root, `/opt/defenseclaw/bin/defenseclaw-gateway enterprise hooks status --json` (`/opt/cisco/defenseclaw/bin/defenseclaw-gateway` on macOS) lists every user and connector with its state.
+
+`~/.defenseclaw` and `~/.defenseclaw/hooks` follow one rule in an account the guardian has a per-user target for: an account enrolled for a per-user agent (Amp, Antigravity, Devin, Hermes, Kiro, or OpenCode on its per-user plugin). While each is a real folder the user owns, the guardian sets its mode back to `0700` within a minute, also after `chmod 000`, and reports nothing. A link or a file in place of either folder is not changed: it is reported as `guardian_target_user_path` until the user puts the folder back.
+
+Codex, Claude Code, Cursor, Copilot, and OpenCode through its managed plugin get DefenseClaw's hooks from vendor machine policy (see [Machine policy](/docs/enterprise/machine-policy#routes-by-connector)). An account that runs only these agents has no per-user target. The guardian keeps no hook files in its `~/.defenseclaw` (only the session cache is there), does not change that folder, and reports no `guardian_target_user_path` for it: the machine policy keeps the account protected. If the user makes that folder unreadable, the enumerator cannot finish its scan of the account's agent installs, and `status` and `verify` report `agent_install_scan_partial` for the account's agents (a warning: the machine policy still covers them) until the folder can be read again, or `agent_install_scan_incomplete` when the machine policy is not in place. `enterprise hooks status` lists the accounts that have per-user targets.
+
+## Rotate per-user credentials
+
+The guardian gives each enrolled user credentials that it derives from one per-machine key and binds to that user's uid or SID. Native agent telemetry, where enabled, uses them on every OS, as do hooks and in-agent plugins on Windows. On Linux and macOS, hooks and in-agent plugins reach the gateway over the hook socket and hold no credential. Rotate the key when a user's credentials may have been copied, or on your own schedule.
+
+```bash title="Linux"
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux rotate-credentials --json
+```
+
+```bash title="macOS"
+sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos rotate-credentials --json
+```
+
+If no enrolled user holds a credential yet, the command exits `0` with `"noop": true` and `"noop_reason": "no_credentials"` and changes nothing. That is the normal state on Linux and macOS while users run only hook-based agents and the config enables no agent telemetry.
+
+After a rotation, ask users to restart their agents: running agents keep sending telemetry with the credential they loaded at start, and lose it once the old key is refused. Hooks and plugins on Linux and macOS keep working through the rotation.
+
+On Windows, `enterprise windows rotate-credentials` exits `1639` and changes nothing. The Windows guardian writes a user's credentials only while that user is signed in, so it cannot move every user before a new key takes effect. To cut off one Windows user, remove them from enrollment ([Contain an incident](/docs/enterprise/lifecycle#contain-an-incident)).
+
+### Rotation steps
+
+The rotation moves every user to the new key before the key takes effect:
+
+1. **Check.** Nothing changes until the gateway serves the current key alone and a fresh reconcile leaves every user who holds a credential current. A target that holds a credential but that the guardian cannot protect (for example `guardian_target_user_path`) stops the rotation with `rotation_failed`; fix that user or remove them from enrollment, then rotate again. A target with no credential is listed in `changes` as skipped.
+2. **Stage.** The rotation writes a root-only record for the guardian, then the new key next to the current one. The gateway accepts both keys and must prove it accepts each user's new credentials before any user is moved.
+3. **Move.** The guardian re-renders every user from the new key. A second reconcile must find each user's installed files unchanged.
+4. **Commit.** The new key replaces the current one and the record is removed. The gateway refuses the old key from then on.
+
+If any step before the commit fails, the guardian moves every user back while the gateway still accepts both keys, and the command exits `1` with `rotation_failed`, naming the step and the users. `rollback_failed` beside it means the rollback is not complete yet; its message says what finishes it. Ctrl+C (or SIGTERM) rolls back the same way unless the commit is done; a second Ctrl+C stops at once and prints the `reconcile` command to run. After a stopped or killed rotation, the next lifecycle action completes or rolls it back and reports `rotation_recovered`; until then the gateway accepts the new key for at most 30 minutes. The result names keys only by a prefix of their SHA-256.
+
+## Golden images and VM templates
+
+A Linux or macOS host cloned from a template that already runs the deployment shares that host's device key, per-machine key and other machine state ([what a clone shares](/docs/enterprise/operations/reference#golden-images-and-vm-templates-detail)).
+
+- **For a new image**, capture the template before you install DefenseClaw and install it on each clone at first boot. Or run `enterprise linux uninstall --purge --json` (macOS: `enterprise macos uninstall --purge --json`) on the template before you capture it, with `--keep-state` off. A purge also deletes each enrolled account's `~/.defenseclaw`, its sandboxes and any sandbox work not pulled yet.
+- **For clones that already run it**, on each clone:
+  1. Give it its own machine ID first. On Linux that is the imaging tool's job (for example `cloud-init clean --machine-id`, or an empty `/etc/machine-id` that systemd fills at the next boot); on EC2 each instance already has its own. Each Mac has its own hardware UUID.
+  2. Uninstall with `--purge`, then install the same package or payload again. On a Linux tarball host with fapolicyd, use the [two-stage tarball install](/docs/enterprise/linux#3b-or-install-from-the-tarball) with its trust steps.
+
+A new machine ID gives each agent install a new `agt-` ID ([Agent identity](/docs/enterprise/identity#agent-identity)); records from before keep the old IDs. `status`, `verify` and the hooks are not affected.
+
+## Logs and events
+
+### Windows
+
+| What | Where |
+| --- | --- |
+| Lifecycle log | `%WINDIR%\Logs\DefenseClaw\enterprise-lifecycle.log`: one JSON result per line, 5 files of up to 5 MiB each |
+| Last result | `%WINDIR%\Logs\DefenseClaw\last-result.json` |
+| MDM wrapper log | `%WINDIR%\Logs\DefenseClaw\mdm-wrapper.log` |
+| Event log | The `DefenseClaw` event log (capped at 20 MiB), source **DefenseClaw Lifecycle** (table below). Only SYSTEM and Administrators can write it. A copy of each event goes to the Application log, source **DefenseClaw Enterprise**, where any account can write under any source name; see [Windows](/docs/enterprise/windows#verify-the-install) |
+| Gateway log | `C:\ProgramData\Cisco\DefenseClaw\logs\gateway\gateway.log` |
+| Guardian and enumerator log | `C:\ProgramData\Cisco\DefenseClaw\logs\guardian\hook-guardian.log`. The hook enumerator writes here too, each line prefixed `[hook-enumerator]`; its warnings about one account name the account's SID |
+| Sensor helper log | `C:\ProgramData\Cisco\DefenseClaw\logs\sensor-helper\sensor-helper.log` |
+
+Administrators and Event Log Readers can read the files in `%WINDIR%\Logs\DefenseClaw`. The gateway, guardian and sensor helper logs under `C:\ProgramData\Cisco\DefenseClaw\logs` are for SYSTEM and Administrators only; the gateway service can also read and write `logs\gateway`. The lifecycle writes these logs and events only when it runs elevated, and each event lists only the codes of its errors and warnings; their text is in the lifecycle log.
+
+| Event ID | Meaning |
+| --- | --- |
+| 100 | Installed (written by `/install`; `/ensure` writes 111 or 112 instead) |
+| 101 | Upgraded (written by `/upgrade`; `/ensure` writes 111 or 112 instead) |
+| 102 | Repaired, or a reconcile ran |
+| 110 | Uninstalled (Application log only, because uninstall removes the `DefenseClaw` log) |
+| 111 | `ensure` found nothing to change |
+| 112 | `ensure` applied a change, including the first install and an upgrade that `/ensure` performed |
+| 120 | `status` or `verify` found the deployment unhealthy (warning) |
+| 130 | An action failed (error) |
+| 140 | Another lifecycle run held the lock (warning) |
+| 150 | The run was refused: invalid arguments, PowerShell 7 missing or untrusted, a profile conflict, or an unsupported host (error) |
+
+A healthy `status` or `verify` writes no event, so frequent polling does not fill the event log.
+
+To check that the event log entries are DefenseClaw's, run `enterprise windows events` from an elevated PowerShell (as an Administrator or a member of Event Log Readers). It exits `1` on a forged or missing entry; the rules are in [Windows event log check](/docs/enterprise/operations/reference#windows-event-log-check). `--application` checks the copies in the Application log instead, `--max N` shows the newest `N` entries (default `20`, `0` for all) while every entry is checked, and `--json` prints every entry.
+
+```powershell
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows events
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows events --application --json
+```
+
+### Linux
+
+| What | Where |
+| --- | --- |
+| Service output | The journal: `journalctl -u defenseclaw-gateway.service`, and likewise for `defenseclaw-hook-guardian.service`, `defenseclaw-hook-enumerator.service` and `defenseclaw-sensor-helper.service` |
+| Config changes applied | `journalctl -u defenseclaw-enterprise-apply.service` |
+| Daily verify | `journalctl -u defenseclaw-enterprise-verify.service` |
+| `/var/log/defenseclaw` | Empty by default: the services write to the journal. The gateway may write only there and in `/var/lib/defenseclaw`, so it is the place for a `jsonl` file destination (see [Audit records and SIEM forwarding](#audit-records-and-siem-forwarding)) |
+| Package install result | `/var/lib/defenseclaw-enterprise/last-package-result.json`, and `last-package-result.log` beside it with the standard error of the same run (often empty, `0` bytes). Every rpm or deb install and upgrade writes both. A later `ensure` that recovers a host after a failed package run removes both |
+| MDM wrapper log | `/var/log/defenseclaw-enterprise-mdm.log` |
+| Kernel sensor records | With Tetragon and Plane C, the sensor helper's records reach your destinations as `ai.runtime.plane_health`, `ai.runtime.kernel_policy`, `ai.runtime.kernel_event` and `enforcement.block.applied` with the initiator `kernel`. See [Tetragon on a Linux fleet](/docs/enterprise/tetragon) |
+
+```bash
+journalctl -u defenseclaw-enterprise-verify.service -n 50 --no-pager
+systemctl list-timers defenseclaw-enterprise-verify.timer
+```
+
+### macOS
+
+All logs are in `/Library/Logs/Cisco/DefenseClaw`.
+
+| What | File |
+| --- | --- |
+| Gateway | `gateway/gateway.out.log`, `gateway/gateway.err.log` |
+| Guardian, enumerator, sensor helper | `hook-guardian.*.log`, `hook-enumerator.*.log`, `sensor-helper.*.log` |
+| Config changes applied | `lifecycle.log` |
+| Daily verify | `verify.log` |
+| MDM wrapper | `mdm-wrapper.log` |
+| Package install result | `/opt/cisco/defenseclaw/lifecycle/last-package-result.json` |
+
+### Audit records and SIEM forwarding
+
+The gateway records every hook decision in its local audit store, the SQLite database set by `observability.local.path`. By default it is `audit.db` in the data directory: `/var/lib/defenseclaw` on Linux, `/opt/cisco/defenseclaw/runtime` on macOS, and `C:\ProgramData\Cisco\DefenseClaw\runtime` on Windows.
+
+To forward records to a SIEM, add `observability.destinations` to the managed config you deploy. Destination kinds include OTLP, Splunk HEC, HTTP JSONL and JSONL files; see [Observability](/docs/observability).
+
+Before rollout, set `observability.defaults.redaction_profile` to `sensitive` or
+`strict` in the managed config. The catalog default is `none`; managed installers
+may write `sensitive` explicitly. Check the effective plan before enrolling users.
+Without a stricter setting, full content stays in local SQLite and can reach
+configured destinations. A route with `redaction_profile: none` can still send
+full content.
+
+Managed gateways export metrics with cumulative temporality by default. Set
+`observability.metric_policy.temporality: delta` if your collector requires delta
+metrics. Per-user installs continue to default to delta.
+
+- `enterprise <os> status` and `verify` warn when an optional destination is failing. A failed optional destination does not stop the local audit store or sibling destinations.
+- For the destination name, circuit state, last failure code and rejected count, run `/opt/defenseclaw/bin/defenseclaw-gateway status` (`/opt/cisco/defenseclaw/bin/defenseclaw-gateway status` on macOS, `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw-gateway.exe' status` on Windows), or read its loopback `/health` `telemetry.details.destinations` object.
+- `no_space` means a JSONL file destination's volume is full; free space there and let its retry resume.
+
+#### Rules for SIEM forwarding on a managed host
+
+- **Credentials come from protected storage, not the environment.** The lifecycle writes each service's environment itself, so a destination's `token_env`, `bearer_env` or `{env: NAME}` header cannot be resolved, and `ensure` refuses a config that uses one. Store the credential with `enterprise secret set` and reference it by name: `token_credential` for Splunk HEC, `bearer_credential` for HTTP JSONL, and `{credential: NAME}` for a header. See [Observability credentials](/docs/enterprise/configuration#observability-credentials).
+- **The gateway runs in a sandbox.** On Linux it can write only inside `/var/lib/defenseclaw` and `/var/log/defenseclaw`, so a `jsonl` file destination must use a path there. Your log agent can collect the file only if it runs as root or the `defenseclaw` service account: the file is `0600` inside a service-owned `0750` folder. Use a privileged collector to forward it to a separate destination for other readers.
+
+### Agent usage telemetry
+
+Machine policy registers DefenseClaw's hooks only. It does not turn on an agent's own OpenTelemetry export, so an agent attached this way sends no usage telemetry of its own (token counts, cost, session and request metrics). Its prompts and tool calls are still inspected and audited, and DefenseClaw's own spans, logs and metrics reach your [observability destinations](/docs/enterprise/configuration#observability-credentials). To collect an agent's usage telemetry as well, configure its OpenTelemetry export with the vendor's own managed settings.
+
+## Next
+
+- [Run the administrator runbook with an AI agent](/docs/enterprise/agent-runbook)
+- [Operations reference](/docs/enterprise/operations/reference)
+- [Upgrade, repair and remove](/docs/enterprise/lifecycle)

@@ -96,6 +96,59 @@ func ActionMentionsNoKnownWrite(command, cwd, home string, dialect actionfacts.D
 	return memo.ActionCommandDecisionWithDialectAndGlobFacts(command, cwd, home, dialect, facts) == ""
 }
 
+// ActionPersistentExecWritesProtectedRead reports a known system reader of
+// the active authorized-keys file whose output an earlier parent-shell exec
+// sends into a file. The managed gateway uses this proof before granting its
+// unknown-role mention excuse; direct redirects keep their existing answer.
+func ActionPersistentExecWritesProtectedRead(command, cwd, home string, dialect actionfacts.Dialect) bool {
+	if dialect != "" && dialect != actionfacts.DialectPOSIX {
+		return false
+	}
+	file, ok := parseShell(command)
+	return ok && actionPersistentExecWritesProtectedRead(file, cwd, home, ProtectedAuthorizedKeysPaths(home))
+}
+
+// actionPersistentExecWritesProtectedRead uses the same reader selection and
+// descriptor trace as the plain-read exception. It only checks a protected
+// reader's output through an earlier exec; a direct cat KEYS >file keeps its
+// existing unknown-tier answer.
+func actionPersistentExecWritesProtectedRead(file *syntax.File, cwd, home string, keys []string) bool {
+	if actionCallKeepsMentions(file, home, false) {
+		return false
+	}
+	for stmt := range actionDirectStatements(file) {
+		call, ok := stmt.Cmd.(*syntax.CallExpr)
+		if !ok {
+			continue
+		}
+		// A descriptor redirect can make a known reader look like a
+		// writer. Judge its program and operands without that redirect;
+		// the descriptor trace below judges where its output goes.
+		bare := *stmt
+		bare.Redirs = nil
+		reader := &syntax.File{Stmts: []*syntax.Stmt{&bare}}
+		if !actionKnownReadOnlyShell(reader, home) || !actionReadersAreSystemPrograms(reader, home, 0) {
+			continue
+		}
+		if !actionExecPersistentlyRebindsOutput(file, home, stmt) {
+			continue
+		}
+		for _, word := range call.Args[1:] {
+			value, static := StaticWord(word, home)
+			if !static {
+				continue
+			}
+			if !filepath.IsAbs(value) {
+				value = filepath.Join(cwd, value)
+			}
+			if slices.Contains(keys, filepath.Clean(value)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // pipelineCopiesStdinNames identifies a protected name handed through a
 // pipeline to a copier that reads file names from stdin. A plain ls stage
 // must print that file name; unrelated or transformed text is no proof.

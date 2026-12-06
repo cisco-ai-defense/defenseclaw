@@ -58,3 +58,17 @@ func gap0426HasRule(findings []RuleFinding, id string) bool {
 	}
 	return false
 }
+
+func TestGuardrailSecretSpansLowercaseAWSKeyPair(t *testing.T) {
+	text := "aws_access_key_id=" + gap0532KeyID + " aws_secret_access_key=" + gap0532Secret
+	if findings := ScanAllRules(text, "Write"); !gap0426HasRule(findings, "SEC-AWS-SECRET") {
+		t.Fatalf("AWS secret rule did not match: %v", findings)
+	}
+	start := strings.Index(text, gap0532Secret)
+	for _, span := range guardrailSecretSpans(text) {
+		if span[0] <= start && start+len(gap0532Secret) <= span[1] {
+			return
+		}
+	}
+	t.Fatal("sensitive projection did not cover the lowercase AWS secret value")
+}

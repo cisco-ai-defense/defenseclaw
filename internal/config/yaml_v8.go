@@ -288,6 +288,9 @@ func parseV8YAMLFor(host v8ProfileHost, source string, data []byte) (*V8YAMLDocu
 	if err := rejectV9RemovedKeys(source, root); err != nil {
 		return nil, err
 	}
+	if err := rejectV10RemovedKeys(source, root); err != nil {
+		return nil, err
+	}
 	if !host.secureClientDocument(root) {
 		dropRetiredScannerKeys(root)
 	}
@@ -712,6 +715,54 @@ func v8YAMLLegacyError(source, path string, node *yaml.Node, target string) erro
 	return v8Error(source, V8YAMLErrorLegacyKeyForbidden, path, node,
 		"a legacy v7 configuration key is not accepted by the v8 entrypoint",
 		"run defenseclaw upgrade; use "+target)
+}
+
+// rejectV10RemovedKeys refuses, in a config_version 10 source, the
+// config_version 9 sandbox blocks it replaced: openshell: (sandbox: and
+// sandbox.openshell) and enterprise.openshell (enterprise.sandbox.openshell).
+// An older source keeps them; the loader maps them in memory
+// (MapLegacySandboxSource) and MigrateV10 moves them.
+func rejectV10RemovedKeys(source string, root *yaml.Node) error {
+	if DocumentConfigVersion(root) < ConfigVersionV10 {
+		return nil
+	}
+	if node := v8YAMLMapValue(root, LegacySandboxKey); node != nil {
+		return v10RemovedKeyError(source, "$.openshell", node, false)
+	}
+	if node := v8YAMLMapValue(v8YAMLMapValue(root, "enterprise"), "openshell"); node != nil {
+		return v10RemovedKeyError(source, "$.enterprise.openshell", node, true)
+	}
+	return nil
+}
+
+func v10RemovedKeyError(source, path string, node *yaml.Node, enterprise bool) error {
+	return v8Error(source, V8YAMLErrorLegacyKeyForbidden, path, node,
+		V10RetiredKeySummary, SandboxBlockInV10Action(enterprise))
+}
+
+// rejectSandboxBlockBeforeV10 refuses, in a config_version 8 or 9 source,
+// the config_version 10 blocks sandbox: and enterprise.sandbox: with
+// SandboxBlockBeforeV10Message. The schema refuses them as well, but its
+// message names neither the block that version keeps them in nor the
+// migration. Python mirror: sandbox_keys.sandbox_version_shape_error.
+func rejectSandboxBlockBeforeV10(source string, root *yaml.Node) error {
+	version := DocumentConfigVersion(root)
+	if version < ObservabilityV8ConfigVersion || version >= ConfigVersionV10 {
+		return nil
+	}
+	refuse := func(path string, key *yaml.Node, enterprise bool) error {
+		err := v8Error(source, V8YAMLErrorLegacyKeyForbidden, path, key, SandboxBlockBeforeV10Message(version, enterprise), "")
+		err.ConfigVersion = version
+		return err
+	}
+	if i := mapKeyIndex(root, SandboxKey); i >= 0 {
+		return refuse("$."+SandboxKey, root.Content[i], false)
+	}
+	enterprise := v8YAMLMapValue(root, "enterprise")
+	if i := mapKeyIndex(enterprise, SandboxKey); i >= 0 {
+		return refuse("$.enterprise."+SandboxKey, enterprise.Content[i], true)
+	}
+	return nil
 }
 
 func v9RemovedKeyError(source, path string, node *yaml.Node, target string) error {

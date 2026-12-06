@@ -189,6 +189,13 @@ func outageEnvironmentName(name string) bool {
 // from the tool environment. ActionFacts retains the named path reading for
 // commands that identify a protected file without a writer operand.
 func outageCommandNamesProtected(command, cwd, home, dataDir string, environment map[string]string) bool {
+	if runtime.GOOS == "windows" {
+		for _, target := range hookpaths.NativeWindowsRedirectOperands(command) {
+			if outageNativeRedirectProtected(target, cwd, home, dataDir) {
+				return true
+			}
+		}
+	}
 	if hookpaths.KnownProtectedWriteTarget(command, cwd, home, environment, func(path string) bool {
 		return outagePathProtected(path, cwd, home, dataDir)
 	}) {
@@ -213,6 +220,60 @@ func outageCommandNamesProtected(command, cwd, home, dataDir string, environment
 		}
 	}
 	return false
+}
+
+// A native drive path in an exec payload may contain both Windows separators
+// and shell escapes. The ordinary readers cover the raw and POSIX readings;
+// compare mixed readings to the concrete protected config path as well.
+func outageNativeRedirectProtected(target, cwd, home, dataDir string) bool {
+	if outagePathProtected(target, cwd, home, dataDir) {
+		return true
+	}
+	for _, protected := range []string{
+		filepath.Join(dataDir, "config.yaml"),
+		filepath.Join(home, ".defenseclaw", "config.yaml"),
+	} {
+		if outageNativeMaySpell(target, protected) {
+			return true
+		}
+	}
+	return false
+}
+
+// outageNativeMaySpell matches the path when each backslash may be either a
+// native separator or a shell escape. A quick separator-free comparison
+// rejects ordinary paths before the bounded dynamic program is needed.
+func outageNativeMaySpell(raw, protected string) bool {
+	const maxPath = 2048
+	normalized := func(value string) string {
+		return strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(value, "/", `\`), `\`, ""))
+	}
+	if normalized(raw) != normalized(protected) {
+		return false
+	}
+	if len(raw) > maxPath || len(protected) > maxPath {
+		return true // Matching long path: protect during an outage.
+	}
+	protected = strings.ToLower(strings.ReplaceAll(protected, "/", `\`))
+	raw = strings.ToLower(strings.ReplaceAll(raw, "/", `\`))
+	states := make([]bool, len(protected)+1)
+	states[0] = true
+	for i := 0; i < len(raw); i++ {
+		next := make([]bool, len(states))
+		for j, possible := range states {
+			if !possible {
+				continue
+			}
+			if raw[i] == '\\' {
+				next[j] = true
+			}
+			if j < len(protected) && raw[i] == protected[j] {
+				next[j+1] = true
+			}
+		}
+		states = next
+	}
+	return states[len(protected)]
 }
 
 func outagePathProtected(path, cwd, home, dataDir string) bool {

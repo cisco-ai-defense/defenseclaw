@@ -142,13 +142,13 @@ func TestJudgePacketFlaggingRules(t *testing.T) {
 		{RuleID: "persistence.ssh_authorized_keys_command", Severity: "critical"},
 		{RuleID: "CMD-RM-RF", Severity: "high"},
 	}}
-	ctx := withJudgeFlaggingRules(ContextWithSessionID(context.Background(), "sess-packet-rules"), current)
+	ctx := withJudgeFlaggingRules(ContextWithSessionID(context.Background(), "sess-packet-rules"), judgeFlaggingRules(current))
 	sample := j.toolJudgeContextSample(ctx, "Bash", `{"command":"echo hi >> ~/.ssh/authorized_keys"}`)
 	want := "\">\npersistence.ssh_authorized_keys_command (CRITICAL)\nCMD-RM-RF (HIGH)\n</FLAGGING_RULES nonce="
 	if !strings.Contains(sample, want) {
 		t.Fatalf("flagging rules missing:\n%s", sample)
 	}
-	if got := withJudgeFlaggingRules(context.Background(), nil); got.Value(judgeFlaggingRulesKey{}) != nil {
+	if got := withJudgeFlaggingRules(context.Background(), judgeFlaggingRules(nil)); got.Value(judgeFlaggingRulesKey{}) != nil {
 		t.Fatal("an unflagged call carries no rules")
 	}
 }

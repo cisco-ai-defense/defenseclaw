@@ -277,8 +277,8 @@ func ParsePolicy(raw []byte, base *config.Config) (Policy, error) {
 	if doc.DeploymentMode != "" && doc.DeploymentMode != "managed_enterprise" {
 		return bad("deployment_mode", "want managed_enterprise (bundle sign needs it) or nothing")
 	}
-	if doc.ConfigVersion != 0 && doc.ConfigVersion != 8 && doc.ConfigVersion != 9 {
-		return bad("config_version", "want 8 or 9")
+	if doc.ConfigVersion != 0 && (doc.ConfigVersion < 8 || doc.ConfigVersion > config.MaxSupportedConfigVersion) {
+		return bad("config_version", "want 8 to %d", config.MaxSupportedConfigVersion)
 	}
 	if m := doc.Guardrail.Mode; m != nil && !actionMode(*m) {
 		return Policy{}, refuse(CodeNotSubstrate, "guardrail.mode", "%s", modeNotSubstrate)

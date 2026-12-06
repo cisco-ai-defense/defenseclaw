@@ -35,7 +35,7 @@ def test_shared_stack_docs_keep_the_dashboard_destination_name() -> None:
     # GAP-0679: the board reads the exported IDE gauge labels, so a plain
     # `otlp` destination fills it too.
     assert "The board queries the exported label names directly, including for a plain `otlp` destination" in _flat(
-        DOCS / "ai-discovery.mdx"
+        DOCS / "ai-discovery/export.mdx"
     )
 
 
@@ -56,4 +56,4 @@ def test_galileo_docs_list_the_profile_families_and_exclude_discovery() -> None:
     galileo = _flat(DOCS / "observability/galileo.mdx")
     assert "It has six span families" in galileo
     assert "AI discovery, scanner, audit and other operational records are not in the profile" in galileo
-    assert "discovery results never reach Galileo" in _flat(DOCS / "ai-discovery.mdx")
+    assert "discovery results never reach Galileo" in _flat(DOCS / "ai-discovery/index.mdx")

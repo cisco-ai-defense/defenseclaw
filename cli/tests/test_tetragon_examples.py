@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Contracts for the Tetragon fleet examples (packaging/mdm/linux/examples/tetragon).
 
-The guide at docs-site/content/docs/enterprise/tetragon.mdx embeds these files
+The guide at docs-site/content/docs/enterprise/tetragon/automation.mdx embeds these files
 verbatim. These checks keep them honest: they parse, the config template renders
 for every ring and fits the config schema, every DefenseClaw command they run is
 documented in the CLI reference, the fleet script summarizes correctly against a
@@ -26,7 +26,9 @@ yaml = pytest.importorskip("yaml")
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "packaging" / "mdm" / "linux" / "examples" / "tetragon"
-GUIDE = ROOT / "docs-site" / "content" / "docs" / "enterprise" / "tetragon.mdx"
+GUIDE = ROOT / "docs-site" / "content" / "docs" / "enterprise" / "tetragon" / "index.mdx"
+# The example files are embedded on the automation page.
+AUTOMATION = ROOT / "docs-site" / "content" / "docs" / "enterprise" / "tetragon" / "automation.mdx"
 CLI_REFERENCE = ROOT / "docs-site" / "content" / "docs" / "reference" / "cli.mdx"
 SCHEMA = ROOT / "schemas" / "config" / "v8" / "defenseclaw-config.schema.json"
 
@@ -158,7 +160,7 @@ def test_config_template_renders_each_ring(ring: str) -> None:
     assert config["config_version"] == 9
     assert config["deployment_mode"] == "managed_enterprise"
     assert config["enterprise"]["profile"] == "standalone"
-    assert config["enterprise"]["tetragon"] == want
+    assert config["enterprise"]["kernel"] == want
     # A kernel control denies only for a connector in action mode: the ring
     # variable sets it, and the default stays observe.
     assert config["guardrail"]["mode"] == variables.get("defenseclaw_guardrail_mode", "observe")
@@ -167,18 +169,18 @@ def test_config_template_renders_each_ring(ring: str) -> None:
     assert config["ai_discovery"]["runtime"]["enable_host_plane"] is True
 
 
-def _tetragon_schema(node: Any) -> dict[str, Any] | None:
+def _kernel_schema(node: Any) -> dict[str, Any] | None:
     if isinstance(node, dict):
-        candidate = node.get("tetragon")
+        candidate = node.get("kernel")
         if isinstance(candidate, dict) and "mode" in candidate.get("properties", {}):
             return candidate
         for value in node.values():
-            found = _tetragon_schema(value)
+            found = _kernel_schema(value)
             if found is not None:
                 return found
     elif isinstance(node, list):
         for value in node:
-            found = _tetragon_schema(value)
+            found = _kernel_schema(value)
             if found is not None:
                 return found
     return None
@@ -188,9 +190,9 @@ def _tetragon_schema(node: Any) -> dict[str, Any] | None:
 def test_rendered_config_fits_the_config_schema(ring: str) -> None:
     jsonschema = pytest.importorskip("jsonschema")
     schema = json.loads(_text(SCHEMA))
-    properties = (_tetragon_schema(schema) or {}).get("properties", {})
+    properties = (_kernel_schema(schema) or {}).get("properties", {})
     if "customer_events" not in properties:
-        pytest.skip("the config schema has no enterprise.tetragon.customer_events yet")
+        pytest.skip("the config schema has no enterprise.kernel.customer_events yet")
     variables, _ = RINGS[ring]
     config = yaml.safe_load(_render(**variables))
     jsonschema.Draft202012Validator(schema).validate(config)
@@ -230,8 +232,8 @@ def test_every_gateway_command_and_flag_is_documented_in_the_cli_reference() -> 
             seen += 1
             assert argv[:2] == ["enterprise", "linux"], f"{name}: {argv}"
             action = [word for word in argv[2:] if not word.startswith("-") and not word.startswith("{{") and "/" not in word]
-            # `tetragon verify ...` is a two-word action; the others are one word.
-            phrase = " ".join(action[:2]) if action[:1] == ["tetragon"] else action[0]
+            # The older tetragon name and current kernel name take a subcommand.
+            phrase = " ".join(action[:2]) if action[0] in {"tetragon", "kernel"} else action[0]
             assert f"| `{phrase}` |" in reference, f"{name}: `{phrase}` is not a row of the CLI reference"
             for flag in (word for word in argv if word.startswith("--")):
                 assert f"`{flag}" in reference, f"{name}: {flag} is not in the CLI reference"
@@ -240,17 +242,21 @@ def test_every_gateway_command_and_flag_is_documented_in_the_cli_reference() -> 
 
 def _guide_fences() -> dict[str, list[str]]:
     fences: dict[str, list[str]] = {}
-    for match in re.finditer(r"^```[\w-]* title=\"([^\"]+)\"\n(.*?)\n```$", _text(GUIDE), re.MULTILINE | re.DOTALL):
-        fences.setdefault(match.group(1), []).append(match.group(2) + "\n")
+    for page in (GUIDE, AUTOMATION):
+        for match in re.finditer(r"^```[\w-]* title=\"([^\"]+)\"\n(.*?)\n```$", _text(page), re.MULTILINE | re.DOTALL):
+            fences.setdefault(match.group(1), []).append(match.group(2) + "\n")
     return fences
 
 
 def test_the_guide_shows_exactly_what_the_example_files_contain() -> None:
     fences = _guide_fences()
     for name in ALL_FILES:
-        assert name in fences, f"{GUIDE.name} does not show {name} (a code block titled {name!r})"
+        assert name in fences, f"{AUTOMATION.name} does not show {name} (a code block titled {name!r})"
         for block in fences[name]:
-            assert block == _text(EXAMPLES / name), f"the block titled {name!r} differs from the file"
+            # The page shows a placeholder where the shipped example has a sample
+            # digest (no real-looking value in public copy); nothing else differs.
+            shown = block.replace("sha256:<digest>", "sha256:720bcdb296c7")
+            assert shown == _text(EXAMPLES / name), f"the block titled {name!r} differs from the file"
 
 
 # Per-user burn-in toward enforce as `tetragon verify --json` reports it: the
@@ -344,7 +350,7 @@ class TestFleetReadinessScript:
             f'data="{data}"\n'
             'if [ "$host" = unreachable ]; then exit 255; fi\n'
             'case "$command" in\n'
-            '*"tetragon verify"*) cat "$data/$host.verify"; exit "$(cat "$data/$host.rc")" ;;\n'
+            '*"kernel verify"*) cat "$data/$host.verify"; exit "$(cat "$data/$host.rc")" ;;\n'
             "esac\n"
             "exit 3\n",
             encoding="utf-8",

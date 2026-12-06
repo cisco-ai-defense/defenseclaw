@@ -108,7 +108,7 @@ A disabled feature gives `NOT_USED`, never `OPTIONAL`.
 
 ## Baseline and discovered credentials
 
-`keys list` shows the static baseline (`CREDENTIALS` in `cli/defenseclaw/credentials.py`), then appends the Splunk and Galileo environment references of enabled observability destinations, the `env_keys` of every `llm_providers.custom` entry, and every non-empty `routing.models[].api_key_env`. Duplicate names collapse into one row.
+`keys list` shows a fixed baseline, then appends the Splunk and Galileo environment references of enabled observability destinations, the `env_keys` of every `llm_providers.custom` entry, and every non-empty `routing.models[].api_key_env`. Duplicate names collapse into one row.
 
 | Env name and feature | Required when… | Notes |
 | --- | --- | --- |
@@ -116,7 +116,7 @@ A disabled feature gives `NOT_USED`, never `OPTIONAL`.
 | `OPENCLAW_GATEWAY_TOKEN`<br/>`gateway` | OpenClaw is the active connector, including a legacy config whose `claw.mode` default resolves to an installed OpenClaw. Not required when OpenClaw is absent ([OpenClaw fleet link](/docs/reference/configuration#openclaw-fleet-link)). | Upstream OpenClaw gateway token, auto-detected from `~/.openclaw/openclaw.json` when available. The gateway uses it only to connect to OpenClaw; it is not the DefenseClaw API token. |
 | `JUDGE_API_KEY`<br/>`guardrail.judge` | The judge is enabled, uses a hosted provider, and `guardrail.judge.llm.api_key_env` names a key other than `DEFENSECLAW_LLM_KEY`. | Without that override the row folds into `DEFENSECLAW_LLM_KEY`. |
 | `CISCO_AI_DEFENSE_API_KEY`<br/>`guardrail.remote` | `guardrail.scanner_mode` is `remote` or `both`. | API key for the [Cisco AI Defense](https://www.cisco.com/site/us/en/products/security/ai-defense/index.html) remote scanner. |
-| `VIRUSTOTAL_API_KEY`<br/>`skill-scanner.virustotal` | `scanners.skill_scanner.analyzers.virustotal.enabled` is `true`. | Used when the skill scanner asks VirusTotal. The variable name is `analyzers.virustotal.api_key_env`; the key itself belongs in `.env`, never in `config.yaml`. The [v9 migration](/docs/reference/migrate-v9#scanner-keys) moves an inline v8 `virustotal_api_key` there. |
+| `VIRUSTOTAL_API_KEY`<br/>`skill-scanner.virustotal` | `scanners.skill_scanner.analyzers.virustotal.enabled` is `true`. | Used when the skill scanner asks VirusTotal. The variable name is `analyzers.virustotal.api_key_env`; the key itself belongs in `.env`, never in `config.yaml`. |
 | `SPLUNK_ACCESS_TOKEN`<br/>`observability.splunk` | An enabled Splunk destination references it. | The HEC or Observability Cloud token. |
 | `GALILEO_API_KEY`<br/>`observability.galileo` | An enabled observability destination with `preset: galileo` references it. | Galileo Cloud and authenticated self-hosted trace export. `setup observability list` shows the destinations. |
 | `DEFENSECLAW_SKILL_SCANNER_LLM_KEY`<br/>`skill-scanner.llm` | The skill scanner uses an LLM with a hosted provider and `scanners.skill_scanner.llm.api_key_env` overrides the default key. | Without that override the row folds into `DEFENSECLAW_LLM_KEY`. |
@@ -128,21 +128,20 @@ For routed traffic the classifier chooses only a configured alias; the gateway r
 
 ## Provider-specific SaaS variables are not baseline entries
 
-The Go gateway (Bifrost) and the Python scanners (LiteLLM) derive the provider key from `DEFENSECLAW_LLM_KEY` and the model prefix (`openai/`, `anthropic/`, `bedrock/`, `vertex/`, `azure/`, `ollama/`, and so on). Do not set `OPENAI_API_KEY` separately. The mapping is in `cli/defenseclaw/scanner/_llm_env.py` ([LLM providers](/docs/get-started/unified-llm-key)).
+The Go gateway (Bifrost) and the Python scanners (LiteLLM) derive the provider key from `DEFENSECLAW_LLM_KEY` and the model prefix (`openai/`, `anthropic/`, `bedrock/`, `vertex/`, `azure/`, `ollama/`, and so on). Do not set `OPENAI_API_KEY` separately ([LLM providers](/docs/get-started/unified-llm-key)).
 
 ## Gateway and connector-scoped tokens
 
 | Token | What it is |
 | --- | --- |
 | `DEFENSECLAW_GATEWAY_TOKEN` | Authenticates the sidecar management API. With no token from the environment or `.env`, the sidecar generates a 32-byte random token at first boot and stores its hex value in `~/.defenseclaw/.env` with private permissions. Rotate with `defenseclaw setup rotate-token --yes` so the gateway and active connectors change together. |
-| `OPENCLAW_GATEWAY_TOKEN` | The upstream OpenClaw gateway credential. The gateway uses it only on its OpenClaw WebSocket connection. It is never the DefenseClaw API token: the API refuses it with 401, and a `gateway.token_env` that names it is skipped. `setup rotate-token` does not change it. Upgrades from 1.0.9 or earlier create a separate `DEFENSECLAW_GATEWAY_TOKEN` ([OpenClaw gateway token](/docs/connectors/openclaw#openclaw-gateway-token)). |
+| `OPENCLAW_GATEWAY_TOKEN` | The upstream OpenClaw gateway credential. The gateway uses it only on its OpenClaw WebSocket connection. It is never the DefenseClaw API token: the API refuses it with 401, and a `gateway.token_env` that names it is skipped. `setup rotate-token` does not change it ([OpenClaw gateway token](/docs/connectors/openclaw/advanced-setup#openclaw-gateway-token)). |
 | `~/.defenseclaw/hooks/.hook-<connector>.token` | Least-privilege connector hook token. A managed runtime file, not a `keys set` input; accepted only on its hook or inspection scope. |
 | `~/.defenseclaw/hooks/.otlp-<source>.token` | Scoped OTLP token. Managed runtime file; accepted only on its OTLP scope. |
 
 ## Example: `keys list` output
 
-Captured on a Claude Code and Codex install in observe mode with a Galileo
-destination and `DEFENSECLAW_LLM_KEY` stored in `.env`:
+A Claude Code and Codex install in observe mode with a Galileo destination and `DEFENSECLAW_LLM_KEY` stored in `.env`:
 
 ```text
      ENV NAME                  FEATURE                   REQUIREMENT  SOURCE  STATUS
@@ -167,70 +166,63 @@ See also [LLM providers](/docs/get-started/unified-llm-key) and [Environment var
 
 ## Troubleshooting
 
-Fixes for the gateway, the keys it needs and the destinations it exports to.
+Fixes for the gateway, the keys it needs and the destinations it exports to. Install and upgrade errors are on [Troubleshooting](/docs/get-started/upgrade#troubleshooting).
 
-### Tool calls blocked while the gateway is stopped
-
-**You see.** The agent says `DefenseClaw blocked this because its gateway is stopped`. The shell hook prints `defenseclaw: gateway unreachable, blocking <agent> tool (fail mode closed)`; the native Windows hook gives `gateway restarting or not running`.
-
-**Cause.** The gateway is stopped and this hook blocks during an outage: under the strict policy, a saved `closed`, or a managed install, in observe and action mode. Under the default and permissive policies a per-user call runs with one warning instead ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)).
+<Accordions type="single">
+<Accordion title="Tool calls blocked while the gateway is stopped">
+The agent says `DefenseClaw blocked this because its gateway is stopped`. The shell hook prints `defenseclaw: gateway unreachable, blocking <agent> tool (fail mode closed)`; the native Windows hook gives `gateway restarting or not running`. The gateway is stopped and this hook blocks during an outage: under the strict policy, a saved `closed`, or a managed install, in observe and action mode. Under the default and permissive policies a per-user call runs with one warning instead ([Fail modes](/docs/reference/fail-modes)).
 
 **Fix.** `defenseclaw-gateway status`, then `defenseclaw-gateway start`. A hook does not start a stopped gateway after `defenseclaw-gateway stop`, during an upgrade, for 60 seconds after a failed start, or with `DEFENSECLAW_GATEWAY_AUTOSTART=0`. Read `~/.defenseclaw/gateway.log` for the start error.
 
 **Check.** `defenseclaw-gateway status` shows running.
-
-### `gateway did not answer`
-
-**Cause.** The gateway runs but is frozen. Neither a hook nor the watchdog restarts it. A per-user hook blocks the call in every fail mode, a saved `open` included, and its line says `(not a gateway outage, so it is blocked in every fail mode)`.
+</Accordion>
+<Accordion title="gateway did not answer">
+The gateway runs but is frozen. Neither a hook nor the watchdog restarts it. A per-user hook blocks the call in every fail mode, a saved `open` included, and its line says `(not a gateway outage, so it is blocked in every fail mode)`.
 
 **Fix.** `defenseclaw-gateway restart`.
 
 **Check.** `defenseclaw doctor` shows the sidecar row as `[PASS]`.
-
-### The API port is held by another account
-
-**Cause.** On a shared host, another account's gateway uses the default port. The installer stops before changing anything.
+</Accordion>
+<Accordion title="The API port is held by another account">
+On a shared host, another account's gateway uses the default port. The installer stops before changing anything.
 
 **Fix.** Run the `defenseclaw setup gateway --api-port <free port>` command it prints, then upgrade again.
 
 **Check.** `defenseclaw status` shows your gateway's API port.
-
-### `refusing to run ... gateway executable ... can be changed by another account`
-
-**Cause.** The gateway file or a directory above it is writable by others.
+</Accordion>
+<Accordion title="refusing to run ... gateway executable ... can be changed by another account">
+The gateway file or a directory above it is writable by others.
 
 **Fix.** The message names the command, for example `chmod go-w <file>`. Run it as the file's owner.
 
 **Check.** `defenseclaw doctor` shows `Config file` (`canonical schema valid`) as `[PASS]` on every OS. `Config validation` appears only as a failure or warning.
-
-### `Config validation` fails after an edit
-
-**Cause.** `config.yaml` is invalid. A running gateway keeps the config it started with.
+</Accordion>
+<Accordion title="Config validation fails after an edit">
+`config.yaml` is invalid. A running gateway keeps the config it started with.
 
 **Fix.** `defenseclaw config validate`, fix the field it names, save.
 
 **Check.** `defenseclaw doctor` shows `Policy` as `[PASS]` with the new digest.
-
-### `no gateway token is configured`
-
-**Cause.** The gateway has never started on this account, or its token was removed.
+</Accordion>
+<Accordion title="no gateway token is configured">
+The gateway has never started on this account, or its token was removed.
 
 **Fix.** `defenseclaw doctor --fix` (previews with `--dry-run`). It never prints the token.
 
 **Check.** `Gateway authentication` is `[PASS]`. On Windows doctor shows `Gateway token env`, `Gateway token drift` and `Gateway PID identity` instead.
-
-### `the LLM judge is off`
-
-**Cause.** No LLM key is configured. The local rules work without one.
+</Accordion>
+<Accordion title="the LLM judge is off">
+No LLM key is configured. The local rules work without one.
 
 **Fix.** To add the judge: `defenseclaw setup llm`, or follow [Set up an LLM key](/docs/get-started/unified-llm-key). Check what is set with `defenseclaw keys list`.
 
 **Check.** `defenseclaw doctor` shows `LLM API key` and `LLM reachable` as `[PASS]`.
-
-### A destination fails or shows degraded
-
-**Cause.** The endpoint, key or route is wrong. Repeated failures pause that destination.
+</Accordion>
+<Accordion title="A destination fails or shows degraded">
+The endpoint, key or route is wrong. Repeated failures pause that destination.
 
 **Fix.** `defenseclaw observability plan`, then `defenseclaw doctor` (Observability rows). Fix and reload the destination, or `defenseclaw setup observability disable NAME`.
 
 **Check.** The doctor row is `[PASS]`. Local audit history kept working throughout.
+</Accordion>
+</Accordions>

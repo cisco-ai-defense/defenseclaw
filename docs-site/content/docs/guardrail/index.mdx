@@ -1,188 +1,102 @@
 ---
-title: Set up the guardrail
-description: The central command. Configures how DefenseClaw guards your agent (connector, observe or action mode, scanner, judge, human approval and rule pack), then restarts the gateway.
+title: How the guardrail works
+description: Follow one agent call through the DefenseClaw guardrail, see what each step reads, and learn what rule pack, preset, profile and Rego policy mean.
 keywords:
-  - defenseclaw setup guardrail
-  - DefenseClaw observe action mode
-  - DefenseClaw scanner mode
-  - DefenseClaw rule pack
-  - LLM judge
-  - human approval HITL
-  - DefenseClaw interactive setup
-  - defenseclaw non-interactive
+  - how DefenseClaw guardrail works
+  - guardrail cascade
+  - rule pack vs admission preset
+  - guardrail profile
+  - observe mode action mode
+  - hook fail mode
+  - CRITICAL floor
 ---
 
-`defenseclaw setup guardrail` sets the connector, mode, scanner, judge, human approval and rule pack, then restarts the gateway. Run it interactively the first time; re-run it with flags and `--non-interactive` for scripts and CI. To build a command in the browser, use the [command generator](/docs/command-generator).
+The guardrail checks what an agent is about to do, and what it just read, and answers allow, alert, ask you, or block. It runs in the DefenseClaw gateway. The agent's hook only carries the question and the answer.
 
-The guardrail checks what your agent is about to do (a prompt, a shell command, a tool call) against rules, and answers allow, alert, ask you, or block. It runs in the gateway. The agent's hook only carries the question and the answer.
+To turn it on, go to [Set up and modes](/docs/guardrail/setup). This page explains how one call is decided and which setting changes each step.
 
-## Watch the interactive flow
+## The path of one call
 
-<TerminalAnimation
-  cwd="~/code/your-agent-repo"
-  height={620}
-  ariaLabel="Animated terminal replay of defenseclaw setup and defenseclaw setup guardrail on DefenseClaw 1.0.4: Claude Code is picked in the connector picker, observe mode is kept, the guardrail wizard asks for the enforcement mode and the scanner engine, skips the judge in observe mode, and prints the configuration summary."
-  caption="Recorded on DefenseClaw 1.0.4 with --no-restart, so it ends by asking you to restart the gateway; without that flag, setup restarts it for you. Defaults are in [brackets]; Enter accepts them. The orange characters are the operator's replies. In 1.0.4 the connector is chosen in `defenseclaw setup` (a checkbox picker), and it asks no hook fail mode question because the guardrail was already on and the mode did not change: an OSS per-user install with no saved choice fails open and the policy tier decides."
-  frames={[
-    { type: "cmd", text: "defenseclaw setup --no-restart", pauseMs: 700 },
-    { type: "spacer" },
-    { type: "out", text: "Select active connectors" },
-    { type: "dim", text: "────────────────────────" },
-    { type: "dim", text: "Active connectors are pre-selected. Detected inactive connectors remain unchecked." },
-    { type: "dim", text: "Unchecked connectors will not remain active after this setup run." },
-    { type: "dim", text: "Use Space to choose active connectors." },
-    { type: "dim", text: "  Up/Down or j/k moves, Space toggles, a all, n none, Enter continues." },
-    { type: "dim", text: "  [ ] Amp  (detected)" },
-    { type: "dim", text: "  [ ] Antigravity" },
-    { type: "dim", text: "  [x] Claude Code  (detected)" },
-    { type: "dim", text: "> [ ] Codex  (detected, configured)" },
-    { type: "dim", text: "  [ ] GitHub Copilot CLI  (detected)" },
-    { type: "dim", text: "  [ ] Cursor  (detected)" },
-    { type: "dim", text: "  [ ] Devin" },
-    { type: "dim", text: "  [ ] Hermes" },
-    { type: "dim", text: "  [ ] Kiro" },
-    { type: "dim", text: "  [ ] OpenCode  (detected)" },
-    { type: "spacer", pauseMs: 900 },
-    { type: "out", text: "Action enforcement" },
-    { type: "dim", text: "──────────────────" },
-    { type: "dim", text: "Rule/regex scanning applies to every selected connector." },
-    { type: "dim", text: "Checked connectors run in action mode and can block." },
-    { type: "dim", text: "Unchecked connectors stay in observe mode and only report findings." },
-    { type: "dim", text: "Select connector(s) for action enforcement." },
-    { type: "dim", text: "> [ ] Claude Code" },
-    { type: "dim", text: "LLM judge: skipped because no selected connector is in action mode." },
-    { type: "ok", text: "✓ Claude Code: version 2.1.286 (Claude Code) is supported by claudecode-hooks-v2." },
-    { type: "dim", text: "This setup sets the exact connector list, so it removes: codex. To add a connector and keep the others, run: defenseclaw setup <connector>" },
-    { type: "spacer" },
-    { type: "out", text: "Configuring 1 connector(s): claudecode" },
-    { type: "ok", text: "✓ Config saved to ~/.defenseclaw/config.yaml" },
-    { type: "ok", text: "✓ 1 connector(s) set up:" },
-    { type: "dim", text: "    - claudecode: observe" },
-    { type: "ok", text: "✓ Scope: global user config (no workspace pinned)" },
-    { type: "dim", text: "ℹ Saved. It takes effect once the gateway starts and confirms the connectors (defenseclaw-gateway start)." },
-    { type: "spacer", pauseMs: 600 },
-    { type: "cmd", text: "defenseclaw setup guardrail --no-restart", pauseMs: 700 },
-    { type: "spacer" },
-    { type: "out", text: "LLM Guardrail Setup" },
-    { type: "dim", text: "───────────────────" },
-    { type: "out", text: "Scans every LLM prompt and response for:" },
-    { type: "dim", text: "  • Prompt injection and jailbreak attempts" },
-    { type: "dim", text: "  • Secrets, API keys, and credentials" },
-    { type: "dim", text: "  • PII leakage (names, emails, SSNs, credit cards)" },
-    { type: "dim", text: "  • Data exfiltration: credential-file reads (/etc/passwd, ~/.ssh, ~/.aws), out-of-band channels" },
-    { type: "spacer" },
-    { type: "out", text: "Editing global guardrail policy for 1 configured connector(s): claudecode." },
-    { type: "dim", text: "API port:      19010 (hook endpoint — PreToolUse deny is the enforcement surface; no LLM proxy binding)" },
-    { type: "prompt", text: "Enable guardrail? [Y/n]: ", reply: "", pauseMs: 800 },
-    { type: "spacer" },
-    { type: "out", text: "Enforcement mode" },
-    { type: "dim", text: "Rule/regex scanning applies in both modes." },
-    { type: "out", text: "[1] observe — scan and report findings, never block (recommended to start)" },
-    { type: "out", text: "[2] action  — scan and block/confirm when policy requires" },
-    { type: "prompt", text: "Select mode (1, 2) [1]: ", reply: "", pauseMs: 800 },
-    { type: "spacer" },
-    { type: "out", text: "Scanner engine" },
-    { type: "out", text: "[1] local   — built-in pattern matching, no network calls (fastest)" },
-    { type: "out", text: "[2] remote  — Cisco AI Defense cloud API (higher accuracy, requires API key)" },
-    { type: "prompt", text: "Select engine (1, 2) [1]: ", reply: "", pauseMs: 800 },
-    { type: "spacer" },
-    { type: "out", text: "Optional LLM judge" },
-    { type: "dim", text: "LLM judge: skipped because no selected connector is in action mode." },
-    { type: "prompt", text: "Configure advanced options? [y/N]: ", reply: "", pauseMs: 800 },
-    { type: "ok", text: "✓ Claude Code: version 2.1.286 (Claude Code) is supported by claudecode-hooks-v2." },
-    { type: "ok", text: "✓ Connector: Claude Code (claudecode)" },
-    { type: "ok", text: "✓ Tool inspection: pre-execution + response-scan" },
-    { type: "ok", text: "✓ Subprocess policy: none" },
-    { type: "ok", text: "✓ Connector setup will run automatically when the gateway starts" },
-    { type: "ok", text: "✓ Scope: global user config (no workspace pinned)" },
-    { type: "ok", text: "✓ Config saved to ~/.defenseclaw/config.yaml" },
-    { type: "spacer" },
-    { type: "dim", text: "  guardrail.connector:           Claude Code (claudecode)" },
-    { type: "dim", text: "  guardrail.mode:                observe" },
-    { type: "dim", text: "  guardrail.port:                4000" },
-    { type: "dim", text: "  guardrail.detection_strategy:  regex_only" },
-    { type: "dim", text: "  guardrail.rule_pack:           default" },
-    { type: "dim", text: "  guardrail.hilt.enabled:        false" },
-    { type: "spacer" },
-    { type: "out", text: "Next steps:" },
-    { type: "out", text: "  Restart the defenseclaw sidecar for changes to take effect:" },
-    { type: "out", text: "     defenseclaw-gateway restart" },
-  ]}
-/>
+<OneCallTrace />
 
-The picker's "never block" covers policy findings. With the `strict` and `managed-strict` packs, observe still blocks an agent that changes DefenseClaw's own files, such as a copy into `~/.defenseclaw` (rule `tamper.detector_state_write`); the default and permissive packs raise a HIGH alert and do not block it. See [Packs and modes](/docs/guardrail/packs-and-modes).
+1. **The connector's hook sends the call** to the gateway before the tool runs. Prompts and tool results go the same way. If no gateway answers, the [hook fail mode](/docs/guardrail/setup#hook-fail-mode) decides.
+2. **Detection layers report findings**, each with a severity. The rules always run. The decision model, the LLM judge and the other detectors run when you turn them on ([table below](#detection-layers)).
+3. **Levels turn findings into an action.** A proven finding at `block_at` or above blocks; any finding at `alert_at` or above alerts. With [human approval](/docs/guardrail/human-approval) on, a finding below the block level can ask you instead.
+4. **The cascade applies limits, then the mode.** Input that could not be read in full gets at least the unknown tier, an optional Rego policy can move the action within limits, and a proven CRITICAL finding never ends below the CRITICAL floor. Observe mode then records the result; action mode enforces it. Details: [Cascade and Rego](/docs/guardrail/configure-cascade).
+5. **The connector answers the agent** in its own terms: allow, ask, or deny.
 
-## Same setup, no prompts
+Profiles can change the settings in steps 2 to 4 for chosen users, groups, connectors or agents ([User and group profiles](/docs/guardrail/user-and-group-policies)).
+
+See what each step does for one connector:
 
 ```bash
-defenseclaw setup guardrail \
-  --non-interactive \
-  --connector claudecode \
-  --mode observe \
-  --scanner-mode local \
-  --detection-strategy regex_only \
-  --restart
+defenseclaw guardrail cascade explain --connector claudecode
 ```
 
-`--non-interactive` (aliases `--accept-defaults` and `--yes`) skips every prompt; missing flags fall back to the wizard defaults. The judge stays off until you pass `--judge-model`. The saved detection strategy defaults to `regex_judge`, but with the judge off only the regex lane runs, so the setup summary and `guardrail status` show the strategy that runs: `regex_only`.
+## Glossary
 
-## Choose your settings
+Several things in DefenseClaw are called a policy. This table separates them.
 
-Setup asks for a mode, a scanner and, if you want one, a judge. These pages explain each choice.
+| Term | What it is | Set it with |
+| --- | --- | --- |
+| **Rule pack** | The guardrail's rules, judge prompts and suppressions, plus default block and alert levels. Ships as `default`, `strict` and `permissive`. The `default` pack enables 288 local rules. Regexes compile during [rule-pack validation](/docs/guardrail/rules#validate-a-pack); an invalid expression rejects the complete candidate. | `defenseclaw guardrail use-pack` ([Packs and rules](/docs/guardrail/rules)) |
+| **Admission preset** | What happens to a skill, MCP server or plugin at install time, by scan severity. Also named `default`, `strict` and `permissive`, but separate from the rule pack. | `defenseclaw policy activate` ([Admission](/docs/scanning/admission)) |
+| **Levels** | `block_at` and `alert_at`: the lowest severity that blocks and the lowest that alerts. | `defenseclaw guardrail block-at`, `alert-at` ([Block and alert levels](/docs/guardrail/thresholds)) |
+| **Mode** | `observe` records findings and enforces none, except the `strict` pack's [self-protection rule](/docs/guardrail/setup#modes). `action` enforces them. | `defenseclaw guardrail mode` ([Set up and modes](/docs/guardrail/setup#modes)) |
+| **Profile** | A named set of guardrail settings given to users, groups, connectors or agents. | `guardrail.profiles` in `config.yaml` ([User and group profiles](/docs/guardrail/user-and-group-policies)) |
+| **Cascade** | The fixed order in which layer answers combine, with its limits and floors. | `guardrail.cascade` ([Cascade and Rego](/docs/guardrail/configure-cascade)) |
+| **Rego policy** | An optional module you write that sets the final action within limits you choose. | `guardrail.cascade.policy` ([Cascade and Rego](/docs/guardrail/configure-cascade)) |
+| **Built-in Rego** | The Rego modules DefenseClaw ships for admission and the firewall. You do not edit them. | `defenseclaw policy validate` checks them |
+| **Policy creator** | A tool in the browser that builds a rule pack change. | [Policy creator](/docs/guardrail/creator) |
+| **Hook fail mode** | What a hook does when no gateway takes the call: `open` lets the call run with a warning, `closed` blocks it. | `defenseclaw guardrail fail-mode` ([Fail modes](/docs/reference/fail-modes)) |
 
-| You want to | Go to |
-| --- | --- |
-| Pick a rule pack, or move an agent from observe to action | [Packs and modes](/docs/guardrail/packs-and-modes) |
-| Change layers, thresholds, suppressions, custom rules or profiles | [Customize the guardrail](/docs/guardrail/customize) |
-| Add an LLM judge | [LLM judge](/docs/guardrail/llm-judge) |
-| Add the decision model | [Decision model](/docs/guardrail/decision-model) |
-| Ask before a risky call | [Human approval](/docs/guardrail/human-approval) |
-| Script setup, or see every flag | [Setup guardrail: every flag and recipe](/docs/reference/setup-guardrail) |
-| Guard several agents, or change which agent is guarded | [Multi-connector](/docs/guardrail/multi-connector), [Changing connectors](/docs/connectors/switching-connectors) and [Quick aliases](/docs/connectors/aliases) |
-| Turn the guardrail off | [Turn it off](/docs/guardrail/disabling) |
-| See how a call is decided | [How the guardrail works](/docs/guardrail/how-it-works) |
+`defenseclaw policy activate strict` changes admission and the levels, but not the rule pack. `defenseclaw guardrail use-pack strict` changes the rule pack, but not admission. For strict everywhere, run both ([Presets and packs](/docs/guardrail/defaults)).
 
-## What setup writes
+## Detection layers
 
-The tree below shows Claude Code on Linux and macOS. On Windows the registered
-command runs `defenseclaw-hook.exe` through a small guarded launcher; the system `cmd.exe` checks that guard on
-events other than `PreToolUse`. Shell scripts are compatibility assets. See the [Claude Code paths](/docs/connectors/claudecode#files-defenseclaw-will-modify).
+| Layer | What it checks | Runs on | Default |
+| --- | --- | --- | --- |
+| [Rules](/docs/guardrail/deterministic-rules) | Local rules for commands, sensitive paths, secrets, prompt injection, exfiltration hosts, personal data and agent files. A block needs proof of what a command does. | Prompts, tool calls, tool results, model replies | On |
+| [Custom rules](/docs/guardrail/cel) | Your own regex or CEL rules, in your own rule pack. | The same as the rules | None until you add them |
+| [Decision model](/docs/guardrail/decision-model) | A small, fast model that answers allow, confirm or block. | Tool calls | Off |
+| [LLM judge](/docs/guardrail/llm-judge) | A model that reads the call, the user's request and recent calls, and reports a finding. Includes the intent checks. | Prompts, tool calls, tool results, model replies | Off |
+| [Tool results](/docs/guardrail/tool-results) | Text in a tool's output written to steer the agent, and secrets in it. | Tool results | On, alerts in `default` |
+| [Secret flow tracking](/docs/guardrail/secret-flow-tracking) | A secret the agent read that later reaches a network send. **Preview.** | Tool calls and results, per session | Records only |
+| [Protected files](/docs/guardrail/protected-files) | Changes to SSH keys, shell startup files and autostart entries while an agent runs. **Preview.** | The file system | On, alerts |
+| [Human approval](/docs/guardrail/human-approval) | Asks you before a risky call, in agents that can ask. The command and key are `hilt`; dashboards say HITL. | Tool calls | Off |
 
-<Files>
-  <Folder name="~/.defenseclaw" defaultOpen>
-    <File name="config.yaml" />
-    <Folder name="hooks">
-      <File name="claude-code-hook.sh" />
-      <File name="inspect-*.sh" />
-    </Folder>
-  </Folder>
-  <Folder name="~/.claude" defaultOpen>
-    <File name="settings.json (DefenseClaw hook entries and OTEL_* env)" />
-  </Folder>
-</Files>
+What each layer covers, per connector and OS: [Coverage](/docs/guardrail/coverage). How well each layer does, and what it costs in time: [Benchmarks](/docs/guardrail/benchmarks).
 
-`setup guardrail` saves `config.yaml`. The `picked_connector` hint in `~/.defenseclaw` is written by the connector aliases (`defenseclaw setup <connector>`) and by `install.sh --connector`, not by `setup guardrail`. The gateway writes the connector files when it starts: for Claude Code, the hook scripts under `~/.defenseclaw/hooks/` and the hook entries in `~/.claude/settings.json`. A hash-checked backup is stored before edits; teardown restores the file or removes only the DefenseClaw-owned entries. The [connector pages](/docs/connectors) list the files each agent uses.
+## What a layer can change
 
-## Verify it worked
+Each layer can only add to what earlier layers found. Turning on a model layer never weakens the rules.
 
-```bash
-defenseclaw doctor
-defenseclaw status
-defenseclaw guardrail status
-defenseclaw alerts --limit 25
-```
+| Layer | It can | It cannot |
+| --- | --- | --- |
+| Rules | Set the first verdict. A proven finding at the block level blocks. | See what a program does after it starts. |
+| Decision model | Add a finding. A confident block is a CRITICAL block. | Lower what the rules found. |
+| LLM judge | Add a finding with a severity. | Lower the rules' verdict or a confident decision-model block. |
+| Rego policy | Raise or lower the action between the `lowest` and `highest` you set. | Go below the unknown tier or the CRITICAL floor, or use the network. |
+| CRITICAL floor | Keep a proven CRITICAL finding at the floor: `alert` by default. The administrator can raise it, or set `log` to opt out. | Block on its own unless the floor is `block`. |
+| Admin locks | Keep a key at the administrator's value, so a profile or connector cannot weaken it. | Hide what it ignored: `doctor` and `cascade explain` name each one. |
 
-`status --json` is for automation. `guardrail status` shows the resolved posture of each connector. `alerts --connector <name>` filters, `--show <n>` prints one alert and `--json` prints the list as JSON. Which commands prompt and which are flag-only is in the [interactive vs non-interactive matrix](/docs/reference/cli).
+When a model layer fails or answers late, the call keeps the verdict the earlier layers gave. A Rego policy that errors judges the call at the unknown tier. The full order and every limit are on [Cascade and Rego](/docs/guardrail/configure-cascade).
 
-A call that was blocked, or should have been: [Why was this blocked?](/docs/guardrail/why-blocked) and [Fix a false block](/docs/guardrail/false-blocks). A guardrail that does not load or does not check: [Fix setup problems](/docs/guardrail/setup-problems). The protected-file write proof is on [Protected files](/docs/guardrail/protected-files).
+## Change what it does
 
-## Next
+Settings apply to every agent unless you add `--connector NAME`. Most take effect on the gateway's next reload. On a managed computer the administrator sets them in the managed config, and the per-user commands refuse.
 
-<Cards>
-  <Card title="Turn on blocking" href="/docs/get-started/first-guardrail" description="Switch an agent from observe to action." />
-  <Card title="Packs and modes" href="/docs/guardrail/packs-and-modes" description="Default, strict or permissive, and observe or action: what each one does and how to set it." />
-  <Card title="How the guardrail works" href="/docs/guardrail/how-it-works" description="The layers a call passes through, from the rules to the final decision, and what each can override." />
-  <Card title="User- and group-based policies" href="/docs/guardrail/user-and-group-policies" description="Give a directory group, a user, a connector or one agent its own guardrail profile, and see which profile decided." />
-</Cards>
-
-Reference: [thresholds](/docs/policies/thresholds), [rules and custom packs](/docs/policies/rules), [LLM providers](/docs/get-started/unified-llm-key), [fail modes](/docs/reference/fail-modes).
+| I want to | Command | Page |
+| --- | --- | --- |
+| Block more or less | `defenseclaw guardrail use-pack strict`, `guardrail block-at HIGH` | [Packs and rules](/docs/guardrail/rules), [Block and alert levels](/docs/guardrail/thresholds) |
+| Record only, or enforce | `defenseclaw guardrail mode observe` or `action` | [Set up and modes](/docs/guardrail/setup#modes) |
+| Stop one noisy rule | `defenseclaw guardrail rule disable ID --connector X` | [Why was this blocked?](/docs/guardrail/why-blocked) |
+| Drop a judge finding on safe text | `defenseclaw guardrail suppress add` | [Packs and rules](/docs/guardrail/rules) |
+| Add the LLM judge | `defenseclaw guardrail judge add claudecode --enable` | [LLM judge](/docs/guardrail/llm-judge) |
+| Add the decision model | `defenseclaw setup decision-model --base-url URL --model NAME --connectors claudecode --ping` | [Decision model](/docs/guardrail/decision-model) |
+| Ask before risky calls | `defenseclaw guardrail hilt on --min-severity HIGH` | [Human approval](/docs/guardrail/human-approval) |
+| Catch something new | Copy a rule pack, add a rule, validate, pin | [Custom rules with CEL](/docs/guardrail/cel); [Recipes](/docs/guardrail/recipes) has the regex rules and suppressions of the bundled strict pack |
+| Have the last word on a decision | A Rego policy under `guardrail.cascade.policy` | [Cascade and Rego](/docs/guardrail/configure-cascade) |
+| Different settings for a group | A profile and an assignment | [User and group profiles](/docs/guardrail/user-and-group-policies) |
+| Guard several agents | `defenseclaw setup <connector>`, choose Add | [Several agents](/docs/guardrail/multi-connector) |
+| Stop guarding | `defenseclaw guardrail disable` | [Turn it off](/docs/guardrail/disabling) |

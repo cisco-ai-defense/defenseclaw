@@ -188,6 +188,17 @@ func actionTargetDecision(command, cwd, home string, dialect actionfacts.Dialect
 		// Every reading of this decision shares one memo.
 		memo = NewTargetMemo()
 	}
+	if dialect == actionfacts.DialectPowerShell && actionWindowsHome(home) && memo.windowsGlobsArePaths() {
+		// A PowerShell call whose every word the program table reads, and
+		// that names no path pattern: its * and ? words are property names,
+		// option values or text (Format-List *, Stop-Job -Name *, curl
+		// --noproxy "*"), matched against no protected file
+		// (rel-1-0-10:GAP-2368).
+		if memo.effectsNoPathPattern(command, cwd, home) {
+			memo.windowsGlobFree = true
+			defer func() { memo.windowsGlobFree = false }()
+		}
+	}
 	var globs *actionGlobs
 	if facts != nil {
 		globs = &actionGlobs{facts: facts}
@@ -198,7 +209,7 @@ func actionTargetDecision(command, cwd, home string, dialect actionfacts.Dialect
 	}
 	if posixShell && actionWindowsHome(home) && command != "" && len(command) <= MaxPayloadBytes {
 		if actionWindowsLiteralHereDocumentTarget(command, home, memo) ||
-			actionPosixTargetMention(command, cwd, home, 0, false, globs.forCommandWith(command, memo)) ||
+			actionPosixTargetMentionAs(command, cwd, home, 0, false, dialect == actionfacts.DialectPOSIX, globs.forCommandWith(command, memo)) ||
 			runtime.GOOS == "windows" && actionConcreteProtectedWriteOnWith(command, cwd, home, true, memo) {
 			return "protected-target"
 		}
@@ -1374,16 +1385,16 @@ func actionStmtMayWrite(stmt *syntax.Stmt, home string) bool {
 	}
 	program, known := staticProgramWord(call.Args[0], home)
 	if known && programBase(program) == "sort" {
+		words := []string{program}
 		for _, arg := range call.Args[1:] {
 			var rendered strings.Builder
 			if syntax.NewPrinter().Print(&rendered, arg) != nil {
-				continue
-			}
-			value := rendered.String()
-			if value == "-o" || value == "--output" || strings.HasPrefix(value, "-o") && len(value) > 2 ||
-				strings.HasPrefix(value, "--output=") {
 				return true
 			}
+			words = append(words, rendered.String())
+		}
+		if files, missing := sortOutputFiles(words); missing || len(files) > 0 {
+			return true
 		}
 	}
 	return !known || actionProgramMayWrite(programBase(program))
@@ -1906,25 +1917,11 @@ func actionChildDecision(words []string, stmt *syntax.Stmt, cwd, home string, de
 		}
 	}
 	if program == "sort" {
-		for i := 1; i < len(words); i++ {
-			word := words[i]
-			if word == "--" {
-				break
-			}
-			var target string
-			switch {
-			case word == "-o" || word == "--output":
-				if i+1 >= len(words) {
-					return "dynamic-argument"
-				}
-				target = words[i+1]
-			case strings.HasPrefix(word, "--output="):
-				target = strings.TrimPrefix(word, "--output=")
-			case strings.HasPrefix(word, "-o") && len(word) > 2:
-				target = word[2:]
-			default:
-				continue
-			}
+		targets, missing := sortOutputFiles(words)
+		if missing {
+			return "dynamic-argument"
+		}
+		for _, target := range targets {
 			if target == "" || protectedReachPath(OperandPath(target, cwd), protected, ssh) {
 				return "dynamic-argument"
 			}

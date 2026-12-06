@@ -997,7 +997,8 @@ func (m *v9Migrator) migrate(source []byte) ([]byte, bool, error) {
 		return nil, false, fmt.Errorf("config: %s has no integer config_version", m.configPath)
 	}
 	switch {
-	case version == ConfigVersionV9:
+	case version >= ConfigVersionV9 && version <= MaxSupportedConfigVersion:
+		// Already past this step (config_version 10 is MigrateV10's).
 		return source, true, nil
 	case version != ObservabilityV8ConfigVersion:
 		return nil, false, fmt.Errorf("config: the config_version 9 migration reads config_version 8, not %d", version)

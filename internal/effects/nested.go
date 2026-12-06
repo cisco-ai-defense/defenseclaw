@@ -347,6 +347,48 @@ type shellArgv struct {
 	readStdin bool
 }
 
+// shellWordsNoExec reads the options of a shell's arguments (the words after
+// the program) up to the first operand, --, - or the -c command string, and
+// reports -n or -o noexec among them: the shell reads its code and runs none
+// of it. A word the call does not spell out ends the options, so it never
+// reads as -n. A bash long option without a value (--norc, --login) goes on
+// to the next word; --init-file and --rcfile take the next word as their file
+// (bash --init-file -n runs the script); they and a long option this reader
+// does not know end the options, and the shell is taken to run.
+func shellWordsNoExec(args []Word) bool {
+	for i := 0; i < len(args); i++ {
+		if !args[i].Static {
+			return false
+		}
+		word := args[i].Value
+		if word == "--" || word == "-" || len(word) < 2 || (word[0] != '-' && word[0] != '+') {
+			return false
+		}
+		if strings.HasPrefix(word, "--") {
+			switch word {
+			case "--debugger", "--login", "--noediting", "--noprofile", "--norc",
+				"--posix", "--restricted", "--verbose":
+				continue
+			}
+			return false
+		}
+		letters := word[1:]
+		if word[0] == '-' && strings.ContainsRune(letters, 'n') {
+			return true
+		}
+		for named := strings.Count(letters, "o"); named > 0 && i+1 < len(args); named-- {
+			i++
+			if word[0] == '-' && args[i].Static && args[i].Value == "noexec" {
+				return true
+			}
+		}
+		if strings.ContainsRune(letters, 'c') {
+			return false
+		}
+	}
+	return false
+}
+
 func shellInvocation(args []Word) shellArgv {
 	var sc shellArgv
 	i := 0

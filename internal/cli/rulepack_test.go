@@ -76,12 +76,16 @@ func TestRulePackValidateNamesCustomerToolCallRegexRule(t *testing.T) {
 	output, warnings := &strings.Builder{}, &strings.Builder{}
 	rulePackValidateCmd.SetOut(output)
 	rulePackValidateCmd.SetErr(warnings)
-	rulePackValidateDir = shippedRulePackForCLITest(t, "default")
-	if err := rulePackValidateCmd.RunE(rulePackValidateCmd, nil); err != nil {
-		t.Fatal(err)
-	}
-	if warnings.Len() != 0 || strings.Contains(output.String(), "tool_call_only") {
-		t.Fatalf("shipped pack warned: %s%s", output.String(), warnings.String())
+	for _, tier := range []string{"default", "permissive", "strict"} {
+		rulePackValidateDir = shippedRulePackForCLITest(t, tier)
+		output.Reset()
+		warnings.Reset()
+		if err := rulePackValidateCmd.RunE(rulePackValidateCmd, nil); err != nil {
+			t.Fatal(err)
+		}
+		if warnings.Len() != 0 || strings.Contains(output.String(), "tool_call_only") {
+			t.Fatalf("shipped %s pack warned: %s%s", tier, output.String(), warnings.String())
+		}
 	}
 
 	directory := t.TempDir()
@@ -116,6 +120,25 @@ func TestRulePackValidateNamesCustomerToolCallRegexRule(t *testing.T) {
 	if len(response.Warnings) != 1 || !strings.Contains(response.Warnings[0], "CUSTOMER-MARKER") ||
 		!strings.Contains(response.Warnings[0], "detection-only and cannot block") {
 		t.Fatalf("JSON warnings = %q", response.Warnings)
+	}
+
+	// An operator's regex must keep its warning even when it reuses the ID
+	// of a shipped Windows rule whose inert regex has an action-fact block.
+	rulePackValidateJSON = false
+	for id := range shippedWindowsActionFallbackIDs {
+		if err := os.WriteFile(filepath.Join(directory, "rules", "customer.yaml"),
+			[]byte(strings.ReplaceAll(rules, "CUSTOMER-MARKER", id)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		output.Reset()
+		warnings.Reset()
+		if err := rulePackValidateCmd.RunE(rulePackValidateCmd, nil); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(warnings.String(), "customer rule "+id) ||
+			!strings.Contains(warnings.String(), "detection-only and cannot block") {
+			t.Errorf("customer rule %s warning = %q", id, warnings.String())
+		}
 	}
 }
 

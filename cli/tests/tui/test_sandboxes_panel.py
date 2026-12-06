@@ -506,12 +506,12 @@ def test_admin_status_line() -> None:
     model.set_snapshot(
         {
             **STATUS,
-            "admin": {"configured": True, "authority": "authoritative", "detail": "openshell.admin is authoritative"},
+            "admin": {"configured": True, "authority": "authoritative", "detail": "sandbox.admin is authoritative"},
         },
         [],
         [],
     )
-    assert model.admin_line() == "Organization policy: openshell.admin is authoritative"
+    assert model.admin_line() == "Organization policy: sandbox.admin is authoritative"
 
 
 # --- the live feed -------------------------------------------------------------
@@ -744,7 +744,7 @@ def test_blocked_lines_read_like_the_cli_feed() -> None:
     # names a metadata address and says to use HTTPS for SSH. The words are
     # sandboxapi's (reasons.go, egress/guard.go), so the tables stay one.
     repo = Path(__file__).resolve().parents[3]
-    reasons, guard = repo / "internal/openshell/sandboxapi/reasons.go", repo / "internal/openshell/egress/guard.go"
+    reasons, guard = repo / "internal/sandbox/sandboxapi/reasons.go", repo / "internal/sandbox/egress/guard.go"
     if not reasons.is_file() or not guard.is_file():
         pytest.skip("Go sources not in this checkout")
     go = reasons.read_text(encoding="utf-8")
@@ -1212,7 +1212,7 @@ def test_review_and_undo_text() -> None:
 def test_admin_policy_from_config() -> None:
     cfg = SimpleNamespace(
         deployment_mode="managed_enterprise",
-        openshell=SimpleNamespace(admin=SimpleNamespace(allow_unblock=False, allowed_harnesses=["codex"])),
+        sandbox=SimpleNamespace(admin=SimpleNamespace(allow_unblock=False, allowed_harnesses=["codex"])),
     )
     # A managed computer's policy is the daemon's to give, not config.yaml's to read.
     assert admin_policy_from_config(cfg) == AdminPolicy()
@@ -1282,7 +1282,7 @@ def test_harness_choices_follow_config_and_organization() -> None:
 def _config() -> SimpleNamespace:
     return SimpleNamespace(
         gateway=SimpleNamespace(api_port=18970, host="127.0.0.1", token="token"),
-        openshell=SimpleNamespace(enabled=True, harnesses=["claudecode"], wrappers=[], admin=None),
+        sandbox=SimpleNamespace(enabled=True, harnesses=["claudecode"], wrappers=[], admin=None),
     )
 
 
@@ -1425,7 +1425,7 @@ async def test_always_approve_confirms_first(fetch, monkeypatch) -> None:
     # Its own confirmation, not the one-time approve's words (R2-56).
     assert toasts[-1] == (
         "success",
-        "always allowed www.example.com (saved to openshell.egress.unblocked); "
+        "always allowed www.example.com (saved to sandbox.egress.unblocked); "
         "approved; OpenShell applies it once the sandbox's hooks are quiet",
     )
 
@@ -1701,7 +1701,7 @@ def test_undo_preview_says_what_undo_cannot_restore() -> None:
 
 
 def test_undo_preview_names_the_kept_directories_it_restores() -> None:
-    # openshell.workdir.undo_ignored: the undo point keeps a copy (#944).
+    # sandbox.workdir.undo_ignored: the undo point keeps a copy (#944).
     from defenseclaw.tui.services.sandbox_state import undo_done_text, undo_unrestored_lines
 
     kept = {**NODE_MODULES, "restored": True}
@@ -1709,7 +1709,7 @@ def test_undo_preview_names_the_kept_directories_it_restores() -> None:
     preview = {"result": {"ignored": [kept, over]}}
     lines = undo_unrestored_lines(preview)
     assert len(lines) == 1 and lines[0].startswith("undo cannot restore web/node_modules/")
-    assert lines[0].endswith("(its copy would pass openshell.workdir.undo_ignored.max_mb)")
+    assert lines[0].endswith("(its copy would pass sandbox.workdir.undo_ignored.max_mb)")
     assert "Restores node_modules/ from the copy the undo point keeps." in undo_preview_text(preview)
     assert undo_done_text({"summary": "restored 1 file", "result": {"ignored": [kept]}}, "docs") == (
         "restored 1 file (node_modules/ too, from the copy the undo point keeps)"
@@ -2237,7 +2237,7 @@ def test_u_names_the_organization_policy_when_unblocking_is_refused() -> None:
 
 def test_a_saved_unblock_the_organization_turned_off_says_so() -> None:
     cfg = SimpleNamespace(
-        openshell=SimpleNamespace(
+        sandbox=SimpleNamespace(
             admin=SimpleNamespace(allow_unblock=False, allowed_harnesses=[]),
             egress=SimpleNamespace(unblocked=["*.webhook.site", "pastebin.com"]),
         )
@@ -2413,7 +2413,7 @@ async def test_the_unblock_menu_shows_what_each_scope_does() -> None:
 
     actions = (
         MenuAction("sandbox", "Only in x", "Lifts the block for this sandbox until it is deleted."),
-        MenuAction("always", "In every sandbox (always)…", "Adds the host to openshell.egress.unblocked (asks first)."),
+        MenuAction("always", "In every sandbox (always)…", "Adds the host to sandbox.egress.unblocked (asks first)."),
     )
 
     class Host(App[None]):
@@ -2824,6 +2824,36 @@ def test_only_a_live_mount_of_the_same_or_a_nested_folder_holds_it(tmp_path: Pat
 
 
 @pytest.mark.asyncio
+async def test_idle_and_failed_hook_rows_at_80_columns(fetch) -> None:
+    idle = {
+        **RUNNING,
+        "name": "trust-dialog",
+        "uptime_seconds": 75,
+        "hooks": {"no_model_call": True, "hook_requests": 0, "tool_calls": 0},
+        "nested_repos": [],
+        "pending_approvals": 0,
+    }
+    failed = {
+        **idle,
+        "name": "hook-failed",
+        "hooks": {**idle["hooks"], "unreachable": True, "unreachable_reason": "a hook request did not authenticate"},
+    }
+    fetch.sandboxes = [idle, failed]
+    app = DefenseClawTUI(config=_config())
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.press("7")
+        await app._refresh_sandbox_snapshot(render=True)  # noqa: SLF001
+        await pilot.pause()
+        table = app.query_one("#panel-table")
+        rows = [tuple(map(str, table.get_row_at(index))) for index in range(table.row_count)]
+        idle_row = next(row for row in rows if row[0] == "trust-dialog")
+        failed_row = next(row for row in rows if row[0] == "hook-failed")
+        assert "unreachable" not in idle_row[-1]
+        assert failed_row[-1] == "unreachable"
+        assert table.region.y + 1 + len(rows) <= 20
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("size", "hidden"), [((80, 24), True), ((99, 30), True), ((120, 30), False)])
 async def test_narrow_terminals_drop_the_button_bar(fetch, size, hidden) -> None:
     """R2-61: under 100 columns the KEYS line carries the keys and the rows get the room."""
@@ -2999,8 +3029,8 @@ async def test_the_unblock_texts_say_how_long_and_where_it_is_kept(fetch, monkey
         assert all("openshell.egress.unblocked" not in text for text in (*menu.values(), confirm))
     else:
         assert menu["sandbox"] == "Lifts the block for this sandbox until it is deleted."
-        assert menu["always"] == "Adds the host to openshell.egress.unblocked (asks first); private networks stay closed."
-        assert confirm.startswith("Every sandbox, now and future, may reach it (openshell.egress.unblocked). ")
+        assert menu["always"] == "Adds the host to sandbox.egress.unblocked (asks first); private networks stay closed."
+        assert confirm.startswith("Every sandbox, now and future, may reach it (sandbox.egress.unblocked). ")
 
 
 @pytest.mark.asyncio

@@ -30,6 +30,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/netguard"
+	kernel "github.com/defenseclaw/defenseclaw/policies/kernel"
 )
 
 // EnterpriseConfig selects and tunes the managed_enterprise profile. It is
@@ -43,10 +44,18 @@ type EnterpriseConfig struct {
 	Trust         EnterpriseTrustConfig         `mapstructure:"trust"          yaml:"trust,omitempty"`
 	Coexistence   EnterpriseCoexistenceConfig   `mapstructure:"coexistence"    yaml:"coexistence,omitempty"`
 	Network       EnterpriseNetworkConfig       `mapstructure:"network"        yaml:"network,omitempty"`
-	Tetragon      EnterpriseTetragonConfig      `mapstructure:"tetragon"       yaml:"tetragon,omitempty"`
-	// OpenShell is how the lifecycle provides and pins OpenShell for
-	// managed sandboxes. Every key is lifecycle (restart-required).
-	OpenShell EnterpriseOpenShellConfig `mapstructure:"openshell" yaml:"openshell,omitempty"`
+	// Tetragon is the old name of Kernel, accepted through 1.1.x and
+	// removed in 1.2.0: a config that writes only enterprise.tetragon runs
+	// as that enterprise.kernel block (KernelBlock). Writing both is
+	// refused.
+	Tetragon EnterpriseTetragonConfig `mapstructure:"tetragon" yaml:"tetragon,omitempty"`
+	// Kernel is how the managed Linux sensor helper uses a kernel backend
+	// (Tetragon, or Shirudo as Preview) for DefenseClaw's kernel controls.
+	Kernel EnterpriseKernelConfig `mapstructure:"kernel" yaml:"kernel,omitempty"`
+	// Sandbox is enterprise.sandbox: how the lifecycle provides and pins
+	// each sandbox backend for managed sandboxes. Every key is lifecycle
+	// (restart-required).
+	Sandbox EnterpriseSandboxConfig `mapstructure:"sandbox" yaml:"sandbox,omitempty"`
 	// Identity names trusted connectors (trusted_connectors.go). Lifecycle
 	// (restart-required); honoured only from a signed bundle.
 	Identity EnterpriseIdentityConfig `mapstructure:"identity" yaml:"identity,omitempty"`
@@ -72,7 +81,7 @@ type EnterpriseCoworkVMSensorConfig struct {
 	SignatureSHA256 string `mapstructure:"signature_sha256" yaml:"signature_sha256,omitempty"`
 }
 
-// enterprise.openshell values.
+// enterprise.sandbox.openshell values.
 const (
 	// EnterpriseOpenShellInstallPrerequisite: the administrator installs
 	// OpenShell; DefenseClaw verifies it (the default).
@@ -87,8 +96,8 @@ const (
 	// KVM probe passes at sandbox start, else docker (Linux; vm on macOS).
 	EnterpriseOpenShellDriverAuto = "auto"
 
-	// enterprise.openshell.driver_fallback (and the tighten-only
-	// openshell.admin / profile sandbox key of the same name): what a Linux
+	// enterprise.sandbox.openshell.driver_fallback (and the tighten-only
+	// sandbox.admin / profile sandbox key of the same name): what a Linux
 	// sandbox gets when the MicroVM driver is wanted and KVM is not
 	// available for the user. docker (the default) falls back to the docker
 	// driver with every profile floor unchanged; none refuses the sandbox.
@@ -100,8 +109,14 @@ const (
 	DefaultEnterpriseOpenShellGatewayPort = 17670
 )
 
-// EnterpriseOpenShellConfig is enterprise.openshell. DefenseClaw never
-// ships OpenShell: Install chooses who installs it.
+// EnterpriseSandboxConfig is enterprise.sandbox: one block per sandbox
+// backend. config_version 9 held the OpenShell block as enterprise.openshell.
+type EnterpriseSandboxConfig struct {
+	OpenShell EnterpriseOpenShellConfig `mapstructure:"openshell" yaml:"openshell,omitempty"`
+}
+
+// EnterpriseOpenShellConfig is enterprise.sandbox.openshell. DefenseClaw
+// never ships OpenShell: Install chooses who installs it.
 type EnterpriseOpenShellConfig struct {
 	// Install is prerequisite or setup ("" = prerequisite).
 	Install string `mapstructure:"install" yaml:"install,omitempty"`
@@ -570,36 +585,144 @@ type EnterpriseTetragonConfig struct {
 // Two blocks with the same Effective value configure the helper identically,
 // so an absent block and one that spells out the defaults are the same intent.
 func (t EnterpriseTetragonConfig) Effective() EnterpriseTetragonConfig {
-	mode := strings.ToLower(strings.TrimSpace(t.Mode))
+	k := t.kernel().Effective()
+	return EnterpriseTetragonConfig{Mode: k.Mode, BurnIn: k.BurnIn, EnforceAck: k.EnforceAck, CustomerEvents: k.CustomerEvents}
+}
+
+// kernel is the old block under its new name. It has no backend key, so it
+// runs with the default, auto, which uses the host's Tetragon. So an upgraded
+// host renders the same drop-in and runs the same way it did.
+func (t EnterpriseTetragonConfig) kernel() EnterpriseKernelConfig {
+	return EnterpriseKernelConfig{Mode: t.Mode, BurnIn: t.BurnIn, EnforceAck: t.EnforceAck, CustomerEvents: t.CustomerEvents}
+}
+
+// Kernel backends (enterprise.kernel.backend).
+const (
+	// KernelBackendAuto (default) uses the host's Tetragon in this release.
+	KernelBackendAuto = "auto"
+	// KernelBackendTetragon uses the host's Tetragon 1.7.x only.
+	KernelBackendTetragon = "tetragon"
+	// KernelBackendShirudo uses a Shirudo-enforcing host only (Preview).
+	KernelBackendShirudo = "shirudo"
+	// KernelBackendNative uses cn_proc and fanotify only: observation, never
+	// a kernel deny.
+	KernelBackendNative = "native"
+)
+
+// EnterpriseKernelConfig is enterprise.kernel: how the managed Linux sensor
+// helper uses a kernel backend for DefenseClaw's kernel controls. It applies
+// to the Linux standalone profile only, like enterprise.tetragon, its old
+// name: every key but backend means what it meant there. The lifecycle
+// renders the effective values into the helper's systemd drop-in; the helper
+// never reads config.yaml.
+//
+// Validation checks only the format. Every semantic condition (Plane C off,
+// a missing or stale enforce_ack, an absent backend) caps the mode at run
+// time with a status reason instead.
+type EnterpriseKernelConfig struct {
+	// Mode is off, consume (the default), observe or enforce.
+	Mode string `mapstructure:"mode" yaml:"mode,omitempty"`
+	// Backend is auto (the default), tetragon, shirudo or native. A named
+	// backend that the host does not have is never replaced by another one:
+	// the mode is capped at consume with a reason.
+	Backend string `mapstructure:"backend" yaml:"backend,omitempty"`
+	// BurnIn, EnforceAck and CustomerEvents are as in
+	// EnterpriseTetragonConfig. An enforce_ack approves the digest of the
+	// built-in controls plus the opt-in Controls turned on.
+	BurnIn         string              `mapstructure:"burn_in" yaml:"burn_in,omitempty"`
+	EnforceAck     TetragonEnforceAcks `mapstructure:"enforce_ack" yaml:"enforce_ack,omitempty"`
+	CustomerEvents string              `mapstructure:"customer_events" yaml:"customer_events,omitempty"`
+	// Controls turns on opt-in kernel controls (Preview, off by default):
+	// kernel.credential_file_read (or one of its kernel.credential_file_read.*
+	// ids) and kernel.agent_hook_config_write. They deny for the processes an
+	// agent starts, never the agent itself. Any of them changes the
+	// kernel_policy digest, so enforce_ack must approve the new value and a
+	// new burn-in starts. It can only add denials, never remove one.
+	Controls []string `mapstructure:"controls" yaml:"controls,omitempty"`
+}
+
+// Effective returns the block with the defaults filled in and every value in
+// canonical form, as EnterpriseTetragonConfig.Effective does, and backend
+// lowercased (auto when unset or not a backend).
+func (k EnterpriseKernelConfig) Effective() EnterpriseKernelConfig {
+	mode := strings.ToLower(strings.TrimSpace(k.Mode))
 	switch mode {
 	case TetragonModeOff, TetragonModeConsume, TetragonModeObserve, TetragonModeEnforce:
 	default:
 		mode = TetragonModeConsume
 	}
-	events := strings.ToLower(strings.TrimSpace(t.CustomerEvents))
+	backend := strings.ToLower(strings.TrimSpace(k.Backend))
+	switch backend {
+	case KernelBackendTetragon, KernelBackendShirudo, KernelBackendNative:
+	default:
+		backend = KernelBackendAuto
+	}
+	events := strings.ToLower(strings.TrimSpace(k.CustomerEvents))
 	if events != TetragonCustomerEventsOff {
 		events = TetragonCustomerEventsAgent
 	}
-	return EnterpriseTetragonConfig{
+	// A list that does not expand selects none: the narrower side.
+	controls, err := kernel.Expand(k.Controls)
+	if err != nil || len(controls) == 0 {
+		controls = nil
+	}
+	return EnterpriseKernelConfig{
 		Mode:           mode,
-		BurnIn:         formatTetragonBurnIn(t.BurnInDuration()),
-		EnforceAck:     t.EnforceAck.Canonical(),
+		Backend:        backend,
+		BurnIn:         formatTetragonBurnIn(k.BurnInDuration()),
+		EnforceAck:     k.EnforceAck.Canonical(),
 		CustomerEvents: events,
+		Controls:       controls,
 	}
 }
 
 // BurnInDuration is the effective burn_in: DefaultTetragonBurnIn when unset
 // or malformed, 0 when the burn-in is skipped.
-func (t EnterpriseTetragonConfig) BurnInDuration() time.Duration {
-	burnIn, err := parseTetragonBurnIn(t.BurnIn)
+func (k EnterpriseKernelConfig) BurnInDuration() time.Duration {
+	burnIn, err := parseTetragonBurnIn(k.BurnIn)
 	if err != nil {
 		return DefaultTetragonBurnIn
 	}
 	return burnIn
 }
 
+// BurnInDuration is the effective burn_in of the old block.
+func (t EnterpriseTetragonConfig) BurnInDuration() time.Duration { return t.kernel().BurnInDuration() }
+
 // IsDefault reports whether the block configures the helper exactly as an
 // absent block does.
+func (k EnterpriseKernelConfig) IsDefault() bool {
+	effective, defaults := k.Effective(), EnterpriseKernelConfig{}.Effective()
+	return effective.Mode == defaults.Mode && effective.Backend == defaults.Backend && effective.BurnIn == defaults.BurnIn &&
+		len(effective.EnforceAck) == 0 && effective.CustomerEvents == defaults.CustomerEvents && len(effective.Controls) == 0
+}
+
+// Written reports whether the block sets any key.
+func (k EnterpriseKernelConfig) Written() bool { return !kernelEmpty(k) }
+
+// KernelBlock is the kernel block the sensor helper runs: enterprise.kernel,
+// or, when only the old enterprise.tetragon block is written, that block
+// under the new name. validateEnterpriseKernel refuses a config that writes
+// both, so this never merges two blocks.
+func (e EnterpriseConfig) KernelBlock() EnterpriseKernelConfig {
+	if kernelEmpty(e.Kernel) && !tetragonEmpty(e.Tetragon) {
+		return e.Tetragon.kernel()
+	}
+	return e.Kernel
+}
+
+// KernelBlockKey is the config path the kernel block is read from:
+// enterprise.tetragon when only the old name is written, else
+// enterprise.kernel. Status and verify name it in their fixes.
+func (e EnterpriseConfig) KernelBlockKey() string {
+	if kernelEmpty(e.Kernel) && !tetragonEmpty(e.Tetragon) {
+		return "enterprise.tetragon"
+	}
+	return "enterprise.kernel"
+}
+
+// IsDefault reports whether the old block configures the helper exactly as
+// an absent block does.
 func (t EnterpriseTetragonConfig) IsDefault() bool {
 	effective, defaults := t.Effective(), EnterpriseTetragonConfig{}.Effective()
 	return effective.Mode == defaults.Mode && effective.BurnIn == defaults.BurnIn &&
@@ -639,6 +762,11 @@ func tetragonEmpty(t EnterpriseTetragonConfig) bool {
 		len(t.EnforceAck.Canonical()) == 0 && strings.TrimSpace(t.CustomerEvents) == ""
 }
 
+func kernelEmpty(k EnterpriseKernelConfig) bool {
+	return strings.TrimSpace(k.Mode) == "" && strings.TrimSpace(k.Backend) == "" && strings.TrimSpace(k.BurnIn) == "" &&
+		len(k.EnforceAck.Canonical()) == 0 && strings.TrimSpace(k.CustomerEvents) == "" && len(k.Controls) == 0
+}
+
 // TetragonMode is the Tetragon mode the managed sensor helper runs with on
 // goos: enterprise.tetragon.mode (consume by default), capped at off where the
 // helper does not use Tetragon. reason is the status code of a cap that
@@ -655,8 +783,9 @@ func (c *Config) TetragonMode(goos string) (mode, reason string) {
 	if c == nil {
 		return TetragonModeOff, ""
 	}
-	written := !tetragonEmpty(c.Enterprise.Tetragon)
-	configured := c.Enterprise.Tetragon.Effective().Mode
+	block := c.Enterprise.KernelBlock()
+	written := !kernelEmpty(block)
+	configured := block.Effective().Mode
 	if goos != "linux" {
 		if written {
 			return TetragonModeOff, TetragonReasonNotApplicable
@@ -691,28 +820,51 @@ func planeCSelected(runtime AIRuntimeConfig) bool {
 	return false
 }
 
-// validateEnterpriseTetragon checks enterprise.tetragon's format on every OS
-// (one config may serve Linux, macOS and Windows hosts).
-func validateEnterpriseTetragon(t EnterpriseTetragonConfig) error {
-	if err := oneOf("enterprise.tetragon.mode", t.Mode,
+// validateEnterpriseKernel checks enterprise.kernel and its old name
+// enterprise.tetragon on every OS (one config may serve Linux, macOS and
+// Windows hosts). Writing both is refused: the old name is an alias, never a
+// second source to merge.
+func validateEnterpriseKernel(e EnterpriseConfig) error {
+	if !kernelEmpty(e.Kernel) && !tetragonEmpty(e.Tetragon) {
+		return errKernelBothSet
+	}
+	if !tetragonEmpty(e.Tetragon) {
+		return validateEnterpriseKernelBlock("enterprise.tetragon", e.Tetragon.kernel(), false)
+	}
+	return validateEnterpriseKernelBlock("enterprise.kernel", e.Kernel, true)
+}
+
+// validateEnterpriseKernelBlock checks one block's format under its key.
+// The old block has no backend key.
+func validateEnterpriseKernelBlock(key string, t EnterpriseKernelConfig, hasBackend bool) error {
+	if hasBackend {
+		if err := oneOf(key+".backend", t.Backend,
+			KernelBackendAuto, KernelBackendTetragon, KernelBackendShirudo, KernelBackendNative); err != nil {
+			return err
+		}
+		if _, err := kernel.Expand(t.Controls); err != nil {
+			return fmt.Errorf("config: %s.controls: %w", key, err)
+		}
+	}
+	if err := oneOf(key+".mode", t.Mode,
 		TetragonModeOff, TetragonModeConsume, TetragonModeObserve, TetragonModeEnforce); err != nil {
 		return err
 	}
 	if strings.TrimSpace(t.BurnIn) != "" {
 		if _, err := parseTetragonBurnIn(t.BurnIn); err != nil {
-			return fmt.Errorf("config: enterprise.tetragon.burn_in %q must be 0 or whole hours from 24h to 2160h", t.BurnIn)
+			return fmt.Errorf("config: %s.burn_in %q must be 0 or whole hours from 24h to 2160h", key, t.BurnIn)
 		}
 	}
 	acks := t.EnforceAck.Canonical()
 	if len(acks) > MaxTetragonEnforceAcks {
-		return fmt.Errorf("config: enterprise.tetragon.enforce_ack lists %d digests; list at most %d (the builds a ring upgrade runs at once)", len(acks), MaxTetragonEnforceAcks)
+		return fmt.Errorf("config: %s.enforce_ack lists %d digests; list at most %d (the builds a ring upgrade runs at once)", key, len(acks), MaxTetragonEnforceAcks)
 	}
 	for _, ack := range acks {
 		if !tetragonEnforceAckPattern.MatchString(ack) {
-			return fmt.Errorf("config: enterprise.tetragon.enforce_ack %q must be sha256: and 12 lowercase hex digits, the kernel_policy digest that `sudo %s enterprise linux tetragon verify --ready-for enforce` prints", ack, managed.StandaloneGatewayPath("linux"))
+			return fmt.Errorf("config: %s.enforce_ack %q must be sha256: and 12 lowercase hex digits, the kernel_policy digest that `sudo %s enterprise linux kernel verify --ready-for enforce` prints", key, ack, managed.StandaloneGatewayPath("linux"))
 		}
 	}
-	if err := oneOf("enterprise.tetragon.customer_events", t.CustomerEvents,
+	if err := oneOf(key+".customer_events", t.CustomerEvents,
 		TetragonCustomerEventsAgent, TetragonCustomerEventsOff); err != nil {
 		return err
 	}
@@ -949,7 +1101,7 @@ func resolveEnterpriseConfig(cfg *Config, goos, pinnedProfile string) error {
 			// read (a staged candidate's own folder); re-base it on that
 			// data_dir, as the installed config gets it, so validate and
 			// ensure find the same packs folder (GAP-0049).
-			cfg.OpenShell.PackDir = joinPathForPlatform(goos, cfg.DataDir, "policies", DefaultOpenShellPackDirName)
+			cfg.Sandbox.PackDir = joinPathForPlatform(goos, cfg.DataDir, "policies", DefaultOpenShellPackDirName)
 			standaloneOpenShellPackDirDefault(cfg, cfg.DataDir, goos)
 		}
 	}
@@ -958,7 +1110,7 @@ func resolveEnterpriseConfig(cfg *Config, goos, pinnedProfile string) error {
 	}
 	// The schema takes only the lowercase values; every reader compares them
 	// exactly, so a loader without the schema keeps them lowercase too.
-	o := &cfg.Enterprise.OpenShell
+	o := &cfg.Enterprise.Sandbox.OpenShell
 	o.Install, o.Driver = strings.ToLower(strings.TrimSpace(o.Install)), strings.ToLower(strings.TrimSpace(o.Driver))
 	o.DriverFallback = strings.ToLower(strings.TrimSpace(o.DriverFallback))
 	return enterpriseSettingError(validateEnterpriseOpenShell(cfg, goos))
@@ -969,20 +1121,20 @@ var (
 	enterpriseOpenShellVersionRange = lazyregexp.New(`^>=([0-9]+\.[0-9]+\.[0-9]+)(?: <([0-9]+\.[0-9]+\.[0-9]+))?$`)
 )
 
-// validateEnterpriseOpenShell checks enterprise.openshell (standalone only;
+// validateEnterpriseOpenShell checks enterprise.sandbox.openshell (standalone only;
 // Secure Client refuses the key with the rest of the block). Whether the
 // host meets the mode, driver and version is judged by ensure and the
 // sandbox daemon, not here: driver vm with install prerequisite on Linux is
 // accepted.
 func validateEnterpriseOpenShell(cfg *Config, goos string) error {
-	o := cfg.Enterprise.OpenShell
-	if err := oneOf("enterprise.openshell.install", o.Install, EnterpriseOpenShellInstallPrerequisite, EnterpriseOpenShellInstallSetup); err != nil {
+	o := cfg.Enterprise.Sandbox.OpenShell
+	if err := oneOf(EnterpriseSandboxOpenShellKey+".install", o.Install, EnterpriseOpenShellInstallPrerequisite, EnterpriseOpenShellInstallSetup); err != nil {
 		return err
 	}
-	if err := oneOf("enterprise.openshell.driver", o.Driver, EnterpriseOpenShellDriverDocker, EnterpriseOpenShellDriverVM, EnterpriseOpenShellDriverAuto); err != nil {
+	if err := oneOf(EnterpriseSandboxOpenShellKey+".driver", o.Driver, EnterpriseOpenShellDriverDocker, EnterpriseOpenShellDriverVM, EnterpriseOpenShellDriverAuto); err != nil {
 		return err
 	}
-	if err := oneOf("enterprise.openshell.driver_fallback", o.DriverFallback, EnterpriseOpenShellFallbackDocker, EnterpriseOpenShellFallbackNone); err != nil {
+	if err := oneOf(EnterpriseSandboxOpenShellKey+".driver_fallback", o.DriverFallback, EnterpriseOpenShellFallbackDocker, EnterpriseOpenShellFallbackNone); err != nil {
 		return err
 	}
 	if v := strings.TrimSpace(o.Version); v != "" {
@@ -990,40 +1142,40 @@ func validateEnterpriseOpenShell(cfg *Config, goos string) error {
 		bounds := enterpriseOpenShellVersionRange.FindStringSubmatch(v)
 		switch {
 		case !exact && bounds == nil:
-			return fmt.Errorf("config: enterprise.openshell.version %q must be an exact version or a range with a lower bound and optional upper bound", o.Version)
+			return fmt.Errorf("config: enterprise.sandbox.openshell.version %q must be an exact version or a range with a lower bound and optional upper bound", o.Version)
 		case bounds != nil && bounds[2] != "" && compareDottedVersions(bounds[1], bounds[2]) >= 0:
-			return fmt.Errorf("config: enterprise.openshell.version %q is an empty range", o.Version)
+			return fmt.Errorf("config: enterprise.sandbox.openshell.version %q is an empty range", o.Version)
 		case bounds != nil && o.Install == EnterpriseOpenShellInstallSetup:
-			return fmt.Errorf("config: enterprise.openshell.version %q is a range; install: setup needs an exact version", o.Version)
+			return fmt.Errorf("config: enterprise.sandbox.openshell.version %q is a range; install: setup needs an exact version", o.Version)
 		}
 	}
 	if dir := o.E2fsprogsDir; dir != "" {
 		if goos != "darwin" {
-			return fmt.Errorf("config: enterprise.openshell.e2fsprogs_dir applies to macOS only")
+			return fmt.Errorf("config: enterprise.sandbox.openshell.e2fsprogs_dir applies to macOS only")
 		}
 		// A macOS path, judged as one on whatever host validates the config.
 		if !path.IsAbs(dir) || path.Clean(dir) != dir {
-			return fmt.Errorf("config: enterprise.openshell.e2fsprogs_dir %q must be a clean absolute path", dir)
+			return fmt.Errorf("config: enterprise.sandbox.openshell.e2fsprogs_dir %q must be a clean absolute path", dir)
 		}
 	}
 	port, note := o.GatewayPort, ""
 	if port == 0 && cfg.StandaloneEnterprise() {
 		// The gateway binds the default port on every standalone host.
-		port, note = DefaultEnterpriseOpenShellGatewayPort, " (the default; set enterprise.openshell.gateway_port)"
+		port, note = DefaultEnterpriseOpenShellGatewayPort, " (the default; set enterprise.sandbox.openshell.gateway_port)"
 	}
 	if port != 0 {
 		if port < 1024 || port > 65535 {
-			return fmt.Errorf("config: enterprise.openshell.gateway_port %d must be between 1024 and 65535", port)
+			return fmt.Errorf("config: enterprise.sandbox.openshell.gateway_port %d must be between 1024 and 65535", port)
 		}
 		for _, other := range []struct {
 			name string
 			port int
 		}{
 			{"gateway.api_port", effectiveAPIPort(cfg.Gateway.APIPort)}, {"guardrail.port", cfg.Guardrail.Port},
-			{"openshell.ingress_port", cfg.OpenShellIngressPort()}, {"openshell.egress_port", cfg.OpenShellEgressPort()},
+			{SandboxKey + ".ingress_port", cfg.OpenShellIngressPort()}, {SandboxOpenShellKey + ".egress_port", cfg.OpenShellEgressPort()},
 		} {
 			if other.port == port {
-				return fmt.Errorf("config: enterprise.openshell.gateway_port %d collides with %s%s", port, other.name, note)
+				return fmt.Errorf("config: enterprise.sandbox.openshell.gateway_port %d collides with %s%s", port, other.name, note)
 			}
 		}
 	}
@@ -1031,7 +1183,7 @@ func validateEnterpriseOpenShell(cfg *Config, goos string) error {
 }
 
 // SandboxDriver is the compute driver managed sandboxes want on goos:
-// enterprise.openshell.driver, else vm on macOS and docker on Linux. macOS
+// enterprise.sandbox.openshell.driver, else vm on macOS and docker on Linux. macOS
 // resolves auto to vm; an explicit docker setting remains docker. On Linux auto stays
 // auto (the per-user KVM probe at sandbox start decides).
 func (o EnterpriseOpenShellConfig) SandboxDriver(goos string) string {
@@ -1047,7 +1199,7 @@ func (o EnterpriseOpenShellConfig) SandboxDriver(goos string) string {
 
 // SandboxDriverFallback is the fallback a user with floor F gets on goos
 // when the MicroVM driver is wanted and KVM is not available for them:
-// docker or none, the stricter of enterprise.openshell.driver_fallback
+// docker or none, the stricter of enterprise.sandbox.openshell.driver_fallback
 // (default docker) and F's driver_fallback (a profile may only tighten it to
 // none). It is "" where no fallback applies: macOS and the
 // docker driver.
@@ -1179,7 +1331,7 @@ func standaloneRulePackDefaultWithExists(cfg *Config, dataDir, goos string, exis
 // service can write) to <policy_dir>/sandbox: the administrator-owned folder
 // ensure and verify check (enterpriseunix sandboxPackDir), the docs stage
 // packs in, and validateManagedSandboxPack requires a custom required pack
-// to be in (GAP-0099). Callers keep an explicit openshell.pack_dir. A host
+// to be in (GAP-0099). Callers keep an explicit sandbox.pack_dir. A host
 // upgraded from a release that read its packs from the old folder keeps
 // reading them there while that folder holds entries and <policy_dir>/sandbox
 // is known to be absent, so an upgrade loses no staged pack;
@@ -1188,7 +1340,7 @@ func standaloneOpenShellPackDirDefault(cfg *Config, dataDir, goos string) {
 	cfg.legacyOpenShellPackDir = ""
 	implicit := joinPathForPlatform(goos, dataDir, "policies", DefaultOpenShellPackDirName)
 	policyDir := strings.TrimSpace(cfg.PolicyDir)
-	if policyDir == "" || joinPathForPlatform(goos, strings.TrimSpace(cfg.OpenShell.PackDir)) != implicit {
+	if policyDir == "" || joinPathForPlatform(goos, strings.TrimSpace(cfg.Sandbox.PackDir)) != implicit {
 		return
 	}
 	packDir := joinPathForPlatform(goos, policyDir, DefaultOpenShellPackDirName)
@@ -1203,7 +1355,7 @@ func standaloneOpenShellPackDirDefault(cfg *Config, dataDir, goos string) {
 			}
 		}
 	}
-	cfg.OpenShell.PackDir = packDir
+	cfg.Sandbox.PackDir = packDir
 }
 
 // OpenShellPackDirForDigest uses the declared default when a live upgraded
@@ -1213,17 +1365,17 @@ func (c *Config) OpenShellPackDirForDigest() string {
 	if c == nil {
 		return ""
 	}
-	if c.legacyOpenShellPackDir != "" && c.OpenShell.PackDir == c.legacyOpenShellPackDir {
+	if c.legacyOpenShellPackDir != "" && c.Sandbox.PackDir == c.legacyOpenShellPackDir {
 		return joinPathForPlatform(runtime.GOOS, c.PolicyDir, DefaultOpenShellPackDirName)
 	}
-	return c.OpenShell.PackDir
+	return c.Sandbox.PackDir
 }
 
 // OpenShellPackDirAdvisory is the status and verify warning of a managed
 // standalone host that still reads its sandbox packs from the folder releases
 // before 1.0.2 used (standaloneOpenShellPackDirDefault), or "".
 func (c *Config) OpenShellPackDirAdvisory() string {
-	if c == nil || c.legacyOpenShellPackDir == "" || c.OpenShell.PackDir != c.legacyOpenShellPackDir {
+	if c == nil || c.legacyOpenShellPackDir == "" || c.Sandbox.PackDir != c.legacyOpenShellPackDir {
 		return ""
 	}
 	packDir := filepath.Join(c.PolicyDir, DefaultOpenShellPackDirName)
@@ -1406,8 +1558,8 @@ func enterpriseBlockEmpty(e EnterpriseConfig) bool {
 		strings.TrimSpace(e.Trust.Mode) == "" && len(e.Trust.AllowedSigners) == 0 &&
 		strings.TrimSpace(e.Coexistence.PerUserInstall) == "" && e.Coexistence.DisableSelfUpdate == nil &&
 		strings.TrimSpace(e.Network.HTTPSProxy) == "" && strings.TrimSpace(e.Network.NoProxy) == "" &&
-		tetragonEmpty(e.Tetragon) &&
-		e.OpenShell == (EnterpriseOpenShellConfig{}) &&
+		tetragonEmpty(e.Tetragon) && kernelEmpty(e.Kernel) &&
+		e.Sandbox.OpenShell == (EnterpriseOpenShellConfig{}) &&
 		len(e.Identity.TrustedConnectors) == 0 &&
 		accountJoinEmpty(e.AccountJoin) &&
 		e.CoworkVMSensor == (EnterpriseCoworkVMSensorConfig{})
@@ -1712,7 +1864,7 @@ func validateEnterpriseConfig(cfg *Config) error {
 			}
 		}
 	}
-	return validateEnterpriseTetragon(e.Tetragon)
+	return validateEnterpriseKernel(e)
 }
 
 // EgressProxy returns the administrator's outbound proxy for this managed

@@ -90,4 +90,9 @@ func TestUnixTetragonCommandTree(t *testing.T) {
 	if status.Flags().Lookup("user") == nil || status.Flags().Lookup("ready-for") != nil {
 		t.Fatal("tetragon status takes --user")
 	}
+	shield, _, _ := rootCmd.Find([]string{"enterprise", "linux", "kernel", "shield-policy"})
+	if shield == nil || shield.Name() != "shield-policy" || shield.Flags().Lookup("out") == nil ||
+		shield.Flags().Lookup("observe") == nil || shield.Flags().Lookup("user") != nil {
+		t.Fatal("kernel shield-policy takes --out and --observe")
+	}
 }

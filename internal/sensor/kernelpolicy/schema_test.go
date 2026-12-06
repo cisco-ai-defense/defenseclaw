@@ -70,12 +70,15 @@ func TestRenderedPoliciesValidateAgainstTheTracingPolicySchema(t *testing.T) {
 			Observe: true, Connect: true, Roots: roots.Roots,
 			Controls: &Scope{Mode: mode, UIDs: []int{1001}},
 			Burnin:   &Scope{Mode: PolicyMonitor, UIDs: []int{1002}},
+			// The opt-in controls render the descendants families.
+			OptIn: allOptIn(t), Descendants: &Scope{Mode: mode, UIDs: []int{1001}},
 		})
 		rendered = append(rendered, c.Policies...)
 	}
 	// And the lint-time variants: binaries only, pids only.
 	for _, roots := range [][]Root{nil, roots.Roots} {
-		c := w.compile(Input{Controls: &Scope{Mode: PolicyEnforce, UIDs: []int{1001, 1002}}, Roots: roots})
+		c := w.compile(Input{Controls: &Scope{Mode: PolicyEnforce, UIDs: []int{1001, 1002}}, Roots: roots,
+			OptIn: allOptIn(t), Descendants: &Scope{Mode: PolicyMonitor, UIDs: []int{1001, 1002}}})
 		rendered = append(rendered, c.Policies...)
 	}
 	families := map[Family]bool{}

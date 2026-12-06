@@ -5,7 +5,9 @@ package hookpaths
 
 import (
 	"maps"
+	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -406,7 +408,7 @@ func directLiteralProgramOperands(words []string, stmt *syntax.Stmt, cwd, home s
 			break
 		}
 		if dest := cpDestinationWith(words[1:], makeStatic(len(words)-1), cwd, made); dest != "" {
-			return []string{dest}
+			return append([]string{dest}, cpFolderLandings(words[1:], dest)...)
 		}
 	case program == "mv" || program == "gmv" || program == "install" || program == "ginstall" || program == "rsync":
 		// mv, install and rsync have their own readers (the rename, the
@@ -1107,6 +1109,59 @@ func xargsPerlChild(words []string) bool {
 	return false
 }
 
+// cpFolderLandings lists the files a static cp call writes inside its
+// destination folder: cp SRC... DIR writes DIR/NAME for each source (NAME
+// its base name), and an existing DIR/NAME that is a link is opened and
+// written through (rel-1-0-10:GAP-2447, the folder form of rel-1-0-6:GAP-0430).
+// The folder is the destination when the call names it as one (-t, more
+// than one source, a trailing slash) or when it is a folder on disk; -T, a
+// link-making copy (-l, -s) and --parents name no such file. The landings
+// are listed beside the destination itself, so the reading only gains
+// targets. Only a landing this process sees as a link is listed: a missing
+// entry or an ordinary file is written in place and adds no finding, and
+// listing it asked a managed hook client to describe a write it never has to
+// (every landing of a 1024-source copy). A gateway that cannot read the
+// folder lists none, as before this reading. A copy of more than
+// maxCopyFolderLandings sources keeps the folder reading alone.
+func cpFolderLandings(args []string, dest string) []string {
+	return cpFolderLandingsParsed(cpOperands(args, makeStatic(len(args))), dest)
+}
+
+func cpFolderLandingsParsed(parsed cpOperandsResult, dest string) []string {
+	if !parsed.ok || parsed.noTargetDir || parsed.hard || parsed.symbolic || parsed.parents ||
+		len(parsed.sources) == 0 || len(parsed.sources) > maxCopyFolderLandings {
+		return nil
+	}
+	folder := parsed.targetDir || len(parsed.sources) > 1 || strings.HasSuffix(parsed.destination, "/")
+	if !folder {
+		info, err := pathStat(dest)
+		folder = err == nil && info.IsDir()
+	}
+	if !folder {
+		return nil
+	}
+	var names []string
+	for _, source := range parsed.sources {
+		if strings.HasSuffix(source, "/") || strings.ContainsAny(source, "$`*?[\x00") {
+			continue
+		}
+		name := filepath.Base(source)
+		if name == "" || name == "." || name == ".." || name == string(filepath.Separator) {
+			continue
+		}
+		landing := filepath.Join(dest, name)
+		if info, err := pathLstat(landing); err != nil || info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		names = append(names, landing)
+	}
+	return names
+}
+
+// maxCopyFolderLandings bounds the sources whose landing files one copy
+// lists (cpFolderLandings).
+const maxCopyFolderLandings = 64
+
 // moveWrites lists the files a static mv, install or rsync call writes (words[0]
 // is the program), each placed with its dot-dot kept (OperandPath): the
 // destination, or the file each source takes in a target folder. It lists
@@ -1180,4 +1235,62 @@ func moveWrites(program string, words []string, cwd string) []string {
 		}
 	}
 	return nil
+}
+
+// sortOutputFiles are the files a sort call (words[0] is the program) writes:
+// the value of each -o, joined (-oFILE), as the next word, or at the end of a
+// cluster of short options (-uo FILE), and of --output or an unambiguous
+// prefix of it (--output=FILE, --out FILE). A value-taking short option
+// before o in a cluster (-k, -t, -S, -T) takes the rest of the word, and
+// words after -- are inputs. missing reports an -o or --output with no value.
+func sortOutputFiles(words []string) (files []string, missing bool) {
+	for i := 1; i < len(words); i++ {
+		word := words[i]
+		switch {
+		case word == "--":
+			return files, false
+		case strings.HasPrefix(word, "--"):
+			name, value, attached := strings.Cut(word[2:], "=")
+			switch {
+			case name == "" || !strings.HasPrefix("output", name):
+				if !attached && slices.Contains(sortLongValueOptions, name) {
+					i++
+				}
+			case attached:
+				files = append(files, value)
+			case i+1 >= len(words):
+				return files, true
+			default:
+				i++
+				files = append(files, words[i])
+			}
+		case len(word) > 1 && word[0] == '-':
+			for j := 1; j < len(word); j++ {
+				option := word[j]
+				if strings.IndexByte("koStT", option) < 0 {
+					continue
+				}
+				value := word[j+1:]
+				if value == "" {
+					if i+1 >= len(words) {
+						return files, option == 'o'
+					}
+					i++
+					value = words[i]
+				}
+				if option == 'o' {
+					files = append(files, value)
+				}
+				break
+			}
+		}
+	}
+	return files, false
+}
+
+// sortLongValueOptions are sort's long options whose value may be the next
+// word.
+var sortLongValueOptions = []string{
+	"key", "field-separator", "buffer-size", "temporary-directory", "batch-size",
+	"compress-program", "files0-from", "parallel", "random-source", "sort",
 }

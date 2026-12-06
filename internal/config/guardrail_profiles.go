@@ -63,7 +63,7 @@ type GuardrailProfile struct {
 	// connector name. Their enabled and hook_fail_mode keys are rejected
 	// like the profile's own.
 	Connectors map[string]PerConnectorGuardrailConfig `mapstructure:"connectors" yaml:"connectors,omitempty"`
-	// Sandbox tightens openshell.admin for subjects of this profile (only
+	// Sandbox tightens sandbox.admin for subjects of this profile (only
 	// request_access overrides); nil adds nothing. See
 	// TightenSandboxAdmin.
 	Sandbox *SandboxAdminConfig `mapstructure:"sandbox" yaml:"sandbox,omitempty"`
@@ -377,7 +377,7 @@ type DerivedGuardrailProfile struct {
 	Name   string
 	Config *Config
 	Digest string
-	// Sandbox is the profile's sandbox floor F: openshell.admin tightened
+	// Sandbox is the profile's sandbox floor F: sandbox.admin tightened
 	// by the profile's sandbox section. SandboxDigest is "sha256:..." of
 	// F's canonical JSON and the content of every pack it references.
 	Sandbox             SandboxAdminConfig

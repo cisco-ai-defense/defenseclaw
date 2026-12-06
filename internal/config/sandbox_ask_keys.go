@@ -28,7 +28,7 @@ import (
 // hosts and paths of an actor's allowed egress need a person's approval
 // first, and which paths are refused. The egress callout applies them to
 // requests its EgressPolicy already lets through: they never open a host.
-// Agent Substrate keys: openshell.admin refuses them. Profiles only add to
+// Agent Substrate keys: sandbox.admin refuses them. Profiles only add to
 // substrate.admin's (more asks and more refusals are tighter), so an url
 // rule's action is deny or ask, never allow.
 

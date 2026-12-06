@@ -31,6 +31,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend/shirudo"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelpolicy"
 	systemdunits "github.com/defenseclaw/defenseclaw/packaging/systemd"
 )
@@ -698,7 +699,7 @@ func TestEnsureRestartsAHelperThatRunsAnotherTetragonMode(t *testing.T) {
 	if !strings.Contains(restarted, "stop "+unitSensorHelper) || !strings.Contains(restarted, "start "+unitSensorHelper) {
 		t.Fatalf("ensure did not restart the helper: %v", h.services.calls[calls:])
 	}
-	if !strings.Contains(strings.Join(r.Changes, "\n"), "the sensor helper restarted into enterprise.tetragon mode off") {
+	if !strings.Contains(strings.Join(r.Changes, "\n"), "the sensor helper restarted into enterprise.kernel mode off") {
 		t.Fatalf("ensure does not report the helper restart: %v", r.Changes)
 	}
 	if r := h.run(Options{Action: ActionEnsure}); !r.Noop {
@@ -761,7 +762,7 @@ func TestPackageUpgradeRefusesStaleSensorHelperMode(t *testing.T) {
 	h.services.keepActiveOnStop = map[string]bool{unitSensorHelper: true}
 	r := h.run(Options{Action: ActionEnsure, FromPackage: true, Reason: "package"})
 	requireError(t, r, codeActivate)
-	if !strings.Contains(r.Errors[0].Message, "did not publish enterprise.tetragon mode off") {
+	if !strings.Contains(r.Errors[0].Message, "did not publish kernel mode off") {
 		t.Fatalf("activation did not name the unverified helper mode: %+v", r.Errors)
 	}
 	if !strings.Contains(r.Errors[0].Message, "sudo journalctl -u "+unitSensorHelper+" --no-pager") ||
@@ -792,9 +793,38 @@ func TestTetragonPauseSucceedsWhateverTheHostReports(t *testing.T) {
 			t.Fatal(err)
 		}
 		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-		if len(lines) != 2 || !strings.HasPrefix(lines[0], "✓ ") || !strings.Contains(lines[1], "tetragon status") {
+		if len(lines) != 2 || !strings.HasPrefix(lines[0], "✓ ") || !strings.Contains(lines[1], "kernel status") {
 			t.Fatalf("%s printed:\n%s", action, out.String())
 		}
+	}
+}
+
+// On a Shirudo backend kernel pause is refused with the way to pause the
+// shield (its signed unload): writing the pause file would say enforcement
+// moved to monitor while the shield keeps refusing (rel-1-0-10:GAP-2572).
+func TestTetragonPauseRefusedOnShirudo(t *testing.T) {
+	h := tetragonCLIHost(t)
+	ctx := context.Background()
+	raw, err := os.ReadFile(filepath.Join("..", "sensor", "kernelbackend", "shirudo", "testdata", "status-shield.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := shirudo.ParseStatus(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.env.ShirudoStatus = func(context.Context) (shirudo.Status, error) { return status, nil }
+	rep := RunTetragon(ctx, h.env, TetragonOptions{Action: TetragonActionPause, For: time.Hour, Reason: "dccert"})
+	if rep.OK || rep.ExitCode != enterprisestatus.UnixExitFailure || len(rep.Errors) != 1 || rep.Errors[0].Code != codeShirudoPause ||
+		!strings.Contains(rep.Errors[0].Message, "signed unload") {
+		t.Fatalf("pause on Shirudo: ok %v exit %d errors %+v", rep.OK, rep.ExitCode, rep.Errors)
+	}
+	if exists(h.env.P(filepath.Join(kernelpolicy.DefaultStateDir, "tetragon-pause"))) || len(rep.Changes) != 0 {
+		t.Fatalf("a refused pause wrote the pause file or reported a change: %v", rep.Changes)
+	}
+	status.IsTarget = false
+	if rep := RunTetragon(ctx, h.env, TetragonOptions{Action: TetragonActionPause, For: time.Hour}); !rep.OK {
+		t.Fatalf("pause on a host that is not a Shirudo target: %+v", rep.Errors)
 	}
 }
 
@@ -1363,7 +1393,7 @@ func TestTetragonStatusTextInConsume(t *testing.T) {
   Mode:            consume, burn-in 168h
   Kernel controls: not loaded (mode consume)
 Next: this host is ready for observe. Check with:
-  sudo ` + adminBinDir + `/defenseclaw-gateway enterprise linux tetragon verify --ready-for observe
+  sudo ` + adminBinDir + `/defenseclaw-gateway enterprise linux kernel verify --ready-for observe
 `
 	if got != want {
 		t.Fatalf("text:\n%s\nwant:\n%s", got, want)
@@ -1388,7 +1418,7 @@ func TestTetragonStatusTextInObserveWithAResetUser(t *testing.T) {
 		"    dcr-std3 (1003)  reset by a hit     claudecode  0.0h of 168h (0%), measuring  1\n",
 		"      dcr-std3 (1003): would block ssh_private_key_read 1x, last 2026-10-07T09:12:00Z\n        ~/.ssh/id_ed25519 by /usr/bin/python3.11 (1)\n",
 		"Next: 1 of 3 users is ready for enforce; the next in ~9 days at the current rate. Check with:\n" +
-			"  sudo " + adminBinDir + "/defenseclaw-gateway enterprise linux tetragon verify --ready-for enforce\n",
+			"  sudo " + adminBinDir + "/defenseclaw-gateway enterprise linux kernel verify --ready-for enforce\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("text lacks %q:\n%s", want, got)
@@ -1572,7 +1602,7 @@ func TestTetragonStatusTextWhenPaused(t *testing.T) {
 	for _, want := range []string{
 		"  Kernel controls: " + kernelpolicy.Digest() + ", approved\n",
 		"  Pause:           in force for every user on this host (untrusted pause file: ",
-		"(kernel enforcement stays paused for every user on this host); remove it with `sudo " + adminBinDir + "/defenseclaw-gateway enterprise linux tetragon resume`",
+		"(kernel enforcement stays paused for every user on this host); remove it with `sudo " + adminBinDir + "/defenseclaw-gateway enterprise linux kernel resume`",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("text lacks %q:\n%s", want, got)

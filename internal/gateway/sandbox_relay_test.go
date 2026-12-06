@@ -48,8 +48,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/manager"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxreg"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
@@ -228,7 +228,7 @@ func newRelayFixtureWith(t *testing.T, routes map[string]sandboxRelayRoute, muta
 	t.Helper()
 	dataDir := t.TempDir()
 	cfg := &config.Config{DataDir: dataDir, Gateway: config.GatewayConfig{Token: sandboxTestMasterToken}}
-	cfg.OpenShell.Enabled = true
+	cfg.Sandbox.Enabled = true
 	for _, m := range mutate {
 		m(cfg)
 	}
@@ -1071,7 +1071,7 @@ func TestSandboxRelayThroughTheHookSocketServer(t *testing.T) {
 	cfg.Guardrail.Mode = "observe"
 	cfg.Guardrail.Enabled = true
 	cfg.Guardrail.Connectors = map[string]config.PerConnectorGuardrailConfig{"claudecode": {}}
-	cfg.OpenShell.Enabled = true
+	cfg.Sandbox.Enabled = true
 	api := NewAPIServer("127.0.0.1:0", NewSidecarHealth(), nil, nil, nil, cfg)
 	api.SetGenerationSource(func() *Generation {
 		return &Generation{N: 1, ConfigGen: 1, ConfigGenRecorded: true, Config: cfg}

@@ -33,8 +33,8 @@ func TestLongMeetRegistrationSurvivesRestartAfterAssignmentMove(t *testing.T) {
 	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	profiles := func(cfg *config.Config, both bool) {
 		cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-			a: {Sandbox: &config.OpenShellAdminConfig{EgressBlock: []string{"a.example"}}},
-			b: {Sandbox: &config.OpenShellAdminConfig{EgressBlock: []string{"b.example"}}},
+			a: {Sandbox: &config.SandboxAdminConfig{EgressBlock: []string{"a.example"}}},
+			b: {Sandbox: &config.SandboxAdminConfig{EgressBlock: []string{"b.example"}}},
 		}
 		cfg.Guardrail.DefaultProfile = a
 		cfg.Guardrail.ProfileAssignments = []config.ProfileAssignment{
@@ -100,7 +100,7 @@ func TestLongMeetRegistrationSurvivesRestartAfterAssignmentMove(t *testing.T) {
 func pinnedFloorProfiles(f *sandboxFixture, to string) {
 	no := false
 	f.cfg.Guardrail.Profiles["contractors"] = config.GuardrailProfile{Description: "Contractors",
-		Sandbox: &config.OpenShellAdminConfig{EgressBlock: []string{"github.com"}, AllowUnblock: &no}}
+		Sandbox: &config.SandboxAdminConfig{EgressBlock: []string{"github.com"}, AllowUnblock: &no}}
 	f.cfg.Guardrail.Profiles["engineering"] = config.GuardrailProfile{Description: "Engineering"}
 	contractors, devs := "contractors", "engineering"
 	if to != "" {
@@ -118,9 +118,9 @@ func pinnedFloorProfiles(f *sandboxFixture, to string) {
 // section, assigned as pinnedFloorProfiles does (to), under the
 // organization's openshell.admin foreign_sandboxes org.
 func foreignFloorProfiles(f *sandboxFixture, to, org string) {
-	f.cfg.OpenShell.Admin.ForeignSandboxes = org
+	f.cfg.Sandbox.Admin.ForeignSandboxes = org
 	f.cfg.Guardrail.Profiles["contractors"] = config.GuardrailProfile{Description: "Contractors",
-		Sandbox: &config.OpenShellAdminConfig{ForeignSandboxes: config.OpenShellForeignSandboxesStop}}
+		Sandbox: &config.SandboxAdminConfig{ForeignSandboxes: config.OpenShellForeignSandboxesStop}}
 	f.cfg.Guardrail.Profiles["engineering"] = config.GuardrailProfile{Description: "Engineering"}
 	contractors, devs := "contractors", "engineering"
 	if to != "" {

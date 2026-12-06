@@ -71,11 +71,19 @@ func (c *Controller) retain(desired map[string]Policy, listed map[string]LoadedP
 	if !wantEnforce {
 		return
 	}
+	// Each enforcing family (controls, and its opt-in mirror descendants)
+	// keeps its own replaced policies.
+	for _, family := range []Family{FamilyControls, FamilyDescendants} {
+		c.retainFamily(family, desired, listed)
+	}
+}
+
+func (c *Controller) retainFamily(family Family, desired map[string]Policy, listed map[string]LoadedPolicy) {
 	keepers := map[int][]binaryMark{}
 	index := map[int]PathIndex{}
 	for _, name := range sortedPolicyNames(desired) {
 		p := desired[name]
-		if p.Family != FamilyControls || p.Mode != PolicyEnforce || p.BinaryUID <= 0 || len(p.Binaries) == 0 {
+		if p.Family != family || p.Mode != PolicyEnforce || p.BinaryUID <= 0 || len(p.Binaries) == 0 {
 			continue
 		}
 		keepers[p.BinaryUID] = append(keepers[p.BinaryUID], newBinaryMark(p.Binaries, c.st.Applied[name].LoadTicks))
@@ -92,10 +100,10 @@ func (c *Controller) retain(desired map[string]Policy, listed map[string]LoadedP
 		if _, want := desired[name]; want {
 			continue
 		}
-		family, _ := FamilyOfName(name)
+		named, _ := FamilyOfName(name)
 		lp, present := listed[name]
 		applied, ok := c.st.Applied[name]
-		if family != FamilyControls || !present || lp.State != StateEnabled || !lp.Mode.Enforcing() || !ok ||
+		if named != family || !present || lp.State != StateEnabled || !lp.Mode.Enforcing() || !ok ||
 			applied.Pending || applied.BinaryUID <= 0 || len(applied.Binaries) == 0 || len(keepers[applied.BinaryUID]) == 0 {
 			continue
 		}

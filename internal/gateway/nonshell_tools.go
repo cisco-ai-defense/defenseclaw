@@ -15,7 +15,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/egress"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/toolshape"
 )
 
@@ -632,7 +632,7 @@ func shellToolFindings(ctx context.Context, request trustedActionRequest, findin
 // (GAP-1069). ok is false when no finding of the rule is left.
 func packTypedPathFinding(generation *compiledRulePackCategories, request trustedActionRequest, input actionfacts.Input, facts actionfacts.Facts, rule *PatternRule, note string) (RuleFinding, bool) {
 	typed := nonShellFinding(rule, note, request.Input.Tool, true)
-	proven := filterExactFallbackFindings([]RuleFinding{typed}, input, facts, request.EnforcementCapable)
+	proven := filterExactFallbackFindings([]RuleFinding{typed}, input, facts, request.EnforcementCapable, request.tierEnforces(tierGateStrict))
 	if len(proven) == 0 {
 		return RuleFinding{}, false
 	}

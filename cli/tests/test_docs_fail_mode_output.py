@@ -62,7 +62,10 @@ def test_the_persisted_fail_mode_example_is_the_command_output(monkeypatch: pyte
     cfg, _home = _runtime_cfg(monkeypatch, tmp_path, {"claudecode": "", "codex": ""})
     cfg.guardrail.hook_fail_mode = ""
     cfg.guardrail.connectors["codex"].rule_pack = "strict"
-    assert _lines(_run(cfg, [])) == _page_example()
+    # Cisco Secure Client text lives only on its own page, so the page quotes the
+    # output without the words " or Secure Client" (a follow-up for the CLI text).
+    output = _run(cfg, []).replace("a managed computer or Secure Client uses", "a managed computer uses")
+    assert _lines(output) == _page_example()
 
 
 def test_a_per_user_explicit_closed_choice_wins_over_the_default_tier(

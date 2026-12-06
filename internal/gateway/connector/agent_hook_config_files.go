@@ -3,31 +3,24 @@
 
 package connector
 
-import "path/filepath"
+import (
+	"path/filepath"
+
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+)
 
 // Formats of the agent files AgentHookConfigFiles lists: how the gateway
-// reads a document to tell whether it still runs DefenseClaw's hooks.
+// reads a document to tell whether it still runs DefenseClaw's hooks. They
+// are hookpaths' formats, which name the shared hook config file list.
 const (
-	// AgentHookConfigClaudeSettings is a Claude Code settings.json: hooks,
-	// disableAllHooks and allowManagedHooksOnly.
-	AgentHookConfigClaudeSettings = "claude-settings"
-	// AgentHookConfigCopilotSettings is a Copilot CLI settings file, where
-	// disableAllHooks switches every hook off.
-	AgentHookConfigCopilotSettings = "copilot-settings"
-	// AgentHookConfigJSONHooks is a JSON or JSONC file whose "hooks" member
-	// holds DefenseClaw's hooks (Codex hooks.json, Cursor, Devin, Copilot).
-	AgentHookConfigJSONHooks = "json-hooks"
-	// AgentHookConfigCodexTOML is Codex's config.toml: [hooks] and the
-	// [features] hooks switch.
-	AgentHookConfigCodexTOML = "codex-toml"
-	// AgentHookConfigOpenCodeConfig is an OpenCode config, whose "plugin"
-	// list can name the bridge.
-	AgentHookConfigOpenCodeConfig = "opencode-config"
-	// AgentHookConfigBridge is the OpenCode bridge plugin DefenseClaw
-	// installs: the file is the whole install.
-	AgentHookConfigBridge       = "bridge"
-	AgentHookConfigHermesYAML   = "hermes-yaml"
-	AgentHookConfigKiroSettings = "kiro-settings"
+	AgentHookConfigClaudeSettings  = hookpaths.AgentHookConfigClaudeSettings
+	AgentHookConfigCopilotSettings = hookpaths.AgentHookConfigCopilotSettings
+	AgentHookConfigJSONHooks       = hookpaths.AgentHookConfigJSONHooks
+	AgentHookConfigCodexTOML       = hookpaths.AgentHookConfigCodexTOML
+	AgentHookConfigOpenCodeConfig  = hookpaths.AgentHookConfigOpenCodeConfig
+	AgentHookConfigBridge          = hookpaths.AgentHookConfigBridge
+	AgentHookConfigHermesYAML      = hookpaths.AgentHookConfigHermesYAML
+	AgentHookConfigKiroSettings    = hookpaths.AgentHookConfigKiroSettings
 )
 
 // AgentHookConfigFile is a per-user file of an agent that registers

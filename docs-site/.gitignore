@@ -20,6 +20,9 @@ build/
 
 # local dev artifacts (Playwright screenshots, ad-hoc captures)
 output/
+# a local static preview (a link to out/ under the basePath); kept out of git
+# and out of Tailwind's source scan, which would otherwise read the whole export
+.preview/
 
 # misc
 .DS_Store

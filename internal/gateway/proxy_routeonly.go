@@ -336,7 +336,7 @@ func (s *routeOnlyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The groups usage?by=group rolls up (rel-1-0-10:GAP-1154).
 		original.usage.Groups = usageCallerGroups(cfg, routeCaller)
 	}
-	attempt, routedOutcome, originalAllowed := s.decide(r, cfg, connector, native, family, upstream, inClass, signer, body, routeCaller, routeProfiles)
+	attempt, routedOutcome, originalAllowed, fallback := s.decide(r, cfg, connector, native, family, upstream, inClass, signer, body, routeCaller, routeProfiles)
 	original.usage.Route = usageDecision(usageRouteFacts(routedOutcome, true), false)
 	if routedOutcome.Result == "" {
 		original.usage.Route.Decision = modelusage.DecisionPassthrough
@@ -351,9 +351,6 @@ func (s *routeOnlyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		attempt.usage.SelectedProvider = attempt.provider
 		if routedOutcome.Decision != nil {
 			attempt.usage.SelectedModel = routedOutcome.Decision.Model
-		}
-		if routedOutcome.Route != nil {
-			attempt.usage.ChargeKeys = routedOutcome.Route.ChargeKeys
 		}
 		// The retry of the original is a fallback record (DESIGN 17.3).
 		original.usage.Route.Decision = modelusage.DecisionFallback
@@ -380,9 +377,13 @@ func (s *routeOnlyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			routeOnlyErrorFor(w, family, http.StatusForbidden, "permission_error", strings.TrimPrefix(routeDenyMessage(routedOutcome), "[DefenseClaw] "))
 			return
 		}
+		fallback = true
 	}
 	s.recordDecision(r, connector, routedOutcome, attempt != nil)
 	if attempt == nil {
+		if fallback {
+			w.Header().Set("X-Semantic-Router", "fallback")
+		}
 		s.forward(w, r, original, body, nil)
 		return
 	}
@@ -661,11 +662,11 @@ func routeOnlyCaller(ctx context.Context, subject string) (engine.Caller, []stri
 }
 
 // decide asks the router and returns the routed attempt (nil: send the
-// original), the outcome, and whether the admin gate allows the original
-// request as a fallback target.
-func (s *routeOnlyServer) decide(r *http.Request, cfg *config.Config, connector, native, family string, upstream config.RoutingUpstreamConfig, inClass string, signer *bedrockSigner, body []byte, caller engine.Caller, profiles []string) (*routeOnlyAttempt, SemanticRouteOutcome, bool) {
+// original), the outcome, whether the admin gate allows the original request,
+// and whether a routed attempt was dropped before it could be sent.
+func (s *routeOnlyServer) decide(r *http.Request, cfg *config.Config, connector, native, family string, upstream config.RoutingUpstreamConfig, inClass string, signer *bedrockSigner, body []byte, caller engine.Caller, profiles []string) (*routeOnlyAttempt, SemanticRouteOutcome, bool, bool) {
 	if s.router == nil {
-		return nil, SemanticRouteOutcome{}, true
+		return nil, SemanticRouteOutcome{}, true, false
 	}
 	noRoute := false
 	if family == "" && strings.HasSuffix(strings.TrimRight(native, "/"), "/responses/compact") {
@@ -675,7 +676,7 @@ func (s *routeOnlyServer) decide(r *http.Request, cfg *config.Config, connector,
 	if family == "" {
 		// An API routing does not rewrite (count_tokens and the like) goes
 		// to its own model; a sensitive one is refused instead (GAP-0576).
-		return nil, s.sensitiveUnroutable(r, cfg, connector, body, caller), true
+		return nil, s.sensitiveUnroutable(r, cfg, connector, body, caller), true, false
 	}
 	text, hasTools, toolTurn, images := routeOnlyHumanText(family, body)
 	var probe struct {
@@ -713,13 +714,13 @@ func (s *routeOnlyServer) decide(r *http.Request, cfg *config.Config, connector,
 		if out.Result != SemanticRouteDenied && !originalAllowed {
 			out.Result, out.Deny, out.Decision = SemanticRouteDenied, originalDeny, nil
 		}
-		return nil, out, originalAllowed
+		return nil, out, originalAllowed, false
 	}
 	if out.Route != nil && out.Route.Backend != nil {
 		b := out.Route.Backend
 		if deny := s.router.Gate(r.Context(), out, engine.GateTarget{Alias: b.Alias, Provider: b.Provider, Model: b.Model}); deny != nil {
 			out.Result, out.Deny, out.Decision = SemanticRouteDenied, deny, nil
-			return nil, out, false
+			return nil, out, false, false
 		}
 	}
 	d := out.Decision
@@ -731,7 +732,7 @@ func (s *routeOnlyServer) decide(r *http.Request, cfg *config.Config, connector,
 	// a sensitive request is refused with the cause (never sent to the
 	// original provider, GAP-0576); otherwise the original request goes out
 	// when the gate allows it, recorded as a fallback with the cause.
-	fallback := func(code, cause string) (*routeOnlyAttempt, SemanticRouteOutcome, bool) {
+	fallback := func(code, cause string) (*routeOnlyAttempt, SemanticRouteOutcome, bool, bool) {
 		switch {
 		case out.Route != nil && out.Route.SensitiveNarrowed():
 			out.Result, out.Deny = SemanticRouteDenied, engine.SensitiveLocalDeny(out.Route.Sensitive.Source, "route-only cannot send it to model "+alias+": "+cause)
@@ -750,7 +751,7 @@ func (s *routeOnlyServer) decide(r *http.Request, cfg *config.Config, connector,
 			}
 		}
 		out.Decision = nil
-		return nil, out, originalAllowed
+		return nil, out, originalAllowed, out.Result == SemanticRouteFallback
 	}
 	sameProvider := strings.EqualFold(d.Provider, inProvider)
 	if !sameProvider && (inClass == engine.CredentialOAuth || inClass == engine.CredentialBearer) && d.APIKey == "" && !keyless {
@@ -816,7 +817,7 @@ func (s *routeOnlyServer) decide(r *http.Request, cfg *config.Config, connector,
 		}
 		a.auth = d.APIKey
 	}
-	return a, out, originalAllowed
+	return a, out, originalAllowed, false
 }
 
 // sensitiveUnroutable is the outcome of a route-only request whose API
@@ -1118,6 +1119,10 @@ func copyRouteOnlyResponse(w http.ResponseWriter, resp *http.Response, call mode
 	defer resp.Body.Close()
 	for k, vs := range resp.Header {
 		ck := http.CanonicalHeaderKey(k)
+		// Preserve the routing outcome set by the gateway.
+		if ck == "X-Semantic-Router" && w.Header().Get(ck) != "" {
+			continue
+		}
 		if slices.Contains(routeOnlyDropHeaders, ck) && ck != "Cookie" {
 			continue
 		}

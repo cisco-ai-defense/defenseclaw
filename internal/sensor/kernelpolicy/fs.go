@@ -45,6 +45,7 @@ func (osFS) Lstat(p string) (fs.FileInfo, error)     { return os.Lstat(p) }
 func (osFS) Stat(p string) (fs.FileInfo, error)      { return os.Stat(p) }
 func (osFS) ReadDir(p string) ([]fs.DirEntry, error) { return os.ReadDir(p) }
 func (osFS) Glob(p string) ([]string, error)         { return filepath.Glob(p) }
+func (osFS) Readlink(p string) (string, error)       { return os.Readlink(p) }
 
 func (osFS) IsELF(p string) bool {
 	info, err := os.Stat(p)

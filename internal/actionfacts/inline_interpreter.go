@@ -202,6 +202,13 @@ func exactPOSIXProgramIdentity(executable, program string) bool {
 		path.Base(executable) == program
 }
 
+// ExactPOSIXProgramIdentity reports whether executable names the expected
+// utility through the normal PATH or a fixed system directory. A caller
+// controlled path cannot establish the behavior of that utility.
+func ExactPOSIXProgramIdentity(executable, program string) bool {
+	return exactPOSIXProgramIdentity(executable, program)
+}
+
 func trustedPOSIXExecutablePath(executable string) bool {
 	if executable == "" || path.Clean(executable) != executable {
 		return false

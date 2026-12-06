@@ -22,7 +22,7 @@ import (
 	"testing"
 )
 
-// The managed sandbox floor keys decode from openshell.admin and from a
+// The managed sandbox floor keys decode from sandbox.admin and from a
 // profile's sandbox section, and the schema accepts them.
 func TestSandboxFloorKeysDecode(t *testing.T) {
 	const floor = `
@@ -50,15 +50,15 @@ func TestSandboxFloorKeysDecode(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, tr := false, true
-	want := OpenShellAdminConfig{
+	want := SandboxAdminConfig{
 		Allowed: &tr, RequiredFor: []string{"claudecode", "codex"}, WhenUnavailable: OpenShellWhenUnavailableAlert,
 		UserApprovals: OpenShellUserApprovalsSession, AllowedCredentials: []string{"bedrock"},
 		OnSilence: OpenShellOnSilenceStop, MaxSilenceAfter: "5m", ProcessTree: &tr,
 		ForeignSandboxes: OpenShellForeignSandboxesAlert, AllowUpstreamTelemetry: &f,
 		DeleteStoppedAfter: "14d", RequestAccess: "it-help@example.com",
 	}
-	if !reflect.DeepEqual(cfg.OpenShell.Admin, want) {
-		t.Errorf("openshell.admin = %+v", cfg.OpenShell.Admin)
+	if !reflect.DeepEqual(cfg.Sandbox.Admin, want) {
+		t.Errorf("sandbox.admin = %+v", cfg.Sandbox.Admin)
 	}
 	got := cfg.Guardrail.Profiles["contractors"].Sandbox
 	if got == nil || !reflect.DeepEqual(*got, want) {
@@ -87,11 +87,11 @@ func TestSandboxFloorSchemaRefusesEmptyLists(t *testing.T) {
 	}
 }
 
-// Every openshell.admin key, set alone, counts as a configured constraint.
+// Every sandbox.admin key, set alone, counts as a configured constraint.
 func TestOpenShellAdminIsZeroCoversEveryField(t *testing.T) {
-	typ := reflect.TypeOf(OpenShellAdminConfig{})
+	typ := reflect.TypeOf(SandboxAdminConfig{})
 	for i := 0; i < typ.NumField(); i++ {
-		var a OpenShellAdminConfig
+		var a SandboxAdminConfig
 		f := reflect.ValueOf(&a).Elem().Field(i)
 		switch f.Kind() {
 		case reflect.String:
@@ -108,7 +108,7 @@ func TestOpenShellAdminIsZeroCoversEveryField(t *testing.T) {
 			t.Fatalf("%s: unhandled kind %s", typ.Field(i).Name, f.Kind())
 		}
 		if a.IsZero() {
-			t.Errorf("IsZero ignores openshell.admin %s", typ.Field(i).Name)
+			t.Errorf("IsZero ignores sandbox.admin %s", typ.Field(i).Name)
 		}
 	}
 }
@@ -121,20 +121,20 @@ func TestEnterpriseOpenShellSchemaAndEmptiness(t *testing.T) {
 	for _, bad := range []string{"{install: bundled}", "{driver: kvm}", "{gateway_port: 80}", "{version: latest}", "{unknown: 1}"} {
 		raw := "config_version: 9\nenterprise:\n  openshell: " + bad + "\nobservability: {}\n"
 		if err := ValidateV8SchemaBytes("config.yaml", []byte(raw)); err == nil {
-			t.Errorf("enterprise.openshell %s accepted", bad)
+			t.Errorf("enterprise.sandbox.openshell %s accepted", bad)
 		}
 	}
-	if enterpriseBlockEmpty(EnterpriseConfig{OpenShell: EnterpriseOpenShellConfig{Install: EnterpriseOpenShellInstallSetup}}) {
+	if enterpriseBlockEmpty(EnterpriseConfig{Sandbox: EnterpriseSandboxConfig{OpenShell: EnterpriseOpenShellConfig{Install: EnterpriseOpenShellInstallSetup}}}) {
 		t.Fatal("an enterprise block with only openshell counts as empty")
 	}
 	// Outside managed_enterprise an enterprise block is refused, openshell
 	// included.
 	if _, err := loadConfigSource("config.yaml", []byte(ok), false, false); err == nil {
-		t.Fatal("enterprise.openshell accepted in a non-managed config")
+		t.Fatal("enterprise.sandbox.openshell accepted in a non-managed config")
 	}
 }
 
-// gateway_port is the administrator's enterprise.openshell key. A per-user
+// gateway_port is the administrator's enterprise.sandbox.openshell key. A per-user
 // openshell.gateway_port is not a setting: the per-user OpenShell gateway
 // listens on 17670, so the schema refuses it (rel-1-0-6:GAP-0094).
 func TestPerUserOpenShellHasNoGatewayPortKey(t *testing.T) {
@@ -144,6 +144,6 @@ func TestPerUserOpenShellHasNoGatewayPortKey(t *testing.T) {
 	}
 	ok := "config_version: 9\nenterprise:\n  openshell: {gateway_port: 17691}\nobservability: {}\n"
 	if err := ValidateV8SchemaBytes("config.yaml", []byte(ok)); err != nil {
-		t.Fatalf("enterprise.openshell.gateway_port: %v", err)
+		t.Fatalf("enterprise.sandbox.openshell.gateway_port: %v", err)
 	}
 }

@@ -112,16 +112,16 @@ func ProfileMeetMembers(name string) ([]string, bool) {
 	return profileMeetMembers(members), true
 }
 
-// meetSandboxFloor is SandboxFloor for the meet of members: openshell.admin
+// meetSandboxFloor is SandboxFloor for the meet of members: sandbox.admin
 // tightened by every member's sandbox section (TightenSandboxAdmin, whose
 // rules are a meet: false wins, unions of blocks, intersections of allows).
 // Where no sandbox satisfies every member (a contradiction, or two members
 // that require different packs), the strictest floor applies: no sandbox is
 // allowed, and an agent a member requires in a sandbox does not run on the
 // host either (closedMeetSandboxFloor). The contact text stays
-// openshell.admin's, so no member's text is shown to the caller.
+// sandbox.admin's, so no member's text is shown to the caller.
 func (c *Config) meetSandboxFloor(members []string) (SandboxAdminConfig, string, error) {
-	f, err := TightenSandboxAdmin(c.OpenShell.Admin, nil)
+	f, err := TightenSandboxAdmin(c.Sandbox.Admin, nil)
 	if err != nil {
 		return SandboxAdminConfig{}, "", err
 	}
@@ -155,8 +155,8 @@ func (c *Config) meetSandboxFloor(members []string) (SandboxAdminConfig, string,
 	if closed {
 		f = closedMeetSandboxFloor(f, nil)
 	}
-	f.RequestAccess = c.OpenShell.Admin.RequestAccess
-	digest, err := sandboxFloorDigest(f, c.OpenShell.PackDir)
+	f.RequestAccess = c.Sandbox.Admin.RequestAccess
+	digest, err := sandboxFloorDigest(f, c.Sandbox.PackDir)
 	if err != nil {
 		return SandboxAdminConfig{}, "", err
 	}

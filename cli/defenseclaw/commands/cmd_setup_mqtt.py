@@ -577,6 +577,11 @@ def mqtt_broker(app, port: int, mode: str) -> None:
             if os.path.exists(cfg_path):
                 with open(cfg_path) as f:
                     raw = _yaml.safe_load(f) or {}
+                from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+                refused = sandbox_version_shape_error(raw)
+                if refused is not None:
+                    raise ValueError(refused[1])
             fleet_sec = raw.setdefault("fleet", {})
             fleet_sec["enabled"] = True
             fleet_sec["mqtt_broker_url"] = go_broker_url

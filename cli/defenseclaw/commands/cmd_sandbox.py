@@ -95,6 +95,14 @@ _SESSION_YES = _Flag(
 )
 
 
+# --backend on the commands that choose a backend (sandboxcli.App.UseBackend).
+_BACKEND = _Flag(
+    "backend", "string", "sandbox backend: openshell (default: sandbox.backend, else openshell)", metavar="BACKEND"
+)
+# --all on doctor and teardown: every backend set up on this computer.
+_ALL_BACKENDS = _Flag("all", "bool", "every backend set up on this computer")
+
+
 def _policy_flags() -> tuple[_Flag, ...]:
     return (
         _OUTPUT,
@@ -136,11 +144,13 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
         ),
         flags=(
             _Flag(
-                "install-openshell",
+                "install",
                 "bool",
-                "install OpenShell, or upgrade an older supported release in place, with NVIDIA's "
-                "pinned, sha256-verified installer (uses sudo on Linux)",
+                "install the backend, or upgrade an older supported release in place (OpenShell: "
+                "NVIDIA's pinned, sha256-verified installer, which uses sudo on Linux)",
             ),
+            _Flag("install-openshell", "bool", "same as --install with the OpenShell backend"),
+            _BACKEND,
             _Flag(
                 "no-mounts",
                 "bool",
@@ -158,8 +168,8 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
             _Flag(
                 "harness",
                 "stringSlice",
-                "harness to set up, added to openshell.harnesses "
-                "(repeatable; default: openshell.harnesses, else claude and codex)",
+                "harness to set up, added to sandbox.harnesses "
+                "(repeatable; default: sandbox.harnesses, else claude and codex)",
                 metavar="HARNESS",
             ),
             _Flag("upstream-telemetry", "bool", "keep OpenShell's anonymous usage telemetry on"),
@@ -185,9 +195,22 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
         flags=(
             _OUTPUT,
             _JSON,
+            _BACKEND,
+            _ALL_BACKENDS,
             _Flag("fix", "bool", "apply the fixes doctor can make as your user (asks first)"),
             _Flag("yes", "bool", "apply fixes without asking", short="y"),
         ),
+    ),
+    _Cmd(
+        ("backends",),
+        "List the sandbox backends: installed, supported here, enabled",
+        long=(
+            "Lists the sandbox backends this DefenseClaw has: whether each is installed, its "
+            "version and the releases DefenseClaw supports, whether this platform runs it (and "
+            "why not), whether sandboxes are on with it, and what it can do. It runs only the "
+            "backend's own version command: no daemon, network or container."
+        ),
+        flags=(_OUTPUT, _JSON),
     ),
     _Cmd(
         ("run",),
@@ -206,7 +229,7 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
             "harness. A headless run in the "
             "foreground (--prompt, or the harness's own print flag after --) deletes its sandbox when "
             "it ends and nothing is left in it to bring back or undo, as --rm does; --keep (or "
-            "openshell.keep_headless) keeps it. Interactive sessions and --detach runs keep their sandbox."
+            "sandbox.openshell.keep_headless) keeps it. Interactive sessions and --detach runs keep their sandbox."
         ),
         args=(_Arg("harness"), _Arg("harness_args", required=False, many=True)),
         flags=(
@@ -299,7 +322,7 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
                 "llm",
                 "string",
                 "model credential to share: auto, none, anthropic, claude-oauth, openai, bedrock or gemini "
-                "(default: openshell.llm, which is auto unless set)",
+                "(default: sandbox.llm, which is auto unless set)",
                 metavar="SOURCE",
             ),
             _Flag(
@@ -316,6 +339,7 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
             _Flag("cpu", "string", "CPU limit, for example 2 or 500m", metavar="CPU"),
             _Flag("memory", "string", "memory limit, for example 4Gi", metavar="MEMORY"),
             _SESSION_YES,
+            _BACKEND,
         ),
         example=(
             "defenseclaw sandbox run claude\n"
@@ -462,7 +486,7 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
             "Restore a mounted project folder to its pre-session snapshot, after a preview. Files git "
             "ignores (dependency directories, build output) have no copy in the snapshot: undo deletes "
             "what the session wrote to Python bytecode caches and names the rest, with what to do about "
-            "them, unless openshell.workdir.undo_ignored has the snapshot keep a copy of node_modules, "
+            "them, unless sandbox.workdir.undo_ignored has the snapshot keep a copy of node_modules, "
             ".venv and the like, which undo then restores.\n\n"
             "For a copy-mode sandbox (every sandbox on macOS), undo reverts its last `pull --apply` "
             "instead; edits you made since stay."
@@ -512,7 +536,7 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
             "sandbox is used without it. It cannot lift a block-list entry: remove your own with "
             "`defenseclaw sandbox policy block --remove HOST`; a pack's, the repository policy's "
             "(.defenseclaw/sandbox.yaml) and your organization's stay. Nor does it open a private network "
-            "(add the exact host to openshell.egress.allow), this machine (run the sandbox with --host-port "
+            "(add the exact host to sandbox.egress.allow), this machine (run the sandbox with --host-port "
             "PORT) or a cloud metadata or link-local address."
         ),
         args=(_Arg("host"),),
@@ -577,12 +601,25 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
         flags=(_OUTPUT, _JSON, _Flag("tree", "bool", "show each process under its parent")),
     ),
     _Cmd(("policy",), "Show, explain and adjust the sandbox policy"),
-    _Cmd(("policy", "show"), "Show the effective sandbox policy", flags=_policy_flags()),
+    _Cmd(
+        ("policy", "show"),
+        "Show the effective sandbox policy",
+        flags=(
+            *_policy_flags(),
+            _BACKEND,
+            _Flag(
+                "rendered",
+                "bool",
+                "print the backend-native policy the sandbox runs with now, as the backend holds it (needs --sandbox)",
+            ),
+        ),
+    ),
     _Cmd(
         ("policy", "explain"),
         "Show every resolved setting and where it comes from (pack, config, flag, organization)",
         flags=(
             *_policy_flags(),
+            _BACKEND,
             _Flag("sources", "bool", "on a managed computer, say where each value of your policy comes from"),
         ),
     ),
@@ -618,6 +655,7 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
                 "check every destination of this YAML or JSON list; exit 1 on a mismatch",
                 metavar="FILE",
             ),
+            _BACKEND,
         ),
     ),
     _Cmd(
@@ -644,7 +682,7 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
         "Allow a destination under your sandbox policy",
         args=(_Arg("hosts", many=True),),
         flags=(
-            _Flag("remove", "bool", "remove the hosts from openshell.egress.allow instead"),
+            _Flag("remove", "bool", "remove the hosts from sandbox.egress.allow instead"),
             _Flag(
                 "sandbox", "string", "on a managed computer, use this sandbox's policy to check the decision",
                 metavar="NAME",
@@ -656,7 +694,7 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
         "Block a destination under your sandbox policy",
         args=(_Arg("hosts", many=True),),
         flags=(
-            _Flag("remove", "bool", "remove the hosts from openshell.egress.block instead"),
+            _Flag("remove", "bool", "remove the hosts from sandbox.egress.block instead"),
             _Flag(
                 "sandbox", "string", "on a managed computer, use this sandbox's policy to check the decision",
                 metavar="NAME",
@@ -671,7 +709,7 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
         args=(_Arg("pack"),),
         flags=(_OUTPUT, _JSON),
     ),
-    _Cmd(("pack", "validate"), "Validate a pack file strictly", args=(_Arg("path"),)),
+    _Cmd(("pack", "validate"), "Validate a pack file strictly", args=(_Arg("path"),), flags=(_BACKEND,)),
     _Cmd(
         ("vault",),
         "Keep your secrets for your sandboxes: list, add, replace, bind and remove",
@@ -825,13 +863,15 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
         long=(
             "Deletes DefenseClaw's sandboxes, OpenShell providers and provider profiles and its harness "
             "images, restores the OpenShell gateway configuration that setup changed (when nobody changed "
-            "it since), removes the shell wrappers and turns openshell.enabled off. OpenShell itself stays "
+            "it since), removes the shell wrappers and turns sandbox.enabled off. OpenShell itself stays "
             'installed. "defenseclaw uninstall" runs it.'
         ),
         flags=(
             _Flag("yes", "bool", "do not ask", short="y"),
             _Flag("dry-run", "bool", "only show what would be removed"),
             _Flag("keep-images", "bool", "keep the harness images"),
+            _BACKEND,
+            _ALL_BACKENDS,
         ),
     ),
 )

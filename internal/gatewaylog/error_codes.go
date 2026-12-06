@@ -103,9 +103,9 @@ const (
 	//   - UNAVAILABLE: the local OpenShell gateway or CLI is missing or
 	//     unreachable.
 	//   - VERSION_UNSUPPORTED: the installed release is outside the
-	//     supported window (internal/openshell/version.go).
+	//     supported window (internal/sandbox/openshell/version.go).
 	//   - PACK_INVALID: a sandbox policy pack failed strict loading.
-	//   - ADMIN_VIOLATION: openshell.admin refused a requested setting or
+	//   - ADMIN_VIOLATION: sandbox.admin refused a requested setting or
 	//     runtime action (unblock, host port, mount, yolo, learn mode,
 	//     harness).
 	//   - POLICY_REJECTED: the gateway rejected a rendered sandbox policy.

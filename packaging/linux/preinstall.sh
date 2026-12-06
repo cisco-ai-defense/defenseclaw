@@ -45,7 +45,7 @@ esac
 # may be indented as a whole), with the key or value quoted or not; an
 # indented config_version slipped past a match anchored at column 0
 # (GAP-1065). A key nested under another one is not the config's version.
-max_config_version=9
+max_config_version=10
 config=/etc/defenseclaw/config.yaml
 if [ -f "$config" ]; then
     found=$(awk -v q="'" '

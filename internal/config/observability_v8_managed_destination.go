@@ -89,6 +89,27 @@ type ObservabilityV8ManagedAIDOptions struct {
 	SourceContentHash string
 }
 
+// WithObservabilityV8ManagedMetricTemporality selects the managed default at
+// runtime. An explicit operator choice remains authoritative, including delta
+// for collectors that require it. OSS plans retain their delta default.
+func WithObservabilityV8ManagedMetricTemporality(plan *ObservabilityV8Plan, deploymentMode, configuredTemporality string) (*ObservabilityV8Plan, error) {
+	if plan == nil || !managed.IsManagedEnterprise(deploymentMode) || configuredTemporality != "" {
+		return plan, nil
+	}
+	effective := cloneObservabilityV8EffectivePlan(plan.effective)
+	if effective.MetricPolicy.Temporality == "cumulative" {
+		return plan, nil
+	}
+	effective.MetricPolicy.Temporality = "cumulative"
+	for index := range effective.Provenance {
+		if effective.Provenance[index].Path == "observability.metric_policy.temporality" {
+			effective.Provenance[index].Origin = "generated"
+			effective.Provenance[index].Detail = "managed installation default"
+		}
+	}
+	return newObservabilityV8Plan(effective)
+}
+
 // WithObservabilityV8ManagedAIDDestination returns an immutable successor plan
 // with the service-owned CMID destination when and only when the top-level
 // deployment is managed_enterprise and its Cisco AI Defense endpoint is

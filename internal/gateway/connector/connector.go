@@ -222,6 +222,13 @@ type SetupOpts struct {
 	// example Copilot CLI's .github/hooks/*.json files). When empty,
 	// connectors fall back to the process working directory.
 	WorkspaceDir string
+	// HermesProfiles are the Hermes named profiles (connectors.hermes.profiles,
+	// sorted) the Hermes connector guards besides the default profile
+	// (Preview, GitHub #1472). Empty keeps the default-profile connector.
+	// Setup records what it applied (hermes-home-setup.json); Verify checks
+	// the union of this list and that record, so a caller that leaves it
+	// empty checks more homes, never fewer.
+	HermesProfiles []string
 
 	// HookFailMode is the hook outage mode supplied to setup
 	// (cfg.EffectiveHookOutageFailModeForConnector, config.HookOutageFailMode).

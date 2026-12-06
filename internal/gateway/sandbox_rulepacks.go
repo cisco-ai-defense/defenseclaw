@@ -33,7 +33,7 @@ import (
 // with the active pack, which is the single host connector's when exactly one
 // is active. Host connectors keep their setup-owned lifecycle.
 func sandboxHarnessRulePackConnectors(cfg *config.Config) []string {
-	if cfg == nil || !cfg.OpenShell.Enabled || !cfg.Guardrail.Enabled {
+	if cfg == nil || !cfg.Sandbox.Enabled || !cfg.Guardrail.Enabled {
 		return nil
 	}
 	host := make(map[string]struct{})

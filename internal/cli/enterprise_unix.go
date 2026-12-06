@@ -168,7 +168,7 @@ arguments, 75 another lifecycle run holds the lock.`,
 	group.AddCommand(newUnixOpenCodePortUnknownClearCommand(name))
 	group.AddCommand(newEnterpriseIdentityViewCommands(name)...)
 	if name == "linux" {
-		group.AddCommand(newUnixTetragonCommand())
+		group.AddCommand(newUnixKernelCommand(), newUnixTetragonAliasCommand())
 	}
 	// `enterprise <os> policy`, as the other administrator views are spelled
 	// (GAP-0201, GAP-0240).
@@ -200,7 +200,7 @@ func newUnixTransactionWatchCommand(platform string) *cobra.Command {
 }
 
 // sandboxRowsHelp documents the sandbox rows of status and verify.
-const sandboxRowsHelp = "\n\nWhen sandboxes are on (openshell.enabled), the services list also has the sandbox rows: the install mode and driver, " +
+const sandboxRowsHelp = "\n\nWhen sandboxes are on (sandbox.enabled), the services list also has the sandbox rows: the install mode and driver, " +
 	"each prerequisite that mode needs (OpenShell, its MicroVM driver, e2fsprogs, Docker or /dev/kvm) as ok or missing with what to run, " +
 	"the docker or kvm group membership of the users that run sandboxes, the OpenShell users installed themselves (setup mode: user-installed, unmanaged), " +
 	"and the changes waiting for a user's sandboxes to stop (pending). A missing prerequisite is a warning, openshell_prerequisite_missing: " +

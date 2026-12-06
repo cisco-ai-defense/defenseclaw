@@ -68,7 +68,7 @@ func TestClaudeCodeReadResultSecretIsAdvisoryInEveryMode(t *testing.T) {
 	}
 }
 
-// The prevention the docs show (connectors/claudecode.mdx, connectors/cowork.mdx):
+// The prevention the docs show (connectors/claudecode.mdx, connectors/cowork/index.mdx):
 // a custom pack rule on the parsed path facts blocks the .env read at
 // PreToolUse in action mode, for Read and for a shell cat, and leaves near
 // misses alone.

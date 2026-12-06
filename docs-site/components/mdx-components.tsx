@@ -9,6 +9,7 @@ import { TypeTable as FumadocsTypeTable } from 'fumadocs-ui/components/type-tabl
 import Link from 'fumadocs-core/link';
 import type { MDXComponents } from 'mdx/types';
 import { Flow, Node, Edge, Zone, Sequence, Message } from '@/components/diagram';
+import * as Architecture from '@/components/diagram/architecture';
 import { CapabilityMatrix, HookEventsList, OutageMatrix, SandboxHarnessTable } from '@/components/capability-matrix';
 import { CommandGenerator } from '@/components/command-generator';
 import PolicyCreator from '@/components/policy-creator';
@@ -24,6 +25,14 @@ import { ConnectorLabel } from '@/components/connector-brand';
 import type { ComponentProps } from 'react';
 import { cn } from '@/lib/utils';
 import { DocsCodeBlock } from '@/components/code-block';
+import {
+  BenchmarkHeadToHead,
+  BenchmarkQuadrant,
+  BenchmarkSetRecall,
+  BenchmarkStats,
+  BenchmarkTimeAndCost,
+} from '@/components/benchmarks';
+import { CascadePath, CommandFacts, LevelScopes, OneCallTrace, SecretFlowTimeline, SeverityLadder } from '@/components/engine';
 
 function Callout(props: ComponentProps<typeof FumadocsCallout>) {
   return <FumadocsCallout {...props} className={cn('editorial-callout', props.className)} />;
@@ -132,6 +141,7 @@ export const mdxComponents: MDXComponents = {
   Zone,
   Sequence,
   Message,
+  ...Architecture,
   CapabilityMatrix,
   HookEventsList,
   SandboxHarnessTable,
@@ -145,4 +155,15 @@ export const mdxComponents: MDXComponents = {
   DefenseClawDemo,
   ConnectorCatalog,
   ConnectorLabel,
+  BenchmarkStats,
+  BenchmarkQuadrant,
+  BenchmarkTimeAndCost,
+  BenchmarkSetRecall,
+  BenchmarkHeadToHead,
+  OneCallTrace,
+  CommandFacts,
+  SecretFlowTimeline,
+  CascadePath,
+  SeverityLadder,
+  LevelScopes,
 };

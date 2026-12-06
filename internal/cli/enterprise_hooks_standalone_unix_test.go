@@ -572,6 +572,9 @@ func TestEnterpriseHookWorkerAnswersWhenDiscoveryBlocks(t *testing.T) {
 // the limit and the parent reported a timeout.
 func TestEnterpriseHookWorkerShortLimitBlockedScanStillAnswers(t *testing.T) {
 	useEnterpriseHookWorkerHelper(t, "blocked-version-real-share")
+	// The race runtime sleeps for a second at exit by default, consuming
+	// the answer margin after the worker has already written its response.
+	enterpriseHookWorkerExtraEnv = append(enterpriseHookWorkerExtraEnv, "GORACE=atexit_sleep_ms=0")
 	response, err := runEnterpriseHookWorker(context.Background(), selfWorkerAccount(t), enterpriseHookWorkerRequest{
 		Operation: enterpriseHookWorkerOpDiscover, Connectors: []string{"codex", "hermes"}, TimeoutSeconds: 5,
 	})
@@ -752,29 +755,50 @@ func TestDispatchEnterpriseHookStandaloneJobsDistrustsWorkerAnswers(t *testing.T
 }
 
 // standaloneTestDir returns a directory whose ancestors the home trust
-// checks accept (t.TempDir() is below /tmp or the macOS /var symlink).
+// checks accept (t.TempDir() is below /tmp or the macOS /var symlink). It is
+// made in the user's cache folder, outside the source tree: a folder made in
+// the package folder is listed by the tree-scan tests of other packages
+// (hookpaths walks internal/cli) and read as gone when this test removes it
+// (rel-1-0-10:GAP-2445). The package folder is the fallback for a box whose
+// cache folder is not a trusted parent.
 func standaloneTestDir(t *testing.T) string {
 	t.Helper()
 	wd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir, err := os.MkdirTemp(wd, ".m4-standalone-")
-	if err != nil {
-		t.Fatal(err)
+	parents := []string{wd}
+	if cache, err := os.UserCacheDir(); err == nil && filepath.IsAbs(cache) {
+		if err := os.MkdirAll(cache, 0o755); err == nil {
+			parents = []string{cache, wd}
+		}
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	if err := os.Chmod(dir, 0o755); err != nil {
-		t.Fatal(err)
+	var skip string
+	for _, parent := range parents {
+		dir, err := os.MkdirTemp(parent, ".m4-standalone-")
+		if err != nil {
+			if parent == wd {
+				t.Fatal(err)
+			}
+			continue
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check := enterprisehooks.CheckUnixTargetHome(resolved, os.Getuid())
+		if check.State != enterprisehooks.HomeUntrusted {
+			return resolved
+		}
+		skip = check.Reason
+		_ = os.RemoveAll(dir)
 	}
-	resolved, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if check := enterprisehooks.CheckUnixTargetHome(resolved, os.Getuid()); check.State == enterprisehooks.HomeUntrusted {
-		t.Skipf("test working directory is not a trusted home parent: %s", check.Reason)
-	}
-	return resolved
+	t.Skipf("no test directory is a trusted home parent: %s", skip)
+	return ""
 }
 
 type standaloneTestResolver struct {

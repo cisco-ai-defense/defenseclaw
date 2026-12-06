@@ -2024,6 +2024,9 @@ func (a *APIServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 		// The hook decisions the managed hook took on its own in the last
 		// 24 h, counted from the host log (rel-1-0-10:GAP-2042).
 		body["host_records"] = hostRecords.snapshot()
+		// The hook events answered and refused since the gateway started:
+		// verify names an agent build whose events miss the hook contract.
+		body["hook_events"] = hookEvents.snapshot()
 	}
 	if ledger := agentIdentityLedgerHealth(); ledger != nil {
 		body["agent_identities"] = ledger
