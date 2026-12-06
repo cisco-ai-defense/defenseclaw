@@ -105,9 +105,6 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 			if err != nil || !update {
 				return nil, err
 			}
-			// supervisor_bin is not part of the managed image settings that
-			// this stage writes; preserve its current gateway value.
-			desired.SupervisorBin = before.SupervisorBin
 			receipt, err := a.loadReceipt()
 			if err != nil {
 				return nil, err
@@ -155,6 +152,12 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 			if configured && !alreadyStaged && before.SupervisorBin == "" && a.Cfg.OpenShell.Image.SandboxRuntime != "" &&
 				desired.SandboxRuntimeImage == restoreFrom.SandboxRuntimeImage {
 				return nil, errors.New("the configured sandbox runtime image is still the current gateway image; stage the target release and update openshell.image.sandbox_runtime before upgrading")
+			}
+			if configured && receipt.ImageUpgradeTarget != "" && receipt.ImageUpgradeTarget != release.String() &&
+				receipt.ImageUpgradeRefs != nil && *receipt.ImageUpgradeRefs == before &&
+				((a.Cfg.OpenShell.Image.Supervisor != "" && desired.SupervisorImage == before.SupervisorImage) ||
+					(before.SupervisorBin == "" && a.Cfg.OpenShell.Image.SandboxRuntime != "" && desired.SandboxRuntimeImage == before.SandboxRuntimeImage)) {
+				return nil, errors.New("the configured runtime images were staged for an earlier OpenShell release; stage image refs for the new target before upgrading")
 			}
 			if configured {
 				if err := a.recordDockerImageSettings(before, true); err != nil {
@@ -297,6 +300,9 @@ func (a *App) upgradeDockerImageSettings(st *openshell.GatewayConfigState, relea
 		original = *receipt.ImageSettingsBefore
 	}
 	desired, configured := configuredDockerImageSettings(a.Cfg, original, release)
+	// The pre-pull and the gateway write must agree on whether the current
+	// supervisor uses a binary or a sandbox runtime image.
+	desired.SupervisorBin = before.SupervisorBin
 	return desired, configured || receipt.ImageSettingsBefore != nil, configured, nil
 }
 

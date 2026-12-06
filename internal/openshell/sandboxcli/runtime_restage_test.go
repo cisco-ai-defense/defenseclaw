@@ -101,6 +101,57 @@ func TestRuntimeStageKeepsCurrentSupervisorBin(t *testing.T) {
 	}
 }
 
+func TestUpgradePrecheckUsesCurrentSupervisorBin(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.example/openshell"
+	ta.gateway.state.ComputeDriver = openshell.DriverDocker
+	state := runtimeStateForSettings(t, openshell.DockerImageSettings{})
+	receipt, err := ta.loadReceipt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt.ImageSettingsBefore = &openshell.DockerImageSettings{SupervisorBin: "/old/supervisor"}
+	if err := ta.saveReceipt(receipt); err != nil {
+		t.Fatal(err)
+	}
+	installer := ta.defaultInstaller(nil).(*openshell.Installer)
+	target, err := openshell.ParseVersion("0.1.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	images, _ := installer.UpgradeRuntimeImages(target, state)
+	if len(images) != 2 {
+		t.Fatalf("pre-pull checked %d images, want supervisor and sandbox runtime: %v", len(images), images)
+	}
+}
+
+func TestRetryForNewReleaseRefusesPreviousStagedRefs(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.Cfg.OpenShell.Image.Supervisor = "registry.example/supervisor:0.1.9"
+	ta.Cfg.OpenShell.Image.SandboxRuntime = "registry.example/sandbox:0.1.9"
+	ta.gateway.state.ComputeDriver = openshell.DriverDocker
+	installer := ta.defaultInstaller(nil).(*openshell.Installer)
+	firstTarget, err := openshell.ParseVersion("0.1.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installer.StageRuntimeImages(context.Background(), firstTarget, &ta.gateway.state); err != nil {
+		t.Fatal(err)
+	}
+	staged := *ta.gateway.planned[0].DockerImages
+	installer.UpgradeFromVersion, err = openshell.ParseVersion("0.1.6")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextTarget, err := openshell.ParseVersion("0.1.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installer.StageRuntimeImages(context.Background(), nextTarget, runtimeStateForSettings(t, staged)); err == nil {
+		t.Fatal("retry accepted the previous release's explicitly configured runtime refs")
+	}
+}
+
 func TestChangedRuntimeStageRetryRestoresOriginalGatewayRefs(t *testing.T) {
 	ta := newTestApp(t, "")
 	ta.Cfg.OpenShell.Image.RegistryPrefix = "registry.first/openshell"
