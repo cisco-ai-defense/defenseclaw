@@ -2210,8 +2210,29 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 	// (unknownKeyTwinRequests), with its own facts.
 	view := facts
 	var psCopyDestinations []string
+	var psCopyCommandID int64
 	if runtime.GOOS == "windows" && facts.Parse.Dialect == actionfacts.DialectPowerShell && filepath.IsAbs(input.CWD) {
-		psCopyDestinations = hookpaths.PowerShellCopyDestinations(input.Command, input.CWD)
+		// The binding belongs to one specific Copy-Item invocation. If a
+		// second copy has an unknown parameter, a destination collected
+		// from the first may not exempt the second call's write fact.
+		for _, copyCommand := range view.Commands {
+			if copyCommand.Dialect != actionfacts.DialectPowerShell ||
+				!hookpaths.IsPowerShellCopyProgram(copyCommand.Program) {
+				continue
+			}
+			if psCopyCommandID != 0 {
+				psCopyCommandID = -1
+				break
+			}
+			psCopyCommandID = copyCommand.ID
+		}
+		if psCopyCommandID > 0 {
+			psCopyDestinations = hookpaths.PowerShellCopyDestinations(input.Command, input.CWD)
+			if len(psCopyDestinations) != 2 {
+				psCopyCommandID = 0
+				psCopyDestinations = nil
+			}
+		}
 	}
 	for _, candidate := range view.Paths {
 		if candidate.Access != actionfacts.PathAccessWrite &&
@@ -2279,7 +2300,7 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 		}
 		// The own destination of the copy, also after a directory change
 		// that the path facts follow (GAP-2579).
-		ownCopy := command.Dialect == actionfacts.DialectPowerShell && hookpaths.IsPowerShellCopyProgram(command.Program) &&
+		ownCopy := command.ID == psCopyCommandID && psCopyCommandID > 0 &&
 			(slices.Contains(psCopyDestinations, target) || slices.Contains(psCopyDestinations, candidate.Value)) ||
 			hookpaths.IsCopyProgram(command.Argv) &&
 				(target == hookpaths.CopyDestination(command.Argv, clientCWD) ||

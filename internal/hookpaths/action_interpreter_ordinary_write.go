@@ -86,19 +86,6 @@ func actionOrdinaryWriterTarget(path, cwd, home string) bool {
 	if ProtectedReach(target, home, memo) != GradeNone {
 		return false
 	}
-	if runtime.GOOS == "windows" && actionWindowsHome(home) {
-		if lateWindowsAlias(path) || lateWindowsNumberedLink(path) {
-			return false
-		}
-		if drive := lateWindowsDrivePath(path); drive != path &&
-			ProtectedReach(OperandPath(drive, cwd), home, memo) != GradeNone {
-			return false
-		}
-		if long, changed := lateWindowsLongSpelling(target); changed &&
-			ProtectedReach(long, home, memo) != GradeNone {
-			return false
-		}
-	}
 	return true
 }
 

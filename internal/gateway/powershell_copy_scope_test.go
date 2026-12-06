@@ -42,4 +42,13 @@ func TestPowerShellCopyDestinationDoesNotExemptLaterWrite(t *testing.T) {
 			t.Errorf("later write through existing junction was not protected")
 		}
 	}
+	// A later copy with an unbound parameter cannot borrow the first
+	// copy's static destination exemption.
+	testenv.Junction(t, keysDir, filepath.Join(cwd, "keysdir"))
+	command := `Copy-Item -Path missing -Destination keysdir\authorized_keys -ErrorAction SilentlyContinue; Copy-Item -Path other -Destination keysdir\authorized_keys -Force:$unknown; Add-Content -Path keysdir\authorized_keys -Value marker`
+	input := actionfacts.Input{Tool: "powershell", Command: command, CWD: cwd,
+		ActiveHome: home, DialectHint: actionfacts.DialectPowerShell}
+	if !trustedExistingAuthorizedKeysSymlinkWrite(trustedActionRequest{Input: input}, actionfacts.Analyze(input)) {
+		t.Fatal("unbound second copy or later write borrowed the first copy's destination")
+	}
 }
