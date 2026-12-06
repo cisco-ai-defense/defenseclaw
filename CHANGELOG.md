@@ -11,6 +11,7 @@ for current behavior.
 ## [Unreleased] — 1.0.12
 
 ### Changed
+- **Anthropic doctor probe.** The API key check uses the current Haiku model by default; accounts with restricted model access can still set a probe model.
 - **Python dependency security.** The packaged Python requirements now require filelock 4.3.0 or later to avoid recently reported upstream vulnerabilities.
 - **Preview: Bare Windows group names follow the account domain.** A bare group name selects only accounts in the same SID domain as that group. Built-in, well-known and Entra SID groups require a qualified name or SID. A domain account in a local machine group also needs the qualified name or SID. Status and doctor explain this scope when a bare group is configured.
 - **Preview: Bare Linux and macOS group names follow the verified account domain.** A bare entry can now select a `name@domain` group when that domain is the account's verified own domain. It no longer selects a same-named group from a trusted domain through `DOMAIN\\name`, and a qualified group with no verified own domain does not match a bare entry. Write the full group name to select a group in another domain. A full SID still selects a verified remote caller whose group list carries that exact SID.

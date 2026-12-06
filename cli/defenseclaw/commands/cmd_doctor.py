@@ -15892,13 +15892,8 @@ def _check_custom_provider_overlay(cfg, r: _DoctorResult) -> None:
     _emit("pass", label, f"{len(providers)} overlay entries OK", r=r)
 
 
-# Default model used for the Anthropic auth probe when the configured model
-# is not an Anthropic model. The probe sends max_tokens=1 so cost is
-# negligible; any valid model id accepted by the account works. We pick a
-# stable identifier that the OpenClaw docs list as generally available.
-# Operators running against an older plan can override via
-# DEFENSECLAW_ANTHROPIC_PROBE_MODEL.
-_ANTHROPIC_DEFAULT_PROBE_MODEL = "claude-3-5-haiku-latest"
+# The registry supplies the documented default; operators may override it.
+_ANTHROPIC_PROBE_ENV = "DEFENSECLAW_ANTHROPIC_PROBE_MODEL"
 
 
 def _anthropic_probe_model(configured_model: str) -> str:
@@ -15907,19 +15902,12 @@ def _anthropic_probe_model(configured_model: str) -> str:
         # surprising "valid key, but model not enabled" 403 when the
         # default probe model isn't in the account's allowed list.
         return configured_model.split("/", 1)[1]
-    override = (envvars.lookup("DEFENSECLAW_ANTHROPIC_PROBE_MODEL") or "").strip()
+    override = (envvars.lookup(_ANTHROPIC_PROBE_ENV) or "").strip()
     if override:
         return override
-    return _ANTHROPIC_DEFAULT_PROBE_MODEL
+    return envvars.load_registry().get(_ANTHROPIC_PROBE_ENV).default
 
 
-# Default model used for the Anthropic auth probe when the configured model
-# is not an Anthropic model. The probe sends max_tokens=1 so cost is
-# negligible; any valid model id accepted by the account works. We pick a
-# stable identifier that the OpenClaw docs list as generally available.
-# Operators running against an older plan can override via
-# DEFENSECLAW_ANTHROPIC_PROBE_MODEL.
-_ANTHROPIC_DEFAULT_PROBE_MODEL = "claude-3-5-haiku-latest"
 
 
 def _verify_anthropic(api_key: str, r: _DoctorResult, configured_model: str = "") -> None:
