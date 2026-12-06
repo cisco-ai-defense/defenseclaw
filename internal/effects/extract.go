@@ -4532,7 +4532,8 @@ func (w *walker) fillRedirTarget(e *Effect, t Word) {
 		e.addReason(ReasonDynamicExpansion, ScopeTarget)
 		return
 	}
-	if t.Value == "/dev/null" || strings.EqualFold(t.Value, "nul") {
+	if t.Value == "/dev/null" || w.o.flavor() == FlavorWindows &&
+		(e.Origin.Dialect == DialectCMD || e.Origin.Dialect == DialectPowerShell) && strings.EqualFold(t.Value, "nul") {
 		e.Target.Type = TargetNone
 		return
 	}

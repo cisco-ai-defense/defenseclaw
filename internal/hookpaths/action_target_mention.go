@@ -4386,7 +4386,7 @@ func actionReadOnlyListingCompound(file *syntax.File, cwd, home string) bool {
 
 // actionFixedTextEchoes returns the echo calls of a command that print fixed
 // text and do nothing else: a top-level statement, or an operand of && or
-// ||, with no redirect, pipe, background or negation, whose words are plain
+// ||, with no file redirect, pipe, background or negation, whose words are plain
 // text (actionFixedEchoText). Such an echo is verdict-neutral: the command
 // gets the verdict of its other statements alone (lead ruling 2026-10-31
 // 18:34 EDT, rel-1-0-6:GAP-0225). An echo in a pipeline, a subshell, a
@@ -4395,8 +4395,13 @@ func actionFixedTextEchoes(file *syntax.File) map[*syntax.CallExpr]bool {
 	neutral := map[*syntax.CallExpr]bool{}
 	var list func(stmt *syntax.Stmt)
 	list = func(stmt *syntax.Stmt) {
-		if stmt == nil || len(stmt.Redirs) != 0 || stmt.Background || stmt.Coprocess || stmt.Negated {
+		if stmt == nil || stmt.Background || stmt.Coprocess || stmt.Negated {
 			return
+		}
+		for _, redirect := range stmt.Redirs {
+			if !actionDiscardRedirect(redirect, "") {
+				return
+			}
 		}
 		switch cmd := stmt.Cmd.(type) {
 		case *syntax.BinaryCmd:
