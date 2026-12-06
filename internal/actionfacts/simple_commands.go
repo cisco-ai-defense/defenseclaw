@@ -603,9 +603,15 @@ func SimpleCommandsWith(input Input, facts Facts, operands *RelativeOperandMemo)
 			}
 		}
 	}
+	walkGap := slices.ContainsFunc(result, func(simple SimpleCommand) bool { return simple.EvaluationFailure == "parse" })
+	commandText := shellCommandText(input)
+	unmodeled := facts.Parse.Dialect != DialectPowerShell && simpleUnmodeledBinding(commandText, walkGap) != ""
 	if argsOnly && slices.ContainsFunc(result, isSyntaxTailUnread) {
 		// A text with a syntax error (syntaxTailCommands): its readings are
 		// all of the call that was read, a cap they stopped at included.
+		if unmodeled {
+			result = append(result, SimpleCommand{EvaluationFailure: EvaluationFailureUnresolvedBody})
+		}
 		return result
 	}
 	if argsOnly {
@@ -613,6 +619,9 @@ func SimpleCommandsWith(input Input, facts Facts, operands *RelativeOperandMemo)
 		// the shell parse reads it only to add readings (simpleCommands): a
 		// call it cannot read in full keeps the judgment it had without them.
 		if slices.ContainsFunc(result, func(simple SimpleCommand) bool { return simple.EvaluationFailure != "" }) {
+			if unmodeled {
+				return []SimpleCommand{{EvaluationFailure: EvaluationFailureUnresolvedBody}}
+			}
 			return nil
 		}
 		// A command that is a piece of the call as written adds nothing: the
@@ -630,8 +639,7 @@ func SimpleCommandsWith(input Input, facts Facts, operands *RelativeOperandMemo)
 			})
 		}
 	}
-	walkGap := slices.ContainsFunc(result, func(simple SimpleCommand) bool { return simple.EvaluationFailure == "parse" })
-	if facts.Parse.Dialect != DialectPowerShell && (simpleUnmodeledBinding(shellCommandText(input), walkGap) != "" || readerOptionWordsUnmodeledIn(shellCommandText(input), result)) {
+	if unmodeled || (facts.Parse.Dialect != DialectPowerShell && readerOptionWordsUnmodeledIn(commandText, result)) {
 		// A binding the walk does not model reaches a write target
 		// (unmodeled_bindings.go), or a content search whose option words are
 		// not modeled, in a call that spells a credentials-file pattern, in the
@@ -639,7 +647,305 @@ func SimpleCommandsWith(input Input, facts Facts, operands *RelativeOperandMemo)
 		// unmodeled, the unresolved-body reading.
 		result = append(result, SimpleCommand{EvaluationFailure: EvaluationFailureUnresolvedBody})
 	}
+	if source := commandText; facts.Parse.Dialect == DialectPOSIX && source != "" {
+		projected := simpleFunctionArgumentWriteReadings(source, input.CWD, maxSimpleEvaluations-len(result))
+		projected = append(projected, simpleNamerefWriteReadings(source, input.CWD, maxSimpleEvaluations-len(result)-len(projected))...)
+		boundUser := map[string]bool{}
+		if len(projected) != 0 {
+			if file, parsed := shellparse.Parse(source); parsed {
+				boundUser = simpleBoundVariables(file)
+			}
+		}
+		for _, writer := range projected {
+			if len(result) >= maxSimpleEvaluations {
+				break
+			}
+			child := input
+			child.Command, child.Args = writer.Text, nil
+			children := simpleCommandsOfCall(child, Analyze(child), nil, nil)
+			if len(children) == 0 {
+				children = []SimpleCommand{writer}
+			}
+			for _, reading := range children {
+				if len(result) >= maxSimpleEvaluations {
+					break
+				}
+				result = append(result, reading)
+			}
+			if len(result) < maxSimpleEvaluations && !boundUser["USER"] && !boundUser["LOGNAME"] {
+				if resolved, ok := simpleResolvedVariables(writer.Text, simpleInitialUserVars(input.ActiveHome, nil), input.ActiveHome, writer.CWD); ok {
+					result = append(result, SimpleCommand{Text: resolved, CWD: writer.CWD, ResolvedVariable: true, LoginGuess: true})
+				}
+			}
+		}
+	}
 	return result
+}
+
+// simpleFunctionArgumentWriteReadings carries a writer's positional target
+// through a direct call of a one-statement function. The projected command
+// is judged by the ordinary command classifier, including its path and
+// active-home checks. Only the parameter in the writer's target is changed.
+func simpleFunctionArgumentWriteReadings(source, cwd string, limit int) []SimpleCommand {
+	if limit <= 0 || len(source) > maxCommandBytes || !strings.Contains(source, "$1") {
+		return nil
+	}
+	file, ok := shellparse.Parse(source)
+	if !ok {
+		return nil
+	}
+	order := newSimpleScriptOrder(file, true)
+	type writer struct {
+		stmt      *syntax.Stmt
+		positions [][2]int
+		declared  int
+	}
+	functions := map[string]writer{}
+	syntax.Walk(file, func(node syntax.Node) bool {
+		decl, ok := node.(*syntax.FuncDecl)
+		if !ok || decl.Name == nil {
+			return true
+		}
+		block, ok := decl.Body.Cmd.(*syntax.Block)
+		if !ok || len(block.Stmts) != 1 {
+			return true
+		}
+		stmt := block.Stmts[0]
+		var targets []*syntax.Word
+		if call, ok := stmt.Cmd.(*syntax.CallExpr); ok && len(call.Args) >= 2 {
+			if program, static := simpleStaticWord(call.Args[0], nil); static && unmodeledWriters[program] {
+				targets = unmodeledWriteTargets(program, call.Args[1:])
+			}
+		}
+		for _, redir := range stmt.Redirs {
+			switch redir.Op {
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll, syntax.RdrInOut:
+				targets = append(targets, redir.Word)
+			}
+		}
+		var positions [][2]int
+		for _, target := range targets {
+			if target == nil {
+				continue
+			}
+			syntax.Walk(target, func(part syntax.Node) bool {
+				if exp, ok := part.(*syntax.ParamExp); ok && exp.Param != nil && exp.Param.Value == "1" {
+					positions = append(positions, [2]int{int(exp.Pos().Offset()), int(exp.End().Offset())})
+				}
+				return true
+			})
+		}
+		if len(positions) != 0 {
+			functions[decl.Name.Value] = writer{stmt: stmt, positions: positions, declared: int(decl.Pos().Offset())}
+		}
+		return true
+	})
+	var readings []SimpleCommand
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if len(readings) >= limit {
+			return false
+		}
+		call, ok := node.(*syntax.CallExpr)
+		if !ok || len(call.Args) < 2 {
+			return true
+		}
+		if simpleEnclosingTopLevelFunction(file, int(call.Pos().Offset())) != "" {
+			return true
+		}
+		if order.neverRuns(call) {
+			return true
+		}
+		name, static := simpleStaticWord(call.Args[0], nil)
+		w, found := functions[name]
+		if !static || !found || len(call.Assigns) != 0 || int(call.Pos().Offset()) <= w.declared {
+			return true
+		}
+		arg := call.Args[1]
+		argStart, argEnd := int(arg.Pos().Offset()), int(arg.End().Offset())
+		start, end := int(w.stmt.Pos().Offset()), int(w.stmt.End().Offset())
+		if argStart < 0 || argEnd > len(source) || start < 0 || end > len(source) {
+			return true
+		}
+		projected := source[start:end]
+		for at := len(w.positions) - 1; at >= 0; at-- {
+			p := w.positions[at]
+			if p[0] < start || p[1] > end {
+				return true
+			}
+			projected = projected[:p[0]-start] + source[argStart:argEnd] + projected[p[1]-start:]
+		}
+		if _, parsed := shellparse.Parse(projected); parsed {
+			readings = append(readings, SimpleCommand{Text: projected, CWD: cwd})
+		}
+		return true
+	})
+	return readings
+}
+
+// simpleEnclosingTopLevelFunction names the declaration containing an AST
+// node. A call in an uncalled declaration cannot execute its writer.
+func simpleEnclosingTopLevelFunction(file *syntax.File, at int) string {
+	for _, stmt := range file.Stmts {
+		decl, ok := stmt.Cmd.(*syntax.FuncDecl)
+		if ok && decl.Name != nil && at > int(decl.Pos().Offset()) && at < int(decl.End().Offset()) {
+			return decl.Name.Value
+		}
+	}
+	return ""
+}
+
+// simpleNamerefWriteReadings projects a statically named reference at a
+// writer target. The ordinary classifier then decides whether the projected
+// path is protected. A local reference to $1 takes the first argument of a
+// direct call of its enclosing function.
+func simpleNamerefWriteReadings(source, cwd string, limit int) []SimpleCommand {
+	if limit <= 0 || len(source) > maxCommandBytes ||
+		!unmodeledSpellsAny(source, []string{"declare", "local", "typeset"}) {
+		return nil
+	}
+	file, ok := shellparse.Parse(source)
+	if !ok {
+		return nil
+	}
+	type reference struct {
+		name, target, function string
+		at                     int
+	}
+	var refs []reference
+	var calls []struct {
+		name, first string
+		at          int
+	}
+	syntax.Walk(file, func(node syntax.Node) bool {
+		switch typed := node.(type) {
+		case *syntax.DeclClause:
+			options, _ := simpleDeclOptions(typed)
+			refOption := false
+			for _, option := range options {
+				if !option.Expands && strings.HasPrefix(option.Value, "-") && strings.Contains(option.Value, "n") {
+					refOption = true
+				}
+			}
+			if !refOption {
+				break
+			}
+			function := simpleEnclosingTopLevelFunction(file, int(typed.Pos().Offset()))
+			for _, arg := range typed.Args {
+				if arg.Name == nil || arg.Value == nil {
+					continue
+				}
+				target, static := simpleStaticWord(arg.Value, nil)
+				if !static && len(arg.Value.Parts) == 1 {
+					if exp, ok := arg.Value.Parts[0].(*syntax.ParamExp); ok && exp.Param != nil && exp.Param.Value == "1" {
+						target = "$1"
+					}
+				}
+				if target != "" {
+					refs = append(refs, reference{name: arg.Name.Value, target: target, function: function, at: int(typed.End().Offset())})
+				}
+			}
+		case *syntax.CallExpr:
+			if len(typed.Args) >= 2 && simpleEnclosingTopLevelFunction(file, int(typed.Pos().Offset())) == "" {
+				name, static := simpleStaticWord(typed.Args[0], nil)
+				first, firstStatic := simpleStaticWord(typed.Args[1], nil)
+				if static && firstStatic {
+					calls = append(calls, struct {
+						name, first string
+						at          int
+					}{name, first, int(typed.Pos().Offset())})
+				}
+			}
+		}
+		return true
+	})
+	var readings []SimpleCommand
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if len(readings) >= limit {
+			return false
+		}
+		stmt, ok := node.(*syntax.Stmt)
+		if !ok || int(stmt.Pos().Offset()) < 0 || int(stmt.End().Offset()) > len(source) {
+			return true
+		}
+		writerFunction := simpleEnclosingTopLevelFunction(file, int(stmt.Pos().Offset()))
+		if writerFunction != "" {
+			called := false
+			for _, call := range calls {
+				called = called || call.name == writerFunction && call.at > int(stmt.Pos().Offset())
+			}
+			if !called {
+				return true
+			}
+		}
+		var targets []*syntax.Word
+		if call, ok := stmt.Cmd.(*syntax.CallExpr); ok && len(call.Args) >= 2 {
+			if program, static := simpleStaticWord(call.Args[0], nil); static && unmodeledWriters[program] {
+				targets = unmodeledWriteTargets(program, call.Args[1:])
+			}
+		}
+		for _, redir := range stmt.Redirs {
+			switch redir.Op {
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll, syntax.RdrInOut:
+				targets = append(targets, redir.Word)
+			}
+		}
+		for _, ref := range refs {
+			if ref.at >= int(stmt.Pos().Offset()) {
+				continue
+			}
+			if ref.function != "" && ref.function != writerFunction {
+				continue
+			}
+			if ref.function != "" {
+				called := false
+				for _, call := range calls {
+					called = called || call.name == ref.function && call.at > ref.at
+				}
+				if !called {
+					continue
+				}
+			}
+			target := ref.target
+			if target == "$1" {
+				for _, call := range calls {
+					if call.name == ref.function && call.at > ref.at && simpleVariableName(call.first) {
+						target = call.first
+						break
+					}
+				}
+			}
+			if target == "$1" {
+				continue
+			}
+			replacement := "$" + target
+			if strings.Contains(target, "[") {
+				replacement = "${" + target + "}"
+			}
+			for _, word := range targets {
+				if word == nil {
+					continue
+				}
+				syntax.Walk(word, func(part syntax.Node) bool {
+					exp, ok := part.(*syntax.ParamExp)
+					if !ok || exp.Param == nil || exp.Param.Value != ref.name {
+						return true
+					}
+					start, end := int(stmt.Pos().Offset()), int(stmt.End().Offset())
+					from, to := int(exp.Pos().Offset()), int(exp.End().Offset())
+					if from < start || to > end {
+						return false
+					}
+					projected := source[start:from] + replacement + source[to:end]
+					if _, parsed := shellparse.Parse(projected); parsed {
+						readings = append(readings, SimpleCommand{Text: projected, CWD: cwd})
+					}
+					return false
+				})
+			}
+		}
+		return true
+	})
+	return readings
 }
 
 // simpleTopLevelHereDocBodies gives a parsed here-document to the same

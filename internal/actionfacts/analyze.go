@@ -892,6 +892,7 @@ type posixShellInvocation struct {
 	commandIndex int
 	scriptIndex  int
 	noExec       bool
+	posixMode    bool
 	interactive  bool
 	recognized   bool
 	valid        bool
@@ -1228,6 +1229,7 @@ func finishBashInvocation(
 	startupFile bool,
 ) posixShellInvocation {
 	invocation.interactive = interactive
+	invocation.posixMode = posixMode
 	// Login shells also execute a logout file, for which Bash has no matching
 	// command-line disable. Interactive shells execute startup input unless an
 	// order-valid --norc proves it disabled; POSIX mode substitutes ENV instead.

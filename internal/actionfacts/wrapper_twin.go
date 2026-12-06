@@ -915,7 +915,7 @@ func wrapperChildIndexOf(name string, value func(int) (string, bool), count, ind
 	case "doas":
 		known = options([]string{"-n"}, []string{"-u"}, nil, false)
 	case "exec":
-		known = options([]string{"-c"}, []string{"-a"}, nil, false)
+		known = options([]string{"-c", "-l"}, []string{"-a"}, nil, false)
 	case "setsid":
 		known = options([]string{"-c", "-f", "-w", "--ctty", "--fork", "--wait"}, nil, nil, false)
 	case "stdbuf":

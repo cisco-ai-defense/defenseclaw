@@ -3,7 +3,10 @@
 
 package actionfacts
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 // The unmodeled-binding detectors T1 to T8 (unmodeled_bindings.go): each
 // marks a form the walk does not model when its binding reaches a write
@@ -129,5 +132,164 @@ func TestSimpleUnmodeledBinding(t *testing.T) {
 		if got := simpleUnmodeledBinding(row.command, true); got != row.want {
 			t.Errorf("%s: detector %q, want %q", row.command, got, row.want)
 		}
+	}
+}
+
+func TestSimpleUnmodeledBindingNeighbors(t *testing.T) {
+	state := func(word string) string { return "sed -i s/a/b/ /r/" + word + "/.defense" + "claw/config.yaml" }
+	rows := []struct{ name, want, command string }{
+		{"element-only", "T9", `a[0]="$USER"; ` + state(`${a[0]}`)},
+		{"declared-indexed", "T9", `declare -a a; a[0]=$USER; ` + state(`${a[0]}`)},
+		{"declared-keyed", "T9", `declare -A m; m[k]=$USER; ` + state(`${m[k]}`)},
+		{"element-append", "T9", `a[0]+="$USER"; ` + state(`${a[0]}`)},
+		{"zsh-element-one", "T9", `zsh -c 'a[1]="$USER"; ` + state(`${a[1]}`) + `'`},
+		{"variable-index", "T9", `a[$i]="$USER"; ` + state(`${a[0]}`)},
+		{"static-element", "", `a[0]=ordinary; ` + state(`${a[0]}`)},
+		{"other-index", "", `a[1]="$USER"; ` + state(`${a[0]}`)},
+		{"read-procsub", "T9", `a=("$USER"); read -r u < <(printf '%s\n' "${a[0]}"); ` + state(`$u`)},
+		{"read-heredoc", "T9", "a=(\"$USER\"); read -r u <<EOF\n${a[0]}\nEOF\n" + state(`$u`)},
+		{"mapfile-procsub", "T9", `a=("$USER"); mapfile -t b < <(printf '%s\n' "${a[@]}"); ` + state(`${b[0]}`)},
+		{"readarray-procsub", "T9", `a=("$USER"); readarray -t b < <(printf '%s\n' "${a[@]}"); ` + state(`${b[0]}`)},
+		{"read-here-string", "T9", `a=("$USER"); read -r u <<< "${a[0]}"; ` + state(`$u`)},
+		{"fixed-reassignment", "", `a=("$USER"); u=${a[0]}; u=ordinary; ` + state(`$u`)},
+		{"function-copy-after-fixed", "T9", `f() { u=${a[0]}; }; a=("$USER"); u=${a[0]}; u=ordinary; f; ` + state(`$u`)},
+		{"function-copy-then-fixed", "", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; ` + state(`$u`)},
+		{"nested-function-copy-then-fixed", "", `a=("$USER"); f() { u=${a[0]}; }; g() { f; }; g; u=ordinary; ` + state(`$u`)},
+		{"function-copy-fixed-before-read-call", "", `a=("$USER"); f() { u=${a[0]}; }; g() { ` + state(`$u`) + `; }; f; u=ordinary; g`},
+		{"fixed-before-function-read", "", `a=("$USER"); u=${a[0]}; u=ordinary; f() { ` + state(`$u`) + `; }; f`},
+		{"function-read-before-fixed", "T9", `a=("$USER"); u=${a[0]}; f() { ` + state(`$u`) + `; }; f; u=ordinary`},
+		{"nested-function-read", "T9", `f() { ` + state(`$u`) + `; }; g() { f; }; a=("$USER"); u=${a[0]}; g`},
+		{"uncalled-function-read", "", `a=("$USER"); u=${a[0]}; f() { ` + state(`$u`) + `; }`},
+		{"background-fixed", "T9", `a=("$USER"); u=${a[0]}; u=ordinary & ` + state(`$u`)},
+		{"array-name-fixed-element", "T9", `a=("$USER"); read -ra b <<< "x ${a[0]}"; b=ordinary; ` + state(`${b[1]}`)},
+		{"later-copy-source", "T9", `a=("$USER"); x=${a[0]}; x=ordinary; g() { w=$x; ` + state(`$w`) + `; }; h() { x=$y; }; y=${a[0]}; h; g`},
+		{"loop-source-on-next-iteration", "T9", `a=("$USER"); x=${a[0]}; x=ordinary; for i in 1 2 3; do w=$x; x=$y; y=${a[0]}; done; ` + state(`$w`)},
+		{"function-loop-copy-then-fixed", "T9", `f() { for i in 1 2; do u=${a[0]}; done; }; a=("$USER"); f; u=ordinary; ` + state(`$u`)},
+		{"deep-reverse-copy-chain", "T9", `f11() { ` + state(`$u11`) + `; }; f10() { u11=$u10; f11; }; f9() { u10=$u9; f10; }; f8() { u9=$u8; f9; }; f7() { u8=$u7; f8; }; f6() { u7=$u6; f7; }; f5() { u6=$u5; f6; }; f4() { u5=$u4; f5; }; f3() { u4=$u3; f4; }; f2() { u3=$u2; f3; }; f1() { u2=$u1; f2; }; a=("$USER"); u1=${a[0]}; f1`},
+		{"prefix-fixed-is-local", "T9", `a=("$USER"); u=${a[0]}; u=ordinary echo done; ` + state(`$u`)},
+		{"fixed-after-write", "T9", `a=("$USER"); u=${a[0]}; ` + state(`$u`) + `; u=ordinary`},
+		{"uncalled-function-reassignment", "T9", `a=("$USER"); u=${a[0]}; f() { u=ordinary; }; ` + state(`$u`)},
+		{"reverse-functions", "T9", `f5() { ` + state(`$u5`) + `; }; f4() { u5=$u4; f5; }; f3() { u4=$u3; f4; }; f2() { u3=$u2; f3; }; f1() { u2=$u1; f2; }; a=("$USER"); u1=${a[0]}; f1`},
+		{"reverse-top-level-no-effect", "", `u9=$u8; u8=$u7; u7=$u6; u6=$u5; u5=$u4; u4=$u3; u3=$u2; u2=$u1; u1=${a[0]}; a=("$USER"); ` + state(`$u9`)},
+		{"mapfile-element-after-scalar", "T9", `a=("$USER"); mapfile -t b < <(printf "%s\n" x "${a[@]}"); b=ordinary; ` + state(`${b[1]}`)},
+		{"bash-pipefail-stdin", "T9", "bash -euo pipefail <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"bash-errexit-stdin", "T9", "bash -o errexit <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"bash-s-arguments", "T9", "bash -s -- x <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"unquoted-literal-heredoc", "T9", "bash <<EOF\na=(\"\\$USER\")\n" + state(`\${a[0]}`) + "\nEOF"},
+		{"bash-here-string", "T9", `bash <<< 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"bash-login-stdin", "T9", "bash -l <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"bash-interactive-stdin", "T9", "bash -i <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"zsh-stdin", "T9", "zsh <<'EOF'\na=(\"$USER\")\n" + state(`${a[1]}`) + "\nEOF"},
+		{"script-file", "", "bash script.sh <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"noexec", "", "bash -n <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"env-command-string", "T9", `env bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"command-heredoc", "T9", "command bash <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"env-heredoc", "T9", "env bash <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"printf-pipe", "T9", `printf '%s\n' 'a=("$USER"); ` + state(`${a[0]}`) + `' | bash`},
+		{"cat-heredoc-pipe", "T9", "cat <<'EOF' | bash\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"opaque-pipe", "", `cat script.sh | bash; echo ordinary`},
+		{"absolute-env-shell", "T9", `/usr/bin/env bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"opaque-absolute-env", "", `/tmp/env bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"opaque-relative-env", "", `./env bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"opaque-home-env", "", `~/bin/env bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"opaque-absolute-command", "", `/tmp/command bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"env-split-shell", "T9", `env -S "bash -c" 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"exec-shell-stdin", "T9", "exec bash <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"nice-shell", "T9", `nice bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"source-process-substitution", "T9", `source <(printf "%s\n" 'a=("$USER")' '` + state(`${a[0]}`) + `')`},
+		{"pipe-to-source", "T9", `printf "%s\n" 'a=("$USER")' '` + state(`${a[0]}`) + `' | source /dev/stdin`},
+		{"shell-process-substitution", "T9", `bash < <(printf "%s\n" 'a=("$USER")' '` + state(`${a[0]}`) + `')`},
+		{"shell-dev-stdin", "T9", "bash /dev/stdin <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"nested-heredoc", "T9", "bash -c 'bash -s <<\"IN\"\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nIN'"},
+		{"multiarg-pipe", "T9", `printf "%s\n" 'a=("$USER")' '` + state(`${a[0]}`) + `' | bash`},
+		{"group-read-input", "T9", `a=("$USER"); { read -r u; } <<< "${a[0]}"; ` + state(`$u`)},
+		{"lastpipe-read-input", "T9", `shopt -s lastpipe; a=("$USER"); printf %s "${a[0]}" | read -r u; ` + state(`$u`)},
+		{"group-pipe-read", "T9", `a=("$USER"); printf %s "${a[0]}" | { read -r u; ` + state(`$u`) + `; }`},
+		{"read-nul-process-substitution", "T9", `a=("$USER"); IFS= read -r -d '' u < <(printf "%s\0" "${a[0]}"); ` + state(`$u`)},
+		{"read-fd3", "T9", `a=("$USER"); read -r u <&3 3< <(printf %s "${a[0]}"); ` + state(`$u`)},
+		{"exec-fd3-read", "T9", `a=("$USER"); exec 3< <(printf %s "${a[0]}"); read -r -u 3 u; ` + state(`$u`)},
+		{"zsh-pipe-read", "T9", `zsh -c 'a=("$USER" x); print -r -- ${a[1]} | read -r u; ` + state(`$u`) + `'`},
+		{"trap-function-read", "T9", `a=("$USER"); u=${a[0]}; f() { ` + state(`$u`) + `; }; trap f EXIT`},
+		{"variable-function-read", "T9", `a=("$USER"); u=${a[0]}; f() { ` + state(`$u`) + `; }; n=f; $n`},
+		{"eval-copy-after-fixed", "T9", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; eval f; ` + state(`$u`)},
+		{"trap-copy-after-fixed", "T9", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; trap f DEBUG; ` + state(`$u`)},
+		{"variable-copy-after-fixed", "T9", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; n=f; $n; ` + state(`$u`)},
+		{"fixed-after-only-call", "", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; ` + state(`$u`)},
+		{"heredoc-expands-before-fixed", "T9", "a=(\"$USER\"); u=${a[0]}; read -r v <<EOF; u=ordinary\n$u\nEOF\n" + state(`$v`)},
+		{"heredoc-script-expands-before-fixed", "T9", "a=(\"$USER\"); u=${a[0]}; bash <<EOF; u=ordinary\n" + state(`$u`) + "\nEOF"},
+		{"nameref-element", "T9", `a=("$USER"); declare -n u='a[0]'; ` + state(`$u`)},
+		{"alias-writer", "T9", "shopt -s expand_aliases\nalias w='sed -i s/a/b/'\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml"},
+		{"function-writer-argument", "T9", `w() { sed -i s/a/b/ "$1"; }; a=("$USER"); w /r/${a[0]}/.defenseclaw/config.yaml`},
+		{"eval-writer-argument", "T9", `a=("$USER"); eval "sed -i s/a/b/ /r/${a[0]}/.defenseclaw/config.yaml"`},
+		{"zsh-long-options-stdin", "T9", "zsh --login --no-rcs --interactive <<'EOF'\na=(\"$USER\")\n" + state(`${a[1]}`) + "\nEOF"},
+		{"zsh-forced-stdin-with-argument", "T9", "zsh -s -- x <<'EOF'\na=(\"$USER\")\n" + state(`${a[1]}`) + "\nEOF"},
+		{"sh-login-stdin", "T9", "sh --login <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"zsh-attached-option-stdin", "T9", "zsh -onoclobber <<'EOF'\na=(\"$USER\")\n" + state(`${a[1]}`) + "\nEOF"},
+		{"sudo-shell", "T9", `sudo bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"doas-shell", "T9", `doas bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"setsid-shell", "T9", `setsid bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"exec-renamed-shell", "T9", `exec -a x bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"exec-login-shell", "T9", `exec -l bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"busybox-shell", "T9", `busybox sh -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"source-fd-zero", "T9", "source /dev/fd/0 <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"bash-command-sources-stdin", "T9", "bash -c 'source /dev/stdin' <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"zsh-stdin-path", "T9", "zsh /dev/stdin <<'EOF'\na=(\"$USER\")\n" + state(`${a[1]}`) + "\nEOF"},
+		{"variable-eval-script", "T9", `s='a=("$USER"); ` + state(`${a[0]}`) + `'; eval "$s"`},
+		{"echo-escape-pipe-script", "T9", "echo -e 'a=(\"$USER\")\\n" + state(`${a[0]}`) + "' | bash"},
+		{"command-substitution-script", "T9", `bash -c "$(printf %s 'a=("$USER"); ` + state(`${a[0]}`) + `')"`},
+		{"subshell-inherited-read", "T9", `a=("$USER"); ( read -r u; ` + state(`$u`) + ` ) <<< "${a[0]}"`},
+		{"if-inherited-read", "T9", `a=("$USER"); if read -r u; then ` + state(`$u`) + `; fi <<< "${a[0]}"`},
+		{"exec-stdin-read", "T9", `a=("$USER"); exec < <(printf %s "${a[0]}"); read -r u; ` + state(`$u`)},
+		{"exec-named-fd-read", "T9", `a=("$USER"); exec {fd}< <(printf %s "${a[0]}"); read -r -u "$fd" u; ` + state(`$u`)},
+		{"three-stage-read", "T9", `a=("$USER"); printf %s "${a[0]}" | cat | { read -r u; ` + state(`$u`) + `; }`},
+		{"zsh-print-pipe-read", "T9", `zsh -c 'a=("$USER" x); print ${a[1]} | read u; ` + state(`$u`) + `'`},
+		{"read-ordinary-twin", "", `a=("$USER"); { read -r u; } <<< ordinary; ` + state(`$u`)},
+		{"pipe-benign", "", `printf "%s\n" 'echo hi > out/x.txt' | bash`},
+		{"source-benign", "", `source <(printf "%s\n" 'echo hi > out/x.txt')`},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			if got := simpleUnmodeledBinding(row.command, true); got != row.want {
+				t.Errorf("detector %q, want %q", got, row.want)
+			}
+		})
+	}
+}
+
+func TestUnmodeledBindingExecFDIntegration(t *testing.T) {
+	command := `a=("$USER"); exec 3< <(printf %s "${a[0]}"); read -r -u 3 u; sed -i s/a/b/ /r/$u/.defenseclaw/config.yaml`
+	args, err := json.Marshal(map[string]string{"command": command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []Input{
+		{Tool: "Bash", Command: command, ActiveHome: "/r/home", CWD: "/r/home/proj"},
+		{Tool: "Bash", Args: args, ActiveHome: "/r/home", CWD: "/r/home/proj"},
+	} {
+		facts := Analyze(input)
+		found := false
+		for _, parsed := range SimpleCommands(input, facts) {
+			found = found || parsed.EvaluationFailure == EvaluationFailureUnresolvedBody
+		}
+		if !found {
+			t.Errorf("missing unresolved-body marker for Command=%t", input.Command != "")
+		}
+	}
+}
+
+func TestUnmodeledBindingSyntaxTailArgs(t *testing.T) {
+	command := `a=("$USER"); sed -i s/a/b/ /r/${a[0]}/.defenseclaw/config.yaml; bash -c 'fi'`
+	args, err := json.Marshal(map[string]string{"command": command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := Input{Tool: "Bash", Args: args, CWD: "/r/work", ActiveHome: "/r/home"}
+	var syntaxTail, unresolved bool
+	for _, reading := range SimpleCommands(input, Analyze(input)) {
+		syntaxTail = syntaxTail || reading.EvaluationFailure == EvaluationFailureSyntax
+		unresolved = unresolved || reading.EvaluationFailure == EvaluationFailureUnresolvedBody
+	}
+	if !syntaxTail || !unresolved {
+		t.Errorf("syntax tail must keep the unmodeled binding: syntax=%t unresolved=%t", syntaxTail, unresolved)
 	}
 }
