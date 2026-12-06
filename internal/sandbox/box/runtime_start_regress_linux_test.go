@@ -117,6 +117,85 @@ func TestBoxStartRefusesChangedRepositoryPolicyBeforeChangingRecord(t *testing.T
 	}
 }
 
+func TestBoxStartExplicitlyAcceptsChangedRepositoryPolicy(t *testing.T) {
+	cfg := config.DefaultConfig()
+	project := t.TempDir()
+	policy := filepath.Join(project, ".defenseclaw", "sandbox.yaml")
+	if err := os.MkdirAll(filepath.Dir(policy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(policy, []byte("version: 1\negress: {block: [example.invalid]}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: project, LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	oldDigest := rec.RepoPolicyDigest
+	if err := os.Remove(policy); err != nil {
+		t.Fatal(err)
+	}
+	stoppedByRenderer := errors.New("fixture stops after admitted policy")
+	called := false
+	r.renderLaunch = func(_ context.Context, _ *config.Config, got sandboxapi.CreateRequest, admitted createAdmission,
+		_ boxLayout) (compile.Rendered, error) {
+		called = true
+		loaded := store.loadAll()
+		if got.RepoPolicyDigest != sandboxapi.NoRepoPolicy || admitted.repoDigest != sandboxapi.NoRepoPolicy ||
+			loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "creating" ||
+			loaded.records[0].RepoPolicyDigest != sandboxapi.NoRepoPolicy {
+			t.Fatalf("accepted policy was not saved with the restart intent: request=%q admitted=%q records=%+v errors=%v",
+				got.RepoPolicyDigest, admitted.repoDigest, loaded.records, loaded.errs)
+		}
+		return compile.Rendered{}, stoppedByRenderer
+	}
+	if _, err := r.Start(context.Background(), rec.Name, sandboxapi.StartRequest{
+		LLM: freshStartCredential(), AcceptPolicyChange: true,
+	}); !errors.Is(err, stoppedByRenderer) || !called {
+		t.Fatalf("explicit policy acceptance did not reach the renderer: called=%t err=%v", called, err)
+	}
+	loaded := store.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "stopped" ||
+		loaded.records[0].RepoPolicyDigest != oldDigest {
+		t.Fatalf("failed accepted restart did not restore prior policy: records=%+v errors=%v", loaded.records, loaded.errs)
+	}
+}
+
+func TestBoxAcceptedRepositoryPolicyPersistsAfterSuccessfulRestart(t *testing.T) {
+	cfg := config.DefaultConfig()
+	project := t.TempDir()
+	policy := filepath.Join(project, ".defenseclaw", "sandbox.yaml")
+	if err := os.MkdirAll(filepath.Dir(policy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(policy, []byte("version: 1\negress: {block: [example.invalid]}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: project, LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	prepareRestartScopeFixture(t, r, store)
+	if err := os.Remove(policy); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	r.scopeStarter = func(context.Context, string, string, []string) (string, <-chan error, error) {
+		return "0123456789abcdef0123456789abcdef", done, nil
+	}
+	view, err := r.Start(context.Background(), rec.Name, sandboxapi.StartRequest{
+		LLM: freshStartCredential(), AcceptPolicyChange: true,
+	})
+	loaded := store.loadAll()
+	if err != nil || view == nil || view.Phase != "ready" || loaded.unavailable || len(loaded.records) != 1 ||
+		loaded.records[0].Phase != "ready" || loaded.records[0].Restarting ||
+		loaded.records[0].RepoPolicyDigest != sandboxapi.NoRepoPolicy {
+		t.Fatalf("accepted policy was not committed on success: view=%+v err=%v records=%+v loadErrors=%v",
+			view, err, loaded.records, loaded.errs)
+	}
+	if _, err := r.Stop(context.Background(), rec.Name); err != nil {
+		t.Fatal(err)
+	}
+	done <- nil
+	close(done)
+}
+
 func TestBoxFailedRestartRestoresStoppedRecordWithoutDeletingLayout(t *testing.T) {
 	cfg := config.DefaultConfig()
 	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
@@ -208,7 +287,7 @@ func TestBoxRestartIntentRecoversStoppedAfterDaemonCrash(t *testing.T) {
 	cfg := config.DefaultConfig()
 	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
 	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
-	if _, err := r.reserveRestartRecord(rec); err != nil {
+	if _, err := r.reserveRestartRecord(rec, rec.RepoPolicyDigest); err != nil {
 		t.Fatal(err)
 	}
 	stale := r.helperCredentialPath(rec.ID)
@@ -235,7 +314,7 @@ func TestBoxRestartCrashWithAmbiguousScopeKeepsQuarantine(t *testing.T) {
 	cfg := config.DefaultConfig()
 	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
 	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
-	reserved, err := r.reserveRestartRecord(rec)
+	reserved, err := r.reserveRestartRecord(rec, rec.RepoPolicyDigest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +341,7 @@ func TestBoxRestartCrashStopsScopeBeforeRestoringIdentity(t *testing.T) {
 	cfg := config.DefaultConfig()
 	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
 	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
-	reserved, err := r.reserveRestartRecord(rec)
+	reserved, err := r.reserveRestartRecord(rec, rec.RepoPolicyDigest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -500,7 +579,7 @@ func TestBoxRefreshHoldDoesNotRecoverAnActiveRestart(t *testing.T) {
 	cfg := config.DefaultConfig()
 	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
 	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
-	if _, err := r.reserveRestartRecord(rec); err != nil {
+	if _, err := r.reserveRestartRecord(rec, rec.RepoPolicyDigest); err != nil {
 		t.Fatal(err)
 	}
 	capability := r.helperCredentialPath(rec.ID)
@@ -559,7 +638,7 @@ func TestBoxCancelledBeforeScopeStarterClearsUnlaunchedNonce(t *testing.T) {
 	cfg := config.DefaultConfig()
 	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
 	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
-	reserved, err := r.reserveRestartRecord(rec)
+	reserved, err := r.reserveRestartRecord(rec, rec.RepoPolicyDigest)
 	if err != nil {
 		t.Fatal(err)
 	}

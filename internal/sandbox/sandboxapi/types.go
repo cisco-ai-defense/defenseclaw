@@ -999,6 +999,10 @@ type StopRequest struct {
 
 // StartRequest is POST /sandboxes/{name}/start.
 type StartRequest struct {
+	// AcceptPolicyChange lets a Box restart use the repository policy that is
+	// present now. The runtime resolves and validates it again before saving
+	// a restart intent; an ordinary restart still requires the saved digest.
+	AcceptPolicyChange bool `json:"accept_policy_change,omitempty"`
 	// NoSnapshot keeps the previous snapshot instead of taking a fresh one
 	// for the new session. Without it a start takes a fresh one only when
 	// nothing would be lost: no snapshot yet, the last one was undone, the

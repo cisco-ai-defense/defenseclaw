@@ -1280,6 +1280,25 @@ func TestStartEndVMAsksTheDaemonToEndTheVM(t *testing.T) {
 	}
 }
 
+func TestStartAcceptPolicyChangeOnlyForStoppedBox(t *testing.T) {
+	box := copySandbox("box-policy")
+	box.Backend = "box"
+	ta := newTestApp(t, "", box, copySandbox("openshell-policy"))
+	ta.ok(t, ta.Start(bg, "box-policy", StartOptions{AcceptPolicyChange: true}))
+	var req sandboxapi.StartRequest
+	if bodies := ta.bodies("POST", "box-policy/start"); len(bodies) != 1 ||
+		json.Unmarshal([]byte(bodies[0]), &req) != nil || !req.AcceptPolicyChange {
+		t.Fatalf("Box policy acknowledgement was not sent: %v", bodies)
+	}
+	if err := ta.Start(bg, "openshell-policy", StartOptions{AcceptPolicyChange: true}); err == nil ||
+		!strings.Contains(err.Error(), "only to a stopped Box") {
+		t.Fatalf("OpenShell accepted a Box-only policy acknowledgement: %v", err)
+	}
+	if bodies := ta.bodies("POST", "openshell-policy/start"); len(bodies) != 0 {
+		t.Fatalf("OpenShell received a policy acknowledgement: %v", bodies)
+	}
+}
+
 // After a start and a stop whose look found the copy as the last pull read
 // it, that pull is reused, and the note says what holds: the copy has not
 // changed since that pull (it said the sandbox "has not run since" the pull,

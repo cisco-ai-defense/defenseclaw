@@ -50,17 +50,23 @@ func (r *Runtime) Start(ctx context.Context, name string, req sandboxapi.StartRe
 	createReq := sandboxapi.CreateRequest{Name: prior.Name, Backend: sandboxbackend.Box,
 		Harness: prior.Harness, Project: prior.Project, Pack: prior.Pack, Profile: prior.Profile,
 		RepoPolicyDigest: prior.RepoPolicyDigest, LLM: req.LLM}
+	if req.AcceptPolicyChange {
+		// The caller explicitly accepts the policy on disk now. Admission
+		// resolves and validates that policy before a restart intent is saved.
+		createReq.RepoPolicyDigest = ""
+	}
 	prior.Options.applyTo(&createReq)
 	admitted, err := r.admitCreate(ctx, cfg, createReq)
 	if err != nil {
 		return nil, err
 	}
+	createReq.RepoPolicyDigest = admitted.repoDigest
 	if admitted.name != prior.Name || admitted.project != prior.Project ||
 		admitted.eff.Pack.Name != prior.Pack || admitted.eff.Profile != prior.Profile ||
 		admitted.eff.Workspace.Mode != prior.Mode {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "Box policy or project changed since creation")
 	}
-	reserved, err := r.reserveRestartRecord(&prior)
+	reserved, err := r.reserveRestartRecord(&prior, admitted.repoDigest)
 	if err != nil {
 		return nil, err
 	}
@@ -153,9 +159,9 @@ func (r *Runtime) restoreFailedRestart(prior *record) error {
 	return nil
 }
 
-func (r *Runtime) reserveRestartRecord(prior *record) (*record, error) {
+func (r *Runtime) reserveRestartRecord(prior *record, policyDigest string) (*record, error) {
 	if prior == nil || !prior.valid(prior.Name) || prior.Phase != "stopped" ||
-		prior.ScopeNonce != "" || prior.ScopeInvocation != "" {
+		prior.ScopeNonce != "" || prior.ScopeInvocation != "" || policyDigest == "" {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "invalid Box restart record")
 	}
 	r.reloadMu.Lock()
@@ -172,6 +178,7 @@ func (r *Runtime) reserveRestartRecord(prior *record) (*record, error) {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "Box state changed before start")
 	}
 	reserved := *prior
+	reserved.RepoPolicyDigest = policyDigest
 	reserved.Phase = "creating"
 	reserved.Restarting = true
 	reserved.persisted = false

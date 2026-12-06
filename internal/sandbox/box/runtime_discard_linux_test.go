@@ -22,7 +22,7 @@ func TestBoxDiscardRefusesAStoppedIdentityInRestartIntent(t *testing.T) {
 	cfg := config.DefaultConfig()
 	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
 	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
-	if _, err := r.reserveRestartRecord(rec); err != nil {
+	if _, err := r.reserveRestartRecord(rec, rec.RepoPolicyDigest); err != nil {
 		t.Fatal(err)
 	}
 	r.finishActiveCreate(rec.Name, rec.ID)

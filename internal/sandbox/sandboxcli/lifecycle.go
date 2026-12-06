@@ -1278,6 +1278,9 @@ func (a *App) printOverlayDisk(ctx context.Context, sb *sandboxapi.Sandbox) {
 
 // StartOptions are the `sandbox start` flags.
 type StartOptions struct {
+	// AcceptPolicyChange explicitly accepts the project's current repository
+	// policy for a Box restart after the policy changed since creation.
+	AcceptPolicyChange bool
 	// NoSnapshot keeps the previous snapshot; NewSnapshot replaces it even
 	// when the folder still holds an earlier session's changes.
 	NoSnapshot  bool
@@ -1301,7 +1304,13 @@ func (a *App) Start(ctx context.Context, name string, o StartOptions) error {
 	if err != nil {
 		return apiError(err)
 	}
+	if o.AcceptPolicyChange && sandboxapi.BackendName(sb.Backend) != "box" {
+		return errors.New("--accept-policy-change applies only to a stopped Box sandbox")
+	}
 	sb = a.settledSandbox(ctx, api, sb)
+	if o.AcceptPolicyChange && sb.Phase != "stopped" {
+		return errors.New("--accept-policy-change needs a stopped Box sandbox")
+	}
 	if sb.Phase == "ready" {
 		a.ok(sb.Name + " is already running → attach with `" + CommandName + " connect " + sb.Name + "`")
 		return nil
