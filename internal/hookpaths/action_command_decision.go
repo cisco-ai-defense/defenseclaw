@@ -209,7 +209,7 @@ func actionTargetDecision(command, cwd, home string, dialect actionfacts.Dialect
 	}
 	if posixShell && actionWindowsHome(home) && command != "" && len(command) <= MaxPayloadBytes {
 		if actionWindowsLiteralHereDocumentTarget(command, home, memo) ||
-			actionPosixTargetMention(command, cwd, home, 0, false, globs.forCommandWith(command, memo)) ||
+			actionPosixTargetMentionAs(command, cwd, home, 0, false, dialect == actionfacts.DialectPOSIX, globs.forCommandWith(command, memo)) ||
 			runtime.GOOS == "windows" && actionConcreteProtectedWriteOnWith(command, cwd, home, true, memo) {
 			return "protected-target"
 		}
