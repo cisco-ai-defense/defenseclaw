@@ -215,26 +215,6 @@ func powerShellPOSIXDirectProgramMissing(path string, windows bool) bool {
 	return true
 }
 
-// A direct program in a Bash -c body needs the Windows source reading only
-// when its script exists on this host. Missing POSIX programs may be resolved
-// by the agent's shell after the hook returns; selecting the partial
-// PowerShell reading for those names would block ordinary Git Bash calls.
-func powerShellPOSIXPresentDirectProgram(facts actionfacts.Facts) bool {
-	for _, source := range actionfacts.PowerShellPOSIXSources(facts) {
-		if !source.DirectProgram || source.PriorWrite || source.Path == "" {
-			continue
-		}
-		path := powerShellPOSIXScriptPath(source.Path, facts.CWD)
-		if path == "" {
-			continue
-		}
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-			return true
-		}
-	}
-	return false
-}
-
 // The Windows stdin marker covers more interpreters than Bash and sh. A
 // complete Bash body cannot discharge an unread cmd, PowerShell or wrapped
 // shell stage elsewhere in the same call.

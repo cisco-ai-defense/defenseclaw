@@ -165,6 +165,7 @@ func promotedArtifactFindings(
 	recordTelemetry func(trustedActionTelemetry),
 ) []RuleFinding {
 	candidates := promotedArtifactCandidates(facts)
+	candidates = append(candidates, promotedArtifactWSLSourceCandidates(ctx, req, facts, candidates)...)
 	if len(candidates) == 0 {
 		return nil
 	}
@@ -195,7 +196,7 @@ func promotedArtifactFindings(
 			if unreadInTime {
 				late = true
 				lateEnforceable = lateEnforceable || (preExecutionBoundary &&
-					promotedArtifactCandidateEnforcementEligible(facts, candidate))
+					(candidate.wslSource || promotedArtifactCandidateEnforcementEligible(facts, candidate)))
 			}
 			continue
 		}
@@ -217,10 +218,16 @@ func promotedArtifactFindings(
 			// to the request budget of about 1 s (substrate-1:GAP-1114).
 			CredentialWalkBudget: hookWalkBudgetFrom(ctx),
 		}
+		var wslBodies []string
+		if windowsHookHost() && !isSandboxHookRequest(ctx) &&
+			strings.EqualFold(req.ToolName, "Bash") && dialect == actionfacts.DialectPOSIX &&
+			(candidate.wslSource || promotedArtifactWSLBashLauncher(facts, candidate)) {
+			wslBodies = actionfacts.WSLDriveBodyTwins(string(analysisBody), input.ActiveHome)
+		}
 		artifactFacts := actionfacts.Analyze(input)
 		bodyFacts := promotedArtifactBodyEnforcementFacts(input, artifactFacts)
 		outerCandidateEnforceable := preExecutionBoundary &&
-			promotedArtifactCandidateEnforcementEligible(facts, candidate)
+			(candidate.wslSource || promotedArtifactCandidateEnforcementEligible(facts, candidate))
 		enforcementCapable := outerCandidateEnforceable &&
 			bodyFacts.Authoritative() &&
 			bodyFacts.EnforcementEligible() &&
@@ -243,6 +250,30 @@ func promotedArtifactFindings(
 				generation:         member,
 				budget:             budget,
 			})
+			for _, body := range wslBodies {
+				mappedInput := input
+				mappedInput.Command = body
+				mappedInput.WindowsHookHost = true
+				mappedFacts := actionfacts.Analyze(mappedInput)
+				mappedEnforcement := enforcementCapable && mappedFacts.Authoritative() &&
+					mappedFacts.EnforcementEligible() && promotedArtifactSequentialReachabilityEligible(mappedFacts)
+				mapped := dispatchTrustedAction(ctx, trustedActionRequest{
+					Input:              mappedInput,
+					LegacyText:         body,
+					ArtifactBody:       true,
+					Connector:          req.ConnectorName,
+					EnforcementCapable: mappedEnforcement,
+					recordTelemetry:    func(telemetry trustedActionTelemetry) { observed.widen(telemetry) },
+					generation:         member,
+					budget:             budget,
+				})
+				mapped = slices.DeleteFunc(mapped, func(f RuleFinding) bool {
+					id := canonicalTrustedRuleID(f.RuleID)
+					return f.proof.kind == findingProofEvaluationFailure ||
+						id == canonicalTrustedRuleID(parseFailureRuleID) || id == evaluationLimitRuleID
+				})
+				matched = withRaiseOnlyTwinFindings(matched, mapped)
+			}
 			if generation != nil && i < len(generation.memberNames) {
 				for j := range matched {
 					matched[j].profile = generation.memberNames[i]
@@ -308,6 +339,28 @@ func promotedArtifactFindings(
 	return all
 }
 
+// The artifact gate projects WSL mounts only for a script reached through a
+// WSL-capable top-level Bash launcher. An explicit Git Bash executable has a
+// different mount layout even when its child script contains /mnt text.
+func promotedArtifactWSLBashLauncher(facts actionfacts.Facts, candidate promotedArtifactCandidate) bool {
+	byID := make(map[int64]actionfacts.CommandFact, len(facts.Commands))
+	for _, command := range facts.Commands {
+		byID[command.ID] = command
+	}
+	command, ok := byID[candidate.commandID]
+	if !ok {
+		return false
+	}
+	for command.ParentCommandID != 0 {
+		command, ok = byID[command.ParentCommandID]
+		if !ok {
+			return false
+		}
+	}
+	return command.Dialect == actionfacts.DialectPOSIX &&
+		actionfacts.PowerShellPOSIXLauncherWSLCapable(command)
+}
+
 // promotedArtifactBodyEnforcementFacts returns the facts that decide whether
 // a match in a script may block: its analysis, or for a script whose simple
 // commands sit in && or || lists or other compound commands, those commands
@@ -364,6 +417,54 @@ type promotedArtifactCandidate struct {
 	commandID int64
 	path      string
 	dialect   actionfacts.Dialect
+	wslSource bool
+}
+
+// A login Bash invocation can leave the ordinary POSIX parse partial because
+// Bash may read startup files. The PowerShell native-shell reader still proves
+// the literal direct script operand. Reuse that source proof to inspect the
+// current script bytes on Windows hook hosts, without replacing the original
+// POSIX reading or treating an unresolved operand as a present script.
+func promotedArtifactWSLSourceCandidates(
+	ctx context.Context,
+	req agentHookRequest,
+	facts actionfacts.Facts,
+	ordinary []promotedArtifactCandidate,
+) []promotedArtifactCandidate {
+	if !windowsHookHost() || isSandboxHookRequest(ctx) ||
+		!strings.EqualFold(req.ToolName, "Bash") {
+		return nil
+	}
+	command := agentHookConfigRawShellCommand(actionfacts.Input{Args: req.ToolArgs})
+	if command == "" {
+		return nil
+	}
+	probe := actionfacts.Analyze(actionfacts.Input{
+		Tool: "PowerShell", Command: command, CWD: facts.CWD,
+		ActiveHome: hookActiveHome(ctx), DialectHint: actionfacts.DialectPowerShell,
+		WindowsHookHost: true,
+	})
+	seen := make(map[string]bool, len(ordinary))
+	for _, candidate := range ordinary {
+		seen[candidate.path] = true
+	}
+	var extra []promotedArtifactCandidate
+	for _, source := range actionfacts.PowerShellPOSIXSources(probe) {
+		if source.Unread || !source.DirectProgram || !source.WSLCapable ||
+			source.PriorWrite || source.Path == "" {
+			continue
+		}
+		path := powerShellPOSIXScriptPath(source.Path, facts.CWD)
+		if path == "" || !filepath.IsAbs(path) || !promotedArtifactPathIsLocal(path) || seen[path] {
+			continue
+		}
+		seen[path] = true
+		extra = append(extra, promotedArtifactCandidate{path: path, dialect: actionfacts.DialectNone, wslSource: true})
+		if len(extra) == 4 {
+			break
+		}
+	}
+	return extra
 }
 
 func promotedArtifactCandidates(facts actionfacts.Facts) []promotedArtifactCandidate {

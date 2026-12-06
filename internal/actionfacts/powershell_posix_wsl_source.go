@@ -79,3 +79,9 @@ func powerShellPOSIXLauncherWSLCapable(parent CommandFact) bool {
 	return len(parent.Argv) > 0 &&
 		(barePowerShellBash(parent.Argv[0]) || wslSystemBash(parent.Argv[0]))
 }
+
+// PowerShellPOSIXLauncherWSLCapable is the shared launcher check for a WSL
+// body read, including a script the artifact gate already opened.
+func PowerShellPOSIXLauncherWSLCapable(parent CommandFact) bool {
+	return powerShellPOSIXLauncherWSLCapable(parent)
+}

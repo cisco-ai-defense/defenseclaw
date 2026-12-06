@@ -13,6 +13,65 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
 
+// Reading the script file does not resolve a dynamic nested shell body.
+// Every route retains the tier's unknown answer for that child.
+func TestPowerShellPOSIXPresentDynamicScriptKeepsUnknownTierFiveTiers(t *testing.T) {
+	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
+	det111SetFlavor(t, true, `C:\Users\current`)
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cwd, "run.sh"),
+		[]byte("#!/bin/sh\ncmd=\"$RUNTIME_CMD\"\nsh -c \"$cmd\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	command := `bash ./run.sh`
+	for _, tier := range boundedTestTiers {
+		for _, route := range []struct {
+			name, connector, tool string
+		}{
+			{"Claude Code PowerShell", "claudecode", "PowerShell"},
+			{"Codex shell", "codex", "shell"},
+		} {
+			api := gap0589TierAPI(t, route.connector, tier.posture, tier.managed, tier.tier)
+			var action string
+			var findings []string
+			if route.connector == "codex" {
+				response := api.evaluateCodexHook(t.Context(), codexHookRequest{
+					HookEventName: "PreToolUse", ToolName: route.tool, CWD: cwd,
+					ToolInput: map[string]interface{}{"command": command},
+				})
+				action, findings = response.Action, response.Findings
+			} else {
+				response := api.evaluateClaudeCodeHook(t.Context(), claudeCodeHookRequest{
+					HookEventName: "PreToolUse", SessionID: tier.name + route.name, CWD: cwd,
+					ToolName: route.tool, ToolInput: map[string]interface{}{"command": command},
+				})
+				action, findings = response.Action, response.Findings
+			}
+			wantBlock := tier.name == "strict" || tier.name == "managed strict"
+			if (action == "block") != wantBlock || !strings.Contains(strings.Join(findings, " "), "ACTION-COMPOUND-LIMIT") {
+				t.Errorf("%s %s dynamic script: action=%s unknown=%t", tier.name, route.name, action, strings.Contains(strings.Join(findings, " "), "ACTION-COMPOUND-LIMIT"))
+			}
+		}
+		api := gap0589TierAPI(t, "copilot", tier.posture, tier.managed, tier.tier)
+		for _, event := range []string{"preToolUse", "permissionRequest"} {
+			body, err := json.Marshal(map[string]any{
+				"hookName": event, "sessionId": tier.name + event + "dynamic-script",
+				"timestamp": 1792671292481, "cwd": cwd, "toolName": "powershell",
+				"toolInput": map[string]any{"command": command}, "permissionSuggestions": []any{},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			action, result := copilotJoinPost(t, api, event, string(body))
+			wantBlock := tier.name == "strict" || tier.name == "managed strict"
+			if (action == "block") != wantBlock || !strings.Contains(result, "ACTION-COMPOUND-LIMIT") {
+				t.Errorf("%s Copilot %s dynamic script: action=%s unknown=%t", tier.name, event, action, strings.Contains(result, "ACTION-COMPOUND-LIMIT"))
+			}
+		}
+	}
+}
+
 // PowerShell, rather than POSIX shell quoting, determines the bytes that a
 // literal producer passes to bash. Another script in the same call is an
 // independent source; resolving one source cannot hide the other.

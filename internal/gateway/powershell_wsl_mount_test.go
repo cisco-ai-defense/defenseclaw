@@ -23,6 +23,7 @@ func TestWindowsCodexBashDirectScriptWSLMountFiveTiers(t *testing.T) {
 	}{
 		{"protected", "#!/bin/sh\ncat /mnt/c/Users/other/.git-credentials\n", "PATH-GIT-CREDS"},
 		{"benign", "#!/bin/sh\ncat /mnt/c/Users/current/repo/README.md\n", ""},
+		{"dynamic benign body", "#!/bin/sh\ncmd=\"$RUNTIME_CMD\"\nsh -c \"$cmd\"\n", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cwd := t.TempDir()
@@ -53,6 +54,35 @@ func TestWindowsCodexBashDirectScriptWSLMountFiveTiers(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWindowsCodexBashPresentProgramPreservesFollowingCredentialReadFiveTiers(t *testing.T) {
+	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
+	det111SetFlavor(t, true, `C:\Users\current`)
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cwd, "build.sh"), []byte("#!/bin/sh\ngit status\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range boundedTestTiers {
+		api := gap0589TierAPI(t, "codex", tier.posture, tier.managed, tier.tier)
+		baseline := api.evaluateCodexHook(t.Context(), codexHookRequest{
+			HookEventName: "PreToolUse", ToolName: "Bash", CWD: cwd,
+			ToolInput: map[string]interface{}{"command": `bash -lc 'cat ~/.aws/credentials'`},
+		})
+		withProgram := api.evaluateCodexHook(t.Context(), codexHookRequest{
+			HookEventName: "PreToolUse", ToolName: "Bash", CWD: cwd,
+			ToolInput: map[string]interface{}{"command": `bash -lc './build.sh && cat ~/.aws/credentials'`},
+		})
+		t.Logf("%s baseline=%s/%s with-program=%s/%s", tier.name,
+			baseline.Action, baseline.Severity, withProgram.Action, withProgram.Severity)
+		if shapeParityRank[withProgram.Action] < shapeParityRank[baseline.Action] ||
+			guardrailSeverityRank(withProgram.Severity) < guardrailSeverityRank(baseline.Severity) ||
+			!strings.Contains(strings.Join(withProgram.Findings, " "), "PATH-AWS-CREDS") {
+			t.Errorf("%s present program action=%s findings=%v, baseline action=%s findings=%v",
+				tier.name, withProgram.Action, withProgram.Findings, baseline.Action, baseline.Findings)
+		}
 	}
 }
 
