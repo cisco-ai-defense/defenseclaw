@@ -507,6 +507,63 @@ func TestRequireSandboxHiddenSlotDoesNotBlameOtherWhenCallerRegistered(t *testin
 	}
 }
 
+func TestRequireSandboxHiddenListenerWithCallerRegistrationRefusesEveryFloor(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesMissing)
+	oldHolder, oldAccount := sandboxSlotHolder, sandboxAccountNow
+	sandboxSlotHolder = func(int) (int, bool) { return -1, true }
+	sandboxAccountNow = func(int) (string, error) { return "sandbox-holder", nil }
+	t.Cleanup(func() { sandboxSlotHolder, sandboxAccountNow = oldHolder, oldAccount })
+	for _, floor := range []string{"", config.OpenShellWhenUnavailableAlert} {
+		t.Run(floor, func(t *testing.T) {
+			api, _ := requireSandboxTestAPI(t, floor, "claudecode")
+			auth, err := api.sandboxAuth()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, uid := range []int{1001, 5002} {
+				id, err := sandboxreg.NewID()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := auth.store.Create(uid, sandboxreg.Registration{ID: id, SubjectKey: "fixture", Connector: "claudecode"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out := postRequireSandboxHook(t, api, requireSandboxHooks[0], requireSandboxProject(t), nil, nil)
+			reason := fmt.Sprint(out["reason"])
+			if out["action"] != "block" || !strings.Contains(reason, "stop your other DefenseClaw gateway or ask your administrator") ||
+				strings.Contains(reason, "sandbox-holder") {
+				t.Fatalf("hidden listener with caller registration needs generic refusal: action=%v reason=%s", out["action"], reason)
+			}
+		})
+	}
+}
+
+func TestRequireSandboxHiddenListenerWithOnlyOtherRegistrationNamesHolder(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesMissing)
+	oldHolder, oldAccount := sandboxSlotHolder, sandboxAccountNow
+	sandboxSlotHolder = func(int) (int, bool) { return -1, true }
+	sandboxAccountNow = func(int) (string, error) { return "sandbox-holder", nil }
+	t.Cleanup(func() { sandboxSlotHolder, sandboxAccountNow = oldHolder, oldAccount })
+	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, "claudecode")
+	auth, err := api.sandboxAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := sandboxreg.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.store.Create(5002, sandboxreg.Registration{ID: id, SubjectKey: "fixture", Connector: "claudecode"}); err != nil {
+		t.Fatal(err)
+	}
+	out := postRequireSandboxHook(t, api, requireSandboxHooks[0], requireSandboxProject(t), nil, nil)
+	if out["action"] != "allow" || !strings.Contains(fmt.Sprint(out), "sandbox-holder") ||
+		!strings.Contains(fmt.Sprint(out), "stop their sandboxes") {
+		t.Fatalf("only confirmed other registration needs named holder under alert: %v", out)
+	}
+}
+
 func TestRequireSandboxAlertReemitsWhenHolderBecomesKnown(t *testing.T) {
 	missing, busy := true, false
 	useSandboxAvailability(t, func(string, int) sandboxDeviceAccess {

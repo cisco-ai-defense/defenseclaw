@@ -667,15 +667,10 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 					HolderAccount: account, Recovery: recovery,
 					Message: word(sandboxapi.HostRunUnavailable(connectorName, why, sandboxAccountBusyCode, floor.RequestAccess))}
 			}
-			// An unseen listener can be the caller's own. Its active
-			// registration lets the normal required_for decision run.
-			own := false
-			if hidden {
-				own, err = sandboxSlotRegistered(a, uid)
-			}
-			if !own || err != nil {
-				return unattributed()
-			}
+			// A hidden listener cannot be attributed to the caller from a
+			// registration alone. It may be an older or different process,
+			// so the required host run must stay refused in every floor.
+			return unattributed()
 		}
 	}
 	if avail := defaultSandboxAvailability.check(cfg, uid, known, floor); !avail.Available {
