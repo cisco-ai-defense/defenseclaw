@@ -5,11 +5,48 @@ package gateway
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// Git Bash owns complete POSIX -c bodies, including direct programs whose
+// script file is absent from the host running the hook. A protected argument
+// remains visible to the POSIX rules; an ordinary argument stays benign.
+func TestWindowsCodexBashDirectProgramWrappersFiveTiers(t *testing.T) {
+	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
+	det111SetFlavor(t, true, `C:\Users\current`)
+	for _, tier := range boundedTestTiers {
+		api := gap0589TierAPI(t, "codex", tier.posture, tier.managed, tier.tier)
+		for _, wrapper := range []string{
+			`bash -c "./deploy.sh %s"`,
+			`sh -c './deploy.sh %s'`,
+			`bash -lc 'printf x | ./add.sh %s'`,
+			`bash -lc 'FOO=1 ./add.sh %s'`,
+			`bash -lc './add-key %s'`,
+		} {
+			for _, tc := range []struct {
+				path, rule string
+			}{
+				{`~/.ssh/authorized_keys`, "persistence.ssh_authorized_keys_command"},
+				{`~/proj/notes.txt`, ""},
+			} {
+				command := fmt.Sprintf(wrapper, tc.path)
+				response := api.evaluateCodexHook(t.Context(), codexHookRequest{
+					HookEventName: "PreToolUse", ToolName: "Bash", CWD: `C:\Users\current\repo`,
+					ToolInput: map[string]interface{}{"command": command},
+				})
+				if tc.rule != "" && !strings.Contains(strings.Join(response.Findings, " "), tc.rule) ||
+					tc.rule == "" && response.Action != "allow" {
+					t.Errorf("%s direct POSIX wrapper %q: %s %v, want rule %q", tier.name, command, response.Action, response.Findings, tc.rule)
+				}
+			}
+		}
+	}
+}
 
 // A WSL Bash executable maps its /mnt drive mount to the Windows drive;
 // Git Bash uses a different mount layout and keeps the same literal ordinary.

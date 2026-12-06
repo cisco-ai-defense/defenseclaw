@@ -163,7 +163,12 @@ func PowerShellPOSIXSources(facts Facts) []PowerShellPOSIXSource {
 // tilde into a Windows drive path; it remains in the complete POSIX reading.
 func PowerShellPOSIXNeedsWindowsReading(facts Facts) bool {
 	for _, source := range PowerShellPOSIXSources(facts) {
-		if source.PriorWrite || source.Path != "" {
+		// A direct program in a POSIX -c body is already part of the
+		// complete POSIX reading. Its host-side path may be absent even when
+		// the Git Bash call is valid, so that path alone does not select the
+		// partial PowerShell reading. A shell script operand and a preceding
+		// PowerShell write still need the Windows source reading.
+		if source.PriorWrite || source.Path != "" && !source.DirectProgram {
 			return true
 		}
 		if source.BodyKnown && source.WSLCapable && strings.Contains(source.Body, "/mnt/") &&
