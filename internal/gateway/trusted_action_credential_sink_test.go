@@ -1506,3 +1506,113 @@ func TestPatchPureAppendUnpairedArmorIsUnknown(t *testing.T) {
 		})
 	}
 }
+
+func TestPatchSectionsComposePrivateKey(t *testing.T) {
+	key := strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n")
+	lines := strings.Split(key, "\n")
+	if len(lines) < 4 {
+		t.Fatal("private key fixture has no body")
+	}
+	armor := []string{lines[0], "placeholder", lines[len(lines)-1]}
+	add := func(path string) string {
+		var out strings.Builder
+		out.WriteString("*** Add File: " + path + "\n")
+		for _, line := range armor {
+			out.WriteString("+" + line + "\n")
+		}
+		return out.String()
+	}
+	update := func(path, replacement string) string {
+		var out strings.Builder
+		out.WriteString("*** Update File: " + path + "\n@@\n-placeholder\n")
+		for _, line := range strings.Split(replacement, "\n") {
+			out.WriteString("+" + line + "\n")
+		}
+		return out.String()
+	}
+	validBody := strings.Join(lines[1:len(lines)-1], "\n")
+	contextual := "*** Update File: /work/id_rsa\n@@\n heading\n+" + strings.Join(armor, "\n+") + "\n"
+	moved := "*** Update File: /work/source.pem\n*** Move to: /work/id_rsa\n@@\n " + strings.Join(armor, "\n ") + "\n-label=old\n+label=new\n"
+	kept := "*** Update File: /work/id_rsa\n@@\n " + strings.Join(lines, "\n ") + "\n-label=old\n+label=new\n"
+	for _, row := range []struct {
+		name, patch string
+		block       bool
+	}{
+		{"add-update", add("/work/id_rsa") + update("/work/id_rsa", validBody), true},
+		{"update-update", contextual + update("/work/id_rsa", validBody), true},
+		{"move-update", moved + update("/work/id_rsa", validBody), true},
+		{"normalized-path", add("/work/./id_rsa") + update("/work/id_rsa", validBody), true},
+		{"different-file", add("/work/first.pem") + update("/work/second.pem", validBody), false},
+		{"same-file-non-key", add("/work/id_rsa") + update("/work/id_rsa", "still-placeholder"), false},
+		{"delete-clears-prior", add("/work/id_rsa") + "*** Delete File: /work/id_rsa\n" + update("/work/id_rsa", validBody), false},
+		{"existing-key-unrelated", kept + "*** Update File: /work/id_rsa\n@@\n-label=new\n+label=final\n", false},
+	} {
+		for _, connector := range []string{"opencode", "copilot"} {
+			t.Run(row.name+"/"+connector, func(t *testing.T) {
+				patch := "*** Begin Patch\n" + row.patch + "*** End Patch"
+				if _, accepted := readConnectorPatch(patch); !accepted {
+					t.Fatal("test patch is outside pinned grammar")
+				}
+				raw, err := json.Marshal(map[string]string{"patchText": patch})
+				if err != nil {
+					t.Fatal(err)
+				}
+				findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+					Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+					Connector: connector, ActionMode: true, EnforcementCapable: true,
+				})
+				got := credentialDispositionOf(findings)
+				if row.block && got != credBlock {
+					t.Fatalf("composed private key = %s, want block", got)
+				}
+				if !row.block && got == credBlock {
+					t.Fatal("non-credential or different-file patch blocked")
+				}
+				if !row.block {
+					for _, finding := range findings {
+						if finding.RuleID == evaluationLimitRuleID && strings.Contains(finding.Evidence, "private key patch sections") {
+							t.Fatal("settled control entered unknown tier")
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestPatchSectionsAmbiguousReplacementIsUnknown(t *testing.T) {
+	key := strings.TrimSuffix(privatekeyfixture.MustLegacyEncryptedRSAPEM(), "\n")
+	lines := strings.Split(key, "\n")
+	for _, row := range []struct{ name, body string }{
+		{"duplicate-line", "placeholder\nplaceholder"},
+		{"substring-is-not-a-line", "xplaceholdery"},
+	} {
+		for _, connector := range []string{"opencode", "copilot"} {
+			t.Run(row.name+"/"+connector, func(t *testing.T) {
+				patch := "*** Begin Patch\n*** Add File: /work/id_rsa\n+" + lines[0] +
+					"\n+" + strings.ReplaceAll(row.body, "\n", "\n+") + "\n+" + lines[len(lines)-1] +
+					"\n*** Update File: /work/id_rsa\n@@\n-placeholder\n+" +
+					strings.Join(lines[1:len(lines)-1], "\n+") + "\n*** End Patch"
+				raw, err := json.Marshal(map[string]string{"patchText": patch})
+				if err != nil {
+					t.Fatal(err)
+				}
+				findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
+					Input: actionfacts.Input{Tool: "apply_patch", Args: raw}, LegacyText: string(raw),
+					Connector: connector, ActionMode: true, EnforcementCapable: true,
+				})
+				if got := credentialDispositionOf(findings); got == credBlock {
+					t.Fatal("ambiguous replacement was credited as a proven credential write")
+				}
+				unknown := false
+				for _, finding := range findings {
+					unknown = unknown || finding.RuleID == evaluationLimitRuleID &&
+						strings.Contains(finding.Evidence, "private key patch sections cannot be composed")
+				}
+				if !unknown {
+					t.Fatal("ambiguous same-file patch was silently allowed")
+				}
+			})
+		}
+	}
+}

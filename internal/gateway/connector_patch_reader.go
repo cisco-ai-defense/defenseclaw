@@ -58,6 +58,7 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 	end := len(lines) - 1
 	out := []string{"*** Begin Patch"}
 	result := connectorPatchReading{}
+	section := 0
 	for i := 1; i < end; {
 		header := connectorPatchTrim(lines[i])
 		if i == 1 && strings.HasPrefix(header, "*** Environment ID:") &&
@@ -77,6 +78,7 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 		if kind == "" || target == "" {
 			return connectorPatchReading{}, false
 		}
+		section++
 		switch kind {
 		case "add":
 			out = append(out, "*** Add File: "+target)
@@ -95,9 +97,14 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 			for _, line := range added {
 				armor = armor || connectorPatchArmorLine(line)
 			}
-			result.files = append(result.files, codeGuardPatchFile{path: target, content: content, armorHint: armor})
+			result.files = append(result.files, codeGuardPatchFile{
+				path: target, sourcePath: target, section: section, content: content, armorHint: armor,
+			})
 		case "delete":
 			out = append(out, "*** Delete File: "+target)
+			result.files = append(result.files, codeGuardPatchFile{
+				path: target, sourcePath: target, section: section, deleted: true,
+			})
 			i++
 			if i < end && !connectorPatchBoundary(connectorPatchTrim(lines[i])) {
 				return connectorPatchReading{}, false
@@ -105,6 +112,7 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 		case "update":
 			out = append(out, "*** Update File: "+target)
 			i++
+			sourcePath := target
 			moved := false
 			// A leading EOF marker is ignored by the vendor before Move to.
 			for i < end && connectorPatchTrimEnd(lines[i]) == "*** End of File" {
@@ -127,7 +135,7 @@ func readConnectorPatch(text string) (connectorPatchReading, bool) {
 			chunks, populated, afterEOF := 0, false, false
 			chunkArmor, chunkAnchorArmor := false, false
 			flushChunk := func() {
-				result.files = append(result.files, codeGuardPatchFile{path: target, moved: moved,
+				result.files = append(result.files, codeGuardPatchFile{path: target, sourcePath: sourcePath, section: section, moved: moved,
 					oldContent: strings.Join(old, "\n"), content: strings.Join(next, "\n"),
 					armorHint: chunkArmor, anchorArmor: chunkAnchorArmor, existingFile: true})
 				old, next = nil, nil

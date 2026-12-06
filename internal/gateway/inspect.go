@@ -1892,11 +1892,14 @@ func codeGuardScanPatch(rulesDir string, parsed map[string][]json.RawMessage, be
 }
 
 type codeGuardPatchFile struct {
-	path, content, oldContent string
-	moved                     bool
-	armorHint                 bool
-	anchorArmor               bool
-	existingFile              bool
+	path, sourcePath    string
+	content, oldContent string
+	section             int
+	moved               bool
+	deleted             bool
+	armorHint           bool
+	anchorArmor         bool
+	existingFile        bool
 }
 
 // codeGuardPatchFiles reads the files of every apply_patch envelope in text

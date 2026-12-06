@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -160,12 +161,21 @@ func withTrustedConnectorPatchReading(ctx context.Context, request trustedAction
 					"Patch write content unread", "patch grammar is unmodeled", request.EnforcementCapable))
 				continue
 			}
-			for _, file := range reading.files {
-				if trustedActionFixtureTarget(file.path) || file.content == "" ||
-					(!file.armorHint && !trustedPatchValidPrivateKey(file.content)) {
+			for _, section := range trustedPatchComposeSections(reading.files, request.Input.CWD) {
+				file, old, content := section.file, section.old, section.next
+				if file.deleted || trustedActionFixtureTarget(file.path) {
 					continue
 				}
-				if trustedPatchPrivateKeysOnlyPreservedOrRemoved(file.oldContent, file.content) {
+				if section.uncertain {
+					findings = withUnknownFinding(findings, unknownReasonFinding(
+						"Patch write content unread", "private key patch sections cannot be composed", request.EnforcementCapable))
+					continue
+				}
+				if content == "" ||
+					(!file.armorHint && !trustedPatchValidPrivateKey(content)) {
+					continue
+				}
+				if trustedPatchPrivateKeysOnlyPreservedOrRemoved(old, content) {
 					continue
 				}
 				credentialChunks++
@@ -175,10 +185,10 @@ func withTrustedConnectorPatchReading(ctx context.Context, request trustedAction
 					continue
 				}
 				tool := "Edit"
-				fields := map[string]string{"file_path": file.path, "old_string": file.oldContent, "new_string": file.content}
-				if file.moved || file.oldContent == "" {
+				fields := map[string]string{"file_path": file.path, "old_string": old, "new_string": content}
+				if file.moved || old == "" {
 					tool = "Write"
-					fields = map[string]string{"file_path": file.path, "content": file.content}
+					fields = map[string]string{"file_path": file.path, "content": content}
 				}
 				args, err := json.Marshal(fields)
 				if err != nil {
@@ -203,7 +213,7 @@ func withTrustedConnectorPatchReading(ctx context.Context, request trustedAction
 				// outside it, even when the hunk contains only additions.
 				// A complete block in the readable hunk needs no such guess.
 				if !proved && file.existingFile &&
-					(file.anchorArmor || trustedPatchUnmatchedArmor(file.content)) {
+					(file.anchorArmor || trustedPatchUnmatchedArmor(content)) {
 					findings = withUnknownFinding(findings, unknownReasonFinding(
 						"Patch write content unread", "private key armor context is incomplete", request.EnforcementCapable))
 				}
@@ -255,6 +265,136 @@ func trustedPatchUnmatchedArmor(content string) bool {
 	return false
 }
 
+type trustedPatchSectionFile struct {
+	file      codeGuardPatchFile
+	old, next string
+	uncertain bool
+}
+
+type trustedPatchKnownSpan struct {
+	content string
+	armor   bool
+	full    bool
+	known   bool
+}
+
+// The pinned patch tool prepares sections in order. A later section reads an
+// earlier Add or Update result for the same resolved path. Carry only content
+// we can derive from the patch; a failed replacement after key armor is an
+// unknown write, not evidence that the key stayed a placeholder.
+func trustedPatchComposeSections(files []codeGuardPatchFile, cwd string) []trustedPatchSectionFile {
+	if len(files) == 0 {
+		return nil
+	}
+	if len(files) == 1 {
+		file := files[0]
+		return []trustedPatchSectionFile{{file: file, old: file.oldContent, next: file.content}}
+	}
+	resolved := make([]trustedPatchSectionFile, len(files))
+	for i, file := range files {
+		resolved[i] = trustedPatchSectionFile{file: file, old: file.oldContent, next: file.content}
+	}
+	spans := make(map[string]trustedPatchKnownSpan)
+	for i := 0; i < len(resolved); {
+		end := i + 1
+		for end < len(resolved) && resolved[end].file.section == resolved[i].file.section {
+			end++
+		}
+		first := resolved[i].file
+		source := trustedPatchPathKey(first.sourcePath, cwd)
+		target := trustedPatchPathKey(first.path, cwd)
+		if source == target {
+			for j := i; j < end; j++ {
+				resolved[j].file.moved = false
+			}
+		}
+		prior, hadPrior := spans[source]
+		armor := false
+		for j := i; j < end; j++ {
+			armor = armor || resolved[j].file.armorHint
+		}
+		switch {
+		case first.deleted:
+			delete(spans, target)
+		case !first.existingFile:
+			spans[target] = trustedPatchKnownSpan{content: resolved[i].next, armor: armor, full: true, known: true}
+		case hadPrior:
+			content, ok := prior.content, prior.known && end-i <= 16
+			for j := i; ok && j < end; j++ {
+				content, ok = trustedPatchReplaceKnown(content, prior.full, resolved[j].old,
+					resolved[j].next, resolved[j].file.anchorArmor)
+			}
+			if ok {
+				if prior.armor || armor {
+					resolved[end-1].old, resolved[end-1].next = prior.content, content
+				}
+				spans[target] = trustedPatchKnownSpan{content: content, armor: connectorPatchArmorLine(content),
+					full: prior.full, known: true}
+			} else if prior.armor || armor {
+				resolved[end-1].uncertain = true
+				spans[target] = trustedPatchKnownSpan{armor: true}
+			} else {
+				delete(spans, target)
+			}
+		case armor:
+			if end-i == 1 {
+				spans[target] = trustedPatchKnownSpan{content: resolved[i].next, armor: true, known: true}
+			} else {
+				spans[target] = trustedPatchKnownSpan{armor: true}
+			}
+		}
+		if first.moved && source != target {
+			delete(spans, source)
+		}
+		i = end
+	}
+	return resolved
+}
+
+func trustedPatchPathKey(raw, cwd string) string {
+	if raw == "" {
+		return ""
+	}
+	if filepath.IsAbs(cwd) && !filepath.IsAbs(raw) {
+		return filepath.Clean(filepath.Join(cwd, raw))
+	}
+	return filepath.Clean(raw)
+}
+
+func trustedPatchReplaceKnown(prior string, full bool, old, next string, anchorArmor bool) (string, bool) {
+	if old == "" {
+		if !full || anchorArmor {
+			return "", false
+		}
+		if prior == "" {
+			return next, true
+		}
+		return prior + "\n" + next, true
+	}
+	lines, oldLines := strings.Split(prior, "\n"), strings.Split(old, "\n")
+	match, count := -1, 0
+	for at := 0; at+len(oldLines) <= len(lines); at++ {
+		found := true
+		for offset, line := range oldLines {
+			if lines[at+offset] != line {
+				found = false
+				break
+			}
+		}
+		if found {
+			match, count = at, count+1
+		}
+	}
+	if count != 1 {
+		return "", false
+	}
+	result := make([]string, 0, len(lines)-len(oldLines)+strings.Count(next, "\n")+1)
+	result = append(result, lines[:match]...)
+	result = append(result, strings.Split(next, "\n")...)
+	result = append(result, lines[match+len(oldLines):]...)
+	return strings.Join(result, "\n"), true
+}
+
 // An Update may keep one key and add or rotate another in the same hunk.
 // Compare every block, including its multiplicity, before skipping a nested
 // credential write proof. An unmatched armor line still needs the unknown
@@ -296,8 +436,9 @@ func trustedPatchCriticalLiteral(generation *compiledRulePackCategories, text, t
 		return true
 	}
 	if reading, accepted := readConnectorPatch(text); accepted {
-		for _, file := range reading.files {
-			if !trustedActionFixtureTarget(file.path) && critical(file.content) {
+		for _, section := range trustedPatchComposeSections(reading.files, "") {
+			if !section.file.deleted && !trustedActionFixtureTarget(section.file.path) &&
+				(section.uncertain || critical(section.next)) {
 				return true
 			}
 		}
@@ -417,15 +558,19 @@ func trustedActionWritesCredentialRule(input actionfacts.Input, facts actionfact
 			if patch, ok := fields[key].(string); ok {
 				if reading, accepted := readConnectorPatch(patch); accepted {
 					var patches []trustedActionFileText
-					for _, file := range reading.files {
-						if trustedActionFixtureTarget(file.path) {
+					for _, section := range trustedPatchComposeSections(reading.files, input.CWD) {
+						file := section.file
+						if file.deleted || trustedActionFixtureTarget(file.path) {
 							continue
 						}
-						old := file.oldContent
+						if section.uncertain {
+							continue
+						}
+						old := section.old
 						if file.moved {
 							old = ""
 						}
-						patches = append(patches, trustedActionFileText{path: file.path, old: old, next: file.content})
+						patches = append(patches, trustedActionFileText{path: file.path, old: old, next: section.next})
 					}
 					if trustedActionSequentialCredentialWrite(patches, generation, ruleID, input.Tool) {
 						return true
