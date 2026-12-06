@@ -178,6 +178,15 @@ func (r *Runtime) startPreparedBox(ctx context.Context, rec *record) error {
 	if !reserved {
 		return errors.New("box scope: name must be reserved before preparing launch")
 	}
+	if r.scopeStarter == nil {
+		read := r.appArmorRead
+		if read == nil {
+			read = os.ReadFile
+		}
+		if _, err := install.ReadAppArmorUserNSState(read); err != nil {
+			return errors.New("box scope: AppArmor user namespace restriction cannot be read safely")
+		}
+	}
 	binary, config, err := r.preparedBoxPaths(rec)
 	if err != nil {
 		return err

@@ -11,11 +11,31 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 )
+
+func TestBoxLaunchRefusesUnknownAppArmorStateBeforePaths(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		read func(string) ([]byte, error)
+	}{
+		{name: "malformed", read: func(string) ([]byte, error) { return []byte("unknown\n"), nil }},
+		{name: "unreadable", read: func(string) ([]byte, error) { return nil, os.ErrPermission }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := testRecord("alpha", "bx-000000000019")
+			r := &Runtime{runtimeCore: runtimeCore{records: map[string]*record{rec.Name: rec}}, appArmorRead: tc.read}
+			err := r.startPreparedBox(t.Context(), rec)
+			if err == nil || !strings.Contains(err.Error(), "AppArmor user namespace restriction cannot be read safely") {
+				t.Fatalf("launch did not refuse the unknown state before reading launch paths: %v", err)
+			}
+		})
+	}
+}
 
 func TestBoxScopeCommandRequiresCleanChildEnvironment(t *testing.T) {
 	id := "bx-000000000016"

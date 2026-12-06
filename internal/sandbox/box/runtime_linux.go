@@ -19,6 +19,9 @@ type Runtime struct {
 	// Nil uses the production pin verifier and delegated scope starter.
 	boxPinVerifier func(string, string, string, string) error
 	scopeStarter   func(context.Context, string, string, []string) (string, <-chan error, error)
+	// Nil reads the host kernel control. Tests inject a reader to prove a
+	// malformed or unreadable AppArmor state refuses before any launch path.
+	appArmorRead func(string) ([]byte, error)
 	// renderLaunch is the integration seam for the host-validated workspace,
 	// hook artifacts and compiler. A missing renderer refuses before reserve.
 	renderLaunch func(context.Context, *config.Config, sandboxapi.CreateRequest, createAdmission, boxLayout) (compile.Rendered, error)

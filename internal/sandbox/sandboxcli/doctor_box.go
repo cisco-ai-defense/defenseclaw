@@ -27,6 +27,7 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/install"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
@@ -133,13 +134,13 @@ func boxNamespaceChecks(read func(string) ([]byte, error)) []openshell.Check {
 		checks = append(checks, openshell.Check{ID: "box-unprivileged-userns", Title: "Unprivileged user namespaces", Status: openshell.StatusPass,
 			Detail: "unprivileged user namespaces are enabled"})
 	}
-	restricted, err := parse("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
-	if !errors.Is(err, os.ErrNotExist) {
+	restricted, err := install.ReadAppArmorUserNSState(read)
+	if restricted != install.AppArmorUserNSAbsent || err != nil {
 		switch {
-		case err != nil || restricted != 0 && restricted != 1:
+		case err != nil:
 			checks = append(checks, openshell.Check{ID: "box-apparmor", Title: "AppArmor user namespace restriction", Status: openshell.StatusFail,
 				Detail: "the AppArmor user namespace restriction cannot be read safely; do not launch Box until this is resolved"})
-		case restricted == 1:
+		case restricted == install.AppArmorUserNSOn:
 			checks = append(checks, openshell.Check{ID: "box-apparmor", Title: "AppArmor user namespace restriction", Status: openshell.StatusWarn,
 				Detail: "Ubuntu 24.04 may require an AppArmor profile bound to a root-owned copy of the Box trampoline with userns permission; this grants the launcher that permission while keeping the host-wide restriction on; DefenseClaw does not apply it"})
 		}
