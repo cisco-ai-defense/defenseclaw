@@ -48,13 +48,7 @@ func TestBoxDowngradeStateChecksDefaultAndCustomRoots(t *testing.T) {
 	if names, unknown := DowngradeState(store.dataDir, custom); len(names) != 0 || unknown {
 		t.Fatalf("empty custom state = %v, %v", names, unknown)
 	}
-	defaultRoot := filepath.Join(store.dataDir, "sandbox", "box")
-	if err := os.Mkdir(defaultRoot, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := safefile.ProtectDirectory(defaultRoot); err != nil {
-		t.Fatal(err)
-	}
+	defaultRoot := testenv.PrivateDir(t, filepath.Join(store.dataDir, "sandbox", "box"))
 	if err := os.Mkdir(filepath.Join(defaultRoot, "bx-000000000004"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -65,12 +59,7 @@ func TestBoxDowngradeStateChecksDefaultAndCustomRoots(t *testing.T) {
 
 func TestBoxDowngradeStateHoldsUnrecognizedRecordEntry(t *testing.T) {
 	store := testRecordStore(t)
-	if err := os.Mkdir(store.dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := safefile.ProtectDirectory(store.dir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.PrivateDir(t, store.dir)
 	if err := os.WriteFile(filepath.Join(store.dir, "unfinished"), []byte("pending"), 0o600); err != nil {
 		t.Fatal(err)
 	}
