@@ -50,6 +50,13 @@ var claudeCodePin = binaryPin{
 		"@anthropic-ai/claude-code-linux-arm64@2.1.311 and -linux-x64@2.1.311",
 }
 
+// ClaudeCodeStagedBinary is the reviewed native binary for this Linux
+// architecture. An offline image build accepts only these exact bytes.
+func ClaudeCodeStagedBinary(arch string) (version, digest string, ok bool) {
+	bin, ok := claudeCodePin.Binaries[arch]
+	return claudeCodePin.Version, bin.SHA256, ok
+}
+
 // ClaudeCode is the Claude Code harness.
 var ClaudeCode = register(&Spec{
 	Name:           "claudecode",

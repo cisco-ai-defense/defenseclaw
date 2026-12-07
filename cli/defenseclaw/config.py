@@ -2214,6 +2214,10 @@ class SandboxEgressConfig:
 @dataclass
 class OpenShellImageConfig:
     base: str = ""
+    supervisor: str = ""
+    sandbox_runtime: str = ""
+    pull_policy: str = ""
+    registry_prefix: str = ""
     harness_versions: dict[str, str] = field(default_factory=dict)
 
 
@@ -9376,6 +9380,10 @@ def _merge_sandbox(raw: dict[str, Any] | None, data_dir: str = "") -> SandboxCon
             keep_headless=_coerce_bool(backend.get("keep_headless", False)),
             image=OpenShellImageConfig(
                 base=_openshell_str(image.get("base")),
+                supervisor=_openshell_str(image.get("supervisor")),
+                sandbox_runtime=_openshell_str(image.get("sandbox_runtime")),
+                pull_policy=_openshell_str(image.get("pull_policy")),
+                registry_prefix=_openshell_str(image.get("registry_prefix")),
                 harness_versions={str(k): str(v) for k, v in harness_versions.items() if v is not None},
             ),
             upstream_telemetry=_coerce_bool(backend.get("upstream_telemetry", False)),

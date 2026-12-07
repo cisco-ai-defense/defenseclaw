@@ -231,6 +231,7 @@ skill-scanner
 slashes
 splunk
 stage
+stage-images
 stop-sandboxes
 suggest
 sync

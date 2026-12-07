@@ -163,6 +163,7 @@ type record struct {
 
 	CredentialProfile string `json:"credential_profile,omitempty"`
 	BedrockRegion     string `json:"bedrock_region,omitempty"`
+	HostMintedBedrock bool   `json:"host_minted_bedrock,omitempty"`
 	// LLMDigest is the credentialDigest of the model credential DefenseClaw
 	// last gave the sandbox's model provider, never the value: OpenShell
 	// does not return a provider's values, so a start compares the caller's

@@ -289,7 +289,7 @@ def _select_agent_executable(data_dir: str, connector: str) -> SetupAgentSelecti
     if connector == "opencode" and os.name == "nt":
         rejection = (
             "no official V2 SST WinGet or @opencode/cli native image was found or trusted "
-            "for this user; install V2 with 'npm install -g @opencode/cli@2'"
+            "for this user; install V2 with 'npm install -g @opencode/cli@2.2'"
         )
     else:
         rejection = "no installed executable was found in a built-in or operator-approved trusted prefix"

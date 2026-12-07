@@ -598,8 +598,7 @@ func TestSetupNeedsTheUpgradeOnAReleaseThatRunsNoSandbox(t *testing.T) {
 func TestSetupOffersTheUpgrade(t *testing.T) {
 	const later = "→ upgrade OpenShell to " + openshell.InstallerVersion + " in place: defenseclaw sandbox setup --install\n"
 	const names = "(dc-claude-theirs-a, dc-claude-theirs-b)"
-	question := "Upgrade OpenShell 0.1.1 to " + openshell.InstallerVersion + " in place with NVIDIA's installer? (OpenShell 0.1.1 runs no DefenseClaw sandbox; sudo; sha256 verified; pulls OpenShell's " +
-		openshell.InstallerVersion + " supervisor images from ghcr.io; restarts the gateway: it drops the connections of the 2 sandboxes running on it " + names + "; " + openShellUpgradeOneWay + ") [Y/n]"
+	question := "Upgrade OpenShell 0.1.1 to " + openshell.InstallerVersion + " in place with NVIDIA's installer? (OpenShell 0.1.1 runs no DefenseClaw sandbox; sudo; sha256 verified; checks the target release's runtime images with the configured image pull policy; restarts the gateway: it drops the connections of the 2 sandboxes running on it " + names + "; " + openShellUpgradeOneWay + ") [Y/n]"
 	flag := SetupOptions{NonInteractive: true, InstallOpenShell: true}
 	for _, tc := range []struct {
 		name     string
@@ -1743,7 +1742,7 @@ func TestSetupCredentialFollowsOpenShellLLM(t *testing.T) {
 		not       []string
 	}{
 		{"provider without its key", "bedrock", map[string]string{"ANTHROPIC_API_KEY": "k"}, claude,
-			"model credential none found: runs are refused until you set AWS_BEARER_TOKEN_BEDROCK (sandbox.llm bedrock; `--llm auto` overrides it for one run)",
+			"model credential none found: runs are refused until you configure AWS credentials on this host (AWS_PROFILE or the default credential chain) (sandbox.llm bedrock; `--llm auto` overrides it for one run)",
 			[]string{"log in inside the sandbox", "ANTHROPIC_API_KEY"}},
 		{"claude-oauth without its token", "claude-oauth", map[string]string{"ANTHROPIC_API_KEY": "k"}, claude,
 			"model credential none found: runs are refused until you set CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token` (sandbox.llm claude-oauth;",

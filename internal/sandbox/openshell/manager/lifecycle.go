@@ -88,7 +88,7 @@ func (m *Manager) Status(ctx context.Context) (*sandboxapi.Status, error) {
 	st := &sandboxapi.Status{
 		Enabled: cfg.Sandbox.Enabled, IngressAddr: m.opts.IngressAddr, EgressAddr: m.opts.EgressAddr,
 		IngressPort: m.opts.IngressPort, EgressPort: m.opts.EgressPort,
-		ImageBase: cfg.Sandbox.OpenShell.Image.Base, HarnessVersions: maps.Clone(cfg.Sandbox.OpenShell.Image.HarnessVersions),
+		ImageBase: cfg.Sandbox.OpenShell.Image.ResolveRef(cfg.Sandbox.OpenShell.Image.Base, openshell.DefaultBaseImage), HarnessVersions: maps.Clone(cfg.Sandbox.OpenShell.Image.HarnessVersions),
 	}
 	gw, err := m.gateway(ctx)
 	if err == nil && m.now().Sub(time.Unix(0, m.gwCheckedAt.Load())) >= driverRecheck {
@@ -314,6 +314,9 @@ func (m *Manager) refreshModelCredential(ctx context.Context, gw *Gateway, rec r
 	p, err := gw.Client.GetProvider(ctx, pname)
 	switch {
 	case openshell.IsNotFound(err):
+		if llm.HostMintedBedrock {
+			return "", sandboxapi.Errorf(sandboxapi.CodeConflict, "model provider for sandbox %s is absent; delete it and run a new sandbox", rec.Name)
+		}
 		return rec.LLMDigest, nil
 	case err != nil:
 		return "", upstream("get provider "+pname, err)
@@ -324,6 +327,9 @@ func (m *Manager) refreshModelCredential(ctx context.Context, gw *Gateway, rec r
 	profile, err := gw.Client.GetProfile(ctx, p.Type)
 	switch {
 	case openshell.IsNotFound(err):
+		if llm.HostMintedBedrock {
+			return "", sandboxapi.Errorf(sandboxapi.CodeConflict, "model profile for sandbox %s is absent; delete it and run a new sandbox", rec.Name)
+		}
 		// Nothing says which variables the provider delivers: it keeps its key.
 		m.logf("sandbox %s: provider profile %s is gone; the model credential is not renewed", rec.Name, p.Type)
 		return rec.LLMDigest, nil
@@ -766,6 +772,42 @@ func (m *Manager) Start(ctx context.Context, name string, req sandboxapi.StartRe
 	defer unlock()
 	if err := m.refuseRetained(b); err != nil {
 		return nil, err
+	}
+	if req.RefreshOnly {
+		if req.NoSnapshot || req.NewSnapshot || req.EndVM || req.LLM == nil {
+			return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "refresh only accepts a model credential")
+		}
+		gw, err := m.driverGateway(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if err := m.checkSandbox(ctx, gw, b); err != nil {
+			return nil, err
+		}
+		m.mu.Lock()
+		rec, phase := b.rec, b.sb.Status.Phase
+		m.mu.Unlock()
+		if phase != openshell.PhaseReady || !rec.HostMintedBedrock {
+			return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "sandbox %s is not a running host-minted Bedrock sandbox", name)
+		}
+		if req.LLM.Profile != rec.CredentialProfile || !req.LLM.HostMintedBedrock || len(req.LLM.Credentials) == 0 {
+			return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "refresh-only needs a new credential for the sandbox's Bedrock profile")
+		}
+		digest, err := m.refreshModelCredential(ctx, gw, rec, req.LLM)
+		if err != nil {
+			return nil, err
+		}
+		if digest != rec.LLMDigest {
+			m.mu.Lock()
+			b.rec.LLMDigest = digest
+			b.hooks.forgetModelRejection()
+			m.mu.Unlock()
+			if err := m.saveRecord(b); err != nil {
+				return nil, sandboxapi.Errorf(sandboxapi.CodeInternal, "save sandbox state: %v", err)
+			}
+		}
+		v := m.viewOf(b)
+		return &v, nil
 	}
 	if err := m.start(ctx, b, req); err != nil {
 		return nil, err

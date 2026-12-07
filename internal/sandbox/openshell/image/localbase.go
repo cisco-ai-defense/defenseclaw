@@ -31,8 +31,8 @@ import (
 const BaseAliasRepository = "defenseclaw/sandbox-base"
 
 // localBase returns the build context files for c and, when Docker already
-// holds c's base image, that image's facts. The base must be named by
-// digest, and the digest must be the image's ID or one of its repo digests.
+// holds c's base image, that image's facts. The base must be a digest-pinned
+// ref or local image ID, and its digest must be the image's ID or one of its repo digests.
 // The Dockerfile's FROM then names a local alias tagged from the image ID,
 // so the build runs on exactly that image without a registry. BuildKit
 // resolves FROM name@sha256:... in the registry even with --pull=false, so
@@ -44,8 +44,11 @@ const BaseAliasRepository = "defenseclaw/sandbox-base"
 // name the build reads the same image under changes.
 func (b *Builder) localBase(ctx context.Context, c *Context) ([]ContextFile, imageFacts, bool, error) {
 	ref := c.Spec.BaseImage
-	_, digest, ok := strings.Cut(ref, "@")
-	if !ok || !imageIDRE.MatchString(digest) {
+	digest := ref
+	if _, namedDigest, ok := strings.Cut(ref, "@"); ok {
+		digest = namedDigest
+	}
+	if !imageIDRE.MatchString(digest) {
 		return c.Files, imageFacts{}, false, nil
 	}
 	facts, err := inspectImage(ctx, b.Docker, ref)
@@ -65,10 +68,16 @@ func (b *Builder) localBase(ctx context.Context, c *Context) ([]ContextFile, ima
 		return nil, imageFacts{}, false, fmt.Errorf("openshell image: name the local base image %s: %w", ref, err)
 	}
 	files := slices.Clone(c.Files)
-	// A MicroVM image can also start with a pinned resolver-tool stage.
-	// The final base stage is the last matching FROM line.
-	index := bytes.LastIndex(files[0].Data, from)
-	files[0].Data = slices.Concat(files[0].Data[:index], []byte("FROM "+alias+"\n"), files[0].Data[index+len(from):])
+	// A MicroVM image also starts with a resolver-tool stage from the same
+	// base. Every stage must use the local alias when the registry is offline.
+	files[0].Data = bytes.ReplaceAll(files[0].Data, from, []byte("FROM "+alias+"\n"))
+	// The resolver-tool stage has an AS suffix and is written from the
+	// community base even when an administrator chooses another base.
+	// Offline, compile it on the same selected local image as the final stage.
+	if microVMResolverToolBase(c.Spec) == ref {
+		resolver := []byte("FROM " + ref + " AS dc-localhost-tool\n")
+		files[0].Data = bytes.ReplaceAll(files[0].Data, resolver, []byte("FROM "+alias+" AS dc-localhost-tool\n"))
+	}
 	return files, facts, true, nil
 }
 

@@ -25,11 +25,11 @@ func RequireOpenCodeV2(name, rawVersion string) error {
 		return nil
 	}
 	if gitBuildVersionRE.MatchString(rawVersion) {
-		return fmt.Errorf("%w; the detected git build has no release version. Install @opencode/cli@2, rerun defenseclaw setup opencode, and restart OpenCode", ErrOpenCodeV2Required)
+		return fmt.Errorf("%w; the detected git build has no release version. Install @opencode/cli@2.2, rerun defenseclaw setup opencode, and restart OpenCode", ErrOpenCodeV2Required)
 	}
 	version := NormalizeAgentVersion("opencode", rawVersion)
 	if version != "" && versionTuple(version)[0] != 2 {
-		return fmt.Errorf("%w; detected %s. Install @opencode/cli@2, rerun defenseclaw setup opencode, and restart OpenCode", ErrOpenCodeV2Required, version)
+		return fmt.Errorf("%w; detected %s. Install @opencode/cli@2.2, rerun defenseclaw setup opencode, and restart OpenCode", ErrOpenCodeV2Required, version)
 	}
 	return nil
 }

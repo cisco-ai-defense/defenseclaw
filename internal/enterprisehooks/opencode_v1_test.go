@@ -54,7 +54,7 @@ func TestOpenCodeV1EntriesGetTheirCodeAndRemedy(t *testing.T) {
 			t.Fatalf("%s: OpenCode V1 entry not classified: %v", user, codes)
 		}
 		for _, want := range []string{"is not protected: it is OpenCode V1 (opencode-ai)", "OpenCode is NOT protected until OpenCode V2 (@opencode/cli 2.x) is installed",
-			"npm uninstall -g opencode-ai", "npm install -g @opencode/cli@2", "opencode service restart"} {
+			"npm uninstall -g opencode-ai", "npm install -g @opencode/cli@2.2", "opencode service restart"} {
 			if !strings.Contains(message, want) {
 				t.Fatalf("%s: message %q lacks %q", user, message, want)
 			}
@@ -112,7 +112,7 @@ func TestCollapseSharedOpenCodeV1(t *testing.T) {
 		t.Fatalf("want one line for the 5 accounts, got %+v", lines)
 	}
 	message := lines[0].Message()
-	for _, want := range []string{"opencode 1.18.34 at " + machine, "machine-wide copy", "5 users", "the root-only /etc/defenseclaw/hook-guardian/unprotected-agents.json names them", "npm install -g @opencode/cli@2", "opencode service restart"} {
+	for _, want := range []string{"opencode 1.18.34 at " + machine, "machine-wide copy", "5 users", "the root-only /etc/defenseclaw/hook-guardian/unprotected-agents.json names them", "npm install -g @opencode/cli@2.2", "opencode service restart"} {
 		if !strings.Contains(message, want) {
 			t.Fatalf("combined line %q lacks %q", message, want)
 		}

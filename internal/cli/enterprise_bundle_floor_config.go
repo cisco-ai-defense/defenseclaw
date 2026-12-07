@@ -41,6 +41,10 @@ var newerConfigKeys = []struct {
 	since [3]int
 }{
 	{"openshell.trusted_ca_bundle", [3]int{1, 0, 3}},
+	{"openshell.image.pull_policy", [3]int{1, 0, 12}},
+	{"openshell.image.registry_prefix", [3]int{1, 0, 12}},
+	{"openshell.image.sandbox_runtime", [3]int{1, 0, 12}},
+	{"openshell.image.supervisor", [3]int{1, 0, 12}},
 	{"guardrail.internal_domains", [3]int{1, 0, 6}},
 	{"guardrail.chains", [3]int{1, 0, 6}},
 	{"connectors", [3]int{1, 0, 6}},
@@ -177,6 +181,22 @@ func newerConfigDowngradeRefusal(env *enterpriseunix.Env, version string) error 
 			"Fix or restore the managed config (%s ensure --config <file>), then install the older package again", err, version, gateway)
 	}
 	set := setConfigKeys(doc, lacking)
+	// Older releases know openshell.image.base, but their parser accepts
+	// only name@sha256: references. A bare local image ID is a 1.0.12
+	// value, so it needs the same pre-install refusal as a new key.
+	if !known || releaseBefore(target, [3]int{1, 0, 12}) {
+		if root, ok := doc.(map[string]any); ok {
+			if shell, ok := root["openshell"].(map[string]any); ok {
+				if images, ok := shell["image"].(map[string]any); ok {
+					if base, ok := images["base"].(string); ok && strings.HasPrefix(base, "sha256:") {
+						set = append(set, "openshell.image.base")
+					}
+				}
+			}
+		}
+	}
+	slices.Sort(set)
+	set = slices.Compact(set)
 	if len(set) == 0 {
 		return nil
 	}

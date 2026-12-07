@@ -435,6 +435,10 @@ type OperationalSettings struct {
 // ImageSettings mirrors sandbox.openshell.image.
 type ImageSettings struct {
 	Base            string            `json:"base,omitempty"`
+	Supervisor      string            `json:"supervisor,omitempty"`
+	SandboxRuntime  string            `json:"sandbox_runtime,omitempty"`
+	PullPolicy      string            `json:"pull_policy,omitempty"`
+	RegistryPrefix  string            `json:"registry_prefix,omitempty"`
 	HarnessVersions map[string]string `json:"harness_versions,omitempty"`
 }
 

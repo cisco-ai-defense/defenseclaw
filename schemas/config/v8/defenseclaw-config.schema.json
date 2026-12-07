@@ -1306,6 +1306,19 @@
         "base": {
           "$ref": "#/$defs/boundedString"
         },
+        "supervisor": {
+          "$ref": "#/$defs/boundedString"
+        },
+        "sandbox_runtime": {
+          "$ref": "#/$defs/boundedString"
+        },
+        "pull_policy": {
+          "type": "string",
+          "enum": ["", "if_not_present", "never"]
+        },
+        "registry_prefix": {
+          "$ref": "#/$defs/boundedString"
+        },
         "harness_versions": {
           "type": "object",
           "maxProperties": 64,
@@ -7115,7 +7128,7 @@
           "type": "object",
           "additionalProperties": false,
           "x-defenseclaw-removed-in": 10,
-          "description": "How the lifecycle provides and pins OpenShell for managed sandboxes (standalone profile). DefenseClaw never ships OpenShell.",
+          "description": "How the lifecycle provides and pins OpenShell for managed sandboxes (standalone profile). The standalone rpm and pkg packages do not include OpenShell.",
           "properties": {
             "install": {
               "type": "string",

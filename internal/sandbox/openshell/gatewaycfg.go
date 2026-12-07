@@ -528,7 +528,20 @@ type GatewayConfigState struct {
 type dockerRuntime struct {
 	// SupervisorImage is supervisor_image, SandboxRuntimeImage
 	// sandbox_runtime_image and SupervisorBin supervisor_bin.
-	SupervisorImage, SandboxRuntimeImage, SupervisorBin string
+	DefaultImage, SupervisorImage, SandboxRuntimeImage, SupervisorBin, ImagePullPolicy string
+}
+
+// DockerImageSettings are the image inputs the Docker gateway actually reads.
+type DockerImageSettings struct {
+	DefaultImage, SupervisorImage, SandboxRuntimeImage, SupervisorBin, ImagePullPolicy string
+}
+
+func (s *GatewayConfigState) DockerImageSettings() DockerImageSettings {
+	if s == nil {
+		return DockerImageSettings{}
+	}
+	return DockerImageSettings{DefaultImage: s.docker.DefaultImage, SupervisorImage: s.docker.SupervisorImage,
+		SandboxRuntimeImage: s.docker.SandboxRuntimeImage, SupervisorBin: s.docker.SupervisorBin, ImagePullPolicy: s.docker.ImagePullPolicy}
 }
 
 // Driver is the compute driver the configuration selects, and false when
@@ -701,7 +714,9 @@ func (g *GatewayConfigurator) Read() (*GatewayConfigState, error) {
 							Enabled *bool `toml:"enabled"`
 						} `toml:"resource_admission"`
 						SupervisorImage     string `toml:"supervisor_image"`
+						DefaultImage        string `toml:"default_image"`
 						SandboxRuntimeImage string `toml:"sandbox_runtime_image"`
+						ImagePullPolicy     string `toml:"image_pull_policy"`
 						SupervisorBin       string `toml:"supervisor_bin"`
 						SandboxLabel        string `toml:"sandbox_label"`
 					} `toml:"docker"`
@@ -727,7 +742,7 @@ func (g *GatewayConfigurator) Read() (*GatewayConfigState, error) {
 		if d.ResourceAdmission.Enabled != nil {
 			st.BindMounts.ResourceAdmission = *d.ResourceAdmission.Enabled
 		}
-		st.docker = dockerRuntime{SupervisorImage: d.SupervisorImage, SandboxRuntimeImage: d.SandboxRuntimeImage, SupervisorBin: d.SupervisorBin}
+		st.docker = dockerRuntime{DefaultImage: d.DefaultImage, SupervisorImage: d.SupervisorImage, SandboxRuntimeImage: d.SandboxRuntimeImage, SupervisorBin: d.SupervisorBin, ImagePullPolicy: d.ImagePullPolicy}
 		st.DockerNamespace = strings.TrimSpace(d.SandboxLabel)
 		st.VM = VMConfig(doc.OpenShell.Drivers.VM)
 	}
@@ -797,6 +812,8 @@ type GatewayChanges struct {
 	// The gateway lists only its namespace's sandboxes, so it is set only
 	// on a gateway without sandboxes in the namespace it leaves.
 	DockerNamespace string
+	// DockerImages writes explicitly configured local Docker image inputs.
+	DockerImages *DockerImageSettings
 }
 
 // tomlSettings are the gateway.toml assignments the changes make. Where
@@ -814,6 +831,22 @@ func (ch GatewayChanges) tomlSettings() ([]tomlSetting, error) {
 			return nil, fmt.Errorf("openshell: %q is not a docker sandbox namespace (lowercase letters, digits, '.', '_' and '-')", ns)
 		}
 		out = append(out, tomlSetting{Table: dockerDriverTable, Key: "sandbox_label", Value: ns})
+	}
+	if im := ch.DockerImages; im != nil {
+		if im.ImagePullPolicy != "" && im.ImagePullPolicy != "if_not_present" && im.ImagePullPolicy != "never" {
+			return nil, fmt.Errorf("openshell: image_pull_policy %q is unsafe for local sandbox overlays", im.ImagePullPolicy)
+		}
+		for _, setting := range []tomlSetting{
+			{Table: dockerDriverTable, Key: "default_image", Value: im.DefaultImage},
+			{Table: dockerDriverTable, Key: "supervisor_image", Value: im.SupervisorImage},
+			{Table: dockerDriverTable, Key: "sandbox_runtime_image", Value: im.SandboxRuntimeImage},
+			{Table: dockerDriverTable, Key: "image_pull_policy", Value: im.ImagePullPolicy},
+		} {
+			if setting.Value == "" {
+				setting.Delete = true
+			}
+			out = append(out, setting)
+		}
 	}
 	if id := ch.VMIdentity; id != nil {
 		if id.UID <= 0 || id.GID <= 0 {
@@ -1334,10 +1367,10 @@ func (g *GatewayConfigurator) Apply(ctx context.Context, plan *GatewayPlan) (*Ga
 	return res, nil
 }
 
-// Write writes the plan of a gateway that no gateway service runs
-// (GatewayPlan.Manual): its operator restarts it on the files, so Write
-// neither flushes nor restarts anything, and leaves no pending-restart
-// mark, which only a restart of DefenseClaw's would clear. It checks what
+// Write writes without restarting. A gateway that no service runs
+// (GatewayPlan.Manual) relies on its operator to restart it. An installer
+// may also use Write under the lifecycle lock before its own restart.
+// Write leaves no pending-restart mark, which that restart clears. It checks what
 // Apply checks before it writes, bind mounts against the gateway that
 // answers, and restores the previous files when a write fails.
 func (g *GatewayConfigurator) Write(ctx context.Context, plan *GatewayPlan) (*GatewayApplyResult, error) {

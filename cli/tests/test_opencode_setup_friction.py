@@ -258,10 +258,10 @@ def test_v2_hint_names_the_v1_removal_npm_needs(version, removes_v1):
     from defenseclaw.commands.cmd_setup import _connector_contract_upgrade_guidance
 
     guidance = _connector_contract_upgrade_guidance("opencode", "OpenCode", version)
-    assert "npm install -g @opencode/cli@2" in guidance
+    assert "npm install -g @opencode/cli@2.2" in guidance
     assert ("npm uninstall -g opencode-ai" in guidance) is removes_v1
     if removes_v1:
-        assert guidance.index("npm uninstall -g opencode-ai") < guidance.index("npm install -g @opencode/cli@2")
+        assert guidance.index("npm uninstall -g opencode-ai") < guidance.index("npm install -g @opencode/cli@2.2")
 
 
 # ---------------------------------------------------------------- init --api-port / --proxy-port

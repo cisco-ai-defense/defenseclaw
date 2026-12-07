@@ -65,7 +65,7 @@ def test_setup_refuses_opencode_v1_before_it_asks_anything(monkeypatch, version,
             cmd_setup._setup_observability_alias(app, connector="opencode", yes=False, restart=False, with_local_stack=False)
         assert asked == []
         assert errors and errors[0].startswith(f"OpenCode V2 is required; detected {version}.")
-        assert "--prefix ~/.npm-global @opencode/cli@2" in errors[0]
+        assert "--prefix ~/.npm-global @opencode/cli@2.2" in errors[0]
     else:
         # Not refused here: the run goes on to its questions (declined, so nothing is written).
         cmd_setup._setup_observability_alias(app, connector="opencode", yes=False, restart=False, with_local_stack=False)

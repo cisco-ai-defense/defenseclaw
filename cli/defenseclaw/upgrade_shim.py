@@ -94,6 +94,11 @@ _VERSION = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 # migrate puts it back only on that item (rel-1-0-10:GAP-0644).
 NEWER_CONFIG_KEYS = (
     ("openshell.trusted_ca_bundle", (1, 0, 3)),
+    # These image settings first ship in 1.0.12. Older releases cannot parse them.
+    ("openshell.image.pull_policy", (1, 0, 12)),
+    ("openshell.image.registry_prefix", (1, 0, 12)),
+    ("openshell.image.sandbox_runtime", (1, 0, 12)),
+    ("openshell.image.supervisor", (1, 0, 12)),
     # The sandbox vault block (openshell.vault, with auto_capture) is new in 1.0.11.
     ("openshell.vault", (1, 0, 11)),
     ("guardrail.internal_domains", (1, 0, 6)),
@@ -1141,6 +1146,12 @@ def _set_aside_newer_keys(version: str) -> None:
         raise
     except Exception:  # noqa: BLE001 - no config or one that does not parse: the installer's check names it
         return
+    base = config_value(raw, "openshell.image.base")
+    if target < (1, 0, 12) and isinstance(base, str) and base.startswith("sha256:"):
+        raise ShimError(
+            f"DefenseClaw {version} cannot use the bare local image ID in openshell.image.base. "
+            "Set a name@sha256: image reference or remove this setting before downgrading."
+        )
     found: dict[str, object] = {}
     items: dict[str, object] = {}
 
