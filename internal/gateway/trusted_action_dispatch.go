@@ -453,11 +453,6 @@ type trustedActionRequest struct {
 	// reading it had before the Windows dialect, and what that reading
 	// proves is kept (posixReadingTwinRequest, rel-1-0-10:GAP-0850).
 	posixReadingTwin bool
-	// grammarPlacementTwin is a Windows hook call that only the grammar rule
-	// placed in PowerShell (selectWindowsShellDialectPlacement): it is also
-	// judged in the reading it had without that rule, and what that reading
-	// proves by a rule is kept (grammarPlacementTwinRequest).
-	grammarPlacementTwin bool
 	// launcherDepth is the number of shell launchers whose body this request
 	// reads (launcherBodyTwinRequest), bounded by maxLauncherBodyDepth.
 	launcherDepth int
@@ -728,41 +723,6 @@ func dispatchTrustedActionOnceIn(
 		}()
 	}
 	request.posixReadingTwin = false
-	// A call only the grammar rule placed in PowerShell is judged in the
-	// reading it had before that rule as well, and the rule proofs of that
-	// reading are kept (grammarPlacementTwinRequest).
-	if twin, ok := grammarPlacementTwinRequest(request); ok {
-		defer func() {
-			twinFindings := dispatchTrustedAction(parent, twin)
-			findings = withTwinDetections(withTwinAlerts(withTwinRuleProofs(findings, twinFindings), twinFindings), twinFindings)
-		}()
-	}
-	request.grammarPlacementTwin = false
-	// A shell fed its program on standard input, or Windows PowerShell given
-	// its command as a plain argument, on a Windows host is marked unmodeled
-	// (windowsStdinProgramMarked, windowsPositionalCommandMarked): an alert,
-	// never a block. A complete literal POSIX child source is also read as a
-	// separate call, while the uncertain native pipe keeps its marker.
-	stdinMarked := windowsStdinProgramMarked(request)
-	if stdinMarked && request.Input.DialectHint == actionfacts.DialectPowerShell {
-		if command, known := trustedBashCommandInput(request.Input); known {
-			if rewritten, proved := actionfacts.ProvedLiteralPOSIXStdinProgram(command); proved {
-				child := bashReadingRequest(request, command, rewritten)
-				child.Input.Tool = "Bash"
-				child.Input.DialectHint = actionfacts.DialectPOSIX
-				child.readingTwin = true
-				defer func() {
-					findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, child))
-				}()
-			}
-		}
-	}
-	positionalMarked := windowsPositionalCommandMarked(request)
-	if stdinMarked || positionalMarked {
-		defer func() {
-			findings = withTwinAlerts(findings, trustedActionUnresolvedBodyFindings(request.EnforcementCapable))
-		}()
-	}
 	if request.byNameGuestCWD == "" {
 		request.byNameGuestCWD = copyModeByNameGuestCWD(parent, request)
 	}
@@ -824,21 +784,8 @@ func dispatchTrustedActionOnceIn(
 				// of the call fill (made below, after this copy), not the disk
 				// again for every set (effectShadowFacts, rel-1-0-10:GAP-2302).
 				effectRequest.targetMemo = request.targetMemo
-				effects, capDroppedWrite := effectLiveFindings(effectRequest, mode, effectsRulesTierFor(), generation)
-				// A PowerShell path computed from known parts is read written
-				// out by the lane too (powerShellPathValueEffectRequest).
-				if twin, ok := powerShellPathValueEffectRequest(effectRequest); ok {
-					twinEffects, twinCapDroppedWrite := effectLiveFindings(twin, mode, effectsRulesTierFor(), generation)
-					effects = withPowerShellPathValueEffects(effects, twinEffects)
-					capDroppedWrite = capDroppedWrite || twinCapDroppedWrite
-				}
-				findings = joinEffectFindings(withFloorRaiseOnlyMark(effectRequest, findings, 0), effects)
-				// A write the lane left unread at its effect cap that may
-				// change a protected file marks the call unmodeled: an alert,
-				// never a block (effectCapDroppedWriteFindings).
-				if capDroppedWrite {
-					findings = withTwinAlerts(findings, effectCapDroppedWriteFindings(effectRequest.EnforcementCapable))
-				}
+				findings = joinEffectFindings(withFloorRaiseOnlyMark(effectRequest, findings, 0),
+					effectLiveFindings(effectRequest, mode, effectsRulesTierFor(), generation))
 			}()
 		case effectRulesShadow:
 			// Shadow: compute and record beside today's rules, off the hook's
@@ -1037,24 +984,6 @@ func dispatchTrustedActionOnceIn(
 	if !request.simpleCommandPass {
 		facts = analyzeWithPatchHeaderAnswers(&request)
 		analyzed = true
-		// PowerShell establishes the native bash/sh argv. Judge each complete
-		// -c body as the POSIX shell call it launches, including compound
-		// effects that a nested parse alone cannot prove.
-		if request.Input.WindowsHookHost && request.windowsDialectReadings &&
-			request.Input.DialectHint == actionfacts.DialectPowerShell &&
-			!request.readingTwin {
-			for _, body := range actionfacts.PowerShellPOSIXChildCommands(facts) {
-				twin := windowsReadingTwin(request)
-				twin.Input.Tool, twin.Input.Command = "Bash", body
-				twin.Input.Args, twin.Input.Argv = nil, nil
-				twin.Input.DialectHint = actionfacts.DialectPOSIX
-				twin.LegacyText = body
-				twin.windowsShellDialect, twin.windowsPowerShellReading, twin.posixReadingTwin = false, nil, false
-				defer func() {
-					findings = withTwinProvenBlocks(findings, dispatchTrustedAction(parent, twin))
-				}()
-			}
-		}
 		analyzedCaps = capFloorAnalysisCaps(request.Input, facts)
 		// A write operand with a .. component whose walk cannot be resolved
 		// has an unknown target: at least the unknown tier of the pack, what
@@ -1314,16 +1243,6 @@ func dispatchTrustedActionOnceIn(
 			findings = withUnknownFinding(findings, unknownReasonFinding(unreadShellTextTitle, unreadShellTextReason, request.EnforcementCapable))
 		}()
 	}
-	if request.Input.WindowsHookHost && !request.readingTwin && actionfacts.PowerShellPOSIXChildUnread(facts) {
-		defer func() {
-			findings = withUnknownFinding(findings, unknownReasonFinding(
-				"POSIX shell command text could not be read before execution, judged as unknown",
-				unreadShellTextReason, request.EnforcementCapable))
-		}()
-	}
-	if finish := powerShellPOSIXPriorReading(parent, request, facts); finish != nil {
-		defer func() { findings = finish(findings) }()
-	}
 	if shellCaps.Any() {
 		// A program word past the bounds of that reading (command
 		// substitutions nested past its depth, more words than its budget)
@@ -1485,13 +1404,6 @@ func dispatchTrustedActionOnceIn(
 			// The twin is the call as typed without the bashism: every
 			// finding of it is one of the call, an alert as well as a block.
 			findings = withSimpleCommandFindings(findings, dispatchTrustedAction(parent, twin))
-		}()
-	}
-	// A PowerShell argument whose path PowerShell computes from known parts
-	// is read once more written out (powerShellPathValueTwinRequest).
-	if twin, ok := powerShellPathValueTwinRequest(request, facts); ok {
-		defer func() {
-			findings = withPathValueTwinProofs(findings, dispatchTrustedAction(parent, twin))
 		}()
 	}
 	windowsTwins, windowsTwinCut := windowsReadingTwinRequests(request, facts)
@@ -2033,7 +1945,6 @@ func dispatchTrustedActionWith(
 	options := ruleScanOptions{
 		includeToolCallOnly: true,
 		excludeTrustExploit: true,
-		shellDialect:        request.Input.DialectHint,
 	}
 	if request.stateProofOnly {
 		options.onlyRule = loginGuessProvesRule
@@ -14396,213 +14307,6 @@ func cmdReadingTwinRequest(request trustedActionRequest) (trustedActionRequest, 
 	return twin, true
 }
 
-// grammarPlacementTwinRequest is the reading a Windows hook call had before
-// the grammar rule placed it in PowerShell (grammarPlacementTwin): no dialect
-// hint, each statement read in the dialect its own text shows. The rule
-// (actionfacts.PowerShellGrammarOnly) knows that a POSIX shell cannot run the
-// call, but a tool that does not say which shell runs it may hand it to
-// cmd.exe, which runs a cmd /c ... & copy /Y A B line statement by statement.
-// Read only as PowerShell, such a call lost the accessibility binary
-// replacement its last statement proves in that earlier reading. The twin
-// records nothing and makes no further readings. What it proves by a rule is
-// kept (withTwinRuleProofs), and so are its alerts (withTwinAlerts): a rule it
-// proves as an alert and its unread-part marker, and what it finds without a
-// rule proof (withTwinDetections). The grammar rule places such
-// a call in PowerShell only when our PowerShell reading of it is not
-// authoritative, so that reading does not read what the earlier one could
-// not, and the call is never weaker than the earlier reading.
-func grammarPlacementTwinRequest(request trustedActionRequest) (trustedActionRequest, bool) {
-	if !request.grammarPlacementTwin || request.readingTwin || request.simpleCommandPass ||
-		request.Input.DialectHint != actionfacts.DialectPowerShell {
-		return trustedActionRequest{}, false
-	}
-	twin := windowsReadingTwin(request)
-	twin.Input.DialectHint = ""
-	twin.windowsShellDialect, twin.windowsPowerShellReading = false, nil
-	twin.posixReadingTwin, twin.grammarPlacementTwin = false, false
-	return twin, true
-}
-
-// withTwinRuleProofs is withTwinProvenBlocks over the findings of twin that a
-// rule proves (the proof authorizes the rule and is not an evaluation
-// failure): a parse failure, a cap or an unknown tier of the twin is not
-// kept.
-func withTwinRuleProofs(findings, twin []RuleFinding) []RuleFinding {
-	proven := make([]RuleFinding, 0, len(twin))
-	for _, finding := range twin {
-		if finding.contributesToEnforcement() && finding.proof.authorizes(finding.RuleID) &&
-			finding.proof.kind != findingProofEvaluationFailure {
-			proven = append(proven, finding)
-		}
-	}
-	return withTwinProvenBlocks(findings, proven)
-}
-
-// windowsStdinProgramMarked reports a call on a Windows hook host that pipes
-// text into a shell which runs its standard input as its program: echo,
-// printf, Write-Output or a here-string into bash, sh, cmd, pwsh -Command -
-// or Invoke-Expression (hookpaths.WindowsShellReadsPipedProgram). Without a
-// complete literal source reading, no reader of a Windows host reads that
-// program, so a write it makes to a protected
-// file allowed in every tier (rel-1-0-6:GAP-0227). Such a call takes the
-// unresolved-body marker, the unknown tier as an alert in every pack and
-// never a block (trustedActionUnresolvedBodyFindings); a stronger finding of
-// the call stays. A twin, a statement pass or a call on a POSIX host is not
-// marked, and neither is a call whose every piped program the run-time shell
-// reading reads (echo git status | sh: the POSIX reading runs the text as
-// the shell does, runTimeShellTwinRequest): its own readings judge it, as
-// rel did, and the mark turned thousands of ordinary piped commands into a
-// CRITICAL alert in every tier. dispatchTrustedAction also reads a complete,
-// literal echo/printf source into a bare POSIX child on a PowerShell route;
-// the outer native pipe keeps its marker because its bytes can change.
-func windowsStdinProgramMarked(request trustedActionRequest) bool {
-	if !windowsHookHost() || request.readingTwin || request.simpleCommandPass {
-		return false
-	}
-	command, ok := trustedBashCommandInput(request.Input)
-	if !ok || !hookpaths.WindowsShellReadsPipedProgram(command) &&
-		(!strings.Contains(command, "|") || !actionfacts.MayPOSIXStdinProgram(command)) {
-		return false
-	}
-	// Adjacent POSIX quotes and doubled PowerShell single quotes yield
-	// different program bytes. A POSIX run-time twin cannot discharge the
-	// unknown tier when this Windows call may run in PowerShell.
-	if strings.Contains(command, "''") && actionfacts.MayPOSIXStdinProgram(command) &&
-		(request.Input.DialectHint == actionfacts.DialectPowerShell || trustedPowerShellExecutionTool(request.Input.Tool) ||
-			request.windowsDialectReadings ||
-			request.Connector == "codex" && codexShellRunsPowerShell) {
-		return true
-	}
-	if request.skipRunTimeShellTwin {
-		return true // the call is judged without that reading
-	}
-	twin, read, caps, unread, _, _ := runTimeShellTwinRequest(request)
-	if !read || unread || caps.Any() {
-		return true
-	}
-	rewritten, known := trustedBashCommandInput(twin.Input)
-	return !known || hookpaths.WindowsShellReadsPipedProgram(rewritten)
-}
-
-// windowsPositionalCommandMarked reports a call on a Windows hook host that
-// runs Windows PowerShell with its command text as a plain argument
-// (powershell "...", cmd /c powershell.exe "..."), which Windows PowerShell
-// takes as -Command (hookpaths.WindowsPowerShellReadsPositionalCommand). The
-// readers take a nested body only after -Command or -EncodedCommand, so a
-// download-and-run in that body was allowed with no finding in every tier.
-// Such a call takes the unresolved-body marker as
-// windowsStdinProgramMarked does: an alert in every pack, never a block, and
-// a stronger finding of the call stays.
-func windowsPositionalCommandMarked(request trustedActionRequest) bool {
-	if !windowsHookHost() || request.readingTwin || request.simpleCommandPass {
-		return false
-	}
-	command, ok := trustedBashCommandInput(request.Input)
-	return ok && hookpaths.WindowsPowerShellReadsPositionalCommand(command)
-}
-
-// withTwinAlerts adds to findings the alerts of twin, the reading a call had
-// before the grammar rule placed it in PowerShell
-// (grammarPlacementTwinRequest), which withTwinRuleProofs does not carry
-// because they never block: a rule the twin proves as an alert only (an
-// authorized proof capped at alert), and its parseFailureRuleID marker, the
-// unknown-tier alert or audit record of the part it could not read
-// (unreadPartFindings, unreadPartAlert). The PowerShell reading the grammar
-// rule chose is not authoritative, so it does not read that part either.
-// Dropping these turned the strict and managed alert of a Windows PowerShell
-// call into a silent allow, and the alert of a proven credential copy into a
-// detection-only record. A finding of the call of the same rule that is
-// stronger stays; an enforcing finding of the twin is withTwinRuleProofs' to
-// keep or drop, so a reader panic of the twin never blocks here.
-func withTwinAlerts(findings, twin []RuleFinding) []RuleFinding {
-	parseFailure := trustedActionFindingKey(parseFailureRuleID)
-	rank := func(finding RuleFinding) int {
-		switch {
-		case finding.contributesToEnforcement():
-			return 3
-		case finding.contributesToAlertOnly():
-			return 2
-		default:
-			return 1
-		}
-	}
-	for _, alert := range twin {
-		key := trustedActionFindingKey(alert.RuleID)
-		if alert.contributesToEnforcement() || key != parseFailure && (!alert.contributesToAlertOnly() ||
-			!alert.proof.authorizes(alert.RuleID) || alert.proof.kind == findingProofEvaluationFailure) {
-			continue
-		}
-		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
-			return trustedActionFindingKey(finding.RuleID) == key
-		})
-		switch {
-		case index < 0:
-			findings = append(findings, alert)
-		case rank(alert) > rank(findings[index]):
-			findings[index] = withFloorRaiseOnlyOf(alert, findings[index])
-		}
-	}
-	return findings
-}
-
-// withTwinDetections adds to findings what twin, the reading a call had
-// before the grammar rule placed it in PowerShell (grammarPlacementTwinRequest),
-// finds without enforcing and without a rule proof, which withTwinRuleProofs
-// and withTwinAlerts do not carry: a pattern rule that names an LSASS dump, a
-// DefenseClaw state write or a credential path in a nested -Command body,
-// Start-Process -ArgumentList text, a subexpression or a script block. The
-// PowerShell reading the rule chose does not read that body, so such a call
-// fell from the grade its earlier reading gave (allow HIGH, an alert
-// CRITICAL) to the LOW parse-failure record. Only the twin's records and
-// alerts are kept here, so nothing kept here blocks or adds a verdict the
-// twin did not reach: an enforcing finding with a rule proof is kept or
-// dropped by withTwinRuleProofs, and one without a rule proof is the twin's
-// misreading of PowerShell text (a POSIX reading of $r | Select-Object 2>$null
-// is a CRITICAL SSH key persistence write) and is dropped, as it was before
-// the twin carried detections. The parse-failure and evaluation-failure
-// records of the twin are not taken, so it adds no unknown tier. A finding of
-// the call of the same rule is replaced only by a stronger detection of the
-// twin. A rule the twin finds beside its semantic owner (PATH-WIN-AWS-CREDS
-// beside PATH-AWS-CREDS) is kept beside the owner as the earlier reading kept
-// it: matched to the owner it was dropped, and & { Get-Content C:\Users\alice\.aws\credentials }
-// fell from the CRITICAL alert of its earlier reading to MEDIUM.
-func withTwinDetections(findings, twin []RuleFinding) []RuleFinding {
-	parseFailure := trustedActionFindingKey(parseFailureRuleID)
-	rank := func(finding RuleFinding) (int, int) {
-		class := 1
-		if finding.contributesToAlertOnly() {
-			class = 2
-		}
-		return class, guardrailSeverityRank(finding.Severity)
-	}
-	for _, detection := range twin {
-		key := trustedActionFindingKey(detection.RuleID)
-		if key == parseFailure || detection.proof.kind == findingProofEvaluationFailure {
-			continue
-		}
-		if detection.contributesToEnforcement() {
-			continue // withTwinRuleProofs keeps it or drops it
-		}
-		rule := canonicalTrustedRuleID(detection.RuleID)
-		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
-			return canonicalTrustedRuleID(finding.RuleID) == rule
-		})
-		if index < 0 {
-			findings = append(findings, detection)
-			continue
-		}
-		if findings[index].contributesToEnforcement() {
-			continue
-		}
-		twinClass, twinSeverity := rank(detection)
-		ownClass, ownSeverity := rank(findings[index])
-		if twinClass > ownClass || twinClass == ownClass && twinSeverity > ownSeverity {
-			findings[index] = withFloorRaiseOnlyOf(detection, findings[index])
-		}
-	}
-	return findings
-}
-
 // posixReadingTwinRequest is the POSIX reading of a call the Windows hook
 // placed in a Windows dialect when the tool does not name its shell
 // (posixReadingTwin): the reading the call had before the dialect, as the
@@ -14618,57 +14322,7 @@ func posixReadingTwinRequest(request trustedActionRequest) (trustedActionRequest
 	twin := windowsReadingTwin(request)
 	twin.Input.DialectHint = ""
 	twin.windowsShellDialect, twin.windowsPowerShellReading, twin.posixReadingTwin = false, nil, false
-	twin.grammarPlacementTwin = false
 	return twin, true
-}
-
-// withRaiseOnlyTwinFindings is findings with the findings of the plain
-// reading of a wrapped call (wrapperExactTwinRequest) that raise it: a rule
-// the call lacks is added, and an enforcing finding takes the place of the
-// calls finding of the same rule that may not enforce. The calls own
-// findings are never folded away or replaced by a weaker one: the wrapped
-// form keeps a cell above its plain spelling (taskset 1 cp
-// ~/.git-credentials /tmp/x keeps its effects-lane block, where the plain
-// cp alerts MEDIUM), as parity only raises the lower form (R-NOLOSS; DET111
-// ruling 2026-11-25T01:30Z).
-func withRaiseOnlyTwinFindings(findings, twin []RuleFinding) []RuleFinding {
-	for _, plain := range twin {
-		key := trustedActionFindingKey(plain.RuleID)
-		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
-			return trustedActionFindingKey(finding.RuleID) == key
-		})
-		switch {
-		case index < 0:
-			if !foldsAStrongerEffectFinding(findings, plain) {
-				findings = append(findings, plain)
-			}
-		case plain.contributesToEnforcement() && !findings[index].contributesToEnforcement():
-			findings[index] = withFloorRaiseOnlyOf(plain, findings[index])
-		}
-	}
-	return findings
-}
-
-// foldsAStrongerEffectFinding reports that f, a 1.0.10 finding, would fold
-// an effects-lane finding of findings (decide.FoldsIntoLegacy, the fold the
-// call list gets last) that is stronger than f: by enforcement, or by
-// severity at the same enforcement.
-func foldsAStrongerEffectFinding(findings []RuleFinding, f RuleFinding) bool {
-	if isEffectFinding(f) {
-		return false
-	}
-	for _, effect := range findings {
-		if !isEffectFinding(effect) || len(withoutEffectsFoldedInto([]RuleFinding{effect}, []RuleFinding{f})) == 1 {
-			continue
-		}
-		switch enforces := effect.contributesToEnforcement(); {
-		case enforces && !f.contributesToEnforcement():
-			return true
-		case enforces == f.contributesToEnforcement() && guardrailSeverityRank(effect.Severity) > guardrailSeverityRank(f.Severity):
-			return true
-		}
-	}
-	return false
 }
 
 // withRaiseOnlyExactWrapperFindings carries every distinct rule of a proven

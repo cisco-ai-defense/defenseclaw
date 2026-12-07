@@ -180,12 +180,6 @@ func det111SetFlavor(t *testing.T, windows bool, home string) {
 	t.Helper()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	// Both are package state: restore them when t ends, so a Windows home
-	// set here never reaches a later test run in the same process. Several
-	// calls in one test restore in reverse, back to the values before the
-	// first.
-	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
-	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
 	windowsHookHost = func() bool { return windows }
 	if windows {
 		sameHostHomeForTest = home

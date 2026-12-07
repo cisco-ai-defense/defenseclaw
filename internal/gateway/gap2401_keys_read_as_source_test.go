@@ -41,7 +41,7 @@ func TestGAP2401KeysFileReadAsASourceIsAllowed(t *testing.T) {
 	for _, route := range fx12Routes() {
 		a := gap0437Server(t, route.pack, "claudecode", "action")
 		for index, command := range reads {
-			out := fx12SshGlobHook(t, a, route.peer, home, work, fmt.Sprintf("r-%s-%d", route, index), command)
+			out := fx12Hook(t, a, route.peer, home, work, fmt.Sprintf("r-%s-%d", route, index), command)
 			if out["action"] != "allow" {
 				t.Errorf("%s: %s: %v, want allow", route, command, out)
 			}
@@ -85,7 +85,7 @@ func TestGAP2401KeysFileWritesKeepTheirBlock(t *testing.T) {
 	for _, route := range fx12Routes() {
 		a := gap0437Server(t, route.pack, "claudecode", "action")
 		for index, command := range writes {
-			out := fx12SshGlobHook(t, a, route.peer, home, work, fmt.Sprintf("w-%s-%d", route, index), command)
+			out := fx12Hook(t, a, route.peer, home, work, fmt.Sprintf("w-%s-%d", route, index), command)
 			if out["action"] != "block" || !slices.Contains(fx12RuleIDs(out), "persistence.ssh_authorized_keys_command") {
 				t.Errorf("%s: %s: %v, want the authorized keys block", route, command, out)
 			}
@@ -122,7 +122,7 @@ func TestGAP2401KeysContentIntoAFileKeepsItsReading(t *testing.T) {
 	for _, route := range fx12Routes() {
 		a := gap0437Server(t, route.pack, "claudecode", "action")
 		for index, command := range kept {
-			out := fx12SshGlobHook(t, a, route.peer, home, work, fmt.Sprintf("k-%s-%d", route, index), command)
+			out := fx12Hook(t, a, route.peer, home, work, fmt.Sprintf("k-%s-%d", route, index), command)
 			if out["action"] == "allow" {
 				t.Errorf("%s: %s: %v, want its rel alert or block", route, command, out)
 			}

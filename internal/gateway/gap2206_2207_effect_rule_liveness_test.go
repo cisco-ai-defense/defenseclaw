@@ -123,7 +123,7 @@ func TestGAP2206MeetScopesTheEffectFindingToLiveMembers(t *testing.T) {
 	} {
 		meet := meetRuleGenerationWithNames([]*compiledRulePackCategories{
 			gap2207Generation(t, curl(gap2207LiveExpression, "HIGH")), gap2207Generation(t, tc.off)}, []string{"on", "x"})
-		got, _ := effectLiveFindings(request, effectRulesOn, effectsRulesTierFor(), func() *compiledRulePackCategories { return meet })
+		got := effectLiveFindings(request, effectRulesOn, effectsRulesTierFor(), func() *compiledRulePackCategories { return meet })
 		pick := func(member string) []string {
 			var out []string
 			for _, f := range got {

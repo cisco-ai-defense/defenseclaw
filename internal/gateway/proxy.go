@@ -6027,7 +6027,6 @@ func proxyPOSIXReading(action trustedActionRequest) (trustedActionRequest, bool)
 	}
 	action.Input.DialectHint = ""
 	action.windowsShellDialect, action.windowsDialectReadings, action.windowsPowerShellReading = false, false, nil
-	action.grammarPlacementTwin = false
 	return action, true
 }
 

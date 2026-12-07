@@ -20,7 +20,7 @@ const ShellStartupHeader = "X-DefenseClaw-Shell-Startup"
 // shadowablePrograms are the programs a safe proof reads: an exported
 // function of one of these names, or command_not_found_handle, changes what
 // the proved statement runs.
-var shadowablePrograms = []string{"touch", "gtouch", "mv", "gmv", "install", "ginstall", "sed", "gsed", "echo", "printf", "node", "nodejs", "command_not_found_handle"}
+var shadowablePrograms = []string{"touch", "gtouch", "mv", "gmv", "install", "ginstall", "sed", "gsed", "command_not_found_handle"}
 
 // ShellStartup is what the agent's shell startup can do to a proved
 // statement: a startup file (BASH_ENV, ENV), an exported function that

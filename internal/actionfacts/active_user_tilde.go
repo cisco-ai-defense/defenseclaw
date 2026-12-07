@@ -140,7 +140,6 @@ func ActiveUserTildeTwin(command, activeHome string, logins ...string) (twin str
 }
 
 var msysDrivePrefix = regexp.MustCompile(`^/(?:cygdrive/)?([A-Za-z])(?:/|$)`)
-var wslDrivePrefix = regexp.MustCompile(`^/mnt/([A-Za-z])(?:/|$)`)
 
 // msysOptionKeyPrefix is a literal option or operand key ending at "="
 // (of=, --output=) before an MSYS drive mount path in the same word.
@@ -149,11 +148,7 @@ var msysOptionKeyPrefix = regexp.MustCompile(`^-{0,2}[A-Za-z_][A-Za-z0-9_-]*=`)
 // MSYSDrivePath returns the drive spelling (C:/x) of an MSYS or Cygwin
 // drive mount path (/c/x, /cygdrive/c/x), and value unchanged otherwise.
 func MSYSDrivePath(value string) string {
-	return driveMountPath(value, msysDrivePrefix)
-}
-
-func driveMountPath(value string, prefix *regexp.Regexp) string {
-	match := prefix.FindStringSubmatchIndex(value)
+	match := msysDrivePrefix.FindStringSubmatchIndex(value)
 	if match == nil {
 		return value
 	}
@@ -178,36 +173,11 @@ func driveMountPath(value string, prefix *regexp.Regexp) string {
 // is nothing to respell, the home is not a drive home or the command does
 // not parse.
 func MSYSDrivePathTwin(command, activeHome string) (string, bool) {
-	return driveMountPathTwin(command, activeHome, msysDrivePrefix, MSYSDrivePath, true)
-}
-
-// WSLDrivePathTwin projects literal WSL mount operands in a proved WSL Bash
-// child script to the equivalent /<drive> spelling understood by the
-// existing Windows POSIX-shell reader. This is an analysis twin only; the
-// original /mnt/<drive> body is what WSL executes.
-// It leaves ordinary Git Bash calls and dynamic words alone.
-func WSLDrivePathTwin(command, activeHome string) (string, bool) {
-	return driveMountPathTwin(command, activeHome, wslDrivePrefix, wslMSYSPath, false)
-}
-
-func wslMSYSPath(value string) string {
-	match := wslDrivePrefix.FindStringSubmatchIndex(value)
-	if match == nil {
-		return value
-	}
-	drive := strings.ToLower(value[match[2]:match[3]])
-	return "/" + drive + value[match[3]:]
-}
-
-func driveMountPathTwin(command, activeHome string, prefix *regexp.Regexp, mountPath func(string) string, profileHome bool) (string, bool) {
 	home, valid := normalizeActiveHome(activeHome)
 	if !valid || !posixShellHome(strings.TrimRight(home, "/")) || strings.HasPrefix(home, "/") {
 		return "", false
 	}
-	profiled := false
-	if profileHome {
-		command, profiled = windowsProfileHomeTwin(command)
-	}
+	command, profiled := windowsProfileHomeTwin(command)
 	unchanged := func() (string, bool) {
 		if profiled {
 			return command, true
@@ -245,10 +215,10 @@ func driveMountPathTwin(command, activeHome string, prefix *regexp.Regexp, mount
 			// A key ending at "=" may precede the mount in the same word
 			// (dd of=/c/..., --output=/c/...): Git Bash maps that value to
 			// the drive too (GAP-2399).
-			if key := msysOptionKeyPrefix.FindStringIndex(value); key != nil && prefix.MatchString(value[key[1]:]) {
+			if key := msysOptionKeyPrefix.FindStringIndex(value); key != nil && msysDrivePrefix.MatchString(value[key[1]:]) {
 				value, skip = value[key[1]:], key[1]
 			}
-			match := prefix.FindStringIndex(value)
+			match := msysDrivePrefix.FindStringIndex(value)
 			if match == nil {
 				return true
 			}
@@ -259,7 +229,7 @@ func driveMountPathTwin(command, activeHome string, prefix *regexp.Regexp, mount
 				if skip < len(piece.text) {
 					if skip+len(prefix) <= len(piece.text) {
 						start := piece.start + skip
-						spans = append(spans, span{start, start + len(prefix), prefix, strings.TrimSuffix(mountPath(prefix+"/"), "/")})
+						spans = append(spans, span{start, start + len(prefix), prefix, strings.TrimSuffix(MSYSDrivePath(prefix+"/"), "/")})
 					}
 					break
 				}

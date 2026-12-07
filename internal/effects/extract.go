@@ -150,18 +150,6 @@ func unionPOSIXReading(res *Result, guessed Dialect, runsNothing bool, call Call
 	w.walkScript(parsePOSIX(call.Command, o), 0)
 	w.runLoopCopies()
 	posixRuns := guessed == DialectPowerShell && runsNothing && len(alt.Unknowns) == 0 && onlyParseErrors(res.Unknowns)
-	// An effect of the POSIX reading that has no room under the cap every
-	// reader of the Result assumes is dropped, and the call says so with the
-	// cap unknown the walker sets itself (rel-1-0-10:GAP-2452): appended past
-	// the cap it was dropped by the projection with no unknown, so a
-	// protected write past it allowed. A POSIX reading the walker itself cut
-	// at the cap carries that unknown over too.
-	capped := false
-	for _, u := range alt.Unknowns {
-		if u.Code == ReasonLimit {
-			capped = true
-		}
-	}
 	have := make(map[unionKey]bool, len(res.Effects))
 	for _, e := range res.Effects {
 		if e.TargetState == TargetStateKnown && e.RoleState == RoleStateKnown {
@@ -207,11 +195,6 @@ func unionPOSIXReading(res *Result, guessed Dialect, runsNothing bool, call Call
 			}
 		}
 		if len(p.at) == 0 {
-			if len(res.Effects) >= o.maxEffects() {
-				capped = true
-				res.dropAtCap(e)
-				continue
-			}
 			res.Effects = append(res.Effects, e)
 			p.at = []int{len(res.Effects) - 1}
 		}
@@ -255,9 +238,6 @@ func unionPOSIXReading(res *Result, guessed Dialect, runsNothing bool, call Call
 	}
 	if posixRuns {
 		res.Unknowns = nil
-	}
-	if capped {
-		res.addUnknown(ReasonLimit)
 	}
 }
 
@@ -1167,14 +1147,12 @@ func (w *walker) emit(e Effect) int {
 			return 0
 		}
 		w.copyEffects++
+	} else if len(w.res.Effects) >= w.o.maxEffects() {
+		w.res.addUnknown(ReasonLimit)
+		return 0
 	}
 	if w.remote > 0 {
 		remoteTarget(&e)
-	}
-	if len(w.res.Effects) >= w.o.maxEffects() {
-		w.res.addUnknown(ReasonLimit)
-		w.res.dropAtCap(e)
-		return 0
 	}
 	if (w.execState || w.debugTrap || w.dead > 0) && mutatesTarget(e.Kind) {
 		// The shell may never run it: not a fully known mutation (GAP-0218). A

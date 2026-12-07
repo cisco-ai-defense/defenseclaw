@@ -36,10 +36,10 @@ func fx12Home(t *testing.T, base string) string {
 	return home
 }
 
-// fx12SshGlobHook sends one Claude Code PreToolUse Bash call. With peer set it comes
+// fx12Hook sends one Claude Code PreToolUse Bash call. With peer set it comes
 // from a verified managed hook peer with the hook client's evidence header,
 // as the managed hook sends it.
-func fx12SshGlobHook(t *testing.T, a *APIServer, peer bool, home, cwd, id, command string) map[string]any {
+func fx12Hook(t *testing.T, a *APIServer, peer bool, home, cwd, id, command string) map[string]any {
 	t.Helper()
 	body := map[string]any{
 		"hook_event_name": "PreToolUse", "session_id": "fx12-" + id, "cwd": cwd,
@@ -72,24 +72,24 @@ func fx12SshGlobHook(t *testing.T, a *APIServer, peer bool, home, cwd, id, comma
 // fx12Routes is every pack and deployment the hook route answers in: the
 // per-user packs, and the managed packs both without and with a verified
 // managed hook peer.
-type fx12SshGlobRoute struct {
+type fx12Route struct {
 	pack gap0437Pack
 	peer bool
 }
 
-func (r fx12SshGlobRoute) String() string {
+func (r fx12Route) String() string {
 	if r.peer {
 		return r.pack.name + "+peer"
 	}
 	return r.pack.name
 }
 
-func fx12Routes() []fx12SshGlobRoute {
-	var routes []fx12SshGlobRoute
+func fx12Routes() []fx12Route {
+	var routes []fx12Route
 	for _, p := range gap0437Packs {
-		routes = append(routes, fx12SshGlobRoute{pack: p})
+		routes = append(routes, fx12Route{pack: p})
 		if p.managed {
-			routes = append(routes, fx12SshGlobRoute{pack: p, peer: true})
+			routes = append(routes, fx12Route{pack: p, peer: true})
 		}
 	}
 	return routes

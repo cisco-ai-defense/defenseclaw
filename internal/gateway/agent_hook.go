@@ -4285,69 +4285,37 @@ func trustedUnparsedToolCallReason(reason string) bool {
 // and reading the whole line as CMD would hide its write. An exact
 // cmd /d /c wrapper that PowerShell cannot read may still use CMD grammar.
 //
-// A straight-line script PowerShell's own parser reads and the POSIX grammar
-// refuses, or one that assigns a PowerShell variable, is PowerShell by its
-// grammar (actionfacts.PowerShellGrammarOnly, rel-1-0-10:GAP-2411, GAP-2394),
-// however little of it our PowerShell model reads.
-//
 // For a call it places in no dialect it also returns the PowerShell reading it
 // made of the call, which the Windows hook readings reuse instead of parsing
 // the call again (windowsReadingTwinRequests).
 func selectWindowsShellDialectReading(tool, command string, input actionfacts.Input) (actionfacts.Dialect, *windowsHintedReading) {
-	dialect, reading, _ := selectWindowsShellDialectPlacement(tool, command, input)
-	return dialect, reading
-}
-
-// selectWindowsShellDialectPlacement is selectWindowsShellDialectReading that
-// also reports a call only the grammar rule placed in PowerShell
-// (actionfacts.PowerShellGrammarOnly): without that rule the call is placed in
-// no dialect. The callers judge such a call in that earlier reading too, and
-// keep what it proves by a rule (grammarPlacementTwinRequest).
-func selectWindowsShellDialectPlacement(tool, command string, input actionfacts.Input) (dialect actionfacts.Dialect, reading *windowsHintedReading, byGrammar bool) {
 	tool = strings.ToLower(strings.TrimSpace(tool))
-	switch tool {
-	case "bash", "exec_command", "shell_command", "shell", "powershell", "execute_command", "run_command", "terminal",
-		"exec", "execute", "run_shell", "run_shell_command", "runshellcommand", "shell_exec", "run_terminal_cmd", "async_shell_command":
-	default:
-		return "", nil, false
+	if !windowsShellToolName(tool) {
+		return "", nil
 	}
 	if command == "" {
-		return "", nil, false
+		return "", nil
 	}
 	if soleCMDInvocation(command) {
-		return actionfacts.DialectCMD, nil, false
+		return actionfacts.DialectCMD, nil
 	}
 	input.DialectHint = actionfacts.DialectPowerShell
 	powerShell := actionfacts.Analyze(input)
 	powerShellInput := input
 	if powerShell.Authoritative() ||
 		actionfacts.InferredRawCommandDialect(command) == actionfacts.DialectPowerShell && !powerShellRejectsHereDocument(command, powerShell) {
-		return actionfacts.DialectPowerShell, nil, false
-	}
-	if input.WindowsHookHost && actionfacts.HasPowerShellPOSIXLauncher(powerShell) &&
-		(tool != "bash" || actionfacts.PowerShellPOSIXNeedsWindowsReading(powerShell)) {
-		// The native shell command text executes after optional startup input.
-		// Keep its PowerShell route and the child's positive findings; the
-		// unmodeled startup remains partial for the tier's unknown answer.
-		return actionfacts.DialectPowerShell, nil, actionfacts.PowerShellGrammarOnly(command)
+		return actionfacts.DialectPowerShell, nil
 	}
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(command)), "cmd /d /c ") {
 		input.DialectHint = actionfacts.DialectCMD
 		if actionfacts.Analyze(input).Authoritative() {
-			return actionfacts.DialectCMD, nil, false
+			return actionfacts.DialectCMD, nil
 		}
 	}
 	if cappedPowerShellReading(powerShell) {
-		return actionfacts.DialectPowerShell, nil, false
+		return actionfacts.DialectPowerShell, nil
 	}
-	// Text only the PowerShell grammar reads is PowerShell code, however much
-	// of it our PowerShell model reads: a POSIX shell cannot run it, so its
-	// POSIX reading (a syntax error) is no reading of the call
-	// (actionfacts.PowerShellGrammarOnly, rel-1-0-10:GAP-2411).
-	if actionfacts.PowerShellGrammarOnly(command) {
-		return actionfacts.DialectPowerShell, nil, true
-	}
-	return "", &windowsHintedReading{input: powerShellInput, facts: powerShell}, false
+	return "", &windowsHintedReading{input: powerShellInput, facts: powerShell}
 }
 
 func windowsShellToolName(tool string) bool {
@@ -4409,19 +4377,11 @@ func agentHookWindowsShellDialect(input actionfacts.Input) actionfacts.Dialect {
 // PowerShell reading the selection made of a call it placed in no dialect
 // (selectWindowsShellDialectReading).
 func agentHookWindowsShellDialectReading(input actionfacts.Input) (actionfacts.Dialect, *windowsHintedReading) {
-	dialect, reading, _ := agentHookWindowsShellPlacement(input)
-	return dialect, reading
-}
-
-// agentHookWindowsShellPlacement is agentHookWindowsShellDialectReading that
-// also reports a placement made by the grammar rule alone
-// (selectWindowsShellDialectPlacement).
-func agentHookWindowsShellPlacement(input actionfacts.Input) (actionfacts.Dialect, *windowsHintedReading, bool) {
 	command, ok := actionfacts.ShellCommandArgument(input.Args)
 	if !ok {
-		return "", nil, false
+		return "", nil
 	}
-	return selectWindowsShellDialectPlacement(input.Tool, command, input)
+	return selectWindowsShellDialectReading(input.Tool, command, input)
 }
 
 // withWindowsShellDialect gives a structured shell call the Windows hook's
@@ -4436,7 +4396,7 @@ func withWindowsShellDialect(action *trustedActionRequest, enabled bool) {
 	}
 	action.Input.WindowsPowerShellShell = action.Input.WindowsPowerShellShell ||
 		windowsToolRunsPowerShell(action.Connector, action.Input.Tool)
-	action.Input.DialectHint, action.windowsPowerShellReading, action.grammarPlacementTwin = agentHookWindowsShellPlacement(action.Input)
+	action.Input.DialectHint, action.windowsPowerShellReading = agentHookWindowsShellDialectReading(action.Input)
 	action.windowsShellDialect, action.windowsDialectReadings = true, true
 }
 

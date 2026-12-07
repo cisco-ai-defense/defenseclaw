@@ -2039,8 +2039,6 @@ func resolveConnector(connector, surface, event string, payload []byte, watch **
 		}
 		toolRaw, _ = json.Marshal(name)
 		args, agyCWD, agy = callArgs, callCWD, true
-	} else if name, callArgs, ok := cursorShellCall(connector, startEvent, envelope); ok {
-		toolRaw, args = name, callArgs
 	} else {
 		toolRaw, _, toolConflict = firstAlias(envelope, []string{"tool_name", "toolName"})
 		args, _, argsConflict = firstAlias(envelope,
@@ -3482,32 +3480,6 @@ func aliasSet(value json.RawMessage) bool {
 // other than null, its name, and whether another of names carries a different
 // value: a string, compared with surrounding space trimmed as the gateway
 // reads a tool name, or any other JSON value, compared compacted.
-// cursorShellCall is the call of a Cursor beforeShellExecution event as the
-// gateway judges it (connector.CursorTrustedShellArgs): the shell tool with
-// the event's command. The event names no tool and has no tool_input, so its
-// call was described by no map: a gateway behind ProtectHome then had no
-// placement for a write only the map shows, and a .NET write or a redirect
-// of the DefenseClaw config through Cursor allowed in the managed tiers while
-// the same write blocked on every other shell route.
-func cursorShellCall(connector, event string, envelope map[string]json.RawMessage) (json.RawMessage, json.RawMessage, bool) {
-	if !strings.EqualFold(strings.TrimSpace(connector), "cursor") || !strings.EqualFold(event, "beforeShellExecution") {
-		return nil, nil, false
-	}
-	var command string
-	if json.Unmarshal(envelope["command"], &command) != nil || strings.TrimSpace(command) == "" {
-		return nil, nil, false
-	}
-	// The gateway's spelling of the call (encodeTrustedShellArgs): no HTML
-	// escapes, so a > or & in the command is the same text on both sides.
-	var out bytes.Buffer
-	enc := json.NewEncoder(&out)
-	enc.SetEscapeHTML(false)
-	if enc.Encode(map[string]string{"command": command}) != nil {
-		return nil, nil, false
-	}
-	return json.RawMessage(`"shell"`), bytes.TrimSuffix(out.Bytes(), []byte("\n")), true
-}
-
 func firstAlias(envelope map[string]json.RawMessage, names []string) (json.RawMessage, string, bool) {
 	var first json.RawMessage
 	var firstName string
@@ -6619,25 +6591,9 @@ func CommandLinksWithFacts(tool, command, cwd, home string, facts map[string]str
 	return commandLinksWithGuestFacts(tool, command, cwd, home, facts, false)
 }
 
-// CommandLinksWithDialectAndFacts binds a PowerShell Copy-Item before the
-// POSIX link reader sees its cp alias. A POSIX cp retains GNU option grammar.
-func CommandLinksWithDialectAndFacts(tool, command, cwd, home string, dialect actionfacts.Dialect, facts map[string]string) Links {
-	if dialect == actionfacts.DialectPowerShell && runtime.GOOS == "windows" && filepath.IsAbs(cwd) {
-		command = powerShellCopyLinkTwin(command)
-	}
-	return commandLinksWithGuestFacts(tool, command, cwd, home, facts, false)
-}
-
 // GuestCommandLinksWithFacts places a Linux guest's same-command links in its
 // namespace on every gateway OS. It is used only for guest write proof.
 func GuestCommandLinksWithFacts(tool, command, cwd, home string, facts map[string]string) Links {
-	return commandLinksWithGuestFacts(tool, command, cwd, home, facts, true)
-}
-
-func GuestCommandLinksWithDialectAndFacts(tool, command, cwd, home string, dialect actionfacts.Dialect, facts map[string]string) Links {
-	if dialect == actionfacts.DialectPowerShell && runtime.GOOS == "windows" && filepath.IsAbs(cwd) {
-		command = powerShellCopyLinkTwin(command)
-	}
 	return commandLinksWithGuestFacts(tool, command, cwd, home, facts, true)
 }
 
