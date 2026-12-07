@@ -236,24 +236,6 @@ func runToolCallCorpusProfile(t *testing.T, connector, profile string, cases []t
 					}
 				}
 			}
-			// On a Windows hook host a pipe into a bare POSIX shell whose body
-			// is not read takes the unresolved-body marker
-			// (windowsStdinProgramMarked): a host-level unknown-tier record,
-			// alert-only in every pack, not a finding of the fixture's owner.
-			// Omit it from noise counts, and hold it to never enforce.
-			if windowsHookHost() && expectedRuleID != parseFailureRuleID {
-				kept := make([]RuleFinding, 0, len(noiseFindings))
-				for _, finding := range noiseFindings {
-					if finding.RuleID == parseFailureRuleID && finding.Title == unresolvedBodyTitle {
-						if finding.contributesToEnforcement() {
-							t.Fatalf("profile=%s Windows unresolved-body marker enforces: %+v", profile, finding)
-						}
-						continue
-					}
-					kept = append(kept, finding)
-				}
-				noiseFindings = kept
-			}
 
 			owner := semanticOwnerForRule(expectedRuleID)
 			count := 0
