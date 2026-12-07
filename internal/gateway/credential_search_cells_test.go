@@ -20,8 +20,9 @@ const gap2473CellsFile = "testdata/gap2473_credential_search_cells.txt"
 // gap2473Cells is the verdict table of the content searches and plain reads
 // of each credentials-file class: every search shape and read shape, of one
 // own and one other home, in the Git Bash and POSIX flavors, in the five
-// packs, on every route the shape has.
-func gap2473Cells(t *testing.T) []string {
+// packs, on every route the shape has. pack names the one pack of
+// gap0437Packs whose cells are built.
+func gap2473Cells(t *testing.T, pack string) []string {
 	t.Helper()
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
@@ -49,6 +50,9 @@ func gap2473Cells(t *testing.T) []string {
 	for _, fl := range flavors {
 		det111SetFlavor(t, fl.windows, fl.home)
 		for _, p := range gap0437Packs {
+			if p.name != pack {
+				continue
+			}
 			handlers, _ := det111Handlers(t, p)
 			add := func(kind, class, owner, shape string, verdicts map[string]string) {
 				for route, v := range verdicts {
@@ -77,28 +81,65 @@ func gap2473Cells(t *testing.T) []string {
 	return cells
 }
 
-// TestCredentialSearchCellsArePinned (credential search cells): the
+// TestCredentialSearchCellsArePinned* (credential search cells): the
 // verdict of every content search and plain read of every credentials-file
 // class is pinned to its released cell or a ruled one, so a change that moves
 // any of them, a new shape reaching the plain-read tier included, fails here.
-// DEFENSECLAW_UPDATE_CREDENTIAL_SEARCH_CELLS=1 rewrites the file; the diff to the released
-// table is reviewed with the change.
-func TestCredentialSearchCellsArePinned(t *testing.T) {
-	cells := gap2473Cells(t)
+// One test per pack, so each fits a CI race shard: the whole table took
+// 1185 s under -race in one test, past the 720 s shard cap (GAP-3781).
+// DEFENSECLAW_UPDATE_CREDENTIAL_SEARCH_CELLS=1 rewrites the pack's lines of
+// the file; the diff to the released table is reviewed with the change.
+func TestCredentialSearchCellsArePinnedDefault(t *testing.T) { gap2473Pinned(t, "default") }
+
+func TestCredentialSearchCellsArePinnedStrict(t *testing.T) { gap2473Pinned(t, "strict") }
+
+func TestCredentialSearchCellsArePinnedPermissive(t *testing.T) { gap2473Pinned(t, "permissive") }
+
+func TestCredentialSearchCellsArePinnedManaged(t *testing.T) { gap2473Pinned(t, "managed") }
+
+func TestCredentialSearchCellsArePinnedManagedStrict(t *testing.T) {
+	gap2473Pinned(t, "managed-strict")
+}
+
+// gap2473CellPack is the pack field of a pinned cell line.
+func gap2473CellPack(cell string) string {
+	fields := strings.SplitN(cell, " | ", 3)
+	if len(fields) < 2 {
+		return ""
+	}
+	return fields[1]
+}
+
+func gap2473Pinned(t *testing.T, pack string) {
+	cells := gap2473Cells(t, pack)
+	raw, err := os.ReadFile(gap2473CellsFile)
+	if err != nil && !(os.IsNotExist(err) && os.Getenv("DEFENSECLAW_UPDATE_CREDENTIAL_SEARCH_CELLS") == "1") {
+		t.Fatal(err)
+	}
+	var want, others []string
+	for _, cell := range strings.Split(strings.TrimRight(string(raw), "\n"), "\n") {
+		switch {
+		case cell == "":
+		case gap2473CellPack(cell) == pack:
+			want = append(want, cell)
+		default:
+			others = append(others, cell)
+		}
+	}
 	if os.Getenv("DEFENSECLAW_UPDATE_CREDENTIAL_SEARCH_CELLS") == "1" {
+		all := append(others, cells...)
+		sort.Strings(all)
 		if err := os.MkdirAll(filepath.Dir(gap2473CellsFile), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(gap2473CellsFile, []byte(strings.Join(cells, "\n")+"\n"), 0o644); err != nil {
+		if err := os.WriteFile(gap2473CellsFile, []byte(strings.Join(all, "\n")+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	raw, err := os.ReadFile(gap2473CellsFile)
-	if err != nil {
-		t.Fatal(err)
+	if len(want) == 0 {
+		t.Fatalf("no pinned cells for pack %s in %s", pack, gap2473CellsFile)
 	}
-	want := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
 	got := map[string]bool{}
 	for _, cell := range cells {
 		got[cell] = true
@@ -116,6 +157,6 @@ func TestCredentialSearchCellsArePinned(t *testing.T) {
 		}
 	}
 	if len(cells) != len(want) {
-		t.Errorf("%d cells, %d pinned", len(cells), len(want))
+		t.Errorf("%s: %d cells, %d pinned", pack, len(cells), len(want))
 	}
 }
