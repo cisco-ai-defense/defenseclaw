@@ -169,6 +169,9 @@ func windowsAttackToolPowerShellReading(input Input) bool {
 	if source == "" || len(source) > maxCommandBytes {
 		return false
 	}
+	if windowsAttackToolEvaluatedHashtableValue(source) {
+		return true
+	}
 	out := newParseOutput(DialectPowerShell, 1)
 	lexemes, ok := windowsLex(source, windowsPowerShell, &out)
 	if !ok {
@@ -186,6 +189,26 @@ func windowsAttackToolPowerShellReading(input Input) bool {
 		start = lexeme.end
 	}
 	return windowsAttackToolPowerShellHead(string(runes[start:]))
+}
+
+// A hashtable value may evaluate a command while the table is built. Read
+// only commands the bounded PowerShell parser extracts from a complete source;
+// literal values and stored script blocks do not produce an evaluated command.
+// This is positive evidence for the named-tool rule, never an allow proof.
+func windowsAttackToolEvaluatedHashtableValue(source string) bool {
+	if len(source) > maxCommandBytes || !strings.Contains(source, "@{") {
+		return false
+	}
+	commands, complete, cut := psparse.EvaluatedHashtableValueCommands(source)
+	if !complete || cut.Any() {
+		return false
+	}
+	for _, command := range commands {
+		if windowsAttackToolPowerShellHead(command) {
+			return true
+		}
+	}
+	return false
 }
 
 // The raw reading is limited to an invocation at a PowerShell statement head.
