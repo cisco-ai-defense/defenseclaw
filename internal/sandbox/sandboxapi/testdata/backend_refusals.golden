@@ -26,10 +26,10 @@ sandbox: sandbox exec is not available with Strands Box (preview): this Preview 
 Use the initial Box session, or use an OpenShell sandbox for separate commands.   (reason: sandbox.backend_capability)
 == box run before runtime registration
 sandbox: this command is not available with Strands Box (preview): Box runs are not supported yet in this Preview release (setup and doctor are available).
-Use `--backend openshell`, or set `sandbox.backend: openshell` to make OpenShell the default again.   (reason: sandbox.backend_preview_run)
+Set `sandbox.backend: openshell` to run sandboxes on OpenShell, or pass `--backend openshell` to a command that takes it.   (reason: sandbox.backend_preview_run)
 == managed box run before runtime registration
 sandbox: this command is not available with Strands Box (preview): Box runs are not supported yet in this Preview release (setup and doctor are available).
-Your organization sets the sandbox backend on this computer; leave --backend out.
+Your organization sets the sandbox backend on this computer; ask it to run sandboxes on OpenShell.
 Need an exception? Contact it-security@example.com   (reason: sandbox.backend_preview_run)
 == box Team ID pin
 sandbox: this download is not available with Strands Box (preview): its Team ID pin check failed for box.

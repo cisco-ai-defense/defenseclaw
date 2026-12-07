@@ -68,8 +68,22 @@ const (
 )
 
 // BoxRunsUnsupported is the one statement of the Box Preview run limit that
-// the run refusal, setup and doctor share.
+// the run refusal, status, setup and doctor share.
 const BoxRunsUnsupported = "Box runs are not supported yet in this Preview release"
+
+// boxRunsNextStep works for every command, including those without
+// --backend: the config key is the one switch they all follow.
+const boxRunsNextStep = "Set `sandbox.backend: openshell` to run sandboxes on OpenShell, or pass `--backend openshell` to a command that takes it."
+
+// UnregisteredBackendReason says why a known backend this daemon has not
+// registered cannot serve: Box's Preview run limit with its next step, else
+// that it is not set up.
+func UnregisteredBackendReason(name string) string {
+	if strings.TrimSpace(name) == sandboxbackend.Box {
+		return BoxRunsUnsupported + ". " + boxRunsNextStep
+	}
+	return "not set up"
+}
 
 // backendLabel names a backend in a message: the table's display name (with
 // "(preview)"), or the name as given, made printable.
@@ -126,10 +140,12 @@ func BoxRunRefusal(managed bool, requestAccess string) *BackendRefusal {
 	r := &BackendRefusal{
 		Code: ReasonBackendPreviewRun, What: "this command", Backend: sandboxbackend.Box,
 		Why: BoxRunsUnsupported + " (setup and doctor are available)",
-		Fix: "Use `--backend openshell`, or set `sandbox.backend: openshell` to make OpenShell the default again.",
+		Fix: boxRunsNextStep,
 	}
 	if managed {
-		r.Fix = "Your organization sets the sandbox backend on this computer; leave --backend out.\nNeed an exception? Contact " + contact(requestAccess)
+		// The organization's own default may be Box, so leaving --backend
+		// out is no next step here; only the organization can switch it.
+		r.Fix = "Your organization sets the sandbox backend on this computer; ask it to run sandboxes on OpenShell.\nNeed an exception? Contact " + contact(requestAccess)
 	}
 	return r
 }

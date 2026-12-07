@@ -252,6 +252,9 @@ func TestSandboxStatusKeepsRegisteredBackendVisibleWhenDefaultIsUnregistered(t *
 		len(ctl.calls) != 1 || ctl.calls[0] != "status" {
 		t.Fatalf("registered OpenShell status lost with Box default: status=%d, response=%+v, calls=%v", w.Code, st, ctl.calls)
 	}
+	if !strings.Contains(st.Reason, sandboxapi.BoxRunsUnsupported) || strings.Contains(st.Reason, "not set up") {
+		t.Fatalf("unregistered Box default status reason = %q; want the Preview run limit", st.Reason)
+	}
 	selected := serve(h, sandboxRequest("GET", sandboxapi.PathStatus+"?backend=openshell", ""))
 	var selectedStatus sandboxapi.Status
 	if err := json.Unmarshal(selected.Body.Bytes(), &selectedStatus); err != nil || selected.Code != http.StatusOK ||
@@ -278,7 +281,8 @@ func TestSandboxStatusPinsUnavailableDefaultAcrossConfigReload(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
 	}
-	if w.Code != http.StatusOK || st.Backend != sandboxbackend.Box || st.Available || st.Reason == "" || len(ctl.calls) != 0 {
+	if w.Code != http.StatusOK || st.Backend != sandboxbackend.Box || st.Available ||
+		!strings.Contains(st.Reason, sandboxapi.BoxRunsUnsupported) || len(ctl.calls) != 0 {
 		t.Fatalf("unavailable default changed with config reload: status=%d backend=%q available=%v calls=%v", w.Code, st.Backend, st.Available, ctl.calls)
 	}
 }

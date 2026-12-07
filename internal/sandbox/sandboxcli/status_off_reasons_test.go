@@ -38,9 +38,10 @@ func managedFromJSON(t *testing.T, doc string) *sandboxapi.ManagedStatus {
 func TestStatusShowsUnavailableDefaultAlongsideRegisteredRuntime(t *testing.T) {
 	ta := newTestApp(t, "")
 	st := &sandboxapi.Status{Enabled: true, Available: true, Backend: "box",
-		Backends: []string{"openshell"}, Reason: "the configured sandbox backend is not set up"}
+		Backends: []string{"openshell"}, Reason: "the configured sandbox backend cannot run sandboxes"}
 	ta.printStatus(st)
-	has(t, ta.output(), "OpenShell", "connected", "Default backend", "Strands Box", "not set up")
+	has(t, ta.output(), "OpenShell", "connected", "Default backend", "Strands Box", sandboxapi.BoxRunsUnsupported, "sandbox.backend: openshell")
+	lacks(t, ta.output(), "not set up")
 
 	registered := newTestApp(t, "")
 	st.Backends = []string{"box", "openshell"}

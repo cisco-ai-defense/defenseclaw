@@ -80,7 +80,7 @@ func (a *App) runBoxDoctor(o DoctorOptions) error {
 	setUp := sandboxapi.SetUpBackends(a.Cfg)
 	if !slices.Contains(setUp, sandboxbackend.Box) {
 		check("box-runs", "Box runs", openshell.StatusSkip,
-			sandboxapi.BoxRunsUnsupported+"; use `--backend openshell` to run sandboxes")
+			sandboxapi.UnregisteredBackendReason(sandboxbackend.Box))
 	}
 	rep.OK = true
 	for _, c := range rep.Checks {

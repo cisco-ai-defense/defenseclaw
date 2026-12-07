@@ -297,7 +297,7 @@ func (a *App) printStatus(st *sandboxapi.Status) {
 		}
 	}
 	if st.Enabled && st.Backend != "" && !slices.Contains(st.Backends, sandboxapi.BackendName(st.Backend)) {
-		row("Default backend", sandboxapi.BackendText(st.Backend)+" unavailable: not set up")
+		row("Default backend", sandboxapi.BackendText(st.Backend)+" unavailable: "+sandboxapi.UnregisteredBackendReason(st.Backend))
 	}
 	if g := st.Gateway; g != nil {
 		health := "healthy"

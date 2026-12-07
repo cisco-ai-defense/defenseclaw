@@ -198,3 +198,26 @@ func TestExplicitBackendRefusesInvalidConfiguredDefault(t *testing.T) {
 		t.Fatalf("selected status bypassed invalid daemon config: status=%d calls=%v", w.Code, ctl.calls)
 	}
 }
+
+// The Box Preview run refusal never takes OpenShell away: with Box as the
+// configured default, a request that names OpenShell still reaches it.
+func TestSandboxAPIExplicitOpenShellPassesWithUnregisteredBoxDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, path, body string
+	}{
+		{"create", "POST", sandboxapi.PathSandboxes, `{"harness":"claudecode","project":"/p","backend":"openshell"}`},
+		{"ready", "POST", sandboxapi.PathReady, `{"harness":"codex","backend":"openshell"}`},
+		{"explain", "GET", sandboxapi.PathPolicyExplain + "?harness=codex&backend=openshell", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctl := &fakeSandboxController{}
+			api, h := sandboxTestAPI(t, ctl, true)
+			cfg := config.DefaultConfig()
+			cfg.Sandbox.Backend = sandboxbackend.Box
+			api.configSnapshot = func() *config.Config { return cfg }
+			if w := serve(h, sandboxRequest(tc.method, tc.path, tc.body)); w.Code != http.StatusOK || len(ctl.calls) != 1 {
+				t.Fatalf("explicit OpenShell with Box default: %d %s, calls %v", w.Code, w.Body, ctl.calls)
+			}
+		})
+	}
+}

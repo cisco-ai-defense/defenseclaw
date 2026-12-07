@@ -260,7 +260,7 @@ func (a *App) Backends(ctx context.Context, o BackendsOptions) error {
 		}
 		if row.Name == sandboxbackend.Box && row.Platform == sandboxapi.BackendPlatformSupported &&
 			!slices.Contains(sandboxapi.SetUpBackends(a.Cfg), sandboxbackend.Box) {
-			notes = append(notes, label+": "+sandboxapi.BoxRunsUnsupported+"; use `--backend openshell` to run sandboxes")
+			notes = append(notes, label+": "+sandboxapi.UnregisteredBackendReason(row.Name))
 		}
 	}
 	if err := tw.Flush(); err != nil {
