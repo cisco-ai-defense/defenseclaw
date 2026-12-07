@@ -21,6 +21,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/defenseclaw/defenseclaw/internal/sandboxruntime"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -74,6 +75,9 @@ func (c *CodexConnector) SandboxRunFiles(target SandboxRenderTarget, run Sandbox
 	rt, err := resolveSandboxTarget(c.Name(), target)
 	if err != nil {
 		return nil, err
+	}
+	if rt.ingress.Runtime == sandboxruntime.Box {
+		return nil, fmt.Errorf("codex run config: Box needs its own complete per-run renderer")
 	}
 	if err := validateSandboxMCPServers(run.MCPServers); err != nil {
 		return nil, fmt.Errorf("codex run config: %w", err)
