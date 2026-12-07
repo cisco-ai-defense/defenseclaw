@@ -13,10 +13,10 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/compile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/credplan"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
-	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxname"
-	profiles "github.com/defenseclaw/defenseclaw/internal/sandbox/profileid"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
+	profiles "github.com/defenseclaw/defenseclaw/internal/sandbox/profileid"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxname"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
