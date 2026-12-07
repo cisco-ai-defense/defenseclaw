@@ -139,9 +139,9 @@ func TestGAP2633KeysContentIntoAFileKeepsItsTierAnswer(t *testing.T) {
 		{"command -v trap; false && exec >f.txt; cat KEYS", "allow"},
 		{"builtin trap -p; false && exec >f.txt; cat KEYS", "allow"},
 		{"command trap -p; false && exec >f.txt; cat KEYS", "allow"},
-		// The gateway's separate unknown-effect rule already blocks read;
-		// the mapfile twin remains a plain read at the parent head.
-		{"read -r ordinary <<< true; false && exec >f.txt; cat KEYS", "block"},
+		// A read into an ordinary scalar keeps false false, including in
+		// the POSIX twin of its here-string. Neither form reaches exec.
+		{"read -r ordinary <<< true; false && exec >f.txt; cat KEYS", "allow"},
 		{"mapfile -t ordinary <<< true; false && exec >f.txt; cat KEYS", "allow"},
 		{"print hello; false && exec >f.txt; cat KEYS", "allow"},
 		{"emulate zsh; false && exec >f.txt; cat KEYS", "allow"},

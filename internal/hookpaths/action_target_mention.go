@@ -880,12 +880,19 @@ func actionCallKeepsMentions(file *syntax.File, home string, programs bool) bool
 	// An agent's exit-status wrapper (status=$?; printf '%s' "$status";
 	// exit "$status", GAP-2168) prints the status only and stays neutral.
 	status := map[string]bool{"?": true}
+	neutralAssignments := map[string]bool{}
 	kept := false
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch node := node.(type) {
 		case *syntax.ParamExp:
-			kept = node.Param != nil && node.Param.Value == "_"
-		case *syntax.Assign, *syntax.FuncDecl, *syntax.DeclClause:
+			kept = node.Param != nil && (node.Param.Value == "_" || neutralAssignments[node.Param.Value])
+		case *syntax.Assign:
+			if !actionNeutralScalarAssignment(node) {
+				kept = true
+			} else {
+				neutralAssignments[node.Name.Value] = true
+			}
+		case *syntax.FuncDecl, *syntax.DeclClause:
 			kept = true
 		case *syntax.CallExpr:
 			if len(node.Args) == 0 && actionExitStatusAssignment(node) {
@@ -905,6 +912,19 @@ func actionCallKeepsMentions(file *syntax.File, home string, programs bool) bool
 		return !kept
 	})
 	return kept
+}
+
+// actionNeutralScalarAssignment is a fixed, ordinary value that cannot
+// change command lookup. If a later word expands its name, the call-level
+// walk above keeps that connection instead of treating the reader as plain.
+func actionNeutralScalarAssignment(assign *syntax.Assign) bool {
+	if assign == nil || assign.Name == nil || assign.Naked || assign.Append ||
+		assign.Index != nil || assign.Array != nil || assign.Value == nil ||
+		!actionExecPlainScalarAssignName(assign.Name.Value) {
+		return false
+	}
+	_, fixed := StaticWord(assign.Value, "")
+	return fixed
 }
 
 // actionPlainReadStatements are the statements whose words name files only
