@@ -75,14 +75,21 @@ const BoxRunsUnsupported = "Box runs are not supported yet in this Preview relea
 // --backend: the config key is the one switch they all follow.
 const boxRunsNextStep = "Set `sandbox.backend: openshell` to run sandboxes on OpenShell, or pass `--backend openshell` to a command that takes it."
 
+// boxRunsManagedStep is the next step on a managed computer, whose
+// organization may itself have made Box the default.
+const boxRunsManagedStep = "Your organization sets the sandbox backend on this computer; ask it to run sandboxes on OpenShell."
+
 // UnregisteredBackendReason says why a known backend this daemon has not
-// registered cannot serve: Box's Preview run limit with its next step, else
-// that it is not set up.
-func UnregisteredBackendReason(name string) string {
-	if strings.TrimSpace(name) == sandboxbackend.Box {
-		return BoxRunsUnsupported + ". " + boxRunsNextStep
+// registered cannot serve: Box's Preview run limit with the same next step
+// as BoxRunRefusal, else that it is not set up.
+func UnregisteredBackendReason(name string, managed bool, requestAccess string) string {
+	if strings.TrimSpace(name) != sandboxbackend.Box {
+		return "not set up"
 	}
-	return "not set up"
+	if managed {
+		return BoxRunsUnsupported + ". " + boxRunsManagedStep + " Need an exception? Contact " + contact(requestAccess)
+	}
+	return BoxRunsUnsupported + ". " + boxRunsNextStep
 }
 
 // backendLabel names a backend in a message: the table's display name (with
@@ -145,7 +152,7 @@ func BoxRunRefusal(managed bool, requestAccess string) *BackendRefusal {
 	if managed {
 		// The organization's own default may be Box, so leaving --backend
 		// out is no next step here; only the organization can switch it.
-		r.Fix = "Your organization sets the sandbox backend on this computer; ask it to run sandboxes on OpenShell.\nNeed an exception? Contact " + contact(requestAccess)
+		r.Fix = boxRunsManagedStep + "\nNeed an exception? Contact " + contact(requestAccess)
 	}
 	return r
 }

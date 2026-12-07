@@ -5,6 +5,7 @@ package sandboxcli
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -52,4 +53,18 @@ func (a *App) recoverBoxSetup(ctx context.Context, what string) (bool, error) {
 		}
 	}
 	return recovered, nil
+}
+
+// boxRunsRegistered reports whether this build registers a Box runtime. It
+// is a variable so tests can exercise the run path a registered Box takes.
+var boxRunsRegistered = func(cfg *config.Config) bool {
+	return slices.Contains(sandboxapi.SetUpBackends(cfg), sandboxbackend.Box)
+}
+
+// boxRequestAccess is the organization's contact for a Box refusal.
+func boxRequestAccess(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	return cfg.Sandbox.Admin.RequestAccess
 }

@@ -48,6 +48,7 @@ import (
 )
 
 func TestBoxRunRefusesCopyBeforeStaging(t *testing.T) {
+	registerBoxRunsForTest(t)
 	for _, tc := range []struct {
 		name, origin string
 		explicit     bool
@@ -1841,5 +1842,21 @@ func TestRunRefusals(t *testing.T) {
 		Violation: &sandboxapi.Violation{Key: "yolo", Admin: true, Message: "skip-permissions mode is not allowed"}}
 	if err := ta.Run(bg, RunOptions{Harness: "claude"}); err == nil || err.Error() != "blocked by your organization's DefenseClaw policy: yolo (skip-permissions mode is not allowed)" {
 		t.Fatalf("Run = %v", err)
+	}
+}
+
+func TestBoxRunRefusesByNameBeforeSetupRecovery(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.Backend = sandboxbackend.Box
+	ta.Cfg.Sandbox.Backend = sandboxbackend.Box
+	before, readErr := os.ReadFile(ta.ConfigPath)
+	err := ta.Run(bg, RunOptions{Harness: "claude", Name: "boxrun", Prompt: "fixture"})
+	var refusal *sandboxapi.BackendRefusal
+	if !errors.As(err, &refusal) || refusal.Code != sandboxapi.ReasonBackendPreviewRun ||
+		!strings.Contains(err.Error(), sandboxapi.BoxRunsUnsupported) || ta.creates() != 0 {
+		t.Fatalf("Box run was not refused by the Preview run limit: %v (creates=%d)", err, ta.creates())
+	}
+	if after, afterErr := os.ReadFile(ta.ConfigPath); (readErr == nil) != (afterErr == nil) || string(before) != string(after) {
+		t.Fatal("a refused Box run changed the config")
 	}
 }

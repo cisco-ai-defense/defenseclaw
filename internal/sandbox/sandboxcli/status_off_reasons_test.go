@@ -43,6 +43,13 @@ func TestStatusShowsUnavailableDefaultAlongsideRegisteredRuntime(t *testing.T) {
 	has(t, ta.output(), "OpenShell", "connected", "Default backend", "Strands Box", sandboxapi.BoxRunsUnsupported, "sandbox.backend: openshell")
 	lacks(t, ta.output(), "not set up")
 
+	managed := newTestApp(t, "")
+	managedStatus := *st
+	managedStatus.Managed = managedFromJSON(t, `{"profile":"contractors","allowed":true,"request_access":"it-security@example.com"}`)
+	managed.printStatus(&managedStatus)
+	has(t, managed.output(), "Default backend", sandboxapi.BoxRunsUnsupported, "ask it to run sandboxes on OpenShell")
+	lacks(t, managed.output(), "sandbox.backend: openshell")
+
 	registered := newTestApp(t, "")
 	st.Backends = []string{"box", "openshell"}
 	registered.printStatus(st)

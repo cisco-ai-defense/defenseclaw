@@ -118,6 +118,11 @@ func (a *App) Run(ctx context.Context, o RunOptions) (err error) {
 	if hostArgs(spec, o) {
 		return a.runHost(spec, o.Args)
 	}
+	if a.backendName() == sandboxbackend.Box && !boxRunsRegistered(a.Cfg) {
+		// No run can follow a setup repair, so recovery stays with setup
+		// and doctor, and the run names the Preview limit.
+		return sandboxapi.BoxRunRefusal(a.ManagedHost(), boxRequestAccess(a.Cfg))
+	}
 	if a.backendName() == sandboxbackend.Box {
 		recovered, recoveryErr := a.recoverBoxSetup(ctx, "this run")
 		if recoveryErr != nil {

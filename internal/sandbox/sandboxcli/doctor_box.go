@@ -78,9 +78,9 @@ func (a *App) runBoxDoctor(o DoctorOptions) error {
 		rep.Checks = append(rep.Checks, boxNamespaceChecks(os.ReadFile)...)
 	}
 	setUp := sandboxapi.SetUpBackends(a.Cfg)
-	if !slices.Contains(setUp, sandboxbackend.Box) {
+	if row.Platform == sandboxapi.BackendPlatformSupported && !slices.Contains(setUp, sandboxbackend.Box) {
 		check("box-runs", "Box runs", openshell.StatusSkip,
-			sandboxapi.UnregisteredBackendReason(sandboxbackend.Box))
+			sandboxapi.UnregisteredBackendReason(sandboxbackend.Box, a.ManagedHost(), boxRequestAccess(a.Cfg)))
 	}
 	rep.OK = true
 	for _, c := range rep.Checks {

@@ -297,7 +297,7 @@ func (a *App) printStatus(st *sandboxapi.Status) {
 		}
 	}
 	if st.Enabled && st.Backend != "" && !slices.Contains(st.Backends, sandboxapi.BackendName(st.Backend)) {
-		row("Default backend", sandboxapi.BackendText(st.Backend)+" unavailable: "+sandboxapi.UnregisteredBackendReason(st.Backend))
+		row("Default backend", sandboxapi.BackendText(st.Backend)+" unavailable: "+sandboxapi.UnregisteredBackendReason(st.Backend, st.Managed != nil, managedRequestAccess(st.Managed)))
 	}
 	if g := st.Gateway; g != nil {
 		health := "healthy"
@@ -1816,4 +1816,12 @@ func (a *App) openShellClientMissingText(ctx context.Context, e *openShellClient
 	}
 	return fmt.Errorf("%s; %s. Install OpenShell again with `%s setup`, and `%s doctor` shows what is missing",
 		e.Error(), state, CommandName, CommandName)
+}
+
+// managedRequestAccess is the organization's contact a managed status names.
+func managedRequestAccess(m *sandboxapi.ManagedStatus) string {
+	if m == nil {
+		return ""
+	}
+	return m.RequestAccess
 }

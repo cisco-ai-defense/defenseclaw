@@ -70,6 +70,7 @@ func TestBoxDiscardRecoveryRequiresBoxBackend(t *testing.T) {
 }
 
 func TestBoxRunRestoresInterruptedSetupBeforePlatform(t *testing.T) {
+	registerBoxRunsForTest(t)
 	root := t.TempDir()
 	if err := safefile.ProtectDirectory(root); err != nil {
 		t.Fatal(err)
@@ -149,6 +150,7 @@ func TestBoxRunRestoresInterruptedSetupBeforePlatform(t *testing.T) {
 }
 
 func TestBoxRunRefusesBadRecoveryBeforePlatform(t *testing.T) {
+	registerBoxRunsForTest(t)
 	root := t.TempDir()
 	if err := safefile.ProtectDirectory(root); err != nil {
 		t.Fatal(err)
@@ -297,5 +299,15 @@ func boxDiscardRecoveryFixture(t *testing.T) (*App, string, string, string) {
 }
 
 func TestBoxDiscardRecoveryKeepsLaterConfigOnEveryPlatform(t *testing.T) {
+	registerBoxRunsForTest(t)
 	boxDiscardRecoveryFixture(t)
+}
+
+// registerBoxRunsForTest exercises the run path a registered Box runtime
+// takes; this release registers none, so runs refuse before it.
+func registerBoxRunsForTest(t *testing.T) {
+	t.Helper()
+	prior := boxRunsRegistered
+	boxRunsRegistered = func(*config.Config) bool { return true }
+	t.Cleanup(func() { boxRunsRegistered = prior })
 }

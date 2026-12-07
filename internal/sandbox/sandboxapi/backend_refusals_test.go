@@ -250,3 +250,22 @@ func TestBackendsReportMatchesSchema(t *testing.T) {
 		t.Error("the schema accepted a capability the table does not have")
 	}
 }
+
+// Status, setup, doctor and the run refusal give one next step: the config
+// key off managed computers, the organization's contact on them.
+func TestUnregisteredBackendReasonMatchesTheBoxRunRefusal(t *testing.T) {
+	if got := UnregisteredBackendReason(sandboxbackend.OpenShell, false, ""); got != "not set up" {
+		t.Fatalf("OpenShell reason = %q", got)
+	}
+	for _, managed := range []bool{false, true} {
+		got := UnregisteredBackendReason(sandboxbackend.Box, managed, "it-security@example.com")
+		fix := BoxRunRefusal(managed, "it-security@example.com").Fix
+		first, _, _ := strings.Cut(fix, "\n")
+		if !strings.HasPrefix(got, BoxRunsUnsupported+". ") || !strings.Contains(got, first) {
+			t.Fatalf("managed=%t: reason %q does not share the refusal's next step %q", managed, got, first)
+		}
+		if managed && (strings.Contains(got, "sandbox.backend: openshell") || !strings.Contains(got, "it-security@example.com")) {
+			t.Fatalf("managed reason tells the user to change the organization's setting: %q", got)
+		}
+	}
+}

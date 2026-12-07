@@ -31,7 +31,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
-	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
 // SandboxController is the sandbox service behind the sandbox REST API
@@ -372,7 +371,7 @@ func (a *APIServer) handleSandboxStatus(w http.ResponseWriter, r *http.Request) 
 	// An explicit run can still use a registered backend. Keep its live
 	// status, including containment and listener facts, visible to the CLI.
 	if selected == "" {
-		reason := configuredBackendUnregistered(configured)
+		reason := configuredBackendUnregistered(cfg, configured)
 		if configured == "" {
 			reason = "the configured sandbox backend is invalid"
 		}
@@ -393,18 +392,19 @@ func (a *APIServer) handleSandboxStatus(w http.ResponseWriter, r *http.Request) 
 		st, err = c.Status(r.Context())
 	}
 	if st != nil && selected != configured && st.Reason == "" {
-		st.Reason = configuredBackendUnregistered(configured)
+		st.Reason = configuredBackendUnregistered(cfg, configured)
 	}
 	a.writeSandboxStatusOf(w, st, err, configured, cfg, c)
 }
 
 // configuredBackendUnregistered is the status reason for a configured
 // backend this daemon has not registered, worded by the shared backend text.
-func configuredBackendUnregistered(configured string) string {
-	if configured == sandboxbackend.Box {
-		return "the configured sandbox backend cannot run sandboxes: " + sandboxapi.UnregisteredBackendReason(configured)
+func configuredBackendUnregistered(cfg *config.Config, configured string) string {
+	managed, requestAccess := false, ""
+	if cfg != nil {
+		managed, requestAccess = cfg.StandaloneEnterprise(), cfg.Sandbox.Admin.RequestAccess
 	}
-	return "the configured sandbox backend is " + sandboxapi.UnregisteredBackendReason(configured)
+	return "the configured sandbox backend cannot run sandboxes: " + sandboxapi.UnregisteredBackendReason(configured, managed, requestAccess)
 }
 
 func (a *APIServer) writeSandboxStatusOf(w http.ResponseWriter, st *sandboxapi.Status, err error, selected string, cfg *config.Config, controller ...SandboxController) {
