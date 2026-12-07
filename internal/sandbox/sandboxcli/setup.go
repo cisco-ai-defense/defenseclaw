@@ -152,12 +152,12 @@ func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error
 				if installer.UpgradeFromVersion != (openshell.Version{}) {
 					fromVersion = installer.UpgradeFromVersion.String()
 				}
-				target := config.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, desired, desired, release.String(), "")
-				prior := config.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, restoreFrom, restoreFrom, fromVersion, "")
-				previous := []config.ResolvedRuntimeImages{prior}
+				target := openshell.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, desired, desired, release.String(), "")
+				prior := openshell.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, restoreFrom, restoreFrom, fromVersion, "")
+				previous := []openshell.ResolvedRuntimeImages{prior}
 				if receipt.ImageUpgradeTarget != "" && receipt.ImageUpgradeTarget != release.String() &&
 					receipt.ImageUpgradeRefs != nil && *receipt.ImageUpgradeRefs == before {
-					previous = append(previous, config.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, before, before, receipt.ImageUpgradeTarget, ""))
+					previous = append(previous, openshell.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, before, before, receipt.ImageUpgradeTarget, ""))
 				}
 				for _, old := range previous {
 					if reused := target.ReusedRuntimeRef(old); reused != nil {
@@ -231,7 +231,7 @@ func configuredDockerImageSettings(cfg *config.Config, original, current openshe
 	}
 	// Per-user setup writes refs for the OpenShell release it actually runs.
 	// Managed ensure evaluates the enterprise version pin separately.
-	resolved := config.ResolveEffectiveRuntimeImages(cfg.Sandbox.OpenShell.Image, original, current, release, release)
+	resolved := openshell.ResolveEffectiveRuntimeImages(cfg.Sandbox.OpenShell.Image, original, current, release, release)
 	return resolved.Gateway, resolved.Configured
 }
 
@@ -243,8 +243,8 @@ func refuseRuntimeRefsOnOlderGateway(cfg *config.Config, before, desired openshe
 	if cfg == nil {
 		return nil
 	}
-	beforeImages := config.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, before, before, installed, "")
-	desiredImages := config.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, desired, desired, installed, "")
+	beforeImages := openshell.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, before, before, installed, "")
+	desiredImages := openshell.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, desired, desired, installed, "")
 	if !desiredImages.ChangesRuntimeRefs(beforeImages) {
 		return nil
 	}

@@ -139,8 +139,8 @@ func (e *Env) checkRuntimeRefsForVersionChange(op *openshellPlan, previous *open
 	// committed applied record describes the preceding release's image refs.
 	beforeSettings := openshell.DockerImageSettings{SupervisorImage: previous.SupervisorImage, SandboxRuntimeImage: previous.SandboxRuntimeImage}
 	afterSettings := openshell.DockerImageSettings{SupervisorImage: after.SupervisorImage, SandboxRuntimeImage: after.SandboxRuntimeImage}
-	before := config.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, beforeSettings, beforeSettings, previous.Version, "")
-	target := config.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, afterSettings, afterSettings, s.Version, "")
+	before := openshell.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, beforeSettings, beforeSettings, previous.Version, "")
+	target := openshell.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, afterSettings, afterSettings, s.Version, "")
 	if reused := target.ReusedRuntimeRef(before); reused != nil {
 		return fmt.Errorf("the managed %s image is unchanged across the OpenShell version change; stage the target release and update sandbox.openshell.image.%s", reused.Label, reused.Field)
 	}

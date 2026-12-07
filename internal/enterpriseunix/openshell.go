@@ -208,7 +208,7 @@ func (s openshellSettings) rendered(driverDir string) openshell.RenderedGateway 
 		TelemetryEnabled: s.TelemetryAllowed,
 	}
 	if r.ComputeDriver == openshell.DriverDocker {
-		images := config.ResolveEffectiveRuntimeImages(s.Image, openshell.DockerImageSettings{}, openshell.DockerImageSettings{}, s.Version, s.Version)
+		images := openshell.ResolveEffectiveRuntimeImages(s.Image, openshell.DockerImageSettings{}, openshell.DockerImageSettings{}, s.Version, s.Version)
 		r.DefaultImage = images.Gateway.DefaultImage
 		r.SupervisorImage = images.Gateway.SupervisorImage
 		r.SandboxRuntimeImage = images.Gateway.SandboxRuntimeImage
