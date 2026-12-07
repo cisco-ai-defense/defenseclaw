@@ -119,8 +119,15 @@ func Stage(ctx context.Context, dataDir, goos, goarch string, transport http.Rou
 	if err != nil {
 		return "", err
 	}
+	return stagePinned(ctx, dataDir, archiveName, pins, transport, (*os.File).Sync, syncStageDirectory)
+}
+
+// stagePinned keeps the durability operations injectable for fault tests.
+// Stage always supplies the real file and directory sync operations.
+func stagePinned(ctx context.Context, dataDir, archiveName string, pins Pins, transport http.RoundTripper,
+	syncFile func(*os.File) error, syncDir func(string) error) (string, error) {
 	urlText := "https://github.com/strands-agents/box/releases/download/" + Version + "/" + archiveName
-	parent, err := privateStageParent(dataDir)
+	parent, err := privateStageParentWithSync(dataDir, syncDir)
 	if err != nil {
 		return "", err
 	}
@@ -174,7 +181,7 @@ func Stage(ctx context.Context, dataDir, goos, goarch string, transport http.Rou
 	if hex.EncodeToString(h.Sum(nil)) != pins.Archive {
 		return "", &PinFailure{Artifact: "Linux tarball", Archive: true}
 	}
-	if err := extractPinned(archivePath, dir, pins.Files); err != nil {
+	if err := extractPinnedWithSync(archivePath, dir, pins.Files, syncFile); err != nil {
 		return "", err
 	}
 	if err := os.Remove(archivePath); err != nil {
@@ -183,10 +190,10 @@ func Stage(ctx context.Context, dataDir, goos, goarch string, transport http.Rou
 	// The transaction journals the stage and later renames it into place.
 	// Persist both its member directory entries and the stage entry before
 	// that journal can be removed after a successful setup.
-	if err := syncStageDirectory(dir); err != nil {
+	if err := syncDir(dir); err != nil {
 		return "", err
 	}
-	if err := syncStageDirectory(parent); err != nil {
+	if err := syncDir(parent); err != nil {
 		return "", err
 	}
 	ok = true
@@ -203,6 +210,10 @@ func syncStageDirectory(path string) error {
 }
 
 func privateStageParent(dataDir string) (string, error) {
+	return privateStageParentWithSync(dataDir, syncStageDirectory)
+}
+
+func privateStageParentWithSync(dataDir string, syncDir func(string) error) (string, error) {
 	abs, err := filepath.Abs(dataDir)
 	if err != nil {
 		return "", err
@@ -229,13 +240,17 @@ func privateStageParent(dataDir string) (string, error) {
 	if err := safefile.ValidatePrivateDirectory(parent); err != nil {
 		return "", fmt.Errorf("box install directory is not private: %w", err)
 	}
-	if err := syncStageDirectory(abs); err != nil {
+	if err := syncDir(abs); err != nil {
 		return "", err
 	}
 	return parent, nil
 }
 
 func extractPinned(archivePath, dir string, hashes map[string]string) error {
+	return extractPinnedWithSync(archivePath, dir, hashes, (*os.File).Sync)
+}
+
+func extractPinnedWithSync(archivePath, dir string, hashes map[string]string, syncFile func(*os.File) error) error {
 	f, err := os.Open(archivePath)
 	if err != nil {
 		return err
@@ -273,7 +288,7 @@ func extractPinned(archivePath, dir string, hashes map[string]string) error {
 		_, copyErr := io.CopyN(io.MultiWriter(out, h), tr, hdr.Size)
 		var syncErr error
 		if copyErr == nil {
-			syncErr = out.Sync()
+			syncErr = syncFile(out)
 		}
 		closeErr := out.Close()
 		if copyErr != nil {
