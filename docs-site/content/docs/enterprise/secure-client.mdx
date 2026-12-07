@@ -316,11 +316,11 @@ closed.
   contract with open delivery, except for the Kiro cases below. An incompatible
   prior contract also uses open delivery unless the Kiro floor check refuses the
   change. A new Kiro CLI enrollment below its hook floor is refused. A Kiro IDE
-  below its hook floor or with an unreadable version is refused. A below-floor
-  Kiro CLI enrolled by an earlier release keeps its hooks repaired only at the
-  same agent version and contract; another below-floor version or contract change
-  is refused. Status still reports that CLI as uncovered. The standalone version
-  floors do not apply.
+  below its hook floor or with an unreadable version is refused. An older Kiro CLI
+  with an existing enrollment may keep its hooks repaired, including when the
+  enrollment recorded no prior version. While below the floor, a change from a
+  recorded agent version or contract is refused. Status still reports that CLI
+  as uncovered. The standalone version floors do not apply.
 
 </Accordion>
 <Accordion title="Hook fail mode">

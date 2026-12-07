@@ -246,9 +246,11 @@ FACTS = [
         (('enterprise/secure-client.mdx',),
          'A Kiro IDE below its hook floor or with an unreadable version is refused'),
         (('enterprise/secure-client.mdx',),
-         'A below-floor Kiro CLI enrolled by an earlier release keeps its hooks repaired only at the same agent version and contract'),
+         'An older Kiro CLI with an existing enrollment may keep its hooks repaired, including when the enrollment recorded no prior version'),
         (('enterprise/secure-client.mdx',),
-         'another below-floor version or contract change is refused'),
+         'While below the floor, a change from a recorded agent version or contract is refused'),
+        (('connectors/kiro.mdx',),
+         'If that enrollment recorded no version, a later below-floor version may also keep repairs'),
     ]),
     ('gap_0595_matched_group_source_lists_every_value', [
         (('guardrail/user-and-group-policies.mdx',),
