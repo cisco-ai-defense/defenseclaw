@@ -11,9 +11,66 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 )
+
+func TestAdoptDoesNotClaimAnotherBackendsBinding(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		hold       backend.Hold
+		wantOrphan bool
+	}{
+		{name: "held", hold: backend.Held, wantOrphan: true},
+		{name: "unavailable", hold: backend.Unavailable, wantOrphan: true},
+		{name: "unheld", hold: backend.NotHeld},
+		{name: "unheld_foreign_identity", hold: backend.NotHeld, wantOrphan: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			sandboxID := ""
+			if tc.name != "unheld" {
+				sandboxID = "box:bx-0123456789ab"
+			}
+			binding, _, err := e.store.Mint(sandboxauth.Spec{
+				SandboxID: sandboxID, SandboxName: "collision", Connector: "codex",
+				Workdir: sandboxauth.Workdir{Mode: sandboxauth.WorkdirCopy},
+			})
+			must(t, err)
+			e.m.opts.BindingHeldElsewhere = func(b sandboxauth.Binding) backend.Hold {
+				if b.ID != binding.ID {
+					t.Fatalf("ownership check saw binding %q, want %q", b.ID, binding.ID)
+				}
+				return tc.hold
+			}
+			_, err = e.client.CreateSandbox(t.Context(), "collision", &openshell.SandboxSpec{}, openshell.CreateSandboxOptions{
+				Labels: map[string]string{LabelManaged: "true", LabelOwner: testOwner, LabelHarness: "codex", LabelProfile: "open"},
+			})
+			must(t, err)
+			must(t, e.m.Reconcile(t.Context()))
+			e.m.mu.Lock()
+			adopted := e.m.boxes["collision"]
+			gotOrphan, gotBinding := adopted.orphaned, adopted.rec.BindingID
+			e.m.mu.Unlock()
+			if gotOrphan != tc.wantOrphan {
+				t.Fatalf("orphaned = %v, want %v", gotOrphan, tc.wantOrphan)
+			}
+			if tc.wantOrphan && gotBinding != "" {
+				t.Fatalf("claimed another backend's binding %q", gotBinding)
+			}
+			if tc.hold != backend.NotHeld && e.m.Holds("collision") != backend.NotHeld {
+				t.Fatal("the collision claimed another backend's route")
+			}
+			if !tc.wantOrphan && gotBinding != binding.ID {
+				t.Fatalf("unheld binding = %q, want %q", gotBinding, binding.ID)
+			}
+			if _, err := e.store.Get(binding.ID); err != nil {
+				t.Fatalf("binding was revoked during adoption: %v", err)
+			}
+		})
+	}
+}
 
 func TestReconcilePreservesAnotherBackendsBinding(t *testing.T) {
 	e := newEnv(t, nil)

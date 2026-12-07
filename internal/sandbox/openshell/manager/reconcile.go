@@ -656,6 +656,15 @@ func (m *Manager) adopt(sb *openshell.Sandbox, driver openshell.Driver) *liveSan
 		m.forgetPending(sb.Name)
 	}
 	binding, berr := m.opts.Bindings.Lookup(sb.Name)
+	// The binding store is shared by backends. Lookup precedes the ownership
+	// read so a Box reservation or mint that overlaps adoption cannot lend
+	// its credential to an unrecorded OpenShell sandbox.
+	hold := backend.NotHeld
+	if berr == nil && m.opts.BindingHeldElsewhere != nil {
+		hold = m.opts.BindingHeldElsewhere(binding)
+	}
+	ownedBinding := berr == nil && hold == backend.NotHeld &&
+		(binding.SandboxID == "" || binding.SandboxID == sb.ID)
 	m.mu.Lock()
 	b := m.boxes[sb.Name]
 	if b == nil {
@@ -686,14 +695,18 @@ func (m *Manager) adopt(sb *openshell.Sandbox, driver openshell.Driver) *liveSan
 		b.rec.ID = sb.ID
 	}
 	switch {
-	case berr == nil:
+	case ownedBinding:
 		b.orphaned = false
 		if b.rec.BindingID == "" {
 			b.rec.BindingID = binding.ID
 		}
-	case errors.Is(berr, sandboxauth.ErrNotFound):
+	case berr == nil || errors.Is(berr, sandboxauth.ErrNotFound):
 		b.orphaned = true
+		if b.unrecorded || b.rec.BindingID == binding.ID {
+			b.rec.BindingID = ""
+		}
 	}
+	b.collision = b.unrecorded && hold != backend.NotHeld
 	needCred := b.cred.Username == "" && b.rec.BindingID != "" && !b.orphaned
 	username := b.rec.EgressUser
 	m.mu.Unlock()
@@ -718,7 +731,11 @@ func (m *Manager) adopt(sb *openshell.Sandbox, driver openshell.Driver) *liveSan
 		m.syncCredential(b, eff)
 	}
 	if b.orphaned {
-		m.logf("sandbox %s has DefenseClaw labels but no binding; its hooks cannot authenticate", sb.Name)
+		if b.collision {
+			m.logf("OpenShell sandbox %s has no readable DefenseClaw record and another sandbox backend holds its name; remove the unrecorded OpenShell sandbox through OpenShell or delete the recorded sandbox first", sb.Name)
+		} else {
+			m.logf("sandbox %s has DefenseClaw labels but no binding; its hooks cannot authenticate", sb.Name)
+		}
 	}
 	return b
 }
