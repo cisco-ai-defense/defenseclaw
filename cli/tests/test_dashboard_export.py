@@ -14,7 +14,7 @@ from defenseclaw.main import cli
 
 def test_customer_label_map_matches_generated_metric_catalog():
     root = Path(__file__).resolve().parents[2]
-    with gzip.open(root / "schemas/telemetry/runtime/compatibility/local-observability-v1.json.gz", "rt") as source:
+    with gzip.open(root / "schemas/telemetry/runtime/compatibility/local-observability-v1.json.gz", "rt", encoding="utf-8") as source:
         catalog = json.load(source)
     expected = {}
     unit_suffix = {"ms": ("_milliseconds",), "ns": ("_nanoseconds",), "s": ("_seconds",),
@@ -30,7 +30,7 @@ def test_customer_label_map_matches_generated_metric_catalog():
         expected[name] = labels
         for suffix in unit_suffix.get(family["projection"].get("unit", ""), ()):
             expected[name + suffix] = labels
-    actual = json.loads((root / "bundles/local_observability_stack/grafana/canonical-metric-labels.json").read_text())
+    actual = json.loads((root / "bundles/local_observability_stack/grafana/canonical-metric-labels.json").read_text(encoding="utf-8"))
     assert actual == expected
 
 
@@ -43,7 +43,7 @@ def test_dashboard_export_uses_customer_sources_and_canonical_metric_labels(tmp_
     assert not (output / "defenseclaw-fleet.json").exists()
     collector_notes = 0
     for path in dashboards:
-        raw = path.read_text()
+        raw = path.read_text(encoding="utf-8")
         assert "defenseclaw-prometheus" not in raw
         assert "defenseclaw-loki" not in raw
         assert "defenseclaw-tempo" not in raw
@@ -60,20 +60,20 @@ def test_dashboard_export_uses_customer_sources_and_canonical_metric_labels(tmp_
                 assert "slo:defenseclaw_" not in expr
                 assert "defenseclaw_fleet_" not in expr
     assert collector_notes >= 9
-    connectors = (output / "defenseclaw-connectors.json").read_text()
+    connectors = (output / "defenseclaw-connectors.json").read_text(encoding="utf-8")
     assert "defenseclaw_connector_source=~" in connectors
     assert "${ds_prometheus}" in connectors
     assert "${ds_loki}" in connectors
-    scanners = (output / "defenseclaw-scanners.json").read_text()
+    scanners = (output / "defenseclaw-scanners.json").read_text(encoding="utf-8")
     assert "defenseclaw_scan_duration_milliseconds_bucket{defenseclaw_scan_scanner=" in scanners
-    agent_identity = (output / "defenseclaw-agent-identity.json").read_text()
+    agent_identity = (output / "defenseclaw-agent-identity.json").read_text(encoding="utf-8")
     assert "defenseclaw_agent_discovery_installed_ratio{defenseclaw_connector_source=" in agent_identity
-    tokenomics = (output / "defenseclaw-tokenomics.json").read_text()
+    tokenomics = (output / "defenseclaw-tokenomics.json").read_text(encoding="utf-8")
     assert "label_values(defenseclaw_model_cost_USD_total, defenseclaw_cost_price_entry)" in tokenomics
 
-    mapping = json.loads((Path(__file__).resolve().parents[2] / "bundles/local_observability_stack/grafana/canonical-metric-labels.json").read_text())
+    mapping = json.loads((Path(__file__).resolve().parents[2] / "bundles/local_observability_stack/grafana/canonical-metric-labels.json").read_text(encoding="utf-8"))
     for path in dashboards:
-        board = json.loads(path.read_text())
+        board = json.loads(path.read_text(encoding="utf-8"))
         for panel in board.get("panels", []):
             for target in panel.get("targets", []):
                 expr = target.get("expr", "")
