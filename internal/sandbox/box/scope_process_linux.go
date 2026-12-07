@@ -178,18 +178,8 @@ func (r *Runtime) startPreparedBox(ctx context.Context, rec *record) error {
 	if !reserved {
 		return errors.New("box scope: name must be reserved before preparing launch")
 	}
-	if r.scopeStarter == nil {
-		read := r.appArmorRead
-		if read == nil {
-			read = os.ReadFile
-		}
-		state, err := install.ReadAppArmorUserNSState(read)
-		if err != nil {
-			return errors.New("box scope: AppArmor user namespace restriction cannot be read safely")
-		}
-		if state == install.AppArmorUserNSOn {
-			return errors.New("box scope: restricted user namespaces require a separate trusted launcher")
-		}
+	if err := r.boxUserNamespaceReady(); err != nil {
+		return err
 	}
 	binary, config, err := r.preparedBoxPaths(rec)
 	if err != nil {
@@ -242,6 +232,27 @@ func (r *Runtime) startPreparedBox(ctx context.Context, rec *record) error {
 		return err
 	}
 	go r.watchBoxScope(rec.Name, rec.ID, launchedNonce, done)
+	return nil
+}
+
+// boxUserNamespaceReady is checked before either a name reservation or a
+// launch. Checking again at launch closes a host-setting change between the
+// two steps. A test-only scope starter skips host kernel inspection.
+func (r *Runtime) boxUserNamespaceReady() error {
+	if r.scopeStarter != nil {
+		return nil
+	}
+	read := r.appArmorRead
+	if read == nil {
+		read = os.ReadFile
+	}
+	state, err := install.ReadAppArmorUserNSState(read)
+	if err != nil {
+		return errors.New("box scope: AppArmor user namespace restriction cannot be read safely")
+	}
+	if state == install.AppArmorUserNSOn {
+		return errors.New("box scope: restricted user namespaces require a separate trusted launcher")
+	}
 	return nil
 }
 

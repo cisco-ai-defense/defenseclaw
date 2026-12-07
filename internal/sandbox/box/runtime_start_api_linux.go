@@ -73,6 +73,9 @@ func (r *Runtime) Start(ctx context.Context, name string, req sandboxapi.StartRe
 		admitted.eff.Workspace.Mode != prior.Mode {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "Box policy or project changed since creation")
 	}
+	if err := r.boxUserNamespaceReady(); err != nil {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "%v", err)
+	}
 	reserved, err := r.reserveRestartRecord(&prior, admitted.repoDigest)
 	if err != nil {
 		return nil, err

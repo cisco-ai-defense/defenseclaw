@@ -176,6 +176,7 @@ func TestBoxDoctorNamespaceAndAppArmorMissingCases(t *testing.T) {
 		profileDetail string
 	}{
 		{name: "available", values: map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n", "/proc/sys/kernel/unprivileged_userns_clone": "1\n"}, userns: openshell.StatusPass, unpriv: openshell.StatusPass},
+		{name: "no separate unprivileged control", values: map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n"}, userns: openshell.StatusPass, unpriv: openshell.StatusPass},
 		{name: "disabled", values: map[string]string{"/proc/sys/user/max_user_namespaces": "0\n", "/proc/sys/kernel/unprivileged_userns_clone": "0\n"}, userns: openshell.StatusFail, unpriv: openshell.StatusFail},
 		{name: "missing", values: map[string]string{}, userns: openshell.StatusFail, unpriv: openshell.StatusFail},
 		{name: "AppArmor restriction off", values: map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n", "/proc/sys/kernel/unprivileged_userns_clone": "1\n", "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "0\n"}, userns: openshell.StatusPass, unpriv: openshell.StatusPass},

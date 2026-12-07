@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -23,6 +24,10 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
+func unrestrictedBoxTestHost(r *Runtime) {
+	r.appArmorRead = func(string) ([]byte, error) { return []byte("0\n"), nil }
+}
+
 func TestBoxAPICreateAdmitsBeforeDurableRenderAndKeepsFailureHeld(t *testing.T) {
 	store := testRecordStore(t)
 	cfg := config.DefaultConfig()
@@ -33,6 +38,7 @@ func TestBoxAPICreateAdmitsBeforeDurableRenderAndKeepsFailureHeld(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	unrestrictedBoxTestHost(r)
 	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(),
 		LLM: &sandboxapi.LLMCredential{Profile: profiles.AnthropicID,
 			Credentials: map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}}}
@@ -80,6 +86,7 @@ func TestBoxAPICreateMintsOwnedIngressBeforeRendering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	unrestrictedBoxTestHost(r)
 	r.renderLaunch = func(_ context.Context, _ *config.Config, _ sandboxapi.CreateRequest,
 		_ createAdmission, layout boxLayout) (compile.Rendered, error) {
 		loaded := store.loadAll()
@@ -134,6 +141,7 @@ func TestBoxAPICreateBindingMasksTheSameWorkspaceSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	unrestrictedBoxTestHost(r)
 	renderRefusal := errors.New("test render stopped before launch")
 	r.renderLaunch = func(_ context.Context, _ *config.Config, _ sandboxapi.CreateRequest, admitted createAdmission, _ boxLayout) (compile.Rendered, error) {
 		if !slices.ContainsFunc(admitted.masked, func(mask workspace.MaskedPath) bool { return mask.Rel == ".env" }) {
@@ -178,6 +186,7 @@ func TestBoxAPICreateScansMasksEvenWithoutBindingStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	unrestrictedBoxTestHost(r)
 	renderRefusal := errors.New("test render stopped before launch")
 	r.renderLaunch = func(_ context.Context, _ *config.Config, _ sandboxapi.CreateRequest, admitted createAdmission, _ boxLayout) (compile.Rendered, error) {
 		if !slices.ContainsFunc(admitted.masked, func(mask workspace.MaskedPath) bool { return mask.Rel == ".env" }) {
@@ -190,6 +199,33 @@ func TestBoxAPICreateScansMasksEvenWithoutBindingStore(t *testing.T) {
 			Credentials: map[string]string{"OPENAI_API_KEY": "fixture-value"}}}
 	if _, err := r.Create(t.Context(), req); !errors.Is(err, renderRefusal) {
 		t.Fatalf("test render did not run: %v", err)
+	}
+}
+
+func TestBoxCreateRestrictedUserNSRefusesBeforeReservation(t *testing.T) {
+	store := testRecordStore(t)
+	bindings := testBoxBindingStore(t, store.dataDir)
+	cfg := config.DefaultConfig()
+	cfg.DataDir = store.dataDir
+	cfg.Sandbox.Enabled = true
+	cfg.Sandbox.Backend = sandboxbackend.Box
+	r, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg },
+		Bindings: bindings, IngressReady: func() bool { return true }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.appArmorRead = func(string) ([]byte, error) { return []byte("1\n"), nil }
+	r.renderLaunch = func(context.Context, *config.Config, sandboxapi.CreateRequest, createAdmission, boxLayout) (compile.Rendered, error) {
+		t.Fatal("restricted host reached the Box renderer")
+		return compile.Rendered{}, nil
+	}
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "codex", Project: t.TempDir(),
+		LLM: &sandboxapi.LLMCredential{Profile: profiles.OpenAIID,
+			Credentials: map[string]string{"OPENAI_API_KEY": "fixture-value"}}}
+	if _, err := r.Create(t.Context(), req); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) ||
+		!strings.Contains(err.Error(), "restricted user namespaces") ||
+		r.Holds(req.Name) != backend.NotHeld || len(store.loadAll().records) != 0 || len(bindings.List()) != 0 {
+		t.Fatalf("restricted host reserved a Box identity or binding: %v", err)
 	}
 }
 

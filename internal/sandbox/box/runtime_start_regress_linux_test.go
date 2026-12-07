@@ -33,6 +33,7 @@ func stoppedFromPreparedCreate(t *testing.T, cfg *config.Config, req sandboxapi.
 	if err != nil {
 		t.Fatal(err)
 	}
+	unrestrictedBoxTestHost(r)
 	stopBeforeScope := errors.New("fixture stops before scope")
 	r.renderLaunch = func(context.Context, *config.Config, sandboxapi.CreateRequest, createAdmission, boxLayout) (compile.Rendered, error) {
 		return compile.Rendered{}, stopBeforeScope
@@ -54,6 +55,21 @@ func stoppedFromPreparedCreate(t *testing.T, cfg *config.Config, req sandboxapi.
 func freshStartCredential() *sandboxapi.LLMCredential {
 	return &sandboxapi.LLMCredential{Profile: profiles.AnthropicID,
 		Credentials: map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}}
+}
+
+func TestBoxStartRestrictedUserNSRefusesBeforeRestartIntent(t *testing.T) {
+	cfg := config.DefaultConfig()
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "claudecode", Project: t.TempDir(), LLM: freshStartCredential()}
+	r, rec, store := stoppedFromPreparedCreate(t, cfg, req)
+	r.appArmorRead = func(string) ([]byte, error) { return []byte("1\n"), nil }
+	r.renderLaunch = func(context.Context, *config.Config, sandboxapi.CreateRequest, createAdmission, boxLayout) (compile.Rendered, error) {
+		t.Fatal("restricted host reached the Box restart renderer")
+		return compile.Rendered{}, nil
+	}
+	if _, err := r.Start(t.Context(), rec.Name, sandboxapi.StartRequest{LLM: freshStartCredential()}); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) || !strings.Contains(err.Error(), "restricted user namespaces") ||
+		store.loadAll().records[0].Phase != "stopped" {
+		t.Fatalf("restricted host saved a Box restart intent: %v", err)
+	}
 }
 
 func TestBoxStartRefusesBeforeRestartIntentWithoutIngress(t *testing.T) {

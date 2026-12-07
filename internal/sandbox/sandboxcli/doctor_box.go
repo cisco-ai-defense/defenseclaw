@@ -127,7 +127,10 @@ func boxNamespaceChecks(read func(string) ([]byte, error)) []openshell.Check {
 			Detail: "the kernel permits user namespaces"})
 	}
 	unpriv, err := parse("/proc/sys/kernel/unprivileged_userns_clone")
-	if err != nil || unpriv != 1 {
+	if errors.Is(err, os.ErrNotExist) && max > 0 {
+		checks = append(checks, openshell.Check{ID: "box-unprivileged-userns", Title: "Unprivileged user namespaces", Status: openshell.StatusPass,
+			Detail: "this kernel has no separate unprivileged user namespace switch"})
+	} else if err != nil || unpriv != 1 {
 		checks = append(checks, openshell.Check{ID: "box-unprivileged-userns", Title: "Unprivileged user namespaces", Status: openshell.StatusFail,
 			Detail: "unprivileged user namespaces are unavailable or disabled; Box requires them"})
 	} else {

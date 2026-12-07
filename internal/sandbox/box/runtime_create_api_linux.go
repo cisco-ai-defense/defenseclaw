@@ -33,6 +33,9 @@ func (r *Runtime) Create(ctx context.Context, req sandboxapi.CreateRequest) (*sa
 	if err != nil {
 		return nil, err
 	}
+	if err := r.boxUserNamespaceReady(); err != nil {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "%v", err)
+	}
 	var random [6]byte
 	if _, err := io.ReadFull(rand.Reader, random[:]); err != nil {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box sandbox id could not be generated")

@@ -21,16 +21,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
-type createAdmission struct {
-	name       string
-	project    string
-	harness    *harness.Spec
-	eff        *packs.Effective
-	llm        *credplan.LLM
-	repoDigest string
-	boxMaskState
-}
-
 // admitCreate runs the shared policy and credential floor before a Box name,
 // layout, binding or helper capability is made. Concrete workspace scanning
 // and compilation run after the durable name reservation.
