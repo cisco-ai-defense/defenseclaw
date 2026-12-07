@@ -583,6 +583,10 @@ func tetragonFindings(in tetragonInputs) []tetragonFinding {
 		}
 		if intent.Mode == config.TetragonModeEnforce {
 			switch {
+			case shirudoRuns(intent, in.Shirudo):
+				// The Shirudo shield enforces on the mode alone
+				// (shieldPlanInput): enforce_ack gates only Tetragon's
+				// kernel controls, so it has nothing to say here.
 			case len(intent.EnforceAck) == 0:
 				add(false, kernelpolicy.WarnEnforceAckMissing, tetragonFacts{Digest: digest})
 			case !intent.approves(digest):
@@ -2046,6 +2050,13 @@ func prefixed(prefix, value string) string {
 // Shirudo-enforcing target), running (Preview), the agent shield not
 // loaded, a loaded shield whose build no longer describes the host, and a
 // verdict other than ok.
+// shirudoRuns reports whether Shirudo carries the kernel controls: the
+// backend is named shirudo, or auto selected a Shirudo-enforcing target
+// (shirudoTarget is nil for auto on any other host).
+func shirudoRuns(intent tetragonIntent, target *shirudoTarget) bool {
+	return intent.Backend == config.KernelBackendShirudo || target != nil
+}
+
 func shirudoFindings(target *shirudoTarget, add func(bool, string, tetragonFacts)) {
 	switch {
 	case target == nil:
