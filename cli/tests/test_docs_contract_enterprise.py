@@ -242,7 +242,11 @@ FACTS = [
         (('enterprise/secure-client.mdx',),
          'An incompatible prior contract also uses open'),
         (('enterprise/secure-client.mdx',),
-         'Kiro CLI and IDE versions below their hook floors are refused'),
+         'A new Kiro CLI enrollment below its hook floor is refused'),
+        (('enterprise/secure-client.mdx',),
+         'A Kiro IDE below its hook floor or with an unreadable version is refused'),
+        (('enterprise/secure-client.mdx',),
+         'An older CLI already enrolled under the same contract keeps its hooks repaired'),
     ]),
     ('gap_0595_matched_group_source_lists_every_value', [
         (('guardrail/user-and-group-policies.mdx',),
