@@ -33,7 +33,7 @@ def test_managed_acp_pages_name_every_enterprise_acp_subcommand():
     # GAP-0548: the pages listed enroll, verify and revoke, not list and setup.
     subcommands = _enterprise_acp_subcommands()
     assert {"enroll", "verify", "revoke", "list", "setup"} <= subcommands
-    for rel in ("acp-guard.mdx", "acp-guard.mdx"):
+    for rel in ("acp-guard/index.mdx",):
         section = _page(rel).split("## Managed computers", 1)[1].split("## ", 1)[0]
         for name in sorted(subcommands):
             assert f"`{name}`" in section or f"enterprise acp {name}" in section, (rel, name)
@@ -73,12 +73,13 @@ def test_turn_off_page_says_what_a_scoped_enable_does_after_a_global_disable():
     # --disable` changed nothing; the page said it brought the agent back.
     text = _page("guardrail/disabling.mdx")
     assert "Add `--connector codex` to bring back one agent" not in text
-    assert "After `setup guardrail --disable`, `defenseclaw guardrail enable --connector codex` changes nothing" in text
-    assert "exits `1`" in text
+    # The page gives the order as a troubleshooting entry (the command refuses
+    # with exit 1 and "The guardrail is off for every agent": cmd_guardrail.py).
+    assert "enable --connector says the guardrail is off for every agent" in text
     assert (
-        "it names both steps: `defenseclaw guardrail enable`, then `defenseclaw guardrail enable --connector codex`"
-        in text
-    )
+        "After `setup guardrail --disable`, run `defenseclaw guardrail enable` first, "
+        "then `defenseclaw guardrail enable --connector <name>`"
+    ) in text
 
 
 def test_no_contract_pages_describe_the_gateway_start_gates_as_the_code_does():
@@ -104,7 +105,7 @@ def test_no_contract_pages_describe_the_gateway_start_gates_as_the_code_does():
     assert "In observe mode a version with no contract gets a warning in the gateway log" in text
     setup = (REPO / "cli/defenseclaw/commands/cmd_setup.py").read_text(encoding="utf-8")
     assert "the gateway installs no" not in setup
-    first_run = _page("get-started/first-run.mdx")
+    first_run = _page("reference/first-run.mdx")
     assert "has no hook contract is downgraded to observe" not in first_run
     assert "For Claude Code and Codex the gateway then does not start" not in first_run
     assert (
@@ -139,7 +140,7 @@ def test_pages_do_not_say_a_version_with_no_contract_is_saved_in_observe():
         not in trouble
     )
     assert "is not switched to observe" in trouble
-    first_run = _page("get-started/first-run.mdx")
+    first_run = _page("reference/first-run.mdx")
     assert "`defenseclaw quickstart --connector <name>` for quickstart" in first_run
     registry = json.loads((REPO / "internal/envvars/registry.json").read_text(encoding="utf-8"))
     drift = next(v for v in registry["entries"] if v["name"] == "DEFENSECLAW_ALLOW_HOOK_CONTRACT_DRIFT")
@@ -166,7 +167,7 @@ def test_rule_recipes_page_names_the_suppressions_the_catalog_holds():
         for layer in layers.values():
             if data.get(layer):
                 shipped.add((f"policies/guardrail/{pack.name}/suppressions.yaml", layer))
-    text = _page("policies/recipes.mdx")
+    text = _page("guardrail/recipes.mdx")
     if in_catalog != shipped:
         assert "plus the suppressions the packs ship" not in text
     for source, _layer in sorted(in_catalog):
@@ -195,7 +196,7 @@ def test_hook_refusal_codes_section_says_where_the_codes_are():
     hookexec = (REPO / "internal/gateway/connector/hookexec/hookexec.go").read_text(encoding="utf-8")
     explanation = hookexec.split("const unixUnenrolledAccountExplanation = ", 1)[1].split("\n\n", 1)[0]
     assert "enterprise_managed_uid_unregistered" not in explanation
-    text = _page("enterprise/troubleshooting.mdx")
+    text = _page("enterprise/error-codes.mdx")
     section = text.split("## Hook refusal codes", 1)[1]
     assert "An agent reports these codes in its hook output" not in section
     assert "an unenrolled account's does not" in section

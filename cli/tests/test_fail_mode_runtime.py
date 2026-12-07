@@ -2931,6 +2931,33 @@ def test_gap0612_status_and_quickstart_share_native_registration_verdict(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the Linux per-user native registration")
+def test_status_names_the_missing_pretooluse_hook_on_a_native_install(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # settings.json that keeps every other DefenseClaw hook but not PreToolUse
+    # read "no DefenseClaw hooks are registered" in status while doctor named
+    # the missing hook.
+    from defenseclaw import hook_integrity
+    from defenseclaw.commands import cmd_status
+
+    cfg, home, _app = _claude_native_runtime(monkeypatch, tmp_path, "open")
+    healthy = _claude_contract_hooks(_claude_golden_hooks(home))
+    _write_claude_hooks(home, {event: groups for event, groups in healthy.items() if event != "PreToolUse"})
+    settings = str(home / ".claude" / "settings.json")
+    assert hook_integrity.hook_registration_problems(cfg, "claudecode") == [
+        f"the DefenseClaw PreToolUse hook is not registered in {settings}"
+    ]
+    assert "no DefenseClaw hooks are registered" not in cmd_status._hook_runtime_degraded_suffix(cfg, "claudecode")
+    assert "PreToolUse" in _doctor_claude_hooks_row(cfg, home)["detail"]
+
+    # Every DefenseClaw hook gone keeps its own wording.
+    _write_claude_hooks(home, {})
+    assert hook_integrity.hook_registration_problems(cfg, "claudecode") == [
+        f"no DefenseClaw hooks are registered in {settings}"
+    ]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the Linux per-user native registration")
 @pytest.mark.parametrize("form", ["direct", "shell"])
 @pytest.mark.parametrize(
     "edit", ["current", "matcher", "timeout", "condition", "lifecycle_matcher", "lifecycle_timeout"]

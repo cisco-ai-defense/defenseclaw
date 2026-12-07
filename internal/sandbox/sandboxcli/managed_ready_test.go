@@ -37,6 +37,54 @@ import (
 // ready it, then runs, with the openshell CLI the daemon installed; status
 // and doctor say the first run readies it (GAP-0437, GAP-0441). An
 // organization's unavailability is refused without readying anything.
+func TestRunRefusesStaleDockerGroupBeforeReady(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.daemon.status.Available = false
+	ta.daemon.status.Managed = managedStatusFixture()
+	ta.daemon.status.DockerGroupMissing = true
+	err := ta.Run(bg, RunOptions{Harness: "claude"})
+	if err == nil || !strings.Contains(err.Error(), "started before you joined the docker group") ||
+		!strings.Contains(err.Error(), "sign out of every session") {
+		t.Fatalf("run error = %v", err)
+	}
+	if got := len(ta.daemon.callsTo("POST", sandboxapi.PathReady)); got != 0 {
+		t.Fatalf("ready calls = %d, want 0", got)
+	}
+}
+
+func TestRunDockerGroupRefusalIncludesAccessContact(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.daemon.status.Available = false
+	ta.daemon.status.Managed = managedStatusFixture()
+	ta.daemon.status.Managed.Unavailable = "your account isn't in the docker group"
+	err := ta.Run(bg, RunOptions{Harness: "claude"})
+	if err == nil || !strings.Contains(err.Error(), "docker group") ||
+		!strings.Contains(err.Error(), ta.daemon.status.Managed.RequestAccess) {
+		t.Fatalf("run error = %v; want docker group and access contact", err)
+	}
+}
+
+func TestRunAndStatusNameSandboxSlotHolder(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.daemon.status.Enabled = true
+	ta.daemon.status.Available = false
+	ta.daemon.status.GatewayElsewhere = "another account"
+	ta.daemon.status.Reason = "One account at a time. Account sandbox-holder holds the sandbox slot. Ask sandbox-holder to stop their sandboxes, or use another host."
+	ta.daemon.status.PortConflict = &sandboxapi.PortConflict{Port: 18971, Name: "ingress", Holder: "sandbox_daemon"}
+	ta.daemon.status.Managed = managedStatusFixture()
+	err := ta.Run(bg, RunOptions{Harness: "claude"})
+	if err == nil || !strings.Contains(err.Error(), "Account sandbox-holder holds the sandbox slot") ||
+		!strings.Contains(err.Error(), "stop their sandboxes, or use another host") {
+		t.Fatalf("run busy refusal = %v", err)
+	}
+	ta.out.Reset()
+	ta.ok(t, ta.Status(bg, "", OutputText))
+	if out := ta.output(); !strings.Contains(out, "Account sandbox-holder holds the sandbox slot") ||
+		!strings.Contains(out, "stop their sandboxes, or use another host") {
+		t.Fatalf("status busy text = %q", out)
+	}
+}
+
 func TestRunReadiesManagedOpenShellAtFirstRun(t *testing.T) {
 	ta := newTestApp(t, "")
 	gw := ta.daemon.status.Gateway
@@ -166,7 +214,7 @@ func TestRunWhileAnotherAccountUsesSandboxes(t *testing.T) {
 	ta.daemon.status.Available, ta.daemon.status.Gateway = false, nil
 	ta.daemon.status.Managed = managedStatusFixture()
 	ta.daemon.status.GatewayElsewhere = "another account"
-	ta.daemon.status.Reason = sandboxapi.AccountBusyMessage + " (one account at a time). Try again when that account has no sandbox running."
+	ta.daemon.status.Reason = sandboxapi.AccountBusyMessage + " (one account at a time). Account sandbox-holder holds the sandbox slot. Ask sandbox-holder to stop their sandboxes, or use another host."
 	err := ta.Run(bg, RunOptions{Harness: "claude"})
 	if err == nil || !strings.Contains(err.Error(), "one account at a time") || !strings.Contains(err.Error(), "For help, contact it-security@example.com") ||
 		strings.Contains(err.Error(), "certificate") {
@@ -179,7 +227,8 @@ func TestRunWhileAnotherAccountUsesSandboxes(t *testing.T) {
 		t.Fatalf("while another account holds the port: %d ready calls, %d create calls; want 1 and 0", len(r), len(c))
 	}
 	ta.printStatus(&ta.daemon.status)
-	has(t, ta.output(), managedAccountBusyText)
+	has(t, ta.output(), "Account sandbox-holder holds the sandbox slot")
+	lacks(t, ta.output(), "not available for your account right now: Sandboxes aren't available")
 	if c := ta.probeDaemon(bg, true).check; c.Status != openshell.StatusWarn || !strings.Contains(c.Detail, "one account at a time") {
 		t.Fatalf("doctor daemon row: %+v", c)
 	}

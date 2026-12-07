@@ -73,6 +73,18 @@ func TestRunGuardrailMultiAgentSettingsRefusalKeepsOtherConnectors(t *testing.T)
 			reason: "does not parse",
 		},
 		{
+			// GAP-2115: a hook event of the wrong type is an error of Setup's own merge,
+			// not one of the two shared-group layouts; it must stay Codex's problem.
+			name: "codex hook event of the wrong type", victim: "codex", peer: "claudecode",
+			off: func(t *testing.T, codexConfig, _ string) {
+				appendAgentFile(t, codexConfig, "\n[hooks.Notification]\nmatcher = \"x\"\n")
+			},
+			on: func(t *testing.T, codexConfig, _ string) {
+				replaceAgentFile(t, codexConfig, "\n[hooks.Notification]\nmatcher = \"x\"\n", "\n")
+			},
+			reason: "Notification",
+		},
+		{
 			name: "claude code disableAllHooks", victim: "claudecode", peer: "codex",
 			off:    func(t *testing.T, _, claudeSettings string) { setClaudeDisableAllHooks(t, claudeSettings, true) },
 			on:     func(t *testing.T, _, claudeSettings string) { setClaudeDisableAllHooks(t, claudeSettings, false) },

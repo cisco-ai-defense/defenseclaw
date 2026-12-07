@@ -1,0 +1,1051 @@
+/* Benchmark charts and stat strips. Tokens come from app/global.css
+ * (--surface-*, --viz-*, --motion-*). Chart text never wears a series color:
+ * values and labels use --viz-ink*, the colored mark beside them carries the
+ * identity. Every entrance animation is gated on [data-animate='entered']
+ * (set once by reveal.tsx) and switched off under reduced motion. */
+
+/* ── Figure panel ─────────────────────────────────────────────────────── */
+
+.figure {
+  margin: 2rem 0;
+  border: 1px solid var(--color-fd-border);
+  background: var(--surface-sunken);
+  color: var(--viz-ink);
+}
+
+:global(.prose) .figure {
+  margin-block: 2rem 2.25rem;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  padding: 1rem 1.25rem 0.85rem;
+}
+
+.title {
+  margin: 0 !important;
+  color: var(--viz-ink);
+  font-size: 1rem;
+  font-weight: 650;
+  letter-spacing: -0.012em;
+  line-height: 1.35;
+}
+
+.sub {
+  max-width: 46rem;
+  margin: 0.25rem 0 0 !important;
+  color: var(--viz-ink-3);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.well {
+  position: relative;
+  margin: 0 0.5rem;
+  border: 1px solid var(--color-fd-border);
+  background: var(--surface-raised);
+}
+
+.foot {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.85rem 1.25rem 1rem;
+}
+
+.caption {
+  margin: 0;
+  color: var(--viz-ink-3);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+
+.caption a,
+.statFoot a,
+.methodLink {
+  color: var(--color-fd-primary);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--color-fd-primary) 45%, transparent);
+  text-underline-offset: 0.2em;
+}
+
+.caption a:hover,
+.statFoot a:hover,
+.methodLink:hover {
+  text-decoration-color: currentColor;
+}
+
+/* ── Legend ───────────────────────────────────────────────────────────── */
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.25rem;
+  margin: 0 !important;
+  padding: 0 !important;
+  list-style: none;
+  color: var(--viz-ink-2);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.legend li::marker {
+  content: none;
+}
+
+.key {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.keyDot {
+  border-radius: 50%;
+  background: var(--viz-dc);
+}
+
+.keyDotOther {
+  border-radius: 50%;
+  background: var(--viz-other);
+}
+
+.keyRing {
+  border: 2px solid var(--viz-dc-soft);
+  border-radius: 50%;
+}
+
+.keyZone {
+  border: 1px solid color-mix(in oklab, var(--viz-dc) 35%, transparent);
+  background: var(--viz-zone);
+}
+
+.keyWhisker {
+  width: 10px;
+  background:
+    linear-gradient(var(--viz-dc), var(--viz-dc)) center / 2px 100% no-repeat,
+    linear-gradient(var(--viz-dc), var(--viz-dc)) center top / 10px 2px no-repeat,
+    linear-gradient(var(--viz-dc), var(--viz-dc)) center bottom / 10px 2px no-repeat;
+  opacity: 0.6;
+}
+
+.keyArrow {
+  width: 18px;
+  height: 2px;
+  background: repeating-linear-gradient(90deg, var(--viz-ink-3) 0 4px, transparent 4px 7px);
+}
+
+.keyRef {
+  width: 2px;
+  height: 14px;
+  background: repeating-linear-gradient(180deg, var(--viz-ref) 0 3px, transparent 3px 6px);
+}
+
+.keyRange {
+  width: 22px;
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--viz-dc) 30%, transparent);
+}
+
+/* ── "Show the numbers" disclosure ────────────────────────────────────── */
+
+.numbers {
+  border-top: 1px solid var(--color-fd-border);
+  font-size: 0.8125rem;
+}
+
+.numbers > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2.5rem;
+  padding: 0.35rem 1.25rem;
+  color: var(--viz-ink-2);
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.numbers > summary::-webkit-details-marker {
+  display: none;
+}
+
+.numbers > summary::before {
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  content: '';
+  transform: rotate(-45deg);
+  transition: transform var(--motion-base) var(--ease-in-out);
+}
+
+.numbers[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.numbers > summary:focus-visible {
+  outline: 2px solid var(--color-fd-ring);
+  outline-offset: -2px;
+}
+
+.numbersBody {
+  overflow-x: auto;
+  padding: 0 1.25rem 1rem;
+}
+
+.numbersBody table {
+  width: 100%;
+  margin: 0 !important;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.numbersBody th,
+.numbersBody td {
+  padding: 0.4rem 0.6rem 0.4rem 0;
+  border-bottom: 1px solid var(--color-fd-border);
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.numbersBody th {
+  color: var(--viz-ink-3);
+  font-weight: 600;
+}
+
+.numbersBody td:first-child {
+  white-space: normal;
+}
+
+/* ── Segmented control (metric toggle) ────────────────────────────────── */
+
+.toggle {
+  display: inline-flex;
+  flex: none;
+  border: 1px solid var(--control-border);
+  background: var(--surface-raised);
+}
+
+.toggle button {
+  min-width: 4.75rem;
+  min-height: 2.25rem;
+  padding: 0.3rem 0.8rem;
+  border: 0;
+  border-left: 1px solid var(--color-fd-border);
+  background: transparent;
+  color: var(--viz-ink-2);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+
+.toggle button:first-child {
+  border-left: 0;
+}
+
+.toggle button:hover {
+  color: var(--viz-ink);
+  background: var(--surface-sunken);
+}
+
+.toggle button[aria-pressed='true'] {
+  background: var(--viz-dc);
+  color: var(--editorial-on-blue);
+}
+
+.toggle button:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--color-fd-ring);
+  outline-offset: 2px;
+}
+
+.liveNote {
+  margin: 0;
+  color: var(--viz-ink-3);
+  font-size: 0.8125rem;
+}
+
+/* ── Quadrant plot ────────────────────────────────────────────────────── */
+
+.quadWell {
+  aspect-ratio: 16 / 10;
+  min-height: 330px;
+  max-height: 540px;
+  width: calc(100% - 1rem);
+}
+
+.quadWellTeaser {
+  aspect-ratio: 16 / 9;
+  min-height: 320px;
+  max-height: 460px;
+}
+
+.svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  font-family: var(--font-sans), sans-serif;
+}
+
+.grid {
+  stroke: var(--viz-grid);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.axisLine {
+  stroke: var(--viz-axis);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.tick {
+  fill: var(--viz-ink-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.axisTitle {
+  fill: var(--viz-ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.zone {
+  fill: var(--viz-zone);
+}
+
+.zoneEdge {
+  fill: none;
+  stroke: color-mix(in oklab, var(--viz-dc) 30%, transparent);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.zoneLabel {
+  fill: var(--viz-ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.point {
+  cursor: pointer;
+  outline: none;
+  transition:
+    transform var(--motion-data) var(--ease-out),
+    opacity var(--motion-base) ease;
+}
+
+.point[data-hidden='true'] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hit {
+  fill: transparent;
+}
+
+.markDc {
+  fill: var(--viz-dc);
+  stroke: var(--surface-raised);
+  stroke-width: 2;
+}
+
+.markOther {
+  fill: var(--surface-raised);
+  stroke: var(--viz-other);
+  stroke-width: 2;
+}
+
+.plotFill {
+  position: absolute;
+  inset: 0;
+}
+
+.halo {
+  fill: color-mix(in oklab, var(--viz-dc) 16%, transparent);
+  stroke: color-mix(in oklab, var(--viz-dc) 45%, transparent);
+  stroke-width: 1;
+}
+
+.focusRing {
+  fill: none;
+  stroke: var(--color-fd-ring);
+  stroke-width: 2;
+  opacity: 0;
+}
+
+.point:focus-visible .focusRing,
+.point[data-active='true'] .focusRing {
+  opacity: 1;
+}
+
+.pointLabel {
+  fill: var(--viz-ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  paint-order: stroke;
+  stroke: var(--surface-raised);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.pointLabelDc {
+  fill: var(--viz-ink);
+  font-weight: 650;
+}
+
+.whisker {
+  stroke: var(--viz-dc);
+  stroke-width: 1.5;
+  opacity: 0.55;
+  transition: opacity var(--motion-base) ease;
+}
+
+.whisker[data-hidden='true'] {
+  opacity: 0;
+}
+
+.path {
+  fill: none;
+  stroke: var(--viz-ink-3);
+  stroke-width: 1.25;
+  stroke-dasharray: 4 4;
+  opacity: 0.85;
+}
+
+.arrowHead {
+  fill: var(--viz-ink-3);
+}
+
+.pathDraw {
+  animation: vizFadeIn var(--motion-base) var(--ease-out) 360ms both;
+}
+
+.tooltip {
+  position: absolute;
+  z-index: 3;
+  width: min(17.5rem, calc(100% - 1rem));
+  padding: 0.7rem 0.8rem 0.75rem;
+  border: 1px solid var(--color-fd-border);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-pop);
+  color: var(--viz-ink);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  pointer-events: none;
+  animation: vizFadeIn var(--motion-base) ease both;
+}
+
+.tooltipDocked {
+  right: 0.5rem;
+  bottom: 0.5rem;
+  left: 0.5rem;
+  width: auto;
+}
+
+.tooltip strong {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.tooltipNote {
+  margin: 0.2rem 0 0;
+  color: var(--viz-ink-3);
+}
+
+.tooltip dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.2rem 0.65rem;
+  margin: 0.55rem 0 0;
+}
+
+.tooltip dt {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--viz-ink);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tooltip dd {
+  margin: 0;
+  color: var(--viz-ink-3);
+}
+
+.lineKey {
+  display: inline-block;
+  width: 10px;
+  height: 2px;
+  background: var(--viz-dc);
+}
+
+.lineKeyOther {
+  background: var(--viz-other);
+}
+
+/* ── Row charts (time and cost, dumbbells) ────────────────────────────── */
+
+.rows {
+  display: grid;
+  grid-template-columns: minmax(8.5rem, 14rem) minmax(10rem, 1fr) minmax(7rem, max-content);
+  column-gap: 1.25rem;
+  margin: 0 0.5rem;
+  padding: 0.35rem 0.75rem 0.25rem;
+  border: 1px solid var(--color-fd-border);
+  background: var(--surface-raised);
+}
+
+.rows4 {
+  grid-template-columns: minmax(8.5rem, 13rem) minmax(10rem, 1fr) minmax(6.5rem, max-content) minmax(6.5rem, max-content);
+}
+
+.row {
+  display: contents;
+}
+
+.row > * {
+  min-width: 0;
+  padding-block: 0.45rem;
+  border-bottom: 1px solid var(--viz-grid);
+}
+
+.row:last-of-type > * {
+  border-bottom: 0;
+}
+
+.row:hover > * {
+  background: color-mix(in oklab, var(--viz-dc) 4%, transparent);
+}
+
+.colHead > * {
+  padding-block: 0.5rem 0.35rem;
+  color: var(--viz-ink-3);
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+}
+
+.colHead:hover > * {
+  background: transparent;
+}
+
+.groupHead {
+  grid-column: 1 / -1;
+  padding: 0.75rem 0 0.3rem;
+  border-bottom: 1px solid var(--viz-grid);
+  color: var(--viz-ink-2);
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+.rowLabel {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.1rem;
+  color: var(--viz-ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.rowLabelDc {
+  color: var(--viz-ink);
+}
+
+.rowLabel small {
+  color: var(--viz-ink-3);
+  font-size: 0.75rem;
+  font-weight: 450;
+}
+
+.rowValue {
+  display: flex;
+  align-items: center;
+  color: var(--viz-ink);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rowValue small {
+  margin-left: 0.35rem;
+  color: var(--viz-ink-3);
+  font-family: var(--font-sans), sans-serif;
+  font-size: 0.75rem;
+}
+
+/* Gridlines are background images placed at the tick positions, which the
+ * chart sets as --grid-image and --grid-pos on the .rows element. */
+.track {
+  position: relative;
+  min-height: 2rem;
+  background-image: var(--grid-image, none);
+  background-position: var(--grid-pos, 0 0);
+  background-repeat: no-repeat;
+  background-size: 1px 100%;
+}
+
+.refLine {
+  position: absolute;
+  top: -0.15rem;
+  bottom: -0.15rem;
+  z-index: 1;
+  width: 0;
+  border-left: 1.5px dashed var(--viz-ref);
+}
+
+.refLabel {
+  position: absolute;
+  top: 0.15rem;
+  z-index: 2;
+  padding: 0 0.3rem;
+  background: var(--surface-raised);
+  color: var(--viz-ink-2);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.axisRow > * {
+  padding-top: 0.35rem;
+  padding-bottom: 0.15rem;
+  border-bottom: 0;
+}
+
+.axisRow:hover > * {
+  background: transparent;
+}
+
+.axisTicks {
+  position: relative;
+  height: 1.35rem;
+}
+
+.axisTicks span {
+  position: absolute;
+  top: 0;
+  color: var(--viz-ink-3);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.axisTicks span:first-child {
+  transform: none;
+}
+
+.axisTicks span:last-child {
+  transform: translateX(-100%);
+}
+
+.axisName {
+  color: var(--viz-ink-3);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+/* Marks inside a track. Positions come from inline custom properties so the
+ * server render is the final state and the entrance animates from there. */
+
+.range {
+  position: absolute;
+  top: 50%;
+  left: var(--from);
+  width: calc(var(--to) - var(--from));
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--viz-dc) 30%, transparent);
+  transform: translateY(-50%);
+  transform-origin: left center;
+}
+
+.rangeOther {
+  background: color-mix(in oklab, var(--viz-other) 35%, transparent);
+}
+
+.dot,
+.ring {
+  position: absolute;
+  top: 50%;
+  left: var(--at);
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  border-radius: 50%;
+  transform: translateY(-50%);
+}
+
+.dot {
+  z-index: 2;
+  background: var(--viz-dc);
+  box-shadow: 0 0 0 2px var(--surface-raised);
+}
+
+.dotOther {
+  background: var(--viz-other);
+}
+
+.ring {
+  z-index: 1;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border: 2px solid var(--viz-dc-soft);
+  background: var(--surface-raised);
+}
+
+.ringDc {
+  border-color: var(--viz-dc);
+}
+
+.ringOther {
+  border-color: var(--viz-other);
+}
+
+.connector {
+  position: absolute;
+  top: 50%;
+  left: var(--from);
+  width: calc(var(--to) - var(--from));
+  height: 2px;
+  background: color-mix(in oklab, var(--viz-dc) 55%, transparent);
+  transform: translateY(-50%);
+  transform-origin: left center;
+}
+
+.connectorMixed {
+  background: linear-gradient(90deg, var(--viz-other), var(--viz-dc));
+  opacity: 0.6;
+}
+
+/* ── Stat strip ───────────────────────────────────────────────────────── */
+
+.stats {
+  margin: 2rem 0;
+  border: 1px solid var(--color-fd-border);
+  background: var(--surface-sunken);
+}
+
+.statList {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.75rem, 1fr));
+  margin: 0 !important;
+  padding: 0 !important;
+  list-style: none;
+}
+
+.statList > li {
+  margin: 0 !important;
+  padding: 0 !important;
+  border-right: 1px solid var(--color-fd-border);
+}
+
+.statList > li::marker {
+  content: none;
+}
+
+.statList > li:last-child {
+  border-right: 0;
+}
+
+.stat {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  height: 100%;
+  padding: 1.1rem 1.15rem 1.05rem;
+  color: var(--viz-ink) !important;
+  text-decoration: none !important;
+  transition: background-color var(--motion-fast) ease;
+}
+
+.stat::before {
+  position: absolute;
+  top: -1px;
+  left: 1.15rem;
+  width: 2.25rem;
+  height: 2px;
+  background: var(--viz-dc);
+  content: '';
+}
+
+.stat:hover {
+  background: color-mix(in oklab, var(--viz-dc) 5%, transparent);
+}
+
+.stat:focus-visible {
+  outline: 2px solid var(--color-fd-ring);
+  outline-offset: -2px;
+}
+
+.statValue {
+  font-size: clamp(1.4rem, 2.1vw, 1.75rem);
+  white-space: nowrap;
+  font-weight: 640;
+  letter-spacing: -0.035em;
+  line-height: 1.05;
+}
+
+.statValue small {
+  margin-left: 0.15rem;
+  font-size: 0.55em;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.statValue .statPrefix {
+  margin-right: 0.2rem;
+  margin-left: 0;
+}
+
+.statLabel {
+  color: var(--viz-ink-2);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.statDetail {
+  color: var(--viz-ink-3);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.stat:hover .statLabel {
+  color: var(--color-fd-primary);
+}
+
+.statFoot {
+  margin: 0 !important;
+  padding: 0.6rem 1.15rem 0.7rem;
+  border-top: 1px solid var(--color-fd-border);
+  color: var(--viz-ink-3);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+/* ── Entrance (once, when the figure scrolls into view) ───────────────── */
+
+@keyframes vizFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes vizGrow {
+  from { transform: translateY(-50%) scaleX(0); }
+  to { transform: translateY(-50%) scaleX(1); }
+}
+
+@keyframes vizSlide {
+  from { left: var(--start, var(--at)); opacity: 0.2; }
+  to { left: var(--at); opacity: 1; }
+}
+
+.figure[data-animate='pending'] :is(.range, .connector, .dot, .ring) {
+  opacity: 0;
+}
+
+.figure[data-animate='entered'] :is(.range, .connector) {
+  animation: vizGrow var(--motion-enter) var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 28ms);
+}
+
+.figure[data-animate='entered'] .dot {
+  animation: vizSlide var(--motion-enter) var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 28ms);
+}
+
+.figure[data-animate='entered'] .ring {
+  animation: vizFadeIn var(--motion-base) ease both;
+  animation-delay: calc(var(--i, 0) * 28ms);
+}
+
+/* ── Small screens ────────────────────────────────────────────────────── */
+
+@media (max-width: 639px) {
+  .head,
+  .foot {
+    padding-inline: 0.85rem;
+  }
+
+  .numbers > summary,
+  .numbersBody {
+    padding-inline: 0.85rem;
+  }
+
+  .well,
+  .rows {
+    margin-inline: 0.35rem;
+  }
+
+  .quadWell {
+    width: calc(100% - 0.7rem);
+    aspect-ratio: 4 / 5;
+    max-height: 520px;
+  }
+
+  /* Each row becomes: name and figures on one line, the track below. */
+  .rows {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-auto-flow: row dense;
+    column-gap: 0.75rem;
+    padding-inline: 0.6rem;
+  }
+
+  /* Four-column charts: the name on its own line, the track, then the two
+   * figures side by side. */
+  .rows4 {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .rows4 .rowLabel,
+  .rows4 .colHead > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .rows4 .rowValue {
+    justify-content: flex-start;
+    padding-top: 0;
+  }
+
+  .rows4 .colHead > :first-child {
+    display: none;
+  }
+
+  .row > .track,
+  .axisRow > .axisTicks {
+    grid-column: 1 / -1;
+  }
+
+  .row > .track {
+    min-height: 1.5rem;
+    padding-block: 0 0.5rem;
+  }
+
+  .row > .rowLabel,
+  .row > .rowValue {
+    border-bottom: 0;
+    padding-bottom: 0.15rem;
+  }
+
+  .rowValue {
+    justify-content: flex-end;
+  }
+
+  .colHead > .track,
+  .axisRow > :first-child,
+  .axisRow > .axisName {
+    display: none;
+  }
+
+  .axisTicks span:nth-child(even) {
+    display: none;
+  }
+
+  .refLabel {
+    display: none;
+  }
+
+  .statList {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .statList > li {
+    border-bottom: 1px solid var(--color-fd-border);
+  }
+
+  .statList > li:nth-child(2n) {
+    border-right: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .figure :is(.range, .connector, .dot, .ring),
+  .point,
+  .whisker,
+  .pathDraw,
+  .tooltip,
+  .toggle button,
+  .stat,
+  .numbers > summary::before {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .figure[data-animate='pending'] :is(.range, .connector, .dot, .ring) {
+    opacity: 1;
+  }
+}
+
+@media (forced-colors: active) {
+  .dot,
+  .markDc,
+  .markOther {
+    forced-color-adjust: none;
+  }
+}
+
+/* ── Landing-page variant of the stat strip ───────────────────────────── */
+
+.stats[data-variant='home'] {
+  margin: 0;
+  background: var(--surface-raised);
+  container-type: inline-size;
+}
+
+/* Four numbers: two by two, or one row of four when the strip is wide enough.
+   Never three and one. The 1px gaps over the border colour draw the rules, so
+   no cell is double-ruled or keeps a stray rule at any width. */
+.stats[data-variant='home'] .statList {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--color-fd-border);
+}
+
+.stats[data-variant='home'] .statList > li,
+.stats[data-variant='home'] .statList > li:nth-child(2n) {
+  border: 0;
+  background: var(--surface-raised);
+}
+
+@container (min-width: 40rem) {
+  .stats[data-variant='home'] .statList {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.stats[data-variant='home'] .statValue {
+  font-size: clamp(1.75rem, 2.6vw, 2.25rem);
+}

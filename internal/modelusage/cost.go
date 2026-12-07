@@ -26,7 +26,7 @@ const (
 type Cost struct {
 	USD          *float64
 	Basis        string
-	Partial      string // billing feature the flat table cannot price (see Usage.Partial)
+	Partial      string // billing feature affecting the call (see Usage.Partial)
 	PriceEntry   string // matched table key, "" if none
 	TableVersion string
 	TableDigest  string
@@ -44,7 +44,20 @@ type priceEntry struct {
 	model    string // lower-cased, without the trailing *
 	prefix   bool
 	rates    rates
+	long     *longTier // the row's long-context tier, nil when it has none
 }
+
+// longTier is the tier a call is priced at when its prompt is over above
+// input tokens. It replaces the row's rates for the whole call.
+type longTier struct {
+	above int64
+	rates rates
+}
+
+// ReasonLongContext names, on Usage.Partial and the usage record, a call that
+// was priced at its row's long-context tier (and, for a model whose row has
+// no tier, a prompt the flat table cannot price).
+const ReasonLongContext = "long_context"
 
 type rates struct {
 	in, out    float64
@@ -75,6 +88,11 @@ func NewPriceTable(p config.PricingConfig) *PriceTable {
 			key:      strings.ToLower(strings.TrimSpace(m.Provider)) + "/" + model,
 			provider: strings.ToLower(strings.TrimSpace(m.Provider)),
 			rates:    r,
+		}
+		if lc := m.LongContext; lc != nil && lc.AboveInputTokens > 0 {
+			if lr, ok := ratesOf(lc.PriceRatesConfig); ok {
+				e.long = &longTier{above: lc.AboveInputTokens, rates: lr}
+			}
 		}
 		if strings.HasSuffix(model, "*") {
 			e.prefix, e.model = true, strings.TrimSuffix(model, "*")
@@ -145,9 +163,9 @@ func (t *PriceTable) Digest() string {
 
 // lookup finds the entry for provider/model: exact, then the longest prefix;
 // an entry whose provider is * matches after a provider-specific one.
-func (t *PriceTable) lookup(provider, model string) (rates, string, bool) {
+func (t *PriceTable) lookup(provider, model string) (priceEntry, bool) {
 	if t == nil {
-		return rates{}, "", false
+		return priceEntry{}, false
 	}
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	for _, cand := range modelKeys(model) {
@@ -157,20 +175,20 @@ func (t *PriceTable) lookup(provider, model string) (rates, string, bool) {
 					continue
 				}
 				if (e.prefix && strings.HasPrefix(cand, e.model)) || (!e.prefix && cand == e.model) {
-					return e.rates, e.key, true
+					return e, true
 				}
 			}
 		}
 	}
-	return rates{}, "", false
+	return priceEntry{}, false
 }
 
 // ModelKey returns the metric label value for a model: the matched table
 // entry key, else "other". It bounds cardinality, because the client sends
 // the model string on passthrough.
 func (t *PriceTable) ModelKey(provider, model string) string {
-	if _, key, ok := t.lookup(provider, model); ok {
-		return key
+	if e, ok := t.lookup(provider, model); ok {
+		return e.key
 	}
 	return "other"
 }
@@ -210,14 +228,31 @@ func modelKeys(model string) []string {
 //	uncached = input - cache_read - cache_creation
 //	usd = (uncached*in + cache_read*(cr or in) + cache_creation*(cw or in)
 //	       + (output-reasoning)*out + reasoning*(rs or out)) / 1e6
+//
+// The rates are the row's, or its long-context tier's when the prompt (input,
+// cached tokens included) is over the tier's threshold: the one rule for
+// every model.
 func (t *PriceTable) Compute(provider, model string, u Usage) (usd float64, entry string, ok bool) {
+	usd, entry, _, ok = t.ComputeTier(provider, model, u)
+	return usd, entry, ok
+}
+
+// ComputeTier is Compute that also names the tier it priced at: ReasonLongContext
+// when the call was priced at the row's long-context tier, else "".
+func (t *PriceTable) ComputeTier(provider, model string, u Usage) (usd float64, entry, tier string, ok bool) {
 	if t == nil || u.Has&HasInput == 0 || u.Has&HasOutput == 0 {
-		return 0, "", false
+		return 0, "", "", false
 	}
-	r, key, found := t.lookup(provider, model)
-	if !found {
+	var r rates
+	var key string
+	if e, found := t.lookup(provider, model); found {
+		r, key = e.rates, e.key
+		if e.long != nil && u.Input > e.long.above {
+			r, tier = e.long.rates, ReasonLongContext
+		}
+	} else {
 		if t.fallback == nil {
-			return 0, "", false
+			return 0, "", "", false
 		}
 		r, key = *t.fallback, "fallback"
 	}
@@ -233,7 +268,7 @@ func (t *PriceTable) Compute(provider, model string, u Usage) (usd float64, entr
 	}
 	uncached := u.Input - cacheRead - cacheCreate
 	if uncached < 0 || u.Output < reasoning {
-		return 0, "", false
+		return 0, "", "", false
 	}
 	pick := func(p *float64, def float64) float64 {
 		if p == nil {
@@ -247,9 +282,9 @@ func (t *PriceTable) Compute(provider, model string, u Usage) (usd float64, entr
 		float64(u.Output-reasoning)*r.out +
 		float64(reasoning)*pick(r.rs, r.out)) / 1e6
 	if math.IsNaN(usd) || math.IsInf(usd, 0) {
-		return 0, "", false
+		return 0, "", "", false
 	}
-	return usd, key, true
+	return usd, key, tier, true
 }
 
 // AIDefenseCost is the flat price of one Cisco AI Defense inspection call.

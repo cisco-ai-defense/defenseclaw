@@ -377,8 +377,12 @@ func managedErrorText(e *sandboxapi.Error, m *sandboxapi.ManagedStatus) (string,
 	profile, access := m.Profile, m.RequestAccess
 	if v := e.Violation; v != nil && (v.Admin || e.Code == sandboxapi.CodeAdminViolation) {
 		rule := strings.TrimPrefix(v.Constraint, "openshell.admin.")
+		layer := sandboxapi.ConstraintLayer(m.ConstraintSources, rule, v.Attempted)
+		if layer == "organization" {
+			profile = ""
+		}
 		if managedAccessRules[rule] && v.Attempted != "" && !strings.HasPrefix(v.Attempted, "(") {
-			return sandboxapi.AccessRefused(rule, v.Attempted, profile, "", access), true
+			return sandboxapi.AccessRefusedForLayer(rule, v.Attempted, profile, "", access, layer), true
 		}
 		why := firstNonEmpty(v.Detail, v.Message, e.Detail)
 		if v.Key == "harness" || v.Key == "harness.allowed" {
@@ -460,7 +464,7 @@ func managedSentence(e *sandboxapi.Error) (sentence, code string) {
 // transport failures as its client library prints them.
 var gatewayTransportErrors = []string{
 	"client connection is closing", "transport is closing", "code = unavailable", "connection error: desc",
-	"error reading from server", "grpc: ",
+	"error reading from server",
 	"h2 protocol error: error reading a body from connection", "peer closed connection without sending tls close_notify",
 }
 

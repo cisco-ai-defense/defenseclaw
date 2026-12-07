@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 // TestR105WindowsCMDStateWriteThroughNul: a cmd redirect, copy or rename
@@ -333,9 +334,11 @@ func TestR105WindowsCMDHeredocReceiverReadIsLinear(t *testing.T) {
 // lines of many here-documents stays linear in the command when the code
 // read for redefinitions has the bodies blanked, or a delimiter never comes
 // (GAP-2557: 1 MiB of { cat <<A .. } | state write took ~60 s), and when
-// every line of a { } re-read each body waiting for it to close. The time
-// for 256 KB must stay near 16x the best time for 16 KB (quadratic is
-// 256x), and the decision is the same at both sizes.
+// every line of a { } re-read each body waiting for it to close. The CPU
+// time for 256 KB must stay near 16x the CPU time of a 16 KB call (quadratic
+// is 256x), and the decision is the same at both sizes. CPU time, not wall
+// time: on a loaded build box one 256 KB call that waited for a CPU read
+// as more than 48x the best of three 16 KB calls (rel-1-0-10:GAP-2625).
 func TestR105WindowsCMDHeredocDelimiterSearchIsLinear(t *testing.T) {
 	const connectorName = "r105-cmd-heredoc-delim-linear"
 	installToolCallCorpusProfileConnector(t, connectorName, "default")
@@ -349,17 +352,13 @@ func TestR105WindowsCMDHeredocDelimiterSearchIsLinear(t *testing.T) {
 		args, _ := json.Marshal(map[string]string{"command": command})
 		input := actionfacts.Input{Tool: "Bash", Args: args, CWD: home + `\project`, ActiveHome: home}
 		input.DialectHint = agentHookWindowsShellDialect(input)
-		best := time.Duration(-1)
 		block := false
+		startedCPU := testenv.ProcessCPU(t)
 		for range runs {
-			start := time.Now()
 			findings := dispatchTrustedAction(t.Context(), trustedActionRequest{
 				Input: input, LegacyText: string(args), Connector: connectorName,
 				EnforcementCapable: true, ResolvedWriteTargets: resolved,
 			})
-			if took := time.Since(start); best < 0 || took < best {
-				best = took
-			}
 			// An ordinary call is over the statement budget (GAP-0146); its
 			// row checks that the delimiter search does not over-block it.
 			if !want {
@@ -369,7 +368,7 @@ func TestR105WindowsCMDHeredocDelimiterSearchIsLinear(t *testing.T) {
 			// pack (GAP-0747 owner tiering 2026-11-15T15:20Z).
 			block = gap0747Blocked(findings, want)
 		}
-		return block, best
+		return block, (testenv.ProcessCPU(t) - startedCPU) / time.Duration(runs)
 	}
 	distinct := func(size int) string {
 		var b strings.Builder
@@ -404,12 +403,12 @@ func TestR105WindowsCMDHeredocDelimiterSearchIsLinear(t *testing.T) {
 	} {
 		smallBlock, small := decide(tc.build(16<<10), 3, tc.block)
 		bigBlock, big := decide(tc.build(256<<10), 1, tc.block)
-		t.Logf("%s: 16 KB %s, 256 KB %s", tc.name, small, big)
+		t.Logf("%s: CPU time 16 KB %s, 256 KB %s", tc.name, small, big)
 		if smallBlock != tc.block || bigBlock != tc.block {
 			t.Errorf("%s: block %t at 16 KB, %t at 256 KB, want %t", tc.name, smallBlock, bigBlock, tc.block)
 		}
 		if big > 48*small+200*time.Millisecond {
-			t.Errorf("%s: 16 KB in %s, 256 KB in %s (not linear)", tc.name, small, big)
+			t.Errorf("%s: CPU time 16 KB %s, 256 KB %s (not linear)", tc.name, small, big)
 		}
 	}
 }

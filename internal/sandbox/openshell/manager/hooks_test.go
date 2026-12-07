@@ -1036,7 +1036,7 @@ func TestUnreachableHooksForSilenceAfterAreSilent(t *testing.T) {
 		r.m.checkHookSilence(t.Context())
 		return len(r.tel.findingsOf(audit.SandboxFindingHookSilence)) - len(r.findings())
 	}
-	r.line(ingressLine("ALLOWED"))
+	r.line(ingressHookPost())
 	r.advance(hookAttemptGrace + time.Second)
 	r.check()
 	if h := r.hooks(); !h.Unreachable {
@@ -1044,7 +1044,7 @@ func TestUnreachableHooksForSilenceAfterAreSilent(t *testing.T) {
 	}
 	r.advance(9 * time.Minute)
 	// The harness keeps trying its hooks.
-	r.line(ingressLine("ALLOWED"))
+	r.line(ingressHookPost())
 	if n := silence(); n != 0 || stopped(t, r.harnessEnv, r.name) {
 		t.Fatalf("before silence_after: %d hook_silence finding(s), stopped %v", n, stopped(t, r.harnessEnv, r.name))
 	}
@@ -1168,6 +1168,10 @@ func ingressLine(action string) string {
 	return "NET:OPEN [MED] " + action + " /usr/bin/curl(7) -> host.openshell.internal:" + strconv.Itoa(testIngressPort) + " [policy:defenseclaw_ingress engine:opa]"
 }
 
+func ingressHookPost() string {
+	return "HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:" + strconv.Itoa(testIngressPort) + "/api/v1/claude-code/hook"
+}
+
 const modelCall = "NET:OPEN [INFO] ALLOWED " + testClaudeBin + "(9) -> api.anthropic.com:443 [policy:_provider_anthropic engine:opa]"
 
 // OpenShell refusing the hooks' connections is reported at once, even after
@@ -1283,20 +1287,103 @@ func TestAHookFailureOfAPlaceholderConversationIsNamed(t *testing.T) {
 	}
 }
 
-// A hook connection cut by a policy reload (a HIGH alarm live) is no refusal
-// but an attempt: like an answered one, it is flagged only when no request
-// authenticates within the grace period. So is a mapping denial of the
-// ingress no settings reload explains, then as a refusal of its own.
+func TestHookReachIdleIngressTraffic(t *testing.T) {
+	ingress := "http://host.openshell.internal:" + strconv.Itoa(testIngressPort)
+	for _, tc := range []struct {
+		name, action, path string
+	}{
+		{"only a TCP open", "", ""},
+		{"telemetry POST", "ALLOWED", "/v1/logs"},
+		{"denied telemetry POST", "DENIED", "/v1/logs"},
+		{"other ingress POST", "ALLOWED", "/api/v1/inspect/tool"},
+		{"other harness's hook POST", "ALLOWED", "/api/v1/codex/hook"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newReachEnv(t)
+			r.line(ingressLine("ALLOWED"))
+			r.line("NET:OPEN [MED] DENIED host.openshell.internal:" + strconv.Itoa(testIngressPort) +
+				" [reason:L7 tunnel closed before inspection because policy changed]")
+			if tc.path != "" {
+				r.line("HTTP:POST [INFO] " + tc.action + " POST " + ingress + tc.path)
+			}
+			r.advance(75 * time.Second)
+			r.check()
+			if h := r.hooks(); !h.NoModelCall || h.HookRequests != 0 || h.ToolCalls != 0 || h.Unreachable ||
+				len(r.feed(sandboxapi.ReasonHooksUnreachable)) != 0 || len(r.findings()) != 0 {
+				t.Fatalf("idle sandbox flagged: %+v", h)
+			}
+		})
+	}
+	t.Run("unanswered hook POST even with working telemetry", func(t *testing.T) {
+		r := newReachEnv(t)
+		r.line(ingressLine("ALLOWED"))
+		r.line(ingressHookPost())
+		r.m.ObserveIngress(r.binding, sandboxauth.RouteOTLP)
+		r.advance(hookAttemptGrace - time.Second)
+		r.check()
+		if r.hooks().Unreachable {
+			t.Fatal("hook POST flagged during the grace period")
+		}
+		r.advance(2 * time.Second)
+		r.check()
+		if h := r.hooks(); !h.Unreachable || h.NoHookYet || h.ToolCalls != 0 ||
+			len(r.feed(sandboxapi.ReasonHooksUnreachable)) != 1 || len(r.findings()) != 1 {
+			t.Fatalf("unanswered hook POST: %+v", h)
+		}
+		r.m.ObserveIngress(r.binding, sandboxauth.RouteHook)
+		if r.hooks().Unreachable {
+			t.Fatal("an authenticated hook did not clear the warning")
+		}
+	})
+}
+
+func TestHookReachRecognizesHookPostWithQuery(t *testing.T) {
+	r := newReachEnv(t)
+	r.line(ingressHookPost() + "?request=1")
+	r.advance(hookAttemptGrace + time.Second)
+	r.check()
+	if h := r.hooks(); !h.Unreachable || h.NoHookYet {
+		t.Fatalf("a hook POST with a query was missed: %+v", h)
+	}
+}
+
+// A hook POST that arrives after the model-call window started keeps its
+// own grace: the model-call backstop does not flag the session while that
+// POST may still authenticate, and the POST is reported once its grace ends.
+func TestHookReachPendingHookPostKeepsItsGrace(t *testing.T) {
+	r := newReachEnv(t)
+	r.advance(harnessStartupGrace + time.Second)
+	r.line(modelCall)
+	r.advance(DefaultHookReachWindow - 5*time.Second)
+	r.check()
+	if h := r.hooks(); h.Unreachable {
+		t.Fatalf("flagged inside the model-call window: %+v", h)
+	}
+	r.line(ingressHookPost())
+	r.advance(6 * time.Second) // past the model-call window, inside the POST's grace
+	r.check()
+	if h := r.hooks(); h.Unreachable || len(r.feed(sandboxapi.ReasonHooksUnreachable)) != 0 {
+		t.Fatalf("the model-call backstop fired inside a pending hook POST's grace: %+v", h)
+	}
+	r.advance(hookAttemptGrace - 5*time.Second)
+	r.check()
+	if h := r.hooks(); !h.Unreachable || h.NoHookYet || !strings.Contains(h.UnreachableReason, "no hook request authenticated") {
+		t.Fatalf("a hook POST past its grace: %+v", h)
+	}
+}
+
+// A POST to the hook endpoint is flagged when no hook authenticates
+// within the grace period, including a POST cut by a policy reload.
+// A mapping denial no settings reload explains is a refusal of its own.
 func TestHookReachUnansweredConnections(t *testing.T) {
 	ingress := strconv.Itoa(testIngressPort)
 	for _, tc := range []struct {
 		name, line, reason string
 		refused            int64
 	}{
-		{"reload cut", "NET:OPEN [MED] DENIED host.openshell.internal:" + ingress +
-			" [reason:L7 tunnel closed before inspection because policy changed: policy generation is stale [captured_generation:2 current_generation:3]]",
-			"not one request authenticated", 0},
-		{"allowed", ingressLine("ALLOWED"), "not one request authenticated", 0},
+		{"reload cut", strings.Replace(ingressHookPost(), "ALLOWED", "DENIED", 1) +
+			" [reason:policy generation is stale]", "no hook request authenticated", 0},
+		{"allowed", ingressHookPost(), "no hook request authenticated", 0},
 		{"mapping denial", "NET:OPEN [MED] DENIED " + testClaudeBin + "(0) -> host.openshell.internal:" + ingress + " [reason:transparent_tcp_mapping_denied]",
 			"does not cover the port", 1},
 	} {
@@ -1327,16 +1414,22 @@ func TestHookReachUnansweredConnections(t *testing.T) {
 	if r.hooks().Unreachable || r.hooks().IngressRefused != 0 {
 		t.Fatalf("a mapping denial the next request answered = %+v", r.hooks())
 	}
-	// A connection that gets through answers it too: the mapping covers the
-	// port, and it is that connection's request that did not authenticate.
+	// A connection that gets through answers it too. The connection's
+	// eventual hook POST still needs to authenticate.
 	r = newReachEnv(t)
 	r.line("NET:OPEN [MED] DENIED " + testClaudeBin + "(0) -> host.openshell.internal:" + ingress + " [reason:transparent_tcp_mapping_denied]")
 	r.advance(time.Second)
 	r.line(ingressLine("ALLOWED"))
 	r.advance(hookAttemptGrace + time.Second)
 	r.check()
-	if h := r.hooks(); !h.Unreachable || h.IngressRefused != 0 || !strings.Contains(h.UnreachableReason, "not one request authenticated") {
-		t.Fatalf("a mapping denial a connection answered = %+v", h)
+	if h := r.hooks(); h.Unreachable || h.IngressRefused != 0 {
+		t.Fatalf("a mapping denial answered by a connection: %+v", h)
+	}
+	r.line(ingressHookPost())
+	r.advance(hookAttemptGrace + time.Second)
+	r.check()
+	if h := r.hooks(); !h.Unreachable || h.IngressRefused != 0 || !strings.Contains(h.UnreachableReason, "no hook request authenticated") {
+		t.Fatalf("an unanswered hook after mapping recovery: %+v", h)
 	}
 }
 
@@ -1655,8 +1748,8 @@ func TestHookReachNewSessionStartsOver(t *testing.T) {
 }
 
 // GAP-1783: a session whose hooks were found not reaching DefenseClaw but
-// that tried no hook since (one open event cut by a policy reload, then the
-// user reads for silence_after) is idle, not silent: it keeps the warning
+// that tried no hook since (one unanswered hook POST, then the user reads
+// for silence_after) is idle, not silent: it keeps the warning
 // and is not stopped by the silence policy.
 func TestAnIdleSessionWithUnreachedHooksIsNotStopped(t *testing.T) {
 	r := &reachEnv{harnessEnv: newEnv(t, nil), name: "idlebox"}
@@ -1667,7 +1760,7 @@ func TestAnIdleSessionWithUnreachedHooksIsNotStopped(t *testing.T) {
 	r.m.mu.Lock()
 	b.rec.TamperTier = "user"
 	r.m.mu.Unlock()
-	r.line(ingressLine("ALLOWED"))
+	r.line(ingressHookPost())
 	r.advance(hookAttemptGrace + time.Second)
 	r.check()
 	if h := r.hooks(); !h.Unreachable {

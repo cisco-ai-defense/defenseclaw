@@ -1824,14 +1824,17 @@ class TestRefreshGuardrailProfilesNamesTheRebasedCopy(unittest.TestCase):
         with open(config_path, "w") as f:
             yaml.safe_dump({"config_version": 9, "guardrail": {"rule_pack": "custom-default", "custom_packs": {
                 "custom-default": {"path": copy, "digest": "sha256:" + "b" * 64}}}}, f)
-        kept = ProfileRefreshResult(kept_modified=["default", "strict"])
+        kept = ProfileRefreshResult(
+            kept_modified=["default", "strict"], kept_whole={"strict": "the rule C-1 is in a.yaml and in b.yaml"}
+        )
         with patch("defenseclaw.guardrail_profiles.refresh_stock_profiles", return_value=kept), \
                 patch("defenseclaw.migrations.ux.warn") as warn:
             _refresh_guardrail_profiles(tmp, config_path)
         lines = [call.args[0] for call in warn.call_args_list]
         self.assertEqual(len(lines), 2, lines)
         self.assertIn(f"its 1.0 copy {copy} (guardrail.custom_packs.custom-default)", lines[0])
-        self.assertTrue(lines[1].startswith("kept edited guardrail rule packs strict in"), lines[1])
+        self.assertTrue(lines[1].startswith("kept guardrail rule pack strict in"), lines[1])
+        self.assertIn("the rule C-1 is in a.yaml and in b.yaml", lines[1])
 
 
 if __name__ == "__main__":

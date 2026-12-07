@@ -35,7 +35,6 @@ from tests.environment import isolated_home_env
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from defenseclaw.commands.cmd_doctor import (
-    _ANTHROPIC_DEFAULT_PROBE_MODEL,
     _anthropic_probe_model,
     _bedrock_region,
     _check_antigravity_hooks,
@@ -52,6 +51,7 @@ from defenseclaw.commands.cmd_doctor import (
     _check_security_overrides,
     _check_sidecar,
     _DoctorResult,
+    _verify_anthropic,
     _verify_bedrock,
 )
 from defenseclaw.config import (
@@ -2061,7 +2061,41 @@ class AnthropicProbeModelTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("DEFENSECLAW_ANTHROPIC_PROBE_MODEL", None)
             got = _anthropic_probe_model("")
-        self.assertEqual(got, _ANTHROPIC_DEFAULT_PROBE_MODEL)
+        self.assertEqual(got, "claude-haiku-5-5")
+
+    def test_missing_registry_warns_without_probing(self):
+        result = _DoctorResult(quiet=True)
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("DEFENSECLAW_ANTHROPIC_PROBE_MODEL", None)
+            with patch("defenseclaw.commands.cmd_doctor.envvars.load_registry", side_effect=ValueError("bad registry")):
+                with patch("defenseclaw.commands.cmd_doctor._http_probe") as probe:
+                    _verify_anthropic("test-key", result)
+        probe.assert_not_called()
+        self.assertEqual(result.warned, 1)
+
+    def test_configured_unknown_model_404_warns(self):
+        result = _DoctorResult(quiet=True)
+        response = '{"error":{"type":"not_found_error","message":"model not found"}}'
+        with patch("defenseclaw.commands.cmd_doctor._http_probe", return_value=(404, response)):
+            _verify_anthropic("test-key", result, "anthropic/retired-model")
+        self.assertEqual(result.warned, 1)
+        self.assertIn("retired-model", result.checks[-1]["detail"])
+
+    def test_default_probe_model_404_proves_key_accepted(self):
+        result = _DoctorResult(quiet=True)
+        response = '{"error":{"type":"not_found_error","message":"model not found"}}'
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("DEFENSECLAW_ANTHROPIC_PROBE_MODEL", None)
+            with patch("defenseclaw.commands.cmd_doctor._http_probe", return_value=(404, response)):
+                _verify_anthropic("test-key", result)
+        self.assertEqual(result.passed, 1)
+
+    def test_unrelated_404_still_fails(self):
+        result = _DoctorResult(quiet=True)
+        response = '{"error":{"type":"not_found_error","message":"endpoint not found"}}'
+        with patch("defenseclaw.commands.cmd_doctor._http_probe", return_value=(404, response)):
+            _verify_anthropic("test-key", result, "anthropic/retired-model")
+        self.assertEqual(result.failed, 1)
 
 
 class DoctorCacheWriteTests(unittest.TestCase):
@@ -3108,8 +3142,6 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
         # GAP-0535: during a start or restart the listener can be mid-handover.
         # Doctor waits for the restart that holds the start lock, then checks
         # ownership once, instead of reporting the handover as a second owner.
-        import threading
-
         from defenseclaw.commands import cmd_doctor
 
         process = cmd_doctor._GatewayTrust("trusted", "verified", 4321, home_bound=True)
@@ -3125,14 +3157,15 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
                 cfg = self._make_cfg(tmp)
                 result = _DoctorResult()
                 lock = self._hold_start_lock(tmp)
-                released = threading.Event()
+                released = False
+                real_wait = cmd_doctor._wait_for_gateway_start_lock
 
-                def release(lock=lock, released=released):
-                    released.set()
+                def wait_for_restart(*args, **kwargs):
+                    nonlocal released
                     lock.close()
+                    released = True
+                    return real_wait(*args, **kwargs)
 
-                timer = threading.Timer(0.3, release)
-                timer.start()
                 try:
                     with (
                         patch.object(cmd_doctor, "_http_probe", return_value=(200, "{}")),
@@ -3140,14 +3173,15 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
                         patch.object(
                             cmd_doctor,
                             "_managed_gateway_listener_evidence",
-                            side_effect=lambda *_a, during=during, released=released, **_k: (
-                                cmd_doctor.ListenerEvidence("ok", pid=4321) if released.is_set() else during
+                            side_effect=lambda *_a, during=during, **_k: (
+                                cmd_doctor.ListenerEvidence("ok", pid=4321) if released else during
                             ),
                         ) as listener,
+                        patch.object(cmd_doctor, "_wait_for_gateway_start_lock", side_effect=wait_for_restart),
                     ):
                         cmd_doctor._check_gateway_home_mismatch(cfg, result)
                 finally:
-                    timer.join()
+                    lock.close()
                 rows = [c for c in result.checks if c["label"] == "Gateway home"]
                 self.assertEqual([row["status"] for row in rows], ["pass"], result.checks)
                 # Once mid-restart, once after the wait, and once more as the
@@ -3189,13 +3223,11 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
             self.assertIn(f"(PID {os.getpid()})", detail)
         listener.assert_called_once()
 
-    def _run_gateway_rows_during_restart(self, tmp: str, during, *, release_after: float | None, probe=None):
+    def _run_gateway_rows_during_restart(self, tmp: str, during, *, finish_restart: bool, probe=None):
         """Run Sidecar API, Gateway authentication and Gateway home while a
-        start, restart or stop holds the start lock; release it after
-        ``release_after`` seconds, or never. ``probe(released)`` answers each
-        /health request; by default the same document every time."""
-        import threading
-
+        start, restart or stop holds the start lock. Finish the restart when
+        doctor begins waiting, or leave it in progress. ``probe(released)``
+        answers each /health request; by default the same document every time."""
         from defenseclaw.commands import cmd_doctor
 
         cfg = self._make_cfg(tmp)
@@ -3204,21 +3236,22 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
         health = {sub: {"state": "disabled"} for sub in ("gateway", "watcher", "guardrail", "sandbox")}
         health.update(api={"state": "running"}, telemetry={"state": "running"})
         lock = self._hold_start_lock(tmp)
-        released = threading.Event()
+        released = False
+        real_wait = cmd_doctor._wait_for_gateway_start_lock
 
-        def release():
-            released.set()
-            lock.close()
+        def wait_for_restart(*args, **kwargs):
+            nonlocal released
+            if finish_restart:
+                lock.close()
+                released = True
+            return real_wait(*args, **kwargs)
 
-        timer = threading.Timer(release_after, release) if release_after is not None else None
-        if timer:
-            timer.start()
         try:
             with (
                 patch.object(
                     cmd_doctor,
                     "_http_probe",
-                    side_effect=lambda *_a, **_k: probe(released.is_set()) if probe else (200, json.dumps(health)),
+                    side_effect=lambda *_a, **_k: probe(released) if probe else (200, json.dumps(health)),
                 ),
                 patch.object(cmd_doctor, "_daemon_effective_gateway_token", return_value=("t", "", "")),
                 patch.object(cmd_doctor, "_authenticated_runtime_matches", return_value=(True, "")),
@@ -3229,20 +3262,18 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
                     cmd_doctor,
                     "_managed_gateway_listener_evidence",
                     side_effect=lambda *_a, **_k: (
-                        cmd_doctor.ListenerEvidence("ok", pid=4321) if released.is_set() else during
+                        cmd_doctor.ListenerEvidence("ok", pid=4321) if released else during
                     ),
                 ),
-                patch.object(cmd_doctor, "_GATEWAY_RESTART_WAIT_SECONDS", 0.3 if release_after is None else 5.0),
+                patch.object(cmd_doctor, "_GATEWAY_RESTART_WAIT_SECONDS", 0.3),
                 patch.object(
-                    cmd_doctor, "_wait_for_gateway_start_lock", wraps=cmd_doctor._wait_for_gateway_start_lock
+                    cmd_doctor, "_wait_for_gateway_start_lock", side_effect=wait_for_restart
                 ) as wait,
             ):
                 sidecar_health = cmd_doctor._check_sidecar(cfg, result)
                 cmd_doctor._check_gateway_auth(cfg, result)
                 cmd_doctor._check_gateway_home_mismatch(cfg, result)
         finally:
-            if timer:
-                timer.join()
             lock.close()
         rows = {
             c["label"]: c for c in result.checks if c["label"] in {"Sidecar API", "Gateway authentication", "Gateway home"}
@@ -3264,7 +3295,7 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
         for name, (status, reason, pid) in self._MID_RESTART_LISTENERS.items():
             during = cmd_doctor.ListenerEvidence(status, reason=reason, pid=pid)
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                result, rows, wait, _ = self._run_gateway_rows_during_restart(tmp, during, release_after=0.3)
+                result, rows, wait, _ = self._run_gateway_rows_during_restart(tmp, during, finish_restart=True)
                 self.assertEqual(
                     {label: row["status"] for label, row in rows.items()},
                     {"Sidecar API": "pass", "Gateway authentication": "pass", "Gateway home": "pass"},
@@ -3290,7 +3321,7 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
             result, rows, wait, health = self._run_gateway_rows_during_restart(
                 tmp,
                 during,
-                release_after=0.3,
+                finish_restart=True,
                 probe=lambda released: (200, json.dumps(ours if released else foreign)),
             )
         self.assertEqual(rows["Sidecar API"]["status"], "pass", result.checks)
@@ -3307,7 +3338,7 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
             result, rows, wait, health = self._run_gateway_rows_during_restart(
                 tmp,
                 during,
-                release_after=0.3,
+                finish_restart=True,
                 probe=lambda released: (0, "connection refused") if released else (200, json.dumps(foreign)),
             )
         self.assertEqual(rows["Sidecar API"]["status"], "fail", result.checks)
@@ -3323,7 +3354,7 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
         for name, (status, reason, pid) in self._MID_RESTART_LISTENERS.items():
             during = cmd_doctor.ListenerEvidence(status, reason=reason, pid=pid)
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                result, rows, wait, _ = self._run_gateway_rows_during_restart(tmp, during, release_after=None)
+                result, rows, wait, _ = self._run_gateway_rows_during_restart(tmp, during, finish_restart=False)
                 self.assertEqual(
                     {label: row["status"] for label, row in rows.items()},
                     {"Sidecar API": "warn", "Gateway authentication": "warn", "Gateway home": "warn"},

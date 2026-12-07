@@ -103,3 +103,13 @@ func TestFetchedScriptLegacyFindingFold(t *testing.T) {
 		t.Fatalf("effects-only proof lost: %v", got)
 	}
 }
+
+func TestFetchedScriptExecutingProofOutranksLegacyAdvisory(t *testing.T) {
+	legacy := RuleFinding{RuleID: "CMD-PIPE-CURL", Severity: "HIGH", Proof: advisoryProof}
+	effect := RuleFinding{RuleID: "CMD-PIPE-CURL", Severity: "HIGH",
+		proof: newFindingProof(findingProofEffect, "CMD-PIPE-CURL", true)}
+	got := joinEffectFindings([]RuleFinding{legacy}, []RuleFinding{effect})
+	if len(got) != 2 || findingEnforcementRank(got[1]) != 3 {
+		t.Fatalf("executing fetched-script proof lost beside advisory reading: %+v", got)
+	}
+}

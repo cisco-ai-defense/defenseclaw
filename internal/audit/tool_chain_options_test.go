@@ -277,7 +277,8 @@ func TestCopyToolChainForkCopiesBothScopesOnce(t *testing.T) {
 	}
 }
 
-// A revert's mutation barrier stops a same-artifact chain across it.
+// A revert's mutation barrier, which names no file, stops a same-artifact
+// chain across it.
 func TestToolChainMutationBarrier(t *testing.T) {
 	fixture := newToolChainFixture(t, ":memory:")
 	c := newSubstrateChain(t, fixture.store, testActorUIDA)
@@ -293,7 +294,7 @@ func TestToolChainMutationBarrier(t *testing.T) {
 	c.observe(t, repo, "s1", step1)
 	c.running = c.running.Add(time.Second)
 	c.observe(t, repo, "s1", guardrail.ToolChainProjection{ParseStatus: actionfacts.StatusNotApplicable,
-		DetectionStepMask: guardrail.ToolChainArtifactMutationBarrier})
+		DetectionStepMask: guardrail.ToolChainArtifactMutationBarrier | guardrail.ToolChainArtifactPathMutation})
 	c.running = c.running.Add(time.Second)
 	if result := c.observe(t, repo, "s1", step2); slices.Contains(result.DetectedChainIDs, chainID) {
 		t.Fatalf("matched across a revert barrier: %+v", result)

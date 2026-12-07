@@ -117,7 +117,11 @@ func TestR104UnprovenProtectedReachDecisions(t *testing.T) {
 		{"dynamic copy destination", `cp payload/authorized_keys "$DEST"`, false},
 		{"glob redirect to protected link", `echo marker > [a]lias`, true},
 		{"assigned variable redirect", `f=alias; echo marker >> "$f"`, true},
-		{"glob redirect with read-only link mention", `echo alias > out-*.txt`, true},
+		// The link name an echo prints is text; a pattern redirect target is
+		// judged like a named file (rel-1-0-6:GAP-0622 ruling (b), pattern
+		// targets ruled 2026-12-02), and keeps its own reading below.
+		{"glob redirect with read-only link mention", `echo alias > out-*.txt`, false},
+		{"glob redirect matching the protected link", `echo marker > ali*s`, true},
 		{"unbounded prefixed copy destination", `cp payload/authorized_keys "out/$DEST"`, false},
 		{"dynamic copy source ordinary destination", `cp "$SRC" out.txt`, false},
 		{"bounded basename copy destination", `name="$(basename docs/guide.md)"; cp docs/guide.md "out/$name"`, false},

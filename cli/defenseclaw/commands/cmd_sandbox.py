@@ -97,7 +97,10 @@ _SESSION_YES = _Flag(
 
 # --backend on the commands that choose a backend (sandboxcli.App.UseBackend).
 _BACKEND = _Flag(
-    "backend", "string", "sandbox backend: openshell or box (default: sandbox.backend, else openshell)", metavar="BACKEND"
+    "backend",
+    "string",
+    "sandbox backend: openshell or box (default: sandbox.backend, else openshell)",
+    metavar="BACKEND",
 )
 # --all on doctor and teardown: every backend set up on this computer.
 _ALL_BACKENDS = _Flag("all", "bool", "every backend set up on this computer")

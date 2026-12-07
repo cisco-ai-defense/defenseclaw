@@ -94,6 +94,7 @@ RULES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
     (("*.md", "*.mdx"), frozenset({"docs"})),
     (("macos/",), frozenset({"macos_app"})),
     (("third_party/",), frozenset({"go"})),
+    (("shields/",), frozenset({"go", "python", "packaging", "managed", "checks"})),
     (("*.go", "go.mod", "go.sum"), frozenset({"go"})),
     (("cli/defenseclaw/tui/", "cli/tests/tui/"), frozenset({"tui"})),
     (

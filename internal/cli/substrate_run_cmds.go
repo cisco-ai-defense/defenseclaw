@@ -25,6 +25,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/api"
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/attach"
+	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/workspace"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxcli"
 )
 
@@ -43,7 +44,11 @@ type substrateRunFlags struct {
 	clone    string
 	// cloneHere: --clone named this checkout and the folder copy carries
 	// its upstream (set by substratePrepareCloneHere, not a flag).
-	cloneHere   bool
+	cloneHere bool
+	// stageOnce: a single run stages its copy once (staged) and keeps it
+	// for every try of the create (set by runSubstrateRun, not a flag).
+	stageOnce   bool
+	staged      *workspace.PreparedUpload
 	ref         string
 	noUpload    bool
 	unmask      []string

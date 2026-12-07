@@ -26,7 +26,7 @@ const errorScaleRatio = 10
 // depth cap (3,004 errors at 1x, then 15,000 more per 1x: 18,004 at 2x, 108,004
 // at 8x), so its 8x parse is 36x the errors of the 1x one even when linear,
 // and an 8x-within-24x-of-1x bound failed on a loaded runner (GAP-2305). Each
-// size takes the best of 5 parses (3 under -race) with the collector off, each
+// size takes the best of 5 samples (3 under -race) with the collector off, each
 // after a collection, so garbage from other tests or samples is not billed to
 // it.
 func TestErrorHeavyInputsParseLinearly(t *testing.T) {
@@ -35,7 +35,7 @@ func TestErrorHeavyInputsParseLinearly(t *testing.T) {
 		n          int
 	}{{"brace", "${`", 4000}, {"sub", "$(", 5000}, {"amp", "& ", 5000}}
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
-	// best parses each input 5 times (3 under -race, where a run is 10-15x
+	// best samples each input 5 times (3 under -race, where a run is 10-15x
 	// slower and the ratio steadier), the two sizes in turn so a load burst
 	// hits both, and keeps each size's fastest parse.
 	samples := 5
@@ -48,8 +48,18 @@ func TestErrorHeavyInputsParseLinearly(t *testing.T) {
 			for j, s := range [2]string{small, big} {
 				runtime.GC()
 				st := time.Now()
-				ParseTree(s)
-				if d := time.Since(st); d < b[j] {
+				// Batch short parses across several clock ticks. On Windows a
+				// single fast parse can otherwise measure zero milliseconds.
+				var d time.Duration
+				for n := 1; ; n++ {
+					ParseTree(s)
+					elapsed := time.Since(st)
+					if elapsed >= 10*time.Millisecond || n == 32 {
+						d = elapsed / time.Duration(n)
+						break
+					}
+				}
+				if d < b[j] {
 					b[j] = d
 				}
 			}

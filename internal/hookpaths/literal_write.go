@@ -5,6 +5,7 @@ package hookpaths
 
 import (
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 )
 
@@ -41,6 +43,17 @@ var (
 // call this same extractor before resolving each operand through links.
 func LiteralWriteOperands(command, cwd, home string) (operands []string) {
 	return literalWriteOperandsDepth(command, cwd, home, 0)
+}
+
+// rootedOperand reports a placed operand that names one file wherever the
+// call runs: an absolute path, or on Windows a path rooted on the current
+// volume (\w\x), as a slash-rooted name with a cwd that has no volume, or
+// with no known cwd, places there. A name relative to an unknown folder
+// places nowhere. Every inline writer reader (Perl, Ruby, Node, Python,
+// awk, sed) adds its names through this one test, so a rooted name in the
+// command is the same operand on every OS.
+func rootedOperand(path string) bool {
+	return filepath.IsAbs(path) || path != "" && os.IsPathSeparator(path[0])
 }
 
 // KnownWriteOperands reads concrete writer targets with the values supplied
@@ -103,10 +116,11 @@ func literalWriteOperandsWithParsedKnown(command, cwd, home string, depth int, f
 		if name == "" || strings.ContainsAny(name, "\x00\r\n") {
 			return false
 		}
-		if !filepath.IsAbs(name) && !filepath.IsAbs(cwd) {
+		path := OperandPath(name, cwd)
+		if !rootedOperand(path) {
 			return false
 		}
-		operands = append(operands, OperandPath(name, cwd))
+		operands = append(operands, path)
 		return true
 	}
 	boundName, boundValue := boundedProgramAssignment(file, home)
@@ -347,6 +361,9 @@ func literalWriteOperandsWithParsedKnown(command, cwd, home string, depth int, f
 				for i, arg := range call.Args {
 					var static bool
 					words[i], static = StaticWord(arg, home)
+					if static && i > 0 {
+						words[i] = assignedTildeWord(words[i], arg, command, home)
+					}
 					if value, known := copyValues[arg]; known && !static && i > 0 {
 						words[i], static = value, true
 					}
@@ -957,9 +974,22 @@ func literalInterpreterWritesDepth(code, language, cwd, home string, depth int) 
 	if len(code) > 16<<10 {
 		return nil
 	}
-	paths := literalInterpreterWritesBase(code, language, cwd, home)
-	if language == "perl" {
-		paths = append(paths, perlProvenWrites(code, cwd, home, depth)...)
+	// The language's literal grammar is read once, by the effects table: the
+	// code is read as written and, when it spells a path or a mode q(...),
+	// qq{...}, %q(...), r'...' or `...`, also with those literals in their
+	// plain quoted spelling, so every writer pattern below proves them as it
+	// proves the plain spelling. The written reading is always kept, so the
+	// second reading only adds (rel-1-0-10 GAP-2334, GAP-2335).
+	texts := []string{code}
+	if canon := effects.CanonicalCodeLiterals(language, code); canon != code {
+		texts = append(texts, canon)
+	}
+	var paths []string
+	for _, text := range texts {
+		paths = append(paths, literalInterpreterWritesBase(text, language, cwd, home)...)
+		if language == "perl" {
+			paths = append(paths, perlProvenWrites(text, cwd, home, depth)...)
+		}
 	}
 	return paths
 }
@@ -1546,3 +1576,19 @@ func wordExpandsParameter(word *syntax.Word) bool {
 	})
 	return found
 }
+
+// assignedTildeWord is value, the static value of word in command, with the
+// tilde bash expands after the first = of an assignment-shaped argument
+// (dd of=~/f writes <home>/f) spelled as home, as a leading ~/ is. Only an
+// unquoted tilde right after the = of a NAME= word expands, and only when
+// the command names no HOME, which could change what it expands to.
+func assignedTildeWord(value string, word *syntax.Word, command, home string) string {
+	key, rest, assigned := strings.Cut(value, "=")
+	if !assigned || home == "" || !assignmentName.MatchString(key) || rest != "~" && !strings.HasPrefix(rest, "~/") ||
+		strings.Contains(command, "HOME") || !actionAttachedTildeExpands(word, command) {
+		return value
+	}
+	return key + "=" + strings.TrimRight(home, "/") + rest[1:]
+}
+
+var assignmentName = lazyregexp.New(`^[A-Za-z_][A-Za-z0-9_]*$`)

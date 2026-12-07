@@ -2033,11 +2033,13 @@ class TestSetupSplunkCommand(unittest.TestCase):
         self.assertNotIn("DEFENSECLAW_GATEWAY_TOKEN", kwargs["env"])
         self.assertNotIn("OPENCLAW_GATEWAY_TOKEN", kwargs["env"])
 
-    @patch("defenseclaw.commands.cmd_setup.subprocess.run")
+    @patch("defenseclaw.commands.cmd_setup.subprocess", wraps=subprocess)
     @patch("defenseclaw.commands.cmd_setup.splunk_bridge_bin", return_value="/tmp/fake-splunk-claw-bridge")
-    def test_bootstrap_bridge_streams_pull_progress_in_terminal(self, _mock_bridge_bin, mock_run):
+    def test_bootstrap_bridge_streams_pull_progress_in_terminal(self, _mock_bridge_bin, mock_subprocess):
         from defenseclaw.commands.cmd_setup import _bootstrap_bridge
 
+        mock_subprocess.PIPE = subprocess.PIPE
+        mock_run = mock_subprocess.run
         mock_run.return_value = MagicMock(returncode=1, stdout="", stderr=None)
         with patch(
             "defenseclaw.commands.cmd_setup.click.get_text_stream",

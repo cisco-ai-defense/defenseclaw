@@ -665,8 +665,9 @@ func hermesBundledPlatforms(target string, parts []string, pluginsIdx int) bool 
 		filepath.Clean(bundled) == filepath.Dir(filepath.Dir(filepath.Clean(strings.TrimSpace(target))))
 }
 
-// scanV8Verdict keeps an explicit admission verdict. Without one (CLI and
-// hook-time scans), a scan with findings is "warn", never "clean": the
+// scanV8Verdict keeps an explicit admission verdict except when it says
+// clean despite a finding. Without one (CLI and hook-time scans), a scan
+// with findings is "warn", never "clean": the
 // enum's default made scan.completed say clean for a skill the CLI counted
 // as having findings (GAP-1381). A failed scan never reads "clean"
 // (GAP-1987): its scan.count metric says "error" and its scan.failed log and
@@ -679,6 +680,9 @@ func scanV8Verdict(result *scanner.ScanResult, verdict string) string {
 	if strings.TrimSpace(verdict) != "" {
 		if failed && scanner.NormalizeVerdictEnum(verdict) == "clean" {
 			return scanV8ErrorVerdict
+		}
+		if len(result.Findings) > 0 && scanner.NormalizeVerdictEnum(verdict) == "clean" {
+			return "warn"
 		}
 		return verdict
 	}

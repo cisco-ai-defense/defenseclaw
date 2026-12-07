@@ -142,12 +142,6 @@ func (p *judgeBenchmarkProvider) ChatCompletionStream(
 	return p.delegate.ChatCompletionStream(ctx, req, chunkCb)
 }
 
-func (p *judgeBenchmarkProvider) count() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return len(p.records)
-}
-
 // judgeBenchmarkNonce matches the per-call section nonce of the tool judge
 // (tool_judge_nonce.go): random by design, so the request contract is hashed
 // with it blanked; the rest of the request is the contract.

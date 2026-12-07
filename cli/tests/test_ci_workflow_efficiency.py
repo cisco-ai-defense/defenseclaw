@@ -160,7 +160,8 @@ def test_ci_shards_slow_gateway_package_and_combines_go_coverage(tmp_path, capsy
     assert "name: Go Test (remaining packages / shard ${{ matrix.shard }})" in workflow
     assert "GO_PACKAGE_SHARD: ${{ matrix.shard }}" in workflow
     assert "GO_PACKAGE_SHARDS: 32" in workflow
-    assert "GO_TEST_SHARDS: 165" in workflow
+    assert "GO_TEST_SHARDS: 180" in workflow
+    assert "GO_TEST_SHARDS: 40" in workflow
     assert "--exclude github.com/defenseclaw/defenseclaw/internal/audit" in workflow
     assert "--exclude github.com/defenseclaw/defenseclaw/internal/gateway" in workflow
     # The three Linux jobs, the Go Pinned Tests shards, and the ten darwin
@@ -176,14 +177,17 @@ def test_ci_shards_slow_gateway_package_and_combines_go_coverage(tmp_path, capsy
         "--timings scripts/test-timings/go-darwin.json \\\n            --timings scripts/test-timings/go-linux.json \\"
         in workflow
     )
-    # One coverage profile per gateway, audit and remaining-package shard: the
-    # count Combine Go coverage requires follows the shard counts (it stayed 52
-    # when the remaining packages went from 12 to 16 shards and would have
-    # failed the first run on which every shard passed).
+    # One coverage profile per gateway coverage, audit and remaining-package
+    # shard: the count Combine Go coverage requires follows the shard counts
+    # (it stayed 52 when the remaining packages went from 12 to 16 shards and
+    # would have failed the first run on which every shard passed). The
+    # gateway race shards write no profile: under -race the forced atomic
+    # counters made their tests 1.74x slower (CI-FAST2 exp2).
     profiles = sum(
-        len(jobs[name]["strategy"]["matrix"]["shard"]) for name in ("go-test-gateway", "go-test-audit", "go-test-other")
+        len(jobs[name]["strategy"]["matrix"]["shard"])
+        for name in ("go-test-gateway-coverage", "go-test-audit", "go-test-other")
     )
-    assert profiles == 202
+    assert profiles == 78
     # The frozen-gateway job adds one more profile (it runs the three tests
     # that no longer run in the shards).
     profiles += 1
@@ -199,7 +203,7 @@ def test_ci_shards_slow_gateway_package_and_combines_go_coverage(tmp_path, capsy
     # the audit shards had a flat 11m until rel-1-0-10:GAP-1216).
     planned = 'go test -json -race -gcflags=modernc.org/...=-d=checkptr=0 -count=1 -timeout "$test_timeout" '
     assert workflow.count(planned) == 2
-    assert workflow.count('test_timeout="$("${plan[@]}" --timeout)"') == 2
+    assert workflow.count('test_timeout="$("${plan[@]}" --timeout)"') == 3
     # The remaining-package shards run several go test runs in one step: they
     # share one deadline inside the step budget, and each run is stopped at
     # most 11 minutes in or when the deadline is up, whichever comes first.
@@ -207,9 +211,9 @@ def test_ci_shards_slow_gateway_package_and_combines_go_coverage(tmp_path, capsy
     assert workflow.count(shared) == 1
     assert "deadline=$((SECONDS + 960))" in workflow
     assert 'echo "$((left < 660 ? left : 660))s"' in workflow
-    # The three Linux race jobs, the darwin connector parts and the darwin
-    # gateway parts.
-    assert workflow.count("python3 scripts/go_test_report.py --timings") == 5
+    # The three Linux race jobs, the gateway coverage shards, the darwin
+    # connector parts and the darwin gateway parts.
+    assert workflow.count("python3 scripts/go_test_report.py --timings") == 6
     assert workflow.count("label: macos-latest darwin connector ") == 4
     assert "--timings scripts/test-timings/go-darwin.json \\\n            --shard-count 4 \\" in workflow
     assert "name: go-test-timings-darwin-connector-${{ matrix.shard }}" in workflow
@@ -265,7 +269,7 @@ def test_ci_shards_slow_gateway_package_and_combines_go_coverage(tmp_path, capsy
     assert {"darwin-gateway-test-binary", "darwin-gateway"} <= set(required["needs"])
     assert "UNIX_LIFECYCLE DARWIN_GATEWAY_BINARY DARWIN_GATEWAY; do" in workflow
     assert "DC_TEST_NATIVE_GATEWAY" in workflow
-    needs = "needs: [changes, go-test-gateway, go-test-audit, go-test-other, go-test-throughput, go-test-frozen-gateway, go-pinned]"
+    needs = "needs: [changes, go-test-gateway, go-test-gateway-coverage, go-test-audit, go-test-other, go-test-throughput, go-test-frozen-gateway, go-pinned]"
     assert needs in workflow
     # The frozen-gateway tests run alone in their own required job.
     assert 'test "$FROZEN_GATEWAY_RESULT" = success' in workflow
@@ -466,6 +470,42 @@ def test_every_pull_request_job_has_a_twenty_minute_budget() -> None:
         budget = job.get("timeout-minutes")
         assert isinstance(budget, int), f"{name}:{job_id} has no timeout-minutes"
         assert budget <= 20, f"{name}:{job_id} timeout-minutes {budget} is over 20"
+
+
+def test_gateway_race_shards_write_no_profile_and_coverage_shards_do() -> None:
+    # CI-FAST2: the race shards run every gateway test under -race without
+    # -cover; the coverage shards run every gateway test once more without
+    # -race, -covermode=atomic like the other profiles, and fail on a failing
+    # test. Both plan every test of the package exactly once
+    # (test_linux_gateway_shards_keep_ordinary_tests_covered and its coverage
+    # twin in test_go_test_shards.py).
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]
+    race = next(s["run"] for s in jobs["go-test-gateway"]["steps"] if s.get("name") == "Run gateway race shard")
+    assert "go test -json -race" in race and "-cover" not in race
+    assert "--timings scripts/test-timings/go-linux.json" in race
+    assert not any(
+        "go-coverage-gateway" in str(s.get("with", {}).get("name", "")) for s in jobs["go-test-gateway"]["steps"]
+    )
+    cover_job = jobs["go-test-gateway-coverage"]
+    assert cover_job["name"] == "Go Gateway Coverage (shard ${{ matrix.shard }})"
+    assert cover_job["if"] == jobs["go-test-gateway"]["if"]
+    assert cover_job["timeout-minutes"] == jobs["go-test-gateway"]["timeout-minutes"]
+    cover = next(s["run"] for s in cover_job["steps"] if s.get("name") == "Run gateway coverage shard")
+    assert "go test -json -covermode=atomic -count=1" in cover and "-race" not in cover
+    assert '-coverprofile="coverage-go-gateway-$GO_TEST_SHARD.out"' in cover
+    assert "--timings scripts/test-timings/go-linux-cover.json" in cover
+    assert 'exit "$test_status"' in cover
+    names = [str(s.get("with", {}).get("name", "")) for s in cover_job["steps"]]
+    assert "go-coverage-gateway-${{ matrix.shard }}" in names
+    # Its timings never mix into the -race refresh (go-test-timings-*).
+    assert "go-cover-timings-gateway-${{ matrix.shard }}" in names
+    assert not any(name.startswith("go-test-timings-") for name in names)
+    restores = [s.get("with") or {} for s in cover_job["steps"] if s.get("uses") == "./.github/actions/setup-go"]
+    assert restores == [{"cache-name": "gateway-cover"}]
+    required = jobs["go-test"]
+    assert "go-test-gateway-coverage" in required["needs"]
+    gate = next(s["run"] for s in required["steps"] if s.get("name") == "Require every Go test partition")
+    assert 'test "$GATEWAY_COVERAGE_RESULT" = success' in gate
 
 
 def test_go_test_timeouts_stay_inside_the_job_budget() -> None:

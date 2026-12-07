@@ -204,6 +204,9 @@ type Open struct {
 	PID     int
 	At      time.Time
 	Lineage []sandboxapi.DestinationProcess
+	// Relayed means the named process is an in-sandbox proxy, not the
+	// program whose request it forwarded. It cannot identify the actor.
+	Relayed bool
 }
 
 // proxyRequest is a request of the egress proxy to a row's host that no
@@ -535,6 +538,9 @@ func ProxyActor(opens []Open, at time.Time) (binary string, pid int, lineage []s
 	for _, o := range opens {
 		if o.At.Before(at.Add(-ProxyOpenWindow)) || o.At.After(at.Add(ProxyOpenWindow)) {
 			continue
+		}
+		if o.Relayed {
+			return "", 0, nil, false
 		}
 		switch {
 		case binary == "":

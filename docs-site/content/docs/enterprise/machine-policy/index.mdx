@@ -1,0 +1,359 @@
+---
+title: Machine policy
+description: See how the standalone profile protects each AI agent with machine-wide policy files on Windows, Linux and macOS, and how to inspect and verify them.
+keywords:
+  - DefenseClaw machine policy
+  - Codex requirements.toml
+  - Claude Code managed settings
+  - Cursor enterprise hooks
+  - Copilot policy.d
+  - allowManagedHooksOnly
+---
+
+Some agents read a machine-wide policy file that standard users cannot change. For those agents, the standalone profile writes DefenseClaw's hooks into that file instead of each user's own config. The other agents are protected per user: the guardian writes DefenseClaw's hook into each enrolled user's agent config and repairs it. Terms are in [Concepts](/docs/enterprise/concepts).
+
+On managed Windows, configured Claude Code, Codex and Cursor machine hooks stay installed before the first enrollment and after the last enrolled user is removed. Even with zero enrolled users, their hooks refuse an unenrolled account.
+
+Only agents you select in the config are protected; see [Choose the agents to protect](/docs/enterprise/configuration#choose-the-agents-to-protect). DefenseClaw derives its entries from the config (`guardrail.connectors` and `enterprise.machine_policy`) and never reads them back as policy. Change the config, not the vendor file: the next `ensure`, `repair` or `reconcile` rewrites a changed entry, and `verify` reports the drift until then.
+
+Connector-specific notes (the managed OpenCode plugin, Claude Cowork, Copilot in VS Code, the Claude Code version floor and known vendor limits) are in [Machine policy: connector notes](/docs/enterprise/machine-policy/connectors).
+
+## Routes by connector
+
+What each route does during a gateway outage is in the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage).
+
+| Connector | Linux and macOS | Windows |
+| --- | --- | --- |
+| Codex (`codex`) | Machine policy, with the vendor lock | Machine policy, with the vendor lock always on |
+| Claude Code (`claudecode`) | Machine policy, with the vendor lock | Machine policy, with the vendor lock; see [Windows differences](#windows-differences) |
+| Cursor (`cursor`) | Machine policy, with the foreign-hook guard | Same |
+| GitHub Copilot CLI (`copilot`) | Machine policy, with the foreign-hook guard | Same |
+| OpenCode (`opencode`) | Machine policy through the [managed OpenCode plugin](/docs/enterprise/machine-policy/connectors#managed-opencode-plugin), with the foreign-hook guard | Same |
+| Amp (`amp`) | Per user, with the gateway-backed foreign-hook guard | Per user (in-agent plugin), with a local foreign-hook session record; the plugin itself blocks gateway outages |
+| Devin (`devin`) | Per user, with the foreign-hook guard; builds before 3.9.19 that still run Cascade are not covered | Per user (hook binary), with the guard; Cascade as on Linux and macOS |
+| Hermes (`hermes`) | Per user, with the foreign-hook guard | Per user (hook binary), no guard |
+| Antigravity (`antigravity`) | Per user | Per user (hook binary) |
+| Kiro (`kiro`) | Per user: the user's global `~/.kiro/hooks/defenseclaw.json` plus the CLI 2.x `defenseclaw` agent | Per user: `%USERPROFILE%\.kiro\hooks\defenseclaw.json` plus the CLI 2.x `defenseclaw` agent, through the hook binary |
+| OpenClaw (`openclaw`), ZeptoClaw (`zeptoclaw`) | Not managed: they need the guardrail proxy, which a managed host does not run, so the enumerator skips them (route `unsupported`) | Not managed |
+
+- **Vendor lock.** A setting in the agent's machine policy that stops user and project hooks from running. Only Codex and Claude Code have one.
+- **[Foreign-hook guard](/docs/enterprise/foreign-hook-guard).** For agents without a lock, DefenseClaw removes or blocks hooks it has not approved.
+- **OpenCode** stays on the per-user plugin route while the managed plugin is missing or untrusted, its `ownership` is `off`, or OpenCode's managed config does not name the plugin.
+- **Copilot and OpenCode on Windows.** The hook registration comes from the machine policy. The guardian writes only each enrolled user's protected DefenseClaw runtime, never the user's Copilot or OpenCode config.
+
+### Hook commands by route
+
+| Route | What runs |
+| --- | --- |
+| Machine policy, Linux and macOS | `'<bin>/defenseclaw-hook' hook --connector <name> --enterprise-managed`, where `<bin>` is `/opt/defenseclaw/bin` (Linux) or `/opt/cisco/defenseclaw/bin` (macOS) |
+| Machine policy, Windows | `C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw-hook.exe`. Cursor runs it through a protected PowerShell adapter next to its `hooks.json` |
+| Per user, Windows | The same hook binary, or for Amp an in-agent plugin that calls the gateway |
+| Devin, Linux and macOS | The same administrator-owned command, from `~/.config/devin/config.json`, plus the foreign-hook guard |
+| Antigravity, Hermes, Kiro, Linux and macOS | A hook script the guardian writes into the user's `~/.defenseclaw/hooks` (for example `hermes-hook.sh`). It sends the event to the gateway over the hook socket; the guardian verifies and repairs it |
+| Amp, per-user OpenCode plugin | The plugin calls the gateway from inside the agent and runs `defenseclaw-hook` for the foreign-hook check |
+
+Devin's hooks default to closed. With `foreign_hooks: remove` (the default), a guarded call under the administrator's `hook_fail_mode: open` during a classified gateway outage needs fresh, trusted records of both the agent process and its session. A missing, blocked or stale record blocks the call ([Foreign-hook guard](/docs/enterprise/foreign-hook-guard#session-records-and-gateway-outages)). Foreign-hook and integrity refusals always block ([Fail modes](/docs/reference/fail-modes)).
+
+## Machine policy files
+
+<Tabs items={['Linux', 'macOS', 'Windows']}>
+
+<Tab value="Linux">
+
+| Connector | File |
+| --- | --- |
+| Codex | `/etc/codex/requirements.toml` |
+| Claude Code | `/etc/claude-code/managed-settings.d/90-defenseclaw.json` |
+| Cursor | `/etc/cursor/hooks.json` |
+| Copilot | `/etc/github-copilot/policy.d/90-defenseclaw.json` |
+| OpenCode | `/etc/opencode/opencode.json` |
+| Devin Desktop Cascade (`devincascade`) | `/etc/devin/hooks.json` |
+
+</Tab>
+
+<Tab value="macOS">
+
+| Connector | File |
+| --- | --- |
+| Codex | `/etc/codex/requirements.toml` |
+| Claude Code | `/Library/Application Support/ClaudeCode/managed-settings.d/90-defenseclaw.json` |
+| Cursor | `/Library/Application Support/Cursor/hooks.json` |
+| Copilot | `/etc/github-copilot/policy.d/90-defenseclaw.json` |
+| OpenCode | `/Library/Application Support/opencode/opencode.json` |
+| Devin Desktop Cascade (`devincascade`) | `/Library/Application Support/Devin/hooks.json` |
+
+</Tab>
+
+<Tab value="Windows">
+
+| Connector | File |
+| --- | --- |
+| Codex | `%ProgramData%\OpenAI\Codex\requirements.toml` |
+| Claude Code | `C:\Program Files\ClaudeCode\managed-settings.d\90-defenseclaw.json` |
+| Cursor | `%ProgramData%\Cursor\hooks.json` |
+| Copilot | `%ProgramData%\GitHub\Copilot\policy.d\90-defenseclaw.json` |
+| OpenCode | `%ProgramData%\opencode\opencode.json` |
+| Devin Desktop Cascade (`devincascade`) | `%ProgramData%\Devin\hooks.json` |
+
+</Tab>
+</Tabs>
+
+- **Folder owners (Linux and macOS).** Only root may write the folders that hold these files. `verify` and `status` report a folder above them that another account can write (group or other write in the mode, or a POSIX or macOS ACL entry that grants write), and the connector does not count as covered. `ensure`, `repair` and the guardian remove those ACL entries and write bits; read-only entries stay.
+- **OpenCode.** DefenseClaw uses an existing `opencode.jsonc` instead of `opencode.json`, as long as it holds no comments.
+- **Devin Desktop Cascade.** `devincascade` is not a connector: it enrolls no user, and DefenseClaw publishes no Cascade entry. `ensure` only removes a Cascade refusal an earlier release wrote into either file. Devin builds before 3.9.19 are reported as not covered; see [Devin](/docs/connectors/devin).
+
+## Who writes machine policy
+
+| OS | Codex | Claude Code, Cursor | Copilot, OpenCode, Devin Desktop Cascade |
+| --- | --- | --- | --- |
+| Linux and macOS | The lifecycle (`ensure`, install, upgrade, repair) | The lifecycle | The lifecycle |
+| Windows | The lifecycle at install, upgrade and repair; the guardian repairs it | The guardian, with Windows-specific code | The guardian, with the machine-policy engine that Linux and macOS use |
+
+On every OS the guardian keeps each enrolled user's DefenseClaw runtime in step with the policy, and `verify` reports any drift.
+
+On Linux and macOS the guardian never writes machine policy itself. It watches DefenseClaw's Claude Code drop-in, its part of Codex `requirements.toml`, its Copilot drop-in in `policy.d`, and the Claude Code version-floor drop-in. If one is changed or removed, it logs tampering and starts the lifecycle's config-apply job; `ensure` restores the file. It also watches OpenCode's `opencode.json` for removal, duplication or changes to DefenseClaw's plugin entry, deletion, or permissions that let other accounts write it. The job restores that entry while keeping the administrator's other entries. An edit that keeps DefenseClaw's entry is reported by `status` and `verify`, and the next `ensure` or `repair` takes it as is. A link or another owner is reported without writing through the file; remove the link or restore root ownership, then run `repair`.
+
+On Windows, Codex's `requirements.toml` stays installed for every enabled Codex deployment, including one with zero enrolled users. The lifecycle writes it at install, upgrade or repair, and the guardian repairs it. If `%ProgramData%\OpenAI\Codex`, or the `OpenAI` folder above it, is deleted, the guardian recreates it on its next pass with the protection Setup gives it. A link on that path is not followed or changed: the guardian names the link once, with the `cmd /c rmdir` command that removes it, and keeps refusing until it is gone. `status` reports a Codex install it could not enroll and names missing policy; treat that warning as a protection failure and stop Codex use until repair succeeds.
+
+On Windows, Claude Code's `C:\Program Files\ClaudeCode\managed-settings.d\90-defenseclaw.json` stays installed for every enabled Claude Code deployment, including one with zero enrolled users; removing the last enrolled SID leaves the hook policy enforcing. A missing drop-in is drift: Claude Code then runs without DefenseClaw hooks. `enterprise windows status` may still show the generic unenrolled-user refusal text; `status` does not name a missing Claude Code machine policy and cannot establish protection. `enterprise policy verify` fails on a missing machine hook. Stop Claude Code use, repair the machine policy, and resume only after `enterprise policy verify` passes.
+
+On Windows, the guardian keeps Cursor's `hooks.json` and protected PowerShell adapter installed whenever Cursor is configured, including before the first enrollment and after the last enrollment is removed. Cursor then refuses every account's tool calls until that account is enrolled. `enterprise windows status` names each Cursor install it could not enroll (`hook_contract_unverified` for an Agent CLI build DefenseClaw has not reviewed). `policy show` and `policy verify` report a missing machine hook as drift, and the guardian repairs it. Stop Cursor use until repair succeeds.
+
+### Known limits of the guardian
+
+The guardian puts back DefenseClaw's hook entries when they are edited or deleted. It does not repair these changes yet:
+
+| OS | Change | What happens |
+| --- | --- | --- |
+| Linux and macOS | The Claude Code version-floor file is edited or deleted | The guardian does not watch this file. `status` and `verify` report a missing file. An edited file counts as the administrator's own and is not rewritten |
+| Windows | The permissions on the Claude Code drop-in or on Codex `requirements.toml` are changed so that standard users can write the file | The guardian does not undo the change |
+| Windows | The permissions on the Copilot hook file are changed so that the file cannot be read | The guardian does not repair the file, and `verify` does not report it |
+
+Until these are fixed, do not rely on the guardian alone for those files. Use application control or file-integrity monitoring on them. See also the [limits of the foreign-hook guard](/docs/enterprise/foreign-hook-guard#limits).
+
+## What DefenseClaw writes on each OS
+
+| What | Linux and macOS | Windows |
+| --- | --- | --- |
+| Code that writes the files | The machine-policy engine, for every connector | Windows-specific code for Codex, Claude Code and Cursor; the machine-policy engine writes only the Copilot drop-in, OpenCode's managed config and plugin, and the foreign-hook guard summary |
+| Claude Code | DefenseClaw owns the whole `90-defenseclaw.json` drop-in. An edit inside it is put back by the next `ensure` or `repair`; uninstall removes the file. Put your own settings in another drop-in | Same drop-in. A registry policy value can hide it; see [Windows differences](#windows-differences) |
+| Copilot | DefenseClaw owns the whole `90-defenseclaw.json` drop-in in `policy.d`, as for Claude Code | Same |
+| Codex | Two marked blocks in `requirements.toml`, plus single marked lines inside your own tables (for example `hooks = true # defenseclaw-managed` in an existing `[features]` table). Your own lines keep their comments, blank lines and order | The file is parsed and written back whole, so comments and key order are not kept. It always sets `allow_managed_hooks_only = true` and `[features] hooks = true`; if your file sets either to `false`, the transaction fails |
+| Cursor | One entry per event merged into `hooks.json`; every other key is kept | Same, plus the protected PowerShell adapter |
+| OpenCode | One entry, the managed plugin's path, added to the `plugin` list | Same |
+| File mode | Root-owned and readable by users (`0644`). Copilot ignores a policy file that is not root-owned or that group or others can write | See [Vendor folders under %ProgramData%](#vendor-folders-under-programdata) |
+| Ownership records and preimages | The `machine-policy` folder under the lifecycle folder (`/var/lib/defenseclaw-enterprise` on Linux, `/opt/cisco/defenseclaw/lifecycle` on macOS) | `<lifecycle folder>\machine-policy\<connector>.json`, administrators only |
+| `ownership` and `higher_precedence_sources` | Apply to every machine-policy connector | Do not change how Codex, Claude Code or Cursor policy is written. `ownership` applies to Copilot, OpenCode and the Claude Code version floor drop-in, not to `90-defenseclaw.json` |
+
+- **Uninstall** removes exactly what DefenseClaw added, keeps edits you made later, and does not bring back content you deleted.
+- **Policy it no longer publishes.** When you remove a connector's name from both `guardrail.connectors` and `enterprise.machine_policy.connectors`, or set its `ownership` to `"off"`, the next `ensure` removes DefenseClaw's entries for it and says so: DefenseClaw no longer inspects that agent on the computer. `guardrail.connectors.claudecode.enabled: false` also removes Claude Code machine policy and hooks. For other connectors, check the machine-policy ownership map.
+- **Codex dotted keys.** If a Codex `requirements.toml` defines `features` or `hooks` as dotted keys or inline tables, DefenseClaw cannot merge without rewriting your content and reports a conflict. Rewrite them as `[features]` and `[hooks]` tables, or set `ownership: verify_only` and add the entries yourself. `policy export --connector codex` fails the same way.
+
+### Your own edits to vendor files
+
+You may keep your own settings in vendor policy files. After an administrator or MDM changes one, run `reconcile` as root so DefenseClaw keeps the change.
+
+On Linux and macOS, Codex `/etc/codex/requirements.toml` is shared with DefenseClaw:
+
+- Keep your own lines after DefenseClaw's settings block and before its hooks block.
+- `ensure`, `repair`, an upgrade and the config-apply jobs put back the file DefenseClaw last published. Only `reconcile` accepts your edit, wherever your lines are, and the guardian then keeps that file.
+- The guardian puts back a line added outside your section, any change inside DefenseClaw's blocks, a file that no longer parses, and a symbolic link put in place of the file. It replaces such a link and never writes to its target.
+- Before it puts back an edited file, DefenseClaw saves it in `/etc/codex/defenseclaw-replaced/` (root only) and names it in the change line. It keeps the last 10 saved files, and leaves them in place when it is removed.
+- An edit the guardian already put back is not in the file any more. To keep it, copy your lines back, run `reconcile` right after, and check its `changes`.
+
+While a managed hook's current vendor policy differs from the digest that the root lifecycle pinned, the hook still sends every call to the gateway, which inspects it under the managed policy, and raises a `HIGH` runtime alert (`enterprise_managed_policy_view_unverified`, source `managed_hook`). `status` and `verify` report `machine_policy_incomplete` until a verified view is pinned. `reconcile` re-pins a view that the root-side verifier accepts, names the connector in `changes`, and never pins a view that dropped DefenseClaw's hooks. Vendor policy paths do not trigger it automatically.
+
+On macOS, Codex and Claude Code hooks check the shared policy and only the invoking account's managed preference, which the lifecycle pins by its SHA-256. A hook raises the alert when its own preference is unreadable, missing, changed or new; another account's preference does not affect it. An account entry that cannot be pinned (a folder in place of the plist, an oversize file, a symlinked or invalidly named account folder, or more accounts than the descriptor holds) is reported by `status` and `verify` for that account only.
+
+### Locks on Linux and macOS
+
+With `managed_hooks_only: enforce` (the default):
+
+- **Codex.** `requirements.toml` gets `allow_managed_hooks_only = true`. DefenseClaw also pins `[features] hooks = true`, so a user's own config cannot turn managed hooks off.
+- **Claude Code.** The drop-in sets `allowManagedHooksOnly: true`, so user and project hooks do not run. A user's `disableAllHooks` does not turn managed hooks off.
+- **Your own values win.** If your policy sets a lock to `false` (for example `allow_managed_hooks_only = false` in `requirements.toml`, or `allowManagedHooksOnly: false` in a Claude Code `managed-settings.d` file that sorts after `90-defenseclaw.json`), DefenseClaw does not rewrite it. It reports a conflict and the connector counts as not covered. The same applies to a managed `disableAllHooks: true` or a `policyHelper` for Claude Code, and to `hooks.state` in Codex requirements.
+
+With the lock on, hooks your developers need run only if you deploy them through machine policy. Set `managed_hooks_only: preserve` for a connector to leave its lock off; the foreign-hook guard then covers it. On Windows the Codex lock is always on, and `managed_hooks_only` changes only the Claude Code lock and whether the guard covers Codex and Claude Code.
+
+### Windows differences
+
+- **Claude Code lock.** With the default `managed_hooks_only: enforce`, the drop-in sets `allowManagedHooksOnly: true`. `preserve` leaves the lock out and turns the foreign-hook guard on for Claude Code. A `managed-settings.d` file that sorts after `90-defenseclaw.json` and sets `allowManagedHooksOnly` to `false` turns the lock off; `enterprise policy verify` and `enterprise windows verify` report that file.
+- **`enterprise policy verify`** checks the configured Codex, Claude Code and Cursor machine hooks even with `ownership: "off"` and zero enrolled users.
+- **`policy show`** checks Claude Code with the same rules as on Linux and macOS, including the lock under `enforce`.
+
+**Claude Code registry policy.** Claude Code applies `HKLM\SOFTWARE\Policies\ClaudeCode\Settings` instead of the managed settings files in most cases:
+
+| The `Settings` value | Result |
+| --- | --- |
+| Absent | The drop-in applies |
+| Sets `"managedSourcesBehavior": "merge"` | Claude Code 2.1.242 and later apply both and union their hooks. DefenseClaw publishes its drop-in, and reports an error for an enrolled Claude Code older than 2.1.242 |
+| Holds only `managedSourcesBehavior` and `wslInheritsWindowsSettings` | Claude Code skips it; the drop-in applies |
+| Carries DefenseClaw's whole hook matrix (`policy export --connector claudecode --format claude-hklm-json`) | DefenseClaw publishes its drop-in |
+| Anything else | The value hides the drop-in. DefenseClaw does not publish it and reports an error for each Claude Code target |
+
+- `enterprise hooks status --json` reports `claude_policy_shadowed_by_hklm` (with `claude_policy_hklm_detail` naming the fix) and `claude_policy_hklm_managed_sources_merge`.
+- Under `merge` it warns with `claude_policy_hklm_merge_caveat` when the value sets `allowManagedHooksOnly: false` (which can turn off the drop-in's lock), or does not set `"requiredMinimumVersion"` to `2.1.242` or later (Claude Code 2.1.154 to 2.1.241 reads only the registry value and runs no DefenseClaw hooks).
+- Setup install, ensure, upgrade and repair check the value before they change anything. With a hiding value and Claude Code enabled they stop at once with `claude_registry_policy`, name the value and change nothing. Where DefenseClaw is already installed, Setup also stops when the hooks table names DefenseClaw but is not the whole matrix for the hook that runs after Setup finishes (rows missing, another copy of the hook, or a matrix exported from an older installed release), and when the `HKLM\SOFTWARE\Policies\ClaudeCode` key can be changed by an account that is not an administrator or SYSTEM.
+- **Fix.** Add `"managedSourcesBehavior": "merge"` to the value, or delete it, and run Setup again. After an upgrade, export the matrix again. If the registry policy must stay as it is, set `guardrail.connectors.claudecode.enabled: false`.
+
+### Vendor folders under %ProgramData%
+
+Standard users may create folders under `%ProgramData%`. DefenseClaw tells its own folders apart from the vendor's by its administrator-only ownership records:
+
+| Folder | What DefenseClaw does |
+| --- | --- |
+| Created by DefenseClaw | Puts its access list back. A folder that also holds a DefenseClaw-named file it did not write is refused and named |
+| Created by someone else, holding no file DefenseClaw recorded | Takes it over: DefenseClaw's owner and protected access list |
+| Created by someone else, holding a file DefenseClaw recorded (for example a vendor-made `C:\ProgramData\Devin` with DefenseClaw's `hooks.json`) | Leaves the folder as it is while no standard user can delete or replace that file and the vendor reads only that file name there |
+
+The folder stops protecting the file when a standard user gains delete-child, change-permissions or ownership. For a vendor that loads more than one file from the folder, it also stops protecting it when a standard user can add a file: GitHub Copilot loads every `*.json` in `policy.d`, and OpenCode prefers an `opencode.jsonc` over `opencode.json`. The next reconcile (the guardian pass, Setup `/ensure`, `/repair`, `/upgrade` or `/reconcile`) then puts back DefenseClaw's owner and access list in one transaction, and says so once. The gateway writes a HIGH `connector-hook-repaired` audit row with the connector, the folder, the access list before and after, and who did it.
+
+The transaction holds the folder and every recorded file open, and changes the access list only when all of these hold:
+
+- No other program has the folder open with delete access, or a recorded file open with write or delete access or without sharing read access.
+- Each recorded file is a regular file with one link, only administrators can change it, and it still has the bytes DefenseClaw recorded.
+- For a vendor that loads every file in the folder, nothing else is in the folder.
+
+A file a standard user adds during the transaction is moved aside right after it; a file an administrator adds then stays, and the folder is refused by name. A handle another program opened before the transaction only to change the access list or owner is not seen by these checks; the next guardian pass sees what it changes. `/status` and `/verify` also carry every other reason `enterprise policy verify` calls a connector uncovered (an administrator's `*.json` that is not valid JSON, a source of higher precedence, no DefenseClaw hook entry published) under `machine_policy_not_covered`, which makes `coverage_complete` false. These reasons do not stop `/ensure`, which repairs what it can.
+
+<Accordions>
+<Accordion title="A vendor folder cannot be protected (managed_vendor_folder_not_protected)">
+
+Something holds the folder or a file open, a file has a second link, a file was changed, renamed or removed, or the folder holds a file DefenseClaw did not write. Nothing is changed. Setup `/ensure`, `/repair`, `/upgrade` and `/reconcile` stop with `1603` before any service stops, the guardian pass does not finish clean, both write a HIGH `managed_vendor_folder_not_protected` alert, and `Setup /verify` and `enterprise policy verify` report the connector not covered. One message names the folder, the cause and the fix.
+
+**Fix.** From an elevated prompt run, in order (this also removes inherited entries such as ProgramData's "Users may add files"):
+
+1. `icacls "<folder>" /setowner "*S-1-5-32-544"`
+2. `icacls "<folder>" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"`
+3. `icacls "<folder>" /remove:g` for any other account the message names that can change the folder. An account that only reads stays.
+4. Setup `/ensure`
+
+**Check.** Setup `/verify` and `enterprise policy verify` report the connector covered.
+
+</Accordion>
+<Accordion title="A policy file DefenseClaw has no record of can be changed by another account">
+
+For example a purge kept a file another account can change, or an administrator's `*.json` sits in Copilot's `policy.d`. This covers OpenCode's `opencode.json` and `opencode.jsonc`, any Copilot `*.json` other than DefenseClaw's drop-in, and a link or other entry that is not a regular file. Setup `/status` warns, `/verify` fails, and `/ensure`, `/repair`, `/upgrade` and `/reconcile` stop with `1603` before anything changes. The guardian writes the same HIGH alert once for the file.
+
+**Fix.** From an elevated PowerShell prompt run, in order:
+
+1. `icacls '<file>' /setowner '*S-1-5-32-544'`
+2. `icacls '<file>' /reset`
+3. `icacls '<file>' /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' '*S-1-5-32-545:RX'`
+
+For a link or other entry, run `Rename-Item -LiteralPath '<entry>' -NewName '<name>.moved-aside'` (it fails when that name exists; `Move-Item` could move the entry into a planted folder). Then run Setup `/ensure`. A file a standard account owns is moved aside by the next reconcile, except under `ownership: verify_only`.
+
+**Check.** Setup `/verify` passes. An empty folder passes, and so does a file only administrators can change.
+
+</Accordion>
+<Accordion title="Removing a connector leaves a policy file in place">
+
+Uninstall removes DefenseClaw's entries only from a file that only administrators can change, and keeps your own changes. It leaves any file another account can change byte for byte, drops DefenseClaw's record, and warns once with the account, the access-list fix, and the fact that the file's DefenseClaw entries now name binaries the uninstall removed.
+
+**Fix.** Delete the entries whose command names DefenseClaw's hook. Until then the agent's call fails, and some agents block it.
+
+**Check.** The file has no entry that names `defenseclaw-hook`.
+
+</Accordion>
+<Accordion title="A file, link or folder a standard user left at a vendor path">
+
+Install, reconcile and uninstall remove a link (never its target), or move a file or folder aside to a hidden `.<name>.defenseclaw-displaced-<time>-<id>` name, then create the folder in its place. A `*.json` a standard user left in Copilot's `policy.d` is moved aside the same way. Objects owned by Administrators, LocalSystem or TrustedInstaller are never removed; DefenseClaw reports them.
+
+**Fix.** Review the moved-aside entry and delete it.
+
+**Check.** Setup `/verify` reports the connector covered.
+
+</Accordion>
+</Accordions>
+
+## Ownership modes
+
+```yaml title="config.yaml (Linux and macOS example)"
+enterprise:
+  machine_policy:
+    default:
+      ownership: merge          # write and repair DefenseClaw's entries
+    connectors:
+      codex:
+        ownership: verify_only  # your MDM writes the file; DefenseClaw only checks it
+      cursor:
+        ownership: "off"        # leave this agent's machine policy alone
+```
+
+| `ownership` | What DefenseClaw does |
+| --- | --- |
+| `merge` (default) | Writes its entries and repairs them |
+| `verify_only` | Only checks the file. When its entries are missing, it reports `missing_defenseclaw_hooks` and the export command to use. |
+| `off` | On Linux and macOS, leaves the machine policy alone. Codex, Claude Code, Cursor and Copilot then have no DefenseClaw hooks, and `policy show` lists them as `ownership off: machine policy not managed`; OpenCode keeps its per-user plugin. On Windows, configured Claude Code, Codex and Cursor machine hooks remain installed and are verified even with zero enrolled users. The setting applies to Copilot, OpenCode and the Claude Code version floor there. |
+
+Quote `"off"` so YAML 1.1 tools do not read a bare `off` as the boolean `false`. Use `verify_only` when an MDM already writes a policy file on Linux or macOS: export DefenseClaw's entries (below) and add them to the MDM's template.
+
+## Higher-precedence sources
+
+Some policy sources outrank the files DefenseClaw writes.
+
+| Connector | Source | OS | Accepted when |
+| --- | --- | --- | --- |
+| Claude Code | `com.anthropic.claudecode` managed preferences in `/Library/Managed Preferences` | macOS | It contains DefenseClaw's hooks, or sets `"managedSourcesBehavior": "merge"` (Claude Code 2.1.242 or later). With `version_floor: enforce`, a merge profile must also set `"requiredMinimumVersion"` to the floor `policy verify` names. The `--format plist` export embeds the hooks and the floor instead. |
+| Claude Code | Server-managed settings from the claude.ai console | All | Not visible on the machine; prove the result with `--live` |
+| Claude Code | `HKLM\SOFTWARE\Policies\ClaudeCode\Settings` | Windows | See [Windows differences](#windows-differences) |
+| Codex | `com.openai.codex` managed preferences (`requirements_toml_base64`) in `/Library/Managed Preferences` | macOS | It contains DefenseClaw's managed hooks. Export them with `--format plist`. |
+| Codex | Cloud-managed requirements | All | Not visible on the machine; prove the result with `--live` |
+
+`higher_precedence_sources` decides what happens when a visible source does not include DefenseClaw's hooks. On Windows it changes only what `policy show` and `verify` report: the lifecycle never publishes the Claude Code drop-in while the HKLM value hides it.
+
+| `higher_precedence_sources` | Result |
+| --- | --- |
+| `fail` (default) | The source is a conflict and the connector counts as not covered. `ensure` and `status` warn with `machine_policy_incomplete`, which names the source, with `security_complete: false`. `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos verify` exits 1. Enrollment continues |
+| `warn` | The source is reported as a note, and the connector can still count as covered |
+
+## Inspect, export and verify
+
+These commands read the managed config and machine policy; they never write it. Run them as root (Linux and macOS) or from an elevated PowerShell 7 session (Windows). They find the managed config themselves.
+
+```bash title="Linux"
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise policy show
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise policy show --user alice --project /home/alice/repo
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise policy export --connector codex --format toml
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise policy verify --json
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise policy verify --live --user alice --connector codex --agent-binary /usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex
+```
+
+```bash title="macOS"
+sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise policy show
+sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise policy export --connector codex --format plist
+sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise policy export --connector claudecode --format plist
+```
+
+```powershell title="Windows (elevated PowerShell 7)"
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise policy show
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise policy export --connector copilot
+```
+
+| Command | What it does |
+| --- | --- |
+| `show` | Lists, per connector: the route, whether it is covered, the lock and effective lock, the foreign-hook mode, DefenseClaw-owned and foreign entries, files, conflicts and notes. `--connector` limits it to one connector. `--user` also scans that user's own agent config for foreign hooks, and `--project` (with `--user`) scans a repository. `--json` prints JSON |
+| `export` | Prints DefenseClaw's entries for one connector, to deploy through your own policy tool. `--connector` is required. Without `--format`, you get the connector's native file |
+| `verify` | Checks coverage and exits 1 when any machine-policy connector is not covered, or when `--user` finds a foreign hook that would be blocked |
+| `verify --live` | Runs the real Codex or Claude Code client as a user and proves that it loads DefenseClaw's hooks. Linux and macOS only (see below) |
+
+| `--connector` | `--format` |
+| --- | --- |
+| `codex` | `toml` (default): the complete merged `requirements.toml`. `plist`: a macOS profile payload with `requirements_toml_base64`. |
+| `claudecode` | `json` (default): the drop-in. `claude-hklm-json`, `reg`, `intune-settings-catalog`: the same content as a `HKLM\SOFTWARE\Policies\ClaudeCode` `Settings` value. `plist`: a macOS managed-preferences payload. `version-floor`: the [version floor](/docs/enterprise/machine-policy/connectors#claude-code-version-floor) drop-in. |
+| `cursor` | `json`: the enterprise `hooks.json` |
+| `copilot` | `json`: the `policy.d` drop-in |
+| `opencode` | `json`: a managed OpenCode config that loads `<install root>/share/opencode/index.js`. Deploy it only where that plugin is installed. |
+| `devincascade` | None: DefenseClaw publishes no Cascade entry, so export returns an error |
+| `wsl` | Windows. `reg` (default), `json`, `intune`: the Claude Desktop `disableWslSessions` gate and, with `platform: disable`, `AllowWSL=0`. See [Agent sessions in WSL](/docs/enterprise/windows/reference#agent-sessions-in-wsl) |
+
+**`verify --live`.** It needs `--user`, exactly one `--connector` (`codex` or `claudecode`) and `--agent-binary` with the client's absolute path. `--timeout` defaults to 90 seconds.
+
+- The client runs with a minimal `PATH` (its folder, `/usr/bin` and `/bin`), so name the native executable, not a launcher script. The npm `codex` command is `codex.js`, which needs `node`; the native binary is under `node_modules/@openai/codex-<platform>/vendor/<target>/bin/codex`.
+- Claude Code is pointed at a local stub through command-line settings, so a user whose settings use Amazon Bedrock, Vertex AI or another base URL makes no model call. A provider that managed settings force makes the check fail.
+- For Claude Code the proof is the gateway's `tool.invocation.requested` record of a canary tool call, so the gateway must be running. `--audit-db` names the audit database if it is not in the standard place.
+- On Linux and macOS run it as root or as that user. A managed Windows host refuses `--live`; see [Windows](/docs/enterprise/windows#inspect-machine-policy).
+
+A missing hook executable makes Windows Claude Code, Codex, Cursor and Copilot policy verification fail even when their machine policy files remain installed and no users are enrolled. Stop the affected agent, repair the installation, and run `enterprise windows verify --profile standalone --json` from an elevated prompt. Require that full check to pass before allowing agent use.
+
+For the machine policy fields in the lifecycle result, see [Machine policy status](/docs/enterprise/operations#machine-policy-status). For what is still open on each agent, see [Known vendor limits](/docs/enterprise/machine-policy/connectors#known-vendor-limits) and [Residual risks](/docs/enterprise/threat-model#residual-risks).

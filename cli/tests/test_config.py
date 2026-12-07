@@ -1854,6 +1854,22 @@ class TestGatewayResolvedToken(unittest.TestCase):
             self.assertEqual(gw.resolved_token(), "")
 
 
+class TestGuardrailIntentScope(unittest.TestCase):
+    def test_alert_refusal_says_which_values_to_use(self):
+        gc = GuardrailConfig()
+        gc.judge.intent_scope = "alert"
+        with self.assertRaises(ValueError) as refused:
+            gc.validate()
+        self.assertEqual(
+            str(refused.exception),
+            "guardrail.judge.intent_scope: 'alert' is not available: the task-scope lane "
+            "is shadow-only; use shadow or off",
+        )
+        for value in ("shadow", "off"):
+            gc.judge.intent_scope = value
+            gc.validate()
+
+
 class TestGuardrailHostField(unittest.TestCase):
     def test_default_guardrail_host(self):
         gc = GuardrailConfig()

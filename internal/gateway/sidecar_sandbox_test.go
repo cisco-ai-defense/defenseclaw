@@ -742,6 +742,10 @@ func TestSandboxRuntimeStopsSandboxesWhenAListenerIsLost(t *testing.T) {
 			strings.Contains(snap.Sandbox.LastError, "egress:") &&
 			strings.Contains(snap.Sandbox.LastError, "running sandboxes are stopped")
 	})
+	// The stop comes first and the activity event after it (containListenerLoss
+	// publishes once the stop answered), so a read right after the stop sees an
+	// empty feed on a loaded box. Wait for the event itself, never for a clock.
+	eventuallyTrue(t, func() bool { return len(feed.snapshot()) >= 1 })
 	health := records.snapshot()
 	if len(health) != 1 || health[0].State != audit.SandboxHealthFailed || health[0].ErrorCode != "openshell_listener_failed" ||
 		!strings.Contains(health[0].ErrorSummary, "egress listener") {

@@ -6,6 +6,7 @@ package effects
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -37,7 +38,7 @@ func parsePOSIX(command string, o Options) *Script {
 			return s
 		}
 	}
-	w := &posixWalker{out: s}
+	w := &posixWalker{out: s, loops: &loopBudget{}}
 	for _, st := range file.Stmts {
 		w.stmt(st, false, false)
 	}
@@ -155,9 +156,16 @@ func comsubHeredocClose(command string) (string, bool) {
 }
 
 type posixWalker struct {
+	// loops is the one per-item loop budget of the parse, shared with every
+	// child walker (subshell, function body, substitution).
+	loops     *loopBudget
 	out       *Script
 	pipeDepth int
 	pipeLast  bool
+	// flowCond tracks a real shell branch. Command substitution bodies are
+	// lowered with Cond=true for existing effects, but their straight-line
+	// commands do not gain a control-flow condition from that alone.
+	flowCond bool
 	// link is the && / || relation of the statement being lowered to the one
 	// before it; every statement lowered while it is set carries it (round 8 F).
 	link Op
@@ -184,8 +192,16 @@ func (w *posixWalker) linked(op Op, fn func()) {
 	w.link = prev
 }
 
+func (w *posixWalker) withFlowCond(fn func()) {
+	prev := w.flowCond
+	w.flowCond = true
+	defer func() { w.flowCond = prev }()
+	fn()
+}
+
 // add appends a lowered statement, tagging it with the active && / || link.
 func (w *posixWalker) add(st *Stmt) {
+	st.ControlCond = w.flowCond
 	if st.Link == OpNone {
 		st.Link = w.link
 	}
@@ -208,6 +224,8 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 	if st == nil {
 		return
 	}
+	// `!` reverses a command's status, but the command still executes.
+	// Preserve its conservative Cond below without marking it as a branch.
 	cond = cond || st.Negated
 	if st.Background {
 		w.bg++
@@ -240,7 +258,7 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 		// A subshell runs in a child; cd inside it does not escape. Lower it to
 		// one Cmd carrying a nested script so the walker can scope cwd/env.
 		sub := &Script{Dialect: DialectPOSIX}
-		nw := &posixWalker{out: sub}
+		nw := &posixWalker{out: sub, loops: w.loops, flowCond: w.flowCond}
 		for _, inner := range cmd.Stmts {
 			nw.stmt(inner, cond, false)
 		}
@@ -256,7 +274,7 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 		}
 		w.loopReadInput(st, cmd)
 		for _, inner := range cmd.Do {
-			w.stmt(inner, true, false)
+			w.withFlowCond(func() { w.stmt(inner, true, false) })
 		}
 		w.compoundRedirs(st, cond)
 	case *syntax.ForClause:
@@ -269,6 +287,43 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 						w.add(&Stmt{Cmds: []*Cmd{{Sub: sub, Cond: true}}, Cond: true})
 					}
 				}
+				// A short list of plain words binds the variable to each in
+				// turn: the body is read once per item with the variable set,
+				// as the shell runs it (DET111 D1, a foreach header;
+				// rel-1-0-6:GAP-0630: for u in $USER; do printf x >
+				// /home/$u/.defenseclaw/config.yaml; done was an unread $u).
+				// A longer list, a glob or a substitution keeps the variable
+				// unknown in the body.
+				if items, split, ok := w.loopItems(wl); ok && !bodyJumps(cmd.Do) && (bodyNames(cmd.Do, wl.Name.Value) || loopVarImplicit(wl.Name.Value)) {
+					// The shell expands every item before the first
+					// iteration: each goes to a hidden variable no shell
+					// text can name, and each iteration binds the loop
+					// variable from its own (CHK-FX12-CANON round 5: a body
+					// that changes $X, $PWD or $1 changed later items). The
+					// per-item reading is one LoopCopy statement beside the
+					// plain reading below, never instead of it (round 6).
+					w.loops.unrolling++
+					w.loops.unrolled++
+					copies := &Script{Dialect: DialectPOSIX}
+					outer := w.out
+					w.out = copies
+					temps := make([]string, len(items))
+					for i, item := range items {
+						temps[i] = fmt.Sprintf("\x00loop%d_%d", w.loops.unrolled, i)
+						w.add(&Stmt{Cmds: []*Cmd{{Assigns: []Assign{{Name: temps[i], ValueWord: item, Split: split[i]}}}}})
+					}
+					for _, temp := range temps {
+						ref := w.word(&syntax.Word{Parts: []syntax.WordPart{&syntax.DblQuoted{Parts: []syntax.WordPart{
+							&syntax.ParamExp{Param: &syntax.Lit{Value: temp}}}}}})
+						w.add(&Stmt{Cmds: []*Cmd{{Assigns: []Assign{{Name: wl.Name.Value, ValueWord: ref}}}}})
+						for _, inner := range cmd.Do {
+							w.stmt(inner, true, false)
+						}
+					}
+					w.out = outer
+					w.loops.unrolling--
+					w.add(&Stmt{Cmds: []*Cmd{{Sub: copies, Cond: true, Span: span(st)}}, Cond: true, LoopCopy: true, Span: span(st)})
+				}
 				// the loop rebinds its variable: drop its static value.
 				if wl.Name != nil && wl.Name.Value != "" {
 					w.add(&Stmt{Cmds: []*Cmd{{Assigns: []Assign{{Name: wl.Name.Value, Unbind: true}}}}})
@@ -276,13 +331,13 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 			}
 		}
 		for _, inner := range cmd.Do {
-			w.stmt(inner, true, false)
+			w.withFlowCond(func() { w.stmt(inner, true, false) })
 		}
 		w.compoundRedirs(st, cond)
 	case *syntax.CaseClause:
 		for _, item := range cmd.Items {
 			for _, inner := range item.Stmts {
-				w.stmt(inner, true, false)
+				w.withFlowCond(func() { w.stmt(inner, true, false) })
 			}
 		}
 		w.compoundRedirs(st, cond)
@@ -295,7 +350,7 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 			// it like a subshell so a cd/assignment inside does not leak into
 			// the straight-line cwd (review N2 V6).
 			sub := &Script{Dialect: DialectPOSIX}
-			nw := &posixWalker{out: sub}
+			nw := &posixWalker{out: sub, loops: w.loops, flowCond: true}
 			nw.stmt(cmd.Body, true, false)
 			sub.Funcs = nil // a nested function definition does not shadow outside
 			def := &FuncDef{Cond: cond || pipeIn || w.pipeDepth > 0 || w.bg > 0}
@@ -352,10 +407,14 @@ func (w *posixWalker) binary(st *syntax.Stmt, cmd *syntax.BinaryCmd, cond bool) 
 	switch cmd.Op {
 	case syntax.AndStmt:
 		w.stmt(cmd.X, cond, false)
-		w.linked(OpAnd, func() { w.unlessConst(cmd.X, false, func() { w.stmt(cmd.Y, true, false) }) })
+		w.linked(OpAnd, func() {
+			w.unlessConst(cmd.X, false, func() { w.withFlowCond(func() { w.stmt(cmd.Y, true, false) }) })
+		})
 	case syntax.OrStmt:
 		w.stmt(cmd.X, cond, false)
-		w.linked(OpOr, func() { w.unlessConst(cmd.X, true, func() { w.stmt(cmd.Y, true, false) }) })
+		w.linked(OpOr, func() {
+			w.unlessConst(cmd.X, true, func() { w.withFlowCond(func() { w.stmt(cmd.Y, true, false) }) })
+		})
 	case syntax.Pipe, syntax.PipeAll:
 		// The last stage of the outermost pipeline is marked: with bash's
 		// lastpipe (and always in zsh) it runs in the caller's shell
@@ -444,13 +503,13 @@ func (w *posixWalker) ifClause(cmd *syntax.IfClause, cond bool) {
 		w.stmt(inner, cond, false)
 	}
 	for _, inner := range cmd.Then {
-		w.stmt(inner, true, false)
+		w.withFlowCond(func() { w.stmt(inner, true, false) })
 	}
 	if cmd.Else != nil {
 		// An elif condition runs only when the conditions before it failed: it is
 		// conditional, so an exit or set -n in it does not end the shell for
 		// what follows the if (t-obs-b2 batch review P2-1).
-		w.ifClause(cmd.Else, true)
+		w.withFlowCond(func() { w.ifClause(cmd.Else, true) })
 	}
 }
 
@@ -569,7 +628,7 @@ func (w *posixWalker) scanCmdSubsts(word *syntax.Word, c *Cmd) {
 		}
 		if stmts != nil {
 			sub := &Script{Dialect: DialectPOSIX}
-			nw := &posixWalker{out: sub}
+			nw := &posixWalker{out: sub, loops: w.loops, flowCond: w.flowCond}
 			for _, inner := range stmts {
 				nw.stmt(inner, true, false)
 			}
@@ -664,6 +723,167 @@ func (w *posixWalker) redirs(st *syntax.Stmt, c *Cmd) {
 		}
 		c.Redirs = append(c.Redirs, red)
 	}
+}
+
+// maxLoopItems is the longest for-loop word list whose body is read once per
+// item (posixWalker.loopItems), and maxUnrolledLoops the most loops a parse
+// reads so, across every walker of the parse (loopBudget). A loop inside a
+// body read per item (also through a subshell, a function body or a
+// substitution), a longer list or a loop past the budget has only the plain
+// reading (the variable unknown in the body), so the lowered text stays at
+// most maxLoopItems+1 bodies per loop (CHK-FX12-CANON rounds 4-5: nested
+// lists multiplied). The walk cost of the per-item reading is bounded apart
+// (loopCopyWork, loopCopyEffects; round 6: text a body runs, sh -c or eval,
+// is parsed again per item).
+const (
+	maxLoopItems     = 4
+	maxUnrolledLoops = 16
+)
+
+// loopBudget is the per-item loop read of one call: the loops being read per
+// item around the walk, and the loops read so in the call.
+type loopBudget struct{ unrolling, unrolled int }
+
+// loopItems are the words a for loop binds its variable to, and for each
+// whether the shell splits it (an unquoted parameter expansion), when every
+// item is a plain word (a literal, quoted text or a simple parameter
+// expansion: no glob, no command or process substitution, no brace list),
+// there are at most maxLoopItems of them, the loop is not inside a body read
+// per item and the call's budget has room.
+func (w *posixWalker) loopItems(wl *syntax.WordIter) ([]Word, []bool, bool) {
+	if w.loops == nil {
+		w.loops = &loopBudget{}
+	}
+	if wl.Name == nil || wl.Name.Value == "" || len(wl.Items) == 0 || len(wl.Items) > maxLoopItems ||
+		w.loops.unrolling > 0 || w.loops.unrolled >= maxUnrolledLoops {
+		return nil, nil, false
+	}
+	items := make([]Word, 0, len(wl.Items))
+	split := make([]bool, 0, len(wl.Items))
+	for _, item := range wl.Items {
+		quoted, unquotedExp, ok := plainLoopWord(item)
+		if !ok {
+			return nil, nil, false
+		}
+		lw := w.word(item)
+		if lw.Glob || lw.ProcSub != nil || looksGlob(lw.Value) && !quoted {
+			return nil, nil, false
+		}
+		items = append(items, lw)
+		split = append(split, unquotedExp)
+	}
+	return items, split, true
+}
+
+// bodyNames reports a loop body whose text names the loop variable: a
+// parameter expansion of it, or $NAME / ${NAME in a literal or quoted text
+// the body may run (sh -c, eval). A body that names it nowhere, and that the
+// shell or a program does not read by itself (loopVarImplicit), reads the same
+// for every item, so the plain reading alone is that loop. A function defined
+// outside the loop that names it keeps the plain reading (the variable
+// unknown), as before the per-item reading existed.
+func bodyNames(body []*syntax.Stmt, name string) bool {
+	found := false
+	text := func(v string) bool {
+		return strings.Contains(v, "$"+name) || strings.Contains(v, "${"+name)
+	}
+	for _, st := range body {
+		syntax.Walk(st, func(n syntax.Node) bool {
+			if found {
+				return false
+			}
+			switch x := n.(type) {
+			case *syntax.ParamExp:
+				found = x.Param != nil && x.Param.Value == name
+			case *syntax.Lit:
+				found = text(x.Value)
+			case *syntax.SglQuoted:
+				found = text(x.Value)
+			}
+			return !found
+		})
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
+// bodyJumps reports a loop body that may leave its iteration early: a break,
+// continue, return or exit command anywhere in it. The per-item reading reads
+// every item to the end, so such a body keeps only the plain reading (the
+// variable unknown), never a Known target of an item the loop never reaches
+// (CHK-FX12-CANON round 6 F4).
+func bodyJumps(body []*syntax.Stmt) bool {
+	found := false
+	for _, st := range body {
+		syntax.Walk(st, func(n syntax.Node) bool {
+			if found {
+				return false
+			}
+			if c, ok := n.(*syntax.CallExpr); ok && len(c.Args) > 0 {
+				switch c.Args[0].Lit() {
+				case "break", "continue", "return", "exit":
+					found = true
+				}
+			}
+			return !found
+		})
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
+// loopVarImplicit reports a loop variable the shell or a modeled program
+// reads without the body naming it: HOME through ~ and a bare cd, PWD, OLDPWD
+// and CDPATH through cd, PATH through command lookup, and the other names the
+// shell or a program gives a meaning (shellSpecialVar, envModeled). A body
+// that names such a variable nowhere still reads differently per item
+// (CHK-FX12-CANON round 6: `for HOME in DIR; do echo k >> ~/F; done`).
+func loopVarImplicit(name string) bool {
+	return envModeled[name] || shellSpecialVar(name)
+}
+
+// plainLoopWord reports a word made only of literal text, quotes and simple
+// parameter expansions, whether it is quoted as a whole, and whether it has
+// an unquoted expansion (which the shell splits and expands as a pathname).
+func plainLoopWord(word *syntax.Word) (quoted, unquotedExp, ok bool) {
+	if word == nil || len(word.Parts) == 0 {
+		return false, false, false
+	}
+	simple := func(p *syntax.ParamExp) bool {
+		return p.Exp == nil && p.Repl == nil && p.Slice == nil && p.Index == nil && !p.Excl && !p.Length && !p.Width && p.Names == 0
+	}
+	quoted = len(word.Parts) == 1
+	for _, part := range word.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			quoted = false
+		case *syntax.SglQuoted:
+		case *syntax.DblQuoted:
+			for _, inner := range p.Parts {
+				switch q := inner.(type) {
+				case *syntax.Lit:
+				case *syntax.ParamExp:
+					if !simple(q) {
+						return false, false, false
+					}
+				default:
+					return false, false, false
+				}
+			}
+		case *syntax.ParamExp:
+			if !simple(p) {
+				return false, false, false
+			}
+			quoted, unquotedExp = false, true
+		default:
+			return false, false, false
+		}
+	}
+	return quoted, unquotedExp, true
 }
 
 // word builds the neutral Word. A word of only literals and simple $VAR / ${VAR}

@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "rules": [
+    "TAMPER.DETECTOR_STATE_WRITE"
+  ]
+}

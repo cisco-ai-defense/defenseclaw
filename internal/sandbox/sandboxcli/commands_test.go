@@ -138,6 +138,8 @@ func TestListAndStatusShowTheHooks(t *testing.T) {
 		list   string
 		status []string
 	}{
+		{"idle at the trust dialog", func(h *sandboxapi.HookCoverage) { *h = sandboxapi.HookCoverage{NoModelCall: true} },
+			" - ", []string{"Hook traffic  0 requests, 0 tool calls, 0 blocked"}},
 		{"one call", func(h *sandboxapi.HookCoverage) { h.HookRequests, h.ToolCalls, h.ToolBlocked = 5, 1, 0 }, " 1 call ",
 			[]string{"Hook traffic  5 requests, 1 tool call, 0 blocked"}},
 		{"tamper", func(h *sandboxapi.HookCoverage) { h.Tampered, h.LastTamperAt = 1, at }, "tamper!",
@@ -177,6 +179,9 @@ func TestListAndStatusShowTheHooks(t *testing.T) {
 			has(t, ta.output(), c.list)
 			ta.ok(t, ta.fresh().Status(bg, "box", OutputText))
 			has(t, ta.output(), c.status...)
+			if c.name == "idle at the trust dialog" {
+				lacks(t, ta.output(), "NOT REACHING", "every tool call is being blocked")
+			}
 			if sb.Hooks.Events == nil {
 				lacks(t, ta.output(), "Hook events")
 			}

@@ -198,6 +198,12 @@ def test_setup_opencode_with_the_agent_absent_refuses_before_changing_anything()
         "opencode", mode="observe", emit=False, _discovery=absent, _refusal_scope=scope, _allow_prompt=False
     )
     assert refused is False and scope
+    # The refusal says why OpenCode differs from the other agents: its hook
+    # contract is chosen by the installed version.
+    reason = " ".join(scope["reason"].split())
+    assert "setup stopped and changed nothing" in reason
+    assert "OpenCode's hook contract is chosen by its installed version" in reason
+    assert "install OpenCode first" in reason and reason.endswith("defenseclaw setup opencode")
     other = cmd_setup._check_connector_version_supported_for_setup(
         "cursor", mode="observe", emit=False, _discovery=_absent_discovery("cursor"), _allow_prompt=False
     )

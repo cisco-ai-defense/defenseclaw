@@ -15,7 +15,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 repository = "keitheobrien/defenseclaw_mac"
-tag = "v1.1.36"
-commit = "31df78fb1b9ec92187c9bc35730f4bd9584c0e5e"
-source_version = "1.1.36"
-imported_at = "2026-11-13"
+tag = "v1.1.38"
+commit = "135335713d049f5daacc02bd4c9df84670ced897"
+source_version = "1.1.38"
+imported_at = "2026-12-01"

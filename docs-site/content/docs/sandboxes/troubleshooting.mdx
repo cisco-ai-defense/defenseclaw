@@ -1,0 +1,620 @@
+---
+title: Sandbox troubleshooting
+description: Fix OpenShell sandbox problems on Linux and macOS, from setup and the OpenShell gateway to runs, MicroVM disks and telemetry, starting with sandbox doctor.
+keywords:
+  - DefenseClaw sandbox troubleshooting
+  - OpenShell gateway
+  - sandbox doctor
+  - OpenShell MicroVM
+  - OpenShell upgrade
+---
+
+Start with the doctor. Every failed check names its fix on the next line (`→ …`).
+
+```bash
+defenseclaw sandbox doctor
+```
+
+It checks the platform, your user, Landlock, Docker, systemd linger (the login session on a Mac), the OpenShell service, CLI, registration, mTLS files, version and driver, bind mounts, telemetry, the sandbox ports, the daemon, the hooks, the harness images, the shell wrappers, your organization's policy and sandbox TLS trust. `defenseclaw doctor` shows the same checks in its **Sandbox** section.
+
+| Doctor | What it does |
+| --- | --- |
+| `--fix` | Applies the fixes that need only your user (starting or restarting the gateway, turning bind mounts on), after asking. It does not install OpenShell. |
+| `--json` | Prints the report with `ok` (every check passed) and `ready` (sandboxes are also turned on, and `defenseclaw sandbox run` does not refuse this machine). |
+| Exit status | 1 when a check fails. The last line reads `✗ not ready for sandboxes: N checks failed`. |
+
+The last line reads `not ready for sandboxes yet` while `openshell.enabled` is false. On a Mac whose gateway runs the Docker driver, it also reads that when Docker Desktop's Linux VM has no usable Landlock or could not be checked. The exit statuses of `sandbox run` and `pull` are on the [sandbox guide](/docs/sandboxes/guide#exit-statuses).
+
+## Find your problem
+
+- [Setup and the gateway](#setup-and-the-gateway): sandboxes are off, OpenShell missing, too old or installed another way, the gateway answers wrong or is down.
+- [OpenShell upgrades](#openshell-upgrades): what an upgrade does to running sandboxes, and sandboxes from an OpenShell older than 0.1.6.
+- [Runs and sessions](#runs-and-sessions): blocked tool calls, tamper alerts, rejected keys, error states, refused folders.
+- [MicroVM work and stops](#microvm-work-and-stops): a stop held for a disk sync, sign-out, contained VMs.
+- [Disk and telemetry](#disk-and-telemetry): low disk, MicroVM disks, red telemetry rows.
+- [Linux](/docs/sandboxes/linux#common-problems): Landlock, rootless Docker, docker group, image builds, live-mounted folders.
+- [macOS](/docs/sandboxes/macos#common-problems): Docker Desktop, Homebrew, MicroVM driver, first run.
+- [Network](/docs/sandboxes/network#troubleshooting): a site is unreachable, git or npm over SSH, TLS-inspecting proxies, the ssh wrapper.
+
+Two problems come up most:
+
+- **Every tool call is blocked.** The sandbox hooks fail closed when they cannot reach DefenseClaw. Start the daemon with `defenseclaw-gateway start` ([details](#every-tool-call-is-blocked)).
+- **A tool cannot reach a site.** The egress proxy blocked it. Look for the block in `defenseclaw sandbox activity` ([details](/docs/sandboxes/network#a-tool-cannot-reach-a-site)).
+
+## Setup and the gateway
+
+<Accordions type="multiple">
+
+<Accordion title="Sandboxes are off" id="sandboxes-are-off">
+
+**You see:** ``OpenShell sandboxes are off; run `defenseclaw sandbox setup` to turn them on``. `openshell.enabled` is false.
+
+**Fix.** Run `defenseclaw sandbox setup`.
+
+**Check.** `defenseclaw sandbox doctor` ends with `ready for sandboxes`.
+
+</Accordion>
+
+<Accordion title="No gateway service installed" id="no-gateway-service-installed">
+
+**You see:** the **Gateway** check's fix is `defenseclaw sandbox setup --install-openshell`. There is no gateway service to start: no `nvidia/openshell` formula on a Mac, no `openshell-gateway` user unit on Linux. `--fix` does not install one.
+
+**Fix.** Run `defenseclaw sandbox setup --install-openshell`.
+
+**Check.** The **Gateway service** check passes.
+
+</Accordion>
+
+<Accordion title="OpenShell too old, too new or not usable yet" id="openshell-too-old-too-new-or-not-usable-yet">
+
+**You see:** an **OpenShell CLI** warning or failure, a **Gateway** failure such as ``OpenShell 0.1.5 runs no DefenseClaw sandbox: OpenShell 0.1.6 or later is required; upgrade OpenShell to 0.1.9 in place``, or ``the OpenShell gateway is not usable yet (Gateway service)``. `defenseclaw sandbox run` and `start` refuse with the same words.
+
+**Cause:** DefenseClaw runs sandboxes on OpenShell 0.1.6 up to, not including, 0.2 ([requirements](/docs/sandboxes#requirements)).
+
+| OpenShell | What happens |
+| --- | --- |
+| Missing, or older than 0.1.1 | Setup offers the install. |
+| 0.1.1 to 0.1.5 (a 0.1.6 prerelease counts as older) | DefenseClaw creates and starts no sandbox. It still lists, stops, deletes and pulls from the sandboxes there. The **Gateway** check fails and setup offers the upgrade in place. |
+| CLI already 0.1.9, but the old gateway still answers | The check adds ``the CLI installed here is OpenShell 0.1.9``, and its fix restarts the gateway service. |
+| 0.2 or newer | Setup does not downgrade it. Remove it first. |
+| Installed, but a gateway, registration or mTLS check fails | Not the install's fault: run the fix the check prints. |
+
+**Fix.** Answer yes (the default) to the upgrade question in `defenseclaw sandbox setup`, or run `defenseclaw sandbox setup --yes` or `--install-openshell`, which upgrade without asking. `--non-interactive` alone keeps the release you have, and setup then stops on the **Gateway** check. The TUI shows the fix as the hint of **Install OpenShell**. Read [OpenShell upgrades](#openshell-upgrades) before you upgrade a gateway with running sandboxes.
+
+**Check.** The **Gateway** and **OpenShell CLI** rows pass.
+
+</Accordion>
+
+<Accordion title="OpenShell installed another way" id="openshell-installed-another-way">
+
+**You see:** the **Gateway** and **Gateway service** checks say the OpenShell at a path ``was installed another way``.
+
+**Cause:** OpenShell came from somewhere other than the formula or NVIDIA's installer, such as release binaries. `--install-openshell` installs nothing where a supported CLI already exists, and DefenseClaw does not upgrade it.
+
+**Fix.**
+
+- While its gateway answers, setup uses it, but DefenseClaw cannot start or restart it. Setup writes `gateway.toml` and `gateway.env` and asks you to restart the gateway the way you started it.
+- On MicroVMs, save or sync each running guest’s work first, then run `defenseclaw sandbox stop NAME` for each one before that restart. The stop requests a disk sync, and a failed sync can lose later changes.
+- With no gateway answering, start it yourself.
+- To let DefenseClaw manage the gateway instead, stop it, remove that OpenShell, then run `defenseclaw sandbox setup --install-openshell`.
+
+On Linux the doctor compares `gateway.toml` and `gateway.env` with the start of your `openshell-gateway` process and warns until you restart it.
+
+**Check.** The **Gateway service** check passes or only warns, and `sandbox status` lists the gateway.
+
+</Accordion>
+
+<Accordion title="The gateway answers with another release" id="the-gateway-answers-with-another-release">
+
+**You see:** ``the gateway that answers runs OpenShell 0.0.40, not the OpenShell … installed here``. The gateway that answers is not the one the CLI's install runs.
+
+**Fix.** Run `defenseclaw sandbox doctor --fix`, which restarts the `openshell-gateway` unit (Linux) or Homebrew's `nvidia/openshell/openshell` service (Mac). If it still answers with another release, stop that gateway (`systemctl --user stop openshell-gateway`, or `brew services stop nvidia/openshell/openshell`), remove that OpenShell, then run `defenseclaw sandbox setup --install-openshell`.
+
+**Check.** The **Gateway** check shows the CLI's release.
+
+</Accordion>
+
+<Accordion title="Something else holds the gateway's port" id="something-else-holds-the-gateways-port">
+
+**You see:** the gateway service is stopped, yet a gateway answers. Or the **Gateway service** check says ``127.0.0.1:17670, the gateway's port, is held by a process of another account``. A machine runs one OpenShell gateway.
+
+**Fix.** Stop that gateway, then start the service. For another account's gateway, hand it over ([Linux](/docs/sandboxes/linux#one-openshell-gateway-per-machine), [macOS](/docs/sandboxes/macos#one-openshell-gateway-per-mac)). `--fix` leaves this to you.
+
+If another program already listens on your sandbox ingress or egress port, `defenseclaw sandbox setup` offers the next free port and writes it as `openshell.ingress_port` or `openshell.egress_port`. Answer no to keep your port and free it yourself.
+
+**Check.** `defenseclaw sandbox doctor` shows the gateway service active.
+
+</Accordion>
+
+<Accordion title="The daemon is not running" id="the-daemon-is-not-running">
+
+**You see:** ``the DefenseClaw daemon is not running (start it with `defenseclaw-gateway start`)``, or ``the DefenseClaw gateway has not started on this account yet``.
+
+**Cause:** with the daemon down, sandbox hooks block every tool call. A session that ends while it is down skips its review and keep/undo question and says how to run them later. The sandbox and its undo point are kept.
+
+**Fix.** Run `defenseclaw-gateway start`.
+
+**Check.** The **DefenseClaw daemon** check passes.
+
+</Accordion>
+
+<Accordion title="Sandboxes are unavailable" id="sandboxes-are-unavailable">
+
+**You see:** ``sandboxes are unavailable: … (see `defenseclaw sandbox doctor`)``, or ``the OpenShell gateway is not running: nothing listens on 127.0.0.1:17670``. The gateway service is stopped, or on Linux stopped with your login session.
+
+**Fix.** Run `defenseclaw sandbox doctor --fix`. On Linux turn on linger: `sudo loginctl enable-linger $USER`.
+
+**Check.** The **Gateway service** and **systemd linger** checks pass.
+
+</Accordion>
+
+<Accordion title="MicroVM create is refused on Linux with KVM" id="microvm-create-is-refused-on-linux-with-kvm">
+
+**You see:** "OpenShell gave the MicroVM's root folder to the sandbox's account, so DefenseClaw cannot trust what the guest resolves localhost to", and the new sandbox is deleted. On a Mac, OpenShell releases before 0.1.9 do the same.
+
+**Cause:** MicroVM sandboxes on Linux with KVM are a Preview. With OpenShell 0.1.6 they do not start on per-user or managed computers. OpenShell gives the sandbox account ownership of the guest root folder; on a managed computer, the OpenShell gateway also runs as the enrolled account. DefenseClaw cannot trust the guest's `localhost` resolver and refuses the sandbox.
+
+**Fix.** Use Docker. On a per-user computer, run `defenseclaw sandbox setup` and answer no to MicroVMs. On a managed computer, ask your administrator to set `enterprise.openshell.driver: docker` and run `ensure`; `driver_fallback: docker` does not cover this refusal. On a Mac, Docker needs Docker Desktop 29.8 or newer with **Enable host networking** on ([macOS](/docs/sandboxes/macos#docker-desktops-vm-has-no-landlock)).
+
+**Check.** A new sandbox starts on the Docker driver.
+
+</Accordion>
+
+<Accordion title="OpenShell issues that are open upstream" id="openshell-issues-that-are-open-upstream">
+
+These are OpenShell defects DefenseClaw cannot fix. DefenseClaw works around each as far as it can.
+
+| Issue | What to do |
+| --- | --- |
+| A driver switch drops the old driver's sandboxes ([NVIDIA/OpenShell#4769](https://github.com/NVIDIA/OpenShell/issues/4769)). A few minutes after a switch, the gateway deletes every sandbox the previous driver made, also when you switch back. | Setup lists those sandboxes first. Run `defenseclaw sandbox pull NAME --apply` (or `--branch` or `--patch-out FILE`) for each copy-mode sandbox and confirm the work is saved, then switch. |
+| Ctrl+C on a gateway you started in a terminal leaves its `--no-keep` MicroVM sandbox in Error ([#4770](https://github.com/NVIDIA/OpenShell/issues/4770)). The service DefenseClaw sets up is not affected. | Stop its sandboxes first. Delete one left in Error as in [A sandbox is in OpenShell's error state](#a-sandbox-is-in-openshells-error-state). |
+| A MicroVM create from a large local image looks stuck ([#4771](https://github.com/NVIDIA/OpenShell/issues/4771), [#5073](https://github.com/NVIDIA/OpenShell/issues/5073)). Run directly, it exports the image without progress for minutes. | Wait for the create. |
+| A hardened-runtime re-signing of the MicroVM driver does not boot a VM on macOS ([#4772](https://github.com/NVIDIA/OpenShell/issues/4772)). | See [The MicroVM driver check fails](/docs/sandboxes/macos#the-microvm-driver-check-fails). |
+
+</Accordion>
+
+</Accordions>
+
+## OpenShell upgrades
+
+An OpenShell upgrade, and any gateway restart, affects every sandbox on the gateway, of every owner. Setup names the running ones first.
+
+<Accordions type="multiple">
+
+<Accordion title="What an upgrade does to running sandboxes" id="what-an-upgrade-does-to-running-sandboxes">
+
+- **Docker driver.** Running sandboxes keep running and lose their connections. Docker pulls the new supervisor images from `ghcr.io` first; when it cannot reach `ghcr.io`, setup keeps the release you have and changes nothing.
+- **MicroVM driver.** The restart stops every running sandbox and loses what it wrote since its last sync. So setup upgrades only once OpenShell reports every sandbox on the gateway stopped (or deleting, or its VM gone). Until then it keeps the release you have and names each sandbox with the command that stops it.
+- For a running DefenseClaw guest, save or sync its work first, then `defenseclaw sandbox stop NAME`, which requests a disk sync before stopping.
+- A gateway restart DefenseClaw makes (`sandbox doctor --fix`, `sandbox setup`) follows the same rule on every release, and neither goes by elapsed time. A gateway DefenseClaw cannot read refuses the restart while a MicroVM runs as your account.
+- DefenseClaw checks again under its lifecycle lock right before NVIDIA's installer runs (not right before the restart inside it), and from that check to the healthy gateway it creates and starts no sandbox.
+- On MicroVMs, the first start of each image prepares its MicroVM disk again. `defenseclaw sandbox image prune` removes the old ones.
+- Before it enables bind mounts (Linux), DefenseClaw checks that the gateway lets a client without a certificate finish the TLS handshake but refuses that client's API calls, and that the gateway has no OIDC issuer.
+
+An upgrade is one-way: the newer gateway upgrades its database, and an older OpenShell refuses to start on it. `defenseclaw rollback` does not change OpenShell. To go back to an older OpenShell anyway, pull every sandbox's work back first (`defenseclaw sandbox pull NAME --apply`), stop the gateway, move `~/.local/state/openshell/gateway/openshell.db` aside, then install the older release. The gateway then starts with no record of your sandboxes.
+
+OpenShell names the supervisor's OCSF log files `openshell-ocsf.*.jsonl`. Point a collector of your own at that name.
+
+</Accordion>
+
+<Accordion title="Sandboxes from an OpenShell older than 0.1.6" id="sandboxes-from-an-openshell-older-than-016">
+
+This applies only to a host whose sandboxes were made on OpenShell 0.1.1 to 0.1.5.
+
+**Legacy sandboxes still running after the upgrade.** A sandbox that keeps running through the upgrade still runs the earlier release's supervisor until it stops, and DefenseClaw cannot verify that session under the current policy. It does not stop that legacy guest for you, since only you can save its work first. Instead it:
+
+- closes its egress proxy and withdraws the network rules it added;
+- says the sandbox is not protected in the activity feed, in `defenseclaw sandbox status <name>` and in the doctor's failed **Legacy sandboxes** row (``<name>: legacy sandbox running, not protected by the 1.0.4 egress policy``), with the command that ends it;
+- creates and starts no sandbox, runs nothing in it with `exec`, and `connect` refuses until you stop it.
+
+Save your work, then run `defenseclaw sandbox stop <name>` yourself. On a MicroVM the stop syncs the disk first. `defenseclaw sandbox start <name>` or `connect <name>` then starts it on the gateway's own supervisor, with its work. A sandbox whose record names no release is treated the same way.
+
+**MicroVMs whose workload ended.** OpenShell does not stop a MicroVM whose workload ended: save the work you need, then delete it. On 0.1.3, save accessible work outside a MicroVM whose VM still runs before deleting it for the upgrade; one whose VM has gone can be stopped and started after it. A completed MicroVM, or one with `MainProcessFailed` whose VM still runs on 0.1.5, cannot be started again: `defenseclaw sandbox start NAME --end-vm` fails with Conflict and leaves it starting, where `stop` is refused too. Save or sync any work you can reach, keep the VM while you need it (upgrades and gateway restarts wait for it), then delete it with `defenseclaw sandbox delete NAME`, which deletes it and its work.
+
+**Docker sandboxes made on 0.1.1 to 0.1.4.** They keep their work, but a newer OpenShell cannot read the bootstrap the older Docker driver kept under `~/.local/state/openshell/docker-sandbox-tokens`: a start fails with ``unknown field `outer_fence` ``. `defenseclaw sandbox start <name>` (and `connect` or `pull`, which start a stopped sandbox) first rewrites that bootstrap, then starts the sandbox with its work. For one already in the error state, save any accessible work first, then run `defenseclaw sandbox stop <name>` and `start`. A raw `openshell sandbox start` does not rewrite it.
+
+**Raw OpenShell sandboxes.** A sandbox you made with `openshell sandbox create` is not a DefenseClaw sandbox, and the `defenseclaw sandbox` commands refuse it. On OpenShell 0.1.5 or later, `openshell sandbox stop` requests a guest flush before a planned stop; if the flush fails, changes after the last successful disk sync may still be lost. Before stopping a raw MicroVM on a gateway older than OpenShell 0.1.5, save its work outside the guest yourself. For each raw case, see [A raw openshell sandbox stops a restart or rollback](#a-raw-openshell-sandbox-stops-a-restart-or-rollback).
+
+</Accordion>
+
+<Accordion title="A guest from OpenShell 0.1.3 or older keeps its network after its rules are withdrawn" id="a-guest-from-openshell-013-or-older-keeps-its-network-after-its-rules-are-withdrawn">
+
+**You see:** `defenseclaw sandbox status NAME` reports the sandbox not protected and says DefenseClaw withdraws the network rules it added, but cannot verify the earlier supervisor under the current policy.
+
+**Cause:** the MicroVM was started on OpenShell 0.1.3 or older and still runs that release's supervisor. Its network broker passes a connection it cannot inspect straight to the host, so removing the guest's policy rules does not cut it off. While its network is withdrawn, no approval adds a network rule or provider to it. This is an OpenShell 0.1.3 limit (NVIDIA/OpenShell#4494). DefenseClaw has no network cutoff below that broker, and it does not stop the guest for you, so as not to lose work it has not synced.
+
+**Fix.** Restart the sandbox after DefenseClaw has withdrawn its rules: save the work you need, then run `defenseclaw sandbox stop NAME` and `defenseclaw sandbox start NAME`. If the stop is held, see [A MicroVM stop is held because its disk could not sync](#a-microvm-stop-is-held-because-its-disk-could-not-sync). Until it restarts, treat its network as open.
+
+**Check.** `defenseclaw sandbox status NAME` no longer reports the old supervisor.
+
+</Accordion>
+
+<Accordion title="A raw openshell sandbox stops a restart or rollback" id="a-raw-openshell-sandbox-stops-a-restart-or-rollback">
+
+**You see:** `the gateway was not restarted`, with `OpenShell has not reported these stopped: NAME (ready): ...`. After a rollback it ends with `the rollback was aborted: the active gateway files were kept and the gateway was not restarted`.
+
+**Cause:** a gateway restart stops every MicroVM on it with no flush, so DefenseClaw restarts only when OpenShell reports every sandbox stopped. On an upgrade, its last check runs before NVIDIA's installer runs, not right before the restart: the installer restarts the gateway itself, after its download and install. A restart or rollback DefenseClaw makes itself checks again right before the restart.
+
+While it restarts or rolls back, DefenseClaw holds a lock that every DefenseClaw sandbox command also takes. A raw `openshell` command takes no DefenseClaw lock, so DefenseClaw cannot hold it back. Starting a sandbox with raw `openshell` while DefenseClaw changes, restarts or rolls back the gateway is unsupported. When DefenseClaw sees such a sandbox, it aborts: it does not restart the gateway, it keeps the gateway files that are active now, and it leaves the pending-restart mark as it was. A sandbox started after the last check cannot be seen, and the restart ends it.
+
+**Fix.** Save or sync any accessible guest work first, stop the named sandbox, confirm OpenShell reports it stopped, then run the DefenseClaw command again:
+
+- a raw OpenShell sandbox that is ready: save or sync its work first. On OpenShell 0.1.5 or later, use `openshell sandbox stop NAME`, which requests a guest flush before stopping it; if that flush fails, changes after the last successful disk sync may be lost. On an older or unknown gateway release, raw stop may end the VM without a guest flush: save its work outside the guest, then use `openshell sandbox stop NAME`.
+- a raw OpenShell sandbox in its error state on OpenShell 0.1.5 or later: with `ProcessPollFailed`, save any accessible work first, then use `openshell sandbox stop NAME`; a stop may lose unsynced changes. With `ProvisioningTimedOut`, OpenShell refuses stop: wait a minute for cleanup, then `openshell sandbox start NAME` and, once it is ready, save or sync its work before `openshell sandbox stop NAME`. For `MainProcessFailed`, see the completed case below. `ProcessExited` means the VM is already gone and does not block the restart. For another error reason, save accessible work, then try `openshell sandbox stop NAME`; if OpenShell refuses it, keep the gateway running until you can save the work or choose deletion.
+- a raw OpenShell sandbox that is completed, or has `MainProcessFailed` on OpenShell 0.1.5 or later: `openshell sandbox start NAME` fails with Conflict and leaves it starting, where `openshell sandbox stop NAME` is refused too, so save or sync any accessible work first and keep the VM while you need what it holds; the restart waits for it. Only then use `openshell sandbox delete NAME`, which deletes the guest and its work.
+- a raw OpenShell sandbox that is completed, or in its error state with a VM still running on a gateway older than 0.1.5: save any accessible work outside the guest first. This release cannot stop or start an ended MicroVM; `openshell sandbox delete NAME` deletes it and its work.
+- a raw OpenShell sandbox that is completed, or in its error state with a VM that may still run on an unknown gateway release: save any accessible work first. Raw stop may not flush the guest, so save its work outside it before you try `openshell sandbox stop NAME`; then check whether OpenShell reports it stopped. Only if OpenShell refuses stop or still does not report the VM stopped, `openshell sandbox delete NAME` deletes it and its work.
+- a raw OpenShell sandbox with `ProcessExited` on any release: its VM is already gone and does not block the restart. Its work remains only through the last successful disk sync.
+- a DefenseClaw sandbox: save or sync its work first, then `defenseclaw sandbox stop NAME`
+- then rerun what you ran: `defenseclaw sandbox teardown`, `defenseclaw sandbox setup` (with the same flags) or `defenseclaw sandbox doctor --fix`.
+
+Do not start raw `openshell` sandboxes until it finishes. If the message is `DefenseClaw is restarting or upgrading the OpenShell gateway`, another DefenseClaw command holds the lock. Wait for it to finish (it waits up to two minutes), then retry.
+
+**Check.** The command ends with `restored the OpenShell gateway configuration and restarted it` (teardown) or `gateway configured and restarted` (setup).
+
+</Accordion>
+
+</Accordions>
+
+## Runs and sessions
+
+These problems appear while a sandbox runs or when you pull its work back.
+
+<Callout type="warn" title="Save first">
+Before following a stop step below, save or sync accessible guest work. On a copy-mode MicroVM, run `defenseclaw sandbox pull NAME --apply` (or `--branch` or `--patch-out FILE`) for work you need on the host. Confirm the project, branch or patch file contains it before using `defenseclaw sandbox stop NAME`, which requests a disk sync before stopping a running MicroVM. A failed sync can lose changes since the last successful one.
+</Callout>
+
+<Accordions type="multiple">
+
+<Accordion title="Every tool call is blocked" id="every-tool-call-is-blocked">
+
+**You see:** ``[defenseclaw] ⚠ DefenseClaw hooks are not reaching the daemon; every tool call is being blocked (<reason>). Run: defenseclaw sandbox doctor``, or ``⚠ the DefenseClaw daemon is not reachable, so the hooks fail closed``.
+
+**Cause:** the sandbox hooks fail closed: a hook that cannot reach DefenseClaw blocks the tool call. The run says so live, in the end-of-session summary, and by exit status 69 when not one hook got through. The daemon can take up to a minute to answer after a start; a call blocked in that minute goes through when retried. If the daemon stopped for good, the run prints a warning, exits with status 1 and keeps the sandbox and its undo point.
+
+**Fix.** Run `defenseclaw sandbox doctor` and read **Sandbox hooks** and **DefenseClaw daemon**. Start the daemon with `defenseclaw-gateway start`, then run the command the end-of-session line names (`sandbox review` and `sandbox undo`, or `sandbox pull NAME --apply` for a copy).
+
+**Check.** `defenseclaw sandbox status NAME` shows the `Hook traffic` row counting requests.
+
+</Accordion>
+
+<Accordion title="A hook tamper or silence alert" id="a-hook-tamper-or-silence-alert">
+
+**You see:** ``⚠ hook tamper: Bash ran without a DefenseClaw verdict; the sandbox keeps running (hooks.on_tamper: alert)``, ``⚠ the harness is active but its hooks are silent; stopping the sandbox (hooks.on_silence: stop)``, or `silent!` in `sandbox list`.
+
+**Cause:** a tool ran without a DefenseClaw verdict, or the harness worked for `hooks.silence_after` (10 minutes in every built-in pack) without a hook request reaching DefenseClaw. `hooks.on_tamper` is `alert` in `open` and `stop` in `balanced` and `strict`. A managed-tier harness (Claude Code, Codex, GitHub Copilot CLI) only alerts on silence.
+
+**Fix.** Review the activity, and stop or delete the sandbox if you did not expect it. Resume a stopped one with `defenseclaw sandbox connect NAME`. Silence detection is a backstop: the file and network boundaries hold either way.
+
+![A defenseclaw sandbox run opencode session ended by DefenseClaw: the banner's Hooks line, the warning that the harness worked for 1m without a hook reaching DefenseClaw, the session summary, and the resume and delete commands](/images/sandboxes/screens/terminal-hook-silence-stop.png)
+
+**Check.** A new session shows hook requests in `sandbox status`.
+
+</Accordion>
+
+<Accordion title="The model key was rejected" id="the-model-key-was-rejected">
+
+**You see:** ``⚠ Amazon Bedrock rejected the sandbox's model credential (HTTP 401), so Claude Code gets no answers``. The provider rejected the shared key (expired or revoked); `/login` does not apply to it.
+
+**Fix.** Put a fresh key in your shell, stop the session (`defenseclaw sandbox stop NAME` for a detached run), then run `defenseclaw sandbox connect NAME` from that shell.
+
+**Check.** The **Model key** row in `sandbox status` clears.
+
+</Accordion>
+
+<Accordion title="A credential placeholder blocks the conversation" id="a-credential-placeholder-blocks-the-conversation">
+
+**You see:** `API Error: 403 A credential placeholder in the request body cannot be forwarded` in the harness.
+
+**Cause:** the conversation printed a placeholder (an `env` or `printenv` output shows them), and the harness sends the whole conversation with every request. The key and DefenseClaw are fine.
+
+**Fix.** End the session and start a new conversation with `defenseclaw sandbox connect NAME`, without `--continue`.
+
+**Check.** The harness answers.
+
+</Accordion>
+
+<Accordion title="Copy mode, --context and the copy limit" id="copy-mode---context-and-the-copy-limit">
+
+**You see:** ``copy mode: the OpenShell MicroVM (vm) driver mounts no host folders; …``. Or ``--context mounts a folder into the sandbox read-only, and the OpenShell MicroVM (vm) driver mounts no host folders``. Or ``stage the project copy: the copy (files and history) is …, above the … limit``.
+
+**Cause:** the first is expected on a MicroVM: every run works on a copy. `--context` needs a mount. The third means the copy passed `openshell.workdir.max_upload_mb`.
+
+**Fix.** Bring the work back with `defenseclaw sandbox pull NAME --apply` (or `--branch`, `--patch-out FILE`). Run without `--context` and put a copy of the reference folder inside the project. Raise `openshell.workdir.max_upload_mb`, or shrink the project (`openshell.workdir.git_depth` for shallower history).
+
+**Check.** The run starts.
+
+</Accordion>
+
+<Accordion title="A sandbox is not as DefenseClaw prepared it" id="a-sandbox-is-not-as-defenseclaw-prepared-it">
+
+**You see:** ``sandbox <name> does not run as DefenseClaw prepared it; DefenseClaw deleted it`` (a run or create), or ``…; DefenseClaw stopped it again`` (a start). For a MicroVM, only work through the last successful disk sync is kept; a failed sync can lose later changes.
+
+**Cause:** the check after ready found the workload running as another uid or holding capabilities, or a hook, launcher or managed-settings file missing, changed or writable.
+
+**Fix.** If the message ends ``DefenseClaw could not stop the sandbox again, so it is still running``, run `defenseclaw sandbox stop NAME`. Rebuild the image (`defenseclaw sandbox image build <harness> --force`) and run again. On a Mac with MicroVMs, `defenseclaw sandbox doctor --fix` fixes a uid mismatch.
+
+**Check.** The next run starts.
+
+</Accordion>
+
+<Accordion title="A sandbox is in OpenShell's error state" id="a-sandbox-is-in-openshells-error-state">
+
+**You see:** ``<name> is in OpenShell's error state``, or the session ended with ``<name>'s container stopped under the session`` or ``<name>'s MicroVM stopped under the session``.
+
+**Cause:** a Docker container stopped while it ran (a Docker restart stops every one, or the workload failed), or a MicroVM's workload or VM process exited. `defenseclaw sandbox doctor` names the cause under **Sandbox hooks**. For a MicroVM, `defenseclaw sandbox status NAME` shows whether the phase reason is `MainProcessFailed` or `ProcessExited`.
+
+**Fix.**
+
+- **Docker sandbox.** Fix what stopped its container (start Docker again, for one), then run `defenseclaw sandbox stop NAME` and `defenseclaw sandbox start NAME`. These keep the sandbox and its work.
+- **For a MicroVM whose process exited (`ProcessExited`).** Fix the cause, then run `defenseclaw sandbox stop NAME` and `defenseclaw sandbox start NAME`. The sandbox remains, but its work is kept only through the last successful disk sync; changes since then may be lost.
+- **For a MicroVM whose main process failed (`MainProcessFailed`).** The VM may still run what the workload left running, and DefenseClaw does not stop it for you. A start (`defenseclaw sandbox start NAME --end-vm`, or `openshell sandbox start NAME` for a raw sandbox) fails with Conflict and leaves it starting, where `stop` is refused too. Save or sync any work you can reach first and keep the VM while you need what it holds (it keeps the OpenShell gateway, so upgrades and gateway restarts wait). Only then delete it with `defenseclaw sandbox delete NAME` (or `openshell sandbox delete NAME`), which deletes it and its work.
+- **Another MicroVM error reason, such as `ProcessPollFailed`.** OpenShell may still hold the VM. Check `defenseclaw sandbox status NAME` and use the stop or delete guidance it shows; a stop that OpenShell refuses does not release the VM. Its work is kept only through the last successful disk sync.
+- **A provisioning timeout.** See [The first run seems to hang](/docs/sandboxes/macos#the-first-run-seems-to-hang).
+
+**Check.** `defenseclaw sandbox list` shows it running again after the Docker or exited-VM recovery, or absent after deletion.
+
+</Accordion>
+
+<Accordion title="A sandbox is busy, or stuck after its OpenShell gateway was killed" id="a-sandbox-is-busy-or-stuck-after-its-openshell-gateway-was-killed">
+
+**You see:** ``sandbox NAME is busy: OpenShell is still finishing a create or start of it`` from `sandbox start`, `stop` or `delete`. Or, from `sandbox delete`, ``sandbox NAME is stuck: OpenShell refused deletion in its error state on repeated attempts over N minutes``.
+
+**Cause:** OpenShell refuses other calls on a sandbox while a create or start of it is still running: a slow first image pull, a start in another terminal, or the sandboxes it brings back after a gateway restart. If the gateway was killed (or crashed) during the operation, it may never finish: OpenShell then keeps the sandbox in its error state and refuses it for good. `sandbox delete` calls it stuck after refusals spanning 3 minutes; a slow recovery can also last that long.
+
+**Fix.** For "busy", wait a minute and run the command again. For "stuck", retry once more after the gateway has had time to recover. If it still refuses, the last resort below loses OpenShell's record of every sandbox on this gateway, with their policies, providers and sessions, and any providers, profiles or settings you added to the gateway yourself. Their containers are left for you to remove with docker.
+
+1. List your other sandboxes (`defenseclaw sandbox list`). For each one, keep its work with `defenseclaw sandbox pull NAME --apply` (or `--branch` or `--patch-out FILE`), or delete it with `defenseclaw sandbox delete NAME`. Confirm the work was saved.
+2. Stop the OpenShell gateway (on Linux `systemctl --user stop openshell-gateway`).
+3. Move `~/.local/state/openshell/gateway/openshell.db` and the `openshell.db-wal` and `openshell.db-shm` files beside it to another folder.
+4. Start the gateway again (`systemctl --user start openshell-gateway`).
+5. Remove the stuck sandbox's container (`docker ps -a --filter name=--NAME-` names it, `docker rm -f` removes it), then run `defenseclaw sandbox delete NAME`, which releases what DefenseClaw held for it.
+
+On a computer your organization manages, the gateway is your administrator's: send them the message.
+
+**Check.** A busy sandbox answers again after the retry. A cleared one is gone from `defenseclaw sandbox list`, and a new `defenseclaw sandbox run` starts.
+
+</Accordion>
+
+<Accordion title="A sandbox does not answer, though OpenShell reads it as running" id="a-sandbox-does-not-answer-though-openshell-reads-it-as-running">
+
+**You see:** ``NAME does not answer, though OpenShell still reads it as running: its … may have stopped under the session (…); `defenseclaw sandbox status NAME` shows its state``. The container or MicroVM stopped while the session ran, and OpenShell has not noticed yet.
+
+**Fix.** Run `defenseclaw sandbox status NAME`. Save what you can reach, then `defenseclaw sandbox stop NAME` and `defenseclaw sandbox connect NAME`.
+
+**Check.** `sandbox status NAME` shows the sandbox running and the session attaches.
+
+</Accordion>
+
+<Accordion title="A connect says the sandbox was stopped while it attached" id="a-connect-says-the-sandbox-was-stopped-while-it-attached">
+
+**You see:** `NAME is stopped now: it was stopped while this session attached (another terminal's session ended, or a stop ran) → start it again: defenseclaw sandbox connect NAME`.
+
+**Cause:** another terminal's session ended, or `defenseclaw sandbox stop NAME` ran, just before this connect recorded its session. A stop never ends a session that attached before it; a session that comes second finds the sandbox stopped.
+
+**Fix.** Run `defenseclaw sandbox connect NAME` again. It starts the sandbox and attaches.
+
+**Check.** The harness starts, and `defenseclaw sandbox status NAME` shows it ready.
+
+</Accordion>
+
+<Accordion title="A sandbox keeps running: DefenseClaw cannot confirm the other sessions" id="a-sandbox-keeps-running-defenseclaw-cannot-confirm-the-other-sessions">
+
+**You see:** ``cannot confirm whether another session uses NAME: ...; run `defenseclaw sandbox status NAME` before retrying``, or `NAME keeps running: cannot confirm whether another session uses NAME`.
+
+**Cause:** DefenseClaw could not count the sessions attached to the sandbox, or another DefenseClaw command held it for more than two minutes. An uncertain count is not zero sessions, so the session's end, `stop`, `delete` and `pull` leave the sandbox running.
+
+**Fix.** Run `defenseclaw sandbox status NAME`, end the sessions you no longer need, then run `defenseclaw sandbox stop NAME`.
+
+**Check.** `defenseclaw sandbox list` shows it stopped.
+
+</Accordion>
+
+<Accordion title="A network rule from the last session was not removed" id="a-network-rule-from-the-last-session-was-not-removed">
+
+**You see:** ``sandbox <name> did not start: the network rule <rule>, approved for its last session, could not be removed from its policy``, or ``sandbox <name> is still running with the network rule <rule> approved for its last session``.
+
+**Cause:** on a managed computer an approval for the session ends when the sandbox stops, and a start removes those rules. The gateway refused the removal twice.
+
+**Fix.** If the message says it is still running, run `defenseclaw sandbox stop NAME` and start it again. If it repeats, `defenseclaw sandbox doctor` checks the gateway.
+
+**Check.** The sandbox starts.
+
+</Accordion>
+
+<Accordion title="Refusing to share a folder" id="refusing-to-share-a-folder">
+
+**You see:** ``refusing to share /home/alice with a sandbox: it is your home directory``. DefenseClaw refuses your home directory, system folders, `/tmp`, credential folders such as `~/.ssh` and agent homes such as `~/.claude`.
+
+**Fix.** Run from a project folder inside your home.
+
+**Check.** The banner shows the project.
+
+</Accordion>
+
+<Accordion title="Undo cannot look inside a folder" id="undo-cannot-look-inside-a-folder">
+
+**You see:** ``undo cannot look inside tools in …: the session took read permission away``. The agent removed read permission from a folder.
+
+**Fix.** Run `chmod u+rwx tools`, review what is in it, and run undo again.
+
+**Check.** Undo shows its preview.
+
+</Accordion>
+
+<Accordion title="Your organization does not allow sandboxes for your account" id="your-organization-does-not-allow-sandboxes-for-your-account">
+
+**You see:** `Your organization doesn't allow sandboxes for your account.` (or `Your organization doesn't allow this agent in a sandbox.`) when you run `defenseclaw sandbox run`.
+
+**Cause:** your administrator's policy for your account turns sandboxes off, or leaves that agent out. On a managed computer DefenseClaw decides this before it starts your sandbox daemon or announces an OpenShell install, so nothing is started or installed for the refused run. If your organization's directory does not answer, DefenseClaw says so and waits up to 10 seconds for your policy. Commands that only read (`sandbox list`, `sandbox status`) still answer from DefenseClaw's records.
+
+**Fix.** Ask your administrator to change the policy. Nothing on your side lifts it.
+
+**Check.** After the administrator's change, `defenseclaw sandbox run` starts.
+
+</Accordion>
+
+<Accordion title="A policy limit refused the setting" id="a-policy-limit-refused-the-setting">
+
+**You see:** ``blocked by your organization's DefenseClaw policy: <key>``, an `openshell.admin` limit.
+
+**Fix.** Run `defenseclaw sandbox policy explain` to see which limit. See [sandbox policy](/docs/sandboxes/policy-packs).
+
+**Check.** The run starts with an allowed value.
+
+</Accordion>
+
+<Accordion title="Your ssh configuration shares connections for host sandbox" id="your-ssh-configuration-shares-connections-for-host-sandbox">
+
+**You see:** `sandbox doctor` warns ``your ssh configuration shares connections for host "sandbox", the name OpenShell gives every sandbox (ControlMaster …, ControlPath …)``.
+
+**Cause:** DefenseClaw turns connection sharing off for the OpenShell sessions it runs. An `openshell sandbox connect`, `upload`, `download` or `forward` that you run yourself can still reach another sandbox than the one you name, through a connection an earlier one left open.
+
+**Fix.** In `~/.ssh/config`, above any `Host *`, add:
+
+```text
+Host sandbox
+  ControlMaster no
+  ControlPath none
+```
+
+**Check.** `defenseclaw sandbox doctor` no longer warns about ssh connection sharing.
+
+</Accordion>
+
+<Accordion title="sandbox run needs a terminal" id="sandbox-run-needs-a-terminal">
+
+**You see:** `` `sandbox run` attaches Claude Code to your terminal, and there is none ``.
+
+**Fix.** Run it from a terminal, or pass `--prompt`.
+
+**Check.** The harness starts.
+
+</Accordion>
+
+</Accordions>
+
+## MicroVM work and stops
+
+The MicroVM driver is a Preview. A MicroVM keeps its work on its own disk, which must be synced before the VM stops. These entries say what DefenseClaw does when that sync cannot happen.
+
+<Accordions type="multiple">
+
+<Accordion title="A MicroVM stop is held because its disk could not sync" id="a-microvm-stop-is-held-because-its-disk-could-not-sync">
+
+On a MicroVM, `defenseclaw sandbox stop` syncs the VM's disk before it stops it. If that sync fails, DefenseClaw does not stop the VM: it keeps running with its work, and the command says what a stop would lose.
+
+- **Keep the work.** Save it (`defenseclaw sandbox pull NAME --apply` for a copy run, or `--branch` or `--patch-out FILE`) and confirm the project, branch or patch file contains it, then run `defenseclaw sandbox stop NAME` again.
+- **Drop the work.** `defenseclaw sandbox delete NAME` ends it without keeping its work.
+- **Stop anyway.** To stop it anyway, run `defenseclaw sandbox stop NAME --discard-unsynced` (on a terminal, `defenseclaw sandbox stop NAME` asks first). It loses what the VM wrote since its last sync, and the activity feed shows `stop_unflushed`.
+
+A stop DefenseClaw makes for your organization's policy (a hook alarm, a revoked registration) does not end a MicroVM whose disk could not sync either, and neither does one it makes on its own for repeated foreign network rules or a lost sandbox listener. DefenseClaw contains it instead: it closes its egress proxy, withdraws its network rules and providers, reports it not protected and refuses new DefenseClaw runs. `sandbox status` names it, and it keeps running until you stop it with `--discard-unsynced` or delete it.
+
+Signing out without linger, `sandbox teardown` and an administrator's stop of the sandbox service end the OpenShell gateway, and with it the VM, even when its disk could not sync. DefenseClaw tries its synced stop again first, and names each VM whose disk still could not sync and what it may have lost (on your own computer, in the activity feed).
+
+Every stop or restart of the OpenShell gateway first syncs the disk of each MicroVM that OpenShell lists as ready, whoever started it, on Linux and macOS. A MicroVM that could not be synced is ended with the gateway anyway, and the activity feed shows `stop_unflushed` for it.
+
+</Accordion>
+
+<Accordion title="A Linux sign-out ends a running MicroVM" id="a-linux-sign-out-ends-a-running-microvm">
+
+On Linux the OpenShell gateway runs in the account's systemd user manager. If linger is off, signing out of the last session stops that manager and the gateway, which ends its MicroVMs even when a guest disk sync failed.
+
+Before you sign out, save accessible work outside the guest. For a copy, run `defenseclaw sandbox pull NAME --apply` (or `--branch` or `--patch-out FILE`) and confirm the result, then stop the sandbox. An administrator can make the gateway outlive login sessions with `loginctl enable-linger USER`. A failed sync does not make sign-out safe for unsynced guest writes.
+
+</Accordion>
+
+<Accordion title="A contained VM has no confirmed network withdrawal" id="a-contained-vm-has-no-confirmed-network-withdrawal">
+
+If the OpenShell gateway does not answer, or a global OpenShell policy prevents DefenseClaw from withdrawing a VM's network rules, a contained VM can stay reported as unprotected while new DefenseClaw runs are refused. A user-level DefenseClaw daemon has no host-level network cutoff for that VM, and OpenShell has no VM pause or network-off operation.
+
+Treat the network as still available until withdrawal is confirmed. Keep the guest and gateway under operator control while saving accessible work: stopping or deleting the VM can lose writes after its last successful disk sync. An administrator decides whether to keep that work or end the VM despite the loss.
+
+</Accordion>
+
+<Accordion title="A MicroVM went down without a flush" id="a-microvm-went-down-without-a-flush">
+
+**You see:** ``<name>'s MicroVM went down without DefenseClaw stopping it …``, or a pull's review flags a file that ``ends in N zero bytes`` or ``is empty, which a MicroVM stopped without a flush can leave``.
+
+**Cause:** the OpenShell gateway restarted under the MicroVM (`brew services restart`, an upgrade, a crash), which stops it without flushing its disk.
+
+**Fix.** Check those files and have the agent write them again before you bring the work back. A stop after the VM went down cannot recover unsynced changes.
+
+**Check.** The next pull shows the files complete.
+
+</Accordion>
+
+</Accordions>
+
+## Disk and telemetry
+
+<Accordions type="multiple">
+
+<Accordion title="Low disk space" id="low-disk-space">
+
+**You see:** builds or starts fail for lack of space. Harness images take the space, and on MicroVMs a prepared disk of about 5 GB per started image.
+
+**Fix.** `defenseclaw sandbox image prune` removes superseded harness images and their MicroVM disks. `defenseclaw sandbox image rm <harness>` removes every image of a harness you no longer run. Avoid `docker system prune` on a shared machine: it also removes other users' stopped containers, networks and build cache. If space does not return on a Mac, an app that backs up or indexes your files may hold a removed disk open (`lsof +L1` lists such files).
+
+**Check.** The **Disk space** check shows free space.
+
+</Accordion>
+
+<Accordion title="Telemetry rows are red" id="telemetry-rows-are-red">
+
+**You see:** `defenseclaw sandbox status` ends with a red **Telemetry** row, or the integration's health reads `openshell_telemetry_failed`. Or the health reads `openshell_egress_auth_failed`, with ``the sandbox egress proxy refused N request(s) with an invalid proxy credential`` in the daemon log.
+
+**Cause:** the recorder refused sandbox records (for example the telemetry runtime was down), counted and logged. For the egress case, something presented the proxy a malformed, unknown or revoked credential: a sandbox that kept an environment from before a restart, or another program on the machine.
+
+**Fix.** Run `defenseclaw doctor` and `defenseclaw observability plan` ([sandbox telemetry](/docs/observability/sandbox-telemetry)). The egress case ends by itself after a minute without a refusal; if it repeats, run `defenseclaw sandbox doctor`.
+
+**Check.** The row turns green.
+
+</Accordion>
+
+<Accordion title="MicroVM: not enough free disk for the first start" id="not-enough-free-disk-for-the-first-start">
+
+**You see:** ``not enough free disk space for this sandbox's first start: the MicroVM driver prepares a disk of about … from its image in …``. The volume of `~/.local/state/openshell/vm-driver` lacks the space, and the run is refused before anything is copied.
+
+**Fix.** Free space there. `defenseclaw sandbox image prune` removes superseded harness images and the MicroVM disks prepared from them.
+
+**Check.** The run starts.
+
+</Accordion>
+
+<Accordion title="MicroVM: its own disk is full" id="a-microvms-own-disk-is-full">
+
+**You see:** ``the sandbox's own disk is full (no space left on device): a MicroVM writes to an overlay disk …``, ``<name> cannot start: its own disk is full``, or `sandbox status` shows `Phase error: its own disk is full …`.
+
+**Cause:** a MicroVM stopped with its overlay disk full cannot start again, and its unpulled work cannot be read. A copy-mode session checks the disk soon after it starts, then every 15 seconds on a disk of 4 GiB or less (every 2 minutes on a larger one). It warns at 90% full, and earlier when the free space falls fast. The warning only reports; nothing is stopped.
+
+**Fix.**
+
+1. While it runs, `defenseclaw sandbox exec NAME -- df -h /` shows the space.
+2. If it fills, free space in the running guest (`defenseclaw sandbox connect NAME --shell`).
+3. Run `defenseclaw sandbox pull NAME --apply` (or `--branch`, `--patch-out FILE`) and confirm the work is saved before you stop it. A session whose end hits this leaves the MicroVM running so you can do that.
+4. Raise `overlay_disk_mib` under `[openshell.drivers.vm]` for new sandboxes (the doctor shows the value and where it is set).
+
+Once stopped full, only `defenseclaw sandbox delete NAME` is left.
+
+**Check.** `sandbox status NAME` shows no disk warning.
+
+</Accordion>
+
+<Accordion title="MicroVM resources warn" id="microvm-resources-warn">
+
+**You see:** **MicroVM resources** warns that an agent that builds code may need more. `vcpus`, `mem_mib` or `overlay_disk_mib` are low.
+
+**Fix.** Raise them under `[openshell.drivers.vm]` in the gateway's `gateway.toml` (`/opt/homebrew/var/openshell/gateway.toml` for the Homebrew service, unless `~/.config/openshell/gateway.toml` exists). Stop running sandboxes, then run `brew services restart nvidia/openshell/openshell`.
+
+**Check.** The **MicroVM resources** row shows the new values.
+
+</Accordion>
+
+</Accordions>
+
+## Related
+
+- [Sandbox guide](/docs/sandboxes/guide)
+- [Sandbox network](/docs/sandboxes/network): the decision order and what each block category means.
+- [A tool cannot reach a site](/docs/sandboxes/network#a-tool-cannot-reach-a-site): git over SSH and databases.

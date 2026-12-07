@@ -85,4 +85,3 @@ def lookup(name: str) -> BackendInfo | None:
         if b.name == name:
             return BackendInfo(b.name, b.display_name, b.preview, dict(b.capabilities))
     return None
-

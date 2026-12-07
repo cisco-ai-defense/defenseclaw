@@ -326,6 +326,7 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 			actionInput.DialectHint = coworkDialect
 			windowsReadings = false
 		}
+		actionInput.WindowsPowerShellShell = windowsReadings && windowsToolRunsPowerShell("claudecode", shellTool)
 		if coworkDeny != nil {
 			verdict = coworkDeny
 		} else {
@@ -337,7 +338,7 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 				EnforcementCapable:            true,
 				ManagedHookOverflowHold:       managedWindowsHookOverflowHold(ctx, a.scannerCfg, "claudecode", runtime.GOOS),
 				SkipLocalFilesystemResolution: isSandboxHookRequest(ctx),
-				ResolvedWriteTargets:          commandHookResolvedWrites(ctx, cfg, actionfacts.Input{Tool: actionTool, Args: actionArgs}),
+				ResolvedWriteTargets:          commandHookResolvedWrites(ctx, cfg, actionfacts.Input{Tool: actionTool, Args: actionArgs, CWD: req.CWD}),
 				ShellStartup:                  shellStartupFromContext(ctx),
 				ActiveAgentFileIdentities:     activeAgentContext.identities,
 				SandboxGuestCWD:               req.guestCWD,
@@ -378,7 +379,7 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 		// Anthropic sends the displayed assistant text incrementally in delta.
 		// DefenseClaw registers this event async, so findings are observation
 		// only and can never retract text already being displayed.
-		verdict = a.inspectMessageContent(ctx, &ToolInspectRequest{Tool: "message", Content: req.Delta, Direction: "response", Connector: "claudecode"})
+		verdict = a.inspectMessageContent(ctx, &ToolInspectRequest{Tool: "message", Content: req.Delta, Direction: "response", Connector: "claudecode", assistantDisplay: true})
 	case "StopFailure":
 		// StopFailure's inspected error/error_details are distinct from the
 		// optional last_assistant_message emitted as a model.response companion.
@@ -466,27 +467,31 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 	// Inject the cloud-controlled per-inspection redaction directive
 	// onto the context so the downstream emit choke points and the OS
 	// toast honor it (managed_enterprise only; no-op otherwise).
+	// A link walk stopped at its size bound before it met a link is an alert
+	// in the tool verdict, never an asset block (foldSkillWalkAlerts).
+	verdict, assetDecisions = foldSkillWalkAlerts(verdict, assetDecisions, req.HookEventName)
 	ctx = withRedactionDecision(ctx, verdict.RedactionEnabled)
 	verdict = a.applyCascadeFinal(ctx, "claudecode", hookCascadeSurface(req.HookEventName), req.HookEventName, claudeCodeToolName(req), verdict)
 	// The alignment check adds its own finding after the pipeline decided
 	// (cascade lane alignment, off by default).
 	verdict = a.applyAlignmentLane(ctx, "claudecode", req.HookEventName, claudeCodeToolName(req), req.ToolUseID, string(claudeCodeToolArgs(req)), req.CWD, verdict)
 
-	rawAction := normalizeCodexAction(verdict.Action)
+	rawAction := hookRawActionForVerdict(verdict)
 	rawActionBeforeAssets := rawAction
-	action := rawAction
+	effectiveRawAction := normalizeCodexAction(verdict.Action)
+	action := effectiveRawAction
 	stateMutation := a.hookActionMustEnforce(ctx, verdict) && claudeCodeCanEnforce(req)
-	wouldBlock := rawAction == "block" && mode != "action" && !stateMutation
-	if rawAction == "block" && !claudeCodeCanEnforce(req) {
+	wouldBlock := rawAction == "block" && (mode != "action" || effectiveRawAction != "block") && !stateMutation
+	if effectiveRawAction == "block" && !claudeCodeCanEnforce(req) {
 		action = "allow"
 		wouldBlock = true
-	} else if mode != "action" && rawAction == "block" && !stateMutation {
+	} else if mode != "action" && effectiveRawAction == "block" && !stateMutation {
 		action = "allow"
 	}
-	if mode != "action" && (rawAction == "alert" || rawAction == "confirm") {
+	if mode != "action" && (effectiveRawAction == "alert" || effectiveRawAction == "confirm") {
 		action = "allow"
 	}
-	if mode == "action" && rawAction == "confirm" && req.HookEventName != "PreToolUse" {
+	if mode == "action" && effectiveRawAction == "confirm" && req.HookEventName != "PreToolUse" {
 		action = "alert"
 	}
 	aiDefenseEnforced := verdict.aiDefenseBlock && action == "block"

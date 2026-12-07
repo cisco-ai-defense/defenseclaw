@@ -159,7 +159,7 @@ export function SandboxHarnessTable() {
                   <span className="font-medium text-emerald-700 dark:text-emerald-400">Supported</span>
                 ) : (
                   <>
-                    <span className="font-medium text-[var(--brand-cisco-strong)]">Not available yet: cannot run yet.</span>{' '}
+                    <span className="font-medium text-[var(--brand-cisco-strong)]">Unsupported.</span>{' '}
                     <span className="text-fd-muted-foreground">{c.sandbox.unverifiedReason}.</span>
                   </>
                 )}

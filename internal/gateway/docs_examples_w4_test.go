@@ -15,7 +15,7 @@ import (
 )
 
 func TestDocsDefaultPackValidationCaptureMatchesLoader(t *testing.T) {
-	page, err := os.ReadFile("../../docs-site/content/docs/policies/rulepack-validation.mdx")
+	page, err := os.ReadFile("../../docs-site/content/docs/guardrail/rules.mdx")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,6 +30,8 @@ func TestDocsDefaultPackValidationCaptureMatchesLoader(t *testing.T) {
 		fmt.Sprintf("rules: %d/%d enabled across %d files", summary.EnabledRuleCount, summary.RuleCount, summary.RuleFileCount),
 		`"digest":"` + summary.Digest[:8] + "…\"",
 		`"files_digest":"` + summary.FilesDigest[:8] + "…\"",
+		// The doctor example on the same page shows the same pack.
+		fmt.Sprintf("%d/%d rules enabled; digest=%s…", summary.EnabledRuleCount, summary.RuleCount, summary.Digest[:8]),
 	} {
 		if !strings.Contains(string(page), capture) {
 			t.Errorf("validation guide is stale; missing current loader output %q", capture)
@@ -38,11 +40,13 @@ func TestDocsDefaultPackValidationCaptureMatchesLoader(t *testing.T) {
 }
 
 func TestDocsApprovalExampleUsesAnEnforceableRule(t *testing.T) {
-	page, err := os.ReadFile("../../docs-site/content/docs/hitl.mdx")
+	page, err := os.ReadFile("../../docs-site/content/docs/guardrail/human-approval.mdx")
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := regexp.MustCompile("(?m)^   > Run `([^`]+)`\\.").FindSubmatch(page)
+	// The guide quotes the prompt as a blockquote, indented in a numbered
+	// list or flush inside the <Steps> layout of guardrail/human-approval.mdx.
+	command := regexp.MustCompile("(?m)^ *> Run `([^`]+)`\\.").FindSubmatch(page)
 	if len(command) != 2 {
 		t.Fatal("approval guide must name the command to test")
 	}

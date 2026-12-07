@@ -311,9 +311,10 @@ func managedGatewaySandboxNote(cfg *config.Config) string {
 type sandboxRuntimeDeps struct {
 	// config is the configuration the manager reads: config.yaml for the
 	// per-user gateway, the managed gateway's settings for the daemon.
-	config           func() *config.Config
-	configForSandbox func(string) *config.Config
-	health           *SidecarHealth
+	config                      func() *config.Config
+	configForSandbox            func(string) *config.Config
+	constraintSourcesForSandbox func(string) map[string]string
+	health                      *SidecarHealth
 	// telemetry records the v8 sandbox records: the per-user gateway's
 	// recorder, or a managed daemon's relay to the managed gateway
 	// (daemonRelayTelemetry). nil drops them.
@@ -380,10 +381,11 @@ func buildSandboxRuntime(api *APIServer, deps sandboxRuntimeDeps, opts RuntimeOp
 			openshell.ClientOptions{Workspace: cfg.Sandbox.OpenShell.Gateway.Workspace})
 	}
 	mgr, err := manager.New(manager.Options{
-		DataDir:          dataDir,
-		Owner:            owner,
-		Config:           deps.config,
-		ConfigForSandbox: deps.configForSandbox,
+		DataDir:                     dataDir,
+		Owner:                       owner,
+		Config:                      deps.config,
+		ConfigForSandbox:            deps.configForSandbox,
+		ConstraintSourcesForSandbox: deps.constraintSourcesForSandbox,
 		Connect: manager.DiscoverConnector(
 			openshell.DiscoverOptions{Gateway: cfg.Sandbox.OpenShell.Gateway.Name},
 			openshell.ClientOptions{Workspace: cfg.Sandbox.OpenShell.Gateway.Workspace},
@@ -440,6 +442,10 @@ func buildSandboxRuntime(api *APIServer, deps sandboxRuntimeDeps, opts RuntimeOp
 				Action: d.Action, WouldBlock: d.WouldBlock, Severity: d.Severity, Reason: d.Reason,
 				ModelError: d.ModelError, ModelStatus: d.ModelStatus, CallRef: d.CallRef, AlertsLow: d.AlertsLow,
 			})
+		},
+		OnModelAPIError: func(d SandboxHookDecision) {
+			mgr.ObserveModelAPIError(manager.HookDecision{BindingID: d.BindingID, SandboxName: d.SandboxName, Connector: d.Connector,
+				Event: d.Event, ModelStatus: d.ModelStatus})
 		},
 		OnHookFailure: func(f SandboxHookFailure) {
 			mgr.ObserveHookFailure(manager.HookFailure{BindingID: f.BindingID, SandboxName: f.SandboxName, Status: f.Status})

@@ -61,7 +61,8 @@
   font-weight: 500;
 }
 
-.badge[data-status='not-offered'] {
+.badge[data-status='not-offered'],
+.chip[data-status='not-offered'] {
   color: var(--editorial-muted);
   font-weight: 400;
 }

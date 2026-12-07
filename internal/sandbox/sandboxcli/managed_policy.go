@@ -44,8 +44,8 @@ import (
 // and `status`, and the commands that go through the daemon instead of the
 // local configuration on a managed computer, where a user cannot read the
 // administrator's config.yaml. Everything shown here is the caller's own
-// policy as the managed gateway resolved it (sandboxapi.ManagedStatus and
-// ManagedExplain carry no field about another account); texts a person
+// policy as the managed gateway resolved it. A confirmed one-account
+// sandbox slot refusal names the holder in Status.Reason; texts a person
 // wrote (profile description, request-access contact) are made safe to
 // print by the terminal writers.
 
@@ -133,7 +133,8 @@ func managedStatusOfExplain(m *sandboxapi.ManagedExplain) *sandboxapi.ManagedSta
 		return nil
 	}
 	return &sandboxapi.ManagedStatus{Profile: m.Profile, Description: m.Description, Allowed: m.Allowed, HostRunGate: m.HostRunGate, Provisional: m.Provisional,
-		EffectiveDigest: m.PolicyDigest, UpdatedAt: m.UpdatedAt, RequestAccess: m.RequestAccess,
+		ConstraintSources: m.ConstraintSources,
+		EffectiveDigest:   m.PolicyDigest, UpdatedAt: m.UpdatedAt, RequestAccess: m.RequestAccess,
 		Driver: m.Driver, DriverReason: m.DriverReason, DriverFallback: m.DriverFallback}
 }
 
@@ -734,14 +735,16 @@ func firstManaged(list ...*sandboxapi.ManagedStatus) *sandboxapi.ManagedStatus {
 }
 
 // managedOffState is the Sandboxes row of `status` while sandboxes are off
-// for a user on a managed computer: what the user may know, without another
-// account's name, uid or PID, and no advice to run setup (the organization
-// manages the setting).
+// for a user on a managed computer. An occupied sandbox slot uses the
+// daemon's caller-facing holder text, including the account and recovery.
 func managedOffState(st *sandboxapi.Status) string {
 	switch kind := st.ManagedOff(); {
 	case kind == sandboxapi.ManagedOffProfile:
 		return managedProfileOffText(st.Managed)
 	case kind == sandboxapi.ManagedOffElsewhere:
+		if reason := sandboxapi.DisplayText(st.Reason); reason != "" {
+			return managedElsewhereStateReason(reason)
+		}
 		return "not available for your account right now: another account is using them"
 	case st.Managed.Unavailable != "":
 		return "not available on this computer: " + sandboxapi.DisplayText(st.Managed.Unavailable)
@@ -762,14 +765,23 @@ func (a *App) managedOpenShellRow(st *sandboxapi.Status) (text string, ok bool) 
 	case sandboxapi.ManagedOffUnavailable:
 		return "not available on this computer: " + sandboxapi.DisplayText(st.Managed.Unavailable), true
 	case sandboxapi.ManagedOffElsewhere:
-		if st.PortConflict == nil {
-			return managedAccountBusyText, true
+		if reason := sandboxapi.DisplayText(st.Reason); reason != "" {
+			return managedElsewhereStateReason(reason), true
 		}
+		return managedAccountBusyText, true
 	}
 	if st.PortConflict != nil {
 		return "unavailable: " + st.PortConflict.Message(), true
 	}
 	return a.managedFirstRunText(st.Managed), true
+}
+
+func managedElsewhereStateReason(reason string) string {
+	if strings.HasPrefix(strings.ToLower(reason), "sandboxes aren't available") ||
+		strings.HasPrefix(strings.ToLower(reason), "not available for your account") {
+		return reason
+	}
+	return "not available for your account right now: " + reason
 }
 
 // managedProfileOffText is why a profile that sets sandbox.allowed false turns
@@ -876,9 +888,12 @@ func (a *App) managedInstallPending(m *sandboxapi.ManagedStatus) bool {
 // text), or from a daemon that has not and the CLI's own view of the account
 // (accountStatus). A closed reason leaves no install recovery step in
 // managed.recovery, and for the profile managed.unavailable is the profile's
-// refusal, not the install text. It is never "", which means sandboxes can
-// run (sandboxapi.ManagedStatus.Unavailable). The keys stay the same, so the
-// schema holds (GAP-2068).
+// refusal, not the install text (Status.ManagedAsOff). While another
+// account holds the gateway, or an older daemon reports sandboxes off under
+// a managed setting, managed.unavailable says that too. It is never "" while
+// sandboxes are off for the account, since "" means they can run
+// (sandboxapi.ManagedStatus.Unavailable, rel-1-0-10:GAP-2110). The keys stay
+// the same, so the schema holds (GAP-2068).
 func neutralStatus(st *sandboxapi.Status) *sandboxapi.Status {
 	if st == nil || st.Managed == nil {
 		return st
@@ -895,12 +910,15 @@ func neutralStatus(st *sandboxapi.Status) *sandboxapi.Status {
 	if off {
 		out.Reason = out.OffMessage()
 	}
-	if kind == sandboxapi.ManagedOffOrganization || kind == sandboxapi.ManagedOffProfile {
+	out.Managed = st.ManagedAsOff()
+	// Both kinds hold only while the daemon gave no reason of its own
+	// (Status.ManagedOff), so no reason is overwritten.
+	if kind == sandboxapi.ManagedOffElsewhere || kind == sandboxapi.ManagedOffSetting {
 		m := *st.Managed
-		if kind == sandboxapi.ManagedOffProfile {
-			m.Unavailable = sandboxapi.AccountNotAllowedReason
+		m.Unavailable = sandboxapi.AccountBusyReason
+		if kind == sandboxapi.ManagedOffSetting {
+			m.Unavailable = sandboxapi.ManagedSettingOffReason
 		}
-		m.Recovery = ""
 		out.Managed = &m
 	}
 	return &out

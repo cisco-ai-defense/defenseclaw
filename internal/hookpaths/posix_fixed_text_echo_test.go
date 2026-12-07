@@ -56,7 +56,7 @@ func TestFixedTextEchoJoinedToAStatementIsVerdictNeutral(t *testing.T) {
 		"echo $(cat keylink)",
 		"echo x > keylink",
 		"echo x >> ~/.ssh/authorized_keys; echo done",
-		"cat keylink | tee out; echo done",
+		"cat a.txt | tee keylink; echo done",
 		"cp a.txt keylink; echo done",
 		"cat keylink; echo $HOME",
 		"cat keylink; echo ${HOME}",

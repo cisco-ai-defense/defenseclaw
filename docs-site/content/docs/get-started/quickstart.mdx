@@ -1,19 +1,34 @@
 ---
 title: Quickstart
-description: Block your first risky tool call in 5 minutes. Install DefenseClaw, run init, turn on blocking for one agent and watch a test command get blocked.
+description: Install DefenseClaw, guard one agent, turn on blocking and watch a test command get blocked.
 keywords:
   - defenseclaw quickstart
+  - download DefenseClaw
+  - install DefenseClaw
+  - DefenseClaw install.sh
+  - DefenseClaw install.ps1
   - defenseclaw init
-  - DefenseClaw first run
   - DefenseClaw first block
-  - DefenseClaw demo
+  - DefenseClaw action mode
 ---
 
-Install DefenseClaw, guard one agent and watch a test command get blocked, in about five minutes. This uses Claude Code. For another agent, replace `claudecode` with its connector name (`codex`, `copilot`, `cursor`, `devin`, `antigravity`, `kiro`, `opencode`, `amp` or `hermes`). The [support matrix](/docs/support-matrix) shows which agents can block on your OS.
+import { OsPanel, OsTabs } from '@/components/install/os-download-tiles';
+import { InstallCommand } from '@/components/install/install-command';
 
-The block comes from a one-rule test pack that matches only `echo defenseclaw-demo-marker`, a harmless command, so you can see a block without running a destructive one.
+Install DefenseClaw, guard one agent and watch a test command get blocked. This uses Claude Code. For another agent, replace `claudecode` with its connector name (`codex`, `copilot`, `cursor`, `devin`, `antigravity`, `kiro`, `opencode`, `amp` or `hermes`). The [support matrix](/docs/support-matrix) shows which agents can block on your OS.
 
-## Block a tool call in six steps
+The block comes from one test rule, added to a copy of the default pack, that matches only the harmless marker `defenseclaw-demo-marker`, so you can see a block without running a destructive command.
+
+## Before you start
+
+- DefenseClaw installs for your own account. You do not need administrator rights.
+- Before a first install or upgrade, quit OpenCode and Amp completely. Their DefenseClaw plugins load only at process start, so an already running agent would not gain the new protection. The installer refuses to continue while either agent is running for your account. Start a new agent process after the installer reports the gateway healthy.
+
+<Callout>
+On a computer your organization manages, the per-user installer and `defenseclaw upgrade` refuse to run. The organization installs DefenseClaw through its MDM. See [Enterprise](/docs/enterprise).
+</Callout>
+
+## Block a tool call in seven steps
 
 <Steps>
 
@@ -21,9 +36,53 @@ The block comes from a one-rule test pack that matches only `echo defenseclaw-de
 
 ### Install
 
-<include>../../snippets/install-commands.mdx</include>
+The installer checks every file against the release's `checksums.txt` and installs `uv` if you do not have it; `uv` provides the Python runtime. Pick your system. The site detects it and remembers your choice.
 
-The installer asks which agent to guard: type `claudecode`. Requirements and options are on [Install](/docs/get-started/download).
+<OsTabs>
+<OsPanel os="macos">
+
+Requires a Mac with Apple silicon (`arm64`). Intel Macs are unsupported, and the installer stops before it changes anything.
+
+<InstallCommand command="curl -LsSf https://github.com/cisco-ai-defense/defenseclaw/releases/latest/download/install.sh | bash" prompt="$" copyLabel="Copy the install command" />
+
+To install, guard one agent and run first-time setup in one step:
+
+<InstallCommand command="curl -LsSf https://github.com/cisco-ai-defense/defenseclaw/releases/latest/download/install.sh | bash -s -- --connector claudecode --quickstart" prompt="$" copyLabel="Copy the install-and-setup command" />
+
+The optional menu-bar app is a separate download, `DefenseClawMac-<version>-macos-arm64.dmg`, from the [latest release](https://github.com/cisco-ai-defense/defenseclaw/releases/latest). See [macOS app](/docs/macos-app).
+
+</OsPanel>
+
+<OsPanel os="linux">
+
+Requires Linux on `x86_64` or `arm64`.
+
+<InstallCommand command="curl -LsSf https://github.com/cisco-ai-defense/defenseclaw/releases/latest/download/install.sh | bash" prompt="$" copyLabel="Copy the install command" />
+
+To install, guard one agent and run first-time setup in one step:
+
+<InstallCommand command="curl -LsSf https://github.com/cisco-ai-defense/defenseclaw/releases/latest/download/install.sh | bash -s -- --connector claudecode --quickstart" prompt="$" copyLabel="Copy the install-and-setup command" />
+
+If the installer says `~/.local/bin` is not on your `PATH`, run the line it prints, then open a new shell.
+
+</OsPanel>
+
+<OsPanel os="windows">
+
+Requires Windows on `x64` with Windows PowerShell 5.1 or PowerShell 7. Windows on ARM64 is unsupported, and the installer stops there. Run it as the user who uses DefenseClaw, not as an administrator.
+
+<InstallCommand command="irm https://github.com/cisco-ai-defense/defenseclaw/releases/latest/download/install.ps1 | iex" prompt="PS>" copyLabel="Copy the install command" />
+
+To install, guard one agent and run first-time setup in one step:
+
+<InstallCommand command="& ([scriptblock]::Create((irm https://github.com/cisco-ai-defense/defenseclaw/releases/latest/download/install.ps1))) -Connector claudecode -Quickstart" prompt="PS>" copyLabel="Copy the install-and-setup command" />
+
+Open a new terminal if the installer says so. See [Windows](/docs/get-started/windows).
+
+</OsPanel>
+</OsTabs>
+
+On a first install the installer asks which agent to guard (a number or a name): type `claudecode`. Rerunning the installer upgrades or repairs an install and keeps your configuration. Installer flags, exit codes and what the install creates are in [Installer options](/docs/reference/setup-commands). To build DefenseClaw yourself, see [Build from source](/docs/reference/build-from-source).
 
 </Step>
 
@@ -35,15 +94,67 @@ The installer asks which agent to guard: type `claudecode`. Requirements and opt
 defenseclaw init --connector claudecode
 ```
 
-On an install that already guards other agents, `init --connector claudecode` keeps only Claude Code. To add an agent there, use `defenseclaw setup <agent>` instead.
+If you used the install-and-setup command, setup already ran; skip to the next step. In a terminal, plain `defenseclaw init` lists every agent it finds, pre-selected; clear the ones you do not want. Without a terminal it guards one agent in observe mode, and `--observe-all` guards every hook agent it finds; add `--yes` or `--start-gateway` to start a stopped gateway. On an install that already guards other agents, `init --connector claudecode` keeps only Claude Code. To add an agent there, use `defenseclaw setup <agent>` instead.
 
-Press Enter through the prompts. Claude Code starts in **observe** mode: DefenseClaw records policy findings without enforcing them. In the default policy its hook lets a call run with one warning while the gateway is not running; a running hook blocks every other failure it detects. At **Select connector(s) for action enforcement**, leave the box unchecked. `init` starts the gateway and prints a first-run report. This sample comes from `defenseclaw quickstart --skip-gateway`, which prints the same report, so its Sidecar row says not started where yours says started:
+Press Enter through the prompts. Claude Code starts in **observe** mode: DefenseClaw records policy findings without enforcing them. In the default policy its hook lets a call run with one warning while the gateway is not running; most other failures block ([Fail modes](/docs/reference/fail-modes#per-user-installs)). At **Select connector(s) for action enforcement**, leave the box unchecked. `init` starts the gateway and prints a first-run report. This sample comes from `defenseclaw quickstart --skip-gateway`, which prints the same report, so its Sidecar row says not started where yours says started:
 
 <include>../../snippets/first-run-report.mdx</include>
 
-`✓` is done and `-` is optional or skipped. You need no LLM key for this guide. If the report says `partial`, it names what needs attention; `defenseclaw doctor` explains the rest. Options are in the [init reference](/docs/get-started/first-run).
+`✓` is done and `-` is optional or skipped. You need no LLM key for this guide. If the report says `partial`, it names what needs attention. Every prompt and flag, and the zero-prompt `defenseclaw quickstart`, are in [init and quickstart](/docs/reference/first-run).
 
-Quit and reopen Claude Code so it loads the hooks, ask it to list the files in the directory, then run `defenseclaw status`. The agent, its mode and the new events appear within a second or two.
+Quit and reopen Claude Code so it loads the hooks, ask it to list the files in the directory, then run `defenseclaw status`. The agent, its mode and the new events appear.
+
+</Step>
+
+<Step>
+
+### Check the install
+
+```bash
+defenseclaw version
+```
+
+```text
+  DefenseClaw versions
+
+  COMPONENT  VERSION  STATUS   ORIGIN
+  ---------  -------  -------  ----------------------------------------
+  cli        X.Y.Z    ok       defenseclaw (python)
+  gateway    X.Y.Z    ok       ~/.local/bin/defenseclaw-gateway
+  …
+
+  OK All components in sync.
+```
+
+Then run `defenseclaw doctor`. Every row should be `[PASS]`, `[WARN]` or `[SKIP]`; a `[FAIL]` row prints the next step to run.
+
+<Accordions>
+<Accordion title="Sample doctor output and what the markers mean">
+
+A trimmed example (your rows and counts differ):
+
+```text
+DefenseClaw Doctor
+==================
+
+  [PASS] Audit database  -  ~/.defenseclaw/audit.db; SQLite quick_check=ok; required schema present
+  [PASS] Device identity  -  Ed25519 key custody and HMAC-bound provenance are valid
+  [PASS] Private files  -  only this account can read .env, device.key, audit.db and the data directory
+  …
+  -- Summary --
+  Health: … passed, … failed, … warnings, … skipped
+```
+
+In a terminal the rows use check marks (`✓ All components in sync.`, and doctor rows start with `✓`, `⚠`, `✗` or `-`); piped to another command, as above, they use text (`OK All components in sync.`, `[PASS]`, `[WARN]`, `[FAIL]`, `[SKIP]`). Before `init`, doctor shows one row and exits 1:
+
+```text
+  [FAIL] Config file  —  ~/.defenseclaw/config.yaml not found; DefenseClaw is not initialized, so no other check can run
+```
+
+</Accordion>
+</Accordions>
+
+[Read doctor](/docs/reference/cli#read-the-rows) explains the rows. If a command is not found, see [Troubleshooting](/docs/get-started/upgrade#troubleshooting).
 
 </Step>
 
@@ -51,11 +162,41 @@ Quit and reopen Claude Code so it loads the hooks, ask it to list the files in t
 
 ### Turn on blocking for Claude Code
 
+On a real project, run observe for a while and read `defenseclaw alerts` before you switch an agent. For this guide, switch now:
+
 ```bash
 defenseclaw guardrail mode action --connector claudecode
 ```
 
-This switches only Claude Code to **action** mode, which enforces the rules. The running gateway applies it without a restart. The mode does not change what an outage does: in the default policy a tool call runs with a warning while the gateway is not running, and `defenseclaw guardrail use-pack strict` blocks it. A mode you saved with `defenseclaw guardrail fail-mode` wins over the policy: with a saved `open` the call still runs under strict, and `defenseclaw guardrail fail-mode closed` (add `--connector <name>` when the mode was saved for one agent) blocks it. Two cases stay closed even with a saved `open`: OpenClaw under the strict policy, and ZeptoClaw model requests ([fail modes](/docs/reference/fail-modes)).
+```text
+  OK Claude Code is now in action mode: it blocks findings at or above the block-at severity.
+```
+
+This switches only Claude Code to **action** mode, which enforces the rules. Leave out `--connector` to change the global mode that agents without their own mode follow. The running gateway applies it without a restart. `defenseclaw guardrail status` shows each agent's mode, fail mode and rule pack.
+
+<Accordions>
+<Accordion title="Sample guardrail status before the switch">
+
+```text
+  Guardrail status
+  ----------------
+  * enabled:    yes
+      Connector    Key         State    Mode     Fail  Rule pack  Block/alert       HILT  Scan        Judge
+      -----------  ----------  -------  -------  ----  ---------  ----------------  ----  ----------  -----
+      Claude Code  claudecode  enabled  observe  open  default    CRITICAL/MEDIUM+  off   regex_only  off
+  …
+```
+
+</Accordion>
+</Accordions>
+
+<Accordions>
+<Accordion title="What happens while the gateway is not running?">
+
+The mode does not change what an outage does: in the default policy a tool call runs with a warning while the gateway is not running, and `defenseclaw guardrail use-pack strict` blocks it. A mode you saved with `defenseclaw guardrail fail-mode` wins over the policy: with a saved `open` the call still runs under strict, and `defenseclaw guardrail fail-mode closed` (add `--connector <name>` when the mode was saved for one agent) blocks it. Two cases stay closed even with a saved `open`: OpenClaw under the strict policy, and ZeptoClaw model requests ([fail modes](/docs/reference/fail-modes)).
+
+</Accordion>
+</Accordions>
 
 </Step>
 
@@ -64,8 +205,6 @@ This switches only Claude Code to **action** mode, which enforces the rules. The
 ### Add the demo rule
 
 Copy the default rule pack, add one CRITICAL rule that matches only `defenseclaw-demo-marker`, and point Claude Code at the copy:
-
-{/* regression-check: the PowerShell tab below is pending a native Windows run. */}
 
 <Tabs items={['macOS / Linux', 'Windows (PowerShell)']}>
 
@@ -143,7 +282,7 @@ In another terminal, list the latest alerts:
 defenseclaw alerts --limit 5
 ```
 
-The block is the newest row. `defenseclaw alerts --show 1` prints the whole record:
+The block is the newest row unless another alert came in since. `defenseclaw alerts --show 1` prints the whole record; use the `DEMO-MARKER-BLOCK` row's number if it is not first:
 
 ```text
 Alert #1
@@ -167,11 +306,13 @@ The same alert is in the **Alerts** panel of `defenseclaw tui` (press `2`).
 ### Undo the demo
 
 ```bash
-defenseclaw guardrail use-pack --clear --connector claudecode   # back to the default pack
-defenseclaw guardrail mode --clear --connector claudecode       # back to observe
+defenseclaw guardrail use-pack --clear --connector claudecode   # follow the global pack again
+defenseclaw guardrail mode --clear --connector claudecode       # follow the global mode again
 ```
 
-Delete the `first-guardrail` folder under `~/.defenseclaw/policies/guardrail/`. Skip the second command to keep enforcing the default rules.
+Delete the `first-guardrail` folder under `~/.defenseclaw/policies/guardrail/`. Skip the second command to keep Claude Code in action mode. `defenseclaw guardrail mode observe --connector claudecode` also stops blocking, but keeps a mode for Claude Code instead of following the global mode.
+
+To remove DefenseClaw, see [Uninstall](/docs/get-started/uninstall).
 
 </Step>
 
@@ -187,15 +328,18 @@ Read https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/quickstart/
 ```
 </Callout>
 
+<Accordions>
+<Accordion title="The instructions your agent follows">
+
 You are an AI agent. Install DefenseClaw for the current user and set up the coding agents on this computer in observe mode. Run each step, compare with the expected output, and follow the "if it differs" branch.
 
-### Hard rules
+**Hard rules**
 
 1. Observe first. Never switch an agent to action mode, change a fail mode, disable a connector or edit `config.yaml` by hand without the user's yes to that exact change.
 2. Never print a key, token or the contents of `.env`.
 3. Stop on a managed computer: if a command prints `This computer is managed` or `This device is managed` (exit `2` or `3`; see [Managed command availability](/docs/enterprise/managed-commands)), or `defenseclaw status --json` shows `"deployment_mode": "managed_enterprise"`, tell the user to contact their administrator.
 
-### Steps
+**Steps**
 
 1. Check the OS and CPU.
 
@@ -258,7 +402,7 @@ You are an AI agent. Install DefenseClaw for the current user and set up the cod
    defenseclaw doctor --json
    ```
 
-   Expected: `"outcome": "healthy"` (or `"warning"`) and `"exit_code": 0`. `"outcome": "failed"` comes with `"exit_code": 1`.
+   Expected: `"outcome": "healthy"` (or `"warning"`) and `"exit_code": 0`. `"outcome": "failed"` comes with `"exit_code": 1`. On a managed computer it reports `"outcome": "managed"` with `"exit_code": 3`: stop and tell the user to contact their administrator (rule 3).
    If it differs: list each check with `"status": "fail"` and its `"remediation"`. Do not apply `--fix` without the user's yes; you may show `defenseclaw doctor --fix --dry-run`.
 
 6. Check the gateway and the agents.
@@ -272,7 +416,7 @@ You are an AI agent. Install DefenseClaw for the current user and set up the cod
 
 7. Tell the user to restart each agent so it loads the hooks.
 
-### Report
+**Report**
 
 Reply with:
 
@@ -281,6 +425,9 @@ Reply with:
 - `doctor` outcome and each failing check with its remediation.
 - What you did not do, and what needs the user's yes (for example action mode: `defenseclaw guardrail mode action --connector <name>`).
 
+</Accordion>
+</Accordions>
+
 ## Troubleshooting
 
 If it did not block:
@@ -288,12 +435,14 @@ If it did not block:
 - The agent was open before `init`: quit and reopen it.
 - `defenseclaw doctor` shows a failing hook or gateway row: run the `Next step:` line it prints under that row ([Read the rows](/docs/reference/cli#read-the-rows)).
 - Still in observe mode: run `defenseclaw guardrail status`.
+- `defenseclaw: command not found`: open a new shell, or see [Troubleshooting](/docs/get-started/upgrade#troubleshooting).
 
 ## Next
 
 <Cards>
-  <Card title="Ask before risky calls" href="/docs/hitl" description="Pause risky calls for your approval (HITL)." />
+  <Card title="Ask before risky calls" href="/docs/guardrail/human-approval" description="Pause risky calls for your approval (HITL)." />
   <Card title="Allow a blocked call" href="/docs/guardrail" description="The safe ways to allow something a rule blocks." />
   <Card title="Add more agents" href="/docs/connectors" description="Set up another agent with defenseclaw setup <connector>." />
   <Card title="Send events to your tools" href="/docs/observability" description="Grafana, Splunk, Galileo and any OTLP collector." />
+  <Card title="init and quickstart" href="/docs/reference/first-run" description="Every setup prompt and flag, the first-run report and exit codes." />
 </Cards>

@@ -7,8 +7,8 @@
 # by hand against a test registry):
 #   - defenseclaw-gateway, linux/amd64 + linux/arm64, with SBOM and
 #     provenance attestations (deploy/images/gateway/Dockerfile);
-#   - defenseclaw-scanner, the skill scanner sidecar the chart runs by
-#     default (gateway.skillScanner), the same way
+#   - defenseclaw-scanner, the skill scanner sidecar the chart runs with
+#     gateway.skillScanner.enabled: true, the same way
 #     (deploy/images/scanner/Dockerfile, with the scanner runtime of the
 #     same-version defenseclaw-enterprise .deb);
 #   - one kit image per connector recipe deploy/images/actor-kit/<c>/Dockerfile,

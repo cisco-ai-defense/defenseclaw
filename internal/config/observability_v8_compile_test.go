@@ -75,6 +75,23 @@ func TestCompileObservabilityV8RetentionDaysBoundaries(t *testing.T) {
 	}
 }
 
+func TestManagedMetricTemporalityDefaultAndOverride(t *testing.T) {
+	base := mustCompileObservabilityV8(t, &ObservabilityV8Source{})
+	for _, tc := range []struct{ mode, configured, want string }{
+		{"", "", "delta"},
+		{"managed_enterprise", "", "cumulative"},
+		{"managed_enterprise", "delta", "delta"},
+	} {
+		plan, err := WithObservabilityV8ManagedMetricTemporality(base, tc.mode, tc.configured)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := plan.Snapshot().MetricPolicy.Temporality; got != tc.want {
+			t.Errorf("mode=%q configured=%q: temporality=%q, want %q", tc.mode, tc.configured, got, tc.want)
+		}
+	}
+}
+
 func TestObservabilityV8MinimalEffectivePlanGolden(t *testing.T) {
 	const goldenDataDir = "/var/lib/defenseclaw"
 	defaultDataDir := t.TempDir()

@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/destinations"
@@ -840,6 +841,21 @@ func ownHostName(host, recorded string) bool {
 	return true
 }
 
+// isHarnessHookPost uses the registered hook endpoint for this sandbox's
+// harness. The ingress also serves telemetry, notify and inspect requests.
+func isHarnessHookPost(name string, r ocsf.Record) bool {
+	if r.Class != ocsf.ClassHTTP || r.Method != "POST" || r.Path == "" {
+		return false
+	}
+	spec, ok := harness.Get(name)
+	if !ok {
+		return false
+	}
+	endpoint, ok := spec.Provider.(connector.HookEndpoint)
+	requestPath, _, _ := strings.Cut(r.Path, "?")
+	return ok && requestPath == endpoint.HookAPIPath()
+}
+
 // hostAliasEvent handles OpenShell's record of a connection to the host.
 // Relays to DefenseClaw's own listeners are reported by those listeners,
 // except what only OpenShell sees of the hooks: a connection or request to
@@ -857,17 +873,23 @@ func (m *Manager) hostAliasEvent(ctx context.Context, b *liveSandbox, r ocsf.Rec
 			// it (notePlaceholderRefusal says what it is).
 			return
 		}
+		hookPost := isHarnessHookPost(harnessName, r)
 		outcome := hookConnAllowed
 		switch {
+		case r.Allowed():
 		case !r.Denied():
+			return
 		case policyReloadCut(r):
 			outcome = hookConnReloadCut
+		case r.Class == ocsf.ClassHTTP && !hookPost:
+			// An HTTP refusal on a different route only describes that route.
+			return
 		case mappingDenial(r):
 			outcome = hookConnMappingDenied
 		default:
 			outcome = hookConnRefused
 		}
-		m.observeHookConnection(ctx, b, outcome, at)
+		m.observeHookConnection(ctx, b, outcome, at, hookPost)
 	case m.opts.EgressPort:
 		// A connection to the egress proxy is the harness's activity when
 		// its own binary made it (the proxy cannot tell); it is no model
@@ -880,7 +902,8 @@ func (m *Manager) hostAliasEvent(ctx context.Context, b *liveSandbox, r ocsf.Rec
 			m.mu.Unlock()
 			lineage := m.actorLineage(name, r.Binary, pid, at)
 			m.mu.Lock()
-			b.proxyOpens = append(b.proxyOpens, destinations.Open{Binary: r.Binary, PID: pid, At: m.now(), Lineage: lineage})
+			open := destinations.Open{Binary: r.Binary, PID: pid, At: m.now(), Lineage: lineage, Relayed: relayedOpen(r.Binary, lineage)}
+			b.proxyOpens = append(b.proxyOpens, open)
 			if n := len(b.proxyOpens); n > destinations.MaxProxyOpens {
 				b.proxyOpens = slices.Delete(b.proxyOpens, 0, n-destinations.MaxProxyOpens)
 			}

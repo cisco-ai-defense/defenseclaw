@@ -3,7 +3,11 @@
 
 package config
 
-import "gopkg.in/yaml.v3"
+import (
+	"fmt"
+
+	"gopkg.in/yaml.v3"
+)
 
 // TokenomicsMinProductVersion is the first release that reads
 // observability.tokenomics and observability.pricing. DefenseClaw 1.0.9 and
@@ -11,25 +15,29 @@ import "gopkg.in/yaml.v3"
 // file when either key is present, whatever its value.
 const TokenomicsMinProductVersion = "1.0.10"
 
-// TokenomicsMinVersionKeysInRaw lists the 1.0.10 tokenomics blocks a
-// config.yaml writes, read from the YAML itself so an explicit zero value
-// (tokenomics: {enabled: false}, pricing: {}) counts: an older device refuses
-// the key whatever its value. A signed bundle that sets one needs
-// min_product_version 1.0.10 or later (enterprisebundle.CheckKeyProductFloor).
-func TokenomicsMinVersionKeysInRaw(raw []byte) []string {
+// TokenomicsMinVersionKeysInRaw lists the tokenomics keys a config.yaml
+// writes and the earliest release that understands all of them. Read the
+// raw YAML so a key counts even when its value is false or empty.
+func TokenomicsMinVersionKeysInRaw(raw []byte) (keys []string, floor string) {
 	var doc map[string]any
 	if err := yaml.Unmarshal(raw, &doc); err != nil || doc == nil {
-		return nil
+		return nil, ""
 	}
-	observability, ok := doc["observability"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	var keys []string
+	observability, _ := doc["observability"].(map[string]any)
 	for _, k := range []string{"tokenomics", "pricing"} {
 		if _, set := observability[k]; set {
 			keys = append(keys, "observability."+k)
+			floor = TokenomicsMinProductVersion
 		}
 	}
-	return keys
+	pricing, _ := observability["pricing"].(map[string]any)
+	models, _ := pricing["models"].([]any)
+	for i, item := range models {
+		model, _ := item.(map[string]any)
+		if _, set := model["long_context"]; set {
+			keys = append(keys, fmt.Sprintf("observability.pricing.models[%d].long_context", i))
+			floor = "1.0.12"
+		}
+	}
+	return keys, floor
 }

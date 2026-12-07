@@ -712,10 +712,11 @@ func (a *App) Connect(ctx context.Context, o ConnectOptions) (err error) {
 	var policy []sandboxapi.Setting
 	var repo *sandboxapi.RepoPolicy
 	var managedPolicy *sandboxapi.ManagedStatus
-	if ex, err := api.Explain(ctx, sandboxapi.ExplainRequest{Sandbox: sb.Name}); err == nil {
+	ex, explainErr := api.Explain(ctx, sandboxapi.ExplainRequest{Sandbox: sb.Name})
+	if explainErr == nil {
 		policy, repo, managedPolicy = ex.Settings, ex.RepoPolicy, managedStatusOfExplain(ex.Managed)
 	}
-	a.banner(sb, bannerInfo{llm: a.sandboxLLM(spec, sb, run), o: shown, keptSnapshot: kept, policy: policy, repo: repo, managed: managedPolicy})
+	a.banner(sb, bannerInfo{llm: a.sandboxLLM(spec, sb, run, managedPolicy, explainErr == nil), o: shown, keptSnapshot: kept, policy: policy, repo: repo, managed: managedPolicy})
 	var code int
 	if o.Shell {
 		// A shell in the project, reviewed at its end like a harness

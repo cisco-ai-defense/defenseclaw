@@ -210,7 +210,8 @@ def test_a_v9_file_with_a_sandbox_block_too_is_refused() -> None:
 
 def test_saving_a_v9_file_keeps_its_openshell_shape() -> None:
     with tempfile.TemporaryDirectory() as tmpdir:
-        path = _write(tmpdir, {"config_version": 9, "openshell": {"pack": "open", "binary": "/opt/openshell"}})
+        binary = str(Path(tmpdir) / "openshell")
+        path = _write(tmpdir, {"config_version": 9, "openshell": {"pack": "open", "binary": binary}})
         cfg = _load(tmpdir)
         cfg.sandbox.pack = "strict"
         cfg.sandbox.openshell.token_delivery = "env"
@@ -220,7 +221,7 @@ def test_saving_a_v9_file_keeps_its_openshell_shape() -> None:
         assert "sandbox" not in saved
         assert saved["config_version"] == 9
         assert saved["openshell"]["pack"] == "strict"
-        assert saved["openshell"]["binary"] == "/opt/openshell"
+        assert saved["openshell"]["binary"] == binary
         assert saved["openshell"]["token_delivery"] == "env"
         assert saved["openshell"]["egress"]["block"] == ["paste.example"]
         again = _load(tmpdir)
@@ -438,10 +439,27 @@ def test_the_section_validation_names_the_path_the_document_spells() -> None:
     assert openshell_error({"config_version": 9, "openshell": {}, "sandbox": {}})[0] == "sandbox"
 
 
-def test_no_text_names_a_sandbox_key_by_its_v9_path() -> None:
+def test_sandbox_key_text_respects_versioned_paths() -> None:
     import subprocess
     import sys
 
     script = Path(__file__).resolve().parents[2] / "scripts" / "check_sandbox_key_names.py"
     run = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, check=False)
     assert run.returncode == 0, run.stdout + run.stderr
+
+
+def test_version_10_yaml_example_rejects_retired_blocks() -> None:
+    from scripts.check_sandbox_key_names import version_10_yaml_legacy_paths
+
+    v9 = "```yaml\nconfig_version: 9\nopenshell:\n  enabled: true\n```"
+    v10_bad = (
+        "```yaml\nconfig_version: 10\nopenshell:\n  enabled: true\n"
+        "enterprise:\n  openshell:\n    driver: docker\n```"
+    )
+    v10_good = (
+        "```yaml\nconfig_version: 10\nsandbox:\n  openshell:\n    binary: openshell\n"
+        "enterprise:\n  sandbox:\n    openshell:\n      driver: docker\n```"
+    )
+    assert version_10_yaml_legacy_paths(v9) == []
+    assert [path for _, path in version_10_yaml_legacy_paths(v10_bad)] == ["openshell", "enterprise.openshell"]
+    assert version_10_yaml_legacy_paths(v10_good) == []

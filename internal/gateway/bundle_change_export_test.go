@@ -88,7 +88,10 @@ func newChangeExportFixture(t *testing.T) *changeExportFixture {
 		t.Fatalf("bootstrap bound=%t error=%v", bound, err)
 	}
 	f.logger = fixture.logger
-	database, err := sql.Open("sqlite", filepath.Join(fixture.dataDir, config.DefaultAuditDBName))
+	// The reporter reads this database while the test renames its table, so
+	// this connection waits for the reporter's lock as every audit connection
+	// does, instead of failing at once with SQLITE_BUSY on a loaded box.
+	database, err := sql.Open("sqlite", filepath.Join(fixture.dataDir, config.DefaultAuditDBName)+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}

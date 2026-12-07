@@ -1512,6 +1512,10 @@ func ResolvedConnectorLocations(opts SetupOpts, conn Connector) ConnectorLocatio
 	if hp, ok := conn.(HookCapabilityProvider); ok {
 		caps := hp.HookCapabilities(opts)
 		loc.HookConfigPaths = uniqueNonEmptyStrings(append(loc.HookConfigPaths, caps.ConfigPath))
+		// Each guarded Hermes named profile has a config of its own.
+		if conn.Name() == "hermes" && caps.ConfigPath != "" {
+			loc.HookConfigPaths = uniqueNonEmptyStrings(append(loc.HookConfigPaths, hermesProfileConfigPaths(opts)...))
+		}
 	}
 	loc.HookScriptPaths = append(loc.HookScriptPaths, hookRuntimeArtifactPaths(opts, conn)...)
 	loc.HookScriptPaths = uniqueNonEmptyStrings(loc.HookScriptPaths)

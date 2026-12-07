@@ -120,6 +120,13 @@ Constraints that span fields are enforced by the compiler in addition to JSON Sc
 | `observability.pricing.models[].cache_read_per_mtok` | number |  |  | USD per million cache-read input tokens. Absent: priced at input_per_mtok. |
 | `observability.pricing.models[].cache_write_per_mtok` | number |  |  | USD per million cache-creation input tokens. Absent: priced at input_per_mtok. |
 | `observability.pricing.models[].reasoning_per_mtok` | number |  |  | USD per million reasoning output tokens. Absent: priced at output_per_mtok. |
+| `observability.pricing.models[].long_context` | object |  |  | The row's long-context tier: a call whose prompt is over above_input_tokens is priced entirely at these rates, and its usage record carries defenseclaw.usage.partial long_context. |
+| `observability.pricing.models[].long_context.above_input_tokens` | integer |  |  | Required. A call whose prompt (input tokens, cached tokens included) is over this size is priced entirely at this tier. |
+| `observability.pricing.models[].long_context.input_per_mtok` | number |  |  | Required. USD per million input tokens (uncached) of a call over the threshold. |
+| `observability.pricing.models[].long_context.output_per_mtok` | number |  |  | Required. USD per million output tokens of a call over the threshold (reasoning included unless reasoning_per_mtok is set). |
+| `observability.pricing.models[].long_context.cache_read_per_mtok` | number |  |  | USD per million cache-read input tokens of a call over the threshold. Absent: priced at this tier's input_per_mtok. |
+| `observability.pricing.models[].long_context.cache_write_per_mtok` | number |  |  | USD per million cache-creation input tokens of a call over the threshold. Absent: priced at this tier's input_per_mtok. |
+| `observability.pricing.models[].long_context.reasoning_per_mtok` | number |  |  | USD per million reasoning output tokens of a call over the threshold. Absent: priced at this tier's output_per_mtok. |
 | `observability.pricing.ai_defense` | object |  |  |  |
 | `observability.pricing.ai_defense.per_call_usd` | number |  |  |  |
 | `observability.pricing.unknown_model` | constraint | `"omit"` | `omit, fallback` | omit: a model without a price entry has no cost. fallback: price it with fallback. |

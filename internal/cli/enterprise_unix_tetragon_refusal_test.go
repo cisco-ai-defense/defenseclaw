@@ -18,7 +18,7 @@ func TestTetragonNotRootRefusalIsReported(t *testing.T) {
 	reportManagedCommandRefusal = func(command, reason string) { calls = append(calls, command+":"+reason) }
 	reportTetragonNotRoot("pause", []enterprisestatus.Message{{Code: "not_root"}})
 	reportTetragonNotRoot("pause", []enterprisestatus.Message{{Code: "not_ready"}})
-	if len(calls) != 1 || calls[0] != "enterprise linux tetragon pause:not_root" {
+	if len(calls) != 1 || calls[0] != "enterprise linux kernel pause:not_root" {
 		t.Fatalf("reported %v", calls)
 	}
 }

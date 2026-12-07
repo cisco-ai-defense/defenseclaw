@@ -148,6 +148,7 @@ type ConfigDiff struct {
 type configReloadSource struct {
 	sourceName string
 	raw        []byte
+	fileInfo   os.FileInfo
 	compiledV8 *config.ObservabilityV8CompiledConfig
 	// proveUnchanged permits a managed rebuild solely to prove that config
 	// and assets still match the published generation, without publishing.
@@ -182,6 +183,8 @@ type ConfigManager struct {
 	// generation, so an applied change can name the paths that changed.
 	// Guarded by mu.
 	appliedRaw []byte
+	// appliedFileInfo describes the same file snapshot as appliedRaw. Guarded by mu.
+	appliedFileInfo os.FileInfo
 	// appliedGeneration is the config.generation.json generation of the last
 	// applied bytes (appliedGenerationKnown), so config.change.applied names a
 	// writer only for a single generation (GAP-0318). Guarded by mu.
@@ -1345,7 +1348,7 @@ func (m *ConfigManager) startupSourceUnchanged(ctx context.Context) bool {
 	}
 	recordHandEdit(ctx, m.Current(), m.path, snapshot.raw)
 	refreshConfigGeneration(snapshot.raw)
-	m.appliedRaw = snapshot.raw
+	m.appliedRaw, m.appliedFileInfo = snapshot.raw, snapshot.info
 	m.noteAppliedGeneration(snapshot.raw)
 	version.SetContentHash(snapshot.raw)
 	if m.health != nil {
@@ -1368,6 +1371,26 @@ func (m *ConfigManager) Reload(ctx context.Context, reason string) error {
 	return m.reload(ctx, reason, false, nil)
 }
 
+// reloadIfConfigFileChanged catches a saved write before the watcher applies
+// it. For an unchanged file, an authenticated request only pays for a stat.
+func (m *ConfigManager) reloadIfConfigFileChanged(ctx context.Context, reason string) error {
+	return m.reload(ctx, reason, false, func() (bool, error) {
+		info, err := os.Stat(m.path)
+		return err == nil && !sameConfigFileInfo(m.appliedFileInfo, info), err
+	})
+}
+
+// configRejected reports a standing reload rejection without exposing
+// ConfigManager's mutex-protected state to request handlers.
+func (m *ConfigManager) configRejected() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.rejected
+}
+
 // ReloadAssets is Reload that rebuilds the generation even when config.yaml
 // is unchanged, because a referenced asset may have changed
 // (/policy/reload).
@@ -1388,7 +1411,7 @@ var errNoRecordedGeneration = errors.New("no lifecycle-recorded generation is wa
 // asset still match the live generation (proveUnchanged), so a policy asset
 // edited without a record, whose watcher event was missed, is refused
 // instead of answered as reloaded. Anything else, such as a hand edit or an
-// unsigned record, is refused before any state changes. Every refusal wraps
+// unsigned record, is refused without publishing it. Every refusal wraps
 // errNoRecordedGeneration and names its cause.
 func (m *ConfigManager) ReloadRecordedGeneration(ctx context.Context, reason string) error {
 	if m == nil {
@@ -1412,6 +1435,7 @@ func (m *ConfigManager) ReloadRecordedGeneration(ctx context.Context, reason str
 // neither (an error naming why). Callers hold mu.
 func (m *ConfigManager) recordedGenerationAdmission() (load, repeat bool, err error) {
 	refuse := func(format string, args ...any) (bool, bool, error) {
+		m.rejected = true
 		return false, false, fmt.Errorf("%w: "+format, append([]any{errNoRecordedGeneration}, args...)...)
 	}
 	if m.readSnapshot == nil {
@@ -1421,17 +1445,18 @@ func (m *ConfigManager) recordedGenerationAdmission() (load, repeat bool, err er
 	if err != nil {
 		return refuse("config.yaml could not be read: %v", err)
 	}
+	sourceChanged := m.appliedRaw == nil || !bytes.Equal(m.appliedRaw, snapshot.raw)
 	load, activation := m.managedGenerationAdmission(snapshot.raw)
 	if load {
 		return true, false, nil
 	}
-	if activation != nil && (m.appliedRaw == nil || !bytes.Equal(m.appliedRaw, snapshot.raw)) {
+	if activation != nil && sourceChanged {
 		// A record that names a bundle the store does not hold signed, or
 		// bytes no signed bundle renders (private #7).
 		m.alertActivation(context.Background(), "config", snapshot.raw, activation, nil)
 		return refuse("%v", activation)
 	}
-	if m.appliedRaw == nil || !bytes.Equal(m.appliedRaw, snapshot.raw) {
+	if sourceChanged {
 		return refuse("config.yaml differs from the applied generation and no lifecycle-recorded generation binds it")
 	}
 	state, err := configwrite.ReadGenerationState(m.path)
@@ -1479,6 +1504,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 		// Refused like a loaded candidate LiveReloadRefusal refuses below:
 		// the source is valid, it waits for the pod's restart.
 		m.permissionRetry = false
+		m.rejected = true
 		m.recordLoadError(ctx, refusal.reason, nil)
 		return err
 	}
@@ -1499,6 +1525,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 	m.permissionRetry = false
 	if oldCfg == nil || !config.CurrentSchemaVersion(oldCfg.ConfigVersion) ||
 		!config.CurrentSchemaVersion(next.ConfigVersion) {
+		m.rejected = true
 		m.recordLoadError(ctx, "schema_version", nil)
 		return fmt.Errorf("config reload: the configuration is from an older DefenseClaw; run 'defenseclaw migrate' first")
 	}
@@ -1508,6 +1535,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 	// profile, so switching it to managed_enterprise keeps its pre-profile
 	// behavior: deployment_mode is restart-required below.
 	if reason, err := config.ManagedReloadRefusal(oldCfg, next); err != nil {
+		m.rejected = true
 		m.recordLoadError(ctx, reason, nil)
 		return err
 	}
@@ -1516,6 +1544,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 	// so this reload must not apply part of it (GAP-0307).
 	if oldCfg != nil && oldCfg.Substrate.Enabled {
 		if reason, err := config.LiveReloadRefusal(oldCfg, next); err != nil {
+			m.rejected = true
 			m.recordLoadError(ctx, reason, nil)
 			return err
 		}
@@ -1687,6 +1716,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 			source.compiledV8,
 			sidecarObservabilityV8ManagedOptionsFromConfig(next, source.raw),
 		); err != nil {
+			m.rejected = true
 			m.recordLoadError(ctx, "managed_destination_rejected", nil)
 			if m.health != nil {
 				m.setConfigHealth(StateError, err.Error(), map[string]interface{}{
@@ -1826,7 +1856,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 			state.Generation <= m.appliedGeneration || !bytes.Equal(m.appliedRaw, source.raw) {
 			m.noteAppliedGeneration(source.raw)
 		}
-		m.appliedRaw = source.raw
+		m.appliedRaw, m.appliedFileInfo = source.raw, source.fileInfo
 		if source.compiledV8 != nil && source.compiledV8.Plan != nil {
 			m.v8PlanDigest = source.compiledV8.Plan.Digest()
 			m.v8Plan = source.compiledV8.Plan
@@ -1853,6 +1883,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 		return nil
 	}
 	if m.applySnapshot == nil {
+		m.rejected = true
 		m.recordLoadError(ctx, "apply_unavailable", nil)
 		return fmt.Errorf("config reload schema v8 requires a source-aware apply callback")
 	}
@@ -1872,7 +1903,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 			// A lifecycle write can change only comments or other saved intent.
 			// The rebuild proved its assets unchanged, so consume its record;
 			// leaving it pending would authorize a later unrecorded asset edit.
-			m.appliedRaw = source.raw
+			m.appliedRaw, m.appliedFileInfo = source.raw, source.fileInfo
 			m.noteAppliedGeneration(source.raw)
 		}
 		m.clearStartupActivationRefusal(source.raw)
@@ -1901,14 +1932,14 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 				// These bytes are applied now, as in the unchanged-diff
 				// branch: a second reload of them attributed the same write
 				// again (GAP-1895).
-				m.appliedRaw = source.raw
+				m.appliedRaw, m.appliedFileInfo = source.raw, source.fileInfo
 			}
 		}
 		// The startup reconcile of the boot bytes applies nothing new: they
 		// become the applied bytes, so a later event for the same bytes
 		// does not attribute their writer again.
 		if m.appliedRaw == nil && m.startupKnown && sha256.Sum256(source.raw) == m.startupSource {
-			m.appliedRaw = source.raw
+			m.appliedRaw, m.appliedFileInfo = source.raw, source.fileInfo
 		}
 		if m.health != nil {
 			state, msg := StateRunning, ""
@@ -1986,7 +2017,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 		}
 		auditElapsed = time.Since(auditStarted)
 	}
-	m.appliedRaw = source.raw
+	m.appliedRaw, m.appliedFileInfo = source.raw, source.fileInfo
 	if m.health != nil {
 		state := StateRunning
 		msg := ""
@@ -2064,6 +2095,7 @@ func (m *ConfigManager) loadStableCandidate(ctx context.Context) (*config.Config
 		if buildErr != nil {
 			return nil, configReloadSource{}, buildErr
 		}
+		source.fileInfo = after.info
 		return next, source, nil
 	}
 	return nil, configReloadSource{}, fmt.Errorf(
@@ -2415,6 +2447,10 @@ func diffConfigs(oldCfg, newCfg *config.Config) ConfigDiff {
 	secureClient := oldCfg.SecureClientIntegration() || newCfg.SecureClientIntegration()
 	standalone := oldCfg.StandaloneEnterprise() || newCfg.StandaloneEnterprise()
 	if !secureClient {
+		add("fleet.auto_register", oldCfg.Fleet.AutoRegister, newCfg.Fleet.AutoRegister)
+		add("fleet.allow_key_over_http", oldCfg.Fleet.AllowKeyOverHTTP, newCfg.Fleet.AllowKeyOverHTTP)
+		add("fleet.trust_proxy_headers", oldCfg.Fleet.TrustProxyHeaders, newCfg.Fleet.TrustProxyHeaders)
+		add("fleet.verdict_cache_size", oldCfg.Fleet.VerdictCacheSize, newCfg.Fleet.VerdictCacheSize)
 		// The directory keys, which main did not compare (Secure Client keeps
 		// that). policy_dir is generation input (the Rego modules and their
 		// watch) and quarantine_dir restarts the install watcher in-process,
@@ -2472,6 +2508,9 @@ func diffConfigs(oldCfg, newCfg *config.Config) ConfigDiff {
 		// Sandbox settings are read per launch, and the sandbox listeners
 		// rebind in-process (apiNeedsRestart).
 		"sandbox": {},
+		// Fleet credential endpoints read these flags from the live snapshot.
+		"fleet.allow_key_over_http": {},
+		"fleet.trust_proxy_headers": {},
 		// applyConfigReload rebuilds the discovery service and restarts the
 		// discovery and runtime-plane workers in-process (aiRestart). Keeping
 		// it restart-required failed the whole reload, so a profile edit saved
@@ -2649,6 +2688,10 @@ func holdRestartRequired(running, next *config.Config, restart []string) *config
 			held.Connectors = running.Connectors
 		case "llm_providers":
 			held.LLMProviders = running.LLMProviders
+		case "fleet.auto_register":
+			held.Fleet.AutoRegister = running.Fleet.AutoRegister
+		case "fleet.verdict_cache_size":
+			held.Fleet.VerdictCacheSize = running.Fleet.VerdictCacheSize
 		default:
 			return nil
 		}

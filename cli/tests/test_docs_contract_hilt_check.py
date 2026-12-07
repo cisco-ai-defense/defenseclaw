@@ -25,7 +25,7 @@ from defenseclaw.models import Event
 
 from tests.helpers import cleanup_app, make_app_context
 
-PAGE = Path(__file__).resolve().parents[2] / "docs-site/content/docs/hitl.mdx"
+PAGE = Path(__file__).resolve().parents[2] / "docs-site/content/docs/guardrail/human-approval.mdx"
 RULE = {
     "defenseclaw.finding.rule_id": "C2-WEBHOOK-SITE",
     "defenseclaw.finding.title": "webhook.site (known exfil)",
@@ -110,9 +110,11 @@ def _run(app, answers: tuple[str, ...]) -> None:
 
 
 def _expected_lines() -> list[str]:
-    blocks = re.findall(r"```text\n(.*?)```", _section(), re.S)
-    assert len(blocks) == 1, blocks
-    return [line.rstrip() for line in blocks[0].splitlines() if line.strip() and line.strip() != "…"]
+    # The page no longer prints a sample of the detail view; it names the one
+    # line the reader looks for: `Decision: confirm`.
+    named = re.findall(r"`(Decision: confirm)`", _section())
+    assert named == ["Decision: confirm"], named
+    return named
 
 
 def _same_line(page: str, shown: str) -> bool:
@@ -171,5 +173,5 @@ def test_check_it_worked_shows_the_confirm_alert(app, run):
 
 def test_check_it_worked_names_the_later_reply_alert():
     text = " ".join(_section().split())
-    assert "a newer `claudecode:MessageDisplay` row with `decision=alert`" in text
+    assert "a newer `claudecode:MessageDisplay` alert" in text
     assert "`claudecode:PreToolUse` row with `decision=confirm`" in text

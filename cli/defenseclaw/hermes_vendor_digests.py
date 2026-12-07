@@ -56,14 +56,17 @@ VENDOR_DIGESTS: dict[str, tuple[str, ...]] = {
         "6c38c9aa164e03209d5084a58c5a5d478f3944f3b434a236b3f3f9c5f73b6ae2",
         "76be985ffff00ae45204487b3780583fadaa0723835f548c5c4a910b66a35afe",
         "77c0b4c583a7f9373198b2aed8c1161bde290b3a07336c131dc2f492b99fda54",
+        "7e413e9c58451b3e2069465e45f19472268e28ef41db63dec554c0092465e2f8",
         "7e873a901c0b66a341baa47c425c9583b8b62809d61a46ad6d531ba4f84ce770",
         "88ce80a23c75c36ffa481894ab216260a02af357bb2c255deb3dd0d084785008",
         "955c32812dc3c7cfb8d7fc0c946f1926f32234cf4febef3f019d1e4d20c3b53d",
         "994fe2d83b730158d8c858f6f6460868cf2259d3dd24f6b66c116cfec75b316a",
+        "ac9765775be65c5c2fb311bd4f5dfbe3dcb985758ef9148d0f006a6f5b3763ec",
         "af914ee7b55c08ac9cb38c9c929775b62ca685e3bb33a7b59e672991fb50cc1e",
         "b3fb3f56aa97fd3f24e2b9a174bec528b66f728540ac6f0f1323a958cc7909c2",
         "c9c73e71899fce817151aa90996ed9a20bc01934d01fa548d9b0c876a186eaa4",
         "d6cc0f6ae5d54d0df881e9f1cc2338ed475583fa86d9624f1f96cb9e3e316ab6",
+        "dfae996172c75d5ab7742d9835e635a54d6d678c35b51ce6ae9dddb736741651",
         "e68ade96899e7f517f9d2fbe16a461382456373f5d8815c1a5c3ced143144e6b",
         "f4c8f2a218f8eb9ba75db4bb6ed105f32a72bd8e5b5d3059c6e153eaf5df4bdd",
         "fde6d32ba9323e58e9fbc841145629656040e1a57f1cfb99160f25072dafe219",
@@ -116,6 +119,7 @@ VENDOR_DIGESTS: dict[str, tuple[str, ...]] = {
     "creative/manim-video": (
         "73915f43e1280e2af381c621ad82873d103e47262c720dd393657c156abb1685",
         "7c9effd70382a55f068abd7c484ceec5e3468eecaac6b349fe808243696b6081",
+        "dd87c16a2bab14cd0584d6ef296618ee3cdd214ae36f3e163e8a916e27a6db40",
     ),
     "creative/p5js": (
         "55296294681b6e0b4498eea6e172550ca7c8988f6f3d2c423577c1b50c7582fd",
@@ -384,6 +388,7 @@ VENDOR_DIGESTS: dict[str, tuple[str, ...]] = {
     "software-development/github": (
         "3cad6ed9898ca48a3e236b761db1c76699a4bd33d687e63d9c1eb9c42583d290",
         "6cb0bf183d75e36f10b842aedb66d822b44c9776dafb5cc6fe3e6f4c550d606f",
+        "816054ac1e88a74527e8b30b07871c0c0c314118b92af5726d8c0f2413b8b22e",
     ),
     "software-development/hermes-agent-skill-authoring": (
         "0f47b27b6569575385279b77e1ff45d5b575d622b37ae74d366ac9c3043f7e72",
@@ -423,6 +428,7 @@ VENDOR_DIGESTS: dict[str, tuple[str, ...]] = {
         "615f8a15bfc49daab0b019f09fce6cd39c52f3d61e972f6000cb933fd40e5d9d",
         "67e58565d1d5f1df2380e6577f56ba3dc44df48a45fcd09cba4e9a35c6c302e4",
         "8c3d7cf9b484f45301e39b513c20155f2b4c4a6374c1676bbaa9f2d0496e3378",
+        "aa0804758120352e2fc40c6005fd58f91825b30d7b989f441afa54e27af6c60c",
     ),
     "software-development/spike": (
         "974cba6c3fef148663305b65903712081e3063d441608c505fa2d9a32c6841e4",

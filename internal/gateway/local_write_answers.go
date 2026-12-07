@@ -4,8 +4,10 @@
 package gateway
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
@@ -71,6 +73,34 @@ func withLocalWriteAnswers(request trustedActionRequest, answers map[string]stri
 // reading happens only when the walk found a file other than the one the name
 // spells.
 func analyzeWithPatchHeaderAnswers(request *trustedActionRequest) actionfacts.Facts {
+	if request.ActionMode && !request.PromptCanBlock &&
+		(request.Connector == "opencode" || request.Connector == "copilot") &&
+		codeGuardPatchTool(request.Input.Tool) {
+		// These action connectors accept patch text with a leading BOM or a
+		// complete here-document wrapper. Read the same text in ActionFacts
+		// as in the CodeGuard proof. ActionFacts deliberately leaves a bare
+		// patch tool generic, so only this connector boundary maps its name.
+		normalized := *request
+		if strings.EqualFold(normalized.Input.Tool, "patch") {
+			normalized.Input.Tool = "apply_patch"
+		}
+		normalized.Input.Args = connectorPatchArgsForAnalysis(normalized.Input.Args, request.Connector)
+		facts := actionfacts.Analyze(normalized.Input)
+		if len(facts.Commands) != 0 {
+			answered := len(normalized.Input.ClientResolvedTargets)
+			normalized.Input.ClientResolvedTargets = withLocalWriteAnswers(
+				normalized, normalized.Input.ClientResolvedTargets,
+				actionfacts.NativeCallWriteTargets(normalized.Input, facts),
+			)
+			request.Input.ClientResolvedTargets = normalized.Input.ClientResolvedTargets
+			if len(normalized.Input.ClientResolvedTargets) != answered {
+				facts = actionfacts.Analyze(normalized.Input)
+			}
+		}
+		facts.Tool = request.Input.Tool
+		return facts
+	}
+
 	facts := actionfacts.Analyze(request.Input)
 	if len(facts.Commands) == 0 {
 		return facts
@@ -84,6 +114,86 @@ func analyzeWithPatchHeaderAnswers(request *trustedActionRequest) actionfacts.Fa
 		return facts
 	}
 	return actionfacts.Analyze(request.Input)
+}
+
+// Only a single exact patch candidate is normalized here. Calls with several
+// alternatives keep their ambiguity; the credential sink checks each child
+// independently and carries back only an authorized critical block.
+func connectorPatchArgsForAnalysis(raw json.RawMessage, connector string) json.RawMessage {
+	fields, complete := decodeCodeGuardArgsObject(raw)
+	if !complete || len(fields) == 0 {
+		return raw
+	}
+	for _, values := range fields {
+		if len(values) != 1 {
+			return raw
+		}
+	}
+	key, patch := "", ""
+	for _, candidate := range []string{"command", "patch", "patchText", "patch_text", "input"} {
+		values := fields[candidate]
+		if len(values) == 0 {
+			continue
+		}
+		var value string
+		if json.Unmarshal(values[0], &value) == nil && value != "" {
+			if key != "" {
+				return raw
+			}
+			key, patch = candidate, value
+		}
+	}
+	if key == "" {
+		return raw
+	}
+	normalized := normalizeConnectorPatchText(patch)
+	if connector == "opencode" || connector == "copilot" {
+		if parsed, accepted := readConnectorPatch(normalized); accepted {
+			normalized = parsed.canonical
+		} else {
+			// Keep the ordinary reader from granting proof for a different
+			// grammar. The dispatch adds the unknown-tier finding.
+			normalized = ""
+		}
+	}
+	if normalized == patch {
+		return raw
+	}
+	encoded, err := json.Marshal(normalized)
+	if err != nil {
+		return raw
+	}
+	fields[key][0] = encoded
+	object := make(map[string]json.RawMessage, len(fields))
+	for field, values := range fields {
+		object[field] = values[0]
+	}
+	encoded, err = json.Marshal(object)
+	if err != nil {
+		return raw
+	}
+	return encoded
+}
+
+// The pinned OpenCode patch tool executes only patchText. Keep the metadata
+// needed for target placement; ignored candidate fields are judged separately
+// at the unknown tier by withTrustedConnectorPatchReading.
+func pinnedOpenCodePatchArgs(raw json.RawMessage) json.RawMessage {
+	fields, complete := decodeCodeGuardArgsObject(raw)
+	if !complete || len(fields["patchText"]) != 1 {
+		return json.RawMessage(`{}`)
+	}
+	projected := map[string]json.RawMessage{"patchText": fields["patchText"][0]}
+	for key, values := range fields {
+		if trustedPatchMetadataField(key) && len(values) == 1 {
+			projected[key] = values[0]
+		}
+	}
+	encoded, err := json.Marshal(projected)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return encoded
 }
 
 // clientStepUpAnswers maps the lexical placement of each name a native call

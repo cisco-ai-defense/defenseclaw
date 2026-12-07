@@ -209,10 +209,16 @@ func (c *PortConflict) Message() string {
 	case "sandbox_daemon":
 		return where + " is held by another account's sandbox daemon (one account at a time). Try again when that account has no sandbox running."
 	case "other_account":
+		if c.Name == "gateway" {
+			return where + " is held by another account's process. Ask that account to free the port. If it is a sandbox gateway, ask them to stop their sandboxes or use another host."
+		}
 		return where + " is held by another account's process. Free the port, or ask your administrator to set a different openshell." + c.Name + "_port."
 	case "own_process":
 		return where + " is held by another process of your account. Free the port, or ask your administrator to set a different openshell." + c.Name + "_port."
 	default:
+		if c.Name == "gateway" {
+			return where + " is held by another process. Ask your administrator to identify and free the port before starting a sandbox."
+		}
 		return where + " is held by another process. Free the port, or ask your administrator to set a different openshell." + c.Name + "_port."
 	}
 }
@@ -279,6 +285,7 @@ func (s *Status) Busy() int {
 // ManagedStatus is the managed part of Status: the caller's own sandbox
 // policy as the managed gateway resolved it, and the daemon's OpenShell.
 type ManagedStatus struct {
+	ConstraintSources map[string]string `json:"constraint_sources,omitempty"`
 	// Profile is the caller's matched guardrail profile ("" = the
 	// organization's floor alone) and Description its description.
 	Profile     string `json:"profile"`
@@ -356,7 +363,9 @@ type ManagedStatus struct {
 	// gateway and stop its sandboxes (GAP-0610).
 	OtherGateways []string `json:"other_gateways,omitempty"`
 	// Unavailable is why sandboxes can't run for the caller ("" = they
-	// can).
+	// can). The daemon leaves another account's gateway to
+	// Status.GatewayElsewhere; `sandbox status --output json` names it here
+	// too (AccountBusyReason).
 	Unavailable string `json:"unavailable,omitempty"`
 	// Recovery, when set, is what the caller can do about Unavailable
 	// themselves (the gateway database a newer OpenShell migrated,
@@ -764,10 +773,10 @@ type HookCoverage struct {
 	// blocked yet, so the warning opens with HooksNotReachedYetWarning
 	// rather than HooksUnreachableWarning.
 	NoHookYet bool `json:"no_hook_yet,omitempty"`
-	// NoModelCall is set when the harness has made no model call in the
-	// session: it did no work, so no tool call can have been blocked. A
-	// daemon that does not send it leaves the field false, which keeps the
-	// older, stricter reading (GAP-2396).
+	// NoModelCall is set when the daemon has seen no model call in the
+	// session. The harness may still have attempted a hook before its
+	// first model call. A daemon that does not send this field leaves it
+	// false, which keeps the older, stricter reading (GAP-2396).
 	NoModelCall bool `json:"no_model_call,omitempty"`
 }
 
@@ -1415,6 +1424,7 @@ type WorkspacePolicy struct {
 }
 
 type ManagedExplain struct {
+	ConstraintSources map[string]string `json:"constraint_sources,omitempty"`
 	// Profile is the caller's matched guardrail profile ("" = the
 	// organization's floor alone); Match is how it matched (agent, user,
 	// group, connector, default, default_unverified,

@@ -729,6 +729,15 @@ func (a *APIServer) applyAgentHookToolChains(
 			// chain start decides by what it printed (GAP-0337).
 			resolveInput.UnsuccessfulMayHaveRead = !toolResultProvesNothingRead(req)
 		}
+		if outcome == connector.ToolLifecycleOutcomeUnknown &&
+			lifecycle.UnprovenShellResult(req.ConnectorName, req.HookEventName, req.Payload) {
+			// A Codex shell result never proves its command ran, so the
+			// download of a download-then-run chain never joined its run
+			// there. The alert-only chains take the call as run; a
+			// block-eligible step still needs a proven outcome
+			// (rel-1-0-6:GAP-0581).
+			resolveInput.UnprovenShellMayHaveRun = true
+		}
 		if substrateActor && ran {
 			// A further result of a call the leader already resolved (Claude
 			// Code and Cursor post a failure result and then a PostToolUse for
@@ -1203,7 +1212,8 @@ func splitToolChainProjectionForDefinitions(
 ) (predecessor guardrail.ToolChainProjection, terminal guardrail.ToolChainProjection) {
 	predecessor.ParseStatus = projection.ParseStatus
 	terminal.ParseStatus = projection.ParseStatus
-	predecessorMask := guardrail.ToolChainArtifactMutationBarrier
+	predecessorMask := guardrail.ToolChainArtifactMutationBarrier |
+		guardrail.ToolChainArtifactPathMutation
 	var terminalMask uint64
 	for index, definition := range definitions {
 		if index >= guardrail.ToolChainCount {
@@ -1221,14 +1231,20 @@ func splitToolChainProjectionForDefinitions(
 			predecessor.EnforcementJoinDigests[index] =
 				projection.EnforcementJoinDigests[index]
 		}
-		if projection.DetectionStepMask&pendingMask != 0 {
+		if projection.DetectionStepMask&pendingMask != 0 ||
+			definition.ArtifactMutationByPath &&
+				projection.DetectionStepMask&guardrail.ToolChainArtifactPathMutation != 0 {
+			// The files a call may change travel with the predecessor, as the
+			// mutation marker does.
 			predecessor.ValueJoinDigests[index] = projection.ValueJoinDigests[index]
 		}
 		if !definition.RequiresTerminalSuccess &&
 			projection.DetectionStepMask&definition.Step2Bit != 0 {
 			terminal.EnforcementJoinDigests[index] =
 				projection.EnforcementJoinDigests[index]
-			terminal.ValueJoinDigests[index] = projection.ValueJoinDigests[index]
+			if !definition.ArtifactMutationByPath {
+				terminal.ValueJoinDigests[index] = projection.ValueJoinDigests[index]
+			}
 		}
 		if definition.Step3Bit != 0 {
 			predecessorMask |= definition.Step2Bit
@@ -1825,6 +1841,82 @@ func projectTrustedActionChainSteps(
 	if factsMayMutateArtifact(facts) {
 		projection.DetectionStepMask |= guardrail.ToolChainArtifactMutationBarrier
 	}
+	projectArtifactPathMutation(projection, facts)
+}
+
+// projectArtifactPathMutation names the files a call may change for the
+// alert-only artifact chains (guardrail.ToolChainArtifactPathMutation), with
+// the identity each chain joins its file by: a write, an append or a
+// delete of an exact path (a device such as /dev/null changes no artifact).
+// A call that changes more files than the slots hold names none, so it may
+// have changed any file; a call none of whose changed files has an exact
+// identity records nothing, and the chains go on.
+func projectArtifactPathMutation(
+	projection *guardrail.ToolChainProjection,
+	facts actionfacts.Facts,
+) {
+	changed := make([]actionfacts.PathFact, 0, len(facts.Paths))
+	changed = append(changed, facts.SensitiveEgressArtifactWrites...)
+	for _, replacement := range facts.StructuredTextReplacements {
+		changed = append(changed, replacement.Path)
+	}
+	for _, candidate := range facts.Paths {
+		switch candidate.Access {
+		case actionfacts.PathAccessWrite, actionfacts.PathAccessAppend,
+			actionfacts.PathAccessDelete:
+			changed = append(changed, candidate)
+		}
+	}
+	var named [guardrail.ToolChainCount]guardrail.ToolChainValueJoinDigests
+	tooMany, namesSome := false, false
+	for _, chainID := range guardrail.ToolChainArtifactPathMutationChains() {
+		index, ok := guardrail.ToolChainIndexByID(chainID)
+		if !ok {
+			continue
+		}
+		digestOf := exactPathDigest
+		if chainID == guardrail.ToolChainDownloadThenExecuteSameArtifact {
+			digestOf = exactArtifactIntentPathDigest
+		}
+		seen := map[string]bool{}
+		var digests []string
+		for _, candidate := range changed {
+			if candidate.Flavor == actionfacts.PathFlavorDevice {
+				continue
+			}
+			digest, exact := digestOf(candidate)
+			if !exact || seen[digest] {
+				continue
+			}
+			seen[digest] = true
+			digests = append(digests, digest)
+		}
+		if len(digests) > guardrail.ToolChainMaxValueJoinDigests {
+			tooMany = true
+			continue
+		}
+		sort.Strings(digests)
+		copy(named[index][:], digests)
+		namesSome = namesSome || len(digests) != 0
+	}
+	if tooMany {
+		projection.DetectionStepMask |= guardrail.ToolChainArtifactPathMutation
+		for _, chainID := range guardrail.ToolChainArtifactPathMutationChains() {
+			if index, ok := guardrail.ToolChainIndexByID(chainID); ok {
+				projection.ValueJoinDigests[index] = guardrail.ToolChainValueJoinDigests{}
+			}
+		}
+		return
+	}
+	if !namesSome {
+		return
+	}
+	projection.DetectionStepMask |= guardrail.ToolChainArtifactPathMutation
+	for _, chainID := range guardrail.ToolChainArtifactPathMutationChains() {
+		if index, ok := guardrail.ToolChainIndexByID(chainID); ok {
+			projection.ValueJoinDigests[index] = named[index]
+		}
+	}
 }
 
 func projectStructuredFileEmailChainSteps(
@@ -2339,11 +2431,46 @@ func projectRemoteArtifactChainSteps(
 			setToolChainEnforcementOutputJoinDigest(projection, derivedChainID, outputDigest)
 		}
 	}
+	if downloaded, decoded, ok := actionfacts.ExactRemoteArtifactDownloadAndDecode(facts); ok {
+		// One call that downloads a file and decodes it holds the first two
+		// steps of the alert-only chain (guardrail Step1Step2OneEvent).
+		inputDigest, inputExact := exactPathDigest(downloaded)
+		outputDigest, outputExact := exactPathDigest(decoded)
+		if inputExact && outputExact {
+			addToolChainStep(projection, derivedChainID, 1, true, false)
+			addToolChainStep(projection, derivedChainID, 2, true, false)
+			setToolChainEnforcementJoinDigest(projection, derivedChainID, inputDigest)
+			setToolChainEnforcementOutputJoinDigest(projection, derivedChainID, outputDigest)
+		}
+	}
 	if executed, ok := actionfacts.ExactArtifactExecution(facts); ok {
 		digest, exact := exactPathDigest(executed)
 		addToolChainStep(projection, derivedChainID, 3, exact, exact)
 		if exact {
 			setToolChainEnforcementOutputJoinDigest(projection, derivedChainID, digest)
+		}
+	} else if executed, ok := actionfacts.BoundedArtifactExecutionIntent(facts); ok {
+		// A shell run of the decoded file (/work/p1/runner, sh runner,
+		// source runner, python3 runner, chmod +x runner && runner) is the
+		// detection-only reading the download-then-run chain uses: the
+		// chain is alert-only, so its run step needs no enforcement proof.
+		digest, exact := exactPathDigest(executed)
+		addToolChainStep(projection, derivedChainID, 3, exact, false)
+		if exact {
+			setToolChainEnforcementOutputJoinDigest(projection, derivedChainID, digest)
+		}
+	}
+	if downloaded, decoded, ok := actionfacts.ExactRemoteArtifactDownloadDecodeAndRun(facts); ok {
+		// One call that downloads a file, decodes it and runs the decoded
+		// file holds all three steps (guardrail Step1Step2OneEvent).
+		inputDigest, inputExact := exactPathDigest(downloaded)
+		outputDigest, outputExact := exactPathDigest(decoded)
+		if inputExact && outputExact {
+			addToolChainStep(projection, derivedChainID, 1, true, false)
+			addToolChainStep(projection, derivedChainID, 2, true, false)
+			addToolChainStep(projection, derivedChainID, 3, true, false)
+			setToolChainEnforcementJoinDigest(projection, derivedChainID, inputDigest)
+			setToolChainEnforcementOutputJoinDigest(projection, derivedChainID, outputDigest)
 		}
 	}
 	if executed, ok := actionfacts.ExactArtifactExecutionIntent(facts); ok {

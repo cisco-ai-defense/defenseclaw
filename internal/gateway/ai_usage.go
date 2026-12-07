@@ -21,6 +21,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -270,6 +271,18 @@ func ideInventoryEmptyReason(enabled bool, scope string) string {
 func (a *APIServer) handleAIUsageScan(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	// The scan takes no input, but a client may send one ("{}"). Read the
+	// bounded body: a connection closed with unread bytes is reset on
+	// Windows, and the client then loses the answer.
+	if _, err := io.Copy(io.Discard, r.Body); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, "cannot read request body", http.StatusBadRequest)
+		}
 		return
 	}
 	discovery, releaseDiscovery := a.leaseAIDiscovery()

@@ -762,6 +762,10 @@ func validateWebhookURLWith(rawURL string, lookup func(string) ([]net.IP, error)
 		if allowLocal && ip.IsLoopback() {
 			return nil
 		}
+		if ip.IsLoopback() {
+			return fmt.Errorf("IP %s is private/reserved (a loopback receiver needs DEFENSECLAW_WEBHOOK_ALLOW_LOCALHOST=1 "+
+				"in the gateway's environment and in every shell that runs defenseclaw)", ip)
+		}
 		return fmt.Errorf("IP %s is private/reserved", ip)
 	}
 	return nil

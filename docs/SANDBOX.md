@@ -2006,12 +2006,13 @@ blocks every tool call while the harness may still exit 0
 time since the sandbox last became ready) once, as a HIGH `hook_silence`
 finding and a `finding` activity entry with reason `hooks_unreachable`, when:
 
-- OpenShell refuses a hook's connection or request to the ingress port: the
-  sandbox's policy does not allow it. This is reported at once, also after
-  hooks that got through. A connection OpenShell closes because the policy
-  changed while it was open ("policy generation is stale"; every policy
-  reload does that) is no refusal and only counts as an attempt. A
-  transparent-mapping denial (`transparent_tcp_mapping_denied`) is a refusal
+- OpenShell refuses a connection to the ingress port or a POST to the
+  harness's hook endpoint. The daemon reports the refusal immediately,
+  including after hooks that got through. An HTTP refusal on another ingress
+  route describes only that route. A connection cut during a policy reload
+  ("policy generation is stale") updates the mapping checks. The daemon
+  needs to see a POST to the hook endpoint to count an unanswered attempt.
+  A transparent-mapping denial (`transparent_tcp_mapping_denied`) is a refusal
   only when neither a connection that gets through nor an authenticated
   request follows it within 15 seconds, and none at all within 45 seconds of
   the supervisor reporting a settings reload (`Settings poll: config change
@@ -2024,9 +2025,10 @@ finding and a `finding` activity entry with reason `hooks_unreachable`, when:
   as it opens, or a harness that quits leaves no request after it. A mapping
   that leaves the ingress port out (another daemon's ingress profile) is a
   refusal, and the warning says the mapping does not cover the port.
-- OpenShell lets a hook connect but no authenticated request (hook, OTLP or
-  notify) follows within 15 seconds: the ingress does not answer, or the
-  sandbox token did not reach the hook.
+- OpenShell saw a POST on the harness's hook endpoint and no hook
+  authenticated within 15 seconds. The ingress may be down, or the token
+  may be missing or rejected. Successful OTLP and notify requests serve
+  their own routes, so the hook POST still needs to authenticate.
 - The harness calls its model for `HookReachWindow` (30 seconds) without one
   hook request reaching DefenseClaw. Only the harness's own model calls
   count: a connection its binary makes under a provider rule
@@ -2049,14 +2051,14 @@ finding and a `finding` activity entry with reason `hooks_unreachable`, when:
 An authenticated hook clears the flag (`hooks_restored` on the feed). The
 sandbox's hook coverage carries `unreachable`, `unreachable_reason` and
 `ingress_refused`, which `sandbox status`, `sandbox list` ("unreachable!")
-and the "Sandbox hooks" check of `sandbox doctor` show. The run itself warns
-live (the daemon's line, or its own once neither a hook nor authenticated
-OTLP arrived in the session's first 45 seconds), ends the summary with
-"DefenseClaw hooks are not reaching
-the daemon; every tool call is being blocked … Run: defenseclaw sandbox
-doctor", and exits 69 when not one hook of the session got through (the
-harness's own non-zero status wins). `sandbox logs` does the same for a
-finished detached run with no hook since it started.
+and the "Sandbox hooks" check of `sandbox doctor` show. An interactive run
+displays the daemon's finding live. The exit summary considers the daemon's
+reachability state and compares the lifetime hook counters with the values
+at the start of that run. A session that waited at a trust or login prompt
+can end without hook traffic or a hook warning. When the run reports
+unreachable hooks at exit, it prints the warning with the doctor hint and
+exits 69 unless the harness already returned a nonzero status. `sandbox logs`
+does the same for a finished detached run with no hook since it started.
 
 A hook that does reach the ingress still fails closed when the answer is an
 error: a route or connector the binding does not allow (403), the rate limit
@@ -2862,7 +2864,7 @@ A standalone enterprise install (rpm, deb, pkg; Linux and macOS) runs sandboxes
 for standard users, with the policy chosen by the same identity rules as the
 guardrail profile. The user documentation is
 [Sandboxes on managed computers](https://cisco-ai-defense.github.io/defenseclaw/docs/enterprise/sandboxes/)
-(`docs-site/content/docs/enterprise/sandboxes.mdx`). This section is the
+(`docs-site/content/docs/enterprise/sandboxes/index.mdx`). This section is the
 contributor view.
 
 ### Processes and trust
@@ -3041,8 +3043,9 @@ name exposes only the `sandbox` tree (`internal/cli/launcher.go`).
 ### Privacy and telemetry
 
 A user sees only their own policy: the routes build every answer from the
-caller's match, refusals and the banner name only the caller's profile, another
-account on the sandbox ports is "another account" with no name or PID, and the
+caller's match. A one-account-at-a-time sandbox refusal names the account
+holding the slot so the caller can ask them to stop their sandboxes; other
+port conflicts omit another account's name and PID. The
 stores and daemon state are 0600 and 0700. Telemetry adds the managed stamps
 and records listed in [OPENSHELL_SANDBOX_EVENTS.md](OPENSHELL_SANDBOX_EVENTS.md)
 (`audit.SandboxManagedTelemetry`).

@@ -69,6 +69,9 @@ func (s *ClawShieldSecretsScanner) ScanContentSpans(content []byte) []SecretSpan
 			continue
 		}
 		for _, loc := range rule.pattern.FindAllStringIndex(text, -1) {
+			if rule.id == "CS-SEC-AWS-SECRET" && !csAWSSecretEndsAt(text, loc[1]) {
+				continue
+			}
 			start, end := loc[0], loc[1]
 			sp := SecretSpan{RuleID: rule.id, Start: start, End: end, Whole: csWholeFile[rule.id]}
 			switch {

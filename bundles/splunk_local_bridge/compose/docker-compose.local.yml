@@ -3,6 +3,8 @@ name: defenseclaw-splunk-local
 services:
   splunk:
     image: ${SPLUNK_IMAGE}
+    # Splunk publishes an amd64 image; ARM64 engines run it through emulation.
+    platform: linux/amd64
     env_file:
       - ${SPLUNK_ENV_FILE:-../env/.env.example}
     ports:

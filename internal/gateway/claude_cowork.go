@@ -424,6 +424,7 @@ func mergeToolInspectVerdicts(base, extra *ToolInspectVerdict) *ToolInspectVerdi
 	}
 	out := *base
 	out.Action = strongerGuardrailAction(base.Action, extra.Action)
+	out.profileMeetRawAction = strongerGuardrailAction(base.profileMeetRawAction, extra.profileMeetRawAction)
 	if guardrailSeverityRank(extra.Severity) > guardrailSeverityRank(base.Severity) {
 		out.Severity, out.Confidence = extra.Severity, extra.Confidence
 	}

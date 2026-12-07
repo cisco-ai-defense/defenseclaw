@@ -54,6 +54,7 @@ func analyze(input Input, twinCommand string, capture *redirectTargetCapture) Fa
 	facts := analyzeReading(input, twinCommand, capture)
 	if facts.credentialPaths != nil {
 		facts.credentialPaths.budget = input.CredentialWalkBudget
+		facts.credentialPaths.client = slices.Clone(input.ClientSearchCredentialReads)
 	}
 	return facts
 }
@@ -107,7 +108,7 @@ func analyzeReading(input Input, twinCommand string, capture *redirectTargetCapt
 		return facts
 	}
 
-	extracted := extractArgsForToolAt(input.Args, input.Tool, patchCallCWD(input))
+	extracted := extractInputArgsAt(input, patchCallCWD(input))
 	for _, issue := range extracted.issues {
 		base.addIssue(issue)
 	}
@@ -891,6 +892,7 @@ type posixShellInvocation struct {
 	commandIndex int
 	scriptIndex  int
 	noExec       bool
+	posixMode    bool
 	interactive  bool
 	recognized   bool
 	valid        bool
@@ -1227,6 +1229,7 @@ func finishBashInvocation(
 	startupFile bool,
 ) posixShellInvocation {
 	invocation.interactive = interactive
+	invocation.posixMode = posixMode
 	// Login shells also execute a logout file, for which Bash has no matching
 	// command-line disable. Interactive shells execute startup input unless an
 	// order-valid --norc proves it disabled; POSIX mode substitutes ENV instead.
@@ -1650,6 +1653,11 @@ type toolArgumentSemantics struct {
 	acceptsHTTPPayload bool
 	acceptsContent     bool
 	flow               toolFlow
+	// readsContent is set on a tool that returns the content of the files it
+	// searches (Grep, search_code): a content search is a read of every file
+	// it names, as Read is (rel-1-0-10:GAP-2408). A tool that only lists the
+	// names it matches (Glob, search_files) leaves it unset.
+	readsContent bool
 }
 
 // PathTool reports whether tool is a reviewed file-path tool: one whose typed
@@ -1713,10 +1721,13 @@ func lookupToolArgumentSemantics(tool string) (toolArgumentSemantics, bool) {
 		return pathToolSemantics(PathAccessList, OperationList), true
 	case "get_file_info":
 		return pathToolSemantics(PathAccessMetadata, OperationList), true
+	case "grep", "search_code":
+		semantics := pathToolSemantics(PathAccessRead, OperationSearch)
+		semantics.readsContent = true
+		return semantics, true
 	case "search",
 		"searchfiles", "search_files", "search-files",
 		"filesearch", "file_search", "file-search",
-		"grep", "search_code",
 		"glob", "globfiles", "glob_files", "glob-files":
 		return pathToolSemantics(PathAccessRead, OperationSearch), true
 	case "copyfile", "copy_file", "copy-file":
@@ -1972,6 +1983,9 @@ func addToolOperations(
 		}
 	} else if len(paths) > 0 {
 		addOperation(command, semantics.pathOperation)
+		if semantics.readsContent {
+			addOperation(command, OperationRead)
+		}
 	}
 	if hasURLs {
 		addOperation(command, semantics.networkOperation)

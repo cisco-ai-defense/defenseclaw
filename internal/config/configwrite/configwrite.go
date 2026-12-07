@@ -655,12 +655,13 @@ var restartKeys = []string{
 	"routing.enabled", "routing.classifier", "routing.models", "routing.signals", "routing.decisions", "plugin_dir",
 	"deployment_mode", "enterprise.profile", "enterprise.network", "enterprise.openshell", "enterprise.sandbox", "sandbox.backend", "sandbox.box", "enterprise.cowork_vm_sensor",
 	"environment", "tenant_id", "workspace_id", "discovery_source",
-	// Fleet keys that require a restart (MQTT connections, signing keys).
-	// Hot-reloadable fleet keys: auto_register, allow_key_over_http,
-	// trust_proxy_headers, verdict_cache_size.
+	// Fleet keys that require a restart (MQTT connections, signing keys,
+	// registration and verdict cache initialized at startup).
+	// Hot-reloadable Fleet keys: allow_key_over_http, trust_proxy_headers.
 	"fleet.mqtt_broker_url", "fleet.mqtt_require_tls",
 	"fleet.ota_key_env", "fleet.emergency_key_env", "fleet.device_key_env",
 	"fleet.mqtt_user_env", "fleet.mqtt_pass_env",
+	"fleet.auto_register", "fleet.verdict_cache_size",
 	"fleet.enabled",
 }
 

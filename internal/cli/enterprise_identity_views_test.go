@@ -67,7 +67,7 @@ func TestEnterpriseProfileExplainReadsTheManagedGateway(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	if asked != "/api/v1/guardrail/profiles/resolve?connector=codex&user=alice%40corp.example" {
+	if asked != "/api/v1/guardrail/profiles/resolve?connector=codex&fresh_groups=1&user=alice%40corp.example" {
 		t.Fatalf("asked the gateway for %q", asked)
 	}
 	if out.String() != "{\n  \"profile\": \"ml-team\",\n  \"match\": \"group\"\n}\n" {

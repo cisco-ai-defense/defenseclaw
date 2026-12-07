@@ -28,7 +28,7 @@ func shellCommandText(input Input) string {
 	if len(input.Argv) != 0 || len(input.Args) == 0 || !argsExecutionTool(input.Tool) {
 		return ""
 	}
-	extracted := extractArgsForTool(input.Args, input.Tool)
+	extracted := extractInputArgs(input)
 	if extracted.status != StatusComplete || len(extracted.issues) != 0 || len(extracted.argv) != 0 {
 		return ""
 	}

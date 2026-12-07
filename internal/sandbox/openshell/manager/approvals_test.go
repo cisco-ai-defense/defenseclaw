@@ -41,6 +41,35 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
+func TestAccessRefusalNamesConstraintLayer(t *testing.T) {
+	off := false
+	cfg := &config.Config{}
+	cfg.Sandbox.Admin.AllowUnblock = &off
+	cfg.Sandbox.Admin.UserApprovals = config.OpenShellUserApprovalsNone
+	cfg.Sandbox.Admin.EgressBlock = []string{"blocked.example"}
+	sources := map[string]string{"allow_unblock": "organization", "user_approvals": "organization",
+		"egress_block": "organization", "egress_block:blocked.example": "organization", "egress_block:profile-only.example": "profile"}
+	m := &Manager{opts: Options{Config: func() *config.Config { return cfg },
+		ConstraintSourcesForSandbox: func(string) map[string]string { return sources }}}
+	for _, tc := range []struct{ rule, host string }{
+		{"allow_unblock", "example.org"}, {"user_approvals", "example.org"}, {"egress_block", "blocked.example"},
+	} {
+		got := m.accessRefusal(nil, cfg.Sandbox.Admin, "", tc.rule, tc.host)
+		if !strings.Contains(got, "your organization's sandbox policy") || strings.Contains(got, "under your profile") {
+			t.Errorf("%s refusal attributed to wrong layer: %q", tc.rule, got)
+		}
+	}
+	got := m.accessRefusal(nil, cfg.Sandbox.Admin, "", "egress_block", "profile-only.example")
+	if strings.Contains(got, "your organization's sandbox policy") {
+		t.Fatalf("unrelated admin egress pattern claimed profile-only host: %q", got)
+	}
+	sources["allow_unblock"] = "profile"
+	got = m.accessRefusal(nil, cfg.Sandbox.Admin, "", "allow_unblock", "profile-only.example")
+	if strings.Contains(got, "under your organization's sandbox policy") {
+		t.Fatalf("profile-only unblock attributed to organization: %q", got)
+	}
+}
+
 var (
 	approve       = sandboxapi.ApprovalDecision{Decision: "approve"}
 	approveAlways = sandboxapi.ApprovalDecision{Decision: "approve", Always: true}

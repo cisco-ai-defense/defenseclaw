@@ -1254,6 +1254,10 @@ var recognizedLLMProviders = map[string]struct{}{
 	"lm_studio":     {},
 	"lmstudio":      {},
 	"local":         {},
+
+	// Explicit OpenAI-compatible endpoints use the gateway's OpenAI adapter.
+	"openai-compatible": {},
+	"custom-openai":     {},
 }
 
 // warnedPrefixes keeps one-shot-per-process warning state.
@@ -1281,7 +1285,7 @@ func maybeWarnUnknownProvider(prefix, componentPath, instanceName string) {
 	}
 	warnedPrefixes[key] = struct{}{}
 	log.Printf("WARNING: config: unknown LLM provider prefix %q for %s — "+
-		"expected one of openai/anthropic/azure/gemini/vertex_ai/bedrock/"+
+		"expected one of openai/openai-compatible/custom-openai/anthropic/azure/gemini/vertex_ai/bedrock/"+
 		"groq/mistral/cohere/ollama/vllm/deepseek/xai/fireworks_ai/"+
 		"perplexity/huggingface/replicate/openrouter/together_ai/cerebras/"+
 		"lm_studio/local. Gateway (Bifrost) and scanners (LiteLLM) may "+
@@ -1711,6 +1715,27 @@ type GatewayWatcherConfig struct {
 	MCP     GatewayWatcherMCPConfig    `mapstructure:"mcp"     yaml:"mcp"`
 }
 
+// DefaultCiscoAIDefenseEndpoint is the US inspection service origin.
+const DefaultCiscoAIDefenseEndpoint = "https://us.api.inspect.aidefense.security.cisco.com"
+
+// CiscoAIDefenseAPIV1Path is the prefix for inspection routes.
+const CiscoAIDefenseAPIV1Path = "/api/v1"
+
+// CiscoAIDefenseEndpointOrigin removes the optional API version suffix from
+// the configured endpoint. A reverse proxy's path prefix is retained.
+func CiscoAIDefenseEndpointOrigin(endpoint string) string {
+	return strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(endpoint), "/"), CiscoAIDefenseAPIV1Path)
+}
+
+// CiscoAIDefenseAPIBase returns the base expected by the scanner SDKs.
+// Keep in sync with cisco_ai_defense_api_base in the Python config.
+func CiscoAIDefenseAPIBase(endpoint string) string {
+	if origin := CiscoAIDefenseEndpointOrigin(endpoint); origin != "" {
+		return origin + CiscoAIDefenseAPIV1Path
+	}
+	return ""
+}
+
 type CiscoAIDefenseConfig struct {
 	Endpoint     string   `mapstructure:"endpoint"       yaml:"endpoint"`
 	APIKey       string   `mapstructure:"api_key"        yaml:"api_key"`
@@ -2075,6 +2100,11 @@ type GuardrailConfig struct {
 	// derived configuration ("" when it inherits). ProfileModeForConnector
 	// reads it. Unexported like profileConnectors.
 	profileMode string
+	// hermesProfileMode is the guardrail mode of the Hermes named profile a
+	// hook request came from, on the per-request copy WithHermesProfileMode
+	// returns ("" everywhere else). hermesProfileModeFor applies it below the
+	// identity profile and the cascade lock. Unexported like profileMode.
+	hermesProfileMode string
 	// profileCascade and profileName are the profile's own cascade scope and
 	// its name on a derived configuration (ResolveCascade).
 	profileCascade *CascadeScope
@@ -2240,6 +2270,9 @@ func (g *GuardrailConfig) NamesConnector(connector string) bool {
 func (g *GuardrailConfig) EffectiveMode(connector string) string {
 	if g == nil {
 		return "observe"
+	}
+	if mode, ok := g.hermesProfileModeFor(connector); ok {
+		return mode
 	}
 	if pc, ok := g.policyOverride(connector); ok {
 		if m := strings.TrimSpace(pc.Mode); m != "" {
@@ -2570,7 +2603,7 @@ func (j JudgeConfig) ValidateIntentScope() error {
 	case "", IntentScopeShadow, IntentScopeOff:
 		return nil
 	case IntentScopeAlert:
-		return fmt.Errorf("config: guardrail.judge.intent_scope: %q is not available in 1.0.10: the task-scope lane is shadow-only (rel-1-0-10:GAP-0341, GAP-0372, GAP-0363); use shadow or off", j.IntentScope)
+		return fmt.Errorf("config: guardrail.judge.intent_scope: %q is not available: the task-scope lane is shadow-only; use shadow or off", j.IntentScope)
 	}
 	return fmt.Errorf("config: guardrail.judge.intent_scope: unknown value %q (shadow or off)", j.IntentScope)
 }
@@ -3062,7 +3095,7 @@ func LoadRuntimeV8InspectionCandidateFromBytes(configFile string, raw []byte) (*
 // platform are supplied explicitly so cross-platform signing never inherits
 // the signer's environment or operating system defaults.
 func LoadRuntimeV8InspectionCandidateForLayout(configFile string, raw []byte, dataDir, goos string) (*Config, error) {
-	document, err := ParseV8YAML(configFile, raw)
+	document, err := ParseV8YAMLForPlatform(configFile, raw, goos)
 	if err != nil {
 		return nil, err
 	}
@@ -3269,6 +3302,15 @@ func loadConfigSourceCheckedWithLayout(
 	// signer and the enforcing gateway. Per-user model env and host hardware
 	// detection are not policy inputs for this profile.
 	deterministicDefaults := inspection || managedStandaloneSource(sourceBytes)
+	// An offline bundle for another OS resolves Secure Client for that OS,
+	// with none of the signer's pinned profile (ParseV8YAMLForPlatform).
+	profileTarget := ""
+	if inspection {
+		profileTarget = targetGOOS
+	}
+	secureClient := func(cfg *Config, pinnedDeploymentMode string) bool {
+		return resolvesToSecureClientOn(v8ProfileHostFor(profileTarget), cfg, pinnedDeploymentMode)
+	}
 	pinnedDeploymentMode := ""
 	if !inspection {
 		pinnedDeploymentMode = normalizeDeploymentMode(os.Getenv(managed.DeploymentModeEnv))
@@ -3304,7 +3346,7 @@ func loadConfigSourceCheckedWithLayout(
 	if split := splitProfileSubtrees(decodeBytes); split != nil {
 		// Secure Client and a source the direct decode refuses keep the
 		// whole-source viper read.
-		if read = split.load(&cfg) && !resolvesToSecureClient(&cfg, pinnedDeploymentMode); !read {
+		if read = split.load(&cfg) && !secureClient(&cfg, pinnedDeploymentMode); !read {
 			cfg = Config{}
 			viper.Reset()
 			viper.SetConfigFile(configFile)
@@ -3329,7 +3371,7 @@ func loadConfigSourceCheckedWithLayout(
 	// Viper lowercases keys in open maps. Preserve the source spelling of
 	// server-specific request fields, which can be case sensitive.
 	if viper.InConfig("guardrail.judge.extra_body") {
-		parsed, err := ParseV8YAML(configFile, sourceBytes)
+		parsed, err := ParseV8YAMLForPlatform(configFile, sourceBytes, profileTarget)
 		if err != nil {
 			return nil, err
 		}
@@ -3347,13 +3389,13 @@ func loadConfigSourceCheckedWithLayout(
 	}
 	foldV8ScannerKeys(&cfg)
 	cleanCustomPackPaths(&cfg)
-	if err := restoreRuntimeV8GuardrailConnectors(&cfg, configFile, sourceBytes); err != nil {
+	if err := restoreRuntimeV8GuardrailConnectors(&cfg, configFile, sourceBytes, profileTarget); err != nil {
 		return nil, err
 	}
 	if err := restoreSignaturePackDigests(&cfg, sourceBytes, configFile); err != nil {
 		return nil, err
 	}
-	if !resolvesToSecureClient(&cfg, pinnedDeploymentMode) {
+	if !secureClient(&cfg, pinnedDeploymentMode) {
 		restoreEmptyGuardrailProfiles(&cfg)
 	}
 	cfg.ConfigFilePath = configFile
@@ -3364,9 +3406,9 @@ func loadConfigSourceCheckedWithLayout(
 	cfg.legacyConnectorRouteSelectors = legacyConnectorRouteSelectorPaths(viper.Get("observability.destinations"))
 	// Move retired connector IDs to their replacement before any connector
 	// key is normalized or checked for duplicates.
-	migrateConnectorSelection(&cfg, resolvesToSecureClient(&cfg, pinnedDeploymentMode))
+	migrateConnectorSelection(&cfg, secureClient(&cfg, pinnedDeploymentMode))
 
-	if err := checkRuntimeConfigVersion(cfg.ConfigVersion, resolvesToSecureClient(&cfg, pinnedDeploymentMode)); err != nil {
+	if err := checkRuntimeConfigVersion(cfg.ConfigVersion, secureClient(&cfg, pinnedDeploymentMode)); err != nil {
 		return nil, err
 	}
 	cfg.DeploymentMode = normalizeDeploymentMode(cfg.DeploymentMode)
@@ -3501,6 +3543,12 @@ func loadConfigSourceCheckedWithLayout(
 		return nil, err
 	}
 	if err := cfg.ValidateOpenClawConnector(); err != nil {
+		if ReportConfigLoadError != nil {
+			ReportConfigLoadError(context.Background(), "connectors_invalid")
+		}
+		return nil, err
+	}
+	if err := cfg.ValidateHermesConnector(); err != nil {
 		if ReportConfigLoadError != nil {
 			ReportConfigLoadError(context.Background(), "connectors_invalid")
 		}
@@ -3800,9 +3848,10 @@ func restoreEmptyGuardrailProfiles(cfg *Config) {
 //   - llm_providers: header and alias map keys keep their case.
 //
 // The strict parse of those bytes is shared (ParseV8YAML), so a large source is
-// not parsed again for them (GAP-0264).
-func restoreRuntimeV8GuardrailConnectors(cfg *Config, configFile string, raw []byte) error {
-	document, err := ParseV8YAML(configFile, raw)
+// not parsed again for them (GAP-0264). profileTarget is the bundle target
+// platform of an offline inspection (ParseV8YAMLForPlatform), else empty.
+func restoreRuntimeV8GuardrailConnectors(cfg *Config, configFile string, raw []byte, profileTarget string) error {
+	document, err := ParseV8YAMLForPlatform(configFile, raw, profileTarget)
 	if err != nil {
 		return err
 	}
@@ -4216,7 +4265,7 @@ func setDefaultsForPlatform(dataDir, goos string, deterministic bool) {
 	viper.SetDefault("inspect_llm.timeout", 30)
 	viper.SetDefault("inspect_llm.max_retries", 3)
 
-	viper.SetDefault("cisco_ai_defense.endpoint", "https://us.api.inspect.aidefense.security.cisco.com")
+	viper.SetDefault("cisco_ai_defense.endpoint", DefaultCiscoAIDefenseEndpoint)
 	viper.SetDefault("cisco_ai_defense.api_key", "")
 	viper.SetDefault("cisco_ai_defense.api_key_env", "CISCO_AI_DEFENSE_API_KEY")
 	viper.SetDefault("cisco_ai_defense.timeout_ms", 3000)

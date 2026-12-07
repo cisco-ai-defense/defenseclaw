@@ -228,7 +228,12 @@ func rewriteTrustedPOSIXHomeTilde(source, activeHome string) (trustedPOSIXHomeRe
 				return trustedPOSIXHomeRewrite{}, false
 			}
 			out.WriteString(source[last:start])
-			out.WriteString(respelled.key + respelled.path)
+			word := respelled.key + respelled.path
+			if strings.Contains(respelled.key, "<") {
+				// "f=<$HOME/f": a bare < would open a redirect.
+				word = "'" + word + "'"
+			}
+			out.WriteString(word)
 			last = end
 			rewrite.tildeOperands[respelled.path] = "$HOME" + respelled.suffix
 			continue

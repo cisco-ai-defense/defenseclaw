@@ -273,5 +273,8 @@ func withOpenClawSetupOpts(opts connector.SetupOpts, cfg *config.Config) connect
 	opts.OpenClawPluginTokenGroup = strings.TrimSpace(cfg.Connectors.OpenClaw.PluginTokenGroup)
 	opts.OpenClawHooksMode = cfg.OpenClawHooksMode()
 	opts.OpenClawPromptGate = cfg.Connectors.OpenClaw.Hooks.PromptGate
+	// The Hermes named profiles ride along with the per-user connector
+	// options every setup and teardown of the sidecar builds here.
+	opts.HermesProfiles = cfg.HermesProfileNames()
 	return opts
 }

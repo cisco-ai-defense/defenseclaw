@@ -252,6 +252,10 @@ func installWindowsRuntimeOnlyManagedResult(
 			return InstallResult{}, err
 		}
 	}
+	// The row below runs as the account, which cannot replace a DefenseClaw
+	// Copilot file it can no longer read: LocalSystem removes such a file
+	// first, so the row writes it again (GAP-2436).
+	healWindowsCopilotVSCodeUserAccess(name, target.home, target.sid)
 	err = connector.WithUserHomeDir(target.home, func() error {
 		return windowsEnterpriseTargetImpersonation(target.sid, target.home, func() error {
 			verifiedHome, verifiedSID, verifyErr := validateWindowsEnterpriseHome(target.home, target.sid.String())

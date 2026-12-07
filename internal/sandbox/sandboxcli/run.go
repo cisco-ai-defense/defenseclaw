@@ -844,6 +844,16 @@ func (a *App) checkSandboxes(ctx context.Context, api API, ready bool, run sandb
 			a.noteManaged(st)
 		}
 	}
+	if !st.Available && st.Managed != nil {
+		switch st.ManagedOff() {
+		case sandboxapi.ManagedOffOrganization, sandboxapi.ManagedOffProfile, sandboxapi.ManagedOffUnavailable:
+			return nil, &DisabledError{Message: st.OffMessage(), Enabled: st.Enabled}
+		}
+	}
+	if st.DockerGroupMissing {
+		_, detail, fix := dockerGroupMissingRow(st.Managed != nil)
+		return nil, fmt.Errorf("sandboxes are unavailable: %s; %s", detail, fix.Summary)
+	}
 	if !ready && readiesAtRun(api, st) {
 		return st, nil
 	}
@@ -862,9 +872,6 @@ func (a *App) checkSandboxes(ctx context.Context, api API, ready bool, run sandb
 			return nil, &DisabledError{Message: st.OffMessage(), Enabled: st.Enabled}
 		}
 	}
-	if !st.Available && st.Managed != nil && st.PortConflict != nil {
-		return nil, errors.New(st.PortConflict.Message())
-	}
 	if !st.Available && st.Managed != nil && st.ManagedOff() == sandboxapi.ManagedOffElsewhere {
 		// Another account runs sandboxes on this computer now: the daemon's
 		// one-account-at-a-time text and who to contact (GAP-0461).
@@ -873,6 +880,9 @@ func (a *App) checkSandboxes(ctx context.Context, api API, ready bool, run sandb
 		}
 		return nil, errors.New(sandboxapi.DisplayText(firstNonEmpty(st.Reason, sandboxapi.AccountBusyMessage+".")) + " " +
 			"F" + strings.TrimPrefix(busyContact(st.Managed.RequestAccess), "f") + ".")
+	}
+	if !st.Available && st.Managed != nil && st.PortConflict != nil {
+		return nil, errors.New(st.PortConflict.Message())
 	}
 	if !st.Available {
 		reason := firstNonEmpty(st.Reason, "the daemon is not connected to an OpenShell gateway")

@@ -1,6 +1,6 @@
 ---
 title: Sandbox telemetry
-description: The v8 records DefenseClaw writes for OpenShell sandboxes — phase changes, egress decisions with bytes and duration, asks, policy changes, shadow AI and other findings, processes, integration health — and the attributes that tie them to one sandbox.
+description: Look up the v8 records DefenseClaw writes for OpenShell sandboxes, such as phase changes, egress decisions, asks and findings, and their shared attributes.
 keywords:
   - OpenShell sandbox telemetry
   - sandbox egress records
@@ -24,10 +24,10 @@ Every [OpenShell sandbox](/docs/sandboxes) writes records into the standard [obs
 | An ask, and your answer | `log.approval.requested`, `log.approval.resolved` | `compliance.activity` | A resolution says approved, denied, expired or cancelled, who decided (you, triage or policy) and the scope (this sandbox or always). |
 | A policy change: applied, a rule added or removed, an unblock or block | `log.policy.updated` | `compliance.activity` | Always written to local SQLite. Carries the OpenShell policy revision and the policy hash. |
 | A finding (`sandbox.<kind>`, see below) | `log.finding.observed` | `security.finding` | |
-| A process OpenShell launched or ended, an SSH session, a model call | `log.sandbox.process`, `log.sandbox.ssh`, `log.sandbox.inference` | `tool.activity`, `compliance.activity`, `model.io` | From OpenShell's own reports. Process and SSH records are paced per sandbox (a burst of 200, then 20 a second). An inference record names the provider, model, status and latency, never the content. |
+| A process OpenShell launched or ended, an SSH session, a model call | `log.sandbox.process`, `log.sandbox.ssh`, `log.sandbox.inference` | `tool.activity`, `compliance.activity`, `model.io` | From OpenShell's own reports. Process and SSH records are paced per sandbox. An inference record names the provider, model, status and latency, never the content. |
 | A process joined or left the [process tree](/docs/sandboxes/first-session) | `log.sandbox.process_tree` | `agent.lifecycle` | Only for a sandbox whose tree is on (`observe.process_tree`, or `sandbox run --process-tree`). Carries the parent and the ancestry. |
 | The integration's health | `log.subsystem.lifecycle`, `.ready`, `.degraded`, `.restored` | `platform.health` | Subsystem `openshell`. A transition is always written to local SQLite. |
-| An AI component found inside a sandbox | `ai_component.*` | `ai.discovery` | Carries `defenseclaw.sandbox.id` and `defenseclaw.sandbox.name`. See [AI discovery](/docs/ai-discovery#inside-openshell-sandboxes). |
+| An AI component found inside a sandbox | `ai_component.*` | `ai.discovery` | Carries `defenseclaw.sandbox.id` and `defenseclaw.sandbox.name`. See [AI discovery](/docs/ai-discovery/inventory#inside-openshell-sandboxes). |
 | A hook decision | `log.compat.hook_decision` | | Carries the sandbox id and name of the binding that authenticated the hook, so a verdict joins to its sandbox. |
 
 The audit actions behind them are `sandbox-lifecycle`, `sandbox-workspace`,
@@ -47,7 +47,7 @@ value is left out, never guessed.
 | --- | --- |
 | `defenseclaw.sandbox.name` | The sandbox's name. Required on every record except the integration's own health. |
 | `defenseclaw.sandbox.id` | OpenShell's id, once the gateway accepted the sandbox. |
-| `defenseclaw.sandbox.driver` | The compute driver: `docker` (the Linux default) or `vm` (MicroVM: every Mac, and a Linux host with KVM that chose it). |
+| `defenseclaw.sandbox.driver` | The compute driver: `docker` (the default on Linux and on a Mac) or `vm` (MicroVM, Preview: a Mac or a Linux host with KVM that chose it). |
 | `defenseclaw.sandbox.driver_reason` | Managed hosts: why the sandbox runs on its driver. `configured` (the organization set it), `kvm_available` (`driver: auto` and the user's KVM probe passed), or, when the Linux docker fallback replaced the MicroVM driver, the probe's reason: `kvm_missing`, `kvm_access`, `cpu_virtualization`, `vm_driver_missing` or `vm_prerequisite_missing`. See [The docker fallback](/docs/enterprise/sandboxes#the-docker-fallback). |
 | `defenseclaw.sandbox.profile`, `.pack` | The network profile and the policy pack. |
 | `defenseclaw.sandbox.workdir.mode` | `mount` or `copy`. |
@@ -92,8 +92,8 @@ The records the managed computer adds:
 | A network rule that nothing accounts for was removed, its sandbox stopped, or only reported | `log.sandbox.policy.foreign_rule` | The action is `remove`, `stop` or `alert`. |
 | The managed gateway decided a person's ask, unblock or block | `log.sandbox.ask.decided` | Says whether the decision was kept. Always written. |
 | A required agent was started on the host | `log.sandbox.host_run_refused` | Always written. |
-| This computer cannot provide a sandbox for a required agent | `log.sandbox.host_run_unavailable` | The reason is one of `os_unsupported`, `no_docker_group`, `no_docker_access`, `no_kvm`, `no_kvm_group`, `no_kvm_access`, `prerequisite_missing` and similar; the refusal asks the person to quote it, except while the organization's change of the sandbox setup is still being applied: that refusal says to try again in a few minutes and names no contact. An alert-only case has action `allow`. |
-| A sandbox run refused because another account is using the sandboxes of a single-account computer | `log.sandbox.host_run_unavailable` | The reason is `account_busy` and the action `refuse`. The record carries the refused person's own profile and subject key and names no other account. Repeated attempts are recorded at most once every 5 seconds. |
+| This computer cannot provide a sandbox for a required agent | `log.sandbox.host_run_unavailable` | The reason is one of `os_unsupported`, `no_docker_group`, `no_docker_access`, `no_kvm`, `no_kvm_group`, `no_kvm_access`, `prerequisite_missing` and similar; the refusal asks the person to quote it, except while the organization's change of the sandbox setup is still being applied: that refusal says to try again in a few minutes and names no contact. A daemon's unverified gateway-port conflict is recorded with reason `sandbox_port_busy` and no account name. A host hook with an unattributed listener remains a required sandbox refusal under every tier. An alert-only unavailable case has action `allow`. |
+| Another account holds the one-account sandbox slot | `log.sandbox.host_run_unavailable` | The reason is `account_busy`. Under `when_unavailable: refuse`, the action is `refuse`; under `alert`, the host run continues and the action is `allow`. When the gateway confirms the holder, the administrator record names the account and what to do in `defenseclaw.sandbox.slot.holder_account` and `defenseclaw.sandbox.slot.recovery`. An unconfirmed holder remains unnamed. A changed holder or reason gets a new administrator record; a user notice appears at most once per session. Daemon refusal reports are paced to at most one every five seconds. |
 | The managed policy refused a destination | `log.sandbox.access_refused` | Names the rule and `server.address`; the rule is the caller's own match only. Always written. |
 | A sandbox or an agent container DefenseClaw did not create | `log.sandbox.foreign_sandbox`, `log.sandbox.foreign_container` | A sandbox is stopped, deleted when it cannot stop, or reported; a container is only reported, with its image in `defenseclaw.sandbox.container.image`. Both carry the account's own profile match and the detected agent connector, including when the account has no registered sandbox. |
 | An OpenShell setting differs from `enterprise.sandbox.openshell` | `log.sandbox.settings_drift` | `defenseclaw.openshell.settings.field` names the key, never the value. Pauses the user's sandboxes. A changed root-owned `gateway.toml` render on its own (field `gateway_configuration`) is reported the same way but does not pause: sandboxes keep starting until the administrator repairs the file, and `defenseclaw sandbox status` and `doctor` show the drift. Always written. |
@@ -136,7 +136,7 @@ A finding's category is `sandbox.<kind>`:
 | `shadow_ai` | An AI API the sandbox reached or tried to reach that is neither its model provider nor its harness's vendor. At most once per provider and severity per session. | MEDIUM when reached, LOW when refused |
 | `hook_silence` | The harness of a user-tier sandbox worked without a hook request reaching DefenseClaw for `hooks.silence_after`. In `balanced` and `strict` the sandbox is stopped. | HIGH |
 | `hook_tamper` | A tool ran without a DefenseClaw verdict: a `PostToolUse` whose `PreToolUse` was denied or never arrived. | HIGH |
-| `large_upload` | A large upload to a host the sandbox had not contacted before. | MEDIUM when only reported, HIGH when the large-upload block cut it |
+| `large_upload` | A large upload to a host the sandbox had not contacted before. The block that cuts it is a Preview. | MEDIUM when only reported, HIGH when the large-upload block cut it |
 | `nested_repo` | A repository or a gitlink appeared inside a live-mounted project during a session. | HIGH, CRITICAL when the quarantine failed |
 | `ocsf_finding` | A finding OpenShell raised. Its repeats within 10 minutes of a session are one record. | as OpenShell reports |
 
@@ -159,44 +159,34 @@ says what to do.
 
 To work out what an agent did in a sandbox, from the records alone:
 
-1. On the machine, the same facts are one command each:
-   `defenseclaw sandbox status NAME` (counts, hook traffic, the last blocked
-   call), `defenseclaw sandbox activity --sandbox NAME` (the feed, in order),
-   `defenseclaw sandbox destinations NAME` (every host, what it is, how much
-   moved, which program connected), `defenseclaw sandbox ps NAME --tree` (the
-   processes, when the tree was on), `defenseclaw sandbox discover NAME` (what
-   the agent installed), and `defenseclaw alerts` for the findings.
-   Destinations and the last discovery stay after the sandbox stops;
-   `ps` says when the tree was last sampled. Deleting the sandbox removes them.
-2. `defenseclaw audit export --since 1h` writes the audit records, hook
-   decisions included, for the same window.
-3. In Grafana, set **Sandbox** on the [Sandboxes board](/docs/observability/grafana-dashboards#sandboxes-board).
-   To read the records in order, open Explore on Loki and filter on the sandbox
-   name, then on one family:
+1. On the machine, each fact is one command. Destinations and the last discovery stay after the sandbox stops; deleting the sandbox removes them.
+
+   | Command | Shows |
+   | --- | --- |
+   | `defenseclaw sandbox status NAME` | Counts, hook traffic, the last blocked call |
+   | `defenseclaw sandbox activity --sandbox NAME` | The feed, in order |
+   | `defenseclaw sandbox destinations NAME` | Every host, what it is, how much moved, which program connected |
+   | `defenseclaw sandbox ps NAME --tree` | The processes, when the tree was on, and when it was last sampled |
+   | `defenseclaw sandbox discover NAME` | What the agent installed |
+   | `defenseclaw alerts` | The findings |
+
+2. `defenseclaw audit export --since 1h` writes the audit records, hook decisions included, for the same window.
+3. In Grafana, set **Sandbox** on the [Sandboxes board](/docs/observability/grafana-dashboards#sandboxes-board). To read the records in order, open Explore on Loki and filter on the sandbox name, then on one family:
 
    ```text
    {service_name="defenseclaw"} | defenseclaw_sandbox_name="myapp-claude"
    {service_name="defenseclaw"} | defenseclaw_sandbox_name="myapp-claude" | defenseclaw_event_name="egress.blocked"
    ```
 
-   Another destination (Splunk, a file) holds the same records; filter on
-   `defenseclaw.sandbox.name` there. In Splunk, the audit action names the kind
-   of record. This search counts a two-hour session's records by action (the
-   search term `spl-ua` is that sandbox's name):
+   Another destination (Splunk, a file) holds the same records: filter on `defenseclaw.sandbox.name` there. In Splunk, the audit action names the kind of record. This search counts a two-hour session's records by action (the search term is that sandbox's name):
 
-   ![Splunk search index=defenseclaw_local spl-ua, then spath and stats count by action, over the last two hours: sandbox-egress 44, connector-hook 43, hook_decision 43, sandbox-process 40, ai_discovery 8, sandbox-activity 6 and sandbox-lifecycle 4](/images/splunk/sandbox-actions.png)
-4. Treat a program's name and arguments as the agent's own words. The tree
-   samples every 5 seconds, so a process shorter than that is missing from it;
-   a connection's program is what OpenShell reports, and its parents appear
-   only for a process the tree saw. The model provider's traffic does not go
-   through the egress proxy, so it has no byte counts, only OpenShell's
-   `log.sandbox.inference` records.
+   ![Splunk search over index=defenseclaw_local for one sandbox's name, then spath and stats count by action, over the last two hours: sandbox-egress, connector-hook, hook_decision, sandbox-process, ai_discovery, sandbox-activity and sandbox-lifecycle, each with its count](/images/splunk/sandbox-actions.png)
+
+4. Treat a program's name and arguments as the agent's own words. The tree samples every 5 seconds, so a process shorter than that is missing from it. A connection's program is what OpenShell reports, and its parents appear only for a process the tree saw. The model provider's traffic does not go through the egress proxy, so it has no byte counts, only OpenShell's `log.sandbox.inference` records.
 
 ## Metrics
 
-The labels below are the ones the local Prometheus shows. In OTLP they are
-`defenseclaw.connector.source`, `defenseclaw.metric.source` and
-`defenseclaw.metric.decision`.
+The labels below are the ones the local Prometheus shows. In OTLP they are `defenseclaw.connector.source`, `defenseclaw.metric.source` and `defenseclaw.metric.decision`.
 
 | Metric | Labels | Notes |
 | --- | --- | --- |
@@ -217,15 +207,19 @@ An [Agent Substrate actor](/docs/substrate) writes the same records as an OpenSh
 | `defenseclaw.sandbox.substrate.batch_id` | The batch an unattended actor belongs to |
 | `defenseclaw.sandbox.substrate.parent_uid` | The actor a fork was made from |
 | `k8s.cluster.name`, `k8s.namespace.name` | Resource attributes of the DefenseClaw component, from the chart. `host.name` is the pod, never the actor |
-| `defenseclaw.user.id_kind=oidc_subject` or `k8s_user` | The person is an OIDC subject, or a Kubernetes user the gateway verified (open-source clusters without OIDC). `defenseclaw.user.identity.source` is `oidc` for a person or `workload_oidc` for CI. `defenseclaw.user.principal.assurance` is `verified` only for a person or workload the gateway verified and bound to a live actor UID; anything the actor says about itself is `claimed` |
+| `defenseclaw.user.id_kind=oidc_subject` or `k8s_user` | The gateway verified an OIDC person or workload (`oidc_subject`) or a Kubernetes user through TokenReview (`k8s_user`). `defenseclaw.user.identity.source` is `oidc` for an OIDC person, `k8s_token_review` for a Kubernetes user, or `workload_oidc` for an OIDC workload. `defenseclaw.user.principal.assurance` is `verified` only for a person or workload the gateway verified and bound to a live actor UID; anything the actor says about itself is `claimed` |
 
-**Lifecycle.** `sandbox.lifecycle` records use the actor phases `resuming`, `ready` (Substrate's RUNNING), `suspending`, `suspended`, `crashed`, `deleting` and `reverting`, and these triggers: `attest` (a template was attested or refused), `policy_lag`, `resume_recheck`, `fork`, `drift` (a foreign change to the egress policy was reverted), `policy_conflict`, `idle_suspend` and `migrate`.
+**Lifecycle.** `sandbox.lifecycle` records use the actor phases `ready` (the actor resumed), `suspended`, `reverting` (the actor went back to a snapshot, or `defenseclaw substrate undo` put its folder back), `crashed`, `creating` (a fork: a new actor made from its parent's snapshot) and `deleted`, with the trigger `watch` (the controller saw the change), `fork`, `undo` or `delete`. Policy lag, policy conflicts, idle suspends and unattested templates are the metrics below, not lifecycle records.
 
 **Egress.** `egress.allowed` and `egress.blocked` from the callout add `defenseclaw.network.body_inspected` (the callout read the body of an MCP or listed-host POST) and `defenseclaw.network.body_over_cap` (the body was over the cap and was not read).
 
 **Secrets.** `log.secret.injected` records the secret name, the host, the actor (atespace, name and UID), the person the agent is registered to (`person`, issuer#subject, and `principal`) and the profile, never a value, a prefix or the placeholder. Substrate's egress swaps the value in after DefenseClaw's callout has allowed the request, so the callout writes the record, one per bound secret on every allowed request to a host the secret is bound to, in its log next to `log.egress.allowed`. `log.substrate.secret.changed` (Preview) is one record per change a person or an administrator makes to a Substrate secret: its name, the operation (`set`, `removed`, `binding_added`, `binding_approved`, `binding_denied`, `expired`), the bound host when there is one, and the outcome (`applied` or `failed`). It never carries the value. The gateway writes it to the audit store and your OTLP destinations.
 
-**Metrics.** None has an identity label. The gateway replicas record them and send them to your OTLP destinations with the other `defenseclaw.*` metrics. The controller and the callout have no telemetry runtime: they send their counts and records to the leader, and a gateway replica records each one once. The leader keeps what is waiting in memory, egress decisions apart from lifecycle records and counts so a burst of egress never pushes those out. Each holds up to 50,000 records or 16 MiB, and each text field is cut to 512 bytes. Records past that bound, or not yet handed on when the leader restarts, are lost, and the gateway logs how many. OTLP is their only way out: a Substrate pod has no Prometheus `/metrics` page, and its port 9464 (`gateway.ports.metrics`) serves only the liveness and readiness probes, so point Prometheus at your collector, not at the pods.
+**Metrics.** None has an identity label.
+
+- The gateway replicas record them and send them to your OTLP destinations with the other `defenseclaw.*` metrics. OTLP is their only way out: a Substrate pod has no Prometheus `/metrics` page, and its port 9464 (`gateway.ports.metrics`) serves only the liveness and readiness probes. Point Prometheus at your collector, not at the pods.
+- The controller and the callout have no telemetry runtime: they send their counts and records to the leader, and a gateway replica records each one once.
+- The leader keeps what is waiting in memory, egress decisions apart from lifecycle records and counts, so a burst of egress never pushes those out. Each holds up to 50,000 records or 16 MiB, and each text field is cut to 512 bytes. Records past that bound, or not yet handed on when the leader restarts, are lost, and the gateway logs how many.
 
 | Metric | Type | Recorded |
 | --- | --- | --- |
@@ -238,9 +232,14 @@ An [Agent Substrate actor](/docs/substrate) writes the same records as an OpenSh
 | `defenseclaw.substrate.idle_suspends` | counter | By the gateway, from the controller: actors suspended for being idle |
 | `defenseclaw.substrate.policy_conflicts` | counter | By the gateway, from the controller: actors entering `policy_conflict` |
 
-**Refused tokens.** A refused actor token (hook, model or relay call) or person token (the launcher on the admin listener) writes one gateway log line, `[substrate] <listener> listener refused a token: <reason> (client <class>, <n> since the last line)`, and one substrate audit row with `event: auth_refused`, `listener`, `reason`, `client` (`loopback`, `private`, `link_local`, `public` or `unknown`, never the address) and `count`, at most once a minute per listener and reason on each replica. The `count` says how many refusals the row stands for, so a flood of bad tokens cannot fill the audit store. No metric counts refused tokens in this release: count them from these rows. No line or row holds token bytes, a claim or the verifier's detail. Made or altered tokens (`malformed`, `algorithm`, `signature`, `issuer`, `audience` and similar) are `MEDIUM`; a missing, expired or stale token is `INFO`.
+**Refused tokens.** A refused actor token (hook, model or relay call) or person token (the launcher on the admin listener) writes, at most once a minute per listener, reason and client class (and route, on the actor listener) on each replica:
 
-The [Substrate agents board](/docs/observability/grafana-dashboards#substrate-agents-board) shows them, and the chart can install alert rules for availability, policy lag, conflicts and unattested templates. By default the rules on these metrics read every release's series, so they cover every DefenseClaw cluster that reports to that Prometheus. To scope them to one release, promote the `k8s.namespace.name` resource attribute where your metrics enter Prometheus (`otlp.promote_resource_attributes`, or the collector's `resource_to_telemetry_conversion`) and set the chart value `metrics.prometheusRule.namespaceLabel` to the label it becomes (`k8s_namespace_name`). Without the promotion that label is absent and the scoped rules never fire.
+- one gateway log line, `[substrate] <listener> listener refused a token: <reason> (client <class>, <n> since the last line)`;
+- one substrate audit row with `event: auth_refused`, `listener`, `reason`, `client` (`loopback`, `private`, `link_local`, `public` or `unknown`, never the address) and `count`. The `count` says how many refusals the row stands for, so a flood of bad tokens cannot fill the audit store.
+
+No metric counts refused tokens: count them from these rows. No line or row holds token bytes, a claim or the verifier's detail. Made or altered tokens (`malformed`, `algorithm`, `signature`, `issuer`, `audience` and similar) are `MEDIUM`; a missing, expired or stale token is `INFO`.
+
+**Dashboards and alerts.** The [Substrate agents board](/docs/observability/grafana-dashboards#substrate-agents-board) shows these metrics, and the chart can install alert rules for availability, policy lag, conflicts and unattested templates. By default the rules read every release's series. To scope them to one release, promote the `k8s.namespace.name` resource attribute where your metrics enter Prometheus (`otlp.promote_resource_attributes`, or the collector's `resource_to_telemetry_conversion`) and set the chart value `metrics.prometheusRule.namespaceLabel` to the label it becomes (`k8s_namespace_name`). Without the promotion that label is absent and the scoped rules never fire.
 
 ## What to trust
 
@@ -260,17 +259,10 @@ None of these sees what a program does in memory, or the contents of the files t
 
 ## What leaves the host
 
-- The command line of a process is content class: each destination's
-  [redaction profile](/docs/observability/redaction) decides whether it leaves
-  the host. Before that, DefenseClaw replaces the values of arguments that name
-  secrets and keeps at most 1,024 bytes.
-- Destinations, file names, finding targets and the program names in a record
-  come from the sandboxed agent. A value that does not fit its registered shape
-  is cut or left out; it never stops the record from being written.
-- The egress proxy never records URL paths or query strings. OpenShell's HTTP
-  events can add the path of a plain-HTTP request.
-- Local SQLite keeps every collected record; the mandatory ones marked above are
-  kept even when a route turns the bucket's collection off.
+- The command line of a process is content class: each destination's [redaction profile](/docs/observability/redaction) decides whether it leaves the host. Before that, DefenseClaw replaces the values of arguments that name secrets and keeps at most 1,024 bytes.
+- Destinations, file names, finding targets and the program names in a record come from the sandboxed agent. A value that does not fit its registered shape is cut or left out; it never stops the record from being written.
+- The egress proxy never records URL paths or query strings. OpenShell's HTTP events can add the path of a plain-HTTP request.
+- Local SQLite keeps every collected record; the mandatory ones marked above are kept even when a route turns the bucket's collection off.
 
 ## See also
 

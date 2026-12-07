@@ -117,7 +117,7 @@ It never runs helm. The next step is to commit the file and let ate-setup deploy
 	o.out.add(cmd)
 	f := cmd.Flags()
 	f.StringVar(&o.installFile, "install-file", "", "the SubstrateInstall document ate-setup reads")
-	f.StringVar(&o.namespace, "namespace", "defenseclaw", "the namespace DefenseClaw is installed in")
+	f.StringVar(&o.namespace, "namespace", substrateInstallNamespace, "the namespace DefenseClaw is installed in; when not given, a DefenseClaw callout the install file already names keeps its namespace")
 	f.IntVar(&o.calloutPort, "callout-port", 9443, "the port of the DefenseClaw callout Service")
 	f.StringVar(&o.issuer, "issuer", "", "this cluster's actor token issuer (each cluster needs its own); empty leaves it alone")
 	f.StringVar(&o.keysURL, "keys-url", (config.SubstrateConfig{}).EffectiveKeysURL(), "the key set the gateway verifies actor tokens with (substrate.identity.keys_url), checked with --issuer")
@@ -204,6 +204,16 @@ func runSubstrateSetup(cmd *cobra.Command, o *substrateSetupOptions) error {
 		return cliusage.WithExitCode(fmt.Errorf("the install file cannot be read: %w", err), 2)
 	}
 
+	// Without --namespace, a file that already sends egress to DefenseClaw's
+	// callout keeps that callout's namespace: running setup again after an
+	// upgrade neither refuses (another callout) nor moves the callout away
+	// from the chart that is installed.
+	var keptNamespace string
+	if !cmd.Flags().Changed("namespace") {
+		if ns, ok := setup.CalloutNamespace(existing); ok && ns != o.namespace {
+			o.namespace, keptNamespace = ns, ns
+		}
+	}
 	opts := setup.OverlayOptions{
 		Namespace:      o.namespace,
 		CalloutPort:    o.calloutPort,
@@ -232,6 +242,10 @@ func runSubstrateSetup(cmd *cobra.Command, o *substrateSetupOptions) error {
 	}
 
 	res := substrateSetupResult{InstallFile: o.installFile, Action: action, DryRun: o.dryRun, Changes: report.Changes, Notes: report.Notes}
+	if keptNamespace != "" {
+		res.Notes = append([]string{fmt.Sprintf("Kept namespace %s: the install file already sends egress to DefenseClaw's callout there. "+
+			"Give --namespace to use another.", keptNamespace)}, res.Notes...)
+	}
 	if res.Changes == nil {
 		res.Changes = []setup.Change{}
 	}

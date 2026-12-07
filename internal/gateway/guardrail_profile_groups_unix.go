@@ -147,22 +147,24 @@ var bareGroupsDirectorySilent = func(ctx context.Context) bool {
 // matchedGroupSource says whether the group of the account an assignment
 // matched by is a local group of this host or a directory group, for explain
 // (GAP-0356): a name with a domain is a directory group; a bare name matches
-// a DOMAIN\name group by its name part (directory) or a group named exactly
-// so, which is local when the local group database holds it. "" when the
-// local groups cannot be read.
+// a qualified group in the subject's verified own domain, or a group named
+// exactly so, which is local when the local group database holds it. ""
+// when the local groups cannot be read.
 func matchedGroupSource(_ *guardrailProfileSet, subject *profileSubject, group string) string {
 	group = strings.TrimSpace(group)
 	if strings.ContainsAny(group, `@\`) {
 		return "directory"
 	}
-	exact, tail := false, false
+	exact, ownDomain := false, false
 	if subject != nil {
+		domains := groupDomainsOf(subject)
 		for _, have := range subject.Groups {
 			have = strings.TrimSpace(have)
 			if useridentity.EqualFold(have, group) {
 				exact = true
-			} else if i := strings.LastIndexByte(have, '\\'); i >= 0 && useridentity.EqualFold(have[i+1:], group) {
-				tail = true
+			} else if domain, name, form := splitGroupName(have); form == groupNameQualified &&
+				useridentity.EqualFold(name, group) && domains.names(domain) {
+				ownDomain = true
 			}
 		}
 	}
@@ -177,7 +179,7 @@ func matchedGroupSource(_ *guardrailProfileSet, subject *profileSubject, group s
 	}
 	for name := range local {
 		if useridentity.EqualFold(name, group) {
-			if tail {
+			if ownDomain {
 				return "local and directory"
 			}
 			return "local"

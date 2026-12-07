@@ -1,7 +1,7 @@
 # Installation
 
 Installation is operator documentation and is maintained on the
-[DefenseClaw installation page](https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/install/).
+[DefenseClaw installation page](https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/quickstart/).
 Use the related published guides for
 [upgrades](https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/upgrade/)
 and

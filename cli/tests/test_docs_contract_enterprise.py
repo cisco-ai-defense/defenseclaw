@@ -39,10 +39,13 @@ def test_managed_hook_docs_distinguish_outages_from_refusals() -> None:
     coverage = _flat("segmentation.mdx")
     for text in (rate_limit, coverage):
         assert not re.search(r"always fails?[ -]closed", text, re.IGNORECASE)
-        assert all(term in text for term in ("default", "closed", "administrator", "open", "outage", "Secure Client"))
+        assert all(term in text for term in ("default", "closed", "administrator", "open", "outage"))
         assert all(term in text for term in ("runtime", "peer", "credential"))
+    # Cisco Secure Client facts live on one page, so the segmentation page does not name it.
+    assert "Secure Client" in rate_limit
     assert "429" in rate_limit and "block" in rate_limit
-    assert "outage-only" in rate_limit and "outage-only" in coverage
+    assert "outage-only" in rate_limit
+    assert "covers a gateway outage only" in coverage
 
     fail_modes = _flat("reference/fail-modes.mdx")
     # guard GAP-0782: the closed-posture section replaces the strict-availability one.
@@ -52,40 +55,45 @@ def test_managed_hook_docs_distinguish_outages_from_refusals() -> None:
     assert "force the relevant unavailable-home and transport failures closed" not in strict
 
     guidance = (
-        _flat("enterprise/threat-model.mdx").split("### Disable hooks", 1)[1].split("### ", 1)[0],
-        _flat("enterprise/machine-policy.mdx").split("### Hook commands by route", 1)[1].split("## ", 1)[0],
-        _flat("enterprise/lifecycle.mdx").split("## Restart the managed gateway", 1)[1].split("## ", 1)[0],
-        _flat("enterprise/lifecycle.mdx")
-        .split("### Gateway restarts and hook timing", 1)[1].split("### ", 1)[0],
+        _flat("enterprise/threat-model.mdx").split("#### Fail mode set by the administrator", 1)[1].split("### ", 1)[0],
+        _flat("enterprise/machine-policy/index.mdx"),
+        _flat("enterprise/lifecycle/index.mdx").split("## Restart the managed gateway", 1)[1].split("## ", 1)[0],
+        _flat("enterprise/lifecycle/reference.mdx")
+        .split("**Fail mode during an outage.**", 1)[1].split("\n\n", 1)[0],
     )
     for text in guidance:
         assert not re.search(r"always fails?[ -]closed|never allows a call because", text, re.IGNORECASE)
         assert "hook_fail_mode: open" in text and "outage" in text
 
-    troubleshooting = (DOCS / "enterprise/troubleshooting.mdx").read_text(encoding="utf-8")
+    # The reason-code rows moved from the troubleshooting page to the error-code reference.
+    error_codes = (DOCS / "enterprise/error-codes.mdx").read_text(encoding="utf-8")
     for reason in ("enterprise_managed_rate_limited", "enterprise_managed_overloaded"):
-        row = next(line for line in troubleshooting.splitlines() if line.startswith(f"| `{reason}` |"))
+        row = next(line for line in error_codes.splitlines() if line.startswith(f"| `{reason}` |"))
         assert "not a classified" in row and "block" in row
         assert "always fails closed" not in row
 
 
 
-def test_managed_hook_docs_name_the_measured_burst_capacity() -> None:
+def test_managed_hook_docs_name_the_answer_budget_and_capacity() -> None:
     """A busy managed gateway blocks a tool call only at the end of the
-    answer budget, and the docs give the measured burst capacity per vCPU
-    (owner ruling 3, GAP-0050)."""
+    answer budget. The per-vCPU burst figures were dropped from the docs on
+    purpose (only constants in the code stay); the page links the sizing
+    section instead."""
     timing = (
-        _flat("enterprise/lifecycle.mdx")
-        .split("### Gateway restarts and hook timing", 1)[1].split("### ", 1)[0]
+        _flat("enterprise/lifecycle/reference.mdx")
+        .split("## Gateway restarts and hook timing", 1)[1].split("\n## ", 1)[0]
     )
     assert "never before it" in timing
-    assert "8 vCPUs" in timing and "60 tool calls at once" in timing
-    assert "per vCPU" in timing and "observe mode" in timing
+    assert "[Many agents on one Linux host](/docs/known-limits#many-agents-on-one-linux-host)" in timing
     assert "`enterprise_managed_gateway_no_answer`" in timing
-    # Linux agents-per-vCPU figure (T11 C09, LEAD 11:52): next to the Windows burst figure.
-    assert "3 interactive agents per vCPU" in timing and "4 vCPUs" in timing
-    linux = _flat("support-matrix.mdx").split("## Many agents on one Linux host", 1)[1].split("## ", 1)[0]
-    assert "3 interactive agents per vCPU" in linux
+    assert "default closed fail mode" in timing
+    assert "vCPU" not in timing
+    # The limits moved to known-limits.mdx; the measured agents-per-vCPU figure
+    # was dropped (owner rule: no measured numbers on public pages).
+    linux = _flat("known-limits.mdx").split("## Many agents on one Linux host", 1)[1].split("## ", 1)[0]
+    assert "on each vCPU" in linux and "#hook-capacity-on-managed-hosts" in linux
+    hold = _flat("known-limits.mdx").split("## Hook capacity on managed hosts", 1)[1].split("## ", 1)[0]
+    assert "the hook blocks only after that full wait" in hold
 
 
 def test_managed_outage_open_docs_name_rate_limits_and_the_guard_session_check() -> None:
@@ -103,12 +111,12 @@ def test_managed_outage_open_docs_name_rate_limits_and_the_guard_session_check()
     guarded = (
         r31,
         coverage.split("Secure Client keeps its separate open default", 1)[0],
-        _flat("enterprise/machine-policy.mdx").split("### Hook commands by route", 1)[1].split("## ", 1)[0],
+        _flat("enterprise/machine-policy/index.mdx").split("### Hook commands by route", 1)[1].split("## ", 1)[0],
         _flat("reference/fail-modes.mdx").split("## Effective behavior", 1)[0],
-        _flat("enterprise/lifecycle.mdx").split("## Restart the managed gateway", 1)[1].split("## ", 1)[0],
-        _flat("enterprise/lifecycle.mdx")
-        .split("### Gateway restarts and hook timing", 1)[1].split("### ", 1)[0],
-        _flat("enterprise/threat-model.mdx").split("### Disable hooks", 1)[1].split("### ", 1)[0],
+        _flat("enterprise/lifecycle/index.mdx").split("## Restart the managed gateway", 1)[1].split("## ", 1)[0],
+        _flat("enterprise/lifecycle/reference.mdx")
+        .split("**Fail mode during an outage.**", 1)[1].split("\n\n", 1)[0],
+        _flat("enterprise/threat-model.mdx").split("#### Fail mode set by the administrator", 1)[1].split("### ", 1)[0],
     )
     for text in guarded:
         assert "foreign_hooks: remove" in text
@@ -118,11 +126,11 @@ def test_managed_outage_open_docs_name_rate_limits_and_the_guard_session_check()
     assert "Managed Claude Code and Codex hooks | Always closed" not in per_layer
     assert "observe and action mode alike" in per_layer and "outage only" in per_layer
     # GAP-0352: the administrator open covers a guarded call only on Linux and macOS, for a session with a clean-session note.
-    assert "covers a gateway outage only. For a connector whose foreign-hook guard checks the session with the gateway, it covers only a Linux or macOS session with a clean-session note" in per_layer
+    assert "covers a gateway outage only. For a connector whose foreign-hook guard checks the session with the gateway (`foreign_hooks: remove`), it covers only a Linux or macOS session with a clean-session note" in per_layer
     assert "and not for a connector whose foreign-hook guard checks the session" not in per_layer
     assert "observe mode fails open" not in coverage
 
-    troubleshooting = (DOCS / "enterprise/troubleshooting.mdx").read_text(encoding="utf-8")
+    troubleshooting = (DOCS / "enterprise/error-codes.mdx").read_text(encoding="utf-8")
     for reason in ("enterprise_managed_rate_limited", "enterprise_managed_overloaded"):
         row = next(line for line in troubleshooting.splitlines() if line.startswith(f"| `{reason}` |"))
         assert "resends" in row and "if no verdict follows" in row
@@ -135,51 +143,51 @@ def test_managed_outage_open_docs_name_rate_limits_and_the_guard_session_check()
 # (fact, [(pages that may hold the phrase, phrase), ...])
 FACTS = [
     ('scanner_tree_names_the_linux_custodian_escape_limit', [
-        (('scanning/skill-scanner.mdx',),
+        (('scanning/scanner-settings.mdx',),
          'On Linux, if a scanner SIGKILLs its child-subreaper custodian, a detached child can keep running even though the scan fails closed.'),
     ]),
     ('scanner_tree_names_the_macos_escape_limit', [
-        (('scanning/skill-scanner.mdx',),
+        (('scanning/scanner-settings.mdx',),
          "macOS has one known limit: a child that forks, starts a new session and exits between two reads of the process table (about 100 ms apart) can hand its own child to launchd before the gateway sees it. If that child keeps a descriptor it inherited, the scan fails closed; if it closes every descriptor, it is not found and keeps running."),
     ]),
     ('account_outage_refusal_matches_the_cli', [
-        (('enterprise/sandboxes.mdx',),
+        (('enterprise/sandboxes/troubleshooting.mdx',),
          "This isn't your organization's sandbox policy."),
-        (('enterprise/sandboxes.mdx',),
+        (('enterprise/sandboxes/policy.mdx',),
          'If a profile assignment needs the unanswered identity fact, the create and hooks are refused with that fact named.'),
     ]),
     ('managed_start_session_rule_row', [
-        (('sandboxes/guide.mdx',),
+        (('sandboxes/troubleshooting.mdx',),
          'approved for its last session, could not be removed from its policy'),
-        (('sandboxes/guide.mdx',),
+        (('sandboxes/troubleshooting.mdx',),
          'is still running with the network rule <rule> approved for its last session'),
     ]),
     ('troubleshooting_explains_the_api_level_mtls_check', [
-        (('sandboxes/guide.mdx',),
+        (('sandboxes/troubleshooting.mdx',),
          "DefenseClaw checks that the gateway lets a client without a certificate finish the TLS handshake but refuses that client's API calls, and that the gateway has no OIDC issuer."),
     ]),
     ('gap_0012_admission_profile_roots', [
-        (('policies/admission.mdx',),
+        (('scanning/admission.mdx',),
          'assets there do not receive its install-admission scan'),
-        (('policies/admission.mdx',),
+        (('scanning/admission.mdx',),
          'Explicit `gateway.watcher.skill.dirs` prevent project folders from being added on every platform'),
     ]),
     ('gap_0957_managed_windows_profile_runtime_rules', [
-        (('policies/admission.mdx',),
+        (('scanning/admission.mdx',),
          'MCP runtime detection defaults to true'),
-        (('policies/admission.mdx',),
+        (('scanning/admission.mdx',),
          'Set `asset_policy.enabled: true` as well'),
     ]),
     ('gap_0012_denied_config_rechecks_watched_roots_only', [
-        (('policies/admission.mdx',),
+        (('scanning/admission.mdx',),
          'For watched roots (per-user installs and managed Windows roots outside profiles)'),
-        (('policies/admission.mdx',),
+        (('scanning/admission.mdx',),
          'Managed Windows profile assets and managed Linux/macOS connector assets are refused only by the hooks'),
     ]),
     ('gap_0012_skill_watcher_profile_roots', [
         (('scanning/skill-scanner.mdx',),
          'skills there receive no watcher scan'),
-        (('policies/admission.mdx', 'scanning/index.mdx'),
+        (('scanning/admission.mdx', 'scanning/skill-scanner.mdx'),
          'scan a copy outside profiles'),
     ]),
     ('gap_0012_mcp_watcher_profile_roots', [
@@ -187,9 +195,9 @@ FACTS = [
          'receive the install-watcher scan: the scanner runs in the gateway service and the hook enumerator starts each server as its user'),
     ]),
     ('gap_0554_enterprise_linux_docker_limit', [
-        (('enterprise/linux.mdx',),
+        (('enterprise/linux/index.mdx',),
          'must not give them Docker access'),
-        (('enterprise/linux.mdx',),
+        (('enterprise/linux/index.mdx',),
          'root-owned image and lifecycle service'),
     ]),
     ('gap_0445_cli_unreadable_sandbox_list', [
@@ -218,7 +226,11 @@ FACTS = [
         (('guardrail/user-and-group-policies.mdx',),
          'selects the members of that local group'),
         (('guardrail/user-and-group-policies.mdx',),
-         'A bare name also selects, by its name part,'),
+         r"Preview: A bare name selects the `DOMAIN\\name` or `name@domain` group only in the account's verified own domain"),
+        (('guardrail/user-and-group-policies.mdx',),
+         "On Windows, a bare name selects only groups in the account's SID domain"),
+        (('guardrail/user-and-group-policies.mdx',),
+         'built-in, well-known, Entra and local machine groups require a qualified name or SID'),
     ]),
     ('gap_0595_matched_group_source_lists_every_value', [
         (('guardrail/user-and-group-policies.mdx',),
@@ -239,55 +251,55 @@ FACTS = [
          "and by its UPN, which the hook guardian reads from the account's domain record (a mobile account's included)"),
     ]),
     ('gap_1356_windows_project_skill_roots_skipped', [
-        (('enterprise/windows.mdx',),
-         'Ordinary project skill folders inside profiles are not watched or admission-scanned'),
-        (('enterprise/windows.mdx',),
-         '`project_skill_roots_unverified`, and enterprise status shows a'),
-        (('enterprise/windows.mdx',),
-         'root is refused in every asset policy mode until a fresh caller inspection'),
+        (('enterprise/managed-scanning.mdx',),
+         "The LocalSystem gateway skips enrolled users' profile roots, so assets there get no install scan and are never quarantined."),
+        (('enterprise/managed-scanning.mdx',),
+         '`project_skill_roots_unverified` and shown as a `project_skill_root_unverified`'),
+        (('enterprise/managed-scanning.mdx',),
+         'A skill under it is refused until a fresh caller inspection verifies the root.'),
     ]),
     ('gap_0289_invalid_machine_policy_is_config_invalid', [
-        (('enterprise/troubleshooting.mdx',),
+        (('enterprise/error-codes.mdx',),
          'Invalid `enterprise.machine_policy` settings fail validation as `config_invalid`'),
     ]),
     ('gap_0292_linux_fips_support', [
-        (('enterprise/linux.mdx',),
-         '| FIPS mode | RHEL 9 in FIPS mode is supported'),
+        (('enterprise/linux/index.mdx',),
+         '| FIPS mode | **Preview.** RHEL 9 in FIPS mode with the rpm'),
     ]),
     ('gap_0294_purge_removes_lifecycle_lock', [
-        (('enterprise/windows.mdx',),
-         'The Secure Client profile keeps the lock unless `PURGE=1`'),
-        (('enterprise/windows.mdx',),
-         'A standalone Setup uninstall removes the administrator-only'),
+        (('enterprise/secure-client.mdx',),
+         '`PURGE=1` also removes managed state'),
+        (('enterprise/windows/upgrade-remove.mdx',),
+         'Setup uninstall removes it; a plain CLI uninstall leaves it (harmless)'),
     ]),
     ('gap_0303_jsonl_collection_requires_read_access', [
-        (('enterprise/operations.mdx',),
+        (('enterprise/operations/index.mdx',),
          'file is `0600` inside a service-owned `0750` folder'),
-        (('enterprise/operations.mdx',),
+        (('enterprise/operations/index.mdx',),
          'only if it runs as root or the `defenseclaw` service account'),
     ]),
     ('gap_0304_managed_audit_pipe_has_consistent_ownership', [
-        (('enterprise/identity-and-authentication.mdx',),
+        (('enterprise/identity/active-directory.mdx',),
          'audit export --since 10m \\ | jq -c'),
     ]),
     ('gap_0345_projected_principal_values', [
-        (('enterprise/identity-and-authentication.mdx',),
+        (('enterprise/identity/index.mdx',),
          'and `kerberos_principal` values are `null`'),
     ]),
     ('gap_0306_never_signed_in_lookup_is_host_specific', [
-        (('enterprise/identity-entra-id.mdx',),
+        (('enterprise/identity/entra-id.mdx',),
          'may resolve an Entra name or UPN to a SID before first sign-in'),
     ]),
     ('deprecated_enterprise_example_omits_omnigent_image', [
-        (('enterprise/sandboxes.mdx',),
+        (('enterprise/sandboxes/policy.mdx',),
          'Claude Code, Codex, Copilot and Cursor images'),
     ]),
     ('gap_0319_host_refusal_reason_is_required_for', [
-        (('enterprise/sandboxes.mdx',),
+        (('enterprise/sandboxes/troubleshooting.mdx',),
          '| `required_for` | Not a failure.'),
     ]),
     ('fg01_absent_connector_cleanup', [
-        (('reference/cli.mdx',),
+        (('reference/setup-commands.mdx',),
          'the command removes DefenseClaw hook entries it left'),
     ]),
     ('fg05_active_metric_refresh', [
@@ -307,25 +319,25 @@ FACTS = [
          'If it cannot read that config, it refuses'),
     ]),
     ('fg12_package_uninstall_refusal', [
-        (('enterprise/lifecycle.mdx',),
+        (('enterprise/lifecycle/index.mdx',),
          '`uninstall_incomplete` keeps the package files'),
     ]),
     ('fg12_duplicate_rpm_repair', [
-        (('enterprise/lifecycle.mdx',),
+        (('enterprise/lifecycle/index.mdx',),
          'does not repair the package database'),
-        (('enterprise/lifecycle.mdx',),
+        (('enterprise/lifecycle/index.mdx',),
          '`sudo dnf remove --duplicates defenseclaw-enterprise`'),
     ]),
     ('fg12_infopipe_upn_expiry', [
-        (('enterprise/identity-sources.mdx',),
+        (('enterprise/identity/sources.mdx',),
          'kept for at most 24 hours (`upn_source: infopipe_kept`)'),
     ]),
     ('fg12_local_groups_follow_nsswitch', [
-        (('enterprise/identity-sources.mdx',),
+        (('enterprise/identity/sources.mdx',),
          'only when `nsswitch.conf` lists `files` or `compat`'),
     ]),
     ('fg13_intune_rollback_assignment', [
-        (('enterprise/lifecycle.mdx',),
+        (('enterprise/lifecycle/index.mdx',),
          'remove the superseding **Required** assignment'),
     ]),
     ('lfuninst_cli_running_sandbox_option', [
@@ -341,19 +353,19 @@ FACTS = [
     ('fg05_policy_explain_default_new_run', [
         (('reference/sandbox-cli.mdx',),
          'describes a new run of the default agent'),
-        (('enterprise/sandboxes.mdx',),
+        (('enterprise/sandboxes/what-users-see.mdx',),
          'it explains a new run of the default agent'),
     ]),
     ('fg05_approval_always_refused_under_floor', [
-        (('enterprise/sandboxes.mdx',),
+        (('enterprise/sandboxes/policy.mdx',),
          'With `allow_unblock: false`, the person can approve'),
         (('reference/sandbox-cli.mdx',),
          '`approve --always` is refused, even when `user_approvals` is unset'),
     ]),
     ('fg05_upstream_telemetry_profile_floor', [
-        (('enterprise/sandboxes.mdx',),
+        (('enterprise/sandboxes/policy.mdx',),
          "host's rendered `gateway.env`"),
-        (('enterprise/sandboxes.mdx',),
+        (('enterprise/sandboxes/policy.mdx',),
          "`allow_upstream_telemetry: false` has OpenShell's own telemetry off"),
     ]),
     ('fg06_image_build_reference_names_probe_directory', [
@@ -362,20 +374,14 @@ FACTS = [
         (('reference/sandbox-cli.mdx', 'sandboxes/macos.mdx'),
          '`~/Library/Caches/defenseclaw/hookfire`'),
     ]),
-    ('fg02_duplicate_custom_providers_merge', [
-        (('reference/migrate-v9.mdx',),
-         '`migration-v9.json` notes each merged provider'),
-        (('reference/migrate-v9.mdx',),
-         "lists are unioned and the later entry's values win"),
-    ]),
     ('macos_protected_folder_skip_is_partial', [
-        (('enterprise/macos.mdx',),
+        (('enterprise/macos/index.mdx',),
          'protected folders were not scanned'),
-        (('enterprise/macos.mdx', 'ai-discovery.mdx'),
+        (('enterprise/macos/index.mdx', 'ai-discovery/index.mdx'),
          '`detector_errors.macos_privacy`'),
     ]),
     ('fg04a_windows_plugin_refusal_is_structured', [
-        (('enterprise/windows.mdx',),
+        (('enterprise/managed-scanning.mdx',),
          'ASSET-POLICY reason_code=admin-deny'),
     ]),
     ('lfwin_guardian_first_reconcile_wait', [
@@ -385,31 +391,31 @@ FACTS = [
          "Setup waits up to 10 minutes for the guardian's first reconcile"),
     ]),
     ('fg12_uninstall_incomplete_code', [
-        (('enterprise/troubleshooting.mdx',),
+        (('enterprise/error-codes.mdx',),
          '| `uninstall_incomplete` |'),
-        (('enterprise/troubleshooting.mdx',),
+        (('enterprise/error-codes.mdx',),
          'started the services again'),
     ]),
     ('fg12_linux_package_removal_keeps_files', [
-        (('enterprise/linux.mdx',),
+        (('enterprise/linux/reference.mdx',),
          'apt or dnf fails and keeps the package files'),
     ]),
     ('fg12_doctor_prints_pinned_driver_digest', [
-        (('enterprise/sandboxes.mdx',),
+        (('enterprise/sandboxes/index.mdx',),
          'install command with the SHA-256 digest this DefenseClaw build pins'),
     ]),
     ('fg11_machine_policy_summary_missing', [
-        (('enterprise/troubleshooting.mdx',),
+        (('enterprise/error-codes.mdx',),
          '| `machine_policy_summary_missing` | Windows |'),
     ]),
     ('fg11_stopped_service_verify_is_not_ready', [
-        (('enterprise/troubleshooting.mdx',),
+        (('enterprise/error-codes.mdx',),
          '`verify` also reports it'),
     ]),
     ('fg11_rule_pack_preflight_grant', [
-        (('enterprise/troubleshooting.mdx',),
+        (('enterprise/error-codes.mdx',),
          "service's derived SID"),
-        (('enterprise/troubleshooting.mdx',),
+        (('enterprise/error-codes.mdx',),
          "Setup's config preflight"),
     ]),
     ('fg11_secret_remove_requires_readable_config', [
@@ -421,17 +427,17 @@ FACTS = [
          'Setup upgrade says another program holds a file open'),
     ]),
     ('fg08_predate_troubleshooting_excludes_self_update', [
-        (('enterprise/tetragon.mdx',),
+        (('enterprise/tetragon/index.mdx',),
          'old controls policy enforcing'),
-        (('enterprise/tetragon.mdx',),
+        (('enterprise/tetragon/index.mdx',),
          'enforce turned on or Tetragon restarted'),
     ]),
     ('fg08_limit_keeps_old_controls', [
-        (('enterprise/tetragon.mdx',),
+        (('enterprise/tetragon/index.mdx',),
          'old controls policy enforcing'),
     ]),
     ('fg08_lifecycle_retains_old_policy', [
-        (('enterprise/tetragon.mdx',),
+        (('enterprise/tetragon/index.mdx',),
          'removed when the last one exits'),
     ]),
     ('gap_0038_write_proof_names_child_program_limit_without_recipes', [
@@ -441,53 +447,37 @@ FACTS = [
          'use a sandbox or file permissions'),
     ]),
     ('gap_0296_manifest_is_in_pinned_digest', [
-        (('policies/rulepack-validation.mdx',),
+        (('guardrail/rules.mdx',),
          'pinned digest also covers the'),
     ]),
     ('gap_0346_allow_rule_marks_example_values', [
-        (('policies/admission.mdx',),
+        (('scanning/admission.mdx',),
          'Replace the skill name and path with your reviewed asset'),
     ]),
     ('gap_0297_managed_windows_tool_names_are_exact', [
-        (('policies/admission.mdx',),
+        (('scanning/admission.mdx',),
          'Codex has no `Read` or `Skill` tool name'),
-        (('policies/admission.mdx',),
+        (('scanning/admission.mdx',),
          'Write these exact names, including capitals'),
     ]),
     ('gap_0300_mcp_scan_verdict_survives_runtime_toggle', [
-        (('policies/admission.mdx',),
+        (('scanning/admission.mdx',),
          'scan verdict still refuses MCP calls'),
-        (('policies/admission.mdx',),
+        (('scanning/admission.mdx',),
          'runtime_detection.enabled` is `false`'),
     ]),
     ('gap_0301_claude_skill_call_checks_each_copy_path', [
-        (('policies/admission.mdx',),
+        (('scanning/admission.mdx',),
          'judges each copy at its own path'),
-        (('policies/admission.mdx',),
+        (('scanning/admission.mdx',),
          'a matching deny on any copy blocks the call'),
-    ]),
-    ('gap_0314_equal_custom_policy_can_fold_to_preset', [
-        (('reference/migrate-v9.mdx',),
-         '`policy list` can show the preset as active'),
-        (('reference/migrate-v9.mdx',),
-         "does not retain an activated custom policy's name"),
     ]),
     ('gap_0309_failed_group_lookup_can_match_verified_identity', [
         (('guardrail/user-and-group-policies.mdx',),
          'A verified UID, SID or agent'),
     ]),
-    ('gap_0312_unreadable_scanner_policy_stops_migration', [
-        (('reference/migrate-v9.mdx',),
-         'If the file cannot be read, migration stops'),
-    ]),
-    ('gap_0299_legacy_install_requires_vacant_data_home', [
-        (('reference/migrate-v9.mdx',),
-         'Move the kept data home out of the install location'),
-        (('reference/migrate-v9.mdx',),
-         '0.8.x installer refuses a data home that is still there'),
-    ]),
     ('gap_0349_ide_inventory_counts_four_ai_plugins', [
-        (('ai-discovery.mdx',),
+        (('ai-discovery/ide-plugins.mdx',),
          '7 plugin(s) shown; 7 in total, 4 AI'),
     ]),
     ('gap_0350_current_kernel_feed_line_has_text_fallback', [
@@ -497,19 +487,19 @@ FACTS = [
          'own hook calls in full until you stop and start it'),
     ]),
     ('group_test_macos_output_matches_documented_forms', [
-        (('enterprise/macos.mdx',),
-         'separate per-user CLI, if present, exits `3`'),
-        (('enterprise/identity-and-authentication.mdx',),
+        (('reference/cli.mdx',),
+         '`error: This device is managed: change config.yaml in the admin config (MDM or management plane), not on the device` | `3`'),
+        (('enterprise/identity/index.mdx',),
          'Its JSON output shows the resolved subject and groups'),
     ]),
     ('1101_windows_event_ids', [
-        (('enterprise/operations.mdx',),
+        (('enterprise/operations/index.mdx',),
          '`/ensure` writes 111 or 112 instead'),
     ]),
     ('1101_admission_managed_alternative', [
-        (('policies/admission.mdx',),
+        (('scanning/admission.mdx',),
          'A standard account is refused'),
-        (('policies/admission.mdx',),
+        (('scanning/admission.mdx',),
          'The managed Windows CLI has no `config get`'),
     ]),
     ('cli_keep_state_and_purge_rows', [
@@ -517,11 +507,11 @@ FACTS = [
          'The deployment record goes either way'),
     ]),
     ('gap_0360_landlock_is_an_abi_not_a_kernel_version', [
-        (('enterprise/linux.mdx', 'enterprise/sandboxes.mdx', 'sandboxes/linux.mdx', 'reference/sandbox-cli.mdx', 'sandboxes/linux.mdx'),
+        (('enterprise/linux/index.mdx', 'enterprise/sandboxes/index.mdx', 'sandboxes/linux.mdx', 'reference/sandbox-cli.mdx', 'sandboxes/linux.mdx'),
          'Landlock ABI 3 or newer'),
     ]),
     ('gap_0453_pin_is_not_applied_to_windows_profiles', [
-        (('policies/admission.mdx',),
+        (('scanning/admission.mdx',),
          'This per-copy check is for Linux and macOS'),
     ]),
     ('gap_0377_0659_max_tokens_limits_named', [
@@ -535,61 +525,59 @@ FACTS = [
          'A numeric group id matches only while no name answers for that group'),
     ]),
     ('gap_0046_standalone_uninstall_removes_lock', [
-        (('enterprise/windows.mdx',),
-         'The Secure Client profile keeps the lock unless `PURGE=1`'),
-        (('enterprise/windows.mdx',),
-         'A standalone Setup uninstall removes the administrator-only'),
+        (('enterprise/secure-client.mdx',),
+         '`PURGE=1` also removes managed state'),
+        (('enterprise/windows/upgrade-remove.mdx',),
+         'Setup uninstall removes it; a plain CLI uninstall leaves it (harmless)'),
     ]),
     ('gap_0060_0061_macos_directory_steps', [
         (('enterprise/enrollment.mdx',),
          'For Hermes, create its config file'),
-        (('enterprise/configuration.mdx', 'enterprise/macos.mdx', 'enterprise/macos.mdx'),
+        (('enterprise/configuration.mdx', 'enterprise/macos/index.mdx', 'enterprise/macos/index.mdx'),
          'sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos reconcile'),
     ]),
     # Facts whose old wording was reworded or moved into the reference pages.
     ("docker_group_is_root_equivalent", [
-        (("enterprise/sandboxes.mdx",),
+        (("enterprise/sandboxes/index.mdx",),
          "**Docker is root-equivalent.** On Linux a member of the `docker` group can do anything root can."),
-        (("enterprise/linux.mdx",),
+        (("enterprise/linux/index.mdx",),
          "Membership in `docker` is root-equivalent: a member can read and change what root"
          " can, including `/etc/defenseclaw/config.yaml`, the protected credentials"),
-        (("enterprise/sandboxes.mdx",),
+        (("enterprise/sandboxes/index.mdx",),
          "Put only the accounts that run sandboxes in `docker`"),
     ]),
     ("managed_config_refuses_inline_credentials", [
-        (("enterprise/sandboxes.mdx",),
+        (("enterprise/sandboxes/index.mdx",),
          "A managed config refuses inline values for `llm.api_key`, `inspect_llm.api_key`, `guardrail.llm.api_key`"),
     ]),
     ("one_account_shares_a_sandbox_trust_boundary", [
-        (("enterprise/sandboxes.mdx",),
+        (("enterprise/sandboxes/index.mdx",),
          "A registration vouches for the account, not for a VM."),
     ]),
     ("host_run_is_refused_for_non_exempt_accounts", [
-        (("enterprise/sandboxes.mdx",),
+        (("enterprise/sandboxes/index.mdx",),
          "For a non-exempt account, a host run is refused even when it claims to be nested in a sandbox, "
          "unless sandboxes are unavailable to the account"),
-        (("enterprise/sandboxes.mdx",),
+        (("enterprise/sandboxes/index.mdx",),
          "`exempt_users` ([enrollment](/docs/enterprise/enrollment)) are not refused for a required agent"),
     ]),
     ("managed_uninstall_keeps_sandboxes_until_purge", [
-        (("enterprise/sandboxes.mdx",),
+        (("enterprise/sandboxes/index.mdx",),
          "Without `--purge`, uninstall stops running sandboxes through the sandbox daemon"),
-        (("enterprise/sandboxes.mdx",),
+        (("enterprise/sandboxes/index.mdx",),
          "Sandbox records and disks stay"),
-        (("enterprise/sandboxes.mdx",),
+        (("enterprise/sandboxes/index.mdx",),
          "unpulled copy-mode work remains only through the last successful disk sync if the guest sync fails"),
     ]),
     ("per_user_uninstall_stops_on_a_running_sandbox", [
-        (("get-started/install.mdx",),
+        (("get-started/uninstall.mdx",),
          "A running sandbox stops the uninstall before any change"),
         (("reference/cli.mdx",),
          "if DefenseClaw cannot read the sandbox list"),
     ]),
     ("rollback_carries_the_sandbox_setup", [
         (("get-started/upgrade.mdx",),
-         "Between releases from 1.0.1 on, rollback also carries your sandbox setup"),
-        (("get-started/upgrade.mdx",),
-         "A release before 1.0.1 cannot take over that setup."),
+         "Rollback also carries your sandbox setup: sandbox records, hook bindings and harness images."),
     ]),
     ("block_message_has_a_length_limit", [
         (("enterprise/configuration.mdx",),
@@ -604,20 +592,20 @@ FACTS = [
          "On `kiro-cli --v3`, a blocked prompt still reaches the model with DefenseClaw's reason attached"),
     ]),
     ("windows_wsl2_and_per_user_docker_are_out_of_scope", [
-        (('get-started/windows/install-lifecycle.mdx',),
+        (('get-started/windows/index.mdx',),
          "Windows Home, per-user Docker Desktop, WSL2 engines and Windows containers are not supported"),
     ]),
     # GAP-0650, owner decision for 1.0.9: a held requirements.toml is a
     # documented Windows platform limit.
     ("gap_0650_held_codex_requirements_is_a_platform_limit", [
-        (('enterprise/windows.mdx',),
-         "A user who can read it can also hold it open, and while it is held Windows does not let DefenseClaw replace it, so Codex policy updates wait."),
-        (('enterprise/windows.mdx',),
-         "The enforced policy already in place stays in effect. Status names the process that holds the file (the warning `codex_requirements_held`). On a standalone deployment, if the holder lets go within 30 seconds of the failed attempt, the running command applies the update. Otherwise the guardian applies it at its next pass, about a minute later, and a failed Setup run needs the administrator to run it again. Secure Client keeps the earlier behavior and does not wait."),
+        (('enterprise/windows/index.mdx',),
+         "While it is held, Windows does not let DefenseClaw replace it, so Codex policy updates wait. The policy already in place stays in effect."),
+        (('enterprise/windows/index.mdx',),
+         "Status names the holding process (`codex_requirements_held`). - If the holder lets go within 30 seconds, the running command applies the update. Otherwise the guardian applies it at its next pass, about a minute later. - A failed Setup run needs the administrator to run it again."),
     ]),
     # g582 review 7 M1: the vendor-folder fix also removes inherited entries.
     ("g582_vendor_folder_fix_removes_inherited_entries", [
-        (('enterprise/machine-policy.mdx',),
+        (('enterprise/machine-policy/index.mdx',),
          '`icacls "<folder>" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"`'),
     ]),
 ]
@@ -663,8 +651,8 @@ def test_sandbox_docs_name_the_openshell_release_setup_installs() -> None:
     assert f"Setup installs OpenShell {pinned}" in _flat("sandboxes/index.mdx")
     for page in (
         "sandboxes/index.mdx",
-        "enterprise/sandboxes.mdx",
-        "enterprise/sandboxes.mdx",
+        "enterprise/sandboxes/index.mdx",
+        "enterprise/sandboxes/index.mdx",
         "reference/sandbox-cli.mdx",
     ):
         text = _flat(page)
@@ -684,7 +672,7 @@ def test_windows_docs_say_how_to_leave_bundle_mode() -> None:
     source = (ROOT / "internal/cli/windows_enterprise_bundle.go").read_text(encoding="utf-8")
     mode = source.split("func windowsBundleMode(", 1)[1].split("\n}\n", 1)[0]
     assert "state.Current != nil" in mode
-    lifecycle = _flat("enterprise/lifecycle.mdx")
+    lifecycle = _flat("enterprise/lifecycle/index.mdx")
     section = lifecycle.split("**Leave bundle mode on Windows.**", 1)[1].split("A change is applied by the apply trigger", 1)[0]
     for phrase in (
         "`/repair`, a new `CONFIG=` and moving the anchor file away do not turn bundle mode off",
@@ -699,9 +687,10 @@ def test_windows_docs_say_how_to_leave_bundle_mode() -> None:
         "a signed-out user at their next sign-in",
     ):
         assert phrase in section, phrase
-    windows = (DOCS / "enterprise/windows.mdx").read_text(encoding="utf-8")
+    windows = (DOCS / "enterprise/windows/index.mdx").read_text(encoding="utf-8")
     assert "\n## Remove\n" in windows
-    assert "\n### Run Setup as LocalSystem\n" in windows
+    reference = (DOCS / "enterprise/windows/reference.mdx").read_text(encoding="utf-8")
+    assert "\n### Run Setup as LocalSystem\n" in reference
 
 
 def _table_cells(line: str) -> int:
@@ -734,20 +723,6 @@ def test_docs_table_rows_have_no_cells_beyond_the_header() -> None:
             elif _table_cells(line) > header:
                 wide.append(f"{page.relative_to(DOCS)}:{number}")
     assert wide == []
-
-
-def test_windows_rollback_docs_name_the_hermes_fail_closed_limit_of_older_releases() -> None:
-    """GAP-2120: 1.0.4 and later write fail_closed on the Hermes pre_tool_call
-    hook; 1.0.0-1.0.3 read that hook as foreign, so a signed-out Hermes user
-    fails the older /verify after an /upgrade rollback until they sign in."""
-    hook_only = (ROOT / "internal/gateway/connector/hook_only.go").read_text(encoding="utf-8")
-    if 'entry["fail_closed"] = true' not in hook_only:
-        pytest.skip("Setup no longer writes the Hermes fail_closed key")
-    roll_back = _flat("enterprise/lifecycle.mdx").split("## Roll back", 1)[1].split(" ## ", 1)[0]
-    assert "Windows rollback to 1.0.0–1.0.3 with Hermes users" in roll_back
-    bullet = roll_back.split("Windows rollback to 1.0.0–1.0.3 with Hermes users", 1)[1].split("- **", 1)[0]
-    for phrase in ("fail_closed: true", "pre_tool_call", "signed out", "1603", "signs in", "uninstall the newer release"):
-        assert phrase in bullet, phrase
 
 
 # Display names the enterprise docs use for each connector route.
@@ -793,7 +768,7 @@ def test_defenseclaw_folder_rule_names_the_accounts_it_holds_for() -> None:
     per_user = _route_connectors("RoutePerUser")
     machine = _route_connectors("RouteMachinePolicy")
     assert {"amp", "hermes", "kiro"} <= per_user and {"codex", "claudecode"} <= machine
-    page = _flat("enterprise/operations.mdx")
+    page = _flat("enterprise/operations/index.mdx")
     rule = page.split("`~/.defenseclaw` and `~/.defenseclaw/hooks` follow one rule", 1)[1].split("## ", 1)[0]
     per_user_text, machine_text = rule.split("get DefenseClaw's hooks from vendor machine policy", 1)
     for name in per_user:

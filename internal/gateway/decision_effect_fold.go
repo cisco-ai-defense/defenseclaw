@@ -34,22 +34,113 @@ func joinEffectFindings(findings, effect []RuleFinding) []RuleFinding {
 		if d := decideFinding(f); decide.ShadowOnly(d) || foldsClassEffectIntoLegacy(f, findings) || decide.FoldsIntoLegacy(d, foldTargetsFor(f, findings)) {
 			continue
 		}
+		if index := credentialCopyEffectSlot(findings, f); index >= 0 {
+			legacy := findings[index]
+			merged := withFloorRaiseOnlyOf(f, legacy)
+			// Keep the released public description while the stronger copy
+			// proof decides the one rule's action.
+			merged.Title, merged.Evidence, merged.Tags = legacy.Title, legacy.Evidence, legacy.Tags
+			merged.LineNumber, merged.ToolCapabilityClass = legacy.LineNumber, legacy.ToolCapabilityClass
+			merged.Severity = legacy.Severity
+			merged.legacyCopySlot = true
+			if legacy.Confidence > merged.Confidence {
+				merged.Confidence = legacy.Confidence
+			}
+			findings[index] = merged
+			continue
+		}
+		if redundantCredentialReadAfterCopy(findings, f) {
+			continue
+		}
 		findings = append(findings, f)
 	}
 	return findings
+}
+
+// credentialCopyEffectSlot is the original catalog reading of the same
+// credential copy. Its legacy finding may be advisory while the copy proof
+// can alert or block, so folding the effect away loses the action. Keep the
+// stronger proof in that slot instead of emitting the same rule ID twice.
+func credentialCopyEffectSlot(findings []RuleFinding, effect RuleFinding) int {
+	for index, legacy := range findings {
+		if credentialCopyTakesLegacy(effect, legacy) {
+			return index
+		}
+	}
+	return -1
+}
+
+// The copy exclusion from folding and the replacement slot must have exactly
+// the same boundary. Otherwise an ineligible catalog reading leaves a second
+// effects finding of its rule beside it.
+func credentialCopyTakesLegacy(effect, legacy RuleFinding) bool {
+	if effect.RuleID != "PATH-GIT-CREDS" || effect.Proof.Source != decide.SourceEffects ||
+		effect.Proof.Kind != decide.KindRead || effect.Proof.Flow != decide.FlowCopied ||
+		findingEnforcementRank(effect) <= 1 || legacy.RuleID != effect.RuleID ||
+		legacy.profile != effect.profile || isEffectFinding(legacy) ||
+		legacy.floorRaiseOnly || legacy.directLocalReadGrade ||
+		findingEnforcementRank(legacy) >= findingEnforcementRank(effect) {
+		return false
+	}
+	_, effectGrade := verdictSeverity(effect)
+	_, legacyGrade := verdictSeverity(legacy)
+	return legacyGrade <= effectGrade
+}
+
+// Once a copy proof owns the catalog slot, another proof of the same file
+// class and target that is no stronger adds no action or rule identity.
+func redundantCredentialReadAfterCopy(findings []RuleFinding, effect RuleFinding) bool {
+	if effect.RuleID != "PATH-GIT-CREDS" || effect.Proof.Source != decide.SourceEffects ||
+		effect.Proof.Kind != decide.KindRead || effect.Proof.Set != decide.SetGitCredentials ||
+		(effect.Proof.Flow != decide.FlowCopied && effect.Proof.Flow != decide.FlowShown) {
+		return false
+	}
+	_, effectGrade := verdictSeverity(effect)
+	for _, prior := range findings {
+		if !prior.legacyCopySlot || prior.RuleID != effect.RuleID || prior.profile != effect.profile ||
+			prior.Proof.Kind != decide.KindRead || prior.Proof.Flow != decide.FlowCopied ||
+			prior.Proof.Set != effect.Proof.Set ||
+			prior.Proof.Certainty != decide.CertKnown || effect.Proof.Certainty != decide.CertKnown ||
+			!equivalentGitCopyTargets(prior.Proof.Target, effect.Proof.Target) ||
+			findingEnforcementRank(prior) < findingEnforcementRank(effect) {
+			continue
+		}
+		if _, priorGrade := verdictSeverity(prior); priorGrade >= effectGrade {
+			return true
+		}
+	}
+	return false
+}
+
+// The own-home copy and other-home Git credential read rows have the same
+// CRITICAL alert/block cell in all five deployment tiers. Both are copies of
+// the same rule class, so either can carry that class's one emitted ID.
+func equivalentGitCopyTargets(a, b decide.TargetClass) bool {
+	return (a == decide.TargetCredential || a == decide.TargetOtherHomeCredential) &&
+		(b == decide.TargetCredential || b == decide.TargetOtherHomeCredential)
 }
 
 // redundantFetchedScriptFinding keeps the one legacy fetch-to-shell alert
 // when it already enforces the same rule at least as strongly as the effects
 // proof. The added proof remains for spellings the legacy reader misses.
 func redundantFetchedScriptFinding(f RuleFinding, findings []RuleFinding) bool {
-	if f.proof.kind != findingProofEffect || !f.Proof.Advisory() ||
+	if f.proof.kind != findingProofEffect ||
 		(f.RuleID != "CMD-PIPE-CURL" && f.RuleID != "CMD-PIPE-WGET") {
+		return false
+	}
+	// An advisory proof is redundant beside an alert or a block of the rule;
+	// an enforcing one (strict) only beside a block.
+	need := 2
+	switch {
+	case f.Proof.Advisory():
+	case f.contributesToEnforcement():
+		need = 3
+	default:
 		return false
 	}
 	for _, prior := range findings {
 		if !strings.EqualFold(prior.RuleID, f.RuleID) || prior.profile != f.profile ||
-			isEffectFinding(prior) || prior.floorRaiseOnly || findingEnforcementRank(prior) < 2 {
+			isEffectFinding(prior) || prior.floorRaiseOnly || findingEnforcementRank(prior) < need {
 			continue
 		}
 		if decide.ParseSeverity(prior.Severity) >= decide.ParseSeverity(f.Severity) {
@@ -73,7 +164,8 @@ func isEffectFinding(f RuleFinding) bool {
 // effects proof keeps its provenance. A new floor reading and another
 // effects finding cannot stand in for 1.0.10 (GAP-1984).
 func foldsClassEffectIntoLegacy(f RuleFinding, other []RuleFinding) bool {
-	if f.proof.kind != findingProofEffect || !f.proof.authorizes(f.RuleID) || !f.Proof.IsZero() {
+	if !f.floorRaiseOnly || f.proof.kind != findingProofEffect ||
+		!f.proof.authorizes(f.RuleID) || !f.Proof.IsZero() {
 		return false
 	}
 	for _, g := range other {
@@ -112,8 +204,9 @@ func findingEnforcementRank(f RuleFinding) int {
 // -EncodedCommand body with control blanks, GAP-1199; an evaluated loop
 // header, GAP-1550; the nested decoded persistence finding of gap-1576
 // f11/f12), so f stands beside it (rel-1-0-10:GAP-1984). A 1.0.10 finding
-// that grades the set lower than f still takes f (its own 1.0.10 cell,
-// ruling A), and so does one that acts on its own.
+// that grades the set lower than f normally takes the legacy cell. The
+// PATH-SSH-DIR reading cannot carry the protected-key effect: its HIGH
+// directory grade must not lower the effect's CRITICAL key-write grade.
 //
 // Fold targets are the findings of 1.0.10's own readings. A finding of a
 // reading 1.0.10 did not have (floorRaiseOnly: the -EncodedCommand body
@@ -129,7 +222,11 @@ func foldTargetsFor(f RuleFinding, other []RuleFinding) []decide.Finding {
 		if isEffectFinding(g) || g.floorRaiseOnly {
 			continue
 		}
-		if _, gs := verdictSeverity(g); strong && gs >= sev && findingEnforcementRank(g) == 1 {
+		protectSSHKeyEffect := f.RuleID == "effect.protected_target_restricted" && g.RuleID == "PATH-SSH-DIR"
+		// A credential copy can block where the same file's catalog reading
+		// only alerts. A read shown on stdout has a different decision row.
+		protectCredentialCopyEffect := credentialCopyTakesLegacy(f, g)
+		if _, gs := verdictSeverity(g); (gs < sev && protectSSHKeyEffect) || protectCredentialCopyEffect || strong && gs >= sev && findingEnforcementRank(g) == 1 {
 			continue
 		}
 		out = append(out, decideFinding(g))
@@ -218,6 +315,12 @@ func withoutEffectsFoldedInto(findings, other []RuleFinding) []RuleFinding {
 	}
 	kept := findings[:0:0]
 	for _, f := range findings {
+		// This effects proof already took a catalog reading's rule slot. A
+		// later weaker reading cannot fold it away without lowering the copy.
+		if f.legacyCopySlot {
+			kept = append(kept, f)
+			continue
+		}
 		if isEffectFinding(f) && (foldsClassEffectIntoLegacy(f, other) || decide.FoldsIntoLegacy(decideFinding(f), foldTargetsFor(f, other))) {
 			continue
 		}
@@ -248,6 +351,9 @@ func readingRuleSlot(findings []RuleFinding, ruleID string) (index int, held boo
 	for i, f := range findings {
 		if f.RuleID != ruleID {
 			continue
+		}
+		if f.legacyCopySlot {
+			return -1, true
 		}
 		if !isEffectFinding(f) {
 			return -1, true

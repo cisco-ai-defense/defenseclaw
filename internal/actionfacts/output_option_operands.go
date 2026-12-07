@@ -285,6 +285,13 @@ func classifyXxdOperands(out *parseOutput, command *CommandFact) {
 	if len(positionals) > 1 && positionals[1] != "-" {
 		addOperation(command, OperationWrite)
 		appendCommandPath(out, command, PathAccessWrite, positionals[1])
+		if ok && len(positionals) == 2 && positionals[0] != "-" && xxdRevert(command.Argv[1:]) {
+			// xxd -r turns a hex dump back into the bytes it shows: a decode
+			// of one file into another.
+			addOperation(command, OperationDecode)
+			appendFileToProcessFlow(out, command.ID)
+			appendProcessToFileFlow(out, command.ID)
+		}
 	}
 	if len(positionals) > 2 {
 		// xxd refuses more than two operands; if an option value was
@@ -296,6 +303,21 @@ func classifyXxdOperands(out *parseOutput, command *CommandFact) {
 			appendCommandPath(out, command, PathAccessWrite, last)
 		}
 	}
+}
+
+// xxdRevert reports xxd's -r (-revert) among the option words before the
+// operands, alone or with -p (-rp, -pr).
+func xxdRevert(args []string) bool {
+	for _, word := range args {
+		if word == "--" || !strings.HasPrefix(word, "-") || word == "-" {
+			return false
+		}
+		switch word {
+		case "-r", "-revert", "-rp", "-pr":
+			return true
+		}
+	}
+	return false
 }
 
 // xxdLongRest maps an xxd value option letter to the rest of its long

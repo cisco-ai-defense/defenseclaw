@@ -154,6 +154,10 @@ type SandboxIngressConfig struct {
 	// OnHookDecision observes every hook verdict reached for a sandbox
 	// binding. It must not block.
 	OnHookDecision func(SandboxHookDecision)
+	// OnModelAPIError is told of a model API that rejected a sandbox's key
+	// (HTTP 401), as the harness's own telemetry reports it
+	// (sandboxModelAPIErrorTap). It must not block.
+	OnModelAPIError func(SandboxHookDecision)
 	// OnListening is told once RunSandboxIngress holds its socket: until
 	// then another program may be the one listening on the ingress port.
 	OnListening func()
@@ -278,6 +282,8 @@ type sandboxIngressState struct {
 	onRequest       func(sandboxauth.Binding, sandboxauth.Route)
 	admitBoxBinding func(sandboxauth.Binding) bool
 	onHookDecision  func(SandboxHookDecision)
+	// onModelAPIError is SandboxIngressConfig.OnModelAPIError.
+	onModelAPIError func(SandboxHookDecision)
 	onListening     func()
 	onHookFailure   func(SandboxHookFailure)
 	// egressUnblock is the manager's unblock lookup
@@ -344,6 +350,7 @@ func (a *APIServer) SetSandboxIngress(cfg SandboxIngressConfig) error {
 		onRequest:       cfg.OnRequest,
 		admitBoxBinding: cfg.AdmitBoxBinding,
 		onHookDecision:  cfg.OnHookDecision,
+		onModelAPIError: cfg.OnModelAPIError,
 		onListening:     cfg.OnListening,
 		onHookFailure:   cfg.OnHookFailure,
 		egressUnblock:   cfg.EgressUnblock,
@@ -638,6 +645,7 @@ func (a *APIServer) newSandboxIngressHandler(st *sandboxIngressState) http.Handl
 	// A harness's telemetry and notify bodies can carry the prompt: mask
 	// capturable credentials before anything relays or stores them.
 	h = a.sandboxVaultMaskMiddleware(st, h)
+	h = sandboxModelAPIErrorTap(st, h)
 	h = st.idem.middleware(h)
 	h = apiBodyLimitMiddleware(h, apiRequestBodyMaxBytes, st.otlpMaxBytes)
 	h = a.apiCSRFProtect(h)

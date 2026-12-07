@@ -41,8 +41,11 @@ type Stmt struct {
 	Cmds []*Cmd
 	Op   Op
 	// Cond is true when the statement runs only on some execution paths.
-	Cond       bool
-	Background bool
+	Cond bool
+	// ControlCond excludes the conservative Cond added to every command
+	// substitution body. It records actual shell control flow.
+	ControlCond bool
+	Background  bool
 	// Link is OpAnd / OpOr when this statement runs only on the success /
 	// failure of the statement before it (the right side of `a && b`, `a || b`).
 	// The walker uses it to know a cd's outcome (round 8 F); OpNone otherwise.
@@ -59,6 +62,12 @@ type Stmt struct {
 	// the state an exec / exit in the body left (GAP-0218 review round 3).
 	ExecMark bool
 	ExecFrom *Stmt
+	// LoopCopy marks the per-item reading of a for loop: one Cmd whose Sub
+	// holds the body once per item with the variable bound. The plain reading
+	// of the loop (the variable unknown, the body once) follows it as usual;
+	// the walker reads the copy beside it, from its own allowance and on a
+	// copy of its state (walker.loopCopies), so the copy can only add effects.
+	LoopCopy bool
 	Span     [2]int
 }
 
@@ -206,6 +215,11 @@ type Assign struct {
 	// Unbind marks a name a for-loop rebinds: the walker drops it so later
 	// commands do not read a stale static value (review N3).
 	Unbind bool
+	// Split marks a for-loop item bound per iteration (posixWalker.loopItems)
+	// whose value the shell splits into fields and expands as a pathname: a
+	// value that is empty, holds a blank or is a pattern is not one known word,
+	// so the variable is unknown for that iteration.
+	Split bool
 	// NoValue marks a declaration that names the variable without giving it a
 	// value (`export X`, `declare +x X`): only its attributes change.
 	NoValue bool

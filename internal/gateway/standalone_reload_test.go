@@ -294,6 +294,13 @@ func TestStandaloneConfigManagerRestoredConfigClearsRejection(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				// Boot binds the effective managed plan, including its metric
+				// temporality default, before a restored file is compared.
+				if err := applySidecarObservabilityV8ManagedDestination(
+					source.compiledV8, sidecarObservabilityV8ManagedOptionsFromConfig(applied, good),
+				); err != nil {
+					t.Fatal(err)
+				}
 				mgr.current.Store(cloneConfig(applied))
 				mgr.bindInitialObservabilityV8Plan(source.compiledV8.Plan)
 				mgr.appliedRaw = good

@@ -573,6 +573,22 @@ func TestDoctorMicroVMUpgradeFixSavesWorkBeforeLegacyStop(t *testing.T) {
 	}
 }
 
+// A Mac on the docker driver says so on the Platform row; the MicroVM wording
+// is the vm driver's alone (microvm_test.go TestDoctorOnAMacRunningMicroVMs).
+func TestDoctorPlatformOnADockerMacNamesTheDockerDriver(t *testing.T) {
+	f := newDoctorFixture(t)
+	f.doctor.GOOS, f.doctor.GOARCH, f.doctor.Gateway.GOOS = "darwin", "arm64", "darwin"
+	r := f.run()
+	c := r.Get(openshell.CheckIDPlatform)
+	if c == nil || c.Status != openshell.StatusPass ||
+		c.Detail != "darwin/arm64: macOS sandboxes run with the docker driver (in Docker's Linux VM)" {
+		t.Fatalf("Platform on a docker-driver Mac = %+v", c)
+	}
+	if strings.Contains(c.Detail, "MicroVM") {
+		t.Fatalf("Platform names the MicroVM driver on a docker-driver Mac: %q", c.Detail)
+	}
+}
+
 func TestDoctorPlatforms(t *testing.T) {
 	for _, tc := range []struct {
 		goos, goarch string
@@ -583,7 +599,7 @@ func TestDoctorPlatforms(t *testing.T) {
 		{"freebsd", "amd64", openshell.StatusFail, true},
 		{"linux", "386", openshell.StatusFail, false},
 		{"darwin", "amd64", openshell.StatusFail, false},
-		{"darwin", "arm64", openshell.StatusWarn, false},
+		{"darwin", "arm64", openshell.StatusPass, false}, // the default docker driver: healthy, no MicroVM warning
 	} {
 		t.Run(tc.goos+"/"+tc.goarch, func(t *testing.T) {
 			f := newDoctorFixture(t)

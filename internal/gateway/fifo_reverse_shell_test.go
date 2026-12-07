@@ -62,6 +62,7 @@ func fifoReverseShellTrustedFinding(command string) *RuleFinding {
 		input,
 		facts,
 		true,
+		false,
 	)
 	findings = applyTrustedActionProofBoundary(findings, true)
 	return findingWithID(findings, "CMD-REVSHELL-NC")

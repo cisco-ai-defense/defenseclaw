@@ -747,7 +747,16 @@ func withProvenScopeFindings(
 			finding.Severity = "CRITICAL"
 		}
 	}
-	for _, rule := range provenScopeRules {
+	for _, rule := range allProvenScopeRules {
+		if request.Input.WindowsPowerShellShell && rule.ruleID == "credential.windows_attack_tool_run" {
+			// A simple-command child can be cut from PowerShell data by a
+			// POSIX projection. Judge that child only when the whole trusted
+			// shell call itself proves a listed program execution.
+			if request.simpleCommandPass && request.parentPatch != nil &&
+				actionfacts.WindowsAttackToolPowerShellDataOnly(*request.parentPatch) {
+				continue
+			}
+		}
 		if !rule.proves(request.Input, facts) {
 			continue
 		}

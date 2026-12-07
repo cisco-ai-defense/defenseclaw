@@ -98,8 +98,6 @@ func (m *Manager) ObserveIngress(b sandboxauth.Binding, route sandboxauth.Route)
 		box.hooks.requests++
 		box.silence.ObserveHook()
 		restored = box.hookReachedLocked()
-	case sandboxauth.RouteNotify:
-		box.hooks.lastNotify = now
 	case sandboxauth.RouteOTLP:
 		// No sign of work, for the reachability check or the silence one:
 		// the Codex TUI exports OTLP from its start, before the first prompt
@@ -112,6 +110,29 @@ func (m *Manager) ObserveIngress(b sandboxauth.Binding, route sandboxauth.Route)
 	m.mu.Unlock()
 	if restored {
 		m.publishHooksRestored(name)
+	}
+}
+
+// ObserveModelAPIError notes a model API that rejected a sandbox's key, as
+// the harness's own telemetry reported it at the first failed request
+// (sandbox-visibility GAP-0378): the feed and the status name it then, as a
+// StopFailure hook does, which then adds nothing new. It is no hook event:
+// nothing is counted, and the hooks' state stays as it is.
+func (m *Manager) ObserveModelAPIError(d HookDecision) {
+	if !modelKeyRejected(d) {
+		return
+	}
+	m.mu.Lock()
+	b := m.boxes[d.SandboxName]
+	if b == nil || b.rec.BindingID != d.BindingID {
+		m.mu.Unlock()
+		return
+	}
+	rejected, _ := b.observeModelAnswerLocked(d, m.now())
+	m.mu.Unlock()
+	if rejected != "" {
+		m.feed.Publish(sandboxapi.ActivityEvent{Kind: sandboxapi.ActivityFinding, Sandbox: d.SandboxName, Event: d.Event,
+			Severity: "MEDIUM", Reason: sandboxapi.ReasonModelKeyRejected, Message: "⚠ " + rejected})
 	}
 }
 

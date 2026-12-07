@@ -232,10 +232,10 @@ func CheckVersion(o Observed) Check {
 	case err != nil:
 		return result(CheckSubstrateVersion, Fail, "", "substrate.supported_versions: %v", err)
 	case !ok:
-		return result(CheckSubstrateVersion, Warn, "", "Substrate %s is outside the tested range %s; upgrade DefenseClaw "+
+		return result(CheckSubstrateVersion, Warn, "", "Substrate %s is outside substrate.supported_versions (%s); upgrade DefenseClaw "+
 			"or Substrate (one minor at a time) before relying on it", o.SubstrateVersion, o.SupportedVersions)
 	}
-	return result(CheckSubstrateVersion, Pass, "", "Substrate %s is in the tested range %s", o.SubstrateVersion, o.SupportedVersions)
+	return result(CheckSubstrateVersion, Pass, "", "Substrate %s is inside substrate.supported_versions (%s)", o.SubstrateVersion, o.SupportedVersions)
 }
 
 // CheckIssuerUnique: with more than one cluster each needs its own actor JWT

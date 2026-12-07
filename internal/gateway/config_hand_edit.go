@@ -18,13 +18,26 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
+	"sync"
+	"syscall"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/config/configwrite"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+)
+
+// handEditRecorder and handEditLog are seams for the tests.
+var (
+	handEditRecorder           = configwrite.RecordUnrecorded
+	handEditLog      io.Writer = os.Stderr
+	// handEditReadOnly says once per process that config.yaml is on a
+	// read-only mount.
+	handEditReadOnly sync.Once
 )
 
 // recordHandEdit records config bytes the watcher applied but no writer
@@ -42,11 +55,20 @@ func recordHandEdit(ctx context.Context, cfg *config.Config, path string, raw []
 	if _, recorded := readConfigGeneration(path, raw); recorded {
 		return
 	}
-	_, err := configwrite.RecordUnrecorded(ctx, path, raw, configwrite.Options{
+	_, err := handEditRecorder(ctx, path, raw, configwrite.Options{
 		Actor:  configwrite.CurrentActor(configwrite.ActorPrefixHandEdit),
 		Reason: "config.yaml edited outside the config writer",
 	})
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "[config] could not record the hand edit of %s: %v\n", path, err)
+	switch {
+	case err == nil:
+	case errors.Is(err, syscall.EROFS):
+		// A read-only mount (the Agent Substrate chart's ConfigMap): the
+		// change is applied, and there is nowhere to record it. Say so once,
+		// not as an error on every reload.
+		handEditReadOnly.Do(func() {
+			fmt.Fprintf(handEditLog, "[config] %s is on a read-only mount: its changes are applied but not recorded as config generations\n", path)
+		})
+	default:
+		fmt.Fprintf(handEditLog, "[config] could not record the hand edit of %s: %v\n", path, err)
 	}
 }

@@ -2950,6 +2950,18 @@ func writeWindowsManagedFile(path string, data []byte, userReadable bool) error 
 	if matched {
 		return nil
 	}
+	return publishWindowsManagedFileFresh(path, data, userReadable)
+}
+
+// publishWindowsManagedFileFresh publishes data at path as a new file object
+// under the managed policy descriptor, even when path already holds the same
+// bytes: a protected stage takes the name with one atomic rename, so the old
+// object, and any handle opened on it, is left behind. The rights-only heal
+// uses it directly; writeWindowsManagedFile skips equal bytes first.
+func publishWindowsManagedFileFresh(path string, data []byte, userReadable bool) error {
+	if err := rejectWindowsReparseChain(path); err != nil {
+		return err
+	}
 	temp, err := os.CreateTemp(filepath.Dir(path), ".defenseclaw-policy-*.tmp")
 	if err != nil {
 		return err
@@ -2971,8 +2983,9 @@ func writeWindowsManagedFile(path string, data []byte, userReadable bool) error 
 	if err := setWindowsManagedPolicyProtection(tempPath, false, userReadable); err != nil {
 		return err
 	}
-	// Publish the protected stage with one rename. The unchanged-content
-	// check above avoids replacing a stable name during an ordinary ensure.
+	// Publish the protected stage with one rename. writeWindowsManagedFile's
+	// unchanged-content check avoids replacing a stable name during an
+	// ordinary ensure.
 	if err := safefile.ReplaceFileAtomically(tempPath, path); err != nil {
 		return fmt.Errorf("enterprise hooks: publish managed policy %s: %w", path, err)
 	}

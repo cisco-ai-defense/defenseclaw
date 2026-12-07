@@ -338,10 +338,11 @@ func (a *APIServer) skillFolderAccessDecision(
 	if view, sandboxed := sandboxHookView(ctx); sandboxed && !view.HostAccess() {
 		return config.AssetPolicyDecision{}, false
 	}
-	if decision, matched := a.skillFolderRefsDecision(ctx, cfg, connector, hookEvent, cwd, toolName, toolInput); matched {
+	decision, matched, unmodeled := a.skillFolderRefsDecision(ctx, cfg, connector, hookEvent, cwd, toolName, toolInput)
+	if matched {
 		return decision, true
 	}
-	return a.skillLinksUnprovenDecision(ctx, cfg, connector, hookEvent, toolName)
+	return a.skillLinksUnprovenDecision(ctx, cfg, connector, hookEvent, toolName, unmodeled)
 }
 
 // skillLinksUnprovenDecision judges a call whose links could not all be
@@ -354,20 +355,48 @@ func (a *APIServer) skillFolderAccessDecision(
 // named or known protected folder. A held or denied folder the call names, directly or
 // through a link the walk followed, is refused in every tier by the check
 // before this one.
+//
+// unmodeled says the call reaches a held or denied skill folder only through
+// a construct that is not modeled, a tree read that follows links or a glob
+// or brace word (assetfacts.FolderRef.Unmodeled, rel-1-0-6:GAP-1055): its
+// links are as unproven, and it is judged the same way. So is a call whose
+// walk of such a construct met a link and then stopped at its size bound
+// (assetfacts.WalkLimitNote). A walk that stopped at its bound before it met
+// any link is no unproven link: it is never refused, the default and
+// permissive tiers add nothing, and the strict tier and a managed deployment
+// get the alert of a command not checked to the end (skillWalkUnfinished,
+// FIXLEAD112B and FIXLEAD112C rulings 2026-12-02).
 func (a *APIServer) skillLinksUnprovenDecision(
-	ctx context.Context, cfg *config.Config, connector, hookEvent, toolName string,
+	ctx context.Context, cfg *config.Config, connector, hookEvent, toolName string, unmodeled bool,
 ) (config.AssetPolicyDecision, bool) {
-	if !claimedAssetFactsFromContext(ctx).SkillLinksUnproven && !hookpaths.SkillLinksUnproven() {
+	claim := claimedAssetFactsFromContext(ctx)
+	byWalk := claim.SkillLinksWalkBound || hookpaths.SkillLinksWalkBound()
+	byShare := claim.SkillLinksUnproven && !claim.SkillLinksWalkBound || hookpaths.SkillLinksUnprovenByShare()
+	unfinished := claim.SkillWalkUnfinished || hookpaths.SkillWalkUnfinished()
+	if !unmodeled && !byWalk && !byShare && !unfinished {
 		return config.AssetPolicyDecision{}, false
 	}
 	if !a.skillFoldersAreGuarded(ctx, cfg) {
 		return config.AssetPolicyDecision{}, false
 	}
-	const reason = "a path of the call could not be placed (a network share did not answer in time, or a drive-relative path names a drive other than the one of the working folder), so a skill folder a link there leads to cannot be shown not to be held or denied"
+	strict := managed.IsManagedEnterprise(cfg.DeploymentMode) || a.shareBodyStrictTier(ctx, connector)
+	if !unmodeled && !byWalk && !byShare {
+		if !strict {
+			return config.AssetPolicyDecision{}, false
+		}
+		return skillWalkUnfinishedDecision(connector), true
+	}
+	reason := skillLinksUnprovenShareReason
+	switch {
+	case unmodeled:
+		reason = skillLinksUnprovenUnmodeledReason
+	case byWalk:
+		reason = skillLinksUnprovenWalkReason
+	}
 	decision := runtimeAssetDisableBlockDecision("skill", "skill-links", connector, "skill_folder", reason, "skill-links-unproven")
 	decision.RegistryStatus = "unknown"
 	probe := skillRuntimeProbe{TargetType: "skill", SkillName: "skill-links", ToolName: toolName, Surface: "skill_folder", Matched: true}
-	if managed.IsManagedEnterprise(cfg.DeploymentMode) || a.shareBodyStrictTier(ctx, connector) {
+	if strict {
 		a.emitRuntimeSkillAssetPolicyDecision(ctx, decision, connector, hookEvent, probe)
 		return decision, true
 	}
@@ -378,12 +407,71 @@ func (a *APIServer) skillLinksUnprovenDecision(
 	return config.AssetPolicyDecision{}, false
 }
 
+// The reasons of the links-unproven answer, by its cause.
+const (
+	skillLinksUnprovenShareReason     = "a path of the call could not be placed (a network share did not answer in time, or a drive-relative path names a drive other than the one of the working folder), so a skill folder a link there leads to cannot be shown not to be held or denied"
+	skillLinksUnprovenUnmodeledReason = "the call reaches a held or denied skill folder only through a link that a folder tree read or a file name pattern follows, which is not modeled, so the links of the call are unproven"
+	skillLinksUnprovenWalkReason      = "the call reads a folder tree or a file name pattern through links, and the tree is larger than one hook call reads, so a skill folder a link past that point leads to cannot be shown not to be held or denied"
+)
+
+// skillWalkUnfinishedSource is the Source of the alert-only asset answer of a
+// call whose link-following walk stopped at its size bound before it met any
+// link. The hook routes fold it into the tool verdict (foldSkillWalkAlerts):
+// it is never a block.
+const skillWalkUnfinishedSource = "skill-walk-unfinished"
+
+// skillWalkUnfinishedTitle is the title of that alert: the unread-part alert
+// (ACTION-PARSE-FAILURE) of a command not checked to the end.
+const skillWalkUnfinishedTitle = "This command reads a folder tree larger than one hook call reads, so the part past that limit was not checked"
+
+// skillWalkUnfinishedDecision is the alert-only asset answer of such a call.
+func skillWalkUnfinishedDecision(connector string) config.AssetPolicyDecision {
+	return config.AssetPolicyDecision{
+		Enabled: true, Action: "alert", RawAction: "alert", Reason: skillWalkUnfinishedTitle,
+		Source: skillWalkUnfinishedSource, RegistryStatus: "unknown",
+		TargetType: "skill", TargetName: "skill-links", Connector: connector, RuntimeSurface: "skill_folder",
+	}
+}
+
+// foldSkillWalkAlerts takes the alert-only answers of skillWalkUnfinishedDecision
+// out of decisions and adds their alert to verdict: the unread-part record of
+// ACTION-PARSE-FAILURE raised to an alert, at the MEDIUM of a bound-only
+// finding (DESIGN D4, GAP-0851/0962; FIXLEAD112C ruling 2026-12-02). On an
+// event that cannot block there is nothing to alert before, and the answer is
+// dropped.
+func foldSkillWalkAlerts(verdict *ToolInspectVerdict, decisions []runtimeAssetDecision, event string) (*ToolInspectVerdict, []runtimeAssetDecision) {
+	if !slices.ContainsFunc(decisions, isSkillWalkUnfinishedAnswer) {
+		return verdict, decisions
+	}
+	decisions = slices.DeleteFunc(slices.Clone(decisions), isSkillWalkUnfinishedAnswer)
+	if !runtimeAssetCanEnforce(event) {
+		return verdict, decisions
+	}
+	findings := unreadPartAlert(unreadPartFindings(skillWalkUnfinishedTitle, true), true)
+	for index := range findings {
+		findings[index].Severity = "MEDIUM"
+	}
+	alert := &ToolInspectVerdict{
+		Action: "alert", Severity: "MEDIUM", Confidence: 1,
+		Reason:   "matched: " + findings[0].RuleID + ":" + findings[0].Title,
+		Findings: FindingStrings(findings), DetailedFindings: findings,
+	}
+	return mergeToolInspectVerdicts(verdict, alert), decisions
+}
+
+func isSkillWalkUnfinishedAnswer(decision runtimeAssetDecision) bool {
+	return decision.decision.Source == skillWalkUnfinishedSource && decision.decision.RawAction == "alert"
+}
+
 // skillFolderRefsDecision is skillFolderAccessDecision for the skill folders
-// the call names or reaches through a link.
+// the call names or reaches through a link. unmodeled says a held or denied
+// skill folder is reached only through an unmodeled construct
+// (assetfacts.FolderRef.Unmodeled): the caller judges the call as unproven.
 func (a *APIServer) skillFolderRefsDecision(
 	ctx context.Context, cfg *config.Config, connector, hookEvent, cwd, toolName string, toolInput map[string]interface{},
-) (config.AssetPolicyDecision, bool) {
+) (config.AssetPolicyDecision, bool, bool) {
 	facts := claimedAssetFactsFromContext(ctx)
+	unmodeled := false
 	home := hookActiveHome(ctx)
 	// A hook that cut the links it reports says so before any link is read:
 	// the call that names that many is refused (when a skill is held or
@@ -394,10 +482,10 @@ func (a *APIServer) skillFolderRefsDecision(
 	// is not read for skill folders at all: reading an 889 KB patch for them
 	// was most of the gateway's CPU for a benign call.
 	if !a.skillFoldersAreGuarded(ctx, cfg) {
-		return config.AssetPolicyDecision{}, false
+		return config.AssetPolicyDecision{}, false, unmodeled
 	}
 	if facts.SkillLinksTruncated {
-		return a.skillLinksCutDecision(ctx, connector, hookEvent, toolName, facts.SkillLinks), true
+		return a.skillLinksCutDecision(ctx, connector, hookEvent, toolName, facts.SkillLinks), true, false
 	}
 	caller := ""
 	// The strict tier reads a command line that holds the name of an entry
@@ -409,15 +497,44 @@ func (a *APIServer) skillFolderRefsDecision(
 	if peer, ok := managedHookPeerFromContext(ctx); ok {
 		caller, uid, gid = peer.Name, peer.UID, peer.GID
 	}
-	refs, cut := assetfacts.SkillFolderRefsAndCut(toolName, toolInput, home, cwd, caller, uid, gid, strict)
+	// A standalone hook that walked the call's link-following tree reads and
+	// pattern words with this home reports what they reached: the tree is
+	// walked once per call, not again inside the same answer time.
+	// The header is a claim by a same-account process, not an admission proof.
+	// Reuse its walk only when a reported folder is independently guarded and
+	// the resulting decision blocks. An omitted or forged list cannot make a
+	// call that the gateway would refuse into an allow.
+	blockingTier := managed.IsManagedEnterprise(cfg.DeploymentMode) || strict
+	claimedGuarded := false
+	if blockingTier {
+		knownRoots := assetfacts.KnownSkillRoots(home, cwd)
+		for _, dir := range facts.SkillLinksUnmodeled {
+			parent := filepath.Dir(dir)
+			if !slices.ContainsFunc(knownRoots, func(root string) bool { return sameCleanPath(parent, root) }) {
+				continue
+			}
+			ref := assetfacts.FolderRef{Dir: dir, Name: filepath.Base(dir), Linked: true, Unmodeled: true}
+			if a.unmodeledSkillRefGuarded(ctx, cfg, connector, ref, facts) {
+				claimedGuarded = true
+				break
+			}
+		}
+	}
+	hookWalked := claimedGuarded && facts.SkillWalksHome != "" && home != "" && sameCleanPath(facts.SkillWalksHome, home) &&
+		facts.SkillWalksDigest != "" && facts.SkillWalksDigest == assetfacts.SkillWalkCallDigest(toolName, toolInput, home, cwd)
+	refsAndCut := assetfacts.SkillFolderRefsAndCut
+	if hookWalked {
+		refsAndCut = assetfacts.SkillFolderRefsAndCutAfterHookWalks
+	}
+	refs, cut := refsAndCut(toolName, toolInput, home, cwd, caller, uid, gid, strict)
 	if cut {
-		return a.skillLinksCutDecision(ctx, connector, hookEvent, toolName, facts.SkillLinks), true
+		return a.skillLinksCutDecision(ctx, connector, hookEvent, toolName, facts.SkillLinks), true, false
 	}
 	roots := assetfacts.SkillRoots(connector, home, cwd)
 	// A folder a link leads to is spelled as the link resolves, which a root
 	// reached through a link itself (a home on another mount) is not.
 	skillRoots := slices.Clone(roots)
-	followsLinks := len(facts.SkillLinks) > 0 || slices.ContainsFunc(refs, func(ref assetfacts.FolderRef) bool { return ref.Linked })
+	followsLinks := len(facts.SkillLinks) > 0 || len(facts.SkillLinksUnmodeled) > 0 || slices.ContainsFunc(refs, func(ref assetfacts.FolderRef) bool { return ref.Linked })
 	if followsLinks {
 		for _, root := range roots {
 			if real := assetfacts.ResolveLinks(root); real != filepath.Clean(root) {
@@ -438,8 +555,20 @@ func (a *APIServer) skillFolderRefsDecision(
 		}
 	}
 	refs = appendReportedSkillLinks(refs, facts.SkillLinks, linkRoots)
+	unmodeledClaims := appendReportedSkillLinks(nil, facts.SkillLinksUnmodeled, linkRoots)
+	if hookWalked {
+		// In place of this gateway's walk: every folder the hook's walks
+		// reached, judged as the walk's own (skillFolderRefIsSkill below).
+		unmodeledClaims = reportedUnmodeledFolders(facts.SkillLinksUnmodeled)
+	}
+	for _, ref := range unmodeledClaims {
+		if !slices.ContainsFunc(refs, func(have assetfacts.FolderRef) bool { return sameCleanPath(have.Dir, ref.Dir) }) {
+			ref.Unmodeled = true
+			refs = append(refs, ref)
+		}
+	}
 	if len(refs) == 0 {
-		return config.AssetPolicyDecision{}, false
+		return config.AssetPolicyDecision{}, false, unmodeled
 	}
 	for _, ref := range refs {
 		rootsOfRef := skillRoots
@@ -447,6 +576,10 @@ func (a *APIServer) skillFolderRefsDecision(
 			rootsOfRef = linkRoots
 		}
 		if !skillFolderRefIsSkill(ref, rootsOfRef, len(facts.DeclaredFor(ref.Name)) > 0) {
+			continue
+		}
+		if ref.Unmodeled {
+			unmodeled = unmodeled || a.unmodeledSkillRefGuarded(ctx, cfg, connector, ref, facts)
 			continue
 		}
 		// A skill admission blocked and disabled (one whose quarantine
@@ -457,7 +590,7 @@ func (a *APIServer) skillFolderRefsDecision(
 				TargetType: "skill", SkillName: ref.Name, ToolName: toolName,
 				SourcePath: ref.Dir, Surface: "skill_folder", Matched: true,
 			})
-			return decision, true
+			return decision, true, false
 		}
 		if len(cfg.AssetPolicy.Skill.Denied) == 0 {
 			continue
@@ -491,7 +624,7 @@ func (a *APIServer) skillFolderRefsDecision(
 					SourcePath: dir, Surface: "skill_folder", Matched: true,
 				}
 				a.emitRuntimeSkillAssetPolicyDecision(ctx, decision, connector, hookEvent, probe)
-				return decision, true
+				return decision, true, false
 			}
 		}
 		// The hook sends at most maxSkills name claims. A folder past
@@ -507,10 +640,39 @@ func (a *APIServer) skillFolderRefsDecision(
 				TargetType: "skill", SkillName: ref.Name, ToolName: toolName,
 				SourcePath: ref.Dir, Surface: "skill_folder", Matched: true,
 			})
-			return decision, true
+			return decision, true, false
 		}
 	}
-	return config.AssetPolicyDecision{}, false
+	return config.AssetPolicyDecision{}, false, unmodeled
+}
+
+// unmodeledSkillRefGuarded reports that a skill folder a call reaches only
+// through an unmodeled construct is held or denied, by the checks
+// skillFolderRefsDecision makes of a folder the call names, without refusing
+// the call: a held skill, a denied name (the folder's or the one its SKILL.md
+// declares), or a folder past the hook's name claims this gateway cannot read.
+func (a *APIServer) unmodeledSkillRefGuarded(ctx context.Context, cfg *config.Config, connector string, ref assetfacts.FolderRef, facts assetfacts.Facts) bool {
+	if _, disabled := a.runtimeAssetDisableDecision(ctx, cfg, "skill", ref.Name, connector, "skill_folder", []string{ref.Dir}); disabled {
+		return true
+	}
+	if len(cfg.AssetPolicy.Skill.Denied) == 0 {
+		return false
+	}
+	claimed := facts.DeclaredFor(ref.Name)
+	declared := append([]string(nil), claimed...)
+	if gatewaySkillPathCheck(ref.Dir) == nil {
+		if name := assetfacts.DeclaredSkillName(ref.Dir); name != "" {
+			declared = append(declared, name)
+		}
+	}
+	input := config.AssetPolicyInput{
+		TargetType: "skill", Name: ref.Name, DeclaredNames: declared,
+		Connector: connector, SourcePath: ref.Dir, RuntimeSurface: "skill_folder",
+	}
+	if verdict, _ := cfg.AssetListDecision(input); verdict == config.AssetListDeny {
+		return true
+	}
+	return facts.SkillsTruncated && len(claimed) == 0 && skillManifestUnreadable(ref.Dir)
 }
 
 // skillLinksCutDecision refuses a call that reaches more skill folders through
@@ -567,6 +729,19 @@ func (a *APIServer) skillFoldersAreGuarded(ctx context.Context, cfg *config.Conf
 // follow in a profile it may not read. Only a folder directly in a skill root
 // of the connector counts: the claim names where a link ends, not a new place
 // to look.
+// reportedUnmodeledFolders is the folders a standalone hook's walks reached
+// (Facts.SkillLinksUnmodeled), wherever they are, as the refs this gateway's
+// own walk would give.
+func reportedUnmodeledFolders(dirs []string) []assetfacts.FolderRef {
+	var refs []assetfacts.FolderRef
+	for _, dir := range dirs {
+		if !slices.ContainsFunc(refs, func(ref assetfacts.FolderRef) bool { return sameCleanPath(ref.Dir, dir) }) {
+			refs = append(refs, assetfacts.FolderRef{Dir: dir, Name: filepath.Base(dir), Linked: true, Unmodeled: true})
+		}
+	}
+	return refs
+}
+
 func appendReportedSkillLinks(refs []assetfacts.FolderRef, links, roots []string) []assetfacts.FolderRef {
 	for _, dir := range links {
 		parent := filepath.Dir(dir)

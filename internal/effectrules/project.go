@@ -93,6 +93,8 @@ func Project(res effects.Result, env Env) []*semanticpb.EffectFact {
 	for i := range effs {
 		e := effs[i]
 		stepUps.promote(&e, flavor)
+		caseCanonical(&e, sets, flavor)
+		settleFolderLink(&e, sets, flavor, rsv, env.Lstat)
 		settleDestFile(&e, flavor, rsv, env.Lstat)
 		settleWindowsShortName(&e, flavor, env.ShortPath)
 		fact := &semanticpb.EffectFact{
@@ -118,6 +120,16 @@ func Project(res effects.Result, env Env) []*semanticpb.EffectFact {
 			fact.Sources = projectSources(e.Data.Sources)
 		}
 		out = append(out, fact)
+		// A copy into a folder writes the file it lands on: a Known write of
+		// DIR/NAME beside the unknown write of the folder itself.
+		if landing, ok := settleDestFolderLanding(e, flavor, rsv, env.Lstat); ok && len(out) < semantic.MaxEffects {
+			mt := effects.Target{Type: effects.TargetPath, Spelling: landing, Path: landing, Flavor: e.Target.Flavor}
+			out = append(out, &semanticpb.EffectFact{
+				Index: fact.Index, Kind: fact.Kind, TargetState: string(effects.TargetStateKnown), RoleState: fact.RoleState,
+				Cond: fact.Cond, Origin: fact.Origin,
+				Target: projectTarget(mt, effects.TargetStateKnown, e.Kind, sets, flavor, env.Home, rsv, env.AgentCreated, ids),
+			})
+		}
 		// A find delete reaching an existing hook config member is a Known
 		// delete of that member, beside the root's own delete.
 		for _, member := range findDeletedMembers(e, sets[SetAgentHookConfig], flavor, env.Lstat) {
@@ -172,6 +184,58 @@ func settleDestFile(e *effects.Effect, flavor effects.Flavor, rsv resolver, stat
 	}
 	e.TargetState = effects.TargetStateKnown
 	e.Reasons = nil
+}
+
+// settleDestFolderLanding is the resolver's answer for the same destination
+// when it is, on disk, an existing folder: cp SRC DIR writes DIR/NAME (NAME
+// the source's base name, Effect.IntoName), and when that entry exists and
+// resolves, links followed, to a regular file, the call writes that file
+// (cp opens an existing destination and writes through a link). The landing
+// is returned so the projection adds a Known write of it; the folder's own
+// unknown write is kept, so the reading only gains a target. A missing
+// landing is a new file in the folder and adds nothing; a glob, a link the
+// resolver could not walk, a non-canonical spelling or a path of the other
+// flavor adds nothing, as in settleDestFile.
+func settleDestFolderLanding(e effects.Effect, flavor effects.Flavor, rsv resolver, stat func(string) (os.FileInfo, error)) (string, bool) {
+	if e.Kind != effects.KindWrite && e.Kind != effects.KindAppend || e.IntoName == "" || e.TargetState == effects.TargetStateKnown ||
+		e.RoleState != effects.RoleStateKnown || e.Target.Type != effects.TargetPath || e.Target.Path == "" ||
+		e.Target.Glob != "" || len(e.Reasons) == 0 || strings.ContainsAny(e.IntoName, `/\`) {
+		return "", false
+	}
+	for _, r := range e.Reasons {
+		if r.Code != effects.ReasonDestMayBeDir || r.Scope != effects.ScopeTarget {
+			return "", false
+		}
+	}
+	if (flavor == effects.FlavorWindows) != (hostGOOS == "windows") || !CanonicalAbsolute(e.Target.Path, flavor) {
+		return "", false
+	}
+	if stat == nil {
+		stat = hookpaths.Lstat
+	}
+	dir, ok := rsv(e.Target.Path)
+	if !ok || dir == "" {
+		return "", false
+	}
+	if info, err := stat(dir); err != nil || !info.IsDir() {
+		return "", false
+	}
+	sep := "/"
+	if flavor == effects.FlavorWindows {
+		sep = `\`
+	}
+	landing := strings.TrimRight(e.Target.Path, `/\`) + sep + e.IntoName
+	if !CanonicalAbsolute(landing, flavor) {
+		return "", false
+	}
+	resolved, ok := rsv(landing)
+	if !ok || resolved == "" {
+		return "", false
+	}
+	if info, err := stat(resolved); err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	return landing, true
 }
 
 // findDeletedMembers is the resolver's answer for find ROOT -name PATTERN

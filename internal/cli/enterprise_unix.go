@@ -168,7 +168,7 @@ arguments, 75 another lifecycle run holds the lock.`,
 	group.AddCommand(newUnixOpenCodePortUnknownClearCommand(name))
 	group.AddCommand(newEnterpriseIdentityViewCommands(name)...)
 	if name == "linux" {
-		group.AddCommand(newUnixTetragonCommand())
+		group.AddCommand(newUnixKernelCommand(), newUnixTetragonAliasCommand())
 	}
 	// `enterprise <os> policy`, as the other administrator views are spelled
 	// (GAP-0201, GAP-0240).

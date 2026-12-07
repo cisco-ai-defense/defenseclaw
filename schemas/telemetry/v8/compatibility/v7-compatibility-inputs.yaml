@@ -79,6 +79,7 @@ classes:
       ActionConnectorHookRepaired: "connector-hook-repaired"
       ActionConnectorHookAccountRemoved: "connector-hook-account-removed"
       ActionProtectedFileChanged: "protected-file-changed"
+      ActionRightsOnlyHeal: "rights-only-heal"
       ActionEnterpriseExemptUser: "enterprise-exempt-user"
       ActionIdentityRefreshCompleted: "identity-refresh-completed"
       ActionCodexNotify: "codex.notify"

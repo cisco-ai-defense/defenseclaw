@@ -490,6 +490,14 @@ func substrateFirst(v ...string) string {
 // to it. When anything after the create fails the half-made actor is
 // deleted, so a failed run leaves nothing behind.
 func substrateCreate(ctx context.Context, cmd *cobra.Command, s *substrateSession, t substrateRunTarget, f *substrateRunFlags, req api.CreateRequest, project string) (a api.Actor, err error) {
+	return substrateCreateWith(ctx, cmd, s, t, f, req, project, substrateUploadFolder, substrateRegistryFiles)
+}
+
+// substrateCreateWith keeps the post-upload boundary observable in tests.
+func substrateCreateWith(ctx context.Context, cmd *cobra.Command, s *substrateSession, t substrateRunTarget, f *substrateRunFlags, req api.CreateRequest, project string,
+	upload func(context.Context, *cobra.Command, *substrateSession, api.Actor, *workspace.PreparedUpload) error,
+	registries func(context.Context, *cobra.Command, *substrateSession, api.Actor),
+) (a api.Actor, err error) {
 	w := cmd.ErrOrStderr()
 	req.Profile, req.Template, req.Connector = t.profile, t.template, t.connName
 	// Substrate's egress caches an actor's identity token by name, so a new
@@ -499,11 +507,25 @@ func substrateCreate(ctx context.Context, cmd *cobra.Command, s *substrateSessio
 	req.Secrets = f.secrets
 	var prepared *workspace.PreparedUpload
 	if project != "" {
-		prepared, err = substratePreflight(ctx, cmd, s, f, project)
+		var release func()
+		prepared, release, err = substrateStage(ctx, cmd, s, f, project)
 		if err != nil {
 			return a, err
 		}
-		defer prepared.Close()
+		defer release()
+		// A full-pool refusal is the only retry. Keep the stage only for it.
+		releaseStaged := func() {
+			if f.stageOnce && f.staged != nil {
+				f.staged.Close()
+				f.staged = nil
+			}
+		}
+		defer func() {
+			var noWorker substrateNoWorkerError
+			if !errors.As(err, &noWorker) {
+				releaseStaged()
+			}
+		}()
 	}
 	// GAP-0505: read during the create, printed after "Started". A batch
 	// prints it once for all of its tasks (runSubstrateBatch).
@@ -584,7 +606,12 @@ func substrateCreate(ctx context.Context, cmd *cobra.Command, s *substrateSessio
 	}()
 	substrateGitRewriteAtStart(ctx, cmd, s, a, f)
 	if prepared != nil {
-		if err = substrateUploadFolder(ctx, cmd, s, a, prepared); err != nil {
+		err = upload(ctx, cmd, s, a, prepared)
+		if f.stageOnce && f.staged != nil {
+			f.staged.Close()
+			f.staged = nil
+		}
+		if err != nil {
 			return a, err
 		}
 	}
@@ -595,7 +622,7 @@ func substrateCreate(ctx context.Context, cmd *cobra.Command, s *substrateSessio
 	}
 	// Before the agent starts (attach or the task does that): the registry
 	// placeholders of the bindings in its policy (B1 2.6, S7).
-	substrateRegistryFiles(ctx, cmd, s, a)
+	registries(ctx, cmd, s, a)
 	return a, nil
 }
 
@@ -712,6 +739,15 @@ func runSubstrateRun(cmd *cobra.Command, f *substrateRunFlags, args []string) er
 	}
 	ctx, stop := substrateContext(cmd)
 	defer stop()
+	if f.batch == "" {
+		f.stageOnce = true
+		defer func() {
+			if f.staged != nil {
+				f.staged.Close()
+				f.staged = nil
+			}
+		}()
+	}
 	switch {
 	case f.batch != "":
 		return runSubstrateBatch(ctx, cmd, s, t, f, project, agentArgs, asJSON)

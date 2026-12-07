@@ -70,6 +70,26 @@ func recordManagedEvent(ctx context.Context, recorder *SandboxRecorder, event an
 	panic(fmt.Sprintf("recordManagedEvent: unsupported event %T", event))
 }
 
+func TestSandboxHostRunUnavailableRowNamesCallerConnectorAndReason(t *testing.T) {
+	logger, _, recorder := newSandboxTestRecorder(t, router.AdmissionOrdinary)
+	identity := testManagedIdentity()
+	identity.Connector = "codex"
+	if err := recorder.RecordSandboxHostRunUnavailable(context.Background(), SandboxHostRunUnavailableEvent{
+		Sandbox: identity, Subject: testManagedSubject(), Reason: "no_kvm", Allowed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := logger.store.ListEvents(10)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows=%d err=%v", len(rows), err)
+	}
+	for _, part := range []string{"alice", "codex", "no_kvm"} {
+		if !strings.Contains(rows[0].Details, part) {
+			t.Fatalf("row details %q omit %q", rows[0].Details, part)
+		}
+	}
+}
+
 // Every managed family: identity, bucket, mandatory floor and its own fields.
 func TestSandboxManagedFamilies(t *testing.T) {
 	harness := newSandboxHarness(t)
@@ -125,9 +145,12 @@ func TestSandboxManagedFamilies(t *testing.T) {
 		}, observability.TelemetryEventSandboxHostRunUnavailable, observability.BucketEnforcementAction, true,
 			map[string]any{"defenseclaw.sandbox.managed.reason": "os_unsupported", "defenseclaw.sandbox.managed.action": "refuse"}},
 		{"host run unavailable allowed", SandboxHostRunUnavailableEvent{
-			Sandbox: SandboxIdentity{Connector: "codex", Managed: identity.Managed}, Subject: subject, Reason: "no_kvm", Allowed: true,
+			Sandbox: SandboxIdentity{Connector: "codex", Managed: identity.Managed}, Subject: subject, Reason: "account_busy", Allowed: true,
+			HolderAccount: "sandbox-holder", Recovery: "Ask the account holding the slot to stop their sandboxes or use another host",
 		}, observability.TelemetryEventSandboxHostRunUnavailable, observability.BucketEnforcementAction, false,
-			map[string]any{"defenseclaw.sandbox.managed.reason": "no_kvm", "defenseclaw.sandbox.managed.action": "allow"}},
+			map[string]any{"defenseclaw.sandbox.managed.reason": "account_busy", "defenseclaw.sandbox.managed.action": "allow",
+				"defenseclaw.sandbox.slot.holder_account": "sandbox-holder",
+				"defenseclaw.sandbox.slot.recovery":       "Ask the account holding the slot to stop their sandboxes or use another host"}},
 		{"access refused", SandboxAccessRefusedEvent{
 			Sandbox: identity, Subject: subject, Host: "blocked.example.com", Port: 443, Rule: "org-deny", Reason: "floor_denied",
 		}, observability.TelemetryEventSandboxAccessRefused, observability.BucketEnforcementAction, true,

@@ -1411,6 +1411,33 @@ func (c *Config) PluginDirsForConnector(connector string) []string {
 	return agentpaths.Dirs(key, c.agentPathInputs(key), agentpaths.Plugins)
 }
 
+// CreatedDirsForConnector returns every folder `setup` and the install
+// watcher may have created for a connector: its skill and plugin folders plus
+// the folders the CLI hands the watcher that the agentpaths table does not list
+// (Cursor's local plugins and the Codex and Claude skills it also reads,
+// OpenCode's plugin folder, Antigravity's own skills folder). `setup remove`
+// takes the empty ones back; nothing else reads this list.
+func (c *Config) CreatedDirsForConnector(connector string) []string {
+	dirs := append(c.SkillDirsForConnector(connector), c.PluginDirsForConnector(connector)...)
+	home, _ := os.UserHomeDir()
+	if home == "" {
+		return dirs
+	}
+	switch normalizeConnectorKey(connector) {
+	case "cursor":
+		dirs = append(dirs,
+			filepath.Join(home, ".cursor", "plugins", "local"),
+			filepath.Join(home, ".claude", "skills"),
+			filepath.Join(home, ".codex", "skills"))
+	case "opencode":
+		configHome := c.ConnectorHomeDir("opencode")
+		dirs = append(dirs, filepath.Join(configHome, "plugin"), filepath.Join(configHome, "plugins"))
+	case "antigravity":
+		dirs = append(dirs, filepath.Join(home, ".gemini", "antigravity-cli", "skills"))
+	}
+	return dirs
+}
+
 // agentPathInputs resolves the agentpaths table on the laptop: the home,
 // the pinned workspace, the connector's config home and the folders the
 // laptop finds by reading files (agentPathDynamic).

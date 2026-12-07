@@ -174,6 +174,55 @@ func (l rgCommandLine) has(name string) bool {
 	return false
 }
 
+// enabledIgnoreFiles is the explicit input files rg opens after its final
+// ignore-files switch is applied. Keep the same option order as the filter.
+func (l rgCommandLine) enabledIgnoreFiles() []rgOption {
+	ignoreFiles := true
+	for _, option := range l.options {
+		switch option.name {
+		case "no-ignore-files":
+			ignoreFiles = false
+		case "ignore-files":
+			ignoreFiles = true
+		}
+	}
+	if !ignoreFiles {
+		return nil
+	}
+	var files []rgOption
+	for _, option := range l.options {
+		if option.name == "ignore-file" && option.value != "" && option.value != "-" {
+			files = append(files, option)
+		}
+	}
+	return files
+}
+
+// An attached value is part of the option word. Bash expands a leading ~
+// only at the beginning of a word, so --ignore-file=~/x names ./~/x in the
+// working directory, not a file beneath the active home directory.
+func rgIgnoreFilePath(option rgOption, argv []string) string {
+	if option.word < len(argv) &&
+		strings.HasPrefix(argv[option.word], "--ignore-file=") &&
+		strings.HasPrefix(option.value, "~") {
+		return "./" + option.value
+	}
+	return option.value
+}
+
+// rgListsFilenamesOnly is true when a complete ripgrep command names only
+// files to enumerate. Pattern, preprocess and content-output options keep
+// the call on the conservative content-read path.
+func rgListsFilenamesOnly(command CommandFact) bool {
+	if !command.ArgvComplete {
+		return false
+	}
+	line := parseRgCommandLine(rgArgvWords(command))
+	return line.has("files") && !line.has("files-with-matches") &&
+		!line.has("files-without-match") && !line.has("regexp") &&
+		!line.has("file") && !line.has("pre")
+}
+
 // patternOptions is searchPatternOptions for rg: whether -e or -f gives
 // the pattern, and the pattern files -f names.
 func (l rgCommandLine) patternOptions() (bool, []string) {

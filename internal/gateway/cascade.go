@@ -519,6 +519,10 @@ func (v *ToolInspectVerdict) applyCascadeOutcome(out CascadeOutcome, err error) 
 		}
 	}
 	if cascadeRank(finalAction) != cascadeRank(v.Action) {
+		if cascadeRank(finalAction) < cascadeRank(v.Action) {
+			// A policy downgrade clears the observing-member latent block too.
+			v.profileMeetRawAction = ""
+		}
 		v.Action = finalAction
 		v.decisionConfirm = false
 	}

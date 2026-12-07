@@ -35,7 +35,7 @@ import yaml
 from click.testing import CliRunner
 from defenseclaw import config as config_module
 from defenseclaw import entry, sandbox_keys, update_notice, upgrade_shim
-from defenseclaw.commands import cmd_upgrade
+from defenseclaw.commands import cmd_config, cmd_upgrade
 
 from tests.os_view import os_view
 
@@ -972,32 +972,54 @@ def test_recovery_watcher_removes_the_folder_after_exit_code_0_and_keeps_it_afte
     staged.write_text("x", encoding="utf-8")
     env = {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
 
-    def watch(script: str, *, ended_first: bool) -> tuple[int, subprocess.Popen[bytes], subprocess.Popen[bytes], str]:
+    # Let the test release the installer only when the real watcher holds
+    # its handle. A fixed sleep races PowerShell startup on a busy runner.
+    attached = home.parent / "watcher-attached"
+    env["DC_TEST_WATCH_ATTACHED"] = str(attached)
+    wait = "$p.WaitForExit();"
+    assert upgrade_shim._RECOVERY_WATCHER.count(wait) == 1
+    monkeypatch.setattr(
+        upgrade_shim, "_RECOVERY_WATCHER",
+        upgrade_shim._RECOVERY_WATCHER.replace(wait, "[System.IO.File]::WriteAllText($env:DC_TEST_WATCH_ATTACHED, ''); " + wait),
+    )
+
+    def watch(code: int, *, ended_first: bool) -> tuple[int, Path]:
         recovery = upgrade_shim._stage_recovery_copy(str(staged))
         assert recovery is not None
-        installer = subprocess.Popen([powershell, "-NoProfile", "-Command", script])  # noqa: S603
-        if ended_first:
-            # The installer ended before the watcher attached, while the shim
-            # still holds its process handle.
-            installer.wait(timeout=60)
-        watcher = _REAL_WATCH_RECOVERY_COPY(powershell, installer.pid, recovery, env)
-        assert watcher is not None
-        return installer.pid, installer, watcher, os.path.dirname(recovery[0])
+        attached.unlink(missing_ok=True)
+        wait_for_watcher = (
+            "$timer = [System.Diagnostics.Stopwatch]::StartNew(); "
+            "while (-not [System.IO.File]::Exists($env:DC_TEST_WATCH_ATTACHED)) { "
+            "if ($timer.Elapsed.TotalSeconds -gt 60) { exit 99 }; "
+            "[System.Threading.Thread]::Sleep(50) }; "
+        )
+        script = ("" if ended_first else wait_for_watcher) + f"exit {code}"
+        with subprocess.Popen([powershell, "-NoProfile", "-NonInteractive", "-Command", script], env=env) as installer:  # noqa: S603
+            if ended_first:
+                assert installer.wait(timeout=60) == code
+            watcher = _REAL_WATCH_RECOVERY_COPY(powershell, installer.pid, recovery, env)
+            assert watcher is not None
+            try:
+                status = watcher.wait(timeout=90)
+                assert installer.wait(timeout=10) == code
+                return status, Path(recovery[0]).parent
+            finally:
+                if watcher.poll() is None:
+                    watcher.kill()
+                    watcher.wait(timeout=10)
+                if installer.poll() is None:
+                    installer.kill()
 
-    running_ok = watch("Start-Sleep -Seconds 5; exit 0", ended_first=False)
-    running_failed = watch("Start-Sleep -Seconds 5; exit 7", ended_first=False)
-    ended_failed = watch("exit 7", ended_first=True)
-
-    # The installer ended with exit code 0 while the watcher waited: removed.
-    assert running_ok[2].wait(timeout=60) == 0
-    assert not os.path.isdir(running_ok[3])
-    # A failed installer, whether the watcher saw it end or found it ended: kept.
-    assert running_failed[2].wait(timeout=60) == 4
-    assert os.path.isdir(running_failed[3])
-    ended_failed[2].wait(timeout=60)
-    assert os.path.isdir(ended_failed[3])
-    for run in (running_ok, running_failed, ended_failed):
-        shutil.rmtree(run[3], ignore_errors=True)
+    status, folder = watch(0, ended_first=False)
+    assert status == 0
+    assert not folder.exists()
+    status, folder = watch(7, ended_first=False)
+    assert status == 4
+    assert folder.is_dir()
+    shutil.rmtree(folder)
+    _, folder = watch(7, ended_first=True)
+    assert folder.is_dir()
+    shutil.rmtree(folder)
 
 
 def test_windows_installer_that_appends_beyond_the_first_chunk_of_a_same_second_log_has_opened_its_log(
@@ -1714,12 +1736,203 @@ def test_downgrade_to_1_0_9_sets_aside_keys_inside_models_and_profiles(
     }
 
 
+@pytest.mark.parametrize("version, reorder_models", [("1.0.11", False), ("1.0.11", True), ("1.0.9", False)])
+def test_pricing_tier_is_set_aside_on_downgrade(
+    home: Path, execs: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, reorder_models: bool
+) -> None:
+    import yaml
+    from defenseclaw import migrations
+
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.12")
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, version)))
+    tier = {"above_input_tokens": 100000, "input_per_mtok": 0.5, "output_per_mtok": 2.5}
+    base = [
+        {"provider": "bedrock", "model": "claude-haiku-5-5*", "input_per_mtok": 0.1, "output_per_mtok": 0.5},
+        {"provider": "anthropic", "model": "claude-haiku-5-5*", "input_per_mtok": 0.1, "output_per_mtok": 0.5},
+    ]
+    full = [base[0], {**base[1], "long_context": tier}]
+    config = {"config_version": 9, "observability": {"pricing": {"version": "test-1", "models": full}}}
+    path = home / "config.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    assert upgrade_shim.run(["upgrade", "--version", version, "--yes"]) == 0
+    assert len(execs) == 1
+    downgraded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    record = json.loads(_set_aside(home).read_text(encoding="utf-8"))
+    if version == "1.0.9":
+        assert "pricing" not in downgraded.get("observability", {})
+        assert record["keys"] == {"observability.pricing": config["observability"]["pricing"]}
+    else:
+        assert downgraded["observability"]["pricing"]["models"] == base
+        assert record["keys"] == {"observability.pricing.models[1].long_context": tier}
+        assert record["items"] == {
+            "observability.pricing.models[1]": {"provider": "anthropic", "model": "claude-haiku-5-5*"}
+        }
+
+    if reorder_models:
+        downgraded["observability"]["pricing"]["models"].reverse()
+        path.write_text(yaml.safe_dump(downgraded), encoding="utf-8")
+    migrations._restore_set_aside_keys(str(home), str(path))
+    restored = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if reorder_models:
+        assert restored == downgraded
+        assert json.loads(_set_aside(home).read_text(encoding="utf-8")) == record
+    else:
+        assert restored["observability"]["pricing"]["models"] == full
+        assert not _set_aside(home).exists()
+
+
+def test_1_0_11_list_item_budget_warning_is_set_aside_and_restored(
+    home: Path, execs: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import jsonschema
+    import yaml
+    from defenseclaw import migrations
+
+    target = "1.0.10"
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.12")
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, target)))
+    budget = {
+        "id": "daily", "scope": "user", "subject": "*", "period": "day", "limit_usd": 20, "on_exceed": "deny"
+    }
+    budgets = [{**budget, "id": "other"}, {**budget, "warn_at_percent": 0}]
+    config = {"config_version": 9, "routing": {"admin": {"budgets": budgets}}}
+    path = home / "config.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    assert upgrade_shim.run(["upgrade", "--version", target, "--yes"]) == 0
+    assert len(execs) == 1
+
+    downgraded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert downgraded["routing"]["admin"]["budgets"] == [budgets[0], budget]
+    schema = json.loads(_SCHEMA_1_0_10.read_text(encoding="utf-8"))
+    jsonschema.validators.validator_for(schema)(schema).validate(downgraded)
+    record = json.loads(_set_aside(home).read_text(encoding="utf-8"))
+    assert record["keys"] == {"routing.admin.budgets[1].warn_at_percent": 0}
+    assert record["items"] == {"routing.admin.budgets[1]": "daily"}
+
+    migrations._restore_set_aside_keys(str(home), str(path))
+    assert yaml.safe_load(path.read_text(encoding="utf-8"))["routing"]["admin"]["budgets"] == budgets
+    assert not _set_aside(home).exists()
+
+
+@pytest.mark.parametrize("target", ["1.0.9", "1.0.10", "1.0.11"])
+@pytest.mark.parametrize(
+    ("parent", "setting", "body"),
+    [
+        *(
+            pytest.param(
+                "routing.admin",
+                "routing.admin.rules[0].match.substrate",
+                f"""routing:
+  admin:
+    rules:
+      - id: example
+        match:
+{groups}          substrate: {{atespaces: [example]}}
+        action: deny
+        message: Restricted route.
+""",
+                id=case,
+            )
+            for case, groups in (("substrate-only", ""), ("substrate-and-groups", "          groups: [example]\n"))
+        ),
+        *(
+            pytest.param(
+                "substrate",
+                "substrate.secrets[0].inject.allow_echo",
+                f"""substrate:
+  enabled: false
+  secrets:
+    - name: example
+      source: ate-secret://k8s.io/default/example/reference/value
+      inject: {{hosts: [service.example.invalid], header: X-Example, allow_echo: {value}}}
+      profiles: [example]
+""",
+                id=f"allow-echo-{value}",
+            )
+            for value in ("false", "true")
+        ),
+    ],
+)
+def test_downgrade_keeps_list_item_security_controls_or_refuses(
+    home: Path,
+    execs: list[list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    target: str,
+    parent: str,
+    setting: str,
+    body: str,
+) -> None:
+    import jsonschema
+    import yaml
+
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.12")
+    path = home / "config.yaml"
+    raw = "config_version: 9\n" + body
+    path.write_text(raw, encoding="utf-8")
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, target)))
+
+    rc = upgrade_shim.run(["upgrade", "--version", target, "--yes"])
+    if target == "1.0.10":
+        older_schema = json.loads(_SCHEMA_1_0_10.read_text(encoding="utf-8"))
+        validator = jsonschema.validators.validator_for(older_schema)(older_schema)
+        field = setting.rsplit(".", 1)[1]
+        assert any(
+            error.validator == "additionalProperties" and field in error.message
+            for error in validator.iter_errors(yaml.safe_load(raw))
+        )
+        assert rc == 1
+        err = capsys.readouterr().err
+        assert setting in err
+        assert execs == []
+        assert path.read_text(encoding="utf-8") == raw
+        assert not _set_aside(home).exists()
+        if parent == "routing.admin":
+            assert "config unset" not in err
+            assert "1.0.11 or later" in err
+            assert "administrator to edit or remove the listed routing rules" in err
+        else:
+            assert f'defenseclaw config unset "{setting}"' in err
+            result = CliRunner().invoke(cmd_config.config_cmd, ["unset", setting])
+            assert result.exit_code == 0, result.output
+            validator.validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+            assert upgrade_shim.run(["upgrade", "--version", target, "--yes"]) == 0
+            assert len(execs) == 1
+        return
+
+    assert rc == 0, capsys.readouterr().err
+    assert len(execs) == 1
+    if target == "1.0.9":
+        original = yaml.safe_load(raw)
+        downgraded = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if parent == "routing.admin":
+            held = original["routing"]["admin"]
+            assert "admin" not in (downgraded.get("routing") or {})
+        else:
+            held = original["substrate"]
+            assert "substrate" not in downgraded
+        older_schema = json.loads(_SCHEMA_1_0_9.read_text(encoding="utf-8"))
+        jsonschema.validators.validator_for(older_schema)(older_schema).validate(downgraded)
+        record = json.loads(_set_aside(home).read_text(encoding="utf-8"))
+        assert record == {"version": 1, "for": target, "keys": {parent: held}}
+    else:
+        assert path.read_text(encoding="utf-8") == raw
+        assert not _set_aside(home).exists()
+
+
 def test_a_newer_key_pattern_names_concrete_keys_only() -> None:
     assert upgrade_shim.newer_config_key("routing.models[3].bedrock") == ("routing.models[].bedrock", (1, 0, 10))
     assert upgrade_shim.newer_config_key("guardrail.profiles.dev.routing") == ("guardrail.profiles.*.routing", (1, 0, 10))
     assert upgrade_shim.newer_config_key("routing.models[].bedrock") is None
     assert upgrade_shim.newer_config_key("routing.models[0].name") is None
     assert upgrade_shim.newer_config_key("guardrail.secret_flow") == ("guardrail.secret_flow", (1, 0, 10))
+
+    assert upgrade_shim.newer_config_key("guardrail.profiles.p.connectors.codex.cascade") is not None
+    assert upgrade_shim.newer_config_key("guardrail.connectors.codex.cascade") is not None
+    assert upgrade_shim.newer_config_key("guardrail.connectors.codex.block_at") is None
+    assert upgrade_shim.newer_config_key("guardrail.profiles.p.connectors.codex") is None
 
 
 # guardrail.chains (1.0.6, root-scope chains, issue #1391): 1.0.5 and 1.0.4
@@ -2012,11 +2225,7 @@ def _missing_from_newer_config_keys(new_paths: set[str], old_paths: set[str]) ->
     A listed list key holds the keys of its items (``url_rules`` holds ``url_rules[].hosts``): the
     whole list is set aside."""
 
-    listed = [
-        key
-        for key, since in (*upgrade_shim.NEWER_CONFIG_KEYS, *upgrade_shim.NEWER_CONFIG_SUBTREES, *upgrade_shim.NEWER_ITEM_KEYS)
-        if since > (1, 0, 9)
-    ]
+    listed = [key for key, since in _shim_keys() if since > (1, 0, 9)]
     return sorted(
         path
         for path in new_paths - old_paths
@@ -2658,21 +2867,22 @@ def test_downgrade_to_1_0_9_sets_aside_every_scoped_cascade(
     }
 
 
-def test_upgrade_to_1_0_10_keeps_the_scoped_cascades(
+def test_downgrade_to_1_0_10_keeps_the_scoped_cascades(
     home: Path, execs: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("defenseclaw.__version__", "1.0.10")
-    (home / "config.yaml").write_text(_SCOPED_CASCADE, encoding="utf-8")
-    assert upgrade_shim.newer_config_values({"guardrail": {"connectors": {"codex": {"cascade": {"unknown": "block"}}}}}, (1, 0, 10)) == {}
-    assert upgrade_shim.is_newer_config_key("guardrail.profiles.p.connectors.codex.cascade")
-    assert upgrade_shim.is_newer_config_key("guardrail.connectors.codex.cascade")
-    assert not upgrade_shim.is_newer_config_key("guardrail.connectors.codex.block_at")
-    assert not upgrade_shim.is_newer_config_key("guardrail.profiles.p.connectors.codex")
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.11")
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, "1.0.10")))
+    path = home / "config.yaml"
+    path.write_text(_SCOPED_CASCADE, encoding="utf-8")
+
+    assert upgrade_shim.run(["upgrade", "--version", "1.0.10", "--yes"]) == 0
+    assert len(execs) == 1
+    assert path.read_text(encoding="utf-8") == _SCOPED_CASCADE
+    assert not _set_aside(home).exists()
 
 
 def _schema_key_paths_with_maps(schema: dict) -> set[str]:
-    """_schema_key_paths, plus the keys inside maps of named entries (additionalProperties
-    or patternProperties objects), with "*" for the entry name."""
+    """Schema paths, including keys inside named maps (*) and list items ([])."""
 
     defs = schema.get("$defs", {})
     out: set[str] = set()
@@ -2692,6 +2902,8 @@ def _schema_key_paths_with_maps(schema: dict) -> set[str]:
             dotted = f"{prefix}.{key}" if prefix else key
             out.add(dotted)
             walk(child, dotted, refs)
+        if prefix:
+            walk(node.get("items"), f"{prefix}[]", refs)
         entries = [node.get("additionalProperties"), *node.get("patternProperties", {}).values()]
         for child in entries:
             if isinstance(child, dict) and prefix:
@@ -2701,14 +2913,23 @@ def _schema_key_paths_with_maps(schema: dict) -> set[str]:
     return out
 
 
+def _shim_keys() -> tuple[tuple[str, tuple[int, int, int]], ...]:
+    return (
+        *upgrade_shim.NEWER_CONFIG_KEYS,
+        *upgrade_shim.NEWER_CONFIG_SUBTREES,
+        *upgrade_shim.NEWER_ITEM_KEYS,
+        *upgrade_shim.NEWER_CONFIG_REFUSAL_KEYS,
+    )
+
+
 def _covered_by_newer_keys(path: str, older: tuple[int, int, int] = (1, 0, 9)) -> bool:
-    """A NEWER_CONFIG_KEYS or NEWER_CONFIG_SUBTREES entry newer than ``older`` is path or a block above it."""
-    parts = path.split(".")
-    for dotted, since in (*upgrade_shim.NEWER_CONFIG_KEYS, *upgrade_shim.NEWER_CONFIG_SUBTREES):
+    """A registered entry newer than ``older`` is the path or a block above it."""
+    parts = path.replace("[]", ".[]").split(".")
+    for dotted, since in _shim_keys():
         if since <= older:
             continue
-        pattern = dotted.split(".")
-        if len(parts) >= len(pattern) and all(p in ("*", k) for p, k in zip(pattern, parts)):
+        pattern = dotted.replace("[]", ".[]").split(".")
+        if len(parts) >= len(pattern) and all(p == k or (p == "*" and k != "[]") for p, k in zip(pattern, parts)):
             return True
     return False
 
@@ -2728,7 +2949,7 @@ def test_every_scoped_key_new_since_1_0_9_is_set_aside_on_a_downgrade() -> None:
     assert missing == [], f"add these to upgrade_shim.NEWER_CONFIG_KEYS or NEWER_CONFIG_SUBTREES: {missing}"
 
 
-def test_every_key_new_since_1_0_10_is_set_aside_on_a_downgrade_to_1_0_10() -> None:
+def test_every_key_new_since_1_0_10_is_guarded_on_a_downgrade_to_1_0_10() -> None:
     # GAP-2035: the 1.0.9 guards pass a key this release adds under a block
     # 1.0.10 already has (substrate.bundles.oci under substrate, 1.0.10), but
     # a downgrade to 1.0.10 kept it and 1.0.10 refuses config.yaml. Every key
@@ -2739,11 +2960,12 @@ def test_every_key_new_since_1_0_10_is_set_aside_on_a_downgrade_to_1_0_10() -> N
         json.loads((_REPO_ROOT / "schemas" / "config" / "v8" / "defenseclaw-config.schema.json").read_text(encoding="utf-8"))
     )
     assert "substrate.enabled" in old and "ai_discovery.include_skill_manifests" not in old
+    assert "observability.pricing.models[].input_per_mtok" in old
     missing = sorted(p for p in new - old if not _covered_by_newer_keys(p, (1, 0, 10)))
-    assert missing == [], f"add these to upgrade_shim.NEWER_CONFIG_KEYS with (1, 0, 11): {missing}"
+    assert missing == [], f"register these as newer than 1.0.10 in upgrade_shim: {missing}"
 
 
-def test_the_managed_floor_check_lists_the_keys_the_shim_sets_aside() -> None:
+def test_the_managed_floor_check_lists_the_keys_the_shim_guards() -> None:
     # GAP-2035: a managed package downgrade cannot set keys aside (the config
     # is the administrator's); floor-check refuses it before any file is
     # replaced, from its own copy of these lists (internal/cli).
@@ -2752,7 +2974,7 @@ def test_the_managed_floor_check_lists_the_keys_the_shim_sets_aside() -> None:
         (key, (int(a), int(b), int(c)))
         for key, a, b, c in re.findall(r'\{"([^"]+)", \[3\]int\{(\d+), (\d+), (\d+)\}\}', src)
     )
-    shim = sorted((*upgrade_shim.NEWER_CONFIG_KEYS, *upgrade_shim.NEWER_CONFIG_SUBTREES, *upgrade_shim.NEWER_ITEM_KEYS))
+    shim = sorted(_shim_keys())
     assert len(go) > 60 and go == shim
 
 
@@ -3003,7 +3225,7 @@ def test_a_downgrade_keeps_a_rule_pack_the_user_edited(
     assert edited.read_bytes() == mine
     # The other pack was not edited and is the older release's.
     assert profile_digest(guardrail / "strict") == profile_digest(shipped / "strict")
-    assert "Kept your edited rule packs default" in capsys.readouterr().out
+    assert "Kept your edited rules/c2.yaml in rule pack default" in capsys.readouterr().out
 
 
 def test_a_downgrade_goes_on_when_the_older_releases_rule_packs_cannot_be_read(

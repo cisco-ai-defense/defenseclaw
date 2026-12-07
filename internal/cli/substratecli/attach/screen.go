@@ -39,6 +39,9 @@ type screen struct {
 	w    io.Writer
 	size func() relay.Resize
 	f    safetext.Stream
+	// host, on conhost, follows bracketed paste and keeps the mouse
+	// conhost's (nil on any other terminal).
+	host *conhost
 
 	reserve bool
 	active  bool
@@ -82,7 +85,7 @@ func (s *screen) layout() (rows, cols int, ok bool) {
 func (s *screen) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	b := s.f.Filter(p)
+	b := s.host.output(s.f.Filter(p))
 	rows, cols, ok := s.layout()
 	if !ok {
 		if len(b) > 0 {
@@ -159,6 +162,7 @@ func (s *screen) begin() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.active, s.f, s.rows, s.hold, s.held = true, safetext.Stream{}, 0, false, nil
+	s.host.pasteOff()
 	if rows, cols, ok := s.layout(); ok {
 		_, _ = io.WriteString(s.w, "\r\n\x1b[A"+s.rowSeqLocked(rows, cols))
 	}
@@ -187,6 +191,7 @@ func (s *screen) end() {
 		_, _ = s.w.Write(b)
 	}
 	s.active, s.hold, s.held, s.row = false, false, nil, ""
+	s.host.pasteOff()
 }
 
 // rowSeqLocked draws the row: cursor and attributes saved (ESC 7) and

@@ -131,7 +131,7 @@ func DefaultConfig() *Config {
 			MaxRetries: 3,
 		},
 		CiscoAIDefense: CiscoAIDefenseConfig{
-			Endpoint:  "https://us.api.inspect.aidefense.security.cisco.com",
+			Endpoint:  DefaultCiscoAIDefenseEndpoint,
 			APIKeyEnv: "CISCO_AI_DEFENSE_API_KEY",
 			TimeoutMs: 3000,
 		},

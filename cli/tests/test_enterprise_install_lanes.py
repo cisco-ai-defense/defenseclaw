@@ -75,8 +75,8 @@ def test_hook_process_warning_keeps_install_lanes_honest(tmp_path: Path) -> None
     assert "'hook_process_fail_open'" in checks
 
     docs = ROOT / "docs-site/content/docs/enterprise"
-    for page in ("get-started.mdx", "linux.mdx", "macos.mdx",
-                 "windows.mdx"):
+    for page in ("get-started.mdx", "linux/index.mdx", "macos/index.mdx",
+                 "windows/index.mdx"):
         text = (docs / page).read_text(encoding="utf-8")
         assert "hook_process_fail_open" in text and "security_complete" in text, page
 

@@ -20,6 +20,7 @@ package sandboxcli
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
@@ -28,20 +29,44 @@ import (
 // rel-1-0-10:GAP-1786: a Mac on OpenShell 0.1.6 to 0.1.8 that setup
 // upgrades in the same run was asked the MicroVM question with only the
 // claim that MicroVMs do not start, though the upgrade setup offers next
-// installs a release that starts them. Setup says so before it asks.
+// installs a release that starts them. Setup says so in the question.
 func TestGAP1786MacMicroVMQuestionNamesTheUpgradeThatStartsThem(t *testing.T) {
-	ta := setupApp(t, "\nn\n", "", false)
-	ta.GOOS = "darwin"
-	ta.gateway.state.Env = map[string]string{openshell.EnvTelemetryEnabled: "false"}
-	ta.gateway.state.TOMLPath = filepath.Join(ta.home, ".config", "openshell", "gateway.toml")
-	ta.HostDoctor = macReport(openshell.DriverDocker, func(r *openshell.DoctorReport) {
-		r.CLIVersion = "0.1.8"
-		c := r.Get(openshell.CheckIDCLI)
-		c.Status, c.Detail = openshell.StatusWarn, "OpenShell 0.1.8; setup upgrades it to "+openshell.InstallerVersion
-	})
-	ta.gateway.applyRes = &openshell.GatewayApplyResult{}
-	_, _ = useGateway(ta)
-	_ = ta.Setup(bg, SetupOptions{SkipImages: true, NoWrappers: true})
-	has(t, ta.output(), "OpenShell "+openshell.InstallerVersion+" starts MicroVM sandboxes on a Mac: setup offers the upgrade from 0.1.8 after this question",
-		"Run sandboxes in OpenShell MicroVMs? ")
+	const questionStart = "Run sandboxes in OpenShell MicroVMs? "
+	const afterUpgrade = "MicroVMs start once OpenShell " + openshell.InstallerVersion + " is installed"
+	const unsupported = "MicroVMs do not start"
+	for _, tc := range []struct {
+		name, version, want, avoid string
+		driver                     openshell.ComputeDriver
+	}{
+		{"docker_with_upgrade", "0.1.8", afterUpgrade, unsupported, openshell.DriverDocker},
+		{"vm_with_upgrade", "0.1.8", afterUpgrade, unsupported, openshell.DriverVM},
+		{"unmanaged_no_upgrade", "0.1.8", "MicroVMs need OpenShell " + openshell.MicroVMStartsOnMacMin + " or later", "until OpenShell fixes", openshell.DriverDocker},
+		{"already_upgraded", openshell.MicroVMStartsOnMacMin, "Each sandbox gets its own kernel and disk", unsupported, openshell.DriverDocker},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ta := setupApp(t, "\nn\n", "", false)
+			ta.GOOS = "darwin"
+			ta.gateway.state.Env = map[string]string{openshell.EnvTelemetryEnabled: "false"}
+			ta.gateway.state.TOMLPath = filepath.Join(ta.home, ".config", "openshell", "gateway.toml")
+			ta.HostDoctor = macReport(tc.driver, func(r *openshell.DoctorReport) {
+				r.CLIVersion = tc.version
+				if tc.version == "0.1.8" {
+					r.Get(openshell.CheckIDCLI).Status = openshell.StatusWarn
+				}
+				if tc.name == "unmanaged_no_upgrade" {
+					r.Service = &openshell.ServiceState{Manager: "brew", Unit: openshell.GatewayFormula}
+				}
+			})
+			ta.gateway.applyRes = &openshell.GatewayApplyResult{}
+			_, _ = useGateway(ta)
+			_ = ta.Setup(bg, SetupOptions{SkipImages: true, NoWrappers: true})
+			_, question, ok := strings.Cut(ta.output(), questionStart)
+			if !ok {
+				t.Fatalf("MicroVM question missing from setup output:\n%s", ta.output())
+			}
+			question, _, _ = strings.Cut(question, "\n")
+			has(t, question, tc.want)
+			lacks(t, question, tc.avoid)
+		})
+	}
 }

@@ -64,7 +64,7 @@ Each principle maps to requirement IDs in `reference/checklist.md`.
 | A `DEFENSECLAW_*` environment variable | CFG, DEP, DOC | `internal/envvars/registry.json` |
 | Rego, admission, rule packs, detections | POL, TST, PERF | `docs/GUARDRAIL_RULE_PACKS.md` |
 | Profiles, assignments, directory facts, agent identity | ID, POL, SEC | `docs-site/content/docs/guardrail/user-and-group-policies.mdx` |
-| Enterprise, MDM, guardian, lifecycle, machine policy | DEP, PKG, SEC, TST | `docs-site/content/docs/enterprise/machine-policy.mdx`, `.github/managed-paths.txt` |
+| Enterprise, MDM, guardian, lifecycle, machine policy | DEP, PKG, SEC, TST | `docs-site/content/docs/enterprise/machine-policy/index.mdx`, `.github/managed-paths.txt` |
 | Behavior for one mode (OSS, standalone, Secure Client) in shared code | DEP, TST | M-DEP-18 in `reference/checklist.md`, `reference/deployment-modes.md` |
 | A shared default (config default, hook answer, fail mode, installer path, telemetry routing, CI gate) | DEP, CFG, TST | M-DEP-19 in `reference/checklist.md`, `.github/managed-paths.txt` |
 | Sandboxes, OpenShell, drivers | SBX, REQ, DEP | `docs/SANDBOX.md` (contributor notes) |
@@ -72,7 +72,7 @@ Each principle maps to requirement IDs in `reference/checklist.md`.
 | A new tool, model, daemon, package or network call | REQ, DEP, DOC | `internal/sandbox/openshell/doctor.go` as the detection model |
 | Hook binary, gateway endpoint, SQLite, scanning, exporters | PERF, OBS, TST | `cmd/defenseclaw-hook/main.go` |
 | Audit actions, error codes, telemetry, redaction, dashboards | OBS, DOC, TST | `schemas/README.md` |
-| Docs, CHANGELOG, generated references | DOC, PR | `docs-site/README.md` |
+| Docs, CHANGELOG, generated references | DOC, PR | `docs-site/STYLE.md`, `docs-site/README.md`, the `defenseclaw-docs` skill |
 | Installers, packages, upgrade, release, versions | PKG, TST, SEC | `docs/RELEASE_RUNBOOK.md` |
 | Workflows, CI path rules | TST, SEC | `scripts/ci_changes.py`, `.github/managed-paths.txt` |
 | Any pull request | PR | `.github/pull_request_template.md` |
@@ -82,7 +82,7 @@ Each principle maps to requirement IDs in `reference/checklist.md`.
 | The macOS app (`macos/DefenseClawMac`) | TST, SEC, PKG | `macos/DefenseClawMac/UPDATING.md`; run `make macos-app-test` |
 | The OpenClaw extension (`extensions/defenseclaw`) | TST, SEC, PKG | `scripts/extension_runtime_fingerprint.py`; run `make ts-test` |
 | Scanner plugins, YARA or scanner policies, `skills/codeguard` | POL, SEC, TST | `internal/policy/first_party_verify.go` (update the codeguard content signatures with `skills/codeguard`) |
-| Kernel sensor, Tetragon, egress firewall | REQ, DEP, SEC, PERF | `docs-site/content/docs/enterprise/tetragon.mdx`, `internal/firewall` |
+| Kernel sensor, Tetragon, egress firewall | REQ, DEP, SEC, PERF | `docs-site/content/docs/enterprise/tetragon/index.mdx`, `internal/firewall` |
 | Splunk bridge or dashboards | OBS, DOC | `bundles/splunk_o11y_dashboards` |
 | Connector | all that apply | `defenseclaw-add-connector` skill |
 

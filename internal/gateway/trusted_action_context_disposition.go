@@ -26,6 +26,10 @@ import (
 // trustedActionDispositionScope is what the dispatch knows of the request
 // beyond its facts. The zero value is a plain call.
 type trustedActionDispositionScope struct {
+	connector      string
+	actionMode     bool
+	promptCanBlock bool
+	input          actionfacts.Input
 	// protectedLocalFileRead: the Copilot Local file tool opens the file
 	// (trustedActionRequest.CopilotSharedLocalFile).
 	protectedLocalFileRead bool
@@ -143,6 +147,7 @@ func applyTrustedActionContextDisposition(
 				// boundary already made detection-only.
 				detectionOnly := finding.Proof.Recorded()
 				finding = trustedActionAdvisoryFinding(finding)
+				finding.directLocalReadGrade = trustedActionDirectLocalRead(findingFacts, finding.RuleID)
 				if !detectionOnly {
 					finding.Proof = finding.Proof.Advise()
 				}
@@ -177,7 +182,16 @@ func applyTrustedActionContextDisposition(
 		if !trustedActionContentFindingHasRiskPair(findingFacts, rule) {
 			if trustedActionCredentialLiteralRule(finding) &&
 				!finding.Proof.Recorded() &&
-				trustedActionPersistsCredentialLiteral(findingFacts, scope.sendDestination) {
+				trustedActionPersistsCredentialLiteral(findingFacts, scope.sendDestination, scope.connector) {
+				if scope.actionMode && !scope.promptCanBlock && strings.EqualFold(finding.Severity, "CRITICAL") &&
+					(scope.connector == "opencode" || scope.connector == "copilot") &&
+					trustedActionWritesCredentialRule(scope.input, findingFacts, generation, finding.RuleID, scope.connector) {
+					// These connectors cannot block the prompt event. A proven tool write
+					// is their last chance to stop a critical credential literal.
+					finding = finding.withTrustedActionProof(trustedActionContextFindingProof(finding.RuleID, findingFacts))
+					adjusted[index] = finding
+					continue
+				}
 				// A credential value the action writes into a file, a store
 				// or a process alerts: it leaves the context for a place that
 				// keeps it. Without proof of where it goes it never blocks.
@@ -200,7 +214,9 @@ func applyTrustedActionContextDisposition(
 }
 
 func trustedActionActiveSSHPrivateKeyContentRead(facts actionfacts.Facts) bool {
-	return sshPrivateKeyContentReadBy(facts, matchesActiveSSHPrivateKey)
+	return sshPrivateKeyContentReadBy(facts, func(facts actionfacts.Facts, candidate actionfacts.PathFact) bool {
+		return matchesActiveSSHPrivateKey(facts, candidate) || activeSSHKeyFolderContentSearch(facts, candidate)
+	})
 }
 
 // trustedActionOtherHomeSSHPrivateKeyContentRead is the same proof for a key
@@ -270,6 +286,10 @@ func pathContentReadBy(
 			}
 			return true
 		case slices.Contains(readers, program):
+			return true
+		case hasOperation(command, actionfacts.OperationSearch) && hasOperation(command, actionfacts.OperationRead):
+			// A content search returns what it finds, as cat does: the fact
+			// model says so, no program list (rel-1-0-10:GAP-2408).
 			return true
 		}
 	}
@@ -605,6 +625,27 @@ func trustedActionClassifySensitivePathRisk(
 	return risk
 }
 
+// trustedActionDirectLocalRead reports a proved read of this rule's path
+// without a content search or copy. Those other operations retain the
+// catalog grade even though they also read the source bytes.
+func trustedActionDirectLocalRead(facts actionfacts.Facts, ruleID string) bool {
+	read := false
+	for _, candidate := range facts.Paths {
+		if candidate.Access != actionfacts.PathAccessRead ||
+			!trustedActionPathMatchesRule(facts, candidate, ruleID) ||
+			!trustedActionExecutingCommand(facts, candidate.CommandID) {
+			continue
+		}
+		command, ok := integrityCommandByID(facts, candidate.CommandID)
+		if !ok || hasOperation(command, actionfacts.OperationSearch) ||
+			hasOperation(command, actionfacts.OperationCopy) {
+			return false
+		}
+		read = true
+	}
+	return read
+}
+
 func trustedActionPathMatchesRule(
 	facts actionfacts.Facts,
 	candidate actionfacts.PathFact,
@@ -844,6 +885,16 @@ func trustedActionPathReadFeedsExternalUpload(
 	return false
 }
 
+// uploadSourceIsPath reports an upload source that names the file of a path
+// fact: by the spelling the call has, or by the path it resolves to. A home
+// word rewritten to the active home ($HOME/f, @$HOME/f) reads as the absolute
+// path in the command and keeps its own spelling in the path fact, so one
+// file has two names; the resolved path is the one identity
+// (rel-1-0-10:GAP-2364).
+func uploadSourceIsPath(source string, candidate actionfacts.PathFact) bool {
+	return source == candidate.Value || candidate.Resolved != "" && source == candidate.Resolved
+}
+
 func trustedActionSameCommandPathReadFeedsExternalEgress(
 	facts actionfacts.Facts,
 	candidate actionfacts.PathFact,
@@ -860,7 +911,7 @@ func trustedActionSameCommandPathReadFeedsExternalEgress(
 		// upload, and a global "no SOCKS observer" check would treat
 		// HTTPS-through-SOCKS bodies as direct NetworkUpload facts.
 		for _, source := range actionfacts.StaticCurlProxyUploadFileSources(command) {
-			if source.Path != candidate.Value {
+			if !uploadSourceIsPath(source.Path, candidate) {
 				continue
 			}
 			for _, network := range facts.Network {
@@ -874,7 +925,7 @@ func trustedActionSameCommandPathReadFeedsExternalEgress(
 			}
 		}
 		for _, source := range actionfacts.StaticCurlDirectUploadFileSources(command) {
-			if source.Path != candidate.Value {
+			if !uploadSourceIsPath(source.Path, candidate) {
 				continue
 			}
 			for _, network := range facts.Network {

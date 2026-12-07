@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -40,11 +39,11 @@ import (
 // reading of the gap's cells on a host whose / holds that many names; the
 // gap's own cells read the host's / and answer either rel's allow or the
 // unknown tier, never 504. Outside a race build each row of every pack
-// answers three times and the median of the CPU time of those answers is held
-// to half of the production scan budget for the default pack, and the fastest of
-// those answers to 3/2 of the default pack's median of the same row (plus a 20
-// ms slack) for each other pack (GAP-2004: a slow strict, permissive or managed row is seen, measured
-// against its own baseline, not against a bar the host's folders can cross);
+// answers five times. The default pack's median CPU time is held to half the
+// production scan budget. Each other pack is warmed first, then paired with
+// a default call in the same loop. Its fastest answer is held to 3/2 of the
+// paired default median plus 5 ms (GAP-2004, GAP-3578): a slow strict,
+// permissive or managed row is measured under the same in-shard load;
 // under -race only the answers are checked. The bar counts work (the
 // process's CPU time) and the deadline of the route is raised far above any
 // load, because a wall-clock
@@ -128,7 +127,7 @@ func TestPrivateKeyGlobOfACallWithNoFolderIsBoundedOnTheInspectRoute(t *testing.
 	}
 	runs := 1
 	if !hookAnswerRaceBuild {
-		runs = 3
+		runs = 5
 	}
 	answer := func(a *APIServer, command string) *httptest.ResponseRecorder {
 		body := mustJSON(t, map[string]any{"tool": "exec", "connector": "openclaw",
@@ -139,15 +138,13 @@ func TestPrivateKeyGlobOfACallWithNoFolderIsBoundedOnTheInspectRoute(t *testing.
 		a.handleInspectTool(rec, req)
 		return rec
 	}
-	// One untimed answer reads the first wide folder cold, so that the first
-	// row's baseline (the default pack's) does not pay for it.
+	// One untimed answer reads the first wide folder cold.
 	if runs > 1 {
 		answer(servers[0], rows[0].command)
 	}
-	// Row by row, every pack answers in turn, so the default pack's median is
-	// the baseline of the same row measured at the same moment of the same box.
+	// Row by row, every pack answers in turn. For a nondefault pack, alternate
+	// default and pack calls so the baseline observes the same in-shard load.
 	for _, row := range rows {
-		var baseline time.Duration
 		// The host's share of a row that reads the host's / (the gap's own
 		// cells), read just before the default pack answers it.
 		var hostRead time.Duration
@@ -162,8 +159,23 @@ func TestPrivateKeyGlobOfACallWithNoFolderIsBoundedOnTheInspectRoute(t *testing.
 			if p.pack == "strict" {
 				tier = "block"
 			}
-			var times []time.Duration
+			var times, references []time.Duration
+			if runs > 1 {
+				// Generation setup and the first route call can be cold for a
+				// pack even after the default pack has been warmed.
+				answer(a, row.command)
+			}
 			for range runs {
+				if i > 0 && runs > 1 {
+					liveGeneration.Store(generations[0])
+					start := processCPUTime()
+					ref := answer(servers[0], row.command)
+					references = append(references, processCPUTime()-start)
+					if ref.Code != http.StatusOK {
+						t.Fatalf("default reference %q: status %d, want 200", row.command, ref.Code)
+					}
+					liveGeneration.Store(generations[i])
+				}
 				start := processCPUTime()
 				rec := answer(a, row.command)
 				times = append(times, processCPUTime()-start)
@@ -209,16 +221,21 @@ func TestPrivateKeyGlobOfACallWithNoFolderIsBoundedOnTheInspectRoute(t *testing.
 			if runs > 1 {
 				slices.Sort(times)
 				median := times[len(times)/2]
-				t.Logf("%s %.60q: median CPU %s of %v (host read %s)", p.name, row.command, median.Round(time.Millisecond), times, hostRead.Round(time.Millisecond))
+				t.Logf("%s %.60q: median CPU %s of %v (host read %s, references %v)", p.name, row.command, median.Round(time.Millisecond), times, hostRead.Round(time.Millisecond), references)
 				if p.name == "default" {
-					baseline = median
 					if median > bar+hostRead {
 						t.Errorf("%s %q: median answer CPU time %s, want under %s (half the %s scan budget) plus the host read %s; runs %v",
 							p.name, row.command, median.Round(time.Millisecond), bar, inspectScanTimeout, hostRead.Round(time.Millisecond), times)
 					}
-				} else if limit := baseline*packCostRatioNum/packCostRatioDen + packCostSlack; times[0] > limit {
+				} else {
+					slices.Sort(references)
+					baseline := references[len(references)/2]
+					limit := baseline*packCostRatioNum/packCostRatioDen + packCostSlack
+					if times[0] <= limit {
+						continue
+					}
 					// GAP-2004: the other packs are held to their own baseline, the
-					// default pack's median of this row, not to the absolute bar: the
+					// adjacent default pack's median of this row, not to the absolute bar: the
 					// work of a row that reads the host's folders is the host's. The
 					// fastest of the answers is judged: a pack that costs more moves
 					// every answer, the fastest too, while a box that answers a row in
@@ -235,14 +252,15 @@ func TestPrivateKeyGlobOfACallWithNoFolderIsBoundedOnTheInspectRoute(t *testing.
 	}
 }
 
-// A pack other than default answers a row in at most 3/2 of the default
-// pack's median CPU time of that row plus this slack (rel-1-0-10:GAP-2004).
-// The slack keeps a row of a few ms from failing on a ratio of noise; a pack
-// that costs 120 ms more than default is far over it.
+// A pack other than default answers a row in at most 3/2 of the adjacent
+// default pack's median CPU time of that row plus this slack
+// (rel-1-0-10:GAP-2004, GAP-3578). Five samples and an untimed warm-up
+// handle cold setup; the small slack allows a few milliseconds of noise while
+// preserving sensitivity to twice the route work.
 const (
 	packCostRatioNum = 3
 	packCostRatioDen = 2
-	packCostSlack    = 20 * time.Millisecond
+	packCostSlack    = 5 * time.Millisecond
 )
 
 // hostRootReadCap is hookpaths' actionGlobEntryCap: the directory entries
@@ -295,11 +313,12 @@ func readHostRootCapped(limit int) {
 }
 
 // processCPUTime is the CPU time this process has used (user plus system),
-// the work of the answers measured, not the time a loaded box made them wait.
+// or zero when it cannot be read.
 func processCPUTime() time.Duration {
-	var usage syscall.Rusage
-	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &usage); err != nil {
+	cpu, err := processCPUTimeErr()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "process CPU time: %v\n", err)
 		return 0
 	}
-	return time.Duration(usage.Utime.Nano() + usage.Stime.Nano())
+	return cpu
 }

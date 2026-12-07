@@ -125,6 +125,13 @@ func amendRoutedCallFailed(ctx context.Context, o *SemanticRouteOutcome, cause s
 // guardrail.profile_assignments (assignmentState): yes, no, or maybe when a
 // fact is not proven. nil when the request has no verified subject.
 func routingCallerMatcher(ctx context.Context) func(config.ProfileMatch) engine.Tri {
+	return routingCallerMatcherForConfig(ctx, routingRequestConfig(ctx))
+}
+
+// routingCallerMatcherForConfig uses the config already selected by a
+// handler. An own-view request can have no pinned generation even though
+// its handler has the loaded config and its group SID table.
+func routingCallerMatcherForConfig(ctx context.Context, cfg *config.Config) func(config.ProfileMatch) engine.Tri {
 	if s, ok := verifiedSubjectFromContext(ctx); ok {
 		routingNoteFleetUser(s)
 	}
@@ -132,7 +139,6 @@ func routingCallerMatcher(ctx context.Context) func(config.ProfileMatch) engine.
 	if subject == nil || source == "" {
 		return nil
 	}
-	cfg := routingRequestConfig(ctx)
 	set := &guardrailProfileSet{base: cfg, groupSIDs: routingGroupSIDsFor(cfg)}
 	res := resolveIdentity(subject, nil)
 	connectorName := profileAssignmentConnector(ctx)

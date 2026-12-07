@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -97,16 +98,16 @@ const (
 )
 
 // SandboxAccountBusyReason is the detail of a create refused because
-// another account holds the sandbox ports (D9); the message is Q2's
-// neutral text and names nobody.
+// another account holds the sandbox ports. The caller-facing message names
+// the account when the host can identify it.
 const SandboxAccountBusyReason = "sandbox_account_busy"
 
 // SandboxPortBusyReason is a refusal caused by an ordinary listener on a
 // configured sandbox port. It does not assert that another sandbox runs.
 const SandboxPortBusyReason = "sandbox_port_busy"
 
-// sandboxAccountBusyMessage is Q2's neutral text: it names nobody, says why
-// (one account at a time) and when it clears.
+// sandboxAccountBusyMessage is the fallback when the host cannot identify
+// the account holding the slot. It says why and when the limit clears.
 const sandboxAccountBusyMessage = sandboxapi.AccountBusyMessage + " (one account at a time). " +
 	"Try again when that account has no sandbox running."
 
@@ -376,10 +377,11 @@ func NewSandboxDaemon(opts SandboxDaemonOptions) (*SandboxDaemon, error) {
 func newSandboxDaemonRuntime(d *SandboxDaemon) (*sandboxRuntime, error) {
 	host := &manager.HostUser{UID: d.uid, GID: os.Getgid()}
 	return buildSandboxRuntime(d.api, sandboxRuntimeDeps{
-		config:           d.config,
-		configForSandbox: d.configForSandbox,
-		health:           d.opts.Health,
-		hostUser:         host,
+		config:                      d.config,
+		configForSandbox:            d.configForSandbox,
+		constraintSourcesForSandbox: d.constraintSourcesForSandbox,
+		health:                      d.opts.Health,
+		hostUser:                    host,
 		// The daemon has no telemetry destination: its lifecycle and egress
 		// records go to the managed gateway, which stamps and exports them
 		// (sandbox_daemon_telemetry.go, GAP-0003).
@@ -456,6 +458,14 @@ func (d *SandboxDaemon) configForSandbox(name string) *config.Config {
 		return d.buildConfigWith(nil)
 	}
 	return d.configWithFloor(r.Floor)
+}
+
+func (d *SandboxDaemon) constraintSourcesForSandbox(name string) map[string]string {
+	r, ok := d.regs.get(name)
+	if !ok || !r.Confirmed || r.Revoked {
+		return nil
+	}
+	return r.ConstraintSources
 }
 
 // buildConfigWith is buildConfig under floor (nil: the closed floor).
@@ -2014,11 +2024,12 @@ func (d *SandboxDaemon) idlePortConflict() *sandboxapi.PortConflict {
 // (GAP-0179).
 func (d *SandboxDaemon) managedStatusFor(ctx context.Context, s sandboxrelay.DaemonSettings) *sandboxapi.ManagedStatus {
 	out := &sandboxapi.ManagedStatus{
-		RequestAccess:    s.RequestAccess,
-		InstallMode:      s.Enterprise.Install,
-		Driver:           s.Enterprise.Driver,
-		OpenShellVersion: s.Enterprise.Version,
-		GatewayPort:      s.Enterprise.GatewayPort,
+		RequestAccess:     s.RequestAccess,
+		ConstraintSources: s.ConstraintSources,
+		InstallMode:       s.Enterprise.Install,
+		Driver:            s.Enterprise.Driver,
+		OpenShellVersion:  s.Enterprise.Version,
+		GatewayPort:       s.Enterprise.GatewayPort,
 		// What the lifecycle found installed, not the requirement above.
 		InstalledOpenShellVersion: sandboxInstalledOpenShellVersion(),
 		PendingRestart:            d.pendingRestart.Load(),
@@ -2311,8 +2322,19 @@ func (c *managedSandboxController) Status(ctx context.Context) (*sandboxapi.Stat
 		if st.Gateway != nil {
 			c.d.driverInForce(st.Managed, st.Gateway.Driver)
 		}
-		c.d.neutralGatewayStatus(st)
+		c.d.neutralGatewayStatus(ctx, st)
 		c.d.statusListenerAddresses(st)
+		if st.ManagedOff() == sandboxapi.ManagedOffProfile {
+			// The account's profile refuses sandboxes: the managed object
+			// and the reason name that, not the install text found first
+			// or another account's gateway, as `sandbox status` and the
+			// TUI do (rel-1-0-10:GAP-2109). Available stays the daemon's
+			// view of its OpenShell.
+			st.Managed = st.ManagedAsOff()
+			if !st.Available {
+				st.Reason = st.Managed.Unavailable
+			}
+		}
 		// The daemon's own resolution knows neither the caller's required
 		// pack nor its profile minimum: the pack and profile are the
 		// managed gateway's for the caller's newest sandbox, else for a
@@ -2345,10 +2367,16 @@ func (d *SandboxDaemon) statusListenerAddresses(st *sandboxapi.Status) {
 	}
 	d.rt.statusListenerAddresses(st)
 	if st.Enabled && st.Managed != nil {
-		st.PortConflict = d.idlePortConflict()
+		if conflict := d.idlePortConflict(); conflict != nil {
+			st.PortConflict = conflict
+		}
 		if st.PortConflict != nil {
 			st.Available = false
-			st.Reason = st.PortConflict.Message()
+			// The same other-account gateway usually holds the ingress
+			// port too. Keep the holder named by the gateway-port check.
+			if st.GatewayElsewhere == "" {
+				st.Reason = st.PortConflict.Message()
+			}
 		}
 	}
 }
@@ -2382,19 +2410,29 @@ func (d *SandboxDaemon) driverInForce(m *sandboxapi.ManagedStatus, live string) 
 // neutralGatewayStatus fills what a status says about the gateway port the
 // daemon does not hold: the sandbox ports are bound only while a sandbox of
 // the account runs (D3), and another account's OpenShell gateway on the
-// gateway port is said as Q2's one-account-at-a-time text, which the run
-// refuses with, not as certificates and CAs (GAP-0461). gateway_elsewhere
-// names nobody ("another account").
-func (d *SandboxDaemon) neutralGatewayStatus(st *sandboxapi.Status) {
+// gateway port is said as a one-account-at-a-time refusal, which the run
+// uses instead of certificates and CAs. gateway_elsewhere remains a neutral
+// machine-readable marker; Reason names the account when known.
+func (d *SandboxDaemon) neutralGatewayStatus(ctx context.Context, st *sandboxapi.Status) {
 	if !d.listening() {
 		st.IngressAddr, st.EgressAddr = "", ""
 	}
 	if st.Available || st.Managed == nil {
 		return
 	}
-	if uid, held := d.openShell.PortHolder(d.currentSettings()); held && uid != d.uid {
-		st.GatewayElsewhere = "another account"
-		st.Reason = sandboxAccountBusyMessage
+	s := d.currentSettings()
+	if uid, held := d.openShell.PortHolder(s); held && uid != d.uid {
+		if holder, managed := d.managedHolder(ctx, s, uid); managed {
+			st.GatewayElsewhere = "another account"
+			st.Reason = accountBusyMessage(holder)
+		} else {
+			kind := "process"
+			if uid > 0 {
+				kind = "other_account"
+			}
+			st.PortConflict = &sandboxapi.PortConflict{Name: "gateway", Port: gatewayPort(s), Holder: kind}
+			st.Reason = st.PortConflict.Message()
+		}
 	}
 }
 
@@ -2723,7 +2761,11 @@ func (c *managedSandboxController) Ready(ctx context.Context, req sandboxapi.Rea
 		// Another account's gateway on the gateway port refuses at once,
 		// before setup mode installs anything for a run that cannot start.
 		if uid, held := d.openShell.PortHolder(s); held && uid != d.uid {
-			err = accountBusyError()
+			if holder, managed := d.managedHolder(ctx, s, uid); managed {
+				err = accountBusyError(holder)
+			} else {
+				err = gatewayPortBusyError(gatewayPort(s), uid)
+			}
 		} else if err = d.readyPolicyRefusal(ctx, candidates, req.Pack); err == nil {
 			// Status reports unavailable until this process holds both
 			// listeners. Bind them before setup installs anything, so a
@@ -2857,7 +2899,8 @@ func (c *managedSandboxController) Create(ctx context.Context, req sandboxapi.Cr
 		err = d.regs.put(daemonRegistration{
 			ID: reg, Sandbox: sb.Name, Profile: resp.Banner.Profile, Provisional: resp.Banner.Provisional,
 			Digest: resp.Banner.PolicyDigest, Generation: resp.Generation, Floor: floor, UpdatedAt: time.Now().UTC(),
-			Driver: string(choice.Driver), DriverReason: choice.Reason, Confirmed: true,
+			ConstraintSources: maps.Clone(d.currentSettings().ConstraintSources),
+			Driver:            string(choice.Driver), DriverReason: choice.Reason, Confirmed: true,
 		})
 	}
 	if err != nil {
@@ -3376,9 +3419,10 @@ func managedPolicyUnloadable(err error) error {
 // daemonRegistration is one sandbox's managed registration as the daemon
 // keeps it.
 type daemonRegistration struct {
-	ID      string `json:"id"`
-	Sandbox string `json:"sandbox"`
-	Profile string `json:"profile,omitempty"`
+	ConstraintSources map[string]string `json:"constraint_sources,omitempty"`
+	ID                string            `json:"id"`
+	Sandbox           string            `json:"sandbox"`
+	Profile           string            `json:"profile,omitempty"`
 	// PinnedProfile is CurrentPolicy.PinnedProfile: the profile the sandbox
 	// was created under while its floor is still pinned to it (GAP-0285).
 	PinnedProfile string                    `json:"pinned_profile,omitempty"`
@@ -3440,6 +3484,8 @@ func loadDaemonRegistrations(path string) (*daemonRegistrations, error) {
 			// The file belongs to the account. Keep only the registration
 			// identity until policy/current confirms its complete floor.
 			reg.Floor = config.SandboxAdminConfig{}
+			reg.ConstraintSources = nil
+
 			r.byName[reg.Sandbox] = reg
 		}
 	}
@@ -3681,7 +3727,9 @@ func (r *daemonRegistrations) applyLiveLocked(name string, cp sandboxrelay.Curre
 		reg.Generation, moved = cp.Generation, true
 	}
 	before := reg.Floor
+	beforeSources := reg.ConstraintSources
 	reg.Floor = *cp.Floor
+	reg.ConstraintSources = maps.Clone(cp.ConstraintSources)
 	// The profile and provisional state of the same match as the digest: a
 	// regroup re-matched the registration, or the directory answered again
 	// after a provisional create (#1199).
@@ -3696,7 +3744,8 @@ func (r *daemonRegistrations) applyLiveLocked(name string, cp sandboxrelay.Curre
 		// profile of the create (GAP-0285).
 		pinned = strings.TrimSpace(cp.PinnedProfile)
 	}
-	changed := !reflect.DeepEqual(before, reg.Floor) || (digest != "" && digest != reg.Digest) || (profile != "" && profile != reg.Profile) ||
+	changed := !reflect.DeepEqual(before, reg.Floor) || !maps.Equal(beforeSources, reg.ConstraintSources) ||
+		(digest != "" && digest != reg.Digest) || (profile != "" && profile != reg.Profile) ||
 		provisional != reg.Provisional || pinned != reg.PinnedProfile
 	if profile != "" {
 		reg.Profile, reg.PinnedProfile = profile, pinned

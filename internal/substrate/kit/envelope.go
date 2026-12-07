@@ -87,6 +87,15 @@ type Facts struct {
 	// The gateway, which has no view of that file system, uses a proof only
 	// to add the laptop's finding, never to remove one (substrate-1 GAP-0471).
 	Proofs []string `json:"proofs,omitempty"`
+	// SearchReads are the credentials files the laptop's own resolve of
+	// the event's shell command (actionfacts CredentialPathReads) records
+	// in the actor's file system, absolute; "" stands for a read the kit
+	// cannot name (a walk cut at its bound, more than MaxSearchReads
+	// files). The gateway walks a recursive search's folders in its own
+	// file system, which is not the actor's, so grep -r or rg --hidden of
+	// an actor folder holding .env recorded no read there
+	// (rel-1-0-10:GAP-2600). Like Proofs, it only adds reads.
+	SearchReads []string `json:"search_reads,omitempty"`
 	// Truncated is set when a cap dropped paths or file bytes.
 	Truncated bool `json:"truncated,omitempty"`
 	// readsSkill marks a PreToolUse read of a file in a skill root: the
@@ -137,6 +146,14 @@ const ProofProtectedWrite = "protected_write"
 // call the unknown tier (substrate-1 GAP-0622). A gateway that does not know
 // it ignores it.
 const ProofClaimsCut = "claims_cut"
+
+// MaxSearchReads bounds Facts.SearchReads, its file-unknown "" included.
+const MaxSearchReads = 8
+
+// MaxSearchReadBytes is the longest entry of Facts.SearchReads (PATH_MAX): a
+// longer file is the file-unknown "", at the kit and at the gateway
+// (rel-1-0-10:GAP-2763).
+const MaxSearchReadBytes = 4096
 
 // CommandWordField is the Field of a PathFact for a word of the event's
 // shell command (hookpaths.CommandPathWords) whose place in the actor's file

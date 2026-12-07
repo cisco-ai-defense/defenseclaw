@@ -323,6 +323,12 @@ func (l *lifecycle) restoreTamperedMachinePolicy(record *Deployment) bool {
 	if contains(want, enterprisepolicy.ConnectorCodex) && env.codexRequirementsTampered(validated) != "" {
 		tamperedDropIn = true
 	}
+	// OpenCode's managed config is a shared vendor file, but a file that no
+	// longer carries DefenseClaw's plugin entry left OpenCode unguarded for
+	// every account until an administrator ran repair (GAP-2409).
+	if contains(want, enterprisepolicy.ConnectorOpenCode) && env.openCodeConfigTampered() != "" {
+		tamperedDropIn = true
+	}
 	result, err := env.MachinePolicy.Verify(validated.Loaded)
 	if isCoded(err, codeMachinePolicy) || (sameStrings(coveredMachinePolicy(want, result), want) && missingClaudeVersionFloor(result) == "" && !tamperedDropIn) {
 		return false
@@ -346,7 +352,8 @@ func (l *lifecycle) restoreTamperedMachinePolicy(record *Deployment) bool {
 // TamperedFiles lists what the hook guardian finds changed since the last
 // lifecycle run that ensure puts back: a damaged hook binary, a DefenseClaw
 // machine-policy drop-in whose bytes are not the ones the lifecycle
-// published, and a Codex requirements file whose managed content is not.
+// published, a Codex requirements file whose managed content is not, and a
+// managed OpenCode config without DefenseClaw's plugin entry.
 func (e *Env) TamperedFiles() []string {
 	e.fillDefaults()
 	var out []string
@@ -366,6 +373,9 @@ func (e *Env) TamperedFiles() []string {
 		if path := e.codexRequirementsTampered(nil); path != "" {
 			tampered = append(tampered, path)
 		}
+	}
+	if path, ok := enterprisepolicy.TamperedOpenCodeConfig(opts); ok {
+		tampered = append(tampered, path)
 	}
 	for _, path := range tampered {
 		if e.Root != "" {
@@ -410,6 +420,22 @@ func (e *Env) codexRequirementsTampered(validated *validatedConfig) string {
 		return ""
 	}
 	path, _ := enterprisepolicy.TamperedCodexRequirements(opts)
+	return path
+}
+
+// openCodeConfigTampered is the managed OpenCode config DefenseClaw
+// published when it no longer carries DefenseClaw's plugin entry
+// (enterprisepolicy.TamperedOpenCodeConfig), or "".
+func (e *Env) openCodeConfigTampered() string {
+	manager, ok := e.MachinePolicy.(*policyManager)
+	if !ok {
+		return ""
+	}
+	opts, err := manager.options(nil)
+	if err != nil {
+		return ""
+	}
+	path, _ := enterprisepolicy.TamperedOpenCodeConfig(opts)
 	return path
 }
 

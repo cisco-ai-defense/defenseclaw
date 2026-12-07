@@ -683,6 +683,11 @@ func loadConfigV8SourceView(path, defaultDataDir, credentialsDir string, migrate
 		return nil, err
 	}
 	runtimeCandidate.RuntimeV8RulePackRebase = legacyV8 && !runtimeCandidate.SecureClientIntegration()
+	compiled.Plan, err = config.WithObservabilityV8ManagedMetricTemporality(
+		compiled.Plan, runtimeCandidate.DeploymentMode, compiled.Observability.MetricPolicy.Temporality)
+	if err != nil {
+		return nil, err
+	}
 	compiled.Plan, err = config.WithObservabilityV8ManagedAIDDestination(
 		compiled.Plan, config.ObservabilityV8ManagedAIDOptionsFromConfig(runtimeCandidate, raw))
 	if err != nil {

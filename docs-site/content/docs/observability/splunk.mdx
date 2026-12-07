@@ -1,6 +1,6 @@
 ---
 title: Splunk
-description: defenseclaw setup splunk configures three independent pipelines — a local Splunk in Docker for demos, remote Splunk Enterprise through HEC, and Splunk Observability Cloud through OTLP.
+description: "Configure Splunk with defenseclaw setup splunk: a local Docker Splunk for demos, Splunk Enterprise through HEC, or Splunk Observability Cloud through OTLP."
 keywords:
   - defenseclaw setup splunk
   - Splunk HEC
@@ -12,25 +12,21 @@ keywords:
 
 `defenseclaw setup splunk` has three independent modes. Each adds its own destination, so you can run more than one.
 
-Each Splunk destination keeps its HEC token under its own reference in `~/.defenseclaw/.env`, so setting up one never changes another's token. Remote setup takes the token only from `--hec-token`, `DEFENSECLAW_SETUP_SPLUNK_HEC_TOKEN` or the prompt, never from a token saved for another destination.
-
-A destination is local Splunk only if local setup created it: setup records the container it started in that destination. Every other Splunk destination is remote, whatever its address, including a remote Splunk reached through an SSH tunnel on `127.0.0.1`. `setup splunk --disable --logs` disables only the recorded local destination, and `--disable --enterprise` disables the others.
-
-A local destination from DefenseClaw 1.0.3 or earlier has no record, so it counts as remote and keeps working unchanged. If local setup finds a destination it did not record under the name it uses, or one that uses the local token reference, it stops before starting the container and names the collision. Remove an older local destination with `defenseclaw setup observability remove <name> --yes` and run local setup again. Give a remote destination its own token reference by setting it up again with an independent token. Until local setup has recorded a destination, `setup splunk --disable --logs` leaves the local container running while any other Splunk destination is enabled, and names each one with the `setup observability disable <name>` command to run first.
-
 | Mode | Use it for | What it sends |
 | --- | --- | --- |
-| `--logs` | A local demo | Logs to a Splunk container in Docker, with the bundled app |
+| `--logs` (Preview) | A local demo | Logs to a Splunk container in Docker, with the bundled app |
 | `--enterprise` | Your Splunk deployment | Logs through HEC |
-| `--o11y` | Splunk Observability Cloud | Traces and metrics over OTLP (logs optional) |
+| `--o11y` (Preview) | Splunk Observability Cloud | Traces and metrics over OTLP (logs optional) |
+
+Each Splunk destination keeps its HEC token under its own reference in `~/.defenseclaw/.env`, so setting up one never changes another's token. Local and remote are told apart [by a setup record](#local-and-remote-destinations).
 
 ## Before you start
 
-- For `--logs`: Docker running on a Linux x86-64 engine, and ports 8000 and 8088 free. On Windows, use Docker Desktop with Linux containers. The bundled `splunk/splunk:10.2.0` image is published for `linux/amd64`; use `--enterprise` with an existing Splunk server from another architecture.
+- For `--logs`: Docker with Linux containers, and ports 8000 and 8088 free. The bundled `splunk/splunk:10.2.0` image runs on x86-64 or ARM64 with amd64 emulation enabled in your Docker runtime. On Windows, local setup requires an x64 host and Docker Desktop using Linux containers with the Hyper-V backend.
 - For `--enterprise`: a HEC URL, a HEC token, and an index created ahead of time.
 - For `--o11y`: your realm (for example `us1`) and an access token.
 
-The local Splunk bridge works only with an x86_64 Docker engine. On an ARM64 Docker engine, use `--enterprise` with an existing Splunk HTTP Event Collector (HEC) endpoint. See [Known limits](/docs/support-matrix#local-splunk).
+On ARM64, setup checks that Docker can start a test command in the amd64 image before changing an existing stack. If the check fails, check emulation, Docker health and free disk, or use `--enterprise` with an existing Splunk server. Splunk itself may still fail to start if the emulator lacks a CPU feature it needs. If a saved Compose file lacks `platform: linux/amd64`, restore that line or refresh the bundle. See [Known limits](/docs/known-limits#local-splunk).
 
 ## Flags
 
@@ -64,13 +60,13 @@ The local Splunk bridge works only with an x86_64 Docker engine. On an ARM64 Doc
 
 ## Local mode (`--logs`)
 
+**Preview.** Local mode is a Preview.
+
 1. Start it.
 
    ```bash
    defenseclaw setup splunk --logs --accept-splunk-license
    ```
-
-   {/* needs-live-capture: output of `setup splunk --logs` (Docker not run on the shared dev host) */}
 
    Setup exits nonzero if Docker is missing, its daemon is stopped, a required port is busy, or the image registry cannot resolve the pinned tag. Fix the reported prerequisite and run the command again.
 
@@ -85,7 +81,7 @@ The local Splunk bridge works only with an x86_64 Docker engine. On an ARM64 Doc
 1. **License.** Without `--accept-splunk-license` the CLI prompts. Use `--non-interactive` in CI.
 2. **Docker preflight.** Docker must be running, and ports 8000 (Splunk Web) and 8088 (HEC) must be free. A leftover local Splunk from an interrupted setup does not count as a conflict: setup restarts it.
 3. **Container.** Starts the stock `splunk/splunk:10.2.0` image in Free mode, mounts the bundled `defenseclaw_local_mode` app, and waits for Splunk Web and HEC to answer.
-4. **Destination.** Writes a logs-capable `splunk_hec` destination to `https://127.0.0.1:8088/services/collector/event` (HEC over TLS), index `defenseclaw_local`, sourcetype `defenseclaw:json`. The private-network opt-in applies only to this local destination. The token is kept under `DEFENSECLAW_LOCAL_SPLUNK_HEC_TOKEN` in `~/.defenseclaw/.env`. DefenseClaw sends the token and audit batches only to this account's own Splunk listener on `127.0.0.1:8088`. A listener owned by another account gets nothing, and the readiness probe sends no token. An upgrade from 1.0.2 or 1.0.3 records a local sink that an earlier setup created, so the same rule covers it.
+4. **Destination.** Writes a logs-capable `splunk_hec` destination to `https://127.0.0.1:8088/services/collector/event` (HEC over TLS), index `defenseclaw_local`, sourcetype `defenseclaw:json`. The private-network opt-in applies only to this local destination. The token is kept under `DEFENSECLAW_LOCAL_SPLUNK_HEC_TOKEN` in `~/.defenseclaw/.env`. DefenseClaw sends the token and audit batches only to this account's own Splunk listener on `127.0.0.1:8088`. A listener owned by another account gets nothing, and the readiness probe sends no token.
 
 Splunk Web is at [http://127.0.0.1:8000](http://127.0.0.1:8000), and the app appears as **DefenseClaw Local Mode**. The HEC token and the bootstrap secret stay hidden unless you pass `--show-credentials`; keep them out of diagnostics and support output.
 
@@ -158,7 +154,11 @@ index=defenseclaw_local sourcetype=defenseclaw:json bucket="enforcement.action" 
        Redaction:   unredacted (none)
    ```
 
-   The sample is from a run with `--skip-test`. Without `--skip-test`, setup sends one probe to HEC before it saves anything. If the host name does not resolve, the connection or TLS handshake fails, or HEC does not answer 200, setup stops with exit 1 and saves nothing. `--skip-test` saves the destination without the probe. If the gateway is not running, setup cannot record the probe, so it saves the destination untested and says so; start the gateway, then run `defenseclaw observability destination test <name>`. Use `--skip-test` behind a VPN.
+   The output above is with `--skip-test`. Without it, setup sends one probe to HEC before it saves anything:
+
+   - If the host name does not resolve, the connection or TLS handshake fails, or HEC does not answer 200, setup stops with exit 1 and saves nothing.
+   - If the gateway is not running, setup cannot record the probe, so it saves the destination untested and says so. Start the gateway, then run `defenseclaw observability destination test <name>`.
+   - Use `--skip-test` behind a VPN.
 
 2. Use sourcetype `_json`, or `defenseclaw:json` if you also install a `props.conf` stanza with `KV_MODE = json` and `SHOULD_LINEMERGE = false`. Do not add `| spath` to searches on these sourcetypes; it doubles multivalue fields.
 
@@ -185,6 +185,8 @@ With sourcetype `_json` (the remote default) Splunk extracts the fields on its o
 
 ## Splunk Observability Cloud (`--o11y`)
 
+**Preview.** Splunk Observability Cloud setup is a Preview.
+
 1. Put the access token in the environment, then configure the destination.
 
    ```bash
@@ -193,13 +195,9 @@ With sourcetype `_json` (the remote default) Splunk extracts the fields on its o
    defenseclaw setup splunk --o11y --non-interactive --realm us1 --traces --metrics --logs-export
    ```
 
-   {/* needs-live-capture: output of `setup splunk --o11y` */}
-
    Traces and metrics are on by default; `--logs-export` adds logs. Do not pass `--logs` here, because it starts the local Splunk container. To create the Splunk Observability dashboards and detectors, run `defenseclaw setup splunk dashboards apply`.
 
-`--o11y` writes an OTLP HTTP destination under `observability.destinations`, pointed at `ingest.<realm>.observability.splunkcloud.com`. Traces and metrics are on by default and logs are off. The destination is named after `--app-name`, which is also the OTel service name. Apply a [redaction profile](/docs/observability/redaction) when the realm must not receive full content.
-
-Do not pass `--logs` with `--o11y`: in `setup splunk`, `--logs` starts the local Splunk container.
+`--o11y` writes an OTLP HTTP destination under `observability.destinations`, pointed at `ingest.<realm>.observability.splunkcloud.com`. The destination is named after `--app-name`, which is also the OTel service name. Apply a [redaction profile](/docs/observability/redaction) when the realm must not receive full content.
 
 `defenseclaw setup splunk dashboards` has `plan`, `apply` and `destroy`. They use the bundled Terraform, keep its working files in `~/.defenseclaw/splunk-o11y-dashboards`, and update the same Observability objects when you rerun them from the same state path.
 
@@ -220,7 +218,17 @@ defenseclaw setup splunk --disable --enterprise
 defenseclaw setup splunk --disable --o11y
 ```
 
-Each command disables its own destination and leaves the others alone. `--logs` also stops the local container once the relevant destinations are disabled. If a destination could not be disabled, the container keeps running and the command names the destination to resolve. An enabled destination that local setup did not record also keeps the container running with `--logs` (see above).
+Each command disables its own destination and leaves the others alone. `--logs` also stops the local container once the relevant destinations are disabled. If a destination could not be disabled, the container keeps running and the command names the destination to resolve. An enabled destination that local setup did not record also keeps the container running with `--logs` ([local and remote destinations](#local-and-remote-destinations)).
+
+## Local and remote destinations
+
+A destination is local Splunk only if local setup created it: setup records the container it started in that destination. Every other Splunk destination is remote, whatever its address, including a remote Splunk reached through an SSH tunnel on `127.0.0.1`.
+
+- Remote setup takes the token only from `--hec-token`, `DEFENSECLAW_SETUP_SPLUNK_HEC_TOKEN` or the prompt, never from a token saved for another destination.
+- `setup splunk --disable --logs` disables only the recorded local destination, and `--disable --enterprise` disables the others.
+- A local destination with no record counts as remote and keeps working unchanged. Remove it with `defenseclaw setup observability remove <name> --yes` and run local setup again.
+- If local setup finds a destination it did not record under the name it uses, or one that uses the local token reference, it stops before starting the container and names the collision. Give a remote destination its own token reference by setting it up again with an independent token.
+- Until local setup has recorded a destination, `setup splunk --disable --logs` leaves the local container running while any other Splunk destination is enabled, and names each one with the `setup observability disable <name>` command to run first.
 
 ## Verify
 

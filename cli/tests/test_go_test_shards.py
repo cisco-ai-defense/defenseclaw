@@ -13,6 +13,7 @@ import scripts.go_test_shards as go_test_shards
 from scripts.go_test_shards import (
     MAX_RUN_PATTERN_CHARS,
     bounded_regexes,
+    built_test_files,
     check_exact_cover,
     discover_test_files,
     match_test_files,
@@ -51,6 +52,56 @@ def test_go_test_file_shards_are_deterministic_and_exhaustive(tmp_path: Path) ->
     ]
     assert set(first[0]).isdisjoint(first[1])
     assert {"TestLargeA", "TestLargeB"} in (set(first[0]), set(first[1]))
+
+
+def test_go_shard_discovery_excludes_package_setup_and_non_tests(tmp_path: Path) -> None:
+    (tmp_path / "sample_test.go").write_text(
+        "package sample\n"
+        "func TestMain(m *testing.M) {}\n"
+        "func Testhelper(t *testing.T) {}\n"
+        "func TestReal(t *testing.T) {}\n",
+        encoding="utf-8",
+    )
+    assert discover_test_files(tmp_path) == [(tmp_path / "sample_test.go", ("TestReal",))]
+
+
+def test_go_race_shard_uses_race_build_files() -> None:
+    root = Path(__file__).resolve().parents[2]
+    package = root / "internal/gateway"
+    files = [
+        (package / "gap0515_race_on_test.go", ("TestMarkerOn",)),
+        (package / "gap0515_race_off_test.go", ("TestMarkerOff",)),
+    ]
+    built = {path.name for path, _ in built_test_files(files, package, race=True)}
+    assert "gap0515_race_on_test.go" in built
+    assert "gap0515_race_off_test.go" not in built
+
+
+def test_hosted_gateway_plans_use_the_built_file_set() -> None:
+    root = Path(__file__).resolve().parents[2]
+    workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    python_steps = workflow["jobs"]["python-test"]["steps"]
+    assert any(
+        step.get("uses", "").startswith("actions/setup-go@")
+        and step.get("with", {}).get("go-version-file") == "go.mod"
+        for step in python_steps
+    ), "Python shard planner tests need the Go toolchain from go.mod"
+    windows_workflow = yaml.safe_load((root / ".github/workflows/windows-native.yml").read_text(encoding="utf-8"))
+    windows_python_steps = windows_workflow["jobs"]["windows-python"]["steps"]
+    assert any(
+        step.get("uses", "").startswith("actions/setup-go@")
+        and step.get("with", {}).get("go-version-file") == "go.mod"
+        for step in windows_python_steps
+    ), "Windows Python shard planner tests need the Go toolchain from go.mod"
+    for job_name, expected in (
+        ("go-test-gateway", "--built-files --race-build"),
+        ("go-test-gateway-coverage", "--built-files"),
+    ):
+        steps = workflow["jobs"][job_name]["steps"]
+        run = next(step["run"] for step in steps if "plan=(python3 scripts/go_test_shards.py" in step.get("run", ""))
+        assert expected in run
+        if job_name == "go-test-gateway-coverage":
+            assert "--race-build" not in run
 
 
 def test_go_test_shards_reject_invalid_count() -> None:
@@ -353,7 +404,8 @@ def test_linux_gateway_shards_keep_ordinary_tests_covered() -> None:
     seconds = json.loads((root / "scripts/test-timings/go-linux.json").read_text(encoding="utf-8"))["tests"][
         "internal/gateway"
     ]
-    files = discover_test_files(root / "internal/gateway")
+    package = root / "internal/gateway"
+    files = built_test_files(discover_test_files(package), package, race=True)
     shards = partition_test_files(files, _gateway_shard_count(root), seconds)
     names = [name for _, file_names in files for name in file_names]
     assert check_exact_cover(shards, names) == []
@@ -379,7 +431,8 @@ def test_linux_gateway_shard_timeouts_fit_the_job() -> None:
         "TestRouteOnlyHumanTextMatchesTheFullDecodeRandom",
     ):
         assert seconds[name] > 30, name
-    files = discover_test_files(root / "internal/gateway")
+    package = root / "internal/gateway"
+    files = built_test_files(discover_test_files(package), package, race=True)
     weigh = go_test_shards.test_weigher(seconds)
     for index, shard in enumerate(partition_test_files(files, _gateway_shard_count(root), seconds)):
         planned = sum(weigh(name) for name in shard)
@@ -389,10 +442,38 @@ def test_linux_gateway_shard_timeouts_fit_the_job() -> None:
         assert shard_timeout_seconds(shard, seconds) >= planned * go_test_shards.TIMEOUT_HEADROOM
 
 
+def _gateway_coverage_shard_count(root: Path) -> int:
+    job = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"][
+        "go-test-gateway-coverage"
+    ]
+    shards = int(next(step["env"]["GO_TEST_SHARDS"] for step in job["steps"] if "GO_TEST_SHARDS" in step.get("env", {})))
+    assert job["strategy"]["matrix"]["shard"] == list(range(shards))
+    return shards
+
+
+def test_linux_gateway_coverage_shards_cover_every_test_inside_the_job() -> None:
+    # The coverage shards plan on the plain -covermode=atomic times
+    # (go-linux-cover.json): every gateway test in exactly one shard, and no
+    # shard at the cap.
+    root = Path(__file__).resolve().parents[2]
+    seconds = json.loads((root / "scripts/test-timings/go-linux-cover.json").read_text(encoding="utf-8"))["tests"][
+        "internal/gateway"
+    ]
+    package = root / "internal/gateway"
+    files = built_test_files(discover_test_files(package), package)
+    shards = partition_test_files(files, _gateway_coverage_shard_count(root), seconds)
+    names = [name for _, file_names in files for name in file_names]
+    assert check_exact_cover(shards, names) == []
+    weigh = go_test_shards.test_weigher(seconds)
+    for index, shard in enumerate(shards):
+        planned = sum(weigh(name) for name in shard)
+        wanted = planned * go_test_shards.TIMEOUT_HEADROOM + go_test_shards.TIMEOUT_PAD_SECONDS
+        assert wanted < go_test_shards.TIMEOUT_CAP_SECONDS, (index, planned)
+
+
 def test_linux_audit_shard_timeouts_fit_the_job() -> None:
-    # Four audit shards planned 523 s each against a flat 11m -timeout
-    # (rel-1-0-10:GAP-1216); five keep the planned time and its 1.5x headroom
-    # under the cap, as the gateway shards do.
+    # The audit matrix must keep each measured shard below the timeout cap
+    # after headroom and the fixed pad, even when new test weights arrive.
     root = Path(__file__).resolve().parents[2]
     seconds = json.loads((root / "scripts/test-timings/go-linux.json").read_text(encoding="utf-8"))["tests"][
         "internal/audit"
@@ -417,7 +498,7 @@ def test_shard_timeout_is_the_planned_time_with_headroom_inside_floor_and_cap(
 ) -> None:
     seconds = {"TestA": 300.0, "TestB": 100.0, "TestC": 10.0, "*": 0.5}
     assert shard_timeout_seconds(["TestA", "TestB"], seconds) == 660  # 400 x 1.5 + 60
-    assert shard_timeout_seconds(["TestC", "TestUnrecorded"], seconds) == 240  # floor
+    assert shard_timeout_seconds(["TestC", "TestUnrecorded"], seconds) == 600  # floor
     assert shard_timeout_seconds(["TestA", "TestB", "TestA2"], {**seconds, "TestA2": 300.0}) == 720  # cap
 
     package = tmp_path / "pkg" / "a"
@@ -430,7 +511,7 @@ def test_shard_timeout_is_the_planned_time_with_headroom_inside_floor_and_cap(
     timings.write_text(json.dumps({"tests": {"pkg/a": seconds}}), encoding="utf-8")
     monkeypatch.setattr(go_test_shards, "ROOT", tmp_path)
     argv = ["go_test_shards.py", "--package-dir", str(package), "--shard-count", "2", "--timings", str(timings)]
-    for index, want in ((0, "510s"), (1, "240s")):  # TestA alone; TestB + TestC (110 s) at the floor
+    for index, want in ((0, "600s"), (1, "600s")):  # TestA alone (510 s) and TestB + TestC (225 s): both at the floor
         monkeypatch.setattr(sys, "argv", [*argv, "--shard-index", str(index), "--timeout"])
         assert go_test_shards.main() == 0
         assert capsys.readouterr().out.strip() == want
@@ -881,7 +962,9 @@ def test_plain_gateway_shards_plan_on_plain_times() -> None:
     # test binary's start and a slower box). 1.0.11 grew the package to
     # 9,824 planned plain seconds (one plain run of every gateway test, 16
     # shards at GOMAXPROCS=4 on dc-build-1, 2026-11-29: 554-706 s a shard):
-    # 16 shards plan 614 s each, 18 plan 546 s.
+    # 16 shards plan 614 s each, 18 plan 546 s. The measured 1.0.12 race
+    # timings of new tests feed the plain plan when a plain measurement is
+    # absent; 18 shards now exceed the 560 s bound, so plan 20.
     root = Path(__file__).resolve().parents[2]
     plain, linux = (
         json.loads((root / "scripts/test-timings" / name).read_text(encoding="utf-8"))
@@ -892,7 +975,7 @@ def test_plain_gateway_shards_plan_on_plain_times() -> None:
         assert recorded[name] >= linux["tests"]["internal/gateway"][name], name
     tests = package_test_seconds([plain, linux], "internal/gateway")
     weigh = weigher_of(tests)
-    shards = partition_test_files(discover_test_files(root / "internal/gateway"), 18, tests)
+    shards = partition_test_files(discover_test_files(root / "internal/gateway"), 20, tests)
     jobs = [sum(weigh(name) for name in names) for names in shards]
     assert max(jobs) <= 560, [round(seconds) for seconds in jobs]
 

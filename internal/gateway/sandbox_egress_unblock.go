@@ -214,7 +214,15 @@ func (a *APIServer) sandboxRelayUnblock(ctx context.Context, reg sandboxreg.Regi
 			switch d.Kind {
 			case sandboxrelay.DecisionEgressBlock:
 				return "", false
-			case sandboxrelay.DecisionUnblock:
+			case sandboxrelay.DecisionUnblock, sandboxrelay.DecisionEgressAllow:
+				// An "always" approval joins the egress proxy's unblock index
+				// like a saved unblock (the daemon's unblockIndex), so the
+				// proxy lets the sandbox reach the host; the hook rule is lifted
+				// for it under the same checks. A session approval is not in
+				// that index (rel-1-0-2 FG-05 F3).
+				if d.Kind == sandboxrelay.DecisionEgressAllow && d.Scope != sandboxrelay.DecisionScopeAlways {
+					continue
+				}
 				if d.Scope == sandboxrelay.DecisionScopeSession && d.CreatedAt.Before(sessionStart) {
 					// An earlier session's: it ended when the sandbox stopped.
 					continue

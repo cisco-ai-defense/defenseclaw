@@ -47,6 +47,10 @@ import (
 // later, there is no document.
 const substrateExitUnreachable = 75
 
+// substrateInstallNamespace is the documented namespace of the DefenseClaw
+// chart; setup, verify, doctor and status default to it.
+const substrateInstallNamespace = "defenseclaw-system"
+
 // substrateClusterFlags say how an administrator reads the cluster: with
 // kubectl, the SubstrateInstall file and their own cloud credentials.
 type substrateClusterFlags struct {
@@ -74,7 +78,7 @@ func (f *substrateClusterFlags) addKube(cmd *cobra.Command) {
 	fl := cmd.Flags()
 	fl.StringVar(&f.kubeconfig, "kubeconfig", "", "kubectl configuration file (default: kubectl's own)")
 	fl.StringVar(&f.kubeContext, "kube-context", "", "kubectl context to use")
-	fl.StringVar(&f.namespace, "namespace", "defenseclaw-system", "namespace DefenseClaw is installed in")
+	fl.StringVar(&f.namespace, "namespace", substrateInstallNamespace, "namespace DefenseClaw is installed in")
 	fl.StringVar(&f.substrateNS, "substrate-namespace", "ate-system", "namespace Agent Substrate runs in")
 	fl.StringVar(&f.installFile, "install-file", "", "the SubstrateInstall file you gave ate-setup (the callout and router settings are read from it)")
 	fl.StringVar(&f.configFile, "config", "", "DefenseClaw config.yaml (default: read from the cluster)")

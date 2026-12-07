@@ -13,17 +13,7 @@ keywords:
 
 Pick the sandbox pack that fits your project, add your own hosts, and lock a project to the sites its sandbox reached. A pack is one YAML file that sets web access, how connection requests are approved, live mount or copy, hidden secret files and skip-permissions mode.
 
-Keys, defaults and rules for sandbox policy packs and the `sandbox.admin` limits. For tasks see [Choose a pack](#choose-a-pack). `defenseclaw sandbox policy explain` shows the policy a run would get and where each setting comes from.
-
-## The built-in packs at a glance
-
-| Pack | Web access | Your project | Skip-permissions |
-| --- | --- | --- | --- |
-| `open` (default) | Any site by name, except the blocklist, private networks and this machine | Mounted live | On |
-| `balanced` | A curated developer allowlist | Mounted live | On |
-| `strict` | None, only the model provider | Copied | Off |
-
-Every setting of each pack is in [Built-in packs](#built-in-packs). Sandboxes must be set up first.
+This page also holds the keys, defaults and rules for packs and the `openshell.admin` limits. `defenseclaw sandbox policy explain` shows the policy a run would get and where each setting comes from. Sandboxes must be set up first.
 
 ## Built-in packs
 
@@ -46,7 +36,8 @@ The pack files are embedded in the binary (source: `policies/sandbox/<name>/pack
 
 All three use the built-in blocklist feed, hide the same list of secret files and flag the same list of files that can run code. The `balanced` allowlist covers package registries (npm and Yarn, PyPI, the Go module proxy, crates.io, RubyGems, Maven Central, Gradle, NuGet, Packagist, Hex, pub.dev, conda), source hosts (`github.com`, `api.github.com`, `codeload.github.com`, `*.githubusercontent.com`, `ghcr.io`, `gitlab.com`, `bitbucket.org`), toolchains (Node.js, Rust, `www.python.org`, uv) and common documentation. `defenseclaw sandbox pack show balanced` prints the exact list, which is also the egress proxy's allowlist feed.
 
-In 1.0.4 the list is these 50 hosts, on ports 80 and 443:
+<Accordions>
+<Accordion title="The balanced allowlist (50 hosts, ports 80 and 443)" id="the-balanced-allowlist">
 
 ```text
 registry.npmjs.org, registry.yarnpkg.com, repo.yarnpkg.com, pypi.org, files.pythonhosted.org,
@@ -59,6 +50,9 @@ static.rust-lang.org, sh.rustup.rs, www.python.org, astral.sh, releases.astral.s
 developer.mozilla.org, go.dev, pkg.go.dev, docs.rs, doc.rust-lang.org, docs.github.com,
 docs.npmjs.com, www.typescriptlang.org, learn.microsoft.com, stackoverflow.com
 ```
+
+</Accordion>
+</Accordions>
 
 An allowlist limits where, not what. The proxy sees HTTPS as encrypted tunnels, so every allowed host can receive data as well as serve it.
 
@@ -151,13 +145,13 @@ A pack lives at `<sandbox.pack_dir>/<name>/pack.yaml`. `sandbox.pack_dir` defaul
 | `extends` | No | | A built-in pack name or a custom pack name in `pack_dir`. Paths are refused. |
 | `network.mode` | Yes | | `open`, `allowlist` or `deny`. Maps to profile `open`, `balanced`, `strict`. |
 | `approvals.mode` | Yes | | `auto`, `triage` or `manual`. |
-| `observe.process_tree` | No | `false` | `true` samples the sandbox's processes every 5 seconds (15 on a Mac when sampling its MicroVM is slow). |
+| `observe.process_tree` | No | `false` | `true` samples the sandbox's processes every 5 seconds (15 on a MicroVM when sampling the VM is slow). |
 | `egress.feeds` | No | `[builtin]` | Only `builtin`; `[]` turns the feed off. At most 16. |
 | `egress.block` | No | `[]` | Host patterns. At most 1024. |
 | `egress.allow` | No | `[]` | Host patterns, never one that covers a whole top-level domain such as `*.com`, or an address range wider than `/8` (IPv4) or `/16` (IPv6). At most 1024. |
 | `egress.ports` | No | `[80, 443]` | Ports 1-65535. At least one unless `network.mode` is `deny`. At most 64. |
 | `egress.large_upload_mb` | No | `25` | 0-1048576. `0` turns the report off. |
-| `egress.block_large_uploads` | No | `false` | `true` also cuts the upload that crosses `large_upload_mb` and refuses later requests to the host. |
+| `egress.block_large_uploads` | No | `false` | **Preview.** `true` also cuts the upload that crosses `large_upload_mb` and refuses later requests to the host. |
 | `workspace.mode` | Yes | | `mount` or `copy`. |
 | `workspace.masks` | No | `[]` | Project globs of secret files to hide. At most 1024. |
 | `workspace.unmask` | No | `[]` | Project globs kept visible anyway, such as `.env.example`. |
@@ -227,7 +221,14 @@ Five layers. The first three can override the one before; the last two only tigh
 
 ### Large-upload alert threshold
 
-Each sandbox has its own threshold: `sandbox.egress.large_upload_mb` when above 0, else the resolved pack's `egress.large_upload_mb`, including a run's `--pack` (`--profile` changes no pack setting). A change reaches running sandboxes on the next config reload. The report is an activity event and a HIGH finding (`SANDBOX_EGRESS_LARGE_UPLOAD` in the egress audit record when cut). With the block on, DefenseClaw stops the upload before the chunk that crosses the threshold and refuses later connections to that host, and to other new hosts under the same domain or at the same address. Exempt: hosts you unblocked, hosts on an allow list you or your administrator wrote (`sandbox.egress.allow`, a custom pack's `egress.allow`, `admin.egress_allow_only`). The balanced curated list does not exempt a host. The count starts again when the daemon restarts. Under `strict` nothing passes the proxy, so there is nothing to report. How the user sees a cut: [sandbox network](/docs/sandboxes/network#large-uploads).
+Each sandbox has its own threshold: `openshell.egress.large_upload_mb` when above 0, else the resolved pack's `egress.large_upload_mb`, including a run's `--pack` (`--profile` changes no pack setting). A change reaches running sandboxes on the next config reload.
+
+- The report is an activity event and a HIGH finding (`SANDBOX_EGRESS_LARGE_UPLOAD` in the egress audit record when cut).
+- With the block on, DefenseClaw stops the upload before the chunk that crosses the threshold. It refuses later connections to that host, and to other new hosts under the same domain or at the same address.
+- Exempt: hosts you unblocked, and hosts on an allow list you or your administrator wrote (`openshell.egress.allow`, a custom pack's `egress.allow`, `admin.egress_allow_only`). The balanced curated list does not exempt a host.
+- The count starts again when the daemon restarts. Under `strict` nothing passes the proxy, so there is nothing to report.
+
+How the user sees a cut: [sandbox network](/docs/sandboxes/network#large-uploads).
 
 ### The allow list
 
@@ -313,64 +314,16 @@ defenseclaw sandbox policy suggest --sandbox myapp-claude \
 | Hosts to allow | Every host the sandbox reached that balanced does not cover, each with a comment naming the programs that reached it. |
 | Comments only | Hosts only ever refused, shadow AI hosts, blocklist hosts and the sandbox's model provider are listed, not allowed. |
 
-The pack extends `balanced` and allows each host the sandbox reached that balanced does not cover, with a comment naming the programs that reached it. Hosts only ever refused, shadow AI hosts and the model provider are listed as comments, not allowed. Review every host, then lock the project:
-
-```bash
-defenseclaw sandbox run claude --pack myapp
-```
-
-Nothing applies until you run with the pack (`defenseclaw sandbox run claude --pack myapp`, or `sandbox.pack: myapp`). Review every host first.
+Nothing applies until you run with the pack. Review every host, then lock the project with `defenseclaw sandbox run claude --pack myapp`, or `openshell.pack: myapp`.
 
 A project can also ask for a stricter sandbox with a [`.defenseclaw/sandbox.yaml`](#repository-policy-defenseclawsandboxyaml).
 
 ![defenseclaw sandbox policy suggest --pack-out: the pack it wrote, extending balanced and allowing one host with the program that reached it, then comments listing the hosts balanced already covers, the host that was only ever refused, the shadow AI host and the sandbox's model provider](/images/sandboxes/screens/terminal-policy-recorded-pack.png)
 
-<TerminalAnimation
-  cwd="~/code/myapp"
-  speed={1.5}
-  height={500}
-  ariaLabel="Animated terminal replay of record then lock: policy suggest --diff lists the settings a recorded pack would change and the destinations it would block, then --pack-out writes a pack that extends balanced and allows the one extra host, with comments for the hosts it leaves out."
-  caption="Recorded on DefenseClaw 1.0.4 from a real Claude Code sandbox on Linux after a session on the `open` pack. Nothing is applied by `suggest`; you review the file, then run with `--pack`."
-  frames={[
-    { type: "cmd", text: "defenseclaw sandbox policy suggest --sandbox myapp-a84c --diff", pauseMs: 700 },
-    { type: "out", text: "  pack myapp-a84c-recorded against the policy of sandbox myapp-a84c (pack open):" },
-    { type: "out", text: "    profile                    open → balanced" },
-    { type: "out", text: "    network.mode               open → allowlist" },
-    { type: "out", text: "    approvals.mode             auto → triage" },
-    { type: "out", text: "    egress.allow               +example.org, registry.npmjs.org, registry.yarnpkg.com (+48 more; -o json lists all)" },
-    { type: "out", text: "    egress.large_upload_mb     25 → 10" },
-    { type: "out", text: "    hooks.on_tamper            alert → stop" },
-    { type: "out", text: "    hooks.on_silence           alert → stop" },
-    { type: "warn", text: "⚠ reached now, blocked with the pack:" },
-    { type: "out", text: "    api.openai.com:443 — network_allowlist  (network.mode allowlist (profile balanced))" },
-    { type: "spacer" },
-    { type: "cmd", text: "defenseclaw sandbox policy suggest --sandbox myapp-a84c --pack-out ~/.defenseclaw/policies/sandbox/myapp/pack.yaml && cat ~/.defenseclaw/policies/sandbox/myapp/pack.yaml", pauseMs: 700 },
-    { type: "ok", text: "  ✓ wrote ~/.defenseclaw/policies/sandbox/myapp/pack.yaml: pack myapp, extends balanced, 1 host to allow" },
-    { type: "dim", text: "  review it, then lock a project to it: defenseclaw sandbox run --pack ~/.defenseclaw/policies/sandbox/myapp/pack.yaml (or put it at ~/.defenseclaw/policies/sandbox/myapp/pack.yaml and use --pack myapp)" },
-    { type: "dim", text: "# Recorded by `defenseclaw sandbox policy suggest` on 2026-10-26 from what sandbox myapp-a84c reached." },
-    { type: "dim", text: "# Review every host before you lock a project to this pack; nothing is applied until you" },
-    { type: "dim", text: "# run with it: defenseclaw sandbox run --pack <this file>, or put it at <sandbox.pack_dir>/myapp/pack.yaml." },
-    { type: "out", text: "version: 1" },
-    { type: "out", text: "name: myapp" },
-    { type: "out", text: "description: \"The balanced pack plus the destinations sandbox myapp-a84c reached, recorded 2026-10-26\"" },
-    { type: "out", text: "extends: balanced" },
-    { type: "out", text: "egress:" },
-    { type: "out", text: "  allow:" },
-    { type: "out", text: "    - \"example.org\" # 1 request; by /usr/bin/curl" },
-    { type: "dim", text: "# Covered by the balanced pack's curated allowlist: api.github.com, pypi.org, registry.npmjs.org" },
-    { type: "dim", text: "# Not suggested, only ever refused:" },
-    { type: "dim", text: "#   pastebin.com: only ever refused (paste_site)" },
-    { type: "dim", text: "# Not suggested:" },
-    { type: "dim", text: "#   api.openai.com: shadow AI (OpenAI): an AI service the harness does not use; add it yourself if you use it" },
-    { type: "dim", text: "#   bedrock-mantle.us-east-1.api.aws: the sandbox's model provider opens it directly to its own programs" },
-  ]}
-/>
 
 ## Test the policy
 
-To keep it locked in CI, run `defenseclaw sandbox policy test --pack FILE --fixture egress-expectations.yaml`. It exits 1 when a decision does not match.
-
-To keep a pack from drifting, list expected decisions in a fixture and run `policy test`:
+To keep a pack from drifting, in CI for example, list expected decisions in a fixture and run `policy test`:
 
 ```yaml
 - {host: registry.npmjs.org, port: 443, expect: allow}
@@ -392,37 +345,6 @@ The Pack row names your pack, and each setting shows the layer that set it.
 
 ![defenseclaw sandbox policy test --sandbox myapp-claude --host pastebin.com:443: the destination is blocked by a blocklist feed entry, with the rule, the source and the reason](/images/sandboxes/screens/terminal-policy-test.png)
 
-<TerminalAnimation
-  cwd="~/code/myapp"
-  speed={1.5}
-  height={480}
-  ariaLabel="Animated terminal replay of four policy test runs: registry.npmjs.org allowed by the balanced pack's curated allowlist, api.openai.com blocked by balanced's allowlist mode, pastebin.com blocked by a blocklist feed entry on the open pack, and registry.npmjs.org blocked by the strict profile."
-  caption="Recorded on DefenseClaw 1.0.4 on Linux; on an unmanaged computer, `policy test` resolves a pack without the daemon. The output is identical to the 1.0.3 recording."
-  frames={[
-    { type: "cmd", text: "defenseclaw sandbox policy test --pack balanced --host registry.npmjs.org:443", pauseMs: 700 },
-    { type: "out", text: "  pack balanced · profile balanced · network allowlist" },
-    { type: "out", text: "DESTINATION             DECISION  RULE                      SOURCE" },
-    { type: "out", text: "registry.npmjs.org:443  allowed   allow registry.npmjs.org  DefenseClaw's curated allowlist (pack balanced)" },
-    { type: "spacer" },
-    { type: "cmd", text: "defenseclaw sandbox policy test --pack balanced --host api.openai.com:443", pauseMs: 700 },
-    { type: "out", text: "  pack balanced · profile balanced · network allowlist" },
-    { type: "out", text: "DESTINATION         DECISION                                          RULE               SOURCE" },
-    { type: "out", text: "api.openai.com:443  blocked (`defenseclaw sandbox unblock` lifts it)  network_allowlist  network.mode allowlist (profile balanced)" },
-    { type: "dim", text: "  This sandbox's network profile only allows destinations on its allowlist." },
-    { type: "spacer" },
-    { type: "cmd", text: "defenseclaw sandbox policy test --pack open --host pastebin.com:443", pauseMs: 700 },
-    { type: "out", text: "  pack open · profile open · network open" },
-    { type: "out", text: "DESTINATION       DECISION                                          RULE           SOURCE" },
-    { type: "out", text: "pastebin.com:443  blocked (`defenseclaw sandbox unblock` lifts it)  feed Pastebin  the defenseclaw-blocklist blocklist feed (entry Pastebin)" },
-    { type: "dim", text: "  Public paste sites publish whatever is posted to anyone with the link, a common way to exfiltrate code and secrets." },
-    { type: "spacer" },
-    { type: "cmd", text: "defenseclaw sandbox policy test --pack strict --host registry.npmjs.org:443 --binary /usr/bin/curl", pauseMs: 700 },
-    { type: "out", text: "  pack strict · profile strict · network deny" },
-    { type: "out", text: "DESTINATION                             DECISION  RULE          SOURCE" },
-    { type: "out", text: "registry.npmjs.org:443 (/usr/bin/curl)  blocked   network_deny  network.mode deny (profile strict)" },
-    { type: "dim", text: "  the strict profile runs without the egress proxy" },
-  ]}
-/>
 
 ## Admin constraints
 
@@ -465,10 +387,22 @@ A malformed value, such as an unknown `locked` key or a bad digest, is a configu
 | `allowed_harnesses` | Only these harnesses run (`claude-code` and `claudecode` are the same). With the pack's `harness.allowed`, only harnesses on both lists. |
 | `egress_block` | Blocked for every sandbox, checked first. A host name also blocks its subdomains. Neither unblock nor approval opens them. |
 | `egress_allow_only` | The complete list of hosts any sandbox may reach. Entries match exactly (`github.com` does not admit `*.github.com`). A private host entry opens it. Raises the profile to at least `balanced`. Unblocks and approvals outside the list are refused. Hosts on it are exempt from the large-upload block. |
-| `block_large_uploads` | Turns the large-upload block on for every sandbox. A pack with `large_upload_mb: 0` gets 25 MiB, and a threshold above 25 MiB is lowered to 25 MiB (or the required pack's own, when higher). Users can lift the block for one host unless `allow_unblock` is `false`. |
+| `block_large_uploads` | **Preview.** Turns the large-upload block on for every sandbox. A pack with `large_upload_mb: 0` gets 25 MiB, and a threshold above 25 MiB is lowered to 25 MiB (or the required pack's own, when higher). Users can lift the block for one host unless `allow_unblock` is `false`. |
 | `require_copy_for` | Project path globs that must run in copy mode. `*` and `?` match within a segment, `**` any number. A pattern without wildcards covers the folder and everything below it. `~/` expands to the home of the account that computes the policy. Mounting a parent of a covered folder counts. Matching ignores case and follows symbolic links. |
 | `max_resources` | Ceilings. `cpu`: cores up to three decimals or millicores (`"2"`, `"1.5"`, `"500m"`). `memory`: bytes with a `Ki`, `Mi`, `Gi`, `Ti` or `k`, `K`, `M`, `G`, `T` suffix. A run that asks for nothing gets the ceiling. |
 | `locked` | `sandbox` keys per-run options may not loosen. |
+
+### Authoritative and advisory admin blocks
+
+On a per-user install the user owns `config.yaml`, so the admin block is enforced but advisory. On a standalone `managed_enterprise` install the administrator owns it, the block is authoritative, and each guardrail profile can add a tighter `sandbox` section ([Sandboxes on managed computers](/docs/enterprise/sandboxes)). Sandboxes do not run on Windows.
+
+When the block is advisory, the doctor's **Organization policy** row says so and names each constraint:
+
+```text
+  ✓ Organization policy        advisory (you own config.yaml and can change it): profile balanced or stricter, harnesses claudecode, codex only, copy mode for ~/customers/**, 1 blocked host, at most 4 CPUs and 8Gi memory, locked: profile
+```
+
+On a standalone managed install the block is authoritative and a guardrail profile's `sandbox` section can only tighten it. That section takes the keys above plus `allowed`, `required_for`, `when_unavailable`, `user_approvals`, `allowed_credentials`, `on_silence`, `max_silence_after`, `process_tree`, `foreign_sandboxes`, `allow_upstream_telemetry`, `delete_stopped_after`, `request_access`, `driver_fallback` and `runtimes` ([Sandboxes on managed computers](/docs/enterprise/sandboxes), [Sandbox policy pushdown](/docs/enterprise/configuration)).
 
 ### `locked`
 
@@ -533,19 +467,10 @@ The [sandbox API](/docs/reference/gateway-api) returns the reason as the error's
 sandbox policy: openshell.admin.required_pack strict has digest sha256:9af8…, not the pinned openshell.admin.required_pack_digest sha256:3f5c…
 ```
 
-## Authoritative and advisory admin blocks
+## Example organizations
 
-On a per-user install the user owns `config.yaml`, so the admin block is enforced but advisory. On a standalone `managed_enterprise` install the administrator owns it, the block is authoritative, and each guardrail profile can add a tighter `sandbox` section ([Sandboxes on managed computers](/docs/enterprise/sandboxes)). Sandboxes do not run on Windows.
-
-When the block is advisory, the doctor's **Organization policy** row says so and names each constraint:
-
-```text
-  ✓ Organization policy        advisory (you own config.yaml and can change it): profile balanced or stricter, harnesses claudecode, codex only, copy mode for ~/customers/**, 1 blocked host, at most 4 CPUs and 8Gi memory, locked: profile
-```
-
-On a standalone managed install the block is authoritative and a guardrail profile's `sandbox` section can only tighten it. That section takes the keys above plus `allowed`, `required_for`, `when_unavailable`, `user_approvals`, `allowed_credentials`, `on_silence`, `max_silence_after`, `process_tree`, `foreign_sandboxes`, `allow_upstream_telemetry`, `delete_stopped_after` and `request_access` ([Sandboxes on managed computers](/docs/enterprise/sandboxes), [Sandbox policy pushdown](/docs/enterprise/configuration)).
-
-## Example: a balanced organization
+<Tabs items={['Balanced', 'Strict']}>
+<Tab value="Balanced">
 
 A balanced organization: fast development on the web allowlist, customer code never mounted live, one file-sharing service off limits.
 
@@ -572,7 +497,8 @@ sandbox:
 
 Developers get the curated allowlist plus `artifacts.example.com`, can unblock other hosts one at a time but never `files.example.net`, run only Claude Code and Codex, get at most 4 CPUs and 8 GiB, and can pick `strict` but never `open`.
 
-## Example: a strict organization
+</Tab>
+<Tab value="Strict">
 
 A strict organization: no web, no host access, every change reviewed.
 
@@ -594,6 +520,9 @@ sandbox:
 ```
 
 Every run uses `strict`: no web beyond the model provider, manual approval of every request, a copy, prompts kept, no MCP servers. With `allow_unblock: false`, approvals cannot be kept and a one-time approval cannot reach a blocklisted, feed-listed or private destination. To limit one-time approvals of other hosts, list the permitted hosts in `egress_allow_only`.
+
+</Tab>
+</Tabs>
 
 ## Related
 

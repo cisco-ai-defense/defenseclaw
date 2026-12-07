@@ -92,6 +92,16 @@ def test_nothing_bundled_means_no_packs(tmp_path, monkeypatch) -> None:
     assert pc.protection_packs() == [] and pc.tool_chains() == [] and pc.enabled_protection("") == ()
 
 
+def test_windows_stages_the_self_protection_rule_list() -> None:
+    harness = (ROOT / "scripts" / "windows-native-ci.ps1").read_text(encoding="utf-8")
+    stage = re.search(r"(?ms)^function Stage-PackageData\b.*?(?=^function |\Z)", harness)
+    assert stage
+    assert (
+        r"Copy-Item -LiteralPath (Join-Path $WorkspaceRoot 'policies\guardrail\self-protection-rules.json') "
+        r"-Destination (Join-Path $data 'policies\guardrail')"
+    ) in stage.group(0)
+
+
 def test_bundled_mcp_yara_pack_is_package_data_and_staged() -> None:
     """GAP-1084: the wheel shipped without policies/yara/mcp-tools."""
     patterns = _package_data()
