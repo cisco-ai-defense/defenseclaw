@@ -248,6 +248,77 @@ func simpleMayBeReadonlyScript(file *syntax.File, decls []*syntax.DeclClause, na
 				found = true
 				return false
 			}
+			// A readonly declaration in text the shell may run can prevent a
+			// later assignment from resetting a guarded value. Inspect known
+			// action/callback/alias text; unknown sourced text stays uncertain.
+			readBody := func(arg *syntax.Word) bool {
+				text, known := simpleStaticWord(arg, nil)
+				if !known {
+					return true
+				}
+				parsed, ok := shellparse.Parse(text)
+				return !ok || walk(parsed, depth+1)
+			}
+			switch program {
+			case "source", ".":
+				found = true
+				return false
+			case "trap":
+				if len(args) == 0 {
+					return true
+				}
+				action := 0
+				option, known := simpleStaticWord(args[0], nil)
+				if !known {
+					found = true
+					return false
+				}
+				switch option {
+				case "-l", "-p":
+					return true
+				case "--":
+					action++
+				}
+				if action < len(args) {
+					found = readBody(args[action])
+				}
+				return !found
+			case "mapfile", "readarray":
+				for i, arg := range args {
+					option, known := simpleStaticWord(arg, nil)
+					if !known {
+						found = true
+						return false
+					}
+					if option == "-C" || strings.HasPrefix(option, "-C") && len(option) > 2 {
+						if option == "-C" && i+1 < len(args) {
+							found = readBody(args[i+1])
+						} else {
+							found = true // attached callback or missing value
+						}
+						return !found
+					}
+				}
+				return true
+			case "alias":
+				for _, arg := range args {
+					definition, known := simpleStaticWord(arg, nil)
+					if !known {
+						found = true
+						return false
+					}
+					_, body, assigned := strings.Cut(definition, "=")
+					if !assigned {
+						continue
+					}
+					parsed, ok := shellparse.Parse(body)
+					if !ok || walk(parsed, depth+1) {
+						found = true
+						return false
+					}
+				}
+				return true
+			}
 			if program == "eval" {
 				words := make([]string, 0, len(args))
 				for _, arg := range args {
