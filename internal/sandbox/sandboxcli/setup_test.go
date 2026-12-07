@@ -128,7 +128,7 @@ func TestSetupMovesASandboxPortAnotherProcessHolds(t *testing.T) {
 			Status: openshell.StatusFail, Detail: fmt.Sprintf("127.0.0.1:%d is in use by another process", held)})
 	})
 	_ = ta.Setup(bg, SetupOptions{Yes: true, SkipImages: true, NoWrappers: true})
-	has(t, ta.output(), "sandbox.ingress_port is ")
+	has(t, ta.output(), "openshell.ingress_port is ") // a config_version 8 file holds openshell.*
 	if got := loadConfig(t, ta).Sandbox.IngressPort; got == 0 || got == held {
 		t.Fatalf("sandbox.ingress_port = %d after setup, want a free port other than the held %d; output:\n%s", got, held, ta.output())
 	}
