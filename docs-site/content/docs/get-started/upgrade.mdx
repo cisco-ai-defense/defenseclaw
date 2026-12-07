@@ -308,9 +308,9 @@ Fixes for installer messages and failed upgrades on macOS, Linux and Windows.
 
 ### `Previous hook calls did not finish within 30 seconds before stopping the gateway` (Windows)
 
-**Cause.** After it replaces the hook program, the installer waits for every agent call that started with the old one. One of them ran longer than 30 seconds, or its start time could not be read (`Cannot prove that previous hook calls finished before stopping the gateway`). Nothing was left half-done: the installer restores the previous install.
+**Cause.** After it replaces the hook program, the installer waits for every agent call that started with the old one. One of them ran longer than 30 seconds, or its start time could not be read (`Cannot prove that previous hook calls finished before stopping the gateway`). The installer then puts the previous install back. When it cannot prove the restore, it also prints `The previous install is not proven back: ...` with the reason (for example `the gateway does not enforce the live config`) and `The earlier install is not finished`, followed by the command that finishes it.
 
-**Fix.** Close the agents, then run the install command again.
+**Fix.** Close the agents, then run the install command again, or the command the `The earlier install is not finished` line gives. If the only reason is a `config.yaml` or connector change you made since, the installer error names `-AcceptCurrentInstall` (see [setup commands](/docs/reference/setup-commands)).
 
 **Check.** The installer gets past the hook swap and prints `Installed DefenseClaw`.
 
