@@ -6,15 +6,19 @@
 package box
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 )
 
@@ -97,7 +101,16 @@ func (r *Runtime) mintBoxBinding(rec *record, spec sandboxauth.Spec) (sandboxaut
 	return binding, token, nil
 }
 
-func boxIngressSpec(rec *record) (sandboxauth.Spec, error) {
+func (r *Runtime) scanBoxMasks(ctx context.Context, rec *record, eff *packs.Effective) ([]workspace.MaskedPath, error) {
+	if rec == nil || eff == nil {
+		return nil, errors.New("box workspace mask policy is unavailable")
+	}
+	return workspace.ScanSecrets(ctx, workspace.MountOptions{Project: rec.Project, Name: rec.Name,
+		DataDir: r.store.dataDir, Masks: eff.Workspace.Masks, Unmask: eff.Workspace.Unmask,
+		Protected: eff.PolicySources()})
+}
+
+func boxIngressSpec(rec *record, masks []workspace.MaskedPath) (sandboxauth.Spec, error) {
 	if rec == nil {
 		return sandboxauth.Spec{}, errors.New("box ingress identity is unavailable")
 	}
@@ -109,10 +122,22 @@ func boxIngressSpec(rec *record) (sandboxauth.Spec, error) {
 	if contract.Status != connector.HookCompatibilityKnown || contract.Contract.ContractID == "" {
 		return sandboxauth.Spec{}, errors.New("box hook contract is unavailable")
 	}
+	host, err := manager.ResolveHostUser(nil)
+	if err != nil {
+		return sandboxauth.Spec{}, fmt.Errorf("box host user: %w", err)
+	}
+	paths := make([]string, 0, len(masks))
+	for _, mask := range masks {
+		if mask.Rel == "." || !filepath.IsLocal(filepath.FromSlash(mask.Rel)) ||
+			filepath.Clean(filepath.FromSlash(mask.Rel)) != filepath.FromSlash(mask.Rel) {
+			return sandboxauth.Spec{}, errors.New("box workspace mask is not a clean relative path")
+		}
+		paths = append(paths, filepath.Join(rec.Project, filepath.FromSlash(mask.Rel)))
+	}
 	return sandboxauth.Spec{AgentVersion: installed.DefaultVersion, HookContractID: contract.Contract.ContractID,
-		HostUser: sandboxauth.HostUser{UID: strconv.Itoa(os.Getuid())},
+		HostUser: sandboxauth.HostUser{UID: strconv.Itoa(host.UID), Name: host.Name},
 		Workdir: sandboxauth.Workdir{Mode: sandboxauth.WorkdirMount,
-			Mounts: []sandboxauth.Mount{{SandboxPath: rec.Project, HostPath: rec.Project}}}}, nil
+			Mounts: []sandboxauth.Mount{{SandboxPath: rec.Project, HostPath: rec.Project}}, Masks: paths}}, nil
 }
 
 func (r *Runtime) revokeBoxBindings(id, name, bindingID string) error {

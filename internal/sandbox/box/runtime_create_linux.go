@@ -11,6 +11,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/compile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 )
 
 // beginActiveCreate holds the name for the entire prepared transaction,
@@ -56,11 +57,11 @@ func (r *Runtime) finishActiveCreate(name, id string) {
 // resolve admission before calling this transaction; its render callback
 // compiles the launch against the reserved private layout.
 func (r *Runtime) createPrepared(ctx context.Context, rec *record, render func(context.Context, boxLayout) (compile.Rendered, error),
-	credentials map[string]string) (*sandboxapi.Sandbox, error) {
+	credentials map[string]string, scan func(context.Context) ([]workspace.MaskedPath, error)) (*sandboxapi.Sandbox, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if rec == nil || render == nil || len(credentials) == 0 {
+	if rec == nil || render == nil || len(credentials) == 0 || r.bindings != nil && scan == nil {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "Box launch inputs are incomplete")
 	}
 	if err := r.beginActiveCreate(rec); err != nil {
@@ -76,7 +77,11 @@ func (r *Runtime) createPrepared(ctx context.Context, rec *record, render func(c
 		return nil, err
 	}
 	if r.bindings != nil {
-		spec, specErr := boxIngressSpec(reserved)
+		masks, maskErr := scan(ctx)
+		if maskErr != nil {
+			return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box workspace masks could not be scanned: %v", maskErr)
+		}
+		spec, specErr := boxIngressSpec(reserved, masks)
 		if specErr != nil {
 			return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "%v", specErr)
 		}

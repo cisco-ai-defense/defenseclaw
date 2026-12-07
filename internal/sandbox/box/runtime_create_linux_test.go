@@ -15,7 +15,10 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/compile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 )
+
+func emptyBoxMaskScan(context.Context) ([]workspace.MaskedPath, error) { return nil, nil }
 
 func preparedFixtureRender(context.Context, boxLayout) (compile.Rendered, error) {
 	return compile.Rendered{TOML: "name = 'test'\n", Policy: "permit true\n"}, nil
@@ -70,7 +73,7 @@ func TestBoxPreparedCreatePublishesPrivateInputsBeforeOwnedScope(t *testing.T) {
 		return "0123456789abcdef0123456789abcdef", done, nil
 	}
 	view, err := r.createPrepared(context.Background(), rec, preparedFixtureRender,
-		map[string]string{"ANTHROPIC_API_KEY": "fixture-value"})
+		map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}, emptyBoxMaskScan)
 	if err != nil || view == nil || view.Phase != "ready" || view.ID != rec.ID {
 		t.Fatalf("prepared Box create did not become ready: %+v, %v", view, err)
 	}
@@ -93,7 +96,7 @@ func TestBoxPreparedCreateKeepsFailedPublicationHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := testRecord("alpha", "bx-000000000021")
-	if _, err := r.createPrepared(context.Background(), rec, nil, nil); !sandboxapi.IsCode(err, sandboxapi.CodeInvalid) {
+	if _, err := r.createPrepared(context.Background(), rec, nil, nil, nil); !sandboxapi.IsCode(err, sandboxapi.CodeInvalid) {
 		t.Fatalf("empty launch input = %v", err)
 	}
 	if r.records[rec.Name] != nil {
@@ -102,7 +105,7 @@ func TestBoxPreparedCreateKeepsFailedPublicationHeld(t *testing.T) {
 	// This valid-looking pair reaches the private layout, but the missing
 	// audited credential values refuse before any scope can start.
 	if _, err := r.createPrepared(context.Background(), rec, preparedFixtureRender,
-		map[string]string{"BAD-NAME": "value"}); err == nil {
+		map[string]string{"BAD-NAME": "value"}, nil); err == nil {
 		t.Fatal("invalid credential plan started Box")
 	}
 	if r.records[rec.Name] == nil {
@@ -113,7 +116,7 @@ func TestBoxPreparedCreateKeepsFailedPublicationHeld(t *testing.T) {
 	}
 	other := testRecord("beta", "bx-000000000022")
 	if _, err := r.createPrepared(context.Background(), other, preparedFixtureRender,
-		map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}); err == nil {
+		map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}, nil); err == nil {
 		t.Fatal("missing installed Box binary started a scope")
 	}
 	if r.records[other.Name] == nil {
@@ -141,7 +144,7 @@ func TestBoxPreparedCreateKeepsFailedPublicationHeld(t *testing.T) {
 				t.Fatal("policy compilation ran before private layout publication")
 			}
 			return compile.Rendered{}, errors.New("test policy refusal")
-		}, map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}); err == nil {
+		}, map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}, nil); err == nil {
 		t.Fatal("policy compilation failure started Box")
 	}
 	if r.records[third.Name] == nil {
@@ -179,7 +182,7 @@ func TestBoxPreparedCreateRefusesCancelledOrIncompleteRender(t *testing.T) {
 			ctx = context.WithValue(ctx, testCancelKey{}, context.CancelFunc(cancel))
 			rec := testRecord("alpha", "bx-000000000023")
 			_, err = r.createPrepared(ctx, rec, tc.render,
-				map[string]string{"ANTHROPIC_API_KEY": "fixture-value"})
+				map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}, nil)
 			if err == nil || tc.wantCancelled && !errors.Is(err, context.Canceled) {
 				t.Fatalf("render refusal = %v", err)
 			}

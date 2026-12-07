@@ -10,11 +10,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 )
@@ -68,6 +70,21 @@ func testBoxBindingStore(t *testing.T, dataDir string) *sandboxauth.FileStore {
 func testBoxBindingSpec(rec *record) sandboxauth.Spec {
 	return sandboxauth.Spec{Workdir: sandboxauth.Workdir{Mode: sandboxauth.WorkdirMount,
 		Mounts: []sandboxauth.Mount{{SandboxPath: "/home/project", HostPath: rec.Project}}}}
+}
+
+func TestBoxIngressUsesResolvedHostIdentity(t *testing.T) {
+	rec := testRecord("alpha", "bx-000000000101")
+	host, err := manager.ResolveHostUser(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := boxIngressSpec(rec, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.HostUser.UID != strconv.Itoa(host.UID) || spec.HostUser.Name != host.Name {
+		t.Fatal("Box ingress identity differs from the sandbox host account")
+	}
 }
 
 func TestBoxBindingMintAndDeleteUseExactOwnedIdentity(t *testing.T) {
@@ -528,6 +545,51 @@ func TestBoxBindingSweepDefersDamagedInventoryAndMismatchedIndex(t *testing.T) {
 	}
 	if _, err := bindings.Get(mismatched.ID); err != nil {
 		t.Fatalf("index-mismatched Box namespace binding was revoked: %v", err)
+	}
+}
+
+func TestBoxRestartCrashAfterBindingSaveClearsStaleOwner(t *testing.T) {
+	records := testRecordStore(t)
+	bindings := testBoxBindingStore(t, records.dataDir)
+	r, err := New(Options{DataDir: records.dataDir, Bindings: bindings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000103")
+	rec.Restarting = true
+	if err := r.beginActiveCreate(rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.reserveCreatingRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.prepareLayout(rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.publishBindingIndex(rec.Name, rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	binding, _, err := bindings.Mint(sandboxauth.Spec{SandboxID: "box:" + rec.ID, SandboxName: rec.Name,
+		Connector: rec.Harness, Workdir: testBoxBindingSpec(rec).Workdir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.BindingID = binding.ID
+	if err := records.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	r.finishActiveCreate(rec.Name, rec.ID)
+	restarted, err := New(Options{DataDir: records.dataDir, Bindings: bindings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded := records.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "stopped" ||
+		loaded.records[0].BindingID != "" || restarted.Holds(rec.Name) != backend.Held {
+		t.Fatalf("recovered restart kept stale binding state: %+v", loaded.records)
+	}
+	if listed := bindings.List(); len(listed) != 0 {
+		t.Fatal("recovered stopped Box retained an ingress binding")
 	}
 }
 

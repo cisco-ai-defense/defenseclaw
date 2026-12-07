@@ -9,6 +9,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -16,6 +18,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/compile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
@@ -109,6 +112,44 @@ func TestBoxAPICreateMintsOwnedIngressBeforeRendering(t *testing.T) {
 	}
 	if listed := bindings.List(); len(listed) != 0 {
 		t.Fatalf("discard left the ingress binding active: %+v", listed)
+	}
+}
+
+func TestBoxAPICreateBindingMasksTheSameWorkspaceSecret(t *testing.T) {
+	store := testRecordStore(t)
+	bindings := testBoxBindingStore(t, store.dataDir)
+	cfg := config.DefaultConfig()
+	cfg.DataDir = store.dataDir
+	cfg.Sandbox.Enabled = true
+	cfg.Sandbox.Backend = sandboxbackend.Box
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, ".env"), []byte("fixture-value\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg },
+		Bindings: bindings, IngressReady: func() bool { return true }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	renderRefusal := errors.New("test render stopped before launch")
+	r.renderLaunch = func(_ context.Context, _ *config.Config, _ sandboxapi.CreateRequest, admitted createAdmission, _ boxLayout) (compile.Rendered, error) {
+		if !slices.ContainsFunc(admitted.masked, func(mask workspace.MaskedPath) bool { return mask.Rel == ".env" }) {
+			t.Fatal("renderer did not receive the same workspace mask snapshot")
+		}
+		return compile.Rendered{}, renderRefusal
+	}
+	req := sandboxapi.CreateRequest{Name: "masked", Harness: "codex", Project: project,
+		LLM: &sandboxapi.LLMCredential{Profile: profiles.OpenAIID,
+			Credentials: map[string]string{"OPENAI_API_KEY": "fixture-value"}}}
+	if _, err := r.Create(t.Context(), req); !errors.Is(err, renderRefusal) {
+		t.Fatalf("test render did not run: %v", err)
+	}
+	binding, err := bindings.Lookup(req.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(binding.Workdir.Masks, filepath.Join(project, ".env")) {
+		t.Fatal("Box binding did not hide the workspace secret from gateway file views")
 	}
 }
 

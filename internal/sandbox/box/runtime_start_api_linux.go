@@ -95,7 +95,12 @@ func (r *Runtime) Start(ctx context.Context, name string, req sandboxapi.StartRe
 	}
 	credentials := admitted.llm.Credentials
 	if r.bindings != nil {
-		spec, specErr := boxIngressSpec(reserved)
+		masks, maskErr := r.scanBoxMasks(ctx, reserved, admitted.eff)
+		if maskErr != nil {
+			return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box workspace masks could not be scanned: %v", maskErr)
+		}
+		admitted.masked = masks
+		spec, specErr := boxIngressSpec(reserved, masks)
 		if specErr != nil {
 			return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "%v", specErr)
 		}
@@ -195,6 +200,9 @@ func (r *Runtime) reserveRestartRecord(prior *record, policyDigest string) (*rec
 	if prior == nil || !prior.valid(prior.Name) || prior.Phase != "stopped" ||
 		prior.ScopeNonce != "" || prior.ScopeInvocation != "" || !sandboxapi.ValidRepoPolicyDigest(policyDigest) {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "invalid Box restart record")
+	}
+	if prior.BindingID != "" {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box stopped ingress binding needs recovery before start")
 	}
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()

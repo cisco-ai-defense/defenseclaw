@@ -100,7 +100,7 @@ func TestBoxCannotDiscardAnInProgressPreparedCreate(t *testing.T) {
 				close(entered)
 				<-release
 				return compile.Rendered{}, errors.New("test render refusal")
-			}, map[string]string{"ANTHROPIC_API_KEY": "fixture-value"})
+			}, map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}, nil)
 		done <- err
 	}()
 	<-entered

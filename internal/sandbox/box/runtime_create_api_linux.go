@@ -14,6 +14,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/compile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 )
 
 // Create resolves the same pack and credential floor as the other sandbox
@@ -46,5 +47,12 @@ func (r *Runtime) Create(ctx context.Context, req sandboxapi.CreateRequest) (*sa
 	render := func(ctx context.Context, layout boxLayout) (compile.Rendered, error) {
 		return r.renderLaunch(ctx, cfg, req, admitted, layout)
 	}
-	return r.createPrepared(ctx, rec, render, admitted.llm.Credentials)
+	scan := func(ctx context.Context) ([]workspace.MaskedPath, error) {
+		masks, err := r.scanBoxMasks(ctx, rec, admitted.eff)
+		if err == nil {
+			admitted.masked = masks
+		}
+		return masks, err
+	}
+	return r.createPrepared(ctx, rec, render, admitted.llm.Credentials, scan)
 }

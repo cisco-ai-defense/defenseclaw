@@ -179,10 +179,15 @@ func (r *Runtime) restoreLoadedRestart(rec *record, loaded *recordLoad) {
 		loaded.globalUnavailable()
 		return
 	}
+	if err := r.revokeBoxBindings(rec.ID, rec.Name, rec.BindingID); err != nil {
+		loaded.globalUnavailable()
+		return
+	}
 	candidate := *rec
 	candidate.Phase = "stopped"
 	candidate.Restarting = false
 	candidate.PendingPolicyDigest = ""
+	candidate.BindingID = ""
 	if err := r.store.save(&candidate); err != nil {
 		loaded.globalUnavailable()
 		return

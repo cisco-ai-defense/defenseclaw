@@ -447,7 +447,7 @@ func New(opts Options) (*Manager, error) {
 			fmt.Fprintf(os.Stderr, "[sandbox] "+format+"\n", args...)
 		}
 	}
-	host, err := resolveHostUser(opts.HostUser)
+	host, err := ResolveHostUser(opts.HostUser)
 	if err != nil {
 		return nil, err
 	}
@@ -505,7 +505,9 @@ func New(opts Options) (*Manager, error) {
 	return m, nil
 }
 
-func resolveHostUser(h *HostUser) (HostUser, error) {
+// ResolveHostUser returns the account identity shared by sandbox backends.
+// A root daemon cannot mint a sandbox host identity.
+func ResolveHostUser(h *HostUser) (HostUser, error) {
 	if h != nil {
 		if h.UID <= 0 || h.GID <= 0 {
 			return HostUser{}, errors.New("sandbox manager: sandboxes never run as root")
