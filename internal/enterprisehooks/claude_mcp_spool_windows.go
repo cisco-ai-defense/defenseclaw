@@ -223,13 +223,16 @@ var windowsCursorMCPRead = func(home string) ([]byte, error) {
 }
 
 // windowsCursorPluginServers reads the plugin MCP servers below
-// home\.cursor\plugins\cache. No folder from the profile down to the cache
-// may be a link or other reparse point, and the cache walk refuses one below
-// it, so the enumerator, which runs as LocalSystem, reads only what the
-// account placed there. Tests replace it.
+// home\.cursor\plugins\cache and home\.cursor\plugins\local. No folder from
+// the profile down to either may be a link or other reparse point; the cache
+// walk refuses one below it and the local walk follows one only into local,
+// so the enumerator, which runs as LocalSystem, reads only what the account
+// placed there. Tests replace it.
 var windowsCursorPluginServers = func(home string) ([]config.MCPServerEntry, error) {
-	if err := inventoryDACLRejectLinkBelow(home, `.cursor\plugins\cache`); err != nil {
-		return nil, fmt.Errorf("Cursor plugin cache below %s: %w", home, err) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
+	for _, rel := range []string{`.cursor\plugins\cache`, `.cursor\plugins\local`} {
+		if err := inventoryDACLRejectLinkBelow(home, rel); err != nil {
+			return nil, fmt.Errorf("Cursor plugin folder %s below %s: %w", rel, home, err) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
+		}
 	}
 	return config.ReadCursorPluginMCPServersUnderHome(home)
 }

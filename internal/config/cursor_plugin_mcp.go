@@ -45,6 +45,8 @@ const cursorPluginCacheComplete = ".cache-complete"
 // A server keeps its mcp.json key as its name: Cursor names the server
 // plugin-<plugin>-<key> in its own MCP list but reports the bare key as a
 // hook's mcp_server_name, which is the name observed tools are joined by.
+// The plugins of .cursor/plugins/local follow (cursorLocalPluginMCPServers);
+// a marketplace server wins a name both use.
 // Servers read before an unreadable, invalid or unsafe source are returned
 // with its error.
 func ReadCursorPluginMCPServersUnderHome(home string) ([]MCPServerEntry, error) {
@@ -52,7 +54,13 @@ func ReadCursorPluginMCPServersUnderHome(home string) ([]MCPServerEntry, error) 
 	if !filepath.IsAbs(home) {
 		return nil, nil
 	}
-	cache := filepath.Join(filepath.Clean(home), ".cursor", "plugins", "cache")
+	plugins := filepath.Join(filepath.Clean(home), ".cursor", "plugins")
+	out, cacheErr := cursorCachedPluginMCPServers(filepath.Join(plugins, "cache"))
+	local, localErr := cursorLocalPluginMCPServers(filepath.Join(plugins, "local"))
+	return dedupMCPEntries(append(out, local...)), errors.Join(cacheErr, localErr)
+}
+
+func cursorCachedPluginMCPServers(cache string) ([]MCPServerEntry, error) {
 	marketplaces, err := readCursorPluginDir(cache)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -85,6 +93,85 @@ func ReadCursorPluginMCPServersUnderHome(home string) ([]MCPServerEntry, error) 
 		}
 	}
 	return dedupMCPEntries(out), errors.Join(errs...)
+}
+
+// cursorLocalPluginMCPServers lists the MCP servers of the plugins in local
+// (.cursor/plugins/local/<plugin>), which Cursor loads in place when local
+// plugin imports are allowed. A folder is a plugin when it holds
+// .cursor-plugin/plugin.json or a root plugin.json. A link is followed only
+// when it resolves to a folder inside local; Cursor skips any other, so it is
+// left out without an error.
+func cursorLocalPluginMCPServers(local string) ([]MCPServerEntry, error) {
+	info, err := os.Lstat(local)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("Cursor local plugin folder %s is not a directory", local) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
+	}
+	f, err := os.Open(local) // #nosec G304 -- the user's Cursor local plugin folder
+	if err != nil {
+		return nil, err
+	}
+	children, err := f.ReadDir(cursorPluginDirEntriesMax + 1)
+	f.Close()
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	var errs []error
+	if len(children) > cursorPluginDirEntriesMax {
+		children = children[:cursorPluginDirEntriesMax]
+		errs = append(errs, fmt.Errorf("Cursor local plugin folder %s has more than %d entries", local, cursorPluginDirEntriesMax)) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
+	}
+	sort.Slice(children, func(i, j int) bool { return children[i].Name() < children[j].Name() })
+	var realLocal string
+	var out []MCPServerEntry
+	for _, child := range children {
+		name := child.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		root := filepath.Join(local, name)
+		if !child.IsDir() {
+			if child.Type()&(fs.ModeSymlink|fs.ModeIrregular) == 0 {
+				continue
+			}
+			if realLocal == "" {
+				if realLocal, err = winpath.EvalLinks(local); err != nil {
+					errs = append(errs, err)
+					break
+				}
+			}
+			target, err := winpath.EvalLinks(root)
+			if err != nil || !strings.HasPrefix(target, realLocal+string(filepath.Separator)) {
+				continue
+			}
+			if info, err := os.Stat(target); err != nil || !info.IsDir() {
+				continue
+			}
+		}
+		if !cursorLocalPluginHasManifest(root) {
+			continue
+		}
+		entries, err := cursorPluginRootMCPServers(root)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		out = append(out, entries...)
+	}
+	return dedupMCPEntries(out), errors.Join(errs...)
+}
+
+func cursorLocalPluginHasManifest(root string) bool {
+	for _, rel := range []string{filepath.Join(".cursor-plugin", "plugin.json"), "plugin.json"} {
+		if info, err := os.Lstat(filepath.Join(root, rel)); err == nil && info.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
 }
 
 // readCursorPluginDir lists the sorted child folders of dir. A linked child

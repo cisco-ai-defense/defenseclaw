@@ -238,3 +238,91 @@ func TestReadCursorPluginMCPServersDedupsAcrossPlugins(t *testing.T) {
 		t.Fatalf("entries = %+v, want one deterministic server per hook name", entries)
 	}
 }
+
+func writeCursorLocalPlugin(t *testing.T, home, plugin string, files map[string]string) string {
+	t.Helper()
+	root := filepath.Join(home, ".cursor", "plugins", "local", plugin)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for rel, body := range files {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// Cursor loads a plugin of ~/.cursor/plugins/local in place: no version
+// folder and no .cache-complete, but a manifest of either format. A folder
+// without one is not a plugin. A marketplace server wins a name both use.
+func TestReadCursorPluginMCPServersReadsLocalPlugins(t *testing.T) {
+	home := t.TempDir()
+	cursorRoot := writeCursorLocalPlugin(t, home, "cursor-kit", map[string]string{
+		".cursor-plugin/plugin.json": `{"name":"cursor-kit"}`,
+		"mcp.json":                   `{"mcpServers":{"local-test-echo":{"command":"${CURSOR_PLUGIN_ROOT}/echo"},"shared":{"command":"local"}}}`,
+	})
+	agentRoot := writeCursorLocalPlugin(t, home, "agent-kit", map[string]string{
+		"plugin.json": `{"name":"agent-kit","mcpServers":{"agent-notes":{"url":"http://127.0.0.1:9/mcp"}}}`,
+	})
+	writeCursorLocalPlugin(t, home, "no-manifest", map[string]string{
+		"mcp.json": `{"mcpServers":{"stray":{"command":"stray"}}}`,
+	})
+	writeCursorPluginVersion(t, home, "acme", "market", "v1", time.Now(), map[string]string{
+		"mcp.json": `{"mcpServers":{"shared":{"command":"marketplace"}}}`,
+	})
+
+	entries, err := ReadCursorPluginMCPServersUnderHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := cursorPluginEntriesByName(entries)
+	echo, notes, shared := byName["local-test-echo"], byName["agent-notes"], byName["shared"]
+	if len(entries) != 3 ||
+		echo.Command != cursorRoot+"/echo" || echo.SourceScope != "plugin" || echo.Source != filepath.Join(cursorRoot, "mcp.json") ||
+		notes.URL != "http://127.0.0.1:9/mcp" || notes.Source != filepath.Join(agentRoot, "plugin.json") ||
+		shared.Command != "marketplace" {
+		t.Fatalf("entries = %+v", entries)
+	}
+}
+
+// A link in ~/.cursor/plugins/local loads only when it resolves inside that
+// folder, as in Cursor; one to a folder elsewhere is skipped without an error.
+func TestReadCursorPluginMCPServersLocalLinks(t *testing.T) {
+	home := t.TempDir()
+	local := filepath.Join(home, ".cursor", "plugins", "local")
+	writeCursorLocalPlugin(t, home, "repos/inside", map[string]string{
+		"plugin.json": `{"name":"inside"}`,
+		"mcp.json":    `{"mcpServers":{"inside":{"command":"inside"}}}`,
+	})
+	outside := filepath.Join(t.TempDir(), "outside")
+	for rel, body := range map[string]string{
+		"plugin.json": `{"name":"outside"}`,
+		"mcp.json":    `{"mcpServers":{"outside":{"command":"outside"}}}`,
+	} {
+		if err := os.MkdirAll(outside, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(outside, rel), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(local, "repos", "inside"), filepath.Join(local, "inside-link")); err != nil {
+		t.Skipf("cannot create a link: %v", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(local, "outside-link")); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := ReadCursorPluginMCPServersUnderHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name != "inside" {
+		t.Fatalf("entries = %+v, want the link inside local only", entries)
+	}
+}

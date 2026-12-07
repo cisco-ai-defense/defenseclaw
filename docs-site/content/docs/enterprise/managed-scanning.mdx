@@ -191,7 +191,7 @@ service, so the user cannot change its verdict.
 
 The hook enumerator reads `.claude.json`, each project's `.mcp.json`,
 `.kiro\settings\mcp.json`, the Codex user `config.toml`, `.cursor\mcp.json` and
-the plugins in `.cursor\plugins\cache`. It publishes their servers to the
+the plugins in `.cursor\plugins\cache` and `.cursor\plugins\local`. It publishes their servers to the
 gateway every 30 seconds and before each MCP tool call. With the Secure Client
 profile it publishes them only when AI discovery is enabled, and they feed the
 endpoint inventory only.

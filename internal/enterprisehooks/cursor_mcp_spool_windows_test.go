@@ -184,6 +184,16 @@ func TestWindowsCursorUserServersReadTheProfile(t *testing.T) {
 	if servers, err := windowsCursorPluginServers(linked); err == nil {
 		t.Fatalf("a plugin cache through a link was read: %+v", servers)
 	}
+	linkedLocal := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(linkedLocal, ".cursor", "plugins"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(home, ".cursor", "plugins", "cache"), filepath.Join(linkedLocal, ".cursor", "plugins", "local")); err != nil {
+		t.Fatal(err)
+	}
+	if servers, err := windowsCursorPluginServers(linkedLocal); err == nil {
+		t.Fatalf("a local plugin folder through a link was read: %+v", servers)
+	}
 	if err := os.Symlink(filepath.Join(home, ".cursor", "mcp.json"), filepath.Join(linked, ".cursor", "mcp.json")); err != nil {
 		t.Fatal(err)
 	}
