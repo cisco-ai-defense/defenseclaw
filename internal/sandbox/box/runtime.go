@@ -31,6 +31,7 @@ type Options struct {
 	DataDir     string
 	Config      func() *config.Config
 	Feed        backend.Feed
+	Bindings    BindingStore
 	BoxRoot     string
 	Logf        func(string, ...any)
 	AuditSecret func(context.Context, string, string, string) error
@@ -50,6 +51,7 @@ type runtimeCore struct {
 	config         func() *config.Config
 	logf           func(string, ...any)
 	reloadMu       sync.Mutex
+	sweepMu        sync.Mutex
 	mu             sync.Mutex
 	records        map[string]*record
 	bindingIndexes map[string]bindingIndex
@@ -73,6 +75,7 @@ type runtimeCore struct {
 	boxRoot         string
 	auditSecret     func(context.Context, string, string, string) error
 	feed            backend.Feed
+	bindings        BindingStore
 	secretState
 	masterToken  string
 	randomSource io.Reader
@@ -99,7 +102,7 @@ func New(opts Options) (*Runtime, error) {
 	}
 	r := &Runtime{runtimeCore: runtimeCore{store: newRecordStore(opts.DataDir), config: opts.Config, logf: opts.Logf,
 		records: map[string]*record{}, bindingIndexes: map[string]bindingIndex{}, activeCreates: map[string]string{}, watchedScopes: map[string]scopeIdentity{}, renderedHashes: map[string]renderedDigest{}, failed: map[string]bool{},
-		boxRoot: opts.BoxRoot, auditSecret: opts.AuditSecret, feed: opts.Feed,
+		boxRoot: opts.BoxRoot, auditSecret: opts.AuditSecret, feed: opts.Feed, bindings: opts.Bindings,
 		masterToken: opts.MasterToken, randomSource: rand.Reader,
 		secretState: newSecretState(), scopeStopper: opts.scopeStopper}}
 	r.ingressReady = opts.IngressReady

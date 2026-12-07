@@ -20,6 +20,10 @@ func (r *Runtime) beginActiveCreate(rec *record) error {
 	if rec == nil || !rec.valid(rec.Name) {
 		return sandboxapi.Errorf(sandboxapi.CodeInvalid, "invalid Box creation record")
 	}
+	// The orphan sweep serializes its inventory with new reservations without
+	// blocking the independent scope-launch recovery lock.
+	r.sweepMu.Lock()
+	defer r.sweepMu.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.admissionClosedLocked() || r.unavailable || r.uncertainLaunch {

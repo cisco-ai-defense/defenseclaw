@@ -53,9 +53,13 @@ func (r *Runtime) removeBoxRecord(name string, allowProvenStopped bool) error {
 		return sandboxapi.Errorf(sandboxapi.CodeConflict, "Box sandbox scope must be verified stopped before deletion")
 	}
 	id := rec.ID
+	bindingID := rec.BindingID
 	r.mu.Unlock()
 	if err := r.revokeSecretSession(id); err != nil {
 		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box helper credential could not be revoked")
+	}
+	if err := r.revokeBoxBindings(id, name, bindingID); err != nil {
+		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box ingress credential could not be revoked: %v", err)
 	}
 	layout := filepath.Join(r.boxRoot, id)
 	if !noLinkedComponents(layout) {
@@ -107,6 +111,7 @@ func (r *Runtime) removeBoxRecord(name string, allowProvenStopped bool) error {
 	}
 	delete(r.records, name)
 	delete(r.renderedHashes, id)
+	delete(r.bindingIndexes, id)
 	r.mu.Unlock()
 	return nil
 }
