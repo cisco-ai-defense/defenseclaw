@@ -99,15 +99,15 @@ func (r *Runtime) mintBoxBinding(rec *record, spec sandboxauth.Spec) (sandboxaut
 
 func boxIngressSpec(rec *record) (sandboxauth.Spec, error) {
 	if rec == nil {
-		return sandboxauth.Spec{}, errors.New("Box ingress identity is unavailable")
+		return sandboxauth.Spec{}, errors.New("box ingress identity is unavailable")
 	}
 	installed, ok := harness.Get(rec.Harness)
 	if !ok || installed.DefaultVersion == "" {
-		return sandboxauth.Spec{}, errors.New("Box harness pin is unavailable")
+		return sandboxauth.Spec{}, errors.New("box harness pin is unavailable")
 	}
 	contract := connector.ResolveSandboxHookContract(rec.Harness, installed.DefaultVersion)
 	if contract.Status != connector.HookCompatibilityKnown || contract.Contract.ContractID == "" {
-		return sandboxauth.Spec{}, errors.New("Box hook contract is unavailable")
+		return sandboxauth.Spec{}, errors.New("box hook contract is unavailable")
 	}
 	return sandboxauth.Spec{AgentVersion: installed.DefaultVersion, HookContractID: contract.Contract.ContractID,
 		HostUser: sandboxauth.HostUser{UID: strconv.Itoa(os.Getuid())},
