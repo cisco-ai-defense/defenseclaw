@@ -3395,9 +3395,9 @@ def check_box_rollback(data_dir: str, back_to: str, *, config_path: str | None =
         if state == "present":
             raise MigrationError(
                 f"DefenseClaw {back_to} cannot manage Box state here; nothing was changed. "
-                "Use 'defenseclaw sandbox list --backend box', stop and delete each Box sandbox with "
-                "'defenseclaw sandbox stop NAME' and 'defenseclaw sandbox delete NAME', "
-                "then inspect and remove any incomplete Box state before trying again."
+                "Inspect the Box records and data directory (or run 'defenseclaw sandbox list'), "
+                "stop and delete any Box sandbox with 'defenseclaw sandbox stop NAME' and "
+                "'defenseclaw sandbox delete NAME', then remove any remaining or incomplete Box state before trying again."
             )
 
 

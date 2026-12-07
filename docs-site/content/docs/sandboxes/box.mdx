@@ -61,8 +61,9 @@ computers managed by your organization. Use OpenShell on supported hosts.
 ## Host checks and refusals
 
 `doctor --backend box` reports the installed binary, its version and pin,
-host support, and the host's user-namespace prerequisites. Setup checks host
-support before downloading anything. A missing prerequisite, a failed binary
+host support, and the host's user-namespace prerequisites. Setup checks platform
+support before downloading anything, and `doctor --backend box` checks the
+host's user-namespace and AppArmor prerequisites. A missing prerequisite, a failed binary
 pin, an unsupported model route or a policy that Box cannot enforce produces
 a named refusal with a next step. It does not silently run the agent without
 the requested protection.

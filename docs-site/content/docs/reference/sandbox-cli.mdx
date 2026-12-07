@@ -1240,7 +1240,8 @@ defenseclaw sandbox start myapp-7f3a
 If a stopped Box reports that its repository policy changed, review the
 current policy and use the digest shown in the refusal with
 `--accept-policy-change DIGEST`. If the policy was removed, use `none` as the
-digest. The restart refuses if the policy changes again before admission.
+digest. The restart refuses if the policy changes again before admission. This
+flag is inactive in this Preview release while Box runs are not supported yet.
 
 {/* AUTOGEN-BEGIN: sandbox-flags start */}
 | Flag | Takes | Default | Description |

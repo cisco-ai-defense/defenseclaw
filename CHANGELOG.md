@@ -25,9 +25,12 @@ for current behavior.
 - **Agent Substrate asks and policy checks say more.** `policy test --host` answers `ask` for a host in `ask_hosts`, `approvals` marks a person's ask to bind their own secret as `secret binding`, `bundle apply` and `bundle rollback` print why the cluster refused a bundle, and a stream is closed by `substrate.interactive.idle_close` only when it carries no data (keepalive pings no longer keep it open).
 - **Agent Substrate secrets.** A secret value must be one line of UTF-8 text, and a second secret of your own for a host where you already have one with the same header is refused (`secret_host_taken`). A binding that expires within a day warns in hours.
 - **Windows: `defenseclaw substrate` exits with the gateway's status.** It exited 0 on a usage error or a failed command before; Linux and macOS are unchanged.
+- **Preview: Strands Box sandbox backend setup and doctor.** `defenseclaw sandbox setup --backend box` and `defenseclaw doctor --backend box` install and check the pinned Strands Box binary on Linux. OpenShell remains the default backend.
 
 ### Known limits
 
+- **Strands Box Preview runs are not supported yet:** `defenseclaw sandbox run --backend box` is refused in this Preview release; use `--backend openshell` to run sandboxes.
+- **Strands Box Preview requires unprivileged user namespaces:** Box is unavailable on Linux hosts where unprivileged user namespaces are disabled or restricted by AppArmor.
 - **Concurrent link swaps after a pre-tool check:** If another process changes a symlink or hard link after DefenseClaw checks a tool call but before the tool runs, the earlier verdict may not reflect the new target. Links present at the check or created by the tool call are assessed normally.
 
 ## [Unreleased] — 1.0.11
