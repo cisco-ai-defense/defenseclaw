@@ -21,6 +21,7 @@ package compile
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
@@ -86,7 +87,8 @@ func TestCompileFilesRejectsGrantThroughPrivateDirectoryLink(t *testing.T) {
 			} else {
 				plan.Executables = []string{grant}
 			}
-			if _, err := CompileFiles(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
+			if _, err := CompileFiles(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) ||
+				!strings.Contains(err.Error(), "workspace.grants") {
 				t.Fatalf("%s through linked private directory was granted: %v", kind, err)
 			}
 		})
