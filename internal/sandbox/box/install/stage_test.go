@@ -135,6 +135,11 @@ func (s staticTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func TestStageRejectsUnpinnedTarballBeforePublishing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// Setup refuses Box on Windows before any download, so Stage never
+		// runs there; its directory fsync is a POSIX durability step.
+		t.Skip("Strands Box stages its Linux release only on Linux hosts")
+	}
 	// Owner-private on every platform, also under an elevated Windows token
 	// that would give a new folder to the Administrators group.
 	data := testenv.PrivateTempDir(t)
