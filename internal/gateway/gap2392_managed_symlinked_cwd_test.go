@@ -45,13 +45,13 @@ func TestGAP2392ManagedCopyInASymlinkedFolderIsAllowed(t *testing.T) {
 		a := gap0437Server(t, route.pack, "claudecode", "action")
 		for _, cwd := range []string{logical, physical} {
 			for index, command := range allowed {
-				out := fx12Hook(t, a, route.peer, home, cwd, fmt.Sprintf("a-%s-%s-%d", route, filepath.Base(filepath.Dir(cwd)), index), command)
+				out := fx12SshGlobHook(t, a, route.peer, home, cwd, fmt.Sprintf("a-%s-%s-%d", route, filepath.Base(filepath.Dir(cwd)), index), command)
 				if out["action"] != "allow" {
 					t.Errorf("%s in %s: %s: %v, want allow", route, cwd, command, out)
 				}
 			}
 			for index, command := range blocked {
-				out := fx12Hook(t, a, route.peer, home, cwd, fmt.Sprintf("b-%s-%s-%d", route, filepath.Base(filepath.Dir(cwd)), index), command)
+				out := fx12SshGlobHook(t, a, route.peer, home, cwd, fmt.Sprintf("b-%s-%s-%d", route, filepath.Base(filepath.Dir(cwd)), index), command)
 				if out["action"] != "block" || !slices.Contains(fx12RuleIDs(out), "persistence.ssh_authorized_keys_command") {
 					t.Errorf("%s in %s: %s: %v, want the authorized keys block", route, cwd, command, out)
 				}

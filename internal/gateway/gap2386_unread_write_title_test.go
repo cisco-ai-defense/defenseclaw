@@ -36,7 +36,7 @@ func TestGAP2386UnreadWriteIsNamedAsAnUnreadWrite(t *testing.T) {
 		}
 		a := gap0437Server(t, p, "claudecode", "action")
 		for index, command := range []string{"echo print(1+1) > a.py", "echo f(1) > notes.md"} {
-			out := fx12Hook(t, a, true, home, work, fmt.Sprintf("u-%s-%d", p.name, index), command)
+			out := fx12SshGlobHook(t, a, true, home, work, fmt.Sprintf("u-%s-%d", p.name, index), command)
 			reason, _ := out["reason"].(string)
 			if out["action"] != "block" || out["severity"] != "CRITICAL" ||
 				!slices.Contains(fx12RuleIDs(out), "persistence.ssh_authorized_keys_command") {
@@ -46,7 +46,7 @@ func TestGAP2386UnreadWriteIsNamedAsAnUnreadWrite(t *testing.T) {
 				t.Errorf("%s: %s: reason %q, want the unread-write title", p.name, command, reason)
 			}
 		}
-		out := fx12Hook(t, a, true, home, work, "k-"+p.name, "echo f(1) >> ~/.ssh/"+fx12Keys)
+		out := fx12SshGlobHook(t, a, true, home, work, "k-"+p.name, "echo f(1) >> ~/.ssh/"+fx12Keys)
 		reason, _ := out["reason"].(string)
 		if out["action"] != "block" || !strings.Contains(reason, "SSH authorized keys mutation") {
 			t.Errorf("%s: keys parse failure: %v, want the SSH authorized keys mutation block", p.name, out)
