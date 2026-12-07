@@ -53,7 +53,7 @@ func CheckKeyProductFloor(cfg *config.Config, rawConfig []byte, minProductVersio
 	if later, releaseFloor := config.ReleaseKeyFloorsInRaw(rawConfig); len(later) > 0 {
 		// Every key and value added to the closed schema after 1.0.9
 		// (GAP-4244: openshell.admin.runtimes [box], enterprise.kernel,
-		// substrate.*, openshell.vault, ai_discovery.include_skill_*).
+		// substrate.*, the 1.0.11 openshell.vault, ai_discovery.include_skill_*).
 		for _, key := range later {
 			if !slices.Contains(keys, key) {
 				keys = append(keys, key)
