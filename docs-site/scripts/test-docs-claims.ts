@@ -3077,3 +3077,17 @@ describe('GAP-0372 documented reader limit', () => {
     assert.match(matrix, /Run them yourself or name a fixed destination/);
   });
 });
+
+describe('Hermes prompt refusal scope and contract version', () => {
+  it('keeps the Secure Client boundary and official v0.23.5 source review in the operator page', () => {
+    const hermes = page('connectors/hermes.mdx');
+    const blocking = hermes.split('### What it can block or ask')[1]?.split('### Native ask')[0] ?? '';
+    assert.match(blocking, /Outside Secure Client, per-user and standalone managed hooks never give that answer/);
+    assert.match(blocking, /A Secure Client hook that fails closed can refuse the prompt/);
+    assert.match(hermes, /latest official Hermes release included in the v2 hook contract's source review is v0\.23\.5/);
+
+    const contract = source('cli/defenseclaw/inventory/hook_contracts.json');
+    assert.match(contract, /v0\.23\.5 \(commit a428f5344f777ccafe389c79d5b09384abef1437\)/);
+    assert.match(contract, /except a Secure Client render: it keeps its existing output, which blocks every event when it fails closed/);
+  });
+});

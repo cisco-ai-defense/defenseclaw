@@ -27,6 +27,8 @@ export interface Rule {
   allow?: string[];
   /** Lines that are fine as a whole (for example the one allowed pointer line). */
   okLine?: RegExp;
+  /** Exact page-specific boundary statements that must appear with the claim they scope. */
+  okLineByPage?: Record<string, RegExp>;
   /** Matches that are fine (checked against the matched text). */
   okMatch?: (match: string) => boolean;
 }
@@ -128,6 +130,9 @@ export const RULES: Rule[] = [
     pattern: /\bSecure Client\b/g,
     allow: ['enterprise/secure-client.mdx'],
     okLine: /^Cisco Secure Client deployments: see \[Secure Client\]\(\/docs\/enterprise\/secure-client\/?\)\.$/,
+    okLineByPage: {
+      'connectors/hermes.mdx': /^(?:- Outside Secure Client, per-user and standalone managed hooks never give that answer\. A gateway outage or hook failure does not refuse a prompt\.|- A Secure Client hook that fails closed can refuse the prompt\. Tool-call rules still block before execution\.)$/,
+    },
   },
   {
     id: 'hardware-names',
@@ -215,10 +220,11 @@ export function lintSource(rel: string, src: string, rules: Rule[] = RULES): Fin
     const text = rule.scope === 'prose' ? prose : src;
     for (const m of text.matchAll(rule.pattern)) {
       if (rule.okMatch?.(m[0])) continue;
-      if (rule.okLine) {
+      if (rule.okLine || rule.okLineByPage?.[rel]) {
         const start = src.lastIndexOf('\n', (m.index ?? 0) - 1) + 1;
         const end = src.indexOf('\n', m.index ?? 0);
-        if (rule.okLine.test(src.slice(start, end === -1 ? undefined : end).trim())) continue;
+        const line = src.slice(start, end === -1 ? undefined : end).trim();
+        if (rule.okLine?.test(line) || rule.okLineByPage?.[rel]?.test(line)) continue;
       }
       findings.push({
         file: rel,
