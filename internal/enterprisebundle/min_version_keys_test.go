@@ -429,3 +429,43 @@ func TestHermesProfilesNeedProductFloor112(t *testing.T) {
 		t.Errorf("floor 1.0.12: %v", err)
 	}
 }
+
+// Keys and values added to the closed schema after 1.0.9 need the release
+// that reads them: an older device refuses the whole file (GAP-4244).
+func TestReleaseKeyAndValueFloors(t *testing.T) {
+	for _, tc := range []struct {
+		raw, key, floor, below string
+	}{
+		{"openshell:\n  admin:\n    runtimes: [openshell, box]\n", "openshell.admin.runtimes: box", "1.0.12", "1.0.11"},
+		{"substrate:\n  admin:\n    runtimes: [box]\n", "substrate.admin.runtimes: box", "1.0.12", "1.0.11"},
+		{"enterprise:\n  kernel:\n    mode: observe\n", "enterprise.kernel", "1.0.12", "1.0.11"},
+		{"substrate:\n  relay_tls: {}\n", "substrate.relay_tls", "1.0.11", "1.0.10"},
+		{"openshell:\n  vault: {}\n", "openshell.vault", "1.0.11", "1.0.10"},
+		{"ai_discovery:\n  include_skill_manifests: false\n", "ai_discovery.include_skill_manifests", "1.0.11", "1.0.10"},
+		{"substrate: {}\n", "substrate", "1.0.10", "1.0.9"},
+		{"guardrail:\n  cascade:\n    lanes:\n      effects: \"on\"\n", "guardrail.cascade.lanes.effects: on", "1.0.11", "1.0.10"},
+		{"routing:\n  admin:\n    rules:\n      - match:\n          substrate: true\n", "routing.admin.rules.match.substrate", "1.0.11", "1.0.10"},
+	} {
+		for _, min := range []string{"", tc.below} {
+			if err := enterprisebundle.CheckKeyProductFloor(&config.Config{}, []byte(tc.raw), min); err == nil ||
+				!strings.Contains(err.Error(), tc.key) || !strings.Contains(err.Error(), tc.floor) {
+				t.Errorf("%q signed for %q: got %v, want a refusal naming %s and %s", tc.raw, min, err, tc.key, tc.floor)
+			}
+		}
+		if err := enterprisebundle.CheckKeyProductFloor(&config.Config{}, []byte(tc.raw), tc.floor); err != nil {
+			t.Errorf("%q signed for %s: %v", tc.raw, tc.floor, err)
+		}
+	}
+	// runtimes itself is a 1.0.10 key; only the box value needs 1.0.12.
+	if keys, floor := config.ReleaseKeyFloorsInRaw([]byte("openshell:\n  admin:\n    runtimes: [openshell, substrate]\n")); floor != "1.0.10" || len(keys) != 1 {
+		t.Errorf("runtimes without box: floors %v %q, want openshell.admin.runtimes at 1.0.10", keys, floor)
+	}
+	for _, raw := range []string{
+		"guardrail:\n  enabled: true\n",
+		"config_version: 9\n",
+	} {
+		if keys, floor := config.ReleaseKeyFloorsInRaw([]byte(raw)); len(keys) != 0 || floor != "" {
+			t.Errorf("%q: floors %v %q, want none", raw, keys, floor)
+		}
+	}
+}
