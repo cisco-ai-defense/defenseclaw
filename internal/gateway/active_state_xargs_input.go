@@ -136,7 +136,7 @@ func xargsStaticInputTwin(command, home string, split bool) (string, bool) {
 const maxXargsTwinScriptDepth = 2
 
 func xargsStaticInputTwinAt(command, home string, split bool, depth int) (string, bool) {
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(shellparse.Reader(command), "")
+	file, err := shellparse.ParseBashMutable(command)
 	if err != nil {
 		return "", false
 	}

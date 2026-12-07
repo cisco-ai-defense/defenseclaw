@@ -307,8 +307,7 @@ func definesFunction(source string) bool {
 	if source == "" {
 		return true
 	}
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).
-		Parse(shellparse.Reader(source), "")
+	file, err := shellparse.ParseBashErr(source)
 	if err != nil {
 		return true
 	}

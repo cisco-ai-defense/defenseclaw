@@ -134,8 +134,15 @@ func BudgetExceeded(command string) string {
 // returns no tree when the answer was remembered or the text was not parsed
 // to be measured.
 func budgetExceeded(command string, keepTree bool) (reason string, file *syntax.File, bash bool) {
+	if !keepTree {
+		if r, hit := callScopeLookupBudget(command); hit {
+			return r, nil, false
+		}
+	}
 	if len(command) < budgetMemoMin {
-		return computeBudgetTree(command, keepTree)
+		reason, file, bash = computeBudgetTree(command, keepTree)
+		callScopeStoreBudget(command, reason)
+		return reason, file, bash
 	}
 	budgetMemo.Lock()
 	for _, entry := range budgetMemo.entries {
@@ -147,6 +154,7 @@ func budgetExceeded(command string, keepTree bool) (reason string, file *syntax.
 	}
 	budgetMemo.Unlock()
 	reason, file, bash = computeBudgetTree(command, keepTree)
+	callScopeStoreBudget(command, reason)
 	budgetMemo.Lock()
 	if len(budgetMemo.entries) >= budgetMemoEntries {
 		budgetMemo.entries = append(budgetMemo.entries[:0], budgetMemo.entries[1:]...)
@@ -456,8 +464,8 @@ func nestingBound(command string) string {
 // options (no comments kept), so the tree is the one parseCommand would
 // build for the same text. bash tells whether the Bash grammar read it.
 func parseUnbudgeted(command string) (*syntax.File, bool, bool) {
-	for _, variant := range []syntax.LangVariant{syntax.LangBash, syntax.LangPOSIX} {
-		file, err := syntax.NewParser(syntax.Variant(variant)).Parse(strings.NewReader(command), "")
+	for at, variant := range parseVariants {
+		file, err := parseWithRaw(at, false, command)
 		if err == nil {
 			return file, true, variant == syntax.LangBash
 		}

@@ -2246,7 +2246,7 @@ func agentHookConfigOutsideUncreatableTarget(request trustedActionRequest, comma
 	if runtime.GOOS == "windows" || windowsHookHost() || !filepath.IsAbs(cwd) || command == "" {
 		return "", ""
 	}
-	file, err := syntax.NewParser().Parse(shellparse.Reader(command), "")
+	file, err := shellparse.ParseBashErr(command)
 	if err != nil || len(file.Stmts) != 1 {
 		return "", ""
 	}
@@ -2535,7 +2535,7 @@ func agentHookConfigPlacedCommands(command, cwd, home string, depth int) ([]hook
 			if body := hookpaths.NestedShellBody(words); body != "" {
 				// A literal assignment on the shell process is inherited by
 				// the agent launched in its -c body.
-				if file, err := syntax.NewParser().Parse(shellparse.Reader(statement.Command), ""); err == nil {
+				if file, err := shellparse.ParseBashErr(statement.Command); err == nil {
 					syntax.Walk(file, func(node syntax.Node) bool {
 						call, ok := node.(*syntax.CallExpr)
 						if !ok {
@@ -2582,7 +2582,7 @@ func agentHookConfigShellStdinSplice(command, home string) string {
 	if !docs && !aliases {
 		return ""
 	}
-	file, err := syntax.NewParser().Parse(shellparse.Reader(command), "")
+	file, err := shellparse.ParseBashErr(command)
 	if err != nil {
 		return ""
 	}
@@ -2762,7 +2762,7 @@ func agentHookConfigGitAssignedCommands(command, home string) [][]string {
 	if !strings.Contains(command, "git") || !strings.Contains(command, "=") {
 		return nil
 	}
-	file, err := syntax.NewParser().Parse(shellparse.Reader(command), "")
+	file, err := shellparse.ParseBashErr(command)
 	if err != nil {
 		return nil
 	}
@@ -4212,7 +4212,7 @@ func agentHookConfigPrefixOverrideOne(command string, guard *agentHookConfigGuar
 	if len(command) > 8192 || !strings.Contains(command, "=") {
 		return "", ""
 	}
-	file, err := syntax.NewParser().Parse(shellparse.Reader(command), "")
+	file, err := shellparse.ParseBashErr(command)
 	if err != nil {
 		return "", ""
 	}

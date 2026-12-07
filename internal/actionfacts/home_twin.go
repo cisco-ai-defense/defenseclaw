@@ -135,8 +135,7 @@ func homeResolvedSource(source, home string) (string, bool) {
 	if source == "" {
 		return "", false
 	}
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangPOSIX)).
-		Parse(shellparse.Reader(source), "")
+	file, err := shellparse.ParsePOSIXErr(source)
 	if err != nil {
 		return "", false
 	}
@@ -408,8 +407,13 @@ func withoutShellComments(source string, lang syntax.LangVariant) string {
 	if !strings.Contains(source, "#") {
 		return source
 	}
-	file, err := syntax.NewParser(syntax.Variant(lang), syntax.KeepComments(true)).
-		Parse(shellparse.Reader(source), "")
+	var file *syntax.File
+	var err error
+	if lang == syntax.LangPOSIX {
+		file, err = shellparse.ParsePOSIXWithCommentsErr(source)
+	} else {
+		file, err = shellparse.ParseBashWithCommentsErr(source)
+	}
 	if err != nil {
 		return source
 	}
