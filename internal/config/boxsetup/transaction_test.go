@@ -161,7 +161,7 @@ func TestBoxSetupMigratesThenWritesKeys(t *testing.T) {
 	}
 	raw, err := os.ReadFile(in.ConfigPath)
 	if err != nil || !bytes.Contains(raw, []byte("config_version: 10")) ||
-		!bytes.Contains(raw, []byte("backend: box")) ||
+		bytes.Contains(raw, []byte("backend: box")) ||
 		!bytes.Contains(raw, []byte("enabled: true")) || !bytes.Contains(raw, []byte(in.BinaryPath)) {
 		t.Fatalf("Box setup config: %q, %v", raw, err)
 	}
@@ -177,7 +177,7 @@ func TestBoxSetupMigratesThenWritesKeys(t *testing.T) {
 	if err != nil || string(installed) != "new pinned Box" {
 		t.Fatalf("published binary: %q, %v", installed, err)
 	}
-	if _, err := config.MigrateV10ToV9(context.Background(), config.MigrateV10Input{ConfigPath: in.ConfigPath, DryRun: true}); err == nil || !strings.Contains(err.Error(), "sandbox.backend") {
+	if _, err := config.MigrateV10ToV9(context.Background(), config.MigrateV10Input{ConfigPath: in.ConfigPath, DryRun: true}); err == nil || !strings.Contains(err.Error(), "sandbox.box") {
 		t.Fatalf("Box downgrade should require teardown: %v", err)
 	}
 }

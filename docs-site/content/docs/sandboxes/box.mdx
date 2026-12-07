@@ -15,22 +15,22 @@ Run `doctor --backend box` to check the host before selecting it.
 Box runs are not supported yet in this release. You can check a host and
 install the pinned Box binary, but every command that would start or run a Box
 sandbox refuses by name and starts nothing, and `sandbox status` reports the
-limit for a Box default. Use OpenShell to run sandboxes.
+limit when `sandbox.backend: box` is set. Use OpenShell to run sandboxes.
 
 ```bash
 defenseclaw sandbox doctor --backend box
 defenseclaw sandbox setup --backend box --install
 ```
 
-Setup also makes Box the default backend. Until Box runs are supported, set
-`sandbox.backend: openshell` to make OpenShell the default again, or pass
-`--backend openshell` to a command that takes it. A Box setup refusal or run refusal leaves OpenShell available.
+Setup installs Box but does not change the default backend: OpenShell stays
+the default. Pass `--backend box` to a command to use Box. A Box setup refusal
+or run refusal leaves OpenShell available.
 
 ## Backend choices
 
 | | OpenShell | Strands Box (Preview) |
 | --- | --- | --- |
-| Default | Yes | No (setup makes it the default) |
+| Default | Yes | No |
 | Sandbox runs | Yes | Not supported yet in this release |
 | Harnesses | See the [sandbox guide](/docs/sandboxes/first-session) | Claude Code and Codex |
 | Host support | See the [Linux](/docs/sandboxes/linux) and [macOS](/docs/sandboxes/macos) guides | Supported Linux x86-64 and ARM64 hosts only |

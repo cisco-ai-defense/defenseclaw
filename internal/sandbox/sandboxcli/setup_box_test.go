@@ -153,10 +153,14 @@ func TestBoxSetupMigratesThenWritesKeys(t *testing.T) {
 	}
 	raw, err := os.ReadFile(configPath)
 	if err != nil || !bytes.Contains(raw, []byte("config_version: 10")) ||
-		!bytes.Contains(raw, []byte("backend: box")) ||
+		bytes.Contains(raw, []byte("backend: box")) ||
 		!bytes.Contains(raw, []byte("enabled: true")) ||
 		!bytes.Contains(raw, []byte(filepath.Join(sandboxDir, "box-bin", "box"))) {
 		t.Fatalf("Box setup config: %q, %v", raw, err)
+	}
+	// Box setup leaves OpenShell the default backend (GAP-4198).
+	if name, err := sandboxbackend.Resolve("", a.Cfg.Sandbox.Backend); err != nil || name != sandboxbackend.OpenShell {
+		t.Fatalf("default backend after Box setup = %q (%q), %v; want OpenShell", name, a.Cfg.Sandbox.Backend, err)
 	}
 	backup, err := os.ReadFile(configPath + config.ConfigV9BackupSuffix)
 	if err != nil || string(backup) != v9 {
