@@ -8,24 +8,14 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/defenseclaw/defenseclaw/internal/safefile"
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 func TestBoxNoSandboxStateCountsDefaultAndCustomRoots(t *testing.T) {
-	dataDir := filepath.Join(t.TempDir(), "data")
-	if err := os.Mkdir(dataDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := safefile.ProtectDirectory(dataDir); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(dataDir, "sandbox"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := safefile.ProtectDirectory(filepath.Join(dataDir, "sandbox")); err != nil {
-		t.Fatal(err)
-	}
-	custom := filepath.Join(t.TempDir(), "custom-box")
+	dataDir := testenv.PrivateSubdir(t, testenv.PrivateTempDir(t), "data")
+	testenv.PrivateSubdir(t, dataDir, "sandbox")
+	customParent := testenv.PrivateTempDir(t)
+	custom := filepath.Join(customParent, "custom-box")
 	for _, root := range []string{"", custom} {
 		t.Run(root, func(t *testing.T) {
 			if !NoSandboxState(dataDir, root) {
@@ -35,12 +25,7 @@ func TestBoxNoSandboxStateCountsDefaultAndCustomRoots(t *testing.T) {
 			if actual == "" {
 				actual = filepath.Join(dataDir, "sandbox", "box")
 			}
-			if err := os.Mkdir(actual, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := safefile.ProtectDirectory(actual); err != nil {
-				t.Fatal(err)
-			}
+			testenv.PrivateSubdir(t, filepath.Dir(actual), filepath.Base(actual))
 			if !NoSandboxState(dataDir, root) {
 				t.Fatal("empty Box root was counted as state")
 			}
@@ -60,12 +45,7 @@ func TestBoxNoSandboxStateCountsDefaultAndCustomRoots(t *testing.T) {
 		})
 	}
 	s := newRecordStore(dataDir)
-	if err := os.Mkdir(s.dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := safefile.ProtectDirectory(s.dir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.PrivateSubdir(t, filepath.Dir(s.dir), filepath.Base(s.dir))
 	if err := os.WriteFile(filepath.Join(s.dir, "alpha.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}

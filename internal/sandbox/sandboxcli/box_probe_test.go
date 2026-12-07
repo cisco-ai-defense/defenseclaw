@@ -31,6 +31,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 type boxProbeRunner struct {
@@ -108,12 +109,10 @@ func TestSandboxBackendsReportsBoxPinWithoutRunningTheBinary(t *testing.T) {
 
 func TestSandboxBackendsReportsPinnedBoxAsReady(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.DataDir = t.TempDir()
-	privateBoxProbeData(t, cfg)
-	path := filepath.Join(cfg.DataDir, "sandbox", "box-bin", "box")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	// Owner-private on every platform, also under an elevated Windows token
+	// that would give new folders to the Administrators group.
+	cfg.DataDir = testenv.PrivateTempDir(t)
+	path := filepath.Join(testenv.PrivateSubdir(t, cfg.DataDir, "sandbox", "box-bin"), "box")
 	if err := os.WriteFile(path, []byte("regular Box test binary"), 0o700); err != nil {
 		t.Fatal(err)
 	}

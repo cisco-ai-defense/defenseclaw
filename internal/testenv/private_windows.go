@@ -179,3 +179,16 @@ func TraversableTempDir(t *testing.T) string {
 	t.Helper()
 	return t.TempDir()
 }
+
+// PrivateDir creates path, which must not exist yet, as a directory owned by
+// the test user with a private DACL. Unlike PrivateSubdir its parent may be
+// an ordinary test directory, so a test can put a private fixture beside
+// deliberately public ones.
+func PrivateDir(t *testing.T, path string) string {
+	t.Helper()
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatalf("create private fixture directory: %v", err)
+	}
+	protectNewPrivateDirectory(t, path)
+	return path
+}

@@ -20,16 +20,20 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 func TestSandboxBoxConfigVersionShape(t *testing.T) {
-	dataDir := t.TempDir()
-	if err := os.Chmod(dataDir, 0o700); err != nil {
-		t.Fatal(err)
+	dataDir := testenv.PrivateTempDir(t)
+	binary := "/opt/box/bin/box"
+	if runtime.GOOS == "windows" {
+		binary = `C:\opt\box\bin\box`
 	}
-	box := "sandbox:\n  backend: box\n  box:\n    binary: /opt/box/bin/box\n    data_dir: " + dataDir + "\n    decision_log:\n      allows: true\n"
+	box := "sandbox:\n  backend: box\n  box:\n    binary: " + binary + "\n    data_dir: " + dataDir + "\n    decision_log:\n      allows: true\n"
 	v10 := []byte("config_version: 10\n" + box)
 	if err := ValidateV8SchemaBytes("config.yaml", v10); err != nil {
 		t.Fatalf("v10 Box schema: %v", err)
@@ -38,7 +42,7 @@ func TestSandboxBoxConfigVersionShape(t *testing.T) {
 	if err != nil {
 		t.Fatalf("v10 Box load: %v", err)
 	}
-	if cfg.Sandbox.Backend != "box" || cfg.Sandbox.Box.Binary != "/opt/box/bin/box" ||
+	if cfg.Sandbox.Backend != "box" || cfg.Sandbox.Box.Binary != binary ||
 		cfg.Sandbox.Box.DataDir != dataDir || !cfg.Sandbox.Box.DecisionLog.Allows {
 		t.Fatalf("v10 Box config was not decoded: %+v", cfg.Sandbox.Box)
 	}
@@ -67,14 +71,10 @@ func TestSandboxBoxConfigVersionShape(t *testing.T) {
 
 func TestSandboxBoxDataDirRequiresPrivateSeparateDirectory(t *testing.T) {
 	root := t.TempDir()
-	dataRoot := filepath.Join(root, "data")
-	if err := os.Mkdir(dataRoot, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	valid := filepath.Join(root, "box-state")
-	if err := os.Mkdir(valid, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	dataRoot := testenv.PrivateDir(t, filepath.Join(root, "data"))
+	// A private directory owned by the test user even under an elevated
+	// Windows token, beside the deliberately public one below.
+	valid := testenv.PrivateDir(t, filepath.Join(root, "box-state"))
 	check := func(path string) error {
 		cfg := DefaultConfig()
 		cfg.DataDir = dataRoot
@@ -107,10 +107,8 @@ func TestSandboxBoxDataDirRequiresPrivateSeparateDirectory(t *testing.T) {
 			t.Fatalf("linked Box ancestor: %v", err)
 		}
 	}
-	boxBin := filepath.Join(dataRoot, "sandbox", "box-bin")
-	if err := os.MkdirAll(boxBin, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	// Private, so the overlap refusal is what each row reaches.
+	boxBin := testenv.PrivateSubdir(t, dataRoot, "sandbox", "box-bin")
 	for _, dir := range []string{dataRoot, filepath.Join(dataRoot, "sandbox"), boxBin} {
 		if err := check(dir); err == nil || !strings.Contains(err.Error(), "overlap the Box binary directory") {
 			t.Fatalf("Box data directory %s overlaps binaries: %v", dir, err)

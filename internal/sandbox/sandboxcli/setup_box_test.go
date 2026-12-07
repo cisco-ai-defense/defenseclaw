@@ -35,6 +35,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/install"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 func TestBoxDiscardRetryReportsStalePartialCopies(t *testing.T) {
@@ -119,21 +120,15 @@ func TestBoxSetupRefusesByNameBeforeOpenShellWork(t *testing.T) {
 }
 
 func TestBoxSetupMigratesThenWritesKeys(t *testing.T) {
-	root := t.TempDir()
-	dataDir := filepath.Join(root, "data")
-	sandboxDir := filepath.Join(dataDir, "sandbox")
-	if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	root := testenv.PrivateTempDir(t)
+	dataDir := testenv.PrivateSubdir(t, root, "data")
+	sandboxDir := testenv.PrivateSubdir(t, dataDir, "sandbox")
 	configPath := filepath.Join(root, "config.yaml")
 	const v9 = "config_version: 9\nopenshell:\n  enabled: false\n"
 	if err := os.WriteFile(configPath, []byte(v9), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	stage := filepath.Join(sandboxDir, ".box-stage-test")
-	if err := os.Mkdir(stage, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	stage := testenv.PrivateSubdir(t, sandboxDir, ".box-stage-test")
 	if err := os.WriteFile(filepath.Join(stage, "box"), []byte("a verified staged binary"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -461,20 +456,9 @@ func syntheticBoxSetDigest(t *testing.T, binaryPath string) string {
 }
 
 func TestBoxSetupRecoversInterruptedWriteBeforePlatformRefusal(t *testing.T) {
-	root := t.TempDir()
-	if err := safefile.ProtectDirectory(root); err != nil {
-		t.Fatal(err)
-	}
-	dataDir := filepath.Join(root, "data")
-	sandboxDir := filepath.Join(dataDir, "sandbox")
-	if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{dataDir, sandboxDir} {
-		if err := safefile.ProtectDirectory(path); err != nil {
-			t.Fatal(err)
-		}
-	}
+	root := testenv.PrivateTempDir(t)
+	dataDir := testenv.PrivateSubdir(t, root, "data")
+	sandboxDir := testenv.PrivateSubdir(t, dataDir, "sandbox")
 	configPath := filepath.Join(root, "config.yaml")
 	prior := []byte("config_version: 9\nopenshell:\n  enabled: false\n")
 	candidate := []byte("config_version: 10\nsandbox:\n  backend: box\n  enabled: true\n")
@@ -564,20 +548,9 @@ func TestBoxSetupRecoversInterruptedWriteBeforePlatformRefusal(t *testing.T) {
 }
 
 func TestBoxSetupRefusesLaterConfigBeforePlatformRefusal(t *testing.T) {
-	root := t.TempDir()
-	if err := safefile.ProtectDirectory(root); err != nil {
-		t.Fatal(err)
-	}
-	dataDir := filepath.Join(root, "data")
-	sandboxDir := filepath.Join(dataDir, "sandbox")
-	if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{dataDir, sandboxDir} {
-		if err := safefile.ProtectDirectory(path); err != nil {
-			t.Fatal(err)
-		}
-	}
+	root := testenv.PrivateTempDir(t)
+	dataDir := testenv.PrivateSubdir(t, root, "data")
+	sandboxDir := testenv.PrivateSubdir(t, dataDir, "sandbox")
 	configPath := filepath.Join(root, "config.yaml")
 	prior := []byte("config_version: 9\nopenshell:\n  enabled: false\n")
 	candidate := []byte("config_version: 10\nsandbox:\n  backend: box\n  enabled: true\n")

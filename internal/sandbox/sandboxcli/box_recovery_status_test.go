@@ -14,17 +14,16 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 func TestBoxDoctorAndBackendsReportPendingSetupEvenWithPinnedBinary(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.DataDir = t.TempDir()
-	privateBoxProbeData(t, cfg)
-	sandboxDir := filepath.Join(cfg.DataDir, "sandbox")
-	binDir := filepath.Join(sandboxDir, "box-bin")
-	if err := os.MkdirAll(binDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	// Owner-private on every platform, also under an elevated Windows token
+	// that would give new folders to the Administrators group.
+	cfg.DataDir = testenv.PrivateTempDir(t)
+	sandboxDir := testenv.PrivateSubdir(t, cfg.DataDir, "sandbox")
+	binDir := testenv.PrivateSubdir(t, sandboxDir, "box-bin")
 	if err := os.WriteFile(filepath.Join(binDir, "box"), []byte("pinned fixture"), 0o700); err != nil {
 		t.Fatal(err)
 	}
