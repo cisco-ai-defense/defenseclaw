@@ -234,6 +234,16 @@ FACTS = [
         (('guardrail/user-and-group-policies.mdx',),
          'built-in, well-known, Entra and local machine groups require a qualified name or SID'),
     ]),
+    ('opencode_v1_and_secure_client_version_copy', [
+        (('enterprise/threat-model.mdx',),
+         "**OpenCode V1 is unprotected.** It never runs DefenseClaw's V2 plugin."),
+        (('enterprise/secure-client.mdx',),
+         'an unsupported older version'),
+        (('enterprise/secure-client.mdx',),
+         'An incompatible prior contract also uses open'),
+        (('enterprise/secure-client.mdx',),
+         'Kiro CLI and IDE versions below their hook floors are refused'),
+    ]),
     ('gap_0595_matched_group_source_lists_every_value', [
         (('guardrail/user-and-group-policies.mdx',),
          '`matched_group_source` (`local`, `directory` or `local and directory`)'),
