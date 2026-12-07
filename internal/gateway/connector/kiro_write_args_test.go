@@ -10,8 +10,8 @@ import (
 
 // TestKiroTrustedWriteArgs pins the projection of each reviewed Kiro write
 // shape onto write_file or edit with the text it writes, the conservative
-// projection of every other write-class call, and the passthrough of the
-// shapes that were already judged (fs_write {path, content}, other tools).
+// projection of every other write-class call, and the passthrough of other
+// tools. fs_write {path, content} is a write_file too (GAP-2789).
 func TestKiroTrustedWriteArgs(t *testing.T) {
 	const p = "~/.ssh/authorized_keys"
 	write := `{"content":"k","path":"~/.ssh/authorized_keys"}`
@@ -117,7 +117,7 @@ func TestKiroTrustedWriteArgs(t *testing.T) {
 		{"strReplace command", "strReplace", `{"command":"strReplace","path":"` + p + `","oldStr":"a","newStr":"b"}`, "apply_patch", `{}`, true},
 		{"not an object", "fs_write", `"x"`, "apply_patch", `{}`, true},
 
-		{"fs_write content passthrough", "fs_write", `{"path":"` + p + `","content":"k"}`, "", `{"path":"` + p + `","content":"k"}`, false},
+		{"fs_write content", "fs_write", `{"path":"` + p + `","content":"k"}`, "write_file", write, true},
 		{"fs_write invalid content", "fs_write", `{"path":"` + p + `","content":7}`, "apply_patch", `{}`, true},
 		{"fs_write empty path", "fs_write", `{"path":" ","content":"k"}`, "apply_patch", `{}`, true},
 		{"other tool", "execute_bash", `{"command":"ls"}`, "", `{"command":"ls"}`, false},

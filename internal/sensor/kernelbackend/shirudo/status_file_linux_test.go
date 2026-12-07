@@ -176,3 +176,39 @@ func TestStatusSnapshotWriterPublishesOnlyCompleteStatus(t *testing.T) {
 		t.Fatalf("published status is not trusted: %q, %v", got, err)
 	}
 }
+
+// TestStatusSnapshotRunnerRereadsEveryCall pins the runner the sensor helper
+// uses: each status call reads the snapshot again, so a changed snapshot is
+// answered at once and one past the 90-second window is refused, even when
+// an earlier call accepted it (GAP-2896).
+func TestStatusSnapshotRunnerRereadsEveryCall(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "status.json")
+	first := `{"schema":1,"status":"ok","is_target":true,"lsm_attached":true}`
+	if err := os.WriteFile(path, []byte(first), 0600); err != nil {
+		t.Fatal(err)
+	}
+	written := time.Now()
+	if err := os.Chtimes(path, written, written); err != nil {
+		t.Fatal(err)
+	}
+	clock := written.Add(89 * time.Second)
+	run := statusFileRunner(func(string) bool { return true }, path, uint32(os.Getuid()), func() time.Time { return clock })
+	if raw, err := run(context.Background(), "status", "--json"); err != nil || string(raw) != first {
+		t.Fatalf("status at age 89 s: %q, %v", raw, err)
+	}
+	clock = written.Add(91 * time.Second)
+	if raw, err := run(context.Background(), "status", "--json"); err == nil {
+		t.Fatalf("status accepted at age 91 s after an earlier read: %q", raw)
+	}
+	second := `{"schema":1,"status":"degraded","is_target":true,"lsm_attached":false}`
+	if err := os.WriteFile(path, []byte(second), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, clock, clock); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := run(context.Background(), "status", "--json"); err != nil || string(raw) != second {
+		t.Fatalf("rewritten status: %q, %v (want the new snapshot)", raw, err)
+	}
+}

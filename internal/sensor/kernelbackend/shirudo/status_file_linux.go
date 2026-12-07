@@ -40,6 +40,13 @@ const statusMaxAge = 90 * time.Second
 // status command is supported, so a future caller cannot turn this into an
 // arbitrary command bridge.
 func StatusFileRunner(binaryTrusted func(string) bool) Runner {
+	return statusFileRunner(binaryTrusted, StatusPath, 0, time.Now)
+}
+
+// statusFileRunner is StatusFileRunner reading path, owned by owner, at
+// now(). Every call reads and checks the file again: nothing is kept between
+// calls, so a snapshot older than statusMaxAge never answers (GAP-2896).
+func statusFileRunner(binaryTrusted func(string) bool, path string, owner uint32, now func() time.Time) Runner {
 	return func(_ context.Context, args ...string) ([]byte, error) {
 		if len(args) != 2 || args[0] != "status" || args[1] != "--json" {
 			return nil, errors.New("shirudo: the status snapshot only supports status --json")
@@ -47,7 +54,7 @@ func StatusFileRunner(binaryTrusted func(string) bool) Runner {
 		if binaryTrusted == nil || !binaryTrusted(RuntimeBinary) {
 			return nil, ErrUntrusted
 		}
-		return readStatusFile(StatusPath, 0, time.Now())
+		return readStatusFile(path, owner, now())
 	}
 }
 

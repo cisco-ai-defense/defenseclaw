@@ -502,9 +502,13 @@ func TestLiveWatcherAdmitsLinkingVersionAfterGraceAndStopForgets(t *testing.T) {
 		_, ok := w.stagingDeferred[w.stagingKey(path)]
 		return ok
 	}
+	// The admission runs the plugin scan on the watcher's debounce tick; on
+	// a loaded Windows test box it took longer than 10 s on q11 and q12 alike
+	// (GAP-3683), so the waits allow 60 s. They return as soon as the
+	// condition holds.
 	waitFor := func(what string, cond func() bool) {
 		t.Helper()
-		for deadline := time.Now().Add(10 * time.Second); !cond(); time.Sleep(50 * time.Millisecond) {
+		for deadline := time.Now().Add(60 * time.Second); !cond(); time.Sleep(50 * time.Millisecond) {
 			if time.Now().After(deadline) {
 				t.Fatalf("timed out waiting: %s", what)
 			}
