@@ -191,6 +191,109 @@ func (*independentOpenShellBackend) Create(_ context.Context, req sandboxapi.Cre
 	return &sandboxapi.Sandbox{Name: req.Name, Backend: "openshell"}, nil
 }
 
+func TestRouterBoxIngressLossKeepsOpenShellRunning(t *testing.T) {
+	store := testRecordStore(t)
+	var ingress atomic.Bool
+	ingress.Store(true)
+	observed := make(chan struct{}, 1)
+	stopped := make(chan struct{}, 1)
+	boxRuntime, err := New(Options{DataDir: store.dataDir, IngressReady: func() bool {
+		select {
+		case observed <- struct{}{}:
+		default:
+		}
+		return ingress.Load()
+	}, scopeStopper: func(context.Context, string, string, string) error {
+		stopped <- struct{}{}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := testRecord("held", "bx-000000000095")
+	live.Phase = "ready"
+	live.StartedAt = time.Now().UTC()
+	live.ScopeNonce = "0123456789abcdef0123456789abcdef"
+	live.ScopeInvocation = "abcdef0123456789abcdef0123456789"
+	if err := store.save(live); err != nil {
+		t.Fatal(err)
+	}
+	boxRuntime.mu.Lock()
+	boxRuntime.records[live.Name] = live
+	boxRuntime.mu.Unlock()
+	otherStore := testRecordStore(t)
+	other, err := New(Options{DataDir: otherStore.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err := backend.NewRouter("openshell", feed.New(16, nil),
+		&independentOpenShellBackend{other}, boxRuntime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- router.Run(ctx) }()
+	select {
+	case <-observed:
+	case <-time.After(time.Second):
+		t.Fatal("Box did not check ingress health")
+	}
+	ingress.Store(false)
+	deadline := time.After(2 * time.Second)
+	for {
+		boxRuntime.secretMu.Lock()
+		contained := boxRuntime.disabled
+		boxRuntime.secretMu.Unlock()
+		if contained {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("Box did not contain secrets after ingress loss")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Box scope was not stopped after ingress loss")
+	}
+	deadline = time.After(2 * time.Second)
+	for {
+		boxRuntime.mu.Lock()
+		contained := boxRuntime.records[live.Name]
+		ready := contained.Phase == "stopped" && contained.ScopeNonce == "" && contained.ScopeInvocation == ""
+		boxRuntime.mu.Unlock()
+		if ready {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("Box scope identity remained active after ingress loss: %+v", contained)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	if loaded := store.loadAll(); loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "stopped" {
+		t.Fatalf("Box scope stop was not durable: %+v", loaded)
+	}
+	if got, err := router.Get(t.Context(), "open"); err != nil || got == nil || got.Backend != "openshell" {
+		t.Fatalf("OpenShell became unavailable after Box ingress loss: got=%+v err=%v", got, err)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("Box ingress loss ended the shared runtime: %v", err)
+	default:
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("shared runtime did not stop after shutdown")
+	}
+}
+
 func TestUncertainBoxScopeKeepsUnrelatedOpenShellUsable(t *testing.T) {
 	store := testRecordStore(t)
 	boxRuntime, err := New(Options{DataDir: store.dataDir,
@@ -886,6 +989,12 @@ func TestBoxRunRevokesHelpersBeforeWaitingForRecovery(t *testing.T) {
 	}
 	r.reloadMu.Unlock()
 	locked = false
+	select {
+	case err := <-done:
+		t.Fatalf("ingress containment ended the shared runtime before daemon shutdown: %v", err)
+	default:
+	}
+	cancel()
 	if err := <-done; err == nil {
 		t.Fatal("ingress loss returned a clean shutdown")
 	}

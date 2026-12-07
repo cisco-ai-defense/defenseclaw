@@ -16,6 +16,48 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
+func waitForBoxIngressContainment(t *testing.T, r *Runtime, done <-chan error, limit time.Duration) {
+	t.Helper()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	deadline := time.NewTimer(limit)
+	defer deadline.Stop()
+	for {
+		r.secretMu.Lock()
+		disabled := r.disabled
+		r.secretMu.Unlock()
+		r.mu.Lock()
+		lost := r.ingressLost
+		r.mu.Unlock()
+		if disabled && lost {
+			if got := r.Holds("unrelated"); got != backend.NotHeld {
+				t.Fatalf("Box ingress loss hid an unrelated backend name: hold=%v", got)
+			}
+			return
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("Box runtime ended before daemon shutdown: %v", err)
+		case <-deadline.C:
+			t.Fatal("Box did not contain ingress loss")
+		case <-ticker.C:
+		}
+	}
+}
+
+func finishBoxIngressLoss(t *testing.T, cancel context.CancelFunc, done <-chan error) {
+	t.Helper()
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("ingress loss returned a clean shutdown")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Box runtime did not stop after daemon shutdown")
+	}
+}
+
 func TestBoxRuntimeRepairsAConservativeNameHold(t *testing.T) {
 	s := testRecordStore(t)
 	r := testRecord("alpha", "bx-000000000001")
@@ -149,14 +191,8 @@ func TestBoxRunContainsOnIngressLoss(t *testing.T) {
 		t.Fatal("Box runtime did not inspect ingress health")
 	}
 	ingress.Store(false)
-	select {
-	case err := <-done:
-		if err == nil || r.Holds("new-name") != backend.Unavailable {
-			t.Fatalf("ingress loss did not contain Box admission: %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Box runtime stayed available after ingress loss")
-	}
+	waitForBoxIngressContainment(t, r, done, 2*time.Second)
+	finishBoxIngressLoss(t, cancel, done)
 }
 
 func TestBoxRunContainsBriefIngressBeforeFirstPoll(t *testing.T) {
@@ -176,14 +212,8 @@ func TestBoxRunContainsBriefIngressBeforeFirstPoll(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx) }()
-	select {
-	case err := <-done:
-		if err == nil || r.Holds("new-name") != backend.Unavailable {
-			t.Fatalf("brief listener loss did not contain Box: %v", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("Box missed ingress loss before its first poll")
-	}
+	waitForBoxIngressContainment(t, r, done, time.Second)
+	finishBoxIngressLoss(t, cancel, done)
 }
 
 func TestBoxRunKeepsServingAfterOneIngressProbeMiss(t *testing.T) {
@@ -234,14 +264,8 @@ func TestBoxRunContainsAlternatingIngressMisses(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx) }()
-	select {
-	case err := <-done:
-		if err == nil || r.Holds("outside") != backend.Unavailable {
-			t.Fatalf("flapping ingress stayed admitted: err=%v", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("flapping ingress did not contain the runtime")
-	}
+	waitForBoxIngressContainment(t, r, done, time.Second)
+	finishBoxIngressLoss(t, cancel, done)
 }
 
 func TestBoxRunContainsTwoSlowIngressMisses(t *testing.T) {
@@ -261,14 +285,8 @@ func TestBoxRunContainsTwoSlowIngressMisses(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx) }()
-	select {
-	case err := <-done:
-		if err == nil || r.Holds("outside") != backend.Unavailable {
-			t.Fatalf("slow missed probes left Box admitted: err=%v", err)
-		}
-	case <-time.After(4 * time.Second):
-		t.Fatal("slow missed probes did not contain Box")
-	}
+	waitForBoxIngressContainment(t, r, done, 4*time.Second)
+	finishBoxIngressLoss(t, cancel, done)
 }
 
 func TestBoxRunForgetsIsolatedIngressMisses(t *testing.T) {

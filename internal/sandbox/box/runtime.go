@@ -67,6 +67,7 @@ type runtimeCore struct {
 	scopeIsolated   map[string]bool
 	runStarted      bool
 	closing         bool
+	ingressLost     bool
 	uncertainLaunch bool
 	boxRoot         string
 	auditSecret     func(context.Context, string, string, string) error
@@ -262,6 +263,12 @@ func (r *Runtime) ingressLive() bool {
 		return false
 	}
 	live := r.ingressReady()
+	r.mu.Lock()
+	lost := r.ingressLost
+	r.mu.Unlock()
+	if lost {
+		return false
+	}
 	if live {
 		r.ingressSeen.Store(true)
 	}
@@ -511,7 +518,8 @@ func (r *Runtime) Run(ctx context.Context) error {
 	ingressLost := false
 	if r.ingressReady != nil {
 		// The ingress can bind after Run starts. Once it has been live,
-		// losing it ends the Box runtime and stops every owned scope.
+		// losing it stops every owned scope while Run stays alive for the
+		// shared router's other backends.
 		seenLive := r.ingressSeen.Load() || r.ingressLive()
 		// A slow but returning probe must still contain repeated failures.
 		// Production's probe is an in-process flag read.
@@ -547,9 +555,29 @@ func (r *Runtime) Run(ctx context.Context) error {
 	} else {
 		<-ctx.Done()
 	}
+	var failures []error
+	if ingressLost {
+		r.mu.Lock()
+		r.ingressLost = true
+		r.mu.Unlock()
+		failures = append(failures, r.containScopes(false)...)
+		// A Box listener failure must not cancel the peer OpenShell runtime.
+		// The ingress loss is latched, so later listener recovery cannot
+		// silently admit Box launches without a fresh daemon start.
+		<-ctx.Done()
+		failures = append(failures, errors.New("box runtime: shared sandbox ingress stopped serving"))
+	}
 	r.mu.Lock()
 	r.closing = true
 	r.mu.Unlock()
+	failures = append(failures, r.containScopes(true)...)
+	return errors.Join(failures...)
+}
+
+// containScopes revokes helpers before any potentially slow scope stop.
+// Ingress loss keeps the name inventory available to the shared router;
+// daemon shutdown closes it after the peer backends have stopped too.
+func (r *Runtime) containScopes(shutdown bool) []error {
 	// Revoke the in-memory helper capability before waiting for any slow
 	// recovery or scope stop. A lingering cgroup cannot fetch model keys
 	// after its hook ingress has disappeared.
@@ -569,14 +597,13 @@ func (r *Runtime) Run(ctx context.Context) error {
 		pending.Phase = "error"
 		r.records[name] = &pending
 	}
-	// Once Run is ending, the router must never route a new name here or to
-	// another backend through a stale NotHeld answer.
-	r.unavailable = true
+	if shutdown {
+		// Once Run is ending, the router must never route a new name here
+		// through a stale NotHeld answer.
+		r.unavailable = true
+	}
 	r.mu.Unlock()
 	var failures []error
-	if ingressLost {
-		failures = append(failures, errors.New("box runtime: shared sandbox ingress stopped serving"))
-	}
 	if damagedRecords {
 		failures = append(failures, errors.New("box runtime: cannot prove all scopes stopped while records are damaged or unavailable"))
 	}
@@ -587,8 +614,11 @@ func (r *Runtime) Run(ctx context.Context) error {
 		r.mu.Unlock()
 		if err != nil {
 			failures = append(failures, err)
-			r.logf("box runtime: scope could not be stopped during shutdown for %s", rec.Name)
+			r.mu.Lock()
+			r.unavailable = true
+			r.mu.Unlock()
+			r.logf("box runtime: scope could not be stopped during containment for %s", rec.Name)
 		}
 	}
-	return errors.Join(failures...)
+	return failures
 }
