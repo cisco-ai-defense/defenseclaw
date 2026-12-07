@@ -15,7 +15,7 @@ Run `doctor --backend box` to check the host before selecting it.
 Box runs are not supported yet in this release. You can check a host and
 install the pinned Box binary, but every command that would start or run a Box
 sandbox refuses by name and starts nothing, and `sandbox status` reports the
-limit when `sandbox.backend: box` is set. Use OpenShell to run sandboxes.
+limit when `sandbox.backend: box` is set. Use OpenShell (the default, or pass `--backend openshell`) to run sandboxes.
 
 ```bash
 defenseclaw sandbox doctor --backend box
