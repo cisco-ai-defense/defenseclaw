@@ -23,6 +23,7 @@ func TestWrappedWindowsCredentialReadsKeepPlainGradeAcrossRoutes(t *testing.T) {
 		netrcRedirect           bool
 	}
 	cases := []commandCase{
+		{name: "own netrc content search", protected: `rg secret 'C:\Users\fixture-a\.netrc'`, benign: `rg secret 'C:\Users\fixture-a\notes.txt'`},
 		{name: "other-home netrc read", protected: `cat 'C:\Users\fixture-b\.netrc'`, benign: `cat 'C:\Users\fixture-b\notes.txt'`},
 		{name: "other-home token read", protected: `rg secret 'C:\Users\fixture-b\.git-credentials'`, benign: `rg secret 'C:\Users\fixture-b\notes.txt'`},
 		{name: "netrc redirect", protected: `echo x >> 'C:\Users\fixture-a\.netrc'`, benign: `echo x >> 'C:\Users\fixture-a\notes.txt'`, netrcRedirect: true},
