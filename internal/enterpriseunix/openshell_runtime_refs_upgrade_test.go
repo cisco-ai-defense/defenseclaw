@@ -56,12 +56,12 @@ func TestManagedVersionChangeRefusesUnchangedExplicitRuntimeIDs(t *testing.T) {
 				return h.env.checkRuntimeRefsForVersionChange(&openshellPlan{settings: s, rendered: next}, previous)
 			}
 			if err := check(); err == nil ||
-				!strings.Contains(err.Error(), "update openshell.image.supervisor") {
+				!strings.Contains(err.Error(), "update sandbox.openshell.image.supervisor") {
 				t.Fatalf("unchanged supervisor accepted: %v", err)
 			}
 			s.Image.Supervisor = "sha256:" + strings.Repeat("c", 64)
 			if err := check(); err == nil ||
-				!strings.Contains(err.Error(), "update openshell.image.sandbox_runtime") {
+				!strings.Contains(err.Error(), "update sandbox.openshell.image.sandbox_runtime") {
 				t.Fatalf("unchanged sandbox runtime accepted: %v", err)
 			}
 			s.Image.SandboxRuntime = "sha256:" + strings.Repeat("d", 64)
@@ -131,7 +131,7 @@ func TestManagedRuntimeRefsRequireExactVersionAndCompareNormalizedVersions(t *te
 	check := func() error {
 		return h.env.checkRuntimeRefsForVersionChange(&openshellPlan{settings: s, rendered: s.rendered("")}, previous)
 	}
-	if err := check(); err == nil || !strings.Contains(err.Error(), "exact enterprise.openshell.version") {
+	if err := check(); err == nil || !strings.Contains(err.Error(), "exact enterprise.sandbox.openshell.version") {
 		t.Fatalf("inexact version accepted with explicit runtime ref: %v", err)
 	}
 	s.Version = "v0.1.6"

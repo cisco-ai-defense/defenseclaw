@@ -55,7 +55,7 @@ func (e *Env) renderGatewayFiles(op *openshellPlan, previous *openshellApplied) 
 	if (op.settings.Image.RegistryPrefix != "" || op.settings.Image.Supervisor != "" || op.settings.Image.SandboxRuntime != "") &&
 		(op.settings.Driver == config.EnterpriseOpenShellDriverDocker || op.settings.Fallback == config.EnterpriseOpenShellDriverDocker) {
 		if _, err := openshell.ParseVersion(op.settings.Version); err != nil {
-			return errors.New("explicit OpenShell runtime images need an exact enterprise.openshell.version so they match the installed gateway")
+			return errors.New("explicit OpenShell runtime images need an exact enterprise.sandbox.openshell.version so they match the installed gateway")
 		}
 	}
 	root := rootOwner()
@@ -120,7 +120,7 @@ func (e *Env) checkRuntimeRefsForVersionChange(op *openshellPlan, previous *open
 	}
 	nextVersion, err := openshell.ParseVersion(s.Version)
 	if err != nil {
-		return errors.New("explicit OpenShell runtime images need an exact enterprise.openshell.version so they match the installed gateway")
+		return errors.New("explicit OpenShell runtime images need an exact enterprise.sandbox.openshell.version so they match the installed gateway")
 	}
 	if previous == nil || !previous.Enabled || !previous.usesDocker() {
 		return nil
@@ -142,7 +142,7 @@ func (e *Env) checkRuntimeRefsForVersionChange(op *openshellPlan, previous *open
 	before := config.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, beforeSettings, beforeSettings, previous.Version, "")
 	target := config.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, afterSettings, afterSettings, s.Version, "")
 	if reused := target.ReusedRuntimeRef(before); reused != nil {
-		return fmt.Errorf("the managed %s image is unchanged across the OpenShell version change; stage the target release and update openshell.image.%s", reused.Label, reused.Field)
+		return fmt.Errorf("the managed %s image is unchanged across the OpenShell version change; stage the target release and update sandbox.openshell.image.%s", reused.Label, reused.Field)
 	}
 	return nil
 }
