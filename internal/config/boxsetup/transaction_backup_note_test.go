@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 func TestBoxSetupKeepsPriorBackupPrivatelyAndRecordsItsLocation(t *testing.T) {
@@ -24,13 +25,9 @@ func TestBoxSetupKeepsPriorBackupPrivatelyAndRecordsItsLocation(t *testing.T) {
 	if err != nil || len(kept) != 1 {
 		t.Fatalf("prior backup was not kept once: %v %v", kept, err)
 	}
-	info, err := os.Stat(kept[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("kept backup mode = %o, want 600", info.Mode().Perm())
-	}
+	// Owner-only: mode 0600 on POSIX, an owner-only DACL on Windows, where
+	// the mode bits do not carry who may read the file.
+	testenv.AssertPrivateFile(t, kept[0])
 	recordBytes, err := os.ReadFile(config.MigrationV10RecordPath(in.ConfigPath))
 	if err != nil {
 		t.Fatal(err)

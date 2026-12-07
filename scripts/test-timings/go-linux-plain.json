@@ -121,6 +121,7 @@
    "TestCredentialFileExternalUploadPosture": 2.1,
    "TestCredentialFileUploadProgramsFiveTiersGAP0595": 2.1,
    "TestCredentialNameInProgramTextIsNoReadOfIt": 3.1,
+   "TestCredentialSearchCellsArePinned": 72.2,
    "TestCriticalScopeWrapperChainIsReadToTheBound": 2.4,
    "TestCurrentFolderTildeReadsGetTheVerdictOfCat": 2.6,
    "TestDET111KnownProtectedDeleteIsThePlainSpelling": 2.6,

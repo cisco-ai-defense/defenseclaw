@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -25,7 +26,7 @@ func TestBoxSetupRecoveryRejectsCaseVariantJournalKeys(t *testing.T) {
 		{"duplicate-binary-state", `"had_binary":true`, `"had_binary":true,"had_binary":false`},
 		{"saved-backup", `"backup":{"exists":true`, `"backup":{"exists":true,"Exists":false`},
 		{"duplicate-saved-backup", `"backup":{"exists":true`, `"backup":{"exists":true,"exists":false`},
-		{"saved-backup-mode", `"backup":{"exists":true,"mode":416`, `"backup":{"exists":true,"mode":416,"Mode":4095`},
+		{"saved-backup-mode", `"backup":{"exists":true,"mode":MODE`, `"backup":{"exists":true,"mode":MODE,"Mode":4095`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := setupInput(t, true)
@@ -33,6 +34,16 @@ func TestBoxSetupRecoveryRejectsCaseVariantJournalKeys(t *testing.T) {
 			if err := os.WriteFile(backupPath, []byte(sourceV9), 0o640); err != nil {
 				t.Fatal(err)
 			}
+			// The journal saves the backup's mode as the host reads it: 0640
+			// (416) on POSIX, 0666 (438) on Windows, where a writable file
+			// reads as 0666 whatever mode it was written with.
+			backupInfo, err := os.Stat(backupPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mode := strconv.FormatUint(uint64(backupInfo.Mode().Perm()), 10)
+			tc.old = strings.ReplaceAll(tc.old, "MODE", mode)
+			tc.replacement = strings.ReplaceAll(tc.replacement, "MODE", mode)
 			crashBoxSetupAfterConfig(t, in)
 			sandboxDir := filepath.Join(in.DataDir, "sandbox")
 			journalPath := filepath.Join(sandboxDir, journalName)

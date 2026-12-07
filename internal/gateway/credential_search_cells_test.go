@@ -84,6 +84,14 @@ func gap2473Cells(t *testing.T) []string {
 // DEFENSECLAW_UPDATE_CREDENTIAL_SEARCH_CELLS=1 rewrites the file; the diff to the released
 // table is reviewed with the change.
 func TestCredentialSearchCellsArePinned(t *testing.T) {
+	if hookAnswerRaceBuild {
+		// One goroutine walks a verdict table: the race detector checks
+		// nothing here and makes its 2,380 calls 16x slower (72 s plain,
+		// 1,143 s -race on a c7i.16xlarge), past any race shard's
+		// deadline. The plain runs (coverage shards, Windows, macOS, the
+		// plain gates) keep every cell pinned.
+		t.Skip("verdict table: runs in the plain builds")
+	}
 	cells := gap2473Cells(t)
 	if os.Getenv("DEFENSECLAW_UPDATE_CREDENTIAL_SEARCH_CELLS") == "1" {
 		if err := os.MkdirAll(filepath.Dir(gap2473CellsFile), 0o755); err != nil {

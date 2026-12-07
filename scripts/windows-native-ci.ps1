@@ -1894,7 +1894,7 @@ function Invoke-SelfTest {
     # guard remains unchanged, and the parent workflow environment is not
     # mutated. This path is authority metadata only; the self-test never
     # creates or writes it.
-    $selfTestNativeBase = Join-Path $nativeBaseProfile '.dc-ci\self-test'
+    $selfTestNativeBase = Join-Path $nativeBaseProfile 'dc-ci\self-test'
     $env:DC_WINDOWS_NATIVE_BASE_ROOT = Resolve-SafeWindowsNativeBase $selfTestNativeBase
     foreach ($name in @(
         'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP',

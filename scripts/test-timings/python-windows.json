@@ -312,7 +312,7 @@
   "cli/tests/test_go_lint_gate.py": 0.18,
   "cli/tests/test_go_test_filename_hygiene.py": 0.11,
   "cli/tests/test_go_test_report.py": 0.46,
-  "cli/tests/test_go_test_shards.py": 6.41,
+  "cli/tests/test_go_test_shards.py": 327.9,
   "cli/tests/test_grafana_dashboards.py": 40.53,
   "cli/tests/test_guardrail.py": 30.82,
   "cli/tests/test_guardrail_allow_private_upstream.py": 1.46,
