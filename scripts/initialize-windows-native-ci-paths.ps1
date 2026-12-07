@@ -112,7 +112,10 @@ if ($StateOnRunnerDrive) {
         Write-Host "state base ancestor $path owner $($acl.Owner) access $(($acl.Access | ForEach-Object { $_.IdentityReference }) -join ', ')"
     }
 } else {
-    $stateBase = Resolve-SafeWindowsNativeBase (Join-Path $env:USERPROFILE '.dc-ci')
+    # No dot name: the hook policy reads a copy destination below a dot
+    # folder (~\.ssh, ~\.config, a .git\hooks) as a startup location, so a
+    # test home below a dot-named state root saw every plain copy blocked.
+    $stateBase = Resolve-SafeWindowsNativeBase (Join-Path $env:USERPROFILE 'dc-ci')
 }
 $stateRoot = [IO.Path]::GetFullPath((Join-Path $stateBase $Leaf)).TrimEnd('\')
 if (-not (Test-PathWithin $stateRoot $stateBase)) {
