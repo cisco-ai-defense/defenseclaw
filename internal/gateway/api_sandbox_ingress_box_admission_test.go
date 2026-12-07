@@ -1,5 +1,3 @@
-//go:build !windows
-
 // Copyright 2026 Cisco Systems, Inc. and its affiliates
 // SPDX-License-Identifier: Apache-2.0
 
@@ -13,8 +11,17 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 )
 
+type boxAdmissionMatcher map[string]sandboxauth.Binding
+
+func (m boxAdmissionMatcher) Match(token string) (sandboxauth.Binding, error) {
+	if binding, ok := m[token]; ok {
+		return binding, nil
+	}
+	return sandboxauth.Binding{}, sandboxauth.ErrUnauthenticated
+}
+
 func TestSandboxIngressRejectsUnregisteredBoxBinding(t *testing.T) {
-	bindings := staticMatcher{
+	bindings := boxAdmissionMatcher{
 		"box-token":  {ID: "binding-box", SandboxID: "box:bx-000000000011", SandboxName: "box-one", Connector: "claudecode"},
 		"open-token": {ID: "binding-open", SandboxID: "openshell:one", SandboxName: "open-one", Connector: "claudecode"},
 	}

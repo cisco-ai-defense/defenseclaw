@@ -21,6 +21,8 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 	return r.beginScopeLaunchWithReady(ctx, requested, start, nil)
 }
 
+// onReady runs with r.mu held and must only publish state protected by that
+// lock. This makes its watcher and the ready record visible together.
 func (r *Runtime) beginScopeLaunchWithReady(ctx context.Context, requested *record,
 	start func(context.Context, string, string) (string, error), onReady func(*record)) error {
 	if requested == nil || !requested.valid(requested.Name) || requested.Phase != "creating" ||
@@ -108,6 +110,10 @@ func (r *Runtime) beginScopeLaunchWithReady(ctx context.Context, requested *reco
 	abort := func(reason string) error {
 		updated, stopErr := r.stopRecordScope(&rec, "error")
 		r.mu.Lock()
+		if watched, ok := r.watchedScopes[rec.Name]; ok &&
+			watched == (scopeIdentity{id: rec.ID, nonce: rec.ScopeNonce, invocation: rec.ScopeInvocation}) {
+			delete(r.watchedScopes, rec.Name)
+		}
 		stoppedState := *updated
 		r.records[rec.Name] = &stoppedState
 		if stopErr != nil {
@@ -180,15 +186,17 @@ func (r *Runtime) beginScopeLaunchWithReady(ctx context.Context, requested *reco
 	r.mu.Lock()
 	closing = r.admissionClosedLocked()
 	readyState := rec
+	if !rec.Restarting && onReady != nil {
+		// Publish the watcher under the same lock as the ready record. A
+		// gateway read must never see a ready scope without its watcher.
+		onReady(&readyState)
+	}
 	r.records[rec.Name] = &readyState
 	r.mu.Unlock()
 	if closing || ctx.Err() != nil {
 		return abort("box scope: launch was cancelled after ready save")
 	}
 	if !rec.Restarting {
-		if onReady != nil {
-			onReady(&rec)
-		}
 		return nil
 	}
 	// The first ready save retains the recovery marker until every abort
@@ -206,14 +214,14 @@ func (r *Runtime) beginScopeLaunchWithReady(ctx context.Context, requested *reco
 	}
 	r.mu.Lock()
 	completedState := completed
+	if onReady != nil {
+		onReady(&completedState)
+	}
 	r.records[rec.Name] = &completedState
 	closing = r.admissionClosedLocked()
 	r.mu.Unlock()
 	if closing || ctx.Err() != nil {
 		return abort("box scope: launch was cancelled after restart save")
-	}
-	if onReady != nil {
-		onReady(&completed)
 	}
 	return nil
 }

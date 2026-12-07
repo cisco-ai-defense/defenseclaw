@@ -222,11 +222,11 @@ func (r *Runtime) startPreparedBox(ctx context.Context, rec *record) error {
 		invocation, done, err = starter(ctx, id, nonce, inner)
 		return invocation, err
 	}, func(ready *record) {
-		r.mu.Lock()
+		// beginScopeLaunchWithReady holds r.mu across this callback and the
+		// matching ready-record publication.
 		r.watchedScopes[ready.Name] = scopeIdentity{
 			id: ready.ID, nonce: ready.ScopeNonce, invocation: ready.ScopeInvocation,
 		}
-		r.mu.Unlock()
 	})
 	if err != nil {
 		return err
