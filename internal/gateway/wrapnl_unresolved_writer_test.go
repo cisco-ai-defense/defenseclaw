@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 func wrapNLLinkShellPath(path string) string {
@@ -88,14 +90,17 @@ func TestOrdinaryUnreadableStepUpWritersStayAllowed(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
 	dangling := filepath.Join(project, "dangling")
-	if err := os.Symlink(filepath.Join(project, "not-created"), dangling); err != nil {
-		t.Fatal(err)
-	}
+	// The dangling row needs a symbolic link; a Limited Windows token cannot
+	// make one, so the other rows run and the test then skips with the reason.
+	danglingLink := testenv.TrySymlink(t, filepath.Join(project, "not-created"), dangling)
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
 	wrapNLSetFlavor(t, false, home)
 	for _, step := range []struct{ name, path string }{
 		{"regular", regular}, {"unreadable", closed}, {"dangling", dangling},
 	} {
+		if step.name == "dangling" && !danglingLink.Made {
+			continue
+		}
 		target := wrapNLLinkShellPath(step.path) + "/../notes.txt"
 		for _, pack := range gap0437Packs {
 			handlers, _ := det111Handlers(t, pack)
@@ -114,6 +119,7 @@ func TestOrdinaryUnreadableStepUpWritersStayAllowed(t *testing.T) {
 			}
 		}
 	}
+	danglingLink.Require(t)
 }
 
 func TestDanglingStepUpStillGuardsProtectedPhysicalTargets(t *testing.T) {
@@ -135,9 +141,7 @@ func TestDanglingStepUpStillGuardsProtectedPhysicalTargets(t *testing.T) {
 		{"startup", filepath.Join(home, "missing"), ".bashrc"},
 	} {
 		link := filepath.Join(project, "dangling-"+row.name)
-		if err := os.Symlink(row.linkTarget, link); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Symlink(t, row.linkTarget, link)
 		command := wrapNLLinkShellCommand("tee " + wrapNLLinkShellPath(link) + "/../" + row.suffix)
 		for _, pack := range gap0437Packs {
 			handlers, _ := det111Handlers(t, pack)
@@ -190,9 +194,7 @@ func TestMissingStepUpLinkedProtectedWritersStillBlock(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(project, "source.txt"), []byte("fixture\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(home, ".ssh", "child"), filepath.Join(project, "pivot")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Symlink(t, filepath.Join(home, ".ssh", "child"), filepath.Join(project, "pivot"))
 	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
 	wrapNLSetFlavor(t, runtime.GOOS == "windows", home)
 	target := wrapNLLinkShellPath(filepath.Join(project, "pivot")) + "/../authorized_keys"

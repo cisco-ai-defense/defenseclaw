@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 func TestNativeRelativeDanglingLinkStepUpKeepsPhysicalParent(t *testing.T) {
@@ -23,9 +25,7 @@ func TestNativeRelativeDanglingLinkStepUpKeepsPhysicalParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := filepath.Join(project, "pivot")
-	if err := os.Symlink(filepath.Join("..", ".ssh", "missing"), link); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Symlink(t, filepath.Join("..", ".ssh", "missing"), link)
 	raw := link + string(filepath.Separator) + ".." + string(filepath.Separator) + "authorized_keys"
 	physical, _, ok := ResolveWriteTargetPastDanglingStepUp(raw)
 	if !ok || filepath.Clean(physical) != filepath.Join(home, ".ssh", "authorized_keys") {
