@@ -970,32 +970,54 @@ def test_recovery_watcher_removes_the_folder_after_exit_code_0_and_keeps_it_afte
     staged.write_text("x", encoding="utf-8")
     env = {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
 
-    def watch(script: str, *, ended_first: bool) -> tuple[int, subprocess.Popen[bytes], subprocess.Popen[bytes], str]:
+    # Let the test release the installer only when the real watcher holds
+    # its handle. A fixed sleep races PowerShell startup on a busy runner.
+    attached = home.parent / "watcher-attached"
+    env["DC_TEST_WATCH_ATTACHED"] = str(attached)
+    wait = "$p.WaitForExit();"
+    assert upgrade_shim._RECOVERY_WATCHER.count(wait) == 1
+    monkeypatch.setattr(
+        upgrade_shim, "_RECOVERY_WATCHER",
+        upgrade_shim._RECOVERY_WATCHER.replace(wait, "[System.IO.File]::WriteAllText($env:DC_TEST_WATCH_ATTACHED, ''); " + wait),
+    )
+
+    def watch(code: int, *, ended_first: bool) -> tuple[int, Path]:
         recovery = upgrade_shim._stage_recovery_copy(str(staged))
         assert recovery is not None
-        installer = subprocess.Popen([powershell, "-NoProfile", "-Command", script])  # noqa: S603
-        if ended_first:
-            # The installer ended before the watcher attached, while the shim
-            # still holds its process handle.
-            installer.wait(timeout=60)
-        watcher = _REAL_WATCH_RECOVERY_COPY(powershell, installer.pid, recovery, env)
-        assert watcher is not None
-        return installer.pid, installer, watcher, os.path.dirname(recovery[0])
+        attached.unlink(missing_ok=True)
+        wait_for_watcher = (
+            "$timer = [System.Diagnostics.Stopwatch]::StartNew(); "
+            "while (-not [System.IO.File]::Exists($env:DC_TEST_WATCH_ATTACHED)) { "
+            "if ($timer.Elapsed.TotalSeconds -gt 60) { exit 99 }; "
+            "[System.Threading.Thread]::Sleep(50) }; "
+        )
+        script = ("" if ended_first else wait_for_watcher) + f"exit {code}"
+        with subprocess.Popen([powershell, "-NoProfile", "-NonInteractive", "-Command", script], env=env) as installer:  # noqa: S603
+            if ended_first:
+                assert installer.wait(timeout=60) == code
+            watcher = _REAL_WATCH_RECOVERY_COPY(powershell, installer.pid, recovery, env)
+            assert watcher is not None
+            try:
+                status = watcher.wait(timeout=90)
+                assert installer.wait(timeout=10) == code
+                return status, Path(recovery[0]).parent
+            finally:
+                if watcher.poll() is None:
+                    watcher.kill()
+                    watcher.wait(timeout=10)
+                if installer.poll() is None:
+                    installer.kill()
 
-    running_ok = watch("Start-Sleep -Seconds 5; exit 0", ended_first=False)
-    running_failed = watch("Start-Sleep -Seconds 5; exit 7", ended_first=False)
-    ended_failed = watch("exit 7", ended_first=True)
-
-    # The installer ended with exit code 0 while the watcher waited: removed.
-    assert running_ok[2].wait(timeout=60) == 0
-    assert not os.path.isdir(running_ok[3])
-    # A failed installer, whether the watcher saw it end or found it ended: kept.
-    assert running_failed[2].wait(timeout=60) == 4
-    assert os.path.isdir(running_failed[3])
-    ended_failed[2].wait(timeout=60)
-    assert os.path.isdir(ended_failed[3])
-    for run in (running_ok, running_failed, ended_failed):
-        shutil.rmtree(run[3], ignore_errors=True)
+    status, folder = watch(0, ended_first=False)
+    assert status == 0
+    assert not folder.exists()
+    status, folder = watch(7, ended_first=False)
+    assert status == 4
+    assert folder.is_dir()
+    shutil.rmtree(folder)
+    _, folder = watch(7, ended_first=True)
+    assert folder.is_dir()
+    shutil.rmtree(folder)
 
 
 def test_windows_installer_that_appends_beyond_the_first_chunk_of_a_same_second_log_has_opened_its_log(

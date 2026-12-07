@@ -251,22 +251,34 @@ run_compose() {
 }
 
 verify_splunk_image() {
-  local architecture
+  local architecture cached_platform
   [[ -n "${SPLUNK_IMAGE:-}" ]] || fail "SPLUNK_IMAGE is missing from ${ENV_FILE}"
   architecture="$(run_with_time_limit 15 docker info --format '{{.Architecture}}' 2>/dev/null)" \
     || fail "cannot read Docker engine architecture; check that the Docker daemon is running"
   architecture="$(printf '%s' "${architecture}" | tr '[:upper:]' '[:lower:]')"
   case "${architecture}" in
-    amd64|x86_64) ;;
-    *) fail "Local Splunk needs a linux/amd64 Docker engine; use setup splunk --enterprise with an existing Splunk server on ${architecture:-unknown} hosts" ;;
+    amd64|x86_64|arm64|aarch64) ;;
+    *) fail "Local Splunk needs an amd64 or arm64 Docker engine; use setup splunk --enterprise with an existing Splunk server on ${architecture:-unknown} hosts" ;;
   esac
-  if run_with_time_limit 10 docker image inspect "${SPLUNK_IMAGE}" >/dev/null 2>&1; then
-    return
+  cached_platform="$(run_with_time_limit 10 docker image inspect --format '{{.Os}}/{{.Architecture}}' "${SPLUNK_IMAGE}" 2>/dev/null)" || cached_platform=""
+  # A multi-platform store may default to its native variant. Older engines
+  # lack inspect --platform but can still report their single cached variant.
+  if [[ "${cached_platform}" != "linux/amd64" ]] && ! run_with_time_limit 10 docker image inspect \
+    --platform linux/amd64 "${SPLUNK_IMAGE}" >/dev/null 2>&1; then
+    printf 'Pulling Splunk image %s (the first download can take a while)...\n' "${SPLUNK_IMAGE}" >&2
+    if ! docker pull --platform linux/amd64 "${SPLUNK_IMAGE}" >&2; then
+      fail "cannot pull Splunk image ${SPLUNK_IMAGE} from the registry through the Docker daemon; check daemon proxy, registry mirror, access, and the image tag with 'docker pull --platform linux/amd64 ${SPLUNK_IMAGE}'"
+    fi
   fi
-  printf 'Pulling Splunk image %s (the first download can take a while)...\n' "${SPLUNK_IMAGE}" >&2
-  if ! docker pull "${SPLUNK_IMAGE}" >&2; then
-    fail "cannot pull Splunk image ${SPLUNK_IMAGE} from the registry through the Docker daemon; check daemon proxy, registry mirror, access, and the image tag with 'docker pull ${SPLUNK_IMAGE}'"
-  fi
+  case "${architecture}" in
+    arm64|aarch64)
+      # Probe without credentials, mounts or network before touching the stack.
+      if ! run_with_time_limit 30 docker run --rm --pull=never --network none --platform linux/amd64 \
+        --entrypoint /bin/true "${SPLUNK_IMAGE}" >/dev/null 2>&1; then
+        fail "Local Splunk cannot execute its linux/amd64 image on this ARM64 Docker engine; enable amd64 emulation in your Docker runtime or use setup splunk --enterprise with an existing Splunk server"
+      fi
+      ;;
+  esac
 }
 
 cleanup_stopped_service_containers() {
@@ -589,7 +601,9 @@ emit_product_telemetry() {
 
 cmd_up() {
   local package_path
-  verify_splunk_image
+  if [[ -z "${DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE:-}" || "${DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE}" != "${SPLUNK_IMAGE}" ]]; then
+    verify_splunk_image
+  fi
   package_path="$(package_app)"
   cleanup_stopped_service_containers
   run_compose up -d --remove-orphans

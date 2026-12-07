@@ -335,6 +335,7 @@ class TestSetupSplunkRefreshWiring(unittest.TestCase):
             bundle_kind="splunk-bridge",
             seeded_dest=os.path.join(self.tmp_dir, "splunk-bridge"),
             bundle_source="/dummy/bundle",
+            stopped=True,
             refreshed=True,
             refreshed_paths=["compose/docker-compose.local.yml"],
         )
@@ -398,6 +399,7 @@ class TestSetupSplunkRefreshWiring(unittest.TestCase):
             ["/tmp/fake-splunk-claw-bridge", "up", "--env-file", env_file, "--output", "json"],
         )
         up_call = next(call for call in mock_run.call_args_list if call.args[0][1] == "up")
+        self.assertEqual(up_call.kwargs["env"]["DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE"], _read_dotenv(env_file)["SPLUNK_IMAGE"])
         self.assertNotIn(custom_name, up_call.kwargs["env"])
         self.assertEqual(up_call.kwargs["env"]["BRIDGE_UNRELATED_SETTING"], "preserved")
         self.assertNotIn(custom_secret, repr(up_call.args[0]))
