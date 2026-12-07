@@ -15954,6 +15954,13 @@ def _verify_anthropic(api_key: str, r: _DoctorResult, configured_model: str = ""
                 "warn", "LLM API key (Anthropic)",
                 f"key accepted, but configured model {probe_model} is unavailable", r=r,
             )
+        elif (envvars.lookup(_ANTHROPIC_PROBE_ENV) or "").strip():
+            # An operator override is a model someone chose, as a configured
+            # one is: a typo there must not read as a clean pass.
+            _emit(
+                "warn", "LLM API key (Anthropic)",
+                f"key accepted, but probe model {probe_model} ({_ANTHROPIC_PROBE_ENV}) is unavailable", r=r,
+            )
         else:
             _emit("pass", "LLM API key (Anthropic)", "authenticated (probe model unavailable)", r=r)
     elif code == 0:

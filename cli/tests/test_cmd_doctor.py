@@ -2090,6 +2090,17 @@ class AnthropicProbeModelTests(unittest.TestCase):
                 _verify_anthropic("test-key", result)
         self.assertEqual(result.passed, 1)
 
+    def test_overridden_probe_model_404_warns(self):
+        result = _DoctorResult(quiet=True)
+        response = '{"error":{"type":"not_found_error","message":"model not found"}}'
+        with patch.dict(os.environ, {"DEFENSECLAW_ANTHROPIC_PROBE_MODEL": "claude-haiku-typo"}, clear=False):
+            with patch("defenseclaw.commands.cmd_doctor._http_probe", return_value=(404, response)):
+                _verify_anthropic("test-key", result)
+        self.assertEqual(result.passed, 0)
+        self.assertEqual(result.warned, 1)
+        self.assertIn("claude-haiku-typo", result.checks[-1]["detail"])
+        self.assertIn("DEFENSECLAW_ANTHROPIC_PROBE_MODEL", result.checks[-1]["detail"])
+
     def test_unrelated_404_still_fails(self):
         result = _DoctorResult(quiet=True)
         response = '{"error":{"type":"not_found_error","message":"endpoint not found"}}'
