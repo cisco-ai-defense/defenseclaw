@@ -141,7 +141,7 @@ func (c *ClaudeCodeConnector) SandboxRunFiles(target SandboxRenderTarget, run Sa
 		return nil, err
 	}
 	if rt.ingress.Runtime == sandboxruntime.Box {
-		return nil, fmt.Errorf("claudecode run config: Box needs its own complete per-run renderer")
+		return nil, fmt.Errorf("claudecode run config: %w", ErrBoxPerRunRenderer)
 	}
 	if err := validateSandboxMCPServers(run.MCPServers); err != nil {
 		return nil, fmt.Errorf("claudecode run config: %w", err)

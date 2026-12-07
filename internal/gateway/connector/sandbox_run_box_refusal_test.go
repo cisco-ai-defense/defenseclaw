@@ -6,6 +6,7 @@
 package connector
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandboxruntime"
@@ -28,8 +29,9 @@ func TestBoxPerRunFilesCannotUseOpenShellImageRenderer(t *testing.T) {
 				Ingress:      &SandboxIngress{Runtime: sandboxruntime.Box, Port: 18971},
 				AgentVersion: tc.version, Layout: layout,
 			}
-			if files, err := tc.provider.SandboxRunFiles(target, SandboxRunConfig{Safe: true}); err == nil {
-				t.Fatalf("Box accepted OpenShell per-run files: %d outputs", len(files))
+			files, err := tc.provider.SandboxRunFiles(target, SandboxRunConfig{Safe: true})
+			if !errors.Is(err, ErrBoxPerRunRenderer) {
+				t.Fatalf("Box per-run files were not refused by the Box renderer guard: %d outputs, err=%v", len(files), err)
 			}
 		})
 	}

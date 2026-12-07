@@ -77,7 +77,7 @@ func (c *CodexConnector) SandboxRunFiles(target SandboxRenderTarget, run Sandbox
 		return nil, err
 	}
 	if rt.ingress.Runtime == sandboxruntime.Box {
-		return nil, fmt.Errorf("codex run config: Box needs its own complete per-run renderer")
+		return nil, fmt.Errorf("codex run config: %w", ErrBoxPerRunRenderer)
 	}
 	if err := validateSandboxMCPServers(run.MCPServers); err != nil {
 		return nil, fmt.Errorf("codex run config: %w", err)

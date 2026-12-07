@@ -108,12 +108,16 @@ func (r *Runtime) beginScopeLaunchWithReady(ctx context.Context, requested *reco
 		return errors.New("box scope: launch was cancelled before start")
 	}
 	abort := func(reason string) error {
-		updated, stopErr := r.stopRecordScope(&rec, "error")
+		// Withdraw this launch's watcher before the unlocked scope stop, so
+		// the gateway refuses the scope's bindings while the stop runs.
 		r.mu.Lock()
 		if watched, ok := r.watchedScopes[rec.Name]; ok &&
 			watched == (scopeIdentity{id: rec.ID, nonce: rec.ScopeNonce, invocation: rec.ScopeInvocation}) {
 			delete(r.watchedScopes, rec.Name)
 		}
+		r.mu.Unlock()
+		updated, stopErr := r.stopRecordScope(&rec, "error")
+		r.mu.Lock()
 		stoppedState := *updated
 		r.records[rec.Name] = &stoppedState
 		if stopErr != nil {
@@ -187,8 +191,10 @@ func (r *Runtime) beginScopeLaunchWithReady(ctx context.Context, requested *reco
 	closing = r.admissionClosedLocked()
 	readyState := rec
 	if !rec.Restarting && onReady != nil {
-		// Publish the watcher under the same lock as the ready record. A
-		// gateway read must never see a ready scope without its watcher.
+		// Publish the watcher under the same lock as the ready record, so
+		// no gateway read sees this ready scope without its watcher. A
+		// restart publishes its watcher only with the completed record
+		// below; until then admission refuses the ready scope.
 		onReady(&readyState)
 	}
 	r.records[rec.Name] = &readyState
