@@ -312,6 +312,41 @@ func (r *Runtime) ingressLive() bool {
 	return live
 }
 
+// AdmitsIngressBinding permits only the binding of a live, owned Box start.
+// A recovered creating record without an active transaction cannot answer
+// hooks; a ready record must still have this daemon's scope watcher. The
+// gateway calls this after token matching and before dispatching a request.
+func (r *Runtime) AdmitsIngressBinding(binding sandboxauth.Binding) bool {
+	if r == nil || binding.ID == "" || binding.SandboxName == "" ||
+		!strings.HasPrefix(binding.SandboxID, "box:") || !r.ingressLive() {
+		return false
+	}
+	id := strings.TrimPrefix(binding.SandboxID, "box:")
+	if !validBoxID(id) {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.admissionClosedLocked() || r.unavailable || r.uncertainLaunch ||
+		r.failed[binding.SandboxName] {
+		return false
+	}
+	rec := r.records[binding.SandboxName]
+	if rec == nil || rec.ID != id || rec.BindingID != binding.ID ||
+		rec.Harness != binding.Connector {
+		return false
+	}
+	switch rec.Phase {
+	case "creating":
+		return r.activeCreates[rec.Name] == rec.ID
+	case "ready":
+		return rec.ScopeNonce != "" && rec.ScopeInvocation != "" &&
+			r.watchedScopes[rec.Name] == (scopeIdentity{id: rec.ID, nonce: rec.ScopeNonce, invocation: rec.ScopeInvocation})
+	default:
+		return false
+	}
+}
+
 func (r *Runtime) Holds(name string) backend.Hold {
 	r.mu.Lock()
 	defer r.mu.Unlock()

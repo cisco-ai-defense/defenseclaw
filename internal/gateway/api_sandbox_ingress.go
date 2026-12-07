@@ -146,6 +146,11 @@ type SandboxIngressConfig struct {
 	// its handler runs: the sandbox manager's hook-coverage signal. It runs
 	// on the request goroutine and must not block.
 	OnRequest func(binding sandboxauth.Binding, route sandboxauth.Route)
+	// AdmitBoxBinding checks a matched Box binding against the live Box
+	// inventory before any request reaches a hook handler. Nil refuses Box
+	// bindings; OpenShell bindings keep their existing admission path.
+	// The callback must be nonblocking and must compare the exact binding ID.
+	AdmitBoxBinding func(binding sandboxauth.Binding) bool
 	// OnHookDecision observes every hook verdict reached for a sandbox
 	// binding. It must not block.
 	OnHookDecision func(SandboxHookDecision)
@@ -270,10 +275,11 @@ type sandboxIngressState struct {
 	otlpMaxBytes int64
 	// onRequest, onHookDecision and onHookFailure are the manager's
 	// observers.
-	onRequest      func(sandboxauth.Binding, sandboxauth.Route)
-	onHookDecision func(SandboxHookDecision)
-	onListening    func()
-	onHookFailure  func(SandboxHookFailure)
+	onRequest       func(sandboxauth.Binding, sandboxauth.Route)
+	admitBoxBinding func(sandboxauth.Binding) bool
+	onHookDecision  func(SandboxHookDecision)
+	onListening     func()
+	onHookFailure   func(SandboxHookFailure)
 	// egressUnblock is the manager's unblock lookup
 	// (SandboxIngressConfig.EgressUnblock).
 	egressUnblock func(sandboxauth.Binding, string) (string, bool)
@@ -328,20 +334,21 @@ func (a *APIServer) SetSandboxIngress(cfg SandboxIngressConfig) error {
 		return fmt.Errorf("sandbox ingress: OTLP body cap must be between 1 and %d bytes", otlpRequestBodyMaxBytes)
 	}
 	st := &sandboxIngressState{
-		addr:           cfg.Addr,
-		bindings:       cfg.Bindings,
-		limiter:        cfg.Limiter,
-		inFlight:       cfg.InFlight,
-		fs:             cfg.FS,
-		otlpMaxBytes:   otlpMaxBytes,
-		authFailures:   rate.NewLimiter(10, 20),
-		onRequest:      cfg.OnRequest,
-		onHookDecision: cfg.OnHookDecision,
-		onListening:    cfg.OnListening,
-		onHookFailure:  cfg.OnHookFailure,
-		egressUnblock:  cfg.EgressUnblock,
-		egressRefusals: cfg.EgressRefusals,
-		relay:          cfg.Relay,
+		addr:            cfg.Addr,
+		bindings:        cfg.Bindings,
+		limiter:         cfg.Limiter,
+		inFlight:        cfg.InFlight,
+		fs:              cfg.FS,
+		otlpMaxBytes:    otlpMaxBytes,
+		authFailures:    rate.NewLimiter(10, 20),
+		onRequest:       cfg.OnRequest,
+		admitBoxBinding: cfg.AdmitBoxBinding,
+		onHookDecision:  cfg.OnHookDecision,
+		onListening:     cfg.OnListening,
+		onHookFailure:   cfg.OnHookFailure,
+		egressUnblock:   cfg.EgressUnblock,
+		egressRefusals:  cfg.EgressRefusals,
+		relay:           cfg.Relay,
 
 		egressRefusalsTold: cfg.EgressRefusalsTold,
 		registration:       cfg.Registration,
@@ -734,6 +741,11 @@ func (a *APIServer) sandboxIngressAuthenticate(st *sandboxIngressState, next htt
 			a.sandboxIngressAuthFailure(st, r, gatewaylog.ErrCodeAuthInvalidToken, "invalid_token")
 			writeSandboxIngressError(w, http.StatusBadRequest,
 				"sandbox credentials are accepted only in the Authorization header")
+			return
+		}
+		if strings.HasPrefix(binding.SandboxID, "box:") &&
+			(st.admitBoxBinding == nil || !st.admitBoxBinding(binding)) {
+			writeSandboxIngressError(w, http.StatusForbidden, "sandbox binding is unavailable")
 			return
 		}
 		view := sandboxauth.NewFSView(binding, st.fs)
