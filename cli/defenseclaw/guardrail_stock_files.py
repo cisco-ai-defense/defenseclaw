@@ -74,12 +74,14 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
                 "85c5aecc266201bba11331bbf23ed3099a95e8af4005c9d9db85b0a7a0504721",
                 "8890504f48a4ed69b9e485aa6e3439173f642eaed2c7ae1b23b632e3f8af17e7",
                 "9505c66d196cf8acb9c509857e4087dcd810dd14f10b7d2a763e0f0eebbf18a8",
+                "9f672aded35b5e5fab5555c1749eabd8aa05babf5abe435d102d0a072fc2d6e1",
                 "f0c18b79738c9f836355eb6798bcf55d794743ba86d25d1e851a6603a01009e7",
             }
         ),
         "rules/commands.yaml": frozenset(
             {
                 "04606e19f58e2144fda26f6aa7b2f0e694c1e5af154b0198ac0f82f3c25fbfe6",
+                "1553a743d9ac03351179ec09459bc0dd01cf9fd9c30164b9746dea3b0815569a",
                 "212c6d5638fe6100ec7092d43c60fd5730d70e691d4bbe7e2ddbfd5b9014378b",
                 "243441095fdaf37373f673534c238cb2ad0c219bcd30c02a48894570995f1f1a",
                 "2e07649c759294ca76c966ea9cc291f38ddf912576e35fc583d04b949dda860f",
@@ -114,6 +116,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
         "rules/local-patterns.yaml": frozenset(
             {
                 "6d949e636580a65ad45c9250f2697773eaaddb4b16b4b3eadf4beb5061c0d178",
+                "9b5f9aa1601d1c3aaecc87ef306533640e9372dce1e1597f1ae6612672d1d921",
                 "e181c71c49a7c7622b8e06486c62f1585c9b41e91eb7bba0d111e3eba4735e14",
                 "f3664a7999a1d256134b38b914ce63b1cae4d16d723745f70b78fd568bb42716",
                 "f758df2e2cb77e9fa3741c822c3903317f56a2e17ac55ff40dbcde09bd0e8171",
@@ -126,6 +129,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
                 "21a156c68f4ae49ebc508307655970400d47ac74b780b192a13daecdb941af68",
                 "3b22dcbac261d6f4ab1ad2ea95018fde335533028cc2b47309777ecbb65a6eb1",
                 "6e292b92e0047b194d30b0c85ede249773d8ce95ea6c790bb62a2c5bc05bf5d8",
+                "7ab9a19a24f359df7a8353b1ebe4e94e99be46e9333117a0233e690d047075e6",
                 "80dd3d1d49331a126e970bf58f2d3aacfd624eacbe1b0b30a49ccc3d011e0b3e",
                 "8659a39b4cb04ea78246fe5282584718b8f22398f2a884d3d79998bb5c4bb18a",
                 "9b49010ab7658dc53653e6ec55ef653f2993d4be44e9e1d28c371c342ad5d143",
@@ -149,6 +153,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
                 "6b6c4203ab4f6d79d8ab0e98153e9019c992c85bef5f22cbcfa4229a8f2c2180",
                 "8b89a4eb514f3151a30a65919fda79c557fbf3ea0c893034cca0a489d335050f",
                 "e5d257f07415a9a9f034755e9cb4796dd4d00f6c0f658f3ad4a3b7d216aebbcd",
+                "f3fcf87e8412826d0c70058390983220a0eaf5a1c86e694a34d3b64072961005",
             }
         ),
         "rules/trust-exploit.yaml": frozenset(
@@ -231,6 +236,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
             {
                 "3801c73f09d10cd93ed2bac05816e070b3470f77f3a84863fad63eaf00441d1e",
                 "5b70b405822161762a0bc3eacd740e95e233838435dab894400c62ed63701605",
+                "674620e308169ed849e5a1adc76a4086a46a5a6a434824d44f0b4dc889b313db",
                 "74df6ff0d397070d4a386152099a8c4ed2dbd4ecb80325573835d16e648614e9",
                 "766fe57a8da1a727881198a779a26a2d41191a9eba13a0114a65dd7c1d1d7a39",
                 "85c5aecc266201bba11331bbf23ed3099a95e8af4005c9d9db85b0a7a0504721",
@@ -259,6 +265,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
                 "da80af688a335412aeb3de3862ae8da73c0416d7652d0fde5babe27b746a0298",
                 "db30cd16b5652d6614ee632299c2f839a41a47c0834c6d72769692d6808c7c13",
                 "eee4216b379bdeff2f6c7c095911070daf5c4c3fa71eea74123762d8ad2b7d67",
+                "f6ab0c1382571db39db3bfbe2de196408bb37bb3f5705389ebd2d521e64d7b4c",
                 "ff52038aa5b0c8deacc9441fd8c6b8766a4102110e61f1f89d12162d3c36e22d",
             }
         ),
@@ -274,6 +281,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
         "rules/local-patterns.yaml": frozenset(
             {
                 "6d949e636580a65ad45c9250f2697773eaaddb4b16b4b3eadf4beb5061c0d178",
+                "9b5f9aa1601d1c3aaecc87ef306533640e9372dce1e1597f1ae6612672d1d921",
                 "e181c71c49a7c7622b8e06486c62f1585c9b41e91eb7bba0d111e3eba4735e14",
                 "f3664a7999a1d256134b38b914ce63b1cae4d16d723745f70b78fd568bb42716",
                 "f758df2e2cb77e9fa3741c822c3903317f56a2e17ac55ff40dbcde09bd0e8171",
@@ -286,6 +294,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
                 "21a156c68f4ae49ebc508307655970400d47ac74b780b192a13daecdb941af68",
                 "3b22dcbac261d6f4ab1ad2ea95018fde335533028cc2b47309777ecbb65a6eb1",
                 "6e292b92e0047b194d30b0c85ede249773d8ce95ea6c790bb62a2c5bc05bf5d8",
+                "7ab9a19a24f359df7a8353b1ebe4e94e99be46e9333117a0233e690d047075e6",
                 "80dd3d1d49331a126e970bf58f2d3aacfd624eacbe1b0b30a49ccc3d011e0b3e",
                 "8659a39b4cb04ea78246fe5282584718b8f22398f2a884d3d79998bb5c4bb18a",
                 "9b49010ab7658dc53653e6ec55ef653f2993d4be44e9e1d28c371c342ad5d143",
@@ -301,6 +310,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
                 "202359f80d647a9bfdf842552fef6b72e976ae6f1cf7049a884f62f5065ee226",
                 "313946207625cd3bde81655611ec8af65452b2d219984bf158ff52cd2cc464f5",
                 "4e0dcdecfc6c512477c745989cbdf8af9b4f6280e968750c3436380790942cbe",
+                "5e3dedfbd754c917fbc7c100b0b24d2a6d9e2e2413753471ee6b9c5f996dc859",
                 "665d9c8a0c61e880d00277c989643b09a118b95c5441decb1a6d144fec96c0dd",
                 "6de7f87c576940ff6d3241b1d3b404452524c9bec22bb45113acdf2632e4b070",
                 "7881d84189ac5f505a9c20a8b68055631ff42d18ac5919fffaaf017212479fd2",
@@ -359,6 +369,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
         ),
         "judge/injection.yaml": frozenset(
             {
+                "1a3c3785285cb70c4aca30e4ec84ab30e97ffdeb846f1596fbf2759936aba65b",
                 "69e2a3caf5bc0f041eca29693fcd24f7850afa3d9329a00334afea59e8dfe0df",
                 "cc113a7ec1b50f2ddcd8580969d542d092257bc55c1d5d5d132c7216cad3d185",
                 "e732c47bda50762066c14eb518730e27b3f9fca93c2dc524cd92dd8672b79f72",
@@ -393,6 +404,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
             {
                 "3801c73f09d10cd93ed2bac05816e070b3470f77f3a84863fad63eaf00441d1e",
                 "5b70b405822161762a0bc3eacd740e95e233838435dab894400c62ed63701605",
+                "674620e308169ed849e5a1adc76a4086a46a5a6a434824d44f0b4dc889b313db",
                 "74df6ff0d397070d4a386152099a8c4ed2dbd4ecb80325573835d16e648614e9",
                 "766fe57a8da1a727881198a779a26a2d41191a9eba13a0114a65dd7c1d1d7a39",
                 "85c5aecc266201bba11331bbf23ed3099a95e8af4005c9d9db85b0a7a0504721",
@@ -405,6 +417,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
                 "0e32642d36b92381d0da1c9386d86386a0527c874070e1a4ce4a70cc5da8e04e",
                 "18d5d4f0e84a9164a4de9b26c4c075805ac70260165c134a3d7b3f0ba486fb31",
                 "243441095fdaf37373f673534c238cb2ad0c219bcd30c02a48894570995f1f1a",
+                "3ff04408ae1ff0572629b842c207538b34f9cc44f357d5e41d6c5a8ded264a78",
                 "46af97f8a44c30471b36f5147851ea8b80cc4cbbc24a4ae0326f8ef285e8813b",
                 "4c7efd17ee34eec8d4c95927ae749e6f35137e2e6acd2a44ffe838b7b4ad8594",
                 "4e25dc6425c65e67f06cb83dc77e6a63169e49d3df5a1d643c98483465e715af",
@@ -436,6 +449,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
         "rules/local-patterns.yaml": frozenset(
             {
                 "6d949e636580a65ad45c9250f2697773eaaddb4b16b4b3eadf4beb5061c0d178",
+                "9b5f9aa1601d1c3aaecc87ef306533640e9372dce1e1597f1ae6612672d1d921",
                 "e181c71c49a7c7622b8e06486c62f1585c9b41e91eb7bba0d111e3eba4735e14",
                 "f3664a7999a1d256134b38b914ce63b1cae4d16d723745f70b78fd568bb42716",
                 "f758df2e2cb77e9fa3741c822c3903317f56a2e17ac55ff40dbcde09bd0e8171",
@@ -451,6 +465,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
                 "3e9ac05f22994cdc3fdf5a95cd90eb2068d5cac245ee465646ad48da59d39b5e",
                 "6ca59fc7957d491b389510a9a5a8f40b1a6b08866615ccd666db4c0c6ff58f3f",
                 "8659a39b4cb04ea78246fe5282584718b8f22398f2a884d3d79998bb5c4bb18a",
+                "901ff0cb0e85920b5ceeb2e926bfdce565472ad20fe564de24281d76d09f6f64",
                 "9b49010ab7658dc53653e6ec55ef653f2993d4be44e9e1d28c371c342ad5d143",
                 "b6b50a1b514c0fa5d3cce8596207dd06c92cd032a02dbed63dfee16b80cd637f",
                 "f7264e76ee367af7c2a857769dddf2225576173f58066220cf636898702a367e",
