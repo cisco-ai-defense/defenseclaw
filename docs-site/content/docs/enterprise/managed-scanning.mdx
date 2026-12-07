@@ -181,20 +181,25 @@ Watcher rows for roots outside profiles carry no per-user attribution.
 
 ## MCP servers in user profiles
 
-On Windows, an enrolled user's Claude Code, Kiro and Codex MCP servers get an
-install scan and an admission decision like any other server: Claude Code user
-and local scope and a project's `.mcp.json`, Kiro user scope, Codex user scope.
-The scanner runs in the gateway service, so the user cannot change its verdict.
+On Windows, an enrolled user's Claude Code, Kiro, Codex and Cursor MCP servers
+get an install scan and an admission decision like any other server: Claude Code
+user and local scope and a project's `.mcp.json`, Kiro user scope, Codex user
+scope, Cursor user scope and plugin servers. The scanner runs in the gateway
+service, so the user cannot change its verdict.
 
 ### How the servers are found
 
 The hook enumerator reads `.claude.json`, each project's `.mcp.json`,
-`.kiro\settings\mcp.json` and the Codex user `config.toml`. It publishes their
-servers to the gateway every 30 seconds and before each MCP tool call.
+`.kiro\settings\mcp.json`, the Codex user `config.toml`, `.cursor\mcp.json` and
+the plugins in `.cursor\plugins\cache`. It publishes their servers to the
+gateway every 30 seconds and before each MCP tool call. With the Secure Client
+profile it publishes them only when AI discovery is enabled, and they feed the
+endpoint inventory only.
 
 | Problem | Result |
 | --- | --- |
-| A state file cannot be read or parsed | The user's MCP tool calls are refused; `status` warns `claude_state_unreadable`, `kiro_mcp_unreadable` or `codex_mcp_unreadable` |
+| A state file cannot be read or parsed | The user's MCP tool calls are refused; `status` warns `claude_state_unreadable`, `kiro_mcp_unreadable`, `codex_mcp_unreadable` or `cursor_mcp_unreadable` |
+| A Cursor plugin folder cannot be read | The servers read so far are published and the user's Cursor inventory is marked incomplete |
 | A project's `.mcp.json` the user cannot open | That project is skipped; other projects are unaffected |
 | No session token for the user | The state is reported unreadable and no inventory is published for that user |
 

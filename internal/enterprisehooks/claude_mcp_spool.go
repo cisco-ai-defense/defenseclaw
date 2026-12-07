@@ -42,6 +42,13 @@ const KiroMCPSpoolDirName = "kiro-mcp"
 // these servers and refused none of their tool calls (GAP-0686).
 const CodexMCPSpoolDirName = "codex-mcp"
 
+// CursorMCPSpoolDirName is the folder, beside ClaudeMCPSpoolDirName, where the
+// managed Windows enumerator publishes, in the same record format, the Cursor
+// MCP servers of each user it enrolls for Cursor: ~/.cursor/mcp.json and the
+// plugins under ~/.cursor/plugins/cache. Without it a Secure Client gateway,
+// which reads nothing in a profile, sent no Cursor MCP inventory.
+const CursorMCPSpoolDirName = "cursor-mcp"
+
 // ClaudeMCPSpoolRecordVersion is the record format version.
 const ClaudeMCPSpoolRecordVersion = 1
 

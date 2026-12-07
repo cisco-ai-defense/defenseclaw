@@ -2081,6 +2081,17 @@ func readMCPServersKiroAt(home, workspaceDir string) []MCPServerEntry {
 // caller read: the managed Windows enumerator reads it as LocalSystem, since
 // the gateway service cannot read a protected .kiro (GAP-1468).
 func ParseKiroUserMCPServers(data []byte, path string) ([]MCPServerEntry, error) {
+	return parseUserDotMCPJSON(data, path)
+}
+
+// ParseCursorUserMCPServers parses the Cursor user MCP file
+// (~/.cursor/mcp.json) at path, which the managed Windows enumerator read as
+// LocalSystem for a gateway service that cannot read the profile.
+func ParseCursorUserMCPServers(data []byte, path string) ([]MCPServerEntry, error) {
+	return parseUserDotMCPJSON(data, path)
+}
+
+func parseUserDotMCPJSON(data []byte, path string) ([]MCPServerEntry, error) {
 	found, err := parseDotMCPJSON(data)
 	if err != nil {
 		return nil, err

@@ -34,6 +34,9 @@ const maxKiroMCPBytes = 1 << 20
 // maxCodexMCPBytes bounds the ~/.codex/config.toml read.
 const maxCodexMCPBytes = 1 << 20
 
+// maxCursorMCPBytes bounds the ~/.cursor/mcp.json read.
+const maxCursorMCPBytes = 1 << 20
+
 // windowsMCPSpoolSource is the MCP server file of one connector that the
 // enumerator publishes for each user it enrolls for that connector.
 type windowsMCPSpoolSource struct {
@@ -83,12 +86,18 @@ var windowsCodexMCPSpoolSource = windowsMCPSpoolSource{
 	readIncomplete: windowsCodexUserServers,
 }
 
+var windowsCursorMCPSpoolSource = windowsMCPSpoolSource{
+	connector: "cursor", label: "Cursor", tmpPattern: ".cursor-mcp-*", file: `.cursor\mcp.json`,
+	readIncomplete: windowsCursorUserServers,
+}
+
 // windowsMCPSpoolSources holds the source of every connector the enumerator
 // publishes (mcpasuser.PublishedConnectors).
 var windowsMCPSpoolSources = map[string]windowsMCPSpoolSource{
 	windowsClaudeMCPSpoolSource.connector: windowsClaudeMCPSpoolSource,
 	windowsKiroMCPSpoolSource.connector:   windowsKiroMCPSpoolSource,
 	windowsCodexMCPSpoolSource.connector:  windowsCodexMCPSpoolSource,
+	windowsCursorMCPSpoolSource.connector: windowsCursorMCPSpoolSource,
 }
 
 // WriteWindowsMCPSpool publishes, the same way as WriteWindowsClaudeMCPSpool,
@@ -178,6 +187,51 @@ var windowsCodexPluginServers = func(codexHome, home string, configData []byte) 
 		return nil, fmt.Errorf("Codex plugin cache below %s: %w", codexHome, err) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
 	}
 	return config.ReadCodexPluginMCPServersFromConfig(codexHome, configData)
+}
+
+// windowsCursorUserServers reads the Cursor MCP servers of the account whose
+// profile is home: ~/.cursor/mcp.json, then the servers of the plugins in
+// ~/.cursor/plugins/cache, with an mcp.json server winning a name both use,
+// as the per-user gateway reads them. A missing mcp.json adds no server; any
+// other failure makes the account Cursor servers unknown (fail closed). A
+// plugin that cannot be read leaves the record holding what was read and
+// returns its error as the fourth value, as for Codex.
+func windowsCursorUserServers(sid, home string, logf func(string, ...any)) ([]config.MCPServerEntry, string, []ClaudeMCPProjectSkip, error, error) {
+	path := filepath.Join(home, ".cursor", "mcp.json")
+	data, err := windowsCursorMCPRead(home)
+	var servers []config.MCPServerEntry
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return nil, path, nil, nil, err
+	default:
+		if servers, err = config.ParseCursorUserMCPServers(data, path); err != nil {
+			return nil, path, nil, nil, fmt.Errorf("parse %s: %w", path, err)
+		}
+	}
+	plugins, pluginErr := windowsCursorPluginServers(home)
+	if pluginErr != nil && logf != nil {
+		logf("[hook-enumerator] WARN Cursor plugin MCP servers for %s: %v", sid, pluginErr)
+	}
+	return appendCodexPluginSpoolServers(servers, plugins), "", nil, pluginErr, nil
+}
+
+// windowsCursorMCPRead reads ~/.cursor/mcp.json without following a link;
+// tests replace it.
+var windowsCursorMCPRead = func(home string) ([]byte, error) {
+	return readWindowsProfileFile(home, `.cursor\mcp.json`, maxCursorMCPBytes)
+}
+
+// windowsCursorPluginServers reads the plugin MCP servers below
+// home\.cursor\plugins\cache. No folder from the profile down to the cache
+// may be a link or other reparse point, and the cache walk refuses one below
+// it, so the enumerator, which runs as LocalSystem, reads only what the
+// account placed there. Tests replace it.
+var windowsCursorPluginServers = func(home string) ([]config.MCPServerEntry, error) {
+	if err := inventoryDACLRejectLinkBelow(home, `.cursor\plugins\cache`); err != nil {
+		return nil, fmt.Errorf("Cursor plugin cache below %s: %w", home, err) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
+	}
+	return config.ReadCursorPluginMCPServersUnderHome(home)
 }
 
 // WriteWindowsClaudeMCPSpool publishes, for every user the manifest enrolls

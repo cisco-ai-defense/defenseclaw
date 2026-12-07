@@ -88,11 +88,13 @@ type Published struct {
 
 // publishedConnectors: Claude Code ~/.claude.json (GAP-0424), Kiro
 // ~/.kiro/settings/mcp.json (GAP-1468) and Codex config.toml under ~/.codex
-// and the account CODEX_HOME (GAP-0686).
+// and the account CODEX_HOME (GAP-0686), and Cursor ~/.cursor/mcp.json with
+// its plugin servers.
 var publishedConnectors = []Published{
 	{Connector: "claudecode", Label: "Claude Code", SpoolDir: "claude-mcp", Unreadable: "claude_state_unreadable"},
 	{Connector: "kiro", Label: "Kiro", SpoolDir: "kiro-mcp", Unreadable: "kiro_mcp_unreadable"},
 	{Connector: "codex", Label: "Codex", SpoolDir: "codex-mcp", Unreadable: "codex_mcp_unreadable"},
+	{Connector: "cursor", Label: "Cursor", SpoolDir: "cursor-mcp", Unreadable: "cursor_mcp_unreadable"},
 }
 
 // PublishedConnectors lists every connector the enumerator publishes.
