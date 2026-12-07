@@ -26,8 +26,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 // cursorPluginDirEntriesMax bounds each level of the plugin cache walk.
@@ -50,17 +48,24 @@ const cursorPluginCacheComplete = ".cache-complete"
 // Servers read before an unreadable, invalid or unsafe source are returned
 // with its error.
 func ReadCursorPluginMCPServersUnderHome(home string) ([]MCPServerEntry, error) {
+	return ReadCursorPluginMCPServersUnderHomeWith(home, PluginFileAccess{})
+}
+
+// ReadCursorPluginMCPServersUnderHomeWith is
+// ReadCursorPluginMCPServersUnderHome resolving links and reading files
+// through files.
+func ReadCursorPluginMCPServersUnderHomeWith(home string, files PluginFileAccess) ([]MCPServerEntry, error) {
 	home = strings.TrimSpace(home)
 	if !filepath.IsAbs(home) {
 		return nil, nil
 	}
 	plugins := filepath.Join(filepath.Clean(home), ".cursor", "plugins")
-	out, cacheErr := cursorCachedPluginMCPServers(filepath.Join(plugins, "cache"))
-	local, localErr := cursorLocalPluginMCPServers(filepath.Join(plugins, "local"))
+	out, cacheErr := cursorCachedPluginMCPServers(filepath.Join(plugins, "cache"), files)
+	local, localErr := cursorLocalPluginMCPServers(filepath.Join(plugins, "local"), files)
 	return dedupMCPEntries(append(out, local...)), errors.Join(cacheErr, localErr)
 }
 
-func cursorCachedPluginMCPServers(cache string) ([]MCPServerEntry, error) {
+func cursorCachedPluginMCPServers(cache string, files PluginFileAccess) ([]MCPServerEntry, error) {
 	marketplaces, err := readCursorPluginDir(cache)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -85,7 +90,7 @@ func cursorCachedPluginMCPServers(cache string) ([]MCPServerEntry, error) {
 			if version == "" {
 				continue
 			}
-			entries, err := cursorPluginRootMCPServers(filepath.Join(pluginDir, version))
+			entries, err := cursorPluginRootMCPServers(filepath.Join(pluginDir, version), files)
 			if err != nil {
 				errs = append(errs, err)
 			}
@@ -101,7 +106,7 @@ func cursorCachedPluginMCPServers(cache string) ([]MCPServerEntry, error) {
 // .cursor-plugin/plugin.json or a root plugin.json. A link is followed only
 // when it resolves to a folder inside local; Cursor skips any other, so it is
 // left out without an error.
-func cursorLocalPluginMCPServers(local string) ([]MCPServerEntry, error) {
+func cursorLocalPluginMCPServers(local string, files PluginFileAccess) ([]MCPServerEntry, error) {
 	info, err := os.Lstat(local)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -135,28 +140,30 @@ func cursorLocalPluginMCPServers(local string) ([]MCPServerEntry, error) {
 			continue
 		}
 		root := filepath.Join(local, name)
+		probe := root
 		if !child.IsDir() {
 			if child.Type()&(fs.ModeSymlink|fs.ModeIrregular) == 0 {
 				continue
 			}
 			if realLocal == "" {
-				if realLocal, err = winpath.EvalLinks(local); err != nil {
+				if realLocal, err = files.evalLinks(local); err != nil {
 					errs = append(errs, err)
 					break
 				}
 			}
-			target, err := winpath.EvalLinks(root)
+			target, err := files.evalLinks(root)
 			if err != nil || !strings.HasPrefix(target, realLocal+string(filepath.Separator)) {
 				continue
 			}
 			if info, err := os.Stat(target); err != nil || !info.IsDir() {
 				continue
 			}
+			probe = target
 		}
-		if !cursorLocalPluginHasManifest(root) {
+		if !cursorLocalPluginHasManifest(probe) {
 			continue
 		}
-		entries, err := cursorPluginRootMCPServers(root)
+		entries, err := cursorPluginRootMCPServers(root, files)
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -217,35 +224,49 @@ func readCursorPluginDir(dir string) ([]string, error) {
 }
 
 // cursorPluginActiveVersion is the cached version of the plugin at dir that
-// Cursor finished extracting most recently, or "" when there is none.
+// Cursor finished extracting most recently, or "" when there is none. A
+// version whose completion marker cannot be checked for another reason than
+// its absence is reported.
 func cursorPluginActiveVersion(dir string) (string, error) {
 	versions, err := readCursorPluginDir(dir)
+	errs := []error{err}
 	active, activeAt := "", int64(0)
 	for _, version := range versions {
 		marker, statErr := os.Lstat(filepath.Join(dir, version, cursorPluginCacheComplete))
-		if statErr != nil || !marker.Mode().IsRegular() {
+		if statErr != nil {
+			if !errors.Is(statErr, fs.ErrNotExist) {
+				errs = append(errs, statErr)
+			}
+			continue
+		}
+		if !marker.Mode().IsRegular() {
 			continue
 		}
 		if at := marker.ModTime().UnixNano(); active == "" || at > activeAt || at == activeAt && version > active {
 			active, activeAt = version, at
 		}
 	}
-	return active, err
+	return active, errors.Join(errs...)
 }
 
 // cursorPluginRootMCPServers reads the MCP servers of the plugin at root:
 // its .mcp.json, or else mcp.json, and the mcpServers of its manifest
 // (.cursor-plugin/plugin.json for a Cursor plugin, plugin.json for an Agent
-// Plugin), inline or as a file. ${CURSOR_PLUGIN_ROOT} is expanded.
-func cursorPluginRootMCPServers(root string) ([]MCPServerEntry, error) {
+// Plugin), inline or as a file. A file the manifest names that is missing
+// is reported. As Cursor does, ${CURSOR_PLUGIN_ROOT} and
+// ${CLAUDE_PLUGIN_ROOT} are expanded in command, args, env values and cwd.
+func cursorPluginRootMCPServers(root string, files PluginFileAccess) ([]MCPServerEntry, error) {
 	var errs []error
 	var entries []MCPServerEntry
-	expand := func(value string) string { return strings.ReplaceAll(value, "${CURSOR_PLUGIN_ROOT}", root) }
+	expand := strings.NewReplacer("${CURSOR_PLUGIN_ROOT}", root, "${CLAUDE_PLUGIN_ROOT}", root).Replace
 	add := func(found []MCPServerEntry, source string, err error) {
 		for _, entry := range found {
 			entry.Command, entry.URL, entry.CWD = expand(entry.Command), expand(entry.URL), expand(entry.CWD)
 			for j := range entry.Args {
 				entry.Args[j] = expand(entry.Args[j])
+			}
+			for key, value := range entry.Env {
+				entry.Env[key] = expand(value)
 			}
 			entry.Source, entry.SourceScope = source, "plugin"
 			entries = append(entries, entry)
@@ -254,29 +275,32 @@ func cursorPluginRootMCPServers(root string) ([]MCPServerEntry, error) {
 			errs = append(errs, err)
 		}
 	}
-	readFile := func(rel string) bool {
-		path, err := cursorPluginFile(root, rel)
-		if errors.Is(err, fs.ErrNotExist) {
-			return false
-		}
+	readFile := func(rel string, optional bool) bool {
+		path, err := pluginRootFile(files, root, rel, "Cursor")
 		var found []MCPServerEntry
 		if err == nil {
-			found, err = readMCPFromDotMCPJSON(path)
+			found, err = files.readDotMCPJSON(root, path)
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			if optional {
+				return false
+			}
+			err = missingPluginFile("Cursor", root, filepath.ToSlash(rel), err)
 		}
 		add(found, path, err)
 		return true
 	}
-	if !readFile(".mcp.json") {
-		readFile("mcp.json")
+	if !readFile(".mcp.json", true) {
+		readFile("mcp.json", true)
 	}
 	for _, rel := range []string{filepath.Join(".cursor-plugin", "plugin.json"), "plugin.json"} {
-		path, err := cursorPluginFile(root, rel)
+		path, err := pluginRootFile(files, root, rel, "Cursor")
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		var data []byte
 		if err == nil {
-			data, err = readMCPConfigFile(path, maxMCPConfigFileBytes)
+			data, err = files.readFile(root, path, maxMCPConfigFileBytes)
 		}
 		var manifest map[string]any
 		if err == nil {
@@ -292,34 +316,10 @@ func cursorPluginRootMCPServers(root string) ([]MCPServerEntry, error) {
 			add(inline, path, err)
 		case string:
 			if !filepath.IsAbs(servers) {
-				readFile(filepath.FromSlash(servers))
+				readFile(filepath.FromSlash(servers), false)
 			}
 		}
 		break
 	}
 	return dedupMCPEntries(entries), errors.Join(errs...)
-}
-
-// cursorPluginFile is the path of rel in the plugin at root, refused when it
-// or a link along it resolves outside root.
-func cursorPluginFile(root, rel string) (string, error) {
-	path := filepath.Join(root, rel)
-	if !strings.HasPrefix(path, root+string(filepath.Separator)) {
-		return "", fmt.Errorf("Cursor plugin file %s is outside %s", rel, root) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
-	}
-	if _, err := os.Lstat(path); err != nil {
-		return "", err
-	}
-	realRoot, err := winpath.EvalLinks(root)
-	if err != nil {
-		return "", err
-	}
-	realPath, err := winpath.EvalLinks(path)
-	if err != nil {
-		return "", err
-	}
-	if !strings.HasPrefix(realPath, realRoot+string(filepath.Separator)) {
-		return "", fmt.Errorf("Cursor plugin file %s resolves outside %s", path, root) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
-	}
-	return path, nil
 }

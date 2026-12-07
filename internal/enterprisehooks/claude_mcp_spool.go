@@ -129,6 +129,18 @@ func (u ClaudeStateUnreadable) Blocked(label string) string {
 		"give SYSTEM read access to the file again or repair the file so it parses", label, u.Account(), u.Path, u.Reason)
 }
 
+// NotCurrent is the status warning for an account whose MCP servers of the
+// connector label are published for inventory only: the inventory is not
+// current, and no tool call is refused for it.
+func (u ClaudeStateUnreadable) NotCurrent(label string) string {
+	if u.SignedOut {
+		return fmt.Sprintf("the %s MCP server inventory of %s is not current: %s is not signed in, so the hook enumerator cannot read "+
+			"%s as them; it is read again once they sign in", label, u.Account(), u.Account(), u.Path)
+	}
+	return fmt.Sprintf("the %s MCP server inventory of %s is not current: the hook enumerator could not read %s (%s); "+
+		"give SYSTEM read access to the file again or repair the file so it parses", label, u.Account(), u.Path, u.Reason)
+}
+
 // Account is how status and the refusal name the account.
 func (u ClaudeStateUnreadable) Account() string {
 	if strings.TrimSpace(u.User) != "" {

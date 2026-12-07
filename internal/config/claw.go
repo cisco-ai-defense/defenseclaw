@@ -332,24 +332,29 @@ func (c *Config) ReadMCPServersForConnector(connector string) ([]MCPServerEntry,
 }
 
 // ReadMCPServersForSnapshot is ReadMCPServersForConnector for an inventory
-// snapshot, whose completeness its error decides: for Cursor, Codex and
-// Claude Code it also reports a plugin source that could not be read, which
-// ReadMCPServersForConnector leaves out silently.
-func (c *Config) ReadMCPServersForSnapshot(connector string) ([]MCPServerEntry, error) {
+// snapshot, whose completeness its errors decide. err is the reader error
+// of ReadMCPServersForConnector. pluginErr, for Cursor, Codex and Claude
+// Code, names a plugin source that could not be read, which
+// ReadMCPServersForConnector leaves out silently; any pluginErr makes the
+// snapshot incomplete, even one that wraps fs.ErrNotExist (a plugin file
+// removed while it was read).
+func (c *Config) ReadMCPServersForSnapshot(connector string) (entries []MCPServerEntry, err, pluginErr error) {
 	workspaceDir := ""
 	if c != nil {
 		workspaceDir = c.ConnectorWorkspaceDir()
 	}
 	switch normalizeConnectorKey(connector) {
 	case "cursor":
-		return readMCPServersCursorWithStatus(workspaceDir)
+		entries, pluginErr = readMCPServersCursorWithStatus(workspaceDir)
+		return entries, nil, pluginErr
 	case "codex":
-		entries, err, pluginErr := readMCPServersCodexLayersWithPlugins(codexUserConfigPath(), workspaceDir, false)
-		return entries, errors.Join(err, pluginErr)
+		return readMCPServersCodexLayersWithPlugins(codexUserConfigPath(), workspaceDir, false)
 	case "claudecode":
-		return readMCPServersClaudeCodeWithStatus(workspaceDir)
+		entries, pluginErr = readMCPServersClaudeCodeWithStatus(workspaceDir)
+		return entries, nil, pluginErr
 	}
-	return c.ReadMCPServersForConnector(connector)
+	entries, err = c.ReadMCPServersForConnector(connector)
+	return entries, err, nil
 }
 
 // LookupMCPServerForConnector returns the connector's configured MCP server
@@ -599,7 +604,9 @@ func (c *Config) ReadWatchedMCPServers(connectors []string) ([]MCPServerEntry, e
 		}
 		for _, entry := range entries {
 			entry.Connector = normalizeConnectorKey(name)
-			out = append(out, entry)
+			if WatcherAdmitsMCPServer(entry) {
+				out = append(out, entry)
+			}
 		}
 		if normalizeConnectorKey(name) == "claudecode" {
 			out = append(out, claudeCodeProjectMCPServers()...)
@@ -609,6 +616,18 @@ func (c *Config) ReadWatchedMCPServers(connectors []string) ([]MCPServerEntry, e
 		return nil, firstErr
 	}
 	return out, nil
+}
+
+// WatcherAdmitsMCPServer reports whether the install watcher scans entry
+// before its tool calls run. A server its agent does not start (Disabled)
+// is admitted once it is turned on, as a new one. A Claude Code plugin
+// server is inventory only: it is listed and its tool calls are decided by
+// asset policy, but no admission waits on its scan.
+func WatcherAdmitsMCPServer(entry MCPServerEntry) bool {
+	if entry.Disabled {
+		return false
+	}
+	return normalizeConnectorKey(entry.Connector) != "claudecode" || entry.SourceScope != "plugin"
 }
 
 // claudeCodeProjectMCPServers lists, for each project in the Claude Code
@@ -1796,7 +1815,7 @@ func readMCPServersCodexLayersWithPlugins(userPath, workspaceDir string, effecti
 	entries = append(entries, userEntries...)
 	var pluginErr error
 	if userData != nil {
-		plugins, err := readCodexPluginMCPServers(filepath.Dir(userPath), userData)
+		plugins, err := readCodexPluginMCPServers(filepath.Dir(userPath), userData, PluginFileAccess{})
 		entries = append(entries, plugins...)
 		pluginErr = err
 	}

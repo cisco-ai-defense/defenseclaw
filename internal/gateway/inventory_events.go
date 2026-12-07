@@ -779,12 +779,17 @@ func perConnectorMCPEntriesForOSWithHomeGuardStatus(cfg *config.Config, reg *con
 				continue
 			}
 			spoolDir := enrolledMCPSpoolDir(cfg, connectorName)
+			// The enumerator writes the note before a partial record and
+			// removes it only after a full one replaces it: the note is
+			// checked on both sides of the record read, so a rewrite in
+			// between cannot pass a partial record off as whole.
+			incompleteBefore := enrolledSpoolMCPIncomplete(spoolDir, sid)
 			servers, unreadable := enrolledSpoolMCPServers(spoolDir, connectorName, sid)
 			if unreadable != nil {
 				status.markIncomplete(connectorName)
 				continue
 			}
-			if enrolledSpoolMCPIncomplete(spoolDir, sid) {
+			if incompleteBefore || enrolledSpoolMCPIncomplete(spoolDir, sid) {
 				status.markIncomplete(connectorName)
 			}
 			owner := llmEventUser{ID: sid, IDKind: useridentity.KindWindowsSID, Name: sanitizeLLMEventUser(target.User)}
@@ -805,9 +810,9 @@ func perConnectorMCPEntriesForOSWithHomeGuardStatus(cfg *config.Config, reg *con
 			continue
 		}
 		// Native readers check each file at its open, including links.
-		servers, err := cfg.ReadMCPServersForSnapshot(connectorName)
+		servers, err, pluginErr := cfg.ReadMCPServersForSnapshot(connectorName)
 		appendServers(connectorName, "", daemonHomeForInventoryAttribution(), servers)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) || pluginErr != nil {
 			status.markIncomplete(connectorName)
 		}
 	}
@@ -1073,10 +1078,27 @@ func readMCPServersUnderHomeForOSWithStatus(connectorName, home, goos string) ([
 			partial = true
 		}
 	}
+	// A plugin reader returns no error for an absent source, and joins the
+	// errors of every plugin it could not read, so a joined fs.ErrNotExist
+	// (a file a manifest names, a folder removed mid-walk) may hide another
+	// error: any error leaves the home partial.
+	tryPluginHome := func(reader func(string) ([]config.MCPServerEntry, error)) {
+		if managed.RequireWindowsGatewayPathOutsideUserProfiles(home) != nil {
+			partial = true
+			return
+		}
+		entries, err := reader(home)
+		if len(entries) > 0 {
+			results = append(results, entries)
+		}
+		if err != nil {
+			partial = true
+		}
+	}
 	switch strings.ToLower(strings.TrimSpace(connectorName)) {
 	case "codex":
 		tryFile(config.ReadMCPFromCodexUserConfigTOML, ".codex/config.toml")
-		tryHome(config.ReadCodexPluginMCPServersUnderHome)
+		tryPluginHome(config.ReadCodexPluginMCPServersUnderHome)
 	case "claudecode":
 		// Honor CLAUDE_CONFIG_DIR the same way readMCPServersClaudeCode does:
 		// when the operator has redirected Claude Code to a custom directory,
@@ -1094,14 +1116,14 @@ func readMCPServersUnderHomeForOSWithStatus(connectorName, home, goos string) ([
 			// reads ~/.claude.json (GAP-1340).
 			tryFile(config.ReadMCPFromClaudeJSONBothScopes, ".claude.json")
 			tryFile(config.ReadMCPFromClaudeSettings, ".claude/settings.json")
-			tryHome(func(home string) ([]config.MCPServerEntry, error) {
+			tryPluginHome(func(home string) ([]config.MCPServerEntry, error) {
 				return config.ReadClaudePluginMCPServersUnder(filepath.Join(home, ".claude"))
 			})
 		}
 		tryFile(config.ReadMCPFromDotMCPJSON, ".mcp.json")
 	case "cursor":
 		tryFile(config.ReadMCPFromDotMCPJSON, ".cursor/mcp.json")
-		tryHome(config.ReadCursorPluginMCPServersUnderHome)
+		tryPluginHome(config.ReadCursorPluginMCPServersUnderHome)
 	case "kiro":
 		tryFile(config.ReadMCPFromDotMCPJSON, ".kiro/settings/mcp.json")
 	case "devin":

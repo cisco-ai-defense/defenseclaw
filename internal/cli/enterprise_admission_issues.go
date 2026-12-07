@@ -23,9 +23,14 @@ func appendAdmissionIssueWarnings(result *enterprisestatus.Result, dataDir, guar
 	// An enrolled user whose MCP server file the hook enumerator could not
 	// read: the gateway refuses the MCP servers of that user and connector
 	// (~/.claude.json GAP-0829, ~/.kiro/settings/mcp.json GAP-1468, Codex
-	// config.toml GAP-0686).
+	// config.toml GAP-0686), or, for a connector published for inventory
+	// only (Cursor), its inventory is not current.
 	for _, published := range mcpasuser.PublishedConnectors() {
 		for _, state := range enterprisehooks.ReadClaudeStateUnreadable(enterprisehooks.MCPSpoolDir(guardianDir, published.Connector)) {
+			if published.InventoryOnly {
+				result.AddWarning(published.Unreadable, state.NotCurrent(published.Label))
+				continue
+			}
 			result.AddWarning(published.Unreadable, state.Blocked(published.Label))
 		}
 	}

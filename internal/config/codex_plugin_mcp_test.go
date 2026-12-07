@@ -4,9 +4,12 @@
 package config
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -131,19 +134,21 @@ enabled = false
 	}
 }
 
+// Codex loads the "local" version folder when there is one, else the
+// highest version (active_plugin_version in codex-rs/core-plugin-common),
+// whatever the folders' modification times say.
 func TestReadCodexPluginMCPServersInlineManifestAndVersions(t *testing.T) {
 	home := t.TempDir()
 	writeCodexPluginTestFile(t, filepath.Join(home, ".codex", "config.toml"), "[plugins.\"kit@local\"]\nenabled = true\n")
-	old := writeCodexPluginVersion(t, home, "local", "kit", "1.0.0", map[string]string{
-		".codex-plugin/plugin.json": `{"mcpServers":{"old-server":{"command":"old"}}}`,
-	})
-	newer := writeCodexPluginVersion(t, home, "local", "kit", "2.0.0", map[string]string{
+	pluginDir := filepath.Join(home, ".codex", "plugins", "cache", "local", "kit")
+	old := writeCodexPluginVersion(t, home, "local", "kit", "1.10.0", map[string]string{
 		".codex-plugin/plugin.json": `{"mcpServers":{"kit.notes":{"url":"https://kit.example/mcp"}}}`,
 	})
-	// A newer folder without a manifest is not a loadable version.
-	writeCodexPluginTestFile(t, filepath.Join(home, ".codex", "plugins", "cache", "local", "kit", "3.0.0", "partial"), "")
+	newer := writeCodexPluginVersion(t, home, "local", "kit", "1.9.0", map[string]string{
+		".codex-plugin/plugin.json": `{"mcpServers":{"old-server":{"command":"old"}}}`,
+	})
 	base := time.Now().Add(-time.Hour)
-	for index, dir := range []string{old, newer, filepath.Join(home, ".codex", "plugins", "cache", "local", "kit", "3.0.0")} {
+	for index, dir := range []string{old, newer} {
 		at := base.Add(time.Duration(index) * time.Minute)
 		if err := os.Chtimes(dir, at, at); err != nil {
 			t.Fatal(err)
@@ -154,7 +159,61 @@ func TestReadCodexPluginMCPServersInlineManifestAndVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(entries) != 1 || entries[0].Name != "kit.notes" || entries[0].URL != "https://kit.example/mcp" || entries[0].SourceScope != "plugin" {
-		t.Fatalf("entries = %+v, want the newest manifest version's inline server", entries)
+		t.Fatalf("entries = %+v, want the highest version's inline server, not the last modified one's", entries)
+	}
+
+	writeCodexPluginVersion(t, home, "local", "kit", "local", map[string]string{
+		".codex-plugin/plugin.json": `{"mcpServers":{"dev":{"command":"dev"}}}`,
+	})
+	if entries, err := ReadCodexPluginMCPServersUnderHome(home); err != nil || len(entries) != 1 || entries[0].Name != "dev" {
+		t.Fatalf("entries=%+v err=%v, want the local version's server", entries, err)
+	}
+	if err := os.RemoveAll(filepath.Join(pluginDir, "local")); err != nil {
+		t.Fatal(err)
+	}
+	// The highest version is the one Codex loads even without a manifest.
+	writeCodexPluginTestFile(t, filepath.Join(pluginDir, "2.0.0", "partial"), "")
+	if entries, err := ReadCodexPluginMCPServersUnderHome(home); err != nil || len(entries) != 0 {
+		t.Fatalf("entries=%+v err=%v, want none from the manifestless highest version", entries, err)
+	}
+}
+
+func TestCodexPluginActiveVersionOrdersAsCodex(t *testing.T) {
+	for _, tc := range []struct {
+		versions []string
+		want     string
+	}{
+		{[]string{"1.9.0", "1.10.0"}, "1.10.0"},
+		{[]string{"1.0.0", "1.0.0-beta.2", "0.9.9"}, "1.0.0"},
+		{[]string{"1.0.0-beta.10", "1.0.0-beta.2"}, "1.0.0-beta.10"},
+		{[]string{"2.0.0", "local", "9.9.9"}, "local"},
+		{[]string{"abc", "abd"}, "abd"},
+		{[]string{"1.0.0", "bad name"}, "1.0.0"},
+	} {
+		dir := t.TempDir()
+		for _, version := range tc.versions {
+			if err := os.MkdirAll(filepath.Join(dir, version), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := codexPluginActiveVersion(dir); err != nil || got != tc.want {
+			t.Errorf("codexPluginActiveVersion(%v) = %q, %v; want %q", tc.versions, got, err, tc.want)
+		}
+	}
+}
+
+// A server file the manifest names that is missing is reported in a form
+// that does not match fs.ErrNotExist, so an inventory pass that skips absent
+// sources still marks the read incomplete.
+func TestReadCodexPluginMCPServersReportsMissingNamedFile(t *testing.T) {
+	home := t.TempDir()
+	writeCodexPluginTestFile(t, filepath.Join(home, ".codex", "config.toml"), "[plugins.\"kit@local\"]\nenabled = true\n")
+	writeCodexPluginVersion(t, home, "local", "kit", "1.0.0", map[string]string{
+		".codex-plugin/plugin.json": `{"mcpServers":"./servers.json"}`,
+	})
+	entries, err := ReadCodexPluginMCPServersUnderHome(home)
+	if err == nil || errors.Is(err, fs.ErrNotExist) || len(entries) != 0 {
+		t.Fatalf("entries=%+v err=%v, want a missing-file error that is not fs.ErrNotExist", entries, err)
 	}
 }
 
@@ -247,13 +306,13 @@ func TestReadMCPServersForSnapshotCodexReportsPluginFailure(t *testing.T) {
 	writeRealCodexPluginLayout(t, filepath.Dir(codexHome))
 	writeCodexPluginTestFile(t, filepath.Join(codexHome, "config.toml"), realCodexPluginConfig)
 	cfg := &Config{}
-	entries, err := cfg.ReadMCPServersForSnapshot("codex")
-	if err != nil || len(codexEntriesByName(entries)) != 3 {
-		t.Fatalf("entries=%+v err=%v", entries, err)
+	entries, err, pluginErr := cfg.ReadMCPServersForSnapshot("codex")
+	if err != nil || pluginErr != nil || len(codexEntriesByName(entries)) != 3 {
+		t.Fatalf("entries=%+v err=%v pluginErr=%v", entries, err, pluginErr)
 	}
 	writeCodexPluginTestFile(t, filepath.Join(codexHome, "plugins", "cache", "openai-bundled", "unified-computer-use", "26.1123.101703", ".mcp.json"), `{`)
-	if entries, err := cfg.ReadMCPServersForSnapshot("codex"); err == nil || len(entries) != 2 {
-		t.Fatalf("partial snapshot: entries=%+v err=%v", entries, err)
+	if entries, err, pluginErr := cfg.ReadMCPServersForSnapshot("codex"); err != nil || pluginErr == nil || len(entries) != 2 {
+		t.Fatalf("partial snapshot: entries=%+v err=%v pluginErr=%v", entries, err, pluginErr)
 	}
 	if entries, err := cfg.ReadMCPServersForConnector("codex"); err != nil || len(entries) != 2 {
 		t.Fatalf("connector read: entries=%+v err=%v", entries, err)
@@ -286,7 +345,7 @@ func TestReadCodexPluginMCPServersFromConfigUsesGivenContent(t *testing.T) {
 	writeCodexPluginTestFile(t, filepath.Join(home, ".codex", "config.toml"), "[plugins.\"codex-app-tools@openai-bundled\"]\nenabled = true\n")
 	codexHome := filepath.Join(home, ".codex")
 
-	entries, err := ReadCodexPluginMCPServersFromConfig(codexHome, []byte(realCodexPluginConfig))
+	entries, err := ReadCodexPluginMCPServersFromConfig(codexHome, []byte(realCodexPluginConfig), PluginFileAccess{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +354,57 @@ func TestReadCodexPluginMCPServersFromConfigUsesGivenContent(t *testing.T) {
 		!byName["codex_app"].Disabled || byName["sam-codex-smoke"].Name != "" {
 		t.Fatalf("plugin servers = %+v, want cua_repl and disabled codex_app from the given content", entries)
 	}
-	if _, err := ReadCodexPluginMCPServersFromConfig(".codex", []byte(realCodexPluginConfig)); err == nil {
+	if _, err := ReadCodexPluginMCPServersFromConfig(".codex", []byte(realCodexPluginConfig), PluginFileAccess{}); err == nil {
 		t.Fatal("a relative Codex home was read")
+	}
+}
+
+// The managed Windows enumerator supplies its own link resolution and file
+// read; every plugin file goes through them, read below its plugin root.
+func TestPluginReadersUseGivenFileAccess(t *testing.T) {
+	home := t.TempDir()
+	writeRealCodexPluginLayout(t, home)
+	codexHome := filepath.Join(home, ".codex")
+	var reads []string
+	resolved := 0
+	files := PluginFileAccess{
+		EvalLinks: func(path string) (string, error) {
+			resolved++
+			return filepath.Clean(path), nil
+		},
+		ReadFile: func(root, path string, limit int64) ([]byte, error) {
+			rel, err := filepath.Rel(root, path)
+			if err != nil || !filepath.IsLocal(rel) {
+				t.Errorf("read %s outside root %s", path, root)
+			}
+			reads = append(reads, filepath.Base(path))
+			return readMCPConfigFile(path, limit)
+		},
+	}
+	entries, err := ReadCodexPluginMCPServersFromConfig(codexHome, []byte(realCodexPluginConfig), files)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("entries=%+v err=%v", entries, err)
+	}
+	if resolved == 0 || !slices.Contains(reads, "plugin.json") || !slices.Contains(reads, ".mcp.json") {
+		t.Fatalf("resolved=%d reads=%v, want links resolved and the manifest and server files read through the given access", resolved, reads)
+	}
+
+	refused := PluginFileAccess{ReadFile: func(string, string, int64) ([]byte, error) { return nil, errors.New("refused") }}
+	if entries, err := ReadCodexPluginMCPServersFromConfig(codexHome, []byte(realCodexPluginConfig), refused); err == nil || len(entries) != 0 {
+		t.Fatalf("refused reads: entries=%+v err=%v", entries, err)
+	}
+	claudeDir := filepath.Join(t.TempDir(), ".claude")
+	kit := writeClaudePluginInstall(t, claudeDir, "usm", "usm-kit", "1.0.0", map[string]string{
+		".mcp.json": `{"mcpServers":{"kit-time":{"command":"time"}}}`,
+	})
+	writeClaudePluginRegistry(t, claudeDir, map[string]string{"usm-kit@usm": kit})
+	if entries, err := ReadClaudePluginMCPServersUnderWith(claudeDir, refused); err == nil || len(entries) != 0 {
+		t.Fatalf("Claude Code refused reads: entries=%+v err=%v", entries, err)
+	}
+	cursorHome := t.TempDir()
+	writeCursorPluginVersion(t, cursorHome, "cursor-public", "kit", "v1", time.Now(),
+		map[string]string{"mcp.json": `{"mcpServers":{"k":{"command":"k"}}}`})
+	if entries, err := ReadCursorPluginMCPServersUnderHomeWith(cursorHome, refused); err == nil || len(entries) != 0 {
+		t.Fatalf("Cursor refused reads: entries=%+v err=%v", entries, err)
 	}
 }

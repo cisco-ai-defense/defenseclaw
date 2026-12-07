@@ -90,32 +90,11 @@ func claudePluginMCPServers(claudeDir string) []MCPServerEntry {
 	return dedupMCPEntries(out)
 }
 
-// claudePluginRootMCPServers reads the MCP servers of the plugin at root.
+// claudePluginRootMCPServers reads the MCP servers of the plugin at root by
+// the rules of claudePluginRootMCPServersWithStatus; a source it cannot read
+// is left out.
 func claudePluginRootMCPServers(root string) []MCPServerEntry {
-	entries, _ := readMCPFromDotMCPJSON(filepath.Join(root, ".mcp.json"))
-	if data, err := readMCPConfigFile(filepath.Join(root, ".claude-plugin", "plugin.json"), maxMCPConfigFileBytes); err == nil {
-		var manifest map[string]any
-		if json.Unmarshal(data, &manifest) == nil {
-			switch servers := manifest["mcpServers"].(type) {
-			case map[string]any:
-				inline, _ := readMCPFromAnyPaths(manifest, []string{"mcpServers"})
-				entries = append(entries, inline...)
-			case string:
-				if path := filepath.Join(root, filepath.FromSlash(servers)); !filepath.IsAbs(servers) &&
-					strings.HasPrefix(filepath.Clean(path), root+string(filepath.Separator)) {
-					file, _ := readMCPFromDotMCPJSON(path)
-					entries = append(entries, file...)
-				}
-			}
-		}
-	}
-	expand := func(value string) string { return strings.ReplaceAll(value, "${CLAUDE_PLUGIN_ROOT}", root) }
-	for i := range entries {
-		entries[i].Command, entries[i].URL, entries[i].CWD = expand(entries[i].Command), expand(entries[i].URL), expand(entries[i].CWD)
-		for j := range entries[i].Args {
-			entries[i].Args[j] = expand(entries[i].Args[j])
-		}
-	}
+	entries, _, _ := claudePluginRootMCPServersWithStatus(root, PluginFileAccess{})
 	return entries
 }
 
@@ -129,6 +108,12 @@ func claudePluginRootMCPServers(root string) []MCPServerEntry {
 // Disabled. Servers read before an unreadable, invalid or unsafe source are
 // returned with its error.
 func ReadClaudePluginMCPServersUnder(claudeDir string) ([]MCPServerEntry, error) {
+	return ReadClaudePluginMCPServersUnderWith(claudeDir, PluginFileAccess{})
+}
+
+// ReadClaudePluginMCPServersUnderWith is ReadClaudePluginMCPServersUnder
+// resolving links and reading files through files.
+func ReadClaudePluginMCPServersUnderWith(claudeDir string, files PluginFileAccess) ([]MCPServerEntry, error) {
 	claudeDir = strings.TrimSpace(claudeDir)
 	if !filepath.IsAbs(claudeDir) {
 		return nil, nil
@@ -141,7 +126,7 @@ func ReadClaudePluginMCPServersUnder(claudeDir string) ([]MCPServerEntry, error)
 		}
 		return nil, err
 	}
-	data, err := readMCPConfigFile(registryPath, claudePluginRegistryMaxBytes)
+	data, err := files.readFile(claudeDir, registryPath, claudePluginRegistryMaxBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +141,7 @@ func ReadClaudePluginMCPServersUnder(claudeDir string) ([]MCPServerEntry, error)
 		EnabledPlugins map[string]bool `json:"enabledPlugins"`
 	}
 	settingsPath := filepath.Join(claudeDir, "settings.json")
-	if settingsData, err := readMCPConfigFile(settingsPath, maxMCPConfigFileBytes); err == nil {
+	if settingsData, err := files.readFile(claudeDir, settingsPath, maxMCPConfigFileBytes); err == nil {
 		if err := json.Unmarshal(settingsData, &settings); err != nil {
 			errs = append(errs, err)
 		}
@@ -204,7 +189,7 @@ func ReadClaudePluginMCPServersUnder(claudeDir string) ([]MCPServerEntry, error)
 			if !present {
 				continue
 			}
-			entries, defaultOff, err := claudePluginRootMCPServersWithStatus(root)
+			entries, defaultOff, err := claudePluginRootMCPServersWithStatus(root, files)
 			if err != nil {
 				errs = append(errs, err)
 			}
@@ -231,18 +216,22 @@ func ReadClaudePluginMCPServersUnder(claudeDir string) ([]MCPServerEntry, error)
 // each shape the manifest mcpServers declares in order (a file, an inline
 // map, or an array of either), and a name declared later replaces an earlier
 // one. An MCP bundle (.mcpb, .dxt or a URL) is not read and is reported, so
-// the inventory is incomplete rather than silently short. defaultOff reports
-// a manifest that sets defaultEnabled to false.
-func claudePluginRootMCPServersWithStatus(root string) (entries []MCPServerEntry, defaultOff bool, _ error) {
+// the inventory is incomplete rather than silently short. A missing
+// .mcp.json is no source; a missing file the manifest names is reported.
+// defaultOff reports a manifest that sets defaultEnabled to false.
+func claudePluginRootMCPServersWithStatus(root string, files PluginFileAccess) (entries []MCPServerEntry, defaultOff bool, _ error) {
 	var errs []error
-	readFile := func(rel string) {
-		path, err := pluginRootFile(root, rel, "Claude Code")
-		if errors.Is(err, fs.ErrNotExist) {
-			return
-		}
+	readFile := func(rel string, optional bool) {
+		path, err := pluginRootFile(files, root, rel, "Claude Code")
 		var found []MCPServerEntry
 		if err == nil {
-			found, err = readMCPFromDotMCPJSON(path)
+			found, err = files.readDotMCPJSON(root, path)
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			if optional {
+				return
+			}
+			err = missingPluginFile("Claude Code", root, filepath.ToSlash(rel), err)
 		}
 		for index := range found {
 			found[index].Source = path
@@ -252,11 +241,11 @@ func claudePluginRootMCPServersWithStatus(root string) (entries []MCPServerEntry
 			errs = append(errs, err)
 		}
 	}
-	readFile(".mcp.json")
-	manifestPath, err := pluginRootFile(root, filepath.Join(".claude-plugin", "plugin.json"), "Claude Code")
+	readFile(".mcp.json", true)
+	manifestPath, err := pluginRootFile(files, root, filepath.Join(".claude-plugin", "plugin.json"), "Claude Code")
 	if err == nil {
 		var data []byte
-		data, err = readMCPConfigFile(manifestPath, maxMCPConfigFileBytes)
+		data, err = files.readFile(root, manifestPath, maxMCPConfigFileBytes)
 		var manifest map[string]any
 		if err == nil {
 			err = json.Unmarshal(data, &manifest)
@@ -286,7 +275,7 @@ func claudePluginRootMCPServersWithStatus(root string) (entries []MCPServerEntry
 					case filepath.IsAbs(servers):
 						errs = append(errs, fmt.Errorf("Claude Code plugin %s names MCP servers outside the plugin: %s", root, servers)) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
 					default:
-						readFile(filepath.FromSlash(servers))
+						readFile(filepath.FromSlash(servers), false)
 					}
 				}
 			}
@@ -300,6 +289,9 @@ func claudePluginRootMCPServersWithStatus(root string) (entries []MCPServerEntry
 		entries[i].Command, entries[i].URL, entries[i].CWD = expand(entries[i].Command), expand(entries[i].URL), expand(entries[i].CWD)
 		for j := range entries[i].Args {
 			entries[i].Args[j] = expand(entries[i].Args[j])
+		}
+		for key, value := range entries[i].Env {
+			entries[i].Env[key] = expand(value)
 		}
 	}
 	return lastDeclaredMCPEntries(entries), defaultOff, errors.Join(errs...)

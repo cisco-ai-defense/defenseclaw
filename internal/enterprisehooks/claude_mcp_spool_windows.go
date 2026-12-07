@@ -186,7 +186,64 @@ var windowsCodexPluginServers = func(codexHome, home string, configData []byte) 
 	if err := inventoryDACLRejectLinkBelow(base, rel); err != nil {
 		return nil, fmt.Errorf("Codex plugin cache below %s: %w", codexHome, err) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
 	}
-	return config.ReadCodexPluginMCPServersFromConfig(codexHome, configData)
+	return config.ReadCodexPluginMCPServersFromConfig(codexHome, configData, windowsPluginFileAccess(base))
+}
+
+// windowsPluginFileAccess is how the enumerator, which runs as LocalSystem,
+// resolves links and reads the files of an account's plugins below anchor
+// (the profile, or a CODEX_HOME outside it). A link is resolved without
+// Windows following it, and one that names a share, a device or a volume
+// GUID is refused (winpath.LocalPathResolved), so an account cannot make
+// LocalSystem connect to a server. A file is read at its resolved path,
+// which must lie below the resolved plugin root, through a handle opened
+// from anchor one element at a time without following a link
+// (winpath.OpenBelow) whose final path is then checked
+// (winpath.VerifyOpenedBelow): a folder swapped for a junction after the
+// plugin reader checked the path fails the read instead of redirecting it.
+func windowsPluginFileAccess(anchor string) config.PluginFileAccess {
+	return config.PluginFileAccess{
+		EvalLinks: winpath.LocalPathResolved,
+		ReadFile: func(root, path string, limit int64) ([]byte, error) {
+			return readWindowsPluginFile(anchor, root, path, limit)
+		},
+	}
+}
+
+func readWindowsPluginFile(anchor, root, path string, limit int64) ([]byte, error) {
+	resolvedRoot, err := winpath.LocalPathResolved(root)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := winpath.LocalPathResolved(path)
+	if err != nil {
+		return nil, err
+	}
+	if !windowsPathWithin(resolvedRoot, resolved) {
+		return nil, fmt.Errorf("plugin file %s resolves outside %s", path, root)
+	}
+	file, err := winpath.OpenBelow(anchor, resolved, winpath.BelowFile)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	if err := winpath.VerifyOpenedBelow(windows.Handle(file.Fd()), anchor, resolved); err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() > limit {
+		return nil, fmt.Errorf("plugin file %s exceeds %d bytes", path, limit)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("plugin file %s exceeds %d bytes", path, limit)
+	}
+	return data, nil
 }
 
 // windowsClaudeUserServers reads the Claude Code MCP servers of the account
@@ -246,7 +303,7 @@ var windowsClaudePluginServers = func(home string) ([]config.MCPServerEntry, err
 			return nil, fmt.Errorf("Claude Code plugin path %s below %s: %w", rel, home, err) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
 		}
 	}
-	return config.ReadClaudePluginMCPServersUnder(filepath.Join(home, ".claude"))
+	return config.ReadClaudePluginMCPServersUnderWith(filepath.Join(home, ".claude"), windowsPluginFileAccess(home))
 }
 
 // windowsCursorUserServers reads the Cursor MCP servers of the account whose
@@ -294,7 +351,7 @@ var windowsCursorPluginServers = func(home string) ([]config.MCPServerEntry, err
 			return nil, fmt.Errorf("Cursor plugin folder %s below %s: %w", rel, home, err) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
 		}
 	}
-	return config.ReadCursorPluginMCPServersUnderHome(home)
+	return config.ReadCursorPluginMCPServersUnderHomeWith(home, windowsPluginFileAccess(home))
 }
 
 // WriteWindowsClaudeMCPSpool publishes, for every user the manifest enrolls

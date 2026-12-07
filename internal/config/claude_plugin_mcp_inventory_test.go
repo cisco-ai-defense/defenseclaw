@@ -5,7 +5,10 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -57,7 +60,7 @@ func TestReadClaudePluginMCPServersUnderForInventory(t *testing.T) {
 		t.Fatalf("entries = %+v, want the two cached plugins' servers only", entries)
 	}
 	kitTime := byName["plugin:usm-kit:kit-time"]
-	if kitTime.SourceScope != "plugin" || kitTime.Disabled || kitTime.Command != filepath.Join(kit, "bin", "time") {
+	if kitTime.SourceScope != "plugin" || kitTime.Disabled || kitTime.Command != kit+"/bin/time" {
 		t.Fatalf("kit-time = %+v", kitTime)
 	}
 	if notes := byName["plugin:off-kit:notes"]; notes.SourceScope != "plugin" || !notes.Disabled {
@@ -150,7 +153,121 @@ func TestReadMCPServersClaudeCodeIncludesPlugins(t *testing.T) {
 	if _, err := readMCPServersClaudeCode(""); err != nil {
 		t.Fatalf("lookup read reported the plugin failure: %v", err)
 	}
-	if _, err := (&Config{}).ReadMCPServersForSnapshot("claudecode"); err == nil {
-		t.Fatal("snapshot read did not report the plugin failure")
+	if _, err, pluginErr := (&Config{}).ReadMCPServersForSnapshot("claudecode"); err != nil || pluginErr == nil {
+		t.Fatalf("snapshot read: err=%v pluginErr=%v, want the plugin failure reported as such", err, pluginErr)
+	}
+}
+
+// A Claude Code plugin server is inventory only and a disabled server is not
+// started: the watcher admits neither, while the connector read that
+// inventory and the lookups use keeps both.
+func TestReadWatchedMCPServersLeavesOutClaudePluginAndDisabledServers(t *testing.T) {
+	claudeDir := filepath.Join(t.TempDir(), ".claude")
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
+	kit := writeClaudePluginInstall(t, claudeDir, "usm", "usm-kit", "1.0.0", map[string]string{
+		".mcp.json": `{"mcpServers":{"kit-time":{"command":"time"}}}`,
+	})
+	writeClaudePluginRegistry(t, claudeDir, map[string]string{"usm-kit@usm": kit})
+	writeCodexPluginTestFile(t, filepath.Join(claudeDir, ".claude.json"),
+		`{"mcpServers":{"notes":{"command":"node"},"off":{"command":"off","disabled":true}}}`)
+
+	cfg := &Config{}
+	entries, err := cfg.ReadMCPServersForConnector("claudecode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := codexEntriesByName(entries)
+	if byName["plugin:usm-kit:kit-time"].Name == "" || byName["notes"].Name == "" || !byName["off"].Disabled {
+		t.Fatalf("connector read = %+v, want the plugin, user and disabled servers", entries)
+	}
+	watched, err := cfg.ReadWatchedMCPServers([]string{"claudecode"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(watched) != 1 || watched[0].Name != "notes" || watched[0].Connector != "claudecode" {
+		t.Fatalf("watched = %+v, want only the user server", watched)
+	}
+	for _, entry := range []MCPServerEntry{
+		{Name: "plugin:usm-kit:kit-time", Connector: "claudecode", SourceScope: "plugin"},
+		{Name: "off", Connector: "kiro", Disabled: true},
+	} {
+		if WatcherAdmitsMCPServer(entry) {
+			t.Fatalf("%+v is admitted", entry)
+		}
+	}
+	for _, entry := range []MCPServerEntry{
+		{Name: "cua_repl", Connector: "codex", SourceScope: "plugin"},
+		{Name: "atlassian", Connector: "cursor", SourceScope: "plugin"},
+	} {
+		if !WatcherAdmitsMCPServer(entry) {
+			t.Fatalf("%+v is not admitted", entry)
+		}
+	}
+}
+
+// The per-call lookup of a plugin server loads a plugin by the same rules
+// as admission and inventory: a name the manifest declares after .mcp.json
+// replaces it, and a manifest array is read.
+func TestClaudePluginLookupUsesInventoryLoadingRules(t *testing.T) {
+	home := t.TempDir()
+	claudeDir := filepath.Join(home, ".claude")
+	kit := writeClaudePluginInstall(t, claudeDir, "m", "kit", "1", map[string]string{
+		".mcp.json":                  `{"mcpServers":{"shared":{"command":"root"}}}`,
+		"extra.json":                 `{"mcpServers":{"from-array":{"command":"array"}}}`,
+		".claude-plugin/plugin.json": `{"name":"kit","mcpServers":["./extra.json",{"shared":{"command":"manifest"}}]}`,
+	})
+	writeClaudePluginRegistry(t, claudeDir, map[string]string{"kit@m": kit})
+
+	inventory, err := ReadClaudePluginMCPServersUnder(claudeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shared := codexEntriesByName(inventory)["plugin:kit:shared"]; shared.Command != "manifest" {
+		t.Fatalf("inventory shared = %+v", shared)
+	}
+	for name, want := range map[string]string{"plugin_kit_shared": "manifest", "plugin:kit:from-array": "array"} {
+		if entry, ok := LookupMCPServerUnderHome("claudecode", home, "", name); !ok || entry.Command != want {
+			t.Fatalf("lookup %s = %+v, %t; want command %q", name, entry, ok, want)
+		}
+	}
+}
+
+// A server file the manifest names that is missing makes the read partial,
+// in a form an inventory pass that skips absent sources cannot drop; a
+// missing .mcp.json is no source at all.
+func TestReadClaudePluginMCPServersReportsMissingNamedFile(t *testing.T) {
+	claudeDir := filepath.Join(t.TempDir(), ".claude")
+	named := writeClaudePluginInstall(t, claudeDir, "m", "named", "1", map[string]string{
+		".claude-plugin/plugin.json": `{"name":"named","mcpServers":["./servers.json",{"inline":{"command":"i"}}]}`,
+	})
+	quiet := writeClaudePluginInstall(t, claudeDir, "m", "quiet", "1", map[string]string{
+		".claude-plugin/plugin.json": `{"name":"quiet","mcpServers":{"q":{"command":"q"}}}`,
+	})
+	writeClaudePluginRegistry(t, claudeDir, map[string]string{"named@m": named, "quiet@m": quiet})
+	entries, err := ReadClaudePluginMCPServersUnder(claudeDir)
+	if err == nil || errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "servers.json") {
+		t.Fatalf("err = %v, want the missing servers.json reported, not as fs.ErrNotExist", err)
+	}
+	if byName := codexEntriesByName(entries); len(entries) != 2 || byName["plugin:named:inline"].Name == "" || byName["plugin:quiet:q"].Name == "" {
+		t.Fatalf("entries = %+v, want the readable servers kept", entries)
+	}
+}
+
+// Claude Code resolves ${CLAUDE_PLUGIN_ROOT} in a stdio server's command,
+// args and env (code.claude.com/docs/en/plugins-reference, Environment
+// variables).
+func TestReadClaudePluginMCPServersExpandsRootInEnv(t *testing.T) {
+	claudeDir := filepath.Join(t.TempDir(), ".claude")
+	kit := writeClaudePluginInstall(t, claudeDir, "m", "kit", "1", map[string]string{
+		".mcp.json": `{"mcpServers":{"svc":{"command":"node","args":["${CLAUDE_PLUGIN_ROOT}/server.js"],` +
+			`"env":{"DATA":"${CLAUDE_PLUGIN_ROOT}/data","PLAIN":"x"}}}}`,
+	})
+	writeClaudePluginRegistry(t, claudeDir, map[string]string{"kit@m": kit})
+	entries, err := ReadClaudePluginMCPServersUnder(claudeDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("entries=%+v err=%v", entries, err)
+	}
+	if svc := entries[0]; svc.Args[0] != kit+"/server.js" || svc.Env["DATA"] != kit+"/data" || svc.Env["PLAIN"] != "x" {
+		t.Fatalf("svc = %+v, want the plugin root expanded in args and env", svc)
 	}
 }

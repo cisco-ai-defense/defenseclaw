@@ -26,6 +26,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/managed/mcpasuser"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 	"github.com/defenseclaw/defenseclaw/internal/watcher"
 )
@@ -330,8 +331,9 @@ func resolveEnrolledWatchSetWithStat(cfg *config.Config, reg *connector.Registry
 		// The service cannot read these files of an enrolled user; the
 		// enumerator publishes their servers (GAP-0424, GAP-1468). A record
 		// it could not write or a file it could not read is recorded, not
-		// taken for an empty list.
-		if spoolDir := enrolledMCPSpoolDir(cfg, target.connector); spoolDir != "" {
+		// taken for an empty list. A connector published for inventory only
+		// is not admitted.
+		if spoolDir := enrolledMCPSpoolDir(cfg, target.connector); spoolDir != "" && mcpasuser.PublishedConnector(target.connector) {
 			servers, unreadable := enrolledSpoolMCPServers(spoolDir, target.connector, target.sid)
 			entries = append(entries, servers...)
 			if unreadable != nil {
@@ -357,7 +359,7 @@ func resolveEnrolledWatchSetWithStat(cfg *config.Config, reg *connector.Registry
 				}
 			}
 			key := watcher.MCPEventPath(entry)
-			if entry.Name == "" || entry.Bundled || seenMCP[key] {
+			if entry.Name == "" || entry.Bundled || seenMCP[key] || !config.WatcherAdmitsMCPServer(entry) {
 				continue
 			}
 			seenMCP[key] = true

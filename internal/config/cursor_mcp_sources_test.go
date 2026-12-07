@@ -84,9 +84,9 @@ func TestCursorPluginPartialReadMatchesUnreadableMCPJSON(t *testing.T) {
 	if _, ok := cfg.LookupMCPServerForConnector("cursor", "", "atlassian"); !ok {
 		t.Fatal("lookup lost the readable plugin's server")
 	}
-	entries, err = cfg.ReadMCPServersForSnapshot("cursor")
-	if err == nil || len(entries) != 2 {
-		t.Fatalf("ReadMCPServersForSnapshot = %+v, %v; want the readable servers and the plugin error", entries, err)
+	entries, err, pluginErr := cfg.ReadMCPServersForSnapshot("cursor")
+	if err != nil || pluginErr == nil || len(entries) != 2 {
+		t.Fatalf("ReadMCPServersForSnapshot = %+v, %v, %v; want the readable servers and the plugin error", entries, err, pluginErr)
 	}
 
 	// An unreadable mcp.json is not a snapshot error today; only plugins are.
@@ -96,8 +96,8 @@ func TestCursorPluginPartialReadMatchesUnreadableMCPJSON(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".cursor", "mcp.json"), []byte(`{"mcpServers":`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	entries, err = cfg.ReadMCPServersForSnapshot("cursor")
-	if err != nil || len(entries) != 2 || cursorPluginEntriesByName(entries)["shared"].Command != "plugin-shared" {
-		t.Fatalf("ReadMCPServersForSnapshot = %+v, %v; want the plugin servers and no error", entries, err)
+	entries, err, pluginErr = cfg.ReadMCPServersForSnapshot("cursor")
+	if err != nil || pluginErr != nil || len(entries) != 2 || cursorPluginEntriesByName(entries)["shared"].Command != "plugin-shared" {
+		t.Fatalf("ReadMCPServersForSnapshot = %+v, %v, %v; want the plugin servers and no error", entries, err, pluginErr)
 	}
 }

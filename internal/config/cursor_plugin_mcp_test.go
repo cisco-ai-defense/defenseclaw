@@ -4,9 +4,12 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -150,6 +153,66 @@ func TestReadCursorPluginMCPServersManifestAndRoot(t *testing.T) {
 	}
 	if byName["from-file"].Command != "file-mcp" {
 		t.Fatalf("entries = %+v, want the manifest's MCP file", entries)
+	}
+}
+
+// Cursor expands ${CURSOR_PLUGIN_ROOT} and ${CLAUDE_PLUGIN_ROOT} in command,
+// args, env values and cwd (cursor.com/docs/reference/plugins, MCP servers).
+func TestReadCursorPluginMCPServersExpandsRootInEnvAndClaudeVariable(t *testing.T) {
+	home := t.TempDir()
+	root := writeCursorPluginVersion(t, home, "acme", "tools", "v1", time.Now(), map[string]string{
+		"mcp.json": `{"mcpServers":{"svc":{"command":"${CLAUDE_PLUGIN_ROOT}/bin/svc","cwd":"${CURSOR_PLUGIN_ROOT}",` +
+			`"env":{"DATA":"${CURSOR_PLUGIN_ROOT}/data","CLAUDE":"${CLAUDE_PLUGIN_ROOT}","PLAIN":"x"}}}}`,
+	})
+	entries, err := ReadCursorPluginMCPServersUnderHome(home)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("entries=%+v err=%v", entries, err)
+	}
+	svc := entries[0]
+	if svc.Command != root+"/bin/svc" || svc.CWD != root ||
+		svc.Env["DATA"] != root+"/data" || svc.Env["CLAUDE"] != root || svc.Env["PLAIN"] != "x" {
+		t.Fatalf("svc = %+v, want the plugin root expanded in command, cwd and env", svc)
+	}
+}
+
+// A server file the manifest names that is missing makes the read partial,
+// in a form an inventory pass that skips absent sources cannot drop; a
+// missing default mcp.json is no source at all.
+func TestReadCursorPluginMCPServersReportsMissingNamedFile(t *testing.T) {
+	home := t.TempDir()
+	writeCursorPluginVersion(t, home, "acme", "named", "v1", time.Now(), map[string]string{
+		".cursor-plugin/plugin.json": `{"name":"named","mcpServers":"config/servers.json"}`,
+	})
+	entries, err := ReadCursorPluginMCPServersUnderHome(home)
+	if err == nil || errors.Is(err, fs.ErrNotExist) || len(entries) != 0 {
+		t.Fatalf("entries=%+v err=%v, want a missing-file error that is not fs.ErrNotExist", entries, err)
+	}
+	quiet := t.TempDir()
+	writeCursorPluginVersion(t, quiet, "acme", "skills-only", "v1", time.Now(), map[string]string{
+		".cursor-plugin/plugin.json": `{"name":"skills-only"}`,
+	})
+	if entries, err := ReadCursorPluginMCPServersUnderHome(quiet); err != nil || len(entries) != 0 {
+		t.Fatalf("no mcp.json: entries=%+v err=%v", entries, err)
+	}
+}
+
+// A completion marker that cannot be checked for another reason than its
+// absence is reported rather than taken for an unfinished version.
+func TestCursorPluginActiveVersionReportsMarkerStatError(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder the test account cannot search")
+	}
+	home := t.TempDir()
+	root := writeCursorPluginVersion(t, home, "acme", "kit", "v1", time.Now(), map[string]string{
+		"mcp.json": `{"mcpServers":{"svc":{"command":"svc"}}}`,
+	})
+	if err := os.Chmod(root, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+	version, err := cursorPluginActiveVersion(filepath.Dir(root))
+	if version != "" || err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("cursorPluginActiveVersion = %q, %v; want no version and the stat error", version, err)
 	}
 }
 

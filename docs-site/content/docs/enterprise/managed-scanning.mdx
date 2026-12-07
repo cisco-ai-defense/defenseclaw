@@ -181,11 +181,17 @@ Watcher rows for roots outside profiles carry no per-user attribution.
 
 ## MCP servers in user profiles
 
-On Windows, an enrolled user's Claude Code, Kiro, Codex and Cursor MCP servers
-get an install scan and an admission decision like any other server: Claude Code
-user and local scope and a project's `.mcp.json`, Kiro user scope, Codex user
-scope, Cursor user scope and plugin servers. The scanner runs in the gateway
-service, so the user cannot change its verdict.
+On Windows, an enrolled user's Claude Code, Kiro and Codex MCP servers get an
+install scan and an admission decision like any other server: Claude Code user
+and local scope and a project's `.mcp.json`, Kiro user scope, Codex user scope
+and the servers of the Codex plugins it enables. The scanner runs in the gateway
+service, so the user cannot change its verdict. A server its agent config marks
+disabled is scanned once it is turned on.
+
+Cursor MCP servers (user scope and plugin servers) and the servers of Claude Code
+plugins are published for inventory and status only: they get no install scan
+and no admission decision, so no tool call waits on a scan of them.
+`asset_policy.mcp` still applies to their tool calls.
 
 ### How the servers are found
 
@@ -198,7 +204,8 @@ endpoint inventory only.
 
 | Problem | Result |
 | --- | --- |
-| A state file cannot be read or parsed | The user's MCP tool calls are refused; `status` warns `claude_state_unreadable`, `kiro_mcp_unreadable`, `codex_mcp_unreadable` or `cursor_mcp_unreadable` |
+| A state file cannot be read or parsed | The user's MCP tool calls are refused; `status` warns `claude_state_unreadable`, `kiro_mcp_unreadable` or `codex_mcp_unreadable` |
+| `.cursor\mcp.json` cannot be read or parsed | No Cursor tool call is refused for it; `status` warns `cursor_mcp_unreadable` that the user's Cursor inventory is not current |
 | A Cursor plugin folder cannot be read | The servers read so far are published and the user's Cursor inventory is marked incomplete |
 | A Claude Code plugin cannot be read, or the account sets `CLAUDE_CONFIG_DIR` or `CLAUDE_CODE_PLUGIN_CACHE_DIR` to another folder | The servers read so far are published and the user's Claude Code inventory is marked incomplete |
 | A project's `.mcp.json` the user cannot open | That project is skipped; other projects are unaffected |

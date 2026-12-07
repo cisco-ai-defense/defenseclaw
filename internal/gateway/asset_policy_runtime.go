@@ -167,7 +167,7 @@ func (a *APIServer) mcpStateUnreadableDecision(ctx context.Context, connectorNam
 		return config.AssetPolicyDecision{}, false
 	}
 	published, ok := mcpasuser.LookupPublished(connectorName)
-	if !ok {
+	if !ok || published.InventoryOnly {
 		return config.AssetPolicyDecision{}, false
 	}
 	source := strings.ReplaceAll(published.Unreadable, "_", "-")

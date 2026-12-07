@@ -30,6 +30,7 @@ import (
 	gatewayconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
+	"golang.org/x/mod/semver"
 )
 
 // pluginDirEntriesMax bounds each level of a plugin cache walk.
@@ -64,19 +65,57 @@ func ReadCodexPluginMCPServersUnderHome(home string) ([]MCPServerEntry, error) {
 	if !ok {
 		return nil, fmt.Errorf("Codex MCP config is unavailable, unstable, unsafe, or exceeds %d bytes: %s", maxCodexInventoryConfigBytes, path) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
 	}
-	return readCodexPluginMCPServers(codexHome, data)
+	return readCodexPluginMCPServers(codexHome, data, PluginFileAccess{})
 }
 
 // ReadCodexPluginMCPServersFromConfig lists the MCP servers bundled by the
 // Codex plugins that configData, the config.toml already read from
-// codexHome, enables. The managed Windows enumerator reads config.toml as the
-// account and passes its content here.
-func ReadCodexPluginMCPServersFromConfig(codexHome string, configData []byte) ([]MCPServerEntry, error) {
+// codexHome, enables, resolving links and reading files through files. The
+// managed Windows enumerator reads config.toml as the account and passes its
+// content here.
+func ReadCodexPluginMCPServersFromConfig(codexHome string, configData []byte, files PluginFileAccess) ([]MCPServerEntry, error) {
 	codexHome = strings.TrimSpace(codexHome)
 	if !filepath.IsAbs(codexHome) {
 		return nil, fmt.Errorf("Codex home %q is not absolute", codexHome) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
 	}
-	return readCodexPluginMCPServers(filepath.Clean(codexHome), configData)
+	return readCodexPluginMCPServers(filepath.Clean(codexHome), configData, files)
+}
+
+// PluginFileAccess is how the plugin MCP readers resolve a link and read a
+// file. The zero value follows links as the system opens them
+// (winpath.EvalLinks) and reads with readMCPConfigFile. The managed Windows
+// enumerator reads an account's plugins as LocalSystem and supplies its own,
+// which refuses a link to a share and reads the file through a handle opened
+// below the plugin root.
+type PluginFileAccess struct {
+	// EvalLinks returns path with every link on the way resolved.
+	EvalLinks func(path string) (string, error)
+	// ReadFile reads path, a file below root, refusing more than limit
+	// bytes. A missing file is fs.ErrNotExist.
+	ReadFile func(root, path string, limit int64) ([]byte, error)
+}
+
+func (a PluginFileAccess) evalLinks(path string) (string, error) {
+	if a.EvalLinks != nil {
+		return a.EvalLinks(path)
+	}
+	return winpath.EvalLinks(path)
+}
+
+func (a PluginFileAccess) readFile(root, path string, limit int64) ([]byte, error) {
+	if a.ReadFile != nil {
+		return a.ReadFile(root, path, limit)
+	}
+	return readMCPConfigFile(path, limit)
+}
+
+// readDotMCPJSON parses the .mcp.json-shaped file at path below root.
+func (a PluginFileAccess) readDotMCPJSON(root, path string) ([]MCPServerEntry, error) {
+	data, err := a.readFile(root, path, maxMCPConfigFileBytes)
+	if err != nil {
+		return nil, err
+	}
+	return parseDotMCPJSON(data)
 }
 
 // readCodexPluginMCPServers reads the MCP servers of the plugins that the
@@ -87,7 +126,7 @@ func ReadCodexPluginMCPServersFromConfig(codexHome string, configData []byte) ([
 // server the bundled file marks enabled = false is kept and marked Disabled,
 // since the Codex app can still start it. Servers read before an unreadable,
 // invalid or unsafe source are returned with its error.
-func readCodexPluginMCPServers(codexHome string, configData []byte) ([]MCPServerEntry, error) {
+func readCodexPluginMCPServers(codexHome string, configData []byte, files PluginFileAccess) ([]MCPServerEntry, error) {
 	var doc struct {
 		Plugins map[string]struct {
 			Enabled *bool `toml:"enabled"`
@@ -126,7 +165,7 @@ func readCodexPluginMCPServers(codexHome string, configData []byte) ([]MCPServer
 		if version == "" {
 			continue
 		}
-		entries, err := codexPluginRootMCPServers(filepath.Join(pluginDir, version))
+		entries, err := codexPluginRootMCPServers(filepath.Join(pluginDir, version), files)
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -154,46 +193,85 @@ func codexPluginIDPart(value string) bool {
 	return true
 }
 
+// codexPluginLocalVersion is the version folder Codex loads ahead of any
+// other.
+const codexPluginLocalVersion = "local"
+
 // codexPluginActiveVersion is the version folder of the plugin at dir that
-// Codex loads. Codex keeps no on-disk record of the active version, so this
-// is the folder holding a regular .codex-plugin/plugin.json that was
-// modified last, the later name on a tie: the rule the plugin skill
-// inventory uses for the same folders. [NEEDS VERIFICATION] whether Codex
-// prunes superseded versions or can load an older one.
+// Codex loads, chosen as Codex chooses it (active_plugin_version in
+// codex-rs/core-plugin-common): "local" when present, else the highest
+// version, semantic versions compared as such and any other pair by name.
+// Only a folder name Codex accepts as a version is a candidate.
 func codexPluginActiveVersion(dir string) (string, error) {
 	versions, err := readPluginChildDirs(dir, "Codex")
-	active, activeAt := "", int64(0)
+	candidates := versions[:0]
 	for _, version := range versions {
-		manifestDir, statErr := os.Lstat(filepath.Join(dir, version, filepath.Dir(codexPluginManifest)))
-		if statErr != nil || !manifestDir.IsDir() {
-			continue
+		if version == codexPluginLocalVersion {
+			return version, err
 		}
-		manifest, statErr := os.Lstat(filepath.Join(dir, version, codexPluginManifest))
-		if statErr != nil || !manifest.Mode().IsRegular() {
-			continue
-		}
-		info, statErr := os.Lstat(filepath.Join(dir, version))
-		if statErr != nil {
-			continue
-		}
-		if at := info.ModTime().UnixNano(); active == "" || at > activeAt || at == activeAt && version > active {
-			active, activeAt = version, at
+		if codexPluginVersionSegment(version) {
+			candidates = append(candidates, version)
 		}
 	}
-	return active, err
+	if len(candidates) == 0 {
+		return "", err
+	}
+	sort.SliceStable(candidates, func(i, j int) bool { return compareCodexPluginVersions(candidates[i], candidates[j]) < 0 })
+	return candidates[len(candidates)-1], err
+}
+
+// codexPluginVersionSegment reports whether Codex accepts name as a plugin
+// version folder.
+func codexPluginVersionSegment(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	for _, r := range name {
+		if r != '-' && r != '_' && r != '.' && r != '+' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// compareCodexPluginVersions orders two version folders as Codex does: by
+// semantic version when both are one (MAJOR.MINOR.PATCH, with an optional
+// pre-release and build), else by name.
+func compareCodexPluginVersions(left, right string) int {
+	l, lok := codexPluginSemver(left)
+	r, rok := codexPluginSemver(right)
+	if lok && rok {
+		if c := semver.Compare(l, r); c != 0 {
+			return c
+		}
+	}
+	return strings.Compare(left, right)
+}
+
+// codexPluginSemver is version in golang.org/x/mod/semver form when it is a
+// complete semantic version; that package also accepts v1 and v1.2, which
+// Codex does not.
+func codexPluginSemver(version string) (string, bool) {
+	core, _, _ := strings.Cut(version, "+")
+	core, _, _ = strings.Cut(core, "-")
+	if strings.Count(core, ".") != 2 || !semver.IsValid("v"+version) {
+		return "", false
+	}
+	return "v" + version, true
 }
 
 // codexPluginRootMCPServers reads the mcpServers its .codex-plugin/plugin.json
 // declares for the plugin at root: inline, or a file in the plugin such as
-// ./.mcp.json. A plugin that declares none bundles none.
-func codexPluginRootMCPServers(root string) ([]MCPServerEntry, error) {
-	path, err := pluginRootFile(root, codexPluginManifest, "Codex")
+// ./.mcp.json. A plugin that declares none bundles none; a file the manifest
+// names that is missing is reported.
+func codexPluginRootMCPServers(root string, files PluginFileAccess) ([]MCPServerEntry, error) {
+	path, err := pluginRootFile(files, root, codexPluginManifest, "Codex")
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	var data []byte
 	if err == nil {
-		data, err = readMCPConfigFile(path, maxMCPConfigFileBytes)
+		data, err = files.readFile(root, path, maxMCPConfigFileBytes)
 	}
 	var manifest map[string]any
 	if err == nil {
@@ -213,9 +291,12 @@ func codexPluginRootMCPServers(root string) ([]MCPServerEntry, error) {
 		if filepath.IsAbs(declared) {
 			return nil, fmt.Errorf("Codex plugin %s names MCP servers outside the plugin: %s", root, declared) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
 		}
-		source, err = pluginRootFile(root, filepath.FromSlash(declared), "Codex")
+		source, err = pluginRootFile(files, root, filepath.FromSlash(declared), "Codex")
 		if err == nil {
-			data, err = readMCPConfigFile(source, maxMCPConfigFileBytes)
+			data, err = files.readFile(root, source, maxMCPConfigFileBytes)
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, missingPluginFile("Codex", root, declared, err)
 		}
 		var file map[string]any
 		if err == nil {
@@ -324,20 +405,19 @@ func readPluginChildDirs(dir, product string) ([]string, error) {
 }
 
 // pluginRootFile is the path of rel in the plugin at root, refused when it
-// or a link along it resolves outside root.
-func pluginRootFile(root, rel, product string) (string, error) {
+// or a link along it resolves outside root. Links are resolved through
+// files before anything opens the path, so a link to a share is refused
+// before it is followed. A missing file is fs.ErrNotExist.
+func pluginRootFile(files PluginFileAccess, root, rel, product string) (string, error) {
 	path := filepath.Join(root, rel)
 	if !strings.HasPrefix(path, root+string(filepath.Separator)) {
 		return "", fmt.Errorf("%s plugin file %s is outside %s", product, rel, root)
 	}
-	if _, err := os.Lstat(path); err != nil {
-		return "", err
-	}
-	realRoot, err := winpath.EvalLinks(root)
+	realRoot, err := files.evalLinks(root)
 	if err != nil {
 		return "", err
 	}
-	realPath, err := winpath.EvalLinks(path)
+	realPath, err := files.evalLinks(path)
 	if err != nil {
 		return "", err
 	}
@@ -345,4 +425,11 @@ func pluginRootFile(root, rel, product string) (string, error) {
 		return "", fmt.Errorf("%s plugin file %s resolves outside %s", product, path, root)
 	}
 	return path, nil
+}
+
+// missingPluginFile reports a server file a plugin manifest names that does
+// not exist. It does not wrap err, so a caller that skips fs.ErrNotExist
+// (an absent optional source) still reports it.
+func missingPluginFile(product, root, rel string, err error) error {
+	return fmt.Errorf("%s plugin %s names MCP server file %s, which cannot be read: %v", product, root, rel, err)
 }
