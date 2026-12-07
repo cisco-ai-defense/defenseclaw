@@ -1198,7 +1198,8 @@
     "flags": [
       {
         "name": "from",
-        "type": "string"
+        "type": "string",
+        "usage": "absolute directory with base.tar, supervisor.tar, sandbox.tar and optional claude-ARCH"
       }
     ]
   },

@@ -240,7 +240,7 @@ openshell:
 			MaxResources:      SandboxResourcesConfig{CPU: "500m", Memory: "8Gi"},
 			Locked:            []string{"profile", "yolo"},
 		},
-		OpenShell: SandboxOpenShellConfig{Binary: binary, Gateway: OpenShellGatewayConfig{Name: "openshell", Workspace: "team"}, EgressPort: 19500, KeepHeadless: true, Image: OpenShellImageConfig{Base: "registry.example/base@sha256:abc", HarnessVersions: map[string]string{"codex": "0.146.0"}}, TokenDelivery: "env", UpstreamTelemetry: true},
+		OpenShell: SandboxOpenShellConfig{Binary: binary, Gateway: OpenShellGatewayConfig{Name: "openshell", Workspace: "team"}, EgressPort: 19500, KeepHeadless: true, Image: OpenShellImageConfig{Base: "registry.example/base@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", HarnessVersions: map[string]string{"codex": "0.146.0"}}, TokenDelivery: "env", UpstreamTelemetry: true},
 	}
 	if !reflect.DeepEqual(o, want) {
 		t.Fatalf("decoded openshell section\n got: %+v\nwant: %+v", o, want)
