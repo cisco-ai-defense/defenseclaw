@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -46,6 +47,17 @@ func TestWrappedWindowsCredentialReadsKeepPlainGradeAcrossRoutes(t *testing.T) {
 					for route, verdict := range wrapNLDecisions(handlers, pack.managed, cwd, prefix+tc.protected) {
 						if wrapNLVerdictGrade(verdict) < wrapNLVerdictGrade(plain[route]) {
 							t.Errorf("%s %s wrapper %q: %q below plain %q", tc.name, route, prefix, verdict, plain[route])
+						}
+						plainParts, wrappedParts := strings.Fields(plain[route]), strings.Fields(verdict)
+						if len(plainParts) != 3 || len(wrappedParts) != 3 {
+							t.Errorf("%s %s wrapper %q: malformed verdict plain=%q wrapped=%q", tc.name, route, prefix, plain[route], verdict)
+							continue
+						}
+						wrappedIDs := strings.Split(wrappedParts[2], ",")
+						for _, id := range strings.Split(plainParts[2], ",") {
+							if !slices.Contains(wrappedIDs, id) {
+								t.Errorf("%s %s wrapper %q lost plain rule %s: plain=%q wrapped=%q", tc.name, route, prefix, id, plain[route], verdict)
+							}
 						}
 					}
 				}
