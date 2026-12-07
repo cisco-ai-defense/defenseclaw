@@ -46,13 +46,14 @@ type Options struct {
 }
 
 type runtimeCore struct {
-	store         recordStore
-	config        func() *config.Config
-	logf          func(string, ...any)
-	reloadMu      sync.Mutex
-	mu            sync.Mutex
-	records       map[string]*record
-	activeCreates map[string]string
+	store          recordStore
+	config         func() *config.Config
+	logf           func(string, ...any)
+	reloadMu       sync.Mutex
+	mu             sync.Mutex
+	records        map[string]*record
+	bindingIndexes map[string]bindingIndex
+	activeCreates  map[string]string
 	// watchedScopes are ready scopes launched by this daemon. A recovery
 	// reload must leave them alone while their process watchers are active.
 	watchedScopes    map[string]scopeIdentity
@@ -97,7 +98,7 @@ func New(opts Options) (*Runtime, error) {
 		opts.scopeStopper = stopBoxScope
 	}
 	r := &Runtime{runtimeCore: runtimeCore{store: newRecordStore(opts.DataDir), config: opts.Config, logf: opts.Logf,
-		records: map[string]*record{}, activeCreates: map[string]string{}, watchedScopes: map[string]scopeIdentity{}, renderedHashes: map[string]renderedDigest{}, failed: map[string]bool{},
+		records: map[string]*record{}, bindingIndexes: map[string]bindingIndex{}, activeCreates: map[string]string{}, watchedScopes: map[string]scopeIdentity{}, renderedHashes: map[string]renderedDigest{}, failed: map[string]bool{},
 		boxRoot: opts.BoxRoot, auditSecret: opts.AuditSecret, feed: opts.Feed,
 		masterToken: opts.MasterToken, randomSource: rand.Reader,
 		secretState: newSecretState(), scopeStopper: opts.scopeStopper}}
@@ -109,6 +110,17 @@ func New(opts Options) (*Runtime, error) {
 
 func (r *Runtime) loadRecords() recordLoad {
 	loaded := r.store.loadAll()
+	loaded.bindingIndexes, loaded.bindingIndexErr = r.loadBindingIndexes()
+	if loaded.bindingIndexErr != nil {
+		loaded.globalUnavailable()
+		loaded.errs = append(loaded.errs, loaded.bindingIndexErr)
+	}
+	for _, rec := range loaded.records {
+		if indexed, ok := loaded.bindingIndexes[rec.ID]; ok && indexed.Name != rec.Name {
+			loaded.globalUnavailable()
+			loaded.errs = append(loaded.errs, errors.New("box binding index conflicts with a record"))
+		}
+	}
 	loaded.inventorySound = !loaded.unavailable && len(loaded.failedNames) == 0
 	for _, err := range loaded.errs {
 		r.logf("%v", err)
@@ -212,6 +224,9 @@ func (r *Runtime) installLoaded(loaded recordLoad) {
 	// daemon ran. The store's failed names and unavailable state replace the
 	// old conservative view only after all repaired records are installed.
 	r.failed = loaded.failedNames
+	if loaded.bindingIndexErr == nil {
+		r.bindingIndexes = loaded.bindingIndexes
+	}
 	r.unavailable = loaded.unavailable || unsafeMismatch
 	if r.unavailable && loaded.scopeAttemptFailed {
 		r.recoveryRetryAt = time.Now().Add(30 * time.Second)
@@ -247,6 +262,12 @@ func (r *Runtime) BindingHold(binding sandboxauth.Binding) backend.Hold {
 	}
 	rec := r.records[binding.SandboxName]
 	if rec != nil && rec.ID == id && rec.BindingID == binding.ID {
+		return backend.Held
+	}
+	if rec != nil && rec.ID == id && rec.BindingID != "" {
+		return backend.Unavailable
+	}
+	if indexed, ok := r.bindingIndexes[id]; ok && indexed.Name == binding.SandboxName {
 		return backend.Held
 	}
 	return backend.Unavailable
@@ -287,6 +308,11 @@ func (r *Runtime) Holds(name string) backend.Hold {
 	}
 	if r.records[name] != nil || r.failed[name] || r.activeCreates[name] != "" {
 		return backend.Held
+	}
+	for _, indexed := range r.bindingIndexes {
+		if indexed.Name == name {
+			return backend.Held
+		}
 	}
 	return backend.NotHeld
 }

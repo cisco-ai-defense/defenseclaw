@@ -150,10 +150,12 @@ func (s recordStore) privateDirectoryChain() error {
 }
 
 type recordLoad struct {
-	records     []*record
-	failedNames map[string]bool
-	unavailable bool
-	errs        []error
+	records         []*record
+	bindingIndexes  map[string]bindingIndex
+	bindingIndexErr error
+	failedNames     map[string]bool
+	unavailable     bool
+	errs            []error
 	// An unreadable inventory cannot prove that an unrelated backend owns a
 	// name. A failed scope with a fully read inventory can be quarantined by
 	// its recorded name instead.
