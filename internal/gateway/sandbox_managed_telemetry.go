@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
@@ -257,7 +258,8 @@ func emitRequireSandboxRecord(ctx context.Context, a *APIServer, rec requireSand
 	record := func(identity audit.SandboxIdentity) error {
 		if rec.Unavailable {
 			return r.RecordSandboxHostRunUnavailable(ctx, audit.SandboxHostRunUnavailableEvent{
-				Sandbox: identity, Subject: subject, Reason: rec.Reason, Allowed: rec.Allowed, Rule: rec.Rule, Timestamp: now})
+				Sandbox: identity, Subject: subject, Reason: rec.Reason, Allowed: rec.Allowed, Rule: rec.Rule,
+				HolderAccount: rec.HolderAccount, Recovery: rec.Recovery, Timestamp: now})
 		}
 		return r.RecordSandboxHostRunRefused(ctx, audit.SandboxHostRunRefusedEvent{
 			Sandbox: identity, Subject: subject, Reason: rec.Reason, Rule: rec.Rule, Timestamp: now})
@@ -478,15 +480,23 @@ func emitSandboxDaemonEvent(ctx context.Context, a *APIServer, reg sandboxreg.Re
 			})
 	case sandboxrelay.EventAccountBusy:
 		// A run the caller's daemon refused because another account holds the
-		// sandbox ports: an enforced refusal of the caller's own, recorded as
-		// an unavailable sandbox with the reason account_busy, stamped with
-		// the caller's own profile match and subject key and naming nobody
-		// else (GAP-0598). Should the recorder refuse the profile stamp, it
-		// is recorded with the subject key alone.
+		// sandbox ports. The daemon supplies only the harness: identify a
+		// holder from the gateway's own port and registration signals, never
+		// from the event payload. An unconfirmed holder stays unnamed.
+		if p.Reason != "" && p.Reason != SandboxPortBusyReason {
+			sandboxRecordFailed(ev.Kind, fmt.Errorf("unsupported slot refusal reason"))
+			return
+		}
+		holderAccount, recovery := a.sandboxDaemonSlotHolder(ctx, reg.UID)
+		reason := sandboxAccountBusyCode
+		if p.Reason == SandboxPortBusyReason && holderAccount == "" {
+			reason = SandboxPortBusyReason
+		}
 		recordForeign(ev.Kind, a.sandboxForeignIdentity(ctx, reg, "", "", p.Harness, ""),
 			func(busy audit.SandboxIdentity) error {
 				return r.RecordSandboxHostRunUnavailable(ctx, audit.SandboxHostRunUnavailableEvent{
-					Sandbox: busy, Subject: subject, Reason: sandboxAccountBusyCode, Timestamp: at})
+					Sandbox: busy, Subject: subject, Reason: reason,
+					HolderAccount: holderAccount, Recovery: recovery, Timestamp: at})
 			})
 	case sandboxrelay.EventSettingsDrift:
 		sandboxRecordFailed(ev.Kind, r.RecordSandboxSettingsDrift(ctx, audit.SandboxSettingsDriftEvent{
@@ -512,6 +522,38 @@ func emitSandboxDaemonEvent(ctx context.Context, a *APIServer, reg sandboxreg.Re
 		sandboxRecordFailed(ev.Kind, r.RecordSandboxAccessRefused(ctx, audit.SandboxAccessRefusedEvent{
 			Sandbox: identity, Subject: subject, Host: p.Host, Port: p.Port, Rule: p.Rule, Reason: p.Reason, Timestamp: at}))
 	}
+}
+
+// sandboxDaemonSlotHolder adds a name to a daemon refusal only when the
+// managed gateway independently confirms who currently holds its port. A
+// process UID without an active registration, or an ambiguous hidden
+// listener, is not enough evidence to name another account.
+func (a *APIServer) sandboxDaemonSlotHolder(ctx context.Context, callerUID int) (string, string) {
+	if a == nil || callerUID <= 0 {
+		return "", ""
+	}
+	port := 0
+	if cfg := a.requestConfig(ctx); cfg != nil {
+		port = cfg.Enterprise.Sandbox.OpenShell.GatewayPort
+	}
+	if port == 0 {
+		port = config.DefaultEnterpriseOpenShellGatewayPort
+	}
+	holder, held := sandboxSlotHolder(port)
+	if !held || holder == callerUID {
+		return "", ""
+	}
+	var registered bool
+	var err error
+	if holder < 0 {
+		holder, registered, err = sandboxSlotRegisteredOther(a, callerUID)
+	} else {
+		registered, err = sandboxSlotRegistered(a, holder)
+	}
+	if err != nil || !registered {
+		return "", ""
+	}
+	return sandboxSlotAccountName(holder), "Ask the account holding the slot to stop their sandboxes or use another host"
 }
 
 // emitSandboxTelemetryClaim records one of the daemon's sandbox telemetry

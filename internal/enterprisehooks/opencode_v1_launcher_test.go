@@ -36,12 +36,16 @@ func TestCollapseSharedOpenCodeV1FoldsTheLaunchersUnversionedAccounts(t *testing
 	for i := 1; i <= 10; i++ {
 		folded = append(folded, unversionedOpenCode(fmt.Sprintf("u%02d", i), launcher))
 	}
+	folded[0].Reason = UnixAgentUnversionedReasonPrefix + launcher + " (version probe: version command failed after retries)" + UnixAgentUnversionedContractSuffix
+	folded[1].Reason = UnixAgentUnversionedReasonPrefix + launcher + " (version probe: probe cancelled)" + UnixAgentUnversionedContractSuffix
 	folded = append(folded, unversionedOpenCode("u15", launcher))
 	// Different, real problems that must keep their own lines.
 	kept := []UnprotectedAgent{
 		unversionedOpenCode("u03", "/home/u03/.local/bin/opencode"), // a private copy
 		{User: "u04", Connector: "opencode", Code: UnprotectedCodeHookContractUnverified, // a launcher others can change
 			Reason: UnixAgentUnversionedReasonPrefix + launcher + " (not run: accounts other than root and this user can change it; use a root-owned agent_prefixes path)" + UnixAgentUnversionedContractSuffix},
+		{User: "u04", Connector: "opencode", Code: UnprotectedCodeHookContractUnverified,
+			Reason: UnixAgentUnversionedReasonPrefix + launcher + " (version probe: unknown result)" + UnixAgentUnversionedContractSuffix},
 		{User: "u05", Connector: "opencode", Version: "2.0.1", Code: UnprotectedCodeHookContractUnverified, Reason: "version 2.0.1 is not verified against a known hook contract"},
 		{User: "u06", Connector: "claudecode", Code: UnprotectedCodeHookContractUnverified, // another agent
 			Reason: UnixAgentUnversionedReasonPrefix + "/opt/dc-agents/bin/claude" + UnixAgentUnversionedContractSuffix},

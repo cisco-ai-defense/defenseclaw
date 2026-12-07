@@ -159,10 +159,19 @@ func noteMeetBudget(generation *compiledRulePackCategories, budget *trustedActio
 // arbitrary body is a trusted or enforcement-capable action. Only adapters
 // that have already established a typed server-side boundary construct it.
 type trustedActionRequest struct {
-	Input              actionfacts.Input
-	LegacyText         string
-	Connector          string
+	Input      actionfacts.Input
+	LegacyText string
+	Connector  string
+	// ActionMode is the effective hook mode. Credential writes on prompt
+	// notice-only connectors become enforceable only in this mode.
+	ActionMode bool
+	// PromptCanBlock is derived from the selected hook profile, not a remote
+	// argument. A prompt-blocking surface keeps the existing alert disposition.
+	PromptCanBlock     bool
 	EnforcementCapable bool
+	// PinnedOpenCodePatch comes from the authenticated hook contract/version,
+	// never from model arguments. The pinned tool reads patchText only.
+	PinnedOpenCodePatch bool
 	// StrictPolicy grades an unverifiable extra argument as a block.
 	StrictPolicy bool
 	// PolicyTier and Tiers are the hook or proxy tier of the call and its
@@ -608,6 +617,28 @@ func dispatchTrustedActionOnceIn(
 	}
 	if request.Input.CredentialWalkBudget == nil {
 		request.Input.CredentialWalkBudget = actionfacts.NewCredentialWalkBudget(parent)
+	}
+	if request.ActionMode && !request.PromptCanBlock &&
+		(request.Connector == "opencode" || request.Connector == "copilot") &&
+		codeGuardPatchTool(request.Input.Tool) {
+		rawArgs, rawLegacy := request.Input.Args, request.LegacyText
+		if request.PinnedOpenCodePatch {
+			request.Input.Args = pinnedOpenCodePatchArgs(rawArgs)
+			request.LegacyText = string(request.Input.Args)
+		}
+		// The pinned tool executes patchText only; the other versions and
+		// Copilot keep the alternative-field proof. Both readers judge the
+		// original call with the context resolved during this dispatch.
+		defer func() {
+			reading := request
+			reading.Input.Args, reading.LegacyText = rawArgs, rawLegacy
+			findings = withTrustedPatchAliasCredentialBlocks(parent, reading, findings)
+		}()
+		defer func() {
+			reading := request
+			reading.Input.Args, reading.LegacyText = rawArgs, rawLegacy
+			findings = withTrustedConnectorPatchReading(parent, reading, findings)
+		}()
 	}
 	request = windowsStatementsOnePerLine(request)
 	if request.Input.ActiveShell == "" {
@@ -8847,6 +8878,10 @@ func finalizeTrustedActionFindings(
 ) []RuleFinding {
 	findings = deduplicateTrustedActionFindings(findings)
 	findings = applyTrustedActionContextDisposition(generation, facts, findings, trustedActionDispositionScope{
+		connector:              request.Connector,
+		actionMode:             request.ActionMode,
+		promptCanBlock:         request.PromptCanBlock,
+		input:                  request.Input,
 		protectedLocalFileRead: request.CopilotSharedLocalFile && request.Input.Tool == "read_file",
 		sendDestination:        request.sendDestination,
 	})

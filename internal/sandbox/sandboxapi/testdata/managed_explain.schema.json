@@ -30,6 +30,10 @@
     "enrollment_exempt": {"type": "boolean"},
     "allowed_harnesses": {"type": "array", "items": {"type": "string"}},
     "allowed_credentials": {"type": "array", "items": {"type": "string"}},
+    "constraint_sources": {
+      "type": "object",
+      "additionalProperties": {"type": "string", "enum": ["organization", "profile"]}
+    },
     "egress_allow_only": {"type": "array", "items": {"type": "string"}},
     "egress_block": {"type": "array", "items": {"type": "string"}},
     "user_approvals": {"type": "string", "enum": ["", "none", "session"]},

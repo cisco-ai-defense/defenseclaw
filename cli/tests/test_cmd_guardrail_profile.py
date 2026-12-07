@@ -36,8 +36,8 @@ def test_explain_asks_the_gateway_and_reports_the_match(monkeypatch):
 
     asked = {}
 
-    def resolve(self, *, user="", connector="", agent=""):
-        asked.update(user=user, connector=connector, agent=agent)
+    def resolve(self, *, user="", connector="", agent="", fresh_groups=False):
+        asked.update(user=user, connector=connector, agent=agent, fresh_groups=fresh_groups)
         return {
             "profiles_configured": True,
             "profile": "strict",
@@ -61,7 +61,7 @@ def test_explain_asks_the_gateway_and_reports_the_match(monkeypatch):
         catch_exceptions=False,
     )
     assert result.exit_code == 0, result.output
-    assert asked == {"user": "alice", "connector": "codex", "agent": ""}
+    assert asked == {"user": "alice", "connector": "codex", "agent": "", "fresh_groups": True}
     assert "profile: strict" in result.output
     assert "group (CORP\\Contractors)" in result.output
     assert "mode=action" in result.output
@@ -84,9 +84,10 @@ def test_explain_asks_the_gateway_and_reports_the_match(monkeypatch):
         cmd_guardrail.guardrail, ["profile", "explain", "--connector", "codex"], obj=app, catch_exceptions=False
     )
     assert mine.exit_code == 0, mine.output
-    assert asked == {"user": "alice", "connector": "codex", "agent": ""}
+    assert asked == {"user": "alice", "connector": "codex", "agent": "", "fresh_groups": True}
     status = runner.invoke(cmd_guardrail.guardrail, ["status"], obj=app, catch_exceptions=False)
     assert "strict for alice (by group CORP\\Contractors): mode action" in status.output
+    assert asked["fresh_groups"] is False
 
     # An agent assignment that wins for alice's Codex agent is named on the
     # same line instead of implying strict decides there too (GAP-0075).
@@ -133,7 +134,7 @@ def test_explain_on_windows_asks_for_the_token_sid(monkeypatch):
 
     asked = []
 
-    def resolve(self, *, user="", connector="", agent=""):
+    def resolve(self, *, user="", connector="", agent="", fresh_groups=False):
         asked.append(user)
         return {"profiles_configured": True, "profile": "entra", "match": "user", "subject": {"upn": "alice@contoso.onmicrosoft.com"}}
 
@@ -179,7 +180,7 @@ def _explain(monkeypatch, result, *args):
     """Run ``guardrail profile explain`` against a gateway that answers *result*."""
     from defenseclaw.gateway import OrchestratorClient
 
-    def resolve(self, *, user="", connector="", agent=""):
+    def resolve(self, *, user="", connector="", agent="", fresh_groups=False):
         if isinstance(result, Exception):
             raise result
         return result

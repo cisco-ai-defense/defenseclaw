@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -88,6 +89,37 @@ var windowsPathAttributes = func(path string) (uint32, error) {
 // walk without reading below it, so callers can validate a destination before
 // creating it.
 func RejectReparseChain(path string) error {
+	return rejectReparseChain(path, func(string) (bool, error) { return true, nil })
+}
+
+// RejectNameSurrogateChain rejects only reparse points that redirect a name.
+// Cloud placeholders and deduplicated files have non-surrogate tags and keep
+// their own path, so a caller checking path identity can still accept them.
+func RejectNameSurrogateChain(path string) error {
+	return rejectReparseChain(path, windowsPathNameSurrogate)
+}
+
+var windowsPathNameSurrogate = func(path string) (bool, error) {
+	handle, err := openForFinalPath(path, windows.FILE_READ_ATTRIBUTES, windows.FILE_FLAG_OPEN_REPARSE_POINT)
+	if err != nil {
+		return false, err
+	}
+	defer windows.CloseHandle(handle)
+	var info struct {
+		FileAttributes uint32
+		ReparseTag     uint32
+	}
+	if err := windows.GetFileInformationByHandleEx(handle, windows.FileAttributeTagInfo,
+		(*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
+		return false, err
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+		return false, fmt.Errorf("reparse point changed while checking %s", path)
+	}
+	return info.ReparseTag&reparseTagNameSurrogate != 0, nil
+}
+
+func rejectReparseChain(path string, reject func(string) (bool, error)) error {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return err
@@ -114,7 +146,13 @@ func RejectReparseChain(path string) error {
 			return err
 		}
 		if attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-			return fmt.Errorf("reparse point in path: %s", chain[i])
+			blocked, err := reject(chain[i])
+			if err != nil {
+				return fmt.Errorf("read reparse tag at %s: %w", chain[i], err)
+			}
+			if blocked {
+				return fmt.Errorf("reparse point in path: %s", chain[i])
+			}
 		}
 	}
 	return nil

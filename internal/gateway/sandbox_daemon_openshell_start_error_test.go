@@ -47,7 +47,7 @@ func TestAccountOpenShellStartFailureIsWordedForThePerson(t *testing.T) {
 				return 0
 			}
 			return 5002
-		}, sandboxAccountBusyMessage},
+		}, SandboxPortBusyReason},
 		{"nothing holds the port", func(int) int { return 0 }, "your OpenShell gateway could not be started; "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

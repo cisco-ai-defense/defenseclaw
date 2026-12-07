@@ -118,6 +118,23 @@ const UnixAgentUnversionedReasonPrefix = "installed, but its version could not b
 // reason the Linux and macOS enumerator writes for such an agent.
 const UnixAgentUnversionedContractSuffix = "; its managed hook contract cannot be verified"
 
+// unixUnversionedProbePath removes only a bounded diagnostic emitted by the
+// version probe. Callers still validate the resulting CLI path and reject
+// untrusted or unrelated notes before using it as identity evidence.
+func unixUnversionedProbePath(value string) (string, bool) {
+	for _, failure := range [...]string{
+		"version command timed out",
+		"version command returned no usable version",
+		"version command failed after retries",
+		"probe cancelled",
+	} {
+		if path, ok := strings.CutSuffix(value, " (version probe: "+failure+")"); ok {
+			return path, true
+		}
+	}
+	return value, !strings.Contains(value, " (version probe: ")
+}
+
 const (
 	// UnprotectedCodeHookContractUnverified: the agent's version has no
 	// verified DefenseClaw hook contract.
@@ -313,6 +330,11 @@ const UnprotectedUnknownAccount = "(unknown account)"
 
 // UnprotectedCodeForReason classifies an admission reason.
 func UnprotectedCodeForReason(reason string) string {
+	// An incomplete WinGet listing has not found an installed agent. Keep it
+	// a scan gap so a refusal policy does not mistake it for a known install.
+	if strings.Contains(reason, "this account was not fully scanned for a per-user WinGet ") {
+		return UnprotectedCodeInstallScanIncomplete
+	}
 	if strings.Contains(reason, "kiro-cli ") && strings.Contains(reason, "is below "+connector.KiroCLIHookFloor) {
 		return UnprotectedCodeKiroCLIBelowHookFloor
 	}

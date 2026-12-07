@@ -67,6 +67,10 @@ type profileSubject struct {
 	AccountDomain string
 	// Groups are verified directory group names and SIDs.
 	Groups []string
+	// literalGroupSIDs marks groups bound to a verified Substrate actor's
+	// person registration. Its exact SID strings are group identities even
+	// when the OIDC person ID is not a Windows account SID.
+	literalGroupSIDs bool
 	// GroupsUnknown means the Windows enumerator has no current desktop
 	// token for group matching; other verified identity fields remain usable.
 	GroupsUnknown bool
@@ -727,10 +731,12 @@ func profileRequestSubject(ctx context.Context) (*profileSubject, string) {
 	if isSubstrateActorRequest(ctx) {
 		if s, ok := verifiedSubjectFromContext(ctx); ok && isSubstrateSubjectSource(s.Source) {
 			subject := profileSubjectFromVerified(s, identityLookupBlocking.Load())
+			subject.literalGroupSIDs = true
 			subject.substrateWorkload = substrateWorkloadSubject(ctx)
 			return &subject, profileSubjectVerified
 		}
 		if subject, ok := substrateProfileSubject(ctx); ok {
+			subject.literalGroupSIDs = true
 			subject.substrateWorkload = substrateWorkloadSubject(ctx)
 			return &subject, profileSubjectVerified
 		}
@@ -1342,9 +1348,10 @@ func subjectInDomain(subject *profileSubject, domain string) bool {
 }
 
 // subjectGroups answers whether one of a subject's groups is the group an
-// assignment names, compared without regard to case. Windows subjects carry
-// each group as its SID and DOMAIN\name, so a bare group name in an
-// assignment also matches the name part of a DOMAIN\name group.
+// assignment names, compared without regard to case. On Unix a bare group
+// name also matches a qualified group only in the subject's verified own
+// domain. Standalone Windows resolves assignment names to SIDs and compares
+// token SIDs.
 //
 // A qualified name is one group identity on every OS: name@domain and
 // DOMAIN\name name the same group when their domains are the same domain,
@@ -1366,12 +1373,19 @@ type subjectGroups struct {
 	// writes its SID: the name matches the SID of the group and nothing
 	// else (GAP-0860).
 	sids *profileGroupSIDs
+	// accountSID is the verified Windows account SID. A bare group name may
+	// select only a group in this account's own SID domain.
+	accountSID string
+	// literalGroupSIDs permits exact SID group strings from a verified
+	// Substrate actor registration, without creating a bare-name alias.
+	literalGroupSIDs bool
 	// domains is the subject's own verified domain, for qualified names.
 	domains groupDomains
-	// exact holds every group, tails the name part after the last
-	// backslash of those that have one, qualified the domain key and name
-	// of each qualified group (groupQualifiedKey), all folded.
-	exact, tails, qualified map[string]struct{}
+	// exact holds the groups as listed. qualified holds domain and group
+	// keys; the subject's own domain uses one key for both qualified
+	// spellings and for the bare alias.
+	exact     map[string]struct{}
+	qualified map[groupQualifiedKey]struct{}
 }
 
 func (g *subjectGroups) has(want string) bool {
@@ -1384,8 +1398,17 @@ func (g *subjectGroups) has(want string) bool {
 	}
 	if g.sids != nil {
 		if profileGroupNeedsSID(want) {
+			if profileGroupBareName(want) && g.accountSID == "" {
+				// A verified directory record can carry qualified group names
+				// without an account SID. Only its own verified domain counts.
+				_, own := g.qualified[groupQualifiedKey{name: foldKey(want), own: true}]
+				return own
+			}
 			sid, ok := g.sids.sid(want)
 			if !ok {
+				return false
+			}
+			if profileGroupBareName(want) && !sameWindowsSIDDomain(g.accountSID, sid) {
 				return false
 			}
 			_, ok = g.exact[foldKey(sid)]
@@ -1396,6 +1419,23 @@ func (g *subjectGroups) has(want string) bool {
 		return ok
 	}
 	key := foldKey(want)
+	// A verified Windows subject or a Substrate actor with registered group
+	// SIDs can reach a gateway on another OS. A local Unix group whose name
+	// looks like a SID never becomes a SID identity.
+	if !profileGroupNeedsSID(want) {
+		if useridentity.KindForID(g.accountSID) != useridentity.KindWindowsSID && !g.literalGroupSIDs {
+			return false
+		}
+		_, ok := g.exact[key]
+		return ok
+	}
+	if useridentity.KindForID(g.accountSID) == useridentity.KindWindowsSID && profileGroupBareName(want) {
+		// A gateway on another OS cannot resolve this Windows group name
+		// to a SID. Its verified own-domain spelling still proves the name;
+		// a bare or trusted-domain group does not.
+		_, ok := g.qualified[groupQualifiedKey{name: key, own: true}]
+		return ok
+	}
 	if _, ok := g.exact[key]; ok {
 		return true
 	}
@@ -1405,8 +1445,26 @@ func (g *subjectGroups) has(want string) bool {
 	} else if form == groupNameOpaque {
 		return false
 	}
-	_, ok := g.tails[key]
+	_, ok := g.qualified[groupQualifiedKey{name: key, own: true}]
 	return ok
+}
+
+// sameWindowsSIDDomain compares the three domain subauthorities of two
+// account/group SIDs. Other SID kinds have no proven shared account domain.
+func sameWindowsSIDDomain(account, group string) bool {
+	domain := func(sid string) string {
+		sid = strings.ToUpper(strings.TrimSpace(sid))
+		if !strings.HasPrefix(sid, "S-1-5-21-") || !validSIDString(sid) {
+			return ""
+		}
+		cut := strings.LastIndexByte(sid, '-')
+		if cut < 0 || strings.Count(sid[:cut], "-") != 6 {
+			return ""
+		}
+		return sid[:cut]
+	}
+	own := domain(account)
+	return own != "" && own == domain(group)
 }
 
 func (g *subjectGroups) build() {
@@ -1417,21 +1475,35 @@ func (g *subjectGroups) build() {
 		if group == "" {
 			continue
 		}
-		g.exact[foldKey(group)] = struct{}{}
-		// Only a DOMAIN\name group gives a bare name its name part; a name
-		// splitGroupName does not read as qualified (X\CORP\name) is matched
-		// by itself alone.
-		if domain, name, form := splitGroupName(group); form == groupNameQualified {
-			if strings.Contains(group, `\`) {
-				if g.tails == nil {
-					g.tails = map[string]struct{}{}
-				}
-				g.tails[foldKey(name)] = struct{}{}
+		key := foldKey(group)
+		g.exact[key] = struct{}{}
+		// Only a group in the subject's verified domain gives a bare name
+		// its name part. A trusted domain must not select an assignment
+		// written for the subject's own domain. An opaque name such as
+		// X\CORP\name is matched by itself alone.
+		if domain, _, form := splitGroupName(group); form == groupNameQualified {
+			ownDomain := g.domains.names(domain)
+			// The full spelling was already normalized and folded for exact.
+			// Reuse its two parts instead of folding each part again for
+			// every group on a hook request.
+			var foldedDomain, nameKey string
+			if strings.Contains(group, "@") {
+				nameKey, foldedDomain, _ = strings.Cut(key, "@")
+			} else {
+				foldedDomain, nameKey, _ = strings.Cut(key, `\`)
+			}
+			foldedDomain, nameKey = strings.TrimSpace(foldedDomain), strings.TrimSpace(nameKey)
+			if len(foldedDomain) > 1 {
+				foldedDomain = strings.TrimSuffix(foldedDomain, ".")
 			}
 			if g.qualified == nil {
-				g.qualified = map[string]struct{}{}
+				g.qualified = map[groupQualifiedKey]struct{}{}
 			}
-			g.qualified[g.domains.qualifiedKey(domain, name)] = struct{}{}
+			groupKey := groupQualifiedKey{domain: foldedDomain, name: nameKey, own: ownDomain}
+			if ownDomain {
+				groupKey.domain = ""
+			}
+			g.qualified[groupKey] = struct{}{}
 		}
 	}
 }
@@ -2073,7 +2145,7 @@ func (a *APIServer) serveGuardrailProfileResolve(w http.ResponseWriter, r *http.
 	}
 	out["subject_source"] = decision.SubjectSource
 	out["assignment"] = decision.Assignment
-	warnings := profileExplainWarnings(set, decision, subject)
+	warnings := profileExplainWarnings(set, decision, subject, own || query.Get("fresh_groups") == "1")
 	if len(decision.Unproven) > 0 {
 		out["unproven_facts"] = decision.Unproven
 	}
@@ -2206,7 +2278,7 @@ func (a *APIServer) handleOwnProfileExplain(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	own := url.Values{"user": {self}}
-	for _, key := range []string{"connector", "agent"} {
+	for _, key := range []string{"connector", "agent", "fresh_groups"} {
 		if value := strings.TrimSpace(query.Get(key)); value != "" {
 			own.Set(key, value)
 		}

@@ -158,11 +158,18 @@ commands change in these ways. Everything else on this page works as written.
   OpenShell version and driver, and whether a daemon restart is pending. The
   doctor's organization row reads the daemon's answer instead of the
   configuration.
-- **What you are told stays yours.** When another account holds the sandbox
-  ports, the commands say sandboxes aren't available for your account right now
-  and name no one. A configuration error says only that your organization's
-  policy can't be loaded. Policy refusals give the request-access contact
-  your profile sets.
+- **What you are told stays yours.** When DefenseClaw can confirm another
+  account holds the sandbox slot, the commands
+  name that account and ask it to stop its sandboxes or use another host.
+  If a listener belongs to another account but DefenseClaw cannot confirm it
+  is a sandbox gateway, sandbox commands ask that account to free the port.
+  If the listener's owner is unknown, they ask an administrator to identify
+  and free the port. Neither message names an unverified account.
+  If an agent must use a sandbox, trying to run it directly asks you to stop
+  your other gateway or ask an administrator to check the listener.
+  A configuration error says
+  only that your organization's policy can't be loaded. Policy refusals give
+  the request-access contact your profile sets.
 
 ```text
 Policy   contractors: Contractors. Coding agents only in a sandbox. Details: defenseclaw sandbox policy explain
@@ -1577,7 +1584,7 @@ sandbox. Choose one mode to bring the work back:
 
 - `--apply`: a 3-way merge into your working tree. When it cannot merge in
   place (a conflict, or git older than 2.38), it leaves your working tree
-  alone and exits `4`: the changes go to `<name>.patch` in your folder and,
+  alone and exits `4`: the changes go to a private patch in the project's `.git/defenseclaw` folder (or DefenseClaw's state folder outside git) and,
   in a git project, to branch `dc/<name>`.
 - `--branch` (branch `dc/<name>`) or `--branch-name NAME`. A folder that is
   not a git repository has no branch mode. The branch starts at the commit

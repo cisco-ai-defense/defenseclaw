@@ -46,7 +46,7 @@ var sandboxManagedMetricReasons = map[string]bool{
 	"required_for": true, "os_unsupported": true, "sandboxes_off": true, "root_account": true,
 	"account_unverified": true, "no_docker": true, "no_docker_access": true, "no_docker_group": true,
 	"driver_unsupported": true, "prerequisite_missing": true, "no_kvm": true, "no_kvm_access": true,
-	"no_kvm_group": true, "account_busy": true, "floor_denied": true,
+	"no_kvm_group": true, "account_busy": true, "sandbox_port_busy": true, "floor_denied": true,
 	"egress_proxy": true, "egress_proposal": true, "approved_rule_removed": true,
 }
 

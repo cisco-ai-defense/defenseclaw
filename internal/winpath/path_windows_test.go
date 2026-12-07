@@ -183,6 +183,69 @@ func TestRejectReparseChainChecksRootDownAndStopsAtFirstBarrier(t *testing.T) {
 	}
 }
 
+func TestRejectNameSurrogateChainKeepsBenignReparsePoints(t *testing.T) {
+	root := t.TempDir()
+	placeholder := filepath.Join(root, "placeholder")
+	leaf := filepath.Join(placeholder, "child")
+	oldAttributes := windowsPathAttributes
+	oldSurrogate := windowsPathNameSurrogate
+	t.Cleanup(func() {
+		windowsPathAttributes = oldAttributes
+		windowsPathNameSurrogate = oldSurrogate
+	})
+	windowsPathAttributes = func(path string) (uint32, error) {
+		if path == placeholder {
+			return windows.FILE_ATTRIBUTE_REPARSE_POINT, nil
+		}
+		return 0, nil
+	}
+	for _, tc := range []struct {
+		name      string
+		surrogate bool
+		readErr   error
+		wantErr   bool
+	}{
+		{name: "cloud placeholder"},
+		{name: "junction", surrogate: true, wantErr: true},
+		{name: "unreadable tag", readErr: windows.ERROR_ACCESS_DENIED, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			windowsPathNameSurrogate = func(path string) (bool, error) {
+				if path != placeholder {
+					t.Fatalf("tag read at %q, want %q", path, placeholder)
+				}
+				return tc.surrogate, tc.readErr
+			}
+			err := RejectNameSurrogateChain(leaf)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("name surrogate result = %v, want error %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestWindowsPathNameSurrogateReadsJunctionTag(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(base, "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "junction")
+	if output, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Fatalf("create junction: %v: %s", err, output)
+	}
+	blocked, err := windowsPathNameSurrogate(link)
+	if err != nil || !blocked {
+		t.Fatalf("junction tag: blocked=%v error=%v", blocked, err)
+	}
+	if err := RejectNameSurrogateChain(filepath.Join(link, "missing")); err == nil {
+		t.Fatal("junction ancestor was accepted")
+	}
+	if blocked, err := windowsPathNameSurrogate(target); err == nil || blocked {
+		t.Fatalf("ordinary directory tag: blocked=%v error=%v", blocked, err)
+	}
+}
+
 func TestRejectReparseChainRejectsSymlinkPaths(t *testing.T) {
 	t.Run("leaf file", func(t *testing.T) {
 		root := t.TempDir()

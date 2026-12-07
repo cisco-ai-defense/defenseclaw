@@ -73,6 +73,9 @@ import (
 // APIServer exposes a local REST API for CLI and plugin communication
 // with the running sidecar.
 type APIServer struct {
+	// requireSandboxAlerts keeps the first unavailable-alert notice and row
+	// for each caller, connector and session. It is empty while unused.
+	requireSandboxAlerts requireSandboxAlertSessions
 	// alignment is the per-session context of the alignment check
 	// (alignment.go); empty while the lane is off.
 	alignment alignmentStore

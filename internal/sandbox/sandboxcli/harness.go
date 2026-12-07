@@ -17,6 +17,7 @@
 package sandboxcli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -311,17 +312,59 @@ const insideLoginCaveat = "a login inside the sandbox stores a real token the ag
 // run that created it shared (run, its record), else the provider profile
 // it was created with, named by the variable a run shares for it, whose
 // placeholder resolves only at the profile's hosts.
-func (a *App) sandboxLLM(spec *harness.Spec, sb *sandboxapi.Sandbox, run *runLaunch) llmChoice {
+func (a *App) sandboxLLM(spec *harness.Spec, sb *sandboxapi.Sandbox, run *runLaunch, managed *sandboxapi.ManagedStatus, managedKnown bool) llmChoice {
 	id := sb.Launch.CredentialProfile
+	if id == "" && run != nil && run.ModelNote != "" && !strings.HasPrefix(run.ModelNote, "no model credential found (") {
+		return llmChoice{Note: run.ModelNote}
+	}
+	if id == "" {
+		candidates := a.llmCandidates(spec)
+		keyPresent := slices.ContainsFunc(candidates, func(c llmCandidate) bool { return c.value() != "" })
+		var allowed []string
+		if keyPresent && !managedKnown {
+			return llmChoice{Note: "this sandbox was created without a model credential; check sandbox status before deleting and recreating it"}
+		}
+		if keyPresent && managed != nil {
+			if a.ManagedAccountPolicy == nil {
+				return llmChoice{Note: "this sandbox was created without a model credential; check your sandbox policy before deleting and recreating it"}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			policy, err := a.ManagedAccountPolicy(ctx, spec.Name)
+			cancel()
+			if err != nil || policy == nil {
+				return llmChoice{Note: "this sandbox was created without a model credential; check your sandbox policy before deleting and recreating it"}
+			}
+			if !policy.Allowed {
+				return llmChoice{Note: "this sandbox was created without a model credential; your sandbox policy does not allow a new run"}
+			}
+			allowed = policy.AllowedCredentials
+		}
+		for _, c := range candidates {
+			if c.value() != "" {
+				if len(allowed) != 0 && !slices.ContainsFunc(allowed, func(name string) bool { return strings.EqualFold(name, c.llm) }) {
+					continue
+				}
+				note := "this sandbox was created without a model credential; delete it and run again with the key set"
+				if sb.WorkdirMode == "copy" {
+					note = "this sandbox was created without a model credential; save any work with " + CommandName + " pull " + sb.Name + " --branch or --patch-out FILE, then delete it and run again with the key set"
+				}
+				return llmChoice{Note: note}
+			}
+		}
+		if keyPresent && len(allowed) != 0 {
+			return llmChoice{Note: "this sandbox was created without a model credential; the available key is not allowed by your sandbox policy"}
+		}
+	}
 	if run != nil {
 		switch {
 		case run.ModelSource != "" && id != "":
 			return llmChoice{Credential: &sandboxapi.LLMCredential{Profile: id}, Source: run.ModelSource, Hosts: run.ModelHosts}
-		case run.ModelNote != "" && id == "":
-			return llmChoice{Note: run.ModelNote}
 		}
 	}
 	if id == "" {
+		if run != nil {
+			return llmChoice{Note: run.ModelNote}
+		}
 		return llmChoice{}
 	}
 	cp, err := spec.CredentialProfile(id, sb.Launch.BedrockRegion)
