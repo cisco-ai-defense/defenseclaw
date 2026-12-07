@@ -28,6 +28,14 @@ Files:
   cells the head lost. The expected action of each tier is inferred from the gap text and the plain control (`basis:inferred`): a MISS on the
   control itself is an expectation to check, a BELOW_CONTROL cell is a real class difference.
 
+- `cover112.cases.expected.json` records the complete matrix from the reviewed reference. Each results file must
+  cover every required cell. For a cases file, the grader looks for a sibling with `.expected.json` in place
+  of `.jsonl`. The same matrix can cover a selected subset of case IDs.
+- For a new corpus or a deliberate change in route selection, record the matrix from a separately reviewed,
+  complete reference, then inspect the coverage diff.
+
+      python3 cover112_grade_v1.py --record-expected reference.rows cover112.cases.expected.json
+
 Run on a build box (umask 022, a private TMPDIR):
 
     cd internal/gateway && TMPDIR=/var/tmp/cover112-t COVER112_EFFECTS=on COVER112_OUT=$PWD/../../zz-cover112.rows \

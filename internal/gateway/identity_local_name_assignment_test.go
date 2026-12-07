@@ -90,7 +90,7 @@ func TestGAP0732LocalNameAssignmentKeepsOrdinaryPromptsOnOSS(t *testing.T) {
 func TestGAP0732UnconfirmedHolderStillRefusedWhereProofIsRequired(t *testing.T) {
 	action := config.GuardrailProfile{Mode: "action", BlockAt: "MEDIUM"}
 	sandboxed := action
-	sandboxed.Sandbox = &config.OpenShellAdminConfig{EgressBlock: []string{"blocked.example"}}
+	sandboxed.Sandbox = &config.SandboxAdminConfig{EgressBlock: []string{"blocked.example"}}
 	for _, tc := range []struct {
 		name string
 		c    g732Config

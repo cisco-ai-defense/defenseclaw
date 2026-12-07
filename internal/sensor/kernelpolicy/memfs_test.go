@@ -117,6 +117,14 @@ func (i memInfo) Sys() any           { return nil }
 
 func (m *memFS) EvalSymlinks(p string) (string, error) { return m.resolve(p, 0) }
 
+func (m *memFS) Readlink(p string) (string, error) {
+	node, ok := m.nodes[path.Clean(p)]
+	if !ok || node.link == "" {
+		return "", fs.ErrInvalid
+	}
+	return node.link, nil
+}
+
 func (m *memFS) Lstat(p string) (fs.FileInfo, error) {
 	node, ok := m.nodes[path.Clean(p)]
 	if !ok {

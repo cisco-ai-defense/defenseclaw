@@ -37,8 +37,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/inventory"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/packs"
 	"github.com/defenseclaw/defenseclaw/internal/policy"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 )
 
 // Building and publishing a Generation (generation.go). The sidecar builds
@@ -250,7 +250,7 @@ func buildGeneration(ctx context.Context, in generationInputs) (*Generation, err
 		if err != nil {
 			return nil, fmt.Errorf("generation: %w", err)
 		}
-		g.sandboxPacks, g.sandboxPackDir = loaded, cfg.OpenShell.PackDir
+		g.sandboxPacks, g.sandboxPackDir = loaded, cfg.Sandbox.PackDir
 		for ref, pack := range loaded {
 			if scope.bundleFile(pack.Source) {
 				// Attest the exact validated copy this generation publishes,
@@ -327,7 +327,7 @@ func buildGeneration(ctx context.Context, in generationInputs) (*Generation, err
 var loadSandboxGenerationPack = packs.LoadGenerationPack
 
 // loadSandboxRequiredPacks loads every custom required sandbox pack that a
-// floor of cfg names (openshell.admin, alone and with each guardrail
+// floor of cfg names (sandbox.admin, alone and with each guardrail
 // profile's sandbox section) as the sandbox routes load it. A pack that
 // does not load (malformed, a value it does not build with, missing, a
 // file standard users could change, or content other than its pin) fails
@@ -360,7 +360,7 @@ func loadSandboxRequiredPacks(cfg *config.Config, scope digestScope, offline boo
 		}
 		assetPath := ref
 		if !filepath.IsAbs(assetPath) {
-			assetPath = filepath.Join(cfg.OpenShell.PackDir, ref)
+			assetPath = filepath.Join(cfg.Sandbox.PackDir, ref)
 		}
 		if offline && !scope.bundleFile(assetPath) {
 			// A signer cannot inspect assets outside the bundle. Runtime
@@ -374,9 +374,9 @@ func loadSandboxRequiredPacks(cfg *config.Config, scope digestScope, offline boo
 				// A signer hashes staged bundle data before the installer
 				// promotes it to administrator ownership. This generation is
 				// never published; runtime still uses the trusted loader.
-				pack, err = packs.LoadRequired(subject, ref, cfg.OpenShell.PackDir, false)
+				pack, err = packs.LoadRequired(subject, ref, cfg.Sandbox.PackDir, false)
 			} else {
-				pack, err = loadSandboxGenerationPack(subject, ref, cfg.OpenShell.PackDir)
+				pack, err = loadSandboxGenerationPack(subject, ref, cfg.Sandbox.PackDir)
 			}
 			switch {
 			case err == nil:

@@ -1,4 +1,4 @@
 {
   "title": "Model routing",
-  "pages": ["semantic-routing", "routing-budgets"]
+  "pages": ["semantic-routing", "advanced-routing", "routing-budgets", "budget-store"]
 }

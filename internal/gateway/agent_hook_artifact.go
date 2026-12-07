@@ -183,9 +183,10 @@ func promotedArtifactFindings(
 		seenRules[i] = make(map[string]int)
 	}
 	// late: a script was not read, or not judged to the end, within the
-	// hook call (artifactUnreadFindings); lateEnforceable: one of them was
-	// a candidate that may block at this boundary.
-	late, lateEnforceable := false, false
+	// hook call (artifactUnreadFindings); overBound: a script was read but
+	// its analysis stopped at a bound of its own; lateEnforceable: one of
+	// them was a candidate that may block at this boundary.
+	late, overBound, lateEnforceable := false, false, false
 	for _, candidate := range candidates {
 		body, dialect, ok, unreadInTime := readPromotedArtifactBounded(
 			ctx,
@@ -232,6 +233,18 @@ func promotedArtifactFindings(
 			bodyFacts.Authoritative() &&
 			bodyFacts.EnforcementEligible() &&
 			promotedArtifactSequentialReachabilityEligible(bodyFacts)
+		if artifactFacts.Parse.Status == actionfacts.StatusLimitExceeded {
+			// The analysis of the script stopped at a bound of its own (more
+			// operands or statements than it reads): what the readers find
+			// below cannot block, so the script is judged only in part. It
+			// gets the answer of a script not judged to the end, as a script
+			// whose reading the hook budget cut short does, whatever the
+			// time the read took. Before, the same script was an allow when
+			// read fast and an alert when read slowly, a verdict that
+			// followed the load of the machine (rel-1-0-10:GAP-2457).
+			overBound = true
+			lateEnforceable = lateEnforceable || outerCandidateEnforceable
+		}
 		lists := make([][]RuleFinding, 0, len(members))
 		var observed trustedActionTelemetry
 		// The members judge one artifact within one budget, as one profile does.
@@ -347,8 +360,11 @@ func promotedArtifactFindings(
 	for _, member := range findings {
 		all = append(all, member...)
 	}
-	if late {
-		all = appendArtifactUnreadFindings(ctx, all, lateEnforceable)
+	switch {
+	case late:
+		all = appendArtifactUnreadFindings(ctx, all, lateEnforceable, artifactUnreadReason)
+	case overBound:
+		all = appendArtifactUnreadFindings(ctx, all, lateEnforceable, artifactOverBoundReason)
 	}
 	return all
 }

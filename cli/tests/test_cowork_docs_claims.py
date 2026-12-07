@@ -3,7 +3,7 @@
 
 """Pin the claims of the Claude Cowork page to the code that backs them.
 
-``docs-site/content/docs/connectors/cowork.mdx`` lists the hook events, the
+``docs-site/content/docs/connectors/cowork/index.mdx`` lists the hook events, the
 reason codes, the tool vocabulary, the ``status --json`` keys, the machine
 policy drop-in paths and the engine build. Each list is read from the page and
 compared with its source: the Go files are parsed as text, the Python module is
@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PAGE = ROOT / "docs-site/content/docs/connectors/cowork.mdx"
+PAGE = ROOT / "docs-site/content/docs/connectors/cowork/index.mdx"
 GO_CONNECTOR = ROOT / "internal/gateway/connector"
 GO_COWORK = GO_CONNECTOR / "cowork.go"
 GO_COWORK_PLUGIN = GO_CONNECTOR / "claudecode_cowork.go"
@@ -330,7 +330,7 @@ def test_the_engine_version_is_the_vocabulary_engine_version():
 # The Cowork VM sensor has its own page (owner decision 2026-11-21: document it;
 # it was undocumented before). Pin its settings table and its reason codes to
 # the schema and the host-delivery code.
-SENSOR_PAGE = ROOT / "docs-site/content/docs/connectors/cowork-vm-sensor.mdx"
+SENSOR_PAGE = ROOT / "docs-site/content/docs/connectors/cowork/vm-sensor.mdx"
 SENSOR_SCHEMA = ROOT / "schemas/config/v8/defenseclaw-config.schema.json"
 SENSOR_REASON_SOURCES = (
     ROOT / "internal/enterpriseunix/cowork.go",

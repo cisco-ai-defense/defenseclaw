@@ -181,6 +181,10 @@ STOCK_PROFILE_DIGESTS: dict[str, frozenset[str]] = {
             # 1.0.11 (r111/fix-2331, rel-1-0-10:GAP-2331): no tiers.yaml and no SEC-SECRET-ASSIGN keys block (both
             # built in), so the 1.0.10 installer accepts the seeded profile.
             "924cac9c858ded216a3ab674ca6f59dba96b06174c765db5e8f21faa503174ac",
+            # 1.0.12: the Windows technique-class and named-tool rules.
+            "c8658681b2d214235249f2448ff742ebff40b590a7ef513d33a22e7c7671ab0b",
+            # 1.0.12: the same rules with corrected public comments.
+            "e950ca569fd4894af44b876104740b2fd3d0cfa77f8162534d11681a4e830d07",
         }
     ),
     "permissive": frozenset(
@@ -298,6 +302,10 @@ STOCK_PROFILE_DIGESTS: dict[str, frozenset[str]] = {
             # 1.0.11 (r111/fix-2331, rel-1-0-10:GAP-2331): no tiers.yaml and no SEC-SECRET-ASSIGN keys block (both
             # built in), so the 1.0.10 installer accepts the seeded profile.
             "f2dfcf5863dd7bf35d4c87a048723b19d432840c75391d40e8dbd9f217b8406f",
+            # 1.0.12: the Windows technique-class and named-tool rules.
+            "d76d24935f52887f26152351588ed492724f035472d1a2a40f17067136d83f67",
+            # 1.0.12: the same rules with corrected public comments.
+            "55cc7261944ec115bc78773222313023bfad45830804153261e155b40b55a250",
         }
     ),
     "strict": frozenset(
@@ -414,6 +422,10 @@ STOCK_PROFILE_DIGESTS: dict[str, frozenset[str]] = {
             # 1.0.11 (r111/fix-2331, rel-1-0-10:GAP-2331): no tiers.yaml and no SEC-SECRET-ASSIGN keys block (both
             # built in), so the 1.0.10 installer accepts the seeded profile.
             "b999bd046c38cf122e6d1dd2f789713c4ab850d413aedd5ccdab7694c4561bfc",
+            # 1.0.12: the Windows technique-class and named-tool rules.
+            "ac4ea4c3ca630db95b43c4bfbb2cc5993e693b7156de903473da81f4f76c55d8",
+            # 1.0.12: the same rules with corrected public comments.
+            "98255794768660e9750276cfba68bf7a66990a056924e0cb5d42abccdf32f35b",
         }
     ),
 }

@@ -8,7 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxcli"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxcli"
 )
 
 const sandboxVaultLong = `The vault keeps your secrets for your sandboxes. Each secret is bound to the one host

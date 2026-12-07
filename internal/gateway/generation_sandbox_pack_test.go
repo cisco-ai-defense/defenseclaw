@@ -18,7 +18,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/packs"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 )
 
 // GAP-0229: on a managed computer a required sandbox pack that does not
@@ -36,8 +36,8 @@ func TestBuildGenerationRefusesARequiredSandboxPackThatDoesNotLoad(t *testing.T)
 		t.Fatal(err)
 	}
 	cfg := &config.Config{DeploymentMode: "managed_enterprise", Enterprise: config.EnterpriseConfig{Profile: "standalone"}}
-	cfg.OpenShell.PackDir = dir
-	cfg.OpenShell.Admin.RequiredPack = pack
+	cfg.Sandbox.PackDir = dir
+	cfg.Sandbox.Admin.RequiredPack = pack
 	if _, err := buildGeneration(context.Background(), generationInputs{cfg: cfg}); err == nil ||
 		!strings.Contains(err.Error(), "sandbox pack "+pack+" does not load") {
 		t.Fatalf("buildGeneration error = %v, want the sandbox pack refused", err)
@@ -47,8 +47,8 @@ func TestBuildGenerationRefusesARequiredSandboxPackThatDoesNotLoad(t *testing.T)
 	}
 
 	// A profile's own required pack is checked too.
-	cfg.OpenShell.Admin.RequiredPack = ""
-	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{"strict": {Sandbox: &config.OpenShellAdminConfig{RequiredPack: pack}}}
+	cfg.Sandbox.Admin.RequiredPack = ""
+	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{"strict": {Sandbox: &config.SandboxAdminConfig{RequiredPack: pack}}}
 	if _, err := buildGeneration(context.Background(), generationInputs{cfg: cfg}); err == nil || !strings.Contains(err.Error(), "does not load") {
 		t.Fatalf("buildGeneration error = %v, want the profile's sandbox pack refused", err)
 	}
@@ -82,11 +82,11 @@ func TestEffectiveDigestTracksUnpinnedSandboxPackContent(t *testing.T) {
 				}
 			}
 			cfg := &config.Config{DeploymentMode: "managed_enterprise", Enterprise: config.EnterpriseConfig{Profile: "standalone"}}
-			cfg.OpenShell.Enabled, cfg.OpenShell.PackDir = true, dir
+			cfg.Sandbox.Enabled, cfg.Sandbox.PackDir = true, dir
 			if profileOnly {
-				cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{"engineering": {Sandbox: &config.OpenShellAdminConfig{RequiredPack: pack}}}
+				cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{"engineering": {Sandbox: &config.SandboxAdminConfig{RequiredPack: pack}}}
 			} else {
-				cfg.OpenShell.Admin.RequiredPack = pack
+				cfg.Sandbox.Admin.RequiredPack = pack
 			}
 			write("alpha.example")
 			before, err := ComputeEffectivePolicy(t.Context(), cfg)
@@ -145,7 +145,7 @@ func TestSandboxPackDigestMatchesTheBundleScope(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg := &config.Config{DeploymentMode: "managed_enterprise", Enterprise: config.EnterpriseConfig{Profile: "standalone"}}
-		cfg.OpenShell.Enabled, cfg.OpenShell.PackDir, cfg.OpenShell.Admin.RequiredPack = true, dir, "corp"
+		cfg.Sandbox.Enabled, cfg.Sandbox.PackDir, cfg.Sandbox.Admin.RequiredPack = true, dir, "corp"
 		g, err := buildGeneration(t.Context(), generationInputs{cfg: cfg, bundleRoot: root, offline: offline})
 		if err != nil {
 			t.Fatal(err)
@@ -174,7 +174,7 @@ func TestOfflineSandboxPackDigestReadsSignerOwnedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{DeploymentMode: "managed_enterprise", Enterprise: config.EnterpriseConfig{Profile: "standalone"}}
-	cfg.OpenShell.Enabled, cfg.OpenShell.PackDir, cfg.OpenShell.Admin.RequiredPack = true, dir, "corp"
+	cfg.Sandbox.Enabled, cfg.Sandbox.PackDir, cfg.Sandbox.Admin.RequiredPack = true, dir, "corp"
 	signed, err := buildGeneration(t.Context(), generationInputs{cfg: cfg, bundleRoot: root, offline: true})
 	if err != nil || signed.Components["sandbox_pack:corp"] == "" {
 		t.Fatalf("signer-owned bundle pack could not be digested: %v", err)

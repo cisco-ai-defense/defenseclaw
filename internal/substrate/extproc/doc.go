@@ -40,7 +40,7 @@
 //     again; a changed registration decides the request again from the
 //     start (GAP-0234, GAP-0237);
 //  4. the egress feeds and the profile's host lists, through the OpenShell
-//     egress Decider (internal/openshell/egress), not a fork of it;
+//     egress Decider (internal/sandbox/egress), not a fork of it;
 //  5. the profile's URL and method rules;
 //  6. secret and DLP scans of the URL and headers (internal/secretshape),
 //     exact-value DLP for the profile's actor_secrets, and placeholders sent

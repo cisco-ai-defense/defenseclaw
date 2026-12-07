@@ -29,6 +29,9 @@ func (c *Config) HookModeForConnector(name string) string {
 	if c == nil {
 		return "observe"
 	}
+	if mode, ok := c.Guardrail.hermesProfileModeFor(name); ok && !c.SecureClientIntegration() {
+		return NormalizeHookMode(mode)
+	}
 	mode := strings.TrimSpace(c.ConnectorHookConfig(name).Mode)
 	if mode == "" || strings.EqualFold(mode, "inherit") {
 		mode = c.EffectiveGuardrailModeForConnector(name)

@@ -246,7 +246,7 @@ func powerShellScriptSubset(input Input, facts Facts) (Facts, bool) {
 	}
 	source := input.Command
 	if source == "" {
-		extracted := extractArgsForTool(input.Args, input.Tool)
+		extracted := extractInputArgs(input)
 		if len(extracted.issues) != 0 || extracted.status != StatusComplete || len(extracted.argv) != 0 {
 			return Facts{}, false
 		}

@@ -26,7 +26,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/packs"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 
@@ -43,7 +43,7 @@ func requiredPackAnswer(t *testing.T, dir, name string) (sandboxrelay.ResolveRes
 		t.Fatal(err)
 	}
 	cfg := config.DefaultConfig()
-	cfg.OpenShell.Admin.RequiredPack = file
+	cfg.Sandbox.Admin.RequiredPack = file
 	eff, _, err := packs.Resolve(cfg, packs.Flags{})
 	if err != nil {
 		t.Fatal(err)

@@ -1,0 +1,326 @@
+---
+title: Claude Cowork
+description: Inspect Claude Cowork prompts and tool calls with DefenseClaw through the Claude Code hooks, set up for one user or a managed computer, and see its limits.
+keywords:
+  - DefenseClaw Claude Cowork
+  - Claude Desktop Cowork
+  - setup cowork
+  - Cowork plugin hooks
+  - allowManagedHooksOnly
+  - Cowork VM
+---
+
+Claude Cowork is the agent mode of Claude Desktop. Its agent loop runs on your computer, as you, with the Claude Code engine that Claude Desktop bundles. That engine runs Claude Code hooks, so DefenseClaw inspects Cowork through the hooks of the [Claude Code connector](/docs/connectors/claudecode). Cowork is a surface of that connector, not a connector of its own.
+
+<Callout title="Preview" type="info">
+These parts of Cowork support are Preview: they are available but may change.
+
+- Cowork on Linux. Claude Desktop for Linux is a beta. The managed drop-in and per-user setup work on Linux.
+- Blocking a Cowork prompt on a policy decision.
+- The confirm (ask) card on Windows and in permission modes other than Cowork's default.
+- The `managed_hooks_only` lock for Cowork plugin hooks on Windows.
+</Callout>
+
+## Platform support
+
+- **macOS and Windows:** per-user setup and managed computers.
+- **Linux:** Preview, as above.
+
+## How Cowork runs
+
+| Question | Answer |
+| --- | --- |
+| Where the agent loop runs | On your computer, as you. Claude Desktop keeps the engine in its own data folder. Each turn is a short session: `SessionStart` to `SessionEnd`. |
+| Where hooks run | On your computer, as children of the loop. They can reach `127.0.0.1`, where the DefenseClaw gateway listens. |
+| Where the file tools run | `Read`, `Write`, `Edit`, `Glob` and `Grep` run on your computer. A hook built into Cowork keeps them to the connected folders. |
+| Where the shell runs | `mcp__workspace__bash` runs in the Cowork Linux VM, also when the computer runs Windows. Each Cowork session is its own Linux user in that VM. |
+| Where web fetch runs | `mcp__workspace__web_fetch` runs on Anthropic's side, not in the VM and not on your computer. |
+| Whether a deny holds | A `PreToolUse` deny is honored for a VM shell command and for a computer-side file write: neither runs. |
+| What the VM can reach | By default nothing on your computer: `127.0.0.1` in the VM is the VM itself. In third-party mode outbound traffic goes through Claude Desktop's own proxy on your computer, which enforces the allowed hosts (`coworkEgressAllowedHosts`). An allowed host that names your computer's address, or a service on it, is reachable from the VM. |
+| Where Cowork reads hooks | Not from `~/.claude/settings.json`. It reads Claude Code machine policy (managed settings) and the plugins of your Claude account. |
+
+## What DefenseClaw inspects and can block
+
+Cowork runs ten hook events. DefenseClaw registers all ten for the plugin route.
+
+| Event | What DefenseClaw sees | Effect |
+| --- | --- | --- |
+| `UserPromptSubmit` | The prompt | Recorded. On a managed computer a stopped gateway blocks the prompt (fail closed, `enterprise_managed_gateway_not_running`). Blocking a prompt on a policy decision is Preview |
+| `PreToolUse`, `PermissionRequest` | Each tool call with its arguments, before it runs | Can block. An administrator deny rule blocks `mcp__workspace__bash` |
+| `PostToolUse`, `PostToolUseFailure` | The tool result or the error | Recorded, with secrets redacted. The result has already reached the model, so these cannot take it back. In strict and managed strict, a tool-result injection finding on `PostToolUse` answers `decision: block` with a reason, which the model receives with the result; on the default pack, managed alerts and managed strict blocks |
+| `SubagentStart`, `SubagentStop` | Sub-agent lineage. Tool calls of a sub-agent carry an `agent_id` | Recorded |
+| `SessionStart`, `Stop`, `SessionEnd` | Session boundaries and the Cowork session id | Recorded |
+
+- **Mode.** In observe mode DefenseClaw records what it would block and lets the call run. In action mode a policy hit is blocked. The mode is the Claude Code connector's.
+- **Same analysis as Claude Code.** A Cowork shell command gets the rule packs and judge of Claude Code `Bash`, and a Cowork tool call gets the same action, severity and findings as the same call sent as `Bash` or `WebFetch`.
+- **Ask.** A confirm verdict shows Cowork's own permission card; see [Approval prompts](#approval-prompts).
+- **Outage.** The hook follows the Claude Code connector's fail mode ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)).
+
+## Approval prompts
+
+When a rule asks (a `confirm` verdict at or above the HILT minimum severity and below the block threshold, in action mode; see [Human approval](/docs/guardrail/human-approval)), Cowork shows its own approval card, for example "Claude wants to use bash", with the command and the buttons **Deny** and **Allow once**. The task waits. Allow once runs the command. Deny stops the task.
+
+The card does not show the DefenseClaw name, the rule id or the reason. It is shown in Cowork's default permission setting; Windows and other permission modes are Preview.
+
+To see why Cowork asked:
+
+- **Per-user install:** `defenseclaw alerts --connector claudecode` lists a `claudecode:PreToolUse` row with `decision=confirm`. Open that row by number for its rule and reason, as in [Check it worked](/docs/guardrail/human-approval#check-it-worked). The TUI Alerts panel and the audit log have the same row.
+- **Managed computer:** an administrator runs `sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway audit export --since 2h --connector claudecode` (macOS; see [Review activity from the CLI](/docs/enterprise/operations#review-activity-from-the-cli-linux-and-macos)). It shows a `PreToolUse` row with `confirm` for the tool, then a `PermissionRequest` row with `alert`.
+
+DefenseClaw records the verdict, not who answered the card. A `PostToolUse` row follows either answer, so it does not show whether the command ran.
+
+## Choose a route
+
+| | Per user (open source) | Managed computer (enterprise standalone) |
+| --- | --- | --- |
+| How Cowork reaches DefenseClaw | A DefenseClaw plugin that the user uploads to their Claude account | The Claude Code machine policy drop-in that DefenseClaw already writes |
+| Who sets it up | The user, with `defenseclaw setup cowork` | The administrator. There is nothing to configure for Cowork itself |
+| Mode | The Claude Code connector's mode: observe (the default on first setup) or action | The Claude Code connector's mode in the managed config |
+| Removal | The user, in Claude Desktop | The administrator, in the managed config (`guardrail.connectors.claudecode.enabled: false` removes the connector) |
+
+## Set up for one user
+
+Use this on a per-user (open-source) install that has run `defenseclaw init`, with Claude Desktop signed in to an account that has Cowork. A managed computer refuses it; see [Managed computers](#managed-computers).
+
+DefenseClaw cannot add a plugin to your Claude account. `defenseclaw setup cowork` builds the plugin, and you upload it once.
+
+<Steps>
+<Step>
+
+### Build the plugin
+
+```bash
+defenseclaw setup cowork
+```
+
+You do not need the `claude` CLI. Without it, DefenseClaw counts the newest Claude Code engine in Claude Desktop's data folder (`Claude` or `Claude-3p`) as the Claude Code installation, and `setup`, `status`, `doctor` and `agent discover` say "Claude Desktop engine". When the `claude` CLI is installed, its version is used.
+
+If the Claude Code connector is off, setup offers to set it up first, because the plugin runs that connector's hook (`--yes` answers yes). Setup writes `cowork/defenseclaw-cowork-plugin.zip` in your DefenseClaw data folder (`~/.defenseclaw`, `%USERPROFILE%\.defenseclaw` on Windows, or `DEFENSECLAW_HOME`), prints the full path and the next steps, and offers to open Claude Desktop.
+
+</Step>
+<Step>
+
+### Upload it in Claude Desktop
+
+Open **Customize > Plugins > Add > Upload plugin** and choose the zip. In the file dialog, paste the path: Cmd+Shift+G first on macOS, Ctrl+L first on Linux, or into the File name box on Windows.
+
+</Step>
+<Step>
+
+### Start a Cowork task
+
+Wait until Claude finishes checking the plugin, about 2 minutes, then start a Cowork task. Setup, still waiting, prints `Cowork is protected` with the time of the first Cowork event and the Claude Code mode. If you pressed Ctrl+C or used `--no-wait`, check with `defenseclaw status`.
+
+![PowerShell on Windows after defenseclaw setup cowork: the plugin was built, the upload steps are listed, and the last line says Cowork is protected because a Cowork session reached DefenseClaw](/images/cowork/setup-cowork-windows.png)
+
+</Step>
+</Steps>
+
+To block instead of record, turn on action mode for the Claude Code connector: `defenseclaw setup claude-code --mode action`.
+
+| Option | Effect |
+| --- | --- |
+| `--yes`, `-y`, `--non-interactive` | Answers yes to setting up the Claude Code connector. Does not open Claude and does not wait, unless you ask for it |
+| `--open-claude` / `--no-open-claude` | Opens Claude Desktop after the build. Without either, setup asks |
+| `--wait` / `--no-wait` | Waits for the first Cowork event. The default is to wait |
+| `--timeout SECONDS` | How long to wait. Default 900, from 10 to 3600 |
+
+The plugin holds `.claude-plugin/plugin.json` and `hooks/hooks.json`, plus a small guard, `hooks/defenseclaw-hook-guard.exe`, on Windows. It has no `bin/` folder, because Cowork refuses a plugin that has one. While DefenseClaw is installed, it runs the Claude Code hook that the connector installed, with the same matchers and timeouts for the ten events above. Its version is `1.0.` followed by the build time, and it rises on every run.
+
+### Check it
+
+`defenseclaw status` and `defenseclaw doctor` show a **Cowork** row. `status --json` has a `cowork` object with `protected`, `detail`, `step`, `reason_code`, `last_event_at`, `plugin_version` and `plugin_zip`. The doctor check id is `doctor.cowork`; it passes when protected and warns otherwise.
+
+![Output of defenseclaw status and defenseclaw doctor on Windows: the Cowork row of each says protected in observe mode, with the plugin version and the time of the last Cowork event](/images/cowork/status-doctor-windows.png)
+
+| Row says | Reason code | What to do |
+| --- | --- | --- |
+| protected, with the mode, plugin version and last Cowork event | none | Nothing |
+| protected, with "none since the gateway restarted": the last Cowork event came before the gateway restarted | none | Nothing. The next Cowork task updates it |
+| not protected: Claude Desktop is installed, but Cowork has no DefenseClaw plugin | `cowork_plugin_not_built` | `defenseclaw setup cowork` |
+| plugin uses an older Windows hook command | `cowork_plugin_stale` | `defenseclaw setup cowork`, then upload the new zip |
+| not protected yet: no Cowork event since the plugin was built | `cowork_no_events` | Upload the zip, wait for the check, start a Cowork task |
+| not protected: the Claude Code connector is off | `cowork_claudecode_off` | `defenseclaw setup claude-code` |
+| not protected while the sidecar is not answering | `cowork_gateway_down` | `defenseclaw-gateway start` |
+| not protected: the gateway skipped the Claude Code connector when it started | `cowork_claudecode_not_started` | `defenseclaw doctor` |
+| not confirmed: the gateway's authenticated status is unavailable | `cowork_health_unavailable` | `defenseclaw-gateway status` |
+
+The row appears only when Claude Desktop is present or a plugin was built, and never on a managed computer. "Protected" means a Cowork hook call reached this account's gateway after the current build. It is evidence that the route works; Cowork's surface marker is caller-reported (see [Limits](#limits)).
+
+### Update or rebuild
+
+Run `defenseclaw setup cowork` again after you move the data folder or reinstall DefenseClaw, then upload the new zip. The rebuild clears the earlier confirmation, so the row reads "not protected yet" until a Cowork event reaches the new build. The earlier plugin keeps working until the new one is live. If Claude then lists two DefenseClaw plugins, uninstall the older one.
+
+Do not publish this zip to your whole organization from Claude's organization settings. It holds the absolute paths of one account's DefenseClaw install. Organizations use the managed route.
+
+### Remove
+
+In Claude Desktop, open **Customize > Plugins**, then the **...** menu on DefenseClaw, and choose **Remove**. DefenseClaw cannot remove an account plugin, so remove it before you uninstall DefenseClaw.
+
+- `defenseclaw uninstall` (also with `--dry-run`) and `defenseclaw reset` print "The DefenseClaw Cowork plugin stays in your Claude account. Remove it in Claude: Customize > Plugins." whenever `setup cowork` built a plugin. That printed step is the guaranteed reminder.
+- The plugin also sends a one-time notice into the chat after an uninstall, but that is best effort: Claude Desktop shows no banner, and the model may not repeat the notice to you.
+- After a completed per-user `uninstall --all` or `reset`, the plugin lets Cowork calls continue. While DefenseClaw is installed, a missing hook still blocks the call.
+- A plugin built with DefenseClaw 1.0.8 keeps blocking Cowork calls after the data folder is removed. Remove it in Claude, or rebuild and upload it with `defenseclaw setup cowork`, before you uninstall.
+
+| Command | What it does about the plugin |
+| --- | --- |
+| `defenseclaw uninstall`, `defenseclaw uninstall --dry-run` | Prints the removal step in the plan, in the dry run and in the real run, when `setup cowork` built a plugin from this data folder |
+| `defenseclaw reset` | Deletes the data folder, the hook script and the Cowork state with it. It reads the state first and prints the same removal step when a plugin was built |
+| `defenseclaw setup remove claudecode` | Turns off the Claude Code hooks and prints that Cowork is no longer protected. It does not touch the plugin |
+
+All three leave the plugin in your Claude account. Only you can remove it.
+
+## Cowork tools
+
+DefenseClaw maps a closed list of Cowork tool names, for engines 2.1.309 and 2.1.317. A tool that is not on the list, including any other `mcp__workspace__*` tool, takes the generic MCP tool path: it is inspected and never allowed without inspection. A tool counts as Cowork's own only when the hook payload says the engine hosts its server (`source` is `sdk`). A server that a user adds under the same name keeps its MCP identity and MCP policy.
+
+| Tool | Runs | DefenseClaw treatment | Input keys |
+| --- | --- | --- | --- |
+| `Read`, `Write`, `Edit`, `Glob`, `Grep` | Your computer, connected folders | The Claude Code file rules, unchanged | As Claude Code |
+| `mcp__workspace__bash` | Cowork VM | Judged as `Bash`. The POSIX shell rules apply on every host OS, because the shell is Linux | `command` |
+| `mcp__workspace__web_fetch` | Anthropic's side | Judged as `WebFetch`: URL and egress rules | `url` |
+| `Agent` | Your computer | Sub-agent lineage through `SubagentStart` and `SubagentStop` | As Claude Code |
+| `mcp__Claude_Browser__navigate` | Claude Desktop's browser | URL facts as `WebFetch` when the input is `url` with an optional `tabId`. Any other input shape keeps the generic path | Not offered in third-party (Amazon Bedrock) mode; inspected by the generic MCP tool path if present |
+| `mcp__Claude_Browser__javascript_tool` | Browser tab | Secret rules on the script. CodeGuard JavaScript rules alert and never block | Not offered in third-party (Amazon Bedrock) mode; inspected by the generic MCP tool path if present |
+| `mcp__Claude_Browser__form_input` | Browser tab | Secret rules on the typed value, so a live token typed into a page is treated like a token in a prompt. Email and phone numbers are not checked | Not offered in third-party (Amazon Bedrock) mode; inspected by the generic MCP tool path if present |
+| Other `mcp__Claude_Browser__*` tools | Browser tab | Generic MCP path, audited with class `browser` | Not read. Not offered in third-party (Amazon Bedrock) mode |
+| `mcp__cowork__save_skill` | Claude Desktop | The skill asset policy: a denied or disabled skill name refuses the save | `name`, `description`, `content`. DefenseClaw reads `name` (or `skill_name`, `title`) |
+| `mcp__plugins__suggest_plugin_install` | Claude Desktop | The plugin asset policy | Reads `plugin_name`, `plugin_id`, `plugin` or `name`. The input shape is not confirmed: any other shape keeps the generic path |
+| `mcp__plugins__search_plugins`, `search_connectors` and other `mcp__plugins__*` tools | Claude Desktop | Class `plugin_admission`. Generic MCP path: rules, AI Defense and the judge apply. A search names no plugin, so the plugin asset policy does not apply | `keywords`, `trigger`, `userIntent` |
+| `mcp__scheduled-tasks__create_scheduled_task`, `update_scheduled_task` | Claude Desktop | Class `persistence`. Generic MCP path: rules, AI Defense and the judge apply | Not read |
+| `mcp__cowork__allow_cowork_file_delete` | Claude Desktop | Class `destructive`. Generic MCP path | Not read |
+| `mcp__cowork__request_cowork_directory` | Claude Desktop | Class `scope_change`. Generic MCP path | Not read |
+| `mcp__session_info__read_transcript`, `list_sessions` | Claude Desktop | Class `transcript_access`. Generic MCP path | Not read |
+| `mcp__mcp-registry__*` | Claude Desktop | Class `mcp_admission`. Generic MCP path | Not read |
+| Other tools of the `cowork`, `scheduled-tasks`, `session_info` and `skills` servers | Claude Desktop | Class `desktop`. Generic MCP path | Not read |
+| `mcp__<connector id>__*` | Your connectors | The existing MCP tool rules | As MCP |
+
+- When asked for a plugin, Claude calls `search_plugins` and `search_connectors`, not `suggest_plugin_install`.
+- In third-party (Amazon Bedrock) mode, Claude Desktop does not offer the `mcp__Claude_Browser__*` tools to Cowork.
+- For tools on the generic path, the audit row carries the class as `cowork_tool_class`. Nothing in this group blocks by default, because creating a scheduled task or approving a delete is ordinary Cowork work. An administrator can block any of them by name with the tool block list in the asset policy (`asset_policy.tool`).
+
+## Managed computers
+
+On a managed standalone install, DefenseClaw's Claude Code machine policy drop-in covers Cowork, because Cowork's host loop reads Claude Code machine policy. Hooks in `managed-settings.json` and in a `managed-settings.d/90-*.json` drop-in fire in Cowork turns, and a managed deny wins before plugin hooks. There is nothing to configure for Cowork itself.
+
+| OS | Drop-in |
+| --- | --- |
+| macOS | `/Library/Application Support/ClaudeCode/managed-settings.d/90-defenseclaw.json` |
+| Windows | `C:\Program Files\ClaudeCode\managed-settings.d\90-defenseclaw.json` |
+| Linux | `/etc/claude-code/managed-settings.d/90-defenseclaw.json` |
+
+`defenseclaw setup cowork` does not run on a managed computer ([Managed command availability](/docs/enterprise/managed-commands)). It exits 3, writes an audit row and changes nothing. The administrator manages the Claude Code connector as in [On a managed computer](/docs/connectors/switching-connectors#on-a-managed-computer).
+
+### Configured versus covered
+
+`status` and `verify` print a `cowork` line and a `cowork` JSON member. The member is `configured`, not `covered`, because DefenseClaw can check its own side but not what Cowork runs.
+
+![The cowork lines of defenseclaw-gateway enterprise windows verify on a managed Windows computer: cowork is configured, managed_hooks_only is preserve, the account's last Cowork call, and the Claude Desktop data folders with their engine builds](/images/cowork/managed-verify-windows.png)
+
+| Field or line | Meaning |
+| --- | --- |
+| `cowork: configured` | The Claude Code connector is enabled, its machine policy hooks are in place, and the Claude Desktop surface is not refused by `enterprise.enrollment.unverified_versions: refuse`. It says nothing about calls: the same line says how many hook calls reported themselves as Cowork since the gateway started and when the last one came, or that none has yet |
+| `cowork <account>: last Cowork event <time or never>` | The last hook call from that account that reported itself as Cowork. This is the evidence that the hook ran. Root or an administrator sees it |
+| `reason` | Why `configured` is false: `claudecode_not_enabled`, `claudecode_machine_policy_not_in_place` or `claudecode_desktop_surface_refused` |
+| `managed_hooks_only` | Whether the `allowManagedHooksOnly` lock is on |
+| `requests`, `last_event_at` | Hook calls that reported themselves as Cowork since the gateway started, machine-wide |
+| `accounts_known` | `true` when the audit store answered the per-account lookup, so the account list can be trusted. When it is `false`, the per-account last-event lines are missing, not "never" |
+| `accounts_truncated` | More than 64 accounts have Cowork rows, so the list is cut |
+| `claude_desktop` | For each included account: its Claude Desktop data folders (`1p`, `3p`), the newest engine build in each and its trust (`trusted`, `untrusted`, `unsigned`, `not_found`), with the counts of each. An account whose folders were not checked has a `reason` (on Windows, for example, no signed-in session during an MDM run). Read from disk; only root or an elevated administrator sees it |
+
+Account names stay on the computer and are not in the data that is forwarded. The TUI shows only the gateway's machine-wide Cowork count on the Claude Code connector.
+
+### allowManagedHooksOnly
+
+`enterprise.machine_policy.connectors.claudecode.managed_hooks_only` controls the `allowManagedHooksOnly` lock. It is on by default.
+
+| Value | What it does |
+| --- | --- |
+| `enforce` (default) | Writes `allowManagedHooksOnly: true` in the drop-in. Anthropic documents that Claude Code then runs only the hooks in managed settings, in Cowork as in the terminal. Hooks in Cowork plugins do not run: plugins your users upload, marketplace plugins and organization plugins. The skills, commands and MCP servers of those plugins are not affected. An organization plugin's hooks do not run; DefenseClaw's do |
+| `preserve` | Leaves the lock out. Customers' own plugin hooks run too, and a plugin hook can change a tool call's input after DefenseClaw inspected it. The [foreign-hook guard](/docs/enterprise/foreign-hook-guard) is on, and it does not read Cowork plugins. The organization plugin's hooks run, and so do DefenseClaw's |
+
+To let your users' Cowork plugin hooks run, set `preserve` for Claude Code only, then apply the config (`ensure` on Linux and macOS, Setup `/ensure` on Windows):
+
+```yaml title="config.yaml (excerpt)"
+enterprise:
+  machine_policy:
+    connectors:
+      claudecode:
+        managed_hooks_only: preserve
+```
+
+- On Windows the lock is Preview.
+- Claude Desktop installs an organization plugin by the `installationPreference` of its marketplace entry in Desktop's `allowedPluginMarketplaces` setting: `required` or `auto_install` installs it, and `available` or no value only lists it. `required` and `auto_install` need a pinned source: a full 40-character commit SHA in `ref` for a git or GitHub marketplace, or `manifestSha256` for a URL; without it Desktop shows the plugin as available. An `installationPreference` in the plugin's own `plugin.json` has no effect. A plugin that is only listed runs no hooks. Hooks of an installed organization plugin under either value are **Preview**.
+- The lock does not change Cowork's own confinement, such as its built-in folder-scoping hook.
+
+### The engine build
+
+Claude Desktop keeps the engine in the user's own data folder, under `claude-code/<version>/`, which the user can write to. Each deployment (signed in to Claude, or third-party inference) has its own data folder; [Machine policy](/docs/enterprise/machine-policy/connectors#claude-cowork) lists them per OS. DefenseClaw trusts a build by its code signature, not by its folder, and in each data folder takes the newest build that verifies.
+
+| OS | What DefenseClaw checks |
+| --- | --- |
+| macOS | A valid Developer ID signature of Anthropic (team `Q6L2SF6YDW`, identifier `com.anthropic.claude-code`), and an `Info.plist` version equal to the folder |
+| Windows | A valid Authenticode signature by `Anthropic, PBC` (or `Anthropic PBC`) on `claude.exe`, whose file version equals the folder |
+| Linux | No signature: Linux builds carry none. A build counts only when its version folder holds an executable `claude`. It is reported as unsigned, and as unidentified while it runs, so `verify` fails while Cowork or the Code tab runs |
+
+`status` and `verify` use the verified version to check coverage, as for the Claude Code CLI. Engine 2.1.309 resolves to a known contract (`claudecode-hooks-v2`), and a newer engine is followed. A build whose signature does not verify is reported as `surface_unverified`, and as `managed_launch_uninspected` while it runs.
+
+## What you see afterwards
+
+| Where | What |
+| --- | --- |
+| Audit rows and the gateway log | `surface` is `cowork`, with `cowork_session_id`, `prompt_id` and `cowork_tool_class` |
+| Connected folders | `workspace_host_paths` in the audit body, with the path redaction class: a strict redaction profile removes them and a sensitive one hashes them |
+| Hook decision telemetry | The attribute `defenseclaw.agent.surface` is `cowork`. It is absent for a terminal call |
+| Gateway health | `connectors[name=claudecode].surfaces.cowork` with `requests`, `last_activity_at` and `last_session_start_at`. It appears after the first Cowork call |
+| AI Discovery | Claude Desktop, whether Cowork is set up on the machine, the engine version, the VM bundle and its size, and the Cowork plugin names. See [AI Discovery](/docs/ai-discovery) |
+| Cowork's own window | No DefenseClaw hook warning or notice for a call that runs. A block's message shows in the model's reply and in the expanded tool call's error, and an ask shows Cowork's own card ([Approval prompts](#approval-prompts)). Check `defenseclaw status`, `defenseclaw doctor` or the TUI instead |
+
+In the example below, an administrator deny rule blocked a shell command in a Cowork task on a managed Windows computer. Cowork's window shows no notice from DefenseClaw. The block shows in the model's reply, which names the rule.
+
+![Claude Desktop in Cowork mode: the task asked for a shell command, the tool call failed, and Claude's reply says the command was blocked by an organization policy and names the DefenseClaw rule](/images/cowork/block-in-cowork-windows.png)
+
+The user's identity comes from the operating system, never from Cowork's environment. On a per-user install the TUI Overview shows the Cowork state in its Configuration panel.
+
+![The Overview tab of defenseclaw tui on macOS: the Configuration panel lists the agent claudecode and a Cowork row that says protected, with the time of the last event](/images/cowork/tui-overview-cowork-macos.png)
+
+<Video
+  src="cowork-claude-desktop"
+  aspect="16/9"
+  caption="Claude Desktop runs Cowork on a managed Mac. DefenseClaw allows a harmless command and blocks a command that matches an administrator deny rule, and each decision appears in Grafana."
+/>
+
+A managed Mac runs Claude Desktop. A harmless shell command runs. A shell command that matches an administrator deny rule is blocked before it runs, and Claude tells the user which rule blocked it.
+
+![Claude Desktop in Cowork. The user asked to run a shell command that an administrator deny rule matches. Claude answers that the organization's DefenseClaw policy blocked it and names the rule.](/images/cowork/cowork-desktop-deny-block.png)
+
+Every hook decision reaches your observability stack. In Grafana Explore on Loki, `hook_decision` events for surface `cowork` list the allowed and the blocked command, with the rule that matched.
+
+![Grafana Explore on Loki lists hook_decision events for surface cowork and the user: action allow, or action block with the rule that matched.](/images/cowork/cowork-desktop-grafana-hook-decisions.png)
+
+## VM sensor
+
+The hook route sees a tool call before it runs, not what happens inside the Cowork VM afterwards. For that, DefenseClaw ships a separate, detection-only sensor that Claude Desktop installs in the VM, on managed standalone macOS and Windows only. It is Preview, and its release packages are not signed yet, so Claude Desktop does not install them. See [Cowork VM sensor](/docs/connectors/cowork/vm-sensor).
+
+## Limits
+
+| Limit | Detail |
+| --- | --- |
+| Web fetch runs on Anthropic's side | Host egress controls on your computer do not see it. DefenseClaw sees the URL in the hook, before the call, and can block it by URL rule |
+| The VM shell goes through Claude Desktop's proxy | In third-party mode outbound traffic from the VM leaves through Claude Desktop's own proxy on your computer, which enforces the allowed hosts (`coworkEgressAllowedHosts`). DefenseClaw's host egress controls do not apply to it |
+| DefenseClaw's hook sees tool calls, not what a command did | What a shell command ran inside the VM is not visible from the hook. The [VM sensor](/docs/connectors/cowork/vm-sensor) watches the VM on managed macOS and Windows |
+| The Cowork surface is caller-reported | The hook marks a call as Cowork when `CLAUDE_CODE_IS_COWORK=1` is set and the agent is the Desktop engine. Any local process can send that marker. It is used for attribution, never for identity, so "protected" and "last Cowork event" are evidence and not proof |
+| Unconfirmed input shapes | DefenseClaw reads the input of `save_skill`, `search_plugins` and `search_connectors`. It does not read `suggest_plugin_install`, `form_input`, `javascript_tool` or `navigate` (the last three are not offered in third-party mode), or the format of `CLAUDE_CODE_WORKSPACE_HOST_PATHS`. A call with a shape DefenseClaw does not read keeps the generic MCP path |
+| Cowork plugins are not inventoried | [AI Discovery](/docs/ai-discovery) lists the names of the plugins enabled in Cowork (`cowork_plugins`, read from `local-agent-mode-sessions/<account>/<org>/rpm/manifest.json`). Those plugins are not in the Claude Code skill and plugin inventory, and the watcher and the scanners do not read them, so DefenseClaw does not scan their skills, commands or MCP servers |
+| Folders not read | Some Claude Desktop folders on Windows and Linux, such as the VM bundle and the Linux `~/.config/Claude-3p` folder, are not read yet. [AI Discovery](/docs/ai-discovery) lists them |
+| Detection gaps | No built-in rule flags JavaScript that exfiltrates data, such as `fetch(url + document.cookie)` in `javascript_tool`, or a download-and-execute instruction in a scheduled task prompt |
+| Secrets in tool results | A secret in a file Cowork reads, such as a key in a `.env` file, is detected and recorded after the read, not prevented, in action mode too. The model is told the rule, never the value. To prevent the read, block it at `PreToolUse` with a path rule: see [Secrets in tool results](/docs/connectors/claudecode#secrets-in-tool-results) |
+| Gateway outage | The hook follows the Claude Code connector's fail mode. On a managed computer that is closed by default: with the gateway service stopped, Cowork blocks the prompt with `enterprise_managed_gateway_not_running`. See [Fail modes](/docs/reference/fail-modes) |
+| Notices | Claude Desktop shows no DefenseClaw hook warning or notice for a call that runs, in its window, reply, tool details or a banner. A block's message shows in the model's reply and in the expanded tool call's error. See DefenseClaw's state with `defenseclaw status` or `defenseclaw doctor` (the gateway and the Cowork row), in the TUI, and in `~/.defenseclaw/logs/hook-failures.jsonl`. Outage behavior is in the [capability matrix](/docs/connectors/capability-matrix#gateway-outage) |
+
+## See also
+
+- [Claude Code connector](/docs/connectors/claudecode)
+- [Machine policy](/docs/enterprise/machine-policy), for the drop-in files and `managed_hooks_only`
+- [Cowork VM sensor](/docs/connectors/cowork/vm-sensor), the detection-only sensor inside the Cowork VM
+- [AI Discovery](/docs/ai-discovery)

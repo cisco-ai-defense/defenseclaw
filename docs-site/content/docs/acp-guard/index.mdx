@@ -1,0 +1,199 @@
+---
+title: ACP guard
+description: Put DefenseClaw between an ACP editor client and coding agent to inspect prompts, streaming output, permissions, filesystem, terminal, and extension methods.
+keywords:
+  - Agent Client Protocol
+  - ACP security
+  - Kiro Zed
+  - JetBrains ACP
+---
+
+The ACP guard sits between an editor that speaks the Agent Client Protocol (ACP), such as Zed, and the coding agent it runs. The editor keeps its normal agent experience. Every message between the two passes through DefenseClaw policy first.
+
+Zed with Kiro is Supported on macOS and **Preview** on Linux and Windows. JetBrains, the other agents in [Supported agents](#supported-agents) and managed enrollment are **Preview**.
+
+<AcpGuardFlow caption="The editor starts defenseclaw-acp instead of the agent, and the guard starts the agent. The guard asks the local gateway for a verdict on each message before it forwards it. An agent entry that the editor launches directly does not pass through the guard." />
+
+## How it works
+
+- `defenseclaw acp setup` adds a `DefenseClaw · <agent>` entry that starts `defenseclaw-acp`. An entry the editor already has for the agent keeps running without the guard until you adopt or delete it (`defenseclaw acp detect` lists them).
+- The guard checks prompts, agent output, permission requests, file and terminal calls, and vendor extensions ([what is guarded](/docs/acp-guard/reference#what-is-guarded)).
+- It talks only to the gateway on a loopback address. Each request is encrypted and each verdict is authenticated, so another process on the port cannot read content or fake a verdict.
+- Setup starts in observe mode: findings are recorded, not blocked. Add `--activate` for action mode, where a blocked prompt ends that turn and the editor shows the reason as an agent message.
+- Policy is set per editor and agent pair through [profiles](#configuration), so one editor can enforce on one agent and observe another.
+
+## Quick start: Kiro in Zed
+
+### Before you start
+
+- DefenseClaw is [installed](/docs/get-started/quickstart#install) and the gateway runs.
+- You use Zed. JetBrains is Preview.
+- The agent has run from a terminal once (for Kiro, `kiro-cli login`). An editor starts it with no terminal, so a first-run question would hang the thread.
+
+<Steps>
+
+<Step>
+
+### Add a guarded entry
+
+```bash
+defenseclaw-gateway start
+defenseclaw acp setup --client zed --agent kiro
+```
+
+Setup writes one `DefenseClaw · Kiro` entry, a private token file and a contract lock; a failed write rolls all three back. For JetBrains (**Preview**) use `--client jetbrains`.
+
+Zed's settings file is rewritten as plain JSON: your settings stay, but comments after the opening block and trailing commas are dropped, and keys are written in alphabetical order, so the file may look reordered.
+
+</Step>
+
+<Step>
+
+### Check the binding
+
+```bash
+defenseclaw acp status
+```
+
+A healthy binding shows the guard on, with the profile and mode it uses.
+
+</Step>
+
+<Step>
+
+### Use it in observe mode
+
+Open a Kiro thread from the `DefenseClaw · Kiro` entry in Zed. Look at the events in the TUI Audit panel or with `defenseclaw audit export`.
+
+</Step>
+
+<Step>
+
+### Turn on blocking
+
+```bash
+defenseclaw acp setup --client zed --agent kiro --activate
+```
+
+</Step>
+
+</Steps>
+
+### Check it worked
+
+```bash
+defenseclaw acp status
+```
+
+A broken binding is flagged with the fix, for example:
+
+```text
+ACP guard: off (1 binding)
+  Bindings:
+    zed/kiro             NEEDS ATTENTION  profile default (observe, inherited)
+      ! contract lock is missing or unsafe
+  Fix with: defenseclaw acp verify, then re-run defenseclaw acp setup for that pair
+```
+
+After a good setup the binding is not flagged. `defenseclaw doctor` lists the same bindings and fails on a broken one.
+
+### Undo
+
+```bash
+defenseclaw acp remove --client zed --agent kiro
+```
+
+This removes the entry and the contract lock for that pair, and the `acp.profiles` entries that `acp setup --profile` wrote once no pair uses them.
+
+## Find unguarded agents
+
+An editor may launch an agent directly. Those launches skip the guard.
+
+```bash
+defenseclaw acp detect
+```
+
+```text
+  zed - ~/.config/zed/settings.json
+  guarded    DefenseClaw · Kiro
+  !   UNGUARDED  cursor -> launched from the client's own registry; replace with a guarded cursor entry
+  foreign    Something Else (left untouched)
+```
+
+| Label | Meaning |
+| --- | --- |
+| `guarded` | Starts `defenseclaw-acp` |
+| `UNGUARDED` | A direct launch the guard can wrap, or an agent the editor starts from its own registry, which cannot be wrapped |
+| `foreign` | Not an agent DefenseClaw knows; never changed |
+
+Wrap the direct launches:
+
+```bash
+defenseclaw setup acp
+```
+
+- This points each entry at the guard, keeping its key and `env`, without adding a duplicate entry. It starts in observe mode; add `--activate` for action mode.
+- Remove a client-registry entry in the editor once the guarded entry exists, or the agent can still start without the guard.
+- If the `DefenseClaw · <Agent>` name is taken by an entry DefenseClaw did not write, setup leaves it and writes `DefenseClaw · <Agent> (2)` next to it. `acp verify` fails until you delete the old entry and run setup again.
+- **Preview.** On Windows, an entry that starts the agent through its npm `.cmd` launcher (for example `opencode.cmd`) is adopted like any other.
+
+## Several guarded agents in one editor
+
+Run setup once per agent. Each run writes its own entry and contract lock and leaves the others alone.
+
+```bash
+defenseclaw acp setup --client zed --agent kiro --profile locked --activate
+defenseclaw acp setup --client zed --agent devin --profile watch
+```
+
+Each pair has its own profile, so Kiro can enforce while Devin only observes. Without `--profile`, both use the `default` profile, and setup refuses to change that profile's mode for one pair only.
+
+## Configuration
+
+Profiles under `acp.profiles` set the mode, fail mode, allowed editors and agents, and denied methods for each editor and agent pair. A pair's profile is chosen most specific first: the binding, then the agent, then the editor, then `acp.default_profile`.
+
+Keys, an example and the contract lock: [ACP guard reference](/docs/acp-guard/reference#configuration).
+
+## Managed computers
+
+**Preview.** `defenseclaw acp setup` is for a per-user install. On an enterprise managed computer:
+
+1. An administrator enrolls each user, editor and agent with `/opt/defenseclaw/bin/defenseclaw-gateway enterprise acp enroll` (`/opt/cisco/defenseclaw/bin/defenseclaw-gateway` on macOS). Each enrollment is a unique credential for one user, editor, agent and central profile.
+2. The user runs the command the enrollment reports, `enterprise acp setup --client --agent --profile` of the same gateway. It writes the editor entry and contract lock as that user.
+
+| Administrator command | What it does |
+| --- | --- |
+| `enroll`, `verify`, `revoke` | Take `--user`, `--client`, `--agent` and `--profile` |
+| `list` | Every enrollment with its user, editor, agent, profile and whether the user ran setup (`--json` for rows) |
+
+- The administrator commands never write an editor profile.
+- `revoke` removes the credential and the user's copy of it (`token_file`), but not the editor entry or the contract lock. The editor's next start of that agent fails.
+- `defenseclaw acp remove` is a per-user command and is refused on a managed computer ([Managed command availability](/docs/enterprise/managed-commands)). The user removes two things by hand: the `DefenseClaw · <Agent>` entry from the editor's file (Zed: `~/.config/zed/settings.json`, or `$XDG_CONFIG_HOME/zed/settings.json`, `%APPDATA%\Zed\settings.json` on Windows; JetBrains: `~/.jetbrains/acp.json`), and `~/.defenseclaw/acp/<client>-<agent>.contract-lock.json`, for example `zed-kiro.contract-lock.json`.
+
+## Supported agents
+
+Only agents with their own ACP mode are guarded; other connectors are guarded through their [hooks](/docs/connectors). On a per-user install `defenseclaw acp catalog` prints the compiled catalog (protocol, clients and agents) as JSON. On a managed computer it is refused (exit 2).
+
+| Agent | Entry point | Status |
+| --- | --- | --- |
+| Kiro | `kiro-cli acp` | Works with Zed |
+| Cursor | `agent acp` | Preview |
+| OpenCode | `opencode acp` | Preview |
+| Hermes | `hermes acp` | Preview. Reports its tool calls after they ran: alerts, no refusal |
+| GitHub Copilot CLI | `copilot --acp --stdio` | Preview |
+| Devin | `devin acp` | Preview |
+
+Zed is supported. JetBrains is **Preview**. A **Preview** entry point matches the vendor's documentation.
+
+## Limits
+
+- It does not stop an agent entry the editor launches without `defenseclaw-acp`. `defenseclaw acp detect` lists those entries.
+- It can only withhold what the agent sends. An agent that runs its own tools (Hermes) has already run a step when its report arrives: the guard alerts and records that it would have blocked it. Keep the agent's connector hooks in action mode next to the guard to stop a step before it runs.
+- ACP has no result frame, so a proposed read already counts as a step of the multi-step chain rules (a download then its run, a secret read then an upload), together with the hook steps of the same session.
+- An organization-wide "only these agents" rule also needs IDE policy and operating-system application control.
+
+## Next
+
+- [ACP guard reference](/docs/acp-guard/reference): what is guarded, failures, telemetry, configuration, commands and routes
+- [Kiro connector](/docs/connectors/kiro), the separate hook path
+- [Change block and alert levels](/docs/guardrail/thresholds)

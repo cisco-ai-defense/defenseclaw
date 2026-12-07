@@ -27,6 +27,8 @@ import (
 	"testing"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 // GAP-0578: when the agent's own settings turn its hooks off or do not
@@ -182,75 +184,79 @@ func TestClaudeCodeVerifyCleanRefusesSettingsThatDoNotParse(t *testing.T) {
 	}
 }
 
-// Setup and the CLI precheck must reject the same unreadable user settings
-// before changing the connector or stopping a gateway that serves its peers.
+// The precheck refuses settings it cannot inspect and leaves readable settings
+// alone. Windows and Unix differ in which link shapes they can inspect.
 func TestCheckAgentSettingsRefusesUnreadableAndEscapingPaths(t *testing.T) {
+	const windowsLink = "symbolic link or junction"
 	for _, tc := range []struct {
-		name, connector, kind, want string
+		name, connector, kind, wantUnix, wantWindows string
 	}{
-		{"claude directory", "claudecode", "directory", "not a regular file"},
-		{"codex directory", "codex", "directory", "config.toml"},
-		{"claude outside link", "claudecode", "outside", "outside your home folder"},
-		{"claude dangling link", "claudecode", "dangling", "cannot be followed"},
-		{"claude foreign owner link", "claudecode", "foreign owner", "another account owns"},
-		{"claude parent link", "claudecode", "parent outside", "outside your home folder"},
-		{"codex outside link", "codex", "outside", "leads outside the home"},
-		{"codex dangling link", "codex", "dangling", "config.toml"},
-		{"codex parent link", "codex", "parent outside", "leads outside the home"},
+		{"claude directory", "claudecode", "directory", "not a regular file", "not a regular file"},
+		{"codex directory", "codex", "directory", "config.toml", "config.toml"},
+		{"claude outside link", "claudecode", "outside", "outside your home folder", windowsLink},
+		{"claude dangling link", "claudecode", "dangling", "cannot be followed", windowsLink},
+		{"claude foreign owner link", "claudecode", "foreign owner", "another account owns", windowsLink},
+		{"claude parent link", "claudecode", "parent outside", "outside your home folder", ""},
+		{"codex outside link", "codex", "outside", "leads outside the home", ""},
+		{"codex dangling link", "codex", "dangling", "config.toml", "config.toml"},
+		{"codex parent link", "codex", "parent outside", "leads outside the home", windowsLink},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if runtime.GOOS == "windows" && tc.kind != "directory" {
-				t.Skip("creating file links requires a Windows privilege")
-			}
 			home := t.TempDir()
 			settingsDir := filepath.Join(home, ".claude")
-			filename := "settings.json"
+			filename, body := "settings.json", []byte("{}")
 			conn := Connector(NewClaudeCodeConnector())
 			if tc.connector == "codex" {
 				settingsDir = filepath.Join(home, ".codex")
-				filename = "config.toml"
+				filename, body = "config.toml", []byte("model = \"gpt-5\"\n")
 				conn = NewCodexConnector()
 			}
-			if tc.kind == "parent outside" {
-				if err := os.Symlink(t.TempDir(), settingsDir); err != nil {
+			path := filepath.Join(settingsDir, filename)
+			var target string
+			switch tc.kind {
+			case "parent outside":
+				outside := t.TempDir()
+				target = filepath.Join(outside, filename)
+				agentSettingsLinkOrJunction(t, outside, settingsDir, outside)
+			default:
+				if err := os.Mkdir(settingsDir, 0o700); err != nil {
 					t.Fatal(err)
 				}
-			} else if err := os.Mkdir(settingsDir, 0o700); err != nil {
-				t.Fatal(err)
 			}
-			path := filepath.Join(settingsDir, filename)
+			makeFileLink := func(target string) {
+				if tc.connector == "claudecode" && runtime.GOOS == "windows" {
+					// Claude's precheck rejects either reparse type
+					// at the settings path.
+					agentSettingsLinkOrJunction(t, target, path, t.TempDir())
+					return
+				}
+				// Codex reads a file symlink differently from a directory.
+				testenv.Symlink(t, target, path)
+			}
 			switch tc.kind {
 			case "directory":
 				if err := os.Mkdir(path, 0o700); err != nil {
 					t.Fatal(err)
 				}
 			case "outside":
-				target := filepath.Join(t.TempDir(), filename)
-				body := []byte("{}")
-				if tc.connector == "codex" {
-					body = []byte("model = \"gpt-5\"\n")
+				target = filepath.Join(t.TempDir(), filename)
+			case "dangling":
+				makeFileLink(filepath.Join(home, "missing", filename))
+			case "foreign owner":
+				target = filepath.Join(home, "other-owned.json")
+				if runtime.GOOS != "windows" {
+					previous := pluginGetUID
+					pluginGetUID = func() int { return os.Getuid() + 1 }
+					t.Cleanup(func() { pluginGetUID = previous })
 				}
+			}
+			if target != "" {
 				if err := os.WriteFile(target, body, 0o600); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Symlink(target, path); err != nil {
-					t.Fatal(err)
+				if tc.kind != "parent outside" {
+					makeFileLink(target)
 				}
-			case "dangling":
-				if err := os.Symlink(filepath.Join(home, "missing", filename), path); err != nil {
-					t.Fatal(err)
-				}
-			case "foreign owner":
-				target := filepath.Join(home, "other-owned.json")
-				if err := os.WriteFile(target, []byte("{}"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Symlink(target, path); err != nil {
-					t.Fatal(err)
-				}
-				previous := pluginGetUID
-				pluginGetUID = func() int { return os.Getuid() + 1 }
-				t.Cleanup(func() { pluginGetUID = previous })
 			}
 			if tc.connector == "codex" {
 				pointCodexConfig(t, path)
@@ -260,12 +266,37 @@ func TestCheckAgentSettingsRefusesUnreadableAndEscapingPaths(t *testing.T) {
 				t.Cleanup(func() { ClaudeCodeSettingsPathOverride = previous })
 			}
 			dataDir := t.TempDir()
-			if err := WithUserHomeDir(home, func() error {
+			err := WithUserHomeDir(home, func() error {
 				return CheckAgentSettings(conn, SetupOpts{DataDir: dataDir})
-			}); !errors.Is(err, ErrAgentConfigRefusal) || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("CheckAgentSettings = %v; want refusal naming %q", err, tc.want)
+			})
+			want := tc.wantUnix
+			if runtime.GOOS == "windows" {
+				want = tc.wantWindows
+			}
+			if want == "" {
+				// The read-only precheck can inspect a valid Windows
+				// Codex file link or Claude settings under a linked parent.
+				if err != nil {
+					t.Fatalf("CheckAgentSettings = %v; want readable settings", err)
+				}
+			} else if !errors.Is(err, ErrAgentConfigRefusal) || !strings.Contains(err.Error(), want) {
+				t.Fatalf("CheckAgentSettings = %v; want refusal naming %q", err, want)
+			}
+			if target != "" {
+				got, err := os.ReadFile(target)
+				if err != nil || !bytes.Equal(got, body) {
+					t.Fatalf("precheck changed the settings target: %q, %v", got, err)
+				}
 			}
 		})
+	}
+}
+
+func agentSettingsLinkOrJunction(t *testing.T, target, link, junctionTarget string) {
+	t.Helper()
+	if !testenv.TrySymlink(t, target, link).Made {
+		testenv.Junction(t, junctionTarget, link)
+		t.Log("used a junction because the account lacks symlink privilege")
 	}
 }
 

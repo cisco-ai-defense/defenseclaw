@@ -1,6 +1,6 @@
 ---
 title: Capability matrix
-description: Per-connector breakdown of block capability, native ask events, fail-closed support, subprocess policy, OpenShell sandbox tier, and HITL behaviour. The single source of truth for "can this connector do X?"
+description: Check which connectors can block, ask natively, fail closed, apply subprocess policy, use the OpenShell sandbox tier and support human approval.
 keywords:
   - DefenseClaw capability matrix
   - DefenseClaw connector capabilities
@@ -10,7 +10,7 @@ keywords:
   - OpenShell sandbox tamper tier
 ---
 
-This page answers "can this connector do X?" for every connector. The table is checked against the connector code on every change. For what works on your operating system, see the [support matrix](/docs/support-matrix).
+This page answers "can this connector do X?" for every connector. For what works on your operating system, see the [support matrix](/docs/support-matrix).
 
 <CapabilityMatrix />
 
@@ -48,30 +48,26 @@ Claude Code, Codex, Cursor and Devin can. Kiro blocks a prompt only in Kiro IDE.
 | Block, native ask, fail-closed | `HookCapability{}` literals in `hook_only.go` and the per-connector files |
 | Hook contract versions | `cli/defenseclaw/inventory/hook_contracts.json` |
 | HITL behavior | `_hilt_support_note(<id>)` in `cmd_setup.py` |
-| OpenShell sandbox | `SandboxArtifacts()` and the `<connector>_sandbox.go` renderers; `internal/openshell/harness/` for image pins and verification |
+| OpenShell sandbox | `SandboxArtifacts()` and the `<connector>_sandbox.go` renderers; `internal/sandbox/harness/` for image pins and verification |
 
-The component renders from `docs-site/data/capability-matrix.json`. Go tests in `internal/gateway/connector` and `internal/openshell/harness` fail when its sandbox fields disagree with the code.
+The component renders from `docs-site/data/capability-matrix.json`. Go tests in `internal/gateway/connector` and `internal/sandbox/harness` fail when its sandbox fields disagree with the code.
 
 </Accordion>
 </Accordions>
 
-## Common patterns
+## Which connector fits
 
-### "I want maximum safety on a single connector"
+| You want | Connectors |
+| --- | --- |
+| The most protection on one agent: block, native ask and fail-closed, with a managed-tier sandbox | [Claude Code](/docs/connectors/claudecode). It asks inside the agent, and in a sandbox its hooks sit in a root-owned policy file. |
+| The agent's own hooks to enforce | [Claude Code](/docs/connectors/claudecode), [Codex](/docs/connectors/codex), [Cursor](/docs/connectors/cursor), [Hermes](/docs/connectors/hermes), [Devin](/docs/connectors/devin), [Copilot CLI](/docs/connectors/copilot), [Antigravity](/docs/connectors/antigravity), [OpenCode](/docs/connectors/opencode) and [Kiro](/docs/connectors/kiro). [Amp](/docs/connectors/amp) uses a policy plugin. None can block a request the agent has not yet shown to its hook or plugin. |
+| Approvals inside the agent | Claude Code (`PreToolUse`, in Manual mode only; other permission modes block), Antigravity (`PreToolUse` only), Amp (`tool.call` and model-bound `tool.result` in the active foreground thread) and OpenClaw. |
 
-Pick one with **Block**, **Native ask** and **Fail-closed** all yes, and a supported managed-tier sandbox. Of the current connectors that is [Claude Code](/docs/connectors/claudecode): it asks inside the agent, and in a sandbox its hooks sit in a root-owned policy file.
+Copilot CLI is not counted for approvals: its hook does not prove that an approval prompt is available, so DefenseClaw blocks action-mode confirmations; the separate VS Code Local harness keeps native ask. Cursor is not counted because DefenseClaw does not turn on its native ask. Every other confirm verdict takes a connector-specific fallback, and there is no TUI approval queue.
 
-### "I want my agent's own hooks to enforce"
+## OpenShell sandbox
 
-[Claude Code](/docs/connectors/claudecode), [Codex](/docs/connectors/codex), [Cursor](/docs/connectors/cursor), [Hermes](/docs/connectors/hermes), [Devin](/docs/connectors/devin), [Copilot CLI](/docs/connectors/copilot), [Antigravity](/docs/connectors/antigravity), [OpenCode](/docs/connectors/opencode) and [Kiro](/docs/connectors/kiro) enforce through the agent's own hooks. [Amp](/docs/connectors/amp) uses a policy plugin. None of them can block a request the agent has not yet shown to its hook or plugin surface.
-
-### "I want HITL approvals to surface inside the agent UI"
-
-Claude Code (`PreToolUse`, in Manual mode only; other permission modes block), Antigravity (`PreToolUse` only), Amp (`tool.call` and model-bound `tool.result` in the active foreground thread) and OpenClaw can ask inside the agent. Copilot CLI is not counted: its hook does not prove that an approval prompt is available, so DefenseClaw blocks action-mode confirmations. The separate VS Code Local harness retains native ask. Cursor is not counted: DefenseClaw does not turn on its native ask. Every other confirm verdict takes a connector-specific fallback, and there is no TUI approval queue.
-
-### "I want to run the agent in an OpenShell sandbox"
-
-`defenseclaw sandbox run <harness>` runs a coding agent in an NVIDIA OpenShell sandbox that sees only your project folder, on Linux or in a MicroVM on an Apple-silicon Mac ([how](/docs/sandboxes/macos)). DefenseClaw builds images for the harnesses below. Every other connector is pending.
+`defenseclaw sandbox run <harness>` runs a coding agent in an NVIDIA OpenShell sandbox that sees only your project folder, on Linux or in a MicroVM on an Apple-silicon Mac ([how](/docs/sandboxes/macos)). DefenseClaw builds images for the harnesses below. Every other connector is Unsupported in a sandbox. Each connector page's **In an OpenShell sandbox** section has its tier, sign-in and image.
 
 <SandboxHarnessTable />
 
@@ -79,36 +75,43 @@ Claude Code (`PreToolUse`, in Manual mode only; other permission modes block), A
 | --- | --- |
 | Managed tier | The hooks are in a root-owned policy file that user and project settings cannot switch off. |
 | User tier | The agent can edit its hook file, or code it or a repository adds runs beside the hooks. DefenseClaw reports a sandbox whose hooks go silent while the harness is active. |
-| Supported | The image passes the hook check, and the harness runs in a sandbox: a blocked command stays blocked and the egress block list holds. |
-| Not available yet | The harness needs a vendor account before its first turn, so the hook check cannot run. `sandbox run` builds the image, then refuses it. |
+| Supported | The harness runs in a sandbox: a blocked command stays blocked and the egress block list holds. |
+| Unsupported | DefenseClaw does not support the harness in a sandbox, and it may not work. Cursor Agent, Amp and Devin CLI need a vendor account before their first turn, so `sandbox run` builds the image, then refuses it. |
 | Preview | A sign-in path that is available but may change. The connector's page says which sign-ins `sandbox run` shares. |
 
-`openshell.harnesses` (Claude Code and Codex when empty) decides which images `defenseclaw sandbox setup` and a bare `defenseclaw sandbox image build` build, and which `defenseclaw sandbox doctor` checks. `sandbox setup --harness` (repeatable) replaces that list, so name every harness you want. `sandbox image build <harness>` builds what you name without changing the list, and `sandbox run` builds a missing image on first use. Every sandbox hook fails closed.
-
-### "I want fail-closed on transport failures"
-
-Every listed connector can block a gateway outage: on a per-user install in the strict policy, on a managed host by default. Copilot CLI, Antigravity and Hermes hooks block delivery failures when the effective mode is `closed`. Hermes 0.21+ blocks a `pre_tool_call` on hook spawn error or timeout when Setup has written `fail_closed: true`; it can still run after a killed hook exits non-2 with empty stdout. Earlier Hermes contracts also fail open on timeout. Other agents may still allow a call when the hook process times out or cannot start. The table marks gateway delivery behavior separately from agent-side process failure.
-
-- Fail-closed in this matrix means the running hook blocks when it cannot reach the gateway. A killed or timed-out pre-tool hook is non-blocking in Claude Code and Codex; a killed pre-tool hook can be non-blocking in Devin. Kiro CLI 2.x can run after hook timeout, and Antigravity has no documented timeout-deny setting. See the [enterprise threat model](/docs/enterprise/threat-model).
-- On a managed standalone host, hooks use the administrator's resolved fail mode, also in observe mode. The default is `closed`. If the administrator explicitly selects `open`, a gateway outage can allow the call. Oversized input, a gateway 5xx, an unusable answer and other transport errors still block. See [Fail modes](/docs/reference/fail-modes).
-- On a per-user install, hook connectors record calls that ran unchecked in `hook-failures.jsonl`, and the gateway turns those records into a `guardrail-degraded` alert when it starts again ([Reporting](/docs/reference/fail-modes)). The OpenClaw plugin places its tool-inspection outage warning in the tool result.
-- Cursor writes `failClosed: true` outside Secure Client in action and observe mode. Observe still allows ordinary calls and records `would_block` findings; the host flag covers a hook process that cannot answer.
+`sandbox.harnesses` (Claude Code and Codex when empty) decides which images `defenseclaw sandbox setup` and a bare `defenseclaw sandbox image build` build, and which `defenseclaw sandbox doctor` checks. `sandbox setup --harness` (repeatable) replaces that list, so name every harness you want. `sandbox image build <harness>` builds what you name without changing the list, and `sandbox run` builds a missing image on first use. Every sandbox hook fails closed.
 
 ## Gateway outage
 
-What each connector's hooks do with a call they can't check because the gateway is not running, is still restarting or refuses the connection before accepting the call. This table is the only place the docs give it per connector, and it is checked against the hook code on every change.
+What each connector's hooks do with a call they cannot check because the gateway is not running, is still restarting or refuses the connection before accepting the call. This table is the only place the docs give it per connector; connector pages link here.
 
 <OutageMatrix />
 
 - **Per-user** is an install without a managed deployment. An explicitly saved `guardrail.hook_fail_mode` chooses its outage mode. When that setting is absent, the connector's policy tier (rule pack) decides: the default (balanced) and permissive policies let the call run with one warning and a `hook-failures.jsonl` record, and the strict policy blocks it. Input over the 1 MiB hook cap is not an outage: in the default and permissive policies the hook sends the gateway a bounded review of it and follows the verdict, and the strict policy blocks it. Every other failure blocks in every tier ([Fail modes](/docs/reference/fail-modes#per-user-installs)).
-- **No answer** is a verified gateway that took the call and gave no decision before the hook deadline. It blocks, with one exception for per-user Claude Code and Codex: a tool call that plainly names nothing a protected file could be reached through runs with the warning wherever the per-user column lets a stopped gateway's call run (default and permissive policies, or a saved `open` mode), so a hung or frozen gateway does not stop ordinary work. A call that may reach a protected file, every other connector, the strict policy and a managed host block it. A call the hook cannot read statically blocks too, though it names nothing protected: a shell variable or `~`, a glob, a substitution, inline interpreter code, a command given as an argv list, or a `cd` before other commands, except a leading `cd DIR &&` or `cd DIR;` into a plain folder ([Fail modes](/docs/reference/fail-modes#per-user-installs) lists them). On Linux and macOS a `PermissionRequest` is read like the `PreToolUse` of the same call; on Windows it blocks, as every `cd` before other commands does. A Claude Code or Codex prompt or tool result that a frozen gateway does not answer follows the outage mode, on Windows within about 8 seconds; one a running gateway answers too late blocks. No failure blocks a stop or session-end event. `defenseclaw status` and `defenseclaw doctor` print this per connector as `no answer: ...` ([Fail modes](/docs/reference/fail-modes#per-user-installs)).
-- **Managed standalone** is an enterprise host outside Secure Client. Its fail mode is the administrator's `hook_fail_mode`: `closed`, the default, blocks the outage on every connector, and the two managed columns give `open`. A managed connector runs either through vendor [machine policy](/docs/enterprise/machine-policy) (the administrator-owned `defenseclaw-hook --enterprise-managed`) or through a hook or plugin the guardian writes into the user's home (the per-user route, for the connectors without machine policy and for one whose machine policy is off).
+- **No answer** is a verified gateway that took the call and gave no decision before the hook deadline. It blocks, with one exception for per-user Claude Code and Codex: a tool call that plainly names nothing a protected file could be reached through runs with the warning wherever the per-user column lets a stopped gateway's call run (default and permissive policies, or a saved `open` mode), so a hung or frozen gateway does not stop ordinary work.
+  - A call that may reach a protected file, every other connector, the strict policy and a managed host block it.
+  - A call the hook cannot read statically blocks too, though it names nothing protected: a shell variable or `~`, a glob, a substitution, inline interpreter code, a command given as an argv list, or a `cd` before other commands, except a leading `cd DIR &&` or `cd DIR;` into a plain folder ([Fail modes](/docs/reference/fail-modes#per-user-installs) lists them).
+  - On Linux and macOS a `PermissionRequest` is read like the `PreToolUse` of the same call; on Windows it blocks, as every `cd` before other commands does.
+  - A Claude Code or Codex prompt or tool result that a frozen gateway does not answer follows the outage mode, on Windows within about 8 seconds; one a running gateway answers too late blocks.
+  - No failure blocks a stop or session-end event. `defenseclaw status` and `defenseclaw doctor` print this per connector as `no answer: ...`.
+- **Managed standalone** is an enterprise managed host. Its fail mode is the administrator's `hook_fail_mode`: `closed`, the default, blocks the outage on every connector, and the two managed columns give `open`. A managed connector runs either through vendor [machine policy](/docs/enterprise/machine-policy) (the administrator-owned `defenseclaw-hook --enterprise-managed`) or through a hook or plugin the guardian writes into the user's home (the per-user route, for the connectors without machine policy and for one whose machine policy is off).
 - **Default foreign-hook guard**: with `foreign_hooks: remove`, the machine policy default, the [foreign-hook guard](/docs/enterprise/foreign-hook-guard) checks each call of a connector it covers against the agent session's hook record, which only the gateway holds. While the gateway cannot answer, the guard blocks that call in every fail mode, before the hook's own fail mode applies. One exception, on Linux and macOS only: when the gateway service is stopped and the gateway had allowed a call of the same agent process and session before it stopped, the guard lets the hook's own fail mode decide, so the call does what the next column says. The column gives both cases. With `foreign_hooks: report` or `allow` the guard does not ask the gateway, and the next column applies.
-- **Secure Client** hooks let an outage run in `open`, which is also their default when no fail mode is set.
 - **Claude Cowork** has no row. It is a surface of Claude Code and follows the Claude Code row. The one-time outage warning is never shown inside Cowork; the outage shows in `defenseclaw status` ([Claude Cowork](/docs/connectors/cowork#limits)).
 - **`DEFENSECLAW_STRICT_AVAILABILITY=1`** makes an outage block on a hook that reads it, whatever the fail mode.
-- **`DEFENSECLAW_FAIL_MODE`** is not read by any 1.0.4 hook: the installed mode is the fail mode ([Fail modes](/docs/reference/fail-modes)).
+- **`DEFENSECLAW_FAIL_MODE`** does not set a hook's fail mode: the installed mode is the fail mode ([Fail modes](/docs/reference/fail-modes)).
 - OpenClaw model proxy requests follow the saved per-user outage mode on a classified proxy outage: default and permissive continue to the configured provider with an agent warning, while strict and managed block. ZeptoClaw model proxy requests remain blocked. OpenClaw plugin tool inspection follows the saved mode: default and permissive allow an ordinary call with a warning, while strict and managed block it. Direct protected targets stay blocked.
 - `status --json` and `verify --json` report as `effective_hook_fail_mode` the mode a managed connector's hook works in. That is the administrator's resolved value, except on the per-user route of a standalone install, where the Amp plugin, OpenCode and Copilot CLI (on Windows the Amp and OpenCode plugins) read `closed`, as their row in the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage) shows. A connector on vendor machine policy reads the administrator's value, and the guard column still applies to it.
 
-Refusals that are not an outage block in every fail mode: an unapproved hook the [foreign-hook guard](/docs/enterprise/foreign-hook-guard) finds, an invalid managed runtime, a refused credential (outside Secure Client, where an HTTP 401 or 403 follows the effective fail mode), and, on a managed standalone host, input over the size limit and an answer DefenseClaw cannot use. See [Fail modes](/docs/reference/fail-modes).
+### When the hook process itself fails
+
+The table covers a gateway that cannot answer. A hook process that is killed, times out or cannot start is the agent's call:
+
+- Copilot CLI, Antigravity and Hermes hooks block delivery failures when the effective mode is `closed`. Hermes hooks block delivery failures; Hermes 0.21+ also blocks a `pre_tool_call` on hook spawn error or timeout when Setup has written `fail_closed: true`, but can still run after a killed hook exits non-2 with empty stdout. Earlier Hermes contracts fail open on timeout.
+- A killed or timed-out pre-tool hook is non-blocking in Claude Code and Codex; a killed pre-tool hook can be non-blocking in Devin. Kiro CLI 2.x can run after a hook timeout, and Antigravity has no documented timeout-deny setting. See the [enterprise threat model](/docs/enterprise/threat-model).
+- Cursor writes `failClosed: true` in action and observe mode. Observe still allows ordinary calls and records `would_block` findings; the host flag covers a hook process that cannot answer.
+- On a managed standalone host, hooks use the administrator's resolved fail mode, also in observe mode. The default is `closed`. If the administrator explicitly selects `open`, a gateway outage can allow the call; oversized input, a gateway 5xx, an unusable answer and other transport errors still block.
+- On a per-user install, hook connectors record calls that ran unchecked in `hook-failures.jsonl`, and the gateway turns those records into a `guardrail-degraded` alert when it starts again ([Reporting](/docs/reference/fail-modes)). The OpenClaw plugin places its tool-inspection outage warning in the tool result.
+
+### Refusals that ignore the fail mode
+
+Refusals that are not an outage block in every fail mode: an unapproved hook the [foreign-hook guard](/docs/enterprise/foreign-hook-guard) finds, an invalid managed runtime, a refused credential, and, on a managed standalone host, input over the size limit and an answer DefenseClaw cannot use. See [Fail modes](/docs/reference/fail-modes).

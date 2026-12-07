@@ -42,13 +42,14 @@ const (
 	cleanupUnreachable = 3
 )
 
-// kernelPolicyIntent reads the drop-in. A malformed value falls back to the
-// narrower default and is logged, never fatal: the gateway depends on this
+// kernelPolicyIntent reads the drop-in. A malformed value takes the narrower
+// side (a default, no opt-in control, or an unknown backend that loads no
+// kernel control) and is logged, never fatal: the gateway depends on this
 // service and must not lose hooks over a kernel-control setting.
 func kernelPolicyIntent(lookup kernelpolicy.Lookup, logger *slog.Logger) kernelpolicy.Intent {
 	intent := kernelpolicy.IntentFromLookup(lookup)
 	for _, problem := range intent.Problems {
-		logger.Warn("tetragon setting ignored; using the safe default", "problem", problem)
+		logger.Warn("kernel setting not usable; using the narrower side", "problem", problem)
 	}
 	return intent
 }
@@ -72,7 +73,7 @@ func kernelPolicyStart(ctx context.Context, logger *slog.Logger, intent kernelpo
 		ExtraPrefixes: agentPrefixes(os.LookupEnv),
 		Customer:      customer,
 	})
-	logger.Info("kernel policy controller starting", "mode", intent.Mode, "kernel_policy", kernelpolicy.Digest(),
+	logger.Info("kernel policy controller starting", "mode", intent.Mode, "kernel_policy", intent.Digest(), "opt_in_controls", intent.Controls,
 		"burn_in", intent.BurnIn.String(), "enforce_ack_set", len(intent.EnforceAcks) > 0, "approval", intent.Approval(),
 		"enforce_connectors", intent.EnforceConnectors, "machine_policy_connectors", intent.MachinePolicyConnectors,
 		"customer_events", intent.CustomerEventsSetting())

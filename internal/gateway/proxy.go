@@ -5853,6 +5853,8 @@ func (p *GuardrailProxy) toolCallAction(ctx context.Context, toolName, args stri
 			StandInCWD:      standIn,
 			ActiveHome:      hookActiveHome(ctx),
 			WindowsHookHost: windowsHookHost() && !p.toolCallSecureClient(ctx),
+			WindowsPowerShellShell: windowsHookHost() && !p.toolCallSecureClient(ctx) &&
+				windowsToolRunsPowerShell(connectorName, toolName),
 		},
 		LegacyText:         args,
 		Connector:          connectorName,

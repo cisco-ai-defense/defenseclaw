@@ -25,6 +25,23 @@ var knownWordPrograms = []string{
 	"touch", "true", "uniq", "wc",
 }
 
+// printfBindsNothing reports a printf call whose first argument is a fixed
+// format word that is no option: only printf -v NAME binds a variable of the
+// calling shell, and printf reads options only before its format, so the
+// call prints and binds nothing (rel-1-0-6:GAP-0507: f=out.txt; printf
+// 'x\n' > log.txt; cp a.txt "$f"). Its redirects are read as any
+// statement's are.
+func printfBindsNothing(call *syntax.CallExpr, home string) bool {
+	if call == nil || len(call.Args) < 2 {
+		return false
+	}
+	if program, static := literalProgramWord(call.Args[0], home); !static || program != "printf" {
+		return false
+	}
+	format, static := StaticWord(call.Args[1], home)
+	return static && !strings.HasPrefix(format, "-")
+}
+
 // mayHaveKnownCopyWord is the cheap gate of knownWordParameterUses: the
 // command names a copy program and has a parameter expansion.
 func mayHaveKnownCopyWord(command string) bool {
@@ -357,7 +374,7 @@ func knownWordParameters(command string, file *syntax.File, home string, cdOK fu
 				// parameter word (rel-1-0-6:GAP-0320, GAP-0362).
 				break
 			}
-			if !static || !slices.Contains(knownWordPrograms, programBase(program)) {
+			if !static || !slices.Contains(knownWordPrograms, programBase(program)) && !printfBindsNothing(node, home) {
 				rejected = true
 			}
 		}

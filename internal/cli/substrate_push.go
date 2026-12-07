@@ -30,7 +30,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/auth"
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/workspace"
 	"github.com/defenseclaw/defenseclaw/internal/cliusage"
-	osw "github.com/defenseclaw/defenseclaw/internal/openshell/workspace"
+	osw "github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 )
 
 // substratePushFlags are the flags of push.

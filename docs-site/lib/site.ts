@@ -3,12 +3,14 @@
 // touch a single file.
 export const site = {
   name: 'DefenseClaw',
-  tagline: 'Security governance for OpenClaw and agentic AI runtimes.',
+  // The tagline is the home page title after the name ("DefenseClaw — ...")
+  // and the fallback line on social cards; keep it under about 45 characters.
+  tagline: 'Open-source guardrails for AI coding agents',
+  // Default meta description (pages without their own) and the llms.txt
+  // summary; keep it under about 155 characters so search results show it whole.
   description:
-    'DefenseClaw is the Cisco governance layer for AI coding agents. ' +
-    'Scan skills, MCP servers, plugins, and generated code before they run. ' +
-    'Inspect the runtime events each connector sends. ' +
-    'Export durable audit evidence to SQLite, JSONL, OTLP, Splunk, and webhooks.',
+    'Open-source guardrails for AI coding agents. Block risky tool calls, scan skills and MCP servers, ' +
+    'and audit Claude Code, Codex, Cursor and more.',
   organization: {
     name: 'Cisco Systems, Inc.',
     legalName: 'Cisco Systems, Inc.',
@@ -65,8 +67,13 @@ export const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
 export const defaultKeywords = [
   'Cisco',
   'DefenseClaw',
+  'AI agent guardrails',
   'AI agent security',
+  'AI coding agent security',
   'AI coding agent guardrail',
+  'Claude Code security',
+  'MCP security scanner',
+  'prompt injection detection',
   'prompt injection',
   'OpenClaw',
   'Claude Code',

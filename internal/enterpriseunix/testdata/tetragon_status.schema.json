@@ -33,7 +33,9 @@
         "enforce_connectors": { "$ref": "#/$defs/strings" },
         "guardrail_observe": { "$ref": "#/$defs/strings" },
         "machine_policy_connectors": { "$ref": "#/$defs/strings", "description": "Command-line connectors on vendor machine policy that the sensor helper enrolls for every eligible account (they have no targets.yaml rows unless enterprise.enrollment.unenrolled_users is deny)." },
-        "dropin": { "type": "boolean", "description": "Whether 30-defenseclaw-tetragon.conf is rendered (only for a non-default block)." }
+        "dropin": { "type": "boolean", "description": "Whether 30-defenseclaw-tetragon.conf is rendered (only for a non-default block)." },
+        "config_key": { "enum": ["enterprise.kernel", "enterprise.tetragon"], "description": "The config path the block is read from: enterprise.kernel, or its old name enterprise.tetragon when only that one is written." },
+        "backend": { "enum": ["auto", "tetragon", "shirudo", "native"], "description": "enterprise.kernel.backend: the kernel backend asked for (auto when unset)." }
       }
     },
     "helper": {

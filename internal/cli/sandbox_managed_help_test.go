@@ -37,6 +37,9 @@ func TestSandboxManagedHelpIsCopyOnly(t *testing.T) {
 		{"review", "sandbox pull"},
 		{"undo", "pull --apply"},
 		{"doctor", "organization"},
+		{"backends", "Your organization sets the backend on this computer"},
+		{"run", "your organization sets it on this computer"},
+		{"doctor", "every backend your organization set up on this computer"},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
 			args := []string{"sandbox"}

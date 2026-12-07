@@ -35,7 +35,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/enterprisepolicy"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/packs"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	policyassets "github.com/defenseclaw/defenseclaw/policies"
 )
 
@@ -188,6 +188,9 @@ type lifecycle struct {
 	// in the gateway's latest /health answer, used when describe computes
 	// security_complete after reading that answer.
 	gatewayAuditFailure bool
+	// gatewayHookEvents is the gateway /health "hook_events" object, nil
+	// without a gateway answer.
+	gatewayHookEvents *enterprisestatus.HookEventHealth
 	// replacedHooksFenced is set once the run fenced the replaced
 	// release's shell hooks (fenceReplacedHooks).
 	replacedHooksFenced bool
@@ -1394,11 +1397,12 @@ func (e *Env) archivePaths(archive string, paths []string) error {
 
 // plan is the complete desired state of one apply.
 type plan struct {
-	account Account
-	channel string
-	version string
-	payload *payload
-	config  *validatedConfig
+	account       Account
+	channel       string
+	version       string
+	payload       *payload
+	config        *validatedConfig
+	shirudoStatus bool
 	// configFromInstalled is set when config came from the installed file.
 	configFromInstalled bool
 	// configWritable says how an account other than root could write the
@@ -1524,7 +1528,7 @@ func (l *lifecycle) buildPlan(ctx context.Context, record *Deployment, account A
 			env.Layout.ConfigPath, writable, env.lifecycleCommand(ActionEnsure))}
 	}
 	// The applied config, unchanged, on the release that applied it, refused
-	// because a sandbox pack it names (the required pack of openshell.admin
+	// because a sandbox pack it names (the required pack of sandbox.admin
 	// or of a profile) was edited in place into one that does not load: no
 	// config to refuse but a policy that does not build, as
 	// policyAssetsChanged reports one the gateway's policy digest refuses:
@@ -1681,6 +1685,7 @@ func (l *lifecycle) buildPlan(ctx context.Context, record *Deployment, account A
 	p.configFromInstalled = fromInstalled
 	p.configWritable = writable
 	p.config = validated
+	p.shirudoStatus = env.GOOS == "linux" && validated.Tetragon.helperMode() != "off" && env.shirudoTarget(ctx, validated.Tetragon) != nil
 
 	p.secrets, p.secretsSHA, err = env.listSecrets()
 	if err != nil {
@@ -1717,7 +1722,7 @@ func (l *lifecycle) buildPlan(ctx context.Context, record *Deployment, account A
 
 	p.render = renderInputs{
 		Account: account, Channel: p.channel, Version: p.version, InstalledAt: p.installedAt,
-		Config: validated, Secrets: p.secrets, LoadCredential: loadCredential,
+		Config: validated, ShirudoStatus: p.shirudoStatus, Secrets: p.secrets, LoadCredential: loadCredential,
 		MachinePolicy: p.machinePolicy,
 	}
 	files, err := env.renderFiles(p.render)
@@ -1728,6 +1733,9 @@ func (l *lifecycle) buildPlan(ctx context.Context, record *Deployment, account A
 	if p.channel == ChannelPackage && env.GOOS == "linux" {
 		p.packageUnits = map[string]string{}
 		for _, unit := range env.Services.Units() {
+			if unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer {
+				continue // lifecycle owns these conditional /etc units, not the package
+			}
 			path := env.Services.DefinitionPath(unit, ChannelPackage)
 			if digest, err := sha256File(env.P(path)); err == nil {
 				p.packageUnits[path] = digest
@@ -2402,6 +2410,18 @@ func (l *lifecycle) applyAdopting(ctx context.Context, record *Deployment, adopt
 		keepSensorHelperRunning(keep, units)
 	}
 	l.quiesce(ctx, units, keep)
+	if env.GOOS == "linux" && !p.shirudoStatus {
+		for _, unit := range units {
+			if unit.Name == unitShirudoTimer {
+				if unitEnabled(ctx, env.Services, unit) || exists(env.P(env.Services.DefinitionPath(unit, p.channel))) {
+					if err := env.Services.Disable(ctx, unit); err != nil {
+						return failAndRollback(codeApply, fmt.Errorf("disable %s: %w", unit.Name, err))
+					}
+				}
+				break
+			}
+		}
+	}
 	if l.interrupted() {
 		return failAndRollback(codeInterrupted, interruptedError("wrote the new files"))
 	}
@@ -2690,7 +2710,7 @@ func (l *lifecycle) quiesce(ctx context.Context, units []Unit, keep map[string]b
 	ordered := append([]Unit{}, units...)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Stage > ordered[j].Stage })
 	for _, unit := range ordered {
-		if unit.Kind == "socket" || unit.Kind == "timer" || unit.Name == l.env.SelfUnit || keep[unit.Name] {
+		if unit.Kind == "socket" || (unit.Kind == "timer" && unit.Name != unitShirudoTimer) || unit.Name == l.env.SelfUnit || keep[unit.Name] {
 			continue
 		}
 		if unit.Kind == "gateway" {
@@ -3088,6 +3108,9 @@ func (l *lifecycle) activate(ctx context.Context, units []Unit, restartSockets m
 	ordered := append([]Unit{}, units...)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Stage < ordered[j].Stage })
 	for _, unit := range ordered {
+		if (unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer) && !p.shirudoStatus {
+			continue
+		}
 		// systemd refuses to enable or start a masked unit; the error said
 		// neither "masked" nor how to undo it (GAP-0475).
 		if unitMasked(ctx, env.Services, unit) {
@@ -3097,7 +3120,18 @@ func (l *lifecycle) activate(ctx context.Context, units []Unit, restartSockets m
 			l.noteChange("unmasked %s, which was masked and could not start", unit.Name)
 		}
 	}
+	if p.shirudoStatus {
+		if err := env.Services.Start(ctx, Unit{Name: unitShirudoStatus, Kind: "oneshot"}); err != nil {
+			// This captures optional evidence for the helper. A failed first
+			// capture leaves status unknown; it must not roll back a valid
+			// install or prevent the timer from retrying the capture.
+			l.result.AddWarning("shirudo_status_unavailable", "the initial Shirudo status capture failed ("+err.Error()+"); the timer will retry and status remains unknown until a trusted snapshot is available")
+		}
+	}
 	for _, unit := range ordered {
+		if (unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer) && !p.shirudoStatus {
+			continue
+		}
 		if !unit.Activate {
 			continue
 		}
@@ -3158,7 +3192,7 @@ func (l *lifecycle) activate(ctx context.Context, units []Unit, restartSockets m
 			} else if err := env.Services.Start(ctx, unit); err != nil {
 				return &unitActivationError{unit: unit, err: fmt.Errorf("start %s: %w", unit.Name, err)}
 			}
-			if previous.Intent.Mode != "" && string(previous.Intent.Mode) != p.config.Tetragon.helperMode() {
+			if previous.Intent.DropinMode() != "" && string(previous.Intent.DropinMode()) != p.config.Tetragon.helperMode() {
 				if err := l.waitHelperMode(ctx, unit, p.config.Tetragon.helperMode(), previous); err != nil {
 					return &unitActivationError{unit: unit, err: err}
 				}

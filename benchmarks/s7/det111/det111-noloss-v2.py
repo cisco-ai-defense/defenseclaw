@@ -26,7 +26,7 @@ printed no verdict and always exited 0; v2 counts lost cells, errors and unknown
 import os
 import sys
 
-ACT = {"allow": 0, "": 0, "warn": 1, "alert": 1, "ask": 1, "confirm": 1, "block": 2, "deny": 2}
+ACT = {"allow": 0, "warn": 1, "alert": 1, "ask": 1, "confirm": 1, "block": 2, "deny": 2}
 SEV = {"": 0, "NONE": 0, "INFO": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
 
 
@@ -63,11 +63,11 @@ def read_roles(run):
 
 
 def verdict(v):
-    """(action rank, severity rank) or None for an error or an unknown action."""
+    """(action rank, severity rank) or None for an error or unknown field."""
     act, sev = (v.split(" ", 2) + ["", ""])[:2]
-    if act not in ACT:
+    if act not in ACT or sev not in SEV:
         return None
-    return (ACT[act], SEV.get(sev, 0))
+    return (ACT[act], SEV[sev])
 
 
 def benign(role):

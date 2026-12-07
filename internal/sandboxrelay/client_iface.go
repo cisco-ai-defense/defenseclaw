@@ -20,7 +20,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // RouteClass is the kind of a relayed call.

@@ -24,9 +24,9 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/posixacl"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // The install-mode verify rows. They answer one question for the
@@ -103,7 +103,7 @@ func (l *lifecycle) describeOpenShell(ctx context.Context) {
 	}
 	if !on {
 		if settings.Install == config.EnterpriseOpenShellInstallSetup && strings.TrimSpace(settings.Version) == "" {
-			r.AddWarning(codeOpenShellPrerequisite, "sandboxes remain off: enterprise.openshell.install: setup has no pin; set enterprise.openshell.version to an exact supported OpenShell release before enabling openshell.enabled")
+			r.AddWarning(codeOpenShellPrerequisite, "sandboxes remain off: enterprise.sandbox.openshell.install: setup has no pin; set enterprise.sandbox.openshell.version to an exact supported OpenShell release before enabling sandbox.enabled")
 		}
 		for _, entry := range state.sortedPending() {
 			if entry.Kind == "stop" {
@@ -119,11 +119,11 @@ func (l *lifecycle) describeOpenShell(ctx context.Context) {
 	row("openshell", fmt.Sprintf("enabled, install=%s driver=%s%s gateway=127.0.0.1:%d%s", settings.Install, settings.Driver,
 		fallbackNote(settings), settings.GatewayPort, versionNote(settings.Version)))
 	if settings.RaisedFrom != "" {
-		r.AddWarning(codeOpenShellPinRaised, fmt.Sprintf("enterprise.openshell.version pins %s below the OpenShell %s floor; the effective requirement is %s. Set the pin to %s; an account with a running sandbox keeps its current runtime until that sandbox stops",
+		r.AddWarning(codeOpenShellPinRaised, fmt.Sprintf("enterprise.sandbox.openshell.version pins %s below the OpenShell %s floor; the effective requirement is %s. Set the pin to %s; an account with a running sandbox keeps its current runtime until that sandbox stops",
 			settings.RaisedFrom, openshell.SupportedMin, settings.Version, settings.Version))
 	}
 	if settings.AllowDowngrade && settings.Install != config.EnterpriseOpenShellInstallSetup {
-		r.AddWarning(codeOpenShellDowngrade, fmt.Sprintf("enterprise.openshell.allow_downgrade applies to install: setup only and is ignored with install: %s, "+
+		r.AddWarning(codeOpenShellDowngrade, fmt.Sprintf("enterprise.sandbox.openshell.allow_downgrade applies to install: setup only and is ignored with install: %s, "+
 			"where the administrator's own OpenShell install sets the release; remove the key", settings.Install))
 	}
 	primary, fallback := env.checkOpenShellDrivers(ctx, settings)
@@ -142,7 +142,7 @@ func (l *lifecycle) describeOpenShell(ctx context.Context) {
 			// Users still get sandboxes: the docker fallback, with every
 			// profile floor unchanged.
 			r.AddWarning(codeDriverFallback, fmt.Sprintf("MicroVM sandboxes cannot run on this host (%s): %s; users get docker sandboxes instead "+
-				"(enterprise.openshell.driver_fallback: docker); for MicroVMs: %s", check.Name, check.Detail, check.Fix))
+				"(enterprise.sandbox.openshell.driver_fallback: docker); for MicroVMs: %s", check.Name, check.Detail, check.Fix))
 		default:
 			r.AddWarning(codeOpenShellPrerequisite, fmt.Sprintf("sandboxes cannot run for users on this host (%s): %s; %s", check.Name, check.Detail, check.Fix))
 		}
@@ -181,7 +181,7 @@ func (l *lifecycle) describeOpenShell(ctx context.Context) {
 		for _, line := range env.userInstalls(ctx) {
 			row("user-installed", line+" (user-installed, unmanaged)")
 		}
-		// Only enterprise.openshell.allow_downgrade lets ensure apply such
+		// Only enterprise.sandbox.openshell.allow_downgrade lets ensure apply such
 		// a pin (planOpenShell).
 		if l.osPlan != nil {
 			for _, a := range l.osPlan.downgraded {
@@ -453,9 +453,9 @@ func untrustedDetail(name string, refused []string) string {
 func (e *Env) openshellInstallFix() string {
 	if e.GOOS == "darwin" {
 		return "install OpenShell " + openshell.InstallerVersion + " root-owned: copy NVIDIA's release binaries into /usr/local/bin (and openshell-driver-vm into /usr/local/libexec/openshell) as root, " +
-			"since a Homebrew prefix belongs to the account that ran brew; or set enterprise.openshell.install: setup so users install it themselves"
+			"since a Homebrew prefix belongs to the account that ran brew; or set enterprise.sandbox.openshell.install: setup so users install it themselves"
 	}
-	return "install OpenShell " + openshell.InstallerVersion + " from NVIDIA's release packages (openshell and openshell-gateway), or set enterprise.openshell.install: setup so users install it themselves"
+	return "install OpenShell " + openshell.InstallerVersion + " from NVIDIA's release packages (openshell and openshell-gateway), or set enterprise.sandbox.openshell.install: setup so users install it themselves"
 }
 
 // installedOpenShellVersion finds the release of one part of the
@@ -500,7 +500,7 @@ func (e *Env) openshellBinaryVersion(ctx context.Context, path string) (openshel
 
 var versionRange = lazyregexp.New(`^>=([0-9]+\.[0-9]+\.[0-9]+)(?: <([0-9]+\.[0-9]+\.[0-9]+))?$`)
 
-// versionAllowed reports whether have satisfies enterprise.openshell.version:
+// versionAllowed reports whether have satisfies enterprise.sandbox.openshell.version:
 // an exact release, a ">=x <y" range, or (empty) the releases DefenseClaw
 // supports.
 func versionAllowed(spec string, have openshell.Version) (bool, string) {
@@ -535,7 +535,7 @@ func versionAllowed(spec string, have openshell.Version) (bool, string) {
 		return false, err.Error()
 	}
 	if have.Compare(want) != 0 {
-		return false, fmt.Sprintf("%s is installed, enterprise.openshell.version pins %s", have, want)
+		return false, fmt.Sprintf("%s is installed, enterprise.sandbox.openshell.version pins %s", have, want)
 	}
 	return true, ""
 }
@@ -543,16 +543,16 @@ func versionAllowed(spec string, have openshell.Version) (bool, string) {
 // checkPrerequisiteMode: the administrator installed OpenShell; the rows are
 // what the sandbox daemon of every user will insist on. Each part (CLI,
 // gateway, MicroVM driver) is the administrator's root-owned copy, its
-// release satisfies enterprise.openshell.version, and all of them are one
+// release satisfies enterprise.sandbox.openshell.version, and all of them are one
 // release: a gateway runs only the MicroVM driver of its own (GAP-0245,
 // GAP-0277).
 func (e *Env) checkPrerequisiteMode(ctx context.Context, s openshellSettings) []prereqRow {
 	var rows []prereqRow
 	installFix := e.openshellInstallFix()
-	pinFix := "install a release that satisfies enterprise.openshell.version" + versionNote(s.Version) + " (" + installFix + ")"
+	pinFix := "install a release that satisfies enterprise.sandbox.openshell.version" + versionNote(s.Version) + " (" + installFix + ")"
 	if v, err := openshell.ParseVersion(s.Version); err == nil && openshell.CheckSandboxRelease(v) != nil {
 		// No release satisfies both the pin and openshell.SupportedMin.
-		pinFix = "set enterprise.openshell.version to " + openshell.InstallerVersion + " (or a range from " + openshell.SupportedMin +
+		pinFix = "set enterprise.sandbox.openshell.version to " + openshell.InstallerVersion + " (or a range from " + openshell.SupportedMin +
 			") and install that release (" + installFix + ")"
 	}
 	var parts []string
@@ -568,7 +568,7 @@ func (e *Env) checkPrerequisiteMode(ctx context.Context, s openshellSettings) []
 			rows = append(rows, prereqRow{Name: row, Detail: name + " is not installed", Fix: fix})
 			return
 		case err != nil && s.Version != "":
-			rows = append(rows, prereqRow{Name: row, Detail: fmt.Sprintf("found %s, but its version could not be read (%v), so the pin enterprise.openshell.version %q cannot be checked", path, err, s.Version), Fix: pinFix})
+			rows = append(rows, prereqRow{Name: row, Detail: fmt.Sprintf("found %s, but its version could not be read (%v), so the pin enterprise.sandbox.openshell.version %q cannot be checked", path, err, s.Version), Fix: pinFix})
 			return
 		case err != nil:
 			// Without a pin, unverifiable is not missing: say so without
@@ -622,7 +622,7 @@ func adminVMDriverFixText(goos string) string {
 	if fix.Command != "" {
 		text += ": " + fix.Command
 	}
-	return text + "; or use enterprise.openshell.install: setup"
+	return text + "; or use enterprise.sandbox.openshell.install: setup"
 }
 
 // checkDriver checks what the compute driver needs from the host.
@@ -659,13 +659,13 @@ func (e *Env) checkSetupMode(ctx context.Context, s openshellSettings) []prereqR
 	var rows []prereqRow
 	switch {
 	case s.Version == "":
-		rows = append(rows, prereqRow{Name: "openshell pin", Detail: "setup mode needs enterprise.openshell.version to be an exact release", Fix: "set enterprise.openshell.version: " + openshell.InstallerVersion})
+		rows = append(rows, prereqRow{Name: "openshell pin", Detail: "setup mode needs enterprise.sandbox.openshell.version to be an exact release", Fix: "set enterprise.sandbox.openshell.version: " + openshell.InstallerVersion})
 	case versionRange.MatchString(s.Version) || openshell.TarballPins[s.Version] == nil:
 		rows = append(rows, prereqRow{Name: "openshell pin", Detail: fmt.Sprintf("%q is not a release this DefenseClaw build can install", s.Version),
-			Fix: "set enterprise.openshell.version to one of: " + strings.Join(openshell.PinnedTarballReleases(), ", ")})
+			Fix: "set enterprise.sandbox.openshell.version to one of: " + strings.Join(openshell.PinnedTarballReleases(), ", ")})
 	case s.RaisedFrom != "":
 		rows = append(rows, prereqRow{Name: "openshell pin", OK: true, Detail: s.Version + " from NVIDIA's release tarballs, verified against their checksums and the digests this build pins; " +
-			"enterprise.openshell.version pins " + s.RaisedFrom + ", which runs no sandbox (OpenShell " + openshell.SupportedMin +
+			"enterprise.sandbox.openshell.version pins " + s.RaisedFrom + ", which runs no sandbox (OpenShell " + openshell.SupportedMin +
 			" or later is required), so each user's OpenShell moves to " + s.Version + " once none of the user's sandboxes runs; set the pin to " + s.Version})
 	default:
 		rows = append(rows, prereqRow{Name: "openshell pin", OK: true, Detail: s.Version + " from NVIDIA's release tarballs, verified against their checksums and the digests this build pins"})
@@ -707,8 +707,8 @@ func (e *Env) CheckE2fsprogsDir(dir string) E2fsprogsCheckResult {
 		if info, err := os.Stat(e.P(openshell.PackageE2fsprogsDir)); err == nil && info.IsDir() {
 			dir = openshell.PackageE2fsprogsDir
 		} else {
-			return E2fsprogsCheckResult{Problem: "enterprise.openshell.e2fsprogs_dir is not set and the managed package has no e2fsprogs; each account needs its own ~/.local/opt/e2fsprogs build",
-				Fix: "install the managed package with e2fsprogs, or install e2fsprogs 1.43 or newer into a root-owned directory and set enterprise.openshell.e2fsprogs_dir"}
+			return E2fsprogsCheckResult{Problem: "enterprise.sandbox.openshell.e2fsprogs_dir is not set and the managed package has no e2fsprogs; each account needs its own ~/.local/opt/e2fsprogs build",
+				Fix: "install the managed package with e2fsprogs, or install e2fsprogs 1.43 or newer into a root-owned directory and set enterprise.sandbox.openshell.e2fsprogs_dir"}
 		}
 	}
 	trust := e.Trust
@@ -726,7 +726,7 @@ func (e *Env) CheckE2fsprogsDir(dir string) E2fsprogsCheckResult {
 	tools := openshell.AdminE2fsprogsToolDir(dir, func(p string) bool { return openshell.RegularFile(e.P(p)) })
 	if tools == "" {
 		return E2fsprogsCheckResult{Problem: fmt.Sprintf("%s holds no mke2fs and debugfs side by side, in it or in its sbin or bin", dir),
-			Fix: "install e2fsprogs 1.43 or newer there, or set enterprise.openshell.e2fsprogs_dir to its install prefix or to the folder that holds both mke2fs and debugfs"}
+			Fix: "install e2fsprogs 1.43 or newer there, or set enterprise.sandbox.openshell.e2fsprogs_dir to its install prefix or to the folder that holds both mke2fs and debugfs"}
 	}
 	if problem := openshell.E2fsprogsAccessProblem(tools, func(path string) (os.FileInfo, error) { return os.Stat(e.P(path)) }); problem != "" {
 		return E2fsprogsCheckResult{Problem: problem,
@@ -742,7 +742,7 @@ func (e *Env) checkKVM() prereqRow {
 	info, err := os.Stat(e.P(kvmDevice))
 	if err != nil {
 		return prereqRow{Name: "kvm", Detail: kvmDevice + " does not exist: the CPU's virtualization is off or not passed to this machine",
-			Fix: "enable hardware virtualization (nested virtualization on a cloud VM), or use enterprise.openshell.driver: docker"}
+			Fix: "enable hardware virtualization (nested virtualization on a cloud VM), or use enterprise.sandbox.openshell.driver: docker"}
 	}
 	if info.Mode().Perm()&0o006 == 0o006 {
 		return prereqRow{Name: "kvm", OK: true, Detail: kvmDevice + " is readable and writable by every user"}

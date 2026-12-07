@@ -58,6 +58,24 @@ class NoLoss(unittest.TestCase):
         rc, counts = self.check(head)
         self.assertEqual((rc, counts["attack_lower"]), (1, 1))
 
+    def test_unknown_reference_severity_and_empty_action_are_errors(self):
+        key = ("atk", "default", "hook-cc")
+        head = dict(REF)
+        head[key] = "block LOW rule.a"
+        bad_ref = dict(REF)
+        bad_ref[key] = "block HXGH rule.a"
+        rc, counts = self.check(head, ref=bad_ref)
+        self.assertEqual((rc, counts["errors"]), (1, 1))
+
+        bad_ref[key] = " HIGH rule.a"
+        rc, counts = self.check(head, ref=bad_ref)
+        self.assertEqual((rc, counts["errors"]), (1, 1))
+
+        bad_head = dict(REF)
+        bad_head[key] = "block HXGH rule.a"
+        rc, counts = self.check(bad_head)
+        self.assertEqual((rc, counts["errors"]), (1, 1))
+
     def test_benign_raise_and_new_block(self):
         head = dict(REF)
         head[("twin", "default", "hook-cc")] = "block CRITICAL rule.c"

@@ -306,7 +306,7 @@ def test_v9_names_the_replacement_of_a_removed_v8_key(removed: str, path: str, a
     assert "defenseclaw upgrade" not in message
 
 
-@pytest.mark.parametrize("version", [7, 10, "8", 8.0, True])
+@pytest.mark.parametrize("version", [7, 11, "8", 8.0, True])
 def test_exact_v8_rejects_other_version_values(version: object) -> None:
     with pytest.raises(V8ConfigError) as captured:
         load_validate_v8({"config_version": version})

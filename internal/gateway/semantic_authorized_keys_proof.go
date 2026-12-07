@@ -1943,6 +1943,13 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 				readsOnly = hookpaths.ActionMentionsNoWriteRole(input.Command, mentionCWD, facts.ActiveHome, input.DialectHint, globFacts)
 				noKnownWrite = !readsOnly && request.unknownMention != nil &&
 					hookpaths.ActionMentionsNoKnownWrite(input.Command, mentionCWD, facts.ActiveHome, input.DialectHint, globFacts)
+				if noKnownWrite && request.tierEnforces(tierGateManaged) &&
+					hookpaths.ActionPersistentExecWritesProtectedRead(input.Command, mentionCWD, facts.ActiveHome, input.DialectHint) {
+					// The last stage of a pipeline may persist an exec redirect.
+					// Its later protected reader has a known file output, so
+					// managed enforcement must not take the unknown-role alert.
+					noKnownWrite = false
+				}
 			})
 			switch {
 			case readsOnly && !request.tierEnforces(tierGateManaged) && !request.ProtectedHomeHook:

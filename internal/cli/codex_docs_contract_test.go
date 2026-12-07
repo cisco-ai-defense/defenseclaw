@@ -22,6 +22,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/enterprisepolicy"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 // The Codex page's managed section quotes the Windows header and Codex row
@@ -64,7 +65,11 @@ func TestCodexPageQuotesTheVerifyLines(t *testing.T) {
 	if len(groups) == 0 {
 		t.Fatal("Windows Codex machine policy has no managed hook groups")
 	}
-	report := enterprisePolicyReport{goos: "windows", HookBinary: opts.HookBinary, Result: enterprisepolicy.Result{States: []enterprisepolicy.State{
+	// verify names the launch image that StandaloneOptions resolves
+	// (HookLaunchBinaryPath, GAP-0751): <bin>\hooks\<16 hex>\defenseclaw-hook.exe.
+	// The page writes the folder as <digest>.
+	launch := winpath.EnterpriseHookImagesRoot(strings.TrimRight(layout.BinDir, `\`)) + `\<digest>\defenseclaw-hook.exe`
+	report := enterprisePolicyReport{goos: "windows", HookBinary: launch, Result: enterprisepolicy.Result{States: []enterprisepolicy.State{
 		{
 			Connector: "codex", Route: enterprisepolicy.RouteMachinePolicy,
 			Covered: true, EffectiveLock: config.ManagedHooksOnlyEnforce,

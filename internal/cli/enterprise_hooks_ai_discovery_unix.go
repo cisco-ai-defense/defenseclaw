@@ -49,11 +49,13 @@ var enterpriseHookAIDiscoveryState struct {
 	running     bool
 	last        time.Time
 	fingerprint string
-	// retriesSpent is set when a pass and its quick retries still left a
-	// skill folder unreadable; the passes after it do not retry again until
-	// one finds none (a folder that can never be read is not scanned over
-	// and over).
-	retriesSpent bool
+	// retriesSpent holds the accounts (enterpriseHookScanHolder) whose skill
+	// folder a pass and its quick retries still left unreadable; the passes
+	// after it do not retry for them again until one reads the account's
+	// folders (a folder that can never be read is not scanned over and
+	// over). It is kept per account, so one home that cannot be read never
+	// stops the quick retries of another (rel-1-0-10:GAP-2102).
+	retriesSpent map[string]bool
 }
 
 // A skill folder whose files changed while the scan read them is reported
@@ -308,10 +310,9 @@ func startEnterpriseHookAIDiscovery(ctx context.Context, stderr io.Writer, run e
 			state.Unlock()
 		}()
 		for retry := 0; ; retry++ {
-			unreadable := runEnterpriseHookAIDiscoveryPass(ctx, stderr, dir, rows)
+			scanned := runEnterpriseHookAIDiscoveryPass(ctx, stderr, dir, rows)
 			state.Lock()
-			again := unreadable && !state.retriesSpent && retry < len(enterpriseHookAIDiscoveryRetryDelays)
-			state.retriesSpent = unreadable && !again
+			again := spendEnterpriseHookAIDiscoveryRetries(&state.retriesSpent, scanned, rows, retry < len(enterpriseHookAIDiscoveryRetryDelays))
 			state.Unlock()
 			if !again || !enterpriseHookAIDiscoveryWait(ctx, enterpriseHookAIDiscoveryRetryDelays[retry]) {
 				return
@@ -322,6 +323,41 @@ func startEnterpriseHookAIDiscovery(ctx context.Context, stderr io.Writer, run e
 			rows = enterpriseHookAIDiscoveryRetryRows(ctx, stderr, run, rows)
 		}
 	}()
+}
+
+// spendEnterpriseHookAIDiscoveryRetries reports whether a pass is repeated
+// soon: an account the pass scanned (scanned, by enterpriseHookScanHolder)
+// has an unreadable skill folder and has not spent its quick retries, and
+// canRetry (a retry delay is left). It updates spent: an account read with
+// no unreadable folder is cleared, an unreadable one is marked once no retry
+// follows, and an account rows no longer lists is dropped.
+func spendEnterpriseHookAIDiscoveryRetries(spent *map[string]bool, scanned map[string]bool, rows []enterpriseHookReconcileRow, canRetry bool) bool {
+	again := false
+	for holder, unreadable := range scanned {
+		again = again || unreadable && !(*spent)[holder]
+	}
+	again = again && canRetry
+	if *spent == nil {
+		*spent = map[string]bool{}
+	}
+	for holder, unreadable := range scanned {
+		switch {
+		case !unreadable:
+			delete(*spent, holder)
+		case !again:
+			(*spent)[holder] = true
+		}
+	}
+	enrolled := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		enrolled[enterpriseHookScanHolder(row)] = true
+	}
+	for holder := range *spent {
+		if !enrolled[holder] {
+			delete(*spent, holder)
+		}
+	}
+	return again
 }
 
 // enterpriseHookAIDiscoveryRetryRows is rows without the accounts that are
@@ -381,9 +417,10 @@ func enterpriseHookAIDiscoveryFingerprint(rows []enterpriseHookReconcileRow) str
 
 // runEnterpriseHookAIDiscoveryPass scans every enrolled account whose home is
 // available and keeps the records of enrolled accounts only: a pending home
-// keeps its last record until the gateway ages it out. It reports whether a
-// record it wrote lists an unreadable skill folder.
-func runEnterpriseHookAIDiscoveryPass(ctx context.Context, stderr io.Writer, dir string, rows []enterpriseHookReconcileRow) (unreadable bool) {
+// keeps its last record until the gateway ages it out. scanned holds each
+// account (enterpriseHookScanHolder) it wrote a scan record for, true when
+// that record lists an unreadable skill folder.
+func runEnterpriseHookAIDiscoveryPass(ctx context.Context, stderr io.Writer, dir string, rows []enterpriseHookReconcileRow) (scanned map[string]bool) {
 	if err := ensureEnterpriseHookStandaloneAuthDir(dir); err != nil {
 		fmt.Fprintf(stderr, "[hook-guardian] ai discovery spool: %v\n", err)
 		return
@@ -486,7 +523,12 @@ func runEnterpriseHookAIDiscoveryPass(ctx context.Context, stderr io.Writer, dir
 			report := *outcome.Response.AIDiscovery
 			if err = inventory.SanitizeUserScanReport(&report, catalog, options.StoreRawLocalPaths, options.IncludeUserEmail); err == nil {
 				err = writeEnterpriseHookAIDiscoveryRecord(dir, outcome.Job.Account, recordHolder, report, time.Now())
-				unreadable = unreadable || err == nil && enterpriseHookAIDiscoveryUnreadable(report)
+				if err == nil {
+					if scanned == nil {
+						scanned = map[string]bool{}
+					}
+					scanned[holder] = enterpriseHookAIDiscoveryUnreadable(report)
+				}
 			}
 			// A connector account file the scan could not use is named,
 			// not silently left out (GAP-0961).
@@ -498,7 +540,7 @@ func runEnterpriseHookAIDiscoveryPass(ctx context.Context, stderr io.Writer, dir
 			fmt.Fprintf(stderr, "[hook-guardian] ai discovery for %s: %s\n", outcome.Job.Account.User, boundedString(err.Error(), 512))
 		}
 	}
-	return unreadable
+	return scanned
 }
 
 // enterpriseHookAIDiscoveryRecordReader reads a spool record with the

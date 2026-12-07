@@ -60,7 +60,7 @@ function OssCell({ cell }: { cell: ConnectorOsCell }) {
           {cell.observability !== 'supported' ? (
             <span className={styles.fact} data-status={cell.observability}>
               <Activity aria-hidden className={styles.factIcon} />
-              Telemetry: preview
+              Telemetry: Preview
             </span>
           ) : null}
         </span>

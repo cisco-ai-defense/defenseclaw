@@ -36,8 +36,8 @@ from defenseclaw.config import (
     GatewayConfig,
     GuardrailConfig,
     HILTConfig,
-    OpenShellConfig,
     PerConnectorGuardrailConfig,
+    SandboxConfig,
 )
 
 from tests.helpers import record_test_setup_agent_selections
@@ -56,7 +56,7 @@ def _cfg_for(tmp: str) -> Config:
         policy_dir=os.path.join(tmp, "policies"),
         guardrail=GuardrailConfig(),
         gateway=GatewayConfig(),
-        openshell=OpenShellConfig(),
+        sandbox=SandboxConfig(),
     )
 
 

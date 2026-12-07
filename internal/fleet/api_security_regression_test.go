@@ -113,7 +113,10 @@ func TestFleetRegistrationThroughLocalTLSProxy(t *testing.T) {
 			mgr.SetStore(store)
 			api := NewAPI(ctx, mgr, securityTestCache(), WithDeviceKeyStore(store),
 				WithAuditEmitter(&passingCredentialAudit{}),
-				WithFleetSettings(FleetSettings{APIToken: testFleetToken, TrustProxyHeaders: tc.trustProxy}))
+				WithFleetSettings(FleetSettings{APIToken: testFleetToken}),
+				WithCredentialTransport(func(context.Context) CredentialTransportSettings {
+					return CredentialTransportSettings{TrustProxyHeaders: tc.trustProxy}
+				}))
 			backend := httptest.NewServer(api.Handler())
 			defer backend.Close()
 			backendURL, err := url.Parse(backend.URL)
@@ -154,6 +157,50 @@ func TestFleetRegistrationThroughLocalTLSProxy(t *testing.T) {
 				}
 			} else if _, ok := mgr.GetDevice(manager.ComposeID(1, 1, 42)); ok {
 				t.Fatal("TLS proxy was trusted without fleet.trust_proxy_headers")
+			}
+		})
+	}
+}
+
+func TestFleetCredentialTransportRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, remoteAddr, forwardedProto string
+		settings                               CredentialTransportSettings
+	}{
+		{"remote proxy", "/devices", "192.0.2.10:42000", "https", CredentialTransportSettings{TrustProxyHeaders: true}},
+		{"missing forwarded proto", "/devices", "127.0.0.1:42000", "", CredentialTransportSettings{TrustProxyHeaders: true}},
+		{"plain device key rotation", "/devices/42/rotate-key", "127.0.0.1:42000", "", CredentialTransportSettings{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DCLAW_FLEET_API_TOKEN", testFleetToken)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			store := NewMemoryStore()
+			mgr := manager.New(nil)
+			mgr.SetStore(store)
+			if _, err := mgr.RegisterDevice(1, 1, 42, "sbc", "1", 1, 0); err != nil {
+				t.Fatal(err)
+			}
+			api := NewAPI(ctx, mgr, securityTestCache(), WithDeviceKeyStore(store),
+				WithAuditEmitter(&passingCredentialAudit{}),
+				WithCredentialTransport(func(context.Context) CredentialTransportSettings { return tc.settings }))
+			body := `{"tenant_id":1,"fleet_id":1,"device_id":43}`
+			if tc.path != "/devices" {
+				body = "{}"
+			}
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(body))
+			req.RemoteAddr = tc.remoteAddr
+			req.Header.Set("Authorization", "Bearer "+testFleetToken)
+			req.Header.Set("X-Requested-With", "XMLHttpRequest")
+			req.Header.Set("Content-Type", "application/json")
+			if tc.forwardedProto != "" {
+				req.Header.Set("X-Forwarded-Proto", tc.forwardedProto)
+			}
+			got := httptest.NewRecorder()
+			api.Handler().ServeHTTP(got, req)
+			if got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), "key_delivery_requires_tls") ||
+				strings.Contains(got.Body.String(), "device_key") {
+				t.Fatalf("status=%d body=%s", got.Code, got.Body.String())
 			}
 		})
 	}

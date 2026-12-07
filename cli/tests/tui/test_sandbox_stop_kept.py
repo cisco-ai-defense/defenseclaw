@@ -27,7 +27,7 @@ NAME = "myapp-claude-7f3a"
 def _config() -> SimpleNamespace:
     return SimpleNamespace(
         gateway=SimpleNamespace(api_port=18970, host="127.0.0.1", token="token"),
-        openshell=SimpleNamespace(enabled=True, harnesses=["claudecode"], wrappers=[], admin=None),
+        sandbox=SimpleNamespace(enabled=True, harnesses=["claudecode"], wrappers=[], admin=None),
     )
 
 
@@ -99,5 +99,5 @@ async def test_sandbox_stop_shows_why_a_full_disk_microvm_keeps_running(monkeypa
 
 
 def test_sandbox_stop_kept_exit_matches_the_command_line() -> None:
-    # sandboxcli.ExitStopKept (internal/openshell/sandboxcli/lifecycle.go).
+    # sandboxcli.ExitStopKept (internal/sandbox/sandboxcli/lifecycle.go).
     assert sandbox_panel.SANDBOX_STOP_KEPT_EXIT == 5

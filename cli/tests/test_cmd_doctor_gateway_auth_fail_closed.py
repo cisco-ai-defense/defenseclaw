@@ -37,7 +37,7 @@ def _cfg(data_dir: str) -> SimpleNamespace:
         data_dir=data_dir,
         gateway=gateway,
         guardrail=SimpleNamespace(enabled=False),
-        openshell=None,
+        sandbox=None,
         _source_config_version=8,
         active_connectors=lambda: [],
         active_connector=lambda: "codex",

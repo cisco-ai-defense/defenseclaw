@@ -42,7 +42,7 @@ from defenseclaw.config import (
     Config,
     GatewayConfig,
     GuardrailConfig,
-    OpenShellConfig,
+    SandboxConfig,
 )
 from defenseclaw.connector_contracts import (
     STATUS_KNOWN,
@@ -66,7 +66,7 @@ def _make_app_context(data_dir: str) -> AppContext:
         policy_dir=os.path.join(data_dir, "policies"),
         guardrail=GuardrailConfig(),
         gateway=GatewayConfig(),
-        openshell=OpenShellConfig(),
+        sandbox=SandboxConfig(),
         cisco_ai_defense=CiscoAIDefenseConfig(),
     )
     ctx = AppContext()

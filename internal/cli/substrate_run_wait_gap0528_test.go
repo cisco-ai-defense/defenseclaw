@@ -19,6 +19,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,8 +31,25 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/api"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxcli"
+	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/attach"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxcli"
 )
+
+type cancelAtFullPoolNote struct {
+	cancel         context.CancelFunc
+	retained       func() bool
+	sawNote        bool
+	retainedAtNote bool
+}
+
+func (w *cancelAtFullPoolNote) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), attach.ClusterFullMessage) {
+		w.sawNote = true
+		w.retainedAtNote = w.retained()
+		w.cancel()
+	}
+	return len(p), nil
+}
 
 // GAP-0528: run on a full pool printed an error at once and returned;
 // connect waits with "The cluster is full. Waiting for room (Ctrl-C to
@@ -163,5 +181,199 @@ func TestRunRefusesOversizeBeforeCreate(t *testing.T) {
 	_, err = substrateCreate(t.Context(), cmd, s, target, &substrateRunFlags{}, api.CreateRequest{}, project)
 	if creates.Load() != 0 || err == nil || !strings.Contains(err.Error(), "assets/") || !strings.Contains(err.Error(), "--exclude") {
 		t.Fatalf("creates %d, error %v", creates.Load(), err)
+	}
+}
+
+// A run on a full pool tries the create again every few seconds, and every
+// try staged the copy again and printed its Upload line again (ten copies on
+// a pool that stayed full, and a Ctrl-C at the wait could land in a copy
+// being made). A single run stages the folder once: one Upload line, one
+// read of the upload limit.
+func TestRunOnAFullPoolStagesTheFolderOnce(t *testing.T) {
+	oldWait, oldPoll := substrateRunWorkerWait, substrateRunWorkerPoll
+	t.Cleanup(func() { substrateRunWorkerWait, substrateRunWorkerPoll = oldWait, oldPoll })
+	substrateRunWorkerWait, substrateRunWorkerPoll = time.Minute, 10*time.Millisecond
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var creates, limits atomic.Int32
+	useFakeAdmin(t, &fakeAdmin{h: map[string]func(http.ResponseWriter, *http.Request){
+		"GET launcher": func(w http.ResponseWriter, _ *http.Request) {
+			limits.Add(1)
+			_, _ = w.Write([]byte(`{"workspace_max_bytes":1048576}`))
+		},
+		"POST actors": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if creates.Add(1) == 4 {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"Bad Request"}`))
+				return
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"Service Unavailable","reason":"no_free_worker"}`))
+			if creates.Load() == 3 {
+				cancel()
+			}
+		},
+		"GET actors": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"actors":[]}`))
+		},
+	}})
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := os.MkdirTemp(home, "dc-upload-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(project)
+	if err := os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := substrateOpen(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := sandboxcli.ResolveHarness("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := substrateRunTarget{spec: spec, connName: spec.Name, profile: "eng", template: "claude"}
+	var errb strings.Builder
+	cmd := &cobra.Command{}
+	cmd.SetOut(new(strings.Builder))
+	cmd.SetErr(&errb)
+	// As runSubstrateRun sets it for a run that is not a batch.
+	f := &substrateRunFlags{stageOnce: true}
+	defer func() {
+		if f.staged != nil {
+			f.staged.Close()
+		}
+	}()
+	_, err = substrateRunWaitingForWorker(ctx, cmd, func() (int, error) {
+		_, cerr := substrateCreate(t.Context(), cmd, s, target, f, api.CreateRequest{Name: "fix"}, project)
+		return 0, cerr
+	})
+	if err == nil || !strings.Contains(err.Error(), "no free worker") {
+		t.Fatalf("a pool that stays full: %v", err)
+	}
+	if creates.Load() != 3 {
+		t.Fatalf("creates %d, want 3", creates.Load())
+	}
+	if n := strings.Count(errb.String(), "Upload: "); n != 1 || limits.Load() != 1 {
+		t.Fatalf("%d Upload lines and %d upload-limit reads over 3 tries, want 1 and 1; stderr %q", n, limits.Load(), errb.String())
+	}
+	if f.staged == nil {
+		t.Fatal("the full-pool refusal discarded the staged copy needed for retry")
+	}
+	// The next result is not retryable. It must release the retained stage
+	// before the run could spend time attached to an agent.
+	_, err = substrateCreate(t.Context(), cmd, s, target, f, api.CreateRequest{Name: "fix"}, project)
+	if err == nil || f.staged != nil {
+		t.Fatalf("non-retryable create: error %v, staged copy retained %t", err, f.staged != nil)
+	}
+}
+
+func TestRunCommandStagesOnceWithoutCallerSettingIt(t *testing.T) {
+	oldWait, oldPoll := substrateRunWorkerWait, substrateRunWorkerPoll
+	t.Cleanup(func() { substrateRunWorkerWait, substrateRunWorkerPoll = oldWait, oldPoll })
+	substrateRunWorkerWait, substrateRunWorkerPoll = time.Minute, 10*time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var creates, limits atomic.Int32
+	useFakeAdmin(t, &fakeAdmin{h: map[string]func(http.ResponseWriter, *http.Request){
+		"GET launcher": func(w http.ResponseWriter, _ *http.Request) {
+			limits.Add(1)
+			_, _ = w.Write([]byte(`{"workspace_max_bytes":1048576}`))
+		},
+		"POST actors": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"Service Unavailable","reason":"no_free_worker"}`))
+			if creates.Add(1) == 3 {
+				cancel()
+			}
+		},
+		"GET actors": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"actors":[]}`))
+		},
+	}})
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(project); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(oldDir) })
+	cmd := &cobra.Command{}
+	cmd.SetContext(ctx)
+	var errb strings.Builder
+	cmd.SetErr(&errb)
+	f := &substrateRunFlags{}
+	err = runSubstrateRun(cmd, f, []string{"claude"})
+	if err == nil || creates.Load() != 3 || limits.Load() != 1 || strings.Count(errb.String(), "Upload: ") != 1 {
+		t.Fatalf("run: err=%v creates=%d limits=%d upload lines=%d", err, creates.Load(), limits.Load(), strings.Count(errb.String(), "Upload: "))
+	}
+	if f.staged != nil {
+		t.Fatal("the run returned with a retained stage")
+	}
+}
+
+func TestRunClearsRetainedStageAfterFullPoolWaitStops(t *testing.T) {
+	oldWait, oldPoll := substrateRunWorkerWait, substrateRunWorkerPoll
+	t.Cleanup(func() { substrateRunWorkerWait, substrateRunWorkerPoll = oldWait, oldPoll })
+	substrateRunWorkerWait, substrateRunWorkerPoll = time.Minute, 10*time.Millisecond
+	data := t.TempDir()
+	t.Setenv("DEFENSECLAW_HOME", data)
+	useFakeAdmin(t, &fakeAdmin{h: map[string]func(http.ResponseWriter, *http.Request){
+		"GET launcher": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"workspace_max_bytes":1048576}`))
+		},
+		"POST actors": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"Service Unavailable","reason":"no_free_worker"}`))
+		},
+		"GET actors": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"actors":[]}`))
+		},
+	}})
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(project); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(oldDir) })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f := &substrateRunFlags{}
+	note := &cancelAtFullPoolNote{cancel: cancel, retained: func() bool { return f.staged != nil }}
+	cmd := &cobra.Command{}
+	cmd.SetContext(ctx)
+	cmd.SetOut(new(strings.Builder))
+	cmd.SetErr(note)
+	err = runSubstrateRun(cmd, f, []string{"claude"})
+	var full substrateNoWorkerError
+	if !errors.As(err, &full) || !note.sawNote || !note.retainedAtNote {
+		t.Fatalf("full-pool wait: error=%v note=%t retained at note=%t", err, note.sawNote, note.retainedAtNote)
+	}
+	if f.staged != nil {
+		t.Fatal("a stopped wait returned with its staged upload pointer retained")
+	}
+	if matches, err := filepath.Glob(filepath.Join(data, "substrate", "hostcopies", ".preflight-*", "upload.tar")); err != nil || len(matches) != 0 {
+		t.Fatalf("stopped wait retained upload archives: count=%d error=%v", len(matches), err)
 	}
 }

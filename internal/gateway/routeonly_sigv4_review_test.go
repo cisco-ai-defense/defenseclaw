@@ -100,8 +100,9 @@ func TestRouteOnlySigV4NonAWSRoutedHostGetsNoCredential(t *testing.T) {
 	f := newSigV4Fixture(t)
 	bedrockSignableURL = func(raw string) bool { return strings.HasPrefix(raw, f.origURL) }
 	rec := f.post(t, "/r/claudecode/model/us.anthropic.claude-sonnet-4-5-v1:0/invoke", "quick question: what is 2+2", nil)
-	if rec.Code != http.StatusOK || len(f.alt) != 0 || len(f.orig) != 1 || rec.Header().Get("X-Semantic-Router") == "routed" {
-		t.Fatalf("status %d alt %d orig %d router %q", rec.Code, len(f.alt), len(f.orig), rec.Header().Get("X-Semantic-Router"))
+	routerHeader := rec.Result().Header.Get("X-Semantic-Router")
+	if rec.Code != http.StatusOK || len(f.alt) != 0 || len(f.orig) != 1 || routerHeader != "fallback" {
+		t.Fatalf("status %d alt %d orig %d router %q, want fallback", rec.Code, len(f.alt), len(f.orig), routerHeader)
 	}
 	mustVerify(t, f.orig[0])
 }

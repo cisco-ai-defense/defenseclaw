@@ -66,12 +66,12 @@ class SandboxTeardownTests(unittest.TestCase):
             Path(data_dir, "sandboxes", "owned-sandbox", "run.json").write_text("{}")
             self.assertTrue(cmd_uninstall._sandbox_state_present(None, data_dir, "linux"))
             self.assertFalse(cmd_uninstall._sandbox_state_present(None, data_dir, "win32"))
-        enabled = type("Cfg", (), {"openshell": type("OS", (), {"enabled": True, "wrappers": []})()})()
+        enabled = type("Cfg", (), {"sandbox": type("OS", (), {"enabled": True, "wrappers": []})()})()
         with tempfile.TemporaryDirectory() as data_dir:
             self.assertTrue(cmd_uninstall._sandbox_state_present(enabled, data_dir, "darwin"))
 
     def test_disabled_openshell_with_empty_state_directory_skips_teardown(self):
-        disabled = type("Cfg", (), {"openshell": type("OS", (), {"enabled": False, "wrappers": []})()})()
+        disabled = type("Cfg", (), {"sandbox": type("OS", (), {"enabled": False, "wrappers": []})()})()
         with tempfile.TemporaryDirectory() as data_dir:
             os.makedirs(os.path.join(data_dir, "sandboxes", "manager"))
             self.assertFalse(cmd_uninstall._sandbox_state_present(disabled, data_dir, "linux"))

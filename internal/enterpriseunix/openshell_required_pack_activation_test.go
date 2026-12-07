@@ -111,9 +111,9 @@ func TestEnsurePreflightLoadsProfileRequiredSandboxPacks(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{
-		OpenShell: config.OpenShellConfig{PackDir: packDir},
+		Sandbox: config.SandboxConfig{PackDir: packDir},
 		Guardrail: config.GuardrailConfig{Profiles: map[string]config.GuardrailProfile{
-			"restricted": {Sandbox: &config.OpenShellAdminConfig{RequiredPack: "broken"}},
+			"restricted": {Sandbox: &config.SandboxAdminConfig{RequiredPack: "broken"}},
 		}},
 	}
 	if err := e.checkRequiredSandboxPacks(cfg); err == nil || !strings.Contains(err.Error(), "version") {

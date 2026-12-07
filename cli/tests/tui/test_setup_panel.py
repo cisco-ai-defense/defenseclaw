@@ -1193,18 +1193,18 @@ def test_config_field_catalog_preserves_secret_kind_and_choice_options() -> None
     # standalone marker is not one of them.
     openshell = next(section for section in sections if section.name.startswith("OpenShell"))
     assert openshell.name == "OpenShell Sandboxes"
-    assert not any(field.key == "openshell.mode" for field in openshell.fields)
-    assert _field_by_key(sections, "openshell.enabled").kind == "bool"
-    assert not any(field.key == "openshell.middleware.enabled" for field in openshell.fields)
-    assert _field_by_key(sections, "openshell.profile").options == ("inherit", "open", "balanced", "strict")
-    llm = _field_by_key(sections, "openshell.llm")
+    assert not any(field.key in ("openshell.mode", "sandbox.openshell.mode") for field in openshell.fields)
+    assert _field_by_key(sections, "sandbox.enabled").kind == "bool"
+    assert not any(field.key.endswith("openshell.middleware.enabled") for field in openshell.fields)
+    assert _field_by_key(sections, "sandbox.profile").options == ("inherit", "open", "balanced", "strict")
+    llm = _field_by_key(sections, "sandbox.llm")
     assert llm.kind == "choice"
     assert llm.options == ("auto", "none", "anthropic", "claude-oauth", "openai", "bedrock", "gemini")
-    assert _field_by_key(sections, "openshell.keep_headless").kind == "bool"
-    assert _field_by_key(sections, "openshell.egress.block_large_uploads").kind == "bool"
-    assert _field_by_key(sections, "openshell.workdir.undo_ignored.enabled").kind == "bool"
-    assert _field_by_key(sections, "openshell.workdir.undo_ignored.max_mb").kind == "int"
-    assert _field_by_key(sections, "openshell.workdir.undo_ignored.dirs").kind == "string"
+    assert _field_by_key(sections, "sandbox.openshell.keep_headless").kind == "bool"
+    assert _field_by_key(sections, "sandbox.egress.block_large_uploads").kind == "bool"
+    assert _field_by_key(sections, "sandbox.workdir.undo_ignored.enabled").kind == "bool"
+    assert _field_by_key(sections, "sandbox.workdir.undo_ignored.max_mb").kind == "int"
+    assert _field_by_key(sections, "sandbox.workdir.undo_ignored.dirs").kind == "string"
 
 
 def test_sandbox_wizard_slot_runs_the_openshell_setup_on_linux_and_macos() -> None:

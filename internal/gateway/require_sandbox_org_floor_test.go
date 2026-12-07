@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // TestRequireSandboxRefusalDoesNotBlameAProfileWithoutARule pins GAP-2395: a
@@ -26,7 +26,7 @@ func TestRequireSandboxRefusalDoesNotBlameAProfileWithoutARule(t *testing.T) {
 	cfg := api.scannerCfg
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
 		"smkb-dev": {Description: "Developers"},
-		"smkb-strict": {Description: "Strict", Sandbox: &config.OpenShellAdminConfig{
+		"smkb-strict": {Description: "Strict", Sandbox: &config.SandboxAdminConfig{
 			RequiredFor: []string{"codex"}}},
 	}
 	cfg.Guardrail.DefaultProfile = "smkb-dev"

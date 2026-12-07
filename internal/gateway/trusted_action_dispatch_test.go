@@ -561,6 +561,7 @@ func TestRemotePayloadBoundedSubgraphControlsEnforcement(t *testing.T) {
 				input,
 				facts,
 				true,
+				false,
 			)
 			findings = applyTrustedActionProofBoundary(findings, true)
 			if len(findings) != 1 {
@@ -588,6 +589,7 @@ func TestExactFallbackPreservesMalformedInputWithoutCommandFacts(t *testing.T) {
 		input,
 		facts,
 		true,
+		false,
 	)
 	findings = applyTrustedActionProofBoundary(findings, true)
 	if len(findings) != 1 ||

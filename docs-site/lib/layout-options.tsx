@@ -47,7 +47,7 @@ export const baseOptions: BaseLayoutProps = {
     url: '/',
   },
   // Primary navigation, left to right, follows the reader's path: get
-  // started, download, pick a connector, check what works on which OS,
+  // started, download (the Quickstart's install step), pick a connector, check what works on which OS,
   // roll out to a fleet. The interactive tools sit in one menu so the
   // bar stays short. Icons show in the docs sidebar and the mobile menu;
   // the desktop home bar renders the text only.
@@ -63,8 +63,8 @@ export const baseOptions: BaseLayoutProps = {
       type: 'main',
       text: 'Download',
       icon: <Download />,
-      url: '/docs/get-started/download',
-      active: 'url',
+      url: '/docs/get-started/quickstart#install',
+      active: 'none',
     },
     {
       type: 'main',
@@ -93,7 +93,7 @@ export const baseOptions: BaseLayoutProps = {
       icon: <Wrench />,
       items: [
         {
-          text: 'Command builder',
+          text: 'Command generator',
           description: 'Build a non-interactive setup command.',
           icon: <SquareTerminal />,
           url: '/docs/command-generator',
@@ -103,7 +103,7 @@ export const baseOptions: BaseLayoutProps = {
           text: 'Policy creator',
           description: 'Author and evaluate a policy in the browser.',
           icon: <WandSparkles />,
-          url: '/docs/policies/creator',
+          url: '/docs/guardrail/creator',
           active: 'url',
         },
         {

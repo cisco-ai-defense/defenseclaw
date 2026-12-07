@@ -548,6 +548,10 @@ func sequenceStatementDetailsWalk(source string, compound, allSimple, straight, 
 						if len(stage.Stmts) != 0 {
 							stageInput[stage.Stmts[0]] = typed.X
 						}
+					case *syntax.CallExpr:
+						// A read as the last stage (x | read u): zsh keeps its
+						// names after the pipeline (rel-1-0-10:GAP-2459).
+						stageInput[typed.Y] = typed.X
 					}
 				}
 				// A pipeline x | y | z is the tree ((x | y) | z) and its

@@ -131,6 +131,10 @@ type Facts struct {
 	// profile cannot follow the link itself and so would judge only the
 	// spelling of the path.
 	SkillLinks []string `json:"skill_links,omitempty"`
+	// SkillLinksUnmodeled lists the skill folders the request reaches only
+	// through an unmodeled construct (FolderRef.Unmodeled), resolved as the
+	// user. The gateway judges one that is denied or held as unproven.
+	SkillLinksUnmodeled []string `json:"skill_links_unmodeled,omitempty"`
 	// SkillLinksTruncated says a linked folder the hook found is not in
 	// SkillLinks (past the bounds, or a path the claim cannot carry): the
 	// gateway cannot rule out that it is held or denied, so it refuses the
@@ -143,6 +147,26 @@ type Facts struct {
 	// gateway judges it by the policy tier when it has a held or denied skill
 	// to protect, as it judges any check it could not finish.
 	SkillLinksUnproven bool `json:"skill_links_unproven,omitempty"`
+	// SkillLinksWalkBound says SkillLinksUnproven comes from a walk of a
+	// link-following tree read or a glob word that met a link and then
+	// stopped at its size bound (assetfacts.WalkLimitNote): it words the
+	// answer only.
+	SkillLinksWalkBound bool `json:"skill_links_walk_bound,omitempty"`
+	// SkillWalkUnfinished says such a walk stopped at its size bound before
+	// it met any link: the tree was not read to the end, but no link of it
+	// is known. The gateway never blocks it; the strict tier and a managed
+	// deployment raise the alert of a command not checked to the end.
+	SkillWalkUnfinished bool `json:"skill_walk_unfinished,omitempty"`
+	// SkillWalksHome says the hook ran the walks of the unmodeled constructs
+	// of the call itself, as the user, with this home: its link-following
+	// tree reads and the pattern words of its reading of the call. Their
+	// folders are in SkillLinksUnmodeled, every one of them, and their size
+	// bounds in the notes above, so a gateway answering for the same home
+	// does not walk the same tree again (SkillFolderRefsAndCutAfterHookWalks).
+	SkillWalksHome string `json:"skill_walks_home,omitempty"`
+	// SkillWalksDigest binds the completed hook walk to the exact tool input
+	// and working folder. A differently decoded call cannot reuse the walk.
+	SkillWalksDigest string `json:"skill_walks_digest,omitempty"`
 	// SkillsTruncated says Skills holds only the first maxSkills claims: a
 	// folder the request reaches into may declare a name no claim names, so
 	// a gateway that cannot read it cannot prove it is not a denied skill
@@ -265,7 +289,7 @@ func TailDigestAt(tail []byte, i int) []byte {
 func Encode(facts Facts) string {
 	facts.MCP = withLocalRefusal(facts.MCP)
 	facts = bounded(facts)
-	if len(facts.Skills) == 0 && facts.MCP == nil && facts.MCPUnproven == "" && len(facts.SkillDirs) == 0 && len(facts.SkillLinks) == 0 && !facts.SkillLinksTruncated && !facts.SkillLinksUnproven && !facts.SkillsTruncated && len(facts.Contents) == 0 {
+	if len(facts.Skills) == 0 && facts.MCP == nil && facts.MCPUnproven == "" && len(facts.SkillDirs) == 0 && len(facts.SkillLinks) == 0 && len(facts.SkillLinksUnmodeled) == 0 && !facts.SkillLinksTruncated && !facts.SkillLinksUnproven && !facts.SkillWalkUnfinished && facts.SkillWalksHome == "" && !facts.SkillsTruncated && len(facts.Contents) == 0 {
 		return ""
 	}
 	var raw bytes.Buffer
@@ -358,7 +382,7 @@ func Decode(value string) (Facts, bool) {
 		return Facts{}, false
 	}
 	facts = bounded(facts)
-	return facts, len(facts.Skills) > 0 || facts.MCP != nil || facts.MCPUnproven != "" || len(facts.SkillDirs) > 0 || len(facts.SkillLinks) > 0 || facts.SkillLinksTruncated || facts.SkillLinksUnproven || facts.SkillsTruncated || len(facts.Contents) > 0
+	return facts, len(facts.Skills) > 0 || facts.MCP != nil || facts.MCPUnproven != "" || len(facts.SkillDirs) > 0 || len(facts.SkillLinks) > 0 || len(facts.SkillLinksUnmodeled) > 0 || facts.SkillLinksTruncated || facts.SkillLinksUnproven || facts.SkillWalkUnfinished || facts.SkillWalksHome != "" || facts.SkillsTruncated || len(facts.Contents) > 0
 }
 
 // DeclaredFor returns the names the facts say folder declares.
@@ -423,6 +447,28 @@ func bounded(facts Facts) Facts {
 		links = append(links, filepath.Clean(dir))
 	}
 	facts.SkillLinks = links
+	// An unmodeled folder that is not carried leaves the call unproven, the
+	// verdict the carried ones get too.
+	var unmodeled []string
+	for _, dir := range facts.SkillLinksUnmodeled {
+		dir = cleanFileName(dir, maxSkillLinkPathBytes)
+		if !filepath.IsAbs(dir) || len(unmodeled) == maxUnmodeledRefs {
+			facts.SkillLinksUnproven = true
+			continue
+		}
+		unmodeled = append(unmodeled, filepath.Clean(dir))
+	}
+	facts.SkillLinksUnmodeled = unmodeled
+	if home := clean(facts.SkillWalksHome, maxFieldBytes); filepath.IsAbs(home) {
+		facts.SkillWalksHome = filepath.Clean(home)
+	} else {
+		facts.SkillWalksHome = ""
+	}
+	if len(facts.SkillWalksDigest) != 64 || facts.SkillWalksHome == "" {
+		facts.SkillWalksDigest = ""
+	} else if _, err := hex.DecodeString(facts.SkillWalksDigest); err != nil {
+		facts.SkillWalksDigest = ""
+	}
 	facts.Contents = boundedContents(facts.Contents)
 	if server := facts.MCP; server != nil {
 		out := MCPServer{
@@ -461,7 +507,7 @@ func bounded(facts Facts) Facts {
 			// published record by its digest; falling back to the config
 			// files it reads would judge another definition.
 			facts.MCP = &MCPServer{Name: out.Name, Relocated: out.Relocated, ProjectScope: out.ProjectScope, Digest: out.Digest, Pins: pinsOf(*server)}
-		case out.Name != "" && (out.URL != "" || out.Command != "") && !(commandLine && lossy):
+		case out.Name != "" && (out.URL != "" || out.Command != "") && (!commandLine || !lossy):
 			facts.MCP = &out
 		case commandLine && facts.MCPUnproven == "":
 			// A command-line definition that does not fit must not fall
@@ -932,6 +978,12 @@ type FolderRef struct {
 	// SKILL.md from inside the folder): a gateway that cannot look into that
 	// folder cannot tell the word from any other, so the hook reports it.
 	BareOperand bool
+	// Unmodeled is set when the call reaches the folder only through a
+	// construct that is not modeled: a tree read that follows links, or a
+	// glob or brace word (link_following_walk.go). The gateway judges such a
+	// folder, when it is denied or held, as one whose links are unproven,
+	// never as a folder the call names.
+	Unmodeled bool
 }
 
 // maxSkillFolderHits bounds the paths of one call that are read for the skill
@@ -940,6 +992,22 @@ type FolderRef struct {
 // operand bound of a shell call (actionfacts.MaxOperandsPerCall). Only a path
 // that leads into a skill folder counts; any number of other paths is read.
 const maxSkillFolderHits = 1024
+
+// SkillWalkCallDigest binds a hook walk to the call the gateway later judges.
+// A decoding difference makes the gateway take its own full walk.
+func SkillWalkCallDigest(tool string, input any, home, cwd string) string {
+	raw, err := json.Marshal(struct {
+		Tool  string `json:"tool"`
+		Input any    `json:"input"`
+		Home  string `json:"home"`
+		CWD   string `json:"cwd"`
+	}{tool, input, filepath.Clean(home), filepath.Clean(cwd)})
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
 
 // SkillFolderRefsAndCut lists the skill folders the strings of a tool input
 // reach into: every distinct path with a "skills/<name>" pair of components,
@@ -960,10 +1028,63 @@ const maxSkillFolderHits = 1024
 // and judges the call as it does a claim that was cut
 // (Facts.SkillLinksTruncated).
 func SkillFolderRefsAndCut(tool string, input any, home, cwd, caller string, uid, gid int, strict bool) (refs []FolderRef, cut bool) {
-	return skillFolderRefsAndCut(tool, input, home, cwd, caller, uid, gid, strict)
+	refs, cut, _ = skillFolderRefsAndCut(tool, input, home, cwd, caller, uid, gid, strict, nil, false)
+	return refs, cut
 }
 
-func skillFolderRefsAndCut(tool string, input any, home, cwd, account string, uid, gid int, strict bool) ([]FolderRef, bool) {
+// SkillFolderRefsAndCutAfterHookWalks is SkillFolderRefsAndCut for a gateway
+// whose standalone hook ran the walks of the call (Facts.SkillWalksHome): the
+// link-following tree reads are not walked again, nor the pattern words of
+// the reading the hook makes (the one of the default tier); in the strict
+// tier only the pattern words that reading leaves out are listed. The hook
+// reports the folders and the bounds of its walks in its claim.
+func SkillFolderRefsAndCutAfterHookWalks(tool string, input any, home, cwd, caller string, uid, gid int, strict bool) (refs []FolderRef, cut bool) {
+	refs, cut, _ = skillFolderRefsAndCut(tool, input, home, cwd, caller, uid, gid, strict, nil, true)
+	return refs, cut
+}
+
+// SkillFolderRefsAndCutIn is SkillFolderRefsAndCut for a caller that reports
+// only the skill folders directly in the roots skillRoots gives (the
+// standalone hook): the walks of unmodeled constructs
+// (link_following_walk.go) run only when one of those roots holds an entry,
+// since a call cannot reach a skill there when none does, so an ordinary tree
+// of links costs nothing on a host with no skill installed. skillRoots is
+// asked only when a walk is about to run. walked says the walks ran (a root
+// holds an entry and the call has a construct to walk): then every walk of
+// the reading the hook makes ran here (Facts.SkillWalksHome). When the call
+// has none, a gateway's walks of the same reading have nothing to walk
+// either.
+func SkillFolderRefsAndCutIn(tool string, input any, home, cwd, caller string, uid, gid int, strict bool, skillRoots func() []string) (refs []FolderRef, cut bool) {
+	refs, cut, _ = skillFolderRefsAndCut(tool, input, home, cwd, caller, uid, gid, strict, skillRoots, false)
+	return refs, cut
+}
+
+// SkillFolderRefsAndCutInWithWalkState also reports whether the hook's
+// bounded filesystem walks ran, so a service-account gateway can reuse them.
+func SkillFolderRefsAndCutInWithWalkState(tool string, input any, home, cwd, caller string, uid, gid int, strict bool, skillRoots func() []string) (refs []FolderRef, cut, walked bool) {
+	return skillFolderRefsAndCut(tool, input, home, cwd, caller, uid, gid, strict, skillRoots, false)
+}
+
+// rootsHoldEntries reports a folder of roots that lists an entry. A root the
+// user cannot list holds nothing the user's programs can read either.
+func rootsHoldEntries(roots []string) bool {
+	scan := newEntryScan("", "")
+	for _, root := range roots {
+		if len(scan.entries(root).names) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func skillFolderRefsAndCut(tool string, input any, home, cwd, account string, uid, gid int, strict bool, walkRoots func() []string, hookWalked bool) ([]FolderRef, bool, bool) {
+	walksDecided, walksOn := walkRoots == nil, walkRoots == nil
+	walks := func() bool {
+		if !walksDecided {
+			walksDecided, walksOn = true, rootsHoldEntries(walkRoots())
+		}
+		return walksOn
+	}
 	var fields []inputField
 	collectFields(tool, input, "", 0, &fields)
 	seen := map[string]int{}
@@ -978,10 +1099,34 @@ func skillFolderRefsAndCut(tool string, input any, home, cwd, account string, ui
 				refs[index].Manifest = refs[index].Manifest || ref.Manifest
 				refs[index].BareOperand = refs[index].BareOperand || ref.BareOperand
 				refs[index].ExplicitDirectory = refs[index].ExplicitDirectory && explicit
+				refs[index].Unmodeled = refs[index].Unmodeled && ref.Unmodeled
 				continue
 			}
 			seen[ref.Dir] = len(refs)
 			refs = append(refs, ref)
+		}
+	}
+	// A folder reached only through an unmodeled construct is not counted
+	// against maxSkillFolderHits: its walk has its own counted bound, past
+	// which the call is unproven, not cut.
+	unmodeled := 0
+	var knownRoots []string
+	skillRootsOnce := func() []string {
+		if knownRoots == nil {
+			knownRoots = append([]string{}, KnownSkillRoots(home, cwd)...)
+		}
+		return knownRoots
+	}
+	addUnmodeled := func(found []FolderRef) {
+		for _, ref := range found {
+			ref.Unmodeled = true
+			if index, ok := seen[ref.Dir]; ok {
+				refs[index].Unmodeled = refs[index].Unmodeled && ref.Unmodeled
+				continue
+			}
+			seen[ref.Dir] = len(refs)
+			refs = append(refs, ref)
+			unmodeled++
 		}
 	}
 	addToken := func(token, dir string, explicit bool) {
@@ -1061,6 +1206,17 @@ func skillFolderRefsAndCut(tool string, input any, home, cwd, account string, ui
 			}
 			if strict || kind == kindOther || reading.reads {
 				addRefs(scan.folders(reading.names, dir, maxSkillFolderHits-hits), explicit)
+				if f.argv == nil && patternWordsIn(reading.names) && (!hookWalked || strict) && walks() {
+					// A glob or brace word of a shell line names the entries
+					// the shell expands it to (rel-1-0-6:GAP-1055); an
+					// argument vector is not expanded. After the hook's
+					// walks, only the words its reading left out are listed.
+					var listed map[string]bool
+					if hookWalked {
+						listed = hookPatternWords(kind, text)
+					}
+					addUnmodeled(scan.unmodeledPatternRefs(reading.names, dir, skillRootsOnce(), unmodeled, listed))
+				}
 			}
 			if runsFolderReader(line, f.argv, kind == kindCommand) {
 				addToken(dir, dir, explicit)
@@ -1116,7 +1272,36 @@ func skillFolderRefsAndCut(tool string, input any, home, cwd, account string, ui
 			add(field, current.value, current.dir, current.explicit)
 		}
 	}
-	return refs, cut || scan.cut
+	// A tree read that follows links reads the folder behind every link of
+	// the folders it walks, whatever names the line holds (rel-1-0-6:GAP-1055).
+	if !hookWalked {
+		if roots := linkFollowingRoots(fields, tool, home, cwd); len(roots) > 0 && walks() {
+			for _, root := range roots {
+				addUnmodeled(scan.unmodeledLinkTree(root, skillRootsOnce(), unmodeled))
+			}
+		}
+	}
+	scan.finishWalks()
+	return refs, cut || scan.cut, walksDecided && walksOn
+}
+
+// hookPatternWords lists the pattern words the standalone hook lists in a
+// command text (it reads the call as the default tier does): the words of
+// the live reading of a line that reads or runs, every word of a field no
+// rule knows.
+func hookPatternWords(kind fieldKind, text string) map[string]bool {
+	reading := liveReading{live: text, names: text}
+	if kind == kindCommand {
+		reading = readLiveLine(text, nil)
+	}
+	if kind != kindOther && !reading.reads {
+		return nil
+	}
+	words := map[string]bool{}
+	for _, word := range patternWords(reading.names) {
+		words[word] = true
+	}
+	return words
 }
 
 // leadingSkillDirectoryChange follows a literal cd before another command.

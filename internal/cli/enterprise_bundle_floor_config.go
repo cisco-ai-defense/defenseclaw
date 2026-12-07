@@ -45,6 +45,7 @@ var newerConfigKeys = []struct {
 	{"guardrail.chains", [3]int{1, 0, 6}},
 	{"connectors", [3]int{1, 0, 6}},
 	{"connectors.openclaw", [3]int{1, 0, 10}},
+	{"connectors.hermes", [3]int{1, 0, 12}},
 	{"guardrail.cascade", [3]int{1, 0, 10}},
 	{"guardrail.secret_flow", [3]int{1, 0, 10}},
 	{"guardrail.effects_rules_tier", [3]int{1, 0, 10}},
@@ -110,6 +111,14 @@ var newerConfigKeys = []struct {
 	{"substrate.secrets[].inject.allow_echo", [3]int{1, 0, 11}},
 	{"substrate.self_service_secrets", [3]int{1, 0, 11}},
 	{"enterprise.openshell.allow_downgrade", [3]int{1, 0, 11}},
+	// config_version 10 (1.0.12): the sandbox keys under sandbox: and
+	// enterprise.sandbox.openshell (openshell: and enterprise.openshell in 9).
+	{"sandbox", [3]int{1, 0, 12}},
+	{"enterprise.sandbox", [3]int{1, 0, 12}},
+	// enterprise.kernel (1.0.12) is the new name of enterprise.tetragon. A
+	// managed config stays on config_version 9, so no migration renames it
+	// back before an older release reads it (newerConfigHint says how).
+	{"enterprise.kernel", [3]int{1, 0, 12}},
 	{"ai_discovery.include_skill_content_hashes", [3]int{1, 0, 11}},
 	{"ai_discovery.include_skill_manifests", [3]int{1, 0, 11}},
 	{"guardrail.include_hook_event_content", [3]int{1, 0, 11}},
@@ -184,7 +193,19 @@ func newerConfigDowngradeRefusal(env *enterpriseunix.Env, version string) error 
 	}
 	return fmt.Errorf("config_newer_than_release: the managed config sets %s, which DefenseClaw %s does not have: its package would refuse that config only after its files replaced this release's, "+
 		"and leave this device between the two releases. %s (%s ensure --config <file>, or enterprise bundle apply), "+
-		"then install the older package again", list, version, advice, gateway)
+		"then install the older package again%s", list, version, advice, gateway, newerConfigHint(set))
+}
+
+// newerConfigHint adds what to write instead of a key that has an older
+// name: enterprise.kernel is enterprise.tetragon before 1.0.12.
+func newerConfigHint(set []string) string {
+	for _, key := range set {
+		if key == "enterprise.kernel" || strings.HasPrefix(key, "enterprise.kernel.") {
+			return ". enterprise.kernel is enterprise.tetragon in older releases: rename the block back to enterprise.tetragon " +
+				"and remove its backend and controls keys, which older releases do not have"
+		}
+	}
+	return ""
 }
 
 // setConfigKeys lists the concrete keys of doc (a decoded config.yaml) that

@@ -900,7 +900,7 @@ func validateCascadeScope(path string, s CascadeScope) error {
 		case !lane.accepts(value):
 			errs = append(errs, fmt.Errorf("%s.lanes.%s: %q is not one of %s", path, name, value, strings.Join(CascadeLaneAllowed(name), ", ")))
 		case value == CascadeLaneOn && lane.ShadowOnly != "":
-			errs = append(errs, fmt.Errorf("%s.lanes.%s: on is not available in 1.0.10: the lane ships shadow-only (%s); allowed: off, shadow (shadow records its verdict without changing the answer)", path, name, lane.ShadowOnly))
+			errs = append(errs, fmt.Errorf("%s.lanes.%s: on is not available: the lane ships shadow-only (%s); allowed: off, shadow (shadow records its verdict without changing the answer)", path, name, lane.ShadowOnly))
 		}
 	}
 	return errors.Join(errs...)

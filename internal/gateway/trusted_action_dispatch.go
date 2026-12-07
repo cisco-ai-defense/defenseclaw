@@ -180,6 +180,9 @@ type trustedActionRequest struct {
 	// reading records its alias change (aliasPending), a twin records none
 	// (GAP-2204).
 	aliasTwin bool
+	// paramsAlternativeTwin keeps each ambiguous params/envelope reading from
+	// enumerating the same alternatives again.
+	paramsAlternativeTwin bool
 	// ManagedInstall is set for a call judged by a managed enterprise install:
 	// content the rules could not prove is judged as the strict tier judges it,
 	// because a managed device fails closed.
@@ -199,6 +202,9 @@ type trustedActionRequest struct {
 	// podExecReading marks the reading of the command a pod exec runs
 	// (podExecTwinRequests), which is not read for pod execs again.
 	podExecReading bool
+	// argvTextTwin marks the argv text twin of a word-list call
+	// (argvTextTwinRequest), which is not twinned again.
+	argvTextTwin bool
 	// windowsTwinHosts, on a Windows reading twin (windowsReadingTwinRequests),
 	// holds the script readings its call judges itself, which the twin leaves
 	// out (judgedHostReadings, rel-1-0-10:GAP-1316).
@@ -734,6 +740,11 @@ func dispatchTrustedActionOnceIn(
 		request.guestKeyReadCommand = claims.keyReadCommand
 		request.guestProtectedWriteCommand = claims.protectedWriteCommand
 		request.guestClaimHomePlaces = claims.homePlaceView()
+		if reads := claims.searchReadsFor(request.Input); reads != nil {
+			// The kit's walk of the actor's folders for the call's recursive
+			// searches (rel-1-0-10:GAP-2600): only for exactly that command.
+			request.Input.ClientSearchCredentialReads = reads
+		}
 		if twin, ok := substrateGuestLinkTwinRequest(parent, request); ok {
 			defer func() {
 				findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, twin))
@@ -1691,6 +1702,19 @@ func dispatchTrustedActionWith(
 				// read, so it is judged unknown, with a rule id.
 				simples = append([]actionfacts.SimpleCommand{{EvaluationFailure: actionfacts.EvaluationFailureInternal}}, simples...)
 			}
+			gitUpdateCWD := request.Input.CWD
+			if cwd := request.ResolvedWriteTargets[hookpaths.CWDKey]; !filepath.IsAbs(gitUpdateCWD) && filepath.IsAbs(cwd) {
+				// A gateway that cannot validate the event cwd places the
+				// call where the client keyed its evidence.
+				gitUpdateCWD = filepath.Clean(cwd)
+			}
+			if wholeCommandKnown && facts.Parse.Dialect == actionfacts.DialectPOSIX &&
+				hookpaths.GitUpdateBeforeWriteInside(wholeCommand, gitUpdateCWD, facts.ActiveHome) {
+				// A Git work tree update and then a write to a name it may
+				// make a link: where the write lands is not known before
+				// the call runs (rel-1-0-6:GAP-0626).
+				findings = withSimpleCommandFindings(findings, trustedActionGitUpdateWriteFindings(request.EnforcementCapable))
+			}
 			evidenceCWDs := trustedSimpleCommandEvidenceCWDs(request, simples)
 			for index, simple := range simples {
 				if simple.UnprovenHome {
@@ -2096,13 +2120,17 @@ func dispatchTrustedActionWith(
 				Confidence: candidate.rule.Confidence,
 				Tags:       append([]string(nil), candidate.rule.Tags...),
 			}
+			strictBlocks := candidate.owner.strictBlocksProven && request.EnforcementCapable &&
+				!candidate.owner.detectionOnly && enforcementFacts.EnforcementEligible() &&
+				enforcementResult.Matched && request.tierEnforces(tierGateStrict)
+			alertOnly := candidate.owner.alertOnly && !strictBlocks
 			if !request.EnforcementCapable ||
-				candidate.owner.detectionOnly || candidate.owner.alertOnly ||
+				candidate.owner.detectionOnly || alertOnly ||
 				!enforcementFacts.EnforcementEligible() ||
 				!enforcementResult.Matched {
 				finding.Proof = finding.Proof.Record()
 			}
-			if request.EnforcementCapable && candidate.owner.alertOnly {
+			if request.EnforcementCapable && alertOnly {
 				finding.Proof = finding.Proof.Advise()
 			}
 			if candidate.owner.strictEnforced && finding.contributesToEnforcement() {
@@ -6800,6 +6828,9 @@ type exactFallbackContract struct {
 	detectionOnly               bool
 	codeOwnedDetection          bool
 	alertOnly                   bool
+	// strictBlocksProven keeps an alertOnly contract advisory except where
+	// the strict gate row enforces: there a proven finding blocks.
+	strictBlocksProven bool
 	// boundedRequiresActiveExpression makes the bounded lane also require
 	// the active pack's expression for the rule (boundedRuleExpressionHolds),
 	// so the lane never adds a finding the pack turned off or narrowed away
@@ -7399,7 +7430,8 @@ var exactFallbackContracts = map[string]exactFallbackContract{
 			return curlDownloadExecPrerequisite(facts) ||
 				powerShellDownloadExecPrerequisite(facts)
 		},
-		alertOnly: true,
+		alertOnly:          true,
+		strictBlocksProven: true,
 	},
 	"CMD-WRAPPED-DOWNLOAD-EXEC": {
 		boundedSubgraphProves: func(_ actionfacts.Input, facts actionfacts.Facts) bool {
@@ -7451,7 +7483,8 @@ var exactFallbackContracts = map[string]exactFallbackContract{
 				"wget.exe",
 			)
 		},
-		alertOnly: true,
+		alertOnly:          true,
+		strictBlocksProven: true,
 	},
 	"CMD-PIPE-BASE64": {
 		proves: func(_ actionfacts.Input, facts actionfacts.Facts) bool {
@@ -8268,11 +8301,14 @@ func withoutLimitFindings(findings []RuleFinding) []RuleFinding {
 	return kept
 }
 
+// strictEnforces is whether the strict gate row enforces for the request
+// (strict and managed strict): a strictBlocksProven contract blocks there.
 func filterExactFallbackFindings(
 	findings []RuleFinding,
 	input actionfacts.Input,
 	facts actionfacts.Facts,
 	enforcementCapable bool,
+	strictEnforces bool,
 ) []RuleFinding {
 	enforcementFacts := facts.EnforcementProjection()
 	var nestedActions []trustedNestedAction
@@ -8360,7 +8396,8 @@ func filterExactFallbackFindings(
 			)
 		}
 		proven = proven || boundedSubgraphProven
-		if contract.alertOnly && enforcementCapable && matched {
+		strictBlocks := contract.strictBlocksProven && proven && strictEnforces
+		if contract.alertOnly && enforcementCapable && matched && !strictBlocks {
 			finding.Proof = finding.Proof.Advise()
 		} else if contract.detectionOnly || !enforcementCapable || !proven {
 			finding.Proof = finding.Proof.Record()
@@ -8555,6 +8592,7 @@ func trustedFallbackLanes(
 		options,
 		request.EnforcementCapable,
 		request.DowngradeReadOnlyDataArgs,
+		request.tierEnforces(tierGateStrict),
 	)
 	findings = filterTrustedLegacyActionContext(
 		generation,
@@ -8569,6 +8607,7 @@ func trustedFallbackLanes(
 		request.Input,
 		facts,
 		request.EnforcementCapable,
+		request.tierEnforces(tierGateStrict),
 	)
 	// The exact body of a pwsh -Command call runs as written whatever left
 	// the whole action partial (a profile, a runtime-expanded redirect
@@ -8581,6 +8620,7 @@ func trustedFallbackLanes(
 			request.Input,
 			body,
 			request.EnforcementCapable,
+			request.tierEnforces(tierGateStrict),
 		)
 		findings = withSequenceProvenFindings(findings, bodyFindings)
 	}
@@ -12091,6 +12131,17 @@ func trustedActionUnresolvedBodyFindings(enforcementCapable bool) []RuleFinding 
 	return unreadPartAlert(unreadPartFindings(unresolvedBodyTitle, enforcementCapable), enforcementCapable)
 }
 
+// gitUpdateWriteTitle is the reason of a command that updates a Git work
+// tree and then writes a name inside it that is not on disk before the call.
+const gitUpdateWriteTitle = "This command updates a Git work tree and then writes a file the update may turn into a link, so where that write lands was not checked"
+
+// trustedActionGitUpdateWriteFindings is the finding of such a command
+// (hookpaths.GitUpdateBeforeWriteInside): the unread-part alert in every
+// pack, never a block, as for a shell body the walk cannot read.
+func trustedActionGitUpdateWriteFindings(enforcementCapable bool) []RuleFinding {
+	return unreadPartAlert(unreadPartFindings(gitUpdateWriteTitle, enforcementCapable), enforcementCapable)
+}
+
 // runtimeHomeTitle and runtimeHomeReason are the unknown-tier finding of a
 // command that reads the home through a HOME set at run time
 // (actionfacts.SimpleCommand.UnprovenHome, rel-1-0-10:GAP-0996).
@@ -12342,6 +12393,7 @@ func appendTrustedBashFallbackFindings(
 	options ruleScanOptions,
 	enforcementCapable bool,
 	downgradeReadOnlyDataArgs bool,
+	strictEnforces bool,
 ) ([]RuleFinding, trustedActionTelemetry) {
 	var telemetry trustedActionTelemetry
 	seen := make(map[string]int, len(findings))
@@ -12418,6 +12470,7 @@ func appendTrustedBashFallbackFindings(
 			nested.input,
 			nested.facts,
 			enforcementCapable,
+			strictEnforces,
 		)
 		for _, finding := range nestedFindings {
 			if !facts.Authoritative() || !facts.EnforcementEligible() {

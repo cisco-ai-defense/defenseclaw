@@ -154,9 +154,10 @@ def test_from_version_newer_than_this_release_warns_only_where_it_is_read(
     assert downgrade.exit_code == 0, downgrade.output
     assert "--from-version" not in downgrade.stderr + downgrade.output
     # GAP-1610: a 0.x config without a cursor skips the steps up to it, so warn there.
-    _pending_migration_steps(7, "999.0.0", str(data_dir), str(path), dcconfig.CURRENT_CONFIG_VERSION)
+    # An upgrade migrates up to NEW_CONFIG_VERSION (9), not the current version.
+    _pending_migration_steps(7, "999.0.0", str(data_dir), str(path), dcconfig.NEW_CONFIG_VERSION)
     assert "--from-version 999.0.0 is newer than this DefenseClaw" in capsys.readouterr().err
-    _pending_migration_steps(7, "0.8.4", str(data_dir), str(path), dcconfig.CURRENT_CONFIG_VERSION)
+    _pending_migration_steps(7, "0.8.4", str(data_dir), str(path), dcconfig.NEW_CONFIG_VERSION)
     assert "--from-version" not in capsys.readouterr().err
 
 

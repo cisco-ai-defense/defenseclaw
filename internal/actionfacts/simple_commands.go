@@ -630,6 +630,15 @@ func SimpleCommandsWith(input Input, facts Facts, operands *RelativeOperandMemo)
 			})
 		}
 	}
+	walkGap := slices.ContainsFunc(result, func(simple SimpleCommand) bool { return simple.EvaluationFailure == "parse" })
+	if facts.Parse.Dialect != DialectPowerShell && (simpleUnmodeledBinding(shellCommandText(input), walkGap) != "" || readerOptionWordsUnmodeledIn(shellCommandText(input), result)) {
+		// A binding the walk does not model reaches a write target
+		// (unmodeled_bindings.go), or a content search whose option words are
+		// not modeled, in a call that spells a credentials-file pattern, in the
+		// call or in a shell body it runs (reader_option_words.go): the call is
+		// unmodeled, the unresolved-body reading.
+		result = append(result, SimpleCommand{EvaluationFailure: EvaluationFailureUnresolvedBody})
+	}
 	return result
 }
 
@@ -999,7 +1008,7 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 			// The POSIX reader rejects a construct only Bash has (select, a
 			// here-string), so it kept no source; the shell parse below reads
 			// it, and each command of it is judged as any other is.
-			if command := extractArgsForTool(input.Args, input.Tool).command; utf8.ValidString(command) && !strings.ContainsRune(command, 0) {
+			if command := extractInputArgs(input).command; utf8.ValidString(command) && !strings.ContainsRune(command, 0) {
 				source = command
 			}
 		}
@@ -1160,6 +1169,11 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 		}
 		return []SimpleCommand{{EvaluationFailure: "parse"}}
 	}
+	// flavors are the shells the body may run in (FlavorsOf); the last stage
+	// of a pipeline runs in the shell in zsh, and in bash with lastpipe,
+	// which the walk takes as set when the body names it.
+	flavors := FlavorsOf(interpreter)
+	lastStageInShell := flavors.Has(FlavorZsh) || strings.Contains(input.Command, "lastpipe")
 	previousScope := "0"
 	unreadLoops := make(map[string]bool)
 	var plainWords simplePlainWords
@@ -1218,6 +1232,14 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 				if ran {
 					states[parent] = uniqueSimpleStates(simpleEndFunctionBody(body, previousScope))
 				}
+			case lastPipelineStageScopeKind:
+				// zsh runs the last stage of a pipeline in the shell itself,
+				// and bash does with lastpipe: the state that stage leaves
+				// is a reading of the statements after the pipeline too,
+				// beside the one that dropped it (rel-1-0-10:GAP-2459).
+				if ran && lastStageInShell {
+					states[parent] = uniqueSimpleStates(append(slices.Clone(simpleScopeStates(states, parent)), body...))
+				}
 			}
 			// A pipeline sibling may inherit from an ancestor when this
 			// scope has no state of its own. Do not install an empty entry:
@@ -1235,7 +1257,7 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 		if slices.ContainsFunc(part.binds, func(bind simpleLoopBind) bool { return bind.fork }) {
 			reads = simpleParamNames(part.text)
 		}
-		if !simpleEnterForkedLoops(states, part, unreadLoops, &plainWords) {
+		if !simpleEnterForkedLoops(states, part, unreadLoops, &plainWords, flavors) {
 			return parseGap()
 		}
 		variants := simpleScopeStates(states, part.scope)
@@ -1661,7 +1683,7 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 				// original hook directory as an authoritative base.
 				if call, ok := stmt.Cmd.(*syntax.CallExpr); ok && len(call.Args) != 0 {
 					program, known := simpleStaticProgramWord(call.Args[0], effective)
-					if !known || program != "trap" &&
+					if !known || program != "trap" && !simpleWrappedBindingBuiltin(call, effective) &&
 						ChangesShellDirectory(CommandFact{Dialect: DialectPOSIX, Program: program}) {
 						nextCWD, changedDirectory = "", true
 					}
@@ -1688,21 +1710,16 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 				state.cwdUnknown = nextCWD == ""
 			}
 			if part.read != nil {
-				if values, ok := part.read.values(state.vars); ok {
-					if !part.read.call.Certain {
-						// The read may end before it sets its names (a prompt, a
-						// timeout, a count, a zsh meaning): the state without
-						// them stays a reading too.
-						nextVariants = append(nextVariants, simpleHomeReadings(state.clone())...)
-					}
-					for index, name := range part.read.call.Names {
-						if value := values[index]; strings.ContainsAny(value, " \t\n*?[") {
-							delete(state.vars, name)
-						} else {
-							state.vars[name] = value
-						}
-					}
+				// The read or mapfile sets its names as each shell flavor reads
+				// the input, printf -v the name it formats; the readings it may
+				// leave unset stay too (simpleReadWord.apply).
+				after := part.read.apply(state, flavors, interpreter)
+				for _, other := range after[1:] {
+					nextVariants = append(nextVariants, simpleHomeReadings(other)...)
 				}
+				state = after[0]
+			} else {
+				simpleForgetWrittenArrays(state.vars, stmt)
 			}
 			nextVariants = append(nextVariants, simpleHomeReadings(state)...)
 			if part.maySkip && (len(prior.forked) != 0 || simpleHomeChanged(prior, state)) {
@@ -1776,7 +1793,7 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 func windowsSimpleCommands(input Input, facts Facts) []SimpleCommand {
 	source := input.Command
 	if source == "" && argsExecutionTool(input.Tool) {
-		source = extractArgsForTool(input.Args, input.Tool).command
+		source = extractInputArgs(input).command
 	}
 	if source == "" {
 		return nil
@@ -2431,7 +2448,13 @@ func simpleEndFunctionBody(states []simpleShellState, scope string) []simpleShel
 // them set HOME and whether the walk read the value HOME has after them.
 func updateSimpleVariables(vars map[string]string, assigns []*syntax.Assign) (homeSet, homeKnown bool) {
 	for _, assign := range assigns {
-		if assign == nil || assign.Name == nil || assign.Index != nil || assign.Array != nil {
+		if assign == nil || assign.Name == nil {
+			continue
+		}
+		if assign.Index != nil || assign.Array != nil {
+			// a[i]=x, a=(...), a+=(...) of an array the walk holds
+			// (simpleAssignArray); a scalar keeps what it had.
+			simpleAssignArray(vars, assign)
 			continue
 		}
 		name := assign.Name.Value
@@ -2627,6 +2650,26 @@ func callBindsNames(call *syntax.CallExpr, match func(string) bool, every []stri
 		}
 	}
 	return names
+}
+
+// simpleWrappedBindingBuiltin reports builtin or command before read,
+// mapfile, readarray or printf: the call runs that builtin, which binds names
+// and leaves the folder of the shell as it is. Read as a builtin that may
+// move the shell, it left every later relative operand unplaced, so the walk
+// gave the call up and a binding the call makes was never read
+// (rel-1-0-10:GAP-2472).
+func simpleWrappedBindingBuiltin(call *syntax.CallExpr, vars map[string]string) bool {
+	if len(call.Args) < 2 {
+		return false
+	}
+	if wrapper, known := simpleStaticProgramWord(call.Args[0], vars); !known || wrapper != "builtin" && wrapper != "command" {
+		return false
+	}
+	switch program, known := simpleStaticProgramWord(call.Args[1], vars); program {
+	case "read", "mapfile", "readarray", "printf":
+		return known
+	}
+	return false
 }
 
 // simpleCallReadsHome reports a read, mapfile, readarray or printf -v call
@@ -2879,7 +2922,7 @@ func simpleStaticWordAs(word *syntax.Word, vars map[string]string, allowNewline,
 			return lit.Value, true
 		}
 	}
-	safe := true
+	safe, indexed := true, false
 	var quotedLits map[*syntax.Lit]bool
 	syntax.Walk(word, func(node syntax.Node) bool {
 		switch part := node.(type) {
@@ -2903,6 +2946,12 @@ func simpleStaticWordAs(word *syntax.Word, vars map[string]string, allowNewline,
 				safe = false
 				return false
 			}
+			if part.Index != nil {
+				// An element of an array the walk holds (simpleArrayWord),
+				// read once the word is spelled without it.
+				indexed = true
+				return false
+			}
 			_, known := vars[part.Param.Value]
 			// ${NAME:-word} and ${NAME-word} read NAME, or the static word
 			// when the walk holds no value for NAME (unset in the walk): the
@@ -2923,9 +2972,18 @@ func simpleStaticWordAs(word *syntax.Word, vars map[string]string, allowNewline,
 	if !safe {
 		return "", false
 	}
+	if indexed {
+		spelled, with, ok := simpleArrayWord(word, vars)
+		if !ok {
+			return "", false
+		}
+		return simpleStaticWordAs(spelled, with, allowNewline, allowPWDSuffix, quotedPattern)
+	}
 	names := make([]string, 0, len(vars))
 	for name := range vars {
-		names = append(names, name)
+		if !simpleArrayBookkeeping(name) {
+			names = append(names, name)
+		}
 	}
 	slices.Sort(names)
 	env := make([]string, 0, len(names))

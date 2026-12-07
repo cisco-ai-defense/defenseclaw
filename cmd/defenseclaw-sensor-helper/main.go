@@ -68,6 +68,13 @@ var (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--write-shirudo-status" {
+		if err := writeShirudoStatus(); err != nil {
+			fmt.Fprintln(os.Stderr, "defenseclaw-sensor-helper:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	// The sandbox kernel feed (Linux, sandboxfeed_linux.go) is a mode of its
 	// own that shares none of the broker's flags.
 	if code, ok := sandboxFeedMode(os.Args[1:]); ok {

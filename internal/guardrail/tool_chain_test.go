@@ -193,11 +193,12 @@ func TestToolChainExistingBitAssignmentsRemainStable(t *testing.T) {
 			ToolChainCount, ToolChainKnownResultMask)
 	}
 	definition, _ := ToolChainDefinitionByID(ToolChainSQLServerXPCommandShellExecution)
-	if ToolChainKnownStepMask != uint64(0x1fffffffffffffff) ||
+	if ToolChainKnownStepMask != uint64(0x3fffffffffffffff) ||
 		ToolChainArtifactMutationBarrier != uint64(1<<19) ||
+		ToolChainArtifactPathMutation != uint64(1<<61) ||
 		ToolChainKnownStepMask&ToolChainReservedSignBit != 0 {
-		t.Fatalf("step/barrier bounds=%#x/%#x want 0x1fffffffffffffff/0x80000",
-			ToolChainKnownStepMask, ToolChainArtifactMutationBarrier)
+		t.Fatalf("step/barrier/path mutation bounds=%#x/%#x/%#x want 0x3fffffffffffffff/0x80000/0x2000000000000000",
+			ToolChainKnownStepMask, ToolChainArtifactMutationBarrier, ToolChainArtifactPathMutation)
 	}
 	if definition.MutationBit != uint64(1<<24) {
 		t.Fatalf("SQL mutation bit=%#x want %#x", definition.MutationBit, uint64(1<<24))

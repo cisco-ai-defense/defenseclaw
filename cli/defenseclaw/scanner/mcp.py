@@ -60,6 +60,7 @@ from defenseclaw.config import (
     MCPScannerConfig,
     MCPScannerYARAConfig,
     MCPServerEntry,
+    cisco_ai_defense_api_base,
 )
 from defenseclaw.models import Finding, ScanResult
 from defenseclaw.paths import bundled_mcp_yara_rules_dir
@@ -2168,9 +2169,10 @@ class MCPScannerWrapper:
         if not llm_api_key and llm.is_local_provider():
             llm_api_key = "local-no-key"
 
+        api_endpoint = cisco_ai_defense_api_base(aid.endpoint)
         sdk_config = MCPConfig(
             api_key=aid.resolved_api_key(),
-            endpoint_url=aid.endpoint,
+            endpoint_url=api_endpoint,
             llm_provider_api_key=llm_api_key,
             llm_model=litellm_model(llm),
             llm_base_url=llm.request_base_url(),
@@ -2200,7 +2202,7 @@ class MCPScannerWrapper:
         )
         _scope_network_analyzer_dns(
             scanner,
-            api_endpoint=aid.endpoint,
+            api_endpoint=api_endpoint,
             llm_base_url=llm.base_url,
             llm_uses_local_default=llm.is_local_provider(),
             llm_uses_aws_credentials=_llm_uses_aws_credentials(llm),

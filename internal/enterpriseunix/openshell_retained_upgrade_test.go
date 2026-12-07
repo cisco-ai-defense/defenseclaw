@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 )
 
 // G05 retained an authentic OpenShell 0.1.3 MicroVM named t7y-cem1-legacy.

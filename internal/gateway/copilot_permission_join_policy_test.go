@@ -120,8 +120,8 @@ func TestNativeCopilotPermissionJoinRunsTheLiveSandboxGate(t *testing.T) {
 	project := requireSandboxProject(t)
 	f := newManagedHookAuditFixtureFor(t, "copilot", nil)
 	cfg := f.api.liveBaseConfig(t.Context())
-	cfg.OpenShell.Enabled = true
-	cfg.OpenShell.Admin.RequestAccess = "it-security@example.com"
+	cfg.Sandbox.Enabled = true
+	cfg.Sandbox.Admin.RequestAccess = "it-security@example.com"
 
 	// Control: with no floor the empty callback reuses the allow (so the
 	// refusal below is the sandbox gate, not a missed join).
@@ -135,7 +135,7 @@ func TestNativeCopilotPermissionJoinRunsTheLiveSandboxGate(t *testing.T) {
 	if line := copilotJoinManagedPost(t, f, "preToolUse", copilotJoinPreToolUse(t, "floor", project)); !strings.Contains(line, `"action":"allow"`) {
 		t.Fatalf("preToolUse: %s", line)
 	}
-	cfg.OpenShell.Admin.RequiredFor = []string{"copilot"}
+	cfg.Sandbox.Admin.RequiredFor = []string{"copilot"}
 	line := copilotJoinManagedPost(t, f, "permissionRequest", copilotJoinPermission(t, "floor", project))
 	if strings.Contains(line, `"action":"allow"`) || !strings.Contains(line, "sandbox") {
 		t.Fatalf("permission callback skipped the newly required sandbox gate: %s", line)

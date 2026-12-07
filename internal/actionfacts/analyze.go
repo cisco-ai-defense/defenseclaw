@@ -54,6 +54,7 @@ func analyze(input Input, twinCommand string, capture *redirectTargetCapture) Fa
 	facts := analyzeReading(input, twinCommand, capture)
 	if facts.credentialPaths != nil {
 		facts.credentialPaths.budget = input.CredentialWalkBudget
+		facts.credentialPaths.client = slices.Clone(input.ClientSearchCredentialReads)
 	}
 	return facts
 }
@@ -107,7 +108,7 @@ func analyzeReading(input Input, twinCommand string, capture *redirectTargetCapt
 		return facts
 	}
 
-	extracted := extractArgsForToolAt(input.Args, input.Tool, patchCallCWD(input))
+	extracted := extractInputArgsAt(input, patchCallCWD(input))
 	for _, issue := range extracted.issues {
 		base.addIssue(issue)
 	}

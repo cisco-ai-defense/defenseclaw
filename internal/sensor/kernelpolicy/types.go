@@ -45,6 +45,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend"
 	kernel "github.com/defenseclaw/defenseclaw/policies/kernel"
 )
 
@@ -94,10 +95,24 @@ const (
 	FamilyConnect  Family = "connect"
 	FamilyControls Family = "controls"
 	FamilyBurnin   Family = "controls-burnin"
+	// FamilyDescendants and FamilyDescendantsBurnin carry the opt-in
+	// controls (enterprise.kernel.controls), for the agent's descendants
+	// only. They mirror controls and controls-burnin: the same users,
+	// connectors, mode and anchors, in a policy of their own (the controls
+	// policy's file_open hook has no selector left).
+	FamilyDescendants       Family = "descendants"
+	FamilyDescendantsBurnin Family = "descendants-burnin"
 )
 
 // Families lists every family in load order.
-var Families = []Family{FamilyObserve, FamilyConnect, FamilyControls, FamilyBurnin}
+var Families = []Family{FamilyObserve, FamilyConnect, FamilyControls, FamilyBurnin, FamilyDescendants, FamilyDescendantsBurnin}
+
+// isEnforcingFamily reports a family that denies in enforce mode: controls,
+// or its opt-in mirror descendants.
+func isEnforcingFamily(f Family) bool { return f == FamilyControls || f == FamilyDescendants }
+
+// isBurninFamily reports a family that only measures (always monitor).
+func isBurninFamily(f Family) bool { return f == FamilyBurnin || f == FamilyDescendantsBurnin }
 
 // PolicyMode is a loaded policy's mode. Monitor elides Override; a deny only
 // happens in enforce.
@@ -163,6 +178,15 @@ const (
 	// (enrollment.unenrolled_users is not deny). The helper enrolls each of
 	// them for every account of the enumerator's eligible-accounts record.
 	EnvMachinePolicyConnectors = "DEFENSECLAW_SENSOR_TETRAGON_MACHINE_POLICY_CONNECTORS"
+	// EnvKernelBackend is enterprise.kernel.backend when it is not auto:
+	// tetragon, shirudo or native (kernelbackend). The six variables above
+	// keep their names, so a drop-in still configures a helper of the
+	// previous release after a downgrade.
+	EnvKernelBackend = "DEFENSECLAW_SENSOR_KERNEL_BACKEND"
+	// EnvKernelControls is enterprise.kernel.controls expanded: the comma
+	// list of opt-in control ids the helper renders (Preview). Unset is
+	// none.
+	EnvKernelControls = "DEFENSECLAW_SENSOR_KERNEL_CONTROLS"
 )
 
 // MaxEnforceAcks bounds the digests enforce_ack may list: a release and
@@ -188,7 +212,7 @@ const (
 
 // policyNamePattern is the only shape of name the helper may ever delete,
 // and only when its own state also recorded it.
-var policyNamePattern = lazyregexp.New(`^defenseclaw-(observe|connect|controls|controls-burnin)-[0-9a-f]{8}$`)
+var policyNamePattern = lazyregexp.New(`^defenseclaw-(observe|connect|controls|controls-burnin|descendants|descendants-burnin)-[0-9a-f]{8}$`)
 
 // IsDefenseClawName reports whether name has the shape of a policy this
 // package loads. Matching the shape is necessary, never sufficient, to touch
@@ -236,7 +260,13 @@ const (
 	NoteExtraLinks = "protected_file_extra_links"
 	// NoteDentryMount:<path> is a protected path whose link and rename
 	// selectors were left out because its home is not on the root mount.
-	NoteDentryMount        = "kernel_link_rename_not_covered"
+	NoteDentryMount = "kernel_link_rename_not_covered"
+	// NoteSymlinkedName:<path> is the catalog name of an opt-in hook file
+	// with a symlink on the way to it that no value can name (outside the
+	// home, in a folder the controls do not name, or too long a chain): the
+	// file it points to is protected, but that link could be removed or
+	// replaced so the name leads to a new file.
+	NoteSymlinkedName      = "kernel_protected_name_symlinked"
 	ReasonNoAnchors        = "kernel_enforce_inactive: no anchors"
 	ReasonNoReadyUsers     = "kernel_enforce_inactive: no user finished burn-in"
 	ReasonIdentityUnknown  = "tetragon_identity_unknown"
@@ -341,12 +371,21 @@ func (d Dirs) Lock() string { return d.State + "/tetragon.lock" }
 // they are rendered for, and no per-host input.
 func Digest() string { return kernel.Digest() }
 
-// AckMatches reports whether ack approves this build's control set.
-func AckMatches(ack string) bool { return kernel.AckMatches(ack) }
-
 // Intent is what the drop-in asks for. Only root-owned inputs reach it.
 type Intent struct {
 	Mode Mode
+	// Requested is the mode the drop-in asked for when another kernel
+	// backend runs and the Tetragon runtime therefore runs Mode off;
+	// empty when the Tetragon runtime runs the drop-in's mode. It is
+	// published so the lifecycle can tell the helper applied the drop-in;
+	// Key and Digest leave it out.
+	Requested Mode
+	// Backend is the kernel backend the drop-in asks for; empty is auto,
+	// and a name this build does not know is kernelbackend.KindUnknown.
+	Backend kernelbackend.Kind
+	// Controls are the opt-in control ids the drop-in turns on, sorted
+	// (kernel.Expand). They change the kernel_policy digest (Digest).
+	Controls []string
 	// BurnIn is the covered time a user needs before it is enforced: 0, or
 	// MinBurnIn..MaxBurnIn.
 	BurnIn time.Duration
@@ -370,12 +409,26 @@ type Intent struct {
 
 // Key identifies the intent for the purpose of clearing operator overrides:
 // an override lasts until the mode or the approval changes.
-func (i Intent) Key() string { return string(i.Mode) + "|" + strings.Join(i.EnforceAcks, ",") }
+func (i Intent) Key() string {
+	key := string(i.Mode) + "|" + strings.Join(i.EnforceAcks, ",")
+	if len(i.Controls) > 0 {
+		key += "|" + strings.Join(i.Controls, ",")
+	}
+	return key
+}
 
-// Approves reports whether enforce_ack approves this build's control set.
+// Selection is what the intent renders beyond the built-in controls.
+func (i Intent) Selection() kernel.Selection { return kernel.Selection{Controls: i.Controls} }
+
+// Digest is the kernel_policy digest of this intent's selection: Digest()
+// when it turns on no opt-in control.
+func (i Intent) Digest() string { return kernel.DigestOf(i.Selection()) }
+
+// Approves reports whether enforce_ack approves this build's control set as
+// the intent selects it.
 func (i Intent) Approves() bool {
 	for _, ack := range i.EnforceAcks {
-		if AckMatches(ack) {
+		if kernel.AckMatchesFor(i.Selection(), ack) {
 			return true
 		}
 	}
@@ -423,7 +476,8 @@ type Lookup func(name string) (string, bool)
 //   - a bad burn_in is the default 168h (longer is safer);
 //   - a bad enforce_ack, or a list with one bad digest or more than
 //     MaxEnforceAcks, is empty (no approval);
-//   - a bad customer_events is off (nothing forwarded).
+//   - a bad customer_events is off (nothing forwarded);
+//   - a bad backend is auto (empty).
 func IntentFromLookup(lookup Lookup) Intent {
 	intent := Intent{Mode: ModeConsume, BurnIn: DefaultBurnIn}
 	if lookup == nil {
@@ -462,6 +516,25 @@ func IntentFromLookup(lookup Lookup) Intent {
 		default:
 			intent.CustomerEvents = CustomerEventsOff
 			*notes = append(*notes, WarnConfigInvalid+":"+EnvCustomerEvents)
+		}
+	}
+	if value, ok := lookup(EnvKernelBackend); ok {
+		// A name this build does not know is kept as unknown, which the
+		// backend selection caps with a reason: never run as Tetragon.
+		backend, err := kernelbackend.ParseKind(value)
+		if err != nil {
+			*notes = append(*notes, WarnConfigInvalid+":"+EnvKernelBackend)
+		}
+		if backend != kernelbackend.KindAuto {
+			intent.Backend = backend
+		}
+	}
+	if value, ok := lookup(EnvKernelControls); ok && strings.TrimSpace(value) != "" {
+		// A list that does not expand turns on nothing: the narrower side.
+		if ids, err := kernel.Expand(strings.Split(value, ",")); err != nil {
+			*notes = append(*notes, WarnConfigInvalid+":"+EnvKernelControls)
+		} else if len(ids) > 0 {
+			intent.Controls = ids
 		}
 	}
 	intent.EnforceConnectors = connectorList(lookup, EnvEnforceConnectors, notes)

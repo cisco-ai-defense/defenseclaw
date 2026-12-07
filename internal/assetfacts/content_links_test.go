@@ -4,16 +4,22 @@
 package assetfacts
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 )
 
 func symlinkOrSkip(t *testing.T, target, link string) {
 	t.Helper()
 	if err := os.Symlink(target, link); err != nil {
-		t.Skipf("symlinks are not available: %v", err)
+		if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+			t.Skipf("Windows symlink privilege is not held (1314): %v", err)
+		}
+		t.Fatalf("create symlink: %v", err)
 	}
 }
 

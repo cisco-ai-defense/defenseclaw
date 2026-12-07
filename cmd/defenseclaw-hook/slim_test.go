@@ -37,8 +37,8 @@ var slimHookForbidden = []string{
 	"github.com/defenseclaw/defenseclaw/internal/cli/",
 	"github.com/defenseclaw/defenseclaw/internal/gateway",
 	"github.com/defenseclaw/defenseclaw/internal/gateway/",
-	"github.com/defenseclaw/defenseclaw/internal/openshell",
-	"github.com/defenseclaw/defenseclaw/internal/openshell/",
+	"github.com/defenseclaw/defenseclaw/internal/sandbox",
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/",
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/",
 	"github.com/defenseclaw/defenseclaw/internal/telemetry",
 	"github.com/defenseclaw/defenseclaw/internal/telemetry/",
@@ -79,12 +79,12 @@ var slimHookForbidden = []string{
 
 // slimHookAllowed are the packages under a forbidden prefix the hook needs:
 // the connector hook runtime, and the sandbox profile pack check its config
-// load runs (openshell/packs and its egress rules, rel-1-0-10:GAP-0603), not
+// load runs (sandbox/packs and its egress rules, rel-1-0-10:GAP-0603), not
 // the sandbox runtime.
 var slimHookAllowed = []string{
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector",
-	"github.com/defenseclaw/defenseclaw/internal/openshell/packs",
-	"github.com/defenseclaw/defenseclaw/internal/openshell/egress",
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs",
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress",
 	// The rule loader verdict on a custom pack (GAP-0603) and what it uses.
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded",
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic",
@@ -559,6 +559,12 @@ func TestSlimHookForbiddenEntryWinsOverABroaderAllow(t *testing.T) {
 		linkTestModule + "/internal/gateway/router":                   true,
 		linkTestModule + "/internal/guardrail/bounded":                false,
 		linkTestModule + "/internal/guardrail/bounded/x":              true,
+		linkTestModule + "/internal/sandbox/packs":                    false,
+		linkTestModule + "/internal/sandbox/egress":                   false,
+		linkTestModule + "/internal/sandbox/nestguard":                true,
+		linkTestModule + "/internal/sandbox/openshell":                true,
+		linkTestModule + "/internal/sandbox/openshell/manager":        true,
+		linkTestModule + "/internal/sandboxreg":                       false,
 		"github.com/santhosh-tekuri/jsonschema/v6":                    true,
 	} {
 		if got := slimHookForbiddenEntry(dep) != ""; got != want {

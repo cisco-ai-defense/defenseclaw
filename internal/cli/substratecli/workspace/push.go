@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	osw "github.com/defenseclaw/defenseclaw/internal/openshell/workspace"
+	osw "github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/relay"
 )
 

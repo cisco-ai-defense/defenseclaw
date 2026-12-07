@@ -1544,8 +1544,11 @@ func (s *Service) revert(ctx context.Context, e *actorEntry, at time.Time) (Life
 	// window takes no barrier while it holds a secret read; the session
 	// windows still do (GAP-0292).
 	keepEgress := s.holdsEgress(e)
+	// The path mutation names no file: a revert may change any file, so it
+	// ends the alert-only artifact chains too.
 	barrier := guardrail.ToolChainProjection{ParseStatus: actionfacts.StatusNotApplicable,
-		DetectionStepMask: guardrail.ToolChainArtifactMutationBarrier}
+		DetectionStepMask: guardrail.ToolChainArtifactMutationBarrier |
+			guardrail.ToolChainArtifactPathMutation}
 	n := 0
 	for _, w := range windows {
 		scope, session := ScopeSession, w.ScopeDigest

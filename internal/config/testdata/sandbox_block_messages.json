@@ -1,0 +1,34 @@
+{
+  "_comment": "The refusal of a sandbox block the file's config_version does not read. cases: a config_version 10 block in a config_version 8 or 9 file; Go SandboxBlockBeforeV10Message and Python sandbox_keys.sandbox_block_before_v10_message must both return each message. v10_cases: a config_version 9 block in a config_version 10 file; Go refuses it with V10RetiredKeySummary and SandboxBlockInV10Action, and Python sandbox_keys.sandbox_version_shape_error returns summary; action.",
+  "cases": [
+    {
+      "version": 9,
+      "enterprise": false,
+      "message": "config_version 9 files keep the sandbox settings under `openshell:`, not `sandbox:`; move them there, or run `defenseclaw config migrate` to move config.yaml to config_version 10, which reads `sandbox:`"
+    },
+    {
+      "version": 9,
+      "enterprise": true,
+      "message": "config_version 9 files keep the sandbox settings under `enterprise.openshell:`, not `enterprise.sandbox:`; move them there, or run `defenseclaw config migrate` to move config.yaml to config_version 10, which reads `enterprise.sandbox:`"
+    },
+    {
+      "version": 8,
+      "enterprise": false,
+      "message": "config_version 8 files keep the sandbox settings under `openshell:`, not `sandbox:`; move them there, or run `defenseclaw config migrate` to move config.yaml to config_version 10, which reads `sandbox:`"
+    }
+  ],
+  "v10_cases": [
+    {
+      "enterprise": false,
+      "path": "$.openshell",
+      "summary": "a retired configuration key is not accepted in config_version 10",
+      "action": "move its keys under sandbox (the OpenShell-only keys under sandbox.openshell); `defenseclaw config migrate` does this for a config_version 9 file"
+    },
+    {
+      "enterprise": true,
+      "path": "$.enterprise.openshell",
+      "summary": "a retired configuration key is not accepted in config_version 10",
+      "action": "use enterprise.sandbox.openshell"
+    }
+  ]
+}

@@ -73,7 +73,7 @@ func powerShellReadableStatements(input Input, facts Facts, trunc *bounded.Trunc
 	}
 	source, cwd := input.Command, input.CWD
 	if source == "" {
-		extracted := extractArgsForTool(input.Args, input.Tool)
+		extracted := extractInputArgs(input)
 		if len(extracted.issues) != 0 || extracted.status != StatusComplete || len(extracted.argv) != 0 {
 			return Input{}, false, false
 		}

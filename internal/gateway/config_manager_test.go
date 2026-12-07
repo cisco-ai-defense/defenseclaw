@@ -1086,7 +1086,7 @@ func TestStandaloneConfigManagerAPIReloadLoadsOnlyTheRecordedGeneration(t *testi
 	refused := func(label string) {
 		t.Helper()
 		err := mgr.ReloadRecordedGeneration(t.Context(), "api:policy_reload")
-		if !errors.Is(err, errNoRecordedGeneration) || applied != 1 || mgr.rejected ||
+		if !errors.Is(err, errNoRecordedGeneration) || applied != 1 || !mgr.rejected ||
 			mgr.appliedGeneration != actionGeneration || mgr.Current().Guardrail.Mode != "action" {
 			t.Fatalf("%s: reload = %v, applies=%d rejected=%t recorded=%d mode=%q", label, err, applied, mgr.rejected,
 				mgr.appliedGeneration, mgr.Current().Guardrail.Mode)
@@ -1572,11 +1572,11 @@ func TestDiffConfigsMarksStorageIdentityRestartRequired(t *testing.T) {
 func TestDiffConfigsMarksOpenShellChanged(t *testing.T) {
 	oldCfg := &config.Config{}
 	newCfg := &config.Config{}
-	newCfg.OpenShell.Profile = "strict"
+	newCfg.Sandbox.Profile = "strict"
 
 	diff := diffConfigs(oldCfg, newCfg)
-	if !slices.Contains(diff.Changed, "openshell") {
-		t.Fatalf("changed = %v, missing openshell", diff.Changed)
+	if !slices.Contains(diff.Changed, "sandbox") {
+		t.Fatalf("changed = %v, missing sandbox", diff.Changed)
 	}
 }
 

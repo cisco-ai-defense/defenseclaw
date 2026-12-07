@@ -182,7 +182,7 @@ struct SandboxesView: View {
         ) { ask in
             Button("Always allow") { Task { await appState.decideSandboxAsk(ask, approve: true, always: true) } }
         } message: { _ in
-            Text("Every future sandbox may reach it too (openshell.egress.unblocked).")
+            Text("Every future sandbox may reach it too (sandbox.egress.unblocked).")
         }
         .confirmationDialog(
             "Unblock \(confirmAlwaysUnblock?.host ?? "") everywhere?",
@@ -193,7 +193,7 @@ struct SandboxesView: View {
                 Task { await appState.unblockSandboxDestination(host: event.host, sandbox: event.sandbox, always: true) }
             }
         } message: { _ in
-            Text("Adds the host to openshell.egress.unblocked. Private networks stay closed.")
+            Text("Adds the host to sandbox.egress.unblocked. Private networks stay closed.")
         }
     }
 

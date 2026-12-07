@@ -49,6 +49,7 @@ type renderInputs struct {
 	Version        string
 	InstalledAt    string
 	Config         *validatedConfig
+	ShirudoStatus  bool
 	Secrets        []string // credential names present in the secrets dir
 	LoadCredential bool
 	// MachinePolicy are the connectors the descriptor records as protected
@@ -89,6 +90,9 @@ func (e *Env) renderFiles(in renderInputs) ([]desiredFile, error) {
 	case "linux":
 		if in.Channel != ChannelPackage {
 			for _, unit := range e.Services.Units() {
+				if (unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer) && !in.ShirudoStatus {
+					continue
+				}
 				data, err := systemdunits.ReadFile(unit.Name)
 				if err != nil {
 					return nil, fmt.Errorf("embedded unit %s: %w", unit.Name, err)
@@ -105,6 +109,16 @@ func (e *Env) renderFiles(in renderInputs) ([]desiredFile, error) {
 				return nil, err
 			}
 			add(sysusersInstallPath(in.Channel), sysusers, 0o644, root, "sysusers")
+		}
+		if in.Channel == ChannelPackage && in.ShirudoStatus {
+			for _, name := range []string{unitShirudoStatus, unitShirudoTimer} {
+				unit := Unit{Name: name}
+				data, err := systemdunits.ReadFile(name)
+				if err != nil {
+					return nil, fmt.Errorf("embedded unit %s: %w", name, err)
+				}
+				add(e.Services.DefinitionPath(unit, in.Channel), data, 0o644, root, "unit")
+			}
 		}
 		for _, dropin := range e.renderDropins(in) {
 			add(dropin.Path, dropin.Data, 0o644, root, "dropin")

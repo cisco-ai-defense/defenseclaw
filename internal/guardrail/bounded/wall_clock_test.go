@@ -32,6 +32,13 @@ var readerClockReads = map[string]string{
 	// whole walk budget (probeUnder plus the file-unknown read, the same
 	// record as a spent walk budget), never an allow.
 	"internal/actionfacts/credential_path_reads.go:take": "walk slot wait in the hook's answer budget",
+	// The deadline of a walk made with NewCredentialWalkDeadline, which only a
+	// Substrate actor's kit makes, for the search reads it sends inside the
+	// hook facts headroom (rel-1-0-10:GAP-2766): a kit walk past it is cut and
+	// the kit sends no search reads, the 1.0.11 answer (no claim, no added
+	// read). The gateway's own walks never have one, so its reading counts
+	// work only.
+	"internal/actionfacts/credential_path_reads.go:cutNow": "actor kit search-read deadline, never a gateway reading",
 	// The settle check of a file system fingerprint (activeStateSettleLimit):
 	// a folder changed in the clock tick of the walk could change again with
 	// the same stamp, so its view is not kept across calls. It decides only

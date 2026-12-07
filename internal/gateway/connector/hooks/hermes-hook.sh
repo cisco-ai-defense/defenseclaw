@@ -9,6 +9,31 @@ set -euo pipefail
 # sandbox-visibility:GAP-0028). Before the first function call.
 unset -v FUNCNEST TMOUT EXECIGNORE POSIXLY_CORRECT 2>/dev/null || true
 set +o posix
+# Hermes 0.22.6 and later end the whole turn on a block directive printed
+# for pre_llm_call. DefenseClaw blocks tool calls only, as its native hook
+# does: a failure in any other named event prints no directive. An
+# invocation whose event cannot be read may be a tool call and blocks.
+# Hermes writes hook_event_name first, so the first bytes name the event,
+# even of input cut at the stdin cap; before the input is read, this reads
+# those bytes itself (every caller exits right after). PAYLOAD is only ever
+# the input this hook read: a PAYLOAD inherited from the agent is dropped.
+unset -v PAYLOAD 2>/dev/null || true
+hermes_event_blocks() {
+  local head="" spaced='{"hook_event_name": "' compact='{"hook_event_name":"' q='"'
+  if [ -n "${PAYLOAD+set}" ]; then
+    head="${PAYLOAD:0:96}"
+  else
+    IFS= read -r -d '' -n 96 -t 2 head 2>/dev/null || :
+  fi
+  case "$head" in
+    "$spaced"*) head="${head#"$spaced"}" ;;
+    "$compact"*) head="${head#"$compact"}" ;;
+    *) return 0 ;;
+  esac
+  case "$head" in *"$q"*) head="${head%%"$q"*}" ;; *) return 0 ;; esac
+  case "$head" in ''|*[!a-z_]*|pre_tool_call) return 0 ;; esac
+  return 1
+}
 {{end}}{{if not .Sandbox}}# The macOS execution probe has a hard zero-process limit. Reach the proof
 # using shell builtins, while still sourcing the installed hardening helper
 # and applying its resource limits. The registered hook path is absolute.
@@ -237,7 +262,8 @@ defenseclaw_boot_fails_closed() {
   defenseclaw_install_held
 }
 hermes_bootstrap_failure() {
-  echo "defenseclaw: hermes hook could not start; blocking (fail mode closed)" >&2
+  {{if not .SecureClient}}hermes_event_blocks || exit 0
+  {{end}}echo "defenseclaw: hermes hook could not start; blocking (fail mode closed)" >&2
   # Hermes acts on a synchronous JSON block, not on process status.
   printf '%s\n' '{"action":"block","message":"DefenseClaw hook failed closed"}'
   exit 0
@@ -248,7 +274,8 @@ trap '_dc_boot_rc=$?; if [ "$_dc_boot_rc" -ne 0 ] && defenseclaw_boot_fails_clos
 # it answers Hermes' block whatever the administrator's outage mode
 # (GAP-0340). defenseclaw_harden_env replaces this trap with the hook's own.
 hermes_bootstrap_failure() {
-  echo "defenseclaw: hermes hook could not start; blocking (fail mode closed)" >&2
+  {{if not .SecureClient}}hermes_event_blocks || exit 0
+  {{end}}echo "defenseclaw: hermes hook could not start; blocking (fail mode closed)" >&2
   # Hermes acts on a synchronous JSON block, not on process status.
   printf '%s\n' '{"action":"block","message":"DefenseClaw hook failed closed"}'
   exit 0
@@ -318,7 +345,8 @@ _DC_HOOK_DATA_DIR="${HOOK_DIR}/.."
   ! defenseclaw_install_held || _DC_HOME_FAIL_MODE="closed"
   case "${DEFENSECLAW_STRICT_AVAILABILITY:-}" in 1|true|TRUE|yes|YES) _DC_HOME_FAIL_MODE="closed" ;; esac
   if [ "$_DC_HOME_FAIL_MODE" != "open" ]; then
-    echo "defenseclaw: hook home unavailable; blocking (fail mode closed)" >&2
+    {{if not .SecureClient}}hermes_event_blocks || exit 0
+    {{end}}echo "defenseclaw: hook home unavailable; blocking (fail mode closed)" >&2
     # Hermes acts on a synchronous JSON block, not on process status.
     printf '%s\n' '{"action":"block","message":"DefenseClaw hook failed closed"}'
     exit 0
@@ -343,6 +371,7 @@ fi
 # counts as loaded only when its functions are defined.
 if [ ! -r "${HOOK_DIR}/_hardening.sh" ] || ! command . "${HOOK_DIR}/_hardening.sh" ||
   ! declare -F defenseclaw_harden_env >/dev/null; then
+  hermes_event_blocks || exit 0
   echo "defenseclaw: hermes hook hardening helper unavailable; blocking (fail mode closed)" >&2
   printf '%s\n' '{"action":"block","message":"DefenseClaw hook failed closed"}'
   exit 0
@@ -375,7 +404,8 @@ readonly FAIL_MODE
 
 hermes_sandbox_block() {
   defenseclaw_log_hook_failure hermes hermes-hook "$1" "$2" closed fail_closed
-  echo "defenseclaw: hermes hook: $1, blocking (sandbox hooks fail closed)" >&2
+  {{if not .SecureClient}}hermes_event_blocks || exit 0
+  {{end}}echo "defenseclaw: hermes hook: $1, blocking (sandbox hooks fail closed)" >&2
   printf '{"action":"block","message":"%s"}\n' "$(defenseclaw_json_escape "DefenseClaw blocked this tool call because its policy check failed: $1")"
   exit 2
 }{{else}}FAIL_MODE="{{.FailMode}}"
@@ -461,7 +491,8 @@ hermes_block_message() {
 }
 
 hermes_block() {
-  printf '{"action":"block","message":"%s"}\n' "$(defenseclaw_json_escape "$(hermes_block_message "$1" "$2")")"
+{{if not .SecureClient}}  hermes_event_blocks || return 0
+{{end}}  printf '{"action":"block","message":"%s"}\n' "$(defenseclaw_json_escape "$(hermes_block_message "$1" "$2")")"
 }
 
 {{if and .Managed (not .SecureClient) (not .Sandbox)}}# A standalone managed hook blocks input too large to inspect in every
@@ -689,7 +720,11 @@ case "$ACTION" in
     ;;
   *) fail_response "invalid or missing action in gateway response" ;;
 esac
-{{end}}if [ -n "$OUTPUT" ] && [ "$OUTPUT" != "null" ]; then
+{{if not .SecureClient}}if [ "$ACTION" = block ] && ! hermes_event_blocks; then
+  # The gateway recorded the finding; Hermes would end the turn on it.
+  OUTPUT=""
+fi
+{{end}}{{end}}if [ -n "$OUTPUT" ] && [ "$OUTPUT" != "null" ]; then
   echo "$OUTPUT"
 fi
 exit 0

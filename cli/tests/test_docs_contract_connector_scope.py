@@ -9,46 +9,63 @@ from pathlib import Path
 import pytest
 
 DOCS = Path(__file__).resolve().parents[2] / "docs-site/content/docs"
-PAGES = sorted(p for p in (DOCS / "connectors").glob("*.mdx") if "## Disable" in p.read_text() and "guardrail disable" in p.read_text())
+PAGES = sorted(p for p in (DOCS / "connectors").rglob("*.mdx") if "## Disable" in p.read_text() and "guardrail disable" in p.read_text())
 
 
-@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.stem)
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.relative_to(DOCS / "connectors").with_suffix("").as_posix())
 def test_turn_off_explains_single_and_multi_connector_scope(page):
     from defenseclaw.platform_support import is_proxy_connector
 
-    section = page.read_text().split("## Disable", 1)[1].split("\n## ", 1)[0]
-    assert "single-connector" in section
-    assert "defenseclaw guardrail disable --yes" in section
-    assert "`defenseclaw guardrail enable`" in section
-    if is_proxy_connector(page.stem):
+    # A group folder (openclaw/) keeps the connector page as its index.
+    name = page.parent.name if page.stem == "index" else page.stem
+
+    text = page.read_text()
+    section = text.split("## Disable", 1)[1].split("\n## ", 1)[0]
+    if is_proxy_connector(name):
         # A proxy connector runs alone: setup refuses it next to hook
-        # connectors, and enable needs guardrail.model (GAP-0667).
-        assert "cannot run next to hook connectors" in section
-        assert f"`defenseclaw setup {page.stem} --replace`" in section
-        assert "Turn it back on by running the Set up command again" in section
+        # connectors (said in the page's setup text), and enable needs
+        # guardrail.model.
+        assert "defenseclaw guardrail disable --yes" in section
+        assert "`defenseclaw guardrail enable`" in section
+        assert "cannot run next to hook connectors" in text
+        assert "--replace" in text
+        assert "Turn it back on by running setup again" in section
         return
-    assert "multi-connector" in section
-    assert f"--connector {page.stem}" in section
+    # A hook connector names itself in the command, which works on a
+    # single-connector install and on a multi-connector one; the switching
+    # page says what the command does in each case.
+    assert f"defenseclaw guardrail disable --connector {name} --yes" in section
+    assert f"defenseclaw guardrail enable --connector {name}" in section
+    switching = (DOCS / "connectors/switching-connectors.mdx").read_text()
+    assert "On a single-connector install, the same command turns off the whole guardrail." in switching
+
+
+def test_switching_page_explains_the_connector_selector():
+    switching = (DOCS / "connectors/switching-connectors.mdx").read_text()
+    assert "`disable --connector` removes DefenseClaw's hooks, plugin or settings from that one agent" in switching
+    assert "Other agents stay guarded." in switching
 
 
 @pytest.mark.parametrize("connector", ("openclaw", "zeptoclaw"))
 def test_proxy_recovery_keeps_the_saved_mode(connector):
-    section = (DOCS / "connectors" / f"{connector}.mdx").read_text().split("## Disable", 1)[1]
-    recovery = section.split("Turn it back on by running the Set up command again", 1)[1].split("\n", 1)[0]
+    group = DOCS / "connectors" / connector / "index.mdx"
+    page = group if group.is_file() else DOCS / "connectors" / f"{connector}.mdx"
+    section = page.read_text().split("## Disable", 1)[1]
+    recovery = section.split("Turn it back on by running setup again", 1)[1].split("\n", 1)[0]
     commands = re.findall(rf"`(defenseclaw setup {connector}[^`]+)`", recovery)
     assert commands == [f"defenseclaw setup {connector} --restart"]
 
 
 def test_hitl_selector_requires_multiple_connectors():
-    text = (DOCS / "hitl.mdx").read_text()
+    text = (DOCS / "guardrail/human-approval.mdx").read_text()
     assert "multi-connector install" in text
     assert "single connector, omit `--connector`" in text
 
 
-TURN_OFF_PAGES = sorted(p for p in (DOCS / "connectors").glob("*.mdx") if "## Disable" in p.read_text())
+TURN_OFF_PAGES = sorted(p for p in (DOCS / "connectors").rglob("*.mdx") if "## Disable" in p.read_text())
 
 
-@pytest.mark.parametrize("page", TURN_OFF_PAGES, ids=lambda p: p.stem)
+@pytest.mark.parametrize("page", TURN_OFF_PAGES, ids=lambda p: p.relative_to(DOCS / "connectors").with_suffix("").as_posix())
 def test_turn_off_lists_only_commands_the_cli_runs(page):
     """GAP-0563: every command in "Turn it off" is a real command the CLI does not refuse."""
     import click
@@ -85,6 +102,6 @@ def test_kiro_setup_discloses_the_cli_setting_it_writes(capsys):
     assert "~/.kiro/settings/mcp.json is discovery-only" in notice
     assert "cli.json and ~/.kiro/settings/mcp.json are discovery-only" not in notice
 
-    page = (DOCS / "connectors/kiro.mdx").read_text().split("## Files it changes", 1)[1].split("## Limits", 1)[0]
+    page = (DOCS / "connectors/kiro.mdx").read_text().split("## Files DefenseClaw will modify", 1)[1].split("## Native Windows", 1)[0]
     assert "~/.kiro/settings/cli.json" in page and "chat.defaultAgent" in page
     assert "unset or built-in" in page and "custom default" in page

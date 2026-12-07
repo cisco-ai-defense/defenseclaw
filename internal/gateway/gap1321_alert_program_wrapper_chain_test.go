@@ -71,6 +71,9 @@ func TestGAP1321AlertLevelProgramBehindWrapperChainsKeepsTheProgramVerdict(t *te
 				if program.rule != "" && tier.tier != bounded.TierPermissive {
 					want = "alert"
 				}
+				if program.rule == "CMD-PIPE-CURL" && tier.tier == bounded.TierStrict {
+					want = "block" // strict blocks a fetched script piped to a shell
+				}
 				if alone != want {
 					t.Fatalf("%s alone on %s in tier %s: action %q, want %q; findings=%v", program.id, route.name, tier.name, alone, want, aloneFindings)
 				}

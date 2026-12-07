@@ -17,8 +17,8 @@ func TestAddSandboxPolicyWarnings(t *testing.T) {
 	f := false
 	cfg := &config.Config{}
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"contractors":   {Mode: "action", Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"claudecode", "codex"}, UserApprovals: "session"}},
-		"offline-floor": {Mode: "action", Sandbox: &config.OpenShellAdminConfig{AllowMount: &f}},
+		"contractors":   {Mode: "action", Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"claudecode", "codex"}, UserApprovals: "session"}},
+		"offline-floor": {Mode: "action", Sandbox: &config.SandboxAdminConfig{AllowMount: &f}},
 	}
 	cfg.Guardrail.ProfileAssignments = []config.ProfileAssignment{{Profile: "contractors", Match: config.ProfileMatch{Groups: []string{`CORP\Contractors`}}}}
 	cfg.Guardrail.DefaultProfile = "offline-floor"

@@ -89,7 +89,8 @@ func TestReadCallReadings(t *testing.T) {
 		{call: `builtin read u`, input: "a\n", names: []string{"u"}, want: [][]string{{"a"}}, certain: true, binds: true},
 		{call: `read`, input: "  a b \n", names: []string{"REPLY"}, want: [][]string{{"  a b "}}, certain: true, binds: true},
 		{call: `read -r`, input: "a\\b\n", names: []string{"REPLY"}, want: [][]string{{"a\\b"}}, certain: true, binds: true},
-		{call: `read -a arr`, input: "a b\n", names: []string{"arr"}, unknown: true, binds: true},
+		// bash only: zsh has no -a, the read fails there (elsewhere).
+		{call: `read -a arr`, input: "a b\n", names: []string{"arr"}, elsewhere: true, unknown: true, binds: true},
 		{call: `read -A arr`, input: "a b\n", names: []string{"arr"}, unknown: true, binds: true},
 		{call: `read $opt u`, input: "a\n", names: []string{"u"}, unknown: true, binds: true},
 		{call: `read -k u`, input: "a\n", names: []string{"u"}, unknown: true, binds: true},

@@ -566,9 +566,9 @@ func NewCiscoInspectClient(cfg *config.CiscoAIDefenseConfig, dotenvPath string) 
 		return nil
 	}
 
-	endpoint := strings.TrimRight(cfg.Endpoint, "/")
+	endpoint := config.CiscoAIDefenseEndpointOrigin(cfg.Endpoint)
 	if endpoint == "" {
-		endpoint = "https://us.api.inspect.aidefense.security.cisco.com"
+		endpoint = config.DefaultCiscoAIDefenseEndpoint
 	}
 
 	timeout := time.Duration(cfg.TimeoutMs) * time.Millisecond
@@ -695,7 +695,7 @@ func (c *CiscoInspectClient) Inspect(ctx context.Context, messages []ChatMessage
 	call := inspectCall{
 		client:   c.client,
 		endpoint: c.endpoint,
-		urlPath:  "/api/v1/inspect/chat",
+		urlPath:  config.CiscoAIDefenseAPIV1Path + "/inspect/chat",
 		payload:  payload,
 		setAuth: func(req *http.Request) {
 			req.Header.Set("X-Cisco-AI-Defense-API-Key", c.apiKey)

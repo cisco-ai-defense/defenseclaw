@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -1704,12 +1705,32 @@ def exec_gateway(argv: Sequence[str]) -> NoReturn:
             # Windows has no exec: os.execv starts a new process and this one exits 0 at once, so a script
             # lost the gateway's exit code (a usage error or a failed template scan read as success,
             # GAP-2349) and the console got its prompt back early.
-            raise SystemExit(_run([binary, *argv], check=False).returncode)
+            raise SystemExit(_run_leaving_ctrl_c_to_it([binary, *argv]))
         _execv(binary, [binary, *argv])
     except OSError as exc:
         ux.echo(f"could not start {binary}: {exc.strerror or exc}", err=True)
         raise SystemExit(1) from exc
     raise SystemExit(0)  # only reached when a test replaces _execv
+
+
+def _run_leaving_ctrl_c_to_it(argv: list[str]) -> int:
+    """Run the gateway on Windows, wait for it and return its exit code; Ctrl+C is the gateway's to handle.
+
+    Ctrl+C on a console reaches every process attached to it. The gateway handles it: a run deletes the
+    half-made agent and puts the terminal back, a wait for room stops cleanly. While this process waits, it ignores
+    Ctrl+C and Ctrl+Break, so it neither kills the gateway (subprocess.run kills its child a quarter second after a
+    KeyboardInterrupt) nor ends before it and gives the console back to the shell while the gateway still runs.
+    """
+    previous: dict[int, Any] = {}
+    for name in ("SIGINT", "SIGBREAK"):
+        number = getattr(signal, name, None)
+        if number is not None:
+            previous[number] = signal.signal(number, signal.SIG_IGN)
+    try:
+        return _run(argv, check=False).returncode
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
 
 
 def _forward(ctx: click.Context, **_params: Any) -> NoReturn:

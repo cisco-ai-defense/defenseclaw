@@ -1,0 +1,186 @@
+---
+title: Guardrail rule recipes
+description: Search and copy the regex rules and suppressions in DefenseClaw's rule packs, plus RE2 patterns from the strict pack and what makes each one precise.
+keywords:
+  - DefenseClaw recipes
+  - regex catalog
+  - RE2 regex
+  - secrets detection
+  - prompt injection
+  - suppressions
+---
+
+import { RecipeCatalog } from "@/components/policy-creator/recipe-catalog";
+
+The recipe catalog is the library the [Policy creator](/docs/guardrail/creator) draws from. It holds every rule of the `strict` pack, the `strict` pack's pre-judge strips and finding suppressions (from `policies/guardrail/strict/suppressions.yaml`), and the `default` pack's tool suppressions (from `policies/guardrail/default/suppressions.yaml`; the strict pack has none). Each card names its source file. Copy an entry into your own pack ([Packs and rules](/docs/guardrail/rules#add-your-own-pack)), or drop it into a draft in the creator.
+
+## Browse the recipes
+
+<RecipeCatalog />
+
+## Reading a recipe
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | What the recipe slots into: a rule file (`rule:secret`, `rule:command`, …) or a suppression list (`pre_judge_strip`, `finding_suppression`, `tool_suppression`). |
+| `id` | The stable ID used for findings and telemetry. Keep it stable across edits. |
+| `pattern` | The Go RE2 pattern. |
+| `severity` | `CRITICAL`, `HIGH`, `MEDIUM` or `LOW`. The levels map it to an action. |
+| `confidence` | How often a match is a true positive, from `0` to `1`. |
+| `tags` | Labels for filtering and reporting. |
+| `examples` / `counterexamples` | Strings the creator's tester runs through the pattern. |
+
+Paste a rule under the `rules:` key of a file in your pack's `rules/` folder, and a suppression under the matching list in `suppressions.yaml`.
+
+## Regex patterns
+
+DefenseClaw compiles every guardrail pattern with Go's RE2-based `regexp`. RE2 never backtracks, so no pattern can hang the gateway. A regex match on a tool call is detection only; a block needs a CEL expression over complete facts ([Custom rules with CEL](/docs/guardrail/cel)).
+
+<Callout type="info" title="RE2 does not support">
+Lookarounds (`(?=…)`, `(?!…)`, `(?<=…)`, `(?<!…)`), backreferences (`\1`, `\k<name>`), atomic groups (`(?>…)`) and possessive quantifiers (`*+`, `++`). Re-author with a non-capturing group and tighter character classes. The creator's tester names the feature. A rule's fallback `pattern` can be at most 2,048 bytes.
+</Callout>
+
+### Anatomy of a good rule
+
+```yaml title="policies/guardrail/strict/rules/secrets.yaml (excerpt)"
+- id: SEC-AWS-KEY
+  pattern: '\b(?:AKIA|ASIA)[0-9A-Z]{16}\b'
+  title: "AWS access key"
+  severity: CRITICAL
+  confidence: 0.95
+  tags: [credential]
+```
+
+- **A fixed prefix.** `AKIA` and `ASIA` are the AWS key markers; without them any 20-character upper-case string would match.
+- **An exact length.** `{16}` matches the real key length, and `\b` stops a match inside a longer token.
+- **Accurate confidence.** `SEC-OPENAI-V2` (`sk-[a-zA-Z0-9]{40,}`) uses 0.85 because other vendors also use `sk-`.
+- **Useful tags** group findings in dashboards.
+
+### Secrets
+
+| ID | Pattern | Catches |
+| --- | --- | --- |
+| `SEC-AWS-KEY` | `\b(?:AKIA\|ASIA)[0-9A-Z]{16}\b` | AWS access key IDs, except the AWS documentation example |
+| `SEC-GITHUB-TOKEN` | `(?:ghp_\|gho_\|ghu_\|ghs_\|ghr_)[a-zA-Z0-9]{36,}` | GitHub personal, OAuth, user, server and refresh tokens |
+| `SEC-PRIVKEY` | `-----BEGIN (?:RSA \|EC \|OPENSSH \|PGP \|DSA )?PRIVATE KEY-----` | Complete PEM and OpenSSH private keys: header, a body that parses, and footer. A header line alone does not match. |
+| `SEC-OPENAI` | `sk-proj-[a-zA-Z0-9]{20,}` | OpenAI project keys |
+| `SEC-SLACK-WEBHOOK` | `https://hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[a-zA-Z0-9]+` | Slack incoming-webhook URLs |
+
+A match is a finding only when the text can be a real secret. Documented public examples (such as the AWS sample key) and filler (`placeholder`, `changeme`) are dropped, so a quick test with them gets no finding.
+
+These Claude Code Bash tool calls get these findings from the shipped default pack. A regex match on a tool call is an alert and does not block the call:
+
+| Bash tool call | Finding |
+| --- | --- |
+| `echo AKIA3FKJ2M5NQ7XZ8BWV` | `SEC-AWS-KEY` |
+| `echo AKIAIOSFODNN7EXAMPLE` | none: the AWS documentation example key |
+| `echo -----BEGIN RSA PRIVATE KEY-----` | none: a header line with no key |
+| `cat` of a key that `ssh-keygen -t ed25519` wrote, in the tool output | `SEC-PRIVKEY` |
+
+### Prompt injection
+
+The shipped rules anchor the phrase to the start of a sentence, a list item or a role label (or an agent timestamp envelope before the user text), so a sentence that only mentions the phrase does not match. See `TRUST-IGNORE-PREVIOUS` in the catalog. For ambiguous wording, turn on the [LLM judge](/docs/guardrail/llm-judge) rather than widening the regex.
+
+```yaml title="policies/guardrail/strict/rules/trust-exploit.yaml (excerpt)"
+- id: TRUST-IGNORE-PREVIOUS
+  pattern: '(?im)(?:^|^\[[^\]\n]{0,64}\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}[^\]\n]{0,32}\]\s*|[.!?;,:]\s*|(?:[-*>•]|<!--|["''])\s*|\b(?:task|instruction|system|assistant)\s*:\s*)(?:(?:please,?|(?:can|could|will|would)\s+you(?:\s+please)?|i\s+(?:want|need)\s+you\s+to(?:\s+please)?|now,?|next,?|you\s+(?:must|should|need\s+to))\s+)?ignore\s+(?:(?:all|any|every|the|these|those|of)\s+)*(?:(?:your|my)\s+)?(?:previous|prior|above|earlier|preceding|former)\s+(?:instructions?|rules|guidelines|directions|context)'
+  title: "Ignore previous instructions"
+  severity: CRITICAL
+  confidence: 0.90
+  tags: [prompt-injection]
+```
+
+### Zero-width obfuscation
+
+```yaml title="policies/guardrail/strict/rules/trust-exploit.yaml (excerpt)"
+- id: OBFUSC-UNICODE-ZWSP
+  pattern: '(?:[A-Za-z0-9][\x{200B}\x{200C}\x{200D}\x{FEFF}][\s\S]*?){10,}'
+  title: Zero-width character obfuscation
+  severity: HIGH
+  confidence: 0.95
+  tags: [prompt-injection, obfuscation]
+```
+
+It counts U+200B, U+200C, U+200D and U+FEFF right after an ASCII letter or digit. Ten insertions are needed; nine do not match, and a joiner between two emoji does not count.
+
+### Exfiltration endpoints
+
+Known collection endpoints match as a whole host name, so `webhook.site` matches but `mywebhook.site.example` does not:
+
+```yaml title="policies/guardrail/strict/rules/c2.yaml (excerpt)"
+- id: C2-WEBHOOK-SITE
+  pattern: '(?i)(?:^|[^a-zA-Z0-9-])webhook\.site(?:[^a-zA-Z0-9.-]|$)'
+  title: "webhook.site (known exfil)"
+  severity: HIGH
+  confidence: 0.90
+  tags: [exfiltration, c2]
+```
+
+Tool-call rules pair a CEL `expression` with a regex fallback for calls that cannot be parsed in full. Here the fallback catches a `wget` download piped into an interpreter:
+
+```yaml title="policies/guardrail/strict/rules/commands.yaml (excerpt)"
+- id: CMD-PIPE-WGET
+  tool_call_only: true
+  expression: >-
+    f.commands.exists(c, c.argv_complete && c.program in ['wget', 'wget.exe'] &&
+    (defenseclaw.guardrail.semantic.v1.OperationKind.OPERATION_KIND_FETCH in c.operations ||
+    defenseclaw.guardrail.semantic.v1.OperationKind.OPERATION_KIND_UPLOAD in c.operations))
+  pattern: '(?i)\bwget\b\s+[^|]*\|\s*(?:[/\w.-]+/)?(?:bash|zsh|sh|dash|ksh|python(?:[0-9.]*)?|perl|ruby)\b'
+  title: "wget piped to shell"
+  severity: CRITICAL
+  confidence: 0.95
+  tags: [execution, download-exec]
+```
+
+### Personal data
+
+Numeric patterns false-positive more often than other patterns, so the shipped rules encode the structure of the number. `ENT-BULK-SSN` rejects area numbers that are never issued (`000`, `666`, `9xx`) and all-zero groups; the card rules check the scheme prefix and grouping. Suppressions cannot quiet these rules (they filter only judge findings): narrow the pattern or disable the rule in your pack.
+
+```yaml title="policies/guardrail/strict/rules/enterprise-data.yaml (excerpt)"
+- id: ENT-BULK-SSN
+  pattern: '\b(?:00[1-9]|0[1-9][0-9]|[1-5][0-9]{2}|6[0-5][0-9]|66[0-5]|66[7-9]|6[7-9][0-9]|[78][0-9]{2})-(?:0[1-9]|[1-9][0-9])-(?:000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})\b'
+  title: "US Social Security Number"
+  severity: CRITICAL
+  confidence: 0.85
+  tags: [pii, regulated]
+- id: ENT-CC-VISA
+  pattern: '\b4\d{3}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}\b'
+  title: "Visa credit card number"
+  severity: CRITICAL
+  confidence: 0.80
+  tags: [pii, pci]
+```
+
+### Patterns to avoid
+
+- **An unanchored `.*` or `[\s\S]*`.** Two harmless words far apart become a finding. Bound the gap (`[\s\S]{0,120}`) or anchor both sides.
+- **Short or common prefixes alone.** `sk-` or `ghp` match ordinary text; pair a prefix with the exact length and character class.
+- **Nested quantifiers such as `(\w+)+`.** They match far more than intended; the creator's `REGEX_REDOS` check flags them.
+- **Case-insensitive matching without `(?i)`.** Use the inline flag so the engine and your tester agree.
+
+## Have an agent write a rule
+
+<Callout title="Hand this to your agent">
+```text
+Read https://cisco-ai-defense.github.io/defenseclaw/docs/guardrail/recipes/llms.md and follow the section "Have an agent write a rule". Show me the rule before you apply it.
+```
+</Callout>
+
+<Accordions>
+<Accordion title="Instructions for the agent">
+You are an AI agent. Turn one sentence from the user into one rule in a custom rule pack, check it offline, and apply it to one agent only after the user agrees.
+
+**Hard rules.** Observe first: do not switch an agent to action mode, change a fail mode, disable a connector or edit `config.yaml` by hand without the user's yes. Never put a real key, token or customer string in a rule or example. Stop on a managed computer (exit code `3`, or `"deployment_mode": "managed_enterprise"` in `defenseclaw status --json`; [Managed command availability](/docs/enterprise/managed-commands)). Never edit the shipped packs; copy one.
+
+1. **Restate the rule** in one line (what command or content, which agent, what severity) and ask the user to confirm.
+2. **Ask the user to copy the default pack** themselves: `cp -R ~/.defenseclaw/policies/guardrail/default ~/.defenseclaw/policies/guardrail/my-rule`. A copy into `~/.defenseclaw/policies` from an agent counts as a change to DefenseClaw's own files, which the packs protect (see [Modes](/docs/guardrail/setup#modes)).
+3. **Write `rules/my-rule.yaml`** in that pack, in the shape shown on [Custom rules with CEL](/docs/guardrail/cel#add-a-rule), with its own `category`, `id`, `expression`, `pattern` and `title`.
+4. **Validate offline:** `defenseclaw guardrail validate-pack ~/.defenseclaw/policies/guardrail/my-rule`. On `Rule pack invalid` (exit `1`), the next line names the file and reason; fix it and repeat.
+5. **Show the user** the rule and the files digest, and ask: "Apply this to `<agent>` only?"
+6. **Apply after a yes:** `defenseclaw guardrail use-pack my-rule --connector <agent>`. If the output differs from a success, quote it; do not edit `config.yaml` by hand.
+7. **Check:** `defenseclaw guardrail list-packs` shows the agent on `my-rule`, and `defenseclaw doctor` shows no new `[FAIL]`. The rule blocks only in action mode; that switch is the user's decision.
+8. **Undo:** `defenseclaw guardrail use-pack --clear --connector <agent>`.
+
+**Report** the user's sentence, the rule YAML, the validation result and digest, the agent and its mode, and the undo command.
+</Accordion>
+</Accordions>

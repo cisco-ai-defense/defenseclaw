@@ -63,6 +63,10 @@ func b348(ev map[string]interface{}) gap0348Step { return gap0348Step{onB: true,
 func gap0348Run(t *testing.T, steps []gap0348Step) ([]agentHookResponse, agentHookResponse, chainstate.EgressVerdict) {
 	t.Helper()
 	a, b, chains, onA, onB := gap0342Pair(t)
+	// A step the leader did not take names the address it dialed; a failing
+	// row prints this one beside it (a refused dial once under build-box load,
+	// rel-1-0-10:GAP-2708).
+	t.Logf("chain leader of this run: %s", chains.Leader.BaseURL)
 	var hooks []agentHookResponse
 	for _, s := range steps {
 		r := a

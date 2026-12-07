@@ -33,7 +33,7 @@ FULL = f"{NAME} keeps running: its own disk is full\n"
 def _config() -> SimpleNamespace:
     return SimpleNamespace(
         gateway=SimpleNamespace(api_port=18970, host="127.0.0.1", token="token"),
-        openshell=SimpleNamespace(enabled=True, harnesses=["claudecode"], wrappers=[], admin=None),
+        sandbox=SimpleNamespace(enabled=True, harnesses=["claudecode"], wrappers=[], admin=None),
     )
 
 

@@ -379,10 +379,10 @@ def _parse_v8(text: str, source_name: str) -> _ParsedYAML:
             column=root.start_mark.column + 1,
         )
     version = value.get("config_version", _MISSING)
-    if type(version) is not int or version not in (8, 9):
+    if type(version) is not int or version not in (8, 9, 10):
         raise V8YAMLMutationError(
             "not_v8_configuration",
-            "comment-preserving config mutations require config_version 8 or 9",
+            "comment-preserving config mutations require config_version 8, 9 or 10",
             source=source_name,
             path=("config_version",),
         )

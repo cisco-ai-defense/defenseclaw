@@ -57,8 +57,8 @@
     "/usr/local/lib/defenseclaw/hooks/hermes-hook.sh": {
       "mode": "-rwxr-xr-x",
       "owner": "root",
-      "size": 7951,
-      "sha256": "b08023e1ea8969169444b0afcd290ec0844af7df7db38385620cd710462b6515"
+      "size": 9300,
+      "sha256": "2fc91754e33d9cb63d818b43b288ef684d42a8a6a859f5f6d7cba06fc7bbff7b"
     },
     "/usr/local/lib/defenseclaw/hooks/inspect-request.sh": {
       "mode": "-rwxr-xr-x",

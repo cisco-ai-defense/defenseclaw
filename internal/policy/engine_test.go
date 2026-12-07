@@ -143,25 +143,34 @@ func TestAdmissionQuarantineOnlyRejects(t *testing.T) {
 	}
 }
 
-// TestFirstPartyConfiguredReason keeps the v9 reason in both admission paths.
+// TestFirstPartyConfiguredReason checks the entry reason and the default in both admission paths.
 func TestFirstPartyConfiguredReason(t *testing.T) {
-	cfg := &config.Config{Admission: config.AdmissionConfig{
-		Skill: config.AdmissionAssetType{FirstPartyAllowList: []config.AdmissionFirstParty{{
-			Name: "team-skill", SourcePathContains: []string{"team/skills"}, Reason: "approved by security",
-		}}},
-	}}
-	in := AdmissionInput{TargetType: "skill", TargetName: "team-skill", Path: "/opt/team/skills/team-skill"}
-	in.Admission = AdmissionFor(CompileAdmission(cfg), in.TargetType)
 	eng := repoEngine(t)
-	rego, err := eng.Evaluate(context.Background(), in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fallback := EvaluateAdmissionFallback(in)
-	for name, out := range map[string]*AdmissionOutput{"rego": rego, "fallback": fallback} {
-		if out.Verdict != "allowed" || out.Reason != "approved by security" {
-			t.Errorf("%s: verdict=%q reason=%q", name, out.Verdict, out.Reason)
-		}
+	for _, tc := range []struct{ name, reason, want string }{
+		{"configured", "Acme reviewed", "Acme reviewed"},
+		{"default", "", "skill 'team-skill' is trusted first-party content (first_party_allow_list)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{Admission: config.AdmissionConfig{
+				Skill: config.AdmissionAssetType{FirstPartyAllowList: []config.AdmissionFirstParty{
+					{Name: "team-skill", SourcePathContains: []string{"other/skills"}, Reason: "wrong path"},
+					{Name: "team-skill", SourcePathContains: []string{"team/skills"}, Reason: tc.reason},
+					{Name: "team-skill", SourcePathContains: []string{"team/skills"}, Reason: "later entry"},
+				}},
+			}}
+			in := AdmissionInput{TargetType: "skill", TargetName: "team-skill", Path: "/opt/team/skills/team-skill"}
+			in.Admission = AdmissionFor(CompileAdmission(cfg), in.TargetType)
+			rego, err := eng.Evaluate(context.Background(), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fallback := EvaluateAdmissionFallback(in)
+			for name, out := range map[string]*AdmissionOutput{"rego": rego, "fallback": fallback} {
+				if out.Verdict != "allowed" || out.Reason != tc.want {
+					t.Errorf("%s: verdict=%q reason=%q", name, out.Verdict, out.Reason)
+				}
+			}
+		})
 	}
 }
 

@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "backends.schema.json",
+  "title": "defenseclaw sandbox backends --json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["managed", "backends"],
+  "properties": {
+    "managed": {"type": "boolean"},
+    "backends": {"type": "array", "items": {"$ref": "#/$defs/row"}}
+  },
+  "$defs": {
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "display_name", "preview", "installed", "supported", "version_supported", "platform",
+        "configured", "enabled", "capabilities"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "display_name": {"type": "string", "minLength": 1},
+        "preview": {"type": "boolean"},
+        "installed": {"type": "boolean"},
+        "version": {"type": "string"},
+        "supported": {"type": "string"},
+        "version_supported": {"type": "boolean"},
+        "platform": {"enum": ["supported", "refused"]},
+        "platform_reason": {"type": "string"},
+        "driver": {"type": "string"},
+        "configured": {"type": "boolean"},
+        "enabled": {"type": ["boolean", "null"]},
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["host_ports", "process_tree", "context", "copy", "cpu", "memory", "resource_limits", "images",
+            "kernel_feed", "policy_suggest", "discover", "end_vm", "live_policy_reload", "url_rules", "ask_hosts"],
+          "properties": {
+            "host_ports": {"type": "boolean"},
+            "process_tree": {"type": "boolean"},
+            "context": {"type": "boolean"},
+            "copy": {"type": "boolean"},
+            "cpu": {"type": "boolean"},
+            "memory": {"type": "boolean"},
+            "resource_limits": {"type": "boolean"},
+            "images": {"type": "boolean"},
+            "kernel_feed": {"type": "boolean"},
+            "policy_suggest": {"type": "boolean"},
+            "discover": {"type": "boolean"},
+            "end_vm": {"type": "boolean"},
+            "live_policy_reload": {"type": "boolean"},
+            "url_rules": {"type": "boolean"},
+            "ask_hosts": {"type": "boolean"}
+          }
+        }
+      }
+    }
+  }
+}

@@ -777,7 +777,7 @@ func (c *hookOnlyConnector) Capabilities(opts SetupOpts) ConnectorCapabilities {
 			RequiresOptIn:  true,
 			Notes: []string{
 				"Inventory includes the default profile skills directory and existing skills.external_dirs resolved relative to HERMES_HOME.",
-				"Named/multiplex profiles are unsupported and are not folded into this single-profile connector.",
+				"Skill inventory covers the default profile; the skills of selected named profiles (connectors.hermes.profiles, Preview) are not inventoried yet.",
 			},
 		}
 		caps.CodeGuard.Supported = true
@@ -1121,7 +1121,7 @@ func (c *hookOnlyConnector) Setup(ctx context.Context, opts SetupOpts) error {
 		if err := validateHermesWindowsConfigPath(configPath); err != nil {
 			return err
 		}
-		if err := validateHermesSingleProfile(configPath); err != nil {
+		if err := validateHermesProfiles(opts, configPath, opts.HermesProfiles, opts.AgentVersion, true); err != nil {
 			return setupRefusedUnchanged{err: err}
 		}
 		if err := validateHermesWindowsSetupAdmission(ctx, opts); err != nil {
@@ -1130,10 +1130,15 @@ func (c *hookOnlyConnector) Setup(ctx context.Context, opts SetupOpts) error {
 		// An allowlist Setup cannot repair is refused before anything is
 		// written: rolling back after the refusal tore down the hooks an
 		// earlier DefenseClaw registered and left Hermes unguarded (GAP-1241).
-		allowlistPath := filepath.Join(filepath.Dir(configPath), HermesAllowlistFileName)
 		command := hermesConfiguredHookCommand(c.hookCommand(opts), opts.HookExecutable)
-		if err := checkHermesAllowlistRepairable(allowlistPath, command); err != nil {
-			return setupRefusedUnchanged{err: fmt.Errorf("%s hook config: %w", c.name, err)}
+		homes := hermesHomesFor(configPath, opts.HermesProfiles)
+		for _, home := range homes {
+			if err := checkHermesAllowlistRepairable(home.allowlist(), command); err != nil {
+				if home.profile != "" {
+					err = fmt.Errorf("Hermes profile %s: %w", home.profile, err) //nolint:staticcheck // Preserve the product or platform name in this operator diagnostic.
+				}
+				return setupRefusedUnchanged{err: fmt.Errorf("%s hook config: %w", c.name, err)}
+			}
 		}
 		if err := prepareHermesLifecycleDataDir(opts); err != nil {
 			return fmt.Errorf("prepare Hermes lifecycle state: %w", err)
@@ -1151,12 +1156,32 @@ func (c *hookOnlyConnector) Setup(ctx context.Context, opts SetupOpts) error {
 					return fmt.Errorf("hermes release the earlier Hermes home %s: %s", bound, strings.Join(errs, "; "))
 				}
 			}
+			// A named profile's receipts bound to a home Setup no longer
+			// registers (a renamed profile, an earlier root) are released
+			// first, or capturing the profile fails on a target mismatch.
+			if errs := c.releaseHermesProfileHomes(opts, c.hermesProfileHomesToRelease(opts, configPath, homes)); len(errs) > 0 {
+				return fmt.Errorf("hermes release earlier Hermes profile homes: %s", strings.Join(errs, "; "))
+			}
+			// The record names every profile this run may write before the
+			// first write, so a failed run leaves Verify checking more homes,
+			// never fewer; a run that succeeds narrows it to the selection.
+			prior := readHermesSetUpRecord(opts.DataDir).Profiles
+			if intent := unionHermesProfiles(prior, opts.HermesProfiles); len(intent) > 0 {
+				if err := recordHermesProfiles(opts.DataDir, intent); err != nil {
+					return fmt.Errorf("record the Hermes profiles; no changes made: %w", err)
+				}
+			}
 			if err := c.setup(ctx, opts, configPath); err != nil {
 				return err
 			}
 			// Best effort: without the record Verify counts every redirect
-			// the hooks recorded, which only fails more.
+			// the hooks recorded, which only fails more, and a record that
+			// still lists a profile Setup no longer registers fails Verify
+			// for it.
 			_ = recordHermesHomeSetUp(opts.DataDir, filepath.Dir(configPath), time.Now())
+			if len(opts.HermesProfiles) > 0 || len(prior) > 0 {
+				_ = recordHermesProfiles(opts.DataDir, opts.HermesProfiles)
+			}
 			return nil
 		})
 	}
@@ -1210,7 +1235,7 @@ func (c *hookOnlyConnector) setup(ctx context.Context, opts SetupOpts, hermesCon
 	}
 	var err error
 	if c.name == "hermes" {
-		err = setupHermesFiles(opts, hermesConfigPath, c.hookCommand(opts))
+		err = setupHermesHomes(opts, hermesConfigPath, c.hookCommand(opts), opts.HermesProfiles)
 	} else {
 		err = c.patchConfig(opts, c.hookCommand(opts))
 	}
@@ -1307,7 +1332,9 @@ func (c *hookOnlyConnector) ownedHookEntriesPresent(opts SetupOpts) (bool, error
 		if _, err := hermesVerifiedConfigPath(opts); err != nil {
 			return false, err
 		}
-		if len(HookConfigPathsForConnector(c, opts)) != 1 {
+		// One config per guarded home: the default and each named
+		// profile (hermesProfileConfigPaths).
+		if len(HookConfigPathsForConnector(c, opts)) != 1+len(hermesProfileConfigPaths(opts)) {
 			return false, nil
 		}
 	}
@@ -1336,7 +1363,13 @@ func (c *hookOnlyConnector) ownedHookContractPresent(opts SetupOpts) (bool, erro
 		// and managed verification must read back every required approval;
 		// an emptied allowlist makes the registration ineffective.
 		command := hermesConfiguredHookCommand(c.hookCommand(opts), opts.HookExecutable)
-		return hermesOwnedApprovalsPresent(filepath.Join(filepath.Dir(hermesConfig), HermesAllowlistFileName), command)
+		for _, home := range hermesHomesFor(hermesConfig, hermesGuardedProfiles(opts)) {
+			present, err := hermesOwnedApprovalsPresent(home.allowlist(), command)
+			if err != nil || !present {
+				return present, err
+			}
+		}
+		return true, nil
 	}
 	path := c.configPath(opts)
 	const maxManagedPluginBytes = 4 << 20
@@ -1939,6 +1972,14 @@ func (c *hookOnlyConnector) teardown(ctx context.Context, opts SetupOpts, hermes
 	if c.name == "hermes" {
 		errs = append(errs, c.releaseOtherHermesHomes(opts, path)...)
 		errs = append(errs, c.releaseHermesHome(opts, path)...)
+		// Every named-profile home that holds this data directory's hooks:
+		// selected, recorded, with a receipt, or found under profiles/.
+		errs = append(errs, c.releaseHermesProfileHomes(opts, c.hermesProfileHomesToRelease(opts, path, nil))...)
+		if len(errs) == 0 && len(readHermesSetUpRecord(opts.DataDir).Profiles) > 0 {
+			if err := recordHermesProfiles(opts.DataDir, nil); err != nil {
+				errs = append(errs, fmt.Sprintf("clear the Hermes profiles record: %v", err))
+			}
+		}
 	} else {
 		path = managedFileBackupTargetPath(opts.DataDir, c.name, logicalName, c.configPath(opts))
 		errs = append(errs, c.teardownConfig(opts, logicalName, path)...)
@@ -2045,25 +2086,32 @@ func (c *hookOnlyConnector) teardownConfig(opts SetupOpts, logicalName, path str
 // only DefenseClaw's entries are removed. The allowlist follows
 // (teardownHermesAllowlist), and the receipts are discarded.
 func (c *hookOnlyConnector) releaseHermesHome(opts SetupOpts, configPath string) []string {
+	return c.releaseHermesHomeAs(opts, hermesHome{config: configPath})
+}
+
+// releaseHermesHomeAs is releaseHermesHome for one home with its receipts:
+// the default profile's, or a named profile's (hermesHome.configLogical).
+func (c *hookOnlyConnector) releaseHermesHomeAs(opts SetupOpts, home hermesHome) []string {
 	var errs []string
+	configPath := home.config
 	hookScript := c.hookCommand(opts)
 	var restored bool
 	var err error
-	if !hermesConfigBackupHoldsOwnedHooks(opts.DataDir, hermesConfigLogicalName, configPath, hookScript) {
-		restored, err = restoreManagedFileBackupIfUnchanged(opts.DataDir, c.name, hermesConfigLogicalName, configPath)
+	if !hermesConfigBackupHoldsOwnedHooks(opts.DataDir, home.configLogical(), configPath, hookScript) {
+		restored, err = restoreManagedFileBackupIfUnchanged(opts.DataDir, c.name, home.configLogical(), configPath)
 	}
 	switch {
 	case err != nil:
 		errs = append(errs, restoreBackupFailure(err))
 	case !restored:
-		if err := c.removeConfigEntriesWithManagedBackup(opts, hermesConfigLogicalName, configPath, hookScript); err != nil {
+		if err := c.removeConfigEntriesWithManagedBackup(opts, home.configLogical(), configPath, hookScript); err != nil {
 			errs = append(errs, fmt.Sprintf("remove hook entries: %v", err))
 		} else {
-			discardManagedFileBackup(opts.DataDir, c.name, hermesConfigLogicalName)
+			discardManagedFileBackup(opts.DataDir, c.name, home.configLogical())
 		}
 	}
 	command := hermesConfiguredHookCommand(hookScript, opts.HookExecutable)
-	if err := teardownHermesAllowlist(opts, configPath, command); err != nil {
+	if err := teardownHermesAllowlistAs(opts, configPath, command, home.allowlistLogical()); err != nil {
 		errs = append(errs, fmt.Sprintf("restore shell hook allowlist: %v", err))
 	}
 	return errs
@@ -2396,6 +2444,9 @@ func (c *hookOnlyConnector) VerifyClean(opts SetupOpts) error {
 			return err
 		}
 		if err := verifyOtherHermesHomesClean(opts, configPath, c.hookCommand(opts)); err != nil {
+			return err
+		}
+		if err := c.verifyHermesProfileHomesClean(opts, configPath); err != nil {
 			return err
 		}
 	}
@@ -3102,7 +3153,7 @@ func hermesVerifiedConfigPath(opts SetupOpts) (string, error) {
 	if err := validateHermesWindowsConfigPath(configPath); err != nil {
 		return "", fmt.Errorf("hermes hooks not verified: %w", err)
 	}
-	if err := validateHermesSingleProfile(configPath); err != nil {
+	if err := validateHermesProfiles(opts, configPath, hermesGuardedProfiles(opts), "", false); err != nil {
 		return "", fmt.Errorf("hermes hooks not verified: %w", err)
 	}
 	return configPath, nil
@@ -3120,6 +3171,9 @@ type hermesHomeSetUp struct {
 	// Hooks is what Setup remembers of the entry it wrote on each required
 	// event; the kept-entry notice reads it (hermesHookEntryRecord).
 	Hooks map[string]hermesHookEntryRecord `json:"hooks,omitempty"`
+	// Profiles are the Hermes named profiles Setup registered the hooks in
+	// besides the default (Preview, GitHub #1472).
+	Profiles []string `json:"profiles,omitempty"`
 }
 
 // readHermesSetUpRecord is the record in dataDir, or the zero record when
@@ -4040,11 +4094,16 @@ func addSurfaceTargets(targets map[string][]string, key string, cap SurfaceCapab
 }
 
 type hermesFileSnapshot struct {
-	path      string
-	existed   bool
-	mode      os.FileMode
-	data      []byte
-	ownedHash string
+	// profileDir is the named-profile directory a Hermes file lives in, ""
+	// for the default profile and DefenseClaw's own files. A rollback
+	// leaves the file alone once that directory is gone, so it never
+	// recreates a deleted profile.
+	profileDir string
+	path       string
+	existed    bool
+	mode       os.FileMode
+	data       []byte
+	ownedHash  string
 }
 
 func snapshotHermesFile(path string) (*hermesFileSnapshot, error) {
@@ -4073,6 +4132,9 @@ func rollbackHermesFiles(snapshots []*hermesFileSnapshot) error {
 	var errs []string
 	for i := len(snapshots) - 1; i >= 0; i-- {
 		snapshot := snapshots[i]
+		if snapshot.profileDir != "" && !realDirectory(snapshot.profileDir) {
+			continue
+		}
 		data, info, err := readManagedTarget(snapshot.path)
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("inspect %s: %v", snapshot.path, err))
@@ -4118,33 +4180,60 @@ func managedHermesBackupOwnsCurrent(dataDir, logicalName, targetPath string) (bo
 	return managedFileBackupMatchesSnapshot(&backup, data, info != nil), nil
 }
 
-func setupHermesFiles(opts SetupOpts, configPath, hookScript string) (err error) {
-	if err := validateHermesWindowsConfigPath(configPath); err != nil {
+func setupHermesFiles(opts SetupOpts, configPath, hookScript string) error {
+	if _, err := setupHermesFilesFor(opts, hermesHome{config: configPath}, hookScript); err != nil {
 		return err
 	}
-	allowlistPath := filepath.Join(filepath.Dir(configPath), HermesAllowlistFileName)
-	configBackupPath := managedFileBackupPath(opts.DataDir, "hermes", "config.yaml")
-	allowlistBackupPath := managedFileBackupPath(opts.DataDir, "hermes", hermesAllowlistLogicalName)
+	// The file as it is now is the last known good copy. Best effort: the
+	// guardian's next verify that passes keeps it too.
+	recordAgentConfigCopy("hermes", opts.DataDir, configPath)
+	return nil
+}
+
+// setupHermesFilesFor registers the hooks and approvals in one Hermes home
+// and returns the snapshots it took, so setupHermesHomes can roll a written
+// home back when a later one fails. A failure rolls this home back itself.
+// A named profile gets no last-known-good seeding or copy (those hold the
+// default profile's settings) and no Windows state file, and is written only
+// while its profile directory exists.
+func setupHermesFilesFor(opts SetupOpts, home hermesHome, hookScript string) (_ []*hermesFileSnapshot, err error) {
+	configPath := home.config
+	if err := validateHermesWindowsConfigPath(configPath); err != nil {
+		return nil, err
+	}
+	if !hermesProfileDirPresent(home) {
+		return nil, fmt.Errorf("Hermes profile directory %s is gone; DefenseClaw does not create profiles", home.dir()) //nolint:staticcheck // Preserve the product or platform name in this operator diagnostic.
+	}
+	defaultHome := home.profile == ""
+	configLogical, allowlistLogical := home.configLogical(), home.allowlistLogical()
+	allowlistPath := home.allowlist()
+	configBackupPath := managedFileBackupPath(opts.DataDir, "hermes", configLogical)
+	allowlistBackupPath := managedFileBackupPath(opts.DataDir, "hermes", allowlistLogical)
 	statePath := filepath.Join(opts.DataDir, "hooks", hermesDirectNativeStateFileName)
 	paths := []string{configPath, allowlistPath, configBackupPath, allowlistBackupPath}
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" && defaultHome {
 		paths = append(paths, statePath)
 	}
-	snapshots := make([]*hermesFileSnapshot, 0, len(paths))
+	// taken is not the named result: a failing return sets that to nil
+	// before the rollback below reads the snapshots.
+	taken := make([]*hermesFileSnapshot, 0, len(paths))
 	byPath := map[string]*hermesFileSnapshot{}
 	for _, path := range paths {
 		snapshot, snapshotErr := snapshotHermesFile(path)
 		if snapshotErr != nil {
-			return snapshotErr
+			return nil, snapshotErr
 		}
-		snapshots = append(snapshots, snapshot)
+		if !defaultHome && (path == configPath || path == allowlistPath) {
+			snapshot.profileDir = home.dir()
+		}
+		taken = append(taken, snapshot)
 		byPath[path] = snapshot
 	}
 	defer func() {
 		if err == nil {
 			return
 		}
-		if rollbackErr := rollbackHermesFiles(snapshots); rollbackErr != nil {
+		if rollbackErr := rollbackHermesFiles(taken); rollbackErr != nil {
 			err = fmt.Errorf("%w; Hermes setup rollback: %v", err, rollbackErr)
 		}
 	}()
@@ -4152,76 +4241,83 @@ func setupHermesFiles(opts SetupOpts, configPath, hookScript string) (err error)
 	// A config.yaml that went missing after DefenseClaw managed it gets the
 	// account's settings back before the hooks go in, not the hooks key
 	// alone (GAP-0564). A rollback removes the file put back.
-	if err = seedMissingAgentConfig("hermes", opts.DataDir, configPath); err != nil {
-		return err
+	if defaultHome {
+		if err = seedMissingAgentConfig("hermes", opts.DataDir, configPath); err != nil {
+			return nil, err
+		}
 	}
 	if err = byPath[configPath].markOwned(); err != nil {
-		return err
+		return nil, err
 	}
-	if err = captureManagedFileBackup(opts.DataDir, "hermes", "config.yaml", configPath); err != nil {
-		return err
+	if err = captureManagedFileBackup(opts.DataDir, "hermes", configLogical, configPath); err != nil {
+		return nil, err
 	}
 	if err = byPath[configBackupPath].markOwned(); err != nil {
-		return err
+		return nil, err
 	}
-	if err = captureManagedFileBackup(opts.DataDir, "hermes", hermesAllowlistLogicalName, allowlistPath); err != nil {
-		return err
+	if err = captureManagedFileBackup(opts.DataDir, "hermes", allowlistLogical, allowlistPath); err != nil {
+		return nil, err
 	}
 	if err = byPath[allowlistBackupPath].markOwned(); err != nil {
-		return err
+		return nil, err
 	}
-	configCustodied, err := managedHermesBackupOwnsCurrent(opts.DataDir, "config.yaml", configPath)
+	configCustodied, err := managedHermesBackupOwnsCurrent(opts.DataDir, configLogical, configPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	allowlistCustodied, err := managedHermesBackupOwnsCurrent(opts.DataDir, hermesAllowlistLogicalName, allowlistPath)
+	allowlistCustodied, err := managedHermesBackupOwnsCurrent(opts.DataDir, allowlistLogical, allowlistPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
+	// The profile directory is checked again right before each write, so a
+	// profile deleted meanwhile is not recreated (the writes create parents).
+	if !hermesProfileDirPresent(home) {
+		return nil, fmt.Errorf("Hermes profile directory %s is gone; DefenseClaw does not create profiles", home.dir()) //nolint:staticcheck // Preserve the product or platform name in this operator diagnostic.
+	}
 	if err = patchHermesHooks(configPath, hookScript, opts.HookExecutable, opts); err != nil {
-		return err
+		return nil, err
 	}
 	if err = byPath[configPath].markOwned(); err != nil {
-		return err
+		return nil, err
 	}
 	if configCustodied {
-		if err = updateManagedFileBackupPostHash(opts.DataDir, "hermes", "config.yaml", configPath); err != nil {
-			return err
+		if err = updateManagedFileBackupPostHash(opts.DataDir, "hermes", configLogical, configPath); err != nil {
+			return nil, err
 		}
 		if err = byPath[configBackupPath].markOwned(); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
 	command := hermesConfiguredHookCommand(hookScript, opts.HookExecutable)
+	if !hermesProfileDirPresent(home) {
+		return nil, fmt.Errorf("Hermes profile directory %s is gone; DefenseClaw does not create profiles", home.dir()) //nolint:staticcheck // Preserve the product or platform name in this operator diagnostic.
+	}
 	if err = patchHermesAllowlist(allowlistPath, command, hermesHookExecutablePath(hookScript, hermesHookExecutable(runtime.GOOS, opts))); err != nil {
-		return err
+		return nil, err
 	}
 	if err = byPath[allowlistPath].markOwned(); err != nil {
-		return err
+		return nil, err
 	}
 	if allowlistCustodied {
-		if err = updateManagedFileBackupPostHash(opts.DataDir, "hermes", hermesAllowlistLogicalName, allowlistPath); err != nil {
-			return err
+		if err = updateManagedFileBackupPostHash(opts.DataDir, "hermes", allowlistLogical, allowlistPath); err != nil {
+			return nil, err
 		}
 		if err = byPath[allowlistBackupPath].markOwned(); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" && defaultHome {
 		if err = writeHermesDirectNativeState(opts, command, hermesDirectNativePending); err != nil {
-			return err
+			return nil, err
 		}
 		if err = byPath[statePath].markOwned(); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	// The file as it is now is the last known good copy. Best effort: the
-	// guardian's next verify that passes keeps it too.
-	recordAgentConfigCopy("hermes", opts.DataDir, configPath)
-	return nil
+	return taken, nil
 }
 
 func hermesConfiguredHookCommand(hookScript, hookExecutable string) string {
@@ -4455,11 +4551,16 @@ func planHermesAllowlistApprovals(path string, approvals []interface{}, command 
 }
 
 func teardownHermesAllowlist(opts SetupOpts, configPath, command string) error {
+	return teardownHermesAllowlistAs(opts, configPath, command, hermesAllowlistLogicalName)
+}
+
+// teardownHermesAllowlistAs is teardownHermesAllowlist with the receipt of
+// the home's allowlist (a named profile has its own).
+func teardownHermesAllowlistAs(opts SetupOpts, configPath, command, logicalName string) error {
 	if err := validateHermesWindowsConfigPath(configPath); err != nil {
 		return err
 	}
 	retireManagedConsent := managedStandaloneRender(opts)
-	logicalName := hermesAllowlistLogicalName
 	path := filepath.Join(filepath.Dir(configPath), HermesAllowlistFileName)
 	backup, backupErr := loadManagedFileBackupForTransform(opts.DataDir, "hermes", logicalName, path)
 	if backupErr != nil && !os.IsNotExist(backupErr) {
@@ -4816,65 +4917,7 @@ func writeHermesDirectNativeState(opts SetupOpts, command, status string) error 
 }
 
 func validateHermesSingleProfile(configPath string) error {
-	home := filepath.Clean(filepath.Dir(configPath))
-	if strings.EqualFold(filepath.Base(filepath.Dir(home)), "profiles") {
-		return fmt.Errorf("Hermes named profiles are unsupported by the single-HERMES_HOME connector; point HERMES_HOME at the default profile (run 'hermes profile use default') and retry; no changes made") //nolint:staticcheck // Preserve the product or platform name in this operator diagnostic.
-	}
-	activeProfile := filepath.Join(home, "active_profile")
-	if info, err := os.Lstat(activeProfile); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return fmt.Errorf("Hermes active_profile is not a regular non-symlink file") //nolint:staticcheck // Preserve the product or platform name in this operator diagnostic.
-		}
-		if info.Size() > 4096 {
-			return fmt.Errorf("Hermes active_profile exceeds the bounded inspection limit") //nolint:staticcheck // Preserve the product or platform name in this operator diagnostic.
-		}
-		data, readErr := os.ReadFile(activeProfile)
-		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			return fmt.Errorf("inspect Hermes active_profile: %w", readErr)
-		}
-		if profile := strings.TrimSpace(string(data)); profile != "" && !strings.EqualFold(profile, "default") {
-			return fmt.Errorf("Hermes active named profile %q is unsupported by the single-HERMES_HOME connector; switch back with 'hermes profile use default' and retry; no changes made", profile) //nolint:staticcheck // Preserve the product or platform name in this operator diagnostic.
-		}
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("inspect Hermes active_profile: %w", err)
-	}
-	profilesDir := filepath.Join(home, "profiles")
-	if info, err := os.Lstat(profilesDir); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return fmt.Errorf("Hermes profiles path is not a regular directory") //nolint:staticcheck // Preserve the product or platform name in this operator diagnostic.
-		}
-		directory, openErr := os.Open(profilesDir)
-		if openErr != nil {
-			return fmt.Errorf("inspect Hermes profiles directory: %w", openErr)
-		}
-		entries, readErr := directory.ReadDir(257)
-		closeErr := directory.Close()
-		// ReadDir(n > 0) reports an empty directory as io.EOF.
-		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			return fmt.Errorf("inspect Hermes profiles directory: %w", readErr)
-		}
-		if closeErr != nil {
-			return fmt.Errorf("close Hermes profiles directory: %w", closeErr)
-		}
-		if len(entries) > 256 {
-			return fmt.Errorf("Hermes profiles directory exceeds the bounded inspection limit") //nolint:staticcheck // Preserve the product or platform name in this operator diagnostic.
-		}
-		for _, entry := range entries {
-			if !hermesProfileEntryName(entry.Name()) {
-				continue
-			}
-			if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
-				return fmt.Errorf("Hermes named profile %q is unsupported by the single-HERMES_HOME connector; remove it with 'hermes profile delete %s' (or move it out of %s) and retry; no changes made", entry.Name(), entry.Name(), profilesDir) //nolint:staticcheck // Preserve the product or platform name in this operator diagnostic.
-			}
-		}
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("inspect Hermes profiles directory: %w", err)
-	}
-	// gateway.multiplex_profiles is not checked: Hermes writes its default
-	// (true) into config.yaml on its own, and a multiplexing gateway serves
-	// the default profile plus the named profiles under profiles/, which are
-	// refused above. With none, it serves only this HERMES_HOME (GAP-1844).
-	return nil
+	return validateHermesProfiles(SetupOpts{}, configPath, nil, "", false)
 }
 
 // hermesProfileEntryName reports whether an entry under profiles/ is one
@@ -4992,6 +5035,10 @@ func patchHermesHooks(path, hookScript, hookExecutable string, setup ...SetupOpt
 	hookCommand := hermesConfiguredHookCommand(hookScript, hookExecutable)
 	recognizedCommands := hermesRecognizedHookCommands(hookCommand)
 	recordDir := hermesRecordDir(hookScript)
+	if hermesNamedProfileConfig(path) {
+		// The record of written entries is the default profile's.
+		recordDir = ""
+	}
 	var prior hermesHomeSetUp
 	if recordDir != "" {
 		prior = readHermesSetUpRecord(recordDir)
@@ -5413,7 +5460,7 @@ func removeStaleHermesHookEntries(
 func removeHermesHooks(path, hookScript string, backup *managedFileBackup) (err error) {
 	// The record of the entries Setup wrote goes with them, once the file is done.
 	prior := hermesHomeSetUp{}
-	if recordDir := hermesRecordDir(hookScript); recordDir != "" {
+	if recordDir := hermesRecordDir(hookScript); recordDir != "" && !hermesNamedProfileConfig(path) {
 		prior = readHermesSetUpRecord(recordDir)
 		defer func() {
 			if err == nil && prior.Hooks != nil {

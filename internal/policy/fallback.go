@@ -36,18 +36,20 @@ func EvaluateAdmissionFallback(input AdmissionInput) *AdmissionOutput {
 		noScan.Reason = fmt.Sprintf("%s '%s' is on the block list", input.TargetType, input.TargetName)
 		return noScan
 	}
-	allowListed := listMatches(input.AllowList, input)
-	firstPartyReason, firstPartyListed := "", false
-	if adm != nil && adm.AllowListBypassScan {
-		firstPartyReason, firstPartyListed = firstPartyMatch(adm.FirstPartyAllowList, input)
-	}
-	if allowListed || firstPartyListed {
+	if listMatches(input.AllowList, input) {
 		noScan.Verdict = "allowed"
 		noScan.Reason = fmt.Sprintf("%s '%s' is on the allow list — scan skipped", input.TargetType, input.TargetName)
-		if !allowListed && firstPartyReason != "" {
-			noScan.Reason = firstPartyReason
-		}
 		return noScan
+	}
+	if adm != nil && adm.AllowListBypassScan {
+		if reason, matched := firstPartyMatch(adm.FirstPartyAllowList, input); matched {
+			noScan.Verdict = "allowed"
+			if reason == "" {
+				reason = fmt.Sprintf("%s '%s' is trusted first-party content (first_party_allow_list)", input.TargetType, input.TargetName)
+			}
+			noScan.Reason = reason
+			return noScan
+		}
 	}
 
 	scan := input.ScanResult

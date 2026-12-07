@@ -20,7 +20,7 @@ func TestSandboxResolveDriverMismatchIsTemporary(t *testing.T) {
 		t.Run(tc.before+"_to_"+tc.after, func(t *testing.T) {
 			f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
 			f.setGroups(sbxAlice, "dc-sbx-contractors")
-			f.cfg.Enterprise.OpenShell.Driver = tc.after
+			f.cfg.Enterprise.Sandbox.OpenShell.Driver = tc.after
 			req := claudeResolve()
 			req.Driver, req.DriverReason = tc.before, "configured"
 			rec := f.do(sbxAlice, http.MethodPost, sandboxrelay.PathPolicyResolve, req, nil)

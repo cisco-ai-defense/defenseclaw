@@ -30,7 +30,7 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from defenseclaw.commands.cmd_doctor import _check_sidecar, _DoctorResult
-from defenseclaw.config import Config, GatewayConfig, GuardrailConfig, OpenShellConfig
+from defenseclaw.config import Config, GatewayConfig, GuardrailConfig, SandboxConfig
 
 _HINT = (
     "OpenClaw has not approved the DefenseClaw device abc (client gateway-client). "
@@ -48,7 +48,7 @@ def _cfg() -> Config:
         policy_dir="/tmp/defenseclaw/policies",
         guardrail=GuardrailConfig(enabled=True, connector="openclaw"),
         gateway=GatewayConfig(),
-        openshell=OpenShellConfig(),
+        sandbox=SandboxConfig(),
     )
     cfg.claw.mode = "openclaw"
     return cfg
