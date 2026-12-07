@@ -46,6 +46,17 @@ type Options struct {
 	scopeStopper func(context.Context, string, string, string) error
 }
 
+// BindingStore is the shared daemon-owned ingress table. Box never creates a
+// second table or revokes a binding whose Box identity it cannot prove.
+type BindingStore interface {
+	Mint(sandboxauth.Spec) (sandboxauth.Binding, string, error)
+	Rotate(string) (sandboxauth.Binding, string, error)
+	Revoke(string) error
+	RevokeMatching(string, string, string) (bool, error)
+	Lookup(string) (sandboxauth.Binding, error)
+	List() []sandboxauth.Binding
+}
+
 type runtimeCore struct {
 	store          recordStore
 	config         func() *config.Config

@@ -1,3 +1,5 @@
+//go:build linux
+
 // Copyright 2026 Cisco Systems, Inc. and its affiliates
 // SPDX-License-Identifier: Apache-2.0
 
@@ -11,17 +13,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 )
-
-// BindingStore is the shared daemon-owned ingress table. Box never creates a
-// second table or revokes a binding whose Box identity it cannot prove.
-type BindingStore interface {
-	Mint(sandboxauth.Spec) (sandboxauth.Binding, string, error)
-	Rotate(string) (sandboxauth.Binding, string, error)
-	Revoke(string) error
-	RevokeMatching(string, string, string) (bool, error)
-	Lookup(string) (sandboxauth.Binding, error)
-	List() []sandboxauth.Binding
-}
 
 // mintBoxBinding writes the private owner index before the shared store can
 // mint its generated binding ID. A failed record publication leaves the index
