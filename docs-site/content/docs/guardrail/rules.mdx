@@ -76,7 +76,7 @@ Rule pack valid: "/home/alice/.defenseclaw/policies/guardrail/acme-rules"
   rules: 288/292 enabled across 7 files
   components: judges=4 judge_categories=23 local_patterns=11 suppressions=9 sensitive_tools=6
   digest: b9a7bdeb5037f734c46dfbd396dcacb8aa6bba031209f30c2e998b51a9cfe253
-  files digest: fb9d530a877e5d9a7fb409b9edb86c1d7546e994d96c962a8893c9a0b2104531 (the guardrail.custom_packs pin)
+  files digest: 0a61774ddd2c4679951454dfd4662836e4ec6ab17c5f18a7b8c241a343050781 (the guardrail.custom_packs pin)
 ```
 
 The digest values depend on the pack's contents. Use the files digest returned for your own pack as its pin. Validation may also report warnings for rules that cannot authorize a block. Add `--json` for CI. See [Validate a pack](#validate-a-pack).
@@ -132,7 +132,7 @@ defenseclaw guardrail validate-pack PATH --json
 `--json` prints one line:
 
 ```json
-{"kind":"validation","summary":{"alert_only_rule_count":0,"digest":"b9a7bdeb…","enabled_rule_count":288,"files_digest":"fb9d530a…","judge_category_count":23,"judge_count":4,"local_pattern_count":11,"rule_count":292,"rule_file_count":7,"sensitive_tool_count":6,"stale_rule_count":0,"suppression_count":9},"valid":true,"wire_version":1}
+{"kind":"validation","summary":{"alert_only_rule_count":0,"digest":"b9a7bdeb…","enabled_rule_count":288,"files_digest":"0a61774d…","judge_category_count":23,"judge_count":4,"local_pattern_count":11,"rule_count":292,"rule_file_count":7,"sensitive_tool_count":6,"stale_rule_count":0,"suppression_count":9},"valid":true,"wire_version":1}
 ```
 
 `defenseclaw doctor` validates the pack every connector uses. It shows `FAIL` for an invalid pack and `WARN` when the validator is missing:
