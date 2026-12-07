@@ -36,8 +36,9 @@ func (r *Runtime) mintBoxBinding(rec *record, spec sandboxauth.Spec) (sandboxaut
 			return sandboxauth.Binding{}, "", sandboxapi.Errorf(sandboxapi.CodeUnavailable,
 				"a binding for %s exists that Box did not create; choose another name or remove its owner first", rec.Name)
 		}
-		if revokeErr := r.bindings.Revoke(stale.ID); revokeErr != nil {
-			return sandboxauth.Binding{}, "", sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box prior binding could not be revoked")
+		removed, revokeErr := r.bindings.RevokeMatching(spec.SandboxID, spec.SandboxName, stale.ID)
+		if revokeErr != nil || !removed {
+			return sandboxauth.Binding{}, "", sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box prior binding could not be revoked safely")
 		}
 		binding, token, err = r.bindings.Mint(spec)
 	}

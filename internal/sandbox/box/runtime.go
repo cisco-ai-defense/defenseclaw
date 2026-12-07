@@ -51,7 +51,6 @@ type Options struct {
 type BindingStore interface {
 	Mint(sandboxauth.Spec) (sandboxauth.Binding, string, error)
 	Rotate(string) (sandboxauth.Binding, string, error)
-	Revoke(string) error
 	RevokeMatching(string, string, string) (bool, error)
 	Lookup(string) (sandboxauth.Binding, error)
 	List() []sandboxauth.Binding
@@ -62,7 +61,6 @@ type runtimeCore struct {
 	config         func() *config.Config
 	logf           func(string, ...any)
 	reloadMu       sync.Mutex
-	sweepMu        sync.Mutex
 	mu             sync.Mutex
 	records        map[string]*record
 	bindingIndexes map[string]bindingIndex

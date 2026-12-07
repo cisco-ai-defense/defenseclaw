@@ -7,6 +7,7 @@ package box
 
 import (
 	"context"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
@@ -16,6 +17,7 @@ import (
 
 type Runtime struct {
 	runtimeCore
+	sweepMu sync.Mutex
 	// Nil uses the production pin verifier and delegated scope starter.
 	boxPinVerifier func(string, string, string, string) error
 	scopeStarter   func(context.Context, string, string, []string) (string, <-chan error, error)
