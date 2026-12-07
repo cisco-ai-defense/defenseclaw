@@ -30,11 +30,13 @@ func TestWrappedRgCredentialReadRetained(t *testing.T) {
 	rows := []struct{ name, call string }{
 		{"direct content search", "rg --hidden pattern " + shellFolder},
 		{"env content search", "env X=1 rg --hidden pattern " + shellFolder},
+		{"nice content search", "nice rg --hidden pattern " + shellFolder},
 		{"nice env content search", "nice env X=1 rg --hidden pattern " + shellFolder},
 		{"direct config listing", "RIPGREP_CONFIG_PATH=" + shellConfig + " rg --hidden --files " + shellFolder},
 		{"env config listing", "env RIPGREP_CONFIG_PATH=" + shellConfig + " rg --hidden --files " + shellFolder},
 		{"direct config file", "RIPGREP_CONFIG_PATH=" + shellConfig + " rg --files " + shellOrdinary},
 		{"env config file", "env RIPGREP_CONFIG_PATH=" + shellConfig + " rg --files " + shellOrdinary},
+		{"nice config file", "RIPGREP_CONFIG_PATH=" + shellConfig + " nice rg --files " + shellOrdinary},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -43,6 +45,22 @@ func TestWrappedRgCredentialReadRetained(t *testing.T) {
 				t.Error("credential read fact was lost")
 			}
 		})
+	}
+}
+
+func TestNiceRgSafeListingDoesNotInventCredentialRead(t *testing.T) {
+	home := t.TempDir()
+	ordinary := filepath.Join(home, "ordinary")
+	if err := os.MkdirAll(ordinary, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []string{
+		"nice rg --files " + rgTestShellPath(ordinary),
+		"RIPGREP_CONFIG_PATH=$UNKNOWN nice rg --files " + rgTestShellPath(ordinary),
+	} {
+		if Analyze(Input{Command: call, CWD: home, ActiveHome: home}).HasCredentialPathReads() {
+			t.Fatal("ordinary listing invented a credential read")
+		}
 	}
 }
 

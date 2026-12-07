@@ -9,12 +9,50 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/agentidentity"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/inventory"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
+
+// settleProfileGroupPass waits, at the end of the test, for a detached group
+// pass of set to finish. The explain handler starts one, and it reads package
+// seams (the peer home cache behind directoryCacheHealth) that later tests
+// replace, which is a data race when it outlives the test (GAP-4216). It is
+// registered after the test's own cleanups, so it runs before they restore.
+func settleProfileGroupPass(t *testing.T, set *guardrailProfileSet) {
+	t.Helper()
+	t.Cleanup(func() {
+		if !waitProfileGroupPass(set, 30*time.Second) {
+			t.Error("profile group pass still running after 30s")
+		}
+	})
+}
+
+// waitProfileGroupPass reports whether the detached group pass of set (if
+// any) finished within limit.
+func waitProfileGroupPass(set *guardrailProfileSet, limit time.Duration) bool {
+	if set == nil {
+		return true
+	}
+	deadline := time.After(limit)
+	for {
+		set.groupCheck.mu.Lock()
+		running := set.groupCheck.running
+		set.groupCheck.mu.Unlock()
+		if running == nil {
+			return true
+		}
+		select {
+		case <-running:
+			return true
+		case <-deadline:
+			return false
+		}
+	}
+}
 
 // GAP-0019: profile-explain of an account's 1.0.3 agent identity decides
 // as that account's hooks do. The hooks present the agent's current
@@ -47,6 +85,7 @@ func TestProfileExplainOfA103AgentIdentityDecidesAsTheHook(t *testing.T) {
 	for _, bound := range []bool{false, true} {
 		legacyAgentOwnerBound = func(string, string) bool { return bound }
 		api := NewAPIServer("127.0.0.1:0", nil, nil, nil, nil, cfg)
+		settleProfileGroupPass(t, api.guardrailProfileSet())
 		hook := api.guardrailProfileSet().matchAgent(&subject, profileSubjectLookup, "codex", nil, profilePathAny, current, func() (profileAgentClaim, bool) {
 			return legacyAgentClaim(legacy, in.UserID, in.MachineHash, in.Account, false), true
 		})

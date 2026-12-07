@@ -209,6 +209,10 @@ func simpleMayBeReadonly(decls []*syntax.DeclClause, name string) bool {
 	return false
 }
 
+// aliasPrefixPrograms are commands that make a name read-only from words the
+// call site of an alias supplies.
+var aliasPrefixPrograms = map[string]bool{"declare": true, "typeset": true, "local": true, "export": true, "readonly": true, "eval": true}
+
 // simpleMayBeReadonlyScript also covers readonly reached through a wrapper
 // or static eval text. A reset is a proof of a fixed value only when it can
 // actually bind the name; an unclassified readonly spelling fails closed.
@@ -216,6 +220,22 @@ func simpleMayBeReadonlyScript(file *syntax.File, decls []*syntax.DeclClause, na
 	if simpleMayBeReadonly(decls, name) {
 		return true
 	}
+	// aliasNames holds every alias the script defines, so an alias whose body
+	// is only another alias is also treated as a command prefix.
+	aliasNames := map[string]bool{}
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if call, ok := node.(*syntax.CallExpr); ok && len(call.Args) > 1 {
+			if first, _ := simpleStaticWord(call.Args[0], nil); first == "alias" {
+				for _, arg := range call.Args[1:] {
+					if text, known := simpleStaticWord(arg, nil); known {
+						name, _, _ := strings.Cut(text, "=")
+						aliasNames[name] = true
+					}
+				}
+			}
+		}
+		return true
+	})
 	var walk func(*syntax.File, int) bool
 	walk = func(body *syntax.File, depth int) bool {
 		if depth > 8 {
@@ -247,6 +267,127 @@ func simpleMayBeReadonlyScript(file *syntax.File, decls []*syntax.DeclClause, na
 			if !static {
 				found = true
 				return false
+			}
+			// A readonly declaration in text the shell may run can prevent a
+			// later assignment from resetting a guarded value. Inspect known
+			// action/callback/alias text; unknown sourced text stays uncertain.
+			readBody := func(arg *syntax.Word) bool {
+				text, known := simpleStaticWord(arg, nil)
+				if !known {
+					return true
+				}
+				parsed, ok := shellparse.Parse(text)
+				return !ok || walk(parsed, depth+1)
+			}
+			switch program {
+			case "source", ".":
+				found = true
+				return false
+			case "trap":
+				if len(args) == 0 {
+					return true
+				}
+				action := 0
+				option, known := simpleStaticWord(args[0], nil)
+				if !known {
+					found = true
+					return false
+				}
+				switch option {
+				case "-l", "-p":
+					return true
+				case "--":
+					action++
+				}
+				if action < len(args) {
+					found = readBody(args[action])
+				}
+				return !found
+			case "mapfile", "readarray":
+				for i := 0; i < len(args); i++ {
+					option, known := simpleStaticWord(args[i], nil)
+					if !known {
+						found = true
+						return false
+					}
+					if option == "-C" {
+						if i+1 >= len(args) || readBody(args[i+1]) {
+							found = true
+							return false
+						}
+						i++ // Another -C later may replace this callback.
+						continue
+					}
+					if strings.HasPrefix(option, "-") && !strings.HasPrefix(option, "--") && strings.Contains(option[1:], "C") {
+						found = true // Grouped or attached -C: keep the callback uncertain.
+						return false
+					}
+				}
+				return true
+			case "alias":
+				for _, arg := range args {
+					definition, known := simpleStaticWord(arg, nil)
+					if !known {
+						found = true
+						return false
+					}
+					_, body, assigned := strings.Cut(definition, "=")
+					if !assigned {
+						continue
+					}
+					parsed, ok := shellparse.Parse(body)
+					if !ok || walk(parsed, depth+1) {
+						found = true
+						return false
+					}
+					// An alias may supply only the command prefix; its call site
+					// supplies the name to make readonly. No fixed operand here
+					// means the later expansion can still bind this name.
+					prefix := false
+					syntax.Walk(parsed, func(node syntax.Node) bool {
+						if call, ok := node.(*syntax.CallExpr); ok && len(call.Args) != 0 {
+							// A bare declare, typeset, local, eval or another alias as
+							// the whole body: the call site supplies -r or readonly text.
+							first, static := simpleStaticWord(call.Args[0], nil)
+							if !static || first == "eval" || len(call.Args) == 1 && (aliasPrefixPrograms[first] || aliasNames[first]) {
+								prefix = true
+								return false
+							}
+							return true
+						}
+						decl, ok := node.(*syntax.DeclClause)
+						if !ok || decl.Variant == nil {
+							return true
+						}
+						readonly := decl.Variant.Value == "readonly"
+						named := false
+						for _, arg := range decl.Args {
+							if arg.Name != nil {
+								named = true
+							}
+							if arg.Naked && arg.Value != nil {
+								value, static := simpleStaticWord(arg.Value, nil)
+								if !static {
+									prefix = true
+									return false
+								}
+								if strings.HasPrefix(value, "-") {
+									readonly = readonly || strings.Contains(value, "r")
+								} else {
+									named = true
+								}
+							}
+						}
+						// The call site may add -r or a readonly name to any declaration.
+						prefix = !named
+						return !prefix
+					})
+					if prefix {
+						found = true
+						return false
+					}
+				}
+				return true
 			}
 			if program == "eval" {
 				words := make([]string, 0, len(args))

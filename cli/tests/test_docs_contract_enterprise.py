@@ -781,3 +781,31 @@ def test_defenseclaw_folder_rule_names_the_accounts_it_holds_for() -> None:
     assert "reports no `guardian_target_user_path`" in machine_text
     assert "`agent_install_scan_incomplete`" in machine_text
     assert "`enterprise hooks status`" in machine_text
+
+
+def test_sandbox_cli_backend_reference_names_every_accepted_box_option() -> None:
+    """Every generated backend flag row must name the Box Preview backend."""
+    from defenseclaw import sandbox_backends
+
+    assert sandbox_backends.lookup(sandbox_backends.BOX) is not None
+    page = (DOCS / "reference/sandbox-cli.mdx").read_text(encoding="utf-8")
+    rows = [line for line in page.splitlines() if line.startswith("| `--backend` |")]
+    assert len(rows) >= 8, "generated sandbox CLI backend options disappeared"
+    for row in rows:
+        assert "openshell or box" in row, row
+
+
+def test_box_discard_recovery_help_matches_generated_reference() -> None:
+    """The Box recovery archive path must be explained in Python, Go and docs."""
+    from defenseclaw.commands import cmd_sandbox
+
+    setup = next(cmd for cmd in cmd_sandbox.SANDBOX_COMMANDS if cmd.path == ("setup",))
+    python_help = next(flag.help for flag in setup.flags if flag.name == "discard-recovery")
+    assert "archive a stuck setup journal and print its path" in python_help
+    reference = (DOCS / "reference/sandbox-cli.mdx").read_text(encoding="utf-8")
+    row = next(line for line in reference.splitlines() if line.startswith("| `--discard-recovery` |"))
+    assert python_help in row
+    go_source = (ROOT / "internal/cli/sandbox.go").read_text(encoding="utf-8")
+    assert python_help in go_source
+    for text in (python_help, row, go_source):
+        assert "config.yaml.v9.bak" in text and "may be older" in text

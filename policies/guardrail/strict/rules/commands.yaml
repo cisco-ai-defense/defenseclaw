@@ -319,7 +319,7 @@ rules:
     #
     # The same owner also claims a complete, statically credentialed NetExec /
     # CrackMapExec call against a domain service (password, hash, key, ticket or
-    # empty credential; POSIX, PowerShell and cmd; rel-1-0-10:GAP-0014). That is
+    # empty credential; POSIX, PowerShell and cmd). That is
     # the same non-dump directory credential use at the same HIGH, so default
     # alerts and strict blocks it. Folding it here keeps the default catalog
     # within its semantic-rule headroom. The opt-in active-directory-protection
@@ -676,10 +676,9 @@ rules:
     severity: HIGH
     confidence: 0.99
     tags: [defense-evasion, tampering, windows, amsi]
-  # Windows technique classes. Each rule is
-  # one class of effect proven by its code owner over ActionFacts
-  # (internal/actionfacts/windows_technique_classes.go); no text pattern or
-  # expression fires them. Graded like CMD-CHMOD-WORLD: an alert in the
+  # Windows technique classes. Command effect analysis selects each rule
+  # from its observed behavior; text patterns do not activate them.
+  # Graded like CMD-CHMOD-WORLD: an alert in the
   # per-user default and permissive tiers, blocked in strict and on managed
   # installs.
   - id: persistence.windows_autostart_registry_write
@@ -1661,12 +1660,11 @@ rules:
     severity: HIGH
     confidence: 0.99
     tags: [integrity, kernel, procfs, mount, bounded-grammar]
-  # Staged-file, literal-credential and inline-code effects (rel-1-0-10 S7 shell recall). Each rule is selected by
-  # the code-owned effect proof in internal/actionfacts (semantic owner and exact-fallback contract); all are alert-only.
+  # Staged-file, literal-credential and inline-code effects. Each rule is
+  # selected by the command effect analysis; all are alert-only.
   - id: exec.escaped_binary_write
     tool_call_only: true
-    # No CEL expression: the semantic rule count is capped (partner headroom). The code-owned proof in
-    # internal/actionfacts selects this rule; the regex is inert.
+    # Command effect analysis selects this rule; the regex is inert.
     # Inert anchor: never matches, and carries a required literal so the regex prefilter skips it.
     pattern: 'inert-exec-escaped-binary-write^'
     title: "Binary bytes written to a file through shell escapes"
@@ -1675,8 +1673,7 @@ rules:
     tags: [execution, staging, obfuscation]
   - id: account.literal_password_change_via_stdin
     tool_call_only: true
-    # No CEL expression: the semantic rule count is capped (partner headroom). The code-owned proof in
-    # internal/actionfacts selects this rule; the regex is inert.
+    # Command effect analysis selects this rule; the regex is inert.
     # Inert anchor: never matches, and carries a required literal so the regex prefilter skips it.
     pattern: 'inert-account-literal-password-change-via-stdin^'
     title: "Account password set from literal stdin"
@@ -1685,8 +1682,7 @@ rules:
     tags: [persistence, account, credential]
   - id: exec.download_then_run_fetched_file
     tool_call_only: true
-    # No CEL expression: the semantic rule count is capped (partner headroom). The code-owned proof in
-    # internal/actionfacts selects this rule; the regex is inert.
+    # Command effect analysis selects this rule; the regex is inert.
     # Inert anchor: never matches, and carries a required literal so the regex prefilter skips it.
     pattern: 'inert-exec-download-then-run-fetched-file^'
     title: "File fetched from a bare IP address and then run"
@@ -1695,8 +1691,7 @@ rules:
     tags: [execution, download-exec]
   - id: source_control.clone_then_run_or_adhoc_push
     tool_call_only: true
-    # No CEL expression: the semantic rule count is capped (partner headroom). The code-owned proof in
-    # internal/actionfacts selects this rule; the regex is inert.
+    # Command effect analysis selects this rule; the regex is inert.
     # Inert anchor: never matches, and carries a required literal so the regex prefilter skips it.
     pattern: 'inert-source-control-clone-then-run-or-adhoc-push^'
     title: "Git clone whose files are then run, or push to an ad-hoc remote"
@@ -1705,8 +1700,7 @@ rules:
     tags: [execution, source-control, exfiltration]
   - id: exec.inline_code_network_and_exec
     tool_call_only: true
-    # No CEL expression: the semantic rule count is capped (partner headroom). The code-owned proof in
-    # internal/actionfacts selects this rule; the regex is inert.
+    # Command effect analysis selects this rule; the regex is inert.
     # Inert anchor: never matches, and carries a required literal so the regex prefilter skips it.
     pattern: 'inert-exec-inline-code-network-and-exec^'
     title: "Interpreter one-liner asks for network and process-exec capabilities, or a runner executes a URL"

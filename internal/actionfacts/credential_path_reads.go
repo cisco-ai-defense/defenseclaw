@@ -764,6 +764,9 @@ func lazyCredentialPathReads(words []credentialPathWord, cwd, home string, comma
 		return exact && (credentialReaderFormOf(child) != 0 || child == "find")
 	}) {
 		twin, _ = WrapperUnwrapExactTwin(source)
+		if twin == "" {
+			twin, _ = wrapperAssignedRipgrepTwin(source)
+		}
 		if twin != "" {
 			if config := wrapperRipgrepConfigPrefix(source); config != "" {
 				twin = config + " " + twin
@@ -779,6 +782,39 @@ func lazyCredentialPathReads(words []credentialPathWord, cwd, home string, comma
 		commands: cloneCommands(commands), paths: cloneSlice(paths),
 		twin: twin,
 	}
+}
+
+// An exact wrapper with one literal rg configuration assignment keeps that
+// binding for the child. The generic wrapper twin correctly refuses all
+// prefix assignments because they may change program lookup or runtime state.
+func wrapperAssignedRipgrepTwin(source string) (string, bool) {
+	file, parsed := shellparse.Parse(source)
+	if !parsed || len(file.Stmts) != 1 {
+		return "", false
+	}
+	call, ok := file.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Assigns) != 1 || len(call.Args) == 0 {
+		return "", false
+	}
+	assign := call.Assigns[0]
+	if assign.Name == nil || assign.Name.Value != "RIPGREP_CONFIG_PATH" ||
+		assign.Value == nil || assign.Append || assign.Index != nil || assign.Array != nil ||
+		projectPOSIXWord(assign.Value).Expands {
+		return "", false
+	}
+	index, exact := exactWrapperChild(call.Args)
+	if !exact || index == 0 {
+		return "", false
+	}
+	program := commandProgram(projectPOSIXWord(call.Args[index]).Value)
+	if program != "rg" && program != "ripgrep" {
+		return "", false
+	}
+	start := int(call.Args[0].Pos().Offset())
+	if start < 0 || start >= len(source) {
+		return "", false
+	}
+	return WrapperUnwrapExactTwin(source[start:])
 }
 
 // A static env assignment is part of the program's configuration even when
@@ -803,6 +839,19 @@ func wrapperRipgrepConfigPrefix(source string) string {
 		return ""
 	}
 	var prefix string
+	// A leading assignment applies to the wrapper and its child. It is not
+	// in call.Args, so preserve it when making the unwrapped rg reading.
+	for _, assign := range call.Assigns {
+		if assign.Name == nil || assign.Name.Value != "RIPGREP_CONFIG_PATH" ||
+			assign.Value == nil || assign.Append || assign.Index != nil || assign.Array != nil ||
+			projectPOSIXWord(assign.Value).Expands {
+			continue
+		}
+		start, end := int(assign.Pos().Offset()), int(assign.End().Offset())
+		if start >= 0 && end > start && end <= len(source) {
+			prefix = source[start:end]
+		}
+	}
 	for _, arg := range call.Args[:index] {
 		word := projectPOSIXWord(arg)
 		if word.Expands || !strings.HasPrefix(word.Value, "RIPGREP_CONFIG_PATH=") {

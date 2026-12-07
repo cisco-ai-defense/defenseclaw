@@ -31,6 +31,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -888,7 +889,10 @@ func Apply(ctx context.Context, in Input) (err error) {
 	}
 	for _, entry := range stageEntries {
 		want, pinned := in.StagePins[entry.Name]
-		if !pinned || !validSHA256Hex(want) || entry.SHA256 != want || entry.Mode&0o111 == 0 || entry.Mode&0o6000 != 0 {
+		// Windows os.FileMode has no executable-bit meaning. The file still
+		// has to be regular, bounded and byte-for-byte pinned on every OS.
+		if !pinned || !validSHA256Hex(want) || entry.SHA256 != want ||
+			(runtime.GOOS != "windows" && entry.Mode&0o111 == 0) || entry.Mode&0o6000 != 0 {
 			return errors.New("box setup: staged Box binary no longer matches its release pin")
 		}
 	}

@@ -321,8 +321,10 @@ func TestBoxSetupRefusalLeavesV9ByteIdentical(t *testing.T) {
 			}
 			cfg := config.DefaultConfig()
 			cfg.DataDir = dataDir
+			stageCalls := 0
 			a := &App{Cfg: cfg, Backend: sandboxbackend.Box, GOOS: "linux", GOARCH: "amd64", ConfigPath: configPath,
 				boxStage: func(context.Context, string, string, string) (string, error) {
+					stageCalls++
 					if kind != "pin" {
 						t.Fatal("a refused Box setup attempted a download")
 					}
@@ -360,8 +362,21 @@ func TestBoxSetupRefusalLeavesV9ByteIdentical(t *testing.T) {
 			case "managed-discard":
 				options = SetupOptions{DiscardRecovery: true}
 			}
-			if err := a.Setup(context.Background(), options); err == nil {
+			err = a.Setup(context.Background(), options)
+			if err == nil {
 				t.Fatal("Box setup refusal returned no error")
+			}
+			wantStageCalls := 0
+			if kind == "pin" {
+				wantStageCalls = 1
+				var refusal *sandboxapi.BackendRefusal
+				if !errors.As(err, &refusal) || refusal.What != "this download" ||
+					!strings.Contains(refusal.Why, "SHA-256 pin check failed") {
+					t.Fatalf("pin failure was not a download refusal: %v", err)
+				}
+			}
+			if stageCalls != wantStageCalls {
+				t.Fatalf("stage calls = %d, want %d", stageCalls, wantStageCalls)
 			}
 			after, err := os.Stat(configPath)
 			if err != nil {
@@ -373,6 +388,14 @@ func TestBoxSetupRefusalLeavesV9ByteIdentical(t *testing.T) {
 			}
 			if _, err := os.Lstat(filepath.Join(dataDir, "sandbox", "box-bin")); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("refused setup published Box binary: %v", err)
+			}
+			for _, path := range []string{
+				configPath + config.ConfigV9BackupSuffix,
+				filepath.Join(dataDir, "sandbox", ".box-setup-recovery.json"),
+			} {
+				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("refused setup published %s: %v", filepath.Base(path), err)
+				}
 			}
 		})
 	}
