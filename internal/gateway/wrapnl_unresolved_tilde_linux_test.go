@@ -243,7 +243,7 @@ func TestUnresolvedOtherHomeTildeNestedFolderDoubt(t *testing.T) {
 		t.Fatal("fixture account unexpectedly exists")
 	}
 	plain := "truncate -s0 ~" + missing + "/../alice/proj/notes.txt"
-	for _, command := range []string{
+	commands := []string{
 		plain,
 		"chrt -i 0 " + plain,
 		"doas " + plain,
@@ -252,7 +252,11 @@ func TestUnresolvedOtherHomeTildeNestedFolderDoubt(t *testing.T) {
 		"setsid " + plain,
 		"stdbuf -oL " + plain,
 		"taskset 0x1 " + plain,
-	} {
+	}
+	if wrapNLRaceSubset {
+		commands = commands[:2] // the plain spelling and one wrapper
+	}
+	for _, command := range commands {
 		for _, pack := range gap0437Packs {
 			handlers, _ := det111Handlers(t, pack)
 			for route, got := range wrapNLDecisions(handlers, pack.managed, cwd, command) {
