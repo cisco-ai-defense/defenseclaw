@@ -35,7 +35,6 @@ from tests.environment import isolated_home_env
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from defenseclaw.commands.cmd_doctor import (
-    _ANTHROPIC_DEFAULT_PROBE_MODEL,
     _anthropic_probe_model,
     _bedrock_region,
     _check_antigravity_hooks,
@@ -52,6 +51,7 @@ from defenseclaw.commands.cmd_doctor import (
     _check_security_overrides,
     _check_sidecar,
     _DoctorResult,
+    _verify_anthropic,
     _verify_bedrock,
 )
 from defenseclaw.config import (
@@ -2061,7 +2061,41 @@ class AnthropicProbeModelTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("DEFENSECLAW_ANTHROPIC_PROBE_MODEL", None)
             got = _anthropic_probe_model("")
-        self.assertEqual(got, _ANTHROPIC_DEFAULT_PROBE_MODEL)
+        self.assertEqual(got, "claude-haiku-5-5")
+
+    def test_missing_registry_warns_without_probing(self):
+        result = _DoctorResult(quiet=True)
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("DEFENSECLAW_ANTHROPIC_PROBE_MODEL", None)
+            with patch("defenseclaw.commands.cmd_doctor.envvars.load_registry", side_effect=ValueError("bad registry")):
+                with patch("defenseclaw.commands.cmd_doctor._http_probe") as probe:
+                    _verify_anthropic("test-key", result)
+        probe.assert_not_called()
+        self.assertEqual(result.warned, 1)
+
+    def test_configured_unknown_model_404_warns(self):
+        result = _DoctorResult(quiet=True)
+        response = '{"error":{"type":"not_found_error","message":"model not found"}}'
+        with patch("defenseclaw.commands.cmd_doctor._http_probe", return_value=(404, response)):
+            _verify_anthropic("test-key", result, "anthropic/retired-model")
+        self.assertEqual(result.warned, 1)
+        self.assertIn("retired-model", result.checks[-1]["detail"])
+
+    def test_default_probe_model_404_proves_key_accepted(self):
+        result = _DoctorResult(quiet=True)
+        response = '{"error":{"type":"not_found_error","message":"model not found"}}'
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("DEFENSECLAW_ANTHROPIC_PROBE_MODEL", None)
+            with patch("defenseclaw.commands.cmd_doctor._http_probe", return_value=(404, response)):
+                _verify_anthropic("test-key", result)
+        self.assertEqual(result.passed, 1)
+
+    def test_unrelated_404_still_fails(self):
+        result = _DoctorResult(quiet=True)
+        response = '{"error":{"type":"not_found_error","message":"endpoint not found"}}'
+        with patch("defenseclaw.commands.cmd_doctor._http_probe", return_value=(404, response)):
+            _verify_anthropic("test-key", result, "anthropic/retired-model")
+        self.assertEqual(result.failed, 1)
 
 
 class DoctorCacheWriteTests(unittest.TestCase):

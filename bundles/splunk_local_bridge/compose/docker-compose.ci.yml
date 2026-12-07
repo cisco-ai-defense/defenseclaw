@@ -3,6 +3,7 @@ name: splunk-claw-bridge-ci
 services:
   splunk:
     image: ${SPLUNK_IMAGE}
+    platform: linux/amd64
     env_file:
       - ${SPLUNK_ENV_FILE:?set SPLUNK_ENV_FILE to a private environment file}
     ports:

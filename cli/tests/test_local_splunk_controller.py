@@ -476,6 +476,23 @@ def test_child_failure_redacts_generated_secrets(stack: Path, docker_exe: Path) 
     assert "[REDACTED]" in str(raised.value)
 
 
+@pytest.mark.parametrize("platform", ["linux/arm64", "windows/amd64", ""])
+def test_bundle_validation_rejects_unexpected_splunk_platform(stack: Path, platform: str) -> None:
+    compose = stack / COMPOSE_FILE_REL
+    compose.write_text(
+        compose.read_text(encoding="utf-8").replace("platform: linux/amd64", f"platform: '{platform}'"),
+        encoding="utf-8",
+    )
+    with pytest.raises(LocalStackError, match="platform must be linux/amd64"):
+        local_splunk.validate_bundle_assets(stack)
+
+
+def test_bundle_validation_accepts_existing_stack_without_platform(stack: Path) -> None:
+    compose = stack / COMPOSE_FILE_REL
+    compose.write_text(compose.read_text(encoding="utf-8").replace("    platform: linux/amd64\n", ""), encoding="utf-8")
+    assert local_splunk.validate_bundle_assets(stack) == stack.resolve()
+
+
 def test_bundle_validation_rejects_reparse_or_symlink_assets(stack: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     compose = stack / COMPOSE_FILE_REL
     original = local_splunk._is_reparse_or_symlink
@@ -565,6 +582,8 @@ def test_failed_upgrade_stop_restores_prior_running_stack_before_returning(
         encoding="utf-8",
     )
     package_splunk_app(stable)
+    compose = stable / COMPOSE_FILE_REL
+    original_compose = compose.read_bytes()
     previous_env = (stable / ENV_FILE_REL).read_bytes()
     runner = FakeDockerRunner()
     runner.add_owned(stable, container_id="prior-container")
@@ -585,6 +604,10 @@ def test_failed_upgrade_stop_restores_prior_running_stack_before_returning(
             environment={},
             timeout=2,
         )
+    assert compose.read_bytes() == original_compose
+    restart = next(call[0] for call in reversed(runner.calls) if "up" in call[0])
+    files = [restart[i + 1] for i, arg in enumerate(restart) if arg == "--file"]
+    assert files == [str(compose.resolve())]
     assert (stable / ENV_FILE_REL).read_bytes() == previous_env
     assert runner.containers
     assert all(state["running"] for state in runner.containers.values())
@@ -665,8 +688,9 @@ def test_upgrade_resolves_staged_image_before_changing_prior_stack(
     assert pull[2]["SPLUNK_IMAGE"] == replacement
 
 
+@pytest.mark.parametrize("fail_startup", [True, False])
 def test_upgrade_rollback_restores_prior_assets_running_stack_and_volumes(
-    tmp_path: Path, docker_exe: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, docker_exe: Path, monkeypatch: pytest.MonkeyPatch, fail_startup: bool
 ) -> None:
     data_dir = tmp_path / "Upgrade Profile Ω"
     stable = data_dir / "splunk-bridge"
@@ -683,6 +707,8 @@ def test_upgrade_rollback_restores_prior_assets_running_stack_and_volumes(
         encoding="utf-8",
     )
     package_splunk_app(stable)
+    compose = stable / COMPOSE_FILE_REL
+    original_compose = compose.read_bytes()
     previous_env = (stable / ENV_FILE_REL).read_bytes()
 
     runner = FakeDockerRunner()
@@ -693,20 +719,35 @@ def test_upgrade_rollback_restores_prior_assets_running_stack_and_volumes(
     monkeypatch.setattr(NativeLocalSplunkController, "_port_in_use", staticmethod(lambda _port: True))
     monkeypatch.setattr(NativeLocalSplunkController, "_web_ready", staticmethod(lambda _timeout: True))
     monkeypatch.setattr(NativeLocalSplunkController, "_hec_ready", lambda self, _timeout: True)
-    transaction = start_native_local_splunk(
-        str(data_dir),
-        license_accepted=True,
-        index="replacement_index",
-        source="replacement_source",
-        sourcetype="replacement:type",
-        docker_path=docker_exe,
-        runner=runner,
-        os_name="linux",
-        environment=runtime_environment,
-        timeout=2,
-    )
-    assert b"replacement_index" in (stable / ENV_FILE_REL).read_bytes()
-    transaction.rollback()
+
+    def start():
+        return start_native_local_splunk(
+            str(data_dir),
+            license_accepted=True,
+            index="replacement_index",
+            source="replacement_source",
+            sourcetype="replacement:type",
+            docker_path=docker_exe,
+            runner=runner,
+            os_name="linux",
+            environment=runtime_environment,
+            timeout=2,
+        )
+
+    if fail_startup:
+        with (
+            patch.object(NativeLocalSplunkController, "wait_for_readiness", side_effect=[LocalStackError("startup failed"), None]),
+            pytest.raises(LocalStackError, match="startup failed"),
+        ):
+            start()
+    else:
+        transaction = start()
+        assert b"replacement_index" in (stable / ENV_FILE_REL).read_bytes()
+        transaction.rollback()
+    assert compose.read_bytes() == original_compose
+    restart = next(call[0] for call in reversed(runner.calls) if "up" in call[0])
+    files = [restart[i + 1] for i, arg in enumerate(restart) if arg == "--file"]
+    assert files == [str(compose.resolve())]
     assert (stable / ENV_FILE_REL).read_bytes() == previous_env
     assert runner.volumes == volumes_before
     assert set(runner.containers) == {"owned-splunk", "owned-exporter"}

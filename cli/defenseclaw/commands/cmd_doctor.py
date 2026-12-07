@@ -15892,13 +15892,8 @@ def _check_custom_provider_overlay(cfg, r: _DoctorResult) -> None:
     _emit("pass", label, f"{len(providers)} overlay entries OK", r=r)
 
 
-# Default model used for the Anthropic auth probe when the configured model
-# is not an Anthropic model. The probe sends max_tokens=1 so cost is
-# negligible; any valid model id accepted by the account works. We pick a
-# stable identifier that the OpenClaw docs list as generally available.
-# Operators running against an older plan can override via
-# DEFENSECLAW_ANTHROPIC_PROBE_MODEL.
-_ANTHROPIC_DEFAULT_PROBE_MODEL = "claude-3-5-haiku-latest"
+# The registry supplies the documented default; operators may override it.
+_ANTHROPIC_PROBE_ENV = "DEFENSECLAW_ANTHROPIC_PROBE_MODEL"
 
 
 def _anthropic_probe_model(configured_model: str) -> str:
@@ -15907,23 +15902,24 @@ def _anthropic_probe_model(configured_model: str) -> str:
         # surprising "valid key, but model not enabled" 403 when the
         # default probe model isn't in the account's allowed list.
         return configured_model.split("/", 1)[1]
-    override = (envvars.lookup("DEFENSECLAW_ANTHROPIC_PROBE_MODEL") or "").strip()
+    override = (envvars.lookup(_ANTHROPIC_PROBE_ENV) or "").strip()
     if override:
         return override
-    return _ANTHROPIC_DEFAULT_PROBE_MODEL
-
-
-# Default model used for the Anthropic auth probe when the configured model
-# is not an Anthropic model. The probe sends max_tokens=1 so cost is
-# negligible; any valid model id accepted by the account works. We pick a
-# stable identifier that the OpenClaw docs list as generally available.
-# Operators running against an older plan can override via
-# DEFENSECLAW_ANTHROPIC_PROBE_MODEL.
-_ANTHROPIC_DEFAULT_PROBE_MODEL = "claude-3-5-haiku-latest"
+    try:
+        entry = envvars.load_registry().get(_ANTHROPIC_PROBE_ENV)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError("Anthropic probe model registry unavailable") from exc
+    if entry is None or not entry.default:
+        raise ValueError("Anthropic probe model registry entry missing")
+    return entry.default
 
 
 def _verify_anthropic(api_key: str, r: _DoctorResult, configured_model: str = "") -> None:
-    probe_model = _anthropic_probe_model(configured_model)
+    try:
+        probe_model = _anthropic_probe_model(configured_model)
+    except ValueError as exc:
+        _emit("warn", "LLM API key (Anthropic)", str(exc), r=r)
+        return
     payload = json.dumps(
         {
             "model": probe_model,
@@ -15952,6 +15948,14 @@ def _verify_anthropic(api_key: str, r: _DoctorResult, configured_model: str = ""
         _emit("pass", "LLM API key (Anthropic)", "authenticated (rate limited, but key is valid)", r=r)
     elif code == 400:
         _emit("pass", "LLM API key (Anthropic)", "authenticated (model/request error, but key accepted)", r=r)
+    elif code == 404 and _anthropic_model_not_found(body):
+        if configured_model.startswith("anthropic/"):
+            _emit(
+                "warn", "LLM API key (Anthropic)",
+                f"key accepted, but configured model {probe_model} is unavailable", r=r,
+            )
+        else:
+            _emit("pass", "LLM API key (Anthropic)", "authenticated (probe model unavailable)", r=r)
     elif code == 0:
         _emit("warn", "LLM API key (Anthropic)", f"could not reach api.anthropic.com: {body}", r=r)
     else:
@@ -15961,6 +15965,18 @@ def _verify_anthropic(api_key: str, r: _DoctorResult, configured_model: str = ""
         except (json.JSONDecodeError, TypeError):
             msg = body[:120]
         _emit("fail", "LLM API key (Anthropic)", f"HTTP {code}: {msg}", r=r)
+
+
+def _anthropic_model_not_found(body: str) -> bool:
+    try:
+        error = json.loads(body).get("error", {})
+    except (json.JSONDecodeError, TypeError, AttributeError):
+        return False
+    return (
+        isinstance(error, dict)
+        and error.get("type") == "not_found_error"
+        and "model" in str(error.get("message", "")).lower()
+    )
 
 
 def _verify_openai(api_key: str, r: _DoctorResult) -> None:
