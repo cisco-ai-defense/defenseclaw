@@ -611,6 +611,7 @@ func TestBoxRestartPolicyOptionsSurviveRecordReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	unrestrictedBoxTestHost(reloaded)
 	called := false
 	stopAfterCheck := errors.New("fixture stopped after persisted policy check")
 	reloaded.renderLaunch = func(_ context.Context, _ *config.Config, got sandboxapi.CreateRequest, admitted createAdmission,
@@ -945,6 +946,7 @@ func TestBoxRecoveredReadyScopeCanRestartAfterProvenStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	unrestrictedBoxTestHost(reloaded)
 	loaded := store.loadAll()
 	if !stopped || reloaded.unavailable || loaded.unavailable || len(loaded.records) != 1 ||
 		loaded.records[0].Phase != "stopped" || loaded.records[0].ScopeNonce != "" || loaded.records[0].ScopeInvocation != "" {
