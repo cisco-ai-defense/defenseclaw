@@ -195,9 +195,8 @@ type SandboxBinary struct {
 }
 
 // SandboxRenderTarget describes the overlay image a connector renders for.
-// Every field is image-scoped: nothing here depends on a particular project,
-// sandbox name or credential, so one image serves every sandbox of its
-// harness, uid and ingress port.
+// OpenShell and Substrate fields are image-scoped. Box supplies one layout
+// per sandbox; no credential value is carried in this target.
 type SandboxRenderTarget struct {
 	// IngressPort is the host-loopback hook ingress port the sandbox reaches
 	// as host.openshell.internal:<IngressPort>. Required unless Ingress is
@@ -221,6 +220,19 @@ type SandboxRenderTarget struct {
 	// OtelEnvironment labels native Codex telemetry (otel.environment).
 	// Empty selects "openshell".
 	OtelEnvironment string
+	// Layout places a Box's hook files in that sandbox's private agent tree.
+	// Nil keeps the OpenShell and Substrate image layout byte-for-byte.
+	Layout *SandboxRenderLayout
+}
+
+// SandboxRenderLayout is the validated destination for one Box's hook files.
+// HookDir is executable but not writable by the agent; HomeDir is the
+// workload's HOME, and HookLogDir receives hook failure records.
+type SandboxRenderLayout struct {
+	HookDir    string
+	HomeDir    string
+	HookLogDir string
+	Workspace  string
 }
 
 // SandboxArtifacts is everything a connector contributes to an overlay image
@@ -448,6 +460,7 @@ type resolvedSandboxTarget struct {
 	failMode    string
 	contract    HookContract
 	opts        SetupOpts
+	layout      SandboxRenderLayout
 }
 
 func resolveSandboxTarget(connectorName string, target SandboxRenderTarget) (resolvedSandboxTarget, error) {
@@ -458,7 +471,35 @@ func resolveSandboxTarget(connectorName string, target SandboxRenderTarget) (res
 	if err != nil {
 		return resolvedSandboxTarget{}, err
 	}
+	layout := SandboxRenderLayout{HookDir: SandboxHookDir, HomeDir: SandboxHomeDir, HookLogDir: SandboxHookLogDir}
+	if ingress.Runtime == sandboxruntime.Box && target.Layout == nil {
+		return resolvedSandboxTarget{}, fmt.Errorf("box sandbox artifacts need a private agent layout")
+	}
+	if target.Layout != nil {
+		if ingress.Runtime != sandboxruntime.Box {
+			return resolvedSandboxTarget{}, fmt.Errorf("a custom sandbox layout requires Strands Box")
+		}
+		layout = *target.Layout
+		if path.Base(layout.HookDir) != "hooks" {
+			return resolvedSandboxTarget{}, fmt.Errorf("a Box hook layout needs a hooks directory")
+		}
+		for _, p := range []string{layout.HookDir, layout.HomeDir, layout.HookLogDir, layout.Workspace} {
+			if !safeBoxLayoutPath(p) {
+				return resolvedSandboxTarget{}, fmt.Errorf("a Box hook layout needs clean absolute paths")
+			}
+		}
+		if boxLayoutPathsOverlap(layout.HookDir, layout.HomeDir) ||
+			boxLayoutPathsOverlap(layout.HookDir, layout.HookLogDir) ||
+			boxLayoutPathsOverlap(layout.Workspace, layout.HomeDir) ||
+			boxLayoutPathsOverlap(layout.Workspace, layout.HookDir) ||
+			boxLayoutPathsOverlap(layout.Workspace, layout.HookLogDir) {
+			return resolvedSandboxTarget{}, fmt.Errorf("box hook layout paths overlap")
+		}
+	}
 	name := normalizeConnectorName(connectorName)
+	if ingress.Runtime == sandboxruntime.Box && name != "claudecode" && name != "codex" {
+		return resolvedSandboxTarget{}, fmt.Errorf("box supports only Claude Code and Codex hook layouts")
+	}
 	if _, shell := sandboxHookScriptsByConnector[name]; ingress.Substrate() && !shell && !substratePluginTransports[name] {
 		// The shared shell transport (_sandbox.sh) and the plugins that exec
 		// the actor kit's hook-post (substratePluginTransports) send the
@@ -494,10 +535,11 @@ func resolveSandboxTarget(connectorName string, target SandboxRenderTarget) (res
 		ingressAddr: ingress.Addr(),
 		failMode:    SandboxFailMode,
 		contract:    resolution.Contract,
+		layout:      layout,
 		opts: SetupOpts{
 			// DataDir anchors the existing hook-matrix verifiers: they expect
 			// <DataDir>/hooks/<script>, which is SandboxHookDir here.
-			DataDir:           SandboxLibDir,
+			DataDir:           path.Dir(layout.HookDir),
 			APIAddr:           ingress.Addr(),
 			AgentVersion:      version,
 			HookContractID:    resolution.Contract.ContractID,
@@ -505,6 +547,29 @@ func resolveSandboxTarget(connectorName string, target SandboxRenderTarget) (res
 			ManagedEnterprise: true,
 		},
 	}, nil
+}
+
+// These paths are inserted into the shared shell helper's literal assignments.
+// Refuse shell syntax in a configured Box data root before rendering a hook.
+func safeBoxLayoutPath(p string) bool {
+	if !path.IsAbs(p) || path.Clean(p) != p {
+		return false
+	}
+	for _, c := range p {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+			c == '_' || c == '-' || c == '.' || c == '/' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func boxLayoutPathsOverlap(a, b string) bool {
+	if a == "/" || b == "/" {
+		return true
+	}
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }
 
 // renderSandboxHookFiles renders the in-image hook directory for one
@@ -527,7 +592,7 @@ func renderSandboxHookFiles(connectorName string, rt resolvedSandboxTarget) ([]S
 		SandboxMaxTime:           sandboxHookMaxTimeSeconds,
 		SandboxRetryMaxTime:      sandboxHookRetryMaxTimeSeconds,
 		SandboxSessionEndMaxTime: sandboxHookSessionEndMaxTimeSeconds,
-		SandboxHookDirSH:         shellSingleQuote(SandboxHookDir),
+		SandboxHookDirSH:         shellSingleQuote(rt.layout.HookDir),
 	}
 	if rt.ingress.Substrate() {
 		data.SandboxSubstrate = true
@@ -554,13 +619,13 @@ func renderSandboxHookFiles(connectorName string, rt resolvedSandboxTarget) ([]S
 			return nil, fmt.Errorf("sandbox hook %s still references host-only %q", script.Name, marker)
 		}
 		files = append(files, SandboxFile{
-			Path:  path.Join(SandboxHookDir, script.Name),
+			Path:  path.Join(rt.layout.HookDir, script.Name),
 			Mode:  0o755,
 			Owner: SandboxOwnerRoot,
 			Data:  body,
 		})
 	}
-	hardening, err := renderSandboxHardening()
+	hardening, err := renderSandboxHardeningAt(SandboxHookPATH, rt.layout.HookLogDir)
 	if err != nil {
 		return nil, err
 	}
@@ -569,8 +634,8 @@ func renderSandboxHookFiles(connectorName string, rt resolvedSandboxTarget) ([]S
 		return nil, err
 	}
 	files = append(files,
-		SandboxFile{Path: path.Join(SandboxHookDir, "_hardening.sh"), Mode: 0o644, Owner: SandboxOwnerRoot, Data: hardening},
-		SandboxFile{Path: path.Join(SandboxHookDir, "_sandbox.sh"), Mode: 0o644, Owner: SandboxOwnerRoot, Data: transport},
+		SandboxFile{Path: path.Join(rt.layout.HookDir, "_hardening.sh"), Mode: 0o644, Owner: SandboxOwnerRoot, Data: hardening},
+		SandboxFile{Path: path.Join(rt.layout.HookDir, "_sandbox.sh"), Mode: 0o644, Owner: SandboxOwnerRoot, Data: transport},
 	)
 	return files, nil
 }
@@ -607,6 +672,10 @@ func sandboxHookShebang(name string, body []byte) ([]byte, error) {
 // log directory into the helper. Host and Secure Client helpers keep their
 // original PATH and log destination.
 func renderSandboxHardening() ([]byte, error) {
+	return renderSandboxHardeningAt(SandboxHookPATH, SandboxHookLogDir)
+}
+
+func renderSandboxHardeningAt(hookPATH, logPath string) ([]byte, error) {
 	content, err := hookFS.ReadFile("hooks/_hardening.sh")
 	if err != nil {
 		return nil, fmt.Errorf("read hook helper _hardening.sh: %w", err)
@@ -615,7 +684,7 @@ func renderSandboxHardening() ([]byte, error) {
 	if bytes.Count(content, []byte(sentinel)) != 1 {
 		return nil, fmt.Errorf("_hardening.sh must carry exactly one baked-PATH sentinel")
 	}
-	baked := `DEFENSECLAW_BAKED_HOOK_PATH="` + SandboxHookPATH + `"` + "\n"
+	baked := `DEFENSECLAW_BAKED_HOOK_PATH="` + hookPATH + `"` + "\n"
 	content = bytes.Replace(content, []byte(sentinel), []byte(baked), 1)
 	// DEFENSECLAW_HOME names the root-owned runtime in a sandbox, and the
 	// hardening helper replaces HOME with a temporary directory. Neither is
@@ -625,7 +694,7 @@ func renderSandboxHardening() ([]byte, error) {
 	if bytes.Count(content, []byte(logSentinel)) != 1 {
 		return nil, fmt.Errorf("_hardening.sh must carry exactly one hook-failure log directory")
 	}
-	logDir := `  local log_dir="` + SandboxHookLogDir + `"`
+	logDir := `  local log_dir="` + logPath + `"`
 	content = bytes.Replace(content, []byte(logSentinel), []byte(logDir), 1)
 	// The per-user helper creates only logs, never the DefenseClaw folder a
 	// purge removed (GAP-0654). The workload data home is the sandbox's own
@@ -652,12 +721,16 @@ func finalizeSandboxArtifactsFor(rt resolvedSandboxTarget, a SandboxArtifacts) (
 		env[SandboxTokenEnv] = SandboxSubstrateTokenPlaceholder
 		a.Env = env
 	}
-	return finalizeSandboxArtifacts(a)
+	return finalizeSandboxArtifactsAt(a, rt.layout.HomeDir)
 }
 
 // finalizeSandboxArtifacts validates paths, rejects duplicates and sorts the
 // file and binary lists so artifact sets are deterministic.
 func finalizeSandboxArtifacts(a SandboxArtifacts) (SandboxArtifacts, error) {
+	return finalizeSandboxArtifactsAt(a, SandboxHomeDir)
+}
+
+func finalizeSandboxArtifactsAt(a SandboxArtifacts, homeDir string) (SandboxArtifacts, error) {
 	seen := make(map[string]struct{}, len(a.Files))
 	for _, file := range a.Files {
 		if !path.IsAbs(file.Path) || path.Clean(file.Path) != file.Path {
@@ -669,8 +742,8 @@ func finalizeSandboxArtifacts(a SandboxArtifacts) (SandboxArtifacts, error) {
 		if file.Owner != SandboxOwnerRoot && file.Owner != SandboxOwnerUser {
 			return SandboxArtifacts{}, fmt.Errorf("sandbox artifact %s has unknown owner %q", file.Path, file.Owner)
 		}
-		if file.Owner == SandboxOwnerUser && !strings.HasPrefix(file.Path, SandboxHomeDir+"/") {
-			return SandboxArtifacts{}, fmt.Errorf("user-owned sandbox artifact %s is outside %s", file.Path, SandboxHomeDir)
+		if file.Owner == SandboxOwnerUser && !strings.HasPrefix(file.Path, homeDir+"/") {
+			return SandboxArtifacts{}, fmt.Errorf("user-owned sandbox artifact %s is outside %s", file.Path, homeDir)
 		}
 		if _, dup := seen[file.Path]; dup {
 			return SandboxArtifacts{}, fmt.Errorf("duplicate sandbox artifact %s", file.Path)

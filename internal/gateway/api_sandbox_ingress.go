@@ -146,6 +146,11 @@ type SandboxIngressConfig struct {
 	// its handler runs: the sandbox manager's hook-coverage signal. It runs
 	// on the request goroutine and must not block.
 	OnRequest func(binding sandboxauth.Binding, route sandboxauth.Route)
+	// AdmitBoxBinding checks a matched Box binding against the live Box
+	// inventory before any request reaches a hook handler. Nil refuses Box
+	// bindings; OpenShell bindings keep their existing admission path.
+	// The callback must be nonblocking and must compare the exact binding ID.
+	AdmitBoxBinding func(binding sandboxauth.Binding) bool
 	// OnHookDecision observes every hook verdict reached for a sandbox
 	// binding. It must not block.
 	OnHookDecision func(SandboxHookDecision)
@@ -260,8 +265,9 @@ type SandboxHookFailure struct {
 
 type sandboxIngressState struct {
 	// life ends when the ingress stops serving (RunSandboxIngressOn).
-	lifeMu sync.Mutex
-	life   context.Context
+	lifeMu  sync.Mutex
+	life    context.Context
+	serving atomic.Bool
 
 	addr     string
 	bindings sandboxauth.Matcher
@@ -273,8 +279,9 @@ type sandboxIngressState struct {
 	otlpMaxBytes int64
 	// onRequest, onHookDecision and onHookFailure are the manager's
 	// observers.
-	onRequest      func(sandboxauth.Binding, sandboxauth.Route)
-	onHookDecision func(SandboxHookDecision)
+	onRequest       func(sandboxauth.Binding, sandboxauth.Route)
+	admitBoxBinding func(sandboxauth.Binding) bool
+	onHookDecision  func(SandboxHookDecision)
 	// onModelAPIError is SandboxIngressConfig.OnModelAPIError.
 	onModelAPIError func(SandboxHookDecision)
 	onListening     func()
@@ -341,6 +348,7 @@ func (a *APIServer) SetSandboxIngress(cfg SandboxIngressConfig) error {
 		otlpMaxBytes:    otlpMaxBytes,
 		authFailures:    rate.NewLimiter(10, 20),
 		onRequest:       cfg.OnRequest,
+		admitBoxBinding: cfg.AdmitBoxBinding,
 		onHookDecision:  cfg.OnHookDecision,
 		onModelAPIError: cfg.OnModelAPIError,
 		onListening:     cfg.OnListening,
@@ -377,6 +385,15 @@ func (a *APIServer) SandboxIngressAddr() string {
 		return st.addr
 	}
 	return ""
+}
+
+// SandboxIngressLive reports a listener this server currently owns. A
+// configured address alone does not prove that hooks can reach this daemon.
+func (a *APIServer) SandboxIngressLive() bool {
+	if st := a.sandboxIngressState(); st != nil {
+		return st.serving.Load()
+	}
+	return false
 }
 
 // SandboxIngressInFlight returns the in-flight tracker the ingress updates,
@@ -446,6 +463,12 @@ func (a *APIServer) RunSandboxIngressOn(ctx context.Context, ln net.Listener) er
 		_ = ln.Close()
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		_ = ln.Close()
+		return err
+	}
+	st.serving.Store(true)
+	defer st.serving.Store(false)
 	srv := &http.Server{
 		Addr:    st.addr,
 		Handler: handler,
@@ -478,6 +501,7 @@ func (a *APIServer) RunSandboxIngressOn(ctx context.Context, ln net.Listener) er
 		}
 		return nil
 	case <-ctx.Done():
+		st.serving.Store(false)
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), sandboxIngressShutdownTimeout)
 		defer cancel()
 		err := srv.Shutdown(shutdownCtx)
@@ -725,6 +749,11 @@ func (a *APIServer) sandboxIngressAuthenticate(st *sandboxIngressState, next htt
 			a.sandboxIngressAuthFailure(st, r, gatewaylog.ErrCodeAuthInvalidToken, "invalid_token")
 			writeSandboxIngressError(w, http.StatusBadRequest,
 				"sandbox credentials are accepted only in the Authorization header")
+			return
+		}
+		if strings.HasPrefix(binding.SandboxID, "box:") &&
+			(st.admitBoxBinding == nil || !st.admitBoxBinding(binding)) {
+			writeSandboxIngressError(w, http.StatusForbidden, "sandbox binding is unavailable")
 			return
 		}
 		view := sandboxauth.NewFSView(binding, st.fs)

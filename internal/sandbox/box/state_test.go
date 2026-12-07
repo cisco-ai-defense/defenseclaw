@@ -6,10 +6,84 @@ package box
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
+
+func TestBoxDowngradeStateNamesRecordsAndHoldsUnknownRoots(t *testing.T) {
+	store := testRecordStore(t)
+	if names, unknown := DowngradeState(store.dataDir, ""); len(names) != 0 || unknown {
+		t.Fatalf("empty state = %v, %v", names, unknown)
+	}
+	rec := testRecord("alpha", "bx-000000000001")
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(store.dataDir, "sandbox", "box")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := safefile.ProtectDirectory(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, rec.ID), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if names, unknown := DowngradeState(store.dataDir, ""); !reflect.DeepEqual(names, []string{"alpha"}) || unknown {
+		t.Fatalf("recorded state = %v, %v", names, unknown)
+	}
+	if err := os.Mkdir(filepath.Join(root, "bx-000000000002"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if names, unknown := DowngradeState(store.dataDir, ""); !reflect.DeepEqual(names, []string{"alpha"}) || !unknown {
+		t.Fatalf("orphaned state = %v, %v", names, unknown)
+	}
+	if err := os.WriteFile(filepath.Join(store.dir, "broken.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if names, unknown := DowngradeState(store.dataDir, ""); !reflect.DeepEqual(names, []string{"alpha", "broken"}) || !unknown {
+		t.Fatalf("malformed state = %v, %v", names, unknown)
+	}
+}
+
+func TestBoxDowngradeStateChecksDefaultAndCustomRoots(t *testing.T) {
+	store := testRecordStore(t)
+	custom := filepath.Join(t.TempDir(), "custom-box")
+	if names, unknown := DowngradeState(store.dataDir, custom); len(names) != 0 || unknown {
+		t.Fatalf("empty custom state = %v, %v", names, unknown)
+	}
+	defaultRoot := filepath.Join(store.dataDir, "sandbox", "box")
+	if err := os.Mkdir(defaultRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := safefile.ProtectDirectory(defaultRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(defaultRoot, "bx-000000000004"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if names, unknown := DowngradeState(store.dataDir, custom); len(names) != 0 || !unknown {
+		t.Fatalf("orphan in default root behind custom root = %v, %v", names, unknown)
+	}
+}
+
+func TestBoxDowngradeStateHoldsUnrecognizedRecordEntry(t *testing.T) {
+	store := testRecordStore(t)
+	if err := os.Mkdir(store.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := safefile.ProtectDirectory(store.dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(store.dir, "unfinished"), []byte("pending"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if names, unknown := DowngradeState(store.dataDir, ""); len(names) != 0 || !unknown {
+		t.Fatalf("unrecognized entry = %v, %v", names, unknown)
+	}
+}
 
 func TestBoxNoSandboxStateCountsDefaultAndCustomRoots(t *testing.T) {
 	dataDir := testenv.PrivateSubdir(t, testenv.PrivateTempDir(t), "data")

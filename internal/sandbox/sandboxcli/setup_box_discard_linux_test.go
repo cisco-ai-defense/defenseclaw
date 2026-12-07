@@ -15,6 +15,7 @@ import (
 )
 
 func TestBoxSetupDiscardRecoveryPreservesLaterConfig(t *testing.T) {
+	registerBoxRunsForTest(t)
 	a, configPath, dataDir, sandboxDir := boxDiscardRecoveryFixture(t)
 	stage := filepath.Join(sandboxDir, ".box-stage-after-discard")
 	if err := os.Mkdir(stage, 0o700); err != nil {

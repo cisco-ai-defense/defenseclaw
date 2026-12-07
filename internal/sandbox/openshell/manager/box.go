@@ -77,6 +77,10 @@ type liveSandbox struct {
 	createCfg *config.Config
 	deleted   bool
 	orphaned  bool
+	// collision is an unrecorded OpenShell sandbox whose name is held by
+	// another backend. It has no ingress binding and cannot claim the name
+	// from that backend in the router.
+	collision bool
 	missing   bool
 	// violations are the clamps and refusals the current configuration
 	// applies to the sandbox's run flags, resolved with eff.

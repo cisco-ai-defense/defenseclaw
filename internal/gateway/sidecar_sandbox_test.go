@@ -373,6 +373,73 @@ func TestSandboxStatusListenerAvailabilityRequiresOwnership(t *testing.T) {
 	}
 }
 
+type boxStatusSelectController struct{ *fakeSandboxController }
+
+type singleBoxStatusController struct{ *fakeSandboxController }
+
+func (*singleBoxStatusController) Name() string { return "box" }
+func (*singleBoxStatusController) Status(context.Context) (*sandboxapi.Status, error) {
+	return &sandboxapi.Status{Enabled: true, Available: true, Backend: "box"}, nil
+}
+
+func (*boxStatusSelectController) Name() string { return "box" }
+
+func (*boxStatusSelectController) Status(context.Context) (*sandboxapi.Status, error) {
+	return &sandboxapi.Status{Enabled: true, Available: true, Backend: "box"}, nil
+}
+
+func (*boxStatusSelectController) StatusForBackend(context.Context, string) (*sandboxapi.Status, error) {
+	return &sandboxapi.Status{Enabled: true, Available: true, Backend: "box"}, nil
+}
+
+func (*boxStatusSelectController) Ready(context.Context, sandboxapi.ReadyRequest) (*sandboxapi.Status, error) {
+	return &sandboxapi.Status{Enabled: true, Available: true, Backend: "box"}, nil
+}
+
+func TestBoxStatusAndReadyIgnoreUnrelatedOpenShellListeners(t *testing.T) {
+	single := &sandboxStatusController{SandboxController: &singleBoxStatusController{fakeSandboxController: &fakeSandboxController{}},
+		runtime: &sandboxRuntime{listening: map[string]bool{"ingress": true}}}
+	if registered := single.RegisteredBackends(); len(registered) != 1 || registered[0] != "box" {
+		t.Fatalf("Box-only wrapper advertised another backend: %v", registered)
+	}
+	if st, err := single.StatusForBackend(t.Context(), "box"); err != nil || !st.Available {
+		t.Fatalf("Box-only wrapper refused Box status: status=%+v error=%v", st, err)
+	}
+	c := &sandboxStatusController{SandboxController: &boxStatusSelectController{fakeSandboxController: &fakeSandboxController{}},
+		runtime: &sandboxRuntime{listening: map[string]bool{"ingress": true}}}
+	if registered := c.RegisteredBackends(); len(registered) != 1 || registered[0] != "box" {
+		t.Fatalf("Box-only wrapper advertised another backend: %v", registered)
+	}
+	if st, err := c.StatusForBackend(t.Context(), "box"); err != nil || !st.Available {
+		t.Fatalf("Box-only wrapper refused Box status: status=%+v error=%v", st, err)
+	}
+	st, err := c.StatusForBackend(t.Context(), "box")
+	if err != nil || !st.Available || !st.ListenersProven || st.Reason != "" {
+		t.Fatalf("Box status inherited OpenShell listener failure: status=%+v error=%v", st, err)
+	}
+	ready, err := c.Ready(t.Context(), sandboxapi.ReadyRequest{Backend: "box"})
+	if err != nil || !ready.Available || !ready.ListenersProven || ready.Reason != "" {
+		t.Fatalf("Box ready inherited OpenShell listener failure: status=%+v error=%v", ready, err)
+	}
+	c.runtime.listenMu.Lock()
+	c.runtime.listening["ingress"] = false
+	c.runtime.listenMu.Unlock()
+	for _, check := range []struct {
+		name string
+		call func() (*sandboxapi.Status, error)
+	}{
+		{"status", func() (*sandboxapi.Status, error) { return c.StatusForBackend(t.Context(), "box") }},
+		{"ready", func() (*sandboxapi.Status, error) {
+			return c.Ready(t.Context(), sandboxapi.ReadyRequest{Backend: "box"})
+		}},
+	} {
+		st, err := check.call()
+		if err != nil || st == nil || st.Available || !st.ListenersProven || !strings.Contains(st.Reason, "ingress") {
+			t.Errorf("Box %s accepted a missing shared ingress: status=%+v err=%v", check.name, st, err)
+		}
+	}
+}
+
 // TestSandboxRuntimeRefusesSandboxesWithoutItsListeners pins that no
 // sandbox is created while another program holds a sandbox listener port:
 // OpenShell would relay the sandbox's hooks (with its real ingress token)

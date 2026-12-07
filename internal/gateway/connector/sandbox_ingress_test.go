@@ -99,17 +99,27 @@ func TestResolveIngressBoxUsesItsOwnLocalAlias(t *testing.T) {
 }
 
 func TestBoxRenderBakesLocalIngressForClaudeAndCodex(t *testing.T) {
+	layout := &SandboxRenderLayout{HookDir: "/box/bx-0123456789ab/agent/bin/hooks",
+		HomeDir: "/box/bx-0123456789ab/agent/home", HookLogDir: "/box/bx-0123456789ab/agent/hook-failures", Workspace: "/work/project"}
 	for _, tc := range sandboxGoldenTargets {
 		if tc.connector != "claudecode" && tc.connector != "codex" {
 			continue
 		}
 		artifacts, err := tc.provider.SandboxArtifacts(SandboxRenderTarget{
-			Ingress: &SandboxIngress{Runtime: sandboxruntime.Box, Port: 18971}, AgentVersion: tc.version,
+			Ingress: &SandboxIngress{Runtime: sandboxruntime.Box, Port: 18971}, AgentVersion: tc.version, Layout: layout,
 		})
 		if err != nil {
 			t.Fatalf("%s: %v", tc.connector, err)
 		}
-		transport := string(sandboxFile(t, artifacts, SandboxHookDir+"/_sandbox.sh").Data)
+		if artifacts.TamperTier != SandboxTamperTierManaged {
+			t.Fatalf("%s: Box hooks did not use the managed tier", tc.connector)
+		}
+		for _, file := range artifacts.Files {
+			if strings.HasPrefix(file.Path, SandboxLibDir+"/") {
+				t.Fatalf("%s: Box artifact uses the OpenShell image path: %s", tc.connector, file.Path)
+			}
+		}
+		transport := string(sandboxFile(t, artifacts, layout.HookDir+"/_sandbox.sh").Data)
 		if !strings.Contains(transport, `readonly DC_SANDBOX_INGRESS="host.box.internal:18971"`) ||
 			strings.Contains(transport, sandboxruntime.OpenShellHostAlias) ||
 			strings.Contains(transport, "OpenShell") ||

@@ -139,9 +139,10 @@ func TestCompileFilesEnforcesMasksAndProtectedPathsInBothLayers(t *testing.T) {
 	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "future.env") {
 		t.Fatalf("absent mask warning = %+v", out.Warnings)
 	}
-	if !slices.Equal(out.CreateProtected, plan.Protected) ||
-		!slices.Equal(out.Native.DenyWrite, plan.Protected) {
-		t.Fatal("absent protected directory was not prepared for native deny_write")
+	wantProtected := []string{filepath.Join(plan.Workspace, ".claude"), filepath.Join(plan.Workspace, ".codex")}
+	if !slices.Equal(out.CreateProtected, wantProtected) ||
+		!slices.Equal(out.Native.DenyWrite, wantProtected) {
+		t.Fatalf("absent protected directories were not prepared for native deny_write: %+v", out.Native.DenyWrite)
 	}
 	for _, want := range []string{
 		`@id("dev_null")
@@ -158,6 +159,50 @@ forbid (principal, action in [Box::Action::"fs:write", Box::Action::"fs:delete",
 		if !strings.Contains(out.Policy, want) {
 			t.Errorf("policy lacks %q", want)
 		}
+	}
+}
+
+func TestCompileFilesProtectsHarnessProjectControlsWithoutCallerList(t *testing.T) {
+	plan := fileFixture(t)
+	plan.Protected = nil
+	if err := os.Mkdir(filepath.Join(plan.Workspace, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, err := CompileFiles(resolvedNetwork(t, "balanced", "codex"), plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".git", ".claude", ".codex"} {
+		p := filepath.Join(plan.Workspace, name)
+		if !slices.Contains(out.Native.DenyWrite, p) ||
+			!strings.Contains(out.Policy, `context.input.path like "~/project/`+name+`/*"`) {
+			t.Fatalf("harness project control %q is writable when caller omits protected paths", name)
+		}
+	}
+	if slices.Contains(out.CreateProtected, filepath.Join(plan.Workspace, ".git")) {
+		t.Fatal("the compiler recreated a repository control directory")
+	}
+}
+
+func TestCompileFilesGrantsOnlyIsolatedManagedPolicyDirectory(t *testing.T) {
+	plan := fileFixture(t)
+	eff := resolvedNetwork(t, "balanced", "codex")
+	plan.ReadOnly = []string{"/etc/codex"}
+	if _, err := CompileFiles(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
+		t.Fatalf("host system policy granted without a namespace claim: %v", err)
+	}
+	plan.ManagedPolicyDir = "/etc/codex"
+	policy, err := CompileFiles(eff, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(policy.Native.Read, "/etc/codex") || slices.Contains(policy.Native.Write, "/etc/codex") ||
+		slices.Contains(policy.Native.Exec, "/etc/codex") {
+		t.Fatal("isolated managed policy was not read-only")
+	}
+	plan.Executables = append(plan.Executables, "/etc/codex")
+	if _, err := CompileFiles(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
+		t.Fatalf("managed policy directory became executable: %v", err)
 	}
 }
 

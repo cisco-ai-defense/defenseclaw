@@ -751,8 +751,10 @@ func candidateForBox(ctx context.Context, configPath, binaryPath string, source 
 	if err != nil {
 		return nil, nil, err
 	}
+	// Box setup installs Box; it never changes the default backend
+	// (sandbox.backend stays as configured, OpenShell when unset). Box is
+	// selected per command with --backend box.
 	changes := []configwrite.Change{
-		{Path: "sandbox.backend", Value: "box"},
 		{Path: "sandbox.enabled", Value: true},
 	}
 	if binaryPath != "" {

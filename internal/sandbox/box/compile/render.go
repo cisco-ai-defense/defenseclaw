@@ -37,8 +37,20 @@ type LaunchPlan struct {
 	Host        HostNetworkSnapshot
 	IngressPort int
 	Command     []string
-	Env         map[string]string
-	Model       *ModelRoute
+	// InitialCommandOnly keeps the pinned harness outside nested exec grants.
+	// Box implicitly executes [agent].command once; the workload cannot
+	// launch another copy from a tool or another configuration source.
+	InitialCommandOnly bool
+	Env                map[string]string
+	Model              *ModelRoute
+	Ingress            *IngressBinding
+}
+
+// IngressBinding names the per-start hook credential without carrying its
+// value. The caller puts the real bearer in the private Box secret session;
+// the rendered route gives the agent only a destination-scoped placeholder.
+type IngressBinding struct {
+	SandboxID string
 }
 
 // ModelRoute contains only public routing facts. The key stays in the
@@ -49,6 +61,20 @@ type ModelRoute struct {
 	MainAPIPort      int
 }
 
+// ModelDestination is the one provider endpoint the Box model route can
+// enforce. Admission compares this with the harness profile's endpoint set
+// before a launch; a later profile expansion must fail closed here.
+func ModelDestination(profileID string) (string, bool) {
+	switch profileID {
+	case profiles.AnthropicID:
+		return "api.anthropic.com", true
+	case profiles.OpenAIID:
+		return "api.openai.com", true
+	default:
+		return "", false
+	}
+}
+
 // Rendered is the pair of Box inputs and the filesystem preparation required
 // before Box loads its native deny_write entries.
 type Rendered struct {
@@ -56,6 +82,14 @@ type Rendered struct {
 	Policy          string
 	CreateProtected []string
 	Warnings        []string
+	// ManagedFiles are staged outside the agent's grants and mounted at their
+	// system paths only in this Box process's private mount namespace.
+	ManagedFiles []ManagedFile
+}
+
+type ManagedFile struct {
+	Path string
+	Data []byte
 }
 
 type tomlBox struct {
@@ -124,11 +158,16 @@ func Render(eff *packs.Effective, plan LaunchPlan) (Rendered, error) {
 	}
 	destination, keyName, placement, header := "", "", "", ""
 	if plan.Model != nil {
+		var supported bool
+		destination, supported = ModelDestination(plan.Model.ProfileID)
+		if !supported {
+			return Rendered{}, ruleUnenforceable(eff, "credentials.profile."+plan.Model.ProfileID)
+		}
 		switch plan.Model.ProfileID {
 		case profiles.AnthropicID:
-			destination, keyName, placement, header = "api.anthropic.com", "ANTHROPIC_API_KEY", "header", "x-api-key"
+			keyName, placement, header = "ANTHROPIC_API_KEY", "header", "x-api-key"
 		case profiles.OpenAIID:
-			destination, keyName = "api.openai.com", "OPENAI_API_KEY"
+			keyName = "OPENAI_API_KEY"
 		default:
 			return Rendered{}, ruleUnenforceable(eff, "credentials.profile."+plan.Model.ProfileID)
 		}
@@ -141,7 +180,8 @@ func Render(eff *packs.Effective, plan LaunchPlan) (Rendered, error) {
 	if !validBoxName(name) || filepath.Base(plan.Files.BoxDir) != "view" ||
 		filepath.Join(filepath.Dir(plan.Files.BoxDir), "private") != plan.Files.PrivateDir ||
 		len(plan.Command) == 0 || !absoluteClean(plan.Command[0]) || pathHasSymlink(plan.Command[0]) ||
-		!commandGranted(plan.Command[0], files.Native) {
+		(plan.InitialCommandOnly && !initialCommandIsolated(plan) ||
+			!plan.InitialCommandOnly && !commandGranted(plan.Command[0], files.Native)) {
 		return Rendered{}, ruleUnenforceable(eff, "box.launch")
 	}
 	for _, arg := range plan.Command {
@@ -150,8 +190,20 @@ func Render(eff *packs.Effective, plan LaunchPlan) (Rendered, error) {
 		}
 	}
 	env := map[string]string{"HOME": plan.Files.SandboxHome}
+	if plan.Ingress != nil {
+		if plan.Ingress.SandboxID != name || plan.Model == nil || plan.Model.MainAPIPort == plan.IngressPort {
+			return Rendered{}, ruleUnenforceable(eff, "box.ingress_binding")
+		}
+		if _, supplied := plan.Env["DEFENSECLAW_SANDBOX_ID"]; supplied {
+			return Rendered{}, ruleUnenforceable(eff, "box.ingress_binding")
+		}
+		if _, supplied := plan.Env["DEFENSECLAW_SANDBOX_TOKEN"]; supplied {
+			return Rendered{}, ruleUnenforceable(eff, "box.ingress_binding")
+		}
+		env["DEFENSECLAW_SANDBOX_ID"] = plan.Ingress.SandboxID
+	}
 	for name, value := range plan.Env {
-		if !allowedBoxEnv(name) || strings.ContainsRune(value, 0) || len(value) > 16<<10 || name == "HOME" && value != plan.Files.SandboxHome {
+		if !allowedBoxEnv(name, value, plan.Files.SandboxHome) || strings.ContainsRune(value, 0) || len(value) > 16<<10 || name == "HOME" && value != plan.Files.SandboxHome {
 			return Rendered{}, ruleUnenforceable(eff, "box.env")
 		}
 		env[name] = value
@@ -215,6 +267,13 @@ func Render(eff *packs.Effective, plan LaunchPlan) (Rendered, error) {
 			Destinations: []string{destination},
 			Secret:       tomlEgressSecret{Ref: "defenseclaw://" + keyName, Env: keyName, Placement: placement, Header: header},
 		}}
+		if plan.Ingress != nil {
+			config.Egress["ingress"] = tomlEgress{
+				Destinations: []string{fmt.Sprintf("host.box.internal:%d", plan.IngressPort)},
+				Secret: tomlEgressSecret{Ref: "defenseclaw://DEFENSECLAW_SANDBOX_TOKEN",
+					Env: "DEFENSECLAW_SANDBOX_TOKEN", Placement: "header", Header: "Authorization", Prefix: "Bearer "},
+			}
+		}
 		modelHost := strconv.Quote(destination)
 		modelPort := `context.input.port == 443`
 		modelWhen := `context.input.host == ` + modelHost + ` && ` + modelPort
@@ -237,6 +296,26 @@ when { ` + modelWhen + ` };
 		CreateProtected: slices.Clone(files.CreateProtected),
 		Warnings:        slices.Concat(slices.Clone(files.Warnings), network.Warnings),
 	}, nil
+}
+
+func initialCommandIsolated(plan LaunchPlan) bool {
+	if !plan.InitialCommandOnly || len(plan.Command) == 0 {
+		return false
+	}
+	program := plan.Command[0]
+	info, err := os.Lstat(program)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 ||
+		pathsOverlap(program, plan.Files.Workspace) || pathsOverlap(program, plan.Files.SandboxHome) ||
+		pathsOverlap(program, plan.Files.HookFailures) || pathsOverlap(program, plan.Files.BoxDir) ||
+		pathsOverlap(program, plan.Files.PrivateDir) || slices.Contains(plan.Files.DeniedExecutables, program) {
+		return false
+	}
+	for _, grant := range plan.Files.Executables {
+		if pathContains(grant, program) {
+			return false
+		}
+	}
+	return true
 }
 
 func commandGranted(command string, grants NativeFiles) bool {
@@ -274,9 +353,17 @@ func validBoxName(s string) bool {
 	return true
 }
 
-func allowedBoxEnv(name string) bool {
+func allowedBoxEnv(name, value, home string) bool {
 	switch name {
-	case "HOME", "PATH", "LANG", "TERM", "TMPDIR", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "DEFENSECLAW_SANDBOX_ID", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "OTEL_TRACES_EXPORTER", "OTEL_LOGS_EXPORTER", "OTEL_METRICS_EXPORTER":
+	case "CLAUDE_CONFIG_DIR":
+		return value == filepath.Join(home, ".claude")
+	case "CODEX_HOME":
+		return value == filepath.Join(home, ".codex")
+	case "DISABLE_AUTOUPDATER", "DISABLE_UPDATES", "DISABLE_INSTALLATION_CHECKS",
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL",
+		"CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG":
+		return value == "1"
+	case "HOME", "PATH", "LANG", "TERM", "TMPDIR", "DEFENSECLAW_SANDBOX_ID", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "OTEL_TRACES_EXPORTER", "OTEL_LOGS_EXPORTER", "OTEL_METRICS_EXPORTER":
 		return true
 	}
 	return false

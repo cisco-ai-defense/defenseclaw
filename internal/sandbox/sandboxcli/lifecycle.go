@@ -34,6 +34,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
 // List is `sandbox list`.
@@ -281,15 +282,22 @@ func (a *App) printStatus(st *sandboxapi.Status) {
 	}
 	row("Sandboxes", state)
 	if st.Enabled {
+		label, availableWord := "OpenShell", "connected"
+		if st.Backend == sandboxbackend.Box && slices.Contains(st.Backends, sandboxbackend.Box) {
+			label, availableWord = sandboxapi.BackendText(st.Backend), "ready"
+		}
 		if st.Available {
-			row("OpenShell", "connected")
-		} else if st.Managed != nil {
+			row(label, availableWord)
+		} else if label == "OpenShell" && st.Managed != nil {
 			if text, ok := a.managedOpenShellRow(st); ok {
 				row("OpenShell", text)
 			}
 		} else {
-			row("OpenShell", "unavailable: "+firstNonEmpty(st.Reason, "not connected"))
+			row(label, "unavailable: "+firstNonEmpty(st.Reason, "not connected"))
 		}
+	}
+	if st.Enabled && st.Backend != "" && !slices.Contains(st.Backends, sandboxapi.BackendName(st.Backend)) {
+		row("Default backend", sandboxapi.BackendText(st.Backend)+" unavailable: "+sandboxapi.UnregisteredBackendReason(st.Backend, st.Managed != nil, managedRequestAccess(st.Managed)))
 	}
 	if g := st.Gateway; g != nil {
 		health := "healthy"
@@ -824,6 +832,9 @@ func (a *App) Exec(ctx context.Context, o ExecOptions) error {
 	if err != nil {
 		return apiError(err)
 	}
+	if sb.Backend == sandboxbackend.Box {
+		return sandboxapi.BoxExecRefusal()
+	}
 	if sb.Phase == "ready" && sb.OldSupervisor {
 		return oldSupervisorRefusal(sb)
 	}
@@ -1279,6 +1290,8 @@ func (a *App) printOverlayDisk(ctx context.Context, sb *sandboxapi.Sandbox) {
 
 // StartOptions are the `sandbox start` flags.
 type StartOptions struct {
+	// AcceptPolicyDigest is the digest shown after a changed-policy refusal.
+	AcceptPolicyDigest string
 	// NoSnapshot keeps the previous snapshot; NewSnapshot replaces it even
 	// when the folder still holds an earlier session's changes.
 	NoSnapshot  bool
@@ -1302,7 +1315,30 @@ func (a *App) Start(ctx context.Context, name string, o StartOptions) error {
 	if err != nil {
 		return apiError(err)
 	}
+	if o.AcceptPolicyDigest != "" && sandboxapi.BackendName(sb.Backend) != "box" {
+		return errors.New("--accept-policy-change applies only to a stopped Box sandbox")
+	}
 	sb = a.settledSandbox(ctx, api, sb)
+	if o.AcceptPolicyDigest != "" && sb.Phase != "stopped" {
+		return errors.New("--accept-policy-change needs a stopped Box sandbox")
+	}
+	if o.AcceptPolicyDigest != "" {
+		if !sandboxapi.ValidRepoPolicyDigest(o.AcceptPolicyDigest) {
+			return errors.New("--accept-policy-change needs the policy digest shown by the changed-policy refusal")
+		}
+		policy, err := packs.LoadRepoPolicy(sb.Project)
+		if err != nil {
+			return fmt.Errorf("review the repository policy before accepting it: %w", err)
+		}
+		current := sandboxapi.NoRepoPolicy
+		if policy != nil {
+			current = policy.Digest
+		}
+		if current != o.AcceptPolicyDigest {
+			return fmt.Errorf("the repository policy changed after the digest you reviewed (current digest %s); review %s again", current, packs.RepoPolicyPath)
+		}
+		a.note("Box repository policy " + packs.RepoPolicyPath + " accepted at digest " + current)
+	}
 	if sb.Phase == "ready" {
 		a.ok(sb.Name + " is already running → attach with `" + CommandName + " connect " + sb.Name + "`")
 		return nil
@@ -1781,4 +1817,12 @@ func (a *App) openShellClientMissingText(ctx context.Context, e *openShellClient
 	}
 	return fmt.Errorf("%s; %s. Install OpenShell again with `%s setup`, and `%s doctor` shows what is missing",
 		e.Error(), state, CommandName, CommandName)
+}
+
+// managedRequestAccess is the organization's contact a managed status names.
+func managedRequestAccess(m *sandboxapi.ManagedStatus) string {
+	if m == nil {
+		return ""
+	}
+	return m.RequestAccess
 }

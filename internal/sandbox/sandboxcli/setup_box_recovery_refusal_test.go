@@ -60,6 +60,7 @@ func TestBoxDiscardRecoveryRequiresBoxBackend(t *testing.T) {
 }
 
 func TestBoxRunRestoresInterruptedSetupBeforePlatform(t *testing.T) {
+	registerBoxRunsForTest(t)
 	root := testenv.PrivateTempDir(t)
 	dataDir := testenv.PrivateSubdir(t, root, "data")
 	sandboxDir := testenv.PrivateSubdir(t, dataDir, "sandbox")
@@ -128,6 +129,7 @@ func TestBoxRunRestoresInterruptedSetupBeforePlatform(t *testing.T) {
 }
 
 func TestBoxRunRefusesBadRecoveryBeforePlatform(t *testing.T) {
+	registerBoxRunsForTest(t)
 	root := testenv.PrivateTempDir(t)
 	dataDir := testenv.PrivateSubdir(t, root, "data")
 	sandboxDir := testenv.PrivateSubdir(t, dataDir, "sandbox")
@@ -254,5 +256,35 @@ func boxDiscardRecoveryFixture(t *testing.T) (*App, string, string, string) {
 }
 
 func TestBoxDiscardRecoveryKeepsLaterConfigOnEveryPlatform(t *testing.T) {
+	registerBoxRunsForTest(t)
 	boxDiscardRecoveryFixture(t)
+}
+
+// registerBoxRunsForTest exercises the run path a registered Box runtime
+// takes; this release registers none, so runs refuse before it.
+func registerBoxRunsForTest(t *testing.T) {
+	t.Helper()
+	prior := boxRunsRegistered
+	boxRunsRegistered = func(*config.Config) bool { return true }
+	t.Cleanup(func() { boxRunsRegistered = prior })
+}
+
+// A pending Box setup must not change what a run says in this release: the
+// Preview run limit comes first, and the run leaves the config alone.
+func TestBoxRunRefusesPendingSetupWithThePreviewLimit(t *testing.T) {
+	registerBoxRunsForTest(t)
+	a, configPath, _, _ := boxDiscardRecoveryFixture(t)
+	boxRunsRegistered = func(*config.Config) bool { return false }
+	before, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refusal *sandboxapi.BackendRefusal
+	err = a.Run(context.Background(), RunOptions{Harness: "claude"})
+	if !errors.As(err, &refusal) || refusal.Code != sandboxapi.ReasonBackendPreviewRun {
+		t.Fatalf("run with a pending Box setup = %v; want the Preview run refusal before setup recovery", err)
+	}
+	if after, err := os.ReadFile(configPath); err != nil || string(after) != string(before) {
+		t.Fatalf("a refused Box run changed the config: %v", err)
+	}
 }

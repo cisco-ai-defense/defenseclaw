@@ -17,10 +17,12 @@
 package sandboxcli
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
@@ -33,6 +35,35 @@ func managedFromJSON(t *testing.T, doc string) *sandboxapi.ManagedStatus {
 		t.Fatal(err)
 	}
 	return m
+}
+
+func TestStatusShowsUnavailableDefaultAlongsideRegisteredRuntime(t *testing.T) {
+	ta := newTestApp(t, "")
+	st := &sandboxapi.Status{Enabled: true, Available: true, Backend: "box",
+		Backends: []string{"openshell"}, Reason: "the configured sandbox backend cannot run sandboxes"}
+	ta.printStatus(st)
+	has(t, ta.output(), "OpenShell", "connected", "Default backend", "Strands Box", sandboxapi.BoxRunsUnsupported, "sandbox.backend: openshell")
+	lacks(t, ta.output(), "not set up")
+
+	managed := newTestApp(t, "")
+	managedStatus := *st
+	managedStatus.Managed = managedFromJSON(t, `{"profile":"contractors","allowed":true,"request_access":"it-security@example.com"}`)
+	managed.printStatus(&managedStatus)
+	has(t, managed.output(), "Default backend", sandboxapi.BoxRunsUnsupported, "ask it to run sandboxes on OpenShell")
+	lacks(t, managed.output(), "sandbox.backend: openshell")
+
+	registered := newTestApp(t, "")
+	st.Backends = []string{"box", "openshell"}
+	registered.printStatus(st)
+	lacks(t, registered.output(), "Default backend")
+}
+
+func TestStatusLabelsRegisteredBoxAvailabilityAsBox(t *testing.T) {
+	ta := newTestApp(t, "")
+	ta.printStatus(&sandboxapi.Status{Enabled: true, Available: true, Backend: "box",
+		Backends: []string{"box", "openshell"}})
+	has(t, ta.output(), "Strands Box", "ready")
+	lacks(t, ta.output(), "OpenShell", "connected")
 }
 
 // GAP-1987: sandbox.enabled false is the organization's switch. It holds
@@ -106,5 +137,54 @@ func TestStatusRuntimeRowNamesInstalledAndRequiredOpenShell(t *testing.T) {
 		ta.printStatus(&ta.daemon.status)
 		has(t, ta.output(), want)
 		lacks(t, ta.output(), "installed,")
+	}
+}
+
+func TestBoxDoctorNamesTheOrganizationForTheRunLimitOnManagedHosts(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.DataDir = t.TempDir()
+	cfg.DeploymentMode = "managed_enterprise"
+	cfg.Enterprise.Profile = "standalone"
+	cfg.Sandbox.Admin.RequestAccess = "it-security@example.com"
+	if !cfg.StandaloneEnterprise() {
+		t.Fatal("fixture is not a standalone managed config")
+	}
+	a, out := boxProbeApp(cfg, "linux", "amd64", &boxProbeRunner{version: "openshell 0.1.9\n"}, true)
+	if _, err := a.UseBackend("box"); err != nil {
+		t.Fatal(err)
+	}
+	_ = a.RunDoctor(context.Background(), DoctorOptions{Output: OutputJSON})
+	var report boxDoctorReport
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range report.Checks {
+		if c.ID == "box-runs" {
+			if !strings.Contains(c.Detail, "it-security@example.com") || strings.Contains(c.Detail, "sandbox.backend: openshell") {
+				t.Fatalf("managed Box doctor run limit = %q; want the organization's contact", c.Detail)
+			}
+			return
+		}
+	}
+	t.Fatalf("managed Box doctor has no run check: %+v", report.Checks)
+}
+
+func TestBoxBackendsNoteNamesTheOrganizationOnManagedHosts(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.DataDir = t.TempDir()
+	cfg.DeploymentMode = "managed_enterprise"
+	cfg.Enterprise.Profile = "standalone"
+	cfg.Sandbox.Admin.RequestAccess = "it-security@example.com"
+	a, out := boxProbeApp(cfg, "linux", "amd64", &boxProbeRunner{version: "openshell 0.1.9\n"}, true)
+	if err := a.Backends(context.Background(), BackendsOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	if strings.Contains(text, sandboxapi.BoxRunsUnsupported) &&
+		(!strings.Contains(text, "it-security@example.com") || strings.Contains(text, "sandbox.backend: openshell")) {
+		t.Fatalf("managed backends report tells the user to change the organization's setting:\n%s", text)
+	}
+	if !strings.Contains(text, sandboxapi.BoxRunsUnsupported) {
+		t.Fatalf("managed backends report does not name the Box run limit:\n%s", text)
 	}
 }

@@ -56,6 +56,7 @@ import click
 import yaml
 
 from defenseclaw import legacy_connector, removed_connectors, ux
+from defenseclaw.box_rollback_preflight import box_state_root, needs_box_preflight
 from defenseclaw.file_lock import locked_file_update
 from defenseclaw.file_permissions import (
     copy_windows_dacl,
@@ -3344,6 +3345,100 @@ def _opencode_v2_in_known_places(data_dir: str) -> tuple[str, str] | None:
             if normalize_agent_version(version).split(".", 1)[0] == "2":
                 return version, os.path.dirname(meta)
     return None
+
+
+def check_box_rollback(data_dir: str, back_to: str, *, config_path: str | None = None) -> None:
+    """Refuse an older release while any Box state may still need this one.
+
+    The older installer cannot inspect Box records. Both its rollback and
+    downgrade preflights inspect the default root, the record index and the
+    configured custom root before changing files. Unknown state refuses.
+    """
+    try:
+        needs_check = needs_box_preflight(back_to)
+    except ValueError as exc:
+        raise MigrationError("Box downgrade safety cannot be checked for an invalid target version.") from exc
+    if not needs_check:
+        return
+
+    data_dir = os.path.realpath(os.path.expanduser(data_dir))
+    roots = [os.path.join(data_dir, "sandbox", name) for name in ("box-records", "box")]
+    default_config_path = os.path.join(data_dir, "config.yaml")
+    override = os.environ.get("DEFENSECLAW_CONFIG")
+    configs: dict[str, tuple[str, bool]] = {}
+    candidates = [(default_config_path, False)]
+    if override:
+        candidates.append((override, True))
+    if config_path:
+        candidates.append((config_path, os.path.realpath(os.path.expanduser(config_path)) != default_config_path))
+    for path, required in candidates:
+        physical = os.path.realpath(os.path.expanduser(path))
+        # Passing the active default path from the shim does not make a new
+        # install's missing config an error. An override is required.
+        old = configs.get(physical)
+        configs[physical] = (path, required or old is not None and old[1])
+    for path, required in configs.values():
+        custom = _box_configured_root(path, required)
+        if custom:
+            roots.append(custom)
+
+    for root in roots:
+        state = box_state_root(root)
+        if state in ("missing", "empty"):
+            continue
+        if state == "linked":
+            raise MigrationError("Box state cannot be checked; a state path is a symbolic link. Nothing was changed.")
+        if state == "invalid":
+            raise MigrationError("Box state cannot be checked; a state path is not a directory. Nothing was changed.")
+        if state == "unreadable":
+            raise MigrationError("Box state cannot be checked; a state directory is unreadable. Nothing was changed.")
+        if state == "present":
+            raise MigrationError(
+                f"DefenseClaw {back_to} cannot manage Box state here; nothing was changed. "
+                "Use 'defenseclaw sandbox list --backend box', stop and delete each Box sandbox with "
+                "'defenseclaw sandbox stop NAME' and 'defenseclaw sandbox delete NAME', "
+                "then inspect and remove any incomplete Box state before trying again."
+            )
+
+
+def _box_configured_root(config_path: str, required: bool) -> str | None:
+    """Read one possible config; an unknown custom Box root cannot pass."""
+    try:
+        with open(os.path.expanduser(config_path), encoding="utf-8") as stream:
+            parsed = yaml.safe_load(stream)
+    except FileNotFoundError as exc:
+        if required:
+            raise MigrationError("Box state cannot be checked; the selected configuration is missing. Nothing was changed.") from exc
+        return None
+    except (OSError, ValueError, RecursionError, yaml.YAMLError) as exc:
+        raise MigrationError("Box state cannot be checked; the configuration is unreadable. Nothing was changed.") from exc
+    if parsed is None:
+        parsed = {}
+    if not isinstance(parsed, Mapping):
+        raise MigrationError("Box state cannot be checked; the configuration is invalid. Nothing was changed.")
+    sandbox = parsed.get("sandbox")
+    if sandbox is None:
+        sandbox = {}
+    if not isinstance(sandbox, Mapping):
+        raise MigrationError("Box state cannot be checked; the sandbox configuration is invalid. Nothing was changed.")
+    box = sandbox.get("box")
+    if box is None:
+        box = {}
+    if not isinstance(box, Mapping):
+        raise MigrationError("Box state cannot be checked; the Box configuration is invalid. Nothing was changed.")
+    custom = box.get("data_dir")
+    if custom is not None and custom != "":
+        if not isinstance(custom, str) or "\x00" in custom or not os.path.isabs(os.path.expanduser(custom)):
+            raise MigrationError("Box state cannot be checked; its data directory is invalid. Nothing was changed.")
+        return os.path.expanduser(custom)
+    return None
+
+
+def check_rollback_prerequisites(data_dir: str, back_to: str, *, downgrade: bool = False,
+                                 config_path: str | None = None) -> None:
+    """Run every older-release safety preflight through one entry point."""
+    check_box_rollback(data_dir, back_to, config_path=config_path)
+    check_opencode_rollback(data_dir, back_to, downgrade=downgrade)
 
 
 def check_opencode_rollback(data_dir: str, back_to: str, *, downgrade: bool = False) -> None:

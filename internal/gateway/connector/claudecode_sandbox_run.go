@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxruntime"
 )
 
 // Per-run Claude Code managed files (see SandboxRunConfig).
@@ -138,6 +139,9 @@ func (c *ClaudeCodeConnector) SandboxRunFiles(target SandboxRenderTarget, run Sa
 	rt, err := resolveSandboxTarget(c.Name(), target)
 	if err != nil {
 		return nil, err
+	}
+	if rt.ingress.Runtime == sandboxruntime.Box {
+		return nil, fmt.Errorf("claudecode run config: %w", ErrBoxPerRunRenderer)
 	}
 	if err := validateSandboxMCPServers(run.MCPServers); err != nil {
 		return nil, fmt.Errorf("claudecode run config: %w", err)

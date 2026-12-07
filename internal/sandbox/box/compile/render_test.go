@@ -21,11 +21,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/pelletier/go-toml/v2"
 
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
@@ -52,7 +54,29 @@ func renderFixture(t *testing.T) LaunchPlan {
 	return LaunchPlan{
 		Files: files, Host: hostSnapshot(netip.MustParseAddr("198.51.100.9")),
 		IngressPort: 48189, Command: []string{program, "exec"},
-		Env: map[string]string{"LANG": "C.UTF-8", "CODEX_HOME": files.SandboxHome},
+		Env: map[string]string{"LANG": "C.UTF-8", "CODEX_HOME": filepath.Join(files.SandboxHome, ".codex")},
+	}
+}
+
+func TestRenderBoxAcceptsOnlyFixedHarnessStartupEnvironment(t *testing.T) {
+	plan := renderFixture(t)
+	plan.Env["DISABLE_UPDATES"] = "1"
+	plan.Env["CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG"] = "1"
+	plan.Env["CLAUDE_CONFIG_DIR"] = filepath.Join(plan.Files.SandboxHome, ".claude")
+	if _, err := Render(resolvedNetwork(t, "balanced", "codex"), plan); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, value string }{
+		{"DISABLE_UPDATES", "0"},
+		{"CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG", "0"},
+		{"CLAUDE_CONFIG_DIR", filepath.Join(plan.Files.Workspace, ".claude")},
+		{"CODEX_HOME", plan.Files.SandboxHome},
+	} {
+		bad := renderFixture(t)
+		bad.Env[tc.name] = tc.value
+		if _, err := Render(resolvedNetwork(t, "balanced", "codex"), bad); err == nil {
+			t.Fatalf("untrusted %s value was accepted", tc.name)
+		}
 	}
 }
 
@@ -105,6 +129,51 @@ func TestRenderBoxIsPrivateAndDoesNotCopyAmbientEnvironment(t *testing.T) {
 	}
 }
 
+func TestRenderBoxIngressBindingScoped(t *testing.T) {
+	plan := renderFixture(t)
+	helper := filepath.Join(t.TempDir(), "defenseclaw")
+	if err := os.WriteFile(helper, []byte("fixture"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	plan.Model = &ModelRoute{ProfileID: profiles.OpenAIID, HelperExecutable: helper, MainAPIPort: 51875}
+	plan.Ingress = &IngressBinding{SandboxID: "bx-0123456789ab"}
+	eff := resolvedNetwork(t, "balanced", "codex")
+	out, err := Render(eff, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Agent struct {
+			Env map[string]string `toml:"env"`
+		} `toml:"agent"`
+	}
+	if err := toml.Unmarshal([]byte(out.TOML), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	_, tokenPresent := decoded.Agent.Env["DEFENSECLAW_SANDBOX_TOKEN"]
+	if decoded.Agent.Env["DEFENSECLAW_SANDBOX_ID"] != plan.Ingress.SandboxID || tokenPresent {
+		t.Fatal("the scoped ingress identity or secret placeholder changed")
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*LaunchPlan)
+	}{
+		{"wrong sandbox", func(p *LaunchPlan) { p.Ingress.SandboxID = "bx-000000000001" }},
+		{"missing secret source", func(p *LaunchPlan) { p.Model = nil }},
+		{"generic token override", func(p *LaunchPlan) { p.Env["DEFENSECLAW_SANDBOX_TOKEN"] = "untrusted" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := renderFixture(t)
+			bad.Model = &ModelRoute{ProfileID: profiles.OpenAIID, HelperExecutable: helper, MainAPIPort: 51875}
+			bad.Ingress = &IngressBinding{SandboxID: "bx-0123456789ab"}
+			tc.edit(&bad)
+			if _, err := Render(eff, bad); err == nil {
+				t.Fatal("untrusted ingress binding was accepted")
+			}
+		})
+	}
+}
+
 func TestRenderBoxRejectsUntrustedLaunchInputs(t *testing.T) {
 	eff := resolvedNetwork(t, "balanced", "codex")
 	for _, tc := range []struct {
@@ -127,5 +196,28 @@ func TestRenderBoxRejectsUntrustedLaunchInputs(t *testing.T) {
 				t.Fatalf("unsafe launch plan = %v", err)
 			}
 		})
+	}
+}
+
+func TestRenderBoxInitialHarnessCannotBeNestedExecGrant(t *testing.T) {
+	plan := renderFixture(t)
+	program := plan.Command[0]
+	plan.InitialCommandOnly = true
+	plan.Files.Executables = nil
+	eff := resolvedNetwork(t, "balanced", "codex")
+	rendered, err := Render(eff, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var box tomlBox
+	if err := toml.Unmarshal([]byte(rendered.TOML), &box); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(box.Agent.Filesystem.Exec, program) {
+		t.Fatal("the initial harness can be launched again from inside Box")
+	}
+	plan.Files.Executables = []string{program}
+	if _, err := Render(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
+		t.Fatalf("initial harness was also nested-executable: %v", err)
 	}
 }

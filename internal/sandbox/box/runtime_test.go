@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +15,45 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
+
+func waitForBoxIngressContainment(t *testing.T, r *Runtime, done <-chan error, limit time.Duration) {
+	t.Helper()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	deadline := time.NewTimer(limit)
+	defer deadline.Stop()
+	for {
+		r.mu.Lock()
+		lost := r.ingressLost
+		r.mu.Unlock()
+		if lost {
+			if got := r.Holds("unrelated"); got != backend.NotHeld {
+				t.Fatalf("Box ingress loss hid an unrelated backend name: hold=%v", got)
+			}
+			return
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("Box runtime ended before daemon shutdown: %v", err)
+		case <-deadline.C:
+			t.Fatal("Box did not contain ingress loss")
+		case <-ticker.C:
+		}
+	}
+}
+
+func finishBoxIngressLoss(t *testing.T, cancel context.CancelFunc, done <-chan error) {
+	t.Helper()
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("ingress loss returned a clean shutdown")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Box runtime did not stop after daemon shutdown")
+	}
+}
 
 func TestBoxRuntimeRepairsAConservativeNameHold(t *testing.T) {
 	s := testRecordStore(t)
@@ -120,6 +160,163 @@ func TestBoxRuntimeRunEndsOnContextAndCannotStartTwice(t *testing.T) {
 	}
 	if name, err := rt.CreateName(sandboxapi.CreateRequest{Project: project}); err != nil || name == "" {
 		t.Fatalf("unnamed create name = %q, %v", name, err)
+	}
+}
+
+func TestBoxRunContainsOnIngressLoss(t *testing.T) {
+	store := testRecordStore(t)
+	var ingress atomic.Bool
+	ingress.Store(true)
+	observed := make(chan struct{}, 1)
+	r, err := New(Options{DataDir: store.dataDir, IngressReady: func() bool {
+		select {
+		case observed <- struct{}{}:
+		default:
+		}
+		return ingress.Load()
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+	select {
+	case <-observed:
+	case <-time.After(time.Second):
+		t.Fatal("Box runtime did not inspect ingress health")
+	}
+	ingress.Store(false)
+	waitForBoxIngressContainment(t, r, done, 2*time.Second)
+	finishBoxIngressLoss(t, cancel, done)
+}
+
+func TestBoxRunContainsBriefIngressBeforeFirstPoll(t *testing.T) {
+	store := testRecordStore(t)
+	var ingress atomic.Bool
+	ingress.Store(true)
+	r, err := New(Options{DataDir: store.dataDir, IngressReady: ingress.Load})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A create can observe the live listener before Run's first poll.
+	if !r.ingressLive() {
+		t.Fatal("fixture did not observe the listener")
+	}
+	ingress.Store(false)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+	waitForBoxIngressContainment(t, r, done, time.Second)
+	finishBoxIngressLoss(t, cancel, done)
+}
+
+func TestBoxRunKeepsServingAfterOneIngressProbeMiss(t *testing.T) {
+	store := testRecordStore(t)
+	var calls atomic.Int32
+	missed := make(chan struct{})
+	r, err := New(Options{DataDir: store.dataDir, IngressReady: func() bool {
+		if calls.Add(1) == 2 {
+			close(missed)
+			return false
+		}
+		return true
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+	select {
+	case <-missed:
+	case <-time.After(time.Second):
+		t.Fatal("Box runtime did not probe ingress")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("one missed listener probe stopped Box: %v", err)
+	case <-time.After(350 * time.Millisecond):
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("normal shutdown after recovered listener probe: %v", err)
+	}
+}
+
+func TestBoxRunContainsAlternatingIngressMisses(t *testing.T) {
+	store := testRecordStore(t)
+	var calls atomic.Int32
+	r, err := New(Options{DataDir: store.dataDir, IngressReady: func() bool {
+		n := calls.Add(1)
+		return n != 2 && n != 4
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+	waitForBoxIngressContainment(t, r, done, time.Second)
+	finishBoxIngressLoss(t, cancel, done)
+}
+
+func TestBoxRunContainsTwoSlowIngressMisses(t *testing.T) {
+	store := testRecordStore(t)
+	var calls atomic.Int32
+	r, err := New(Options{DataDir: store.dataDir, IngressReady: func() bool {
+		if calls.Add(1) == 1 {
+			return true
+		}
+		time.Sleep(1100 * time.Millisecond)
+		return false
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+	waitForBoxIngressContainment(t, r, done, 4*time.Second)
+	finishBoxIngressLoss(t, cancel, done)
+}
+
+func TestBoxRunForgetsIsolatedIngressMisses(t *testing.T) {
+	store := testRecordStore(t)
+	var calls atomic.Int32
+	afterSecond := make(chan struct{})
+	r, err := New(Options{DataDir: store.dataDir, IngressReady: func() bool {
+		n := calls.Add(1)
+		if n == 15 {
+			close(afterSecond)
+		}
+		return n != 2 && n != 14
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+	select {
+	case <-afterSecond:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Box did not complete the listener probe window")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("isolated listener misses stopped Box: %v", err)
+	case <-time.After(250 * time.Millisecond):
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("normal shutdown after isolated misses: %v", err)
 	}
 }
 

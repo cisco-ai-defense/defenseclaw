@@ -1237,9 +1237,15 @@ that is already running is left as it is. Attach to it with `connect`.
 defenseclaw sandbox start myapp-7f3a
 ```
 
+If a stopped Box reports that its repository policy changed, review the
+current policy and use the digest shown in the refusal with
+`--accept-policy-change DIGEST`. If the policy was removed, use `none` as the
+digest. The restart refuses if the policy changes again before admission.
+
 {/* AUTOGEN-BEGIN: sandbox-flags start */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
+| `--accept-policy-change` | text |  | For a stopped Box, use this reviewed repository policy digest (or none if removed). |
 | `--end-vm` | switch |  | Start a MicroVM whose workload completed or failed though its VM still runs: OpenShell ends that VM with no flush first, so what it has not written to its disk is lost. |
 | `--new-snapshot` | switch |  | Take a new snapshot even if the folder still has an earlier session's changes (undo no longer reverts them). |
 | `--no-snapshot` | switch |  | Keep the previous session's snapshot instead of taking a new one. |

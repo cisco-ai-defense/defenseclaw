@@ -11,6 +11,25 @@ import (
 	"testing"
 )
 
+func TestBoxDowngradeStateResolvesLinkedAncestor(t *testing.T) {
+	store := testRecordStore(t)
+	alias := filepath.Join(t.TempDir(), "linked-parent")
+	if err := os.Symlink(filepath.Dir(store.dataDir), alias); err != nil {
+		t.Fatal(err)
+	}
+	aliasData := filepath.Join(alias, filepath.Base(store.dataDir))
+	if names, unknown := DowngradeState(aliasData, ""); len(names) != 0 || unknown {
+		t.Fatalf("empty data under linked ancestor = %v, %v", names, unknown)
+	}
+	rec := testRecord("alpha", "bx-000000000001")
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	if names, unknown := DowngradeState(aliasData, ""); len(names) != 1 || names[0] != "alpha" || unknown {
+		t.Fatalf("record under linked ancestor = %v, %v", names, unknown)
+	}
+}
+
 func TestBoxNoSandboxStateRefusesLinkedRoot(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "data")
 	if err := os.Mkdir(dataDir, 0o700); err != nil {

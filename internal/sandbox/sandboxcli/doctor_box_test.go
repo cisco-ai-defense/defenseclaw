@@ -72,10 +72,13 @@ func TestBoxDoctorRefusesMissingBinaryWithoutOpenShellProbe(t *testing.T) {
 	if report.Backend != "box" || report.Ready || len(runner.cmds) != 0 {
 		t.Fatalf("Box doctor ran another backend or claimed ready: %+v, commands=%d", report, len(runner.cmds))
 	}
-	for _, id := range []string{"box-platform", "box-binary", "box-pin", "box-userns"} {
+	for _, id := range []string{"box-platform", "box-binary", "box-pin", "box-userns", "box-runs"} {
 		found := false
 		for _, c := range report.Checks {
 			found = found || c.ID == id
+			if c.ID == "box-runs" && (c.Status != openshell.StatusSkip || !strings.Contains(c.Detail, sandboxapi.BoxRunsUnsupported)) {
+				t.Errorf("Box doctor did not name the Preview run limit: %+v", c)
+			}
 		}
 		if !found {
 			t.Errorf("missing Box doctor check %s", id)
@@ -168,31 +171,51 @@ func TestBoxDoctorWindowsRefusalSkipsLinuxKernelProbes(t *testing.T) {
 
 func TestBoxDoctorNamespaceAndAppArmorMissingCases(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		values   map[string]string
-		userns   openshell.CheckStatus
-		unpriv   openshell.CheckStatus
-		wantWarn bool
+		name          string
+		values        map[string]string
+		userns        openshell.CheckStatus
+		unpriv        openshell.CheckStatus
+		profileStatus openshell.CheckStatus
+		profileDetail string
 	}{
-		{"available", map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n", "/proc/sys/kernel/unprivileged_userns_clone": "1\n"}, openshell.StatusPass, openshell.StatusPass, false},
-		{"disabled", map[string]string{"/proc/sys/user/max_user_namespaces": "0\n", "/proc/sys/kernel/unprivileged_userns_clone": "0\n"}, openshell.StatusFail, openshell.StatusFail, false},
-		{"missing", map[string]string{}, openshell.StatusFail, openshell.StatusFail, false},
-		{"apparmor restriction", map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n", "/proc/sys/kernel/unprivileged_userns_clone": "1\n", "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n"}, openshell.StatusPass, openshell.StatusPass, true},
+		{name: "available", values: map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n", "/proc/sys/kernel/unprivileged_userns_clone": "1\n"}, userns: openshell.StatusPass, unpriv: openshell.StatusPass},
+		{name: "no separate unprivileged control", values: map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n"}, userns: openshell.StatusPass, unpriv: openshell.StatusPass},
+		{name: "disabled", values: map[string]string{"/proc/sys/user/max_user_namespaces": "0\n", "/proc/sys/kernel/unprivileged_userns_clone": "0\n"}, userns: openshell.StatusFail, unpriv: openshell.StatusFail},
+		{name: "missing", values: map[string]string{}, userns: openshell.StatusFail, unpriv: openshell.StatusFail},
+		{name: "AppArmor restriction off", values: map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n", "/proc/sys/kernel/unprivileged_userns_clone": "1\n", "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "0\n"}, userns: openshell.StatusPass, unpriv: openshell.StatusPass},
+		{name: "apparmor restriction", values: map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n", "/proc/sys/kernel/unprivileged_userns_clone": "1\n", "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n"}, userns: openshell.StatusPass, unpriv: openshell.StatusPass, profileStatus: openshell.StatusFail, profileDetail: "separate trusted launcher"},
+		{name: "malformed AppArmor state", values: map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n", "/proc/sys/kernel/unprivileged_userns_clone": "1\n", "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "unknown\n"}, userns: openshell.StatusPass, unpriv: openshell.StatusPass, profileStatus: openshell.StatusFail, profileDetail: "cannot be read safely"},
+		{name: "out-of-range AppArmor state", values: map[string]string{"/proc/sys/user/max_user_namespaces": "15000\n", "/proc/sys/kernel/unprivileged_userns_clone": "1\n", "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "2\n"}, userns: openshell.StatusPass, unpriv: openshell.StatusPass, profileStatus: openshell.StatusFail, profileDetail: "cannot be read safely"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			read := func(path string) ([]byte, error) {
 				if v, ok := tc.values[path]; ok {
 					return []byte(v), nil
 				}
-				return nil, errors.New("unavailable")
+				return nil, os.ErrNotExist
 			}
 			checks := boxNamespaceChecks(read)
-			if checks[0].Status != tc.userns || checks[1].Status != tc.unpriv || (len(checks) == 3) != tc.wantWarn {
+			if checks[0].Status != tc.userns || checks[1].Status != tc.unpriv ||
+				(len(checks) == 3) != (tc.profileStatus != "") {
 				t.Fatalf("namespace checks = %+v", checks)
 			}
-			if tc.wantWarn && !strings.Contains(checks[2].Detail, "root-owned copy") {
-				t.Fatal("AppArmor recommendation omitted the bounded root-owned profile")
+			if tc.profileStatus != "" && (checks[2].Status != tc.profileStatus ||
+				!strings.Contains(checks[2].Detail, tc.profileDetail)) {
+				t.Fatalf("AppArmor state check = %+v", checks[2])
 			}
 		})
 	}
+	t.Run("unreadable AppArmor state", func(t *testing.T) {
+		read := func(path string) ([]byte, error) {
+			if path == "/proc/sys/kernel/apparmor_restrict_unprivileged_userns" {
+				return nil, errors.New("read denied")
+			}
+			return []byte("1\n"), nil
+		}
+		checks := boxNamespaceChecks(read)
+		if len(checks) != 3 || checks[2].Status != openshell.StatusFail ||
+			!strings.Contains(checks[2].Detail, "cannot be read safely") {
+			t.Fatalf("unreadable restriction was not a failed doctor check: %+v", checks)
+		}
+	})
 }

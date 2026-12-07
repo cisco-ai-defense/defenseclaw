@@ -17,6 +17,7 @@
 package connector
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -121,6 +122,11 @@ type SandboxMCPServer struct {
 
 // Remote reports whether s is a remote (URL) server.
 func (s SandboxMCPServer) Remote() bool { return s.URL != "" }
+
+// ErrBoxPerRunRenderer is returned when a Box target reaches an
+// OpenShell per-run renderer. Those renderers write OpenShell image paths
+// and a second managed drop-in, so a Box run needs its own complete render.
+var ErrBoxPerRunRenderer = errors.New("a Box run needs its own complete per-run renderer")
 
 // SandboxRunConfigProvider is implemented by connectors whose harness reads
 // per-run managed configuration. SandboxRunFiles renders it for the overlay

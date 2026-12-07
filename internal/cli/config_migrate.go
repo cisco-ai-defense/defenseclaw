@@ -26,6 +26,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -35,6 +36,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config/configwrite"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/pathidentity"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/box"
 )
 
 // The Windows bundle lifecycle supplies generation metadata for a staged
@@ -151,7 +153,10 @@ var configMigrateCmd = &cobra.Command{
 		raw, _ := os.ReadFile(path)
 		version := config.SourceConfigVersion(raw)
 		if configMigrateTo == config.ConfigVersionV9 && version == config.ConfigVersionV10 {
-			down, err := config.MigrateV10ToV9(ctx, config.MigrateV10Input{ConfigPath: path, DryRun: configMigrateDryRun})
+			if err := checkBoxDowngradeState(path, raw, configMigrateDataDir); err != nil {
+				return err
+			}
+			down, err := config.MigrateV10ToV9(ctx, config.MigrateV10Input{ConfigPath: path, Source: raw, DryRun: configMigrateDryRun})
 			if err != nil {
 				return err
 			}
@@ -188,6 +193,74 @@ var configMigrateCmd = &cobra.Command{
 		}
 		return printConfigMigrateV10Result(cmd, up, result)
 	},
+}
+
+// A version 9 release cannot read Box's private records. Refuse before the
+// config writer runs, including in dry-run mode, until every Box is removed.
+func checkBoxDowngradeState(path string, raw []byte, requestedDataDir string) error {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("resolve config path before downgrade: %w", err)
+	}
+	cfg, err := config.LoadRuntimeV8InspectionCandidateFromBytes(path, raw)
+	if err != nil {
+		return fmt.Errorf("inspect Box state before config downgrade: %w", err)
+	}
+	runtimeDir := cfg.DataDir
+	if !filepath.IsAbs(runtimeDir) {
+		runtimeDir, err = filepath.Abs(runtimeDir)
+		if err != nil {
+			return fmt.Errorf("resolve runtime data directory before downgrade: %w", err)
+		}
+	}
+	dataDirs := []string{filepath.Clean(runtimeDir)}
+	dataDir := config.MigrationDataDir(absPath, raw)
+	if !filepath.IsAbs(dataDir) {
+		dataDir = filepath.Join(filepath.Dir(absPath), dataDir)
+	}
+	dataDir = filepath.Clean(dataDir)
+	if !slices.Contains(dataDirs, dataDir) {
+		dataDirs = append(dataDirs, dataDir)
+	}
+	if requestedDataDir != "" {
+		if strings.HasPrefix(requestedDataDir, "~/") {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return fmt.Errorf("resolve requested data directory before downgrade: %w", err)
+			}
+			requestedDataDir = filepath.Join(home, requestedDataDir[2:])
+		}
+		requestedDataDir, err = filepath.Abs(requestedDataDir)
+		if err != nil {
+			return fmt.Errorf("resolve requested data directory before downgrade: %w", err)
+		}
+		if !slices.Contains(dataDirs, requestedDataDir) {
+			dataDirs = append(dataDirs, requestedDataDir)
+		}
+	}
+	var names []string
+	unknown := false
+	for _, dataDir := range dataDirs {
+		found, uncertain := box.DowngradeState(dataDir, cfg.Sandbox.Box.DataDir)
+		unknown = unknown || uncertain
+		for _, name := range found {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	slices.Sort(names)
+	if len(names) == 0 && !unknown {
+		return nil
+	}
+	var detail []string
+	for _, name := range names {
+		detail = append(detail, fmt.Sprintf("%s (stop with `defenseclaw sandbox stop %s`, then delete with `defenseclaw sandbox delete %s`)", name, name, name))
+	}
+	if unknown {
+		detail = append(detail, "unreadable or incomplete Box state; inspect the Box records and data directory")
+	}
+	return fmt.Errorf("config: cannot downgrade to config_version 9 while Strands Box state remains: %s", strings.Join(detail, "; "))
 }
 
 func init() {

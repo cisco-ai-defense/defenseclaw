@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/defenseclaw/defenseclaw/internal/config/boxsetup"
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
@@ -166,10 +167,12 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 		return fmt.Errorf("install Strands Box (preview): %w", err)
 	}
 	a.Cfg.ConfigVersion = 10
-	a.Cfg.Sandbox.Backend = string(sandboxbackend.Box)
 	a.Cfg.Sandbox.Enabled = true
 	a.Cfg.Sandbox.Box.Binary = setup.BinaryPath
 	a.println("Strands Box (preview) installed from the pinned release.")
+	if !slices.Contains(sandboxapi.SetUpBackends(a.Cfg), sandboxbackend.Box) {
+		a.println(sandboxapi.UnregisteredBackendReason(sandboxbackend.Box, a.ManagedHost(), a.Cfg.Sandbox.Admin.RequestAccess))
+	}
 	return nil
 }
 

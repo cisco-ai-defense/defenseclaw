@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,6 +41,187 @@ func TestBoxSecretSessionRejectsGatewayMasterAlias(t *testing.T) {
 	}
 	if _, err := os.Lstat(rt.helperCredentialPath(rec.ID)); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal("conflicting helper capability reached disk")
+	}
+}
+
+func TestBoxSecretSessionCannotRestartAfterRuntimeShutdown(t *testing.T) {
+	store := testRecordStore(t)
+	rec := testRecord("held", "bx-000000000101")
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	r, err := New(Options{DataDir: store.dataDir,
+		AuditSecret: func(context.Context, string, string, string) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.disableSecretSessions()
+	if _, err := r.beginSecretSession(rec.Name, map[string]string{"ANTHROPIC_API_KEY": "fixture-value"}); err == nil {
+		t.Fatal("helper session was minted after runtime shutdown")
+	}
+	if _, err := os.Lstat(r.helperCredentialPath(rec.ID)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("helper credential file was published after shutdown: %v", err)
+	}
+}
+
+func TestBoxModelCredentialLivesUntilSessionRevocation(t *testing.T) {
+	store := testRecordStore(t)
+	rec := testRecord("alpha", "bx-000000000024")
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	r, err := New(Options{DataDir: store.dataDir,
+		AuditSecret: func(context.Context, string, string, string) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const value = "fixture-model-value"
+	file, err := r.beginSecretSession(rec.Name, map[string]string{"ANTHROPIC_API_KEY": value})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.secretMu.Lock()
+	_, active := r.secrets[rec.ID]
+	r.secretMu.Unlock()
+	if !active {
+		t.Fatal("active Box session was not registered")
+	}
+	got, ok, err := r.ResolveBoxSecret(context.Background(), string(token), rec.ID, "ANTHROPIC_API_KEY")
+	if err != nil || !ok || got != value {
+		t.Fatalf("active Box credential expired mid-session: ok=%t err=%v", ok, err)
+	}
+	if err := r.revokeSecretSession(rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := r.ResolveBoxSecret(context.Background(), string(token), rec.ID, "ANTHROPIC_API_KEY"); err != nil || ok || got != "" {
+		t.Fatal("revoked Box credential answered")
+	}
+}
+
+func TestBoxSecretRevocationDoesNotWaitForAuditAndWithholdsLateValue(t *testing.T) {
+	store := testRecordStore(t)
+	rec := testRecord("alpha", "bx-000000000029")
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	r, err := New(Options{DataDir: store.dataDir,
+		AuditSecret: func(context.Context, string, string, string) error {
+			close(entered)
+			<-release
+			return nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := r.beginSecretSession(rec.Name, map[string]string{"ANTHROPIC_API_KEY": "fixture-value"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		value string
+		ok    bool
+		err   error
+	}
+	resolved := make(chan answer, 1)
+	go func() {
+		value, ok, err := r.ResolveBoxSecret(context.Background(), string(token), rec.ID, "ANTHROPIC_API_KEY")
+		resolved <- answer{value, ok, err}
+	}()
+	<-entered
+	revoked := make(chan error, 1)
+	go func() { revoked <- r.revokeSecretSession(rec.ID) }()
+	select {
+	case err := <-revoked:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		close(release)
+		<-revoked
+		t.Fatal("Box credential revocation waited for the audit sink")
+	}
+	close(release)
+	got := <-resolved
+	if got.err != nil || got.ok || got.value != "" {
+		t.Fatalf("revoked Box credential was delivered after audit: ok=%t err=%v", got.ok, got.err)
+	}
+}
+
+func TestBoxAuditedLookupCannotCrossReplacementSession(t *testing.T) {
+	store := testRecordStore(t)
+	rec := testRecord("alpha", "bx-000000000031")
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	var audits atomic.Int32
+	r, err := New(Options{DataDir: store.dataDir, AuditSecret: func(context.Context, string, string, string) error {
+		if audits.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Repeat the random source to make the second session's bearer equal
+	// to the first. The generation must still withhold its old lookup.
+	r.randomSource = bytes.NewReader(bytes.Repeat([]byte{0x42}, 64))
+	firstFile, err := r.beginSecretSession(rec.Name, map[string]string{"ANTHROPIC_API_KEY": "first-fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := os.ReadFile(firstFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		value string
+		ok    bool
+		err   error
+	}
+	old := make(chan answer, 1)
+	go func() {
+		value, ok, err := r.ResolveBoxSecret(context.Background(), string(token), rec.ID, "ANTHROPIC_API_KEY")
+		old <- answer{value, ok, err}
+	}()
+	<-entered
+	if err := r.revokeSecretSession(rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.beginSecretSession(rec.Name, map[string]string{"ANTHROPIC_API_KEY": "second-fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if got := <-old; got.err != nil || got.ok || got.value != "" {
+		t.Fatalf("old audited lookup crossed a replacement session: %+v", got)
+	}
+	if value, ok, err := r.ResolveBoxSecret(context.Background(), string(token), rec.ID, "ANTHROPIC_API_KEY"); err != nil || !ok || value != "second-fixture" {
+		t.Fatalf("replacement session did not answer its own lookup: ok=%t err=%v", ok, err)
 	}
 }
 
@@ -116,13 +298,8 @@ func TestBoxSecretSessionIsScopedAuditedAndRevoked(t *testing.T) {
 		t.Fatal("audit failure disclosed a credential")
 	}
 	auditFails = false
-	rt.secretMu.Lock()
-	expired := rt.secrets[rec.ID]
-	expired.expiresAt = time.Now().Add(-time.Second)
-	rt.secrets[rec.ID] = expired
-	rt.secretMu.Unlock()
-	if got, ok, err := rt.ResolveBoxSecret(context.Background(), token, rec.ID, "ANTHROPIC_API_KEY"); err != nil || ok || got != "" {
-		t.Fatal("expired helper credential answered")
+	if got, ok, err := rt.ResolveBoxSecret(context.Background(), token, rec.ID, "ANTHROPIC_API_KEY"); err != nil || !ok || got != value {
+		t.Fatal("active helper credential became unavailable")
 	}
 	if err := rt.revokeSecretSession(rec.ID); err != nil {
 		t.Fatal(err)

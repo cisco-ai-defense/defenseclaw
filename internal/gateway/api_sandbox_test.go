@@ -166,7 +166,7 @@ func (f *fakeSandboxController) RenderedPolicy(_ context.Context, name string) (
 }
 
 func (f *fakeSandboxController) Explain(_ context.Context, req sandboxapi.ExplainRequest) (*sandboxapi.Explain, error) {
-	return answer(f, "explain", &sandboxapi.Explain{Pack: "open", Profile: "open"}, func() { f.explain = req })
+	return answer(f, "explain", &sandboxapi.Explain{Backend: "openshell", Pack: "open", Profile: "open"}, func() { f.explain = req })
 }
 
 func (f *fakeSandboxController) ActivitySince(since uint64, _ string) []sandboxapi.ActivityEvent {

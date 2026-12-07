@@ -118,6 +118,13 @@ func (a *App) Run(ctx context.Context, o RunOptions) (err error) {
 	if hostArgs(spec, o) {
 		return a.runHost(spec, o.Args)
 	}
+	if a.backendName() == sandboxbackend.Box && !boxRunsRegistered(a.Cfg) {
+		// No run can follow a setup repair, so recovery stays with setup
+		// and doctor, and the run names the Preview limit.
+		return sandboxapi.BoxRunRefusal(a.ManagedHost(), boxRequestAccess(a.Cfg))
+	}
+	// The registered-Box run path below returns with the Box run path in the
+	// next release; its tests reach it through registerBoxRunsForTest.
 	if a.backendName() == sandboxbackend.Box {
 		recovered, recoveryErr := a.recoverBoxSetup(ctx, "this run")
 		if recoveryErr != nil {
@@ -273,6 +280,9 @@ func (a *App) Run(ctx context.Context, o RunOptions) (err error) {
 	// without host mounts is known here already, which spares a create it
 	// would refuse.
 	copyMode := o.Copy || settingValue(ex.Settings, "workdir.mode") == config.OpenShellWorkdirCopy || !drv.HostMounts
+	if err := a.boxCopyModeRefusal(copyMode, ex.Settings); err != nil {
+		return err
+	}
 	if note := copyPolicyNote(ex, o, drv); note != "" {
 		a.note(note)
 	}
@@ -314,6 +324,9 @@ func (a *App) Run(ctx context.Context, o RunOptions) (err error) {
 		if holder := a.liveMountHolder(ctx, api, project); holder != nil {
 			proceed, useCopy, err := a.resolveLiveMount(ctx, api, spec, project, holder)
 			if err != nil || !proceed {
+				return err
+			}
+			if err := a.boxCopyModeRefusal(useCopy, ex.Settings); err != nil {
 				return err
 			}
 			copyMode = useCopy
@@ -389,6 +402,9 @@ func (a *App) Run(ctx context.Context, o RunOptions) (err error) {
 	a.note("Starting " + withArticle(spec.DisplayName) + " sandbox…" + a.buildNote(spec, o, drv, ex.VMFirstBoot))
 	sb, err := api.Create(ctx, req)
 	if err != nil && !copyMode && sandboxapi.IsCode(err, sandboxapi.CodeNeedsCopy) {
+		if refusal := a.boxCopyModeRefusal(true, ex.Settings); refusal != nil {
+			return refusal
+		}
 		// A linked worktree, a git directory outside the folder and the
 		// like cannot be protected in place: the run falls back to copy
 		// mode, saying why.
@@ -476,6 +492,20 @@ func (a *App) Run(ctx context.Context, o RunOptions) (err error) {
 		return err
 	}
 	return s.exit(code)
+}
+
+// boxCopyModeRefusal runs before the CLI stages a project copy. The Box
+// runtime cannot receive a copy-mode request until Stage/Pull/Apply is wired.
+func (a *App) boxCopyModeRefusal(copyMode bool, settings []sandboxapi.Setting) error {
+	if a.backendName() != sandboxbackend.Box || !copyMode {
+		return nil
+	}
+	origin := "the request"
+	if setting, ok := settingOf(settings, "workdir.mode"); ok && setting.Value == config.OpenShellWorkdirCopy && setting.Origin != "" {
+		origin = setting.Origin
+	}
+	return sandboxapi.Errorf(sandboxapi.CodeRuleUnenforceable,
+		"Box Preview cannot apply workdir.mode=copy from %s without a copy transport", origin)
 }
 
 // The managed gateway's refusals of a caller it knows no enrollment of for
@@ -786,6 +816,33 @@ func (a *App) checkSandboxes(ctx context.Context, api API, ready bool, run sandb
 	a.noteManaged(st)
 	if !st.Enabled {
 		return nil, &DisabledError{Message: st.OffMessage() + sandboxRuntimeMissing()}
+	}
+	// GET status describes the configured default. An explicit run may use
+	// another registered runtime, and an unregistered default may leave
+	// OpenShell's status visible as a fallback. Judge the run's own backend
+	// before readiness or availability can block the wrong runtime.
+	if st.Backend != "" {
+		selected := run.Backend
+		if selected == "" {
+			selected = st.Backend
+		}
+		if selected != st.Backend || !slices.Contains(st.Backends, selected) {
+			selector, ok := api.(interface {
+				StatusForBackend(context.Context, string) (*sandboxapi.Status, error)
+			})
+			if !ok {
+				return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "selected sandbox backend status is unavailable")
+			}
+			st, err = selector.StatusForBackend(ctx, selected)
+			if err != nil {
+				return nil, apiError(err)
+			}
+			if st == nil || st.Backend != selected {
+				return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable,
+					"selected sandbox backend status is incomplete; restart or upgrade the sandbox daemon and try again")
+			}
+			a.noteManaged(st)
+		}
 	}
 	if !st.Available && st.Managed != nil {
 		switch st.ManagedOff() {

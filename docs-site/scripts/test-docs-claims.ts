@@ -3109,3 +3109,13 @@ describe('Sandbox guide port key claim', () => {
     assert.match(keys, /SandboxOpenShellKey = SandboxKey \+ "\.openshell"/);
   });
 });
+
+describe('Strands Box Preview run limit', () => {
+  it('says Box runs are not supported yet and shows no Box run command', () => {
+    const body = page('sandboxes/box.mdx');
+    assert.match(body, /Box runs are not supported yet in this release/);
+    assert.match(body, /`--backend openshell`/);
+    assert.ok(!/sandbox run \S+ --backend box/.test(body), 'the Box page shows a Box run command');
+    assert.match(page('sandboxes/index.mdx'), /Box runs are not\s+supported yet/);
+  });
+});

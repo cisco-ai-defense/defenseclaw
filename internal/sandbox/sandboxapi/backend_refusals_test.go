@@ -49,8 +49,11 @@ func TestBackendRefusalsGolden(t *testing.T) {
 		{"known backend, nothing set up", CheckBackend("openshell", nil, false, "")},
 		{"managed, not set up", CheckBackend("openshell", []string{"elsewhere"}, true, "it-security@example.com")},
 		{"managed, not set up, no contact", CheckBackend("openshell", []string{"elsewhere"}, true, "")},
-		{"capability (step 6 form)", &BackendRefusal{Code: "backend_capability", What: "--memory", Backend: "openshell",
+		{"capability (step 6 form)", &BackendRefusal{Code: ReasonBackendCapability, What: "--memory", Backend: "openshell",
 			Why: "it sets no memory limit.", Fix: "Leave --memory out."}},
+		{"box separate command", BoxExecRefusal()},
+		{"box run before runtime registration", CheckBackend("box", []string{"openshell"}, false, "")},
+		{"managed box run before runtime registration", CheckBackend("box", []string{"openshell"}, true, "it-security@example.com")},
 	}
 	box := func(what, why, fix string) *BackendRefusal {
 		return &BackendRefusal{Code: ReasonBackendNotSetUp, Backend: sandboxbackend.Box,
@@ -115,9 +118,14 @@ func TestCheckBackendPasses(t *testing.T) {
 // The refusal travels as backend_unsupported, HTTP 400: not unavailable,
 // which means "not connected now" and is retried by activity -f.
 func TestBackendRefusalOnTheWire(t *testing.T) {
-	e := CheckBackend("box", []string{"openshell"}, false, "").APIError()
+	e := CheckBackend("openshell", []string{"elsewhere"}, false, "").APIError()
 	if e.Code != CodeBackendUnsupported || e.HTTPStatus() != http.StatusBadRequest ||
 		!strings.HasSuffix(e.Message, "(reason: sandbox."+ReasonBackendNotSetUp+")") {
+		t.Fatalf("wire error = %+v (status %d)", e, e.HTTPStatus())
+	}
+	e = CheckBackend("box", []string{"openshell"}, false, "").APIError()
+	if e.Code != CodeBackendUnsupported || e.HTTPStatus() != http.StatusBadRequest ||
+		!strings.HasSuffix(e.Message, "(reason: sandbox."+ReasonBackendPreviewRun+")") {
 		t.Fatalf("wire error = %+v (status %d)", e, e.HTTPStatus())
 	}
 }
@@ -139,8 +147,11 @@ func TestSetUpBackends(t *testing.T) {
 	if got := SetUpBackends(box); !slices.Equal(got, []string{sandboxbackend.OpenShell}) {
 		t.Errorf("Box without a registered runtime: SetUpBackends = %v; want OpenShell only", got)
 	}
-	if refusal := CheckBackend(sandboxbackend.Box, SetUpBackends(box), false, ""); refusal == nil || refusal.Code != ReasonBackendNotSetUp {
-		t.Errorf("Box before runtime registration = %v; want backend_not_set_up", refusal)
+	for _, managed := range []bool{false, true} {
+		if refusal := CheckBackend(sandboxbackend.Box, SetUpBackends(box), managed, ""); refusal == nil ||
+			refusal.Code != ReasonBackendPreviewRun || !strings.Contains(refusal.Error(), BoxRunsUnsupported) {
+			t.Errorf("Box before runtime registration (managed=%t) = %v; want the Preview run refusal", managed, refusal)
+		}
 	}
 }
 
@@ -237,5 +248,24 @@ func TestBackendsReportMatchesSchema(t *testing.T) {
 	_ = json.Unmarshal(raw, &v)
 	if schema.Validate(v) == nil {
 		t.Error("the schema accepted a capability the table does not have")
+	}
+}
+
+// Status, setup, doctor and the run refusal give one next step: the config
+// key off managed computers, the organization's contact on them.
+func TestUnregisteredBackendReasonMatchesTheBoxRunRefusal(t *testing.T) {
+	if got := UnregisteredBackendReason(sandboxbackend.OpenShell, false, ""); got != "not set up" {
+		t.Fatalf("OpenShell reason = %q", got)
+	}
+	for _, managed := range []bool{false, true} {
+		got := UnregisteredBackendReason(sandboxbackend.Box, managed, "it-security@example.com")
+		fix := BoxRunRefusal(managed, "it-security@example.com").Fix
+		first, _, _ := strings.Cut(fix, "\n")
+		if !strings.HasPrefix(got, BoxRunsUnsupported+". ") || !strings.Contains(got, first) {
+			t.Fatalf("managed=%t: reason %q does not share the refusal's next step %q", managed, got, first)
+		}
+		if managed && (strings.Contains(got, "sandbox.backend: openshell") || !strings.Contains(got, "it-security@example.com")) {
+			t.Fatalf("managed reason tells the user to change the organization's setting: %q", got)
+		}
 	}
 }

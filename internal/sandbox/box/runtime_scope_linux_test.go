@@ -15,6 +15,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 func TestBoxRuntimeDoesNotServeRecoveredReadyRecordBeforeScopeReconciliation(t *testing.T) {
@@ -39,6 +40,272 @@ func TestBoxRuntimeDoesNotServeRecoveredReadyRecordBeforeScopeReconciliation(t *
 		if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "error" {
 			t.Fatalf("reconciled record was not durably demoted: %+v", loaded)
 		}
+	}
+}
+
+func TestBoxRefreshPublishesProvenStoppedReadyScopeAfterFailedStop(t *testing.T) {
+	store := testRecordStore(t)
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000037")
+	rec.Phase = "ready"
+	rec.StartedAt = time.Now().UTC()
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	rec.Options = &boxCreateOptions{}
+	rec.RepoPolicyDigest = sandboxapi.NoRepoPolicy
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	r.records[rec.Name] = rec
+	r.mu.Unlock()
+	stops := 0
+	r.scopeStopper = func(context.Context, string, string, string) error {
+		stops++
+		if stops == 1 {
+			return errors.New("fixture first stop failed")
+		}
+		return nil
+	}
+	if _, err := r.Stop(context.Background(), rec.Name); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
+		t.Fatalf("first stop did not fail closed: %v", err)
+	}
+	if hold := r.RefreshHold(rec.Name); hold != backend.Held {
+		t.Fatalf("reconciled name was not held: %v", hold)
+	}
+	view, err := r.Get(context.Background(), rec.Name)
+	loaded := store.loadAll()
+	phase := ""
+	if view != nil {
+		phase = view.Phase
+	}
+	if stops != 2 || err != nil || phase != "stopped" || loaded.unavailable || len(loaded.records) != 1 ||
+		loaded.records[0].Phase != "stopped" || loaded.records[0].ScopeNonce != "" {
+		t.Fatalf("failed stop recovery diverged: stops=%d phase=%q err=%v records=%+v loadErrors=%v",
+			stops, phase, err, loaded.records, loaded.errs)
+	}
+}
+
+func TestBoxRefreshRetriesLiveMemoryIdentityAfterStoppedSaveLands(t *testing.T) {
+	store := testRecordStore(t)
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000040")
+	rec.Phase = "ready"
+	rec.StartedAt = time.Now().UTC()
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	rec.Options = &boxCreateOptions{}
+	rec.RepoPolicyDigest = sandboxapi.NoRepoPolicy
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	r.records[rec.Name] = rec
+	r.mu.Unlock()
+	stops := 0
+	r.scopeStopper = func(_ context.Context, id, nonce, invocation string) error {
+		stops++
+		if id != rec.ID || nonce != rec.ScopeNonce || invocation != rec.ScopeInvocation {
+			t.Fatal("recovery stopped a different scope identity")
+		}
+		return nil
+	}
+	failedAfterWrite := false
+	r.store.afterSave = func(saved *record) error {
+		if !failedAfterWrite && saved.Phase == "stopped" {
+			failedAfterWrite = true
+			return errors.New("fixture save reported failure after publication")
+		}
+		return nil
+	}
+	if _, err := r.Stop(context.Background(), rec.Name); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) || !failedAfterWrite {
+		t.Fatalf("post-publication save error did not fail closed: failed=%t err=%v", failedAfterWrite, err)
+	}
+	if got := r.RefreshHold(rec.Name); got != backend.Held {
+		t.Fatalf("recovered name is not held: %v", got)
+	}
+	view, err := r.Get(context.Background(), rec.Name)
+	if stops != 2 || err != nil || view == nil || view.Phase != "stopped" {
+		t.Fatalf("post-save recovery did not publish stopped: stops=%d view=%+v err=%v", stops, view, err)
+	}
+	if got := r.RefreshHold("another"); got != backend.NotHeld {
+		t.Fatalf("post-save recovery left the backend unavailable: %v", got)
+	}
+}
+
+func TestBoxRefreshProvesStoppedReadyWithoutRestartProvenance(t *testing.T) {
+	store := testRecordStore(t)
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000043")
+	rec.Phase = "ready"
+	rec.StartedAt = time.Now().UTC()
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	r.records[rec.Name] = rec
+	r.mu.Unlock()
+	stops := 0
+	r.scopeStopper = func(context.Context, string, string, string) error { stops++; return nil }
+	failedAfterWrite := false
+	r.store.afterSave = func(saved *record) error {
+		if !failedAfterWrite && saved.Phase == "stopped" {
+			failedAfterWrite = true
+			return errors.New("fixture stopped save reported failure after publication")
+		}
+		return nil
+	}
+	if _, err := r.Stop(context.Background(), rec.Name); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) || !failedAfterWrite {
+		t.Fatalf("post-publication save error did not fail closed: failed=%t err=%v", failedAfterWrite, err)
+	}
+	if got := r.RefreshHold(rec.Name); got != backend.Held {
+		t.Fatalf("proven stop did not restore service: %v", got)
+	}
+	view, err := r.Get(context.Background(), rec.Name)
+	if err != nil || view == nil || view.Phase != "stopped" || stops != 2 {
+		t.Fatalf("proven stop did not publish stopped: stops=%d view=%+v err=%v", stops, view, err)
+	}
+	if _, err := r.Start(context.Background(), rec.Name, sandboxapi.StartRequest{}); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
+		t.Fatalf("start without creation provenance was not refused: %v", err)
+	}
+}
+
+func TestBoxRefreshKeepsLiveMemoryIdentityWhenDifferentDiskStopFails(t *testing.T) {
+	store := testRecordStore(t)
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := testRecord("alpha", "bx-000000000041")
+	live.Phase = "ready"
+	live.StartedAt = time.Now().UTC()
+	live.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	live.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	disk := *live
+	disk.Phase = "error"
+	disk.ScopeNonce = "11111111111111111111111111111111"
+	disk.ScopeInvocation = "22222222222222222222222222222222"
+	if err := store.save(&disk); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	r.records[live.Name] = live
+	r.unavailable = true
+	r.mu.Unlock()
+	r.scopeStopper = func(context.Context, string, string, string) error {
+		return errors.New("fixture stop failed")
+	}
+	if got := r.RefreshHold(live.Name); got != backend.Unavailable {
+		t.Fatalf("failed stop did not hold every name: %v", got)
+	}
+	r.mu.Lock()
+	kept := r.records[live.Name]
+	r.mu.Unlock()
+	if kept == nil || kept.ScopeNonce != live.ScopeNonce || kept.ScopeInvocation != live.ScopeInvocation {
+		t.Fatalf("failed stop lost the known live identity: %+v", kept)
+	}
+}
+
+func TestBoxRefreshStopsBothKnownScopeIdentitiesBeforePublishing(t *testing.T) {
+	store := testRecordStore(t)
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := testRecord("alpha", "bx-000000000045")
+	live.Phase = "ready"
+	live.StartedAt = time.Now().UTC()
+	live.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	live.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	disk := *live
+	disk.Phase = "error"
+	disk.ScopeNonce = "11111111111111111111111111111111"
+	disk.ScopeInvocation = "22222222222222222222222222222222"
+	if err := store.save(&disk); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	r.records[live.Name] = live
+	r.unavailable = true
+	r.mu.Unlock()
+	var stopped []string
+	r.scopeStopper = func(_ context.Context, id, nonce, invocation string) error {
+		if id != live.ID || invocation == "" {
+			t.Fatal("recovery tried to stop an unrecognized scope")
+		}
+		stopped = append(stopped, nonce)
+		return nil
+	}
+	if got := r.RefreshHold(live.Name); got != backend.Held {
+		t.Fatalf("both proven stops did not restore the name hold: %v", got)
+	}
+	if len(stopped) != 2 || stopped[0] != disk.ScopeNonce || stopped[1] != live.ScopeNonce {
+		t.Fatalf("reload did not stop both distinct identities: %v", stopped)
+	}
+	view, err := r.Get(context.Background(), live.Name)
+	if err != nil || view == nil || view.Phase != "error" || r.Holds("another") != backend.NotHeld {
+		t.Fatalf("both proven stops did not publish an available error record: view=%+v err=%v", view, err)
+	}
+}
+
+func TestBoxScopeLaunchConcurrentReaders(t *testing.T) {
+	store := testRecordStore(t)
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000038")
+	reserved, err := r.reserveCreatingRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	starterEntered := make(chan struct{})
+	releaseStarter := make(chan struct{})
+	launchDone := make(chan error, 1)
+	go func() {
+		launchDone <- r.beginScopeLaunch(context.Background(), reserved, func(context.Context, string, string) (string, error) {
+			close(starterEntered)
+			<-releaseStarter
+			return "0123456789abcdef0123456789abcdef", nil
+		})
+	}()
+	select {
+	case <-starterEntered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("scope starter was not entered")
+	}
+	readerStarted := make(chan struct{})
+	readerDone := make(chan error, 1)
+	go func() {
+		for i := 0; i < 100000; i++ {
+			if _, err := r.Get(context.Background(), rec.Name); err != nil {
+				readerDone <- err
+				return
+			}
+			if i == 0 {
+				close(readerStarted)
+			}
+		}
+		readerDone <- nil
+	}()
+	<-readerStarted
+	close(releaseStarter)
+	if err := <-launchDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-readerDone; err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -192,6 +459,9 @@ func TestBoxRuntimeErrorPhaseScopeRemainsUnavailableUntilVerifiedStopped(t *test
 		t.Fatalf("uncertain stop cleared durable invocation: %+v", loaded)
 	}
 	allowStop = true
+	runtime.mu.Lock()
+	runtime.recoveryRetryAt = time.Time{}
+	runtime.mu.Unlock()
 	if got := runtime.RefreshHold("other"); got != backend.NotHeld || stops != 2 ||
 		(runtime.records[rec.Name].ScopeInvocation != "" || runtime.records[rec.Name].ScopeNonce != "") {
 		t.Fatalf("verified stop did not clear hold and invocation: hold=%v stops=%d record=%+v", got, stops, runtime.records[rec.Name])
@@ -548,6 +818,9 @@ func TestBoxRuntimeLaunchSaveFailureNeverStartsScope(t *testing.T) {
 	runtime.store.dir = blocked
 	started := false
 	rec := testRecord("alpha", "bx-00000000000f")
+	// The public Create path reserves the name before the launch step. Keep
+	// the record in memory here while forcing its persistence to fail.
+	runtime.records[rec.Name] = rec
 	err = launcher.beginScopeLaunch(context.Background(), rec,
 		func(context.Context, string, string) (string, error) {
 			started = true
@@ -572,6 +845,11 @@ func TestBoxRuntimeLaunchInvalidInvocationStopsNonceBoundScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := testRecord("alpha", "bx-000000000010")
+	reserved, err := runtime.reserveCreatingRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = reserved
 	err = runtime.beginScopeLaunch(context.Background(), rec, func(_ context.Context, id, nonce string) (string, error) {
 		loaded := store.loadAll()
 		if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].ScopeNonce != nonce || id != rec.ID {
@@ -608,6 +886,37 @@ func TestBoxRuntimeLaunchInvalidInvocationStopsNonceBoundScope(t *testing.T) {
 	}
 }
 
+func TestBoxRuntimeLaunchNeverStartedClearsNonceWithoutQuarantine(t *testing.T) {
+	store := testRecordStore(t)
+	stops := 0
+	r, err := New(Options{DataDir: store.dataDir, scopeStopper: func(context.Context, string, string, string) error {
+		stops++
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000096")
+	reserved, err := r.reserveCreatingRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = r.beginScopeLaunch(t.Context(), reserved, func(context.Context, string, string) (string, error) {
+		return "", errBoxScopeNeverStarted
+	})
+	if !errors.Is(err, errBoxScopeNeverStarted) || r.unavailable || r.uncertainLaunch || stops != 0 {
+		t.Fatalf("prestart failure quarantined a never-launched scope: err=%v unavailable=%t uncertain=%t stops=%d",
+			err, r.unavailable, r.uncertainLaunch, stops)
+	}
+	loaded := store.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].ScopeNonce != "" || loaded.records[0].ScopeInvocation != "" {
+		t.Fatalf("never-launched scope kept a durable identity: %+v", loaded)
+	}
+	if err := r.discardUnstarted(rec.Name); err != nil || r.Holds(rec.Name) != backend.NotHeld {
+		t.Fatalf("never-launched create could not be discarded: err=%v hold=%v", err, r.Holds(rec.Name))
+	}
+}
+
 func TestBoxRuntimeLaunchStopFailureKeepsNonceAndAllNamesUnavailable(t *testing.T) {
 	store := testRecordStore(t)
 	runtime, err := New(Options{DataDir: store.dataDir, scopeStopper: func(context.Context, string, string, string) error {
@@ -617,6 +926,11 @@ func TestBoxRuntimeLaunchStopFailureKeepsNonceAndAllNamesUnavailable(t *testing.
 		t.Fatal(err)
 	}
 	rec := testRecord("alpha", "bx-000000000011")
+	reserved, err := runtime.reserveCreatingRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = reserved
 	err = runtime.beginScopeLaunch(context.Background(), rec, func(context.Context, string, string) (string, error) {
 		return "", errors.New("starter failed after scope entry")
 	})
@@ -642,6 +956,11 @@ func TestBoxRuntimeLaunchClosingAfterScopeEntryStopsBeforeReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := testRecord("alpha", "bx-000000000012")
+	reserved, err := runtime.reserveCreatingRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = reserved
 	err = runtime.beginScopeLaunch(context.Background(), rec, func(context.Context, string, string) (string, error) {
 		runtime.mu.Lock()
 		runtime.closing = true
@@ -652,6 +971,65 @@ func TestBoxRuntimeLaunchClosingAfterScopeEntryStopsBeforeReady(t *testing.T) {
 	if err == nil || !stopped || loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase == "ready" ||
 		runtime.Holds("another-name") != backend.Unavailable {
 		t.Fatalf("closing Box launch was published ready: stop=%t err=%v load=%+v", stopped, err, loaded)
+	}
+}
+
+func TestBoxRuntimeLaunchIngressLossAfterScopeEntryStopsBeforeReady(t *testing.T) {
+	store := testRecordStore(t)
+	stopped := false
+	runtime, err := New(Options{DataDir: store.dataDir, scopeStopper: func(_ context.Context, _, nonce, invocation string) error {
+		if !validScopeInvocation(nonce) || !validScopeInvocation(invocation) {
+			t.Fatal("ingress-loss stop lost its scope identity")
+		}
+		stopped = true
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000096")
+	reserved, err := runtime.reserveCreatingRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = runtime.beginScopeLaunch(context.Background(), reserved, func(context.Context, string, string) (string, error) {
+		runtime.mu.Lock()
+		runtime.ingressLost = true
+		runtime.mu.Unlock()
+		return "0123456789abcdef0123456789abcdef", nil
+	})
+	loaded := store.loadAll()
+	if err == nil || !stopped || loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase == "ready" ||
+		runtime.Holds("another-name") != backend.NotHeld {
+		t.Fatalf("ingress-loss launch was published ready: stop=%t err=%v load=%+v", stopped, err, loaded)
+	}
+}
+
+func TestBoxIngressLossLatchRefusesRecoveredListenerReservations(t *testing.T) {
+	store := testRecordStore(t)
+	runtime, err := New(Options{DataDir: store.dataDir, IngressReady: func() bool { return true }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.mu.Lock()
+	runtime.ingressLost = true
+	runtime.mu.Unlock()
+	if runtime.ingressLive() {
+		t.Fatal("recovered listener reopened a latched Box ingress")
+	}
+	if _, err := runtime.reserveCreatingRecord(testRecord("new", "bx-000000000097")); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
+		t.Fatalf("latched Box accepted a create reservation: %v", err)
+	}
+	if err := runtime.beginActiveCreate(testRecord("other", "bx-000000000098")); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
+		t.Fatalf("latched Box accepted an active create: %v", err)
+	}
+	prior := testRecord("stopped", "bx-000000000099")
+	prior.Phase = "stopped"
+	runtime.mu.Lock()
+	runtime.records[prior.Name] = prior
+	runtime.mu.Unlock()
+	if _, err := runtime.reserveRestartRecord(prior, sandboxapi.NoRepoPolicy); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
+		t.Fatalf("latched Box accepted a restart reservation: %v", err)
 	}
 }
 
@@ -669,7 +1047,7 @@ func (r *blockingNonceReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func TestBoxRuntimeLaunchReservesNameBeforeNonceRead(t *testing.T) {
+func TestBoxScopeLaunchKeepsReservedNameWhileNonceReadBlocks(t *testing.T) {
 	store := testRecordStore(t)
 	runtime, err := New(Options{DataDir: store.dataDir})
 	if err != nil {
@@ -685,8 +1063,14 @@ func TestBoxRuntimeLaunchReservesNameBeforeNonceRead(t *testing.T) {
 		}
 	}()
 	done := make(chan error, 1)
+	rec := testRecord("alpha", "bx-000000000014")
+	reserved, err := runtime.reserveCreatingRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = reserved
 	go func() {
-		done <- runtime.beginScopeLaunch(context.Background(), testRecord("alpha", "bx-000000000014"),
+		done <- runtime.beginScopeLaunch(context.Background(), rec,
 			func(context.Context, string, string) (string, error) {
 				return "0123456789abcdef0123456789abcdef", nil
 			})
@@ -698,6 +1082,9 @@ func TestBoxRuntimeLaunchReservesNameBeforeNonceRead(t *testing.T) {
 	}
 	if got := runtime.Holds("alpha"); got != backend.Held {
 		t.Fatalf("in-flight Box create did not hold its name: %v", got)
+	}
+	if err := runtime.beginActiveCreate(testRecord("alpha", "bx-000000000015")); !sandboxapi.IsCode(err, sandboxapi.CodeConflict) {
+		t.Fatalf("a second create reused the reserved Box name during nonce generation: %v", err)
 	}
 	close(reader.release)
 	if err := <-done; err != nil {

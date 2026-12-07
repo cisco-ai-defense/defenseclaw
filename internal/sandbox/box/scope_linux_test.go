@@ -144,6 +144,11 @@ func TestBoxScopeStarterPersistsNonceAndStripsEnvironmentLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := testRecord("alpha", "bx-"+hex.EncodeToString(random[:]))
+	reserved, err := runtime.reserveCreatingRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = reserved
 	unit, err := boxScopeUnit(rec.ID)
 	if err != nil {
 		t.Fatal(err)

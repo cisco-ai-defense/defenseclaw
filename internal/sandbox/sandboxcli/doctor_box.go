@@ -27,6 +27,7 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/install"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
@@ -76,13 +77,18 @@ func (a *App) runBoxDoctor(o DoctorOptions) error {
 	if row.Platform == sandboxapi.BackendPlatformSupported {
 		rep.Checks = append(rep.Checks, boxNamespaceChecks(os.ReadFile)...)
 	}
+	setUp := sandboxapi.SetUpBackends(a.Cfg)
+	if row.Platform == sandboxapi.BackendPlatformSupported && !slices.Contains(setUp, sandboxbackend.Box) {
+		check("box-runs", "Box runs", openshell.StatusSkip,
+			sandboxapi.UnregisteredBackendReason(sandboxbackend.Box, a.ManagedHost(), boxRequestAccess(a.Cfg)))
+	}
 	rep.OK = true
 	for _, c := range rep.Checks {
 		if c.Status == openshell.StatusFail {
 			rep.OK = false
 		}
 	}
-	rep.Ready = boxDoctorReady(rep.OK, a.Cfg, sandboxapi.SetUpBackends(a.Cfg))
+	rep.Ready = boxDoctorReady(rep.OK, a.Cfg, setUp)
 	if o.Output == OutputJSON {
 		enc := json.NewEncoder(a.IO.Out)
 		enc.SetIndent("", "  ")
@@ -126,16 +132,26 @@ func boxNamespaceChecks(read func(string) ([]byte, error)) []openshell.Check {
 			Detail: "the kernel permits user namespaces"})
 	}
 	unpriv, err := parse("/proc/sys/kernel/unprivileged_userns_clone")
-	if err != nil || unpriv != 1 {
+	if errors.Is(err, os.ErrNotExist) && max > 0 {
+		checks = append(checks, openshell.Check{ID: "box-unprivileged-userns", Title: "Unprivileged user namespaces", Status: openshell.StatusPass,
+			Detail: "this kernel has no separate unprivileged user namespace switch"})
+	} else if err != nil || unpriv != 1 {
 		checks = append(checks, openshell.Check{ID: "box-unprivileged-userns", Title: "Unprivileged user namespaces", Status: openshell.StatusFail,
 			Detail: "unprivileged user namespaces are unavailable or disabled; Box requires them"})
 	} else {
 		checks = append(checks, openshell.Check{ID: "box-unprivileged-userns", Title: "Unprivileged user namespaces", Status: openshell.StatusPass,
 			Detail: "unprivileged user namespaces are enabled"})
 	}
-	if restricted, err := parse("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"); err == nil && restricted == 1 {
-		checks = append(checks, openshell.Check{ID: "box-apparmor", Title: "AppArmor user namespace restriction", Status: openshell.StatusWarn,
-			Detail: "Ubuntu 24.04 may require an AppArmor profile bound to a root-owned copy of the Box trampoline with userns permission; this grants the launcher that permission while keeping the host-wide restriction on; DefenseClaw does not apply it"})
+	restricted, err := install.ReadAppArmorUserNSState(read)
+	if restricted != install.AppArmorUserNSAbsent || err != nil {
+		switch {
+		case err != nil:
+			checks = append(checks, openshell.Check{ID: "box-apparmor", Title: "AppArmor user namespace restriction", Status: openshell.StatusFail,
+				Detail: "the AppArmor user namespace restriction cannot be read safely; do not launch Box until this is resolved"})
+		case restricted == install.AppArmorUserNSOn:
+			checks = append(checks, openshell.Check{ID: "box-apparmor", Title: "AppArmor user namespace restriction", Status: openshell.StatusFail,
+				Detail: "this Box Preview launch needs a separate trusted launcher on hosts with restricted user namespaces; keep the restriction enabled and use `--backend openshell`"})
+		}
 	}
 	return checks
 }

@@ -11,11 +11,43 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 )
+
+func TestBoxLaunchRefusesUnknownAppArmorStateBeforePaths(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		read    func(string) ([]byte, error)
+		wantErr string
+	}{
+		{name: "malformed", read: func(string) ([]byte, error) { return []byte("unknown\n"), nil }, wantErr: "AppArmor user namespace restriction cannot be read safely"},
+		{name: "unreadable", read: func(string) ([]byte, error) { return nil, os.ErrPermission }, wantErr: "AppArmor user namespace restriction cannot be read safely"},
+		{name: "absent", read: func(string) ([]byte, error) { return nil, os.ErrNotExist }, wantErr: "a private launch directory is unavailable"},
+		{name: "off", read: func(string) ([]byte, error) { return []byte("0\n"), nil }, wantErr: "a private launch directory is unavailable"},
+		{name: "on", read: func(string) ([]byte, error) { return []byte("1\n"), nil }, wantErr: "restricted user namespaces require a separate trusted launcher"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := testRecord("alpha", "bx-000000000019")
+			readCalled := false
+			r := &Runtime{
+				runtimeCore: runtimeCore{records: map[string]*record{rec.Name: rec},
+					store: newRecordStore(filepath.Join(t.TempDir(), "missing"))},
+				appArmorRead: func(path string) ([]byte, error) {
+					readCalled = true
+					return tc.read(path)
+				},
+			}
+			err := r.startPreparedBox(t.Context(), rec)
+			if !readCalled || err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("launch preflight did not reach the expected boundary: read=%v err=%v want=%q", readCalled, err, tc.wantErr)
+			}
+		})
+	}
+}
 
 func TestBoxScopeCommandRequiresCleanChildEnvironment(t *testing.T) {
 	id := "bx-000000000016"
@@ -39,6 +71,14 @@ func TestBoxScopeCommandRequiresCleanChildEnvironment(t *testing.T) {
 		if _, err := boxScopeCommandArgs(id, nonce, bad); err == nil {
 			t.Fatalf("scope command accepted an unsafe child environment: %v", bad)
 		}
+	}
+}
+
+func TestBoxScopeCommandInvalidInputNeverStarts(t *testing.T) {
+	invocation, done, err := startBoxScopeCommand(t.Context(), "bx-000000000097",
+		"0123456789abcdef0123456789abcdef", []string{"/bin/true"})
+	if invocation != "" || done != nil || !errors.Is(err, errBoxScopeNeverStarted) {
+		t.Fatalf("invalid prestart command did not prove no launch: invocation=%q done=%v err=%v", invocation, done, err)
 	}
 }
 

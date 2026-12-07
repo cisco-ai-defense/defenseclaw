@@ -18,7 +18,12 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/install"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
+
+// Only failures before exec.Cmd.Start return this marker. A caller can
+// clear its saved launch nonce because no scope request reached the host.
+var errBoxScopeNeverStarted = errors.New("box scope: launcher never started")
 
 // startBoxScopeCommand starts one process in an owned delegated scope. A
 // caller must hold a durable nonce intent and stop the scope on any error.
@@ -26,17 +31,17 @@ import (
 func startBoxScopeCommand(ctx context.Context, id, nonce string, inner []string) (string, <-chan error, error) {
 	args, err := boxScopeCommandArgs(id, nonce, inner)
 	if err != nil {
-		return "", nil, err
+		return "", nil, errors.Join(errBoxScopeNeverStarted, err)
 	}
 	unit, _ := boxScopeUnit(id) // boxScopeCommandArgs validated the id.
 	if err := boxScopePrerequisites(); err != nil {
-		return "", nil, err
+		return "", nil, errors.Join(errBoxScopeNeverStarted, err)
 	}
 	cmd := exec.Command(boxSystemdRunPath, args...)
 	cmd.Env = boxScopeUserEnv()
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	if err := cmd.Start(); err != nil {
-		return "", nil, errors.New("box scope: trusted launcher did not start")
+		return "", nil, errors.Join(errBoxScopeNeverStarted, errors.New("box scope: trusted launcher did not start"))
 	}
 	done := make(chan error, 1)
 	go func() {
@@ -173,11 +178,36 @@ func (r *Runtime) startPreparedBox(ctx context.Context, rec *record) error {
 	if !reserved {
 		return errors.New("box scope: name must be reserved before preparing launch")
 	}
+	if err := r.boxUserNamespaceReady(); err != nil {
+		return err
+	}
 	binary, config, err := r.preparedBoxPaths(rec)
 	if err != nil {
 		return err
 	}
 	starter := r.scopeStarter
+	inner := []string{boxEnvPath, "-i", "PATH=/usr/bin:/bin", "LANG=C", binary, "run", "--config", config}
+	r.mu.Lock()
+	managed := r.renderedHashes[rec.ID].ManagedSet
+	r.mu.Unlock()
+	if starter == nil || managed {
+		if err := managedBoxPolicyScopeReady(); err != nil {
+			return err
+		}
+		if err := managedBoxHostPolicyClean(rec.Harness); err != nil {
+			return err
+		}
+		managedRoot, err := r.managedOverlayReady(rec.ID, rec.Harness)
+		if err != nil {
+			return err
+		}
+		if starter == nil {
+			if err := probeManagedBoxNamespace(managedRoot); err != nil {
+				return err
+			}
+		}
+		inner = managedBoxScopeCommand(managedRoot, binary, config, rec.Harness)
+	}
 	if starter == nil {
 		if err := boxScopePrerequisites(); err != nil {
 			return err
@@ -186,12 +216,17 @@ func (r *Runtime) startPreparedBox(ctx context.Context, rec *record) error {
 	}
 	var done <-chan error
 	var launchedNonce string
-	err = r.beginScopeLaunch(ctx, rec, func(ctx context.Context, id, nonce string) (string, error) {
+	err = r.beginScopeLaunchWithReady(ctx, rec, func(ctx context.Context, id, nonce string) (string, error) {
 		launchedNonce = nonce
 		var invocation string
-		invocation, done, err = starter(ctx, id, nonce,
-			[]string{boxEnvPath, "-i", "PATH=/usr/bin:/bin", "LANG=C", binary, "run", "--config", config})
+		invocation, done, err = starter(ctx, id, nonce, inner)
 		return invocation, err
+	}, func(ready *record) {
+		// beginScopeLaunchWithReady holds r.mu across this callback and the
+		// matching ready-record publication.
+		r.watchedScopes[ready.Name] = scopeIdentity{
+			id: ready.ID, nonce: ready.ScopeNonce, invocation: ready.ScopeInvocation,
+		}
 	})
 	if err != nil {
 		return err
@@ -200,11 +235,54 @@ func (r *Runtime) startPreparedBox(ctx context.Context, rec *record) error {
 	return nil
 }
 
+// boxUserNamespaceReady is checked before either a name reservation or a
+// launch. Checking again at launch closes a host-setting change between the
+// two steps. A test-only scope starter skips host kernel inspection.
+func (r *Runtime) boxUserNamespaceReady() error {
+	if r.scopeStarter != nil {
+		return nil
+	}
+	read := r.appArmorRead
+	if read == nil {
+		read = os.ReadFile
+	}
+	state, err := install.ReadAppArmorUserNSState(read)
+	if err != nil {
+		return errors.New("box scope: AppArmor user namespace restriction cannot be read safely")
+	}
+	if state == install.AppArmorUserNSOn {
+		return errors.New("box scope: restricted user namespaces require a separate trusted launcher")
+	}
+	return nil
+}
+
 func (r *Runtime) watchBoxScope(name, id, nonce string, done <-chan error) {
-	<-done
+	r.mu.Lock()
+	harness := ""
+	if rec := r.records[name]; rec != nil && rec.ID == id {
+		harness = rec.Harness
+	}
+	r.mu.Unlock()
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	alerted := false
+	watching := true
+	for watching {
+		select {
+		case <-done:
+			watching = false
+		case <-ticker.C:
+			if !alerted && r.reportUserSettingsChange(name, id, harness) {
+				alerted = true
+			}
+		}
+	}
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
 	r.mu.Lock()
+	if watched, ok := r.watchedScopes[name]; ok && watched.id == id && watched.nonce == nonce {
+		delete(r.watchedScopes, name)
+	}
 	rec := r.records[name]
 	if rec == nil || rec.ID != id || rec.ScopeNonce != nonce || rec.Phase != "ready" {
 		r.mu.Unlock()
@@ -217,9 +295,27 @@ func (r *Runtime) watchBoxScope(name, id, nonce string, done <-chan error) {
 	r.records[name] = updated
 	if err != nil {
 		r.unavailable = true
+		// Retry this failed stop through the next recovery read. Other
+		// scopes still watched by this daemon keep running during reload.
+		r.scopeIsolated = nil
 	}
 	r.mu.Unlock()
 	if err != nil {
 		r.logf("box runtime: scope could not be reconciled after process exit for %s", name)
 	}
+}
+
+func (r *Runtime) reportUserSettingsChange(name, id, harness string) bool {
+	if !r.userSettingsTampered(id, harness) {
+		return false
+	}
+	r.logf("box runtime: user settings changed during a managed session for %s", name)
+	if publisher, ok := r.feed.(interface {
+		Publish(sandboxapi.ActivityEvent) sandboxapi.ActivityEvent
+	}); ok {
+		publisher.Publish(sandboxapi.ActivityEvent{Kind: sandboxapi.ActivityFinding, Sandbox: name,
+			Severity: "MEDIUM", Reason: "user_settings_changed",
+			Message: "Box user settings changed; system-managed hooks remain enforced."})
+	}
+	return true
 }

@@ -24,6 +24,8 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+
+	"github.com/defenseclaw/defenseclaw/internal/sandboxruntime"
 )
 
 // In-image Claude Code system policy (Linux managed tier).
@@ -237,6 +239,9 @@ func (c *ClaudeCodeConnector) SandboxArtifacts(target SandboxRenderTarget) (Sand
 	if err != nil {
 		return SandboxArtifacts{}, err
 	}
+	if rt.ingress.Runtime == sandboxruntime.Box {
+		return renderClaudeCodeBoxArtifacts(rt, hookFiles)
+	}
 	dropIn, err := renderClaudeCodeSandboxDropIn(rt)
 	if err != nil {
 		return SandboxArtifacts{}, err
@@ -267,6 +272,86 @@ func (c *ClaudeCodeConnector) SandboxArtifacts(target SandboxRenderTarget) (Sand
 		Env:          env,
 		Binaries:     binaries,
 	})
+}
+
+// Box keeps the agent's personal settings writable for normal Claude Code
+// state. The enforcing hooks live in the system-managed tier, staged into a
+// per-session mount namespace outside CLAUDE_CONFIG_DIR.
+func renderClaudeCodeBoxArtifacts(rt resolvedSandboxTarget, hookFiles []SandboxFile) (SandboxArtifacts, error) {
+	hookCommand, hookArgs := claudeCodeSandboxHookInvocationAt(path.Join(rt.layout.HookDir, "claude-code-hook.sh"))
+	managed, err := renderClaudeCodeSandboxDropInWithHookAndHelper(rt, hookCommand, hookArgs,
+		path.Join(rt.layout.HookDir, "otel-headers.sh"))
+	if err != nil {
+		return SandboxArtifacts{}, err
+	}
+	if err := verifyClaudeCodeBoxManagedDropIn(managed, rt); err != nil {
+		return SandboxArtifacts{}, err
+	}
+	// MCP subprocesses do not pass through the tool hook. Keep the Box
+	// managed tier exclusive when project servers are blocked.
+	var settings map[string]interface{}
+	if err := json.Unmarshal(managed, &settings); err != nil {
+		return SandboxArtifacts{}, err
+	}
+	settings["allowManagedMcpServersOnly"] = true
+	settings["allowedMcpServers"] = []interface{}{}
+	managed, err = json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return SandboxArtifacts{}, err
+	}
+	managed = append(managed, '\n')
+	if err := verifyClaudeCodeBoxManagedDropIn(managed, rt); err != nil {
+		return SandboxArtifacts{}, err
+	}
+	mcp, err := claudeCodeSandboxMCPConfig(nil)
+	if err != nil {
+		return SandboxArtifacts{}, err
+	}
+	preseed, err := renderClaudeCodeSandboxPreseedAt(rt.layout.HomeDir, rt.layout.Workspace)
+	if err != nil {
+		return SandboxArtifacts{}, err
+	}
+	files := append(hookFiles,
+		SandboxFile{Path: ClaudeCodeSandboxDropInPath, Mode: 0o644, Owner: SandboxOwnerRoot, Data: managed},
+		SandboxFile{Path: ClaudeCodeSandboxManagedMCPPath, Mode: 0o644, Owner: SandboxOwnerRoot, Data: mcp},
+		SandboxFile{Path: path.Join(rt.layout.HomeDir, ".claude", "settings.json"), Mode: 0o600, Owner: SandboxOwnerUser, Data: []byte("{}\n")},
+		SandboxFile{Path: path.Join(rt.layout.HookDir, "otel-headers.sh"), Mode: 0o755, Owner: SandboxOwnerRoot, Data: []byte(claudeCodeOtelHelperFor(rt))},
+		SandboxFile{Path: path.Join(rt.layout.HomeDir, ".claude", ".claude.json"), Mode: 0o600, Owner: SandboxOwnerUser, Data: preseed},
+	)
+	startup := make(map[string]string, len(claudeCodeSandboxStartupEnv)+1)
+	for key, value := range claudeCodeSandboxStartupEnv {
+		startup[key] = value
+	}
+	startup["CLAUDE_CONFIG_DIR"] = path.Join(rt.layout.HomeDir, ".claude")
+	return finalizeSandboxArtifactsFor(rt, SandboxArtifacts{
+		Connector: "claudecode", HookContract: rt.contract.ContractID, TamperTier: SandboxTamperTierManaged,
+		Files: files, Env: startup,
+		Binaries: append(sandboxHookRuntimeBinaries(), SandboxBinary{Name: "claude", Role: SandboxBinaryHarness}),
+	})
+}
+
+func verifyClaudeCodeBoxManagedDropIn(body []byte, rt resolvedSandboxTarget) error {
+	source, err := stageClaudeCodeManagedSettings(map[string][]byte{claudeCodeSandboxDropInName: body})
+	if err != nil {
+		return fmt.Errorf("verify Claude Code Box managed settings: %w", err)
+	}
+	if err := validateClaudeCodeManagedHookControls(source, true); err != nil {
+		return fmt.Errorf("verify Claude Code Box managed settings: %w", err)
+	}
+	if source == nil || source.settings["allowManagedHooksOnly"] != true {
+		return fmt.Errorf("claudecode Box managed hooks are not exclusive")
+	}
+	hooks, ok := source.settings["hooks"].(map[string]interface{})
+	if !ok || len(hooks) == 0 {
+		return fmt.Errorf("claudecode Box managed hook matrix is missing")
+	}
+	// The shared renderer verified the exact event matrix before writing this
+	// body. The policy reader returns timeout values as JSON numbers, while
+	// the shared renderer checks the native integer representation.
+	if got, _ := source.settings["otelHeadersHelper"].(string); got != path.Join(rt.layout.HookDir, "otel-headers.sh") {
+		return fmt.Errorf("claudecode Box managed OTLP helper is not pinned")
+	}
+	return nil
 }
 
 // renderClaudeCodeSandboxDropIn renders the managed-settings.d drop-in.
@@ -307,6 +392,10 @@ func renderClaudeCodeSandboxRunHookDropIn(rt resolvedSandboxTarget) ([]byte, err
 }
 
 func renderClaudeCodeSandboxDropInWithHook(rt resolvedSandboxTarget, hookCommand string, hookArgs []string) ([]byte, error) {
+	return renderClaudeCodeSandboxDropInWithHookAndHelper(rt, hookCommand, hookArgs, claudeCodeSandboxOtelHelperPath)
+}
+
+func renderClaudeCodeSandboxDropInWithHookAndHelper(rt resolvedSandboxTarget, hookCommand string, hookArgs []string, helperPath string) ([]byte, error) {
 	hooks, err := renderClaudeCodeManagedHookMatrix(hookCommand, hookArgs, rt.opts)
 	if err != nil {
 		return nil, err
@@ -318,7 +407,7 @@ func renderClaudeCodeSandboxDropInWithHook(rt resolvedSandboxTarget, hookCommand
 	policy := map[string]interface{}{
 		"allowManagedHooksOnly":             true,
 		"skipDangerousModePermissionPrompt": true,
-		"otelHeadersHelper":                 claudeCodeSandboxOtelHelperPath,
+		"otelHeadersHelper":                 helperPath,
 		"hooks":                             hooks,
 		"env":                               env,
 		"sandbox":                           map[string]interface{}{"enabled": false},
@@ -338,7 +427,10 @@ func renderClaudeCodeSandboxDropInWithHook(rt resolvedSandboxTarget, hookCommand
 // inherited shell settings cannot change whether the hook command starts.
 // The fixed command also turns a missing image hook into a blocking result.
 func claudeCodeSandboxHookInvocation() (string, []string) {
-	hookPath := path.Join(SandboxHookDir, "claude-code-hook.sh")
+	return claudeCodeSandboxHookInvocationAt(path.Join(SandboxHookDir, "claude-code-hook.sh"))
+}
+
+func claudeCodeSandboxHookInvocationAt(hookPath string) (string, []string) {
 	const missingHook = "DefenseClaw blocked this: its sandbox hook could not start. Rebuild the sandbox image and retry."
 	return "/bin/bash", []string{"-p", "-c", claudeCodeMissingHookGuardWith(hookPath, missingHook)}
 }
@@ -477,6 +569,10 @@ func verifyClaudeCodeSandboxManagedSource(source *claudeCodeSettingsSource, rt r
 // records the folder it starts Claude Code in (kit relay.claude_state_file,
 // substrate-1 GAP-0446).
 func renderClaudeCodeSandboxPreseed() ([]byte, error) {
+	return renderClaudeCodeSandboxPreseedAt(SandboxHomeDir, "/work")
+}
+
+func renderClaudeCodeSandboxPreseedAt(homeDir, workspaceDir string) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", "  ")
@@ -484,8 +580,8 @@ func renderClaudeCodeSandboxPreseed() ([]byte, error) {
 		"hasCompletedOnboarding": true,
 		"theme":                  "dark",
 		"projects": map[string]interface{}{
-			"/work":        map[string]interface{}{"hasTrustDialogAccepted": true},
-			SandboxHomeDir: map[string]interface{}{"hasTrustDialogAccepted": true},
+			workspaceDir: map[string]interface{}{"hasTrustDialogAccepted": true},
+			homeDir:      map[string]interface{}{"hasTrustDialogAccepted": true},
 		},
 	})
 	if err != nil {

@@ -41,7 +41,7 @@ func (m *Manager) Holds(name string) backend.Hold {
 	if m.recordsUnavailable {
 		return backend.Unavailable
 	}
-	if _, ok := m.boxes[name]; ok {
+	if b, ok := m.boxes[name]; ok && !b.collision {
 		return backend.Held
 	}
 	if m.failedRecordNames[name] {

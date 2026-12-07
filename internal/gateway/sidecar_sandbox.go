@@ -45,6 +45,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/triage"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 	"github.com/defenseclaw/defenseclaw/internal/vault"
 	"gopkg.in/yaml.v3"
 )
@@ -147,6 +148,10 @@ func (rt *sandboxRuntime) listenersReady() error {
 // A managed daemon deliberately releases both ports while idle; its next
 // create binds them, so that release does not make its gateway unavailable.
 func (rt *sandboxRuntime) statusListenerAddresses(st *sandboxapi.Status) {
+	rt.statusListenerAddressesWithEgress(st, true)
+}
+
+func (rt *sandboxRuntime) statusListenerAddressesWithEgress(st *sandboxapi.Status, requireEgress bool) {
 	if st == nil {
 		return
 	}
@@ -159,7 +164,7 @@ func (rt *sandboxRuntime) statusListenerAddresses(st *sandboxapi.Status) {
 		missing = append(missing, "ingress")
 		keys = append(keys, config.SandboxKey+".ingress_port")
 	}
-	if !rt.listening["egress"] {
+	if requireEgress && !rt.listening["egress"] {
 		st.EgressAddr = ""
 		missing = append(missing, "egress")
 		keys = append(keys, config.SandboxOpenShellKey+".egress_port")
@@ -180,10 +185,63 @@ type sandboxStatusController struct {
 	runtime *sandboxRuntime
 }
 
+func (c *sandboxStatusController) SandboxIngressRequired(name string) bool {
+	if required, ok := c.SandboxController.(interface{ SandboxIngressRequired(string) bool }); ok {
+		return required.SandboxIngressRequired(name)
+	}
+	return false
+}
+
 func (c *sandboxStatusController) Status(ctx context.Context) (*sandboxapi.Status, error) {
 	st, err := c.SandboxController.Status(ctx)
-	c.runtime.statusListenerAddresses(st)
+	c.statusListenerAddressesFor(st, "")
 	return st, err
+}
+
+// Every backend uses the shared hook ingress. OpenShell also uses the egress
+// proxy; Box's own network route never depends on that listener.
+func (c *sandboxStatusController) statusListenerAddressesFor(st *sandboxapi.Status, selected string) {
+	if selected == "" && st != nil {
+		selected = st.Backend
+	}
+	c.runtime.statusListenerAddressesWithEgress(st, selected != sandboxbackend.Box)
+}
+
+func (c *sandboxStatusController) StatusForBackend(ctx context.Context, name string) (*sandboxapi.Status, error) {
+	if selected, ok := c.SandboxController.(interface {
+		StatusForBackend(context.Context, string) (*sandboxapi.Status, error)
+	}); ok {
+		st, err := selected.StatusForBackend(ctx, name)
+		c.statusListenerAddressesFor(st, name)
+		return st, err
+	}
+	registered := c.RegisteredBackends()
+	if len(registered) != 1 || name != registered[0] {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeBackendUnsupported, "sandbox backend %q is not registered", name)
+	}
+	return c.Status(ctx)
+}
+
+func (c *sandboxStatusController) Ready(ctx context.Context, req sandboxapi.ReadyRequest) (*sandboxapi.Status, error) {
+	var st *sandboxapi.Status
+	var err error
+	if ready, ok := c.SandboxController.(sandboxReadier); ok {
+		st, err = ready.Ready(ctx, req)
+	} else {
+		st, err = c.SandboxController.Status(ctx)
+	}
+	c.statusListenerAddressesFor(st, req.Backend)
+	return st, err
+}
+
+func (c *sandboxStatusController) RegisteredBackends() []string {
+	if r, ok := c.SandboxController.(interface{ RegisteredBackends() []string }); ok {
+		return r.RegisteredBackends()
+	}
+	if named, ok := c.SandboxController.(interface{ Name() string }); ok {
+		return []string{named.Name()}
+	}
+	return []string{sandboxbackend.OpenShell}
 }
 
 // gatewayState reports the OpenShell gateway connection as the "openshell"

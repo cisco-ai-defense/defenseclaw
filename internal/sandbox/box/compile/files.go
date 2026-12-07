@@ -34,15 +34,18 @@ import (
 // Masked paths are relative to Workspace, while every other path is absolute.
 // A caller creates CreateProtected directories before launching Box.
 type FilePlan struct {
-	GOOS              string
-	OperatorHome      string
-	DataDir           string
-	Workspace         string
-	SandboxHome       string
-	HookFailures      string
-	BoxDir            string
-	PrivateDir        string
-	ReadOnly          []string
+	GOOS         string
+	OperatorHome string
+	DataDir      string
+	Workspace    string
+	SandboxHome  string
+	HookFailures string
+	BoxDir       string
+	PrivateDir   string
+	ReadOnly     []string
+	// ManagedPolicyDir exists only in the per-session /etc overlay. It is
+	// readable by the harness but never writable or executable by the agent.
+	ManagedPolicyDir  string
 	Executables       []string
 	DeniedExecutables []string
 	ShellBuiltins     []string
@@ -80,6 +83,12 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 	if plan.GOOS != "linux" && plan.GOOS != "darwin" {
 		return FilePolicy{}, ruleUnenforceable(eff, "workspace.platform")
 	}
+	if plan.ManagedPolicyDir != "" && (plan.GOOS != "linux" ||
+		(plan.ManagedPolicyDir != "/etc/claude-code" && plan.ManagedPolicyDir != "/etc/codex") ||
+		!slices.Contains(plan.ReadOnly, plan.ManagedPolicyDir) ||
+		slices.Contains(plan.Executables, plan.ManagedPolicyDir)) {
+		return FilePolicy{}, ruleUnenforceable(eff, "workspace.managed_policy")
+	}
 	for _, p := range []string{plan.OperatorHome, plan.DataDir, plan.Workspace, plan.SandboxHome, plan.HookFailures, plan.BoxDir, plan.PrivateDir} {
 		if !absoluteClean(p) || pathHasSymlink(p) {
 			return FilePolicy{}, ruleUnenforceable(eff, "workspace.paths")
@@ -110,15 +119,17 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 		out.Native.List = slices.Clone(roots)
 	}
 	for _, p := range append(slices.Clone(plan.ReadOnly), plan.Executables...) {
+		managedRead := p == plan.ManagedPolicyDir && slices.Contains(plan.ReadOnly, p)
 		if !absoluteClean(p) || pathHasSymlink(p) || pathsOverlap(p, plan.PrivateDir) ||
 			pathsOverlap(p, plan.BoxDir) ||
 			pathsOverlap(p, plan.DataDir) && !pathContains(agentDir, p) ||
 			pathsOverlap(p, filepath.Join(plan.OperatorHome, ".claude")) ||
 			pathsOverlap(p, filepath.Join(plan.OperatorHome, ".codex")) ||
-			pathsOverlap(p, "/etc/claude-code") {
+			pathsOverlap(p, "/etc/claude-code") && !managedRead ||
+			pathsOverlap(p, "/etc/codex") && !managedRead {
 			return FilePolicy{}, ruleUnenforceable(eff, "workspace.grants")
 		}
-		if slices.Contains(plan.ReadOnly, p) && !pathContains(agentDir, p) {
+		if slices.Contains(plan.ReadOnly, p) && !pathContains(agentDir, p) && !managedRead {
 			return FilePolicy{}, ruleUnenforceable(eff, "workspace.read_only")
 		}
 		out.Native.Read = append(out.Native.Read, p)
@@ -214,7 +225,20 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 			out.Warnings = append(out.Warnings, "Box cannot natively mask a file absent at launch: "+mask.Rel)
 		}
 	}
-	for i, p := range plan.Protected {
+	// The agent's project hook sources are always protected. The renderer may
+	// add further pack and repository control directories, but omitting a
+	// standard harness directory cannot silently make its hook settings
+	// writable in a newly registered Box backend.
+	protected := make([]string, 0, len(plan.Protected)+3)
+	for _, name := range []string{".git", ".claude", ".codex"} {
+		protected = append(protected, filepath.Join(plan.Workspace, name))
+	}
+	for _, p := range plan.Protected {
+		if !slices.Contains(protected, p) {
+			protected = append(protected, p)
+		}
+	}
+	for i, p := range protected {
 		if !absoluteClean(p) || !pathContains(plan.Workspace, p) || p == plan.Workspace || pathHasSymlink(p) {
 			return FilePolicy{}, ruleUnenforceable(eff, "workspace.protected")
 		}

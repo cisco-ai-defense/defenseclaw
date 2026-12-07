@@ -258,6 +258,10 @@ func (a *App) Backends(ctx context.Context, o BackendsOptions) error {
 		if row.Name == sandboxbackend.Box && row.RecoveryPending {
 			notes = append(notes, label+": setup needs recovery or a fresh install before Box can run")
 		}
+		if row.Name == sandboxbackend.Box && row.Platform == sandboxapi.BackendPlatformSupported &&
+			!slices.Contains(sandboxapi.SetUpBackends(a.Cfg), sandboxbackend.Box) {
+			notes = append(notes, label+": "+sandboxapi.UnregisteredBackendReason(row.Name, rep.Managed, boxRequestAccess(a.Cfg)))
+		}
 	}
 	if err := tw.Flush(); err != nil {
 		return err

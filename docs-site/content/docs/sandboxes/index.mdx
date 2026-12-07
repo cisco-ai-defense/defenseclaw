@@ -1,5 +1,5 @@
 ---
-title: OpenShell sandboxes
+title: Sandboxes
 description: Run Claude Code, Codex and other agents in skip-permissions mode in NVIDIA OpenShell sandboxes on Linux and Apple-silicon Macs, judged by DefenseClaw.
 keywords:
   - DefenseClaw sandbox
@@ -22,6 +22,11 @@ defenseclaw sandbox run claude
 Use it when you want an agent to work without stopping to ask. Claude Code's skip-permissions flag is `--dangerously-skip-permissions`, Codex's is `--dangerously-bypass-approvals-and-sandbox`. On your own machine that lets a bad guess touch everything you can touch. In a sandbox it touches only the project.
 
 Start with [Set up on Linux](/docs/sandboxes/linux) or [Set up on macOS](/docs/sandboxes/macos), then [run an agent](/docs/sandboxes/first-session).
+
+OpenShell is the default backend. [Strands Box (Preview)](/docs/sandboxes/box)
+is an opt-in alternative for Claude Code and Codex on supported Linux hosts. In
+this release you can check a host and set Box up, but Box runs are not
+supported yet; run sandboxes on OpenShell.
 
 ## What the sandbox contains
 

@@ -34,6 +34,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/admission"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/credplan"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
@@ -1118,6 +1119,16 @@ func (m *Manager) mintBinding(spec sandboxauth.Spec) (sandboxauth.Binding, strin
 	binding, token, err := m.opts.Bindings.Mint(spec)
 	if errors.Is(err, sandboxauth.ErrExists) {
 		if stale, lerr := m.opts.Bindings.Lookup(spec.SandboxName); lerr == nil {
+			if m.opts.BindingHeldElsewhere != nil {
+				switch m.opts.BindingHeldElsewhere(stale) {
+				case backend.Held:
+					return sandboxauth.Binding{}, "", sandboxapi.Errorf(sandboxapi.CodeConflict,
+						"another sandbox backend holds the binding for %s", spec.SandboxName)
+				case backend.Unavailable:
+					return sandboxauth.Binding{}, "", sandboxapi.Errorf(sandboxapi.CodeUnavailable,
+						"the binding owner for %s cannot be checked safely", spec.SandboxName)
+				}
+			}
 			_ = m.revokeBinding(stale.ID)
 			binding, token, err = m.opts.Bindings.Mint(spec)
 		}

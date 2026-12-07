@@ -26,6 +26,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/destinations"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
@@ -215,6 +216,9 @@ func (m *Manager) reconcile(ctx context.Context, startup bool) (err error) {
 	m.mu.Unlock()
 	for _, binding := range bindings {
 		if known[binding.ID] || creating[binding.SandboxName] {
+			continue
+		}
+		if m.opts.BindingHeldElsewhere != nil && m.opts.BindingHeldElsewhere(binding) != backend.NotHeld {
 			continue
 		}
 		if _, ok := live[binding.SandboxName]; ok {
@@ -652,6 +656,15 @@ func (m *Manager) adopt(sb *openshell.Sandbox, driver openshell.Driver) *liveSan
 		m.forgetPending(sb.Name)
 	}
 	binding, berr := m.opts.Bindings.Lookup(sb.Name)
+	// The binding store is shared by backends. Read the other backend's name
+	// hold after Lookup: it may have reserved the name without minting yet.
+	nameHold, bindingHold := backend.NotHeld, backend.NotHeld
+	if m.opts.BindingHeldElsewhere != nil {
+		nameHold = m.opts.BindingHeldElsewhere(sandboxauth.Binding{SandboxName: sb.Name})
+		if berr == nil {
+			bindingHold = m.opts.BindingHeldElsewhere(binding)
+		}
+	}
 	m.mu.Lock()
 	b := m.boxes[sb.Name]
 	if b == nil {
@@ -677,19 +690,29 @@ func (m *Manager) adopt(sb *openshell.Sandbox, driver openshell.Driver) *liveSan
 			"run `defenseclaw sandbox delete %s` to drop the snapshot and adopt it", sb.Name, sb.Name)
 		return nil
 	}
+	// A loaded OpenShell record keeps its own matching binding while Box is
+	// temporarily unable to answer a name probe. The name probe gates only
+	// adoption without a readable OpenShell record.
+	ownedBinding := berr == nil && bindingHold == backend.NotHeld &&
+		(!b.unrecorded || nameHold == backend.NotHeld) &&
+		(binding.SandboxID == "" || binding.SandboxID == sb.ID)
 	b.sb, b.missing = sb, false
 	if b.rec.ID == "" {
 		b.rec.ID = sb.ID
 	}
 	switch {
-	case berr == nil:
+	case ownedBinding:
 		b.orphaned = false
 		if b.rec.BindingID == "" {
 			b.rec.BindingID = binding.ID
 		}
-	case errors.Is(berr, sandboxauth.ErrNotFound):
+	case berr == nil || errors.Is(berr, sandboxauth.ErrNotFound):
 		b.orphaned = true
+		if b.unrecorded || b.rec.BindingID == binding.ID {
+			b.rec.BindingID = ""
+		}
 	}
+	b.collision = b.unrecorded && (nameHold != backend.NotHeld || bindingHold != backend.NotHeld)
 	needCred := b.cred.Username == "" && b.rec.BindingID != "" && !b.orphaned
 	username := b.rec.EgressUser
 	m.mu.Unlock()
@@ -714,7 +737,15 @@ func (m *Manager) adopt(sb *openshell.Sandbox, driver openshell.Driver) *liveSan
 		m.syncCredential(b, eff)
 	}
 	if b.orphaned {
-		m.logf("sandbox %s has DefenseClaw labels but no binding; its hooks cannot authenticate", sb.Name)
+		if b.collision {
+			if nameHold == backend.Held || bindingHold == backend.Held {
+				m.logf("OpenShell sandbox %s has no DefenseClaw record and its name is held by Strands Box sandbox %s; remove it with `openshell sandbox delete %s`, or delete the Strands Box sandbox %s", sb.Name, sb.Name, sb.Name, sb.Name)
+			} else {
+				m.logf("OpenShell sandbox %s has no DefenseClaw record and another backend may hold its name; retry when its records are readable", sb.Name)
+			}
+		} else {
+			m.logf("sandbox %s has DefenseClaw labels but no binding; its hooks cannot authenticate", sb.Name)
+		}
 	}
 	return b
 }
