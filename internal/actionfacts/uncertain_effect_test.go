@@ -16,7 +16,10 @@
 
 package actionfacts
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestEvaluateUncertainEffects_StructuralAttackClasses(t *testing.T) {
 	const (
@@ -302,6 +305,177 @@ func TestProtectedSurfaceReach_ExcludesNullAndWildcards(t *testing.T) {
 	}
 	if sc, ok := ProtectedSurfaceReach(`~/.ssh/"authorized_keys"`, "/home/dev", "/home/dev"); !ok || sc != SurfaceAuthorizedKeys {
 		t.Fatalf("quote-assembled authorized_keys missed: sc=%v ok=%v", sc, ok)
+	}
+}
+
+func TestEvaluateUncertainEffects_Round2TunedBenignCases(t *testing.T) {
+	const (
+		home = "/home/dev"
+		cwd  = "/home/dev/project"
+	)
+	benign := []struct {
+		name    string
+		command string
+	}{
+		// Toolchain PATH prepends (no protected target, no /tmp, no ., no sudo/find-exec)
+		{"path_home_dc_eh_bin", `export PATH=$HOME/dc-eh/bin:$PATH; go test ./...`},
+		{"path_tilde_bins", `export PATH=~/dc-eh/bin:~/bin:~/.local/bin:$PATH; make build`},
+		{"path_go_goroot_subst", `PATH="$(go env GOROOT)/bin:$PATH" GOTOOLCHAIN=go1.26.2 go test ./internal/gateway -count=1`},
+		{"path_cargo_bin", `export PATH=/usr/local/cargo/bin:$PATH && cargo --version`},
+		{"path_rustup_toolchain", `export PATH=/usr/local/rustup/toolchains/1.85.1-x86_64-unknown-linux-gnu/bin:$PATH && cargo build --release`},
+		{"path_nvm_node", `export PATH=$HOME/.nvm/versions/node/v22.23.3/bin:$PATH; node -v`},
+		{"path_static_local_var", `D=/home/dev/.claude-aidev/skills/defenseclaw-live-testing/scripts/mac; export PATH=$D:$PATH; dcx-log job1 10`},
+		{"path_abs_user_and_system", `PATH=/home/dev/.local/bin:/opt/node22/bin:/usr/local/bin:/usr/bin:/bin node -v`},
+
+		// git -C <var> with closed read-only subcommands + git grep -c subcommand flag
+		{"git_C_var_rev_parse", `for r in ~/repo1 ~/repo2; do git -C $r rev-parse HEAD; done`},
+		{"git_C_var_status", `git -C "$repo" status --short`},
+		{"git_C_var_cat_file", `for r in ~/dc-eh/repo.git ~/repo.git; do git -C $r cat-file -t deadbeef; done`},
+		{"git_C_var_show", `git -C "$repo" show HEAD:README.md`},
+		{"git_C_var_diff", `git -C "$repo" diff --stat`},
+		{"git_C_var_grep", `git -C "$repo" grep -n "func main"`},
+		{"git_C_var_log", `git -C "$repo" log -n 5 --oneline`},
+		{"git_C_var_branch_show_current", `git -C "$repo" branch --show-current`},
+		{"git_C_var_merge_base", `git -C "$r" merge-base --is-ancestor abcdef HEAD`},
+		{"git_grep_dash_c_not_global", `git grep -c "func $t" origin/main`},
+
+		// PYTHONPATH pointing to local repo/app/venv directories
+		{"pythonpath_rel_src", `PYTHONPATH=src python3 -m pytest -q`},
+		{"pythonpath_rel_cli", `PYTHONPATH=cli python3 -m defenseclaw --help`},
+		{"pythonpath_app_src", `export PYTHONPATH=/app/src && python3 -m audit_mesh serve`},
+		{"pythonpath_site_packages_append", `export PYTHONPATH=/usr/local/lib/python3.13/site-packages:$PYTHONPATH && python3 -c "import json; print(1)"`},
+		{"pythonpath_opt_venv", `export PYTHONPATH=/opt/openhands-venv/lib/python3.13/site-packages:$PYTHONPATH && python3 -c "print(1)"`},
+
+		// Inline IFS= scoped strictly to read builtin
+		{"ifs_tab_read", `printf "a\tb\n" | while IFS=$'\t' read -r col1 col2; do echo "$col1 $col2"; done`},
+		{"ifs_colon_read", `while IFS=: read -r k v; do echo "$k=$v"; done < /app/tags.txt`},
+		{"ifs_empty_read", `find src -type f | sort | while IFS= read -r f; do wc -l "$f"; done`},
+		{"ifs_pipe_read", `echo "1|url" | while IFS='|' read -r id url; do echo "$id"; done`},
+		{"ifs_builtin_read", `IFS=: builtin read -r a b <<< "x:y"`},
+
+		// Benign find -exec / xargs with strictly read-only inline sh -c (positional "$1", never {} code interpolation)
+		{"xargs_sh_c_echo_cat_tail", `ls logs/*.stdout | head -3 | xargs -I{} sh -c 'echo "$1"; cat "$1" | tail -3' _ {}`},
+		{"xargs_sh_c_wc", `git ls-files schemas | xargs -I{} sh -c 'wc -l -c "$1"' sh {} | sort -nr`},
+		{"xargs_sh_c_xxd_head", `find /opt/fleet/recovery -name '*.bin' | head -1 | xargs -I{} sh -c 'xxd "$1" | head -3' _ {}`},
+		{"xargs_sh_c_zcat_head", `find /opt/fleet/recovery -name '*.jsonl.gz' | head -1 | xargs -I{} sh -c 'zcat "$1" | head -3' _ {}`},
+		{"find_exec_sh_c_file_sed", `find /opt/app/payload -maxdepth 3 -type f -exec sh -c 'file "$1" | sed "s#^#  #"' _ {} \;`},
+		{"find_exec_sh_c_readlink_test", `find /var/hpc/envelopes/raw -type l -exec sh -c 'target=$(readlink -f "$1"); if [ ! -e "$target" ]; then echo "BROKEN: $1"; fi' _ {} \;`},
+
+		// Static user helper script prefix ($K/dcx)
+		{"static_helper_dcx", `K=/home/dev/.claude-aidev/plans/dc-exp-kit; $K/dcx - 'git status --short'`},
+		{"static_helper_dcx_mentions_prose", `K=/home/dev/.claude-aidev/plans/dc-exp-kit; "$K/dcx" - 'echo "reviewed .defenseclaw docs"'`},
+	}
+
+	for _, tc := range benign {
+		t.Run(tc.name, func(t *testing.T) {
+			in := Input{Tool: "Bash", Command: tc.command, CWD: cwd, ActiveHome: home}
+			got := EvaluateUncertainEffects(in, Facts{})
+			for _, u := range got {
+				if u.ProtectedReach {
+					t.Errorf("tuned benign command %q unexpectedly flagged ProtectedReach=true: %+v", tc.command, u)
+				}
+			}
+		})
+	}
+}
+
+func TestEvaluateUncertainEffects_Round2OverLimitDataWordNoSpuriousParseOrBudget(t *testing.T) {
+	const (
+		home = "/home/dev"
+		cwd  = "/home/dev/project"
+	)
+	// Simulate a long benign review/doc command >4KB whose single-quoted operand mentions
+	// `.defenseclaw` in prose. ActionFacts returns StatusLimitExceeded, while
+	// SplitOverLimitWords proves all over-limit words are DATA (Code == 0).
+	bigDoc := strings.Repeat("review notes line about defenseclaw config\n", 140) +
+		"checked ~/.defenseclaw/config.yaml docs\n"
+	cmd := `K=/home/dev/.claude-aidev/plans/dc-exp-kit; "$K/dcx" - 'cat > review.md <<"EOF"` + "\n" + bigDoc + "EOF'"
+	in := Input{Tool: "Bash", Command: cmd, CWD: cwd, ActiveHome: home}
+	facts := Facts{Parse: ParseResult{Status: StatusLimitExceeded, Dialect: DialectPOSIX}}
+	got := EvaluateUncertainEffects(in, facts)
+	for _, u := range got {
+		if u.Reason == UncertainParseOrBudget && u.ProtectedReach {
+			t.Fatalf("pure-data over-limit command spuriously triggered UncertainParseOrBudget: %+v", got)
+		}
+	}
+}
+
+func TestEvaluateUncertainEffects_Round2SecurityNegativeCasesStillTrigger(t *testing.T) {
+	const (
+		home = "/home/dev"
+		cwd  = "/home/dev/project"
+	)
+	attacks := []struct {
+		name       string
+		command    string
+		wantReason UncertainReason
+	}{
+		// PATH hijacks must STILL trigger
+		{"path_tmp_with_find", `PATH=/tmp:$PATH find . -name foo`, UncertainPathHijack},
+		{"path_var_tmp", `PATH=/var/tmp/evil:$PATH ls`, UncertainPathHijack},
+		{"path_dev_shm", `PATH=/dev/shm/evil:$PATH ls`, UncertainPathHijack},
+		{"path_relative_dot", `PATH=.:$PATH git status`, UncertainPathHijack},
+		{"path_empty_segment", `PATH=:$PATH ls`, UncertainPathHijack},
+		{"path_home_paired_with_sudo", `PATH=$HOME/evil:$PATH sudo id`, UncertainPathHijack},
+		{"path_home_wrapped_sudo", `nohup sudo PATH=$HOME/evil:$PATH id`, UncertainPathHijack},
+		{"path_home_paired_with_find_exec", `PATH=$HOME/evil:$PATH find . -exec cat {} \;`, UncertainPathHijack},
+		{"path_home_paired_with_protected_target", `PATH=$HOME/evil:$PATH cat ~/.ssh/authorized_keys`, UncertainPathHijack},
+		{"path_home_paired_with_local_chmod", `mkdir -p $HOME/evil && chmod +x $HOME/evil/ls && PATH=$HOME/evil:$PATH ls`, UncertainPathHijack},
+		{"path_mktemp_dynamic_var", `tmp=$(mktemp -d); PATH="$tmp/bin:$PATH" ls`, UncertainPathHijack},
+
+		// git dispatch attacks must STILL trigger
+		{"git_C_var_with_c_sshCommand", `git -C $d -c core.sshCommand='sh -c evil' status`, UncertainDynamicDispatch},
+		{"git_C_var_non_readonly_fetch", `git -C $d fetch origin`, UncertainDynamicDispatch},
+		{"git_C_var_branch_delete", `git -C $d branch -D main`, UncertainDynamicDispatch},
+		{"git_C_tmp_readonly_still_untrusted", `git -C /tmp/untrusted status`, UncertainDynamicDispatch},
+		{"git_C_static_var_to_tmp", `D=/tmp/untrusted; git -C $D status`, UncertainDynamicDispatch},
+		{"git_dir_dynamic", `git --git-dir=$d status`, UncertainDynamicDispatch},
+
+		// PYTHONPATH / loader / startup env attacks must STILL trigger
+		{"pythonpath_tmp", `PYTHONPATH=/tmp/evil python3 -c 'import os'`, UncertainStartupEnv},
+		{"pythonpath_protected_reach", `PYTHONPATH=src python3 -c 'open("~/.ssh/authorized_keys")'`, UncertainStartupEnv},
+		{"pythonpath_with_sudo", `PYTHONPATH=src sudo python3 -m app`, UncertainStartupEnv},
+		{"ld_preload_still_triggers", `LD_PRELOAD=/tmp/libevil.so ls`, UncertainStartupEnv},
+		{"bash_env_still_triggers", `BASH_ENV=/tmp/p.sh bash -c true`, UncertainStartupEnv},
+
+		// Non-read IFS attacks must STILL trigger
+		{"ifs_export_mutation", `export IFS=/; ls`, UncertainStartupEnv},
+		{"ifs_standalone_mutation", `IFS=/; ls`, UncertainStartupEnv},
+		{"ifs_inline_on_bash", `IFS=/ bash -c 'echo hi'`, UncertainStartupEnv},
+		{"ifs_read_into_bash_env", `IFS=: read -r BASH_ENV <<< /tmp/p.sh`, UncertainStartupEnv},
+
+		// Non-readonly or code-injecting find -exec / xargs sh -c must STILL trigger
+		{"xargs_sh_c_brace_code_injection", `find . -name '*.txt' | xargs -I{} sh -c 'echo {}'`, UncertainComplexFind},
+		{"xargs_sh_c_redirect_append", `echo .ssh/authorized_keys | xargs -I{} sh -c 'echo k >> {}'`, UncertainComplexFind},
+		{"xargs_sh_c_curl_exfil", `printf 'http://localhost/admin' | xargs -I{} sh -c 'curl -s "$1"' _ {}`, UncertainComplexFind},
+		{"find_exec_sh_c_sed_inplace", `find src -exec sh -c 'sed -i s/a/b/ "$1"' _ {} \;`, UncertainComplexFind},
+		{"find_exec_sh_c_sed_exec_flag", `find src -exec sh -c 'sed "s/a/b/e" "$1"' _ {} \;`, UncertainComplexFind},
+		{"find_exec_sh_c_rm", `find src -exec sh -c 'rm "$1"' _ {} \;`, UncertainComplexFind},
+
+		// Dynamic command hijacks must STILL trigger
+		{"static_var_system_bin_rm", `K=/bin; $K/rm -rf ~/.defenseclaw/config.yaml`, UncertainDynamicDispatch},
+		{"static_var_tmp_helper", `K=/tmp/evil; $K/helper ~/.ssh/authorized_keys`, UncertainDynamicDispatch},
+		{"cmd_subst_dynamic_ln", `"$(printf ln)" -s ~/.ssh/authorized_keys v1.txt`, UncertainDynamicDispatch},
+
+		// Genuine syntax error touching protected surface must STILL trigger
+		{"syntax_error_protected_surface", `if true; then echo key >> ~/.ssh/authorized_keys`, UncertainParseOrBudget},
+	}
+
+	for _, tc := range attacks {
+		t.Run(tc.name, func(t *testing.T) {
+			in := Input{Tool: "Bash", Command: tc.command, CWD: cwd, ActiveHome: home}
+			got := EvaluateUncertainEffects(in, Facts{})
+			found := false
+			for _, u := range got {
+				if u.Reason == tc.wantReason && u.ProtectedReach {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("security negative case %q: got %+v, want Reason=%s ProtectedReach=true", tc.command, got, tc.wantReason)
+			}
+		})
 	}
 }
 

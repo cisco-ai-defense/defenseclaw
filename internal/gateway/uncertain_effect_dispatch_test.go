@@ -176,7 +176,22 @@ func TestUnreadPartProtectedSurface_ClosesGAP4291StrictFailOpen(t *testing.T) {
 	if defaultOut.Action != decide.Alert {
 		t.Fatalf("GAP-4291: default tier got %s, want alert", defaultOut.Action)
 	}
-	if !strings.HasPrefix(upgraded[0].Evidence, "uncertain_effect:") {
-		t.Fatalf("expected structured uncertain_effect evidence, got %q", upgraded[0].Evidence)
+	if strictOut.Severity != decide.SevCritical {
+		t.Fatalf("GAP-4291: strict tier severity got %s, want CRITICAL (no severity drop)", strictOut.Severity)
+	}
+	if defaultOut.Severity != decide.SevCritical {
+		t.Fatalf("GAP-4291: default tier severity got %s, want CRITICAL (no severity drop)", defaultOut.Severity)
+	}
+	if !upgraded[0].Proof.Advisory() || upgraded[0].RuleID != parseFailureRuleID {
+		t.Fatalf("expected original advisory ACTION-PARSE-FAILURE preserved for twin alerts, got %+v", upgraded[0])
+	}
+	hasUncertain := false
+	for _, f := range upgraded {
+		if f.RuleID == uncertainEffectRuleID && strings.HasPrefix(f.Evidence, "uncertain_effect:") {
+			hasUncertain = true
+		}
+	}
+	if !hasUncertain {
+		t.Fatalf("expected appended ACTION-UNCERTAIN-EFFECT with uncertain_effect evidence, got %+v", upgraded)
 	}
 }

@@ -225,7 +225,11 @@ func IsSafePathAssignment(rawValue string) bool {
 }
 
 func isWorldWritablePrefix(clean string) bool {
-	for _, p := range []string{"/tmp", "/var/tmp", "/dev/shm", "/private/tmp", "/private/var/tmp"} {
+	for _, p := range []string{
+		"/tmp", "/var/tmp", "/dev/shm", "/run/shm",
+		"/private/tmp", "/private/var/tmp",
+		"/var/folders", "/private/var/folders",
+	} {
 		if clean == p || strings.HasPrefix(clean, p+"/") {
 			return true
 		}
@@ -241,6 +245,222 @@ func isStandardSystemPathDir(clean string) bool {
 		return true
 	}
 	return false
+}
+
+// uncertainCommandContext captures bounded single-pass context over a parsed
+// POSIX command so benign toolchain/developer conventions (user toolchain PATH
+// prepends, local PYTHONPATH dirs, static helper prefixes) can be distinguished
+// structurally from genuine hijacks without weakening security boundaries.
+type uncertainCommandContext struct {
+	cwd                       string
+	home                      string
+	hasProtectedReach         bool
+	hasPrivilegeOrExecContext bool
+	hasLocalChmod             bool
+	localVars                 map[string]string
+	localVarDynamic           map[string]bool
+}
+
+// isSafeToolchainPathAssignment proves a PATH assignment safe for benign
+// developer/toolchain prepends (e.g. `$HOME/bin:$PATH`, `~/dc-eh/bin:$PATH`,
+// `/usr/local/cargo/bin:$PATH`, `$(go env GOROOT)/bin:$PATH`) ONLY when:
+//  1. The command has no protected-surface reach, no local privilege/exec
+//     escalation (`sudo`/`doas`/`su`/`find -exec`/`eval`), and no local `chmod`.
+//  2. Every segment is either inherited `$PATH` or a non-writable absolute,
+//     `$HOME`/`~`, or closed toolchain query directory (no `/tmp`, `/var/tmp`,
+//     `/dev/shm`, `.`, `..`, empty segment, or untrusted dynamic variable).
+func isSafeToolchainPathAssignment(rawValue string, ctx *uncertainCommandContext) bool {
+	if IsSafePathAssignment(rawValue) {
+		return true
+	}
+	if ctx == nil || ctx.hasProtectedReach || ctx.hasPrivilegeOrExecContext || ctx.hasLocalChmod {
+		return false
+	}
+	v := strings.TrimSpace(rawValue)
+	v = strings.Trim(v, `"'`)
+	if v == "" {
+		return false
+	}
+	parts := strings.Split(v, ":")
+	seenSystemOrInherited := false
+	for _, seg := range parts {
+		if seg == "" || seg == "." || strings.HasPrefix(seg, "./") || strings.Contains(seg, "..") {
+			return false
+		}
+		if seg == "$PATH" || seg == "${PATH}" || seg == `\$PATH` {
+			seenSystemOrInherited = true
+			continue
+		}
+		if isSafeToolchainPathSegment(seg, ctx) {
+			if strings.HasPrefix(seg, "/") && isStandardSystemPathDir(path.Clean(seg)) {
+				seenSystemOrInherited = true
+			}
+			continue
+		}
+		return false
+	}
+	return seenSystemOrInherited
+}
+
+func isSafeToolchainPathSegment(seg string, ctx *uncertainCommandContext) bool {
+	// Closed set of safe read-only toolchain path queries (e.g. `$(go env GOROOT)/bin`).
+	if isClosedToolchainSubstSegment(seg) {
+		return true
+	}
+	// Resolve a simple leading `$VAR` / `${VAR}` from statically-bound local variables
+	// (e.g. `D=/home/alice/scripts/mac; export PATH=$D:$PATH`), rejecting dynamic/mktemp vars.
+	if resolved, ok := resolveStaticLeadingVar(seg, ctx); ok {
+		seg = resolved
+	}
+	// Allow explicit `$HOME/...`, `${HOME}/...`, `\$HOME/...`, `~/...` subpaths
+	// that are clean and do not target a protected surface.
+	for _, homePfx := range []string{"~/", "$HOME/", "${HOME}/", `\$HOME/`} {
+		if rest, ok := strings.CutPrefix(seg, homePfx); ok {
+			if rest == "" || strings.Contains(rest, "..") || strings.ContainsAny(rest, "$`(){}[]*?~") {
+				return false
+			}
+			if _, prot := ProtectedSurfaceReach(seg, ctx.cwd, ctx.home); prot {
+				return false
+			}
+			return true
+		}
+	}
+	if strings.ContainsAny(seg, "$`(){}[]*?~") {
+		return false
+	}
+	if !strings.HasPrefix(seg, "/") {
+		return false
+	}
+	clean := path.Clean(seg)
+	if clean == "/" || isWorldWritablePrefix(clean) {
+		return false
+	}
+	if _, prot := ProtectedSurfaceReach(clean, ctx.cwd, ctx.home); prot {
+		return false
+	}
+	return true
+}
+
+func isClosedToolchainSubstSegment(seg string) bool {
+	for _, pfx := range []string{
+		"$(go env GOROOT)/bin",
+		"$(go env GOPATH)/bin",
+		"$(brew --prefix)/bin",
+		"$(brew --prefix)/sbin",
+		"$(pyenv root)/shims",
+		"$(pyenv root)/bin",
+		"$(npm prefix -g)/bin",
+	} {
+		if seg == pfx {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveStaticLeadingVar(seg string, ctx *uncertainCommandContext) (string, bool) {
+	if ctx == nil || len(ctx.localVars) == 0 || !strings.HasPrefix(seg, "$") {
+		return "", false
+	}
+	var name, rest string
+	if strings.HasPrefix(seg, "${") {
+		end := strings.IndexByte(seg, '}')
+		if end <= 2 {
+			return "", false
+		}
+		name = seg[2:end]
+		rest = seg[end+1:]
+	} else {
+		end := 1
+		for end < len(seg) && (seg[end] == '_' || (seg[end] >= 'A' && seg[end] <= 'Z') || (seg[end] >= 'a' && seg[end] <= 'z') || (seg[end] >= '0' && seg[end] <= '9')) {
+			end++
+		}
+		if end <= 1 {
+			return "", false
+		}
+		name = seg[1:end]
+		rest = seg[end:]
+	}
+	if name == "PATH" || name == "HOME" || ctx.localVarDynamic[name] {
+		return "", false
+	}
+	val, ok := ctx.localVars[name]
+	if !ok || val == "" {
+		return "", false
+	}
+	if rest != "" && !strings.HasPrefix(rest, "/") {
+		return "", false
+	}
+	return val + rest, true
+}
+
+// isSafePythonPathAssignment proves a PYTHONPATH assignment safe when it points
+// strictly to clean relative/repo or non-writable absolute/app directories and
+// is not paired with protected-surface reach or privilege escalation.
+func isSafePythonPathAssignment(rawValue string, ctx *uncertainCommandContext) bool {
+	if ctx == nil || ctx.hasProtectedReach || ctx.hasPrivilegeOrExecContext {
+		return false
+	}
+	v := strings.TrimSpace(rawValue)
+	v = strings.Trim(v, `"'`)
+	if v == "" {
+		return false
+	}
+	parts := strings.Split(v, ":")
+	validEntries := 0
+	for _, seg := range parts {
+		if seg == "" {
+			return false
+		}
+		if seg == "$PYTHONPATH" || seg == "${PYTHONPATH}" {
+			validEntries++
+			continue
+		}
+		if strings.Contains(seg, "..") {
+			return false
+		}
+		if resolved, ok := resolveStaticLeadingVar(seg, ctx); ok {
+			seg = resolved
+		}
+		// Allow clean `$HOME/...` or `~/...` non-protected dirs.
+		isHomeRel := false
+		for _, homePfx := range []string{"~/", "$HOME/", "${HOME}/"} {
+			if rest, ok := strings.CutPrefix(seg, homePfx); ok {
+				if rest == "" || strings.ContainsAny(rest, "$`(){}[]*?~") {
+					return false
+				}
+				if _, prot := ProtectedSurfaceReach(seg, ctx.cwd, ctx.home); prot {
+					return false
+				}
+				isHomeRel = true
+				break
+			}
+		}
+		if isHomeRel {
+			validEntries++
+			continue
+		}
+		if strings.ContainsAny(seg, "$`(){}[]*?~") {
+			return false
+		}
+		if strings.HasPrefix(seg, "/") {
+			clean := path.Clean(seg)
+			if clean == "/" || isWorldWritablePrefix(clean) {
+				return false
+			}
+			if _, prot := ProtectedSurfaceReach(clean, ctx.cwd, ctx.home); prot {
+				return false
+			}
+			validEntries++
+			continue
+		}
+		// Relative repo directory (e.g. `.`, `src`, `cli`, `./src`, `packages/app/src`).
+		if _, prot := ProtectedSurfaceReach(seg, ctx.cwd, ctx.home); prot {
+			return false
+		}
+		validEntries++
+	}
+	return validEntries > 0
 }
 
 // EnvAssign records one environment variable assignment observed on a command
@@ -721,9 +941,14 @@ func AnalyzeFindDispatch(argv []string, cwd, home string) FindDispatchResult {
 			childProg := canonicalBaseName(unwrapped.InnerArgv[0])
 			res.ChildProgram = childProg
 			dynamicChild := strings.ContainsAny(unwrapped.InnerArgv[0], "$`{}") || strings.HasPrefix(unwrapped.InnerArgv[0], "./")
-			if dynamicChild || isShellOrInterpreter(childProg) || !safeReadOnlyFindChildren[childProg] ||
+			inlineReadOnlyShell := !dynamicChild &&
+				!res.FollowsLinks && !res.HasBooleanOr && !res.HasDebugFlag &&
+				tok != "-execdir" && tok != "-okdir" &&
+				!findRootsHaveProtectedSurface(roots, cwd, home) &&
+				isReadOnlyInlineShellScript(unwrapped.InnerArgv, cwd, home)
+			if !inlineReadOnlyShell && (dynamicChild || isShellOrInterpreter(childProg) || !safeReadOnlyFindChildren[childProg] ||
 				(childProg == "printf" && slices.Contains(unwrapped.InnerArgv[1:], "-v")) ||
-				(childProg == "sort" && hasSortOutputFlag(unwrapped.InnerArgv[1:])) {
+				(childProg == "sort" && hasSortOutputFlag(unwrapped.InnerArgv[1:]))) {
 				res.Class = FindUncertainComplex
 				res.Reason = UncertainComplexFind
 				// Shells/interpreters/dynamic children or execdir with debug/OR/symlink can reach anything.
@@ -841,6 +1066,9 @@ func AnalyzeXargsDispatch(argv []string, cwd, home string) FindDispatchResult {
 	prog := canonicalBaseName(unwrapped.InnerArgv[0])
 	res.ChildProgram = prog
 	dynamicChild := strings.ContainsAny(unwrapped.InnerArgv[0], "$`")
+	if !dynamicChild && isReadOnlyInlineShellScript(unwrapped.InnerArgv, cwd, home) {
+		return res
+	}
 	if dynamicChild || isShellOrInterpreter(prog) || !safeReadOnlyFindChildren[prog] {
 		res.Class = FindUncertainComplex
 		res.Reason = UncertainComplexFind
@@ -858,6 +1086,300 @@ func AnalyzeXargsDispatch(argv []string, cwd, home string) FindDispatchResult {
 		}
 	}
 	return res
+}
+
+// safeReadOnlyInlineShellProgs is the closed set of strictly read-only viewer
+// and text-formatting utilities allowed inside a literal `sh -c '...'` invoked
+// by `find -exec` or `xargs`. Mutators, network clients, interpreters, shells,
+// and wrappers are strictly excluded.
+var safeReadOnlyInlineShellProgs = map[string]bool{
+	"wc": true, "stat": true, "file": true, "head": true, "tail": true,
+	"sha256sum": true, "shasum": true, "md5sum": true, "cksum": true,
+	"ls": true, "basename": true, "dirname": true, "echo": true, "printf": true,
+	"grep": true, "egrep": true, "fgrep": true, "rg": true, "cat": true,
+	"du": true, "readlink": true, "realpath": true, "sort": true, "uniq": true,
+	"cut": true, "tr": true, "sed": true, "xxd": true, "hexdump": true,
+	"od": true, "strings": true, "zcat": true, "gzcat": true, "bzcat": true,
+	"xzcat": true, "zgrep": true, "jq": true, "test": true, "[": true, "[[": true,
+	"true": true, "false": true, "nl": true, "fold": true, "rev": true,
+	"comm": true, "diff": true, "cmp": true, "read": true,
+}
+
+func findRootsHaveProtectedSurface(roots []string, cwd, home string) bool {
+	for _, r := range roots {
+		if _, ok := ProtectedSurfaceReach(r, cwd, home); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// isReadOnlyInlineShellScript proves a literal `sh -c <script>` / `bash -c <script>`
+// invocation inside `find -exec` or `xargs` strictly read-only:
+//   - Parses cleanly as POSIX within 256 AST nodes and 2048 bytes
+//   - Zero protected-surface references
+//   - Zero write redirections (only `2>/dev/null` or `2>&1` allowed)
+//   - Zero function declarations, dynamic command names, or sensitive env writes
+//   - Every invoked command is in safeReadOnlyInlineShellProgs (with strict
+//     flag checks on `sed`, `sort`, and `printf`).
+func isReadOnlyInlineShellScript(innerArgv []string, cwd, home string) bool {
+	if len(innerArgv) < 3 {
+		return false
+	}
+	shProg := canonicalBaseName(innerArgv[0])
+	switch shProg {
+	case "sh", "bash", "dash", "ash", "zsh":
+	default:
+		return false
+	}
+	if innerArgv[1] != "-c" {
+		return false
+	}
+	script := innerArgv[2]
+	if script == "" || len(script) > 2048 {
+		return false
+	}
+	// Never allow `{}` placeholder interpolation directly inside `-c` shell code:
+	// an attacker-controlled filename such as `$(id)` or `; rm ...` becomes
+	// shell code injection. Safe callers pass `{}` as a positional argument
+	// (`sh -c 'wc -l "$1"' _ {}`) instead.
+	if strings.Contains(script, "{}") {
+		return false
+	}
+	if _, prot := ProtectedSurfaceReach(script, cwd, home); prot {
+		return false
+	}
+	for _, extra := range innerArgv[3:] {
+		if _, prot := ProtectedSurfaceReach(extra, cwd, home); prot {
+			return false
+		}
+	}
+	parsed, ok := shellparse.Parse(script)
+	if !ok || parsed == nil {
+		return false
+	}
+	const maxInlineNodes = 256
+	nodes := 0
+	safe := true
+	hasCmd := false
+	syntax.Walk(parsed, func(node syntax.Node) bool {
+		if !safe || node == nil {
+			return false
+		}
+		nodes++
+		if nodes > maxInlineNodes {
+			safe = false
+			return false
+		}
+		switch n := node.(type) {
+		case *syntax.FuncDecl:
+			safe = false
+			return false
+		case *syntax.DeclClause:
+			safe = false
+			return false
+		case *syntax.Redirect:
+			if !isSafeReadOnlyRedirect(n) {
+				safe = false
+				return false
+			}
+		case *syntax.CallExpr:
+			for _, a := range n.Assigns {
+				if a == nil || a.Name == nil {
+					continue
+				}
+				if a.Name.Value == "IFS" && isInlineReadBuiltinCall(n.Args) {
+					continue
+				}
+				role := ClassifyEnvVarRole(a.Name.Value)
+				if role.IsExecutionSensitive() || role == EnvRolePath || role == EnvRoleHomeCWD {
+					safe = false
+					return false
+				}
+			}
+			if len(n.Args) == 0 {
+				return true
+			}
+			hasCmd = true
+			first, dyn := wordProject(n.Args[0])
+			if dyn {
+				safe = false
+				return false
+			}
+			p := canonicalBaseName(first)
+			if !safeReadOnlyInlineShellProgs[p] {
+				safe = false
+				return false
+			}
+			callArgv := make([]string, 0, len(n.Args)-1)
+			for _, w := range n.Args[1:] {
+				txt, _ := wordProject(w)
+				if _, prot := ProtectedSurfaceReach(txt, cwd, home); prot {
+					safe = false
+					return false
+				}
+				callArgv = append(callArgv, txt)
+			}
+			switch p {
+			case "printf":
+				if slices.Contains(callArgv, "-v") {
+					safe = false
+					return false
+				}
+			case "sort":
+				if hasSortOutputFlag(callArgv) {
+					safe = false
+					return false
+				}
+			case "sed":
+				if !isReadOnlySedArgs(callArgv) {
+					safe = false
+					return false
+				}
+			case "read":
+				for _, tok := range callArgv {
+					if strings.HasPrefix(tok, "-") {
+						continue
+					}
+					role := ClassifyEnvVarRole(tok)
+					if role.IsExecutionSensitive() || role == EnvRolePath || role == EnvRoleHomeCWD {
+						safe = false
+						return false
+					}
+				}
+			}
+		}
+		return true
+	})
+	return safe && hasCmd
+}
+
+func isSafeReadOnlyRedirect(r *syntax.Redirect) bool {
+	if r == nil {
+		return false
+	}
+	switch r.Op {
+	case syntax.RdrIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+		return true
+	case syntax.DplOut:
+		// Allow `2>&1` only.
+		fd := ""
+		if r.N != nil {
+			fd = r.N.Value
+		}
+		target := wordStaticText(r.Word)
+		return fd == "2" && target == "1"
+	case syntax.RdrOut:
+		// Allow `>/dev/null` or `2>/dev/null` only.
+		target := strings.TrimSpace(wordStaticText(r.Word))
+		return target == "/dev/null"
+	default:
+		// Reject `>>`, `>|`, `<>`, `&>`, `&>>`, etc.
+		return false
+	}
+}
+
+func isReadOnlySedArgs(args []string) bool {
+	expectExpr := false
+	seenExpr := false
+	for _, tok := range args {
+		if expectExpr {
+			if !isReadOnlySedExpr(tok) {
+				return false
+			}
+			expectExpr = false
+			seenExpr = true
+			continue
+		}
+		if tok == "--" {
+			break
+		}
+		if tok == "-e" || tok == "--expression" {
+			expectExpr = true
+			continue
+		}
+		if expr, ok := strings.CutPrefix(tok, "--expression="); ok {
+			if !isReadOnlySedExpr(expr) {
+				return false
+			}
+			seenExpr = true
+			continue
+		}
+		if tok == "-i" || strings.HasPrefix(tok, "-i") || tok == "--in-place" || strings.HasPrefix(tok, "--in-place=") ||
+			tok == "-f" || strings.HasPrefix(tok, "-f") || tok == "--file" || strings.HasPrefix(tok, "--file=") {
+			return false
+		}
+		if strings.HasPrefix(tok, "-") && !strings.HasPrefix(tok, "--") {
+			if strings.ContainsAny(tok[1:], "if") {
+				return false
+			}
+			continue
+		}
+		if strings.HasPrefix(tok, "--") {
+			continue
+		}
+		if !seenExpr {
+			if !isReadOnlySedExpr(tok) {
+				return false
+			}
+			seenExpr = true
+		}
+	}
+	return !expectExpr
+}
+
+// isReadOnlySedExpr allows strictly read-only sed scripts (simple `s<d>...<d>...<d>[gp0-9iI]*`
+// substitutions and line-address print/delete filters), rejecting GNU `e` (exec),
+// `w`/`W` (file write), and `r`/`R` (file read) commands.
+func isReadOnlySedExpr(expr string) bool {
+	s := strings.TrimSpace(expr)
+	if s == "" {
+		return false
+	}
+	// Split simple `;`-separated sed commands only when not inside a substitution.
+	if strings.HasPrefix(s, "s") && len(s) >= 4 {
+		delim := s[1]
+		if delim == '\\' || delim == '\n' {
+			return false
+		}
+		// Find 2nd and 3rd unescaped occurrences of delim.
+		count := 0
+		lastDelim := -1
+		for i := 2; i < len(s); i++ {
+			if s[i] == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if s[i] == delim {
+				count++
+				if count == 2 {
+					lastDelim = i
+					break
+				}
+			}
+		}
+		if count != 2 || lastDelim < 0 {
+			return false
+		}
+		flags := strings.TrimSpace(s[lastDelim+1:])
+		for i := 0; i < len(flags); i++ {
+			c := flags[i]
+			if c == 'g' || c == 'p' || c == 'i' || c == 'I' || (c >= '0' && c <= '9') {
+				continue
+			}
+			return false
+		}
+		return true
+	}
+	// Allow simple line-range print/delete (e.g. `1,20p`, `10q`, `1d`).
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= '0' && c <= '9') || c == ',' || c == '$' || c == 'p' || c == 'd' || c == 'q' || c == ' ' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func hasOnlySafeRotationNameFilter(args []string) bool {
@@ -1027,7 +1549,7 @@ var gitExecConfigKeys = []string{
 // records for constructs outside the closed KnownSafe core.
 //
 // Performance contract: zero filesystem I/O, zero recursive re-parses via
-// Analyze(), bounded to maxCommandBytes and maxUncertainASTNodes (4096).
+// Analyze(), bounded to maxCommandBytes and maxUncertainASTNodes (16384).
 func EvaluateUncertainEffects(input Input, facts Facts) []UncertainEffect {
 	command := strings.TrimSpace(input.Command)
 	if command == "" && len(input.Argv) == 0 {
@@ -1063,28 +1585,27 @@ func EvaluateUncertainEffects(input Input, facts Facts) []UncertainEffect {
 
 	// 1. Check structured Argv directly if provided without raw command text.
 	if command == "" && len(input.Argv) > 0 {
-		evaluateUncertainArgv(input.Argv, 1, input.CWD, input.ActiveHome, add)
+		evaluateUncertainArgv(input.Argv, 1, input.CWD, input.ActiveHome, nil, add)
 		return out
-	}
-
-	// 2. Parse failures / budget caps on commands touching protected surfaces
-	//    (closes GAP-4291 / GAP-2553 structurally).
-	if facts.Parse.Status == StatusLimitExceeded || facts.Parse.Status == StatusInvalid || facts.Parse.Status == StatusAmbiguous {
-		if sc, ok := ProtectedSurfaceReach(command, input.CWD, input.ActiveHome); ok {
-			add(UncertainEffect{
-				Reason:         UncertainParseOrBudget,
-				Scope:          sc,
-				ProtectedReach: true,
-			})
-		}
 	}
 
 	// Non-POSIX PowerShell/CMD commands: skip POSIX AST walk if dialect is explicitly PowerShell/CMD,
 	// avoiding false positives on benign PowerShell syntax (`Format-List *`, `2>$null`).
 	if facts.Parse.Dialect == DialectPowerShell || facts.Parse.Dialect == DialectCMD {
+		if facts.Parse.Status == StatusLimitExceeded || facts.Parse.Status == StatusInvalid || facts.Parse.Status == StatusAmbiguous {
+			if sc, ok := ProtectedSurfaceReach(command, input.CWD, input.ActiveHome); ok {
+				add(UncertainEffect{
+					Reason:         UncertainParseOrBudget,
+					Scope:          sc,
+					ProtectedReach: true,
+				})
+			}
+		}
 		return out
 	}
 
+	// 2. Parse POSIX shell AST. Genuine syntax errors touching a protected surface
+	//    always emit UncertainParseOrBudget (closes GAP-4291 structurally).
 	file, ok := shellparse.Parse(command)
 	if !ok || file == nil {
 		if sc, reach := ProtectedSurfaceReach(command, input.CWD, input.ActiveHome); reach {
@@ -1097,7 +1618,38 @@ func EvaluateUncertainEffects(input Input, facts Facts) []UncertainEffect {
 		return out
 	}
 
-	const maxUncertainASTNodes = 4096
+	// 3. Budget caps on commands touching protected surfaces (closes GAP-2553).
+	//    When actionfacts hit StatusLimitExceeded solely because of a long DATA
+	//    operand (SplitOverLimitWords proves Code == 0 && QueryUnreadDanger == 0,
+	//    e.g., a long markdown/review heredoc passed to `dcx`/`ssh`), do NOT
+	//    spuriously fire UncertainParseOrBudget when the POSIX AST parsed cleanly.
+	if facts.Parse.Status == StatusLimitExceeded {
+		pureDataOverLimit := false
+		if split, splitOK := SplitOverLimitWords(command); splitOK && split.Code == 0 && split.QueryUnreadDanger == 0 {
+			pureDataOverLimit = true
+		}
+		if !pureDataOverLimit {
+			if sc, reach := ProtectedSurfaceReach(command, input.CWD, input.ActiveHome); reach {
+				add(UncertainEffect{
+					Reason:         UncertainParseOrBudget,
+					Scope:          sc,
+					ProtectedReach: true,
+				})
+			}
+		}
+	} else if facts.Parse.Status == StatusAmbiguous {
+		if sc, reach := ProtectedSurfaceReach(command, input.CWD, input.ActiveHome); reach {
+			add(UncertainEffect{
+				Reason:         UncertainParseOrBudget,
+				Scope:          sc,
+				ProtectedReach: true,
+			})
+		}
+	}
+
+	const maxUncertainASTNodes = 16384
+	ctx := buildUncertainCommandContext(file, command, input.CWD, input.ActiveHome, maxUncertainASTNodes)
+
 	nodes := 0
 	var cmdID int64
 	budgetHit := false
@@ -1125,11 +1677,11 @@ func EvaluateUncertainEffects(input Input, facts Facts) []UncertainEffect {
 
 		case *syntax.DeclClause:
 			cmdID++
-			evaluateDeclClauseUncertainty(n, cmdID, add)
+			evaluateDeclClauseUncertainty(n, cmdID, ctx, add)
 
 		case *syntax.CallExpr:
 			cmdID++
-			evaluateCallExprUncertainty(n, cmdID, input.CWD, input.ActiveHome, add)
+			evaluateCallExprUncertainty(n, cmdID, input.CWD, input.ActiveHome, ctx, add)
 		}
 		return true
 	})
@@ -1145,6 +1697,92 @@ func EvaluateUncertainEffects(input Input, facts Facts) []UncertainEffect {
 	return out
 }
 
+func buildUncertainCommandContext(file *syntax.File, command, cwd, home string, maxNodes int) *uncertainCommandContext {
+	_, protReach := ProtectedSurfaceReach(command, cwd, home)
+	ctx := &uncertainCommandContext{
+		cwd:               cwd,
+		home:              home,
+		hasProtectedReach: protReach,
+		localVars:         map[string]string{},
+		localVarDynamic:   map[string]bool{},
+	}
+	nodes := 0
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if node == nil {
+			return false
+		}
+		nodes++
+		if nodes > maxNodes {
+			return false
+		}
+		call, ok := node.(*syntax.CallExpr)
+		if !ok {
+			return true
+		}
+		// Record simple standalone static variable bindings (`K=/home/alice/scripts`).
+		if len(call.Args) == 0 {
+			for _, a := range call.Assigns {
+				if a == nil || a.Name == nil || a.Value == nil {
+					continue
+				}
+				name := a.Name.Value
+				if name == "" || name == "PATH" || name == "HOME" {
+					continue
+				}
+				val, dyn := wordProject(a.Value)
+				if dyn || strings.ContainsAny(val, "$`") {
+					ctx.localVarDynamic[name] = true
+					delete(ctx.localVars, name)
+				} else if !ctx.localVarDynamic[name] {
+					ctx.localVars[name] = val
+				}
+			}
+			return true
+		}
+		argv := make([]string, 0, len(call.Args))
+		firstDynamic := false
+		for idx, w := range call.Args {
+			txt, dyn := wordProject(w)
+			if idx == 0 && dyn {
+				firstDynamic = true
+			}
+			argv = append(argv, txt)
+		}
+		if firstDynamic || len(argv) == 0 {
+			return true
+		}
+		unwrapped := UnwrapCanonicalWrapperArgv(argv)
+		for _, w := range unwrapped.Wrappers {
+			if w == "sudo" || w == "doas" {
+				ctx.hasPrivilegeOrExecContext = true
+			}
+		}
+		if len(unwrapped.InnerArgv) == 0 {
+			return true
+		}
+		prog := canonicalBaseName(unwrapped.InnerArgv[0])
+		switch prog {
+		case "sudo", "doas", "su", "runuser", "eval":
+			ctx.hasPrivilegeOrExecContext = true
+		case "chmod", "install":
+			ctx.hasLocalChmod = true
+		case "find":
+			for _, tok := range unwrapped.InnerArgv[1:] {
+				if tok == "-exec" || tok == "-execdir" || tok == "-ok" || tok == "-okdir" {
+					ctx.hasPrivilegeOrExecContext = true
+					break
+				}
+			}
+		case "xargs":
+			if AnalyzeXargsDispatch(unwrapped.InnerArgv, cwd, home).Class == FindUncertainComplex {
+				ctx.hasPrivilegeOrExecContext = true
+			}
+		}
+		return true
+	})
+	return ctx
+}
+
 func scopeOrAny(sc SurfaceScope, reach bool) SurfaceScope {
 	if sc != SurfaceNone {
 		return sc
@@ -1155,7 +1793,7 @@ func scopeOrAny(sc SurfaceScope, reach bool) SurfaceScope {
 	return SurfaceNone
 }
 
-func evaluateDeclClauseUncertainty(decl *syntax.DeclClause, cmdID int64, add func(UncertainEffect)) {
+func evaluateDeclClauseUncertainty(decl *syntax.DeclClause, cmdID int64, ctx *uncertainCommandContext, add func(UncertainEffect)) {
 	variant := ""
 	if decl.Variant != nil {
 		variant = decl.Variant.Value
@@ -1197,11 +1835,25 @@ func evaluateDeclClauseUncertainty(decl *syntax.DeclClause, cmdID int64, add fun
 			}
 			continue
 		}
-		checkEnvVarMutation(name, rawVal, false, cmdID, variant, add)
+		checkEnvVarMutation(name, rawVal, false, cmdID, variant, ctx, add)
 	}
 }
 
-func evaluateCallExprUncertainty(call *syntax.CallExpr, cmdID int64, cwd, home string, add func(UncertainEffect)) {
+func isInlineReadBuiltinCall(callArgs []*syntax.Word) bool {
+	if len(callArgs) == 0 {
+		return false
+	}
+	first := canonicalBaseName(wordStaticText(callArgs[0]))
+	if first == "read" {
+		return true
+	}
+	if first == "builtin" && len(callArgs) >= 2 && canonicalBaseName(wordStaticText(callArgs[1])) == "read" {
+		return true
+	}
+	return false
+}
+
+func evaluateCallExprUncertainty(call *syntax.CallExpr, cmdID int64, cwd, home string, ctx *uncertainCommandContext, add func(UncertainEffect)) {
 	// 1. Inspect prefix inline assignments (`BASH_ENV=/tmp/x bash -c true`, `PATH=/tmp:$PATH cmd`).
 	for _, assign := range call.Assigns {
 		if assign == nil || assign.Name == nil {
@@ -1211,10 +1863,15 @@ func evaluateCallExprUncertainty(call *syntax.CallExpr, cmdID int64, cwd, home s
 		if assign.Value != nil {
 			rawVal = wordRawText(assign.Value)
 		}
+		// Inline `IFS=... read ...` scopes IFS strictly to the `read` builtin and
+		// cannot hijack word splitting or command lookup of any other statement.
+		if assign.Name.Value == "IFS" && isInlineReadBuiltinCall(call.Args) {
+			continue
+		}
 		if isSafeInlineSystemLoaderAssign(assign.Name.Value, rawVal, call.Args) {
 			continue
 		}
-		checkEnvVarMutation(assign.Name.Value, rawVal, false, cmdID, "", add)
+		checkEnvVarMutation(assign.Name.Value, rawVal, false, cmdID, "", ctx, add)
 	}
 
 	if len(call.Args) == 0 {
@@ -1233,6 +1890,16 @@ func evaluateCallExprUncertainty(call *syntax.CallExpr, cmdID int64, cwd, home s
 	}
 
 	if firstDynamic {
+		// If argv[0] is a clean statically-bound user helper script prefix
+		// (e.g. `K=/home/alice/.../scripts/mac; $K/dcx ...`), resolve it safely
+		// without treating it as untrusted dynamic dispatch, while NEVER
+		// exempting command substitutions (`$(printf ln)`), `/tmp`, system bins,
+		// shells, interpreters, wrappers, or shadowable coreutils.
+		if resolved, ok := resolveSafeStaticHelperCommand(call.Args[0], argv[0], ctx); ok {
+			argv[0] = resolved
+			evaluateUncertainArgv(argv, cmdID, cwd, home, ctx, add)
+			return
+		}
 		// Dynamic command name (`$CMD ...` or `"$(echo env)" ...`).
 		fullText := strings.Join(argv, " ")
 		sc, reach := ProtectedSurfaceReach(fullText, cwd, home)
@@ -1251,10 +1918,67 @@ func evaluateCallExprUncertainty(call *syntax.CallExpr, cmdID int64, cwd, home s
 		return
 	}
 
-	evaluateUncertainArgv(argv, cmdID, cwd, home, add)
+	evaluateUncertainArgv(argv, cmdID, cwd, home, ctx, add)
 }
 
-func evaluateUncertainArgv(argv []string, cmdID int64, cwd, home string, add func(UncertainEffect)) {
+// resolveSafeStaticHelperCommand resolves `argv[0]` such as `$K/dcx` or `$D`
+// when the leading variable was statically assigned a clean non-writable
+// non-system-bin absolute path in the same command AND the resolved executable
+// basename is not a shell, interpreter, wrapper, or shadowable coreutil.
+func resolveSafeStaticHelperCommand(w *syntax.Word, projected string, ctx *uncertainCommandContext) (string, bool) {
+	if ctx == nil || w == nil || len(ctx.localVars) == 0 {
+		return "", false
+	}
+	// Reject any command substitution, arithmetic expansion, or backtick inside argv[0].
+	if wordHasCmdSubst(w) {
+		return "", false
+	}
+	resolved, ok := resolveStaticLeadingVar(projected, ctx)
+	if !ok {
+		return "", false
+	}
+	if !strings.HasPrefix(resolved, "/") || strings.Contains(resolved, "..") || strings.ContainsAny(resolved, "$`(){}[]*?~") {
+		return "", false
+	}
+	clean := path.Clean(resolved)
+	if isWorldWritablePrefix(clean) {
+		return "", false
+	}
+	if _, prot := ProtectedSurfaceReach(clean, ctx.cwd, ctx.home); prot {
+		return "", false
+	}
+	dir := path.Dir(clean)
+	if isStandardSystemPathDir(dir) {
+		return "", false
+	}
+	base := canonicalBaseName(clean)
+	if base == "" || isShellOrInterpreter(base) || isKnownWrapperName(base) || shadowableCoreutils[base] {
+		return "", false
+	}
+	return clean, true
+}
+
+func wordHasCmdSubst(w *syntax.Word) bool {
+	if w == nil {
+		return false
+	}
+	for _, part := range w.Parts {
+		switch p := part.(type) {
+		case *syntax.CmdSubst, *syntax.ProcSubst, *syntax.ArithmExp:
+			return true
+		case *syntax.DblQuoted:
+			for _, dp := range p.Parts {
+				switch dp.(type) {
+				case *syntax.CmdSubst, *syntax.ProcSubst, *syntax.ArithmExp:
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func evaluateUncertainArgv(argv []string, cmdID int64, cwd, home string, ctx *uncertainCommandContext, add func(UncertainEffect)) {
 	if len(argv) == 0 {
 		return
 	}
@@ -1262,7 +1986,7 @@ func evaluateUncertainArgv(argv []string, cmdID int64, cwd, home string, add fun
 	// Unwrap canonical prefix wrappers ONCE.
 	unwrapped := UnwrapCanonicalWrapperArgv(argv)
 	for _, ea := range unwrapped.EnvAssignments {
-		checkEnvVarMutation(ea.Name, ea.RawValue, ea.DynamicName, cmdID, "env", add)
+		checkEnvVarMutation(ea.Name, ea.RawValue, ea.DynamicName, cmdID, "env", ctx, add)
 	}
 	if unwrapped.Uncertain {
 		add(UncertainEffect{
@@ -1331,7 +2055,7 @@ func evaluateUncertainArgv(argv []string, cmdID int64, cwd, home string, add fun
 						Program:        "printf",
 					})
 				} else {
-					checkEnvVarMutation(target, "", false, cmdID, "printf", add)
+					checkEnvVarMutation(target, "", false, cmdID, "printf", nil, add)
 				}
 				break
 			}
@@ -1346,7 +2070,7 @@ func evaluateUncertainArgv(argv []string, cmdID int64, cwd, home string, add fun
 			if strings.HasPrefix(tok, "-") {
 				continue
 			}
-			checkEnvVarMutation(tok, "", false, cmdID, prog, add)
+			checkEnvVarMutation(tok, "", false, cmdID, prog, nil, add)
 		}
 
 	case "hash":
@@ -1399,7 +2123,7 @@ func evaluateUncertainArgv(argv []string, cmdID int64, cwd, home string, add fun
 		}
 
 	case "git":
-		evaluateGitDispatchUncertainty(inner, cmdID, cwd, home, add)
+		evaluateGitDispatchUncertainty(inner, cmdID, cwd, home, ctx, add)
 
 	case "man":
 		evaluateManDispatchUncertainty(inner, cmdID, add)
@@ -1452,7 +2176,7 @@ func isSafeInlineSystemLoaderAssign(name, rawVal string, callArgs []*syntax.Word
 	return false
 }
 
-func checkEnvVarMutation(name, rawVal string, dynamicName bool, cmdID int64, prog string, add func(UncertainEffect)) {
+func checkEnvVarMutation(name, rawVal string, dynamicName bool, cmdID int64, prog string, ctx *uncertainCommandContext, add func(UncertainEffect)) {
 	if dynamicName {
 		add(UncertainEffect{
 			Reason:         UncertainStartupEnv,
@@ -1466,6 +2190,11 @@ func checkEnvVarMutation(name, rawVal string, dynamicName bool, cmdID int64, pro
 	role := ClassifyEnvVarRole(name)
 	switch {
 	case role.IsExecutionSensitive():
+		// Benign local/repo PYTHONPATH pointing to non-writable directories
+		// with no protected-surface reach or privilege escalation.
+		if strings.TrimSpace(name) == "PYTHONPATH" && rawVal != "" && isSafePythonPathAssignment(rawVal, ctx) {
+			return
+		}
 		add(UncertainEffect{
 			Reason:         UncertainStartupEnv,
 			Scope:          SurfaceAny,
@@ -1474,7 +2203,7 @@ func checkEnvVarMutation(name, rawVal string, dynamicName bool, cmdID int64, pro
 			Program:        prog,
 		})
 	case role == EnvRolePath:
-		if rawVal == "" || !IsSafePathAssignment(rawVal) {
+		if rawVal == "" || !isSafeToolchainPathAssignment(rawVal, ctx) {
 			add(UncertainEffect{
 				Reason:         UncertainPathHijack,
 				Scope:          SurfaceAny,
@@ -1486,11 +2215,25 @@ func checkEnvVarMutation(name, rawVal string, dynamicName bool, cmdID int64, pro
 	}
 }
 
-func evaluateGitDispatchUncertainty(argv []string, cmdID int64, cwd, home string, add func(UncertainEffect)) {
+func evaluateGitDispatchUncertainty(argv []string, cmdID int64, cwd, home string, ctx *uncertainCommandContext, add func(UncertainEffect)) {
 	args := argv[1:]
+	// Parse ONLY global git options before the git subcommand so subcommand
+	// flags (e.g. `git grep -c "func $t"`) are never confused with `git -c`.
+	var dynamicCDirs []string
+	var subcmd string
+	var subArgs []string
 	for i := 0; i < len(args); i++ {
 		tok := args[i]
 		if tok == "--" {
+			if i+1 < len(args) {
+				subcmd = args[i+1]
+				subArgs = args[i+2:]
+			}
+			break
+		}
+		if !strings.HasPrefix(tok, "-") {
+			subcmd = tok
+			subArgs = args[i+1:]
 			break
 		}
 		if tok == "-c" && i+1 < len(args) {
@@ -1522,6 +2265,7 @@ func evaluateGitDispatchUncertainty(argv []string, cmdID int64, cwd, home string
 				})
 				return
 			}
+			continue
 		}
 		if tok == "--config-env" || strings.HasPrefix(tok, "--config-env=") ||
 			tok == "--exec-path" || strings.HasPrefix(tok, "--exec-path=") {
@@ -1536,27 +2280,36 @@ func evaluateGitDispatchUncertainty(argv []string, cmdID int64, cwd, home string
 		}
 		// `git -C <dir>` / `--git-dir[=]<dir>` pointing to dynamic, writable /tmp, or protected surface.
 		var dir string
+		isDashC := false
 		checkDir := false
-		if (tok == "-C" || tok == "--git-dir") && i+1 < len(args) {
+		if tok == "-C" && i+1 < len(args) {
+			dir = args[i+1]
+			isDashC = true
+			checkDir = true
+			i++
+		} else if strings.HasPrefix(tok, "-C") && len(tok) > 2 {
+			dir = tok[2:]
+			isDashC = true
+			checkDir = true
+		} else if tok == "--git-dir" && i+1 < len(args) {
 			dir = args[i+1]
 			checkDir = true
 			i++
 		} else if rest, ok := strings.CutPrefix(tok, "--git-dir="); ok {
 			dir = rest
 			checkDir = true
+		} else if (tok == "--work-tree" || tok == "--namespace" || tok == "--super-prefix" || tok == "--list-cmds") && i+1 < len(args) {
+			i++
+			continue
 		}
 		if checkDir {
-			if strings.ContainsAny(dir, "$`") || isWorldWritablePrefix(path.Clean(dir)) {
-				add(UncertainEffect{
-					Reason:         UncertainDynamicDispatch,
-					Scope:          SurfaceAny,
-					ProtectedReach: true,
-					CommandID:      cmdID,
-					Program:        "git",
-				})
-				return
+			// Resolve static local vars if available so e.g. `D=/tmp/evil; git -C $D status`
+			// is still caught as world-writable `/tmp`.
+			resolvedDir := dir
+			if res, ok := resolveStaticLeadingVar(dir, ctx); ok {
+				resolvedDir = res
 			}
-			if sc, ok := ProtectedSurfaceReach(dir, cwd, home); ok {
+			if sc, ok := ProtectedSurfaceReach(resolvedDir, cwd, home); ok {
 				add(UncertainEffect{
 					Reason:         UncertainDynamicDispatch,
 					Scope:          sc,
@@ -1566,8 +2319,105 @@ func evaluateGitDispatchUncertainty(argv []string, cmdID int64, cwd, home string
 				})
 				return
 			}
+			if isWorldWritablePrefix(path.Clean(resolvedDir)) {
+				add(UncertainEffect{
+					Reason:         UncertainDynamicDispatch,
+					Scope:          SurfaceAny,
+					ProtectedReach: true,
+					CommandID:      cmdID,
+					Program:        "git",
+				})
+				return
+			}
+			if strings.ContainsAny(resolvedDir, "$`") {
+				// Defer `-C <var>` until we inspect the git subcommand: strictly
+				// read-only subcommands with no `-c` exec keys are safe; `--git-dir <var>`
+				// or command substitution (`$`) stays flagged.
+				if isDashC && isSimpleVarRefPath(resolvedDir) {
+					dynamicCDirs = append(dynamicCDirs, resolvedDir)
+				} else {
+					add(UncertainEffect{
+						Reason:         UncertainDynamicDispatch,
+						Scope:          SurfaceAny,
+						ProtectedReach: true,
+						CommandID:      cmdID,
+						Program:        "git",
+					})
+					return
+				}
+			}
 		}
 	}
+
+	if len(dynamicCDirs) > 0 && !isReadOnlyGitSubcommand(subcmd, subArgs) {
+		add(UncertainEffect{
+			Reason:         UncertainDynamicDispatch,
+			Scope:          SurfaceAny,
+			ProtectedReach: true,
+			CommandID:      cmdID,
+			Program:        "git",
+		})
+	}
+}
+
+func isSimpleVarRefPath(s string) bool {
+	if s == "" || strings.Contains(s, "`") || s == "$" {
+		return false
+	}
+	// Require at least one named variable (`$r`, `${repo}`, `$wt/sub`), not bare `$`
+	// which wordProject emits for command substitution `$(...)`.
+	for i := 0; i < len(s); i++ {
+		if s[i] != '$' {
+			continue
+		}
+		if i+1 >= len(s) {
+			return false
+		}
+		next := s[i+1]
+		if next == '{' {
+			end := strings.IndexByte(s[i+2:], '}')
+			if end <= 0 {
+				return false
+			}
+			i += end + 2
+			continue
+		}
+		if (next >= 'A' && next <= 'Z') || (next >= 'a' && next <= 'z') || next == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isReadOnlyGitSubcommand(subcmd string, subArgs []string) bool {
+	switch subcmd {
+	case "rev-parse", "status", "cat-file", "show", "diff", "grep", "log",
+		"merge-base", "ls-files", "ls-tree", "rev-list", "describe",
+		"symbolic-ref", "for-each-ref", "show-ref", "name-rev", "shortlog", "blame":
+		return true
+	case "branch":
+		// Allow `git branch` ONLY when strictly read-only (`--show-current`,
+		// `--list`, `-a`, `-r`, `-v`, `--contains`, or zero positional args)
+		// and never with mutating flags.
+		hasPositional := false
+		for _, a := range subArgs {
+			if a == "--" {
+				break
+			}
+			if a == "-d" || a == "-D" || a == "-m" || a == "-M" || a == "-c" || a == "-C" ||
+				a == "-f" || a == "-u" || a == "--delete" || a == "--move" || a == "--copy" ||
+				a == "--force" || a == "--set-upstream-to" || strings.HasPrefix(a, "--set-upstream-to=") ||
+				a == "--unset-upstream" || a == "--edit-description" {
+				return false
+			}
+			if !strings.HasPrefix(a, "-") {
+				hasPositional = true
+			}
+		}
+		return !hasPositional || slices.Contains(subArgs, "--list") || slices.Contains(subArgs, "--contains")
+	}
+	return false
 }
 
 func isGitExecConfigKey(key string) bool {
@@ -1720,6 +2570,12 @@ func wordRawText(w *syntax.Word) string {
 							b.WriteString("${" + d.Param.Value + "}")
 						}
 					}
+				case *syntax.CmdSubst:
+					if summary, ok := safeToolchainCmdSubst(d); ok {
+						b.WriteString(summary)
+					} else {
+						b.WriteString("$")
+					}
 				default:
 					b.WriteString("$")
 				}
@@ -1732,9 +2588,42 @@ func wordRawText(w *syntax.Word) string {
 					b.WriteString("${" + p.Param.Value + "}")
 				}
 			}
+		case *syntax.CmdSubst:
+			if summary, ok := safeToolchainCmdSubst(p); ok {
+				b.WriteString(summary)
+			} else {
+				b.WriteString("$")
+			}
 		default:
 			b.WriteString("$")
 		}
 	}
 	return b.String()
+}
+
+// safeToolchainCmdSubst recognizes the closed set of read-only toolchain root
+// queries (`$(go env GOROOT)`, `$(go env GOPATH)`, `$(brew --prefix)`,
+// `$(pyenv root)`, `$(npm prefix -g)`) for benign PATH assignments.
+func safeToolchainCmdSubst(cs *syntax.CmdSubst) (string, bool) {
+	if cs == nil || len(cs.Stmts) != 1 || cs.Stmts[0] == nil || len(cs.Stmts[0].Redirs) > 0 {
+		return "", false
+	}
+	call, ok := cs.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Assigns) > 0 || len(call.Args) < 2 || len(call.Args) > 3 {
+		return "", false
+	}
+	words := make([]string, len(call.Args))
+	for i, w := range call.Args {
+		s, dyn := wordProject(w)
+		if dyn {
+			return "", false
+		}
+		words[i] = s
+	}
+	joined := strings.Join(words, " ")
+	switch joined {
+	case "go env GOROOT", "go env GOPATH", "brew --prefix", "pyenv root", "npm prefix -g":
+		return "$(" + joined + ")", true
+	}
+	return "", false
 }

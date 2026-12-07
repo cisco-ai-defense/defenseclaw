@@ -109,25 +109,39 @@ func unreadPartTargetsProtectedSurface(request trustedActionRequest, unread stri
 	return reach
 }
 
-// unreadPartProtectedUncertain upgrades an unread-part parse-failure finding
-// that reaches a protected surface so default/permissive alert while
-// strict/managed-strict block (GAP-4291).
+// unreadPartProtectedUncertain preserves the existing advisory CRITICAL
+// ACTION-PARSE-FAILURE finding (so verdict severity never drops and twin-alert
+// forwarding on PowerShell/POSIX routes keeps it) while appending an
+// ACTION-UNCERTAIN-EFFECT finding so strict/managed-strict fail closed
+// (GAP-4291).
 func unreadPartProtectedUncertain(findings []RuleFinding, enforcementCapable bool) []RuleFinding {
 	if !enforcementCapable {
 		return findings
 	}
-	for index := range findings {
-		findings[index].Severity = "MEDIUM"
-		if findings[index].Evidence == "" {
-			findings[index].Evidence = "uncertain_effect:" + string(actionfacts.UncertainParseOrBudget)
+	evidence := "uncertain_effect:" + string(actionfacts.UncertainParseOrBudget)
+	for _, f := range findings {
+		if f.RuleID == uncertainEffectRuleID && f.Evidence == evidence {
+			return findings
 		}
-		findings[index].Proof = decide.Proof{
+	}
+	uncertain := RuleFinding{
+		RuleID:     uncertainEffectRuleID,
+		Title:      uncertainEffectTitle(actionfacts.UncertainParseOrBudget),
+		Severity:   "MEDIUM",
+		Confidence: 1,
+		Evidence:   evidence,
+		Tags: []string{
+			"uncertain_effect",
+			"reason:" + string(actionfacts.UncertainParseOrBudget),
+			"scope:" + string(actionfacts.SurfaceState),
+		},
+		Proof: decide.Proof{
 			Kind:   decide.KindWrite,
 			Target: decide.TargetState,
 			Source: "gateway:parse_failure_protected_reach",
-		}.UncertainEffect()
-	}
-	return findings
+		}.UncertainEffect(),
+	}.withTrustedActionProof(newEvaluationFailureFindingProof(uncertainEffectRuleID))
+	return append(findings, uncertain)
 }
 
 func uncertainScopeTarget(scope actionfacts.SurfaceScope) decide.TargetClass {
