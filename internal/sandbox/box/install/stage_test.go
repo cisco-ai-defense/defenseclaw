@@ -28,8 +28,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 type member struct {
@@ -85,7 +88,10 @@ func TestExtractPinnedAcceptsOnlyExpectedRegularBinaries(t *testing.T) {
 	if err != nil || string(b) != "pinned" {
 		t.Fatalf("extracted binary = %q, %v", b, err)
 	}
-	if info, err := os.Stat(filepath.Join(dir, "box")); err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o700 {
+	// Windows file modes carry no owner execute bit, so there only the type
+	// is checked; the 0700 owner-only mode is a Unix property.
+	if info, err := os.Stat(filepath.Join(dir, "box")); err != nil || !info.Mode().IsRegular() ||
+		(runtime.GOOS != "windows" && info.Mode().Perm() != 0o700) {
 		t.Fatalf("binary mode = %v, %v", info, err)
 	}
 }
@@ -129,10 +135,10 @@ func (s staticTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func TestStageRejectsUnpinnedTarballBeforePublishing(t *testing.T) {
-	data := t.TempDir()
-	if err := os.Chmod(data, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	// Owner-private on every platform, also under an elevated Windows token
+	// that would give a new folder to the Administrators group.
+	data := testenv.PrivateTempDir(t)
+	testenv.PrivateSubdir(t, data, "sandbox")
 	_, err := Stage(context.Background(), data, "linux", "amd64", staticTransport{body: []byte("changed")})
 	if err == nil || err.Error() != "the Strands Box tarball SHA-256 pin failed" {
 		t.Fatalf("stage = %v, want the exact archive refusal", err)

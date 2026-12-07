@@ -20,8 +20,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 func TestSandboxBoxConfigVersionShape(t *testing.T) {
@@ -29,7 +32,11 @@ func TestSandboxBoxConfigVersionShape(t *testing.T) {
 	if err := os.Chmod(dataDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	box := "sandbox:\n  backend: box\n  box:\n    binary: /opt/box/bin/box\n    data_dir: " + dataDir + "\n    decision_log:\n      allows: true\n"
+	binary := "/opt/box/bin/box"
+	if runtime.GOOS == "windows" {
+		binary = `C:\opt\box\bin\box`
+	}
+	box := "sandbox:\n  backend: box\n  box:\n    binary: " + binary + "\n    data_dir: " + dataDir + "\n    decision_log:\n      allows: true\n"
 	v10 := []byte("config_version: 10\n" + box)
 	if err := ValidateV8SchemaBytes("config.yaml", v10); err != nil {
 		t.Fatalf("v10 Box schema: %v", err)
@@ -38,7 +45,7 @@ func TestSandboxBoxConfigVersionShape(t *testing.T) {
 	if err != nil {
 		t.Fatalf("v10 Box load: %v", err)
 	}
-	if cfg.Sandbox.Backend != "box" || cfg.Sandbox.Box.Binary != "/opt/box/bin/box" ||
+	if cfg.Sandbox.Backend != "box" || cfg.Sandbox.Box.Binary != binary ||
 		cfg.Sandbox.Box.DataDir != dataDir || !cfg.Sandbox.Box.DecisionLog.Allows {
 		t.Fatalf("v10 Box config was not decoded: %+v", cfg.Sandbox.Box)
 	}
@@ -71,10 +78,9 @@ func TestSandboxBoxDataDirRequiresPrivateSeparateDirectory(t *testing.T) {
 	if err := os.Mkdir(dataRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	valid := filepath.Join(root, "box-state")
-	if err := os.Mkdir(valid, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	// A private directory owned by the test user even under an elevated
+	// Windows token, beside the deliberately public one below.
+	valid := testenv.PrivateDir(t, filepath.Join(root, "box-state"))
 	check := func(path string) error {
 		cfg := DefaultConfig()
 		cfg.DataDir = dataRoot

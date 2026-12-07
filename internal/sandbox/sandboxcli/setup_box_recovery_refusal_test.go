@@ -20,23 +20,13 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 func TestBoxSetupRecoveryRefusalHasFix(t *testing.T) {
-	root := t.TempDir()
-	if err := safefile.ProtectDirectory(root); err != nil {
-		t.Fatal(err)
-	}
-	dataDir := filepath.Join(root, "data")
-	sandboxDir := filepath.Join(dataDir, "sandbox")
-	if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{dataDir, sandboxDir} {
-		if err := safefile.ProtectDirectory(path); err != nil {
-			t.Fatal(err)
-		}
-	}
+	root := testenv.PrivateTempDir(t)
+	dataDir := testenv.PrivateSubdir(t, root, "data")
+	sandboxDir := testenv.PrivateSubdir(t, dataDir, "sandbox")
 	configPath := filepath.Join(root, "config.yaml")
 	if err := os.WriteFile(configPath, []byte("config_version: 9\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -70,20 +60,9 @@ func TestBoxDiscardRecoveryRequiresBoxBackend(t *testing.T) {
 }
 
 func TestBoxRunRestoresInterruptedSetupBeforePlatform(t *testing.T) {
-	root := t.TempDir()
-	if err := safefile.ProtectDirectory(root); err != nil {
-		t.Fatal(err)
-	}
-	dataDir := filepath.Join(root, "data")
-	sandboxDir := filepath.Join(dataDir, "sandbox")
-	if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{dataDir, sandboxDir} {
-		if err := safefile.ProtectDirectory(path); err != nil {
-			t.Fatal(err)
-		}
-	}
+	root := testenv.PrivateTempDir(t)
+	dataDir := testenv.PrivateSubdir(t, root, "data")
+	sandboxDir := testenv.PrivateSubdir(t, dataDir, "sandbox")
 	configPath := filepath.Join(root, "config.yaml")
 	prior := []byte("config_version: 9\nopenshell:\n  enabled: false\n")
 	if err := os.WriteFile(configPath, prior, 0o600); err != nil {
@@ -149,20 +128,9 @@ func TestBoxRunRestoresInterruptedSetupBeforePlatform(t *testing.T) {
 }
 
 func TestBoxRunRefusesBadRecoveryBeforePlatform(t *testing.T) {
-	root := t.TempDir()
-	if err := safefile.ProtectDirectory(root); err != nil {
-		t.Fatal(err)
-	}
-	dataDir := filepath.Join(root, "data")
-	sandboxDir := filepath.Join(dataDir, "sandbox")
-	if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{dataDir, sandboxDir} {
-		if err := safefile.ProtectDirectory(path); err != nil {
-			t.Fatal(err)
-		}
-	}
+	root := testenv.PrivateTempDir(t)
+	dataDir := testenv.PrivateSubdir(t, root, "data")
+	sandboxDir := testenv.PrivateSubdir(t, dataDir, "sandbox")
 	configPath := filepath.Join(root, "config.yaml")
 	if err := os.WriteFile(configPath, []byte("config_version: 9\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -197,20 +165,9 @@ func boxDiscardRecoveryFixture(t *testing.T) (*App, string, string, string) {
 	onManagedHost = func() bool { return false }
 	t.Cleanup(func() { onManagedHost = previousManagedHost })
 
-	root := t.TempDir()
-	if err := safefile.ProtectDirectory(root); err != nil {
-		t.Fatal(err)
-	}
-	dataDir := filepath.Join(root, "data")
-	sandboxDir := filepath.Join(dataDir, "sandbox")
-	if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{dataDir, sandboxDir} {
-		if err := safefile.ProtectDirectory(path); err != nil {
-			t.Fatal(err)
-		}
-	}
+	root := testenv.PrivateTempDir(t)
+	dataDir := testenv.PrivateSubdir(t, root, "data")
+	sandboxDir := testenv.PrivateSubdir(t, dataDir, "sandbox")
 	configPath := filepath.Join(root, "config.yaml")
 	const later = "config_version: 9\nopenshell:\n  enabled: false\n"
 	if err := os.WriteFile(configPath, []byte(later), 0o600); err != nil {

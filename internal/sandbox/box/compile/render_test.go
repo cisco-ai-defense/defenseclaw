@@ -20,6 +20,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -56,6 +57,9 @@ func renderFixture(t *testing.T) LaunchPlan {
 }
 
 func TestRenderBoxIsPrivateAndDoesNotCopyAmbientEnvironment(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Strands Box launches only on Linux: Render requires an executable launch command, and Windows file modes have no execute bit")
+	}
 	t.Setenv("DEFENSECLAW_GATEWAY_TOKEN", "canary")
 	plan := renderFixture(t)
 	eff := resolvedNetwork(t, "balanced", "codex")

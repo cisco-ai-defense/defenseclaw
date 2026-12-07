@@ -31,34 +31,21 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/config/internal/cfgtxn"
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 const sourceV9 = "config_version: 9\nopenshell:\n  enabled: false\n  pack: balanced\n"
 
 func setupInput(t *testing.T, prior bool) Input {
 	t.Helper()
-	root := t.TempDir()
-	if err := safefile.ProtectDirectory(root); err != nil {
-		t.Fatal(err)
-	}
+	root := testenv.PrivateTempDir(t)
 	configPath := filepath.Join(root, "config.yaml")
-	dataDir := filepath.Join(root, "data")
-	sandboxDir := filepath.Join(dataDir, "sandbox")
-	if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{dataDir, sandboxDir} {
-		if err := safefile.ProtectDirectory(path); err != nil {
-			t.Fatal(err)
-		}
-	}
+	dataDir := testenv.PrivateSubdir(t, root, "data")
+	sandboxDir := testenv.PrivateSubdir(t, dataDir, "sandbox")
 	if err := os.WriteFile(configPath, []byte(sourceV9), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	stage := filepath.Join(sandboxDir, ".box-stage-test")
-	if err := os.Mkdir(stage, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	stage := testenv.PrivateSubdir(t, sandboxDir, ".box-stage-test")
 	if err := os.WriteFile(filepath.Join(stage, "box"), []byte("new pinned Box"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -72,10 +59,7 @@ func setupInput(t *testing.T, prior bool) Input {
 				t.Fatal(err)
 			}
 		}
-		binaryDir := filepath.Join(sandboxDir, "box-bin")
-		if err := os.Mkdir(binaryDir, 0o700); err != nil {
-			t.Fatal(err)
-		}
+		binaryDir := testenv.PrivateSubdir(t, sandboxDir, "box-bin")
 		if err := os.WriteFile(filepath.Join(binaryDir, "box"), []byte("old pinned Box"), 0o700); err != nil {
 			t.Fatal(err)
 		}

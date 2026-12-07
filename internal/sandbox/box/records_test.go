@@ -11,19 +11,15 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 func testRecordStore(t *testing.T) recordStore {
 	t.Helper()
-	data := filepath.Join(t.TempDir(), "data")
-	for _, dir := range []string{data, filepath.Join(data, "sandbox")} {
-		if err := os.Mkdir(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := safefile.ProtectDirectory(dir); err != nil {
-			t.Fatal(err)
-		}
-	}
+	// Owner-private fixture directories: an elevated Windows token would
+	// otherwise give new folders to the Administrators group.
+	data := testenv.PrivateSubdir(t, testenv.PrivateTempDir(t), "data")
+	testenv.PrivateSubdir(t, data, "sandbox")
 	return newRecordStore(data)
 }
 
