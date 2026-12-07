@@ -38,6 +38,12 @@ func TestBoxArchivePublicationOtherErrorsNameBothPaths(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), partial) || !strings.Contains(err.Error(), archive) {
 				t.Fatalf("publish error does not identify partial %q and archive %q: %v", partial, archive, err)
 			}
+			// The OS rename error can happen to contain both paths without
+			// explaining which is the partial journal and which is the archive.
+			wantContext := "publish partial journal " + partial + " as archive " + archive
+			if !strings.Contains(err.Error(), wantContext) {
+				t.Fatalf("publish error lacks source/destination context %q: %v", wantContext, err)
+			}
 			if tc.existing {
 				if !errors.Is(err, fs.ErrExist) {
 					t.Fatalf("existing archive error = %v, want fs.ErrExist", err)
