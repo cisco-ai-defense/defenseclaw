@@ -131,7 +131,7 @@ export const RULES: Rule[] = [
     allow: ['enterprise/secure-client.mdx'],
     okLine: /^Cisco Secure Client deployments: see \[Secure Client\]\(\/docs\/enterprise\/secure-client\/?\)\.$/,
     okLineByPage: {
-      'connectors/hermes.mdx': /^(?:- Outside Secure Client, per-user and standalone managed hooks never give that answer\. A gateway outage or hook failure does not refuse a prompt\.|- A Secure Client hook that fails closed can refuse the prompt\. Tool-call rules still block before execution\.)$/,
+      'connectors/hermes.mdx': /^(?:- Outside Secure Client, per-user and standalone managed hooks never give that answer\. A matching prompt reaches the model; a gateway outage or hook failure does not refuse it\.|- A Secure Client hook that fails closed can refuse the prompt\.)$/,
     },
   },
   {
