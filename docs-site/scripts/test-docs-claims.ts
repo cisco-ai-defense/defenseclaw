@@ -1916,6 +1916,7 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-0714", page: "enterprise/sandboxes/index.mdx", has: ["read and write access to `/dev/kvm` (the `kvm` group, a user ACL entry or an open mode)"] },
   { gap: "GAP-1693", page: "reference/sandbox-cli.mdx", has: ["can reach your account's request limit"] },
   { gap: "GAP-1552", page: "enterprise/sandboxes/what-users-see.mdx", has: ["a run first waits up to 10 seconds for your sandbox policy"] },
+  { gap: "GAP-0701", page: "sandboxes/guide.mdx", has: ["offers the next free port and writes it as `sandbox.ingress_port` or `sandbox.openshell.egress_port`"] },
   { gap: "GAP-0701", page: "sandboxes/troubleshooting.mdx", has: ["offers the next free port and writes it as `openshell.ingress_port` or `openshell.egress_port`"] },
   { gap: "GAP-0831", page: "known-limits.mdx", section: "Upgrade and policy limits", has: ["adds none back (approvals included)", "withdrawing those rules does not contain the guest's old OpenShell network broker, which passes a connection it cannot inspect straight to the host (NVIDIA/OpenShell#4494), so treat the guest's network as open until it restarts", "Restart it once DefenseClaw has withdrawn its rules: save the work you need, then run `defenseclaw sandbox stop NAME` and `defenseclaw sandbox start NAME`"], lacks: ["it cannot cut that guest off below OpenShell's own network broker"] },
   { gap: "GAP-0831", page: "sandboxes/troubleshooting.mdx", section: "A guest from OpenShell 0.1.3 or older keeps its network after its rules are withdrawn", has: ["passes a connection it cannot inspect straight to the host", "This is an OpenShell 0.1.3 limit (NVIDIA/OpenShell#4494)", "Restart the sandbox after DefenseClaw has withdrawn its rules"] },
@@ -3089,5 +3090,14 @@ describe('Hermes prompt refusal scope and contract version', () => {
     const contract = source('cli/defenseclaw/inventory/hook_contracts.json');
     assert.match(contract, /v0\.23\.5 \(commit a428f5344f777ccafe389c79d5b09384abef1437\)/);
     assert.match(contract, /except a Secure Client render: it keeps its existing output, which blocks every event when it fails closed/);
+  });
+});
+
+describe('Sandbox guide port key claim', () => {
+  it('keeps the guide claim for the sandbox ingress and OpenShell egress keys', () => {
+    const claim = 'offers the next free port and writes it as `sandbox.ingress_port` or `sandbox.openshell.egress_port`';
+    const guideRow = r105Rows.find((row) => row.gap === 'GAP-0701' && row.page === 'sandboxes/guide.mdx');
+    assert.deepEqual(guideRow?.has, [claim]);
+    assert.ok(page('sandboxes/guide.mdx').includes(claim));
   });
 });
