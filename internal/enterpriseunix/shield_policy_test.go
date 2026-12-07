@@ -64,7 +64,14 @@ func (f *shieldTestFiles) MountRoot(file string) (bool, error) { return f.mounts
 
 func newShieldTestHost(t *testing.T, block string) *shieldTestHost {
 	t.Helper()
-	h := &shieldTestHost{testHost: newTestHost(t, "linux"), home: t.TempDir()}
+	// The plan reads homes by their real path: on macOS t.TempDir() is
+	// below /var, a link to /private/var, so a fake keyed by the link
+	// spelling would never be asked.
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &shieldTestHost{testHost: newTestHost(t, "linux"), home: home}
 	requireOK(t, h.run(Options{Action: ActionInstall, PayloadDir: h.payload("1.0.0"), ConfigFile: kernelTestConfig(t, h.testHost, block, true)}))
 	writeHostFile(t, h.testHost, h.env.Layout.ManifestPath, "targets:\n  - user: dcr-std1\n    connector: claudecode\n")
 	h.installs = []kernelpolicy.Install{{UID: 1001, Connector: "claudecode", Native: []string{filepath.Join(h.home, ".local/bin/claude")}}}
