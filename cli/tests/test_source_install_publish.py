@@ -21,9 +21,15 @@ ROOT = Path(__file__).resolve().parents[2]
 PUBLISHER = ROOT / "scripts/source-install-publish.py"
 
 
+# install.sh runs the publisher with python3. Windows has no python3 of its
+# own (a PATH may hold only the Store alias, which exits 9009), so there the
+# interpreter running the tests runs it.
+_PUBLISHER_PYTHON = sys.executable if os.name == "nt" else "python3"
+
+
 def _run(*arguments: object) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["python3", str(PUBLISHER), *(str(argument) for argument in arguments)],
+        [_PUBLISHER_PYTHON, str(PUBLISHER), *(str(argument) for argument in arguments)],
         cwd=ROOT,
         text=True,
         capture_output=True,
