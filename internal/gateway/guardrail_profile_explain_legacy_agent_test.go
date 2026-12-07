@@ -25,23 +25,33 @@ import (
 func settleProfileGroupPass(t *testing.T, set *guardrailProfileSet) {
 	t.Helper()
 	t.Cleanup(func() {
-		deadline := time.Now().Add(30 * time.Second)
-		for {
-			set.groupCheck.mu.Lock()
-			running := set.groupCheck.running
-			set.groupCheck.mu.Unlock()
-			if running == nil {
-				return
-			}
-			select {
-			case <-running:
-				return
-			case <-time.After(time.Until(deadline)):
-				t.Error("profile group pass still running after 30s")
-				return
-			}
+		if !waitProfileGroupPass(set, 30*time.Second) {
+			t.Error("profile group pass still running after 30s")
 		}
 	})
+}
+
+// waitProfileGroupPass reports whether the detached group pass of set (if
+// any) finished within limit.
+func waitProfileGroupPass(set *guardrailProfileSet, limit time.Duration) bool {
+	if set == nil {
+		return true
+	}
+	deadline := time.After(limit)
+	for {
+		set.groupCheck.mu.Lock()
+		running := set.groupCheck.running
+		set.groupCheck.mu.Unlock()
+		if running == nil {
+			return true
+		}
+		select {
+		case <-running:
+			return true
+		case <-deadline:
+			return false
+		}
+	}
 }
 
 // GAP-0019: profile-explain of an account's 1.0.3 agent identity decides

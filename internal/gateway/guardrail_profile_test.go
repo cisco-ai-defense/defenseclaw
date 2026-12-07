@@ -403,6 +403,11 @@ func stubProfileSources(t *testing.T) {
 	profileAgentSource = func(context.Context) (string, bool) { return "", false }
 	processOwnerProfileSubject = func() (profileSubject, bool) { return profileSubject{}, false }
 	t.Cleanup(func() {
+		// A detached group pass of the live set reads package seams; let it end
+		// before they are restored or replaced by the next test (GAP-4216).
+		if !waitProfileGroupPass(liveGuardrailProfiles.Load(), 30*time.Second) {
+			t.Error("profile group pass still running after 30s")
+		}
 		profileSubjectSource, profileAgentSource, processOwnerProfileSubject = prevSubject, prevAgent, prevOwner
 		liveGuardrailProfiles.Store(nil)
 	})
