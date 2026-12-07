@@ -23,13 +23,10 @@ func waitForBoxIngressContainment(t *testing.T, r *Runtime, done <-chan error, l
 	deadline := time.NewTimer(limit)
 	defer deadline.Stop()
 	for {
-		r.secretMu.Lock()
-		disabled := r.disabled
-		r.secretMu.Unlock()
 		r.mu.Lock()
 		lost := r.ingressLost
 		r.mu.Unlock()
-		if disabled && lost {
+		if lost {
 			if got := r.Holds("unrelated"); got != backend.NotHeld {
 				t.Fatalf("Box ingress loss hid an unrelated backend name: hold=%v", got)
 			}

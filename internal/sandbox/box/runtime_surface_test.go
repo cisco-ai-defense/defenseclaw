@@ -7,8 +7,10 @@ package box
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -291,6 +293,87 @@ func TestRouterBoxIngressLossKeepsOpenShellRunning(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("shared runtime did not stop after shutdown")
+	}
+}
+
+func TestRouterBoxIngressLossStopFailureRecoversWithoutCancelingOpenShell(t *testing.T) {
+	store := testRecordStore(t)
+	var ingress atomic.Bool
+	ingress.Store(true)
+	firstStop := make(chan struct{}, 1)
+	var stops atomic.Int32
+	boxRuntime, err := New(Options{DataDir: store.dataDir, IngressReady: ingress.Load,
+		scopeStopper: func(context.Context, string, string, string) error {
+			if stops.Add(1) == 1 {
+				firstStop <- struct{}{}
+				return errors.New("fixture Box scope stop failed")
+			}
+			return nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := testRecord("held", "bx-000000000100")
+	live.Phase = "ready"
+	live.StartedAt = time.Now().UTC()
+	live.ScopeNonce = "0123456789abcdef0123456789abcdef"
+	live.ScopeInvocation = "abcdef0123456789abcdef0123456789"
+	if err := store.save(live); err != nil {
+		t.Fatal(err)
+	}
+	boxRuntime.mu.Lock()
+	boxRuntime.records[live.Name] = live
+	boxRuntime.mu.Unlock()
+	otherStore := testRecordStore(t)
+	other, err := New(Options{DataDir: otherStore.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err := backend.NewRouter("openshell", feed.New(16, nil),
+		&independentOpenShellBackend{other}, boxRuntime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- router.Run(ctx) }()
+	if !boxRuntime.ingressLive() {
+		t.Fatal("fixture listener was not live")
+	}
+	ingress.Store(false)
+	select {
+	case <-firstStop:
+	case <-time.After(2 * time.Second):
+		t.Fatal("ingress loss did not attempt the owned scope stop")
+	}
+	deadline := time.After(2 * time.Second)
+	for boxRuntime.Holds("open") != backend.Unavailable {
+		select {
+		case <-deadline:
+			t.Fatal("failed Box scope stop did not close uncertain name routing")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	if got, err := router.Get(t.Context(), "open"); err != nil || got == nil || got.Backend != "openshell" {
+		t.Fatalf("OpenShell did not recover after Box scope retry: got=%+v err=%v", got, err)
+	}
+	if stops.Load() < 2 {
+		t.Fatal("uncertain Box scope was not retried before OpenShell routing resumed")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("Box failure ended the shared runtime early: %v", err)
+	default:
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "fixture Box scope stop failed") {
+			t.Fatalf("shutdown lost the ingress containment failure: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("shared runtime did not stop after daemon shutdown")
 	}
 }
 

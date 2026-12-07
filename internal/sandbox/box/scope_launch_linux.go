@@ -35,7 +35,7 @@ func (r *Runtime) beginScopeLaunchWithReady(ctx context.Context, requested *reco
 
 	rec := *requested
 	r.mu.Lock()
-	refuse := r.closing || r.unavailable || r.failed[requested.Name]
+	refuse := r.admissionClosedLocked() || r.unavailable || r.failed[requested.Name]
 	prior := r.records[requested.Name]
 	if prior == nil || *prior != *requested {
 		refuse = true
@@ -74,7 +74,7 @@ func (r *Runtime) beginScopeLaunchWithReady(ctx context.Context, requested *reco
 		return errors.New("box scope: launch intent could not be saved")
 	}
 	r.mu.Lock()
-	closing := r.closing
+	closing := r.admissionClosedLocked()
 	nonceState := rec
 	r.records[rec.Name] = &nonceState
 	r.mu.Unlock()
@@ -164,7 +164,7 @@ func (r *Runtime) beginScopeLaunchWithReady(ctx context.Context, requested *reco
 	}
 
 	r.mu.Lock()
-	closing = r.closing
+	closing = r.admissionClosedLocked()
 	r.mu.Unlock()
 	if closing {
 		return abort("box scope: runtime is closing")
@@ -178,7 +178,7 @@ func (r *Runtime) beginScopeLaunchWithReady(ctx context.Context, requested *reco
 		return abort("box scope: ready state could not be saved")
 	}
 	r.mu.Lock()
-	closing = r.closing
+	closing = r.admissionClosedLocked()
 	readyState := rec
 	r.records[rec.Name] = &readyState
 	r.mu.Unlock()
@@ -207,7 +207,11 @@ func (r *Runtime) beginScopeLaunchWithReady(ctx context.Context, requested *reco
 	r.mu.Lock()
 	completedState := completed
 	r.records[rec.Name] = &completedState
+	closing = r.admissionClosedLocked()
 	r.mu.Unlock()
+	if closing || ctx.Err() != nil {
+		return abort("box scope: launch was cancelled after restart save")
+	}
 	if onReady != nil {
 		onReady(&completed)
 	}

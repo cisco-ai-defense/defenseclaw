@@ -22,7 +22,7 @@ func (r *Runtime) beginActiveCreate(rec *record) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closing || r.unavailable || r.uncertainLaunch {
+	if r.admissionClosedLocked() || r.unavailable || r.uncertainLaunch {
 		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box records cannot be read safely")
 	}
 	if r.activeCreates == nil {

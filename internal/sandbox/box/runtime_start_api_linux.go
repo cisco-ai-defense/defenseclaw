@@ -36,7 +36,7 @@ func (r *Runtime) Start(ctx context.Context, name string, req sandboxapi.StartRe
 		return nil, sandboxapi.Errorf(sandboxapi.CodeRuleUnenforceable, "Box Preview cannot apply this start override")
 	}
 	r.mu.Lock()
-	if r.closing || r.unavailable || r.uncertainLaunch || len(r.failed) != 0 || r.activeCreates[name] != "" {
+	if r.admissionClosedLocked() || r.unavailable || r.uncertainLaunch || len(r.failed) != 0 || r.activeCreates[name] != "" {
 		r.mu.Unlock()
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box state cannot be read safely")
 	}
@@ -174,7 +174,7 @@ func (r *Runtime) reserveRestartRecord(prior *record, policyDigest string) (*rec
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
 	r.mu.Lock()
-	if r.closing || r.unavailable || r.uncertainLaunch || len(r.failed) != 0 ||
+	if r.admissionClosedLocked() || r.unavailable || r.uncertainLaunch || len(r.failed) != 0 ||
 		r.activeCreates[prior.Name] != "" {
 		r.mu.Unlock()
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box state cannot be read safely")

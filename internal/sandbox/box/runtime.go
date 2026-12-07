@@ -254,6 +254,10 @@ func (r *Runtime) BindingHold(binding sandboxauth.Binding) backend.Hold {
 
 func (r *Runtime) ApprovalPrefix() string { return "box-" }
 
+// admissionClosedLocked is read under mu at every durable launch boundary.
+// Ingress loss is latched even if the listener later returns.
+func (r *Runtime) admissionClosedLocked() bool { return r.closing || r.ingressLost }
+
 func (r *Runtime) RequiresIngress() bool { return true }
 
 func (r *Runtime) SandboxIngressRequired(name string) bool { return name == sandboxbackend.Box }
@@ -442,7 +446,7 @@ func (r *Runtime) reserveCreatingRecord(requested *record) (*record, error) {
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
 	r.mu.Lock()
-	if r.closing || r.unavailable || r.uncertainLaunch || len(r.failed) != 0 {
+	if r.admissionClosedLocked() || r.unavailable || r.uncertainLaunch || len(r.failed) != 0 {
 		r.mu.Unlock()
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box records cannot be read safely")
 	}
@@ -494,7 +498,7 @@ func (r *Runtime) reserveCreatingRecord(requested *record) (*record, error) {
 func (r *Runtime) hasCreatingID(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closing || r.unavailable || r.uncertainLaunch || len(r.failed) != 0 {
+	if r.admissionClosedLocked() || r.unavailable || r.uncertainLaunch || len(r.failed) != 0 {
 		return false
 	}
 	for _, rec := range r.records {

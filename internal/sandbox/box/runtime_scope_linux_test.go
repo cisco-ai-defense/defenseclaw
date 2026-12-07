@@ -974,6 +974,65 @@ func TestBoxRuntimeLaunchClosingAfterScopeEntryStopsBeforeReady(t *testing.T) {
 	}
 }
 
+func TestBoxRuntimeLaunchIngressLossAfterScopeEntryStopsBeforeReady(t *testing.T) {
+	store := testRecordStore(t)
+	stopped := false
+	runtime, err := New(Options{DataDir: store.dataDir, scopeStopper: func(_ context.Context, _, nonce, invocation string) error {
+		if !validScopeInvocation(nonce) || !validScopeInvocation(invocation) {
+			t.Fatal("ingress-loss stop lost its scope identity")
+		}
+		stopped = true
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000096")
+	reserved, err := runtime.reserveCreatingRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = runtime.beginScopeLaunch(context.Background(), reserved, func(context.Context, string, string) (string, error) {
+		runtime.mu.Lock()
+		runtime.ingressLost = true
+		runtime.mu.Unlock()
+		return "0123456789abcdef0123456789abcdef", nil
+	})
+	loaded := store.loadAll()
+	if err == nil || !stopped || loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase == "ready" ||
+		runtime.Holds("another-name") != backend.NotHeld {
+		t.Fatalf("ingress-loss launch was published ready: stop=%t err=%v load=%+v", stopped, err, loaded)
+	}
+}
+
+func TestBoxIngressLossLatchRefusesRecoveredListenerReservations(t *testing.T) {
+	store := testRecordStore(t)
+	runtime, err := New(Options{DataDir: store.dataDir, IngressReady: func() bool { return true }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.mu.Lock()
+	runtime.ingressLost = true
+	runtime.mu.Unlock()
+	if runtime.ingressLive() {
+		t.Fatal("recovered listener reopened a latched Box ingress")
+	}
+	if _, err := runtime.reserveCreatingRecord(testRecord("new", "bx-000000000097")); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
+		t.Fatalf("latched Box accepted a create reservation: %v", err)
+	}
+	if err := runtime.beginActiveCreate(testRecord("other", "bx-000000000098")); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
+		t.Fatalf("latched Box accepted an active create: %v", err)
+	}
+	prior := testRecord("stopped", "bx-000000000099")
+	prior.Phase = "stopped"
+	runtime.mu.Lock()
+	runtime.records[prior.Name] = prior
+	runtime.mu.Unlock()
+	if _, err := runtime.reserveRestartRecord(prior, sandboxapi.NoRepoPolicy); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
+		t.Fatalf("latched Box accepted a restart reservation: %v", err)
+	}
+}
+
 type blockingNonceReader struct {
 	entered chan struct{}
 	release chan struct{}
