@@ -614,7 +614,7 @@ func powerShellPOSIXCopiedFolderMayContainScript(facts Facts, command CommandFac
 	var sources, positional []string
 	if program == "cp" {
 		words := command.Argv[1:]
-		destination, attached, option := CopyOperandRoles(words)
+		destination, attached, option := CopyOperandRoles(program, words)
 		target = attached
 		if destination >= 0 {
 			target = words[destination]
