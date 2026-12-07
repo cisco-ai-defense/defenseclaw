@@ -284,8 +284,8 @@ func simpleMayBeReadonlyScript(file *syntax.File, decls []*syntax.DeclClause, na
 				}
 				return !found
 			case "mapfile", "readarray":
-				for i, arg := range args {
-					option, known := simpleStaticWord(arg, nil)
+				for i := 0; i < len(args); i++ {
+					option, known := simpleStaticWord(args[i], nil)
 					if !known {
 						found = true
 						return false

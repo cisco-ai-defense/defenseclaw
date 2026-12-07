@@ -101,9 +101,9 @@ func (b *contractCoverageBackend) DecideApproval(ctx context.Context, id string,
 	return result, err
 }
 
-// TestBackendContractExercisesRouterCallsAndIssuedApproval is a coverage
-// guard for the shared backend contract. The contract's own assertions still
-// check the responses; this test proves its rows actually call those verbs.
+// TestBackendContractExercisesRouterCallsAndIssuedApproval guards the shared
+// contract's unknown-name routes and approval decision, then checks held-name
+// routing directly with a real OpenShell sandbox (managed for PolicyDecision).
 func TestBackendContractExercisesRouterCallsAndIssuedApproval(t *testing.T) {
 	calls := &contractCoverageCalls{hits: map[string]int{}, issued: map[string]struct{}{}}
 	backendtest.Run(t, func(t *testing.T) backendtest.Env {
@@ -121,6 +121,13 @@ func TestBackendContractExercisesRouterCallsAndIssuedApproval(t *testing.T) {
 			},
 		}
 	})
+	t.Run("ManagedUnknownName", func(t *testing.T) {
+		backendtest.RunManaged(t, func(t *testing.T) backendtest.Env {
+			e, _ := managedEnv(t, nil)
+			e.run()
+			return backendtest.Env{Backend: &contractCoverageBackend{Backend: e.m, calls: calls}}
+		})
+	})
 	t.Run("RealName", func(t *testing.T) {
 		e := newEnv(t, nil)
 		e.run()
@@ -129,27 +136,32 @@ func TestBackendContractExercisesRouterCallsAndIssuedApproval(t *testing.T) {
 		if _, err := b.Create(t.Context(), sandboxapi.CreateRequest{Name: name, Harness: "claudecode", Project: e.otherProject(name)}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := b.Unblock(t.Context(), sandboxapi.UnblockRequest{Sandbox: name, Host: "example.org"}); sandboxapi.IsCode(err, sandboxapi.CodeNotFound) {
-			t.Fatalf("real Unblock routed as unknown: %v", err)
+		if _, err := b.Unblock(t.Context(), sandboxapi.UnblockRequest{Sandbox: name, Host: "example.org"}); err != nil {
+			t.Fatalf("real Unblock: %v", err)
 		}
-		if _, err := b.PolicyTest(t.Context(), sandboxapi.PolicyTestRequest{Sandbox: name, Checks: []sandboxapi.PolicyCheck{{Host: "example.org", Port: 443}}}); err != nil {
+		if result, err := b.PolicyTest(t.Context(), sandboxapi.PolicyTestRequest{Sandbox: name, Checks: []sandboxapi.PolicyCheck{{Host: "example.org", Port: 443}}}); err != nil || result == nil || result.Sandbox != name {
 			t.Fatalf("real PolicyTest: %v", err)
 		}
-		if _, err := b.Explain(t.Context(), sandboxapi.ExplainRequest{Sandbox: name}); err != nil {
+		if result, err := b.Explain(t.Context(), sandboxapi.ExplainRequest{Sandbox: name}); err != nil || result == nil {
 			t.Fatalf("real Explain: %v", err)
 		}
 		if _, err := b.Approvals(t.Context(), name); err != nil {
 			t.Fatalf("real Approvals: %v", err)
 		}
-		if _, err := b.PolicyDecision(t.Context(), sandboxapi.PolicyDecisionRequest{Sandbox: name, Host: "example.org", Kind: "block"}); sandboxapi.IsCode(err, sandboxapi.CodeNotFound) {
-			t.Fatalf("real PolicyDecision routed as unknown: %v", err)
+	})
+	t.Run("ManagedRealPolicyDecision", func(t *testing.T) {
+		e, _ := managedEnv(t, nil)
+		e.live(sandboxapi.CreateRequest{Name: "contract-policy"})
+		e.register("contract-policy")
+		b := &contractCoverageBackend{Backend: e.m, calls: calls}
+		result, err := b.PolicyDecision(t.Context(), sandboxapi.PolicyDecisionRequest{Sandbox: "contract-policy", Host: "example.org", Kind: "block"})
+		if err != nil || result == nil || result.Sandbox != "contract-policy" || result.Kind != "block" {
+			t.Fatalf("managed real PolicyDecision = %+v, %v", result, err)
 		}
 	})
 	for _, name := range []string{"Unblock", "PolicyTest", "Explain", "Approvals", "PolicyDecision"} {
-		for _, route := range []string{"unknown", "real"} {
-			if got := calls.count(name + "/" + route); got == 0 {
-				t.Errorf("backend contract never exercised %s on %s sandbox", name, route)
-			}
+		if got := calls.count(name + "/unknown"); got == 0 {
+			t.Errorf("backend contract never exercised %s on unknown sandbox", name)
 		}
 	}
 	if calls.count("DecideIssuedApproval/approve") == 0 {
