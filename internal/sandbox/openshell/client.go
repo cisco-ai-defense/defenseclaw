@@ -30,6 +30,7 @@ import (
 	"github.com/ai-openshell/sdk-go/openshell/v1/types"
 
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxname"
 )
 
 // Client is the narrow surface DefenseClaw drives the OpenShell gateway
@@ -232,7 +233,6 @@ func (e *ConfigurationRejectedError) Error() string {
 var ErrInvalidName = errors.New("openshell: invalid name")
 
 var (
-	sandboxNamePattern  = lazyregexp.New(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	providerNamePattern = lazyregexp.New(`^[A-Za-z0-9]([A-Za-z0-9._-]{0,126}[A-Za-z0-9])?$`)
 	labelKeyPattern     = lazyregexp.New(`^([a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?/)?[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$`)
 	labelValuePattern   = lazyregexp.New(`^([A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?)?$`)
@@ -242,7 +242,7 @@ var (
 // (lowercase letters, digits and '-', at most 63 characters). DefenseClaw
 // only creates and addresses sandboxes named this way, which also keeps
 // names safe as CLI positionals.
-func ValidSandboxName(name string) bool { return sandboxNamePattern.MatchString(name) }
+func ValidSandboxName(name string) bool { return sandboxname.Valid(name) }
 
 // MaxSandboxNameLen is the longest sandbox name OpenShell 0.1.1 creates: its
 // gateway refuses longer ones ("name exceeds maximum length (22 > 19)").

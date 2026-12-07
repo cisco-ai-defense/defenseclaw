@@ -56,6 +56,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/profileid"
 )
 
 //go:embed templates/*.yaml.tmpl
@@ -67,54 +68,54 @@ var templateFS embed.FS
 const (
 	// IngressID is the template binding DEFENSECLAW_SANDBOX_TOKEN to one
 	// hook ingress listener, imported as IngressProfileID(port).
-	IngressID = "defenseclaw-ingress"
+	IngressID = profileid.IngressID
 	// AnthropicID binds ANTHROPIC_API_KEY (x-api-key) to api.anthropic.com.
-	AnthropicID = "defenseclaw-anthropic"
+	AnthropicID = profileid.AnthropicID
 	// ClaudeOAuthID binds CLAUDE_CODE_OAUTH_TOKEN (bearer) to
 	// api.anthropic.com.
-	ClaudeOAuthID = "defenseclaw-claude-oauth"
+	ClaudeOAuthID = profileid.ClaudeOAuthID
 	// ClaudeBedrockMantleID binds a Bedrock API key as x-api-key to the
 	// Mantle Anthropic route (ANTHROPIC_BASE_URL=https://<host>/anthropic),
 	// imported as BedrockProfileID(ClaudeBedrockMantleID, region).
-	ClaudeBedrockMantleID = "defenseclaw-claude-bedrock-mantle"
+	ClaudeBedrockMantleID = profileid.ClaudeBedrockMantleID
 	// OpenAIID binds OPENAI_API_KEY (bearer) to api.openai.com.
-	OpenAIID = "defenseclaw-openai"
+	OpenAIID = profileid.OpenAIID
 	// CodexBedrockMantleID binds BEDROCK_MANTLE_API_KEY (bearer) to the
 	// Mantle OpenAI-compatible route for a Codex custom provider, imported
 	// as BedrockProfileID(CodexBedrockMantleID, region).
-	CodexBedrockMantleID = "defenseclaw-codex-bedrock-mantle"
+	CodexBedrockMantleID = profileid.CodexBedrockMantleID
 	// OpenCodeAnthropicID binds ANTHROPIC_API_KEY (x-api-key) to
 	// api.anthropic.com for OpenCode.
-	OpenCodeAnthropicID = "defenseclaw-opencode-anthropic"
+	OpenCodeAnthropicID = profileid.OpenCodeAnthropicID
 	// OpenCodeOpenAIID binds OPENAI_API_KEY (bearer) to api.openai.com for
 	// OpenCode.
-	OpenCodeOpenAIID = "defenseclaw-opencode-openai"
+	OpenCodeOpenAIID = profileid.OpenCodeOpenAIID
 	// OpenCodeBedrockMantleID binds BEDROCK_MANTLE_API_KEY (x-api-key) to the
 	// Mantle Anthropic route for an OpenCode custom provider.
-	OpenCodeBedrockMantleID = "defenseclaw-opencode-bedrock-mantle"
+	OpenCodeBedrockMantleID = profileid.OpenCodeBedrockMantleID
 	// CopilotGitHubID binds COPILOT_GITHUB_TOKEN to GitHub and the Copilot
 	// API.
-	CopilotGitHubID = "defenseclaw-copilot-github"
+	CopilotGitHubID = profileid.CopilotGitHubID
 	// CopilotAnthropicID binds COPILOT_PROVIDER_API_KEY (x-api-key) to
 	// api.anthropic.com for a Copilot CLI custom provider.
-	CopilotAnthropicID = "defenseclaw-copilot-anthropic"
+	CopilotAnthropicID = profileid.CopilotAnthropicID
 	// CopilotBedrockMantleID binds COPILOT_PROVIDER_API_KEY (x-api-key) to
 	// the Mantle Anthropic route for a Copilot CLI custom provider.
-	CopilotBedrockMantleID = "defenseclaw-copilot-bedrock-mantle"
+	CopilotBedrockMantleID = profileid.CopilotBedrockMantleID
 	// AmpID binds AMP_API_KEY (bearer) to the Amp service.
-	AmpID = "defenseclaw-amp"
+	AmpID = profileid.AmpID
 	// CursorID binds CURSOR_API_KEY (bearer) to Cursor's service.
-	CursorID = "defenseclaw-cursor"
+	CursorID = profileid.CursorID
 	// KiroID binds KIRO_API_KEY (bearer) to the Kiro and Amazon Q service
 	// endpoints.
-	KiroID = "defenseclaw-kiro"
+	KiroID = profileid.KiroID
 	// BedrockMantleOpenAIID binds BEDROCK_MANTLE_API_KEY (bearer) to the
 	// Mantle OpenAI-compatible routes for harnesses that speak Chat
 	// Completions (Hermes), imported as
 	// BedrockProfileID(BedrockMantleOpenAIID, region).
-	BedrockMantleOpenAIID = "defenseclaw-bedrock-mantle-openai"
+	BedrockMantleOpenAIID = profileid.BedrockMantleOpenAIID
 	// GeminiID binds GEMINI_API_KEY (x-goog-api-key) to the Gemini API.
-	GeminiID = "defenseclaw-gemini"
+	GeminiID = profileid.GeminiID
 )
 
 // IngressProfileID is the gateway profile of the hook ingress listening on

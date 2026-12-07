@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
-	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxname"
 )
 
 const (
@@ -84,7 +84,7 @@ func validScopeInvocation(value string) bool {
 }
 
 func (r record) valid(name string) bool {
-	return r.Version == recordVersion && r.Name == name && openshell.ValidSandboxName(name) &&
+	return r.Version == recordVersion && r.Name == name && sandboxname.Valid(name) &&
 		validBoxID(r.ID) && (r.Harness == "claudecode" || r.Harness == "codex") &&
 		(r.Phase == "creating" || r.Phase == "ready" || r.Phase == "stopped" || r.Phase == "error" || r.Phase == "uncertain") &&
 		(!r.Restarting || r.Phase == "creating" || r.Phase == "ready" || r.Phase == "error" || r.Phase == "uncertain") &&
@@ -109,7 +109,7 @@ func newRecordStore(dataDir string) recordStore {
 }
 
 func (s recordStore) path(name string) (string, error) {
-	if !openshell.ValidSandboxName(name) {
+	if !sandboxname.Valid(name) {
 		return "", fmt.Errorf("box record: invalid sandbox name %q", name)
 	}
 	return filepath.Join(s.dir, name+".json"), nil
@@ -287,7 +287,7 @@ func (s recordStore) loadAll() recordLoad {
 	ids := map[string]string{}
 	for _, entry := range entries {
 		name, hasSuffix := strings.CutSuffix(entry.Name(), ".json")
-		if !hasSuffix || !openshell.ValidSandboxName(name) {
+		if !hasSuffix || !sandboxname.Valid(name) {
 			continue
 		}
 		path := filepath.Join(s.dir, entry.Name())

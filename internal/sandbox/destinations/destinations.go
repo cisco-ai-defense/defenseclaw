@@ -48,7 +48,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
-	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/triage"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/catalog"
@@ -790,9 +789,9 @@ func HarnessFetchHost(harnessName, host string, port int) bool {
 	if !ok {
 		return false
 	}
-	host = triage.NormalizeHost(host)
+	host = packs.NormalizeHost(host)
 	for _, f := range spec.DirectFetches() {
-		if host == triage.NormalizeHost(f.Host) && (port == 0 || port == f.Port) {
+		if host == packs.NormalizeHost(f.Host) && (port == 0 || port == f.Port) {
 			return true
 		}
 	}

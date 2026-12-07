@@ -20,8 +20,8 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
-	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
@@ -503,7 +503,7 @@ func (r *Runtime) CreateName(req sandboxapi.CreateRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return manager.GenerateName(project)
+	return workspace.GenerateSandboxName(project)
 }
 
 // reserveCreatingRecord holds the name and id before Create writes a layout

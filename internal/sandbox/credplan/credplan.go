@@ -30,7 +30,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
-	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/triage"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
@@ -203,7 +202,7 @@ func Refusal(f config.SandboxAdminConfig, llmProfile string, custom bool) *packs
 // it too; the user's own lists do not bind the model provider the user
 // chose.
 func ModelEndpointRefusal(eff *packs.Effective, host string) error {
-	if triage.IsHostLocal(host) {
+	if packs.IsHostLocal(host) {
 		return nil
 	}
 	if dec := eff.DecideEgress(host, 0); !dec.Allowed && (dec.Rule == packs.RuleAdminBlock || dec.Rule == packs.RuleAdminAllowOnly) {

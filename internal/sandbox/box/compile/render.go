@@ -26,8 +26,8 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
+	profiles "github.com/defenseclaw/defenseclaw/internal/sandbox/profileid"
 )
 
 // LaunchPlan is the host-checked input used to render a Box start. The

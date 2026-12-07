@@ -1016,23 +1016,12 @@ func CheckUnblock(eff *packs.Effective, host string) error {
 // NormalizeHost lowercases a destination and strips brackets and a
 // trailing dot.
 func NormalizeHost(host string) string {
-	host = strings.ToLower(strings.TrimSpace(host))
-	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
-	return strings.TrimSuffix(host, ".")
+	return packs.NormalizeHost(host)
 }
 
 // IsHostLocal reports destinations that reach the user's own machine.
 func IsHostLocal(host string) bool {
-	host = NormalizeHost(host)
-	switch {
-	case host == packs.OpenShellHostAlias, host == "localhost", strings.HasSuffix(host, ".localhost"),
-		host == "host.docker.internal", host == "gateway.docker.internal":
-		return true
-	}
-	if addr, ok := parseIP(host); ok {
-		return addr.IsLoopback() || addr.IsUnspecified()
-	}
-	return false
+	return packs.IsHostLocal(host)
 }
 
 // IsPrivate reports RFC 1918, CGNAT and ULA addresses.

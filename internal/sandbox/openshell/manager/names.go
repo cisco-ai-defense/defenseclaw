@@ -17,7 +17,6 @@
 package manager
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -107,11 +106,6 @@ func errReplaced(name string) error {
 			"DefenseClaw leaves it alone: `defenseclaw sandbox delete %s` releases what DefenseClaw held for its own", name, name)
 }
 
-var dnsUnsafe = lazyregexp.New(`[^a-z0-9-]+`)
-
-// nameSuffixLen is the "-<rand4>" of a generated name.
-const nameSuffixLen = 5
-
 // GenerateName returns <repo>-<rand4>: the launch folder's name, shortened
 // to fit, and four random hex digits. It is a name OpenShell creates
 // (openshell.ValidNewSandboxName: at most 19 characters, so there is no
@@ -119,26 +113,11 @@ const nameSuffixLen = 5
 // and DefenseClaw ownership as labels (LabelHarness, LabelManaged), and
 // `sandbox list` shows the harness.
 func GenerateName(project string) (string, error) {
-	var buf [2]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		return "", fmt.Errorf("generate sandbox name: %w", err)
-	}
-	return composeName(project, hex.EncodeToString(buf[:])), nil
+	return workspace.GenerateSandboxName(project)
 }
 
 func composeName(project, suffix string) string {
-	repo := ""
-	if project != "" {
-		repo = strings.ToLower(workspace.RepoName(project))
-	}
-	repo = strings.Trim(dnsUnsafe.ReplaceAllString(repo, "-"), "-")
-	if room := openshell.MaxSandboxNameLen - nameSuffixLen; len(repo) > room {
-		repo = strings.TrimRight(repo[:room], "-")
-	}
-	if repo == "" {
-		repo = "project"
-	}
-	return repo + "-" + suffix
+	return workspace.ComposeSandboxName(project, suffix)
 }
 
 func providerName(sandbox, role string, i int) string {

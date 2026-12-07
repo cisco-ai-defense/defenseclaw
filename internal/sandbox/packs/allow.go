@@ -36,6 +36,30 @@ import (
 // (sandboxruntime.OpenShellHostAlias, the one definition).
 const OpenShellHostAlias = sandboxruntime.OpenShellHostAlias
 
+// NormalizeHost lowercases a destination and strips brackets and a
+// trailing dot before host-local and destination comparisons.
+func NormalizeHost(host string) string {
+	host = strings.ToLower(strings.TrimSpace(host))
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	return strings.TrimSuffix(host, ".")
+}
+
+// IsHostLocal reports destinations that reach the user's own machine.
+// Keep this neutral so credential planning and backend triage use one rule.
+func IsHostLocal(host string) bool {
+	host = NormalizeHost(host)
+	switch {
+	case host == OpenShellHostAlias, host == "localhost", strings.HasSuffix(host, ".localhost"),
+		host == "host.docker.internal", host == "gateway.docker.internal":
+		return true
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		return addr.IsLoopback() || addr.IsUnspecified()
+	}
+	return false
+}
+
 // ActionKind names a runtime action the effective policy gates.
 type ActionKind string
 
