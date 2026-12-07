@@ -21,13 +21,7 @@ func TestBoxDowngradeStateNamesRecordsAndHoldsUnknownRoots(t *testing.T) {
 	if err := store.save(rec); err != nil {
 		t.Fatal(err)
 	}
-	root := filepath.Join(store.dataDir, "sandbox", "box")
-	if err := os.Mkdir(root, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := safefile.ProtectDirectory(root); err != nil {
-		t.Fatal(err)
-	}
+	root := testenv.PrivateDir(t, filepath.Join(store.dataDir, "sandbox", "box"))
 	if err := os.Mkdir(filepath.Join(root, rec.ID), 0o700); err != nil {
 		t.Fatal(err)
 	}
