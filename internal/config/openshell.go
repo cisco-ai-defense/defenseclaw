@@ -35,6 +35,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
@@ -362,10 +363,145 @@ type SandboxEgressConfig struct {
 }
 
 // OpenShellImageConfig pins the overlay image inputs. An empty Base selects the
-// digest-pinned NVIDIA community base DefenseClaw ships with.
+// digest-pinned NVIDIA community base DefenseClaw ships with. A local image
+// ID is also accepted because docker save/load does not retain RepoDigests.
 type OpenShellImageConfig struct {
 	Base            string            `mapstructure:"base"             yaml:"base,omitempty"`
+	Supervisor      string            `mapstructure:"supervisor"       yaml:"supervisor,omitempty"`
+	SandboxRuntime  string            `mapstructure:"sandbox_runtime"  yaml:"sandbox_runtime,omitempty"`
+	PullPolicy      string            `mapstructure:"pull_policy"      yaml:"pull_policy,omitempty"`
+	RegistryPrefix  string            `mapstructure:"registry_prefix"  yaml:"registry_prefix,omitempty"`
 	HarnessVersions map[string]string `mapstructure:"harness_versions" yaml:"harness_versions,omitempty"`
+}
+
+// ResolveRef uses an explicit image reference first; otherwise an internal
+// registry mirror of the pinned upstream reference, then the upstream ref.
+// RegistryPrefix is a repository prefix, without a scheme or credentials.
+func (i OpenShellImageConfig) ResolveRef(explicit, upstream string) string {
+	if explicit != "" {
+		return explicit
+	}
+	if i.RegistryPrefix == "" {
+		return upstream
+	}
+	return strings.TrimSuffix(i.RegistryPrefix, "/") + "/" + strings.TrimPrefix(upstream, "ghcr.io/")
+}
+
+// EffectivePullPolicy is OpenShell's Docker policy; never prevents any
+// runtime registry access and requires all images to be staged first.
+func (i OpenShellImageConfig) EffectivePullPolicy() string {
+	if i.PullPolicy != "" {
+		return i.PullPolicy
+	}
+	return "if_not_present"
+}
+
+// HasRuntimeRefSelection reports whether this configuration selects a
+// supervisor or sandbox runtime image, including through a registry mirror.
+func (i OpenShellImageConfig) HasRuntimeRefSelection() bool {
+	return i.Supervisor != "" || i.SandboxRuntime != "" || i.RegistryPrefix != ""
+}
+
+// ResolvedRuntimeImages keeps the gateway settings separate from the images
+// OpenShell will use when a setting is empty. Release guards compare Effective;
+// gateway writes use Gateway so OpenShell keeps its release defaults.
+type ResolvedRuntimeImages struct {
+	Gateway, Effective openshell.DockerImageSettings
+	Configured         bool
+}
+
+// RuntimeImageRef names an image that the Docker gateway starts.
+type RuntimeImageRef struct {
+	Field, Label, Ref string
+}
+
+func imageRelease(version string) string {
+	if parsed, err := openshell.ParseVersion(version); err == nil {
+		return parsed.String()
+	}
+	return ""
+}
+
+// ResolveEffectiveRuntimeImages is the common image selection for the managed
+// renderer, setup, pre-pull and upgrade staging. original is the saved
+// pre-configuration state, current supplies supervisor_bin, runningRelease
+// supplies OpenShell's defaults, and versionPin selects generated mirror refs.
+func ResolveEffectiveRuntimeImages(i OpenShellImageConfig, original, current openshell.DockerImageSettings, runningRelease, versionPin string) ResolvedRuntimeImages {
+	running := imageRelease(runningRelease)
+	refRelease := running
+	if refRelease == "" {
+		refRelease = openshell.InstallerVersion
+	}
+	if _, err := openshell.ParseVersion(versionPin); err == nil {
+		refRelease = imageRelease(versionPin)
+	}
+	gateway := original
+	gateway.SupervisorBin = current.SupervisorBin
+	if i.Base != "" || i.RegistryPrefix != "" {
+		gateway.DefaultImage = i.ResolveRef(i.Base, openshell.DefaultBaseImage)
+	}
+	if i.Supervisor != "" || i.RegistryPrefix != "" {
+		gateway.SupervisorImage = i.ResolveRef(i.Supervisor, "ghcr.io/nvidia/openshell/supervisor:"+refRelease)
+	}
+	if i.SandboxRuntime != "" || i.RegistryPrefix != "" {
+		gateway.SandboxRuntimeImage = i.ResolveRef(i.SandboxRuntime, "ghcr.io/nvidia/openshell/sandbox:"+refRelease)
+	}
+	if i.PullPolicy != "" {
+		gateway.ImagePullPolicy = i.PullPolicy
+	}
+	effective := gateway
+	if effective.DefaultImage == "" {
+		effective.DefaultImage = openshell.DefaultBaseImage
+	}
+	if effective.SupervisorImage == "" && running != "" {
+		effective.SupervisorImage = "ghcr.io/nvidia/openshell/supervisor:" + running
+	}
+	if effective.SandboxRuntimeImage == "" && running != "" {
+		effective.SandboxRuntimeImage = "ghcr.io/nvidia/openshell/sandbox:" + running
+	}
+	if effective.ImagePullPolicy == "" {
+		effective.ImagePullPolicy = i.EffectivePullPolicy()
+	}
+	return ResolvedRuntimeImages{Gateway: gateway, Effective: effective,
+		Configured: i.Base != "" || i.Supervisor != "" || i.SandboxRuntime != "" || i.RegistryPrefix != "" || i.PullPolicy != ""}
+}
+
+// RuntimeRefs returns only the images this Docker gateway starts. A custom
+// supervisor binary replaces the sandbox runtime image.
+func (r ResolvedRuntimeImages) RuntimeRefs() []RuntimeImageRef {
+	refs := []RuntimeImageRef{{Field: "supervisor", Label: "supervisor", Ref: r.Effective.SupervisorImage}}
+	if r.Gateway.SupervisorBin == "" {
+		refs = append(refs, RuntimeImageRef{Field: "sandbox_runtime", Label: "sandbox runtime", Ref: r.Effective.SandboxRuntimeImage})
+	}
+	return refs
+}
+
+// ReusedRuntimeRef names the first image this target would reuse from before.
+func (r ResolvedRuntimeImages) ReusedRuntimeRef(before ResolvedRuntimeImages) *RuntimeImageRef {
+	old := before.RuntimeRefs()
+	for _, next := range r.RuntimeRefs() {
+		for _, previous := range old {
+			if next.Field == previous.Field && next.Ref != "" && next.Ref == previous.Ref {
+				return &next
+			}
+		}
+	}
+	return nil
+}
+
+// ChangesRuntimeRefs reports whether applying the target settings would
+// change any image the running gateway uses.
+func (r ResolvedRuntimeImages) ChangesRuntimeRefs(before ResolvedRuntimeImages) bool {
+	next, old := r.RuntimeRefs(), before.RuntimeRefs()
+	if len(next) != len(old) {
+		return true
+	}
+	for n := range next {
+		if next[n] != old[n] {
+			return true
+		}
+	}
+	return false
 }
 
 // OpenShellApprovalsConfig tunes OpenShell draft-proposal handling.
@@ -718,6 +854,8 @@ var (
 	openShellCPUPattern       = lazyregexp.New(`^([0-9]{1,6})(\.[0-9]{1,3})?$|^([0-9]{1,9})m$`)
 	openShellMemoryPattern    = lazyregexp.New(`^([0-9]{1,15})(Ki|Mi|Gi|Ti|k|K|M|G|T)?$`)
 	openShellPackDigest       = lazyregexp.New(`^sha256:[0-9a-f]{64}$`)
+	openShellImageID          = lazyregexp.New(`^sha256:[0-9a-f]{64}$`)
+	openShellRegistryPrefix   = lazyregexp.New(`^[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$`)
 	openShellMemoryMultiplier = map[string]int64{
 		"": 1, "k": 1000, "K": 1000, "M": 1000 * 1000, "G": 1000 * 1000 * 1000,
 		"T": 1000 * 1000 * 1000 * 1000, "Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30, "Ti": 1 << 40,
@@ -1237,6 +1375,7 @@ func (o *SandboxConfig) Validate() error {
 		}
 	}
 	check(validateOpenShellBinary(o.OpenShell.Binary))
+	check(validateOpenShellImage(o.OpenShell.Image))
 	for _, p := range []struct{ name, value string }{{"box.binary", o.Box.Binary}, {"box.data_dir", o.Box.DataDir}} {
 		if p.value != "" && (!filepath.IsAbs(p.value) || filepath.Clean(p.value) != p.value) {
 			check(fmt.Errorf("%s must be an absolute, clean path", p.name))
@@ -1287,6 +1426,32 @@ func (o *SandboxConfig) Validate() error {
 	check(o.Admin.validateAs("admin"))
 	check(o.Admin.hostScopeError("admin"))
 	return errors.Join(errs...)
+}
+
+func validateOpenShellImage(i OpenShellImageConfig) error {
+	if i.PullPolicy != "" && i.PullPolicy != "if_not_present" && i.PullPolicy != "never" {
+		return fmt.Errorf("image.pull_policy %q must be if_not_present or never (always would fetch locally built sandbox overlays)", i.PullPolicy)
+	}
+	for name, ref := range map[string]string{"supervisor": i.Supervisor, "sandbox_runtime": i.SandboxRuntime} {
+		if ref != "" && (strings.HasPrefix(ref, "-") || strings.ContainsAny(ref, " \t\r\n") || (strings.Contains(ref, "@") && !strings.Contains(ref, "@sha256:"))) {
+			return fmt.Errorf("image.%s must be a Docker image tag or digest reference", name)
+		}
+	}
+	if i.PullPolicy == "never" {
+		for name, ref := range map[string]string{"base": i.Base, "supervisor": i.Supervisor, "sandbox_runtime": i.SandboxRuntime} {
+			if !openShellImageID.MatchString(ref) {
+				return fmt.Errorf("image.%s must be an immutable local sha256 image ID when image.pull_policy is never", name)
+			}
+		}
+	}
+	if p := i.RegistryPrefix; p != "" {
+		host, _, _ := strings.Cut(p, "/")
+		if !openShellRegistryPrefix.MatchString(p) || strings.Contains(p, "..") ||
+			(!strings.ContainsAny(host, ".:") && host != "localhost") {
+			return errors.New("image.registry_prefix must be a registry/repository prefix without a scheme or credentials")
+		}
+	}
+	return nil
 }
 
 // validateAs checks one floor section: sandbox.admin (prefix "admin") or a

@@ -1736,6 +1736,16 @@ def test_downgrade_to_1_0_9_sets_aside_keys_inside_models_and_profiles(
     }
 
 
+def test_bare_local_base_id_refuses_rollback_below_1_0_12(home: Path) -> None:
+    path = home / "config.yaml"
+    before = "config_version: 9\nopenshell:\n  image:\n    base: sha256:" + "a" * 64 + "\n"
+    path.write_text(before, encoding="utf-8")
+    with pytest.raises(upgrade_shim.ShimError, match="openshell.image.base"):
+        upgrade_shim._set_aside_newer_keys("1.0.11")
+    assert path.read_text(encoding="utf-8") == before
+    assert not _set_aside(home).exists()
+
+
 @pytest.mark.parametrize("version, reorder_models", [("1.0.11", False), ("1.0.11", True), ("1.0.9", False)])
 def test_pricing_tier_is_set_aside_on_downgrade(
     home: Path, execs: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, reorder_models: bool

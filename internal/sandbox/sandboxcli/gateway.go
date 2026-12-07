@@ -35,9 +35,8 @@ import (
 // GatewayService reads and changes the local OpenShell gateway's
 // configuration (the compute driver, bind mounts, upstream telemetry),
 // restores it, and restarts the gateway on what its files already say.
-// Write writes a change without the restart, for a gateway no gateway
-// service runs (openshell.GatewayConfigurator.Write), which NoService
-// reports.
+// Write writes a change without a restart, for a manually run gateway or
+// while the installer holds the lifecycle lock before its own restart.
 type GatewayService interface {
 	State() (*openshell.GatewayConfigState, error)
 	Plan(ctx context.Context, ch openshell.GatewayChanges) (*openshell.GatewayPlan, error)
@@ -113,10 +112,36 @@ func (g *gatewayService) StopSync(ctx context.Context) (*openshell.GatewayApplyR
 // each file from before DefenseClaw's first change and the content hash
 // DefenseClaw left.
 type setupReceipt struct {
-	Version      int            `json:"version"`
-	GatewayFiles []receiptFile  `json:"gateway_files,omitempty"`
-	Wrappers     []receiptEntry `json:"wrappers,omitempty"`
-	UpdatedAt    time.Time      `json:"updated_at"`
+	Version      int           `json:"version"`
+	GatewayFiles []receiptFile `json:"gateway_files,omitempty"`
+	// ImageSettingsBefore restores operator image refs when the DefenseClaw
+	// image settings are removed from config.yaml.
+	ImageSettingsBefore *openshell.DockerImageSettings `json:"image_settings_before,omitempty"`
+	// ImageUpgradeTarget records refs staged for an interrupted OpenShell
+	// upgrade. A retry can recognize them without treating them as stale refs.
+	ImageUpgradeTarget string                         `json:"image_upgrade_target,omitempty"`
+	ImageUpgradeRefs   *openshell.DockerImageSettings `json:"image_upgrade_refs,omitempty"`
+	// ImageUpgradeFrom is the exact gateway state to restore if an upgrade
+	// stops after writing the target refs but before replacing the old CLI.
+	ImageUpgradeFrom *openshell.DockerImageSettings `json:"image_upgrade_from,omitempty"`
+	Wrappers         []receiptEntry                 `json:"wrappers,omitempty"`
+	UpdatedAt        time.Time                      `json:"updated_at"`
+}
+
+func (a *App) recordDockerImageSettings(before openshell.DockerImageSettings, active bool) error {
+	r, err := a.loadReceipt()
+	if err != nil {
+		return err
+	}
+	if active {
+		if r.ImageSettingsBefore == nil {
+			original := before
+			r.ImageSettingsBefore = &original
+		}
+	} else {
+		r.ImageSettingsBefore = nil
+	}
+	return a.saveReceipt(r)
 }
 
 type receiptFile struct {

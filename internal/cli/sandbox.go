@@ -1246,6 +1246,21 @@ again.`,
 	return cmd
 }
 
+func newSandboxStageImagesCmd() *cobra.Command {
+	var dir string
+	cmd := &cobra.Command{
+		Use:   "stage-images",
+		Short: "Import offline sandbox images and a pinned harness binary",
+		Args:  cobra.NoArgs,
+		RunE: sandboxRunE(func(ctx context.Context, app *sandboxcli.App, _ *cobra.Command, _ []string) error {
+			return app.StageImages(ctx, dir)
+		}),
+	}
+	cmd.Flags().StringVar(&dir, "from", "", "absolute directory with base.tar, supervisor.tar, sandbox.tar and optional claude-ARCH")
+	_ = cmd.MarkFlagRequired("from")
+	return cmd
+}
+
 func newSandboxWrapperCmd(enable bool) *cobra.Command {
 	var o sandboxcli.WrapperOptions
 	use, short := "disable <harness>", "Stop the harness command from running sandboxed (removes the shell wrapper)"
@@ -1337,7 +1352,7 @@ func init() {
 		newSandboxConnectCmd(), newSandboxExecCmd(), newSandboxStopCmd(), newSandboxStartCmd(), newSandboxDeleteCmd(),
 		newSandboxLogsCmd(), newSandboxActivityCmd(), newSandboxDestinationsCmd(), newSandboxUndoCmd(), newSandboxReviewCmd(),
 		newSandboxApprovalsCmd(), newSandboxDecideCmd(true), newSandboxDecideCmd(false), newSandboxUnblockCmd(),
-		newSandboxPullCmd(), newSandboxPolicyCmd(), newSandboxPackCmd(), newSandboxImageCmd(), newSandboxVaultCmd(),
+		newSandboxPullCmd(), newSandboxPolicyCmd(), newSandboxPackCmd(), newSandboxImageCmd(), newSandboxStageImagesCmd(), newSandboxVaultCmd(),
 		newSandboxWrapperCmd(true), newSandboxWrapperCmd(false), newSandboxTeardownCmd(),
 	)
 	rootCmd.AddCommand(sandboxCmd)

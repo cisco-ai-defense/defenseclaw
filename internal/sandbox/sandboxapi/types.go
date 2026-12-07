@@ -506,6 +506,8 @@ type LLMCredential struct {
 	// Credentials maps the profile's env var names to secret values.
 	Credentials   map[string]string `json:"credentials"`
 	BedrockRegion string            `json:"bedrock_region,omitempty"`
+	// HostMintedBedrock marks explicit --llm bedrock; start and connect renew it.
+	HostMintedBedrock bool `json:"host_minted_bedrock,omitempty"`
 }
 
 // CredentialBinding is `--credential NAME=host[:port]`: the sandbox gets a
@@ -685,6 +687,7 @@ type Launch struct {
 	Yolo              bool   `json:"yolo"`
 	CredentialProfile string `json:"credential_profile,omitempty"`
 	BedrockRegion     string `json:"bedrock_region,omitempty"`
+	HostMintedBedrock bool   `json:"host_minted_bedrock,omitempty"`
 }
 
 // HookCoverage reports hook traffic from the sandbox.
@@ -1035,6 +1038,9 @@ type StartRequest struct {
 	// the caller reviewed before a Box restart (NoRepoPolicy when removed).
 	// The runtime refuses a different current digest before changing state.
 	AcceptPolicyDigest string `json:"accept_policy_digest,omitempty"`
+	// RefreshOnly renews the model provider key of a running sandbox on
+	// connect without resetting its session, snapshot, or ingress binding.
+	RefreshOnly bool `json:"refresh_only,omitempty"`
 	// NoSnapshot keeps the previous snapshot instead of taking a fresh one
 	// for the new session. Without it a start takes a fresh one only when
 	// nothing would be lost: no snapshot yet, the last one was undone, the

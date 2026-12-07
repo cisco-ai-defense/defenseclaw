@@ -87,6 +87,7 @@ func (l *lifecycle) currentOpenShellSettings() (openshellSettings, bool) {
 	// load leaves the advisory without it (describeConnectors warns).
 	if cfg, err := l.env.InstalledConfig(); err == nil {
 		s.RequiredFor = requiredForConfigured(cfg)
+		s.Image = cfg.Sandbox.OpenShell.Image
 	}
 	return s, applied.Enabled
 }

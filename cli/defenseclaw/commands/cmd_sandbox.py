@@ -793,6 +793,18 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
     ),
     _Cmd(("image",), "Build, list, prune and remove the harness images"),
     _Cmd(
+        ("stage-images",),
+        "Import offline sandbox images and a pinned harness binary",
+        flags=(
+            _Flag(
+                "from",
+                "string",
+                "absolute directory with base.tar, supervisor.tar, sandbox.tar and optional claude-ARCH",
+                metavar="DIR",
+            ),
+        ),
+    ),
+    _Cmd(
         ("image", "build"),
         "Build and hook-verify harness images (default: the configured harnesses)",
         args=(_Arg("harnesses", required=False, many=True),),

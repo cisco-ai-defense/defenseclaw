@@ -109,6 +109,8 @@ func TestGAP2035FloorCheckNewerConfigKeyShapes(t *testing.T) {
 			body: "connectors:\n  hermes:\n    profiles:\n      beta: {mode: action}\n", want: []string{"connectors.hermes"}},
 		{name: "the Hermes connector block for 1.0.12", version: "1.0.12",
 			body: "connectors:\n  hermes:\n    profiles:\n      beta: {mode: action}\n"},
+		{name: "bare local base ID requires 1.0.12", version: "1.0.11",
+			body: "openshell:\n  image:\n    base: sha256:" + strings.Repeat("a", 64) + "\n", want: []string{"openshell.image.base"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			d := newRouteFloorDevice(t)

@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -41,11 +42,14 @@ import (
 
 // DefenseClaw doctor check IDs (the host checks are openshell.CheckID*).
 const (
-	CheckIDDaemon   = "defenseclaw-daemon"
-	CheckIDImages   = "overlay-images"
-	CheckIDWrappers = "shell-wrappers"
-	CheckIDAdmin    = "admin-policy"
-	CheckIDHooks    = "sandbox-hooks"
+	CheckIDDaemon              = "defenseclaw-daemon"
+	CheckIDImages              = "overlay-images"
+	CheckIDBaseImage           = "base-image"
+	CheckIDSupervisorImage     = "supervisor-image"
+	CheckIDSandboxRuntimeImage = "sandbox-runtime-image"
+	CheckIDWrappers            = "shell-wrappers"
+	CheckIDAdmin               = "admin-policy"
+	CheckIDHooks               = "sandbox-hooks"
 	// CheckIDLegacySandbox fails while a sandbox runs the supervisor of an
 	// OpenShell release older than openshell.SupportedMin
 	// (sandboxapi.Sandbox.OldSupervisor).
@@ -265,6 +269,20 @@ func (a *App) runDoctorFor(ctx context.Context, machine openshell.ComputeDriver)
 			}
 		}
 		rep.Checks = append(rep.Checks, images, a.wrappersCheck(ctx, managed))
+		if runDriver.Name == openshell.DriverDocker {
+			if images.Status == openshell.StatusSkip {
+				for _, item := range []struct{ id, title string }{{CheckIDBaseImage, "Base image"}, {CheckIDSupervisorImage, "Supervisor image"}, {CheckIDSandboxRuntimeImage, "Sandbox runtime image"}} {
+					rep.Checks = append(rep.Checks, openshell.Check{ID: item.id, Title: item.title, Status: openshell.StatusSkip,
+						Detail: "not checked while sandboxes are unavailable for this account (see Sandbox runtime)"})
+				}
+			} else {
+				base := ""
+				if st.status != nil {
+					base = st.status.ImageBase
+				}
+				rep.Checks = append(rep.Checks, a.runtimeImageChecks(ctx, base, firstNonEmpty(rep.GatewayVersion, rep.CLIVersion))...)
+			}
+		}
 		switch {
 		case st.managed != nil:
 			// A user on a managed computer reads the organization's policy
@@ -293,6 +311,9 @@ func (a *App) runDoctorFor(ctx context.Context, machine openshell.ComputeDriver)
 		default:
 			rep.Checks = append(rep.Checks, a.adminCheck())
 		}
+	}
+	if st == nil && rep.Driver == openshell.DriverDocker {
+		rep.Checks = append(rep.Checks, a.runtimeImageChecks(ctx, "", firstNonEmpty(rep.GatewayVersion, rep.CLIVersion))...)
 	}
 	if a.Cfg != nil || managed {
 		rep.Checks = append(rep.Checks, a.tlsTrustCheck(ctx, managed), a.hostGitCheck(ctx, managed, a.everyRunCopies(managed, string(rep.Driver))))
@@ -983,6 +1004,113 @@ func gatewayText(g *sandboxapi.Gateway) string {
 		return "OpenShell " + g.Version + " gateway " + g.Name + " (MicroVM driver)"
 	}
 	return "OpenShell " + g.Version + " gateway " + g.Name
+}
+
+// runtimeImageChecks reports the three independent Docker inputs. A missing
+// image is fatal only when policy forbids pulling it on demand.
+func (a *App) runtimeImageChecks(ctx context.Context, daemonBase string, release ...string) []openshell.Check {
+	managed := a.ManagedHost() || onManagedHost()
+	var cfg *config.Config
+	if !managed {
+		cfg = a.Cfg
+	}
+	version := ""
+	if len(release) > 0 {
+		version = release[0]
+	}
+	base, supervisor, sandbox := configuredImageRefsForRelease(cfg, version)
+	runtimeImage := true
+	policy := ""
+	if a.Cfg != nil {
+		i := a.Cfg.Sandbox.OpenShell.Image
+		if !managed {
+			policy = i.PullPolicy
+		}
+	}
+	if a.ManagedHost() || onManagedHost() {
+		renderedBase := false
+		if r, err := managedDockerImageGateway(); err == nil {
+			if r.DefaultImage != "" {
+				base = r.DefaultImage
+				renderedBase = true
+			}
+			if r.SupervisorImage != "" {
+				supervisor = r.SupervisorImage
+			}
+			if r.SandboxRuntimeImage != "" {
+				sandbox = r.SandboxRuntimeImage
+			}
+			policy = r.ImagePullPolicy
+		}
+		if daemonBase != "" && !renderedBase {
+			base = daemonBase
+		}
+	} else if a.Gateway != nil {
+		if st, err := a.Gateway.State(); err == nil {
+			im := st.DockerImageSettings()
+			if im.DefaultImage != "" {
+				base = im.DefaultImage
+			}
+			if im.SupervisorImage != "" {
+				supervisor = im.SupervisorImage
+			}
+			if im.SandboxRuntimeImage != "" {
+				sandbox = im.SandboxRuntimeImage
+			}
+			if im.ImagePullPolicy != "" {
+				policy = im.ImagePullPolicy
+			}
+			runtimeImage = im.SupervisorBin == ""
+		}
+	}
+	refs := []struct{ id, title, ref string }{
+		{CheckIDBaseImage, "Base image", base},
+		{CheckIDSupervisorImage, "Supervisor image", supervisor},
+		{CheckIDSandboxRuntimeImage, "Sandbox runtime image", sandbox},
+	}
+	var docker image.Docker
+	if a.ImageInspect == nil {
+		goos := a.GOOS
+		if goos == "" {
+			goos = runtime.GOOS
+		}
+		docker = image.ManagedCLI(a.ManagedHost() || onManagedHost(), goos)
+	}
+	never := policy == "never"
+	var rows []openshell.Check
+	for _, item := range refs {
+		c := openshell.Check{ID: item.id, Title: item.title}
+		if policy == "always" {
+			c.Status, c.Detail = openshell.StatusFail, "gateway image_pull_policy always would fetch locally built sandbox overlays; use if_not_present or never"
+			rows = append(rows, c)
+			continue
+		}
+		if item.id == CheckIDSandboxRuntimeImage && !runtimeImage {
+			c.Status, c.Detail = openshell.StatusSkip, "the gateway uses supervisor_bin instead of a sandbox runtime image"
+			rows = append(rows, c)
+			continue
+		}
+		if never && !localImageID(item.ref) {
+			c.Status, c.Detail = openshell.StatusFail, "offline mode needs an immutable local sha256 image ID for "+item.title+"; set sandbox.openshell.image and stage it"
+			rows = append(rows, c)
+			continue
+		}
+		var err error
+		if a.ImageInspect != nil {
+			err = a.ImageInspect(ctx, item.ref)
+		} else {
+			err = inspectStagedImage(ctx, docker, item.ref)
+		}
+		if err == nil {
+			c.Status, c.Detail = openshell.StatusPass, item.ref+" is local"
+		} else if never {
+			c.Status, c.Detail = openshell.StatusFail, item.ref+" is not local; stage it with `defenseclaw sandbox stage-images --from DIR`"
+		} else {
+			c.Status, c.Detail = openshell.StatusWarn, item.ref+" is not local; the next sandbox start may pull it"
+		}
+		rows = append(rows, c)
+	}
+	return rows
 }
 
 // imagesCheck reports the hook-verified harness images a sandbox can start

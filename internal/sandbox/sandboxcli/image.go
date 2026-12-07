@@ -99,14 +99,15 @@ func (b *builderImages) spec(h *harness.Spec, microVM bool) (image.BuildSpec, er
 		DefenseClawVersion: manager.ImageVersion(), MicroVM: microVM,
 	}
 	if a.Cfg != nil {
-		bs.HarnessVersion = a.Cfg.Sandbox.OpenShell.Image.HarnessVersions[h.Name]
-		bs.BaseImage = a.Cfg.Sandbox.OpenShell.Image.Base
 		bs.IngressPort = a.Cfg.OpenShellIngressPort()
 		trusted, err := image.TrustedCAsFor(a.Cfg)
 		if err != nil {
 			return image.BuildSpec{}, err
 		}
 		bs.TrustedCAs = trusted
+		if err := image.ConfigureBuildSpec(&bs, a.Cfg, a.imageDataDir()); err != nil {
+			return image.BuildSpec{}, err
+		}
 	}
 	return bs, nil
 }

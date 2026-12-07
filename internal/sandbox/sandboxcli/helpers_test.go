@@ -63,6 +63,9 @@ type fakeDaemon struct {
 	calls     []call
 	status    sandboxapi.Status
 	sandboxes map[string]*sandboxapi.Sandbox
+	// modelKeys represents the gateway provider's current key. The fake
+	// harness reads it when it makes a model call during an attached session.
+	modelKeys map[string]string
 	approvals []sandboxapi.Approval
 	events    []sandboxapi.ActivityEvent
 	explain   sandboxapi.Explain
@@ -521,6 +524,15 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			var req sandboxapi.StartRequest
 			_ = json.Unmarshal(body, &req)
+			if req.LLM != nil {
+				if d.modelKeys == nil {
+					d.modelKeys = make(map[string]string)
+				}
+				for _, key := range req.LLM.Credentials {
+					d.modelKeys[name] = key
+					break
+				}
+			}
 			if sb.Phase != "ready" {
 				sb.Session++
 			}
@@ -1146,7 +1158,10 @@ func newTestApp(t *testing.T, input string, sandboxes ...sandboxapi.Sandbox) *te
 		},
 		LookPath: func(name string) (string, error) { return "/usr/bin/" + name, nil },
 		Getenv:   func(k string) string { return ta.env[k] },
-		Environ:  func() []string { return nil },
+		BedrockKey: func(context.Context, string) (string, error) {
+			return ta.env[EnvBedrockToken], nil
+		},
+		Environ: func() []string { return nil },
 		// Never the developer's real ssh.
 		AccountCheck: func() error { return nil },
 		Getwd:        func() (string, error) { return ta.project, nil },

@@ -246,6 +246,21 @@ type Installer struct {
 	// discover the Discover registration, dial it and PrepareUpgrade, with
 	// the images gateway.toml leaves to the release: RuntimeImages).
 	PrepareUpgrade func(ctx context.Context, release Version) error
+	// UpgradeRuntimeImages selects target-release Docker images and pull
+	// policy when DefenseClaw's config maps them to an internal registry.
+	UpgradeRuntimeImages func(release Version, state *GatewayConfigState) ([]string, string)
+	// StageRuntimeImages writes the refs just pulled to the gateway config
+	// before the installer's restart. It returns an undo for a failed install
+	// that left the old CLI in place. The lifecycle lock is held by Install.
+	StageRuntimeImages func(ctx context.Context, release Version, state *GatewayConfigState) (undo func(context.Context) error, err error)
+	// CommitRuntimeImages retires the rollback record only after the target
+	// CLI and gateway have been verified as healthy.
+	CommitRuntimeImages func(ctx context.Context, release Version) error
+	undoRuntimeImages   func(context.Context) error
+	// UpgradeFromVersion is the installed CLI version observed before the
+	// upgrade. A staged-image callback can distinguish an interrupted stage
+	// from a marker left behind after a completed earlier release.
+	UpgradeFromVersion Version
 	// CountMicroVMs counts the MicroVMs that run as this account, which
 	// PrepareUpgrade's default trusts only when it cannot read the
 	// gateway's sandboxes (default CountMicroVMs with Runner).
@@ -434,8 +449,10 @@ func (i *Installer) Upgrade(ctx context.Context) (*InstallResult, error) {
 	return i.install(ctx, true)
 }
 
-func (i *Installer) install(ctx context.Context, upgrade bool) (*InstallResult, error) {
+func (i *Installer) install(ctx context.Context, upgrade bool) (_ *InstallResult, retErr error) {
 	i.defaults()
+	i.undoRuntimeImages = nil
+	i.UpgradeFromVersion = Version{}
 	if err := CheckPlatform(i.GOOS); err != nil {
 		return nil, err
 	}
@@ -446,6 +463,9 @@ func (i *Installer) install(ctx context.Context, upgrade bool) (*InstallResult, 
 		return nil, fmt.Errorf("openshell: installer URL must be https, got %q", i.URL)
 	}
 	existing := i.findExisting(ctx)
+	if existing != nil {
+		i.UpgradeFromVersion = existing.Version
+	}
 	ownBrew := i.adoptBrewOfCLI(existing)
 	plan := &InstallPlan{Release: i.Release, URL: i.URL, SHA256: i.SHA256, Existing: existing, GOOS: i.GOOS, ConfigDir: i.configDir()}
 	target, targetErr := ParseVersion(i.Release)
@@ -600,6 +620,13 @@ func (i *Installer) install(ctx context.Context, upgrade bool) (*InstallResult, 
 		if err := i.PrepareUpgrade(ctx, target); err != nil {
 			return nil, err
 		}
+		if i.undoRuntimeImages != nil {
+			defer func() {
+				if retErr != nil {
+					retErr = i.restoreRuntimeImagesIfOld(ctx, target, retErr)
+				}
+			}()
+		}
 	}
 
 	// An old keg is already present during an upgrade. Only a change made
@@ -622,7 +649,12 @@ func (i *Installer) install(ctx context.Context, upgrade bool) (*InstallResult, 
 			defer cancel()
 			if i.VerifyGateway(probeCtx) == nil {
 				after, err := i.installedCLI(ctx)
-				if err == nil {
+				if err == nil && (!upgrading || after.Version.Compare(target) >= 0) {
+					if upgrading {
+						if err := i.commitRuntimeImages(ctx, target); err != nil {
+							return nil, err
+						}
+					}
 					return &InstallResult{Plan: plan, Installed: true, CLIVersion: after.Version}, nil
 				}
 			}
@@ -658,7 +690,63 @@ func (i *Installer) install(ctx context.Context, upgrade bool) (*InstallResult, 
 	if err := i.VerifyGateway(ctx); err != nil {
 		return nil, fmt.Errorf("openshell: %s installed but the gateway is not healthy: %w", after.Version, err)
 	}
+	if upgrading {
+		if err := i.commitRuntimeImages(ctx, target); err != nil {
+			return nil, err
+		}
+	}
 	return &InstallResult{Plan: plan, Installed: true, CLIVersion: after.Version}, nil
+}
+
+func (i *Installer) commitRuntimeImages(ctx context.Context, target Version) error {
+	if i.CommitRuntimeImages == nil {
+		return nil
+	}
+	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := i.CommitRuntimeImages(commitCtx, target); err != nil {
+		return fmt.Errorf("openshell: record completed runtime image upgrade: %w", err)
+	}
+	return nil
+}
+
+func (i *Installer) restoreRuntimeImagesIfOld(ctx context.Context, target Version, cause error) error {
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	paths := []string{i.PackageCLI}
+	if i.PackageCLI == "" && i.GOOS == "darwin" && filepath.IsAbs(i.BrewPrefix) {
+		paths = append(paths, filepath.Join(i.BrewPrefix, "bin", DefaultBinary))
+	}
+	paths = append(paths, i.onPath())
+	paths = append(paths, i.Candidates...)
+	knownOld := false
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		found := i.probeCLI(checkCtx, path)
+		if found == nil || found.Version == (Version{}) {
+			continue
+		}
+		if found.Version.Compare(target) >= 0 {
+			if err := i.commitRuntimeImages(checkCtx, target); err != nil {
+				return fmt.Errorf("%w; %v", cause, err)
+			}
+			return cause
+		}
+		knownOld = true
+		// The first installed package or formula binary is the one this
+		// upgrade would replace. An unrelated newer CLI must not suppress
+		// restoring refs for the older gateway service.
+		break
+	}
+	if !knownOld {
+		return fmt.Errorf("%w; gateway image refs were staged for %s, but the installed CLI version could not be checked; check the OpenShell CLI before setting up or restarting the gateway", cause, target)
+	}
+	if err := i.undoRuntimeImages(checkCtx); err != nil {
+		return fmt.Errorf("%w; restoring the previous gateway image refs also failed: %v", cause, err)
+	}
+	return cause
 }
 
 // upgradeOtherClientsNote is the plan's note of an in-place upgrade that
@@ -731,17 +819,76 @@ func (i *Installer) ResignVMDriver(ctx context.Context) error {
 func (i *Installer) prepareUpgrade(ctx context.Context, release Version) error {
 	reg, err := Discover(i.Discover)
 	if err != nil {
-		return unreachableRefusal(ctx, ErrSandboxesRunning, fmt.Errorf("no usable registration: %w", err), i.CountMicroVMs, "upgrade")
+		if refusal := unreachableRefusal(ctx, ErrSandboxesRunning, fmt.Errorf("no usable registration: %w", err), i.CountMicroVMs, "upgrade"); refusal != nil {
+			return refusal
+		}
+		undo, prepErr := i.prepareRuntimeImages(ctx, release)
+		return i.finishRuntimeImagePreparation(ctx, undo, prepErr)
 	}
 	c, err := Dial(reg, ClientOptions{RPCTimeout: 10 * time.Second})
 	if err != nil {
-		return unreachableRefusal(ctx, ErrSandboxesRunning, fmt.Errorf("no connection: %w", err), i.CountMicroVMs, "upgrade")
+		if refusal := unreachableRefusal(ctx, ErrSandboxesRunning, fmt.Errorf("no connection: %w", err), i.CountMicroVMs, "upgrade"); refusal != nil {
+			return refusal
+		}
+		undo, prepErr := i.prepareRuntimeImages(ctx, release)
+		return i.finishRuntimeImagePreparation(ctx, undo, prepErr)
 	}
 	defer c.Close()
-	return PrepareUpgrade(ctx, c, func(ctx context.Context) error {
-		st, _ := (&GatewayConfigurator{Dir: i.Discover.ConfigDir, GOOS: i.GOOS, Runner: i.Runner}).Read()
-		return PullRuntimeImages(ctx, i.Runner, st.RuntimeImages(release))
+	var undo func(context.Context) error
+	prepared := false
+	err = PrepareUpgrade(ctx, c, func(ctx context.Context) error {
+		prepared = true
+		var prepErr error
+		undo, prepErr = i.prepareRuntimeImages(ctx, release)
+		return prepErr
 	}, i.CountMicroVMs)
+	if err == nil && !prepared {
+		// PrepareUpgrade skips the pull callback for a live VM driver. The
+		// gateway file can omit compute_driver when VM is the default.
+		if info, infoErr := c.GatewayInfo(ctx); infoErr == nil {
+			if driver, driverErr := GatewayDriver(info); driverErr == nil && driver.Name == DriverVM {
+				return nil
+			}
+		}
+		undo, err = i.prepareRuntimeImages(ctx, release)
+	}
+	return i.finishRuntimeImagePreparation(ctx, undo, err)
+}
+
+// prepareRuntimeImages reads the gateway's local Docker settings, checks the
+// images and stages target refs before the installer restarts it. A stopped
+// gateway still has this file, so the check does not need a live connection.
+func (i *Installer) prepareRuntimeImages(ctx context.Context, release Version) (func(context.Context) error, error) {
+	st, err := (&GatewayConfigurator{Dir: i.Discover.ConfigDir, GOOS: i.GOOS, Runner: i.Runner}).Read()
+	if err != nil {
+		return nil, fmt.Errorf("openshell: read gateway images before upgrade: %w", err)
+	}
+	if st.ComputeDriver == DriverVM || (st.ComputeDriver == "" && i.GOOS == "darwin") {
+		return nil, nil
+	}
+	images, policy := st.RuntimeImages(release), st.RuntimeImagePullPolicy()
+	if i.UpgradeRuntimeImages != nil {
+		images, policy = i.UpgradeRuntimeImages(release, st)
+	}
+	if err := PullRuntimeImages(ctx, i.Runner, images, policy); err != nil {
+		return nil, err
+	}
+	if i.StageRuntimeImages != nil {
+		return i.StageRuntimeImages(ctx, release, st)
+	}
+	return nil, nil
+}
+
+func (i *Installer) finishRuntimeImagePreparation(ctx context.Context, undo func(context.Context) error, err error) error {
+	if err != nil && undo != nil {
+		if undoErr := undo(context.WithoutCancel(ctx)); undoErr != nil {
+			err = errors.Join(err, fmt.Errorf("restore the previous gateway image refs after failed preparation: %w", undoErr))
+		}
+	}
+	if err == nil {
+		i.undoRuntimeImages = undo
+	}
+	return err
 }
 
 // PrepareUpgrade readies the gateway c talks to for the restart of an
@@ -799,29 +946,49 @@ const runtimeImageRepository = "ghcr.io/nvidia/openshell"
 func (s *GatewayConfigState) RuntimeImages(release Version) []string {
 	var d dockerRuntime
 	if s != nil {
+		if s.ComputeDriver == DriverVM {
+			return nil
+		}
 		d = s.docker
 	}
 	var images []string
-	if strings.TrimSpace(d.SupervisorImage) == "" {
+	if strings.TrimSpace(d.SupervisorImage) != "" {
+		images = append(images, d.SupervisorImage)
+	} else {
 		images = append(images, runtimeImageRepository+"/supervisor:"+release.String())
 	}
-	if strings.TrimSpace(d.SandboxRuntimeImage) == "" && strings.TrimSpace(d.SupervisorBin) == "" {
-		images = append(images, runtimeImageRepository+"/sandbox:"+release.String())
+	if strings.TrimSpace(d.SupervisorBin) == "" {
+		if strings.TrimSpace(d.SandboxRuntimeImage) != "" {
+			images = append(images, d.SandboxRuntimeImage)
+		} else {
+			images = append(images, runtimeImageRepository+"/sandbox:"+release.String())
+		}
 	}
 	return images
+}
+
+func (s *GatewayConfigState) RuntimeImagePullPolicy() string {
+	if s != nil {
+		return s.docker.ImagePullPolicy
+	}
+	return ""
 }
 
 // PullRuntimeImages has Docker pull each of images that is not local
 // (RuntimeImages), so that the upgraded gateway's docker driver finds them
 // as it starts. A pull that fails, most often because Docker cannot reach
 // ghcr.io, is ErrRuntimeImages: the restarted gateway would not start.
-func PullRuntimeImages(ctx context.Context, run Runner, images []string) error {
+func PullRuntimeImages(ctx context.Context, run Runner, images []string, policy string) error {
+	never := policy == "never"
 	for _, img := range images {
 		if _, err := run.Output(ctx, Command{Name: "docker", Args: []string{"image", "inspect", "--format", "{{.Id}}", img}, Timeout: 30 * time.Second}); err == nil {
 			continue
 		}
+		if never {
+			return fmt.Errorf("%w (%s is absent locally and image_pull_policy is never): stage the image with `defenseclaw sandbox stage-images --from DIR` before upgrade", ErrRuntimeImages, img)
+		}
 		if out, err := run.Output(ctx, Command{Name: "docker", Args: []string{"pull", img}, Timeout: 10 * time.Minute}); err != nil {
-			return fmt.Errorf("%w (docker pull %s: %v: %s): let Docker reach ghcr.io, or load the image, then upgrade",
+			return fmt.Errorf("%w (docker pull %s: %v: %s): let Docker reach the configured registry, or stage the image, then upgrade",
 				ErrRuntimeImages, img, err, lastLine(out))
 		}
 	}

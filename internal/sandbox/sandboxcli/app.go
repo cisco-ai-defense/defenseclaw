@@ -152,6 +152,8 @@ type App struct {
 	ExecProcess func(path string, argv, env []string) error
 	LookPath    func(string) (string, error)
 	Getenv      func(string) string
+	// BedrockKey mints a short-term API key on this host. Tests may replace it.
+	BedrockKey func(context.Context, string) (string, error)
 	// AccountCheck reports an *openshell.AccountLookupError when the ssh the
 	// OpenShell CLI runs cannot find the calling account (default
 	// openshell.CheckAccountLookup over PATH). Only a managed computer's run
@@ -187,6 +189,8 @@ type App struct {
 	// the docker driver, Docker Desktop's refuses a run up front
 	// (dockerDesktopRefusal).
 	DockerEngine func(ctx context.Context) (string, error)
+	// ImageInspect reports whether the current Docker engine has a ref.
+	ImageInspect func(context.Context, string) error
 	// DockerVMLandlock is the Landlock ABI of Docker Desktop's Linux VM
 	// kernel, probed in a local image (openshell.DockerVMLandlockABI), which
 	// decides dockerDesktopRefusal. It is also the doctor's probe

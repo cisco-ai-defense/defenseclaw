@@ -1192,6 +1192,17 @@
     ]
   },
   {
+    "path": "sandbox stage-images",
+    "use": "stage-images",
+    "short": "Import offline sandbox images and a pinned harness binary",
+    "flags": [
+      {
+        "name": "from",
+        "type": "string"
+      }
+    ]
+  },
+  {
     "path": "sandbox start",
     "use": "start \u003cname\u003e",
     "short": "Start a stopped sandbox for a new session",

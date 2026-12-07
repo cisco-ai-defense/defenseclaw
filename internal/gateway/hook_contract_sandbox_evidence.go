@@ -183,11 +183,15 @@ func sandboxHarnessHookContractFor(cfg *config.Config, connectorName string, hos
 	for _, microVM := range targets {
 		// The same BuildSpec the sandbox manager selects its image with
 		// (manager.Manager.image, sandboxcli builderImages.spec).
-		c, err := image.NewContext(image.BuildSpec{
-			Harness: spec, HarnessVersion: cfg.Sandbox.OpenShell.Image.HarnessVersions[spec.Name], BaseImage: cfg.Sandbox.OpenShell.Image.Base,
-			UID: host.UID, GID: host.GID, IngressPort: cfg.OpenShellIngressPort(), FailMode: connector.SandboxFailMode,
+		bs := image.BuildSpec{
+			Harness: spec,
+			UID:     host.UID, GID: host.GID, IngressPort: cfg.OpenShellIngressPort(), FailMode: connector.SandboxFailMode,
 			DefenseClawVersion: host.Release, Owner: owner, MicroVM: microVM, TrustedCAs: trusted,
-		})
+		}
+		if err := image.ConfigureBuildSpec(&bs, cfg, cfg.DataDir); err != nil {
+			continue
+		}
+		c, err := image.NewContext(bs)
 		if err != nil {
 			// A pinned harness version without a reviewed sandbox contract, a
 			// root run-as identity or an invalid release renders no image a

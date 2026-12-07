@@ -19,6 +19,7 @@
 package image
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"strings"
@@ -43,7 +44,7 @@ func localBaseDocker(t *testing.T, c *Context, baseID, repoDigest string, onBase
 	tagged, built := false, false
 	return &fakeDocker{handler: func(args []string, stdin []byte) (string, int) {
 		switch {
-		case args[0] == "image" && args[1] == "inspect" && args[len(args)-1] == c.Spec.BaseImage:
+		case args[0] == "image" && args[1] == "inspect" && args[len(args)-1] == c.Spec.BaseImage && c.Spec.BaseImage != baseID:
 			if repoDigest == "" {
 				return "", 1 // the classic store: no repo digest for a local build
 			}
@@ -84,6 +85,43 @@ func localBaseDocker(t *testing.T, c *Context, baseID, repoDigest string, onBase
 	}}
 }
 
+func TestOfflineMicroVMResolverCheckUsesLocalBase(t *testing.T) {
+	baseID := "sha256:" + strings.Repeat("f6", 32)
+	spec := testSpec(harness.Codex)
+	spec.BaseImage = baseID
+	spec.Offline = true
+	spec.MicroVM = true
+	c := mustContext(t, spec)
+	docker := localBaseDocker(t, c, baseID, "", true)
+	docker.exportedHosts = exportedHosts{present: true, typeflag: tar.TypeReg, data: []byte("127.0.0.1 localhost\n")}
+	firstBuild := docker.handler
+	builds := 0
+	alias := BaseAliasRepository + ":" + strings.TrimPrefix(baseID, "sha256:")
+	docker.handler = func(args []string, stdin []byte) (string, int) {
+		if args[0] == "image" && args[1] == "rm" && args[len(args)-1] != c.Tag {
+			return "", 0 // removing the temporary check image keeps the completed image
+		}
+		if args[0] == "build" {
+			builds++
+			if builds == 2 {
+				if !bytes.Contains(stdin, []byte("FROM "+alias+" AS dc-localhost-tool\n")) ||
+					bytes.Contains(stdin, []byte("FROM "+baseID+" AS dc-localhost-tool\n")) {
+					t.Errorf("the exported resolver check does not use the local base alias")
+				}
+				return "", 0
+			}
+		}
+		return firstBuild(args, stdin)
+	}
+	b := &Builder{Docker: docker, Store: testStore(t)}
+	if _, err := b.Build(context.Background(), spec, BuildOptions{SkipHookFire: true}); err != nil {
+		t.Fatal(err)
+	}
+	if builds != 2 {
+		t.Fatalf("want the overlay and exported-resolver check builds, got %d", builds)
+	}
+}
+
 // GAP-0230: sandbox.openshell.image.base names an image the administrator built in
 // the person's Docker engine by its image ID. The overlay builds FROM a
 // local name of exactly that image, never from the registry, with the
@@ -96,16 +134,22 @@ func TestBuildRunsOnALocalBaseImage(t *testing.T) {
 		name       string
 		repoDigest string
 		microVM    bool
+		imageID    bool
 	}{
-		{"classic store", "", false},
-		{"containerd store", `"corp-base@` + baseID + `"`, false},
-		{"MicroVM classic store", "", true},
-		{"MicroVM containerd store", `"corp-base@` + baseID + `"`, true},
+		{"classic store", "", false, false},
+		{"containerd store", `"corp-base@` + baseID + `"`, false, false},
+		{"MicroVM classic store", "", true, false},
+		{"MicroVM containerd store", `"corp-base@` + baseID + `"`, true, false},
+		{"offline image ID", "", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := testSpec(harness.Codex)
 			spec.BaseImage = "corp-base@" + baseID
 			spec.MicroVM = tc.microVM
+			if tc.imageID {
+				spec.BaseImage = baseID
+				spec.Offline = true
+			}
 			c := mustContext(t, spec)
 			docker := localBaseDocker(t, c, baseID, tc.repoDigest, true)
 			b := &Builder{Docker: docker, Store: testStore(t)}
@@ -133,6 +177,20 @@ func TestBuildRunsOnALocalBaseImage(t *testing.T) {
 	}
 }
 
+func TestBareLocalImageIDMustExistBeforeOnlineBuild(t *testing.T) {
+	spec := testSpec(harness.Codex)
+	spec.BaseImage = "sha256:" + strings.Repeat("1", 64)
+	docker := &fakeDocker{handler: func([]string, []byte) (string, int) { return "", 1 }}
+	b := &Builder{Docker: docker, Store: testStore(t)}
+	_, err := b.Build(context.Background(), spec, BuildOptions{SkipHookFire: true})
+	if err == nil || !strings.Contains(err.Error(), "absent locally") {
+		t.Fatalf("missing bare image ID error = %v", err)
+	}
+	if docker.count("build") != 0 {
+		t.Fatal("a bare image ID absent locally reached Docker build")
+	}
+}
+
 func TestMicroVMLocalBaseUsesFinalStage(t *testing.T) {
 	spec := testSpec(harness.Codex)
 	spec.MicroVM = true
@@ -148,9 +206,9 @@ func TestMicroVMLocalBaseUsesFinalStage(t *testing.T) {
 	}
 	file := string(files[0].Data)
 	alias := BaseAliasRepository + ":" + strings.TrimPrefix(baseID, "sha256:")
-	if !strings.Contains(file, "FROM "+c.Spec.BaseImage+" AS dc-localhost-tool\n") ||
+	if !strings.Contains(file, "FROM "+alias+" AS dc-localhost-tool\n") ||
 		!strings.Contains(file, "FROM "+alias+"\n") ||
-		strings.Contains(file, "FROM "+c.Spec.BaseImage+"\n") {
+		strings.Contains(file, "FROM "+c.Spec.BaseImage) {
 		t.Fatalf("MicroVM base stages do not use the selected local base: %s", file[:300])
 	}
 }

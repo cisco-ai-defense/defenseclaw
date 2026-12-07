@@ -136,6 +136,7 @@ type openshellSettings struct {
 	E2fsprogsDir  string
 	// TelemetryAllowed is openshell.admin.allow_upstream_telemetry.
 	TelemetryAllowed bool
+	Image            config.OpenShellImageConfig
 	// RequiredFor says sandbox.admin or a profile's sandbox section sets
 	// required_for, which the docker_group_members advisory then covers
 	// (GAP-0554).
@@ -173,6 +174,7 @@ func openshellSettingsOf(goos string, cfg *config.Config) openshellSettings {
 	}
 	s.E2fsprogsDir = o.E2fsprogsDir
 	s.TelemetryAllowed = cfg.Sandbox.Admin.AllowUpstreamTelemetry != nil && *cfg.Sandbox.Admin.AllowUpstreamTelemetry
+	s.Image = cfg.Sandbox.OpenShell.Image
 	s.RequiredFor = requiredForConfigured(cfg)
 	s.AllowDowngrade = o.AllowDowngrade
 	return s
@@ -199,12 +201,20 @@ func requiredForConfigured(cfg *config.Config) bool {
 // is where the administrator's OpenShell keeps its MicroVM driver ("" keeps
 // the gateway's default search path).
 func (s openshellSettings) rendered(driverDir string) openshell.RenderedGateway {
-	return openshell.RenderedGateway{
+	r := openshell.RenderedGateway{
 		BindAddress:      "127.0.0.1:" + strconv.Itoa(s.GatewayPort),
 		ComputeDriver:    openshell.ComputeDriver(s.computeDriver()),
 		DriverDir:        driverDir,
 		TelemetryEnabled: s.TelemetryAllowed,
 	}
+	if r.ComputeDriver == openshell.DriverDocker {
+		images := config.ResolveEffectiveRuntimeImages(s.Image, openshell.DockerImageSettings{}, openshell.DockerImageSettings{}, s.Version, s.Version)
+		r.DefaultImage = images.Gateway.DefaultImage
+		r.SupervisorImage = images.Gateway.SupervisorImage
+		r.SandboxRuntimeImage = images.Gateway.SandboxRuntimeImage
+		r.ImagePullPolicy = images.Gateway.ImagePullPolicy
+	}
+	return r
 }
 
 // computeDriver is the driver gateway.toml renders: vm for auto (the
@@ -493,7 +503,8 @@ func (l *lifecycle) planOpenShell(ctx context.Context, p *plan) error {
 	}
 	settings := openshellSettingsOf(env.GOOS, p.config.Loaded)
 	op := &openshellPlan{settings: settings}
-	op.defaultNamespaceBridge = dockerBridgeHolds(env.GOOS, settings, l.openShellAppliedForPlan())
+	previous := l.openShellAppliedForPlan()
+	op.defaultNamespaceBridge = dockerBridgeHolds(env.GOOS, settings, previous)
 	p.openshell = op
 	l.osPlan = op
 
@@ -539,7 +550,7 @@ func (l *lifecycle) planOpenShell(ctx context.Context, p *plan) error {
 	}
 	root := rootOwner()
 	op.dirs = append(op.dirs, desiredDir{Path: env.openshellDir(), Mode: 0o755, Owner: root})
-	if err := env.renderGatewayFiles(op); err != nil {
+	if err := env.renderGatewayFiles(op, previous); err != nil {
 		return err
 	}
 	units, socket, err := env.renderUserUnits(p, op)
@@ -785,6 +796,10 @@ type openshellApplied struct {
 	Driver   string `json:"driver"`
 	Fallback string `json:"driver_fallback,omitempty"`
 	Version  string `json:"version,omitempty"`
+	// Image refs come from the last committed apply. The rendered file may
+	// already hold a newer target after an interrupted ensure.
+	SupervisorImage     string `json:"supervisor_image,omitempty"`
+	SandboxRuntimeImage string `json:"sandbox_runtime_image,omitempty"`
 	// RaisedFrom is the setup-mode pin Version was raised from
 	// (openshellSettings.RaisedFrom), so status and verify name it too.
 	RaisedFrom   string `json:"raised_from,omitempty"`
@@ -818,6 +833,12 @@ func appliedOf(op *openshellPlan) *openshellApplied {
 		DefaultNamespaceBridge: op.defaultNamespaceBridge}
 	if a.usesDocker() {
 		a.DockerNamespace = openshell.ManagedDockerNamespace
+		imageRender := op.rendered
+		if imageRender.ComputeDriver != openshell.DriverDocker {
+			imageRender = s.fallbackSettings().rendered("")
+		}
+		a.SupervisorImage = imageRender.SupervisorImage
+		a.SandboxRuntimeImage = imageRender.SandboxRuntimeImage
 	}
 	return a
 }

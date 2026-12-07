@@ -454,6 +454,25 @@ func TestInstallUpgradesInPlace(t *testing.T) {
 	})
 }
 
+func TestUpgradeCommitsRuntimeImagesAfterHealthyGateway(t *testing.T) {
+	f := newInstallFixture(t, fakeScript, "openshell 0.1.1", "openshell "+openshell.InstallerVersion)
+	f.inst.Release = openshell.InstallerTag
+	commits := 0
+	f.inst.CommitRuntimeImages = func(_ context.Context, target openshell.Version) error {
+		commits++
+		if target.String() != openshell.InstallerVersion {
+			t.Fatalf("committed release = %s", target)
+		}
+		return nil
+	}
+	if _, err := f.inst.Upgrade(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if commits != 1 {
+		t.Fatalf("healthy upgrade committed runtime images %d times, want once", commits)
+	}
+}
+
 // TestUpgradeHoldsTheLifecycleLock: NVIDIA's script restarts the gateway
 // minutes after PrepareUpgrade's check, and a sandbox DefenseClaw started
 // meanwhile was stopped by that restart without a flush. The upgrade now
@@ -577,10 +596,11 @@ func TestPullRuntimeImages(t *testing.T) {
 		t.Fatalf("no configuration: %v", got)
 	}
 	for toml, want := range map[string][]string{
-		"[openshell.drivers.docker]\nsupervisor_image = \"mirror.example/supervisor:1\"\n":    {sandbox},
-		"[openshell.drivers.docker]\nsandbox_runtime_image = \"mirror.example/sandbox:1\"\n":  {supervisor},
+		"[openshell.drivers.docker]\nsupervisor_image = \"mirror.example/supervisor:1\"\n":    {"mirror.example/supervisor:1", sandbox},
+		"[openshell.drivers.docker]\nsandbox_runtime_image = \"mirror.example/sandbox:1\"\n":  {supervisor, "mirror.example/sandbox:1"},
 		"[openshell.drivers.docker]\nsupervisor_bin = \"/opt/openshell/openshell-sandbox\"\n": {supervisor},
 		"[openshell.gateway]\ncompute_driver = \"docker\"\n":                                  {supervisor, sandbox},
+		"[openshell.gateway]\ncompute_driver = \"vm\"\n":                                      nil,
 	} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "gateway.toml"), []byte(toml), 0o600); err != nil {
@@ -599,16 +619,28 @@ func TestPullRuntimeImages(t *testing.T) {
 	r.On("docker image inspect", "", errors.New("exit status 1")) // the last rule that matches answers
 	r.On("docker image inspect --format {{.Id}} "+supervisor, "sha256:1\n", nil)
 	r.On("docker pull "+sandbox, "", nil)
-	if err := openshell.PullRuntimeImages(context.Background(), r, []string{supervisor, sandbox}); err != nil || r.Called("docker pull "+supervisor) || !r.Called("docker pull "+sandbox) {
+	if err := openshell.PullRuntimeImages(context.Background(), r, []string{supervisor, sandbox}, "if_not_present"); err != nil || r.Called("docker pull "+supervisor) || !r.Called("docker pull "+sandbox) {
 		t.Fatalf("pull: %v, calls %v", err, r.Calls())
 	}
 	r = &openshelltest.Runner{}
 	r.On("docker image inspect", "", errors.New("exit status 1"))
 	r.On("docker pull", "Error response from daemon: Get \"https://ghcr.io/v2/\": dial tcp: lookup ghcr.io: no such host\n", errors.New("exit status 1"))
-	err := openshell.PullRuntimeImages(context.Background(), r, []string{supervisor, sandbox})
+	err := openshell.PullRuntimeImages(context.Background(), r, []string{supervisor, sandbox}, "if_not_present")
 	if !errors.Is(err, openshell.ErrRuntimeImages) || !strings.Contains(err.Error(), "docker pull "+supervisor+": exit status 1: Error response from daemon") ||
-		!strings.Contains(err.Error(), "let Docker reach ghcr.io, or load the image, then upgrade") || r.Called("docker pull "+sandbox) {
+		!strings.Contains(err.Error(), "let Docker reach the configured registry, or stage the image, then upgrade") || r.Called("docker pull "+sandbox) {
 		t.Fatalf("pull offline: %v", err)
+	}
+	r = &openshelltest.Runner{}
+	r.On("docker image inspect", "", errors.New("exit status 1"))
+	err = openshell.PullRuntimeImages(context.Background(), r, []string{supervisor}, "never")
+	if !errors.Is(err, openshell.ErrRuntimeImages) || !strings.Contains(err.Error(), "stage-images") || r.Called("docker pull "+supervisor) {
+		t.Fatalf("Never policy attempted an offline pull: %v, calls %v", err, r.Calls())
+	}
+	r = &openshelltest.Runner{}
+	r.On("docker image inspect", "sha256:1\n", nil)
+	if err := openshell.PullRuntimeImages(context.Background(), r, []string{supervisor, sandbox}, "never"); err != nil ||
+		r.Called("docker pull "+supervisor) || r.Called("docker pull "+sandbox) {
+		t.Fatalf("staged images did not permit offline upgrade: %v, calls %v", err, r.Calls())
 	}
 }
 
@@ -806,6 +838,21 @@ func TestInstallOnMacTMUXHandlesBrewServicesRefusal(t *testing.T) {
 		if !running && !errors.Is(err, openshell.ErrBrewServicesTmux) {
 			t.Fatalf("stopped gateway error = %v", err)
 		}
+	}
+}
+
+func TestUpgradeInTMUXDoesNotAcceptOldCLIWhenGatewayAnswers(t *testing.T) {
+	t.Setenv("TMUX", "/tmp/test-tmux")
+	f := newInstallFixture(t, fakeScript, "openshell 0.1.6", "")
+	f.inst.GOOS = "darwin"
+	f.runner.On("/bin/sh", "Error: `brew services` cannot run under tmux!\n", nil)
+	f.inst.VerifyGateway = func(context.Context) error { return nil }
+	res, err := f.inst.Upgrade(context.Background())
+	if res != nil || !errors.Is(err, openshell.ErrBrewServicesTmux) {
+		t.Fatalf("old CLI and healthy old gateway = %+v, %v", res, err)
+	}
+	if f.prepared != 1 {
+		t.Fatalf("upgrade preparation ran %d times", f.prepared)
 	}
 }
 
@@ -1106,7 +1153,11 @@ func TestAnUpgradeOverAGatewayItCannotReadWaitsForItsMicroVMs(t *testing.T) {
 		}
 		f = newInstallFixture(t, fakeScript, existing, "openshell "+openshell.InstallerVersion)
 		f.inst.PrepareUpgrade = nil
-		f.inst.Discover = openshell.DiscoverOptions{ConfigDir: t.TempDir()}
+		configDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(configDir, "gateway.toml"), []byte("[openshell.gateway]\ncompute_driver = \"vm\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.inst.Discover = openshell.DiscoverOptions{ConfigDir: configDir}
 		f.inst.CountMicroVMs = noMicroVMs
 		if res, err := f.inst.Install(context.Background()); err != nil || !res.Installed || !f.ran() {
 			t.Fatalf("%s, no MicroVM: Install = %+v, %v", existing, res, err)

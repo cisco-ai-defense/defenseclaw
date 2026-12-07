@@ -197,7 +197,8 @@ func (p binaryPin) installRun(dest, version string) (string, error) {
 	}
 	b.WriteString(`*) echo "release ` + p.Version + ` has no pinned binary for $(uname -m)" >&2; exit 1 ;; esac; `)
 	b.WriteString(`tmp="$(mktemp -d)"; `)
-	b.WriteString(`curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 -o "$tmp/bin" "$url" || { rm -rf "$tmp"; echo "could not download $url (` + need + `)" >&2; exit 1; }; `)
+	b.WriteString(`if [ -f /opt/defenseclaw-staged/claude ]; then cp /opt/defenseclaw-staged/claude "$tmp/bin"; else `)
+	b.WriteString(`curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 -o "$tmp/bin" "$url" || { rm -rf "$tmp"; echo "could not download $url (` + need + `)" >&2; exit 1; }; fi; `)
 	b.WriteString(`got="$(sha256sum "$tmp/bin" | cut -d' ' -f1)"; `)
 	b.WriteString(`[ "$got" = "$want" ] || { rm -rf "$tmp"; echo "$url sha256 $got is not the pinned $want: refused (a proxy or mirror that rewrites the download fails here; ` + need + `)" >&2; exit 1; }; `)
 	b.WriteString(`install -d -o root -g root -m 0755 "$(dirname "$dest")"; `)

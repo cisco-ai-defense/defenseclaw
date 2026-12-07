@@ -79,6 +79,12 @@ func (b *Builder) Build(ctx context.Context, spec BuildSpec, opts BuildOptions) 
 	if err != nil {
 		return Record{}, err
 	}
+	if c.Spec.Offline && !local {
+		return Record{}, fmt.Errorf("openshell image: base %s is absent locally and image.pull_policy is never; stage it with `defenseclaw sandbox stage-images --from DIR`", c.Spec.BaseImage)
+	}
+	if strings.HasPrefix(c.Spec.BaseImage, "sha256:") && !local {
+		return Record{}, fmt.Errorf("openshell image: base %s is absent locally; a bare image ID cannot be pulled from a registry, so stage it with `defenseclaw sandbox stage-images --from DIR`", c.Spec.BaseImage)
+	}
 	if err := buildImage(ctx, b.Docker, files, c.Labels, c.Tag, b.Log); err != nil {
 		return Record{}, fmt.Errorf("openshell image: docker build %s: %w", c.Tag, err)
 	}
@@ -89,7 +95,14 @@ func (b *Builder) Build(ctx context.Context, spec BuildSpec, opts BuildOptions) 
 		}
 	}
 	if c.Spec.MicroVM {
-		if err := b.verifyExportedResolver(ctx, c); err != nil {
+		resolverBase := microVMResolverToolBase(c.Spec)
+		if local && resolverBase == c.Spec.BaseImage {
+			// The main build already named this exact local image by ID. The
+			// exported-host check must use the same alias when it builds its
+			// resolver tool, or BuildKit may ask a registry for the raw ID.
+			resolverBase = BaseAliasRepository + ":" + strings.TrimPrefix(base.ID, "sha256:")
+		}
+		if err := b.verifyExportedResolver(ctx, c, resolverBase); err != nil {
 			_, _ = output(ctx, b.Docker, nil, "image", "rm", "-f", c.Tag)
 			return Record{}, err
 		}

@@ -234,9 +234,13 @@ def _load_settings(data_dir: str | os.PathLike[str] | None, name: str) -> Sandbo
 
         cfg = dc_config.load(data_dir=data_dir, without_guardrail_profiles=True)
         image = cfg.sandbox.openshell.image
+        base_ref = image.base or (
+            image.registry_prefix.rstrip("/") + "/" + DEFAULT_BASE_IMAGE.removeprefix("ghcr.io/")
+            if image.registry_prefix else ""
+        )
         return SandboxImageSettings(
             harness_pin=str((image.harness_versions or {}).get(name, "") or "").strip(),
-            base_image=str(image.base or "").strip(),
+            base_image=str(base_ref).strip(),
             ingress_port=cfg.sandbox.effective_ingress_port(cfg.gateway.api_port),
             driver=str(cfg.enterprise_openshell.driver or ""),
         )

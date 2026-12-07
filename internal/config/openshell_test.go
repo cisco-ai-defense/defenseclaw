@@ -183,7 +183,7 @@ openshell:
   keep_headless: true
   workdir: {mode: copy, masks: ['.env*'], unmask: [.env.example], max_upload_mb: 100, git_depth: 50, on_exit: keep, undo_ignored: {enabled: true, max_mb: 64, dirs: [vendor]}}
   egress: {block: [paste.example], allow: ['*.npmjs.org'], unblocked: [webhook.site], ports: [443, 8443], large_upload_mb: 10, block_large_uploads: true, feed: none}
-  image: {base: 'registry.example/base@sha256:abc', harness_versions: {codex: 0.146.0}}
+  image: {base: 'registry.example/base@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', harness_versions: {codex: 0.146.0}}
   approvals: {debounce_ms: 1500, agent_proposals: false}
   resources: {cpu: '2', memory: 4Gi}
   harnesses: [claude-code, codex]

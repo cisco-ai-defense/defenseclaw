@@ -372,6 +372,7 @@ func (m *Manager) create(ctx context.Context, gw *Gateway, b *liveSandbox, in cr
 		// The harness's name for the credential (a template ID); the
 		// provider's gateway profile may be a regional one.
 		rec.CredentialProfile, rec.BedrockRegion = llm.profile.Template, in.req.LLM.BedrockRegion
+		rec.HostMintedBedrock = in.req.LLM.HostMintedBedrock
 		rec.LLMDigest = credentialDigest(llm.Credentials)
 	}
 	for _, c := range creds {
@@ -998,9 +999,12 @@ func (m *Manager) image(ctx context.Context, cfg *config.Config, spec *harness.S
 			spec.DisplayName, err, openshell.TrustedCAKey)
 	}
 	bs := image.BuildSpec{
-		Harness: spec, HarnessVersion: cfg.Sandbox.OpenShell.Image.HarnessVersions[spec.Name], BaseImage: cfg.Sandbox.OpenShell.Image.Base,
-		UID: uid, GID: gid, IngressPort: m.opts.IngressPort, FailMode: connector.SandboxFailMode,
+		Harness: spec,
+		UID:     uid, GID: gid, IngressPort: m.opts.IngressPort, FailMode: connector.SandboxFailMode,
 		DefenseClawVersion: m.opts.DefenseClawVersion, MicroVM: image.MicroVMTarget(d), TrustedCAs: trusted,
+	}
+	if err := image.ConfigureBuildSpec(&bs, cfg, m.opts.DataDir); err != nil {
+		return image.Record{}, sandboxapi.Errorf(sandboxapi.CodeImageUnavailable, "%v", err)
 	}
 	// A harness whose image hooks DefenseClaw cannot prove (no built-in mock
 	// LLM wiring) has no image a build could verify, so it is refused
