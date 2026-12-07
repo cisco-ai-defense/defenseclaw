@@ -13,18 +13,15 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 func TestBoxProbeChecksConfiguredCustomBinaryPinIndependently(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.DataDir = t.TempDir()
-	if err := os.Chmod(cfg.DataDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	binDir := filepath.Join(cfg.DataDir, "sandbox", "box-bin")
-	if err := os.MkdirAll(binDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	// Owner-private on every platform, also under an elevated Windows token
+	// that would give new folders to the Administrators group.
+	cfg.DataDir = testenv.PrivateTempDir(t)
+	binDir := testenv.PrivateSubdir(t, cfg.DataDir, "sandbox", "box-bin")
 	for _, name := range []string{"box", "strands-box-contain-trampoline", "strands-box-sock-alias"} {
 		if err := os.WriteFile(filepath.Join(binDir, name), []byte("pinned fixture"), 0o700); err != nil {
 			t.Fatal(err)

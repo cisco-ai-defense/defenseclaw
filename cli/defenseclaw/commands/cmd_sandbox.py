@@ -440,7 +440,11 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
         ),
         args=(_Arg("name"),),
         flags=(
-            _Flag("accept-policy-change", "string", "for a stopped Box, use this reviewed repository policy digest (or none if removed)"),
+            _Flag(
+                "accept-policy-change",
+                "string",
+                "for a stopped Box, use this reviewed repository policy digest (or none if removed)",
+            ),
             _Flag("no-snapshot", "bool", "keep the previous session's snapshot instead of taking a new one"),
             _Flag(
                 "new-snapshot",

@@ -113,7 +113,7 @@ func gap2473CellPack(cell string) string {
 func gap2473Pinned(t *testing.T, pack string) {
 	cells := gap2473Cells(t, pack)
 	raw, err := os.ReadFile(gap2473CellsFile)
-	if err != nil && !(os.IsNotExist(err) && os.Getenv("DEFENSECLAW_UPDATE_CREDENTIAL_SEARCH_CELLS") == "1") {
+	if err != nil && (!os.IsNotExist(err) || os.Getenv("DEFENSECLAW_UPDATE_CREDENTIAL_SEARCH_CELLS") != "1") {
 		t.Fatal(err)
 	}
 	var want, others []string

@@ -185,6 +185,7 @@ func TestCompileFilesProtectsHarnessProjectControlsWithoutCallerList(t *testing.
 }
 
 func TestCompileFilesGrantsOnlyIsolatedManagedPolicyDirectory(t *testing.T) {
+	skipBoxLaunchOnWindows(t)
 	plan := fileFixture(t)
 	eff := resolvedNetwork(t, "balanced", "codex")
 	plan.ReadOnly = []string{"/etc/codex"}

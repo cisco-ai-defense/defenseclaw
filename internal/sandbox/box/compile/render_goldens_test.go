@@ -19,7 +19,6 @@ package compile
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -28,9 +27,7 @@ import (
 // built-in pack and supported harness. The macOS facts gate must pass before
 // adding macOS goldens or enabling that backend.
 func TestRenderBoxLinuxGoldens(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Strands Box launches only on Linux: Render requires an executable launch command, and Windows file modes have no execute bit")
-	}
+	skipBoxLaunchOnWindows(t)
 	for _, pack := range []string{"open", "balanced", "strict"} {
 		for _, harness := range []string{"claudecode", "codex"} {
 			t.Run(pack+"/"+harness, func(t *testing.T) {

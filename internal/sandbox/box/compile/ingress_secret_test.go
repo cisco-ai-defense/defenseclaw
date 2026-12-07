@@ -15,6 +15,7 @@ import (
 )
 
 func TestRenderBoxIngressSecretIsDestinationScoped(t *testing.T) {
+	skipBoxLaunchOnWindows(t)
 	plan := renderFixture(t)
 	program := filepath.Join(t.TempDir(), "defenseclaw")
 	if err := os.WriteFile(program, []byte("fixture"), 0o700); err != nil {

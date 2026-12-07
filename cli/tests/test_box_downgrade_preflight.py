@@ -114,7 +114,7 @@ def test_box_preflight_refuses_invalid_config_and_missing_override(tmp_path, mon
         with pytest.raises(MigrationError, match=reason):
             migrations.check_box_rollback(str(tmp_path), "1.0.11")
 
-    config.write_text(f'sandbox:\n  box:\n    data_dir: "{tmp_path}/bad\\0path"\n', encoding="utf-8")
+    config.write_text(f'sandbox:\n  box:\n    data_dir: "{tmp_path.as_posix()}/bad\\0path"\n', encoding="utf-8")
     with pytest.raises(MigrationError, match="data directory is invalid"):
         migrations.check_box_rollback(str(tmp_path), "1.0.11")
 

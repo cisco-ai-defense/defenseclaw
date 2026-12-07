@@ -11,11 +11,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestStageSyncsEveryMemberAndDirectoryBeforeReturning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// Setup refuses Box on Windows before any download, so Stage never
+		// runs there; its directory fsync is a POSIX durability step.
+		t.Skip("Strands Box stages its Linux release only on Linux hosts")
+	}
 	files := []member{
 		{name: "box", mode: 0o700, typeflag: tar.TypeReg, data: "pinned box"},
 		{name: "strands-box-contain-trampoline", mode: 0o700, typeflag: tar.TypeReg, data: "pinned trampoline"},

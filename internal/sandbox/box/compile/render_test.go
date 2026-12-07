@@ -59,6 +59,7 @@ func renderFixture(t *testing.T) LaunchPlan {
 }
 
 func TestRenderBoxAcceptsOnlyFixedHarnessStartupEnvironment(t *testing.T) {
+	skipBoxLaunchOnWindows(t)
 	plan := renderFixture(t)
 	plan.Env["DISABLE_UPDATES"] = "1"
 	plan.Env["CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG"] = "1"
@@ -81,9 +82,7 @@ func TestRenderBoxAcceptsOnlyFixedHarnessStartupEnvironment(t *testing.T) {
 }
 
 func TestRenderBoxIsPrivateAndDoesNotCopyAmbientEnvironment(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Strands Box launches only on Linux: Render requires an executable launch command, and Windows file modes have no execute bit")
-	}
+	skipBoxLaunchOnWindows(t)
 	t.Setenv("DEFENSECLAW_GATEWAY_TOKEN", "canary")
 	plan := renderFixture(t)
 	eff := resolvedNetwork(t, "balanced", "codex")
@@ -130,6 +129,7 @@ func TestRenderBoxIsPrivateAndDoesNotCopyAmbientEnvironment(t *testing.T) {
 }
 
 func TestRenderBoxIngressBindingScoped(t *testing.T) {
+	skipBoxLaunchOnWindows(t)
 	plan := renderFixture(t)
 	helper := filepath.Join(t.TempDir(), "defenseclaw")
 	if err := os.WriteFile(helper, []byte("fixture"), 0o700); err != nil {
@@ -200,6 +200,7 @@ func TestRenderBoxRejectsUntrustedLaunchInputs(t *testing.T) {
 }
 
 func TestRenderBoxInitialHarnessCannotBeNestedExecGrant(t *testing.T) {
+	skipBoxLaunchOnWindows(t)
 	plan := renderFixture(t)
 	program := plan.Command[0]
 	plan.InitialCommandOnly = true
@@ -219,5 +220,16 @@ func TestRenderBoxInitialHarnessCannotBeNestedExecGrant(t *testing.T) {
 	plan.Files.Executables = []string{program}
 	if _, err := Render(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
 		t.Fatalf("initial harness was also nested-executable: %v", err)
+	}
+}
+
+// skipBoxLaunchOnWindows skips a test of the Box launch or file policy on
+// Windows. Strands Box runs only on Linux and macOS: its policy is written for
+// POSIX paths, and Render requires an executable launch command, which Windows
+// file modes cannot mark.
+func skipBoxLaunchOnWindows(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Strands Box launches only on Linux and macOS: its policy uses POSIX paths and executable file modes")
 	}
 }
