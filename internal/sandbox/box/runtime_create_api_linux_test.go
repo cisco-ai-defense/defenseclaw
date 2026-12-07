@@ -126,6 +126,9 @@ func TestBoxAPICreateBindingMasksTheSameWorkspaceSecret(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(project, ".env"), []byte("fixture-value\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(project, "README.md"), []byte("benign fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	r, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg },
 		Bindings: bindings, IngressReady: func() bool { return true }})
 	if err != nil {
@@ -150,6 +153,43 @@ func TestBoxAPICreateBindingMasksTheSameWorkspaceSecret(t *testing.T) {
 	}
 	if !slices.Contains(binding.Workdir.Masks, filepath.Join(project, ".env")) {
 		t.Fatal("Box binding did not hide the workspace secret from gateway file views")
+	}
+	view := sandboxauth.NewFSView(binding, nil)
+	if _, _, err := view.ReadFile(filepath.Join(project, ".env"), 1024); !errors.Is(err, sandboxauth.ErrMasked) {
+		t.Fatalf("gateway read of Box-masked secret was not refused: %v", err)
+	}
+	if data, _, err := view.ReadFile(filepath.Join(project, "README.md"), 1024); err != nil || string(data) != "benign fixture\n" {
+		t.Fatalf("gateway read of benign workspace file changed: %v", err)
+	}
+}
+
+func TestBoxAPICreateScansMasksEvenWithoutBindingStore(t *testing.T) {
+	store := testRecordStore(t)
+	cfg := config.DefaultConfig()
+	cfg.DataDir = store.dataDir
+	cfg.Sandbox.Enabled = true
+	cfg.Sandbox.Backend = sandboxbackend.Box
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, ".env"), []byte("fixture-value\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg },
+		IngressReady: func() bool { return true }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	renderRefusal := errors.New("test render stopped before launch")
+	r.renderLaunch = func(_ context.Context, _ *config.Config, _ sandboxapi.CreateRequest, admitted createAdmission, _ boxLayout) (compile.Rendered, error) {
+		if !slices.ContainsFunc(admitted.masked, func(mask workspace.MaskedPath) bool { return mask.Rel == ".env" }) {
+			t.Fatal("renderer omitted a workspace secret without a binding store")
+		}
+		return compile.Rendered{}, renderRefusal
+	}
+	req := sandboxapi.CreateRequest{Name: "masked", Harness: "codex", Project: project,
+		LLM: &sandboxapi.LLMCredential{Profile: profiles.OpenAIID,
+			Credentials: map[string]string{"OPENAI_API_KEY": "fixture-value"}}}
+	if _, err := r.Create(t.Context(), req); !errors.Is(err, renderRefusal) {
+		t.Fatalf("test render did not run: %v", err)
 	}
 }
 

@@ -179,7 +179,8 @@ func (r *Runtime) restoreLoadedRestart(rec *record, loaded *recordLoad) {
 		loaded.globalUnavailable()
 		return
 	}
-	if err := r.revokeBoxBindings(rec.ID, rec.Name, rec.BindingID); err != nil {
+	indexed, hasIndex := loaded.bindingIndexes[rec.ID]
+	if err := r.revokeBoxBindingsOwned(indexed, hasIndex, rec.ID, rec.Name, rec.BindingID); err != nil {
 		loaded.globalUnavailable()
 		return
 	}

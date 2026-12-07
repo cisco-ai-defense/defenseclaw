@@ -144,6 +144,10 @@ func (r *Runtime) revokeBoxBindings(id, name, bindingID string) error {
 	r.mu.Lock()
 	indexed, hasIndex := r.bindingIndexes[id]
 	r.mu.Unlock()
+	return r.revokeBoxBindingsOwned(indexed, hasIndex, id, name, bindingID)
+}
+
+func (r *Runtime) revokeBoxBindingsOwned(indexed bindingIndex, hasIndex bool, id, name, bindingID string) error {
 	if hasIndex && indexed.Name != name {
 		return errors.New("box binding index differs from its record")
 	}

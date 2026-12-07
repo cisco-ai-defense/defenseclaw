@@ -141,8 +141,8 @@ func boxNamespaceChecks(read func(string) ([]byte, error)) []openshell.Check {
 			checks = append(checks, openshell.Check{ID: "box-apparmor", Title: "AppArmor user namespace restriction", Status: openshell.StatusFail,
 				Detail: "the AppArmor user namespace restriction cannot be read safely; do not launch Box until this is resolved"})
 		case restricted == install.AppArmorUserNSOn:
-			checks = append(checks, openshell.Check{ID: "box-apparmor", Title: "AppArmor user namespace restriction", Status: openshell.StatusWarn,
-				Detail: "Ubuntu 24.04 may require an AppArmor profile bound to a root-owned copy of the Box trampoline with userns permission; this grants the launcher that permission while keeping the host-wide restriction on; DefenseClaw does not apply it"})
+			checks = append(checks, openshell.Check{ID: "box-apparmor", Title: "AppArmor user namespace restriction", Status: openshell.StatusFail,
+				Detail: "this Box Preview launch needs a separate trusted launcher on hosts with restricted user namespaces; keep the restriction enabled and use `--backend openshell`"})
 		}
 	}
 	return checks

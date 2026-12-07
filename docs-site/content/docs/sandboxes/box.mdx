@@ -61,8 +61,6 @@ pin match this release. The binary's checksum is checked again at launch;
 a custom binary must match the pin.
 
 On Ubuntu hosts that restrict unprivileged user namespaces, keep the host-wide
-AppArmor restriction enabled. `doctor --backend box` notes that a profile
-bound to a root-owned copy of the Box trampoline may be required and explains
-the trade-off. DefenseClaw does not apply the profile or change the host
-setting. Applying that profile alone does not enable Box on a host with this
-restriction in this release: Box refuses to start. OpenShell remains available.
+AppArmor restriction enabled. Box Preview refuses to start on these hosts, and
+`doctor --backend box` reports the failed prerequisite. Use OpenShell on that
+host. DefenseClaw does not change the host setting.

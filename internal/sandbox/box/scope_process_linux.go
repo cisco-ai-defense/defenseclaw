@@ -183,8 +183,12 @@ func (r *Runtime) startPreparedBox(ctx context.Context, rec *record) error {
 		if read == nil {
 			read = os.ReadFile
 		}
-		if _, err := install.ReadAppArmorUserNSState(read); err != nil {
+		state, err := install.ReadAppArmorUserNSState(read)
+		if err != nil {
 			return errors.New("box scope: AppArmor user namespace restriction cannot be read safely")
+		}
+		if state == install.AppArmorUserNSOn {
+			return errors.New("box scope: restricted user namespaces require a separate trusted launcher")
 		}
 	}
 	binary, config, err := r.preparedBoxPaths(rec)

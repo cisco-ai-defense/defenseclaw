@@ -593,6 +593,46 @@ func TestBoxRestartCrashAfterBindingSaveClearsStaleOwner(t *testing.T) {
 	}
 }
 
+func TestBoxRestartCrashAfterMintBeforeRecordSaveRevokesOwner(t *testing.T) {
+	records := testRecordStore(t)
+	bindings := testBoxBindingStore(t, records.dataDir)
+	r, err := New(Options{DataDir: records.dataDir, Bindings: bindings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000104")
+	rec.Restarting = true
+	if err := r.beginActiveCreate(rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.reserveCreatingRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.prepareLayout(rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.publishBindingIndex(rec.Name, rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := bindings.Mint(sandboxauth.Spec{SandboxID: "box:" + rec.ID, SandboxName: rec.Name,
+		Connector: rec.Harness, Workdir: testBoxBindingSpec(rec).Workdir}); err != nil {
+		t.Fatal(err)
+	}
+	r.finishActiveCreate(rec.Name, rec.ID)
+	restarted, err := New(Options{DataDir: records.dataDir, Bindings: bindings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded := records.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "stopped" ||
+		loaded.records[0].BindingID != "" || restarted.Holds(rec.Name) != backend.Held {
+		t.Fatal("recovered restart changed the Box owner")
+	}
+	if listed := bindings.List(); len(listed) != 0 {
+		t.Fatal("recovered stopped Box retained an orphan ingress binding")
+	}
+}
+
 func TestBoxBindingSweepFailureKeepsTheRuntimeUnavailable(t *testing.T) {
 	records := testRecordStore(t)
 	bindings := testBoxBindingStore(t, records.dataDir)

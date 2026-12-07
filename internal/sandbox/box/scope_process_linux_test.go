@@ -28,7 +28,7 @@ func TestBoxLaunchRefusesUnknownAppArmorStateBeforePaths(t *testing.T) {
 		{name: "unreadable", read: func(string) ([]byte, error) { return nil, os.ErrPermission }, wantErr: "AppArmor user namespace restriction cannot be read safely"},
 		{name: "absent", read: func(string) ([]byte, error) { return nil, os.ErrNotExist }, wantErr: "a private launch directory is unavailable"},
 		{name: "off", read: func(string) ([]byte, error) { return []byte("0\n"), nil }, wantErr: "a private launch directory is unavailable"},
-		{name: "on", read: func(string) ([]byte, error) { return []byte("1\n"), nil }, wantErr: "a private launch directory is unavailable"},
+		{name: "on", read: func(string) ([]byte, error) { return []byte("1\n"), nil }, wantErr: "restricted user namespaces require a separate trusted launcher"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := testRecord("alpha", "bx-000000000019")

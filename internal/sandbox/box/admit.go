@@ -17,7 +17,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
-	"github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
@@ -29,7 +28,7 @@ type createAdmission struct {
 	eff        *packs.Effective
 	llm        *credplan.LLM
 	repoDigest string
-	masked     []workspace.MaskedPath
+	boxMaskState
 }
 
 // admitCreate runs the shared policy and credential floor before a Box name,

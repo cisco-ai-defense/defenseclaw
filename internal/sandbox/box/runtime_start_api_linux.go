@@ -94,12 +94,12 @@ func (r *Runtime) Start(ctx context.Context, name string, req sandboxapi.StartRe
 		return nil, err
 	}
 	credentials := admitted.llm.Credentials
+	masks, maskErr := r.scanBoxMasks(ctx, reserved, admitted.eff)
+	if maskErr != nil {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box workspace masks could not be scanned: %v", maskErr)
+	}
+	admitted.masked = masks
 	if r.bindings != nil {
-		masks, maskErr := r.scanBoxMasks(ctx, reserved, admitted.eff)
-		if maskErr != nil {
-			return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box workspace masks could not be scanned: %v", maskErr)
-		}
-		admitted.masked = masks
 		spec, specErr := boxIngressSpec(reserved, masks)
 		if specErr != nil {
 			return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "%v", specErr)

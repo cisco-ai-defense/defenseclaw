@@ -76,11 +76,15 @@ func (r *Runtime) createPrepared(ctx context.Context, rec *record, render func(c
 	if err != nil {
 		return nil, err
 	}
-	if r.bindings != nil {
-		masks, maskErr := scan(ctx)
+	var masks []workspace.MaskedPath
+	if scan != nil {
+		var maskErr error
+		masks, maskErr = scan(ctx)
 		if maskErr != nil {
 			return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box workspace masks could not be scanned: %v", maskErr)
 		}
+	}
+	if r.bindings != nil {
 		spec, specErr := boxIngressSpec(reserved, masks)
 		if specErr != nil {
 			return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "%v", specErr)
