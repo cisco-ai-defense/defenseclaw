@@ -56,3 +56,32 @@ func TestGuardReadonlyScanSeesIndirectShellText(t *testing.T) {
 		})
 	}
 }
+
+// GAP-4206: an alias that supplies only the command word leaves -r or the
+// readonly text to its call site, so the scan must stay uncertain.
+func TestGuardReadonlyScanSeesAliasedDeclarationsWithCallSiteReadonly(t *testing.T) {
+	for _, tc := range []struct {
+		name, source string
+		want         bool
+	}{
+		{name: "alias declare", source: "alias d=declare\nd -r slot", want: true},
+		{name: "alias typeset", source: "alias d=typeset\nd -r slot", want: true},
+		{name: "alias local", source: "f() { alias d=local; d -r slot; }", want: true},
+		{name: "alias declare with global", source: "alias d='declare -g'\nd -r slot", want: true},
+		{name: "alias eval", source: "alias e=eval\ne 'readonly slot'", want: true},
+		{name: "alias eval with text", source: "alias e='eval :'\ne '; readonly slot'", want: true},
+		{name: "alias of alias", source: "alias d=declare\nalias dd=d\ndd -r slot", want: true},
+		{name: "alias with named operand stays inert", source: "alias d='declare other'\nd", want: false},
+		{name: "alias unrelated", source: "alias ll='ls -l'\nll", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file, ok := shellparse.Parse(tc.source)
+			if !ok {
+				t.Fatalf("could not parse %q", tc.source)
+			}
+			if got := simpleMayBeReadonlyScript(file, nil, "slot"); got != tc.want {
+				t.Errorf("readonly scan of %q = %t, want %t", tc.source, got, tc.want)
+			}
+		})
+	}
+}
