@@ -102,6 +102,7 @@ func (r *Runtime) publishBindingIndex(name, id string) error {
 	r.mu.Lock()
 	rec := r.records[name]
 	owned := rec != nil && rec.ID == id
+	restarting := owned && rec.Restarting
 	r.mu.Unlock()
 	if !owned {
 		return errors.New("box binding index: record identity does not match")
@@ -114,12 +115,18 @@ func (r *Runtime) publishBindingIndex(name, id string) error {
 		}
 	}
 	path := filepath.Join(private, "binding")
+	indexed := bindingIndex{Version: 1, SandboxID: "box:" + id, Name: name}
 	if _, err := os.Lstat(path); err == nil {
+		if restarting {
+			disk, loadErr := r.loadBindingIndexes()
+			if loadErr == nil && disk[id] == indexed {
+				return nil
+			}
+		}
 		return errors.New("box binding index: marker already exists")
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return errors.New("box binding index: marker cannot be inspected")
 	}
-	indexed := bindingIndex{Version: 1, SandboxID: "box:" + id, Name: name}
 	data, err := json.Marshal(indexed)
 	if err != nil {
 		return err

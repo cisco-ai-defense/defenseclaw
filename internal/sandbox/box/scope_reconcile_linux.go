@@ -23,7 +23,10 @@ func (r *Runtime) stopRecordScope(rec *record, phase string) (*record, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	stopErr := r.scopeStopper(ctx, rec.ID, rec.ScopeNonce, rec.ScopeInvocation)
 	cancel()
-	err := errors.Join(revokeErr, stopErr)
+	// A failed stop still cuts off this binding's ingress routes. The record
+	// and name remain held until both scope and credential cleanup succeed.
+	bindingErr := r.revokeBoxBindings(rec.ID, rec.Name, rec.BindingID)
+	err := errors.Join(revokeErr, stopErr, bindingErr)
 	updated := *rec
 	if rec.Phase == "uncertain" || (rec.ScopeNonce != "" && rec.ScopeInvocation == "") {
 		// A crash can occur after the manager starts the unit but before its
@@ -42,6 +45,7 @@ func (r *Runtime) stopRecordScope(rec *record, phase string) (*record, error) {
 		candidate.Phase = phase
 		candidate.ScopeInvocation = ""
 		candidate.ScopeNonce = ""
+		candidate.BindingID = ""
 		if phase == "stopped" {
 			candidate.Restarting = false
 			candidate.PendingPolicyDigest = ""

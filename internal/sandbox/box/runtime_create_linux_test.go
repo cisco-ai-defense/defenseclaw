@@ -23,7 +23,9 @@ func preparedFixtureRender(context.Context, boxLayout) (compile.Rendered, error)
 
 func TestBoxPreparedCreatePublishesPrivateInputsBeforeOwnedScope(t *testing.T) {
 	store := testRecordStore(t)
+	bindings := testBoxBindingStore(t, store.dataDir)
 	r, err := New(Options{DataDir: store.dataDir,
+		Bindings:     bindings,
 		AuditSecret:  func(context.Context, string, string, string) error { return nil },
 		scopeStopper: func(context.Context, string, string, string) error { return nil },
 	})
@@ -45,8 +47,18 @@ func TestBoxPreparedCreatePublishesPrivateInputsBeforeOwnedScope(t *testing.T) {
 	r.scopeStarter = func(_ context.Context, id, nonce string, _ []string) (string, <-chan error, error) {
 		loaded := store.loadAll()
 		if id != rec.ID || !validScopeInvocation(nonce) || loaded.unavailable || len(loaded.records) != 1 ||
-			loaded.records[0].Phase != "creating" || loaded.records[0].ScopeNonce != nonce {
+			loaded.records[0].Phase != "creating" || loaded.records[0].ScopeNonce != nonce || loaded.records[0].BindingID == "" {
 			t.Fatal("scope started before the creating intent and nonce were durable")
+		}
+		binding, err := bindings.Lookup(rec.Name)
+		if err != nil || binding.ID != loaded.records[0].BindingID || binding.SandboxID != "box:"+rec.ID {
+			t.Fatalf("scope started without its exact Box ingress binding: %v", err)
+		}
+		r.secretMu.Lock()
+		secret := r.secrets[id].values["DEFENSECLAW_SANDBOX_TOKEN"]
+		r.secretMu.Unlock()
+		if secret == "" {
+			t.Fatal("scope started without a private ingress bearer")
 		}
 		privateDir := filepath.Join(r.boxRoot, id, "private")
 		for _, name := range []string{"box.toml", "policy.dw", "helper.cred"} {
@@ -64,6 +76,9 @@ func TestBoxPreparedCreatePublishesPrivateInputsBeforeOwnedScope(t *testing.T) {
 	}
 	if _, err := r.Stop(context.Background(), rec.Name); err != nil {
 		t.Fatal(err)
+	}
+	if listed := bindings.List(); len(listed) != 0 {
+		t.Fatalf("stopped Box retained an active ingress bearer: %+v", listed)
 	}
 	done <- nil
 	close(done)

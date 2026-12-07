@@ -16,6 +16,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/compile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
@@ -61,6 +62,53 @@ func TestBoxAPICreateAdmitsBeforeDurableRenderAndKeepsFailureHeld(t *testing.T) 
 	}
 	if err := r.discardUnstarted(req.Name); err != nil || r.Holds(req.Name) != backend.NotHeld {
 		t.Fatalf("Box failed render could not be discarded: %v", err)
+	}
+}
+
+func TestBoxAPICreateMintsOwnedIngressBeforeRendering(t *testing.T) {
+	store := testRecordStore(t)
+	bindings := testBoxBindingStore(t, store.dataDir)
+	cfg := config.DefaultConfig()
+	cfg.DataDir = store.dataDir
+	cfg.Sandbox.Enabled = true
+	cfg.Sandbox.Backend = sandboxbackend.Box
+	r, err := New(Options{DataDir: store.dataDir, Config: func() *config.Config { return cfg },
+		Bindings: bindings, IngressReady: func() bool { return true }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.renderLaunch = func(_ context.Context, _ *config.Config, _ sandboxapi.CreateRequest,
+		_ createAdmission, layout boxLayout) (compile.Rendered, error) {
+		loaded := store.loadAll()
+		if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].BindingID == "" {
+			t.Fatal("Box rendered before the ingress binding ID was durable")
+		}
+		binding, err := bindings.Lookup(loaded.records[0].Name)
+		if err != nil || binding.ID != loaded.records[0].BindingID || binding.SandboxID != "box:"+loaded.records[0].ID ||
+			binding.Connector != "codex" || binding.AgentVersion == "" || binding.HookContractID == "" ||
+			binding.Workdir.Mode != sandboxauth.WorkdirMount ||
+			len(binding.Workdir.Mounts) != 1 || binding.Workdir.Mounts[0].HostPath != loaded.records[0].Project {
+			t.Fatalf("render saw a foreign or incomplete binding: %v", err)
+		}
+		if layout.Private == "" {
+			t.Fatal("render has no private layout")
+		}
+		return compile.Rendered{}, errors.New("test renderer stopped before launch")
+	}
+	req := sandboxapi.CreateRequest{Name: "alpha", Harness: "codex", Project: t.TempDir(),
+		LLM: &sandboxapi.LLMCredential{Profile: profiles.OpenAIID,
+			Credentials: map[string]string{"OPENAI_API_KEY": "fixture-value"}}}
+	if _, err := r.Create(t.Context(), req); err == nil {
+		t.Fatal("test renderer refusal was lost")
+	}
+	if got := r.Holds(req.Name); got != backend.Held {
+		t.Fatalf("failed render did not hold its minted name: %v", got)
+	}
+	if err := r.discardUnstarted(req.Name); err != nil {
+		t.Fatal(err)
+	}
+	if listed := bindings.List(); len(listed) != 0 {
+		t.Fatalf("discard left the ingress binding active: %+v", listed)
 	}
 }
 

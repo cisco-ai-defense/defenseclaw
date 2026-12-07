@@ -8,8 +8,12 @@ package box
 import (
 	"errors"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 )
@@ -45,10 +49,12 @@ func (r *Runtime) mintBoxBinding(rec *record, spec sandboxauth.Spec) (sandboxaut
 		if stale.SandboxID != spec.SandboxID {
 			// Mint wrote nothing. Release this fresh Box reservation so the
 			// foreign owner retains its normal name and adoption path.
-			r.finishActiveCreate(rec.Name, rec.ID)
-			if cleanupErr := r.discardUnstarted(rec.Name); cleanupErr != nil {
-				return sandboxauth.Binding{}, "", sandboxapi.Errorf(sandboxapi.CodeUnavailable,
-					"Box foreign-binding refusal could not release its reservation")
+			if !rec.Restarting {
+				r.finishActiveCreate(rec.Name, rec.ID)
+				if cleanupErr := r.discardUnstarted(rec.Name); cleanupErr != nil {
+					return sandboxauth.Binding{}, "", sandboxapi.Errorf(sandboxapi.CodeUnavailable,
+						"Box foreign-binding refusal could not release its reservation")
+				}
 			}
 			return sandboxauth.Binding{}, "", sandboxapi.Errorf(sandboxapi.CodeConflict,
 				"a sandbox binding for %s exists that Strands Box did not create; choose another name, or delete the OpenShell sandbox %s first", rec.Name, rec.Name)
@@ -89,6 +95,24 @@ func (r *Runtime) mintBoxBinding(rec *record, spec sandboxauth.Spec) (sandboxaut
 	*current = updated
 	r.mu.Unlock()
 	return binding, token, nil
+}
+
+func boxIngressSpec(rec *record) (sandboxauth.Spec, error) {
+	if rec == nil {
+		return sandboxauth.Spec{}, errors.New("Box ingress identity is unavailable")
+	}
+	installed, ok := harness.Get(rec.Harness)
+	if !ok || installed.DefaultVersion == "" {
+		return sandboxauth.Spec{}, errors.New("Box harness pin is unavailable")
+	}
+	contract := connector.ResolveSandboxHookContract(rec.Harness, installed.DefaultVersion)
+	if contract.Status != connector.HookCompatibilityKnown || contract.Contract.ContractID == "" {
+		return sandboxauth.Spec{}, errors.New("Box hook contract is unavailable")
+	}
+	return sandboxauth.Spec{AgentVersion: installed.DefaultVersion, HookContractID: contract.Contract.ContractID,
+		HostUser: sandboxauth.HostUser{UID: strconv.Itoa(os.Getuid())},
+		Workdir: sandboxauth.Workdir{Mode: sandboxauth.WorkdirMount,
+			Mounts: []sandboxauth.Mount{{SandboxPath: rec.Project, HostPath: rec.Project}}}}, nil
 }
 
 func (r *Runtime) revokeBoxBindings(id, name, bindingID string) error {

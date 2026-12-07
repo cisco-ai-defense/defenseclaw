@@ -75,6 +75,25 @@ func (r *Runtime) createPrepared(ctx context.Context, rec *record, render func(c
 	if err != nil {
 		return nil, err
 	}
+	if r.bindings != nil {
+		spec, specErr := boxIngressSpec(reserved)
+		if specErr != nil {
+			return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "%v", specErr)
+		}
+		binding, token, err := r.mintBoxBinding(reserved, spec)
+		if err != nil {
+			return nil, err
+		}
+		reserved.BindingID = binding.ID
+		// The bearer is served only by the private helper's destination-scoped
+		// secret source. It never enters the agent's process environment.
+		withBinding := make(map[string]string, len(credentials)+1)
+		for name, value := range credentials {
+			withBinding[name] = value
+		}
+		withBinding["DEFENSECLAW_SANDBOX_TOKEN"] = token
+		credentials = withBinding
+	}
 	rendered, err := render(ctx, layout)
 	if err != nil {
 		return nil, err

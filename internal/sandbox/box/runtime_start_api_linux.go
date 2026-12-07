@@ -93,6 +93,24 @@ func (r *Runtime) Start(ctx context.Context, name string, req sandboxapi.StartRe
 	if err != nil {
 		return nil, err
 	}
+	credentials := admitted.llm.Credentials
+	if r.bindings != nil {
+		spec, specErr := boxIngressSpec(reserved)
+		if specErr != nil {
+			return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "%v", specErr)
+		}
+		binding, token, bindErr := r.mintBoxBinding(reserved, spec)
+		if bindErr != nil {
+			return nil, bindErr
+		}
+		reserved.BindingID = binding.ID
+		withBinding := make(map[string]string, len(credentials)+1)
+		for key, value := range credentials {
+			withBinding[key] = value
+		}
+		withBinding["DEFENSECLAW_SANDBOX_TOKEN"] = token
+		credentials = withBinding
+	}
 	rendered, err := r.renderLaunch(ctx, cfg, createReq, admitted, layout)
 	if err != nil {
 		return nil, err
@@ -115,7 +133,7 @@ func (r *Runtime) Start(ctx context.Context, name string, req sandboxapi.StartRe
 		}
 		return cause
 	}
-	if _, err := r.beginSecretSession(reserved.Name, admitted.llm.Credentials); err != nil {
+	if _, err := r.beginSecretSession(reserved.Name, credentials); err != nil {
 		return nil, revokeAfterError(err)
 	}
 	if err := r.startPreparedBox(ctx, reserved); err != nil {
@@ -152,7 +170,14 @@ func (r *Runtime) restoreFailedRestart(prior *record) error {
 		r.mu.Unlock()
 		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box failed restart helper could not be revoked")
 	}
+	if err := r.revokeBoxBindings(current.ID, current.Name, current.BindingID); err != nil {
+		r.mu.Lock()
+		r.unavailable = true
+		r.mu.Unlock()
+		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box failed restart ingress credential could not be revoked")
+	}
 	copy := *prior
+	copy.BindingID = ""
 	if err := r.store.save(&copy); err != nil {
 		r.mu.Lock()
 		r.unavailable = true
