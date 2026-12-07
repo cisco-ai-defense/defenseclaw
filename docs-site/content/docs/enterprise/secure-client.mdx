@@ -314,11 +314,13 @@ closed.
 - Hook contracts match agent versions exactly. A newer version, an unsupported
   older version, or a missing or malformed version gets the reviewed best-effort
   contract with open delivery, except for the Kiro cases below. An incompatible
-  prior contract also uses open delivery. A new Kiro CLI enrollment below its
-  hook floor is refused. A Kiro IDE below its hook floor or with an unreadable
-  version is refused. An older CLI already enrolled under the same contract
-  keeps its hooks repaired, while status reports it as uncovered. The standalone
-  version floors do not apply.
+  prior contract also uses open delivery unless the Kiro floor check refuses the
+  change. A new Kiro CLI enrollment below its hook floor is refused. A Kiro IDE
+  below its hook floor or with an unreadable version is refused. A below-floor
+  Kiro CLI enrolled by an earlier release keeps its hooks repaired only at the
+  same agent version and contract; another below-floor version or contract change
+  is refused. Status still reports that CLI as uncovered. The standalone version
+  floors do not apply.
 
 </Accordion>
 <Accordion title="Hook fail mode">
