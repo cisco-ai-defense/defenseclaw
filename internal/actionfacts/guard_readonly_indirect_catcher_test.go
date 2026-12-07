@@ -30,9 +30,18 @@ func TestGuardReadonlyScanSeesIndirectShellText(t *testing.T) {
 		want         bool
 	}{
 		{name: "trap action", source: `trap 'readonly slot' DEBUG`, want: true},
+		{name: "builtin trap action", source: `builtin trap 'readonly slot' DEBUG`, want: true},
+		{name: "zsh trap modifier", source: `noglob trap 'readonly slot' DEBUG`, want: true},
 		{name: "mapfile callback", source: `mapfile -C 'readonly slot' -c 1 rows`, want: true},
+		{name: "grouped mapfile callback", source: `mapfile -tC 'readonly slot' -c 1 rows`, want: true},
+		{name: "later mapfile callback", source: `mapfile -C : -C 'readonly slot' -c 1 rows`, want: true},
+		{name: "command mapfile callback", source: `command mapfile -C 'readonly slot' -c 1 rows`, want: true},
 		{name: "alias call", source: `alias freeze='readonly slot'; freeze`, want: true},
+		{name: "alias readonly prefix", source: "alias freeze=readonly\nfreeze slot", want: true},
+		{name: "alias typeset prefix", source: "alias freeze='typeset -r'\nfreeze slot", want: true},
 		{name: "sourced text", source: `source helper.sh`, want: true},
+		{name: "command sourced text", source: `command source helper.sh`, want: true},
+		{name: "zsh sourced text", source: `- source helper.sh`, want: true},
 		{name: "literal unrelated readonly", source: `readonly other`, want: false},
 		{name: "literal inert call", source: `true`, want: false},
 	} {

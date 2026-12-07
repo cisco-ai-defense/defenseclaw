@@ -290,13 +290,17 @@ func simpleMayBeReadonlyScript(file *syntax.File, decls []*syntax.DeclClause, na
 						found = true
 						return false
 					}
-					if option == "-C" || strings.HasPrefix(option, "-C") && len(option) > 2 {
-						if option == "-C" && i+1 < len(args) {
-							found = readBody(args[i+1])
-						} else {
-							found = true // attached callback or missing value
+					if option == "-C" {
+						if i+1 >= len(args) || readBody(args[i+1]) {
+							found = true
+							return false
 						}
-						return !found
+						i++ // Another -C later may replace this callback.
+						continue
+					}
+					if strings.HasPrefix(option, "-") && !strings.HasPrefix(option, "--") && strings.Contains(option[1:], "C") {
+						found = true // Grouped or attached -C: keep the callback uncertain.
+						return false
 					}
 				}
 				return true
@@ -313,6 +317,41 @@ func simpleMayBeReadonlyScript(file *syntax.File, decls []*syntax.DeclClause, na
 					}
 					parsed, ok := shellparse.Parse(body)
 					if !ok || walk(parsed, depth+1) {
+						found = true
+						return false
+					}
+					// An alias may supply only the command prefix; its call site
+					// supplies the name to make readonly. No fixed operand here
+					// means the later expansion can still bind this name.
+					prefix := false
+					syntax.Walk(parsed, func(node syntax.Node) bool {
+						decl, ok := node.(*syntax.DeclClause)
+						if !ok || decl.Variant == nil {
+							return true
+						}
+						readonly := decl.Variant.Value == "readonly"
+						named := false
+						for _, arg := range decl.Args {
+							if arg.Name != nil {
+								named = true
+							}
+							if arg.Naked && arg.Value != nil {
+								value, static := simpleStaticWord(arg.Value, nil)
+								if !static {
+									prefix = true
+									return false
+								}
+								if strings.HasPrefix(value, "-") {
+									readonly = readonly || strings.Contains(value, "r")
+								} else {
+									named = true
+								}
+							}
+						}
+						prefix = readonly && !named
+						return !prefix
+					})
+					if prefix {
 						found = true
 						return false
 					}
