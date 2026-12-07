@@ -79,7 +79,7 @@ Some Antigravity builds block the call when the hook is stopped, but that is not
 
 ## Local Splunk
 
-The local Splunk bridge works only with an x86_64 Docker engine, because the Splunk container image it runs is published for x86_64 (amd64) only. This is a Splunk image limit. On ARM64, use `--enterprise` with an existing Splunk HTTP Event Collector (HEC) endpoint. See [Send to Splunk](/docs/observability/splunk#before-you-start).
+The local Splunk image is published for x86_64 (amd64) only. ARM64 Docker engines need amd64 emulation; setup refuses to change the stack if the image cannot execute. See [Send to Splunk](/docs/observability/splunk#before-you-start).
 
 ## Managed Linux and macOS scans
 
