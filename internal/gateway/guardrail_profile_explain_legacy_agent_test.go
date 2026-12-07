@@ -9,12 +9,40 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/agentidentity"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/inventory"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
+
+// settleProfileGroupPass waits, at the end of the test, for a detached group
+// pass of set to finish. The explain handler starts one, and it reads package
+// seams (the peer home cache behind directoryCacheHealth) that later tests
+// replace, which is a data race when it outlives the test (GAP-4216). It is
+// registered after the test's own cleanups, so it runs before they restore.
+func settleProfileGroupPass(t *testing.T, set *guardrailProfileSet) {
+	t.Helper()
+	t.Cleanup(func() {
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			set.groupCheck.mu.Lock()
+			running := set.groupCheck.running
+			set.groupCheck.mu.Unlock()
+			if running == nil {
+				return
+			}
+			select {
+			case <-running:
+				return
+			case <-time.After(time.Until(deadline)):
+				t.Error("profile group pass still running after 30s")
+				return
+			}
+		}
+	})
+}
 
 // GAP-0019: profile-explain of an account's 1.0.3 agent identity decides
 // as that account's hooks do. The hooks present the agent's current
@@ -47,6 +75,7 @@ func TestProfileExplainOfA103AgentIdentityDecidesAsTheHook(t *testing.T) {
 	for _, bound := range []bool{false, true} {
 		legacyAgentOwnerBound = func(string, string) bool { return bound }
 		api := NewAPIServer("127.0.0.1:0", nil, nil, nil, nil, cfg)
+		settleProfileGroupPass(t, api.guardrailProfileSet())
 		hook := api.guardrailProfileSet().matchAgent(&subject, profileSubjectLookup, "codex", nil, profilePathAny, current, func() (profileAgentClaim, bool) {
 			return legacyAgentClaim(legacy, in.UserID, in.MachineHash, in.Account, false), true
 		})
@@ -133,4 +162,20 @@ func TestProfileExplainOfA103AgentIdentityWithoutRecordsDecidesAsTheHook(t *test
 	if got, claim := set.explainAgent(legacy, in.UserID, "claudecode"); got != legacy || claim != nil {
 		t.Errorf("another connector's explain of the identity: %q (claim %v)", got, claim != nil)
 	}
+}
+
+// GAP-4216: the detached group pass an explain starts must be over when the
+// test that made it ends, because the next test replaces the package seams
+// it reads. The directory health read is slowed here so a pass that outlives
+// its test is still reading managedHookPeerHomes when the seam is replaced.
+func TestProfileExplainGroupPassDoesNotOutliveItsTest(t *testing.T) {
+	previousHealth, previousHomes := directoryCacheHealth, managedHookPeerHomes
+	t.Cleanup(func() { directoryCacheHealth, managedHookPeerHomes = previousHealth, previousHomes })
+	directoryCacheHealth = func() identityCacheHealth {
+		time.Sleep(25 * time.Millisecond)
+		return peerDirectoryCache().health()
+	}
+	t.Run("explain", TestProfileExplainOfA103AgentIdentityDecidesAsTheHook)
+	// What the next test does with the seam; a late pass reading it is a race.
+	managedHookPeerHomes = &managedHookPeerHomeCache{}
 }
