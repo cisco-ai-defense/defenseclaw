@@ -3085,6 +3085,8 @@ describe('Hermes prompt refusal scope and contract version', () => {
     const blocking = hermes.split('### What it can block or ask')[1]?.split('### Native ask')[0] ?? '';
     assert.match(blocking, /Outside Secure Client, per-user and standalone managed hooks never give that answer/);
     assert.match(blocking, /A Secure Client hook that fails closed can refuse the prompt/);
+    assert.doesNotMatch(blocking, /A per-user or managed install never gives one/);
+    assert.match(blocking, /Tool-call rules still block before execution/);
     assert.match(hermes, /latest official Hermes release included in the v2 hook contract's source review is v0\.23\.5/);
 
     const contract = source('cli/defenseclaw/inventory/hook_contracts.json');
@@ -3099,5 +3101,11 @@ describe('Sandbox guide port key claim', () => {
     const guideRow = r105Rows.find((row) => row.gap === 'GAP-0701' && row.page === 'sandboxes/guide.mdx');
     assert.deepEqual(guideRow?.has, [claim]);
     assert.ok(page('sandboxes/guide.mdx').includes(claim));
+    const setup = source('internal/sandbox/sandboxcli/setup.go');
+    assert.match(setup, /ingressPortKey = config\.SandboxKey \+ "\.ingress_port"/);
+    assert.match(setup, /egressPortKey\s+= config\.SandboxOpenShellKey \+ "\.egress_port"/);
+    const keys = source('internal/config/sandbox_keys.go');
+    assert.match(keys, /SandboxKey = "sandbox"/);
+    assert.match(keys, /SandboxOpenShellKey = SandboxKey \+ "\.openshell"/);
   });
 });
