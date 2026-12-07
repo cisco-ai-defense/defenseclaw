@@ -144,6 +144,34 @@ func TestAdoptKeepsAnotherBackendsNameWithoutBinding(t *testing.T) {
 	}
 }
 
+func TestAdoptKeepsRecordedOpenShellBindingWhenBoxUnavailable(t *testing.T) {
+	e := newEnv(t, nil)
+	e.create(sandboxapi.CreateRequest{Name: "recorded"})
+	e.m.mu.Lock()
+	wantBinding := e.m.boxes["recorded"].rec.BindingID
+	e.m.mu.Unlock()
+	if wantBinding == "" {
+		t.Fatal("fixture has no recorded OpenShell binding")
+	}
+	e.m.opts.BindingHeldElsewhere = func(b sandboxauth.Binding) backend.Hold {
+		if b.ID == "" {
+			return backend.Unavailable
+		}
+		return backend.NotHeld
+	}
+	must(t, e.m.Reconcile(t.Context()))
+	e.m.mu.Lock()
+	b := e.m.boxes["recorded"]
+	gotBinding, orphaned := b.rec.BindingID, b.orphaned
+	e.m.mu.Unlock()
+	if orphaned || gotBinding != wantBinding || e.m.Holds("recorded") != backend.Held {
+		t.Fatalf("recorded OpenShell binding changed while Box was unavailable: orphaned=%v binding=%q, want %q", orphaned, gotBinding, wantBinding)
+	}
+	if _, err := e.store.Get(wantBinding); err != nil {
+		t.Fatalf("recorded OpenShell binding was revoked: %v", err)
+	}
+}
+
 type lookupTrackingBindings struct {
 	Bindings
 	lookedUp *bool

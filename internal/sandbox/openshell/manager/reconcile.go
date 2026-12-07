@@ -665,8 +665,6 @@ func (m *Manager) adopt(sb *openshell.Sandbox, driver openshell.Driver) *liveSan
 			bindingHold = m.opts.BindingHeldElsewhere(binding)
 		}
 	}
-	ownedBinding := berr == nil && nameHold == backend.NotHeld && bindingHold == backend.NotHeld &&
-		(binding.SandboxID == "" || binding.SandboxID == sb.ID)
 	m.mu.Lock()
 	b := m.boxes[sb.Name]
 	if b == nil {
@@ -692,6 +690,12 @@ func (m *Manager) adopt(sb *openshell.Sandbox, driver openshell.Driver) *liveSan
 			"run `defenseclaw sandbox delete %s` to drop the snapshot and adopt it", sb.Name, sb.Name)
 		return nil
 	}
+	// A loaded OpenShell record keeps its own matching binding while Box is
+	// temporarily unable to answer a name probe. The name probe gates only
+	// adoption without a readable OpenShell record.
+	ownedBinding := berr == nil && bindingHold == backend.NotHeld &&
+		(!b.unrecorded || nameHold == backend.NotHeld) &&
+		(binding.SandboxID == "" || binding.SandboxID == sb.ID)
 	b.sb, b.missing = sb, false
 	if b.rec.ID == "" {
 		b.rec.ID = sb.ID
