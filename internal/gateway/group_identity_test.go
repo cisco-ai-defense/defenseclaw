@@ -391,6 +391,11 @@ func TestExplainGroupWarningsRefreshAndAgreeWithMatch(t *testing.T) {
 }
 
 func TestExplainDoesNotReportAnotherSubjectGroupAbsent(t *testing.T) {
+	// A directory cache another test left unhealthy adds its own warning;
+	// this test is about the group warnings only, as its neighbours are.
+	savedHealth := directoryCacheHealth
+	directoryCacheHealth = func() identityCacheHealth { return identityCacheHealth{} }
+	t.Cleanup(func() { directoryCacheHealth = savedHealth })
 	set := &guardrailProfileSet{assignments: []config.ProfileAssignment{
 		{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"team"}}},
 		{Profile: "strict", Match: config.ProfileMatch{Groups: []string{"other"}}},

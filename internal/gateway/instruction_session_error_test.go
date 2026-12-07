@@ -6,10 +6,29 @@ package gateway
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
+
+// projectStartupFiles counts the startup files a snapshot recorded in
+// project itself. The snapshot also walks project's parents: a temp root
+// under a real account home sees that account's own instruction files
+// (~/.claude/CLAUDE.md), which are not what these tests are about.
+func projectStartupFiles(files map[string]string, project string) int {
+	resolved, err := filepath.EvalSymlinks(project)
+	if err != nil {
+		resolved = project
+	}
+	n := 0
+	for path := range files {
+		if dir := filepath.Dir(path); strings.EqualFold(dir, project) || strings.EqualFold(dir, resolved) {
+			n++
+		}
+	}
+	return n
+}
 
 func TestInstructionStartupSurvivesNonterminalSessionError(t *testing.T) {
 	testenv.IsolateAccount(t)
@@ -33,11 +52,11 @@ func TestInstructionStartupSurvivesNonterminalSessionError(t *testing.T) {
 		t.Fatal(err)
 	}
 	api.applyInstructionStartup(auth, "opencode", "first", "session.error", "", project)
-	if got := api.applyInstructionStartup(auth, "opencode", "first", "tool.execute.before", "", project); !got.startupKnown || len(got.startupFiles) != 0 {
+	if got := api.applyInstructionStartup(auth, "opencode", "first", "tool.execute.before", "", project); !got.startupKnown || projectStartupFiles(got.startupFiles, project) != 0 {
 		t.Fatalf("session.error discarded startup absence: %+v", got)
 	}
 	api = newGateway()
-	if got := api.applyInstructionStartup(auth, "opencode", "first", "tool.execute.before", "", project); !got.startupKnown || len(got.startupFiles) != 0 {
+	if got := api.applyInstructionStartup(auth, "opencode", "first", "tool.execute.before", "", project); !got.startupKnown || projectStartupFiles(got.startupFiles, project) != 0 {
 		t.Fatalf("restart lost startup absence after session.error: %+v", got)
 	}
 	// An ended session's record is gone: a later call takes a first
