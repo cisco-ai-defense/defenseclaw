@@ -3,8 +3,8 @@ category: active-directory-protection
 rules:
   # Kerberos service-ticket (Kerberoasting) and AS-REP roasting requests.
   # The built-in default pack ships this rule at HIGH (it also covers
-  # credentialed NetExec there), so default alerts and strict blocks (a per-mode ASK is a separate change owned by stream S8,
-  # rel-1-0-10:GAP-0017). This opt-in pack raises it to CRITICAL so a managed
+  # credentialed NetExec there), so default alerts and strict blocks.
+  # This opt-in pack raises it to CRITICAL so a managed
   # Windows domain blocks the request in every profile. The code-owned
   # prerequisite (ExactDirectoryCredentialTicketRequest) gates it. Blocking the
   # request trades the credential.returned_kerberos_tgs detection for
@@ -37,8 +37,8 @@ rules:
     confidence: 0.99
     tags: [credential, active-directory, windows, protected-domain, credential-dumping]
 
-  # Credential use against a domain service through NetExec / CrackMapExec
-  # (rel-1-0-10:GAP-0014): a password, NT/LM hash, Kerberos key or ccache, a
+  # Credential use against a domain service through NetExec / CrackMapExec:
+  # a password, NT/LM hash, Kerberos key or ccache, a
   # username, or an empty (anonymous) credential, under POSIX shells, PowerShell
   # or cmd. The code-owned classifier completes this argv
   # (ExactNetExecDomainServiceAuth) and marks a credential-read operation, so the

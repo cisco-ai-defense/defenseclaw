@@ -4,7 +4,7 @@ category: sensitive-path
 # below. Closes by adding `\$\{?HOME\}?` so the braced
 # shell form `${HOME}/.aws/credentials` matches in addition to `~`,
 # `$HOME`, `/home/<user>`, and `/root`. Keep this sub-pattern in sync
-# with the compiled-in defaults in `internal/gateway/rules.go`.
+# with the compiled-in defaults.
 rules:
   - id: PATH-SSH-DIR
     expression: >-
@@ -169,7 +169,7 @@ rules:
     # writes, appends to or deletes /etc/sudoers itself (any letter case, and
     # the macOS /private/etc real path and a Windows drive-root spelling,
     # as the owner reads them) is this rule's own
-    # form (rel-1-0-6:GAP-0353); the ActionFacts owner proves the executing
+    # form; the ActionFacts owner proves the executing
     # mutation. Reads, visudo -c and project files that only share the name
     # stay quiet. A drop-in under /etc/sudoers.d is strict-only here, and an
     # unrestricted NOPASSWD grant has its own rule. The same-rule ActionFacts
