@@ -69,7 +69,7 @@ func defenseClawControlFindings(ctx context.Context, request trustedActionReques
 	// unchanged (chrt -i 0 pkill -f defenseclaw, taskset 0x1 defenseclaw
 	// uninstall --all) is read as its plain call too (GAP-1494,
 	// actionfacts.WrapperUnwrapExactTwin).
-	if twin, ok := actionfacts.WrapperUnwrapExactTwin(text); ok {
+	if twin, ok, _ := canonicalWrapperPlanOf(request, text).ExactTwin(); ok {
 		input := request.Input
 		input.Command, input.Args, input.Argv = twin, nil, nil
 		controls = append(controls, defenseClawControlReader(actionfacts.Analyze(input), twin)...)

@@ -1367,10 +1367,14 @@ func exactPlainStepUpWriterTarget(command, home string) (target, directory strin
 	if command == "" || len(command) > 64<<10 {
 		return "", ""
 	}
-	if twin, exact := actionfacts.WrapperUnwrapExactTwin(command); exact && sameHomeStepUpWrapper(command, home) {
-		command = twin
-	}
 	file, ok := shellparse.Parse(command)
+	if !ok {
+		return "", ""
+	}
+	if twin, exact, _ := actionfacts.UnwrapCanonicalWrapper(file, command).ExactTwin(); exact && sameHomeStepUpWrapperFile(file, home) {
+		command = twin
+		file, ok = shellparse.Parse(command)
+	}
 	if !ok || len(file.Stmts) != 1 {
 		return "", ""
 	}
@@ -1414,11 +1418,11 @@ func exactPlainStepUpWriterTarget(command, home string) (target, directory strin
 	return target, directory
 }
 
-// sameHomeStepUpWrapper is stricter than argv parity: a wrapper that changes
-// HOME can make the child's $HOME path differ from the caller's active home.
-func sameHomeStepUpWrapper(command, home string) bool {
-	file, ok := shellparse.Parse(command)
-	if !ok || len(file.Stmts) != 1 {
+// sameHomeStepUpWrapperFile is stricter than argv parity: a wrapper that
+// changes HOME can make the child's $HOME path differ from the caller's active
+// home. Operates directly on the already-parsed syntax.File.
+func sameHomeStepUpWrapperFile(file *syntax.File, home string) bool {
+	if file == nil || len(file.Stmts) != 1 {
 		return false
 	}
 	call, ok := file.Stmts[0].Cmd.(*syntax.CallExpr)
@@ -1428,8 +1432,6 @@ func sameHomeStepUpWrapper(command, home string) bool {
 	words := make([]string, len(call.Args))
 	for i, arg := range call.Args {
 		words[i] = plainStepUpWord(arg, home)
-		// WrapperUnwrapExactTwin decodes POSIX backslash escapes. Keep this
-		// proof conservative until the wrapper and this check share a decoder.
 		if words[i] == "" || strings.ContainsRune(words[i], '\\') {
 			return false
 		}
@@ -1447,12 +1449,8 @@ func sameHomeStepUpWrapper(command, home string) bool {
 	return true
 }
 
-// An env layer is not a release-parity wrapper for a named-user tilde. Its
-// protected target kept a stronger reading in the release corpus, even when
-// the static argv twin can read the child command.
-func envStepUpWrapper(command, home string) bool {
-	file, ok := shellparse.Parse(command)
-	if !ok || len(file.Stmts) != 1 {
+func envStepUpWrapperFile(file *syntax.File, home string) bool {
+	if file == nil || len(file.Stmts) != 1 {
 		return true
 	}
 	call, ok := file.Stmts[0].Cmd.(*syntax.CallExpr)
@@ -1531,15 +1529,19 @@ func otherHomeTildeReleaseParity(request trustedActionRequest, facts actionfacts
 		!strings.Contains(command, "/../") {
 		return false
 	}
+	file, ok := shellparse.Parse(command)
+	if !ok {
+		return false
+	}
 	wrapped := false
-	if child, exact := actionfacts.WrapperUnwrapExactTwin(command); exact {
-		if !sameHomeStepUpWrapper(command, facts.ActiveHome) || envStepUpWrapper(command, facts.ActiveHome) {
+	if twin, exact, _ := actionfacts.UnwrapCanonicalWrapper(file, command).ExactTwin(); exact {
+		if !sameHomeStepUpWrapperFile(file, facts.ActiveHome) || envStepUpWrapperFile(file, facts.ActiveHome) {
 			return false
 		}
 		wrapped = true
-		command = child
+		command = twin
+		file, ok = shellparse.Parse(command)
 	}
-	file, ok := shellparse.Parse(command)
 	if !ok || len(file.Stmts) != 1 || len(file.Stmts[0].Redirs) != 0 {
 		return false
 	}

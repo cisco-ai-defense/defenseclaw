@@ -183,3 +183,28 @@ func uncertainEffectTitle(reason actionfacts.UncertainReason) string {
 		return "Command effect is outside the modeled safe core"
 	}
 }
+
+// dropRedundantUncertainEffect removes ACTION-UNCERTAIN-EFFECT once an exact
+// enforcing semantic rule has been proven for the call (e.g. via canonical
+// wrapper unwrapping), matching the attribution rule in withUncertainEffectFindings.
+func dropRedundantUncertainEffect(findings []RuleFinding) []RuleFinding {
+	hasExactEnforcing := false
+	hasUncertain := false
+	for _, f := range findings {
+		if f.RuleID == uncertainEffectRuleID {
+			hasUncertain = true
+		} else if f.contributesToEnforcement() && !f.Proof.Recorded() && !f.Proof.Advisory() {
+			hasExactEnforcing = true
+		}
+	}
+	if !hasExactEnforcing || !hasUncertain {
+		return findings
+	}
+	out := make([]RuleFinding, 0, len(findings))
+	for _, f := range findings {
+		if f.RuleID != uncertainEffectRuleID {
+			out = append(out, f)
+		}
+	}
+	return out
+}

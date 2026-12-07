@@ -763,15 +763,7 @@ func lazyCredentialPathReads(words []credentialPathWord, cwd, home string, comma
 		child, _, exact := ExactWrapperChild(command)
 		return exact && (credentialReaderFormOf(child) != 0 || child == "find")
 	}) {
-		twin, _ = WrapperUnwrapExactTwin(source)
-		if twin == "" {
-			twin, _ = wrapperAssignedRipgrepTwin(source)
-		}
-		if twin != "" {
-			if config := wrapperRipgrepConfigPrefix(source); config != "" {
-				twin = config + " " + twin
-			}
-		}
+		twin = canonicalExactCredentialTwin(source)
 	}
 	if !credentialPathResolveNeeded(words, commands) && twin == "" {
 		return nil
@@ -784,46 +776,59 @@ func lazyCredentialPathReads(words []credentialPathWord, cwd, home string, comma
 	}
 }
 
-// An exact wrapper with one literal rg configuration assignment keeps that
-// binding for the child. The generic wrapper twin correctly refuses all
-// prefix assignments because they may change program lookup or runtime state.
-func wrapperAssignedRipgrepTwin(source string) (string, bool) {
+// canonicalExactCredentialTwin parses source at most once to compute the exact
+// unwrapped credential reader reading, retaining any static RIPGREP_CONFIG_PATH
+// assignment from a leading shell or env binding on single-call ripgrep forms.
+func canonicalExactCredentialTwin(source string) string {
+	if !mayContainPOSIXWrapper(source) {
+		return ""
+	}
 	file, parsed := shellparse.Parse(source)
-	if !parsed || len(file.Stmts) != 1 {
-		return "", false
+	if !parsed {
+		return ""
 	}
-	call, ok := file.Stmts[0].Cmd.(*syntax.CallExpr)
-	if !ok || len(call.Assigns) != 1 || len(call.Args) == 0 {
-		return "", false
+	twin, ok, _ := unwrapCanonicalExactFile(file, source)
+	if !ok {
+		// Allow a single literal RIPGREP_CONFIG_PATH assignment before an exact
+		// wrapper chain targeting rg/ripgrep without re-parsing source.
+		if len(file.Stmts) != 1 {
+			return ""
+		}
+		call, isCall := file.Stmts[0].Cmd.(*syntax.CallExpr)
+		if !isCall || len(call.Assigns) != 1 || len(call.Args) == 0 {
+			return ""
+		}
+		assign := call.Assigns[0]
+		if assign.Name == nil || assign.Name.Value != "RIPGREP_CONFIG_PATH" ||
+			assign.Value == nil || assign.Append || assign.Index != nil || assign.Array != nil ||
+			projectPOSIXWord(assign.Value).Expands {
+			return ""
+		}
+		index, exact := exactWrapperChild(call.Args)
+		if !exact || index == 0 {
+			return ""
+		}
+		program := commandProgram(projectPOSIXWord(call.Args[index]).Value)
+		if program != "rg" && program != "ripgrep" {
+			return ""
+		}
+		start := int(call.Args[0].Pos().Offset())
+		if start < 0 || start >= len(source) {
+			return ""
+		}
+		twin, ok = WrapperUnwrapExactTwin(source[start:])
+		if !ok || twin == "" {
+			return ""
+		}
 	}
-	assign := call.Assigns[0]
-	if assign.Name == nil || assign.Name.Value != "RIPGREP_CONFIG_PATH" ||
-		assign.Value == nil || assign.Append || assign.Index != nil || assign.Array != nil ||
-		projectPOSIXWord(assign.Value).Expands {
-		return "", false
+	if config := wrapperRipgrepConfigPrefixFromFile(file, source); config != "" {
+		twin = config + " " + twin
 	}
-	index, exact := exactWrapperChild(call.Args)
-	if !exact || index == 0 {
-		return "", false
-	}
-	program := commandProgram(projectPOSIXWord(call.Args[index]).Value)
-	if program != "rg" && program != "ripgrep" {
-		return "", false
-	}
-	start := int(call.Args[0].Pos().Offset())
-	if start < 0 || start >= len(source) {
-		return "", false
-	}
-	return WrapperUnwrapExactTwin(source[start:])
+	return twin
 }
 
-// A static env assignment is part of the program's configuration even when
-// the exact wrapper twin removes env from argv. Retain the assignment on a
-// single call's ripgrep twin; an unknown or multi-statement source stays on
-// the original conservative reading.
-func wrapperRipgrepConfigPrefix(source string) string {
-	file, parsed := shellparse.Parse(source)
-	if !parsed || len(file.Stmts) != 1 {
+func wrapperRipgrepConfigPrefixFromFile(file *syntax.File, source string) string {
+	if len(file.Stmts) != 1 {
 		return ""
 	}
 	call, ok := file.Stmts[0].Cmd.(*syntax.CallExpr)
@@ -839,8 +844,6 @@ func wrapperRipgrepConfigPrefix(source string) string {
 		return ""
 	}
 	var prefix string
-	// A leading assignment applies to the wrapper and its child. It is not
-	// in call.Args, so preserve it when making the unwrapped rg reading.
 	for _, assign := range call.Assigns {
 		if assign.Name == nil || assign.Name.Value != "RIPGREP_CONFIG_PATH" ||
 			assign.Value == nil || assign.Append || assign.Index != nil || assign.Array != nil ||

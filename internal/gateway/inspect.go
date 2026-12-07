@@ -1240,6 +1240,9 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 	if action.accountLookup == nil {
 		action.accountLookup = &accountLookupMemo{}
 	}
+	if action.wrapperMemo == nil {
+		action.wrapperMemo = &canonicalWrapperMemo{}
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			logEvaluatorFault("tool call readings connector="+action.Connector, recovered)
@@ -1258,7 +1261,7 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 			view.Input.Args = args
 			view.LegacyText = string(args)
 			view.paramsAlternativeTwin, view.aliasTwin = true, true
-			view.aliasPending, view.conflictSource, view.guestMemo = nil, nil, nil
+			view.aliasPending, view.conflictSource, view.guestMemo, view.wrapperMemo = nil, nil, nil, nil
 			view.record, view.recordTelemetry = nil, nil
 			findings = withOverLimitTwinFindings(findings, paramsAlternativeProven(trustedToolCallFindings(ctx, view, mcpServer, secureClient)))
 		}
@@ -1334,7 +1337,7 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 			}
 			plain = kept
 		}
-		if exactWrapper && exactWrapperRunsSudoCurl(action.Input) {
+		if exactWrapper && exactWrapperRunsSudoCurl(action) {
 			for index := range plain {
 				if canonicalTrustedRuleID(plain[index].RuleID) == "SEC-AWS-KEY" {
 					plain[index].Proof = plain[index].Proof.Advise()
@@ -1419,6 +1422,9 @@ func trustedToolCallFindingsOf(ctx context.Context, action trustedActionRequest,
 		// The rule dispatch and the lanes below (the sandbox hook-config
 		// guard) share the guest placement of one input (guestReadingMemo).
 		action.guestMemo = &guestReadingMemo{}
+	}
+	if action.wrapperMemo == nil {
+		action.wrapperMemo = &canonicalWrapperMemo{}
 	}
 	// Dispatch finishes the effect lane before the legacy hook reader runs.
 	// The request copies share only this call's proven target set.

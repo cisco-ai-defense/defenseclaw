@@ -194,6 +194,9 @@ type trustedActionRequest struct {
 	paramsAlternativeTwin bool
 	// raiseOnlyReading prevents a runner twin from recursively creating runner twins.
 	raiseOnlyReading bool
+	// wrapperMemo shares one canonical AST wrapper plan across dispatch,
+	// control guard, and twin readers for a single command text.
+	wrapperMemo *canonicalWrapperMemo
 	// ManagedInstall is set for a call judged by a managed enterprise install:
 	// content the rules could not prove is judged as the strict tier judges it,
 	// because a managed device fails closed.
@@ -1243,7 +1246,7 @@ func dispatchTrustedActionOnceIn(
 	if writerTwinOK {
 		writerTwin.hereStringTwinsJudged = writerTwin.hereStringTwinsJudged || hereStringTwinOK
 		defer func() {
-			findings = withTwinProvenBlocks(findings, dispatchTrustedAction(parent, writerTwin))
+			findings = dropRedundantUncertainEffect(withTwinProvenBlocks(findings, dispatchTrustedAction(parent, writerTwin)))
 		}()
 	}
 	// A SQL client run in a container by kubectl, oc or k exec is read as
@@ -11344,6 +11347,7 @@ func bashReadingRequest(request trustedActionRequest, command, rewritten string)
 	twin.record, twin.recordTelemetry = nil, nil
 	twin.Input.Command, twin.Input.Args, twin.Input.Argv = rewritten, nil, nil
 	twin.conflictSource = nil
+	twin.wrapperMemo = nil
 	if strings.Contains(request.LegacyText, command) {
 		twin.LegacyText = strings.ReplaceAll(request.LegacyText, command, rewritten)
 	} else {
@@ -11358,6 +11362,24 @@ func bashReadingRequest(request trustedActionRequest, command, rewritten string)
 // client map lists the targets of the wider reading (hookpaths), so the
 // wrapped call is judged there too (GAP-2563). A here-string pipe reading
 // gets no any-program twin (hereStringPipeReading).
+type canonicalWrapperMemo struct {
+	command string
+	plan    *actionfacts.CanonicalASTWrapperPlan
+}
+
+func canonicalWrapperPlanOf(request trustedActionRequest, command string) *actionfacts.CanonicalASTWrapperPlan {
+	if request.wrapperMemo != nil {
+		if request.wrapperMemo.plan != nil && request.wrapperMemo.command == command {
+			return request.wrapperMemo.plan
+		}
+		plan := actionfacts.UnwrapCanonicalWrapperCommand(command)
+		request.wrapperMemo.command = command
+		request.wrapperMemo.plan = plan
+		return plan
+	}
+	return actionfacts.UnwrapCanonicalWrapperCommand(command)
+}
+
 func wrapperUnwrapTwinRequest(request trustedActionRequest, anyProgram bool) (trustedActionRequest, bool) {
 	if request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "" {
 		return trustedActionRequest{}, false
@@ -11366,11 +11388,14 @@ func wrapperUnwrapTwinRequest(request trustedActionRequest, anyProgram bool) (tr
 	if !known || anyProgram && request.hereStringPipeReading {
 		return trustedActionRequest{}, false
 	}
-	unwrap := actionfacts.WrapperUnwrapWriterTwin
+	plan := canonicalWrapperPlanOf(request, command)
+	var rewritten string
+	var ok bool
 	if anyProgram {
-		unwrap = actionfacts.WrapperUnwrapTwin
+		rewritten, ok = plan.AnyProgramTwin()
+	} else {
+		rewritten, ok = plan.WriterTwin()
 	}
-	rewritten, ok := unwrap(command)
 	if !ok || rewritten == command {
 		return trustedActionRequest{}, false
 	}
@@ -11409,7 +11434,8 @@ func wrapperExactTwinRequest(request trustedActionRequest) (trustedActionRequest
 	if !known {
 		return trustedActionRequest{}, false
 	}
-	rewritten, ok := actionfacts.WrapperUnwrapExactTwin(command)
+	plan := canonicalWrapperPlanOf(request, command)
+	rewritten, ok, _ := plan.ExactTwin()
 	if !ok || rewritten == command {
 		return trustedActionRequest{}, false
 	}
@@ -11434,26 +11460,37 @@ func bareExecRaiseOnlyTwinRequest(request trustedActionRequest) (trustedActionRe
 	if !known || len(command) > 64<<10 {
 		return trustedActionRequest{}, false
 	}
-	file, parsed := shellparse.Parse(command)
-	if !parsed || len(file.Stmts) != 1 {
+	plan := canonicalWrapperPlanOf(request, command)
+	rewritten, ok := plan.BareExecTwin()
+	if !ok {
 		return trustedActionRequest{}, false
 	}
-	stmt := file.Stmts[0]
-	call, simple := stmt.Cmd.(*syntax.CallExpr)
-	if !simple || stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown ||
-		stmt.Semicolon.IsValid() || len(stmt.Redirs) != 0 || len(call.Assigns) != 0 || len(call.Args) < 2 ||
-		call.Args[0].Lit() != "exec" || call.Args[1].Lit() == "" || strings.HasPrefix(call.Args[1].Lit(), "-") {
-		return trustedActionRequest{}, false
-	}
-	start, end := int(call.Args[0].Pos().Offset()), int(call.Args[1].Pos().Offset())
-	if start < 0 || end <= start || end > len(command) {
-		return trustedActionRequest{}, false
-	}
-	twin, ok := wrapperPlainTwinRequest(request, command, command[:start]+command[end:])
+	twin, ok := wrapperPlainTwinRequest(request, command, rewritten)
 	if ok {
 		twin.raiseOnlyReading = true
 	}
 	return twin, ok
+}
+
+// loginShellLinkedWriteTwinRequest reads one static, absolute tee target in a
+// Bash login-shell body on Windows via the shared canonical AST wrapper plan.
+func loginShellLinkedWriteTwinRequest(request trustedActionRequest) (trustedActionRequest, bool) {
+	if runtime.GOOS != "windows" || request.raiseOnlyReading ||
+		request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "" {
+		return trustedActionRequest{}, false
+	}
+	command, known := trustedBashCommandInput(request.Input)
+	if !known || len(command) > 64<<10 {
+		return trustedActionRequest{}, false
+	}
+	plan := canonicalWrapperPlanOf(request, command)
+	rewritten, ok := plan.LoginShellTwin()
+	if !ok {
+		return trustedActionRequest{}, false
+	}
+	twin := bashReadingRequest(request, command, rewritten)
+	twin.raiseOnlyReading = true
+	return twin, true
 }
 
 // wrapperRaiseOnlyTwinRequest reads a bounded static runner chain containing
@@ -11468,7 +11505,8 @@ func wrapperRaiseOnlyTwinRequest(request trustedActionRequest) (trustedActionReq
 	if !known {
 		return trustedActionRequest{}, false, false
 	}
-	rewritten, dir, ok, unmodeled := actionfacts.WrapperUnwrapRaiseOnlyTwinParts(command)
+	plan := canonicalWrapperPlanOf(request, command)
+	rewritten, dir, ok, unmodeled := plan.RaiseOnlyTwin()
 	if !ok || rewritten == command {
 		return trustedActionRequest{}, false, unmodeled
 	}
@@ -11599,7 +11637,8 @@ func wrapperUnknownParentPWDChildDirRequest(request trustedActionRequest) (trust
 	if !known {
 		return trustedActionRequest{}, false
 	}
-	rewritten, dir, ok, _ := actionfacts.WrapperUnwrapRaiseOnlyTwinParts(command)
+	plan := canonicalWrapperPlanOf(request, command)
+	rewritten, dir, ok, _ := plan.RaiseOnlyTwin()
 	if !ok || dir == "" || !wrapperUnknownParentPWDOperand(rewritten) {
 		return trustedActionRequest{}, false
 	}
@@ -11719,31 +11758,13 @@ func wrapperPlainTwinRequest(request trustedActionRequest, command, rewritten st
 // exactWrapperRunsSudoCurl reports a proved curl child behind a static sudo
 // prefix. Sudo can change the child's capabilities, so a direct curl sink
 // proof cannot be imported as an enforcing proof of the wrapped call.
-func exactWrapperRunsSudoCurl(input actionfacts.Input) bool {
-	command, known := trustedBashCommandInput(input)
+func exactWrapperRunsSudoCurl(request trustedActionRequest) bool {
+	command, known := trustedBashCommandInput(request.Input)
 	if !known || !strings.Contains(command, "sudo") {
 		return false
 	}
-	file, parsed := shellparse.Parse(command)
-	if !parsed || len(file.Stmts) != 1 {
-		return false
-	}
-	if _, direct := file.Stmts[0].Cmd.(*syntax.CallExpr); !direct {
-		return false
-	}
-	facts := actionfacts.Analyze(input)
-	for _, fact := range facts.Commands {
-		program, argv, ok := actionfacts.ExactWrapperChild(fact)
-		if !ok || program != "curl" || len(argv) > len(fact.Argv) {
-			continue
-		}
-		for _, word := range fact.Argv[:len(fact.Argv)-len(argv)] {
-			if path.Base(word) == "sudo" {
-				return true
-			}
-		}
-	}
-	return false
+	_, _, runsSudoCurl := canonicalWrapperPlanOf(request, command).ExactTwin()
+	return runsSudoCurl
 }
 
 // withWindowsWrappedCopyCatalogGrade keeps the old path catalog grade when
@@ -12238,7 +12259,7 @@ func exactWrappedOrdinaryCurlUpload(request trustedActionRequest) bool {
 	if !known || !strings.Contains(strings.ToLower(command), "curl") {
 		return false
 	}
-	plain, exact := actionfacts.WrapperUnwrapExactTwin(command)
+	plain, exact, _ := canonicalWrapperPlanOf(request, command).ExactTwin()
 	if !exact || plain == command {
 		return false
 	}
@@ -14723,5 +14744,5 @@ func withRaiseOnlyExactWrapperFindings(findings, twin []RuleFinding, tier decide
 			findings = append(findings, plain)
 		}
 	}
-	return findings
+	return dropRedundantUncertainEffect(findings)
 }
