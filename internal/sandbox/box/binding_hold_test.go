@@ -26,6 +26,12 @@ func TestBoxBindingHoldKeepsItsNamespaceThroughUncertainty(t *testing.T) {
 	if got := r.BindingHold(owned); got != backend.Held {
 		t.Fatalf("loaded Box binding hold = %v", got)
 	}
+	if got := r.BindingHold(sandboxauth.Binding{SandboxName: rec.Name}); got != backend.Held {
+		t.Fatalf("loaded Box name hold = %v", got)
+	}
+	if got := r.BindingHold(sandboxauth.Binding{SandboxName: "absent"}); got != backend.NotHeld {
+		t.Fatalf("absent Box name hold = %v", got)
+	}
 	if got := r.BindingHold(sandboxauth.Binding{ID: "other", SandboxID: owned.SandboxID, SandboxName: rec.Name}); got != backend.Unavailable {
 		t.Fatalf("mismatched Box binding hold = %v", got)
 	}

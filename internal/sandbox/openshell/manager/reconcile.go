@@ -656,14 +656,16 @@ func (m *Manager) adopt(sb *openshell.Sandbox, driver openshell.Driver) *liveSan
 		m.forgetPending(sb.Name)
 	}
 	binding, berr := m.opts.Bindings.Lookup(sb.Name)
-	// The binding store is shared by backends. Lookup precedes the ownership
-	// read so a Box reservation or mint that overlaps adoption cannot lend
-	// its credential to an unrecorded OpenShell sandbox.
-	hold := backend.NotHeld
-	if berr == nil && m.opts.BindingHeldElsewhere != nil {
-		hold = m.opts.BindingHeldElsewhere(binding)
+	// The binding store is shared by backends. Read the other backend's name
+	// hold after Lookup: it may have reserved the name without minting yet.
+	nameHold, bindingHold := backend.NotHeld, backend.NotHeld
+	if m.opts.BindingHeldElsewhere != nil {
+		nameHold = m.opts.BindingHeldElsewhere(sandboxauth.Binding{SandboxName: sb.Name})
+		if berr == nil {
+			bindingHold = m.opts.BindingHeldElsewhere(binding)
+		}
 	}
-	ownedBinding := berr == nil && hold == backend.NotHeld &&
+	ownedBinding := berr == nil && nameHold == backend.NotHeld && bindingHold == backend.NotHeld &&
 		(binding.SandboxID == "" || binding.SandboxID == sb.ID)
 	m.mu.Lock()
 	b := m.boxes[sb.Name]
@@ -706,7 +708,7 @@ func (m *Manager) adopt(sb *openshell.Sandbox, driver openshell.Driver) *liveSan
 			b.rec.BindingID = ""
 		}
 	}
-	b.collision = b.unrecorded && hold != backend.NotHeld
+	b.collision = b.unrecorded && (nameHold != backend.NotHeld || bindingHold != backend.NotHeld)
 	needCred := b.cred.Username == "" && b.rec.BindingID != "" && !b.orphaned
 	username := b.rec.EgressUser
 	m.mu.Unlock()
@@ -732,7 +734,11 @@ func (m *Manager) adopt(sb *openshell.Sandbox, driver openshell.Driver) *liveSan
 	}
 	if b.orphaned {
 		if b.collision {
-			m.logf("OpenShell sandbox %s has no readable DefenseClaw record and another sandbox backend holds its name; remove the unrecorded OpenShell sandbox through OpenShell or delete the recorded sandbox first", sb.Name)
+			if nameHold == backend.Held || bindingHold == backend.Held {
+				m.logf("OpenShell sandbox %s has no DefenseClaw record and its name is held by Strands Box sandbox %s; remove it with `openshell sandbox delete %s`, or delete the Strands Box sandbox %s", sb.Name, sb.Name, sb.Name, sb.Name)
+			} else {
+				m.logf("OpenShell sandbox %s has no DefenseClaw record and another backend may hold its name; retry when its records are readable", sb.Name)
+			}
 		} else {
 			m.logf("sandbox %s has DefenseClaw labels but no binding; its hooks cannot authenticate", sb.Name)
 		}

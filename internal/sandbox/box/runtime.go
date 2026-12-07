@@ -230,6 +230,11 @@ func (r *Runtime) Name() string { return sandboxbackend.Box }
 // own binding-index sweep can prove it orphaned; OpenShell must not revoke
 // that credential merely because it has no OpenShell sandbox by this name.
 func (r *Runtime) BindingHold(binding sandboxauth.Binding) backend.Hold {
+	// An empty binding id is the manager's name-only probe after Lookup.
+	// A Box create can reserve that name before it has a binding to inspect.
+	if binding.ID == "" && binding.SandboxID == "" && binding.SandboxName != "" {
+		return r.Holds(binding.SandboxName)
+	}
 	id, boxOwned := strings.CutPrefix(binding.SandboxID, "box:")
 	if !boxOwned || !validBoxID(id) {
 		return backend.NotHeld

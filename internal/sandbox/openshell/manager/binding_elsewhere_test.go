@@ -7,7 +7,9 @@ package manager
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
@@ -39,6 +41,9 @@ func TestAdoptDoesNotClaimAnotherBackendsBinding(t *testing.T) {
 			})
 			must(t, err)
 			e.m.opts.BindingHeldElsewhere = func(b sandboxauth.Binding) backend.Hold {
+				if b.ID == "" {
+					return backend.NotHeld
+				}
 				if b.ID != binding.ID {
 					t.Fatalf("ownership check saw binding %q, want %q", b.ID, binding.ID)
 				}
@@ -70,6 +75,83 @@ func TestAdoptDoesNotClaimAnotherBackendsBinding(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAdoptKeepsAnotherBackendsNameWithoutBinding(t *testing.T) {
+	for _, staleBinding := range []bool{false, true} {
+		name := "no_binding"
+		if staleBinding {
+			name = "stale_openshell_binding"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			var stale sandboxauth.Binding
+			if staleBinding {
+				var err error
+				stale, _, err = e.store.Mint(sandboxauth.Spec{SandboxName: "collision", Connector: "codex",
+					Workdir: sandboxauth.Workdir{Mode: sandboxauth.WorkdirCopy}})
+				must(t, err)
+			}
+			lookedUp, checkedName := false, false
+			e.m.opts.Bindings = &lookupTrackingBindings{Bindings: e.store, lookedUp: &lookedUp}
+			collisionText := make(chan string, 1)
+			e.m.logf = func(format string, args ...any) {
+				line := fmt.Sprintf(format, args...)
+				if strings.Contains(line, "held by Strands Box") {
+					select {
+					case collisionText <- line:
+					default:
+					}
+				}
+			}
+			e.m.opts.BindingHeldElsewhere = func(b sandboxauth.Binding) backend.Hold {
+				if !lookedUp {
+					t.Fatal("ownership was checked before the binding lookup")
+				}
+				if b.ID == "" && b.SandboxName == "collision" {
+					checkedName = true
+					return backend.Held
+				}
+				return backend.NotHeld
+			}
+			_, err := e.client.CreateSandbox(t.Context(), "collision", &openshell.SandboxSpec{}, openshell.CreateSandboxOptions{
+				Labels: map[string]string{LabelManaged: "true", LabelOwner: testOwner, LabelHarness: "codex", LabelProfile: "open"},
+			})
+			must(t, err)
+			must(t, e.m.Reconcile(t.Context()))
+			e.m.mu.Lock()
+			b := e.m.boxes["collision"]
+			orphaned, bindingID := b.orphaned, b.rec.BindingID
+			e.m.mu.Unlock()
+			if !checkedName || !orphaned || bindingID != "" || e.m.Holds("collision") != backend.NotHeld {
+				t.Fatalf("name collision was not kept orphaned: checked=%v orphaned=%v binding=%q", checkedName, orphaned, bindingID)
+			}
+			want := "OpenShell sandbox collision has no DefenseClaw record and its name is held by Strands Box sandbox collision; remove it with `openshell sandbox delete collision`, or delete the Strands Box sandbox collision"
+			select {
+			case got := <-collisionText:
+				if got != want {
+					t.Fatalf("collision report = %q, want %q", got, want)
+				}
+			default:
+				t.Fatal("no named collision report")
+			}
+			if staleBinding {
+				if _, err := e.store.Get(stale.ID); err != nil {
+					t.Fatalf("stale binding was revoked: %v", err)
+				}
+			}
+		})
+	}
+}
+
+type lookupTrackingBindings struct {
+	Bindings
+	lookedUp *bool
+}
+
+func (s *lookupTrackingBindings) Lookup(name string) (sandboxauth.Binding, error) {
+	*s.lookedUp = true
+	return s.Bindings.Lookup(name)
 }
 
 func TestReconcilePreservesAnotherBackendsBinding(t *testing.T) {
