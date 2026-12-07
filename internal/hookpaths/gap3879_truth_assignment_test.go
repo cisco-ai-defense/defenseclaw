@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Copyright 2026 Cisco Systems, Inc. and its affiliates
 // SPDX-License-Identifier: Apache-2.0
 
@@ -51,6 +53,8 @@ func TestGAP3879NeutralAssignmentRetainsExecutableUses(t *testing.T) {
 		{"arithmetic command", "ordinary=plain; ((ordinary)); cat ~/.ssh/authorized_keys"},
 		{"let clause", "ordinary=plain; let ordinary; cat ~/.ssh/authorized_keys"},
 		{"numeric test", "ordinary=plain; [[ ordinary -eq 0 ]]; cat ~/.ssh/authorized_keys"},
+		{"variable test", "ordinary='PATH=0'; [[ -v items[ordinary] ]]; cat ~/.ssh/authorized_keys"},
+		{"test builtin variable", "ordinary='PATH=0'; test -v 'items[ordinary]'; cat ~/.ssh/authorized_keys"},
 		{"array index", "ordinary=plain; : ${items[ordinary]}; cat ~/.ssh/authorized_keys"},
 		{"sibling expansion", "ordinary=plain; cat \"$ordinary${other}\""},
 	} {

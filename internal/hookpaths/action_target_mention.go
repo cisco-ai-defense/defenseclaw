@@ -881,24 +881,11 @@ func actionCallKeepsMentions(file *syntax.File, home string, programs bool) bool
 	// exit "$status", GAP-2168) prints the status only and stays neutral.
 	status := map[string]bool{"?": true}
 	neutralAssignments := map[string]bool{}
-	kept, mayEvaluateAssignment := false, false
+	kept := false
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch node := node.(type) {
 		case *syntax.ParamExp:
 			kept = kept || node.Param != nil && (node.Param.Value == "_" || neutralAssignments[node.Param.Value])
-			if node.Index != nil || node.Slice != nil || node.NestedParam != nil || node.Excl {
-				mayEvaluateAssignment = true
-			}
-		case *syntax.ArithmCmd, *syntax.ArithmExp, *syntax.LetClause, *syntax.CStyleLoop:
-			// Bash can evaluate an assigned value again in arithmetic and
-			// an array subscript embedded in that value.
-			// Keep the protected mention if this call has such an expression.
-			mayEvaluateAssignment = true
-		case *syntax.BinaryTest:
-			switch node.Op {
-			case syntax.TsEql, syntax.TsNeq, syntax.TsLeq, syntax.TsGeq, syntax.TsLss, syntax.TsGtr:
-				mayEvaluateAssignment = true
-			}
 		case *syntax.Assign:
 			if !actionNeutralScalarAssignment(node) {
 				kept = true
@@ -924,7 +911,10 @@ func actionCallKeepsMentions(file *syntax.File, home string, programs bool) bool
 		}
 		return !kept
 	})
-	return kept || mayEvaluateAssignment && len(neutralAssignments) != 0
+	// A fixed scalar can still be evaluated as code by arithmetic, a
+	// variable-name builtin or shell-specific expansion. Reuse the complete
+	// runtime evaluator instead of maintaining a second construct list.
+	return kept || len(neutralAssignments) != 0 && actionEvaluatesRuntimeNames(file, nil)
 }
 
 // actionNeutralScalarAssignment is a fixed, ordinary value that cannot
