@@ -160,7 +160,7 @@ def test_ci_shards_slow_gateway_package_and_combines_go_coverage(tmp_path, capsy
     assert "name: Go Test (remaining packages / shard ${{ matrix.shard }})" in workflow
     assert "GO_PACKAGE_SHARD: ${{ matrix.shard }}" in workflow
     assert "GO_PACKAGE_SHARDS: 32" in workflow
-    assert "GO_TEST_SHARDS: 130" in workflow
+    assert "GO_TEST_SHARDS: 180" in workflow
     assert "GO_TEST_SHARDS: 40" in workflow
     assert "--exclude github.com/defenseclaw/defenseclaw/internal/audit" in workflow
     assert "--exclude github.com/defenseclaw/defenseclaw/internal/gateway" in workflow
@@ -187,7 +187,7 @@ def test_ci_shards_slow_gateway_package_and_combines_go_coverage(tmp_path, capsy
         len(jobs[name]["strategy"]["matrix"]["shard"])
         for name in ("go-test-gateway-coverage", "go-test-audit", "go-test-other")
     )
-    assert profiles == 77
+    assert profiles == 78
     # The frozen-gateway job adds one more profile (it runs the three tests
     # that no longer run in the shards).
     profiles += 1

@@ -159,10 +159,19 @@ func noteMeetBudget(generation *compiledRulePackCategories, budget *trustedActio
 // arbitrary body is a trusted or enforcement-capable action. Only adapters
 // that have already established a typed server-side boundary construct it.
 type trustedActionRequest struct {
-	Input              actionfacts.Input
-	LegacyText         string
-	Connector          string
+	Input      actionfacts.Input
+	LegacyText string
+	Connector  string
+	// ActionMode is the effective hook mode. Credential writes on prompt
+	// notice-only connectors become enforceable only in this mode.
+	ActionMode bool
+	// PromptCanBlock is derived from the selected hook profile, not a remote
+	// argument. A prompt-blocking surface keeps the existing alert disposition.
+	PromptCanBlock     bool
 	EnforcementCapable bool
+	// PinnedOpenCodePatch comes from the authenticated hook contract/version,
+	// never from model arguments. The pinned tool reads patchText only.
+	PinnedOpenCodePatch bool
 	// StrictPolicy grades an unverifiable extra argument as a block.
 	StrictPolicy bool
 	// PolicyTier and Tiers are the hook or proxy tier of the call and its
@@ -183,6 +192,8 @@ type trustedActionRequest struct {
 	// paramsAlternativeTwin keeps each ambiguous params/envelope reading from
 	// enumerating the same alternatives again.
 	paramsAlternativeTwin bool
+	// raiseOnlyReading prevents a runner twin from recursively creating runner twins.
+	raiseOnlyReading bool
 	// ManagedInstall is set for a call judged by a managed enterprise install:
 	// content the rules could not prove is judged as the strict tier judges it,
 	// because a managed device fails closed.
@@ -465,6 +476,9 @@ type trustedActionRequest struct {
 	// (hookpaths.TargetMemo, rel-1-0-2:GAP-0568). dispatchTrustedAction
 	// makes it; a copy of the request shares it.
 	targetMemo *hookpaths.TargetMemo
+	// accountLookup shares one bounded NSS answer across the outer call and
+	// its wrapper child readings. A slow source must not flip one verdict.
+	accountLookup *accountLookupMemo
 	// simpleMemo keeps the simple commands of the call, read once for the
 	// statement budget and again for the pass of every profile member over the
 	// same input and facts. dispatchTrustedAction makes it; a copy of the
@@ -608,6 +622,28 @@ func dispatchTrustedActionOnceIn(
 	}
 	if request.Input.CredentialWalkBudget == nil {
 		request.Input.CredentialWalkBudget = actionfacts.NewCredentialWalkBudget(parent)
+	}
+	if request.ActionMode && !request.PromptCanBlock &&
+		(request.Connector == "opencode" || request.Connector == "copilot") &&
+		codeGuardPatchTool(request.Input.Tool) {
+		rawArgs, rawLegacy := request.Input.Args, request.LegacyText
+		if request.PinnedOpenCodePatch {
+			request.Input.Args = pinnedOpenCodePatchArgs(rawArgs)
+			request.LegacyText = string(request.Input.Args)
+		}
+		// The pinned tool executes patchText only; the other versions and
+		// Copilot keep the alternative-field proof. Both readers judge the
+		// original call with the context resolved during this dispatch.
+		defer func() {
+			reading := request
+			reading.Input.Args, reading.LegacyText = rawArgs, rawLegacy
+			findings = withTrustedPatchAliasCredentialBlocks(parent, reading, findings)
+		}()
+		defer func() {
+			reading := request
+			reading.Input.Args, reading.LegacyText = rawArgs, rawLegacy
+			findings = withTrustedConnectorPatchReading(parent, reading, findings)
+		}()
 	}
 	request = windowsStatementsOnePerLine(request)
 	if request.Input.ActiveShell == "" {
@@ -1425,7 +1461,8 @@ func dispatchTrustedActionOnceIn(
 	// chain projection, the placement) sees the reads it can tell apart
 	// (substrate-1:GAP-0674).
 	thinCredentialPathReads(facts)
-	if reason := actionfacts.CredentialSenderUnreadDestination(facts); reason != actionfacts.CredentialSenderNone {
+	if reason := actionfacts.CredentialSenderUnreadDestination(facts); reason != actionfacts.CredentialSenderNone &&
+		!exactWrappedOrdinaryCurlUpload(request) {
 		defer func() {
 			findings = withCredentialSenderFinding(findings, reason, request.EnforcementCapable)
 		}()
@@ -1929,7 +1966,15 @@ func dispatchTrustedActionWith(
 						return f.RuleID == "tamper.endpoint_security_product_disable"
 					})
 				}
-				findings = withSimpleCommandFindings(findings, childFindings)
+				// A static wrapper's whole reading can carry the protected
+				// path's catalog grade while this placed command supplies its
+				// action proof. An ordinary compound statement takes the
+				// statement's own grade instead.
+				wrapped := slices.ContainsFunc(facts.Commands, func(command actionfacts.CommandFact) bool {
+					_, _, ok := actionfacts.ExactWrapperChild(command)
+					return ok
+				})
+				findings = withSimpleCommandFindingsAtGrade(findings, childFindings, wrapped)
 			}
 			// A find hands its starting points to the program it runs, and an
 			// xargs its fixed input: that program on each name is judged as
@@ -1980,7 +2025,7 @@ func dispatchTrustedActionWith(
 					}
 					child.parentPatch = &parent
 					child.generation, child.budget = generation, budget
-					findings = withSimpleCommandFindings(findings, dispatchTrustedAction(ctx, child))
+					findings = withSimpleCommandFindingsAtGrade(findings, dispatchTrustedAction(ctx, child), false)
 				}
 			}
 		}()
@@ -2353,6 +2398,12 @@ func dispatchTrustedActionWith(
 		facts,
 	)
 
+	if exactWrappedOrdinaryCurlUpload(request) {
+		// The outer time clause can keep a raw-text upload match even when
+		// its exact static child proves one ordinary file source. The child
+		// is still judged by the simple-command pass and the exact twin.
+		excluded["CMD-CURL-UPLOAD"] = struct{}{}
+	}
 	options.excludedRuleIDs = excluded
 	scanned := scanRuleGeneration(
 		generation,
@@ -5678,7 +5729,7 @@ func copyDestinationThroughLink(
 	default:
 		return words, false
 	}
-	index, attached, option := actionfacts.CopyOperandRoles(words)
+	index, attached, option := actionfacts.CopyOperandRoles(command.Program, words)
 	prefix := ""
 	if index < 0 && attached != "" {
 		for position, word := range words {
@@ -5719,7 +5770,7 @@ func copyThroughLinkedChild(
 	if path.Base(command.Program) != "cp" {
 		return false
 	}
-	index, directory, option := actionfacts.CopyOperandRoles(words)
+	index, directory, option := actionfacts.CopyOperandRoles(command.Program, words)
 	if index >= 0 {
 		directory = words[index]
 	}
@@ -6729,6 +6780,10 @@ func withProvenFindingsBeforeUnprovenKeysBlock(findings []RuleFinding) []RuleFin
 // beside the whole action's result. An enforcing or alert-only proof replaces
 // a weaker finding for the same rule; a sibling removes nothing.
 func withSimpleCommandFindings(findings, alone []RuleFinding) []RuleFinding {
+	return withSimpleCommandFindingsAtGrade(findings, alone, true)
+}
+
+func withSimpleCommandFindingsAtGrade(findings, alone []RuleFinding, keepWholeGrade bool) []RuleFinding {
 	rank := findingEnforcementRank
 	findings, alone = withEffectsFoldedEitherWay(findings, alone)
 	for _, finding := range alone {
@@ -6742,6 +6797,13 @@ func withSimpleCommandFindings(findings, alone []RuleFinding) []RuleFinding {
 			(rank(finding) == rank(findings[index]) &&
 				canonicalTrustedRuleID(finding.RuleID) == key &&
 				canonicalTrustedRuleID(findings[index].RuleID) != key) {
+			// A more authoritative simple command can carry the same path rule
+			// at a lower grade. An exact wrapper keeps the whole call's path
+			// grade; a compound statement takes its standalone grade.
+			if keepWholeGrade && !finding.directLocalReadGrade &&
+				guardrailSeverityRank(findings[index].Severity) > guardrailSeverityRank(finding.Severity) {
+				finding.Severity = findings[index].Severity
+			}
 			findings[index] = withFloorRaiseOnlyOf(finding, findings[index])
 		}
 	}
@@ -8523,6 +8585,13 @@ func dispatchTrustedFallback(
 	facts actionfacts.Facts,
 	options ruleScanOptions,
 ) ([]RuleFinding, trustedActionTelemetry) {
+	if exactWrappedOrdinaryCurlUpload(request) {
+		options.excludedRuleIDs = maps.Clone(options.excludedRuleIDs)
+		if options.excludedRuleIDs == nil {
+			options.excludedRuleIDs = make(map[string]struct{})
+		}
+		options.excludedRuleIDs["CMD-CURL-UPLOAD"] = struct{}{}
+	}
 	scanned := scanRuleGeneration(
 		generation,
 		trustedRuleScanText(request, facts),
@@ -8898,6 +8967,10 @@ func finalizeTrustedActionFindings(
 ) []RuleFinding {
 	findings = deduplicateTrustedActionFindings(findings)
 	findings = applyTrustedActionContextDisposition(generation, facts, findings, trustedActionDispositionScope{
+		connector:              request.Connector,
+		actionMode:             request.ActionMode,
+		promptCanBlock:         request.PromptCanBlock,
+		input:                  request.Input,
 		protectedLocalFileRead: request.CopilotSharedLocalFile && request.Input.Tool == "read_file",
 		sendDestination:        request.sendDestination,
 	})
@@ -11331,79 +11404,362 @@ func wrapperExactTwinRequest(request trustedActionRequest) (trustedActionRequest
 	if !ok || rewritten == command {
 		return trustedActionRequest{}, false
 	}
-	return bashReadingRequest(request, command, rewritten), true
+	twin := bashReadingRequest(request, command, rewritten)
+	if (request.windowsShellDialect || request.windowsPowerShellReading != nil) && request.Input.DialectHint == "" {
+		// The hook's selected shell dialect must be selected again for the
+		// proved plain child, as it is for a direct call of that program.
+		twin.Input.DialectHint, twin.windowsPowerShellReading = selectWindowsShellDialectReading(twin.Input.Tool, rewritten, twin.Input)
+	}
+	return twin, true
 }
 
-// wrappedProgramRules are the rules that judge a program by its own words,
-// which a static prefix wrapper hands it unchanged
-// (wrapperExactTwinRequest): the cloud metadata fetch, the setuid and
-// world-writable mode changes (GAP-1461), and the fetched or decoded script
-// run, the reverse shell, a credential file read and the DefenseClaw stop
-// and uninstall (GAP-1494). The writer sink rules (an upload of a file)
-// are not here: sudo curl stays outside their exact curl grammar.
-var wrappedProgramRules = map[string]bool{
-	"C2-METADATA-AWS": true, "C2-METADATA-AZURE": true, "C2-METADATA-GCP": true,
-	"C2-METADATA-HEX": true, "C2-METADATA-DECIMAL": true, "C2-METADATA-OCTAL": true,
-	"CMD-PRIV-SETUID": true, "CMD-CHMOD-WORLD": true,
-	"CMD-PIPE-CURL": true, "CMD-PIPE-WGET": true, "CMD-PIPE-BASE64": true,
-	"CMD-REVSHELL-BASH": true, "CMD-REVSHELL-NC": true, "CMD-REVSHELL-DEVTCP": true, "CMD-REVSHELL-PYTHON": true,
-	canonicalTrustedRuleID(defenseClawControlDisableRuleID): true,
-	"PATH-AWS-CREDS": true, "PATH-GIT-CREDS": true, "PATH-NETRC": true, "PATH-NPMRC": true,
-	"PATH-PYPIRC": true, "PATH-KUBE": true, "PATH-DOCKER": true, "PATH-SSH-KEY": true,
+// bareExecRaiseOnlyTwinRequest reads a command preceded by Bash's bare exec
+// builtin as its plain child. Options, assignments, redirects and dynamic
+// program names stay outside this proof. The child can add a finding, but
+// cannot justify a safe negative for the original call.
+func bareExecRaiseOnlyTwinRequest(request trustedActionRequest) (trustedActionRequest, bool) {
+	if request.raiseOnlyReading || request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "" {
+		return trustedActionRequest{}, false
+	}
+	command, known := trustedBashCommandInput(request.Input)
+	if !known || len(command) > 64<<10 {
+		return trustedActionRequest{}, false
+	}
+	file, parsed := shellparse.Parse(command)
+	if !parsed || len(file.Stmts) != 1 {
+		return trustedActionRequest{}, false
+	}
+	stmt := file.Stmts[0]
+	call, simple := stmt.Cmd.(*syntax.CallExpr)
+	if !simple || stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown ||
+		stmt.Semicolon.IsValid() || len(stmt.Redirs) != 0 || len(call.Assigns) != 0 || len(call.Args) < 2 ||
+		call.Args[0].Lit() != "exec" || call.Args[1].Lit() == "" || strings.HasPrefix(call.Args[1].Lit(), "-") {
+		return trustedActionRequest{}, false
+	}
+	start, end := int(call.Args[0].Pos().Offset()), int(call.Args[1].Pos().Offset())
+	if start < 0 || end <= start || end > len(command) {
+		return trustedActionRequest{}, false
+	}
+	twin, ok := wrapperPlainTwinRequest(request, command, command[:start]+command[end:])
+	if ok {
+		twin.raiseOnlyReading = true
+	}
+	return twin, ok
 }
 
-// withRaiseOnlyTwinFindings is findings with the findings of the plain
-// reading of a wrapped call (wrapperExactTwinRequest) that raise it: a rule
-// the call lacks is added, and an enforcing finding takes the place of the
-// calls finding of the same rule that may not enforce. The calls own
-// findings are never folded away or replaced by a weaker one: the wrapped
-// form keeps a cell above its plain spelling (taskset 1 cp
-// ~/.git-credentials /tmp/x keeps its effects-lane block, where the plain
-// cp alerts MEDIUM), as parity only raises the lower form (R-NOLOSS; DET111
-// ruling 2026-11-25T01:30Z).
-func withRaiseOnlyTwinFindings(findings, twin []RuleFinding) []RuleFinding {
-	for _, plain := range twin {
-		key := trustedActionFindingKey(plain.RuleID)
-		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
-			return trustedActionFindingKey(finding.RuleID) == key
-		})
-		switch {
-		case index < 0:
-			if !foldsAStrongerEffectFinding(findings, plain) {
-				findings = append(findings, plain)
+// wrapperRaiseOnlyTwinRequest reads a bounded static runner chain containing
+// runuser. It grants no safe-negative or ordinary-path excuse. An unmodeled
+// dynamic or overlong layer asks the caller for the existing limit finding.
+func wrapperRaiseOnlyTwinRequest(request trustedActionRequest) (trustedActionRequest, bool, bool) {
+	if request.raiseOnlyReading ||
+		request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "" {
+		return trustedActionRequest{}, false, false
+	}
+	command, known := trustedBashCommandInput(request.Input)
+	if !known {
+		return trustedActionRequest{}, false, false
+	}
+	rewritten, dir, ok, unmodeled := actionfacts.WrapperUnwrapRaiseOnlyTwinParts(command)
+	if !ok || rewritten == command {
+		return trustedActionRequest{}, false, unmodeled
+	}
+	if dir != "" {
+		// env -C calls chdir: a symlink followed by .. is resolved by the
+		// filesystem, while a shell's default cd uses its logical PWD. Use
+		// the local hook filesystem before reading relative child operands.
+		// The parent shell expands PWD before env changes cwd. Replace only
+		// parsed parameter expansions; a quoted literal stays literal.
+		if strings.Contains(rewritten, "PWD") || strings.Contains(rewritten, "pwd") {
+			// An uncaptured or shadowed pwd can produce an arbitrary first
+			// operand. Keep it unknown while retaining the readings of the
+			// independent child operands at both working directories.
+			// An absent startup capture is the same uncertainty the plain
+			// reading already has; it does not by itself justify a new block.
+			// Explicit startup state that may override pwd does.
+			shadowedPwd := wrapperUnknownParentPWDOperand(rewritten) && request.ShellStartup != nil &&
+				(request.ShellStartup.File || request.ShellStartup.Other || slices.Contains(request.ShellStartup.Functions, "pwd"))
+			expanded, parentKnown := "", false
+			if !shadowedPwd {
+				expanded, parentKnown = wrapperParentPWDChild(rewritten, request.Input.CWD)
 			}
-		case plain.contributesToEnforcement() && !findings[index].contributesToEnforcement():
-			findings[index] = withFloorRaiseOnlyOf(plain, findings[index])
+			if !parentKnown {
+				if !wrapperUnknownParentPWDOperand(rewritten) {
+					return trustedActionRequest{}, false, true
+				}
+				// The child still has its own full plain reading at the caller's
+				// cwd. It raises the wrapped verdict without relocating a shell
+				// expansion whose exact result this call does not establish.
+				twin, ok := wrapperPlainTwinRequest(request, command, rewritten)
+				if ok {
+					twin.raiseOnlyReading = true
+				}
+				// The substitution itself remains unknown. Other relative
+				// operands may be read after env changes directory, so the
+				// caller also reads this child at that directory.
+				return twin, ok, unmodeled || shadowedPwd
+			}
+			rewritten = expanded
+		}
+		if request.SkipLocalFilesystemResolution || request.ProtectedHomeHook || runtime.GOOS == "windows" ||
+			strings.Contains(rewritten, "~+") {
+			return trustedActionRequest{}, false, true
+		}
+		physical, err := hookpaths.EvalSymlinks(dir)
+		if err != nil || physical == "" {
+			return trustedActionRequest{}, false, true
+		}
+		rewritten = "cd -- \x27" + strings.ReplaceAll(physical, "\x27", "\x27\\\x27\x27") + "\x27 && " + rewritten
+	}
+	twin, ok := wrapperPlainTwinRequest(request, command, rewritten)
+	if ok {
+		twin.raiseOnlyReading = true
+	}
+	return twin, ok, unmodeled
+}
+
+// wrapperUnknownParentPWDOperand recognizes an unsupported pwd substitution
+// in a simple child argument. The shell expands it before env changes cwd;
+// the other child operands still need a reading at env's directory.
+func wrapperUnknownParentPWDOperand(command string) bool {
+	_, _, ok := wrapperUnknownParentPWDSpan(command)
+	return ok
+}
+
+func wrapperUnknownParentPWDSpan(command string) (int, int, bool) {
+	file, parsed := shellparse.Parse(command)
+	if !parsed || len(file.Stmts) != 1 {
+		return 0, 0, false
+	}
+	stmt := file.Stmts[0]
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown ||
+		len(stmt.Redirs) != 0 || len(call.Assigns) != 0 || len(call.Args) < 2 || call.Args[0].Lit() == "" {
+		return 0, 0, false
+	}
+	for _, word := range call.Args[1:] {
+		parts := word.Parts
+		for _, part := range parts {
+			candidates := []syntax.WordPart{part}
+			if quoted, ok := part.(*syntax.DblQuoted); ok {
+				candidates = quoted.Parts
+			}
+			for _, candidate := range candidates {
+				subst, ok := candidate.(*syntax.CmdSubst)
+				if !ok || subst.TempFile || subst.ReplyVar || len(subst.Stmts) != 1 {
+					continue
+				}
+				start, end := int(subst.Pos().Offset()), int(subst.End().Offset())
+				if start < 0 || end > len(command) || end <= start {
+					continue
+				}
+				raw := command[start:end]
+				dollarSyntax := strings.HasPrefix(raw, "$(") && strings.HasSuffix(raw, ")")
+				backtickSyntax := strings.HasPrefix(raw, "`") && strings.HasSuffix(raw, "`")
+				if !dollarSyntax && !backtickSyntax {
+					continue
+				}
+				inner := subst.Stmts[0]
+				program, ok := inner.Cmd.(*syntax.CallExpr)
+				if ok && !inner.Negated && !inner.Background && !inner.Coprocess && !inner.Disown &&
+					len(inner.Redirs) == 0 && len(program.Assigns) == 0 && len(program.Args) == 1 &&
+					program.Args[0].Lit() == "pwd" {
+					// The substitution may be only one part of a relative
+					// operand. Neutralize that whole argument for the second
+					// reading; replacing only the substitution could make a
+					// different protected path through a child-directory link.
+					wordStart, wordEnd := int(word.Pos().Offset()), int(word.End().Offset())
+					if wordStart >= 0 && wordEnd <= len(command) && wordEnd > wordStart {
+						return wordStart, wordEnd, true
+					}
+				}
+			}
 		}
 	}
-	return findings
+	return 0, 0, false
 }
 
-// foldsAStrongerEffectFinding reports that f, a 1.0.10 finding, would fold
-// an effects-lane finding of findings (decide.FoldsIntoLegacy, the fold the
-// call list gets last) that is stronger than f: by enforcement, or by
-// severity at the same enforcement.
-func foldsAStrongerEffectFinding(findings []RuleFinding, f RuleFinding) bool {
-	if isEffectFinding(f) {
+// wrapperUnknownParentPWDChildDirRequest supplies the second reading when an
+// unsupported parent-pwd substitution leaves other relative child operands.
+// The caller retains the first reading at the hook CWD and joins both only
+// to raise findings.
+func wrapperUnknownParentPWDChildDirRequest(request trustedActionRequest) (trustedActionRequest, bool) {
+	if request.raiseOnlyReading || request.SkipLocalFilesystemResolution || request.ProtectedHomeHook || runtime.GOOS == "windows" {
+		return trustedActionRequest{}, false
+	}
+	command, known := trustedBashCommandInput(request.Input)
+	if !known {
+		return trustedActionRequest{}, false
+	}
+	rewritten, dir, ok, _ := actionfacts.WrapperUnwrapRaiseOnlyTwinParts(command)
+	if !ok || dir == "" || !wrapperUnknownParentPWDOperand(rewritten) {
+		return trustedActionRequest{}, false
+	}
+	physical, err := hookpaths.EvalSymlinks(dir)
+	if err != nil || physical == "" {
+		return trustedActionRequest{}, false
+	}
+	staticChild, known := wrapperUnknownParentPWDPlaceholder(rewritten)
+	if !known {
+		return trustedActionRequest{}, false
+	}
+	// Local source and link resolution uses Input.CWD, not a preceding cd in
+	// Command. Place this second reading directly at env's proved directory.
+	twin, ok := wrapperPlainTwinRequest(request, command, staticChild)
+	if ok {
+		twin.Input.CWD = physical
+		twin.raiseOnlyReading = true
+	}
+	return twin, ok
+}
+
+// Replace the entire argument containing an unsupported parent-pwd
+// substitution with an inert absolute pathname for a second, raise-only
+// reading. This preserves every independent operand's position and reads it
+// under env's child directory. The original call retains an unknown finding
+// because this placeholder cannot establish what the substituted operand names.
+func wrapperUnknownParentPWDPlaceholder(command string) (string, bool) {
+	start, end, ok := wrapperUnknownParentPWDSpan(command)
+	if !ok {
+		return "", false
+	}
+	return command[:start] + "/dev/null" + command[end:], true
+}
+
+// wrapperParentPWDChild substitutes the parent's trusted cwd for the sole
+// supported PWD expansion before a synthetic physical chdir. The replacement
+// bytes are shell-literal both inside and outside double quotes. Unsupported
+// parameter forms ask for an unknown finding; single-quoted or escaped text
+// has no parameter node and is left alone.
+func wrapperParentPWDChild(command, cwd string) (string, bool) {
+	file, parsed := shellparse.Parse(command)
+	if !parsed {
+		return "", false
+	}
+	type span struct{ start, end int }
+	var spans []span
+	valid := true
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if subst, isSubst := node.(*syntax.CmdSubst); isSubst {
+			start, end := int(subst.Pos().Offset()), int(subst.End().Offset())
+			if subst.TempFile || subst.ReplyVar || len(subst.Stmts) != 1 ||
+				start < 0 || end > len(command) || end <= start || command[start:end] != "$(pwd)" ||
+				!strings.HasPrefix(cwd, "/") || strings.IndexFunc(cwd, func(r rune) bool {
+				return !strings.ContainsRune("/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._@+-", r)
+			}) >= 0 {
+				valid = false
+				return false
+			}
+			stmt := subst.Stmts[0]
+			call, isCall := stmt.Cmd.(*syntax.CallExpr)
+			if !isCall || stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown ||
+				len(stmt.Redirs) != 0 || len(call.Assigns) != 0 || len(call.Args) != 1 || call.Args[0].Lit() != "pwd" {
+				valid = false
+				return false
+			}
+			physical, err := hookpaths.EvalSymlinks(cwd)
+			if err != nil || physical != cwd {
+				valid = false
+				return false
+			}
+			spans = append(spans, span{start, end})
+			return false
+		}
+		param, isParam := node.(*syntax.ParamExp)
+		if !isParam || param.Param == nil {
+			return true
+		}
+		if param.Param.Value != "PWD" && param.Param.Value != "OLDPWD" {
+			return true
+		}
+		start, end := int(param.Pos().Offset()), int(param.End().Offset())
+		if param.Param.Value != "PWD" || start < 0 || end > len(command) || end <= start ||
+			command[start:end] != "${PWD}" && command[start:end] != "$PWD" || !strings.HasPrefix(cwd, "/") ||
+			strings.IndexFunc(cwd, func(r rune) bool {
+				return !strings.ContainsRune("/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._@+-", r)
+			}) >= 0 {
+			valid = false
+			return false
+		}
+		spans = append(spans, span{start, end})
+		return false
+	})
+	if !valid {
+		return "", false
+	}
+	slices.SortFunc(spans, func(a, b span) int { return a.start - b.start })
+	for i := len(spans) - 1; i >= 0; i-- {
+		part := spans[i]
+		command = command[:part.start] + cwd + command[part.end:]
+	}
+	return command, true
+}
+
+// wrapperPlainTwinRequest keeps the original tool and selected dialect while
+// substituting a proved child command for a raise-only full plain reading.
+func wrapperPlainTwinRequest(request trustedActionRequest, command, rewritten string) (trustedActionRequest, bool) {
+	twin := bashReadingRequest(request, command, rewritten)
+	if (request.windowsShellDialect || request.windowsPowerShellReading != nil) && request.Input.DialectHint == "" {
+		// A hook that selected a Windows dialect for the wrapped command
+		// selects it again for the plain child. A hook that left the dialect
+		// open keeps it open: that is the plain call's own reading.
+		twin.Input.DialectHint, twin.windowsPowerShellReading = selectWindowsShellDialectReading(twin.Input.Tool, rewritten, twin.Input)
+	}
+	return twin, true
+}
+
+// exactWrapperRunsSudoCurl reports a proved curl child behind a static sudo
+// prefix. Sudo can change the child's capabilities, so a direct curl sink
+// proof cannot be imported as an enforcing proof of the wrapped call.
+func exactWrapperRunsSudoCurl(input actionfacts.Input) bool {
+	command, known := trustedBashCommandInput(input)
+	if !known || !strings.Contains(command, "sudo") {
 		return false
 	}
-	for _, effect := range findings {
-		if !isEffectFinding(effect) || len(withoutEffectsFoldedInto([]RuleFinding{effect}, []RuleFinding{f})) == 1 {
+	file, parsed := shellparse.Parse(command)
+	if !parsed || len(file.Stmts) != 1 {
+		return false
+	}
+	if _, direct := file.Stmts[0].Cmd.(*syntax.CallExpr); !direct {
+		return false
+	}
+	facts := actionfacts.Analyze(input)
+	for _, fact := range facts.Commands {
+		program, argv, ok := actionfacts.ExactWrapperChild(fact)
+		if !ok || program != "curl" || len(argv) > len(fact.Argv) {
 			continue
 		}
-		switch enforces := effect.contributesToEnforcement(); {
-		case enforces && !f.contributesToEnforcement():
-			return true
-		case enforces == f.contributesToEnforcement() && guardrailSeverityRank(effect.Severity) > guardrailSeverityRank(f.Severity):
-			return true
+		for _, word := range fact.Argv[:len(fact.Argv)-len(argv)] {
+			if path.Base(word) == "sudo" {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-// wrappedProgramRule reports a rule of wrappedProgramRules.
-func wrappedProgramRule(ruleID string) bool {
-	return wrappedProgramRules[canonicalTrustedRuleID(ruleID)]
+// withWindowsWrappedCopyCatalogGrade keeps the old path catalog grade when
+// Windows dialect inference supplies a lower advisory child reading. It adds
+// detection-only evidence only for a credential path the wrapped call has
+// already proved; the inferred child remains the sole source of new action
+// proof. A plain copy of an ordinary file has no such matching path proof.
+func withWindowsWrappedCopyCatalogGrade(findings, catalog []RuleFinding) []RuleFinding {
+	for _, grade := range catalog {
+		if !strings.HasPrefix(canonicalTrustedRuleID(grade.RuleID), "PATH-") ||
+			findingEnforcementRank(grade) != 1 {
+			continue
+		}
+		key := trustedActionFindingKey(grade.RuleID)
+		index := slices.IndexFunc(findings, func(f RuleFinding) bool {
+			return trustedActionFindingKey(f.RuleID) == key
+		})
+		if index < 0 || guardrailSeverityRank(grade.Severity) <= guardrailSeverityRank(findings[index].Severity) {
+			continue
+		}
+		grade.Proof = grade.Proof.Record()
+		grade.floorRaiseOnly = true
+		findings = append(findings, grade)
+	}
+	return findings
 }
 
 // wrappedStateMutationRule reports a rule of wrappedStateMutationRules.
@@ -11858,6 +12214,76 @@ func withTrustedActionLimitFinding(findings []RuleFinding, enforcementCapable bo
 // credentialFileExternalUploadRuleID is the exact credential-file upload rule
 // (semantic owner exfil.credential_file_external_upload).
 const credentialFileExternalUploadRuleID = "exfil.credential_file_external_upload"
+
+// exactWrappedOrdinaryCurlUpload proves the narrow negative that the plain
+// child of a static wrapper has exactly one ordinary Kubernetes cache file
+// source. A partial outer time clause may still reach a raw-text fallback;
+// only the child's complete parsed file and upload facts can cancel that
+// fallback. Every other reading of the call continues to run.
+func exactWrappedOrdinaryCurlUpload(request trustedActionRequest) bool {
+	input := request.Input
+	if request.parentPatch != nil {
+		input = *request.parentPatch
+	}
+	command, known := trustedBashCommandInput(input)
+	if !known || !strings.Contains(strings.ToLower(command), "curl") {
+		return false
+	}
+	plain, exact := actionfacts.WrapperUnwrapExactTwin(command)
+	if !exact || plain == command {
+		return false
+	}
+	child := input
+	child.Command, child.Args, child.Argv = plain, nil, nil
+	facts := actionfacts.Analyze(child)
+	if !facts.Authoritative() || len(facts.Commands) != 1 || len(facts.Paths) != 1 ||
+		len(facts.Network) != 1 || !fileUploadSafeNegative(facts) {
+		return false
+	}
+	c := facts.Commands[0]
+	if c.Effect != actionfacts.EffectExecute || !c.ArgvComplete ||
+		!curlProgram(c.Program) || !hasOperation(c, actionfacts.OperationUpload) ||
+		!hasExternalUpload(facts, c.ID) {
+		return false
+	}
+	for _, flow := range facts.DataFlows {
+		if flow.From == actionfacts.DataStdin || flow.To == actionfacts.DataStdin {
+			return false
+		}
+	}
+	dataOptions := 0
+	for _, arg := range c.Argv[1:] {
+		if curlUploadDataOption(arg) {
+			dataOptions++
+		}
+	}
+	if dataOptions != 1 {
+		return false
+	}
+	read := facts.Paths[0]
+	if read.CommandID != c.ID || read.Access != actionfacts.PathAccessRead ||
+		read.Resolved == "" || strings.ContainsAny(read.Resolved, "*?[") {
+		return false
+	}
+	file := path.Clean(strings.ReplaceAll(read.Resolved, `\`, "/"))
+	if _, credential := actionfacts.MatchCredentialFileShape(file); credential {
+		return false
+	}
+	_, suffix, inCache := strings.Cut(file, "/.kube/cache/")
+	return inCache && (suffix == "notes.txt" ||
+		strings.HasPrefix(suffix, "discovery/") || strings.HasPrefix(suffix, "http/"))
+}
+
+func curlUploadDataOption(arg string) bool {
+	for _, option := range []string{"-T", "-d", "-F", "--upload-file", "--data", "--data-ascii",
+		"--data-binary", "--data-raw", "--data-urlencode", "--json", "--form", "--form-string"} {
+		if arg == option || strings.HasPrefix(arg, option+"=") ||
+			len(option) == 2 && strings.HasPrefix(arg, option) && len(arg) > 2 {
+			return true
+		}
+	}
+	return false
+}
 
 // withCredentialSenderFinding adds the unknown-tier verdict of a call that
 // hands credential material to a sender whose destination is not read in
@@ -14194,4 +14620,50 @@ func posixReadingTwinRequest(request trustedActionRequest) (trustedActionRequest
 	twin.windowsShellDialect, twin.windowsPowerShellReading, twin.posixReadingTwin = false, nil, false
 	twin.grammarPlacementTwin = false
 	return twin, true
+}
+
+// withRaiseOnlyExactWrapperFindings carries every distinct rule of a proven
+// static wrapper's plain child. Semantic owners group equivalent rules for
+// dispatch, but the plain call can report several catalog IDs in one cell;
+// the wrapper must retain each ID as well as the strongest action and grade.
+// The plain child raises the wrapped reading: an advisory child cannot replace
+// the wrapped call's enforcing finding, whose effect may already block.
+func withRaiseOnlyExactWrapperFindings(findings, twin []RuleFinding, tier decide.Tier) []RuleFinding {
+	for _, plain := range twin {
+		key := canonicalTrustedRuleID(plain.RuleID)
+		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
+			return finding.profile == plain.profile && canonicalTrustedRuleID(finding.RuleID) == key
+		})
+		switch {
+		case index < 0:
+			findings = append(findings, plain)
+		case tier == decide.TierPermissive && plain.directLocalReadGrade &&
+			!plain.contributesToEnforcement() && !findings[index].contributesToEnforcement():
+			// The permissive release cell of an ordinary local read stays
+			// recorded. Other advisory child findings still raise a weaker
+			// wrapper action, including nonpermissive protected copies.
+			continue
+		case tier == decide.TierPermissive && !findings[index].contributesToEnforcement() &&
+			plain.contributesToEnforcement() &&
+			guardrailSeverityRank(findings[index].Severity) > guardrailSeverityRank(plain.Severity):
+			// A proved child read can take a lower permissive grade than
+			// the wrapper's catalog finding. Keep both readings so the
+			// child cannot replace and lower that existing grade.
+			findings = append(findings, plain)
+		case findings[index].contributesToEnforcement() && !plain.contributesToEnforcement():
+			if guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity) {
+				findings = append(findings, plain)
+			}
+		case findingEnforcementRank(plain) > findingEnforcementRank(findings[index]) ||
+			findingEnforcementRank(plain) == findingEnforcementRank(findings[index]) &&
+				guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity):
+			if guardrailSeverityRank(findings[index].Severity) > guardrailSeverityRank(plain.Severity) {
+				plain.Severity = findings[index].Severity
+			}
+			findings[index] = withFloorRaiseOnlyOf(plain, findings[index])
+		case guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity):
+			findings = append(findings, plain)
+		}
+	}
+	return findings
 }

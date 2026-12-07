@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/destinations"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
@@ -41,7 +42,7 @@ func TestGAP0667ProxyAuditUsesReportedProcessWhenUnambiguous(t *testing.T) {
 	open := func(binary string, pid int) {
 		e.m.mu.Lock()
 		b := e.m.boxes[box.Name]
-		b.proxyOpens = append(b.proxyOpens, proxyOpen{binary: binary, pid: pid, at: e.m.now()})
+		b.proxyOpens = append(b.proxyOpens, destinations.Open{Binary: binary, PID: pid, At: e.m.now()})
 		e.m.mu.Unlock()
 	}
 	rows := func(host string) []audit.SandboxEgressEvent {
@@ -140,7 +141,7 @@ func TestGAP0667TunnelAuditKeepsOpeningActor(t *testing.T) {
 	}
 	open := func(binary string, pid int) {
 		e.m.mu.Lock()
-		box.proxyOpens = append(box.proxyOpens, proxyOpen{binary: binary, pid: pid, at: e.m.now()})
+		box.proxyOpens = append(box.proxyOpens, destinations.Open{Binary: binary, PID: pid, At: e.m.now()})
 		e.m.mu.Unlock()
 	}
 	rows := func(host string) []audit.SandboxEgressEvent {
@@ -228,7 +229,7 @@ func TestGAP0667ForwardedFirstEventAuditActor(t *testing.T) {
 				Terminated: tc.kind == egress.EventLargeUpload}, 0)
 			advance(time.Second)
 			e.m.mu.Lock()
-			b.proxyOpens = append(b.proxyOpens, proxyOpen{binary: "/usr/bin/curl", pid: 61, at: e.m.now()})
+			b.proxyOpens = append(b.proxyOpens, destinations.Open{Binary: "/usr/bin/curl", PID: 61, At: e.m.now()})
 			e.m.mu.Unlock()
 			advance(proxyOpenWindow)
 			e.m.sink.flush(ctx)

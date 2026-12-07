@@ -219,12 +219,14 @@ Run it as root.
 ### Accounts without hooks
 
 When an installed agent runs without DefenseClaw hooks for one account
-(`agent_unprotected`, `hook_contract_unverified`), `verify` reports a warning for
-that account and passes, with `security_complete: false`.
+(`agent_unprotected`, `hook_contract_unverified`), `security_complete` is false.
+**Preview:** If `unverified_versions: refuse` applies to that connector,
+enterprise status and verify fail and name the account and reason when no refusal is enforced. With `report`,
+verify warns and passes.
 
 | OS | Health result |
 | --- | --- |
-| Windows | `detect.ps1 -RequireHealthy` follows the `verify` exit code, so the device stays healthy. |
+| Windows | `detect.ps1 -RequireHealthy` follows the `verify` exit code. |
 | Linux, macOS | `detect.sh --require-healthy` reports `unhealthy`: `hook_contract_unverified` makes `coverage_complete` false, and `agent_unprotected` is not a host-hardening warning. |
 
 To collect `security_complete` across a fleet, read it from the last lifecycle

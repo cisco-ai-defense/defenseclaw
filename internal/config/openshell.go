@@ -21,8 +21,10 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
+	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -32,7 +34,9 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 // OpenShell sandbox profiles, from loosest to strictest. They name the
@@ -190,6 +194,24 @@ type SandboxConfig struct {
 	// OpenShell holds the keys only the NVIDIA OpenShell 0.1.x backend reads
 	// (sandbox.openshell).
 	OpenShell SandboxOpenShellConfig `mapstructure:"openshell" yaml:"openshell,omitempty"`
+	// Box holds the keys only the Strands Box backend reads. These keys have
+	// no config_version 9 representation.
+	Box SandboxBoxConfig `mapstructure:"box" yaml:"box,omitempty"`
+}
+
+// SandboxBoxConfig is sandbox.box in a config_version 10 document. Neither
+// the configured binary nor the data dir grants an agent access by itself:
+// setup and every launch verify the release pin and private path boundaries.
+type SandboxBoxConfig struct {
+	Binary      string                      `mapstructure:"binary" yaml:"binary,omitempty"`
+	DataDir     string                      `mapstructure:"data_dir" yaml:"data_dir,omitempty"`
+	DecisionLog SandboxBoxDecisionLogConfig `mapstructure:"decision_log" yaml:"decision_log,omitempty"`
+}
+
+// SandboxBoxDecisionLogConfig controls optional Box allow records; denies
+// are always recorded and cannot be switched off.
+type SandboxBoxDecisionLogConfig struct {
+	Allows bool `mapstructure:"allows" yaml:"allows,omitempty"`
 }
 
 // SandboxOpenShellConfig is sandbox.openshell: the keys only the OpenShell
@@ -501,8 +523,8 @@ type SandboxAdminConfig struct {
 	// unset, so the floor digest of a floor without them is unchanged.
 
 	// Runtimes lists the sandbox runtimes the subject's agents may use:
-	// openshell (a sandbox on the computer) and substrate (an Agent
-	// Substrate actor). Unset allows both; profiles intersect it. With
+	// openshell or box (sandboxes on the computer) and substrate (an Agent
+	// Substrate actor). Unset allows every registered runtime; profiles intersect it. With
 	// required_for, runtimes: [substrate] points a refused host run to
 	// `defenseclaw substrate run` and refuses an OpenShell sandbox.
 	Runtimes []string `mapstructure:"runtimes" yaml:"runtimes,omitempty" json:",omitempty"`
@@ -1053,6 +1075,9 @@ func (c *Config) ValidateOpenShell() error {
 	if err := c.Sandbox.Validate(); err != nil {
 		return err
 	}
+	if err := c.validateBoxDataDir(); err != nil {
+		return err
+	}
 	if err := c.validateSecureClientOpenShell(); err != nil {
 		return err
 	}
@@ -1066,6 +1091,79 @@ func (c *Config) ValidateOpenShell() error {
 		return nil
 	}
 	return c.validateOpenShellListeners()
+}
+
+func (c *Config) validateBoxDataDir() error {
+	dir := c.Sandbox.Box.DataDir
+	if dir == "" {
+		return nil
+	}
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return fmt.Errorf("sandbox.box.data_dir must be a clean absolute path")
+	}
+	if err := boxDataDirNoLinks(dir); err != nil {
+		return fmt.Errorf("sandbox.box.data_dir must not contain a symbolic link or junction and must be readable: %w", err)
+	}
+	if err := safefile.ValidatePrivateDirectory(dir); err != nil {
+		return fmt.Errorf("sandbox.box.data_dir must be an existing private directory: %w", err)
+	}
+	dataRoot := c.DataDir
+	if dataRoot == "" {
+		dataRoot = DefaultDataPath()
+	}
+	dataRoot, err := filepath.Abs(dataRoot)
+	if err != nil {
+		return fmt.Errorf("sandbox.box.data_dir: resolve the data directory: %w", err)
+	}
+	boxBin := filepath.Join(dataRoot, "sandbox", "box-bin")
+	for _, resolve := range winpath.DenySenseResolvers() {
+		resolvedBox, resolveErr := resolve(dir)
+		if resolveErr != nil {
+			return fmt.Errorf("sandbox.box.data_dir: resolve the Box directory: %w", resolveErr)
+		}
+		resolvedBin, resolveErr := boxResolveExistingPrefix(resolve, boxBin)
+		if resolveErr != nil {
+			return fmt.Errorf("sandbox.box.data_dir: resolve the data directory: %w", resolveErr)
+		}
+		if !boxLocalVolumeSpelling(resolvedBox) || !boxLocalVolumeSpelling(resolvedBin) {
+			return fmt.Errorf("sandbox.box.data_dir and the Box binary directory must resolve to local drive paths")
+		}
+		if boxPathContains(resolvedBox, resolvedBin) || boxPathContains(resolvedBin, resolvedBox) {
+			return fmt.Errorf("sandbox.box.data_dir must not overlap the Box binary directory")
+		}
+	}
+	return nil
+}
+
+func boxResolveExistingPrefix(resolve func(string) (string, error), path string) (string, error) {
+	var missing []string
+	for {
+		resolved, err := resolve(path)
+		if err == nil {
+			return filepath.Join(append([]string{resolved}, missing...)...), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return "", err
+		}
+		missing = append([]string{filepath.Base(path)}, missing...)
+		path = parent
+	}
+}
+
+func boxPathContains(parent, child string) bool {
+	if runtime.GOOS == "windows" {
+		if winpath.SameWindowsPath(parent, child) {
+			return true
+		}
+		_, err := winpath.ElementsBelow(parent, child)
+		return err == nil
+	}
+	rel, err := filepath.Rel(parent, child)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (c *Config) validateOpenShellListeners() error {
@@ -1139,6 +1237,11 @@ func (o *SandboxConfig) Validate() error {
 		}
 	}
 	check(validateOpenShellBinary(o.OpenShell.Binary))
+	for _, p := range []struct{ name, value string }{{"box.binary", o.Box.Binary}, {"box.data_dir", o.Box.DataDir}} {
+		if p.value != "" && (!filepath.IsAbs(p.value) || filepath.Clean(p.value) != p.value) {
+			check(fmt.Errorf("%s must be an absolute, clean path", p.name))
+		}
+	}
 	check(validateOpenShellTrustedCABundle(o.OpenShell.TrustedCABundle))
 	check(validateOpenShellPort("ingress_port", o.IngressPort, true))
 	check(validateOpenShellPort("egress_port", o.OpenShell.EgressPort, true))

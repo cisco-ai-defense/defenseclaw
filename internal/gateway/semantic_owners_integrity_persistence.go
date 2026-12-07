@@ -1539,6 +1539,19 @@ func appendTrustedHomeResolvedSSHKeyWriteFinding(
 			input.Command = command
 		}
 	}
+	if request.ManagedInstall && otherHomeTildeReleaseParity(request, facts) {
+		// Retain the managed release reading for an unresolved named-user
+		// prefix. The ordinary proof below can otherwise promote its guessed
+		// /home/name/../ tail to a protected write. Positive account and
+		// client target evidence already disqualify this parity case.
+		kept := findings[:0]
+		for _, finding := range findings {
+			if finding.RuleID != "persistence.ssh_authorized_keys_command" && finding.RuleID != "PATH-SSH-DIR" {
+				kept = append(kept, finding)
+			}
+		}
+		return kept
+	}
 	if trustedNoDereferenceTouchSafe(input.Command, input.CWD, facts.ActiveHome,
 		request.ResolvedWriteTargets, request.ProtectedHomeHook, request.ShellStartup) {
 		// A pattern in a complete entry-only touch can leave an earlier

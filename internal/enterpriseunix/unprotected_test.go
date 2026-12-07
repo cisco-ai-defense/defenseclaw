@@ -73,6 +73,88 @@ func TestUnprotectedAgentsAreVisible(t *testing.T) {
 	}
 }
 
+func TestUnverifiedVersionRefuseFailsStatusAndVerifyPerAgent(t *testing.T) {
+	h := newTestHost(t, "linux")
+	raw := strings.Replace(string(readSampleConfig(t, "linux-standalone.yaml")),
+		"  profile: standalone", "  profile: standalone\n  enrollment:\n    unverified_versions: refuse", 1)
+	requireOK(t, h.run(Options{Action: ActionInstall, PayloadDir: h.payload("1.0.0"), ConfigFile: writeTempConfig(t, []byte(raw))}))
+	agents := []enterprisehooks.UnprotectedAgent{
+		{User: "alice", Connector: "opencode", Code: enterprisehooks.UnprotectedCodeOpenCodeV1, Reason: "OpenCode V1 cannot load the V2 plugin"},
+		{User: "bob", Connector: "amp", Code: enterprisehooks.UnprotectedCodeHookContractUnverified, Reason: "version command exited unsuccessfully"},
+	}
+	data, err := h.marshalCompletedScan(agents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.env.P(enterprisehooks.UnprotectedAgentsPath(h.env.Layout.ManifestPath)), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeFreshLedger(t, h)
+	for _, action := range []string{ActionStatus, ActionVerify} {
+		result := h.run(Options{Action: action})
+		if result.OK || result.CoverageComplete {
+			t.Fatalf("%s accepted unprotected agents: ok=%t coverage=%t", action, result.OK, result.CoverageComplete)
+		}
+		for _, want := range []string{"OpenCode V1 cannot load the V2 plugin", "version command exited unsuccessfully"} {
+			found := false
+			for _, message := range result.Errors {
+				found = found || strings.Contains(message.Message, want)
+			}
+			if !found {
+				t.Fatalf("%s errors omit %q: %+v", action, want, result.Errors)
+			}
+		}
+	}
+}
+
+func TestUnverifiedVersionRefuseKeepsInstallScanGapAsWarning(t *testing.T) {
+	h := newTestHost(t, "linux")
+	raw := strings.Replace(string(readSampleConfig(t, "linux-standalone.yaml")),
+		"  profile: standalone", "  profile: standalone\n  enrollment:\n    unverified_versions: refuse", 1)
+	requireOK(t, h.run(Options{Action: ActionInstall, PayloadDir: h.payload("1.0.0"), ConfigFile: writeTempConfig(t, []byte(raw))}))
+	data, err := h.marshalCompletedScan([]enterprisehooks.UnprotectedAgent{{
+		User: "alice", Connector: "claudecode", Code: enterprisehooks.UnprotectedCodeInstallScanIncomplete,
+		Reason: "private install scan could not finish",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.env.P(enterprisehooks.UnprotectedAgentsPath(h.env.Layout.ManifestPath)), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeFreshLedger(t, h)
+	for _, action := range []string{ActionStatus, ActionVerify} {
+		result := h.run(Options{Action: action})
+		if len(result.Errors) != 0 || messagesOf(result.Warnings, enterprisehooks.UnprotectedCodeInstallScanIncomplete) == "" {
+			t.Fatalf("%s scan gap = %+v, want a warning", action, result)
+		}
+	}
+}
+
+func TestUnverifiedVersionRefuseKeepsEnforcedSurfaceAsWarning(t *testing.T) {
+	h := newTestHost(t, "linux")
+	raw := strings.Replace(string(readSampleConfig(t, "linux-standalone.yaml")),
+		"  profile: standalone", "  profile: standalone\n  enrollment:\n    unverified_versions: refuse", 1)
+	requireOK(t, h.run(Options{Action: ActionInstall, PayloadDir: h.payload("1.0.0"), ConfigFile: writeTempConfig(t, []byte(raw))}))
+	data, err := h.marshalCompletedScan([]enterprisehooks.UnprotectedAgent{{
+		User: "alice", Connector: "cursor", Code: enterprisehooks.UnprotectedCodeSurfaceUnverified,
+		Refusal: enterprisehooks.RefusalEnforced, Reason: "machine policy refuses this unsupported surface",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.env.P(enterprisehooks.UnprotectedAgentsPath(h.env.Layout.ManifestPath)), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeFreshLedger(t, h)
+	for _, action := range []string{ActionStatus, ActionVerify} {
+		result := h.run(Options{Action: action})
+		if len(result.Errors) != 0 || messagesOf(result.Warnings, enterprisehooks.UnprotectedCodeSurfaceUnverified) == "" {
+			t.Fatalf("%s enforced refusal = %+v, want a warning", action, result)
+		}
+	}
+}
+
 func TestPrivateClaudeInstallMakesUnixStatusAndVerifyIncomplete(t *testing.T) {
 	for _, platform := range []string{"linux", "darwin"} {
 		t.Run(platform, func(t *testing.T) {

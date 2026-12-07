@@ -33,6 +33,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/destinations"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/ocsf"
@@ -47,7 +48,7 @@ const watchRetry = 10 * time.Second
 
 // startWatch runs the sandbox's watcher unless one is running already or
 // the manager is not running.
-func (m *Manager) startWatch(b *box) {
+func (m *Manager) startWatch(b *liveSandbox) {
 	runCtx := m.running()
 	if runCtx == nil {
 		return
@@ -76,8 +77,8 @@ func (m *Manager) startWatch(b *box) {
 	}()
 }
 
-func (m *Manager) stopWatch(b *box) {
-	m.stopGuard(b)
+func (m *Manager) stopWatch(b *liveSandbox) {
+	b.guard.Stop(m.guardHost(b))
 	m.stopObserve(b)
 	m.mu.Lock()
 	cancel, done := b.watchCancel, b.watchDone
@@ -91,7 +92,7 @@ func (m *Manager) stopWatch(b *box) {
 
 func (m *Manager) stopWatchers() {
 	m.mu.Lock()
-	boxes := make([]*box, 0, len(m.boxes))
+	boxes := make([]*liveSandbox, 0, len(m.boxes))
 	for _, b := range m.boxes {
 		boxes = append(boxes, b)
 	}
@@ -101,7 +102,7 @@ func (m *Manager) stopWatchers() {
 	}
 }
 
-func (m *Manager) watchLoop(ctx context.Context, b *box, name string) {
+func (m *Manager) watchLoop(ctx context.Context, b *liveSandbox, name string) {
 	for ctx.Err() == nil {
 		gw, gone, err := m.connection(ctx)
 		dropped := false
@@ -145,7 +146,7 @@ func (m *Manager) watchLoop(ctx context.Context, b *box, name string) {
 
 // watchOn runs one watch on gw until it ends, ctx ends or gw's connection
 // is dropped (gone closes), which dropped reports.
-func (m *Manager) watchOn(ctx context.Context, gw *Gateway, gone <-chan struct{}, b *box, name, cursor string) (dropped bool, err error) {
+func (m *Manager) watchOn(ctx context.Context, gw *Gateway, gone <-chan struct{}, b *liveSandbox, name, cursor string) (dropped bool, err error) {
 	wctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() {
@@ -165,7 +166,7 @@ func (m *Manager) watchOn(ctx context.Context, gw *Gateway, gone <-chan struct{}
 	}
 }
 
-func (m *Manager) saveCursor(b *box, cursor string) error {
+func (m *Manager) saveCursor(b *liveSandbox, cursor string) error {
 	m.mu.Lock()
 	if b.deleted || b.rec.Cursor == cursor {
 		m.mu.Unlock()
@@ -178,7 +179,7 @@ func (m *Manager) saveCursor(b *box, cursor string) error {
 
 // handleEvent maps one WatchSandbox event onto telemetry, the feed and
 // triage.
-func (m *Manager) handleEvent(ctx context.Context, b *box, ev stream.Event) {
+func (m *Manager) handleEvent(ctx context.Context, b *liveSandbox, ev stream.Event) {
 	switch ev.Kind {
 	case stream.KindStatus:
 		m.statusEvent(ctx, b, ev.Status)
@@ -235,7 +236,7 @@ func gapHealth(id audit.SandboxIdentity, reason string, at time.Time) audit.Sand
 // (it dropped messages for a lagging receiver, say: the sandbox's events
 // are incomplete) as degraded health, the watcher's own (a cursor it could
 // not save) in the log.
-func (m *Manager) streamWarning(ctx context.Context, b *box, w *stream.Warning) {
+func (m *Manager) streamWarning(ctx context.Context, b *liveSandbox, w *stream.Warning) {
 	if w == nil {
 		return
 	}
@@ -253,7 +254,7 @@ func (m *Manager) streamWarning(ctx context.Context, b *box, w *stream.Warning) 
 		ErrorSummary: truncate("OpenShell warned on the sandbox's event stream (its events may be incomplete): "+msg, 512), Timestamp: m.now()})
 }
 
-func (m *Manager) statusEvent(ctx context.Context, b *box, st *stream.Status) {
+func (m *Manager) statusEvent(ctx context.Context, b *liveSandbox, st *stream.Status) {
 	if st == nil {
 		return
 	}
@@ -305,7 +306,7 @@ const maxSeenDenials = 1024
 
 // replayedDenial recognizes an old stream event re-sent after a profile
 // import. Live repeats still go through the normal bounded coalescer.
-func (m *Manager) replayedDenial(b *box, r ocsf.Record, at time.Time) bool {
+func (m *Manager) replayedDenial(b *liveSandbox, r ocsf.Record, at time.Time) bool {
 	data, err := json.Marshal(r)
 	if err != nil {
 		return false
@@ -332,7 +333,7 @@ func (m *Manager) replayedDenial(b *box, r ocsf.Record, at time.Time) bool {
 }
 
 // ocsfEvent handles one OpenShell OCSF record.
-func (m *Manager) ocsfEvent(ctx context.Context, b *box, r ocsf.Record, at time.Time) {
+func (m *Manager) ocsfEvent(ctx context.Context, b *liveSandbox, r ocsf.Record, at time.Time) {
 	if at.IsZero() {
 		at = m.now()
 	}
@@ -399,8 +400,8 @@ func (m *Manager) ocsfEvent(ctx context.Context, b *box, r ocsf.Record, at time.
 			Timestamp: at, Executable: r.Binary, PID: ocsfPID(r),
 		}
 		if !quiet {
-			m.observeDestination(ctx, b, destinationSighting{host: host, port: r.Port, at: at, denied: r.Denied(), rule: r.Policy,
-				binary: r.Binary, pid: ocsfPID(r), turn: r.Allowed() && r.Class == ocsf.ClassHTTP && modelRequestOf(r) == modelTurn})
+			m.observeDestination(ctx, b, destinations.Sighting{Host: host, Port: r.Port, At: at, Denied: r.Denied(), Rule: r.Policy,
+				Binary: r.Binary, PID: ocsfPID(r), Turn: r.Allowed() && r.Class == ocsf.ClassHTTP && modelRequestOf(r) == modelTurn})
 		}
 		if r.Denied() {
 			ev.DecisionCode = "SANDBOX_EGRESS_OPENSHELL_DENIED"
@@ -489,7 +490,7 @@ func (m *Manager) ocsfEvent(ctx context.Context, b *box, r ocsf.Record, at time.
 
 // ocsfFinding records and shows an OpenShell finding, once for its repeats
 // within findingFoldWindow (foldFinding).
-func (m *Manager) ocsfFinding(ctx context.Context, b *box, id audit.SandboxIdentity, name string, r ocsf.Record, at time.Time, replayed bool) {
+func (m *Manager) ocsfFinding(ctx context.Context, b *liveSandbox, id audit.SandboxIdentity, name string, r ocsf.Record, at time.Time, replayed bool) {
 	target := firstNonEmpty(r.Host, r.Binary)
 	folded, repeats, since := m.foldFinding(b, firstNonEmpty(r.FindingType, r.Title)+"\x00"+target)
 	if folded {
@@ -558,7 +559,7 @@ const maxFindingFolds = 256
 // when. OpenShell raises a finding again for every request it refuses on the
 // same grounds: one conversation that held a credential placeholder made a
 // HIGH alert and a feed line for each refused request (GAP-0377).
-func (m *Manager) foldFinding(b *box, key string) (folded bool, repeats int, since time.Time) {
+func (m *Manager) foldFinding(b *liveSandbox, key string) (folded bool, repeats int, since time.Time) {
 	now := m.now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -608,7 +609,7 @@ type openConns struct {
 // plain request two egress records (GAP-0093). Each later request on the
 // connection is a record of its own, and so is every denied one. It notes
 // an allowed NET open and returns false for it.
-func (m *Manager) connectionRequest(b *box, r ocsf.Record, host string, at time.Time) bool {
+func (m *Manager) connectionRequest(b *liveSandbox, r ocsf.Record, host string, at time.Time) bool {
 	open := r.Class == ocsf.ClassNetwork && strings.EqualFold(r.Activity, "OPEN")
 	if !r.Allowed() || (!open && r.Class != ocsf.ClassHTTP) {
 		return false
@@ -672,7 +673,7 @@ func openshellReason(r ocsf.Record, host string) string {
 // provider the policy detached (enforceProviderEndpoints) opens nothing,
 // and a refusal there is not "outside the model channel, which stays open"
 // (GAP-0466).
-func (m *Manager) modelEndpointHost(b *box, host string) bool {
+func (m *Manager) modelEndpointHost(b *liveSandbox, host string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, ep := range b.rec.ProviderEndpoints {
@@ -724,7 +725,7 @@ type hostAliasRecord struct {
 // reports (syntheticMapping), so a later record of a connection to the
 // address names the destination (namedHost). The host alias's address and
 // mapped ports also go on the record.
-func (m *Manager) noteSyntheticAddress(b *box, msg string) {
+func (m *Manager) noteSyntheticAddress(b *liveSandbox, msg string) {
 	msg = strings.TrimSpace(msg)
 	sub := syntheticMapping.FindStringSubmatch(msg)
 	if sub == nil {
@@ -783,7 +784,7 @@ func (m *Manager) noteSyntheticAddress(b *box, msg string) {
 // address DefenseClaw has seen no mapping record for since it started is
 // the host alias when the record names the host alias's address, or when
 // port is one only the host alias's mapping covers (hostAliasPortLocked).
-func (m *Manager) namedHost(b *box, host string, port int) string {
+func (m *Manager) namedHost(b *liveSandbox, host string, port int) string {
 	addr, err := netip.ParseAddr(host)
 	if err != nil || !syntheticPrefix.Contains(addr.Unmap()) {
 		return host
@@ -804,7 +805,7 @@ func (m *Manager) namedHost(b *box, host string, port int) string {
 // b: DefenseClaw's own listeners, the host ports the run declared, and the
 // ports OpenShell last reported the mapping covers. Callers hold
 // Manager.mu.
-func (m *Manager) hostAliasPortLocked(b *box, port int) bool {
+func (m *Manager) hostAliasPortLocked(b *liveSandbox, port int) bool {
 	if port <= 0 {
 		return false
 	}
@@ -863,7 +864,7 @@ func isHarnessHookPost(name string, r ocsf.Record) bool {
 // reach the feed's blocks or the blocked counts. The harness reaching any
 // other host port (a local model endpoint, a --host-port service) is its
 // work; a denied connection to one is hostPortDenied's.
-func (m *Manager) hostAliasEvent(ctx context.Context, b *box, r ocsf.Record, at time.Time, harnessName string) {
+func (m *Manager) hostAliasEvent(ctx context.Context, b *liveSandbox, r ocsf.Record, at time.Time, harnessName string) {
 	switch r.Port {
 	case m.opts.IngressPort:
 		if r.Denied() && sandboxapi.PlaceholderRefusal(r.Reason) {
@@ -901,13 +902,10 @@ func (m *Manager) hostAliasEvent(ctx context.Context, b *box, r ocsf.Record, at 
 			m.mu.Unlock()
 			lineage := m.actorLineage(name, r.Binary, pid, at)
 			m.mu.Lock()
-			open := proxyOpen{binary: r.Binary, pid: pid, at: m.now(), lineage: lineage}
-			if relayedOpen(r.Binary, lineage) {
-				open = proxyOpen{binary: relayedActor, at: open.at}
-			}
+			open := destinations.Open{Binary: r.Binary, PID: pid, At: m.now(), Lineage: lineage, Relayed: relayedOpen(r.Binary, lineage)}
 			b.proxyOpens = append(b.proxyOpens, open)
-			if n := len(b.proxyOpens); n > maxProxyOpens {
-				b.proxyOpens = slices.Delete(b.proxyOpens, 0, n-maxProxyOpens)
+			if n := len(b.proxyOpens); n > destinations.MaxProxyOpens {
+				b.proxyOpens = slices.Delete(b.proxyOpens, 0, n-destinations.MaxProxyOpens)
 			}
 			m.mu.Unlock()
 		}
@@ -939,7 +937,7 @@ func mappingDenial(r ocsf.Record) bool {
 // reloadedMappedPort distinguishes a temporary loss of a previously mapped
 // connection from a side port OpenShell never allowed. A provider endpoint
 // on its exact port also counts when the stream missed the DNS mapping row.
-func (m *Manager) reloadedMappedPort(b *box, host string, port int) bool {
+func (m *Manager) reloadedMappedPort(b *liveSandbox, host string, port int) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !b.reloadedLocked(m.now()) || port <= 0 {
@@ -1006,7 +1004,7 @@ func policyReloadCut(r ocsf.Record) bool {
 // Other traffic (the harness's start-up and onboarding requests, tools,
 // `sandbox exec` commands) is no sign that hooks are overdue, and neither
 // is a record from before the session (replayed after a watch resumed).
-func (m *Manager) markWork(b *box, at time.Time, ofHarness bool, req modelRequest) {
+func (m *Manager) markWork(b *liveSandbox, at time.Time, ofHarness bool, req modelRequest) {
 	// A layer-7 record names no binary: one on the harness's own model
 	// connection (harnessRequest) is the harness at work too. A harness
 	// keeps that connection open for many turns, so its NET records alone
@@ -1061,7 +1059,7 @@ const (
 // the requests it makes on its own before one (update checks, telemetry,
 // onboarding) go elsewhere, except for the model list, which the request's
 // path tells apart (modelRequestOf).
-func (m *Manager) harnessModelCall(b *box, r ocsf.Record, host string, ofHarness bool) modelRequest {
+func (m *Manager) harnessModelCall(b *liveSandbox, r ocsf.Record, host string, ofHarness bool) modelRequest {
 	if !r.Allowed() || !strings.HasPrefix(r.Policy, providerRulePrefix) {
 		return noModelCall
 	}
@@ -1076,7 +1074,7 @@ func (m *Manager) harnessModelCall(b *box, r ocsf.Record, host string, ofHarness
 // and port was, the connection it rides on (a harness keeps its
 // connection to its model open from the model list to the prompts after
 // it). Callers run on b's watch, which gets its records in order.
-func (m *Manager) harnessRequest(b *box, r ocsf.Record, host string, ofHarness bool) modelRequest {
+func (m *Manager) harnessRequest(b *liveSandbox, r ocsf.Record, host string, ofHarness bool) modelRequest {
 	dest := net.JoinHostPort(host, strconv.Itoa(r.Port))
 	m.mu.Lock()
 	if r.Binary != "" {
@@ -1155,9 +1153,9 @@ func harnessActivity(harnessName, binary string) bool {
 	return strings.HasPrefix(path.Clean(binary), spec.InstallRoot()+"/")
 }
 
-func (m *Manager) markActive(b *box, at time.Time) {
+func (m *Manager) markActive(b *liveSandbox, at time.Time) {
 	m.mu.Lock()
-	b.noteActiveLocked(at)
+	b.silence.MarkActive(at, b.hookSession())
 	m.mu.Unlock()
 }
 

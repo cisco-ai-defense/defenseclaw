@@ -188,11 +188,9 @@ Changes that can run code, or that look like a secret, are applied only after a 
 defenseclaw sandbox pull myapp-1c2d --apply
 ```
 
-- `--branch` and `--patch-out FILE` pick the other answers. Without a mode, `pull` shows the review only.
-- On a merge conflict nothing is touched: the changes land on a branch and in `<name>.patch`, and `pull` exits `4`.
-- `defenseclaw sandbox undo NAME` reverts the last `pull --apply`.
+`--branch` and `--patch-out FILE` pick the other answers. Without a mode, `pull` shows the review only. On a merge conflict, the project is untouched: the changes land on a branch and in a private patch in the project's `.git/defenseclaw` folder (or DefenseClaw's state folder outside git), and `pull` exits `4`. All flags and edge cases are in [`sandbox pull`](/docs/reference/sandbox-cli).
+`defenseclaw sandbox undo NAME` reverts the last `pull --apply`.
 
-All flags are in [`sandbox pull`](/docs/reference/sandbox-cli).
 
 <TerminalAnimation
   cwd="~/code/myapp"

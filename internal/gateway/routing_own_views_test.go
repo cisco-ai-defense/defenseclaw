@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -177,7 +178,7 @@ func TestRoutingOwnRulesAndBudgetsListWhatAppliesToTheCaller(t *testing.T) {
 	routingAdminRuntime.Charge([]string{"group:b-devs:" + routingadmin.LocalSubjectHash("eng")}, 50, now)
 	a := &APIServer{scannerCfg: cfg}
 
-	for _, tc := range []struct {
+	cases := []struct {
 		name        string
 		ctx         context.Context
 		rules       []string
@@ -196,7 +197,25 @@ func TestRoutingOwnRulesAndBudgetsListWhatAppliesToTheCaller(t *testing.T) {
 		{"contractor over the Windows pipe", withRoutingPipeCaller(context.Background(), ownViewSID3),
 			[]string{"contractors-no-cloud", "codex-everyone"}, []string{"b-all", "b-ctr"},
 			[]string{"eng1", "eng2", "b-devs", "\"groups\""}},
-	} {
+	}
+	if runtime.GOOS != "windows" {
+		// A gateway on another OS cannot resolve a Windows group name to a
+		// SID. The verified user and connector selectors still apply, while
+		// bare group selectors fail closed without that proof.
+		cases[2].rules = []string{"eng1-claude-fast", "codex-everyone"}
+		cases[2].budgets = []string{"b-all", "b-eng1"}
+		cases[3].rules = []string{"codex-everyone"}
+		cases[3].budgets = []string{"b-all"}
+	} else {
+		// These hook-peer UID contexts are POSIX fixtures, not Windows pipe
+		// callers with a verified SID domain. On Windows their named user
+		// selectors still apply, but bare group selectors fail closed.
+		cases[0].rules = []string{"eng1-claude-fast", "codex-everyone"}
+		cases[0].budgets = []string{"b-all", "b-eng1"}
+		cases[1].rules = []string{"eng2-only", "codex-everyone"}
+		cases[1].budgets = []string{"b-all", "b-eng2"}
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			v, raw := readOwnView(t, a, tc.ctx, "/api/v1/routing/effective")
 			if v.Admin {
@@ -262,7 +281,17 @@ func TestUsageRecordsCarryTheProvedRoutingAdminGroups(t *testing.T) {
 		}
 		return f.Groups
 	}
-	for subject, want := range map[string][]string{"4101": {"eng"}, "4103": {"contractors"}, ownViewSID1: {"eng"}} {
+	windowsGroups := []string{"eng"}
+	if runtime.GOOS != "windows" {
+		windowsGroups = nil // no Windows name-to-SID proof on this gateway
+	}
+	posixEng, posixContractors := []string{"eng"}, []string{"contractors"}
+	if runtime.GOOS == "windows" {
+		// A synthetic POSIX UID has no verified Windows SID domain, so a
+		// bare group name cannot match its token group by SID.
+		posixEng, posixContractors = nil, nil
+	}
+	for subject, want := range map[string][]string{"4101": posixEng, "4103": posixContractors, ownViewSID1: windowsGroups} {
 		if got := groupsOf(t, ctx, subject); !slices.Equal(got, want) {
 			t.Fatalf("%s: groups %v, want %v", subject, got, want)
 		}
@@ -270,7 +299,11 @@ func TestUsageRecordsCarryTheProvedRoutingAdminGroups(t *testing.T) {
 
 	// Bounded: configured names only, at most 16 (usageGroupsMax).
 	many := ownViewConfig(t)
-	member := ownViewAccounts()["4101"]
+	memberID := "4101"
+	if runtime.GOOS == "windows" {
+		memberID = ownViewSID1
+	}
+	member := ownViewAccounts()[memberID]
 	for i := 0; i < 20; i++ {
 		name := fmt.Sprintf("g%02d", i)
 		member.Groups = append(member.Groups, name, ownViewGroupSID(name))
@@ -280,7 +313,7 @@ func TestUsageRecordsCarryTheProvedRoutingAdminGroups(t *testing.T) {
 	prev := profileSubjectSource
 	t.Cleanup(func() { profileSubjectSource = prev })
 	profileSubjectSource = func(context.Context) (profileSubject, bool) { return member, true }
-	got := groupsOf(t, withPinnedGeneration(context.Background(), &Generation{Config: many, N: 1}), "4101")
+	got := groupsOf(t, withPinnedGeneration(context.Background(), &Generation{Config: many, N: 1}), memberID)
 	profileSubjectSource = prev
 	if len(got) != 16 || got[0] != "eng" || slices.Contains(got, "not-in-config") {
 		t.Fatalf("bounded groups: %v", got)

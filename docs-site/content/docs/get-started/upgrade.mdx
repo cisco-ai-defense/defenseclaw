@@ -28,6 +28,58 @@ The command downloads the latest release's installer (`install.sh` on macOS and 
 3. Stops the gateway, keeps the current install in `~/.defenseclaw/previous`, swaps in the new version and runs `defenseclaw migrate`.
 4. Restarts the gateway if it was running and waits for it to report healthy. A stopped gateway stays stopped.
 
+### Operator block and allow entries from audit.db
+
+For an install from a 0.x beta, the migration moves operator block and allow
+entries from the `actions` table of `audit.db` into `asset_policy` in
+`config.yaml`. Scanner entries remain in the audit journal. For example:
+
+| Row | Type | Name | State | Reason |
+| --- | --- | --- | --- | --- |
+| `r1` | skill | `acme-notes` (connector `claudecode`) | `install: block` | vendor not reviewed |
+| `r2` | skill | `acme-lint` | `install: allow` | reviewed by security |
+| `r3` | mcp | `acme-wiki` | `install: block` | sends data to an unknown host |
+| `r4` | skill | `scratch-tool` | `install: block`, `file: quarantine` | `auto-block: watch detected HIGH findings` |
+| `r5` | tool | `@claudecode/WebFetch` | `install: block` | no web fetch in CI |
+
+```yaml title="config.yaml (v9, excerpt)"
+asset_policy:
+  skill:
+    denied:
+      - name: acme-notes
+        connector: claudecode
+        reason: vendor not reviewed
+    allowed:
+      - name: acme-lint
+        reason: reviewed by security
+        source_path_contains: [/skills/acme-lint]
+  mcp:
+    denied:
+      - name: acme-wiki
+        reason: sends data to an unknown host
+  tool:
+    denied:
+      - name: WebFetch
+        connector: claudecode
+        reason: no web fetch in CI
+```
+
+- Row `r4` stays in `audit.db`. Its reason is one the scanners write, so it is
+  part of the audit journal. The scanner reasons are
+  `auto-block: watch detected <SEV> findings` (which may end with
+  ` (scanner=<name>)`, `: ` or `; `), `post-scan: <N> findings, max=<SEV>`,
+  `post-install scan: <N> findings, max=<SEV>`, `scan: <N> findings, max=<SEV>`
+  and `scan clean or within policy`, plus reasons beginning
+  `scanner failure (fail-closed): `, `quarantine failed: ` or `link removed: `.
+  Any other reason is moved, even if it begins with `auto-block`.
+- A moved row loses its `install` field after `config.yaml` is committed. A
+  row left with no state is deleted; a failed migration leaves the row in
+  `audit.db` so the operator's choice is not lost.
+- An allow entry keeps its recorded source path. A block entry matches by
+  name. Tool names recorded as `@<connector>/<tool>` become a connector and a
+  name. On a managed computer, administrator policy takes precedence and
+  local action rows are not moved.
+
 ### What an upgrade changes in your hooks
 
 An upgrade refreshes the installed hooks. Restart running agents afterwards so they drop old hook and native telemetry settings already loaded in memory.

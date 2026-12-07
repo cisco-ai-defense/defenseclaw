@@ -105,7 +105,21 @@ func routeOnlyDispatch(ro func() *routeOnlyServer, next http.Handler) http.Handl
 			next.ServeHTTP(w, r)
 			return
 		}
+		// Route-only intentionally bypasses the main token middleware. Keep
+		// the Box helper credential's single-purpose boundary here too,
+		// before a valid route-only token can reach an upstream.
 		s := ro()
+		masterToken := ""
+		if s != nil {
+			if cfg := s.config(); cfg != nil {
+				masterToken = cfg.Gateway.Token
+			}
+		}
+		if authorizationCarriesForeignSandboxCredential(r, masterToken) ||
+			sandboxCredentialOutsideAuthorizationExceptMaster(r, masterToken) {
+			writeJSONRefusal(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
 		if s == nil {
 			http.NotFound(w, r)
 			return

@@ -47,7 +47,7 @@ func TestGAP0620UnconfirmedLocalNamesakeUsesOSSDefaultWithWarning(t *testing.T) 
 			!slices.Equal(got.Unproven, []string{"account:unknown"}) {
 			t.Errorf("OSS pack %q: decision = %+v; want warned default", pack, got)
 		}
-		if warnings := profileExplainWarnings(set, got, &local); !slices.ContainsFunc(warnings, func(note string) bool {
+		if warnings := profileExplainWarnings(set, got, &local, true); !slices.ContainsFunc(warnings, func(note string) bool {
 			return strings.Contains(note, "account holder is unconfirmed")
 		}) {
 			t.Errorf("OSS pack %q: warnings = %q; want holder note", pack, warnings)
@@ -114,7 +114,7 @@ func TestReviewG620ProvenConnectorAssignmentKeepsOrdinaryOSSWork(t *testing.T) {
 			} else if got.Refused != "" || got.Name != selected || got.Assignment != 1 ||
 				!slices.Equal(got.Unproven, []string{"account:unknown"}) {
 				t.Errorf("OSS tier %q with %q assignment did not retain proven profile: %+v", pack, selected, got)
-			} else if warnings := profileExplainWarnings(set, got, &subject); !slices.ContainsFunc(warnings, func(note string) bool {
+			} else if warnings := profileExplainWarnings(set, got, &subject, true); !slices.ContainsFunc(warnings, func(note string) bool {
 				return strings.Contains(note, "account holder is unconfirmed") && strings.Contains(note, "proven assignment")
 			}) {
 				t.Errorf("OSS tier %q with %q assignment has no holder warning: %q", pack, selected, warnings)

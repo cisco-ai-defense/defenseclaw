@@ -34,10 +34,10 @@ import (
 // and what the migration does with them.
 func migrateV9Page(t *testing.T) string {
 	t.Helper()
-	page := filepath.Join("..", "..", "docs-site", "content", "docs", "reference", "migrate-v9.mdx")
+	page := filepath.Join("..", "..", "docs-site", "content", "docs", "get-started", "upgrade.mdx")
 	data, err := os.ReadFile(page)
 	if err != nil {
-		t.Skipf("docs page not available: %v", err)
+		t.Fatalf("docs page not available: %v", err)
 	}
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
 	start := strings.Index(text, "### Operator block and allow entries from audit.db")

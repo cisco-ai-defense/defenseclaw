@@ -51,8 +51,8 @@ def test_the_key_table_is_the_go_table() -> None:
 
 def test_every_v9_dataclass_key_has_one_home() -> None:
     # Every key the 1.0.11 openshell: block modeled is shared or OpenShell-only.
-    # backend is new in config_version 10 (no v9 home: a v9 file is OpenShell).
-    modeled = {f.name for f in dataclasses.fields(cfgmod.SandboxConfig)} - {"openshell", "backend"}
+    # backend and box are new in config_version 10 (no v9 home).
+    modeled = {f.name for f in dataclasses.fields(cfgmod.SandboxConfig)} - {"openshell", "backend", "box"}
     modeled |= {f.name for f in dataclasses.fields(cfgmod.SandboxOpenShellConfig)}
     assert modeled == set(sandbox_keys.SANDBOX_SHARED_KEYS) | set(sandbox_keys.SANDBOX_OPENSHELL_ONLY_KEYS)
     assert {f.name for f in dataclasses.fields(cfgmod.SandboxOpenShellConfig)} == set(
@@ -210,7 +210,8 @@ def test_a_v9_file_with_a_sandbox_block_too_is_refused() -> None:
 
 def test_saving_a_v9_file_keeps_its_openshell_shape() -> None:
     with tempfile.TemporaryDirectory() as tmpdir:
-        path = _write(tmpdir, {"config_version": 9, "openshell": {"pack": "open", "binary": "/opt/openshell"}})
+        binary = str(Path(tmpdir) / "openshell")
+        path = _write(tmpdir, {"config_version": 9, "openshell": {"pack": "open", "binary": binary}})
         cfg = _load(tmpdir)
         cfg.sandbox.pack = "strict"
         cfg.sandbox.openshell.token_delivery = "env"
@@ -220,7 +221,7 @@ def test_saving_a_v9_file_keeps_its_openshell_shape() -> None:
         assert "sandbox" not in saved
         assert saved["config_version"] == 9
         assert saved["openshell"]["pack"] == "strict"
-        assert saved["openshell"]["binary"] == "/opt/openshell"
+        assert saved["openshell"]["binary"] == binary
         assert saved["openshell"]["token_delivery"] == "env"
         assert saved["openshell"]["egress"]["block"] == ["paste.example"]
         again = _load(tmpdir)

@@ -239,7 +239,7 @@ func TestHermesManifestOutageInWatcherFollowsTheRule(t *testing.T) {
 // snapshot, so the protected file the changed scanner declares is scanned.
 func TestHermesManifestAnswerFollowsScannerDependency(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture")
+		t.Skip("POSIX shell script fixture cannot execute on native Windows")
 	}
 	data := filepath.Join(t.TempDir(), "declared")
 	script := filepath.Join(t.TempDir(), "defenseclaw")

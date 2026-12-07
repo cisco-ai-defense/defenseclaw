@@ -19,6 +19,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/awkprog"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -741,19 +742,78 @@ type credentialPathResult struct {
 	home     string
 	commands []CommandFact
 	paths    []PathFact
+	twin     string
 }
 
 // lazyCredentialPathReads is the private record of a parse, resolved when
 // it is first read; nil when the call has nothing to resolve.
-func lazyCredentialPathReads(words []credentialPathWord, cwd, home string, commands []CommandFact, paths []PathFact) *credentialPathResult {
-	if !credentialPathResolveNeeded(words, commands) {
+func lazyCredentialPathReads(words []credentialPathWord, cwd, home string, commands []CommandFact, paths []PathFact, source string) *credentialPathResult {
+	var twin string
+	mayRebindWrapper := slices.ContainsFunc(commands, func(command CommandFact) bool {
+		switch command.Program {
+		case "alias", "unalias", "eval", "source", ".":
+			return true
+		}
+		return false
+	})
+	if source != "" && !mayRebindWrapper && slices.ContainsFunc(commands, func(command CommandFact) bool {
+		if !prefixWrapperPrograms[command.Program] {
+			return false
+		}
+		child, _, exact := ExactWrapperChild(command)
+		return exact && (credentialReaderFormOf(child) != 0 || child == "find")
+	}) {
+		twin, _ = WrapperUnwrapExactTwin(source)
+		if twin != "" {
+			if config := wrapperRipgrepConfigPrefix(source); config != "" {
+				twin = config + " " + twin
+			}
+		}
+	}
+	if !credentialPathResolveNeeded(words, commands) && twin == "" {
 		return nil
 	}
 	return &credentialPathResult{
 		pending: true,
 		words:   cloneSlice(words), cwd: cwd, home: home,
 		commands: cloneCommands(commands), paths: cloneSlice(paths),
+		twin: twin,
 	}
+}
+
+// A static env assignment is part of the program's configuration even when
+// the exact wrapper twin removes env from argv. Retain the assignment on a
+// single call's ripgrep twin; an unknown or multi-statement source stays on
+// the original conservative reading.
+func wrapperRipgrepConfigPrefix(source string) string {
+	file, parsed := shellparse.Parse(source)
+	if !parsed || len(file.Stmts) != 1 {
+		return ""
+	}
+	call, ok := file.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok {
+		return ""
+	}
+	index, exact := exactWrapperChild(call.Args)
+	if !exact || index == 0 {
+		return ""
+	}
+	program := commandProgram(projectPOSIXWord(call.Args[index]).Value)
+	if program != "rg" && program != "ripgrep" {
+		return ""
+	}
+	var prefix string
+	for _, arg := range call.Args[:index] {
+		word := projectPOSIXWord(arg)
+		if word.Expands || !strings.HasPrefix(word.Value, "RIPGREP_CONFIG_PATH=") {
+			continue
+		}
+		start, end := int(arg.Pos().Offset()), int(arg.End().Offset())
+		if start >= 0 && end > start && end <= len(source) {
+			prefix = source[start:end]
+		}
+	}
+	return prefix
 }
 
 func (l *credentialPathResult) get() *credentialPathRecord {
@@ -772,12 +832,43 @@ func (l *credentialPathResult) getWithin(ctx context.Context) *credentialPathRec
 				wait = NewCredentialWalkBudget(ctx)
 			}
 			l.record = resolveCredentialPathReadsFor(wait, defaultCredentialPathLimits, l.client, l.words, l.cwd, l.home, l.commands, l.paths)
+			if l.twin != "" {
+				parsed := parsePOSIX(l.twin, 1, 0)
+				if parsed.status != StatusInvalid && parsed.status != StatusLimitExceeded {
+					classifyOutput(&parsed)
+					facts := parsed.factsWithContext("", l.cwd, l.home)
+					extra := resolveCredentialPathReadsFor(wait, defaultCredentialPathLimits, nil, parsed.credentialWords, l.cwd, l.home, facts.Commands, facts.Paths)
+					l.record = unionCredentialPathRecords(l.record, extra)
+				}
+			}
 		}
-		l.pending, l.words, l.commands, l.paths, l.client = false, nil, nil, nil, nil
+		l.pending, l.words, l.commands, l.paths, l.client, l.twin = false, nil, nil, nil, nil, ""
 	})
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.record
+}
+
+func unionCredentialPathRecords(first, second *credentialPathRecord) *credentialPathRecord {
+	if first == nil {
+		return second
+	}
+	if second == nil {
+		return first
+	}
+	seen := make(map[PathFact]bool, len(first.reads)+len(second.reads))
+	reads := make([]PathFact, 0, len(first.reads)+len(second.reads))
+	for _, read := range first.reads {
+		seen[read] = true
+		reads = append(reads, read)
+	}
+	for _, read := range second.reads {
+		if !seen[read] {
+			seen[read] = true
+			reads = append(reads, read)
+		}
+	}
+	return &credentialPathRecord{reads: reads, caps: first.caps.Union(second.caps)}
 }
 
 // resolveCredentialPathReads makes the private record of one call (nil when
@@ -1081,10 +1172,40 @@ func (r *credentialPathResolver) readCommand(command CommandFact, form credentia
 		}
 		if program == "rg" {
 			argv = rgArgvWords(command)
+			// --files omits the contents of listed files, but rg still opens
+			// each explicit ignore file. Account for those inputs before the
+			// filename-only return below. The final ignore-files switch is
+			// the one rg applies to the supplied ignore files.
+			line := parseRgCommandLine(argv)
+			for _, option := range line.enabledIgnoreFiles() {
+				if option.word >= len(command.Arguments) {
+					r.add(command.ID, "", true)
+					continue
+				}
+				argument := command.Arguments[option.word]
+				switch {
+				case option.word < len(argv) && argv[option.word] == option.value:
+					r.argument(command.ID, argument, false)
+				case argument.Expands || argument.StaticGlob != "":
+					if argument.homeSpelling != "" {
+						r.candidate(command.ID, argument.homeSpelling, false, false)
+					} else {
+						r.add(command.ID, "", true)
+					}
+				default:
+					r.candidate(command.ID, rgIgnoreFilePath(option, argv), false, false)
+				}
+			}
 		}
 		fromOption, patternFiles := searchPatternOptions(argv, program)
 		for _, file := range patternFiles {
 			r.candidate(command.ID, file, false, false)
+		}
+		// rg --files walks paths and prints names without opening file
+		// contents. Keep explicit pattern-file reads above, and retain the
+		// conservative search path for incomplete or config-driven calls.
+		if program == "rg" && !r.rgConfig && rgListsFilenamesOnly(command) {
+			return nil
 		}
 		operands = searchOperandIndexes(argv, program)
 		if !fromOption && len(operands) > 0 {

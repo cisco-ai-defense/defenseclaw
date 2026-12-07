@@ -153,7 +153,7 @@ func (m *Manager) ownExec(ctx context.Context, gw *Gateway, sandbox string, argv
 
 // inferenceEvent records a model call OpenShell's inference route reported
 // and counts it in the sandbox's destinations view.
-func (m *Manager) inferenceEvent(ctx context.Context, b *box, id audit.SandboxIdentity, r ocsf.Record, at time.Time) {
+func (m *Manager) inferenceEvent(ctx context.Context, b *liveSandbox, id audit.SandboxIdentity, r ocsf.Record, at time.Time) {
 	if !strings.EqualFold(r.Activity, "INFERENCE") {
 		return
 	}

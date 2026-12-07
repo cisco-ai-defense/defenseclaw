@@ -105,6 +105,7 @@ var sandboxUnavailableCodes = map[string]string{
 	sandboxUnavailableRoot:          "root_account",
 	sandboxUnavailableAccount:       "account_unverified",
 	sandboxUnavailableNoDocker:      "no_docker",
+	sandboxUnavailableDockerMissing: "no_docker",
 	sandboxUnavailableDockerAccess:  "no_docker_access",
 	sandboxUnavailableUnknownDriver: "driver_unsupported",
 }
@@ -637,7 +638,7 @@ func (p *sandboxAvailabilityProbe) judge(cfg *config.Config, uid int, driver, fa
 	case err != nil:
 		return sandboxUnavailable(sandboxUnavailableUnknownDriver)
 	case choice.Driver == openshell.DriverVM:
-		docker := p.vmImageDocker(uid)
+		docker := p.vmImageDocker(cfg, uid)
 		if !docker.Available {
 			return docker
 		}
@@ -673,7 +674,7 @@ func (p *sandboxAvailabilityProbe) judge(cfg *config.Config, uid int, driver, fa
 // sandboxes were ready, then its first run failed on the image build
 // (GAP-0511). A socket whose answer depends on groups that could not be
 // looked up is usable, provisionally, as in judgeDocker (GAP-0507).
-func (p *sandboxAvailabilityProbe) vmImageDocker(uid int) sandboxAvailability {
+func (p *sandboxAvailabilityProbe) vmImageDocker(cfg *config.Config, uid int) sandboxAvailability {
 	access := p.access(sandboxDockerSocketPath, uid)
 	var answer sandboxAvailability
 	switch access.State {
@@ -682,7 +683,7 @@ func (p *sandboxAvailabilityProbe) vmImageDocker(uid int) sandboxAvailability {
 	case sandboxDeviceGroupsUnknown:
 		return sandboxAvailability{Available: true, Provisional: true}
 	case sandboxDeviceMissing:
-		answer = sandboxUnavailable(sandboxUnavailableNoDocker)
+		answer = sandboxUnavailable(p.missingDockerReason(cfg, uid, config.EnterpriseOpenShellDriverVM))
 	case sandboxDeviceNotMember:
 		answer = sandboxNotInGroup(access.Group, "Docker", sandboxCodeNoDockerGroup)
 	default:
@@ -722,7 +723,7 @@ func (p *sandboxAvailabilityProbe) judgeDocker(cfg *config.Config, uid int, reas
 	access := p.access(sandboxDockerSocketPath, uid)
 	switch access.State {
 	case sandboxDeviceMissing:
-		return sandboxUnavailable(sandboxUnavailableNoDocker)
+		return sandboxUnavailable(p.missingDockerReason(cfg, uid, config.EnterpriseOpenShellDriverDocker))
 	case sandboxDeviceNotMember:
 		return sandboxNotInGroup(access.Group, "Docker", sandboxCodeNoDockerGroup)
 	case sandboxDeviceDenied:
@@ -733,6 +734,13 @@ func (p *sandboxAvailabilityProbe) judgeDocker(cfg *config.Config, uid int, reas
 	}
 	return sandboxAvailability{Available: true, Driver: config.EnterpriseOpenShellDriverDocker, DriverReason: reason,
 		Provisional: access.State == sandboxDeviceGroupsUnknown}
+}
+
+func (p *sandboxAvailabilityProbe) missingDockerReason(cfg *config.Config, uid int, driver string) string {
+	if p.prerequisiteWhy(cfg, uid, driver) == sandboxUnavailableDockerMissing {
+		return sandboxUnavailableDockerMissing
+	}
+	return sandboxUnavailableNoDocker
 }
 
 func (p *sandboxAvailabilityProbe) prerequisiteWhy(cfg *config.Config, uid int, driver string) string {

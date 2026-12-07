@@ -173,6 +173,7 @@ type templateData struct {
 	// Authorization header. OpenShell renders leave all four zero, and
 	// their bytes are those of a render without them.
 	SandboxSubstrate     bool
+	SandboxBox           bool
 	SandboxScheme        string
 	SandboxCAFileSH      string
 	SandboxActorHeaderSH string

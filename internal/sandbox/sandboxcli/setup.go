@@ -35,6 +35,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
 // Installer installs or upgrades OpenShell, and on a Mac what its MicroVM
@@ -72,6 +73,7 @@ const setupTroubleshootingURL = openshell.TroubleshootingURL
 // SetupOptions are the `sandbox setup` flags.
 type SetupOptions struct {
 	InstallOpenShell bool
+	DiscardRecovery  bool
 	NoMounts         bool
 	// Wrappers installs the shell wrappers without asking; NoWrappers
 	// never asks.
@@ -94,6 +96,12 @@ type SetupOptions struct {
 // telemetry choice, harnesses, credentials, shell wrappers and images.
 func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 	a.defaults()
+	if o.DiscardRecovery && a.backendName() != sandboxbackend.Box {
+		return errors.New("--discard-recovery is available only with --backend box")
+	}
+	if a.backendName() == sandboxbackend.Box {
+		return a.setupBox(ctx, o)
+	}
 	defer func() {
 		if errors.Is(retErr, errInterrupted) {
 			// Ctrl-C at a question: say which, and that a new run finishes

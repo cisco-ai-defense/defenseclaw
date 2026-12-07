@@ -44,8 +44,8 @@ import (
 // and `status`, and the commands that go through the daemon instead of the
 // local configuration on a managed computer, where a user cannot read the
 // administrator's config.yaml. Everything shown here is the caller's own
-// policy as the managed gateway resolved it (sandboxapi.ManagedStatus and
-// ManagedExplain carry no field about another account); texts a person
+// policy as the managed gateway resolved it. A confirmed one-account
+// sandbox slot refusal names the holder in Status.Reason; texts a person
 // wrote (profile description, request-access contact) are made safe to
 // print by the terminal writers.
 
@@ -133,7 +133,8 @@ func managedStatusOfExplain(m *sandboxapi.ManagedExplain) *sandboxapi.ManagedSta
 		return nil
 	}
 	return &sandboxapi.ManagedStatus{Profile: m.Profile, Description: m.Description, Allowed: m.Allowed, HostRunGate: m.HostRunGate, Provisional: m.Provisional,
-		EffectiveDigest: m.PolicyDigest, UpdatedAt: m.UpdatedAt, RequestAccess: m.RequestAccess,
+		ConstraintSources: m.ConstraintSources,
+		EffectiveDigest:   m.PolicyDigest, UpdatedAt: m.UpdatedAt, RequestAccess: m.RequestAccess,
 		Driver: m.Driver, DriverReason: m.DriverReason, DriverFallback: m.DriverFallback}
 }
 
@@ -345,6 +346,8 @@ func managedExplainRowsFor(m *sandboxapi.ManagedExplain, ex *sandboxapi.Explain,
 		names := commandNames(m.RequiredFor)
 		add("Required", andList(names)+" run only on Agent Substrate, not on this computer: start one with "+
 			"defenseclaw substrate run "+names[0], "required_for", "runtimes")
+	case len(m.RequiredFor) > 0 && (config.SandboxAdminConfig{Runtimes: m.Runtimes}).NoManagedRuntime():
+		add("Required", andList(commandNames(m.RequiredFor))+" cannot run on this managed computer: no allowed sandbox runtime is available here", "required_for", "runtimes")
 	case len(m.RequiredFor) > 0:
 		text := andList(commandNames(m.RequiredFor)) + " run only in a sandbox on this computer"
 		keys := []string{"required_for"}
@@ -732,14 +735,16 @@ func firstManaged(list ...*sandboxapi.ManagedStatus) *sandboxapi.ManagedStatus {
 }
 
 // managedOffState is the Sandboxes row of `status` while sandboxes are off
-// for a user on a managed computer: what the user may know, without another
-// account's name, uid or PID, and no advice to run setup (the organization
-// manages the setting).
+// for a user on a managed computer. An occupied sandbox slot uses the
+// daemon's caller-facing holder text, including the account and recovery.
 func managedOffState(st *sandboxapi.Status) string {
 	switch kind := st.ManagedOff(); {
 	case kind == sandboxapi.ManagedOffProfile:
 		return managedProfileOffText(st.Managed)
 	case kind == sandboxapi.ManagedOffElsewhere:
+		if reason := sandboxapi.DisplayText(st.Reason); reason != "" {
+			return managedElsewhereStateReason(reason)
+		}
 		return "not available for your account right now: another account is using them"
 	case st.Managed.Unavailable != "":
 		return "not available on this computer: " + sandboxapi.DisplayText(st.Managed.Unavailable)
@@ -760,14 +765,23 @@ func (a *App) managedOpenShellRow(st *sandboxapi.Status) (text string, ok bool) 
 	case sandboxapi.ManagedOffUnavailable:
 		return "not available on this computer: " + sandboxapi.DisplayText(st.Managed.Unavailable), true
 	case sandboxapi.ManagedOffElsewhere:
-		if st.PortConflict == nil {
-			return managedAccountBusyText, true
+		if reason := sandboxapi.DisplayText(st.Reason); reason != "" {
+			return managedElsewhereStateReason(reason), true
 		}
+		return managedAccountBusyText, true
 	}
 	if st.PortConflict != nil {
 		return "unavailable: " + st.PortConflict.Message(), true
 	}
 	return a.managedFirstRunText(st.Managed), true
+}
+
+func managedElsewhereStateReason(reason string) string {
+	if strings.HasPrefix(strings.ToLower(reason), "sandboxes aren't available") ||
+		strings.HasPrefix(strings.ToLower(reason), "not available for your account") {
+		return reason
+	}
+	return "not available for your account right now: " + reason
 }
 
 // managedProfileOffText is why a profile that sets sandbox.allowed false turns

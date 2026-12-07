@@ -67,7 +67,7 @@ func foldedHookFrames(id string, start, end time.Time) (sandboxfeed.Frame, sandb
 	return exec, exit
 }
 
-func streamingKernelBox(t *testing.T, name string, sample *atomic.Pointer[string]) (*harnessEnv, *box, string) {
+func streamingKernelBox(t *testing.T, name string, sample *atomic.Pointer[string]) (*harnessEnv, *liveSandbox, string) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("the kernel feed is Linux only")
@@ -77,7 +77,7 @@ func streamingKernelBox(t *testing.T, name string, sample *atomic.Pointer[string
 	return e, b, id
 }
 
-func sampleNow(t *testing.T, e *harnessEnv, b *box) {
+func sampleNow(t *testing.T, e *harnessEnv, b *liveSandbox) {
 	t.Helper()
 	time.Sleep(2 * time.Millisecond)
 	if _, ok := e.m.sampleProcesses(context.Background(), b); !ok {

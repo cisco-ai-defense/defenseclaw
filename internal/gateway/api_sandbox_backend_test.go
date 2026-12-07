@@ -18,14 +18,17 @@ package gateway
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
 // The daemon checks the backend a create, ready or explain names against
-// the backends it set up; an empty one passes, and a refused one never
+// the backends it set up; an empty one uses the configured backend, and a refused one never
 // reaches the controller.
 func TestSandboxAPIChecksTheRequestBackend(t *testing.T) {
 	for _, tc := range []struct {
@@ -51,10 +54,43 @@ func TestSandboxAPIChecksTheRequestBackend(t *testing.T) {
 			w := serve(h, sandboxRequest(tc.method, path, body))
 			e := decodeSandboxError(t, w)
 			if w.Code != http.StatusBadRequest || e.Code != sandboxapi.CodeBackendUnsupported ||
-				!strings.Contains(e.Message, "(reason: sandbox."+sandboxapi.ReasonBackendUnknown+")") || len(ctl.calls) != 0 {
-				t.Fatalf("unknown backend: %d %+v, calls %v", w.Code, e, ctl.calls)
+				!strings.Contains(e.Message, "(reason: sandbox."+sandboxapi.ReasonBackendNotSetUp+")") || len(ctl.calls) != 0 {
+				t.Fatalf("Box not set up: %d %+v, calls %v", w.Code, e, ctl.calls)
 			}
 		})
+	}
+}
+
+// An old client omits backend. The configured default still controls its
+// request, so an unregistered Box cannot fall through to OpenShell.
+func TestSandboxAPIImplicitBoxRequiresRegisteredRuntime(t *testing.T) {
+	for _, harness := range []string{"claudecode", "codex"} {
+		for _, tc := range []struct {
+			name, method, path, body string
+		}{
+			{"create", "POST", sandboxapi.PathSandboxes, `{"harness":"` + harness + `","project":"/p"}`},
+			{"ready", "POST", sandboxapi.PathReady, `{"harness":"` + harness + `"}`},
+			{"explain", "GET", sandboxapi.PathPolicyExplain + "?harness=" + harness, ""},
+		} {
+			t.Run(harness+"/"+tc.name, func(t *testing.T) {
+				ctl := &fakeSandboxController{}
+				api, h := sandboxTestAPI(t, ctl, true)
+				cfg := config.DefaultConfig()
+				cfg.Sandbox.Backend = sandboxbackend.Box
+				api.configSnapshot = func() *config.Config { return cfg }
+				w := serve(h, sandboxRequest(tc.method, tc.path, tc.body))
+				e := decodeSandboxError(t, w)
+				if w.Code != http.StatusBadRequest || e.Code != sandboxapi.CodeBackendUnsupported ||
+					!strings.Contains(e.Message, "(reason: sandbox."+sandboxapi.ReasonBackendNotSetUp+")") || len(ctl.calls) != 0 {
+					t.Fatalf("implicit Box: %d %+v, calls %v", w.Code, e, ctl.calls)
+				}
+				st := &sandboxapi.Status{}
+				api.stampSandboxBackends(st)
+				if st.Backend != sandboxbackend.Box || !slices.Equal(st.Backends, []string{sandboxbackend.OpenShell}) {
+					t.Fatalf("status backend=%q backends=%v", st.Backend, st.Backends)
+				}
+			})
+		}
 	}
 }
 

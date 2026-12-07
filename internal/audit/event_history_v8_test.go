@@ -2438,3 +2438,18 @@ func TestEventHistoryStrictSetupRowDetailsNameTheProfile(t *testing.T) {
 		t.Fatalf("strict setup row = %#v", row)
 	}
 }
+
+func TestProjectedSandboxSlotAdviceSurvivesReasonRedaction(t *testing.T) {
+	// An older strict projection can omit reason-class advice while keeping
+	// the holder identifier. The local administrator row still explains the
+	// action that clears the occupied slot.
+	payload := map[string]any{
+		"defenseclaw.sandbox.managed.reason":      "account_busy",
+		"defenseclaw.sandbox.slot.holder_account": "sandbox-holder",
+	}
+	details := projectedCompatibilityDetails(payload, observability.TelemetryEventSandboxHostRunUnavailable, "codex")
+	if !strings.Contains(details, "sandbox-holder") || !strings.Contains(details, "stop their sandboxes") ||
+		!strings.Contains(details, "another host") {
+		t.Fatalf("strict projected slot details lost recovery advice: %q", details)
+	}
+}

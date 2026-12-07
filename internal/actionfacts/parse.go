@@ -19,17 +19,18 @@ package actionfacts
 import "mvdan.cc/sh/v3/syntax"
 
 type parseOutput struct {
-	status           ParseStatus
-	dialect          Dialect
-	issues           []IssueCode
-	commands         []CommandFact
-	credentialWords  []credentialPathWord
-	paths            []PathFact
-	network          []NetworkFact
-	dataFlows        []DataFlowFact
-	artifacts        []ArtifactFact
-	nextID           int64
-	curlCapabilities []CurlCapability
+	status               ParseStatus
+	dialect              Dialect
+	issues               []IssueCode
+	commands             []CommandFact
+	credentialWords      []credentialPathWord
+	credentialTwinSource string
+	paths                []PathFact
+	network              []NetworkFact
+	dataFlows            []DataFlowFact
+	artifacts            []ArtifactFact
+	nextID               int64
+	curlCapabilities     []CurlCapability
 	// redirectTargets is set only by a top-level POSIX parse.
 	redirectTargets redirectTargetCapture
 	// shortCircuitLists maps the head statement of a && / || list to the
@@ -209,6 +210,9 @@ func (o *parseOutput) merge(other parseOutput) {
 		o.addIssue(issue)
 	}
 	o.unread = o.unread || other.unread
+	if o.credentialTwinSource == "" {
+		o.credentialTwinSource = other.credentialTwinSource
+	}
 	for _, command := range other.commands {
 		if !o.appendCommand(command) {
 			break
@@ -344,7 +348,7 @@ func (o parseOutput) factsWithWindowsShellCWD(tool, cwd, activeHome string, wind
 		Network:         network,
 		DataFlows:       cloneSlice(o.dataFlows),
 		Artifacts:       artifacts,
-		credentialPaths: lazyCredentialPathReads(o.credentialWords, cwd, activeHome, commands, paths),
+		credentialPaths: lazyCredentialPathReads(o.credentialWords, cwd, activeHome, commands, paths, o.credentialTwinSource),
 	}
 }
 

@@ -111,7 +111,7 @@ func ReadsFolderContent(command CommandFact) bool {
 	case "grep", "egrep", "fgrep":
 		return credentialSearchRecursive(command.Argv, "grep")
 	case "rg", "ripgrep":
-		return true
+		return !rgListsFilenamesOnly(command)
 	}
 	return false
 }

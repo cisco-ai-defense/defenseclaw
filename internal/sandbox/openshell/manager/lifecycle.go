@@ -36,6 +36,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/credplan"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/triage"
@@ -46,7 +47,7 @@ import (
 )
 
 // box returns the named sandbox, or a not-found error.
-func (m *Manager) box(name string) (*box, error) {
+func (m *Manager) box(name string) (*liveSandbox, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	b, ok := m.boxes[name]
@@ -59,7 +60,7 @@ func (m *Manager) box(name string) (*box, error) {
 // lockBox takes a sandbox's operation lock for a lifecycle operation. A
 // sandbox being created is refused at once: its create holds the lock for
 // as long as it runs, an image build included (defaultCreateTimeout).
-func (m *Manager) lockBox(name string) (*box, func(), error) {
+func (m *Manager) lockBox(name string) (*liveSandbox, func(), error) {
 	b, err := m.box(name)
 	if err != nil {
 		return nil, nil, err
@@ -337,7 +338,7 @@ func (m *Manager) refreshModelCredential(ctx context.Context, gw *Gateway, rec r
 	}
 	creds := map[string]string{}
 	for k, v := range llm.Credentials {
-		if delivered[k] && validSecretValue(v) {
+		if delivered[k] && credplan.ValidSecretValue(v) {
 			creds[k] = v
 		}
 	}
@@ -370,7 +371,7 @@ func credentialDigest(creds map[string]string) string {
 
 // refuseRetained refuses what needs a live sandbox on a retained box (a
 // deleted sandbox whose snapshot is kept).
-func (m *Manager) refuseRetained(b *box) error {
+func (m *Manager) refuseRetained(b *liveSandbox) error {
 	m.mu.Lock()
 	retained, name := b.retained, b.rec.Name
 	m.mu.Unlock()
@@ -396,7 +397,7 @@ func (m *Manager) refuseRetained(b *box) error {
 // completed or failed OpenShell returns as it is: it keeps its phase, and
 // with it the OpenShell gateway (HoldsCompute), until OpenShell reports
 // another.
-func (m *Manager) stop(ctx context.Context, b *box) error {
+func (m *Manager) stop(ctx context.Context, b *liveSandbox) error {
 	gw, err := m.gateway(ctx)
 	if err != nil {
 		return err
@@ -673,7 +674,7 @@ func (m *Manager) reconnect(ctx context.Context, gw *Gateway, err error) (*Gatew
 // reports, so triage, enforcement and the hook-silence check (which all
 // follow ready sandboxes only) resume for one still running, and lets the
 // next hook tamper of its session schedule another stop.
-func (m *Manager) stopFailed(ctx context.Context, gw *Gateway, b *box) {
+func (m *Manager) stopFailed(ctx context.Context, gw *Gateway, b *liveSandbox) {
 	m.mu.Lock()
 	b.tamperStop = false
 	m.mu.Unlock()
@@ -685,7 +686,7 @@ func (m *Manager) stopFailed(ctx context.Context, gw *Gateway, b *box) {
 // own transitional phase (pending): the phase recorded before the call
 // (starting, stopping, deleting) would otherwise stay, and everything that
 // follows ready or stopped sandboxes only would misjudge it.
-func (m *Manager) restorePhase(ctx context.Context, gw *Gateway, b *box, trigger audit.SandboxLifecycleTrigger, pending audit.SandboxPhase) {
+func (m *Manager) restorePhase(ctx context.Context, gw *Gateway, b *liveSandbox, trigger audit.SandboxLifecycleTrigger, pending audit.SandboxPhase) {
 	ctx, cancel := detached(ctx, rollbackTimeout)
 	defer cancel()
 	gw = m.liveGateway(ctx, gw)
@@ -732,7 +733,7 @@ func (m *Manager) restorePhase(ctx context.Context, gw *Gateway, b *box, trigger
 
 // checkSandbox refuses an operation on b when the OpenShell sandbox under
 // its name is not b's (sameSandbox), marking b missing.
-func (m *Manager) checkSandbox(ctx context.Context, gw *Gateway, b *box) error {
+func (m *Manager) checkSandbox(ctx context.Context, gw *Gateway, b *liveSandbox) error {
 	m.mu.Lock()
 	name := b.rec.Name
 	m.mu.Unlock()
@@ -779,7 +780,7 @@ func (m *Manager) Start(ctx context.Context, name string, req sandboxapi.StartRe
 // the sandbox runs, and a stored "always" decision is what outlives a stop
 // (plan section 6.2, GAP-0574, GAP-0676). Outside managed mode an unblock
 // for a sandbox lasts as long as the sandbox.
-func (m *Manager) endSessionUnblocks(b *box) {
+func (m *Manager) endSessionUnblocks(b *liveSandbox) {
 	if !m.managedMode() {
 		return
 	}
@@ -813,7 +814,7 @@ func (m *Manager) endSessionUnblocks(b *box) {
 // of a rule (coveredByDecisions) keeps it for the next session. Rules
 // DefenseClaw approved on its own stay: the policy approves them again.
 // Outside managed mode an approved rule lasts as long as the sandbox.
-func (m *Manager) endSessionRules(ctx context.Context, gw *Gateway, b *box, eff *packs.Effective) error {
+func (m *Manager) endSessionRules(ctx context.Context, gw *Gateway, b *liveSandbox, eff *packs.Effective) error {
 	if !m.managedMode() {
 		return nil
 	}
@@ -939,7 +940,7 @@ func sessionRulesLeft(name string, err, stopErr error, stopFlushes bool) error {
 			"(the removal is tried first), and if this repeats, `defenseclaw sandbox doctor` checks the OpenShell gateway"}
 }
 
-func (m *Manager) start(ctx context.Context, b *box, req sandboxapi.StartRequest) error {
+func (m *Manager) start(ctx context.Context, b *liveSandbox, req sandboxapi.StartRequest) error {
 	if err := m.listenersReady(); err != nil {
 		return err
 	}
@@ -1128,7 +1129,7 @@ func (m *Manager) start(ctx context.Context, b *box, req sandboxapi.StartRequest
 		// The last session's guard has ended with its final pass (which it
 		// lacks when the sandbox stopped while the daemon was down), so the
 		// new baseline never takes in a repository the workload left.
-		m.finishGuard(ctx, b)
+		b.guard.Finish(ctx, m.guardHost(b))
 		// A new session: the guard starts over from what the project
 		// holds now, before the sandbox runs again.
 		m.takeGuardBaseline(ctx, &rec)
@@ -1334,7 +1335,7 @@ func (m *Manager) Delete(ctx context.Context, name string, req sandboxapi.Delete
 }
 
 // deleteLocked deletes b, whose operation lock the caller holds.
-func (m *Manager) deleteLocked(ctx context.Context, b *box, req sandboxapi.DeleteRequest) (*sandboxapi.DeleteResponse, error) {
+func (m *Manager) deleteLocked(ctx context.Context, b *liveSandbox, req sandboxapi.DeleteRequest) (*sandboxapi.DeleteResponse, error) {
 	m.mu.Lock()
 	retained, name := b.retained, b.rec.Name
 	m.mu.Unlock()
@@ -1440,7 +1441,7 @@ func (m *Manager) deleteLocked(ctx context.Context, b *box, req sandboxapi.Delet
 	m.forgetPending(name)
 	// The workload is gone: what it left in the project stays on this
 	// machine, so the guard makes its final pass before it is released.
-	m.finishGuard(ctx, b)
+	b.guard.Finish(ctx, m.guardHost(b))
 	m.stopWatch(b)
 	resp := &sandboxapi.DeleteResponse{Name: name, Deleted: true, Warnings: warnings}
 	var cleanupWarnings []string
@@ -1470,7 +1471,7 @@ func retainedPhase(p audit.SandboxPhase) bool {
 // delete_stopped_after (the sandbox's resolved policy, else
 // sandbox.admin, which on a managed daemon is this sandbox's floor); 0
 // keeps it.
-func (m *Manager) retention(b *box) time.Duration {
+func (m *Manager) retention(b *liveSandbox) time.Duration {
 	m.mu.Lock()
 	eff := b.eff
 	name := b.rec.Name
@@ -1544,7 +1545,7 @@ func otherDriverLeftovers(name string, created, now openshell.ComputeDriver) str
 
 // deleteRetained drops what is left of a deleted sandbox whose snapshot was
 // kept: the snapshot and the record.
-func (m *Manager) deleteRetained(ctx context.Context, b *box, req sandboxapi.DeleteRequest) (*sandboxapi.DeleteResponse, error) {
+func (m *Manager) deleteRetained(ctx context.Context, b *liveSandbox, req sandboxapi.DeleteRequest) (*sandboxapi.DeleteResponse, error) {
 	m.mu.Lock()
 	name := b.rec.Name
 	m.mu.Unlock()
@@ -1566,7 +1567,7 @@ func (m *Manager) deleteRetained(ctx context.Context, b *box, req sandboxapi.Del
 
 // deleteFailed puts a sandbox whose delete failed back into the phase
 // OpenShell reports and makes sure it is watched.
-func (m *Manager) deleteFailed(ctx context.Context, gw *Gateway, b *box) {
+func (m *Manager) deleteFailed(ctx context.Context, gw *Gateway, b *liveSandbox) {
 	m.restorePhase(ctx, gw, b, audit.SandboxTriggerDelete, audit.SandboxPhaseDeleting)
 	m.startWatch(b)
 }
@@ -1576,7 +1577,7 @@ func (m *Manager) deleteFailed(ctx context.Context, gw *Gateway, b *box) {
 // keepSnapshot, a mounted project's pre-session snapshot and the sandbox's
 // record stay, and retained reports it: the caller retires the box, so
 // undo, review and delete still reach the snapshot.
-func (m *Manager) cleanup(ctx context.Context, gw *Gateway, b *box, keepSnapshot bool) (providers, warnings []string, retained bool) {
+func (m *Manager) cleanup(ctx context.Context, gw *Gateway, b *liveSandbox, keepSnapshot bool) (providers, warnings []string, retained bool) {
 	m.mu.Lock()
 	rec := b.rec
 	m.mu.Unlock()
@@ -1727,7 +1728,7 @@ func (m *Manager) removeSandboxDir(name string) {
 // ran cleanup (which released the rest) and hold b.op. A retained record
 // never resolves a policy, so one adopted without its run flags
 // (unrecorded) is written too.
-func (m *Manager) retire(b *box) {
+func (m *Manager) retire(b *liveSandbox) {
 	m.mu.Lock()
 	if m.boxes[b.rec.Name] == b {
 		m.forgetPending(b.rec.Name)
@@ -1745,7 +1746,7 @@ func (m *Manager) retire(b *box) {
 	m.refreshEgress()
 }
 
-func (m *Manager) forget(b *box) {
+func (m *Manager) forget(b *liveSandbox) {
 	m.mu.Lock()
 	b.deleted = true
 	name, gone := b.rec.Name, m.boxes[b.rec.Name] == b
@@ -1930,7 +1931,7 @@ func (m *Manager) Review(ctx context.Context, name string, req sandboxapi.Review
 }
 
 // recordSnapshot emits the snapshot record of a box.
-func (m *Manager) recordSnapshot(ctx context.Context, b *box) {
+func (m *Manager) recordSnapshot(ctx context.Context, b *liveSandbox) {
 	m.mu.Lock()
 	id := b.identity()
 	name := b.rec.Name

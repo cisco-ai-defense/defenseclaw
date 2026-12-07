@@ -172,13 +172,28 @@
   },
   "panels": [
     {
+      "id": 33,
+      "type": "text",
+      "title": "Data availability",
+      "gridPos": {
+        "h": 3,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Hook connectors report token and cost metrics only when their agent supplies usage data. Empty usage panels mean the agent did not report counts, or tokenomics and pricing are not enabled. Check the connector usage source and the deployed observability settings."
+      }
+    },
+    {
       "id": 1,
       "type": "row",
       "title": "Spend and tokens",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 0,
+        "y": 3,
         "w": 24,
         "h": 1
       },
@@ -195,7 +210,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 1,
+        "y": 4,
         "w": 4,
         "h": 4
       },
@@ -242,7 +257,7 @@
       },
       "gridPos": {
         "x": 4,
-        "y": 1,
+        "y": 4,
         "w": 4,
         "h": 4
       },
@@ -288,7 +303,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 1,
+        "y": 4,
         "w": 4,
         "h": 4
       },
@@ -335,7 +350,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 1,
+        "y": 4,
         "w": 4,
         "h": 4
       },
@@ -382,7 +397,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 1,
+        "y": 4,
         "w": 4,
         "h": 4
       },
@@ -447,7 +462,7 @@
       },
       "gridPos": {
         "x": 20,
-        "y": 1,
+        "y": 4,
         "w": 4,
         "h": 4
       },
@@ -506,7 +521,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 8,
         "w": 12,
         "h": 8
       },
@@ -558,7 +573,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 5,
+        "y": 8,
         "w": 12,
         "h": 8
       },
@@ -610,7 +625,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 13,
+        "y": 16,
         "w": 24,
         "h": 1
       },
@@ -627,7 +642,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 17,
         "w": 12,
         "h": 8
       },
@@ -683,7 +698,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 14,
+        "y": 17,
         "w": 12,
         "h": 8
       },
@@ -739,7 +754,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 22,
+        "y": 25,
         "w": 12,
         "h": 8
       },
@@ -795,7 +810,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 22,
+        "y": 25,
         "w": 12,
         "h": 8
       },
@@ -851,7 +866,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 33,
         "w": 12,
         "h": 8
       },
@@ -894,7 +909,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 30,
+        "y": 33,
         "w": 12,
         "h": 8
       },
@@ -933,7 +948,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 38,
+        "y": 41,
         "w": 24,
         "h": 1
       },
@@ -950,7 +965,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 39,
+        "y": 42,
         "w": 12,
         "h": 8
       },
@@ -1002,7 +1017,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 39,
+        "y": 42,
         "w": 12,
         "h": 8
       },
@@ -1050,7 +1065,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 47,
+        "y": 50,
         "w": 24,
         "h": 1
       },
@@ -1067,7 +1082,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 48,
+        "y": 51,
         "w": 12,
         "h": 8
       },
@@ -1119,7 +1134,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 48,
+        "y": 51,
         "w": 12,
         "h": 8
       },
@@ -1179,7 +1194,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 56,
+        "y": 59,
         "w": 24,
         "h": 9
       },
@@ -1274,7 +1289,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 65,
+        "y": 68,
         "w": 24,
         "h": 9
       },
@@ -1362,7 +1377,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 74,
+        "y": 77,
         "w": 24,
         "h": 1
       },
@@ -1379,7 +1394,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 75,
+        "y": 78,
         "w": 12,
         "h": 8
       },
@@ -1435,7 +1450,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 75,
+        "y": 78,
         "w": 12,
         "h": 8
       },
@@ -1478,7 +1493,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 83,
+        "y": 86,
         "w": 6,
         "h": 5
       },
@@ -1535,7 +1550,7 @@
       "description": "Who sees what.",
       "gridPos": {
         "x": 6,
-        "y": 83,
+        "y": 86,
         "w": 18,
         "h": 5
       },
@@ -1551,7 +1566,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 89,
+        "y": 92,
         "w": 24,
         "h": 1
       },
@@ -1568,7 +1583,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 90,
+        "y": 93,
         "w": 12,
         "h": 6
       },
@@ -1620,7 +1635,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 90,
+        "y": 93,
         "w": 12,
         "h": 6
       },

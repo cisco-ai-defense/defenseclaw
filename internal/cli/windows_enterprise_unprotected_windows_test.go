@@ -20,6 +20,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/daemon"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
@@ -29,8 +30,110 @@ import (
 func stubWindowsUnprotectedAgents(t *testing.T, agents []enterprisehooks.UnprotectedAgent, err error) {
 	t.Helper()
 	previous := windowsEnterpriseUnprotectedAgentsReader
+	previousPolicy := windowsEnterpriseUnprotectedPolicyReader
 	t.Cleanup(func() { windowsEnterpriseUnprotectedAgentsReader = previous })
+	t.Cleanup(func() { windowsEnterpriseUnprotectedPolicyReader = previousPolicy })
 	windowsEnterpriseUnprotectedAgentsReader = func() ([]enterprisehooks.UnprotectedAgent, error) { return agents, err }
+	windowsEnterpriseUnprotectedPolicyReader = func() (*config.Config, error) { return &config.Config{}, nil }
+}
+
+func TestWindowsUnprotectedAgentsFailWhenInstalledPolicyCannotBeRead(t *testing.T) {
+	stubWindowsUnprotectedAgents(t, []enterprisehooks.UnprotectedAgent{{
+		User: "alice", Connector: "opencode", Code: enterprisehooks.UnprotectedCodeOpenCodeV1,
+		Reason: "OpenCode V1 cannot run the V2 plugin",
+	}}, nil)
+	windowsEnterpriseUnprotectedPolicyReader = func() (*config.Config, error) { return nil, errors.New("unreadable") }
+	for _, action := range []string{"status", "verify"} {
+		result := enterprisestatus.New(action, managed.ProfileStandalone, "windows", "1.0.0")
+		applyWindowsEnterpriseUnprotectedAgents(result)
+		found := false
+		for _, problem := range result.Errors {
+			found = found || problem.Code == "config_invalid"
+		}
+		if !found {
+			t.Fatalf("%s errors = %+v, want config_invalid", action, result.Errors)
+		}
+	}
+}
+
+func TestWindowsSharedOpenCodeV1StillWarnsEnsureUnderRefuse(t *testing.T) {
+	stubWindowsUnprotectedAgents(t, []enterprisehooks.UnprotectedAgent{
+		{User: "alice", Connector: "opencode", Code: enterprisehooks.UnprotectedCodeOpenCodeV1, Version: "1.18.34", InstallPath: `C:\Tools\opencode-ai`, Reason: "V1 cannot run the plugin"},
+		{User: "bob", Connector: "opencode", Code: enterprisehooks.UnprotectedCodeOpenCodeV1, Version: "1.18.34", InstallPath: `C:\Tools\opencode-ai`, Reason: "V1 cannot run the plugin"},
+	}, nil)
+	cfg := &config.Config{}
+	cfg.Enterprise.Enrollment.UnverifiedVersions = config.EnterpriseUnverifiedRefuse
+	windowsEnterpriseUnprotectedPolicyReader = func() (*config.Config, error) { return cfg, nil }
+	result := enterprisestatus.New("ensure", managed.ProfileStandalone, "windows", "1.0.12")
+	applyWindowsEnterpriseUnprotectedAgents(result)
+	count := 0
+	for _, warning := range result.Warnings {
+		if warning.Code == enterprisehooks.UnprotectedCodeOpenCodeV1 {
+			count++
+		}
+	}
+	if count != 1 || len(result.Errors) != 0 {
+		t.Fatalf("shared OpenCode V1 ensure = %+v, want one warning", result)
+	}
+}
+
+func TestWindowsUnverifiedVersionRefuseFailsStatusAndVerifyPerAgent(t *testing.T) {
+	stubWindowsUnprotectedAgents(t, []enterprisehooks.UnprotectedAgent{
+		{User: "alice", Connector: "opencode", Code: enterprisehooks.UnprotectedCodeOpenCodeV1, Reason: "OpenCode V1 cannot run the V2 plugin"},
+		{User: "bob", Connector: "amp", Code: enterprisehooks.UnprotectedCodeHookContractUnverified, Reason: "version command failed"},
+	}, nil)
+	oldReader := windowsEnterpriseUnprotectedPolicyReader
+	cfg := &config.Config{}
+	cfg.Enterprise.Enrollment.UnverifiedVersions = config.EnterpriseUnverifiedRefuse
+	windowsEnterpriseUnprotectedPolicyReader = func() (*config.Config, error) { return cfg, nil }
+	t.Cleanup(func() { windowsEnterpriseUnprotectedPolicyReader = oldReader })
+	for _, action := range []string{"status", "verify"} {
+		result := enterprisestatus.New(action, managed.ProfileStandalone, "windows", "1.0.12")
+		result.ResetCompleteness()
+		applyWindowsEnterpriseUnprotectedAgents(result)
+		result.Finish("windows", 0)
+		if result.OK || result.CoverageComplete || len(result.Errors) != 2 || len(result.Warnings) != 0 ||
+			!strings.Contains(result.Errors[0].Message, "OpenCode V1") ||
+			!strings.Contains(result.Errors[1].Message, "version command failed") {
+			t.Fatalf("%s result = %+v", action, result)
+		}
+	}
+}
+
+func TestWindowsUnverifiedVersionRefuseKeepsInstallScanGapAsWarning(t *testing.T) {
+	stubWindowsUnprotectedAgents(t, []enterprisehooks.UnprotectedAgent{{
+		User: "alice", Connector: "claudecode", Code: enterprisehooks.UnprotectedCodeInstallScanIncomplete,
+		Reason: "private install scan could not finish",
+	}}, nil)
+	cfg := &config.Config{}
+	cfg.Enterprise.Enrollment.UnverifiedVersions = config.EnterpriseUnverifiedRefuse
+	windowsEnterpriseUnprotectedPolicyReader = func() (*config.Config, error) { return cfg, nil }
+	for _, action := range []string{"status", "verify"} {
+		result := enterprisestatus.New(action, managed.ProfileStandalone, "windows", "1.0.12")
+		applyWindowsEnterpriseUnprotectedAgents(result)
+		if len(result.Errors) != 0 || len(result.Warnings) != 1 ||
+			result.Warnings[0].Code != enterprisehooks.UnprotectedCodeInstallScanIncomplete {
+			t.Fatalf("%s scan gap = %+v, want a warning", action, result)
+		}
+	}
+}
+
+func TestWindowsUnverifiedVersionRefuseKeepsEnforcedSurfaceAsWarning(t *testing.T) {
+	stubWindowsUnprotectedAgents(t, []enterprisehooks.UnprotectedAgent{{
+		User: "alice", Connector: "cursor", Code: enterprisehooks.UnprotectedCodeSurfaceUnverified,
+		Refusal: enterprisehooks.RefusalEnforced, Reason: "machine policy refuses this unsupported surface",
+	}}, nil)
+	cfg := &config.Config{}
+	cfg.Enterprise.Enrollment.UnverifiedVersions = config.EnterpriseUnverifiedRefuse
+	windowsEnterpriseUnprotectedPolicyReader = func() (*config.Config, error) { return cfg, nil }
+	for _, action := range []string{"status", "verify"} {
+		result := enterprisestatus.New(action, managed.ProfileStandalone, "windows", "1.0.12")
+		applyWindowsEnterpriseUnprotectedAgents(result)
+		if len(result.Errors) != 0 || len(result.Warnings) != 1 ||
+			result.Warnings[0].Code != enterprisehooks.UnprotectedCodeSurfaceUnverified {
+			t.Fatalf("%s enforced refusal = %+v, want a warning", action, result)
+		}
+	}
 }
 
 // Agents the enumerator found installed but could not enroll run without

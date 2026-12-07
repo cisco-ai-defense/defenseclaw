@@ -26,6 +26,10 @@ import (
 // trustedActionDispositionScope is what the dispatch knows of the request
 // beyond its facts. The zero value is a plain call.
 type trustedActionDispositionScope struct {
+	connector      string
+	actionMode     bool
+	promptCanBlock bool
+	input          actionfacts.Input
 	// protectedLocalFileRead: the Copilot Local file tool opens the file
 	// (trustedActionRequest.CopilotSharedLocalFile).
 	protectedLocalFileRead bool
@@ -143,6 +147,7 @@ func applyTrustedActionContextDisposition(
 				// boundary already made detection-only.
 				detectionOnly := finding.Proof.Recorded()
 				finding = trustedActionAdvisoryFinding(finding)
+				finding.directLocalReadGrade = trustedActionDirectLocalRead(findingFacts, finding.RuleID)
 				if !detectionOnly {
 					finding.Proof = finding.Proof.Advise()
 				}
@@ -177,7 +182,16 @@ func applyTrustedActionContextDisposition(
 		if !trustedActionContentFindingHasRiskPair(findingFacts, rule) {
 			if trustedActionCredentialLiteralRule(finding) &&
 				!finding.Proof.Recorded() &&
-				trustedActionPersistsCredentialLiteral(findingFacts, scope.sendDestination) {
+				trustedActionPersistsCredentialLiteral(findingFacts, scope.sendDestination, scope.connector) {
+				if scope.actionMode && !scope.promptCanBlock && strings.EqualFold(finding.Severity, "CRITICAL") &&
+					(scope.connector == "opencode" || scope.connector == "copilot") &&
+					trustedActionWritesCredentialRule(scope.input, findingFacts, generation, finding.RuleID, scope.connector) {
+					// These connectors cannot block the prompt event. A proven tool write
+					// is their last chance to stop a critical credential literal.
+					finding = finding.withTrustedActionProof(trustedActionContextFindingProof(finding.RuleID, findingFacts))
+					adjusted[index] = finding
+					continue
+				}
 				// A credential value the action writes into a file, a store
 				// or a process alerts: it leaves the context for a place that
 				// keeps it. Without proof of where it goes it never blocks.
@@ -609,6 +623,27 @@ func trustedActionClassifySensitivePathRisk(
 		}
 	}
 	return risk
+}
+
+// trustedActionDirectLocalRead reports a proved read of this rule's path
+// without a content search or copy. Those other operations retain the
+// catalog grade even though they also read the source bytes.
+func trustedActionDirectLocalRead(facts actionfacts.Facts, ruleID string) bool {
+	read := false
+	for _, candidate := range facts.Paths {
+		if candidate.Access != actionfacts.PathAccessRead ||
+			!trustedActionPathMatchesRule(facts, candidate, ruleID) ||
+			!trustedActionExecutingCommand(facts, candidate.CommandID) {
+			continue
+		}
+		command, ok := integrityCommandByID(facts, candidate.CommandID)
+		if !ok || hasOperation(command, actionfacts.OperationSearch) ||
+			hasOperation(command, actionfacts.OperationCopy) {
+			return false
+		}
+		read = true
+	}
+	return read
 }
 
 func trustedActionPathMatchesRule(

@@ -28,6 +28,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/hookwatch"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
@@ -95,7 +96,7 @@ func (m *Manager) ObserveIngress(b sandboxauth.Binding, route sandboxauth.Route)
 	case sandboxauth.RouteHook:
 		box.hooks.lastHook = now
 		box.hooks.requests++
-		box.silentSince, box.silenceSent = time.Time{}, false
+		box.silence.ObserveHook()
 		restored = box.hookReachedLocked()
 	case sandboxauth.RouteOTLP:
 		// No sign of work, for the reachability check or the silence one:
@@ -340,7 +341,7 @@ func (m *Manager) ObserveHookFailure(f HookFailure) {
 // unless a conversation OpenShell refuses for its credential placeholder
 // goes on: its hooks that carry none are answered while the rest still
 // fail. Callers hold Manager.mu.
-func (b *box) noteHookAnsweredLocked(now time.Time) {
+func (b *liveSandbox) noteHookAnsweredLocked(now time.Time) {
 	if !b.hooks.lastFailureAt.IsZero() && b.hooks.answeredAt.IsZero() && !b.placeholderInSessionLocked() {
 		b.hooks.answeredAt = now
 	}
@@ -450,7 +451,7 @@ type tamperAlarm struct {
 
 // noteTamperLocked counts a tamper on the box and decides the response.
 // Callers hold Manager.mu.
-func (m *Manager) noteTamperLocked(b *box, d HookDecision, hooks toolCallHooks, kind tamperKind) *tamperAlarm {
+func (m *Manager) noteTamperLocked(b *liveSandbox, d HookDecision, hooks toolCallHooks, kind tamperKind) *tamperAlarm {
 	b.hooks.tampered++
 	b.hooks.lastTamper = m.now()
 	a := &tamperAlarm{
@@ -469,7 +470,7 @@ func (m *Manager) noteTamperLocked(b *box, d HookDecision, hooks toolCallHooks, 
 // raiseTamper reports a hook tamper as a HIGH hook_tamper finding and on
 // the activity feed, and responds per the pack's hooks.on_tamper: stop
 // stops the sandbox, alert leaves it running.
-func (m *Manager) raiseTamper(b *box, a tamperAlarm) {
+func (m *Manager) raiseTamper(b *liveSandbox, a tamperAlarm) {
 	if a.onTamper == "" {
 		// A sandbox adopted after a restart has no resolved policy yet.
 		if eff, err := m.resolveBox(b); err == nil {
@@ -622,26 +623,6 @@ func hookLabel(s string, limit int) string {
 // hooks.silence_after a pack may set (packs.MinSilenceAfter).
 const hookSilenceInterval = 15 * time.Second
 
-// silenceResponse is what DefenseClaw does about the silent hooks of a
-// sandbox whose harness is of tamper tier, under eff, and after how long
-// (the pack's hooks.silence_after). A user-tier harness, whose hook
-// registration the agent can edit, gets the pack's hooks.on_silence; an
-// unknown response fails toward stopping. A managed-tier one only alerts:
-// the agent cannot switch its root-owned registration off.
-func silenceResponse(tier string, eff *packs.Effective) (response string, after time.Duration) {
-	response, after = packs.OnSilenceStop, packs.DefaultSilenceAfter
-	if eff != nil {
-		response = eff.HookOnSilence
-		if eff.HookSilenceAfter > 0 {
-			after = eff.HookSilenceAfter
-		}
-	}
-	if tier != connector.SandboxTamperTierUser || response == packs.OnSilenceAlert {
-		return packs.OnSilenceAlert, after
-	}
-	return packs.OnSilenceStop, after
-}
-
 // silenceAlarm is one sandbox whose hooks went silent, captured under
 // Manager.mu.
 type silenceAlarm struct {
@@ -655,31 +636,11 @@ type silenceAlarm struct {
 	stop, stopping bool
 }
 
-// silenceRef is when the box's hooks were last heard from: the session's
-// last hook request, or its start when none came yet.
-func (b *box) silenceRef() time.Time {
-	if b.hooks.lastHook.After(b.started) {
-		return b.hooks.lastHook
-	}
-	return b.started
-}
-
-// noteActiveLocked records the harness's activity at `at`. Activity goes on
-// one run while each event follows the last by less than the box's
-// hooks.silence_after; a run starts over at the first activity after a hook
-// request (or the session's start), and after an idle stretch that long.
-// So a harness idle for longer than silence_after that wakes for a moment
-// (a new prompt before its first hook, a background request) is no silence.
-// Callers hold Manager.mu.
-func (b *box) noteActiveLocked(at time.Time) {
-	if !at.After(b.activeAt) {
-		return
-	}
-	_, after := silenceResponse(b.rec.TamperTier, b.eff)
-	if b.activeSince.Before(b.silenceRef()) || at.Sub(b.activeAt) >= after {
-		b.activeSince = at
-	}
-	b.activeAt = at
+// hookSession is what the silence watchdog reads of b's session. Callers
+// hold Manager.mu.
+func (b *liveSandbox) hookSession() hookwatch.Session {
+	return hookwatch.Session{Started: b.started, LastHook: b.hooks.lastHook, Tier: b.rec.TamperTier, Eff: b.eff,
+		Reach: hookwatch.Reach{Since: b.reach.since, LastAttempt: b.reach.lastAttempt, NoHookYet: b.reach.noHookYet}}
 }
 
 // checkHookSilence raises a hook_silence finding for a ready sandbox whose
@@ -691,10 +652,10 @@ func (b *box) noteActiveLocked(at time.Time) {
 // harness runs, so work without network traffic goes unseen) for the
 // pack's hooks.silence_after, with no idle stretch that long,
 // since its last hook request, or since it became ready when no hook ever
-// arrived (noteActiveLocked). A tampered or disabled hook registration
+// arrived (hookwatch.State.MarkActive). A tampered or disabled hook registration
 // looks exactly like that. A user-tier harness under hooks.on_silence: stop
 // (balanced and strict) is stopped, as a hook tamper is; every other one
-// alerts (silenceResponse).
+// alerts (hookwatch.Response).
 func (m *Manager) checkHookSilence(ctx context.Context) {
 	now := m.now()
 	var out []silenceAlarm
@@ -703,38 +664,13 @@ func (m *Manager) checkHookSilence(ctx context.Context) {
 		if b.deleted || b.creating || b.phase != audit.SandboxPhaseReady {
 			continue
 		}
-		response, after := silenceResponse(b.rec.TamperTier, b.eff)
-		ref := b.silenceRef()
-		since := b.activeSince
-		working := !ref.IsZero() && !since.Before(ref) && b.activeAt.Sub(since) >= after
-		// The reach check found the session's hooks not reaching DefenseClaw
-		// (a hook POST failed to authenticate, or OpenShell refused ingress)
-		// and not one hook of the session authenticated, for silence_after,
-		// while the harness kept trying its hooks after that finding: its
-		// tries are its work, and OpenShell showed DefenseClaw none of its
-		// other traffic (a MicroVM's model calls, GAP-1328). A session that
-		// tried no hook since the finding is idle, not silent (one open
-		// event a policy reload cut, then a user reading docs), and model
-		// calls without a single hook request (noHookYet) are no proof the
-		// hooks are broken: both keep the warning only (GAP-1783).
-		unreached := !b.reach.since.IsZero() && !b.reach.noHookYet && b.reach.lastAttempt.After(b.reach.since) &&
-			!b.hooks.lastHook.After(b.started) && now.Sub(b.reach.since) >= after
-		if !working && !unreached {
+		alarm, raise := b.silence.Check(now, b.hookSession())
+		if !raise {
 			continue
 		}
-		if !working {
-			since = b.reach.since
-		}
-		if b.silentSince.IsZero() {
-			b.silentSince = ref
-		}
-		if b.silenceSent {
-			continue
-		}
-		b.silenceSent = true
 		a := silenceAlarm{id: b.identity(), name: b.rec.Name, bindingID: b.rec.BindingID, tier: b.rec.TamperTier,
-			response: response, since: since, after: after}
-		if response == packs.OnSilenceStop {
+			response: alarm.Response, since: alarm.Since, after: alarm.After}
+		if alarm.Response == packs.OnSilenceStop {
 			a.stop, a.stopping = !b.tamperStop, b.tamperStop
 			b.tamperStop = true
 		}

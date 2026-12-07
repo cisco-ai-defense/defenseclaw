@@ -283,3 +283,41 @@ func TestUserNPMRCPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoverUnixAmpNestedGlobalPackage(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("extended discovery runs in the per-user worker")
+	}
+	SetStandaloneUnix(true)
+	t.Cleanup(func() { SetStandaloneUnix(false) })
+	home := t.TempDir()
+	packageDir := filepath.Join(home, ".npm-packages", "lib", "node_modules", "@sourcegraph", "amp", "node_modules", "@ampcode", "cli")
+	if err := os.WriteFile(filepath.Join(home, ".npmrc"), []byte("prefix=~/.npm-packages\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeTestPackage(t, packageDir, "@ampcode/cli", "0.0.1796256079")
+	if got, reason := DiscoverUnixAgentVersion(context.Background(), home, "amp", false); got != "0.0.1796256079" || reason != "" {
+		t.Fatalf("nested Amp version = %q (%s)", got, reason)
+	}
+}
+
+func TestDiscoverUnixAmpReportsFailedVersionProbe(t *testing.T) {
+	oldPrefixes := machinePrefixes
+	machinePrefixes = func() []string { return nil }
+	t.Cleanup(func() { machinePrefixes = oldPrefixes })
+	home := t.TempDir()
+	binDir := filepath.Join(home, ".npm-global", "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "amp"), []byte("#!/bin/sh\nexit 7\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldDelay := unixAgentVersionRetryDelay
+	unixAgentVersionRetryDelay = 0
+	t.Cleanup(func() { unixAgentVersionRetryDelay = oldDelay })
+	version, reason := DiscoverUnixAgentVersion(context.Background(), home, "amp", true)
+	if version != "" || !strings.Contains(reason, "version command failed after retries") {
+		t.Fatalf("failed Amp probe = %q (%s)", version, reason)
+	}
+}

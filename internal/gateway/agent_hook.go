@@ -1246,6 +1246,31 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			// decision, but make its audit and telemetry severity conspicuous.
 			resp.Severity = "HIGH"
 		}
+		if sandboxGate.Notice && (resp.Action == "allow" || resp.Action == "alert") {
+			caller, userName := requireSandboxCaller(ctx)
+			if caller == "" {
+				caller = userName
+			}
+			var record bool
+			sandboxGate.Notice, record = a.requireSandboxAlerts.first(caller, config.NormalizeConnectorName(connectorName),
+				firstNonEmpty(req.SessionID, req.RootSessionID, req.AgentID), sandboxGate.Code, sandboxGate.HolderAccount)
+			if record {
+				a.requireSandboxEmit(ctx, connectorName, sandboxGate)
+			}
+		}
+		if sandboxGate.Notice && (resp.Action == "allow" || resp.Action == "alert") {
+			notice := "DefenseClaw: this session is running outside your organization's sandbox requirement because " +
+				strings.TrimRight(sandboxGate.Why, ". ") + "; your administrators were alerted."
+			resp.AdditionalContext = strings.TrimSpace(resp.AdditionalContext + " " + notice)
+			if profile.Respond != nil {
+				resp.HookOutput = profile.Respond(connector.HookRespondInput{
+					Req: hookProfileRequestFromAgentHook(req), Action: resp.Action, RawAction: resp.RawAction,
+					Reason: resp.Reason, AdditionalContext: resp.AdditionalContext, Caps: profile.Capabilities,
+				}).Output
+			} else {
+				resp.HookOutput = hookOutputFor(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext, profile.Capabilities)
+			}
+		}
 		if setupWarning != "" && (resp.Action == "allow" || resp.Action == "alert") {
 			resp.Reason = strings.TrimSpace(resp.Reason + " " + setupWarning)
 			resp.AdditionalContext = strings.TrimSpace(resp.AdditionalContext + " " + setupWarning)
@@ -1256,6 +1281,20 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				}).Output
 			} else {
 				resp.HookOutput = hookOutputFor(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext, profile.Capabilities)
+			}
+		}
+		if sandboxGate.Notice && (connectorName == "claudecode" || connectorName == "codex") &&
+			(resp.Action == "allow" || resp.Action == "alert") {
+			// AdditionalContext can reach only the model on early hooks.
+			// These connectors show a top-level systemMessage to the person.
+			if resp.HookOutput == nil {
+				resp.HookOutput = make(map[string]interface{})
+			}
+			notice := "DefenseClaw: this session is running outside your organization's sandbox requirement because " +
+				strings.TrimRight(sandboxGate.Why, ". ") + "; your administrators were alerted."
+			shown, _ := resp.HookOutput["systemMessage"].(string)
+			if !strings.Contains(shown, notice) {
+				resp.HookOutput["systemMessage"] = strings.TrimSpace(shown + " " + notice)
 			}
 		}
 		// Re-inject the cloud-controlled per-inspection redaction
@@ -3961,15 +4000,17 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 	verdict = a.applyCascadeFinal(ctx, req.ConnectorName, hookCascadeSurface(req.HookEventName), req.HookEventName, req.ToolName, verdict)
 	verdict = a.applyAlignmentLane(ctx, req.ConnectorName, req.HookEventName, req.ToolName, req.ToolInvocationID, string(req.ToolArgs), req.CWD, verdict)
 
-	rawAction := normalizeCodexAction(verdict.Action)
+	rawAction := hookRawActionForVerdict(verdict)
 	rawActionBeforeAssets := rawAction
+	effectiveRawAction := normalizeCodexAction(verdict.Action)
 	caps := profile.Capabilities
 	effectiveMode := mode
 	if mode != "action" && a.hookActionMustEnforce(ctx, verdict) {
 		effectiveMode = "action"
 	}
-	action, wouldBlock := mapHookActionForProfile(rawAction, effectiveMode, req.HookEventName, caps, profile, req.Payload)
-	if rawAction == "confirm" {
+	action, wouldBlock := mapHookActionForProfile(effectiveRawAction, effectiveMode, req.HookEventName, caps, profile, req.Payload)
+	wouldBlock = wouldBlock || (rawAction == "block" && effectiveRawAction != "block")
+	if effectiveRawAction == "confirm" {
 		action = decisionConfirmWithoutAsk(verdict, action)
 	}
 	aiDefenseEnforced := verdict.aiDefenseBlock && action == "block"
@@ -4040,6 +4081,11 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 	if copilotBlockedPromptRewrite(req, effectiveMode, rawAction) {
 		action, wouldBlock = "block", false
 		aiDefenseEnforced = verdict.aiDefenseBlock
+	}
+	if mode == "action" && rawAction == "block" && action == "allow" && wouldBlock &&
+		isPromptLikeEvent(req.HookEventName) && !eventIn(req.HookEventName, profile.Capabilities.BlockEvents) &&
+		(req.ConnectorName == "opencode" || req.ConnectorName == "copilot") {
+		reason += "; prompt was allowed because this connector cannot block prompt events"
 	}
 
 	// Emit per-rule findings before finalization so the eventual notification,
@@ -4514,6 +4560,9 @@ func (a *APIServer) inspectAgentHookToolCall(
 		LegacyText:              string(req.ToolArgs),
 		conflictSource:          conflictSource,
 		Connector:               req.ConnectorName,
+		ActionMode:              sandboxHookMode(ctx, req.ConnectorName, a.agentHookMode(ctx, req.ConnectorName)) == "action",
+		PromptCanBlock:          hookProfilePromptCanBlock(profile),
+		PinnedOpenCodePatch:     pinnedOpenCodePatchProfile(profile),
 		sessionID:               req.SessionID,
 		CopilotSharedLocalFile:  copilotSharedLocalFileCall(ctx, req),
 		EnforcementCapable:      enforcementCapable,
@@ -4546,6 +4595,18 @@ func (a *APIServer) inspectAgentHookToolCall(
 func agentHookShellToolNamesNoShell(connectorName, actionTool string) bool {
 	return strings.EqualFold(strings.TrimSpace(connectorName), "antigravity") &&
 		strings.EqualFold(strings.TrimSpace(actionTool), "run_command")
+}
+
+// This range is the reviewed V2 patch contract. A missing or newer version
+// keeps the conservative all-candidate reading because its tool schema is
+// unpinned. The version comes from the hook contract, not tool arguments.
+func pinnedOpenCodePatchProfile(profile connector.HookProfile) bool {
+	if profile.ContractID != "opencode-hooks-v2" {
+		return false
+	}
+	version := profile.NormalizedAgentVersion
+	return strings.HasPrefix(version, "2.0.") || strings.HasPrefix(version, "2.1.") ||
+		strings.HasPrefix(version, "2.2.")
 }
 
 // agentHookTrustedActionTool preserves the official connector tool label for
@@ -5768,6 +5829,15 @@ func isPromptLikeEvent(event string) bool {
 	default:
 		return false
 	}
+}
+
+func hookProfilePromptCanBlock(profile connector.HookProfile) bool {
+	for _, event := range profile.SupportedEvents {
+		if isPromptLikeEvent(event) && eventIn(event, profile.Capabilities.BlockEvents) {
+			return true
+		}
+	}
+	return false
 }
 
 // isToolJudgeIntentEvent identifies the prompt-bearing turn-start event in

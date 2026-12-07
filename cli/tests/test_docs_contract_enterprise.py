@@ -226,7 +226,11 @@ FACTS = [
         (('guardrail/user-and-group-policies.mdx',),
          'selects the members of that local group'),
         (('guardrail/user-and-group-policies.mdx',),
-         'A bare name also selects, by its name part,'),
+         r"Preview: A bare name selects the `DOMAIN\\name` or `name@domain` group only in the account's verified own domain"),
+        (('guardrail/user-and-group-policies.mdx',),
+         "On Windows, a bare name selects only groups in the account's SID domain"),
+        (('guardrail/user-and-group-policies.mdx',),
+         'built-in, well-known, Entra and local machine groups require a qualified name or SID'),
     ]),
     ('gap_0595_matched_group_source_lists_every_value', [
         (('guardrail/user-and-group-policies.mdx',),

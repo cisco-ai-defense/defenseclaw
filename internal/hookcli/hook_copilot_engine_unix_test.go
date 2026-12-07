@@ -25,7 +25,14 @@ import (
 // ordinary account; a file the account owns is not, whatever its mode, nor
 // is a symlink, a relative path or a missing file. root is never locked out.
 func TestCopilotEngineFilesLockedUnix(t *testing.T) {
-	system := []string{"/usr/bin/env", "/usr/bin/true"}
+	system := make([]string, 0, 2)
+	for _, path := range []string{"/usr/bin/env", "/usr/bin/true"} {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		system = append(system, resolved)
+	}
 	for _, path := range system {
 		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
 			t.Fatalf("%s is not a regular file here: %v", path, err)

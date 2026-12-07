@@ -158,11 +158,18 @@ commands change in these ways. Everything else on this page works as written.
   OpenShell version and driver, and whether a daemon restart is pending. The
   doctor's organization row reads the daemon's answer instead of the
   configuration.
-- **What you are told stays yours.** When another account holds the sandbox
-  ports, the commands say sandboxes aren't available for your account right now
-  and name no one. A configuration error says only that your organization's
-  policy can't be loaded. Policy refusals give the request-access contact
-  your profile sets.
+- **What you are told stays yours.** When DefenseClaw can confirm another
+  account holds the sandbox slot, the commands
+  name that account and ask it to stop its sandboxes or use another host.
+  If a listener belongs to another account but DefenseClaw cannot confirm it
+  is a sandbox gateway, sandbox commands ask that account to free the port.
+  If the listener's owner is unknown, they ask an administrator to identify
+  and free the port. Neither message names an unverified account.
+  If an agent must use a sandbox, trying to run it directly asks you to stop
+  your other gateway or ask an administrator to check the listener.
+  A configuration error says
+  only that your organization's policy can't be loaded. Policy refusals give
+  the request-access contact your profile sets.
 
 ```text
 Policy   contractors: Contractors. Coding agents only in a sandbox. Details: defenseclaw sandbox policy explain
@@ -206,7 +213,8 @@ defenseclaw sandbox setup --non-interactive --skip-images
 {/* AUTOGEN-BEGIN: sandbox-flags setup */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
-| `--backend` | text |  | Sandbox backend: openshell (default: sandbox.backend, else openshell). |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
+| `--discard-recovery` | switch |  | Box only: privately archive a stuck setup journal and print its path; review the current config, then run setup --install. The archive may hold the only earlier version 9 config; the config.yaml.v9.bak backup may be older. |
 | `--harness` | text, repeatable or comma-separated |  | Harness to set up, added to sandbox.harnesses (repeatable; default: sandbox.harnesses, else claude and codex). |
 | `--install` | switch |  | Install the backend, or upgrade an older supported release in place (OpenShell: NVIDIA's pinned, sha256-verified installer, which uses sudo on Linux). |
 | `--install-openshell` | switch |  | Same as --install with the OpenShell backend. |
@@ -219,6 +227,15 @@ defenseclaw sandbox setup --non-interactive --skip-images
 | `--wrappers` | switch |  | Make the harness commands run sandboxed without asking. |
 | `-y`, `--yes` | switch |  | Answer every question with its default. |
 {/* AUTOGEN-END: sandbox-flags */}
+
+If you discard an interrupted Box setup, keep the private journal archive at
+the path printed by the command. It can hold the only copy of your earlier
+version 9 config. DefenseClaw retains the archive after setup succeeds so
+you can inspect it; remove it yourself once you no longer need that copy.
+An interrupted archive copy can also leave a file ending in `.partial`.
+After a successful retry, the command lists these private copies. A partial
+copy may contain an earlier config, so inspect it before removing its exact
+path.
 
 ### `sandbox doctor`
 
@@ -255,7 +272,7 @@ defenseclaw sandbox doctor --output json
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
 | `--all` | switch |  | Every backend set up on this computer. |
-| `--backend` | text |  | Sandbox backend: openshell (default: sandbox.backend, else openshell). |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--fix` | switch |  | Apply the fixes doctor can make as your user (asks first). |
 | `--json` | switch |  | Same as --output json. |
 | `-o`, `--output` | text | `text` | Output format: text or json. |
@@ -264,8 +281,8 @@ defenseclaw sandbox doctor --output json
 
 ### `sandbox backends`
 
-Lists the sandbox backends this DefenseClaw has (this release has one,
-OpenShell): whether each is installed, its version and the releases
+Lists the sandbox backends this DefenseClaw has (OpenShell and Box Preview):
+whether each is installed, its version and the releases
 DefenseClaw supports, whether this platform runs it (on Windows it says why
 not), whether sandboxes are on with it, and what it can do. It runs only the
 backend's own version command, with OpenShell's upstream telemetry off: no
@@ -543,7 +560,7 @@ defenseclaw sandbox teardown --yes --keep-images
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
 | `--all` | switch |  | Every backend set up on this computer. |
-| `--backend` | text |  | Sandbox backend: openshell (default: sandbox.backend, else openshell). |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--dry-run` | switch |  | Only show what would be removed. |
 | `--keep-images` | switch |  | Keep the harness images. |
 | `-y`, `--yes` | switch |  | Do not ask. |
@@ -952,7 +969,7 @@ A few rules the flags follow:
 {/* AUTOGEN-BEGIN: sandbox-flags run */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
-| `--backend` | text |  | Sandbox backend: openshell (default: sandbox.backend, else openshell). |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--bedrock-region` | text |  | Amazon Bedrock region for --llm bedrock (default `$AWS_REGION`, then `$AWS_DEFAULT_REGION`, then us-east-1). |
 | `--context` | text, repeatable |  | Extra folder mounted read-only (repeatable; mount mode only). |
 | `--copy` | switch |  | Work on a copy of the folder with secrets held back; bring changes back with pull --apply (or --branch or --patch-out FILE). |
@@ -1567,7 +1584,7 @@ sandbox. Choose one mode to bring the work back:
 
 - `--apply`: a 3-way merge into your working tree. When it cannot merge in
   place (a conflict, or git older than 2.38), it leaves your working tree
-  alone and exits `4`: the changes go to `<name>.patch` in your folder and,
+  alone and exits `4`: the changes go to a private patch in the project's `.git/defenseclaw` folder (or DefenseClaw's state folder outside git) and,
   in a git project, to branch `dc/<name>`.
 - `--branch` (branch `dc/<name>`) or `--branch-name NAME`. A folder that is
   not a git repository has no branch mode. The branch starts at the commit
@@ -1768,7 +1785,7 @@ defenseclaw sandbox policy show --rendered --sandbox dc-claude-app-1a2b
 {/* AUTOGEN-BEGIN: sandbox-flags policy show */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
-| `--backend` | text |  | Sandbox backend: openshell (default: sandbox.backend, else openshell). |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--copy` | switch |  | Resolve for a copy-mode run. |
 | `--harness` | text |  | Resolve for this harness. |
 | `--json` | switch |  | Same as --output json. |
@@ -1810,7 +1827,7 @@ defenseclaw sandbox policy explain --sandbox myapp-7f3a --output json
 {/* AUTOGEN-BEGIN: sandbox-flags policy explain */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
-| `--backend` | text |  | Sandbox backend: openshell (default: sandbox.backend, else openshell). |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--copy` | switch |  | Resolve for a copy-mode run. |
 | `--harness` | text |  | Resolve for this harness. |
 | `--json` | switch |  | Same as --output json. |
@@ -1890,7 +1907,7 @@ defenseclaw sandbox policy test --pack ~/.defenseclaw/policies/sandbox/myapp/pac
 {/* AUTOGEN-BEGIN: sandbox-flags policy test */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
-| `--backend` | text |  | Sandbox backend: openshell (default: sandbox.backend, else openshell). |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--binary` | text |  | The program that connects (shown in the report). |
 | `--fixture` | text |  | Check every destination of this YAML or JSON list; exit 1 on a mismatch. |
 | `--harness` | text |  | Resolve for this harness. |
@@ -2029,7 +2046,7 @@ defenseclaw sandbox pack validate ~/.defenseclaw/policies/sandbox/team-web/pack.
 {/* AUTOGEN-BEGIN: sandbox-flags pack validate */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
-| `--backend` | text |  | Sandbox backend: openshell (default: sandbox.backend, else openshell). |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 {/* AUTOGEN-END: sandbox-flags */}
 
 ## Secrets

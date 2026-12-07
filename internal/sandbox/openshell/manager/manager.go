@@ -45,7 +45,9 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/destinations"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/feed"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/triage"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
@@ -115,10 +117,16 @@ type Options struct {
 	// Managed daemons use its confirmed registration's floor. A nil result
 	// fails closed instead of applying another sandbox's floor.
 	ConfigForSandbox func(name string) *config.Config
+	// ConstraintSourcesForSandbox is the confirmed gateway provenance of
+	// the managed sandbox floor. Nil on an ordinary per-user gateway.
+	ConstraintSourcesForSandbox func(name string) map[string]string
 	// Connect opens the OpenShell gateway connection. Required.
 	Connect Connector
 	// Bindings is the ingress binding store. Required.
 	Bindings Bindings
+	// Feed is the daemon-owned activity feed shared with other backends.
+	// When nil, this manager owns a private feed and closes it on Run exit.
+	Feed *feed.Feed
 	// Images selects overlay images. Required for Create.
 	Images Images
 	// Workspace defaults to DefaultWorkspace.
@@ -261,11 +269,16 @@ type Manager struct {
 	ws        Workspace
 	tel       *telemetryGuard
 	records   recordStore
-	now       func() time.Time
-	logf      func(string, ...any)
-	host      HostUser
+	// failedRecordNames and recordsUnavailable are guarded with boxes by mu:
+	// a repaired record moves into boxes before its failed name is cleared.
+	failedRecordNames  map[string]bool
+	recordsUnavailable bool
+	now                func() time.Time
+	logf               func(string, ...any)
+	host               HostUser
 
-	feed *Feed
+	feed    *feed.Feed
+	ownFeed bool
 	// egressFeed paces each sandbox's egress events onto the shared feed
 	// (publishEgress).
 	egressFeed *rateGate
@@ -330,7 +343,7 @@ type Manager struct {
 	refreshMu sync.Mutex
 
 	mu    sync.Mutex
-	boxes map[string]*box
+	boxes map[string]*liveSandbox
 	// undone are the names of creates this daemon rolled back (a Ctrl-C, a
 	// failure), with when: the OpenShell sandbox of such a create may outlive
 	// its rollback (a MicroVM still provisioning), and is this daemon's own
@@ -352,7 +365,7 @@ type Manager struct {
 	// destMu guards dests, each sandbox's destinations (destinations.go).
 	// It is never taken with mu held, nor mu with it.
 	destMu sync.Mutex
-	dests  map[string]*destTable
+	dests  map[string]*destinations.Table
 	// catalog classifies destinations (destinationCatalog); procs gives
 	// their lineage: the manager's own process tree (Lineage), which knows
 	// a sandbox's processes only while its process tree is on.
@@ -436,6 +449,10 @@ func New(opts Options) (*Manager, error) {
 	}
 	unblocks, _ := egress.NewMemoryUnblocks()
 	approved, _ := egress.NewMemoryUnblocks()
+	activityFeed := opts.Feed
+	if activityFeed == nil {
+		activityFeed = feed.New(feed.DefaultSize, opts.Now)
+	}
 	m := &Manager{
 		opts:       opts,
 		ws:         opts.Workspace,
@@ -444,18 +461,19 @@ func New(opts Options) (*Manager, error) {
 		now:        opts.Now,
 		logf:       opts.Logf,
 		host:       host,
-		feed:       NewFeed(DefaultFeedSize, opts.Now),
+		feed:       activityFeed,
+		ownFeed:    opts.Feed == nil,
 		egressFeed: newRateGate(feedBurst, feedRate),
 		creds:      egress.NewCredentialStore(),
 		unblocks:   unblocks,
 		approved:   approved,
 		refusals:   newRefusalMemory(),
 		toolCalls:  newHookTamperTracker(),
-		boxes:      map[string]*box{},
+		boxes:      map[string]*liveSandbox{},
 		undone:     map[string]time.Time{},
 		approvals:  map[string]*approval{},
 		startedAt:  opts.Now(),
-		dests:      map[string]*destTable{},
+		dests:      map[string]*destinations.Table{},
 		procGate:   newRateGate(activityBurst, activityRate),
 	}
 	m.procs = m
@@ -511,7 +529,7 @@ func resolveHostUser(h *HostUser) (HostUser, error) {
 }
 
 // Feed returns the activity feed.
-func (m *Manager) Feed() *Feed { return m.feed }
+func (m *Manager) Feed() *feed.Feed { return m.feed }
 
 // EgressAuthenticator is the proxy credential store the egress proxy
 // authenticates sandboxes with.
@@ -558,7 +576,9 @@ func (m *Manager) Run(ctx context.Context) error {
 	defer func() {
 		m.stopWatchers()
 		m.closeGateway()
-		m.feed.closeSubscribers()
+		if m.ownFeed {
+			m.feed.Close()
+		}
 		m.runMu.Lock()
 		m.runCtx = nil
 		m.runMu.Unlock()

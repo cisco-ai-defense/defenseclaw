@@ -36,7 +36,8 @@ func TestDiscoverUnixAgentVersionReportsAnInstalledAgentWithoutAVersion(t *testi
 		}
 	}
 	version, reason := DiscoverUnixAgentVersion(context.Background(), home, "opencode", true)
-	if version != "" || !UnixAgentInstalledWithoutVersion(reason) || !strings.HasSuffix(reason, filepath.Join(bin, "opencode")) {
+	if version != "" || !UnixAgentInstalledWithoutVersion(reason) ||
+		!strings.HasSuffix(reason, filepath.Join(bin, "opencode")+" (version probe: version command failed after retries)") {
 		t.Fatalf("opencode = %q (%s), want an installed-without-version reason naming the binary", version, reason)
 	}
 	// "agent" is Cursor's generic alias; alone it is no evidence of Cursor.

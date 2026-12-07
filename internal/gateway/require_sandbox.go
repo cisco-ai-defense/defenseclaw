@@ -18,16 +18,25 @@ package gateway
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/daemon"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxreg"
 )
 
 // The require-sandbox gate (plan §6.1, spec §2.11).
@@ -82,14 +91,155 @@ const (
 // host run: the caller's floor lists the connector in required_for.
 const requireSandboxReasonRequired = "required_for"
 
+var sandboxSlotAccountCache struct {
+	sync.Mutex
+	uid  int
+	name string
+	at   time.Time
+}
+
+var sandboxSlotDial = func(port int) error {
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 200*time.Millisecond)
+	if err == nil {
+		_ = conn.Close()
+	}
+	return err
+}
+
+var sandboxSlotFindPortHolder = daemon.FindPortHolder
+
+// A process name can be truncated by /proc/comm. Unknown names are kept
+// busy so a failed process inspection cannot turn a held slot into an allow.
+func managedSandboxSlotHolder(holder daemon.PortHolder) bool {
+	name := strings.ToLower(strings.TrimSpace(holder.Command))
+	return name == "" || (len(name) >= len("openshell-gate") && strings.HasPrefix("openshell-gateway", name))
+}
+
+// sandboxSlotHolder answers who holds the managed OpenShell gateway listener.
+// A positive UID cannot be cached across hooks: the listener can move to the
+// caller while the previous holder's registration remains active. Recheck the
+// live listener before any required_for decision names another account.
+var sandboxSlotHolder = func(port int) (int, bool) {
+	// Most hooks see no listener. A refused loopback connection avoids lsof
+	// on macOS and the /proc descriptor walk on Linux; other dial errors
+	// still go through the authoritative holder lookup.
+	dialErr := sandboxSlotDial(port)
+	if errors.Is(dialErr, syscall.ECONNREFUSED) {
+		return 0, false
+	}
+	holder, err := sandboxSlotFindPortHolder("127.0.0.1", port)
+	held := err == nil && holder.UID >= 0 && managedSandboxSlotHolder(holder)
+	if err != nil && dialErr == nil {
+		// A restricted process table can hide the other account's UID
+		// even though the listener accepted our connection.
+		holder.UID, held = -1, true
+	}
+	return holder.UID, held
+}
+
+// The managed gateway's registration store is a trusted host-side signal
+// for a sandbox owned by this UID. A port UID alone is not one: ProtectProc
+// hides other processes' command lines from the managed gateway on Linux.
+var sandboxSlotRegistered = func(a *APIServer, uid int) (bool, error) {
+	if uid <= 0 {
+		return false, nil // root cannot register a managed sandbox
+	}
+	auth, err := a.sandboxAuth()
+	if err != nil {
+		return false, err
+	}
+	regs, err := auth.store.List(uid)
+	if err != nil {
+		return false, err
+	}
+	now := time.Now()
+	for _, reg := range regs {
+		if sandboxSlotRegistrationActive(reg, now) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func sandboxSlotRegistrationActive(reg sandboxreg.Registration, now time.Time) bool {
+	state := sandboxreg.EffectiveState(reg, now)
+	return state == sandboxreg.StateLive || state == sandboxreg.StatePending
+}
+
+// A restricted process table can hide the UID of a reachable listener.
+// The trusted registration store identifies a holder only when exactly one
+// other account has an effective live or pending managed sandbox and the
+// caller has none. A caller's registration makes an unseen listener
+// ambiguous: an old registration from another account cannot name its owner.
+var sandboxSlotRegisteredOther = func(a *APIServer, ownUID int) (int, bool, error) {
+	auth, err := a.sandboxAuth()
+	if err != nil {
+		return 0, false, err
+	}
+	now := time.Now()
+	// Registration writes can change attribution between two hooks. A cached
+	// positive holder could name another account after the caller registers.
+	regs, err := auth.store.ListAll()
+	if err != nil {
+		return 0, false, err
+	}
+	holder := 0
+	for _, reg := range regs {
+		if reg.UID <= 0 {
+			continue
+		}
+		// A stopped (or otherwise inactive) caller registration can still
+		// belong to the hidden listener. Do not attribute it to someone else.
+		if reg.UID == ownUID {
+			holder = 0
+			break
+		}
+		if !sandboxSlotRegistrationActive(reg, now) {
+			continue
+		}
+		if holder != 0 && holder != reg.UID {
+			holder = 0
+			break
+		}
+		holder = reg.UID
+	}
+	return holder, holder != 0, nil
+}
+
+func sandboxSlotAccountName(uid int) string {
+	now := time.Now()
+	sandboxSlotAccountCache.Lock()
+	if sandboxSlotAccountCache.uid == uid && now.Sub(sandboxSlotAccountCache.at) < 5*time.Second {
+		name := sandboxSlotAccountCache.name
+		sandboxSlotAccountCache.Unlock()
+		return name
+	}
+	sandboxSlotAccountCache.Unlock()
+	name, err := sandboxAccountNow(uid)
+	if err != nil || name == "" {
+		name = fmt.Sprintf("uid %d", uid)
+	}
+	name = sanitizeLLMEventUser(name)
+	sandboxSlotAccountCache.Lock()
+	sandboxSlotAccountCache.uid, sandboxSlotAccountCache.name, sandboxSlotAccountCache.at = uid, name, time.Now()
+	sandboxSlotAccountCache.Unlock()
+	return name
+}
+
 // requireSandboxOutcome is the gate's decision for one hook. Outcome ""
 // means the gate does not apply.
 type requireSandboxOutcome struct {
 	Outcome string
+	// Notice is true only on the first alert for this caller's session.
+	Notice bool
 	// Message is the refusal text the agent shows (refusing outcomes).
 	Message string
 	// Why is the reason no sandbox can run (unavailable outcomes).
 	Why string
+	// HolderAccount and Recovery are the verified slot owner and advice
+	// recorded on the administrator's unavailable/alert row.
+	HolderAccount string
+	Recovery      string
 	// Code is the registered reason code of Why, or required_for for a
 	// refused host run, for the sandbox telemetry.
 	Code string
@@ -98,6 +248,63 @@ type requireSandboxOutcome struct {
 	// Profile is the caller's guardrail profile match the floor came from
 	// (refused and unavailable outcomes), for the telemetry record.
 	Profile profileDecision
+}
+
+type requireSandboxAlertSessions struct {
+	sync.Mutex
+	seen      map[[sha256.Size]byte]time.Time
+	lastSweep time.Time
+}
+
+func requireSandboxAlertKey(parts ...string) [sha256.Size]byte {
+	h := sha256.New()
+	var length [8]byte
+	for _, part := range parts {
+		binary.LittleEndian.PutUint64(length[:], uint64(len(part)))
+		_, _ = h.Write(length[:])
+		_, _ = h.Write([]byte(part))
+	}
+	var key [sha256.Size]byte
+	copy(key[:], h.Sum(nil))
+	return key
+}
+
+// first separately decides the user notice and administrator record. The
+// notice appears once per verified caller, connector and session; a changed
+// reason or holder creates a new administrator record in that session. Some
+// hooks have no session id, so their fallback is a day-scoped session.
+// Old entries are swept on a later alert, at most once per minute.
+func (s *requireSandboxAlertSessions) first(caller, connector, session, reason, holder string) (notice, record bool) {
+	now := time.Now().UTC()
+	if session == "" {
+		session = "day:" + now.Format("2006-01-02")
+	}
+	noticeKey := requireSandboxAlertKey("notice", caller, connector, session)
+	recordKey := requireSandboxAlertKey("record", caller, connector, session, reason, holder)
+	s.Lock()
+	defer s.Unlock()
+	if s.seen == nil {
+		s.seen = make(map[[sha256.Size]byte]time.Time)
+	}
+	// Retain every live key: clearing a full map could repeat an alert for
+	// the same session. A fixed-size digest bounds the cost of each key,
+	// and the sweep bounds retention to the 24-hour notice window.
+	if now.Sub(s.lastSweep) >= time.Minute {
+		for k, seen := range s.seen {
+			if now.Sub(seen) > 24*time.Hour {
+				delete(s.seen, k)
+			}
+		}
+		s.lastSweep = now
+	}
+	first := func(key [sha256.Size]byte) bool {
+		if seen, ok := s.seen[key]; ok && now.Sub(seen) <= 24*time.Hour {
+			return false
+		}
+		s.seen[key] = now
+		return true
+	}
+	return first(noticeKey), first(recordKey)
 }
 
 // refuses reports whether the outcome refuses the host run.
@@ -158,6 +365,8 @@ type requireSandboxRecord struct {
 	Unavailable, Allowed bool
 	Connector            string
 	Reason, Rule         string
+	HolderAccount        string
+	Recovery             string
 	UserID, UserName     string
 	Profile              string
 	ProfileDigest        string
@@ -412,14 +621,64 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 		}
 		return message
 	}
-	// runtimes: [substrate] (E26): the agent runs in an Agent Substrate
-	// actor, which the launcher starts; whether OpenShell could run here
+	if floor.NoManagedRuntime() {
+		return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
+			Message: word(sandboxapi.HostRunNoManagedRuntime(connectorName, surface,
+				runtimeFloorProfile(cfg, profile, floor, requireSandboxFloor), floor.RequestAccess))}
+	}
+	// With no OpenShell but Substrate allowed, the agent runs in an Agent
+	// Substrate actor started by the launcher. Whether OpenShell could run here
 	// does not matter, so the refusal points to `defenseclaw substrate run`.
 	if floor.SubstrateOnly() {
 		return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
-			Message: word(sandboxapi.HostRunRefusedSubstrate(connectorName, surface, profile, floor.RequestAccess))}
+			Message: word(sandboxapi.HostRunRefusedSubstrate(connectorName, surface,
+				runtimeFloorProfile(cfg, profile, floor, requireSandboxFloor), floor.RequestAccess))}
 	}
 	uid, known := requestPeerUID(ctx)
+	if known && uid > 0 {
+		port := cfg.Enterprise.Sandbox.OpenShell.GatewayPort
+		if port == 0 {
+			port = config.DefaultEnterpriseOpenShellGatewayPort
+		}
+		holder, held := sandboxSlotHolder(port)
+		if held && holder != uid {
+			// An unattributed listener may be this account's idle gateway.
+			// Without a trusted registration for another holder, the alert
+			// floor must not turn required_for into an unsandboxed host run.
+			unattributed := func() requireSandboxOutcome {
+				advice := "The sandbox gateway port has a listener whose account cannot be verified; stop your other DefenseClaw gateway or ask your administrator to check the listener.\n"
+				return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
+					Message: word(advice + sandboxapi.HostRunRefusedOn(connectorName, surface, requiredByProfile(cfg, profile, connectorName), cwd, floor.RequestAccess))}
+			}
+			hidden := holder < 0
+			var registered bool
+			var err error
+			if hidden {
+				holder, registered, err = sandboxSlotRegisteredOther(a, uid)
+			} else {
+				registered, err = sandboxSlotRegistered(a, holder)
+			}
+			if err != nil {
+				return unattributed()
+			}
+			if registered {
+				account := sandboxSlotAccountName(holder)
+				recovery := "Ask the account holding the slot to stop their sandboxes or use another host"
+				why := "account " + account + " holds this host's sandbox slot; ask " + account + " to stop their sandboxes or use another host"
+				if strings.TrimSpace(floor.WhenUnavailable) == config.OpenShellWhenUnavailableAlert {
+					return requireSandboxOutcome{Outcome: requireSandboxAlert, Why: why, Code: sandboxAccountBusyCode, Profile: decision,
+						HolderAccount: account, Recovery: recovery}
+				}
+				return requireSandboxOutcome{Outcome: requireSandboxUnavailable, Why: why, Code: sandboxAccountBusyCode, Profile: decision,
+					HolderAccount: account, Recovery: recovery,
+					Message: word(sandboxapi.HostRunUnavailable(connectorName, why, sandboxAccountBusyCode, floor.RequestAccess))}
+			}
+			// A hidden listener cannot be attributed to the caller from a
+			// registration alone. It may be an older or different process,
+			// so the required host run must stay refused in every floor.
+			return unattributed()
+		}
+	}
 	if avail := defaultSandboxAvailability.check(cfg, uid, known, floor); !avail.Available {
 		if strings.TrimSpace(floor.WhenUnavailable) == config.OpenShellWhenUnavailableAlert {
 			return requireSandboxOutcome{Outcome: requireSandboxAlert, Why: avail.Why, Code: avail.Code, Profile: decision}
@@ -428,7 +687,8 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 			Message: word(sandboxapi.HostRunUnavailable(connectorName, avail.Why, avail.Code, floor.RequestAccess))}
 	}
 	return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
-		Message: word(sandboxapi.HostRunRefusedOn(connectorName, surface, requiredByProfile(cfg, profile, connectorName), cwd, floor.RequestAccess))}
+		Message: word(sandboxapi.HostRunRefusedOn(connectorName, surface,
+			requiredByProfile(cfg, profile, connectorName), cwd, floor.RequestAccess))}
 }
 
 // requiredByProfile is profile when the profile's own sandbox section lists
@@ -444,6 +704,25 @@ func requiredByProfile(cfg *config.Config, profile, connectorName string) string
 		if p, ok := cfg.Guardrail.Profiles[strings.TrimSpace(name)]; ok && p.Sandbox != nil &&
 			connectorListed(p.Sandbox.RequiredFor, connectorName) {
 			return profile
+		}
+	}
+	return ""
+}
+
+// runtimeFloorProfile attributes a missing local runtime to the profile only
+// when it removed a local route the organization otherwise allows. The
+// connector's required_for rule is unrelated to this runtime refusal.
+func runtimeFloorProfile(cfg *config.Config, profile string, floor config.SandboxAdminConfig,
+	lookup func(*config.Config, string) (config.SandboxAdminConfig, string, error)) string {
+	if profile == "" {
+		return ""
+	}
+	org, _, err := lookup(cfg, "")
+	if err == nil {
+		for _, runtime := range []string{config.SandboxRuntimeOpenShell, config.SandboxRuntimeSubstrate} {
+			if org.AllowsRuntime(runtime) && !floor.AllowsRuntime(runtime) {
+				return profile
+			}
 		}
 	}
 	return ""
@@ -480,7 +759,13 @@ func (a *APIServer) requireSandboxHostRun(
 	}
 	outcome = a.requireSandboxDecision(ctx, connectorName, req.HookEventName, cwd, surface)
 	if !outcome.refuses() {
-		a.requireSandboxEmit(ctx, connectorName, outcome)
+		if outcome.Outcome == requireSandboxAlert {
+			// The final hook verdict can still block this call. Consume the
+			// session notice only after it is known to reach an allowed reply.
+			outcome.Notice = true
+		} else {
+			a.requireSandboxEmit(ctx, connectorName, outcome)
+		}
 		return outcome, agentHookResponse{}, false
 	}
 	action, wouldBlock := mapHookActionForProfile("block", "action", req.HookEventName, profile.Capabilities, profile, payload)
@@ -554,7 +839,8 @@ func (a *APIServer) requireSandboxFallbackConfig(ctx context.Context) (cfg *conf
 // managed sandbox telemetry (requireSandboxRecord); other outcomes have no
 // record of their own.
 func (a *APIServer) requireSandboxEmit(ctx context.Context, connectorName string, o requireSandboxOutcome) {
-	rec := requireSandboxRecord{Connector: config.NormalizeConnectorName(connectorName), Reason: o.Code}
+	rec := requireSandboxRecord{Connector: config.NormalizeConnectorName(connectorName), Reason: o.Code,
+		HolderAccount: o.HolderAccount, Recovery: o.Recovery}
 	rec.Rule = rec.Connector
 	switch o.Outcome {
 	case requireSandboxRefused:

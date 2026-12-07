@@ -6,6 +6,7 @@ package hookpaths
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -421,9 +422,15 @@ func readCopyDestinationPersists(path string) bool {
 			return true
 		}
 	}
+	privateTempParent := privateHomeTempHiddenParent(path)
 	for i, part := range parts {
 		if strings.HasPrefix(part, ".") {
-			return true
+			// The hook process's private home temp root is not a startup
+			// folder. Every other hidden ancestor keeps the conservative
+			// persistence reading, including one inside that temp root.
+			if i != 2 || part != privateTempParent {
+				return true
+			}
 		}
 		switch part {
 		case "library", "launchagents", "launchdaemons", "autostart", "systemd", "cron", "crontabs", "start menu", "startup",
@@ -436,6 +443,37 @@ func readCopyDestinationPersists(path string) bool {
 		}
 	}
 	return false
+}
+
+// privateHomeTempHiddenParent names the single hidden directory immediately
+// below a user home that contains this process's private TMPDIR. The path
+// must sit inside that root, which is a real owner-private directory rather
+// than a link. This exception does not apply to another hidden directory
+// along the destination path or to a different user's temp root.
+func privateHomeTempHiddenParent(target string) string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
+	temp := filepath.Clean(os.TempDir())
+	if !filepath.IsAbs(temp) || !strings.HasPrefix(filepath.Clean(target), temp+string(filepath.Separator)) {
+		return ""
+	}
+	resolved, err := pathEvalSymlinks(temp)
+	if err != nil || resolved != temp {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(filepath.ToSlash(temp), "/"), "/")
+	if len(parts) < 4 || parts[0] != "home" && parts[0] != "Users" || parts[1] == "" ||
+		!strings.HasPrefix(parts[2], ".b-") && !strings.HasPrefix(parts[2], ".tmp-") &&
+			!strings.HasPrefix(parts[2], ".temp-") {
+		return ""
+	}
+	parent := filepath.Join("/", parts[0], parts[1], parts[2])
+	info, err := pathLstat(parent)
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+		return ""
+	}
+	return strings.ToLower(parts[2])
 }
 
 // actionExecLiteralTruth reads only side-effect-free, fixed shell truth

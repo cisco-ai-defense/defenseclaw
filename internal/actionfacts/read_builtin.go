@@ -136,6 +136,9 @@ type ReadCall struct {
 	// Names are the variables the call sets: its name operands, REPLY when it
 	// has none, the array of -a or -A.
 	Names []string
+	// NameWords are the original name operands, including names the value
+	// model cannot parse. A valued option such as -p is never a name operand.
+	NameWords []*syntax.Word
 	// Reply marks a call without name operands: REPLY takes the record as it
 	// is, not split. Array marks -a or -A: Names[0] is the array.
 	Reply, Array bool
@@ -233,7 +236,34 @@ func ParseReadCall(call *syntax.CallExpr) (read ReadCall, ok bool) {
 		word, static := simpleStaticWord(call.Args[index], nil)
 		if !static {
 			unknown("word made at run time")
+			projection := projectPOSIXWord(call.Args[index])
+			prefix := projection.staticPrefix
+			firstValue := byte(0)
+			if strings.HasPrefix(prefix, "-") {
+				for i := 1; i < len(prefix); i++ {
+					if strings.ContainsRune("aAptdnNui", rune(prefix[i])) {
+						firstValue = prefix[i]
+						break
+					}
+				}
+			}
+			many := false
+			syntax.Walk(call.Args[index], func(node syntax.Node) bool {
+				if param, ok := node.(*syntax.ParamExp); ok &&
+					(param.Param != nil && param.Param.Value == "@" || unmodeledIndexLit(param.Index) == "@") {
+					many = true
+				}
+				return true
+			})
+			if options && firstValue != 0 && firstValue != 'a' && firstValue != 'A' &&
+				projection.Quote != QuoteNone && !many {
+				// An attached run-time value of -p, -t and the other
+				// valued options cannot be a target when it stays one word.
+				options = false
+				continue
+			}
 			options = false
+			read.NameWords = append(read.NameWords, call.Args[index])
 			continue
 		}
 		if options && word == "--" {
@@ -257,6 +287,9 @@ func ParseReadCall(call *syntax.CallExpr) (read ReadCall, ok bool) {
 					case index+1 < len(call.Args):
 						index++
 						value, valueStatic = simpleStaticWord(call.Args[index], nil)
+						if letter == 'a' || letter == 'A' {
+							read.NameWords = append(read.NameWords, call.Args[index])
+						}
 					default:
 						unknown("option -" + string(letter) + " without its value")
 						read.none = true
@@ -272,6 +305,7 @@ func ParseReadCall(call *syntax.CallExpr) (read ReadCall, ok bool) {
 			continue
 		}
 		options = false
+		read.NameWords = append(read.NameWords, call.Args[index])
 		if !simpleVariableName(word) {
 			unknown("name " + word)
 			continue

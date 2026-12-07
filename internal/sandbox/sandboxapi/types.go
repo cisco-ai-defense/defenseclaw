@@ -32,11 +32,14 @@ import (
 
 // REST paths, all on the daemon's main API port.
 const (
-	PathPrefix         = "/api/v1/sandbox/"
-	PathStatus         = "/api/v1/sandbox/status"
-	PathSandboxes      = "/api/v1/sandbox/sandboxes"
-	PathApprovals      = "/api/v1/sandbox/approvals"
-	PathActivity       = "/api/v1/sandbox/activity"
+	PathPrefix    = "/api/v1/sandbox/"
+	PathStatus    = "/api/v1/sandbox/status"
+	PathSandboxes = "/api/v1/sandbox/sandboxes"
+	PathApprovals = "/api/v1/sandbox/approvals"
+	PathActivity  = "/api/v1/sandbox/activity"
+	// PathSecret is the local-only Box secret-source callback. It accepts
+	// only a scoped helper bearer, never the main API token.
+	PathSecret         = "/api/v1/sandbox/secret"
 	PathEgressUnblock  = "/api/v1/sandbox/egress/unblock"
 	PathPolicyExplain  = "/api/v1/sandbox/policy/explain"
 	PathPolicyDecision = "/api/v1/sandbox/policy/decision"
@@ -49,6 +52,10 @@ const (
 	// the Status.
 	PathReady = "/api/v1/sandbox/ready"
 )
+
+// BoxHelperTokenPrefix marks a per-start capability that is valid only on
+// PathSecret. Other API and ingress routes refuse it.
+const BoxHelperTokenPrefix = "dcbx_"
 
 // ReadyRequest names the agent whose policy must allow a first run before
 // the managed daemon installs or starts the account's OpenShell. A request
@@ -197,10 +204,16 @@ func (c *PortConflict) Message() string {
 	case "sandbox_daemon":
 		return where + " is held by another account's sandbox daemon (one account at a time). Try again when that account has no sandbox running."
 	case "other_account":
+		if c.Name == "gateway" {
+			return where + " is held by another account's process. Ask that account to free the port. If it is a sandbox gateway, ask them to stop their sandboxes or use another host."
+		}
 		return where + " is held by another account's process. Free the port, or ask your administrator to set a different openshell." + c.Name + "_port."
 	case "own_process":
 		return where + " is held by another process of your account. Free the port, or ask your administrator to set a different openshell." + c.Name + "_port."
 	default:
+		if c.Name == "gateway" {
+			return where + " is held by another process. Ask your administrator to identify and free the port before starting a sandbox."
+		}
 		return where + " is held by another process. Free the port, or ask your administrator to set a different openshell." + c.Name + "_port."
 	}
 }
@@ -267,6 +280,7 @@ func (s *Status) Busy() int {
 // ManagedStatus is the managed part of Status: the caller's own sandbox
 // policy as the managed gateway resolved it, and the daemon's OpenShell.
 type ManagedStatus struct {
+	ConstraintSources map[string]string `json:"constraint_sources,omitempty"`
 	// Profile is the caller's matched guardrail profile ("" = the
 	// organization's floor alone) and Description its description.
 	Profile     string `json:"profile"`
@@ -1383,6 +1397,7 @@ type WorkspacePolicy struct {
 }
 
 type ManagedExplain struct {
+	ConstraintSources map[string]string `json:"constraint_sources,omitempty"`
 	// Profile is the caller's matched guardrail profile ("" = the
 	// organization's floor alone); Match is how it matched (agent, user,
 	// group, connector, default, default_unverified,
@@ -1408,7 +1423,7 @@ type ManagedExplain struct {
 	// WhenUnavailable is refuse or alert.
 	RequiredFor     []string `json:"required_for,omitempty"`
 	WhenUnavailable string   `json:"when_unavailable,omitempty"`
-	// Runtimes is the floor's runtimes, unset when it allows both:
+	// Runtimes is the floor's runtimes, unset when it allows every runtime:
 	// [substrate] runs the required agents on Agent Substrate
 	// (`defenseclaw substrate run`), never on this computer.
 	Runtimes []string `json:"runtimes,omitempty"`

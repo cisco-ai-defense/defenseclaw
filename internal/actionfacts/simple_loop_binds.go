@@ -637,7 +637,13 @@ type simpleScriptOrder struct {
 	file *syntax.File
 	// calls holds the calls with a command word, for the statement of the
 	// script that runs a function (runsAt).
-	calls []*syntax.CallExpr
+	calls       []*syntax.CallExpr
+	childShells []syntax.Node
+	indirect    map[string]bool
+	indirectRun bool
+	// Computed on first guard check so calls without guards pay no graph cost.
+	recursiveCallees map[*syntax.FuncDecl]bool
+	recursiveReady   bool
 	// dead holds the code the shell never runs for certain (simpleDeadSpans):
 	// a call there is no run of its function.
 	dead []simpleSpan
@@ -656,7 +662,7 @@ type simpleIFSStep struct {
 }
 
 func newSimpleScriptOrder(file *syntax.File, straight bool) *simpleScriptOrder {
-	order := &simpleScriptOrder{straight: straight}
+	order := &simpleScriptOrder{straight: straight, file: file}
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch node := node.(type) {
 		case *syntax.FuncDecl:
@@ -683,11 +689,33 @@ func newSimpleScriptOrder(file *syntax.File, straight bool) *simpleScriptOrder {
 			order.byName[decl.Name.Value] = append(order.byName[decl.Name.Value], decl)
 		}
 	}
-	if !straight && order.ifs {
-		order.file = file
-	}
+	runs := simpleIndirectFunctionRuns(file)
+	order.indirect, order.indirectRun = runs.functions, runs.uncertain
 	if straight {
-		order.dead = order.deadSpans(file)
+		order.childShells = simpleChildShellScopes(file)
+		// A dead branch may contain the eval that made a later guard look
+		// dynamic. Each pass can prove another such branch dead. The number
+		// of statements bounds the chain; if it does not converge, retain
+		// every call as potentially reachable.
+		statements := 0
+		syntax.Walk(file, func(node syntax.Node) bool {
+			if _, ok := node.(*syntax.Stmt); ok {
+				statements++
+			}
+			return true
+		})
+		converged := false
+		for pass := 0; pass <= statements; pass++ {
+			next := order.deadSpans(file)
+			if slices.Equal(order.dead, next) {
+				converged = true
+				break
+			}
+			order.dead = next
+		}
+		if !converged {
+			order.dead = nil
+		}
 		order.top = make(map[*syntax.FuncDecl]bool)
 		value, exact := ReadUnsetIFS, true
 		for _, stmt := range file.Stmts {
@@ -1063,6 +1091,9 @@ func simpleScriptIFSStep(node syntax.Node, function *syntax.FuncDecl, runsBefore
 // (simpleScriptIFSValues), so that the strict tiers, which read the script
 // in full, keep each reading the straight-line one has (rel-1-0-10:GAP-2460).
 func (order *simpleScriptOrder) fullIFS(node syntax.Node) (values []string, exact bool) {
+	if order.indirectRun {
+		return nil, false
+	}
 	if order.straight {
 		return order.straightIFS(node)
 	}
@@ -1078,7 +1109,7 @@ func (order *simpleScriptOrder) fullIFS(node syntax.Node) (values []string, exac
 // one is known. A script read in full (not the straight-line reading) knows
 // none.
 func (order *simpleScriptOrder) straightIFS(node syntax.Node) (values []string, exact bool) {
-	if !order.straight {
+	if !order.straight || order.indirectRun {
 		return nil, false
 	}
 	exact = true
@@ -1103,6 +1134,9 @@ func (order *simpleScriptOrder) straightIFS(node syntax.Node) (values []string, 
 // its runs does. Otherwise it spells it anywhere in the script. runs are the
 // runs to judge (runsVia); nil is every run of the call.
 func (order *simpleScriptOrder) ifsReachesAt(call syntax.Node, runs []int) bool {
+	if order.indirectRun {
+		return true
+	}
 	if !order.straight {
 		return order.ifs
 	}
@@ -1201,6 +1235,16 @@ func (order *simpleScriptOrder) runs(node syntax.Node, running []*syntax.FuncDec
 			}
 		}
 	}
+	if order.indirect[decl.Name.Value] {
+		// An indirect run may happen just after declaration or after every
+		// later statement. Keep literal calls as well: either point can
+		// change the state observed by this function.
+		for _, offset := range []int{int(decl.End().Offset()), int(order.file.End().Offset()) + 1} {
+			if !slices.Contains(at, offset) {
+				at = append(at, offset)
+			}
+		}
+	}
 	return at
 }
 
@@ -1210,12 +1254,311 @@ func (order *simpleScriptOrder) neverRuns(node syntax.Node) bool {
 	return slices.ContainsFunc(order.dead, func(dead simpleSpan) bool { return offset >= dead.from && offset < dead.to })
 }
 
+// simpleChildShellScopes marks scopes whose definitions cannot change the
+// parent shell's builtin and alias table.
+func simpleChildShellScopes(file *syntax.File) []syntax.Node {
+	var scopes []syntax.Node
+	syntax.Walk(file, func(node syntax.Node) bool {
+		switch typed := node.(type) {
+		case *syntax.CmdSubst:
+			if !typed.TempFile && !typed.ReplyVar {
+				scopes = append(scopes, node)
+			}
+		case *syntax.ProcSubst, *syntax.Subshell:
+			scopes = append(scopes, node)
+		case *syntax.Stmt:
+			if typed.Background || typed.Coprocess {
+				scopes = append(scopes, node)
+			}
+		case *syntax.BinaryCmd:
+			if typed.Op == syntax.Pipe || typed.Op == syntax.PipeAll {
+				scopes = append(scopes, typed.X)
+			}
+		}
+		return true
+	})
+	return scopes
+}
+
+func simpleChildShellScope(scopes []syntax.Node, offset int) syntax.Node {
+	var inner syntax.Node
+	for _, scope := range scopes {
+		if offset >= int(scope.Pos().Offset()) && offset < int(scope.End().Offset()) &&
+			(inner == nil || scope.End().Offset()-scope.Pos().Offset() < inner.End().Offset()-inner.Pos().Offset()) {
+			inner = scope
+		}
+	}
+	return inner
+}
+
+// simpleGuardCallRebindsName admits only commands that can redefine the
+// literal builtin used by a guard. An alias or enable of another name does
+// not affect this guard. Eval and sourced script text remain unknown.
+func simpleGuardStaticProgramWord(word *syntax.Word, vars map[string]string) (string, bool) {
+	if word == nil {
+		return "", false
+	}
+	if len(word.Parts) == 1 {
+		if _, literal := word.Parts[0].(*syntax.Lit); literal {
+			return simpleStaticWord(word, vars)
+		}
+	}
+	// The general resolver accepts a default expansion when its name is
+	// absent from the known map. Here absence means unknown, not unset: an
+	// earlier conditional may have assigned the name.
+	known := true
+	syntax.Walk(word, func(node syntax.Node) bool {
+		if part, ok := node.(*syntax.ParamExp); ok {
+			if part.Param == nil {
+				known = false
+			} else if _, held := vars[part.Param.Value]; !held {
+				known = false
+			}
+		}
+		return true
+	})
+	if !known {
+		return "", false
+	}
+	return simpleStaticWord(word, vars)
+}
+
+func simpleGuardCallRebindsName(call *syntax.CallExpr, name string) bool {
+	return simpleGuardWordsRebindName(call.Args, name)
+}
+
+func simpleGuardWordsRebindName(args []*syntax.Word, name string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	program, params, static := simpleShellProgramArgs(args, nil)
+	if !static {
+		return true
+	}
+	switch program {
+	case "eval", "source", ".":
+		return true
+	case "emulate":
+		for i, arg := range params {
+			option, known := simpleStaticWord(arg, nil)
+			if !known {
+				return true
+			}
+			if option == "-c" {
+				if i+1 >= len(params) {
+					return true
+				}
+				body, static := simpleStaticWord(params[i+1], nil)
+				return !static || simpleGuardScriptRebindsName(body, name)
+			}
+		}
+		return true
+	case "trap":
+		action := 0
+		if len(params) > action {
+			option, known := simpleStaticWord(params[action], nil)
+			if !known {
+				return true
+			}
+			switch option {
+			case "--":
+				action++
+			case "-l", "-p":
+				return false
+			}
+		}
+		if len(params) > action {
+			body, known := simpleStaticWord(params[action], nil)
+			return !known || simpleGuardScriptRebindsName(body, name)
+		}
+	case "mapfile", "readarray":
+		for i, arg := range params {
+			option, known := simpleStaticWord(arg, nil)
+			if !known {
+				return true
+			}
+			if option == "-C" {
+				if i+1 >= len(params) {
+					return true
+				}
+				callback, static := simpleStaticWord(params[i+1], nil)
+				return !static || simpleGuardScriptRebindsName(callback, name)
+			}
+			if strings.HasPrefix(option, "-") && strings.Contains(option, "C") {
+				return true
+			}
+		}
+	case "alias", "enable":
+		for _, arg := range params {
+			word, known := simpleStaticWord(arg, nil)
+			if !known {
+				return true
+			}
+			if strings.HasPrefix(word, "-") {
+				continue
+			}
+			key, _, definition := strings.Cut(word, "=")
+			if key == name && (program == "enable" || definition) {
+				return true
+			}
+		}
+	default:
+		// A text runner whose body this scanner does not read may define
+		// the guarded name. Keep the known static trap/alias text proof.
+		return simpleIndirectRunCommand(program)
+	}
+	return false
+}
+
+func simpleGuardScriptRebindsName(text, name string) bool {
+	file, ok := shellparse.Parse(text)
+	if !ok {
+		return true
+	}
+	rebinds := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if rebinds {
+			return false
+		}
+		switch typed := node.(type) {
+		case *syntax.FuncDecl:
+			rebinds = typed.Name != nil && typed.Name.Value == name
+		case *syntax.Assign:
+			rebinds = simpleGuardTableAssignRebinds(typed, name)
+		case *syntax.CallExpr:
+			rebinds = simpleGuardCallRebindsName(typed, name)
+		}
+		return true
+	})
+	return rebinds
+}
+
+func simpleGuardTableAssignRebinds(assign *syntax.Assign, name string) bool {
+	if assign == nil || assign.Name == nil || assign.Index == nil ||
+		assign.Name.Value != "aliases" && assign.Name.Value != "functions" {
+		return false
+	}
+	index := unmodeledIndexLit(assign.Index)
+	return index == "" || index == name
+}
+
+// guardReboundBefore checks the reachable statements that can change this
+// guard in the shell where it runs, including called function bodies.
+func (order *simpleScriptOrder) guardReboundBefore(file *syntax.File, name string, guard syntax.Node) bool {
+	scopes := order.childShells
+	guardRuns := order.runs(guard, nil)
+	if enclosing := order.enclosing(guard); enclosing != nil && order.reachableFromCycle(enclosing) {
+		// A cycle can revisit the guard in one of its callees after a later
+		// binding. Literal call offsets order only entry one.
+		return true
+	}
+	affects := func(effect syntax.Node, at int) bool {
+		for _, guardAt := range guardRuns {
+			scope := simpleChildShellScope(scopes, at)
+			guardScope := simpleChildShellScope(scopes, guardAt)
+			if scope != nil && scope != guardScope && (guardScope == nil || !simpleWithin(scope, guard)) {
+				continue
+			}
+			for _, loop := range order.loops {
+				if at >= int(loop.Pos().Offset()) && at < int(loop.End().Offset()) &&
+					guardAt >= int(loop.Pos().Offset()) && guardAt < int(loop.End().Offset()) {
+					return true
+				}
+			}
+			if at < guardAt || at == guardAt && effect.Pos().Offset() < guard.Pos().Offset() {
+				return true
+			}
+		}
+		return false
+	}
+	for _, decl := range order.byName[name] {
+		if order.neverRuns(decl) {
+			continue
+		}
+		// A definition later in a repeated loop body can be in force at
+		// the guard on the next iteration. Lexical offsets do not order
+		// those two executions.
+		for _, loop := range order.loops {
+			if simpleWithin(loop, decl) && simpleWithin(loop, guard) {
+				return true
+			}
+		}
+		var runs []int
+		var outer *syntax.FuncDecl
+		for _, candidate := range order.funcs {
+			if candidate != decl && simpleWithin(candidate, decl) &&
+				(outer == nil || simpleWithin(outer, candidate)) {
+				outer = candidate
+			}
+		}
+		if outer == nil {
+			runs = []int{int(decl.Pos().Offset())}
+		} else if outer.Name != nil {
+			if order.indirect[outer.Name.Value] {
+				runs = append(runs, int(outer.End().Offset()), int(order.file.End().Offset())+1)
+			}
+			for _, call := range order.calls {
+				if program, known := simpleStaticWord(call.Args[0], nil); known && program == outer.Name.Value && !order.neverRuns(call) {
+					runs = append(runs, order.runs(call, nil)...)
+				}
+			}
+		}
+		lexical := simpleChildShellScope(scopes, int(decl.Pos().Offset()))
+		for _, at := range runs {
+			if lexical != nil && (at < int(lexical.Pos().Offset()) || at >= int(lexical.End().Offset())) {
+				continue
+			}
+			if affects(decl, at) {
+				return true
+			}
+		}
+	}
+	for _, call := range order.calls {
+		if !simpleGuardCallRebindsName(call, name) || order.neverRuns(call) {
+			continue
+		}
+		lexical := simpleChildShellScope(scopes, int(call.Pos().Offset()))
+		for _, at := range order.runs(call, nil) {
+			if lexical != nil && (at < int(lexical.Pos().Offset()) || at >= int(lexical.End().Offset())) {
+				continue
+			}
+			if affects(call, at) {
+				return true
+			}
+		}
+	}
+	// In zsh, these special arrays replace aliases and function bodies.
+	// Treat an uncertain index as a possible spelling of the guard name.
+	tableRebind := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if tableRebind {
+			return false
+		}
+		assign, ok := node.(*syntax.Assign)
+		if !ok || !simpleGuardTableAssignRebinds(assign, name) || order.neverRuns(assign) {
+			return true
+		}
+		lexical := simpleChildShellScope(scopes, int(assign.Pos().Offset()))
+		for _, at := range order.runs(assign, nil) {
+			if lexical != nil && (at < int(lexical.Pos().Offset()) || at >= int(lexical.End().Offset())) {
+				continue
+			}
+			if affects(assign, at) {
+				tableRebind = true
+				break
+			}
+		}
+		return true
+	})
+	return tableRebind
+}
+
 // deadSpans returns where file holds code the shell never runs, for what the
 // straight-line reading proves with the true and false builtins: the branch
 // an if does not take, the right side of && after a command that fails and of
 // || after one that succeeds, and the body of a loop whose condition never
-// holds. A function of the name of such a builtin, wherever it is declared,
-// ends the proof.
+// holds. A reachable earlier definition or command that can rebind the
+// exact builtin name ends that proof in the shell where it runs.
 func (order *simpleScriptOrder) deadSpans(file *syntax.File) []simpleSpan {
 	var spans []simpleSpan
 	var status func(stmt *syntax.Stmt) int
@@ -1234,7 +1577,7 @@ func (order *simpleScriptOrder) deadSpans(file *syntax.File) []simpleSpan {
 			return result
 		}
 		program, result := simpleLiteralStatus(stmt)
-		if result >= 0 && len(order.byName[program]) != 0 {
+		if result >= 0 && order.guardReboundBefore(file, program, stmt) {
 			return -1
 		}
 		return result
@@ -1297,6 +1640,9 @@ func (order *simpleScriptOrder) shadows(name string, call syntax.Node) bool {
 
 // shadowsAt is shadows for the runs given (runsVia); nil is every run.
 func (order *simpleScriptOrder) shadowsAt(name string, call syntax.Node, runs []int) bool {
+	if order.indirectRun {
+		return true
+	}
 	for _, decl := range order.byName[name] {
 		if order.straight {
 			if order.top[decl] {
@@ -1328,6 +1674,26 @@ func (order *simpleScriptOrder) callShadowedAt(name string, call *syntax.CallExp
 		}
 	}
 	return order.shadowsAt(name, call, runs)
+}
+
+// reachableFromCycle reports whether a function can run again through a
+// literal call cycle. The closure is shared by every guard in this script.
+func (order *simpleScriptOrder) reachableFromCycle(target *syntax.FuncDecl) bool {
+	if !order.recursiveReady {
+		order.recursiveReady = true
+		order.recursiveCallees = map[*syntax.FuncDecl]bool{}
+		for _, root := range order.funcs {
+			called := order.calledFrom(root.Body, nil)
+			if !slices.Contains(called, root) {
+				continue
+			}
+			order.recursiveCallees[root] = true
+			for _, callee := range called {
+				order.recursiveCallees[callee] = true
+			}
+		}
+	}
+	return order.recursiveCallees[target]
 }
 
 // calledFrom returns the declared functions that the code of root can call,

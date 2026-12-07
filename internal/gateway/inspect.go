@@ -33,6 +33,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/audit"
@@ -138,6 +139,10 @@ type ToolInspectRequest struct {
 	// the legacy public inspect API; native adapters opt in after establishing a
 	// prompt or tool-result boundary.
 	contentScope ruleContentScope
+	// assistantDisplay is set only by the Claude Code MessageDisplay adapter.
+	// A generic response inspection has no proof that the bytes are the
+	// assistant's own display text rather than an actionable instruction.
+	assistantDisplay bool
 	// callerCWD is the agent's working folder from a connector adapter's
 	// typed hook payload (never from the public inspect wire). It picks the
 	// project of an enrolled account's MCP server (mcpAccountRuntimeBlock).
@@ -183,8 +188,8 @@ type ToolInspectRequest struct {
 //   - RawAction preserves what the rule scanner would have decided
 //     before the mode downgrade, so audit, OTel, and dashboards can
 //     still see the latent verdict.
-//   - WouldBlock=true means rawAction was "block" but mode≠"action"
-//     suppressed the kill switch. Operators reading the response can
+//   - WouldBlock=true means a block was suppressed by observe mode or by
+//     an observing member of a profile meet. Operators reading the response can
 //     surface "we would have blocked this" without actually killing
 //     the agent's request.
 //
@@ -192,16 +197,19 @@ type ToolInspectRequest struct {
 // and claude-code hook responses use so a future generic inspect
 // hook script can read .raw_action / .would_block uniformly.
 type ToolInspectVerdict struct {
-	Action            string        `json:"action"`
-	RawAction         string        `json:"raw_action,omitempty"`
-	Severity          string        `json:"severity"`
-	Confidence        float64       `json:"confidence"`
-	Reason            string        `json:"reason"`
-	Findings          []string      `json:"findings"`
-	DetailedFindings  []RuleFinding `json:"detailed_findings,omitempty"`
-	Mode              string        `json:"mode"`
-	WouldBlock        bool          `json:"would_block,omitempty"`
-	ApprovalTimeoutMS int           `json:"approval_timeout_ms,omitempty"`
+	Action    string `json:"action"`
+	RawAction string `json:"raw_action,omitempty"`
+	// profileMeetRawAction is the one pre-downgrade action hooks must keep
+	// after the observing-member meet. RawAction can be stale after later lanes.
+	profileMeetRawAction string
+	Severity             string        `json:"severity"`
+	Confidence           float64       `json:"confidence"`
+	Reason               string        `json:"reason"`
+	Findings             []string      `json:"findings"`
+	DetailedFindings     []RuleFinding `json:"detailed_findings,omitempty"`
+	Mode                 string        `json:"mode"`
+	WouldBlock           bool          `json:"would_block,omitempty"`
+	ApprovalTimeoutMS    int           `json:"approval_timeout_ms,omitempty"`
 	// RedactionEnabled carries the cloud-controlled per-inspection
 	// redaction directive from the AID lane through the hook-side
 	// merge so the evaluate* callers can stamp it onto the request
@@ -324,7 +332,12 @@ func (v *ToolInspectVerdict) applyMode(mode string) {
 		mode = "observe"
 	}
 	v.Mode = mode
-	v.RawAction = v.Action
+	// RawAction may have been stamped before a later cascade decision.
+	// Only the observing-member exception survives to the final mode map.
+	v.RawAction = strongerGuardrailAction(v.Action, v.profileMeetRawAction)
+	if v.RawAction == guardrailActionBlock && v.Action != guardrailActionBlock {
+		v.WouldBlock = true
+	}
 	if mode == "action" {
 		return
 	}
@@ -1224,6 +1237,9 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 		action.aliasPending.scheduledRequest.aliasPending = nil
 		action.aliasPending.scheduleReady = true
 	}
+	if action.accountLookup == nil {
+		action.accountLookup = &accountLookupMemo{}
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			logEvaluatorFault("tool call readings connector="+action.Connector, recovered)
@@ -1289,20 +1305,65 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 		// GAP-0623).
 		findings = withOverLimitTwinFindings(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient))
 	}
-	if twin, ok := wrapperExactTwinRequest(action); ok {
-		// A program run through a chain of static prefix wrappers that hands
-		// it its argv unchanged (taskset 1 sudo env LD_PRELOAD=x curl URL,
-		// chrt -i 0 pkill -f defenseclaw) keeps the cell its plain call gets
-		// for the rules that judge the program by its own words
-		// (wrappedProgramRules; GAP-1461, GAP-1494; DET111 ruling
-		// 2026-11-24T21:35Z). The plain call is judged by every reading,
-		// after every reading of the wrapped call, and it only raises the
-		// call (withRaiseOnlyTwinFindings; DET111 ruling 2026-11-25T01:30Z).
-		// A wrapper read only with words that may expand, a shell STRING, a
-		// moved folder and the writer sink grammar keep the call readings.
-		findings = withRaiseOnlyTwinFindings(findings, slices.DeleteFunc(trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), func(f RuleFinding) bool {
-			return !wrappedProgramRule(f.RuleID)
-		}))
+	twin, raiseOnlyWrapper, unmodeledRunner := wrapperRaiseOnlyTwinRequest(action)
+	exactWrapper := false
+	if !raiseOnlyWrapper && !unmodeledRunner {
+		twin, exactWrapper = wrapperExactTwinRequest(action)
+	}
+	if unmodeledRunner {
+		findings = withTrustedActionLimitFinding(findings, action.EnforcementCapable)
+	}
+	if exactWrapper || raiseOnlyWrapper {
+		plain := trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient)
+		if raiseOnlyWrapper {
+			// Relative child paths and links need the same local path reading
+			// that a direct child call receives.
+			plain = trustedToolCallFindings(ctx, twin, mcpServer, secureClient)
+		}
+		if exactWrapper && (action.Connector == "claudecode" || action.Connector == "codex") &&
+			otherHomeTildeReleaseParity(action, actionfacts.Analyze(action.Input)) {
+			// The child is only another reading of this wrapper. Do not let
+			// its hypothetical /home/name/../ path promote an unresolved
+			// prefix that the release wrapper reader allowed. A resolved
+			// account or positive client target disqualifies this case.
+			kept := plain[:0]
+			for _, finding := range plain {
+				if finding.RuleID != "persistence.ssh_authorized_keys_command" && finding.RuleID != "PATH-SSH-DIR" {
+					kept = append(kept, finding)
+				}
+			}
+			plain = kept
+		}
+		if exactWrapper && exactWrapperRunsSudoCurl(action.Input) {
+			for index := range plain {
+				if canonicalTrustedRuleID(plain[index].RuleID) == "SEC-AWS-KEY" {
+					plain[index].Proof = plain[index].Proof.Advise()
+				}
+			}
+		}
+		findings = withRaiseOnlyExactWrapperFindings(findings, plain, action.PolicyTier)
+		if raiseOnlyWrapper {
+			if childDirTwin, ok := wrapperUnknownParentPWDChildDirRequest(action); ok {
+				findings = withRaiseOnlyExactWrapperFindings(findings, trustedToolCallFindings(ctx, childDirTwin, mcpServer, secureClient), action.PolicyTier)
+			}
+		}
+		if exactWrapper && action.windowsShellDialect && action.Input.DialectHint == "" && twin.Input.DialectHint != "" {
+			catalogTwin := twin
+			catalogTwin.Input.DialectHint = ""
+			if slices.ContainsFunc(actionfacts.Analyze(catalogTwin.Input).Commands, func(c actionfacts.CommandFact) bool {
+				return c.Effect == actionfacts.EffectExecute && hasOperation(c, actionfacts.OperationCopy)
+			}) {
+				findings = withWindowsWrappedCopyCatalogGrade(findings, trustedToolCallFindingsOf(ctx, catalogTwin, mcpServer, secureClient))
+			}
+		}
+	}
+	if execTwin, ok := bareExecRaiseOnlyTwinRequest(action); ok {
+		findings = withRaiseOnlyExactWrapperFindings(findings,
+			trustedToolCallFindings(ctx, execTwin, mcpServer, secureClient), action.PolicyTier)
+	}
+	if loginTwin, ok := loginShellLinkedWriteTwinRequest(action); ok {
+		findings = withRaiseOnlyExactWrapperFindings(findings,
+			trustedToolCallFindings(ctx, loginTwin, mcpServer, secureClient), action.PolicyTier)
 	}
 	if twin, ok := genericTextWindowsTwinRequest(action); ok {
 		// A generic tool's command text on a Windows hook host is judged as
@@ -1351,6 +1412,9 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 }
 
 func trustedToolCallFindingsOf(ctx context.Context, action trustedActionRequest, mcpServer string, secureClient bool) []RuleFinding {
+	if action.accountLookup == nil {
+		action.accountLookup = &accountLookupMemo{}
+	}
 	if action.guestMemo == nil {
 		// The rule dispatch and the lanes below (the sandbox hook-config
 		// guard) share the guest placement of one input (guestReadingMemo).
@@ -1560,7 +1624,7 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 		severity, _ := aggregateCodeGuardSeverity(cgFindings, HighestSeverity(ruleFindings), "NONE")
 		confidence := highestInspectConfidence(ruleFindings, cgFindings, severity)
 
-		runtimeAction, floorConfirm := profileMeetDecisionForFindings(
+		runtimeAction, floorConfirm, rawRuntimeAction := profileMeetDecisionWithRawForFindings(
 			ctx, a.decisionConfig(ctx), req.Connector, ruleFindings, true, false,
 		)
 		// CodeGuard's findings carry no member and apply to every member.
@@ -1572,6 +1636,7 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 				ctx, a.decisionConfig(ctx), req.Connector, codeGuardSeverity, true, false,
 			)
 			runtimeAction = strongerGuardrailAction(runtimeAction, codeGuardAction)
+			rawRuntimeAction = strongerGuardrailAction(rawRuntimeAction, codeGuardAction)
 			// A CodeGuard confirm or block is the levels' own.
 			floorConfirm = floorConfirm && codeGuardAction != guardrailActionConfirm && runtimeAction == guardrailActionConfirm
 		}
@@ -1597,15 +1662,21 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 			findingStrs = append(findingStrs, fmt.Sprintf("codeguard:%s:%s", cf.RuleID, cf.Title))
 		}
 
+		profileMeetRawAction := ""
+		if strongerGuardrailAction(runtimeAction, rawRuntimeAction) != runtimeAction {
+			profileMeetRawAction = rawRuntimeAction
+		}
 		verdict = &ToolInspectVerdict{
-			Action:           runtimeAction,
-			Severity:         severity,
-			Confidence:       confidence,
-			Reason:           fmt.Sprintf("matched: %s", strings.Join(reasons, ", ")),
-			Findings:         findingStrs,
-			DetailedFindings: append(ruleFindings, cgFindings...),
-			decisionConfirm:  floorConfirm,
-			floorConfirm:     floorConfirm,
+			Action:               runtimeAction,
+			RawAction:            rawRuntimeAction,
+			profileMeetRawAction: profileMeetRawAction,
+			Severity:             severity,
+			Confidence:           confidence,
+			Reason:               fmt.Sprintf("matched: %s", strings.Join(reasons, ", ")),
+			Findings:             findingStrs,
+			DetailedFindings:     append(ruleFindings, cgFindings...),
+			decisionConfirm:      floorConfirm,
+			floorConfirm:         floorConfirm,
 		}
 		detectionOnly := len(ruleFindings) > 0 && len(cgFindings) == 0
 		for _, finding := range ruleFindings {
@@ -1960,37 +2031,73 @@ func codeGuardScanPatch(rulesDir string, parsed map[string][]json.RawMessage, be
 	return out
 }
 
-type codeGuardPatchFile struct{ path, content string }
+type codeGuardPatchFile struct {
+	path, sourcePath    string
+	content, oldContent string
+	section             int
+	moved               bool
+	deleted             bool
+	armorHint           bool
+	anchorArmor         bool
+	existingFile        bool
+	oldLines, newLines  []string
+	changeContext       string
+	endOfFile           bool
+}
 
 // codeGuardPatchFiles reads the files of every apply_patch envelope in text
 // (*** Add File / *** Update File, then a *** Move to: target) and the lines
-// each adds (+). complete is false when an envelope is left open or a file
-// directive names no path.
+// each adds (+) and removes (-). complete is false when an envelope is left
+// open or a file directive names no path.
 func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool) {
 	complete = true
 	inside := false
 	var current *codeGuardPatchFile
-	var added []string
+	currentUpdate := false
+	afterUpdateEOF := false
+	var added, removed []string
 	flush := func() {
 		if current != nil {
 			current.content = strings.Join(added, "\n")
+			current.oldContent = strings.Join(removed, "\n")
 			files = append(files, *current)
 		}
-		current, added = nil, nil
+		current, added, removed = nil, nil, nil
+		currentUpdate = false
+		afterUpdateEOF = false
 	}
-	for _, raw := range strings.Split(text, "\n") {
+	lines := strings.Split(normalizeConnectorPatchText(text), "\n")
+	for index, raw := range lines {
 		line := strings.TrimRight(raw, "\r")
 		trimmed := strings.TrimSpace(line)
 		switch {
-		case strings.HasSuffix(trimmed, "*** Begin Patch"):
+		case !inside && strings.TrimPrefix(trimmed, "\uFEFF") == "*** Begin Patch":
 			flush()
 			inside = true
 			continue
 		case !inside:
 			continue
-		case strings.HasPrefix(trimmed, "*** End Patch"):
+		case trimmed == "*** End Patch" && (line == trimmed || index == len(lines)-1):
 			flush()
 			inside = false
+			continue
+		}
+		if currentUpdate && strings.TrimRight(line, " \t") == "*** End of File" {
+			currentUpdate = false
+			afterUpdateEOF = true
+			continue
+		}
+		if afterUpdateEOF && (line == "@@" || strings.HasPrefix(line, "@@ ")) {
+			currentUpdate = true
+			afterUpdateEOF = false
+			continue
+		}
+		if afterUpdateEOF && strings.TrimSpace(line) == "" {
+			continue
+		}
+		// In an Update File hunk a leading space makes the line context,
+		// even when its text resembles a file directive or an envelope marker.
+		if currentUpdate && strings.HasPrefix(line, " ") {
 			continue
 		}
 		directive := func(prefix string) (string, bool) {
@@ -2011,6 +2118,7 @@ func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool
 		if path, ok := directive("*** Update File:"); ok {
 			flush()
 			current = &codeGuardPatchFile{path: path}
+			currentUpdate = true
 			continue
 		}
 		if path, ok := directive("*** Move to:"); ok {
@@ -2026,12 +2134,82 @@ func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool
 		if current != nil && strings.HasPrefix(line, "+") {
 			added = append(added, line[1:])
 		}
+		if current != nil && strings.HasPrefix(line, "-") {
+			removed = append(removed, line[1:])
+		}
 	}
 	if inside {
 		complete = false
 	}
 	flush()
 	return files, complete
+}
+
+// normalizeConnectorPatchText makes the text seen by the CodeGuard patch scan
+// and the private OpenCode/Copilot action proof match the reviewed patch tool.
+func normalizeConnectorPatchText(text string) string {
+	text = strings.TrimFunc(text, connectorPatchSpace)
+	text = codeGuardPatchHeredocBody(text)
+	lines := strings.Split(text, "\n")
+	lines[0] = strings.TrimFunc(lines[0], connectorPatchSpace)
+	lines[len(lines)-1] = strings.TrimFunc(lines[len(lines)-1], connectorPatchSpace)
+	return strings.Join(lines, "\n")
+}
+
+// OpenCode accepts a patchText wrapped in a quoted or bare here-document.
+// Strip only a complete wrapper with a matching delimiter, as its patch
+// parser does before reading the Begin and End lines. Other text stays raw.
+func codeGuardPatchHeredocBody(text string) string {
+	lines := strings.Split(text, "\n")
+	if len(lines) < 4 {
+		return text
+	}
+	opener := 0
+	open := connectorPatchTrim(lines[opener])
+	if open == "cat" {
+		for opener+1 < len(lines)-2 && connectorPatchTrim(lines[opener+1]) == "" {
+			opener++
+		}
+		opener++
+		open = connectorPatchTrim(lines[opener])
+	} else if strings.HasPrefix(open, "cat") && len(open) > 3 {
+		r, _ := utf8.DecodeRuneInString(open[3:])
+		if connectorPatchSpace(r) {
+			open = connectorPatchTrim(open[3:])
+		}
+	}
+	if !strings.HasPrefix(open, "<<") {
+		return text
+	}
+	open = open[2:]
+	quote := byte(0)
+	if len(open) > 0 && (open[0] == '\'' || open[0] == '"') {
+		quote, open = open[0], open[1:]
+	}
+	end := 0
+	for end < len(open) && (open[end] >= 'a' && open[end] <= 'z' ||
+		open[end] >= 'A' && open[end] <= 'Z' ||
+		open[end] >= '0' && open[end] <= '9' || open[end] == '_') {
+		end++
+	}
+	if end == 0 {
+		return text
+	}
+	delimiter := open[:end]
+	if quote != 0 {
+		if end >= len(open) || open[end] != quote {
+			return text
+		}
+		end++
+	}
+	if connectorPatchTrim(open[end:]) != "" || lines[len(lines)-1] != delimiter {
+		return text
+	}
+	first := opener + 1
+	for first < len(lines)-1 && connectorPatchTrim(lines[first]) == "" {
+		first++
+	}
+	return strings.Join(lines[first:len(lines)-1], "\n")
 }
 
 // decodeCodeGuardArgsObject preserves every field occurrence so proof-relevant
@@ -2341,6 +2519,15 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 				messageRuleFindings(generation, joined, joinedFolded, req.contentScope, !ManagedEnterpriseActive()))
 		}
 	}
+	if req.assistantDisplay && strings.EqualFold(req.Direction, "response") {
+		// Assistant display text can mention a sensitive path while refusing
+		// the request. It is not an action against that path.
+		for i := range ruleFindings {
+			if strings.HasPrefix(ruleFindings[i].RuleID, "PATH-") {
+				ruleFindings[i] = trustedActionAdvisoryFinding(ruleFindings[i])
+			}
+		}
+	}
 
 	var verdict *ToolInspectVerdict
 	if len(ruleFindings) == 0 {
@@ -2429,6 +2616,7 @@ func clampSourceScopeVerdict(verdict *ToolInspectVerdict) {
 		!strings.EqualFold(strings.TrimSpace(verdict.Action), guardrailActionAllow)
 	verdict.Action = guardrailActionAllow
 	verdict.RawAction = ""
+	verdict.profileMeetRawAction = ""
 	verdict.WouldBlock = false
 	verdict.ApprovalTimeoutMS = 0
 	// Source-only content is never enforceable. Do not let a cloud block

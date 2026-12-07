@@ -478,6 +478,13 @@ class OrchestratorClientWireFormatTests(unittest.TestCase):
         client._session.post = lambda url, **kw: fake_request("POST", url, **kw)
         return client, captured
 
+    def test_profile_explain_requests_fresh_groups_only_when_asked(self):
+        client, captured = self._client_with_capturing_session()
+        client.guardrail_profile_resolve(user="alice")
+        client.guardrail_profile_resolve(user="alice", fresh_groups=True)
+        self.assertEqual(captured[0].params, {"user": "alice"})
+        self.assertEqual(captured[1].params, {"user": "alice", "fresh_groups": "1"})
+
     def test_validate_uses_json_envelope_with_yaml_field(self):
         # The wire format MUST be JSON ({"yaml": "..."}) so the
         # request passes the sidecar's CSRF gate (Content-Type:

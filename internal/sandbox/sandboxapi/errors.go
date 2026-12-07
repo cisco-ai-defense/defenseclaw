@@ -54,6 +54,9 @@ const (
 	// CodeBackendUnsupported: the request names a sandbox backend this
 	// daemon has not set up or does not have (BackendRefusal says which).
 	CodeBackendUnsupported = "backend_unsupported"
+	// CodeRuleUnenforceable: the selected backend cannot express a required
+	// deny, mask, protection, limit or other floor rule.
+	CodeRuleUnenforceable = "rule_unenforceable"
 	// CodeImageUnavailable: no hook-verified overlay image exists (and
 	// building one was refused or failed).
 	CodeImageUnavailable = "image_unavailable"
@@ -76,8 +79,9 @@ const DisabledMessage = "OpenShell sandboxes are off; run `defenseclaw sandbox s
 //
 // On a managed computer (Status.Managed set) the user can neither run setup
 // nor see another account's gateway: the message says what the user may know
-// (another account, or the unavailable reason), never the other account's
-// name, uid or PID, and ends with the organization's contact.
+// (another account, or the unavailable reason), and ends with the
+// organization's contact. A confirmed one-account sandbox slot refusal
+// names the holder and the recovery step in Status.Reason.
 func (st *Status) OffMessage() string {
 	if st != nil && st.Managed != nil {
 		return st.managedOffMessage()
@@ -292,7 +296,7 @@ func StatusForCode(code string) int {
 	switch code {
 	case CodeDisabled, CodeUnavailable:
 		return http.StatusServiceUnavailable
-	case CodeInvalid, CodePackInvalid, CodeBackendUnsupported:
+	case CodeInvalid, CodePackInvalid, CodeBackendUnsupported, CodeRuleUnenforceable:
 		return http.StatusBadRequest
 	case CodeNotFound:
 		return http.StatusNotFound

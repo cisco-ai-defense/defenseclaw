@@ -19,7 +19,6 @@ package manager
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -27,8 +26,8 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
-	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/credplan"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
@@ -38,89 +37,45 @@ import (
 )
 
 const (
-	maxCredentialValue = 16 << 10
-	maxCredentials     = 16
-	maxExtraEnv        = 64
-	maxEnvValue        = 4096
+	maxCredentials = 16
+	maxExtraEnv    = 64
+	maxEnvValue    = 4096
 )
 
-var (
-	envNamePattern  = lazyregexp.New(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
-	credHostPattern = lazyregexp.New(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
-)
+var credHostPattern = lazyregexp.New(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
 
-// reservedEnv are variables a request may not set: DefenseClaw's own, the
-// proxy settings DefenseClaw owns, and loader or shell startup hooks.
-var reservedEnv = []string{
-	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "NODE_USE_ENV_PROXY", "NODE_OPTIONS",
-	"PATH", "HOME", "SHELL", "BASH_ENV", "ENV", "PROMPT_COMMAND", "IFS",
-}
-
-func reservedEnvName(name string) bool {
-	upper := strings.ToUpper(name)
-	switch {
-	case strings.HasPrefix(upper, "DEFENSECLAW_"), strings.HasPrefix(upper, "OPENSHELL_"),
-		strings.HasPrefix(upper, "LD_"), strings.HasPrefix(upper, "DYLD_"):
-		return true
-	}
-	return slices.Contains(reservedEnv, upper)
-}
-
-func validSecretValue(v string) bool {
-	return v != "" && len(v) <= maxCredentialValue && !strings.ContainsAny(v, "\x00\r\n")
-}
-
-// llmPlan is the harness LLM credential the user consented to share.
+// llmPlan is the harness LLM credential the user consented to share
+// (credplan.LLM) and the OpenShell provider profile that delivers it.
 type llmPlan struct {
-	profile     profiles.Profile
-	credentials map[string]string
-	cp          harness.CredentialProfile
+	credplan.LLM
+	profile profiles.Profile
 }
 
 // planLLM validates the requested LLM credential against the harness's
-// supported profiles, pinned to the image's probed network binaries.
+// supported profiles (credplan.PlanLLM), with the OpenShell provider
+// profile pinned to the image's probed network binaries.
 func planLLM(spec *harness.Spec, req *sandboxapi.LLMCredential, binaries []string) (*llmPlan, error) {
-	if req == nil {
-		return nil, nil
-	}
-	id := strings.TrimSpace(req.Profile)
-	cp, err := spec.CredentialProfile(id, req.BedrockRegion)
-	if err != nil {
-		return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "%v", err)
-	}
-	if len(binaries) == 0 {
-		return nil, sandboxapi.Errorf(sandboxapi.CodeImageUnavailable, "the overlay image recorded no network binaries to pin the %s credential to", id)
-	}
-	p, err := profiles.Render(id, profiles.Input{Binaries: binaries, BedrockRegion: req.BedrockRegion})
-	if err != nil {
-		return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "%v", err)
-	}
-	allowed := map[string]bool{}
-	var required []string
-	for _, c := range p.Spec.Credentials {
-		for _, env := range c.EnvVars {
-			allowed[env] = true
-			if c.Required {
-				required = append(required, env)
+	var p profiles.Profile
+	plan, err := credplan.PlanLLM(spec, req, func(id string) ([]credplan.Var, error) {
+		if len(binaries) == 0 {
+			return nil, sandboxapi.Errorf(sandboxapi.CodeImageUnavailable, "the overlay image recorded no network binaries to pin the %s credential to", id)
+		}
+		var err error
+		if p, err = profiles.Render(id, profiles.Input{Binaries: binaries, BedrockRegion: req.BedrockRegion}); err != nil {
+			return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "%v", err)
+		}
+		var vars []credplan.Var
+		for _, c := range p.Spec.Credentials {
+			for _, env := range c.EnvVars {
+				vars = append(vars, credplan.Var{Env: env, Required: c.Required})
 			}
 		}
+		return vars, nil
+	})
+	if plan == nil || err != nil {
+		return nil, err
 	}
-	creds := map[string]string{}
-	for k, v := range req.Credentials {
-		if !allowed[k] {
-			return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "provider profile %s has no credential %s", id, k)
-		}
-		if !validSecretValue(v) {
-			return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "credential %s is empty or malformed", k)
-		}
-		creds[k] = v
-	}
-	for _, k := range required {
-		if _, ok := creds[k]; !ok {
-			return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "provider profile %s needs credential %s", id, k)
-		}
-	}
-	return &llmPlan{profile: p, credentials: creds, cp: cp}, nil
+	return &llmPlan{LLM: *plan, profile: p}, nil
 }
 
 // credentialPlan is one validated --credential binding.
@@ -131,7 +86,8 @@ type credentialPlan struct {
 
 // planCredentials validates --credential bindings: each placeholder may
 // only resolve at an endpoint the sandbox could be approved to reach
-// directly, which is exactly what its provider rule opens.
+// directly, which is exactly what its provider rule opens. OpenShell only:
+// Strands Box refuses --credential (a documented Preview limit).
 func planCredentials(eff *packs.Effective, list []sandboxapi.CredentialBinding, reservedNames map[string]bool) ([]credentialPlan, error) {
 	if len(list) > maxCredentials {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "at most %d credentials may be bound", maxCredentials)
@@ -145,11 +101,11 @@ func planCredentials(eff *packs.Effective, list []sandboxapi.CredentialBinding, 
 			c.Port = 443
 		}
 		switch {
-		case !envNamePattern.MatchString(c.Name) || reservedEnvName(c.Name) || reservedNames[c.Name]:
+		case !credplan.ValidEnvName(c.Name) || credplan.ReservedEnvName(c.Name) || reservedNames[c.Name]:
 			return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "credential name %q is not allowed", c.Name)
 		case seen[c.Name]:
 			return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "credential %s is bound twice", c.Name)
-		case !validSecretValue(c.Value):
+		case !credplan.ValidSecretValue(c.Value):
 			return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "credential %s is empty or malformed", c.Name)
 		case !credHostPattern.MatchString(c.Host):
 			return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "credential %s: %q is not a host name", c.Name, c.Host)
@@ -186,7 +142,7 @@ func credentialRefusal(eff *packs.Effective, name, host string, port int) error 
 		if dec := eff.DecideEgress(host, 0); !dec.Allowed {
 			switch dec.Rule {
 			case packs.RuleAdminBlock, packs.RuleAdminAllowOnly:
-				return adminEndpointRefusal("credential", host, dec.Rule)
+				return credplan.AdminEndpointRefusal("credential", host, dec.Rule)
 			case packs.RuleBlock, packs.RuleFeed:
 				return sandboxapi.Errorf(sandboxapi.CodePolicyViolation,
 					"credential %s cannot be bound to %s: it is on the egress blocklist", name, host)
@@ -196,111 +152,17 @@ func credentialRefusal(eff *packs.Effective, name, host string, port int) error 
 	return nil
 }
 
-// Credential provider names (openshell.admin.allowed_credentials): the
-// provider a --llm credential profile delivers a key for, and
-// credentialProviderCustom for every --credential binding.
-const (
-	credentialProviderBedrock   = "bedrock"
-	credentialProviderAnthropic = "anthropic"
-	credentialProviderOpenAI    = "openai"
-	credentialProviderCustom    = "credential"
-)
-
-// credentialProvider is the provider name of a --llm credential profile:
-// the Bedrock profiles of every harness are bedrock, the Anthropic and
-// OpenAI API keys anthropic and openai, and the others their vendor
-// (claude-oauth, github, amp, cursor, kiro, gemini).
-func credentialProvider(profileID string) string {
-	id := strings.TrimPrefix(strings.TrimSpace(profileID), "defenseclaw-")
-	switch {
-	case id == "":
-		return ""
-	case strings.Contains(id, "bedrock"):
-		return credentialProviderBedrock
-	case id == "anthropic" || strings.HasSuffix(id, "-anthropic"):
-		return credentialProviderAnthropic
-	case id == "openai" || strings.HasSuffix(id, "-openai"):
-		return credentialProviderOpenAI
-	case strings.HasPrefix(id, "copilot-"):
-		return strings.TrimPrefix(id, "copilot-")
-	}
-	return id
-}
-
-// credentialsRefusal is why the floor f refuses the credentials a sandbox
-// receives (nil when it does not): the provider of the --llm credential
-// profile llmProfile ("" for none), and any --credential binding (custom),
-// must each be on openshell.admin.allowed_credentials when it is set;
-// [none] allows no credentials at all.
-func credentialsRefusal(f config.SandboxAdminConfig, llmProfile string, custom bool) *packs.Violation {
-	if len(f.AllowedCredentials) == 0 {
-		return nil
-	}
-	allowed := map[string]bool{}
-	for _, name := range f.AllowedCredentials {
-		allowed[strings.ToLower(strings.TrimSpace(name))] = true
-	}
-	refuse := func(what, provider string) *packs.Violation {
-		kind := provider
-		if provider == credentialProviderCustom {
-			kind = "custom"
-		}
-		detail := what + " delivers " + sandboxapi.IndefiniteArticle(kind) + " " + kind + " credential, which your organization doesn't allow in sandboxes"
-		if allowed[config.OpenShellCredentialsNone] {
-			detail = what + " delivers a credential, and your organization allows none in sandboxes"
-		} else {
-			names := slices.Sorted(maps.Keys(allowed))
-			detail += " (allowed: " + strings.Join(names, ", ") + ")"
-		}
-		return &packs.Violation{Key: "credentials", Source: packs.SourceFlag, Attempted: provider,
-			Constraint: "openshell.admin.allowed_credentials", Fatal: true, Detail: detail}
-	}
-	if provider := credentialProvider(llmProfile); provider != "" && (!allowed[provider] || allowed[config.OpenShellCredentialsNone]) {
-		return refuse("the --llm credential", provider)
-	}
-	if custom && (!allowed[credentialProviderCustom] || allowed[config.OpenShellCredentialsNone]) {
-		return refuse("a --credential binding", credentialProviderCustom)
-	}
-	return nil
-}
-
 // credentialsAllowed refuses a create whose --llm or --credential the floor
-// does not allow (credentialsRefusal), before anything is imported.
+// does not allow (credplan.Refusal), before anything is imported.
 func (m *Manager) credentialsAllowed(ctx context.Context, eff *packs.Effective, req sandboxapi.CreateRequest, name string) error {
 	profile := ""
 	if req.LLM != nil {
 		profile = req.LLM.Profile
 	}
-	if v := credentialsRefusal(m.floor(eff), profile, len(req.Credentials) > 0); v != nil {
+	if v := credplan.Refusal(m.floor(eff), profile, len(req.Credentials) > 0); v != nil {
 		return m.violationError(ctx, v, name)
 	}
 	return nil
-}
-
-// modelEndpointRefusal is why the organization's egress lists refuse the
-// endpoint of the --llm credential's provider (nil when they do not). Its
-// provider rule opens the endpoint to the harness's network binaries
-// directly, around the egress proxy, so openshell.admin.egress_block and
-// egress_allow_only must cover it too; the user's own lists do not bind
-// the model provider the user chose.
-func modelEndpointRefusal(eff *packs.Effective, host string) error {
-	if triage.IsHostLocal(host) {
-		return nil
-	}
-	if dec := eff.DecideEgress(host, 0); !dec.Allowed && (dec.Rule == packs.RuleAdminBlock || dec.Rule == packs.RuleAdminAllowOnly) {
-		return adminEndpointRefusal("llm", host, dec.Rule)
-	}
-	return nil
-}
-
-// adminEndpointRefusal is the admin violation of a provider endpoint the
-// organization's egress lists refuse.
-func adminEndpointRefusal(key, host string, rule packs.EgressRule) *packs.Violation {
-	constraint, detail := "openshell.admin.egress_allow_only", host+" is not on your organization's list of allowed destinations"
-	if rule == packs.RuleAdminBlock {
-		constraint, detail = "openshell.admin.egress_block", host+" is on your organization's blocklist"
-	}
-	return &packs.Violation{Key: key, Source: packs.SourceFlag, Attempted: host, Constraint: constraint, Fatal: true, Detail: detail}
 }
 
 // providerEndpoint is a destination one of a sandbox's providers opens
@@ -324,7 +186,7 @@ func endpointRefusal(eff *packs.Effective, ep providerEndpoint) error {
 	if ep.Role == roleCredential {
 		return credentialRefusal(eff, ep.Name, ep.Host, ep.Port)
 	}
-	return modelEndpointRefusal(eff, ep.Host)
+	return credplan.ModelEndpointRefusal(eff, ep.Host)
 }
 
 // providerEndpoints lists the direct endpoints of a sandbox's providers.
@@ -380,7 +242,7 @@ func validateExtraEnv(extra map[string]string, pinned map[string]string) error {
 	}
 	for k, v := range extra {
 		switch {
-		case !envNamePattern.MatchString(k) || reservedEnvName(k):
+		case !credplan.ValidEnvName(k) || credplan.ReservedEnvName(k):
 			return sandboxapi.Errorf(sandboxapi.CodeInvalid, "environment variable %q may not be set", k)
 		case len(v) > maxEnvValue || strings.ContainsAny(v, "\x00\r\n"):
 			return sandboxapi.Errorf(sandboxapi.CodeInvalid, "environment variable %s has a malformed value", k)

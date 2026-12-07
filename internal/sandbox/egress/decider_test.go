@@ -124,7 +124,7 @@ func TestDecideOpenMode(t *testing.T) {
 			"[feff:ffff::1]", "[::ffff:127.0.0.1]", "[::ffff:169.254.169.254]", "[::127.0.0.1]", "[64:ff9b::7f00:1]",
 			"[2002:7f00:1::1]", "[2001:db8::1]", "[ff02::1]",
 			// ... and names host-internal by definition ...
-			"localhost", "LOCALHOST.", "api.localhost", "myhost.localdomain", "host.openshell.internal", "x.openshell.internal",
+			"localhost", "LOCALHOST.", "api.localhost", "myhost.localdomain", "host.openshell.internal", "x.openshell.internal", "host.box.internal",
 			"host.docker.internal", "host.containers.internal", "metadata.google.internal"}},
 		// ... private networks and intranet names.
 		{wantPrivate, []string{"10.0.0.1", "172.16.5.4", "192.168.1.1", "100.64.0.1", "[fc00::1]", "[fd00::1]", "[fd20:ce::253]",

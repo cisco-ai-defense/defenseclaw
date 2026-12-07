@@ -207,6 +207,13 @@ func ReplaceDocument(ctx context.Context, path string, raw []byte, opt Options) 
 	})
 }
 
+// PatchDocument applies the writer's version-aware YAML edits without
+// publishing them. A caller that owns a larger transaction can validate and
+// commit the returned document under the same config lock.
+func PatchDocument(raw []byte, changes []Change) ([]byte, []string, error) {
+	return patchDocument(raw, changes)
+}
+
 // PublicationOccurred reports whether a failed write replaced config.yaml
 // before it returned. A gateway may have loaded those bytes even if the
 // writer restored the file itself; a prepublication error needs no undo.
@@ -646,7 +653,7 @@ var restartKeys = []string{
 	// gateway reloads the last five hot with an in-process classifier.
 	"claw", "agent", "routing.port", "routing.version", "routing.remote", "routing.algorithm",
 	"routing.enabled", "routing.classifier", "routing.models", "routing.signals", "routing.decisions", "plugin_dir",
-	"deployment_mode", "enterprise.profile", "enterprise.network", "enterprise.openshell", "enterprise.sandbox", "sandbox.backend", "enterprise.cowork_vm_sensor",
+	"deployment_mode", "enterprise.profile", "enterprise.network", "enterprise.openshell", "enterprise.sandbox", "sandbox.backend", "sandbox.box", "enterprise.cowork_vm_sensor",
 	"environment", "tenant_id", "workspace_id", "discovery_source",
 	// Fleet keys that require a restart (MQTT connections, signing keys,
 	// registration and verdict cache initialized at startup).

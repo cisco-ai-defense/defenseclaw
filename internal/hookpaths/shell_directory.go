@@ -327,7 +327,7 @@ func shellDirectoryWriteOperandsWithFile(command, cwd, home string, directoryFac
 					continue
 				}
 			}
-			if raw, ok := RawDotDotOperand(candidate.Value, s.logical); ok {
+			if raw, ok := RawDotDotOperandForFact(candidate, s.logical); ok {
 				target = raw
 			}
 			if !filepath.IsAbs(target) && candidate.Value != "" &&

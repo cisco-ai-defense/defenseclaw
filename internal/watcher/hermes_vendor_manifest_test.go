@@ -265,7 +265,7 @@ func TestHermesManifestLoaderFailureBindsEveryCacheFile(t *testing.T) {
 // policy keeps the last answer, and reads it only after a failure.
 func TestHermesManifestLoaderAsksTheScannerEveryTime(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture")
+		t.Skip("POSIX shell script fixture cannot execute on native Windows")
 	}
 	dir := t.TempDir()
 	count := filepath.Join(dir, "count")
@@ -331,7 +331,7 @@ func hermesReplyScript(t *testing.T, reply string) string {
 // answer "declares nothing". Only an explicit empty list is.
 func TestHermesManifestReplyWithoutEntrypointsListIsNotAnAnswer(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture")
+		t.Skip("POSIX shell script fixture cannot execute on native Windows")
 	}
 	manifests := map[string][]byte{"plugin.yaml": []byte("name: p\n")}
 	for _, reply := range []string{"{}", `{"entrypoints":null}`, "null", "[]", `{"entry":["a"]}`, "", "not json"} {
@@ -356,7 +356,7 @@ func TestHermesManifestReplyWithoutEntrypointsListIsNotAnAnswer(t *testing.T) {
 // it).
 func TestHermesManifestIncompleteReplyFollowsTheOutageRule(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture")
+		t.Skip("POSIX shell script fixture cannot execute on native Windows")
 	}
 	dir := t.TempDir()
 	writePluginFile(t, filepath.Join(dir, "plugin.yaml"), "name: p\nmain: __pycache__/entry.cpython-312.pyc\n")
@@ -421,7 +421,7 @@ func TestHermesManifestFailureFollowsThePolicyTier(t *testing.T) {
 // no earlier answer are unknown and follow the tier.
 func TestHermesManifestLoaderFollowsPolicyAndConfigurationReload(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture")
+		t.Skip("POSIX shell script fixture cannot execute on native Windows")
 	}
 	manifests := map[string][]byte{"plugin.yaml": []byte("name: p\n")}
 	changed := map[string][]byte{"plugin.yaml": []byte("name: q\n")}
@@ -499,7 +499,7 @@ func failingManifestLoader(map[string][]byte) ([]string, error) {
 // file of the same size and time, asks the new scanner again.
 func TestHermesManifestAnswerFollowsExecutableReplacementAtOnePath(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture")
+		t.Skip("POSIX shell script fixture cannot execute on native Windows")
 	}
 	manifests := map[string][]byte{"plugin.yaml": []byte("name: p\nmain: __pycache__/run.pyc\n")}
 	script := filepath.Join(t.TempDir(), "defenseclaw")
@@ -549,7 +549,7 @@ func TestHermesManifestAnswerFollowsExecutableReplacementAtOnePath(t *testing.T)
 // scanned when it appears.
 func TestHermesManifestScannerReplacementReachesTheRescan(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture")
+		t.Skip("POSIX shell script fixture cannot execute on native Windows")
 	}
 	f := newHermesPluginFixture(t)
 	path := f.plugin(f.bundledRoot, "web/ddgs")
@@ -612,7 +612,7 @@ func TestHermesManifestFailureStaysClosedForStrictAndManagedWhateverModeWasSaved
 // entrypoint; with the strict fallback the declared cache file is bound.
 func TestHermesManifestNullListElementIsNotAnAnswer(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture")
+		t.Skip("POSIX shell script fixture cannot execute on native Windows")
 	}
 	ps := &scanner.PluginScanner{BinaryPath: hermesReplyScript(t, `{"entrypoints":[null]}`)}
 	manifests := map[string][]byte{"plugin.yaml": []byte("main: __pycache__/run.pyc\n")}
@@ -633,7 +633,7 @@ func TestHermesManifestNullListElementIsNotAnAnswer(t *testing.T) {
 // time when the writer restores them; the answer still follows the bytes.
 func TestHermesManifestAnswerFollowsRewriteThatKeepsExecutableMetadata(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture")
+		t.Skip("POSIX shell script fixture cannot execute on native Windows")
 	}
 	script := filepath.Join(t.TempDir(), "defenseclaw")
 	body := func(entry string) []byte {
@@ -681,7 +681,7 @@ func TestHermesManifestAnswerFollowsRewriteThatKeepsExecutableMetadata(t *testin
 // new scanner declares is scanned when it appears.
 func TestHermesManifestRewriteThatKeepsExecutableMetadataReachesTheRescan(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture")
+		t.Skip("POSIX shell script fixture cannot execute on native Windows")
 	}
 	f := newHermesPluginFixture(t)
 	path := f.plugin(f.bundledRoot, "web/ddgs")
@@ -777,7 +777,7 @@ func TestHermesLargeDeclaredEntrypointEditReachesAdmission(t *testing.T) {
 // declares once it runs, whatever the manifest and settings did in between.
 func TestHermesManifestRecoveredScannerDeclarationIsScanned(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture")
+		t.Skip("POSIX shell script fixture cannot execute on native Windows")
 	}
 	dir := t.TempDir()
 	script := filepath.Join(dir, "defenseclaw")

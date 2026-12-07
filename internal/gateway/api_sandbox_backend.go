@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
 // stampSandboxBackends fills a status's configured backend and the
@@ -35,22 +36,32 @@ func (a *APIServer) stampSandboxBackends(st *sandboxapi.Status) {
 // configuredSandboxBackend is sandbox.backend, else OpenShell ("" for a
 // value this build does not have, which config validation refuses).
 func (a *APIServer) configuredSandboxBackend() string {
-	if set := sandboxapi.SetUpBackends(a.runtimeConfigSnapshot()); len(set) > 0 {
-		return set[0]
+	configured := ""
+	if cfg := a.runtimeConfigSnapshot(); cfg != nil {
+		configured = cfg.Sandbox.Backend
 	}
-	return ""
+	name, err := sandboxbackend.Resolve("", configured)
+	if err != nil {
+		return ""
+	}
+	return name
 }
 
 // checkSandboxBackend refuses the backend a create, ready or explain
-// request names ("" passes) when this daemon has not set it up. The
+// request uses when this daemon has not set it up. An omitted request
+// backend means the configured default, including when that runtime is
+// unavailable. The
 // daemon's own configuration decides, never the command's: on a managed
 // computer the command runs with a synthetic configuration and the
 // organization's setting holds.
 func (a *APIServer) checkSandboxBackend(requested string) error {
-	if strings.TrimSpace(requested) == "" {
-		return nil
-	}
 	cfg := a.runtimeConfigSnapshot()
+	if strings.TrimSpace(requested) == "" {
+		requested = sandboxbackend.Default
+		if cfg != nil && strings.TrimSpace(cfg.Sandbox.Backend) != "" {
+			requested = cfg.Sandbox.Backend
+		}
+	}
 	managed, requestAccess := false, ""
 	if cfg != nil {
 		managed = cfg.StandaloneEnterprise()

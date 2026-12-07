@@ -100,9 +100,9 @@ func (r *BackendRefusal) APIError() *Error {
 	return &Error{Code: CodeBackendUnsupported, Message: r.Error()}
 }
 
-// SetUpBackends lists the backends set up for cfg: in this release the
-// configured one (sandbox.backend, else OpenShell). A nil cfg is the
-// defaults.
+// SetUpBackends lists the backends whose runtimes this daemon has registered.
+// OpenShell is available even when Box is configured as the default; Box
+// joins the list only when its runtime is registered. A nil cfg is defaults.
 func SetUpBackends(cfg *config.Config) []string {
 	configured := ""
 	if cfg != nil {
@@ -113,6 +113,12 @@ func SetUpBackends(cfg *config.Config) []string {
 		// config validation refuses an unknown sandbox.backend; a config
 		// that skipped it has no backend set up.
 		return nil
+	}
+	// A backend is set up only when the daemon has its runtime registered.
+	// The Box table entry is visible before its runtime is available, while
+	// the OpenShell runtime remains registered for an explicit request.
+	if name == sandboxbackend.Box {
+		return []string{sandboxbackend.OpenShell}
 	}
 	return []string{name}
 }

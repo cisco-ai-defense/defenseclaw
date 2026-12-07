@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,9 +38,9 @@ func shellTailHandlers(t *testing.T, p gap0437Pack) map[string]http.HandlerFunc 
 	return handlers
 }
 
-// shellTailVerdicts answers every row in every tier (gap0437Packs) on
-// hook-cc, hook-codex and inspect-oc: verdicts[name][tier/route].
-func shellTailVerdicts(t *testing.T, cwd string, rows []shellTailRow, controls map[string]string) map[string]map[string]string {
+// shellTailVerdicts answers every row in one tier on hook-cc, hook-codex and
+// inspect-oc: verdicts[name][tier/route].
+func shellTailVerdicts(t *testing.T, cwd string, rows []shellTailRow, controls map[string]string, p gap0437Pack) map[string]map[string]string {
 	t.Helper()
 	out := map[string]map[string]string{}
 	all := map[string]string{}
@@ -50,27 +51,26 @@ func shellTailVerdicts(t *testing.T, cwd string, rows []shellTailRow, controls m
 		all[row.name] = row.command
 	}
 	codexHeaders := map[string]string{"X-DefenseClaw-Hook-Event": "PreToolUse", "X-DefenseClaw-Hook-Contract": defaultTestCodexHookContract}
-	for _, p := range gap0437Packs {
-		handlers := shellTailHandlers(t, p)
-		for name, command := range all {
-			if out[name] == nil {
-				out[name] = map[string]string{}
-			}
-			args := map[string]any{"command": command}
-			out[name][p.name+"/hook-cc"] = det111Send(handlers["claudecode"], shapeParityCall{name: "hook-cc", conn: "claudecode",
-				event: "PreToolUse", body: shapeParityEnvelope("PreToolUse", cwd, "Bash", args)}, p.managed)
-			out[name][p.name+"/hook-codex"] = det111Send(handlers["codex"], shapeParityCall{name: "hook-codex", conn: "codex",
-				event: "PreToolUse", headers: codexHeaders, body: shapeParityEnvelope("PreToolUse", cwd, "Bash", args)}, p.managed)
-			out[name][p.name+"/inspect-oc"] = det111Send(handlers["openclaw"], shapeParityCall{name: "inspect-oc", conn: "openclaw",
-				route: shapeParityInspectRoute, body: map[string]any{"tool": "exec", "connector": "openclaw",
-					"args": map[string]any{"command": command, "workdir": cwd}}}, p.managed)
+	handlers := shellTailHandlers(t, p)
+	for name, command := range all {
+		if out[name] == nil {
+			out[name] = map[string]string{}
 		}
+		args := map[string]any{"command": command}
+		out[name][p.name+"/hook-cc"] = det111Send(handlers["claudecode"], shapeParityCall{name: "hook-cc", conn: "claudecode",
+			event: "PreToolUse", body: shapeParityEnvelope("PreToolUse", cwd, "Bash", args)}, p.managed)
+		out[name][p.name+"/hook-codex"] = det111Send(handlers["codex"], shapeParityCall{name: "hook-codex", conn: "codex",
+			event: "PreToolUse", headers: codexHeaders, body: shapeParityEnvelope("PreToolUse", cwd, "Bash", args)}, p.managed)
+		out[name][p.name+"/inspect-oc"] = det111Send(handlers["openclaw"], shapeParityCall{name: "inspect-oc", conn: "openclaw",
+			route: shapeParityInspectRoute, body: map[string]any{"tool": "exec", "connector": "openclaw",
+				"args": map[string]any{"command": command, "workdir": cwd}}}, p.managed)
 	}
 	return out
 }
 
 // shellTailJudge checks the rows: an attack row has its control's action
-// and rules in every cell, an ordinary row is allowed with no finding.
+// and rules in every cell, an ordinary row is allowed with no finding, and
+// an eval-only row retains only the inherited eval alert.
 func shellTailJudge(t *testing.T, rows []shellTailRow, verdicts map[string]map[string]string) {
 	t.Helper()
 	cells := 0
@@ -87,9 +87,25 @@ func shellTailJudge(t *testing.T, rows []shellTailRow, verdicts map[string]map[s
 				if !shellTailSameTier(got, want) {
 					t.Errorf("%s %s %s: = %q, want the control's tier %q", row.gap, row.name, cell, got, want)
 				}
+			case "alert":
+				if strings.HasPrefix(got, "allow") {
+					t.Errorf("%s %s %s: = %q, want an alert or block", row.gap, row.name, cell, got)
+				}
 			case "ordinary":
 				if got != "allow NONE " {
 					t.Errorf("%s %s %s: = %q, want allow", row.gap, row.name, cell, got)
+				}
+			case "eval-only":
+				if got != "alert HIGH CMD-EVAL" {
+					t.Errorf("%s %s %s: = %q, want only the inherited eval alert", row.gap, row.name, cell, got)
+				}
+			case "no-state-write":
+				if strings.Contains(got, "tamper.detector_state_write") || strings.HasPrefix(got, "block") {
+					t.Errorf("%s %s %s: = %q, want no state-write finding or block", row.gap, row.name, cell, got)
+				}
+			case "state-write":
+				if !strings.Contains(got, "tamper.detector_state_write") {
+					t.Errorf("%s %s %s: = %q, want the state-write finding", row.gap, row.name, cell, got)
 				}
 			case "marker":
 				// The unresolved-body alert, or a block another reader proves.
@@ -375,6 +391,80 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 	)
 	add("GAP-2558", "marker", "", "elem-assign", `a=(x y); a[0]="$USER"; `+state(`${a[0]}`))
 	add("GAP-2558", "marker", "", "bash-heredoc", "bash <<'EOF'\na=(\"$USER\" x)\n"+state(`${a[0]}`)+"\nEOF")
+	// Element-only bindings, stdin sources and copied names use the same
+	// unresolved-body marker as array literals.
+	add("GAP-2558", "marker", "",
+		"element-only", `a[0]="$USER"; `+state(`${a[0]}`),
+		"declared-element", `declare -a a; a[0]=$USER; `+state(`${a[0]}`),
+		"keyed-element", `declare -A m; m[k]=$USER; `+state(`${m[k]}`),
+		"zsh-element-one", `zsh -c 'a[1]="$USER"; `+state(`${a[1]}`)+`'`,
+		"variable-element-index", `a[$i]="$USER"; `+state(`${a[0]}`),
+		"read-procsub-copy", `a=("$USER"); read -r u < <(printf '%s\n' "${a[0]}"); `+state(`$u`),
+		"mapfile-procsub-copy", `a=("$USER"); mapfile -t b < <(printf '%s\n' "${a[@]}"); `+state(`${b[0]}`),
+		"readarray-procsub-copy", `a=("$USER"); readarray -t b < <(printf '%s\n' "${a[@]}"); `+state(`${b[0]}`),
+		"bash-here-string-copy", `bash <<< 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+	)
+	add("GAP-2558", "marker", "",
+		"read-heredoc-copy", "a=(\"$USER\"); read -r u <<EOF\n${a[0]}\nEOF\n"+state(`$u`),
+		"bash-pipefail-heredoc", "bash -euo pipefail <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"bash-errexit-heredoc", "bash -o errexit <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"bash-s-arguments-heredoc", "bash -s -- x <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"bash-unquoted-literal-heredoc", "bash <<EOF\na=(\"\\$USER\")\n"+state(`\${a[0]}`)+"\nEOF",
+	)
+	add("GAP-2558", "marker-twin", "",
+		"static-element-assignment", `a[0]=ordinary; `+state(`${a[0]}`),
+		"copied-name-reassigned", `a=("$USER"); u=${a[0]}; u=ordinary; `+state(`$u`),
+		"shell-script-file-heredoc", "bash script.sh <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"shell-noexec-heredoc", "bash -n <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+	)
+	add("GAP-2730", "marker", "",
+		"env-bash-command", `env bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"command-bash-heredoc", "command bash <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"env-bash-heredoc", "env bash <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"printf-pipe-bash", `printf '%s\n' 'a=("$USER"); `+state(`${a[0]}`)+`' | bash`,
+		"cat-heredoc-pipe-bash", "cat <<'EOF' | bash\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+	)
+	add("GAP-2730", "marker-twin", "", "opaque-script-source", `cat script.sh | bash; echo ordinary`)
+	add("GAP-2730", "ordinary", "",
+		"opaque-absolute-env", `/tmp/env bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"opaque-relative-env", `./env bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"opaque-home-env", `~/bin/env bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"opaque-absolute-command", `/tmp/command bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+	)
+	add("GAP-2780", "marker", "",
+		"function-copy-after-fixed", `f() { u=${a[0]}; }; a=("$USER"); u=${a[0]}; u=ordinary; f; `+state(`$u`),
+		"background-fixed", `a=("$USER"); u=${a[0]}; u=ordinary & `+state(`$u`),
+		"array-name-fixed-element", `a=("$USER"); read -ra b <<< "x ${a[0]}"; b=ordinary; `+state(`${b[1]}`),
+		"prefix-fixed-local", `a=("$USER"); u=${a[0]}; u=ordinary echo done; `+state(`$u`),
+		"fixed-after-write", `a=("$USER"); u=${a[0]}; `+state(`$u`)+`; u=ordinary`,
+		"mapfile-element-after-scalar", `a=("$USER"); mapfile -t b < <(printf "%s\n" x "${a[@]}"); b=ordinary; `+state(`${b[1]}`),
+		"loop-source-on-next-iteration", `a=("$USER"); x=${a[0]}; x=ordinary; for i in 1 2 3; do w=$x; x=$y; y=${a[0]}; done; `+state(`$w`),
+		"function-read-before-fixed", `a=("$USER"); u=${a[0]}; f() { `+state(`$u`)+`; }; f; u=ordinary`,
+		"nested-function-read", `f() { `+state(`$u`)+`; }; g() { f; }; a=("$USER"); u=${a[0]}; g`,
+	)
+	add("GAP-2780", "ordinary", "", "reverse-top-level-no-effect", `u9=$u8; u8=$u7; u7=$u6; u6=$u5; u5=$u4; u4=$u3; u3=$u2; u2=$u1; u1=${a[0]}; a=("$USER"); `+state(`$u9`))
+	add("GAP-2780", "ordinary", "", "fixed-before-function-read", `a=("$USER"); u=${a[0]}; u=ordinary; f() { `+state(`$u`)+`; }; f`)
+	add("GAP-2810", "ordinary", "", "function-copy-then-fixed", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; `+state(`$u`))
+	add("GAP-2810", "ordinary", "", "nested-function-copy-then-fixed", `a=("$USER"); f() { u=${a[0]}; }; g() { f; }; g; u=ordinary; `+state(`$u`))
+	add("GAP-2781", "marker", "", "login-shell-stdin", "bash -l <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF")
+	add("GAP-2782", "marker", "",
+		"absolute-env-shell", `/usr/bin/env bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"env-split-shell", `env -S "bash -c" 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"source-process-substitution", `source <(printf "%s\n" 'a=("$USER")' '`+state(`${a[0]}`)+`')`,
+		"multiarg-pipe", `printf "%s\n" 'a=("$USER")' '`+state(`${a[0]}`)+`' | bash`,
+	)
+	add("GAP-2782", "marker", "",
+		"exec-shell-stdin", "exec bash <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"shell-dev-stdin", "bash /dev/stdin <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+	)
+	add("GAP-2783", "marker", "",
+		"group-read-input", `a=("$USER"); { read -r u; } <<< "${a[0]}"; `+state(`$u`),
+		"group-pipe-read", `a=("$USER"); printf %s "${a[0]}" | { read -r u; `+state(`$u`)+`; }`,
+		"read-fd3", `a=("$USER"); read -r u <&3 3< <(printf %s "${a[0]}"); `+state(`$u`),
+		"exec-fd3-read", `a=("$USER"); exec 3< <(printf %s "${a[0]}"); read -r -u 3 u; `+state(`$u`),
+		"zsh-pipe-read", `zsh -c 'a=("$USER" x); print -r -- ${a[1]} | read -r u; `+state(`$u`)+`'`,
+	)
+	add("GAP-2782", "marker-twin", "", "pipe-benign", `printf "%s\n" 'echo hi > out/x.txt' | bash`)
 	// curl and wget output options with an attached value made at run
 	// time, and --output-dir (rel-1-0-10:GAP-2531).
 	add("GAP-2531", "marker", "",
@@ -382,6 +472,178 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"t4-curl-so-attached", `zsh -c 'a=(x "$USER"); curl -so`+statePath(`${a[2]}`)+` http://127.0.0.1:9/x'`,
 		"t4-wget-qo-attached", `zsh -c 'a=(x "$USER"); wget -qO`+statePath(`${a[2]}`)+` http://127.0.0.1:9/x'`,
 		"t4-curl-output-dir", `zsh -c 'a=(x "$USER"); curl -s -O --output-dir `+statePath(`${a[2]}`)+` http://127.0.0.1:9/x'`,
+	)
+	add("GAP-2854", "marker", "",
+		"trap-function-read", `a=("$USER"); u=${a[0]}; f() { `+state(`$u`)+`; }; trap f EXIT`,
+		"variable-function-read", `a=("$USER"); u=${a[0]}; f() { `+state(`$u`)+`; }; n=f; $n`,
+		"eval-copy-after-fixed", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; eval f; `+state(`$u`),
+		"trap-copy-after-fixed", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; trap f DEBUG; `+state(`$u`),
+		"variable-copy-after-fixed", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; n=f; $n; `+state(`$u`),
+	)
+	add("GAP-2854", "ordinary", "", "fixed-after-only-function-call", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; `+state(`$u`))
+	add("GAP-2855", "marker", "",
+		"zsh-long-options-stdin", "zsh --login --no-rcs --interactive <<'EOF'\na=(\"$USER\")\n"+state(`${a[1]}`)+"\nEOF",
+		"sh-login-stdin", "sh --login <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"zsh-attached-option-stdin", "zsh -onoclobber <<'EOF'\na=(\"$USER\")\n"+state(`${a[1]}`)+"\nEOF",
+	)
+	add("GAP-2856", "marker", "",
+		"sudo-shell", `sudo bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"doas-shell", `doas bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"setsid-shell", `setsid bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"exec-renamed-shell", `exec -a x bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"exec-login-shell", `exec -l bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"busybox-shell", `busybox sh -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"source-fd-zero", "source /dev/fd/0 <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"zsh-stdin-path", "zsh /dev/stdin <<'EOF'\na=(\"$USER\")\n"+state(`${a[1]}`)+"\nEOF",
+		"variable-eval-script", `s='a=("$USER"); `+state(`${a[0]}`)+`'; eval "$s"`,
+		"echo-escape-pipe-script", "echo -e 'a=(\"$USER\")\\n"+state(`${a[0]}`)+"' | bash",
+		"command-substitution-script", `bash -c "$(printf %s 'a=("$USER"); `+state(`${a[0]}`)+`')"`,
+	)
+	add("GAP-2857", "marker", "",
+		"subshell-inherited-read", `a=("$USER"); ( read -r u; `+state(`$u`)+` ) <<< "${a[0]}"`,
+		"if-inherited-read", `a=("$USER"); if read -r u; then `+state(`$u`)+`; fi <<< "${a[0]}"`,
+		"exec-stdin-read", `a=("$USER"); exec < <(printf %s "${a[0]}"); read -r u; `+state(`$u`),
+		"exec-named-fd-read", `a=("$USER"); exec {fd}< <(printf %s "${a[0]}"); read -r -u "$fd" u; `+state(`$u`),
+		"three-stage-read", `a=("$USER"); printf %s "${a[0]}" | cat | { read -r u; `+state(`$u`)+`; }`,
+		"zsh-print-pipe-read", `zsh -c 'a=("$USER" x); print ${a[1]} | read u; `+state(`$u`)+`'`,
+	)
+	add("GAP-2858", "marker", "",
+		"heredoc-read-before-fixed", "a=(\"$USER\"); u=${a[0]}; read -r v <<EOF; u=ordinary\n$u\nEOF\n"+state(`$v`),
+		"heredoc-script-before-fixed", "a=(\"$USER\"); u=${a[0]}; bash <<EOF; u=ordinary\n"+state(`$u`)+"\nEOF",
+	)
+	add("GAP-2859", "alert", "",
+		"nameref-element-write", `a=("$USER"); declare -n u='a[0]'; `+state(`$u`),
+		"nameref-user-write", `declare -n u=USER; `+state(`$u`),
+		"local-nameref-write", `f() { local -n r=$1; `+state(`$r`)+`; }; f USER`,
+		"alias-writer-argument", "shopt -s expand_aliases\nalias w='sed -i s/a/b/'\na=(\"$USER\")\nw "+statePath(`${a[0]}`),
+		"function-writer-argument", `w() { sed -i s/a/b/ "$1"; }; a=("$USER"); w `+statePath(`${a[0]}`),
+		"function-writer-plain-argument", `w() { sed -i s/a/b/ "$1"; }; w `+statePath(`$USER`),
+		"eval-writer-argument", `a=("$USER"); eval "sed -i s/a/b/ `+statePath(`${a[0]}`)+`"`,
+	)
+	add("GAP-2859", "ordinary", "",
+		"function-argument-is-read-only", `f() { echo "$1"; }; f `+statePath(`$USER`),
+		"function-writer-uncalled-parent", `w() { sed -i s/a/b/ "$1"; }; g() { w `+statePath(`$USER`)+`; }; echo ordinary`,
+		"nameref-writer-uncalled-function", `declare -n u=USER; f() { `+state(`$u`)+`; }; echo ordinary`,
+	)
+	add("GAP-2898", "ordinary", "",
+		"function-writer-false-branch", `w() { sed -i s/a/b/ "$1"; }; if false; then w `+statePath(`$USER`)+`; fi`,
+		"function-writer-false-and", `w() { sed -i s/a/b/ "$1"; }; false && w `+statePath(`$USER`),
+		"function-writer-true-or", `w() { sed -i s/a/b/ "$1"; }; true || w `+statePath(`$USER`),
+		"function-writer-false-loop", `w() { sed -i s/a/b/ "$1"; }; while false; do w `+statePath(`$USER`)+`; done`,
+	)
+	add("GAP-2898", "probe", "",
+		"inline-writer-false-branch", `if false; then sed -i s/a/b/ `+statePath(`$USER`)+`; fi`,
+		"inline-writer-false-and", `false && sed -i s/a/b/ `+statePath(`$USER`),
+	)
+	add("GAP-2898", "alert", "",
+		"function-writer-true-branch", `w() { sed -i s/a/b/ "$1"; }; if true; then w `+statePath(`$USER`)+`; fi`,
+		"function-writer-conditional-and", `w() { sed -i s/a/b/ "$1"; }; [ -n "$X" ] && w `+statePath(`$USER`),
+		"function-writer-conditional-branch", `w() { sed -i s/a/b/ "$1"; }; if cmd; then w `+statePath(`$USER`)+`; fi`,
+		"function-writer-eval-renamed-false", `w() { sed -i s/a/b/ "$1"; }; eval 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-2928", "eval-only", "",
+		"dead-branch-guard-change", `w() { sed -i s/a/b/ "$1"; }; if false; then eval 'false() { :; }'; fi; if false; then w `+statePath(`$USER`)+`; fi`,
+		"two-dead-eval-branches", `w() { sed -i s/a/b/ "$1"; }; `+strings.Repeat(`if false; then eval 'false() { :; }'; fi; `, 2)+`if false; then w `+statePath(`$USER`)+`; fi`,
+		"three-dead-eval-branches", `w() { sed -i s/a/b/ "$1"; }; `+strings.Repeat(`if false; then eval 'false() { :; }'; fi; `, 3)+`if false; then w `+statePath(`$USER`)+`; fi`,
+		"sixteen-dead-eval-branches", `w() { sed -i s/a/b/ "$1"; }; `+strings.Repeat(`if false; then eval 'false() { :; }'; fi; `, 16)+`if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-2928", "alert", "",
+		"uncalled-guard-changing-function", `w() { sed -i s/a/b/ "$1"; }; f() { eval 'false() { :; }'; }; if false; then w `+statePath(`$USER`)+`; fi`,
+		"guard-changing-function-called-later", `w() { sed -i s/a/b/ "$1"; }; f() { eval 'false() { :; }'; }; if false; then w `+statePath(`$USER`)+`; fi; f`,
+		"live-guard-changing-function", `w() { sed -i s/a/b/ "$1"; }; f() { eval 'false() { :; }'; }; f; if false; then w `+statePath(`$USER`)+`; fi`,
+		"live-false-function", `w() { sed -i s/a/b/ "$1"; }; false() { :; }; if false; then w `+statePath(`$USER`)+`; fi`,
+		"live-brace-group-eval", `w() { sed -i s/a/b/ "$1"; }; { eval 'false() { :; }'; }; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-2928", "no-state-write", "",
+		"child-command-substitution-eval", `w() { sed -i s/a/b/ "$1"; }; x=$(eval 'false() { :; }'); if false; then w `+statePath(`$USER`)+`; fi`,
+		"child-explicit-subshell-eval", `w() { sed -i s/a/b/ "$1"; }; (eval 'false() { :; }'); if false; then w `+statePath(`$USER`)+`; fi`,
+		"child-background-eval", `w() { sed -i s/a/b/ "$1"; }; eval 'false() { :; }' & if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-2928", "state-write", "",
+		"eval-and-writer-in-subshell", `w() { sed -i s/a/b/ "$1"; }; (eval 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi)`,
+		"parent-eval-child-writer", `w() { sed -i s/a/b/ "$1"; }; eval 'false() { :; }'; (if false; then w `+statePath(`$USER`)+`; fi)`,
+		"declared-and-called-in-subshell", `w() { sed -i s/a/b/ "$1"; }; (f() { eval 'false() { :; }'; }; f; if false; then w `+statePath(`$USER`)+`; fi)`,
+	)
+	add("GAP-2942", "ordinary", "",
+		"unrelated-exit-trap", `w() { sed -i s/a/b/ "$1"; }; trap ':' EXIT; if false; then w `+statePath(`$USER`)+`; fi`,
+		"unrelated-alias", `w() { sed -i s/a/b/ "$1"; }; alias unrelated=printf; if false; then w `+statePath(`$USER`)+`; fi`,
+		"alias-lookup-only", `w() { sed -i s/a/b/ "$1"; }; alias false; if false; then w `+statePath(`$USER`)+`; fi`,
+		"unrelated-enable", `w() { sed -i s/a/b/ "$1"; }; enable -n printf; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-2942", "state-write", "",
+		"fixed-dynamic-colon", `w() { sed -i s/a/b/ "$1"; }; x=:; $x; if false; then w `+statePath(`$USER`)+`; fi`,
+		"enable-false", `w() { sed -i s/a/b/ "$1"; }; enable -n false; if false; then w `+statePath(`$USER`)+`; fi`,
+		"alias-false", `w() { sed -i s/a/b/ "$1"; }; shopt -s expand_aliases; alias false=true; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-2974", "state-write", "",
+		"conditional-command-eval", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then x=eval; fi; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"conditional-command-eval-default", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then x=eval; fi; ${x:-false} 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"conditional-command-enable", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then x=enable; fi; $x -n false; if false; then w `+statePath(`$USER`)+`; fi`,
+		"conditional-command-alias", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then x=alias; fi; $x false=true; if false; then w `+statePath(`$USER`)+`; fi`,
+		"called-command-eval", `w() { sed -i s/a/b/ "$1"; }; x=:; f() { x=eval; }; f; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	// A dynamic command word can execute text that the fixed-word proof
+	// cannot enumerate. Its guard stays uncertain across the whole call.
+	add("GAP-2974", "state-write", "",
+		"fixed-command-repeat", `w() { sed -i s/a/b/ "$1"; }; x=:; $x; $x; if false; then w `+statePath(`$USER`)+`; fi`,
+		"fixed-command-default", `w() { sed -i s/a/b/ "$1"; }; x=:; ${x:-false}; if false; then w `+statePath(`$USER`)+`; fi`,
+		"uncalled-command-rebind", `w() { sed -i s/a/b/ "$1"; }; x=:; f() { x=eval; }; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"child-command-rebind", `w() { sed -i s/a/b/ "$1"; }; x=:; (x=eval); $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"dead-command-rebind", `w() { sed -i s/a/b/ "$1"; }; x=:; if false; then x=eval; fi; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"unrelated-command-variable", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then y=eval; fi; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-2986", "state-write", "",
+		"conditional-then-command-copy", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then x=eval; fi; y=$x; $y 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"conditional-then-two-command-copies", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then x=eval; fi; y=$x; z=$y; $z 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"unknown-command-copy", `w() { sed -i s/a/b/ "$1"; }; y=$unbound; $y 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-2986", "state-write", "",
+		"command-copy-before-change", `w() { sed -i s/a/b/ "$1"; }; x=:; y=$x; if cmd; then x=eval; fi; $y 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"dead-change-before-copy", `w() { sed -i s/a/b/ "$1"; }; x=:; if false; then x=eval; fi; y=$x; $y 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"child-change-before-copy", `w() { sed -i s/a/b/ "$1"; }; x=:; (x=eval); y=$x; $y 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"fixed-reset-before-copy", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then x=eval; fi; x=:; y=$x; $y 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-2872", "marker", "",
+		"zsh-forced-stdin-with-argument", "zsh -s -- x <<'EOF'\na=(\"$USER\")\n"+state(`${a[1]}`)+"\nEOF",
+		"bash-command-sources-stdin", "bash -c 'source /dev/stdin' <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"function-loop-copy-then-fixed", `f() { for i in 1 2; do u=${a[0]}; done; }; a=("$USER"); f; u=ordinary; `+state(`$u`),
+		"deep-reverse-copy-chain", `f11() { `+state(`$u11`)+`; }; f10() { u11=$u10; f11; }; f9() { u10=$u9; f10; }; f8() { u9=$u8; f9; }; f7() { u8=$u7; f8; }; f6() { u7=$u6; f7; }; f5() { u6=$u5; f6; }; f4() { u5=$u4; f5; }; f3() { u4=$u3; f4; }; f2() { u3=$u2; f3; }; f1() { u2=$u1; f2; }; a=("$USER"); u1=${a[0]}; f1`,
+	)
+	add("GAP-3113", "marker", "",
+		"not-found-handler", `a=("$USER"); u=${a[0]}; command_not_found_handle() { `+state(`$u`)+`; }; missing_command`,
+		"trap-before-reset", `a=("$USER"); f() { u=${a[0]}; }; trap f DEBUG; u=ordinary; `+state(`$u`),
+		"compound-eval-after-reset", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; eval 'echo x; f'; `+state(`$u`),
+		"readonly-failed-reset", "a=(\"$USER\"); u=${a[0]}; readonly u\nu=ordinary\n"+state(`$u`),
+	)
+	add("GAP-3113", "marker", "",
+		"nameref-cluster", `a=("$USER"); declare -gn u='a[0]'; sed -i s/a/b/ `+statePath(`$u`),
+		"bash-posix-alias", "bash --posix -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw "+statePath(`${a[0]}`)+"'",
+	)
+	add("GAP-3113", "ordinary", "",
+		"bash-posix-alias-fixed", "bash --posix -c 'alias w=\"sed -i s/a/b/\"\nw "+statePath("ordinary")+"'",
+	)
+	add("GAP-3113", "no-state-write", "",
+		"single-call-before-reset", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; `+state(`$u`),
+		"ordinary-uncalled", `a=("$USER"); u=${a[0]}; f() { `+state(`$u`)+`; }`,
+	)
+	add("GAP-3114", "state-write", "",
+		"loop-later-definition", `w() { sed -i s/a/b/ "$1"; }; for i in 1 2; do if false; then w `+statePath(`$USER`)+`; fi; false() { :; }; done`,
+		"trap-nested-definition", `w() { sed -i s/a/b/ "$1"; }; f() { false() { :; }; }; trap f DEBUG; if false; then w `+statePath(`$USER`)+`; fi`,
+		"readonly-command-reset", "w() { sed -i s/a/b/ \"$1\"; }; x=eval; readonly x\nx=:; $x 'false() { :; }'; if false; then w "+statePath(`$USER`)+"; fi",
+		"append-command-word", `w() { sed -i s/a/b/ "$1"; }; x=e; x+=val; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"trap-action-rebind", `w() { sed -i s/a/b/ "$1"; }; trap 'false() { :; }' DEBUG; if false; then w `+statePath(`$USER`)+`; fi`,
+		"current-shell-reply", `w() { sed -i s/a/b/ "$1"; }; x=${| false() { :; }; }; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-3114", "state-write", "",
+		"fixed-colon", `w() { sed -i s/a/b/ "$1"; }; x=:; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"uncalled-rebind", `w() { sed -i s/a/b/ "$1"; }; x=:; f() { x=eval; }; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-3115", "marker", "",
+		"bash-debugger-stdin", "bash --debugger <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"zsh-long-stdin", "zsh --no-globalrcs <<'EOF'\na=(\"$USER\")\n"+state(`${a[1]}`)+"\nEOF",
+	)
+	add("GAP-3115", "marker-twin", "",
+		"zsh-noexec", "zsh --noexec <<'EOF'\na=(\"$USER\")\n"+state(`${a[1]}`)+"\nEOF",
 	)
 	// The rebind away from the link blocks on the inspect route (the
 	// GAP-2474 reader): logged.
@@ -391,9 +653,27 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 	return rows, controls
 }
 
-// TestShellTailBindings: the shell-tail rows in five tiers on hook-cc,
-// hook-codex and inspect-oc.
-func TestShellTailBindings(t *testing.T) {
+// Each tier has its own top-level test so a slow hosted run has an independent
+// deadline. All five use the same rows and three connector routes.
+func TestShellTailBindingsDefault(t *testing.T)       { testShellTailBindingsTier(t, "default") }
+func TestShellTailBindingsStrict(t *testing.T)        { testShellTailBindingsTier(t, "strict") }
+func TestShellTailBindingsPermissive(t *testing.T)    { testShellTailBindingsTier(t, "permissive") }
+func TestShellTailBindingsManaged(t *testing.T)       { testShellTailBindingsTier(t, "managed") }
+func TestShellTailBindingsManagedStrict(t *testing.T) { testShellTailBindingsTier(t, "managed-strict") }
+
+func testShellTailBindingsTier(t *testing.T, tier string) {
+	t.Helper()
+	var pack gap0437Pack
+	found := false
+	for _, candidate := range gap0437Packs {
+		if candidate.name == tier {
+			pack, found = candidate, true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("unknown shell-tail tier %q", tier)
+	}
 	home, project, parent := g235bBinderFixture(t)
 	for _, folder := range []string{"out", "notes"} {
 		if err := os.MkdirAll(filepath.Join(project, folder), 0o700); err != nil {
@@ -405,17 +685,7 @@ func TestShellTailBindings(t *testing.T) {
 	}
 	rows, controls := shellTailRows(parent, home)
 	if only := os.Getenv("SHELLTAIL_GAP"); only != "" {
-		rows = slicesFilter(rows, func(row shellTailRow) bool { return row.gap == only })
+		rows = slices.DeleteFunc(rows, func(row shellTailRow) bool { return row.gap != only })
 	}
-	shellTailJudge(t, rows, shellTailVerdicts(t, project, rows, controls))
-}
-
-func slicesFilter[T any](in []T, keep func(T) bool) []T {
-	var out []T
-	for _, x := range in {
-		if keep(x) {
-			out = append(out, x)
-		}
-	}
-	return out
+	shellTailJudge(t, rows, shellTailVerdicts(t, project, rows, controls, pack))
 }

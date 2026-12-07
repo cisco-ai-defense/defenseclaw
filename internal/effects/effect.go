@@ -59,6 +59,10 @@ type Effect struct {
 	// Cond is true when this effect runs only on some execution paths (an
 	// if/case/loop/function body, a || alternative, after an unresolved cd).
 	Cond bool `json:"cond,omitempty"`
+	// ControlCond records actual POSIX control flow separately from the
+	// conservative Cond on a command substitution body. It is local proof
+	// metadata, not part of the serialized effect contract.
+	ControlCond bool `json:"-"`
 	// LinkTarget marks a KindLink effect that names the path a link points
 	// at (ln -s TARGET LINK, mklink LINK TARGET, New-Item -Target), not the
 	// path the link is placed at: the file itself is not changed, it gets a

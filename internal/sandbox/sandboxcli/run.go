@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/config/boxsetup"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
@@ -39,6 +40,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/wrapper"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 
@@ -115,6 +117,26 @@ func (a *App) Run(ctx context.Context, o RunOptions) (err error) {
 	}
 	if hostArgs(spec, o) {
 		return a.runHost(spec, o.Args)
+	}
+	if a.backendName() == sandboxbackend.Box {
+		recovered, recoveryErr := a.recoverBoxSetup(ctx, "this run")
+		if recoveryErr != nil {
+			return recoveryErr
+		}
+		if recovered {
+			return boxRecoveryRefusal("this run",
+				"an interrupted Box setup was restored, so Box needs setup again",
+				"Run `defenseclaw sandbox setup --backend box --install` again.")
+		}
+		pending, pendingErr := boxsetup.Pending(boxsetup.Input{ConfigPath: a.ConfigPath, DataDir: a.dataDir()})
+		if pendingErr != nil {
+			return boxRecoveryRefusal("this run", fmt.Sprintf("Box setup state cannot be read safely: %v", pendingErr),
+				"Repair the Box setup directory and run `defenseclaw sandbox setup --backend box --install` before running Box.")
+		}
+		if pending {
+			return boxRecoveryRefusal("this run", "Box setup needs a fresh installation after recovery was discarded",
+				"Run `defenseclaw sandbox setup --backend box --install` before running Box.")
+		}
 	}
 	if err := a.CheckSupported(); err != nil {
 		return err
@@ -765,6 +787,16 @@ func (a *App) checkSandboxes(ctx context.Context, api API, ready bool, run sandb
 	if !st.Enabled {
 		return nil, &DisabledError{Message: st.OffMessage() + sandboxRuntimeMissing()}
 	}
+	if !st.Available && st.Managed != nil {
+		switch st.ManagedOff() {
+		case sandboxapi.ManagedOffOrganization, sandboxapi.ManagedOffProfile, sandboxapi.ManagedOffUnavailable:
+			return nil, &DisabledError{Message: st.OffMessage(), Enabled: st.Enabled}
+		}
+	}
+	if st.DockerGroupMissing {
+		_, detail, fix := dockerGroupMissingRow(st.Managed != nil)
+		return nil, fmt.Errorf("sandboxes are unavailable: %s; %s", detail, fix.Summary)
+	}
 	if !ready && readiesAtRun(api, st) {
 		return st, nil
 	}
@@ -783,9 +815,6 @@ func (a *App) checkSandboxes(ctx context.Context, api API, ready bool, run sandb
 			return nil, &DisabledError{Message: st.OffMessage(), Enabled: st.Enabled}
 		}
 	}
-	if !st.Available && st.Managed != nil && st.PortConflict != nil {
-		return nil, errors.New(st.PortConflict.Message())
-	}
 	if !st.Available && st.Managed != nil && st.ManagedOff() == sandboxapi.ManagedOffElsewhere {
 		// Another account runs sandboxes on this computer now: the daemon's
 		// one-account-at-a-time text and who to contact (GAP-0461).
@@ -794,6 +823,9 @@ func (a *App) checkSandboxes(ctx context.Context, api API, ready bool, run sandb
 		}
 		return nil, errors.New(sandboxapi.DisplayText(firstNonEmpty(st.Reason, sandboxapi.AccountBusyMessage+".")) + " " +
 			"F" + strings.TrimPrefix(busyContact(st.Managed.RequestAccess), "f") + ".")
+	}
+	if !st.Available && st.Managed != nil && st.PortConflict != nil {
+		return nil, errors.New(st.PortConflict.Message())
 	}
 	if !st.Available {
 		reason := firstNonEmpty(st.Reason, "the daemon is not connected to an OpenShell gateway")

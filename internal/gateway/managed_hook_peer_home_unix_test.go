@@ -411,7 +411,7 @@ func TestProfileExplainDuringOutageServesCachedFacts(t *testing.T) {
 		if err != nil || subject.UserID != "1870400131" || !slices.Equal(subject.Groups, facts.Groups) || subject.cachedFactsAge <= 0 {
 			t.Fatalf("explain %s during the outage = %+v, %v; want the cached facts", spelled, subject, err)
 		}
-		if warnings := profileExplainWarnings(nil, profileDecision{}, &subject); len(warnings) != 1 ||
+		if warnings := profileExplainWarnings(nil, profileDecision{}, &subject, true); len(warnings) != 1 ||
 			!strings.Contains(warnings[0], "identity facts cached") {
 			t.Fatalf("explain warnings = %q, want the age of the cached facts", warnings)
 		}

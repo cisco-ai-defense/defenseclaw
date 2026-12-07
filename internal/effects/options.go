@@ -76,6 +76,18 @@ type Options struct {
 	// it by an earlier Write/Edit in the same session (review P2). A script run
 	// from such a path can be unwrapped one level.
 	SessionFiles map[string]string
+	// LinkNameExists reports a positively observed pre-call entry at a link's
+	// destination. Nil or false leaves the alias conservative. The gateway
+	// supplies a host-local, read-only lookup; Extract itself never reads disk.
+	LinkNameExists func(string) bool
+	// LinkNameIsDir and LinkNameIsSymlink describe a positively observed
+	// pre-call destination; Extract itself never reads the host filesystem.
+	LinkNameIsDir     func(string) bool
+	LinkNameIsSymlink func(string) bool
+	// LinkNameResolved gives the actual pre-call read target of a positively
+	// observed link name. The name itself is returned for an ordinary file;
+	// false means the link could not be resolved. Extract never reads disk.
+	LinkNameResolved func(string) (string, bool)
 	// MaxEffects bounds the output; zero uses the package default.
 	MaxEffects int
 	// loginHome is the passwd home ~Login names: Home as the walk began. The
