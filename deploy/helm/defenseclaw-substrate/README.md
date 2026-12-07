@@ -139,7 +139,7 @@ token service it does not name:
 
 ## Signed policy bundles
 
-A bundle is signed with `defenseclaw-gateway enterprise bundle sign --platform linux --device-group <cluster group>` from a
+A bundle is signed with `defenseclaw-gateway enterprise bundle sign --platform linux --min-product-version 1.0.10 --device-group <cluster group>` from a
 directory whose `config.yaml` holds `config_version: 9`, `deployment_mode: managed_enterprise` and, for the cluster, only
 `guardrail.profiles` (description and `sandbox`) and `guardrail.profile_assignments` with `match.substrate`. Sign it for
 `--platform linux` only: the other platforms refuse guardrail profiles. The other `sign` flags are the usual ones (`--in DIR`,

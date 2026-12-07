@@ -57,7 +57,7 @@ func TestGAP1183ChartReadmeBundleSigns(t *testing.T) {
 		t.Fatal("unterminated yaml block")
 	}
 	yamlText := body[:end]
-	for _, want := range []string{"--platform linux", "deployment_mode: managed_enterprise", "config_version: 9", "not_substrate_policy", "**Launcher atespaces.**"} {
+	for _, want := range []string{"--platform linux --min-product-version 1.0.10", "deployment_mode: managed_enterprise", "config_version: 9", "not_substrate_policy", "**Launcher atespaces.**"} {
 		if !strings.Contains(section, want) {
 			t.Errorf("README section does not say %q", want)
 		}
@@ -72,7 +72,7 @@ func TestGAP1183ChartReadmeBundleSigns(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeBundleTestFile(t, filepath.Join(in, "config.yaml"), []byte(yamlText))
-	out, code := runBundle(t, "sign", "--in", in, "--out", filepath.Join(e.dir, "readme.dcbundle"), "--platform", "linux",
+	out, code := runBundle(t, "sign", "--in", in, "--out", filepath.Join(e.dir, "readme.dcbundle"), "--platform", "linux", "--min-product-version", "1.0.10",
 		"--tenant", "acme", "--device-group", "eng", "--version", "3", "--created-by", "operator:alice",
 		"--key", filepath.Join(e.dir, "key.pem"), "--key-id", "k1", "--json")
 	if code != 0 {
