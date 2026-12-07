@@ -125,3 +125,10 @@ func TestKernelStatusClaimsTheShieldOnlyWhenLoaded(t *testing.T) {
 		}
 	}
 }
+
+func TestShirudoHelperReadsOnlyExportLinesWrittenAfterSourceStart(t *testing.T) {
+	export := shirudoExport()
+	if !export.SkipExisting || export.Path != shirudo.ExportPath {
+		t.Fatalf("each served source must skip the export lines earlier sources reported (GAP-3867): %+v", export)
+	}
+}

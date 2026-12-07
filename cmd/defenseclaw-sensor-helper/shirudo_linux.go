@@ -51,9 +51,17 @@ func shirudoWrap(mode string, logger *slog.Logger) func(plane.Source) plane.Sour
 		}
 		return shirudo.NewSource(shirudo.SourceOptions{
 			Native: native, Mode: mode, Rules: rules, RulesErr: err,
-			Export: &shirudo.ExportReader{Path: shirudo.ExportPath, Trusted: kernelpolicy.RootTrusted},
+			Export: shirudoExport(),
 		})
 	}
+}
+
+// shirudoExport is the export reader of one served source. It reads only
+// lines written after the source starts: the sources before it (an earlier
+// helper process, or an earlier gateway stream) reported the rest, and the
+// gateway already added their losses to its total (GAP-3867).
+func shirudoExport() *shirudo.ExportReader {
+	return &shirudo.ExportReader{Path: shirudo.ExportPath, Trusted: kernelpolicy.RootTrusted, SkipExisting: true}
 }
 
 // withShirudo adds the target's facts to kernel_status, and the reason

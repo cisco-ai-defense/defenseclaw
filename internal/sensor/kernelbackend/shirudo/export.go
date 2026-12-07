@@ -237,11 +237,21 @@ type ExportReader struct {
 	// Trusted checks the file before each read (root-owned, not writable
 	// by group or others, along the whole path).
 	Trusted func(path string) bool
+	// SkipExisting starts the first read at the end of the file's last
+	// complete line, so the reader returns only lines written after it was
+	// made. The helper makes a new reader for every source it serves (each
+	// start, each gateway stream) while the file keeps what earlier sources
+	// already reported: read again, its drop records would add their loss
+	// to the gateway's total once more per source, and its events would
+	// replay. A file that does not exist yet, or that later shrinks or is
+	// replaced, is still read from its start.
+	SkipExisting bool
 
-	offset int64
-	inode  uint64
-	opened bool
-	resets int
+	offset    int64
+	inode     uint64
+	opened    bool
+	baselined bool
+	resets    int
 	// The last complete line read is framed by where it starts, its first
 	// headSize bytes and the last tailSize bytes before offset: a file
 	// truncated and written again past offset between two reads no longer
@@ -338,6 +348,8 @@ func (r *ExportReader) Read() (snaps []Snapshot, bad int, err error) {
 		return nil, 0, fmt.Errorf("shirudo: map export path %q is not absolute", r.Path)
 	}
 	if err := checkExport(r.Path, r.Trusted); err != nil {
+		// An absent file has nothing to skip: all it will hold is new.
+		r.baselined = r.baselined || errors.Is(err, os.ErrNotExist)
 		return nil, 0, err
 	}
 	f, err := os.Open(r.Path)
@@ -349,6 +361,12 @@ func (r *ExportReader) Read() (snaps []Snapshot, bad int, err error) {
 	if err != nil {
 		return nil, 0, err
 	}
+	if r.SkipExisting && !r.baselined {
+		if err := r.skipExisting(f, info); err != nil {
+			return nil, 0, err
+		}
+	}
+	r.baselined = true
 	if inode := fileID(info); inode != r.inode || info.Size() < r.offset || !r.sameTail(f) {
 		if r.opened {
 			r.resets++
@@ -389,6 +407,38 @@ func (r *ExportReader) Read() (snaps []Snapshot, bad int, err error) {
 			snaps = append(snaps, snap)
 		}
 	}
+}
+
+// skipExisting moves the reader past the last complete line of f and frames
+// that line, as if it had read the file up to there. A line still being
+// written is left for the next read.
+func (r *ExportReader) skipExisting(f *os.File, info os.FileInfo) error {
+	size := info.Size()
+	start := max(size-exportTail, 0)
+	window := make([]byte, size-start)
+	if n, err := f.ReadAt(window, start); n != len(window) {
+		return fmt.Errorf("shirudo: map export: read the end of %s: %w", r.Path, err)
+	}
+	r.inode, r.offset, r.tailLen, r.headLen, r.lineStart = fileID(info), start, 0, 0, 0
+	end := bytes.LastIndexByte(window, '\n') + 1
+	switch {
+	case end > 0:
+	case start == 0:
+		return nil // no complete line yet
+	default:
+		// No newline in a window wider than any export line: skip it all;
+		// the rest of that line, when it ends, is a bad line.
+		r.offset = size
+		return nil
+	}
+	r.offset = start + int64(end)
+	r.tailLen = copy(r.tail[:], window[max(end-tailSize, 0):end])
+	// The line starts after the newline before it; one that starts before
+	// the window is framed by its tail alone.
+	if lineStart := bytes.LastIndexByte(window[:end-1], '\n') + 1; lineStart > 0 || start == 0 {
+		r.keepHead(window[lineStart:end], start+int64(lineStart))
+	}
+	return nil
 }
 
 // readLine returns one line with its newline, or io.EOF when no complete
