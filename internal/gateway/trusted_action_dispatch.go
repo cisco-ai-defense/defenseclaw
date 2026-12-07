@@ -1798,9 +1798,17 @@ func dispatchTrustedActionWith(
 						// A text with a syntax error: its readable statements
 						// are judged as the simple commands around this one,
 						// and the part that was not read is unknown
-						// (rel-1-0-10:GAP-0526).
-						findings = withSimpleCommandFindings(findings, trustedActionSyntaxUnreadFindings(request.EnforcementCapable,
-							unreadPartMayWriteProtected(request, generation, syntaxUnreadText(wholeCommand))))
+						// (rel-1-0-10:GAP-0526). When the unread remainder
+						// targets a protected surface, fail closed in strict
+						// via ReachUncertainEffect while keeping default/permissive
+						// alert-only (GAP-4291).
+						unread := syntaxUnreadText(wholeCommand)
+						alert := unreadPartMayWriteProtected(request, generation, unread)
+						syntaxFindings := trustedActionSyntaxUnreadFindings(request.EnforcementCapable, alert)
+						if alert && unreadPartTargetsProtectedSurface(request, unread) {
+							syntaxFindings = unreadPartProtectedUncertain(syntaxFindings, request.EnforcementCapable)
+						}
+						findings = withSimpleCommandFindings(findings, syntaxFindings)
 						continue
 					}
 					if simple.EvaluationFailure != "limit" {
@@ -8975,6 +8983,7 @@ func finalizeTrustedActionFindings(
 		sendDestination:        request.sendDestination,
 	})
 	findings = withProvenScopeFindings(generation, request, facts, findings)
+	findings = withUncertainEffectFindings(request, facts, findings)
 	if !request.StrictPolicy {
 		findings = trustedActionOrdinaryCredentialCopyFindings(facts, findings)
 	}

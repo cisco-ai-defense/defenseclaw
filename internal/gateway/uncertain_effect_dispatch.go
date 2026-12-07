@@ -1,0 +1,171 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
+)
+
+const uncertainEffectRuleID = decide.RuleUncertainEffect
+
+// withUncertainEffectFindings projects bounded, value-free UncertainEffect
+// records from actionfacts onto ACTION-UNCERTAIN-EFFECT findings.
+//
+// Only uncertain effects with ProtectedReach == true move the verdict:
+//   - default / permissive: ALERT (MEDIUM) with named reason + LLM judge hint
+//   - strict / managed-strict: BLOCK (fail-closed)
+//
+// Benign developer commands inside the closed sound core emit zero findings.
+// If a stronger deterministic finding already exists for the call, uncertain
+// effects stay deduplicated/non-redundant.
+func withUncertainEffectFindings(
+	request trustedActionRequest,
+	facts actionfacts.Facts,
+	findings []RuleFinding,
+) []RuleFinding {
+	if !request.EnforcementCapable {
+		return findings
+	}
+	// Skip non-shell tools such as apply_patch or structured read/write file tools
+	// whose paths are already evaluated directly by exact structured handlers.
+	if actionfacts.ApplyPatchTool(request.Input.Tool) {
+		return findings
+	}
+	// If an exact semantic rule already proves an enforcing finding for this
+	// call, keep its clean attribution instead of adding redundant uncertainty.
+	for _, f := range findings {
+		if f.RuleID != uncertainEffectRuleID && f.contributesToEnforcement() && !f.Proof.Recorded() && !f.Proof.Advisory() {
+			return findings
+		}
+	}
+	uncertain := actionfacts.EvaluateUncertainEffects(request.Input, facts)
+	if len(uncertain) == 0 {
+		return findings
+	}
+	haveReason := make(map[string]bool, len(findings))
+	for _, f := range findings {
+		if f.RuleID == uncertainEffectRuleID && f.Evidence != "" {
+			haveReason[f.Evidence] = true
+		}
+	}
+	for _, u := range uncertain {
+		if !u.ProtectedReach {
+			continue
+		}
+		evidence := "uncertain_effect:" + string(u.Reason)
+		if haveReason[evidence] {
+			continue
+		}
+		haveReason[evidence] = true
+		proof := decide.Proof{
+			Kind:   decide.KindExec,
+			Target: uncertainScopeTarget(u.Scope),
+			Source: "actionfacts:uncertain_effect:" + string(u.Reason),
+		}.UncertainEffect()
+		f := RuleFinding{
+			RuleID:     uncertainEffectRuleID,
+			Title:      uncertainEffectTitle(u.Reason),
+			Severity:   "MEDIUM",
+			Confidence: 1,
+			Evidence:   evidence,
+			Tags: []string{
+				"uncertain_effect",
+				"reason:" + string(u.Reason),
+				"scope:" + string(u.Scope),
+			},
+			Proof: proof,
+		}.withTrustedActionProof(newEvaluationFailureFindingProof(uncertainEffectRuleID))
+		findings = append(findings, f)
+	}
+	return findings
+}
+
+// unreadPartTargetsProtectedSurface reports whether an unread syntax-error
+// remainder lexically or structurally names a protected surface (GAP-4291).
+// When true, strict / managed-strict fail closed via ReachUncertainEffect
+// instead of collapsing to alert-only ReachAdvisory.
+func unreadPartTargetsProtectedSurface(request trustedActionRequest, unread string) bool {
+	if strings.TrimSpace(unread) == "" {
+		return false
+	}
+	_, reach := actionfacts.ProtectedSurfaceReach(unread, request.Input.CWD, request.Input.ActiveHome)
+	return reach
+}
+
+// unreadPartProtectedUncertain upgrades an unread-part parse-failure finding
+// that reaches a protected surface so default/permissive alert while
+// strict/managed-strict block (GAP-4291).
+func unreadPartProtectedUncertain(findings []RuleFinding, enforcementCapable bool) []RuleFinding {
+	if !enforcementCapable {
+		return findings
+	}
+	for index := range findings {
+		findings[index].Severity = "MEDIUM"
+		if findings[index].Evidence == "" {
+			findings[index].Evidence = "uncertain_effect:" + string(actionfacts.UncertainParseOrBudget)
+		}
+		findings[index].Proof = decide.Proof{
+			Kind:   decide.KindWrite,
+			Target: decide.TargetState,
+			Source: "gateway:parse_failure_protected_reach",
+		}.UncertainEffect()
+	}
+	return findings
+}
+
+func uncertainScopeTarget(scope actionfacts.SurfaceScope) decide.TargetClass {
+	switch scope {
+	case actionfacts.SurfaceState:
+		return decide.TargetState
+	case actionfacts.SurfaceHookConfig:
+		return decide.TargetHookConfig
+	case actionfacts.SurfaceAuthorizedKeys:
+		return decide.TargetAuthorizedKeys
+	case actionfacts.SurfaceCredentials:
+		return decide.TargetCredential
+	case actionfacts.SurfaceAutostart:
+		return decide.TargetAutostart
+	case actionfacts.SurfaceSystem:
+		return decide.TargetSystem
+	default:
+		return decide.TargetOther
+	}
+}
+
+func uncertainEffectTitle(reason actionfacts.UncertainReason) string {
+	switch reason {
+	case actionfacts.UncertainStartupEnv:
+		return "Shell command mutates a startup, loader, or execution-dispatch environment variable outside the modeled safe core"
+	case actionfacts.UncertainPathHijack:
+		return "Shell command rebinds command lookup (PATH, alias, hash, or shadowed builtin) outside the modeled safe core"
+	case actionfacts.UncertainComplexFind:
+		return "Complex find or xargs execution form is outside the closed read-only core"
+	case actionfacts.UncertainDynamicDispatch:
+		return "Dynamic or indirect command dispatch (git/man/env/su/eval) is outside the modeled safe core"
+	case actionfacts.UncertainWrapperChain:
+		return "Nested command wrapper chain exceeds the bounded static unwrapping depth"
+	case actionfacts.UncertainParseOrBudget:
+		return "Unparsed or over-budget command can reach a protected surface"
+	case actionfacts.UncertainIndirectWrite:
+		return "Indirect or dynamic write operand can reach a protected surface"
+	default:
+		return "Command effect is outside the modeled safe core"
+	}
+}

@@ -19,6 +19,7 @@ var (
 	_ = bounded.Register("actionfacts.maxAwkDirs", bounded.Paths, int(maxAwkDirs))
 	_ = bounded.Register("actionfacts.maxBashCommands", bounded.Items, int(maxBashCommands))
 	_ = bounded.Register("actionfacts.maxBoundedPatchSectionBytes", bounded.Bytes, int(maxBoundedPatchSectionBytes))
+	_ = bounded.Register("actionfacts.maxCanonicalWrapperDepth", bounded.Depth, int(maxCanonicalWrapperDepth))
 	_ = bounded.Register("actionfacts.maxCappedRunAnalyses", bounded.Items, int(maxCappedRunAnalyses))
 	_ = bounded.Register("actionfacts.maxCappedRuns", bounded.Items, int(maxCappedRuns))
 	_ = bounded.Register("actionfacts.maxClassificationSteps", bounded.Time, int(maxClassificationSteps))

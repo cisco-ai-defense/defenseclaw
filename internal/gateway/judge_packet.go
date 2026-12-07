@@ -394,7 +394,12 @@ func judgeFlaggingRules(current *ToolInspectVerdict) []string {
 	for _, finding := range current.DetailedFindings {
 		line := judgePacketValue(finding.RuleID)
 		if finding.Severity != "" {
-			line += " (" + judgePacketValue(strings.ToUpper(finding.Severity)) + ")"
+			sev := judgePacketValue(strings.ToUpper(finding.Severity))
+			if strings.HasPrefix(finding.Evidence, "uncertain_effect:") {
+				line += " (" + sev + ", " + judgePacketValue(finding.Evidence) + ")"
+			} else {
+				line += " (" + sev + ")"
+			}
 		}
 		if line == "" || seen[line] || len(rules) >= maxJudgePacketRules {
 			continue

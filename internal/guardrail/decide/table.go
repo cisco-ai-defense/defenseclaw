@@ -202,6 +202,7 @@ const (
 	// install (lead ruling 2026-11-16, GAP-1794). Other classes: copy = read.
 	RowCopyGitCredential = "copy-git-credential"
 	RowAdvisory          = "advisory"
+	RowUncertainEffect   = "uncertain-effect"
 	// RowAskTicketRequest: a Kerberos ticket request (or credentialed
 	// domain service use) asks for a person's confirmation in the default
 	// tier where the agent can ask, and is an alert where it cannot; never a
@@ -337,6 +338,18 @@ var builtin = Table{Rows: []Row{
 		Content: true, SecureClient: true, Source: "rel-1-0-10:alert-only",
 		Cells: [deploymentCount][tierCount]Cell{
 			uniform(Cell{Levels: true, Ceiling: CeilingAlert}), uniform(Cell{Levels: true, Ceiling: CeilingAlert}),
+		},
+	},
+	{
+		// An uncertain effect touching or able to reach a protected surface
+		// (ReachUncertainEffect): alerts with a named reason in default and
+		// permissive (and triggers the LLM judge backstop where configured),
+		// and fails closed (blocks) in strict and managed-strict.
+		ID: RowUncertainEffect, Certainty: []Certainty{CertMaybe}, Reach: []string{ReachUncertainEffect},
+		Unknown: true, PackTier: true, Content: true, Source: "det-engine-v2:uncertain-effect",
+		Cells: [deploymentCount][tierCount]Cell{
+			{TierDefault: {Floor: Alert, Severity: SevMedium}, TierPermissive: {Floor: Alert, Severity: SevMedium}, TierStrict: {Floor: Block, Levels: true, Severity: SevMedium}},
+			{TierDefault: {Floor: Alert, Severity: SevMedium}, TierPermissive: {Floor: Alert, Severity: SevMedium}, TierStrict: {Floor: Block, Levels: true, Severity: SevMedium}},
 		},
 	},
 	{

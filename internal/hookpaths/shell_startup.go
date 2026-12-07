@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -211,6 +212,25 @@ var shellStartupCodeRunners = map[string]bool{
 // overwritten-redirect proofs (shellStartupUnknownForCommand); the touch -h
 // and replace-verb proofs read a ShellStartup (mayChange), which a per-user
 // gateway takes from the client's header.
+// ShellCommandUncertainEffects delegates shell startup, PATH, wrapper,
+// dynamic-dispatch, and complex-find uncertainty analysis to the single
+// authoritative implementation in actionfacts so hookpaths and actionfacts
+// never drift.
+func ShellCommandUncertainEffects(command, cwd, home string) []actionfacts.UncertainEffect {
+	return actionfacts.EvaluateUncertainEffects(actionfacts.Input{
+		Tool:       "Bash",
+		Command:    command,
+		CWD:        cwd,
+		ActiveHome: home,
+	}, actionfacts.Facts{})
+}
+
+// IsExecutionSensitiveEnvVar delegates environment-variable classification to
+// actionfacts.ClassifyEnvVarRole (single source of truth).
+func IsExecutionSensitiveEnvVar(name string) bool {
+	return actionfacts.ClassifyEnvVarRole(name).IsExecutionSensitive()
+}
+
 func shellStartupUnknown(calls func(function string) bool) bool {
 	if os.Getenv("BASH_ENV") != "" || os.Getenv("ENV") != "" {
 		return true

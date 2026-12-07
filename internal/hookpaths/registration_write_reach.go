@@ -1107,6 +1107,14 @@ func registrationLoopStatementTargets(stmt *syntax.Stmt, values actionValues, cw
 // -execdir or -okdir child runs in that file folder, so a relative name there
 // is the file beside it. -delete names no path of its own; the folder reader
 // judges it by the search root.
+// FindDispatchUncertain reports whether a parsed find argv falls outside the
+// closed read-only core using actionfacts.AnalyzeFindDispatch (single source
+// of truth shared with actionfacts).
+func FindDispatchUncertain(argv []string, cwd, home string) (actionfacts.FindDispatchResult, bool) {
+	res := actionfacts.AnalyzeFindDispatch(argv, cwd, home)
+	return res, res.Class == actionfacts.FindUncertainComplex
+}
+
 func registrationFindActionTargets(args []*syntax.Word, values actionValues, cwd, home string, protected protectedFiles) []string {
 	var targets []string
 	var reached []string

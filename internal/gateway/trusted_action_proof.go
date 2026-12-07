@@ -143,7 +143,7 @@ func newParserShadowFindingProof(ruleID string) findingProof {
 // diagnostic and cannot decide an action.
 func newEvaluationFailureFindingProof(ruleID string) findingProof {
 	return newFindingProof(findingProofEvaluationFailure, ruleID,
-		ruleID == "ACTION-COMPOUND-LIMIT" || ruleID == parseFailureRuleID)
+		ruleID == "ACTION-COMPOUND-LIMIT" || ruleID == parseFailureRuleID || ruleID == uncertainEffectRuleID)
 }
 
 func newFindingProof(
@@ -212,6 +212,11 @@ func applyTrustedActionProofBoundary(
 			// Alert-only owners have already passed their exact semantic
 			// prerequisite. They deliberately cannot authorize confirm/block,
 			// so they do not require an enforcement-eligible command projection.
+			continue
+		}
+		if finding.Proof.IsUncertainEffect() && finding.proof.authorizes(finding.RuleID) {
+			// Structured UncertainEffect proofs keep ReachUncertainEffect so
+			// default/permissive alert and strict/managed-strict block.
 			continue
 		}
 		if finding.proof.authorizes(finding.RuleID) {
