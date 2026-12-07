@@ -16,8 +16,9 @@ import (
 )
 
 type contractCoverageCalls struct {
-	mu   sync.Mutex
-	hits map[string]int
+	mu     sync.Mutex
+	hits   map[string]int
+	issued map[string]struct{}
 }
 
 func (c *contractCoverageCalls) hit(name string) {
@@ -32,50 +33,70 @@ func (c *contractCoverageCalls) count(name string) int {
 	return c.hits[name]
 }
 
+func (c *contractCoverageCalls) rememberIssued(approvals []sandboxapi.Approval) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, approval := range approvals {
+		c.issued[approval.ID] = struct{}{}
+	}
+}
+
+func (c *contractCoverageCalls) decidedIssued(id, decision string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.issued[id]; ok {
+		c.hits["DecideIssuedApproval/"+decision]++
+	}
+}
+
+func contractCoverageRoute(sandbox string) string {
+	if sandbox == "no-such-sandbox" {
+		return "unknown"
+	}
+	if sandbox == "" {
+		return "all"
+	}
+	return "real"
+}
+
 type contractCoverageBackend struct {
 	backend.Backend
 	calls *contractCoverageCalls
 }
 
 func (b *contractCoverageBackend) Unblock(ctx context.Context, req sandboxapi.UnblockRequest) (*sandboxapi.UnblockResponse, error) {
-	if req.Sandbox == "no-such-sandbox" {
-		b.calls.hit("Unblock")
-	}
+	b.calls.hit("Unblock/" + contractCoverageRoute(req.Sandbox))
 	return b.Backend.Unblock(ctx, req)
 }
 
 func (b *contractCoverageBackend) PolicyTest(ctx context.Context, req sandboxapi.PolicyTestRequest) (*sandboxapi.PolicyTestResult, error) {
-	if req.Sandbox == "no-such-sandbox" {
-		b.calls.hit("PolicyTest")
-	}
+	b.calls.hit("PolicyTest/" + contractCoverageRoute(req.Sandbox))
 	return b.Backend.PolicyTest(ctx, req)
 }
 
 func (b *contractCoverageBackend) Explain(ctx context.Context, req sandboxapi.ExplainRequest) (*sandboxapi.Explain, error) {
-	if req.Sandbox == "no-such-sandbox" {
-		b.calls.hit("Explain")
-	}
+	b.calls.hit("Explain/" + contractCoverageRoute(req.Sandbox))
 	return b.Backend.Explain(ctx, req)
 }
 
 func (b *contractCoverageBackend) Approvals(ctx context.Context, sandbox string) ([]sandboxapi.Approval, error) {
-	if sandbox == "no-such-sandbox" {
-		b.calls.hit("Approvals")
+	b.calls.hit("Approvals/" + contractCoverageRoute(sandbox))
+	approvals, err := b.Backend.Approvals(ctx, sandbox)
+	if err == nil {
+		b.calls.rememberIssued(approvals)
 	}
-	return b.Backend.Approvals(ctx, sandbox)
+	return approvals, err
 }
 
 func (b *contractCoverageBackend) PolicyDecision(ctx context.Context, req sandboxapi.PolicyDecisionRequest) (*sandboxapi.PolicyDecisionResponse, error) {
-	if req.Sandbox == "no-such-sandbox" {
-		b.calls.hit("PolicyDecision")
-	}
+	b.calls.hit("PolicyDecision/" + contractCoverageRoute(req.Sandbox))
 	return b.Backend.PolicyDecision(ctx, req)
 }
 
 func (b *contractCoverageBackend) DecideApproval(ctx context.Context, id string, decision sandboxapi.ApprovalDecision) (*sandboxapi.ApprovalResult, error) {
 	result, err := b.Backend.DecideApproval(ctx, id, decision)
 	if err == nil {
-		b.calls.hit("DecideIssuedApproval")
+		b.calls.decidedIssued(id, decision.Decision)
 	}
 	return result, err
 }
@@ -84,7 +105,7 @@ func (b *contractCoverageBackend) DecideApproval(ctx context.Context, id string,
 // guard for the shared backend contract. The contract's own assertions still
 // check the responses; this test proves its rows actually call those verbs.
 func TestBackendContractExercisesRouterCallsAndIssuedApproval(t *testing.T) {
-	calls := &contractCoverageCalls{hits: map[string]int{}}
+	calls := &contractCoverageCalls{hits: map[string]int{}, issued: map[string]struct{}{}}
 	backendtest.Run(t, func(t *testing.T) backendtest.Env {
 		e := newEnv(t, nil)
 		e.run()
@@ -100,9 +121,38 @@ func TestBackendContractExercisesRouterCallsAndIssuedApproval(t *testing.T) {
 			},
 		}
 	})
-	for _, name := range []string{"Unblock", "PolicyTest", "Explain", "Approvals", "PolicyDecision", "DecideIssuedApproval"} {
-		if got := calls.count(name); got == 0 {
-			t.Errorf("backend contract never exercised %s", name)
+	t.Run("RealName", func(t *testing.T) {
+		e := newEnv(t, nil)
+		e.run()
+		b := &contractCoverageBackend{Backend: e.m, calls: calls}
+		const name = "contract-routed"
+		if _, err := b.Create(t.Context(), sandboxapi.CreateRequest{Name: name, Harness: "claudecode", Project: e.otherProject(name)}); err != nil {
+			t.Fatal(err)
 		}
+		if _, err := b.Unblock(t.Context(), sandboxapi.UnblockRequest{Sandbox: name, Host: "example.org"}); sandboxapi.IsCode(err, sandboxapi.CodeNotFound) {
+			t.Fatalf("real Unblock routed as unknown: %v", err)
+		}
+		if _, err := b.PolicyTest(t.Context(), sandboxapi.PolicyTestRequest{Sandbox: name, Checks: []sandboxapi.PolicyCheck{{Host: "example.org", Port: 443}}}); err != nil {
+			t.Fatalf("real PolicyTest: %v", err)
+		}
+		if _, err := b.Explain(t.Context(), sandboxapi.ExplainRequest{Sandbox: name}); err != nil {
+			t.Fatalf("real Explain: %v", err)
+		}
+		if _, err := b.Approvals(t.Context(), name); err != nil {
+			t.Fatalf("real Approvals: %v", err)
+		}
+		if _, err := b.PolicyDecision(t.Context(), sandboxapi.PolicyDecisionRequest{Sandbox: name, Host: "example.org", Kind: "block"}); sandboxapi.IsCode(err, sandboxapi.CodeNotFound) {
+			t.Fatalf("real PolicyDecision routed as unknown: %v", err)
+		}
+	})
+	for _, name := range []string{"Unblock", "PolicyTest", "Explain", "Approvals", "PolicyDecision"} {
+		for _, route := range []string{"unknown", "real"} {
+			if got := calls.count(name + "/" + route); got == 0 {
+				t.Errorf("backend contract never exercised %s on %s sandbox", name, route)
+			}
+		}
+	}
+	if calls.count("DecideIssuedApproval/approve") == 0 {
+		t.Error("backend contract never approved an ID returned by Approvals")
 	}
 }
