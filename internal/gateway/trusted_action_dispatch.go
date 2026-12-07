@@ -14622,6 +14622,55 @@ func posixReadingTwinRequest(request trustedActionRequest) (trustedActionRequest
 	return twin, true
 }
 
+// withRaiseOnlyTwinFindings is findings with the findings of the plain
+// reading of a wrapped call (wrapperExactTwinRequest) that raise it: a rule
+// the call lacks is added, and an enforcing finding takes the place of the
+// calls finding of the same rule that may not enforce. The calls own
+// findings are never folded away or replaced by a weaker one: the wrapped
+// form keeps a cell above its plain spelling (taskset 1 cp
+// ~/.git-credentials /tmp/x keeps its effects-lane block, where the plain
+// cp alerts MEDIUM), as parity only raises the lower form (R-NOLOSS; DET111
+// ruling 2026-11-25T01:30Z).
+func withRaiseOnlyTwinFindings(findings, twin []RuleFinding) []RuleFinding {
+	for _, plain := range twin {
+		key := trustedActionFindingKey(plain.RuleID)
+		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
+			return trustedActionFindingKey(finding.RuleID) == key
+		})
+		switch {
+		case index < 0:
+			if !foldsAStrongerEffectFinding(findings, plain) {
+				findings = append(findings, plain)
+			}
+		case plain.contributesToEnforcement() && !findings[index].contributesToEnforcement():
+			findings[index] = withFloorRaiseOnlyOf(plain, findings[index])
+		}
+	}
+	return findings
+}
+
+// foldsAStrongerEffectFinding reports that f, a 1.0.10 finding, would fold
+// an effects-lane finding of findings (decide.FoldsIntoLegacy, the fold the
+// call list gets last) that is stronger than f: by enforcement, or by
+// severity at the same enforcement.
+func foldsAStrongerEffectFinding(findings []RuleFinding, f RuleFinding) bool {
+	if isEffectFinding(f) {
+		return false
+	}
+	for _, effect := range findings {
+		if !isEffectFinding(effect) || len(withoutEffectsFoldedInto([]RuleFinding{effect}, []RuleFinding{f})) == 1 {
+			continue
+		}
+		switch enforces := effect.contributesToEnforcement(); {
+		case enforces && !f.contributesToEnforcement():
+			return true
+		case enforces == f.contributesToEnforcement() && guardrailSeverityRank(effect.Severity) > guardrailSeverityRank(f.Severity):
+			return true
+		}
+	}
+	return false
+}
+
 // withRaiseOnlyExactWrapperFindings carries every distinct rule of a proven
 // static wrapper's plain child. Semantic owners group equivalent rules for
 // dispatch, but the plain call can report several catalog IDs in one cell;
