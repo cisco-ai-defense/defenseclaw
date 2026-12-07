@@ -77,6 +77,21 @@ func TestFindMCPAsUserServerNeedsTheScannedDefinition(t *testing.T) {
 	}
 }
 
+// A Claude Code plugin server is published under its plugin:<plugin>:<server>
+// name with no project; the request names it the same way.
+func TestFindMCPAsUserServerFindsAPluginServer(t *testing.T) {
+	plugin := config.MCPServerEntry{Name: "plugin:usm-kit:kit-time", Command: `C:\Users\dcw-std1\.claude\plugins\cache\usm\usm-kit\1.0.0\bin\time.exe`, Connector: "claudecode", SourceScope: "plugin"}
+	user := config.MCPServerEntry{Name: "kit-time", Command: "npx", Connector: "claudecode"}
+	request, err := mcpasuser.NewRequest("DefenseClawGateway", "S-1-5-21-1-2-3-1001", plugin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := findMCPAsUserServer([]config.MCPServerEntry{user, plugin}, request)
+	if err != nil || found.Name != plugin.Name || found.Command != plugin.Command {
+		t.Fatalf("found %+v, %v", found, err)
+	}
+}
+
 // #1164: the launcher an as-user scan starts is the one the agent would run
 // with the server's env, and only a trusted one: a server PATH entry or a
 // file in the working folder that puts another npx first, a same-name .bat

@@ -344,11 +344,25 @@ func (s *MCPScanner) buildArgs(target string) []string {
 		args = append(args, "--scan-instructions")
 	}
 
-	if s.Project != "" && s.Connector != "" {
+	if s.entryOnStdin() {
+		if s.Connector != "" {
+			args = append(args, "--connector", s.Connector)
+		}
+		args = append(args, "--entry-stdin")
+	} else if s.Project != "" && s.Connector != "" {
 		args = append(args, "--connector", s.Connector)
 	}
 	args = append(args, target)
 	return args
+}
+
+// entryOnStdin reports a local plugin server on the scanner CLI path. The CLI
+// resolves names from connector configs only, which do not list plugin
+// servers, so their definition goes on stdin with “--entry-stdin“.
+func (s *MCPScanner) entryOnStdin() bool {
+	entry := s.ServerEntry
+	return !usesScannerRuntime(s.Config.Binary) && entry != nil &&
+		entry.SourceScope == "plugin" && entry.Command != "" && entry.URL == ""
 }
 
 // runtimeServerEntry contains only the local launch fields understood by the
@@ -738,6 +752,12 @@ func (s *MCPScanner) Scan(ctx context.Context, target string) (*ScanResult, erro
 			return nil, err
 		}
 		cmd.Stdin = bytes.NewReader(input)
+	} else if s.entryOnStdin() {
+		entry, err := s.runtimeServerEntry()
+		if err != nil {
+			return nil, fmt.Errorf("scanner: encode MCP server entry: %w", err)
+		}
+		cmd.Stdin = bytes.NewReader(entry)
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
