@@ -24,6 +24,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -35,6 +36,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 // OpenShell sandbox profiles, from loosest to strictest. They name the
@@ -1096,9 +1098,11 @@ func (c *Config) validateBoxDataDir() error {
 	if dir == "" {
 		return nil
 	}
-	resolved, err := filepath.EvalSymlinks(dir)
-	if err == nil && resolved != dir {
-		return fmt.Errorf("sandbox.box.data_dir must not contain a symbolic link")
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return fmt.Errorf("sandbox.box.data_dir must be a clean absolute path")
+	}
+	if err := boxDataDirNoLinks(dir); err != nil {
+		return fmt.Errorf("sandbox.box.data_dir must not contain a symbolic link or junction and must be readable: %w", err)
 	}
 	if err := safefile.ValidatePrivateDirectory(dir); err != nil {
 		return fmt.Errorf("sandbox.box.data_dir must be an existing private directory: %w", err)
@@ -1107,23 +1111,57 @@ func (c *Config) validateBoxDataDir() error {
 	if dataRoot == "" {
 		dataRoot = DefaultDataPath()
 	}
-	dataRoot, err = filepath.Abs(dataRoot)
+	dataRoot, err := filepath.Abs(dataRoot)
 	if err != nil {
 		return fmt.Errorf("sandbox.box.data_dir: resolve the data directory: %w", err)
 	}
-	if resolvedRoot, resolveErr := filepath.EvalSymlinks(dataRoot); resolveErr == nil {
-		dataRoot = resolvedRoot
-	} else if !errors.Is(resolveErr, os.ErrNotExist) {
-		return fmt.Errorf("sandbox.box.data_dir: resolve the data directory: %w", resolveErr)
-	}
 	boxBin := filepath.Join(dataRoot, "sandbox", "box-bin")
-	if boxPathContains(dir, boxBin) || boxPathContains(boxBin, dir) {
-		return fmt.Errorf("sandbox.box.data_dir must not overlap the Box binary directory")
+	for _, resolve := range winpath.DenySenseResolvers() {
+		resolvedBox, resolveErr := resolve(dir)
+		if resolveErr != nil {
+			return fmt.Errorf("sandbox.box.data_dir: resolve the Box directory: %w", resolveErr)
+		}
+		resolvedBin, resolveErr := boxResolveExistingPrefix(resolve, boxBin)
+		if resolveErr != nil {
+			return fmt.Errorf("sandbox.box.data_dir: resolve the data directory: %w", resolveErr)
+		}
+		if !boxLocalVolumeSpelling(resolvedBox) || !boxLocalVolumeSpelling(resolvedBin) {
+			return fmt.Errorf("sandbox.box.data_dir and the Box binary directory must resolve to local drive paths")
+		}
+		if boxPathContains(resolvedBox, resolvedBin) || boxPathContains(resolvedBin, resolvedBox) {
+			return fmt.Errorf("sandbox.box.data_dir must not overlap the Box binary directory")
+		}
 	}
 	return nil
 }
 
+func boxResolveExistingPrefix(resolve func(string) (string, error), path string) (string, error) {
+	var missing []string
+	for {
+		resolved, err := resolve(path)
+		if err == nil {
+			return filepath.Join(append([]string{resolved}, missing...)...), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return "", err
+		}
+		missing = append([]string{filepath.Base(path)}, missing...)
+		path = parent
+	}
+}
+
 func boxPathContains(parent, child string) bool {
+	if runtime.GOOS == "windows" {
+		if winpath.SameWindowsPath(parent, child) {
+			return true
+		}
+		_, err := winpath.ElementsBelow(parent, child)
+		return err == nil
+	}
 	rel, err := filepath.Rel(parent, child)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

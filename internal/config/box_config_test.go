@@ -141,3 +141,14 @@ func TestSandboxBoxConfigRejectsRelativePaths(t *testing.T) {
 		}
 	}
 }
+
+func TestBoxDataDirValidationRejectsRelativeAndUncleanPaths(t *testing.T) {
+	unclean := t.TempDir() + string(filepath.Separator) + ".." + string(filepath.Separator) + "state"
+	for _, dir := range []string{"box-state", unclean} {
+		cfg := DefaultConfig()
+		cfg.Sandbox.Box.DataDir = dir
+		if err := cfg.validateBoxDataDir(); err == nil || !strings.Contains(err.Error(), "clean absolute path") {
+			t.Fatalf("Box data directory %q = %v, want clean absolute path refusal", dir, err)
+		}
+	}
+}
