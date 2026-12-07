@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
-	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/hostuser"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 )
@@ -74,7 +74,7 @@ func testBoxBindingSpec(rec *record) sandboxauth.Spec {
 
 func TestBoxIngressUsesResolvedHostIdentity(t *testing.T) {
 	rec := testRecord("alpha", "bx-000000000101")
-	host, err := manager.ResolveHostUser(nil)
+	host, err := hostuser.Resolve(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

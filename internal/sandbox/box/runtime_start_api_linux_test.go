@@ -16,7 +16,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/compile"
-	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
+	profiles "github.com/defenseclaw/defenseclaw/internal/sandbox/profileid"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )

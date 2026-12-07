@@ -15,7 +15,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
-	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/hostuser"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
@@ -122,7 +122,7 @@ func boxIngressSpec(rec *record, masks []workspace.MaskedPath) (sandboxauth.Spec
 	if contract.Status != connector.HookCompatibilityKnown || contract.Contract.ContractID == "" {
 		return sandboxauth.Spec{}, errors.New("box hook contract is unavailable")
 	}
-	host, err := manager.ResolveHostUser(nil)
+	host, err := hostuser.Resolve(nil)
 	if err != nil {
 		return sandboxauth.Spec{}, fmt.Errorf("box host user: %w", err)
 	}

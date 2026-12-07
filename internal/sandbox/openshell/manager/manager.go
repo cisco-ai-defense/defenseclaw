@@ -33,8 +33,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/user"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,13 +47,13 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/destinations"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/feed"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/hostuser"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/triage"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/catalog"
-	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
 
 // Defaults.
@@ -86,11 +84,7 @@ func detached(ctx context.Context, timeout time.Duration) (context.Context, cont
 }
 
 // HostUser is the account the sandbox runs as in mount mode.
-type HostUser struct {
-	UID  int
-	GID  int
-	Name string
-}
+type HostUser = hostuser.HostUser
 
 // ProxyControl is the running egress proxy. *egress.Proxy satisfies it.
 // Each sandbox's proxy credential carries the sandbox's own decider; the
@@ -510,32 +504,7 @@ func New(opts Options) (*Manager, error) {
 
 // ResolveHostUser returns the account identity shared by sandbox backends.
 // A root daemon cannot mint a sandbox host identity.
-func ResolveHostUser(h *HostUser) (HostUser, error) {
-	if h != nil {
-		if h.UID <= 0 || h.GID <= 0 {
-			return HostUser{}, errors.New("sandbox manager: sandboxes never run as root")
-		}
-		out := *h
-		if out.Name == "" {
-			// A managed host's sandbox daemon passes its own uid and gid;
-			// the account name comes from the account database, as below.
-			if u, err := user.LookupId(strconv.Itoa(out.UID)); err == nil {
-				out.Name = useridentity.BareAccountName(u.Username)
-			}
-		}
-		return out, nil
-	}
-	uid, gid := os.Getuid(), os.Getgid()
-	if uid <= 0 || gid <= 0 {
-		return HostUser{}, errors.New("sandbox manager: the DefenseClaw daemon must not run as root to manage sandboxes")
-	}
-	out := HostUser{UID: uid, GID: gid}
-	if u, err := user.LookupId(strconv.Itoa(uid)); err == nil {
-		// The bare account: a binding refuses SSSD's alice@realm form.
-		out.Name = useridentity.BareAccountName(u.Username)
-	}
-	return out, nil
-}
+func ResolveHostUser(h *HostUser) (HostUser, error) { return hostuser.Resolve(h) }
 
 // Feed returns the activity feed.
 func (m *Manager) Feed() *feed.Feed { return m.feed }

@@ -11,7 +11,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
+	profiles "github.com/defenseclaw/defenseclaw/internal/sandbox/profileid"
 )
 
 func TestRenderBoxIngressSecretIsDestinationScoped(t *testing.T) {

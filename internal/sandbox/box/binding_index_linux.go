@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
-	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxname"
 )
 
 // publishBindingIndex is the last durable step before FileStore.Mint. A
@@ -21,7 +21,7 @@ import (
 func (r *Runtime) publishBindingIndex(name, id string) error {
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
-	if !validBoxID(id) || !openshell.ValidSandboxName(name) || !r.hasCreatingID(id) {
+	if !validBoxID(id) || !sandboxname.Valid(name) || !r.hasCreatingID(id) {
 		return errors.New("box binding index: creating record is unavailable")
 	}
 	r.mu.Lock()

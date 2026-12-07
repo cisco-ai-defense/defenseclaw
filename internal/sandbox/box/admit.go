@@ -13,8 +13,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/compile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/credplan"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
-	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxname"
+	profiles "github.com/defenseclaw/defenseclaw/internal/sandbox/profileid"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
@@ -86,7 +86,7 @@ func (r *Runtime) admitCreate(ctx context.Context, cfg *config.Config, req sandb
 	if err != nil {
 		return createAdmission{}, sandboxapi.Errorf(sandboxapi.CodeInvalid, "Box could not generate a sandbox name")
 	}
-	if !openshell.ValidSandboxName(name) {
+	if !sandboxname.Valid(name) {
 		return createAdmission{}, sandboxapi.Errorf(sandboxapi.CodeInvalid, "invalid Box sandbox name")
 	}
 	repo, err := admission.RepoPolicy(project, req.RepoPolicyDigest, r.logf)

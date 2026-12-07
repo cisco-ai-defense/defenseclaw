@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
-	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxname"
 )
 
 // bindingIndex is published before minting a Box credential. It carries no
@@ -79,7 +79,7 @@ func (r *Runtime) loadBindingIndexes() (map[string]bindingIndex, error) {
 		}
 		var indexed bindingIndex
 		if json.Unmarshal(data, &indexed) != nil || indexed.Version != 1 ||
-			indexed.SandboxID != "box:"+id || !openshell.ValidSandboxName(indexed.Name) {
+			indexed.SandboxID != "box:"+id || !sandboxname.Valid(indexed.Name) {
 			return nil, fmt.Errorf("box binding index %s: marker identity is invalid", id)
 		}
 		if other := names[indexed.Name]; other != "" {
