@@ -22,6 +22,12 @@ func (r *Runtime) mintBoxBinding(rec *record, spec sandboxauth.Spec) (sandboxaut
 	if rec == nil || r.bindings == nil {
 		return sandboxauth.Binding{}, "", sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box binding store is unavailable")
 	}
+	r.mu.Lock()
+	active := r.activeCreates[rec.Name] == rec.ID && !r.admissionClosedLocked() && !r.unavailable
+	r.mu.Unlock()
+	if !active {
+		return sandboxauth.Binding{}, "", sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box active create reservation is unavailable")
+	}
 	if err := r.publishBindingIndex(rec.Name, rec.ID); err != nil {
 		return sandboxauth.Binding{}, "", sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box binding index could not be published: %v", err)
 	}
@@ -32,9 +38,20 @@ func (r *Runtime) mintBoxBinding(rec *record, spec sandboxauth.Spec) (sandboxaut
 	binding, token, err := r.bindings.Mint(spec)
 	if errors.Is(err, sandboxauth.ErrExists) {
 		stale, lookupErr := r.bindings.Lookup(rec.Name)
-		if lookupErr != nil || stale.SandboxID != spec.SandboxID {
+		if lookupErr != nil {
 			return sandboxauth.Binding{}, "", sandboxapi.Errorf(sandboxapi.CodeUnavailable,
-				"a binding for %s exists that Box did not create; choose another name or remove its owner first", rec.Name)
+				"Box binding owner for %s could not be read", rec.Name)
+		}
+		if stale.SandboxID != spec.SandboxID {
+			// Mint wrote nothing. Release this fresh Box reservation so the
+			// foreign owner retains its normal name and adoption path.
+			r.finishActiveCreate(rec.Name, rec.ID)
+			if cleanupErr := r.discardUnstarted(rec.Name); cleanupErr != nil {
+				return sandboxauth.Binding{}, "", sandboxapi.Errorf(sandboxapi.CodeUnavailable,
+					"Box foreign-binding refusal could not release its reservation")
+			}
+			return sandboxauth.Binding{}, "", sandboxapi.Errorf(sandboxapi.CodeConflict,
+				"a sandbox binding for %s exists that Strands Box did not create; choose another name, or delete the OpenShell sandbox %s first", rec.Name, rec.Name)
 		}
 		removed, revokeErr := r.bindings.RevokeMatching(spec.SandboxID, spec.SandboxName, stale.ID)
 		if revokeErr != nil || !removed {
@@ -49,7 +66,8 @@ func (r *Runtime) mintBoxBinding(rec *record, spec sandboxauth.Spec) (sandboxaut
 	defer r.reloadMu.Unlock()
 	r.mu.Lock()
 	current := r.records[rec.Name]
-	if r.admissionClosedLocked() || r.unavailable || current == nil || current.ID != rec.ID ||
+	if r.admissionClosedLocked() || r.unavailable || r.activeCreates[rec.Name] != rec.ID ||
+		current == nil || current.ID != rec.ID ||
 		current.Phase != "creating" || current.BindingID != "" {
 		r.unavailable = true
 		r.mu.Unlock()

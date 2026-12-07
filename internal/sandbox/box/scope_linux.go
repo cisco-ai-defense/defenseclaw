@@ -247,3 +247,30 @@ func stopBoxScope(ctx context.Context, id, nonce, invocation string) error {
 	}
 	return errors.New("box scope: tasks or unit remain after cgroup.kill")
 }
+
+// proveBoxScopeAbsent can release an index-only orphan only when both the
+// deterministic user scope and its cgroup have disappeared. It cannot kill a
+// live scope without the record's nonce, and therefore refuses uncertainty.
+func proveBoxScopeAbsent(ctx context.Context, id string) error {
+	unit, err := boxScopeUnit(id)
+	if err != nil {
+		return err
+	}
+	if err := boxScopePrerequisites(); err != nil {
+		return err
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	state, err := showBoxScope(checkCtx, unit)
+	if err != nil {
+		return err
+	}
+	if state.loadState != "not-found" || state.activeState != "inactive" || state.controlGroup != "" {
+		return errors.New("box scope: orphan unit may still contain a workload")
+	}
+	path := boxCgroupRoot + expectedBoxCgroup(unit)
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("box scope: orphan cgroup absence cannot be proven")
+	}
+	return nil
+}

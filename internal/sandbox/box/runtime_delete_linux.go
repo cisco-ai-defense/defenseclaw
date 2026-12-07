@@ -33,7 +33,20 @@ func (r *Runtime) Delete(ctx context.Context, name string, req sandboxapi.Delete
 	}
 	rec := r.records[name]
 	if rec == nil {
+		orphanID := ""
+		for id, indexed := range r.bindingIndexes {
+			if indexed.Name == name {
+				orphanID = id
+				break
+			}
+		}
 		r.mu.Unlock()
+		if orphanID != "" {
+			if err := r.deleteIndexedOrphan(ctx, name, orphanID); err != nil {
+				return nil, err
+			}
+			return &sandboxapi.DeleteResponse{Name: name, Deleted: true}, nil
+		}
 		return nil, sandboxapi.Errorf(sandboxapi.CodeNotFound, "Box sandbox %q was not found", name)
 	}
 	needsStop := rec.Phase == "ready" || rec.ScopeNonce != "" || rec.ScopeInvocation != ""

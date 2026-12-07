@@ -18,6 +18,9 @@ import (
 type Runtime struct {
 	runtimeCore
 	sweepMu sync.Mutex
+	// scopeAbsence is a test seam. Production proves a missing record's
+	// deterministic systemd unit and cgroup are both absent before cleanup.
+	scopeAbsence func(context.Context, string) error
 	// Nil uses the production pin verifier and delegated scope starter.
 	boxPinVerifier func(string, string, string, string) error
 	scopeStarter   func(context.Context, string, string, []string) (string, <-chan error, error)
