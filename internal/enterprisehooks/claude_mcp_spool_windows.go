@@ -62,7 +62,7 @@ func (s windowsMCPSpoolSource) servers(sid, home string, logf func(string, ...an
 
 var windowsClaudeMCPSpoolSource = windowsMCPSpoolSource{
 	connector: "claudecode", label: "Claude Code", tmpPattern: ".claude-mcp-*", file: ".claude.json",
-	read: windowsClaudeStateServers,
+	readIncomplete: windowsClaudeUserServers,
 }
 
 var windowsKiroMCPSpoolSource = windowsMCPSpoolSource{
@@ -187,6 +187,66 @@ var windowsCodexPluginServers = func(codexHome, home string, configData []byte) 
 		return nil, fmt.Errorf("Codex plugin cache below %s: %w", codexHome, err) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
 	}
 	return config.ReadCodexPluginMCPServersFromConfig(codexHome, configData)
+}
+
+// windowsClaudeUserServers reads the Claude Code MCP servers of the account
+// whose profile is home: those of .claude.json and its projects
+// (windowsClaudeStateServers), then the servers of the plugins installed in
+// %USERPROFILE%\.claude\plugins, a .claude.json server winning a name both
+// use. A missing .claude.json still publishes the plugin servers. A plugin
+// that cannot be read leaves the record holding what was read and returns
+// its error as the fourth value, as for Codex.
+func windowsClaudeUserServers(sid, home string, logf func(string, ...any)) ([]config.MCPServerEntry, string, []ClaudeMCPProjectSkip, error, error) {
+	servers, unreadablePath, skipped, err := windowsClaudeStateServers(sid, home, logf)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, unreadablePath, skipped, nil, err
+	}
+	plugins, pluginErr := windowsClaudeAccountPluginServers(sid, home)
+	if pluginErr != nil && logf != nil {
+		logf("[hook-enumerator] WARN Claude Code plugin MCP servers for %s: %v", sid, pluginErr)
+	}
+	return appendCodexPluginSpoolServers(servers, plugins), "", skipped, pluginErr, nil
+}
+
+// windowsClaudeAccountPluginServers reads the account's plugin servers from
+// %USERPROFILE%\.claude. CLAUDE_CONFIG_DIR and CLAUDE_CODE_PLUGIN_CACHE_DIR
+// move the plugins elsewhere; when the account sets either to another
+// folder, that folder is not read and the error says so, so the account's
+// Claude Code inventory is reported incomplete rather than short.
+func windowsClaudeAccountPluginServers(sid, home string) ([]config.MCPServerEntry, error) {
+	account, err := windows.StringToSid(sid)
+	if err != nil {
+		return nil, err
+	}
+	claudeDir := filepath.Join(home, ".claude")
+	for _, relocation := range []struct{ name, standard string }{
+		{"CLAUDE_CONFIG_DIR", claudeDir},
+		{"CLAUDE_CODE_PLUGIN_CACHE_DIR", filepath.Join(claudeDir, "plugins")},
+	} {
+		value, err := windowsAccountFolderVariable(account, home, relocation.name)
+		if err != nil {
+			return nil, fmt.Errorf("resolve %s: %w", relocation.name, err)
+		}
+		if value != "" && !strings.EqualFold(filepath.Clean(value), relocation.standard) {
+			return nil, fmt.Errorf("%s moves the account's Claude Code plugins to %s, which is not read", relocation.name, value)
+		}
+	}
+	return windowsClaudePluginServers(home)
+}
+
+// windowsClaudePluginServers reads the plugin MCP servers installed below
+// home\.claude\plugins. No folder from the profile down to the plugin
+// registry, the cache or settings.json may be a link or other reparse point,
+// and the reader takes only install folders below the cache reached through
+// real folders, so the enumerator, which runs as LocalSystem, reads only
+// what the account placed there. Tests replace it.
+var windowsClaudePluginServers = func(home string) ([]config.MCPServerEntry, error) {
+	for _, rel := range []string{`.claude\plugins\installed_plugins.json`, `.claude\plugins\cache`, `.claude\settings.json`} {
+		if err := inventoryDACLRejectLinkBelow(home, rel); err != nil {
+			return nil, fmt.Errorf("Claude Code plugin path %s below %s: %w", rel, home, err) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
+		}
+	}
+	return config.ReadClaudePluginMCPServersUnder(filepath.Join(home, ".claude"))
 }
 
 // windowsCursorUserServers reads the Cursor MCP servers of the account whose

@@ -89,6 +89,52 @@ func TestReadClaudePluginMCPServersUnderPartialReads(t *testing.T) {
 	}
 }
 
+// Claude Code's plugin loading rules: .mcp.json loads first, then each shape
+// manifest mcpServers declares in order, an array mixing files and inline
+// maps included, and a name declared later replaces an earlier one. A plugin
+// whose manifest sets defaultEnabled to false is off until enabledPlugins
+// turns it on. An MCP bundle is not read and makes the read partial.
+func TestReadClaudePluginMCPServersFollowsClaudeLoadingRules(t *testing.T) {
+	claudeDir := filepath.Join(t.TempDir(), ".claude")
+	mixed := writeClaudePluginInstall(t, claudeDir, "m", "mixed", "1", map[string]string{
+		".mcp.json":                  `{"mcpServers":{"shared":{"command":"root"},"root-only":{"command":"r"}}}`,
+		"mcp/extra.json":             `{"mcpServers":{"from-file":{"command":"f"}}}`,
+		".claude-plugin/plugin.json": `{"name":"mixed","mcpServers":["./mcp/extra.json",{"shared":{"command":"manifest"}}]}`,
+	})
+	quiet := writeClaudePluginInstall(t, claudeDir, "m", "quiet", "1", map[string]string{
+		".claude-plugin/plugin.json": `{"name":"quiet","defaultEnabled":false,"mcpServers":{"q":{"command":"q"}}}`,
+	})
+	optedIn := writeClaudePluginInstall(t, claudeDir, "m", "opted-in", "1", map[string]string{
+		".claude-plugin/plugin.json": `{"name":"opted-in","defaultEnabled":false,"mcpServers":{"o":{"command":"o"}}}`,
+	})
+	writeClaudePluginRegistry(t, claudeDir, map[string]string{"mixed@m": mixed, "quiet@m": quiet, "opted-in@m": optedIn})
+	writeCodexPluginTestFile(t, filepath.Join(claudeDir, "settings.json"), `{"enabledPlugins":{"opted-in@m":true}}`)
+
+	entries, err := ReadClaudePluginMCPServersUnder(claudeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := codexEntriesByName(entries)
+	if len(entries) != 5 || byName["plugin:mixed:root-only"].Name == "" || byName["plugin:mixed:from-file"].Name == "" {
+		t.Fatalf("entries = %+v", entries)
+	}
+	if shared := byName["plugin:mixed:shared"]; shared.Command != "manifest" || shared.Source != filepath.Join(mixed, ".claude-plugin", "plugin.json") {
+		t.Fatalf("shared = %+v, want the manifest definition declared last", shared)
+	}
+	if !byName["plugin:quiet:q"].Disabled || byName["plugin:opted-in:o"].Disabled {
+		t.Fatalf("defaultEnabled: quiet %+v, opted-in %+v", byName["plugin:quiet:q"], byName["plugin:opted-in:o"])
+	}
+
+	bundled := writeClaudePluginInstall(t, claudeDir, "m", "bundled", "1", map[string]string{
+		".claude-plugin/plugin.json": `{"name":"bundled","mcpServers":["./server.mcpb",{"inline":{"command":"i"}}]}`,
+	})
+	writeClaudePluginRegistry(t, claudeDir, map[string]string{"bundled@m": bundled})
+	entries, err = ReadClaudePluginMCPServersUnder(claudeDir)
+	if err == nil || len(entries) != 1 || entries[0].Name != "plugin:bundled:inline" {
+		t.Fatalf("bundle: entries=%+v err=%v, want the inline server and an error", entries, err)
+	}
+}
+
 func TestReadMCPServersClaudeCodeIncludesPlugins(t *testing.T) {
 	claudeDir := filepath.Join(t.TempDir(), ".claude")
 	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)

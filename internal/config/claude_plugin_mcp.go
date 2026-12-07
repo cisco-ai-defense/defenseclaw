@@ -124,7 +124,8 @@ func claudePluginRootMCPServers(root string) []MCPServerEntry {
 // plugin:<plugin>:<server> as claudePluginMCPServers names them. Only an
 // install folder below claudeDir/plugins/cache, reached through real
 // folders, is read; another install path is left out. A plugin that
-// settings.json enabledPlugins sets to false keeps its servers, marked
+// settings.json enabledPlugins sets to false, or that it leaves unset while
+// the manifest sets defaultEnabled to false, keeps its servers, marked
 // Disabled. Servers read before an unreadable, invalid or unsafe source are
 // returned with its error.
 func ReadClaudePluginMCPServersUnder(claudeDir string) ([]MCPServerEntry, error) {
@@ -186,10 +187,7 @@ func ReadClaudePluginMCPServersUnder(claudeDir string) ([]MCPServerEntry, error)
 		if strings.TrimSpace(plugin) == "" || strings.ContainsAny(plugin, `:/\`) {
 			continue
 		}
-		disabled := false
-		if enabled, ok := settings.EnabledPlugins[id]; ok && !enabled {
-			disabled = true
-		}
+		enabled, set := settings.EnabledPlugins[id]
 		for _, r := range records {
 			root := strings.TrimSpace(r.InstallPath)
 			if !filepath.IsAbs(root) {
@@ -206,10 +204,11 @@ func ReadClaudePluginMCPServersUnder(claudeDir string) ([]MCPServerEntry, error)
 			if !present {
 				continue
 			}
-			entries, err := claudePluginRootMCPServersWithStatus(root)
+			entries, defaultOff, err := claudePluginRootMCPServersWithStatus(root)
 			if err != nil {
 				errs = append(errs, err)
 			}
+			disabled := set && !enabled || !set && defaultOff
 			for _, entry := range entries {
 				entry.Name = "plugin:" + plugin + ":" + entry.Name
 				entry.SourceScope = "plugin"
@@ -228,10 +227,14 @@ func ReadClaudePluginMCPServersUnder(claudeDir string) ([]MCPServerEntry, error)
 
 // claudePluginRootMCPServersWithStatus is claudePluginRootMCPServers that
 // refuses a file resolving outside the plugin and reports a source that
-// could not be read.
-func claudePluginRootMCPServersWithStatus(root string) ([]MCPServerEntry, error) {
+// could not be read. As Claude Code loads them, .mcp.json comes first, then
+// each shape the manifest mcpServers declares in order (a file, an inline
+// map, or an array of either), and a name declared later replaces an earlier
+// one. An MCP bundle (.mcpb, .dxt or a URL) is not read and is reported, so
+// the inventory is incomplete rather than silently short. defaultOff reports
+// a manifest that sets defaultEnabled to false.
+func claudePluginRootMCPServersWithStatus(root string) (entries []MCPServerEntry, defaultOff bool, _ error) {
 	var errs []error
-	var entries []MCPServerEntry
 	readFile := func(rel string) {
 		path, err := pluginRootFile(root, rel, "Claude Code")
 		if errors.Is(err, fs.ErrNotExist) {
@@ -259,19 +262,32 @@ func claudePluginRootMCPServersWithStatus(root string) ([]MCPServerEntry, error)
 			err = json.Unmarshal(data, &manifest)
 		}
 		if err == nil {
-			switch servers := manifest["mcpServers"].(type) {
-			case map[string]any:
-				inline, inlineErr := readMCPFromAnyPaths(manifest, []string{"mcpServers"})
-				for index := range inline {
-					inline[index].Source = manifestPath
-				}
-				entries = append(entries, inline...)
-				err = inlineErr
-			case string:
-				if filepath.IsAbs(servers) {
-					err = fmt.Errorf("Claude Code plugin %s names MCP servers outside the plugin: %s", root, servers)
-				} else {
-					readFile(filepath.FromSlash(servers))
+			defaultOff = manifest["defaultEnabled"] == false
+			declared := []any{manifest["mcpServers"]}
+			if list, ok := manifest["mcpServers"].([]any); ok {
+				declared = list
+			}
+			for _, shape := range declared {
+				switch servers := shape.(type) {
+				case map[string]any:
+					inline, inlineErr := readMCPFromAnyPaths(map[string]any{"mcpServers": servers}, []string{"mcpServers"})
+					for index := range inline {
+						inline[index].Source = manifestPath
+					}
+					entries = append(entries, inline...)
+					if inlineErr != nil {
+						errs = append(errs, inlineErr)
+					}
+				case string:
+					lower := strings.ToLower(servers)
+					switch {
+					case strings.HasSuffix(lower, ".mcpb") || strings.HasSuffix(lower, ".dxt") || strings.Contains(lower, "://"):
+						errs = append(errs, fmt.Errorf("Claude Code plugin %s declares an MCP bundle that is not read: %s", root, servers)) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
+					case filepath.IsAbs(servers):
+						errs = append(errs, fmt.Errorf("Claude Code plugin %s names MCP servers outside the plugin: %s", root, servers)) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
+					default:
+						readFile(filepath.FromSlash(servers))
+					}
 				}
 			}
 		}
@@ -286,7 +302,23 @@ func claudePluginRootMCPServersWithStatus(root string) ([]MCPServerEntry, error)
 			entries[i].Args[j] = expand(entries[i].Args[j])
 		}
 	}
-	return dedupMCPEntries(entries), errors.Join(errs...)
+	return lastDeclaredMCPEntries(entries), defaultOff, errors.Join(errs...)
+}
+
+// lastDeclaredMCPEntries keeps, for each name, the entry declared last, at
+// the position the name first appeared.
+func lastDeclaredMCPEntries(entries []MCPServerEntry) []MCPServerEntry {
+	index := make(map[string]int, len(entries))
+	out := make([]MCPServerEntry, 0, len(entries))
+	for _, entry := range entries {
+		if at, ok := index[entry.Name]; ok {
+			out[at] = entry
+			continue
+		}
+		index[entry.Name] = len(out)
+		out = append(out, entry)
+	}
+	return out
 }
 
 // lookupClaudePluginMCPServer finds the plugin server a Claude Code tool call
