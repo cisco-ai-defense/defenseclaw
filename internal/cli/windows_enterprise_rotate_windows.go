@@ -13,8 +13,6 @@
 package cli
 
 import (
-	"errors"
-
 	"github.com/spf13/cobra"
 
 	"github.com/defenseclaw/defenseclaw/internal/cliusage"
@@ -31,7 +29,7 @@ import (
 // while that user's session is available, so it has no participant that
 // can move every user before a new key takes effect. Replacing the key
 // there would refuse users' hooks until each one signed in again.
-var errWindowsCredentialRotationUnavailable = errors.New(
+var errWindowsCredentialRotationUnavailable error = userSentences(
 	"rotate-credentials is not available for Windows managed deployments yet: the Windows lifecycle cannot move " +
 		"every user to a new per-user credential key before the key takes effect, because its hook guardian " +
 		"renders a user's credentials only while that user is signed in. Nothing was changed.")

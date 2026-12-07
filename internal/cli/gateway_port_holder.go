@@ -224,7 +224,7 @@ func problemClause(problem string) string {
 // listener (GAP-1967), so the gateway, which then cannot bind the port,
 // often exits first: that exit names the holder too.
 func explainForeignListenerAtReadiness(cfg *config.Config, err error) error {
-	if cfg == nil || !(errors.Is(err, errGatewayIdentityMismatch) || errors.Is(err, errGatewayExitedBeforeReadiness)) {
+	if cfg == nil || (!errors.Is(err, errGatewayIdentityMismatch) && !errors.Is(err, errGatewayExitedBeforeReadiness)) {
 		return err
 	}
 	if problem := foreignGatewayListener(cfg); problem != "" {

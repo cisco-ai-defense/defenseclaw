@@ -227,10 +227,10 @@ func managedWindowsAdminCommandAnswer(where, command string) error {
 		detail = " To see an account's own protection (its agents and Cowork), sign in as that standard account and run " +
 			managedWindowsCommand("status") + " in a PowerShell prompt that is not elevated; an elevated prompt, and every prompt of the built-in Administrator account, gets this answer."
 	}
-	return fmt.Errorf("this computer's DefenseClaw is managed by your organization (%s), so `%s` has no per-user "+
+	return userSentences(fmt.Sprintf("this computer's DefenseClaw is managed by your organization (%s), so `%s` has no per-user "+
 		"deployment to check and nothing for you to do; your administrator can check the managed deployment %s, "+
 		"and your account's agents with %s.%s Nothing was changed.",
-		where, command, managedWindowsAdminStatusHint(), managedWindowsAccountAgentsCommand(), detail)
+		where, command, managedWindowsAdminStatusHint(), managedWindowsAccountAgentsCommand(), detail))
 }
 
 // managedWindowsTUIAnswer tells a user on a managed Windows computer that

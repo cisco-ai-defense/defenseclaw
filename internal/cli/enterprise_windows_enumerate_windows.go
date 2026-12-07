@@ -267,7 +267,10 @@ const (
 type enterpriseWindowsExcludedRevokeModeKey struct{}
 
 func enterpriseWindowsExcludedRevokeModeOf(ctx context.Context) enterpriseWindowsExcludedRevokeMode {
-	mode, _ := ctx.Value(enterpriseWindowsExcludedRevokeModeKey{}).(enterpriseWindowsExcludedRevokeMode)
+	mode, ok := ctx.Value(enterpriseWindowsExcludedRevokeModeKey{}).(enterpriseWindowsExcludedRevokeMode)
+	if !ok {
+		return enterpriseWindowsExcludedRevokeBackground
+	}
 	return mode
 }
 
