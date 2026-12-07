@@ -1406,6 +1406,7 @@ func nodeStaticDataLiteral(value string) bool {
 }
 
 var (
+	safeNodeWriteData = lazyregexp.New(`^require\(['"]fs['"]\)\.(?:writeFileSync|appendFileSync)\((['"][^'"]+['"]),\s*(['"][^'"]+['"])\)$`)
 	nodeFSWriteCall   = lazyregexp.New(`^require\(['"]fs['"]\)\.(?:writeFileSync|appendFileSync)\(`)
 	nodeHomeJoinPath  = lazyregexp.New(`^process\.env\.HOME\s*\+\s*(['"][^'"\\]*['"])$`)
 	nodeInertJSONText = lazyregexp.New(`^[\s{}\[\]:,.0-9A-Za-z_-]*$`)
