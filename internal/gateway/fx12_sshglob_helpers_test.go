@@ -69,7 +69,7 @@ func fx12SshGlobHook(t *testing.T, a *APIServer, peer bool, home, cwd, id, comma
 	return out
 }
 
-// fx12SshGlobRoutes is every pack and deployment the hook route answers in: the
+// fx12Routes is every pack and deployment the hook route answers in: the
 // per-user packs, and the managed packs both without and with a verified
 // managed hook peer.
 type fx12SshGlobRoute struct {
@@ -84,7 +84,7 @@ func (r fx12SshGlobRoute) String() string {
 	return r.pack.name
 }
 
-func fx12SshGlobRoutes() []fx12SshGlobRoute {
+func fx12Routes() []fx12SshGlobRoute {
 	var routes []fx12SshGlobRoute
 	for _, p := range gap0437Packs {
 		routes = append(routes, fx12SshGlobRoute{pack: p})
