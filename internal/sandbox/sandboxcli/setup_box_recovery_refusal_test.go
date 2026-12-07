@@ -311,3 +311,23 @@ func registerBoxRunsForTest(t *testing.T) {
 	boxRunsRegistered = func(*config.Config) bool { return true }
 	t.Cleanup(func() { boxRunsRegistered = prior })
 }
+
+// A pending Box setup must not change what a run says in this release: the
+// Preview run limit comes first, and the run leaves the config alone.
+func TestBoxRunRefusesPendingSetupWithThePreviewLimit(t *testing.T) {
+	registerBoxRunsForTest(t)
+	a, configPath, _, _ := boxDiscardRecoveryFixture(t)
+	boxRunsRegistered = func(*config.Config) bool { return false }
+	before, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refusal *sandboxapi.BackendRefusal
+	err = a.Run(context.Background(), RunOptions{Harness: "claude"})
+	if !errors.As(err, &refusal) || refusal.Code != sandboxapi.ReasonBackendPreviewRun {
+		t.Fatalf("run with a pending Box setup = %v; want the Preview run refusal before setup recovery", err)
+	}
+	if after, err := os.ReadFile(configPath); err != nil || string(after) != string(before) {
+		t.Fatalf("a refused Box run changed the config: %v", err)
+	}
+}

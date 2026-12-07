@@ -123,6 +123,8 @@ func (a *App) Run(ctx context.Context, o RunOptions) (err error) {
 		// and doctor, and the run names the Preview limit.
 		return sandboxapi.BoxRunRefusal(a.ManagedHost(), boxRequestAccess(a.Cfg))
 	}
+	// The registered-Box run path below returns with the Box run path in the
+	// next release; its tests reach it through registerBoxRunsForTest.
 	if a.backendName() == sandboxbackend.Box {
 		recovered, recoveryErr := a.recoverBoxSetup(ctx, "this run")
 		if recoveryErr != nil {

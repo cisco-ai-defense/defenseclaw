@@ -362,3 +362,26 @@ func TestUnnamedPolicyCallsKeepRegisteredOpenShellWithUnregisteredBoxDefault(t *
 		t.Fatalf("registered OpenShell policy calls blocked with Box default: %v", osb.calls)
 	}
 }
+
+func TestSandboxStatusNamesTheOrganizationForAManagedBoxDefault(t *testing.T) {
+	ctl := &fakeSandboxController{}
+	api, h := sandboxTestAPI(t, ctl, true)
+	cfg := config.DefaultConfig()
+	cfg.DeploymentMode = "managed_enterprise"
+	cfg.Enterprise.Profile = "standalone"
+	cfg.Sandbox.Backend = sandboxbackend.Box
+	cfg.Sandbox.Admin.RequestAccess = "it-security@example.com"
+	if !cfg.StandaloneEnterprise() {
+		t.Skip("fixture is not a standalone managed config on this platform")
+	}
+	api.configSnapshot = func() *config.Config { return cfg }
+	w := serve(h, sandboxRequest("GET", sandboxapi.PathStatus, ""))
+	var st sandboxapi.Status
+	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(st.Reason, sandboxapi.BoxRunsUnsupported) || !strings.Contains(st.Reason, "it-security@example.com") ||
+		strings.Contains(st.Reason, "sandbox.backend: openshell") {
+		t.Fatalf("managed Box default status reason = %q; want the organization's contact", st.Reason)
+	}
+}
