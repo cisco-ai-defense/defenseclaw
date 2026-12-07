@@ -312,7 +312,6 @@ These messages come from the agent, its installer or its own command checks. Def
 | Hermes | `node not available (Hermes-managed Node not installed)` from its file lint | Hermes's linter looks for its own Node, not yours. Your Node builds and tests still work. |
 | Hermes | `pygount: command not found` in its inspection skill | The bundled skill uses the optional `pygount` tool. Install it, or let Hermes use its fallback. |
 | Hermes | `pm-runtime: invalid package install stamp`, or `Permission denied` on `.install.lock` when you add an MCP server | Hermes cannot read or create its own runtime files for your account, often in a shared Hermes install. Check the path, owner and permissions the message names. See [Hermes limits](/docs/connectors/hermes#limits). |
-| OpenCode | `npm warn install-scripts: postinstall ... is not covered by allowScripts` during `npm install -g opencode-ai` | npm reports the package's install script. The CLI works (`opencode --version`). |
 | OpenClaw | Its coding-agent skill runs `codex exec --full-auto` or puts `pty:true` in a shell command and fails | The bundled OpenClaw skill does not match the installed Codex CLI. The model can still run Codex directly. |
 
 ## Sandboxes

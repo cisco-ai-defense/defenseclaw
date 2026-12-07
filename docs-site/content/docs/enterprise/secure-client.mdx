@@ -311,9 +311,16 @@ closed.
   `data.json`. The `skill_actions`, `mcp_actions` and `plugin_actions` keys are checked
   at load but do not decide. `scanners.mcp_scanner.unverified_server` does not apply:
   Secure Client keeps its own closed admission for unverified MCP servers.
-- Hook contracts match agent versions exactly. A version newer than every reviewed
-  range, or a missing or malformed version, gets the reviewed best-effort contract
-  with open delivery. The standalone version floors do not apply.
+- Hook contracts match agent versions exactly. A newer version, an unsupported
+  older version, or a missing or malformed version gets the reviewed best-effort
+  contract with open delivery, except for the Kiro cases below. An incompatible
+  prior contract also uses open delivery unless the Kiro floor check refuses the
+  change. A new Kiro CLI enrollment below its hook floor is refused. A Kiro IDE
+  below its hook floor or with an unreadable version is refused. An older Kiro CLI
+  with an existing enrollment may keep its hooks repaired, including when the
+  enrollment recorded no prior version. While below the floor, a change from a
+  recorded agent version or contract is refused. Status still reports that CLI
+  as uncovered. The standalone version floors do not apply.
 
 </Accordion>
 <Accordion title="Hook fail mode">

@@ -28,7 +28,7 @@ const openCodeV1Package = "opencode-ai"
 // and the exact remedy.
 const openCodeV1Reason = "it is OpenCode V1 (opencode-ai), which cannot run the DefenseClaw OpenCode V2 plugin, so its tool calls run unchecked: " +
 	"OpenCode is NOT protected until OpenCode V2 (@opencode/cli 2.x) is installed. Fix: npm uninstall -g opencode-ai " +
-	"(with the --prefix it was installed under), npm install -g @opencode/cli@2, then run opencode service restart as the user"
+	"(with the --prefix it was installed under), npm install -g @opencode/cli@2.2, then run opencode service restart as the user"
 
 // isOpenCodeV1 reports whether an unprotected-agents entry is OpenCode V1:
 // its version has major 1, or, without a version it can trust, the copy is

@@ -18,7 +18,7 @@ def opencode(monkeypatch):
 
 def test_upgrade_check_refuses_a_guarded_opencode_v1(opencode, tmp_path):
     opencode["value"] = ("1.18.34", "/opt/agents/bin/opencode")
-    with pytest.raises(MigrationError, match=r"OpenCode V1.*nothing was changed.*@opencode/cli@2"):
+    with pytest.raises(MigrationError, match=r"OpenCode V1.*nothing was changed.*@opencode/cli@2[.]2"):
         migrations._check_opencode_v2(str(tmp_path), "1.0.6")
     opencode["value"] = ("opencode v2.2.3", "/home/u/.npm/bin/opencode")
     migrations._check_opencode_v2(str(tmp_path), "1.0.6")

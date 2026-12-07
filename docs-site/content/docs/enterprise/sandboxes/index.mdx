@@ -76,7 +76,9 @@ The managed gateway is the policy authority and starts no sandbox. Each user's s
 
 ## Install OpenShell
 
-DefenseClaw never ships OpenShell. `enterprise.openshell.install` says who provides it:
+The standalone rpm and pkg packages do not include OpenShell. A separate offline OpenShell bundle supplies `openshell`, `openshell-gateway` and `openshell-driver-vm` under `/usr/local`. The file `payload/openshell/VERSION` inside the bundle records its OpenShell version. For MicroVM use, place the driver in a [supported driver folder](#the-microvm-driver).
+
+Get the matching bundle from the deployment channel that supplied your DefenseClaw release. Upgrade OpenShell with a bundle carrying the intended version. Removing the DefenseClaw rpm or pkg leaves OpenShell installed; remove it through that deployment channel. `enterprise.openshell.install` says who provides OpenShell:
 
 - **`prerequisite` (default).** You install one reviewed OpenShell build on every host. `ensure` verifies the version, binaries, driver, `e2fsprogs` (macOS), Docker or `/dev/kvm`, and the service settings. A miss refuses sandboxes with `openshell_prerequisite_missing` and a fix line. It never installs anything.
 - **`setup`.** Each user's daemon downloads NVIDIA's release at the first sandbox, into that user's home, with no sudo. Use it when you want no per-host packaging. It needs an exact `version` pin.
@@ -297,7 +299,7 @@ The MicroVM driver runs each sandbox in a small virtual machine instead of a con
 | Docker | Needed for the agent images, and for the fallback | Docker Desktop running for the person |
 | When it can't run | The Docker fallback (default) or a refusal with `driver_fallback: none` | No fallback: the sandbox is refused with the reason |
 
-- **Driver folder.** `ensure` renders `driver_dir` from the first of `/usr/libexec/openshell`, `/usr/lib/openshell` and `/usr/local/libexec/openshell` (macOS: `/opt/homebrew/libexec/openshell`, `/usr/local/libexec/openshell`) that holds `openshell-driver-vm`.
+- **Driver folder.** `ensure` renders `driver_dir` from the first of `/usr/libexec/openshell`, `/usr/lib/openshell` and `/usr/local/libexec/openshell` (macOS: `/usr/local/libexec/openshell`, `/opt/homebrew/libexec/openshell`) that holds `openshell-driver-vm`.
 - **Group changes.** Changes to `kvm` and `docker` reach a running host within about 30 seconds.
 - **Records.** Each sandbox records `defenseclaw.sandbox.driver` and `defenseclaw.sandbox.driver_reason` (`configured`, `kvm_available`, `kvm_missing`, `kvm_access`, `cpu_virtualization`, `vm_driver_missing`, `vm_prerequisite_missing`). `enterprise <os> sandbox list` and `sandbox explain --registration` show them too.
 - **Docker on a managed Mac.** `enterprise.openshell.driver: docker` needs Docker Desktop 29.8 or newer (its Linux VM has Landlock) running in each user's desktop session, with **Settings → Resources → Network → Enable host networking** turned on.
@@ -399,7 +401,7 @@ During the switch the lifecycle stops the user's sandbox daemon and socket and h
 - **Processes of one account share a trust boundary.** A registration vouches for the account, not for a VM. A user can deliberately create a registration for their own account. It never reaches another account's policy, the audit record names the account, and the registration tripwire flags one that no guest backs. Hooks relayed for it are judged under that person's own profile, so `required_for` stops normal host use of an agent, not a user who deliberately does this.
 - **Other accounts can see a sandbox daemon.** The daemon is an ordinary process of its account. macOS has no `hidepid`: any account can run `ps -axo user,comm` and see that another account runs a sandbox daemon. Linux shows the same by default; mount `/proc` with `hidepid=2` to hide other accounts' processes (DefenseClaw does not change the host's mount options).
 - **MicroVMs on Linux with KVM** are a Preview and do not start with OpenShell 0.1.6; see [The docker fallback](#the-docker-fallback).
-- **No bundling.** DefenseClaw never ships OpenShell in its packages. You provide it (`prerequisite`) or let each user's daemon download NVIDIA's release at first use (`setup`).
+- **OpenShell supply.** The standalone rpm and pkg packages do not include OpenShell. Provide it (`prerequisite`) or let each user's daemon download NVIDIA's release at first use (`setup`). The separate offline OpenShell bundle also carries it; see [Install OpenShell](#install-openshell).
 
 ## Next
 

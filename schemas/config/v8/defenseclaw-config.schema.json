@@ -7115,7 +7115,7 @@
           "type": "object",
           "additionalProperties": false,
           "x-defenseclaw-removed-in": 10,
-          "description": "How the lifecycle provides and pins OpenShell for managed sandboxes (standalone profile). DefenseClaw never ships OpenShell.",
+          "description": "How the lifecycle provides and pins OpenShell for managed sandboxes (standalone profile). The standalone rpm and pkg packages do not include OpenShell.",
           "properties": {
             "install": {
               "type": "string",

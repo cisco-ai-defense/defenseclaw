@@ -910,7 +910,7 @@ class TestSetupConnectorVersionGate(unittest.TestCase):
         for version in ("1.18.9", "1.19.0", "3.0.0"):
             guidance = _connector_contract_upgrade_guidance("opencode", "OpenCode", version)
             self.assertIn("Install OpenCode V2", guidance)
-            self.assertIn("@opencode/cli@2", guidance)
+            self.assertIn("@opencode/cli@2.2", guidance)
 
     def test_opencode_v1_is_refused_even_with_the_drift_override(self) -> None:
         for mode in ("observe", "action"):
