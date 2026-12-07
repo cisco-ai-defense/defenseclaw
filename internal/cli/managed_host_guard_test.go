@@ -393,13 +393,15 @@ func (f standaloneGuardFixture) service(image string, registerErr error) func() 
 }
 
 var (
-	// userWritableVendorDirectory is what the strict check reports for a
+	// errUserWritableVendorDirectory is what the strict check reports for a
 	// vendor directory that keeps the ProgramData Users create-child grant,
 	// as one created by Secure Client or another Cisco product does.
-	userWritableVendorDirectory = errors.New(`C:\ProgramData\Cisco: untrusted Windows principal S-1-5-32-545 has write-like access mask 0x116`)
-	gatewayServiceNotRegistered = errors.New("open service DefenseClawGateway: The specified service does not exist as an installed service.")
-	standaloneGatewayImage      = `"C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw-gateway.exe"`
-	secureClientGatewayImage    = `"C:\Program Files\Cisco\Cisco Secure Client\DefenseClaw\bin\defenseclaw-gateway.exe"`
+	errUserWritableVendorDirectory = errors.New(`C:\ProgramData\Cisco: untrusted Windows principal S-1-5-32-545 has write-like access mask 0x116`)
+	// errGatewayServiceNotRegistered is the Windows service manager's own
+	// text, which ends with a period.
+	errGatewayServiceNotRegistered = userSentences("open service DefenseClawGateway: The specified service does not exist as an installed service.")
+	standaloneGatewayImage         = `"C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw-gateway.exe"`
+	secureClientGatewayImage       = `"C:\Program Files\Cisco\Cisco Secure Client\DefenseClaw\bin\defenseclaw-gateway.exe"`
 )
 
 func TestManagedStandaloneRecordCountsFallsBackToTheGatewayService(t *testing.T) {
@@ -414,30 +416,30 @@ func TestManagedStandaloneRecordCountsFallsBackToTheGatewayService(t *testing.T)
 	}{
 		{
 			name:  "administrator reads the record",
-			trust: func(string) error { return nil }, service: f.service("", gatewayServiceNotRegistered),
+			trust: func(string) error { return nil }, service: f.service("", errGatewayServiceNotRegistered),
 			counts: true, where: f.record,
 		},
 		{
 			name:  "standard user below an administrator-only vendor directory",
-			trust: f.standardUserTrust(nil), service: f.service("", gatewayServiceNotRegistered),
+			trust: f.standardUserTrust(nil), service: f.service("", errGatewayServiceNotRegistered),
 			counts: true, where: f.record,
 		},
 		{
 			name:  "standard user below a user-writable vendor directory on a standalone host",
-			trust: f.standardUserTrust(userWritableVendorDirectory), service: f.service(standaloneGatewayImage, nil),
+			trust: f.standardUserTrust(errUserWritableVendorDirectory), service: f.service(standaloneGatewayImage, nil),
 			counts: true, where: "service DefenseClawGateway runs " + f.gatewayPath,
 		},
 		{
 			name:  "standard user below a user-writable vendor directory without the gateway service",
-			trust: f.standardUserTrust(userWritableVendorDirectory), service: f.service("", gatewayServiceNotRegistered),
+			trust: f.standardUserTrust(errUserWritableVendorDirectory), service: f.service("", errGatewayServiceNotRegistered),
 		},
 		{
 			name:  "standard user below a user-writable vendor directory with the Secure Client gateway",
-			trust: f.standardUserTrust(userWritableVendorDirectory), service: f.service(secureClientGatewayImage, nil),
+			trust: f.standardUserTrust(errUserWritableVendorDirectory), service: f.service(secureClientGatewayImage, nil),
 		},
 		{
 			name:  "planted record without the gateway service",
-			trust: planted, service: f.service("", gatewayServiceNotRegistered),
+			trust: planted, service: f.service("", errGatewayServiceNotRegistered),
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

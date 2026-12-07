@@ -782,11 +782,11 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 	a.ok("sandbox.enabled is on in " + a.tildePath(a.ConfigPath))
 	if port, ok := moved[ingressPortKey]; ok {
 		a.Cfg.Sandbox.IngressPort = port
-		a.ok(fmt.Sprintf("%s is %d in %s", ingressPortKey, port, a.tildePath(a.ConfigPath)))
+		a.ok(fmt.Sprintf("%s is %d in %s", a.fileKey(ingressPortKey), port, a.tildePath(a.ConfigPath)))
 	}
 	if port, ok := moved[egressPortKey]; ok {
 		a.Cfg.Sandbox.OpenShell.EgressPort = port
-		a.ok(fmt.Sprintf("%s is %d in %s", egressPortKey, port, a.tildePath(a.ConfigPath)))
+		a.ok(fmt.Sprintf("%s is %d in %s", a.fileKey(egressPortKey), port, a.tildePath(a.ConfigPath)))
 	}
 	if bin != "" {
 		a.Cfg.Sandbox.OpenShell.Binary = bin
@@ -1232,11 +1232,11 @@ func (a *App) offerFreeSandboxPorts(rep *openshell.DoctorReport, assume bool) (m
 		free := freeSandboxPort(p.port, taken)
 		if free == 0 {
 			a.warn(fmt.Sprintf("the sandbox %s port 127.0.0.1:%d is in use by another process and no free port was found near it; set %s to a free port, then rerun setup",
-				p.name, p.port, p.key))
+				p.name, p.port, a.fileKey(p.key)))
 			continue
 		}
 		yes, err := a.ask(fmt.Sprintf("Move the sandbox %s port to %d? 127.0.0.1:%d is in use by another process, so the daemon cannot listen there "+
-			"and every sandbox run is refused (sets %s in %s)", p.name, free, p.port, p.key, a.tildePath(a.ConfigPath)), true, assume)
+			"and every sandbox run is refused (sets %s in %s)", p.name, free, p.port, a.fileKey(p.key), a.tildePath(a.ConfigPath)), true, assume)
 		if err != nil {
 			return nil, err
 		}

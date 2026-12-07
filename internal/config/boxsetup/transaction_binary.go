@@ -100,10 +100,28 @@ func binarySetEntries(path string) ([]binaryManifestEntry, error) {
 			return nil, err
 		}
 		fileHash := sha256.Sum256(raw)
-		entries = append(entries, binaryManifestEntry{Name: name, Mode: uint32(info.Mode().Perm()),
+		entries = append(entries, binaryManifestEntry{Name: name, Mode: manifestMode(info.Mode()),
 			Size: int64(len(raw)), SHA256: hex.EncodeToString(fileHash[:])})
 	}
 	return entries, nil
+}
+
+// manifestMode is a file mode in Unix octal form: the permission bits plus
+// setuid (0o4000), setgid (0o2000) and sticky (0o1000), which Go keeps out
+// of Perm(). Apply refuses a staged binary with setuid or setgid set, so the
+// manifest must carry those bits.
+func manifestMode(mode os.FileMode) uint32 {
+	bits := uint32(mode.Perm())
+	if mode&os.ModeSetuid != 0 {
+		bits |= 0o4000
+	}
+	if mode&os.ModeSetgid != 0 {
+		bits |= 0o2000
+	}
+	if mode&os.ModeSticky != 0 {
+		bits |= 0o1000
+	}
+	return bits
 }
 
 func manifestDigest(entries []binaryManifestEntry) (string, error) {

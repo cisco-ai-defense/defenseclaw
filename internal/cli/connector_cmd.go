@@ -409,7 +409,7 @@ func validateConnectorLifecycleHookExecutable(connectorName, configHome string) 
 	executable := connectorFlagHookExe
 	if executable == "" {
 		if connectorName == "hermes" && configHome != "" {
-			return fmt.Errorf("Hermes maintenance hook executable is empty")
+			return fmt.Errorf("the Hermes maintenance hook executable is empty")
 		}
 		return nil
 	}
@@ -424,7 +424,7 @@ func validateConnectorLifecycleHookExecutable(connectorName, configHome string) 
 		!filepath.IsAbs(executable) ||
 		filepath.Clean(executable) != executable ||
 		!strings.EqualFold(filepath.Base(executable), "defenseclaw-hook.exe") {
-		return fmt.Errorf("Hermes maintenance hook executable is not an absolute normalized DefenseClaw launcher path")
+		return fmt.Errorf("the Hermes maintenance hook executable is not an absolute normalized DefenseClaw launcher path")
 	}
 	paths, err := connectorHookRuntimePaths()
 	if err != nil {

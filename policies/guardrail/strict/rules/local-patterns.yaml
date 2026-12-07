@@ -1,6 +1,6 @@
-# Local pattern set consumed by internal/gateway/guardrail.go via the
+# Local pattern set the gateway reads through the
 # rule-pack loader. The bundled defaults below mirror the compiled-in
-# baseline 1:1 — see internal/gateway/guardrail.go::default* slices.
+# baseline 1:1.
 # Editing this file overrides individual fields wholesale for this
 # profile (e.g. emptying `secrets:` clears secret triage entirely;
 # extending `injection:` adds operator-specific phrases).

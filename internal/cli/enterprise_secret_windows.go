@@ -346,7 +346,7 @@ func changeWindowsSecret(cmd *cobra.Command, action string, opts *enterpriseSecr
 		if opts.fromStdin == (opts.fromFile != "") {
 			return windowsSecretChange{}, secretFailed("invalid_arguments", windowsSecretExitInvalid, errors.New("pass exactly one of --from-stdin or --from-file"))
 		}
-		var source io.Reader = cmd.InOrStdin()
+		source := cmd.InOrStdin()
 		if opts.fromFile != "" {
 			if err := managed.ValidateTrustedFilePath(opts.fromFile, "credential source"); err != nil {
 				return windowsSecretChange{}, secretFailed("invalid_arguments", windowsSecretExitInvalid, err)

@@ -91,7 +91,7 @@ Doctor is the command that reaches out:
 
 ### Sample output
 
-A fresh install with the Claude Code connector chosen, after `defenseclaw-gateway stop` (paths shortened, rows trimmed with `…`):
+A fresh install with the Claude Code connector chosen, on a host where Claude Code is installed and the gateway has started once, after `defenseclaw-gateway stop` (paths shortened, rows trimmed with `…`):
 
 ```text
 DefenseClaw Doctor
@@ -123,6 +123,16 @@ DefenseClaw Doctor
 
   ! Fix the failures above, then re-run: defenseclaw doctor
 ```
+
+Before the gateway has ever started (for example right after `defenseclaw init --non-interactive`), a few rows read differently:
+
+```text
+  [WARN] Mode [claudecode]  -  observe; fail-mode=open (...); provenance=config; on failure: …
+  [FAIL] Sidecar API  -  the gateway is not running (no verified listener on 127.0.0.1:18970); start it: 'defenseclaw-gateway start' or 'defenseclaw doctor --fix'
+  [SKIP] Gateway authentication  -  no gateway token yet - the gateway creates one when it starts: 'defenseclaw-gateway start'
+```
+
+`Mode` reads the fail mode from `config.yaml` (`provenance=config`) until the gateway renders the hook scripts. Where the connector's agent is not installed, `Connector compatibility: <connector>` fails and names the supported versions. Start the gateway with `defenseclaw-gateway start` and run `defenseclaw doctor` again.
 
 ### Read the rows
 

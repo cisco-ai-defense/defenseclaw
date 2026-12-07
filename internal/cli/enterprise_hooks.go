@@ -6580,7 +6580,7 @@ func resolveEnterpriseHookTargetValuesForPlatform(userName, userHome string, uid
 	}
 	secureClient := cfg != nil && cfg.SecureClientIntegration()
 	if name := strings.TrimSpace(userName); name != "" &&
-		!(windows && target.home != "" && secureClient) {
+		(!windows || target.home == "" || !secureClient) {
 		u, err := enterpriseHookLookupUser(name)
 		if err != nil {
 			u, err = enterpriseHookStandaloneLookupFallback(name, err)

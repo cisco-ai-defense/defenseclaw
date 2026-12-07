@@ -153,7 +153,7 @@ func TestGatewayV8LoaderRebasesOmittedPathsOnCompilerDefaultDataDir(t *testing.T
 		"guardrail.rule_pack_dir": loaded.Guardrail.RulePackDir,
 		"gateway.device_key_file": loaded.Gateway.DeviceKeyFile,
 	} {
-		if !strings.HasPrefix(got, defaultDataDir+string(filepath.Separator)) && !(path == "data_dir" && got == defaultDataDir) {
+		if !strings.HasPrefix(got, defaultDataDir+string(filepath.Separator)) && (path != "data_dir" || got != defaultDataDir) {
 			t.Errorf("%s = %q, want path under compiler data_dir %q", path, got, defaultDataDir)
 		}
 	}

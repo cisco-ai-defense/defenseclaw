@@ -75,7 +75,7 @@ func TestWindowsEnterpriseLogDirectoryClosesUsersRead(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := descriptor.String()
-		if strings.Contains(text, ";;;BU)") || !(strings.Contains(text, ";;;ER)") || strings.Contains(text, ";;;S-1-5-32-573)")) {
+		if strings.Contains(text, ";;;BU)") || (!strings.Contains(text, ";;;ER)") && !strings.Contains(text, ";;;S-1-5-32-573)")) {
 			t.Fatalf("%s DACL %s, want no Users entry and Event Log Readers read", path, text)
 		}
 	}
