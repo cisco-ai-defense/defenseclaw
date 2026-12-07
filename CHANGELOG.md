@@ -13,7 +13,7 @@ for current behavior.
 ### Changed
 - **Local Splunk on ARM64.** Setup selects the amd64 Splunk image and checks that Docker can emulate it before changing a local stack.
 - **Managed AI Defense acknowledgements.** The gateway accepts full batch replies within a 1 MiB cap, so accepted records are counted as delivered.
-- **Windows AI usage scan.** The scan endpoint reads its request body before answering, so a client closing the connection receives the result.
+- **Windows AI usage scan.** The scan endpoint reads its request body before answering, so Windows clients no longer lose the result to a connection reset.
 - **Anthropic doctor probe.** The API key check uses the current Haiku model by default; accounts with restricted model access can still set a probe model.
 - **Python dependency security.** The packaged Python requirements now require filelock 4.3.0 or later to avoid recently reported upstream vulnerabilities.
 - **Preview: Bare Windows group names follow the account domain.** A bare group name selects only accounts in the same SID domain as that group. Built-in, well-known and Entra SID groups require a qualified name or SID. A domain account in a local machine group also needs the qualified name or SID. Status and doctor explain this scope when a bare group is configured.
