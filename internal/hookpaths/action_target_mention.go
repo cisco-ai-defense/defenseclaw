@@ -880,12 +880,19 @@ func actionCallKeepsMentions(file *syntax.File, home string, programs bool) bool
 	// An agent's exit-status wrapper (status=$?; printf '%s' "$status";
 	// exit "$status", GAP-2168) prints the status only and stays neutral.
 	status := map[string]bool{"?": true}
+	neutralAssignments := map[string]bool{}
 	kept := false
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch node := node.(type) {
 		case *syntax.ParamExp:
-			kept = node.Param != nil && node.Param.Value == "_"
-		case *syntax.Assign, *syntax.FuncDecl, *syntax.DeclClause:
+			kept = kept || node.Param != nil && (node.Param.Value == "_" || neutralAssignments[node.Param.Value])
+		case *syntax.Assign:
+			if !actionNeutralScalarAssignment(node) {
+				kept = true
+			} else {
+				neutralAssignments[node.Name.Value] = true
+			}
+		case *syntax.FuncDecl, *syntax.DeclClause:
 			kept = true
 		case *syntax.CallExpr:
 			if len(node.Args) == 0 && actionExitStatusAssignment(node) {
@@ -904,7 +911,23 @@ func actionCallKeepsMentions(file *syntax.File, home string, programs bool) bool
 		}
 		return !kept
 	})
-	return kept
+	// A fixed scalar can still be evaluated as code by arithmetic, a
+	// variable-name builtin or shell-specific expansion. Reuse the complete
+	// runtime evaluator instead of maintaining a second construct list.
+	return kept || len(neutralAssignments) != 0 && actionEvaluatesRuntimeNames(file, nil)
+}
+
+// actionNeutralScalarAssignment is a fixed, ordinary value that cannot
+// change command lookup. If a later word expands its name, the call-level
+// walk above keeps that connection instead of treating the reader as plain.
+func actionNeutralScalarAssignment(assign *syntax.Assign) bool {
+	if assign == nil || assign.Name == nil || assign.Naked || assign.Append ||
+		assign.Index != nil || assign.Array != nil || assign.Value == nil ||
+		!actionExecPlainScalarAssignName(assign.Name.Value) {
+		return false
+	}
+	_, fixed := StaticWord(assign.Value, "")
+	return fixed
 }
 
 // actionPlainReadStatements are the statements whose words name files only
@@ -4386,7 +4409,7 @@ func actionReadOnlyListingCompound(file *syntax.File, cwd, home string) bool {
 
 // actionFixedTextEchoes returns the echo calls of a command that print fixed
 // text and do nothing else: a top-level statement, or an operand of && or
-// ||, with no redirect, pipe, background or negation, whose words are plain
+// ||, with no file redirect, pipe, background or negation, whose words are plain
 // text (actionFixedEchoText). Such an echo is verdict-neutral: the command
 // gets the verdict of its other statements alone (lead ruling 2026-10-31
 // 18:34 EDT, rel-1-0-6:GAP-0225). An echo in a pipeline, a subshell, a
@@ -4395,8 +4418,13 @@ func actionFixedTextEchoes(file *syntax.File) map[*syntax.CallExpr]bool {
 	neutral := map[*syntax.CallExpr]bool{}
 	var list func(stmt *syntax.Stmt)
 	list = func(stmt *syntax.Stmt) {
-		if stmt == nil || len(stmt.Redirs) != 0 || stmt.Background || stmt.Coprocess || stmt.Negated {
+		if stmt == nil || stmt.Background || stmt.Coprocess || stmt.Negated {
 			return
+		}
+		for _, redirect := range stmt.Redirs {
+			if !actionDiscardRedirect(redirect, "") {
+				return
+			}
 		}
 		switch cmd := stmt.Cmd.(type) {
 		case *syntax.BinaryCmd:

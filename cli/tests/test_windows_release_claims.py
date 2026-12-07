@@ -650,12 +650,16 @@ def test_hermes_page_states_the_pinned_contract_range() -> None:
     assert "v0.21.3 (v2026.9.14)" in validated["notes"]
 
     connector_text = " ".join(connector_page.split())
-    # The page lists the supported range and exact pins, without review claims.
+    # The page states the contract's source review without implying live coverage.
     assert "`>=0.21.0, <0.23.6`; exact pins `2026.8.31`, `2026.9.7`, `2026.9.11`, `2026.9.14`, `2026.9.21`, `2026.9.24`" in connector_text
     assert "| `hermes-hooks-v2` | `>=0.21.0, <0.23.6`" in connector_text
     assert "v0.19.1 (`v2026.7.30`)" not in connector_page
     assert "rechecked" not in connector_text
-    assert "source review" not in connector_text
+    assert (
+        "The latest official Hermes release included in the v2 hook contract's "
+        "source review is v0.23.5."
+    ) in connector_text
+    assert "for live coverage" not in connector_text
 
 
 def test_amp_validation_status_is_boolean_and_pending_note_is_explicit() -> None:

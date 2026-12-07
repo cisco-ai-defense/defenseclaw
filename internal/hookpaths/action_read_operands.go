@@ -115,6 +115,12 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 		if effect.Kind != effects.KindWrite && effect.Kind != effects.KindAppend {
 			continue
 		}
+		// The effects table resolves /dev/null redirects to TargetNone: they
+		// cannot retain the later read. Keep unresolved and file writes.
+		if effect.Origin.Dialect == effects.DialectPOSIX && effect.Target.Type == effects.TargetNone &&
+			effect.TargetState == effects.TargetStateKnown {
+			continue
+		}
 		span := effect.Origin.Span
 		if effect.Origin.Depth != 0 || span[0] < start || span[1] > end {
 			return false
@@ -534,7 +540,17 @@ func actionExecLiteralTruth(cond []*syntax.Stmt, home string) (truth, known bool
 // print shell state; mutating or uncertain forms keep both branches live.
 func actionExecTruthMayRebindCall(call *syntax.CallExpr, home string) bool {
 	if len(call.Args) == 0 {
-		return len(call.Assigns) != 0
+		// The here-string reading can turn `read -r ordinary <<< word` into
+		// `ordinary=word`. A plain scalar assignment cannot redefine true or
+		// false. Keep assignments to shell state, indirect lvalues, arrays,
+		// and append forms uncertain; their evaluation may change lookup.
+		for _, assign := range call.Assigns {
+			if assign.Name == nil || assign.Naked || assign.Append || assign.Index != nil ||
+				assign.Array != nil || !actionExecPlainScalarAssignName(assign.Name.Value) {
+				return true
+			}
+		}
+		return false
 	}
 	if len(call.Assigns) != 0 {
 		return true
@@ -856,6 +872,23 @@ func actionExecTruthAssignmentMayRebind(words []string) bool {
 		}
 	}
 	return false
+}
+
+// actionExecPlainScalarAssignName admits only ordinary lowercase names in
+// the read-only and fixed-truth proofs. Uppercase environment controls may
+// affect a later reader even when the assigned value is a literal.
+func actionExecPlainScalarAssignName(name string) bool {
+	if name == "" || name[0] < 'a' || name[0] > 'z' ||
+		actionExecTruthAssignmentMayRebind([]string{"read", name}) {
+		return false
+	}
+	for i := 1; i < len(name); i++ {
+		c := name[i]
+		if c != '_' && (c < 'a' || c > 'z') && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // These names can change command lookup or shell option state when assigned
@@ -1382,6 +1415,11 @@ func readOperandContextIsPlain(result effects.Result, home string) bool {
 			if len(effect.Reasons) > 0 {
 				return false
 			}
+			continue
+		}
+		if (effect.Kind == effects.KindWrite || effect.Kind == effects.KindAppend) &&
+			effect.Origin.Dialect == effects.DialectPOSIX && effect.Target.Type == effects.TargetNone &&
+			effect.TargetState == effects.TargetStateKnown {
 			continue
 		}
 		for _, reason := range effect.Reasons {

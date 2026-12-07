@@ -24,6 +24,8 @@ DefenseClaw adds shell hooks to the `config.yaml` of Hermes's default profile an
 
 Supported Hermes versions are in [Hook contracts](/docs/connectors/compatibility). Setup prints the installed version and the contract it needs, and refuses Hermes in observe and action mode, without changing anything, when no contract covers it. A Hermes git install that prints only its release date, for example `Hermes Agent vunknown (2026.9.24)`, is accepted when that date is a supported release.
 
+The latest official Hermes release included in the v2 hook contract's source review is v0.23.5.
+
 Discovery reports a healthy older Hermes client without a supported hook contract as `detected-but-unsupported-version`, rather than absent.
 
 ## Setup
@@ -105,7 +107,10 @@ In these releases (`2026.7.20` up to `2026.9.7`), the TUI (`hermes --tui`) and d
 | `pre_llm_call`, `pre_verify` | No | No | `pre_llm_call` can add context; `pre_verify` can continue its bounded verification loop. |
 | Every other registered event | No | No | Attributed audit only. |
 
-- Hermes 0.22.6 and later end the whole turn when a `pre_llm_call` hook answers with a block. A per-user or managed install never gives one, so a gateway outage or hook failure never refuses a prompt. A matching prompt reaches the model; tool-call rules still block before execution.
+- Hermes 0.22.6 and later end the whole turn when a `pre_llm_call` hook answers with a block.
+- Outside Secure Client, per-user and standalone managed hooks never give that answer. A matching prompt reaches the model; a gateway outage or hook failure does not refuse it.
+- A Secure Client hook that fails closed can refuse the prompt.
+- Tool-call rules still block before execution.
 - Some turns run no shell hook: a managed troubleshooting worker from 0.22.3, a hosted sandbox scope, or a profile a plugin runs on another backend from 0.23.2. DefenseClaw does not see those turns.
 - A running `hermes gateway` rereads hooks about every 30 seconds from 0.22.3, so setup and teardown reach it without a restart. A running CLI keeps the hooks it started with until it restarts.
 - The Hermes TUI does not show the hook message and may show only the model's summary ([agent messages that are not from DefenseClaw](/docs/known-limits#agent-messages-that-are-not-from-defenseclaw)).
