@@ -309,10 +309,8 @@ func (r *Runtime) Holds(name string) backend.Hold {
 	if r.records[name] != nil || r.failed[name] || r.activeCreates[name] != "" {
 		return backend.Held
 	}
-	for _, indexed := range r.bindingIndexes {
-		if indexed.Name == name {
-			return backend.Held
-		}
+	if r.indexHoldsNameLocked(name) {
+		return backend.Held
 	}
 	return backend.NotHeld
 }
@@ -476,7 +474,7 @@ func (r *Runtime) reserveCreatingRecord(requested *record) (*record, error) {
 		r.mu.Unlock()
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "Box records cannot be read safely")
 	}
-	if r.records[requested.Name] != nil || r.failed[requested.Name] {
+	if r.records[requested.Name] != nil || r.failed[requested.Name] || r.indexHoldsNameLocked(requested.Name) {
 		r.mu.Unlock()
 		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "a Box sandbox named %s already exists", requested.Name)
 	}

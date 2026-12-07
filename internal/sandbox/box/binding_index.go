@@ -24,6 +24,17 @@ type bindingIndex struct {
 	Name      string `json:"name"`
 }
 
+// indexHoldsNameLocked is read under runtimeCore.mu alongside records and
+// active creates so a later create cannot bypass an unrecorded mint.
+func (r *Runtime) indexHoldsNameLocked(name string) bool {
+	for _, indexed := range r.bindingIndexes {
+		if indexed.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *Runtime) loadBindingIndexes() (map[string]bindingIndex, error) {
 	indexes := map[string]bindingIndex{}
 	if _, err := os.Lstat(r.boxRoot); errors.Is(err, fs.ErrNotExist) {

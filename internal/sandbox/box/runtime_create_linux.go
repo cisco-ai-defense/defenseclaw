@@ -31,7 +31,7 @@ func (r *Runtime) beginActiveCreate(rec *record) error {
 	if r.activeCreates[rec.Name] != "" {
 		return sandboxapi.Errorf(sandboxapi.CodeConflict, "a Box creation is already in progress")
 	}
-	if r.records[rec.Name] != nil || r.failed[rec.Name] {
+	if r.records[rec.Name] != nil || r.failed[rec.Name] || r.indexHoldsNameLocked(rec.Name) {
 		return sandboxapi.Errorf(sandboxapi.CodeConflict, "a Box sandbox with this name already exists")
 	}
 	r.activeCreates[rec.Name] = rec.ID

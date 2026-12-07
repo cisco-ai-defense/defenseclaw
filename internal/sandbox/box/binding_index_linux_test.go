@@ -116,3 +116,36 @@ func TestBoxBindingIndexPublicationNeedsMatchingRecord(t *testing.T) {
 		t.Fatalf("published marker hold = %v, want held", got)
 	}
 }
+
+func TestBoxBindingIndexHoldsNameAgainstSecondCreate(t *testing.T) {
+	store := testRecordStore(t)
+	r, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000101")
+	if _, err := r.reserveCreatingRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.prepareLayout(rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.publishBindingIndex(rec.Name, rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	path, err := store.path(rec.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := testRecord(rec.Name, "bx-000000000102")
+	if _, err := restarted.reserveCreatingRecord(second); err == nil {
+		t.Fatal("second Box create reused an index-held name")
+	}
+}
