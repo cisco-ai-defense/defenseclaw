@@ -72,10 +72,13 @@ func TestBoxDoctorRefusesMissingBinaryWithoutOpenShellProbe(t *testing.T) {
 	if report.Backend != "box" || report.Ready || len(runner.cmds) != 0 {
 		t.Fatalf("Box doctor ran another backend or claimed ready: %+v, commands=%d", report, len(runner.cmds))
 	}
-	for _, id := range []string{"box-platform", "box-binary", "box-pin", "box-userns"} {
+	for _, id := range []string{"box-platform", "box-binary", "box-pin", "box-userns", "box-runs"} {
 		found := false
 		for _, c := range report.Checks {
 			found = found || c.ID == id
+			if c.ID == "box-runs" && (c.Status != openshell.StatusSkip || !strings.Contains(c.Detail, sandboxapi.BoxRunsUnsupported)) {
+				t.Errorf("Box doctor did not name the Preview run limit: %+v", c)
+			}
 		}
 		if !found {
 			t.Errorf("missing Box doctor check %s", id)

@@ -24,6 +24,13 @@ Leave --memory out.   (reason: sandbox.backend_capability)
 == box separate command
 sandbox: sandbox exec is not available with Strands Box (preview): this Preview release does not support separate commands.
 Use the initial Box session, or use an OpenShell sandbox for separate commands.   (reason: sandbox.backend_capability)
+== box run before runtime registration
+sandbox: this command is not available with Strands Box (preview): Box runs are not supported yet in this Preview release (setup and doctor are available).
+Use `--backend openshell`, or set `sandbox.backend: openshell` to make OpenShell the default again.   (reason: sandbox.backend_preview_run)
+== managed box run before runtime registration
+sandbox: this command is not available with Strands Box (preview): Box runs are not supported yet in this Preview release (setup and doctor are available).
+Your organization sets the sandbox backend on this computer; leave --backend out.
+Need an exception? Contact it-security@example.com   (reason: sandbox.backend_preview_run)
 == box Team ID pin
 sandbox: this download is not available with Strands Box (preview): its Team ID pin check failed for box.
 Nothing was installed; use `--backend openshell`.   (reason: sandbox.backend_not_set_up)

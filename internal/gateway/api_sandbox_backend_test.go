@@ -103,8 +103,9 @@ func TestSandboxAPIChecksTheRequestBackend(t *testing.T) {
 			w := serve(h, sandboxRequest(tc.method, path, body))
 			e := decodeSandboxError(t, w)
 			if w.Code != http.StatusBadRequest || e.Code != sandboxapi.CodeBackendUnsupported ||
-				!strings.Contains(e.Message, "(reason: sandbox."+sandboxapi.ReasonBackendNotSetUp+")") || len(ctl.calls) != 0 {
-				t.Fatalf("Box not set up: %d %+v, calls %v", w.Code, e, ctl.calls)
+				!strings.Contains(e.Message, sandboxapi.BoxRunsUnsupported) ||
+				!strings.Contains(e.Message, "(reason: sandbox."+sandboxapi.ReasonBackendPreviewRun+")") || len(ctl.calls) != 0 {
+				t.Fatalf("Box run was not refused by the Preview run limit: %d %+v, calls %v", w.Code, e, ctl.calls)
 			}
 		})
 	}
@@ -130,7 +131,8 @@ func TestSandboxAPIImplicitBoxRequiresRegisteredRuntime(t *testing.T) {
 				w := serve(h, sandboxRequest(tc.method, tc.path, tc.body))
 				e := decodeSandboxError(t, w)
 				if w.Code != http.StatusBadRequest || e.Code != sandboxapi.CodeBackendUnsupported ||
-					!strings.Contains(e.Message, "(reason: sandbox."+sandboxapi.ReasonBackendNotSetUp+")") || len(ctl.calls) != 0 {
+					!strings.Contains(e.Message, sandboxapi.BoxRunsUnsupported) ||
+					!strings.Contains(e.Message, "(reason: sandbox."+sandboxapi.ReasonBackendPreviewRun+")") || len(ctl.calls) != 0 {
 					t.Fatalf("implicit Box: %d %+v, calls %v", w.Code, e, ctl.calls)
 				}
 				st := &sandboxapi.Status{}

@@ -77,13 +77,18 @@ func (a *App) runBoxDoctor(o DoctorOptions) error {
 	if row.Platform == sandboxapi.BackendPlatformSupported {
 		rep.Checks = append(rep.Checks, boxNamespaceChecks(os.ReadFile)...)
 	}
+	setUp := sandboxapi.SetUpBackends(a.Cfg)
+	if !slices.Contains(setUp, sandboxbackend.Box) {
+		check("box-runs", "Box runs", openshell.StatusSkip,
+			sandboxapi.BoxRunsUnsupported+"; use `--backend openshell` to run sandboxes")
+	}
 	rep.OK = true
 	for _, c := range rep.Checks {
 		if c.Status == openshell.StatusFail {
 			rep.OK = false
 		}
 	}
-	rep.Ready = boxDoctorReady(rep.OK, a.Cfg, sandboxapi.SetUpBackends(a.Cfg))
+	rep.Ready = boxDoctorReady(rep.OK, a.Cfg, setUp)
 	if o.Output == OutputJSON {
 		enc := json.NewEncoder(a.IO.Out)
 		enc.SetIndent("", "  ")

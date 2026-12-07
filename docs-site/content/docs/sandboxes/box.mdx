@@ -12,20 +12,26 @@ Strands Box is an opt-in Preview sandbox backend. OpenShell remains the default.
 It is intended for Claude Code and Codex on Linux x86-64 and ARM64 hosts.
 Run `doctor --backend box` to check the host before selecting it.
 
+Box runs are not supported yet in this release. You can check a host and
+install the pinned Box binary, but every command that would start, run or
+inspect a Box sandbox refuses by name and starts nothing. Use OpenShell to run
+sandboxes.
+
 ```bash
 defenseclaw sandbox doctor --backend box
 defenseclaw sandbox setup --backend box --install
-defenseclaw sandbox run claude --backend box
 ```
 
-You can choose OpenShell explicitly with `--backend openshell`. A Box setup or
-launch refusal leaves OpenShell available.
+Setup also makes Box the default backend. Until Box runs are supported, pass
+`--backend openshell`, or set `sandbox.backend: openshell` to make OpenShell the
+default again. A Box setup refusal or run refusal leaves OpenShell available.
 
 ## Backend choices
 
 | | OpenShell | Strands Box (Preview) |
 | --- | --- | --- |
-| Default | Yes | No; select `--backend box` |
+| Default | Yes | No |
+| Sandbox runs | Yes | Not supported yet in this release |
 | Harnesses | See the [sandbox guide](/docs/sandboxes/first-session) | Claude Code and Codex |
 | Host support | See the [Linux](/docs/sandboxes/linux) and [macOS](/docs/sandboxes/macos) guides | Supported Linux x86-64 and ARM64 hosts only |
 | Session shell command | Available | `sandbox exec` is unavailable |
@@ -37,6 +43,11 @@ computers managed by your organization. Use OpenShell on supported hosts.
 
 ## Preview limits
 
+- Box runs are not supported yet. Box cannot yet show DefenseClaw that a hook
+  call came from the agent's own loaded hooks rather than from another process
+  in the sandbox, so DefenseClaw does not start Box sessions.
+- On Ubuntu hosts that restrict unprivileged user namespaces, Box is
+  unavailable; see [Host checks and refusals](#host-checks-and-refusals).
 - Any process in the Box sandbox can make requests to the model destination
   using the Box-wide key. Box does not accept `--credential` for additional
   keys.

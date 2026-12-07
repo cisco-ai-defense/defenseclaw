@@ -52,6 +52,8 @@ func TestBackendRefusalsGolden(t *testing.T) {
 		{"capability (step 6 form)", &BackendRefusal{Code: ReasonBackendCapability, What: "--memory", Backend: "openshell",
 			Why: "it sets no memory limit.", Fix: "Leave --memory out."}},
 		{"box separate command", BoxExecRefusal()},
+		{"box run before runtime registration", CheckBackend("box", []string{"openshell"}, false, "")},
+		{"managed box run before runtime registration", CheckBackend("box", []string{"openshell"}, true, "it-security@example.com")},
 	}
 	box := func(what, why, fix string) *BackendRefusal {
 		return &BackendRefusal{Code: ReasonBackendNotSetUp, Backend: sandboxbackend.Box,
@@ -116,9 +118,14 @@ func TestCheckBackendPasses(t *testing.T) {
 // The refusal travels as backend_unsupported, HTTP 400: not unavailable,
 // which means "not connected now" and is retried by activity -f.
 func TestBackendRefusalOnTheWire(t *testing.T) {
-	e := CheckBackend("box", []string{"openshell"}, false, "").APIError()
+	e := CheckBackend("openshell", []string{"elsewhere"}, false, "").APIError()
 	if e.Code != CodeBackendUnsupported || e.HTTPStatus() != http.StatusBadRequest ||
 		!strings.HasSuffix(e.Message, "(reason: sandbox."+ReasonBackendNotSetUp+")") {
+		t.Fatalf("wire error = %+v (status %d)", e, e.HTTPStatus())
+	}
+	e = CheckBackend("box", []string{"openshell"}, false, "").APIError()
+	if e.Code != CodeBackendUnsupported || e.HTTPStatus() != http.StatusBadRequest ||
+		!strings.HasSuffix(e.Message, "(reason: sandbox."+ReasonBackendPreviewRun+")") {
 		t.Fatalf("wire error = %+v (status %d)", e, e.HTTPStatus())
 	}
 }
@@ -140,8 +147,11 @@ func TestSetUpBackends(t *testing.T) {
 	if got := SetUpBackends(box); !slices.Equal(got, []string{sandboxbackend.OpenShell}) {
 		t.Errorf("Box without a registered runtime: SetUpBackends = %v; want OpenShell only", got)
 	}
-	if refusal := CheckBackend(sandboxbackend.Box, SetUpBackends(box), false, ""); refusal == nil || refusal.Code != ReasonBackendNotSetUp {
-		t.Errorf("Box before runtime registration = %v; want backend_not_set_up", refusal)
+	for _, managed := range []bool{false, true} {
+		if refusal := CheckBackend(sandboxbackend.Box, SetUpBackends(box), managed, ""); refusal == nil ||
+			refusal.Code != ReasonBackendPreviewRun || !strings.Contains(refusal.Error(), BoxRunsUnsupported) {
+			t.Errorf("Box before runtime registration (managed=%t) = %v; want the Preview run refusal", managed, refusal)
+		}
 	}
 }
 

@@ -184,6 +184,9 @@ func TestSandboxBackendsTextExplainsBoxPinState(t *testing.T) {
 	if !strings.Contains(out.String(), "Strands Box (preview): pin not checked (Box is not installed)") {
 		t.Fatal("absent Box has no pin status in the text report")
 	}
+	if !strings.Contains(out.String(), "Strands Box (preview): "+sandboxapi.BoxRunsUnsupported) {
+		t.Fatalf("the text report does not name the Box Preview run limit:\n%s", out)
+	}
 	out.Reset()
 	path := filepath.Join(cfg.DataDir, "sandbox", "box-bin", "box")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

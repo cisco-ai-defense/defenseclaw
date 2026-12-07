@@ -62,7 +62,14 @@ const (
 	// ReasonBackendCapability: the selected backend is set up, but this
 	// command is outside its available capabilities.
 	ReasonBackendCapability = "backend_capability"
+	// ReasonBackendPreviewRun: this build has the backend as a Preview whose
+	// setup and doctor are available, but which runs no sandboxes yet.
+	ReasonBackendPreviewRun = "backend_preview_run"
 )
+
+// BoxRunsUnsupported is the one statement of the Box Preview run limit that
+// the run refusal, setup and doctor share.
+const BoxRunsUnsupported = "Box runs are not supported yet in this Preview release"
 
 // backendLabel names a backend in a message: the table's display name (with
 // "(preview)"), or the name as given, made printable.
@@ -112,6 +119,21 @@ func BoxExecRefusal() *BackendRefusal {
 	}
 }
 
+// BoxRunRefusal answers every request that would run, start or inspect a
+// Box sandbox while this daemon has no Box runtime registered. Setup and
+// doctor stay available; OpenShell stays available for an explicit request.
+func BoxRunRefusal(managed bool, requestAccess string) *BackendRefusal {
+	r := &BackendRefusal{
+		Code: ReasonBackendPreviewRun, What: "this command", Backend: sandboxbackend.Box,
+		Why: BoxRunsUnsupported + " (setup and doctor are available)",
+		Fix: "Use `--backend openshell`, or set `sandbox.backend: openshell` to make OpenShell the default again.",
+	}
+	if managed {
+		r.Fix = "Your organization sets the sandbox backend on this computer; leave --backend out.\nNeed an exception? Contact " + contact(requestAccess)
+	}
+	return r
+}
+
 // SetUpBackends lists the backends whose runtimes this daemon has registered.
 // OpenShell is available even when Box is configured as the default; Box
 // joins the list only when its runtime is registered. A nil cfg is defaults.
@@ -150,6 +172,11 @@ func CheckBackend(requested string, setUp []string, managed bool, requestAccess 
 			Why: "this DefenseClaw daemon has no backend of that name (it has: " + backendLabels(sandboxbackend.Names()) + ")",
 			Fix: "Run the daemon of the same DefenseClaw release as this command (defenseclaw-gateway restart after an upgrade), or leave --backend out.",
 		}
+	}
+	if name == sandboxbackend.Box {
+		// No Box runtime is registered in this release, whatever its setup
+		// state, so the Preview run limit is the answer rather than setup.
+		return BoxRunRefusal(managed, requestAccess)
 	}
 	r := &BackendRefusal{
 		Code: ReasonBackendNotSetUp, What: "this command", Backend: name,

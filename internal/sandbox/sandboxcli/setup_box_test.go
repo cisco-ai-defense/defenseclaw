@@ -139,7 +139,9 @@ func TestBoxSetupMigratesThenWritesKeys(t *testing.T) {
 	}
 	cfg := config.DefaultConfig()
 	cfg.DataDir = dataDir
+	var out bytes.Buffer
 	a := &App{Cfg: cfg, Backend: sandboxbackend.Box, GOOS: "linux", GOARCH: "amd64", ConfigPath: configPath,
+		IO:       IO{Out: &out, Err: &out},
 		boxStage: func(context.Context, string, string, string) (string, error) { return stage, nil },
 		boxPinnedFiles: func(string, string) (map[string]string, error) {
 			return map[string]string{"box": fmt.Sprintf("%x", sha256.Sum256([]byte("a verified staged binary")))}, nil
@@ -162,6 +164,9 @@ func TestBoxSetupMigratesThenWritesKeys(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(sandboxDir, "box-bin", "box")); err != nil {
 		t.Fatalf("Box binary was not published: %v", err)
+	}
+	if !strings.Contains(out.String(), sandboxapi.BoxRunsUnsupported) || !strings.Contains(out.String(), "--backend openshell") {
+		t.Fatalf("Box setup did not name the Preview run limit: %q", out.String())
 	}
 }
 
