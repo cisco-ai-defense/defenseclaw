@@ -1378,7 +1378,35 @@ func interpreterProtectedUseSafe(code, language, cwd, home string) bool {
 	return false
 }
 
+// nodeStaticDataLiteral accepts only inert quoted text. A Windows path in a
+// JavaScript data string uses paired backslashes; other escapes remain outside
+// the complete ordinary-writer proof.
+func nodeStaticDataLiteral(value string) bool {
+	value = strings.TrimSpace(value)
+	if len(value) < 2 || value[0] != value[len(value)-1] || value[0] != '\'' && value[0] != '"' {
+		return false
+	}
+	quote := value[0]
+	for i := 1; i < len(value)-1; i++ {
+		switch value[i] {
+		case '\\':
+			if i+1 >= len(value)-1 || value[i+1] != '\\' {
+				return false
+			}
+			i++
+		case '\r', '\n':
+			return false
+		default:
+			if value[i] == quote {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 var (
+	safeNodeWriteData = lazyregexp.New(`^require\(['"]fs['"]\)\.(?:writeFileSync|appendFileSync)\((['"][^'"]+['"]),\s*(['"][^'"]+['"])\)$`)
 	nodeFSWriteCall   = lazyregexp.New(`^require\(['"]fs['"]\)\.(?:writeFileSync|appendFileSync)\(`)
 	nodeHomeJoinPath  = lazyregexp.New(`^process\.env\.HOME\s*\+\s*(['"][^'"\\]*['"])$`)
 	nodeInertJSONText = lazyregexp.New(`^[\s{}\[\]:,.0-9A-Za-z_-]*$`)
@@ -1425,7 +1453,7 @@ func nodeLiteralDataWrite(code, cwd, home string) bool {
 // JSON.stringify of an object or array of literals and names: no call, no
 // template string, nothing that runs.
 func nodeInertData(arg string) bool {
-	if _, ok := literalString(arg); ok {
+	if nodeStaticDataLiteral(arg) {
 		return true
 	}
 	inner, ok := strings.CutPrefix(strings.TrimSpace(arg), "JSON.stringify(")

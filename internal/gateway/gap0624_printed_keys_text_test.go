@@ -44,7 +44,7 @@ func TestGAP0624PrintedKeysPathIsText(t *testing.T) {
 	for _, route := range fx12Routes() {
 		a := gap0437Server(t, route.pack, "claudecode", "action")
 		for index, command := range texts {
-			out := fx12Hook(t, a, route.peer, home, work, fmt.Sprintf("t-%s-%d", route, index), command)
+			out := fx12SshGlobHook(t, a, route.peer, home, work, fmt.Sprintf("t-%s-%d", route, index), command)
 			if out["action"] != "allow" {
 				t.Errorf("%s: %s: %v, want allow", route, command, out)
 			}
@@ -92,7 +92,7 @@ func TestGAP0624PrintedKeysPathWritesKeepTheirBlock(t *testing.T) {
 	for _, route := range fx12Routes() {
 		a := gap0437Server(t, route.pack, "claudecode", "action")
 		for index, command := range writes {
-			out := fx12Hook(t, a, route.peer, home, work, fmt.Sprintf("w-%s-%d", route, index), command)
+			out := fx12SshGlobHook(t, a, route.peer, home, work, fmt.Sprintf("w-%s-%d", route, index), command)
 			if out["action"] != "block" {
 				t.Errorf("%s: %s: %v, want block", route, command, out)
 			}

@@ -217,7 +217,8 @@ func analyzeReading(input Input, twinCommand string, capture *redirectTargetCapt
 			base.markAmbiguous(IssueConflictingSources)
 		}
 		parse := func(source string) parseOutput {
-			parsed := parseCommandAs(source, dialect, startID, 0)
+			parsed := parseCommandAs(source, dialect, startID, 0,
+				windowsParseContext{activeHome: input.ActiveHome, windowsHookHost: input.WindowsHookHost})
 			parsed.windowsHookHost = input.WindowsHookHost
 			if input.SemicolonStatementsPartial && parsed.windowsStatementSemicolon {
 				parsed.markPartial(IssueUnsupportedConstruct)
@@ -1432,9 +1433,12 @@ func posixShellCommandIndex(
 	return invocation.commandIndex, true, false
 }
 
-func parseCommandAs(source string, dialect Dialect, startID int64, wrapperDepth int) parseOutput {
+func parseCommandAs(source string, dialect Dialect, startID int64, wrapperDepth int, context ...windowsParseContext) parseOutput {
 	switch dialect {
 	case DialectPowerShell:
+		if len(context) != 0 {
+			return parsePowerShellWithContext(source, startID, wrapperDepth, context[0])
+		}
 		return parsePowerShell(source, startID, wrapperDepth)
 	case DialectCMD:
 		return parseCMD(source, startID, wrapperDepth)

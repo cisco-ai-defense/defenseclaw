@@ -25,7 +25,9 @@ import (
 // dropped and a twin only adds.
 //
 // The hook's selection (selectWindowsShellDialectReading) places such a call in no
-// dialect, and its unhinted reading is then an ambiguous PowerShell reading.
+// dialect unless its grammar alone makes it PowerShell
+// (actionfacts.PowerShellGrammarOnly), and its unhinted reading is then an
+// ambiguous PowerShell reading.
 // That reading is kept as the call's own: it enforces findings the hinted
 // partial reading leaves detection-only, so the call is not moved to
 // PowerShell. Its readable statements are taken from the PowerShell reading

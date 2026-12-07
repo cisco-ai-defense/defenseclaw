@@ -248,6 +248,10 @@ func effectShadowRun(request trustedActionRequest, mode effectRulesMode, tiers .
 		countEffectReach(results[i])
 	}
 	if effectExtractCut(result) || hasAlt && effectExtractCut(altResult) {
+		for i, tier := range tiers {
+			results[i].CapDroppedWrite = effectCapDroppedWrite(request, result, opts, tier, reachEnv) ||
+				hasAlt && effectCapDroppedWrite(request, altResult, altOpts, tier, reachEnv)
+		}
 		return finish(effectShadowReasonCut, len(result.Effects))
 	}
 	fetchRule, fetchNoExec := effectFetchedScriptRule(result)

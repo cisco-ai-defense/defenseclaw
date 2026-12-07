@@ -165,6 +165,7 @@ func promotedArtifactFindings(
 	recordTelemetry func(trustedActionTelemetry),
 ) []RuleFinding {
 	candidates := promotedArtifactCandidates(facts)
+	candidates = append(candidates, promotedArtifactNativeShellSourceCandidates(ctx, req, facts, candidates)...)
 	if len(candidates) == 0 {
 		return nil
 	}
@@ -177,9 +178,9 @@ func promotedArtifactFindings(
 		members = generation.members
 	}
 	findings := make([][]RuleFinding, len(members))
-	seenRules := make([]map[string]struct{}, len(members))
+	seenRules := make([]map[string]int, len(members))
 	for i := range seenRules {
-		seenRules[i] = make(map[string]struct{})
+		seenRules[i] = make(map[string]int)
 	}
 	// late: a script was not read, or not judged to the end, within the
 	// hook call (artifactUnreadFindings); overBound: a script was read but
@@ -196,7 +197,7 @@ func promotedArtifactFindings(
 			if unreadInTime {
 				late = true
 				lateEnforceable = lateEnforceable || (preExecutionBoundary &&
-					promotedArtifactCandidateEnforcementEligible(facts, candidate))
+					(candidate.sourceProved || promotedArtifactCandidateEnforcementEligible(facts, candidate)))
 			}
 			continue
 		}
@@ -218,10 +219,16 @@ func promotedArtifactFindings(
 			// to the request budget of about 1 s (substrate-1:GAP-1114).
 			CredentialWalkBudget: hookWalkBudgetFrom(ctx),
 		}
+		var wslBodies []string
+		if windowsHookHost() && !isSandboxHookRequest(ctx) &&
+			strings.EqualFold(req.ToolName, "Bash") && dialect == actionfacts.DialectPOSIX &&
+			(candidate.wslSource || promotedArtifactWSLBashLauncher(facts, candidate)) {
+			wslBodies = actionfacts.WSLDriveBodyTwins(string(analysisBody), input.ActiveHome)
+		}
 		artifactFacts := actionfacts.Analyze(input)
 		bodyFacts := promotedArtifactBodyEnforcementFacts(input, artifactFacts)
 		outerCandidateEnforceable := preExecutionBoundary &&
-			promotedArtifactCandidateEnforcementEligible(facts, candidate)
+			(candidate.sourceProved || promotedArtifactCandidateEnforcementEligible(facts, candidate))
 		enforcementCapable := outerCandidateEnforceable &&
 			bodyFacts.Authoritative() &&
 			bodyFacts.EnforcementEligible() &&
@@ -256,6 +263,39 @@ func promotedArtifactFindings(
 				generation:         member,
 				budget:             budget,
 			})
+			if candidate.sourceProved && slices.ContainsFunc(matched, func(f RuleFinding) bool {
+				return f.RuleID == parseFailureRuleID || f.proof.kind == findingProofEvaluationFailure
+			}) {
+				// The file was read, but a nested child was not. The static
+				// script path cannot turn that unknown child into an allow.
+				matched = withUnknownFinding(matched, unknownReasonFinding(
+					"POSIX shell source could not be read completely before execution",
+					"posix_shell_source_unread", outerCandidateEnforceable))
+			}
+			for _, body := range wslBodies {
+				mappedInput := input
+				mappedInput.Command = body
+				mappedInput.WindowsHookHost = true
+				mappedFacts := actionfacts.Analyze(mappedInput)
+				mappedEnforcement := enforcementCapable && mappedFacts.Authoritative() &&
+					mappedFacts.EnforcementEligible() && promotedArtifactSequentialReachabilityEligible(mappedFacts)
+				mapped := dispatchTrustedAction(ctx, trustedActionRequest{
+					Input:              mappedInput,
+					LegacyText:         body,
+					ArtifactBody:       true,
+					Connector:          req.ConnectorName,
+					EnforcementCapable: mappedEnforcement,
+					recordTelemetry:    func(telemetry trustedActionTelemetry) { observed.widen(telemetry) },
+					generation:         member,
+					budget:             budget,
+				})
+				mapped = slices.DeleteFunc(mapped, func(f RuleFinding) bool {
+					id := canonicalTrustedRuleID(f.RuleID)
+					return f.proof.kind == findingProofEvaluationFailure ||
+						id == canonicalTrustedRuleID(parseFailureRuleID) || id == evaluationLimitRuleID
+				})
+				matched = withRaiseOnlyTwinFindings(matched, mapped)
+			}
 			if generation != nil && i < len(generation.memberNames) {
 				for j := range matched {
 					matched[j].profile = generation.memberNames[i]
@@ -263,11 +303,16 @@ func promotedArtifactFindings(
 			}
 			lists = append(lists, matched)
 			for _, finding := range matched {
-				if _, duplicate := seenRules[i][finding.RuleID]; duplicate {
+				finding.Tags = appendUniqueStrings(finding.Tags, "artifact-promotion", "experimental")
+				if index, duplicate := seenRules[i][finding.RuleID]; duplicate {
+					previous := findings[i][index]
+					if promotedArtifactFindingGrade(finding) > promotedArtifactFindingGrade(previous) {
+						finding.Tags = appendUniqueStrings(finding.Tags, previous.Tags...)
+						findings[i][index] = withFloorRaiseOnlyOf(finding, previous)
+					}
 					continue
 				}
-				seenRules[i][finding.RuleID] = struct{}{}
-				finding.Tags = appendUniqueStrings(finding.Tags, "artifact-promotion", "experimental")
+				seenRules[i][finding.RuleID] = len(findings[i])
 				findings[i] = append(findings[i], finding)
 			}
 		}
@@ -324,6 +369,41 @@ func promotedArtifactFindings(
 	return all
 }
 
+// A later script in the same proposal can prove the same rule more strongly.
+// Keep that stronger proof when artifact findings are collapsed by rule ID.
+func promotedArtifactFindingGrade(finding RuleFinding) int {
+	switch {
+	case finding.contributesToEnforcement():
+		return 3
+	case finding.contributesToAlertOnly():
+		return 2
+	default:
+		return 1
+	}
+}
+
+// The artifact gate projects WSL mounts only for a script reached through a
+// WSL-capable top-level Bash launcher. An explicit Git Bash executable has a
+// different mount layout even when its child script contains /mnt text.
+func promotedArtifactWSLBashLauncher(facts actionfacts.Facts, candidate promotedArtifactCandidate) bool {
+	byID := make(map[int64]actionfacts.CommandFact, len(facts.Commands))
+	for _, command := range facts.Commands {
+		byID[command.ID] = command
+	}
+	command, ok := byID[candidate.commandID]
+	if !ok {
+		return false
+	}
+	for command.ParentCommandID != 0 {
+		command, ok = byID[command.ParentCommandID]
+		if !ok {
+			return false
+		}
+	}
+	return command.Dialect == actionfacts.DialectPOSIX &&
+		actionfacts.PowerShellPOSIXLauncherWSLCapable(command)
+}
+
 // promotedArtifactBodyEnforcementFacts returns the facts that decide whether
 // a match in a script may block: its analysis, or for a script whose simple
 // commands sit in && or || lists or other compound commands, those commands
@@ -377,9 +457,68 @@ func promotedArtifactAnalysisBody(body []byte) []byte {
 }
 
 type promotedArtifactCandidate struct {
-	commandID int64
-	path      string
-	dialect   actionfacts.Dialect
+	commandID    int64
+	path         string
+	dialect      actionfacts.Dialect
+	sourceProved bool
+	wslSource    bool
+}
+
+// POSIX shell startup and compound forms can leave the ordinary parse partial.
+// Reuse the PowerShell native-shell reader's direct-script source proof on
+// Windows hook hosts without replacing the original POSIX reading.
+func promotedArtifactNativeShellSourceCandidates(
+	ctx context.Context,
+	req agentHookRequest,
+	facts actionfacts.Facts,
+	ordinary []promotedArtifactCandidate,
+) []promotedArtifactCandidate {
+	if !windowsHookHost() || isSandboxHookRequest(ctx) ||
+		!strings.EqualFold(req.ToolName, "Bash") {
+		return nil
+	}
+	command := agentHookConfigRawShellCommand(actionfacts.Input{Args: req.ToolArgs})
+	if command == "" {
+		return nil
+	}
+	probe := actionfacts.Analyze(actionfacts.Input{
+		Tool: "PowerShell", Command: command, CWD: facts.CWD,
+		ActiveHome: hookActiveHome(ctx), DialectHint: actionfacts.DialectPowerShell,
+		WindowsHookHost: true,
+	})
+	seen := make(map[string]bool)
+	var extra []promotedArtifactCandidate
+	for _, source := range actionfacts.PowerShellPOSIXSources(probe) {
+		if source.Unread || !source.DirectProgram ||
+			source.PriorWrite || source.Path == "" {
+			continue
+		}
+		path := powerShellPOSIXScriptPath(source.Path, facts.CWD)
+		if path == "" || !filepath.IsAbs(path) || !promotedArtifactPathIsLocal(path) {
+			continue
+		}
+		matchedOrdinary := false
+		for index := range ordinary {
+			if ordinary[index].path == path {
+				ordinary[index].sourceProved = true
+				matchedOrdinary = true
+			}
+		}
+		if matchedOrdinary || seen[path] {
+			continue
+		}
+		// The cap limits new readers; later sources may still match and
+		// strengthen an ordinary reader's source proof.
+		if len(extra) >= 4 {
+			continue
+		}
+		seen[path] = true
+		extra = append(extra, promotedArtifactCandidate{
+			path: path, dialect: actionfacts.DialectNone,
+			sourceProved: true, wslSource: source.WSLCapable,
+		})
+	}
+	return extra
 }
 
 func promotedArtifactCandidates(facts actionfacts.Facts) []promotedArtifactCandidate {

@@ -2435,14 +2435,14 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 	if hookpaths.DynamicCopyProtectedBasename(input.Command, facts.ActiveHome) {
 		return true
 	}
-	links = hookpaths.CommandLinksWithFacts(request.Input.Tool, input.Command, input.CWD, facts.ActiveHome, request.ResolvedWriteTargets)
+	links = hookpaths.CommandLinksWithDialectAndFacts(request.Input.Tool, input.Command, input.CWD, facts.ActiveHome, facts.Parse.Dialect, request.ResolvedWriteTargets)
 	guestAliasLinks = links
 	if request.sandboxGuest && filepath.IsAbs(request.SandboxGuestCWD) {
 		// The host-side cwd can be empty or name a mount; a link the
 		// Linux guest creates need not be visible in the host-side walk.
 		// Read its bounded command in the authenticated guest namespace.
-		guestAliasLinks = hookpaths.GuestCommandLinksWithFacts(request.Input.Tool, input.Command,
-			request.SandboxGuestCWD, facts.ActiveHome, request.ResolvedWriteTargets)
+		guestAliasLinks = hookpaths.GuestCommandLinksWithDialectAndFacts(request.Input.Tool, input.Command,
+			request.SandboxGuestCWD, facts.ActiveHome, facts.Parse.Dialect, request.ResolvedWriteTargets)
 	}
 	if request.sandboxGuest && guestAliasLinks.HasAliases() && filepath.IsAbs(request.SandboxGuestCWD) {
 		// The ordinary host-side write readers may have no cwd for a
@@ -2510,6 +2510,18 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 			}
 		}
 	}
+	// The shell operand readers below read POSIX shell text. A call the
+	// Windows dialect choice placed in PowerShell or cmd is not such text: read as POSIX, a PowerShell assignment ($x = 1) is a computed
+	// program and $null an unknown file, so an ordinary call was a write to an
+	// unknown target, judged a write to the keys file (rel-1-0-10:GAP-2394).
+	// On such a call the readers still judge each operand they place (a link
+	// an argument's tar extraction may plant at a redirect target,
+	// GAP-0988), but their unknown target is no answer: the call's own
+	// reading judges its writes below.
+	// Only the placement decides: a call placed in no dialect may run in a
+	// POSIX shell (Git Bash, a POSIX host) however its text looks, so its
+	// readers' unknown target stays an answer (CHK-FX12-PWSH).
+	foreignShellReading := input.DialectHint == actionfacts.DialectPowerShell || input.DialectHint == actionfacts.DialectCMD
 	var operands []string
 	if input.Command != "" {
 		var dynamic bool
@@ -2525,7 +2537,7 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 			_, unknown := hookpaths.ShellDirectoryWriteOperands(
 				input.Command, input.CWD, input.ActiveHome, startDirectoryFacts, false, cannotResolveLocally,
 			)
-			if unknown {
+			if unknown && !foreignShellReading {
 				return unproven(hookpaths.UnprovenTargetUnresolved, "")
 			}
 		}
@@ -2611,7 +2623,7 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 				input.Command, input.CWD, input.ActiveHome, directoryFacts, false, cannotResolveLocally,
 			)
 		}
-		if directoryUnknown {
+		if directoryUnknown && !foreignShellReading {
 			return unproven(hookpaths.UnprovenTargetUnresolved, "")
 		}
 		for _, operand := range directoryOperands {
@@ -2639,9 +2651,43 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 	// as each of its readings by dispatchTrustedAction
 	// (unknownKeyTwinRequests), with its own facts.
 	view := facts
+	var psCopyDestinations []string
+	var psCopyCommandID int64
+	if runtime.GOOS == "windows" && facts.Parse.Dialect == actionfacts.DialectPowerShell && filepath.IsAbs(input.CWD) {
+		// The binding belongs to one specific Copy-Item invocation. If a
+		// second copy has an unknown parameter, a destination collected
+		// from the first may not exempt the second call's write fact.
+		for _, copyCommand := range view.Commands {
+			if copyCommand.Dialect != actionfacts.DialectPowerShell ||
+				!hookpaths.IsPowerShellCopyProgram(copyCommand.Program) {
+				continue
+			}
+			if psCopyCommandID != 0 {
+				psCopyCommandID = -1
+				break
+			}
+			psCopyCommandID = copyCommand.ID
+		}
+		if psCopyCommandID > 0 {
+			psCopyDestinations = hookpaths.PowerShellCopyDestinations(input.Command, input.CWD)
+			if len(psCopyDestinations) != 2 {
+				psCopyCommandID = 0
+				psCopyDestinations = nil
+			}
+		}
+	}
 	for _, candidate := range view.Paths {
 		if candidate.Access != actionfacts.PathAccessWrite &&
 			candidate.Access != actionfacts.PathAccessAppend {
+			continue
+		}
+		// The null device (> /dev/null, read as a device path) is no file on
+		// any host: Git Bash maps it to the Windows null device. Placed on
+		// the drive of a Windows working folder (C:\dev\null), the host stat
+		// below found no device there, so in a call that may make a link
+		// (a pwsh -Command New-Item) it was an unread link target and the
+		// call blocked as a keys write (rel-1-0-10:GAP-2402).
+		if candidate.Flavor == actionfacts.PathFlavorDevice && candidate.Value == "/dev/null" {
 			continue
 		}
 		// A fact for the file a link reaches is no further operand: the
@@ -2696,9 +2742,11 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 		}
 		// The own destination of the copy, also after a directory change
 		// that the path facts follow (GAP-2579).
-		ownCopy := hookpaths.IsCopyProgram(command.Argv) &&
-			(target == hookpaths.CopyDestination(command.Argv, clientCWD) ||
-				candidate.Value != "" && candidate.Value == hookpaths.CopyDestinationOperand(command.Argv))
+		ownCopy := command.ID == psCopyCommandID && psCopyCommandID > 0 &&
+			(slices.Contains(psCopyDestinations, target) || slices.Contains(psCopyDestinations, candidate.Value)) ||
+			hookpaths.IsCopyProgram(command.Argv) &&
+				(target == hookpaths.CopyDestination(command.Argv, clientCWD) ||
+					candidate.Value != "" && candidate.Value == hookpaths.CopyDestinationOperand(command.Argv))
 		// A redirect the shell operands above already judged is the same
 		// write, whatever spelling the path fact carries: a PowerShell
 		// reading names it C:/dir/file where the shell operand is

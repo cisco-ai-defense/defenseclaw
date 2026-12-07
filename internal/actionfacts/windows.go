@@ -84,16 +84,28 @@ type windowsWrapper struct {
 	keepOpen   bool
 }
 
+type windowsParseContext struct {
+	activeHome      string
+	windowsHookHost bool
+}
+
 func parsePowerShell(source string, startID int64, wrapperDepth int) parseOutput {
 	return parseWindows(source, startID, wrapperDepth, windowsPowerShell)
+}
+
+func parsePowerShellWithContext(source string, startID int64, wrapperDepth int, context windowsParseContext) parseOutput {
+	return parseWindows(source, startID, wrapperDepth, windowsPowerShell, context)
 }
 
 func parseCMD(source string, startID int64, wrapperDepth int) parseOutput {
 	return parseWindows(source, startID, wrapperDepth, windowsCMD)
 }
 
-func parseWindows(source string, startID int64, wrapperDepth int, dialect windowsDialect) parseOutput {
+func parseWindows(source string, startID int64, wrapperDepth int, dialect windowsDialect, context ...windowsParseContext) parseOutput {
 	out := newParseOutput(windowsOutputDialect(dialect), startID)
+	if len(context) != 0 {
+		out.windowsHookHost = context[0].windowsHookHost
+	}
 	if len(source) > maxCommandBytes ||
 		len(source)*(wrapperDepth+1) > maxNestedCommandBytes {
 		out.markLimit(IssueInputLimit)
@@ -124,7 +136,11 @@ func parseWindows(source string, startID int64, wrapperDepth int, dialect window
 		}
 		var inner parseOutput
 		if dialect == windowsPowerShell {
-			inner = parsePowerShell(wrapper.body, startID, wrapperDepth+1)
+			if len(context) == 0 {
+				inner = parsePowerShell(wrapper.body, startID, wrapperDepth+1)
+			} else {
+				inner = parsePowerShellWithContext(wrapper.body, startID, wrapperDepth+1, context[0])
+			}
 		} else {
 			inner = parseCMD(wrapper.body, startID, wrapperDepth+1)
 		}
@@ -149,6 +165,13 @@ func parseWindows(source string, startID int64, wrapperDepth int, dialect window
 		return out
 	}
 	windowsProjectCommands(commands, edges, dialect, &out)
+	if dialect == windowsPowerShell {
+		home := ""
+		if len(context) != 0 {
+			home = context[0].activeHome
+		}
+		readPowerShellPOSIXChildren(&out, home)
+	}
 	windowsValidatePipelineAuthority(commands, edges, dialect, &out)
 	return out
 }
@@ -433,6 +456,19 @@ func windowsExactWrapper(source string, dialect windowsDialect) (windowsWrapper,
 	return windowsWrapper{}, false
 }
 
+// A dollar without a variable, braced variable, or subexpression after it is
+// literal in a PowerShell expandable string.
+func powerShellDollarStartsExpansion(runes []rune, i int) bool {
+	if i+1 >= len(runes) {
+		return false
+	}
+	switch runes[i+1] {
+	case '{', '(', '$', '^':
+		return true
+	}
+	return powerShellVariableNameStart(string(runes[i+1]))
+}
+
 func windowsLex(source string, dialect windowsDialect, out *parseOutput) ([]windowsLexeme, bool) {
 	lexemes := make([]windowsLexeme, 0, min(len(source)/4+1, maxWindowsTokens))
 	var value strings.Builder
@@ -581,7 +617,8 @@ func windowsLex(source string, dialect windowsDialect, out *parseOutput) ([]wind
 				}
 				continue
 			}
-			if dialect == windowsPowerShell && quote == '"' && r == '$' {
+			if dialect == windowsPowerShell && quote == '"' && r == '$' &&
+				powerShellDollarStartsExpansion(runes, i) {
 				wordExpands = true
 				out.markPartial(IssueDynamicWord)
 			}
@@ -1353,6 +1390,13 @@ func windowsProjectCommands(
 		}
 		command := windowsCommandFact(ids[i], pipelineIDs[i], parsedCommand, dialect, out)
 		for _, redirect := range parsedCommand.redirects {
+			if dialect == windowsPowerShell && redirect.access != PathAccessRead &&
+				powerShellNullVariable(redirect.target) {
+				// > $null, 2>$null, *> $null: PowerShell discards the stream
+				// redirected to the $null automatic variable; it is no file
+				// and no dynamic target (rel-1-0-10:GAP-2394).
+				continue
+			}
 			if redirect.target.expands || redirect.target.wildcard {
 				out.markPartial(IssueDynamicWord)
 				continue
@@ -4466,6 +4510,21 @@ func windowsCMDPathOperand(value string) bool {
 	}
 	return strings.HasPrefix(value, "/") &&
 		strings.ContainsAny(value[1:], `/\`)
+}
+
+// powerShellNullVariable reports a PowerShell word that is the $null
+// automatic variable alone, in any letter case and also braced (${null}):
+// a redirect to it discards the stream. A quoted word is the literal text, a
+// file named $null.
+func powerShellNullVariable(word windowsWord) bool {
+	if word.quote != QuoteNone || word.wildcard {
+		return false
+	}
+	switch strings.ToLower(word.value) {
+	case "$null", "${null}":
+		return true
+	}
+	return false
 }
 
 // windowsNullDeviceOperand reports a cmd or PowerShell operand that names

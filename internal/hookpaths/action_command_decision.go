@@ -188,6 +188,10 @@ func actionTargetDecision(command, cwd, home string, dialect actionfacts.Dialect
 		// Every reading of this decision shares one memo.
 		memo = NewTargetMemo()
 	}
+	if actionStandaloneInterpreterOrdinaryWrite(command, cwd, home, dialect, posixShell, startup) ||
+		actionStaticDisplayOrdinaryRedirect(command, cwd, home, dialect, posixShell, startup) {
+		return ""
+	}
 	if dialect == actionfacts.DialectPowerShell && actionWindowsHome(home) && memo.windowsGlobsArePaths() {
 		// A PowerShell call whose every word the program table reads, and
 		// that names no path pattern: its * and ? words are property names,
