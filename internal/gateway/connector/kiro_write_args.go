@@ -35,10 +35,12 @@ var KiroUnverifiedWriteArgs = json.RawMessage(`{}`)
 //     kiroEditSpellings: an edit.
 //
 // Every shape may carry Kiro's __tool_use_purpose note and a summary.
-// fs_write {path, content} is already a reviewed write shape and is left
-// alone (ok false); with a note it is projected as write_file too. Every
-// other unreviewed write call is projected onto apply_patch with unknown
-// targets, so the fail-closed hook blocks it.
+// fs_write {path, content} is projected as write_file too, with or without
+// a note, so the hook config guard reads the document it leaves as it does
+// for Claude Code Write (rel-1-0-10:GAP-2789: a plain fs_write that wiped
+// the Claude Code settings only alerted). Every other unreviewed write call
+// is projected onto apply_patch with unknown targets, so the fail-closed
+// hook blocks it.
 func KiroTrustedWriteArgs(toolName string, args json.RawMessage) (tool string, projected json.RawMessage, ok bool) {
 	name := strings.TrimSpace(toolName)
 	switch name {
@@ -47,13 +49,6 @@ func KiroTrustedWriteArgs(toolName string, args json.RawMessage) (tool string, p
 		return "", args, false
 	}
 	fields, valid := hermesWriteFields(args)
-	if valid && name == "fs_write" && len(fields) == 2 {
-		path, pathOK := hermesString(fields, "path")
-		_, contentOK := hermesString(fields, "content")
-		if pathOK && strings.TrimSpace(path) != "" && contentOK {
-			return "", args, false
-		}
-	}
 	if valid {
 		if tool, out, ok := kiroWriteView(name, fields); ok {
 			return tool, out, true
