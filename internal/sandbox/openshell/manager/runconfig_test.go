@@ -33,6 +33,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/image"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
@@ -418,4 +419,99 @@ func TestStartRefusesARunConfigItsMountsCannotCarry(t *testing.T) {
 	e.setConfig(func(c *config.Config) { c.Sandbox.Pack = "" })
 	_, err := e.m.Start(t.Context(), "cc-tighten", sandboxapi.StartRequest{})
 	wantCode(t, err, sandboxapi.CodePolicyViolation)
+}
+
+// GAP-4329: every read-only run-config bind mount added by withRunConfigMounts
+// must also appear verbatim in filesystem_policy.read_only (for Claude Code,
+// Codex, and any other connector delivering single-file mounts) so Landlock
+// authorizes opening each virtiofs bind-mounted file inode. On VM drivers where
+// run files are baked into the run image (no bind mounts), no extra file paths
+// are added to read_only.
+func TestRunConfigMountTargetsInFilesystemReadOnly(t *testing.T) {
+	assertMountsInPolicy := func(t *testing.T, e *harnessEnv, name string, wantTargets []string) {
+		t.Helper()
+		got, err := e.client.GetSandbox(t.Context(), name)
+		must(t, err)
+		docker, _ := got.Spec.Template.DriverConfig["docker"].(map[string]any)
+		mounts, _ := docker["mounts"].([]any)
+		pol, _ := e.fake.SandboxPolicy(openshell.DefaultWorkspace, name)
+		if pol == nil || pol.Filesystem == nil {
+			t.Fatalf("%s: missing filesystem policy: %+v", name, pol)
+		}
+		ro := pol.Filesystem.ReadOnly
+		if !slices.IsSorted(ro) {
+			t.Fatalf("%s: read_only not sorted: %v", name, ro)
+		}
+		if compact := slices.Compact(slices.Clone(ro)); len(compact) != len(ro) {
+			t.Fatalf("%s: read_only has duplicates: %v", name, ro)
+		}
+		// Every read-only bind-mount target outside the workdir must be listed.
+		var mountedRO []string
+		for _, raw := range mounts {
+			mt := raw.(map[string]any)
+			target, _ := mt["target"].(string)
+			if roFlag, _ := mt["read_only"].(bool); roFlag && !strings.HasPrefix(target, "/work/") {
+				mountedRO = append(mountedRO, target)
+			}
+		}
+		if len(mountedRO) == 0 {
+			t.Fatalf("%s: expected run-config mounts, got %v", name, mounts)
+		}
+		for _, target := range mountedRO {
+			if !slices.Contains(ro, target) {
+				t.Errorf("%s: run-config mount %q missing from filesystem_policy.read_only %v", name, target, ro)
+			}
+		}
+		for _, want := range wantTargets {
+			if !slices.Contains(ro, want) {
+				t.Errorf("%s: expected target %q missing from filesystem_policy.read_only %v", name, want, ro)
+			}
+		}
+	}
+
+	t.Run("claudecode-default", func(t *testing.T) {
+		e := newEnv(t, nil)
+		e.create(sandboxapi.CreateRequest{Name: "cc-ro"})
+		assertMountsInPolicy(t, e, "cc-ro", []string{
+			connector.ClaudeCodeSandboxDropInPath,
+			connector.ClaudeCodeSandboxRunDropInPath,
+			connector.ClaudeCodeSandboxManagedMCPPath,
+		})
+	})
+
+	t.Run("claudecode-allow-mcp", func(t *testing.T) {
+		e := newEnv(t, func(c *config.Config) { c.Sandbox.Pack = openMCPPack(t) })
+		e.m.opts.MCP = &fakeMCP{entries: []config.MCPServerEntry{{Name: "github", Command: "npx", Args: []string{"srv"}}}}
+		e.create(sandboxapi.CreateRequest{Name: "cc-allow-ro"})
+		assertMountsInPolicy(t, e, "cc-allow-ro", []string{
+			connector.ClaudeCodeSandboxDropInPath,
+			connector.ClaudeCodeSandboxRunDropInPath,
+			connector.ClaudeCodeSandboxRunMCPServersPath,
+		})
+	})
+
+	t.Run("codex", func(t *testing.T) {
+		e := newEnv(t, nil)
+		useCodex(e)
+		e.create(sandboxapi.CreateRequest{Name: "cx-ro", Harness: "codex"})
+		assertMountsInPolicy(t, e, "cx-ro", []string{
+			connector.CodexSandboxManagedConfigPath,
+			connector.CodexSandboxRequirementsPath,
+		})
+	})
+
+	t.Run("vm-baked-no-bind-mounts", func(t *testing.T) {
+		e := newVMEnv(t, nil)
+		e.create(sandboxapi.CreateRequest{Name: "vm-cc", Copy: true})
+		pol, _ := e.fake.SandboxPolicy(openshell.DefaultWorkspace, "vm-cc")
+		for _, baked := range []string{
+			connector.ClaudeCodeSandboxDropInPath,
+			connector.ClaudeCodeSandboxRunDropInPath,
+			connector.ClaudeCodeSandboxManagedMCPPath,
+		} {
+			if slices.Contains(pol.Filesystem.ReadOnly, baked) {
+				t.Errorf("VM baked file %q should not be added to read_only: %v", baked, pol.Filesystem.ReadOnly)
+			}
+		}
+	})
 }

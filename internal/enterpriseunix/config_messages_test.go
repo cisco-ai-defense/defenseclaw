@@ -434,3 +434,60 @@ func TestManagedConfigOpenShellPathsNameTheAbsolutePathRequirement(t *testing.T)
 		}
 	}
 }
+
+// GAP-4328: plainConfigProblem names the current supported config_version range
+// (9 and 10, driven by config.MaxSupportedConfigVersion) instead of hardcoding
+// config_version 9.
+func TestManagedConfigVersionMessagesNameSupportedVersions(t *testing.T) {
+	h := newTestHost(t, "linux")
+	for _, tc := range []struct {
+		name string
+		code config.V8YAMLErrorCode
+		want []string
+	}{
+		{
+			name: "unsupported",
+			code: config.V8YAMLErrorVersionUnsupported,
+			want: []string{"config_version is not supported by this installation", "use config_version 9 or 10", "install a matching enterprise package"},
+		},
+		{
+			name: "required",
+			code: config.V8YAMLErrorVersionRequired,
+			want: []string{"config_version is required", "`config_version: 9`", "`config_version: 10`"},
+		},
+		{
+			name: "invalid",
+			code: config.V8YAMLErrorVersionInvalid,
+			want: []string{"config_version is required", "`config_version: 9`", "`config_version: 10`"},
+		},
+		{
+			name: "upgrade",
+			code: config.V8YAMLErrorVersionUpgrade,
+			want: []string{"older config_version", "config_version 9 or 10 format"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := h.env.plainConfigProblem(&config.V8YAMLError{Code: tc.code, Path: "$.config_version", Line: 1}, "/tmp/admin.yaml", nil)
+			if !ok {
+				t.Fatalf("%s: plainConfigProblem returned ok=false", tc.name)
+			}
+			for _, sub := range tc.want {
+				if !strings.Contains(got, sub) {
+					t.Errorf("%s: got %q, want substring %q", tc.name, got, sub)
+				}
+			}
+		})
+	}
+
+	// End-to-end repro from GAP-4328: enterprise ensure with config_version: 999.
+	badPath := filepath.Join(t.TempDir(), "bad.yaml")
+	if err := os.WriteFile(badPath, []byte("config_version: 999\ndeployment_mode: managed_enterprise\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := h.run(Options{Action: ActionEnsure, PayloadDir: h.payload("1.0.0"), ConfigFile: badPath})
+	requireError(t, r, codeConfig)
+	got := messagesOf(r.Errors, codeConfig)
+	if !strings.Contains(got, "use config_version 9 or 10") {
+		t.Fatalf("ensure config_version: 999 error = %q, want `use config_version 9 or 10`", got)
+	}
+}

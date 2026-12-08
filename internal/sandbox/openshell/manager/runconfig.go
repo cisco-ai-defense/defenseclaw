@@ -1112,6 +1112,28 @@ func runFileName(sandboxPath string) string {
 	return strings.ReplaceAll(strings.TrimPrefix(filepath.ToSlash(sandboxPath), "/"), "/", "__")
 }
 
+// runConfigMountTargets returns the read-only bind-mount target paths from
+// writeRunConfig's driver-config mount list, sorted and deduplicated.
+func runConfigMountTargets(mounts []any) []string {
+	if len(mounts) == 0 {
+		return nil
+	}
+	targets := make([]string, 0, len(mounts))
+	for _, raw := range mounts {
+		mt, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		ro, _ := mt["read_only"].(bool)
+		target, _ := mt["target"].(string)
+		if ro && target != "" {
+			targets = append(targets, target)
+		}
+	}
+	sort.Strings(targets)
+	return slices.Compact(targets)
+}
+
 // withRunConfigMounts adds the run mounts to a template driver config.
 func withRunConfigMounts(driver map[string]any, mounts []any) map[string]any {
 	if len(mounts) == 0 {

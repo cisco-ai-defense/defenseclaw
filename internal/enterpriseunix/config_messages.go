@@ -49,11 +49,14 @@ func (e *Env) plainConfigProblem(err error, source string, raw []byte) (string, 
 		case config.V8YAMLErrorInvalidUTF8:
 			message = "the file is not valid UTF-8; save it as UTF-8"
 		case config.V8YAMLErrorVersionUnsupported:
-			message = "config_version is not supported by this installation; use config_version 9 or install a matching enterprise package"
+			message = fmt.Sprintf("config_version is not supported by this installation; use config_version %s, or install a matching enterprise package",
+				supportedConfigVersionRange())
 		case config.V8YAMLErrorVersionRequired, config.V8YAMLErrorVersionInvalid:
-			message = "config_version is required; add `config_version: 9` as the first line of the file"
+			message = fmt.Sprintf("config_version is required; add `config_version: %d` (or `config_version: %d`) as the first line of the file",
+				config.ConfigVersionV9, config.MaxSupportedConfigVersion)
 		case config.V8YAMLErrorVersionUpgrade:
-			message = "the file uses an older config_version; write it in config_version 9 format"
+			message = fmt.Sprintf("the file uses an older config_version; write it in config_version %s format",
+				supportedConfigVersionRange())
 		case config.V8YAMLErrorLegacyKeyForbidden:
 			message = field + " is a retired key; remove or migrate it in the administrator's config"
 		default:
@@ -157,6 +160,19 @@ func (e *Env) plainConfigProblem(err error, source string, raw []byte) (string, 
 		return fmt.Sprintf("%s%s: %s: %s. The settings reference: %s", where, lineSuffix(semanticErr.Line), configField(semanticErr.Path), reason, settingsReferenceURL), true
 	}
 	return "", false
+}
+
+// supportedConfigVersionRange describes the supported administrator
+// config_version range (for example "9 or 10") so version error messages stay
+// aligned with config.MaxSupportedConfigVersion.
+func supportedConfigVersionRange() string {
+	if config.MaxSupportedConfigVersion <= config.ConfigVersionV9 {
+		return fmt.Sprintf("%d", config.ConfigVersionV9)
+	}
+	if config.MaxSupportedConfigVersion == config.ConfigVersionV9+1 {
+		return fmt.Sprintf("%d or %d", config.ConfigVersionV9, config.MaxSupportedConfigVersion)
+	}
+	return fmt.Sprintf("%d-%d", config.ConfigVersionV9, config.MaxSupportedConfigVersion)
 }
 
 // PlainConfigRefusal is plainConfigProblem for `config validate` on a
