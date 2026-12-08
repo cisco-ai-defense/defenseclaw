@@ -21,7 +21,7 @@ func extractFileTool(call Call, o Options) Result {
 	// Every path key is read: when several name different paths the tool's
 	// own key precedence decides which it writes, so each is a target whose
 	// role is unknown (S3-PRE security review, DET111 R1).
-	pathVals := distinctStrings(m, "file_path", "path", "filePath", "filename", "file", "target", "notebook_path")
+	pathVals := distinctStringsFold(m, "file_path", "path", "filepath", "filename", "file", "target", "notebook_path")
 	mk := func() Effect {
 		return Effect{Kind: kind, RoleState: RoleStateKnown, TargetState: TargetStateKnown,
 			Target: Target{Type: TargetPath, Flavor: o.flavor(), Link: LinkNotChecked},
@@ -36,16 +36,27 @@ func extractFileTool(call Call, o Options) Result {
 	}
 	// Schema accounting (review R5-1): an argument key the file-tool schema does
 	// not expect means the call is not fully understood -> not fully known.
+	// Case-twin keys with identical values normalize cleanly; differing values
+	// record ReasonConflictingSources so fail-closed conflict rules can enforce.
 	unknownKey := false
-	for k := range m {
-		if !fileToolArgKey(k) {
+	conflictingKey := false
+	seenLower := make(map[string]any, len(m))
+	for k, v := range m {
+		lk := strings.ToLower(k)
+		if prev, dup := seenLower[lk]; dup {
+			if !jsonValuesEqual(prev, v) {
+				conflictingKey = true
+			}
+		} else {
+			seenLower[lk] = v
+		}
+		if !fileToolArgKey(k) && !fileToolArgKeyFold(lk) {
 			unknownKey = true
-			break
 		}
 	}
 	content := ""
 	if kind == KindWrite {
-		content = firstString(m, "content", "new_string", "newString", "contents", "text", "file_text")
+		content = firstStringFold(m, "content", "new_string", "newstring", "contents", "text", "file_text")
 	}
 	for _, pathVal := range pathVals {
 		e := mk()
@@ -54,7 +65,9 @@ func extractFileTool(call Call, o Options) Result {
 		if kind == KindWrite {
 			e.Data = &Data{Kind: DataLiteral, Bytes: len(content), Text: cap8k(content)}
 		}
-		if unknownKey || len(pathVals) > 1 {
+		if conflictingKey {
+			e.addReason(ReasonConflictingSources, ScopeRole)
+		} else if unknownKey || len(pathVals) > 1 {
 			e.addReason(ReasonUnknownTool, ScopeRole)
 		}
 		res.Effects = append(res.Effects, e)
@@ -451,4 +464,68 @@ func firstString(m map[string]any, keys ...string) string {
 		}
 	}
 	return ""
+}
+
+func distinctStringsFold(m map[string]any, keys ...string) []string {
+	var out []string
+	// Check exact-case keys first in priority order, then case-folded twins in sorted key order.
+	for _, k := range keys {
+		if s, ok := m[k].(string); ok && s != "" && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	keySet := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		keySet[strings.ToLower(k)] = true
+	}
+	var sortedKeys []string
+	for k := range m {
+		if keySet[strings.ToLower(k)] {
+			sortedKeys = append(sortedKeys, k)
+		}
+	}
+	sort.Strings(sortedKeys)
+	for _, k := range sortedKeys {
+		if s, ok := m[k].(string); ok && s != "" && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func firstStringFold(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if s, ok := m[k].(string); ok && s != "" {
+			return s
+		}
+	}
+	for _, k := range keys {
+		for mk, mv := range m {
+			if strings.EqualFold(mk, k) {
+				if s, ok := mv.(string); ok && s != "" {
+					return s
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func fileToolArgKeyFold(lk string) bool {
+	switch lk {
+	case "file_path", "path", "filepath", "filename", "file", "target", "notebook_path",
+		"content", "contents", "text", "file_text", "new_string", "newstring", "new_str",
+		"old_string", "oldstring", "old_str", "replace_all", "replaceall", "cell_id", "cell_number",
+		"edits", "changes", "line", "linenumber", "range", "offset", "limit", "encoding",
+		"description", "explanation", "instructions", "language", "mode", "create", "overwrite",
+		"display_description", "blocking", "empty_file":
+		return true
+	}
+	return false
+}
+
+func jsonValuesEqual(a, b any) bool {
+	ba, ea := json.Marshal(a)
+	bb, eb := json.Marshal(b)
+	return ea == nil && eb == nil && string(ba) == string(bb)
 }
