@@ -33,8 +33,8 @@ def test_ci_shards_python_once_and_does_not_repeat_unified_corpus() -> None:
     exhaustive = (ROOT / ".github/workflows/telemetry-registry.yml").read_text(encoding="utf-8")
 
     assert "name: Python Test (shard ${{ matrix.shard }})" in workflow
-    assert "shard: [0, 1]" in workflow
-    assert "PYTHON_TEST_SHARDS: 2" in workflow
+    assert "shard: [0, 1, 2, 3]" in workflow
+    assert "PYTHON_TEST_SHARDS: 4" in workflow
     assert "-n auto --dist=worksteal" in workflow
     assert "python3 scripts/python_test_shards.py" in workflow
     assert "--timings scripts/test-timings/python-linux.json" in workflow
@@ -53,7 +53,7 @@ def test_ci_shards_python_once_and_does_not_repeat_unified_corpus() -> None:
     assert "needs: [changes, python-test, python-lint]" in workflow
     assert workflow.count("run: make py-lint") == 1
     assert "pattern: python-coverage-part-*" in workflow
-    assert 'test "${#coverage_parts[@]}" -eq 2' in workflow
+    assert 'test "${#coverage_parts[@]}" -eq 4' in workflow
     assert ".venv/bin/coverage combine" in workflow
     assert "run: make test" not in workflow
 
