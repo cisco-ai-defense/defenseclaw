@@ -162,7 +162,7 @@ cell names one.
 
 | Attempt | Result | Enforced by |
 | --- | --- | --- |
-| Listen on `127.0.0.1:18970` or the hook socket while an administrator restarts the gateway, and answer "allow" | The listener receives no new hook request, credential or payload. On a managed standalone host the call fails closed; under Secure Client a hook lets it run and records the failure, and the OpenCode and Amp plugins refuse it. Agents already running with old native exporter settings must be restarted (see [Residual risks](#gateway-upgrades-and-trust)) | Peer verification, as in [Channels on each OS](#channels-on-each-os). Linux: systemd keeps both sockets open across restarts |
+| Listen on `127.0.0.1:18970` or the hook socket while an administrator restarts the gateway, and answer "allow" | Fails closed: the listener receives no new hook request, credential or payload. Agents already running with old native exporter settings must be restarted (see [Residual risks](#gateway-upgrades-and-trust)) | Peer verification, as in [Channels on each OS](#channels-on-each-os). Linux: systemd keeps both sockets open across restarts |
 | Create the hook socket or its directory before the service starts | Denied | Linux: `/run/defenseclaw-hook` is created at boot for `defenseclaw`, mode `0755`. macOS: `/opt/cisco/defenseclaw/run` belongs to `_defenseclaw` inside the root-owned tree. Windows has no hook socket |
 
 ### Disable hooks
