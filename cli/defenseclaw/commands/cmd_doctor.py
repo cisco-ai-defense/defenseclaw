@@ -17475,6 +17475,13 @@ def doctor(
     cfg = app.cfg
     mode = "plan" if do_fix and dry_run else "repair" if do_fix else "check"
     r = _DoctorResult(mode=mode, passive=passive or dry_run, list_processes=not passive)
+    _prev_json_mode = _json_mode
+    if click_ctx is not None:
+        def _restore_json_mode(prev: bool = _prev_json_mode) -> None:
+            global _json_mode
+            _json_mode = prev
+
+        click_ctx.call_on_close(_restore_json_mode)
     _json_mode = json_out
 
     if not json_out:
