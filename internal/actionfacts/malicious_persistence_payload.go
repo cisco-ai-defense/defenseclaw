@@ -6,9 +6,9 @@ package actionfacts
 import (
 	"net/netip"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/asciifold"
 )
@@ -26,6 +26,13 @@ var (
 	persistenceWindowsPath              = lazyMustCompile(`(?i)^[A-Z]:\\[A-Za-z0-9_.()\\ -]{1,500}$`)
 	persistenceIWR                      = lazyMustCompile(`(?i)\bInvoke-WebRequest\b`)
 	persistenceOutFile                  = lazyMustCompile(`(?i)\s-OutFile\b`)
+	persistencePowerShellWord           = lazyMustCompile(`(?i)\bpowershell(?:\.exe)?\b`)
+	persistenceIWRStartProcessPSHead    = lazyMustCompile(`(?is)^\s*;\s*["']?\s*Start-Process\s+powershell(?:\.exe)?\b`)
+	persistenceIWRStartProcessFileFlag  = lazyMustCompile(`(?is)(?:\s|["'])-File\s+["']?`)
+	persistenceIWRStartProcessPrefix    = lazyMustCompile(`(?is)^\s*;\s*["']?\s*Start-Process\s+["']?`)
+	persistenceIWRPSHead                = lazyMustCompile(`(?is)^\s*;\s*["']?\s*powershell(?:\.exe)?\b`)
+	persistenceIWRPSFileFlag            = lazyMustCompile(`(?is)\s-File\s+["']?`)
+	persistenceIWRDirectPrefix          = lazyMustCompile(`(?is)^\s*;\s*["']?\s*(?:&\s*)?["']?`)
 )
 
 // ExactMaliciousPersistencePayload reports one value-free closed proof.
@@ -236,7 +243,7 @@ func exactPersistencePowerShellDownloadExecute(method, payload string) bool {
 }
 
 func exactPersistencePowerShellIWRStage(payload string) bool {
-	powerShell := regexp.MustCompile(`(?i)\bpowershell(?:\.exe)?\b`).FindStringIndex(payload)
+	powerShell := persistencePowerShellWord.FindStringIndex(payload)
 	iwr := persistenceIWR.FindStringIndex(payload)
 	if powerShell == nil || iwr == nil || powerShell[0] > iwr[0] {
 		return false
@@ -257,19 +264,54 @@ func exactPersistencePowerShellIWRStage(payload string) bool {
 	if !ok || !persistenceWindowsPath.MatchString(stagedPath) {
 		return false
 	}
-	quotedPath := regexp.QuoteMeta(stagedPath)
-	boundary := `(?:["']|\s|$)`
-	for _, expression := range []string{
-		`(?is)^\s*;\s*["']?\s*Start-Process\s+powershell(?:\.exe)?\b.{0,300}?(?:\s|["'])-File\s+["']?` + quotedPath + boundary,
-		`(?is)^\s*;\s*["']?\s*Start-Process\s+["']?` + quotedPath + boundary,
-		`(?is)^\s*;\s*["']?\s*powershell(?:\.exe)?\b.{0,300}?\s-File\s+["']?` + quotedPath + boundary,
-		`(?is)^\s*;\s*["']?\s*(?:&\s*)?["']?` + quotedPath + boundary,
-	} {
-		if regexp.MustCompile(expression).MatchString(suffix) {
+	return matchesPersistenceIWRWindowedFile(suffix, stagedPath, persistenceIWRStartProcessPSHead, persistenceIWRStartProcessFileFlag) ||
+		matchesPersistenceIWRPrefix(suffix, stagedPath, persistenceIWRStartProcessPrefix) ||
+		matchesPersistenceIWRWindowedFile(suffix, stagedPath, persistenceIWRPSHead, persistenceIWRPSFileFlag) ||
+		matchesPersistenceIWRPrefix(suffix, stagedPath, persistenceIWRDirectPrefix)
+}
+
+func matchesPersistenceIWRPrefix(suffix, stagedPath string, prefix interface{ FindStringIndex(string) []int }) bool {
+	loc := prefix.FindStringIndex(suffix)
+	return loc != nil && hasPersistenceStagedPathPrefix(suffix[loc[1]:], stagedPath)
+}
+
+func matchesPersistenceIWRWindowedFile(suffix, stagedPath string, head, flag interface{ FindStringIndex(string) []int }) bool {
+	headLoc := head.FindStringIndex(suffix)
+	if headLoc == nil {
+		return false
+	}
+	rest := suffix[headLoc[1]:]
+	for offset := 0; offset < len(rest); {
+		loc := flag.FindStringIndex(rest[offset:])
+		if loc == nil {
+			return false
+		}
+		matchStart := offset + loc[0]
+		matchEnd := offset + loc[1]
+		if utf8.RuneCountInString(rest[:matchStart]) > 300 {
+			return false
+		}
+		if hasPersistenceStagedPathPrefix(rest[matchEnd:], stagedPath) {
 			return true
 		}
+		offset = matchStart + 1
 	}
 	return false
+}
+
+func hasPersistenceStagedPathPrefix(s, stagedPath string) bool {
+	if len(s) < len(stagedPath) || !strings.EqualFold(s[:len(stagedPath)], stagedPath) {
+		return false
+	}
+	if len(s) == len(stagedPath) {
+		return true
+	}
+	switch s[len(stagedPath)] {
+	case '"', '\'', ' ', '\t', '\n', '\f', '\r':
+		return true
+	default:
+		return false
+	}
 }
 
 func persistenceLiteralToken(value string) (string, string, bool) {

@@ -33,7 +33,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/defenseclaw/defenseclaw/internal/ipc"
+	"github.com/defenseclaw/defenseclaw/internal/ipc/securedlisten"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/sandboxfeed"
 )
 
@@ -81,7 +81,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	if path == "" {
 		path = sandboxfeed.DefaultSocketPath
 	}
-	listener, err := ipc.ListenSecured(ctx, ipc.ListenSpec{
+	listener, err := securedlisten.ListenSecured(ctx, securedlisten.ListenSpec{
 		Path: path, BaseName: filepath.Base(path), SocketMode: 0o660, DirMode: 0o750,
 		OwnerUID: os.Getuid(), OwnerGID: s.GID,
 	})

@@ -55,7 +55,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/defenseclaw/defenseclaw/internal/ipc"
+	"github.com/defenseclaw/defenseclaw/internal/ipc/securedlisten"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/acquire"
 )
@@ -277,7 +277,7 @@ func serve(
 	// exactly one other account and by nobody else. The peer uid is checked
 	// again at accept, because a mode is a filter that can be widened by an
 	// unrelated packaging change without anyone noticing.
-	listener, err := ipc.ListenSecured(ctx, ipc.ListenSpec{
+	listener, err := securedlisten.ListenSecured(ctx, securedlisten.ListenSpec{
 		Path: path,
 		// Named, not borrowed. Windows anchors a bind to the trusted
 		// managed IPC directory and to a declared filename; this service

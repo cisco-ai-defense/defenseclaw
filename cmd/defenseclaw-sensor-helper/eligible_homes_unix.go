@@ -25,10 +25,12 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
+
+// Matches config.EnterpriseEnrollmentManifest without pulling internal/config.
+const enterpriseEnrollmentManifest = "manifest"
 
 // Replaced by tests, which cannot create the root-owned record and config.
 var (
@@ -52,7 +54,7 @@ func eligibleHomes(manifestPath string, manifest enterprisehooks.Manifest) ([]st
 	if err != nil {
 		return nil, err
 	}
-	if strings.EqualFold(strings.TrimSpace(mode), config.EnterpriseEnrollmentManifest) {
+	if strings.EqualFold(strings.TrimSpace(mode), enterpriseEnrollmentManifest) {
 		// A target the administrator disabled enrolls nobody, as in
 		// manifestHomes; one that does not say is enabled (GAP-1488).
 		enabled := enterprisehooks.Manifest{Targets: slices.DeleteFunc(slices.Clone(manifest.Targets),

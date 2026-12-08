@@ -216,7 +216,7 @@ func TestBrokeredHomeReadRefusesLinksAndCapsSizes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unix.Close(fd)
-	budget := brokeredReadBudget{remaining: maxBrokeredReadBytes}
+	budget := brokeredReadBudget{Remaining: maxBrokeredReadBytes}
 	if _, outcome := readBrokeredEntry(fd, os.Getuid()+1, "CLAUDE.md", allow["CLAUDE.md"], filepath.Join(home, "CLAUDE.md"), &budget); outcome != brokeredRefused {
 		t.Fatalf("a file another account owns: outcome %d", outcome)
 	}
@@ -389,10 +389,10 @@ func TestBrokeredHomeReadBudgetIsPerHome(t *testing.T) {
 		}
 		return got
 	}
-	budget := brokeredReadBudget{remaining: maxBrokeredReadBytes, reply: maxBrokeredReplyBytes}
+	budget := brokeredReadBudget{Remaining: maxBrokeredReadBytes, Reply: maxBrokeredReplyBytes}
 	got := read(heavy, &budget)
-	if used := maxBrokeredReadBytes - budget.remaining; used > maxBrokeredHomeReadBytes || !budget.truncated {
-		t.Fatalf("the heavy home read %d bytes (truncated %v), its share is %d", used, budget.truncated, maxBrokeredHomeReadBytes)
+	if used := maxBrokeredReadBytes - budget.Remaining; used > maxBrokeredHomeReadBytes || !budget.Truncated {
+		t.Fatalf("the heavy home read %d bytes (truncated %v), its share is %d", used, budget.Truncated, maxBrokeredHomeReadBytes)
 	}
 	capped := 0
 	for _, entry := range got.Entries {

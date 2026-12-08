@@ -135,7 +135,7 @@ def test_lemonade_signature_tracks_server_surface():
 
 def test_packaged_catalog_is_byte_identical_to_go_authority():
     repo = Path(__file__).resolve().parents[2]
-    go_catalog_path = repo / "internal" / "inventory" / "ai_signatures.json"
+    go_catalog_path = repo / "internal" / "inventory" / "aicatalog" / "ai_signatures.json"
     py_catalog_path = repo / "cli" / "defenseclaw" / "inventory" / "ai_signatures.json"
 
     assert py_catalog_path.read_bytes() == go_catalog_path.read_bytes()
