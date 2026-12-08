@@ -120,7 +120,7 @@ var canonicalWrapperSpecs = map[string]wrapperOptionSpec{
 // PrefixWrapperProgram reports whether word (a path or basename) is in the
 // closed set of static prefix wrappers.
 func PrefixWrapperProgram(word string) bool { return prefixWrapperPrograms[wrapperProgramName(word)] }
-func isKnownWrapperName(name string) bool   { return prefixWrapperPrograms[name] }
+func isKnownWrapperName(name string) bool   { return prefixWrapperPrograms[name] || name == "busybox" || name == "toybox" }
 
 func wrapperProgramName(word string) string {
 	if slash := strings.LastIndexByte(word, '/'); slash >= 0 {
@@ -155,6 +155,17 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 	offset := 0
 	for depth := 0; depth < maxCanonicalWrapperDepth && len(cur) > 0; depth++ {
 		prog := canonicalBaseName(cur[0])
+		if prog == "busybox" || prog == "toybox" {
+			if len(cur) > 1 && !strings.HasPrefix(cur[1], "-") {
+				res.Wrappers = append(res.Wrappers, prog)
+				offset++
+				cur = cur[1:]
+				continue
+			}
+			res.InnerArgv = cur
+			res.InnerOffset = offset
+			return res
+		}
 		if !prefixWrapperPrograms[prog] {
 			res.InnerArgv = cur
 			res.InnerOffset = offset
