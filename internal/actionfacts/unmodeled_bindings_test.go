@@ -262,3 +262,70 @@ func TestUnmodeledBindingSyntaxTailArgs(t *testing.T) {
 		t.Errorf("syntax tail must keep the unmodeled binding: syntax=%t unresolved=%t", syntaxTail, unresolved)
 	}
 }
+
+func TestSimpleUnmodeledBinding_Round4ParseFailureFPRegressions(t *testing.T) {
+	cases := []struct {
+		name    string
+		want    bool
+		command string
+	}{
+		{
+			name:    "windows_cmd_unparseable_mentions_defenseclaw",
+			want:    false,
+			command: `hostname && if exist C:\ProgramData\DefenseClaw (echo product-present) else (echo product-absent) && mkdir C:\dc-q\src 2>nul`,
+		},
+		{
+			name:    "windows_cmd_dir_defenseclaw_unparseable",
+			want:    false,
+			command: `cmd.exe /d /c "dir /b /ad C:\dc* & if exist C:\Users\alice\.defenseclaw-ci-contract (echo YES) else (echo NO)"`,
+		},
+		{
+			name:    "export_path_with_dynamic_log_redirect",
+			want:    false,
+			command: `export PATH=~/dc-eh/bin:$PATH; E=~/dc-eh/evidence/t7; echo "ok" >> $E/cmd.txt`,
+		},
+		{
+			name:    "source_helper_with_dynamic_log_redirect",
+			want:    false,
+			command: `H=lanez-sec/scripts/hs.sh; source lanez-sec/scripts/ph.fn; C=T6ZS-03; ph $C >/dev/null; echo done >> $C/out.log`,
+		},
+		{
+			name:    "tilde_helper_script_with_remote_defenseclaw_arg",
+			want:    false,
+			command: `H=~/dc-eh/evidence/tools/hrun; $H "grep -n mode ~/.defenseclaw/config.yaml"`,
+		},
+		{
+			name:    "tmux_template_send_keys_with_defenseclaw_arg",
+			want:    false,
+			command: `T="tmux -L t7b3r2"; E=~/dc-eh/evidence/T7; mkdir -p $E; $T send-keys -t eng2 -l 'ls -la ~/.defenseclaw'`,
+		},
+		{
+			name:    "benign_cleanup_trap_no_protected_write",
+			want:    false,
+			command: `tmpdir="$(mktemp -d)"; trap 'rm -rf "$tmpdir"' EXIT; cp -R "$root/plugins/foo/." "$tmpdir/"`,
+		},
+		{
+			name:    "security_alias_protected_write_still_flagged",
+			want:    true,
+			command: "shopt -s expand_aliases\nalias w='sed -i s/a/b/'\nw /r/$u/.defenseclaw/config.yaml",
+		},
+		{
+			name:    "security_trap_protected_write_still_flagged",
+			want:    true,
+			command: `f() { u=$USER; }; trap f DEBUG; u=ordinary; sed -i s/a/b/ /r/$u/.defenseclaw/config.yaml`,
+		},
+		{
+			name:    "security_source_protected_write_still_flagged",
+			want:    true,
+			command: `source helper.sh; sed -i s/a/b/ /r/$u/.defenseclaw/config.yaml`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := simpleUnmodeledBinding(tc.command, false)
+			if (got != "") != tc.want {
+				t.Fatalf("simpleUnmodeledBinding(%q) = %q (flagged=%t), want flagged=%t", tc.command, got, got != "", tc.want)
+			}
+		})
+	}
+}

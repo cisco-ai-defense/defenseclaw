@@ -327,6 +327,10 @@ type trustedActionRequest struct {
 	preservedHookConfigTargets *effectKnownHookConfigTargets
 	// Prevent recursive standalone evaluation of an already flattened command.
 	simpleCommandPass bool
+	// skipUncertainEffect suppresses redundant EvaluateUncertainEffects on
+	// flattened simpleCommandPass children whose parent POSIX command already
+	// parsed cleanly and ran EvaluateUncertainEffects with full script context.
+	skipUncertainEffect bool
 	// stateProofOnly limits the judgment to the rule that proves a write to
 	// DefenseClaw state: a LoginGuess reading of a simple command keeps only
 	// that proof (loginGuessProvedFinding), so no other rule needs to run.
@@ -1671,6 +1675,14 @@ func dispatchTrustedActionWith(
 				// the call runs (rel-1-0-6:GAP-0626).
 				findings = withSimpleCommandFindings(findings, trustedActionGitUpdateWriteFindings(request.EnforcementCapable))
 			}
+			parentUncertainCovered := false
+			if wholeCommandKnown && facts.Parse.Dialect == actionfacts.DialectPOSIX &&
+				facts.Parse.Status != actionfacts.StatusInvalid &&
+				facts.Parse.Status != actionfacts.StatusLimitExceeded {
+				if pf, parsed := shellparse.Parse(wholeCommand); parsed && pf != nil {
+					parentUncertainCovered = true
+				}
+			}
 			evidenceCWDs := trustedSimpleCommandEvidenceCWDs(request, simples)
 			for index, simple := range simples {
 				if simple.UnprovenHome {
@@ -1802,6 +1814,7 @@ func dispatchTrustedActionWith(
 				child.conflictSource = nil
 				child.record, child.recordTelemetry = nil, nil
 				child.simpleCommandPass = true
+				child.skipUncertainEffect = parentUncertainCovered
 				child.stateProofOnly = simple.LoginGuess
 				// A statement the walk placed nowhere is judged as the laptop
 				// judges it, in no folder: the guest placement of the call

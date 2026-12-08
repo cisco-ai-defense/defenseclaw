@@ -40,7 +40,7 @@ func withUncertainEffectFindings(
 	facts actionfacts.Facts,
 	findings []RuleFinding,
 ) []RuleFinding {
-	if !request.EnforcementCapable {
+	if !request.EnforcementCapable || request.skipUncertainEffect {
 		return findings
 	}
 	// Skip non-shell tools such as apply_patch or structured read/write file tools
