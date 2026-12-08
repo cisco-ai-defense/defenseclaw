@@ -549,7 +549,7 @@ def test_third_party_license_text_and_platform_packaging_contracts():
         "golang.org/x/exp v0.0.0-20250305212735-054e65f0b394 (PATENTS)": (
             "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
         ),
-        "github.com/ai-openshell/sdk-go v0.1.9 (LICENSE)": (
+        "github.com/ai-openshell/sdk-go v0.1.11 (LICENSE)": (
             "d07c0367e2861e7fe70fa1b679f879f4fa2f9138ade4457d44ecf8b2e135bb45"
         ),
     }
@@ -565,7 +565,7 @@ def test_third_party_license_text_and_platform_packaging_contracts():
         "054e65f0b394d1bf387a254295588fb7e5bd0516/LICENSE",
         "https://github.com/golang/exp/blob/"
         "054e65f0b394d1bf387a254295588fb7e5bd0516/PATENTS",
-        "https://github.com/ai-openshell/sdk-go/blob/v0.1.9/LICENSE",
+        "https://github.com/ai-openshell/sdk-go/blob/v0.1.11/LICENSE",
     )
     for provenance_url in provenance_urls:
         assert provenance_url in heading
@@ -577,7 +577,7 @@ def test_third_party_license_text_and_platform_packaging_contracts():
         "\tgithub.com/google/cel-go v0.30.0\n",
         "\tmvdan.cc/sh/v3 v3.13.1\n",
         "\tcel.dev/expr v0.25.3 // indirect\n",
-        "\tgithub.com/ai-openshell/sdk-go v0.1.9\n",
+        "\tgithub.com/ai-openshell/sdk-go v0.1.11\n",
         "\tgithub.com/antlr4-go/antlr/v4 v4.13.1 // indirect\n",
         "\tgolang.org/x/exp v0.0.0-20250305212735-054e65f0b394 // indirect\n",
     )

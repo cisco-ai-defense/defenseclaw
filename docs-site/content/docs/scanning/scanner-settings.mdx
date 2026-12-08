@@ -128,12 +128,12 @@ DefenseClaw pins both scanners. `defenseclaw doctor` compares the installed pack
 
 | Package | Pinned | Needs |
 | --- | --- | --- |
-| `cisco-ai-skill-scanner` | 2.3.2 | Python 3.11 to 3.14 |
+| `cisco-ai-skill-scanner` | 2.3.3 | Python 3.11 to 3.14 |
 | `cisco-ai-mcp-scanner` | 4.8.8 | Python 3.11.4 or newer |
 
 DefenseClaw needs Python 3.11 to 3.13 (the package refuses Python 3.10). A runtime on Python 3.11.0 to 3.11.3 has no MCP scanning. The installers ship Python 3.12 or 3.13, which include both scanners.
 
-`cisco-ai-skill-scanner` 2.3.2 ships platform wheels only, each with a native helper. There are wheels for macOS 13 or newer (Apple silicon and Intel), Linux with glibc (x86_64 and aarch64) and Windows x64. There is none for Windows on ARM or musl-based Linux, and DefenseClaw does not ship for either.
+`cisco-ai-skill-scanner` 2.3.3 ships platform wheels only, each with a native helper. There are wheels for macOS 13 or newer (Apple silicon and Intel), Linux with glibc (x86_64 and aarch64) and Windows x64. There is none for Windows on ARM or musl-based Linux, and DefenseClaw does not ship for either.
 
 Do not upgrade a scanner or LiteLLM by hand.
 
