@@ -6,29 +6,29 @@
     "baseline_release": "1.0.12",
     "schema_path": "schemas/config/v8/defenseclaw-config.schema.json",
     "schema_id": "https://schemas.defenseclaw.dev/config/v9/defenseclaw-config.schema.json",
-    "schema_sha256": "b42d65537544cdc776b90e73b58086aed492c027f7e8ba4eb239f8cbbc6d4f39",
+    "schema_sha256": "90173637471f70095fa1a38cfdfb705c669655deaddbedcf2461449526ef2db6",
     "config_version": 10,
     "managed_bundle_config_version": 9,
     "counts": {
-      "settings": 1916,
-      "leaves": 1859,
+      "settings": 1918,
+      "leaves": 1861,
       "object_lists": 57,
       "scope": {
         "both": 174,
-        "machine": 1620,
+        "machine": 1622,
         "profile": 122
       },
       "locked": {
         "device_identity": 13,
         "env_secret": 9,
         "inline_secret": 9,
-        "none": 1696,
+        "none": 1698,
         "pinned": 7,
         "removed_in_version": 62,
         "unsupported_config_version": 101,
         "wrong_sandbox_scope": 19
       },
-      "unreleased": 7
+      "unreleased": 9
     }
   },
   "settings": [
@@ -16383,6 +16383,38 @@
       "deprecated": false
     },
     {
+      "path": "guardrail.detection_strategy_tool_result",
+      "kind": "enum",
+      "type": "string",
+      "value_schema": {
+        "description": "Optional semantic strategy for the dedicated tool-response endpoint. When unset, the endpoint keeps its completion judge strategy.",
+        "enum": [
+          "",
+          "regex_and_semantic",
+          "semantic_only"
+        ],
+        "type": "string"
+      },
+      "enum": [
+        "",
+        "regex_and_semantic",
+        "semantic_only"
+      ],
+      "description": "Optional semantic strategy for the dedicated tool-response endpoint. When unset, the endpoint keeps its completion judge strategy.",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
       "path": "guardrail.effects_rules_tier",
       "kind": "enum",
       "type": "string",
@@ -23344,6 +23376,40 @@
       "locked_reason": null,
       "owner_overlay_allowed": false,
       "min_product_version": "1.0.10",
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "guardrail.semantic_tool_result_threshold",
+      "kind": "union",
+      "type": [
+        "number",
+        "null"
+      ],
+      "value_schema": {
+        "description": "Flag a semantic tool result when its score is above this probability. Defaults to 0.5.",
+        "maximum": 1,
+        "minimum": 0,
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "constraints": {
+        "maximum": 1,
+        "minimum": 0
+      },
+      "description": "Flag a semantic tool result when its score is above this probability. Defaults to 0.5.",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -54792,6 +54858,15 @@
         "detection_strategy_tool_call": {
           "$ref": "#/$defs/detectionStrategyOrInherit"
         },
+        "detection_strategy_tool_result": {
+          "description": "Optional semantic strategy for the dedicated tool-response endpoint. When unset, the endpoint keeps its completion judge strategy.",
+          "enum": [
+            "",
+            "regex_and_semantic",
+            "semantic_only"
+          ],
+          "type": "string"
+        },
         "effects_rules_tier": {
           "$ref": "#/$defs/effectsRulesTier"
         },
@@ -54976,6 +55051,15 @@
         },
         "secret_flow": {
           "$ref": "#/$defs/secretFlow"
+        },
+        "semantic_tool_result_threshold": {
+          "description": "Flag a semantic tool result when its score is above this probability. Defaults to 0.5.",
+          "maximum": 1,
+          "minimum": 0,
+          "type": [
+            "number",
+            "null"
+          ]
         },
         "stream_buffer_bytes": {
           "maximum": 1073741824,
