@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/defenseclaw/defenseclaw/internal/workcount"
 )
 
 // ErrShareUnanswered is returned when a network share path is refused (remote
@@ -166,15 +168,8 @@ func gatedLstat(name string) (os.FileInfo, bool, error) {
 	if checkShareGate(name) {
 		return nil, true, &fs.PathError{Op: "lstat", Path: name, Err: ErrShareUnanswered}
 	}
+	workcount.Add(workcount.WordLookup)
 	info, err := os.Lstat(name)
-	return info, false, err
-}
-
-func gatedStat(name string) (os.FileInfo, bool, error) {
-	if checkShareGate(name) {
-		return nil, true, &fs.PathError{Op: "stat", Path: name, Err: ErrShareUnanswered}
-	}
-	info, err := os.Stat(name)
 	return info, false, err
 }
 

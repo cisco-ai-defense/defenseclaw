@@ -330,6 +330,9 @@ func effectCallResolver(request trustedActionRequest, flavor effects.Flavor) fsr
 	if request.SkipLocalFilesystemResolution {
 		return nil
 	}
+	if request.targetMemo == nil {
+		return fsres.NewOS(request.Input.CWD)
+	}
 	return fsres.NewMemo(fsres.NewOS(request.Input.CWD))
 }
 
