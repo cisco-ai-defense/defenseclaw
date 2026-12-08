@@ -31,7 +31,7 @@ func posixLauncherHomeSource(source, activeHome string) (string, bool) {
 		!strings.Contains(lower, "pwsh") && !strings.Contains(lower, "powershell") {
 		return "", false
 	}
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangPOSIX)).Parse(shellparse.Reader(source), "")
+	file, err := shellparse.ParsePOSIXErr(source)
 	if err != nil {
 		return "", false
 	}

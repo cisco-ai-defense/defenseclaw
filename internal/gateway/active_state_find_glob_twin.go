@@ -66,7 +66,7 @@ func findGlobTwinStateMutation(facts actionfacts.Facts, request trustedActionReq
 // findGlobQuotedTwin is command with every unquoted pattern word after a
 // find -name/-path style predicate single-quoted; false when there is none.
 func findGlobQuotedTwin(command string) (string, bool) {
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(shellparse.Reader(command), "")
+	file, err := shellparse.ParseBashMutable(command)
 	if err != nil {
 		return "", false
 	}

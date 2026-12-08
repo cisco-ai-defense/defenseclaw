@@ -65,7 +65,7 @@ func ActiveUserTildeTwin(command, activeHome string, logins ...string) (twin str
 		return false
 	}
 	homeFree := !strings.Contains(withoutShellComments(command, syntax.LangBash), "HOME")
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(shellparse.Reader(command), "")
+	file, err := shellparse.ParseBashErr(command)
 	if err != nil {
 		return "", nil, false
 	}
@@ -217,7 +217,7 @@ func driveMountPathTwin(command, activeHome string, prefix *regexp.Regexp, mount
 	if !strings.Contains(command, "/") {
 		return unchanged()
 	}
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(shellparse.Reader(command), "")
+	file, err := shellparse.ParseBashErr(command)
 	if err != nil {
 		return "", false
 	}
@@ -341,7 +341,7 @@ func windowsProfileHomeTwin(command string) (string, bool) {
 	if !strings.Contains(scan, name) || strings.Contains(scan, "HOME") {
 		return command, false
 	}
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(shellparse.Reader(command), "")
+	file, err := shellparse.ParseBashErr(command)
 	if err != nil {
 		return command, false
 	}

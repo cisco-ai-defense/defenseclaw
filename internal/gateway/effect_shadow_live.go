@@ -122,6 +122,8 @@ func effectShadowBudgetReason(call effects.Call) string {
 // extractor keeps its classification and carries the reason
 // extract_cap_exceeded. The clock is read only for the cost it reports.
 func effectShadowRun(request trustedActionRequest, mode effectRulesMode, tiers ...effectTierMode) (results []EffectShadowResult) {
+	endScope := actionfacts.BeginCallScope()
+	defer endScope()
 	start := time.Now()
 	results = make([]EffectShadowResult, len(tiers))
 	for i := range results {

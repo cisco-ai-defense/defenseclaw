@@ -334,8 +334,12 @@ func (t *ruleScanText) holdsLiteral(literal string) bool {
 		}
 		t.ready = true
 	}
-	held, known := t.holds[literal]
 	folded, grams, view := t.folded, t.grams, t.view
+	if view == nil && grams == nil && len(folded) < 2048 {
+		t.mu.Unlock()
+		return strings.Contains(folded, literal)
+	}
+	held, known := t.holds[literal]
 	t.mu.Unlock()
 	if known {
 		return held

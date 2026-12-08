@@ -15,6 +15,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -200,7 +201,7 @@ func hookParentScheduledPaths(command, cwd, home string) ([]string, bool, bool) 
 			unknown, scheduled = true, true
 			return
 		}
-		file, err := syntax.NewParser().Parse(strings.NewReader(script), "")
+		file, err := shellparse.ParseBashRawErr(script)
 		if err != nil {
 			unknown, scheduled = true, true
 			return

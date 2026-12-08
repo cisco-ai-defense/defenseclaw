@@ -2510,9 +2510,7 @@ func codexStaticReaderShellStructureSafe(command string) bool {
 	if command == "" {
 		return false
 	}
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(
-		shellparse.Reader(command), "",
-	)
+	file, err := shellparse.ParseBashErr(command)
 	if err != nil {
 		return false
 	}

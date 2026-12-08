@@ -62,8 +62,7 @@ func ExtractExactPOSIXUnboundedCPUFanout(source string) (UnboundedCPUFanoutFact,
 		return UnboundedCPUFanoutFact{}, false
 	}
 
-	parser := syntax.NewParser(syntax.Variant(syntax.LangPOSIX))
-	file, err := parser.Parse(shellparse.Reader(source), "")
+	file, err := shellparse.ParsePOSIXErr(source)
 	if err != nil {
 		return UnboundedCPUFanoutFact{}, false
 	}

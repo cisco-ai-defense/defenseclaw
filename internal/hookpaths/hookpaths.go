@@ -1683,7 +1683,12 @@ func newProtectedFiles(home string) protectedFiles {
 	if runtime.GOOS != "windows" && fixturefs.Unreadable() {
 		return unreadProtectedFiles(home)
 	}
-	return newProtectedFilesWith(home, nil)
+	if cached, hit := protectedFilesScopeLookup(home); hit {
+		return cached
+	}
+	files := newProtectedFilesWith(home, nil)
+	protectedFilesScopeStore(home, files)
+	return files
 }
 
 // unreadProtected keeps, by home, the protected key files of the decisions
@@ -1784,6 +1789,10 @@ func (files protectedFiles) target(resolved string) (string, bool) {
 // the shell analysis limits) the map carries TruncatedKey. The body is read
 // as the Claude Code and Codex command hooks send it.
 func Resolve(payload []byte) string {
+	endScope := actionfacts.BeginCallScope()
+	defer endScope()
+	endPF := BeginProtectedFilesScope()
+	defer endPF()
 	return ResolveConnector("", "", "", payload)
 }
 

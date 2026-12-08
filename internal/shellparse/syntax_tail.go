@@ -890,9 +890,7 @@ func parseAlone(statement string, budget *bounded.Counter) (failedAt int, incomp
 	}
 	// The Bash grammar only: what it rejects the POSIX grammar rejects too,
 	// but for the aggregate redirects actionfacts normalizes itself.
-	_, err := containParse(nil, func() (*syntax.File, error) {
-		return syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(Reader(statement), "")
-	})
+	_, err := parseWith(0, false, statement)
 	if err == nil {
 		return -1, false, true
 	}

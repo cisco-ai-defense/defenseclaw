@@ -201,7 +201,7 @@ func budgetForwardedArgv(word *syntax.Word) bool {
 }
 
 func budgetPOSIXParse(command string) (*syntax.File, bool) {
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangPOSIX)).Parse(shellparse.Reader(command), "")
+	file, err := shellparse.ParsePOSIXErr(command)
 	if err == nil {
 		return file, true
 	}
@@ -211,7 +211,7 @@ func budgetPOSIXParse(command string) (*syntax.File, bool) {
 	if !valid {
 		return nil, false
 	}
-	file, err = syntax.NewParser(syntax.Variant(syntax.LangPOSIX)).Parse(shellparse.Reader(normalized), "")
+	file, err = shellparse.ParsePOSIXErr(normalized)
 	return file, err == nil
 }
 

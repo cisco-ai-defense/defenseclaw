@@ -39,7 +39,8 @@ func (tooDeepReader) Read([]byte) (int, error) { return 0, ErrTooDeep }
 
 // Parse reads a command with the same Bash-then-POSIX grammar used for hook
 // command proofs. A command past the reading budget (BudgetExceeded) is not
-// parsed.
+// parsed. Inside a BeginCallScope the returned *syntax.File is shared as
+// read-only across consumers; mutating callers must use ParseMutable.
 func Parse(command string) (*syntax.File, bool) {
 	return parse(command, false)
 }
@@ -50,7 +51,25 @@ func ParseWithComments(command string) (*syntax.File, bool) {
 	return parse(command, true)
 }
 
+// ParseMutable is Parse that always returns a private, caller-owned
+// *syntax.File safe for in-place AST rewrites.
+func ParseMutable(command string) (*syntax.File, bool) {
+	return parseCommand(command, false)
+}
+
 func parse(command string, comments bool) (*syntax.File, bool) {
+	if callScopeActive() {
+		kind := parseKindBashThenPOSIX
+		if comments {
+			kind = parseKindBashThenPOSIXComments
+		}
+		if file, _, ok, _, hit := callScopeLookupParse(command, kind); hit {
+			return file, ok
+		}
+		file, ok, bash := parseCommandVariant(command, comments)
+		callScopeStoreParse(command, kind, file, nil, ok, bash)
+		return file, ok
+	}
 	if len(command) < largeCommandMin || len(command) > MaxCommandBytes {
 		return parseCommand(command, comments)
 	}
@@ -102,6 +121,20 @@ func parseCommandVariant(command string, comments bool) (file *syntax.File, ok, 
 // call (rel-1-0-10:GAP-0299). Where Bash did not read the kept tree, the
 // command is parsed here as before.
 func ParseBash(command string) (*syntax.File, bool) {
+	if callScopeActive() {
+		if file, _, ok, _, hit := callScopeLookupParse(command, parseKindBash); hit {
+			return file, ok
+		}
+		// Inside a call scope, check if within budget first so we can reuse the
+		// pooled bounded parse; fall back to raw pooled Bash parse if needed.
+		if !TooDeep(command) {
+			workcount.AddLarge(workcount.LargeParse, len(command))
+			file, err := parseWithRaw(0, false, command)
+			ok := err == nil
+			callScopeStoreParse(command, parseKindBash, file, err, ok, ok)
+			return file, ok
+		}
+	}
 	if len(command) >= largeCommandMin && len(command) <= MaxCommandBytes {
 		key := parseCacheKey{command, false}
 		file, ok, bash, hit := cachedParse(key)
@@ -114,8 +147,85 @@ func ParseBash(command string) (*syntax.File, bool) {
 		}
 	}
 	workcount.AddLarge(workcount.LargeParse, len(command))
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	file, err := parseWithRaw(0, false, command)
 	return file, err == nil
+}
+
+// ParseBashErr reads command through Reader(command) in the Bash grammar alone,
+// reusing pooled parsers and the active BeginCallScope when open.
+func ParseBashErr(command string) (*syntax.File, error) {
+	if callScopeActive() {
+		if file, err, ok, _, hit := callScopeLookupParse(command, parseKindBash); hit {
+			if ok {
+				return file, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		file, err := parseWith(0, false, command)
+		callScopeStoreParse(command, parseKindBash, file, err, err == nil, err == nil)
+		return file, err
+	}
+	return parseWith(0, false, command)
+}
+
+// ParseBashMutable reads command through Reader(command) in the Bash grammar
+// alone and always returns a private *syntax.File safe for in-place edits.
+func ParseBashMutable(command string) (*syntax.File, error) {
+	return parseWith(0, false, command)
+}
+
+// ParseBashRawErr reads command directly (without Reader budget) using a pooled
+// Bash parser. Used by callers that already bounded command or intentionally
+// parse past the budget (e.g. syntaxErrorLine or over-budget proofs).
+func ParseBashRawErr(command string) (*syntax.File, error) {
+	return parseWithRaw(0, false, command)
+}
+
+// ParseBashWithCommentsErr reads command through Reader(command) in the Bash
+// grammar with comments retained, reusing pooled parsers.
+func ParseBashWithCommentsErr(command string) (*syntax.File, error) {
+	return parseWith(0, true, command)
+}
+
+// ParsePOSIXErr reads command through Reader(command) in the POSIX grammar
+// alone, reusing pooled parsers and the active BeginCallScope when open.
+func ParsePOSIXErr(command string) (*syntax.File, error) {
+	if callScopeActive() {
+		if file, err, ok, _, hit := callScopeLookupParse(command, parseKindPOSIX); hit {
+			if ok {
+				return file, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		file, err := parseWith(1, false, command)
+		callScopeStoreParse(command, parseKindPOSIX, file, err, err == nil, false)
+		return file, err
+	}
+	return parseWith(1, false, command)
+}
+
+// ParsePOSIXWithCommentsErr reads command through Reader(command) in the POSIX
+// grammar with comments retained, reusing pooled parsers and the active
+// BeginCallScope when open.
+func ParsePOSIXWithCommentsErr(command string) (*syntax.File, error) {
+	if callScopeActive() {
+		if file, err, ok, _, hit := callScopeLookupParse(command, parseKindPOSIXComments); hit {
+			if ok {
+				return file, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		file, err := parseWith(1, true, command)
+		callScopeStoreParse(command, parseKindPOSIXComments, file, err, err == nil, false)
+		return file, err
+	}
+	return parseWith(1, true, command)
 }
 
 // parseVariants are the grammars Parse tries, in order.
@@ -139,8 +249,8 @@ func init() {
 	}
 }
 
-// parseWith parses command in parseVariants[at] with a pooled parser. A
-// parser whose parse panicked is not reused.
+// parseWith parses command in parseVariants[at] with a pooled parser and the
+// reading-budget Reader. A parser whose parse panicked is not reused.
 func parseWith(at int, comments bool, command string) (*syntax.File, error) {
 	kept := 0
 	if comments {
@@ -151,6 +261,28 @@ func parseWith(at int, comments bool, command string) (*syntax.File, error) {
 	done := false
 	file, err := containParse(nil, func() (*syntax.File, error) {
 		file, err := parser.Parse(Reader(command), "")
+		done = true
+		return file, err
+	})
+	if done {
+		pool.Put(parser)
+	}
+	return file, err
+}
+
+// parseWithRaw parses command in parseVariants[at] with a pooled parser reading
+// directly from strings.NewReader(command) (without Reader budget). A parser
+// whose parse panicked is not reused.
+func parseWithRaw(at int, comments bool, command string) (*syntax.File, error) {
+	kept := 0
+	if comments {
+		kept = 1
+	}
+	pool := &parserPools[at][kept]
+	parser := pool.Get().(*syntax.Parser)
+	done := false
+	file, err := containParse(nil, func() (*syntax.File, error) {
+		file, err := parser.Parse(strings.NewReader(command), "")
 		done = true
 		return file, err
 	})

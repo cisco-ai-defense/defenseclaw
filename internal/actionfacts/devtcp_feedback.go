@@ -49,8 +49,7 @@ func ExactPOSIXInteractiveDevTCPShell(source string, facts Facts) bool {
 		!hasLiteralDevTCPPrefix(source) {
 		return false
 	}
-	parser := syntax.NewParser(syntax.Variant(syntax.LangBash))
-	file, err := parser.Parse(shellparse.Reader(source), "")
+	file, err := shellparse.ParseBashErr(source)
 	if err != nil || len(file.Stmts) != 1 {
 		return false
 	}
