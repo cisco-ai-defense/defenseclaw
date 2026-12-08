@@ -62,10 +62,10 @@ WHEEL_SECURITY_FLOOR_CONTRACT = {
     "opentelemetry-api": (">=1.45.2", None),
 }
 
-# CVE-2026-112906/112907/112913/112914/112937/112940 are fixed in filelock
-# 4.2.1, and every fixed release requires Python >=3.11: 1.0.5 dropped
+# CVE-2026-144395 and related filelock advisories are fixed in 4.3.0.
+# Every fixed release requires Python >=3.11: 1.0.5 dropped
 # Python 3.10 so no supported wheel installs a vulnerable filelock (GAP-1715).
-FILELOCK_SECURITY_FLOOR = ">=4.2.1"
+FILELOCK_SECURITY_FLOOR = ">=4.3.0"
 
 SKILL_SCANNER_VERSION = "2.3.2"
 # 2.3.2 ships only platform wheels (each bundles a CEL helper): no
@@ -213,7 +213,7 @@ def test_filelock_floor_is_unmarked_in_source_and_lock() -> None:
     edges = [dependency for dependency in project["dependencies"] if dependency["name"] == "filelock"]
     assert len(edges) == 1 and "marker" not in edges[0]
     versions = [Version(package["version"]) for package in lock["package"] if package["name"] == "filelock"]
-    assert versions and min(versions) >= Version("4.2.1")
+    assert versions and min(versions) >= Version("4.3.0")
 
 
 def test_dev_graph_does_not_force_incompatible_snapshot_metadata() -> None:
