@@ -5,9 +5,6 @@ Design record for the Agent Substrate integration shipped in DefenseClaw 1.0.10.
 The telemetry contract is in [`schemas/telemetry/v8`](../schemas/telemetry/v8) and
 [OPENSHELL_SANDBOX_EVENTS.md](OPENSHELL_SANDBOX_EVENTS.md) (the sandbox records Substrate reuses).
 
-> TODO(substrate): this record follows the build plan. Anything that changed during the build is marked in
-> `~/dc-eh/plans/agent-substrate/lanes/a7/PROGRESS.md`; reconcile this file with the merged code before the PR is marked ready.
-
 ## Goal
 
 Protect every DefenseClaw connector agent that runs as an [Agent Substrate](https://ate.dev) actor in Kubernetes, interactive or
@@ -137,8 +134,8 @@ that name gets 409 `secret_not_managed_by_defenseclaw`. A source in the release 
 
 ## Telemetry
 
-Registry version 4 of the v8 telemetry registry (no v9). All additions are listed in
-`~/dc-eh/plans/agent-substrate/lanes/a7/PROGRESS.md` and shown to users in
+Registry version 4 of the v8 telemetry registry (no v9). All additions are defined in
+[`schemas/telemetry/v8`](../schemas/telemetry/v8) and shown to users in
 [Sandbox telemetry](../docs-site/content/docs/observability/sandbox-telemetry.mdx):
 
 - enums widened: `defenseclaw.user.id_kind` (`oidc_subject`), `defenseclaw.sandbox.runtime` (`substrate`),

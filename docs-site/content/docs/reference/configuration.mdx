@@ -927,6 +927,8 @@ sandbox:
 
 ### Sandbox keys
 
+In `config_version: 10` (Preview), shared keys sit directly under `sandbox:`, OpenShell-only keys (`binary`, `gateway.*`, `egress_port`, `keep_headless`, `trusted_ca_bundle`, `image.*`, `upstream_telemetry`, `token_delivery`) sit under `sandbox.openshell:`, and Strands Box Preview keys sit under `sandbox.box:`. In `config_version: 9`, all sandbox keys sit directly under `openshell:`.
+
 | Key | Default | Values and rules |
 | --- | --- | --- |
 | `enabled` | `false` | The sandbox switch. `true` starts the sandbox runtime with the API: the hook ingress and egress proxy listeners and the sandbox manager behind the [sandbox API](/docs/reference/gateway-api#sandbox-api). It also turns on the port checks under [Validation and reload](#validation-and-reload), and a change restarts the API listener. `sandbox setup` sets it to `true`, and `sandbox teardown` to `false`. |
@@ -966,7 +968,7 @@ sandbox:
 | `image.registry_prefix` | `""` | **Preview:** Internal registry mirror prefix for the base, supervisor, and sandbox runtime images. Explicit image refs take precedence. |
 | `approvals.debounce_ms` | `3000` | 0–600000. How long hooks must be quiet before the sandbox manager applies a batch of approvals: every OpenShell policy reload closes open connections. |
 | `approvals.agent_proposals` | `null` | Whether the agent may submit its own connection requests for triage; `false` rejects them. `null` means `true`. |
-| `vault.auto_capture` | `null` | Whether a secret with a well-known shape (Anthropic, OpenAI, GitHub, Slack, Stripe, Google API keys) that a sandboxed Claude Code or Codex agent is given in a prompt or writes into a tool call goes into your [vault](/docs/sandboxes/vault) and the call is stopped. `null` means `true`. On a managed computer the administrator's value applies. The gateway or sandbox daemon reads it when it starts. |
+| `vault.auto_capture` | `null` | Whether a secret with a well-known shape (Anthropic, OpenAI, GitHub, Slack, Stripe, Google API keys) that a sandboxed agent is given in a prompt or writes into a tool call goes into your [vault](/docs/sandboxes/vault) and is handled by the [vault capture rules](/docs/sandboxes/vault#what-happens-where-the-secret-shows-up). `null` means `true`. On a managed computer the administrator's value applies. The gateway or sandbox daemon reads it when it starts. |
 | `resources.cpu` | `""` | CPU request: cores (`"2"`, `"1.5"`) or millicores (`"500m"`). Empty means unlimited. `sandbox run --cpu` overrides it. |
 | `resources.memory` | `""` | Memory request: bytes with an optional `Ki`, `Mi`, `Gi`, `Ti` or `k`, `K`, `M`, `G`, `T` suffix (`"512Mi"`, `"4Gi"`). Empty means unlimited. `sandbox run --memory` overrides it. |
 | `harnesses` | `[]` | The harnesses set up for sandboxes, such as `claudecode` and `codex`. `sandbox setup` writes it, and `setup`, `image build`, and `doctor` default to it (then to Claude Code and Codex). At most 64, unique. |
@@ -975,6 +977,10 @@ sandbox:
 | `mcp.host_ports` | `[]` | Host ports you agreed to open for MCP servers running on your machine, 1–65535, unique, at most 64. Each port is still checked against the pack and `sandbox.admin`, and DefenseClaw's own listeners are never opened. |
 | `upstream_telemetry` | `false` | Whether OpenShell's own anonymous usage telemetry stays on. `sandbox setup` turns it off in the OpenShell gateway's environment (`OPENSHELL_TELEMETRY_ENABLED=false`) unless you keep it (`--upstream-telemetry`), and records your choice here, on Linux and on a Mac whose gateway the Homebrew service runs. `sandbox doctor` reports a mismatch, and `--fix` repairs it. |
 | `token_delivery` | `provider` | How a sandbox receives its hook ingress credential. `provider`: as an OpenShell provider credential, so the agent only sees a placeholder, rotated on every start. `env`: as a plain `DEFENSECLAW_SANDBOX_TOKEN` variable the agent can read, kept for the sandbox's life. Both are revoked when the sandbox is deleted. See [Hook ingress](/docs/reference/gateway-api#hook-ingress). |
+| `backend` | `openshell` | **Preview (`config_version: 10` only):** Sandbox backend (`openshell` or `box`). `sandbox setup --backend box --install` leaves `openshell` as the default; see [Strands Box (Preview)](/docs/sandboxes/box). |
+| `box.binary` | `""` | **Preview (`config_version: 10` only):** Custom Strands Box executable path. The SHA-256 release pin is checked before setup and every launch. |
+| `box.data_dir` | `""` | **Preview (`config_version: 10` only):** Private Box data root, validated for ownership, symlinks and grant overlap before launch. |
+| `box.decision_log.allows` | `false` | **Preview (`config_version: 10` only):** Record allowed Box decisions in the Box decision log in addition to denials. |
 
 `openshell.middleware.enabled` is retired: an existing entry loads but has no effect, and `config set` refuses it. Remove it from `config.yaml`.
 

@@ -43,7 +43,7 @@ Each secret is bound to the one host it may be sent to. A sandbox started with `
 ## Before you start
 
 - Sandboxes are set up on [Linux](/docs/sandboxes/linux) or [macOS](/docs/sandboxes/macos).
-- Only terminal agents that run in a sandbox can use the vault: Claude Code, Codex, Copilot CLI, OpenCode, Kiro, Hermes and Antigravity's `agy`. Desktop apps and IDE agents do not run in an OpenShell sandbox.
+- Only terminal agents that run in a sandbox can use the vault: Claude Code, Codex, Copilot CLI, Kiro, Hermes and Antigravity's `agy`. Desktop apps and IDE agents do not run in an OpenShell sandbox.
 
 ## Add a secret
 
@@ -128,12 +128,11 @@ In observe mode nothing is stopped: a secret is still moved into the vault and r
 | Claude Code | stopped, unconfirmed | `PreToolUse`, `PermissionRequest` | `PostToolUse` (answered block), `PostToolBatch`, `PostToolUseFailure` |
 | Codex | stopped, unconfirmed | `PreToolUse`, `PermissionRequest` | `PostToolUse` (answered block) |
 | Copilot CLI | exposed (`userPromptSubmitted`) | `preToolUse`, `permissionRequest` | `postToolUse`, `postToolUseFailure` |
-| OpenCode | no prompt hook | `tool.execute.before` | `tool.execute.after` |
 | Hermes | exposed (`pre_llm_call`) | `pre_tool_call` | `post_tool_call`, `transform_tool_result` |
 | Kiro | exposed (`userPromptSubmit`) | `preToolUse` | `postToolUse` |
 | Antigravity (`agy`) | not sent to hooks | `PreToolUse` | not sent to hooks |
 
-Capture in Kiro and Antigravity is in Preview. Antigravity's hooks receive neither your prompt nor a tool's output, so a secret there is captured only when the model writes it into a tool call. Amp, Cursor Agent and Devin CLI do not run in a sandbox yet, so they cannot use the vault.
+Capture in Kiro and Antigravity is in Preview. Antigravity's hooks receive neither your prompt nor a tool's output, so a secret there is captured only when the model writes it into a tool call. OpenCode, Amp, Cursor Agent and Devin CLI do not run in a sandbox yet, so they cannot use the vault.
 
 <Video
   src="sandbox-vault-codex"
@@ -143,7 +142,7 @@ Capture in Kiro and Antigravity is in Preview. Antigravity's hooks receive neith
 
 ### Turn capture off
 
-Set `openshell.vault.auto_capture: false` ([configuration](/docs/reference/configuration)). On a managed computer your administrator's setting applies.
+Set `openshell.vault.auto_capture: false` (or `sandbox.vault.auto_capture: false` in `config_version: 10`; [configuration](/docs/reference/configuration)). On a managed computer your administrator's setting applies.
 
 ## See and change your secrets
 

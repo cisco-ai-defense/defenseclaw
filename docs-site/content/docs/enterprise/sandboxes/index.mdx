@@ -218,7 +218,7 @@ The apply service then re-runs `ensure` whenever `config.yaml` changes ([Change 
 
 ### `enterprise.openshell` keys
 
-The words these settings take (`prerequisite`, `setup`, `docker`, `vm`, `auto`, `none`, `stop`, `alert`, `refuse`, `session`, `open`, `balanced`, `strict`, ...) can be written in any letter case: `VM` is `vm`.
+In `config_version: 10` (Preview), these blocks are spelled `enterprise.sandbox.openshell.*` (for example `enterprise.sandbox.openshell.version`) and `sandbox.openshell.image.*` (`base`, `supervisor`, `sandbox_runtime`, `pull_policy`, `registry_prefix`). The words these settings take (`prerequisite`, `setup`, `docker`, `vm`, `auto`, `none`, `stop`, `alert`, `refuse`, `session`, `open`, `balanced`, `strict`, ...) can be written in any letter case: `VM` is `vm`.
 
 | Key | Meaning |
 | --- | --- |

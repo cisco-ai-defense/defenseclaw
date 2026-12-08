@@ -292,15 +292,18 @@ version was requested). It does not need to run again.
   reading the old one. A key a version removes carries
   `x-defenseclaw-removed-in: <version>` in the schema: it is accepted only as
   migration input and rejected in a file of that version or later.
-- **A `config_version` bump** is a larger change. The current version is 9
-  (`CURRENT_CONFIG_VERSION` in `cli/defenseclaw/config.py`,
+- **A `config_version` bump** is a larger change. The newest supported version
+  is 10 (`CURRENT_CONFIG_VERSION` in `cli/defenseclaw/config.py`,
   `MaxSupportedConfigVersion` in `internal/config/observability_v8_types.go`;
-  the schema accepts 8 and 9). The 8 to 9 migration lives in
-  `internal/config/migrate_v9.go`, which `defenseclaw-gateway config migrate`,
-  the Python `defenseclaw migrate` and `defenseclaw config migrate` (through the
-  gateway binary; `CONFIG_MIGRATIONS` in `cli/defenseclaw/migrations.py` keys
-  the step by the old version) and the enterprise lifecycle's `ensure` all
-  use. For the next bump add:
+  the `v8` schema accepts 8, 9, and 10), while `NEW_CONFIG_VERSION` remains 9
+  so `defenseclaw init` and upgrades continue writing version 9 unless a
+  version 10-only sandbox key is set. The 8 to 9 migration lives in
+  `internal/config/migrate_v9.go` and the 9 to 10 (and 10 to 9) sandbox layout
+  migration lives in `internal/config/migrate_v10.go`, which
+  `defenseclaw-gateway config migrate`, the Python `defenseclaw migrate` and
+  `defenseclaw config migrate` (through the gateway binary; `CONFIG_MIGRATIONS`
+  in `cli/defenseclaw/migrations.py` keys the step by the old version) and the
+  enterprise lifecycle's `ensure` use. For the next bump add:
   - the migration step and the new version constants above, the schema's
     `config_version` rule, and every place that still expects exactly the old
     version (`git grep -nE '!= 9|== 9' -- cli/defenseclaw internal`);

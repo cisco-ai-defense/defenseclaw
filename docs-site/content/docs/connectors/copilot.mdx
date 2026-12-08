@@ -198,7 +198,6 @@ The foreign-hook guard also checks the Local harness's own sources, report-only:
 - DefenseClaw cannot see plugin-contributed, built-in, organization and remote agents, skills and runtime MCP servers from files; they stay unverified, and so does the effective agent load order.
 - On a managed computer, user-installed plugins and custom-agent hooks still count as foreign under the Local harness lock. VS Code 1.140 and later keep plugin records in `~/.copilot/config.json`, which DefenseClaw does not write, so the lock is not set for them. `retire` does not pick the editor's harness for the user. VS Code publishes no list of built-in tool names, so the mapped names follow the current tool set.
 - Copilot CLI can fail to deliver a tool's permission request after a long model turn, and the turn stops. Copilot CLI also runs a tool when its `preToolUse` hook times out or cannot start, even in fail mode `closed`. Both are Copilot CLI limits. See [Known limits](/docs/known-limits#copilot-cli).
-- **Known issue:** on Linux and macOS, Copilot CLI 1.0.109 and later can refuse some file creates in action mode, reported as a tool call DefenseClaw could not read. A fix is planned for the next release ([Known issues](/docs/known-limits#known-issues)).
 
 ## Troubleshooting
 
