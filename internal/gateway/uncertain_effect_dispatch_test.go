@@ -195,3 +195,66 @@ func TestUnreadPartProtectedSurface_ClosesGAP4291StrictFailOpen(t *testing.T) {
 		t.Fatalf("expected appended ACTION-UNCERTAIN-EFFECT with uncertain_effect evidence, got %+v", upgraded)
 	}
 }
+
+func TestUncertainEffectDispatch_SimpleCommandPassPreservesParentTemplate(t *testing.T) {
+	cwd := "/home/dev/workspace"
+	home := "/home/dev"
+	for _, tc := range []struct {
+		name    string
+		command string
+	}{
+		{
+			name:    "tmux_send_keys_with_parent_assignment",
+			command: "T=\"tmux -L t7b3r2\"; E=~/dc-eh/evidence/T7; mkdir -p $E\n$T send-keys -t eng2 -l 'clear; ls -la /home/dev/.defenseclaw'",
+		},
+		{
+			name:    "ssh_template_with_parent_assignment",
+			command: "H=\"ssh -n -F $HOME/dc-eh/ssh/config host1\"\n$H 'sudo tail -n 8 /home/dev/.defenseclaw/logs/hook-failures.jsonl'",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := trustedActionRequest{
+				Connector:          "claudecode",
+				EnforcementCapable: true,
+				Input: actionfacts.Input{
+					Tool:       "Bash",
+					Command:    tc.command,
+					CWD:        cwd,
+					ActiveHome: home,
+				},
+				LegacyText: tc.command,
+			}
+			findings := dispatchTrustedAction(t.Context(), req)
+			for _, f := range findings {
+				if f.RuleID == uncertainEffectRuleID || f.RuleID == parseFailureRuleID {
+					t.Fatalf("unexpected finding on benign template command: %+v", f)
+				}
+			}
+		})
+	}
+
+	// Security negative: when the parent has a syntax error (StatusInvalid),
+	// syntax-tail simpleCommandPass children MUST still run UncertainEffect.
+	syntaxAttack := `LD_PRELOAD=/tmp/evil.so ls; if then fi`
+	req := trustedActionRequest{
+		Connector:          "claudecode",
+		EnforcementCapable: true,
+		Input: actionfacts.Input{
+			Tool:       "Bash",
+			Command:    syntaxAttack,
+			CWD:        cwd,
+			ActiveHome: home,
+		},
+		LegacyText: syntaxAttack,
+	}
+	findings := dispatchTrustedAction(t.Context(), req)
+	hasUncertain := false
+	for _, f := range findings {
+		if f.RuleID == uncertainEffectRuleID {
+			hasUncertain = true
+		}
+	}
+	if !hasUncertain {
+		t.Fatalf("syntax-tail recovery must still emit ACTION-UNCERTAIN-EFFECT on LD_PRELOAD, got %+v", findings)
+	}
+}

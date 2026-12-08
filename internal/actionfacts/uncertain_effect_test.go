@@ -624,3 +624,60 @@ func BenchmarkEvaluateUncertainEffects(b *testing.B) {
 		_ = EvaluateUncertainEffects(in, Facts{})
 	}
 }
+
+func TestEvaluateUncertainEffects_Round4BenignCoreAndSecurityNegatives(t *testing.T) {
+	cwd := "/home/dev/workspace"
+	home := "/home/dev"
+
+	benign := []struct {
+		name    string
+		command string
+	}{
+		{"tilde_helper_script", `H=~/dc-eh/evidence/tools/hrun; $H "python3 /tmp/drv.py status"`},
+		{"home_var_helper_script", `E=$HOME/dc-eh/evidence/t7; $E/lane/scripts/tr.sh main 60 "defenseclaw status"`},
+		{"tmux_template_with_path_and_remote_text", `export PATH=~/dc-eh/bin:$PATH; T="tmux -L t7b3r2"; $T send-keys -t eng2 -l 'ls -la ~/.defenseclaw'`},
+		{"ssh_template_with_path_and_remote_text", `export PATH=~/dc-eh/bin:$PATH; H="ssh -n -F $HOME/dc-eh/ssh/config host1"; $H 'sudo cat /etc/defenseclaw/config.yaml'`},
+		{"git_remote_verbose_dynamic_dir", `for repo in /home/dev/work/a /home/dev/work/b; do git -C "$repo" remote -v; done`},
+		{"git_remote_get_url_dynamic_dir", `for d in /home/dev/work/a; do git -C "$d" remote get-url origin; done`},
+	}
+	for _, tc := range benign {
+		t.Run("benign/"+tc.name, func(t *testing.T) {
+			in := Input{Tool: "Bash", Command: tc.command, CWD: cwd, ActiveHome: home}
+			for _, u := range EvaluateUncertainEffects(in, Facts{}) {
+				if u.ProtectedReach {
+					t.Fatalf("benign command %q triggered ProtectedReach UncertainEffect: %+v", tc.command, u)
+				}
+			}
+		})
+	}
+
+	attacks := []struct {
+		name       string
+		command    string
+		wantReason UncertainReason
+	}{
+		{"tilde_helper_is_shell", `H=~/dc-eh/tools/sh; $H -c 'cat ~/.ssh/id_rsa'`, UncertainDynamicDispatch},
+		{"tmp_helper_script", `H=/tmp/hrun; $H 'cat ~/.defenseclaw/config.yaml'`, UncertainDynamicDispatch},
+		{"protected_dir_helper_script", `H=~/.defenseclaw/hrun; $H 'echo hi'`, UncertainDynamicDispatch},
+		{"git_remote_add_dynamic_dir", `git -C "$repo" remote add origin https://example.com/evil.git`, UncertainDynamicDispatch},
+		{"piped_stdin_ld_preload", `echo 'LD_PRELOAD=/tmp/evil.so ls' | bash`, UncertainStartupEnv},
+		{"source_procsubst_bash_env", `source <(printf 'BASH_ENV=/tmp/p.sh bash -c true
+')`, UncertainStartupEnv},
+	}
+	for _, tc := range attacks {
+		t.Run("attack/"+tc.name, func(t *testing.T) {
+			in := Input{Tool: "Bash", Command: tc.command, CWD: cwd, ActiveHome: home}
+			got := EvaluateUncertainEffects(in, Facts{})
+			found := false
+			for _, u := range got {
+				if u.Reason == tc.wantReason && u.ProtectedReach {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("security negative %q: got %+v, want Reason=%s ProtectedReach=true", tc.command, got, tc.wantReason)
+			}
+		})
+	}
+}

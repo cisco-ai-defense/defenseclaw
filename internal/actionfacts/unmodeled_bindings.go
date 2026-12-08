@@ -50,10 +50,9 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, ksh, walkGap bool, d
 	}
 	file, ok := shellparse.Parse(source)
 	if !ok || file == nil {
-		// Fail closed when unparseable text touches a protected surface.
-		if _, reach := ProtectedSurfaceReach(source, "", ""); reach {
-			return string(UncertainParseOrBudget)
-		}
+		// Unparseable shell syntax (including PowerShell/cmd.exe commands routed
+		// through Bash tools) is already handled by EvaluationFailureSyntax and
+		// EvaluateUncertainEffects; do not escalate it to EvaluationFailureUnresolvedBody.
 		return ""
 	}
 
@@ -64,26 +63,18 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, ksh, walkGap bool, d
 
 	hasDynWrite, hasProtWrite := unmodeledWriteTargetPresence(file)
 
-	// 1. Delegate startup/env/alias/nameref/function/zsh-option/lastpipe/trap/
-	//    mapfile-callback/dynamic-dispatch classification to the single sound
-	//    UncertainEffect lattice.
-	hasWrite := hasDynWrite || hasProtWrite || unmodeledContainsNestedWrite(file) || unmodeledHasExecProtectedArg(file)
-	if hasWrite {
+	// 1. Delegate unmodeled shell binding/option/hook/alias/nameref/trap/eval
+	//    constructs to the single sound UncertainEffect lattice, without
+	//    escalating unrelated PATH edits, wrapper chains, parse/budget limits,
+	//    or non-protected dynamic commands/source calls into
+	//    EvaluationFailureUnresolvedBody (ACTION-PARSE-FAILURE). Those are
+	//    evaluated directly by EvaluateUncertainEffects (ACTION-UNCERTAIN-EFFECT)
+	//    with tier-appropriate severity.
+	hasProtWriteContext := hasProtWrite || unmodeledContainsNestedWrite(file) || unmodeledHasExecProtectedArg(file)
+	if hasDynWrite || hasProtWriteContext {
 		for _, u := range EvaluateUncertainEffects(Input{Tool: "Bash", Command: source}, Facts{}) {
-			switch u.Reason {
-			case UncertainPathHijack, UncertainDynamicDispatch, UncertainWrapperChain, UncertainParseOrBudget:
-				if hasDynWrite || u.ProtectedReach {
-					return string(u.Reason)
-				}
-			case UncertainStartupEnv:
-				// Static top-level `IFS=:` is modeled by the SimpleCommands walk;
-				// dynamic/function IFS is checked directly below.
-				if u.Program == "" && !unmodeledHasNonIFSEnv(file) {
-					continue
-				}
-				if hasDynWrite || u.ProtectedReach {
-					return string(u.Reason)
-				}
+			if reason := unmodeledBindingReasonFromUncertain(u, file, hasDynWrite, hasProtWriteContext); reason != "" {
+				return reason
 			}
 		}
 	}
@@ -94,6 +85,47 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, ksh, walkGap bool, d
 		return ""
 	}
 	return unmodeledBindingForm(file, flavors, ksh, walkGap)
+}
+
+func unmodeledBindingReasonFromUncertain(u UncertainEffect, file *syntax.File, hasDynWrite, hasProtWriteContext bool) string {
+	switch u.Reason {
+	case UncertainPathHijack:
+		// Only alias definitions and function shadowing rebind command/builtin
+		// semantics inside the binding walk. Generic PATH edits (`export PATH=...`,
+		// `env PATH=...`) are not variable bindings and are handled directly by
+		// ACTION-UNCERTAIN-EFFECT.
+		if u.Program == "alias" || (u.Program != "" && u.Program != "export" && u.Program != "env" && u.Program != "hash" && shadowableCoreutils[u.Program]) {
+			if hasProtWriteContext {
+				return string(u.Reason)
+			}
+		}
+	case UncertainDynamicDispatch:
+		switch u.Program {
+		case "setopt", "unsetopt", "emulate", "shopt", "bash", "zsh", "ksh", "mksh",
+			"mapfile", "readarray", "declare", "local", "typeset", "readonly":
+			if hasDynWrite || hasProtWriteContext {
+				return string(u.Reason)
+			}
+		case "trap", "eval", "source", ".", "<dynamic>", "env":
+			if hasProtWriteContext {
+				return string(u.Reason)
+			}
+		}
+	case UncertainWrapperChain:
+		if u.Program == "env" && unmodeledHasExecProtectedArg(file) {
+			return string(u.Reason)
+		}
+	case UncertainStartupEnv:
+		// Static top-level `IFS=:` is modeled by the SimpleCommands walk;
+		// dynamic/function IFS is checked directly below.
+		if u.Program == "" && !unmodeledHasNonIFSEnv(file) {
+			return ""
+		}
+		if hasProtWriteContext {
+			return string(u.Reason)
+		}
+	}
+	return ""
 }
 
 // unmodeledHasNonIFSEnv reports whether file mutates an execution-sensitive
@@ -132,6 +164,7 @@ func unmodeledHasNonIFSEnv(file *syntax.File) bool {
 // (redirect or unmodeledWriters operand) containing a variable/command
 // expansion (hasDynWrite) or targeting a protected surface (hasProtWrite).
 func unmodeledWriteTargetPresence(file *syntax.File) (hasDynWrite, hasProtWrite bool) {
+	ctx := buildUncertainCommandContext(file, "", "", "", 4096, 0)
 	checkWord := func(w *syntax.Word) {
 		if w == nil {
 			return
@@ -179,6 +212,32 @@ func unmodeledWriteTargetPresence(file *syntax.File) (hasDynWrite, hasProtWrite 
 					}
 				}
 			} else {
+				// If the dynamic command word resolves to a statically-bound safe
+				// command template (e.g. `H="ssh ..."`, `T="tmux ..."`) or clean
+				// user helper script (e.g. `H=~/.../hrun`), only inspect write
+				// targets if the resolved program is itself a writer.
+				argv := make([]string, len(n.Args))
+				for i, w := range n.Args {
+					argv[i], _ = wordProject(w)
+				}
+				if expanded, ok := resolveSafeStaticCommandTemplate(n.Args[0], argv, ctx); ok && len(expanded) > 0 {
+					base := canonicalBaseName(expanded[0])
+					if unmodeledWriters[base] {
+						for _, target := range unmodeledWriteTargets(base, n.Args[1:]) {
+							checkWord(target)
+						}
+					}
+					return true
+				}
+				if resolved, ok := resolveSafeStaticHelperCommand(n.Args[0], argv[0], ctx); ok {
+					base := canonicalBaseName(resolved)
+					if unmodeledWriters[base] {
+						for _, target := range unmodeledWriteTargets(base, n.Args[1:]) {
+							checkWord(target)
+						}
+					}
+					return true
+				}
 				// Dynamic command word with arguments can write via an alias or function.
 				for _, arg := range n.Args[1:] {
 					checkWord(arg)
@@ -563,8 +622,8 @@ func unmodeledPrintedScript(stmt *syntax.Stmt) (string, bool) {
 	case "echo":
 		parts := make([]string, 0, len(call.Args)-1)
 		for _, a := range call.Args[1:] {
-			v, ok := simpleStaticWord(a, nil)
-			if !ok {
+			v, dyn := wordProject(a)
+			if dyn {
 				return "", false
 			}
 			if v == "-e" || v == "-n" || v == "-ne" || v == "-en" {
@@ -574,11 +633,16 @@ func unmodeledPrintedScript(stmt *syntax.Stmt) (string, bool) {
 		}
 		return strings.Join(parts, " "), len(parts) > 0
 	case "printf":
+		if len(call.Args) == 2 {
+			if v, dyn := wordProject(call.Args[1]); !dyn && v != "" {
+				return strings.ReplaceAll(v, `\n`, "\n"), true
+			}
+		}
 		if len(call.Args) >= 3 {
 			parts := make([]string, 0, len(call.Args)-2)
 			for _, a := range call.Args[2:] {
-				v, ok := simpleStaticWord(a, nil)
-				if !ok {
+				v, dyn := wordProject(a)
+				if dyn {
 					return "", false
 				}
 				parts = append(parts, strings.ReplaceAll(v, `\n`, "\n"))
