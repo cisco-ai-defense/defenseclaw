@@ -130,15 +130,25 @@ func (a PluginFileAccess) readConfigFile(dir, path string, limit int64) ([]byte,
 }
 
 // readPluginRootFile reads path, a file below root, opening it relative to
-// an open handle on root: pluginRootFile resolved its links before, and a
-// link swapped in since that leads out of root is refused, not followed. A
-// link that stays below root is followed, as pluginRootFile allowed.
+// an open handle on root: a link swapped in after its links were resolved
+// that leads out of root is refused, not followed. A link that stays below
+// root is followed, as pluginRootFile allowed. The links are resolved here
+// first because os.Root refuses every absolute link, even one to a file
+// below root.
 func readPluginRootFile(root, path string, limit int64) ([]byte, error) {
-	rel, err := filepath.Rel(root, path)
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	realPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(realRoot, realPath)
 	if err != nil || !filepath.IsLocal(rel) {
 		return nil, fmt.Errorf("plugin file %s is outside %s", path, root)
 	}
-	dir, err := os.OpenRoot(root)
+	dir, err := os.OpenRoot(realRoot)
 	if err != nil {
 		return nil, err
 	}

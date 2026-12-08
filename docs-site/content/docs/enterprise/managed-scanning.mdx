@@ -278,8 +278,10 @@ plugins it enables itself:
   including the `config.toml` servers, are still admitted, no tool call is refused
   for it, and the user's Codex inventory is marked incomplete.
 - A plugin's stdio server is scanned as a server of the plugin's connector. It
-  starts in the folder its definition names (`cwd`) when that folder is inside the
-  user's home or project; otherwise it starts in the scanner's folder.
+  starts in the folder its definition names (`cwd`) when that is an absolute path
+  to an existing folder inside the user's home or project, and no folder from the
+  home or project down to it is a link. Otherwise it starts in the scanner's
+  folder; the gateway log names the folder and why it was not used.
 
 ## Release a blocked or quarantined skill
 

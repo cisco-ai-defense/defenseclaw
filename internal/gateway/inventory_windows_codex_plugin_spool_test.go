@@ -6,6 +6,7 @@ package gateway
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,7 +140,8 @@ func TestManagedWindowsInventoryProjectsCodexPluginServersFromTheSpool(t *testin
 // Two publishes between the gateway's note checks (a partial record with its
 // note, then a full record and the note removed) do not pass the partial
 // record off as whole: no note is seen on either side, but the record read
-// again has changed.
+// again has changed. Nor does a third publish that repeats the partial
+// record's bytes before that read: it is another publication.
 func TestManagedWindowsInventorySpoolPartialThenFullPublishIsIncomplete(t *testing.T) {
 	home := t.TempDir()
 	registry := connector.NewRegistry()
@@ -164,6 +166,11 @@ func TestManagedWindowsInventorySpoolPartialThenFullPublishIsIncomplete(t *testi
 	}
 	recordPath := filepath.Join(spoolDir, sid+".json")
 	notePath := filepath.Join(spoolDir, sid+enterprisehooks.MCPSpoolIncompleteSuffix)
+	// Each publish renames a new file over the record, as the enumerator
+	// does. Every published file keeps a link in history, so the file system
+	// cannot hand a later publish the identity of an earlier one.
+	history := t.TempDir()
+	published := 0
 	publish := func(names ...string) {
 		t.Helper()
 		var servers []config.MCPServerEntry
@@ -174,7 +181,16 @@ func TestManagedWindowsInventorySpoolPartialThenFullPublishIsIncomplete(t *testi
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(recordPath, data, 0o600); err != nil {
+		published++
+		kept := filepath.Join(history, fmt.Sprintf("%d.json", published))
+		if err := os.WriteFile(kept, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		tmp := recordPath + ".tmp"
+		if err := os.Link(kept, tmp); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, recordPath); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -194,12 +210,12 @@ func TestManagedWindowsInventorySpoolPartialThenFullPublishIsIncomplete(t *testi
 	t.Cleanup(func() {
 		validateManagedGuardianAuthorization, enrolledSpoolMCPIncomplete = previousTrust, previousIncomplete
 	})
-	interleave := false
+	interleave, republish := false, false
 	recordReads, noteChecks := 0, 0
 	validateManagedGuardianAuthorization = func(path, _ string) error {
 		if path == recordPath {
 			recordReads++
-			if interleave && recordReads == 1 {
+			if interleave && (recordReads == 1 || republish && recordReads == 2) {
 				// The enumerator publishes a partial record, note first.
 				writeNote()
 				publish("notes")
@@ -229,12 +245,20 @@ func TestManagedWindowsInventorySpoolPartialThenFullPublishIsIncomplete(t *testi
 		t.Fatalf("a steady full record: status %+v, want complete", status)
 	}
 
-	interleave, recordReads, noteChecks = true, 0, 0
-	rows, status := perConnectorMCPEntriesForOSWithHomeGuardStatus(windowsConfig, registry, "windows", guard)
-	if _, incomplete := status.incompleteConnectors["codex"]; !incomplete || noteChecks != 2 || recordReads != 2 {
-		t.Fatalf("partial then full publish: status %+v (note checks %d, record reads %d), want codex incomplete", status, noteChecks, recordReads)
-	}
-	if len(rows) != 1 || rows[0].itemName != "notes" {
-		t.Fatalf("rows %+v, want the partial record's one server", rows)
+	for _, again := range []bool{false, true} {
+		publish("notes", "time")
+		if err := os.Remove(notePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		interleave, republish, recordReads, noteChecks = true, again, 0, 0
+		rows, status := perConnectorMCPEntriesForOSWithHomeGuardStatus(windowsConfig, registry, "windows", guard)
+		interleave = false
+		if _, incomplete := status.incompleteConnectors["codex"]; !incomplete || noteChecks != 2 || recordReads != 2 {
+			t.Fatalf("partial then full publish (partial again %v): status %+v (note checks %d, record reads %d), want codex incomplete",
+				again, status, noteChecks, recordReads)
+		}
+		if len(rows) != 1 || rows[0].itemName != "notes" {
+			t.Fatalf("partial again %v: rows %+v, want the partial record's one server", again, rows)
+		}
 	}
 }

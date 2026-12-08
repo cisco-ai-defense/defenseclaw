@@ -53,14 +53,22 @@ func TestPluginFileLinkOutOfTheRootIsRefusedAtTheRead(t *testing.T) {
 	}
 }
 
-// A link that stays below the plugin root is read, as pluginRootFile allows.
+// A link that stays below the plugin root is read, as pluginRootFile allows,
+// whether it names its target relative to the link or by absolute path.
 func TestPluginFileLinkInsideTheRootIsRead(t *testing.T) {
-	root, _ := writePluginRootFixture(t)
-	if err := os.Symlink(filepath.Join("servers", "mcp.json"), filepath.Join(root, ".mcp.json")); err != nil {
-		t.Fatal(err)
-	}
-	entries, err := codexPluginRootMCPServers(root, PluginFileAccess{})
-	if err != nil || len(entries) != 1 || entries[0].Name != "notes" {
-		t.Fatalf("entries %+v, err %v; want the server of the linked file below the root", entries, err)
+	for name, target := range map[string]func(root string) string{
+		"relative": func(string) string { return filepath.Join("servers", "mcp.json") },
+		"absolute": func(root string) string { return filepath.Join(root, "servers", "mcp.json") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, _ := writePluginRootFixture(t)
+			if err := os.Symlink(target(root), filepath.Join(root, ".mcp.json")); err != nil {
+				t.Fatal(err)
+			}
+			entries, err := codexPluginRootMCPServers(root, PluginFileAccess{})
+			if err != nil || len(entries) != 1 || entries[0].Name != "notes" {
+				t.Fatalf("entries %+v, err %v; want the server of the linked file below the root", entries, err)
+			}
+		})
 	}
 }

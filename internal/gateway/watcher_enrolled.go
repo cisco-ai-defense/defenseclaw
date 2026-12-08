@@ -422,8 +422,8 @@ func enrolledSpoolMCPServers(dir, connectorName, sid string) ([]config.MCPServer
 	return servers, unreadable
 }
 
-func enrolledSpoolMCPRecord(dir, connectorName, sid string) ([]config.MCPServerEntry, *enterprisehooks.ClaudeStateUnreadable, string) {
-	servers, unreadable, digest, err := enterprisehooks.ReadMCPSpoolRecord(dir, sid, connectorName, validateManagedGuardianAuthorization)
+func enrolledSpoolMCPRecord(dir, connectorName, sid string) ([]config.MCPServerEntry, *enterprisehooks.ClaudeStateUnreadable, enterprisehooks.MCPSpoolPublication) {
+	servers, unreadable, publication, err := enterprisehooks.ReadMCPSpoolRecord(dir, sid, connectorName, validateManagedGuardianAuthorization)
 	if err != nil {
 		reason := err.Error()
 		if errors.Is(err, os.ErrNotExist) {
@@ -432,29 +432,30 @@ func enrolledSpoolMCPRecord(dir, connectorName, sid string) ([]config.MCPServerE
 		return nil, &enterprisehooks.ClaudeStateUnreadable{
 			Path:   filepath.Join(dir, strings.ToUpper(strings.TrimSpace(sid))+".json"),
 			Reason: reason,
-		}, ""
+		}, enterprisehooks.MCPSpoolPublication{}
 	}
-	return servers, unreadable, digest
+	return servers, unreadable, publication
 }
 
 // enrolledSpoolMCPServersWhole reads sid's record in dir and reports whether
 // it may be taken for the whole inventory. The enumerator writes the
 // incomplete note before a partial record and removes it only after a full
 // record replaces that one, so the note is checked on both sides of the read.
-// Two publishes between those checks (a partial one, then a full one) would
-// still pass the partial record off as whole: the record is read again after
-// the second check, and one that changed counts as incomplete.
+// Publishes between those checks (a partial one, then a full one) would
+// still pass the partial record off as whole, so the record is read again
+// after the second check and must be the same publication: the same file,
+// not only the same bytes, since a later partial record can repeat them.
 func enrolledSpoolMCPServersWhole(dir, connectorName, sid string) ([]config.MCPServerEntry, *enterprisehooks.ClaudeStateUnreadable, bool) {
 	incompleteBefore := enrolledSpoolMCPIncomplete(dir, sid)
-	servers, unreadable, digest := enrolledSpoolMCPRecord(dir, connectorName, sid)
+	servers, unreadable, publication := enrolledSpoolMCPRecord(dir, connectorName, sid)
 	if unreadable != nil {
 		return servers, unreadable, false
 	}
 	if incompleteBefore || enrolledSpoolMCPIncomplete(dir, sid) {
 		return servers, nil, false
 	}
-	_, again, digestAgain := enrolledSpoolMCPRecord(dir, connectorName, sid)
-	return servers, nil, again == nil && digestAgain == digest
+	_, again, publicationAgain := enrolledSpoolMCPRecord(dir, connectorName, sid)
+	return servers, nil, again == nil && publication.Same(publicationAgain)
 }
 
 // enrolledSpoolMCPIncomplete reports whether the enumerator published only
