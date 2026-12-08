@@ -432,7 +432,7 @@ func validateConnectorLifecycleHookExecutable(connectorName, configHome string) 
 	}
 	canonical := strings.TrimSpace(paths.Launcher)
 	if canonical == "" || executable != canonical {
-		return fmt.Errorf("Hermes maintenance hook executable is not the exact canonical stable HookRuntime launcher")
+		return fmt.Errorf("the Hermes maintenance hook executable is not the exact canonical stable HookRuntime launcher")
 	}
 	return nil
 }
@@ -888,7 +888,7 @@ func reconcileAmpRegistration(
 			}
 		}
 		if len(rollbackErrs) > 0 {
-			return errors.Join(cause, fmt.Errorf("Amp setup rollback failed: %w", errors.Join(rollbackErrs...)))
+			return errors.Join(cause, fmt.Errorf("the Amp setup rollback failed: %w", errors.Join(rollbackErrs...)))
 		}
 		return cause
 	}

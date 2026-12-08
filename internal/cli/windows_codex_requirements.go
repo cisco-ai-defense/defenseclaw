@@ -135,7 +135,7 @@ func runWindowsCodexRequirementsAction(cmd *cobra.Command, action string, jsonOu
 	}
 	if err != nil {
 		if jsonOutput {
-			return fmt.Errorf("Codex requirements %s failed", action)
+			return fmt.Errorf("the Codex requirements %s failed", action)
 		}
 		return err
 	}
@@ -166,7 +166,7 @@ func writeWindowsCodexRequirementsFailure(
 			AgentApplicationControlPrerequisite: "wdac_or_applocker_approved_agent_client_rules",
 			Error:                               cause.Error(),
 		})
-		return fmt.Errorf("Codex requirements %s failed", action)
+		return fmt.Errorf("the Codex requirements %s failed", action)
 	}
 	return cause
 }
@@ -326,7 +326,7 @@ func resolveWindowsCodexRequirementsLayout(
 	if !exists {
 		if action != "reconcile" && action != "inspect" && action != "lifecycle" {
 			return connector.WindowsCodexMachineRequirementsOptions{}, fmt.Errorf(
-				"Codex requirements %s requires protected deployment metadata",
+				"the Codex requirements %s requires protected deployment metadata",
 				action,
 			)
 		}

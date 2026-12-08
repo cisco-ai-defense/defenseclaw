@@ -17,8 +17,6 @@
 package openshell
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -97,30 +95,6 @@ func errText(err error) string {
 		return pe.Err.Error()
 	}
 	return err.Error()
-}
-
-// memTotal is MemTotal of /proc/meminfo in bytes (0: not found).
-func memTotal(meminfo []byte) uint64 {
-	sc := bufio.NewScanner(bytes.NewReader(meminfo))
-	for sc.Scan() {
-		rest, ok := strings.CutPrefix(sc.Text(), "MemTotal:")
-		if !ok {
-			continue
-		}
-		f := strings.Fields(rest)
-		if len(f) == 0 {
-			return 0
-		}
-		n, err := strconv.ParseUint(f[0], 10, 64)
-		if err != nil {
-			return 0
-		}
-		if len(f) > 1 && strings.EqualFold(f[1], "kB") {
-			n <<= 10
-		}
-		return n
-	}
-	return 0
 }
 
 // UMaskTooStrict reports whether a gateway service's umask (as systemd

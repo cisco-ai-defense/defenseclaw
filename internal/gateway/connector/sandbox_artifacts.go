@@ -668,13 +668,9 @@ func sandboxHookShebang(name string, body []byte) ([]byte, error) {
 	return append([]byte("#!/bin/bash -p\n"), body[len(host):]...), nil
 }
 
-// renderSandboxHardening bakes the runtime PATH and the writable workload
+// renderSandboxHardeningAt bakes the runtime PATH and the writable workload
 // log directory into the helper. Host and Secure Client helpers keep their
 // original PATH and log destination.
-func renderSandboxHardening() ([]byte, error) {
-	return renderSandboxHardeningAt(SandboxHookPATH, SandboxHookLogDir)
-}
-
 func renderSandboxHardeningAt(hookPATH, logPath string) ([]byte, error) {
 	content, err := hookFS.ReadFile("hooks/_hardening.sh")
 	if err != nil {
@@ -706,9 +702,11 @@ func renderSandboxHardeningAt(hookPATH, logPath string) ([]byte, error) {
 	return bytes.Replace(content, []byte(mkdirSentinel), []byte(`  mkdir -p "$log_dir" 2>/dev/null || return 0`), 1), nil
 }
 
-// finalizeSandboxArtifactsFor is finalizeSandboxArtifacts for rt's runtime: a
-// Substrate actor's create-time env carries SandboxSubstrateTokenPlaceholder
-// as SandboxTokenEnv, which no connector may set itself.
+// finalizeSandboxArtifactsFor validates paths, rejects duplicates, sorts the
+// file and binary lists so artifact sets are deterministic, and applies rt's
+// runtime rules: a Substrate actor's create-time env carries
+// SandboxSubstrateTokenPlaceholder as SandboxTokenEnv, which no connector may
+// set itself.
 func finalizeSandboxArtifactsFor(rt resolvedSandboxTarget, a SandboxArtifacts) (SandboxArtifacts, error) {
 	if rt.ingress.Substrate() {
 		if _, set := a.Env[SandboxTokenEnv]; set {
@@ -722,12 +720,6 @@ func finalizeSandboxArtifactsFor(rt resolvedSandboxTarget, a SandboxArtifacts) (
 		a.Env = env
 	}
 	return finalizeSandboxArtifactsAt(a, rt.layout.HomeDir)
-}
-
-// finalizeSandboxArtifacts validates paths, rejects duplicates and sorts the
-// file and binary lists so artifact sets are deterministic.
-func finalizeSandboxArtifacts(a SandboxArtifacts) (SandboxArtifacts, error) {
-	return finalizeSandboxArtifactsAt(a, SandboxHomeDir)
 }
 
 func finalizeSandboxArtifactsAt(a SandboxArtifacts, homeDir string) (SandboxArtifacts, error) {

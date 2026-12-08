@@ -535,7 +535,7 @@ func runWindowsEnterpriseLifecycle(
 		)
 	}
 	if opts == nil {
-		return failPreflight(errors.New("Windows enterprise lifecycle options are unavailable"))
+		return failPreflight(errors.New("the Windows enterprise lifecycle options are unavailable"))
 	}
 	// On a standalone host, a standard account cannot change the managed
 	// deployment whatever file it passes, so the elevation refusal comes
@@ -818,7 +818,7 @@ func writeWindowsEnterpriseLifecyclePreflightFailure(
 	}
 	if cmd == nil {
 		return fmt.Errorf(
-			"Windows enterprise %s preflight failed and no command output is available: %w",
+			"the Windows enterprise %s preflight failed and no command output is available: %w",
 			strings.ToLower(strings.TrimSpace(action)),
 			cause,
 		)
@@ -833,7 +833,7 @@ func writeWindowsEnterpriseLifecyclePreflightFailure(
 	}
 	if err := newEnterpriseJSONEncoder(cmd.OutOrStdout()).Encode(report); err != nil {
 		return fmt.Errorf(
-			"Windows enterprise %s preflight failed and its JSON report could not be encoded: %w",
+			"the Windows enterprise %s preflight failed and its JSON report could not be encoded: %w",
 			report.Action,
 			err,
 		)
@@ -1179,7 +1179,7 @@ func validateWindowsEnterpriseLifecycleSecurityOptions(
 	opts *windowsEnterpriseLifecycleOptions,
 ) error {
 	if opts == nil {
-		return errors.New("Windows enterprise lifecycle options are unavailable")
+		return errors.New("the Windows enterprise lifecycle options are unavailable")
 	}
 	mutationAction := action == "install" || action == "upgrade" || action == "repair" || action == "recover"
 	mutationSecurityOptionUsed := opts.attestAgentApplicationControl ||
@@ -1196,7 +1196,7 @@ func validateWindowsEnterpriseLifecycleSecurityOptions(
 	}
 	if mutationSecurityOptionUsed && !mutationAction {
 		return errors.New(
-			"Windows enterprise security attestations and core certification are valid only with install, upgrade, or repair",
+			"the Windows enterprise security attestations and core certification are valid only with install, upgrade, or repair",
 		)
 	}
 	hasCertificationHome := strings.TrimSpace(opts.certificationCodexHome) != ""
@@ -1282,12 +1282,12 @@ func validateWindowsEnterpriseLifecycleSecurityOptions(
 				continue
 			}
 			if !supportedOnWindows[trimmed] {
-				return fmt.Errorf(
+				return userSentences(fmt.Sprintf(
 					"--connector entry %q is not supported on Windows managed_enterprise; "+
 						"supported: %s.",
 					trimmed,
 					supported,
-				)
+				))
 			}
 		}
 	}
@@ -1510,14 +1510,14 @@ func runWindowsEnterprisePowerShellEngineWithRunner(
 	// "exit status N" alone does not say who exited.
 	var exit *exec.ExitError
 	if !errors.As(runErr, &exit) {
-		return childOutput, failed(fmt.Errorf("Windows enterprise installer: %w", runErr))
+		return childOutput, failed(fmt.Errorf("the Windows enterprise installer: %w", runErr))
 	}
 	if action, detail, ok := windowsEnterpriseInstallerFailureDiagnostic(
 		childOutput.buffer.Bytes(),
 		childOutput.truncated,
 	); ok {
 		return childOutput, failed(fmt.Errorf(
-			"Windows enterprise installer %s failed: %s (exit code %d)",
+			"the Windows enterprise installer %s failed: %s (exit code %d)",
 			action,
 			detail,
 			exit.ExitCode(),
@@ -2205,7 +2205,7 @@ func newWindowsServiceConfigValidationCommand() *cobra.Command {
 						"ok":             false,
 						"error":          err.Error(),
 					})
-					return errors.New("Windows enterprise service config validation failed")
+					return errors.New("the Windows enterprise service config validation failed")
 				}
 				return newEnterpriseJSONEncoder(cmd.OutOrStdout()).Encode(report)
 			}
