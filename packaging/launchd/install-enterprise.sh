@@ -554,12 +554,9 @@ assert_existing_secure_dir_or_absent "$LOG_DIR"
 # Version tag comes from the binary source when available so the backup
 # path is distinguishable across attempts.
 #
-# Mirrors installer_lib.sh:move_legacy_aside — installer-lib is not
-# sourced here (this script deliberately stays self-contained for the
-# launchd bootstrap path), so we duplicate the loop but keep the
-# symlinked-backup-root refusal in lockstep with the shared helper's
-# rc-4 branch: /bin/mv into a symlink would relocate legacy state
-# into whatever the symlink points at.
+# Refuse a symlinked LOG_DIR before moving any legacy state: /bin/mv
+# into a symlink would relocate legacy state into whatever the symlink
+# points at.
 if [ -L "$LOG_DIR" ]; then
     die "log dir $LOG_DIR is a symlink; refusing to move legacy state through it"
 fi

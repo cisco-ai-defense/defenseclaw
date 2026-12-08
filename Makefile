@@ -188,9 +188,6 @@ all: _source-install-dev-preflight
 	@$(MAKE) --no-print-directory source-migrate
 	@$(MAKE) --no-print-directory source-acp-refresh
 	@$(MAKE) --no-print-directory source-restart-gateway
-	@# Pre-1.0 installers left their retired binaries behind; install.sh
-	@# removes them, so a source install must too (GAP-0053).
-	@$(HOST_PYTHON) ./scripts/sweep-pre-1.0-install-custody.py
 	@$(MAKE) --no-print-directory path
 	@$(MAKE) --no-print-directory quickstart
 	@$(MAKE) --no-print-directory llm-setup
@@ -1730,8 +1727,6 @@ dist-test: _checkout-write-preflight
 	@mkdir -p $(DIST_DIR)/test
 	cp scripts/test-e2e-tool-block.sh $(DIST_DIR)/test/
 	cp scripts/test-e2e-cli.py $(DIST_DIR)/test/ 2>/dev/null || true
-	cp scripts/test-e2e-spark.sh $(DIST_DIR)/test/ 2>/dev/null || true
-	cp scripts/test-e2e-mac.sh $(DIST_DIR)/test/ 2>/dev/null || true
 	chmod +x $(DIST_DIR)/test/*.sh 2>/dev/null || true
 	@echo "Test scripts copied to $(DIST_DIR)/test/"
 

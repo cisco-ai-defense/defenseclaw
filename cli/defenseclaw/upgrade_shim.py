@@ -1065,16 +1065,6 @@ def _switched_off(raw: object, target: tuple[int, int, int]) -> dict[str, object
     return {}
 
 
-def newer_config_values(raw: object, target: tuple[int, int, int]) -> dict[str, object]:
-    """The keys of config ``raw`` that release ``target`` does not have, by concrete key."""
-
-    found: dict[str, object] = {}
-    for pattern, since in (*NEWER_CONFIG_KEYS, *NEWER_CONFIG_SUBTREES):
-        if target < since:
-            found.update(_newer_key_values(raw, pattern)[0])
-    return found
-
-
 def planes_without_d(planes: list) -> list:
     """Keep the selection order and omit the plane older releases cannot run."""
     return [plane for plane in planes if not is_plane_d(plane)]
@@ -1083,12 +1073,6 @@ def planes_without_d(planes: list) -> list:
 def is_plane_d(plane: object) -> bool:
     """Use the gateway's case-insensitive, whitespace-trimmed plane selection."""
     return isinstance(plane, str) and plane.strip().lower() == "d"
-
-
-def is_newer_config_key(key: str) -> bool:
-    """Whether ``key`` (a concrete key a downgrade set aside) is one this release has."""
-
-    return newer_config_key(key) is not None
 
 
 #: The first release that reads config_version 10 (the sandbox: block).
