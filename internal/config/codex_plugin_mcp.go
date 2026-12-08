@@ -516,7 +516,7 @@ func pluginPathBelow(goos, root, path string) bool {
 		_, err := winpath.ElementsBelow(root, path)
 		return err == nil
 	}
-	return strings.HasPrefix(path, root+string(filepath.Separator))
+	return strings.HasPrefix(path, root+"/")
 }
 
 // missingPluginFile reports a server file a plugin manifest names that does
