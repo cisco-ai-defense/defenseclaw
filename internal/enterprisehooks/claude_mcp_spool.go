@@ -5,6 +5,8 @@ package enterprisehooks
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -247,46 +249,54 @@ func ReadKiroMCPSpool(dir, sid string, trust func(path, label string) error) ([]
 // connector, after trust validates the record file, and the marker of a
 // file the enumerator could not read.
 func ReadMCPSpool(dir, sid, connector string, trust func(path, label string) error) ([]config.MCPServerEntry, *ClaudeStateUnreadable, error) {
+	servers, unreadable, _, err := ReadMCPSpoolRecord(dir, sid, connector, trust)
+	return servers, unreadable, err
+}
+
+// ReadMCPSpoolRecord is ReadMCPSpool that also returns the SHA-256 of the
+// record bytes it decoded, so a caller can tell whether the record changed
+// between two reads.
+func ReadMCPSpoolRecord(dir, sid, connector string, trust func(path, label string) error) ([]config.MCPServerEntry, *ClaudeStateUnreadable, string, error) {
 	key := strings.ToUpper(strings.TrimSpace(sid))
 	if dir == "" || !strings.HasPrefix(key, "S-1-") || !validIdentitySpoolKey(key) {
-		return nil, nil, os.ErrNotExist
+		return nil, nil, "", os.ErrNotExist
 	}
 	path := filepath.Join(dir, key+".json")
 	info, err := os.Lstat(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxClaudeMCPSpoolRecordBytes {
-		return nil, nil, errors.New("claude mcp spool record is not a regular file within the size limit")
+		return nil, nil, "", errors.New("claude mcp spool record is not a regular file within the size limit")
 	}
 	if trust != nil {
 		if err := trust(path, "claude mcp spool record"); err != nil {
-			return nil, nil, err
+			return nil, nil, "", err
 		}
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, maxClaudeMCPSpoolRecordBytes+1))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	if len(data) > maxClaudeMCPSpoolRecordBytes {
-		return nil, nil, errors.New("claude mcp spool record exceeds the size limit")
+		return nil, nil, "", errors.New("claude mcp spool record exceeds the size limit")
 	}
 	var record ClaudeMCPSpoolRecord
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&record); err != nil {
-		return nil, nil, fmt.Errorf("parse claude mcp spool record: %w", err)
+		return nil, nil, "", fmt.Errorf("parse claude mcp spool record: %w", err)
 	}
 	if record.Version != ClaudeMCPSpoolRecordVersion {
-		return nil, nil, fmt.Errorf("unsupported claude mcp spool record version %d", record.Version)
+		return nil, nil, "", fmt.Errorf("unsupported claude mcp spool record version %d", record.Version)
 	}
 	if !strings.EqualFold(record.Key, key) {
-		return nil, nil, errors.New("claude mcp spool record names another account")
+		return nil, nil, "", errors.New("claude mcp spool record names another account")
 	}
 	out := make([]config.MCPServerEntry, 0, len(record.Servers))
 	for _, server := range record.Servers {
@@ -294,7 +304,8 @@ func ReadMCPSpool(dir, sid, connector string, trust func(path, label string) err
 		entry.Connector, entry.Project = connector, server.Project
 		out = append(out, entry)
 	}
-	return out, record.Unreadable, nil
+	sum := sha256.Sum256(data)
+	return out, record.Unreadable, hex.EncodeToString(sum[:]), nil
 }
 
 // ReadClaudeStateUnreadable lists the accounts whose Claude Code state (or,

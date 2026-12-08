@@ -27,6 +27,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 
 	gatewayconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
@@ -84,7 +85,8 @@ func ReadCodexPluginMCPServersFromConfig(codexHome string, configData []byte, fi
 
 // PluginFileAccess is how the plugin MCP readers resolve a link and read a
 // file. The zero value follows links as the system opens them
-// (winpath.EvalLinks) and reads with readMCPConfigFile. The managed Windows
+// (winpath.EvalLinks) and reads with readMCPConfigFile, or on macOS and
+// Linux through the plugin root (readPluginRootFile). The managed Windows
 // enumerator reads an account's plugins as LocalSystem and supplies its own,
 // which refuses a link to a share and reads the file through a handle opened
 // below the plugin root.
@@ -107,11 +109,46 @@ func (a PluginFileAccess) evalLinks(path string) (string, error) {
 	return winpath.EvalLinks(path)
 }
 
+// readFile reads path, a plugin file pluginRootFile placed below root.
 func (a PluginFileAccess) readFile(root, path string, limit int64) ([]byte, error) {
 	if a.ReadFile != nil {
 		return a.ReadFile(root, path, limit)
 	}
+	if runtime.GOOS == "windows" {
+		return readMCPConfigFile(path, limit)
+	}
+	return readPluginRootFile(root, path, limit)
+}
+
+// readConfigFile reads path, an agent file under dir that may be a link
+// out of it (a settings file kept with the user's dotfiles).
+func (a PluginFileAccess) readConfigFile(dir, path string, limit int64) ([]byte, error) {
+	if a.ReadFile != nil {
+		return a.ReadFile(dir, path, limit)
+	}
 	return readMCPConfigFile(path, limit)
+}
+
+// readPluginRootFile reads path, a file below root, opening it relative to
+// an open handle on root: pluginRootFile resolved its links before, and a
+// link swapped in since that leads out of root is refused, not followed. A
+// link that stays below root is followed, as pluginRootFile allowed.
+func readPluginRootFile(root, path string, limit int64) ([]byte, error) {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil, fmt.Errorf("plugin file %s is outside %s", path, root)
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	f, err := dir.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return readMCPConfigHandle(f, path, limit)
 }
 
 // readDotMCPJSON parses the .mcp.json-shaped file at path below root.

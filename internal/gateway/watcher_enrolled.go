@@ -326,7 +326,16 @@ func resolveEnrolledWatchSetWithStat(cfg *config.Config, reg *connector.Registry
 		// connector's) server with the same name is admitted on its own.
 		var entries []config.MCPServerEntry
 		if !target.inProfile {
-			entries = config.ReadUserMCPServersForHome(target.connector, target.home)
+			// A Codex plugin that could not be read leaves the list partial,
+			// as a spool record with an incomplete note does on Windows: the
+			// servers that were read are admitted, the user's calls are not
+			// refused, and inventory marks the connector incomplete
+			// (readMCPServersUnderHomeForOSWithStatus).
+			var partial error
+			entries, partial = config.ReadUserMCPServersForHome(target.connector, target.home)
+			if partial != nil {
+				fmt.Fprintf(os.Stderr, "[watcher] %s MCP servers of %s are incomplete: %v\n", target.connector, target.home, partial)
+			}
 		}
 		// The service cannot read these files of an enrolled user; the
 		// enumerator publishes their servers (GAP-0424, GAP-1468). A record
@@ -409,7 +418,12 @@ func enrolledMCPSpoolDir(cfg *config.Config, connectorName string) string {
 // has no file, so a missing record is unreadable state too: the publication
 // failed and the gateway does not know that user's servers (GAP-1298).
 func enrolledSpoolMCPServers(dir, connectorName, sid string) ([]config.MCPServerEntry, *enterprisehooks.ClaudeStateUnreadable) {
-	servers, unreadable, err := enterprisehooks.ReadMCPSpool(dir, sid, connectorName, validateManagedGuardianAuthorization)
+	servers, unreadable, _ := enrolledSpoolMCPRecord(dir, connectorName, sid)
+	return servers, unreadable
+}
+
+func enrolledSpoolMCPRecord(dir, connectorName, sid string) ([]config.MCPServerEntry, *enterprisehooks.ClaudeStateUnreadable, string) {
+	servers, unreadable, digest, err := enterprisehooks.ReadMCPSpoolRecord(dir, sid, connectorName, validateManagedGuardianAuthorization)
 	if err != nil {
 		reason := err.Error()
 		if errors.Is(err, os.ErrNotExist) {
@@ -418,16 +432,37 @@ func enrolledSpoolMCPServers(dir, connectorName, sid string) ([]config.MCPServer
 		return nil, &enterprisehooks.ClaudeStateUnreadable{
 			Path:   filepath.Join(dir, strings.ToUpper(strings.TrimSpace(sid))+".json"),
 			Reason: reason,
-		}
+		}, ""
 	}
-	return servers, unreadable
+	return servers, unreadable, digest
+}
+
+// enrolledSpoolMCPServersWhole reads sid's record in dir and reports whether
+// it may be taken for the whole inventory. The enumerator writes the
+// incomplete note before a partial record and removes it only after a full
+// record replaces that one, so the note is checked on both sides of the read.
+// Two publishes between those checks (a partial one, then a full one) would
+// still pass the partial record off as whole: the record is read again after
+// the second check, and one that changed counts as incomplete.
+func enrolledSpoolMCPServersWhole(dir, connectorName, sid string) ([]config.MCPServerEntry, *enterprisehooks.ClaudeStateUnreadable, bool) {
+	incompleteBefore := enrolledSpoolMCPIncomplete(dir, sid)
+	servers, unreadable, digest := enrolledSpoolMCPRecord(dir, connectorName, sid)
+	if unreadable != nil {
+		return servers, unreadable, false
+	}
+	if incompleteBefore || enrolledSpoolMCPIncomplete(dir, sid) {
+		return servers, nil, false
+	}
+	_, again, digestAgain := enrolledSpoolMCPRecord(dir, connectorName, sid)
+	return servers, nil, again == nil && digestAgain == digest
 }
 
 // enrolledSpoolMCPIncomplete reports whether the enumerator published only
 // part of sid's servers in dir (a Codex plugin it could not read). The
 // servers it did publish stay admitted; inventory keeps the rows of the
-// rest. A note that cannot be read or trusted counts as incomplete.
-func enrolledSpoolMCPIncomplete(dir, sid string) bool {
+// rest. A note that cannot be read or trusted counts as incomplete. Tests
+// replace it.
+var enrolledSpoolMCPIncomplete = func(dir, sid string) bool {
 	note, err := enterprisehooks.ReadMCPSpoolIncomplete(dir, sid, validateManagedGuardianAuthorization)
 	return err != nil || note != nil
 }

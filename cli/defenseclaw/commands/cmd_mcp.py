@@ -1268,11 +1268,13 @@ def _run_scan(app: AppContext, target: str, analyzers: str,
               pack_cache: RulePackOverlayCache | None = None,
               connect_hint: str = "",
               failures: list[Exception] | None = None,
-              audit_verdict: Callable[[ScanResult], str] | None = None) -> ScanResult | None:
+              audit_verdict: Callable[[ScanResult], str] | None = None,
+              stdio_cwd: str = "") -> ScanResult | None:
     """Run the MCP scanner on *target*.  Returns None on fatal error.
 
     *connect_hint* replaces the default "then scan again" line printed after a
     connection error (``mcp set`` says what to run instead, GAP-2398).
+    *stdio_cwd*, when set, is the folder a local stdio server starts in.
     *failures*, when given, receives the exception of a failed scan.
     *audit_verdict*, when given, names the admission verdict (clean, warn or
     block) the scan's audit row records, so the row reads what the command
@@ -1305,6 +1307,7 @@ def _run_scan(app: AppContext, target: str, analyzers: str,
         llm=resolved_llm,
         secure_client=asset_lists.is_secure_client(app.cfg),
     )
+    scanner.stdio_cwd = stdio_cwd
     # R4: overlay the configured guardrail rule pack onto the server definition
     # (command/args/env/url). No-op when no rule pack or guardrail.rules is set.
     from defenseclaw.scanner.rulepack import maybe_wrap
@@ -1979,6 +1982,8 @@ def _read_entry_stdin(target: str) -> MCPServerEntry:
         raise click.ClickException("--entry-stdin: server entry has an unexpected shape")
     if name != target:
         raise click.ClickException("--entry-stdin: server entry name does not match TARGET")
+    if cwd and not (os.path.isabs(cwd) and os.path.isdir(cwd)):
+        raise click.ClickException("--entry-stdin: server entry cwd is not an absolute path to an existing folder")
     return MCPServerEntry(name=name, command=command, args=args, env=env, cwd=cwd)
 
 
@@ -2017,10 +2022,12 @@ def _scan_one_resolved(
 
     from defenseclaw.commands import _scan_ui, hint
 
+    stdio_cwd = ""
     if entry is None:
         resolved, entry = _resolve_scan_target(app, target, connector)
     else:
         resolved = target
+        stdio_cwd = entry.cwd
     if entry is not None and (
         entry.bundled
         or connector_paths.is_bundled_mcp_server(entry, connector=connector)
@@ -2074,6 +2081,7 @@ def _scan_one_resolved(
         audit_verdict=lambda r: _mcp_scan_audit_verdict(
             app, pe, r, name=entry.name if entry else target, connector=connector,
         ),
+        stdio_cwd=stdio_cwd,
     )
     if result is None:
         return "error"

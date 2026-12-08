@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch
@@ -384,6 +385,12 @@ class TestEntryStdin(_MCPScanUXBase):
             "no command": (self._entry(command=""), "unexpected shape"),
             "env not strings": (self._entry(env={"API_TOKEN": 1}), "unexpected shape"),
             "oversize": (self._entry(args=["x" * (_ENTRY_STDIN_MAX_BYTES + 1)]), "too large"),
+            "relative cwd": (self._entry(cwd="relative/folder"), "cwd is not an absolute path to an existing folder"),
+            "missing cwd": (
+                self._entry(cwd=os.path.join(tempfile.gettempdir(), "defenseclaw-no-such-folder-0f3a")),
+                "cwd is not an absolute path to an existing folder",
+            ),
+            "cwd not a string": (self._entry(cwd=["/tmp"]), "unexpected shape"),
         }
         for label, (stdin, message) in cases.items():
             with self.subTest(label):
@@ -392,6 +399,35 @@ class TestEntryStdin(_MCPScanUXBase):
                 self.assertIn(message, result.output)
                 self.assertNotIn("entry-secret-value", result.output)
         mock_scan.assert_not_called()
+
+    def test_the_server_starts_in_the_entry_folder(self) -> None:
+        folders: list[str] = []
+
+        def scan(wrapper, target, **_):
+            folders.append(wrapper.stdio_cwd)
+            return self._clean_result(target)
+
+        with tempfile.TemporaryDirectory() as folder, \
+                patch("defenseclaw.scanner.mcp.MCPScannerWrapper.scan", autospec=True, side_effect=scan):
+            for cwd in (folder, ""):
+                result = self.invoke_stdin(["scan", "--json", "--entry-stdin", self.NAME], self._entry(cwd=cwd))
+                self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(folders, [folder, ""])
+
+    def test_a_looked_up_server_keeps_the_inherited_folder(self) -> None:
+        folders: list[str] = []
+
+        def scan(wrapper, target, **_):
+            folders.append(wrapper.stdio_cwd)
+            return self._clean_result(target)
+
+        with tempfile.TemporaryDirectory() as folder, \
+                patch("defenseclaw.scanner.mcp.MCPScannerWrapper.scan", autospec=True, side_effect=scan), \
+                patch("defenseclaw.commands.cmd_mcp._resolve_scan_target",
+                      return_value=("local", MCPServerEntry(name="local", command="npx", cwd=folder))):
+            result = self.invoke(["scan", "--json", "--connector", "openclaw", "local"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(folders, [""])
 
     def test_needs_exactly_one_server_name(self) -> None:
         for args in (["scan", "--entry-stdin"], ["scan", "--entry-stdin", "--all"],

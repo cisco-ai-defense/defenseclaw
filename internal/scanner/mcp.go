@@ -345,8 +345,14 @@ func (s *MCPScanner) buildArgs(target string) []string {
 	}
 
 	if s.entryOnStdin() {
-		if s.Connector != "" {
-			args = append(args, "--connector", s.Connector)
+		// The watcher sets Connector only for project servers; a user
+		// plugin server's connector is its entry's.
+		connector := s.Connector
+		if connector == "" {
+			connector = s.ServerEntry.Connector
+		}
+		if connector != "" {
+			args = append(args, "--connector", connector)
 		}
 		args = append(args, "--entry-stdin")
 	} else if s.Project != "" && s.Connector != "" {

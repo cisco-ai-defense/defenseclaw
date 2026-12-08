@@ -1855,20 +1855,23 @@ func annotateCodexMCPEntries(entries []MCPServerEntry, source, scope string, tru
 // settings.json, Devin's mcp_config.json in that user's roaming AppData
 // (GAP-1237) and Kiro's ~/.kiro/settings/mcp.json (GAP-1233). Unreadable
 // files are skipped; each entry carries the connector. Other connectors list
-// none.
-func ReadUserMCPServersForHome(connectorName, home string) []MCPServerEntry {
+// none. The error is a Codex plugin that could not be read: the entries are
+// then only part of the user's servers.
+func ReadUserMCPServersForHome(connectorName, home string) ([]MCPServerEntry, error) {
 	home = strings.TrimSpace(home)
 	if home == "" {
-		return nil
+		return nil, nil
 	}
 	var entries []MCPServerEntry
+	var partial error
 	switch normalizeConnectorKey(connectorName) {
 	case "codex":
 		if e, err := ReadMCPFromCodexUserConfigTOML(filepath.Join(home, ".codex", "config.toml")); err == nil {
 			entries = append(entries, e...)
 		}
-		plugins, _ := ReadCodexPluginMCPServersUnderHome(home)
+		plugins, err := ReadCodexPluginMCPServersUnderHome(home)
 		entries = append(entries, plugins...)
+		partial = err
 	case "claudecode":
 		if _, user, err := readMCPFromClaudeState(filepath.Join(home, ".claude.json"), ""); err == nil {
 			entries = append(entries, user...)
@@ -1885,13 +1888,13 @@ func ReadUserMCPServersForHome(connectorName, home string) []MCPServerEntry {
 	case "kiro":
 		entries = readMCPServersKiroAt(home, "")
 	default:
-		return nil
+		return nil, nil
 	}
 	entries = dedupMCPEntries(entries)
 	for index := range entries {
 		entries[index].Connector = normalizeConnectorKey(connectorName)
 	}
-	return entries
+	return entries, partial
 }
 
 // ReadMCPFromCodexUserConfigTOML reads a path that the caller has already
@@ -1949,6 +1952,12 @@ func readMCPConfigFile(path string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return readMCPConfigHandle(f, path, limit)
+}
+
+// readMCPConfigHandle reads the MCP config file open as f, named path in its
+// errors: a regular file of at most limit bytes.
+func readMCPConfigHandle(f *os.File, path string, limit int64) ([]byte, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return nil, err

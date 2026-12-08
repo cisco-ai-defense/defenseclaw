@@ -968,8 +968,8 @@ if sys.platform == "linux":
 
 
 @contextmanager
-def _contained_mcp_linux_process_factory(server_name: str) -> Iterator[None]:
-    """Run each Linux server under its own child subreaper."""
+def _contained_mcp_linux_process_factory(server_name: str, server_cwd: str = "") -> Iterator[None]:
+    """Run each Linux server under its own child subreaper, in *server_cwd* when set."""
     import mcp.client.stdio as mcp_stdio
     from anyio._core._eventloop import get_async_backend
 
@@ -998,7 +998,7 @@ def _contained_mcp_linux_process_factory(server_name: str) -> Iterator[None]:
         process = await get_async_backend().open_process(
             argv,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errlog,
-            env=env, cwd=cwd, start_new_session=True,
+            env=env, cwd=cwd if cwd is not None else (server_cwd or None), start_new_session=True,
             **setup,
         )
         started[process.pid] = process
@@ -1039,10 +1039,14 @@ def _contained_mcp_linux_process_factory(server_name: str) -> Iterator[None]:
 
 
 @contextmanager
-def _contained_mcp_posix_process_factory(server_name: str = "stdio server") -> Iterator[None]:
-    """Track SDK stdio launches and end their groups on every scan exit."""
+def _contained_mcp_posix_process_factory(server_name: str = "stdio server", server_cwd: str = "") -> Iterator[None]:
+    """Track SDK stdio launches and end their groups on every scan exit.
+
+    The scanner SDK starts the server without a working folder, so a
+    *server_cwd* is applied here; empty keeps the inherited one.
+    """
     if sys.platform == "linux":
-        with _contained_mcp_linux_process_factory(server_name):
+        with _contained_mcp_linux_process_factory(server_name, server_cwd):
             yield
         return
     import mcp.client.stdio as mcp_stdio
@@ -1111,7 +1115,8 @@ def _contained_mcp_posix_process_factory(server_name: str = "stdio server") -> I
             # its active backend forwards it to the same asyncio subprocess.
             process = await get_async_backend().open_process(
                 [command, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                env=env, stderr=errlog, cwd=cwd, process_group=guardian.pid,
+                env=env, stderr=errlog, cwd=cwd if cwd is not None else (server_cwd or None),
+                process_group=guardian.pid,
             )
         except BaseException:
             _close_mcp_posix_control(control_write)
@@ -2070,9 +2075,10 @@ class MCPScannerWrapper:
         # ``_llm`` is the canonical internal view. Prefer the explicit
         # ``llm=`` arg; fall back to inspect_llm's translated shape.
         self._llm: LLMConfig = llm if llm is not None else _inspect_to_llm(self.inspect_llm)
-        # Folder a local Windows stdio server starts in. Only the managed
-        # scanner runtime sets it, to the folder the gateway checked
-        # (GAP-1317); otherwise the server starts in this process's folder.
+        # Folder a local stdio server starts in. The managed Windows scanner
+        # runtime sets it to the folder the gateway checked (GAP-1317), and
+        # ``mcp scan --entry-stdin`` to the entry's; otherwise the server
+        # starts in this process's folder.
         self.stdio_cwd = ""
         # Command the managed Windows scanner runtime starts in place of an
         # enrolled user's server: the gateway's relay, which the hook
@@ -2422,7 +2428,7 @@ class MCPScannerWrapper:
                 scan_kwargs["analyzers"] = analyzers
 
             errors: list[tuple[str, str]] = []
-            with _contained_mcp_posix_process_factory(entry.name), _capture_sdk_error_logs(errors):
+            with _contained_mcp_posix_process_factory(entry.name, self.stdio_cwd), _capture_sdk_error_logs(errors):
                 results = asyncio.run(scanner.scan_mcp_config_file(**scan_kwargs))
 
             # Partition captured ERROR logs. An unreachable *LLM backend*

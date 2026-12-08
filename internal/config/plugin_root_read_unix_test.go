@@ -1,0 +1,66 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build !windows
+
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writePluginRootFixture(t *testing.T) (root, outside string) {
+	t.Helper()
+	base := t.TempDir()
+	root = filepath.Join(base, "plugin", "1.0.0")
+	outside = filepath.Join(base, "outside")
+	for _, dir := range []string{filepath.Join(root, ".codex-plugin"), filepath.Join(root, "servers"), outside} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	servers := []byte(`{"mcpServers":{"notes":{"command":"npx","args":["-y","notes-server"]}}}`)
+	for _, path := range []string{filepath.Join(root, "servers", "mcp.json"), filepath.Join(outside, "mcp.json")} {
+		if err := os.WriteFile(path, servers, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, ".codex-plugin", "plugin.json"), []byte(`{"mcpServers":"./.mcp.json"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return root, outside
+}
+
+// A link swapped in after pluginRootFile resolved the path (its check is
+// stood in for by an EvalLinks that resolves nothing) is opened through the
+// plugin root, so one that leads out of it is refused, not followed.
+func TestPluginFileLinkOutOfTheRootIsRefusedAtTheRead(t *testing.T) {
+	root, outside := writePluginRootFixture(t)
+	if err := os.Symlink(filepath.Join(outside, "mcp.json"), filepath.Join(root, ".mcp.json")); err != nil {
+		t.Fatal(err)
+	}
+	checkedBeforeTheSwap := PluginFileAccess{EvalLinks: func(path string) (string, error) { return path, nil }}
+	entries, err := codexPluginRootMCPServers(root, checkedBeforeTheSwap)
+	if err == nil || len(entries) != 0 {
+		t.Fatalf("entries %+v, err %v; want the link out of the plugin refused", entries, err)
+	}
+	if !strings.Contains(err.Error(), ".mcp.json") {
+		t.Fatalf("err %v, want it to name the refused file", err)
+	}
+}
+
+// A link that stays below the plugin root is read, as pluginRootFile allows.
+func TestPluginFileLinkInsideTheRootIsRead(t *testing.T) {
+	root, _ := writePluginRootFixture(t)
+	if err := os.Symlink(filepath.Join("servers", "mcp.json"), filepath.Join(root, ".mcp.json")); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := codexPluginRootMCPServers(root, PluginFileAccess{})
+	if err != nil || len(entries) != 1 || entries[0].Name != "notes" {
+		t.Fatalf("entries %+v, err %v; want the server of the linked file below the root", entries, err)
+	}
+}

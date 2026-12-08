@@ -245,8 +245,9 @@ they sign in, and are scanned again within about 30 seconds.
 
 A definition refused for its own launcher stays blocked until the definition, the
 scanner or the admission settings change, or an allow rule admits it. Any other
-failed scan is retried after 2 minutes, doubling to 30. An administrator unblock
-stays until the definition changes.
+failed scan is retried after 2 minutes, doubling to 30. A server turned off after a
+failed scan and turned on again unchanged is scanned again at the next check, about
+30 seconds later. An administrator unblock stays until the definition changes.
 
 ### Codex project servers
 
@@ -264,6 +265,21 @@ Otherwise it runs as before. The hook sends a digest of the whole definition
 (URL, command, every argument and the environment), so a definition that differs
 from the scanned one is never taken for it. MCP servers of other connectors in a
 profile are not published and get no install scan.
+
+### Codex plugin servers on macOS and Linux
+
+On macOS and Linux the gateway reads an enrolled user's Codex `config.toml` and the
+plugins it enables itself:
+
+- A plugin file is opened through the plugin folder. A link that stays inside the
+  plugin is followed; one that leads out of it is refused, and the plugin counts
+  as unreadable.
+- A plugin that cannot be read is handled as on Windows: the servers read so far,
+  including the `config.toml` servers, are still admitted, no tool call is refused
+  for it, and the user's Codex inventory is marked incomplete.
+- A plugin's stdio server is scanned as a server of the plugin's connector. It
+  starts in the folder its definition names (`cwd`) when that folder is inside the
+  user's home or project; otherwise it starts in the scanner's folder.
 
 ## Release a blocked or quarantined skill
 

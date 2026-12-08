@@ -778,18 +778,12 @@ func perConnectorMCPEntriesForOSWithHomeGuardStatus(cfg *config.Config, reg *con
 			if _, ok := available[connectorName]; !ok {
 				continue
 			}
-			spoolDir := enrolledMCPSpoolDir(cfg, connectorName)
-			// The enumerator writes the note before a partial record and
-			// removes it only after a full one replaces it: the note is
-			// checked on both sides of the record read, so a rewrite in
-			// between cannot pass a partial record off as whole.
-			incompleteBefore := enrolledSpoolMCPIncomplete(spoolDir, sid)
-			servers, unreadable := enrolledSpoolMCPServers(spoolDir, connectorName, sid)
+			servers, unreadable, whole := enrolledSpoolMCPServersWhole(enrolledMCPSpoolDir(cfg, connectorName), connectorName, sid)
 			if unreadable != nil {
 				status.markIncomplete(connectorName)
 				continue
 			}
-			if incompleteBefore || enrolledSpoolMCPIncomplete(spoolDir, sid) {
+			if !whole {
 				status.markIncomplete(connectorName)
 			}
 			owner := llmEventUser{ID: sid, IDKind: useridentity.KindWindowsSID, Name: sanitizeLLMEventUser(target.User)}

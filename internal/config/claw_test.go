@@ -346,8 +346,8 @@ func TestReadMCPServersKiroKeepsUserAndWorkspaceScopes(t *testing.T) {
 	if !project || !user || !global {
 		t.Fatalf("Kiro scope provenance = %+v", entries)
 	}
-	if managed := ReadUserMCPServersForHome("kiro", home); len(managed) != 2 || managed[0].Connector != "kiro" {
-		t.Fatalf("managed Kiro user entries = %+v", managed)
+	if managed, err := ReadUserMCPServersForHome("kiro", home); err != nil || len(managed) != 2 || managed[0].Connector != "kiro" {
+		t.Fatalf("managed Kiro user entries = %+v, %v", managed, err)
 	}
 	cfg.Claw.WorkspaceDir = home
 	if entries, err := cfg.ReadMCPServersForConnector("kiro"); err != nil || len(entries) != 2 {

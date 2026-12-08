@@ -126,7 +126,7 @@ func ReadClaudePluginMCPServersUnderWith(claudeDir string, files PluginFileAcces
 		}
 		return nil, err
 	}
-	data, err := files.readFile(claudeDir, registryPath, claudePluginRegistryMaxBytes)
+	data, err := files.readConfigFile(claudeDir, registryPath, claudePluginRegistryMaxBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +141,7 @@ func ReadClaudePluginMCPServersUnderWith(claudeDir string, files PluginFileAcces
 		EnabledPlugins map[string]bool `json:"enabledPlugins"`
 	}
 	settingsPath := filepath.Join(claudeDir, "settings.json")
-	if settingsData, err := files.readFile(claudeDir, settingsPath, maxMCPConfigFileBytes); err == nil {
+	if settingsData, err := files.readConfigFile(claudeDir, settingsPath, maxMCPConfigFileBytes); err == nil {
 		if err := json.Unmarshal(settingsData, &settings); err != nil {
 			errs = append(errs, err)
 		}

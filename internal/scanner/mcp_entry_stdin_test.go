@@ -73,6 +73,28 @@ func TestMCPScannerCLISendsPluginEntryOnStdin(t *testing.T) {
 	}
 }
 
+// The watcher names the scanner's connector only for a project server; a
+// user-scoped plugin server is scanned under its entry's connector, not the
+// CLI's default one.
+func TestMCPScannerCLINamesAUserPluginServersConnector(t *testing.T) {
+	name := "plugin:tools@market:server"
+	s := &MCPScanner{
+		Config: config.MCPScannerConfig{Binary: "scanner-fixture"},
+		ServerEntry: &config.MCPServerEntry{
+			Name:        name,
+			Command:     "npx",
+			Args:        []string{"-y", "@example/server"},
+			Connector:   "codex",
+			SourceScope: "plugin",
+		},
+	}
+	args, _ := captureMCPScannerChild(t, s, name)
+	want := []string{"mcp", "scan", "--json", "--connector", "codex", "--entry-stdin", "--", name}
+	if !slices.Equal(args, want) {
+		t.Fatalf("args = %q, want %q", args, want)
+	}
+}
+
 func TestMCPScannerCLIKeepsNameLookupForOtherServers(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
