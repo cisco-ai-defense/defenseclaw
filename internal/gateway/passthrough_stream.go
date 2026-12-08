@@ -695,8 +695,10 @@ func (s *passthroughStream) run() {
 	// seen yet, so they go out only once it ends and is read (the tool-call
 	// rules decide first), or never, when the request or the upstream ends.
 	// Only called with nothing queued.
+	partialAge := s.p.streamHoldPartialAge()
+	keepAfter := s.p.streamKeepAliveInterval()
 	truncateStalled := func() bool {
-		if !checkHeld(true) || !boundHit(bounded.Time, fmt.Sprintf("a reply stream line or frame unfinished, no new byte for %s", streamHoldMaxPartialAge)) {
+		if !checkHeld(true) || !boundHit(bounded.Time, fmt.Sprintf("a reply stream line or frame unfinished, no new byte for %s", partialAge)) {
 			return false
 		}
 		stallReported = true
@@ -945,7 +947,7 @@ read:
 		case secretKey:
 			// An open private-key block waits for more text at most
 			// streamHoldMaxPartialAge (GAP-0429).
-			deadline = textAt.Add(streamHoldMaxPartialAge)
+			deadline = textAt.Add(partialAge)
 		case secretOpen && relN > 0 && (initialFlushed || accumulated.Len() >= streamBufferSize || s.bedrock == nil):
 			// Held behind a token or a digit run, which has no clock: the
 			// next text or the end of the stream decides it (GAP-1265).
@@ -953,7 +955,7 @@ read:
 			// keep-alive (every framing but Bedrock has one before its
 			// first event), or the held events with the run masked once
 			// rel would have sent them (GAP-1307).
-			deadline, keepDue = laterTime(textAt, keepAt).Add(streamKeepAliveAfter), true
+			deadline, keepDue = laterTime(textAt, keepAt).Add(keepAfter), true
 		case !initialFlushed:
 			if earlyInitial && relN > 0 && !callHold && accumulated.Len() > 0 && !secretOpen {
 				deadline = lastRead.Add(streamHoldMaxAge)
@@ -961,7 +963,7 @@ read:
 		case relN > 0 && !secretOpen:
 			deadline = queueAt[0].Add(streamHoldMaxAge)
 		case len(queue) == 0 && unread() > 0 && !stallReported:
-			deadline = lastRead.Add(streamHoldMaxPartialAge)
+			deadline = lastRead.Add(partialAge)
 		}
 		var rd streamRead
 		select {
@@ -984,7 +986,7 @@ read:
 					o := accumulated.OpenSecret()
 					secretOpen, secretKey = o.open, o.pem
 					if o.pem && !secretBound(bounded.Time,
-						fmt.Sprintf("a private-key block in a reply stream unfinished, no new text for %s", streamHoldMaxPartialAge)) {
+						fmt.Sprintf("a private-key block in a reply stream unfinished, no new text for %s", partialAge)) {
 						stopped = true
 						break read
 					}

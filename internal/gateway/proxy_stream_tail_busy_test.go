@@ -40,7 +40,7 @@ func TestStreamTailBusyProxyIsNotAQuietUpstream(t *testing.T) {
 				_, _ = io.WriteString(w, part)
 				fl.Flush()
 				select {
-				case <-time.After(300 * time.Millisecond):
+				case <-time.After(30 * time.Millisecond):
 				case <-r.Context().Done():
 					return
 				}
@@ -48,13 +48,15 @@ func TestStreamTailBusyProxyIsNotAQuietUpstream(t *testing.T) {
 		}))
 		t.Cleanup(up.Close)
 		insp := &streamTailInspector{mockInspector: newMockInspector(), final: true, mid: true}
+		partialAge := 150 * time.Millisecond
 		proxy := streamTailProxy(t, f.provider, insp, "action")
+		proxy.streamHoldPartialAgeForTest = partialAge
 		var once sync.Once
 		// The handler is busy right after the read that leaves half an
 		// event in progress; the upstream sends the rest meanwhile.
 		proxy.streamReadForTest = func(total int) {
 			if total > len(pre) {
-				once.Do(func() { time.Sleep(streamHoldMaxPartialAge + 500*time.Millisecond) })
+				once.Do(func() { time.Sleep(partialAge + 150*time.Millisecond) })
 			}
 		}
 		runs[i] = run{proxy: proxy, up: up}

@@ -151,7 +151,8 @@ func TestGAP0429OpenSecretIdleBound(t *testing.T) {
 			break
 		}
 	}
-	pause := streamHoldMaxPartialAge + 700*time.Millisecond
+	partialAge := 60 * time.Millisecond
+	pause := partialAge + 120*time.Millisecond
 	for _, tier := range []struct {
 		pack   string
 		blocks bool
@@ -160,7 +161,10 @@ func TestGAP0429OpenSecretIdleBound(t *testing.T) {
 			rec := httptest.NewRecorder()
 			w := &gap0429Watch{GuardrailInspector: retestInspector(), secret: key.text, rec: rec}
 			prov := &gap0429PausingProvider{chunks: gap0429Chunks(pieces), at: at, pause: pause}
-			log := captureStderr(t, func() { gap0429LLMProvider(t, rec, prov, w, tier.pack) })
+			proxy := gap0429Proxy(t, prov, w)
+			proxy.streamHoldPartialAgeForTest = partialAge
+			proxy.streamKeepAliveAfterForTest = partialAge
+			log := captureStderr(t, func() { gap0429LLMProxy(t, rec, proxy, tier.pack) })
 			gap0429CheckIdle(t, log, streamedContent(rec.Body.String()), text, key, tier.blocks)
 		})
 		t.Run("passthrough/anthropic/"+tier.pack, func(t *testing.T) {
@@ -190,8 +194,14 @@ func TestGAP0429OpenSecretIdleBound(t *testing.T) {
 			defer up.Close()
 			defer close(stall)
 			rec := httptest.NewRecorder()
+			orig := providerDomains
+			providerDomains = append([]providerDomainEntry{{domain: "127.0.0.1", name: f.provider}}, orig...)
+			defer func() { providerDomains = orig }()
+			proxy := gap0429Proxy(t, &mockProvider{}, retestInspector())
+			proxy.streamHoldPartialAgeForTest = partialAge
+			proxy.streamKeepAliveAfterForTest = partialAge
 			log := captureStderr(t, func() {
-				gap0429Passthrough(t, f, rec, retestInspector(), streamTailWithTier(streamTailRequest(t, f, "", up.URL), tier.pack, false))
+				proxy.handlePassthrough(rec, streamTailWithTier(streamTailRequest(t, f, "", up.URL), tier.pack, false))
 			})
 			gap0429CheckIdle(t, log, streamTailReceivedText(f, rec.Body.String()), text, key, tier.blocks)
 		})
