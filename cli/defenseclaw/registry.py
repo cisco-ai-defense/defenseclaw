@@ -92,6 +92,7 @@ def _stream_download(
     url: str,
     dest_path: str,
     *,
+    max_bytes: int = MAX_DOWNLOAD_BYTES,
     allow_private: bool = False,
     resolver: Resolver | None = None,
 ) -> None:
@@ -167,9 +168,9 @@ def _stream_download(
             with open(dest_path, "wb") as f:
                 for chunk in resp.iter_content(chunk_size=65536):
                     total += len(chunk)
-                    if total > MAX_DOWNLOAD_BYTES:
+                    if total > max_bytes:
                         raise RegistryError(
-                            f"download exceeds {MAX_DOWNLOAD_BYTES // (1024 * 1024)} MB limit"
+                            f"download exceeds {max_bytes / (1024 * 1024):g} MB limit"
                         )
                     f.write(chunk)
         finally:

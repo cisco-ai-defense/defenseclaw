@@ -87,6 +87,9 @@ var releaseKeyFloors = []struct{ path, version string }{
 	{"enterprise.sandbox", "1.0.12"},
 	{"observability.pricing.models.long_context", "1.0.12"},
 	{"sandbox", "1.0.12"},
+	// 1.0.13
+	{"guardrail.detection_strategy_tool_result", "1.0.13"},
+	{"guardrail.semantic_tool_result_threshold", "1.0.13"},
 }
 
 // releaseValueFloors are values added to an existing key's closed list

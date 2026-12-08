@@ -133,7 +133,7 @@ func scanWithTimeout(ctx context.Context, text, toolName string, timeout time.Du
 // scanToolResultWithTimeout is scanWithTimeout for a tool's output: the
 // tool-result checks of the generic route (toolResponseEndpointFindings)
 // under the same deadline.
-func scanToolResultWithTimeout(ctx context.Context, text, toolName string, timeout time.Duration) ([]RuleFinding, error) {
+func scanToolResultWithTimeout(ctx context.Context, text, toolName string, timeout time.Duration, skipInjectionRules bool) ([]RuleFinding, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -143,7 +143,7 @@ func scanToolResultWithTimeout(ctx context.Context, text, toolName string, timeo
 		if hold != nil {
 			hold(ctx)
 		}
-		ch <- toolResponseEndpointFindings(snapshotRulePackGenerationFor(ctx, profileRequestConnector(ctx)), text, toolName, !ManagedEnterpriseActive())
+		ch <- toolResponseEndpointFindings(snapshotRulePackGenerationFor(ctx, profileRequestConnector(ctx)), text, toolName, !ManagedEnterpriseActive(), skipInjectionRules)
 	}()
 	select {
 	case findings := <-ch:
@@ -444,7 +444,8 @@ func (a *APIServer) handleInspectToolResponse(w http.ResponseWriter, r *http.Req
 	t0 := time.Now()
 
 	var verdict *ToolInspectVerdict
-	if managedAIDOnly {
+	switch {
+	case managedAIDOnly:
 		aidContent := outputStr
 		if strings.TrimSpace(outputStr) != "" {
 			aidContent = fmt.Sprintf("Tool call: %s\n%s", req.Tool, outputStr)
@@ -452,8 +453,19 @@ func (a *APIServer) handleInspectToolResponse(w http.ResponseWriter, r *http.Req
 		verdict = a.inspectManagedAIDOnly(
 			deferManagedAIDFailOpenAccounting(r.Context()), "message", aidContent,
 		)
-	} else {
-		ruleFindings, err := scanToolResultWithTimeout(r.Context(), outputStr, req.Tool+"-response", a.inspectScanBudget())
+	default:
+		cfg := a.decisionConfig(r.Context())
+		strategy := semanticToolResponseStrategy(cfg)
+		inspectCtx := r.Context()
+		if strategy != "" {
+			// The optional worker and the configured judge share the hook's
+			// five-second HTTP limit. Keep the request context for cascade,
+			// audit and response work after this inspection budget expires.
+			var cancel context.CancelFunc
+			inspectCtx, cancel = context.WithDeadline(inspectCtx, t0.Add(semanticToolResultRequestBudget))
+			defer cancel()
+		}
+		ruleFindings, err := scanToolResultWithTimeout(inspectCtx, outputStr, req.Tool+"-response", a.inspectScanBudget(), strategy == "semantic_only" && !contentCut && !req.BoundedPrefixReview)
 		if err != nil {
 			elapsed := time.Since(t0)
 			fmt.Fprintf(os.Stderr, "[inspect] post-tool scan timeout after %s\n", elapsed)
@@ -461,7 +473,23 @@ func (a *APIServer) handleInspectToolResponse(w http.ResponseWriter, r *http.Req
 			a.writeJSON(w, http.StatusGatewayTimeout, map[string]string{"error": "scan timeout"})
 			return
 		}
-		verdict = a.buildVerdict(r.Context(), ruleFindings, "tool_response", false)
+		if strategy != "" {
+			verdict, err = a.semanticToolResponseVerdict(inspectCtx, cfg, outputStr, req.Tool+"-response", ruleFindings, contentCut || req.BoundedPrefixReview)
+			if err != nil {
+				elapsed := time.Since(t0)
+				fmt.Fprintf(os.Stderr, "[inspect] post-tool fallback scan timeout after %s\n", elapsed)
+				a.auditInspectScanTimeout(r, "/api/v1/inspect/tool-response", audit.ActionInspectToolResponseTimeout, req.Tool, elapsed)
+				a.writeJSON(w, http.StatusGatewayTimeout, map[string]string{"error": "scan timeout"})
+				return
+			}
+			// A missing worker restores every configured inspection lane. Keep
+			// the incomplete floor while the ordinary judge evaluates the text.
+			if !verdict.uninspectedRaised && !contentCut && !req.BoundedPrefixReview {
+				break
+			}
+		} else {
+			verdict = a.buildVerdict(r.Context(), ruleFindings, "tool_response", false)
+		}
 
 		// Judge lane (J3-3c/J3-3d): forward the tool output to the LLM judge
 		// for connectors opted into the completion direction via
@@ -474,13 +502,13 @@ func (a *APIServer) handleInspectToolResponse(w http.ResponseWriter, r *http.Req
 		// shipped default (regex_only) ⇒ no judge call.
 		// ToolResponseInspectRequest carries no connector field, so the gate
 		// resolves the process connector via connectorName().
-		judgeCtx := r.Context()
+		judgeCtx := inspectCtx
 		if judgeLaneOn(a.decisionConfig(judgeCtx), a.connectorName(), config.CascadeLaneJudgeToolResultContext) {
 			judgeCtx = withToolResultRemoteParty(withToolResultCall(judgeCtx, req.Tool, nil), a.connectorName())
 		} else {
 			judgeCtx = withoutToolResultCall(judgeCtx)
 		}
-		if cfg := a.decisionConfig(judgeCtx); cfg != nil && cfg.SecureClientIntegration() {
+		if cfg := a.decisionConfig(judgeCtx); cfg != nil && cfg.SecureClientIntegration() && strategy == "" {
 			judgeCtx = context.WithoutCancel(judgeCtx)
 		}
 		if jv := capToolResultJudgeVerdict(a.decisionConfig(judgeCtx), a.connectorName(), a.runHookJudge(judgeCtx, "completion", directionToolResult,

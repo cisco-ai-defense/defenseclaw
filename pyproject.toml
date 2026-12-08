@@ -132,6 +132,9 @@ dependencies = [
 # ``uv sync --extra vertex``. Bedrock is bundled by
 # default — see the ``boto3`` entry under ``[project].dependencies``.
 vertex = ["google-cloud-aiplatform>=1.60", "google-auth>=2.30"]
+# The optional local Wolf worker imports these directly. Declare them here
+# instead of relying on scanner or LiteLLM transitive dependencies.
+semantic = ["numpy>=2.4,<3", "onnxruntime>=1.27,<2", "tokenizers>=0.23,<0.24"]
 
 [dependency-groups]
 dev = [

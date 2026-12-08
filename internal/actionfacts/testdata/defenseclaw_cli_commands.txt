@@ -216,6 +216,7 @@ second
 secret
 secret-flow
 selftest
+semantic
 send
 serve
 session-facts

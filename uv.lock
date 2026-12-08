@@ -1092,6 +1092,12 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+semantic = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "onnxruntime" },
+    { name = "tokenizers" },
+]
 vertex = [
     { name = "google-auth" },
     { name = "google-cloud-aiplatform" },
@@ -1134,6 +1140,8 @@ requires-dist = [
     { name = "mcp", specifier = ">=2.2.0,<3" },
     { name = "msgpack", specifier = ">=1.2.1,<2" },
     { name = "multidict", specifier = ">=6.9.1,<7" },
+    { name = "numpy", marker = "extra == 'semantic'", specifier = ">=2.4,<3" },
+    { name = "onnxruntime", marker = "extra == 'semantic'", specifier = ">=1.27,<2" },
     { name = "opentelemetry-api", specifier = ">=1.45.2" },
     { name = "opentelemetry-proto", specifier = ">=1.28.0,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1.45.2" },
@@ -1148,10 +1156,11 @@ requires-dist = [
     { name = "starlette", specifier = ">=1.3.1,<1.4" },
     { name = "tenacity", specifier = ">=9.1.4,<10" },
     { name = "textual", specifier = ">=8.2.8,<9" },
+    { name = "tokenizers", marker = "extra == 'semantic'", specifier = ">=0.23,<0.24" },
     { name = "urllib3", specifier = ">=2.8.0" },
     { name = "yara-python", marker = "python_full_version >= '3.11'", specifier = ">=4.5.4" },
 ]
-provides-extras = ["vertex"]
+provides-extras = ["vertex", "semantic"]
 
 [package.metadata.requires-dev]
 dev = [
