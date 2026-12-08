@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/windows"
 
@@ -56,7 +57,7 @@ func (o *OSResolver) Resolve(p string, flavor effects.Flavor) Resolution {
 	if !filepath.IsAbs(winP) {
 		return Resolution{Link: effects.LinkUnresolved, Exists: Unknown, IsDir: Unknown, IsSymlink: Unknown}
 	}
-	if checkShareGate(winP) {
+	if checkShareGate(winP) || gateWindowsLinksUnanswered(winP) {
 		return Resolution{Link: effects.LinkUnresolved, Exists: Unknown, IsDir: Unknown, IsSymlink: Unknown, Unanswered: true}
 	}
 
@@ -141,7 +142,7 @@ func resolveWindowsPath(winP string, linksUsed *int) (resolved string, exists Tr
 		return walkWindowsDotDot(winP, linksUsed)
 	}
 
-	if checkShareGate(winP) {
+	if checkShareGate(winP) || gateWindowsLinksUnanswered(winP) {
 		return "", Unknown, false, true, false
 	}
 	final, err := winpath.EvalLinks(winP)
@@ -424,4 +425,83 @@ func gatedStat(name string) (os.FileInfo, bool, error) {
 	workcount.Add(workcount.WordLookup)
 	info, err := os.Stat(name)
 	return info, false, err
+}
+
+// gateWindowsLinksUnanswered walks winP component by component using
+// non-following lstat and readlink calls so any local symlink or junction whose
+// destination reaches a remote or unanswered network share is refused before
+// observeWindowsReparse or winpath.EvalLinks opens the path (GAP-1074).
+func gateWindowsLinksUnanswered(winP string) bool {
+	cur := filepath.Clean(winP)
+	for hops := 0; ; {
+		if checkShareGate(cur) {
+			return true
+		}
+		vol := filepath.VolumeName(cur)
+		if vol == "" {
+			return false
+		}
+		rest := strings.TrimPrefix(strings.TrimPrefix(cur, vol), `\`)
+		if rest == "" {
+			return false
+		}
+		segs := strings.Split(rest, `\`)
+		prefix := vol + `\`
+		restarted := false
+		for i, seg := range segs {
+			if seg == "" || seg == "." {
+				continue
+			}
+			cand := filepath.Join(prefix, seg)
+			if checkShareGate(cand) {
+				return true
+			}
+			info, unanswered, err := gatedLstat(cand)
+			if unanswered {
+				return true
+			}
+			if err != nil {
+				return false
+			}
+			isReparse := info.Mode()&os.ModeSymlink != 0
+			if !isReparse {
+				if sys, ok := info.Sys().(*syscall.Win32FileAttributeData); ok && sys != nil {
+					isReparse = sys.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0
+				}
+			}
+			if isReparse {
+				if hops >= maxLinkDepth {
+					return true
+				}
+				hops++
+				target, readUnanswered, rerr := gatedReadlink(cand)
+				if readUnanswered {
+					return true
+				}
+				if rerr != nil {
+					prefix = cand
+					continue
+				}
+				target = strings.ReplaceAll(target, "/", `\`)
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(filepath.Dir(cand), target)
+				}
+				if checkShareGate(target) {
+					return true
+				}
+				rem := segs[i+1:]
+				if len(rem) > 0 {
+					cur = filepath.Clean(filepath.Join(append([]string{target}, rem...)...))
+				} else {
+					cur = filepath.Clean(target)
+				}
+				restarted = true
+				break
+			}
+			prefix = cand
+		}
+		if !restarted {
+			return false
+		}
+	}
 }

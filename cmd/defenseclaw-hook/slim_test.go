@@ -236,10 +236,10 @@ func TestOpenClawPluginConfigCheckLinkedWhereSetupRuns(t *testing.T) {
 func TestEveryConfigProgramLinksTheFullConfig(t *testing.T) {
 	gotool := goToolOrSkip(t)
 	const (
-		module     = "github.com/defenseclaw/defenseclaw"
-		cfg        = module + "/internal/config"
-		check      = module + "/internal/config/fullconfig"
-		registries = module + "/internal/observability"
+		module       = "github.com/defenseclaw/defenseclaw"
+		cfg          = module + "/internal/config"
+		check        = module + "/internal/config/fullconfig"
+		registries   = module + "/internal/observability"
 		hook         = module + "/cmd/defenseclaw-hook"
 		sensorHelper = module + "/cmd/defenseclaw-sensor-helper"
 	)
@@ -284,16 +284,17 @@ func TestEveryConfigProgramLinksTheFullConfig(t *testing.T) {
 func TestEveryIDEInventoryProgramLinksTheSQLiteDriver(t *testing.T) {
 	gotool := goToolOrSkip(t)
 	const (
-		module    = "github.com/defenseclaw/defenseclaw"
-		inventory = module + "/internal/inventory/ideplugins"
-		driver    = "modernc.org/sqlite"
-		hook      = module + "/cmd/defenseclaw-hook"
+		module       = "github.com/defenseclaw/defenseclaw"
+		inventory    = module + "/internal/inventory/ideplugins"
+		driver       = "modernc.org/sqlite"
+		hook         = module + "/cmd/defenseclaw-hook"
+		sensorHelper = module + "/cmd/defenseclaw-sensor-helper"
 	)
 	files := moduleGoFiles(t)
 	for _, goos := range []string{"linux", "darwin", "windows"} {
 		programs := 0
 		for _, main := range mainPackages(t, gotool, goos, files) {
-			if main.importPath == hook || !main.deps[inventory] {
+			if main.importPath == hook || main.importPath == sensorHelper || !main.deps[inventory] {
 				continue
 			}
 			programs++
