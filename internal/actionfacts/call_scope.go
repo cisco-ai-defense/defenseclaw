@@ -75,6 +75,38 @@ func analyzeScopeActive() bool {
 	return analyzeScope.active.Load() > 0
 }
 
+func curlCapabilitiesEqual(a, b []CurlCapability) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Executable != b[i].Executable ||
+			a[i].Digest != b[i].Digest ||
+			a[i].Version != b[i].Version ||
+			a[i].Connector != b[i].Connector ||
+			a[i].SessionID != b[i].SessionID ||
+			a[i].Generation != b[i].Generation ||
+			!slices.Equal(a[i].Protocols, b[i].Protocols) ||
+			!slices.Equal(a[i].Features, b[i].Features) {
+			return false
+		}
+	}
+	return true
+}
+
+func cloneCurlCapabilities(src []CurlCapability) []CurlCapability {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]CurlCapability, len(src))
+	for i := range src {
+		out[i] = src[i]
+		out[i].Protocols = slices.Clone(src[i].Protocols)
+		out[i].Features = slices.Clone(src[i].Features)
+	}
+	return out
+}
+
 // analyzeInputEqual reports whether a and b produce identical analyzeReading
 // output. CredentialWalkBudget and ClientSearchCredentialReads are excluded
 // because analyze attaches them after analyzeReading returns.
@@ -82,19 +114,30 @@ func analyzeInputEqual(a, b Input) bool {
 	return a.Tool == b.Tool &&
 		a.Command == b.Command &&
 		a.CWD == b.CWD &&
+		a.ToolResourceIdentity == b.ToolResourceIdentity &&
 		a.ActiveHome == b.ActiveHome &&
+		a.ActiveShell == b.ActiveShell &&
 		a.CurrentWindowsDrive == b.CurrentWindowsDrive &&
+		a.StandInCWD == b.StandInCWD &&
 		a.DialectHint == b.DialectHint &&
 		a.WindowsHookHost == b.WindowsHookHost &&
+		a.WindowsPowerShellShell == b.WindowsPowerShellShell &&
 		a.MovedWindowsShellCWD == b.MovedWindowsShellCWD &&
+		a.PowerShellLauncherBody == b.PowerShellLauncherBody &&
+		a.FloorRaiseOnly == b.FloorRaiseOnly &&
+		a.SemicolonStatementsPartial == b.SemicolonStatementsPartial &&
+		a.SpawnApart == b.SpawnApart &&
+		a.folderUnknown == b.folderUnknown &&
 		a.ActiveAgentFilesUncertain == b.ActiveAgentFilesUncertain &&
 		a.ActiveAgentFilesCaseInsensitiveUncertain == b.ActiveAgentFilesCaseInsensitiveUncertain &&
 		a.StraightLineFunctions == b.StraightLineFunctions &&
 		a.LoopBindsStraightLine == b.LoopBindsStraightLine &&
+		a.CredentialLineageHMACKey == b.CredentialLineageHMACKey &&
 		bytes.Equal(a.Args, b.Args) &&
 		slices.Equal(a.Argv, b.Argv) &&
 		slices.Equal(a.ActiveAgentFiles, b.ActiveAgentFiles) &&
 		slices.Equal(a.ActiveAgentFilesCaseInsensitive, b.ActiveAgentFilesCaseInsensitive) &&
+		curlCapabilitiesEqual(a.CurlCapabilities, b.CurlCapabilities) &&
 		maps.Equal(a.ActiveStateTreeNames, b.ActiveStateTreeNames) &&
 		maps.Equal(a.ClientResolvedTargets, b.ClientResolvedTargets) &&
 		slices.Equal(a.ClientWorkingDirectories, b.ClientWorkingDirectories) &&
@@ -169,6 +212,7 @@ func analyzeScopeStore(input Input, twinCommand string, facts Facts, capture red
 	storedInput.ActiveStateTreeNames = maps.Clone(input.ActiveStateTreeNames)
 	storedInput.ClientResolvedTargets = maps.Clone(input.ClientResolvedTargets)
 	storedInput.ClientWorkingDirectories = slices.Clone(input.ClientWorkingDirectories)
+	storedInput.CurlCapabilities = cloneCurlCapabilities(input.CurlCapabilities)
 	storedInput.ClientNativeFileContents = maps.Clone(input.ClientNativeFileContents)
 
 	storedFacts := clipFactsForScope(facts)
