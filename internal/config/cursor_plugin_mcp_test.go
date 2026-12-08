@@ -399,6 +399,43 @@ func TestReadCursorPluginMCPServersLocalLinks(t *testing.T) {
 	}
 }
 
+// A local plugin whose manifest cannot be checked is reported, so the
+// inventory is marked incomplete; a folder with no manifest, or whose
+// .cursor-plugin is a file, is not a plugin and is not reported.
+func TestReadCursorPluginMCPServersReportsUncheckableLocalManifest(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder the test account cannot search")
+	}
+	home := t.TempDir()
+	writeCursorLocalPlugin(t, home, "ok", map[string]string{
+		"plugin.json": `{"name":"ok","mcpServers":{"ok":{"command":"ok"}}}`,
+	})
+	writeCursorLocalPlugin(t, home, "no-manifest", map[string]string{
+		"mcp.json": `{"mcpServers":{"stray":{"command":"stray"}}}`,
+	})
+	writeCursorLocalPlugin(t, home, "file-not-folder", map[string]string{
+		".cursor-plugin": "not a folder",
+		"mcp.json":       `{"mcpServers":{"stray2":{"command":"stray"}}}`,
+	})
+	if entries, err := ReadCursorPluginMCPServersUnderHome(home); err != nil || len(entries) != 1 || entries[0].Name != "ok" {
+		t.Fatalf("before: entries = %+v, err = %v; want ok only, no error", entries, err)
+	}
+
+	closed := writeCursorLocalPlugin(t, home, "closed", map[string]string{
+		".cursor-plugin/plugin.json": `{"name":"closed"}`,
+		"mcp.json":                   `{"mcpServers":{"closed":{"command":"closed"}}}`,
+	})
+	if err := os.Chmod(filepath.Join(closed, ".cursor-plugin"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(closed, ".cursor-plugin"), 0o700) })
+	entries, err := ReadCursorPluginMCPServersUnderHome(home)
+	if len(entries) != 1 || entries[0].Name != "ok" || err == nil || !errors.Is(err, fs.ErrPermission) ||
+		!strings.Contains(err.Error(), filepath.Join(closed, ".cursor-plugin", "plugin.json")) {
+		t.Fatalf("entries = %+v, err = %v; want ok and the closed manifest reported", entries, err)
+	}
+}
+
 // Plugin containment compares Windows names as NTFS does: a resolved path
 // spelled in another case, with forward slashes or the \\?\ prefix, is still
 // below its root, and a sibling sharing the root's prefix is not. Elsewhere

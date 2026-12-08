@@ -27,6 +27,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 // cursorPluginDirEntriesMax bounds each level of the plugin cache walk.
@@ -171,7 +172,11 @@ func cursorLocalPluginMCPServers(local string, files PluginFileAccess) ([]MCPSer
 			}
 			probe = target
 		}
-		if !cursorLocalPluginHasManifest(probe) {
+		hasManifest, err := cursorLocalPluginHasManifest(probe)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if !hasManifest {
 			continue
 		}
 		entries, err := cursorPluginRootMCPServers(root, files)
@@ -183,13 +188,26 @@ func cursorLocalPluginMCPServers(local string, files PluginFileAccess) ([]MCPSer
 	return dedupMCPEntries(out), errors.Join(errs...)
 }
 
-func cursorLocalPluginHasManifest(root string) bool {
+// cursorLocalPluginHasManifest reports whether root holds a plugin manifest.
+// A manifest that is absent is no manifest; one that cannot be checked is
+// returned as an error, so the caller reports the plugin as unread rather
+// than as no plugin.
+func cursorLocalPluginHasManifest(root string) (bool, error) {
+	var errs []error
 	for _, rel := range []string{filepath.Join(".cursor-plugin", "plugin.json"), "plugin.json"} {
-		if info, err := os.Lstat(filepath.Join(root, rel)); err == nil && info.Mode().IsRegular() {
-			return true
+		path := filepath.Join(root, rel)
+		info, err := os.Lstat(path)
+		switch {
+		case err == nil:
+			if info.Mode().IsRegular() {
+				return true, nil
+			}
+		case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
+		default:
+			errs = append(errs, fmt.Errorf("Cursor local plugin manifest %s cannot be checked: %w", path, err)) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
 		}
 	}
-	return false
+	return false, errors.Join(errs...)
 }
 
 // readCursorPluginDir lists the sorted child folders of dir. A linked child

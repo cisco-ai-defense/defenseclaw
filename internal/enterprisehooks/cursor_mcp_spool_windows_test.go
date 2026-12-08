@@ -75,7 +75,7 @@ func TestWindowsCursorRecordIncludesPluginServers(t *testing.T) {
 			}
 		}
 		for _, server := range servers {
-			if server.Name == "notes" && server.URL != "http://127.0.0.1:1/mcp" {
+			if server.Name == "notes" && want["notes"] == "user" && server.URL != "http://127.0.0.1:1/mcp" {
 				t.Fatalf("%s: the plugin server displaced the mcp.json one: %+v", stage, server)
 			}
 		}
