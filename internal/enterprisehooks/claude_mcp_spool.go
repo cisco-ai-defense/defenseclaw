@@ -288,7 +288,7 @@ func ReadMCPSpoolRecord(dir, sid, connector string, trust func(path, label strin
 			return nil, nil, MCPSpoolPublication{}, err
 		}
 	}
-	file, err := os.Open(path)
+	file, err := openMCPSpoolFile(path)
 	if err != nil {
 		return nil, nil, MCPSpoolPublication{}, err
 	}

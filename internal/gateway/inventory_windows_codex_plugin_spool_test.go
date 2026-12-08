@@ -346,7 +346,7 @@ func TestManagedWindowsInventorySpoolGenerationCatchesARepublishedRecord(t *test
 	t.Cleanup(func() {
 		validateManagedGuardianAuthorization, enrolledSpoolMCPIncomplete = previousTrust, previousIncomplete
 	})
-	var lastGenerationRead func()
+	var lastGenerationRead, afterNoteChecks func()
 	recordReads, noteChecks, generationReads := 0, 0, 0
 	validateManagedGuardianAuthorization = func(path, _ string) error {
 		switch path {
@@ -369,6 +369,9 @@ func TestManagedWindowsInventorySpoolGenerationCatchesARepublishedRecord(t *test
 		if lastGenerationRead != nil && noteChecks == 2 {
 			publish("notes", "time")
 			removeNote()
+			if afterNoteChecks != nil {
+				afterNoteChecks()
+			}
 		}
 		return previousIncomplete(dir, sid)
 	}
@@ -384,27 +387,36 @@ func TestManagedWindowsInventorySpoolGenerationCatchesARepublishedRecord(t *test
 	}
 
 	for _, tc := range []struct {
-		name string
-		last func()
+		name            string
+		last            func()
+		afterNoteChecks func()
+		generationReads int
 	}{
 		// The enumerator publishes the partial record again, note first.
 		{"partial again", func() {
 			writeNote()
 			publish("notes")
-		}},
+		}, nil, 2},
+		// The sidecar goes after the second read finds it, so its open fails.
 		{"generation removed", func() {
 			publish("notes")
 			if err := os.Remove(generationPath); err != nil {
 				t.Fatal(err)
 			}
-		}},
+		}, nil, 2},
+		// The sidecar is gone before the second read, which finds none.
+		{"generation absent", func() {}, func() {
+			if err := os.Remove(generationPath); err != nil {
+				t.Fatal(err)
+			}
+		}, 1},
 	} {
 		publish("notes", "time")
 		removeNote()
-		lastGenerationRead, recordReads, noteChecks, generationReads = tc.last, 0, 0, 0
+		lastGenerationRead, afterNoteChecks, recordReads, noteChecks, generationReads = tc.last, tc.afterNoteChecks, 0, 0, 0
 		rows, status := perConnectorMCPEntriesForOSWithHomeGuardStatus(windowsConfig, registry, "windows", guard)
-		lastGenerationRead = nil
-		if _, incomplete := status.incompleteConnectors["codex"]; !incomplete || recordReads != 1 || generationReads != 2 {
+		lastGenerationRead, afterNoteChecks = nil, nil
+		if _, incomplete := status.incompleteConnectors["codex"]; !incomplete || recordReads != 1 || generationReads != tc.generationReads {
 			t.Errorf("%s: status %+v (record reads %d, generation reads %d), want codex incomplete from one record read",
 				tc.name, status, recordReads, generationReads)
 		}

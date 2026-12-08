@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 // MCPSpoolGenerationSuffix names the sidecar, <SID>.generation, that holds
@@ -28,6 +30,11 @@ const MCPSpoolGenerationSuffix = ".generation"
 const MCPSpoolGenerationVersion = 1
 
 const maxMCPSpoolGenerationBytes = 4 << 10
+
+// openMCPSpoolFile opens a spool record or sidecar for reading. On Windows
+// it shares delete access, so a gateway holding one open does not make the
+// enumerator's rename over it fail and withdraw the record. Tests replace it.
+var openMCPSpoolFile = winpath.OpenReadShared
 
 // MCPSpoolGeneration is the generation of the record of Key.
 type MCPSpoolGeneration struct {
@@ -68,7 +75,7 @@ func ReadMCPSpoolGeneration(dir, sid string, trust func(path, label string) erro
 			return 0, false, err
 		}
 	}
-	file, err := os.Open(path)
+	file, err := openMCPSpoolFile(path)
 	if err != nil {
 		return 0, false, err
 	}

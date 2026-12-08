@@ -150,6 +150,67 @@ func TestWriteWindowsMCPSpoolAdvancesTheGenerationWithTheRecord(t *testing.T) {
 	}
 }
 
+// The record of a target that left the manifest is removed before its
+// generation and incomplete note, and they stay while the record does, so a
+// gateway never finds a partial record without them.
+func TestWriteWindowsMCPSpoolRemovesAStaleRecordBeforeItsSidecars(t *testing.T) {
+	home := t.TempDir()
+	settings := filepath.Join(home, ".kiro", "settings")
+	if err := os.MkdirAll(settings, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(settings, "mcp.json"), []byte(`{"mcpServers":{"first":{"command":"x"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), KiroMCPSpoolDirName)
+	const sid = "S-1-5-21-1-1001"
+	key := strings.ToUpper(sid)
+	manifest := Manifest{Targets: []ManifestTarget{{SID: sid, UserHome: home, Connector: "kiro"}}}
+	if err := WriteWindowsKiroMCPSpool(dir, manifest, nil, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, key+MCPSpoolIncompleteSuffix), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{key + ".json", key + MCPSpoolGenerationSuffix, key + MCPSpoolIncompleteSuffix}
+	present := func() []string {
+		t.Helper()
+		var out []string
+		for _, name := range names {
+			if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+				out = append(out, name)
+			} else if !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+		}
+		return out
+	}
+	if got := present(); len(got) != len(names) {
+		t.Fatalf("before the target leaves the spool holds %v, want %v", got, names)
+	}
+
+	// os.Open shares no delete access, so the stale record cannot be removed.
+	held, err := os.Open(filepath.Join(dir, key+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteWindowsKiroMCPSpool(dir, Manifest{}, nil, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+	if got := present(); strings.Join(got, ",") != strings.Join(names, ",") {
+		t.Fatalf("with the stale record held the spool holds %v, want its sidecars kept %v", got, names)
+	}
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteWindowsKiroMCPSpool(dir, Manifest{}, nil, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+	if got := present(); len(got) != 0 {
+		t.Fatalf("after the stale record is removed the spool holds %v, want nothing", got)
+	}
+}
+
 // Project names in .claude.json are controlled by the enrolled user. Paths
 // outside a local drive are refused before any project filesystem access.
 func TestWindowsClaudeProjectMCPRejectsNonlocalPaths(t *testing.T) {

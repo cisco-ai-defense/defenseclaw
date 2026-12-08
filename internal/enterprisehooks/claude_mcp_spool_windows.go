@@ -512,9 +512,31 @@ func writeWindowsMCPSpool(dir string, manifest Manifest, source windowsMCPSpoolS
 		}
 	}
 	if entries, err := os.ReadDir(dir); err == nil {
+		// A stale record goes before its generation and incomplete note, and
+		// they stay while it does: without them a gateway reading the record
+		// twice would take a partial one for whole.
+		held := map[string]bool{}
+		var sidecars []string
 		for _, entry := range entries {
-			if !keep[strings.ToLower(entry.Name())] {
-				_ = os.RemoveAll(filepath.Join(dir, entry.Name()))
+			name := strings.ToLower(entry.Name())
+			if keep[name] {
+				continue
+			}
+			if strings.HasSuffix(name, MCPSpoolGenerationSuffix) || strings.HasSuffix(name, MCPSpoolIncompleteSuffix) {
+				sidecars = append(sidecars, entry.Name())
+				continue
+			}
+			if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+				if key, ok := strings.CutSuffix(name, ".json"); ok {
+					held[key] = true
+				}
+			}
+		}
+		for _, sidecar := range sidecars {
+			name := strings.ToLower(sidecar)
+			key := strings.TrimSuffix(strings.TrimSuffix(name, MCPSpoolGenerationSuffix), MCPSpoolIncompleteSuffix)
+			if !held[key] {
+				_ = os.RemoveAll(filepath.Join(dir, sidecar))
 			}
 		}
 	}

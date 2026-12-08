@@ -82,7 +82,7 @@ func ReadMCPSpoolIncomplete(dir, sid string, trust func(path, label string) erro
 			return nil, err
 		}
 	}
-	file, err := os.Open(path)
+	file, err := openMCPSpoolFile(path)
 	if err != nil {
 		return nil, err
 	}
