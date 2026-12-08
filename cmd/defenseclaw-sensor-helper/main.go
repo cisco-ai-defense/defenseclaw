@@ -265,7 +265,7 @@ func runHelper(
 		discovery = discoveryReader(homes, logger)
 	}
 	return runUnderServiceManager(ctx, func(ctx context.Context) error {
-		return serve(ctx, path, uids, socketGID, homes, dropRoots, dropEnabled, tetragonConfig, discovery, logger)
+		return serveHelper(ctx, path, uids, socketGID, homes, dropRoots, dropEnabled, tetragonConfig, discovery, logger)
 	})
 }
 
@@ -288,6 +288,11 @@ func newHelperLogger(path string, fallback io.Writer) (*slog.Logger, func()) {
 	}
 	return slog.New(slog.NewTextHandler(file, options)), func() { _ = file.Close() }
 }
+
+var (
+	serveHelper      = serve
+	newAcquireServer = acquire.NewServer
+)
 
 func serve(
 	ctx context.Context,
@@ -322,7 +327,7 @@ func serve(
 		return err
 	}
 
-	server := acquire.NewServer(acquire.ServerConfig{
+	server := newAcquireServer(acquire.ServerConfig{
 		HomeDirs:        homeDirs,
 		FileDropRoots:   fileDropRoots,
 		FileDropEnabled: dropEnabled,

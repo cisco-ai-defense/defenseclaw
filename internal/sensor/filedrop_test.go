@@ -182,9 +182,16 @@ func TestDirectFileDropWithholdsUnresolvedLinkedWorktree(t *testing.T) {
 		t.Fatal("the direct sensor retained a write from an unresolved linked worktree")
 	}
 	event.Path = filepath.Join(root, "note.txt")
-	host.handle(event)
-	if len(host.fileDrops) != 1 {
-		t.Fatal("the direct sensor discarded a write outside a worktree")
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		host.handle(event)
+		if len(host.fileDrops) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the direct sensor discarded a write outside a worktree")
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 

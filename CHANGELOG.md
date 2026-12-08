@@ -11,7 +11,7 @@ for current behavior.
 ## [Unreleased] — 1.0.13
 
 ### Added
-- **Opt-in semantic prompt-injection detection for tool responses (Preview for CUDA).** Set  ( or ) and optional  on per-user Linux and macOS, install the optional  extra, and run  to score tool outputs over a local Unix socket; Windows and managed modes refuse the opt-in.
+- **Opt-in semantic prompt-injection detection for tool responses (Preview for CUDA).** Set `guardrail.detection_strategy_tool_result` (`regex_and_semantic` or `semantic_only`) and optional `guardrail.semantic_tool_result_threshold` on per-user Linux and macOS, install the optional `semantic` extra, and run `defenseclaw guardrail semantic start` to score tool outputs over a local Unix socket; Windows and managed modes refuse the opt-in.
 - **AI Discovery can identify agent runtimes and show lifecycle activity with Plane D (Preview).** Turn it on with `defenseclaw agent discovery runtime enable --enable-runtime-visibility`.
 - **AI Discovery can detect a file handoff between agent sessions (Preview).** Enable Plane C and `ai_discovery.runtime.enable_file_drop_detection`. The reader’s finding omits the matched path and file contents.
 - **Preview: Settings and rules catalogs for a management console.** `schemas/config/catalog/` now holds a generated catalog of every config.yaml key (scope, the reason a bundle may not set it, the first release that reads it) and of every shipped rule (presets, protections, group, can-block class). A console no longer has to keep a hand copy that drifts from the schema and the packs. `make catalogs` regenerates them and `make check` fails when they are stale.

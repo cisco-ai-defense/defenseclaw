@@ -480,11 +480,11 @@ func TestCheckKeyProductFloorForProfileSelection(t *testing.T) {
 		for _, tc := range []struct {
 			min    string
 			refuse bool
-		}{{"", true}, {"1.0.11", true}, {"1.0.12", false}, {"1.1.0", false}} {
+		}{{"", true}, {"1.0.11", true}, {"1.0.13", false}, {"1.1.0", false}} {
 			err := enterprisebundle.CheckKeyProductFloor(&config.Config{}, []byte(raw), tc.min)
 			if tc.refuse {
-				if enterprisebundle.CodeOf(err) != enterprisebundle.CodeConfigInvalid || !strings.Contains(errString(err), "1.0.12") || !strings.Contains(errString(err), name) {
-					t.Errorf("%s, min %q: got %v, want config_invalid naming the key and 1.0.12", name, tc.min, err)
+				if enterprisebundle.CodeOf(err) != enterprisebundle.CodeConfigInvalid || !strings.Contains(errString(err), "1.0.13") || !strings.Contains(errString(err), name) {
+					t.Errorf("%s, min %q: got %v, want config_invalid naming the key and 1.0.13", name, tc.min, err)
 				}
 				continue
 			}
@@ -493,9 +493,9 @@ func TestCheckKeyProductFloorForProfileSelection(t *testing.T) {
 			}
 		}
 	}
-	// The higher floor wins: tokenomics (1.0.10) with priority (1.0.12).
+	// The higher floor wins: tokenomics (1.0.10) with priority (1.0.13).
 	raw := []byte("observability:\n  pricing: {}\nguardrail:\n  profile_selection: priority\n")
-	if err := enterprisebundle.CheckKeyProductFloor(&config.Config{}, raw, "1.0.10"); err == nil || !strings.Contains(err.Error(), "1.0.12") {
-		t.Errorf("tokenomics and priority with floor 1.0.10: got %v, want a 1.0.12 refusal", err)
+	if err := enterprisebundle.CheckKeyProductFloor(&config.Config{}, raw, "1.0.10"); err == nil || !strings.Contains(err.Error(), "1.0.13") {
+		t.Errorf("tokenomics and priority with floor 1.0.10: got %v, want a 1.0.13 refusal", err)
 	}
 }

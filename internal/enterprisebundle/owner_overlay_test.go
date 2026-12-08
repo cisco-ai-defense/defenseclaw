@@ -18,6 +18,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/config/configwrite"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisebundle"
 )
@@ -169,6 +170,7 @@ func TestOwnerOverlayRefusals(t *testing.T) {
 		"owner selection":        {"enterprise:\n  owner_selection: {population: enrolled}\n", "sets enterprise.owner_selection"},
 		"enrollment":             {"enterprise:\n  enrollment:\n    mode: auto\n", "sets enterprise.enrollment"},
 		"trust":                  {"enterprise:\n  trust:\n    mode: signed\n", "sets enterprise.trust"},
+		"identity":               {"enterprise:\n  identity:\n    trusted_connectors: [claudecode]\n", "sets enterprise.identity"},
 		"profile pin":            {"enterprise:\n  profile: secure_client\n", "sets enterprise.profile"},
 		"config version":         {"config_version: 8\n", "sets config_version"},
 		"deployment mode":        {"deployment_mode: unmanaged_byod\n", "sets deployment_mode"},
@@ -217,7 +219,7 @@ func ownerComposeInput(t *testing.T, root string, b *enterprisebundle.Bundle) en
 	return enterprisebundle.ComposeInput{
 		Bundle: b, Root: root, BundleID: tamperBundleID, TenantID: "acme", DeviceGroup: "eng", Version: 5,
 		Platforms: []string{enterprisebundle.PlatformLinux}, CreatedAt: signedAt, CreatedBy: "operator:alice",
-		MinProductVersion: "1.0.12", ProductVersion: "1.0.12", HostPlatform: enterprisebundle.PlatformLinux, Digester: digester,
+		MinProductVersion: config.ProfileSelectionMinProductVersion, ProductVersion: config.ProfileSelectionMinProductVersion, HostPlatform: enterprisebundle.PlatformLinux, Digester: digester,
 	}
 }
 
@@ -230,8 +232,8 @@ func TestComposeChecksEveryOwnerOverlay(t *testing.T) {
 	}
 	in := ownerComposeInput(t, root, b)
 	in.MinProductVersion = "1.0.10"
-	if _, _, err := enterprisebundle.Compose(context.Background(), in); !strings.Contains(errString(err), "1.0.12") {
-		t.Fatalf("floor 1.0.10: %v, want the 1.0.12 refusal", err)
+	if _, _, err := enterprisebundle.Compose(context.Background(), in); !strings.Contains(errString(err), config.ProfileSelectionMinProductVersion) {
+		t.Fatalf("floor 1.0.10: %v, want the %s refusal", err, config.ProfileSelectionMinProductVersion)
 	}
 	overlays := defaultOverlays()
 	overlays["policies/machine/hot-only.yaml"] = "ai_discovery:\n  no_such_key: true\n"
@@ -345,7 +347,7 @@ func TestVerifyChecksOwnerOverlays(t *testing.T) {
 	f := &fixture{key: key, in: in, raw: raw}
 	signed := f.signed(t, raw)
 	vin := f.input(t, signed, anchors(t, "acme", []string{"eng"}, 0, activeKey("k1", key.Public())))
-	vin.ProductVersion = "1.0.12"
+	vin.ProductVersion = config.ProfileSelectionMinProductVersion
 	res, err := enterprisebundle.Verify(context.Background(), vin)
 	if err != nil {
 		t.Fatal(err)

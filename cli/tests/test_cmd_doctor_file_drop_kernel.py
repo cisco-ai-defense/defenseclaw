@@ -144,3 +144,11 @@ def test_gap3992_probe_without_libc_fanotify_is_unknown(monkeypatch) -> None:
     assert cmd_doctor._probe_fanotify_report_pidfd() is None
     monkeypatch.setattr(ctypes, "CDLL", lambda *_a, **_k: SimpleNamespace())
     assert cmd_doctor._probe_fanotify_report_pidfd() is None
+
+
+def test_gap4305_doctor_wires_file_drop_kernel_check() -> None:
+    import inspect
+
+    source = inspect.getsource(cmd_doctor.doctor.callback)
+    assert "_check_file_drop_kernel(cfg, r)" in source
+    assert source.index('r.set_section("services")') < source.index("_check_file_drop_kernel(cfg, r)")

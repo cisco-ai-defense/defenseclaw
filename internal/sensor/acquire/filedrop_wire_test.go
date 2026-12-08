@@ -164,15 +164,28 @@ func TestBrokeredFileDropWithholdsUnresolvedLinkedWorktree(t *testing.T) {
 	outside := write
 	outside.Path = filepath.Join(root, "note.txt")
 	source.events <- ordinary
-	source.events <- outside
 	ordinary.FileAccess, ordinary.FileAccessEvidence = "", ""
 	ordinary.FileDevice, ordinary.FileInode = 0, 0
-	for _, want := range []plane.Event{ordinary, outside} {
+	select {
+	case got := <-client.Events():
+		if !reflect.DeepEqual(got, ordinary) {
+			t.Fatalf("event = %+v, want %+v", got, ordinary)
+		}
+	case <-ctx.Done():
+		t.Fatal("timed out reading the ordinary event")
+	}
+	// If the unresolved worktree lookup hit the 20 ms budget, Suppresses enters
+	// a 1 s backoff and withholds events until it expires. Retry the outside
+	// control so this test remains deterministic under race/CPU contention.
+	for {
+		source.events <- outside
 		select {
 		case got := <-client.Events():
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("event = %+v, want %+v", got, want)
+			if !reflect.DeepEqual(got, outside) {
+				t.Fatalf("event = %+v, want %+v", got, outside)
 			}
+			return
+		case <-time.After(150 * time.Millisecond):
 		case <-ctx.Done():
 			t.Fatal("timed out reading the remaining helper events")
 		}

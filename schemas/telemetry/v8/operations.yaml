@@ -4042,7 +4042,7 @@ attributes:
     id: identifier-v1
     overrides: {max_utf8_bytes: 64, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
     notes: a guardrail.profiles key (machine owner selection); absent when no enrolled account matches a ranked profile and the default policy owns the machine. A profile key, never an account
-  introduced_in: telemetry-registry-v4
+  introduced_in: telemetry-registry-v5
 - id: defenseclaw.machine_owner.previous_profile
   type: string
   brief: Guardrail profile that owned the machine before the decision
@@ -4056,7 +4056,7 @@ attributes:
     id: identifier-v1
     overrides: {max_utf8_bytes: 64, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
     notes: absent when the default policy owned the machine or no owner was decided before
-  introduced_in: telemetry-registry-v4
+  introduced_in: telemetry-registry-v5
 - id: defenseclaw.machine_owner.overlay
   type: string
   brief: Machine overlay of the owner profile the decision applied
@@ -4070,7 +4070,7 @@ attributes:
     id: identifier-v1
     overrides: {max_utf8_bytes: 64, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
     notes: an enterprise.owner_selection.overlays key; absent when the machine keeps config.yaml's own machine settings
-  introduced_in: telemetry-registry-v4
+  introduced_in: telemetry-registry-v5
 - id: defenseclaw.machine_owner.reason
   type: string
   brief: Why the machine owner was decided
@@ -4084,7 +4084,7 @@ attributes:
     id: enum-v1
     overrides: {enum: [bundle_apply, owner_change, reselect]}
     notes: bundle_apply for a new signed bundle, owner_change when the enrolled accounts or their groups changed, reselect for enterprise owner reselect
-  introduced_in: telemetry-registry-v4
+  introduced_in: telemetry-registry-v5
 - id: defenseclaw.machine_owner.provisional
   type: boolean
   brief: Whether the owner was decided while the directory could not answer for every enrolled account
@@ -4097,7 +4097,7 @@ attributes:
   normalization:
     id: identity-v1
     notes: a provisional decision is retried with backoff and never lowers the machine settings
-  introduced_in: telemetry-registry-v4
+  introduced_in: telemetry-registry-v5
 - id: defenseclaw.metric.policy.bundle.result
   type: string
   brief: Canonical bounded metric dimension projected as bundle.result for local observability
@@ -15316,7 +15316,7 @@ groups:
   type: log
   brief: 'Canonical config.machine_owner.changed log identity; one record per machine owner decision a standalone managed device applied that changed its machine-level settings. It names profile and overlay keys only, never an account.'
   stability: stable
-  introduced_in: telemetry-registry-v4
+  introduced_in: telemetry-registry-v5
   extends:
   - body.compliance.activity
   attributes:
@@ -15350,7 +15350,7 @@ groups:
   type: log
   brief: 'Canonical config.machine_owner.provisional log identity; one record per machine owner decision a standalone managed device applied while the directory could not answer for every enrolled account. It names profile and overlay keys only.'
   stability: stable
-  introduced_in: telemetry-registry-v4
+  introduced_in: telemetry-registry-v5
   extends:
   - body.compliance.activity
   attributes:
@@ -15384,7 +15384,7 @@ groups:
   type: log
   brief: 'Canonical config.machine_owner.change_failed log identity; one record per machine owner change a standalone managed device could not apply (an overlay it refused, a failed apply); the previous owner stays. It names profile and overlay keys only.'
   stability: stable
-  introduced_in: telemetry-registry-v4
+  introduced_in: telemetry-registry-v5
   extends:
   - body.compliance.activity
   attributes:
@@ -22682,7 +22682,7 @@ producer_mappings:
   - control_plane_mutation
   companion_rules: []
   compatibility:
-    introduced_in: telemetry-registry-v4
+    introduced_in: telemetry-registry-v5
     disposition: translate_to_v8
 - producer: audit_action
   key: config.machine_owner.provisional
@@ -22694,7 +22694,7 @@ producer_mappings:
   - control_plane_mutation
   companion_rules: []
   compatibility:
-    introduced_in: telemetry-registry-v4
+    introduced_in: telemetry-registry-v5
     disposition: translate_to_v8
 - producer: audit_action
   key: config.machine_owner.change_failed
@@ -22706,7 +22706,7 @@ producer_mappings:
   - control_plane_mutation
   companion_rules: []
   compatibility:
-    introduced_in: telemetry-registry-v4
+    introduced_in: telemetry-registry-v5
     disposition: translate_to_v8
 - producer: audit_action
   key: config.secret.changed

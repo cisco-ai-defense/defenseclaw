@@ -60,7 +60,7 @@ var ownerOverlayForbidden = [][]string{
 	{"config_version"}, {"deployment_mode"}, {"data_dir"},
 	{"guardrail"}, {"application_protection"},
 	{"enterprise", "owner_selection"}, {"enterprise", "enrollment"}, {"enterprise", "trust"}, {"enterprise", "profile"},
-	{"enterprise", "account_join"}, {"enterprise", "cowork_vm_sensor"},
+	{"enterprise", "identity"}, {"enterprise", "account_join"}, {"enterprise", "cowork_vm_sensor"},
 	{"gateway", "device_key_file"}, {"gateway", "api_bind"}, {"gateway", "api_port"}, {"gateway", "token"},
 }
 

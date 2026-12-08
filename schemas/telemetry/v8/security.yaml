@@ -2055,7 +2055,7 @@ attributes:
       enum:
       - priority
     notes: priority when guardrail.profile_selection is priority (the matching profile with the lowest priority number applies); absent under the default strictest rule
-  introduced_in: telemetry-registry-v4
+  introduced_in: telemetry-registry-v5
 - id: defenseclaw.policy.effective_digest
   type: string
   brief: Effective policy digest of the configuration generation that made the decision

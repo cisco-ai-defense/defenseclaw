@@ -3,32 +3,32 @@
     "generator": "cmd/generate-config-catalogs",
     "generator_version": 8,
     "product_version": "",
-    "baseline_release": "1.0.11",
+    "baseline_release": "1.0.12",
     "schema_path": "schemas/config/v8/defenseclaw-config.schema.json",
     "schema_id": "https://schemas.defenseclaw.dev/config/v9/defenseclaw-config.schema.json",
-    "schema_sha256": "7caa6df0dcfd050e7629e177bbe5de5a90fa375ff34103e284660a2eeb3a4864",
+    "schema_sha256": "b42d65537544cdc776b90e73b58086aed492c027f7e8ba4eb239f8cbbc6d4f39",
     "config_version": 10,
     "managed_bundle_config_version": 9,
     "counts": {
-      "settings": 1906,
-      "leaves": 1849,
+      "settings": 1916,
+      "leaves": 1859,
       "object_lists": 57,
       "scope": {
         "both": 174,
-        "machine": 1610,
+        "machine": 1620,
         "profile": 122
       },
       "locked": {
         "device_identity": 13,
         "env_secret": 9,
         "inline_secret": 9,
-        "none": 1690,
+        "none": 1696,
         "pinned": 7,
         "removed_in_version": 62,
-        "unsupported_config_version": 97,
+        "unsupported_config_version": 101,
         "wrong_sandbox_scope": 19
       },
-      "unreleased": 115
+      "unreleased": 7
     }
   },
   "settings": [
@@ -3347,6 +3347,30 @@
       "deprecated": false
     },
     {
+      "path": "ai_discovery.runtime.enable_file_drop_detection",
+      "kind": "boolean",
+      "type": "boolean",
+      "value_schema": {
+        "default": false,
+        "description": "Detect file drops using host file observations. Requires runtime discovery and selection of Plane C with enable_host_plane set.",
+        "type": "boolean"
+      },
+      "default": false,
+      "description": "Detect file drops using host file observations. Requires runtime discovery and selection of Plane C with enable_host_plane set.",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": true,
+      "min_product_version": null,
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
       "path": "ai_discovery.runtime.enable_host_plane",
       "kind": "boolean",
       "type": "boolean",
@@ -3393,6 +3417,39 @@
       "deprecated": false
     },
     {
+      "path": "ai_discovery.runtime.file_drop_roots",
+      "kind": "string_list",
+      "type": "array",
+      "value_schema": {
+        "description": "Additional private, account-owned temporary directories for opt-in macOS or Linux file-drop detection. The sensor validates each absolute directory before observing it. Managed helpers use the protected local configuration.",
+        "items": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        },
+        "maxItems": 32,
+        "type": "array",
+        "uniqueItems": true
+      },
+      "constraints": {
+        "maxItems": 32,
+        "uniqueItems": true
+      },
+      "description": "Additional private, account-owned temporary directories for opt-in macOS or Linux file-drop detection. The sensor validates each absolute directory before observing it. Managed helpers use the protected local configuration.",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": true,
+      "min_product_version": null,
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
       "path": "ai_discovery.runtime.min_risk_to_report",
       "kind": "integer",
       "type": "integer",
@@ -3423,29 +3480,31 @@
       "kind": "enum_list",
       "type": "array",
       "value_schema": {
-        "description": "Empty means a and b. Plane c additionally requires enable_host_plane; selecting it without that opt-in is ignored.",
+        "description": "Empty means a and b, plus c when enable_host_plane is set. Selecting c requires that host-plane opt-in. Plane d (agent runtime visibility) requires explicit selection.",
         "items": {
           "enum": [
             "a",
             "b",
-            "c"
+            "c",
+            "d"
           ],
           "type": "string"
         },
-        "maxItems": 3,
+        "maxItems": 4,
         "type": "array",
         "uniqueItems": true
       },
       "enum": [
         "a",
         "b",
-        "c"
+        "c",
+        "d"
       ],
       "constraints": {
-        "maxItems": 3,
+        "maxItems": 4,
         "uniqueItems": true
       },
-      "description": "Empty means a and b. Plane c additionally requires enable_host_plane; selecting it without that opt-in is ignored.",
+      "description": "Empty means a and b, plus c when enable_host_plane is set. Selecting c requires that host-plane opt-in. Plane d (agent runtime visibility) requires explicit selection.",
       "scope": "machine",
       "config_versions": [
         8,
@@ -9656,7 +9715,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": true,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -11372,7 +11431,7 @@
         10
       ],
       "locked_reason": null,
-      "owner_overlay_allowed": true,
+      "owner_overlay_allowed": false,
       "min_product_version": "1.0.6",
       "removed_in": null,
       "secret_reference": false,
@@ -11398,7 +11457,7 @@
         10
       ],
       "locked_reason": null,
-      "owner_overlay_allowed": true,
+      "owner_overlay_allowed": false,
       "min_product_version": "1.0.6",
       "removed_in": null,
       "secret_reference": false,
@@ -11427,7 +11486,7 @@
         10
       ],
       "locked_reason": null,
-      "owner_overlay_allowed": true,
+      "owner_overlay_allowed": false,
       "min_product_version": "1.0.6",
       "removed_in": null,
       "secret_reference": false,
@@ -11456,7 +11515,7 @@
         10
       ],
       "locked_reason": null,
-      "owner_overlay_allowed": true,
+      "owner_overlay_allowed": false,
       "min_product_version": "1.0.6",
       "removed_in": null,
       "secret_reference": false,
@@ -11480,7 +11539,7 @@
         10
       ],
       "locked_reason": null,
-      "owner_overlay_allowed": true,
+      "owner_overlay_allowed": false,
       "min_product_version": "1.0.6",
       "removed_in": null,
       "secret_reference": false,
@@ -11506,7 +11565,7 @@
         10
       ],
       "locked_reason": null,
-      "owner_overlay_allowed": true,
+      "owner_overlay_allowed": false,
       "min_product_version": "1.0.6",
       "removed_in": null,
       "secret_reference": false,
@@ -11609,7 +11668,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": true,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -11646,7 +11705,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": true,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -11695,7 +11754,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": true,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -11725,7 +11784,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": true,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -11763,7 +11822,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": true,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -11795,7 +11854,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": true,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -12874,7 +12933,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -12907,7 +12966,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -12938,7 +12997,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -12963,7 +13022,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -12988,7 +13047,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -13017,7 +13076,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -13044,7 +13103,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -19058,7 +19117,7 @@
       "type": "string",
       "value_schema": {
         "default": "strictest",
-        "description": "How a person's profile is chosen when several match: strictest (the profile that enforces at least what the others do, otherwise their strictest combination) or priority (the matching profile with the lowest guardrail.profiles.<p>.priority). DefenseClaw 1.0.12 and later.",
+        "description": "How a person's profile is chosen when several match: strictest (the profile that enforces at least what the others do, otherwise their strictest combination) or priority (the matching profile with the lowest guardrail.profiles.<p>.priority). DefenseClaw 1.0.13 and later.",
         "enum": [
           "strictest",
           "priority"
@@ -19070,7 +19129,7 @@
         "strictest",
         "priority"
       ],
-      "description": "How a person's profile is chosen when several match: strictest (the profile that enforces at least what the others do, otherwise their strictest combination) or priority (the matching profile with the lowest guardrail.profiles.<p>.priority). DefenseClaw 1.0.12 and later.",
+      "description": "How a person's profile is chosen when several match: strictest (the profile that enforces at least what the others do, otherwise their strictest combination) or priority (the matching profile with the lowest guardrail.profiles.<p>.priority). DefenseClaw 1.0.13 and later.",
       "scope": "machine",
       "config_versions": [
         8,
@@ -20500,12 +20559,12 @@
       "type": "string",
       "value_schema": {
         "$ref": "#/$defs/stableName",
-        "description": "Key of enterprise.owner_selection.overlays: the machine-level settings that apply when this profile owns the machine. Unset: the machine keeps config.yaml's machine-level settings. DefenseClaw 1.0.12 and later."
+        "description": "Key of enterprise.owner_selection.overlays: the machine-level settings that apply when this profile owns the machine. Unset: the machine keeps config.yaml's machine-level settings. DefenseClaw 1.0.13 and later."
       },
       "constraints": {
         "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
       },
-      "description": "Key of enterprise.owner_selection.overlays: the machine-level settings that apply when this profile owns the machine. Unset: the machine keeps config.yaml's machine-level settings. DefenseClaw 1.0.12 and later.",
+      "description": "Key of enterprise.owner_selection.overlays: the machine-level settings that apply when this profile owns the machine. Unset: the machine keeps config.yaml's machine-level settings. DefenseClaw 1.0.13 and later.",
       "scope": "profile",
       "profile_override": "replace",
       "config_versions": [
@@ -20551,7 +20610,7 @@
       "kind": "integer",
       "type": "integer",
       "value_schema": {
-        "description": "Rank of the profile under guardrail.profile_selection: priority (1 is the highest). Unique; required on every profile except guardrail.default_profile, which ranks below all and takes none. DefenseClaw 1.0.12 and later.",
+        "description": "Rank of the profile under guardrail.profile_selection: priority (1 is the highest). Unique; required on every profile except guardrail.default_profile, which ranks below all and takes none. DefenseClaw 1.0.13 and later.",
         "maximum": 1024,
         "minimum": 1,
         "type": "integer"
@@ -20560,7 +20619,7 @@
         "maximum": 1024,
         "minimum": 1
       },
-      "description": "Rank of the profile under guardrail.profile_selection: priority (1 is the highest). Unique; required on every profile except guardrail.default_profile, which ranks below all and takes none. DefenseClaw 1.0.12 and later.",
+      "description": "Rank of the profile under guardrail.profile_selection: priority (1 is the highest). Unique; required on every profile except guardrail.default_profile, which ranks below all and takes none. DefenseClaw 1.0.13 and later.",
       "scope": "profile",
       "profile_override": "replace",
       "config_versions": [
@@ -31352,7 +31411,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": true,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -31380,7 +31439,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": true,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -31408,7 +31467,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": true,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -31436,7 +31495,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": true,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -31464,7 +31523,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": true,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -31492,7 +31551,7 @@
       ],
       "locked_reason": null,
       "owner_overlay_allowed": true,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -34433,6 +34492,104 @@
       "locked_reason": null,
       "owner_overlay_allowed": true,
       "min_product_version": "1.0.0",
+      "removed_in": 10,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "openshell.image.pull_policy",
+      "kind": "enum",
+      "type": "string",
+      "value_schema": {
+        "enum": [
+          "",
+          "if_not_present",
+          "never"
+        ],
+        "type": "string"
+      },
+      "enum": [
+        "",
+        "if_not_present",
+        "never"
+      ],
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": true,
+      "min_product_version": "1.0.12",
+      "removed_in": 10,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "openshell.image.registry_prefix",
+      "kind": "string",
+      "type": "string",
+      "value_schema": {
+        "$ref": "#/$defs/boundedString"
+      },
+      "constraints": {
+        "maxLength": 4096
+      },
+      "description": "At most 4096 characters.",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": true,
+      "min_product_version": "1.0.12",
+      "removed_in": 10,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "openshell.image.sandbox_runtime",
+      "kind": "string",
+      "type": "string",
+      "value_schema": {
+        "$ref": "#/$defs/boundedString"
+      },
+      "constraints": {
+        "maxLength": 4096
+      },
+      "description": "At most 4096 characters.",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": true,
+      "min_product_version": "1.0.12",
+      "removed_in": 10,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "openshell.image.supervisor",
+      "kind": "string",
+      "type": "string",
+      "value_schema": {
+        "$ref": "#/$defs/boundedString"
+      },
+      "constraints": {
+        "maxLength": 4096
+      },
+      "description": "At most 4096 characters.",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": true,
+      "min_product_version": "1.0.12",
       "removed_in": 10,
       "secret_reference": false,
       "deprecated": false
@@ -39429,7 +39586,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39456,7 +39613,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39483,7 +39640,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39510,7 +39667,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39537,7 +39694,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39566,7 +39723,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39593,7 +39750,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39622,7 +39779,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39657,7 +39814,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39684,7 +39841,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39718,7 +39875,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39743,7 +39900,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39768,7 +39925,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39795,7 +39952,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39828,7 +39985,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39854,7 +40011,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39878,7 +40035,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39911,7 +40068,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39944,7 +40101,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39969,7 +40126,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -39996,7 +40153,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40046,7 +40203,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40071,7 +40228,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40096,7 +40253,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40123,7 +40280,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40150,7 +40307,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40183,7 +40340,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40212,7 +40369,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40239,7 +40396,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40263,7 +40420,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40292,7 +40449,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40316,7 +40473,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40341,7 +40498,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40383,7 +40540,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "enum_min_product_version": {
         "box": "1.0.12"
       },
@@ -40417,7 +40574,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40448,7 +40605,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40515,7 +40672,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40538,7 +40695,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40568,7 +40725,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40591,7 +40748,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40614,7 +40771,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40639,7 +40796,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40672,7 +40829,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40705,7 +40862,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40732,7 +40889,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40759,7 +40916,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40790,7 +40947,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40811,7 +40968,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40832,7 +40989,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40853,7 +41010,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40875,7 +41032,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40897,7 +41054,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40920,7 +41077,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40949,7 +41106,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40974,7 +41131,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -40997,7 +41154,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41019,7 +41176,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41039,7 +41196,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41062,7 +41219,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41086,7 +41243,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41116,7 +41273,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41139,7 +41296,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41164,7 +41321,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41188,7 +41345,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41212,7 +41369,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41235,7 +41392,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41258,7 +41415,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41281,7 +41438,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41312,7 +41469,105 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "sandbox.openshell.image.pull_policy",
+      "kind": "enum",
+      "type": "string",
+      "value_schema": {
+        "enum": [
+          "",
+          "if_not_present",
+          "never"
+        ],
+        "type": "string"
+      },
+      "enum": [
+        "",
+        "if_not_present",
+        "never"
+      ],
+      "scope": "machine",
+      "config_versions": [
+        10
+      ],
+      "locked_reason": "unsupported_config_version",
+      "locked_source": "not accepted in managed bundle config_version 9",
+      "owner_overlay_allowed": false,
+      "min_product_version": "1.0.12",
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "sandbox.openshell.image.registry_prefix",
+      "kind": "string",
+      "type": "string",
+      "value_schema": {
+        "$ref": "#/$defs/boundedString"
+      },
+      "constraints": {
+        "maxLength": 4096
+      },
+      "description": "At most 4096 characters.",
+      "scope": "machine",
+      "config_versions": [
+        10
+      ],
+      "locked_reason": "unsupported_config_version",
+      "locked_source": "not accepted in managed bundle config_version 9",
+      "owner_overlay_allowed": false,
+      "min_product_version": "1.0.12",
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "sandbox.openshell.image.sandbox_runtime",
+      "kind": "string",
+      "type": "string",
+      "value_schema": {
+        "$ref": "#/$defs/boundedString"
+      },
+      "constraints": {
+        "maxLength": 4096
+      },
+      "description": "At most 4096 characters.",
+      "scope": "machine",
+      "config_versions": [
+        10
+      ],
+      "locked_reason": "unsupported_config_version",
+      "locked_source": "not accepted in managed bundle config_version 9",
+      "owner_overlay_allowed": false,
+      "min_product_version": "1.0.12",
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "sandbox.openshell.image.supervisor",
+      "kind": "string",
+      "type": "string",
+      "value_schema": {
+        "$ref": "#/$defs/boundedString"
+      },
+      "constraints": {
+        "maxLength": 4096
+      },
+      "description": "At most 4096 characters.",
+      "scope": "machine",
+      "config_versions": [
+        10
+      ],
+      "locked_reason": "unsupported_config_version",
+      "locked_source": "not accepted in managed bundle config_version 9",
+      "owner_overlay_allowed": false,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41333,7 +41588,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41357,7 +41612,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41381,7 +41636,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41401,7 +41656,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41423,7 +41678,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41447,7 +41702,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41472,7 +41727,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41495,7 +41750,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41518,7 +41773,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41545,7 +41800,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41572,7 +41827,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41594,7 +41849,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41619,7 +41874,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41648,7 +41903,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41679,7 +41934,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41723,7 +41978,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41744,7 +41999,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41773,7 +42028,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41795,7 +42050,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41818,7 +42073,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -41840,7 +42095,7 @@
       "locked_reason": "unsupported_config_version",
       "locked_source": "not accepted in managed bundle config_version 9",
       "owner_overlay_allowed": false,
-      "min_product_version": null,
+      "min_product_version": "1.0.12",
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -52154,6 +52409,11 @@
           "description": "Passive DNS observation, so an egress peer is named from the answer the process received rather than inferred from an address. Requires elevated privilege.",
           "type": "boolean"
         },
+        "enable_file_drop_detection": {
+          "default": false,
+          "description": "Detect file drops using host file observations. Requires runtime discovery and selection of Plane C with enable_host_plane set.",
+          "type": "boolean"
+        },
         "enable_host_plane": {
           "default": false,
           "description": "Explicit opt-in for kernel process, file, and identity events. Every host-plane signal is gated on an AI agent appearing in the process lineage.",
@@ -52163,22 +52423,34 @@
           "default": false,
           "type": "boolean"
         },
+        "file_drop_roots": {
+          "description": "Additional private, account-owned temporary directories for opt-in macOS or Linux file-drop detection. The sensor validates each absolute directory before observing it. Managed helpers use the protected local configuration.",
+          "items": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "type": "array",
+          "uniqueItems": true
+        },
         "min_risk_to_report": {
           "maximum": 100,
           "minimum": 1,
           "type": "integer"
         },
         "planes": {
-          "description": "Empty means a and b. Plane c additionally requires enable_host_plane; selecting it without that opt-in is ignored.",
+          "description": "Empty means a and b, plus c when enable_host_plane is set. Selecting c requires that host-plane opt-in. Plane d (agent runtime visibility) requires explicit selection.",
           "items": {
             "enum": [
               "a",
               "b",
-              "c"
+              "c",
+              "d"
             ],
             "type": "string"
           },
-          "maxItems": 3,
+          "maxItems": 4,
           "type": "array",
           "uniqueItems": true
         },
@@ -53865,7 +54137,7 @@
         },
         "openshell": {
           "additionalProperties": false,
-          "description": "How the lifecycle provides and pins OpenShell for managed sandboxes (standalone profile). DefenseClaw never ships OpenShell.",
+          "description": "How the lifecycle provides and pins OpenShell for managed sandboxes (standalone profile). The standalone rpm and pkg packages do not include OpenShell.",
           "properties": {
             "allow_downgrade": {
               "description": "install: setup only. Lets ensure apply a version below a release an account already ran; that account's sandboxes start only after its OpenShell gateway database is moved aside, which loses its sandbox records. Default false: ensure refuses and names the accounts.",
@@ -53920,7 +54192,7 @@
         },
         "owner_selection": {
           "additionalProperties": false,
-          "description": "Machine owner selection (standalone profile, signed bundles only): the machine-level settings come from the machine_overlay of the highest-priority guardrail profile among the enrolled users, otherwise from config.yaml itself. Requires guardrail.profile_selection: priority. DefenseClaw 1.0.12 and later.",
+          "description": "Machine owner selection (standalone profile, signed bundles only): the machine-level settings come from the machine_overlay of the highest-priority guardrail profile among the enrolled users, otherwise from config.yaml itself. Requires guardrail.profile_selection: priority. DefenseClaw 1.0.13 and later.",
           "properties": {
             "overlays": {
               "additionalProperties": {
@@ -54632,7 +54904,7 @@
         },
         "profile_selection": {
           "default": "strictest",
-          "description": "How a person's profile is chosen when several match: strictest (the profile that enforces at least what the others do, otherwise their strictest combination) or priority (the matching profile with the lowest guardrail.profiles.<p>.priority). DefenseClaw 1.0.12 and later.",
+          "description": "How a person's profile is chosen when several match: strictest (the profile that enforces at least what the others do, otherwise their strictest combination) or priority (the matching profile with the lowest guardrail.profiles.<p>.priority). DefenseClaw 1.0.13 and later.",
           "enum": [
             "strictest",
             "priority"
@@ -54767,13 +55039,13 @@
         },
         "machine_overlay": {
           "$ref": "#/$defs/stableName",
-          "description": "Key of enterprise.owner_selection.overlays: the machine-level settings that apply when this profile owns the machine. Unset: the machine keeps config.yaml's machine-level settings. DefenseClaw 1.0.12 and later."
+          "description": "Key of enterprise.owner_selection.overlays: the machine-level settings that apply when this profile owns the machine. Unset: the machine keeps config.yaml's machine-level settings. DefenseClaw 1.0.13 and later."
         },
         "mode": {
           "$ref": "#/$defs/guardrailModeOrInherit"
         },
         "priority": {
-          "description": "Rank of the profile under guardrail.profile_selection: priority (1 is the highest). Unique; required on every profile except guardrail.default_profile, which ranks below all and takes none. DefenseClaw 1.0.12 and later.",
+          "description": "Rank of the profile under guardrail.profile_selection: priority (1 is the highest). Unique; required on every profile except guardrail.default_profile, which ranks below all and takes none. DefenseClaw 1.0.13 and later.",
           "maximum": 1024,
           "minimum": 1,
           "type": "integer"
@@ -56524,6 +56796,23 @@
             "$ref": "#/$defs/openShellHarnessVersionKey"
           },
           "type": "object"
+        },
+        "pull_policy": {
+          "enum": [
+            "",
+            "if_not_present",
+            "never"
+          ],
+          "type": "string"
+        },
+        "registry_prefix": {
+          "$ref": "#/$defs/boundedString"
+        },
+        "sandbox_runtime": {
+          "$ref": "#/$defs/boundedString"
+        },
+        "supervisor": {
+          "$ref": "#/$defs/boundedString"
         }
       },
       "type": "object"

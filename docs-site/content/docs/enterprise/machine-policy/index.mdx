@@ -309,9 +309,9 @@ Some policy sources outrank the files DefenseClaw writes.
 
 ## Machine settings from the machine owner
 
-**Preview (1.0.12).**
+**Preview (1.0.13).**
 
-DefenseClaw 1.0.12 and later can choose a standalone device's machine-level
+DefenseClaw 1.0.13 and later can choose a standalone device's machine-level
 settings (destinations, sandboxes, gateway, updates, enrollment and every other
 key a guardrail profile cannot set) from the people DefenseClaw protects on it.
 The AI Defense control plane renders this for a policy set; a signed bundle
@@ -391,7 +391,7 @@ The management agent does not forward it. Owner changes are audited as
 | Linux, macOS | When a signed bundle is applied, at each `ensure`, the enumerator trigger and `enterprise owner reselect`. |
 | Windows | When a signed bundle is applied. The enumerator trigger and `reselect` are not available on Windows yet. |
 
-Devices before 1.0.12 refuse these keys; the control plane gives their device
+Devices before 1.0.13 refuse these keys; the control plane gives their device
 groups a compatibility render (the default policy's machine settings and
 strictest profile selection).
 

@@ -120,7 +120,10 @@ func TestGAP2035FloorCheckNewerConfigKeyShapes(t *testing.T) {
 			want: []string{"ai_discovery.runtime.enable_file_drop_detection", "ai_discovery.runtime.file_drop_roots"}},
 		{name: "existing plane selection", version: "1.0.11",
 			body: "ai_discovery:\n  runtime:\n    planes: [a, b, c]\n"},
-		{name: "release with Plane D and file-drop support", version: "1.0.12",
+		{name: "Plane D and file-drop refused on 1.0.12", version: "1.0.12",
+			body: "ai_discovery:\n  runtime:\n    planes: [a, c, d]\n    enable_file_drop_detection: true\n",
+			want: []string{"ai_discovery.runtime.enable_file_drop_detection", "ai_discovery.runtime.planes entry d"}},
+		{name: "release with Plane D and file-drop support", version: "1.0.13",
 			body: "ai_discovery:\n  runtime:\n    planes: [a, c, d]\n    enable_file_drop_detection: true\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -208,7 +211,7 @@ func TestGAP2035FloorCheckRefusesAnUnreadableConfigBeforeADowngrade(t *testing.T
 	d := newRouteFloorDevice(t)
 	writeFloorCheckConfig(t, "ai_discovery: [unclosed\n")
 	refusedWithFloorExit(t, d.floorCheck("1.0.10"), "could not be read")
-	// 1.0.11 lacks connectors.hermes (1.0.12) and 1.0.12 lacks semantic tool-result keys (1.0.13).
+	// 1.0.11 lacks connectors.hermes (1.0.12) and 1.0.12 lacks priority/file-drop/semantic keys (1.0.13).
 	refusedWithFloorExit(t, d.floorCheck("1.0.11"), "could not be read")
 	refusedWithFloorExit(t, d.floorCheck("1.0.12"), "could not be read")
 	if err := d.floorCheck("1.0.13"); err != nil {

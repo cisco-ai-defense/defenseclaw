@@ -28,6 +28,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
+	"github.com/defenseclaw/defenseclaw/internal/sensor/acquire"
 )
 
 func TestHelperRejectsUnscopedFileAccessOptIn(t *testing.T) {
@@ -250,5 +251,71 @@ targets:
 	case <-ctx.Done():
 	case <-time.After(2 * time.Second):
 		t.Fatal("manifest change did not end the helper context")
+	}
+}
+
+func TestGAP4305RunHelperManagedFileDropConfig(t *testing.T) {
+	dir := t.TempDir()
+	manifest := filepath.Join(dir, "manifest.yaml")
+	if err := os.WriteFile(manifest, []byte("version: 1\ntargets:\n  - user: alice\n    user_home: /home/alice\n    connector: codex\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	origValidate, origAccounts, origConfig, origServe := validateManifestTrust, loadEligibleAccounts, sensorConfigFor, serveHelper
+	defer func() {
+		validateManifestTrust, loadEligibleAccounts, sensorConfigFor, serveHelper = origValidate, origAccounts, origConfig, origServe
+	}()
+	validateManifestTrust = func(string) error { return nil }
+	loadEligibleAccounts = func(string) ([]enterprisehooks.UnixEligibleAccount, error) { return nil, nil }
+
+	var gotRoots []string
+	var gotEnabled bool
+	serveHelper = func(_ context.Context, _ string, _ []int, _ int, _ []string, dropRoots []string, dropEnabled bool, _ *acquire.TetragonConfig, _ func(context.Context) (any, error), _ *slog.Logger) error {
+		gotRoots, gotEnabled = dropRoots, dropEnabled
+		return nil
+	}
+
+	fileDropOn := true
+	sensorConfigFor = func(string) (sensorConfigDocument, bool, error) {
+		var doc sensorConfigDocument
+		doc.AIDiscovery.Runtime.Enabled = true
+		doc.AIDiscovery.Runtime.EnableHostPlane = true
+		doc.AIDiscovery.Runtime.EnableFileDropDetection = fileDropOn
+		doc.AIDiscovery.Runtime.FileDropRoots = []string{"/tmp/approved"}
+		return doc, true, nil
+	}
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	sock := filepath.Join(dir, "h.sock")
+	if err := runHelper(logger, sock, "", "1001", -1, "", false, "", manifest, "", false); err != nil {
+		t.Fatalf("runHelper(enabled): %v", err)
+	}
+	if !gotEnabled || !reflect.DeepEqual(gotRoots, []string{"/tmp/approved"}) {
+		t.Fatalf("managed enabled: got roots=%v enabled=%v, want [/tmp/approved] true", gotRoots, gotEnabled)
+	}
+
+	fileDropOn = false
+	if err := runHelper(logger, sock, "", "1001", -1, "", false, "", manifest, "/tmp/cli", false); err != nil {
+		t.Fatalf("runHelper(disabled): %v", err)
+	}
+	if gotEnabled || len(gotRoots) != 0 {
+		t.Fatalf("managed disabled must override CLI flag: got roots=%v enabled=%v", gotRoots, gotEnabled)
+	}
+}
+
+func TestGAP4305ServeForwardsFileDropConfig(t *testing.T) {
+	origNew := newAcquireServer
+	defer func() { newAcquireServer = origNew }()
+	var got acquire.ServerConfig
+	newAcquireServer = func(cfg acquire.ServerConfig) *acquire.Server {
+		got = cfg
+		return origNew(cfg)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	sock := filepath.Join(t.TempDir(), "sensor.sock")
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	_ = serve(ctx, sock, []int{os.Getuid()}, -1, []string{"/home/alice"}, []string{"/tmp/approved"}, true, nil, nil, logger)
+	if !got.FileDropEnabled || !reflect.DeepEqual(got.FileDropRoots, []string{"/tmp/approved"}) {
+		t.Fatalf("serve did not forward file-drop config: got enabled=%v roots=%v", got.FileDropEnabled, got.FileDropRoots)
 	}
 }

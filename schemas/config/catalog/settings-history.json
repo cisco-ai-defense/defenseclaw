@@ -1,5 +1,5 @@
 {
-  "_doc": "First DefenseClaw release whose config schema has each settings-catalog key. Written by go run ./cmd/generate-config-catalogs --record-release VERSION after each release; do not edit by hand.",
+  "_doc": "First DefenseClaw release whose config schema has each settings-catalog key. Finite scalar, item, whole-list and object-variant field choices are tracked from the first release recorded with value history. Written by go run ./cmd/generate-config-catalogs --record-release VERSION after each release; do not edit by hand.",
   "releases": [
     "1.0.0",
     "1.0.1",
@@ -12,7 +12,8 @@
     "1.0.8",
     "1.0.9",
     "1.0.10",
-    "1.0.11"
+    "1.0.11",
+    "1.0.12"
   ],
   "introduced": {
     "acp.agents.<key>.enabled": "1.0.0",
@@ -372,6 +373,7 @@
     "connector_hooks.<key>.scan_paths": "1.0.0",
     "connectors.agent_gateway.enabled": "1.0.6",
     "connectors.agent_gateway.instance_name": "1.0.6",
+    "connectors.hermes.profiles.<key>.mode": "1.0.12",
     "connectors.openclaw.hooks.mode": "1.0.10",
     "connectors.openclaw.hooks.prompt_gate": "1.0.10",
     "connectors.openclaw.install_policy": "1.0.10",
@@ -441,6 +443,12 @@
     "enterprise.inspection.ai_defense.credential": "1.0.0",
     "enterprise.inspection.ai_defense.enabled": "1.0.0",
     "enterprise.inspection.llm.credential": "1.0.0",
+    "enterprise.kernel.backend": "1.0.12",
+    "enterprise.kernel.burn_in": "1.0.12",
+    "enterprise.kernel.controls": "1.0.12",
+    "enterprise.kernel.customer_events": "1.0.12",
+    "enterprise.kernel.enforce_ack": "1.0.12",
+    "enterprise.kernel.mode": "1.0.12",
     "enterprise.machine_policy.connectors.<key>.allowed_hooks": "1.0.0",
     "enterprise.machine_policy.connectors.<key>.foreign_hooks": "1.0.0",
     "enterprise.machine_policy.connectors.<key>.higher_precedence_sources": "1.0.0",
@@ -478,6 +486,13 @@
     "enterprise.openshell.install": "1.0.1",
     "enterprise.openshell.version": "1.0.1",
     "enterprise.profile": "1.0.0",
+    "enterprise.sandbox.openshell.allow_downgrade": "1.0.12",
+    "enterprise.sandbox.openshell.driver": "1.0.12",
+    "enterprise.sandbox.openshell.driver_fallback": "1.0.12",
+    "enterprise.sandbox.openshell.e2fsprogs_dir": "1.0.12",
+    "enterprise.sandbox.openshell.gateway_port": "1.0.12",
+    "enterprise.sandbox.openshell.install": "1.0.12",
+    "enterprise.sandbox.openshell.version": "1.0.12",
     "enterprise.tetragon.burn_in": "1.0.1",
     "enterprise.tetragon.customer_events": "1.0.1",
     "enterprise.tetragon.enforce_ack": "1.0.1",
@@ -1165,6 +1180,12 @@
     "observability.pricing.models[].cache_read_per_mtok": "1.0.10",
     "observability.pricing.models[].cache_write_per_mtok": "1.0.10",
     "observability.pricing.models[].input_per_mtok": "1.0.10",
+    "observability.pricing.models[].long_context.above_input_tokens": "1.0.12",
+    "observability.pricing.models[].long_context.cache_read_per_mtok": "1.0.12",
+    "observability.pricing.models[].long_context.cache_write_per_mtok": "1.0.12",
+    "observability.pricing.models[].long_context.input_per_mtok": "1.0.12",
+    "observability.pricing.models[].long_context.output_per_mtok": "1.0.12",
+    "observability.pricing.models[].long_context.reasoning_per_mtok": "1.0.12",
     "observability.pricing.models[].model": "1.0.10",
     "observability.pricing.models[].output_per_mtok": "1.0.10",
     "observability.pricing.models[].provider": "1.0.10",
@@ -1269,6 +1290,10 @@
     "openshell.host_networking": "1.0.0",
     "openshell.image.base": "1.0.0",
     "openshell.image.harness_versions": "1.0.0",
+    "openshell.image.pull_policy": "1.0.12",
+    "openshell.image.registry_prefix": "1.0.12",
+    "openshell.image.sandbox_runtime": "1.0.12",
+    "openshell.image.supervisor": "1.0.12",
     "openshell.ingress_port": "1.0.0",
     "openshell.keep_headless": "1.0.0",
     "openshell.llm": "1.0.0",
@@ -1444,6 +1469,100 @@
     "routing.systemone.timeout_ms": "1.0.10",
     "routing.systemone.use_decision_model": "1.0.10",
     "routing.version": "1.0.0",
+    "sandbox.admin.actor_secrets": "1.0.12",
+    "sandbox.admin.allow_host_ports": "1.0.12",
+    "sandbox.admin.allow_learn_mode": "1.0.12",
+    "sandbox.admin.allow_mount": "1.0.12",
+    "sandbox.admin.allow_unblock": "1.0.12",
+    "sandbox.admin.allow_upstream_telemetry": "1.0.12",
+    "sandbox.admin.allow_yolo": "1.0.12",
+    "sandbox.admin.allowed": "1.0.12",
+    "sandbox.admin.allowed_credentials": "1.0.12",
+    "sandbox.admin.allowed_harnesses": "1.0.12",
+    "sandbox.admin.ask_hosts": "1.0.12",
+    "sandbox.admin.ask_timeout": "1.0.12",
+    "sandbox.admin.block_large_uploads": "1.0.12",
+    "sandbox.admin.delete_stopped_after": "1.0.12",
+    "sandbox.admin.driver_fallback": "1.0.12",
+    "sandbox.admin.egress_allow_only": "1.0.12",
+    "sandbox.admin.egress_block": "1.0.12",
+    "sandbox.admin.foreign_sandboxes": "1.0.12",
+    "sandbox.admin.git_push": "1.0.12",
+    "sandbox.admin.idle_suspend_after": "1.0.12",
+    "sandbox.admin.idle_suspend_tasks": "1.0.12",
+    "sandbox.admin.locked": "1.0.12",
+    "sandbox.admin.max_resources.cpu": "1.0.12",
+    "sandbox.admin.max_resources.memory": "1.0.12",
+    "sandbox.admin.max_silence_after": "1.0.12",
+    "sandbox.admin.min_profile": "1.0.12",
+    "sandbox.admin.on_silence": "1.0.12",
+    "sandbox.admin.process_tree": "1.0.12",
+    "sandbox.admin.request_access": "1.0.12",
+    "sandbox.admin.require_copy_for": "1.0.12",
+    "sandbox.admin.required_for": "1.0.12",
+    "sandbox.admin.required_pack": "1.0.12",
+    "sandbox.admin.required_pack_digest": "1.0.12",
+    "sandbox.admin.runtimes": "1.0.12",
+    "sandbox.admin.sandbox_class": "1.0.12",
+    "sandbox.admin.unattended_asks": "1.0.12",
+    "sandbox.admin.url_rules": "1.0.12",
+    "sandbox.admin.url_rules[].action": "1.0.12",
+    "sandbox.admin.url_rules[].hosts": "1.0.12",
+    "sandbox.admin.url_rules[].methods": "1.0.12",
+    "sandbox.admin.url_rules[].name": "1.0.12",
+    "sandbox.admin.url_rules[].path_prefix": "1.0.12",
+    "sandbox.admin.user_approvals": "1.0.12",
+    "sandbox.admin.when_unavailable": "1.0.12",
+    "sandbox.approvals.agent_proposals": "1.0.12",
+    "sandbox.approvals.debounce_ms": "1.0.12",
+    "sandbox.backend": "1.0.12",
+    "sandbox.box.binary": "1.0.12",
+    "sandbox.box.data_dir": "1.0.12",
+    "sandbox.box.decision_log.allows": "1.0.12",
+    "sandbox.egress.allow": "1.0.12",
+    "sandbox.egress.block": "1.0.12",
+    "sandbox.egress.block_large_uploads": "1.0.12",
+    "sandbox.egress.feed": "1.0.12",
+    "sandbox.egress.large_upload_mb": "1.0.12",
+    "sandbox.egress.ports": "1.0.12",
+    "sandbox.egress.unblocked": "1.0.12",
+    "sandbox.enabled": "1.0.12",
+    "sandbox.harnesses": "1.0.12",
+    "sandbox.ingress_port": "1.0.12",
+    "sandbox.llm": "1.0.12",
+    "sandbox.mcp.host_ports": "1.0.12",
+    "sandbox.mcp.import": "1.0.12",
+    "sandbox.openshell.binary": "1.0.12",
+    "sandbox.openshell.egress_port": "1.0.12",
+    "sandbox.openshell.gateway.name": "1.0.12",
+    "sandbox.openshell.gateway.workspace": "1.0.12",
+    "sandbox.openshell.image.base": "1.0.12",
+    "sandbox.openshell.image.harness_versions": "1.0.12",
+    "sandbox.openshell.image.pull_policy": "1.0.12",
+    "sandbox.openshell.image.registry_prefix": "1.0.12",
+    "sandbox.openshell.image.sandbox_runtime": "1.0.12",
+    "sandbox.openshell.image.supervisor": "1.0.12",
+    "sandbox.openshell.keep_headless": "1.0.12",
+    "sandbox.openshell.token_delivery": "1.0.12",
+    "sandbox.openshell.trusted_ca_bundle": "1.0.12",
+    "sandbox.openshell.upstream_telemetry": "1.0.12",
+    "sandbox.pack": "1.0.12",
+    "sandbox.pack_dir": "1.0.12",
+    "sandbox.profile": "1.0.12",
+    "sandbox.resources.cpu": "1.0.12",
+    "sandbox.resources.memory": "1.0.12",
+    "sandbox.vault.auto_capture": "1.0.12",
+    "sandbox.workdir.git_depth": "1.0.12",
+    "sandbox.workdir.masks": "1.0.12",
+    "sandbox.workdir.max_upload_mb": "1.0.12",
+    "sandbox.workdir.mode": "1.0.12",
+    "sandbox.workdir.on_exit": "1.0.12",
+    "sandbox.workdir.undo_ignored.dirs": "1.0.12",
+    "sandbox.workdir.undo_ignored.enabled": "1.0.12",
+    "sandbox.workdir.undo_ignored.max_mb": "1.0.12",
+    "sandbox.workdir.unmask": "1.0.12",
+    "sandbox.wrappers": "1.0.12",
+    "sandbox.yolo": "1.0.12",
     "scanners.codeguard": "1.0.0",
     "scanners.mcp_scanner.analyzers": "1.0.0",
     "scanners.mcp_scanner.binary": "1.0.0",
@@ -1806,5 +1925,2821 @@
     "webhooks[].type": "1.0.0",
     "webhooks[].url": "1.0.0",
     "workspace_id": "1.0.0"
+  },
+  "enum_values": {
+    "acp.mode": [
+      "\"action\"",
+      "\"observe\""
+    ],
+    "acp.profiles.<key>.fail_mode": [
+      "\"closed\"",
+      "\"open\""
+    ],
+    "acp.profiles.<key>.mode": [
+      "\"action\"",
+      "\"observe\""
+    ],
+    "admission.defaults.actions.critical": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.defaults.actions.high": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.defaults.actions.info": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.defaults.actions.low": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.defaults.actions.medium": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.defaults.scanner_overrides.<key>.critical": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.defaults.scanner_overrides.<key>.high": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.defaults.scanner_overrides.<key>.info": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.defaults.scanner_overrides.<key>.low": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.defaults.scanner_overrides.<key>.medium": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.mcp.actions.critical": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.mcp.actions.high": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.mcp.actions.info": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.mcp.actions.low": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.mcp.actions.medium": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.mcp.scanner_overrides.<key>.critical": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.mcp.scanner_overrides.<key>.high": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.mcp.scanner_overrides.<key>.info": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.mcp.scanner_overrides.<key>.low": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.mcp.scanner_overrides.<key>.medium": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.plugin.actions.critical": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.plugin.actions.high": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.plugin.actions.info": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.plugin.actions.low": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.plugin.actions.medium": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.plugin.scanner_overrides.<key>.critical": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.plugin.scanner_overrides.<key>.high": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.plugin.scanner_overrides.<key>.info": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.plugin.scanner_overrides.<key>.low": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.plugin.scanner_overrides.<key>.medium": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.skill.actions.critical": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.skill.actions.high": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.skill.actions.info": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.skill.actions.low": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.skill.actions.medium": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.skill.scanner_overrides.<key>.critical": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.skill.scanner_overrides.<key>.high": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.skill.scanner_overrides.<key>.info": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.skill.scanner_overrides.<key>.low": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "admission.skill.scanner_overrides.<key>.medium": [
+      "\"allow\"",
+      "\"block\"",
+      "\"quarantine\"",
+      "\"warn\"",
+      "{\"field\":\"file\",\"value\":\"none\"}",
+      "{\"field\":\"file\",\"value\":\"quarantine\"}",
+      "{\"field\":\"install\",\"value\":\"allow\"}",
+      "{\"field\":\"install\",\"value\":\"block\"}",
+      "{\"field\":\"install\",\"value\":\"none\"}",
+      "{\"field\":\"runtime\",\"value\":\"disable\"}",
+      "{\"field\":\"runtime\",\"value\":\"enable\"}"
+    ],
+    "ai_discovery.ide_inventory": [
+      "\"ai_only\"",
+      "\"all\"",
+      "\"off\""
+    ],
+    "ai_discovery.mode": [
+      "\"enhanced\"",
+      "\"passive\""
+    ],
+    "ai_discovery.runtime.planes": [
+      "\"a\"",
+      "\"b\"",
+      "\"c\""
+    ],
+    "application_protection.asset_policy.mode": [
+      "\"\"",
+      "\"action\"",
+      "\"observe\""
+    ],
+    "application_protection.connectors.<key>.asset_policy.mode": [
+      "\"\"",
+      "\"action\"",
+      "\"observe\""
+    ],
+    "application_protection.connectors.<key>.guardrail.cascade.lanes.effects": [
+      "\"off\"",
+      "\"on\"",
+      "\"shadow\""
+    ],
+    "application_protection.connectors.<key>.guardrail.cascade.lanes.nonshell": [
+      "\"off\"",
+      "\"on\"",
+      "\"shadow\""
+    ],
+    "application_protection.connectors.<key>.guardrail.cascade.lanes.secret_flow": [
+      "\"off\"",
+      "\"shadow\""
+    ],
+    "application_protection.connectors.<key>.guardrail.hook_fail_mode": [
+      "\"\"",
+      "\"closed\"",
+      "\"open\""
+    ],
+    "application_protection.connectors.<key>.guardrail.mode": [
+      "\"\"",
+      "\"action\"",
+      "\"observe\""
+    ],
+    "application_protection.guardrail.cascade.lanes.effects": [
+      "\"off\"",
+      "\"on\"",
+      "\"shadow\""
+    ],
+    "application_protection.guardrail.cascade.lanes.nonshell": [
+      "\"off\"",
+      "\"on\"",
+      "\"shadow\""
+    ],
+    "application_protection.guardrail.cascade.lanes.secret_flow": [
+      "\"off\"",
+      "\"shadow\""
+    ],
+    "application_protection.guardrail.hook_fail_mode": [
+      "\"\"",
+      "\"closed\"",
+      "\"open\""
+    ],
+    "application_protection.guardrail.mode": [
+      "\"\"",
+      "\"action\"",
+      "\"observe\""
+    ],
+    "asset_policy.connectors.<key>.mcp.default": [
+      "\"\"",
+      "\"allow\"",
+      "\"block\"",
+      "\"deny\""
+    ],
+    "asset_policy.connectors.<key>.mcp.registry_empty_action": [
+      "\"\"",
+      "\"allow\"",
+      "\"block\"",
+      "\"deny\"",
+      "\"warn\""
+    ],
+    "asset_policy.connectors.<key>.mode": [
+      "\"\"",
+      "\"action\"",
+      "\"observe\""
+    ],
+    "asset_policy.connectors.<key>.plugin.default": [
+      "\"\"",
+      "\"allow\"",
+      "\"block\"",
+      "\"deny\""
+    ],
+    "asset_policy.connectors.<key>.plugin.registry_empty_action": [
+      "\"\"",
+      "\"allow\"",
+      "\"block\"",
+      "\"deny\"",
+      "\"warn\""
+    ],
+    "asset_policy.connectors.<key>.skill.default": [
+      "\"\"",
+      "\"allow\"",
+      "\"block\"",
+      "\"deny\""
+    ],
+    "asset_policy.connectors.<key>.skill.registry_empty_action": [
+      "\"\"",
+      "\"allow\"",
+      "\"block\"",
+      "\"deny\"",
+      "\"warn\""
+    ],
+    "asset_policy.mcp.default": [
+      "\"allow\"",
+      "\"block\"",
+      "\"deny\""
+    ],
+    "asset_policy.mcp.registry_empty_action": [
+      "\"allow\"",
+      "\"block\"",
+      "\"deny\"",
+      "\"warn\""
+    ],
+    "asset_policy.mcp.runtime_detection.unknown_terminal_mcp": [
+      "\"\"",
+      "\"action\"",
+      "\"observe\""
+    ],
+    "asset_policy.mode": [
+      "\"action\"",
+      "\"observe\""
+    ],
+    "asset_policy.plugin.default": [
+      "\"allow\"",
+      "\"block\"",
+      "\"deny\""
+    ],
+    "asset_policy.plugin.registry_empty_action": [
+      "\"allow\"",
+      "\"block\"",
+      "\"deny\"",
+      "\"warn\""
+    ],
+    "asset_policy.plugin.runtime_detection.unknown_terminal_mcp": [
+      "\"\"",
+      "\"action\"",
+      "\"observe\""
+    ],
+    "asset_policy.skill.default": [
+      "\"allow\"",
+      "\"block\"",
+      "\"deny\""
+    ],
+    "asset_policy.skill.registry_empty_action": [
+      "\"allow\"",
+      "\"block\"",
+      "\"deny\"",
+      "\"warn\""
+    ],
+    "asset_policy.skill.runtime_detection.unknown_terminal_mcp": [
+      "\"\"",
+      "\"action\"",
+      "\"observe\""
+    ],
+    "cisco_ai_defense.api_key_env": [
+      "\"\""
+    ],
+    "claude_code.fail_mode": [
+      "\"closed\"",
+      "\"open\""
+    ],
+    "cloud_auth.mode": [
+      "\"cmid\""
+    ],
+    "codex.fail_mode": [
+      "\"closed\"",
+      "\"open\""
+    ],
+    "config_version": [
+      "10",
+      "8",
+      "9"
+    ],
+    "connector_hooks.<key>.fail_mode": [
+      "\"closed\"",
+      "\"open\""
+    ],
+    "connectors.hermes.profiles.<key>.mode": [
+      "\"action\"",
+      "\"observe\""
+    ],
+    "connectors.openclaw.hooks.mode": [
+      "\"auto\"",
+      "\"proxy\""
+    ],
+    "connectors.openclaw.install_policy": [
+      "\"auto\"",
+      "\"off\"",
+      "\"on\""
+    ],
+    "connectors.openclaw.plugin_install": [
+      "\"external\"",
+      "\"managed\""
+    ],
+    "decision_model.api_key_env": [
+      "\"\""
+    ],
+    "decision_model.hook_connectors": [
+      "\"*\""
+    ],
+    "decision_model.on_confident_block": [
+      "\"\"",
+      "\"decide\"",
+      "\"escalate\""
+    ],
+    "decision_model.protocol": [
+      "\"\"",
+      "\"gemini-decisions\"",
+      "\"system-one\""
+    ],
+    "deployment_mode": [
+      "\"\"",
+      "\"ci_cd\"",
+      "\"managed_enterprise\"",
+      "\"saas\"",
+      "\"sandboxed\"",
+      "\"server\"",
+      "\"unmanaged_byod\""
+    ],
+    "enterprise.account_join.mode": [
+      "\"off\"",
+      "\"on\""
+    ],
+    "enterprise.coexistence.per_user_install": [
+      "\"block\"",
+      "\"ignore\"",
+      "\"migrate\""
+    ],
+    "enterprise.cowork_vm_sensor.mode": [
+      "\"off\"",
+      "\"on\""
+    ],
+    "enterprise.enrollment.mode": [
+      "\"auto\"",
+      "\"manifest\""
+    ],
+    "enterprise.enrollment.root": [
+      "\"deny\"",
+      "\"exempt\"",
+      "\"inspect\""
+    ],
+    "enterprise.enrollment.unenrolled_users": [
+      "\"deny\"",
+      "\"inspect\""
+    ],
+    "enterprise.enrollment.unverified_versions": [
+      "\"refuse\"",
+      "\"report\""
+    ],
+    "enterprise.enrollment.unverified_versions_by_connector": [
+      "\"refuse\"",
+      "\"report\""
+    ],
+    "enterprise.identity.trusted_connectors[].route": [
+      "\"agent-gateway\""
+    ],
+    "enterprise.kernel.backend": [
+      "\"auto\"",
+      "\"native\"",
+      "\"shirudo\"",
+      "\"tetragon\""
+    ],
+    "enterprise.kernel.burn_in": [
+      "0"
+    ],
+    "enterprise.kernel.controls": [
+      "\"kernel.agent_hook_config_write\"",
+      "\"kernel.credential_file_read\"",
+      "\"kernel.credential_file_read.aws_config\"",
+      "\"kernel.credential_file_read.aws_credentials\"",
+      "\"kernel.credential_file_read.azure\"",
+      "\"kernel.credential_file_read.docker\"",
+      "\"kernel.credential_file_read.gcloud\"",
+      "\"kernel.credential_file_read.kube\""
+    ],
+    "enterprise.kernel.customer_events": [
+      "\"agent\"",
+      "\"off\""
+    ],
+    "enterprise.kernel.mode": [
+      "\"consume\"",
+      "\"enforce\"",
+      "\"observe\"",
+      "\"off\""
+    ],
+    "enterprise.machine_policy.connectors.<key>.foreign_hooks": [
+      "\"allow\"",
+      "\"remove\"",
+      "\"report\""
+    ],
+    "enterprise.machine_policy.connectors.<key>.higher_precedence_sources": [
+      "\"fail\"",
+      "\"warn\""
+    ],
+    "enterprise.machine_policy.connectors.<key>.managed_hooks_only": [
+      "\"enforce\"",
+      "\"preserve\""
+    ],
+    "enterprise.machine_policy.connectors.<key>.ownership": [
+      "\"merge\"",
+      "\"off\"",
+      "\"verify_only\""
+    ],
+    "enterprise.machine_policy.connectors.claudecode.foreign_hooks": [
+      "\"allow\"",
+      "\"remove\"",
+      "\"report\""
+    ],
+    "enterprise.machine_policy.connectors.claudecode.higher_precedence_sources": [
+      "\"fail\"",
+      "\"warn\""
+    ],
+    "enterprise.machine_policy.connectors.claudecode.managed_hooks_only": [
+      "\"enforce\"",
+      "\"preserve\""
+    ],
+    "enterprise.machine_policy.connectors.claudecode.ownership": [
+      "\"merge\"",
+      "\"off\"",
+      "\"verify_only\""
+    ],
+    "enterprise.machine_policy.connectors.claudecode.version_floor": [
+      "\"enforce\"",
+      "\"off\"",
+      "\"report\""
+    ],
+    "enterprise.machine_policy.connectors.copilot.foreign_hooks": [
+      "\"allow\"",
+      "\"remove\"",
+      "\"report\""
+    ],
+    "enterprise.machine_policy.connectors.copilot.harness_preference": [
+      "\"sdk\"",
+      "\"unmanaged\""
+    ],
+    "enterprise.machine_policy.connectors.copilot.higher_precedence_sources": [
+      "\"fail\"",
+      "\"warn\""
+    ],
+    "enterprise.machine_policy.connectors.copilot.local_harness": [
+      "\"govern\"",
+      "\"retire\""
+    ],
+    "enterprise.machine_policy.connectors.copilot.managed_hooks_only": [
+      "\"enforce\"",
+      "\"preserve\""
+    ],
+    "enterprise.machine_policy.connectors.copilot.ownership": [
+      "\"merge\"",
+      "\"off\"",
+      "\"verify_only\""
+    ],
+    "enterprise.machine_policy.default.foreign_hooks": [
+      "\"allow\"",
+      "\"remove\"",
+      "\"report\""
+    ],
+    "enterprise.machine_policy.default.higher_precedence_sources": [
+      "\"fail\"",
+      "\"warn\""
+    ],
+    "enterprise.machine_policy.default.managed_hooks_only": [
+      "\"enforce\"",
+      "\"preserve\""
+    ],
+    "enterprise.machine_policy.default.ownership": [
+      "\"merge\"",
+      "\"off\"",
+      "\"verify_only\""
+    ],
+    "enterprise.machine_policy.windows_wsl.agent_sessions": [
+      "\"allow\"",
+      "\"block\""
+    ],
+    "enterprise.machine_policy.windows_wsl.claude_desktop_key": [
+      "\"create\"",
+      "\"merge\""
+    ],
+    "enterprise.machine_policy.windows_wsl.editor_settings": [
+      "\"allow\"",
+      "\"repair\"",
+      "\"report\""
+    ],
+    "enterprise.machine_policy.windows_wsl.platform": [
+      "\"disable\"",
+      "\"leave\""
+    ],
+    "enterprise.openshell.driver": [
+      "\"\"",
+      "\"auto\"",
+      "\"docker\"",
+      "\"vm\""
+    ],
+    "enterprise.openshell.driver_fallback": [
+      "\"\"",
+      "\"docker\"",
+      "\"none\""
+    ],
+    "enterprise.openshell.install": [
+      "\"\"",
+      "\"prerequisite\"",
+      "\"setup\""
+    ],
+    "enterprise.profile": [
+      "\"secure_client\"",
+      "\"standalone\""
+    ],
+    "enterprise.sandbox.openshell.driver": [
+      "\"\"",
+      "\"auto\"",
+      "\"docker\"",
+      "\"vm\""
+    ],
+    "enterprise.sandbox.openshell.driver_fallback": [
+      "\"\"",
+      "\"docker\"",
+      "\"none\""
+    ],
+    "enterprise.sandbox.openshell.install": [
+      "\"\"",
+      "\"prerequisite\"",
+      "\"setup\""
+    ],
+    "enterprise.tetragon.burn_in": [
+      "0"
+    ],
+    "enterprise.tetragon.customer_events": [
+      "\"agent\"",
+      "\"off\""
+    ],
+    "enterprise.tetragon.mode": [
+      "\"consume\"",
+      "\"enforce\"",
+      "\"observe\"",
+      "\"off\""
+    ],
+    "enterprise.trust.mode": [
+      "\"\"",
+      "\"authenticode\"",
+      "\"hash_pinned\""
+    ],
+    "gateway.config_reload.mode": [
+      "\"hot\"",
+      "\"restart\""
+    ],
+    "gateway.fleet_mode": [
+      "\"\"",
+      "\"auto\"",
+      "\"disabled\"",
+      "\"enabled\""
+    ],
+    "gateway.token_env": [
+      "\"\""
+    ],
+    "guardrail.api_key_env": [
+      "\"\""
+    ],
+    "guardrail.cascade.lanes.effects": [
+      "\"off\"",
+      "\"on\"",
+      "\"shadow\""
+    ],
+    "guardrail.cascade.lanes.nonshell": [
+      "\"off\"",
+      "\"on\"",
+      "\"shadow\""
+    ],
+    "guardrail.cascade.lanes.secret_flow": [
+      "\"off\"",
+      "\"shadow\""
+    ],
+    "guardrail.cisco_trust_level": [
+      "\"advisory\"",
+      "\"full\"",
+      "\"none\""
+    ],
+    "guardrail.connectors.<key>.cascade.lanes.effects": [
+      "\"off\"",
+      "\"on\"",
+      "\"shadow\""
+    ],
+    "guardrail.connectors.<key>.cascade.lanes.nonshell": [
+      "\"off\"",
+      "\"on\"",
+      "\"shadow\""
+    ],
+    "guardrail.connectors.<key>.cascade.lanes.secret_flow": [
+      "\"off\"",
+      "\"shadow\""
+    ],
+    "guardrail.connectors.<key>.hook_fail_mode": [
+      "\"\"",
+      "\"closed\"",
+      "\"open\""
+    ],
+    "guardrail.connectors.<key>.mode": [
+      "\"\"",
+      "\"action\"",
+      "\"observe\""
+    ],
+    "guardrail.detection_strategy": [
+      "\"judge_first\"",
+      "\"regex_judge\"",
+      "\"regex_only\""
+    ],
+    "guardrail.detection_strategy_completion": [
+      "\"\"",
+      "\"judge_first\"",
+      "\"regex_judge\"",
+      "\"regex_only\""
+    ],
+    "guardrail.detection_strategy_prompt": [
+      "\"\"",
+      "\"judge_first\"",
+      "\"regex_judge\"",
+      "\"regex_only\""
+    ],
+    "guardrail.detection_strategy_tool_call": [
+      "\"\"",
+      "\"judge_first\"",
+      "\"regex_judge\"",
+      "\"regex_only\""
+    ],
+    "guardrail.effects_rules_tier": [
+      "\"full\"",
+      "\"restricted\""
+    ],
+    "guardrail.hook_fail_mode": [
+      "\"closed\"",
+      "\"open\""
+    ],
+    "guardrail.judge.api_key_env": [
+      "\"\""
+    ],
+    "guardrail.judge.hook_connectors": [
+      "\"*\""
+    ],
+    "guardrail.judge.intent_scope": [
+      "\"\"",
+      "\"off\"",
+      "\"shadow\""
+    ],
+    "guardrail.judge.llm.api_key_env": [
+      "\"\""
+    ],
+    "guardrail.judge.llm.azure.auth_mode": [
+      "\"api_key\"",
+      "\"managed_identity\""
+    ],
+    "guardrail.judge.llm.bedrock.access_key_env": [
+      "\"\""
+    ],
+    "guardrail.judge.llm.bedrock.auth_mode": [
+      "\"api_key\"",
+      "\"iam_credentials\"",
+      "\"instance_role\"",
+      "\"profile\""
+    ],
+    "guardrail.judge.llm.bedrock.secret_key_env": [
+      "\"\""
+    ],
+    "guardrail.judge.llm.bedrock.session_token_env": [
+      "\"\""
+    ],
+    "guardrail.judge.llm.vertex.auth_mode": [
+      "\"adc\"",
+      "\"service_account\"",
+      "\"workload_identity\""
+    ],
+    "guardrail.judge.llm.vertex.service_account_json_env": [
+      "\"\""
+    ],
+    "guardrail.llm.api_key_env": [
+      "\"\""
+    ],
+    "guardrail.llm.azure.auth_mode": [
+      "\"api_key\"",
+      "\"managed_identity\""
+    ],
+    "guardrail.llm.bedrock.access_key_env": [
+      "\"\""
+    ],
+    "guardrail.llm.bedrock.auth_mode": [
+      "\"api_key\"",
+      "\"iam_credentials\"",
+      "\"instance_role\"",
+      "\"profile\""
+    ],
+    "guardrail.llm.bedrock.secret_key_env": [
+      "\"\""
+    ],
+    "guardrail.llm.bedrock.session_token_env": [
+      "\"\""
+    ],
+    "guardrail.llm.vertex.auth_mode": [
+      "\"adc\"",
+      "\"service_account\"",
+      "\"workload_identity\""
+    ],
+    "guardrail.llm.vertex.service_account_json_env": [
+      "\"\""
+    ],
+    "guardrail.llm_role": [
+      "\"\"",
+      "\"judge_and_agent\"",
+      "\"judge_only\""
+    ],
+    "guardrail.mode": [
+      "\"action\"",
+      "\"observe\""
+    ],
+    "guardrail.profiles.<key>.cascade.lanes.effects": [
+      "\"off\"",
+      "\"on\"",
+      "\"shadow\""
+    ],
+    "guardrail.profiles.<key>.cascade.lanes.nonshell": [
+      "\"off\"",
+      "\"on\"",
+      "\"shadow\""
+    ],
+    "guardrail.profiles.<key>.cascade.lanes.secret_flow": [
+      "\"off\"",
+      "\"shadow\""
+    ],
+    "guardrail.profiles.<key>.connectors.<key>.cascade.lanes.effects": [
+      "\"off\"",
+      "\"on\"",
+      "\"shadow\""
+    ],
+    "guardrail.profiles.<key>.connectors.<key>.cascade.lanes.nonshell": [
+      "\"off\"",
+      "\"on\"",
+      "\"shadow\""
+    ],
+    "guardrail.profiles.<key>.connectors.<key>.cascade.lanes.secret_flow": [
+      "\"off\"",
+      "\"shadow\""
+    ],
+    "guardrail.profiles.<key>.connectors.<key>.mode": [
+      "\"\"",
+      "\"action\"",
+      "\"observe\""
+    ],
+    "guardrail.profiles.<key>.mode": [
+      "\"\"",
+      "\"action\"",
+      "\"observe\""
+    ],
+    "guardrail.profiles.<key>.sandbox.driver_fallback": [
+      "\"\"",
+      "\"docker\"",
+      "\"none\""
+    ],
+    "guardrail.profiles.<key>.sandbox.foreign_sandboxes": [
+      "\"\"",
+      "\"alert\"",
+      "\"stop\""
+    ],
+    "guardrail.profiles.<key>.sandbox.git_push": [
+      "\"\"",
+      "\"allow\"",
+      "\"ask\"",
+      "\"deny\""
+    ],
+    "guardrail.profiles.<key>.sandbox.locked": [
+      "\"mcp.host_ports\"",
+      "\"mcp.import\"",
+      "\"pack\"",
+      "\"profile\"",
+      "\"resources\"",
+      "\"workdir.mode\"",
+      "\"workdir.unmask\"",
+      "\"yolo\""
+    ],
+    "guardrail.profiles.<key>.sandbox.min_profile": [
+      "\"\"",
+      "\"balanced\"",
+      "\"open\"",
+      "\"strict\""
+    ],
+    "guardrail.profiles.<key>.sandbox.on_silence": [
+      "\"\"",
+      "\"alert\"",
+      "\"stop\""
+    ],
+    "guardrail.profiles.<key>.sandbox.runtimes": [
+      "\"box\"",
+      "\"openshell\"",
+      "\"substrate\""
+    ],
+    "guardrail.profiles.<key>.sandbox.sandbox_class": [
+      "\"\"",
+      "\"gvisor\"",
+      "\"microvm\""
+    ],
+    "guardrail.profiles.<key>.sandbox.unattended_asks": [
+      "\"\"",
+      "\"deny\"",
+      "\"queue\""
+    ],
+    "guardrail.profiles.<key>.sandbox.user_approvals": [
+      "\"\"",
+      "\"none\"",
+      "\"session\""
+    ],
+    "guardrail.profiles.<key>.sandbox.when_unavailable": [
+      "\"\"",
+      "\"alert\"",
+      "\"refuse\""
+    ],
+    "guardrail.protected_files.on_change": [
+      "\"\"",
+      "\"alert\"",
+      "\"off\"",
+      "\"restore\""
+    ],
+    "guardrail.scanner_mode": [
+      "\"both\"",
+      "\"local\"",
+      "\"remote\""
+    ],
+    "guardrail.secret_flow.sink_action.default": [
+      "\"alert\""
+    ],
+    "guardrail.secret_flow.sink_action.strict": [
+      "\"alert\"",
+      "\"block\""
+    ],
+    "inspect_llm.api_key_env": [
+      "\"\""
+    ],
+    "llm.api_key_env": [
+      "\"\""
+    ],
+    "llm.azure.auth_mode": [
+      "\"api_key\"",
+      "\"managed_identity\""
+    ],
+    "llm.bedrock.access_key_env": [
+      "\"\""
+    ],
+    "llm.bedrock.auth_mode": [
+      "\"api_key\"",
+      "\"iam_credentials\"",
+      "\"instance_role\"",
+      "\"profile\""
+    ],
+    "llm.bedrock.secret_key_env": [
+      "\"\""
+    ],
+    "llm.bedrock.session_token_env": [
+      "\"\""
+    ],
+    "llm.vertex.auth_mode": [
+      "\"adc\"",
+      "\"service_account\"",
+      "\"workload_identity\""
+    ],
+    "llm.vertex.service_account_json_env": [
+      "\"\""
+    ],
+    "llm_providers.custom[].azure.auth_mode": [
+      "\"api_key\"",
+      "\"managed_identity\""
+    ],
+    "llm_providers.custom[].bedrock.access_key_env": [
+      "\"\""
+    ],
+    "llm_providers.custom[].bedrock.auth_mode": [
+      "\"api_key\"",
+      "\"iam_credentials\"",
+      "\"instance_role\"",
+      "\"profile\""
+    ],
+    "llm_providers.custom[].bedrock.secret_key_env": [
+      "\"\""
+    ],
+    "llm_providers.custom[].bedrock.session_token_env": [
+      "\"\""
+    ],
+    "llm_providers.custom[].vertex.auth_mode": [
+      "\"adc\"",
+      "\"service_account\"",
+      "\"workload_identity\""
+    ],
+    "llm_providers.custom[].vertex.service_account_json_env": [
+      "\"\""
+    ],
+    "mcp_actions.critical.file": [
+      "\"none\"",
+      "\"quarantine\""
+    ],
+    "mcp_actions.critical.install": [
+      "\"allow\"",
+      "\"block\"",
+      "\"none\""
+    ],
+    "mcp_actions.critical.runtime": [
+      "\"disable\"",
+      "\"enable\""
+    ],
+    "mcp_actions.high.file": [
+      "\"none\"",
+      "\"quarantine\""
+    ],
+    "mcp_actions.high.install": [
+      "\"allow\"",
+      "\"block\"",
+      "\"none\""
+    ],
+    "mcp_actions.high.runtime": [
+      "\"disable\"",
+      "\"enable\""
+    ],
+    "mcp_actions.info.file": [
+      "\"none\"",
+      "\"quarantine\""
+    ],
+    "mcp_actions.info.install": [
+      "\"allow\"",
+      "\"block\"",
+      "\"none\""
+    ],
+    "mcp_actions.info.runtime": [
+      "\"disable\"",
+      "\"enable\""
+    ],
+    "mcp_actions.low.file": [
+      "\"none\"",
+      "\"quarantine\""
+    ],
+    "mcp_actions.low.install": [
+      "\"allow\"",
+      "\"block\"",
+      "\"none\""
+    ],
+    "mcp_actions.low.runtime": [
+      "\"disable\"",
+      "\"enable\""
+    ],
+    "mcp_actions.medium.file": [
+      "\"none\"",
+      "\"quarantine\""
+    ],
+    "mcp_actions.medium.install": [
+      "\"allow\"",
+      "\"block\"",
+      "\"none\""
+    ],
+    "mcp_actions.medium.runtime": [
+      "\"disable\"",
+      "\"enable\""
+    ],
+    "observability.bucket_catalog_version": [
+      "1"
+    ],
+    "observability.buckets.<key>.redaction_profile": [
+      "\"content\"",
+      "\"none\"",
+      "\"sensitive\"",
+      "\"strict\""
+    ],
+    "observability.connectors.<key>.webhooks[].events": [
+      "\"block\"",
+      "\"drift\"",
+      "\"guardrail\"",
+      "\"health\"",
+      "\"scan\""
+    ],
+    "observability.connectors.<key>.webhooks[].min_severity": [
+      "\"CRITICAL\"",
+      "\"HIGH\"",
+      "\"INFO\"",
+      "\"LOW\"",
+      "\"MEDIUM\""
+    ],
+    "observability.connectors.<key>.webhooks[].type": [
+      "\"generic\"",
+      "\"pagerduty\"",
+      "\"slack\"",
+      "\"webex\""
+    ],
+    "observability.defaults.redaction_profile": [
+      "\"content\"",
+      "\"none\"",
+      "\"sensitive\"",
+      "\"strict\""
+    ],
+    "observability.destinations[kind=console].kind": [
+      "\"console\""
+    ],
+    "observability.destinations[kind=console].routes[].action": [
+      "\"drop\"",
+      "\"send\""
+    ],
+    "observability.destinations[kind=console].routes[].redaction_profile": [
+      "\"content\"",
+      "\"none\"",
+      "\"sensitive\"",
+      "\"strict\""
+    ],
+    "observability.destinations[kind=console].routes[].selector.actions": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=console].routes[].selector.buckets": [
+      "\"agent.lifecycle\"",
+      "\"ai.discovery\"",
+      "\"asset.lifecycle\"",
+      "\"asset.scan\"",
+      "\"compliance.activity\"",
+      "\"diagnostic\"",
+      "\"enforcement.action\"",
+      "\"guardrail.evaluation\"",
+      "\"model.io\"",
+      "\"network.egress\"",
+      "\"platform.health\"",
+      "\"security.finding\"",
+      "\"telemetry.ingest\"",
+      "\"tool.activity\"",
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=console].routes[].selector.connectors": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=console].routes[].selector.event_names": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=console].routes[].selector.min_severity": [
+      "\"CRITICAL\"",
+      "\"HIGH\"",
+      "\"INFO\"",
+      "\"LOW\"",
+      "\"MEDIUM\""
+    ],
+    "observability.destinations[kind=console].routes[].selector.sources": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=console].routes[].signals": [
+      "[\"logs\"]"
+    ],
+    "observability.destinations[kind=console].send.buckets": [
+      "\"agent.lifecycle\"",
+      "\"ai.discovery\"",
+      "\"asset.lifecycle\"",
+      "\"asset.scan\"",
+      "\"compliance.activity\"",
+      "\"diagnostic\"",
+      "\"enforcement.action\"",
+      "\"guardrail.evaluation\"",
+      "\"model.io\"",
+      "\"network.egress\"",
+      "\"platform.health\"",
+      "\"security.finding\"",
+      "\"telemetry.ingest\"",
+      "\"tool.activity\"",
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=console].send.redaction_profile": [
+      "\"content\"",
+      "\"none\"",
+      "\"sensitive\"",
+      "\"strict\""
+    ],
+    "observability.destinations[kind=console].send.signals": [
+      "[\"logs\"]"
+    ],
+    "observability.destinations[kind=http_jsonl].kind": [
+      "\"http_jsonl\""
+    ],
+    "observability.destinations[kind=http_jsonl].method": [
+      "\"PATCH\"",
+      "\"POST\"",
+      "\"PUT\""
+    ],
+    "observability.destinations[kind=http_jsonl].routes[].action": [
+      "\"drop\"",
+      "\"send\""
+    ],
+    "observability.destinations[kind=http_jsonl].routes[].redaction_profile": [
+      "\"content\"",
+      "\"none\"",
+      "\"sensitive\"",
+      "\"strict\""
+    ],
+    "observability.destinations[kind=http_jsonl].routes[].selector.actions": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=http_jsonl].routes[].selector.buckets": [
+      "\"agent.lifecycle\"",
+      "\"ai.discovery\"",
+      "\"asset.lifecycle\"",
+      "\"asset.scan\"",
+      "\"compliance.activity\"",
+      "\"diagnostic\"",
+      "\"enforcement.action\"",
+      "\"guardrail.evaluation\"",
+      "\"model.io\"",
+      "\"network.egress\"",
+      "\"platform.health\"",
+      "\"security.finding\"",
+      "\"telemetry.ingest\"",
+      "\"tool.activity\"",
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=http_jsonl].routes[].selector.connectors": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=http_jsonl].routes[].selector.event_names": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=http_jsonl].routes[].selector.min_severity": [
+      "\"CRITICAL\"",
+      "\"HIGH\"",
+      "\"INFO\"",
+      "\"LOW\"",
+      "\"MEDIUM\""
+    ],
+    "observability.destinations[kind=http_jsonl].routes[].selector.sources": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=http_jsonl].routes[].signals": [
+      "[\"logs\"]"
+    ],
+    "observability.destinations[kind=http_jsonl].send.buckets": [
+      "\"agent.lifecycle\"",
+      "\"ai.discovery\"",
+      "\"asset.lifecycle\"",
+      "\"asset.scan\"",
+      "\"compliance.activity\"",
+      "\"diagnostic\"",
+      "\"enforcement.action\"",
+      "\"guardrail.evaluation\"",
+      "\"model.io\"",
+      "\"network.egress\"",
+      "\"platform.health\"",
+      "\"security.finding\"",
+      "\"telemetry.ingest\"",
+      "\"tool.activity\"",
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=http_jsonl].send.redaction_profile": [
+      "\"content\"",
+      "\"none\"",
+      "\"sensitive\"",
+      "\"strict\""
+    ],
+    "observability.destinations[kind=http_jsonl].send.signals": [
+      "[\"logs\"]"
+    ],
+    "observability.destinations[kind=jsonl].kind": [
+      "\"jsonl\""
+    ],
+    "observability.destinations[kind=jsonl].routes[].action": [
+      "\"drop\"",
+      "\"send\""
+    ],
+    "observability.destinations[kind=jsonl].routes[].redaction_profile": [
+      "\"content\"",
+      "\"none\"",
+      "\"sensitive\"",
+      "\"strict\""
+    ],
+    "observability.destinations[kind=jsonl].routes[].selector.actions": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=jsonl].routes[].selector.buckets": [
+      "\"agent.lifecycle\"",
+      "\"ai.discovery\"",
+      "\"asset.lifecycle\"",
+      "\"asset.scan\"",
+      "\"compliance.activity\"",
+      "\"diagnostic\"",
+      "\"enforcement.action\"",
+      "\"guardrail.evaluation\"",
+      "\"model.io\"",
+      "\"network.egress\"",
+      "\"platform.health\"",
+      "\"security.finding\"",
+      "\"telemetry.ingest\"",
+      "\"tool.activity\"",
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=jsonl].routes[].selector.connectors": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=jsonl].routes[].selector.event_names": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=jsonl].routes[].selector.min_severity": [
+      "\"CRITICAL\"",
+      "\"HIGH\"",
+      "\"INFO\"",
+      "\"LOW\"",
+      "\"MEDIUM\""
+    ],
+    "observability.destinations[kind=jsonl].routes[].selector.sources": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=jsonl].routes[].signals": [
+      "[\"logs\"]"
+    ],
+    "observability.destinations[kind=jsonl].send.buckets": [
+      "\"agent.lifecycle\"",
+      "\"ai.discovery\"",
+      "\"asset.lifecycle\"",
+      "\"asset.scan\"",
+      "\"compliance.activity\"",
+      "\"diagnostic\"",
+      "\"enforcement.action\"",
+      "\"guardrail.evaluation\"",
+      "\"model.io\"",
+      "\"network.egress\"",
+      "\"platform.health\"",
+      "\"security.finding\"",
+      "\"telemetry.ingest\"",
+      "\"tool.activity\"",
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=jsonl].send.redaction_profile": [
+      "\"content\"",
+      "\"none\"",
+      "\"sensitive\"",
+      "\"strict\""
+    ],
+    "observability.destinations[kind=jsonl].send.signals": [
+      "[\"logs\"]"
+    ],
+    "observability.destinations[kind=otlp].kind": [
+      "\"otlp\""
+    ],
+    "observability.destinations[kind=otlp].preset": [
+      "\"galileo\""
+    ],
+    "observability.destinations[kind=otlp].protocol": [
+      "\"grpc\"",
+      "\"grpc/protobuf\"",
+      "\"http\"",
+      "\"http/protobuf\""
+    ],
+    "observability.destinations[kind=otlp].routes[].action": [
+      "\"drop\"",
+      "\"send\""
+    ],
+    "observability.destinations[kind=otlp].routes[].redaction_profile": [
+      "\"content\"",
+      "\"none\"",
+      "\"sensitive\"",
+      "\"strict\""
+    ],
+    "observability.destinations[kind=otlp].routes[].selector.actions": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=otlp].routes[].selector.buckets": [
+      "\"agent.lifecycle\"",
+      "\"ai.discovery\"",
+      "\"asset.lifecycle\"",
+      "\"asset.scan\"",
+      "\"compliance.activity\"",
+      "\"diagnostic\"",
+      "\"enforcement.action\"",
+      "\"guardrail.evaluation\"",
+      "\"model.io\"",
+      "\"network.egress\"",
+      "\"platform.health\"",
+      "\"security.finding\"",
+      "\"telemetry.ingest\"",
+      "\"tool.activity\"",
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=otlp].routes[].selector.connectors": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=otlp].routes[].selector.event_names": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=otlp].routes[].selector.min_severity": [
+      "\"CRITICAL\"",
+      "\"HIGH\"",
+      "\"INFO\"",
+      "\"LOW\"",
+      "\"MEDIUM\""
+    ],
+    "observability.destinations[kind=otlp].routes[].selector.sources": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=otlp].routes[].signals": [
+      "\"logs\"",
+      "\"metrics\"",
+      "\"traces\""
+    ],
+    "observability.destinations[kind=otlp].send.buckets": [
+      "\"agent.lifecycle\"",
+      "\"ai.discovery\"",
+      "\"asset.lifecycle\"",
+      "\"asset.scan\"",
+      "\"compliance.activity\"",
+      "\"diagnostic\"",
+      "\"enforcement.action\"",
+      "\"guardrail.evaluation\"",
+      "\"model.io\"",
+      "\"network.egress\"",
+      "\"platform.health\"",
+      "\"security.finding\"",
+      "\"telemetry.ingest\"",
+      "\"tool.activity\"",
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=otlp].send.redaction_profile": [
+      "\"content\"",
+      "\"none\"",
+      "\"sensitive\"",
+      "\"strict\""
+    ],
+    "observability.destinations[kind=otlp].send.signals": [
+      "\"logs\"",
+      "\"metrics\"",
+      "\"traces\""
+    ],
+    "observability.destinations[kind=prometheus].kind": [
+      "\"prometheus\""
+    ],
+    "observability.destinations[kind=prometheus].routes[].action": [
+      "\"drop\"",
+      "\"send\""
+    ],
+    "observability.destinations[kind=prometheus].routes[].selector.actions": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=prometheus].routes[].selector.buckets": [
+      "\"agent.lifecycle\"",
+      "\"ai.discovery\"",
+      "\"asset.lifecycle\"",
+      "\"asset.scan\"",
+      "\"compliance.activity\"",
+      "\"diagnostic\"",
+      "\"enforcement.action\"",
+      "\"guardrail.evaluation\"",
+      "\"model.io\"",
+      "\"network.egress\"",
+      "\"platform.health\"",
+      "\"security.finding\"",
+      "\"telemetry.ingest\"",
+      "\"tool.activity\"",
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=prometheus].routes[].selector.connectors": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=prometheus].routes[].selector.event_names": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=prometheus].routes[].selector.min_severity": [
+      "\"CRITICAL\"",
+      "\"HIGH\"",
+      "\"INFO\"",
+      "\"LOW\"",
+      "\"MEDIUM\""
+    ],
+    "observability.destinations[kind=prometheus].routes[].selector.sources": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=prometheus].routes[].signals": [
+      "[\"metrics\"]"
+    ],
+    "observability.destinations[kind=prometheus].send.buckets": [
+      "\"agent.lifecycle\"",
+      "\"ai.discovery\"",
+      "\"asset.lifecycle\"",
+      "\"asset.scan\"",
+      "\"compliance.activity\"",
+      "\"diagnostic\"",
+      "\"enforcement.action\"",
+      "\"guardrail.evaluation\"",
+      "\"model.io\"",
+      "\"network.egress\"",
+      "\"platform.health\"",
+      "\"security.finding\"",
+      "\"telemetry.ingest\"",
+      "\"tool.activity\"",
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=prometheus].send.signals": [
+      "[\"metrics\"]"
+    ],
+    "observability.destinations[kind=splunk_hec].kind": [
+      "\"splunk_hec\""
+    ],
+    "observability.destinations[kind=splunk_hec].local_stack.marker": [
+      "\"defenseclaw-local-splunk\""
+    ],
+    "observability.destinations[kind=splunk_hec].routes[].action": [
+      "\"drop\"",
+      "\"send\""
+    ],
+    "observability.destinations[kind=splunk_hec].routes[].redaction_profile": [
+      "\"content\"",
+      "\"none\"",
+      "\"sensitive\"",
+      "\"strict\""
+    ],
+    "observability.destinations[kind=splunk_hec].routes[].selector.actions": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=splunk_hec].routes[].selector.buckets": [
+      "\"agent.lifecycle\"",
+      "\"ai.discovery\"",
+      "\"asset.lifecycle\"",
+      "\"asset.scan\"",
+      "\"compliance.activity\"",
+      "\"diagnostic\"",
+      "\"enforcement.action\"",
+      "\"guardrail.evaluation\"",
+      "\"model.io\"",
+      "\"network.egress\"",
+      "\"platform.health\"",
+      "\"security.finding\"",
+      "\"telemetry.ingest\"",
+      "\"tool.activity\"",
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=splunk_hec].routes[].selector.connectors": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=splunk_hec].routes[].selector.event_names": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=splunk_hec].routes[].selector.min_severity": [
+      "\"CRITICAL\"",
+      "\"HIGH\"",
+      "\"INFO\"",
+      "\"LOW\"",
+      "\"MEDIUM\""
+    ],
+    "observability.destinations[kind=splunk_hec].routes[].selector.sources": [
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=splunk_hec].routes[].signals": [
+      "[\"logs\"]"
+    ],
+    "observability.destinations[kind=splunk_hec].send.buckets": [
+      "\"agent.lifecycle\"",
+      "\"ai.discovery\"",
+      "\"asset.lifecycle\"",
+      "\"asset.scan\"",
+      "\"compliance.activity\"",
+      "\"diagnostic\"",
+      "\"enforcement.action\"",
+      "\"guardrail.evaluation\"",
+      "\"model.io\"",
+      "\"network.egress\"",
+      "\"platform.health\"",
+      "\"security.finding\"",
+      "\"telemetry.ingest\"",
+      "\"tool.activity\"",
+      "{\"whole_list\":[\"*\"]}"
+    ],
+    "observability.destinations[kind=splunk_hec].send.redaction_profile": [
+      "\"content\"",
+      "\"none\"",
+      "\"sensitive\"",
+      "\"strict\""
+    ],
+    "observability.destinations[kind=splunk_hec].send.signals": [
+      "[\"logs\"]"
+    ],
+    "observability.metric_policy.temporality": [
+      "\"cumulative\"",
+      "\"delta\""
+    ],
+    "observability.pricing.unknown_model": [
+      "\"fallback\"",
+      "\"omit\""
+    ],
+    "observability.redaction_profiles.<key>.detectors": [
+      "\"credentials\"",
+      "\"pii\"",
+      "\"secrets\""
+    ],
+    "observability.redaction_profiles.<key>.extends": [
+      "\"content\"",
+      "\"sensitive\"",
+      "\"strict\""
+    ],
+    "observability.redaction_profiles.<key>.field_classes.content": [
+      "\"detect\"",
+      "\"hash\"",
+      "\"preserve\"",
+      "\"remove\"",
+      "\"whole\""
+    ],
+    "observability.redaction_profiles.<key>.field_classes.credential": [
+      "\"detect\"",
+      "\"hash\"",
+      "\"preserve\"",
+      "\"remove\"",
+      "\"whole\""
+    ],
+    "observability.redaction_profiles.<key>.field_classes.error": [
+      "\"detect\"",
+      "\"hash\"",
+      "\"preserve\"",
+      "\"remove\"",
+      "\"whole\""
+    ],
+    "observability.redaction_profiles.<key>.field_classes.evidence": [
+      "\"detect\"",
+      "\"hash\"",
+      "\"preserve\"",
+      "\"remove\"",
+      "\"whole\""
+    ],
+    "observability.redaction_profiles.<key>.field_classes.identifier": [
+      "\"detect\"",
+      "\"hash\"",
+      "\"preserve\"",
+      "\"remove\"",
+      "\"whole\""
+    ],
+    "observability.redaction_profiles.<key>.field_classes.metadata": [
+      "\"detect\"",
+      "\"hash\"",
+      "\"preserve\"",
+      "\"remove\"",
+      "\"whole\""
+    ],
+    "observability.redaction_profiles.<key>.field_classes.path": [
+      "\"detect\"",
+      "\"hash\"",
+      "\"preserve\"",
+      "\"remove\"",
+      "\"whole\""
+    ],
+    "observability.redaction_profiles.<key>.field_classes.reason": [
+      "\"detect\"",
+      "\"hash\"",
+      "\"preserve\"",
+      "\"remove\"",
+      "\"whole\""
+    ],
+    "observability.tokenomics.cost.currency": [
+      "\"USD\""
+    ],
+    "observability.tokenomics.local_store.granularity": [
+      "\"hour\""
+    ],
+    "observability.tokenomics.metrics.labels": [
+      "\"call_role\"",
+      "\"connector\"",
+      "\"model\"",
+      "\"profile\"",
+      "\"provider\"",
+      "\"route_decision\""
+    ],
+    "observability.tokenomics.roles": [
+      "\"agent\"",
+      "\"ai_defense\"",
+      "\"decision_model\"",
+      "\"judge\"",
+      "\"router_classifier\""
+    ],
+    "observability.trace_policy.sampler": [
+      "\"always_off\"",
+      "\"always_on\"",
+      "\"parentbased_always_off\"",
+      "\"parentbased_always_on\"",
+      "\"parentbased_traceidratio\"",
+      "\"traceidratio\""
+    ],
+    "observability.trace_policy.semantic_profile": [
+      "\"defenseclaw-genai-rich-v1\""
+    ],
+    "openshell.admin.driver_fallback": [
+      "\"\"",
+      "\"docker\"",
+      "\"none\""
+    ],
+    "openshell.admin.foreign_sandboxes": [
+      "\"\"",
+      "\"alert\"",
+      "\"stop\""
+    ],
+    "openshell.admin.git_push": [
+      "\"\"",
+      "\"allow\"",
+      "\"ask\"",
+      "\"deny\""
+    ],
+    "openshell.admin.locked": [
+      "\"mcp.host_ports\"",
+      "\"mcp.import\"",
+      "\"pack\"",
+      "\"profile\"",
+      "\"resources\"",
+      "\"workdir.mode\"",
+      "\"workdir.unmask\"",
+      "\"yolo\""
+    ],
+    "openshell.admin.min_profile": [
+      "\"\"",
+      "\"balanced\"",
+      "\"open\"",
+      "\"strict\""
+    ],
+    "openshell.admin.on_silence": [
+      "\"\"",
+      "\"alert\"",
+      "\"stop\""
+    ],
+    "openshell.admin.runtimes": [
+      "\"box\"",
+      "\"openshell\"",
+      "\"substrate\""
+    ],
+    "openshell.admin.sandbox_class": [
+      "\"\"",
+      "\"gvisor\"",
+      "\"microvm\""
+    ],
+    "openshell.admin.unattended_asks": [
+      "\"\"",
+      "\"deny\"",
+      "\"queue\""
+    ],
+    "openshell.admin.user_approvals": [
+      "\"\"",
+      "\"none\"",
+      "\"session\""
+    ],
+    "openshell.admin.when_unavailable": [
+      "\"\"",
+      "\"alert\"",
+      "\"refuse\""
+    ],
+    "openshell.egress.feed": [
+      "\"\"",
+      "\"builtin\"",
+      "\"none\""
+    ],
+    "openshell.image.pull_policy": [
+      "\"\"",
+      "\"if_not_present\"",
+      "\"never\""
+    ],
+    "openshell.llm": [
+      "\"anthropic\"",
+      "\"auto\"",
+      "\"bedrock\"",
+      "\"claude-oauth\"",
+      "\"gemini\"",
+      "\"none\"",
+      "\"openai\""
+    ],
+    "openshell.profile": [
+      "\"\"",
+      "\"balanced\"",
+      "\"open\"",
+      "\"strict\""
+    ],
+    "openshell.token_delivery": [
+      "\"env\"",
+      "\"provider\""
+    ],
+    "openshell.workdir.mode": [
+      "\"\"",
+      "\"copy\"",
+      "\"mount\""
+    ],
+    "openshell.workdir.on_exit": [
+      "\"ask\"",
+      "\"keep\"",
+      "\"undo\""
+    ],
+    "plugin_actions.critical.file": [
+      "\"none\"",
+      "\"quarantine\""
+    ],
+    "plugin_actions.critical.install": [
+      "\"allow\"",
+      "\"block\"",
+      "\"none\""
+    ],
+    "plugin_actions.critical.runtime": [
+      "\"disable\"",
+      "\"enable\""
+    ],
+    "plugin_actions.high.file": [
+      "\"none\"",
+      "\"quarantine\""
+    ],
+    "plugin_actions.high.install": [
+      "\"allow\"",
+      "\"block\"",
+      "\"none\""
+    ],
+    "plugin_actions.high.runtime": [
+      "\"disable\"",
+      "\"enable\""
+    ],
+    "plugin_actions.info.file": [
+      "\"none\"",
+      "\"quarantine\""
+    ],
+    "plugin_actions.info.install": [
+      "\"allow\"",
+      "\"block\"",
+      "\"none\""
+    ],
+    "plugin_actions.info.runtime": [
+      "\"disable\"",
+      "\"enable\""
+    ],
+    "plugin_actions.low.file": [
+      "\"none\"",
+      "\"quarantine\""
+    ],
+    "plugin_actions.low.install": [
+      "\"allow\"",
+      "\"block\"",
+      "\"none\""
+    ],
+    "plugin_actions.low.runtime": [
+      "\"disable\"",
+      "\"enable\""
+    ],
+    "plugin_actions.medium.file": [
+      "\"none\"",
+      "\"quarantine\""
+    ],
+    "plugin_actions.medium.install": [
+      "\"allow\"",
+      "\"block\"",
+      "\"none\""
+    ],
+    "plugin_actions.medium.runtime": [
+      "\"disable\"",
+      "\"enable\""
+    ],
+    "registries.sources[].auth_env": [
+      "\"\""
+    ],
+    "registries.sources[].content": [
+      "\"\"",
+      "\"both\"",
+      "\"mcp\"",
+      "\"skill\""
+    ],
+    "registries.sources[].kind": [
+      "\"\"",
+      "\"clawhub\"",
+      "\"file\"",
+      "\"git\"",
+      "\"http_json\"",
+      "\"http_yaml\"",
+      "\"skills_sh\"",
+      "\"smithery\""
+    ],
+    "routing.admin.budgets[].period": [
+      "\"day\"",
+      "\"month\"",
+      "\"week\""
+    ],
+    "routing.admin.budgets[].scope": [
+      "\"actor\"",
+      "\"batch\"",
+      "\"connector\"",
+      "\"group\"",
+      "\"user\""
+    ],
+    "routing.admin.locked": [
+      "\"allow_user_override\"",
+      "\"categories\"",
+      "\"classifier\"",
+      "\"context\"",
+      "\"default_alias\"",
+      "\"min_confidence\"",
+      "\"models\"",
+      "\"on_classifier_error\"",
+      "\"route_only\"",
+      "\"sensitive\"",
+      "\"systemone\""
+    ],
+    "routing.admin.rules[].action": [
+      "\"constrain\"",
+      "\"deny\""
+    ],
+    "routing.admin.visibility.users_see": [
+      "\"none\"",
+      "\"own\""
+    ],
+    "routing.classifier": [
+      "\"rules\"",
+      "\"systemone\"",
+      "\"vllm_sr\""
+    ],
+    "routing.decisions[].conditions[].type": [
+      "\"KEYWORD\"",
+      "\"api_family\"",
+      "\"connector\"",
+      "\"keyword\"",
+      "\"request\""
+    ],
+    "routing.decisions[].operator": [
+      "\"AND\"",
+      "\"OR\"",
+      "\"and\"",
+      "\"or\""
+    ],
+    "routing.models[].apis": [
+      "\"chat\"",
+      "\"converse\"",
+      "\"invoke\"",
+      "\"messages\"",
+      "\"responses\""
+    ],
+    "routing.models[].bedrock.auth": [
+      "\"iam_credentials\"",
+      "\"instance_role\"",
+      "\"passthrough\"",
+      "\"profile\""
+    ],
+    "routing.on_classifier_error": [
+      "\"original\"",
+      "\"rules\""
+    ],
+    "routing.route_only.connectors": [
+      "\"claudecode\"",
+      "\"codex\""
+    ],
+    "routing.route_only.upstreams.<key>.api": [
+      "\"chat\"",
+      "\"converse\"",
+      "\"invoke\"",
+      "\"messages\"",
+      "\"responses\""
+    ],
+    "routing.route_only.upstreams.<key>.bedrock.auth": [
+      "\"iam_credentials\"",
+      "\"instance_role\"",
+      "\"passthrough\"",
+      "\"profile\""
+    ],
+    "routing.sensitive.check": [
+      "\"auto\"",
+      "\"decision_model\"",
+      "\"judge\"",
+      "\"off\""
+    ],
+    "routing.sensitive.max_bytes": [
+      "0"
+    ],
+    "routing.sensitive.on_unavailable": [
+      "\"ignore\"",
+      "\"local\""
+    ],
+    "routing.sensitive.severity_at_least": [
+      "\"CRITICAL\"",
+      "\"HIGH\"",
+      "\"LOW\"",
+      "\"MEDIUM\"",
+      "\"critical\"",
+      "\"high\"",
+      "\"low\"",
+      "\"medium\""
+    ],
+    "routing.sensitive.timeout_ms": [
+      "0"
+    ],
+    "routing.signals.keywords[].operator": [
+      "\"AND\"",
+      "\"OR\"",
+      "\"and\"",
+      "\"or\""
+    ],
+    "routing.version": [
+      "\"0.3.0\"",
+      "\"v0.3.0\""
+    ],
+    "sandbox.admin.driver_fallback": [
+      "\"\"",
+      "\"docker\"",
+      "\"none\""
+    ],
+    "sandbox.admin.foreign_sandboxes": [
+      "\"\"",
+      "\"alert\"",
+      "\"stop\""
+    ],
+    "sandbox.admin.git_push": [
+      "\"\"",
+      "\"allow\"",
+      "\"ask\"",
+      "\"deny\""
+    ],
+    "sandbox.admin.locked": [
+      "\"mcp.host_ports\"",
+      "\"mcp.import\"",
+      "\"pack\"",
+      "\"profile\"",
+      "\"resources\"",
+      "\"workdir.mode\"",
+      "\"workdir.unmask\"",
+      "\"yolo\""
+    ],
+    "sandbox.admin.min_profile": [
+      "\"\"",
+      "\"balanced\"",
+      "\"open\"",
+      "\"strict\""
+    ],
+    "sandbox.admin.on_silence": [
+      "\"\"",
+      "\"alert\"",
+      "\"stop\""
+    ],
+    "sandbox.admin.runtimes": [
+      "\"box\"",
+      "\"openshell\"",
+      "\"substrate\""
+    ],
+    "sandbox.admin.sandbox_class": [
+      "\"\"",
+      "\"gvisor\"",
+      "\"microvm\""
+    ],
+    "sandbox.admin.unattended_asks": [
+      "\"\"",
+      "\"deny\"",
+      "\"queue\""
+    ],
+    "sandbox.admin.user_approvals": [
+      "\"\"",
+      "\"none\"",
+      "\"session\""
+    ],
+    "sandbox.admin.when_unavailable": [
+      "\"\"",
+      "\"alert\"",
+      "\"refuse\""
+    ],
+    "sandbox.backend": [
+      "\"box\"",
+      "\"openshell\""
+    ],
+    "sandbox.egress.feed": [
+      "\"\"",
+      "\"builtin\"",
+      "\"none\""
+    ],
+    "sandbox.llm": [
+      "\"anthropic\"",
+      "\"auto\"",
+      "\"bedrock\"",
+      "\"claude-oauth\"",
+      "\"gemini\"",
+      "\"none\"",
+      "\"openai\""
+    ],
+    "sandbox.openshell.image.pull_policy": [
+      "\"\"",
+      "\"if_not_present\"",
+      "\"never\""
+    ],
+    "sandbox.openshell.token_delivery": [
+      "\"env\"",
+      "\"provider\""
+    ],
+    "sandbox.profile": [
+      "\"\"",
+      "\"balanced\"",
+      "\"open\"",
+      "\"strict\""
+    ],
+    "sandbox.workdir.mode": [
+      "\"\"",
+      "\"copy\"",
+      "\"mount\""
+    ],
+    "sandbox.workdir.on_exit": [
+      "\"ask\"",
+      "\"keep\"",
+      "\"undo\""
+    ],
+    "scanners.mcp_scanner.analyzers": [
+      "\"api\"",
+      "\"behavioral\"",
+      "\"llm\"",
+      "\"readiness\"",
+      "\"yara\""
+    ],
+    "scanners.mcp_scanner.judge_source": [
+      "\"inherit\"",
+      "\"override\""
+    ],
+    "scanners.mcp_scanner.llm.api_key_env": [
+      "\"\""
+    ],
+    "scanners.mcp_scanner.llm.azure.auth_mode": [
+      "\"api_key\"",
+      "\"managed_identity\""
+    ],
+    "scanners.mcp_scanner.llm.bedrock.access_key_env": [
+      "\"\""
+    ],
+    "scanners.mcp_scanner.llm.bedrock.auth_mode": [
+      "\"api_key\"",
+      "\"iam_credentials\"",
+      "\"instance_role\"",
+      "\"profile\""
+    ],
+    "scanners.mcp_scanner.llm.bedrock.secret_key_env": [
+      "\"\""
+    ],
+    "scanners.mcp_scanner.llm.bedrock.session_token_env": [
+      "\"\""
+    ],
+    "scanners.mcp_scanner.llm.vertex.auth_mode": [
+      "\"adc\"",
+      "\"service_account\"",
+      "\"workload_identity\""
+    ],
+    "scanners.mcp_scanner.llm.vertex.service_account_json_env": [
+      "\"\""
+    ],
+    "scanners.mcp_scanner.unverified_server": [
+      "\"block\"",
+      "\"warn\""
+    ],
+    "scanners.plugin_llm.api_key_env": [
+      "\"\""
+    ],
+    "scanners.plugin_llm.azure.auth_mode": [
+      "\"api_key\"",
+      "\"managed_identity\""
+    ],
+    "scanners.plugin_llm.bedrock.access_key_env": [
+      "\"\""
+    ],
+    "scanners.plugin_llm.bedrock.auth_mode": [
+      "\"api_key\"",
+      "\"iam_credentials\"",
+      "\"instance_role\"",
+      "\"profile\""
+    ],
+    "scanners.plugin_llm.bedrock.secret_key_env": [
+      "\"\""
+    ],
+    "scanners.plugin_llm.bedrock.session_token_env": [
+      "\"\""
+    ],
+    "scanners.plugin_llm.vertex.auth_mode": [
+      "\"adc\"",
+      "\"service_account\"",
+      "\"workload_identity\""
+    ],
+    "scanners.plugin_llm.vertex.service_account_json_env": [
+      "\"\""
+    ],
+    "scanners.skill_scanner.analyzers.virustotal.api_key_env": [
+      "\"\""
+    ],
+    "scanners.skill_scanner.fail_on_severity": [
+      "\"CRITICAL\"",
+      "\"HIGH\"",
+      "\"INFO\"",
+      "\"LOW\"",
+      "\"MEDIUM\""
+    ],
+    "scanners.skill_scanner.judge_source": [
+      "\"inherit\"",
+      "\"override\""
+    ],
+    "scanners.skill_scanner.llm.api_key_env": [
+      "\"\""
+    ],
+    "scanners.skill_scanner.llm.azure.auth_mode": [
+      "\"api_key\"",
+      "\"managed_identity\""
+    ],
+    "scanners.skill_scanner.llm.bedrock.access_key_env": [
+      "\"\""
+    ],
+    "scanners.skill_scanner.llm.bedrock.auth_mode": [
+      "\"api_key\"",
+      "\"iam_credentials\"",
+      "\"instance_role\"",
+      "\"profile\""
+    ],
+    "scanners.skill_scanner.llm.bedrock.secret_key_env": [
+      "\"\""
+    ],
+    "scanners.skill_scanner.llm.bedrock.session_token_env": [
+      "\"\""
+    ],
+    "scanners.skill_scanner.llm.vertex.auth_mode": [
+      "\"adc\"",
+      "\"service_account\"",
+      "\"workload_identity\""
+    ],
+    "scanners.skill_scanner.llm.vertex.service_account_json_env": [
+      "\"\""
+    ],
+    "scanners.skill_scanner.review_queue_min": [
+      "\"CRITICAL\"",
+      "\"HIGH\"",
+      "\"INFO\"",
+      "\"LOW\"",
+      "\"MEDIUM\""
+    ],
+    "scanners.skill_scanner.virustotal_api_key_env": [
+      "\"\""
+    ],
+    "skill_actions.critical.file": [
+      "\"none\"",
+      "\"quarantine\""
+    ],
+    "skill_actions.critical.install": [
+      "\"allow\"",
+      "\"block\"",
+      "\"none\""
+    ],
+    "skill_actions.critical.runtime": [
+      "\"disable\"",
+      "\"enable\""
+    ],
+    "skill_actions.high.file": [
+      "\"none\"",
+      "\"quarantine\""
+    ],
+    "skill_actions.high.install": [
+      "\"allow\"",
+      "\"block\"",
+      "\"none\""
+    ],
+    "skill_actions.high.runtime": [
+      "\"disable\"",
+      "\"enable\""
+    ],
+    "skill_actions.info.file": [
+      "\"none\"",
+      "\"quarantine\""
+    ],
+    "skill_actions.info.install": [
+      "\"allow\"",
+      "\"block\"",
+      "\"none\""
+    ],
+    "skill_actions.info.runtime": [
+      "\"disable\"",
+      "\"enable\""
+    ],
+    "skill_actions.low.file": [
+      "\"none\"",
+      "\"quarantine\""
+    ],
+    "skill_actions.low.install": [
+      "\"allow\"",
+      "\"block\"",
+      "\"none\""
+    ],
+    "skill_actions.low.runtime": [
+      "\"disable\"",
+      "\"enable\""
+    ],
+    "skill_actions.medium.file": [
+      "\"none\"",
+      "\"quarantine\""
+    ],
+    "skill_actions.medium.install": [
+      "\"allow\"",
+      "\"block\"",
+      "\"none\""
+    ],
+    "skill_actions.medium.runtime": [
+      "\"disable\"",
+      "\"enable\""
+    ],
+    "substrate.activity.notifications": [
+      "\"auto\"",
+      "\"off\""
+    ],
+    "substrate.admin.driver_fallback": [
+      "\"\"",
+      "\"docker\"",
+      "\"none\""
+    ],
+    "substrate.admin.foreign_sandboxes": [
+      "\"\"",
+      "\"alert\"",
+      "\"stop\""
+    ],
+    "substrate.admin.git_push": [
+      "\"\"",
+      "\"allow\"",
+      "\"ask\"",
+      "\"deny\""
+    ],
+    "substrate.admin.locked": [
+      "\"mcp.host_ports\"",
+      "\"mcp.import\"",
+      "\"pack\"",
+      "\"profile\"",
+      "\"resources\"",
+      "\"workdir.mode\"",
+      "\"workdir.unmask\"",
+      "\"yolo\""
+    ],
+    "substrate.admin.min_profile": [
+      "\"\"",
+      "\"balanced\"",
+      "\"open\"",
+      "\"strict\""
+    ],
+    "substrate.admin.on_silence": [
+      "\"\"",
+      "\"alert\"",
+      "\"stop\""
+    ],
+    "substrate.admin.runtimes": [
+      "\"box\"",
+      "\"openshell\"",
+      "\"substrate\""
+    ],
+    "substrate.admin.sandbox_class": [
+      "\"\"",
+      "\"gvisor\"",
+      "\"microvm\""
+    ],
+    "substrate.admin.unattended_asks": [
+      "\"\"",
+      "\"deny\"",
+      "\"queue\""
+    ],
+    "substrate.admin.user_approvals": [
+      "\"\"",
+      "\"none\"",
+      "\"session\""
+    ],
+    "substrate.admin.when_unavailable": [
+      "\"\"",
+      "\"alert\"",
+      "\"refuse\""
+    ],
+    "substrate.api.auth": [
+      "\"mtls\"",
+      "\"serviceaccount\""
+    ],
+    "substrate.chain_egress_action": [
+      "\"alert\"",
+      "\"block\""
+    ],
+    "substrate.default_sandbox_class": [
+      "\"gvisor\"",
+      "\"microvm\""
+    ],
+    "substrate.egress.ecosystem_packs": [
+      "\"crates\"",
+      "\"go\"",
+      "\"npm\"",
+      "\"pypi\""
+    ],
+    "substrate.extproc.body_inspection": [
+      "\"auto\"",
+      "\"off\"",
+      "\"on\""
+    ],
+    "substrate.extproc.chain.failure_mode": [
+      "\"auto\"",
+      "\"closed\"",
+      "\"open\""
+    ],
+    "substrate.extproc.dlp.credential_headers": [
+      "\"alert\"",
+      "\"deny\""
+    ],
+    "substrate.extproc.failure_mode": [
+      "\"closed\"",
+      "\"open\""
+    ],
+    "substrate.git.push_branch": [
+      "\"\"",
+      "\"allow\"",
+      "\"ask\"",
+      "\"deny\""
+    ],
+    "substrate.interactive.mcp_bridge.enabled": [
+      "\"auto\"",
+      "\"off\"",
+      "\"on\""
+    ],
+    "substrate.interactive.port_forward.enabled": [
+      "\"auto\"",
+      "\"off\"",
+      "\"on\""
+    ],
+    "substrate.launcher.key_replay": [
+      "\"ask\"",
+      "\"off\"",
+      "\"on\""
+    ],
+    "substrate.launcher.upload_scan.placeholder_form": [
+      "\"env\"",
+      "\"token\""
+    ],
+    "substrate.launcher.upload_scan.secret_action": [
+      "\"hold_back\"",
+      "\"replace\""
+    ],
+    "substrate.relay_cert_reissue": [
+      "\"auto\"",
+      "\"flag\"",
+      "\"refuse\""
+    ],
+    "substrate.relay_tls": [
+      "\"auto\"",
+      "\"off\"",
+      "\"required\""
+    ],
+    "substrate.secret_templates[].form": [
+      "\"basic\"",
+      "\"bearer\"",
+      "\"raw\""
+    ],
+    "substrate.secret_templates[].registry": [
+      "\"none\"",
+      "\"npm\"",
+      "\"pypi\""
+    ],
+    "substrate.secrets[].scope": [
+      "\"per_person\"",
+      "\"shared\""
+    ],
+    "substrate.self_service_secrets.mode": [
+      "\"bindings\"",
+      "\"off\"",
+      "\"values_only\""
+    ],
+    "substrate.self_service_secrets.outside_templates": [
+      "\"ask\"",
+      "\"refuse\""
+    ],
+    "substrate.unattended.asks": [
+      "\"deny\"",
+      "\"queue\""
+    ],
+    "update.channel": [
+      "\"stable\""
+    ],
+    "webhooks[].events": [
+      "\"block\"",
+      "\"drift\"",
+      "\"guardrail\"",
+      "\"health\"",
+      "\"scan\""
+    ],
+    "webhooks[].min_severity": [
+      "\"CRITICAL\"",
+      "\"HIGH\"",
+      "\"INFO\"",
+      "\"LOW\"",
+      "\"MEDIUM\""
+    ],
+    "webhooks[].type": [
+      "\"generic\"",
+      "\"pagerduty\"",
+      "\"slack\"",
+      "\"webex\""
+    ]
   }
 }

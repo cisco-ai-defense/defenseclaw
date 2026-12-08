@@ -23229,7 +23229,7 @@
     {
       "name": "default",
       "posture": "default",
-      "files_digest": "fb9d530a877e5d9a7fb409b9edb86c1d7546e994d96c962a8893c9a0b2104531",
+      "files_digest": "3d00e0500e51955d8058be820d0d82646ecd57cc8c8f0fdaf29b6ff882548c3c",
       "rule_count": 292,
       "enabled_rule_count": 288,
       "suppression_count": 9,
@@ -23245,7 +23245,7 @@
     {
       "name": "strict",
       "posture": "strict",
-      "files_digest": "12ee32932dfba0dda2ff6939aee059fb9f089fd995f72de2d1d7e30798d1d407",
+      "files_digest": "b9768b670eb87cc0d77c62a8e78df058ca077f4ce745f4a1baf4f55d4edd836a",
       "rule_count": 304,
       "enabled_rule_count": 304,
       "suppression_count": 4,
@@ -23261,7 +23261,7 @@
     {
       "name": "permissive",
       "posture": "permissive",
-      "files_digest": "af9b586cc4953b10d9cfdd0ca2d7781dfbed6719171668d6f1ffd5604cb3fc0d",
+      "files_digest": "5393c2799becaf13195289cb344bd32894c33f61ed552227db666c57e352b83c",
       "rule_count": 292,
       "enabled_rule_count": 284,
       "suppression_count": 12,

@@ -48,7 +48,7 @@ const OwnerSelectionPopulationEnrolled = "enrolled"
 // guardrail.profiles.<p>.machine_overlay and enterprise.owner_selection.
 // Older releases validate config.yaml against a closed schema and refuse the
 // whole file when any of them is present.
-const ProfileSelectionMinProductVersion = "1.0.12"
+const ProfileSelectionMinProductVersion = "1.0.13"
 
 // MaxOwnerOverlays bounds enterprise.owner_selection.overlays (the schema's
 // maxProperties).
