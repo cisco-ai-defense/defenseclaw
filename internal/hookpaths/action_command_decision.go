@@ -19,7 +19,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/asciifold"
 	"github.com/defenseclaw/defenseclaw/internal/fixturefs"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
-	"github.com/defenseclaw/defenseclaw/internal/textlower"
+	"github.com/defenseclaw/defenseclaw/internal/workcount"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -343,7 +343,7 @@ func actionConcreteProtectedWriteOnWithOperands(command, cwd, home string, windo
 	}
 	// A patch envelope and each supported patch program spell "patch".
 	// Other commands cannot contribute patch targets to this writer list.
-	if strings.Contains(textlower.Lower(command), "patch") {
+	if strings.Contains(workcount.LowerText(command), "patch") {
 		patches, _ := ApplyPatchWriteTargets("Bash", nil, command, cwd, home)
 		writes = append(writes, patches...)
 	}

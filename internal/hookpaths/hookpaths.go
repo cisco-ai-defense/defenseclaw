@@ -30,7 +30,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/rxprefilter"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/tactics"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
-	"github.com/defenseclaw/defenseclaw/internal/textlower"
 	"github.com/defenseclaw/defenseclaw/internal/workcount"
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
@@ -8173,7 +8172,7 @@ func cmdMklinkDriveRelative(words, args []string, cwd string) ([]string, bool) {
 // maskCmdMklinkCalls blanks the cmd /c mklink calls that cmdMklinkArgs
 // reads, so the opaque link text scan sees only the others.
 func maskCmdMklinkCalls(file *syntax.File, command, home string) string {
-	if !strings.Contains(textlower.Lower(command), "mklink") {
+	if !strings.Contains(workcount.LowerText(command), "mklink") {
 		return command
 	}
 	masked := []byte(command)

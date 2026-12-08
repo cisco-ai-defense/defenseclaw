@@ -268,7 +268,6 @@
   "github.com/defenseclaw/defenseclaw/internal/telemetry": 7.4,
   "github.com/defenseclaw/defenseclaw/internal/testenv": 3.9,
   "github.com/defenseclaw/defenseclaw/internal/testenv/hlinkmatrix": 0.2,
-  "github.com/defenseclaw/defenseclaw/internal/textlower": 4.4,
   "github.com/defenseclaw/defenseclaw/internal/tools/windowsresources": 342.0,
   "github.com/defenseclaw/defenseclaw/internal/toolshape": 73.5,
   "github.com/defenseclaw/defenseclaw/internal/unixidentity": 5.7,

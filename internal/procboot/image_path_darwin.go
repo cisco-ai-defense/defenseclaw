@@ -3,7 +3,7 @@
 
 //go:build darwin
 
-package procimage
+package procboot
 
 import (
 	"bytes"
@@ -12,11 +12,11 @@ import (
 	"unsafe"
 )
 
-// Path asks the kernel for the absolute path of the image process pid runs,
+// ImagePath asks the kernel for the absolute path of the image process pid runs,
 // as proc_pidpath(3) does. Unlike the exec path it does not depend on the
 // working directory the process had at exec time. It fails when that path no
 // longer names a file.
-func Path(pid int) (string, error) {
+func ImagePath(pid int) (string, error) {
 	// libproc's proc_pidpath is this one call; the binaries build without
 	// cgo, so it is made directly. The kernel returns 0 for this flavor, not
 	// the path length (proc_pidpath measures the copied path itself), so the

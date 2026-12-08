@@ -1,14 +1,12 @@
 // Copyright 2026 Cisco Systems, Inc. and its affiliates
 // SPDX-License-Identifier: Apache-2.0
 
-package textlower
+package workcount
 
 import (
 	"math/rand/v2"
 	"strings"
 	"testing"
-
-	"github.com/defenseclaw/defenseclaw/internal/workcount"
 )
 
 // TestLowerIsToLower is the oracle of Lower: small and large texts, ASCII
@@ -25,7 +23,7 @@ func TestLowerIsToLower(t *testing.T) {
 		value := text.String()
 		want := strings.ToLower(value)
 		for round := 0; round < 3; round++ {
-			if got := Lower(value); got != want {
+			if got := LowerText(value); got != want {
 				t.Fatalf("size %d round %d: Lower differs from strings.ToLower", size, round)
 			}
 		}
@@ -37,13 +35,13 @@ func TestLowerIsToLower(t *testing.T) {
 // copy, a different text makes its own.
 func TestLowerCopiesALargeTextOnce(t *testing.T) {
 	one, two := strings.Repeat("Echo HI\n", memoMin/8+1), strings.Repeat("Echo HO\n", memoMin/8+1)
-	before := workcount.Take()
+	before := Take()
 	for range 10 {
-		Lower(one)
-		Lower(strings.Clone(one))
+		LowerText(one)
+		LowerText(strings.Clone(one))
 	}
-	Lower(two)
-	if got := before.Since(workcount.TextLower); got != 2 {
+	LowerText(two)
+	if got := before.Since(TextLower); got != 2 {
 		t.Fatalf("lower-cased copies = %d, want 2 (one per distinct text)", got)
 	}
 }

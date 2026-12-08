@@ -1,24 +1,17 @@
 // Copyright 2026 Cisco Systems, Inc. and its affiliates
 // SPDX-License-Identifier: Apache-2.0
 
-// Package textlower gives one shared lower-cased copy of a large text. Many
-// readers of one hook call each lower-cased the whole command to look for a
-// name in it; for the 1 MiB here-document of GAP-0299 that was a dozen 1 MiB
-// copies per call. Lower is strings.ToLower, remembered for large texts a
-// short time.
-package textlower
+package workcount
 
 import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/defenseclaw/defenseclaw/internal/workcount"
 )
 
 const (
 	// memoMin is the size from which a lower-cased copy is kept.
-	memoMin = workcount.Large
+	memoMin = Large
 	// memoMax bounds the texts kept.
 	memoMax = 4 << 20
 	// memoEntries bounds how many texts are kept.
@@ -38,10 +31,10 @@ var memo struct {
 	entries []entry
 }
 
-// Lower returns strings.ToLower(text). A text of 64 KiB or more is lowered
+// LowerText returns strings.ToLower(text). A text of 64 KiB or more is lowered
 // once and the copy is handed to every caller of the same text for a short
 // time; strings are immutable, so the copy is shared safely.
-func Lower(text string) string {
+func LowerText(text string) string {
 	if len(text) < memoMin || len(text) > memoMax {
 		return strings.ToLower(text)
 	}
@@ -62,7 +55,7 @@ func Lower(text string) string {
 		}
 	}
 	memo.Unlock()
-	workcount.Add(workcount.TextLower)
+	Add(TextLower)
 	lower := strings.ToLower(text)
 	memo.Lock()
 	defer memo.Unlock()

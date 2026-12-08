@@ -3,8 +3,7 @@
 
 //go:build windows
 
-// Package winfolders resolves Windows Known Folders used as trust roots.
-package winfolders
+package winpath
 
 import (
 	"fmt"
@@ -12,11 +11,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"golang.org/x/sys/windows"
 )
 
-type resolver func(*windows.KNOWNFOLDERID, uint32) (string, error)
+type knownFolderResolver func(*windows.KNOWNFOLDERID, uint32) (string, error)
 
 // UserProgramFiles returns the current user's canonical per-user Programs
 // directory without consulting environment variables. DONT_VERIFY is
@@ -47,13 +45,13 @@ func UserProgramFiles() (string, error) {
 
 var (
 	resolveUserProgramFiles = func() (string, error) {
-		return userProgramFiles(winpath.CurrentUserKnownFolderPathWithFlags)
+		return userProgramFiles(CurrentUserKnownFolderPathWithFlags)
 	}
 	userProgramFilesMu   sync.Mutex
 	userProgramFilesPath string
 )
 
-func userProgramFiles(resolve resolver) (string, error) {
+func userProgramFiles(resolve knownFolderResolver) (string, error) {
 	programs, programsErr := resolve(windows.FOLDERID_UserProgramFiles, windows.KF_FLAG_DONT_VERIFY)
 	if programsErr == nil && strings.TrimSpace(programs) != "" {
 		return filepath.Clean(programs), nil
