@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -168,8 +169,13 @@ func TestReadWatchedMCPServersLeavesOutClaudePluginAndDisabledServers(t *testing
 		".mcp.json": `{"mcpServers":{"kit-time":{"command":"time"}}}`,
 	})
 	writeClaudePluginRegistry(t, claudeDir, map[string]string{"usm-kit@usm": kit})
+	project := t.TempDir()
+	writeCodexPluginTestFile(t, filepath.Join(project, ".mcp.json"),
+		`{"mcpServers":{"shared-on":{"command":"on"},"shared-off":{"command":"off","disabled":true}}}`)
+	projectKey, _ := json.Marshal(project)
 	writeCodexPluginTestFile(t, filepath.Join(claudeDir, ".claude.json"),
-		`{"mcpServers":{"notes":{"command":"node"},"off":{"command":"off","disabled":true}}}`)
+		`{"mcpServers":{"notes":{"command":"node"},"off":{"command":"off","disabled":true}},`+
+			`"projects":{`+string(projectKey)+`:{"mcpServers":{"local-on":{"command":"on"},"local-off":{"command":"off","disabled":true}}}}}`)
 
 	cfg := &Config{}
 	entries, err := cfg.ReadMCPServersForConnector("claudecode")
@@ -184,8 +190,13 @@ func TestReadWatchedMCPServersLeavesOutClaudePluginAndDisabledServers(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(watched) != 1 || watched[0].Name != "notes" || watched[0].Connector != "claudecode" {
-		t.Fatalf("watched = %+v, want only the user server", watched)
+	names := map[string]string{}
+	for _, entry := range watched {
+		names[entry.Name] = entry.Connector + "/" + entry.SourceScope
+	}
+	want := map[string]string{"notes": "claudecode/", "local-on": "claudecode/local", "shared-on": "claudecode/project"}
+	if len(watched) != len(want) || !maps.Equal(names, want) {
+		t.Fatalf("watched = %+v, want the enabled user and project servers only", watched)
 	}
 	for _, entry := range []MCPServerEntry{
 		{Name: "plugin:usm-kit:kit-time", Connector: "claudecode", SourceScope: "plugin"},

@@ -107,6 +107,48 @@ func TestReadCodexPluginMCPServersRealLayout(t *testing.T) {
 	}
 }
 
+// config.toml's [plugins."<id>".mcp_servers.<key>] enabled overrides the
+// bundled enabled either way, and its absence keeps the bundled value
+// (apply_plugin_mcp_server_enablement in codex-rs/core-plugins).
+func TestReadCodexPluginMCPServersHonorsPerServerEnablement(t *testing.T) {
+	home := t.TempDir()
+	writeRealCodexPluginLayout(t, home)
+	writeCodexPluginVersion(t, home, "openai-bundled", "codex-app-tools", "26.1123.101703", map[string]string{
+		".mcp.json": `{"mcpServers":{"codex_app":{"command":"/x/launch","enabled":false},` +
+			`"codex_notes":{"command":"/x/notes","enabled":false},"codex_time":{"command":"/x/time"}}}`,
+	})
+	writeCodexPluginTestFile(t, filepath.Join(home, ".codex", "config.toml"), realCodexPluginConfig+`
+[plugins."codex-app-tools@openai-bundled".mcp_servers.codex_app]
+enabled = true
+
+[plugins."unified-computer-use@openai-bundled".mcp_servers.cua_repl]
+enabled = false
+
+[plugins."unified-computer-use@openai-bundled".mcp_servers.codex_time]
+enabled = false
+`)
+	entries, err := ReadCodexPluginMCPServersUnderHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := codexEntriesByName(entries)
+	for name, wantDisabled := range map[string]bool{
+		"codex_app":   false, // bundled off, turned on
+		"cua_repl":    true,  // bundled on, turned off
+		"codex_notes": true,  // bundled off, no override
+		"codex_time":  false, // bundled on; the override names another plugin
+	} {
+		entry, ok := byName[name]
+		if !ok || entry.Disabled != wantDisabled {
+			t.Fatalf("%s = %+v (listed %t), want Disabled=%t", name, entry, ok, wantDisabled)
+		}
+		entry.Connector = "codex"
+		if WatcherAdmitsMCPServer(entry) == wantDisabled {
+			t.Fatalf("%s admitted = %t, want %t", name, !wantDisabled, !wantDisabled)
+		}
+	}
+}
+
 func TestReadCodexPluginMCPServersOnlyEnabledPlugins(t *testing.T) {
 	home := t.TempDir()
 	writeRealCodexPluginLayout(t, home)

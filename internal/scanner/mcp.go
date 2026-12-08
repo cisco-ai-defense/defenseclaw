@@ -352,8 +352,7 @@ func (s *MCPScanner) buildArgs(target string) []string {
 	} else if s.Project != "" && s.Connector != "" {
 		args = append(args, "--connector", s.Connector)
 	}
-	args = append(args, target)
-	return args
+	return append(args, "--", target)
 }
 
 // entryOnStdin reports a local plugin server on the scanner CLI path. The CLI

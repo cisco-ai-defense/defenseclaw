@@ -24,6 +24,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -105,7 +106,7 @@ func cursorCachedPluginMCPServers(cache string, files PluginFileAccess) ([]MCPSe
 // plugin imports are allowed. A folder is a plugin when it holds
 // .cursor-plugin/plugin.json or a root plugin.json. A link is followed only
 // when it resolves to a folder inside local; Cursor skips any other, so it is
-// left out without an error.
+// left out, reported only when files.ReportSkippedLinks is set.
 func cursorLocalPluginMCPServers(local string, files PluginFileAccess) ([]MCPServerEntry, error) {
 	info, err := os.Lstat(local)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -152,10 +153,20 @@ func cursorLocalPluginMCPServers(local string, files PluginFileAccess) ([]MCPSer
 				}
 			}
 			target, err := files.evalLinks(root)
-			if err != nil || !strings.HasPrefix(target, realLocal+string(filepath.Separator)) {
-				continue
+			if err == nil && !pluginPathBelow(runtime.GOOS, realLocal, target) {
+				err = fmt.Errorf("it resolves outside %s", local)
 			}
-			if info, err := os.Stat(target); err != nil || !info.IsDir() {
+			if err == nil {
+				if info, statErr := os.Stat(target); statErr != nil {
+					err = statErr
+				} else if !info.IsDir() {
+					err = errors.New("it does not resolve to a folder")
+				}
+			}
+			if err != nil {
+				if files.ReportSkippedLinks {
+					errs = append(errs, fmt.Errorf("Cursor local plugin link %s is left out: %w", root, err)) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
+				}
 				continue
 			}
 			probe = target

@@ -64,6 +64,33 @@ func TestWindowsPluginFileAccessReadsOnlyBelowTheResolvedRoot(t *testing.T) {
 	}
 }
 
+// A profile reached through a junction above it (C:\Users, or a folder
+// holding CODEX_HOME, moved to another volume) is still read: the resolved
+// path is walked below the profile as spelled, compared by name whatever the
+// case, and a junction inside the plugin out of it is still refused.
+func TestWindowsPluginFileAccessReadsAProfileBelowAJunction(t *testing.T) {
+	base := t.TempDir()
+	realUsers := filepath.Join(base, "real-users")
+	outside := filepath.Join(base, "outside")
+	writeClaudeSpoolTestFile(t, filepath.Join(realUsers, "alice", ".cursor", "plugins", "local", "kit", ".mcp.json"), `a`)
+	writeClaudeSpoolTestFile(t, filepath.Join(outside, "y.json"), `outside`)
+	users := filepath.Join(base, "Users")
+	makeTestJunction(t, users, realUsers)
+	for _, home := range []string{filepath.Join(users, "alice"), filepath.Join(base, "USERS", "ALICE")} {
+		plugin := filepath.Join(home, ".cursor", "plugins", "local", "kit")
+		access := windowsPluginFileAccess(home)
+		if data, err := access.ReadFile(plugin, filepath.Join(plugin, ".mcp.json"), 16); err != nil || string(data) != "a" {
+			t.Fatalf("%s: plugin file below a junctioned profile = %q, %v", home, data, err)
+		}
+	}
+	plugin := filepath.Join(users, "alice", ".cursor", "plugins", "local", "kit")
+	makeTestJunction(t, filepath.Join(plugin, "out"), outside)
+	access := windowsPluginFileAccess(filepath.Join(users, "alice"))
+	if data, err := access.ReadFile(plugin, filepath.Join(plugin, "out", "y.json"), 16); err == nil {
+		t.Fatalf("file through a junction out of the plugin was read: %q", data)
+	}
+}
+
 // A plugin link to a share is refused from its target before anything opens
 // it, so an account cannot make LocalSystem connect to a server, and the
 // Cursor local plugin behind it publishes nothing.

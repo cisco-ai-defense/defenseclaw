@@ -185,8 +185,11 @@ On Windows, an enrolled user's Claude Code, Kiro and Codex MCP servers get an
 install scan and an admission decision like any other server: Claude Code user
 and local scope and a project's `.mcp.json`, Kiro user scope, Codex user scope
 and the servers of the Codex plugins it enables. The scanner runs in the gateway
-service, so the user cannot change its verdict. A server its agent config marks
-disabled is scanned once it is turned on.
+service, so the user cannot change its verdict. A server that is turned off is
+not scanned until it is turned on. A Codex plugin server is off when
+`config.toml` sets `enabled = false` in its
+`[plugins."<plugin>@<marketplace>".mcp_servers.<server>]` table, or, when that
+table sets no `enabled`, when the plugin's bundled MCP file does.
 
 Cursor MCP servers (user scope and plugin servers) and the servers of Claude Code
 plugins are published for inventory and status only: they get no install scan

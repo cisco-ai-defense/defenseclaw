@@ -24,6 +24,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -93,6 +94,10 @@ type PluginFileAccess struct {
 	// ReadFile reads path, a file below root, refusing more than limit
 	// bytes. A missing file is fs.ErrNotExist.
 	ReadFile func(root, path string, limit int64) ([]byte, error)
+	// ReportSkippedLinks reports a linked local plugin that is left out as
+	// an error, so a caller that publishes the servers marks them
+	// incomplete rather than silently short.
+	ReportSkippedLinks bool
 }
 
 func (a PluginFileAccess) evalLinks(path string) (string, error) {
@@ -123,13 +128,19 @@ func (a PluginFileAccess) readDotMCPJSON(root, path string) ([]MCPServerEntry, e
 // <codexHome>/plugins/cache/<marketplace>/<plugin>/<version>. Only a plugin
 // whose table says enabled = true is read. Each server keeps its bare key as
 // its name: Codex reports a plugin server's tools as mcp__<key>__<tool>. A
-// server the bundled file marks enabled = false is kept and marked Disabled,
-// since the Codex app can still start it. Servers read before an unreadable,
-// invalid or unsafe source are returned with its error.
+// server that is off is kept and marked Disabled, since the Codex app can
+// still start it. Whether it is off follows Codex
+// (apply_plugin_mcp_server_enablement in codex-rs/core-plugins): the
+// [plugins."<id>".mcp_servers.<key>] enabled of config.toml when set, else
+// the bundled file's enabled. Servers read before an unreadable, invalid or
+// unsafe source are returned with its error.
 func readCodexPluginMCPServers(codexHome string, configData []byte, files PluginFileAccess) ([]MCPServerEntry, error) {
 	var doc struct {
 		Plugins map[string]struct {
-			Enabled *bool `toml:"enabled"`
+			Enabled    *bool `toml:"enabled"`
+			MCPServers map[string]struct {
+				Enabled *bool `toml:"enabled"`
+			} `toml:"mcp_servers"`
 		} `toml:"plugins"`
 	}
 	if err := tomlUnmarshal(configData, &doc); err != nil {
@@ -168,6 +179,11 @@ func readCodexPluginMCPServers(codexHome string, configData []byte, files Plugin
 		entries, err := codexPluginRootMCPServers(filepath.Join(pluginDir, version), files)
 		if err != nil {
 			errs = append(errs, err)
+		}
+		for index := range entries {
+			if enabled := doc.Plugins[id].MCPServers[entries[index].Name].Enabled; enabled != nil {
+				entries[index].Disabled = !*enabled
+			}
 		}
 		out = append(out, entries...)
 	}
@@ -421,10 +437,21 @@ func pluginRootFile(files PluginFileAccess, root, rel, product string) (string, 
 	if err != nil {
 		return "", err
 	}
-	if !strings.HasPrefix(realPath, realRoot+string(filepath.Separator)) {
+	if !pluginPathBelow(runtime.GOOS, realRoot, realPath) {
 		return "", fmt.Errorf("%s plugin file %s resolves outside %s", product, path, root)
 	}
 	return path, nil
+}
+
+// pluginPathBelow reports whether path lies strictly below root. On Windows
+// names compare as NTFS compares them, whatever the case or separator a
+// resolved path is spelled with (winpath.ElementsBelow).
+func pluginPathBelow(goos, root, path string) bool {
+	if goos == "windows" {
+		_, err := winpath.ElementsBelow(root, path)
+		return err == nil
+	}
+	return strings.HasPrefix(path, root+string(filepath.Separator))
 }
 
 // missingPluginFile reports a server file a plugin manifest names that does

@@ -50,7 +50,7 @@ func TestMCPScannerCLISendsPluginEntryOnStdin(t *testing.T) {
 	}
 	args, stdin := captureMCPScannerChild(t, s, name)
 
-	want := []string{"mcp", "scan", "--json", "--connector", "claudecode", "--entry-stdin", name}
+	want := []string{"mcp", "scan", "--json", "--connector", "claudecode", "--entry-stdin", "--", name}
 	if !slices.Equal(args, want) {
 		t.Fatalf("args = %q, want %q", args, want)
 	}
@@ -89,7 +89,7 @@ func TestMCPScannerCLIKeepsNameLookupForOtherServers(t *testing.T) {
 				ServerEntry: tc.entry,
 			}
 			args, stdin := captureMCPScannerChild(t, s, "local")
-			if want := []string{"mcp", "scan", "--json", "local"}; !slices.Equal(args, want) {
+			if want := []string{"mcp", "scan", "--json", "--", "local"}; !slices.Equal(args, want) {
 				t.Fatalf("args = %q, want %q", args, want)
 			}
 			if stdin != nil {

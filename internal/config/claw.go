@@ -609,7 +609,11 @@ func (c *Config) ReadWatchedMCPServers(connectors []string) ([]MCPServerEntry, e
 			}
 		}
 		if normalizeConnectorKey(name) == "claudecode" {
-			out = append(out, claudeCodeProjectMCPServers()...)
+			for _, entry := range claudeCodeProjectMCPServers() {
+				if WatcherAdmitsMCPServer(entry) {
+					out = append(out, entry)
+				}
+			}
 		}
 	}
 	if len(out) == 0 && firstErr != nil {

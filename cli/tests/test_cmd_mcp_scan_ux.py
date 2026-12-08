@@ -346,6 +346,26 @@ class TestEntryStdin(_MCPScanUXBase):
         self.assertEqual(entry.env, {"API_TOKEN": "entry-secret-value"})
 
     @patch("defenseclaw.scanner.mcp.MCPScannerWrapper.scan")
+    def test_double_dash_ends_options_before_target(self, mock_scan) -> None:
+        # The gateway passes ``-- TARGET`` so a name starting with "-" is not
+        # taken for an option.
+        name = "-dash-server"
+        mock_scan.return_value = self._clean_result(name)
+        result = self.invoke_stdin(
+            ["scan", "--json", "--connector", "openclaw", "--entry-stdin", "--", name],
+            self._entry(name=name),
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(mock_scan.call_args.args[0], name)
+        self.assertEqual(mock_scan.call_args.kwargs["server_entry"].name, name)
+
+        mock_scan.reset_mock()
+        mock_scan.return_value = self._clean_result("http://localhost:3000")
+        result = self.invoke(["scan", "--json", "--", "http://localhost:3000"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(mock_scan.call_args.args[0], "http://localhost:3000")
+
+    @patch("defenseclaw.scanner.mcp.MCPScannerWrapper.scan")
     def test_block_list_still_applies(self, mock_scan) -> None:
         with patch("defenseclaw.enforce.PolicyEngine.is_blocked_for_connector", return_value=True):
             result = self.invoke_stdin(["scan", "--entry-stdin", self.NAME], self._entry())

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -387,5 +388,38 @@ func TestReadCursorPluginMCPServersLocalLinks(t *testing.T) {
 	}
 	if len(entries) != 1 || entries[0].Name != "inside" {
 		t.Fatalf("entries = %+v, want the link inside local only", entries)
+	}
+
+	// The managed enumerator reports the link it leaves out, so the record
+	// it publishes is marked incomplete.
+	entries, err = ReadCursorPluginMCPServersUnderHomeWith(home, PluginFileAccess{ReportSkippedLinks: true})
+	if len(entries) != 1 || entries[0].Name != "inside" || err == nil ||
+		!strings.Contains(err.Error(), filepath.Join(local, "outside-link")) || strings.Contains(err.Error(), "inside-link") {
+		t.Fatalf("reported: entries = %+v, err = %v; want inside and an error naming outside-link only", entries, err)
+	}
+}
+
+// Plugin containment compares Windows names as NTFS does: a resolved path
+// spelled in another case, with forward slashes or the \\?\ prefix, is still
+// below its root, and a sibling sharing the root's prefix is not. Elsewhere
+// names compare exactly.
+func TestPluginPathBelow(t *testing.T) {
+	for _, tc := range []struct {
+		goos, root, path string
+		want             bool
+	}{
+		{"windows", `C:\Users\Alice\.cursor\plugins\local`, `c:\users\alice\.CURSOR\plugins\local\kit`, true},
+		{"windows", `C:\Users\Alice\plugin`, `\\?\C:\Users\Alice\plugin\.mcp.json`, true},
+		{"windows", `C:\Users\Alice\plugin`, `C:/Users/alice/plugin/.mcp.json`, true},
+		{"windows", `C:\Users\Alice\plugin`, `C:\Users\Alice\plugin`, false},
+		{"windows", `C:\Users\Alice\plugin`, `C:\Users\Alice\plugin2\.mcp.json`, false},
+		{"windows", `C:\Users\Alice\plugin`, `C:\Users\Alice\plugin\..\x`, false},
+		{"linux", "/home/alice/plugin", "/home/alice/plugin/.mcp.json", true},
+		{"linux", "/home/alice/plugin", "/home/Alice/plugin/.mcp.json", false},
+		{"linux", "/home/alice/plugin", "/home/alice/plugin2/.mcp.json", false},
+	} {
+		if got := pluginPathBelow(tc.goos, tc.root, tc.path); got != tc.want {
+			t.Errorf("pluginPathBelow(%s, %q, %q) = %t, want %t", tc.goos, tc.root, tc.path, got, tc.want)
+		}
 	}
 }

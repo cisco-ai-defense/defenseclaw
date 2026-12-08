@@ -206,6 +206,7 @@ func windowsPluginFileAccess(anchor string) config.PluginFileAccess {
 		ReadFile: func(root, path string, limit int64) ([]byte, error) {
 			return readWindowsPluginFile(anchor, root, path, limit)
 		},
+		ReportSkippedLinks: true,
 	}
 }
 
@@ -221,12 +222,22 @@ func readWindowsPluginFile(anchor, root, path string, limit int64) ([]byte, erro
 	if !windowsPathWithin(resolvedRoot, resolved) {
 		return nil, fmt.Errorf("plugin file %s resolves outside %s", path, root)
 	}
-	file, err := winpath.OpenBelow(anchor, resolved, winpath.BelowFile)
+	resolvedAnchor, err := winpath.LocalPathResolved(anchor)
+	if err != nil {
+		return nil, err
+	}
+	// resolved has every link resolved, a junction above anchor included, so
+	// it is respelled below anchor for the walk, which starts at anchor.
+	below, err := winpath.ExpectedFinalPathBelow(anchor, resolvedAnchor, resolved)
+	if err != nil {
+		return nil, fmt.Errorf("plugin file %s resolves outside %s: %w", path, anchor, err)
+	}
+	file, err := winpath.OpenBelow(anchor, below, winpath.BelowFile)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	if err := winpath.VerifyOpenedBelow(windows.Handle(file.Fd()), anchor, resolved); err != nil {
+	if err := winpath.VerifyOpenedBelow(windows.Handle(file.Fd()), anchor, below); err != nil {
 		return nil, err
 	}
 	info, err := file.Stat()
