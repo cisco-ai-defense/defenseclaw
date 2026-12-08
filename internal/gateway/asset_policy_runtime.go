@@ -630,6 +630,10 @@ func (a *APIServer) claudeCodeSlashCommandAssetDecisions(ctx context.Context, re
 	// disabled identity; neither candidate is attributed when neither is
 	// disabled.
 	runtimeDisableOnly := !trustedAssetPolicySource || identityMalformed
+	// A Secure Client check that could not complete on one identity is
+	// recorded, and the other identities are still checked: the recorded
+	// allow answers only when none of them blocks.
+	var failedCheck *runtimeAssetDecision
 	for _, identity := range identities {
 		probe := skillRuntimeProbe{
 			TargetType:         identity.targetType,
@@ -659,6 +663,12 @@ func (a *APIServer) claudeCodeSlashCommandAssetDecisions(ctx context.Context, re
 			ctx, "claudecode", req.SessionID, req.HookEventName,
 			runtimeProvenanceClaudeExpansion, probe,
 		); matched {
+			if recordedAssetCheckFailure(decision) {
+				if failedCheck == nil {
+					failedCheck = &runtimeAssetDecision{targetType: identity.targetType, decision: decision}
+				}
+				continue
+			}
 			return []runtimeAssetDecision{{targetType: identity.targetType, decision: decision}}
 		}
 	}
@@ -681,6 +691,9 @@ func (a *APIServer) claudeCodeSlashCommandAssetDecisions(ctx context.Context, re
 			ctx, decision, "claudecode", req.HookEventName, probe,
 		)
 		return []runtimeAssetDecision{{targetType: targetType, decision: decision}}
+	}
+	if failedCheck != nil {
+		return []runtimeAssetDecision{*failedCheck}
 	}
 	return nil
 }

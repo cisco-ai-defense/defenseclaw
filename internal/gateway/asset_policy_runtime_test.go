@@ -239,6 +239,7 @@ func TestSecureClientRuntimeSkillDisableLookupErrorDoesNotBlock(t *testing.T) {
 
 	// A configured deny still blocks although the disable lookup failed.
 	cfg.AssetPolicy.Enabled = true
+	cfg.AssetPolicy.Mode = config.AssetPolicyModeAction
 	cfg.AssetPolicy.Skill.Denied = []config.AssetPolicyRule{{Name: "maybe-disabled"}}
 	decision, matched = api.evaluateRuntimeSkillAssetPolicy(context.Background(), "codex", "PermissionRequest", skillRuntimeProbe{
 		SkillName:  "maybe-disabled",
@@ -247,7 +248,7 @@ func TestSecureClientRuntimeSkillDisableLookupErrorDoesNotBlock(t *testing.T) {
 		SourcePath: filepath.Join(t.TempDir(), "skills", "maybe-disabled", "SKILL.md"),
 		Matched:    true,
 	})
-	if !matched || decision.RawAction != "block" || recordedAssetCheckFailure(decision) {
+	if !matched || decision.Action != "block" || decision.Source != "admin-deny" || recordedAssetCheckFailure(decision) {
 		t.Fatalf("denied skill after a failed lookup: decision=%+v matched=%v, want the deny rule's block", decision, matched)
 	}
 }
