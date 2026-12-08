@@ -54,9 +54,6 @@ func AddLarge(kind Kind, n int) {
 	}
 }
 
-// Read returns the steps of kind counted since the process started.
-func Read(kind Kind) int64 { return counts[kind].Load() }
-
 // Snapshot is the counts at one moment; Since gives the steps after it.
 type Snapshot [kinds]int64
 

@@ -9,7 +9,6 @@ import "testing"
 // so a Windows hook call can be bounded by the same counts.
 func TestWorkcountCountsOnlyLargeStepsSinceASnapshot(t *testing.T) {
 	snap := Take()
-	before := Read(TextLower)
 	AddLarge(TextLower, Large-1)
 	if got := snap.Since(TextLower); got != 0 {
 		t.Fatalf("a text below Large was counted: %d", got)
@@ -18,9 +17,6 @@ func TestWorkcountCountsOnlyLargeStepsSinceASnapshot(t *testing.T) {
 	Add(HookCall)
 	if got := snap.Since(TextLower); got != 1 {
 		t.Fatalf("TextLower since snapshot = %d, want 1", got)
-	}
-	if got := Read(TextLower) - before; got != 1 {
-		t.Fatalf("Read(TextLower) moved by %d, want 1", got)
 	}
 	if got := snap.Since(HookCall); got != 1 {
 		t.Fatalf("HookCall since snapshot = %d, want 1", got)
