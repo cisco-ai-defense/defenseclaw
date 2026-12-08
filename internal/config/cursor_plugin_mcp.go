@@ -153,19 +153,23 @@ func cursorLocalPluginMCPServers(local string, files PluginFileAccess) ([]MCPSer
 					break
 				}
 			}
+			// Cursor itself skips a link that dangles, leads out of local or
+			// to a file; one that cannot be followed for another reason (a
+			// folder on the way it may not search) is a plugin left unread.
 			target, err := files.evalLinks(root)
+			skipped := errors.Is(err, fs.ErrNotExist)
 			if err == nil && !pluginPathBelow(runtime.GOOS, realLocal, target) {
-				err = fmt.Errorf("it resolves outside %s", local)
+				err, skipped = fmt.Errorf("it resolves outside %s", local), true
 			}
 			if err == nil {
 				if info, statErr := os.Stat(target); statErr != nil {
-					err = statErr
+					err, skipped = statErr, errors.Is(statErr, fs.ErrNotExist)
 				} else if !info.IsDir() {
-					err = errors.New("it does not resolve to a folder")
+					err, skipped = errors.New("it does not resolve to a folder"), true
 				}
 			}
 			if err != nil {
-				if files.ReportSkippedLinks {
+				if !skipped || files.ReportSkippedLinks {
 					errs = append(errs, fmt.Errorf("Cursor local plugin link %s is left out: %w", root, err)) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
 				}
 				continue
@@ -281,8 +285,9 @@ func cursorPluginActiveVersion(dir string) (string, error) {
 // cursorPluginRootMCPServers reads the MCP servers of the plugin at root:
 // its .mcp.json, or else mcp.json, and the mcpServers of its manifest
 // (.cursor-plugin/plugin.json for a Cursor plugin, plugin.json for an Agent
-// Plugin), inline or as a file. A file the manifest names that is missing
-// is reported. As Cursor does, ${CURSOR_PLUGIN_ROOT} and
+// Plugin), inline, as a file, or an array of either. A file the manifest
+// names that is missing, an absolute path, or a value of another type is
+// reported. As Cursor does, ${CURSOR_PLUGIN_ROOT} and
 // ${CLAUDE_PLUGIN_ROOT} are expanded in command, args, env values and cwd.
 func cursorPluginRootMCPServers(root string, files PluginFileAccess) ([]MCPServerEntry, error) {
 	var errs []error
@@ -339,13 +344,27 @@ func cursorPluginRootMCPServers(root string, files PluginFileAccess) ([]MCPServe
 			errs = append(errs, err)
 			break
 		}
-		switch servers := manifest["mcpServers"].(type) {
-		case map[string]any:
-			inline, err := readMCPFromAnyPaths(manifest, []string{"mcpServers"})
-			add(inline, path, err)
-		case string:
-			if !filepath.IsAbs(servers) {
+		declared, present := manifest["mcpServers"]
+		if !present {
+			break
+		}
+		shapes := []any{declared}
+		if list, ok := declared.([]any); ok {
+			shapes = list
+		}
+		for _, shape := range shapes {
+			switch servers := shape.(type) {
+			case map[string]any:
+				inline, err := readMCPFromAnyPaths(map[string]any{"mcpServers": servers}, []string{"mcpServers"})
+				add(inline, path, err)
+			case string:
+				if filepath.IsAbs(servers) {
+					errs = append(errs, fmt.Errorf("Cursor plugin %s names MCP servers outside the plugin: %s", root, servers)) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
+					continue
+				}
 				readFile(filepath.FromSlash(servers), false)
+			default:
+				errs = append(errs, fmt.Errorf("Cursor plugin %s declares mcpServers of an unsupported type %T", root, shape)) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
 			}
 		}
 		break

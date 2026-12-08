@@ -399,6 +399,91 @@ func TestReadCursorPluginMCPServersLocalLinks(t *testing.T) {
 	}
 }
 
+// A local plugin link Cursor would skip (one that dangles) stays silent, but
+// one that cannot be followed because a folder on the way may not be
+// searched is reported, so the inventory is marked incomplete; the other
+// plugins are still read.
+func TestReadCursorPluginMCPServersReportsUnfollowableLocalLinks(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs POSIX permissions that bind the caller")
+	}
+	home := t.TempDir()
+	local := filepath.Join(home, ".cursor", "plugins", "local")
+	writeCursorLocalPlugin(t, home, "kit", map[string]string{
+		"plugin.json": `{"name":"kit","mcpServers":{"kit":{"command":"kit"}}}`,
+	})
+	writeCursorLocalPlugin(t, home, ".store/locked/inside", map[string]string{
+		"plugin.json": `{"name":"inside"}`,
+	})
+	if err := os.Symlink(filepath.Join(local, "missing"), filepath.Join(local, "dangling")); err != nil {
+		t.Skipf("cannot create a link: %v", err)
+	}
+	entries, err := ReadCursorPluginMCPServersUnderHome(home)
+	if err != nil || len(entries) != 1 || entries[0].Name != "kit" {
+		t.Fatalf("dangling link: entries = %+v, err = %v; want kit and no error", entries, err)
+	}
+
+	if err := os.Symlink(filepath.Join(local, ".store", "locked", "inside"), filepath.Join(local, "locked-link")); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(local, ".store", "locked")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	entries, err = ReadCursorPluginMCPServersUnderHome(home)
+	if len(entries) != 1 || entries[0].Name != "kit" || err == nil ||
+		!strings.Contains(err.Error(), filepath.Join(local, "locked-link")) || !errors.Is(err, fs.ErrPermission) ||
+		strings.Contains(err.Error(), "dangling") {
+		t.Fatalf("locked link: entries = %+v, err = %v; want kit and an error naming locked-link only", entries, err)
+	}
+}
+
+// Cursor's manifest mcpServers is a path to an MCP file, an inline config,
+// or an array of either (cursor.com/docs/reference/plugins). An array is
+// read; an absolute path or a value of another type is reported, and the
+// other plugins are still read.
+func TestReadCursorPluginMCPServersManifestArray(t *testing.T) {
+	home := t.TempDir()
+	writeCursorLocalPlugin(t, home, "mixed", map[string]string{
+		"plugin.json":         `{"name":"mixed","mcpServers":["config/servers.json",{"inline":{"url":"https://inline.example/mcp"}}]}`,
+		"config/servers.json": `{"mcpServers":{"from-file":{"command":"file-mcp"}}}`,
+	})
+	entries, err := ReadCursorPluginMCPServersUnderHome(home)
+	byName := cursorPluginEntriesByName(entries)
+	if err != nil || len(entries) != 2 || byName["from-file"].Command != "file-mcp" || byName["inline"].URL != "https://inline.example/mcp" {
+		t.Fatalf("array: entries = %+v, err = %v; want the file's and the inline server", entries, err)
+	}
+
+	for name, declared := range map[string]string{
+		"absolute":      fmt.Sprintf("%q", filepath.Join(t.TempDir(), "servers.json")),
+		"absolute-item": fmt.Sprintf("[%q]", filepath.Join(t.TempDir(), "servers.json")),
+		"number":        `7`,
+		"boolean":       `true`,
+		"number-item":   `[{"ok":{"command":"ok"}}, 7]`,
+		"null-item":     `[null]`,
+		"false":         `false`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			writeCursorLocalPlugin(t, home, "good", map[string]string{
+				"plugin.json": `{"name":"good","mcpServers":{"good":{"command":"good"}}}`,
+			})
+			writeCursorLocalPlugin(t, home, "bad", map[string]string{
+				"plugin.json": `{"name":"bad","mcpServers":` + declared + `}`,
+			})
+			entries, err := ReadCursorPluginMCPServersUnderHome(home)
+			byName := cursorPluginEntriesByName(entries)
+			if err == nil || !strings.Contains(err.Error(), filepath.Join(home, ".cursor", "plugins", "local", "bad")) {
+				t.Fatalf("err = %v, want the bad plugin reported", err)
+			}
+			if byName["good"].Command != "good" {
+				t.Fatalf("entries = %+v, want the other plugin still read", entries)
+			}
+		})
+	}
+}
+
 // A local plugin whose manifest cannot be checked is reported, so the
 // inventory is marked incomplete; a folder with no manifest, or whose
 // .cursor-plugin is a file, is not a plugin and is not reported.
