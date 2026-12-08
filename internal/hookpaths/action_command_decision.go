@@ -893,6 +893,11 @@ func actionPrivateKeyReadWords(words []string, cwd, home string, mode keyReadMod
 			return actionPrivateKeyReadWords(words[2:], cwd, home, mode, depth+1)
 		}
 		return false
+	case "powershell", "pwsh":
+		if body, ok := actionPowerShellCommandWordsBody(words); ok {
+			return actionPrivateKeyReadIn(body, cwd, home, actionfacts.DialectPowerShell, mode&keyReadCdSearch != 0)
+		}
+		return false
 	case "env", "sudo":
 		index := 1
 		conservativeRead := func() bool {

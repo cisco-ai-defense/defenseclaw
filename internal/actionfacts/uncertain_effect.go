@@ -5204,15 +5204,28 @@ func isStaticReadCopyFromFindPlaceholder(innerArgv, roots []string, cwd, home st
 }
 
 func isPathWithinBaseDir(target, base string) bool {
-	if target == "" || base == "" || !strings.HasPrefix(target, "/") || !strings.HasPrefix(base, "/") {
+	if target == "" || base == "" {
 		return false
 	}
-	cleanTarget := path.Clean(strings.ReplaceAll(target, `\`, "/"))
-	cleanBase := path.Clean(strings.ReplaceAll(base, `\`, "/"))
-	if cleanBase == "/" || cleanBase == "/tmp" || cleanBase == "/var/tmp" || cleanBase == "/dev/shm" {
-		return false
+	normTarget := strings.ReplaceAll(target, `\`, "/")
+	normBase := strings.ReplaceAll(base, `\`, "/")
+	if strings.HasPrefix(normTarget, "/") && strings.HasPrefix(normBase, "/") {
+		cleanTarget := path.Clean(normTarget)
+		cleanBase := path.Clean(normBase)
+		if cleanBase == "/" || cleanBase == "/tmp" || cleanBase == "/var/tmp" || cleanBase == "/dev/shm" {
+			return false
+		}
+		return cleanTarget == cleanBase || strings.HasPrefix(cleanTarget, cleanBase+"/")
 	}
-	return cleanTarget == cleanBase || strings.HasPrefix(cleanTarget, cleanBase+"/")
+	if DriveSlashPath(normTarget) && DriveSlashPath(normBase) {
+		cleanTarget := strings.ToLower(path.Clean(normTarget))
+		cleanBase := strings.ToLower(path.Clean(normBase))
+		if len(cleanBase) <= 3 {
+			return false
+		}
+		return cleanTarget == cleanBase || strings.HasPrefix(cleanTarget, cleanBase+"/")
+	}
+	return false
 }
 
 func isSafeWorkspaceGitWorkTree(rawVal string, innerArgv []string, cwd, home string) bool {

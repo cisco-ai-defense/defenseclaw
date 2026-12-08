@@ -178,6 +178,8 @@ func det111Send(h http.HandlerFunc, call shapeParityCall, managedTier bool) (ver
 
 func det111SetFlavor(t *testing.T, windows bool, home string) {
 	t.Helper()
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	windowsHookHost = func() bool { return windows }

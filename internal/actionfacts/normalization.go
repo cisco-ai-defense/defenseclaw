@@ -979,6 +979,15 @@ func deriveWindowsPathWithPolicy(
 	var resolved string
 	switch {
 	case parsed.rooted:
+		// A POSIX ActiveHome (such as unresolvedCallerHome "/nonexistent-home"
+		// expanded from $HOME in a PowerShell launcher body) lives in POSIX
+		// space; do not prefix the Windows CWD drive letter onto it (GAP-1300).
+		if strings.HasPrefix(activeHome, "/") {
+			trimmedHome := strings.TrimRight(activeHome, "/")
+			if trimmedHome != "" && (parsed.normalized == trimmedHome || strings.HasPrefix(parsed.normalized, trimmedHome+"/")) {
+				return parsed.normalized, false, ""
+			}
+		}
 		if isDriveVolume(base.volume) {
 			resolved = base.volume + "/" + parsed.tail
 		}
