@@ -288,6 +288,10 @@ type trustedActionRequest struct {
 	// which is this twin's here-string reading, so each was judged twice,
 	// and sudo tee F <<< WORD cost about 10 times ls (rel-1-0-10:GAP-1472).
 	hereStringTwinsJudged bool
+	// hereStringReadingJudged records that hereStringReadingTwinRequest already
+	// translated this bash here-string to a valid POSIX pipe twin whose own
+	// dispatch evaluates all rules and uncertain effects (GAP-0376).
+	hereStringReadingJudged bool
 	// ResolvedWriteTargets comes from the hook running as the real user.
 	// A present empty map means the client inspected the action and found no
 	// static write target; nil denotes missing or invalid client evidence.
@@ -1180,6 +1184,9 @@ func dispatchTrustedActionOnceIn(
 	// The here-string reading twin is asked here, before the wrapper twin is
 	// made; request and facts do not change before it is judged below.
 	hereStringTwin, hereStringTwinOK := hereStringReadingTwinRequest(request, facts)
+	if hereStringTwinOK {
+		request.hereStringReadingJudged = true
+	}
 	writerTwin, writerTwinOK := wrapperUnwrapTwinRequest(request, false)
 	if writerTwinOK {
 		writerTwin.hereStringTwinsJudged = writerTwin.hereStringTwinsJudged || hereStringTwinOK

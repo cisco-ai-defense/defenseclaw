@@ -20,6 +20,9 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // chooseRawCommandDialect infers a grammar only for exact, known generic
@@ -144,6 +147,13 @@ func inferRawCommandDialect(source string) (Dialect, bool) {
 	// shell when the following statement is PowerShell-only.
 	if powerShellCompound {
 		cmd = false
+	}
+
+	// A valid bash here-string (<<<) cannot run in PowerShell or cmd; under Git
+	// Bash on Windows a drive-path operand such as `cat <<< C:/Users/...` is
+	// POSIX/bash syntax, not an ambiguous PowerShell filesystem alias (GAP-0376).
+	if !powerShellSwitch && !powerShellVariable && !powerShellCompound && bashHereStringCommand(source) {
+		return DialectPOSIX, false
 	}
 
 	// A path-shaped substring inside a filesystem alias operand is not enough
@@ -740,4 +750,25 @@ func runeAtByteIndex(value string, index int) (rune, int) {
 
 func isASCIIAlpha(char byte) bool {
 	return char >= 'A' && char <= 'Z' || char >= 'a' && char <= 'z'
+}
+
+// bashHereStringCommand reports whether source parses as bash and contains an
+// unquoted here-string redirection (<<<). PowerShell and cmd reject <<<, so a
+// valid bash here-string is unambiguously POSIX/bash syntax (GAP-0376).
+func bashHereStringCommand(source string) bool {
+	if !strings.Contains(source, "<<<") {
+		return false
+	}
+	file, err := shellparse.ParseBashErr(source)
+	if err != nil || file == nil {
+		return false
+	}
+	found := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if redirect, ok := node.(*syntax.Redirect); ok && redirect.Op == syntax.WordHdoc {
+			found = true
+		}
+		return !found
+	})
+	return found
 }

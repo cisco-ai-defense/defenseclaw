@@ -4341,11 +4341,19 @@ func powerShellRejectsHereDocument(command string, powerShell actionfacts.Facts)
 	}
 	file, parsed := shellparse.Parse(command)
 	if !parsed {
-		return false
+		if !strings.Contains(command, "<<<") {
+			return false
+		}
+		var err error
+		file, err = shellparse.ParseBashErr(command)
+		if err != nil || file == nil {
+			return false
+		}
 	}
 	found := false
 	syntax.Walk(file, func(node syntax.Node) bool {
-		if redirect, ok := node.(*syntax.Redirect); ok && (redirect.Op == syntax.Hdoc || redirect.Op == syntax.DashHdoc) {
+		if redirect, ok := node.(*syntax.Redirect); ok &&
+			(redirect.Op == syntax.Hdoc || redirect.Op == syntax.DashHdoc || redirect.Op == syntax.WordHdoc) {
 			found = true
 		}
 		return !found

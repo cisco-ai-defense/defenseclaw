@@ -80,7 +80,7 @@ func withUncertainEffectFindings(
 			continue
 		}
 		if u.Reason == actionfacts.UncertainParseOrBudget && facts.Parse.Status == actionfacts.StatusInvalid &&
-			(haveSyntaxHandled || (request.Input.Command == "" && facts.Parse.Dialect == actionfacts.DialectPOSIX)) {
+			(haveSyntaxHandled || request.hereStringReadingJudged || (request.Input.Command == "" && facts.Parse.Dialect == actionfacts.DialectPOSIX)) {
 			continue
 		}
 		evidence := "uncertain_effect:" + string(u.Reason)
