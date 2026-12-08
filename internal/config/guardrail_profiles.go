@@ -809,12 +809,10 @@ func copyConfigSharingProfiles(c *Config) (*Config, error) {
 
 // DeepCopy copies c through JSON, which keeps nil and empty maps and slices
 // apart; the cloneConfig of the gateway and every derived profile use it.
-// JSON drops RuntimeV8RulePackRebase (json:"-"), so it is copied explicitly:
-// a derived profile without it scanned with the 0.8.x pack unrebased while
-// every other user got the rebased one (GAP-1359). It also drops the
-// standalone AI Defense credential binding Load records, which is copied
-// too: without it a copy took the AI Defense key from api_key_env in the
-// service environment instead of the protected credential (GAP-1483).
+// JSON drops the standalone AI Defense credential binding Load records, so
+// it is copied explicitly: without it a copy took the AI Defense key from
+// api_key_env in the service environment instead of the protected credential
+// (GAP-1483).
 func (c *Config) DeepCopy() (*Config, error) {
 	data, err := json.Marshal(c)
 	if err != nil {
@@ -824,7 +822,6 @@ func (c *Config) DeepCopy() (*Config, error) {
 	if err := json.Unmarshal(data, &out); err != nil {
 		return nil, fmt.Errorf("copy configuration: %w", err)
 	}
-	out.RuntimeV8RulePackRebase = c.RuntimeV8RulePackRebase
 	out.legacyOpenShellPackDir = c.legacyOpenShellPackDir
 	out.offlineInspection = c.offlineInspection
 	out.openClawNotInstalled = c.openClawNotInstalled

@@ -414,7 +414,6 @@ func normalizeRuntimeConfigSource(source string, raw []byte) ([]byte, func(), er
 }
 
 func loadRuntimeConfigCandidate(source string, raw []byte) (*config.Config, error) {
-	legacyV8 := config.NeedsMigrationV9(raw)
 	migrated, exportKey, err := normalizeRuntimeConfigSource(source, raw)
 	if err != nil {
 		return nil, err
@@ -423,7 +422,6 @@ func loadRuntimeConfigCandidate(source string, raw []byte) (*config.Config, erro
 	if err != nil {
 		return nil, err
 	}
-	candidate.RuntimeV8RulePackRebase = legacyV8 && !candidate.SecureClientIntegration()
 	bindCandidateKeyExport(candidate, exportKey)
 	return candidate, nil
 }

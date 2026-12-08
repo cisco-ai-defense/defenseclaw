@@ -45,7 +45,7 @@ import unittest
 from pathlib import Path
 
 from defenseclaw import __version__
-from defenseclaw.migrations import MIGRATIONS, _migrate_observability_v8, _ver_tuple
+from defenseclaw.migrations import MIGRATIONS, _ver_tuple
 
 # Repo root is two parents up from this test file:
 #   cli/tests/test_release_invariants.py → cli/tests → cli → <repo root>
@@ -153,20 +153,6 @@ class TestReleaseInvariants(unittest.TestCase):
             len(set(versions)),
             f"duplicate migration version in registry: {versions}",
         )
-
-
-
-    def test_observability_v8_migration_is_forward_keyed_once_at_0_8_5(self):
-        """Published 0.8.0 cursors must not suppress the v8 migration."""
-        matching = [entry for entry in MIGRATIONS if entry[0] == "0.8.5"]
-        self.assertEqual(len(matching), 1)
-        version, description, migration = matching[0]
-        self.assertEqual(version, "0.8.5")
-        self.assertIs(migration, _migrate_observability_v8)
-        self.assertIn("observability configuration", description)
-
-
-
 
 
 

@@ -43,15 +43,14 @@ def test_empty_config_is_named_not_migrated(data_dir: Path, content: str) -> Non
     assert path.read_text(encoding="utf-8") == content
 
 
-def test_unversioned_config_without_final_newline_can_upgrade(data_dir: Path) -> None:
+def test_unversioned_config_without_final_newline_refuses_pre_1_0_upgrade(data_dir: Path) -> None:
     path = data_dir / "config.yaml"
     content = "guardrail:\n  enabled: true"
     path.write_text(content, encoding="utf-8")
 
-    result = migrate(str(data_dir), check=True, from_version="0.8.10")
+    with pytest.raises(MigrationError, match="pre-1.0"):
+        migrate(str(data_dir), check=True, from_version="0.8.10")
 
-    assert result.from_config_version == 0
-    assert result.applied
     assert path.read_text(encoding="utf-8") == content
     with pytest.raises(dcconfig.ConfigVersionError, match="defenseclaw migrate"):
         dcconfig.require_v8_config(path=str(path))
@@ -153,12 +152,9 @@ def test_from_version_newer_than_this_release_warns_only_where_it_is_read(
     downgrade = CliRunner().invoke(migrate_cmd, ["--data-dir", str(data_dir), "--from-version", "999.0.0"])
     assert downgrade.exit_code == 0, downgrade.output
     assert "--from-version" not in downgrade.stderr + downgrade.output
-    # GAP-1610: a 0.x config without a cursor skips the steps up to it, so warn there.
-    # An upgrade migrates up to NEW_CONFIG_VERSION (9), not the current version.
-    _pending_migration_steps(7, "999.0.0", str(data_dir), str(path), dcconfig.NEW_CONFIG_VERSION)
-    assert "--from-version 999.0.0 is newer than this DefenseClaw" in capsys.readouterr().err
-    _pending_migration_steps(7, "0.8.4", str(data_dir), str(path), dcconfig.NEW_CONFIG_VERSION)
-    assert "--from-version" not in capsys.readouterr().err
+    # Pre-1.0 (config_version < 8) direct upgrades are retired.
+    with pytest.raises(MigrationError, match="pre-1.0"):
+        _pending_migration_steps(7, "0.8.4", str(data_dir), str(path), dcconfig.NEW_CONFIG_VERSION)
 
 
 def test_helper_timeout_is_not_reported_as_invalid(monkeypatch: pytest.MonkeyPatch) -> None:

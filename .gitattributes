@@ -173,7 +173,6 @@ policies/rego/*.rego text eol=lf
 policies/sandbox/*/pack.yaml text eol=lf
 schemas/inspect-tool-request-limits.json text eol=lf
 internal/guardrail/defaults/**/*.yaml text eol=lf
-internal/guardrail/legacy08/*.yaml text eol=lf
 
 # internal/config TestPythonAssetNameFoldMatchesGo compares this generated
 # fold table with Go's by exact bytes; a CRLF checkout on Windows read as
