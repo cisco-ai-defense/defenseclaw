@@ -14,7 +14,6 @@ import (
 	"unsafe"
 
 	"github.com/defenseclaw/defenseclaw/internal/pathidentity"
-	"github.com/defenseclaw/defenseclaw/internal/winfolders"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"golang.org/x/sys/windows"
 )
@@ -25,7 +24,7 @@ var nativeInstallStateCompareStringOrdinal = windows.NewLazySystemDLL("kernel32.
 // native install. recognized remains true for a damaged canonical install so
 // callers fail closed instead of falling back to ambient profile variables.
 func LoadForExecutable(executable string) (state State, recognized bool, err error) {
-	programs, err := winfolders.UserProgramFiles()
+	programs, err := winpath.UserProgramFiles()
 	if err != nil {
 		return state, false, fmt.Errorf("resolve UserProgramFiles Known Folder: %w", err)
 	}

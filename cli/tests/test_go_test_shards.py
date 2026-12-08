@@ -399,17 +399,37 @@ def _gateway_shard_count(root: Path) -> int:
     return shards
 
 
+def _gateway_job_shard_count(root: Path, job_name: str) -> int:
+    job = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"][job_name]
+    shards = int(next(step["env"]["GO_TEST_SHARDS"] for step in job["steps"] if "GO_TEST_SHARDS" in step.get("env", {})))
+    assert job["strategy"]["matrix"]["shard"] == list(range(shards))
+    return shards
+
+
 def test_linux_gateway_shards_keep_ordinary_tests_covered() -> None:
     root = Path(__file__).resolve().parents[2]
-    seconds = json.loads((root / "scripts/test-timings/go-linux.json").read_text(encoding="utf-8"))["tests"][
+    race_seconds = json.loads((root / "scripts/test-timings/go-linux.json").read_text(encoding="utf-8"))["tests"][
         "internal/gateway"
     ]
+    plain_seconds = package_test_seconds(
+        [
+            json.loads((root / "scripts/test-timings/go-linux-plain.json").read_text(encoding="utf-8")),
+            json.loads((root / "scripts/test-timings/go-linux.json").read_text(encoding="utf-8")),
+        ],
+        "internal/gateway",
+    )
     package = root / "internal/gateway"
-    files = built_test_files(discover_test_files(package), package, race=True)
-    shards = partition_test_files(files, _gateway_shard_count(root), seconds)
-    names = [name for _, file_names in files for name in file_names]
-    assert check_exact_cover(shards, names) == []
-    assert sum("TestAgentHookDispatch_BlockFiresOnBlock" in shard for shard in shards) == 1
+    all_race = built_test_files(discover_test_files(package), package, race=True)
+    conc_files = go_test_shards.filter_concurrency_tier(all_race, "concurrent")
+    stateless_files = go_test_shards.filter_concurrency_tier(all_race, "stateless")
+    conc_shards = partition_test_files(conc_files, _gateway_shard_count(root), race_seconds)
+    stateless_shards = partition_test_files(
+        stateless_files, _gateway_job_shard_count(root, "go-test-gateway-stateless"), plain_seconds
+    )
+    all_names = [name for _, file_names in all_race for name in file_names]
+    # Concurrent (-race) union stateless (plain) must cover 100% of built tests with zero overlap.
+    assert check_exact_cover(conc_shards + stateless_shards, all_names) == []
+    assert sum("TestAgentHookDispatch_BlockFiresOnBlock" in shard for shard in conc_shards) == 1
 
 
 def test_linux_gateway_shard_timeouts_fit_the_job() -> None:
@@ -417,14 +437,13 @@ def test_linux_gateway_shard_timeouts_fit_the_job() -> None:
     seconds = json.loads((root / "scripts/test-timings/go-linux.json").read_text(encoding="utf-8"))["tests"][
         "internal/gateway"
     ]
-    # Substrate (#1456) added these before rel carried them: unrecorded, each
-    # weighed the 0.24 s of "*", and together (186 s) they took shard 15 662 s
-    # into the flat 11m -timeout (run 43510035024); rel carries them since the
-    # hand-off, and its refreshes record them. The
-    # same failure twice before (the 344 s GAP-0503 flood test with three slow
-    # tests in shard 20; the 401 s Cowork corpus replay in a full shard 15)
-    # had their own pinned checks; both tests now run in 6 to 20 s, so the
-    # check below, on every shard, replaces those pins.
+    plain_seconds = package_test_seconds(
+        [
+            json.loads((root / "scripts/test-timings/go-linux-plain.json").read_text(encoding="utf-8")),
+            json.loads((root / "scripts/test-timings/go-linux.json").read_text(encoding="utf-8")),
+        ],
+        "internal/gateway",
+    )
     for name in (
         "TestGAP0013ProtectedTargetBlocksOnlyWhenKnownClaudeCode",
         "TestGAP0013ProtectedTargetBlocksOnlyWhenKnownCodex",
@@ -432,14 +451,21 @@ def test_linux_gateway_shard_timeouts_fit_the_job() -> None:
     ):
         assert seconds[name] > 30, name
     package = root / "internal/gateway"
-    files = built_test_files(discover_test_files(package), package, race=True)
-    weigh = go_test_shards.test_weigher(seconds)
-    for index, shard in enumerate(partition_test_files(files, _gateway_shard_count(root), seconds)):
-        planned = sum(weigh(name) for name in shard)
-        # No shard reaches the cap: each keeps its 1.5x headroom.
-        wanted = planned * go_test_shards.TIMEOUT_HEADROOM + go_test_shards.TIMEOUT_PAD_SECONDS
-        assert wanted < go_test_shards.TIMEOUT_CAP_SECONDS, (index, planned)
-        assert shard_timeout_seconds(shard, seconds) >= planned * go_test_shards.TIMEOUT_HEADROOM
+    all_race = built_test_files(discover_test_files(package), package, race=True)
+    all_plain = built_test_files(discover_test_files(package), package, race=False)
+    checks = [
+        ("go-test-gateway", go_test_shards.filter_concurrency_tier(all_race, "concurrent"), seconds),
+        ("go-test-gateway-stateless", go_test_shards.filter_concurrency_tier(all_plain, "stateless"), plain_seconds),
+        ("go-test-gateway-stateless-nightly-race", go_test_shards.filter_concurrency_tier(all_race, "stateless"), seconds),
+    ]
+    for job_name, tier_files, tier_seconds in checks:
+        weigh = go_test_shards.test_weigher(tier_seconds)
+        count = _gateway_job_shard_count(root, job_name)
+        for index, shard in enumerate(partition_test_files(tier_files, count, tier_seconds)):
+            planned = sum(weigh(name) for name in shard)
+            wanted = planned * go_test_shards.TIMEOUT_HEADROOM + go_test_shards.TIMEOUT_PAD_SECONDS
+            assert wanted < go_test_shards.TIMEOUT_CAP_SECONDS, (job_name, index, planned)
+            assert shard_timeout_seconds(shard, tier_seconds) >= planned * go_test_shards.TIMEOUT_HEADROOM
 
 
 def _gateway_coverage_shard_count(root: Path) -> int:

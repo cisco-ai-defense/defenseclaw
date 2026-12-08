@@ -32,7 +32,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/psparse"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
-	"github.com/defenseclaw/defenseclaw/internal/textlower"
+	"github.com/defenseclaw/defenseclaw/internal/workcount"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -2478,7 +2478,7 @@ func actionDotglobSettingIn(folded string) bool {
 // guest, which reads by name with only this check, allowed it
 // (rel-1-0-10:GAP-2269). Taking characters out only turns the reading on.
 func CommandMayDotglob(command string) bool {
-	if actionDotglobSettingIn(actionDotglobFold.Replace(textlower.Lower(command))) {
+	if actionDotglobSettingIn(actionDotglobFold.Replace(workcount.LowerText(command))) {
 		return true
 	}
 	if !strings.Contains(command, "*(") && !strings.Contains(command, "?(") && !strings.Contains(command, "](") {

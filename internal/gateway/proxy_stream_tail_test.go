@@ -985,7 +985,9 @@ func TestStreamTailStalledPartialLine(t *testing.T) {
 				}))
 				defer up.Close()
 				insp := &streamTailInspector{mockInspector: newMockInspector(), final: true, mid: true}
+				partialAge := 150 * time.Millisecond
 				proxy := streamTailProxy(t, f.provider, insp, "action")
+				proxy.streamHoldPartialAgeForTest = partialAge
 				front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if strict {
 						r = streamTailWithTier(r, "strict", false)
@@ -1018,7 +1020,13 @@ func TestStreamTailStalledPartialLine(t *testing.T) {
 					// start a tool call. The stream stays open. The alert is
 					// read from its telemetry row: os.Stderr cannot be
 					// swapped while the handler runs (a data race).
-					time.Sleep(streamHoldMaxPartialAge + 1500*time.Millisecond)
+					deadline := time.Now().Add(partialAge + 3*time.Second)
+					for time.Now().Before(deadline) {
+						if alerts, err := proxy.store.ListAlerts(50); err == nil && strings.Contains(fmt.Sprintf("%+v", alerts), "bounded_truncated cap=time") {
+							break
+						}
+						time.Sleep(20 * time.Millisecond)
+					}
 					select {
 					case out := <-got:
 						t.Fatalf("the default pack sent the unfinished line or ended the stream (%d bytes)", len(out))
@@ -1038,8 +1046,8 @@ func TestStreamTailStalledPartialLine(t *testing.T) {
 					if strict && strings.Contains(out, partial) {
 						t.Fatal("the strict pack sent an unfinished line past the bound")
 					}
-				case <-time.After(streamHoldMaxPartialAge + 3*time.Second):
-					t.Fatalf("the unfinished line was held past %v", streamHoldMaxPartialAge)
+				case <-time.After(partialAge + 3*time.Second):
+					t.Fatalf("the unfinished line was held past %v", partialAge)
 				}
 			})
 		}
@@ -1053,7 +1061,8 @@ func TestStreamTailSlowLongLineIsNotTruncated(t *testing.T) {
 	f := streamTailFormatNamed(t, "gemini")
 	line := streamTailGeminiEvent(0, []any{map[string]any{"inlineData": map[string]any{"mimeType": "image/png", "data": streamTailImage()[:256<<10]}}}, nil)
 	const pieces = 3
-	gap := streamHoldMaxPartialAge/2 + 200*time.Millisecond // total > streamHoldMaxPartialAge
+	partialAge := 250 * time.Millisecond
+	gap := 150 * time.Millisecond // total (300ms) > partialAge, each step < partialAge
 	head := f.head + f.delta(streamTailProse(1440))
 	body := head + line + f.delta(streamTailProse(300)) + f.tail + f.terminal
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1078,6 +1087,7 @@ func TestStreamTailSlowLongLineIsNotTruncated(t *testing.T) {
 	defer up.Close()
 	insp := &streamTailInspector{mockInspector: newMockInspector(), final: true, mid: true}
 	proxy := streamTailProxy(t, f.provider, insp, "action")
+	proxy.streamHoldPartialAgeForTest = partialAge
 	out, log := streamTailServeReq(t, proxy, streamTailWithTier(streamTailRequest(t, f, "", up.URL), "strict", false))
 	if out != body {
 		t.Fatalf("a slow benign line changed the stream: got %d bytes, want %d", len(out), len(body))

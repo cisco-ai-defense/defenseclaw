@@ -64,6 +64,7 @@ type securityCorpusIdentity struct {
 // owns this CEL surface, so the test inventories and reports them separately
 // instead of treating them as semantic-rule coverage.
 func TestGuardrailProfilesCELActionFactsCorpusMatrix(t *testing.T) {
+	t.Parallel()
 	profiles, rules := loadShippedGuardrailCELRules(t)
 	if len(profiles) == 0 || len(rules) == 0 {
 		t.Fatal("shipped guardrail CEL inventory is empty")

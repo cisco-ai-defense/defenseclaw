@@ -26,7 +26,6 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/hookruntime"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/winfolders"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"golang.org/x/sys/windows"
 )
@@ -36,7 +35,7 @@ import (
 // environment variables and installer state cannot establish trust in an
 // otherwise arbitrary executable tree.
 func canonicalNativeWindowsInstallRoot() string {
-	programs, err := winfolders.UserProgramFiles()
+	programs, err := winpath.UserProgramFiles()
 	if err != nil || strings.TrimSpace(programs) == "" {
 		return ""
 	}

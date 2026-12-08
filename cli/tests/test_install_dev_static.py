@@ -86,7 +86,7 @@ def test_make_python_recipes_use_cross_platform_venv_path() -> None:
     text = MAKEFILE.read_text(encoding="utf-8")
 
     assert "$(VENV)/bin/python" not in text
-    assert "$(VENV_BIN)/python$(EXE) -m pytest cli/tests -q" in text
+    assert '$(VENV_BIN)/python$(EXE) -m pytest -n auto --dist=worksteal cli/tests -q' in text
 
 
 def test_noninteractive_quickstart_adds_newly_detected_connectors_safely() -> None:

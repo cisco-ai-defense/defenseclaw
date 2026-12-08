@@ -151,7 +151,8 @@ func TestGAP0429OpenSecretIdleBound(t *testing.T) {
 			break
 		}
 	}
-	pause := streamHoldMaxPartialAge + 700*time.Millisecond
+	partialAge := 60 * time.Millisecond
+	pause := partialAge + 120*time.Millisecond
 	for _, tier := range []struct {
 		pack   string
 		blocks bool
@@ -160,7 +161,10 @@ func TestGAP0429OpenSecretIdleBound(t *testing.T) {
 			rec := httptest.NewRecorder()
 			w := &gap0429Watch{GuardrailInspector: retestInspector(), secret: key.text, rec: rec}
 			prov := &gap0429PausingProvider{chunks: gap0429Chunks(pieces), at: at, pause: pause}
-			log := captureStderr(t, func() { gap0429LLMProvider(t, rec, prov, w, tier.pack) })
+			proxy := gap0429Proxy(t, prov, w)
+			proxy.streamHoldPartialAgeForTest = partialAge
+			proxy.streamKeepAliveAfterForTest = partialAge
+			log := captureStderr(t, func() { gap0429LLMProxy(t, rec, proxy, tier.pack) })
 			gap0429CheckIdle(t, log, streamedContent(rec.Body.String()), text, key, tier.blocks)
 		})
 		t.Run("passthrough/anthropic/"+tier.pack, func(t *testing.T) {
@@ -190,8 +194,14 @@ func TestGAP0429OpenSecretIdleBound(t *testing.T) {
 			defer up.Close()
 			defer close(stall)
 			rec := httptest.NewRecorder()
+			orig := providerDomains
+			providerDomains = append([]providerDomainEntry{{domain: "127.0.0.1", name: f.provider}}, orig...)
+			defer func() { providerDomains = orig }()
+			proxy := gap0429Proxy(t, &mockProvider{}, retestInspector())
+			proxy.streamHoldPartialAgeForTest = partialAge
+			proxy.streamKeepAliveAfterForTest = partialAge
 			log := captureStderr(t, func() {
-				gap0429Passthrough(t, f, rec, retestInspector(), streamTailWithTier(streamTailRequest(t, f, "", up.URL), tier.pack, false))
+				proxy.handlePassthrough(rec, streamTailWithTier(streamTailRequest(t, f, "", up.URL), tier.pack, false))
 			})
 			gap0429CheckIdle(t, log, streamTailReceivedText(f, rec.Body.String()), text, key, tier.blocks)
 		})
@@ -218,6 +228,7 @@ func gap0429CheckIdle(t *testing.T, log, got, text string, key gap0429Secret, bl
 // pack has a token shape in streamTokenRules (or is exempt), so a new token
 // rule is held while it streams too.
 func TestStreamTokenOpenCoversSecretRules(t *testing.T) {
+	t.Parallel()
 	covered := map[string]bool{}
 	for _, r := range streamTokenRules {
 		for _, id := range r.rules {
@@ -256,6 +267,7 @@ func TestStreamTokenOpenCoversSecretRules(t *testing.T) {
 // TestSecretLaneOpenStates checks the open-secret reader on the text of one
 // lane as it grows a byte at a time.
 func TestSecretLaneOpenStates(t *testing.T) {
+	t.Parallel()
 	key := gap0429Keys(t)[0]
 	header := key.text[:key.body]
 	ghp := gap0429Label("gh", "p_")
@@ -309,6 +321,7 @@ func TestSecretLaneOpenStates(t *testing.T) {
 
 // TestStreamTokenOpenRegexpIsAnchored: the token check reads only the end.
 func TestStreamTokenOpenRegexpIsAnchored(t *testing.T) {
+	t.Parallel()
 	for _, re := range streamTokenOpenEach {
 		if !strings.HasSuffix(re.String(), ")$") {
 			t.Fatalf("%s: a token open expression must be anchored at the end", re)

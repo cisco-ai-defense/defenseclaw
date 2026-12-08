@@ -33,8 +33,9 @@ def test_ci_shards_python_once_and_does_not_repeat_unified_corpus() -> None:
     exhaustive = (ROOT / ".github/workflows/telemetry-registry.yml").read_text(encoding="utf-8")
 
     assert "name: Python Test (shard ${{ matrix.shard }})" in workflow
-    assert "shard: [0, 1, 2, 3, 4, 5, 6, 7]" in workflow
-    assert "PYTHON_TEST_SHARDS: 8" in workflow
+    assert "shard: [0, 1, 2, 3]" in workflow
+    assert "PYTHON_TEST_SHARDS: 4" in workflow
+    assert "-n auto --dist=worksteal" in workflow
     assert "python3 scripts/python_test_shards.py" in workflow
     assert "--timings scripts/test-timings/python-linux.json" in workflow
     assert (ROOT / "scripts/test-timings/python-linux.json").is_file()
@@ -52,7 +53,7 @@ def test_ci_shards_python_once_and_does_not_repeat_unified_corpus() -> None:
     assert "needs: [changes, python-test, python-lint]" in workflow
     assert workflow.count("run: make py-lint") == 1
     assert "pattern: python-coverage-part-*" in workflow
-    assert 'test "${#coverage_parts[@]}" -eq 8' in workflow
+    assert 'test "${#coverage_parts[@]}" -eq 4' in workflow
     assert ".venv/bin/coverage combine" in workflow
     assert "run: make test" not in workflow
 
@@ -80,7 +81,8 @@ def test_windows_shards_never_carry_the_exhaustive_telemetry_suites() -> None:
     assert "env" not in shard_job or "WINDOWS_TELEMETRY_REGISTRY_MODE" not in shard_job["env"]
     shard_step = next(step for step in shard_job["steps"] if "python_test_shards.py" in step.get("run", ""))
     shard_run = shard_step["run"]
-    assert "'scripts/python_test_shards.py', '--shard-count', '18'" in shard_run
+    assert "'scripts/python_test_shards.py', '--shard-count', '6'" in shard_run
+    assert "'-n', 'auto', '--dist=worksteal'" in shard_run
     for test_file in exhaustive_files:
         assert f"'{test_file}'" in shard_run
     # Every run excludes both modules; no event re-admits them.
@@ -160,7 +162,9 @@ def test_ci_shards_slow_gateway_package_and_combines_go_coverage(tmp_path, capsy
     assert "name: Go Test (remaining packages / shard ${{ matrix.shard }})" in workflow
     assert "GO_PACKAGE_SHARD: ${{ matrix.shard }}" in workflow
     assert "GO_PACKAGE_SHARDS: 32" in workflow
-    assert "GO_TEST_SHARDS: 180" in workflow
+    assert "GO_TEST_SHARDS: 88" in workflow
+    assert "GO_TEST_SHARDS: 14" in workflow
+    assert "GO_TEST_SHARDS: 84" in workflow
     assert "GO_TEST_SHARDS: 40" in workflow
     assert "--exclude github.com/defenseclaw/defenseclaw/internal/audit" in workflow
     assert "--exclude github.com/defenseclaw/defenseclaw/internal/gateway" in workflow
@@ -168,7 +172,7 @@ def test_ci_shards_slow_gateway_package_and_combines_go_coverage(tmp_path, capsy
     # gateway parts, which weigh the unix and darwin tests by their macOS
     # times once go-darwin.json records internal/gateway and by their Linux
     # times until then.
-    assert workflow.count("--timings scripts/test-timings/go-linux.json") == 5
+    assert workflow.count("--timings scripts/test-timings/go-linux.json") == 7
     jobs = yaml.safe_load(workflow)["jobs"]
     parts = jobs["darwin-gateway"]["strategy"]["matrix"]["include"]
     assert parts == [{"part": shard + 1, "shard": shard} for shard in range(10)]
@@ -189,9 +193,13 @@ def test_ci_shards_slow_gateway_package_and_combines_go_coverage(tmp_path, capsy
     )
     assert profiles == 78
     # The frozen-gateway job adds one more profile (it runs the three tests
-    # that no longer run in the shards).
+    # that no longer run in the shards); PRs omit the 40 duplicate gateway
+    # coverage shards (39 parts) while main/nightly/dispatch run all 79.
     profiles += 1
-    assert f'test "${{#coverage_parts[@]}}" -eq {profiles}' in workflow
+    pr_profiles = profiles - len(jobs["go-test-gateway-coverage"]["strategy"]["matrix"]["shard"])
+    assert f"expected_parts={profiles}" in workflow
+    assert f"expected_parts={pr_profiles}" in workflow
+    assert 'test "${#coverage_parts[@]}" -eq "$expected_parts"' in workflow
     # checkptr in the transpiled SQLite doubled the cost of every race shard.
     # A hang fails at go test's -timeout, well inside the job's budget, and
     # go_test_report.py names the test still running.
@@ -202,8 +210,8 @@ def test_ci_shards_slow_gateway_package_and_combines_go_coverage(tmp_path, capsy
     # (go_test_shards.py --timeout, test_linux_gateway_shard_timeouts_fit_the_job;
     # the audit shards had a flat 11m until rel-1-0-10:GAP-1216).
     planned = 'go test -json -race -gcflags=modernc.org/...=-d=checkptr=0 -count=1 -timeout "$test_timeout" '
-    assert workflow.count(planned) == 2
-    assert workflow.count('test_timeout="$("${plan[@]}" --timeout)"') == 3
+    assert workflow.count(planned) == 3
+    assert workflow.count('test_timeout="$("${plan[@]}" --timeout)"') == 5
     # The remaining-package shards run several go test runs in one step: they
     # share one deadline inside the step budget, and each run is stopped at
     # most 11 minutes in or when the deadline is up, whichever comes first.
@@ -213,7 +221,7 @@ def test_ci_shards_slow_gateway_package_and_combines_go_coverage(tmp_path, capsy
     assert 'echo "$((left < 660 ? left : 660))s"' in workflow
     # The three Linux race jobs, the gateway coverage shards, the darwin
     # connector parts and the darwin gateway parts.
-    assert workflow.count("python3 scripts/go_test_report.py --timings") == 6
+    assert workflow.count("python3 scripts/go_test_report.py --timings") == 8
     assert workflow.count("label: macos-latest darwin connector ") == 4
     assert "--timings scripts/test-timings/go-darwin.json \\\n            --shard-count 4 \\" in workflow
     assert "name: go-test-timings-darwin-connector-${{ matrix.shard }}" in workflow
@@ -269,7 +277,7 @@ def test_ci_shards_slow_gateway_package_and_combines_go_coverage(tmp_path, capsy
     assert {"darwin-gateway-test-binary", "darwin-gateway"} <= set(required["needs"])
     assert "UNIX_LIFECYCLE DARWIN_GATEWAY_BINARY DARWIN_GATEWAY; do" in workflow
     assert "DC_TEST_NATIVE_GATEWAY" in workflow
-    needs = "needs: [changes, go-test-gateway, go-test-gateway-coverage, go-test-audit, go-test-other, go-test-throughput, go-test-frozen-gateway, go-pinned]"
+    needs = "needs: [changes, go-test-gateway, go-test-gateway-stateless, go-test-gateway-stateless-nightly-race, go-test-gateway-coverage, go-test-audit, go-test-other, go-test-throughput, go-test-frozen-gateway, go-pinned]"
     assert needs in workflow
     # The frozen-gateway tests run alone in their own required job.
     assert 'test "$FROZEN_GATEWAY_RESULT" = success' in workflow
@@ -488,7 +496,11 @@ def test_gateway_race_shards_write_no_profile_and_coverage_shards_do() -> None:
     )
     cover_job = jobs["go-test-gateway-coverage"]
     assert cover_job["name"] == "Go Gateway Coverage (shard ${{ matrix.shard }})"
-    assert cover_job["if"] == jobs["go-test-gateway"]["if"]
+    assert cover_job["if"] == "${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.go != 'false' }}"
+    stateless_job = jobs["go-test-gateway-stateless"]
+    assert stateless_job["if"] == jobs["go-test-gateway"]["if"]
+    nightly_race = jobs["go-test-gateway-stateless-nightly-race"]
+    assert nightly_race["if"] == cover_job["if"]
     assert cover_job["timeout-minutes"] == jobs["go-test-gateway"]["timeout-minutes"]
     cover = next(s["run"] for s in cover_job["steps"] if s.get("name") == "Run gateway coverage shard")
     assert "go test -json -covermode=atomic -count=1" in cover and "-race" not in cover

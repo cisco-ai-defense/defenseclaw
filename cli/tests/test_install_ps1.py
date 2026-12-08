@@ -16,6 +16,7 @@ scripts/test-install-lifecycle.ps1. These checks pin what other code relies on.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -52,6 +53,7 @@ def _engine_module_path(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PSModulePath", raising=False)
 
 
+@functools.lru_cache(maxsize=1)
 def _text() -> str:
     return INSTALL_PS1.read_text(encoding="utf-8")
 
@@ -880,6 +882,7 @@ _NO_TXN = (
 )
 
 
+@functools.cache
 def _ps1_function(name: str) -> str:
     text = _text()
     match = re.search(rf"^function {re.escape(name)}[ (]", text, re.M)

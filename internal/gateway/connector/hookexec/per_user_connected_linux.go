@@ -17,8 +17,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/defenseclaw/defenseclaw/internal/sockdiag"
 )
 
 // procSelfNet holds this network namespace's socket tables. /proc/net is
@@ -475,14 +473,14 @@ func findConnectedTCPUID(procNet string, client, server *net.TCPAddr) (int, erro
 // refused, a malformed reply): the caller then reads the procfs tables as
 // before, so the proof never rests on a doubtful netlink answer. It replaces
 // a read of every TCP socket of the host on each call.
-func exactAcceptedSocket(client, server *net.TCPAddr) (sockdiag.Socket, bool) {
+func exactAcceptedSocket(client, server *net.TCPAddr) (sockdiagSocket, bool) {
 	sock, err := exactEstablishedTCP(server, client)
 	return sock, err == nil
 }
 
-// exactEstablishedTCP is sockdiag.EstablishedTCP; a test replaces it to make
+// exactEstablishedTCP is sockdiagEstablishedTCP; a test replaces it to make
 // the netlink lookup fail.
-var exactEstablishedTCP = sockdiag.EstablishedTCP
+var exactEstablishedTCP = sockdiagEstablishedTCP
 
 func readConnectedTCPUID(procNet, table, clientKey, serverKey string) (int, error) {
 	file, err := os.Open(filepath.Join(procNet, table))

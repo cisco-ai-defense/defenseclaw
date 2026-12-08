@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/defenseclaw/defenseclaw/internal/hooklayout"
+	"github.com/defenseclaw/defenseclaw/internal/hookruntime"
 	"github.com/defenseclaw/defenseclaw/internal/unixidentity"
 )
 
@@ -59,8 +59,8 @@ func perUserRecordHomes(opts Options) []string {
 	// The folder the gateway recorded as holding gateway.pid, independent of
 	// where its config file sits, then the config folder for hooks rendered
 	// before that record existed, then the environment status itself reads.
-	add(hooklayout.RecordedInstallHome(opts.Home))
-	if recorded := hooklayout.RecordedConfig(opts.Home); recorded != "" {
+	add(hookruntime.RecordedInstallHome(opts.Home))
+	if recorded := hookruntime.RecordedConfig(opts.Home); recorded != "" {
 		add(filepath.Dir(recorded))
 	}
 	add(os.Getenv("DEFENSECLAW_HOME"))

@@ -7,7 +7,6 @@ package connector
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -42,11 +41,7 @@ func TestShellHookLoweredBodyCapOnlyTightens(t *testing.T) {
 	scratch := t.TempDir()
 	installNativeGatewayForHookTest(t, filepath.Join(scratch, "probe-gw"))
 	installNativeHookPostForHookTest(t, filepath.Join(scratch, "probe-post"))
-	base, err := os.MkdirTemp("/tmp", "dcl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	base := hookGoldenScratchDir(t)
 	modes := hookGoldenModes()
 	answers := map[string]hookGoldenAnswer{}
 	for _, a := range hookGoldenAnswers() {

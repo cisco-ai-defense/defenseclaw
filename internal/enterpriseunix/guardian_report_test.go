@@ -156,22 +156,23 @@ func TestInstallWaitsForTheFirstGuardianAttestation(t *testing.T) {
 			return
 		}
 		started = true
-		go func() {
-			data, _ := json.Marshal(map[string]any{"version": 1, "updated_at": h.env.Now().UTC().Format(time.RFC3339), "ok": true})
-			h.publishLedger(data)
-			attestation := h.env.attestationPath()
-			body, err := os.ReadFile(attestation)
-			if err == nil {
-				err = os.Remove(attestation)
-			}
-			if err == nil {
-				err = writeGuardianState(h, time.Now(), nil)
-			}
-			if err == nil {
-				time.Sleep(100 * time.Millisecond)
-				err = os.WriteFile(attestation, body, 0o600)
-			}
+		data, _ := json.Marshal(map[string]any{"version": 1, "updated_at": h.env.Now().UTC().Format(time.RFC3339), "ok": true})
+		h.publishLedger(data)
+		attestation := h.env.attestationPath()
+		body, err := os.ReadFile(attestation)
+		if err == nil {
+			err = os.Remove(attestation)
+		}
+		if err == nil {
+			err = writeGuardianState(h, time.Now(), nil)
+		}
+		if err != nil {
 			published <- err
+			return
+		}
+		go func() {
+			time.Sleep(100 * time.Millisecond)
+			published <- os.WriteFile(attestation, body, 0o600)
 		}()
 	}}
 	t.Cleanup(func() {

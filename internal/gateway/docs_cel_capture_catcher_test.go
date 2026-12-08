@@ -15,6 +15,7 @@ import (
 )
 
 func TestDocsCELPackValidationCaptureMatchesLoader(t *testing.T) {
+	t.Parallel()
 	page, err := os.ReadFile("../../docs-site/content/docs/guardrail/cel/index.mdx")
 	if err != nil {
 		t.Fatal(err)

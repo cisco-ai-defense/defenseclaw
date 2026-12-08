@@ -21,7 +21,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/defenseclaw/defenseclaw/internal/sockdiag"
 	"golang.org/x/sys/unix"
 )
 
@@ -53,8 +52,8 @@ func bothLookups(t *testing.T, client, server *net.TCPAddr) (exact, scan peerLoo
 func withoutNetlink(t *testing.T, run func()) {
 	t.Helper()
 	saved := exactEstablishedTCP
-	exactEstablishedTCP = func(*net.TCPAddr, *net.TCPAddr) (sockdiag.Socket, error) {
-		return sockdiag.Socket{}, errors.New("netlink unavailable (test)")
+	exactEstablishedTCP = func(*net.TCPAddr, *net.TCPAddr) (sockdiagSocket, error) {
+		return sockdiagSocket{}, errors.New("netlink unavailable (test)")
 	}
 	defer func() { exactEstablishedTCP = saved }()
 	run()
@@ -212,11 +211,11 @@ func TestExactPeerLookupFallsBackToProcScan(t *testing.T) {
 		fmt.Errorf("sockdiag: request refused: %w", unix.EPERM),
 		errors.New("sockdiag: truncated reply"),
 		errors.New("sockdiag: 2 messages in the reply, want 1"),
-		sockdiag.ErrNoExactMatch,
+		errSockdiagNoExactMatch,
 	} {
-		exactEstablishedTCP = func(*net.TCPAddr, *net.TCPAddr) (sockdiag.Socket, error) {
+		exactEstablishedTCP = func(*net.TCPAddr, *net.TCPAddr) (sockdiagSocket, error) {
 			calls++
-			return sockdiag.Socket{}, failure
+			return sockdiagSocket{}, failure
 		}
 		uid, err := findConnectedTCPUID(procSelfNet, client, server)
 		if err != nil || uid != os.Geteuid() {
@@ -231,9 +230,9 @@ func TestExactPeerLookupFallsBackToProcScan(t *testing.T) {
 		t.Fatalf("netlink lookup ran %d times, want 5 (fake tables never use it)", calls)
 	}
 	// Fake tables (tests, other namespaces) never use the live lookup.
-	exactEstablishedTCP = func(*net.TCPAddr, *net.TCPAddr) (sockdiag.Socket, error) {
+	exactEstablishedTCP = func(*net.TCPAddr, *net.TCPAddr) (sockdiagSocket, error) {
 		t.Fatal("netlink lookup used for a procfs folder that is not the live one")
-		return sockdiag.Socket{}, nil
+		return sockdiagSocket{}, nil
 	}
 	_, _ = findConnectedTCPUID(t.TempDir(), client, server)
 }
@@ -409,8 +408,8 @@ func BenchmarkConnectedPeerLookup(b *testing.B) {
 		})
 		b.Run(fmt.Sprintf("procscan/extra=%d", extra), func(b *testing.B) {
 			saved := exactEstablishedTCP
-			exactEstablishedTCP = func(*net.TCPAddr, *net.TCPAddr) (sockdiag.Socket, error) {
-				return sockdiag.Socket{}, errors.New("off")
+			exactEstablishedTCP = func(*net.TCPAddr, *net.TCPAddr) (sockdiagSocket, error) {
+				return sockdiagSocket{}, errors.New("off")
 			}
 			defer func() { exactEstablishedTCP = saved }()
 			for i := 0; i < b.N; i++ {

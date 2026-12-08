@@ -120,7 +120,9 @@ func TestStreamTailHeldToolCallWaitsForItsVerdict(t *testing.T) {
 	}))
 	defer up.Close()
 	insp := &streamTailInspector{mockInspector: newMockInspector(), final: true, mid: true}
+	partialAge := 150 * time.Millisecond
 	proxy := streamTailProxy(t, f.provider, insp, "action")
+	proxy.streamHoldPartialAgeForTest = partialAge
 	readers := streamReaderGoroutines()
 	front, served := streamTailFront(t, proxy)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -142,7 +144,7 @@ func TestStreamTailHeldToolCallWaitsForItsVerdict(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 		// Past both time bounds of the tail hold, no byte of the call.
-		time.Sleep(streamHoldMaxPartialAge + time.Second)
+		time.Sleep(partialAge + 150*time.Millisecond)
 		if got := received(); strings.Contains(got, callID) || strings.Contains(got, "input_json_delta") || strings.Contains(got, `"ls -la"`) {
 			t.Fatalf("tool-call bytes reached the client before the call's verdict: %q", got[strings.Index(got, textStop):])
 		}

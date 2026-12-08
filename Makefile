@@ -900,13 +900,13 @@ plugin-install: _source-install-preflight gateway-install
 test: cli-test gateway-test
 
 cli-test: pycli
-	$(VENV_BIN)/python$(EXE) -m pytest cli/tests -q
+	$(VENV_BIN)/python$(EXE) -m pytest -n auto --dist=worksteal cli/tests -q
 
 cli-test-cov: pycli
-	$(VENV_BIN)/python$(EXE) -m pytest cli/tests/ -v --tb=short --cov=defenseclaw --cov-report=xml:coverage-py.xml
+	$(VENV_BIN)/python$(EXE) -m pytest -n auto --dist=worksteal cli/tests/ -v --tb=short --cov=defenseclaw --cov-report=xml:coverage-py.xml
 
 tui-test: pycli
-	$(VENV_BIN)/python$(EXE) -m pytest cli/tests/tui -q
+	$(VENV_BIN)/python$(EXE) -m pytest -n auto --dist=worksteal cli/tests/tui -q
 
 gateway-test: sync-openclaw-extension
 	$(GO_SHARD_RUN) --package-dir internal/gateway -- \
@@ -1404,7 +1404,7 @@ check-llm-catalog-live: pycli
 # Lint targets
 # ---------------------------------------------------------------------------
 
-lint: py-lint go-lint go-mod-no-toolchain repro-flags-parity assemble-parity
+lint: py-lint go-lint go-mod-no-toolchain repro-flags-parity assemble-parity bloat-guardrails
 	$(VENV_BIN)/python$(EXE) -m py_compile cli/defenseclaw/main.py
 
 # go-mod-no-toolchain refuses a `toolchain` directive in go.mod so the
@@ -1413,6 +1413,9 @@ lint: py-lint go-lint go-mod-no-toolchain repro-flags-parity assemble-parity
 # OSS builds.
 go-mod-no-toolchain:
 	@scripts/check-go-mod-no-toolchain.sh
+
+bloat-guardrails:
+	@python3 scripts/check_bloat_guardrails.py
 
 # check-quiet-startup builds the shipped binaries with this host's Go and runs
 # a no-op command of each (name:package:argument). None may exit non-zero or

@@ -14,7 +14,6 @@ import (
 	"unsafe"
 
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/winmutex"
 	"golang.org/x/sys/windows"
 )
 
@@ -95,12 +94,12 @@ func acquireWindowsUserRuntimeMachineMutex(canonicalSID string) (func() error, e
 	// winmutex holds the mutex on one goroutine locked to its OS thread:
 	// only the owning thread can release a Windows mutex, and callers unlock
 	// from whatever thread their goroutine has moved to.
-	release, abandoned, err := winmutex.Acquire(
+	release, abandoned, err := winMutexAcquire(
 		`Global\Cisco.DefenseClaw.EnterpriseHooks.`+strings.ToUpper(canonicalSID),
 		attributes,
 		windowsUserRuntimeMachineMutexTimeout,
 	)
-	if errors.Is(err, winmutex.ErrTimeout) {
+	if errors.Is(err, errWinMutexTimeout) {
 		return nil, fmt.Errorf(
 			"enterprise hooks: another DefenseClaw enterprise hook transaction for this target did not finish within %s",
 			windowsUserRuntimeMachineMutexTimeout,

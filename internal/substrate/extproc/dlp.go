@@ -31,8 +31,8 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/secretshape"
+	"github.com/defenseclaw/defenseclaw/internal/substrate/calloutapi"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/egressspec"
-	"github.com/defenseclaw/defenseclaw/internal/substrate/exactvalue"
 )
 
 // Finding kinds, also refusal categories when a finding refuses.
@@ -154,7 +154,7 @@ func unboundPlaceholder(bs []binding, host, s string) (string, bool) {
 
 // secretValues reads the actor_secrets values from a mounted Secret
 // directory, one file per name, and keeps the forms a value is matched in
-// (exactvalue.Forms, shared with the gateway /llm check). Files are read
+// (calloutapi.ExactValueForms, shared with the gateway /llm check). Files are read
 // again when they change (rotation needs no restart). Values never leave
 // this type.
 type secretValues struct {
@@ -204,7 +204,7 @@ func (s *secretValues) forms(name string) []string {
 		delete(s.cache, name)
 		return nil
 	}
-	s.cache[name] = secretFile{checked: now, mod: st.ModTime(), size: st.Size(), forms: exactvalue.Forms(strings.TrimSpace(string(data)))}
+	s.cache[name] = secretFile{checked: now, mod: st.ModTime(), size: st.Size(), forms: calloutapi.ExactValueForms(strings.TrimSpace(string(data)))}
 	return s.cache[name].forms
 }
 

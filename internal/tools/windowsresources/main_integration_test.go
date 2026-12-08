@@ -16,8 +16,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-
-	"github.com/defenseclaw/defenseclaw/internal/windowsresources"
 )
 
 func TestResourceToolCrossArchitectureContract(t *testing.T) {
@@ -29,22 +27,22 @@ func TestResourceToolCrossArchitectureContract(t *testing.T) {
 	}
 	resourceTool := filepath.Join(temporaryRoot, toolName)
 	buildGoCommand(t, repositoryRoot, nil, resourceTool, "./internal/tools/windowsresources")
-	icon := filepath.Join(repositoryRoot, filepath.FromSlash(windowsresources.IconSource))
+	icon := filepath.Join(repositoryRoot, filepath.FromSlash(IconSource))
 
 	type architectureCase struct {
-		target  windowsresources.Target
+		target  Target
 		goarch  string
 		machine uint16
 		path    string
 	}
 	cases := []architectureCase{
 		{
-			target:  windowsresources.TargetWindowsAMD64,
+			target:  TargetWindowsAMD64,
 			goarch:  "amd64",
 			machine: pe.IMAGE_FILE_MACHINE_AMD64,
 		},
 		{
-			target:  windowsresources.TargetWindowsARM64,
+			target:  TargetWindowsARM64,
 			goarch:  "arm64",
 			machine: pe.IMAGE_FILE_MACHINE_ARM64,
 		},
@@ -156,7 +154,7 @@ func TestResourceToolCrossArchitectureContract(t *testing.T) {
 		output, err := runResourceTool(
 			repositoryRoot,
 			resourceTool,
-			windowsresources.TargetWindowsAMD64,
+			TargetWindowsAMD64,
 			signedPath,
 			icon,
 			false,
@@ -222,7 +220,7 @@ func environmentWithOverrides(environment, overrides []string) []string {
 
 func runResourceTool(
 	root, tool string,
-	target windowsresources.Target,
+	target Target,
 	executable, icon string,
 	verifyOnly bool,
 ) ([]byte, error) {
