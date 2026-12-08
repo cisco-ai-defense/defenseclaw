@@ -87,7 +87,7 @@ func TestSupportedConnectorParityMatrix(t *testing.T) {
 	}
 
 	if len(fails) > 0 {
-		t.Fatalf("supported_connector parity gaps:\n  - %s\n\nEvery supported_connector must declare at least one of mcp_paths / skill_paths / plugin_paths so the direct-home MCP reader and the discovery walker can enumerate it. Add the missing surface(s) to internal/inventory/ai_signatures.json — or exempt the slug with a documented reason if it legitimately has no user-facing artifacts.",
+		t.Fatalf("supported_connector parity gaps:\n  - %s\n\nEvery supported_connector must declare at least one of mcp_paths / skill_paths / plugin_paths so the direct-home MCP reader and the discovery walker can enumerate it. Add the missing surface(s) to internal/inventory/aicatalog/ai_signatures.json — or exempt the slug with a documented reason if it legitimately has no user-facing artifacts.",
 			strings.Join(fails, "\n  - "))
 	}
 }

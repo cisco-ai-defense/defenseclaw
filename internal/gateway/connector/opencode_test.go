@@ -1049,7 +1049,7 @@ func TestOpenCodeMCPInventorySignatureMatchesCapabilities(t *testing.T) {
 	t.Setenv("OPENCODE_CONFIG_CONTENT", "")
 
 	repoRoot := connectorRepoRoot(t)
-	raw, err := os.ReadFile(filepath.Join(repoRoot, "internal", "inventory", "ai_signatures.json"))
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "internal", "inventory", "aicatalog", "ai_signatures.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

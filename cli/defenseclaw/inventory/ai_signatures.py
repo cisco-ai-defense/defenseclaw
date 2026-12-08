@@ -632,7 +632,9 @@ def normalize_signature_id(value: str) -> str:
 
 
 def _catalog_text() -> str:
-    source_tree_catalog = Path(__file__).resolve().parents[3] / "internal" / "inventory" / "ai_signatures.json"
+    source_tree_catalog = (
+        Path(__file__).resolve().parents[3] / "internal" / "inventory" / "aicatalog" / "ai_signatures.json"
+    )
     if source_tree_catalog.exists():
         return source_tree_catalog.read_text(encoding="utf-8")
     return resources.files("defenseclaw").joinpath("inventory/ai_signatures.json").read_text(encoding="utf-8")

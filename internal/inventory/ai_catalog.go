@@ -18,9 +18,7 @@ package inventory
 
 import (
 	"crypto/sha256"
-	"embed"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -29,150 +27,29 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/inventory/aicatalog"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
-
-//go:embed ai_signatures.json
-var aiSignatureFS embed.FS
-
-const aiSignatureCatalogVersion = 1
 
 const (
 	defaultMaxSignaturePacks = 64
 	defaultMaxSignatureBytes = 1024 * 1024
 )
 
-// AISignatureComponent declares a high-fidelity sub-identity that the
-// `package_manifest` detector can resolve a matched package name to.
-//
-// When a signature pack ships `components`, the detector emits one signal
-// per matched component (instead of collapsing them all into a single
-// catch-all row), and the resulting signals carry the component's
-// `framework` / `vendor` / parsed `version` instead of the generic
-// signature `name` / `vendor`.
-//
-// Match priority: when the matched package matches more than one
-// component (e.g. `langchain` and `langchain-openai`), the longest
-// component name wins to prefer the most specific framework label.
-type AISignatureComponent struct {
-	Ecosystem string `json:"ecosystem"`           // pypi | npm | cargo | go | dotnet | rubygems | maven | gradle
-	Name      string `json:"name"`                // canonical package name (case-insensitive match against PackageNames)
-	Framework string `json:"framework,omitempty"` // human-readable label used as the signal `Product`
-	Vendor    string `json:"vendor,omitempty"`    // optional per-component vendor override
-}
+// AISignatureComponent is re-exported from internal/inventory/aicatalog.
+type AISignatureComponent = aicatalog.AISignatureComponent
 
-// AISignature describes one known AI surface or provider family. It is the
-// shared source used by the continuous sidecar scanner and the Python CLI
-// rendering/tests. Keep the JSON shape intentionally primitive so other
-// runtimes can consume it without linking Go code.
-//
-// Confidence model (back-compat):
-//   - Legacy catalogs ship a single `confidence` field. Loaders normalize
-//     it into `CuratorConfidence` and default `Specificity` to 0.7.
-//   - The two-axis Bayesian engine in confidence.go reads
-//     `CuratorConfidence` as the prior probability for identity (when
-//     the policy says `priors.identity: signature`), and uses
-//     `Specificity` as a per-signature exponent on detector LRs so
-//     overly-generic signatures (e.g. matching the literal word "ai")
-//     contribute less per observation than tightly-scoped ones.
-type AISignature struct {
-	ID                 string   `json:"id"`
-	Name               string   `json:"name"`
-	Vendor             string   `json:"vendor"`
-	Category           string   `json:"category"`
-	Confidence         float64  `json:"confidence,omitempty"`         // legacy seed; normalized into CuratorConfidence on load
-	CuratorConfidence  float64  `json:"curator_confidence,omitempty"` // operator-meaningful base prior on identity, in (0, 1)
-	Specificity        float64  `json:"specificity,omitempty"`        // how unique the matched value is; (0, 1], default 0.7
-	SupportedConnector string   `json:"supported_connector,omitempty"`
-	BinaryNames        []string `json:"binary_names,omitempty"`
-	ProcessNames       []string `json:"process_names,omitempty"`
-	ApplicationNames   []string `json:"application_names,omitempty"`
-	ConfigPaths        []string `json:"config_paths,omitempty"`
-	ExtensionIDs       []string `json:"extension_ids,omitempty"`
-	// JetBrainsPluginIDs, ZedExtensionIDs and VimPlugins flag the AI
-	// plugins of the IDE inventory: JetBrains plugin.xml ids, Zed
-	// extension ids and Vim/Neovim plugin folder (repository) names.
-	JetBrainsPluginIDs []string `json:"jetbrains_plugin_ids,omitempty"`
-	ZedExtensionIDs    []string `json:"zed_extension_ids,omitempty"`
-	VimPlugins         []string `json:"vim_plugins,omitempty"`
-	MCPPaths           []string `json:"mcp_paths,omitempty"`
-	// SkillPaths / RulePaths / PluginPaths are directory globs whose
-	// per-user existence + non-emptiness produce SignalSkill / SignalRule /
-	// SignalPlugin signals. Semantics mirror MCPPaths (path-based detection,
-	// no content scan) but each targets a specific agent-component surface:
-	//   - Codex: $CODEX_HOME/skills, ~/.agents/skills, project skill roots,
-	//     ~/.codex/plugins, and .codex/rules
-	//   - Claude Code: ~/.claude/skills, ~/.claude/rules and the project's
-	//     .claude/skills and .claude/rules
-	//   - Cursor: ~/.cursor/rules, .cursor/rules
-	// Watcher-scanned skills/plugins live under the same directories, so an
-	// inventory hit here means "this endpoint has that surface configured
-	// with at least one entry" — dashboarding rollup, not per-file safety
-	// (which is what the watcher's EventScan captures).
-	SkillPaths      []string               `json:"skill_paths,omitempty"`
-	RulePaths       []string               `json:"rule_paths,omitempty"`
-	PluginPaths     []string               `json:"plugin_paths,omitempty"`
-	PackageNames    []string               `json:"package_names,omitempty"`
-	EnvVarNames     []string               `json:"env_var_names,omitempty"`
-	DomainPatterns  []string               `json:"domain_patterns,omitempty"`
-	HistoryPatterns []string               `json:"history_patterns,omitempty"`
-	LocalEndpoints  []string               `json:"local_endpoints,omitempty"`
-	Components      []AISignatureComponent `json:"components,omitempty"`
-}
+// AISignature is re-exported from internal/inventory/aicatalog.
+type AISignature = aicatalog.AISignature
 
-type aiSignatureCatalog struct {
-	Version    int           `json:"version"`
-	ID         string        `json:"id,omitempty"`
-	Name       string        `json:"name,omitempty"`
-	Signatures []AISignature `json:"signatures"`
-}
-
-// promotedAgentKinds maps signature.ID → connector slug for
-// signatures we treat as first-class agents WITHOUT setting the
-// catalog's `supported_connector` field on them.
-//
-// Why keep this separate from `SupportedConnector`: setting the
-// catalog field would flip the emitted `category` inside
-// `detectConfigPaths` from `workspace_artifact` (or `editor_extension`
-// / `desktop_app`) to `supported_connector`, which in turn changes
-// every affected signal's fingerprint. In non-managed_enterprise mode
-// the sidecar ships only lifecycle deltas, so that reclassification
-// would produce a one-time `gone`+`new` delta pair per user on every
-// host running one of these agents. This table gives us the agent
-// identity on the wire (as `agent_kind`) without disturbing the
-// existing category-level classification or the signal fingerprints.
-//
-// Only expand this table for signatures whose product IS an agent the
-// dashboards should treat as first-class. For signatures that already
-// carry `SupportedConnector` in ai_signatures.json (openclaw, codex,
-// claudecode, cursor, devin, …), the connector value flows through
-// directly and this table is not consulted.
-var promotedAgentKinds = map[string]string{
-	"aider":          "aider",
-	"continue":       "continue",
-	"cline":          "cline",
-	"claude-desktop": "claudedesktop",
-}
-
-// AgentKindForSignature returns the connector slug that identifies
-// this signature's owning agent (e.g. "cursor", "claudecode",
-// "aider"), or "" if the signature is not associated with a
-// first-class agent. Callers should prefer `sig.SupportedConnector`
-// when set — this helper only handles the promotion cases above.
+// AgentKindForSignature is re-exported from internal/inventory/aicatalog.
 func AgentKindForSignature(sig AISignature) string {
-	if sig.SupportedConnector != "" {
-		return sig.SupportedConnector
-	}
-	return promotedAgentKinds[sig.ID]
+	return aicatalog.AgentKindForSignature(sig)
 }
 
 // LoadAISignatures returns the embedded catalog after basic validation.
 func LoadAISignatures() ([]AISignature, error) {
-	raw, err := aiSignatureFS.ReadFile("ai_signatures.json")
-	if err != nil {
-		return nil, fmt.Errorf("ai signature catalog: read embedded catalog: %w", err)
-	}
-	return parseAISignatureCatalog("builtin", raw)
+	return aicatalog.LoadAISignatures()
 }
 
 // AISignatureLoadOptions controls runtime catalog merging. The embedded
@@ -457,28 +334,7 @@ func LoadAISignaturesWithOptions(opts AISignatureLoadOptions) ([]AISignature, er
 }
 
 func parseAISignatureCatalog(source string, raw []byte) ([]AISignature, error) {
-	var cat aiSignatureCatalog
-	if err := json.Unmarshal(raw, &cat); err != nil {
-		return nil, fmt.Errorf("ai signature catalog: parse %s: %w", source, err)
-	}
-	if cat.Version != aiSignatureCatalogVersion {
-		return nil, fmt.Errorf("ai signature catalog: %s: unsupported version %d", source, cat.Version)
-	}
-	seen := map[string]bool{}
-	if len(cat.Signatures) == 0 {
-		return nil, fmt.Errorf("ai signature catalog: %s: signatures must not be empty", source)
-	}
-	for i := range cat.Signatures {
-		normalizeAISignature(&cat.Signatures[i])
-		if err := validateAISignature(cat.Signatures[i]); err != nil {
-			return nil, err
-		}
-		if seen[cat.Signatures[i].ID] {
-			return nil, fmt.Errorf("ai signature catalog: %s: duplicate id %q", source, cat.Signatures[i].ID)
-		}
-		seen[cat.Signatures[i].ID] = true
-	}
-	return cat.Signatures, nil
+	return aicatalog.ParseAISignatureCatalog(source, raw)
 }
 
 // pinnedDigests keys ai_discovery.signature_pack_digests by resolved path
@@ -702,233 +558,17 @@ func normalizedSignatureIDSet(ids []string) map[string]bool {
 }
 
 func normalizeAISignature(sig *AISignature) {
-	sig.ID = normalizeAIID(sig.ID)
-	sig.Category = normalizeAICategory(sig.Category)
-	sig.SupportedConnector = normalizeAIID(sig.SupportedConnector)
-	sig.Name = strings.TrimSpace(sig.Name)
-	sig.Vendor = strings.TrimSpace(sig.Vendor)
-	// Legacy `confidence` field becomes the seed for both
-	// CuratorConfidence (when the operator hasn't declared one
-	// explicitly) and stays populated for any downstream code that
-	// still reads it directly. Order matters: catalog edits that
-	// declare `curator_confidence` win, then `confidence` fills the
-	// gap, then a sane default (0.85 -- intentionally above the
-	// presence prior so the engine's identity prior is never lower
-	// than its presence prior).
-	if sig.Confidence <= 0 {
-		sig.Confidence = 0.5
-	}
-	if sig.Confidence > 1 {
-		sig.Confidence = 1
-	}
-	if sig.CuratorConfidence <= 0 {
-		sig.CuratorConfidence = sig.Confidence
-	}
-	if sig.CuratorConfidence > 1 {
-		sig.CuratorConfidence = 1
-	}
-	// Specificity defaults to 0.7 (neutral): high enough that an
-	// observation contributes most of its log-odds, low enough that
-	// extremely-generic signatures (like a regex matching "ai") need
-	// to be explicitly declared to prevent over-counting.
-	if sig.Specificity <= 0 {
-		sig.Specificity = 0.7
-	}
-	if sig.Specificity > 1 {
-		sig.Specificity = 1
-	}
+	aicatalog.NormalizeAISignature(sig)
 }
 
 func validateAISignature(sig AISignature) error {
-	if sig.ID == "" {
-		return fmt.Errorf("ai signature catalog: id is required")
-	}
-	if len(sig.ID) > 96 {
-		return fmt.Errorf("ai signature catalog: %s: id is too long", sig.ID)
-	}
-	if sig.Name == "" {
-		return fmt.Errorf("ai signature catalog: %s: name is required", sig.ID)
-	}
-	if sig.Vendor == "" {
-		return fmt.Errorf("ai signature catalog: %s: vendor is required", sig.ID)
-	}
-	if sig.Category == "" {
-		return fmt.Errorf("ai signature catalog: %s: category is required", sig.ID)
-	}
-	if !allowedAISignalCategories[sig.Category] {
-		return fmt.Errorf("ai signature catalog: %s: unsupported category %q", sig.ID, sig.Category)
-	}
-	for field, values := range map[string][]string{
-		"binary_names":         sig.BinaryNames,
-		"process_names":        sig.ProcessNames,
-		"application_names":    sig.ApplicationNames,
-		"config_paths":         sig.ConfigPaths,
-		"extension_ids":        sig.ExtensionIDs,
-		"jetbrains_plugin_ids": sig.JetBrainsPluginIDs,
-		"zed_extension_ids":    sig.ZedExtensionIDs,
-		"vim_plugins":          sig.VimPlugins,
-		"mcp_paths":            sig.MCPPaths,
-		"skill_paths":          sig.SkillPaths,
-		"rule_paths":           sig.RulePaths,
-		"plugin_paths":         sig.PluginPaths,
-		"package_names":        sig.PackageNames,
-		"env_var_names":        sig.EnvVarNames,
-		"domain_patterns":      sig.DomainPatterns,
-		"history_patterns":     sig.HistoryPatterns,
-		"local_endpoints":      sig.LocalEndpoints,
-	} {
-		if err := validateSignatureValues(sig.ID, field, values); err != nil {
-			return err
-		}
-	}
-	if len(sig.Components) > 1024 {
-		return fmt.Errorf("ai signature catalog: %s: components has too many entries", sig.ID)
-	}
-	for i, comp := range sig.Components {
-		if strings.TrimSpace(comp.Ecosystem) == "" {
-			return fmt.Errorf("ai signature catalog: %s: components[%d].ecosystem is required", sig.ID, i)
-		}
-		if strings.TrimSpace(comp.Name) == "" {
-			return fmt.Errorf("ai signature catalog: %s: components[%d].name is required", sig.ID, i)
-		}
-		if len(comp.Ecosystem) > 64 || len(comp.Name) > 256 ||
-			len(comp.Framework) > 256 || len(comp.Vendor) > 128 {
-			return fmt.Errorf("ai signature catalog: %s: components[%d] field too long", sig.ID, i)
-		}
-		for _, value := range []string{comp.Ecosystem, comp.Name, comp.Framework, comp.Vendor} {
-			if strings.ContainsRune(value, '\x00') {
-				return fmt.Errorf("ai signature catalog: %s: components[%d] entry contains NUL", sig.ID, i)
-			}
-		}
-	}
-	return nil
-}
-
-// resolveComponent finds the most specific component declared for a
-// signature that matches a value (typically a lower-case package name
-// substring). Match rule: case-insensitive equality, with longest-name
-// preference so `langchain-openai` beats `langchain` for that string.
-// Returns nil when no component is declared.
-func (sig AISignature) resolveComponent(value, ecosystem string) *AISignatureComponent {
-	if len(sig.Components) == 0 {
-		return nil
-	}
-	value = strings.ToLower(strings.TrimSpace(value))
-	if value == "" {
-		return nil
-	}
-	ecosystem = strings.ToLower(strings.TrimSpace(ecosystem))
-	// Short package names (≤3 chars) are too noisy to match
-	// without an ecosystem hint. Files like `Dockerfile`,
-	// `docker-compose.yml`, and shell history don't carry an
-	// ecosystem (lockparse returns ""), and their bodies
-	// always contain the substring "ai" via words like
-	// "main", "args", "RUN apt install", etc. Refusing the
-	// match preserves recall for longer names like "openai"
-	// while killing the Dockerfile/Cargo.toml-class false
-	// positives that produced 685 spurious "Vercel AI SDK"
-	// signals on the live machine.
-	if ecosystem == "" && len(value) <= 3 {
-		return nil
-	}
-	var best *AISignatureComponent
-	for i := range sig.Components {
-		c := &sig.Components[i]
-		if c == nil {
-			continue
-		}
-		// Ecosystem hint: when the caller knows the ecosystem
-		// (manifest filename → npm, pypi, …) prefer same-ecosystem
-		// matches. Fall back to ecosystem-agnostic match when no
-		// caller hint is given (`ecosystem == ""`).
-		if ecosystem != "" && strings.ToLower(c.Ecosystem) != ecosystem {
-			continue
-		}
-		if strings.ToLower(c.Name) != value {
-			continue
-		}
-		if best == nil || len(c.Name) > len(best.Name) {
-			best = c
-		}
-	}
-	if best != nil {
-		return best
-	}
-	// Second-pass ecosystem-agnostic fallback so packs that omit a
-	// per-ecosystem listing still resolve -- but ONLY when the
-	// caller couldn't determine the ecosystem (`ecosystem == ""`).
-	// When the caller passed a real ecosystem hint (manifest
-	// filename → npm/pypi/cargo/…) we must NOT silently drop it,
-	// otherwise short package names like `ai` (npm) get attributed
-	// to a Cargo.toml hit because the npm component is the only
-	// one named `ai` in the catalog. This was the root cause of
-	// "685 Vercel AI SDK signals" with 209 of them being Cargo.toml
-	// false positives.
-	if ecosystem != "" {
-		return nil
-	}
-	// Note: short-name guard already ran at function entry
-	// (`ecosystem == "" && len(value) <= 3`), so by here we know
-	// `len(value) > 3` and the agnostic fallback is safe.
-	for i := range sig.Components {
-		c := &sig.Components[i]
-		if c == nil || strings.ToLower(c.Name) != value {
-			continue
-		}
-		if best == nil || len(c.Name) > len(best.Name) {
-			best = c
-		}
-	}
-	return best
-}
-
-func validateSignatureValues(id, field string, values []string) error {
-	if len(values) > 256 {
-		return fmt.Errorf("ai signature catalog: %s: %s has too many entries", id, field)
-	}
-	for _, value := range values {
-		if len(value) > 1024 {
-			return fmt.Errorf("ai signature catalog: %s: %s entry is too long", id, field)
-		}
-		if strings.ContainsRune(value, '\x00') {
-			return fmt.Errorf("ai signature catalog: %s: %s entry contains NUL", id, field)
-		}
-	}
-	return nil
+	return aicatalog.ValidateAISignature(sig)
 }
 
 func normalizeAIID(value string) string {
-	value = strings.TrimSpace(strings.ToLower(value))
-	var b strings.Builder
-	lastDash := false
-	for _, r := range value {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '-' {
-			b.WriteRune(r)
-			lastDash = false
-			continue
-		}
-		if !lastDash {
-			b.WriteByte('-')
-			lastDash = true
-		}
-	}
-	return strings.Trim(b.String(), "-")
+	return aicatalog.NormalizeAIID(value)
 }
 
 func normalizeAICategory(value string) string {
-	value = strings.TrimSpace(strings.ToLower(value))
-	var b strings.Builder
-	lastUnderscore := false
-	for _, r := range value {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' {
-			b.WriteRune(r)
-			lastUnderscore = false
-			continue
-		}
-		if !lastUnderscore {
-			b.WriteByte('_')
-			lastUnderscore = true
-		}
-	}
-	return strings.Trim(b.String(), "_")
+	return aicatalog.NormalizeAICategory(value)
 }

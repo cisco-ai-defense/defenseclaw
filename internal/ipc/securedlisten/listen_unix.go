@@ -10,7 +10,7 @@
 
 //go:build linux || darwin
 
-package ipc
+package securedlisten
 
 import (
 	"context"

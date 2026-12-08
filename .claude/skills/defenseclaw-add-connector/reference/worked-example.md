@@ -87,7 +87,7 @@ Record these, with the source for each, in the contract `Notes` and in the corre
 
 ## 4. Discovery and observability
 
-1. `internal/inventory/ai_signatures.json`: the entry with `id: "copilot"` and `supported_connector: "copilot"` (binary `copilot`). Copy it byte for byte to `cli/defenseclaw/inventory/ai_signatures.json`.
+1. `internal/inventory/aicatalog/ai_signatures.json`: the entry with `id: "copilot"` and `supported_connector: "copilot"` (binary `copilot`). Copy it byte for byte to `cli/defenseclaw/inventory/ai_signatures.json`.
 2. `cli/defenseclaw/inventory/agent_discovery.py` `_SPECS["copilot"]`:
    - config candidates `~/.copilot/mcp-config.json`, `.github/hooks/defenseclaw.json`, `.github/mcp.json` and `.mcp.json`;
    - binary `copilot`;

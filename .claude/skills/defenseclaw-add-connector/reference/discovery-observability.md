@@ -25,7 +25,7 @@ The **slug** is the value `Connector.Name()` returns. The same string is used as
 
 ### B. AI discovery signatures
 
-1. **Signature entry.** Add one entry to `internal/inventory/ai_signatures.json` with `id`, `name`, `vendor`, `category:"supported_connector"`, `supported_connector:"<slug>"`, `confidence` and `specificity`, plus whichever of these apply: `binary_names`, `process_names`, `config_paths`, `mcp_paths`, `skill_paths`, `plugin_paths`, `rule_paths`, `application_names`, `env_var_names`, `domain_patterns`, `history_patterns`.
+1. **Signature entry.** Add one entry to `internal/inventory/aicatalog/ai_signatures.json` with `id`, `name`, `vendor`, `category:"supported_connector"`, `supported_connector:"<slug>"`, `confidence` and `specificity`, plus whichever of these apply: `binary_names`, `process_names`, `config_paths`, `mcp_paths`, `skill_paths`, `plugin_paths`, `rule_paths`, `application_names`, `env_var_names`, `domain_patterns`, `history_patterns`.
    - The struct is `AISignature` (`internal/inventory/ai_catalog.go`), embedded with `//go:embed`.
    - `validateAISignature` requires id, name, vendor and an allowed category, and bounds the values.
    - Copy the `copilot`, `kiro` or `amp` entry as a template.
