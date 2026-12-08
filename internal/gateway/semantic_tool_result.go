@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -55,10 +56,12 @@ func semanticToolResponseStrategy(cfg *config.Config) string {
 }
 
 // semanticToolResponseVerdict adds model findings to the existing rule
-// findings. The endpoint's own truncation handling decides prefix reviews.
-func (a *APIServer) semanticToolResponseVerdict(ctx context.Context, cfg *config.Config, output, toolName string, findings []RuleFinding, prefixOnly bool) (*ToolInspectVerdict, error) {
+// findings and reports whether the semantic scan was incomplete so the caller
+// can restore any fallback judge before applying the incomplete-inspection
+// floor. The endpoint's own truncation handling decides prefix reviews.
+func (a *APIServer) semanticToolResponseVerdict(ctx context.Context, cfg *config.Config, output, toolName string, findings []RuleFinding, prefixOnly bool) (*ToolInspectVerdict, bool, error) {
 	if prefixOnly {
-		return a.buildVerdict(ctx, findings, "tool_response", false), nil
+		return a.buildVerdict(ctx, findings, "tool_response", false), false, nil
 	}
 	threshold := defaultSemanticThreshold
 	if cfg.Guardrail.SemanticToolResultThreshold != nil {
@@ -71,16 +74,16 @@ func (a *APIServer) semanticToolResponseVerdict(ctx context.Context, cfg *config
 			// cannot answer. Independent rule checks already ran above.
 			fallback, err := scanToolResultWithTimeout(ctx, output, toolName, a.inspectScanBudget(), false)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			findings = fallback
 		}
-		return a.semanticIncompleteVerdict(ctx, findings), nil
+		return a.buildVerdict(ctx, findings, "tool_response", false), true, nil
 	}
 	if finding != nil {
 		findings = append(findings, *finding)
 	}
-	return a.buildVerdict(ctx, findings, "tool_response", false), nil
+	return a.buildVerdict(ctx, findings, "tool_response", false), false, nil
 }
 
 // inspectSemanticToolResult reports a finding or an incomplete scan. The
@@ -193,16 +196,19 @@ func verifySemanticSocket(socket string) error {
 	return nil
 }
 
-// semanticIncompleteVerdict uses the same incomplete-inspection floor as
-// a truncated tool response while identifying the detector failure.
-func (a *APIServer) semanticIncompleteVerdict(ctx context.Context, findings []RuleFinding) *ToolInspectVerdict {
-	verdict := a.buildVerdict(ctx, findings, "tool_response", false)
+// markSemanticIncomplete applies the same incomplete-inspection floor as
+// a truncated tool response while identifying the detector failure. Call it
+// after any fallback judge verdict has been merged so a genuine judge block
+// is not flagged as an uninspected floor.
+func (a *APIServer) markSemanticIncomplete(ctx context.Context, verdict *ToolInspectVerdict) {
 	const reason = "Semantic injection scan incomplete"
 	bound := unknownReasonFinding(reason, "semantic-detector-unavailable", true)
 	bound.Severity = "HIGH"
-	verdict.DetailedFindings = withUnknownFinding(findings, bound)
-	verdict.Findings = FindingStrings(verdict.DetailedFindings)
+	verdict.DetailedFindings = withUnknownFinding(verdict.DetailedFindings, bound)
+	boundStr := bound.RuleID + ":" + bound.Title
+	if !slices.Contains(verdict.Findings, boundStr) {
+		verdict.Findings = append(verdict.Findings, boundStr)
+	}
 	unknown := bounded.Unknown(a.boundedTier(ctx, profileRequestConnector(ctx))).String()
 	verdict.markIncompleteInspection(unknown, reason)
-	return verdict
 }

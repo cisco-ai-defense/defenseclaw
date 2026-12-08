@@ -473,8 +473,9 @@ func (a *APIServer) handleInspectToolResponse(w http.ResponseWriter, r *http.Req
 			a.writeJSON(w, http.StatusGatewayTimeout, map[string]string{"error": "scan timeout"})
 			return
 		}
+		semanticIncomplete := false
 		if strategy != "" {
-			verdict, err = a.semanticToolResponseVerdict(inspectCtx, cfg, outputStr, req.Tool+"-response", ruleFindings, contentCut || req.BoundedPrefixReview)
+			verdict, semanticIncomplete, err = a.semanticToolResponseVerdict(inspectCtx, cfg, outputStr, req.Tool+"-response", ruleFindings, contentCut || req.BoundedPrefixReview)
 			if err != nil {
 				elapsed := time.Since(t0)
 				fmt.Fprintf(os.Stderr, "[inspect] post-tool fallback scan timeout after %s\n", elapsed)
@@ -483,8 +484,8 @@ func (a *APIServer) handleInspectToolResponse(w http.ResponseWriter, r *http.Req
 				return
 			}
 			// A missing worker restores every configured inspection lane. Keep
-			// the incomplete floor while the ordinary judge evaluates the text.
-			if !verdict.uninspectedRaised && !contentCut && !req.BoundedPrefixReview {
+			// the incomplete floor after the ordinary judge evaluates the text.
+			if !semanticIncomplete && !contentCut && !req.BoundedPrefixReview {
 				break
 			}
 		} else {
@@ -514,6 +515,9 @@ func (a *APIServer) handleInspectToolResponse(w http.ResponseWriter, r *http.Req
 		if jv := capToolResultJudgeVerdict(a.decisionConfig(judgeCtx), a.connectorName(), a.runHookJudge(judgeCtx, "completion", directionToolResult,
 			a.connectorName(), outputStr, req.Tool, verdict)); jv != nil {
 			verdict = mergeWithJudgeVerdict(verdict, jv)
+		}
+		if semanticIncomplete {
+			a.markSemanticIncomplete(r.Context(), verdict)
 		}
 	}
 
