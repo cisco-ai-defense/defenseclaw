@@ -8,6 +8,9 @@ in
 | Target | Scope |
 | --- | --- |
 | `make security-suite-test` | Deterministic trusted-tool-call, regex/rule, stubbed-judge, and severity benchmark tests |
+| `go test -count=1 -v ./internal/gateway -run '^TestSecuritySuiteToolCall$'` | 695 curated tool-call cases across `permissive`, `default`, and `strict` (2,085 subtests; `F1=1.000`, `FPR=0.000`) |
+| `go test -run '^$' -bench '^BenchmarkPhase3HookEvaluation$' -benchmem -count=5 ./internal/gateway` | Detection Engine v2 single-parse hook hot-path latency and memory benchmark |
+| `go test -run '^$' -bench '^BenchmarkEvaluateUncertainEffects$' -benchmem -count=5 ./internal/actionfacts` | `UncertainEffect` lattice evaluation latency benchmark |
 | `go test ./internal/gateway -run '^TestGuardrailProfilesCELActionFactsCorpusMatrix$' -v` | Every shipped profile's exact typed `f` CEL expressions against every authoritative, projectable CEL-targeted tool-call case |
 | `make security-suite-eval` | Opt-in live-model evaluation; requires `DEFENSECLAW_LLM_KEY` |
 | `go test ./internal/gateway/ -run TestSecuritySuiteE2E -v` | In-process HTTP inspect and audit path; `DEFENSECLAW_GATEWAY_URL` selects an external gateway |

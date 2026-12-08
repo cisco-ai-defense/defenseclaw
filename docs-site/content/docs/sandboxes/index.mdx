@@ -98,10 +98,10 @@ The OpenShell driver decides how a sandbox behaves, not the operating system. Do
 | Where | Linux with Docker Engine, or a Mac with Docker Desktop | A Mac with OpenShell 0.1.9, or a Linux host with KVM. Setup asks; the default answer is no, or yes on a Linux KVM host without usable Landlock. |
 | What a sandbox is | One container. | One virtual machine with its own Linux kernel. |
 | Isolation | Linux namespaces, Landlock (ABI 3 or newer), seccomp, your uid. On a Mac, Docker Desktop's Linux VM supplies the kernel. | The same, inside the MicroVM's own kernel. |
-| Your project folder | Mounted live at `/work/<folder>`. `--copy` works on a copy. | Always a copy, at `/sandbox/work/<folder>`. A MicroVM mounts no host folders. |
+| Your project folder | On Linux, mounted live at `/work/<folder>` (`--copy` works on a copy). On macOS with Docker Desktop, always a copy on container `overlayfs` with baked run-config images and no host bind mounts (Docker Desktop's `fakeowner` over `virtiofs` returns `EACCES` under Landlock ABI 8). | Always a copy, at `/sandbox/work/<folder>`. A MicroVM mounts no host folders. |
 | Secret files | Appear empty inside | Held back from the copy |
 | Git internals | `.git/hooks` and `.git/config` are read-only | The agent's work comes back as git objects |
-| End of session | Keep the changes, or undo them | Bring the changes back (apply, branch or patch), or leave them in the sandbox |
+| End of session | On Linux live mounts, keep the changes or undo them. On macOS Docker Desktop or `--copy`, bring changes back with `sandbox pull` (apply, branch or patch). | Bring the changes back (apply, branch or patch), or leave them in the sandbox |
 | Undo | `sandbox undo` restores the pre-session snapshot | `sandbox undo` reverts the last `sandbox pull --apply` |
 | First start of an image | A few seconds | Longer: OpenShell first prepares a MicroVM disk, and needs about 12 GiB of free space while it does. |
 

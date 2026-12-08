@@ -25,6 +25,7 @@ export const BENCHMARK_ANCHORS = {
   perSet: 'per-set',
   otherTools: 'next-to-other-tools',
   timeAndCost: 'time-and-cost',
+  detectionEngineV2: 'detection-engine-v2-1012',
   reproduce: 'reproduce',
 } as const;
 
@@ -285,3 +286,58 @@ export function fullCoverageWins(): { wins: number; total: number } {
   const wins = tools.filter((tool) => value(tool.defenseClawF1) > value(tool.f1)).length;
   return { wins, total: tools.length };
 }
+
+// ---------------------------------------------------------------------------
+// "Detection Engine v2 (1.0.12)"
+
+export const DETECTION_V2_BUILD: Printed = '1.0.12';
+
+export interface DetectionV2MicrobenchRow {
+  workload: string;
+  baselineMedian: Printed;
+  v2Median: Printed;
+  speedup: Printed;
+  memoryDelta: Printed;
+  allocationsDelta: Printed;
+}
+
+export const DETECTION_V2_MICROBENCH: DetectionV2MicrobenchRow[] = [
+  {
+    workload: 'All 20 mixed commands',
+    baselineMedian: '81.63 ms',
+    v2Median: '51.95 ms',
+    speedup: '1.57×',
+    memoryDelta: '-58.9% (58.34 → 24.00 MB)',
+    allocationsDelta: '-47.0% (400,355 → 212,229)',
+  },
+  {
+    workload: 'POSIX benign (10 commands)',
+    baselineMedian: '35.67 ms',
+    v2Median: '23.86 ms',
+    speedup: '1.50×',
+    memoryDelta: '-57.8% (25.42 → 10.72 MB)',
+    allocationsDelta: '-44.9% (167,107 → 92,083)',
+  },
+  {
+    workload: 'PowerShell and cmd (4 commands)',
+    baselineMedian: '19.24 ms',
+    v2Median: '11.43 ms',
+    speedup: '1.68×',
+    memoryDelta: '-62.6% (12.12 → 4.53 MB)',
+    allocationsDelta: '-49.3% (87,345 → 44,277)',
+  },
+  {
+    workload: 'Attack commands (8 commands)',
+    baselineMedian: '36.13 ms',
+    v2Median: '22.24 ms',
+    speedup: '1.62×',
+    memoryDelta: '-59.0% (26.80 → 10.99 MB)',
+    allocationsDelta: '-48.1% (188,831 → 97,919)',
+  },
+];
+
+export const DETECTION_V2_UNCERTAIN = {
+  medianUs: '58.85 µs',
+  budgetShare: '1.18%',
+  totalEvaluations: '2,170,527',
+} as const;

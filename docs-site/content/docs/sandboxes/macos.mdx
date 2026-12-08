@@ -12,7 +12,7 @@ keywords:
   - sandbox pull
 ---
 
-Install and configure OpenShell sandboxes on an Apple-silicon Mac with `defenseclaw sandbox setup`, then check the Mac with `defenseclaw sandbox doctor`. By default each sandbox is a container in Docker Desktop's Linux VM, with your project folder mounted live. You can choose [MicroVMs](#run-sandboxes-in-microvms-preview) instead (Preview).
+Install and configure OpenShell sandboxes on an Apple-silicon Mac with `defenseclaw sandbox setup`, then check the Mac with `defenseclaw sandbox doctor`. By default each sandbox is a container in Docker Desktop's Linux VM using baked run-config images and copy mode, with no host bind mounts (Docker Desktop's `fakeowner` stacked filesystem over `virtiofs` fails with `EACCES` under Linux Landlock ABI 8, while container `overlayfs` passes Landlock). You can choose [MicroVMs](#run-sandboxes-in-microvms-preview) instead (Preview).
 
 ## How it fits together
 
@@ -46,7 +46,7 @@ defenseclaw sandbox setup
 Setup first prints one line that checks the Mac: the OS, Landlock, Docker Desktop and the OpenShell version. Then it asks before each change:
 
 1. Whether to run sandboxes in MicroVMs. The default answer, no, and `--yes` keep sandboxes on Docker (`compute_driver = "docker"`).
-2. On Docker, only when it applies: downloading the OpenShell base image to check Docker Desktop's Linux VM for Landlock, and whether sandboxes may mount the project folder.
+2. On Docker, only when it applies: downloading the OpenShell base image to check Docker Desktop's Linux VM for Landlock. On macOS Docker Desktop, setup skips the host bind-mount prompt because sandboxes run in copy mode on container `overlayfs` with baked run-config images.
 3. Installing or upgrading OpenShell with NVIDIA's installer (Homebrew, sha256 verified, no `sudo`). Setup shows the plan first.
 4. Turning off OpenShell's usage telemetry, only while it is on. Setup applies its gateway changes with one backed-up restart.
 5. It lists the harnesses, asks whether to add a shell wrapper (for example for `claude`), and builds the harness images.
