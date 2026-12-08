@@ -3,7 +3,7 @@
 
 //go:build linux
 
-package sockdiag
+package hookexec
 
 import (
 	"bytes"
@@ -17,16 +17,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Socket is the owner and inode of one socket as the kernel reports them.
+// sockdiagSocket is the owner and inode of one socket as the kernel reports them.
 // Inode 0 is a socket that has no file yet (accept() has not run).
-type Socket struct {
+type sockdiagSocket struct {
 	UID   uint32
 	Inode uint32
 }
 
-// ErrNoExactMatch is a well-formed kernel answer that names no ESTABLISHED
+// errSockdiagNoExactMatch is a well-formed kernel answer that names no ESTABLISHED
 // socket with exactly the asked tuple.
-var ErrNoExactMatch = errors.New("sockdiag: no established socket with this exact tuple")
+var errSockdiagNoExactMatch = errors.New("sockdiag: no established socket with this exact tuple")
 
 const (
 	tcpEstablished = 1
@@ -46,39 +46,39 @@ const (
 
 var seq atomic.Uint32
 
-// EstablishedTCP returns the owner and inode of the ESTABLISHED TCP socket
+// sockdiagEstablishedTCP returns the owner and inode of the ESTABLISHED TCP socket
 // whose local end is local and whose remote end is remote. An IPv4 tuple
 // (including an IPv4-mapped IPv6 one) also finds the accepted socket of a
 // dual-stack IPv6 listener, which the kernel hashes by its IPv4 addresses.
-func EstablishedTCP(local, remote *net.TCPAddr) (Socket, error) {
+func sockdiagEstablishedTCP(local, remote *net.TCPAddr) (sockdiagSocket, error) {
 	family, src, dst, err := tuple(local, remote)
 	if err != nil {
-		return Socket{}, err
+		return sockdiagSocket{}, err
 	}
 	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, unix.NETLINK_SOCK_DIAG)
 	if err != nil {
-		return Socket{}, fmt.Errorf("sockdiag: socket: %w", err)
+		return sockdiagSocket{}, fmt.Errorf("sockdiag: socket: %w", err)
 	}
 	defer unix.Close(fd)
 	tv := unix.NsecToTimeval(recvTimeout.Nanoseconds())
 	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &tv); err != nil {
-		return Socket{}, fmt.Errorf("sockdiag: receive timeout: %w", err)
+		return sockdiagSocket{}, fmt.Errorf("sockdiag: receive timeout: %w", err)
 	}
 	number := seq.Add(1)
 	request := encodeRequest(number, family, local.Port, remote.Port, src, dst)
 	if err := unix.Sendto(fd, request, 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
-		return Socket{}, fmt.Errorf("sockdiag: send: %w", err)
+		return sockdiagSocket{}, fmt.Errorf("sockdiag: send: %w", err)
 	}
 	buf := make([]byte, 8192)
 	n, _, flags, from, err := unix.Recvmsg(fd, buf, nil, 0)
 	if err != nil {
-		return Socket{}, fmt.Errorf("sockdiag: receive: %w", err)
+		return sockdiagSocket{}, fmt.Errorf("sockdiag: receive: %w", err)
 	}
 	if flags&unix.MSG_TRUNC != 0 {
-		return Socket{}, errors.New("sockdiag: truncated reply")
+		return sockdiagSocket{}, errors.New("sockdiag: truncated reply")
 	}
 	if sender, ok := from.(*unix.SockaddrNetlink); !ok || sender.Pid != 0 {
-		return Socket{}, errors.New("sockdiag: reply not from the kernel")
+		return sockdiagSocket{}, errors.New("sockdiag: reply not from the kernel")
 	}
 	return decodeReply(buf[:n], number, family, local.Port, remote.Port, src, dst)
 }
@@ -142,48 +142,48 @@ func v4Mapped(a [16]byte) [16]byte {
 	return m
 }
 
-func decodeReply(reply []byte, number uint32, family uint8, sport, dport int, src, dst [16]byte) (Socket, error) {
+func decodeReply(reply []byte, number uint32, family uint8, sport, dport int, src, dst [16]byte) (sockdiagSocket, error) {
 	ne := binary.NativeEndian
 	// Exactly one message: its length covers the whole datagram, up to the
 	// 4-byte alignment of a netlink message.
 	if len(reply) < unix.SizeofNlMsghdr {
-		return Socket{}, errors.New("sockdiag: short reply")
+		return sockdiagSocket{}, errors.New("sockdiag: short reply")
 	}
 	length := int(ne.Uint32(reply[0:4]))
 	if length < unix.SizeofNlMsghdr || length > len(reply) || (length+3)&^3 < len(reply) {
-		return Socket{}, errors.New("sockdiag: reply is not exactly one message")
+		return sockdiagSocket{}, errors.New("sockdiag: reply is not exactly one message")
 	}
 	kind, msgFlags, msgSeq := ne.Uint16(reply[4:6]), ne.Uint16(reply[6:8]), ne.Uint32(reply[8:12])
 	data := reply[unix.SizeofNlMsghdr:length]
 	if msgSeq != number {
-		return Socket{}, errors.New("sockdiag: reply to another request")
+		return sockdiagSocket{}, errors.New("sockdiag: reply to another request")
 	}
 	switch kind {
 	case unix.NLMSG_ERROR:
 		if len(data) < 4 {
-			return Socket{}, errors.New("sockdiag: short error reply")
+			return sockdiagSocket{}, errors.New("sockdiag: short error reply")
 		}
 		code := int32(ne.Uint32(data[0:4]))
 		if code == 0 {
-			return Socket{}, errors.New("sockdiag: acknowledgement without an answer")
+			return sockdiagSocket{}, errors.New("sockdiag: acknowledgement without an answer")
 		}
-		return Socket{}, fmt.Errorf("sockdiag: request refused: %w", unix.Errno(-code))
+		return sockdiagSocket{}, fmt.Errorf("sockdiag: request refused: %w", unix.Errno(-code))
 	case unix.SOCK_DIAG_BY_FAMILY:
 	default:
-		return Socket{}, fmt.Errorf("sockdiag: unexpected reply type %d", kind)
+		return sockdiagSocket{}, fmt.Errorf("sockdiag: unexpected reply type %d", kind)
 	}
 	if msgFlags&unix.NLM_F_MULTI != 0 {
-		return Socket{}, errors.New("sockdiag: multipart reply to an exact request")
+		return sockdiagSocket{}, errors.New("sockdiag: multipart reply to an exact request")
 	}
 	d := data
 	if len(d) < sizeofMsg {
-		return Socket{}, errors.New("sockdiag: short reply")
+		return sockdiagSocket{}, errors.New("sockdiag: short reply")
 	}
 	id := d[4 : 4+sizeofSockID]
 	gotFamily, state := d[0], d[1]
 	if state != tcpEstablished ||
 		int(binary.BigEndian.Uint16(id[0:])) != sport || int(binary.BigEndian.Uint16(id[2:])) != dport {
-		return Socket{}, ErrNoExactMatch
+		return sockdiagSocket{}, errSockdiagNoExactMatch
 	}
 	gotSrc, gotDst := id[4:20], id[20:36]
 	switch {
@@ -192,11 +192,11 @@ func decodeReply(reply []byte, number uint32, family uint8, sport, dport int, sr
 		// The accepted socket of a dual-stack IPv6 listener.
 		ms, md := v4Mapped(src), v4Mapped(dst)
 		if !bytes.Equal(gotSrc, ms[:]) || !bytes.Equal(gotDst, md[:]) {
-			return Socket{}, ErrNoExactMatch
+			return sockdiagSocket{}, errSockdiagNoExactMatch
 		}
 	default:
-		return Socket{}, ErrNoExactMatch
+		return sockdiagSocket{}, errSockdiagNoExactMatch
 	}
 	tail := d[4+sizeofSockID:]
-	return Socket{UID: ne.Uint32(tail[12:16]), Inode: ne.Uint32(tail[16:20])}, nil
+	return sockdiagSocket{UID: ne.Uint32(tail[12:16]), Inode: ne.Uint32(tail[16:20])}, nil
 }

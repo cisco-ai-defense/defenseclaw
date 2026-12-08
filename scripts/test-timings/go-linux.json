@@ -224,7 +224,6 @@
   "github.com/defenseclaw/defenseclaw/internal/setuppayload": 1.0,
   "github.com/defenseclaw/defenseclaw/internal/shellparse": 75.5,
   "github.com/defenseclaw/defenseclaw/internal/skillrootsafe": 1.1,
-  "github.com/defenseclaw/defenseclaw/internal/sockdiag": 1.1,
   "github.com/defenseclaw/defenseclaw/internal/substrate/activity": 1.4,
   "github.com/defenseclaw/defenseclaw/internal/substrate/asks": 1.6,
   "github.com/defenseclaw/defenseclaw/internal/substrate/ateapi": 2.5,

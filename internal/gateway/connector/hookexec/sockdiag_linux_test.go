@@ -3,7 +3,7 @@
 
 //go:build linux
 
-package sockdiag
+package hookexec
 
 import (
 	"bufio"
@@ -20,7 +20,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func fdInode(t *testing.T, conn net.Conn) uint32 {
+func sockdiagFDInode(t *testing.T, conn net.Conn) uint32 {
 	t.Helper()
 	raw, err := conn.(*net.TCPConn).SyscallConn()
 	if err != nil {
@@ -113,18 +113,18 @@ func connect(t *testing.T, listenNet, listenAddr, dialNet string, accept bool) p
 
 // waitEstablished waits until the kernel lists the server end, which the
 // handshake can finish a moment after connect returns.
-func waitEstablished(t *testing.T, local, remote *net.TCPAddr) Socket {
+func waitEstablished(t *testing.T, local, remote *net.TCPAddr) sockdiagSocket {
 	t.Helper()
 	var last error
 	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		sock, err := EstablishedTCP(local, remote)
+		sock, err := sockdiagEstablishedTCP(local, remote)
 		if err == nil {
 			return sock
 		}
 		last = err
 	}
 	t.Fatalf("no exact answer for %v <- %v: %v", local, remote, last)
-	return Socket{}
+	return sockdiagSocket{}
 }
 
 func TestEstablishedTCPMatchesProcfsAndFile(t *testing.T) {
@@ -145,7 +145,7 @@ func TestEstablishedTCPMatchesProcfsAndFile(t *testing.T) {
 			if sock.UID != uint32(os.Geteuid()) {
 				t.Errorf("uid %d, want %d", sock.UID, os.Geteuid())
 			}
-			if want := fdInode(t, p.server); sock.Inode != want {
+			if want := sockdiagFDInode(t, p.server); sock.Inode != want {
 				t.Errorf("inode %d, accepted descriptor has %d", sock.Inode, want)
 			}
 			uid, inode, ok := procRow(t, tc.table, procKey(server, tc.mapped), procKey(client, tc.mapped))
@@ -153,7 +153,7 @@ func TestEstablishedTCPMatchesProcfsAndFile(t *testing.T) {
 				t.Errorf("procfs row uid=%d inode=%d found=%v, netlink uid=%d inode=%d", uid, inode, ok, sock.UID, sock.Inode)
 			}
 			// The client end is found too, with the client's own inode.
-			if own, err := EstablishedTCP(client, server); err != nil || own.Inode != fdInode(t, p.client) {
+			if own, err := sockdiagEstablishedTCP(client, server); err != nil || own.Inode != sockdiagFDInode(t, p.client) {
 				t.Errorf("client end: %+v, %v", own, err)
 			}
 		})
@@ -183,9 +183,9 @@ func TestEstablishedTCPClosedServerEndIsNoMatch(t *testing.T) {
 	_ = p.server.Close()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		_, err := EstablishedTCP(server, client)
+		_, err := sockdiagEstablishedTCP(server, client)
 		if err != nil {
-			if !errors.Is(err, ErrNoExactMatch) && !errors.Is(err, unix.ENOENT) {
+			if !errors.Is(err, errSockdiagNoExactMatch) && !errors.Is(err, unix.ENOENT) {
 				t.Fatalf("closed server end: %v", err)
 			}
 			break
@@ -197,7 +197,7 @@ func TestEstablishedTCPClosedServerEndIsNoMatch(t *testing.T) {
 	}
 	_ = p.listener.Close()
 	_ = p.client.Close()
-	if _, err := EstablishedTCP(server, client); err == nil {
+	if _, err := sockdiagEstablishedTCP(server, client); err == nil {
 		t.Fatal("closed connection found")
 	}
 }
@@ -209,14 +209,14 @@ func TestEstablishedTCPUnknownTupleIsAnError(t *testing.T) {
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	_ = ln.Close()
-	_, err = EstablishedTCP(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1})
+	_, err = sockdiagEstablishedTCP(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1})
 	if err == nil {
 		t.Fatal("a tuple with no socket was found")
 	}
-	if _, err := EstablishedTCP(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 80}, &net.TCPAddr{IP: net.IPv6loopback, Port: 80}); err == nil {
+	if _, err := sockdiagEstablishedTCP(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 80}, &net.TCPAddr{IP: net.IPv6loopback, Port: 80}); err == nil {
 		t.Fatal("mixed families accepted")
 	}
-	if _, err := EstablishedTCP(nil, nil); err == nil {
+	if _, err := sockdiagEstablishedTCP(nil, nil); err == nil {
 		t.Fatal("nil endpoints accepted")
 	}
 }
@@ -243,7 +243,7 @@ func TestDecodeReplyTakesOnlyAnExactAnswer(t *testing.T) {
 	copy(src[:4], []byte{127, 0, 0, 1})
 	copy(dst[:4], []byte{127, 0, 0, 2})
 	good := reply(7, unix.SOCK_DIAG_BY_FAMILY, 0, unix.AF_INET, tcpEstablished, 9000, 40000, src, dst, 1000, 42)
-	if sock, err := decodeReply(good, 7, unix.AF_INET, 9000, 40000, src, dst); err != nil || sock != (Socket{UID: 1000, Inode: 42}) {
+	if sock, err := decodeReply(good, 7, unix.AF_INET, 9000, 40000, src, dst); err != nil || sock != (sockdiagSocket{UID: 1000, Inode: 42}) {
 		t.Fatalf("exact answer: %+v, %v", sock, err)
 	}
 	mapped := reply(7, unix.SOCK_DIAG_BY_FAMILY, 0, unix.AF_INET6, tcpEstablished, 9000, 40000, v4Mapped(src), v4Mapped(dst), 1000, 42)

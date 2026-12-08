@@ -1,7 +1,7 @@
 // Copyright 2026 Cisco Systems, Inc. and its affiliates
 // SPDX-License-Identifier: Apache-2.0
 
-package winmutex
+package enterprisehooks
 
 import (
 	"errors"
@@ -15,13 +15,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func testMutexName(t *testing.T) string {
+func testWinMutexName(t *testing.T) string {
 	t.Helper()
 	return fmt.Sprintf(`Local\DefenseClaw.winmutex.test.%d.%s`, os.Getpid(), t.Name())
 }
 
-// onPinnedThread runs fn on a fresh goroutine locked to its own OS thread.
-func onPinnedThread(fn func() error) error {
+// winMutexOnPinnedThread runs fn on a fresh goroutine locked to its own OS thread.
+func winMutexOnPinnedThread(fn func() error) error {
 	result := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
@@ -32,13 +32,13 @@ func onPinnedThread(fn func() error) error {
 }
 
 func TestReleaseFromAnotherOSThreadHandsTheMutexToAWaiter(t *testing.T) {
-	name := testMutexName(t)
+	name := testWinMutexName(t)
 	namePtr, err := windows.UTF16PtrFromString(name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 50; i++ {
-		// Acquire on a goroutine pinned to thread A and keep A busy, so the
+		// winMutexAcquire on a goroutine pinned to thread A and keep A busy, so the
 		// release below runs on a different thread.
 		type acquired struct {
 			release func() error
@@ -49,7 +49,7 @@ func TestReleaseFromAnotherOSThreadHandsTheMutexToAWaiter(t *testing.T) {
 		go func() {
 			runtime.LockOSThread()
 			defer runtime.UnlockOSThread()
-			release, err := TryAcquire(name, nil)
+			release, err := winMutexTryAcquire(name, nil)
 			got <- acquired{release, err}
 			<-unpin
 		}()
@@ -63,7 +63,7 @@ func TestReleaseFromAnotherOSThreadHandsTheMutexToAWaiter(t *testing.T) {
 			close(unpin)
 			t.Fatalf("iteration %d: open the held mutex: %v", i, err)
 		}
-		releaseErr := onPinnedThread(held.release)
+		releaseErr := winMutexOnPinnedThread(held.release)
 		close(unpin)
 		if releaseErr != nil {
 			_ = windows.CloseHandle(waiter)
@@ -71,7 +71,7 @@ func TestReleaseFromAnotherOSThreadHandsTheMutexToAWaiter(t *testing.T) {
 		}
 		// The waiter must own the mutex at once: not time out (still held)
 		// and not find it abandoned (never released).
-		if err := onPinnedThread(func() error {
+		if err := winMutexOnPinnedThread(func() error {
 			event, waitErr := windows.WaitForSingleObject(waiter, 0)
 			if waitErr != nil {
 				return waitErr
@@ -91,16 +91,16 @@ func TestReleaseFromAnotherOSThreadHandsTheMutexToAWaiter(t *testing.T) {
 }
 
 func TestTryAcquireIsBusyWhileHeldAndFreeAfterRelease(t *testing.T) {
-	name := testMutexName(t)
-	release, err := TryAcquire(name, nil)
+	name := testWinMutexName(t)
+	release, err := winMutexTryAcquire(name, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second, err := TryAcquire(name, nil); !errors.Is(err, ErrBusy) {
+	if second, err := winMutexTryAcquire(name, nil); !errors.Is(err, errWinMutexBusy) {
 		if second != nil {
 			_ = second()
 		}
-		t.Fatalf("second TryAcquire while held: err = %v, want ErrBusy", err)
+		t.Fatalf("second winMutexTryAcquire while held: err = %v, want errWinMutexBusy", err)
 	}
 	if err := release(); err != nil {
 		t.Fatalf("release: %v", err)
@@ -108,7 +108,7 @@ func TestTryAcquireIsBusyWhileHeldAndFreeAfterRelease(t *testing.T) {
 	if err := release(); err != nil {
 		t.Fatalf("second release call: %v", err)
 	}
-	again, err := TryAcquire(name, nil)
+	again, err := winMutexTryAcquire(name, nil)
 	if err != nil {
 		t.Fatalf("acquire after release: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestTryAcquireIsBusyWhileHeldAndFreeAfterRelease(t *testing.T) {
 func TestOneHolderAtATimeAcrossGoroutines(t *testing.T) {
 	const goroutines = 8
 	const attempts = 200
-	name := testMutexName(t)
+	name := testWinMutexName(t)
 	var holders, acquisitions atomic.Int32
 	errs := make(chan error, goroutines*attempts)
 	var wg sync.WaitGroup
@@ -129,8 +129,8 @@ func TestOneHolderAtATimeAcrossGoroutines(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < attempts; i++ {
-				release, err := TryAcquire(name, nil)
-				if errors.Is(err, ErrBusy) {
+				release, err := winMutexTryAcquire(name, nil)
+				if errors.Is(err, errWinMutexBusy) {
 					runtime.Gosched()
 					continue
 				}

@@ -1,7 +1,7 @@
 // Copyright 2026 Cisco Systems, Inc. and its affiliates
 // SPDX-License-Identifier: Apache-2.0
 
-package winmutex
+package enterprisehooks
 
 import (
 	"errors"
@@ -13,22 +13,22 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// ErrBusy reports that the named mutex already exists, so another holder (in
+// errWinMutexBusy reports that the named mutex already exists, so another holder (in
 // this process or another one) has it.
-var ErrBusy = errors.New("named mutex is already held")
+var errWinMutexBusy = errors.New("named mutex is already held")
 
-// ErrTimeout reports that the named mutex stayed held for Acquire's whole wait.
-var ErrTimeout = errors.New("named mutex stayed held for the whole wait")
+// errWinMutexTimeout reports that the named mutex stayed held for winMutexAcquire's whole wait.
+var errWinMutexTimeout = errors.New("named mutex stayed held for the whole wait")
 
-// TryAcquire creates the named mutex as its first owner, without waiting. It
-// returns ErrBusy when the mutex already exists.
+// winMutexTryAcquire creates the named mutex as its first owner, without waiting. It
+// returns errWinMutexBusy when the mutex already exists.
 //
 // Only the OS thread that owns a Windows mutex can release it, and Go can move
 // a goroutine to another thread at any blocking call. So one goroutine, locked
 // to its OS thread for the whole hold, creates, releases and closes the mutex;
 // release only asks it to and waits for the result. Release may be called from
 // any goroutine, more than once.
-func TryAcquire(name string, attrs *windows.SecurityAttributes) (release func() error, err error) {
+func winMutexTryAcquire(name string, attrs *windows.SecurityAttributes) (release func() error, err error) {
 	namePtr, err := windows.UTF16PtrFromString(name)
 	if err != nil {
 		return nil, fmt.Errorf("encode mutex name: %w", err)
@@ -45,7 +45,7 @@ func TryAcquire(name string, attrs *windows.SecurityAttributes) (release func() 
 			}
 			runtime.UnlockOSThread()
 			if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
-				err = ErrBusy
+				err = errWinMutexBusy
 			}
 			acquired <- err
 			return
@@ -76,12 +76,12 @@ func TryAcquire(name string, attrs *windows.SecurityAttributes) (release func() 
 	}, nil
 }
 
-// Acquire opens the named mutex, creating it when it does not exist, and
+// winMutexAcquire opens the named mutex, creating it when it does not exist, and
 // waits up to timeout to own it. abandoned reports that the previous owner's
 // thread ended without releasing it; the caller owns it either way. Release
-// has TryAcquire's contract: one locked goroutine owns the mutex for the
+// has winMutexTryAcquire's contract: one locked goroutine owns the mutex for the
 // whole hold, and release may be called from any goroutine, more than once.
-func Acquire(name string, attrs *windows.SecurityAttributes, timeout time.Duration) (release func() error, abandoned bool, err error) {
+func winMutexAcquire(name string, attrs *windows.SecurityAttributes, timeout time.Duration) (release func() error, abandoned bool, err error) {
 	namePtr, err := windows.UTF16PtrFromString(name)
 	if err != nil {
 		return nil, false, fmt.Errorf("encode mutex name: %w", err)
@@ -124,13 +124,13 @@ func Acquire(name string, attrs *windows.SecurityAttributes, timeout time.Durati
 		default:
 			_ = windows.CloseHandle(handle)
 			runtime.UnlockOSThread()
-			acquired <- acquireResult{err: ErrTimeout}
+			acquired <- acquireResult{err: errWinMutexTimeout}
 			return
 		}
 		<-releaseRequested
 		if err := windows.ReleaseMutex(handle); err != nil {
 			_ = windows.CloseHandle(handle)
-			// Exit still locked, as in TryAcquire.
+			// Exit still locked, as in winMutexTryAcquire.
 			released <- fmt.Errorf("release mutex: %w", err)
 			return
 		}
