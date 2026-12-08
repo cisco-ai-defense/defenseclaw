@@ -3,8 +3,7 @@
 
 //go:build windows
 
-// Package hooklayout resolves the per-user hook runtime's recorded layout.
-package hooklayout
+package hookruntime
 
 // RecordedConfig has no Windows sidecar; Windows uses installed runtime state.
 func RecordedConfig(string) string { return "" }

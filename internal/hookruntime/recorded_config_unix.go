@@ -3,8 +3,7 @@
 
 //go:build !windows
 
-// Package hooklayout resolves the per-user hook runtime's recorded layout.
-package hooklayout
+package hookruntime
 
 import (
 	"os"

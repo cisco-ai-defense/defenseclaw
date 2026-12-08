@@ -20,7 +20,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/hookcli"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/peversion"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 // windowsEnterpriseInstalledProductVersion reads the ProductVersion string
@@ -45,7 +45,7 @@ func readWindowsEnterpriseInstalledProductVersion(opts *windowsEnterpriseLifecyc
 // windowsFileProductVersion returns the first translation's ProductVersion
 // string from a PE version resource.
 func windowsFileProductVersion(path string) (string, error) {
-	return peversion.StringValue(path, "ProductVersion")
+	return winpath.PEVersionStringValue(path, "ProductVersion")
 }
 
 // windowsEnterpriseRepairRecordingOptions makes a standalone repair record

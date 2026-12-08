@@ -14,7 +14,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-package exactvalue
+package calloutapi
 
 import (
 	"encoding/base64"
@@ -22,12 +22,12 @@ import (
 	"testing"
 )
 
-func TestForms(t *testing.T) {
-	if Forms("short") != nil {
-		t.Fatal("a value under MinLen has forms")
+func TestExactValueForms(t *testing.T) {
+	if ExactValueForms("short") != nil {
+		t.Fatal("a value under ExactValueMinLen has forms")
 	}
 	v := `a"b\c/d+e=f?g h`
-	got := Forms(v)
+	got := ExactValueForms(v)
 	for _, want := range []string{
 		v,
 		`a\"b\\c/d+e=f?g h`,
@@ -47,7 +47,7 @@ func TestForms(t *testing.T) {
 		seen[f] = true
 	}
 	// A plain value: its JSON and URL forms are itself, listed once.
-	plain := Forms("abcdefgh12345678")
+	plain := ExactValueForms("abcdefgh12345678")
 	if plain[0] != "abcdefgh12345678" || slices.Index(plain[1:], "abcdefgh12345678") >= 0 {
 		t.Errorf("plain value forms %q", plain)
 	}

@@ -14,11 +14,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// Package exactvalue holds the forms in which an exposed actor_secrets value
-// is matched by exact-value DLP. The egress callout (request URLs, headers
-// and bodies) and the gateway (/llm prompts) share it, so both look for the
-// same spellings.
-package exactvalue
+package calloutapi
 
 import (
 	"encoding/base64"
@@ -26,16 +22,16 @@ import (
 	"net/url"
 )
 
-// MinLen keeps short values from matching everywhere: a shorter value has
+// ExactValueMinLen keeps short values from matching everywhere: a shorter value has
 // no forms.
-const MinLen = 8
+const ExactValueMinLen = 8
 
-// Forms returns v as is, JSON-escaped (a prompt or a JSON body carries it
+// ExactValueForms returns v as is, JSON-escaped (a prompt or a JSON body carries it
 // as a JSON string), base64 in the standard and URL alphabets with and
 // without padding, and URL-encoded (query and path escaping), without
-// repeats. nil for a value shorter than MinLen.
-func Forms(v string) []string {
-	if len(v) < MinLen {
+// repeats. nil for a value shorter than ExactValueMinLen.
+func ExactValueForms(v string) []string {
+	if len(v) < ExactValueMinLen {
 		return nil
 	}
 	b := []byte(v)

@@ -10,7 +10,7 @@
 
 //go:build windows
 
-package peversion
+package winpath
 
 import (
 	"fmt"
@@ -21,10 +21,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// StringValue returns the first translation's string value name (for
+// PEVersionStringValue returns the first translation's string value name (for
 // example "ProductVersion" or "FileVersion") from the version resource of
 // the PE file at path.
-func StringValue(path, name string) (string, error) {
+func PEVersionStringValue(path, name string) (string, error) {
 	size, err := windows.GetFileVersionInfoSize(path, nil)
 	if err != nil {
 		return "", fmt.Errorf("read the version resource size of %s: %w", path, err)
