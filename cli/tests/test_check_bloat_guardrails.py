@@ -102,3 +102,32 @@ def test_file_size_ratchet_flags_large_new_prod_and_monolith_growth(tmp_path: Pa
 def test_bloat_guardrails_pass_on_repository_tree() -> None:
     mod = _load_module()
     assert mod.main(["--root", str(ROOT)]) == 0
+
+
+def test_ci_enforces_pr_bloat_guardrails_and_preserves_race_and_nightly_schedules() -> None:
+    import yaml
+
+    ci_doc = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    ci_on = ci_doc.get(True, ci_doc.get("on", {}))
+    assert "schedule" in ci_on
+
+    version_sync = ci_doc["jobs"]["version-sync"]
+    checkout = version_sync["steps"][0]
+    assert "pull_request" in str(checkout["with"].get("fetch-depth", ""))
+    guardrail_steps = [s for s in version_sync["steps"] if s.get("name") == "Check bloat guardrails"]
+    assert len(guardrail_steps) == 1
+    assert "--base-ref HEAD^1" in guardrail_steps[0]["run"]
+
+    gw_race = ci_doc["jobs"]["go-test-gateway"]
+    gw_run = "\n".join(str(s.get("run", "")) for s in gw_race["steps"])
+    assert "--concurrency-tier concurrent" in gw_run
+    assert "go test -json -race" in gw_run
+
+    nightly_race = ci_doc["jobs"]["go-test-gateway-stateless-nightly-race"]
+    assert "github.event_name != 'pull_request'" in str(nightly_race.get("if", ""))
+
+    win_doc = yaml.safe_load((ROOT / ".github/workflows/windows-native.yml").read_text(encoding="utf-8"))
+    win_on = win_doc.get(True, win_doc.get("on", {}))
+    assert "schedule" in win_on
+    win_tel = win_doc["jobs"]["windows-telemetry-registry"]
+    assert "github.event_name != 'pull_request'" in str(win_tel.get("if", ""))

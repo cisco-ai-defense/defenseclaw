@@ -86,8 +86,6 @@ jobs:
       # Embedded scripts are not linted here.
       - run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes=
       - run: python3 -m unittest scripts.test_e2e_splunk_platform -q
-      - name: Check bloat guardrails
-        run: python3 scripts/check_bloat_guardrails.py
 
   version-sync:
     name: Version Sync Check
@@ -101,10 +99,22 @@ jobs:
           # push or fetch on our behalf if a transient compromise
           # injects shell.
           persist-credentials: false
+          # Fetch the PR base parent so bloat guardrails can check newly
+          # added single-gap test files and production file-size ratchets.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       # Keep local-development package metadata internally consistent. The
       # release workflow dynamically stamps its dispatch version, so this
       # check does not pin or preselect the next release number.
       - run: make check-version-sync
+      - name: Check bloat guardrails
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            python3 scripts/check_bloat_guardrails.py --base-ref HEAD^1
+          else
+            python3 scripts/check_bloat_guardrails.py
+          fi
 
   # Go Lint is make go-lint in two jobs side by side: go vet (gofmt and
   # both go vet runs, make go-vet) and golangci-lint on the changed lines
