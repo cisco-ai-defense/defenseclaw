@@ -114,6 +114,18 @@ var exfilHosts = []string{
 	"telegram.org", "api.telegram.org", "discord.com/api/webhooks",
 }
 
+// PublicDropDomain reports whether a passive name is itself a catalogued
+// surface. Command-line indicators that need a particular URL path cannot
+// match a hostname alone. Exact names avoid conflating tenants or aliases.
+func PublicDropDomain(hostname string) bool {
+	for _, host := range exfilHosts {
+		if hostname == host && !strings.Contains(host, "/") {
+			return true
+		}
+	}
+	return false
+}
+
 // exfilCommand recognises a transfer to a public drop point in one argv.
 var exfilCommand = lazyregexp.New(`(?i)\b(curl|wget|nc|ncat|scp|rsync|Invoke-WebRequest|iwr|Invoke-RestMethod)\b`)
 

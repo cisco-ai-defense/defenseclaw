@@ -1487,6 +1487,108 @@ def _check_sandbox(
 _SANDBOX_KERNEL_FEED_LABEL = "Sandbox kernel feed"
 _SANDBOX_KERNEL_FEED_CHECK_ID = "doctor.sandbox.kernel-feed"
 
+_FILE_DROP_KERNEL_LABEL = "File-drop kernel support"
+_FILE_DROP_KERNEL_CHECK_ID = "doctor.ai-discovery.file-drop-kernel"
+# Linux 5.15 added FAN_REPORT_PIDFD; the file-drop fanotify group needs it.
+_FILE_DROP_PIDFD_MIN_KERNEL = (5, 15)
+_FAN_CLASS_NOTIF = 0x00000000
+_FAN_CLOEXEC = 0x00000001
+_FAN_NONBLOCK = 0x00000002
+_FAN_REPORT_PIDFD = 0x00000080
+
+
+def _linux_kernel_release_tuple(release: str) -> tuple[int, int] | None:
+    match = re.match(r"(\d+)\.(\d+)", release)
+    return (int(match.group(1)), int(match.group(2))) if match else None
+
+
+def _probe_fanotify_report_pidfd() -> bool | None:
+    """Ask the kernel directly whether fanotify accepts FAN_REPORT_PIDFD.
+
+    Only conclusive with CAP_SYS_ADMIN: without it the kernel answers EPERM
+    for any such group, which says nothing about the flag, so that is None.
+    """
+    import ctypes  # noqa: PLC0415 - Linux probe only
+
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        init = libc.fanotify_init
+    except (OSError, AttributeError):
+        return None
+    init.argtypes = [ctypes.c_uint, ctypes.c_uint]
+    init.restype = ctypes.c_int
+    fd = init(_FAN_CLASS_NOTIF | _FAN_CLOEXEC | _FAN_NONBLOCK | _FAN_REPORT_PIDFD, os.O_RDONLY)
+    if fd >= 0:
+        os.close(fd)
+        return True
+    return False if ctypes.get_errno() == errno.EINVAL else None
+
+
+def _check_file_drop_kernel(
+    cfg,
+    r: _DoctorResult,
+    *,
+    os_name: str | None = None,
+    release: str | None = None,
+    probe=None,
+    secure_client: bool | None = None,
+    managed: bool | None = None,
+) -> None:
+    """The File-drop kernel support row: Linux, only when file-drop detection is on.
+
+    File-drop detection on Linux needs fanotify's FAN_REPORT_PIDFD, which
+    Linux 5.15 added. On an older kernel the sensor still runs Plane C but
+    cannot report file drops (GAP-3992), so the row names that limit and the
+    fix instead of leaving only a runtime coverage note.
+    """
+    from defenseclaw.config import runtime_plane_c_selected
+    from defenseclaw.platform_support import host_os
+
+    runtime = getattr(getattr(cfg, "ai_discovery", None), "runtime", None)
+    if (os_name or host_os()) != "linux" or runtime is None:
+        return
+    if not (bool(getattr(runtime, "enable_file_drop_detection", False)) and runtime_plane_c_selected(runtime)):
+        return
+    # The sensor keeps file-drop off under the Secure Client profile, so the
+    # kernel cannot limit it there.
+    if secure_client if secure_client is not None else _doctor_secure_client(cfg):
+        return
+    kernel = release if release is not None else os.uname().release
+    supported = (probe or _probe_fanotify_report_pidfd)()
+    how = "probed"
+    if supported is None:
+        version = _linux_kernel_release_tuple(kernel)
+        if version is None:
+            _emit(
+                "skip", _FILE_DROP_KERNEL_LABEL,
+                f"kernel {kernel or 'unknown'}: cannot tell whether fanotify supports FAN_REPORT_PIDFD",
+                r=r, check_id=_FILE_DROP_KERNEL_CHECK_ID,
+            )
+            return
+        supported = version >= _FILE_DROP_PIDFD_MIN_KERNEL
+        how = "by kernel version"
+    if supported:
+        _emit(
+            "pass", _FILE_DROP_KERNEL_LABEL,
+            f"kernel {kernel} supports fanotify FAN_REPORT_PIDFD ({how})",
+            r=r, check_id=_FILE_DROP_KERNEL_CHECK_ID,
+        )
+        return
+    _emit(
+        "warn", _FILE_DROP_KERNEL_LABEL,
+        f"kernel {kernel} lacks fanotify FAN_REPORT_PIDFD ({how}), so file-drop detection "
+        "is unavailable on this host; the rest of Plane C still runs",
+        r=r, check_id=_FILE_DROP_KERNEL_CHECK_ID,
+        reason_code="file-drop-kernel-no-pidfd",
+        remediation=(
+            "ask your administrator to move this computer to Linux 5.15 or later, or to turn "
+            "ai_discovery.runtime.enable_file_drop_detection off in the managed configuration"
+            if (managed if managed is not None else _doctor_managed(cfg))
+            else "run this host on Linux 5.15 or later, or turn the Preview feature off with "
+            "`defenseclaw config set ai_discovery.runtime.enable_file_drop_detection false`"
+        ),
+    )
+
 
 def _check_sandbox_kernel_feed(
     cfg,
@@ -17774,6 +17876,7 @@ def doctor(
     _check_policy_state(cfg, r, live_health=sidecar_health)
     _check_policy_evidence_files(cfg, r)
     _check_signature_packs(cfg, r)
+    _check_file_drop_kernel(cfg, r)
     routing_health = _administrator_health(cfg, r, sidecar_health)
     _check_semantic_routing(cfg, r, live_health=routing_health)
     _check_routing_aliases(cfg, r)

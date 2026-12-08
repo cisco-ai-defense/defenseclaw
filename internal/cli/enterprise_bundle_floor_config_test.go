@@ -111,6 +111,17 @@ func TestGAP2035FloorCheckNewerConfigKeyShapes(t *testing.T) {
 			body: "connectors:\n  hermes:\n    profiles:\n      beta: {mode: action}\n"},
 		{name: "bare local base ID requires 1.0.12", version: "1.0.11",
 			body: "openshell:\n  image:\n    base: sha256:" + strings.Repeat("a", 64) + "\n", want: []string{"openshell.image.base"}},
+		{name: "Plane D in a supported plane list", version: "1.0.11",
+			body: "ai_discovery:\n  runtime:\n    planes: [a, c, d]\n", want: []string{"ai_discovery.runtime.planes entry d"}},
+		{name: "Plane D with accepted spacing and case", version: "1.0.11",
+			body: "ai_discovery:\n  runtime:\n    planes: [a, ' D ']\n", want: []string{"ai_discovery.runtime.planes entry d"}},
+		{name: "file-drop keys on a down-level release", version: "1.0.11",
+			body: "ai_discovery:\n  runtime:\n    enable_file_drop_detection: false\n    file_drop_roots: []\n",
+			want: []string{"ai_discovery.runtime.enable_file_drop_detection", "ai_discovery.runtime.file_drop_roots"}},
+		{name: "existing plane selection", version: "1.0.11",
+			body: "ai_discovery:\n  runtime:\n    planes: [a, b, c]\n"},
+		{name: "release with Plane D and file-drop support", version: "1.0.12",
+			body: "ai_discovery:\n  runtime:\n    planes: [a, c, d]\n    enable_file_drop_detection: true\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			d := newRouteFloorDevice(t)

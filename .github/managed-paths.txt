@@ -117,6 +117,7 @@ uv.lock
 # enterprise lanes; listing these also runs the Windows enterprise smokes.
 internal/gateway/sidecar.go
 internal/gateway/api.go
+internal/gateway/ai_runtime.go
 internal/gateway/config_manager.go
 internal/gateway/api_sandbox_ingress.go
 internal/gateway/sandbox_daemon_runtime.go
@@ -132,6 +133,8 @@ internal/hookpaths/action_client_overwritten.go
 internal/hookpaths/action_client_loop_copy.go
 internal/config/config.go
 internal/config/migrate_v9.go
+internal/sensor/
+cmd/defenseclaw-sensor-helper/
 internal/sandbox/openshell/doctor.go
 internal/sandbox/openshell/version.go
 internal/sandbox/openshell/manager/lifecycle.go

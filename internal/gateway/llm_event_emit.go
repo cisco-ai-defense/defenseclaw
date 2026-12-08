@@ -2111,6 +2111,7 @@ func hookLifecycleContent(meta llmEventMeta, direction string) string {
 }
 
 func (a *APIServer) recordHookLifecycleMetric(ctx context.Context, meta llmEventMeta) {
+	a.recordHookRuntimeLifecycle(ctx, meta)
 	if a == nil || strings.TrimSpace(meta.AgentID) == "" {
 		return
 	}

@@ -33,9 +33,11 @@ import (
 // dnsStreamFrame is one frame on an OpDNS subscription: the mechanism
 // header, then observed answers.
 type dnsStreamFrame struct {
-	Mechanism string `json:"mechanism,omitempty"`
-	Address   string `json:"address,omitempty"`
-	Hostname  string `json:"hostname,omitempty"`
+	Mechanism      string    `json:"mechanism,omitempty"`
+	Address        string    `json:"address,omitempty"`
+	Hostname       string    `json:"hostname,omitempty"`
+	ObservedAt     time.Time `json:"observed_at,omitzero"`
+	AmbiguousUntil time.Time `json:"ambiguous_until,omitzero"`
 }
 
 // serveDNS streams observed DNS answers.
@@ -46,12 +48,16 @@ type dnsStreamFrame struct {
 // without brokering it a sandboxed gateway could never report full
 // coverage no matter how much else the helper supplied.
 //
-// Only the address-to-hostname pair crosses. The helper is observing every
+// Only the address-to-hostname pair and opt-in freshness and ambiguity
+// metadata cross. The helper is observing every
 // DNS answer on the host, and the client has no business seeing queries it
 // did not need -- so the projection is exactly what peer naming consumes.
 func (s *Server) serveDNS(ctx context.Context, conn net.Conn, request Request) {
 	capturer := dnscapture.New()
 	cache := dnscapture.NewCache()
+	if request.Op == OpDNSWithEvidence {
+		cache = dnscapture.NewEvidenceCache()
+	}
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -87,18 +93,38 @@ func (s *Server) serveDNS(ctx context.Context, conn net.Conn, request Request) {
 	ticker := time.NewTicker(dnsStreamInterval)
 	defer ticker.Stop()
 	sent := make(map[string]string, 256)
+	var sentEvidence map[string]dnsStreamFrame
+	if cache.TracksEvidence() {
+		sentEvidence = make(map[string]dnsStreamFrame, 256)
+	}
 	for {
 		select {
 		case <-streamCtx.Done():
 			return
 		case <-ticker.C:
-			for address, hostname := range cache.Entries() {
-				if previous, ok := sent[address]; ok && previous == hostname {
+			var evidence map[string]dnscapture.Evidence
+			var entries map[string]string
+			if sentEvidence != nil {
+				evidence = cache.EvidenceEntries()
+				entries = make(map[string]string, len(evidence))
+				for address, answer := range evidence {
+					entries[address] = answer.Hostname
+				}
+			} else {
+				entries = cache.Entries()
+			}
+			for address, hostname := range entries {
+				frame := dnsStreamFrame{Address: address, Hostname: hostname}
+				if sentEvidence != nil {
+					answer := evidence[address]
+					frame.ObservedAt, frame.AmbiguousUntil = answer.ObservedAt, answer.AmbiguousUntil
+					if sentEvidence[address] == frame {
+						continue
+					}
+				} else if sent[address] == hostname {
 					continue
 				}
-				body, err := json.Marshal(dnsStreamFrame{
-					Address: address, Hostname: hostname,
-				})
+				body, err := json.Marshal(frame)
 				if err != nil {
 					continue
 				}
@@ -107,7 +133,14 @@ func (s *Server) serveDNS(ctx context.Context, conn net.Conn, request Request) {
 				}, responseDeadline); err != nil {
 					return
 				}
-				sent[address] = hostname
+				if sentEvidence != nil {
+					sentEvidence[address] = frame
+					if len(sentEvidence) > dnsStreamMemory {
+						sentEvidence = map[string]dnsStreamFrame{address: frame}
+					}
+				} else {
+					sent[address] = hostname
+				}
 				if len(sent) > dnsStreamMemory {
 					// Bounded: the helper must not grow a map for every
 					// address the host ever resolved.

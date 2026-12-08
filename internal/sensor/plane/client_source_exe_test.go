@@ -38,7 +38,7 @@ func TestClientSourcesPreserveExecutablePath(t *testing.T) {
 			if err := json.Unmarshal(raw, &message); err != nil {
 				t.Fatal(err)
 			}
-			event, ok := translateES(message, nil, nil)
+			event, ok := translateES(message, nil, nil, nil)
 			if !ok || event.Exe != tc.path {
 				t.Fatalf("decoded image = %q, decoded = %t", event.Exe, ok)
 			}
@@ -58,7 +58,7 @@ func TestClientSourcesPreserveExecutablePath(t *testing.T) {
 		if err := json.Unmarshal([]byte(`{"event_type":9,"process":{"audit_token":{"pid":42},"ppid":1},"event":{"exec":{"target":{"audit_token":{"pid":42},"executable":{"path":"/Users/dev/.local/bin/claude","path_truncated":true,"stat":{"st_dev":7,"st_ino":42}}}}}}`), &message); err != nil {
 			t.Fatal(err)
 		}
-		event, ok := translateES(message, nil, nil)
+		event, ok := translateES(message, nil, nil, nil)
 		if !ok || event.Exe != "" {
 			t.Fatalf("truncated image path = %q, decoded = %t", event.Exe, ok)
 		}

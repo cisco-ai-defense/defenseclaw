@@ -782,12 +782,18 @@ type AIRuntimeConfig struct {
 	// Defaults to the medium band.
 	MinRiskToReport int `mapstructure:"min_risk_to_report" yaml:"min_risk_to_report,omitempty"`
 
-	// Planes selects which of "a", "b", "c" run. Empty means A and B, which
-	// need no privilege beyond what the gateway already has.
+	// Planes selects which of "a", "b", "c", "d" run. Plane D requires
+	// explicit selection. Empty means A and B, plus C if EnableHostPlane.
 	Planes []string `mapstructure:"planes" yaml:"planes,omitempty"`
 
 	// EnableHostPlane is the explicit opt-in for Plane C.
 	EnableHostPlane bool `mapstructure:"enable_host_plane" yaml:"enable_host_plane"`
+
+	// EnableFileDropDetection opts into file-drop correlation on Plane C.
+	EnableFileDropDetection bool `mapstructure:"enable_file_drop_detection" yaml:"enable_file_drop_detection,omitempty"`
+
+	// FileDropRoots adds private temporary directories to the Unix file-drop scope.
+	FileDropRoots []string `mapstructure:"file_drop_roots" yaml:"file_drop_roots,omitempty"`
 
 	// DNSCapture enables passive DNS observation so an egress peer is named
 	// from the answer the process actually received rather than inferred.
@@ -846,9 +852,8 @@ func (c AIRuntimeConfig) CorrelationEnabled() bool {
 
 // EffectivePlanes resolves which planes run.
 //
-// An empty selection means A and B. Plane C is never implied: it reads kernel
-// process, file, and identity events and must be asked for explicitly, both
-// here and through EnableHostPlane.
+// An empty selection means A and B, plus C with EnableHostPlane. Plane D
+// must appear in the selection.
 func (c AIRuntimeConfig) EffectivePlanes() []string {
 	if len(c.Planes) == 0 {
 		if c.EnableHostPlane {
@@ -856,8 +861,8 @@ func (c AIRuntimeConfig) EffectivePlanes() []string {
 		}
 		return []string{"a", "b"}
 	}
-	selected := make([]string, 0, 3)
-	for _, plane := range []string{"a", "b", "c"} {
+	selected := make([]string, 0, 4)
+	for _, plane := range []string{"a", "b", "c", "d"} {
 		for _, candidate := range c.Planes {
 			if strings.EqualFold(strings.TrimSpace(candidate), plane) {
 				if plane == "c" && !c.EnableHostPlane {
@@ -873,6 +878,11 @@ func (c AIRuntimeConfig) EffectivePlanes() []string {
 		}
 	}
 	return selected
+}
+
+// EffectiveFileDropDetection reports whether the opt-in can use Plane C.
+func (c AIRuntimeConfig) EffectiveFileDropDetection() bool {
+	return c.Enabled && c.EnableFileDropDetection && slices.Contains(c.EffectivePlanes(), "c")
 }
 
 // HostPlaneRequestedWithoutOptIn reports the one configuration where plane c

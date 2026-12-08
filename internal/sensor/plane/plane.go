@@ -49,6 +49,25 @@ import (
 // Kind is the category of a kernel observation.
 type Kind string
 
+// FileAccess distinguishes a source-confirmed data mode from the broader
+// read/write kinds used by tactic classification.
+type FileAccess string
+
+const (
+	FileAccessRead  FileAccess = "read"
+	FileAccessWrite FileAccess = "write"
+)
+
+// FileAccessEvidence describes how a source established a data direction.
+// The zero value describes an Endpoint Security open with a file identity.
+type FileAccessEvidence string
+
+const (
+	FileAccessEvidenceKernelIO  FileAccessEvidence = "kernel_io"
+	FileAccessEvidenceAuditPath FileAccessEvidence = "audit_path"
+	FileAccessEvidenceESWrite   FileAccessEvidence = "es_write"
+)
+
 const (
 	// KindExec is a process replacing its image. This is the authoritative
 	// lineage source: it carries the parent at the moment of exec, which a
@@ -61,6 +80,9 @@ const (
 	KindFileRead Kind = "file_read"
 	// KindFileWrite is a process creating, writing, renaming, or unlinking one.
 	KindFileWrite Kind = "file_write"
+	// KindFileAccess is supplemental evidence for file-drop correlation.
+	// It does not enter the general tactic classifier.
+	KindFileAccess Kind = "file_access"
 	// KindIdentity is an account or credential principal being created or
 	// modified.
 	KindIdentity Kind = "identity"
@@ -171,6 +193,15 @@ type Event struct {
 	Cmdline string
 	// Path is the file an event concerns, for file kinds.
 	Path string
+	// FileAccess is a qualified read or write. FileDevice and FileInode
+	// identify the regular file when the source can provide native identity.
+	FileAccess         FileAccess
+	FileAccessEvidence FileAccessEvidence
+	FileDevice         int64
+	FileInode          uint64
+	// NativeStartTicks is Linux procfs field 22, read while the fanotify
+	// actor's pidfd still identifies the live process.
+	NativeStartTicks uint64
 	// Detail carries backend-specific context an operator would want in the
 	// finding -- the account name for an identity event, the privilege for a
 	// privilege event.
@@ -284,6 +315,10 @@ type Coverage struct {
 	MissingKinds []Kind
 	// Limitations are operator-facing reasons, one per missing capability.
 	Limitations []string
+	// FileDropAccess reports qualified read/write evidence within the watched
+	// scope. FileDropPathOnly means it cannot identify the underlying file.
+	FileDropAccess   bool
+	FileDropPathOnly bool
 	// Backend describes the process backend of the managed Linux sensor
 	// helper: Tetragon, or the native one with the reason Tetragon is not in
 	// use. nil everywhere else.
@@ -301,6 +336,21 @@ type Coverage struct {
 	// (WithRetiredLosses), so they outlive a helper reconnect
 	// (cowork-1-0-8 GAP-0080).
 	KernelOverflows int64
+}
+
+// FileDropSource can report scoped access evidence for file-drop detection.
+// A caller opts in before Start.
+type FileDropSource interface {
+	Source
+	EnableFileDropAccess()
+}
+
+// SetFileDropRoots applies extra roots to a supporting Unix source. For
+// brokered acquisition, the helper calls this with its trusted configuration.
+func SetFileDropRoots(source Source, roots []string) {
+	if scoped, ok := source.(interface{ SetFileDropRoots([]string) }); ok {
+		scoped.SetFileDropRoots(roots)
+	}
 }
 
 // Backend kinds.

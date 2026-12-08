@@ -114,8 +114,8 @@ func TestPollProducesASnapshotOnTheRealHost(t *testing.T) {
 	if snapshot.ProcessesObserved == 0 {
 		t.Fatal("snapshot observed no processes")
 	}
-	if len(snapshot.Planes) != len(platform.Planes) {
-		t.Fatalf("snapshot reported %d planes, want %d", len(snapshot.Planes), len(platform.Planes))
+	if len(snapshot.Planes) != 3 {
+		t.Fatalf("default snapshot reported %d planes, want A, B, and C", len(snapshot.Planes))
 	}
 	t.Logf("processes=%d skipped=%d connections=%d unattributed=%d findings=%d",
 		snapshot.ProcessesObserved, snapshot.ProcessesSkipped,
@@ -127,6 +127,7 @@ func TestPollProducesASnapshotOnTheRealHost(t *testing.T) {
 // worked, silence and success would be indistinguishable.
 func TestPlaneHealthIsReportedEvenWhenAPlaneIsNotRunning(t *testing.T) {
 	service := newTestService(t, config.AIRuntimeConfig{Enabled: true}, nil)
+	service.options.Acquirer = runtimeVisibilityAcquirer{Acquirer: acquire.NewLocal(), now: time.Now()}
 	snapshot := service.Poll(context.Background())
 
 	seen := map[platform.Plane]bool{}
@@ -139,10 +140,13 @@ func TestPlaneHealthIsReportedEvenWhenAPlaneIsNotRunning(t *testing.T) {
 			t.Errorf("plane %s is available but not running, with no reason", health.Plane)
 		}
 	}
-	for _, plane := range platform.Planes {
+	for _, plane := range []platform.Plane{platform.PlaneA, platform.PlaneB, platform.PlaneC} {
 		if !seen[plane] {
 			t.Errorf("plane %s is missing from the health report", plane)
 		}
+	}
+	if seen[platform.PlaneD] {
+		t.Error("unselected Plane D should not appear in the health report")
 	}
 	// Plane C is selected only through the host-plane opt-in, which this
 	// config does not set. It must remain visible with a reason, but an

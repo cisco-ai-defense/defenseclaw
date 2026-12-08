@@ -96,3 +96,10 @@ type Acquirer interface {
 	// Close releases whatever the acquirer holds.
 	Close() error
 }
+
+// FileDropProcessSource is an optional process-table projection for file
+// access correlation. It uses the same acquisition and adds verified owner
+// IDs only when they can be bound to the rows' native birth times.
+type FileDropProcessSource interface {
+	ProcessesWithOwnership(context.Context) ([]procprobe.Process, int, error)
+}

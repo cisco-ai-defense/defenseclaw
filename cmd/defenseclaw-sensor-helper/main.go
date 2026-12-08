@@ -112,6 +112,10 @@ func run() error {
 			"path to listen on (default: the deployment's standard location)")
 		homeDirs = flag.String("home-dirs", "",
 			"comma-separated user homes whose credential paths Plane C watches")
+		fileDropRoots = flag.String("file-drop-roots", "",
+			"comma-separated private temporary directories for a standalone helper outside the installed layout")
+		fileDropAccess = flag.Bool("enable-file-drop-access", false,
+			"allow scoped file-access capture from an explicitly configured Windows helper")
 		allowUIDs = flag.String("allow-uid", "",
 			"comma-separated peer uids permitted to connect (default: this process's own)")
 		socketGID = flag.Int("socket-gid", -1,
@@ -154,7 +158,7 @@ func run() error {
 	logger.Info("sensor helper starting", "version", version, "commit", commit)
 
 	err := runHelper(logger, *socketPath, *homeDirs, *allowUIDs, *socketGID, *dataDir, *managedEnterprise,
-		*serviceAccount, *homesFromManifest)
+		*serviceAccount, *homesFromManifest, *fileDropRoots, *fileDropAccess)
 	if err != nil {
 		// Under the Service Control Manager this line is the only record of
 		// why the helper, and therefore the gateway that depends on it,
@@ -177,7 +181,8 @@ func runHelper(
 	socketGID int,
 	dataDir string,
 	managedEnterprise bool,
-	serviceAccount, homesFromManifest string,
+	serviceAccount, homesFromManifest, fileDropRoots string,
+	fileDropAccess bool,
 ) error {
 	path := socketPath
 	if path == "" {
@@ -201,6 +206,17 @@ func runHelper(
 		}
 	}
 	homes := splitList(homeDirs)
+	dropRoots := splitList(fileDropRoots)
+	if runtime.GOOS == "windows" && len(dropRoots) != 0 {
+		return errors.New("--file-drop-roots is only supported on Unix")
+	}
+	if fileDropAccess && runtime.GOOS != "windows" {
+		return errors.New("--enable-file-drop-access is only supported on Windows")
+	}
+	if fileDropAccess && len(homes) == 0 {
+		return errors.New("--enable-file-drop-access requires --home-dirs")
+	}
+	dropEnabled := len(dropRoots) != 0 || fileDropAccess
 	manifestDigest := ""
 	if homesFromManifest != "" {
 		fromManifest, digest, err := manifestHomes(homesFromManifest)
@@ -208,6 +224,17 @@ func runHelper(
 			return err
 		}
 		homes, manifestDigest = append(homes, fromManifest...), digest
+		configured, installed, enabled, err := managedFileDropRoots(homesFromManifest)
+		if err != nil {
+			_, manifestErr := os.Lstat(homesFromManifest)
+			if !errors.Is(err, errSensorConfigParse) || !errors.Is(manifestErr, os.ErrNotExist) {
+				return err
+			}
+			logger.Warn("optional file-drop scope unavailable while manifest is absent", "error", err)
+			dropRoots, dropEnabled = nil, false
+		} else if installed {
+			dropRoots, dropEnabled = configured, enabled
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -238,7 +265,7 @@ func runHelper(
 		discovery = discoveryReader(homes, logger)
 	}
 	return runUnderServiceManager(ctx, func(ctx context.Context) error {
-		return serve(ctx, path, uids, socketGID, homes, tetragonConfig, discovery, logger)
+		return serve(ctx, path, uids, socketGID, homes, dropRoots, dropEnabled, tetragonConfig, discovery, logger)
 	})
 }
 
@@ -267,7 +294,8 @@ func serve(
 	path string,
 	uids []int,
 	socketGID int,
-	homeDirs []string,
+	homeDirs, fileDropRoots []string,
+	dropEnabled bool,
 	tetragonConfig *acquire.TetragonConfig,
 	discovery func(context.Context) (any, error),
 	logger *slog.Logger,
@@ -295,11 +323,13 @@ func serve(
 	}
 
 	server := acquire.NewServer(acquire.ServerConfig{
-		HomeDirs:    homeDirs,
-		AllowedUIDs: uids,
-		Logger:      logger,
-		Tetragon:    tetragonConfig,
-		Discovery:   discovery,
+		HomeDirs:        homeDirs,
+		FileDropRoots:   fileDropRoots,
+		FileDropEnabled: dropEnabled,
+		AllowedUIDs:     uids,
+		Logger:          logger,
+		Tetragon:        tetragonConfig,
+		Discovery:       discovery,
 	})
 
 	logger.Info("sensor helper listening",

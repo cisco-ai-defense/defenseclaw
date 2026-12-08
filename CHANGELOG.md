@@ -10,6 +10,11 @@ for current behavior.
 
 ## [Unreleased] — 1.0.12
 
+### Added
+
+- **AI Discovery can identify agent runtimes and show lifecycle activity with Plane D (Preview).** Turn it on with `defenseclaw agent discovery runtime enable --enable-runtime-visibility`.
+- **AI Discovery can detect a file handoff between agent sessions (Preview).** Enable Plane C and `ai_discovery.runtime.enable_file_drop_detection`. The reader’s finding omits the matched path and file contents.
+
 ### Changed
 - **Detection Engine v2 (single-parse AST hook engine).** Replaced fragmented multi-pass regex and lexer scans on the hook hot path with typed POSIX/Bash (`internal/shellparse`) and PowerShell (`internal/psparse`) AST parsers, a single canonical AST wrapper unwrapper replacing four legacy regex twins, a sound `UncertainEffect` lattice (`ACTION-UNCERTAIN-EFFECT` / `ACTION-PARSE-FAILURE`) retiring legacy partial-binding and duplicate `hookpaths` walkers into `internal/actionfacts`, and per-call `CallScope` caching retiring the hand-rolled Git Bash lexer. Across five quiet benchmark runs on Intel Xeon Platinum 8488C (`61f6607214` → `2779d912f1`), hook evaluation is **1.57× faster** with **58.9% less memory** and **47.0% fewer allocations** on mixed commands (`1.68×` faster / `−62.6%` memory on PowerShell and `cmd`; `1.62×` faster on attacks; `58.85 µs` median `UncertainEffect` evaluation vs the 5 ms hook budget), with **zero attack regressions** and **zero errors** across `2,170,527` deterministic evaluations (`DET111` 1,660,860 cells, `S7` 14 corpora × 3 packs, `COVER112` 19,298 cells, `OLD112` 2,375 cells, `dcbench` 18 suites, and `TestSecuritySuiteToolCall` `F1=1.000`, `FPR=0.000`).
 - **macOS Docker Desktop OpenShell sandboxes use baked run-config images and copy mode (`GAP-4329`).** Docker Desktop on macOS mounts host bind mounts through its `fakeowner` stacked filesystem over `virtiofs`, where Linux Landlock ABI 8 returns `EACCES` on `open()` and `opendir()` even with `PathBeneath` rules. On macOS, the OpenShell Docker driver now bakes run configuration into the container image (`overlayfs`) and runs workspaces in copy mode with zero host bind mounts (`sandbox setup` skips the host bind-mount prompt on macOS Docker Desktop). Linux Docker driver behavior is unchanged.

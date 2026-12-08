@@ -5206,6 +5206,8 @@ class AIRuntimeConfig:
     min_risk_to_report: int = 0
     planes: list[str] = field(default_factory=list)
     enable_host_plane: bool = False
+    enable_file_drop_detection: bool = False
+    file_drop_roots: list[str] = field(default_factory=list)
     dns_capture: bool = False
     chain_window_min: int = 0
     sanctioned_endpoints: list[str] = field(default_factory=list)
@@ -5220,12 +5222,25 @@ FULL_RUNTIME_PLANES: tuple[str, ...] = ("a", "b", "c")
 USER_RUNTIME_PLANES: tuple[str, ...] = ("a", "b")
 
 
+def runtime_planes_for_enable(
+    runtime: AIRuntimeConfig, *, host_plane: bool, runtime_visibility: bool | None = None
+) -> list[str]:
+    planes = list(FULL_RUNTIME_PLANES if host_plane else USER_RUNTIME_PLANES)
+    if runtime_visibility is None:
+        runtime_visibility = any(
+            str(plane).strip().lower() == "d" for plane in (runtime.planes or [])
+        )
+    if runtime_visibility:
+        planes.append("d")
+    return planes
+
+
 def enable_user_runtime_planes(runtime: AIRuntimeConfig) -> list[tuple[str, object, object]]:
     """Turn on the unprivileged runtime planes without opting into Plane C."""
 
     desired: tuple[tuple[str, object], ...] = (
         ("enabled", True),
-        ("planes", list(USER_RUNTIME_PLANES)),
+        ("planes", runtime_planes_for_enable(runtime, host_plane=False)),
         ("enable_host_plane", False),
     )
     changes: list[tuple[str, object, object]] = []
@@ -5233,7 +5248,7 @@ def enable_user_runtime_planes(runtime: AIRuntimeConfig) -> list[tuple[str, obje
         current = getattr(runtime, field_name)
         if field_name == "planes":
             current_planes = [str(item).strip().lower() for item in (current or [])]
-            if current_planes == list(USER_RUNTIME_PLANES):
+            if current_planes == value:
                 continue
         elif current == value:
             continue
@@ -5243,7 +5258,7 @@ def enable_user_runtime_planes(runtime: AIRuntimeConfig) -> list[tuple[str, obje
 
 
 def enable_all_runtime_planes(runtime: AIRuntimeConfig) -> list[tuple[str, object, object]]:
-    """Turn on every runtime plane, including the host plane.
+    """Turn on the standard runtime planes, including the host plane.
 
     Plane C only runs when both ``planes`` lists ``c`` and
     ``enable_host_plane`` is true. Returns the fields that actually
@@ -5252,7 +5267,7 @@ def enable_all_runtime_planes(runtime: AIRuntimeConfig) -> list[tuple[str, objec
 
     desired: tuple[tuple[str, object], ...] = (
         ("enabled", True),
-        ("planes", list(FULL_RUNTIME_PLANES)),
+        ("planes", runtime_planes_for_enable(runtime, host_plane=True)),
         ("enable_host_plane", True),
     )
     changes: list[tuple[str, object, object]] = []
@@ -5260,7 +5275,7 @@ def enable_all_runtime_planes(runtime: AIRuntimeConfig) -> list[tuple[str, objec
         current = getattr(runtime, field_name)
         if field_name == "planes":
             current_planes = [str(item).strip().lower() for item in (current or [])]
-            if current_planes == list(FULL_RUNTIME_PLANES):
+            if current_planes == value:
                 continue
         elif current == value:
             continue
@@ -7465,10 +7480,12 @@ def _prune_ai_runtime_fields(ai_discovery: Any) -> None:
     runtime = ai_discovery.get("runtime")
     if not isinstance(runtime, dict):
         return
-    for field_name in ("poll_interval_s", "min_risk_to_report", "chain_window_min"):
+    for field_name in (
+        "poll_interval_s", "min_risk_to_report", "chain_window_min", "enable_file_drop_detection"
+    ):
         if not runtime.get(field_name):
             runtime.pop(field_name, None)
-    for field_name in ("planes", "sanctioned_endpoints"):
+    for field_name in ("planes", "sanctioned_endpoints", "file_drop_roots"):
         if not runtime.get(field_name):
             runtime.pop(field_name, None)
     if runtime.get("correlate") is None:
@@ -10336,6 +10353,8 @@ def _merge_ai_runtime(raw: dict[str, Any] | None) -> AIRuntimeConfig:
         min_risk_to_report=int(raw.get("min_risk_to_report", 0) or 0),
         planes=[str(v) for v in (raw.get("planes", []) or [])],
         enable_host_plane=bool(raw.get("enable_host_plane", False)),
+        enable_file_drop_detection=_coerce_bool(raw.get("enable_file_drop_detection", False)),
+        file_drop_roots=[str(v) for v in (raw.get("file_drop_roots", []) or [])],
         dns_capture=bool(raw.get("dns_capture", False)),
         chain_window_min=int(raw.get("chain_window_min", 0) or 0),
         sanctioned_endpoints=[str(v) for v in (raw.get("sanctioned_endpoints", []) or [])],

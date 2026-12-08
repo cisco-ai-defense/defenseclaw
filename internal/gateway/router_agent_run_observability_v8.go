@@ -114,7 +114,8 @@ func (r *EventRouter) emitAgentRunObservationV8(
 		return agentRunObservationRejected
 	}
 	emitter := r.observabilityV8RuntimeEmitter()
-	if emitter == nil {
+	lifecycleService := r.aiRuntimeLifecycleService()
+	if emitter == nil && lifecycleService == nil {
 		return agentRunObservationFailed
 	}
 	now := time.Now()
@@ -136,6 +137,17 @@ func (r *EventRouter) emitAgentRunObservationV8(
 	if _, duplicate := r.agentRunObservationCache[observation.key]; duplicate {
 		r.agentRunObservationMu.Unlock()
 		return agentRunObservationDuplicate
+	}
+	if lifecycleService != nil {
+		r.rememberAgentRunTopologyLocked(observation.topology, now)
+		// This is accepted source evidence regardless of whether a destination
+		// accepts the canonical log. The sensor also deduplicates the stable
+		// source occurrence if canonical emission has to retry.
+		defer lifecycleService.RecordRuntimeLifecycle(runtimeLifecycleForAgentRun(observation))
+	}
+	if emitter == nil {
+		r.agentRunObservationMu.Unlock()
+		return agentRunObservationFailed
 	}
 
 	metadata, err := router.NewClassifiedLogMetadata(
@@ -224,7 +236,9 @@ func (r *EventRouter) emitAgentRunObservationV8(
 		return emission
 	}
 	r.insertAgentRunObservationLocked(observation.key, now)
-	r.rememberAgentRunTopologyLocked(observation.topology, now)
+	if lifecycleService == nil {
+		r.rememberAgentRunTopologyLocked(observation.topology, now)
+	}
 	r.rememberAgentRunExecutionLocked(observation, now)
 	r.agentRunObservationMu.Unlock()
 	return emission

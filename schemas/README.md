@@ -118,6 +118,13 @@ A developer bucket change is a versioned contract change across both authorities
 Do not add a bucket by editing a generated catalog or destination profile. A
 destination selects canonical families; it does not own their classification.
 
+### Enum value changes
+
+A new value in the closed enum of a stable attribute is additive, but a
+consumer that switches on the enum sees a value it has not seen before. Bump
+`registry_version` in `telemetry/v8/registry.yaml` in the same change and
+regenerate. Removing or renaming a value is a breaking change.
+
 ### Redaction contract changes
 
 Field class and sensitivity are authored with each canonical registry field.

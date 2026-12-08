@@ -78,6 +78,8 @@ RELEASE_ISSUER = "https://token.actions.githubusercontent.com"
 # pass it to the installer as --local.
 LOCAL_DIR_ENV = "DEFENSECLAW_UPGRADE_LOCAL_DIR"
 _VERSION = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
+# Plane D and file-drop configuration were absent through 1.0.11.
+RUNTIME_DISCOVERY_EXTENSIONS_SINCE = (1, 0, 12)
 # Configuration keys added after 1.0.2, with the first release that has each.
 # The installer of an older release refuses a config.yaml that sets one
 # ("unknown field", GAP-0137), so a downgrade sets them aside first.
@@ -189,6 +191,8 @@ NEWER_CONFIG_KEYS = (
     # enterprise.kernel (1.0.12) is the new name of enterprise.tetragon; a
     # managed config, the only one that holds it, stays on config_version 9.
     ("enterprise.kernel", (1, 0, 12)),
+    ("ai_discovery.runtime.enable_file_drop_detection", RUNTIME_DISCOVERY_EXTENSIONS_SINCE),
+    ("ai_discovery.runtime.file_drop_roots", RUNTIME_DISCOVERY_EXTENSIONS_SINCE),
 )
 # More keys added after 1.0.9, in the same path language: a "*" segment is
 # one entry of a map of named entries (a connector, a profile). 1.0.9
@@ -223,11 +227,16 @@ NEWER_CONFIG_SUBTREES = (
 # - routing.enabled true with routing.classifier rules or systemone: the
 #   classifier is set aside (NEWER_CONFIG_KEYS), so the older release would
 #   start the vLLM Semantic Router, which needs Docker; routing is switched
-#   off for it and migrate switches it back on.
+#   off for it and migrate switches it back on;
+# - ai_discovery.runtime.planes with d: keep its other selected planes. A
+#   D-only selection turns runtime off so the older release cannot fall back
+#   to its defaults (A, B and potentially C).
 OLDER_DECISION_CONDITION_TYPES = ("keyword",)
 NEWER_DECISION_CONDITIONS_SINCE = (1, 0, 10)
 IN_PROCESS_CLASSIFIERS = ("rules", "systemone")
 IN_PROCESS_CLASSIFIERS_SINCE = (1, 0, 10)
+RUNTIME_PLANES_KEY = "ai_discovery.runtime.planes"
+RUNTIME_ENABLED_KEY = "ai_discovery.runtime.enabled"
 # Keys inside a list item an older release refuses where setting the key aside alone would
 # change what the item means, with the first release that has them: the whole item is set
 # aside (by its index) and migrate puts it back in its place.
@@ -1062,6 +1071,16 @@ def newer_config_values(raw: object, target: tuple[int, int, int]) -> dict[str, 
     return found
 
 
+def planes_without_d(planes: list) -> list:
+    """Keep the selection order and omit the plane older releases cannot run."""
+    return [plane for plane in planes if not is_plane_d(plane)]
+
+
+def is_plane_d(plane: object) -> bool:
+    """Use the gateway's case-insensitive, whitespace-trimmed plane selection."""
+    return isinstance(plane, str) and plane.strip().lower() == "d"
+
+
 def is_newer_config_key(key: str) -> bool:
     """Whether ``key`` (a concrete key a downgrade set aside) is one this release has."""
 
@@ -1144,8 +1163,9 @@ def _set_aside_newer_keys(version: str) -> None:
     from defenseclaw.sandbox_keys import checked_safe_load
 
     try:
-        with open(config, encoding="utf-8") as stream:
-            raw = checked_safe_load(stream, refusal_error=ShimError)
+        with open(config, "rb") as stream:
+            config_body = stream.read()
+        raw = checked_safe_load(config_body.decode("utf-8"), refusal_error=ShimError)
     except ShimError:
         raise
     except Exception:  # noqa: BLE001 - no config or one that does not parse: the installer's check names it
@@ -1196,13 +1216,20 @@ def _set_aside_newer_keys(version: str) -> None:
     decisions = _newer_decisions(raw, target)
     assignments = _newer_assignments(raw, target)
     switched = _switched_off(raw, target)
-    if not found and not decisions and not assignments and not switched:
+    planes = config_value(raw, RUNTIME_PLANES_KEY)
+    has_plane_d = target < RUNTIME_DISCOVERY_EXTENSIONS_SINCE and isinstance(planes, list) and any(
+        is_plane_d(plane) for plane in planes
+    )
+    older_planes = planes_without_d(planes) if has_plane_d else []
+    disable_runtime = has_plane_d and not older_planes and config_value(raw, RUNTIME_ENABLED_KEY) is True
+    if not found and not decisions and not assignments and not switched and not has_plane_d:
         return
     names = ", ".join(
         [*found]
         + [f"routing decision {d['value'].get('name')}" for d in decisions if isinstance(d["value"], dict)]
         + [f"the Substrate profile assignment of {a['profile']}" for a in assignments]
         + (["routing on with the classifier " + str(raw["routing"]["classifier"])] if switched else [])
+        + (["AI Discovery runtime Plane D"] if has_plane_d else [])
     )
     # In the order the validated writer accepts: a decision of a newer condition type needs
     # the classifier that is about to go.
@@ -1211,6 +1238,10 @@ def _set_aside_newer_keys(version: str) -> None:
         fixes.append("remove the guardrail.profile_assignments entries that match substrate")
     if switched:
         fixes.append("defenseclaw routing disable")
+    if has_plane_d:
+        fixes.append(f"remove d from {RUNTIME_PLANES_KEY}")
+    if disable_runtime:
+        fixes.append(f"defenseclaw config set {RUNTIME_ENABLED_KEY} false")
     if found:
         fixes.append(f"defenseclaw config unset {' '.join(found)}")
     stop = (
@@ -1239,6 +1270,12 @@ def _set_aside_newer_keys(version: str) -> None:
     kept_assignments = document.get("assignments")
     keys = dict(kept) if isinstance(kept, dict) else {}
     keys.update(found)
+    if has_plane_d:
+        # Older releases preserve keys they cannot restore, including this list.
+        keys[RUNTIME_PLANES_KEY] = planes
+        keys.pop(RUNTIME_ENABLED_KEY, None)
+        if disable_runtime:
+            keys[RUNTIME_ENABLED_KEY] = True
     record: dict[str, object] = {"version": 1, "for": version, "keys": keys}
     named = dict(kept_items) if isinstance(kept_items, dict) else {}
     named.update(items)
@@ -1269,6 +1306,10 @@ def _set_aside_newer_keys(version: str) -> None:
         path = "guardrail.profile_assignments"
         changes.append(Change(path, left) if left else Change(path, unset=True))
     changes += [Change(key, False) for key in switched]
+    if has_plane_d:
+        changes.append(Change(RUNTIME_PLANES_KEY, older_planes, unset=not older_planes))
+    if disable_runtime:
+        changes.append(Change(RUNTIME_ENABLED_KEY, False))
     try:
         _write_private_json(held, record)
     except OSError as exc:
@@ -1278,6 +1319,7 @@ def _set_aside_newer_keys(version: str) -> None:
             changes,
             ACTOR_MIGRATION,
             f"set aside for the downgrade to {version}",
+            expect_sha256=hashlib.sha256(config_body).hexdigest() if has_plane_d else None,
             path=config,
         )
     except Exception as exc:  # noqa: BLE001 - config.yaml is unchanged; so is the record
@@ -1295,6 +1337,8 @@ def _set_aside_newer_keys(version: str) -> None:
             f"    Routing is switched off for {version}: without the classifier above it would need Docker "
             "(the vLLM Semantic Router). Turn it on there with 'defenseclaw routing setup' if you want it."
         )
+    if disable_runtime:
+        print(f"    AI Discovery runtime is switched off for {version}: only Plane D was selected.")
     print(
         "    Installing a release that has it puts it back. If the installer stops, "
         "or after a rollback, put it back with: defenseclaw migrate"

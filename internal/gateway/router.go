@@ -33,6 +33,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
+	"github.com/defenseclaw/defenseclaw/internal/sensor"
 )
 
 // EventRouter dispatches gateway events to the appropriate handlers and logs
@@ -84,6 +85,10 @@ type EventRouter struct {
 	agentRunTopologies       map[string]agentRunTopologyState
 	agentRunExecutions       map[agentRunExecutionKey]agentRunExecutionState
 	agentRunObservationNow   func() time.Time
+
+	// Set with the other construction-time sidecar bindings. Each stream
+	// observation resolves the current runtime generation independently.
+	runtimeLifecycleSource func() *sensor.Service
 
 	activeSessionsMu sync.RWMutex
 	activeSessions   map[string]time.Time // sessionKey → last seen
@@ -1208,6 +1213,12 @@ func (r *EventRouter) handleToolCall(evt EventFrame) {
 	if observabilityV8Authoritative {
 		toolObservation = r.observeEventRouterToolCallV8(payload, toolStartedAt, false)
 	} else {
+		if r.aiRuntimeLifecycleService() != nil {
+			toolObservation = runtimeObservationForRouterTool(
+				payload.Tool, payload.ID, payload.SessionID, payload.RunID, nil, toolStartedAt,
+			)
+			r.recordAIRuntimeTool(context.Background(), toolObservation, false)
+		}
 		r.logStreamToolAction(payload.SessionID, string(audit.ActionGatewayToolCall), payload.Tool, payload.ID,
 			fmt.Sprintf("status=%s args_length=%d", payload.Status, len(payload.Args)))
 	}
@@ -1333,7 +1344,9 @@ func (r *EventRouter) handleToolCall(evt EventFrame) {
 				meta: toolObservation.meta, tool: payload.Tool, action: "allow",
 				severity: "NONE", observedAt: time.Now().UTC(),
 			})
-			r.rememberEventRouterToolCallV8(toolObservation)
+			if observabilityV8Authoritative {
+				r.rememberEventRouterToolCallV8(toolObservation)
+			}
 			return
 		}
 	}
@@ -1424,8 +1437,10 @@ func (r *EventRouter) handleToolCall(evt EventFrame) {
 		}
 	}
 
-	toolObservation.dangerous = dangerous
-	r.rememberEventRouterToolCallV8(toolObservation)
+	if observabilityV8Authoritative {
+		toolObservation.dangerous = dangerous
+		r.rememberEventRouterToolCallV8(toolObservation)
+	}
 }
 
 // toolDestinationApp formats the destination_app field for tool spans
@@ -1466,6 +1481,12 @@ func (r *EventRouter) handleToolResult(evt EventFrame) {
 		observation := r.completeEventRouterToolCallV8(payload, time.Now().UTC())
 		r.emitEventRouterToolTerminalV8(observation)
 	} else {
+		if r.aiRuntimeLifecycleService() != nil {
+			observation := runtimeObservationForRouterTool(
+				payload.Tool, payload.ID, payload.SessionID, payload.RunID, payload.ExitCode, time.Now().UTC(),
+			)
+			r.recordAIRuntimeTool(context.Background(), observation, true)
+		}
 		r.logStreamToolAction(payload.SessionID, string(audit.ActionGatewayToolResult), payload.Tool, payload.ID,
 			fmt.Sprintf("exit_code=%d output_len=%d", exitCode, len(payload.Output)))
 	}
