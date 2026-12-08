@@ -115,7 +115,7 @@ On a managed computer the administrator sets this agent up in the managed config
 | macOS | `/Library/Application Support/Cursor/hooks.json` (**Preview**) |
 | Windows | `%ProgramData%\Cursor\hooks.json`, with the `defenseclaw-hook.ps1` adapter beside it |
 
-On a managed standalone host, each entry runs the administrator's hook binary with `hook --connector cursor --enterprise-managed` and sets `failClosed: true`, so a hook process that never answers blocks the call. Under Secure Client hooks never fail closed, so the flag is off: Cursor runs the call when the hook process never answers. The administrator's resolved fail mode decides what the running hook does on a gateway outage on a managed standalone host; managed `open` covers eligible gateway outages only, and a foreign-hook guard can still block the call.
+On a managed standalone host, each entry runs the administrator's hook binary with `hook --connector cursor --enterprise-managed` and sets `failClosed: true`, so a hook process that never answers blocks the call. The administrator's resolved fail mode decides what the running hook does on a gateway outage; managed `open` covers eligible gateway outages only, and a foreign-hook guard can still block the call.
 
 - Cursor still runs Team, Project and User hooks, and a deny from any of them wins, so they cannot allow what DefenseClaw denies. A foreign `preToolUse` hook can still rewrite tool input.
 - Cursor applies the Enterprise file only on plans that support enterprise hooks. Confirm in a real session that DefenseClaw records its events.
