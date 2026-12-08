@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 	"text/template"
-
 )
 
 func TestClassifyTargetFailsClosedForWindowsValues(t *testing.T) {

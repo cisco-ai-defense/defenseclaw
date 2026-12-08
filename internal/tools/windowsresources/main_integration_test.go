@@ -16,7 +16,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-
 )
 
 func TestResourceToolCrossArchitectureContract(t *testing.T) {
