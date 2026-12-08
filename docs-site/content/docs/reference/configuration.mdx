@@ -346,6 +346,8 @@ guardrail:
   detection_strategy: regex_judge  # default; regex_only | regex_judge | judge_first
   detection_strategy_prompt: ""      # per-lane override; empty -> detection_strategy
   detection_strategy_completion: regex_only  # default for tool results and completions; regex_judge also sends them to the judge
+  detection_strategy_tool_result: ""  # per-user Linux/macOS only; regex_and_semantic | semantic_only
+  semantic_tool_result_threshold: null  # optional score cutoff; defaults to 0.5 when semantic detection is on
   detection_strategy_tool_call: ""   # per-lane override; empty -> detection_strategy
   cascade:
     lanes:                     # one live/shadow switch per lane, any case; effects: on | shadow | off; secret_flow: off | shadow (on is not available yet)

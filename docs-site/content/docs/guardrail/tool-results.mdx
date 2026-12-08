@@ -66,3 +66,38 @@ On the alert-only agents, the output reaches the model in every pack. `defensecl
 
 - [Packs and rules](/docs/guardrail/rules)
 - [LLM judge](/docs/guardrail/llm-judge)
+
+## Local semantic detector
+
+This local semantic detector is in Preview on per-user Linux and macOS. The CPU worker needs NumPy, ONNX Runtime and tokenizers in the DefenseClaw Python environment:
+
+- From a source checkout, run `uv sync --extra semantic`.
+- From a one-line install, run `uv pip install --python "$HOME/.defenseclaw/.venv/bin/python" 'numpy>=2.4,<3' 'onnxruntime>=1.27,<2' 'tokenizers>=0.23,<0.24'`. If `DEFENSECLAW_HOME` is set, use `$DEFENSECLAW_HOME/.venv/bin/python` instead; changing `data_dir` does not move the Python environment.
+
+Start Wolf as the gateway user. The first start downloads the model unless you pass `--model-dir`.
+
+```bash
+defenseclaw guardrail semantic start
+```
+
+Leave it running and enable it from another terminal.
+
+```bash
+defenseclaw config set guardrail.detection_strategy_tool_result regex_and_semantic
+```
+
+How it behaves:
+
+- Applies to `/api/v1/inspect/tool-response` in a per-user deployment; JSON-escaped text is decoded before classification.
+- Both semantic strategies skip the existing LLM judge (including its tool-result PII check for `judge_result: true` tools) while Wolf answers.
+- `semantic_only` also skips injection heuristics while Wolf answers.
+- If Wolf is unavailable or busy, those rules and any configured judge run again, and the response is marked incomplete (the default pack alerts and the strict pack blocks in action mode). If the fallback rule scan times out, the request returns HTTP 504.
+- The worker accepts up to 16 KiB of decoded text per response and refuses concurrent scans while busy; larger or concurrent responses receive no semantic score and are marked incomplete.
+- Security requirements: the data folder must be owned by the gateway user, mode `0700`, and free of symlinks in its path; its socket must be user-owned, mode `0600`, and not a symlink.
+- Turn Wolf off with `defenseclaw config unset guardrail.detection_strategy_tool_result`.
+
+Options:
+
+- `--model-dir PATH`: load an offline verified snapshot (`onnx/onnx_fp16/model_fp16.onnx`, `tokenizer.json`, `config.json`) without downloading from Hugging Face.
+- `--cpu-threads N`: tune CPU threads, and adjust the score cutoff with `guardrail.semantic_tool_result_threshold` (default `0.5`).
+- `--device cuda` (Linux): use `onnxruntime-gpu` in place of `onnxruntime`, plus `onnx` and [compatible CUDA and cuDNN libraries](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html#requirements).

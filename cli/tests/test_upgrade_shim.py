@@ -2975,6 +2975,18 @@ def test_every_key_new_since_1_0_10_is_guarded_on_a_downgrade_to_1_0_10() -> Non
     assert missing == [], f"register these as newer than 1.0.10 in upgrade_shim: {missing}"
 
 
+@pytest.mark.parametrize("target", [(1, 0, 10), (1, 0, 11), (1, 0, 12)])
+@pytest.mark.parametrize("threshold", [None, 0])
+def test_downgrade_sets_aside_explicit_tool_result_settings(threshold: float | None, target: tuple[int, int, int]) -> None:
+    config = {"guardrail": {"detection_strategy_tool_result": "", "semantic_tool_result_threshold": threshold}}
+    assert upgrade_shim.newer_config_values(config, target) == {
+        "guardrail.detection_strategy_tool_result": "",
+        "guardrail.semantic_tool_result_threshold": threshold,
+    }
+    assert upgrade_shim.newer_config_values({"guardrail": {}}, target) == {}
+    assert upgrade_shim.newer_config_values(config, (1, 0, 13)) == {}
+
+
 def test_the_managed_floor_check_lists_the_keys_the_shim_guards() -> None:
     # GAP-2035: a managed package downgrade cannot set keys aside (the config
     # is the administrator's); floor-check refuses it before any file is
