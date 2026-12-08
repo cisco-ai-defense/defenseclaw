@@ -9,7 +9,7 @@ API definitions vendored for the Linux sensor helper:
   - github.com/google/cel-go v0.30.0
   - github.com/antlr4-go/antlr/v4 v4.13.1
   - golang.org/x/exp v0.0.0-20250305212735-054e65f0b394
-  - github.com/ai-openshell/sdk-go v0.1.9
+  - github.com/ai-openshell/sdk-go v0.1.11
     (the OpenShell Go SDK, versioned with OpenShell releases)
   - github.com/cilium/tetragon/api v1.7.1 (the .proto files under
     third_party/tetragon, vendored unmodified, and the Go stubs generated
@@ -68,8 +68,8 @@ License-text provenance:
     96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc
 
   Module: github.com/ai-openshell/sdk-go
-  Version: v0.1.9
-  Upstream file: https://github.com/ai-openshell/sdk-go/blob/v0.1.9/LICENSE
+  Version: v0.1.11
+  Upstream file: https://github.com/ai-openshell/sdk-go/blob/v0.1.11/LICENSE
   Upstream LICENSE SHA-256:
     d07c0367e2861e7fe70fa1b679f879f4fa2f9138ade4457d44ecf8b2e135bb45
 
@@ -457,7 +457,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
 ==============================================================================
-github.com/ai-openshell/sdk-go v0.1.9 (LICENSE)
+github.com/ai-openshell/sdk-go v0.1.11 (LICENSE)
 ==============================================================================
 
 Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.

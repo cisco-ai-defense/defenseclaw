@@ -34,7 +34,7 @@ from typing import Any
 # The scanner versions this release pins (pyproject.toml; checked by
 # cli/tests/test_dependency_contract.py and reported by doctor).
 SKILL_SCANNER_DIST = "cisco-ai-skill-scanner"
-SKILL_SCANNER_VERSION = "2.3.2"
+SKILL_SCANNER_VERSION = "2.3.3"
 MCP_SCANNER_DIST = "cisco-ai-mcp-scanner"
 MCP_SCANNER_VERSION = "4.8.8"
 # The LiteLLM both scanners call (pyproject.toml: >=1.103.10,<1.104.0). 1.103.10

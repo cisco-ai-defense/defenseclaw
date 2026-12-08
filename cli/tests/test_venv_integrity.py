@@ -245,7 +245,7 @@ _UNIMPORTABLE = "ImportError: cannot import name \x27use_litellm_rust\x27 from \
 
 def _check_scanners_rows(mcp_import_error: str, damaged: dict[str, list[str]]) -> dict[str, dict]:
     def run(argv, **_kwargs):
-        return subprocess.CompletedProcess(argv, 0, stdout="skill-scanner 2.3.2\n", stderr="")
+        return subprocess.CompletedProcess(argv, 0, stdout="skill-scanner 2.3.3\n", stderr="")
 
     cfg = type("Cfg", (), {})()
     result = cmd_doctor._DoctorResult()
@@ -482,7 +482,7 @@ def test_probe_key_follows_the_package_folder_and_the_distribution_record(tmp_pa
 def test_doctor_runs_the_child_once_per_environment_and_still_fails_a_broken_one(tmp_path: Path) -> None:
     def rows(error: str) -> tuple[dict, object]:
         def run(argv, **_kwargs):
-            return subprocess.CompletedProcess(argv, 0, stdout="skill-scanner 2.3.2\n", stderr="")
+            return subprocess.CompletedProcess(argv, 0, stdout="skill-scanner 2.3.3\n", stderr="")
 
         cfg = type("Cfg", (), {"data_dir": str(tmp_path)})()
         result = cmd_doctor._DoctorResult()
