@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -245,20 +246,28 @@ const verifiedGroupDomainsMax = 64
 // Each record may prove only one spelling, or a later account may confirm
 // both. The record cap and ctx bound the lookups.
 func verifiedGroupDomains(ctx context.Context, spoolDir string) []groupDomains {
+	return verifiedGroupDomainsWith(ctx, spoolDir, validateManagedGuardianAuthorization, cachedDirectoryFacts, profileExplainDirectoryFacts, profileExplainAccountName)
+}
+
+func verifiedGroupDomainsWith(ctx context.Context, spoolDir string,
+	validate func(string, string) error,
+	cached func(string) (useridentity.DirectoryFacts, time.Time, bool),
+	lookup func(string) (useridentity.DirectoryFacts, error),
+	accountName func(string) (string, bool),
+) []groupDomains {
 	if strings.TrimSpace(spoolDir) == "" || runtime.GOOS == "windows" {
 		return nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cached, lookup := cachedDirectoryFacts, profileExplainDirectoryFacts
 	var out []groupDomains
 	known := func(pair groupDomains) bool {
 		return slices.ContainsFunc(out, func(have groupDomains) bool {
 			return useridentity.EqualFold(have.netbios, pair.netbios) && useridentity.EqualFold(have.dns, pair.dns)
 		})
 	}
-	for _, record := range enterprisehooks.ReadIdentitySpoolRecords(spoolDir, validateManagedGuardianAuthorization, verifiedGroupDomainsMax) {
+	for _, record := range enterprisehooks.ReadIdentitySpoolRecords(spoolDir, validate, verifiedGroupDomainsMax) {
 		if ctx.Err() != nil {
 			break
 		}
@@ -292,7 +301,7 @@ func verifiedGroupDomains(ctx context.Context, spoolDir string) []groupDomains {
 		// merging any record let the warning fold the domain of a record
 		// the matcher never reads, such as a removed account's whose uid a
 		// new account holds (rel-1-0-10:GAP-1740).
-		holder, named := profileExplainAccountName(record.Key)
+		holder, named := accountName(record.Key)
 		if named && spoolRecordNamesAccount(record, holder) && !spoolRecordOfOtherSID(record, facts.AccountSID) {
 			facts = mergeSpoolFacts(facts, record)
 		}
@@ -322,7 +331,9 @@ func verifiedGroupDomains(ctx context.Context, spoolDir string) []groupDomains {
 // inside the pass's time budget, which can outlive the caller, so it takes
 // the lookups when it is made.
 func matcherFoldedGroupChecks(spoolDir string) (func(context.Context, string) (bool, error), func(context.Context, string) string) {
-	groupExists, groupQualify := profileGroupExists, profileGroupQualifiedName
+	validate := validateManagedGuardianAuthorization
+	cached, lookup, accountName := cachedDirectoryFacts, profileExplainDirectoryFacts, profileExplainAccountName
+	groupExists, groupQualify := profileGroupExists, profileGroupQualifiedNameFor(validate)
 	var (
 		once    sync.Once
 		exists  func(context.Context, string) (bool, error)
@@ -330,7 +341,7 @@ func matcherFoldedGroupChecks(spoolDir string) (func(context.Context, string) (b
 	)
 	load := func(ctx context.Context) {
 		once.Do(func() {
-			pairs := verifiedGroupDomains(ctx, spoolDir)
+			pairs := verifiedGroupDomainsWith(ctx, spoolDir, validate, cached, lookup, accountName)
 			exists, qualify = foldedGroupExists(groupExists, pairs), foldedGroupQualify(groupExists, groupQualify, pairs)
 		})
 	}

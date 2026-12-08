@@ -304,17 +304,19 @@ func TestManagedStatusIdleReleaseKeepsGatewayAvailable(t *testing.T) {
 // daemon that had just released it, and 400 runs of the test alone never
 // repeat it). Such a squatter is a different scenario (see
 // TestManagedStatusKeepsBindFailureUntilListenersRecover), so the daemon is
-// built again on fresh ports, three times at most; any other failure stops
+// built again on fresh ports, eight times at most; any other failure stops
 // the test. squat, if set, takes a port on the first attempt after the
 // release, as the outside program did (rel-1-0-10:GAP-1817).
 func newIdleReleasedSandboxFixture(t *testing.T, squat func(*sandboxDaemonFixture)) *sandboxDaemonFixture {
 	t.Helper()
-	for attempt := 1; attempt <= 3; attempt++ {
+	const maxAttempts = 8
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		f := newSandboxDaemonFixture(t)
 		f.run(t)
 		if err := f.d.ensureListeners(); err != nil {
 			if strings.Contains(err.Error(), "held by another") {
 				t.Logf("attempt %d: a program outside the test holds a port at the bind: %v", attempt, err)
+				f.stop()
 				continue
 			}
 			t.Fatal(err)
@@ -322,16 +324,27 @@ func newIdleReleasedSandboxFixture(t *testing.T, squat func(*sandboxDaemonFixtur
 		if stop, err := f.d.check(context.Background()); stop || err != nil || f.d.listening() {
 			t.Fatalf("idle check did not release listeners: stop %t, err %v", stop, err)
 		}
-		if squat != nil && attempt == 1 {
+		squatted := squat != nil && attempt == 1
+		if squatted {
 			squat(f)
 		}
-		if conflict := f.d.idlePortConflict(); conflict != nil {
+		conflict := f.d.idlePortConflict()
+		if conflict != nil && !squatted {
+			// Allow a brief kernel socket-teardown window after releaseListeners
+			// on a busy CI runner before discarding this daemon for fresh ports.
+			for deadline := time.Now().Add(200 * time.Millisecond); conflict != nil && time.Now().Before(deadline); {
+				time.Sleep(10 * time.Millisecond)
+				conflict = f.d.idlePortConflict()
+			}
+		}
+		if conflict != nil {
 			t.Logf("attempt %d: a program outside the test holds a port the daemon released: %s", attempt, conflict.Message())
+			f.stop()
 			continue
 		}
 		return f
 	}
-	t.Fatal("three daemons in a row found a port held by a program outside the test")
+	t.Fatalf("%d daemons in a row found a port held by a program outside the test", maxAttempts)
 	return nil
 }
 

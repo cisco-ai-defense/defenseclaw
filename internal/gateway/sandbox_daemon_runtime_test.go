@@ -544,6 +544,8 @@ type sandboxDaemonFixture struct {
 	counted     chan struct{}
 	countedOnce sync.Once
 	exited      chan struct{}
+	stop        func()
+	stopOnce    sync.Once
 }
 
 // settle waits until the daemon's pass at start (Run's look at the
@@ -637,14 +639,17 @@ func (f *sandboxDaemonFixture) run(t *testing.T) <-chan error {
 		done <- f.d.Run(ctx)
 		close(f.exited)
 	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(10 * time.Second):
-			t.Error("the sandbox daemon did not stop")
-		}
-	})
+	f.stop = func() {
+		f.stopOnce.Do(func() {
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Error("the sandbox daemon did not stop")
+			}
+		})
+	}
+	t.Cleanup(f.stop)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		f.d.listenMu.Lock()

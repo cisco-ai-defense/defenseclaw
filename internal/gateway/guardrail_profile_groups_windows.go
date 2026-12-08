@@ -125,9 +125,17 @@ func lsaGroupSID(name string) (string, error) {
 // group name up, and a bare name is checked like any other.
 var bareGroupsDirectorySilent func(context.Context) bool
 
+func profileBareGroupsDirectorySilent(func(string, string) error) func(context.Context) bool {
+	return bareGroupsDirectorySilent
+}
+
 // profileGroupQualifiedName has nothing to offer on Windows, where an
 // assignment names a group as DOMAIN\\name or by its SID.
 var profileGroupQualifiedName = func(context.Context, string) string { return "" }
+
+func profileGroupQualifiedNameFor(func(string, string) error) func(context.Context, string) string {
+	return profileGroupQualifiedName
+}
 
 // profileUserEntryUnresolved has nothing to add on Windows: the LSA names
 // every account DOMAIN\name, and an entry it cannot name says nothing about

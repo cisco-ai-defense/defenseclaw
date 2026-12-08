@@ -72,7 +72,7 @@ func RoutingAdminGroupWarnings(ctx context.Context, cfg *config.Config, spoolDir
 		assignments[i] = config.ProfileAssignment{Match: config.ProfileMatch{Groups: s.groups}}
 	}
 	exists, qualify := matcherFoldedGroupChecks(spoolDir)
-	return routingAdminGroupWarningsFrom(selectors, unknownAssignmentGroups(ctx, assignments, exists, qualify, bareGroupsDirectorySilent))
+	return routingAdminGroupWarningsFrom(selectors, unknownAssignmentGroups(ctx, assignments, exists, qualify, profileBareGroupsDirectorySilent(validateManagedGuardianAuthorization)))
 }
 
 // routingAdminGroupWarningsFrom names the selectors in the assignment

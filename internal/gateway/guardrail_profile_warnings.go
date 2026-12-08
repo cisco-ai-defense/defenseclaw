@@ -128,7 +128,7 @@ func (set *guardrailProfileSet) freshGroupWarnings() []string {
 			return set.freshGroupExists(ctx, name, lookup)
 		}
 	}
-	return set.groupWarningsPassWith(exists, qualify, bareGroupsDirectorySilent,
+	return set.groupWarningsPassWith(exists, qualify, profileBareGroupsDirectorySilent(validateManagedGuardianAuthorization),
 		profileUserEntryUnmatched(), directoryCacheHealth,
 		profileGroupCheckBudget+min(time.Second, profileGroupCheckBudget/2), true)
 }
@@ -797,7 +797,7 @@ func (set *guardrailProfileSet) unknownGroupWarnings(wait time.Duration) []strin
 		return perUserWindowsGroupWarnings(set.assignments)
 	}
 	exists, qualify := matcherFoldedGroupChecks(currentIdentitySpoolDir())
-	return set.unknownGroupWarningsWith(exists, qualify, bareGroupsDirectorySilent, profileUserEntryUnmatched(), directoryCacheHealth, wait)
+	return set.unknownGroupWarningsWith(exists, qualify, profileBareGroupsDirectorySilent(validateManagedGuardianAuthorization), profileUserEntryUnmatched(), directoryCacheHealth, wait)
 }
 
 // Per-user Windows has no trusted group facts; these assignments cannot match.
@@ -850,7 +850,7 @@ func (set *guardrailProfileSet) groupWarningsPassWith(exists func(context.Contex
 		if fresh {
 			check.freshAt = time.Now()
 		}
-		budget := profileGroupCheckBudget
+		budget, validate := profileGroupCheckBudget, validateManagedGuardianAuthorization
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), budget)
 			known := exists
@@ -869,7 +869,7 @@ func (set *guardrailProfileSet) groupWarningsPassWith(exists func(context.Contex
 				keep = profileGroupCheckRetry
 			}
 			cancel()
-			warnings = append(warnings, spoolUPNAssignmentWarnings(set.assignments, time.Now())...)
+			warnings = append(warnings, spoolUPNAssignmentWarnings(set.assignments, time.Now(), validate)...)
 			failing := health().Failing > 0
 			if failing {
 				warnings = nil
@@ -937,7 +937,8 @@ func (set *guardrailProfileSet) logProfileWarnings() {
 		fmt.Fprintf(os.Stderr, "[guardrail] %s\n", warning)
 	}
 	exists, qualify := matcherFoldedGroupChecks(currentIdentitySpoolDir())
-	silent, unmatchedUser, health := bareGroupsDirectorySilent, profileUserEntryUnmatched(), directoryCacheHealth
+	silent, unmatchedUser, health := profileBareGroupsDirectorySilent(validateManagedGuardianAuthorization), profileUserEntryUnmatched(), directoryCacheHealth
+	budget := profileGroupCheckBudget
 	go func() {
 		if runtime.GOOS == "windows" && set.base != nil && !set.base.StandaloneEnterprise() {
 			for _, warning := range perUserWindowsGroupWarnings(set.assignments) {
@@ -945,7 +946,7 @@ func (set *guardrailProfileSet) logProfileWarnings() {
 			}
 			return
 		}
-		for _, warning := range set.unknownGroupWarningsWith(exists, qualify, silent, unmatchedUser, health, profileGroupCheckBudget+time.Second) {
+		for _, warning := range set.unknownGroupWarningsWith(exists, qualify, silent, unmatchedUser, health, budget+time.Second) {
 			fmt.Fprintf(os.Stderr, "[guardrail] %s\n", warning)
 		}
 	}()

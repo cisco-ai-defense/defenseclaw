@@ -57,7 +57,21 @@ var errGroupNameNotSearchable = errors.New("the group service of this host canno
 // getent answers it with on Linux: after a switch to short names SSSD still
 // resolves dc-ml@corp.example.com, but as dc-ml, the name account group lists
 // then carry (GAP-0916).
-var profileGroupQualifiedName = func(ctx context.Context, name string) string {
+var profileGroupQualifiedName func(context.Context, string) string
+
+// profileGroupQualifiedNameFor returns the group qualification lookup with
+// validate captured synchronously on the caller goroutine, so a background
+// warning pass never reads package hooks that later tests replace.
+func profileGroupQualifiedNameFor(validate func(string, string) error) func(context.Context, string) string {
+	if profileGroupQualifiedName != nil {
+		return profileGroupQualifiedName
+	}
+	return func(ctx context.Context, name string) string {
+		return defaultProfileGroupQualifiedName(ctx, name, validate)
+	}
+}
+
+func defaultProfileGroupQualifiedName(ctx context.Context, name string, validate func(string, string) error) string {
 	resolver := unixidentity.Default(ctx)
 	if strings.ContainsAny(name, `@\`) {
 		if runtime.GOOS != "linux" {
@@ -78,7 +92,7 @@ var profileGroupQualifiedName = func(ctx context.Context, name string) string {
 		}
 	}
 	if runtime.GOOS == "darwin" {
-		return darwinDirectoryNamesake(ctx, resolver, name)
+		return darwinDirectoryNamesake(ctx, resolver, name, validate)
 	}
 	return ""
 }
@@ -88,7 +102,7 @@ var profileGroupQualifiedName = func(ctx context.Context, name string) string {
 // assignment group to its local group and, by the name part, to the AD group
 // DOMAIN\name alike (GAP-0356). The domains are the NetBIOS account domains
 // of the guardian's identity records.
-func darwinDirectoryNamesake(ctx context.Context, resolver unixidentity.Resolver, name string) string {
+func darwinDirectoryNamesake(ctx context.Context, resolver unixidentity.Resolver, name string, validate func(string, string) error) string {
 	local, err := unixidentity.LocalGroups(ctx)
 	if err != nil {
 		return ""
@@ -97,7 +111,7 @@ func darwinDirectoryNamesake(ctx context.Context, resolver unixidentity.Resolver
 		return ""
 	}
 	seen := map[string]bool{}
-	for _, record := range enterprisehooks.ReadIdentitySpoolRecords(currentIdentitySpoolDir(), validateManagedGuardianAuthorization, 64) {
+	for _, record := range enterprisehooks.ReadIdentitySpoolRecords(currentIdentitySpoolDir(), validate, 64) {
 		domain := strings.TrimSpace(record.AccountDomain)
 		if domain == "" || strings.ContainsAny(domain, `\/@ `) || seen[strings.ToUpper(domain)] || ctx.Err() != nil {
 			continue
@@ -122,8 +136,22 @@ const bareGroupsProbeAccounts = 3
 // host does not know from a deleted one (GAP-1090). Without such a record (a
 // per-user install, no directory account enrolled yet) it cannot tell and
 // reports false, as it does when the check runs out of time.
-var bareGroupsDirectorySilent = func(ctx context.Context) bool {
-	records := enterprisehooks.ReadIdentitySpoolRecords(currentIdentitySpoolDir(), validateManagedGuardianAuthorization, 64)
+var bareGroupsDirectorySilent func(context.Context) bool
+
+// profileBareGroupsDirectorySilent returns the bare-group directory silence
+// probe with validate captured synchronously on the caller goroutine, so a
+// background warning pass never reads package hooks that later tests replace.
+func profileBareGroupsDirectorySilent(validate func(string, string) error) func(context.Context) bool {
+	if bareGroupsDirectorySilent != nil {
+		return bareGroupsDirectorySilent
+	}
+	return func(ctx context.Context) bool {
+		return defaultBareGroupsDirectorySilent(ctx, validate)
+	}
+}
+
+func defaultBareGroupsDirectorySilent(ctx context.Context, validate func(string, string) error) bool {
+	records := enterprisehooks.ReadIdentitySpoolRecords(currentIdentitySpoolDir(), validate, 64)
 	resolver := unixidentity.Default(ctx)
 	asked := 0
 	for _, record := range records {

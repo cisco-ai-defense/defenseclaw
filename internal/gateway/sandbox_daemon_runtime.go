@@ -2012,6 +2012,12 @@ func (d *SandboxDaemon) idlePortConflict() *sandboxapi.PortConflict {
 		if isAddrInUse(err) {
 			conflict := d.portConflict(p.name, p.port)
 			if !d.listening() {
+				if conflict.Holder == "process" {
+					if retryLn, retryErr := net.Listen("tcp", addr); retryErr == nil {
+						_ = retryLn.Close()
+						continue
+					}
+				}
 				return conflict
 			}
 			return nil
