@@ -205,7 +205,7 @@ func ReadClaudePluginMCPServersUnderWith(claudeDir string, files PluginFileAcces
 	out = dedupMCPEntries(out)
 	if len(out) > codexPluginServersMax {
 		out = out[:codexPluginServersMax]
-		errs = append(errs, fmt.Errorf("Claude Code plugins under %s bundle more than %d MCP servers", cache, codexPluginServersMax))
+		errs = append(errs, fmt.Errorf("Claude Code plugins under %s bundle more than %d MCP servers", cache, codexPluginServersMax)) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
 	}
 	return out, errors.Join(errs...)
 }
