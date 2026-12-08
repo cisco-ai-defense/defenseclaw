@@ -21,32 +21,32 @@ import (
 	"testing"
 )
 
-// openshell.trusted_ca_bundle (#1296): an absolute or ~/ path in a per-user
+// sandbox.openshell.trusted_ca_bundle (#1296): an absolute or ~/ path in a per-user
 // configuration, an absolute one in a managed configuration.
 func TestOpenShellTrustedCABundleValidation(t *testing.T) {
 	for _, p := range []string{"", "/etc/defenseclaw/corp.pem", "~/certs/corp.pem"} {
-		o := OpenShellConfig{TrustedCABundle: p}
+		o := SandboxConfig{OpenShell: SandboxOpenShellConfig{TrustedCABundle: p}}
 		if err := o.Validate(); err != nil {
 			t.Errorf("%q: %v", p, err)
 		}
 	}
 	for _, p := range []string{"corp.pem", "~alice/corp.pem", " /etc/corp.pem", "/etc/corp.pem\n", "/" + strings.Repeat("a", 4096)} {
-		o := OpenShellConfig{TrustedCABundle: p}
+		o := SandboxConfig{OpenShell: SandboxOpenShellConfig{TrustedCABundle: p}}
 		if err := o.Validate(); err == nil || !strings.Contains(err.Error(), "trusted_ca_bundle") {
 			t.Errorf("%q: %v", p, err)
 		}
 	}
 	c := &Config{DeploymentMode: string(DeploymentModeManagedEnterprise)}
-	c.OpenShell.TrustedCABundle = "~/corp.pem"
+	c.Sandbox.OpenShell.TrustedCABundle = "~/corp.pem"
 	if err := c.ValidateOpenShell(); err == nil || !strings.Contains(err.Error(), "administrator-owned") {
 		t.Fatalf("managed ~ path: %v", err)
 	}
-	c.OpenShell.TrustedCABundle = "/etc/defenseclaw/corp.pem"
+	c.Sandbox.OpenShell.TrustedCABundle = "/etc/defenseclaw/corp.pem"
 	if err := c.validateManagedTrustedCABundle(); err != nil {
 		t.Fatalf("managed absolute path: %v", err)
 	}
 	c.DeploymentMode = ""
-	c.OpenShell.TrustedCABundle = "~/corp.pem"
+	c.Sandbox.OpenShell.TrustedCABundle = "~/corp.pem"
 	if err := c.validateManagedTrustedCABundle(); err != nil {
 		t.Fatalf("per-user ~ path: %v", err)
 	}

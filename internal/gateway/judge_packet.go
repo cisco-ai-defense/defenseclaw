@@ -381,18 +381,25 @@ func (t *judgeTargetSessions) pruneLocked(now time.Time) {
 
 type judgeFlaggingRulesKey struct{}
 
-// withJudgeFlaggingRules hands the judge the rule findings that sent the
-// call to it (rule id and severity; both are the gateway's own).
-func withJudgeFlaggingRules(ctx context.Context, current *ToolInspectVerdict) context.Context {
+// judgeFlaggingRules lists the rule findings that sent the call to the
+// judge (rule id and severity; both are the gateway's own). The hook reads
+// them before its judge runs apart from the answer: the caller folds the
+// verdict of a late judge into current while that judge is still running.
+func judgeFlaggingRules(current *ToolInspectVerdict) []string {
 	if current == nil || len(current.DetailedFindings) == 0 {
-		return ctx
+		return nil
 	}
 	var rules []string
 	seen := map[string]bool{}
 	for _, finding := range current.DetailedFindings {
 		line := judgePacketValue(finding.RuleID)
 		if finding.Severity != "" {
-			line += " (" + judgePacketValue(strings.ToUpper(finding.Severity)) + ")"
+			sev := judgePacketValue(strings.ToUpper(finding.Severity))
+			if strings.HasPrefix(finding.Evidence, "uncertain_effect:") {
+				line += " (" + sev + ", " + judgePacketValue(finding.Evidence) + ")"
+			} else {
+				line += " (" + sev + ")"
+			}
 		}
 		if line == "" || seen[line] || len(rules) >= maxJudgePacketRules {
 			continue
@@ -400,6 +407,11 @@ func withJudgeFlaggingRules(ctx context.Context, current *ToolInspectVerdict) co
 		seen[line] = true
 		rules = append(rules, line)
 	}
+	return rules
+}
+
+// withJudgeFlaggingRules hands the judge the rules judgeFlaggingRules listed.
+func withJudgeFlaggingRules(ctx context.Context, rules []string) context.Context {
 	if len(rules) == 0 {
 		return ctx
 	}

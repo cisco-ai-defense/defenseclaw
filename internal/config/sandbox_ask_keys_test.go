@@ -24,7 +24,7 @@ import (
 
 // TestSandboxAskKeysGAP0171: ask_hosts and url_rules are checked, added
 // together by TightenSandboxAdmin (admin's first), left out of the host
-// floor digest, and refused in openshell.admin.
+// floor digest, and refused in sandbox.admin.
 func TestSandboxAskKeysGAP0171(t *testing.T) {
 	ok := SandboxAdminConfig{AskHosts: []string{"uploads.example.com", "*.files.example.com"},
 		URLRules: []SandboxURLRule{{Name: "r1", Hosts: []string{"api.example.com"}, Methods: []string{"POST"}, PathPrefix: "/admin/", Action: "Deny"}}}
@@ -82,7 +82,7 @@ func TestSandboxAskKeysGAP0171(t *testing.T) {
 	}
 	if err := floor.hostScopeError("admin"); err == nil || !strings.Contains(err.Error(), "admin.ask_hosts is an Agent Substrate key") ||
 		!strings.Contains(err.Error(), "admin.url_rules is an Agent Substrate key") {
-		t.Fatalf("openshell.admin: %v", err)
+		t.Fatalf("sandbox.admin: %v", err)
 	}
 }
 

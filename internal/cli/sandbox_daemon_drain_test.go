@@ -28,7 +28,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 )
 
 // syncBuffer is a buffer one goroutine writes and another reads.

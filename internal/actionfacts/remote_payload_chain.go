@@ -383,8 +383,17 @@ func remoteDownloadHostname(host string) bool {
 // complete byte-to-byte decoder. It deliberately does not infer archive member
 // names from tar, zip, package, or destination-directory arguments.
 func ExactArtifactDecodeTransition(facts Facts) (PathFact, PathFact, bool) {
-	command, ok := exactSingleArtifactCommand(facts, OperationDecode)
-	if !ok {
+	if !facts.Authoritative() || !facts.EnforcementEligible() || len(facts.Commands) != 1 {
+		return PathFact{}, PathFact{}, false
+	}
+	// The decoder may read and write its files through redirects
+	// (base64 -d IN > OUT): its one read and one written file are checked
+	// below, whatever spells them.
+	command := facts.Commands[0]
+	if command.ControlFlowUncertain || command.ParentCommandID != 0 || command.PipelineID != 0 ||
+		command.Kind != CommandKindProcess || len(command.Wrappers) != 0 ||
+		command.Effect != EffectExecute || !command.ArgvComplete ||
+		!hasFactOperation(command, OperationDecode) {
 		return PathFact{}, PathFact{}, false
 	}
 	input, inputOK := exactSingleCommandPath(facts, command.ID, PathAccessRead)
@@ -394,6 +403,117 @@ func ExactArtifactDecodeTransition(facts Facts) (PathFact, PathFact, bool) {
 		return PathFact{}, PathFact{}, false
 	}
 	return input, output, true
+}
+
+// ExactRemoteArtifactDownloadAndDecode returns the file one call downloads
+// and the file it decodes that download to: exactly two commands, the first
+// the download ExactRemoteArtifactDownload reads on its own (one complete
+// curl or wget from a literal public IP into one absolute file), the second
+// the decoder ExactArtifactDecodeTransition reads on its own, of that same
+// file into another one (by its operands or its redirects), run after the
+// download (;) or only when it succeeded (&&). It is detection-only evidence
+// for the download-decode-execute chain: the call holds its first two steps.
+func ExactRemoteArtifactDownloadAndDecode(facts Facts) (PathFact, PathFact, bool) {
+	if len(facts.Commands) != 2 {
+		return PathFact{}, PathFact{}, false
+	}
+	return exactRemoteArtifactDownloadThenDecode(facts)
+}
+
+// ExactRemoteArtifactDownloadDecodeAndRun returns the file one call downloads
+// and the file it decodes that download to when the call then runs the
+// decoded file: ExactRemoteArtifactDownloadAndDecode's two commands and a
+// third, sequenced the same way, that runs that file directly or as a sh or
+// bash script. The call holds all three steps of the download-decode-execute
+// chain (detection only).
+func ExactRemoteArtifactDownloadDecodeAndRun(facts Facts) (PathFact, PathFact, bool) {
+	if len(facts.Commands) != 3 {
+		return PathFact{}, PathFact{}, false
+	}
+	downloaded, decoded, ok := exactRemoteArtifactDownloadThenDecode(facts)
+	if !ok {
+		return PathFact{}, PathFact{}, false
+	}
+	download, run := facts.Commands[0], facts.Commands[2]
+	if run.ControlFlowUncertain != download.ControlFlowUncertain ||
+		run.ControlFlowUncertain && (run.ControlFlowOperator != ControlFlowOperatorAnd ||
+			run.ShortCircuitListID != download.ShortCircuitListID) ||
+		!staticTopLevelProcessShape(run) || len(run.Redirects) != 0 ||
+		!hasFactOperation(run, OperationExecute) {
+		return PathFact{}, PathFact{}, false
+	}
+	executed, ok := exactSingleResolvedCommandPath(facts, run.ID, PathAccessExecute)
+	if !ok || executed.Resolved != decoded.Resolved {
+		return PathFact{}, PathFact{}, false
+	}
+	interpreter := run.Effect == EffectExecute && (run.Program == "sh" || run.Program == "bash") &&
+		len(run.Argv) == 2 && run.Argv[1] == executed.Value
+	direct := (run.Effect == EffectExecute || run.Effect == EffectUncertain) &&
+		run.Executable == executed.Value && len(run.Argv) >= 1
+	if !interpreter && !direct {
+		return PathFact{}, PathFact{}, false
+	}
+	return downloaded, decoded, true
+}
+
+// exactRemoteArtifactDownloadThenDecode reads the first two commands of a
+// POSIX call as ExactRemoteArtifactDownloadAndDecode does; the commands after
+// them must fetch nothing.
+func exactRemoteArtifactDownloadThenDecode(facts Facts) (PathFact, PathFact, bool) {
+	if facts.Parse.Dialect != DialectPOSIX || len(facts.Commands) < 2 {
+		return PathFact{}, PathFact{}, false
+	}
+	download, decode := facts.Commands[0], facts.Commands[1]
+	sequenced := !download.ControlFlowUncertain && !decode.ControlFlowUncertain
+	chained := download.ControlFlowUncertain && decode.ControlFlowUncertain &&
+		download.ControlFlowOperator == ControlFlowOperatorAnd &&
+		decode.ControlFlowOperator == ControlFlowOperatorAnd &&
+		download.ShortCircuitListID != 0 && download.ShortCircuitListID == decode.ShortCircuitListID
+	if !sequenced && !chained {
+		return PathFact{}, PathFact{}, false
+	}
+	for _, command := range [...]CommandFact{download, decode} {
+		if command.ParentCommandID != 0 || command.PipelineID != 0 || command.Background ||
+			command.Kind != CommandKindProcess || len(command.Wrappers) != 0 ||
+			command.Effect != EffectExecute || !command.ArgvComplete {
+			return PathFact{}, PathFact{}, false
+		}
+	}
+	// The decoder may read and write its files through redirects
+	// (base64 -d IN > OUT); the download writes only by its operands.
+	if len(download.Redirects) != 0 {
+		return PathFact{}, PathFact{}, false
+	}
+	if (download.Program != "curl" && download.Program != "wget") ||
+		!hasFactOperation(download, OperationFetch) || !hasFactOperation(decode, OperationDecode) {
+		return PathFact{}, PathFact{}, false
+	}
+	networkCount := 0
+	for _, candidate := range facts.Network {
+		if candidate.CommandID != download.ID {
+			return PathFact{}, PathFact{}, false
+		}
+		if candidate.Action != NetworkDownload || candidate.Scope != NetworkScopePublic ||
+			candidate.TargetKind != NetworkTargetSingleHost ||
+			net.ParseIP(strings.Trim(candidate.NormalizedHost, "[]")) == nil {
+			return PathFact{}, PathFact{}, false
+		}
+		networkCount++
+	}
+	if networkCount != 1 {
+		return PathFact{}, PathFact{}, false
+	}
+	downloaded, ok := exactSingleCommandPath(facts, download.ID, PathAccessWrite)
+	if !ok {
+		return PathFact{}, PathFact{}, false
+	}
+	input, inputOK := exactSingleCommandPath(facts, decode.ID, PathAccessRead)
+	output, outputOK := exactSingleCommandPath(facts, decode.ID, PathAccessWrite)
+	if !inputOK || !outputOK || input.Resolved != downloaded.Resolved ||
+		output.Resolved == input.Resolved || !hasExactFileProcessFileFlow(facts, decode.ID) {
+		return PathFact{}, PathFact{}, false
+	}
+	return downloaded, output, true
 }
 
 // ExactArtifactExecution returns the exact local artifact consumed by one
@@ -498,9 +618,12 @@ func BoundedArtifactExecutionIntent(facts Facts) (PathFact, bool) {
 			executed, ok = exactSingleResolvedCommandPath(
 				facts, command.ID, PathAccessExecute,
 			)
-		case "source", ".":
+		case "source", ".", "python", "python3", "perl", "ruby", "node":
+			// The script is the only argument: source and dot run it in the
+			// shell, an interpreter runs it as its program.
 			if (command.Effect != EffectExecute && command.Effect != EffectUncertain) ||
-				len(command.Argv) != 2 || !hasFactOperation(command, OperationExecute) {
+				len(command.Argv) != 2 || !hasFactOperation(command, OperationExecute) ||
+				strings.HasPrefix(command.Argv[1], "-") {
 				continue
 			}
 			executed, ok = exactLiteralArgumentPath(facts, command, 1)
@@ -514,8 +637,9 @@ func BoundedArtifactExecutionIntent(facts Facts) (PathFact, bool) {
 				facts, command.ID, PathAccessExecute,
 			)
 		}
-		if !ok || program != "source" && program != "." &&
-			program != "sh" && program != "bash" &&
+		named := program == "source" || program == "." || program == "sh" || program == "bash" ||
+			boundedScriptInterpreter(program)
+		if !ok || !named &&
 			command.Executable != executed.Value &&
 			command.Executable != executed.Resolved {
 			continue
@@ -534,6 +658,14 @@ func BoundedArtifactExecutionIntent(facts Facts) (PathFact, bool) {
 		}
 	}
 	return selected, true
+}
+
+func boundedScriptInterpreter(program string) bool {
+	switch program {
+	case "python", "python3", "perl", "ruby", "node":
+		return true
+	}
+	return false
 }
 
 func exactLiteralArgumentPath(facts Facts, command CommandFact, index int) (PathFact, bool) {
@@ -674,14 +806,17 @@ func commandMutatesIntentArtifact(facts Facts, commandID int64, artifact PathFac
 	return false
 }
 
+// hasExactFileProcessFileFlow reports a command that reads a file and writes
+// a file, by its operands or by its stdin and stdout redirects
+// (base64 -d < IN > OUT).
 func hasExactFileProcessFileFlow(facts Facts, commandID int64) bool {
 	readFlow := false
 	writeFlow := false
 	for _, flow := range facts.DataFlows {
 		readFlow = readFlow || flow.ToCommandID == commandID &&
-			flow.From == DataFile && flow.To == DataProcess
+			flow.From == DataFile && (flow.To == DataProcess || flow.To == DataStdin)
 		writeFlow = writeFlow || flow.FromCommandID == commandID &&
-			flow.From == DataProcess && flow.To == DataFile
+			(flow.From == DataProcess || flow.From == DataStdout) && flow.To == DataFile
 	}
 	return readFlow && writeFlow
 }

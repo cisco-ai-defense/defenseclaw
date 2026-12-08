@@ -399,7 +399,6 @@ class TestSetupSplunkRefreshWiring(unittest.TestCase):
             ["/tmp/fake-splunk-claw-bridge", "up", "--env-file", env_file, "--output", "json"],
         )
         up_call = next(call for call in mock_run.call_args_list if call.args[0][1] == "up")
-        self.assertEqual(up_call.kwargs["env"]["DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE"], _read_dotenv(env_file)["SPLUNK_IMAGE"])
         self.assertNotIn(custom_name, up_call.kwargs["env"])
         self.assertEqual(up_call.kwargs["env"]["BRIDGE_UNRELATED_SETTING"], "preserved")
         self.assertNotIn(custom_secret, repr(up_call.args[0]))
@@ -489,6 +488,31 @@ class TestSetupSplunkRefreshWiring(unittest.TestCase):
 
 class TestRefreshAndMaybeRestartSplunkBridge(unittest.TestCase):
     """Direct coverage of the stop → refresh decision logic."""
+
+    @patch("defenseclaw.commands.cmd_setup.refresh_splunk_bridge")
+    @patch("defenseclaw.commands.cmd_setup.is_compose_project_running", return_value=True)
+    @patch("defenseclaw.commands.cmd_setup.subprocess.run")
+    def test_arm_emulation_preflight_refusal_does_not_stop_running_stack(
+        self,
+        mock_run: MagicMock,
+        _running: MagicMock,
+        mock_refresh: MagicMock,
+    ) -> None:
+        from defenseclaw.commands.cmd_setup import _refresh_and_maybe_restart_splunk_bridge
+
+        mock_run.return_value = SimpleNamespace(
+            returncode=1,
+            stdout="",
+            stderr="Local Splunk could not start its linux/amd64 image on this ARM64 Docker engine",
+        )
+        with self.assertRaisesRegex(ClickException, "local stack was left untouched"):
+            _refresh_and_maybe_restart_splunk_bridge(
+                "/data", env_file="/data/splunk-bridge/env/.env", child_env={}
+            )
+
+        mock_run.assert_called_once()
+        self.assertEqual(mock_run.call_args.args[0][1], "preflight-image")
+        mock_refresh.assert_not_called()
 
     def test_refreshed_bundle_message_names_custom_home(self) -> None:
         from defenseclaw.bundle_refresh import RefreshResult

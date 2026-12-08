@@ -287,5 +287,5 @@ def test_observability_reference_header_version_is_explained(monkeypatch):
     assert CURRENT_CONFIG_VERSION in versions
     text = flat('observability/index.mdx')
     assert f'`{family[1]}`' in text
-    covers = ' and '.join(str(v) for v in versions)
+    covers = ', '.join(str(v) for v in versions[:-1]) + ' and ' + str(versions[-1])
     assert f'schema family `v8`, which covers `config_version` {covers}' in text

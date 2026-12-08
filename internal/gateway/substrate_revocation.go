@@ -258,6 +258,13 @@ func (a *APIServer) substrateAdminRevocations(st *substrateState) http.HandlerFu
 			return
 		}
 		if r.Method == http.MethodGet {
+			// Read the leader's list first, so a revoke or lift written
+			// through another replica shows at once instead of after this
+			// replica's next pull (GAP-1185: --list right after a lift
+			// still named the person).
+			if err := st.cfg.Revocations.Pull(r.Context(), st.cfg.RevocationSource); err != nil {
+				st.logRefusal("revocation: pull before a list failed: %v", err)
+			}
 			list := []map[string]any{}
 			for _, e := range st.cfg.Revocations.Active() {
 				list = append(list, substrateRevocationView(e, 0))

@@ -239,7 +239,7 @@ func configV8ValidationFailure(err error) configV8WireFailure {
 		// A runtime-loader refusal of a profile, its sandbox section or the
 		// openshell section: name the setting and the rule, so the fix is to
 		// that field (GAP-0337, GAP-0323).
-		result.Path = configV8DiagnosticPath("$." + settingError.Path)
+		result.Path = configV8DiagnosticPath("$." + config.SandboxDisplayKey(result.ConfigVersion, settingError.Path))
 		result.Reason = configV8DiagnosticReason("config_semantic_invalid",
 			configV8SettingRule(settingError.Detail()), "", "")
 	case errors.As(err, &profileError):
@@ -663,8 +663,8 @@ func loadConfigV8SourceView(path, defaultDataDir, credentialsDir string, migrate
 	// The schema pass comes first: its errors name the field and what it
 	// takes. The managed-destination decode below runs the runtime loader,
 	// whose errors reach the wire only as "configuration could not be
-	// compiled safely" at "$" (an openshell.llm or
-	// openshell.workdir.undo_ignored.max_mb the schema refuses was reported
+	// compiled safely" at "$" (a sandbox.llm or
+	// sandbox.workdir.undo_ignored.max_mb the schema refuses was reported
 	// that way).
 	compiled, err := config.ParseCompileObservabilityV8(
 		absPath,
@@ -683,6 +683,11 @@ func loadConfigV8SourceView(path, defaultDataDir, credentialsDir string, migrate
 		return nil, err
 	}
 	runtimeCandidate.RuntimeV8RulePackRebase = legacyV8 && !runtimeCandidate.SecureClientIntegration()
+	compiled.Plan, err = config.WithObservabilityV8ManagedMetricTemporality(
+		compiled.Plan, runtimeCandidate.DeploymentMode, compiled.Observability.MetricPolicy.Temporality)
+	if err != nil {
+		return nil, err
+	}
 	compiled.Plan, err = config.WithObservabilityV8ManagedAIDDestination(
 		compiled.Plan, config.ObservabilityV8ManagedAIDOptionsFromConfig(runtimeCandidate, raw))
 	if err != nil {

@@ -829,7 +829,7 @@ func policyDirectoryHasRego(root, dir string) (bool, error) {
 			return false, err
 		}
 		if !info.Mode().IsRegular() {
-			return false, fmt.Errorf("Rego module is not a regular file")
+			return false, fmt.Errorf("the Rego module is not a regular file")
 		}
 		found = true
 	}

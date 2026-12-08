@@ -78,14 +78,17 @@ var (
 		"loaded", "mode_changed", "removed", "operator_override", "paused", "resumed", "orphaned",
 		"reconcile_failed", "ack_stale", "uid_ready", "uid_burnin", "uid_progress", "tetragon_restarted", "fallback",
 	}
-	kernelPolicyFamilies  = []string{"observe", "connect", "controls", "controls-burnin"}
-	kernelPolicyModes     = []string{"monitor", "enforce"}
-	kernelControls        = []string{"kernel.ssh_private_key_read", "kernel.persistence_write", "kernel.ssh_authorized_keys_write"}
-	runtimeEventSources   = []string{"tetragon", "cn_proc", "fanotify", "endpoint_security", "etw", "poll"}
+	kernelPolicyFamilies = []string{"observe", "connect", "controls", "controls-burnin", "descendants", "descendants-burnin"}
+	kernelPolicyModes    = []string{"monitor", "enforce"}
+	kernelControls       = []string{"kernel.ssh_private_key_read", "kernel.persistence_write", "kernel.ssh_authorized_keys_write",
+		"kernel.credential_file_read.aws_credentials", "kernel.credential_file_read.aws_config", "kernel.credential_file_read.gcloud",
+		"kernel.credential_file_read.azure", "kernel.credential_file_read.kube", "kernel.credential_file_read.docker",
+		"kernel.agent_hook_config_write"}
+	runtimeEventSources   = []string{"tetragon", "cn_proc", "fanotify", "shirudo", "endpoint_security", "etw", "poll"}
 	runtimeKernelOutcomes = []string{
 		string(plane.OutcomeObserved), string(plane.OutcomeWouldBlock), string(plane.OutcomeBlocked),
 	}
-	runtimePlaneBackends = []string{plane.BackendTetragon, plane.BackendNative}
+	runtimePlaneBackends = []string{plane.BackendTetragon, plane.BackendNative, plane.BackendShirudo}
 	runtimeHookJoins     = []string{sensor.HookJoinExact, sensor.HookJoinTemporal}
 	// kernelAttentionEvents are state changes an operator should notice; the
 	// rest are routine.

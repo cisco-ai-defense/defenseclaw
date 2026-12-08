@@ -18,14 +18,12 @@ package gateway
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -39,8 +37,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/manager"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 	"github.com/defenseclaw/defenseclaw/internal/vault"
@@ -148,9 +146,18 @@ type SandboxIngressConfig struct {
 	// its handler runs: the sandbox manager's hook-coverage signal. It runs
 	// on the request goroutine and must not block.
 	OnRequest func(binding sandboxauth.Binding, route sandboxauth.Route)
+	// AdmitBoxBinding checks a matched Box binding against the live Box
+	// inventory before any request reaches a hook handler. Nil refuses Box
+	// bindings; OpenShell bindings keep their existing admission path.
+	// The callback must be nonblocking and must compare the exact binding ID.
+	AdmitBoxBinding func(binding sandboxauth.Binding) bool
 	// OnHookDecision observes every hook verdict reached for a sandbox
 	// binding. It must not block.
 	OnHookDecision func(SandboxHookDecision)
+	// OnModelAPIError is told of a model API that rejected a sandbox's key
+	// (HTTP 401), as the harness's own telemetry reports it
+	// (sandboxModelAPIErrorTap). It must not block.
+	OnModelAPIError func(SandboxHookDecision)
 	// OnListening is told once RunSandboxIngress holds its socket: until
 	// then another program may be the one listening on the ingress port.
 	OnListening func()
@@ -197,7 +204,7 @@ type SandboxIngressConfig struct {
 	OnGeneration func(registration string, generation uint64)
 	// Vault is the account's vault that sandbox hook calls capture secrets
 	// into (sandbox_vault_capture.go); nil captures nothing. It is set from
-	// openshell.vault.auto_capture.
+	// sandbox.vault.auto_capture.
 	Vault *vault.Store
 }
 
@@ -258,8 +265,9 @@ type SandboxHookFailure struct {
 
 type sandboxIngressState struct {
 	// life ends when the ingress stops serving (RunSandboxIngressOn).
-	lifeMu sync.Mutex
-	life   context.Context
+	lifeMu  sync.Mutex
+	life    context.Context
+	serving atomic.Bool
 
 	addr     string
 	bindings sandboxauth.Matcher
@@ -271,10 +279,13 @@ type sandboxIngressState struct {
 	otlpMaxBytes int64
 	// onRequest, onHookDecision and onHookFailure are the manager's
 	// observers.
-	onRequest      func(sandboxauth.Binding, sandboxauth.Route)
-	onHookDecision func(SandboxHookDecision)
-	onListening    func()
-	onHookFailure  func(SandboxHookFailure)
+	onRequest       func(sandboxauth.Binding, sandboxauth.Route)
+	admitBoxBinding func(sandboxauth.Binding) bool
+	onHookDecision  func(SandboxHookDecision)
+	// onModelAPIError is SandboxIngressConfig.OnModelAPIError.
+	onModelAPIError func(SandboxHookDecision)
+	onListening     func()
+	onHookFailure   func(SandboxHookFailure)
 	// egressUnblock is the manager's unblock lookup
 	// (SandboxIngressConfig.EgressUnblock).
 	egressUnblock func(sandboxauth.Binding, string) (string, bool)
@@ -329,20 +340,22 @@ func (a *APIServer) SetSandboxIngress(cfg SandboxIngressConfig) error {
 		return fmt.Errorf("sandbox ingress: OTLP body cap must be between 1 and %d bytes", otlpRequestBodyMaxBytes)
 	}
 	st := &sandboxIngressState{
-		addr:           cfg.Addr,
-		bindings:       cfg.Bindings,
-		limiter:        cfg.Limiter,
-		inFlight:       cfg.InFlight,
-		fs:             cfg.FS,
-		otlpMaxBytes:   otlpMaxBytes,
-		authFailures:   rate.NewLimiter(10, 20),
-		onRequest:      cfg.OnRequest,
-		onHookDecision: cfg.OnHookDecision,
-		onListening:    cfg.OnListening,
-		onHookFailure:  cfg.OnHookFailure,
-		egressUnblock:  cfg.EgressUnblock,
-		egressRefusals: cfg.EgressRefusals,
-		relay:          cfg.Relay,
+		addr:            cfg.Addr,
+		bindings:        cfg.Bindings,
+		limiter:         cfg.Limiter,
+		inFlight:        cfg.InFlight,
+		fs:              cfg.FS,
+		otlpMaxBytes:    otlpMaxBytes,
+		authFailures:    rate.NewLimiter(10, 20),
+		onRequest:       cfg.OnRequest,
+		admitBoxBinding: cfg.AdmitBoxBinding,
+		onHookDecision:  cfg.OnHookDecision,
+		onModelAPIError: cfg.OnModelAPIError,
+		onListening:     cfg.OnListening,
+		onHookFailure:   cfg.OnHookFailure,
+		egressUnblock:   cfg.EgressUnblock,
+		egressRefusals:  cfg.EgressRefusals,
+		relay:           cfg.Relay,
 
 		egressRefusalsTold: cfg.EgressRefusalsTold,
 		registration:       cfg.Registration,
@@ -372,6 +385,15 @@ func (a *APIServer) SandboxIngressAddr() string {
 		return st.addr
 	}
 	return ""
+}
+
+// SandboxIngressLive reports a listener this server currently owns. A
+// configured address alone does not prove that hooks can reach this daemon.
+func (a *APIServer) SandboxIngressLive() bool {
+	if st := a.sandboxIngressState(); st != nil {
+		return st.serving.Load()
+	}
+	return false
 }
 
 // SandboxIngressInFlight returns the in-flight tracker the ingress updates,
@@ -441,6 +463,12 @@ func (a *APIServer) RunSandboxIngressOn(ctx context.Context, ln net.Listener) er
 		_ = ln.Close()
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		_ = ln.Close()
+		return err
+	}
+	st.serving.Store(true)
+	defer st.serving.Store(false)
 	srv := &http.Server{
 		Addr:    st.addr,
 		Handler: handler,
@@ -473,6 +501,7 @@ func (a *APIServer) RunSandboxIngressOn(ctx context.Context, ln net.Listener) er
 		}
 		return nil
 	case <-ctx.Done():
+		st.serving.Store(false)
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), sandboxIngressShutdownTimeout)
 		defer cancel()
 		err := srv.Shutdown(shutdownCtx)
@@ -616,6 +645,7 @@ func (a *APIServer) newSandboxIngressHandler(st *sandboxIngressState) http.Handl
 	// A harness's telemetry and notify bodies can carry the prompt: mask
 	// capturable credentials before anything relays or stores them.
 	h = a.sandboxVaultMaskMiddleware(st, h)
+	h = sandboxModelAPIErrorTap(st, h)
 	h = st.idem.middleware(h)
 	h = apiBodyLimitMiddleware(h, apiRequestBodyMaxBytes, st.otlpMaxBytes)
 	h = a.apiCSRFProtect(h)
@@ -721,6 +751,11 @@ func (a *APIServer) sandboxIngressAuthenticate(st *sandboxIngressState, next htt
 				"sandbox credentials are accepted only in the Authorization header")
 			return
 		}
+		if strings.HasPrefix(binding.SandboxID, "box:") &&
+			(st.admitBoxBinding == nil || !st.admitBoxBinding(binding)) {
+			writeSandboxIngressError(w, http.StatusForbidden, "sandbox binding is unavailable")
+			return
+		}
 		view := sandboxauth.NewFSView(binding, st.fs)
 		// Keep the confined view on the hook request: guards can read an
 		// available before-document here even when a sender predates kit facts.
@@ -734,46 +769,49 @@ func (a *APIServer) sandboxIngressAuthenticate(st *sandboxIngressState, next htt
 // credential material: another header's name or value, the host, the path
 // or the query. Percent-encoded and Basic-encoded forms count too.
 func sandboxCredentialOutsideAuthorization(r *http.Request) bool {
+	return sandboxCredentialOutsideAuthorizationWith(r, "", containsSandboxCredential, containsSandboxCredentialHeaderName)
+}
+
+// The main API permits its configured master credential in its two legacy
+// header slots even if that credential happens to have a sandbox prefix.
+// Ingress passes an empty master and never makes this exception.
+func sandboxCredentialOutsideAuthorizationExceptMaster(r *http.Request, master string) bool {
+	return sandboxCredentialOutsideAuthorizationWith(r, master, containsMainAPISecretCredential, containsMainAPISecretCredentialHeaderName)
+}
+
+func sandboxCredentialOutsideAuthorizationWith(r *http.Request, master string, containsValue, containsName func(string) bool) bool {
 	for name, values := range r.Header {
 		if name == "Authorization" {
 			continue
 		}
 		// Header names arrive canonicalised, which changes letter case.
-		if containsSandboxCredential(strings.ToLower(name)) {
+		if containsName(name) {
 			return true
 		}
 		for _, value := range values {
-			if containsSandboxCredential(value) {
+			if master != "" && (strings.EqualFold(name, "X-DefenseClaw-Token") || strings.EqualFold(name, "X-DC-Auth")) &&
+				constantTimeStringMatch(bearerValue(value), master) {
+				continue
+			}
+			if containsValue(value) {
 				return true
 			}
 		}
 	}
-	return containsSandboxCredential(r.Host) ||
-		containsSandboxCredential(r.RequestURI) ||
-		containsSandboxCredential(r.URL.Path) ||
-		containsSandboxCredential(r.URL.RawPath) ||
-		containsSandboxCredential(r.URL.RawQuery)
+	return containsValue(r.Host) ||
+		containsValue(r.RequestURI) ||
+		containsValue(r.URL.Path) ||
+		containsValue(r.URL.RawPath) ||
+		containsValue(r.URL.RawQuery)
 }
 
 func containsSandboxCredential(s string) bool {
-	if s == "" {
-		return false
-	}
-	if strings.Contains(s, sandboxauth.TokenPrefix) {
-		return true
-	}
-	if strings.Contains(s, "%") {
-		if decoded, err := url.PathUnescape(s); err == nil && strings.Contains(decoded, sandboxauth.TokenPrefix) {
-			return true
-		}
-	}
-	if scheme, rest, ok := strings.Cut(strings.TrimSpace(s), " "); ok && strings.EqualFold(scheme, "Basic") {
-		if decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(rest)); err == nil &&
-			strings.Contains(string(decoded), sandboxauth.TokenPrefix) {
-			return true
-		}
-	}
-	return false
+	return containsCredentialPrefix(s, sandboxauth.TokenPrefix) || containsBoxHelperCredential(s)
+}
+
+func containsSandboxCredentialHeaderName(name string) bool {
+	return containsCredentialPrefix(strings.ToLower(name), sandboxauth.TokenPrefix) ||
+		containsBoxHelperCredentialHeaderName(name)
 }
 
 // sandboxRequestIDMiddleware is requestIDMiddleware with every

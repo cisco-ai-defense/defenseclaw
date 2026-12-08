@@ -56,13 +56,15 @@ Most keys apply with no restart. Keys that name a file or listener the gateway o
 - the protected-file watch (`guardrail.protected_files`)
 - `claw`, `agent` and `plugin_dir`
 - the semantic router process settings `routing.port`, `routing.version`, `routing.remote` and `routing.algorithm`, and `routing.enabled`, `routing.classifier`, `routing.models`, `routing.signals` and `routing.decisions`, which the vLLM Semantic Router container is started with. With the in-process `rules` or `systemone` classifier the gateway applies those five without a restart; `config set routing.enabled` says it applies on reload when config.yaml names one of those classifiers, and otherwise (`vllm_sr`, or no classifier) says to restart, because the writer cannot see the running classifier
-- `deployment_mode`, `enterprise.profile`, `enterprise.network` and
-  `enterprise.openshell`
+- `deployment_mode`, `enterprise.profile`, `enterprise.network`,
+  `enterprise.sandbox` (`enterprise.openshell` in a config_version 9 file) and
+  `sandbox.backend` and `sandbox.box` (Preview) settings
 - the resource-identity keys (`environment`, `tenant_id`, `workspace_id`,
   `discovery_source`)
 - `fleet.enabled`, `fleet.mqtt_broker_url`, `fleet.mqtt_require_tls`,
   `fleet.ota_key_env`, `fleet.emergency_key_env`, `fleet.device_key_env`,
-  `fleet.mqtt_user_env` and `fleet.mqtt_pass_env`
+  `fleet.mqtt_user_env`, `fleet.mqtt_pass_env`, `fleet.auto_register` and
+  `fleet.verdict_cache_size`
 
 The storage paths and `deployment_mode` cannot be kept that way: the gateway refuses that reload, and every later one, until you restart it, and `/health` shows `last_reload_error`.
 
@@ -128,8 +130,8 @@ Derived files are rendered from `config.yaml` and never read back as configurati
 | Hook scripts, `~/.defenseclaw/hooks/<connector>-hook.sh`, and the Windows `.hookcfg` | `guardrail.hook_fail_mode`, the connector set and the gateway address. Each script carries a `# defenseclaw-derived:` header | Doctor warns `stale generated script` for the connector | `defenseclaw-gateway restart`, or `defenseclaw setup <connector>` |
 | `~/.defenseclaw/custom-providers.json` marked `_derived_from` | `llm_providers` | Doctor fails `Custom-provider overlay` when the derived file was edited by hand or no longer matches | `defenseclaw doctor --fix` |
 | Enterprise machine policy (for example the Codex requirements file and the Claude Code managed settings) | The administrator config, inside `ensure` | `enterprise policy show` and `status` report drift | `ensure` or `repair` |
-| Sensor helper drop-in, `/etc/systemd/system/defenseclaw-sensor-helper.service.d/30-defenseclaw-tetragon.conf` (Linux, managed) | `enterprise.tetragon`: the effective mode after the Plane C cap, `burn_in`, `enforce_ack` (a comma list when it is a list), `customer_events`, and the connectors whose guardrail mode is `action`. Written only when they differ from the defaults, with a `# defenseclaw-derived:` header | `enterprise linux verify` reports drift | `ensure` or `repair` |
-| Tetragon policies the sensor helper loads, `defenseclaw-<family>-<hash>` (Linux, managed), with copies in `/run/defenseclaw-sensor-tetragon/tetragon/` | The built-in control set, the enrolled users and connectors in `targets.yaml`, the running agent processes, and the drop-in. The helper renders them itself; the gateway never sends policy | `enterprise linux tetragon status` and `verify`; `verify` fails on a recorded policy in load-error or error state, and warns when one is missing | The helper's next pass (about a minute), or restart the helper |
+| Sensor helper drop-in, `/etc/systemd/system/defenseclaw-sensor-helper.service.d/30-defenseclaw-tetragon.conf` (Linux, managed) | `enterprise.kernel`: the effective mode after the Plane C cap, `burn_in`, `enforce_ack` (a comma list when it is a list), `customer_events`, and the connectors whose guardrail mode is `action`. Written only when they differ from the defaults, with a `# defenseclaw-derived:` header | `enterprise linux verify` reports drift | `ensure` or `repair` |
+| Tetragon policies the sensor helper loads, `defenseclaw-<family>-<hash>` (Linux, managed), with copies in `/run/defenseclaw-sensor-tetragon/tetragon/` | The built-in control set, the enrolled users and connectors in `targets.yaml`, the running agent processes, and the drop-in. The helper renders them itself; the gateway never sends policy | `enterprise linux kernel status` and `verify`; `verify` fails on a recorded policy in load-error or error state, and warns when one is missing | The helper's next pass (about a minute), or restart the helper |
 | Composed rule packs, compiled `admission:`, the threshold table | `guardrail.rules`, `rule_pack`, `admission`, `block_at`, `alert_at` | Not on disk. They live in the generation and are rebuilt on every reload | Nothing to do |
 
 A hand-written provider overlay with `request_overrides` is a live input, not a derived file. A leftover `policies/rego/data.json` is ignored.
@@ -161,7 +163,7 @@ Runtime state is what the product saw or did. `status` and `doctor` report it; i
   `/var/lib/defenseclaw-sensor`: the Tetragon policy names it loaded, each
   user's burn-in progress, operator overrides (a policy you changed or deleted
   with `tetra`) and the pause record. Nothing reads these as policy. The
-  intent is `enterprise.tetragon` in the administrator config.
+  intent is `enterprise.kernel` in the administrator config.
 
 ## The effective policy digest
 
@@ -179,7 +181,7 @@ The digest and the generation appear in these places:
 
 The **Policy** row fails when the gateway applies a different digest than `config.yaml` and its assets compute to (run `defenseclaw-gateway restart`) or when the last reload was rejected. It warns when `config.yaml` was edited outside the writer.
 
-On a managed Linux host whose `enterprise.tetragon.mode` is `observe` or `enforce`, the digest also has a `kernel_policy` component: the digest of the built-in kernel control set, the same on every host of a release. `enterprise linux status` warns `kernel_policy_not_applied` when the sensor helper's applied value differs. It is the value for `enterprise.tetragon.enforce_ack`. An absent `enterprise.tetragon` block and one that spells out the defaults give the same digest.
+On a managed Linux host whose `enterprise.kernel.mode` is `observe` or `enforce`, the digest also has a `kernel_policy` component: the digest of the built-in kernel control set, the same on every host of a release. `enterprise linux status` warns `kernel_policy_not_applied` when the sensor helper's applied value differs. It is the value for `enterprise.kernel.enforce_ack`. An absent `enterprise.kernel` block and one that spells out the defaults give the same digest.
 
 The *config generation* counts writes of the file. The *generation* counts applied policy builds, so it also advances when a pinned asset changes. Two hosts can differ in either counter and still share a digest.
 
@@ -201,7 +203,7 @@ That covers `defenseclaw config set` and `unset`, `defenseclaw policy activate`,
 This device is managed: the asset_policy block and allow lists are set in the admin config (MDM or management plane)
 ```
 
-Reads work: `config get`, `config show`, `status`, `doctor`, `enterprise policy show`. Runtime actions are not config writes and stay available: quarantine, restore, disable, enable, and `enterprise linux tetragon pause` and `resume`. What a standard user may do beyond that is set by the enterprise profile ([Enterprise concepts](/docs/enterprise/concepts)).
+Reads work: `config get`, `config show`, `status`, `doctor`, `enterprise policy show`. Runtime actions are not config writes and stay available: quarantine, restore, disable, enable, and `enterprise linux kernel pause` and `resume`. What a standard user may do beyond that is set by the enterprise profile ([Enterprise concepts](/docs/enterprise/concepts)).
 
 A hand edit of `config.yaml` does not survive. On Linux and macOS the lifecycle compares the file with the last config it applied, puts the applied config back and keeps the edit as `rejected-config.yaml`; `status` warns and `verify` fails with `config_rejected` until a corrected config is pushed. Block and allow rows a user left in `audit.db` before enrollment are ignored, and `ensure` reports how many.
 

@@ -1,0 +1,81 @@
+---
+title: Strands Box (Preview)
+description: The opt-in Strands Box sandbox backend for Claude Code and Codex on supported Linux hosts.
+keywords:
+  - DefenseClaw sandbox
+  - Strands Box
+  - Claude Code
+  - Codex
+---
+
+Strands Box is an opt-in Preview sandbox backend. OpenShell remains the default.
+It is intended for Claude Code and Codex on Linux x86-64 and ARM64 hosts.
+Run `defenseclaw sandbox doctor --backend box` to check the host before selecting it.
+
+Box runs are not supported yet in this release. You can check a host and
+install the pinned Box binary, but every command that would start or run a Box
+sandbox refuses by name and starts nothing, and `sandbox status` reports the
+limit when `sandbox.backend: box` is set. Use OpenShell (the default, or pass `--backend openshell`) to run sandboxes.
+
+```bash
+defenseclaw sandbox doctor --backend box
+defenseclaw sandbox setup --backend box --install
+```
+
+Setup installs Box but does not change the default backend: OpenShell stays
+the default. Pass `--backend box` to a command to use Box. A Box setup refusal
+or run refusal leaves OpenShell available.
+
+## Backend choices
+
+| | OpenShell | Strands Box (Preview) |
+| --- | --- | --- |
+| Default | Yes | No |
+| Sandbox runs | Yes | Not supported yet in this release |
+| Harnesses | See the [sandbox guide](/docs/sandboxes/first-session) | Claude Code and Codex |
+| Host support | See the [Linux](/docs/sandboxes/linux) and [macOS](/docs/sandboxes/macos) guides | Supported Linux x86-64 and ARM64 hosts only |
+| Session shell command | Available | `sandbox exec` is unavailable |
+| Model credentials | Routed to the model destination | Routed to the model destination; the key is available to processes in the Box sandbox |
+
+Box is unavailable on Windows and WSL2. macOS Box support is unavailable in
+this release, including Apple silicon Macs. Box is also unavailable on
+computers managed by your organization. Use OpenShell on supported hosts.
+
+## Preview limits
+
+- Box runs are not supported yet. Box cannot yet show DefenseClaw that a hook
+  call came from the agent's own loaded hooks rather than from another process
+  in the sandbox, so DefenseClaw does not start Box sessions.
+- On Ubuntu hosts that restrict unprivileged user namespaces, Box is
+  unavailable; see [Host checks and refusals](#host-checks-and-refusals).
+- Any process in the Box sandbox can make requests to the model destination
+  using the Box-wide key. Box does not accept `--credential` for additional
+  keys.
+- File masks apply to files that exist when the Box session starts. A masked
+  path that is absent then is forbidden rather than watched for a file
+  created later.
+- Box does not provide a separate `sandbox exec` command. Use the supported
+  agent session commands instead.
+- The `--accept-policy-change` flag on `sandbox start` is inactive in this
+  Preview release while Box runs are not supported yet.
+- Box turns off its upstream phone-home behavior.
+
+## Host checks and refusals
+
+`sandbox doctor --backend box` reports the installed binary, its version and pin,
+host support, and the host's user-namespace prerequisites. `sandbox setup --backend box --install`
+checks platform support (Linux x86-64 or ARM64, non-WSL2, per-user only)
+before downloading anything, and `sandbox doctor --backend box` checks the
+host's user-namespace and AppArmor prerequisites. A missing prerequisite, a failed binary
+pin, an unsupported model route or a policy that Box cannot enforce produces
+a named refusal with a next step. It does not silently run the agent without
+the requested protection.
+
+`sandbox backends` shows whether Box is installed and whether its version and
+pin match this release. The binary's checksum is checked again at launch;
+a custom binary must match the pin.
+
+On Ubuntu hosts that restrict unprivileged user namespaces, keep the host-wide
+AppArmor restriction enabled. Box Preview refuses to start on these hosts, and
+`sandbox doctor --backend box` reports the failed prerequisite. Use OpenShell on that
+host. DefenseClaw does not change the host setting.

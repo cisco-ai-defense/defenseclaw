@@ -131,7 +131,7 @@ profile only.
 | --- | --- | --- | --- |
 | Windows, Entra-joined | Entra accounts | The same as any Entra-joined computer: directory `entra_id`, the SID, the UPN and the tenant ([the Entra guide](/docs/enterprise/identity/entra-id)) | An Entra group only after a built-in local group lists it |
 | Linux, enrolled with the Intune app | Local accounts. The Entra user is only the device's primary user | Directory `local`, source `nss_files`, verified assurance and no principal | Local groups and accounts; no Entra groups. A root Intune script can maintain the local group |
-| macOS, enrolled with Company Portal | Local accounts; with Platform SSO, local accounts linked to Entra users | Directory `local`; with Platform SSO and standalone enterprise, `entra_id` and the UPN for a registered account | macOS groups only: Platform SSO gives no Entra groups ([Entra on macOS](/docs/enterprise/identity/entra-id)) |
+| macOS, enrolled with Company Portal | Local accounts; with Platform SSO, local accounts linked to Entra users | Directory `local`; with Platform SSO and standalone enterprise, `entra_id` and the UPN for a registered account | macOS groups only: Platform SSO gives no Entra groups ([Entra on macOS](/docs/enterprise/identity/entra-id-macos)) |
 
 For that Linux pattern, edit and upload `packaging/mdm/intune/linux/sync-local-group.sh`
 as a separate root platform script ([Linux setup](/docs/enterprise/mdm/intune-linux)).

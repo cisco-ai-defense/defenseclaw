@@ -202,6 +202,8 @@ func evaluateDeterministicAction(
 	profile string,
 	windowsReadings bool,
 ) DeterministicActionEvaluation {
+	endScope := actionfacts.BeginCallScope()
+	defer endScope()
 	var captured actionfacts.Facts
 	var capturedFindings []RuleFinding
 	findings := dispatchTrustedAction(ctx, trustedActionRequest{

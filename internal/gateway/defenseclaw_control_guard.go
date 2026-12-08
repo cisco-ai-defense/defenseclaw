@@ -55,12 +55,21 @@ func defenseClawControlFindings(ctx context.Context, request trustedActionReques
 	if text == "" {
 		return findings
 	}
-	controls := defenseClawControlReader(actionfacts.Analyze(request.Input), text)
+	facts := actionfacts.Analyze(request.Input)
+	if len(facts.Commands) == 0 && !actionfacts.KnownTool(request.Input.Tool) {
+		// A generic tool's command given where the reader reads none (a
+		// params object) is read as the text the guards read
+		// (rel-1-0-10:GAP-2544).
+		input := request.Input
+		input.Command, input.Args, input.Argv = text, nil, nil
+		facts = actionfacts.Analyze(input)
+	}
+	controls := defenseClawControlReader(facts, text)
 	// A program run through static prefix wrappers that hand it its argv
 	// unchanged (chrt -i 0 pkill -f defenseclaw, taskset 0x1 defenseclaw
 	// uninstall --all) is read as its plain call too (GAP-1494,
 	// actionfacts.WrapperUnwrapExactTwin).
-	if twin, ok := actionfacts.WrapperUnwrapExactTwin(text); ok {
+	if twin, ok, _ := canonicalWrapperPlanOf(request, text).ExactTwin(); ok {
 		input := request.Input
 		input.Command, input.Args, input.Argv = twin, nil, nil
 		controls = append(controls, defenseClawControlReader(actionfacts.Analyze(input), twin)...)

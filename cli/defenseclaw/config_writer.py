@@ -52,14 +52,14 @@ import tempfile
 import threading
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from defenseclaw import file_permissions
+from defenseclaw import file_permissions, sandbox_keys
 from defenseclaw.file_lock import FileLockTimeoutError, locked_file_update
 
 LOCK_SUFFIX = ".lock"
@@ -132,12 +132,17 @@ RESTART_KEYS = (
     "enterprise.profile",
     "enterprise.network",
     "enterprise.openshell",
+    "enterprise.sandbox",
+    # The backend a sandbox runs on is read at start (M-CFG-7).
+    "sandbox.backend",
+    "sandbox.box",
     "enterprise.cowork_vm_sensor",
     "environment",
     "tenant_id",
     "workspace_id",
     "discovery_source",
-    # Fleet keys that require a restart (MQTT connections, signing keys).
+    # Fleet keys that require a restart (MQTT connections, signing keys,
+    # registration and verdict cache initialized at startup).
     "fleet.mqtt_broker_url",
     "fleet.mqtt_require_tls",
     "fleet.ota_key_env",
@@ -145,6 +150,8 @@ RESTART_KEYS = (
     "fleet.device_key_env",
     "fleet.mqtt_user_env",
     "fleet.mqtt_pass_env",
+    "fleet.auto_register",
+    "fleet.verdict_cache_size",
     "fleet.enabled",
 )
 
@@ -946,7 +953,7 @@ def _cascade_lane_refusal(name: str, lane: str, value: Any) -> str:
     """
     allowed = "off, shadow" if lane == "secret_flow" else "on, shadow, off"
     if lane == "secret_flow" and isinstance(value, str) and value.strip().lower() == "on":
-        return f'{name} "{value}" is not available in 1.0.10; allowed: {allowed}.'
+        return f'{name} "{value}" is not available: the lane ships shadow-only; allowed: {allowed}.'
     return f"{name} must be one of {allowed}."
 
 
@@ -1024,7 +1031,7 @@ def _plain_error_text(exc: BaseException, *, value: Any = None, directory: str =
         # the gateway does (GAP-0546).
         return _cascade_lane_refusal(name, lane.group(1), value)
     if code == "pattern":
-        if name == "openshell.trusted_ca_bundle":
+        if name in ("openshell.trusted_ca_bundle", "sandbox.openshell.trusted_ca_bundle"):
             return f"{name} must be an absolute path or start with ~/ (for example, ~/proxy-root-ca.pem)."
         if name == "update.source":
             # http:// is refused on purpose: release files come over TLS only (GAP-1065).
@@ -1232,7 +1239,9 @@ def _patch(current: bytes, changes: list[Change], source_name: str) -> tuple[byt
     document = _parse_config_document(current)
     mutations = []
     changed: list[str] = []
+    version = sandbox_keys.document_config_version(document) if current.strip() else _new_document_version()
     for change in changes:
+        change = _sandbox_change(version, change)
         parts = parse_path(change.path)
         before = _lookup(document, parts)
         if change.unset:
@@ -1269,11 +1278,46 @@ def _patch(current: bytes, changes: list[Change], source_name: str) -> tuple[byt
     if not mutations:
         return current, []
     if not current.strip():
-        from defenseclaw.config import CURRENT_CONFIG_VERSION
-
-        current = f"config_version: {CURRENT_CONFIG_VERSION}\n".encode()
+        current = f"config_version: {_new_document_version()}\n".encode()
     prepared = prepare_v8_yaml_write(current, _ordered_mutations(mutations), source_name=source_name, any_path=True)
     return prepared.candidate, changed
+
+
+def _new_document_version() -> int:
+    from defenseclaw.config import new_config_version
+
+    return new_config_version()
+
+
+def _sandbox_change(version: int, change: Change) -> Change:
+    """``change`` with its sandbox key path spelled the way a document of
+    ``version`` holds it (Go configwrite sandboxChangePath).
+
+    Writers name config_version 10 paths (``sandbox.*``); a config_version 9
+    document keeps them under ``openshell:``, so they are translated, and a
+    path it has no place for is refused with the migrate hint. A
+    config_version 10 document refuses an old ``openshell`` path with its new
+    name.
+    """
+    if version >= sandbox_keys.CONFIG_VERSION_V10:
+        renamed, ok = sandbox_keys.sandbox_key_v10(change.path)
+        if not ok:
+            raise ConfigWriteError(
+                f"{change.path} was split into {sandbox_keys.SANDBOX_KEY} and "
+                f"{sandbox_keys.SANDBOX_OPENSHELL_KEY} in config_version 10"
+            )
+        if renamed != change.path:
+            raise ConfigWriteError(f"{change.path} was renamed {renamed} in config_version 10")
+        return change
+    spelled, ok = sandbox_keys.sandbox_key_v9(change.path)
+    if not ok:
+        raise ConfigWriteError(
+            f"{change.path} needs config_version {sandbox_keys.CONFIG_VERSION_V10}; "
+            "run `defenseclaw config migrate` first"
+        )
+    if spelled == change.path:
+        return change
+    return replace(change, path=spelled)
 
 
 def render_document(current: bytes, document: dict[str, Any], source_name: str) -> bytes:

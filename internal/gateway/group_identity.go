@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
@@ -101,26 +104,44 @@ func (d groupDomains) names(domain string) bool {
 	return d.netbios != "" && useridentity.EqualFold(domain, d.netbios) || d.dns != "" && useridentity.EqualFold(domain, d.dns)
 }
 
-// qualifiedKey is the folded identity of the group name in domain: the
+// groupQualifiedKey keeps the own-domain marker separate from a directory
+// domain spelling: even an unusual domain string cannot impersonate it.
+type groupQualifiedKey struct {
+	domain string
+	name   string
+	own    bool
+}
+
+// qualifiedKey is the folded identity of a group in a domain: the
 // subject's own domain has one key for both of its spellings.
-func (d groupDomains) qualifiedKey(domain, name string) string {
-	key := foldKey(domain)
-	if d.names(domain) {
-		key = "\x01"
+func (d groupDomains) qualifiedKey(domain, name string) groupQualifiedKey {
+	key := groupQualifiedKey{name: foldKey(name), own: d.names(domain)}
+	if !key.own {
+		key.domain = foldKey(domain)
 	}
-	return key + "\x00" + foldKey(name)
+	return key
 }
 
 // pairedGroupSpellings lists the other spellings of a qualified group name
 // in the verified domains pairs names, for the group checks: CORP\name for
-// name@corp.example.com and the reverse. A bare or opaque name has none.
+// name@corp.example.com and the reverse. A bare name has the subject's
+// verified domain spellings; an opaque name has none.
 func pairedGroupSpellings(group string, pairs []groupDomains) []string {
 	domain, name, form := splitGroupName(group)
-	if form != groupNameQualified {
+	if form == groupNameOpaque {
 		return nil
 	}
 	var out []string
 	for _, pair := range pairs {
+		if form == groupNameBare {
+			if pair.dns != "" {
+				out = append(out, name+"@"+pair.dns)
+			}
+			if pair.netbios != "" {
+				out = append(out, pair.netbios+`\`+name)
+			}
+			continue
+		}
 		if !pair.paired() || !pair.names(domain) {
 			continue
 		}
@@ -133,17 +154,23 @@ func pairedGroupSpellings(group string, pairs []groupDomains) []string {
 	return out
 }
 
-// groupSpellingsFold reports whether two qualified spellings name the same
-// group of one verified domain by its NetBIOS and DNS names (CORP\name and
-// name@corp.example.com): what a host answers a group by when its NSS
-// service resolves the other spelling, so the matcher folds them. Only a
-// pair of one of pairs folds (the matcher folds the subject's own domain and
-// no other): a respelling into another domain (CORP\name answered as
+// groupSpellingsFold reports whether a bare name or two qualified spellings
+// name the same group in a verified domain: what a host answers a group by
+// when its NSS service resolves the other spelling. A bare name needs one
+// verified own-domain spelling; two differently qualified spellings need
+// the verified pair. A respelling into another domain (CORP\name answered as
 // name@trust.example.com) is a mismatch that the warning must keep
 // (GAP-1136).
 func groupSpellingsFold(written, listed string, pairs []groupDomains) bool {
 	wDomain, wName, wForm := splitGroupName(written)
 	lDomain, lName, lForm := splitGroupName(listed)
+	if wForm == groupNameBare && lForm == groupNameQualified && useridentity.EqualFold(wName, lName) {
+		for _, pair := range pairs {
+			if pair.names(lDomain) {
+				return true
+			}
+		}
+	}
 	if wForm != groupNameQualified || lForm != groupNameQualified || !useridentity.EqualFold(wName, lName) ||
 		strings.Contains(written, `\`) == strings.Contains(listed, `\`) || useridentity.EqualFold(wDomain, lDomain) {
 		return false
@@ -159,13 +186,39 @@ func groupSpellingsFold(written, listed string, pairs []groupDomains) bool {
 // foldedGroupQualify is qualify for the group checks, without the respelling
 // the matcher folds: a group that the host lists under the other spelling of
 // a verified domain is selected as written, so it has no respelled warning.
-func foldedGroupQualify(qualify func(context.Context, string) string, pairs []groupDomains) func(context.Context, string) string {
+// A bare spelling the host resolves beside an own-domain directory group
+// keeps its qualified answer so the warning can describe a collision.
+func foldedGroupQualify(exists func(context.Context, string) (bool, error), qualify func(context.Context, string) string, pairs []groupDomains) func(context.Context, string) string {
 	if qualify == nil || len(pairs) == 0 {
 		return qualify
 	}
+	foldedExists := foldedGroupExists(exists, pairs)
 	return func(ctx context.Context, name string) string {
 		listed := qualify(ctx, name)
-		if listed != "" && groupSpellingsFold(name, listed, pairs) {
+		if listed == "" {
+			return ""
+		}
+		folds := groupSpellingsFold(name, listed, pairs)
+		if _, _, form := splitGroupName(name); form == groupNameBare && exists != nil {
+			known, err := groupExistsWithLowercase(ctx, exists, name)
+			if err == nil && known {
+				return listed // the bare spelling itself resolves too
+			}
+			if err != nil {
+				return "" // a failed lookup does not prove a bare-name collision
+			}
+			if folds {
+				return ""
+			}
+			// A qualified answer from another domain must not turn a
+			// match found under the subject's own domain into a false
+			// local-group collision warning.
+			if own, ownErr := foldedExists(ctx, name); ownErr != nil || own {
+				return ""
+			}
+			return listed
+		}
+		if folds {
 			return ""
 		}
 		return listed
@@ -175,10 +228,10 @@ func foldedGroupQualify(qualify func(context.Context, string) string, pairs []gr
 // verifiedGroupDomainsMax bounds the identity records one pass reads.
 const verifiedGroupDomainsMax = 64
 
-// verifiedGroupDomains lists the domains the matcher folds for the accounts
-// of this device, for the group checks: for each account the guardian's
-// identity records name, the own verified domain (groupDomainsOf) of the
-// subject the matcher builds from that account's facts
+// verifiedGroupDomainsWith lists the domains the matcher folds for the
+// accounts of this device, for the group checks: for each account the
+// guardian's identity records name, the own verified domain (groupDomainsOf)
+// of the subject the matcher builds from that account's facts
 // (profileSubjectFromVerified), the facts requests of the account carry
 // (cachedDirectoryFacts) or, while none are cached (config validate, a
 // gateway no hook of the account has reached yet), explain's lookup of them
@@ -189,26 +242,38 @@ const verifiedGroupDomainsMax = 64
 // DOMAIN\name of the joined domain kept a respelled warning although the
 // matcher selected it; on a Mac the record's account domain (GAP-0635) is
 // in the facts. Standalone Windows matches a group by its SID
-// (profileGroupSIDs) and folds no spelling, so it has none. One lookup per
-// DNS domain is enough: every account of a domain has its pair. ctx bounds
-// the lookups.
-func verifiedGroupDomains(ctx context.Context, spoolDir string) []groupDomains {
+// (profileGroupSIDs) and folds no spelling, so it has none.
+// Each record may prove only one spelling, or a later account may confirm
+// both. The record cap and ctx bound the lookups.
+func verifiedGroupDomainsWith(ctx context.Context, spoolDir string,
+	validate func(string, string) error,
+	cached func(string) (useridentity.DirectoryFacts, time.Time, bool),
+	lookup func(string) (useridentity.DirectoryFacts, error),
+	accountName func(string) (string, bool),
+) []groupDomains {
 	if strings.TrimSpace(spoolDir) == "" || runtime.GOOS == "windows" {
 		return nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cached, lookup := cachedDirectoryFacts, profileExplainDirectoryFacts
 	var out []groupDomains
-	known := func(dns string) bool {
-		return dns != "" && slices.ContainsFunc(out, func(have groupDomains) bool { return useridentity.EqualFold(have.dns, dns) })
+	known := func(pair groupDomains) bool {
+		return slices.ContainsFunc(out, func(have groupDomains) bool {
+			return useridentity.EqualFold(have.netbios, pair.netbios) && useridentity.EqualFold(have.dns, pair.dns)
+		})
 	}
-	for _, record := range enterprisehooks.ReadIdentitySpoolRecords(spoolDir, validateManagedGuardianAuthorization, verifiedGroupDomainsMax) {
+	for _, record := range enterprisehooks.ReadIdentitySpoolRecords(spoolDir, validate, verifiedGroupDomainsMax) {
 		if ctx.Err() != nil {
 			break
 		}
-		if known(strings.TrimSuffix(strings.TrimSpace(record.Facts.Domain), ".")) {
+		// Once another account has proved both spellings of this DNS
+		// domain, another directory lookup cannot add a spelling the
+		// matcher needs. A partial pair still needs a later account.
+		recordDNS := strings.TrimSuffix(strings.TrimSpace(record.Facts.Domain), ".")
+		if recordDNS != "" && slices.ContainsFunc(out, func(have groupDomains) bool {
+			return have.paired() && useridentity.EqualFold(have.dns, recordDNS)
+		}) {
 			continue
 		}
 		facts, _, ok := cached(record.Key)
@@ -232,7 +297,7 @@ func verifiedGroupDomains(ctx context.Context, spoolDir string) []groupDomains {
 		// merging any record let the warning fold the domain of a record
 		// the matcher never reads, such as a removed account's whose uid a
 		// new account holds (rel-1-0-10:GAP-1740).
-		holder, named := profileExplainAccountName(record.Key)
+		holder, named := accountName(record.Key)
 		if named && spoolRecordNamesAccount(record, holder) && !spoolRecordOfOtherSID(record, facts.AccountSID) {
 			facts = mergeSpoolFacts(facts, record)
 		}
@@ -240,7 +305,14 @@ func verifiedGroupDomains(ctx context.Context, spoolDir string) []groupDomains {
 			UserID: record.Key, IDKind: useridentity.KindForID(record.Key), UserName: holder, Directory: facts,
 		}, false)
 		pair := groupDomainsOf(&subject)
-		if strings.ContainsAny(pair.netbios, `\/@ `) || !pair.paired() || known(pair.dns) {
+		if strings.ContainsAny(pair.netbios, `\/@ `) {
+			pair.netbios = ""
+		}
+		// A single verified spelling is enough for a bare assignment: the
+		// matcher accepts that spelling without inventing the other one.
+		// Keep both a partial and a later complete pair for the same DNS
+		// domain, since the later account may confirm its NetBIOS name.
+		if pair.netbios == "" && pair.dns == "" || known(pair) {
 			continue
 		}
 		out = append(out, pair)
@@ -255,7 +327,9 @@ func verifiedGroupDomains(ctx context.Context, spoolDir string) []groupDomains {
 // inside the pass's time budget, which can outlive the caller, so it takes
 // the lookups when it is made.
 func matcherFoldedGroupChecks(spoolDir string) (func(context.Context, string) (bool, error), func(context.Context, string) string) {
-	groupExists, groupQualify := profileGroupExists, profileGroupQualifiedName
+	validate := validateManagedGuardianAuthorization
+	cached, lookup, accountName := cachedDirectoryFacts, profileExplainDirectoryFacts, profileExplainAccountName
+	groupExists, groupQualify := profileGroupExists, profileGroupQualifiedNameFor(validate)
 	var (
 		once    sync.Once
 		exists  func(context.Context, string) (bool, error)
@@ -263,8 +337,8 @@ func matcherFoldedGroupChecks(spoolDir string) (func(context.Context, string) (b
 	)
 	load := func(ctx context.Context) {
 		once.Do(func() {
-			pairs := verifiedGroupDomains(ctx, spoolDir)
-			exists, qualify = foldedGroupExists(groupExists, pairs), foldedGroupQualify(groupQualify, pairs)
+			pairs := verifiedGroupDomainsWith(ctx, spoolDir, validate, cached, lookup, accountName)
+			exists, qualify = foldedGroupExists(groupExists, pairs), foldedGroupQualify(groupExists, groupQualify, pairs)
 		})
 	}
 	return func(ctx context.Context, name string) (bool, error) {
@@ -276,25 +350,62 @@ func matcherFoldedGroupChecks(spoolDir string) (func(context.Context, string) (b
 		}
 }
 
+// groupExistsWithLowercase asks a case-sensitive host for the spelling as
+// written and for its lowercase form, which the case-insensitive matcher
+// also accepts. A failed lookup remains unknown unless another spelling
+// proves the group exists.
+func groupExistsWithLowercase(ctx context.Context, exists func(context.Context, string) (bool, error), name string) (bool, error) {
+	known, err := exists(ctx, name)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if known {
+		return true, err
+	}
+	lower := strings.ToLower(norm.NFC.String(name))
+	if lower == norm.NFC.String(name) {
+		return false, err
+	}
+	other, otherErr := exists(ctx, lower)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if otherErr == nil && other {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return false, otherErr
+}
+
 // foldedGroupExists is exists for a group the matcher also selects by its
-// paired spelling: it is known when the host knows either spelling, so a
-// group name written dc-devs@corp.example.com on a Mac that lists
-// CORP\dc-devs is not reported as unknown.
+// paired spelling or lowercase form: it is known when the host knows any
+// selected spelling, so a group written dc-devs@corp.example.com on a Mac
+// that lists CORP\dc-devs is not reported as unknown.
 func foldedGroupExists(exists func(context.Context, string) (bool, error), pairs []groupDomains) func(context.Context, string) (bool, error) {
 	if len(pairs) == 0 {
 		return exists
 	}
 	return func(ctx context.Context, name string) (bool, error) {
-		known, err := exists(ctx, name)
-		if known || ctx.Err() != nil {
+		known, err := groupExistsWithLowercase(ctx, exists, name)
+		if known {
 			return known, err
 		}
+		firstErr := err
 		for _, spelling := range pairedGroupSpellings(name, pairs) {
-			if other, otherErr := exists(ctx, spelling); otherErr == nil && other {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			other, otherErr := groupExistsWithLowercase(ctx, exists, spelling)
+			if otherErr == nil && other {
 				return true, nil
 			}
+			if firstErr == nil && otherErr != nil {
+				firstErr = otherErr
+			}
 		}
-		return known, err
+		return false, firstErr
 	}
 }
 

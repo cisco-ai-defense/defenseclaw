@@ -62,22 +62,22 @@ WHEEL_SECURITY_FLOOR_CONTRACT = {
     "opentelemetry-api": (">=1.45.2", None),
 }
 
-# CVE-2026-112906/112907/112913/112914/112937/112940 are fixed in filelock
-# 4.2.1, and every fixed release requires Python >=3.11: 1.0.5 dropped
+# CVE-2026-144395 and related filelock advisories are fixed in 4.3.0.
+# Every fixed release requires Python >=3.11: 1.0.5 dropped
 # Python 3.10 so no supported wheel installs a vulnerable filelock (GAP-1715).
-FILELOCK_SECURITY_FLOOR = ">=4.2.1"
+FILELOCK_SECURITY_FLOOR = ">=4.3.0"
 
-SKILL_SCANNER_VERSION = "2.3.2"
-# 2.3.2 ships only platform wheels (each bundles a CEL helper): no
+SKILL_SCANNER_VERSION = "2.3.3"
+# 2.3.3 ships only platform wheels (each bundles a CEL helper): no
 # py3-none-any, Windows arm64 or musl wheel, and Python >=3.11.
 SKILL_SCANNER_WHEELS = {
-    "macosx_13_0_arm64": "dcc22928431cf570285b3de874adec9f5e43b7dfa207a9b259b6f9e9489f34e4",
-    "macosx_13_0_x86_64": "2e85840899fe98e116d0e93da08f83c0c58843b4adf1a0ef388c6da92cf7a9a2",
-    "manylinux_2_17_aarch64": "e97e9a9cb9bd0ca71116c1b5185dffc3ad7b20c9bec25468fdffa6720f959557",
-    "manylinux_2_17_x86_64": "0222d84c9c98419623d1e2a1b56a52af4b9ca07a6e9767cb6241dc7a16f0efa5",
-    "win_amd64": "cd4d17147604b1623c5caec6e21d093741fb95ab9ee112741e12b60fe758a611",
+    "macosx_13_0_arm64": "5c9b34907a13f9f9f874a0237fc702d3ce102e8c34d3a73722aa29c0119153d5",
+    "macosx_13_0_x86_64": "e2adc2e23fb8230c0467dcbf57bc1599c2f7af097e987ba41b37a56b56187799",
+    "manylinux_2_17_aarch64": "0ce3aaf89e31684feadb6f87322565ab7476b80ea29f4ba5bf9bca06ab6049b8",
+    "manylinux_2_17_x86_64": "b4941d549e0dcbebdce5d5913a785aac356f9a1de3004207a19409c3fe1b5db0",
+    "win_amd64": "592e25ca7e6a9dc85e25b1ebe3c51842d7ee9a7a3c657bdc4fac915885f41a67",
 }
-MCP_SCANNER_VERSION = "4.8.7"
+MCP_SCANNER_VERSION = "4.8.8"
 LITELLM_PLATFORM_WHEELS = (
     "macosx_11_0_arm64",
     "macosx_10_12_x86_64",
@@ -85,7 +85,7 @@ LITELLM_PLATFORM_WHEELS = (
     "manylinux_2_28_x86_64",
     "win_amd64",
 )
-MCP_SCANNER_SHA256 = "55142609f3519b8fd80ec491c1c3bb9e17c2370fb65d6052a07022d4a8906350"
+MCP_SCANNER_SHA256 = "447fea3edcba17d88fb58a237d7cf0e2dc5e818febf03385e620268f0e6f40fb"
 TEXTUAL_LOCKED_VERSION = "8.2.8"
 MAGIKA_MINIMUM_VERSION = Version("1.0.2")
 WINDOWS_PYTHON_313_ONNXRUNTIME_MINIMUM = Version("1.21.0")
@@ -213,7 +213,7 @@ def test_filelock_floor_is_unmarked_in_source_and_lock() -> None:
     edges = [dependency for dependency in project["dependencies"] if dependency["name"] == "filelock"]
     assert len(edges) == 1 and "marker" not in edges[0]
     versions = [Version(package["version"]) for package in lock["package"] if package["name"] == "filelock"]
-    assert versions and min(versions) >= Version("4.2.1")
+    assert versions and min(versions) >= Version("4.3.0")
 
 
 def test_dev_graph_does_not_force_incompatible_snapshot_metadata() -> None:
@@ -315,16 +315,16 @@ def test_windows_python_313_dependency_lock_has_supported_onnxruntime_wheel() ->
 
 def test_scanner_metadata_intersection_is_satisfiable() -> None:
     # Authoritative Requires-Dist fields from the shipped scanner wheels:
-    # skill scanner 2.3.2: rich>=14.0,<15, textual>=7.0,<9, litellm>=1.89.7,<2
-    # (the litellm bound is the 2.2.1 value; 2.3.2 metadata no longer lists it);
-    # Textual 8.2.8: rich>=14.2; MCP scanner 4.8.7 declares litellm==1.93.2,
-    # which DefenseClaw overrides (GAP-0020; test_mcp_scanner_litellm_override.py);
+    # skill scanner 2.3.3: rich>=14.0,<15, textual>=7.0,<9, markdown-it-py>=4.0,<5,
+    # litellm>=1.100.4,<2 minus 1.101.0..1.103.0 and 1.107.0;
+    # Textual 8.2.8: rich>=14.2; MCP scanner 4.8.8: rich>=13.7.0 and
+    # litellm>=1.93.2 minus 1.94.0-1.96.1 (test_python_dependency_metadata.py);
     # project policy: Textual>=8.2.8,<9, Rich>=14.2,<15, LiteLLM>=1.103.10,<1.104.
     intersections = {
         "rich": [Requirement("rich<15,>=14.0"), Requirement("rich>=14.2"), Requirement("rich>=14.2,<15")],
         "textual": [Requirement("textual<9,>=7.0"), Requirement("textual>=8.2.8,<9")],
         "litellm": [
-            Requirement("litellm<2,>=1.89.7"),
+            Requirement("litellm!=1.101.0,!=1.101.1,!=1.101.2,!=1.102.0,!=1.102.1,!=1.103.0,!=1.107.0,<2,>=1.100.4"),
             Requirement("litellm>=1.103.10,<1.104.0"),
         ],
         "importlib-metadata": [
@@ -365,7 +365,7 @@ def test_production_textual_behavior_has_a_packaging_floor() -> None:
     assert hasattr(App, "ansi_color")
 
 
-@pytest.mark.skipif(sys.version_info < (3, 11), reason="skill-scanner 2.3.2 requires Python 3.11+")
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="skill-scanner 2.3.3 requires Python 3.11+")
 def test_pinned_skill_scanner_api_and_local_scan(tmp_path: Path) -> None:
     """Exercise every upstream API entry point used by the production wrapper."""
     assert importlib_metadata.version("cisco-ai-skill-scanner") == SKILL_SCANNER_VERSION

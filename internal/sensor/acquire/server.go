@@ -81,6 +81,10 @@ type TetragonConfig struct {
 	// and connected time from the event stream (plane.TetragonOptions).
 	Tap    func(plane.KernelBatch)
 	Stream func(plane.StreamState)
+	// WrapNative, when set, wraps the native source a helper serves when it
+	// runs no Tetragon session: the Shirudo backend adds the shield's
+	// records to the native events.
+	WrapNative func(plane.Source) plane.Source
 }
 
 // tetragonMode is the effective Tetragon mode ("" when the helper has none).
@@ -459,7 +463,11 @@ func (s *Server) planeSource() plane.Source {
 			Tap: tetragon.Tap, Stream: tetragon.Stream,
 		})
 	}
-	return nativeBackend{Source: s.acquirer.PlaneSource(s.config.HomeDirs), mode: firstNonEmpty(tetragon.Mode, "off")}
+	native := plane.Source(nativeBackend{Source: s.acquirer.PlaneSource(s.config.HomeDirs), mode: firstNonEmpty(tetragon.Mode, "off")})
+	if tetragon.WrapNative != nil {
+		return tetragon.WrapNative(native)
+	}
+	return native
 }
 
 // nativeBackend is the native source of a Tetragon-aware helper that does

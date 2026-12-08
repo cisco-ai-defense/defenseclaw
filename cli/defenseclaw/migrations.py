@@ -56,6 +56,7 @@ import click
 import yaml
 
 from defenseclaw import legacy_connector, removed_connectors, ux
+from defenseclaw.box_rollback_preflight import box_state_root, needs_box_preflight
 from defenseclaw.file_lock import locked_file_update
 from defenseclaw.file_permissions import (
     copy_windows_dacl,
@@ -1634,7 +1635,16 @@ def _read_config_text(cfg_path: str) -> str | None:
         # utf-8-sig drops a byte order mark (GAP-0386), so a rewrite of the
         # first key matches and the file is written back without it.
         with open(cfg_path, encoding="utf-8-sig", newline="") as f:
-            return f.read()
+            text = f.read()
+        from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+        try:
+            refused = sandbox_version_shape_error(yaml.safe_load(text))
+        except yaml.YAMLError:
+            refused = None  # The migration's existing parser reports malformed YAML.
+        if refused is not None:
+            raise MigrationError(refused[1])
+        return text
     except OSError as exc:
         ux.warn(f"could not read {cfg_path}: {exc}", indent="    ")
         return None
@@ -3216,7 +3226,7 @@ def _remove_or_replace_hint(removable: list[str], *, force: bool, can_remove: bo
 # DefenseClaw guards OpenCode V2 only since this release (#1373); earlier
 # releases guard V1 only. Remove both checks with the 1.0.x upgrade path.
 _OPENCODE_V2_SINCE = (1, 0, 6)
-_OPENCODE_V2_INSTALL = "npm uninstall -g opencode-ai && npm install -g @opencode/cli@2"
+_OPENCODE_V2_INSTALL = "npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.2"
 
 
 def _opencode_configured(data_dir: str) -> bool:
@@ -3335,6 +3345,100 @@ def _opencode_v2_in_known_places(data_dir: str) -> tuple[str, str] | None:
             if normalize_agent_version(version).split(".", 1)[0] == "2":
                 return version, os.path.dirname(meta)
     return None
+
+
+def check_box_rollback(data_dir: str, back_to: str, *, config_path: str | None = None) -> None:
+    """Refuse an older release while any Box state may still need this one.
+
+    The older installer cannot inspect Box records. Both its rollback and
+    downgrade preflights inspect the default root, the record index and the
+    configured custom root before changing files. Unknown state refuses.
+    """
+    try:
+        needs_check = needs_box_preflight(back_to)
+    except ValueError as exc:
+        raise MigrationError("Box downgrade safety cannot be checked for an invalid target version.") from exc
+    if not needs_check:
+        return
+
+    data_dir = os.path.realpath(os.path.expanduser(data_dir))
+    roots = [os.path.join(data_dir, "sandbox", name) for name in ("box-records", "box")]
+    default_config_path = os.path.join(data_dir, "config.yaml")
+    override = os.environ.get("DEFENSECLAW_CONFIG")
+    configs: dict[str, tuple[str, bool]] = {}
+    candidates = [(default_config_path, False)]
+    if override:
+        candidates.append((override, True))
+    if config_path:
+        candidates.append((config_path, os.path.realpath(os.path.expanduser(config_path)) != default_config_path))
+    for path, required in candidates:
+        physical = os.path.realpath(os.path.expanduser(path))
+        # Passing the active default path from the shim does not make a new
+        # install's missing config an error. An override is required.
+        old = configs.get(physical)
+        configs[physical] = (path, required or old is not None and old[1])
+    for path, required in configs.values():
+        custom = _box_configured_root(path, required)
+        if custom:
+            roots.append(custom)
+
+    for root in roots:
+        state = box_state_root(root)
+        if state in ("missing", "empty"):
+            continue
+        if state == "linked":
+            raise MigrationError("Box state cannot be checked; a state path is a symbolic link. Nothing was changed.")
+        if state == "invalid":
+            raise MigrationError("Box state cannot be checked; a state path is not a directory. Nothing was changed.")
+        if state == "unreadable":
+            raise MigrationError("Box state cannot be checked; a state directory is unreadable. Nothing was changed.")
+        if state == "present":
+            raise MigrationError(
+                f"DefenseClaw {back_to} cannot manage Box state here; nothing was changed. "
+                "Inspect the Box records and data directory (or run 'defenseclaw sandbox list'), "
+                "stop and delete any Box sandbox with 'defenseclaw sandbox stop NAME' and "
+                "'defenseclaw sandbox delete NAME', then remove any remaining or incomplete Box state before trying again."
+            )
+
+
+def _box_configured_root(config_path: str, required: bool) -> str | None:
+    """Read one possible config; an unknown custom Box root cannot pass."""
+    try:
+        with open(os.path.expanduser(config_path), encoding="utf-8") as stream:
+            parsed = yaml.safe_load(stream)
+    except FileNotFoundError as exc:
+        if required:
+            raise MigrationError("Box state cannot be checked; the selected configuration is missing. Nothing was changed.") from exc
+        return None
+    except (OSError, ValueError, RecursionError, yaml.YAMLError) as exc:
+        raise MigrationError("Box state cannot be checked; the configuration is unreadable. Nothing was changed.") from exc
+    if parsed is None:
+        parsed = {}
+    if not isinstance(parsed, Mapping):
+        raise MigrationError("Box state cannot be checked; the configuration is invalid. Nothing was changed.")
+    sandbox = parsed.get("sandbox")
+    if sandbox is None:
+        sandbox = {}
+    if not isinstance(sandbox, Mapping):
+        raise MigrationError("Box state cannot be checked; the sandbox configuration is invalid. Nothing was changed.")
+    box = sandbox.get("box")
+    if box is None:
+        box = {}
+    if not isinstance(box, Mapping):
+        raise MigrationError("Box state cannot be checked; the Box configuration is invalid. Nothing was changed.")
+    custom = box.get("data_dir")
+    if custom is not None and custom != "":
+        if not isinstance(custom, str) or "\x00" in custom or not os.path.isabs(os.path.expanduser(custom)):
+            raise MigrationError("Box state cannot be checked; its data directory is invalid. Nothing was changed.")
+        return os.path.expanduser(custom)
+    return None
+
+
+def check_rollback_prerequisites(data_dir: str, back_to: str, *, downgrade: bool = False,
+                                 config_path: str | None = None) -> None:
+    """Run every older-release safety preflight through one entry point."""
+    check_box_rollback(data_dir, back_to, config_path=config_path)
+    check_opencode_rollback(data_dir, back_to, downgrade=downgrade)
 
 
 def check_opencode_rollback(data_dir: str, back_to: str, *, downgrade: bool = False) -> None:
@@ -3776,16 +3880,21 @@ def _legacy_providers_overlay_pending(config_path: str, data_dir: str) -> bool:
 
 def _fold_legacy_providers_overlay(ctx: MigrationContext) -> None:
     """Fold a legacy custom-providers.json into llm_providers of a config
-    that is already config_version 9 (GAP-0163). The one implementation is
-    Go (``defenseclaw-gateway config migrate --to 9``): the lists are unioned,
-    config.yaml keeps its values, and a field both set to different values
-    folds nothing. That refusal is a warning, not a failure: config.yaml and
-    the file stay as they are and the gateway keeps merging the file."""
-    from defenseclaw.config_inspect import ConfigInspectError, migrate_config_v9
+    that is already on its target config_version (GAP-0163). The one
+    implementation is Go (``defenseclaw-gateway config migrate``, which folds
+    before it moves anything): the lists are unioned, config.yaml keeps its
+    values, and a field both set to different values folds nothing. That
+    refusal is a warning, not a failure: config.yaml and the file stay as
+    they are and the gateway keeps merging the file. A config_version 9 file
+    is folded with ``--to 9`` so it stays on 9; ``--to 9`` would move a
+    config_version 10 file back, so that one is folded with ``--to 10``."""
+    from defenseclaw.config import CONFIG_VERSION_V9, source_config_version
+    from defenseclaw.config_inspect import ConfigInspectError, migrate_config_v9, migrate_config_v10
 
     config_path = os.path.abspath(os.path.expanduser(ctx.active_config_path()))
+    fold = migrate_config_v9 if (source_config_version(path=config_path) or 0) <= CONFIG_VERSION_V9 else migrate_config_v10
     try:
-        result = migrate_config_v9(config_path=config_path)
+        result = fold(config_path=config_path)
     except ConfigInspectError as exc:
         raise MigrationError(f"folding the legacy custom-providers.json into config.yaml failed: {exc}") from exc
     _report_providers_fold(ctx, result)
@@ -3925,8 +4034,10 @@ def migrate(
     from defenseclaw import __version__
     from defenseclaw.config import (
         CURRENT_CONFIG_VERSION,
+        NEW_CONFIG_VERSION,
         ConfigVersionError,
         config_damage_message,
+        new_config_version,
         source_config_version,
     )
 
@@ -3943,7 +4054,7 @@ def migrate(
     except ConfigVersionError as exc:
         raise MigrationError(str(exc)) from exc
     if version is None:
-        return MigrateResult(None, CURRENT_CONFIG_VERSION)
+        return MigrateResult(None, new_config_version())
     if version == 0 and (damage := config_damage_message(config_path)):
         # An empty file is not a 0.x install to import (GAP-1633).
         raise MigrationError(damage)
@@ -3955,11 +4066,13 @@ def migrate(
         )
     ctx.openclaw_home = os.path.expanduser(openclaw_home or _configured_openclaw_home(config_path))
 
-    target = (
-        _FIRST_V8_CONFIG_VERSION
-        if version <= _FIRST_V8_CONFIG_VERSION and _secure_client_stays_on_v8(config_path)
-        else CURRENT_CONFIG_VERSION
-    )
+    if version <= _FIRST_V8_CONFIG_VERSION and _secure_client_stays_on_v8(config_path):
+        target = _FIRST_V8_CONFIG_VERSION
+    elif version <= NEW_CONFIG_VERSION:
+        # An upgrade writes what a new config.yaml gets (config.NEW_CONFIG_VERSION).
+        target = new_config_version()
+    else:
+        target = CURRENT_CONFIG_VERSION
     steps = _pending_migration_steps(version, from_version, data_dir, config_path, target)
     names = [name for name, _step in steps]
     if check:
@@ -3981,7 +4094,7 @@ def migrate(
                 raise MigrationError(f"the v8 conversion check failed: {exc}") from exc
         if version >= _FIRST_V8_CONFIG_VERSION and gateway_binary:
             if _V9_STEP_NAME in names:
-                # The staged migration validates the resulting v9 document and
+                # The staged migration validates the resulting document and
                 # its assets. The original v8 document may still contain keys
                 # that the migration removes, such as update_check.
                 _preview_config_v9(config_path, gateway_binary)
@@ -4087,15 +4200,24 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
     items = record.get("items")
     items = items if isinstance(items, dict) else {}
     current = yaml.safe_load(_read_config_text(config_path) or "") or {}
+    from defenseclaw import sandbox_keys
+
     put: dict[str, object] = {}
     moved: dict[str, object] = {}
+    spelled: dict[str, str] = {}  # held name -> the name in this file
     for key, value in keys.items():
         entry = newer_config_key(key)
+        held = key
+        if sandbox_keys.document_config_version(current) >= sandbox_keys.CONFIG_VERSION_V10:
+            # Set aside from a config_version 9 file (openshell.*); this file
+            # holds it under sandbox: (config_version 10).
+            key = sandbox_keys.sandbox_key_v10(key)[0] or key
+        spelled[held] = key
         if entry is None or config_value(current, key) not in (None, ""):
             continue
-        if entry[0] != key and not _set_aside_owner_is_there(current, key, items):
+        if entry[0] != held and not _set_aside_owner_is_there(current, key, items):
             # A key inside a list item or a map value (rel-1-0-10:GAP-0644) goes back only onto
-            # the item it came from: same place, same name. Never onto another model.
+            # the item it came from: same place and identity. Never onto another model.
             moved[key] = value
             continue
         put[key] = value
@@ -4149,7 +4271,12 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
         # Kept in the record (below), named by the item they belonged to, never by an index that moved.
         for key, value in moved.items():
             owner = next((name for item, name in items.items() if key.startswith(item + ".")), "")
-            where = f"the routing model named {owner}" if owner else "its block"
+            if isinstance(owner, dict):
+                where = f"the price row for {owner.get('provider')}/{owner.get('model')}"
+            elif owner and key.startswith("routing.admin.budgets["):
+                where = f"the routing budget {owner}"
+            else:
+                where = f"the routing model named {owner}" if owner else "its block"
             setting = key.rsplit(".", 1)[-1]
             ux.warn(
                 f"Did not put back {setting} of {where} (set aside by the downgrade as {key}): it is gone or "
@@ -4235,7 +4362,11 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
                     f"Could not put back the Substrate profile assignment of {held.get('profile')} "
                     f"({plain_error(exc)}). It is kept in {path}: {json.dumps(held['value'], sort_keys=True)}"
                 )
-    later = {key: value for key, value in keys.items() if newer_config_key(key) is None or key in moved or key in refused}
+    later = {
+        key: value
+        for key, value in keys.items()
+        if newer_config_key(key) is None or spelled.get(key, key) in moved or spelled.get(key, key) in refused
+    }
     try:
         if later or kept_decisions or kept_assignments:
             from defenseclaw.upgrade_shim import _write_private_json
@@ -4261,20 +4392,18 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
 
 
 def _set_aside_owner_is_there(current: object, key: str, items: dict) -> bool:
-    """A set-aside key inside a list item or a map value can go back: its parent is still a
-    mapping, and every list item on the way has the name it had at the downgrade."""
+    """Check that a held key still has a mapping parent and the original list-item identity."""
 
-    from defenseclaw.upgrade_shim import config_value
+    from defenseclaw.upgrade_shim import config_value, list_item_identity
 
     parent = key.rsplit(".", 1)[0]
     if not isinstance(config_value(current, parent), dict):
         return False
-    for item, name in items.items():
-        if key.startswith(item + "."):
-            node = config_value(current, item)
-            if not isinstance(node, dict) or node.get("name") != name:
-                return False
-    return True
+    return all(
+        list_item_identity(item, config_value(current, item)) == identity
+        for item, identity in items.items()
+        if key.startswith(item + ".")
+    )
 
 
 def _seal_windows_hook_credentials(data_dir: str) -> None:
@@ -4322,17 +4451,30 @@ def _refresh_guardrail_profiles(data_dir: str, config_path: str) -> None:
 
     from defenseclaw.guardrail_profiles import refresh_stock_profiles
 
-    policy_dir = _configured_policy_dir(data_dir, _read_config_text(config_path) or "")
-    result = refresh_stock_profiles(policy_dir, os.path.join(data_dir, "backups"))
+    text = _read_config_text(config_path) or ""
+    policy_dir = _configured_policy_dir(data_dir, text)
+    guardrail_dir = os.path.join(policy_dir, "guardrail")
+    copies = _rebased_profile_copies(config_path, guardrail_dir)
+    result = refresh_stock_profiles(
+        policy_dir,
+        os.path.join(data_dir, "backups"),
+        # A managed host's administrator owns policy_dir, and so does whoever owns a folder outside the data home:
+        # nothing is put back there (as for Rego).
+        seed_missing=not _guardrail_runtime_migration_is_managed(text) and _path_within(guardrail_dir, data_dir),
+        # GAP-1480: an edited pack the 1.0 migration made a copy of stays as the 0.8.x rollback needs it.
+        frozen=frozenset(copies),
+    )
     if result.refreshed:
         ux.ok(
             f"Updated guardrail rule packs {', '.join(result.refreshed)} to this release "
             f"(previous copies in {result.backup_dir})",
             indent="    ",
         )
-    guardrail_dir = os.path.join(policy_dir, "guardrail")
-    copies = _rebased_profile_copies(config_path, guardrail_dir)
-    kept = [name for name in result.kept_modified if name not in copies]
+    if result.seeded:
+        ux.ok(
+            f"Put back the guardrail rule packs {', '.join(result.seeded)} that were missing from {guardrail_dir}",
+            indent="    ",
+        )
     for name in result.kept_modified:
         if name in copies:
             # GAP-1480: the config_version 9 migration made the edited folder
@@ -4345,13 +4487,21 @@ def _refresh_guardrail_profiles(data_dir: str, config_path: str) -> None:
                 "custom pack it does not get the rule changes of later releases",
                 indent="    ",
             )
-    if kept:
-        ux.warn(
-            f"kept edited guardrail rule packs {', '.join(kept)} in {guardrail_dir}; "
-            "they do not get this release's rule changes. To use the new rules, move the folder "
-            "aside and run 'defenseclaw init' to seed it again",
-            indent="    ",
-        )
+        elif name in result.kept_whole:
+            ux.warn(
+                f"kept guardrail rule pack {name} in {guardrail_dir} as it is: bringing its unedited files to this "
+                f"release's would make the pack refused ({result.kept_whole[name]}). Fix that, then run "
+                "'defenseclaw migrate' to bring the pack to this release's rules",
+                indent="    ",
+            )
+        elif files := result.kept_files.get(name):
+            # GAP-2342: the other files of the pack were brought to this release; only these stay as they are.
+            ux.warn(
+                f"kept your edited {', '.join(files)} in guardrail rule pack {name} ({guardrail_dir}); "
+                "a kept file does not get this release's rule changes. To use this release's copy, "
+                "move the file out of the pack folder and run 'defenseclaw migrate'",
+                indent="    ",
+            )
     for error in result.errors:
         ux.warn(f"guardrail rule pack was not updated ({error})", indent="    ")
 
@@ -4825,7 +4975,9 @@ def _pending_migration_steps(
         if step is None:
             raise MigrationError(f"no migration from config_version {number} to {number + 1}")
         steps.append((f"config_version {number} → {number + 1}", _config_version_step(step, number + 1, config_path)))
-    if not steps and current >= 9 and _legacy_providers_overlay_pending(config_path, data_dir):
+    # Once config.yaml is on its target (the 8 -> 9 step folds the overlay
+    # itself).
+    if current >= 9 and not steps and _legacy_providers_overlay_pending(config_path, data_dir):
         steps.append((_PROVIDERS_FOLD_STEP_NAME, _fold_legacy_providers_overlay))
     if _connector_roster_pending(config_path, data_dir):
         steps.append(("update renamed and removed connectors", _migrate_connector_roster))
@@ -4950,6 +5102,11 @@ def _configured_openclaw_home(config_path: str) -> str:
             raw = yaml.safe_load(stream)
     except (OSError, UnicodeError, yaml.YAMLError):
         raw = None
+    from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+    refused = sandbox_version_shape_error(raw)
+    if refused is not None:
+        raise MigrationError(refused[1])
     claw = raw.get("claw") if isinstance(raw, dict) else None
     home = claw.get("home_dir") if isinstance(claw, dict) else None
     return home if isinstance(home, str) and home.strip() else "~/.openclaw"

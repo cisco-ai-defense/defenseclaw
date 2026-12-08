@@ -1251,8 +1251,8 @@ attributes:
   normalization:
     id: enum-v1
     overrides:
-      enum: [tetragon, native]
-    notes: Plane C only. tetragon is the host's own Tetragon read by the root sensor helper; native is the cn_proc and fanotify sources, including after a fallback from Tetragon (the reason is in plane_reason or plane_mechanism)
+      enum: [tetragon, native, shirudo]
+    notes: Plane C only. tetragon is the host's own Tetragon read by the root sensor helper; native is the cn_proc and fanotify sources, including after a fallback from Tetragon (the reason is in plane_reason or plane_mechanism); shirudo is a Shirudo-enforcing host (Preview), the native sources plus the DefenseClaw agent shield records
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.ai.runtime.events_lost
   type: int64
@@ -1323,7 +1323,7 @@ attributes:
   normalization:
     id: enum-v1
     overrides:
-      enum: [tetragon, cn_proc, fanotify, endpoint_security, etw, poll]
+      enum: [tetragon, cn_proc, fanotify, shirudo, endpoint_security, etw, poll]
     notes: The backend of the latest observation behind the record. Absent when the backend does not say
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.ai.runtime.hook_seen
@@ -1384,8 +1384,8 @@ attributes:
   normalization:
     id: enum-v1
     overrides:
-      enum: [kernel.ssh_private_key_read, kernel.persistence_write, kernel.ssh_authorized_keys_write]
-    notes: The three built-in controls. kernel.ssh_private_key_read maps to the guardrail rule PATH-SSH-KEY, kernel.persistence_write to persistence.shell_profile_write and kernel.ssh_authorized_keys_write to persistence.ssh_authorized_keys_write
+      enum: [kernel.ssh_private_key_read, kernel.persistence_write, kernel.ssh_authorized_keys_write, kernel.credential_file_read.aws_credentials, kernel.credential_file_read.aws_config, kernel.credential_file_read.gcloud, kernel.credential_file_read.azure, kernel.credential_file_read.kube, kernel.credential_file_read.docker, kernel.agent_hook_config_write]
+    notes: The three built-in controls and the opt-in descendants controls (Preview; the kernel.credential_file_read.* ids map to PATH-AWS-CREDS, PATH-AWS-CONFIG, secrets.cloud_credential_read, PATH-KUBE and PATH-DOCKER, kernel.agent_hook_config_write to tamper.agent_hook_config_write). kernel.ssh_private_key_read maps to the guardrail rule PATH-SSH-KEY, kernel.persistence_write to persistence.shell_profile_write and kernel.ssh_authorized_keys_write to persistence.ssh_authorized_keys_write
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.ai.runtime.kernel.event
   type: string
@@ -1416,8 +1416,8 @@ attributes:
   normalization:
     id: enum-v1
     overrides:
-      enum: [observe, connect, controls, controls-burnin]
-    notes: observe records file accesses, connect records per-binary connections, controls holds the two enforce-capable controls for users whose burn-in is complete, and controls-burnin holds the same selectors in monitor mode for the rest
+      enum: [observe, connect, controls, controls-burnin, descendants, descendants-burnin]
+    notes: observe records file accesses, connect records per-binary connections, controls holds the two enforce-capable controls for users whose burn-in is complete, controls-burnin holds the same selectors in monitor mode for the rest, and descendants and descendants-burnin do the same for the opt-in controls, for the agent's descendants only
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.ai.runtime.kernel.mode
   type: string
@@ -1832,7 +1832,7 @@ attributes:
   normalization:
     id: enum-v1
     overrides:
-      enum: [kernel.ssh_private_key_read, kernel.persistence_write, kernel.ssh_authorized_keys_write, customer]
+      enum: [kernel.ssh_private_key_read, kernel.persistence_write, kernel.ssh_authorized_keys_write, kernel.credential_file_read.aws_credentials, kernel.credential_file_read.aws_config, kernel.credential_file_read.gcloud, kernel.credential_file_read.azure, kernel.credential_file_read.kube, kernel.credential_file_read.docker, kernel.agent_hook_config_write, customer]
     notes: The DefenseClaw control of a denial or would-block, or customer for an event of the host's own Tetragon policy
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.ai.model.provenance.quantized
@@ -6196,8 +6196,8 @@ attributes:
   cardinality: low
   normalization:
     id: enum-v1
-    overrides: {enum: [docker, podman, vm, k8s, gvisor, microvm]}
-    notes: On OpenShell, the gateway compute driver (DefenseClaw supports only docker today). On Agent Substrate, the actor sandbox runtime class, gvisor by default or microvm
+    overrides: {enum: [docker, vm, gvisor, microvm]}
+    notes: On OpenShell, the gateway compute driver (docker, or vm for the MicroVM driver). On Agent Substrate, the actor sandbox runtime class, gvisor by default or microvm
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.sandbox.driver_reason
   type: string
@@ -6944,6 +6944,34 @@ attributes:
     id: enum-v1
     overrides: {enum: [refuse, allow, stop, alert, remove]}
     notes: refuse and allow are for a host run, stop and alert for a foreign sandbox, container or rule that was found, and remove for a network rule taken out of a sandbox policy
+  introduced_in: telemetry-registry-v2
+- id: defenseclaw.sandbox.slot.holder_account
+  type: string
+  brief: Account holding the managed sandbox slot for a host run alert
+  examples: [sandbox-holder]
+  stability: stable
+  owner: defenseclaw
+  field_class: identifier
+  sensitivity: sensitive
+  cardinality: high
+  normalization:
+    id: bounded-v1
+    overrides: {max_utf8_bytes: 256}
+    notes: Trusted account-database name or a UID fallback, never a metric label
+  introduced_in: telemetry-registry-v2
+- id: defenseclaw.sandbox.slot.recovery
+  type: string
+  brief: Advice for clearing an occupied managed sandbox slot
+  examples: [Ask the account holding the slot to stop their sandboxes or use another host]
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: low
+  normalization:
+    id: bounded-v1
+    overrides: {max_utf8_bytes: 512}
+    notes: Fixed gateway-owned advice with no account identifier, never a metric label
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.sandbox.decision.stored
   type: boolean
@@ -14346,6 +14374,10 @@ groups:
     requirement_level: required
   - ref: defenseclaw.sandbox.policy.rule
     requirement_level: recommended
+  - ref: defenseclaw.sandbox.slot.holder_account
+    requirement_level: recommended
+  - ref: defenseclaw.sandbox.slot.recovery
+    requirement_level: recommended
 - id: log.sandbox.host_run_unavailable
   type: log
   brief: 'Canonical sandbox.host_run_unavailable log identity; one record when a host agent run needs a sandbox this computer cannot provide.'
@@ -15878,6 +15910,9 @@ producer_identity_sets:
     bucket: compliance.activity
     compatibility_only: true
   - event_name: legacy.audit.registry.sync
+    bucket: compliance.activity
+    compatibility_only: true
+  - event_name: legacy.audit.rights.only.heal
     bucket: compliance.activity
     compatibility_only: true
   - event_name: legacy.audit.setup.connector.mode
@@ -18803,6 +18838,26 @@ producer_mappings:
   default_identity:
     event_name: legacy.audit.protected.file.changed
     bucket: security.finding
+    compatibility_only: true
+- producer: audit_action
+  key: rights-only-heal
+  source: internal/audit/actions.go
+  event_name_policy: context_optional
+  allowed_context_identity_set: identity_set.compliance_activity
+  severity_policy: canonical_or_info
+  mandatory_rules:
+  - control_plane_mutation
+  - approval_resolution
+  - alert_mutation
+  - protected_boundary_auth_failure
+  companion_rules: []
+  compatibility:
+    introduced_in: telemetry-registry-v4
+    legacy_event_prefix: legacy.audit.
+    disposition: translate_to_v8
+  default_identity:
+    event_name: legacy.audit.rights.only.heal
+    bucket: compliance.activity
     compatibility_only: true
 - producer: audit_action
   key: deploy

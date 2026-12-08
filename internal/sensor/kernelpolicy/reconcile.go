@@ -295,9 +295,9 @@ func New(cfg Config) *Controller {
 		// here on is named by this start.
 		c.st.SeqEpoch = NewEpoch()
 	}
-	c.st.KernelPolicy = Digest()
+	c.st.KernelPolicy = cfg.Intent.Digest()
 	c.st.Intent = IntentStatus{
-		Mode: cfg.Intent.Mode, BurnIn: burnInText(cfg.Intent.BurnIn), EnforceAck: strings.Join(cfg.Intent.EnforceAcks, ","),
+		Mode: cfg.Intent.Mode, Requested: cfg.Intent.Requested, BurnIn: burnInText(cfg.Intent.BurnIn), EnforceAck: strings.Join(cfg.Intent.EnforceAcks, ","),
 		EnforceConnectors: cfg.Intent.EnforceConnectors, MachinePolicyConnectors: cfg.Intent.MachinePolicyConnectors,
 		CustomerEvents: cfg.Intent.CustomerEventsSetting(), Problems: cfg.Intent.Problems,
 	}
@@ -389,7 +389,7 @@ func (c *Controller) RecordHit(h Hit) {
 	c.tallyMu.Lock()
 	defer c.tallyMu.Unlock()
 	entry, ok := c.names[h.Policy]
-	if !ok || (entry.family != FamilyControls && entry.family != FamilyBurnin) {
+	if !ok || !isControlsFamily(entry.family) {
 		return
 	}
 	control := entry.index.ControlOf(h.Path)
@@ -400,8 +400,9 @@ func (c *Controller) RecordHit(h Hit) {
 	if at.IsZero() {
 		at = c.cfg.Now()
 	}
-	// An enforcing controls policy denied this open; anything else would have.
-	blocked := entry.family == FamilyControls && entry.mode.Enforcing()
+	// An enforcing controls (or descendants) policy denied this open;
+	// anything else would have.
+	blocked := isEnforcingFamily(entry.family) && entry.mode.Enforcing()
 	if blocked {
 		c.totals["blocked_total"]++
 	} else {

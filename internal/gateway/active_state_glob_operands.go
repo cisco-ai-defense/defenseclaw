@@ -215,7 +215,7 @@ func globbedStateCommandMutates(command actionfacts.CommandFact, words []string,
 			}
 		}
 	case "mv", "cp", "ln":
-		destination, sources := copyMoveStateOperands(words)
+		destination, sources := copyMoveStateOperands(command.Program, words)
 		if command.Program == "mv" {
 			for _, source := range sources {
 				if expanded(source) && statePatternReaches(source, home, cwd) {
@@ -505,8 +505,8 @@ func splitStateOperands(words []string) (operands, options []string) {
 // or ln: the value of the target-directory option in any spelling (-t DIR,
 // -tDIR, --target-directory DIR, --target-directory=DIR), else the last
 // operand (GAP-1053).
-func copyMoveStateOperands(words []string) (string, []string) {
-	index, attached, option := actionfacts.CopyOperandRoles(words)
+func copyMoveStateOperands(program string, words []string) (string, []string) {
+	index, attached, option := actionfacts.CopyOperandRoles(program, words)
 	destination := attached
 	if index >= 0 {
 		destination = words[index]

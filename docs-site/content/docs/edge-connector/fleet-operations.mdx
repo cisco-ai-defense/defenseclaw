@@ -137,7 +137,7 @@ fleet:
   mqtt_broker_url: tcp://127.0.0.1:1883 # local test only
 ```
 
-Plaintext MQTT works only with a C development build (`-DDCLAW_DEV_MODE=ON`); a production build rejects it. For production:
+Plaintext MQTT works only with a C development build (`-DDCLAW_DEV_MODE=ON`) and a gateway started with `DCLAW_DEV_MODE=ON` in its environment, with either broker above. Without them the device and the gateway refuse a `tcp://` broker. `defenseclaw setup edge-connector install` builds production only, so build a development engine by hand with `cmake`. For production:
 
 | Side | Setting |
 | --- | --- |

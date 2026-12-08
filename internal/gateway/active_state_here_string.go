@@ -118,7 +118,7 @@ func hereStringReadingTwinRequest(request trustedActionRequest, facts actionfact
 // reading of the call: u=$USER; command echo IFS=x; read u <<< w; ... $u
 // read $u as the login and blocked an ordinary write (rel-1-0-10:GAP-1083).
 func hereStringTwinPipesIntoReader(text string) bool {
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(shellparse.Reader(text), "")
+	file, err := shellparse.ParseBashErr(text)
 	if err != nil {
 		return true
 	}
@@ -151,7 +151,7 @@ func hereStringTwinPipesIntoReader(text string) bool {
 // calls of its function only is the assignment name=word, the reading of the
 // calls that bind, and the command is reported as mixed.
 func hereStringPipeTwin(command, home string, split, straight bool) (string, bool, bool) {
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(shellparse.Reader(command), "")
+	file, err := shellparse.ParseBashMutable(command)
 	if err != nil {
 		return "", false, false
 	}
@@ -211,14 +211,16 @@ func hereStringPipeTwin(command, home string, split, straight bool) (string, boo
 			}
 		}
 		if call, ok := stmt.Cmd.(*syntax.CallExpr); ok {
-			if name, value, ok := actionfacts.HereStringRead(call, word); ok {
+			if names, values, ok := actionfacts.HereStringRead(call, word); ok {
 				all, some := readBinds(call)
 				if all || some {
 					mixed = mixed || !all
-					stmt.Cmd, stmt.Redirs, changed = &syntax.CallExpr{Assigns: []*syntax.Assign{{
-						Name:  &syntax.Lit{Value: name},
-						Value: &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: value}}},
-					}}}, rest, true
+					assigns := make([]*syntax.Assign, len(names))
+					for index, name := range names {
+						assigns[index] = &syntax.Assign{Name: &syntax.Lit{Value: name},
+							Value: &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: values[index]}}}}
+					}
+					stmt.Cmd, stmt.Redirs, changed = &syntax.CallExpr{Assigns: assigns}, rest, true
 					return true
 				}
 			}

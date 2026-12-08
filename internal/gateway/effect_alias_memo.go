@@ -51,14 +51,17 @@ type effectAliasMemo struct {
 
 var sessionEffectAliases effectAliasMemo
 
-// effectAliasPending holds a call's memo change until the hook decides
-// whether the tool will run. A blocked call must not create or erase aliases.
+// effectAliasPending holds a call's alias and scheduled-parent memo changes
+// until the hook decides whether the tool will run. A blocked call records
+// neither change.
 type effectAliasPending struct {
-	request trustedActionRequest
-	result  effects.Result
-	facts   []*semanticpb.EffectFact
-	flavor  effects.Flavor
-	ready   bool
+	request          trustedActionRequest
+	scheduledRequest trustedActionRequest
+	scheduleReady    bool
+	result           effects.Result
+	facts            []*semanticpb.EffectFact
+	flavor           effects.Flavor
+	ready            bool
 }
 
 func (p *effectAliasPending) set(request trustedActionRequest, result effects.Result, facts []*semanticpb.EffectFact, flavor effects.Flavor) {
@@ -73,8 +76,14 @@ func aliasVerdictCanRun(v *ToolInspectVerdict) bool {
 }
 
 func (p *effectAliasPending) commit() {
-	if p != nil && p.ready {
+	if p == nil {
+		return
+	}
+	if p.ready {
 		sessionEffectAliases.remember(p.request, p.result, p.facts, p.flavor)
+	}
+	if p.scheduleReady {
+		sessionHookParentSchedules.remember(p.scheduledRequest)
 	}
 }
 

@@ -30,9 +30,9 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 	"github.com/defenseclaw/defenseclaw/internal/scanner"
 )
@@ -166,6 +166,34 @@ func TestSandboxBlockReadsAsHostBlock(t *testing.T) {
 		if sandbox := sandboxVerdictReason(context.Background(), "claudecode", "confirm", []string{rule.ID}, nil); sandbox != host {
 			t.Fatalf("%s rule %s confirm:\n  sandbox %q\n  host    %q", category, rule.ID, sandbox, host)
 		}
+	}
+}
+
+func TestSandboxBlockUsesConfiguredMessageAndKeepsRuleParsing(t *testing.T) {
+	installSandboxMarkerRules(t)
+	cfg := &config.Config{}
+	cfg.Guardrail.BlockMessage = "This request is blocked by the assigned profile."
+	api := &APIServer{scannerCfg: cfg}
+	profile := connector.NewClaudeCodeConnector().HookProfile(connector.SetupOpts{})
+	req := agentHookRequest{ConnectorName: "claudecode", HookEventName: "PreToolUse"}
+	body := []byte(`{"hook_event_name":"PreToolUse","tool_name":"Bash"}`)
+	blocked := agentHookResponse{Action: "block", RawAction: "block", Reason: "matched: marker", RuleIDs: []string{"E2E-SANDBOX-MARKER"}}
+	got := api.applySandboxVerdictReason(sandboxCtx(sandboxTestBinding("claudecode")), profile,
+		"claudecode", req, body, map[string]interface{}{}, blocked)
+	if !strings.Contains(got.Reason, cfg.Guardrail.BlockMessage) || hookSourceReason(got) != blocked.Reason {
+		t.Fatalf("sandbox block reason = %q, source = %q", got.Reason, hookSourceReason(got))
+	}
+	if id, _, ok := sandboxapi.VerdictRule(got.Reason); !ok || id != "E2E-SANDBOX-MARKER" {
+		t.Fatalf("sandbox rule lost in reason %q: %q, %t", got.Reason, id, ok)
+	}
+	// A post-tool event cannot undo the completed write; the configured
+	// request-block message must not claim that it did.
+	req.HookEventName = "PostToolUse"
+	body = []byte(`{"hook_event_name":"PostToolUse","tool_name":"Bash"}`)
+	after := api.applySandboxVerdictReason(sandboxCtx(sandboxTestBinding("claudecode")), profile,
+		"claudecode", req, body, map[string]interface{}{}, blocked)
+	if strings.Contains(after.Reason, cfg.Guardrail.BlockMessage) {
+		t.Fatalf("post-tool reason claims the request was blocked: %q", after.Reason)
 	}
 }
 

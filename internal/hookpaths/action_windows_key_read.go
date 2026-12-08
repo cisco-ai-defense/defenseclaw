@@ -31,7 +31,14 @@ func actionWindowsPrivateKeyReadIn(command, cwd, home string, posix bool) bool {
 }
 
 func actionWindowsKeyReadStatements(command, cwd, home string, posix bool) bool {
-	for _, grammar := range []actionWindowsGrammar{0, actionWindowsPlainGrammar} {
+	grammars := []actionWindowsGrammar{0, actionWindowsPlainGrammar}
+	if strings.Contains(command, `\"`) {
+		lower := strings.ToLower(command)
+		if strings.Contains(lower, "powershell") || strings.Contains(lower, "pwsh") {
+			grammars = append(grammars, actionWindowsPlainGrammar|actionWindowsBackslashEscapes)
+		}
+	}
+	for _, grammar := range grammars {
 		scan := actionWindowsScan(command, grammar)
 		if !scan.ok {
 			// An unreadable command: each piece between separators is

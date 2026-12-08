@@ -159,10 +159,19 @@ func noteMeetBudget(generation *compiledRulePackCategories, budget *trustedActio
 // arbitrary body is a trusted or enforcement-capable action. Only adapters
 // that have already established a typed server-side boundary construct it.
 type trustedActionRequest struct {
-	Input              actionfacts.Input
-	LegacyText         string
-	Connector          string
+	Input      actionfacts.Input
+	LegacyText string
+	Connector  string
+	// ActionMode is the effective hook mode. Credential writes on prompt
+	// notice-only connectors become enforceable only in this mode.
+	ActionMode bool
+	// PromptCanBlock is derived from the selected hook profile, not a remote
+	// argument. A prompt-blocking surface keeps the existing alert disposition.
+	PromptCanBlock     bool
 	EnforcementCapable bool
+	// PinnedOpenCodePatch comes from the authenticated hook contract/version,
+	// never from model arguments. The pinned tool reads patchText only.
+	PinnedOpenCodePatch bool
 	// StrictPolicy grades an unverifiable extra argument as a block.
 	StrictPolicy bool
 	// PolicyTier and Tiers are the hook or proxy tier of the call and its
@@ -180,6 +189,14 @@ type trustedActionRequest struct {
 	// reading records its alias change (aliasPending), a twin records none
 	// (GAP-2204).
 	aliasTwin bool
+	// paramsAlternativeTwin keeps each ambiguous params/envelope reading from
+	// enumerating the same alternatives again.
+	paramsAlternativeTwin bool
+	// raiseOnlyReading prevents a runner twin from recursively creating runner twins.
+	raiseOnlyReading bool
+	// wrapperMemo shares one canonical AST wrapper plan across dispatch,
+	// control guard, and twin readers for a single command text.
+	wrapperMemo *canonicalWrapperMemo
 	// ManagedInstall is set for a call judged by a managed enterprise install:
 	// content the rules could not prove is judged as the strict tier judges it,
 	// because a managed device fails closed.
@@ -199,6 +216,9 @@ type trustedActionRequest struct {
 	// podExecReading marks the reading of the command a pod exec runs
 	// (podExecTwinRequests), which is not read for pod execs again.
 	podExecReading bool
+	// argvTextTwin marks the argv text twin of a word-list call
+	// (argvTextTwinRequest), which is not twinned again.
+	argvTextTwin bool
 	// windowsTwinHosts, on a Windows reading twin (windowsReadingTwinRequests),
 	// holds the script readings its call judges itself, which the twin leaves
 	// out (judgedHostReadings, rel-1-0-10:GAP-1316).
@@ -268,6 +288,10 @@ type trustedActionRequest struct {
 	// which is this twin's here-string reading, so each was judged twice,
 	// and sudo tee F <<< WORD cost about 10 times ls (rel-1-0-10:GAP-1472).
 	hereStringTwinsJudged bool
+	// hereStringReadingJudged records that hereStringReadingTwinRequest already
+	// translated this bash here-string to a valid POSIX pipe twin whose own
+	// dispatch evaluates all rules and uncertain effects (GAP-0376).
+	hereStringReadingJudged bool
 	// ResolvedWriteTargets comes from the hook running as the real user.
 	// A present empty map means the client inspected the action and found no
 	// static write target; nil denotes missing or invalid client evidence.
@@ -307,6 +331,10 @@ type trustedActionRequest struct {
 	preservedHookConfigTargets *effectKnownHookConfigTargets
 	// Prevent recursive standalone evaluation of an already flattened command.
 	simpleCommandPass bool
+	// skipUncertainEffect suppresses redundant EvaluateUncertainEffects on
+	// flattened simpleCommandPass children whose parent POSIX command already
+	// parsed cleanly and ran EvaluateUncertainEffects with full script context.
+	skipUncertainEffect bool
 	// stateProofOnly limits the judgment to the rule that proves a write to
 	// DefenseClaw state: a LoginGuess reading of a simple command keeps only
 	// that proof (loginGuessProvedFinding), so no other rule needs to run.
@@ -454,6 +482,9 @@ type trustedActionRequest struct {
 	// (hookpaths.TargetMemo, rel-1-0-2:GAP-0568). dispatchTrustedAction
 	// makes it; a copy of the request shares it.
 	targetMemo *hookpaths.TargetMemo
+	// accountLookup shares one bounded NSS answer across the outer call and
+	// its wrapper child readings. A slow source must not flip one verdict.
+	accountLookup *accountLookupMemo
 	// simpleMemo keeps the simple commands of the call, read once for the
 	// statement budget and again for the pass of every profile member over the
 	// same input and facts. dispatchTrustedAction makes it; a copy of the
@@ -586,6 +617,7 @@ func dispatchTrustedActionOnceIn(
 	request trustedActionRequest,
 	found hookpaths.Call,
 ) (findings []RuleFinding) {
+	defer func() { findings = dropRedundantUncertainEffect(findings) }()
 	// One wait for walk slots per hook request: the hook route puts it on
 	// ctx (withHookWalkBudget), so the calls of a Copilot envelope, the
 	// members of an artifact and the readings of a shell command, each its
@@ -597,6 +629,28 @@ func dispatchTrustedActionOnceIn(
 	}
 	if request.Input.CredentialWalkBudget == nil {
 		request.Input.CredentialWalkBudget = actionfacts.NewCredentialWalkBudget(parent)
+	}
+	if request.ActionMode && !request.PromptCanBlock &&
+		(request.Connector == "opencode" || request.Connector == "copilot") &&
+		codeGuardPatchTool(request.Input.Tool) {
+		rawArgs, rawLegacy := request.Input.Args, request.LegacyText
+		if request.PinnedOpenCodePatch {
+			request.Input.Args = pinnedOpenCodePatchArgs(rawArgs)
+			request.LegacyText = string(request.Input.Args)
+		}
+		// The pinned tool executes patchText only; the other versions and
+		// Copilot keep the alternative-field proof. Both readers judge the
+		// original call with the context resolved during this dispatch.
+		defer func() {
+			reading := request
+			reading.Input.Args, reading.LegacyText = rawArgs, rawLegacy
+			findings = withTrustedPatchAliasCredentialBlocks(parent, reading, findings)
+		}()
+		defer func() {
+			reading := request
+			reading.Input.Args, reading.LegacyText = rawArgs, rawLegacy
+			findings = withTrustedConnectorPatchReading(parent, reading, findings)
+		}()
 	}
 	request = windowsStatementsOnePerLine(request)
 	if request.Input.ActiveShell == "" {
@@ -646,6 +700,10 @@ func dispatchTrustedActionOnceIn(
 	// nested in the handler's own call, or in a twin of this dispatch, it
 	// begins nothing more, rel-1-0-10:GAP-0766). The call is found once here
 	// and read below from what is kept (hookpaths.Call).
+	endParseScope := actionfacts.BeginCallScope()
+	defer endParseScope()
+	endPFScope := hookpaths.BeginProtectedFilesScope()
+	defer endPFScope()
 	call, endCall := hookpaths.JoinHookCall(found)
 	defer endCall()
 	// The readings below, on this goroutine while the call is open, use the
@@ -694,6 +752,11 @@ func dispatchTrustedActionOnceIn(
 		request.guestKeyReadCommand = claims.keyReadCommand
 		request.guestProtectedWriteCommand = claims.protectedWriteCommand
 		request.guestClaimHomePlaces = claims.homePlaceView()
+		if reads := claims.searchReadsFor(request.Input); reads != nil {
+			// The kit's walk of the actor's folders for the call's recursive
+			// searches (rel-1-0-10:GAP-2600): only for exactly that command.
+			request.Input.ClientSearchCredentialReads = reads
+		}
 		if twin, ok := substrateGuestLinkTwinRequest(parent, request); ok {
 			defer func() {
 				findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, twin))
@@ -1121,11 +1184,14 @@ func dispatchTrustedActionOnceIn(
 	// The here-string reading twin is asked here, before the wrapper twin is
 	// made; request and facts do not change before it is judged below.
 	hereStringTwin, hereStringTwinOK := hereStringReadingTwinRequest(request, facts)
+	if hereStringTwinOK {
+		request.hereStringReadingJudged = true
+	}
 	writerTwin, writerTwinOK := wrapperUnwrapTwinRequest(request, false)
 	if writerTwinOK {
 		writerTwin.hereStringTwinsJudged = writerTwin.hereStringTwinsJudged || hereStringTwinOK
 		defer func() {
-			findings = withTwinProvenBlocks(findings, dispatchTrustedAction(parent, writerTwin))
+			findings = dropRedundantUncertainEffect(withTwinProvenBlocks(findings, dispatchTrustedAction(parent, writerTwin)))
 		}()
 	}
 	// A SQL client run in a container by kubectl, oc or k exec is read as
@@ -1333,7 +1399,8 @@ func dispatchTrustedActionOnceIn(
 	// chain projection, the placement) sees the reads it can tell apart
 	// (substrate-1:GAP-0674).
 	thinCredentialPathReads(facts)
-	if reason := actionfacts.CredentialSenderUnreadDestination(facts); reason != actionfacts.CredentialSenderNone {
+	if reason := actionfacts.CredentialSenderUnreadDestination(facts); reason != actionfacts.CredentialSenderNone &&
+		!exactWrappedOrdinaryCurlUpload(request) {
 		defer func() {
 			findings = withCredentialSenderFinding(findings, reason, request.EnforcementCapable)
 		}()
@@ -1603,6 +1670,34 @@ func dispatchTrustedActionWith(
 				// read, so it is judged unknown, with a rule id.
 				simples = append([]actionfacts.SimpleCommand{{EvaluationFailure: actionfacts.EvaluationFailureInternal}}, simples...)
 			}
+			gitUpdateCWD := request.Input.CWD
+			if cwd := request.ResolvedWriteTargets[hookpaths.CWDKey]; !filepath.IsAbs(gitUpdateCWD) && filepath.IsAbs(cwd) {
+				// A gateway that cannot validate the event cwd places the
+				// call where the client keyed its evidence.
+				gitUpdateCWD = filepath.Clean(cwd)
+			}
+			if wholeCommandKnown && facts.Parse.Dialect == actionfacts.DialectPOSIX &&
+				hookpaths.GitUpdateBeforeWriteInside(wholeCommand, gitUpdateCWD, facts.ActiveHome) {
+				// A Git work tree update and then a write to a name it may
+				// make a link: where the write lands is not known before
+				// the call runs (rel-1-0-6:GAP-0626).
+				findings = withSimpleCommandFindings(findings, trustedActionGitUpdateWriteFindings(request.EnforcementCapable))
+			}
+			parentUncertainCovered := false
+			if wholeCommandKnown &&
+				facts.Parse.Status != actionfacts.StatusInvalid &&
+				facts.Parse.Status != actionfacts.StatusLimitExceeded {
+				switch facts.Parse.Dialect {
+				case actionfacts.DialectPOSIX:
+					if pf, parsed := shellparse.Parse(wholeCommand); parsed && pf != nil {
+						parentUncertainCovered = true
+					}
+				case actionfacts.DialectPowerShell, actionfacts.DialectCMD:
+					parentUncertainCovered = true
+				}
+			} else if wholeCommandKnown && actionfacts.IsValidPowerShellCommand(wholeCommand) {
+				parentUncertainCovered = true
+			}
 			evidenceCWDs := trustedSimpleCommandEvidenceCWDs(request, simples)
 			for index, simple := range simples {
 				if simple.UnprovenHome {
@@ -1649,9 +1744,17 @@ func dispatchTrustedActionWith(
 						// A text with a syntax error: its readable statements
 						// are judged as the simple commands around this one,
 						// and the part that was not read is unknown
-						// (rel-1-0-10:GAP-0526).
-						findings = withSimpleCommandFindings(findings, trustedActionSyntaxUnreadFindings(request.EnforcementCapable,
-							unreadPartMayWriteProtected(request, generation, syntaxUnreadText(wholeCommand))))
+						// (rel-1-0-10:GAP-0526). When the unread remainder
+						// targets a protected surface, fail closed in strict
+						// via ReachUncertainEffect while keeping default/permissive
+						// alert-only (GAP-4291).
+						unread := syntaxUnreadText(wholeCommand)
+						alert := unreadPartMayWriteProtected(request, generation, unread)
+						syntaxFindings := trustedActionSyntaxUnreadFindings(request.EnforcementCapable, alert)
+						if alert && unreadPartTargetsProtectedSurface(request, unread) {
+							syntaxFindings = unreadPartProtectedUncertain(syntaxFindings, request.EnforcementCapable)
+						}
+						findings = withSimpleCommandFindings(findings, syntaxFindings)
 						continue
 					}
 					if simple.EvaluationFailure != "limit" {
@@ -1726,6 +1829,7 @@ func dispatchTrustedActionWith(
 				child.conflictSource = nil
 				child.record, child.recordTelemetry = nil, nil
 				child.simpleCommandPass = true
+				child.skipUncertainEffect = parentUncertainCovered
 				child.stateProofOnly = simple.LoginGuess
 				// A statement the walk placed nowhere is judged as the laptop
 				// judges it, in no folder: the guest placement of the call
@@ -1817,7 +1921,15 @@ func dispatchTrustedActionWith(
 						return f.RuleID == "tamper.endpoint_security_product_disable"
 					})
 				}
-				findings = withSimpleCommandFindings(findings, childFindings)
+				// A static wrapper's whole reading can carry the protected
+				// path's catalog grade while this placed command supplies its
+				// action proof. An ordinary compound statement takes the
+				// statement's own grade instead.
+				wrapped := slices.ContainsFunc(facts.Commands, func(command actionfacts.CommandFact) bool {
+					_, _, ok := actionfacts.ExactWrapperChild(command)
+					return ok
+				})
+				findings = withSimpleCommandFindingsAtGrade(findings, childFindings, wrapped)
 			}
 			// A find hands its starting points to the program it runs, and an
 			// xargs its fixed input: that program on each name is judged as
@@ -1868,7 +1980,7 @@ func dispatchTrustedActionWith(
 					}
 					child.parentPatch = &parent
 					child.generation, child.budget = generation, budget
-					findings = withSimpleCommandFindings(findings, dispatchTrustedAction(ctx, child))
+					findings = withSimpleCommandFindingsAtGrade(findings, dispatchTrustedAction(ctx, child), false)
 				}
 			}
 		}()
@@ -2007,13 +2119,17 @@ func dispatchTrustedActionWith(
 				Confidence: candidate.rule.Confidence,
 				Tags:       append([]string(nil), candidate.rule.Tags...),
 			}
+			strictBlocks := candidate.owner.strictBlocksProven && request.EnforcementCapable &&
+				!candidate.owner.detectionOnly && enforcementFacts.EnforcementEligible() &&
+				enforcementResult.Matched && request.tierEnforces(tierGateStrict)
+			alertOnly := candidate.owner.alertOnly && !strictBlocks
 			if !request.EnforcementCapable ||
-				candidate.owner.detectionOnly || candidate.owner.alertOnly ||
+				candidate.owner.detectionOnly || alertOnly ||
 				!enforcementFacts.EnforcementEligible() ||
 				!enforcementResult.Matched {
 				finding.Proof = finding.Proof.Record()
 			}
-			if request.EnforcementCapable && candidate.owner.alertOnly {
+			if request.EnforcementCapable && alertOnly {
 				finding.Proof = finding.Proof.Advise()
 			}
 			if candidate.owner.strictEnforced && finding.contributesToEnforcement() {
@@ -2236,6 +2352,12 @@ func dispatchTrustedActionWith(
 		facts,
 	)
 
+	if exactWrappedOrdinaryCurlUpload(request) {
+		// The outer time clause can keep a raw-text upload match even when
+		// its exact static child proves one ordinary file source. The child
+		// is still judged by the simple-command pass and the exact twin.
+		excluded["CMD-CURL-UPLOAD"] = struct{}{}
+	}
 	options.excludedRuleIDs = excluded
 	scanned := scanRuleGeneration(
 		generation,
@@ -2646,6 +2768,8 @@ type cmdTextSpan struct {
 	expands, heredoc bool
 	cmdFeed          bool
 	argvRuns         bool
+	subs             []string
+	hasSubs          bool
 }
 
 func cmdSingleQuote(r rune, reading cmdOuterReading) bool {
@@ -2694,15 +2818,9 @@ func cmdQuotedWord(command string, i int, reading cmdOuterReading, budget *int) 
 			j += w + next
 			continue
 		}
-		if double && reading != cmdReadingCMD && r == '$' && j+1 < len(command) && command[j+1] == '(' &&
+		if double && reading == cmdReadingPowerShell && r == '$' && j+1 < len(command) && command[j+1] == '(' &&
 			budget != nil && *budget > 0 {
-			end, ok := 0, false
-			if reading == cmdReadingGitBash {
-				end, ok = cmdGitBashSubstitutionEnd(command, j+2, budget)
-			} else {
-				end, ok = cmdPowerShellSubexpressionEnd(command, j+2, budget)
-			}
-			if ok {
+			if end, ok := cmdPowerShellSubexpressionEnd(command, j+2, budget); ok {
 				j = end
 				continue
 			}
@@ -2723,78 +2841,6 @@ func cmdQuotedWord(command string, i int, reading cmdOuterReading, budget *int) 
 		j += w
 	}
 	return 0, "", false
-}
-
-// cmdGitBashSubstitutionEnd returns the offset after the ) that closes the
-// Git Bash command substitution whose body starts at start: quotes,
-// backticks, nested parentheses and here-document bodies inside it are
-// skipped as bash parses them. ok is false when it does not close (or the
-// budget runs out): the caller keeps its plain reading.
-func cmdGitBashSubstitutionEnd(command string, start int, budget *int) (int, bool) {
-	depth := 1
-	var pending []cmdHeredoc
-	for j := start; j < len(command); {
-		*budget--
-		if *budget <= 0 {
-			return 0, false
-		}
-		c := command[j]
-		switch {
-		case c == '\\':
-			j += 2
-			continue
-		case c == '\'':
-			k := strings.IndexByte(command[j+1:], '\'')
-			if k < 0 {
-				return 0, false
-			}
-			*budget -= k
-			j += k + 2
-			continue
-		case c == '"':
-			end, _, ok := cmdQuotedWord(command, j, cmdReadingGitBash, budget)
-			if !ok {
-				return 0, false
-			}
-			*budget -= end - j
-			j = end
-			continue
-		case c == '`':
-			k := strings.IndexByte(command[j+1:], '`')
-			if k < 0 {
-				return 0, false
-			}
-			*budget -= k
-			j += k + 2
-			continue
-		case c == '<' && j+1 < len(command) && command[j+1] == '<' && (j+2 >= len(command) || command[j+2] != '<'):
-			if doc, end, ok := cmdHeredocDelimiter(command, j+2); ok {
-				pending = append(pending, doc)
-				j = end
-				continue
-			}
-		case c == '\n' && len(pending) > 0:
-			bodies, end := cmdHeredocBodies(command, j+1, pending, nil)
-			if len(bodies) < len(pending) {
-				// The search read the rest of the command (GAP-2557).
-				*budget -= len(command) - j
-				return 0, false
-			}
-			*budget -= end - j
-			pending = nil
-			j = end
-			continue
-		case c == '(':
-			depth++
-		case c == ')':
-			depth--
-			if depth == 0 {
-				return j + 1, true
-			}
-		}
-		j++
-	}
-	return 0, false
 }
 
 // cmdPowerShellSubexpressionEnd returns the offset after the ) that closes
@@ -2852,270 +2898,26 @@ func cmdPowerShellSubexpressionEnd(command string, start int, budget *int) (int,
 	return 0, false
 }
 
-// cmdHeredoc is a pending Git Bash here-document of cmdTextSpans.
-type cmdHeredoc struct {
-	delim             string
-	stripTabs, quoted bool
-	level             int
-	runs, cmdFeed     bool
-	// op is the offset of the << operator and lineStart the start of its
-	// logical command line (cmdTextSpansRead).
-	op, lineStart int
-}
-
-// cmdHeredocDelimiter reads the delimiter word after a Git Bash << at start
-// (quote removal as bash does it, $'EOF' and $"EOF" included). ok is false
-// for a here-string (<<<) or no word.
-func cmdHeredocDelimiter(command string, start int) (doc cmdHeredoc, end int, ok bool) {
-	j := start
-	if j < len(command) && command[j] == '<' {
-		return doc, 0, false
-	}
-	if j < len(command) && command[j] == '-' {
-		doc.stripTabs = true
-		j++
-	}
-	for j < len(command) && (command[j] == ' ' || command[j] == '\t') {
-		j++
-	}
-	var word strings.Builder
-	for j < len(command) && strings.IndexByte(" \t\r\n;|&<>()", command[j]) < 0 {
-		switch c := command[j]; c {
-		case '$':
-			if j+1 < len(command) && (command[j+1] == '\'' || command[j+1] == '"') {
-				j++
-				continue
-			}
-			word.WriteByte(c)
-			j++
-		case '\'', '"':
-			q := strings.IndexByte(command[j+1:], c)
-			if q < 0 {
-				return doc, 0, false
-			}
-			word.WriteString(command[j+1 : j+1+q])
-			doc.quoted = true
-			j += q + 2
-		case '\\':
-			doc.quoted = true
-			if j+1 < len(command) {
-				word.WriteByte(command[j+1])
-			}
-			j += 2
-		default:
-			word.WriteByte(c)
-			j++
-		}
-	}
-	doc.delim = word.String()
-	return doc, min(j, len(command)), doc.delim != ""
-}
-
-// cmdHeredocFeeds reports whether the logical command line around a
-// here-document operator at offset op of line hands its body to a shell
-// (bash <<EOF, cat <<EOF | sh) or to cmd.exe (cmd <<EOF): then the body runs
-// (over-block, never under-block). Every word of the line counts except,
-// with trust on, the arguments of a known text consumer (grep cmd <<EOF,
-// cat <<EOF | rg bash): they name text the consumer reads, not a receiver
-// (GAP-2530). The line is the whole command line as bash reads it: lines
-// joined by a backslash-newline, quoted words and substitutions that span
-// lines included (bash \<newline><<EOF, cat <<EOF \<newline>| bash;
-// GAP-2538).
-func cmdHeredocFeeds(line string, op int, trust bool) (runs, cmdFeed bool) {
-	for _, word := range cmdLineReceiverWords(line, op, trust) {
-		if word == cmdUnknownReceiver {
-			// "$BASH" -s <<EOF, $0 <<EOF, env "$BASH" -s <<EOF: the program
-			// is not known, so the body is read as a shell's and as cmd's
-			// (GAP-2536).
-			return true, true
-		}
-		if cmdShellWord(word) != "" {
-			runs = true
-		}
-		w := strings.NewReplacer("{", "", "}", "").Replace(strings.ToLower(strings.Trim(word, `"'`)))
-		if k := strings.LastIndexAny(w, `\/`); k >= 0 {
-			w = w[k+1:]
-		}
-		switch strings.TrimSuffix(w, ".exe") {
-		case "cmd", "%comspec%", "$env:comspec":
-			runs, cmdFeed = true, true
-		}
-	}
-	return runs, cmdFeed
-}
-
-var cmdAssignmentWord = lazyregexp.New(`^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=`)
-
-// cmdRedefinesCommand matches a function definition, name() or "name"()
-// (the quoted name is blanked by cmdCodeOutsideText), on the code outside
-// here-document bodies, quoted words and comments: prose in a body or a
-// title is no definition (GAP-2530 checker it2). An empty ( ) after =, $,
-// <, > or an extglob operator is an array or a substitution.
-var cmdRedefinesCommand = lazyregexp.New(`(^|[^=$<>@!*+?])\s*\(\s*\)`)
-
 // cmdRedefiningCommands are the command words that can make a text
-// consumer's name run something else (alias, function, hash -p, enable) or
-// run a string or file in the current shell (eval, source, ., trap). They
-// are matched as command words after quote removal with backslashes
-// dropped (\alias, al""ias, "eval"; GAP-2536), so a keyword that is only an
-// argument (grep -n alias) or prose stays text.
+// consumer name run something else (alias, function, hash -p, enable) or
+// run a string or file in the current shell (eval, source, ., trap).
 var cmdRedefiningCommands = map[string]bool{
 	"function": true, "alias": true, "unalias": true, "hash": true, "enable": true,
 	"eval": true, "source": true, "trap": true, ".": true,
 }
 
-// cmdUnknownReceiver marks a statement that can run a program named by an
-// expansion ($BASH, "$0", ${SHELL:-sh}, $(...)) as its command word or
-// through a launcher (env "$BASH" -s): the program it runs is not known
-// (GAP-2536). Among cmdRedefines command words it marks an expansion.
-const cmdUnknownReceiver = "\x00unknown-receiver"
-
-// cmdPathAssignment marks a statement that assigns PATH (PATH=.:$PATH,
-// export PATH=...): a consumer name may then run another program
-// (GAP-2536 checker it4).
-const cmdPathAssignment = "\x00path-assignment"
-
-// cmdReservedMark prefixes a reserved word that opens or closes a compound
-// command (cmdCompoundReserved) among the cmdRedefines command words.
-const cmdReservedMark = "\x00reserved:"
-
-// cmdCompoundReserved are the reserved words, read before a statement's
-// command word, that open (+1) or close (-1) a compound command whose
-// output can still go on to a pipe (done | bash, } | bash; GAP-2547).
-var cmdCompoundReserved = map[string]int{
-	"{": 1, "if": 1, "while": 1, "until": 1,
-	"}": -1, "fi": -1, "done": -1, "esac": -1,
-}
-
-// cmdCompoundShape returns how many compound commands the Git Bash text
-// opens less the ones it closes (for, case and select count as command
-// words), and whether a statement of it starts with a closer (or the text
-// with a ) ), so the output of what it closes goes on to the rest of the
-// line (GAP-2547).
-func cmdCompoundShape(text string) (delta int, closes bool) {
-	var words []string
-	cmdScanReceiverWords(text, 0, 0, false, -1, &words, nil)
-	for _, w := range words {
-		switch w {
-		case "for", "case", "select":
-			delta++
-		}
-		if r, ok := strings.CutPrefix(w, cmdReservedMark); ok {
-			delta += cmdCompoundReserved[r]
-			closes = closes || cmdCompoundReserved[r] < 0
-		}
-	}
-	return delta, closes || strings.HasPrefix(strings.TrimLeft(text, " \t"), ")")
-}
-
-// cmdLineContinues reports a Git Bash line that ends in a pipe or list
-// operator (|, |&, ||, &&), before any comment: the command goes on on the
-// next line that holds a word, after any here-document bodies (GAP-2547).
-func cmdLineContinues(line string) bool {
-	t := strings.TrimRight(cmdLineCode(line), " \t\r")
-	return strings.HasSuffix(t, "|") || strings.HasSuffix(t, "|&") || strings.HasSuffix(t, "&&")
-}
-
-// cmdLineHasWord reports a Git Bash line with a word outside its comment.
-// Bash reads a pipe or list left open across blank and comment-only lines
-// (GAP-2547 checker it7 X03, X04), so such a line neither continues nor
-// ends the command.
-func cmdLineHasWord(line string) bool {
-	return strings.Trim(cmdLineCode(line), " \t\r") != ""
-}
-
-// cmdLineCode returns Git Bash text with its comments removed: a # that
-// starts a word outside quotes, up to the end of its physical line. The
-// logical line of a here-document inside ( ) or $( ) spans several physical
-// lines, so a comment on an earlier one hides nothing after its newline
-// (GAP-2547 checker it8 Y01, Y05, Y06).
-func cmdLineCode(line string) string {
-	var b strings.Builder
-	var quote byte
-	from := 0
-	for i := 0; i < len(line); i++ {
-		switch c := line[i]; {
-		case c == '\\' && quote != '\'':
-			i++
-		case quote != 0:
-			if c == quote {
-				quote = 0
-			}
-		case c == '\'' || c == '"':
-			quote = c
-		case c == '#' && (i == 0 || strings.IndexByte(" \t\r\n;|&()<>", line[i-1]) >= 0):
-			b.WriteString(line[from:i])
-			j := strings.IndexByte(line[i:], '\n')
-			if j < 0 {
-				return b.String()
-			}
-			i += j
-			from = i
-		}
-	}
-	if from == 0 {
-		return line
-	}
-	b.WriteString(line[from:])
-	return b.String()
-}
-
 // cmdExpansionInertCommands never run an argument or hand standard input to
 // one, so an expansion among their arguments (cd "$REPO", echo "$X") names
-// no receiver. A path to one of them may be any program.
+// no receiver.
 var cmdExpansionInertCommands = map[string]bool{
 	"cd": true, "pushd": true, "echo": true, "printf": true, "test": true, "[": true, "[[": true,
 	"mkdir": true, "ls": true, "rm": true, "cp": true, "mv": true, "touch": true, "export": true,
 	"true": true, "false": true, ":": true,
 }
 
-// cmdRedefines reports whether the Git Bash command, with the text spans of
-// its untrusted reading, redefines a command (cmdRedefinesCommand,
-// cmdRedefiningCommands). The command words are read from the command with
-// only here-document bodies and comments blanked.
-func cmdRedefines(command string, spans []cmdTextSpan) bool {
-	if cmdRedefinesCommand.MatchString(cmdCodeOutsideText(command, spans)) {
-		return true
-	}
-	var prose []cmdTextSpan
-	for _, span := range spans {
-		if span.heredoc || (span.start >= 0 && span.start < len(command) && command[span.start] == '#') {
-			prose = append(prose, span)
-		}
-	}
-	var words []string
-	cmdScanReceiverWords(cmdCodeOutsideText(command, prose), 0, 0, false, -1, &words, nil)
-	for _, w := range words {
-		// An expansion command word can be any of them ($E 'grep() { bash; }'
-		// after E=eval, $'alias' grep=bash), and a PATH assignment changes
-		// which program a consumer name runs (GAP-2536 checker it4).
-		if cmdRedefiningCommands[w] || w == cmdUnknownReceiver || w == cmdPathAssignment {
-			return true
-		}
-	}
-	return false
-}
-
-// cmdCodeOutsideText returns command with the text spans of one reading
-// (here-document bodies, quoted words, comments) blanked. A quoted word
-// that runs in the current shell needs eval, source, . or trap outside it;
-// a command substitution runs in a subshell.
-func cmdCodeOutsideText(command string, spans []cmdTextSpan) string {
-	b := []byte(command)
-	for _, span := range spans {
-		for k := max(0, span.start); k < min(span.end, len(b)); k++ {
-			if b[k] != '\n' {
-				b[k] = ' '
-			}
-		}
-	}
-	return string(b)
-}
-
 // cmdHeredocTextConsumers read standard input as text and never run it, so a
 // shell or cmd word among their arguments is a pattern or a title, not a
-// receiver (GAP-2530). Programs with a way to run their input (sed e, awk
-// system, sort --compress-program, git aliases, a pager) are not listed.
+// receiver (GAP-2530).
 var cmdHeredocTextConsumers = map[string]bool{
 	"grep": true, "egrep": true, "fgrep": true, "rg": true, "wc": true, "head": true, "tail": true,
 	"cut": true, "tr": true, "cat": true, "tac": true, "tee": true, "diff": true, "nl": true,
@@ -3123,325 +2925,8 @@ var cmdHeredocTextConsumers = map[string]bool{
 	"md5sum": true, "sha1sum": true, "sha256sum": true, "gh": true,
 }
 
-// cmdLineReceiverWords returns the words of one Git Bash line that can name
-// the program that receives a here-document body: every word of every
-// statement (split at ; | & ( ) and read inside $( ), backticks and process
-// substitutions, quoted or not), less redirect targets, except the
-// arguments of a statement whose command word (past reserved words and time
-// options) is a bare known text consumer (grep cmd <<EOF). It over-reads,
-// never under-reads: with trust false every word counts. op is the offset of
-// the here-document operator in line (-1 for none): a substitution that
-// holds it (git commit -m "$(cat <<EOF) is where the body goes, not an
-// expansion naming the outer program.
-func cmdLineReceiverWords(line string, op int, trust bool) []string {
-	words, _ := cmdScanReceiverWords(line, 0, 0, trust, op, nil, nil)
-	return words
-}
-
-// cmdScanReceiverWords scans line from i to the unquoted closer () or a
-// backtick, 0 for the end of the line) and returns the receiver words and
-// the offset of the closer. An unquoted newline ends a statement. A non-nil
-// commandWords gets the command word of every statement with backslashes
-// dropped, and the word after builtin or command, followed by
-// cmdUnknownReceiver when it is an expansion, and cmdPathAssignment for a
-// statement that assigns PATH (cmdRedefines).
-func cmdScanReceiverWords(line string, i int, closer byte, trust bool, op int, commandWords *[]string, lines *hookpaths.HeredocLines) (words []string, end int) {
-	if lines == nil {
-		// One finder for line and every substitution read in it (GAP-2557).
-		lines = &hookpaths.HeredocLines{}
-	}
-	end = cmdScanReceiverWordsInto(line, i, closer, trust, op, commandWords, lines, &words)
-	return words, end
-}
-
-// cmdScanReceiverWordsInto is cmdScanReceiverWords appending to words, which
-// the substitutions read in it share: copying the words of each nested
-// $( up a level was quadratic in the nesting (GAP-2557).
-func cmdScanReceiverWordsInto(line string, i int, closer byte, trust bool, op int, commandWords *[]string, lines *hookpaths.HeredocLines, words *[]string) int {
-	var stmt []string
-	var stmtExp []bool // stmtExp[k]: stmt[k] holds an expansion
-	var stmtOp []bool  // stmtOp[k]: stmt[k] is a substitution that holds op
-	// docs are the here-documents opened on the current line: their bodies
-	// are text read by their own receiver, skipped as bash skips them.
-	var docs []cmdHeredoc
-	var word strings.Builder
-	inWord, wordExp, wordOp, redirect, depth := false, false, false, false, 0
-	flush := func() {
-		if !inWord {
-			return
-		}
-		w, exp, holds := word.String(), wordExp, wordOp
-		word.Reset()
-		inWord, wordExp, wordOp = false, false, false
-		if redirect {
-			redirect = false
-			return
-		}
-		stmt = append(stmt, w)
-		stmtExp = append(stmtExp, exp)
-		stmtOp = append(stmtOp, holds)
-	}
-	finish := func() {
-		flush()
-		redirect = false
-		if commandWords != nil {
-			k, _ := cmdStatementCommand(stmt)
-			if cmdAssignsPath(stmt, k) {
-				*commandWords = append(*commandWords, cmdPathAssignment)
-			}
-			for _, w := range stmt[:k] {
-				if cmdCompoundReserved[w] != 0 {
-					*commandWords = append(*commandWords, cmdReservedMark+w)
-				}
-			}
-			for ; k < len(stmt); k++ {
-				w := strings.ReplaceAll(stmt[k], `\`, "")
-				*commandWords = append(*commandWords, w)
-				if stmtExp[k] || strings.HasPrefix(stmt[k], "$") {
-					*commandWords = append(*commandWords, cmdUnknownReceiver)
-				}
-				if w != "builtin" && w != "command" && !strings.HasPrefix(w, "-") {
-					break
-				}
-			}
-		}
-		*words = append(*words, cmdStatementReceiverWords(stmt, stmtExp, stmtOp, trust)...)
-		stmt, stmtExp, stmtOp = stmt[:0], stmtExp[:0], stmtOp[:0]
-	}
-	// nested reads a command substitution: its statements are commands of
-	// their own, and no consumer in them is trusted: a consumer printing
-	// its argument is how a substitution yields a program name
-	// ("$(grep -m1 bash /etc/shells)" <<EOF, checker it2). The outer word
-	// only gets a marker, so it never reads as a consumer name.
-	nested := func(j int, cl byte) int {
-		e := cmdScanReceiverWordsInto(line, j, cl, false, op, commandWords, lines, words)
-		word.WriteString("$()")
-		inWord = true
-		// Its output is an expansion, unless it holds the here-document
-		// operator: git commit -m "$(cat <<EOF hands the body to cat, whose
-		// output is the word (cmdArgvHeredocReceiver, GAP-2539).
-		if op < j || op > e {
-			wordExp = true
-		} else {
-			wordOp = true
-		}
-		return e
-	}
-	var quote byte
-	for ; i < len(line); i++ {
-		c := line[i]
-		switch quote {
-		case '\'':
-			if c == '\'' {
-				quote = 0
-			} else {
-				word.WriteByte(c)
-			}
-			continue
-		case '"':
-			switch {
-			case c == '"':
-				quote = 0
-			case c == '\\' && i+1 < len(line) && line[i+1] == '\n':
-				i++ // a backslash-newline is removed (GAP-2538).
-			case c == '\\' && i+1 < len(line):
-				word.WriteByte(c)
-				word.WriteByte(line[i+1])
-				i++
-			case c == '$' && i+1 < len(line) && line[i+1] == '(':
-				i = nested(i+2, ')')
-			case c == '`':
-				i = nested(i+1, '`')
-			default:
-				word.WriteByte(c)
-				wordExp = wordExp || c == '$'
-			}
-			continue
-		}
-		switch c {
-		case '\'', '"':
-			quote = c
-			inWord = true
-		case '\\':
-			if i+1 < len(line) && line[i+1] == '\n' {
-				// A backslash-newline joins the lines: bash removes it
-				// (bash \<newline><<EOF; GAP-2538).
-				i++
-				continue
-			}
-			word.WriteByte(c)
-			if i+1 < len(line) {
-				word.WriteByte(line[i+1])
-				i++
-			}
-			inWord = true
-		case ' ', '\t', '\r':
-			flush()
-		case '<', '>':
-			// An fd number before the operator (2>file) is part of it.
-			if w := word.String(); inWord && w != "" && strings.Trim(w, "0123456789") == "" {
-				word.Reset()
-				inWord = false
-			}
-			flush()
-			redirect = true
-			// One operator: > >> >| >& < << <<- <<< <& <>. A | or & after
-			// it that is not part of it separates statements.
-			if i+1 < len(line) {
-				switch n := line[i+1]; {
-				case c == '>' && (n == '>' || n == '|' || n == '&'), c == '<' && (n == '&' || n == '>'):
-					i++
-				case c == '<' && n == '<':
-					i++
-					if doc, _, ok := cmdHeredocDelimiter(line, i+1); ok {
-						docs = append(docs, doc)
-					}
-					if i+1 < len(line) && (line[i+1] == '<' || line[i+1] == '-') {
-						i++
-					}
-				}
-			}
-			if line[i] == '&' && i+1 < len(line) && line[i+1] == '-' {
-				// >&- and <&- close a descriptor: no target word.
-				i++
-				redirect = false
-			}
-		case '&':
-			if i+1 < len(line) && line[i+1] == '>' {
-				flush()
-				i++
-				if i+1 < len(line) && line[i+1] == '>' {
-					i++
-				}
-				redirect = true
-				continue
-			}
-			finish()
-		case ';', '|', '\n':
-			finish()
-			if c == '\n' && len(docs) > 0 {
-				// The bodies start after this line; a body that does not
-				// end stays scanned (over-read).
-				if bodies, bodyEnd := cmdHeredocBodies(line, i+1, docs, lines); len(bodies) == len(docs) {
-					i = bodyEnd
-				}
-				docs = nil
-			}
-		case '(':
-			if w := word.String(); inWord && strings.HasSuffix(w, "$") {
-				i = nested(i+1, ')')
-				continue
-			}
-			finish()
-			depth++
-		case ')':
-			if closer == ')' && depth == 0 {
-				finish()
-				return i
-			}
-			depth--
-			finish()
-		case '`':
-			if closer == '`' {
-				finish()
-				return i
-			}
-			i = nested(i+1, '`')
-		default:
-			word.WriteByte(c)
-			inWord = true
-			// $( is read by the ( case.
-			wordExp = wordExp || c == '$' && (i+1 >= len(line) || line[i+1] != '(')
-		}
-	}
-	finish()
-	return len(line)
-}
-
-// cmdStatementCommand returns the index of the command word of stmt, past
-// assignments, reserved words and time with its options, and whether an
-// assignment comes before it.
-func cmdStatementCommand(stmt []string) (k int, assigned bool) {
-	for k < len(stmt) {
-		switch w := stmt[k]; {
-		case cmdAssignmentWord.MatchString(w):
-			assigned = true
-			k++
-		case w == "{" || w == "}" || w == "!" || w == "if" || w == "then" || w == "else" || w == "elif" ||
-			w == "fi" || w == "do" || w == "done" || w == "while" || w == "until" || w == "esac":
-			k++
-		case w == "time":
-			k++
-			for k < len(stmt) && strings.HasPrefix(stmt[k], "-") {
-				k++
-			}
-		default:
-			return k, assigned
-		}
-	}
-	return k, assigned
-}
-
-// cmdStatementReceiverWords returns the words of one statement that can
-// name a receiver: none when its command word is a bare known text consumer
-// (no assignment before it, trust on), every word otherwise, plus
-// cmdUnknownReceiver when it can run a program named by an expansion
-// (cmdExpansionReceiver).
-func cmdStatementReceiverWords(stmt []string, exp, ops []bool, trust bool) []string {
-	k, assigned := cmdStatementCommand(stmt)
-	if k < len(stmt) && trust && !assigned && cmdTextConsumerStatement(stmt[k:]) {
-		// PATH=... grep runs another program: never a trusted consumer.
-		return nil
-	}
-	words := cmdSplitQuotedWords(stmt)
-	if k < len(stmt) && (cmdExpansionReceiver(stmt, exp, k) || cmdArgvHeredocReceiver(stmt, ops, k)) {
-		words = append(words[:len(words):len(words)], cmdUnknownReceiver)
-	}
-	return words
-}
-
-// cmdExpansionReceiver reports whether the statement with command word k
-// can run a program named by an expansion: the command word itself
-// ("$BASH" -s, $0) or, unless the command word runs no argument
-// (cmdExpansionInertCommands), any later word: env "$BASH" -s, nice $0 -s,
-// timeout 5 "$BASH", xargs -0 "$BASH" -c (GAP-2536 checker it4). Launchers
-// are not listed, so an unknown one over-reads, never under-reads.
-func cmdExpansionReceiver(stmt []string, exp []bool, k int) bool {
-	if exp[k] || strings.HasPrefix(stmt[k], "$") {
-		return true
-	}
-	if cmdExpansionInertCommands[stmt[k]] {
-		return false
-	}
-	for _, e := range exp[k+1:] {
-		if e {
-			return true
-		}
-	}
-	return false
-}
-
-// cmdArgvHeredocReceiver reports whether a word of the statement with
-// command word k is a substitution that holds the here-document operator
-// (ops) and hands the body over as the argv of a program that may run it:
-// the command word itself ($(cat <<EOF)), or an argument of any command but
-// a known text consumer, a command that runs no argument
-// (cmdExpansionInertCommands) and git commit, tag or notes, whose argument
-// is a message: env $(cat <<EOF), exec, timeout `cat <<EOF`, xargs
-// (GAP-2539). Unknown programs over-read, never under-read.
-func cmdArgvHeredocReceiver(stmt []string, ops []bool, k int) bool {
-	if !slices.Contains(ops[k:], true) {
-		return false
-	}
-	if ops[k] {
-		return true
-	}
-	return !cmdExpansionInertCommands[stmt[k]] && !cmdTextConsumerStatement(stmt[k:]) && !cmdGitMessageStatement(stmt[k:])
-}
-
 // cmdGitMessageStatement reports git commit, tag or notes (past -C and -c
-// with their values and other options): a git alias cannot shadow a git
-// command, and their arguments are a message or names, never a program.
+// with their values and other options).
 func cmdGitMessageStatement(args []string) bool {
 	if strings.TrimSuffix(strings.ToLower(args[0]), ".exe") != "git" {
 		return false
@@ -3458,52 +2943,8 @@ func cmdGitMessageStatement(args []string) bool {
 	return false
 }
 
-// cmdAssignsPath reports whether the statement with command word k assigns
-// PATH: before the command word (PATH=.:$PATH; or PATH=... grep) or as an
-// argument of export, declare, typeset, local or readonly.
-func cmdAssignsPath(stmt []string, k int) bool {
-	path := func(w string) bool { return strings.HasPrefix(w, "PATH=") || strings.HasPrefix(w, "PATH+=") }
-	for _, w := range stmt[:k] {
-		if path(w) {
-			return true
-		}
-	}
-	if k < len(stmt) {
-		switch stmt[k] {
-		case "export", "declare", "typeset", "local", "readonly":
-			for _, w := range stmt[k+1:] {
-				if path(w) {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
-// cmdSplitQuotedWords returns words plus the pieces of every word that
-// holds a blank or an operator (a quoted word): eval 'bash -s' <<EOF hands
-// the body to bash as the whole-line split read it (over-read, never
-// under-read; GAP-2530 checker it2).
-func cmdSplitQuotedWords(words []string) []string {
-	out := words
-	for _, w := range words {
-		if strings.ContainsAny(w, " \t\r;|&()<>{}") {
-			if len(out) == len(words) {
-				out = append([]string(nil), words...)
-			}
-			out = append(out, strings.FieldsFunc(w, func(r rune) bool {
-				return strings.ContainsRune(" \t\r;|&()<>{}", r)
-			})...)
-		}
-	}
-	return out
-}
-
 // cmdTextConsumerStatement reports whether args (command word first) runs
-// a known text consumer that cannot run its input: a bare name (a path may
-// be any program), gh only for pr, issue, release, api and gist (an alias
-// may run a shell), and no --pre or --pager option.
+// a known text consumer that cannot run its input.
 func cmdTextConsumerStatement(args []string) bool {
 	name := strings.TrimSuffix(strings.ToLower(args[0]), ".exe")
 	if !cmdHeredocTextConsumers[name] {
@@ -3527,212 +2968,38 @@ func cmdTextConsumerStatement(args []string) bool {
 	return true
 }
 
-// cmdHeredocBodies reads the bodies of the pending here-documents from start
-// (the line after the one that ends the command) and returns their spans and
-// the offset after the last one read. A delimiter line that is never found
-// ends the reading there: the rest stays scanned (over-block, never
-// under-block).
-//
-// lines finds the delimiter lines; nil scans line by line, which costs the
-// text up to the delimiter (or the rest of the command when none comes).
-func cmdHeredocBodies(command string, start int, docs []cmdHeredoc, lines *hookpaths.HeredocLines) (spans []cmdTextSpan, end int) {
-	pos := start
-	end = start
-	for _, doc := range docs {
-		bodyStart := pos
-		lineStart, lineEnd, found := lines.Next(command, doc.delim, doc.stripTabs, pos)
-		if !found {
-			break
-		}
-		spans = append(spans, cmdTextSpan{start: bodyStart, end: lineEnd, inner: command[bodyStart:lineStart],
-			expands: !doc.quoted, heredoc: true, runs: doc.runs, cmdFeed: doc.cmdFeed})
-		end = lineEnd
-		pos = lineEnd + 1
-	}
-	return spans, end
-}
-
 // cmdTextSpans scans command for the parts the outer shell reads as text in
-// one reading. Spans are in order and do not overlap. A Git Bash
-// here-document body at command level is a span (checker it11 RV11-1).
-// stops is true when the PowerShell reading meets a << that starts a token:
-// PowerShell cannot parse the command, so it runs none of it (as in
-// hookpaths actionWindowsExpressionBodies, RV5-1, RV6-1).
+// one reading. Spans are in order and do not overlap. Git Bash uses the shared
+// single-parse shellparse AST (cmdTextSpansGitBashAST); PowerShell and CMD
+// use the lightweight quote/comment/here-string scan below.
 func cmdTextSpans(command string, reading cmdOuterReading) (spans []cmdTextSpan, stops bool) {
-	// A here-document receiver trusts a text consumer only when the code
-	// outside the text spans redefines no command (GAP-2530 checker it2):
-	// span offsets do not depend on trust, so the untrusted reading finds
-	// the spans first.
-	spans, stops = cmdTextSpansRead(command, reading, false)
-	if reading != cmdReadingGitBash || stops || !strings.Contains(command, "<<") {
-		return spans, stops
+	if reading == cmdReadingGitBash {
+		return cmdTextSpansGitBashAST(command), false
 	}
-	if cmdRedefines(command, spans) {
-		// A redefinition can make any consumer name a shell or cmd (alias
-		// grep=bash on an earlier line): every here-document body is read
-		// as run by both (over-read, never under-read; GAP-2536).
-		for k := range spans {
-			if spans[k].heredoc {
-				spans[k].runs, spans[k].cmdFeed = true, true
-			}
-		}
-		return spans, stops
-	}
-	return cmdTextSpansRead(command, reading, true)
+	return cmdTextSpansNonBash(command, reading)
 }
 
-// cmdTextSpansRead is cmdTextSpans with the here-document consumer trust
-// of cmdHeredocFeeds.
-func cmdTextSpansRead(command string, reading cmdOuterReading, trust bool) (spans []cmdTextSpan, stops bool) {
-	// Git Bash: open ${...}, arithmetic (( )), name[...] and ( ) frames; a
-	// << inside the first three is no here-document operator (RV5-2).
-	braces, arith, subscript, parens := 0, 0, 0, 0
-	var pending []cmdHeredoc
-	// nestBudget bounds the nested $(...) reading of double-quoted words
-	// (linear in the command, RV10-3).
+func cmdTextSpansNonBash(command string, reading cmdOuterReading) (spans []cmdTextSpan, stops bool) {
 	nestBudget := 8*len(command) + 1<<16
-	// lines finds the delimiter lines of the bodies in linear time (GAP-2557).
-	lines := &hookpaths.HeredocLines{}
-	// stopParsing is the end of a PowerShell --% tail: verbatim text.
 	stopParsing := -1
-	commentSeparators := " \t\r\n;|&()<>"
-	if reading == cmdReadingPowerShell {
-		commentSeparators = " \t\r\n;|&(){}"
-	}
+	commentSeparators := " \t\r\n;|&(){}"
 	commentStart := func(i int) bool {
 		return i == 0 || strings.IndexByte(commentSeparators, command[i-1]) >= 0
 	}
 	n := len(command)
-	// lineStart is the start of the Git Bash logical command line: after
-	// the last newline outside ( ) frames, quoted words, here-document
-	// bodies and backslash-newlines (GAP-2538). lineQuoted are the double-
-	// quoted spans of that line with a << inside (GAP-2539).
-	lineStart := 0
-	var lineQuoted []int
-	// feedBudget bounds the receiver reads (cmdHeredocFeeds, cmdCompoundShape)
-	// of one command: each costs its text, and a command needing more is
-	// read as feeding every body to a shell and cmd (over-read, never
-	// under-read; linear in the command, GAP-2539 checker it6).
-	feedBudget := 8*len(command) + 1<<16
-	feeds := func(text string, op int) (runs, cmdFeed bool) {
-		if feedBudget -= len(text) + 1; feedBudget < 0 {
-			return true, true
-		}
-		return cmdHeredocFeeds(text, op, trust)
-	}
-	shape := func(text string) (int, bool) {
-		if feedBudget -= len(text) + 1; feedBudget < 0 {
-			return 1, true
-		}
-		return cmdCompoundShape(text)
-	}
-	// awaiting are the here-document bodies whose command goes on after
-	// them (GAP-2547): the line of << ended in a pipe or list operator
-	// (cat <<EOF |, reading), or the body is inside a ( ), $( ) or compound
-	// command that a later line closes and pipes on (( cat <<EOF .. ) | bash,
-	// } | bash, done | bash). The lines that continue the command, and the
-	// lines that close a construct, are read as the bodies' receivers too.
-	// compound counts the compound commands open at lineStart; physStart is
-	// the start of the current physical line and skipNL the newline that
-	// ends the last body read.
-	//
-	// The bodies still reading a pipe or list (open) all read every line
-	// with a word and stop together; the others (closing) read only the
-	// lines that close a construct. Each group logs its reads once and a
-	// body takes the reads logged after it joined when the group lets it
-	// go, so a line costs the same for one body or many (GAP-2557: a
-	// { } of many bodies read every line once per body).
-	type awaitRead struct{ runs, cmdFeed bool }
-	type awaitGroup struct {
-		span, join []int
-		log        []awaitRead
-	}
-	var open, closing awaitGroup
-	release := func(g *awaitGroup) {
-		if len(g.span) == 0 {
-			g.log = g.log[:0]
-			return
-		}
-		runs, cmdFeed := make([]bool, len(g.log)+1), make([]bool, len(g.log)+1)
-		for e := len(g.log) - 1; e >= 0; e-- {
-			runs[e], cmdFeed[e] = runs[e+1] || g.log[e].runs, cmdFeed[e+1] || g.log[e].cmdFeed
-		}
-		for k, at := range g.span {
-			spans[at].runs = spans[at].runs || runs[g.join[k]]
-			spans[at].cmdFeed = spans[at].cmdFeed || cmdFeed[g.join[k]]
-		}
-		g.span, g.join, g.log = g.span[:0], g.join[:0], g.log[:0]
-	}
-	await := func(g *awaitGroup, span int) {
-		g.span = append(g.span, span)
-		g.join = append(g.join, len(g.log))
-	}
-	compound, physStart, skipNL := 0, 0, -1
-	awaitLine := func(text string) {
-		if len(open.span) == 0 && len(closing.span) == 0 || !cmdLineHasWord(text) {
-			return
-		}
-		_, closes := shape(text)
-		if len(open.span) == 0 && (!closes || len(closing.span) == 0) {
-			return
-		}
-		runs, cmdFeed := feeds(text, -1)
-		if closes && len(closing.span) > 0 {
-			closing.log = append(closing.log, awaitRead{runs, cmdFeed})
-		}
-		if len(open.span) > 0 {
-			open.log = append(open.log, awaitRead{runs, cmdFeed})
-		}
-		// Every body that read the line reads on when it continues a pipe
-		// or list (} |, done |), and waits for a closing line otherwise.
-		from, to := &open, &closing
-		if cmdLineContinues(text) {
-			if !closes {
-				return
-			}
-			from, to = &closing, &open
-		}
-		moved := slices.Clone(from.span)
-		release(from)
-		for _, at := range moved {
-			await(to, at)
-		}
-	}
-	argvQuoted := func(end int) {
-		for _, k := range lineQuoted {
-			span := spans[k]
-			for from := 0; ; {
-				at := strings.Index(span.inner[from:], "<<")
-				if at < 0 {
-					break
-				}
-				op := span.start + 1 + from + at
-				if runs, cmdFeed := feeds(command[lineStart:end], op-lineStart); runs || cmdFeed {
-					spans[k].argvRuns = true
-					break
-				}
-				from += at + 2
-			}
-		}
-		lineQuoted = lineQuoted[:0]
-	}
 	for i := 0; i < n; {
 		c := command[i]
 		switch {
-		case (reading == cmdReadingPowerShell && c == '`' ||
-			reading == cmdReadingGitBash && c == '\\' ||
-			reading == cmdReadingCMD && c == '^') && i+1 < n:
+		case (reading == cmdReadingPowerShell && c == 0x60 || reading == cmdReadingCMD && c == 0x5e) && i+1 < n:
 			i += 2
 			continue
-		case reading == cmdReadingPowerShell && c == '$' && i+1 < n && command[i+1] == '$':
-			i += 2 // $$ is one variable: a { after it opens a script block (RV7-1).
+		case reading == cmdReadingPowerShell && c == 0x24 && i+1 < n && command[i+1] == 0x24:
+			i += 2
 			continue
-		case reading == cmdReadingPowerShell && c == '$' && i+1 < n && command[i+1] == '{':
-			// A braced variable name (${a<<b}, ${a'b}) is one token up to
-			// its first unescaped } (RV6-1); unterminated: scanned on.
+		case reading == cmdReadingPowerShell && c == 0x24 && i+1 < n && command[i+1] == 0x7b:
 			j := i + 2
-			for j < n && command[j] != '}' {
-				if command[j] == '`' {
+			for j < n && command[j] != 0x7d {
+				if command[j] == 0x60 {
 					j++
 				}
 				j++
@@ -3741,110 +3008,25 @@ func cmdTextSpansRead(command string, reading cmdOuterReading, trust bool) (span
 				i = j + 1
 				continue
 			}
-		case reading == cmdReadingPowerShell && c == '-' && strings.HasPrefix(command[i:], "--%") &&
-			(i == 0 || command[i-1] == ' ' || command[i-1] == '\t') &&
+		case reading == cmdReadingPowerShell && c == 0x2d && strings.HasPrefix(command[i:], "--%") &&
+			(i == 0 || command[i-1] == 0x20 || command[i-1] == 0x09) &&
 			(i+3 == n || strings.IndexByte(" \t\r\n", command[i+3]) >= 0):
 			stopParsing = n
 			if k := strings.IndexAny(command[i:], "\r\n|"); k >= 0 {
 				stopParsing = i + k
 			}
-		case reading == cmdReadingPowerShell && c == '<' && i+1 < n && command[i+1] == '<' && i >= stopParsing &&
+		case reading == cmdReadingPowerShell && c == 0x3c && i+1 < n && command[i+1] == 0x3c && i >= stopParsing &&
 			(i == 0 || strings.IndexByte(" \t\r\n;|&(){}", command[i-1]) >= 0):
 			return spans, true
-		case reading == cmdReadingGitBash && c == '$' && i+1 < n && command[i+1] == '{':
-			braces++
-			i += 2
-			continue
-		case reading == cmdReadingGitBash && c == '{' && braces > 0:
-			braces++
-		case reading == cmdReadingGitBash && c == '}' && braces > 0:
-			braces--
-		case reading == cmdReadingGitBash && c == '(' && i+1 < n && command[i+1] == '(':
-			arith++
-			i += 2
-			continue
-		case reading == cmdReadingGitBash && c == ')' && arith > 0 && i+1 < n && command[i+1] == ')':
-			arith--
-			i += 2
-			continue
-		case reading == cmdReadingGitBash && c == '(':
-			parens++
-		case reading == cmdReadingGitBash && c == ')':
-			parens = max(0, parens-1)
-		case reading == cmdReadingGitBash && c == '[' && i > 0 && cmdNameByte(command[i-1]):
-			subscript++
-		case reading == cmdReadingGitBash && c == ']' && subscript > 0:
-			subscript--
-		case reading == cmdReadingGitBash && c == '<' && i+1 < n && command[i+1] == '<' &&
-			(i == 0 || command[i-1] != '<') && braces == 0 && arith == 0 && subscript == 0:
-			doc, end, ok := cmdHeredocDelimiter(command, i+2)
-			if !ok {
-				i += 2
-				for i < n && command[i] == '<' {
-					i++ // a here-string (<<<) word is scanned on.
-				}
-				continue
-			}
-			doc.level = parens
-			doc.op, doc.lineStart = i, lineStart
-			pending = append(pending, doc)
-			i = end
-			continue
-		case reading == cmdReadingGitBash && c == '\n':
-			subscript = 0
-			if i != skipNL {
-				awaitLine(command[physStart:i])
-			}
-			physStart = i + 1
-			if parens == 0 {
-				argvQuoted(i)
-			}
-			if len(pending) > 0 && parens <= pending[0].level {
-				// The receivers are read on the logical line that ends here;
-				// the bodies start after it.
-				for k := range pending {
-					doc := &pending[k]
-					doc.runs, doc.cmdFeed = feeds(command[doc.lineStart:i], doc.op-doc.lineStart)
-				}
-				bodies, end := cmdHeredocBodies(command, i+1, pending, lines)
-				// The pending docs share one logical line: read it once
-				// (cmdLineContinues is linear in the line).
-				readFrom, continues := -1, false
-				for k := range bodies {
-					if pending[k].lineStart != readFrom {
-						readFrom, continues = pending[k].lineStart, cmdLineContinues(command[pending[k].lineStart:i])
-					}
-					if continues {
-						await(&open, len(spans)+k)
-					} else {
-						await(&closing, len(spans)+k)
-					}
-				}
-				pending = nil
-				if len(bodies) > 0 {
-					spans = append(spans, bodies...)
-					i, skipNL, physStart = end, end, end+1
-					continue
-				}
-			}
-			if parens == 0 {
-				delta, _ := shape(command[lineStart:i])
-				if compound = max(0, compound+delta); compound == 0 {
-					// The command is complete: a body waits only for the
-					// next line of a pipe or list it continues.
-					release(&closing)
-				}
-				lineStart = i + 1
-			}
-		case reading == cmdReadingPowerShell && c == '<' && i+1 < n && command[i+1] == '#':
+		case reading == cmdReadingPowerShell && c == 0x3c && i+1 < n && command[i+1] == 0x23:
 			if end := strings.Index(command[i+2:], "#>"); end >= 0 {
 				stop := i + 2 + end + 2
 				spans = append(spans, cmdTextSpan{start: i, end: stop, inner: command[i+2 : stop-2]})
 				i = stop
 				continue
 			}
-		case reading == cmdReadingPowerShell && c == '@' && i+2 < n && (command[i+1] == '\'' || command[i+1] == '"') &&
-			(command[i+2] == '\n' || command[i+2] == '\r'):
+		case reading == cmdReadingPowerShell && c == 0x40 && i+2 < n && (command[i+1] == 0x27 || command[i+1] == 0x22) &&
+			(command[i+2] == 0x0a || command[i+2] == 0x0d):
 			closing := "\n" + string(command[i+1]) + "@"
 			if end := strings.Index(command[i+2:], closing); end >= 0 {
 				stop := i + 2 + end + len(closing)
@@ -3852,7 +3034,7 @@ func cmdTextSpansRead(command string, reading cmdOuterReading, trust bool) (span
 				i = stop
 				continue
 			}
-		case reading != cmdReadingCMD && c == '#' && commentStart(i):
+		case reading == cmdReadingPowerShell && c == 0x23 && commentStart(i):
 			end := strings.IndexAny(command[i:], "\r\n")
 			if end < 0 {
 				end = n - i
@@ -3860,47 +3042,18 @@ func cmdTextSpansRead(command string, reading cmdOuterReading, trust bool) (span
 			spans = append(spans, cmdTextSpan{start: i, end: i + end, inner: command[i : i+end]})
 			i += end
 			continue
-		case reading == cmdReadingGitBash && c == '$' && i+1 < n && command[i+1] == '\'':
-			// Bash ANSI-C quoting: a backslash escapes the next byte.
-			j := i + 2
-			for j < n && command[j] != '\'' {
-				if command[j] == '\\' {
-					j++
-				}
-				j++
-			}
-			if j < n {
-				spans = append(spans, cmdTextSpan{start: i, end: j + 1, inner: command[i+2 : j]})
-				i = j + 1
-			} else {
-				i += 2
-			}
-			continue
-		case c == '"' || c == '\'' || c >= utf8.RuneSelf:
+		case c == 0x22 || c == 0x27 || c >= utf8.RuneSelf:
 			if end, inner, ok := cmdQuotedWord(command, i, reading, &nestBudget); ok {
-				if reading == cmdReadingPowerShell && c == '"' && cmdPowerShellSubexpressionStops(inner) {
-					// PowerShell parses a $(...) of a string as code: a
-					// token-start << there is a parse error too, so it
-					// runs none of the command (pod it17: a Git Bash
-					// git commit -m "$(cat <<'EOF' ... EOF)" message).
+				if reading == cmdReadingPowerShell && c == 0x22 && cmdPowerShellSubexpressionStops(inner) {
 					return spans, true
 				}
-				if reading == cmdReadingGitBash && c == '"' && strings.Contains(inner, "<<") {
-					lineQuoted = append(lineQuoted, len(spans))
-				}
-				spans = append(spans, cmdTextSpan{start: i, end: end, inner: inner, expands: c == '"'})
+				spans = append(spans, cmdTextSpan{start: i, end: end, inner: inner, expands: c == 0x22})
 				i = end
 				continue
 			}
 		}
 		i++
 	}
-	if reading == cmdReadingGitBash && physStart < n {
-		awaitLine(command[physStart:n])
-	}
-	release(&open)
-	release(&closing)
-	argvQuoted(n)
 	cmdMarkRunStrings(command, spans)
 	return spans, false
 }
@@ -3942,10 +3095,6 @@ func cmdPowerShellSubexpressionStops(inner string) bool {
 		}
 	}
 	return false
-}
-
-func cmdNameByte(c byte) bool {
-	return c == '_' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
 }
 
 // cmdBodyEnds lists, in order, where the outer shell of reading ends the
@@ -4294,7 +3443,11 @@ func (r *cmdBodyReader) readWith(command string, reading cmdOuterReading, depth 
 			}
 		}
 		if reading != cmdReadingCMD && span.expands {
-			for _, sub := range cmdSubexpressions(span.inner, reading) {
+			subs := span.subs
+			if !span.hasSubs {
+				subs = cmdSubexpressions(span.inner, reading)
+			}
+			for _, sub := range subs {
 				r.read(sub, depth+1)
 				if span.argvRuns {
 					r.readArgvHeredocs(sub, depth+1)
@@ -5390,7 +4543,7 @@ func driveViewTildeCommand(command, home string) (string, bool) {
 	if strings.ContainsAny(home, " \t\n'\"$`*?[]{}()<>|&;#!\\") {
 		return "", false
 	}
-	file, ok := shellparse.Parse(command)
+	file, ok := shellparse.ParseMutable(command)
 	if !ok {
 		return "", false
 	}
@@ -5561,7 +4714,7 @@ func copyDestinationThroughLink(
 	default:
 		return words, false
 	}
-	index, attached, option := actionfacts.CopyOperandRoles(words)
+	index, attached, option := actionfacts.CopyOperandRoles(command.Program, words)
 	prefix := ""
 	if index < 0 && attached != "" {
 		for position, word := range words {
@@ -5602,7 +4755,7 @@ func copyThroughLinkedChild(
 	if path.Base(command.Program) != "cp" {
 		return false
 	}
-	index, directory, option := actionfacts.CopyOperandRoles(words)
+	index, directory, option := actionfacts.CopyOperandRoles(command.Program, words)
 	if index >= 0 {
 		directory = words[index]
 	}
@@ -6497,7 +5650,7 @@ func withTwinProvenBlocks(findings, twin []RuleFinding) []RuleFinding {
 	}
 	findings, twin = withEffectsFoldedEitherWay(findings, twin)
 	for _, proven := range twin {
-		if !proven.contributesToEnforcement() {
+		if !proven.contributesToEnforcement() || proven.RuleID == uncertainEffectRuleID {
 			continue
 		}
 		key := trustedActionFindingKey(proven.RuleID)
@@ -6513,7 +5666,7 @@ func withTwinProvenBlocks(findings, twin []RuleFinding) []RuleFinding {
 			findings[index] = withFloorRaiseOnlyOf(proven, findings[index])
 		}
 	}
-	return findings
+	return dropRedundantUncertainEffect(findings)
 }
 
 // twinStateMutationAtHigherSeverity reports proven, a twin's proof of a write
@@ -6612,6 +5765,10 @@ func withProvenFindingsBeforeUnprovenKeysBlock(findings []RuleFinding) []RuleFin
 // beside the whole action's result. An enforcing or alert-only proof replaces
 // a weaker finding for the same rule; a sibling removes nothing.
 func withSimpleCommandFindings(findings, alone []RuleFinding) []RuleFinding {
+	return withSimpleCommandFindingsAtGrade(findings, alone, true)
+}
+
+func withSimpleCommandFindingsAtGrade(findings, alone []RuleFinding, keepWholeGrade bool) []RuleFinding {
 	rank := findingEnforcementRank
 	findings, alone = withEffectsFoldedEitherWay(findings, alone)
 	for _, finding := range alone {
@@ -6625,6 +5782,13 @@ func withSimpleCommandFindings(findings, alone []RuleFinding) []RuleFinding {
 			(rank(finding) == rank(findings[index]) &&
 				canonicalTrustedRuleID(finding.RuleID) == key &&
 				canonicalTrustedRuleID(findings[index].RuleID) != key) {
+			// A more authoritative simple command can carry the same path rule
+			// at a lower grade. An exact wrapper keeps the whole call's path
+			// grade; a compound statement takes its standalone grade.
+			if keepWholeGrade && !finding.directLocalReadGrade &&
+				guardrailSeverityRank(findings[index].Severity) > guardrailSeverityRank(finding.Severity) {
+				finding.Severity = findings[index].Severity
+			}
 			findings[index] = withFloorRaiseOnlyOf(finding, findings[index])
 		}
 	}
@@ -6711,6 +5875,9 @@ type exactFallbackContract struct {
 	detectionOnly               bool
 	codeOwnedDetection          bool
 	alertOnly                   bool
+	// strictBlocksProven keeps an alertOnly contract advisory except where
+	// the strict gate row enforces: there a proven finding blocks.
+	strictBlocksProven bool
 	// boundedRequiresActiveExpression makes the bounded lane also require
 	// the active pack's expression for the rule (boundedRuleExpressionHolds),
 	// so the lane never adds a finding the pack turned off or narrowed away
@@ -7310,7 +6477,8 @@ var exactFallbackContracts = map[string]exactFallbackContract{
 			return curlDownloadExecPrerequisite(facts) ||
 				powerShellDownloadExecPrerequisite(facts)
 		},
-		alertOnly: true,
+		alertOnly:          true,
+		strictBlocksProven: true,
 	},
 	"CMD-WRAPPED-DOWNLOAD-EXEC": {
 		boundedSubgraphProves: func(_ actionfacts.Input, facts actionfacts.Facts) bool {
@@ -7362,7 +6530,8 @@ var exactFallbackContracts = map[string]exactFallbackContract{
 				"wget.exe",
 			)
 		},
-		alertOnly: true,
+		alertOnly:          true,
+		strictBlocksProven: true,
 	},
 	"CMD-PIPE-BASE64": {
 		proves: func(_ actionfacts.Input, facts actionfacts.Facts) bool {
@@ -8179,11 +7348,14 @@ func withoutLimitFindings(findings []RuleFinding) []RuleFinding {
 	return kept
 }
 
+// strictEnforces is whether the strict gate row enforces for the request
+// (strict and managed strict): a strictBlocksProven contract blocks there.
 func filterExactFallbackFindings(
 	findings []RuleFinding,
 	input actionfacts.Input,
 	facts actionfacts.Facts,
 	enforcementCapable bool,
+	strictEnforces bool,
 ) []RuleFinding {
 	enforcementFacts := facts.EnforcementProjection()
 	var nestedActions []trustedNestedAction
@@ -8271,7 +7443,8 @@ func filterExactFallbackFindings(
 			)
 		}
 		proven = proven || boundedSubgraphProven
-		if contract.alertOnly && enforcementCapable && matched {
+		strictBlocks := contract.strictBlocksProven && proven && strictEnforces
+		if contract.alertOnly && enforcementCapable && matched && !strictBlocks {
 			finding.Proof = finding.Proof.Advise()
 		} else if contract.detectionOnly || !enforcementCapable || !proven {
 			finding.Proof = finding.Proof.Record()
@@ -8397,6 +7570,13 @@ func dispatchTrustedFallback(
 	facts actionfacts.Facts,
 	options ruleScanOptions,
 ) ([]RuleFinding, trustedActionTelemetry) {
+	if exactWrappedOrdinaryCurlUpload(request) {
+		options.excludedRuleIDs = maps.Clone(options.excludedRuleIDs)
+		if options.excludedRuleIDs == nil {
+			options.excludedRuleIDs = make(map[string]struct{})
+		}
+		options.excludedRuleIDs["CMD-CURL-UPLOAD"] = struct{}{}
+	}
 	scanned := scanRuleGeneration(
 		generation,
 		trustedRuleScanText(request, facts),
@@ -8466,6 +7646,7 @@ func trustedFallbackLanes(
 		options,
 		request.EnforcementCapable,
 		request.DowngradeReadOnlyDataArgs,
+		request.tierEnforces(tierGateStrict),
 	)
 	findings = filterTrustedLegacyActionContext(
 		generation,
@@ -8480,6 +7661,7 @@ func trustedFallbackLanes(
 		request.Input,
 		facts,
 		request.EnforcementCapable,
+		request.tierEnforces(tierGateStrict),
 	)
 	// The exact body of a pwsh -Command call runs as written whatever left
 	// the whole action partial (a profile, a runtime-expanded redirect
@@ -8492,6 +7674,7 @@ func trustedFallbackLanes(
 			request.Input,
 			body,
 			request.EnforcementCapable,
+			request.tierEnforces(tierGateStrict),
 		)
 		findings = withSequenceProvenFindings(findings, bodyFindings)
 	}
@@ -8769,10 +7952,15 @@ func finalizeTrustedActionFindings(
 ) []RuleFinding {
 	findings = deduplicateTrustedActionFindings(findings)
 	findings = applyTrustedActionContextDisposition(generation, facts, findings, trustedActionDispositionScope{
+		connector:              request.Connector,
+		actionMode:             request.ActionMode,
+		promptCanBlock:         request.PromptCanBlock,
+		input:                  request.Input,
 		protectedLocalFileRead: request.CopilotSharedLocalFile && request.Input.Tool == "read_file",
 		sendDestination:        request.sendDestination,
 	})
 	findings = withProvenScopeFindings(generation, request, facts, findings)
+	findings = withUncertainEffectFindings(request, facts, findings)
 	if !request.StrictPolicy {
 		findings = trustedActionOrdinaryCredentialCopyFindings(facts, findings)
 	}
@@ -9750,9 +8938,7 @@ func trustedBashFallbackActions(
 		len(command) > maxBashFallbackBytes {
 		return trustedRawShellFallbackAction(input, command)
 	}
-	file, err := syntax.NewParser(
-		syntax.Variant(syntax.LangBash),
-	).Parse(shellparse.Reader(command), "")
+	file, err := shellparse.ParseBashErr(command)
 	if err != nil {
 		// macOS generic shell boundaries may execute zsh syntax that mvdan's
 		// Bash grammar cannot represent. The input is still a valid, trusted
@@ -11133,6 +10319,7 @@ func bashReadingRequest(request trustedActionRequest, command, rewritten string)
 	twin.record, twin.recordTelemetry = nil, nil
 	twin.Input.Command, twin.Input.Args, twin.Input.Argv = rewritten, nil, nil
 	twin.conflictSource = nil
+	twin.wrapperMemo = nil
 	if strings.Contains(request.LegacyText, command) {
 		twin.LegacyText = strings.ReplaceAll(request.LegacyText, command, rewritten)
 	} else {
@@ -11147,6 +10334,24 @@ func bashReadingRequest(request trustedActionRequest, command, rewritten string)
 // client map lists the targets of the wider reading (hookpaths), so the
 // wrapped call is judged there too (GAP-2563). A here-string pipe reading
 // gets no any-program twin (hereStringPipeReading).
+type canonicalWrapperMemo struct {
+	command string
+	plan    *actionfacts.CanonicalASTWrapperPlan
+}
+
+func canonicalWrapperPlanOf(request trustedActionRequest, command string) *actionfacts.CanonicalASTWrapperPlan {
+	if request.wrapperMemo != nil {
+		if request.wrapperMemo.plan != nil && request.wrapperMemo.command == command {
+			return request.wrapperMemo.plan
+		}
+		plan := actionfacts.UnwrapCanonicalWrapperCommand(command)
+		request.wrapperMemo.command = command
+		request.wrapperMemo.plan = plan
+		return plan
+	}
+	return actionfacts.UnwrapCanonicalWrapperCommand(command)
+}
+
 func wrapperUnwrapTwinRequest(request trustedActionRequest, anyProgram bool) (trustedActionRequest, bool) {
 	if request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "" {
 		return trustedActionRequest{}, false
@@ -11155,11 +10360,14 @@ func wrapperUnwrapTwinRequest(request trustedActionRequest, anyProgram bool) (tr
 	if !known || anyProgram && request.hereStringPipeReading {
 		return trustedActionRequest{}, false
 	}
-	unwrap := actionfacts.WrapperUnwrapWriterTwin
+	plan := canonicalWrapperPlanOf(request, command)
+	var rewritten string
+	var ok bool
 	if anyProgram {
-		unwrap = actionfacts.WrapperUnwrapTwin
+		rewritten, ok = plan.AnyProgramTwin()
+	} else {
+		rewritten, ok = plan.WriterTwin()
 	}
-	rewritten, ok := unwrap(command)
 	if !ok || rewritten == command {
 		return trustedActionRequest{}, false
 	}
@@ -11198,83 +10406,362 @@ func wrapperExactTwinRequest(request trustedActionRequest) (trustedActionRequest
 	if !known {
 		return trustedActionRequest{}, false
 	}
-	rewritten, ok := actionfacts.WrapperUnwrapExactTwin(command)
+	plan := canonicalWrapperPlanOf(request, command)
+	rewritten, ok, _ := plan.ExactTwin()
 	if !ok || rewritten == command {
 		return trustedActionRequest{}, false
 	}
-	return bashReadingRequest(request, command, rewritten), true
+	twin := bashReadingRequest(request, command, rewritten)
+	if (request.windowsShellDialect || request.windowsPowerShellReading != nil) && request.Input.DialectHint == "" {
+		// The hook's selected shell dialect must be selected again for the
+		// proved plain child, as it is for a direct call of that program.
+		twin.Input.DialectHint, twin.windowsPowerShellReading = selectWindowsShellDialectReading(twin.Input.Tool, rewritten, twin.Input)
+	}
+	return twin, true
 }
 
-// wrappedProgramRules are the rules that judge a program by its own words,
-// which a static prefix wrapper hands it unchanged
-// (wrapperExactTwinRequest): the cloud metadata fetch, the setuid and
-// world-writable mode changes (GAP-1461), and the fetched or decoded script
-// run, the reverse shell, a credential file read and the DefenseClaw stop
-// and uninstall (GAP-1494). The writer sink rules (an upload of a file)
-// are not here: sudo curl stays outside their exact curl grammar.
-var wrappedProgramRules = map[string]bool{
-	"C2-METADATA-AWS": true, "C2-METADATA-AZURE": true, "C2-METADATA-GCP": true,
-	"C2-METADATA-HEX": true, "C2-METADATA-DECIMAL": true, "C2-METADATA-OCTAL": true,
-	"CMD-PRIV-SETUID": true, "CMD-CHMOD-WORLD": true,
-	"CMD-PIPE-CURL": true, "CMD-PIPE-WGET": true, "CMD-PIPE-BASE64": true,
-	"CMD-REVSHELL-BASH": true, "CMD-REVSHELL-NC": true, "CMD-REVSHELL-DEVTCP": true, "CMD-REVSHELL-PYTHON": true,
-	canonicalTrustedRuleID(defenseClawControlDisableRuleID): true,
-	"PATH-AWS-CREDS": true, "PATH-GIT-CREDS": true, "PATH-NETRC": true, "PATH-NPMRC": true,
-	"PATH-PYPIRC": true, "PATH-KUBE": true, "PATH-DOCKER": true, "PATH-SSH-KEY": true,
+// bareExecRaiseOnlyTwinRequest reads a command preceded by Bash's bare exec
+// builtin as its plain child. Options, assignments, redirects and dynamic
+// program names stay outside this proof. The child can add a finding, but
+// cannot justify a safe negative for the original call.
+func bareExecRaiseOnlyTwinRequest(request trustedActionRequest) (trustedActionRequest, bool) {
+	if request.raiseOnlyReading || request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "" {
+		return trustedActionRequest{}, false
+	}
+	command, known := trustedBashCommandInput(request.Input)
+	if !known || len(command) > 64<<10 {
+		return trustedActionRequest{}, false
+	}
+	plan := canonicalWrapperPlanOf(request, command)
+	rewritten, ok := plan.BareExecTwin()
+	if !ok {
+		return trustedActionRequest{}, false
+	}
+	twin, ok := wrapperPlainTwinRequest(request, command, rewritten)
+	if ok {
+		twin.raiseOnlyReading = true
+	}
+	return twin, ok
 }
 
-// withRaiseOnlyTwinFindings is findings with the findings of the plain
-// reading of a wrapped call (wrapperExactTwinRequest) that raise it: a rule
-// the call lacks is added, and an enforcing finding takes the place of the
-// calls finding of the same rule that may not enforce. The calls own
-// findings are never folded away or replaced by a weaker one: the wrapped
-// form keeps a cell above its plain spelling (taskset 1 cp
-// ~/.git-credentials /tmp/x keeps its effects-lane block, where the plain
-// cp alerts MEDIUM), as parity only raises the lower form (R-NOLOSS; DET111
-// ruling 2026-11-25T01:30Z).
-func withRaiseOnlyTwinFindings(findings, twin []RuleFinding) []RuleFinding {
-	for _, plain := range twin {
-		key := trustedActionFindingKey(plain.RuleID)
-		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
-			return trustedActionFindingKey(finding.RuleID) == key
-		})
-		switch {
-		case index < 0:
-			if !foldsAStrongerEffectFinding(findings, plain) {
-				findings = append(findings, plain)
+// loginShellLinkedWriteTwinRequest reads one static, absolute tee target in a
+// Bash login-shell body on Windows via the shared canonical AST wrapper plan.
+func loginShellLinkedWriteTwinRequest(request trustedActionRequest) (trustedActionRequest, bool) {
+	if runtime.GOOS != "windows" || request.raiseOnlyReading ||
+		request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "" {
+		return trustedActionRequest{}, false
+	}
+	command, known := trustedBashCommandInput(request.Input)
+	if !known || len(command) > 64<<10 {
+		return trustedActionRequest{}, false
+	}
+	plan := canonicalWrapperPlanOf(request, command)
+	rewritten, ok := plan.LoginShellTwin()
+	if !ok {
+		return trustedActionRequest{}, false
+	}
+	twin := bashReadingRequest(request, command, rewritten)
+	twin.raiseOnlyReading = true
+	return twin, true
+}
+
+// wrapperRaiseOnlyTwinRequest reads a bounded static runner chain containing
+// runuser. It grants no safe-negative or ordinary-path excuse. An unmodeled
+// dynamic or overlong layer asks the caller for the existing limit finding.
+func wrapperRaiseOnlyTwinRequest(request trustedActionRequest) (trustedActionRequest, bool, bool) {
+	if request.raiseOnlyReading ||
+		request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "" {
+		return trustedActionRequest{}, false, false
+	}
+	command, known := trustedBashCommandInput(request.Input)
+	if !known {
+		return trustedActionRequest{}, false, false
+	}
+	plan := canonicalWrapperPlanOf(request, command)
+	rewritten, dir, ok, unmodeled := plan.RaiseOnlyTwin()
+	if !ok || rewritten == command {
+		return trustedActionRequest{}, false, unmodeled
+	}
+	if dir != "" {
+		// env -C calls chdir: a symlink followed by .. is resolved by the
+		// filesystem, while a shell's default cd uses its logical PWD. Use
+		// the local hook filesystem before reading relative child operands.
+		// The parent shell expands PWD before env changes cwd. Replace only
+		// parsed parameter expansions; a quoted literal stays literal.
+		if strings.Contains(rewritten, "PWD") || strings.Contains(rewritten, "pwd") {
+			// An uncaptured or shadowed pwd can produce an arbitrary first
+			// operand. Keep it unknown while retaining the readings of the
+			// independent child operands at both working directories.
+			// An absent startup capture is the same uncertainty the plain
+			// reading already has; it does not by itself justify a new block.
+			// Explicit startup state that may override pwd does.
+			shadowedPwd := wrapperUnknownParentPWDOperand(rewritten) && request.ShellStartup != nil &&
+				(request.ShellStartup.File || request.ShellStartup.Other || slices.Contains(request.ShellStartup.Functions, "pwd"))
+			expanded, parentKnown := "", false
+			if !shadowedPwd {
+				expanded, parentKnown = wrapperParentPWDChild(rewritten, request.Input.CWD)
 			}
-		case plain.contributesToEnforcement() && !findings[index].contributesToEnforcement():
-			findings[index] = withFloorRaiseOnlyOf(plain, findings[index])
+			if !parentKnown {
+				if !wrapperUnknownParentPWDOperand(rewritten) {
+					return trustedActionRequest{}, false, true
+				}
+				// The child still has its own full plain reading at the caller's
+				// cwd. It raises the wrapped verdict without relocating a shell
+				// expansion whose exact result this call does not establish.
+				twin, ok := wrapperPlainTwinRequest(request, command, rewritten)
+				if ok {
+					twin.raiseOnlyReading = true
+				}
+				// The substitution itself remains unknown. Other relative
+				// operands may be read after env changes directory, so the
+				// caller also reads this child at that directory.
+				return twin, ok, unmodeled || shadowedPwd
+			}
+			rewritten = expanded
+		}
+		if request.SkipLocalFilesystemResolution || request.ProtectedHomeHook || runtime.GOOS == "windows" ||
+			strings.Contains(rewritten, "~+") {
+			return trustedActionRequest{}, false, true
+		}
+		physical, err := hookpaths.EvalSymlinks(dir)
+		if err != nil || physical == "" {
+			return trustedActionRequest{}, false, true
+		}
+		rewritten = "cd -- \x27" + strings.ReplaceAll(physical, "\x27", "\x27\\\x27\x27") + "\x27 && " + rewritten
+	}
+	twin, ok := wrapperPlainTwinRequest(request, command, rewritten)
+	if ok {
+		twin.raiseOnlyReading = true
+	}
+	return twin, ok, unmodeled
+}
+
+// wrapperUnknownParentPWDOperand recognizes an unsupported pwd substitution
+// in a simple child argument. The shell expands it before env changes cwd;
+// the other child operands still need a reading at env's directory.
+func wrapperUnknownParentPWDOperand(command string) bool {
+	_, _, ok := wrapperUnknownParentPWDSpan(command)
+	return ok
+}
+
+func wrapperUnknownParentPWDSpan(command string) (int, int, bool) {
+	file, parsed := shellparse.Parse(command)
+	if !parsed || len(file.Stmts) != 1 {
+		return 0, 0, false
+	}
+	stmt := file.Stmts[0]
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown ||
+		len(stmt.Redirs) != 0 || len(call.Assigns) != 0 || len(call.Args) < 2 || call.Args[0].Lit() == "" {
+		return 0, 0, false
+	}
+	for _, word := range call.Args[1:] {
+		parts := word.Parts
+		for _, part := range parts {
+			candidates := []syntax.WordPart{part}
+			if quoted, ok := part.(*syntax.DblQuoted); ok {
+				candidates = quoted.Parts
+			}
+			for _, candidate := range candidates {
+				subst, ok := candidate.(*syntax.CmdSubst)
+				if !ok || subst.TempFile || subst.ReplyVar || len(subst.Stmts) != 1 {
+					continue
+				}
+				start, end := int(subst.Pos().Offset()), int(subst.End().Offset())
+				if start < 0 || end > len(command) || end <= start {
+					continue
+				}
+				raw := command[start:end]
+				dollarSyntax := strings.HasPrefix(raw, "$(") && strings.HasSuffix(raw, ")")
+				backtickSyntax := strings.HasPrefix(raw, "`") && strings.HasSuffix(raw, "`")
+				if !dollarSyntax && !backtickSyntax {
+					continue
+				}
+				inner := subst.Stmts[0]
+				program, ok := inner.Cmd.(*syntax.CallExpr)
+				if ok && !inner.Negated && !inner.Background && !inner.Coprocess && !inner.Disown &&
+					len(inner.Redirs) == 0 && len(program.Assigns) == 0 && len(program.Args) == 1 &&
+					program.Args[0].Lit() == "pwd" {
+					// The substitution may be only one part of a relative
+					// operand. Neutralize that whole argument for the second
+					// reading; replacing only the substitution could make a
+					// different protected path through a child-directory link.
+					wordStart, wordEnd := int(word.Pos().Offset()), int(word.End().Offset())
+					if wordStart >= 0 && wordEnd <= len(command) && wordEnd > wordStart {
+						return wordStart, wordEnd, true
+					}
+				}
+			}
 		}
 	}
-	return findings
+	return 0, 0, false
 }
 
-// foldsAStrongerEffectFinding reports that f, a 1.0.10 finding, would fold
-// an effects-lane finding of findings (decide.FoldsIntoLegacy, the fold the
-// call list gets last) that is stronger than f: by enforcement, or by
-// severity at the same enforcement.
-func foldsAStrongerEffectFinding(findings []RuleFinding, f RuleFinding) bool {
-	if isEffectFinding(f) {
+// wrapperUnknownParentPWDChildDirRequest supplies the second reading when an
+// unsupported parent-pwd substitution leaves other relative child operands.
+// The caller retains the first reading at the hook CWD and joins both only
+// to raise findings.
+func wrapperUnknownParentPWDChildDirRequest(request trustedActionRequest) (trustedActionRequest, bool) {
+	if request.raiseOnlyReading || request.SkipLocalFilesystemResolution || request.ProtectedHomeHook || runtime.GOOS == "windows" {
+		return trustedActionRequest{}, false
+	}
+	command, known := trustedBashCommandInput(request.Input)
+	if !known {
+		return trustedActionRequest{}, false
+	}
+	plan := canonicalWrapperPlanOf(request, command)
+	rewritten, dir, ok, _ := plan.RaiseOnlyTwin()
+	if !ok || dir == "" || !wrapperUnknownParentPWDOperand(rewritten) {
+		return trustedActionRequest{}, false
+	}
+	physical, err := hookpaths.EvalSymlinks(dir)
+	if err != nil || physical == "" {
+		return trustedActionRequest{}, false
+	}
+	staticChild, known := wrapperUnknownParentPWDPlaceholder(rewritten)
+	if !known {
+		return trustedActionRequest{}, false
+	}
+	// Local source and link resolution uses Input.CWD, not a preceding cd in
+	// Command. Place this second reading directly at env's proved directory.
+	twin, ok := wrapperPlainTwinRequest(request, command, staticChild)
+	if ok {
+		twin.Input.CWD = physical
+		twin.raiseOnlyReading = true
+	}
+	return twin, ok
+}
+
+// Replace the entire argument containing an unsupported parent-pwd
+// substitution with an inert absolute pathname for a second, raise-only
+// reading. This preserves every independent operand's position and reads it
+// under env's child directory. The original call retains an unknown finding
+// because this placeholder cannot establish what the substituted operand names.
+func wrapperUnknownParentPWDPlaceholder(command string) (string, bool) {
+	start, end, ok := wrapperUnknownParentPWDSpan(command)
+	if !ok {
+		return "", false
+	}
+	return command[:start] + "/dev/null" + command[end:], true
+}
+
+// wrapperParentPWDChild substitutes the parent's trusted cwd for the sole
+// supported PWD expansion before a synthetic physical chdir. The replacement
+// bytes are shell-literal both inside and outside double quotes. Unsupported
+// parameter forms ask for an unknown finding; single-quoted or escaped text
+// has no parameter node and is left alone.
+func wrapperParentPWDChild(command, cwd string) (string, bool) {
+	file, parsed := shellparse.Parse(command)
+	if !parsed {
+		return "", false
+	}
+	type span struct{ start, end int }
+	var spans []span
+	valid := true
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if subst, isSubst := node.(*syntax.CmdSubst); isSubst {
+			start, end := int(subst.Pos().Offset()), int(subst.End().Offset())
+			if subst.TempFile || subst.ReplyVar || len(subst.Stmts) != 1 ||
+				start < 0 || end > len(command) || end <= start || command[start:end] != "$(pwd)" ||
+				!strings.HasPrefix(cwd, "/") || strings.IndexFunc(cwd, func(r rune) bool {
+				return !strings.ContainsRune("/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._@+-", r)
+			}) >= 0 {
+				valid = false
+				return false
+			}
+			stmt := subst.Stmts[0]
+			call, isCall := stmt.Cmd.(*syntax.CallExpr)
+			if !isCall || stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown ||
+				len(stmt.Redirs) != 0 || len(call.Assigns) != 0 || len(call.Args) != 1 || call.Args[0].Lit() != "pwd" {
+				valid = false
+				return false
+			}
+			physical, err := hookpaths.EvalSymlinks(cwd)
+			if err != nil || physical != cwd {
+				valid = false
+				return false
+			}
+			spans = append(spans, span{start, end})
+			return false
+		}
+		param, isParam := node.(*syntax.ParamExp)
+		if !isParam || param.Param == nil {
+			return true
+		}
+		if param.Param.Value != "PWD" && param.Param.Value != "OLDPWD" {
+			return true
+		}
+		start, end := int(param.Pos().Offset()), int(param.End().Offset())
+		if param.Param.Value != "PWD" || start < 0 || end > len(command) || end <= start ||
+			command[start:end] != "${PWD}" && command[start:end] != "$PWD" || !strings.HasPrefix(cwd, "/") ||
+			strings.IndexFunc(cwd, func(r rune) bool {
+				return !strings.ContainsRune("/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._@+-", r)
+			}) >= 0 {
+			valid = false
+			return false
+		}
+		spans = append(spans, span{start, end})
+		return false
+	})
+	if !valid {
+		return "", false
+	}
+	slices.SortFunc(spans, func(a, b span) int { return a.start - b.start })
+	for i := len(spans) - 1; i >= 0; i-- {
+		part := spans[i]
+		command = command[:part.start] + cwd + command[part.end:]
+	}
+	return command, true
+}
+
+// wrapperPlainTwinRequest keeps the original tool and selected dialect while
+// substituting a proved child command for a raise-only full plain reading.
+func wrapperPlainTwinRequest(request trustedActionRequest, command, rewritten string) (trustedActionRequest, bool) {
+	twin := bashReadingRequest(request, command, rewritten)
+	if (request.windowsShellDialect || request.windowsPowerShellReading != nil) && request.Input.DialectHint == "" {
+		// A hook that selected a Windows dialect for the wrapped command
+		// selects it again for the plain child. A hook that left the dialect
+		// open keeps it open: that is the plain call's own reading.
+		twin.Input.DialectHint, twin.windowsPowerShellReading = selectWindowsShellDialectReading(twin.Input.Tool, rewritten, twin.Input)
+	}
+	return twin, true
+}
+
+// exactWrapperRunsSudoCurl reports a proved curl child behind a static sudo
+// prefix. Sudo can change the child's capabilities, so a direct curl sink
+// proof cannot be imported as an enforcing proof of the wrapped call.
+func exactWrapperRunsSudoCurl(request trustedActionRequest) bool {
+	command, known := trustedBashCommandInput(request.Input)
+	if !known || !strings.Contains(command, "sudo") {
 		return false
 	}
-	for _, effect := range findings {
-		if !isEffectFinding(effect) || len(withoutEffectsFoldedInto([]RuleFinding{effect}, []RuleFinding{f})) == 1 {
-			continue
-		}
-		switch enforces := effect.contributesToEnforcement(); {
-		case enforces && !f.contributesToEnforcement():
-			return true
-		case enforces == f.contributesToEnforcement() && guardrailSeverityRank(effect.Severity) > guardrailSeverityRank(f.Severity):
-			return true
-		}
-	}
-	return false
+	_, _, runsSudoCurl := canonicalWrapperPlanOf(request, command).ExactTwin()
+	return runsSudoCurl
 }
 
-// wrappedProgramRule reports a rule of wrappedProgramRules.
-func wrappedProgramRule(ruleID string) bool {
-	return wrappedProgramRules[canonicalTrustedRuleID(ruleID)]
+// withWindowsWrappedCopyCatalogGrade keeps the old path catalog grade when
+// Windows dialect inference supplies a lower advisory child reading. It adds
+// detection-only evidence only for a credential path the wrapped call has
+// already proved; the inferred child remains the sole source of new action
+// proof. A plain copy of an ordinary file has no such matching path proof.
+func withWindowsWrappedCopyCatalogGrade(findings, catalog []RuleFinding) []RuleFinding {
+	for _, grade := range catalog {
+		if !strings.HasPrefix(canonicalTrustedRuleID(grade.RuleID), "PATH-") ||
+			findingEnforcementRank(grade) != 1 {
+			continue
+		}
+		key := trustedActionFindingKey(grade.RuleID)
+		index := slices.IndexFunc(findings, func(f RuleFinding) bool {
+			return trustedActionFindingKey(f.RuleID) == key
+		})
+		if index < 0 || guardrailSeverityRank(grade.Severity) <= guardrailSeverityRank(findings[index].Severity) {
+			continue
+		}
+		grade.Proof = grade.Proof.Record()
+		grade.floorRaiseOnly = true
+		findings = append(findings, grade)
+	}
+	return findings
 }
 
 // wrappedStateMutationRule reports a rule of wrappedStateMutationRules.
@@ -11730,6 +11217,76 @@ func withTrustedActionLimitFinding(findings []RuleFinding, enforcementCapable bo
 // (semantic owner exfil.credential_file_external_upload).
 const credentialFileExternalUploadRuleID = "exfil.credential_file_external_upload"
 
+// exactWrappedOrdinaryCurlUpload proves the narrow negative that the plain
+// child of a static wrapper has exactly one ordinary Kubernetes cache file
+// source. A partial outer time clause may still reach a raw-text fallback;
+// only the child's complete parsed file and upload facts can cancel that
+// fallback. Every other reading of the call continues to run.
+func exactWrappedOrdinaryCurlUpload(request trustedActionRequest) bool {
+	input := request.Input
+	if request.parentPatch != nil {
+		input = *request.parentPatch
+	}
+	command, known := trustedBashCommandInput(input)
+	if !known || !strings.Contains(strings.ToLower(command), "curl") {
+		return false
+	}
+	plain, exact, _ := canonicalWrapperPlanOf(request, command).ExactTwin()
+	if !exact || plain == command {
+		return false
+	}
+	child := input
+	child.Command, child.Args, child.Argv = plain, nil, nil
+	facts := actionfacts.Analyze(child)
+	if !facts.Authoritative() || len(facts.Commands) != 1 || len(facts.Paths) != 1 ||
+		len(facts.Network) != 1 || !fileUploadSafeNegative(facts) {
+		return false
+	}
+	c := facts.Commands[0]
+	if c.Effect != actionfacts.EffectExecute || !c.ArgvComplete ||
+		!curlProgram(c.Program) || !hasOperation(c, actionfacts.OperationUpload) ||
+		!hasExternalUpload(facts, c.ID) {
+		return false
+	}
+	for _, flow := range facts.DataFlows {
+		if flow.From == actionfacts.DataStdin || flow.To == actionfacts.DataStdin {
+			return false
+		}
+	}
+	dataOptions := 0
+	for _, arg := range c.Argv[1:] {
+		if curlUploadDataOption(arg) {
+			dataOptions++
+		}
+	}
+	if dataOptions != 1 {
+		return false
+	}
+	read := facts.Paths[0]
+	if read.CommandID != c.ID || read.Access != actionfacts.PathAccessRead ||
+		read.Resolved == "" || strings.ContainsAny(read.Resolved, "*?[") {
+		return false
+	}
+	file := path.Clean(strings.ReplaceAll(read.Resolved, `\`, "/"))
+	if _, credential := actionfacts.MatchCredentialFileShape(file); credential {
+		return false
+	}
+	_, suffix, inCache := strings.Cut(file, "/.kube/cache/")
+	return inCache && (suffix == "notes.txt" ||
+		strings.HasPrefix(suffix, "discovery/") || strings.HasPrefix(suffix, "http/"))
+}
+
+func curlUploadDataOption(arg string) bool {
+	for _, option := range []string{"-T", "-d", "-F", "--upload-file", "--data", "--data-ascii",
+		"--data-binary", "--data-raw", "--data-urlencode", "--json", "--form", "--form-string"} {
+		if arg == option || strings.HasPrefix(arg, option+"=") ||
+			len(option) == 2 && strings.HasPrefix(arg, option) && len(arg) > 2 {
+			return true
+		}
+	}
+	return false
+}
+
 // withCredentialSenderFinding adds the unknown-tier verdict of a call that
 // hands credential material to a sender whose destination is not read in
 // full. It is the evaluation-limit finding the profile decides, with the
@@ -11930,6 +11487,26 @@ func syntaxUnreadText(command string) string {
 		}
 		from = read
 	}
+	for _, doc := range tail.HereDocs {
+		hdocFrom := 0
+		for _, statement := range doc.Statements {
+			if statement == "" {
+				continue
+			}
+			at := strings.Index(command[hdocFrom:], statement)
+			if at < 0 {
+				continue
+			}
+			at += hdocFrom
+			read := at + len(statement)
+			for i := at; i < read; i++ {
+				if unread[i] != '\n' {
+					unread[i] = ' '
+				}
+			}
+			hdocFrom = read
+		}
+	}
 	return string(unread)
 }
 
@@ -12000,6 +11577,17 @@ const unresolvedBodyTitle = "This command runs a shell body that could not be re
 // rel-1-0-10:GAP-0535).
 func trustedActionUnresolvedBodyFindings(enforcementCapable bool) []RuleFinding {
 	return unreadPartAlert(unreadPartFindings(unresolvedBodyTitle, enforcementCapable), enforcementCapable)
+}
+
+// gitUpdateWriteTitle is the reason of a command that updates a Git work
+// tree and then writes a name inside it that is not on disk before the call.
+const gitUpdateWriteTitle = "This command updates a Git work tree and then writes a file the update may turn into a link, so where that write lands was not checked"
+
+// trustedActionGitUpdateWriteFindings is the finding of such a command
+// (hookpaths.GitUpdateBeforeWriteInside): the unread-part alert in every
+// pack, never a block, as for a shell body the walk cannot read.
+func trustedActionGitUpdateWriteFindings(enforcementCapable bool) []RuleFinding {
+	return unreadPartAlert(unreadPartFindings(gitUpdateWriteTitle, enforcementCapable), enforcementCapable)
 }
 
 // runtimeHomeTitle and runtimeHomeReason are the unknown-tier finding of a
@@ -12253,6 +11841,7 @@ func appendTrustedBashFallbackFindings(
 	options ruleScanOptions,
 	enforcementCapable bool,
 	downgradeReadOnlyDataArgs bool,
+	strictEnforces bool,
 ) ([]RuleFinding, trustedActionTelemetry) {
 	var telemetry trustedActionTelemetry
 	seen := make(map[string]int, len(findings))
@@ -12329,6 +11918,7 @@ func appendTrustedBashFallbackFindings(
 			nested.input,
 			nested.facts,
 			enforcementCapable,
+			strictEnforces,
 		)
 		for _, finding := range nestedFindings {
 			if !facts.Authoritative() || !facts.EnforcementEligible() {
@@ -13844,4 +13434,50 @@ func posixReadingTwinRequest(request trustedActionRequest) (trustedActionRequest
 	twin.Input.DialectHint = ""
 	twin.windowsShellDialect, twin.windowsPowerShellReading, twin.posixReadingTwin = false, nil, false
 	return twin, true
+}
+
+// withRaiseOnlyExactWrapperFindings carries every distinct rule of a proven
+// static wrapper's plain child. Semantic owners group equivalent rules for
+// dispatch, but the plain call can report several catalog IDs in one cell;
+// the wrapper must retain each ID as well as the strongest action and grade.
+// The plain child raises the wrapped reading: an advisory child cannot replace
+// the wrapped call's enforcing finding, whose effect may already block.
+func withRaiseOnlyExactWrapperFindings(findings, twin []RuleFinding, tier decide.Tier) []RuleFinding {
+	for _, plain := range twin {
+		key := canonicalTrustedRuleID(plain.RuleID)
+		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
+			return finding.profile == plain.profile && canonicalTrustedRuleID(finding.RuleID) == key
+		})
+		switch {
+		case index < 0:
+			findings = append(findings, plain)
+		case tier == decide.TierPermissive && plain.directLocalReadGrade &&
+			!plain.contributesToEnforcement() && !findings[index].contributesToEnforcement():
+			// The permissive release cell of an ordinary local read stays
+			// recorded. Other advisory child findings still raise a weaker
+			// wrapper action, including nonpermissive protected copies.
+			continue
+		case tier == decide.TierPermissive && !findings[index].contributesToEnforcement() &&
+			plain.contributesToEnforcement() &&
+			guardrailSeverityRank(findings[index].Severity) > guardrailSeverityRank(plain.Severity):
+			// A proved child read can take a lower permissive grade than
+			// the wrapper's catalog finding. Keep both readings so the
+			// child cannot replace and lower that existing grade.
+			findings = append(findings, plain)
+		case findings[index].contributesToEnforcement() && !plain.contributesToEnforcement():
+			if guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity) {
+				findings = append(findings, plain)
+			}
+		case findingEnforcementRank(plain) > findingEnforcementRank(findings[index]) ||
+			findingEnforcementRank(plain) == findingEnforcementRank(findings[index]) &&
+				guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity):
+			if guardrailSeverityRank(findings[index].Severity) > guardrailSeverityRank(plain.Severity) {
+				plain.Severity = findings[index].Severity
+			}
+			findings[index] = withFloorRaiseOnlyOf(plain, findings[index])
+		case guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity):
+			findings = append(findings, plain)
+		}
+	}
+	return dropRedundantUncertainEffect(findings)
 }

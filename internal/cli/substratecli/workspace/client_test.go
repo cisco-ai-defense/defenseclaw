@@ -34,8 +34,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	osw "github.com/defenseclaw/defenseclaw/internal/openshell/workspace"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	osw "github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/relay"
 )
 

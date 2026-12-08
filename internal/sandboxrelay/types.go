@@ -31,7 +31,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // WireVersion is the "v" of every JSON body this package defines.
@@ -246,7 +246,7 @@ type ResolveRequest struct {
 	// vm) at sandbox start from the user's KVM probe, and DriverReason why
 	// (openshell.DriverReason*: configured, kvm_available, or the probe's
 	// reason when the docker fallback replaced the MicroVM driver). The
-	// gateway checks the choice against enterprise.openshell and the
+	// gateway checks the choice against enterprise.sandbox.openshell and the
 	// caller's floor and records both on the registration.
 	Driver       string         `json:"driver"`
 	DriverReason string         `json:"driver_reason,omitempty"`
@@ -333,7 +333,7 @@ func printableASCII(s string) bool {
 }
 
 // OpenShellFacts is what the daemon found of the user's OpenShell: the
-// gateway compares it with enterprise.openshell (drift input).
+// gateway compares it with enterprise.sandbox.openshell (drift input).
 type OpenShellFacts struct {
 	Version        string `json:"version,omitempty"`
 	InstallMode    string `json:"install_mode,omitempty"`
@@ -421,30 +421,34 @@ type OperationalSettings struct {
 	KeepHeadless      bool              `json:"keep_headless,omitempty"`
 	UpstreamTelemetry bool              `json:"upstream_telemetry,omitempty"`
 	// TrustedCAs is the normalized PEM of the administrator's
-	// openshell.trusted_ca_bundle, read by the managed gateway (the
+	// sandbox.openshell.trusted_ca_bundle, read by the managed gateway (the
 	// account cannot name a CA of its own); TrustedCAError says why the
 	// gateway could not use the file, and the daemon then builds no image.
 	TrustedCAs     string `json:"trusted_cas,omitempty"`
 	TrustedCAError string `json:"trusted_ca_error,omitempty"`
-	// VaultAutoCapture is the administrator's openshell.vault.auto_capture
+	// VaultAutoCapture is the administrator's sandbox.vault.auto_capture
 	// (nil: on): whether the daemon captures sandboxed agents' secrets into
 	// the account's vault.
 	VaultAutoCapture *bool `json:"vault_auto_capture,omitempty"`
 }
 
-// ImageSettings mirrors openshell.image.
+// ImageSettings mirrors sandbox.openshell.image.
 type ImageSettings struct {
 	Base            string            `json:"base,omitempty"`
+	Supervisor      string            `json:"supervisor,omitempty"`
+	SandboxRuntime  string            `json:"sandbox_runtime,omitempty"`
+	PullPolicy      string            `json:"pull_policy,omitempty"`
+	RegistryPrefix  string            `json:"registry_prefix,omitempty"`
 	HarnessVersions map[string]string `json:"harness_versions,omitempty"`
 }
 
-// ApprovalsSettings mirrors openshell.approvals.
+// ApprovalsSettings mirrors sandbox.approvals.
 type ApprovalsSettings struct {
 	DebounceMs     int   `json:"debounce_ms,omitempty"`
 	AgentProposals *bool `json:"agent_proposals,omitempty"`
 }
 
-// MCPSettings mirrors openshell.mcp.
+// MCPSettings mirrors sandbox.mcp.
 type MCPSettings struct {
 	Import    *bool `json:"import,omitempty"`
 	HostPorts []int `json:"host_ports,omitempty"`
@@ -465,6 +469,9 @@ type DaemonSettings struct {
 	Generation  uint64              `json:"generation"`
 	// RequestAccess is the caller's own request-access contact.
 	RequestAccess string `json:"request_access"`
+	// ConstraintSources names whether a refusal key came from the base
+	// administrator floor or the caller's profile overlay.
+	ConstraintSources map[string]string `json:"constraint_sources,omitempty"`
 	// SelectedDriver and DriverReason are the compute driver the gateway's
 	// view of the caller's account would give a sandbox now, and why
 	// (openshell.DriverReason*; the gate's availability probe: /dev/kvm
@@ -479,14 +486,14 @@ type DaemonSettings struct {
 	ForeignSandboxes string `json:"foreign_sandboxes,omitempty"`
 }
 
-// EnterpriseOpenShell is enterprise.openshell plus the rendered OpenShell
+// EnterpriseOpenShell is enterprise.sandbox.openshell plus the rendered OpenShell
 // gateway configuration the daemon checks against.
 type EnterpriseOpenShell struct {
 	Install string `json:"install"`
 	// Driver is the driver the organization wants on this host (docker, vm
 	// or auto). DriverFallback is the caller's own fallback where the
 	// MicroVM driver can't run (docker or none; "" where none applies):
-	// enterprise.openshell.driver_fallback tightened by the caller's floor.
+	// enterprise.sandbox.openshell.driver_fallback tightened by the caller's floor.
 	Driver              string `json:"driver"`
 	DriverFallback      string `json:"driver_fallback,omitempty"`
 	Version             string `json:"version,omitempty"`
@@ -552,13 +559,16 @@ type BindRequest struct {
 // CurrentPolicy answers GET policy/current: the registration's complete
 // policy floor now.
 type CurrentPolicy struct {
-	V             int    `json:"v"`
-	Generation    uint64 `json:"generation"`
-	Revoked       bool   `json:"revoked,omitempty"`
-	RevokedReason string `json:"revoked_reason,omitempty"`
+	// ConstraintSources is the source of each managed floor constraint,
+	// including egress patterns. It travels with the confirmed floor.
+	ConstraintSources map[string]string `json:"constraint_sources,omitempty"`
+	V                 int               `json:"v"`
+	Generation        uint64            `json:"generation"`
+	Revoked           bool              `json:"revoked,omitempty"`
+	RevokedReason     string            `json:"revoked_reason,omitempty"`
 	// Floor is the complete gateway-owned policy floor. A managed daemon
 	// adopts it after confirmation instead of its user-writable cache.
-	Floor *config.OpenShellAdminConfig `json:"floor,omitempty"`
+	Floor *config.SandboxAdminConfig `json:"floor,omitempty"`
 	// RequiredPack is the gateway-owned content of Floor.RequiredPack when
 	// that pack is custom. A daemon must never install its user-owned cache.
 	RequiredPack json.RawMessage `json:"required_pack,omitempty"`

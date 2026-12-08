@@ -79,7 +79,7 @@ func TestClaudeSettingsLinkedIntoHomeIsInspected(t *testing.T) {
 	if err := os.WriteFile(target, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	symlinkOrSkipWithoutPrivilegeForTest(t, target, settingsPath)
+	linkSettingsForTest(t, target, settingsPath)
 	restore, err := BindUserHomeDir(home)
 	if err != nil {
 		t.Fatal(err)

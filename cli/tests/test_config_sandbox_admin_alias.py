@@ -14,15 +14,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""SandboxAdminConfig is the runtime-neutral name; OpenShellAdminConfig its alias."""
+"""SandboxAdminConfig: one type for sandbox.admin and the profile sandbox floors."""
 
 import dataclasses
 
 from defenseclaw import config as cfgmod
-
-
-def test_openshell_admin_config_is_an_alias():
-    assert cfgmod.OpenShellAdminConfig is cfgmod.SandboxAdminConfig
 
 
 def test_admin_fields_keep_their_yaml_names():

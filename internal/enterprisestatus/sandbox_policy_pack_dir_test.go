@@ -44,8 +44,8 @@ func TestAddSandboxPolicyWarningsNamesTheOldSandboxPacksFolder(t *testing.T) {
 		}
 		return false
 	}
-	if cfg.OpenShell.PackDir != legacy || !warned() {
-		t.Fatalf("pack_dir %q with packs only in %s: want that folder and a warning", cfg.OpenShell.PackDir, legacy)
+	if cfg.Sandbox.PackDir != legacy || !warned() {
+		t.Fatalf("pack_dir %q with packs only in %s: want that folder and a warning", cfg.Sandbox.PackDir, legacy)
 	}
 	if err := os.Mkdir(filepath.Join(policyDir, "sandbox"), 0o750); err != nil {
 		t.Fatal(err)
@@ -53,7 +53,7 @@ func TestAddSandboxPolicyWarningsNamesTheOldSandboxPacksFolder(t *testing.T) {
 	if cfg, err = config.LoadRuntimeV8InspectionCandidateFromBytes(filepath.Join(t.TempDir(), "config.yaml"), []byte(raw)); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.OpenShell.PackDir != filepath.Join(policyDir, "sandbox") || warned() {
-		t.Fatalf("pack_dir %q once <policy_dir>/sandbox exists: want it and no warning", cfg.OpenShell.PackDir)
+	if cfg.Sandbox.PackDir != filepath.Join(policyDir, "sandbox") || warned() {
+		t.Fatalf("pack_dir %q once <policy_dir>/sandbox exists: want it and no warning", cfg.Sandbox.PackDir)
 	}
 }

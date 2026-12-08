@@ -39,8 +39,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/config/configwrite"
 	"github.com/defenseclaw/defenseclaw/internal/inventory"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/manager"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 func TestSandboxConfigPersister(t *testing.T) {
@@ -67,9 +67,9 @@ func TestSandboxConfigPersister(t *testing.T) {
 	live := api.runtimeConfigSnapshot()
 	// Always decisions are unblocks: they never become allow entries,
 	// which would open the private addresses the names resolve to.
-	if !slices.Equal(live.OpenShell.Egress.Unblocked, []string{"registry.example.org", "docs.example.org"}) ||
-		len(live.OpenShell.Egress.Allow) != 0 || !slices.Equal(live.OpenShell.Egress.Block, []string{"paste.example.net"}) {
-		t.Fatalf("persisted unblocked %v allow %v block %v", live.OpenShell.Egress.Unblocked, live.OpenShell.Egress.Allow, live.OpenShell.Egress.Block)
+	if !slices.Equal(live.Sandbox.Egress.Unblocked, []string{"registry.example.org", "docs.example.org"}) ||
+		len(live.Sandbox.Egress.Allow) != 0 || !slices.Equal(live.Sandbox.Egress.Block, []string{"paste.example.net"}) {
+		t.Fatalf("persisted unblocked %v allow %v block %v", live.Sandbox.Egress.Unblocked, live.Sandbox.Egress.Allow, live.Sandbox.Egress.Block)
 	}
 	raw, err := os.ReadFile(configFilePathForSnapshot(live))
 	if err != nil || !strings.Contains(string(raw), "registry.example.org") {
@@ -86,7 +86,7 @@ func TestSandboxConfigPersister(t *testing.T) {
 	if err := p.AllowAlways(ctx, "late.example.org"); err != nil {
 		t.Fatal(err)
 	}
-	if got := api.runtimeConfigSnapshot().OpenShell.Egress.Unblocked; !slices.Contains(got, "cli.example.org") || !slices.Contains(got, "late.example.org") {
+	if got := api.runtimeConfigSnapshot().Sandbox.Egress.Unblocked; !slices.Contains(got, "cli.example.org") || !slices.Contains(got, "late.example.org") {
 		t.Fatalf("unblocked after a concurrent write = %v", got)
 	}
 
@@ -215,7 +215,7 @@ func sandboxRuntimeRefusedOnWindows(t *testing.T) bool {
 	store, logger := testStoreAndLogger(t)
 	cfg := &config.Config{DataDir: t.TempDir()}
 	cfg.Gateway.Token = "test-token"
-	cfg.OpenShell.Enabled = true
+	cfg.Sandbox.Enabled = true
 	sc := &Sidecar{health: NewSidecarHealth(), logger: logger}
 	sc.cfgCurrent.Store(cfg)
 	api := NewAPIServer("127.0.0.1:0", sc.health, nil, store, logger, cfg)
@@ -239,17 +239,17 @@ func newSandboxRuntimeFixture(t *testing.T, squat bool) *sandboxRuntimeFixture {
 	f := &sandboxRuntimeFixture{cfg: &config.Config{DataDir: t.TempDir()}}
 	f.cfg.Gateway.Token = "test-token"
 	f.cfg.Gateway.APIPort = freePort(t)
-	f.cfg.OpenShell.Enabled = true
-	f.cfg.OpenShell.IngressPort = freePort(t)
-	f.cfg.OpenShell.EgressPort = freePort(t)
-	f.cfg.OpenShell.Gateway.Name = "defenseclaw-test-missing"
+	f.cfg.Sandbox.Enabled = true
+	f.cfg.Sandbox.IngressPort = freePort(t)
+	f.cfg.Sandbox.OpenShell.EgressPort = freePort(t)
+	f.cfg.Sandbox.OpenShell.Gateway.Name = "defenseclaw-test-missing"
 	if squat {
 		var err error
 		if f.squatter, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = f.squatter.Close() })
-		f.cfg.OpenShell.EgressPort = f.squatter.Addr().(*net.TCPAddr).Port
+		f.cfg.Sandbox.OpenShell.EgressPort = f.squatter.Addr().(*net.TCPAddr).Port
 	}
 	f.sc = &Sidecar{health: NewSidecarHealth(), logger: logger}
 	f.sc.cfgCurrent.Store(f.cfg)
@@ -289,7 +289,7 @@ func TestSandboxRuntimeServesListeners(t *testing.T) {
 	}
 	f := newSandboxRuntimeFixture(t, false)
 	f.run(t, nil)
-	ingress := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(f.cfg.OpenShell.IngressPort))
+	ingress := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(f.cfg.Sandbox.IngressPort))
 	eventuallyTrue(t, func() bool {
 		resp, err := http.Post(ingress+"/api/v1/claude-code/hook", "application/json", strings.NewReader("{}"))
 		if err != nil {
@@ -298,7 +298,7 @@ func TestSandboxRuntimeServesListeners(t *testing.T) {
 		resp.Body.Close()
 		return resp.StatusCode == http.StatusUnauthorized
 	})
-	egressAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(f.cfg.OpenShell.EgressPort))
+	egressAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(f.cfg.Sandbox.OpenShell.EgressPort))
 	eventuallyTrue(t, func() bool {
 		conn, err := net.DialTimeout("tcp", egressAddr, time.Second)
 		if err != nil {
@@ -331,7 +331,7 @@ func TestSandboxStatusDoesNotClaimAnotherAccountsIngress(t *testing.T) {
 		return
 	}
 	f := newSandboxRuntimeFixture(t, false)
-	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(f.cfg.OpenShell.IngressPort))
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(f.cfg.Sandbox.IngressPort))
 	var err error
 	f.squatter, err = net.Listen("tcp", addr)
 	if err != nil {
@@ -363,13 +363,80 @@ func TestSandboxStatusListenerAvailabilityRequiresOwnership(t *testing.T) {
 	st := &sandboxapi.Status{Enabled: true, Available: true, IngressAddr: "127.0.0.1:19081", EgressAddr: "127.0.0.1:19082"}
 	rt.statusListenerAddresses(st)
 	if st.Available || st.IngressAddr != "" || st.EgressAddr == "" ||
-		!strings.Contains(st.Reason, "openshell.ingress_port") || !strings.Contains(st.Reason, "restart") {
+		!strings.Contains(st.Reason, "sandbox.ingress_port") || !strings.Contains(st.Reason, "restart") {
 		t.Fatalf("unheld ingress still reported ready: %+v", st)
 	}
 	alreadyUnavailable := &sandboxapi.Status{Enabled: true, Reason: sandboxapi.AccountBusyMessage, IngressAddr: "127.0.0.1:19081"}
 	rt.statusListenerAddresses(alreadyUnavailable)
 	if alreadyUnavailable.Reason != sandboxapi.AccountBusyMessage || alreadyUnavailable.IngressAddr != "" {
 		t.Fatalf("listener status hid the primary unavailable cause: %+v", alreadyUnavailable)
+	}
+}
+
+type boxStatusSelectController struct{ *fakeSandboxController }
+
+type singleBoxStatusController struct{ *fakeSandboxController }
+
+func (*singleBoxStatusController) Name() string { return "box" }
+func (*singleBoxStatusController) Status(context.Context) (*sandboxapi.Status, error) {
+	return &sandboxapi.Status{Enabled: true, Available: true, Backend: "box"}, nil
+}
+
+func (*boxStatusSelectController) Name() string { return "box" }
+
+func (*boxStatusSelectController) Status(context.Context) (*sandboxapi.Status, error) {
+	return &sandboxapi.Status{Enabled: true, Available: true, Backend: "box"}, nil
+}
+
+func (*boxStatusSelectController) StatusForBackend(context.Context, string) (*sandboxapi.Status, error) {
+	return &sandboxapi.Status{Enabled: true, Available: true, Backend: "box"}, nil
+}
+
+func (*boxStatusSelectController) Ready(context.Context, sandboxapi.ReadyRequest) (*sandboxapi.Status, error) {
+	return &sandboxapi.Status{Enabled: true, Available: true, Backend: "box"}, nil
+}
+
+func TestBoxStatusAndReadyIgnoreUnrelatedOpenShellListeners(t *testing.T) {
+	single := &sandboxStatusController{SandboxController: &singleBoxStatusController{fakeSandboxController: &fakeSandboxController{}},
+		runtime: &sandboxRuntime{listening: map[string]bool{"ingress": true}}}
+	if registered := single.RegisteredBackends(); len(registered) != 1 || registered[0] != "box" {
+		t.Fatalf("Box-only wrapper advertised another backend: %v", registered)
+	}
+	if st, err := single.StatusForBackend(t.Context(), "box"); err != nil || !st.Available {
+		t.Fatalf("Box-only wrapper refused Box status: status=%+v error=%v", st, err)
+	}
+	c := &sandboxStatusController{SandboxController: &boxStatusSelectController{fakeSandboxController: &fakeSandboxController{}},
+		runtime: &sandboxRuntime{listening: map[string]bool{"ingress": true}}}
+	if registered := c.RegisteredBackends(); len(registered) != 1 || registered[0] != "box" {
+		t.Fatalf("Box-only wrapper advertised another backend: %v", registered)
+	}
+	if st, err := c.StatusForBackend(t.Context(), "box"); err != nil || !st.Available {
+		t.Fatalf("Box-only wrapper refused Box status: status=%+v error=%v", st, err)
+	}
+	st, err := c.StatusForBackend(t.Context(), "box")
+	if err != nil || !st.Available || !st.ListenersProven || st.Reason != "" {
+		t.Fatalf("Box status inherited OpenShell listener failure: status=%+v error=%v", st, err)
+	}
+	ready, err := c.Ready(t.Context(), sandboxapi.ReadyRequest{Backend: "box"})
+	if err != nil || !ready.Available || !ready.ListenersProven || ready.Reason != "" {
+		t.Fatalf("Box ready inherited OpenShell listener failure: status=%+v error=%v", ready, err)
+	}
+	c.runtime.listenMu.Lock()
+	c.runtime.listening["ingress"] = false
+	c.runtime.listenMu.Unlock()
+	for _, check := range []struct {
+		name string
+		call func() (*sandboxapi.Status, error)
+	}{
+		{"status", func() (*sandboxapi.Status, error) { return c.StatusForBackend(t.Context(), "box") }},
+		{"ready", func() (*sandboxapi.Status, error) {
+			return c.Ready(t.Context(), sandboxapi.ReadyRequest{Backend: "box"})
+		}},
+	} {
+		st, err := check.call()
+		if err != nil || st == nil || st.Available || !st.ListenersProven || !strings.Contains(st.Reason, "ingress") {
+			t.Errorf("Box %s accepted a missing shared ingress: status=%+v err=%v", check.name, st, err)
+		}
 	}
 }
 
@@ -675,6 +742,10 @@ func TestSandboxRuntimeStopsSandboxesWhenAListenerIsLost(t *testing.T) {
 			strings.Contains(snap.Sandbox.LastError, "egress:") &&
 			strings.Contains(snap.Sandbox.LastError, "running sandboxes are stopped")
 	})
+	// The stop comes first and the activity event after it (containListenerLoss
+	// publishes once the stop answered), so a read right after the stop sees an
+	// empty feed on a loaded box. Wait for the event itself, never for a clock.
+	eventuallyTrue(t, func() bool { return len(feed.snapshot()) >= 1 })
 	health := records.snapshot()
 	if len(health) != 1 || health[0].State != audit.SandboxHealthFailed || health[0].ErrorCode != "openshell_listener_failed" ||
 		!strings.Contains(health[0].ErrorSummary, "egress listener") {

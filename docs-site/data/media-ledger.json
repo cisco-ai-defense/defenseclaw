@@ -119,7 +119,7 @@
     "replays": 0,
     "retired": {
       "/images/sandboxes/managed/access-refused.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
-      "/images/sandboxes/managed/account-busy.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
+      "/images/sandboxes/managed/account-busy.png": "The old screenshot shows an anonymous busy-slot refusal; the current command names the account holding the slot.",
       "/images/sandboxes/managed/ask-waiting.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
       "/images/sandboxes/managed/policy-explain.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
       "/images/sandboxes/managed/privacy-own-policy-only.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
@@ -516,7 +516,10 @@
       "/images/substrate/oss/whoami-doctor.png"
     ],
     "demos": [],
-    "replays": 0
+    "replays": 0,
+    "retired": {
+      "/images/substrate/oss/run-banner-macos.png": "Showed a folder-trust screen that Claude Code no longer shows in an actor; the banner text above it shows the same lines."
+    }
   },
   "substrate/troubleshooting": {
     "videos": [],

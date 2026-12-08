@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -995,41 +996,27 @@ func throughFile(path string) bool {
 func wrapperChangesDirectory(program string, words []string, static []bool) bool {
 	switch program {
 	case "find", "gfind":
-		if findRunsNoChild(words, static) {
+		if findRunsNoChild(words, static) || len(words) <= 1 {
 			return false
 		}
-		for i, word := range words {
-			if static[i] && (word == "-execdir" || word == "-okdir") {
+		spec := actionfacts.ParseFindArgvStatic(words[1:], static[1:])
+		for _, act := range spec.Actions {
+			if act.Kind == "-execdir" || act.Kind == "-okdir" {
 				return true
 			}
 		}
 	case "env", "sudo":
-		// Options before the child program; env and sudo options that
-		// take a value skip it.
-		valued := map[string][]string{"env": {"-u", "-S"}, "sudo": {"-u", "-g", "-h", "-p", "-C", "-r", "-t", "-U", "-T", "-R"}}[program]
-		short, long := map[string]string{"env": "C", "sudo": "D"}[program], "--chdir"
-		for i := 1; i < len(words); i++ {
-			word := words[i]
-			switch {
-			case !static[i]:
+		unwrapped := actionfacts.UnwrapCanonicalWrapperArgv(words)
+		if unwrapped.ChangedDir {
+			return true
+		}
+		limit := unwrapped.InnerOffset
+		if limit <= 0 || limit > len(static) {
+			limit = len(static)
+		}
+		for i := 1; i < limit; i++ {
+			if !static[i] {
 				return true
-			case word == "--":
-				return false
-			case word == long || strings.HasPrefix(word, long+"="):
-				return true
-			case strings.HasPrefix(word, "--"):
-				continue
-			case strings.HasPrefix(word, "-") && len(word) > 1:
-				if strings.Contains(word[1:], short) {
-					return true
-				}
-				if slices.Contains(valued, word) {
-					i++
-				}
-			case program == "env" && strings.Contains(word, "="):
-				continue
-			default:
-				return false
 			}
 		}
 	}

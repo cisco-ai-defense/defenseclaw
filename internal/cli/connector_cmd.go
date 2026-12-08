@@ -409,7 +409,7 @@ func validateConnectorLifecycleHookExecutable(connectorName, configHome string) 
 	executable := connectorFlagHookExe
 	if executable == "" {
 		if connectorName == "hermes" && configHome != "" {
-			return fmt.Errorf("Hermes maintenance hook executable is empty")
+			return fmt.Errorf("the Hermes maintenance hook executable is empty")
 		}
 		return nil
 	}
@@ -424,7 +424,7 @@ func validateConnectorLifecycleHookExecutable(connectorName, configHome string) 
 		!filepath.IsAbs(executable) ||
 		filepath.Clean(executable) != executable ||
 		!strings.EqualFold(filepath.Base(executable), "defenseclaw-hook.exe") {
-		return fmt.Errorf("Hermes maintenance hook executable is not an absolute normalized DefenseClaw launcher path")
+		return fmt.Errorf("the Hermes maintenance hook executable is not an absolute normalized DefenseClaw launcher path")
 	}
 	paths, err := connectorHookRuntimePaths()
 	if err != nil {
@@ -432,7 +432,7 @@ func validateConnectorLifecycleHookExecutable(connectorName, configHome string) 
 	}
 	canonical := strings.TrimSpace(paths.Launcher)
 	if canonical == "" || executable != canonical {
-		return fmt.Errorf("Hermes maintenance hook executable is not the exact canonical stable HookRuntime launcher")
+		return fmt.Errorf("the Hermes maintenance hook executable is not the exact canonical stable HookRuntime launcher")
 	}
 	return nil
 }
@@ -499,6 +499,7 @@ func resolveConnectorOptsFor(dataDir, name string) connector.SetupOpts {
 		opts.ProxyAddr = fmt.Sprintf("127.0.0.1:%d", cfg.Guardrail.Port)
 	}
 	opts.WorkspaceDir = cfg.ConnectorWorkspaceDir()
+	opts.HermesProfiles = cfg.HermesProfileNames()
 	opts.OpenClawHome = cfg.OpenClawHome()
 	opts.OpenClawConfigPath = cfg.OpenClawConfigPath()
 	opts.OpenClawPluginDir = cfg.OpenClawExternalPluginDir()
@@ -676,7 +677,9 @@ func reconcileConnectorOpts(dataDir, name string) connector.SetupOpts {
 		opts.CodexOtelEnvironment = cfg.Environment
 		opts.HookFailMode = cfg.EffectiveHookOutageFailModeForConnector(name)
 		opts.SecureClientHookDelivery = cfg.SecureClientIntegration()
-		opts.GuardrailMode = cfg.EffectiveGuardrailModeForConnector(name)
+		// The mode setup renders with (for Hermes, the strictest named-profile
+		// mode), so reconcile records the same posture.
+		opts.GuardrailMode = cfg.SetupGuardrailModeForConnector(name)
 		opts.HILTEnabled = cfg.EffectiveHILTForConnector(name).Enabled
 		opts.ManagedEnterprise = managed.IsManagedEnterprise(cfg.DeploymentMode)
 	}
@@ -736,9 +739,7 @@ func reconcileConnectorRuntime(
 		return err
 	}
 	opts.HookContractID = resolution.Contract.ContractID
-	actionMode := cfg != nil && strings.EqualFold(
-		strings.TrimSpace(cfg.EffectiveGuardrailModeForConnector(name)), "action",
-	)
+	actionMode := strings.EqualFold(strings.TrimSpace(opts.GuardrailMode), "action")
 	if connector.HookContractNeedsActionOverride(resolution) && actionMode &&
 		envvars.Getenv("DEFENSECLAW_ALLOW_HOOK_CONTRACT_DRIFT") != "1" {
 		return fmt.Errorf(
@@ -887,7 +888,7 @@ func reconcileAmpRegistration(
 			}
 		}
 		if len(rollbackErrs) > 0 {
-			return errors.Join(cause, fmt.Errorf("Amp setup rollback failed: %w", errors.Join(rollbackErrs...)))
+			return errors.Join(cause, fmt.Errorf("the Amp setup rollback failed: %w", errors.Join(rollbackErrs...)))
 		}
 		return cause
 	}

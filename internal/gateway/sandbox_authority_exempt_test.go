@@ -43,10 +43,10 @@ func TestSandboxExplainHostRunMatchesTheHookDecision(t *testing.T) {
 	authorizer := &managedHookAuthorizer{enrollment: f.cfg.Enterprise.Enrollment}
 	for _, requiredFor := range [][]string{{"claudecode", "codex"}, {"codex"}, nil} {
 		f.cfg.Guardrail.Profiles["contractors"] = config.GuardrailProfile{Description: "Contractors",
-			Sandbox: &config.OpenShellAdminConfig{RequiredFor: requiredFor}}
+			Sandbox: &config.SandboxAdminConfig{RequiredFor: requiredFor}}
 		// The organization and profile floors agree, so the test is about
 		// the same caller and connector at both entry points.
-		f.cfg.OpenShell.Admin.RequiredFor = requiredFor
+		f.cfg.Sandbox.Admin.RequiredFor = requiredFor
 		for _, tc := range []struct {
 			peer   managedHookPeer
 			exempt bool

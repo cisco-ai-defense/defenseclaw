@@ -67,7 +67,7 @@ The agent appears under **Agents** with its mode. `defenseclaw doctor` reports n
 | Other events | No | No | Recorded. Confirm findings use a non-pausing audit and alert fallback. |
 
 - The prompt replacement works on per-user and standalone managed installs on Linux, macOS and Windows. Copilot's timeline still shows what the user typed. Observe mode does not replace the prompt.
-- Copilot CLI before 1.0.76 has no `userPromptTransformed` hook, so a blocked prompt reaches the model there. Tool-call rules still block.
+- Under the legacy contract (Copilot CLI before 1.0.76) DefenseClaw does not register `userPromptTransformed`, so a blocked prompt reaches the model there, also on Copilot CLI 1.0.72 to 1.0.75, which have that hook. Tool-call rules still block.
 - When Copilot sends several tool calls at once, DefenseClaw judges each and the most restrictive verdict answers the hook. An edit whose diff changes no line is treated as that file's edit.
 
 ### Native ask
@@ -132,13 +132,13 @@ VS Code runs Copilot agent sessions on one of two harnesses ([hooks](https://cod
 | --- | --- |
 | Local dialect | A hook bound with `defenseclaw-hook hook --connector copilot --event PreToolUse --hook-surface vscode-local` speaks the Local format. The gateway rejects a body whose `hook_event_name` differs from the bound event. It maps the Local tools `run_in_terminal`, `read_file`, `list_dir`, `create_file`, `replace_string_in_file`, `insert_edit_into_file` and `fetch_webpage` to canonical actions and passes others through. A block is a structured `deny`, a confirm is a native `ask`, and an allow prints nothing, because a Local `allow` auto-approves. A fail-closed `PreToolUse` or `UserPromptSubmit` denies with exit code 0. `Stop` never fails closed. Without the flag a hook keeps the CLI contract. |
 | Per-user hook file | The Local harness also runs `~/.copilot/hooks/defenseclaw.json` and sends a Local payload. In the default and permissive per-user profiles, DefenseClaw accepts a Local event that exactly matches the command-bound CLI event, reads its Local tool fields, and judges it under the CLI policy. Mixed or incomplete tool fields are denied. The strict profile keeps the CLI file's exact-schema refusal. |
-| Duplicate delivery | When the CLI runs the Local hook file while the machine policy is in force (including VS Code's Copilot CLI agent host, engine `copilot-runtime`), the command allows without asking the gateway, because the machine policy hook already evaluates it. Otherwise the gateway answers a second delivery of the same call with the first verdict, matched by `tool_use_id` or by session, event, tool and arguments within a few seconds. |
+| Duplicate delivery | When the CLI runs the Local hook file while the machine policy is in force, the command allows without asking the gateway only where the machine policy hook surely runs: a native Copilot CLI 1.0.55 or later, or VS Code's Copilot CLI agent host (engine `copilot-runtime`), installed where the hook account cannot change it and unchanged since the agent started. With any other engine the Local file is judged too, which gives the same verdict a second time. Otherwise the gateway answers a second delivery of the same call with the first verdict, matched by `tool_use_id` or by session, event, tool and arguments within a few seconds. |
 
 ## On a managed computer
 
 On a managed computer the administrator sets this agent up in the managed config; see [On a managed computer](/docs/connectors/switching-connectors#on-a-managed-computer). Setup, Check it and Disable on this page are per-user commands: on native Windows `defenseclaw.exe` refuses `setup copilot`. The administrator manages Copilot CLI under `guardrail.connectors.copilot` and applies it as in [Change the config](/docs/enterprise/lifecycle#change-the-config).
 
-On managed computers, use Copilot CLI 1.0.21 or later: managed hooks from 1.0.18 to 1.0.20 are not applied, and their tool calls run with no decision.
+On managed computers, Copilot CLI below 1.0.21, and native builds below 1.0.55, do not run the machine policy hooks. They run the per-user Local hook file that `local_harness: govern` (the default) places, and DefenseClaw judges their tool calls through it. With `local_harness: retire` those builds run tool calls with no decision. Copilot CLI below 1.0.18 can skip machine policy.
 
 The lifecycle's `machine_policy.copilot` summary reports `ownership`, `owned_entries` and `foreign_entries`. It does not include harness settings, VS Code versions or Local hook and plugin coverage; for those, run the administrator's `enterprise policy show --connector copilot` command.
 
@@ -198,7 +198,6 @@ The foreign-hook guard also checks the Local harness's own sources, report-only:
 - DefenseClaw cannot see plugin-contributed, built-in, organization and remote agents, skills and runtime MCP servers from files; they stay unverified, and so does the effective agent load order.
 - On a managed computer, user-installed plugins and custom-agent hooks still count as foreign under the Local harness lock. VS Code 1.140 and later keep plugin records in `~/.copilot/config.json`, which DefenseClaw does not write, so the lock is not set for them. `retire` does not pick the editor's harness for the user. VS Code publishes no list of built-in tool names, so the mapped names follow the current tool set.
 - Copilot CLI can fail to deliver a tool's permission request after a long model turn, and the turn stops. Copilot CLI also runs a tool when its `preToolUse` hook times out or cannot start, even in fail mode `closed`. Both are Copilot CLI limits. See [Known limits](/docs/known-limits#copilot-cli).
-- **Known issue:** on Linux and macOS, Copilot CLI 1.0.109 and later can refuse some file creates in action mode, reported as a tool call DefenseClaw could not read. A fix is planned for the next release ([Known issues](/docs/known-limits#known-issues)).
 
 ## Troubleshooting
 

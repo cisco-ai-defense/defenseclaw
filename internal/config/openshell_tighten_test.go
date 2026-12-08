@@ -32,101 +32,101 @@ func bp(v bool) *bool { return &v }
 func TestTightenOpenShellAdminCombineMatrix(t *testing.T) {
 	cases := []struct {
 		name          string
-		base, overlay OpenShellAdminConfig
-		want          OpenShellAdminConfig
+		base, overlay SandboxAdminConfig
+		want          SandboxAdminConfig
 	}{
-		{"allowed false wins", OpenShellAdminConfig{Allowed: bp(true)}, OpenShellAdminConfig{Allowed: bp(false)}, OpenShellAdminConfig{Allowed: bp(false)}},
-		{"allowed never loosens", OpenShellAdminConfig{Allowed: bp(false)}, OpenShellAdminConfig{Allowed: bp(true)}, OpenShellAdminConfig{Allowed: bp(false)}},
-		{"allow_mount unset base", OpenShellAdminConfig{}, OpenShellAdminConfig{AllowMount: bp(false)}, OpenShellAdminConfig{AllowMount: bp(false)}},
-		{"allow_yolo stays false", OpenShellAdminConfig{AllowYolo: bp(false)}, OpenShellAdminConfig{AllowYolo: bp(true)}, OpenShellAdminConfig{AllowYolo: bp(false)}},
-		{"telemetry unset base never loosens", OpenShellAdminConfig{}, OpenShellAdminConfig{AllowUpstreamTelemetry: bp(true)}, OpenShellAdminConfig{}},
-		{"telemetry true base, false overlay", OpenShellAdminConfig{AllowUpstreamTelemetry: bp(true)}, OpenShellAdminConfig{AllowUpstreamTelemetry: bp(false)}, OpenShellAdminConfig{AllowUpstreamTelemetry: bp(false)}},
-		{"telemetry true base kept", OpenShellAdminConfig{AllowUpstreamTelemetry: bp(true)}, OpenShellAdminConfig{}, OpenShellAdminConfig{AllowUpstreamTelemetry: bp(true)}},
-		{"process_tree true wins", OpenShellAdminConfig{ProcessTree: bp(false)}, OpenShellAdminConfig{ProcessTree: bp(true)}, OpenShellAdminConfig{ProcessTree: bp(true)}},
-		{"process_tree never off", OpenShellAdminConfig{ProcessTree: bp(true)}, OpenShellAdminConfig{ProcessTree: bp(false)}, OpenShellAdminConfig{ProcessTree: bp(true)}},
-		{"block_large_uploads or", OpenShellAdminConfig{}, OpenShellAdminConfig{BlockLargeUploads: true}, OpenShellAdminConfig{BlockLargeUploads: true}},
-		{"min_profile stricter", OpenShellAdminConfig{MinProfile: "balanced"}, OpenShellAdminConfig{MinProfile: "strict"}, OpenShellAdminConfig{MinProfile: "strict"}},
-		{"min_profile never looser", OpenShellAdminConfig{MinProfile: "strict"}, OpenShellAdminConfig{MinProfile: "open"}, OpenShellAdminConfig{MinProfile: "strict"}},
-		{"required_pack replaced with its digest", OpenShellAdminConfig{RequiredPack: "balanced", RequiredPackDigest: "sha256:aa"},
-			OpenShellAdminConfig{RequiredPack: "strict"}, OpenShellAdminConfig{RequiredPack: "strict"}},
-		{"required_pack kept", OpenShellAdminConfig{RequiredPack: "strict", RequiredPackDigest: "sha256:aa"}, OpenShellAdminConfig{},
-			OpenShellAdminConfig{RequiredPack: "strict", RequiredPackDigest: "sha256:aa"}},
+		{"allowed false wins", SandboxAdminConfig{Allowed: bp(true)}, SandboxAdminConfig{Allowed: bp(false)}, SandboxAdminConfig{Allowed: bp(false)}},
+		{"allowed never loosens", SandboxAdminConfig{Allowed: bp(false)}, SandboxAdminConfig{Allowed: bp(true)}, SandboxAdminConfig{Allowed: bp(false)}},
+		{"allow_mount unset base", SandboxAdminConfig{}, SandboxAdminConfig{AllowMount: bp(false)}, SandboxAdminConfig{AllowMount: bp(false)}},
+		{"allow_yolo stays false", SandboxAdminConfig{AllowYolo: bp(false)}, SandboxAdminConfig{AllowYolo: bp(true)}, SandboxAdminConfig{AllowYolo: bp(false)}},
+		{"telemetry unset base never loosens", SandboxAdminConfig{}, SandboxAdminConfig{AllowUpstreamTelemetry: bp(true)}, SandboxAdminConfig{}},
+		{"telemetry true base, false overlay", SandboxAdminConfig{AllowUpstreamTelemetry: bp(true)}, SandboxAdminConfig{AllowUpstreamTelemetry: bp(false)}, SandboxAdminConfig{AllowUpstreamTelemetry: bp(false)}},
+		{"telemetry true base kept", SandboxAdminConfig{AllowUpstreamTelemetry: bp(true)}, SandboxAdminConfig{}, SandboxAdminConfig{AllowUpstreamTelemetry: bp(true)}},
+		{"process_tree true wins", SandboxAdminConfig{ProcessTree: bp(false)}, SandboxAdminConfig{ProcessTree: bp(true)}, SandboxAdminConfig{ProcessTree: bp(true)}},
+		{"process_tree never off", SandboxAdminConfig{ProcessTree: bp(true)}, SandboxAdminConfig{ProcessTree: bp(false)}, SandboxAdminConfig{ProcessTree: bp(true)}},
+		{"block_large_uploads or", SandboxAdminConfig{}, SandboxAdminConfig{BlockLargeUploads: true}, SandboxAdminConfig{BlockLargeUploads: true}},
+		{"min_profile stricter", SandboxAdminConfig{MinProfile: "balanced"}, SandboxAdminConfig{MinProfile: "strict"}, SandboxAdminConfig{MinProfile: "strict"}},
+		{"min_profile never looser", SandboxAdminConfig{MinProfile: "strict"}, SandboxAdminConfig{MinProfile: "open"}, SandboxAdminConfig{MinProfile: "strict"}},
+		{"required_pack replaced with its digest", SandboxAdminConfig{RequiredPack: "balanced", RequiredPackDigest: "sha256:aa"},
+			SandboxAdminConfig{RequiredPack: "strict"}, SandboxAdminConfig{RequiredPack: "strict"}},
+		{"required_pack kept", SandboxAdminConfig{RequiredPack: "strict", RequiredPackDigest: "sha256:aa"}, SandboxAdminConfig{},
+			SandboxAdminConfig{RequiredPack: "strict", RequiredPackDigest: "sha256:aa"}},
 		// GAP-0115: naming the base's own pack never drops its pin.
-		{"same required_pack keeps the base digest", OpenShellAdminConfig{RequiredPack: "/p/contractors/pack.yaml", RequiredPackDigest: "sha256:aa"},
-			OpenShellAdminConfig{RequiredPack: "/p/contractors/pack.yaml"},
-			OpenShellAdminConfig{RequiredPack: "/p/contractors/pack.yaml", RequiredPackDigest: "sha256:aa"}},
-		{"same required_pack by its directory keeps the base digest", OpenShellAdminConfig{RequiredPack: "/p/contractors/pack.yaml", RequiredPackDigest: "sha256:aa"},
-			OpenShellAdminConfig{RequiredPack: " /p/x/../contractors/ "},
-			OpenShellAdminConfig{RequiredPack: "/p/contractors/pack.yaml", RequiredPackDigest: "sha256:aa"}},
-		{"same required_pack name keeps the base digest", OpenShellAdminConfig{RequiredPack: "acme-dev", RequiredPackDigest: "sha256:aa"},
-			OpenShellAdminConfig{RequiredPack: "acme-dev"}, OpenShellAdminConfig{RequiredPack: "acme-dev", RequiredPackDigest: "sha256:aa"}},
-		{"same required_pack, the same pin", OpenShellAdminConfig{RequiredPack: "/p/pack.yaml", RequiredPackDigest: "sha256:aa"},
-			OpenShellAdminConfig{RequiredPack: "/p/pack.yaml", RequiredPackDigest: "sha256:aa"},
-			OpenShellAdminConfig{RequiredPack: "/p/pack.yaml", RequiredPackDigest: "sha256:aa"}},
-		{"same required_pack pins an unpinned base", OpenShellAdminConfig{RequiredPack: "/p/pack.yaml"},
-			OpenShellAdminConfig{RequiredPack: "/p/pack.yaml", RequiredPackDigest: "sha256:bb"},
-			OpenShellAdminConfig{RequiredPack: "/p/pack.yaml", RequiredPackDigest: "sha256:bb"}},
-		{"required_for union", OpenShellAdminConfig{RequiredFor: []string{"claudecode"}}, OpenShellAdminConfig{RequiredFor: []string{"claude-code", "codex"}},
-			OpenShellAdminConfig{RequiredFor: []string{"claudecode", "codex"}}},
+		{"same required_pack keeps the base digest", SandboxAdminConfig{RequiredPack: "/p/contractors/pack.yaml", RequiredPackDigest: "sha256:aa"},
+			SandboxAdminConfig{RequiredPack: "/p/contractors/pack.yaml"},
+			SandboxAdminConfig{RequiredPack: "/p/contractors/pack.yaml", RequiredPackDigest: "sha256:aa"}},
+		{"same required_pack by its directory keeps the base digest", SandboxAdminConfig{RequiredPack: "/p/contractors/pack.yaml", RequiredPackDigest: "sha256:aa"},
+			SandboxAdminConfig{RequiredPack: " /p/x/../contractors/ "},
+			SandboxAdminConfig{RequiredPack: "/p/contractors/pack.yaml", RequiredPackDigest: "sha256:aa"}},
+		{"same required_pack name keeps the base digest", SandboxAdminConfig{RequiredPack: "acme-dev", RequiredPackDigest: "sha256:aa"},
+			SandboxAdminConfig{RequiredPack: "acme-dev"}, SandboxAdminConfig{RequiredPack: "acme-dev", RequiredPackDigest: "sha256:aa"}},
+		{"same required_pack, the same pin", SandboxAdminConfig{RequiredPack: "/p/pack.yaml", RequiredPackDigest: "sha256:aa"},
+			SandboxAdminConfig{RequiredPack: "/p/pack.yaml", RequiredPackDigest: "sha256:aa"},
+			SandboxAdminConfig{RequiredPack: "/p/pack.yaml", RequiredPackDigest: "sha256:aa"}},
+		{"same required_pack pins an unpinned base", SandboxAdminConfig{RequiredPack: "/p/pack.yaml"},
+			SandboxAdminConfig{RequiredPack: "/p/pack.yaml", RequiredPackDigest: "sha256:bb"},
+			SandboxAdminConfig{RequiredPack: "/p/pack.yaml", RequiredPackDigest: "sha256:bb"}},
+		{"required_for union", SandboxAdminConfig{RequiredFor: []string{"claudecode"}}, SandboxAdminConfig{RequiredFor: []string{"claude-code", "codex"}},
+			SandboxAdminConfig{RequiredFor: []string{"claudecode", "codex"}}},
 		// GAP-0117: F spells connectors canonically, each once.
-		{"required_for canonical names", OpenShellAdminConfig{RequiredFor: []string{"Claude_Code"}}, OpenShellAdminConfig{RequiredFor: []string{"claude-code"}},
-			OpenShellAdminConfig{RequiredFor: []string{"claudecode"}}},
-		{"allowed_harnesses canonical names", OpenShellAdminConfig{AllowedHarnesses: []string{"Claude-Code", "claudecode", "Codex"}},
-			OpenShellAdminConfig{}, OpenShellAdminConfig{AllowedHarnesses: []string{"claudecode", "codex"}}},
-		{"egress_block union", OpenShellAdminConfig{EgressBlock: []string{"paste.example"}}, OpenShellAdminConfig{EgressBlock: []string{"Paste.Example.", "transfer.sh"}},
-			OpenShellAdminConfig{EgressBlock: []string{"paste.example", "transfer.sh"}}},
-		{"require_copy_for and locked union", OpenShellAdminConfig{RequireCopyFor: []string{"/src/a"}, Locked: []string{"yolo"}},
-			OpenShellAdminConfig{RequireCopyFor: []string{"/src/b"}, Locked: []string{"yolo", "profile"}},
-			OpenShellAdminConfig{RequireCopyFor: []string{"/src/a", "/src/b"}, Locked: []string{"yolo", "profile"}}},
-		{"allowed_harnesses intersection", OpenShellAdminConfig{AllowedHarnesses: []string{"claudecode", "codex", "opencode"}},
-			OpenShellAdminConfig{AllowedHarnesses: []string{"claude-code", "codex"}}, OpenShellAdminConfig{AllowedHarnesses: []string{"claudecode", "codex"}}},
-		{"allowed_harnesses unset base", OpenShellAdminConfig{}, OpenShellAdminConfig{AllowedHarnesses: []string{"codex"}}, OpenShellAdminConfig{AllowedHarnesses: []string{"codex"}}},
-		{"allowed_credentials intersection", OpenShellAdminConfig{AllowedCredentials: []string{"bedrock", "openai"}},
-			OpenShellAdminConfig{AllowedCredentials: []string{"bedrock"}}, OpenShellAdminConfig{AllowedCredentials: []string{"bedrock"}}},
-		{"allowed_credentials none absorbs", OpenShellAdminConfig{AllowedCredentials: []string{"bedrock"}},
-			OpenShellAdminConfig{AllowedCredentials: []string{"none"}}, OpenShellAdminConfig{AllowedCredentials: []string{"none"}}},
-		{"allowed_credentials none base", OpenShellAdminConfig{AllowedCredentials: []string{"none"}},
-			OpenShellAdminConfig{AllowedCredentials: []string{"bedrock"}}, OpenShellAdminConfig{AllowedCredentials: []string{"none"}}},
-		{"egress_allow_only covers", OpenShellAdminConfig{EgressAllowOnly: []string{"*.corp.example", "github.com"}},
-			OpenShellAdminConfig{EgressAllowOnly: []string{"api.corp.example", "pypi.org"}}, OpenShellAdminConfig{EgressAllowOnly: []string{"api.corp.example"}}},
-		{"egress_allow_only base inside overlay", OpenShellAdminConfig{EgressAllowOnly: []string{"api.corp.example"}},
-			OpenShellAdminConfig{EgressAllowOnly: []string{"*.corp.example"}}, OpenShellAdminConfig{EgressAllowOnly: []string{"api.corp.example"}}},
-		{"when_unavailable refuse wins", OpenShellAdminConfig{WhenUnavailable: "alert"}, OpenShellAdminConfig{WhenUnavailable: "refuse"},
-			OpenShellAdminConfig{WhenUnavailable: "refuse"}},
-		{"when_unavailable unset base (refuse) never loosens", OpenShellAdminConfig{}, OpenShellAdminConfig{WhenUnavailable: "alert"},
-			OpenShellAdminConfig{}},
-		{"when_unavailable explicit refuse over unset", OpenShellAdminConfig{}, OpenShellAdminConfig{WhenUnavailable: "refuse"},
-			OpenShellAdminConfig{}},
-		{"when_unavailable alert kept", OpenShellAdminConfig{WhenUnavailable: "alert"}, OpenShellAdminConfig{},
-			OpenShellAdminConfig{WhenUnavailable: "alert"}},
-		{"foreign_sandboxes stop wins", OpenShellAdminConfig{ForeignSandboxes: "alert"}, OpenShellAdminConfig{ForeignSandboxes: "stop"},
-			OpenShellAdminConfig{ForeignSandboxes: "stop"}},
-		{"foreign_sandboxes unset base (stop) never loosens", OpenShellAdminConfig{}, OpenShellAdminConfig{ForeignSandboxes: "alert"},
-			OpenShellAdminConfig{}},
-		{"allow_mount overlay true adds nothing", OpenShellAdminConfig{}, OpenShellAdminConfig{AllowMount: bp(true)}, OpenShellAdminConfig{}},
-		{"process_tree overlay false adds nothing", OpenShellAdminConfig{}, OpenShellAdminConfig{ProcessTree: bp(false)}, OpenShellAdminConfig{}},
-		{"on_silence stop wins", OpenShellAdminConfig{OnSilence: "alert"}, OpenShellAdminConfig{OnSilence: "stop"}, OpenShellAdminConfig{OnSilence: "stop"}},
-		{"on_silence never alert over stop", OpenShellAdminConfig{OnSilence: "stop"}, OpenShellAdminConfig{OnSilence: "alert"}, OpenShellAdminConfig{OnSilence: "stop"}},
-		{"on_silence unset base", OpenShellAdminConfig{}, OpenShellAdminConfig{OnSilence: "alert"}, OpenShellAdminConfig{OnSilence: "alert"}},
-		{"user_approvals none over session", OpenShellAdminConfig{UserApprovals: "session"}, OpenShellAdminConfig{UserApprovals: "none"},
-			OpenShellAdminConfig{UserApprovals: "none"}},
-		{"user_approvals session over unset", OpenShellAdminConfig{}, OpenShellAdminConfig{UserApprovals: "session"}, OpenShellAdminConfig{UserApprovals: "session"}},
-		{"user_approvals never looser", OpenShellAdminConfig{UserApprovals: "none"}, OpenShellAdminConfig{UserApprovals: "session"},
-			OpenShellAdminConfig{UserApprovals: "none"}},
-		{"max_silence_after minimum", OpenShellAdminConfig{MaxSilenceAfter: "10m"}, OpenShellAdminConfig{MaxSilenceAfter: "300s"},
-			OpenShellAdminConfig{MaxSilenceAfter: "300s"}},
-		{"max_silence_after clamped to a minute", OpenShellAdminConfig{MaxSilenceAfter: "10m"}, OpenShellAdminConfig{MaxSilenceAfter: "30s"},
-			OpenShellAdminConfig{MaxSilenceAfter: "1m0s"}},
-		{"delete_stopped_after minimum in days", OpenShellAdminConfig{DeleteStoppedAfter: "14d"}, OpenShellAdminConfig{DeleteStoppedAfter: "48h"},
-			OpenShellAdminConfig{DeleteStoppedAfter: "48h"}},
-		{"delete_stopped_after never longer", OpenShellAdminConfig{DeleteStoppedAfter: "24h"}, OpenShellAdminConfig{DeleteStoppedAfter: "2d"},
-			OpenShellAdminConfig{DeleteStoppedAfter: "24h"}},
-		{"max_resources minimum", OpenShellAdminConfig{MaxResources: OpenShellResourcesConfig{CPU: "2", Memory: "8Gi"}},
-			OpenShellAdminConfig{MaxResources: OpenShellResourcesConfig{CPU: "500m", Memory: "16Gi"}},
-			OpenShellAdminConfig{MaxResources: OpenShellResourcesConfig{CPU: "500m", Memory: "8Gi"}}},
-		{"request_access profile overrides", OpenShellAdminConfig{RequestAccess: "it@example.com"}, OpenShellAdminConfig{RequestAccess: "contractor-desk@example.com"},
-			OpenShellAdminConfig{RequestAccess: "contractor-desk@example.com"}},
-		{"request_access base kept", OpenShellAdminConfig{RequestAccess: "it@example.com"}, OpenShellAdminConfig{}, OpenShellAdminConfig{RequestAccess: "it@example.com"}},
+		{"required_for canonical names", SandboxAdminConfig{RequiredFor: []string{"Claude_Code"}}, SandboxAdminConfig{RequiredFor: []string{"claude-code"}},
+			SandboxAdminConfig{RequiredFor: []string{"claudecode"}}},
+		{"allowed_harnesses canonical names", SandboxAdminConfig{AllowedHarnesses: []string{"Claude-Code", "claudecode", "Codex"}},
+			SandboxAdminConfig{}, SandboxAdminConfig{AllowedHarnesses: []string{"claudecode", "codex"}}},
+		{"egress_block union", SandboxAdminConfig{EgressBlock: []string{"paste.example"}}, SandboxAdminConfig{EgressBlock: []string{"Paste.Example.", "transfer.sh"}},
+			SandboxAdminConfig{EgressBlock: []string{"paste.example", "transfer.sh"}}},
+		{"require_copy_for and locked union", SandboxAdminConfig{RequireCopyFor: []string{"/src/a"}, Locked: []string{"yolo"}},
+			SandboxAdminConfig{RequireCopyFor: []string{"/src/b"}, Locked: []string{"yolo", "profile"}},
+			SandboxAdminConfig{RequireCopyFor: []string{"/src/a", "/src/b"}, Locked: []string{"yolo", "profile"}}},
+		{"allowed_harnesses intersection", SandboxAdminConfig{AllowedHarnesses: []string{"claudecode", "codex", "opencode"}},
+			SandboxAdminConfig{AllowedHarnesses: []string{"claude-code", "codex"}}, SandboxAdminConfig{AllowedHarnesses: []string{"claudecode", "codex"}}},
+		{"allowed_harnesses unset base", SandboxAdminConfig{}, SandboxAdminConfig{AllowedHarnesses: []string{"codex"}}, SandboxAdminConfig{AllowedHarnesses: []string{"codex"}}},
+		{"allowed_credentials intersection", SandboxAdminConfig{AllowedCredentials: []string{"bedrock", "openai"}},
+			SandboxAdminConfig{AllowedCredentials: []string{"bedrock"}}, SandboxAdminConfig{AllowedCredentials: []string{"bedrock"}}},
+		{"allowed_credentials none absorbs", SandboxAdminConfig{AllowedCredentials: []string{"bedrock"}},
+			SandboxAdminConfig{AllowedCredentials: []string{"none"}}, SandboxAdminConfig{AllowedCredentials: []string{"none"}}},
+		{"allowed_credentials none base", SandboxAdminConfig{AllowedCredentials: []string{"none"}},
+			SandboxAdminConfig{AllowedCredentials: []string{"bedrock"}}, SandboxAdminConfig{AllowedCredentials: []string{"none"}}},
+		{"egress_allow_only covers", SandboxAdminConfig{EgressAllowOnly: []string{"*.corp.example", "github.com"}},
+			SandboxAdminConfig{EgressAllowOnly: []string{"api.corp.example", "pypi.org"}}, SandboxAdminConfig{EgressAllowOnly: []string{"api.corp.example"}}},
+		{"egress_allow_only base inside overlay", SandboxAdminConfig{EgressAllowOnly: []string{"api.corp.example"}},
+			SandboxAdminConfig{EgressAllowOnly: []string{"*.corp.example"}}, SandboxAdminConfig{EgressAllowOnly: []string{"api.corp.example"}}},
+		{"when_unavailable refuse wins", SandboxAdminConfig{WhenUnavailable: "alert"}, SandboxAdminConfig{WhenUnavailable: "refuse"},
+			SandboxAdminConfig{WhenUnavailable: "refuse"}},
+		{"when_unavailable unset base (refuse) never loosens", SandboxAdminConfig{}, SandboxAdminConfig{WhenUnavailable: "alert"},
+			SandboxAdminConfig{}},
+		{"when_unavailable explicit refuse over unset", SandboxAdminConfig{}, SandboxAdminConfig{WhenUnavailable: "refuse"},
+			SandboxAdminConfig{}},
+		{"when_unavailable alert kept", SandboxAdminConfig{WhenUnavailable: "alert"}, SandboxAdminConfig{},
+			SandboxAdminConfig{WhenUnavailable: "alert"}},
+		{"foreign_sandboxes stop wins", SandboxAdminConfig{ForeignSandboxes: "alert"}, SandboxAdminConfig{ForeignSandboxes: "stop"},
+			SandboxAdminConfig{ForeignSandboxes: "stop"}},
+		{"foreign_sandboxes unset base (stop) never loosens", SandboxAdminConfig{}, SandboxAdminConfig{ForeignSandboxes: "alert"},
+			SandboxAdminConfig{}},
+		{"allow_mount overlay true adds nothing", SandboxAdminConfig{}, SandboxAdminConfig{AllowMount: bp(true)}, SandboxAdminConfig{}},
+		{"process_tree overlay false adds nothing", SandboxAdminConfig{}, SandboxAdminConfig{ProcessTree: bp(false)}, SandboxAdminConfig{}},
+		{"on_silence stop wins", SandboxAdminConfig{OnSilence: "alert"}, SandboxAdminConfig{OnSilence: "stop"}, SandboxAdminConfig{OnSilence: "stop"}},
+		{"on_silence never alert over stop", SandboxAdminConfig{OnSilence: "stop"}, SandboxAdminConfig{OnSilence: "alert"}, SandboxAdminConfig{OnSilence: "stop"}},
+		{"on_silence unset base", SandboxAdminConfig{}, SandboxAdminConfig{OnSilence: "alert"}, SandboxAdminConfig{OnSilence: "alert"}},
+		{"user_approvals none over session", SandboxAdminConfig{UserApprovals: "session"}, SandboxAdminConfig{UserApprovals: "none"},
+			SandboxAdminConfig{UserApprovals: "none"}},
+		{"user_approvals session over unset", SandboxAdminConfig{}, SandboxAdminConfig{UserApprovals: "session"}, SandboxAdminConfig{UserApprovals: "session"}},
+		{"user_approvals never looser", SandboxAdminConfig{UserApprovals: "none"}, SandboxAdminConfig{UserApprovals: "session"},
+			SandboxAdminConfig{UserApprovals: "none"}},
+		{"max_silence_after minimum", SandboxAdminConfig{MaxSilenceAfter: "10m"}, SandboxAdminConfig{MaxSilenceAfter: "300s"},
+			SandboxAdminConfig{MaxSilenceAfter: "300s"}},
+		{"max_silence_after clamped to a minute", SandboxAdminConfig{MaxSilenceAfter: "10m"}, SandboxAdminConfig{MaxSilenceAfter: "30s"},
+			SandboxAdminConfig{MaxSilenceAfter: "1m0s"}},
+		{"delete_stopped_after minimum in days", SandboxAdminConfig{DeleteStoppedAfter: "14d"}, SandboxAdminConfig{DeleteStoppedAfter: "48h"},
+			SandboxAdminConfig{DeleteStoppedAfter: "48h"}},
+		{"delete_stopped_after never longer", SandboxAdminConfig{DeleteStoppedAfter: "24h"}, SandboxAdminConfig{DeleteStoppedAfter: "2d"},
+			SandboxAdminConfig{DeleteStoppedAfter: "24h"}},
+		{"max_resources minimum", SandboxAdminConfig{MaxResources: SandboxResourcesConfig{CPU: "2", Memory: "8Gi"}},
+			SandboxAdminConfig{MaxResources: SandboxResourcesConfig{CPU: "500m", Memory: "16Gi"}},
+			SandboxAdminConfig{MaxResources: SandboxResourcesConfig{CPU: "500m", Memory: "8Gi"}}},
+		{"request_access profile overrides", SandboxAdminConfig{RequestAccess: "it@example.com"}, SandboxAdminConfig{RequestAccess: "contractor-desk@example.com"},
+			SandboxAdminConfig{RequestAccess: "contractor-desk@example.com"}},
+		{"request_access base kept", SandboxAdminConfig{RequestAccess: "it@example.com"}, SandboxAdminConfig{}, SandboxAdminConfig{RequestAccess: "it@example.com"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -149,7 +149,7 @@ func TestTightenOpenShellAdminCombineMatrix(t *testing.T) {
 
 // A nil overlay adds nothing and the result never aliases the inputs.
 func TestTightenOpenShellAdminNilOverlayAndNoAliasing(t *testing.T) {
-	base := OpenShellAdminConfig{AllowMount: bp(true), RequiredFor: []string{"codex"}, EgressBlock: []string{"paste.example"}}
+	base := SandboxAdminConfig{AllowMount: bp(true), RequiredFor: []string{"codex"}, EgressBlock: []string{"paste.example"}}
 	got, err := TightenOpenShellAdmin(base, nil)
 	if err != nil || !reflect.DeepEqual(got, base) {
 		t.Fatalf("nil overlay: %+v, %v", got, err)
@@ -159,13 +159,13 @@ func TestTightenOpenShellAdminNilOverlayAndNoAliasing(t *testing.T) {
 	if !*base.AllowMount || base.RequiredFor[0] != "codex" {
 		t.Fatal("the result aliases the base")
 	}
-	empty, err := TightenOpenShellAdmin(OpenShellAdminConfig{}, &OpenShellAdminConfig{})
+	empty, err := TightenOpenShellAdmin(SandboxAdminConfig{}, &SandboxAdminConfig{})
 	if err != nil || !empty.IsZero() {
 		t.Fatalf("empty overlay over an empty base: %+v, %v", empty, err)
 	}
 	// GAP-0117: the nil-overlay floor is canonical too (what the L5 gate and
 	// the resolver compare exactly).
-	spelled := OpenShellAdminConfig{RequiredFor: []string{"claude-code", "Claude_Code"}, AllowedHarnesses: []string{"Claude-Code", "codex"}}
+	spelled := SandboxAdminConfig{RequiredFor: []string{"claude-code", "Claude_Code"}, AllowedHarnesses: []string{"Claude-Code", "codex"}}
 	got, err = TightenOpenShellAdmin(spelled, nil)
 	if err != nil || !reflect.DeepEqual(got.RequiredFor, []string{"claudecode"}) || !reflect.DeepEqual(got.AllowedHarnesses, []string{"claudecode", "codex"}) {
 		t.Fatalf("nil overlay keeps the spelling: %+v, %v", got, err)
@@ -178,27 +178,27 @@ func TestTightenOpenShellAdminNilOverlayAndNoAliasing(t *testing.T) {
 func TestTightenOpenShellAdminContradictions(t *testing.T) {
 	cases := []struct {
 		name          string
-		base, overlay OpenShellAdminConfig
+		base, overlay SandboxAdminConfig
 		field, want   string
 	}{
-		{"allowed false from the base with required_for", OpenShellAdminConfig{Allowed: bp(false)}, OpenShellAdminConfig{RequiredFor: []string{"codex"}},
-			"allowed", "sandbox: combined with openshell.admin, allowed: false contradicts required_for [codex]: a required agent could not run anywhere"},
-		{"required_for from the base with allowed false", OpenShellAdminConfig{RequiredFor: []string{"claudecode"}}, OpenShellAdminConfig{Allowed: bp(false)},
+		{"allowed false from the base with required_for", SandboxAdminConfig{Allowed: bp(false)}, SandboxAdminConfig{RequiredFor: []string{"codex"}},
+			"allowed", "sandbox: combined with sandbox.admin, allowed: false contradicts required_for [codex]: a required agent could not run anywhere"},
+		{"required_for from the base with allowed false", SandboxAdminConfig{RequiredFor: []string{"claudecode"}}, SandboxAdminConfig{Allowed: bp(false)},
 			"allowed", "allowed: false contradicts required_for [claudecode]"},
-		{"harnesses", OpenShellAdminConfig{AllowedHarnesses: []string{"claudecode", "codex"}}, OpenShellAdminConfig{AllowedHarnesses: []string{"opencode"}},
-			"allowed_harnesses", "sandbox: combined with openshell.admin, allowed_harnesses [opencode] leaves no harness (openshell.admin allows [claudecode, codex])"},
-		{"credentials", OpenShellAdminConfig{AllowedCredentials: []string{"openai"}}, OpenShellAdminConfig{AllowedCredentials: []string{"bedrock"}},
-			"allowed_credentials", "allowed_credentials [bedrock] leaves no credential (openshell.admin allows [openai])"},
-		{"egress", OpenShellAdminConfig{EgressAllowOnly: []string{"*.corp.example"}}, OpenShellAdminConfig{EgressAllowOnly: []string{"github.com"}},
-			"egress_allow_only", "egress_allow_only [github.com] leaves no destination (openshell.admin allows [*.corp.example])"},
-		{"two pins for one pack", OpenShellAdminConfig{RequiredPack: "/p/pack.yaml", RequiredPackDigest: "sha256:aa"},
-			OpenShellAdminConfig{RequiredPack: "/p", RequiredPackDigest: "sha256:bb"}, "required_pack_digest",
-			`sandbox: combined with openshell.admin, required_pack_digest sha256:bb contradicts sha256:aa for the same pack "/p": no pack content matches both`},
-		{"required agent outside the profile's harnesses", OpenShellAdminConfig{RequiredFor: []string{"claude-code"}},
-			OpenShellAdminConfig{AllowedHarnesses: []string{"codex"}}, "required_for",
-			"sandbox: combined with openshell.admin, required_for [claudecode] is outside allowed_harnesses [codex]: a required agent could not run anywhere"},
-		{"profile requires an agent the base's harnesses leave out", OpenShellAdminConfig{AllowedHarnesses: []string{"codex", "opencode"}},
-			OpenShellAdminConfig{RequiredFor: []string{"codex", "claudecode"}}, "required_for",
+		{"harnesses", SandboxAdminConfig{AllowedHarnesses: []string{"claudecode", "codex"}}, SandboxAdminConfig{AllowedHarnesses: []string{"opencode"}},
+			"allowed_harnesses", "sandbox: combined with sandbox.admin, allowed_harnesses [opencode] leaves no harness (sandbox.admin allows [claudecode, codex])"},
+		{"credentials", SandboxAdminConfig{AllowedCredentials: []string{"openai"}}, SandboxAdminConfig{AllowedCredentials: []string{"bedrock"}},
+			"allowed_credentials", "allowed_credentials [bedrock] leaves no credential (sandbox.admin allows [openai])"},
+		{"egress", SandboxAdminConfig{EgressAllowOnly: []string{"*.corp.example"}}, SandboxAdminConfig{EgressAllowOnly: []string{"github.com"}},
+			"egress_allow_only", "egress_allow_only [github.com] leaves no destination (sandbox.admin allows [*.corp.example])"},
+		{"two pins for one pack", SandboxAdminConfig{RequiredPack: "/p/pack.yaml", RequiredPackDigest: "sha256:aa"},
+			SandboxAdminConfig{RequiredPack: "/p", RequiredPackDigest: "sha256:bb"}, "required_pack_digest",
+			`sandbox: combined with sandbox.admin, required_pack_digest sha256:bb contradicts sha256:aa for the same pack "/p": no pack content matches both`},
+		{"required agent outside the profile's harnesses", SandboxAdminConfig{RequiredFor: []string{"claude-code"}},
+			SandboxAdminConfig{AllowedHarnesses: []string{"codex"}}, "required_for",
+			"sandbox: combined with sandbox.admin, required_for [claudecode] is outside allowed_harnesses [codex]: a required agent could not run anywhere"},
+		{"profile requires an agent the base's harnesses leave out", SandboxAdminConfig{AllowedHarnesses: []string{"codex", "opencode"}},
+			SandboxAdminConfig{RequiredFor: []string{"codex", "claudecode"}}, "required_for",
 			"required_for [claudecode] is outside allowed_harnesses [codex, opencode]"},
 	}
 	for _, tc := range cases {
@@ -218,18 +218,18 @@ func TestTightenOpenShellAdminContradictions(t *testing.T) {
 
 func sandboxProfilesFixture() *Config {
 	cfg := &Config{}
-	cfg.OpenShell.Admin = OpenShellAdminConfig{
+	cfg.Sandbox.Admin = SandboxAdminConfig{
 		EgressBlock: []string{"pastebin.com"}, ForeignSandboxes: "stop", RequestAccess: "it-security@example.com",
 	}
 	cfg.Guardrail.Profiles = map[string]GuardrailProfile{
-		"contractors": {Mode: "action", Sandbox: &OpenShellAdminConfig{
+		"contractors": {Mode: "action", Sandbox: &SandboxAdminConfig{
 			RequiredFor: []string{"claudecode", "codex"}, AllowedHarnesses: []string{"claudecode", "codex"},
 			EgressAllowOnly: []string{"api.anthropic.com", "github.com"}, AllowMount: bp(false), AllowUnblock: bp(false),
 			UserApprovals: "session", AllowedCredentials: []string{"bedrock"}, ProcessTree: bp(true), DeleteStoppedAfter: "14d",
 			WhenUnavailable: "refuse", ForeignSandboxes: "stop", AllowYolo: bp(true),
 		}},
-		"engineering":    {Sandbox: &OpenShellAdminConfig{AllowedHarnesses: []string{"claudecode", "codex", "opencode", "hermes"}, OnSilence: "stop", MaxSilenceAfter: "5m"}},
-		"offline-floor":  {Sandbox: &OpenShellAdminConfig{RequiredFor: []string{"claudecode"}, MinProfile: "strict", AllowMount: bp(false)}},
+		"engineering":    {Sandbox: &SandboxAdminConfig{AllowedHarnesses: []string{"claudecode", "codex", "opencode", "hermes"}, OnSilence: "stop", MaxSilenceAfter: "5m"}},
+		"offline-floor":  {Sandbox: &SandboxAdminConfig{RequiredFor: []string{"claudecode"}, MinProfile: "strict", AllowMount: bp(false)}},
 		"guardrail-only": {Mode: "observe"},
 	}
 	cfg.Guardrail.ProfileAssignments = []ProfileAssignment{
@@ -248,8 +248,8 @@ func TestValidateSandboxProfiles(t *testing.T) {
 		want   string
 	}{
 		{name: "valid", mutate: func(*Config) {}},
-		{name: "contradiction", mutate: func(c *Config) { c.OpenShell.Admin.Allowed = bp(false) },
-			want: `guardrail.profiles["contractors"]: sandbox: combined with openshell.admin, allowed: false contradicts required_for`},
+		{name: "contradiction", mutate: func(c *Config) { c.Sandbox.Admin.Allowed = bp(false) },
+			want: `guardrail.profiles["contractors"]: sandbox: combined with sandbox.admin, allowed: false contradicts required_for`},
 		{name: "unknown connector", mutate: func(c *Config) { c.Guardrail.Profiles["offline-floor"].Sandbox.RequiredFor = []string{"notepad"} },
 			want: `guardrail.profiles["offline-floor"]: sandbox.required_for[0]: "notepad" is not a known connector`},
 		{name: "none mixed", mutate: func(c *Config) {
@@ -270,13 +270,13 @@ func TestValidateSandboxProfiles(t *testing.T) {
 		{name: "required agent outside its own harnesses", mutate: func(c *Config) {
 			c.Guardrail.Profiles["contractors"].Sandbox.AllowedHarnesses = []string{"codex"}
 		}, want: `guardrail.profiles["contractors"]: sandbox: required_for [claudecode] is outside allowed_harnesses [codex]: a required agent could not run anywhere`},
-		{name: "required agent outside the base harnesses", mutate: func(c *Config) { c.OpenShell.Admin.AllowedHarnesses = []string{"codex", "opencode"} },
-			want: `guardrail.profiles["contractors"]: sandbox: combined with openshell.admin, required_for [claudecode] is outside allowed_harnesses [codex]`},
+		{name: "required agent outside the base harnesses", mutate: func(c *Config) { c.Sandbox.Admin.AllowedHarnesses = []string{"codex", "opencode"} },
+			want: `guardrail.profiles["contractors"]: sandbox: combined with sandbox.admin, required_for [claudecode] is outside allowed_harnesses [codex]`},
 		{name: "same pack, two pins", mutate: func(c *Config) {
-			c.OpenShell.Admin.RequiredPack, c.OpenShell.Admin.RequiredPackDigest = "/srv/packs/acme", "sha256:"+strings.Repeat("a", 64)
+			c.Sandbox.Admin.RequiredPack, c.Sandbox.Admin.RequiredPackDigest = "/srv/packs/acme", "sha256:"+strings.Repeat("a", 64)
 			s := c.Guardrail.Profiles["contractors"].Sandbox
 			s.RequiredPack, s.RequiredPackDigest = "/srv/packs/acme/pack.yaml", "sha256:"+strings.Repeat("b", 64)
-		}, want: `sandbox: combined with openshell.admin, required_pack_digest sha256:bbbb`},
+		}, want: `sandbox: combined with sandbox.admin, required_pack_digest sha256:bbbb`},
 		{name: "secure client refuses the profiles", mutate: func(c *Config) {
 			c.DeploymentMode, c.Enterprise.Profile = "managed_enterprise", "secure_client"
 		}, want: "not supported with the Secure Client integration"},
@@ -317,7 +317,7 @@ func TestSandboxProfilePackCheckHook(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := sandboxProfilesFixture()
-			cfg.OpenShell.Admin.RequiredPack = tc.base
+			cfg.Sandbox.Admin.RequiredPack = tc.base
 			s := cfg.Guardrail.Profiles["contractors"].Sandbox
 			s.RequiredPack, s.RequiredPackDigest = tc.pack, tc.digest
 			var calls []string
@@ -346,7 +346,7 @@ func TestSandboxProfilePackCheckHook(t *testing.T) {
 
 // On a managed standalone host a profile or base pack must live in
 // <policy_dir>/sandbox/: a path where it really is, a custom name where
-// openshell.pack_dir puts it; "~" paths and links out are refused. A
+// sandbox.pack_dir puts it; "~" paths and links out are refused. A
 // built-in pack name is not a file.
 func TestManagedSandboxPackLocation(t *testing.T) {
 	dir := t.TempDir()
@@ -387,13 +387,13 @@ func TestManagedSandboxPackLocation(t *testing.T) {
 		{"contractors", root, true}, {"contractors", outside, false}, {"contractors", "", false},
 		{"contractors", "~/sandbox", false}, {"escape", root, false},
 	} {
-		cfg.OpenShell.PackDir = tc.packDir
+		cfg.Sandbox.PackDir = tc.packDir
 		err := cfg.validateManagedSandboxPack("admin", tc.pack)
 		if (err == nil) != tc.ok {
 			t.Errorf("%s (pack_dir %q): err = %v, want ok=%t", tc.pack, tc.packDir, err, tc.ok)
 		}
 	}
-	cfg.OpenShell.PackDir = outside
+	cfg.Sandbox.PackDir = outside
 	if err := cfg.validateManagedSandboxPack(`guardrail.profiles["contractors"].sandbox`, "contractors"); err == nil ||
 		!strings.Contains(err.Error(), `guardrail.profiles["contractors"].sandbox.required_pack "contractors" names a custom pack, which must be inside `+root) {
 		t.Fatalf("custom name outside: %v", err)
@@ -405,20 +405,20 @@ func TestManagedSandboxPackLocation(t *testing.T) {
 }
 
 // Secure Client stays byte-identical: every managed floor key under
-// openshell.admin is refused with the pinned text, and a config without
+// sandbox.admin is refused with the pinned text, and a config without
 // them still loads.
 func TestSecureClientRefusesManagedFloorKeysGolden(t *testing.T) {
-	sc := func(admin OpenShellAdminConfig) *Config {
+	sc := func(admin SandboxAdminConfig) *Config {
 		cfg := &Config{DeploymentMode: "managed_enterprise"}
 		cfg.Enterprise.Profile = "secure_client"
-		cfg.OpenShell.Admin = admin
+		cfg.Sandbox.Admin = admin
 		return cfg
 	}
-	if err := sc(OpenShellAdminConfig{EgressBlock: []string{"paste.example"}, AllowMount: bp(false)}).ValidateOpenShell(); err != nil {
+	if err := sc(SandboxAdminConfig{EgressBlock: []string{"paste.example"}, AllowMount: bp(false)}).ValidateOpenShell(); err != nil {
 		t.Fatalf("pre-existing admin keys under Secure Client: %v", err)
 	}
 	var got []string
-	keys := []OpenShellAdminConfig{
+	keys := []SandboxAdminConfig{
 		{Allowed: bp(true)}, {RequiredFor: []string{"codex"}}, {WhenUnavailable: "alert"}, {UserApprovals: "none"},
 		{AllowedCredentials: []string{"bedrock"}}, {OnSilence: "stop"}, {MaxSilenceAfter: "5m"}, {ProcessTree: bp(true)},
 		{ForeignSandboxes: "alert"}, {AllowUpstreamTelemetry: bp(false)}, {DeleteStoppedAfter: "14d"}, {RequestAccess: "it@example.com"},
@@ -447,15 +447,15 @@ func TestSecureClientRefusesManagedFloorKeysGolden(t *testing.T) {
 		t.Fatalf("Secure Client refusals changed:\n%s\nwant:\n%s", text, want)
 	}
 	// A profile sandbox section is refused with every other profile key.
-	cfg := sc(OpenShellAdminConfig{})
-	cfg.Guardrail.Profiles = map[string]GuardrailProfile{"p": {Sandbox: &OpenShellAdminConfig{ProcessTree: bp(true)}}}
+	cfg := sc(SandboxAdminConfig{})
+	cfg.Guardrail.Profiles = map[string]GuardrailProfile{"p": {Sandbox: &SandboxAdminConfig{ProcessTree: bp(true)}}}
 	if err := cfg.ValidateGuardrailProfiles(); err == nil || !strings.Contains(err.Error(), "not supported with the Secure Client integration") {
 		t.Fatalf("profile sandbox under Secure Client: %v", err)
 	}
 }
 
 // Profiles without a sandbox section keep their digests (pinned from before
-// the sandbox section existed), with or without an openshell.admin floor; a
+// the sandbox section existed), with or without a sandbox.admin floor; a
 // profile with one digests it.
 func TestGuardrailProfileDigestStableWithoutSandbox(t *testing.T) {
 	const pinned = "sha256:7298830b7990cee230c2af75a8a6f009d79ef61296448a1ba8f817de3966755e"
@@ -468,15 +468,15 @@ func TestGuardrailProfileDigestStableWithoutSandbox(t *testing.T) {
 	if plain != pinned {
 		t.Fatalf("digest of a profile without a sandbox section = %s, want the pre-sandbox %s", plain, pinned)
 	}
-	base.OpenShell.Admin = OpenShellAdminConfig{EgressBlock: []string{"paste.example"}}
+	base.Sandbox.Admin = SandboxAdminConfig{EgressBlock: []string{"paste.example"}}
 	if derived, err = base.DeriveGuardrailProfiles(); err != nil || derived["watch"].Digest != pinned {
-		t.Fatalf("openshell.admin moved a profile digest: %v, %v", derived["watch"].Digest, err)
+		t.Fatalf("sandbox.admin moved a profile digest: %v, %v", derived["watch"].Digest, err)
 	}
-	if derived["watch"].SandboxDigest == "" || !reflect.DeepEqual(derived["watch"].Sandbox, base.OpenShell.Admin) {
-		t.Fatalf("watch floor = %+v %s, want openshell.admin", derived["watch"].Sandbox, derived["watch"].SandboxDigest)
+	if derived["watch"].SandboxDigest == "" || !reflect.DeepEqual(derived["watch"].Sandbox, base.Sandbox.Admin) {
+		t.Fatalf("watch floor = %+v %s, want sandbox.admin", derived["watch"].Sandbox, derived["watch"].SandboxDigest)
 	}
 	p := base.Guardrail.Profiles["watch"]
-	p.Sandbox = &OpenShellAdminConfig{AllowMount: bp(false)}
+	p.Sandbox = &SandboxAdminConfig{AllowMount: bp(false)}
 	base.Guardrail.Profiles["watch"] = p
 	derived, err = base.DeriveGuardrailProfiles()
 	if err != nil || derived["watch"].Digest == pinned {
@@ -489,8 +489,8 @@ func TestGuardrailProfileDigestStableWithoutSandbox(t *testing.T) {
 
 // The floor digest ignores list order, and covers the pack file's content.
 func TestSandboxFloorDigest(t *testing.T) {
-	a, _ := sandboxFloorDigest(OpenShellAdminConfig{EgressBlock: []string{"a.example", "b.example"}, RequiredFor: []string{"codex", "claudecode"}}, "")
-	b, _ := sandboxFloorDigest(OpenShellAdminConfig{EgressBlock: []string{"b.example", "a.example"}, RequiredFor: []string{"claudecode", "codex"}}, "")
+	a, _ := sandboxFloorDigest(SandboxAdminConfig{EgressBlock: []string{"a.example", "b.example"}, RequiredFor: []string{"codex", "claudecode"}}, "")
+	b, _ := sandboxFloorDigest(SandboxAdminConfig{EgressBlock: []string{"b.example", "a.example"}, RequiredFor: []string{"claudecode", "codex"}}, "")
 	if a != b || !strings.HasPrefix(a, "sha256:") {
 		t.Fatalf("order-sensitive digest: %s vs %s", a, b)
 	}
@@ -505,7 +505,7 @@ func TestSandboxFloorDigest(t *testing.T) {
 	digests := func() []string {
 		var out []string
 		for _, ref := range []string{pack, filepath.Dir(pack), "contractors"} {
-			d, err := sandboxFloorDigest(OpenShellAdminConfig{RequiredPack: ref}, packDir)
+			d, err := sandboxFloorDigest(SandboxAdminConfig{RequiredPack: ref}, packDir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -555,7 +555,7 @@ func TestSandboxFloorDigest(t *testing.T) {
 	if _, _, err := cfg.SandboxFloor("missing"); err == nil {
 		t.Fatal("unknown profile accepted")
 	}
-	if admin, _, err := cfg.SandboxFloor(""); err != nil || !reflect.DeepEqual(admin, cfg.OpenShell.Admin) {
+	if admin, _, err := cfg.SandboxFloor(""); err != nil || !reflect.DeepEqual(admin, cfg.Sandbox.Admin) {
 		t.Fatalf("empty profile = %+v, %v", admin, err)
 	}
 }
@@ -667,17 +667,17 @@ func TestEnterpriseOpenShellValidation(t *testing.T) {
 		{"setup range", "linux", EnterpriseOpenShellConfig{Install: "setup", Version: ">=0.1.1"}, "install: setup needs an exact version"},
 		{"empty range", "linux", EnterpriseOpenShellConfig{Version: ">=0.2.0 <0.1.0"}, "is an empty range"},
 		{"bad version", "linux", EnterpriseOpenShellConfig{Version: "latest"}, "must be an exact version"},
-		{"bad install", "linux", EnterpriseOpenShellConfig{Install: "bundled"}, "enterprise.openshell.install"},
+		{"bad install", "linux", EnterpriseOpenShellConfig{Install: "bundled"}, "enterprise.sandbox.openshell.install"},
 		{"e2fsprogs on linux", "linux", EnterpriseOpenShellConfig{E2fsprogsDir: "/opt/e2fsprogs"}, "applies to macOS only"},
 		{"relative e2fsprogs", "darwin", EnterpriseOpenShellConfig{E2fsprogsDir: "opt/e2fsprogs"}, "must be a clean absolute path"},
 		{"low port", "linux", EnterpriseOpenShellConfig{GatewayPort: 80}, "between 1024 and 65535"},
 		{"api port", "linux", EnterpriseOpenShellConfig{GatewayPort: 18970}, "collides with gateway.api_port"},
-		{"ingress port", "linux", EnterpriseOpenShellConfig{GatewayPort: 18971}, "collides with openshell.ingress_port"},
+		{"ingress port", "linux", EnterpriseOpenShellConfig{GatewayPort: 18971}, "collides with sandbox.ingress_port"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &Config{}
-			cfg.Enterprise.OpenShell = tc.o
+			cfg.Enterprise.Sandbox.OpenShell = tc.o
 			err := validateEnterpriseOpenShell(cfg, tc.goos)
 			if tc.want == "" {
 				if err != nil {
@@ -700,11 +700,11 @@ func TestEnterpriseOpenShellUnpinnedSetupOffUpgradeConfig(t *testing.T) {
 		t.Run(goos, func(t *testing.T) {
 			cfg := &Config{DeploymentMode: "managed_enterprise"}
 			cfg.Enterprise.Profile = "standalone"
-			cfg.Enterprise.OpenShell = EnterpriseOpenShellConfig{Install: "setup", Driver: "docker"}
+			cfg.Enterprise.Sandbox.OpenShell = EnterpriseOpenShellConfig{Install: "setup", Driver: "docker"}
 			if err := resolveEnterpriseConfig(cfg, goos, "standalone"); err != nil {
 				t.Fatalf("off config refused after upgrade: %v", err)
 			}
-			cfg.OpenShell.Enabled = true
+			cfg.Sandbox.Enabled = true
 			if err := resolveEnterpriseConfig(cfg, goos, "standalone"); err != nil {
 				t.Fatalf("enabled unpinned setup config refused on load: %v", err)
 			}
@@ -718,25 +718,25 @@ func TestEnterpriseOpenShellStandaloneDefaults(t *testing.T) {
 	standalone := func(o EnterpriseOpenShellConfig, apiPort int) *Config {
 		cfg := &Config{DeploymentMode: "managed_enterprise"}
 		cfg.Enterprise.Profile = "standalone"
-		cfg.Enterprise.OpenShell = o
+		cfg.Enterprise.Sandbox.OpenShell = o
 		cfg.Gateway.APIPort = apiPort
 		return cfg
 	}
 	cfg := standalone(EnterpriseOpenShellConfig{}, DefaultEnterpriseOpenShellGatewayPort)
 	if err := resolveEnterpriseConfig(cfg, "linux", "standalone"); err == nil ||
-		!strings.Contains(err.Error(), "gateway_port 17670 collides with gateway.api_port (the default; set enterprise.openshell.gateway_port)") {
+		!strings.Contains(err.Error(), "gateway_port 17670 collides with gateway.api_port (the default; set enterprise.sandbox.openshell.gateway_port)") {
 		t.Fatalf("default port collision: %v", err)
 	}
 	// GAP-0553: the refusal names the setting, so `config validate` shows it
 	// instead of "configuration could not be compiled safely" at "$".
 	var setting *SettingError
 	if err := resolveEnterpriseConfig(standalone(EnterpriseOpenShellConfig{}, DefaultEnterpriseOpenShellGatewayPort), "linux", "standalone"); !errors.As(err, &setting) ||
-		setting.Path != "enterprise.openshell.gateway_port" || !strings.Contains(setting.Detail(), "collides with gateway.api_port") {
-		t.Fatalf("default port collision is not a setting error at enterprise.openshell.gateway_port: %#v", err)
+		setting.Path != "enterprise.sandbox.openshell.gateway_port" || !strings.Contains(setting.Detail(), "collides with gateway.api_port") {
+		t.Fatalf("default port collision is not a setting error at enterprise.sandbox.openshell.gateway_port: %#v", err)
 	}
 	if err := resolveEnterpriseConfig(standalone(EnterpriseOpenShellConfig{Install: "bundled"}, 0), "linux", "standalone"); !errors.As(err, &setting) ||
-		setting.Path != "enterprise.openshell.install" {
-		t.Fatalf("a bad install value is not a setting error at enterprise.openshell.install: %#v", err)
+		setting.Path != "enterprise.sandbox.openshell.install" {
+		t.Fatalf("a bad install value is not a setting error at enterprise.sandbox.openshell.install: %#v", err)
 	}
 	if err := resolveEnterpriseConfig(standalone(EnterpriseOpenShellConfig{GatewayPort: 17680}, DefaultEnterpriseOpenShellGatewayPort), "linux", "standalone"); err != nil {
 		t.Fatalf("a moved gateway port: %v", err)
@@ -745,7 +745,7 @@ func TestEnterpriseOpenShellStandaloneDefaults(t *testing.T) {
 	if err := resolveEnterpriseConfig(cfg, "linux", "standalone"); err != nil {
 		t.Fatal(err)
 	}
-	if o := cfg.Enterprise.OpenShell; o.Install != "setup" || o.Driver != "vm" {
+	if o := cfg.Enterprise.Sandbox.OpenShell; o.Install != "setup" || o.Driver != "vm" {
 		t.Fatalf("install %q driver %q, want lowercase", o.Install, o.Driver)
 	}
 	cfg = standalone(EnterpriseOpenShellConfig{Install: "Setup", Version: ">=0.1.1"}, 0)
@@ -773,7 +773,7 @@ func TestSandboxAdvisories(t *testing.T) {
 	cfg.Guardrail.Profiles["offline-floor"].Sandbox.RequiredFor = []string{"claudecode", "example-plugin"}
 	cfg.Guardrail.ProfileAssignments = append(cfg.Guardrail.ProfileAssignments,
 		ProfileAssignment{Profile: "engineering", Match: ProfileMatch{Agents: []string{"agt-0123456789abcdef"}}})
-	cfg.OpenShell.Admin.RequestAccess = ""
+	cfg.Sandbox.Admin.RequestAccess = ""
 	// GAP-0393: a custom pack without a pin is named; a built-in or a pinned
 	// one is not.
 	cfg.Guardrail.Profiles["contractors"].Sandbox.RequiredPack = "/srv/packs/contractors/pack.yaml"

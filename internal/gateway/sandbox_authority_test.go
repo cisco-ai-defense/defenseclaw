@@ -27,8 +27,8 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxreg"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
@@ -60,7 +60,7 @@ func newSandboxFixture(t testing.TB, enrollment config.EnterpriseEnrollmentConfi
 	t.Helper()
 	f := &sandboxFixture{t: t, facts: map[int]useridentity.DirectoryFacts{}}
 	cfg := &config.Config{DataDir: t.TempDir()}
-	cfg.OpenShell.Enabled = true
+	cfg.Sandbox.Enabled = true
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
 		"contractors":   {Description: "Contractors"},
 		"engineering":   {Description: "Engineering"},
@@ -91,7 +91,7 @@ func newSandboxFixture(t testing.TB, enrollment config.EnterpriseEnrollmentConfi
 		return facts, ok
 	}
 	sandboxAuthorityKey = func(string) ([]byte, error) { return bytes.Repeat([]byte{7}, 32), nil }
-	sandboxHostAvailability = func(*config.Config, managedHookPeer, config.OpenShellAdminConfig) sandboxAvailability {
+	sandboxHostAvailability = func(*config.Config, managedHookPeer, config.SandboxAdminConfig) sandboxAvailability {
 		return sandboxAvailability{Available: true, Driver: sandboxTestDriver, DriverReason: "configured"}
 	}
 	sandboxResolveWait = 300 * time.Millisecond
@@ -602,7 +602,7 @@ func TestSandboxAuthorityConfigChangeSwitchesLiveFields(t *testing.T) {
 	resp := f.live(sbxAlice, 1)
 	_, before := f.current(sbxAlice, resp.Registration.ID)
 	next := *f.cfg
-	next.OpenShell.Admin.EgressBlock = []string{"blocked.example"}
+	next.Sandbox.Admin.EgressBlock = []string{"blocked.example"}
 	genMu.Lock()
 	gen = &Generation{N: 2, Config: &next, Profiles: f.api.guardrailProfileSet()}
 	genMu.Unlock()
@@ -652,7 +652,7 @@ func TestSandboxAuthorityStrictFloorCapsSavedDecisions(t *testing.T) {
 		t.Fatalf("min_profile before the change = %v", cur.MinProfile)
 	}
 	next := *f.cfg
-	next.OpenShell.Admin.MinProfile = config.OpenShellProfileStrict
+	next.Sandbox.Admin.MinProfile = config.OpenShellProfileStrict
 	genMu.Lock()
 	gen = &Generation{N: 2, Config: &next, Profiles: f.api.guardrailProfileSet()}
 	genMu.Unlock()
@@ -671,7 +671,7 @@ func TestSandboxAuthorityDecisions(t *testing.T) {
 	f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
 	f.setGroups(sbxAlice, "dc-sbx-contractors")
 	prev := sandboxDecisionCheck
-	sandboxDecisionCheck = func(_ config.OpenShellAdminConfig, d sandboxrelay.DecisionRequest) error {
+	sandboxDecisionCheck = func(_ config.SandboxAdminConfig, d sandboxrelay.DecisionRequest) error {
 		if d.Scope == sandboxrelay.DecisionScopeAlways {
 			return &sandboxreg.DecisionRefusedError{Rule: "user_approvals", Message: "Your organization allows this only for the session."}
 		}
@@ -861,7 +861,7 @@ func TestSandboxAuthorityRefusals(t *testing.T) {
 func TestSandboxUnavailableReasonFramedOnce(t *testing.T) {
 	f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
 	f.setGroups(sbxAlice, "dc-sbx-contractors")
-	sandboxHostAvailability = func(*config.Config, managedHookPeer, config.OpenShellAdminConfig) sandboxAvailability {
+	sandboxHostAvailability = func(*config.Config, managedHookPeer, config.SandboxAdminConfig) sandboxAvailability {
 		return sandboxUnavailable(sandboxUnavailableNoOpenShell)
 	}
 	rec := f.do(sbxAlice, http.MethodGet, sandboxrelay.PathSettings, nil, nil)

@@ -14,9 +14,11 @@ import (
 	"bytes"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	kernel "github.com/defenseclaw/defenseclaw/policies/kernel"
 )
 
 // Violation is one lint finding. Hook and Selector are -1 when the finding
@@ -66,6 +68,48 @@ var overrideForbiddenDirs = []string{
 
 var overrideForbiddenFiles = []string{"/claude.md", "/agents.md", "/.mcp.json", "/mcp.json"}
 
+// descendantsWaivable are the forbidden fragments a descendants-family
+// Override may name, behind the agent-process exemption that leads its hook,
+// and then only in that state root directly under an enrolled home
+// (descendantsWaived): the provider
+// credentials and agent state roots that the opt-in controls protect from
+// the agent's children. The agent's own reads and writes of them are exempt,
+// which is what rule 4 protects. The hook runtime, the repository and the
+// instruction files stay forbidden everywhere.
+var descendantsWaivable = map[string]bool{
+	"/.aws/": true, "/.config/gcloud/": true, "/.azure/": true, "/.kube/": true, "/.docker/": true,
+	"/.claude/": true, "/.codex/": true, "/.cursor/": true, "/.config/github-copilot/": true,
+}
+
+// isRootExemption reports the selector a descendants-family hook starts
+// with: NoPost for the agent process itself, by its binaries without
+// followChildren or its host pids without followForks, and nothing else.
+func isRootExemption(sel tpSelector) bool {
+	if !isNoPost(sel) || len(sel.MatchArgs) != 0 || len(sel.MatchActions) != 1 || len(sel.MatchBinaries)+len(sel.MatchPIDs) != 1 {
+		return false
+	}
+	for _, b := range sel.MatchBinaries {
+		return b.Operator == "In" && !b.FollowChildren && len(b.Values) > 0
+	}
+	for _, p := range sel.MatchPIDs {
+		return p.Operator == "In" && !p.FollowForks && !p.IsNamespacePID && len(p.Values) > 0
+	}
+	return false
+}
+
+// exemptsAnchorOf reports whether the root exemption names exactly the
+// anchor of the Override selector, so every root the Override follows is
+// exempt itself.
+func exemptsAnchorOf(root, override tpSelector) bool {
+	switch {
+	case len(root.MatchBinaries) == 1 && len(override.MatchBinaries) == 1 && len(override.MatchPIDs) == 0:
+		return slices.Equal(root.MatchBinaries[0].Values, override.MatchBinaries[0].Values)
+	case len(root.MatchPIDs) == 1 && len(override.MatchPIDs) == 1 && len(override.MatchBinaries) == 0:
+		return slices.Equal(root.MatchPIDs[0].Values, override.MatchPIDs[0].Values)
+	}
+	return false
+}
+
 func isOverride(sel tpSelector) bool {
 	for _, action := range sel.MatchActions {
 		if action.Action == "Override" {
@@ -94,9 +138,11 @@ func isNoPost(sel tpSelector) bool {
 //  4. no hook runtime, provider credential, agent state root or repository
 //     path in an Override selector;
 //  5. no exec hook, no kprobe Override, nothing but file_open, path_link,
-//     path_rename, path_symlink and tcp_connect;
+//     path_rename, path_symlink and tcp_connect (and, in a descendants
+//     policy, path_unlink and path_truncate);
 //  6. every path is absolute, clean, inside an enrolled home (or a listed
-//     system path) and free of symlinks;
+//     system path) and free of symlinks (a dentry value of a descendants
+//     policy may end in one: it names the link itself);
 //  7. one entry per LSM hook name (Tetragon 1.7.0 keeps only the last one,
 //     cilium/tetragon#4578), at most 5 selectors per hook, 4 pids per
 //     selector, DNS-1123 names,
@@ -142,6 +188,11 @@ func Lint(data []byte, opts LintOptions) []Violation {
 	if len(tp.Spec.LsmHooks)+len(tp.Spec.Kprobes) == 0 {
 		add(7, -1, -1, "policy has no hook")
 	}
+	family, _ := FamilyOfName(tp.Metadata.Name)
+	descendants := family == FamilyDescendants || family == FamilyDescendantsBurnin
+	if descendants && len(tp.Spec.Kprobes) > 0 {
+		add(5, -1, -1, "a descendants policy has LSM hooks only")
+	}
 
 	// Rule 7: Tetragon 1.7.0 pins every lsmhooks entry's maps under the hook
 	// name, so a second entry for the same hook overwrites the first one's
@@ -162,26 +213,33 @@ func Lint(data []byte, opts LintOptions) []Violation {
 		}
 	}
 	for h, hook := range tp.Spec.LsmHooks {
-		// Rule 5: the LSM hooks are file_open and the two name changes of
-		// a protected file (path_link, path_rename). Exec hooks are never
-		// rendered, with or without Override.
-		if !allowedLSMHooks[hook.Hook] {
+		// Rule 5: the LSM hooks are file_open and the name changes of a
+		// protected file (path_link, path_rename, path_symlink), plus the
+		// delete and truncate of an opt-in hook file in a descendants policy.
+		// Exec hooks are never rendered, with or without Override.
+		if !allowedLSMHooks[hook.Hook] && (!descendants || !descendantsLSMHooks[hook.Hook]) {
 			add(5, h, -1, "LSM hook %q is not allowed", hook.Hook)
 		}
-		lintSelectors(h, hook.Args, hook.Selectors, true, enforcing, opts, add)
+		lintSelectors(h, hook.Args, hook.Selectors, true, enforcing, descendants, opts, add)
 	}
 	for k, probe := range tp.Spec.Kprobes {
 		h := len(tp.Spec.LsmHooks) + k
 		if probe.Call != "tcp_connect" || probe.Syscall {
 			add(5, h, -1, "kprobe %q is not allowed", probe.Call)
 		}
-		lintSelectors(h, probe.Args, probe.Selectors, false, enforcing, opts, add)
+		lintSelectors(h, probe.Args, probe.Selectors, false, enforcing, false, opts, add)
 	}
 	return out
 }
 
-func lintSelectors(h int, args []tpArg, selectors []tpSelector, lsm, enforcing bool, opts LintOptions,
+func lintSelectors(h int, args []tpArg, selectors []tpSelector, lsm, enforcing, descendants bool, opts LintOptions,
 	add func(rule, hook, selector int, format string, args ...any)) {
+	// A descendants hook starts with the agent-process exemption, and each
+	// of its Override selectors follows exactly that anchor.
+	rootExempt := descendants && len(selectors) > 0 && isRootExemption(selectors[0])
+	if descendants && !rootExempt {
+		add(2, h, -1, "a descendants hook must start with the agent-process exemption")
+	}
 	if len(selectors) == 0 {
 		add(7, h, -1, "hook has no selector")
 	}
@@ -194,7 +252,7 @@ func lintSelectors(h int, args []tpArg, selectors []tpSelector, lsm, enforcing b
 		if uidResolves[arg.Resolve] {
 			uidIndex = i
 		}
-		if (arg.Type == "file" || arg.Type == "dentry") && arg.Resolve == "" {
+		if (arg.Type == "file" || arg.Type == "dentry" || arg.Type == "path") && arg.Resolve == "" {
 			pathIndex[i] = true
 		}
 	}
@@ -285,7 +343,8 @@ func lintSelectors(h int, args []tpArg, selectors []tpSelector, lsm, enforcing b
 				uidValues += len(arg.Values)
 			}
 			if pathIndex[at] {
-				lintPaths(h, s, arg, override, opts, add)
+				waived := descendants && rootExempt && override && exemptsAnchorOf(selectors[0], sel)
+				lintPaths(h, s, arg, descendants && args[at].Type == "dentry", override, waived, opts, add)
 			}
 		}
 		if lsm && len(pathIndex) == 0 {
@@ -317,7 +376,14 @@ func lintSelectors(h int, args []tpArg, selectors []tpSelector, lsm, enforcing b
 				add(2, h, s, "Override selector mixes the binaries and pid anchors (they are alternatives)")
 			}
 		}
-		if noPost {
+		if descendants && override && (!rootExempt || !exemptsAnchorOf(selectors[0], sel)) {
+			add(2, h, s, "a descendants Override must follow the anchor its hook's agent-process exemption names")
+		}
+		if noPost && descendants {
+			if s != 0 || !isRootExemption(sel) {
+				add(2, h, s, "a descendants policy has one NoPost, the agent-process exemption first in its hook")
+			}
+		} else if noPost {
 			if len(sel.MatchBinaries) == 0 || len(sel.MatchArgs) == 0 {
 				add(1, h, s, "NoPost exemption needs binaries and a path")
 			}
@@ -332,6 +398,10 @@ func lintSelectors(h int, args []tpArg, selectors []tpSelector, lsm, enforcing b
 
 // allowedLSMHooks are the LSM hooks a DefenseClaw policy may name.
 var allowedLSMHooks = map[string]bool{"file_open": true, "path_link": true, "path_rename": true, "path_symlink": true}
+
+// descendantsLSMHooks are the further LSM hooks a descendants policy may
+// name: removing or truncating a hook file (kernel.agent_hook_config_write).
+var descendantsLSMHooks = map[string]bool{"path_unlink": true, "path_truncate": true}
 
 // uidResolves are the argument resolutions that read a uid: the opener of a
 // file (file_open) and the owner of a linked or renamed inode (path_link,
@@ -350,8 +420,27 @@ func mapOperator(operator string) bool {
 	return operator == "InMap" || operator == "NotInMap"
 }
 
-func lintPaths(h, s int, arg tpMatchArg, override bool, opts LintOptions,
+func lintPaths(h, s int, arg tpMatchArg, dentry, override, waived bool, opts LintOptions,
 	add func(rule, hook, selector int, format string, args ...any)) {
+	if arg.Operator == "Postfix" {
+		// Only a descendants Override names a postfix, and only one of the
+		// opt-in catalog's own.
+		allowed := map[string]bool{}
+		for _, control := range kernel.MustLoad().OptIn {
+			for _, postfix := range control.Postfixes {
+				allowed[postfix] = true
+			}
+		}
+		if !waived {
+			add(6, h, s, "a postfix path needs a descendants Override behind the agent-process exemption")
+		}
+		for _, value := range arg.Values {
+			if !allowed[value] {
+				add(6, h, s, "postfix %q is not one of the opt-in controls' postfixes", value)
+			}
+		}
+		return
+	}
 	if arg.Operator != "Equal" && arg.Operator != "Prefix" {
 		add(6, h, s, "path operator %q is not Equal or Prefix", arg.Operator)
 	}
@@ -381,16 +470,44 @@ func lintPaths(h, s int, arg tpMatchArg, override bool, opts LintOptions,
 			add(6, h, s, "path %q is outside every enrolled home", value)
 		}
 		if opts.FS != nil {
-			if real, err := opts.FS.EvalSymlinks(trimmed); err == nil && real != trimmed {
+			// A dentry is named by its real folder and its own name, so its
+			// last part may be a link (a rename or delete of the link).
+			resolve := trimmed
+			if dentry {
+				resolve = path.Dir(trimmed)
+			}
+			if real, err := opts.FS.EvalSymlinks(resolve); err == nil && real != resolve {
 				add(6, h, s, "path %q resolves to %q; a symlink is left in it", value, real)
 			}
 		}
 		if override {
-			if fragment := forbiddenOverride(value); fragment != "" {
+			if fragment := forbiddenOverride(value); fragment != "" && (!waived || !descendantsWaived(value, opts.Homes)) {
 				add(4, h, s, "Override selector names %q (%s)", value, strings.Trim(fragment, "/"))
 			}
 		}
 	}
+}
+
+// waivableOnly reports whether every forbidden fragment value contains is
+// waivable for a descendants Override (a credential under .claude/ that also
+// names the hook runtime is not).
+func waivableOnly(value string) bool {
+	lower := strings.ToLower(value)
+	withSlash := lower
+	if !strings.HasSuffix(withSlash, "/") {
+		withSlash += "/"
+	}
+	for _, fragment := range overrideForbiddenDirs {
+		if strings.Contains(withSlash, fragment) && !descendantsWaivable[fragment] {
+			return false
+		}
+	}
+	for _, fragment := range overrideForbiddenFiles {
+		if strings.Contains(lower, fragment) {
+			return false
+		}
+	}
+	return true
 }
 
 // forbiddenOverride returns the forbidden fragment value contains, or "".

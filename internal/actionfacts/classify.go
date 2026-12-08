@@ -422,8 +422,13 @@ func classifyCommand(out *parseOutput, command *CommandFact) {
 		if requireCommandDialect(out, command, DialectPowerShell) {
 			classifyStructuredPowerShellGetChildItem(out, command)
 		}
-	case "grep", "rg", "ripgrep", "find", "fd":
+	case "grep", "egrep", "fgrep", "rg", "ripgrep", "find", "fd":
 		addOperation(command, OperationSearch)
+		if contentSearchProgram(program) {
+			// A content search reads the files it searches, as cat does
+			// (rel-1-0-10:GAP-2408); find and fd list names only.
+			addOperation(command, OperationRead)
+		}
 		classifySearchPaths(out, command, program)
 	case "gawk", "awk", "mawk", "nawk":
 		if !classifyPOSIXAwkRead(out, command) {
@@ -649,7 +654,7 @@ func classifyCommand(out *parseOutput, command *CommandFact) {
 		classifySSH(out, command, program)
 	case "scp":
 		classifySCP(out, command)
-	case "tar", "tar.exe":
+	case "tar", "tar.exe", "gtar", "bsdtar":
 		classifyTarArchiveProducer(out, command)
 	case "zip", "zip.exe":
 		classifyZipArchiveProducer(out, command)
@@ -2948,10 +2953,31 @@ func addPathOperands(out *parseOutput, command *CommandFact, access PathAccess, 
 
 func classifySearchPaths(out *parseOutput, command *CommandFact, program string) {
 	switch program {
-	case "grep":
-		classifyPatternSearchPaths(out, command, program)
+	case "grep", "egrep", "fgrep":
+		classifyPatternSearchPaths(out, command, "grep")
 	case "rg", "ripgrep":
 		classifyPatternSearchPaths(out, command, program)
+		// Even a filename listing opens an explicit --ignore-file. Publish
+		// that read as a path fact so the gateway can judge its contents
+		// independently of the listed files.
+		lineArgv := rgArgvWords(*command)
+		line := parseRgCommandLine(lineArgv)
+		for _, option := range line.enabledIgnoreFiles() {
+			if option.word >= len(command.Arguments) {
+				out.markPartial(IssueDynamicWord)
+				continue
+			}
+			argument := command.Arguments[option.word]
+			value := rgIgnoreFilePath(option, lineArgv)
+			if argument.Expands || argument.StaticGlob != "" {
+				value = argument.homeSpelling
+				if value == "" {
+					out.markPartial(IssueDynamicWord)
+					continue
+				}
+			}
+			appendPath(out, command.ID, PathAccessRead, value)
+		}
 		if searchCommandOptionPresent(command.Argv, program, "--pre") {
 			out.markPartial(IssueUnsupportedConstruct)
 		}

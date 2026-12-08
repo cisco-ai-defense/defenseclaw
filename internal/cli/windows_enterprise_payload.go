@@ -27,7 +27,7 @@ import (
 // no installer beside the executable, which is the only case the embedded copy
 // may answer.
 var errWindowsEnterpriseInstallerNotFound = errors.New(
-	"Windows enterprise installer was not found",
+	"the Windows enterprise installer was not found",
 )
 
 // stageWindowsEnterprisePayload writes the embedded lifecycle scripts to disk

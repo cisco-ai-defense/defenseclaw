@@ -26,7 +26,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // rel-1-0-2:GAP-0170 (#1202 part a): a gateway unit that fails to start
@@ -47,7 +47,7 @@ func TestAccountOpenShellStartFailureIsWordedForThePerson(t *testing.T) {
 				return 0
 			}
 			return 5002
-		}, sandboxAccountBusyMessage},
+		}, SandboxPortBusyReason},
 		{"nothing holds the port", func(int) int { return 0 }, "your OpenShell gateway could not be started; "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

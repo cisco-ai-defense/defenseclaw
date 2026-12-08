@@ -20,7 +20,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // Client-side failures of the relay. Each one fails the sandbox's hook

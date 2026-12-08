@@ -29,7 +29,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // fakeSandboxController records calls and answers with canned values.
@@ -160,8 +160,13 @@ func (f *fakeSandboxController) PolicyDecision(_ context.Context, req sandboxapi
 	return answer(f, "policy decision", &sandboxapi.PolicyDecisionResponse{Sandbox: req.Sandbox, Host: req.Host, Kind: req.Kind})
 }
 
+func (f *fakeSandboxController) RenderedPolicy(_ context.Context, name string) (*sandboxapi.RenderedPolicy, error) {
+	return answer(f, "rendered "+name, &sandboxapi.RenderedPolicy{Backend: "openshell", Sandbox: name, Source: sandboxapi.RenderedSourceLive,
+		Files: []sandboxapi.RenderedFile{{Name: "policy.yaml", Format: sandboxapi.FormatOpenShellPolicyYAML, Content: "version: 1\n"}}})
+}
+
 func (f *fakeSandboxController) Explain(_ context.Context, req sandboxapi.ExplainRequest) (*sandboxapi.Explain, error) {
-	return answer(f, "explain", &sandboxapi.Explain{Pack: "open", Profile: "open"}, func() { f.explain = req })
+	return answer(f, "explain", &sandboxapi.Explain{Backend: "openshell", Pack: "open", Profile: "open"}, func() { f.explain = req })
 }
 
 func (f *fakeSandboxController) ActivitySince(since uint64, _ string) []sandboxapi.ActivityEvent {
@@ -188,7 +193,7 @@ func sandboxTestAPI(t *testing.T, ctl SandboxController, enabled bool) (*APIServ
 	store, logger := testStoreAndLogger(t)
 	cfg := &config.Config{}
 	cfg.Gateway.Token = "test-token"
-	cfg.OpenShell.Enabled = enabled
+	cfg.Sandbox.Enabled = enabled
 	api := NewAPIServer("127.0.0.1:0", NewSidecarHealth(), nil, store, logger, cfg)
 	if ctl != nil {
 		api.SetSandboxController(ctl)

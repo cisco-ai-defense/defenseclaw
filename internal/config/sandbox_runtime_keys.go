@@ -29,13 +29,14 @@ import (
 // runtimes a subject's agents use, and how an Agent Substrate actor runs.
 // runtimes applies on computers and in clusters. sandbox_class,
 // idle_suspend_after, unattended_asks, ask_timeout and actor_secrets are
-// Substrate keys: openshell.admin refuses them, and a profile's values
+// Substrate keys: sandbox.admin refuses them, and a profile's values
 // apply to actors only. The host sandbox keys (SandboxHostOnlyKeys) are
 // refused in substrate.admin and ignored for actors.
 
 // Sandbox runtimes (runtimes values).
 const (
 	SandboxRuntimeOpenShell = "openshell"
+	SandboxRuntimeBox       = "box"
 	SandboxRuntimeSubstrate = "substrate"
 )
 
@@ -55,7 +56,7 @@ const (
 var sandboxActorSecretName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$`)
 
 // SandboxSubstrateOnlyKeys are the floor keys only Agent Substrate actors
-// read; openshell.admin refuses them.
+// read; sandbox.admin refuses them.
 var SandboxSubstrateOnlyKeys = []string{"sandbox_class", "idle_suspend_after", "idle_suspend_tasks", "unattended_asks", "ask_timeout", "actor_secrets",
 	"ask_hosts", "url_rules", "git_push"}
 
@@ -77,9 +78,9 @@ func (a *SandboxAdminConfig) validateRuntimeKeys(prefix string) error {
 	}
 	for i, rt := range a.Runtimes {
 		switch rt {
-		case SandboxRuntimeOpenShell, SandboxRuntimeSubstrate:
+		case SandboxRuntimeOpenShell, SandboxRuntimeBox, SandboxRuntimeSubstrate:
 		default:
-			check(fmt.Errorf("%s.runtimes[%d]: %q must be openshell or substrate", prefix, i, rt))
+			check(fmt.Errorf("%s.runtimes[%d]: %q must be openshell, box, or substrate", prefix, i, rt))
 		}
 	}
 	check(validateOpenShellEnum(prefix+".sandbox_class", a.SandboxClass, true, SubstrateSandboxGVisor, SubstrateSandboxMicroVM))
@@ -119,7 +120,7 @@ func validateGoDuration(field, value string, minimum, maximum time.Duration, min
 	return nil
 }
 
-// hostScopeError refuses the Substrate keys in openshell.admin: a computer
+// hostScopeError refuses the Substrate keys in sandbox.admin: a computer
 // runs no actor, so they would silently do nothing there.
 func (a *SandboxAdminConfig) hostScopeError(prefix string) error {
 	var errs []error
@@ -273,16 +274,23 @@ func minGoDuration(a, b string) string {
 }
 
 // AllowsRuntime reports whether the floor lets an agent use runtime rt
-// (openshell or substrate): unset runtimes allows both.
+// (openshell, box, or substrate): unset runtimes allows every registered backend.
 func (a SandboxAdminConfig) AllowsRuntime(rt string) bool {
 	return a.Runtimes == nil || containsFold(a.Runtimes, rt)
 }
 
-// SubstrateOnly reports a floor whose agents may run on Agent Substrate
-// only (runtimes: [substrate]): a required_for host run is pointed to
-// `defenseclaw substrate run`, and an OpenShell sandbox is refused.
+// SubstrateOnly reports a floor that excludes OpenShell but permits Agent
+// Substrate. Its managed-host caller also treats [box, substrate] this way:
+// Box cannot run on a managed host in this release.
 func (a SandboxAdminConfig) SubstrateOnly() bool {
 	return a.Runtimes != nil && !a.AllowsRuntime(SandboxRuntimeOpenShell) && a.AllowsRuntime(SandboxRuntimeSubstrate)
+}
+
+// NoManagedRuntime reports a floor that offers no runtime for an agent on
+// this managed computer. Box is a local preview backend, not a managed host
+// runtime; Agent Substrate is the only other route for a required agent.
+func (a SandboxAdminConfig) NoManagedRuntime() bool {
+	return a.Runtimes != nil && !a.AllowsRuntime(SandboxRuntimeOpenShell) && !a.AllowsRuntime(SandboxRuntimeSubstrate)
 }
 
 // EffectiveSandboxClass is the stronger of the floor's sandbox_class and

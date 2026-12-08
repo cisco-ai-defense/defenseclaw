@@ -204,7 +204,7 @@ func TestGAP1790ClassEffectFoldKeepsGAP1576(t *testing.T) {
 		t.Fatal("Known npmrc write has no plain rule")
 	}
 	class := RuleFinding{RuleID: ruleID, Severity: "MEDIUM",
-		proof: newFindingProof(findingProofEffect, ruleID, true)}
+		proof: newFindingProof(findingProofEffect, ruleID, true), floorRaiseOnly: true}
 	legacy := RuleFinding{RuleID: ruleID, Severity: "MEDIUM"}
 	if !foldsClassEffectIntoLegacy(class, []RuleFinding{legacy}) {
 		t.Fatal("same-rule class effect did not fold into the 1.0.10 finding")

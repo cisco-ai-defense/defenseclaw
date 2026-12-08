@@ -126,7 +126,15 @@ func buildHookModelResponseLogRecord(
 		LogLevel: observability.Present(logLevel), Outcome: outcome,
 		DefenseClawTelemetryInputReported: false, DefenseClawContentInputState: "not_reported",
 		DefenseClawTelemetryOutputReported: reported, DefenseClawContentOutputState: state,
-		DefenseClawTelemetryTokensReported: false, GenAIOperationName: observability.Present("chat"),
+		DefenseClawTelemetryTokensReported: meta.TokensReported, GenAIOperationName: observability.Present("chat"),
+	}
+	if meta.TokensReported {
+		if meta.PromptTokens > 0 {
+			input.GenAIUsageInputTokens = observability.Present(meta.PromptTokens)
+		}
+		if meta.CompletionTokens > 0 {
+			input.GenAIUsageOutputTokens = observability.Present(meta.CompletionTokens)
+		}
 	}
 	applyHookModelResponseLogIdentity(&input, meta)
 	input.DefenseClawSandboxID, input.DefenseClawSandboxName = hookV8Sandbox(audit.EnvelopeFromContext(ctx))

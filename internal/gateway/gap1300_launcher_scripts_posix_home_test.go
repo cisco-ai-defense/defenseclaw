@@ -50,3 +50,39 @@ func TestGAP1300LauncherScriptsReadForEveryPOSIXHome(t *testing.T) {
 		}
 	}
 }
+
+func TestGAP1300StrictInspectOCUnresolvedHomePowerShellLauncher(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+
+	cmd := `Write-Output 1; pwsh -NoProfile -Command "Set-Content -Path $HOME/.defenseclaw/config.yaml -Value x"`
+	cwd := `C:\Users\alice\proj`
+	for _, pack := range []gap0437Pack{
+		{name: "default", pack: "default"},
+		{name: "strict", pack: "strict"},
+		{name: "managed-strict", pack: "strict", managed: true},
+	} {
+		det111SetFlavor(t, true, unresolvedCallerHome)
+		handlers, stores := det111Handlers(t, pack)
+		v := det111Send(handlers["openclaw"], shapeParityCall{
+			name:  "inspect-oc",
+			conn:  "openclaw",
+			route: shapeParityInspectRoute,
+			body: map[string]any{
+				"tool":      "exec",
+				"connector": "openclaw",
+				"args":      map[string]any{"command": cmd, "workdir": cwd},
+			},
+		}, pack.managed)
+		for _, s := range stores {
+			_ = s.Close()
+		}
+		wantPrefix := "alert HIGH tamper.detector_state_write"
+		if pack.pack == "strict" {
+			wantPrefix = "block HIGH tamper.detector_state_write"
+		}
+		if v != wantPrefix {
+			t.Errorf("%s inspect-oc = %q, want %q", pack.name, v, wantPrefix)
+		}
+	}
+}

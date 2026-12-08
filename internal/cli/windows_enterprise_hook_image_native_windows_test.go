@@ -181,9 +181,13 @@ func TestWindowsHookImageNativeRenameRefusedWhileAnImageRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _ = child.Process.Wait()
+	// After the image ends, Windows (and an antivirus scan of the closed
+	// image) can keep a handle on it for a few seconds on a busy hosted
+	// runner; 5 s was not always enough. The product's publish retry and
+	// prune treat that refusal as busy and try again later.
 	var err error
-	for attempt := 0; attempt < 50; attempt++ {
-		if err = fsys.Rename(folder, aside); err == nil {
+	for deadline := time.Now().Add(30 * time.Second); ; {
+		if err = fsys.Rename(folder, aside); err == nil || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)

@@ -38,13 +38,14 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/enforce"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/egress"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/image"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/manager"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/triage"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/image"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/triage"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 	"github.com/defenseclaw/defenseclaw/internal/vault"
 	"gopkg.in/yaml.v3"
 )
@@ -57,7 +58,7 @@ var _ SandboxController = (*manager.Manager)(nil)
 const sandboxListenerHost = "127.0.0.1"
 
 // sandboxRuntime is the OpenShell sandbox subsystem the API owns while
-// openshell.enabled: the hook ingress, the egress proxy and the manager.
+// sandbox.enabled: the hook ingress, the egress proxy and the manager.
 // It restarts with the API, whose restart rules cover the listener ports.
 type sandboxRuntime struct {
 	api        *APIServer
@@ -106,6 +107,13 @@ type sandboxHealthRecorder interface {
 const sandboxListenerRecheck = 15 * time.Second
 
 // setListening records whether this process holds one sandbox listener.
+// The sandbox egress lists an "always" decision appends to (config_version
+// 10 paths; the writer spells them for the file's version).
+const (
+	sandboxEgressUnblockedKey = config.SandboxKey + ".egress.unblocked"
+	sandboxEgressBlockKey     = config.SandboxKey + ".egress.block"
+)
+
 func (rt *sandboxRuntime) setListening(part string, up bool) {
 	rt.listenMu.Lock()
 	defer rt.listenMu.Unlock()
@@ -140,6 +148,10 @@ func (rt *sandboxRuntime) listenersReady() error {
 // A managed daemon deliberately releases both ports while idle; its next
 // create binds them, so that release does not make its gateway unavailable.
 func (rt *sandboxRuntime) statusListenerAddresses(st *sandboxapi.Status) {
+	rt.statusListenerAddressesWithEgress(st, true)
+}
+
+func (rt *sandboxRuntime) statusListenerAddressesWithEgress(st *sandboxapi.Status, requireEgress bool) {
 	if st == nil {
 		return
 	}
@@ -150,12 +162,12 @@ func (rt *sandboxRuntime) statusListenerAddresses(st *sandboxapi.Status) {
 	if !rt.listening["ingress"] {
 		st.IngressAddr = ""
 		missing = append(missing, "ingress")
-		keys = append(keys, "openshell.ingress_port")
+		keys = append(keys, config.SandboxKey+".ingress_port")
 	}
-	if !rt.listening["egress"] {
+	if requireEgress && !rt.listening["egress"] {
 		st.EgressAddr = ""
 		missing = append(missing, "egress")
-		keys = append(keys, "openshell.egress_port")
+		keys = append(keys, config.SandboxOpenShellKey+".egress_port")
 	}
 	managedIdle := st.Managed != nil && st.Live != nil && *st.Live == 0
 	if st.Enabled && st.Available && len(missing) > 0 && !managedIdle {
@@ -173,10 +185,63 @@ type sandboxStatusController struct {
 	runtime *sandboxRuntime
 }
 
+func (c *sandboxStatusController) SandboxIngressRequired(name string) bool {
+	if required, ok := c.SandboxController.(interface{ SandboxIngressRequired(string) bool }); ok {
+		return required.SandboxIngressRequired(name)
+	}
+	return false
+}
+
 func (c *sandboxStatusController) Status(ctx context.Context) (*sandboxapi.Status, error) {
 	st, err := c.SandboxController.Status(ctx)
-	c.runtime.statusListenerAddresses(st)
+	c.statusListenerAddressesFor(st, "")
 	return st, err
+}
+
+// Every backend uses the shared hook ingress. OpenShell also uses the egress
+// proxy; Box's own network route never depends on that listener.
+func (c *sandboxStatusController) statusListenerAddressesFor(st *sandboxapi.Status, selected string) {
+	if selected == "" && st != nil {
+		selected = st.Backend
+	}
+	c.runtime.statusListenerAddressesWithEgress(st, selected != sandboxbackend.Box)
+}
+
+func (c *sandboxStatusController) StatusForBackend(ctx context.Context, name string) (*sandboxapi.Status, error) {
+	if selected, ok := c.SandboxController.(interface {
+		StatusForBackend(context.Context, string) (*sandboxapi.Status, error)
+	}); ok {
+		st, err := selected.StatusForBackend(ctx, name)
+		c.statusListenerAddressesFor(st, name)
+		return st, err
+	}
+	registered := c.RegisteredBackends()
+	if len(registered) != 1 || name != registered[0] {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeBackendUnsupported, "sandbox backend %q is not registered", name)
+	}
+	return c.Status(ctx)
+}
+
+func (c *sandboxStatusController) Ready(ctx context.Context, req sandboxapi.ReadyRequest) (*sandboxapi.Status, error) {
+	var st *sandboxapi.Status
+	var err error
+	if ready, ok := c.SandboxController.(sandboxReadier); ok {
+		st, err = ready.Ready(ctx, req)
+	} else {
+		st, err = c.SandboxController.Status(ctx)
+	}
+	c.statusListenerAddressesFor(st, req.Backend)
+	return st, err
+}
+
+func (c *sandboxStatusController) RegisteredBackends() []string {
+	if r, ok := c.SandboxController.(interface{ RegisteredBackends() []string }); ok {
+		return r.RegisteredBackends()
+	}
+	if named, ok := c.SandboxController.(interface{ Name() string }); ok {
+		return []string{named.Name()}
+	}
+	return []string{sandboxbackend.OpenShell}
 }
 
 // gatewayState reports the OpenShell gateway connection as the "openshell"
@@ -208,7 +273,7 @@ func (s *Sidecar) sandboxTelemetry() *audit.SandboxRecorder {
 // and relays their hooks to this gateway's hook socket.
 func (s *Sidecar) newSandboxRuntime(api *APIServer) (*sandboxRuntime, error) {
 	cfg := s.currentConfig()
-	if cfg == nil || !cfg.OpenShell.Enabled {
+	if cfg == nil || !cfg.Sandbox.Enabled {
 		return nil, nil
 	}
 	if err := openshell.CheckHost(runtime.GOOS, runtime.GOARCH); err != nil {
@@ -246,9 +311,10 @@ func managedGatewaySandboxNote(cfg *config.Config) string {
 type sandboxRuntimeDeps struct {
 	// config is the configuration the manager reads: config.yaml for the
 	// per-user gateway, the managed gateway's settings for the daemon.
-	config           func() *config.Config
-	configForSandbox func(string) *config.Config
-	health           *SidecarHealth
+	config                      func() *config.Config
+	configForSandbox            func(string) *config.Config
+	constraintSourcesForSandbox func(string) map[string]string
+	health                      *SidecarHealth
 	// telemetry records the v8 sandbox records: the per-user gateway's
 	// recorder, or a managed daemon's relay to the managed gateway
 	// (daemonRelayTelemetry). nil drops them.
@@ -312,16 +378,17 @@ func buildSandboxRuntime(api *APIServer, deps sandboxRuntimeDeps, opts RuntimeOp
 	var otherGateways func(context.Context, *manager.Gateway) []*manager.Gateway
 	if opts.Managed {
 		otherGateways = manager.OtherRegisteredGateways(openshell.DiscoverOptions{},
-			openshell.ClientOptions{Workspace: cfg.OpenShell.Gateway.Workspace})
+			openshell.ClientOptions{Workspace: cfg.Sandbox.OpenShell.Gateway.Workspace})
 	}
 	mgr, err := manager.New(manager.Options{
-		DataDir:          dataDir,
-		Owner:            owner,
-		Config:           deps.config,
-		ConfigForSandbox: deps.configForSandbox,
+		DataDir:                     dataDir,
+		Owner:                       owner,
+		Config:                      deps.config,
+		ConfigForSandbox:            deps.configForSandbox,
+		ConstraintSourcesForSandbox: deps.constraintSourcesForSandbox,
 		Connect: manager.DiscoverConnector(
-			openshell.DiscoverOptions{Gateway: cfg.OpenShell.Gateway.Name},
-			openshell.ClientOptions{Workspace: cfg.OpenShell.Gateway.Workspace},
+			openshell.DiscoverOptions{Gateway: cfg.Sandbox.OpenShell.Gateway.Name},
+			openshell.ClientOptions{Workspace: cfg.Sandbox.OpenShell.Gateway.Workspace},
 		),
 		Bindings: store,
 		// A managed Linux daemon builds where its gateway looks (#1195).
@@ -330,9 +397,9 @@ func buildSandboxRuntime(api *APIServer, deps sandboxRuntimeDeps, opts RuntimeOp
 		}},
 		Profiles: manager.CLIProfileImporter{BinaryFunc: func() string {
 			if c := deps.config(); c != nil {
-				return c.OpenShell.EffectiveBinary()
+				return c.Sandbox.OpenShell.EffectiveBinary()
 			}
-			return cfg.OpenShell.EffectiveBinary()
+			return cfg.Sandbox.OpenShell.EffectiveBinary()
 		}},
 		MCP:                deps.mcp,
 		Telemetry:          telemetry,
@@ -376,6 +443,10 @@ func buildSandboxRuntime(api *APIServer, deps sandboxRuntimeDeps, opts RuntimeOp
 				ModelError: d.ModelError, ModelStatus: d.ModelStatus, CallRef: d.CallRef, AlertsLow: d.AlertsLow,
 			})
 		},
+		OnModelAPIError: func(d SandboxHookDecision) {
+			mgr.ObserveModelAPIError(manager.HookDecision{BindingID: d.BindingID, SandboxName: d.SandboxName, Connector: d.Connector,
+				Event: d.Event, ModelStatus: d.ModelStatus})
+		},
 		OnHookFailure: func(f SandboxHookFailure) {
 			mgr.ObserveHookFailure(manager.HookFailure{BindingID: f.BindingID, SandboxName: f.SandboxName, Status: f.Status})
 		},
@@ -386,7 +457,7 @@ func buildSandboxRuntime(api *APIServer, deps sandboxRuntimeDeps, opts RuntimeOp
 			return sandboxEgressRefusalsOf(mgr.EgressRefusals(b.ID, b.SandboxName))
 		},
 	}
-	if cfg.OpenShell.Vault.AutoCaptureEnabled() {
+	if cfg.Sandbox.Vault.AutoCaptureEnabled() {
 		// The data directory is the account's own: ~/.defenseclaw, or the
 		// managed sandbox daemon's state directory.
 		ingress.Vault = vault.Open(vault.DirIn(dataDir))
@@ -724,20 +795,20 @@ func (rt *sandboxRuntime) serveEgressOn(ctx context.Context, ln net.Listener, ke
 }
 
 // sandboxConfigPersister keeps "always" sandbox decisions in config.yaml
-// (openshell.egress.unblocked / block) through the same write transaction
+// (sandbox.egress.unblocked / block) through the same write transaction
 // the guardrail config API uses, so the ConfigManager reloads them. Always
-// approvals and unblocks never go to openshell.egress.allow: an allow entry
+// approvals and unblocks never go to sandbox.egress.allow: an allow entry
 // lets its name resolve to private addresses, an unblock does not.
 type sandboxConfigPersister struct {
 	api *APIServer
 }
 
 func (p sandboxConfigPersister) AllowAlways(ctx context.Context, host string) error {
-	return p.api.appendSandboxConfigList(ctx, "openshell.egress.unblocked", host)
+	return p.api.appendSandboxConfigList(ctx, sandboxEgressUnblockedKey, host)
 }
 
 func (p sandboxConfigPersister) BlockAlways(ctx context.Context, host string) error {
-	return p.api.appendSandboxConfigList(ctx, "openshell.egress.block", host)
+	return p.api.appendSandboxConfigList(ctx, sandboxEgressBlockKey, host)
 }
 
 // syncSandboxConfig reloads config.yaml through the central reload
@@ -760,7 +831,7 @@ func (a *APIServer) appendSandboxConfigList(ctx context.Context, key, host strin
 	if current == nil {
 		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "configuration not available")
 	}
-	if key != "openshell.egress.unblocked" && key != "openshell.egress.block" {
+	if key != sandboxEgressUnblockedKey && key != sandboxEgressBlockKey {
 		return fmt.Errorf("sandbox decisions cannot be saved to %s", key)
 	}
 	// The list comes from the file the write replaces, not from the applied
@@ -771,20 +842,27 @@ func (a *APIServer) appendSandboxConfigList(ctx context.Context, key, host strin
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
+	type egressLists struct {
+		Egress struct {
+			Unblocked []string `yaml:"unblocked"`
+			Block     []string `yaml:"block"`
+		} `yaml:"egress"`
+	}
 	var doc struct {
-		OpenShell struct {
-			Egress struct {
-				Unblocked []string `yaml:"unblocked"`
-				Block     []string `yaml:"block"`
-			} `yaml:"egress"`
-		} `yaml:"openshell"`
+		ConfigVersion int         `yaml:"config_version"`
+		OpenShell     egressLists `yaml:"openshell"`
+		Sandbox       egressLists `yaml:"sandbox"`
 	}
 	if err := yaml.Unmarshal(original, &doc); err != nil {
 		return fmt.Errorf("parse %s: %w", path, err)
 	}
-	list := doc.OpenShell.Egress.Unblocked
-	if key == "openshell.egress.block" {
-		list = doc.OpenShell.Egress.Block
+	lists := doc.Sandbox
+	if doc.ConfigVersion < config.ConfigVersionV10 {
+		lists = doc.OpenShell
+	}
+	list := lists.Egress.Unblocked
+	if key == sandboxEgressBlockKey {
+		list = lists.Egress.Block
 	}
 	for _, have := range list {
 		if strings.EqualFold(strings.TrimSpace(have), host) {

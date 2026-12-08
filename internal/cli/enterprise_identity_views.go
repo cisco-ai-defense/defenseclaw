@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/url"
 	"runtime"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -211,14 +212,16 @@ Administrator prompt (or as LocalSystem from an MDM script) on Windows.`,
 			}
 			query := url.Values{}
 			for i, flag := range view.flags {
-				if values[i] != "" {
-					query.Set(flag[1], values[i])
+				// A blank value is no value: --user " " is not an account.
+				if value := strings.TrimSpace(values[i]); value != "" {
+					query.Set(flag[1], value)
 				}
 			}
 			if view.use == "profile-explain" && query.Get("user") == "" {
 				return invalidLifecycleArguments(fmt.Errorf("--user is required to explain a guardrail profile; --agent only narrows it to one agent of that account (`agent-identities` lists the account of each agent)"))
 			}
 			if view.use == "profile-explain" {
+				query.Set("fresh_groups", "1")
 				// The account as root resolves it, so explain needs no root-only
 				// lookup in the gateway service (GAP-0500).
 				if facts := enterpriseExplainCallerFacts(query.Get("user")); facts != "" {
@@ -247,11 +250,12 @@ Administrator prompt (or as LocalSystem from an MDM script) on Windows.`,
 				return managedAdminViewRefusal(cmd, err, asJSON)
 			}
 			runtimeCommand = cmd
-			if view.use == "agent-identities" && query.Get("user") != "" {
+			if (view.use == "agent-identities" || view.use == "ide-plugins") && query.Get("user") != "" {
 				// The rows carry the bare account name and the gateway matches it
 				// as ide-plugins does, so the listing decides; only an empty one
 				// asks whether the account exists, and a name that resolves to
-				// no account is refused with its reason (GAP-1081).
+				// no account is refused with its reason (GAP-1081). ide-plugins
+				// printed an empty listing for such a name (GAP-2421).
 				var answer json.RawMessage
 				if _, err := enterpriseIdentityViewGet(path, &answer); err != nil {
 					return enterpriseIdentityViewError(err)

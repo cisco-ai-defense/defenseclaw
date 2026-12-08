@@ -644,6 +644,62 @@ keeps binary, benign-only, coverage-only, and conformance results in separate
 arrays so downstream consumers cannot accidentally aggregate incompatible
 truth contracts.
 
+## 1.0.12 Detection Engine v2 benchmark results
+
+DefenseClaw `1.0.12` introduces Detection Engine v2: typed POSIX/Bash and
+PowerShell AST parsers (`internal/shellparse`, `internal/psparse`), one
+canonical AST wrapper unwrapper replacing four legacy regex twins, a sound
+`UncertainEffect` abstract lattice (`ACTION-UNCERTAIN-EFFECT` /
+`ACTION-PARSE-FAILURE`) with `internal/actionfacts` as the single source of
+truth for path walking, and per-call `CallScope` caching that retires the
+separate hand-rolled Git Bash lexer.
+
+### Provenance
+
+- **Base commit (pre-v2):** `61f6607214`
+- **Head commit (Detection Engine v2 Round-4):** `2779d912f1fac4834b6ca4581132796e8460e12a`
+- **Diff footprint (`61f6607214..2779d912f1`):** 79 files changed, +10,898 / −5,166 lines
+- **Hardware / toolchain:** Intel Xeon Platinum 8488C (`linux/amd64`), Go `1.26.4`
+
+### Hook evaluation microbenchmarks (median of 5 runs, `-benchmem -count=5`)
+
+| Benchmark (`internal/gateway`) | Base (`61f6607214`) | v2 (`2779d912f1`) | Speedup | Memory (`B/op`) | Allocs (`allocs/op`) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `BenchmarkPhase3HookEvaluation/all_20_commands` | `81.63 ms/op` | `51.95 ms/op` | **1.57×** (`-36.4%`) | `58.34 → 24.00 MB` (**-58.9%**) | `400,355 → 212,229` (**-47.0%**) |
+| `BenchmarkPhase3HookEvaluation/posix_benign_10` | `35.67 ms/op` | `23.86 ms/op` | **1.50×** (`-33.1%`) | `25.42 → 10.72 MB` (**-57.8%**) | `167,107 → 92,083` (**-44.9%**) |
+| `BenchmarkPhase3HookEvaluation/pwsh_and_cmd_4` | `19.24 ms/op` | `11.43 ms/op` | **1.68×** (`-40.6%`) | `12.12 → 4.53 MB` (**-62.6%**) | `87,345 → 44,277` (**-49.3%**) |
+| `BenchmarkPhase3HookEvaluation/attacks_8` | `36.13 ms/op` | `22.24 ms/op` | **1.62×** (`-38.4%`) | `26.80 → 10.99 MB` (**-59.0%**) | `188,831 → 97,919` (**-48.1%**) |
+
+`BenchmarkEvaluateUncertainEffects` (`internal/actionfacts`) runs in a median
+of `58.85 µs/op` (mean `61.76 µs/op`, range `57.50–67.80 µs/op`, `109,486 B/op`,
+`271 allocs/op`) — `1.18%` of the 5 ms local hook evaluation budget.
+
+### Deterministic scale parity (`2,170,527` total / `2,155,761` scored evaluations)
+
+| Suite | Scale | Security coverage (`61f6607214` → `2779d912f1`) | Benign & parity verdict |
+| --- | --- | --- | --- |
+| `DET111` | `1,660,860` cells (`92,270` rows × 5 tiers × 4 routes) | `attack_lower = 0`; `attack_raise = +22,475` | `benign_lower = 0`; `benign_raise = 7,303` (`0.890%`); `benign_newblock = 0` on `default`, `permissive`, `managed` (`942` on `strict` / `managed-strict`); `errors = 0` |
+| `S7` (`s7-holdout-v1`, labels `v3.3`) | `485,133` total / `470,367` scored cells (`14` corpora × 3 packs; `138,111` holdout cells) | `0` recall regressions across all 42 cells; `llm-labelled-augur-n1` alert recall `+0.26 pp` | `0` `default` / `permissive` block-FPR regressions across all 14 corpora; `agent-transcripts-sample` block FPR `0.00172 → 0.00170`; `0` errors |
+| `COVER112` | `19,298` cells (`340` cases × 41 routes × 5 tiers) | `miss = 0`, `below_control = 0`, `losses = 0` | `raises = 0`, `errors = 0` (`100%` parity) |
+| `OLD112` | `2,375` cells (`1,105` attack, `815` benign, `455` control) | `attack_lower = 0`; `attack_raise = +10` (`+2` new blocks) | `benign_newblock = 0`; `13` advisory `ACTION-PARSE-FAILURE` alerts; `455/455` controls unchanged |
+| `dcbench` | `18` suites, `260` cases, `776` predictions | `776 / 776` bit-exact parity (`0` diffs) | `0` errors; `0.000` benign block rate across all 18 suites |
+| `TestSecuritySuiteToolCall` | `695` cases × 3 profiles (`2,085` subtests) | `F1 = 1.000` on `permissive`, `default`, `strict` | `FPR = 0.000` across all 3 profiles (`346/346` benign allowed) |
+
+### Reproduce 1.0.12 Detection Engine v2 benchmarks
+
+```bash
+# Hook hot-path and UncertainEffect microbenchmarks
+go test -run '^$' -bench '^BenchmarkPhase3HookEvaluation$' -benchmem -count=5 ./internal/gateway
+go test -run '^$' -bench '^BenchmarkEvaluateUncertainEffects$' -benchmem -count=5 ./internal/actionfacts
+
+# Curated tool-call security suite (695 cases x 3 profiles)
+go test -count=1 -v ./internal/gateway -run '^TestSecuritySuiteToolCall$'
+
+# S7 14-corpus gate and DET111 1.66M-cell mutation matrix (see benchmarks/s7/README.md)
+python3 benchmarks/s7/gate/s7gate.py --help
+bash benchmarks/s7/det111/det111-run-v5.sh --help
+```
+
 ## Conclusion
 
 The strongest result is not a single F1 number. It is the separation of

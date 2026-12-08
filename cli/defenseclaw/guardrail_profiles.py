@@ -24,8 +24,17 @@ profile some release shipped (``STOCK_PROFILE_DIGESTS``) was not edited, so
 the upgrade replaces it with this release's copy and keeps the old one in a
 backup. An edited profile is kept and reported.
 
+A profile with one edited file is not all-or-nothing (GAP-2342): the unit is the
+file. A file whose sha256 is a shipped copy of that file
+(``guardrail_stock_files.STOCK_FILE_DIGESTS``) is replaced, the files the user
+edited are kept and named, and a missing file or a missing profile folder is put
+back (GAP-2343: ``init`` is not the only thing that seeds). Only files of the
+bundled profiles are ever written, so an older installer's validators, which
+refuse a pack file they do not know, still accept the folder.
+
 Run ``python -m defenseclaw.guardrail_profiles`` to print the digests of the
-bundled profiles; a release that changes a profile adds its digest here.
+bundled profiles, ``--files`` for the per-file digests; a release that changes a
+profile adds its digests here and to ``guardrail_stock_files``.
 
 A downgrade has the same problem the other way round (GAP-1077): the older
 release only knows the digests it shipped, so it reads an unedited profile of
@@ -42,6 +51,9 @@ import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from defenseclaw import long_paths
+from defenseclaw.guardrail_stock_files import STOCK_FILE_DIGESTS
 
 # Digests of every default/strict/permissive profile that a release or a
 # 1.0 stack build shipped (profile_digest of policies/guardrail/<name> at
@@ -169,6 +181,12 @@ STOCK_PROFILE_DIGESTS: dict[str, frozenset[str]] = {
             # 1.0.11 (r111/fix-2331, rel-1-0-10:GAP-2331): no tiers.yaml and no SEC-SECRET-ASSIGN keys block (both
             # built in), so the 1.0.10 installer accepts the seeded profile.
             "924cac9c858ded216a3ab674ca6f59dba96b06174c765db5e8f21faa503174ac",
+            # 1.0.12: the Windows technique-class and named-tool rules.
+            "c8658681b2d214235249f2448ff742ebff40b590a7ef513d33a22e7c7671ab0b",
+            # 1.0.12: the same rules with corrected public comments.
+            "e950ca569fd4894af44b876104740b2fd3d0cfa77f8162534d11681a4e830d07",
+            # 1.0.12: the packs with plain comments (no internal references).
+            "c3909a203d1f07597a5e5cfefa3a7bc3e19f67f7e89028d62c9133f4a573ebf0",
         }
     ),
     "permissive": frozenset(
@@ -286,6 +304,12 @@ STOCK_PROFILE_DIGESTS: dict[str, frozenset[str]] = {
             # 1.0.11 (r111/fix-2331, rel-1-0-10:GAP-2331): no tiers.yaml and no SEC-SECRET-ASSIGN keys block (both
             # built in), so the 1.0.10 installer accepts the seeded profile.
             "f2dfcf5863dd7bf35d4c87a048723b19d432840c75391d40e8dbd9f217b8406f",
+            # 1.0.12: the Windows technique-class and named-tool rules.
+            "d76d24935f52887f26152351588ed492724f035472d1a2a40f17067136d83f67",
+            # 1.0.12: the same rules with corrected public comments.
+            "55cc7261944ec115bc78773222313023bfad45830804153261e155b40b55a250",
+            # 1.0.12: the packs with plain comments (no internal references).
+            "1e5151dbc3d14f208e7f1810072d5d6b2f218d7de8ee4eb658a0b9aa932d086f",
         }
     ),
     "strict": frozenset(
@@ -402,6 +426,12 @@ STOCK_PROFILE_DIGESTS: dict[str, frozenset[str]] = {
             # 1.0.11 (r111/fix-2331, rel-1-0-10:GAP-2331): no tiers.yaml and no SEC-SECRET-ASSIGN keys block (both
             # built in), so the 1.0.10 installer accepts the seeded profile.
             "b999bd046c38cf122e6d1dd2f789713c4ab850d413aedd5ccdab7694c4561bfc",
+            # 1.0.12: the Windows technique-class and named-tool rules.
+            "ac4ea4c3ca630db95b43c4bfbb2cc5993e693b7156de903473da81f4f76c55d8",
+            # 1.0.12: the same rules with corrected public comments.
+            "98255794768660e9750276cfba68bf7a66990a056924e0cb5d42abccdf32f35b",
+            # 1.0.12: the packs with plain comments (no internal references).
+            "e11ead08a9d697b69fc98cb8e1e6e594c9aed8adf952cb22734e90a2bd232f07",
         }
     ),
 }
@@ -410,7 +440,14 @@ STOCK_PROFILE_DIGESTS: dict[str, frozenset[str]] = {
 @dataclass
 class ProfileRefreshResult:
     refreshed: list[str] = field(default_factory=list)
+    # Profiles with at least one file the user edited that differs from the bundled one, and which files (GAP-2342).
     kept_modified: list[str] = field(default_factory=list)
+    kept_files: dict[str, list[str]] = field(default_factory=dict)
+    # Profiles whose folder was missing and was put back from the bundle (GAP-2343).
+    seeded: list[str] = field(default_factory=list)
+    # Profiles kept exactly as they are because bringing their unedited files to the bundle would have made the
+    # loader refuse the folder (a rule id or category twice), with the reason.
+    kept_whole: dict[str, str] = field(default_factory=dict)
     backup_dir: str = ""
     errors: list[str] = field(default_factory=list)
     # The digest each refreshed profile had right after the swap, so an undo
@@ -445,37 +482,39 @@ def profile_digest(root: str | Path) -> str:
     return profile_digest_from_files({p.relative_to(root).as_posix(): p.read_bytes() for p in _profile_files(root)})
 
 
-def unedited_profiles(policy_dir: str) -> list[str]:
-    """The seeded profiles in ``policy_dir`` whose files are exactly those some release shipped."""
+def seeded_profiles(policy_dir: str) -> list[str]:
+    """The profile folders in ``<policy_dir>/guardrail`` (the ones a downgrade may bring to the target release)."""
 
     dest_root = Path(policy_dir) / "guardrail" if policy_dir else None
     if dest_root is None or not dest_root.is_dir():
         return []
-    names = []
-    for dst in sorted(dest_root.iterdir()):
-        if dst.is_symlink() or not dst.is_dir() or dst.name.startswith("."):
-            continue
-        try:
-            if profile_digest(dst) in STOCK_PROFILE_DIGESTS.get(dst.name, frozenset()):
-                names.append(dst.name)
-        except OSError:
-            continue
-    return names
+    return [
+        p.name for p in sorted(dest_root.iterdir()) if p.is_dir() and not p.is_symlink() and not p.name.startswith(".")
+    ]
 
 
 def restore_unedited_profiles(
-    policy_dir: str, backups_root: str, target_profiles: str | Path, result: ProfileRefreshResult | None = None
+    policy_dir: str,
+    backups_root: str,
+    target_profiles: str | Path,
+    result: ProfileRefreshResult | None = None,
+    *,
+    seed_missing: bool = True,
+    frozen: frozenset[str] | set[str] = frozenset(),
 ) -> ProfileRefreshResult:
-    """Put a release's own profiles in place of the unedited seeded ones (GAP-1077).
+    """Put a release's own profile files in place of the unedited seeded ones (GAP-1077).
 
     A downgrade runs the older release's migrate, which keeps every profile
     whose digest it does not know, and it does not know the digests of this
     release. ``target_profiles`` is the older release's ``policies/guardrail``;
-    a profile the user edited is left as it is. A caller that passes ``result``
-    keeps what was swapped so far even when this is interrupted, to undo it.
+    a file the user edited is left as it is, a missing profile folder is put
+    back. A caller that passes ``result`` keeps what was swapped so far even
+    when this is interrupted, to undo it.
     """
 
-    return refresh_stock_profiles(policy_dir, backups_root, bundled=Path(target_profiles), result=result)
+    return refresh_stock_profiles(
+        policy_dir, backups_root, bundled=Path(target_profiles), result=result, seed_missing=seed_missing, frozen=frozen
+    )
 
 
 def undo_profile_refresh(policy_dir: str, result: ProfileRefreshResult) -> tuple[list[str], list[str]]:
@@ -519,9 +558,23 @@ def undo_profile_refresh(policy_dir: str, result: ProfileRefreshResult) -> tuple
 
 
 def refresh_stock_profiles(
-    policy_dir: str, backups_root: str, bundled: Path | None = None, result: ProfileRefreshResult | None = None
+    policy_dir: str,
+    backups_root: str,
+    bundled: Path | None = None,
+    result: ProfileRefreshResult | None = None,
+    *,
+    seed_missing: bool = False,
+    frozen: frozenset[str] | set[str] = frozenset(),
 ) -> ProfileRefreshResult:
-    """Replace unedited seeded profiles that differ from ``bundled`` (this release's by default)."""
+    """Bring the seeded profiles in ``policy_dir`` to ``bundled`` (this release's by default), file by file.
+
+    A profile whose files are all shipped copies is replaced whole, as before. In any other profile
+    (GAP-2342) a file that is a shipped copy of itself is replaced, a file the bundle has and the folder lacks
+    is added, a shipped file the bundle no longer has is removed, and every other file stays: it is the
+    user's, and is named in ``kept_files``. ``seed_missing`` puts back a bundled profile whose folder is gone
+    when ``policy_dir/guardrail`` is there (GAP-2343). ``frozen`` names profiles another migration made a
+    rollback copy of: they are replaced only when whole-folder stock, as before.
+    """
 
     from defenseclaw.paths import bundled_guardrail_profiles_dir
 
@@ -536,20 +589,51 @@ def refresh_stock_profiles(
         if not profile.is_dir() or profile.name.startswith("."):
             continue
         dst = dest_root / profile.name
-        if not dst.is_dir() or dst.is_symlink():
+        if dst.is_symlink() or (dst.exists() and not dst.is_dir()):
             continue
         try:
+            if not dst.exists():
+                if seed_missing and dest_root.is_dir():
+                    # Staged beside it: an interrupted copy never leaves a half pack that later merges read as an edit.
+                    seeding = dest_root / f".{profile.name}.seed"
+                    shutil.rmtree(seeding, ignore_errors=True)
+                    long_paths.copytree(profile, seeding)
+                    os.replace(seeding, dst)
+                    result.seeded.append(profile.name)
+                continue
             current = profile_digest(dst)
             if current == profile_digest(profile):
                 continue
-            if current not in STOCK_PROFILE_DIGESTS.get(profile.name, frozenset()):
+            whole_stock = current in STOCK_PROFILE_DIGESTS.get(profile.name, frozenset())
+            if not whole_stock and profile.name in frozen:
                 result.kept_modified.append(profile.name)
                 continue
+            staged = dst.with_name(f".{dst.name}.refresh")
+            shutil.rmtree(staged, ignore_errors=True)
+            if whole_stock:
+                shutil.copytree(profile, staged)
+            else:
+                kept = _merge_into_stage(profile, dst, staged)
+                if kept:
+                    result.kept_modified.append(profile.name)
+                    result.kept_files[profile.name] = kept
+                if problem := _staged_conflicts(staged):
+                    # The loader refuses a pack with a rule id or a category twice: a rules file of the user's own
+                    # beside a refreshed shipped one. The folder stays as it was; the pack still loads.
+                    shutil.rmtree(staged, ignore_errors=True)
+                    result.kept_whole[profile.name] = problem
+                    if profile.name not in result.kept_modified:
+                        result.kept_modified.append(profile.name)
+                    result.kept_files.pop(profile.name, None)
+                    continue
+                if profile_digest(staged) == current:
+                    shutil.rmtree(staged, ignore_errors=True)
+                    continue
             if not result.backup_dir:
                 stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
                 result.backup_dir = os.path.join(backups_root, f"guardrail-profiles-{stamp}")
                 os.makedirs(result.backup_dir, exist_ok=True)
-            _swap_in(profile, dst, Path(result.backup_dir) / profile.name)
+            _swap_in(staged, dst, Path(result.backup_dir) / profile.name)
             result.refreshed.append(profile.name)
             result.refreshed_digests[profile.name] = profile_digest(dst)
         except OSError as exc:
@@ -557,13 +641,89 @@ def refresh_stock_profiles(
     return result
 
 
-def _swap_in(source: Path, dst: Path, backup: Path) -> None:
-    """Move dst to backup and put a copy of source in its place."""
+def _merge_into_stage(bundled: Path, current: Path, staged: Path) -> list[str]:
+    """Copy ``current`` to ``staged`` with its shipped files brought to ``bundled``; return the edited files kept.
 
-    staged = dst.with_name(f".{dst.name}.refresh")
-    shutil.rmtree(staged, ignore_errors=True)
+    The edited files returned differ from the bundled copy: an edit equal to it needs nothing.
+    """
+
+    stock = STOCK_FILE_DIGESTS.get(bundled.name, {})
+    shutil.copytree(current, staged)
+    kept: list[str] = []
+    wanted = {path.relative_to(bundled).as_posix(): path for path in _profile_files(bundled)}
+    for rel, source in wanted.items():
+        target = staged / rel
+        if target.is_dir():
+            kept.append(rel)
+            continue
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+            continue
+        have = hashlib.sha256(target.read_bytes()).hexdigest()
+        if have == hashlib.sha256(source.read_bytes()).hexdigest():
+            continue
+        if have in stock.get(rel, frozenset()):
+            shutil.copyfile(source, target)
+        else:
+            kept.append(rel)
+    for path in _profile_files(staged):
+        rel = path.relative_to(staged).as_posix()
+        if rel in wanted or path.is_symlink():
+            continue
+        if hashlib.sha256(path.read_bytes()).hexdigest() in stock.get(rel, frozenset()):
+            path.unlink()
+    for folder in sorted((p for p in staged.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+        try:
+            folder.rmdir()  # only an emptied folder goes
+        except OSError:
+            pass
+    return sorted(kept)
+
+
+def _staged_conflicts(staged: Path) -> str:
+    """Why the loader would refuse the rule files of ``staged``: a category or a rule id in two files, else "".
+
+    These are the two checks that need every file of the pack (``validateRuleFiles``), the ones a merge of
+    shipped files with a user's own can break; a file that cannot be read keeps the folder as it is too.
+    """
+
+    import yaml
+
+    rules = staged / "rules"
+    if not rules.is_dir():
+        return ""
+    categories: dict[str, str] = {}
+    ids: dict[str, str] = {}
+    for path in sorted(p for p in rules.rglob("*") if p.is_file() and p.suffix.lower() in (".yaml", ".yml")):
+        rel = path.relative_to(staged).as_posix()
+        if rel == "rules/local-patterns.yaml":
+            continue
+        try:
+            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+            return f"{rel} cannot be read"
+        if not isinstance(doc, dict):
+            continue
+        category = str(doc.get("category") or "").strip()
+        if category:
+            if category in categories:
+                return f"{rel} and {categories[category]} both have the category {category}"
+            categories[category] = rel
+        for rule in doc.get("rules") or []:
+            rule_id = str(rule.get("id") or "").strip() if isinstance(rule, dict) else ""
+            if not rule_id:
+                continue
+            if rule_id in ids:
+                return f"the rule {rule_id} is in {rel} and in {ids[rule_id]}"
+            ids[rule_id] = rel
+    return ""
+
+
+def _swap_in(staged: Path, dst: Path, backup: Path) -> None:
+    """Move dst to backup and the staged copy to dst; the staged copy is gone afterwards."""
+
     try:
-        shutil.copytree(source, staged)
         shutil.move(str(dst), str(backup))
         try:
             os.replace(staged, dst)
@@ -574,14 +734,45 @@ def _swap_in(source: Path, dst: Path, backup: Path) -> None:
         shutil.rmtree(staged, ignore_errors=True)
 
 
+def pack_differs_from_bundle(policy_dir: str, name: str) -> list[str]:
+    """The files of the seeded profile ``name`` that are not the bundled ones, as ``+``/``-``/``~`` lines.
+
+    Computed from the files each time, nothing is recorded (an older installer must not meet a marker in the
+    folder): ``~ path`` differs, ``- path`` the folder lacks it, ``+ path`` the bundle does not have it.
+    """
+
+    from defenseclaw.paths import bundled_guardrail_profiles_dir
+
+    bundled_root = bundled_guardrail_profiles_dir()
+    dst = Path(policy_dir) / "guardrail" / name if policy_dir else None
+    if bundled_root is None or dst is None or not (Path(bundled_root) / name).is_dir() or not dst.is_dir():
+        return []
+    bundled = Path(bundled_root) / name
+    want = {p.relative_to(bundled).as_posix(): p for p in _profile_files(bundled)}
+    have = {p.relative_to(dst).as_posix(): p for p in _profile_files(dst)}
+    out = [f"- {rel}" for rel in sorted(want) if rel not in have]
+    out += [f"+ {rel}" for rel in sorted(have) if rel not in want]
+    for rel in sorted(want):
+        if rel in have and have[rel].read_bytes() != want[rel].read_bytes():
+            out.append(f"~ {rel}")
+    return out
+
+
 def _main() -> None:
     from defenseclaw.paths import bundled_guardrail_profiles_dir
 
     bundled = bundled_guardrail_profiles_dir()
     if bundled is None:
         raise SystemExit("no bundled guardrail profiles")
+    import sys
+
+    files = "--files" in sys.argv[1:]
     for profile in sorted(p for p in bundled.iterdir() if p.is_dir()):
-        print(profile.name, profile_digest(profile))
+        if not files:
+            print(profile.name, profile_digest(profile))
+            continue
+        for path in _profile_files(profile):
+            print(profile.name, path.relative_to(profile).as_posix(), hashlib.sha256(path.read_bytes()).hexdigest())
 
 
 if __name__ == "__main__":

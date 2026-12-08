@@ -28,7 +28,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // rel-1-0-2:GAP-0419 (#1202): after the account's OpenShell gateway was

@@ -236,6 +236,36 @@ func (s *FileStore) Revoke(id string) error {
 	})
 }
 
+// RevokeMatching atomically removes the binding for an exact sandbox owner.
+// An empty bindingID accepts the store-generated ID but still requires the
+// exact sandbox ID and name. It reads the current table under the writer lock,
+// so a caller with an old List snapshot cannot leave an unseen credential
+// live while deleting its own durable ownership index.
+func (s *FileStore) RevokeMatching(sandboxID, sandboxName, bindingID string) (bool, error) {
+	if !sandboxIDPattern.MatchString(sandboxID) || !sandboxNamePattern.MatchString(sandboxName) ||
+		bindingID != "" && !bindingIDPattern.MatchString(bindingID) {
+		return false, ErrInvalidSpec
+	}
+	var removed bool
+	err := s.mutate(func(state *storeFile) error {
+		for i, binding := range state.Bindings {
+			if binding.SandboxID == sandboxID {
+				if binding.SandboxName != sandboxName || bindingID != "" && binding.ID != bindingID {
+					return errors.New("sandboxauth: binding owner identity differs")
+				}
+				state.Bindings = append(state.Bindings[:i], state.Bindings[i+1:]...)
+				removed = true
+				return nil
+			}
+			if bindingID != "" && binding.ID == bindingID {
+				return errors.New("sandboxauth: binding ID belongs to another sandbox")
+			}
+		}
+		return nil
+	})
+	return removed, err
+}
+
 // Update applies fn to a binding's spec, e.g. to record the sandbox id once
 // OpenShell has assigned it or the contract of a rebuilt image. What a live
 // credential may reach is fixed for the binding's life: its connector,

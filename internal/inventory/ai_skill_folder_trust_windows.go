@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
+	"github.com/defenseclaw/defenseclaw/internal/winauthz"
 )
 
 // Deny access-entry types that x/sys/windows does not name.
@@ -77,7 +78,7 @@ func skillAccountTrust(account *windows.SID) func(*os.File, string) bool {
 		// Windows decides with the account's groups, where a deny entry for a
 		// group the account is in takes the right away (GAP-2146).
 		return skillAdminSID(owner) && skillAccessGranted(descriptor, account, need) &&
-			skillAuthzGranted(descriptor, account, need)
+			winauthz.Granted(descriptor, account, need)
 	}
 }
 
@@ -102,7 +103,7 @@ func skillSecurity(opened *os.File, path string) (*windows.SECURITY_DESCRIPTOR, 
 // skillAccessGranted reports whether the access list in descriptor gives
 // account, or a group every account is in, every right in need, and no deny
 // entry for them takes one of those rights. Groups the account may also be
-// in are not looked up here: skillAuthzGranted does that.
+// in are not looked up here: winauthz.Granted does that.
 func skillAccessGranted(descriptor *windows.SECURITY_DESCRIPTOR, account *windows.SID, need windows.ACCESS_MASK) bool {
 	dacl, _, err := descriptor.DACL()
 	if err != nil {

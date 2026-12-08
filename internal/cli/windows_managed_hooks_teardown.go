@@ -1683,7 +1683,7 @@ func prepareWindowsManagedHooksTeardown(
 	}
 	if !windowsManagedHooksTeardownCodexRemovalClean(removeReport) {
 		return restoreOnFailure(
-			errors.New("Codex managed-hook removal was not reference-clean"),
+			errors.New("the Codex managed-hook removal was not reference-clean"),
 			removeReport.SurvivingOwnedPathReferences,
 		)
 	}
@@ -2005,7 +2005,7 @@ func restoreWindowsCodexManagedHooks(
 		}
 		if !report.OK || !report.SafeToRemoveBinary ||
 			report.SurvivingOwnedPathReferences != 0 {
-			return errors.New("Codex machine policy is not clean after teardown rollback")
+			return errors.New("the Codex machine policy is not clean after teardown rollback")
 		}
 		return nil
 	}
@@ -2014,7 +2014,7 @@ func restoreWindowsCodexManagedHooks(
 		return err
 	}
 	if !report.OK {
-		return errors.New("Codex requirements rollback reconcile did not complete")
+		return errors.New("the Codex requirements rollback reconcile did not complete")
 	}
 	if err := windowsManagedHooksCodexPublisher(opts, targets); err != nil {
 		return err
@@ -2024,7 +2024,7 @@ func restoreWindowsCodexManagedHooks(
 		return err
 	}
 	if !report.OK {
-		return errors.New("Codex requirements rollback verification did not complete")
+		return errors.New("the Codex requirements rollback verification did not complete")
 	}
 	return nil
 }
@@ -2574,7 +2574,7 @@ func validateWindowsManagedHooksTeardownEnrollment(
 	}
 	if !claudeKept && ((len(identity.ClaudeTargetSIDs) != 0 && !claudeActive) ||
 		!equalWindowsEnterpriseStringSet(currentClaude, identity.ClaudeTargetSIDs)) {
-		return errors.New("Claude machine enrollment does not match the authenticated activation state")
+		return errors.New("the Claude machine enrollment does not match the authenticated activation state")
 	}
 	if currentCodex.Kept != "" {
 		// A link at the Codex folder is kept and not read through (GAP-0773),
@@ -2586,7 +2586,7 @@ func validateWindowsManagedHooksTeardownEnrollment(
 	}
 	if currentCodex.Active != identity.CodexPolicyActive ||
 		len(currentCodex.Targets) != len(identity.CodexTargets) {
-		return errors.New("Codex machine enrollment does not match the authenticated activation state")
+		return errors.New("the Codex machine enrollment does not match the authenticated activation state")
 	}
 	currentCodexTargets := append(
 		[]connector.WindowsCodexManagedRuntimeTarget(nil),
@@ -2601,7 +2601,7 @@ func validateWindowsManagedHooksTeardownEnrollment(
 				currentCodexTargets[index].DataDir,
 				identity.CodexTargets[index].DataDir,
 			) {
-			return errors.New("Codex machine enrollment does not match the authenticated activation state")
+			return errors.New("the Codex machine enrollment does not match the authenticated activation state")
 		}
 	}
 	cursorKept, err := windowsManagedHooksTeardownConnectorKept("cursor")
@@ -2613,7 +2613,7 @@ func validateWindowsManagedHooksTeardownEnrollment(
 	}
 	if (len(identity.CursorTargets) != 0 && !cursorActive) ||
 		len(currentCursor) != len(identity.CursorTargets) {
-		return errors.New("Cursor machine enrollment does not match the authenticated activation state")
+		return errors.New("the Cursor machine enrollment does not match the authenticated activation state")
 	}
 	for index := range identity.CursorTargets {
 		if !strings.EqualFold(currentCursor[index].SID, identity.CursorTargets[index].SID) ||
@@ -2621,7 +2621,7 @@ func validateWindowsManagedHooksTeardownEnrollment(
 				currentCursor[index].DataDir,
 				identity.CursorTargets[index].DataDir,
 			) {
-			return errors.New("Cursor machine enrollment does not match the authenticated activation state")
+			return errors.New("the Cursor machine enrollment does not match the authenticated activation state")
 		}
 	}
 	return nil

@@ -46,7 +46,7 @@ On managed Windows, Claude Code, Codex and Cursor must refuse an unenrolled user
 **Excluded accounts.**
 
 - Excluding an enrolled account also removes its guardian identity record at the next guardian pass. The record stays when the gateway still inspects that account's hook calls (a machine-policy connector that inspects every account, or `exempt_users`), so the account's own guardrail profile keeps applying.
-- `defenseclaw status` shows the OpenCode row of an excluded account as `excluded` with reason code `excluded_users_opencode_v2_only`, where other connectors show `excluded_users_inspected`. Only OpenCode V2 (`@opencode/cli` 2.x) runs the machine plugin, so OpenCode V1 (`opencode-ai`) is not protected and V2 is required.
+- `defenseclaw status` shows the OpenCode row of an excluded account as `excluded` with reason code `excluded_users_opencode_v2_only`, where other connectors show `excluded_users_inspected`. Only OpenCode V2 runs the machine plugin, so OpenCode V1 (`opencode-ai`) is not protected. See [Version policy](/docs/connectors/compatibility#version-policy) for supported installs.
 - `enterprise policy show --user <account>` (text and `--json`) says the same whenever an OpenCode machine-policy row exists. The install scan does not look at excluded accounts, so a covered row does not mean the OpenCode they run is protected.
 
 ## How users are found
@@ -73,7 +73,7 @@ The standalone enumerator also checks every npm install at any depth below each 
 What is not found, and what to do:
 
 - An agent installed anywhere else in a home (a custom `NVM_DIR`, `XDG_DATA_HOME` or `PNPM_HOME`, or a binary copied into an arbitrary directory) is generally not found.
-- On Linux and macOS, install shared agents under an `agent_prefixes` path. An agent CLI in an `/opt/<name>/bin` directory outside those paths is reported: `status` and `verify` warn `agent_unprotected` for each user it is not enrolled for and name the prefix to add.
+- On Linux and macOS, install shared agents under an `agent_prefixes` path. An agent CLI in an `/opt/<name>/bin` directory outside those paths is reported: `status` and `verify` name `agent_unprotected` for each user it is not enrolled for and the prefix to add. **Preview:** With `unverified_versions: refuse`, they fail for these uncovered agents; with `report`, they warn.
 - Use application control where users must not run agents from arbitrary locations.
 - For machine-policy agents, a missed install is usually still inspected, because the vendor policy applies to every copy on the computer. Exceptions are Claude Code releases that do not read `managed-settings.d` (for example 1.0.128, 2.0.0 and 2.0.77) and a Copilot CLI below its floor. A detected copy is reported as `hook_contract_unverified` with its version and path, and `coverage_complete` and `security_complete` become false. See [Known vendor limits](/docs/enterprise/machine-policy/connectors#known-vendor-limits).
 - A Claude Code `cli.js` or `bin/claude.exe` found without readable version metadata is reported as unverified.
@@ -116,9 +116,8 @@ On macOS an `admin`-group-owned path that others cannot write also counts, so `/
 
 When the enumerator finds an agent for an eligible user but cannot enroll it, it records the agent in `unprotected-agents.json`, an administrator-only file beside the target manifest.
 
-- On every OS, `status` and `verify` report each such agent as a warning for that account and set `security_complete: false`. A reported install alone does not fail `verify`, because only that account's agent is unprotected.
+- On every OS, status and verify set `security_complete: false` and export `coverage_complete` for the console. **Preview:** With `unverified_versions: refuse` for that connector, status and verify fail and name each known install without an enforced refusal and its reason. An app or extension whose policy already refuses its calls remains a warning. An incomplete scan is also a warning because it has not proved an unprotected install. With `report`, known unprotected installs warn; a shared OpenCode V1 copy can have one summary warning. This does not block an agent from launching.
 - An unreadable record fails `verify` on every OS. A missing or stale one is a [scan-pending warning](/docs/enterprise/operations#status-and-verify).
-- On Linux and macOS, an app or extension that `unverified_versions: refuse` should refuse but could not also fails `verify`.
 - On Windows, `enterprise policy show` lists the agent too, and reports `agent_install_scan_incomplete` when the protected scan record is missing, stale or unreadable. Windows standard users cannot read this record; run status and verify from an elevated Administrator prompt.
 
 The enumerator writes the record (empty when no unsupported install was found) on each successful cycle. Until that record exists and is no more than 16 minutes old, `agent_install_scan_incomplete` makes `coverage_complete` and `security_complete` false on every OS, and `verify` reports it as a scan-pending warning without failing. This can occur briefly after a fresh install or upgrade. Manifest enrollment scans the accounts of the enabled administrator-authored targets and refreshes the record without changing them.
@@ -309,7 +308,7 @@ targets:
 | Unenrolled users must fail closed | A hook call from a SID that is not enrolled must be refused with `enterprise_managed_sid_unregistered`. Claude Code, Codex and Cursor must refuse unenrolled and cut-off users even with zero enrolled users for that agent. Do not accept a missing machine policy as an enrollment state; stop agent use and repair it. |
 | Signed-in session | The guardian writes into a user's agent config only while that user has an active (connected) session. For a signed-out or disconnected user the row stays pending and the guardian retries. |
 | `mode: manifest` | The enumerator stays idle, and you publish `C:\ProgramData\Cisco\DefenseClaw\hook-guardian\targets.yaml` yourself. Pass it to the first install with `--manifest` (Setup: `MANIFEST=`), or the install stops with `invalid_arguments`. |
-| Reports | An install the enumerator finds but cannot read, or an enabled agent running for an account with no enrollment target, appears in `status` and `verify` as `agent_unprotected`, naming the install path or running session and the fix. If a per-user WinGet Packages listing reaches its entry limit or deadline, the account is reported as "not fully scanned" and is scanned again on the next enumeration. |
+| Reports | An install the enumerator finds but cannot read, or an enabled agent running for an account with no enrollment target, appears in `status` and `verify` as `agent_unprotected`, naming the install path or running session and the fix. If a per-user WinGet Packages listing reaches its entry limit or deadline, the account is reported as `agent_install_scan_incomplete` with "not fully scanned" and is scanned again on the next enumeration. |
 | Excluded entries in status | `enterprise windows status` and `enterprise windows verify` list the `exclude_users` and `exclude_groups` entries (`enrollment.excluded_users` and `enrollment.excluded_groups` in `--json`), so an account held out by policy is not mistaken for one that is not enrolled yet. |
 
 ### Group filters on Windows
@@ -400,6 +399,10 @@ A record is dropped without cleanup when the account no longer exists, its name 
 ## Supported agent versions
 
 The enumerator records the version it finds, and the guardian installs the hook contract for that version. The lowest and newest supported version of each agent are in the [compatibility table](/docs/connectors/compatibility#current-contracts); per-agent pages give the details.
+
+OpenCode V1 (`opencode-ai`) is never protectable by DefenseClaw: it cannot run the OpenCode V2 plugin, so its tool calls do not reach DefenseClaw. For managed protection, install V2 from `@opencode/cli` or, on Windows, the `SST.opencode` WinGet package. Versions 2.0.0 through 2.2.x are in the supported range. The standalone profile may use a newer 2.x version with the V2 contract and an untested version warning (**Preview**). An enabled OpenCode policy alone does not protect V1.
+
+Cisco Secure Client deployments: see [Secure Client](/docs/enterprise/secure-client).
 
 ## Check it worked
 

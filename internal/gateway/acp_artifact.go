@@ -34,17 +34,22 @@ func (a *APIServer) acpArtifactVerdict(
 	if len(findings) == 0 {
 		return nil
 	}
-	action := guardrailActionAllow
+	action, rawAction := guardrailActionAllow, guardrailActionAllow
 	if enforced := enforceableRuleFindings(findings); len(enforced) > 0 {
-		action = profileMeetActionForFindings(ctx, a.decisionConfig(ctx), connectorName, enforced, true, false)
+		action, _, rawAction = profileMeetDecisionWithRawForFindings(ctx, a.decisionConfig(ctx), connectorName, enforced, true, false)
+	}
+	profileMeetRawAction := ""
+	if strongerGuardrailAction(action, rawAction) != action {
+		profileMeetRawAction = rawAction
 	}
 	return &ToolInspectVerdict{
-		Action:           action,
-		RawAction:        action,
-		Severity:         HighestSeverity(findings),
-		Reason:           "matched ordered safety rule: " + strings.Join(ruleFindingIDs(findings), ", "),
-		Findings:         FindingStrings(findings),
-		DetailedFindings: findings,
+		Action:               action,
+		RawAction:            rawAction,
+		profileMeetRawAction: profileMeetRawAction,
+		Severity:             HighestSeverity(findings),
+		Reason:               "matched ordered safety rule: " + strings.Join(ruleFindingIDs(findings), ", "),
+		Findings:             FindingStrings(findings),
+		DetailedFindings:     findings,
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
@@ -558,7 +559,7 @@ func psStateProtectedPaths(home string) psProtectedPaths {
 
 // psProtectedPaths are the hook files of the guard a wildcard pattern may
 // match: every registered and home hook file, the DefenseClaw hook programs,
-// and the project hook files of any folder (agentHookConfigProjectFiles).
+// and the project hook files of any folder (hookpaths.AgentHookConfigProjectFiles).
 func (g *agentHookConfigGuard) psProtectedPaths() psProtectedPaths {
 	anchored := make([]string, 0, len(g.files)+2)
 	for _, file := range g.files {
@@ -569,9 +570,9 @@ func (g *agentHookConfigGuard) psProtectedPaths() psProtectedPaths {
 			anchored = append(anchored, filepath.Join(g.home, ".local", "bin", name))
 		}
 	}
-	floating := make([]string, 0, len(agentHookConfigProjectFiles))
-	for _, file := range agentHookConfigProjectFiles {
-		floating = append(floating, file.suffix)
+	floating := make([]string, 0, len(hookpaths.AgentHookConfigProjectFiles))
+	for _, file := range hookpaths.AgentHookConfigProjectFiles {
+		floating = append(floating, file.Suffix)
 	}
 	return newPSProtectedPaths(anchored, floating)
 }

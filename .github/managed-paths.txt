@@ -132,13 +132,13 @@ internal/hookpaths/action_client_overwritten.go
 internal/hookpaths/action_client_loop_copy.go
 internal/config/config.go
 internal/config/migrate_v9.go
-internal/openshell/doctor.go
-internal/openshell/version.go
-internal/openshell/manager/lifecycle.go
-internal/openshell/sandboxapi/types.go
-internal/openshell/sandboxcli/doctor.go
-internal/openshell/sandboxcli/lifecycle.go
-internal/openshell/sandboxcli/run.go
+internal/sandbox/openshell/doctor.go
+internal/sandbox/openshell/version.go
+internal/sandbox/openshell/manager/lifecycle.go
+internal/sandbox/sandboxapi/types.go
+internal/sandbox/sandboxcli/doctor.go
+internal/sandbox/sandboxcli/lifecycle.go
+internal/sandbox/sandboxcli/run.go
 
 # The shared OpenCode adapter is embedded into the managed plugin too.
 internal/opencodebridge/

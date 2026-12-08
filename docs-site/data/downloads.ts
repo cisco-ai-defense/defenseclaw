@@ -59,4 +59,3 @@ export const DOWNLOADS: Record<OsId, OsDownload> = {
     install: INSTALL_PS1,
   },
 };
-

@@ -152,7 +152,7 @@ func TestNonShellLaneParseIsTheRegistryParse(t *testing.T) {
 			t.Errorf("%q: EffectsMode() = %q, want %q", v, got, want)
 		}
 	}
-	if err := (CascadeConfig{Lanes: CascadeLaneValues{CascadeLaneSecretFlow: "on"}}).validateCascade(); err == nil || !strings.Contains(err.Error(), "not available in 1.0.10") {
+	if err := (CascadeConfig{Lanes: CascadeLaneValues{CascadeLaneSecretFlow: "on"}}).validateCascade(); err == nil || !strings.Contains(err.Error(), "is not available:") || strings.Contains(err.Error(), "1.0.10") {
 		t.Errorf("secret_flow on: %v, want not available", err)
 	}
 	if err := (CascadeConfig{Lanes: CascadeLaneValues{CascadeLaneEffects: "on"}}).validateCascade(); err != nil {

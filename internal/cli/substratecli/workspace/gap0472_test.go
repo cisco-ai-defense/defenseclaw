@@ -26,7 +26,7 @@ import (
 	"strings"
 	"testing"
 
-	osw "github.com/defenseclaw/defenseclaw/internal/openshell/workspace"
+	osw "github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 )
 
 // GAP-0472: a change that can run code on this machine reaches the working

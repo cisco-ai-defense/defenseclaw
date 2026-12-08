@@ -206,7 +206,7 @@ func trustedWindowsPOSIXLocationWrite(input actionfacts.Input) bool {
 	if input.DialectHint != "" && input.DialectHint != actionfacts.DialectPOSIX {
 		return false
 	}
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(shellparse.Reader(input.Command), "")
+	file, err := shellparse.ParseBashErr(input.Command)
 	if err != nil || len(file.Stmts) == 0 || len(file.Stmts) > 16 {
 		return false
 	}

@@ -51,7 +51,7 @@ func POSIXPowerShellCommandFacts(input Input, facts Facts) []Facts {
 	default:
 		return nil
 	}
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangPOSIX)).Parse(shellparse.Reader(input.Command), "")
+	file, err := shellparse.ParsePOSIXErr(input.Command)
 	if err != nil || len(file.Stmts) != 1 || len(file.Stmts[0].Redirs) != 0 ||
 		file.Stmts[0].Background || file.Stmts[0].Negated {
 		return nil
@@ -246,7 +246,7 @@ func powerShellScriptSubset(input Input, facts Facts) (Facts, bool) {
 	}
 	source := input.Command
 	if source == "" {
-		extracted := extractArgsForTool(input.Args, input.Tool)
+		extracted := extractInputArgs(input)
 		if len(extracted.issues) != 0 || extracted.status != StatusComplete || len(extracted.argv) != 0 {
 			return Facts{}, false
 		}

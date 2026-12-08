@@ -278,6 +278,7 @@ def test_claude_windows_docs_use_official_config_override() -> None:
 def test_release_builds_only_the_four_supported_targets_with_flat_names() -> None:
     release = yaml.safe_load((ROOT / ".goreleaser.yaml").read_text(encoding="utf-8"))
     builds = {build["id"]: build for build in release["builds"]}
+    actor_kit = ("defenseclaw-actor-hook", "defenseclaw-actor-relay")
 
     assert set(builds) == {
         "defenseclaw",
@@ -295,6 +296,7 @@ def test_release_builds_only_the_four_supported_targets_with_flat_names() -> Non
         # The managed Linux and macOS packages' scanner launcher (GAP-1527);
         # no archive carries it (the payload archive has no scanners).
         "defenseclaw-scanners-posix",
+        *actor_kit,
     }
     assert builds["defenseclaw"]["binary"] == "defenseclaw-gateway"
     assert builds["defenseclaw-windows-amd64"]["binary"] == "defenseclaw-gateway"
@@ -314,6 +316,12 @@ def test_release_builds_only_the_four_supported_targets_with_flat_names() -> Non
     for windows in ("defenseclaw-windows-amd64", "defenseclaw-hook", "defenseclaw-hook-guard", "defenseclaw-acp-windows-amd64"):
         assert builds[windows]["goos"] == ["windows"]
         assert builds[windows]["goarch"] == ["amd64"]
+    for kit in actor_kit:
+        assert builds[kit]["main"] == f"./cmd/{kit}"
+        assert builds[kit]["binary"] == kit
+        assert builds[kit]["goos"] == ["linux"]
+        assert builds[kit]["goarch"] == ["amd64", "arm64"]
+        assert "CGO_ENABLED=0" in builds[kit]["env"]
     # The guard is a small GUI-subsystem program of its own: never a console
     # program, never the launcher it checks for.
     assert builds["defenseclaw-hook-guard"]["main"] == "./cmd/defenseclaw-hook-guard"
@@ -325,7 +333,15 @@ def test_release_builds_only_the_four_supported_targets_with_flat_names() -> Non
     archives = {archive["id"]: archive for archive in release["archives"]}
     flat_name = "{{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ .Arch }}"
     assert set(archives) == {"default", "enterprise-posix", "windows-amd64"}
-    assert archives["default"]["ids"] == ["defenseclaw", "defenseclaw-hook-post", "defenseclaw-hook-user-posix", "defenseclaw-acp-posix", "defenseclaw-sensor-helper-posix"]
+    assert archives["default"]["ids"] == [
+        "defenseclaw",
+        "defenseclaw-hook-post",
+        "defenseclaw-hook-user-posix",
+        "defenseclaw-acp-posix",
+        "defenseclaw-sensor-helper-posix",
+        *actor_kit,
+    ]
+    assert archives["default"]["allow_different_binary_count"] is True
     # The standalone managed-enterprise payload is its own flat asset family;
     # per-user installers never fetch it.
     enterprise = archives.pop("enterprise-posix")
@@ -586,7 +602,7 @@ def test_antigravity_windows_claims_match_official_hook_boundary() -> None:
     assert "ANTIGRAVITY_CONFIG_DIR" not in combined
 
 
-def test_hermes_latest_source_recheck_matches_the_pinned_contract() -> None:
+def test_hermes_page_states_the_pinned_contract_range() -> None:
     connector_page = (
         ROOT / "docs-site/content/docs/connectors/hermes.mdx"
     ).read_text(encoding="utf-8")
@@ -623,7 +639,7 @@ def test_hermes_latest_source_recheck_matches_the_pinned_contract() -> None:
     assert contracts[1]["agent_version"] == {
         "exact": ["2026.8.31", "2026.9.7", "2026.9.11", "2026.9.14", "2026.9.21", "2026.9.24"],
         "min_inclusive": "0.21.0",
-        "max_exclusive": "0.22.0",
+        "max_exclusive": "0.23.6",
     }
     assert validated["live"] is False
     assert validated["os"]["windows"] == {
@@ -634,9 +650,16 @@ def test_hermes_latest_source_recheck_matches_the_pinned_contract() -> None:
     assert "v0.21.3 (v2026.9.14)" in validated["notes"]
 
     connector_text = " ".join(connector_page.split())
-    # The page lists each contract's range and exact pins (no recheck dates).
-    assert "| `hermes-hooks-v2` | `>=0.21.0, <0.22.0`; exact pins `2026.8.31`, `2026.9.7`, `2026.9.11`, `2026.9.14`, `2026.9.21`, `2026.9.24` |" in connector_text
+    # The page states the contract's source review without implying live coverage.
+    assert "`>=0.21.0, <0.23.6`; exact pins `2026.8.31`, `2026.9.7`, `2026.9.11`, `2026.9.14`, `2026.9.21`, `2026.9.24`" in connector_text
+    assert "| `hermes-hooks-v2` | `>=0.21.0, <0.23.6`" in connector_text
     assert "v0.19.1 (`v2026.7.30`)" not in connector_page
+    assert "rechecked" not in connector_text
+    assert (
+        "The latest official Hermes release included in the v2 hook contract's "
+        "source review is v0.23.5."
+    ) in connector_text
+    assert "for live coverage" not in connector_text
 
 
 def test_amp_validation_status_is_boolean_and_pending_note_is_explicit() -> None:

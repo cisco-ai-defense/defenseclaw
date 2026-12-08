@@ -36,11 +36,33 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
+
+func TestSandboxDaemonConstraintSourcesRequireConfirmedRegistration(t *testing.T) {
+	f := newSandboxDaemonFixture(t)
+	if got := f.d.constraintSourcesForSandbox("box"); got != nil {
+		t.Fatalf("unregistered sources = %v", got)
+	}
+	r := daemonRegistration{ID: "reg-sources", Sandbox: "box", Confirmed: true,
+		ConstraintSources: map[string]string{"allow_unblock": "organization", "egress_block:profile.example": "profile"}}
+	if err := f.d.regs.put(r); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.d.constraintSourcesForSandbox("box"); got["allow_unblock"] != "organization" || got["egress_block:profile.example"] != "profile" {
+		t.Fatalf("confirmed sources = %v", got)
+	}
+	r.Revoked = true
+	if err := f.d.regs.put(r); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.d.constraintSourcesForSandbox("box"); got != nil {
+		t.Fatalf("revoked sources = %v", got)
+	}
+}
 
 // GAP-0579: a request the relay client refused as invalid input is the
 // user's to fix; it is not reported as an unreachable gateway.
@@ -356,7 +378,7 @@ func (f *fakeRelay) Current(ctx context.Context, id string) (sandboxrelay.Curren
 		cp, err = f.current(id)
 	}
 	if err == nil && !cp.Revoked && cp.Floor == nil && !f.rawCurrent {
-		cp.Floor = &config.OpenShellAdminConfig{}
+		cp.Floor = &config.SandboxAdminConfig{}
 	}
 	return cp, err
 }
@@ -522,6 +544,8 @@ type sandboxDaemonFixture struct {
 	counted     chan struct{}
 	countedOnce sync.Once
 	exited      chan struct{}
+	stop        func()
+	stopOnce    sync.Once
 }
 
 // settle waits until the daemon's pass at start (Run's look at the
@@ -615,14 +639,17 @@ func (f *sandboxDaemonFixture) run(t *testing.T) <-chan error {
 		done <- f.d.Run(ctx)
 		close(f.exited)
 	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(10 * time.Second):
-			t.Error("the sandbox daemon did not stop")
-		}
-	})
+	f.stop = func() {
+		f.stopOnce.Do(func() {
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Error("the sandbox daemon did not stop")
+			}
+		})
+	}
+	t.Cleanup(f.stop)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		f.d.listenMu.Lock()
@@ -946,7 +973,7 @@ func TestSandboxDaemonConfirmationReplacesUserCachedFloor(t *testing.T) {
 	regs := &daemonRegistrations{path: filepath.Join(t.TempDir(), "registrations.json"),
 		byName: map[string]daemonRegistration{"sandbox": {
 			ID: "reg-one", Sandbox: "sandbox",
-			Floor: config.OpenShellAdminConfig{MinProfile: "open"},
+			Floor: config.SandboxAdminConfig{MinProfile: "open"},
 		}}}
 	if regs.applyLive("sandbox", sandboxrelay.CurrentPolicy{V: 1}) {
 		t.Fatal("an answer without a full floor confirmed a user cached floor")
@@ -954,7 +981,7 @@ func TestSandboxDaemonConfirmationReplacesUserCachedFloor(t *testing.T) {
 	if got, _ := regs.get("sandbox"); got.Confirmed {
 		t.Fatal("a partial answer marked a registration confirmed")
 	}
-	strict := config.OpenShellAdminConfig{MinProfile: "strict"}
+	strict := config.SandboxAdminConfig{MinProfile: "strict"}
 	if !regs.applyLive("sandbox", sandboxrelay.CurrentPolicy{V: 1, Floor: &strict}) {
 		t.Fatal("a complete answer did not confirm the registration")
 	}
@@ -969,24 +996,24 @@ func TestSandboxDaemonConfirmationReplacesUserCachedFloor(t *testing.T) {
 // a newer profile, under the stopped sandbox's required pack.
 func TestSandboxDaemonPollAdoptsOnlyARunningSandboxFloor(t *testing.T) {
 	f := newSandboxDaemonFixture(t)
-	stale := config.OpenShellAdminConfig{RequiredPack: "/etc/defenseclaw/policies/sandbox/contractors/pack.yaml"}
+	stale := config.SandboxAdminConfig{RequiredPack: "/etc/defenseclaw/policies/sandbox/contractors/pack.yaml"}
 	if err := f.d.regs.put(daemonRegistration{ID: "reg-old", Sandbox: "dc-old", Floor: stale, Digest: "sha256:old",
 		UpdatedAt: time.Now(), Confirmed: true}); err != nil {
 		t.Fatal(err)
 	}
-	fresh := config.OpenShellAdminConfig{MinProfile: "balanced"}
+	fresh := config.SandboxAdminConfig{MinProfile: "balanced"}
 	f.d.floorMu.Lock()
 	f.d.floor = &fresh
 	f.d.floorMu.Unlock()
 	f.d.reloadConfig()
 	f.relay.current = func(string) (sandboxrelay.CurrentPolicy, error) {
-		return sandboxrelay.CurrentPolicy{V: 1, Generation: 3, Digest: "sha256:new", Floor: &config.OpenShellAdminConfig{DeleteStoppedAfter: "14d"}}, nil
+		return sandboxrelay.CurrentPolicy{V: 1, Generation: 3, Digest: "sha256:new", Floor: &config.SandboxAdminConfig{DeleteStoppedAfter: "14d"}}, nil
 	}
 	f.d.pollOnce(context.Background())
 	if r, _ := f.d.regs.get("dc-old"); r.Digest != "sha256:new" || r.Floor.DeleteStoppedAfter != "14d" {
 		t.Fatalf("the stopped sandbox's registration did not take the live fields: %+v", r)
 	}
-	if admin := f.d.config().OpenShell.Admin; admin.RequiredPack != "" || admin.MinProfile != "balanced" {
+	if admin := f.d.config().Sandbox.Admin; admin.RequiredPack != "" || admin.MinProfile != "balanced" {
 		t.Fatalf("the poll adopted the stopped sandbox's floor: %+v", admin)
 	}
 	if floor := f.d.regs.newestFloor(func(name string) bool { return name == "dc-old" }); floor == nil || floor.DeleteStoppedAfter != "14d" || floor.RequiredPack != "" {
@@ -1020,18 +1047,18 @@ func TestSandboxStateReportSkipsUnconfirmedPhases(t *testing.T) {
 func TestSandboxDaemonConfigIsCopyOnlyAndClosed(t *testing.T) {
 	f := newSandboxDaemonFixture(t)
 	cfg := f.d.config()
-	admin := cfg.OpenShell.Admin
+	admin := cfg.Sandbox.Admin
 	if admin.AllowMount == nil || *admin.AllowMount || admin.MinProfile != "strict" || admin.Allowed == nil || *admin.Allowed ||
-		cfg.OpenShell.Workdir.Mode != "copy" || cfg.DataDir != f.d.opts.StateDir || !cfg.OpenShell.Enabled {
-		t.Fatalf("config = %+v", cfg.OpenShell)
+		cfg.Sandbox.Workdir.Mode != "copy" || cfg.DataDir != f.d.opts.StateDir || !cfg.Sandbox.Enabled {
+		t.Fatalf("config = %+v", cfg.Sandbox)
 	}
 	open := true
-	if err := f.d.regs.put(daemonRegistration{ID: "reg-1", Sandbox: "dc-a", Floor: config.OpenShellAdminConfig{AllowYolo: &open, AllowMount: &open},
+	if err := f.d.regs.put(daemonRegistration{ID: "reg-1", Sandbox: "dc-a", Floor: config.SandboxAdminConfig{AllowYolo: &open, AllowMount: &open},
 		UpdatedAt: time.Now(), Confirmed: true}); err != nil {
 		t.Fatal(err)
 	}
 	f.d.adoptFloor("dc-a")
-	admin = f.d.config().OpenShell.Admin
+	admin = f.d.config().Sandbox.Admin
 	if admin.AllowMount == nil || *admin.AllowMount || admin.AllowYolo == nil || !*admin.AllowYolo {
 		t.Fatalf("adopted floor = %+v", admin)
 	}
@@ -1054,22 +1081,22 @@ func TestSandboxDaemonConfigForEachConfirmedSandbox(t *testing.T) {
 	f := newSandboxDaemonFixture(t)
 	for _, tc := range []struct{ name, profile string }{{"dc-claude", "balanced"}, {"dc-codex", "strict"}} {
 		if err := f.d.regs.put(daemonRegistration{ID: "reg-" + tc.name, Sandbox: tc.name,
-			Floor: config.OpenShellAdminConfig{MinProfile: tc.profile}, Confirmed: true, UpdatedAt: time.Now()}); err != nil {
+			Floor: config.SandboxAdminConfig{MinProfile: tc.profile}, Confirmed: true, UpdatedAt: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, tc := range []struct{ name, profile string }{{"dc-claude", "balanced"}, {"dc-codex", "strict"}} {
 		cfg := f.d.configForSandbox(tc.name)
-		if cfg == nil || cfg.OpenShell.Admin.MinProfile != tc.profile {
+		if cfg == nil || cfg.Sandbox.Admin.MinProfile != tc.profile {
 			t.Fatalf("%s floor = %+v", tc.name, cfg)
 		}
 	}
-	closed := f.d.configForSandbox("unregistered").OpenShell.Admin
+	closed := f.d.configForSandbox("unregistered").Sandbox.Admin
 	if closed.MinProfile != "strict" || closed.Allowed == nil || *closed.Allowed {
 		t.Fatalf("unregistered sandbox did not receive the closed floor: %+v", closed)
 	}
 	if err := f.d.regs.put(daemonRegistration{ID: "reg-pending", Sandbox: "dc-pending",
-		Floor: config.OpenShellAdminConfig{MinProfile: "open"}, UpdatedAt: time.Now()}); err != nil {
+		Floor: config.SandboxAdminConfig{MinProfile: "open"}, UpdatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"dc-pending", "dc-claude"} {
@@ -1077,8 +1104,8 @@ func TestSandboxDaemonConfigForEachConfirmedSandbox(t *testing.T) {
 			f.d.regs.markRevoked(name, "profile removed")
 		}
 		cfg := f.d.configForSandbox(name)
-		if cfg.OpenShell.Admin.Allowed == nil || *cfg.OpenShell.Admin.Allowed {
-			t.Fatalf("%s borrowed a floor: %+v", name, cfg.OpenShell.Admin)
+		if cfg.Sandbox.Admin.Allowed == nil || *cfg.Sandbox.Admin.Allowed {
+			t.Fatalf("%s borrowed a floor: %+v", name, cfg.Sandbox.Admin)
 		}
 	}
 }
@@ -1094,14 +1121,14 @@ func TestSandboxDaemonRunsOnTheAdministratorsBaseImage(t *testing.T) {
 	f := newSandboxDaemonFixture(t, func(o *SandboxDaemonOptions) {
 		o.Settings.Operational.Image.Base = base
 	})
-	if got := f.d.config().OpenShell.Image.Base; got != base {
+	if got := f.d.config().Sandbox.OpenShell.Image.Base; got != base {
 		t.Fatalf("a new run builds on %q, want %q", got, base)
 	}
 	if err := f.d.regs.put(daemonRegistration{ID: "reg-1", Sandbox: "dc-a", UpdatedAt: time.Now(), Confirmed: true}); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"dc-a", "dc-unregistered"} {
-		if got := f.d.configForSandbox(name).OpenShell.Image.Base; got != base {
+		if got := f.d.configForSandbox(name).Sandbox.OpenShell.Image.Base; got != base {
 			t.Fatalf("sandbox %s builds on %q, want %q", name, got, base)
 		}
 	}

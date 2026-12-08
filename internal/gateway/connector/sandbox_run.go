@@ -17,6 +17,7 @@
 package connector
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -40,7 +41,7 @@ import (
 // whole settings file that carries one schema-invalid field, and Codex
 // refuses to start on a malformed requirements file. The live proof for
 // Claude Code is the run-config probe TestLiveClaudeCodeRunConfig
-// (internal/openshell/image, build tag openshell_integration; see
+// (internal/sandbox/openshell/image, build tag openshell_integration; see
 // docs/SANDBOX.md, Testing): it passed for 2.1.311 on the real image with
 // docker and mock models (rel-1-0-10 TST-1231). Codex's half and
 // TestSandboxDaemon, which needs an OpenShell gateway, are kept with the
@@ -121,6 +122,11 @@ type SandboxMCPServer struct {
 
 // Remote reports whether s is a remote (URL) server.
 func (s SandboxMCPServer) Remote() bool { return s.URL != "" }
+
+// ErrBoxPerRunRenderer is returned when a Box target reaches an
+// OpenShell per-run renderer. Those renderers write OpenShell image paths
+// and a second managed drop-in, so a Box run needs its own complete render.
+var ErrBoxPerRunRenderer = errors.New("a Box run needs its own complete per-run renderer")
 
 // SandboxRunConfigProvider is implemented by connectors whose harness reads
 // per-run managed configuration. SandboxRunFiles renders it for the overlay

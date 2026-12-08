@@ -160,7 +160,7 @@ func (r *ConfigResolver) Resolve(reg Registration, launcher bool) (Resolution, e
 	}
 	eff := sub.Admin
 	for _, name := range names {
-		var overlay *config.OpenShellAdminConfig
+		var overlay *config.SandboxAdminConfig
 		if p, ok := r.Config.Guardrail.Profiles[name]; ok {
 			overlay = p.Sandbox
 		} else if name != "default" {

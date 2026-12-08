@@ -28,7 +28,7 @@ const (
 // run DefenseClaw sandboxes, and on which driver. Codes and a version only;
 // the sandbox rows' details (which name paths) are never copied.
 type OpenShellCapability struct {
-	// Enabled is enterprise.openshell.enabled as last applied.
+	// Enabled is enterprise.sandbox.openshell.enabled as last applied.
 	Enabled bool `json:"enabled"`
 	// Install is prerequisite or setup; absent when disabled.
 	Install string `json:"install,omitempty"`

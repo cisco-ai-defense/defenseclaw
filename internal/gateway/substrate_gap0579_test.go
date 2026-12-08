@@ -128,8 +128,22 @@ func TestGAP0579ConfigMapProfileModeReachesLLMWithoutRestart(t *testing.T) {
 	}
 	s.publishGeneration(boot)
 
+	// Wait for the actual reload apply to finish. The watchdog bounds the
+	// test when the watcher fails to start or deliver an event.
+	const watcherWatchdog = time.Minute
+	applied := make(chan error, 1)
 	mgr := newConfigManagerWithSnapshot(path, initial, nil, s.health,
-		s.observabilityV8ActivePlanDigest(), s.applyConfigReloadSnapshot)
+		s.observabilityV8ActivePlanDigest(),
+		func(ctx context.Context, oldCfg, newCfg *config.Config, diff ConfigDiff, source configReloadSource) error {
+			err := s.applyConfigReloadSnapshot(ctx, oldCfg, newCfg, diff, source)
+			if newCfg.Guardrail.Profiles["eng"].Mode == "action" {
+				select {
+				case applied <- err:
+				default:
+				}
+			}
+			return err
+		})
 	mgr.bindInitialObservabilityV8Plan(s.observabilityV8ActivePlan())
 	s.configMgr = mgr
 	mgr.setStartupSource(path, raw0)
@@ -142,7 +156,7 @@ func TestGAP0579ConfigMapProfileModeReachesLLMWithoutRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(watcherWatchdog):
 		t.Fatal("the config watcher did not start")
 	}
 
@@ -187,12 +201,16 @@ func TestGAP0579ConfigMapProfileModeReachesLLMWithoutRestart(t *testing.T) {
 	}
 
 	gap0579KubeletWrite(t, mount, "..2026_11_17_23_48_00.000000002", gap0579Config(t, fixture.dataDir, "action"))
-	deadline := time.Now().Add(10 * time.Second)
-	for s.Generation() == boot && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
+	select {
+	case err := <-applied:
+		if err != nil {
+			t.Fatalf("the ConfigMap reload failed: %v", err)
+		}
+	case <-time.After(watcherWatchdog):
+		t.Fatal("no reload ran after the kubelet replaced ..data")
 	}
 	if s.Generation() == boot {
-		t.Fatal("the ConfigMap edit (profile eng mode: action) was not applied: no reload ran after the kubelet replaced ..data")
+		t.Fatal("the ConfigMap reload did not publish a new generation")
 	}
 	reroute()
 	rec = f.do(t, f.actor, http.MethodPost, invoke, "tok-eng2", canary)
@@ -263,13 +281,22 @@ func gap0579LLMFixture(t *testing.T, s *Sidecar) (*substrateFixture, *gap0487Ups
 	t.Cleanup(func() { passthroughAllowPrivateForTest = prevPrivate })
 	host := strings.TrimPrefix(srv.URL, "http://")
 	host = host[:strings.LastIndex(host, ":")]
+	// The registry is published under providerRegistryMu by every reload of
+	// the config watcher, which still runs when this cleanup restores it (the
+	// test stops it in an earlier-registered cleanup, so later): the test
+	// writes it under the same lock (rel-1-0-10:GAP-2673).
+	providerRegistryMu.Lock()
 	orig := providerDomains
-	t.Cleanup(func() { providerDomains = orig })
+	providerRegistryMu.Unlock()
+	t.Cleanup(func() {
+		providerRegistryMu.Lock()
+		providerDomains = orig
+		providerRegistryMu.Unlock()
+	})
 	reroute := func() {
-		providerDomains = append(providerDomains, struct {
-			domain string
-			name   string
-		}{host, "bedrock"})
+		providerRegistryMu.Lock()
+		defer providerRegistryMu.Unlock()
+		providerDomains = append(providerDomains, providerDomainEntry{domain: host, name: "bedrock"})
 	}
 	reroute()
 	key := filepath.Join(t.TempDir(), "bedrock")

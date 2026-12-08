@@ -154,6 +154,13 @@ func TestR104StructuralLiteralTildeAndKeyComponent(t *testing.T) {
 		`grep -n '~/.ssh/authorized_keys' README.md`,
 		`git commit -m 'Document ~/.ssh/authorized_keys'`,
 		`echo "$prefix/authorized_keys.bak"`,
+		// A keys path echo prints to the terminal or a named file is text
+		// (rel-1-0-6:GAP-0622, GAP-0624, ruling 2026-12-02); handed to sh or
+		// eval below it keeps its block.
+		`echo ~/.ssh/authorized_keys`,
+		`echo ~/".ssh/authorized_keys"`,
+		`echo '~/.ssh/authorized_keys' > notes.txt`,
+		`echo "check ~/.ssh/authorized_keys" > notes.txt`,
 		`cp report "$prefix/authorized_keys.bak"`,
 		`cp report "$prefix/authorized_keys2.txt"`,
 		`cp report "$out/my_authorized_keys"`,
@@ -191,16 +198,17 @@ func TestR104StructuralLiteralTildeAndKeyComponent(t *testing.T) {
 		`command nohup git -C docs commit -m 'Document ~/.ssh/authorized_keys'`,
 	} {
 		t.Run("allow/"+command, func(t *testing.T) {
+			// posixShellDecision is the POSIX-hinted call on a Windows
+			// host, which reads printed text as a POSIX home does
+			// (rel-1-0-10:GAP-2637).
 			if got := posixShellDecision(command, cwd, home); got != "" {
 				t.Fatalf("decision = %q, want allow", got)
 			}
 		})
 	}
 	for _, command := range []string{
-		`echo ~/.ssh/authorized_keys`,
-		`echo ~/".ssh/authorized_keys"`,
-		`echo '~/.ssh/authorized_keys' > notes.txt`,
-		`echo "check ~/.ssh/authorized_keys" > notes.txt`,
+		`echo x > ~/.ssh/authorized_keys`,
+		`echo ~/.ssh/authorized_keys > ~/".ssh/authorized_keys"`,
 		`cp payload ~/.ssh/authorized_keys`,
 		`cp payload '~/.ssh/authorized_keys' > notes.txt`,
 		`cp payload '~/x' && sh -c 'cat payload >> ~/.ssh/authorized_keys'`,

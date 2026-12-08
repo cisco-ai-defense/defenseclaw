@@ -80,12 +80,18 @@ var legacyFrontend string
 // port reports that FromPwshparse built the Script (its elements are the
 // PowerShell parser's own: a native program's argv follows them exactly).
 func ParseEffects(src string, opts Options) (sc *Script, port bool, err error) {
+	key := callScopeKey{src: src, dialect: opts.Dialect, effects: true, legacyFrontend: legacyFrontend}
+	if cached, cachedPort, cachedErr, hit := callScopeLookup(key); hit {
+		return cached, cachedPort, cachedErr
+	}
 	if legacyFrontend != "psparse" {
 		if sc, ok := FromPwshparse(src, opts); ok {
+			callScopeStore(key, sc, true, nil)
 			return sc, true, nil
 		}
 	}
 	sc, err = Parse(src, opts)
+	callScopeStore(key, sc, false, err)
 	return sc, false, err
 }
 

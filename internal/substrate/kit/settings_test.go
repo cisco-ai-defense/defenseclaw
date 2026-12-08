@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 )
 
 func overlayFor(t *testing.T, h *harness.Spec, provider string) Overlay {

@@ -81,6 +81,17 @@ function source(name: string): string {
   return readFileSync(join(repo, name), 'utf8');
 }
 
+describe('Tokenomics seed pricing', () => {
+  it('documents the seeded version and how a long-context tier is priced', () => {
+    const seed = JSON.parse(source('bundles/pricing/default-pricing.json'));
+    const text = page('observability/tokenomics.mdx');
+    assert.ok(text.includes(`seeded table (version \`${seed.version}\`)`));
+    assert.match(text, /over 100,000 input tokens[^.]*entire call[^.]*long-context rates/);
+    assert.match(text, /\| `long_context` \|[^|]*priced at the long-context tier/);
+    assert.doesNotMatch(text, /The table is flat|so its cost here is low/);
+  });
+});
+
 describe('Managed custom rule-pack apply', () => {
   it('describes when ensure keeps the gateway running and when it restarts', () => {
     const hotApply = source('internal/enterpriseunix/hotapply.go')
@@ -368,7 +379,7 @@ describe('recovery and repair advice', () => {
   });
 
   it('keeps legacy guest stop advice aligned with the manager', () => {
-    const manager = readFileSync(join(repo, 'internal/openshell/manager/box.go'), 'utf8');
+    const manager = readFileSync(join(repo, 'internal/sandbox/openshell/manager/box.go'), 'utf8');
     const autoStops = manager.includes('func (m *Manager) stopOldSupervisor(');
     const userStops = manager.includes('func (m *Manager) reconcileOldSupervisor(');
     assert.notEqual(autoStops, userStops, 'the legacy guest stop mechanism needs an explicit docs check');
@@ -967,7 +978,7 @@ describe('1.0.4 operator routes and limits', () => {
     const asksRow = tui.split('\n').find((line) => line.includes('a port on this machine')) ?? '';
     const ui = source('cli/defenseclaw/tui/services/sandbox_state.py');
     const sandboxGuide = page('reference/sandbox-cli.mdx');
-    const manager = source('internal/openshell/manager/hostport.go');
+    const manager = source('internal/sandbox/openshell/manager/hostport.go');
     assert.match(ui, /A port on this machine asks only if the run named it [^\n]*\n[^\n]*with --host-port PORT; approve that ask to open the port/);
     assert.match(sandboxGuide, /A `--host-port` port reads `asks` until you approve its first connection/);
     assert.match(manager, /func \(m \*Manager\) hostPortAsk\(/);
@@ -1192,7 +1203,7 @@ describe('1.0.4 operator routes and limits', () => {
 
   it('describes the per-user fail-mode setter the CLI accepts (GAP-1411, GAP-1601)', () => {
     const cmd = source('cli/defenseclaw/commands/cmd_guardrail.py');
-    assert.ok(cmd.includes('"On a per-user install an explicit saved mode wins (except OpenClaw under the strict policy and "\n    "ZeptoClaw model requests, which stay closed); a managed computer or Secure Client uses the "'));
+    assert.ok(cmd.includes('"On a per-user install an explicit saved mode wins (except OpenClaw under the strict policy and "\n    "ZeptoClaw model requests, which stay closed); a managed computer uses the "'));
     const cli = page('reference/cli.mdx');
     assert.ok(!cli.includes('so a value is refused with exit 1'));
     assert.ok(cli.includes('`open` or `closed` saves your choice, which wins over the policy tier (except OpenClaw under the strict policy and ZeptoClaw model requests, which stay closed despite a saved `open`)'));
@@ -1792,7 +1803,7 @@ const r105Rows: DocRow[] = [
   { gap: "r103:GAP-0214", page: "known-limits.mdx", section: "Upgrade and policy limits", has: ["**Hermes config changed and put back quickly:**", "within about 3 seconds", "one Hermes session can start without the DefenseClaw hook", "records the change in the audit log"] },
   { gap: "GAP-1209", page: "known-limits.mdx", section: "Sandboxes", has: ["**Rejected model key in a sandbox:**", "retries a rejected request for several minutes", "cannot warn before the retries end"], lacks: ["about three minutes"] },
   { gap: "GAP-1641", page: "scanning/registries.mdx", has: ["`openclaw package metadata is missing the plugins map`", "without one the fetch fails with `401 Client Error: Unauthorized`"] },
-  { gap: "GAP-1191, GAP-1198, GAP-1199, GAP-1220, GAP-1223, GAP-1224, GAP-1242, GAP-1247, GAP-1248, GAP-1249, GAP-1250, GAP-1251, GAP-1252, GAP-1262, GAP-1265, GAP-1275, GAP-1276, GAP-1285, GAP-1290", page: "known-limits.mdx", section: "Agent messages that are not from DefenseClaw", has: ["`Model metadata for <model> not found. Defaulting to fallback metadata`", "`api_key_model_discovery`", "`Workspace (granular)`", "`Auto-update failed: no write permission to npm prefix`", "`Unknown command: /NAME`", "`Contains brace with quote character (expansion obfuscation)`", "automatic update fails with `EACCES`", "lists command words such as `exit`, `test` or `run` as paths", "is not in the built-in catalog", "`Security scan — [HIGH] Pipe to interpreter`", "Hermes can then say DefenseClaw blocked the step", "`This foreground command appears to start a long-lived server/watch process`", "`node not available (Hermes-managed Node not installed)`", "`pygount: command not found`", "`pm-runtime: invalid package install stamp`", "`.install.lock`", "`npm warn install-scripts: postinstall ... is not covered by allowScripts`", "`codex exec --full-auto`", "its audit log has no block for it"] },
+  { gap: "GAP-1191, GAP-1198, GAP-1199, GAP-1220, GAP-1223, GAP-1224, GAP-1242, GAP-1247, GAP-1248, GAP-1249, GAP-1250, GAP-1251, GAP-1252, GAP-1262, GAP-1265, GAP-1275, GAP-1276, GAP-1285, GAP-1290", page: "known-limits.mdx", section: "Agent messages that are not from DefenseClaw", has: ["`Model metadata for <model> not found. Defaulting to fallback metadata`", "`api_key_model_discovery`", "`Workspace (granular)`", "`Auto-update failed: no write permission to npm prefix`", "`Unknown command: /NAME`", "`Contains brace with quote character (expansion obfuscation)`", "automatic update fails with `EACCES`", "lists command words such as `exit`, `test` or `run` as paths", "is not in the built-in catalog", "`Security scan — [HIGH] Pipe to interpreter`", "Hermes can then say DefenseClaw blocked the step", "`This foreground command appears to start a long-lived server/watch process`", "`node not available (Hermes-managed Node not installed)`", "`pygount: command not found`", "`pm-runtime: invalid package install stamp`", "`.install.lock`", "`codex exec --full-auto`", "its audit log has no block for it"], lacks: ["npm install -g opencode-ai"] },
   { gap: "GAP-1543", page: "connectors/claudecode.mdx", has: ["strict and managed installs block it", "a killed or timed-out hook lets the call run"], lacks: ["every other hook failure blocks", "During an outage the default and permissive policies let the call run with a warning, strict blocks it."] },
   { gap: "GAP-1544", page: "connectors/claudecode.mdx", section: "Disable", has: ["It asks `Proceed? [Y/n]`; add `--yes` in scripts or when stdin is not a terminal."] },
   { gap: "GAP-1566", page: "connectors/copilot.mdx", section: "On a managed computer", has: ["are per-user commands", "/docs/enterprise/lifecycle#change-the-config", "refuses `setup copilot`"] },
@@ -1875,7 +1886,7 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-2440", page: "get-started/upgrade.mdx", section: "Upgrade", has: ["For a few seconds while the installer swaps the hooks, a hook from the release you upgrade from can show its own generic text instead", "that a gateway cold start failed, or that you should run `defenseclaw-gateway restart`", "That text comes from the older release and cannot change; you do not need to restart anything, wait for the installer to finish and retry."], lacks: ["A hook from the release you upgrade from can instead say that the gateway is stopped or unreachable."] },
   { gap: "GAP-2451", page: "enterprise/error-codes.mdx", has: ["`agent_settings_not_restored`", "On Windows the code also reports an earlier per-user install's OTLP exporter that the managed install removed (delete the kept `.defenseclaw-otlp-removed.bak` copy to clear it)"], lacks: ["| `native_otlp_marked_removed` | Windows |"] },
   { gap: "GAP-2451", page: "enterprise/error-codes.mdx", has: ["or could not remove (remove it by hand)", "| `native_otlp_config_unchecked` | Linux, macOS, Windows |"], lacks: ["| `native_otlp_take_back_pending` | Windows |"] },
-  { gap: "GAP-0059", page: "get-started/upgrade.mdx", has: ["the upgrade also prints, after `Upgraded from`, why no sandbox runs and the fix", "Until then DefenseClaw starts no sandbox and `defenseclaw doctor` fails its Gateway check. Stop running sandboxes first, then run: defenseclaw sandbox setup --install-openshell"] },
+  { gap: "GAP-0059", page: "get-started/upgrade.mdx", has: ["the upgrade also prints, after `Upgraded from`, why no sandbox runs and the fix", "Until then DefenseClaw starts no sandbox and `defenseclaw doctor` fails its Gateway check. Stop running sandboxes first, then run: defenseclaw sandbox setup --install"] },
   { gap: "GAP-1613", page: "enterprise/sandboxes/troubleshooting.mdx", has: ["`sandboxes are unavailable: OpenShell 0.1.5 runs no DefenseClaw sandbox: OpenShell 0.1.6 or later is required; ask your administrator to upgrade OpenShell`"], lacks: ["OpenShell 0.1.5 is installed, but that release is unsupported"] },
   { gap: "GAP-1619", page: "guardrail/user-and-group-policies.mdx", has: ["`/opt/defenseclaw/bin/defenseclaw-gateway config validate FILE`", "`/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos ensure --config FILE`", "`/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos profile-explain`"] },
   { gap: "GAP-1635", page: "scanning/admission.mdx", has: ["`tool list` prints one table per connector", "`UPDATED` shows `-` for an entry until it is changed"] },
@@ -1905,6 +1916,7 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-0714", page: "enterprise/sandboxes/index.mdx", has: ["read and write access to `/dev/kvm` (the `kvm` group, a user ACL entry or an open mode)"] },
   { gap: "GAP-1693", page: "reference/sandbox-cli.mdx", has: ["can reach your account's request limit"] },
   { gap: "GAP-1552", page: "enterprise/sandboxes/what-users-see.mdx", has: ["a run first waits up to 10 seconds for your sandbox policy"] },
+  { gap: "GAP-0701", page: "sandboxes/guide.mdx", has: ["offers the next free port and writes it as `sandbox.ingress_port` or `sandbox.openshell.egress_port`"] },
   { gap: "GAP-0701", page: "sandboxes/troubleshooting.mdx", has: ["offers the next free port and writes it as `openshell.ingress_port` or `openshell.egress_port`"] },
   { gap: "GAP-0831", page: "known-limits.mdx", section: "Upgrade and policy limits", has: ["adds none back (approvals included)", "withdrawing those rules does not contain the guest's old OpenShell network broker, which passes a connection it cannot inspect straight to the host (NVIDIA/OpenShell#4494), so treat the guest's network as open until it restarts", "Restart it once DefenseClaw has withdrawn its rules: save the work you need, then run `defenseclaw sandbox stop NAME` and `defenseclaw sandbox start NAME`"], lacks: ["it cannot cut that guest off below OpenShell's own network broker"] },
   { gap: "GAP-0831", page: "sandboxes/troubleshooting.mdx", section: "A guest from OpenShell 0.1.3 or older keeps its network after its rules are withdrawn", has: ["passes a connection it cannot inspect straight to the host", "This is an OpenShell 0.1.3 limit (NVIDIA/OpenShell#4494)", "Restart the sandbox after DefenseClaw has withdrawn its rules"] },
@@ -2180,7 +2192,7 @@ describe('shell-command protected-file class matches the pages (rel-1-0-6 GAP-06
 // contains it and leaves it running; the pages say so.
 describe('policy stop of an unsynced MicroVM contains it (GAP-0044)', () => {
   it('matches lifecycle.go: an emergency stop with a failed flush returns containedStopRefusal', () => {
-    const go = source('internal/openshell/manager/lifecycle.go');
+    const go = source('internal/sandbox/openshell/manager/lifecycle.go');
     assert.match(go, /if why, ok := emergencyStop\(ctx\); ok \{\n\t+return containedStopRefusal\(name, flushErr, m\.containUnsynced\(ctx, b, why\)\)/, 'GAP-0044: emergency stop branch changed; re-check the pages');
   });
 });
@@ -2593,7 +2605,7 @@ describe('the CHANGELOG states the guardian hook-handle close (GAP-0755)', () =>
 // GH #1101 (p0 GAP-0677, GAP-0765): the limit messages the configuration pages quote.
 describe('policy test leaves unblocks out without --sandbox (GAP-2495)', () => {
   it('only the daemon path carries unblocks', () => {
-    const pt = source('internal/openshell/sandboxcli/policytest.go');
+    const pt = source('internal/sandbox/sandboxcli/policytest.go');
     assert.ok(pt.includes('viaDaemon := o.Sandbox != ""') && pt.includes('// no daemon (no unblocks apply), so CI can check a pack.') && !pt.includes('Egress.Unblocked'), 'the local policy test may now include unblocks: re-check sandboxes/guide.mdx Check the unblock and reference/sandbox-cli.mdx (GAP-2495)');
   });
 });
@@ -3064,5 +3076,61 @@ describe('GAP-0372 documented reader limit', () => {
     const matrix = page('known-limits.mdx');
     assert.match(matrix, /dynamic destination can still be refused/);
     assert.match(matrix, /Run them yourself or name a fixed destination/);
+  });
+});
+
+describe('Hermes prompt refusal scope and contract version', () => {
+  it('keeps the Secure Client boundary and official v0.23.5 source review in the operator page', () => {
+    const hermes = page('connectors/hermes.mdx');
+    const blocking = hermes.split('### What it can block or ask')[1]?.split('### Native ask')[0] ?? '';
+    assert.match(blocking, /Outside Secure Client, per-user and standalone managed hooks never give that answer/);
+    assert.match(blocking, /A Secure Client hook that fails closed can refuse the prompt/);
+    assert.doesNotMatch(blocking, /A per-user or managed install never gives one/);
+    assert.match(blocking, /Tool-call rules still block before execution/);
+    assert.match(hermes, /latest official Hermes release included in the v2 hook contract's source review is v0\.23\.5/);
+
+    const contract = source('cli/defenseclaw/inventory/hook_contracts.json');
+    assert.match(contract, /v0\.23\.5 \(commit a428f5344f777ccafe389c79d5b09384abef1437\)/);
+    assert.match(contract, /except a Secure Client render: it keeps its existing output, which blocks every event when it fails closed/);
+  });
+});
+
+describe('Sandbox guide port key claim', () => {
+  it('keeps the guide claim for the sandbox ingress and OpenShell egress keys', () => {
+    const claim = 'offers the next free port and writes it as `sandbox.ingress_port` or `sandbox.openshell.egress_port`';
+    const guideRow = r105Rows.find((row) => row.gap === 'GAP-0701' && row.page === 'sandboxes/guide.mdx');
+    assert.deepEqual(guideRow?.has, [claim]);
+    assert.ok(page('sandboxes/guide.mdx').includes(claim));
+    const setup = source('internal/sandbox/sandboxcli/setup.go');
+    assert.match(setup, /ingressPortKey = config\.SandboxKey \+ "\.ingress_port"/);
+    assert.match(setup, /egressPortKey\s+= config\.SandboxOpenShellKey \+ "\.egress_port"/);
+    const keys = source('internal/config/sandbox_keys.go');
+    assert.match(keys, /SandboxKey = "sandbox"/);
+    assert.match(keys, /SandboxOpenShellKey = SandboxKey \+ "\.openshell"/);
+  });
+});
+
+describe('Strands Box Preview run limit', () => {
+  it('says Box runs are not supported yet and shows no Box run command', () => {
+    const body = page('sandboxes/box.mdx');
+    assert.match(body, /Box runs are not supported yet in this release/);
+    assert.match(body, /`--backend openshell`/);
+    assert.match(body, /sandbox doctor --backend box/);
+    assert.ok(!/defenseclaw doctor --backend box/.test(body), 'the Box page names nonexistent defenseclaw doctor --backend box');
+    assert.ok(!/sandbox list --backend box/.test(body), 'the Box page names nonexistent sandbox list --backend box');
+    assert.ok(!/sandbox run \S+ --backend box/.test(body), 'the Box page shows a Box run command');
+    assert.match(page('sandboxes/index.mdx'), /Box runs are not\s+supported yet/);
+    const changelog = source('CHANGELOG.md');
+    assert.match(changelog, /defenseclaw sandbox doctor --backend box/);
+    assert.match(changelog, /defenseclaw sandbox setup --backend box --install/);
+    assert.ok(!/defenseclaw doctor --backend box/.test(changelog), 'CHANGELOG.md names nonexistent defenseclaw doctor --backend box');
+  });
+});
+
+describe('Shirudo export restart baseline', () => {
+  it('documents that restarting the sensor helper baselines the existing export file', () => {
+    const body = page('enterprise/shirudo.mdx');
+    assert.match(body, /end of the last complete line/);
+    assert.match(body, /loss_known/);
   });
 });

@@ -86,3 +86,36 @@ func assertPrivateMode(t testing.TB, path string, want os.FileMode) {
 		t.Fatalf("private path %s mode = %04o, want %04o", path, got, want)
 	}
 }
+
+// PrivateSubdir creates fixture children of root with mode 0700; existing
+// children are reused. It is the Unix counterpart of the Windows helper,
+// which also makes the test user the owner of each new child.
+func PrivateSubdir(t *testing.T, root string, names ...string) string {
+	t.Helper()
+	dir := root
+	for _, name := range names {
+		if name == "" || name == "." || name == ".." || filepath.Base(name) != name {
+			t.Fatal("invalid private fixture component")
+		}
+		dir = filepath.Join(dir, name)
+		if err := os.Mkdir(dir, 0o700); err != nil && !os.IsExist(err) {
+			t.Fatalf("create private fixture directory: %v", err)
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatalf("protect private fixture directory: %v", err)
+		}
+	}
+	return dir
+}
+
+// PrivateDir creates path, which must not exist yet, as a 0700 directory.
+func PrivateDir(t *testing.T, path string) string {
+	t.Helper()
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatalf("create private fixture directory: %v", err)
+	}
+	if err := os.Chmod(path, 0o700); err != nil {
+		t.Fatalf("protect private fixture directory: %v", err)
+	}
+	return path
+}

@@ -477,11 +477,7 @@ def _toggle_connector_guardrail(
             indent="  ",
         )
     else:
-        ux.subhead(
-            f"--no-restart specified: a running gateway runs the connector {action} from "
-            "config.yaml without a restart (Secure Client: at the next restart).",
-            indent="  ",
-        )
+        ux.subhead(_no_restart_note(app, action), indent="  ")
     click.echo()
 
     if not yes and not _confirm_proceed():
@@ -1024,11 +1020,11 @@ def status_cmd(app: AppContext, connector_flag: str | None, as_json: bool = Fals
     posture_rows: list[str] = []
     for name in actives:
         if not secure_client and normalize_connector(name) == "cursor":
-            runtime_limit_rows.append(
-                "Cursor Agent CLI 2026.10.01 does not send beforeSubmitPrompt; prompt text is not inspected "
-                "and fail-closed applies only to hook events the CLI sends. "
-                "Check hook_decision rows for actual coverage"
-            )
+            from defenseclaw.cursor_contract import cursor_prompt_hook_limitation
+
+            cursor_limit = cursor_prompt_hook_limitation(app.store)
+            if cursor_limit:
+                runtime_limit_rows.append(cursor_limit)
         cmode = gc.effective_mode(name) if hasattr(gc, "effective_mode") else (gc.mode or "observe")
         configured_cfm = gc.effective_hook_fail_mode(name) if hasattr(gc, "effective_hook_fail_mode") else fail_mode
         cfm = configured_cfm
@@ -2099,7 +2095,7 @@ def _outage_open_note(app: AppContext, calls: str) -> str:
 
 _PER_USER_OUTAGE_RULE = (
     "On a per-user install an explicit saved mode wins (except OpenClaw under the strict policy and "
-    "ZeptoClaw model requests, which stay closed); a managed computer or Secure Client uses the "
+    "ZeptoClaw model requests, which stay closed); a managed computer uses the "
     "administrator mode. When unset, the gateway-outage mode follows the "
     "policy tier: the default (balanced) and permissive rule packs let a call run with a warning while "
     "the gateway is not running, strict blocks it. "
@@ -2945,8 +2941,8 @@ def _log_hilt(app: AppContext, details: str) -> None:
 @click.option(
     "--restart/--no-restart",
     default=True,
-    help="On Secure Client, restart the gateway so the new HILT policy takes effect (default: on); "
-    "elsewhere the running gateway applies it without a restart.",
+    help="Restart a gateway that reads HILT settings at startup (default: on). "
+    "Other running gateways apply changes without a restart.",
 )
 @click.option("--yes", is_flag=True, help="Skip the confirmation prompt.")
 @pass_ctx
@@ -3720,7 +3716,17 @@ def list_packs_cmd(app: AppContext, json_out: bool) -> None:
     ux.section("Guardrail rule packs", indent="  ")
 
     ux.echo(f"  • {ux._style('built-in presets:', fg='bright_black', bold=True)}")
+    from defenseclaw.guardrail_profiles import pack_differs_from_bundle
+
     for pname, desc in _RULE_PACK_PRESETS:
+        # GAP-2342: a seeded pack with a file the user edited is not "the shipped baseline".
+        try:
+            differs = pack_differs_from_bundle(policy_catalog.policy_root(app.cfg), pname)
+        except Exception:  # noqa: BLE001 - a listing never fails on this note.
+            differs = []
+        if differs:
+            shown = desc[:-1] if desc.endswith(".") else desc
+            desc = f"{shown}; your seeded copy differs from this release's ({', '.join(differs)})."
         click.echo(f"      - {ux.accent(pname)}: {ux.dim(desc)}")
     click.echo()
 
@@ -4477,6 +4483,10 @@ def _listed_now(app: AppContext, dotted: str, loaded: list) -> list:
     try:
         with open(config_path_for_data_dir(app.cfg.data_dir), "rb") as handle:
             value = yaml.safe_load(handle.read()) or {}
+        from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+        if sandbox_version_shape_error(value) is not None:
+            return list(loaded)
     except (OSError, ValueError, yaml.YAMLError):
         return list(loaded)
     for part in config_writer.parse_path(dotted):
@@ -5482,6 +5492,41 @@ def _stale_rule_changes(cfg, pack_dir: str, connector_key: str | None) -> tuple[
     return changes, dropped
 
 
+def _no_restart_note(app: AppContext, action: str) -> str:
+    """What --no-restart leaves, in the words of the install running the command.
+
+    A per-user install never reads about Secure Client; only a Secure Client
+    gateway waits for its next restart.
+    """
+    note = f"--no-restart specified: a running gateway runs the connector {action} from config.yaml without a restart"
+    return note + (" (Secure Client: at the next restart)." if _secure_client_fail_mode(app) else ".")
+
+
+def _refuse_gateway_owned_rule(rule_id: str, what: str, fail) -> None:
+    """Refuse to change a protection the gateway reports itself (GAP-2502).
+
+    The gateway raises these findings from its own code, so a ``rules.disable``
+    or ``severity_overrides`` entry never changes them: the CLI used to say
+    "turned off" while the protection kept firing. The id list is the
+    gateway's own (``policy_catalog.gateway_owned_rule_ids``).
+    """
+    from defenseclaw import policy_catalog
+
+    owned = policy_catalog.gateway_owned_rule_ids()
+    if owned is None:
+        fail(
+            1,
+            f"Cannot check whether {rule_id} is a protection that cannot be turned off "
+            "(the DefenseClaw install is missing its protection list). Nothing was changed.",
+        )
+    if rule_id.strip().upper() in owned:
+        fail(
+            1,
+            f"{rule_id} protects DefenseClaw itself: this protection cannot be turned off{what}. "
+            "Nothing was changed.",
+        )
+
+
 def _change_rule_lists(
     app: AppContext, rule_id: str, connector: str | None, profile: str | None, *, enable: bool, json_out: bool
 ) -> None:
@@ -5498,6 +5543,8 @@ def _change_rule_lists(
     rule_id = rule_id.strip()
     if not _RULE_ID.fullmatch(rule_id):
         _fail(1, f"{rule_id!r} isn't a rule ID (letters, digits, ., _ and -). Nothing was changed.")
+    if not enable:
+        _refuse_gateway_owned_rule(rule_id, "", _fail)
     profile_name = _resolve_profile(app, profile, _fail)
     connector_key = None
     if connector:
@@ -5595,6 +5642,7 @@ def rule_severity_cmd(
     rule_id = rule_id.strip()
     if not _RULE_ID.fullmatch(rule_id):
         _fail(1, f"{rule_id!r} isn't a rule ID (letters, digits, ., _ and -). Nothing was changed.")
+    _refuse_gateway_owned_rule(rule_id, " and its severity cannot be changed", _fail)
     profile_name = _resolve_profile(app, profile, _fail)
     connector_key = normalize_connector(connector) if connector else None
     if connector and not profile_name:
@@ -6609,7 +6657,7 @@ def profile_explain_cmd(app: AppContext, user: str, connector: str, agent: str, 
             timeout=PROFILE_EXPLAIN_TIMEOUT_SECONDS,
         )
         try:
-            result = client.guardrail_profile_resolve(user=user, connector=connector, agent=agent)
+            result = client.guardrail_profile_resolve(user=user, connector=connector, agent=agent, fresh_groups=True)
         finally:
             client.close()
     except requests.exceptions.ReadTimeout:

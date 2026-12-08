@@ -146,15 +146,29 @@ func profileMeetDecisionForFindings(
 	ctx context.Context, cfg *config.Config, connector string, findings []RuleFinding,
 	confirmable, content bool,
 ) (action string, floorConfirm bool) {
+	action, floorConfirm, _ = profileMeetDecisionWithRawForFindings(ctx, cfg, connector, findings, confirmable, content)
+	return action, floorConfirm
+}
+
+// profileMeetDecisionWithRawForFindings keeps the member's pre-observe action
+// for audit while the meet's effective action still prevents an observing
+// member from enforcing a block on another member.
+func profileMeetDecisionWithRawForFindings(
+	ctx context.Context, cfg *config.Config, connector string, findings []RuleFinding,
+	confirmable, content bool,
+) (action string, floorConfirm bool, rawAction string) {
 	resolved := resolvedGuardrailProfileFrom(ctx)
 	if resolved == nil || resolved.set == nil {
-		return singleProfileDecisionForFindings(cfg, connector, findings, confirmable, content)
+		action, floorConfirm = singleProfileDecisionForFindings(cfg, connector, findings, confirmable, content)
+		return action, floorConfirm, action
 	}
 	meet := resolved.evaluationMeet()
 	if meet == nil {
-		return singleProfileDecisionForFindings(cfg, connector, findings, confirmable, content)
+		action, floorConfirm = singleProfileDecisionForFindings(cfg, connector, findings, confirmable, content)
+		return action, floorConfirm, action
 	}
 	action = guardrailActionAllow
+	rawAction = guardrailActionAllow
 	for _, member := range meet.members {
 		memberCfg := resolved.set.profileConfig(member)
 		var own []RuleFinding
@@ -164,6 +178,7 @@ func profileMeetDecisionForFindings(
 			}
 		}
 		candidate, memberFloor := singleProfileDecisionForFindings(memberCfg, connector, own, confirmable, content)
+		rawAction = strongerGuardrailAction(rawAction, candidate)
 		if !configBlocksOn(memberCfg, connector, requestProfilePath(ctx)) &&
 			(candidate == guardrailActionBlock || candidate == guardrailActionConfirm) {
 			candidate, memberFloor = guardrailActionAlert, false
@@ -176,7 +191,7 @@ func profileMeetDecisionForFindings(
 		}
 		action = strongerGuardrailAction(action, candidate)
 	}
-	return action, floorConfirm && action == guardrailActionConfirm
+	return action, floorConfirm && action == guardrailActionConfirm, rawAction
 }
 
 // singleProfileActionForFindings is the verdict of one profile's findings:
@@ -276,6 +291,16 @@ func strongerGuardrailAction(left, right string) string {
 		return right
 	}
 	return left
+}
+
+// hookRawActionForVerdict uses the final decision after every hook lane.
+// Only an observing profile member can contribute a stronger raw action
+// that was deliberately downgraded before the later lanes ran.
+func hookRawActionForVerdict(verdict *ToolInspectVerdict) string {
+	if verdict == nil {
+		return guardrailActionAllow
+	}
+	return normalizeCodexAction(strongerGuardrailAction(verdict.Action, verdict.profileMeetRawAction))
 }
 
 // guardrailActionForRank maps a severity rank to an action: block at or above

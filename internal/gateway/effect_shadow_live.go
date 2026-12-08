@@ -6,6 +6,8 @@ package gateway
 
 import (
 	"context"
+	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -17,6 +19,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 )
 
@@ -119,6 +122,8 @@ func effectShadowBudgetReason(call effects.Call) string {
 // extractor keeps its classification and carries the reason
 // extract_cap_exceeded. The clock is read only for the cost it reports.
 func effectShadowRun(request trustedActionRequest, mode effectRulesMode, tiers ...effectTierMode) (results []EffectShadowResult) {
+	endScope := actionfacts.BeginCallScope()
+	defer endScope()
 	start := time.Now()
 	results = make([]EffectShadowResult, len(tiers))
 	for i := range results {
@@ -150,6 +155,25 @@ func effectShadowRun(request trustedActionRequest, mode effectRulesMode, tiers .
 		return finish(reason, 0)
 	}
 	opts = effectAccountOptions(call, opts, request.effectLogin)
+	if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution &&
+		(opts.Flavor == effects.FlavorWindows) == (runtime.GOOS == "windows") {
+		opts.LinkNameExists = func(name string) bool {
+			_, err := hookpaths.Lstat(name)
+			return err == nil
+		}
+		opts.LinkNameIsDir = func(name string) bool {
+			info, err := hookpaths.Stat(name)
+			return err == nil && info.IsDir()
+		}
+		opts.LinkNameIsSymlink = func(name string) bool {
+			info, err := hookpaths.Lstat(name)
+			return err == nil && info.Mode()&os.ModeSymlink != 0
+		}
+		opts.LinkNameResolved = func(name string) (string, bool) {
+			resolved, err := hookpaths.EvalSymlinks(name)
+			return resolved, err == nil
+		}
+	}
 	if effectShadowFaultHook != nil {
 		effectShadowFaultHook()
 	}
@@ -160,6 +184,12 @@ func effectShadowRun(request trustedActionRequest, mode effectRulesMode, tiers .
 	// (DET111 ruling R1): each tier keeps the stronger cell of the two
 	// readings, so the host reading only raises.
 	altOpts, hasAlt := effectPowerShellHostConflict(request, opts)
+	if hasAlt && altOpts.Flavor != opts.Flavor {
+		altOpts.LinkNameExists = nil
+		altOpts.LinkNameIsDir = nil
+		altOpts.LinkNameIsSymlink = nil
+		altOpts.LinkNameResolved = nil
+	}
 	var altResult effects.Result
 	var altFacts []*semanticpb.EffectFact
 	if hasAlt {
@@ -222,9 +252,12 @@ func effectShadowRun(request trustedActionRequest, mode effectRulesMode, tiers .
 	if effectExtractCut(result) || hasAlt && effectExtractCut(altResult) {
 		return finish(effectShadowReasonCut, len(result.Effects))
 	}
-	fetchRule := effectFetchedScriptRule(result)
+	fetchRule, fetchNoExec := effectFetchedScriptRule(result)
+	if fetchRule == "" {
+		fetchRule, fetchNoExec = windowsPOSIXFetchedScriptRule(call, opts, result)
+	}
 	for i := range results {
-		results[i].FetchedScriptRule = fetchRule
+		results[i].FetchedScriptRule, results[i].FetchedScriptNoExec = fetchRule, fetchNoExec
 	}
 	// A twin of a call records no alias: a twin judged as its own outermost
 	// dispatch (stateTwinMutates) would otherwise remember its spelling's

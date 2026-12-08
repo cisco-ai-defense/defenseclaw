@@ -26,6 +26,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -35,6 +36,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config/configwrite"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/pathidentity"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/box"
 )
 
 // The Windows bundle lifecycle supplies generation metadata for a staged
@@ -89,16 +91,21 @@ var (
 
 var configMigrateCmd = &cobra.Command{
 	Use:   "migrate",
-	Short: "Migrate config.yaml to config_version 9 (data.json, *_actions and audit.db block lists move into config)",
-	Long: "Moves the admission policy from policies/rego/data.json, the skill/mcp/plugin_actions keys, " +
+	Short: "Migrate config.yaml to config_version 10 (or back to 9 for an older release)",
+	Long: "--to 10 (the default) runs every step a config_version 8 or 9 file needs. " +
+		"8 -> 9 moves the admission policy from policies/rego/data.json, the skill/mcp/plugin_actions keys, " +
 		"rule_pack_dir, the v8 scanner keys, update_check, a leftover privacy section and (on a per-user install) the operator " +
-		"block/allow entries of audit.db into config.yaml. It keeps config.yaml.v8.bak and writes " +
-		"migration-v9.json with every value moved and every conflict. --dry-run changes nothing.",
+		"block/allow entries of audit.db into config.yaml; it keeps config.yaml.v8.bak and writes " +
+		"migration-v9.json with every value moved and every conflict. 9 -> 10 moves openshell to sandbox " +
+		"(the OpenShell-only keys under sandbox.openshell) and enterprise.openshell to enterprise.sandbox.openshell; " +
+		"it keeps config.yaml.v9.bak and writes migration-v10.json. --to 9 on a config_version 10 file moves " +
+		"those keys back, keeping every value, for a release that reads config_version 9; it keeps " +
+		"config.yaml.v10.bak. --dry-run changes nothing.",
 	Args:         cobra.NoArgs,
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		if configMigrateTo != config.ConfigVersionV9 {
-			return fmt.Errorf("config migrate supports --to %d only", config.ConfigVersionV9)
+		if configMigrateTo != config.ConfigVersionV9 && configMigrateTo != config.ConfigVersionV10 {
+			return fmt.Errorf("config migrate supports --to %d and --to %d", config.ConfigVersionV9, config.ConfigVersionV10)
 		}
 		if configMigrateDryRun && configMigrateAck {
 			// --ack writes migration-v9.json, and --dry-run writes nothing (GAP-0627).
@@ -142,21 +149,122 @@ var configMigrateCmd = &cobra.Command{
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), "Marked the config_version 9 migration record as read.")
 			return err
 		}
+		ctx := context.Background()
+		raw, _ := os.ReadFile(path)
+		version := config.SourceConfigVersion(raw)
+		if configMigrateTo == config.ConfigVersionV9 && version == config.ConfigVersionV10 {
+			if err := checkBoxDowngradeState(path, raw, configMigrateDataDir); err != nil {
+				return err
+			}
+			down, err := config.MigrateV10ToV9(ctx, config.MigrateV10Input{ConfigPath: path, Source: raw, DryRun: configMigrateDryRun})
+			if err != nil {
+				return err
+			}
+			return printConfigMigrateV10Result(cmd, down, nil)
+		}
 		input, err := configMigrateV9Input(path)
 		if err != nil {
 			return err
 		}
 		input.DryRun = configMigrateDryRun
-		result, err := config.MigrateV9(context.Background(), input)
+		result, err := config.MigrateV9(ctx, input)
 		if err != nil {
 			return err
 		}
-		return printConfigMigrateResult(cmd, result)
+		// A managed configuration is the administrator's: it stays on
+		// config_version 9, which this release reads (mapped in memory).
+		if configMigrateTo == config.ConfigVersionV9 || input.Managed && version <= config.ConfigVersionV9 {
+			return printConfigMigrateResult(cmd, result)
+		}
+		// MigrateV9 ran first on a config_version 9 or 10 file too: it folds
+		// a legacy custom-providers.json and completes a pending v9 record.
+		// 8 -> 9 -> 10: the second step reads what the first wrote (or, for
+		// --dry-run, would write).
+		upInput := config.MigrateV10Input{ConfigPath: path, DryRun: configMigrateDryRun}
+		if configMigrateDryRun {
+			upInput.Source = result.Migrated
+		}
+		up, err := config.MigrateV10(ctx, upInput)
+		if err != nil {
+			return err
+		}
+		if result.Record.FromVersion >= config.ConfigVersionV9 && result.ProvidersFold == nil && len(result.Written) == 0 {
+			result = nil // nothing ran before the 9 -> 10 step
+		}
+		return printConfigMigrateV10Result(cmd, up, result)
 	},
 }
 
+// A version 9 release cannot read Box's private records. Refuse before the
+// config writer runs, including in dry-run mode, until every Box is removed.
+func checkBoxDowngradeState(path string, raw []byte, requestedDataDir string) error {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("resolve config path before downgrade: %w", err)
+	}
+	cfg, err := config.LoadRuntimeV8InspectionCandidateFromBytes(path, raw)
+	if err != nil {
+		return fmt.Errorf("inspect Box state before config downgrade: %w", err)
+	}
+	runtimeDir := cfg.DataDir
+	if !filepath.IsAbs(runtimeDir) {
+		runtimeDir, err = filepath.Abs(runtimeDir)
+		if err != nil {
+			return fmt.Errorf("resolve runtime data directory before downgrade: %w", err)
+		}
+	}
+	dataDirs := []string{filepath.Clean(runtimeDir)}
+	dataDir := config.MigrationDataDir(absPath, raw)
+	if !filepath.IsAbs(dataDir) {
+		dataDir = filepath.Join(filepath.Dir(absPath), dataDir)
+	}
+	dataDir = filepath.Clean(dataDir)
+	if !slices.Contains(dataDirs, dataDir) {
+		dataDirs = append(dataDirs, dataDir)
+	}
+	if requestedDataDir != "" {
+		if strings.HasPrefix(requestedDataDir, "~/") {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return fmt.Errorf("resolve requested data directory before downgrade: %w", err)
+			}
+			requestedDataDir = filepath.Join(home, requestedDataDir[2:])
+		}
+		requestedDataDir, err = filepath.Abs(requestedDataDir)
+		if err != nil {
+			return fmt.Errorf("resolve requested data directory before downgrade: %w", err)
+		}
+		if !slices.Contains(dataDirs, requestedDataDir) {
+			dataDirs = append(dataDirs, requestedDataDir)
+		}
+	}
+	var names []string
+	unknown := false
+	for _, dataDir := range dataDirs {
+		found, uncertain := box.DowngradeState(dataDir, cfg.Sandbox.Box.DataDir)
+		unknown = unknown || uncertain
+		for _, name := range found {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	slices.Sort(names)
+	if len(names) == 0 && !unknown {
+		return nil
+	}
+	var detail []string
+	for _, name := range names {
+		detail = append(detail, fmt.Sprintf("%s (stop with `defenseclaw sandbox stop %s`, then delete with `defenseclaw sandbox delete %s`)", name, name, name))
+	}
+	if unknown {
+		detail = append(detail, "unreadable or incomplete Box state; inspect the Box records and data directory")
+	}
+	return fmt.Errorf("config: cannot downgrade to config_version 9 while Strands Box state remains: %s", strings.Join(detail, "; "))
+}
+
 func init() {
-	configMigrateCmd.Flags().IntVar(&configMigrateTo, "to", config.ConfigVersionV9, "target config_version")
+	configMigrateCmd.Flags().IntVar(&configMigrateTo, "to", config.ConfigVersionV10, "target config_version (10, or 9 to move a config_version 10 file back)")
 	configMigrateCmd.Flags().StringVar(&configMigratePath, "config", "", "config.yaml (default: <data-dir>/config.yaml)")
 	configMigrateCmd.Flags().StringVar(&configMigrateDataDir, "data-dir", "", "data directory holding config.yaml")
 	configMigrateCmd.Flags().BoolVar(&configMigrateDryRun, "dry-run", false, "show what would move; write nothing")
@@ -172,7 +280,7 @@ func init() {
 func printProvidersFold(out io.Writer, fold *config.ProvidersFold, written []string, dryRun bool) error {
 	switch {
 	case fold.Refused != "":
-		fmt.Fprintf(out, "config.yaml is config_version 9; %s was not folded into it.\n", fold.Overlay)
+		fmt.Fprintf(out, "config.yaml is already migrated; %s was not folded into it.\n", fold.Overlay)
 	case dryRun:
 		fmt.Fprintf(out, "Would fold %s into config.yaml llm_providers.custom: %s.\n", fold.Overlay, strings.Join(fold.Folded, ", "))
 	default:
@@ -576,6 +684,72 @@ func printConfigMigrateResult(cmd *cobra.Command, result *config.MigrateV9Result
 	}
 	for _, line := range r.UnenforcedRegoData {
 		fmt.Fprintf(out, "  WARNING  %s\n", line)
+	}
+	if len(result.Written) > 0 {
+		fmt.Fprintf(out, "Wrote %s.\n", strings.Join(result.Written, ", "))
+	}
+	return nil
+}
+
+// printConfigMigrateV10Result reports a 9 -> 10 migration or its inverse,
+// after the 8 -> 9 one when prior is set (`--to 10` on a config_version 8
+// file). JSON carries the last step's record and every file written.
+func printConfigMigrateV10Result(cmd *cobra.Command, result *config.MigrateV10Result, prior *config.MigrateV9Result) error {
+	out := cmd.OutOrStdout()
+	written := append([]string{}, result.Written...)
+	if prior != nil {
+		written = append(append([]string{}, prior.Written...), written...)
+	}
+	if configMigrateJSON {
+		payload := struct {
+			Migrated      bool                    `json:"migrated"`
+			DryRun        bool                    `json:"dry_run"`
+			Written       []string                `json:"written"`
+			Record        config.MigrationRecord  `json:"record"`
+			PriorRecord   *config.MigrationRecord `json:"prior_record,omitempty"`
+			ProvidersFold *config.ProvidersFold   `json:"providers_fold,omitempty"`
+		}{Migrated: !result.Already && !configMigrateDryRun, DryRun: configMigrateDryRun, Written: written, Record: result.Record}
+		if prior != nil {
+			if prior.Record.FromVersion == config.ObservabilityV8ConfigVersion {
+				payload.PriorRecord = &prior.Record
+			}
+			payload.ProvidersFold = prior.ProvidersFold
+		}
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(payload)
+	}
+	if prior != nil {
+		if prior.Record.FromVersion != config.ObservabilityV8ConfigVersion {
+			// The file was on 9 or 10: only the providers fold is news.
+			if prior.ProvidersFold != nil {
+				if err := printProvidersFold(out, prior.ProvidersFold, prior.Written, configMigrateDryRun); err != nil {
+					return err
+				}
+			}
+		} else if err := printConfigMigrateResult(cmd, prior); err != nil {
+			return err
+		}
+	}
+	r := result.Record
+	if result.Already {
+		_, err := fmt.Fprintf(out, "config.yaml is already config_version %d; nothing to migrate.\n", r.ToVersion)
+		return err
+	}
+	verb := "Migrated"
+	if configMigrateDryRun {
+		verb = "Would migrate"
+	}
+	if r.ToVersion == config.ConfigVersionV9 {
+		fmt.Fprintf(out, "%s config.yaml back to config_version 9 (sandbox -> openshell, enterprise.sandbox.openshell -> enterprise.openshell).\n", verb)
+	} else {
+		fmt.Fprintf(out, "%s config.yaml to config_version 10: %d keys moved.\n", verb, len(r.Moved))
+	}
+	for _, move := range r.Moved {
+		fmt.Fprintf(out, "  moved    %s -> %s\n", move.From, move.To)
+	}
+	for _, note := range r.Notes {
+		fmt.Fprintf(out, "  note     %s\n", note)
 	}
 	if len(result.Written) > 0 {
 		fmt.Fprintf(out, "Wrote %s.\n", strings.Join(result.Written, ", "))

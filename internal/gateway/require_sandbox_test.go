@@ -19,17 +19,23 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/daemon"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxreg"
 )
 
 // useSandboxAvailability replaces the gateway's availability probe with a
@@ -44,6 +50,78 @@ func useSandboxAvailability(t *testing.T, access func(path string, uid int) sand
 	old := defaultSandboxAvailability
 	defaultSandboxAvailability = probe
 	t.Cleanup(func() { defaultSandboxAvailability = old })
+	// A real listener on the test machine must not change a policy fixture.
+	oldHolder := sandboxSlotHolder
+	sandboxSlotHolder = func(int) (int, bool) { return 0, false }
+	t.Cleanup(func() { sandboxSlotHolder = oldHolder })
+}
+
+func TestRequireSandboxSlotProbeSkipsProcessWalkWithoutListener(t *testing.T) {
+	oldDial, oldFind := sandboxSlotDial, sandboxSlotFindPortHolder
+	t.Cleanup(func() { sandboxSlotDial, sandboxSlotFindPortHolder = oldDial, oldFind })
+	sandboxSlotDial = func(int) error { return syscall.ECONNREFUSED }
+	finds := 0
+	sandboxSlotFindPortHolder = func(string, int) (daemon.PortHolder, error) {
+		finds++
+		return daemon.PortHolder{UID: 5002, Command: "openshell-gateway"}, nil
+	}
+	if uid, held := sandboxSlotHolder(17071); held || uid != 0 || finds != 0 {
+		t.Fatalf("free slot = uid %d held %v lookups %d", uid, held, finds)
+	}
+	sandboxSlotDial = func(int) error { return nil }
+	if uid, held := sandboxSlotHolder(17072); !held || uid != 5002 || finds != 1 {
+		t.Fatalf("managed slot = uid %d held %v lookups %d", uid, held, finds)
+	}
+	sandboxSlotFindPortHolder = func(string, int) (daemon.PortHolder, error) {
+		finds++
+		return daemon.PortHolder{UID: 5002, Command: "nc"}, nil
+	}
+	if _, held := sandboxSlotHolder(17073); held {
+		t.Fatal("an unrelated listener was called a managed sandbox slot")
+	}
+	sandboxSlotFindPortHolder = func(string, int) (daemon.PortHolder, error) {
+		finds++
+		return daemon.PortHolder{}, daemon.ErrNoListener
+	}
+	if uid, held := sandboxSlotHolder(17074); !held || uid != -1 {
+		t.Fatalf("hidden listener = uid %d held %v, want unknown occupied slot", uid, held)
+	}
+	before := finds
+	if uid, held := sandboxSlotHolder(17074); !held || uid != -1 || finds != before+1 {
+		t.Fatalf("rechecked hidden listener = uid %d held %v lookups %d, want %d", uid, held, finds, before+1)
+	}
+}
+
+// A known other holder can release the port and leave its registration in the
+// store. The next hook must inspect the listener again before an alert floor
+// can allow an unsandboxed required agent run.
+func TestRequireSandboxKnownHolderChangeCannotAllowOwnListener(t *testing.T) {
+	realHolder := sandboxSlotHolder
+	useSandboxAvailability(t, sandboxDevicesUsable)
+	sandboxSlotHolder = realHolder
+	oldDial, oldFind, oldRegistered := sandboxSlotDial, sandboxSlotFindPortHolder, sandboxSlotRegistered
+	t.Cleanup(func() {
+		sandboxSlotDial, sandboxSlotFindPortHolder, sandboxSlotRegistered = oldDial, oldFind, oldRegistered
+	})
+	sandboxSlotDial = func(int) error { return nil }
+	currentUID := 5002
+	finds := 0
+	sandboxSlotFindPortHolder = func(string, int) (daemon.PortHolder, error) {
+		finds++
+		return daemon.PortHolder{UID: currentUID, Command: "openshell-gateway"}, nil
+	}
+	sandboxSlotRegistered = func(_ *APIServer, uid int) (bool, error) { return uid == 5002, nil }
+	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, "claudecode")
+	const port = 19753 // separate from other slot fixtures and the default
+	api.scannerCfg.Enterprise.Sandbox.OpenShell.GatewayPort = port
+	if uid, held := sandboxSlotHolder(port); !held || uid != 5002 || finds != 1 {
+		t.Fatalf("first listener = uid %d held %v lookups %d", uid, held, finds)
+	}
+	currentUID = 1001 // the kernel-verified caller of postRequireSandboxHook
+	out := postRequireSandboxHook(t, api, requireSandboxHooks[0], requireSandboxProject(t), nil, nil)
+	if out["action"] != "block" || finds != 2 {
+		t.Fatalf("listener moved to caller but required host run was allowed: action=%v lookups=%d output=%v", out["action"], finds, out)
+	}
 }
 
 func sandboxDevicesUsable(string, int) sandboxDeviceAccess {
@@ -63,10 +141,10 @@ func requireSandboxTestAPI(t *testing.T, whenUnavailable string, required ...str
 	cfg := &config.Config{DataDir: t.TempDir(), DeploymentMode: "managed_enterprise"}
 	cfg.Enterprise.Profile = managed.ProfileStandalone
 	cfg.Guardrail.Mode = "observe"
-	cfg.OpenShell.Enabled = true
-	cfg.OpenShell.Admin.RequiredFor = required
-	cfg.OpenShell.Admin.WhenUnavailable = whenUnavailable
-	cfg.OpenShell.Admin.RequestAccess = "it-security@example.com"
+	cfg.Sandbox.Enabled = true
+	cfg.Sandbox.Admin.RequiredFor = required
+	cfg.Sandbox.Admin.WhenUnavailable = whenUnavailable
+	cfg.Sandbox.Admin.RequestAccess = "it-security@example.com"
 	return &APIServer{scannerCfg: cfg, store: store, logger: logger}, store
 }
 
@@ -256,6 +334,387 @@ func TestRequireSandboxIgnoresBypassAndForgedSandboxClaims(t *testing.T) {
 
 // TestRequireSandboxWhenUnavailable covers both when_unavailable values on
 // an account that can't run a sandbox (no docker).
+func TestRequireSandboxUnavailableAlertNoticesOncePerSession(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesMissing)
+	hook := requireSandboxHooks[1] // Codex tool calls carry distinct invocation ids.
+	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
+	oldRecord := recordRequireSandbox
+	var records []requireSandboxRecord
+	recordRequireSandbox = func(_ context.Context, _ *APIServer, rec requireSandboxRecord) { records = append(records, rec) }
+	t.Cleanup(func() { recordRequireSandbox = oldRecord })
+	project := requireSandboxProject(t)
+	first := postRequireSandboxHook(t, api, hook, project, nil, nil)
+	if !strings.Contains(fmt.Sprint(first), "your administrators were alerted") {
+		t.Fatalf("first alert omitted user notice: %v", first)
+	}
+	output, _ := first["codex_output"].(map[string]any)
+	if !strings.Contains(fmt.Sprint(output["systemMessage"]), "your administrators were alerted") {
+		t.Fatalf("first Codex alert was only sent to the model: %v", first)
+	}
+	hook.body = strings.Replace(hook.body, `"tool_use_id":"u1"`, `"tool_use_id":"u2"`, 1)
+	second := postRequireSandboxHook(t, api, hook, project, nil, nil)
+	if strings.Contains(fmt.Sprint(second), "your administrators were alerted") {
+		t.Fatalf("second hook repeated user notice: %v", second)
+	}
+	if len(records) != 1 || records[0].Connector != "codex" || records[0].Reason != "no_docker" || !records[0].Allowed {
+		t.Fatalf("unavailable records = %+v, want one allowed no_docker for codex", records)
+	}
+}
+
+func TestRequireSandboxClaudeAlertVisibleOnFirstPrompt(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesMissing)
+	hook := requireSandboxHooks[0]
+	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
+	first := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
+	output, _ := first["claude_code_output"].(map[string]any)
+	shown, _ := output["systemMessage"].(string)
+	if !strings.Contains(shown, "your administrators were alerted") {
+		t.Fatalf("first Claude alert was not user-visible: %v", first)
+	}
+	second := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
+	output, _ = second["claude_code_output"].(map[string]any)
+	if shown, _ := output["systemMessage"].(string); strings.Contains(shown, "your administrators were alerted") {
+		t.Fatalf("repeated user-visible alert: %v", second)
+	}
+}
+
+func TestRequireSandboxAlertSessionExpires(t *testing.T) {
+	s := &requireSandboxAlertSessions{}
+	if notice, record := s.first("caller", "claudecode", "session", "no_docker", ""); !notice || !record {
+		t.Fatal("the current session should receive a notice and administrator record")
+	}
+	if notice, record := s.first("caller", "claudecode", "session", "no_docker", ""); notice || record {
+		t.Fatal("the same reason and holder should not repeat a notice or record")
+	}
+	if notice, record := s.first("caller", "claudecode", "session", sandboxAccountBusyCode, "sandbox-holder"); notice || !record {
+		t.Fatal("a changed reason and holder should receive only a new administrator record")
+	}
+	if notice, record := s.first("caller", "claudecode", "session", sandboxAccountBusyCode, "new-holder"); notice || !record {
+		t.Fatal("a changed verified holder should receive only a new administrator record")
+	}
+	s.Lock()
+	s.seen[requireSandboxAlertKey("notice", "caller", "claudecode", "session")] = time.Now().Add(-25 * time.Hour)
+	s.seen[requireSandboxAlertKey("record", "caller", "claudecode", "session", "no_docker", "")] = time.Now().Add(-25 * time.Hour)
+	s.Unlock()
+	if notice, record := s.first("caller", "claudecode", "session", "no_docker", ""); !notice || !record {
+		t.Fatal("a reused session id hid the next day's alert")
+	}
+}
+
+func TestRequireSandboxAlertSessionCapacityKeepsLiveKeys(t *testing.T) {
+	s := &requireSandboxAlertSessions{}
+	if notice, record := s.first("caller", "codex", "original", "no_docker", ""); !notice || !record {
+		t.Fatal("first alert was suppressed")
+	}
+	for i := 0; i < 4096; i++ {
+		if notice, record := s.first("caller", "codex", fmt.Sprintf("other-%d", i), "no_docker", ""); !notice || !record {
+			t.Fatalf("new session %d was suppressed", i)
+		}
+	}
+	if notice, record := s.first("caller", "codex", "original", "no_docker", ""); notice || record {
+		t.Fatal("capacity reset repeated an alert within the same session")
+	}
+}
+
+func TestRequireSandboxSlotBusyNamesHolder(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesUsable)
+	oldHolder, oldAccount, oldRegistered := sandboxSlotHolder, sandboxAccountNow, sandboxSlotRegistered
+	busyHolder := func(port int) (int, bool) {
+		if port != config.DefaultEnterpriseOpenShellGatewayPort {
+			t.Errorf("checked port %d, want OpenShell gateway port", port)
+		}
+		return 5002, true
+	}
+	sandboxSlotHolder = busyHolder
+	sandboxAccountNow = func(int) (string, error) { return "sandbox-holder", nil }
+	sandboxSlotRegistered = func(*APIServer, int) (bool, error) { return true, nil }
+	t.Cleanup(func() {
+		sandboxSlotHolder, sandboxAccountNow, sandboxSlotRegistered = oldHolder, oldAccount, oldRegistered
+	})
+	hook := requireSandboxHooks[0]
+	api, _ := requireSandboxTestAPI(t, "", hook.connector)
+	out := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
+	reason, _ := out["reason"].(string)
+	if out["action"] != "block" || !strings.Contains(reason, "sandbox-holder") ||
+		!strings.Contains(reason, "stop their sandboxes") || !strings.Contains(reason, "another host") {
+		t.Fatalf("required_for slot refusal = %v", out)
+	}
+	oldRecord := recordRequireSandbox
+	var alertRecords []requireSandboxRecord
+	recordRequireSandbox = func(_ context.Context, _ *APIServer, rec requireSandboxRecord) {
+		alertRecords = append(alertRecords, rec)
+	}
+	t.Cleanup(func() { recordRequireSandbox = oldRecord })
+	alertAPI, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
+	alertOut := postRequireSandboxHook(t, alertAPI, hook, requireSandboxProject(t), nil, nil)
+	if alertOut["action"] != "allow" || !strings.Contains(fmt.Sprint(alertOut), "sandbox-holder") ||
+		!strings.Contains(fmt.Sprint(alertOut), "stop their sandboxes") {
+		t.Fatalf("occupied slot under alert floor did not allow with holder advice: %v", alertOut)
+	}
+	if len(alertRecords) != 1 || alertRecords[0].Reason != sandboxAccountBusyCode || !alertRecords[0].Allowed {
+		t.Fatalf("occupied-slot alert records = %+v", alertRecords)
+	}
+	useSandboxAvailability(t, sandboxDevicesMissing)
+	sandboxSlotHolder = busyHolder
+	missingAlertAPI, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
+	missingOut := postRequireSandboxHook(t, missingAlertAPI, hook, requireSandboxProject(t), nil, nil)
+	if missingOut["action"] != "allow" || !strings.Contains(fmt.Sprint(missingOut), "sandbox-holder") ||
+		!strings.Contains(fmt.Sprint(missingOut), "stop their sandboxes") {
+		t.Fatalf("occupied slot with missing local devices did not allow with holder advice: %v", missingOut)
+	}
+}
+
+func TestRequireSandboxHiddenSlotNamesRegisteredHolder(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesUsable)
+	oldHolder, oldAccount, oldOther := sandboxSlotHolder, sandboxAccountNow, sandboxSlotRegisteredOther
+	sandboxSlotHolder = func(int) (int, bool) { return -1, true }
+	sandboxAccountNow = func(int) (string, error) { return "sandbox-holder", nil }
+	sandboxSlotRegisteredOther = func(_ *APIServer, ownUID int) (int, bool, error) {
+		if ownUID < 0 {
+			t.Fatalf("invalid caller UID %d", ownUID)
+		}
+		return 5002, true, nil
+	}
+	t.Cleanup(func() {
+		sandboxSlotHolder, sandboxAccountNow, sandboxSlotRegisteredOther = oldHolder, oldAccount, oldOther
+	})
+	hook := requireSandboxHooks[0]
+	api, _ := requireSandboxTestAPI(t, "", hook.connector)
+	out := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
+	if out["action"] != "block" || !strings.Contains(fmt.Sprint(out["reason"]), "sandbox-holder") ||
+		!strings.Contains(fmt.Sprint(out["reason"]), "stop their sandboxes") {
+		t.Fatalf("hidden managed listener refusal = %v", out)
+	}
+}
+
+func TestRequireSandboxHiddenSlotDoesNotBlameOtherWhenCallerRegistered(t *testing.T) {
+	api, _ := requireSandboxTestAPI(t, "", "claudecode")
+	auth, err := api.sandboxAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, uid := range []int{1001, 5002} {
+		id, err := sandboxreg.NewID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := auth.store.Create(uid, sandboxreg.Registration{ID: id, SubjectKey: "fixture", Connector: "claudecode"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if holder, known, err := sandboxSlotRegisteredOther(api, 1001); err != nil || known || holder != 0 {
+		t.Fatalf("caller and another account both registered: holder=%d known=%v err=%v; should not name the other account", holder, known, err)
+	}
+}
+
+func TestRequireSandboxHiddenListenerWithCallerRegistrationRefusesEveryFloor(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesMissing)
+	oldHolder, oldAccount := sandboxSlotHolder, sandboxAccountNow
+	sandboxSlotHolder = func(int) (int, bool) { return -1, true }
+	sandboxAccountNow = func(int) (string, error) { return "sandbox-holder", nil }
+	t.Cleanup(func() { sandboxSlotHolder, sandboxAccountNow = oldHolder, oldAccount })
+	for _, floor := range []string{"", config.OpenShellWhenUnavailableAlert} {
+		t.Run(floor, func(t *testing.T) {
+			api, _ := requireSandboxTestAPI(t, floor, "claudecode")
+			auth, err := api.sandboxAuth()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, uid := range []int{1001, 5002} {
+				id, err := sandboxreg.NewID()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := auth.store.Create(uid, sandboxreg.Registration{ID: id, SubjectKey: "fixture", Connector: "claudecode"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out := postRequireSandboxHook(t, api, requireSandboxHooks[0], requireSandboxProject(t), nil, nil)
+			reason := fmt.Sprint(out["reason"])
+			if out["action"] != "block" || !strings.Contains(reason, "stop your other DefenseClaw gateway or ask your administrator") ||
+				strings.Contains(reason, "sandbox-holder") {
+				t.Fatalf("hidden listener with caller registration needs generic refusal: action=%v reason=%s", out["action"], reason)
+			}
+		})
+	}
+}
+
+func TestRequireSandboxHiddenListenerWithOnlyOtherRegistrationNamesHolder(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesMissing)
+	oldHolder, oldAccount := sandboxSlotHolder, sandboxAccountNow
+	sandboxSlotHolder = func(int) (int, bool) { return -1, true }
+	sandboxAccountNow = func(int) (string, error) { return "sandbox-holder", nil }
+	t.Cleanup(func() { sandboxSlotHolder, sandboxAccountNow = oldHolder, oldAccount })
+	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, "claudecode")
+	auth, err := api.sandboxAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := sandboxreg.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.store.Create(5002, sandboxreg.Registration{ID: id, SubjectKey: "fixture", Connector: "claudecode"}); err != nil {
+		t.Fatal(err)
+	}
+	out := postRequireSandboxHook(t, api, requireSandboxHooks[0], requireSandboxProject(t), nil, nil)
+	if out["action"] != "allow" || !strings.Contains(fmt.Sprint(out), "sandbox-holder") ||
+		!strings.Contains(fmt.Sprint(out), "stop their sandboxes") {
+		t.Fatalf("only confirmed other registration needs named holder under alert: %v", out)
+	}
+}
+
+func TestRequireSandboxAlertReemitsWhenHolderBecomesKnown(t *testing.T) {
+	missing, busy := true, false
+	useSandboxAvailability(t, func(string, int) sandboxDeviceAccess {
+		if missing {
+			return sandboxDevicesMissing("", 0)
+		}
+		return sandboxDevicesUsable("", 0)
+	})
+	oldHolder, oldAccount, oldRegistered := sandboxSlotHolder, sandboxAccountNow, sandboxSlotRegistered
+	sandboxSlotHolder = func(int) (int, bool) {
+		if busy {
+			return 5002, true
+		}
+		return 0, false
+	}
+	sandboxAccountNow = func(int) (string, error) { return "sandbox-holder", nil }
+	sandboxSlotRegistered = func(*APIServer, int) (bool, error) { return true, nil }
+	t.Cleanup(func() {
+		sandboxSlotHolder, sandboxAccountNow, sandboxSlotRegistered = oldHolder, oldAccount, oldRegistered
+	})
+	oldRecord := recordRequireSandbox
+	var records []requireSandboxRecord
+	recordRequireSandbox = func(_ context.Context, _ *APIServer, rec requireSandboxRecord) { records = append(records, rec) }
+	t.Cleanup(func() { recordRequireSandbox = oldRecord })
+	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, "codex")
+	hook := requireSandboxHooks[1]
+	project := requireSandboxProject(t)
+	if out := postRequireSandboxHook(t, api, hook, project, nil, nil); out["action"] != "allow" {
+		t.Fatalf("first alert = %v", out)
+	}
+	missing, busy = false, true
+	hook.body = strings.Replace(hook.body, `"tool_use_id":"u1"`, `"tool_use_id":"u2"`, 1)
+	if out := postRequireSandboxHook(t, api, hook, project, nil, nil); out["action"] != "allow" ||
+		strings.Contains(fmt.Sprint(out), "your administrators were alerted") {
+		t.Fatalf("changed holder needs an administrator record but no second user notice: %v", out)
+	}
+	if len(records) != 2 || records[0].Reason != "no_docker" || records[1].Reason != sandboxAccountBusyCode ||
+		records[1].HolderAccount != "sandbox-holder" {
+		t.Fatalf("changed alert was hidden: %+v", records)
+	}
+}
+
+func TestRequireSandboxUnreadableHolderRemainsRequiredFor(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesUsable)
+	oldHolder, oldOther := sandboxSlotHolder, sandboxSlotRegisteredOther
+	sandboxSlotHolder = func(int) (int, bool) { return -1, true }
+	sandboxSlotRegisteredOther = func(*APIServer, int) (int, bool, error) {
+		return 0, false, errors.New("unreadable registration")
+	}
+	t.Cleanup(func() { sandboxSlotHolder, sandboxSlotRegisteredOther = oldHolder, oldOther })
+	hook := requireSandboxHooks[0]
+	alertAPI, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
+	alert := postRequireSandboxHook(t, alertAPI, hook, requireSandboxProject(t), nil, nil)
+	if alert["action"] != "block" || !strings.Contains(fmt.Sprint(alert), "stop your other DefenseClaw gateway or ask your administrator") {
+		t.Fatalf("unattributed listener under alert floor = %v", alert)
+	}
+	refuseAPI, _ := requireSandboxTestAPI(t, "", hook.connector)
+	refuse := postRequireSandboxHook(t, refuseAPI, hook, requireSandboxProject(t), nil, nil)
+	if refuse["action"] != "block" || !strings.Contains(fmt.Sprint(refuse), "stop your other DefenseClaw gateway or ask your administrator") {
+		t.Fatalf("unattributed listener under refuse floor = %v", refuse)
+	}
+}
+
+func TestRequireSandboxUnregisteredOccupiedPortRemainsRequiredFor(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesUsable)
+	oldHolder, oldRegistered := sandboxSlotHolder, sandboxSlotRegistered
+	sandboxSlotHolder = func(int) (int, bool) { return 5002, true }
+	sandboxSlotRegistered = func(*APIServer, int) (bool, error) { return false, nil }
+	t.Cleanup(func() { sandboxSlotHolder, sandboxSlotRegistered = oldHolder, oldRegistered })
+	oldRecord := recordRequireSandbox
+	var records []requireSandboxRecord
+	recordRequireSandbox = func(_ context.Context, _ *APIServer, rec requireSandboxRecord) { records = append(records, rec) }
+	t.Cleanup(func() { recordRequireSandbox = oldRecord })
+	hook := requireSandboxHooks[0]
+	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
+	out := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
+	if out["action"] != "block" || len(records) != 1 || records[0].Reason != requireSandboxReasonRequired ||
+		records[0].Unavailable || records[0].HolderAccount != "" ||
+		!strings.Contains(fmt.Sprint(out), "stop your other DefenseClaw gateway or ask your administrator") {
+		t.Fatalf("unattributed listener under alert floor = %v, records %+v", out, records)
+	}
+}
+
+func TestRequireSandboxHiddenIdleListenerFailsClosedUnderAlert(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesUsable)
+	oldHolder, oldOther, oldRegistered := sandboxSlotHolder, sandboxSlotRegisteredOther, sandboxSlotRegistered
+	sandboxSlotHolder = func(int) (int, bool) { return -1, true }
+	sandboxSlotRegisteredOther = func(*APIServer, int) (int, bool, error) { return 0, false, nil }
+	sandboxSlotRegistered = func(*APIServer, int) (bool, error) { return false, nil }
+	t.Cleanup(func() {
+		sandboxSlotHolder, sandboxSlotRegisteredOther, sandboxSlotRegistered = oldHolder, oldOther, oldRegistered
+	})
+	hook := requireSandboxHooks[0]
+	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
+	out := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
+	if out["action"] != "block" || !strings.Contains(fmt.Sprint(out), "stop your other DefenseClaw gateway or ask your administrator") {
+		t.Fatalf("hidden idle gateway under alert must remain a required sandbox refusal: %v", out)
+	}
+}
+
+func TestRequireSandboxRootGetsRootReasonBeforeSlotAdvice(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesUsable)
+	oldHolder, oldRegistered := sandboxSlotHolder, sandboxSlotRegistered
+	sandboxSlotHolder = func(int) (int, bool) { return 5002, true }
+	sandboxSlotRegistered = func(*APIServer, int) (bool, error) { return true, nil }
+	t.Cleanup(func() { sandboxSlotHolder, sandboxSlotRegistered = oldHolder, oldRegistered })
+	api, _ := requireSandboxTestAPI(t, "", "claudecode")
+	ctx := withManagedHookPeer(context.Background(), managedHookPeer{UID: 0, Name: "root"})
+	out := api.requireSandboxDecision(ctx, "claudecode", "UserPromptSubmit", "/p", "")
+	if out.Code != "root_account" || strings.Contains(out.Why, "holds this host's sandbox slot") {
+		t.Fatalf("root's unavailable reason should precede slot advice: %+v", out)
+	}
+}
+
+func TestSandboxSlotRegistrationUsesEffectiveState(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name string
+		reg  sandboxreg.Registration
+		want bool
+	}{
+		{"live", sandboxreg.Registration{State: sandboxreg.StateLive, BoundAt: now.Add(-time.Minute)}, true},
+		{"stale live", sandboxreg.Registration{State: sandboxreg.StateLive, BoundAt: now.Add(-sandboxreg.LiveLease - time.Minute)}, false},
+		{"pending", sandboxreg.Registration{State: sandboxreg.StatePending, CreatedAt: now.Add(-time.Minute)}, true},
+		{"expired pending", sandboxreg.Registration{State: sandboxreg.StatePending, CreatedAt: now.Add(-sandboxreg.PendingTTL - time.Minute)}, false},
+		{"stopped", sandboxreg.Registration{State: sandboxreg.StateStopped}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := sandboxSlotRegistrationActive(tc.reg, now); got != tc.want {
+				t.Fatalf("active registration = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRequireSandboxUnknownPortListenerIsNotNamedAsSandboxHolder(t *testing.T) {
+	useSandboxAvailability(t, sandboxDevicesMissing)
+	oldHolder, oldRegistered := sandboxSlotHolder, sandboxSlotRegistered
+	sandboxSlotHolder = func(int) (int, bool) { return 5002, true }
+	sandboxSlotRegistered = func(*APIServer, int) (bool, error) { return false, nil }
+	t.Cleanup(func() { sandboxSlotHolder, sandboxSlotRegistered = oldHolder, oldRegistered })
+	hook := requireSandboxHooks[0]
+	api, _ := requireSandboxTestAPI(t, config.OpenShellWhenUnavailableAlert, hook.connector)
+	out := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
+	if out["action"] != "block" || strings.Contains(fmt.Sprint(out), "account 5002") ||
+		strings.Contains(fmt.Sprint(out), "holds this host's sandbox slot") ||
+		!strings.Contains(fmt.Sprint(out), "stop your other DefenseClaw gateway") {
+		t.Fatalf("unrelated listener was called the sandbox holder: %v", out)
+	}
+}
+
 func TestRequireSandboxWhenUnavailable(t *testing.T) {
 	useSandboxAvailability(t, sandboxDevicesMissing)
 	hook := requireSandboxHooks[0]
@@ -321,7 +780,7 @@ func TestRequireSandboxDecisionScope(t *testing.T) {
 	}
 
 	oss := &APIServer{scannerCfg: &config.Config{}}
-	oss.scannerCfg.OpenShell.Admin.RequiredFor = []string{"claudecode"}
+	oss.scannerCfg.Sandbox.Admin.RequiredFor = []string{"claudecode"}
 	if got := oss.requireSandboxDecision(peer, "claudecode", "UserPromptSubmit", "/p", ""); got.Outcome != "" {
 		t.Fatalf("per-user gateway gated: %+v", got)
 	}
@@ -351,12 +810,12 @@ func TestRequireSandboxDecisionScope(t *testing.T) {
 // request_access replaced by the profile's.
 func TestRequireSandboxFloorCombines(t *testing.T) {
 	cfg := &config.Config{}
-	cfg.OpenShell.Admin = config.OpenShellAdminConfig{RequiredFor: []string{"codex"},
+	cfg.Sandbox.Admin = config.SandboxAdminConfig{RequiredFor: []string{"codex"},
 		WhenUnavailable: config.OpenShellWhenUnavailableAlert, RequestAccess: "org@example.com"}
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"contractors": {Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"claudecode"},
+		"contractors": {Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"claudecode"},
 			WhenUnavailable: config.OpenShellWhenUnavailableRefuse, RequestAccess: "contractors@example.com"}},
-		"engineering": {Sandbox: &config.OpenShellAdminConfig{WhenUnavailable: config.OpenShellWhenUnavailableAlert}},
+		"engineering": {Sandbox: &config.SandboxAdminConfig{WhenUnavailable: config.OpenShellWhenUnavailableAlert}},
 		"plain":       {},
 	}
 	f, _, err := requireSandboxFloor(cfg, "contractors")
@@ -364,8 +823,8 @@ func TestRequireSandboxFloorCombines(t *testing.T) {
 		f.WhenUnavailable != config.OpenShellWhenUnavailableRefuse || f.RequestAccess != "contractors@example.com" {
 		t.Fatalf("contractors floor = %+v, %v", f, err)
 	}
-	if len(cfg.OpenShell.Admin.RequiredFor) != 1 {
-		t.Fatalf("the base floor was modified: %v", cfg.OpenShell.Admin.RequiredFor)
+	if len(cfg.Sandbox.Admin.RequiredFor) != 1 {
+		t.Fatalf("the base floor was modified: %v", cfg.Sandbox.Admin.RequiredFor)
 	}
 	if f, _, _ := requireSandboxFloor(cfg, "engineering"); f.WhenUnavailable != config.OpenShellWhenUnavailableAlert ||
 		f.RequestAccess != "org@example.com" {
@@ -386,7 +845,7 @@ func TestRequireSandboxFloorCombines(t *testing.T) {
 // driver checks, and the per-account cache.
 func TestSandboxAvailabilityProbe(t *testing.T) {
 	cfg := &config.Config{}
-	cfg.OpenShell.Enabled = true
+	cfg.Sandbox.Enabled = true
 	probe := func(goos, goarch string, access func(string, int) sandboxDeviceAccess) *sandboxAvailabilityProbe {
 		p := newSandboxAvailabilityProbe()
 		p.goos, p.goarch, p.access, p.prerequisite, p.cpuInfoPath = goos, goarch, access, nil, filepath.Join(t.TempDir(), "absent")
@@ -401,9 +860,9 @@ func TestSandboxAvailabilityProbe(t *testing.T) {
 		}
 	}
 	vm := &config.Config{}
-	vm.OpenShell.Enabled = true
-	vm.Enterprise.OpenShell.Driver = config.EnterpriseOpenShellDriverVM
-	vm.Enterprise.OpenShell.DriverFallback = config.EnterpriseOpenShellFallbackNone
+	vm.Sandbox.Enabled = true
+	vm.Enterprise.Sandbox.OpenShell.Driver = config.EnterpriseOpenShellDriverVM
+	vm.Enterprise.Sandbox.OpenShell.DriverFallback = config.EnterpriseOpenShellFallbackNone
 	off := &config.Config{}
 	docker := sandboxAvailability{Available: true, Driver: "docker", DriverReason: "configured"}
 	for name, tc := range map[string]struct {
@@ -455,7 +914,7 @@ func TestSandboxAvailabilityProbe(t *testing.T) {
 		}), vm, 1001, true,
 			sandboxAvailability{Available: true, Driver: "vm", DriverReason: "configured", Provisional: true}},
 	} {
-		if got := tc.p.check(tc.cfg, tc.uid, tc.known, config.OpenShellAdminConfig{}); got != tc.want {
+		if got := tc.p.check(tc.cfg, tc.uid, tc.known, config.SandboxAdminConfig{}); got != tc.want {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
 		}
 	}
@@ -464,7 +923,7 @@ func TestSandboxAvailabilityProbe(t *testing.T) {
 	p := probe("linux", "amd64", func(string, int) sandboxDeviceAccess { calls++; return sandboxDeviceAccess{State: sandboxDeviceUsable} })
 	p.prerequisite = func(*config.Config, int, string) string { return "OpenShell is not installed" }
 	for range 3 {
-		if got := p.check(cfg, 1001, true, config.OpenShellAdminConfig{}); got.Why != "OpenShell is not installed" {
+		if got := p.check(cfg, 1001, true, config.SandboxAdminConfig{}); got.Why != "OpenShell is not installed" {
 			t.Fatalf("prerequisite: %+v", got)
 		}
 	}
@@ -478,8 +937,8 @@ func TestSandboxAvailabilityProbe(t *testing.T) {
 		calls++
 		return sandboxDeviceAccess{State: sandboxDeviceGroupsUnknown}
 	})
-	p.check(cfg, 1001, true, config.OpenShellAdminConfig{})
-	p.check(cfg, 1001, true, config.OpenShellAdminConfig{})
+	p.check(cfg, 1001, true, config.SandboxAdminConfig{})
+	p.check(cfg, 1001, true, config.SandboxAdminConfig{})
 	if calls != 2 {
 		t.Fatalf("a failed lookup was cached (%d probes)", calls)
 	}
@@ -493,9 +952,9 @@ func TestRequireSandboxNamesOnlyTheCallersProfile(t *testing.T) {
 	api, store := requireSandboxTestAPI(t, "")
 	cfg := api.scannerCfg
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"contractors": {Description: "Contractors", Sandbox: &config.OpenShellAdminConfig{
+		"contractors": {Description: "Contractors", Sandbox: &config.SandboxAdminConfig{
 			RequiredFor: []string{"claudecode"}, RequestAccess: "contractors-help@example.com"}},
-		"secret-team": {Description: "Another group", Sandbox: &config.OpenShellAdminConfig{
+		"secret-team": {Description: "Another group", Sandbox: &config.SandboxAdminConfig{
 			RequiredFor: []string{"claudecode", "codex"}, RequestAccess: "secret@example.com"}},
 	}
 	cfg.Guardrail.DefaultProfile = "contractors"
@@ -528,7 +987,7 @@ func TestRequireSandboxProvisionalRefusal(t *testing.T) {
 	api, _ := requireSandboxTestAPI(t, "")
 	cfg := api.scannerCfg
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"offline-floor": {Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"claudecode"}}},
+		"offline-floor": {Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"claudecode"}}},
 	}
 	cfg.Guardrail.DefaultProfile = "offline-floor"
 	api.initGuardrailProfiles(cfg)

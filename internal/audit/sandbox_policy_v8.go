@@ -53,7 +53,7 @@ var _ SandboxManagedTelemetry = (*SandboxRecorder)(nil)
 
 // Registered values of the managed sandbox attributes.
 const (
-	// defenseclaw.openshell.install_mode (enterprise.openshell.install).
+	// defenseclaw.openshell.install_mode (enterprise.sandbox.openshell.install).
 	SandboxInstallPrerequisite = "prerequisite"
 	SandboxInstallSetup        = "setup"
 
@@ -295,6 +295,13 @@ func sandboxManagedCode(what, value string, required bool) (observability.Option
 func optionalSandboxRule(value string) observability.Optional[string] {
 	value = strings.TrimSpace(value)
 	if !sandboxPolicyRulePattern.MatchString(value) {
+		return observability.Absent[string]()
+	}
+	return observability.Present(value)
+}
+
+func optionalSandboxSlotText(value string) observability.Optional[string] {
+	if strings.TrimSpace(value) == "" {
 		return observability.Absent[string]()
 	}
 	return observability.Present(value)
@@ -782,10 +789,15 @@ type SandboxHostRunUnavailableEvent struct {
 	Subject SandboxManagedSubject
 	// Reason is a registered code such as os_unsupported, no_docker_group,
 	// no_kvm or prerequisite_missing.
-	Reason    string
-	Allowed   bool
-	Rule      string
-	Timestamp time.Time
+	Reason  string
+	Allowed bool
+	Rule    string
+	// A confirmed one-account slot holder and the action that clears it.
+	// The administrator's unavailable record carries these for a refusal
+	// or an allowed alert.
+	HolderAccount string
+	Recovery      string
+	Timestamp     time.Time
 }
 
 // RecordSandboxHostRunUnavailable emits one generated log family; see SandboxHostRunUnavailableEvent.
@@ -840,8 +852,10 @@ func (recorder *SandboxRecorder) RecordSandboxHostRunUnavailable(ctx context.Con
 				UserID: person.id, DefenseClawUserIDKind: person.kind, DefenseClawUserName: person.name,
 				DefenseClawUserPrincipal:        person.principal,
 				DefenseClawSandboxManagedReason: input.Reason, DefenseClawSandboxManagedAction: action,
-				DefenseClawSandboxPolicyRule: optionalSandboxRule(input.Rule),
-				MandatoryEnforcedOutcome:     enforced,
+				DefenseClawSandboxPolicyRule:        optionalSandboxRule(input.Rule),
+				DefenseClawSandboxSlotHolderAccount: optionalSandboxSlotText(input.HolderAccount),
+				DefenseClawSandboxSlotRecovery:      optionalSandboxSlotText(input.Recovery),
+				MandatoryEnforcedOutcome:            enforced,
 			})
 		},
 	}
@@ -1086,7 +1100,7 @@ func (recorder *SandboxRecorder) RecordSandboxForeignContainer(ctx context.Conte
 }
 
 // SandboxSettingsDriftEvent is an OpenShell setting that no longer matches
-// enterprise.openshell (log.sandbox.settings_drift): the user's sandboxes are
+// enterprise.sandbox.openshell (log.sandbox.settings_drift): the user's sandboxes are
 // paused. Field is the setting's key (never its value). It is an enforced
 // outcome and therefore mandatory.
 type SandboxSettingsDriftEvent struct {

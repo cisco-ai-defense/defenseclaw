@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.defenseclaw.dev/config/v9/defenseclaw-config.schema.json",
-  "title": "DefenseClaw configuration v9",
-  "description": "Canonical source schema for DefenseClaw config_version 9, the current version written by this build; config_version 8 sources remain accepted as migration input. Every defined configuration object is closed; extensible maps declare the schema of their values explicitly.",
+  "title": "DefenseClaw configuration v10",
+  "description": "Canonical source schema for DefenseClaw config_version 10, the current version written by this build; config_version 8 and 9 sources remain accepted as migration input. Every defined configuration object is closed; extensible maps declare the schema of their values explicitly.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -35,7 +35,7 @@
       "if": {
         "properties": {
           "config_version": {
-            "const": 9
+            "enum": [9, 10]
           }
         },
         "required": [
@@ -45,6 +45,14 @@
       "then": {
         "$ref": "#/$defs/v9SourceConstraints"
       }
+    },
+    {
+      "if": { "properties": { "config_version": { "enum": [8, 9] } }, "required": ["config_version"] },
+      "then": { "properties": { "sandbox": false, "enterprise": { "properties": { "sandbox": false } } } }
+    },
+    {
+      "if": { "properties": { "config_version": { "const": 10 } }, "required": ["config_version"] },
+      "then": { "$ref": "#/$defs/v10SourceConstraints" }
     }
   ],
   "properties": {
@@ -52,9 +60,10 @@
       "type": "integer",
       "enum": [
         8,
-        9
+        9,
+        10
       ],
-      "description": "Required configuration schema version. 9 is the single-source-of-truth layout: the v8 keys marked x-defenseclaw-removed-in: 9 are migration input only."
+      "description": "Required configuration schema version. 9 is the single-source-of-truth layout: the v8 keys marked x-defenseclaw-removed-in: 9 are migration input only. 10 moves openshell to sandbox and enterprise.openshell to enterprise.sandbox.openshell (x-defenseclaw-removed-in: 10)."
     },
     "llm": {
       "$ref": "#/$defs/llm"
@@ -134,7 +143,11 @@
       "$ref": "#/$defs/scanners"
     },
     "openshell": {
-      "$ref": "#/$defs/openShell"
+      "$ref": "#/$defs/openShell",
+      "x-defenseclaw-removed-in": 10
+    },
+    "sandbox": {
+      "$ref": "#/$defs/sandbox"
     },
     "watch": {
       "$ref": "#/$defs/watch"
@@ -239,6 +252,68 @@
     }
   },
   "$defs": {
+    "sandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The sandbox keys every backend shares (config_version 10; config_version 9 held them under openshell:).",
+      "properties": {
+        "enabled": { "$ref": "#/$defs/openShell/properties/enabled" },
+        "ingress_port": { "$ref": "#/$defs/openShell/properties/ingress_port" },
+        "pack": { "$ref": "#/$defs/openShell/properties/pack" },
+        "pack_dir": { "$ref": "#/$defs/openShell/properties/pack_dir" },
+        "profile": { "$ref": "#/$defs/openShell/properties/profile" },
+        "yolo": { "$ref": "#/$defs/openShell/properties/yolo" },
+        "llm": { "$ref": "#/$defs/openShell/properties/llm" },
+        "workdir": { "$ref": "#/$defs/openShell/properties/workdir" },
+        "egress": { "$ref": "#/$defs/openShell/properties/egress" },
+        "approvals": { "$ref": "#/$defs/openShell/properties/approvals" },
+        "vault": { "$ref": "#/$defs/openShell/properties/vault" },
+        "resources": { "$ref": "#/$defs/openShell/properties/resources" },
+        "harnesses": { "$ref": "#/$defs/openShell/properties/harnesses" },
+        "wrappers": { "$ref": "#/$defs/openShell/properties/wrappers" },
+        "mcp": { "$ref": "#/$defs/openShell/properties/mcp" },
+        "admin": { "$ref": "#/$defs/openShell/properties/admin" },
+        "backend": {
+          "type": "string",
+          "enum": ["openshell", "box"],
+          "default": "openshell",
+          "description": "The sandbox backend `sandbox setup` and `sandbox run` use when no --backend is given. Restart-required; running sandboxes keep the backend they started with."
+        },
+        "openshell": { "$ref": "#/$defs/sandboxOpenShell" },
+        "box": { "$ref": "#/$defs/sandboxBox" }
+      }
+    },
+    "sandboxBox": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Preview Strands Box settings; only config_version 10 may hold this block.",
+      "properties": {
+        "binary": { "type": "string", "description": "Custom Box executable path. The SHA-256 release pin is checked before setup and every launch." },
+        "data_dir": { "type": "string", "description": "Private Box data root, validated for ownership, symlinks and grant overlap before launch." },
+        "decision_log": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "allows": { "type": "boolean", "default": false }
+          }
+        }
+      }
+    },
+    "sandboxOpenShell": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The keys only the OpenShell backend reads (config_version 10; config_version 9 held them directly under openshell:).",
+      "properties": {
+        "binary": { "$ref": "#/$defs/openShell/properties/binary" },
+        "gateway": { "$ref": "#/$defs/openShell/properties/gateway" },
+        "egress_port": { "$ref": "#/$defs/openShell/properties/egress_port" },
+        "keep_headless": { "$ref": "#/$defs/openShell/properties/keep_headless" },
+        "image": { "$ref": "#/$defs/openShell/properties/image" },
+        "token_delivery": { "$ref": "#/$defs/openShell/properties/token_delivery" },
+        "trusted_ca_bundle": { "$ref": "#/$defs/openShell/properties/trusted_ca_bundle" },
+        "upstream_telemetry": { "$ref": "#/$defs/openShell/properties/upstream_telemetry" }
+      }
+    },
     "acp": {
       "type": "object",
       "additionalProperties": false,
@@ -1231,6 +1306,19 @@
         "base": {
           "$ref": "#/$defs/boundedString"
         },
+        "supervisor": {
+          "$ref": "#/$defs/boundedString"
+        },
+        "sandbox_runtime": {
+          "$ref": "#/$defs/boundedString"
+        },
+        "pull_policy": {
+          "type": "string",
+          "enum": ["", "if_not_present", "never"]
+        },
+        "registry_prefix": {
+          "$ref": "#/$defs/boundedString"
+        },
         "harness_versions": {
           "type": "object",
           "maxProperties": 64,
@@ -1488,7 +1576,7 @@
           ]
         },
         "runtimes": {
-          "description": "The sandbox runtimes the subject's agents may use: openshell (a sandbox on the computer) and substrate (an Agent Substrate actor). Unset allows both; profiles intersect it. With required_for, [substrate] points a refused host run to defenseclaw substrate run and refuses an OpenShell sandbox.",
+          "description": "The sandbox runtimes the subject's agents may use: openshell (managed sandboxes), box (local preview sandboxes), and substrate (an Agent Substrate actor). Unset leaves the runtime unconstrained; profiles intersect it. On managed computers, required_for with substrate but without openshell points refused host runs to defenseclaw substrate run; with only box it refuses host runs because no allowed managed runtime is available.",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
@@ -1496,6 +1584,7 @@
             "type": "string",
             "enum": [
               "openshell",
+              "box",
               "substrate"
             ]
           }
@@ -4427,6 +4516,54 @@
                 "minimum": 0,
                 "maximum": 100000,
                 "description": "USD per million reasoning output tokens. Absent: priced at output_per_mtok."
+              },
+              "long_context": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "above_input_tokens",
+                  "input_per_mtok",
+                  "output_per_mtok"
+                ],
+                "description": "The row's long-context tier: a call whose prompt is over above_input_tokens is priced entirely at these rates, and its usage record carries defenseclaw.usage.partial long_context.",
+                "properties": {
+                  "above_input_tokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000000,
+                    "description": "A call whose prompt (input tokens, cached tokens included) is over this size is priced entirely at this tier."
+                  },
+                  "input_per_mtok": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100000,
+                    "description": "USD per million input tokens (uncached) of a call over the threshold."
+                  },
+                  "output_per_mtok": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100000,
+                    "description": "USD per million output tokens of a call over the threshold (reasoning included unless reasoning_per_mtok is set)."
+                  },
+                  "cache_read_per_mtok": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100000,
+                    "description": "USD per million cache-read input tokens of a call over the threshold. Absent: priced at this tier's input_per_mtok."
+                  },
+                  "cache_write_per_mtok": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100000,
+                    "description": "USD per million cache-creation input tokens of a call over the threshold. Absent: priced at this tier's input_per_mtok."
+                  },
+                  "reasoning_per_mtok": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100000,
+                    "description": "USD per million reasoning output tokens of a call over the threshold. Absent: priced at this tier's output_per_mtok."
+                  }
+                }
               }
             }
           }
@@ -6848,7 +6985,7 @@
         "tetragon": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Linux standalone only: use the Tetragon this host already runs. consume reads its events in the root sensor helper; observe also loads DefenseClaw's built-in kernel controls in monitor mode; enforce lets them deny once enforce_ack matches. macOS and Windows ignore it.",
+          "description": "Old name of enterprise.kernel, accepted until 1.2.0 (do not write both). Linux standalone only: use the Tetragon this host already runs. consume reads its events in the root sensor helper; observe also loads DefenseClaw's built-in kernel controls in monitor mode; enforce lets them deny once enforce_ack matches. macOS and Windows ignore it.",
           "properties": {
             "mode": {
               "type": "string",
@@ -6899,10 +7036,99 @@
             }
           }
         },
+        "kernel": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Linux standalone only: how the root sensor helper uses a kernel backend for DefenseClaw's built-in kernel controls. consume reads the backend's events; observe also loads the controls in monitor mode; enforce lets them deny once enforce_ack matches. enterprise.tetragon is its old name (accepted until 1.2.0; do not write both). macOS and Windows ignore it.",
+          "properties": {
+            "backend": {
+              "description": "auto (default): the host's Tetragon in this release. tetragon, shirudo (Preview) or native (cn_proc and fanotify, observation only) name one backend; a named backend the host lacks is never replaced by another one.",
+              "type": "string",
+              "enum": [
+                "auto",
+                "tetragon",
+                "shirudo",
+                "native"
+              ]
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "off",
+                "consume",
+                "observe",
+                "enforce"
+              ]
+            },
+            "burn_in": {
+              "description": "Covered agent time each enrolled user needs before its uid is enforced: 0, or whole hours from 24h to 2160h. Default 168h.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(0|[0-9]{1,4}h)$"
+                },
+                {
+                  "type": "integer",
+                  "const": 0
+                }
+              ]
+            },
+            "enforce_ack": {
+              "description": "The kernel_policy digests you approved for mode enforce: one digest, or a list of at most 4 while a ring upgrade runs two builds. Each is sha256: and 12 lowercase hex digits, as `enterprise linux kernel verify --ready-for enforce` prints it.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(|sha256:[0-9a-f]{12})$"
+                },
+                {
+                  "type": "array",
+                  "maxItems": 4,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{12}$"
+                  }
+                }
+              ]
+            },
+            "customer_events": {
+              "description": "The kprobe and LSM events of your own Tetragon policies: agent (default) forwards those under an AI agent, attributed to the agent, the user and the hook decision; off only counts them. DefenseClaw never changes your policies.",
+              "type": "string",
+              "enum": [
+                "agent",
+                "off"
+              ]
+            },
+            "controls": {
+              "description": "Opt-in kernel controls (Preview, off by default), for the processes an agent starts and never the agent itself: kernel.credential_file_read (AWS, gcloud, Azure, kube and docker credential files; or one of its ids) and kernel.agent_hook_config_write (agent hook registration and settings files). Any of them changes the kernel_policy digest: approve the new value in enforce_ack, and each user burns in again.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "kernel.credential_file_read",
+                  "kernel.agent_hook_config_write",
+                  "kernel.credential_file_read.aws_credentials",
+                  "kernel.credential_file_read.aws_config",
+                  "kernel.credential_file_read.gcloud",
+                  "kernel.credential_file_read.azure",
+                  "kernel.credential_file_read.kube",
+                  "kernel.credential_file_read.docker"
+                ]
+              }
+            }
+          }
+        },
+        "sandbox": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "How the lifecycle provides and pins each sandbox backend (config_version 10; config_version 9 held the OpenShell block as enterprise.openshell).",
+          "properties": { "openshell": { "$ref": "#/$defs/enterprise/properties/openshell" } }
+        },
         "openshell": {
           "type": "object",
           "additionalProperties": false,
-          "description": "How the lifecycle provides and pins OpenShell for managed sandboxes (standalone profile). DefenseClaw never ships OpenShell.",
+          "x-defenseclaw-removed-in": 10,
+          "description": "How the lifecycle provides and pins OpenShell for managed sandboxes (standalone profile). The standalone rpm and pkg packages do not include OpenShell.",
           "properties": {
             "install": {
               "type": "string",
@@ -7620,6 +7846,13 @@
       },
       "description": "Analyzers to run; an empty list lets the scanner choose (auto)."
     },
+    "v10SourceConstraints": {
+      "description": "Additional constraints for a config_version 10 source: openshell moved to sandbox (the OpenShell-only keys under sandbox.openshell) and enterprise.openshell to enterprise.sandbox.openshell.",
+      "properties": {
+        "openshell": false,
+        "enterprise": { "properties": { "openshell": false } }
+      }
+    },
     "v9SourceConstraints": {
       "description": "Additional constraints for a config_version 9 source: removed v8 keys and v9-only value shapes.",
       "properties": {
@@ -7815,6 +8048,39 @@
               }
             },
             "install_policy": {"type": "string", "enum": ["auto", "on", "off"], "default": "auto", "description": "Register DefenseClaw as OpenClaw security.installPolicy (OpenClaw 2026.8.35 and later), so OpenClaw asks DefenseClaw admission before a skill or plugin install or update. auto: on in the strict tier and on managed installs, off in the default and permissive tiers."}
+          }
+        },
+        "hermes": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Hermes connector settings (Preview, 1.0.12). Absent keeps the default-profile connector. Requires min_product_version 1.0.12 in a bundle.",
+          "properties": {
+            "profiles": {
+              "type": "object",
+              "maxProperties": 64,
+              "description": "Hermes named profiles DefenseClaw guards besides the default one, keyed by Hermes profile id. Supported on Linux and macOS per-user installs with Hermes 2026.9.14 or later.",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                "not": {
+                  "const": "default"
+                }
+              },
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "observe",
+                      "action"
+                    ],
+                    "description": "Guardrail mode of the profile's events; absent inherits the hermes connector mode."
+                  }
+                }
+              }
+            }
           }
         }
       }

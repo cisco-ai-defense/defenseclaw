@@ -177,6 +177,11 @@ type agentHookRequest struct {
 	// audit. Empty when the connector installs a single config, or when the
 	// config predates the marker.
 	HookSurface string
+	// HermesProfile and HermesProfileStatus are the Hermes named profile a
+	// Hermes hook came from and how it was told (hermesProfileAttribution);
+	// both empty for another connector and a default-only install.
+	HermesProfile       string
+	HermesProfileStatus string
 	// AgentIdentityID is the agent identity (agt-) the request runs under, ""
 	// when it has none. It scopes the agent ids the request mints.
 	AgentIdentityID    string
@@ -770,6 +775,9 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				req.ToolCallUnparsed = true
 			}
 		}
+		if strings.EqualFold(connectorName, "hermes") {
+			req.HermesProfile, req.HermesProfileStatus = hermesProfileAttribution(req.Payload, a.decisionConfig(r.Context()).HermesProfileNames())
+		}
 		a.hermesTasks.fill(&req)
 		if req.HookEventName == "" {
 			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", "missing_event", int64(len(b)))
@@ -900,6 +908,9 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			ctx = withCowork(ctx, r.Header, connectorName)
 		}
 		ctx = enrichAgentHookContext(ctx, req)
+		// The Hermes named profile decides the mode of every decision of the
+		// request from here on (hermesProfileDecisionConfig).
+		ctx = withHermesProfile(ctx, a.decisionConfig(ctx), &req)
 		ctx = withHookToolCallCapture(ctx, &hookToolCallCapture{})
 		ctx = withHookPanicCapture(ctx)
 		ctx = withHookJudgeFallbackNote(ctx)
@@ -1235,6 +1246,31 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			// decision, but make its audit and telemetry severity conspicuous.
 			resp.Severity = "HIGH"
 		}
+		if sandboxGate.Notice && (resp.Action == "allow" || resp.Action == "alert") {
+			caller, userName := requireSandboxCaller(ctx)
+			if caller == "" {
+				caller = userName
+			}
+			var record bool
+			sandboxGate.Notice, record = a.requireSandboxAlerts.first(caller, config.NormalizeConnectorName(connectorName),
+				firstNonEmpty(req.SessionID, req.RootSessionID, req.AgentID), sandboxGate.Code, sandboxGate.HolderAccount)
+			if record {
+				a.requireSandboxEmit(ctx, connectorName, sandboxGate)
+			}
+		}
+		if sandboxGate.Notice && (resp.Action == "allow" || resp.Action == "alert") {
+			notice := "DefenseClaw: this session is running outside your organization's sandbox requirement because " +
+				strings.TrimRight(sandboxGate.Why, ". ") + "; your administrators were alerted."
+			resp.AdditionalContext = strings.TrimSpace(resp.AdditionalContext + " " + notice)
+			if profile.Respond != nil {
+				resp.HookOutput = profile.Respond(connector.HookRespondInput{
+					Req: hookProfileRequestFromAgentHook(req), Action: resp.Action, RawAction: resp.RawAction,
+					Reason: resp.Reason, AdditionalContext: resp.AdditionalContext, Caps: profile.Capabilities,
+				}).Output
+			} else {
+				resp.HookOutput = hookOutputFor(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext, profile.Capabilities)
+			}
+		}
 		if setupWarning != "" && (resp.Action == "allow" || resp.Action == "alert") {
 			resp.Reason = strings.TrimSpace(resp.Reason + " " + setupWarning)
 			resp.AdditionalContext = strings.TrimSpace(resp.AdditionalContext + " " + setupWarning)
@@ -1245,6 +1281,20 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				}).Output
 			} else {
 				resp.HookOutput = hookOutputFor(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext, profile.Capabilities)
+			}
+		}
+		if sandboxGate.Notice && (connectorName == "claudecode" || connectorName == "codex") &&
+			(resp.Action == "allow" || resp.Action == "alert") {
+			// AdditionalContext can reach only the model on early hooks.
+			// These connectors show a top-level systemMessage to the person.
+			if resp.HookOutput == nil {
+				resp.HookOutput = make(map[string]interface{})
+			}
+			notice := "DefenseClaw: this session is running outside your organization's sandbox requirement because " +
+				strings.TrimRight(sandboxGate.Why, ". ") + "; your administrators were alerted."
+			shown, _ := resp.HookOutput["systemMessage"].(string)
+			if !strings.Contains(shown, notice) {
+				resp.HookOutput["systemMessage"] = strings.TrimSpace(shown + " " + notice)
 			}
 		}
 		// Re-inject the cloud-controlled per-inspection redaction
@@ -1862,6 +1912,11 @@ func (a *APIServer) finalizeAgentHookAnswer(
 				connectorCtx, decisionCtx, decisionOutcome, decisionInAudit = a.writeHookDecisionRowOfRecord(auditCtx, req, resp, env)
 			}
 			hookStageForTest(ctx, "finalize_audit_row_of_record")
+			if env.Result == "ok" && !clientLeft {
+				// Only a delivered answer clears a refusal. A canceled client
+				// without a delivery receipt has not received this verdict.
+				hookEvents.noteAnswered(connectorName, req.HookEventName)
+			}
 			auditErr = a.logConnectorHookAuditEnvelope(connectorCtx, env)
 			if auditErr != nil && decisionInAudit {
 				// The connector-hook record failed beside the row of record:
@@ -3938,19 +3993,24 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 	// Inject the cloud-controlled per-inspection redaction directive
 	// onto the context so the downstream emit choke points and the OS
 	// toast honor it (managed_enterprise only; no-op otherwise).
+	// A link walk stopped at its size bound before it met a link is an alert
+	// in the tool verdict, never an asset block (foldSkillWalkAlerts).
+	verdict, assetDecisions = foldSkillWalkAlerts(verdict, assetDecisions, req.HookEventName)
 	ctx = withRedactionDecision(ctx, verdict.RedactionEnabled)
 	verdict = a.applyCascadeFinal(ctx, req.ConnectorName, hookCascadeSurface(req.HookEventName), req.HookEventName, req.ToolName, verdict)
 	verdict = a.applyAlignmentLane(ctx, req.ConnectorName, req.HookEventName, req.ToolName, req.ToolInvocationID, string(req.ToolArgs), req.CWD, verdict)
 
-	rawAction := normalizeCodexAction(verdict.Action)
+	rawAction := hookRawActionForVerdict(verdict)
 	rawActionBeforeAssets := rawAction
+	effectiveRawAction := normalizeCodexAction(verdict.Action)
 	caps := profile.Capabilities
 	effectiveMode := mode
 	if mode != "action" && a.hookActionMustEnforce(ctx, verdict) {
 		effectiveMode = "action"
 	}
-	action, wouldBlock := mapHookActionForProfile(rawAction, effectiveMode, req.HookEventName, caps, profile, req.Payload)
-	if rawAction == "confirm" {
+	action, wouldBlock := mapHookActionForProfile(effectiveRawAction, effectiveMode, req.HookEventName, caps, profile, req.Payload)
+	wouldBlock = wouldBlock || (rawAction == "block" && effectiveRawAction != "block")
+	if effectiveRawAction == "confirm" {
 		action = decisionConfirmWithoutAsk(verdict, action)
 	}
 	aiDefenseEnforced := verdict.aiDefenseBlock && action == "block"
@@ -4021,6 +4081,11 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 	if copilotBlockedPromptRewrite(req, effectiveMode, rawAction) {
 		action, wouldBlock = "block", false
 		aiDefenseEnforced = verdict.aiDefenseBlock
+	}
+	if mode == "action" && rawAction == "block" && action == "allow" && wouldBlock &&
+		isPromptLikeEvent(req.HookEventName) && !eventIn(req.HookEventName, profile.Capabilities.BlockEvents) &&
+		(req.ConnectorName == "opencode" || req.ConnectorName == "copilot") {
+		reason += "; prompt was allowed because this connector cannot block prompt events"
 	}
 
 	// Emit per-rule findings before finalization so the eventual notification,
@@ -4225,10 +4290,7 @@ func trustedUnparsedToolCallReason(reason string) bool {
 // the call again (windowsReadingTwinRequests).
 func selectWindowsShellDialectReading(tool, command string, input actionfacts.Input) (actionfacts.Dialect, *windowsHintedReading) {
 	tool = strings.ToLower(strings.TrimSpace(tool))
-	switch tool {
-	case "bash", "exec_command", "shell_command", "shell", "powershell", "execute_command", "run_command", "terminal",
-		"exec", "execute", "run_shell", "run_shell_command", "runshellcommand", "shell_exec", "run_terminal_cmd", "async_shell_command":
-	default:
+	if !windowsShellToolName(tool) {
 		return "", nil
 	}
 	if command == "" {
@@ -4256,6 +4318,16 @@ func selectWindowsShellDialectReading(tool, command string, input actionfacts.In
 	return "", &windowsHintedReading{input: powerShellInput, facts: powerShell}
 }
 
+func windowsShellToolName(tool string) bool {
+	switch strings.ToLower(strings.TrimSpace(tool)) {
+	case "bash", "exec_command", "shell_command", "shell", "powershell", "execute_command", "run_command", "terminal",
+		"exec", "execute", "run_shell", "run_shell_command", "runshellcommand", "shell_exec", "run_terminal_cmd", "async_shell_command":
+		return true
+	default:
+		return false
+	}
+}
+
 // powerShellRejectsHereDocument reports a call PowerShell cannot read (its
 // reading is invalid) that a POSIX shell reads with a here-document: the <<
 // operator is reserved in PowerShell, so only a POSIX shell (Git Bash) runs
@@ -4269,11 +4341,19 @@ func powerShellRejectsHereDocument(command string, powerShell actionfacts.Facts)
 	}
 	file, parsed := shellparse.Parse(command)
 	if !parsed {
-		return false
+		if !strings.Contains(command, "<<<") {
+			return false
+		}
+		var err error
+		file, err = shellparse.ParseBashErr(command)
+		if err != nil || file == nil {
+			return false
+		}
 	}
 	found := false
 	syntax.Walk(file, func(node syntax.Node) bool {
-		if redirect, ok := node.(*syntax.Redirect); ok && (redirect.Op == syntax.Hdoc || redirect.Op == syntax.DashHdoc) {
+		if redirect, ok := node.(*syntax.Redirect); ok &&
+			(redirect.Op == syntax.Hdoc || redirect.Op == syntax.DashHdoc || redirect.Op == syntax.WordHdoc) {
 			found = true
 		}
 		return !found
@@ -4322,8 +4402,27 @@ func withWindowsShellDialect(action *trustedActionRequest, enabled bool) {
 	if !enabled {
 		return
 	}
+	action.Input.WindowsPowerShellShell = action.Input.WindowsPowerShellShell ||
+		windowsToolRunsPowerShell(action.Connector, action.Input.Tool)
 	action.Input.DialectHint, action.windowsPowerShellReading = agentHookWindowsShellDialectReading(action.Input)
 	action.windowsShellDialect, action.windowsDialectReadings = true, true
+}
+
+// The tool and connector are gateway-projected, never supplied by command text.
+// Claude Code's Bash tool runs Git Bash on Windows; Codex and OpenClaw shell
+// tools run PowerShell there even when their names say Bash or exec.
+func windowsToolRunsPowerShell(connectorName, tool string) bool {
+	if !windowsShellToolName(tool) {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(connectorName)) {
+	case "claudecode":
+		return strings.EqualFold(strings.TrimSpace(tool), "powershell")
+	case "codex", "openclaw":
+		return true
+	default:
+		return false
+	}
 }
 
 // inspectAgentHookToolCall judges one structured tool call as the trusted
@@ -4415,6 +4514,7 @@ func (a *APIServer) inspectAgentHookToolCall(
 		CredentialLineageHMACKey: activeToolValueLineageProcessKey.material,
 	}
 	dialectHint := a.agentHookWindowsDialectHint(ctx)
+	actionInput.WindowsPowerShellShell = dialectHint && windowsToolRunsPowerShell(req.ConnectorName, req.ToolName)
 	hookTier, hookTiers := configTierTable(a.decisionConfig(ctx), req.ConnectorName)
 	var conflictSource *conflictingToolArgumentSource
 	if bytes.Equal(trustedArgs, shellProjectedArgs) {
@@ -4428,6 +4528,9 @@ func (a *APIServer) inspectAgentHookToolCall(
 		LegacyText:              string(req.ToolArgs),
 		conflictSource:          conflictSource,
 		Connector:               req.ConnectorName,
+		ActionMode:              sandboxHookMode(ctx, req.ConnectorName, a.agentHookMode(ctx, req.ConnectorName)) == "action",
+		PromptCanBlock:          hookProfilePromptCanBlock(profile),
+		PinnedOpenCodePatch:     pinnedOpenCodePatchProfile(profile),
 		sessionID:               req.SessionID,
 		CopilotSharedLocalFile:  copilotSharedLocalFileCall(ctx, req),
 		EnforcementCapable:      enforcementCapable,
@@ -4460,6 +4563,18 @@ func (a *APIServer) inspectAgentHookToolCall(
 func agentHookShellToolNamesNoShell(connectorName, actionTool string) bool {
 	return strings.EqualFold(strings.TrimSpace(connectorName), "antigravity") &&
 		strings.EqualFold(strings.TrimSpace(actionTool), "run_command")
+}
+
+// This range is the reviewed V2 patch contract. A missing or newer version
+// keeps the conservative all-candidate reading because its tool schema is
+// unpinned. The version comes from the hook contract, not tool arguments.
+func pinnedOpenCodePatchProfile(profile connector.HookProfile) bool {
+	if profile.ContractID != "opencode-hooks-v2" {
+		return false
+	}
+	version := profile.NormalizedAgentVersion
+	return strings.HasPrefix(version, "2.0.") || strings.HasPrefix(version, "2.1.") ||
+		strings.HasPrefix(version, "2.2.")
 }
 
 // agentHookTrustedActionTool preserves the official connector tool label for
@@ -5682,6 +5797,15 @@ func isPromptLikeEvent(event string) bool {
 	default:
 		return false
 	}
+}
+
+func hookProfilePromptCanBlock(profile connector.HookProfile) bool {
+	for _, event := range profile.SupportedEvents {
+		if isPromptLikeEvent(event) && eventIn(event, profile.Capabilities.BlockEvents) {
+			return true
+		}
+	}
+	return false
 }
 
 // isToolJudgeIntentEvent identifies the prompt-bearing turn-start event in

@@ -101,7 +101,9 @@ def test_hermes_reload_state_is_scoped_to_windows():
     # hermes-hook.sh and does not create this direct-native state file.
     source = (ROOT / "internal/gateway/connector/hook_only.go").read_text(encoding="utf-8")
     writer = source.split("func setupHermesFiles(", 1)[1].split("func hermesConfiguredHookCommand(", 1)[0]
-    assert 'if runtime.GOOS == "windows" {\n\t\tif err = writeHermesDirectNativeState(' in writer
+    # The default profile only: a Hermes named profile (Preview, Linux and
+    # macOS) never has a direct-native state file.
+    assert 'if runtime.GOOS == "windows" && defaultHome {\n\t\tif err = writeHermesDirectNativeState(' in writer
     for section in (setup, check, reference_setup):
         assert "macOS and Linux" in section and "Windows" in section
     assert state_file in setup and state_file in check and state_file in reference_setup
@@ -154,9 +156,6 @@ def test_fail_mode_page_quotes_the_real_output(tmp_path, unicode_output, term):
         open_view = _fail_mode_view(tmp_path, _ROSTER.format(global_line="  hook_fail_mode: open\n"))
         closed_view = _fail_mode_view(tmp_path, _ROSTER.format(global_line="  hook_fail_mode: closed\n"))
     assert open_view != closed_view
-    # Cisco Secure Client text lives only on its own page (docs-site/STYLE.md),
-    # so the page quotes the output without the words " or Secure Client".
-    # Dropping them from the command's own text is a follow-up for the CLI.
-    shown = unset_view.replace("a managed computer or Secure Client uses", "a managed computer uses")
-    assert shown != unset_view
-    assert shown.strip("\n") + "\n" in blocks, shown
+    # The CLI and page both keep Secure Client wording on its own page.
+    assert "or Secure Client" not in unset_view
+    assert unset_view.strip("\n") + "\n" in blocks, unset_view

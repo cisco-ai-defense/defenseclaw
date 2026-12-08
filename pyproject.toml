@@ -31,11 +31,11 @@ dependencies = [
     "pyjwt>=2.15.0",
     "starlette>=1.3.1,<1.4",
     "fastapi>=0.137.1,<0.138",
-    # CVE-2026-112906/112907/112913/112914/112937/112940 are fixed in 4.2.1
+    # CVE-2026-144395 and related filelock advisories are fixed in 4.3.0.
     # (filelock comes in through litellm -> tokenizers -> huggingface-hub).
     # Every fixed release requires Python >=3.11, so 1.0.5 dropped Python
     # 3.10 instead of shipping it a vulnerable filelock (GAP-1715).
-    "filelock>=4.2.1",
+    "filelock>=4.3.0",
     # The scanner/TUI runtime is one dependency set. DefenseClaw uses the
     # Textual 8.2 ANSI-theme and Tabs APIs, and Textual 8 requires Rich >=14.2.
     # Keep the tested 8.x bounds in wheel metadata so managed installs do not
@@ -57,34 +57,28 @@ dependencies = [
     # 1.45.1 and CVE-2026-126360 is fixed in 1.45.2.
     "opentelemetry-api>=1.45.2",
     "opentelemetry-sdk>=1.45.2",
-    # Skill scanner 2.3.2 ships only platform wheels (each bundles a CEL
+    # Skill scanner 2.3.3 ships only platform wheels (each bundles a CEL
     # helper; there is no py3-none-any wheel or Windows arm64/musl wheel) and
     # requires Python >=3.11, so Python 3.10 installs have no skill scanning.
     # Its metadata allows the secure LiteLLM floor and Textual 8. Keep the
     # audited PyPI wheel URLs and hashes explicit: PyPI's Simple API has
     # returned package-specific 503s while the file URLs stayed healthy.
     # Windows CPython reports AMD64; uv's windows install target reports x86_64.
-    "cisco-ai-skill-scanner @ https://files.pythonhosted.org/packages/64/15/01db90dae5d2456ad513029d827e7c09141be9b5c9e69f634c2d7d4544ec/cisco_ai_skill_scanner-2.3.2-cp311.cp312.cp313.cp314-none-macosx_13_0_arm64.whl#sha256=dcc22928431cf570285b3de874adec9f5e43b7dfa207a9b259b6f9e9489f34e4 ; python_version >= '3.11' and sys_platform == 'darwin' and platform_machine == 'arm64'",
-    "cisco-ai-skill-scanner @ https://files.pythonhosted.org/packages/b5/7d/c3c7a5cdc12645083bddae020f26629ae476c44cccefe699e9d8e8d37f31/cisco_ai_skill_scanner-2.3.2-cp311.cp312.cp313.cp314-none-macosx_13_0_x86_64.whl#sha256=2e85840899fe98e116d0e93da08f83c0c58843b4adf1a0ef388c6da92cf7a9a2 ; python_version >= '3.11' and sys_platform == 'darwin' and platform_machine == 'x86_64'",
-    "cisco-ai-skill-scanner @ https://files.pythonhosted.org/packages/c9/c3/681409a398063a8822ef51e100d427c3a86caef2cc8f524aba6116050f37/cisco_ai_skill_scanner-2.3.2-cp311.cp312.cp313.cp314-none-manylinux_2_17_aarch64.whl#sha256=e97e9a9cb9bd0ca71116c1b5185dffc3ad7b20c9bec25468fdffa6720f959557 ; python_version >= '3.11' and sys_platform == 'linux' and platform_machine == 'aarch64'",
-    "cisco-ai-skill-scanner @ https://files.pythonhosted.org/packages/6c/ec/6dcd5e66e943ee884639838e485f9705b7e964df66a5a466f367f8d63c15/cisco_ai_skill_scanner-2.3.2-cp311.cp312.cp313.cp314-none-manylinux_2_17_x86_64.whl#sha256=0222d84c9c98419623d1e2a1b56a52af4b9ca07a6e9767cb6241dc7a16f0efa5 ; python_version >= '3.11' and sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "cisco-ai-skill-scanner @ https://files.pythonhosted.org/packages/e9/4a/2414377b639227f835e198add7743782fb3b1d43fa5551cba905afafdfc8/cisco_ai_skill_scanner-2.3.2-cp311.cp312.cp313.cp314-none-win_amd64.whl#sha256=cd4d17147604b1623c5caec6e21d093741fb95ab9ee112741e12b60fe758a611 ; python_version >= '3.11' and sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'x86_64')",
+    "cisco-ai-skill-scanner @ https://files.pythonhosted.org/packages/d9/7d/d29413047346e0fc110daab4ce0964e830fe051bd0065590035e6089b0f3/cisco_ai_skill_scanner-2.3.3-cp311.cp312.cp313.cp314-none-macosx_13_0_arm64.whl#sha256=5c9b34907a13f9f9f874a0237fc702d3ce102e8c34d3a73722aa29c0119153d5 ; python_version >= '3.11' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "cisco-ai-skill-scanner @ https://files.pythonhosted.org/packages/49/23/e8e6c8b17407abb3d242903443d73e1ae90c5df8648f5b6f396bc9248133/cisco_ai_skill_scanner-2.3.3-cp311.cp312.cp313.cp314-none-macosx_13_0_x86_64.whl#sha256=e2adc2e23fb8230c0467dcbf57bc1599c2f7af097e987ba41b37a56b56187799 ; python_version >= '3.11' and sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "cisco-ai-skill-scanner @ https://files.pythonhosted.org/packages/8f/cc/4aa797f04d569f70a6dda55d931ae09be3df24c98b786260c4a6a7aea922/cisco_ai_skill_scanner-2.3.3-cp311.cp312.cp313.cp314-none-manylinux_2_17_aarch64.whl#sha256=0ce3aaf89e31684feadb6f87322565ab7476b80ea29f4ba5bf9bca06ab6049b8 ; python_version >= '3.11' and sys_platform == 'linux' and platform_machine == 'aarch64'",
+    "cisco-ai-skill-scanner @ https://files.pythonhosted.org/packages/3a/7d/838fc81349206b34ff2c8a83498a6b74e181f153729e5bd2173301f5afe5/cisco_ai_skill_scanner-2.3.3-cp311.cp312.cp313.cp314-none-manylinux_2_17_x86_64.whl#sha256=b4941d549e0dcbebdce5d5913a785aac356f9a1de3004207a19409c3fe1b5db0 ; python_version >= '3.11' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "cisco-ai-skill-scanner @ https://files.pythonhosted.org/packages/73/c7/0d8b00c6760789c50c73b9b5c6c9ade96c82d2e077b4fc43383f133cc693/cisco_ai_skill_scanner-2.3.3-cp311.cp312.cp313.cp314-none-win_amd64.whl#sha256=592e25ca7e6a9dc85e25b1ebe3c51842d7ee9a7a3c657bdc4fac915885f41a67 ; python_version >= '3.11' and sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'x86_64')",
     # Magika 1.0.2 removes its obsolete Windows onnxruntime<=1.20.1 cap and
     # selects a supported ONNX Runtime for each Python line. Keep that floor in
     # published-wheel metadata as well as the native installer's uv lock.
     "magika>=1.0.2,<2",
-    # MCP Scanner 4.8.7 (the newest release, PyPI-attested; pin its wheel and
-    # hash). Its METADATA pins litellm==1.93.2, which carries
-    # GHSA-w4c7-34wj-hqm8, GHSA-g5ff-637f-6q2m and CVE-2026-114612. DefenseClaw
-    # overrides that pin (tool.uv override-dependencies, litellm below), so
-    # uv.lock, the hash-pinned release requirements and every installer that
-    # installs them (--require-hashes --no-deps) get the secure litellm. The
-    # one metadata conflict this leaves is allowed, and only that one, by
-    # scripts/check_python_dependency_metadata.py (GAP-0020). 4.8.x requires
-    # Python >=3.11.4 and the MCP SDK 2.x.
-    # TODO(mcp-scanner 4.8.8): cisco-ai-defense/mcp-scanner#295 relaxes the pin
-    # to litellm>=1.103.10,<2; once it ships, pin 4.8.8 and drop the allowance.
-    "cisco-ai-mcp-scanner @ https://files.pythonhosted.org/packages/6a/cd/1728f69e5d874010ee62c0a29a23c7edfec0a9b1f3642d21893944145957/cisco_ai_mcp_scanner-4.8.7-py3-none-any.whl#sha256=55142609f3519b8fd80ec491c1c3bb9e17c2370fb65d6052a07022d4a8906350 ; python_full_version>='3.11.4'",
+    # MCP Scanner 4.8.8 (the newest release, PyPI-attested; pin its wheel and
+    # hash). 4.8.8 admits the secure LiteLLM below (it declares
+    # litellm>=1.93.2 minus a few excluded releases), so the environment needs
+    # no override of its metadata. 4.8.x requires Python >=3.11.4 and the MCP
+    # SDK 2.x.
+    "cisco-ai-mcp-scanner @ https://files.pythonhosted.org/packages/42/1a/6190c23485b9069f7d7bcd725fdeb5e9a5f1e462d1ac3d0cabbeceae8741/cisco_ai_mcp_scanner-4.8.8-py3-none-any.whl#sha256=447fea3edcba17d88fb58a237d7cf0e2dc5e818febf03385e620268f0e6f40fb ; python_full_version>='3.11.4'",
     # MCP Scanner 4.8.x requires the MCP SDK 2.x (server/discover protocol
     # negotiation). 2.2.0 fixes CVE-2026-59951, CVE-2026-116684,
     # CVE-2026-116685 and CVE-2026-116686 in 2.0.0-2.1.1; the older
@@ -105,8 +99,7 @@ dependencies = [
     # 1.95.0; CVE-2026-114612 (GHSA-7hp6-4w63-5g45) is fixed on each line
     # (1.100.4, 1.101.3, 1.102.2, 1.103.1, 1.104.0rc2). 1.103.10 is the
     # newest stable release whose metadata does not cap filelock below 4:
-    # 1.104 and later require filelock<4, and every filelock before 4.2.1
-    # carries CVE-2026-112907/112913/112940.
+    # 1.104 and later require filelock<4, below the required 4.3.0 floor.
     # Since 1.95 LiteLLM ships abi3 platform wheels (macOS arm64/x86_64,
     # manylinux and musllinux aarch64/x86_64, win_amd64) in place of the
     # py3-none-any wheel; every platform DefenseClaw supports has one.
@@ -214,6 +207,7 @@ defenseclaw = [
     "_data/policies/guardrail/permissive/judge/*.yaml",
     "_data/policies/guardrail/permissive/rules/*.yaml",
     "_data/policies/guardrail/tool-chains.json",
+    "_data/policies/guardrail/self-protection-rules.json",
     "_data/policies/guardrail-use-cases/*/README.md",
     "_data/policies/guardrail-use-cases/*/*.yaml",
     "_data/policies/guardrail-use-cases/*/rules/*.yaml",
@@ -228,6 +222,7 @@ defenseclaw = [
     "_data/local_observability_stack/loki/*.yaml",
     "_data/local_observability_stack/tempo/*.yaml",
     "_data/local_observability_stack/grafana/dashboards/*.json",
+    "_data/local_observability_stack/grafana/canonical-metric-labels.json",
     "_data/local_observability_stack/grafana/provisioning/dashboards/*.yml",
     "_data/local_observability_stack/grafana/provisioning/datasources/*.yml",
     "_data/splunk_o11y_dashboards/*.md",

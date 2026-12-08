@@ -142,7 +142,7 @@ func TestPOSIXSystemLogBoundedFallbackProfilePosture(t *testing.T) {
 					t.Fatalf("command=%q did not produce the bounded fallback candidate", command)
 				}
 				input := actionfacts.Input{Tool: "shell", Command: command, CWD: "/repo", DialectHint: actionfacts.DialectPOSIX}
-				filtered := filterExactFallbackFindings(rawFindings, input, actionfacts.Analyze(input), true)
+				filtered := filterExactFallbackFindings(rawFindings, input, actionfacts.Analyze(input), true, false)
 				if finding := findingWithID(filtered, "tamper.posix_system_log_destruction"); finding == nil || finding.contributesToEnforcement() {
 					t.Fatalf("command=%q bounded fallback finding=%+v", command, finding)
 				}
@@ -231,7 +231,7 @@ func TestPOSIXJournalRetentionDoesNotProduceSystemLogDestruction(t *testing.T) {
 	}
 	for _, profile := range []string{"default", "permissive", "strict"} {
 		raw := scanTrustedRulesForProfile(t, profile, command, "shell")
-		filtered := filterExactFallbackFindings(raw, input, facts, true)
+		filtered := filterExactFallbackFindings(raw, input, facts, true, false)
 		if finding := findingWithID(filtered, "tamper.posix_system_log_destruction"); finding != nil {
 			t.Fatalf("profile=%s retention finding=%+v", profile, finding)
 		}

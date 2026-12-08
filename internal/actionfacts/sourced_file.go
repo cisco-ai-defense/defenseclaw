@@ -73,7 +73,7 @@ func SourcedFileReduction(input Input, facts Facts) (view Facts, ok bool) {
 	twinInput.Argv = nil
 	twinInput.Args = nil
 	if twinInput.CWD == "" {
-		twinInput.CWD = extractArgsForTool(input.Args, input.Tool).cwd
+		twinInput.CWD = extractInputArgs(input).cwd
 	}
 	twin := Analyze(twinInput)
 	if twin.Parse.Dialect != DialectPOSIX || containsIssue(twin.Parse.Issues, IssueOpaqueArtifact) {
@@ -143,8 +143,7 @@ func sourcedFileTwin(source string) (string, bool) {
 	if source == "" {
 		return "", false
 	}
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangPOSIX)).
-		Parse(shellparse.Reader(source), "")
+	file, err := shellparse.ParsePOSIXErr(source)
 	if err != nil {
 		return "", false
 	}

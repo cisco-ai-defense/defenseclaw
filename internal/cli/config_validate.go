@@ -48,7 +48,7 @@ var configValidateCmd = &cobra.Command{
 	Use:   "validate [config.yaml]",
 	Short: "Check a config.yaml the way the gateway loads it, without changing anything",
 	Long: "Compiles the file with the strict compiler and the runtime loader the gateway runs at start: the schema, " +
-		"guardrail profiles and assignments, every profile's sandbox floor combined with openshell.admin, " +
+		"guardrail profiles and assignments, every profile's sandbox floor combined with sandbox.admin, " +
 		"the rule packs and the observability destinations. Exits 0 when the gateway could load it. " +
 		"A refusal names the setting and the profile. It changes nothing.",
 	Args:         cobra.MaximumNArgs(1),

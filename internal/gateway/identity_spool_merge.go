@@ -576,12 +576,12 @@ func upnAssignmentWarnings(assignments []config.ProfileAssignment, records []ent
 
 // spoolUPNAssignmentWarnings runs upnAssignmentWarnings over the guardian
 // records of a standalone Linux gateway.
-func spoolUPNAssignmentWarnings(assignments []config.ProfileAssignment, now time.Time) []string {
+func spoolUPNAssignmentWarnings(assignments []config.ProfileAssignment, now time.Time, validate func(string, string) error) []string {
 	dir := currentIdentitySpoolDir()
 	if runtime.GOOS != "linux" || dir == "" || len(assignments) == 0 {
 		return nil
 	}
-	return upnAssignmentWarnings(assignments, enterprisehooks.ReadIdentitySpoolRecords(dir, validateManagedGuardianAuthorization,
+	return upnAssignmentWarnings(assignments, enterprisehooks.ReadIdentitySpoolRecords(dir, validate,
 		upnAssignmentRecordsMax), now)
 }
 

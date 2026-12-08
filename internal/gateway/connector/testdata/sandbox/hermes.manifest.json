@@ -45,20 +45,20 @@
     "/usr/local/lib/defenseclaw/hooks/_hardening.sh": {
       "mode": "-rw-r--r--",
       "owner": "root",
-      "size": 197467,
-      "sha256": "23d9fa0efc66bf64c36faacfa086a80798382912c8553ac15a797dc7879d58a6"
+      "size": 198385,
+      "sha256": "6c39320ef5054bd1a1576b2fd064536dd93b3c1c9987ad98ea45821b4a40b803"
     },
     "/usr/local/lib/defenseclaw/hooks/_sandbox.sh": {
       "mode": "-rw-r--r--",
       "owner": "root",
-      "size": 18048,
-      "sha256": "96e4f1c27e498b353e0382156ac66fc6b0972c645151ccbd245f0d4b1b3c1271"
+      "size": 18281,
+      "sha256": "3203167865e96d95603963ba7e154218f2f74a0db66613689286661199715ec7"
     },
     "/usr/local/lib/defenseclaw/hooks/hermes-hook.sh": {
       "mode": "-rwxr-xr-x",
       "owner": "root",
-      "size": 7951,
-      "sha256": "b08023e1ea8969169444b0afcd290ec0844af7df7db38385620cd710462b6515"
+      "size": 9300,
+      "sha256": "2fc91754e33d9cb63d818b43b288ef684d42a8a6a859f5f6d7cba06fc7bbff7b"
     },
     "/usr/local/lib/defenseclaw/hooks/inspect-request.sh": {
       "mode": "-rwxr-xr-x",

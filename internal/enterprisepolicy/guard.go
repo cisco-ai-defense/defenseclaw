@@ -66,6 +66,10 @@ const (
 	formatClaudePlugins = "claude-plugins"
 )
 
+// formatCopilotHookDir is a GitHub Copilot CLI hook folder (~/.copilot/hooks,
+// .github/hooks): flat JSON files at any depth (copilotHookDirFiles).
+const formatCopilotHookDir = "copilot-hook-dir"
+
 // guardFileLimit bounds every user or project hook file the guard reads.
 const guardFileLimit = 1 << 20
 
@@ -470,9 +474,9 @@ func connectorSources(req GuardRequest, home string, addUser func(home string, o
 		if copilotHome == "" {
 			copilotHome = filepath.Join(home, ".copilot")
 		}
-		user(formatFlatDir, copilotHome, "hooks")
+		user(formatCopilotHookDir, copilotHome, "hooks")
 		user(formatFlat, copilotHome, "settings.json")
-		project(formatFlatDir, ".github", "hooks")
+		project(formatCopilotHookDir, ".github", "hooks")
 		project(formatFlat, ".github", "copilot", "settings.json")
 		project(formatFlat, ".github", "copilot", "settings.local.json")
 		claudeFormat(false)
@@ -1313,6 +1317,8 @@ func (s *guardScan) scan(stopAtBlocking bool) []Finding {
 			found = []Finding{s.unreadable(source, source.err)}
 		case source.format == formatFlatDir:
 			found = s.scanFlatDir(source)
+		case source.format == formatCopilotHookDir:
+			found = s.scanCopilotHookDir(source)
 		case source.format == formatPluginDir:
 			found = s.scanPluginDir(source)
 		case source.format == formatClaudePlugins:
@@ -1352,6 +1358,74 @@ func (s *guardScan) scanFlatDir(source hookSource) []Finding {
 		if s.exceeded != nil {
 			break
 		}
+	}
+	return findings
+}
+
+// copilotHookDirDepth bounds how deep the guard follows a Copilot CLI hook
+// folder. A deeper folder fails closed: Copilot still loads its files.
+const copilotHookDirDepth = 16
+
+// copilotHookDirFiles lists the hook files GitHub Copilot CLI loads from a
+// hook folder: every .json file at any depth whose name and folders do not
+// start with a dot (Copilot CLI 1.0.0 through 1.0.118 read the folder
+// recursively and skip dot-prefixed files and folders). Copilot follows a
+// link to a folder, which the guard does not, so such a link is reported as
+// a finding that cannot be verified, like a linked hook file (scanFile).
+// Each folder read counts as a file against the scan budget.
+func (s *guardScan) copilotHookDirFiles(source hookSource) (files []hookSource, problems []Finding) {
+	var walk func(dir hookSource, depth int) bool
+	walk = func(dir hookSource, depth int) bool {
+		if depth > copilotHookDirDepth {
+			problems = append(problems, s.unreadable(dir, guardLimit("%s is more than %d folders deep", dir.path, copilotHookDirDepth)))
+			return false
+		}
+		if depth > 0 {
+			s.files++
+		}
+		entries, exists, err := s.readDir(dir.path)
+		if err != nil {
+			problems = append(problems, s.unreadable(dir, err))
+			return s.exceeded == nil
+		}
+		if !exists {
+			return true
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if strings.HasPrefix(name, ".") {
+				continue
+			}
+			path := filepath.Join(dir.path, name)
+			switch {
+			case entry.IsDir():
+				if !walk(dir.child(path, formatCopilotHookDir), depth+1) {
+					return false
+				}
+				continue
+			case entry.Type()&fs.ModeSymlink != 0:
+				if info, err := os.Stat(path); err == nil && info.IsDir() {
+					problems = append(problems, s.unreadable(dir.child(path, formatCopilotHookDir), fmt.Errorf("%s is a symbolic link to a folder, which Copilot CLI loads hook files from", path)))
+					continue
+				}
+			}
+			if strings.HasSuffix(strings.ToLower(name), ".json") {
+				files = append(files, dir.child(path, formatFlat))
+			}
+		}
+		return s.check() == nil
+	}
+	walk(source, 0)
+	return files, problems
+}
+
+func (s *guardScan) scanCopilotHookDir(source hookSource) []Finding {
+	files, findings := s.copilotHookDirFiles(source)
+	for _, file := range files {
+		if s.exceeded != nil {
+			break
+		}
+		findings = append(findings, s.scanFile(file)...)
 	}
 	return findings
 }

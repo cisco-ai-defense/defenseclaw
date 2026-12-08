@@ -11,7 +11,7 @@ kubectl create namespace defenseclaw-system
 kubectl label namespace defenseclaw-system ate.dev/api-access=true   # Substrate admits only labelled namespaces to ate-api
 # A one-time token of a Substrate global owner, for the OpenFGA bootstrap (deleted after use):
 kubectl -n defenseclaw-system create secret generic ate-bootstrap-owner --from-file=token=owner.token
-helm install defenseclaw oci://ghcr.io/cisco-ai-defense/charts/defenseclaw-substrate --version 1.0.11 \
+helm install defenseclaw oci://ghcr.io/cisco-ai-defense/charts/defenseclaw-substrate --version 1.0.12 \
   -n defenseclaw-system --set bootstrap.ownerTokenSecret=ate-bootstrap-owner -f my-values.yaml
 defenseclaw substrate setup     # the SubstrateInstall overlay for ate-setup (callout, router client); GitOps: add --overlay-only
 defenseclaw substrate doctor
@@ -139,13 +139,12 @@ token service it does not name:
 
 ## Signed policy bundles
 
-A bundle is signed with `defenseclaw-gateway enterprise bundle sign --platform linux --device-group <cluster group>` from a
+A bundle is signed with `defenseclaw-gateway enterprise bundle sign --platform linux --min-product-version 1.0.10 --device-group <cluster group>` from a
 directory whose `config.yaml` holds `config_version: 9`, `deployment_mode: managed_enterprise` and, for the cluster, only
 `guardrail.profiles` (description and `sandbox`) and `guardrail.profile_assignments` with `match.substrate`. Sign it for
 `--platform linux` only: the other platforms refuse guardrail profiles. The other `sign` flags are the usual ones (`--in DIR`,
-`--out FILE`, `--tenant`, `--version`, `--created-by`, and `--key` with `--key-id`). On a Windows or macOS workstation, run
-`sign` with `DEFENSECLAW_ENTERPRISE_PROFILE=standalone` set: without it, `sign` reads the file as a Secure Client config there
-and refuses `config_version: 9`. For example:
+`--out FILE`, `--tenant`, `--version`, `--created-by`, and `--key` with `--key-id`). `sign` runs the same on a Linux, macOS
+or Windows workstation. For example:
 
 ```yaml
 config_version: 9
@@ -188,7 +187,9 @@ bundle's `sandbox` section then applies to every launcher agent with that profil
    `defenseclaw substrate bundle rollback --stage canary` puts the previous bundle back after verifying it again.
 
 A bundle that does not verify is refused with a receipt (bad signature, unknown or revoked key, edited content, another
-tenant or device group, a version at or below the stage's floor). The controller re-verifies every stage on each refresh.
+tenant or device group, a version at or below the stage's floor). `bundle apply` and `bundle rollback` print why, for
+example `the cluster refused the bundle (key_unknown): ...`, and `bundle status` lists the receipt. The controller
+re-verifies every stage on each refresh.
 When a stage's active bundle stops verifying (its key is revoked, the anchors are removed or their `min_version` passes it,
 or the kept copy was changed), an alert event is written and that stage's atespaces get:
 

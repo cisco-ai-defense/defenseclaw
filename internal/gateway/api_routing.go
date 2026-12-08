@@ -325,7 +325,7 @@ func routingOwnCaller(ctx context.Context, cfg *config.Config, key string) routi
 		}
 		ctx = attachVerifiedSubject(ctx, nil, key, sanitizeLLMEventUser(userScopedIdentityName(key)), source)
 	}
-	caller, _ := routeCallerFromContext(ctx)
+	caller, _ := routeCallerFromContextForConfig(ctx, cfg)
 	if !caller.Verified || caller.Key != key {
 		return routingadmin.Caller{}
 	}

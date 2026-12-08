@@ -27,54 +27,18 @@ import (
 	"sync"
 	"time"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
-// SandboxController is the OpenShell sandbox manager behind the sandbox REST
-// API (/api/v1/sandbox/...). internal/openshell/manager implements it.
-// Errors are *sandboxapi.Error; anything else is reported as internal.
-type SandboxController interface {
-	Status(ctx context.Context) (*sandboxapi.Status, error)
-	List(ctx context.Context) ([]sandboxapi.Sandbox, error)
-	Get(ctx context.Context, name string) (*sandboxapi.Sandbox, error)
-	Create(ctx context.Context, req sandboxapi.CreateRequest) (*sandboxapi.Sandbox, error)
-	Delete(ctx context.Context, name string, req sandboxapi.DeleteRequest) (*sandboxapi.DeleteResponse, error)
-	Stop(ctx context.Context, name string) (*sandboxapi.Sandbox, error)
-	Start(ctx context.Context, name string, req sandboxapi.StartRequest) (*sandboxapi.Sandbox, error)
-	Undo(ctx context.Context, name string, req sandboxapi.UndoRequest) (*sandboxapi.UndoResponse, error)
-	Review(ctx context.Context, name string, req sandboxapi.ReviewRequest) (*sandboxapi.ReviewResponse, error)
-	// Accept records that the user kept the changes on top of a stopped
-	// mounted sandbox's snapshot, so its next start takes a new one.
-	Accept(ctx context.Context, name string, req sandboxapi.AcceptRequest) (*sandboxapi.Sandbox, error)
-	// RunLog returns the log of the latest detached run the daemon kept
-	// when it stopped the sandbox (its last lines lines; 0: all of it).
-	RunLog(ctx context.Context, name string, lines int) (*sandboxapi.RunLog, error)
-	// Destinations returns what the sandbox reached or tried to reach, by
-	// host and kind (model provider, shadow AI, ...).
-	Destinations(ctx context.Context, name string) (*sandboxapi.Destinations, error)
-	// ReportWorkspace records a copy-mode workspace step the CLI ran.
-	ReportWorkspace(ctx context.Context, name string, report sandboxapi.WorkspaceReport) error
-	// ReportDisk names in the feed a filling MicroVM disk a session found.
-	ReportDisk(ctx context.Context, name string, report sandboxapi.DiskReport) error
-	// Discover runs the AI discovery of a ready sandbox now.
-	Discover(ctx context.Context, name string) (*sandboxapi.DiscoveryResult, error)
-	// Processes returns a sandbox's process tree (empty while it is off).
-	Processes(ctx context.Context, name string) (*sandboxapi.ProcessList, error)
-	Approvals(ctx context.Context, sandbox string) ([]sandboxapi.Approval, error)
-	DecideApproval(ctx context.Context, id string, d sandboxapi.ApprovalDecision) (*sandboxapi.ApprovalResult, error)
-	Unblock(ctx context.Context, req sandboxapi.UnblockRequest) (*sandboxapi.UnblockResponse, error)
-	PolicyDecision(ctx context.Context, req sandboxapi.PolicyDecisionRequest) (*sandboxapi.PolicyDecisionResponse, error)
-	Explain(ctx context.Context, req sandboxapi.ExplainRequest) (*sandboxapi.Explain, error)
-	// PolicyTest judges destinations with a sandbox's egress policy.
-	PolicyTest(ctx context.Context, req sandboxapi.PolicyTestRequest) (*sandboxapi.PolicyTestResult, error)
-	// ActivitySince returns buffered activity after since.
-	ActivitySince(since uint64, sandbox string) []sandboxapi.ActivityEvent
-	// SubscribeActivity returns buffered activity after since and a
-	// channel of later events; cancel ends the subscription. ok is false
-	// when too many streams are open.
-	SubscribeActivity(since uint64, sandbox string) (backlog []sandboxapi.ActivityEvent, events <-chan sandboxapi.ActivityEvent, cancel func(), ok bool)
-}
+// SandboxController is the sandbox service behind the sandbox REST API
+// (/api/v1/sandbox/...): today the OpenShell manager
+// (internal/sandbox/openshell/manager), served unwrapped while it is the only
+// backend. Errors are *sandboxapi.Error; anything else is reported as
+// internal.
+type SandboxController = backend.Controller
 
 // SetSandboxController wires (or, with nil, detaches) the sandbox manager.
 // Replacing it waits for handlers still using the previous one.
@@ -124,6 +88,7 @@ func sandboxPolicyConfirmAsked(ctx context.Context) bool {
 func (a *APIServer) sandboxAPIHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+sandboxapi.PathStatus, a.handleSandboxStatus)
+	mux.HandleFunc("GET "+sandboxapi.PathSecret, a.handleSandboxSecret)
 	mux.HandleFunc("GET "+sandboxapi.PathSandboxes, a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
 		list, err := c.List(ctx)
 		if list == nil {
@@ -136,6 +101,15 @@ func (a *APIServer) sandboxAPIHandler() http.Handler {
 		if err := decodeSandboxBody(r, &req, false); err != nil {
 			return nil, err
 		}
+		backend, err := a.checkedSandboxBackend(req.Backend, c)
+		if err != nil {
+			return nil, err
+		}
+		if required, ok := c.(interface{ SandboxIngressRequired(string) bool }); ok &&
+			required.SandboxIngressRequired(backend) && !a.SandboxIngressLive() {
+			return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "shared sandbox ingress is unavailable")
+		}
+		req.Backend = backend
 		return c.Create(ctx, req)
 	}))
 	mux.HandleFunc("GET "+sandboxapi.PathSandboxes+"/{name}", a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
@@ -249,6 +223,10 @@ func (a *APIServer) sandboxAPIHandler() http.Handler {
 		if err := decodeSandboxBody(r, &req, false); err != nil {
 			return nil, err
 		}
+		ctx, err := a.sandboxContextForName(ctx, req.Sandbox, c)
+		if err != nil {
+			return nil, err
+		}
 		return c.Unblock(ctx, req)
 	}))
 	mux.HandleFunc("POST "+sandboxapi.PathPolicyDecision, a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
@@ -256,14 +234,45 @@ func (a *APIServer) sandboxAPIHandler() http.Handler {
 		if err := decodeSandboxBody(r, &req, false); err != nil {
 			return nil, err
 		}
+		ctx, err := a.sandboxContextForName(ctx, req.Sandbox, c)
+		if err != nil {
+			return nil, err
+		}
 		return c.PolicyDecision(ctx, req)
 	}))
+	mux.HandleFunc("GET "+sandboxapi.PathPolicyRendered, a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
+		name := strings.TrimSpace(r.URL.Query().Get("name"))
+		if name == "" {
+			return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "name the sandbox: ?name=<sandbox>")
+		}
+		return c.RenderedPolicy(ctx, name)
+	}))
 	mux.HandleFunc("GET "+sandboxapi.PathPolicyExplain, a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
-		return c.Explain(ctx, sandboxapi.ParseExplainQuery(r.URL.Query()))
+		req := sandboxapi.ParseExplainQuery(r.URL.Query())
+		if req.Sandbox == "" || strings.TrimSpace(req.Backend) != "" {
+			backend, err := a.checkedSandboxBackend(req.Backend, c)
+			if err != nil {
+				return nil, err
+			}
+			req.Backend = backend
+		}
+		ex, err := c.Explain(ctx, req)
+		if ex != nil && ex.Backend == "" {
+			if req.Sandbox != "" {
+				return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "the owning sandbox backend did not identify its explanation")
+			} else {
+				ex.Backend = req.Backend
+			}
+		}
+		return ex, err
 	}))
 	mux.HandleFunc("POST "+sandboxapi.PathPolicyTest, a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
 		var req sandboxapi.PolicyTestRequest
 		if err := decodeSandboxBody(r, &req, false); err != nil {
+			return nil, err
+		}
+		ctx, err := a.sandboxContextForName(ctx, req.Sandbox, c)
+		if err != nil {
 			return nil, err
 		}
 		return c.PolicyTest(ctx, req)
@@ -271,7 +280,7 @@ func (a *APIServer) sandboxAPIHandler() http.Handler {
 	mux.HandleFunc("POST "+sandboxapi.PathReady, a.handleSandboxReady)
 	mux.HandleFunc("GET "+sandboxapi.PathActivity, a.handleSandboxActivity)
 	mux.HandleFunc(sandboxapi.PathPrefix, func(w http.ResponseWriter, r *http.Request) {
-		writeSandboxError(w, sandboxapi.Errorf(sandboxapi.CodeNotFound, "no sandbox API route %s %s", r.Method, r.URL.Path))
+		writeSandboxError(w, sandboxapi.Errorf(sandboxapi.CodeNotFound, sandboxapi.RouteMissingPrefix+"%s %s", r.Method, r.URL.Path))
 	})
 	return mux
 }
@@ -295,7 +304,7 @@ func (a *APIServer) sandboxCall(fn func(context.Context, SandboxController, *htt
 }
 
 func (a *APIServer) sandboxDisabledError() *sandboxapi.Error {
-	if cfg := a.runtimeConfigSnapshot(); cfg != nil && cfg.OpenShell.Enabled {
+	if cfg := a.runtimeConfigSnapshot(); cfg != nil && cfg.Sandbox.Enabled {
 		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "the sandbox subsystem is not running; see `defenseclaw sandbox doctor`")
 	}
 	st := sandboxapi.Status{GatewayElsewhere: sandboxGatewayElsewhere()}
@@ -322,31 +331,94 @@ var sandboxGatewayElsewhere = func() func() string {
 }()
 
 func (a *APIServer) handleSandboxStatus(w http.ResponseWriter, r *http.Request) {
+	backendQuery := r.URL.Query()["backend"]
+	if len(backendQuery) > 1 || len(backendQuery) == 1 && strings.TrimSpace(backendQuery[0]) == "" {
+		writeSandboxError(w, sandboxapi.Errorf(sandboxapi.CodeInvalid, "status needs one named backend"))
+		return
+	}
 	c, release := a.leaseSandboxController()
 	defer release()
 	if c == nil {
+		if len(backendQuery) != 0 {
+			writeSandboxError(w, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "no sandbox backend is registered"))
+			return
+		}
 		cfg := a.runtimeConfigSnapshot()
 		st := &sandboxapi.Status{Reason: a.sandboxDisabledError().Message}
 		if cfg != nil {
-			st.Enabled = cfg.OpenShell.Enabled
+			st.Enabled = cfg.Sandbox.Enabled
 		}
 		if !st.Enabled {
 			st.GatewayElsewhere = sandboxGatewayElsewhere()
 		}
+		a.stampSandboxBackends(st, cfg)
 		st.IngressAddr = a.SandboxIngressAddr()
 		st.DaemonUID = daemonUID()
 		a.writeJSON(w, http.StatusOK, st)
 		return
 	}
-	st, err := c.Status(r.Context())
-	a.writeSandboxStatus(w, st, err)
+	cfg := a.runtimeConfigSnapshot()
+	configured, selected, _ := selectedRegisteredSandboxBackend(cfg, c)
+	if len(backendQuery) == 1 {
+		var err error
+		selected, err = checkedSandboxBackendWithConfig(cfg, backendQuery[0], c)
+		if err != nil {
+			writeSandboxError(w, err)
+			return
+		}
+		configured = selected
+	}
+	// An explicit run can still use a registered backend. Keep its live
+	// status, including containment and listener facts, visible to the CLI.
+	if selected == "" {
+		reason := configuredBackendUnregistered(cfg, configured)
+		if configured == "" {
+			reason = "the configured sandbox backend is invalid"
+		}
+		st := &sandboxapi.Status{Reason: reason}
+		if cfg != nil {
+			st.Enabled = cfg.Sandbox.Enabled
+		}
+		a.writeSandboxStatusOf(w, st, nil, configured, cfg, c)
+		return
+	}
+	var st *sandboxapi.Status
+	var err error
+	if selector, ok := c.(interface {
+		StatusForBackend(context.Context, string) (*sandboxapi.Status, error)
+	}); ok {
+		st, err = selector.StatusForBackend(r.Context(), selected)
+	} else {
+		st, err = c.Status(r.Context())
+	}
+	if st != nil && selected != configured && st.Reason == "" {
+		st.Reason = configuredBackendUnregistered(cfg, configured)
+	}
+	a.writeSandboxStatusOf(w, st, err, configured, cfg, c)
 }
 
-// writeSandboxStatus answers a status, or the error that stopped it.
-func (a *APIServer) writeSandboxStatus(w http.ResponseWriter, st *sandboxapi.Status, err error) {
+// configuredBackendUnregistered is the status reason for a configured
+// backend this daemon has not registered, worded by the shared backend text.
+func configuredBackendUnregistered(cfg *config.Config, configured string) string {
+	managed, requestAccess := false, ""
+	if cfg != nil {
+		managed, requestAccess = cfg.StandaloneEnterprise(), cfg.Sandbox.Admin.RequestAccess
+	}
+	return "the configured sandbox backend cannot run sandboxes: " + sandboxapi.UnregisteredBackendReason(configured, managed, requestAccess)
+}
+
+func (a *APIServer) writeSandboxStatusOf(w http.ResponseWriter, st *sandboxapi.Status, err error, selected string, cfg *config.Config, controller ...SandboxController) {
 	if err != nil {
 		writeSandboxError(w, err)
 		return
+	}
+	if st == nil {
+		writeSandboxError(w, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "sandbox status is unavailable"))
+		return
+	}
+	a.stampSandboxBackends(st, cfg, controller...)
+	if selected != "" {
+		st.Backend = selected
 	}
 	st.DaemonUID = daemonUID()
 	st.DockerGroupMissing = openshell.DockerGroupMissingInProcess()
@@ -374,16 +446,20 @@ func (a *APIServer) handleSandboxReady(w http.ResponseWriter, r *http.Request) {
 		writeSandboxError(w, err)
 		return
 	}
-	var (
-		st  *sandboxapi.Status
-		err error
-	)
+	cfg := a.runtimeConfigSnapshot()
+	backend, err := checkedSandboxBackendWithConfig(cfg, req.Backend, c)
+	if err != nil {
+		writeSandboxError(w, err)
+		return
+	}
+	req.Backend = backend
+	var st *sandboxapi.Status
 	if rc, ok := c.(sandboxReadier); ok {
 		st, err = rc.Ready(r.Context(), req)
 	} else {
 		st, err = c.Status(r.Context())
 	}
-	a.writeSandboxStatus(w, st, err)
+	a.writeSandboxStatusOf(w, st, err, req.Backend, cfg, c)
 }
 
 // daemonUID is the uid this process runs as, for the sandbox doctor's
@@ -428,6 +504,10 @@ func (a *APIServer) handleSandboxActivity(w http.ResponseWriter, r *http.Request
 	// would block a controller swap until every client disconnects.
 	release()
 	if !ok {
+		if cancel == nil {
+			writeSandboxError(w, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "sandbox activity feed is unavailable"))
+			return
+		}
 		writeSandboxError(w, &sandboxapi.Error{Code: sandboxapi.CodeUnavailable, Message: "too many activity streams are open", Status: http.StatusTooManyRequests})
 		return
 	}

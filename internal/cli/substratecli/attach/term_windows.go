@@ -19,6 +19,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// rawForLife: a console read keeps the mode it started in, so the keyboard
+// is raw from before its reader starts until the attachment ends.
+const rawForLife = true
+
 // watch polls the console size every 500 ms: Windows has no SIGWINCH.
 func (t *terminal) watch(stop <-chan struct{}) <-chan struct{} {
 	return t.pollSize(stop, 500*time.Millisecond)

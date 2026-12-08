@@ -36,9 +36,9 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
@@ -75,6 +75,8 @@ func newOpenShellRig(t *testing.T, goos string) *openShellRig {
 	r := &openShellRig{fail: map[string]string{}, holder: func(int) int { return 0 }}
 	r.metadata = filepath.Join(cfgDir, "gateways", "openshell", "metadata.json")
 	r.o = newAccountOpenShell(goos, 5001, home, func(string, ...any) {})
+	r.o.serviceDockerGroupMissing = func() bool { return false }
+	r.o.hostProcs = func(context.Context) (string, error) { return "", nil }
 	r.o.install = func(_ context.Context, version, h string) (*openshell.TarballResult, error) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -201,15 +203,15 @@ func TestAccountOpenShellSetupFirstUse(t *testing.T) {
 	}
 }
 
-// Another account's listener on the gateway port is the neutral
-// account-busy refusal; nothing is started and nothing names the account.
-func TestAccountOpenShellPortOfAnotherAccount(t *testing.T) {
+// An unrelated listener on the gateway port is a port conflict, not a
+// managed sandbox slot. Nothing is started and no account is blamed.
+func TestAccountOpenShellPortOfUnrelatedProcess(t *testing.T) {
 	fastGatewayWaits(t)
 	for _, holder := range []int{5002, -1} {
 		r := newOpenShellRig(t, "linux")
 		r.holder = func(int) int { return holder }
 		_, err := r.o.Prepare(context.Background(), setupSettings())
-		if !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) || !strings.Contains(err.Error(), SandboxAccountBusyReason) ||
+		if !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) || !strings.Contains(err.Error(), SandboxPortBusyReason) ||
 			strings.Contains(err.Error(), "5002") {
 			t.Fatalf("holder %d: %v", holder, err)
 		}
@@ -1167,7 +1169,7 @@ func TestSandboxDaemonSetupModeCLI(t *testing.T) {
 	if f.d.home == "" {
 		t.Skip("no home directory")
 	}
-	if got := f.d.config().OpenShell.EffectiveBinary(); got != filepath.Join(f.d.home, ".local", "bin", "openshell") {
+	if got := f.d.config().Sandbox.OpenShell.EffectiveBinary(); got != filepath.Join(f.d.home, ".local", "bin", "openshell") {
 		t.Fatalf("setup-mode binary = %q", got)
 	}
 	g := newSandboxDaemonFixture(t, func(o *SandboxDaemonOptions) {
@@ -1178,13 +1180,13 @@ func TestSandboxDaemonSetupModeCLI(t *testing.T) {
 	restore := adminOpenShell
 	t.Cleanup(func() { adminOpenShell = restore })
 	adminOpenShell = func(string, string) (string, error) { return "", errors.New("not installed") }
-	if got := g.d.buildConfig().OpenShell.EffectiveBinary(); got != "openshell" {
+	if got := g.d.buildConfig().Sandbox.OpenShell.EffectiveBinary(); got != "openshell" {
 		t.Fatalf("prerequisite-mode binary without an administrator install = %q", got)
 	}
 	// The administrator's CLI by path: a macOS LaunchAgent's PATH holds no
 	// /usr/local/bin.
 	adminOpenShell = func(_, name string) (string, error) { return "/usr/local/bin/" + name, nil }
-	if got := g.d.buildConfig().OpenShell.EffectiveBinary(); got != "/usr/local/bin/openshell" {
+	if got := g.d.buildConfig().Sandbox.OpenShell.EffectiveBinary(); got != "/usr/local/bin/openshell" {
 		t.Fatalf("prerequisite-mode binary = %q", got)
 	}
 }
@@ -1246,7 +1248,7 @@ func TestSandboxDaemonReportsAccountBusyRefusals(t *testing.T) {
 	// The gateway does not take the next batch twice: it is sent again.
 	f.relay.eventsFail.Store(2)
 	f.os.holder.Store(0)
-	f.os.prepare = func(sandboxrelay.DaemonSettings) (bool, error) { return true, accountBusyError() }
+	f.os.prepare = func(sandboxrelay.DaemonSettings) (bool, error) { return true, accountBusyError(-1) }
 	time.Sleep(accountBusyReportEvery)
 	if _, err = client.Create(context.Background(), sandboxapi.CreateRequest{Harness: "claudecode"}); sandboxapi.AsError(err).Detail != SandboxAccountBusyReason {
 		t.Fatalf("create beside another account: %v", err)
@@ -1261,6 +1263,45 @@ func TestSandboxDaemonReportsAccountBusyRefusals(t *testing.T) {
 	time.Sleep(2 * accountBusyReportEvery)
 	if len(batches()) != 3 {
 		t.Fatal("a prerequisite refusal was reported as account busy")
+	}
+}
+
+func TestSandboxDaemonReportsUnverifiedGatewayPortConflict(t *testing.T) {
+	f := newSandboxDaemonFixture(t)
+	f.d.reportAccountBusy(context.Background(), "claudecode", gatewayPortBusyError(50051, -1))
+	f.relay.eventsMu.Lock()
+	defer f.relay.eventsMu.Unlock()
+	if len(f.relay.events) != 1 || len(f.relay.events[0].Events) != 1 {
+		t.Fatalf("unverified port conflict reports = %d, want one event", len(f.relay.events))
+	}
+	ev := f.relay.events[0].Events[0]
+	var payload map[string]string
+	if err := json.Unmarshal(ev.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if ev.Kind != sandboxrelay.EventAccountBusy || payload["reason"] != SandboxPortBusyReason || payload["harness"] != "claudecode" {
+		t.Fatalf("unverified port conflict report kind=%q reason=%q harness=%q", ev.Kind, payload["reason"], payload["harness"])
+	}
+}
+
+func TestDaemonBusySlotNamesThePortHolderAmongOtherManagedGateways(t *testing.T) {
+	r := newOpenShellRig(t, "linux")
+	r.holder = func(int) int { return 5002 }
+	cfg := filepath.Join(t.TempDir(), "gateway.toml")
+	r.o.hostProcs = func(context.Context) (string, error) {
+		return "5003 11 /usr/bin/openshell-gateway --config " + cfg + "\n" +
+			"5002 12 /usr/bin/openshell-gateway --config " + cfg + "\n", nil
+	}
+	stubSandboxAccountNow(t, func(uid int) (string, error) {
+		if uid == 5002 {
+			return "port-holder", nil
+		}
+		return "other-gateway", nil
+	})
+	_, err := r.o.ensureRunning(context.Background(), 18972, cfg)
+	if e := sandboxapi.AsError(err); e == nil || e.Detail != SandboxAccountBusyReason ||
+		!strings.Contains(e.Message, "Account port-holder holds") || strings.Contains(e.Message, "other-gateway") {
+		t.Fatalf("busy slot named the wrong managed gateway: %v", err)
 	}
 }
 

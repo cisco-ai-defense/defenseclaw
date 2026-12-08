@@ -135,8 +135,7 @@ func homeResolvedSource(source, home string) (string, bool) {
 	if source == "" {
 		return "", false
 	}
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangPOSIX)).
-		Parse(shellparse.Reader(source), "")
+	file, err := shellparse.ParsePOSIXErr(source)
 	if err != nil {
 		return "", false
 	}
@@ -277,7 +276,13 @@ func homeAnchoredLiteralWord(word *syntax.Word) (string, bool) {
 
 // homeOptionKey is a literal option or operand key that ends at "=" (of=,
 // --output=, --target-directory=).
-var homeOptionKey = regexp.MustCompile(`^-{0,2}[A-Za-z_][A-Za-z0-9_-]*=$`)
+//
+// It also ends at the data-reference markers of the same grammar, "@" and "<"
+// with or without a name= before them, and at "name@": curl -d @$HOME/f,
+// -F name=@$HOME/f, -F "name=<$HOME/f", --data-urlencode name@$HOME/f name the
+// file the home path names, so the upload reader sees the absolute path
+// (rel-1-0-10:GAP-2364).
+var homeOptionKey = regexp.MustCompile(`^(?:-{0,2}[A-Za-z_][A-Za-z0-9_-]*=|(?:-{0,2}[A-Za-z_][A-Za-z0-9_-]*=)?[@<]|[A-Za-z_][A-Za-z0-9_-]*@)$`)
 
 // optionHomeAnchoredWord splits a word that is a literal key ending at "="
 // followed by a home-anchored word ($HOME/..., ${HOME}/..., "$HOME/...")
@@ -402,8 +407,13 @@ func withoutShellComments(source string, lang syntax.LangVariant) string {
 	if !strings.Contains(source, "#") {
 		return source
 	}
-	file, err := syntax.NewParser(syntax.Variant(lang), syntax.KeepComments(true)).
-		Parse(shellparse.Reader(source), "")
+	var file *syntax.File
+	var err error
+	if lang == syntax.LangPOSIX {
+		file, err = shellparse.ParsePOSIXWithCommentsErr(source)
+	} else {
+		file, err = shellparse.ParseBashWithCommentsErr(source)
+	}
 	if err != nil {
 		return source
 	}

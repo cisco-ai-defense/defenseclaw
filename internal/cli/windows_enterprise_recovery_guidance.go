@@ -388,7 +388,7 @@ func windowsEnterpriseExecutionPolicyRefusal(stderr []byte) string {
 		line = strings.TrimSpace(line)
 		lower := strings.ToLower(line)
 		if !strings.Contains(lower, "cannot be loaded") ||
-			!(strings.Contains(lower, "digitally signed") || strings.Contains(lower, "execution polic") || strings.Contains(lower, "not trusted")) {
+			(!strings.Contains(lower, "digitally signed") && !strings.Contains(lower, "execution polic") && !strings.Contains(lower, "not trusted")) {
 			continue
 		}
 		if len(line) > 1024 {

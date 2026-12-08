@@ -157,11 +157,11 @@ def test_the_explain_sets_the_switches_instead_of_the_local_file() -> None:
     # The local admin read is gone on a managed computer.
     cfg = SimpleNamespace(
         deployment_mode="managed_enterprise",
-        openshell=SimpleNamespace(admin=SimpleNamespace(allow_unblock=True, allowed_harnesses=["amp"])),
+        sandbox=SimpleNamespace(admin=SimpleNamespace(allow_unblock=True, allowed_harnesses=["amp"])),
     )
     assert admin_policy_from_config(cfg) == AdminPolicy()
     # An unmanaged computer keeps its advisory read.
-    own = SimpleNamespace(deployment_mode="", openshell=cfg.openshell)
+    own = SimpleNamespace(deployment_mode="", sandbox=cfg.sandbox)
     assert admin_policy_from_config(own).allowed_harnesses == ("amp",)
 
     model = _model()
@@ -318,7 +318,7 @@ monkeypatch: pytest.MonkeyPatch):
 async def test_the_policy_section_fits_80x24_and_e_opens_it(managed_daemon) -> None:
     config = SimpleNamespace(
         gateway=SimpleNamespace(api_port=18970, host="127.0.0.1", token="token"),
-        openshell=SimpleNamespace(enabled=True, harnesses=["claudecode"], wrappers=[], admin=None),
+        sandbox=SimpleNamespace(enabled=True, harnesses=["claudecode"], wrappers=[], admin=None),
     )
     app = DefenseClawTUI(config=config)
     async with app.run_test(size=(80, 24)) as pilot:
@@ -367,3 +367,7 @@ def test_substrate_only_floor_names_the_launcher() -> None:
     )
     both = {**EXPLAIN, "runtimes": ["openshell", "substrate"]}
     assert dict(managed_policy_pairs(both, NOW))["Required"] == "claude and codex run only in a sandbox on this computer"
+    box_only = {**EXPLAIN, "runtimes": ["box"]}
+    assert dict(managed_policy_pairs(box_only, NOW))["Required"] == (
+        "claude and codex cannot run on this managed computer: no allowed sandbox runtime is available here"
+    )

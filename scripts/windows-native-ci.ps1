@@ -1528,6 +1528,7 @@ function Stage-PackageData(
         Copy-Tree (Join-Path $WorkspaceRoot "policies\guardrail\$name") (Join-Path $data "policies\guardrail\$name")
     }
     Copy-Item -LiteralPath (Join-Path $WorkspaceRoot 'policies\guardrail\tool-chains.json') -Destination (Join-Path $data 'policies\guardrail') -Force
+    Copy-Item -LiteralPath (Join-Path $WorkspaceRoot 'policies\guardrail\self-protection-rules.json') -Destination (Join-Path $data 'policies\guardrail') -Force
     Copy-Tree (Join-Path $WorkspaceRoot 'policies\guardrail-use-cases') (Join-Path $data 'policies\guardrail-use-cases')
     Copy-Tree (Join-Path $WorkspaceRoot 'policies\yara\mcp-tools') (Join-Path $data 'policies\yara\mcp-tools')
     [IO.Directory]::CreateDirectory((Join-Path $data 'envvars')) | Out-Null
@@ -1893,7 +1894,7 @@ function Invoke-SelfTest {
     # guard remains unchanged, and the parent workflow environment is not
     # mutated. This path is authority metadata only; the self-test never
     # creates or writes it.
-    $selfTestNativeBase = Join-Path $nativeBaseProfile '.dc-ci\self-test'
+    $selfTestNativeBase = Join-Path $nativeBaseProfile 'dc-ci\self-test'
     $env:DC_WINDOWS_NATIVE_BASE_ROOT = Resolve-SafeWindowsNativeBase $selfTestNativeBase
     foreach ($name in @(
         'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP',

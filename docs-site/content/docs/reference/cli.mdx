@@ -91,7 +91,7 @@ Doctor is the command that reaches out:
 
 ### Sample output
 
-A fresh install with the Claude Code connector chosen, after `defenseclaw-gateway stop` (paths shortened, rows trimmed with `…`):
+A fresh install with the Claude Code connector chosen, on a host where Claude Code is installed and the gateway has started once, after `defenseclaw-gateway stop` (paths shortened, rows trimmed with `…`):
 
 ```text
 DefenseClaw Doctor
@@ -106,8 +106,8 @@ DefenseClaw Doctor
   [PASS] Hook contract [claudecode]  -  contract=claudecode-hooks-v2 status=known agent=2.1.325 (Claude Code) (recorded at setup) normalized=2.1.325 script=v7 hook_path=~/.claude/settings.json runtime_path=~/.defenseclaw/hooks/inspect-tool.sh
   …
   -- Scanners --
-  [PASS] Scanner: skill-scanner  -  ~/.local/bin/skill-scanner (skill-scanner 2.3.2); cisco-ai-skill-scanner 2.3.2
-  [PASS] Scanner: mcp-scanner  -  cisco-ai-mcp-scanner 4.8.7, imports
+  [PASS] Scanner: skill-scanner  -  ~/.local/bin/skill-scanner (skill-scanner 2.3.3); cisco-ai-skill-scanner 2.3.3
+  [PASS] Scanner: mcp-scanner  -  cisco-ai-mcp-scanner 4.8.8, imports
   [WARN] Scanner settings  -  the skill-scanner LLM judge is off; Add an LLM judge ('defenseclaw setup llm') or the local vLLM option
   …
   -- Services --
@@ -123,6 +123,16 @@ DefenseClaw Doctor
 
   ! Fix the failures above, then re-run: defenseclaw doctor
 ```
+
+Before the gateway has ever started (for example right after `defenseclaw init --non-interactive`), a few rows read differently:
+
+```text
+  [WARN] Mode [claudecode]  -  observe; fail-mode=open (...); provenance=config; on failure: …
+  [FAIL] Sidecar API  -  the gateway is not running (no verified listener on 127.0.0.1:18970); start it: 'defenseclaw-gateway start' or 'defenseclaw doctor --fix'
+  [SKIP] Gateway authentication  -  no gateway token yet - the gateway creates one when it starts: 'defenseclaw-gateway start'
+```
+
+`Mode` reads the fail mode from `config.yaml` (`provenance=config`) until the gateway renders the hook scripts. Where the connector's agent is not installed, `Connector compatibility: <connector>` fails and names the supported versions. Start the gateway with `defenseclaw-gateway start` and run `defenseclaw doctor` again.
 
 ### Read the rows
 
@@ -310,8 +320,8 @@ Per-connector guardrail controls, all on the Python `defenseclaw` CLI. How `--co
 | `defenseclaw guardrail protection list [--json]` | Read-only. Lists the opt-in protection packs (six selectable, one staged) and which scope (the global pack or an active connector) has which on. See [Opt-in protection packs](#opt-in-protection-packs). |
 | `defenseclaw guardrail protection enable NAME [--connector X] [--profile P] [--json]` | Turn an opt-in protection pack on for a scope: adds `NAME` to `guardrail[.profiles.P][.connectors.C].rules.protections`, which the gateway layers onto the scope's rule pack on its next reload. Staged and unknown packs are refused (exit `1`). The gateway composes the pack in memory on its next reload; nothing is restarted. |
 | `defenseclaw guardrail protection disable NAME [--connector X] [--profile P] [--json]` | Remove `NAME` from that scope's `rules.protections`. If a wider scope enables it, the command refuses with exit `1`; disable it at that wider scope. |
-| `defenseclaw guardrail rule enable\|disable RULE_ID [--connector X] [--profile P] [--json]` | Turn one rule on or off for a scope (`guardrail.rules.enable` / `disable`). An ID the scope's rule pack does not have is refused by the gateway when it reloads, and the previous configuration keeps running. Some self-protection rules cannot be turned off or lowered. |
-| `defenseclaw guardrail rule severity RULE_ID critical\|high\|medium\|low\|default [--connector X] [--profile P] [--json]` | Change one rule's severity for a scope (`guardrail.rules.severity_overrides`); `default` removes the override. |
+| `defenseclaw guardrail rule enable\|disable RULE_ID [--connector X] [--profile P] [--json]` | Turn one rule on or off for a scope (`guardrail.rules.enable` / `disable`). An ID the scope's rule pack does not have is refused by the gateway when it reloads, and the previous configuration keeps running. |
+| `defenseclaw guardrail rule severity RULE_ID critical\|high\|medium\|low\|default [--connector X] [--profile P] [--json]` | Change one rule's severity for a scope (`guardrail.rules.severity_overrides`); `default` removes the override. `tamper.detector_state_write` has a fixed severity. This command and `rule disable` exit with code `1` for that rule and leave the configuration unchanged. |
 | `defenseclaw guardrail suppress add SUPPRESSION_ID --finding REGEX --reason TEXT [--entity REGEX] [--connector X] [--profile P] [--json]` / `suppress remove SUPPRESSION_ID` | Add or remove a finding suppression (`guardrail.rules.suppressions`). The reason is recorded in `config.yaml`. |
 | `defenseclaw guardrail allow-private-upstream [HOST\|IP ...] [--remove] [--no-restart]` | Let the guardrail proxy reach an LLM endpoint on a private address, such as an AWS PrivateLink (VPC interface) endpoint for Bedrock, whose hostname resolves to private IPs. A hostname is resolved now and its private addresses are stored in `guardrail.allow_private_upstreams`; run it again if the endpoint's addresses change. Run bare it lists the entries. Loopback, link-local and cloud metadata addresses are never allowed. A running gateway is restarted so the proxy uses the change at once (`--no-restart` to skip). |
 | `defenseclaw guardrail validate-pack PATH [--json]` | Validate a rule pack offline with the gateway's own validator. Exit `1` means invalid, `2` means the validator is unavailable. |
@@ -884,7 +894,7 @@ is saved, but the running gateway keeps the old value until you run
 `defenseclaw-gateway restart`, and `config set` names the key after it saves:
 
 - `data_dir`, `deployment_mode`, `enterprise.profile`, `enterprise.network`,
-  `enterprise.openshell`, `environment`, `tenant_id`, `workspace_id` and
+  `enterprise.sandbox.openshell`, `environment`, `tenant_id`, `workspace_id` and
   `discovery_source`
 - `gateway.*` (the listener, authentication and upstream keys), except
   `gateway.watcher.*` and `gateway.config_reload.*` other than
@@ -1023,7 +1033,7 @@ How to remove DefenseClaw step by step is on [Uninstall](/docs/get-started/unins
 | `defenseclaw routing models list\|add\|remove\|set-default` | Manage the model aliases (`add NAME`). `add` takes `--provider`, `--model`, `--base-url`, `--api-key-env`, `--api` and `--capability`. `remove` is refused while a rule, budget or default uses the alias. |
 | `defenseclaw routing rules list\|add\|remove\|move` | Manage `routing.admin` rules, or a profile's routing overlay with `--profile`. `add` takes the match flags (`--groups`, `--users`, `--connectors`, `--agents`, `--categories`, `--severity-at-least`) and `--allow`, `--default`, `--deny` with `--message`, and `--at` for the position. |
 | `defenseclaw routing budgets list\|add\|remove` | Manage budgets (`--scope`, `--subject`, `--period`, `--limit-usd`, `--on-exceed`) and list them with the spend so far in the period. |
-| `defenseclaw routing pricing show\|set\|import` | Show the price table, change one model's prices (`--input`, `--output`, `--cache-read`, `--cache-write`, `--reasoning`; bumps the table version) or replace the table from a YAML or JSON file shaped like `observability.pricing`. |
+| `defenseclaw routing pricing show\|list\|set\|import` | Show the price table and its long-context tiers, change one model's base prices (`--input`, `--output`, `--cache-read`, `--cache-write`, `--reasoning`) or replace the table from a YAML or JSON file shaped like `observability.pricing`. `set` keeps an existing long-context tier and bumps the table version. |
 | `defenseclaw routing test PROMPT [--connector C] [--as-profile P] [--as-user U] [--json]` | Dry run: which model the prompt would go to, and why. No model is called. |
 | `defenseclaw routing explain REQUEST_ID [--json]` | Why a recent call went where it went. The gateway keeps the last 256 decisions. |
 | `defenseclaw routing usage [--by BY] [--since 24h\|7d\|30d] [--json]` | Tokens, calls and cost, yours or, for an administrator, everyone's. |
@@ -1081,13 +1091,18 @@ Commands for administrator-owned [enterprise deployments](/docs/enterprise). The
 | `rotate-credentials` | Replace the key every user's per-user credentials derive from. Every user moves to the new key before it takes effect. See [Rotate per-user credentials](/docs/enterprise/operations#rotate-per-user-credentials) |
 | `status` | Report the deployment state. Read-only |
 | `discovery` | Show the AI Discovery inventory the hook guardian's per-user scans recorded for each enrolled account, then the runtime discovery planes and findings from the local gateway. Read-only; `--user U` limits it to one account, `--json` prints every record |
-| `profile-explain` | Show which guardrail profile a user, connector or agent gets, and why, with every configured profile's digest. Read-only; prints JSON. `--user U` takes the account name as `getent passwd` prints it, a uid, SID or principal: on a host with SSSD `use_fully_qualified_names` that is `alice@corp.example.com`, and the bare `alice` exits `1` with `user lookup failed: no account named "alice" on this host` and names the spelling to use. See [User- and group-based policies](/docs/guardrail/user-and-group-policies) |
-| `agent-identities` | List the agent identities (`agt-...`) the gateway has seen, with their sessions, 1000 at a time. Read-only; prints JSON |
-| `ide-plugins` | List the IDE extensions and plugins of the last AI Discovery scan, per user. Read-only; prints JSON. See [IDE plugin inventory](/docs/ai-discovery#ide-plugin-inventory) |
-| `tetragon status` | **Linux.** Report the kernel sensor and DefenseClaw's policies in it, the effective mode, the `kernel_policy` digest to put in `enforce_ack`, per-user burn-in and hits, any pause or override, then a `Next:` line. Root only; `--json` follows a pinned schema. See [Tetragon on a Linux fleet](/docs/enterprise/tetragon) |
-| `tetragon verify` | **Linux.** Check that this computer is ready for a Tetragon mode, one line per check with the command that fixes a failure. For `enforce` (**Preview**) it also prints each user's burn-in progress, every hit, and the `enforce_ack` block to approve. Exit `0` when no check fails, `1` when one fails (warnings never fail it), `2` for bad arguments. Never changes anything; root only |
-| `tetragon pause` | **Linux.** Move DefenseClaw's kernel controls to monitor mode until the pause ends. Survives restarts of the helper and of Tetragon. A runtime action, so it works on a managed computer |
-| `tetragon resume` | **Linux.** End a pause; the next helper pass applies the configured intent |
+| `profile-explain` | Show which guardrail profile a user, connector or agent gets, and why, with every configured profile's digest. Read-only; prints JSON. `--user U` (the account name as `getent passwd` prints it, uid, SID or principal; on a host with SSSD `use_fully_qualified_names` that is `alice@corp.example.com`, and the bare `alice` exits `1` with `user lookup failed: no account named "alice" on this host` and names the spelling to use), `--connector C`, `--agent agt-...`. See [User- and group-based policies](/docs/guardrail/user-and-group-policies) |
+| `agent-identities` | List the agent identities (`agt-...`) the gateway has seen, with their sessions, 1000 at a time. Read-only; prints JSON. `--user U`, `--connector C`, `--cursor C` (the previous page's `next_cursor`) |
+| `ide-plugins` | List the IDE extensions and plugins of the last AI Discovery scan, per user. Read-only; prints JSON. `--user U`, `--ide IDE`, `--ai-only`, `--cursor C` (the previous page's `next_cursor`). See [IDE plugin inventory](/docs/ai-discovery#ide-plugin-inventory) |
+| `tetragon status` | **Linux.** Older name for `kernel status`; accepted until 1.2.0 |
+| `tetragon verify` | **Linux.** Older name for `kernel verify`; accepted until 1.2.0 |
+| `tetragon pause` | **Linux.** Older name for `kernel pause`; accepted until 1.2.0 |
+| `tetragon resume` | **Linux.** Older name for `kernel resume`; accepted until 1.2.0 |
+| `kernel status` | **Linux.** Report the kernel sensor and the DefenseClaw policies in it: Tetragon's version and socket check, the effective mode, the `kernel_policy` digest to put in `enforce_ack`, each policy's state, per-user burn-in and hits, agents observed but not enforced, your own Tetragon policies and their events, any pause or operator override, and orphaned names, then a `Next:` line. Reads the sensor helper's state files; root only. `--user` limits it to one account. `--json` follows a pinned schema. See [Tetragon on a Linux fleet](/docs/enterprise/tetragon) |
+| `kernel verify` | **Linux.** Check that this computer is ready for a Tetragon mode, one line per check with the command that fixes a failure. Without `--ready-for` it checks the configured mode. For `enforce` it also prints each user's burn-in progress and estimate, the details of every hit, and the `enforce_ack` block to approve. Exit `0` when no check fails, `1` when one fails (warnings never fail it), `2` for bad arguments. Never changes anything and never connects to Tetragon; root only. `--json` follows a pinned schema |
+| `kernel pause` | **Linux.** Move DefenseClaw's kernel controls to monitor mode until the pause ends. Survives restarts of the helper and of Tetragon. `--for <duration>` (default `4h`, at most `7d`), `--until-reboot`, `--reason <text>`. A runtime action, so it works on a managed computer. On a [Shirudo](/docs/enterprise/shirudo) backend it is refused: pause the shield with its signed unload |
+| `kernel resume` | **Linux.** End a pause; the next helper pass applies the configured intent |
+| `kernel shield-policy` | **Linux, Preview.** On a [Shirudo](/docs/enterprise/shirudo) host, write this host's agent-shield policy (`dc_policy.bin`: the enrolled users' agents and the controls `enterprise.kernel.controls` turns on) and its rule table (`shirudo-rules.json`) into `--out <dir>`, for you to build and sign the shield with your own key. `--observe` writes a policy that only records would-deny. Root only |
 | `verify` | Check every file, permission, service, and readiness item. Read-only; exits non-zero on any problem |
 | `uninstall` | Stop and remove the deployment and every account's hooks. Each account keeps `~/.defenseclaw` and its sandboxes. When an account keeps sandboxes, the gateway's root-owned sandbox registration store and `redaction-correlation.key` stay, and the next `ensure` adopts them. `--purge` removes them and each enrolled account's data and binaries for a clean image. See [Uninstall](/docs/enterprise/lifecycle#uninstall) |
 
@@ -1100,9 +1115,11 @@ Commands for administrator-owned [enterprise deployments](/docs/enterprise). The
 | `--product-version <v>` | install, upgrade, repair, ensure | Refuse unless the payload is exactly this version |
 | `--allow-downgrade` | install, upgrade, repair, ensure | Allow a payload older than the installed release (a deliberate rollback). Without it the lifecycle refuses with `downgrade_refused` |
 | `--adopt-existing` | install, ensure | Back up and take over an unmanaged DefenseClaw layout |
-| `--reason <text>` | ensure, tetragon pause | Why `ensure` runs, or why kernel enforcement is paused. Recorded in the result |
-| `--for <duration>` | tetragon pause | How long the pause lasts. Default `4h`, at most `7d` |
-| `--until-reboot` | tetragon pause | Keep the pause in `/run`, so a reboot ends it. Not with `--for` |
+| `--reason <text>` | ensure, kernel pause | Why `ensure` runs, or why kernel enforcement is paused. Recorded in the result |
+| `--for <duration>` | kernel pause | How long the pause lasts. Default `4h`, at most `7d` |
+| `--until-reboot` | kernel pause | Keep the pause in `/run`, so a reboot ends it. Not with `--for` |
+| `--out <dir>` | kernel shield-policy | The folder to write `dc_policy.bin` and `shirudo-rules.json` into: absolute, owned by root, writable only by root |
+| `--observe` | kernel shield-policy | Write an observe-only policy (would-deny records, nothing refused) whatever `enterprise.kernel.mode` is |
 | `--lock-wait <duration>` | install, upgrade, repair, reconcile, rotate-credentials, ensure, uninstall | Wait up to this long (default `5s`; `10m` for `ensure --reason path`, as the apply trigger passes; at most `15m`) for another lifecycle run before exiting `75` |
 | `--purge` | uninstall | Also remove each enrolled account's `~/.defenseclaw`, the empty agent folders DefenseClaw created, its per-user binaries, launcher links and uv cache entries, after stopping its per-user gateway and watchdog, plus the sandbox registration store, key and setup record. An account's own earlier install (its `~/.defenseclaw` has a `config.yaml`, `.env`, `audit.db` or `previous`) is left as it is and named in `per_user_state_remaining`. Run it in the first removal: it needs the deployment's binaries |
 | `--keep-state` | uninstall | Keep the config, credentials, gateway and guardian state (the sandbox registrations and key included), logs and the service account, so a reinstall resumes with them. The deployment record goes either way. Cannot combine with `--purge` |

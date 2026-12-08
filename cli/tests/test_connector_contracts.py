@@ -561,7 +561,11 @@ class TestConnectorContractManifest(unittest.TestCase):
         self.assertEqual(current.status, STATUS_KNOWN)
         self.assertEqual(current.contract.contract_id, "hermes-hooks-v2")
 
-        unreviewed = resolve_connector_contract("hermes", "Hermes Agent v0.22.0")
+        reviewed = resolve_connector_contract("hermes", "Hermes Agent v0.23.5")
+        self.assertEqual((reviewed.status, reviewed.untested), (STATUS_KNOWN, False))
+        self.assertEqual(reviewed.contract.contract_id, "hermes-hooks-v2")
+
+        unreviewed = resolve_connector_contract("hermes", "Hermes Agent v0.23.6")
         self.assertEqual((unreviewed.status, unreviewed.untested), (STATUS_KNOWN, True))
         self.assertEqual(unreviewed.contract.contract_id, "hermes-hooks-v2")
 
@@ -906,7 +910,7 @@ class TestSetupConnectorVersionGate(unittest.TestCase):
         for version in ("1.18.9", "1.19.0", "3.0.0"):
             guidance = _connector_contract_upgrade_guidance("opencode", "OpenCode", version)
             self.assertIn("Install OpenCode V2", guidance)
-            self.assertIn("@opencode/cli@2", guidance)
+            self.assertIn("@opencode/cli@2.2", guidance)
 
     def test_opencode_v1_is_refused_even_with_the_drift_override(self) -> None:
         for mode in ("observe", "action"):

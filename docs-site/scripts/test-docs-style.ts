@@ -26,6 +26,11 @@ describe('docs style lint rules', () => {
       rules('reference/fail-modes.mdx', 'Cisco Secure Client deployments: see [Secure Client](/docs/enterprise/secure-client).\n'),
       [],
     );
+    const hermesBoundary = '- Outside Secure Client, per-user and standalone managed hooks never give that answer. A matching prompt reaches the model; a gateway outage or hook failure does not refuse it.\n';
+    const hermesFailure = '- A Secure Client hook that fails closed can refuse the prompt.\n';
+    assert.deepEqual(rules('connectors/hermes.mdx', hermesBoundary + hermesFailure), []);
+    assert.deepEqual(rules('connectors/other.mdx', hermesBoundary), ['secure-client']);
+    assert.deepEqual(rules('connectors/hermes.mdx', '- A Secure Client hook always refuses the prompt.\n'), ['secure-client']);
   });
 
   it('keeps line numbers when it blanks code', () => {

@@ -42,7 +42,7 @@ Create the namespace, label it so Substrate admits it, and install the chart:
 kubectl create namespace defenseclaw-system
 kubectl label namespace defenseclaw-system ate.dev/api-access=true
 helm install defenseclaw oci://ghcr.io/cisco-ai-defense/charts/defenseclaw-substrate \
-  --version 1.0.11 -n defenseclaw-system -f my-values.yaml
+  --version 1.0.12 -n defenseclaw-system -f my-values.yaml
 ```
 
 The chart installs the gateway (two replicas, with a separate single-replica leader that holds the state), the controller that writes each agent's network allow list, and the egress callout that checks each web request. Your values file sets the OIDC issuer (or none), the atespaces the launcher may create agents in, and the model providers. The [reference](/docs/substrate/reference#configuration) lists the keys.
@@ -195,20 +195,22 @@ Over SSH, or on Linux with no keyring, there is no keychain to ask: set `DEFENSE
 
 ### Build an agent image
 
+Extract the [actor kit binaries](/docs/substrate/reference#template-flags) from the Linux release archive before building the image. Run the following commands from the directory containing the binaries.
+
 Make a signing key once, then build the Claude Code (or Codex) image from the OpenShell harness image for that agent:
 
 ```bash
 defenseclaw substrate template keygen --out ./keys
 defenseclaw substrate template build --connector claudecode \
   --from registry.example.test/harness/claudecode@sha256:... \
-  --to registry.example.test/actors/claudecode:1.0.11 \
-  --kit-version 1.0.11 \
-  --hook-binary defenseclaw-actor-hook --relay-binary defenseclaw-actor-relay \
+  --to registry.example.test/actors/claudecode:1.0.12 \
+  --kit-version 1.0.12 \
+  --hook-binary ./defenseclaw-actor-hook --relay-binary ./defenseclaw-actor-relay \
   --key ./keys/attestation.key \
   --session-key relay-session.pub
 ```
 
-`--kit-version` is the DefenseClaw release the kit comes from. Always give it: the default, `dev`, is not a release. A released cluster refuses to start a new agent from such a template, and an agent already running from one gets no network.
+`--kit-version` is the DefenseClaw release the kit comes from. A release build defaults to its own version. A development build defaults to `dev`; a released cluster refuses that kit at start and removes the network from an agent already using it.
 
 `template build` adds the DefenseClaw hook and relay to the base image, scans the agent's config, skills, plugins and MCP servers, and pushes the image with a signed record of the result (the attestation). A skill or MCP server with a finding at HIGH or above stops the build. For a known false positive, `--accept-finding RULE-ID --reason "..."` lets the build pass and records both in the attestation.
 
@@ -217,13 +219,13 @@ defenseclaw substrate template build --connector claudecode \
 | `--connector` | Any of the ten agents: `claudecode`, `codex`, `opencode`, `copilot`, `hermes`, `kiro`, `antigravity`, `cursor`, `amp` or `devin`. See the [template flags](/docs/substrate/reference#template-flags) and [Agents and features](/docs/substrate/agents) |
 | `template scan IMAGE` | Scans an image without changing it |
 | `--verify-url` | Where the relay asks the gateway about each session token. Default: the actor listener's `/api/v1/substrate/relay/verify`. A token that doesn't name the agent's own person, or whose sign-in was ended, is refused |
-| `--session-issuer` | For an install in another namespace, `https://defenseclaw-admin.NAMESPACE.svc.cluster.local` |
+| `--config`, `--session-issuer` | The relay trusts session tokens of `https://<substrate.services.admin>` from the DefenseClaw config `--config` names, else of the defaults, which name the `defenseclaw-system` namespace. For an install in another namespace, give that install's config or `--session-issuer https://defenseclaw-admin.NAMESPACE.svc.cluster.local`; otherwise the first `run` fails with `the session token was not accepted` |
 
-The relay in the image accepts only session tokens signed with the key you gave. The kits come from the kit generator in the repository (`deploy/images/actor-kit/kitgen`). The build scans with skill-scanner and mcp-scanner, so they must be installed where you build. Run `defenseclaw substrate template build --help` for every flag.
+The relay in the image accepts only session tokens signed with the key you gave. The kits come from the kit generator in the repository (`deploy/images/actor-kit/kitgen`). `--hook-binary` and `--relay-binary` take Linux builds of `cmd/defenseclaw-actor-hook` and `cmd/defenseclaw-actor-relay` from the DefenseClaw source of the same release, for the image's architecture; the Linux release archive contains them. The build scans with skill-scanner and mcp-scanner, so they must be installed where you build: without skill-scanner on `PATH` every skill is blocked with `scanner failed: no verdict`. Run `defenseclaw substrate template build --help` for every flag.
 
 ![defenseclaw substrate template build stopped by the build scan: BLOCKED, the build scan blocked the image because of the MCP server notes in /work/.mcp.json (a template build blocks HIGH findings), the counts of 1 skill and 1 MCP server scanned with 1 high finding, a CLEAN line for the github skill, and the note that the hook files are root-owned](/images/substrate/oss/mcp-build-refused.png)
 
-An agent from an image that was not built and checked this way is refused at start, and one already running from it gets no network. Substrate needs the image pinned by digest. The cluster accepts a kit whose release version has the cluster's major version and a minor version no lower than one below its own (newer minors too), so a 1.0.x cluster takes every 1.x kit. It refuses any other kit, such as one built with the default `dev`. To move a running agent off a refused kit, bring its work home with `pull NAME --apply`, rebuild the template with an accepted `--kit-version`, publish it with `template publish ... --template ATESPACE/NAME` (an administrator step; the old template stays pinned to the refused image), and start a new agent from the template that command names. `defenseclaw substrate migrate` can't move an agent to a new kit in place. The build output is deterministic: the same inputs give the same digest.
+An agent from an image that was not built and checked this way is refused at start, and one already running from it gets no network. Substrate needs the image pinned by digest. The cluster accepts a kit whose release version has the cluster's major version and a minor version no lower than one below its own (newer minors too), so a 1.0.x cluster takes every 1.x kit. It refuses any other kit, such as one built with `dev`. A running agent on a refused kit is marked `kit_refused` in `list`, `status`, `policy explain` and `doctor`, with the fix. To move a running agent off a refused kit, bring its work home with `pull NAME --apply`, rebuild the template with an accepted `--kit-version`, publish it with `template publish ... --template ATESPACE/NAME` (an administrator step; the old template stays pinned to the refused image), and start a new agent from the template that command names. `defenseclaw substrate migrate NAME` can't move the agent in place: it says so and exits 3. The build output is deterministic: the same inputs give the same digest.
 
 After a build, and every time you move a pinned agent version, start the agent the way an actor does: `deploy/images/actor-kit/startcheck.sh IMAGE` (it needs docker) runs the image's interactive and `--task` commands with no network. It fails if the agent exits at launch or refuses its configuration. A new agent release can drop a setting the kit passes, and the image still builds.
 
@@ -233,7 +235,7 @@ Then check the image and publish it. `publish` copies it to the registry the clu
 
 ```bash
 defenseclaw substrate template verify registry.example.test/actors/claudecode@sha256:... --anchors ./keys/attestation.pub
-defenseclaw substrate template publish registry.example.test/actors/claudecode@sha256:... registry.example.test/team/claudecode:1.0.11 \
+defenseclaw substrate template publish registry.example.test/actors/claudecode@sha256:... registry.example.test/team/claudecode:1.0.12 \
   --anchors ./keys/attestation.pub --template dc-eng/claude
 ```
 
@@ -258,6 +260,17 @@ defenseclaw substrate run claude
 
 The launcher creates an actor, copies your project up (secret files such as `.env` and keys are held back, as in OpenShell copy mode), waits for it to start, and connects your terminal. Every agent gets a name nobody had before: the agent's command plus a random suffix. `--name` sets a readable start.
 
+**Files held back by name.** These never go up, at any depth in the folder:
+
+- Environment files: `.env`, `.env.*`, `*.env`, `.envrc` (templates such as `.env.example` go up).
+- Tool credentials: `.netrc`, `_netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `.pgpass`, `.my.cnf`, `.htpasswd`, `.vault-token`, `.dockercfg`, `.dockerconfigjson`, `.boto`, `.s3cfg`, `.config/gh/hosts.yml`, `.m2/settings.xml`, `.m2/settings-security.xml`, `credentials.tfrc.json`, `wp-config.php`, `.secret_key_base`, and Ansible vault password files (`.ansible-vault-pass*`, `.vault_pass*`, `.vault-pass*`).
+- Credential and secret files: `credentials`, `credentials.json`, `credentials.yml`, `credentials.yaml`, `credentials.toml`, `credentials.db`, `application_default_credentials.json`, `client_secret*.json`, `auth.json`, `secrets.json`, `secrets.yml`, `secrets.yaml`, `secrets.toml`, `.secrets`, service account keys (`service-account*.json`, `serviceaccount*.json`, `*-service-account.json`, `*serviceAccountKey*.json`), `kubeconfig`, Terraform variables and state (`*.tfvars`, `*.tfvars.json`, `*.tfstate`, `*.tfstate.backup`).
+- Keys and stores: `id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*` (not `*.pub`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.p8`, `*.jks`, `*.keystore`, `*.kdbx`, `*.ppk`, `*.ovpn`.
+- Folders: `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`, `.azure`, `.oci`, `.password-store`, and `.git`.
+- A backup copy of any of these (`.bak`, `.backup`, `.old`, `.orig`, `.save` or a trailing `~`), and a name with trailing spaces or dots.
+
+Other files go up as they are, apart from the credentials the content scan below replaces. Hold back more with `--exclude`; share a held-back file on purpose with `--unmask PATH`.
+
 ```text
 Started dc-eng/claude-b66c97d1 (Claude Code, profile eng).
 Copying this folder into the agent...
@@ -269,8 +282,6 @@ Ctrl-] detaches; the agent keeps running.
 ```
 
 Claude Code starts below the banner, in `/work/myapp`. The first start takes a little while, because the actor is created, your folder is copied and the actor is resumed from its template snapshot. The agent is the sandbox, so the folder is already trusted there: Claude Code opens on its own prompt, without asking whether you trust the folder.
-
-![defenseclaw substrate run claude in Terminal on a Mac: Started the agent in actor dc-eng (Claude Code, profile eng), Copying this folder into the agent, Held back from the copy: .env (1 file) with the --unmask hint, the DefenseClaw agent banner with the profile eng, the notes that asks appear on the bottom line (Ctrl-\ answers) and Ctrl plus the right bracket key detaches, then Claude Code's own first screen in /work/myapp asking whether you trust the folder](/images/substrate/oss/run-banner-macos.png)
 
 To start from git instead of an upload, `defenseclaw substrate run claude --clone https://git.example.test/me/myapp.git --ref agent/fix-tests` clones inside the agent. See [Start from git](#start-from-git).
 

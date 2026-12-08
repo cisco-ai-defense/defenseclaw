@@ -19,6 +19,23 @@ import (
 // gateway credential, or nil when it could not be read. /health gives only
 // the number of the profile warnings, because they name the configured
 // groups and accounts and /health needs no credential (GAP-1268).
+// appendHookEventAdvisories adds the warnings of the gateway /health
+// "hook_events" object (body is nil without a gateway answer): the hook
+// events the gateway refused, and, with a Cursor target, whether a Cursor
+// prompt hook reached it.
+func appendHookEventAdvisories(result *enterprisestatus.Result, cursorTarget bool, body []byte) {
+	var health struct {
+		HookEvents *enterprisestatus.HookEventHealth `json:"hook_events"`
+	}
+	if body != nil && json.Unmarshal(body, &health) != nil {
+		health.HookEvents = nil
+	}
+	if cursorTarget {
+		result.AddCursorPromptHookWarning(health.HookEvents)
+	}
+	result.AddHookEventWarnings(health.HookEvents)
+}
+
 func appendStandaloneGatewayWarnings(result *enterprisestatus.Result, body, status []byte) {
 	var health struct {
 		ProfileAssignmentWarningCount int `json:"profile_assignment_warning_count"`
@@ -73,6 +90,10 @@ func appendStandaloneGatewayWarnings(result *enterprisestatus.Result, body, stat
 			if strings.HasPrefix(warning, gateway.EnrollmentExcludeWarningPrefix) {
 				// An exclude_users entry that matches no account (GAP-1111).
 				code = "enrollment_exclude_unmatched"
+			}
+			if strings.HasPrefix(warning, gateway.EnrollmentIncludeWarningPrefix) {
+				// An include_users entry that enrolls nobody (GAP-2421).
+				code = "enrollment_include_unmatched"
 			}
 			result.AddWarning(code, warning)
 		}

@@ -19,10 +19,10 @@ func TestURLSpellingsAskNoNetworkShare(t *testing.T) {
 	home := t.TempDir()
 	cwd := filepath.Join(home, "proj")
 	for _, command := range []string{
-		`echo "http"://slow.example/share/f`,
-		`echo https://slow.example/share/f`,
-		`echo ht"tp"://slow.example/share/f`,
-		`echo http:///slow.example/share/f`,
+		`echo "http"://slow.example/share/f; cp a b`,
+		`echo https://slow.example/share/f; cp a b`,
+		`echo ht"tp"://slow.example/share/f; cp a b`,
+		`echo http:///slow.example/share/f; cp a b`,
 		`curl -o f "https"://slow.example/share/f`,
 		`echo https://slow.example/share/f`,
 	} {
@@ -34,7 +34,7 @@ func TestURLSpellingsAskNoNetworkShare(t *testing.T) {
 	}
 	// The control: a bare //host/share operand is still a share ask.
 	probes := fakeNetworkShare(t, "/slow.example", 50*time.Millisecond, 50*time.Millisecond, func(string) {})
-	ActionCommandDecisionInShell(`echo //slow.example/share/f`, cwd, home, nil, true)
+	ActionCommandDecisionInShell(`echo //slow.example/share/f; cp a b`, cwd, home, nil, true)
 	if probes.Load() == 0 {
 		t.Errorf("a //host/share operand asked no share: the control is void")
 	}

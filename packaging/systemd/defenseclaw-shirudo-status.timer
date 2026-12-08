@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh Shirudo status for DefenseClaw
+
+[Timer]
+OnBootSec=5s
+OnUnitActiveSec=30s
+AccuracySec=1s
+Unit=defenseclaw-shirudo-status.service
+
+[Install]
+WantedBy=timers.target

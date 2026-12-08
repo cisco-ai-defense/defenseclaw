@@ -30,6 +30,8 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any
 
+from defenseclaw import sandbox_backends
+
 # How long the panel waits before asking again after the daemon did not give it the policy.
 MANAGED_EXPLAIN_RETRY_SECONDS = 30
 # How long a live policy change stays on the panel as a chip.
@@ -64,12 +66,18 @@ SETUP_CHANGING_NOTICE = (
     "try again in a few minutes"
 )
 
+# Go sandboxapi.OrganizationOffReason and AccountNotAllowedReason: the
+# managed daemon's reason while the organization turned sandboxes off, and
+# while the account's profile does not allow them.
+ORGANIZATION_OFF_REASON = "sandboxes are turned off by your organization"
+ACCOUNT_NOT_ALLOWED_REASON = "your organization doesn't allow sandboxes for your account"
+
 
 @dataclass(frozen=True)
 class ComputeDriver:
     """The OpenShell compute driver a gateway runs, as far as the panel needs it.
 
-    A port of the table in internal/openshell/driver.go: ``label`` is what
+    A port of the table in internal/sandbox/openshell/driver.go: ``label`` is what
     the status line calls it, and a driver without ``host_mounts`` runs
     every sandbox on a copy (pull brings the work back).
     """
@@ -138,7 +146,7 @@ def branch_name_problem(value: str) -> str | None:
     return None
 # The next step after an openshell.admin.allow_unblock refusal.
 ADMIN_UNBLOCK_NEXT = "ask your DefenseClaw administrator (openshell.admin.allow_unblock is off)"
-# A saved unblock (openshell.egress.unblocked) the organization's policy ignores.
+# A saved unblock (sandbox.egress.unblocked) the organization's policy ignores.
 ADMIN_UNBLOCK_IGNORED = "your saved unblock is off: openshell.admin.allow_unblock"
 # u on a tool block: DefenseClaw's rules decided it, not the egress policy.
 TOOL_BLOCK_HINT = (
@@ -162,7 +170,7 @@ NO_ASKS_TEXT = (
     "with --host-port PORT; approve that ask to open the port."
 )
 
-# sandboxapi.reasonTexts (internal/openshell/sandboxapi/reasons.go), word for
+# sandboxapi.reasonTexts (internal/sandbox/sandboxapi/reasons.go), word for
 # word, so the panel reads like `sandbox activity` and the alerts; a test
 # holds the two tables together (GAP-0155). host_local is triage's reason of
 # a host-port ask, which the Go feed shows as the daemon's sentence.
@@ -322,7 +330,7 @@ SANDBOX_HARNESS_SPECS: tuple[tuple[str, str, str], ...] = (
     ("kiro", "Kiro CLI", "kiro-cli-chat"),
     ("opencode", "OpenCode", "opencode"),
 )
-# sandboxcli.defaultHarnesses: the harnesses when openshell.harnesses is empty.
+# sandboxcli.defaultHarnesses: the harnesses when sandbox.harnesses is empty.
 DEFAULT_SANDBOX_HARNESSES: tuple[str, ...] = ("claudecode", "codex")
 # Harness command names (what the user types; sandboxcli.ResolveHarness takes them).
 _HARNESS_COMMANDS = {name: command for name, _label, command in SANDBOX_HARNESS_SPECS}
@@ -387,6 +395,21 @@ def sandbox_keys_hint(
     workspace = "P pull" if copy else "R review"
     last = "e policy" if policy else "u unblock"
     return f"KEYS  t view | c connect | s stop | d delete | U undo | {workspace} | {last}"
+
+
+def backend_label(name: str) -> str:
+    """A sandbox backend as the panel names it: its display name, or a name this build does not know as is."""
+    name = name.strip() or sandbox_backends.DEFAULT
+    info = sandbox_backends.lookup(name)
+    return info.label if info is not None else name
+
+
+def launch_backends(status: SandboxStatus) -> tuple[str, ...]:
+    """The backends the launch screen offers, the configured one first; none with one set up (no picker)."""
+    if len(status.backends) < 2:
+        return ()
+    first = status.backend if status.backend in status.backends else status.backends[0]
+    return (first, *(name for name in status.backends if name != first))
 
 
 def _text(value: Any) -> str:
@@ -542,6 +565,9 @@ class SandboxRow:
     name: str
     harness: str = ""
     harness_name: str = ""
+    # The sandbox backend it runs on; empty from a daemon of a release
+    # before backends, which ran OpenShell only.
+    backend: str = ""
     phase: str = ""
     pack: str = ""
     profile: str = ""
@@ -768,6 +794,7 @@ def decode_sandbox(raw: Any) -> SandboxRow | None:
         name=name,
         harness=_text(item.get("harness")),
         harness_name=_text(item.get("harness_name")),
+        backend=_safe(item.get("backend")).strip(),
         phase=_text(item.get("phase")).lower(),
         pack=_text(item.get("pack")),
         profile=_text(item.get("profile")),
@@ -1167,6 +1194,9 @@ class ManagedPolicy:
     openshell_version: str = ""
     pending_restart: bool = False
     unavailable: str = ""
+    # The account's profile refuses sandboxes (managed.account_denied): the
+    # account-wide verdict ``sandbox run`` refuses with.
+    account_denied: bool = False
 
 
 def decode_managed(raw: Any) -> ManagedPolicy | None:
@@ -1185,6 +1215,7 @@ def decode_managed(raw: Any) -> ManagedPolicy | None:
         openshell_version=_safe(raw.get("openshell_version")),
         pending_restart=bool(raw.get("pending_restart")),
         unavailable=_safe(raw.get("unavailable")),
+        account_denied=raw.get("account_denied") is True,
     )
 
 
@@ -1213,6 +1244,10 @@ class SandboxStatus:
     # gateway.driver: the compute driver the gateway runs ("docker", "vm");
     # empty from a daemon older than the field, or before a gateway answered.
     driver: str = ""
+    # The configured sandbox backend and the backends set up for the
+    # account; empty from a daemon of a release before backends.
+    backend: str = ""
+    backends: tuple[str, ...] = ()
     # The caller's own policy on a managed computer (``managed`` of the
     # status), None everywhere else.
     managed: ManagedPolicy | None = None
@@ -1247,6 +1282,8 @@ def decode_status(raw: Any) -> SandboxStatus:
         gateway_elsewhere=_text(item.get("gateway_elsewhere")),
         gateway=gateway_text.strip(),
         driver=driver,
+        backend=_safe(item.get("backend")).strip(),
+        backends=tuple(name for name in (_safe(b).strip() for b in _list(item.get("backends"))) if name),
         ingress_addr=_text(item.get("ingress_addr")),
         egress_addr=_text(item.get("egress_addr")),
         pack=_text(item.get("pack")),
@@ -1263,7 +1300,7 @@ def decode_status(raw: Any) -> SandboxStatus:
 
 @dataclass(frozen=True)
 class AdminPolicy:
-    """The openshell.admin switches the panel honours before asking the daemon."""
+    """The sandbox.admin switches the panel honours before asking the daemon."""
 
     allow_unblock: bool | None = None
     allowed_harnesses: tuple[str, ...] = ()
@@ -1274,7 +1311,7 @@ class AdminPolicy:
 
 
 def admin_policy_from_config(cfg: object | None) -> AdminPolicy:
-    """The openshell.admin switches of a computer the user administers.
+    """The sandbox.admin switches of a computer the user administers.
 
     A managed computer's policy is not the user's to read from config.yaml:
     there the daemon answers (``admin_policy_from_explain``), so this reads
@@ -1283,7 +1320,7 @@ def admin_policy_from_config(cfg: object | None) -> AdminPolicy:
     mode = str(getattr(cfg, "deployment_mode", "") or "").strip().lower()
     if mode in {"managed_enterprise", "managed"}:
         return AdminPolicy()
-    openshell = getattr(cfg, "openshell", None)
+    openshell = getattr(cfg, "sandbox", None)
     admin = getattr(openshell, "admin", None)
     if admin is None:
         return AdminPolicy()
@@ -1336,6 +1373,12 @@ def _substrate_only(runtimes: Any) -> bool:
     return bool(names) and "openshell" not in names and "substrate" in names
 
 
+def _no_managed_runtime(runtimes: Any) -> bool:
+    """A floor with no runtime usable by an agent on this managed computer."""
+    names = [_text(v) for v in _list(runtimes)]
+    return bool(names) and "openshell" not in names and "substrate" not in names
+
+
 def managed_policy_pairs(explain: dict[str, Any], now: datetime | None = None) -> tuple[tuple[str, str], ...]:
     """The caller's own sandbox policy as label/value pairs.
 
@@ -1381,6 +1424,8 @@ def managed_policy_pairs(explain: dict[str, Any], now: datetime | None = None) -
             f"{_and_list(required)} run only on Agent Substrate, not on this computer: "
             f"start one with defenseclaw substrate run {required[0]}",
         ))
+    elif required and _no_managed_runtime(explain.get("runtimes")):
+        pairs.append(("Required", f"{_and_list(required)} cannot run on this managed computer: no allowed sandbox runtime is available here"))
     elif required:
         required_text = f"{_and_list(required)} run only in a sandbox on this computer"
         if explain.get("when_unavailable") == "alert":
@@ -1520,7 +1565,7 @@ class SandboxesPanelModel:
     admin: AdminPolicy = field(default_factory=AdminPolicy)
     wrappers: tuple[str, ...] = ()
     harnesses: tuple[str, ...] = ()
-    # openshell.egress.unblocked: the hosts every sandbox may reach.
+    # sandbox.egress.unblocked: the hosts every sandbox may reach.
     saved_unblocks: tuple[str, ...] = ()
     _toasted: dict[tuple[str, str], float] = field(default_factory=dict)
     # Views whose selected item went away in a refresh. The cursor moved to
@@ -1733,7 +1778,7 @@ class SandboxesPanelModel:
     def set_config(self, cfg: object | None) -> None:
         if not self.managed_explain:
             self.admin = admin_policy_from_config(cfg)
-        openshell = getattr(cfg, "openshell", None)
+        openshell = getattr(cfg, "sandbox", None)
         self.wrappers = tuple(str(w) for w in (getattr(openshell, "wrappers", None) or ()) if str(w).strip())
         self.harnesses = tuple(str(h) for h in (getattr(openshell, "harnesses", None) or ()) if str(h).strip())
         egress = getattr(openshell, "egress", None)
@@ -2200,7 +2245,7 @@ class SandboxesPanelModel:
         )
 
     def saved_unblock_ignored(self, row: ActivityRow) -> bool:
-        """A block of a host openshell.egress.unblocked lists, while the organization turns unblocks off."""
+        """A block of a host sandbox.egress.unblocked lists, while the organization turns unblocks off."""
         return (
             self.admin.unblock_refused
             and row.blocked_destination
@@ -2250,19 +2295,29 @@ class SandboxesPanelModel:
             return "unreachable" if self.error else "waiting"
         if not self.status.enabled:
             return "off"
-        if not self.status.available:
+        if not self.status.available or self._account_denied():
+            # A profile that refuses the account closes sandboxes whatever
+            # the daemon's OpenShell can do (Go Status.ManagedOff).
             return "unavailable"
         return "ready"
+
+    def _account_denied(self) -> bool:
+        managed = self.status.managed
+        return managed is not None and managed.account_denied
 
     def managed_off_text(self) -> str:
         """Why sandboxes are off or unavailable on a managed computer (no setup advice, no other account's details)."""
         current = self.status.managed
         if current is None:
             return ""
-        if self.status.gateway_elsewhere:
-            text = "Sandboxes aren't available for your account right now: another account is using them"
+        # The order of Go Status.ManagedOff: the organization's switch, the
+        # account's profile, the install, then another account's gateway.
+        if current.account_denied and current.unavailable.strip().rstrip(".") != ORGANIZATION_OFF_REASON:
+            text = ACCOUNT_NOT_ALLOWED_REASON[:1].upper() + ACCOUNT_NOT_ALLOWED_REASON[1:]
         elif current.unavailable:
             text = f"Sandboxes aren't available on this computer: {current.unavailable}"
+        elif self.status.gateway_elsewhere:
+            text = "Sandboxes aren't available for your account right now: another account is using them"
         else:
             text = "Sandboxes are off on this computer; your organization manages this setting"
         if current.unavailable.strip().rstrip(".") == SETUP_CHANGING_NOTICE:
@@ -2290,7 +2345,7 @@ class SandboxesPanelModel:
         if state == "unreachable":
             return f"The DefenseClaw daemon is not answering: {self.error}"
         if state in {"off", "unavailable"} and self.status.managed is not None and (
-            state == "off" or self.status.managed.unavailable or self.status.gateway_elsewhere
+            state == "off" or self.status.managed.unavailable or self.status.gateway_elsewhere or self._account_denied()
         ):
             return self.managed_off_text()
         if state == "off":
@@ -2361,7 +2416,7 @@ class SandboxesPanelModel:
             if compact:
                 return ("Sandbox", "Destination", "Binary", "Risk", "Reason")
             return ("Sandbox", "Kind", "Destination", "Binary", "Risk", "Reason")
-        if self.substrate_rows:
+        if self.runtime_column:
             if compact:
                 return ("Name", "Runtime", "Phase", "Harness", "Blocked", "Alerts")
             return (
@@ -2439,17 +2494,22 @@ class SandboxesPanelModel:
                 )
                 for row in self.rows
             )
-        if self.substrate_rows:
+        if self.runtime_column:
             rows = self._with_runtime(rows, compact)
         return _fit_last_cell(self.data_table_columns(compact), rows, width)
 
+    @property
+    def runtime_column(self) -> bool:
+        """Whether the table has a Runtime column: with Agent Substrate agents, or more than one backend set up."""
+        return bool(self.substrate_rows) or len(self.status.backends) > 1
+
     def _with_runtime(self, rows: tuple[tuple[str, ...], ...], compact: bool) -> tuple[tuple[str, ...], ...]:
-        """OpenShell rows with their Runtime cell, then one row per Agent Substrate agent."""
+        """Sandbox rows with their Runtime cell (the backend), then one row per Agent Substrate agent."""
         out: list[tuple[str, ...]] = []
-        for row in rows:
+        for row, sandbox in zip(rows, self.rows, strict=True):
             # Compact rows leave out Sites and Tool calls (the Enter
             # detail shows them) to make room for Runtime at 80 columns.
-            cells = (row[0], RUNTIME_OPENSHELL, *row[1:])
+            cells = (row[0], sandbox.backend or RUNTIME_OPENSHELL, *row[1:])
             if compact:
                 cells = (*cells[:4], cells[5], cells[7])
             out.append(cells)
@@ -2607,6 +2667,7 @@ class SandboxesPanelModel:
         pairs = [
             ("Name", row.name),
             ("Harness", row.harness_label),
+            ("Backend", backend_label(row.backend)),
             ("Phase", row.phase or "-"),
             ("Up", row.uptime_text),
             ("Policy", row.policy_label),
@@ -2668,7 +2729,8 @@ class SandboxesPanelModel:
         if state == "unreachable":
             return ""
         if state == "unavailable":
-            return f"Sandboxes unavailable: {self.status.reason or 'see defenseclaw sandbox doctor'}"
+            reason = ACCOUNT_NOT_ALLOWED_REASON if self._account_denied() else self.status.reason
+            return f"Sandboxes unavailable: {reason or 'see defenseclaw sandbox doctor'}"
         line = f"Sandboxes: {self.status.running} running / {self.status.sandboxes}"
         blocks = sum(row.blocked for row in self.rows)
         if blocks:
@@ -2819,7 +2881,7 @@ def undo_unrestored(response: Any) -> tuple[dict[str, Any], ...]:
     Files the snapshot holds no copy of: what git ignores and, outside git,
     dependency folders. Undo deletes Python bytecode caches (removed) and puts
     back the directories its undo point keeps a copy of (restored,
-    ``openshell.workdir.undo_ignored``).
+    ``sandbox.workdir.undo_ignored``).
     """
     result = _dict(_dict(response).get("result"))
     return tuple(c for c in _ignored(result) if not c.get("removed") and not c.get("restored"))
@@ -2845,7 +2907,7 @@ def undo_unrestored_lines(response: Any, limit: int = 8) -> tuple[str, ...]:
                 what += f" and {count - len(executables)} more that run on this machine"
         remedy = _text(change.get("remedy"))
         if change.get("over_cap"):
-            remedy += " (its copy would pass openshell.workdir.undo_ignored.max_mb)"
+            remedy += " (its copy would pass sandbox.workdir.undo_ignored.max_mb)"
         lines.append(f"undo cannot restore {path} ({what})" + (f": {remedy}" if remedy else ""))
     if len(unrestored) > limit:
         lines.append(

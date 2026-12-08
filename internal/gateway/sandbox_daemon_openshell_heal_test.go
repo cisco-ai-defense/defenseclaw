@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 )
 
 // With no tagged plist installed, the job has the bare label of 1.0.0 to

@@ -36,6 +36,10 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/unixidentity"
 )
 
+// unixUntrustedCandidateNote marks an installed CLI that discovery deliberately
+// did not run because another account could replace it.
+const unixUntrustedCandidateNote = " (not run: accounts other than root and this user can change it; use a root-owned agent_prefixes path)"
+
 // Unix agent-version discovery for the standalone enumerator.
 //
 // DiscoverUnixAgentVersion runs inside the per-user apply-target worker
@@ -87,7 +91,7 @@ var unixAgentProbes = map[string]unixAgentProbe{
 	"cursor":     {versionDirs: []string{".local/share/cursor-agent/versions"}, binaries: []string{"cursor-agent", "agent"}},
 	"copilot":    {npmPackages: []string{"@github/copilot"}, binaries: []string{"copilot"}},
 	"opencode":   {npmPackages: []string{"@opencode/cli"}, binaries: []string{"opencode"}},
-	"amp":        {npmPackages: []string{"@ampcode/cli"}, binaries: []string{"amp"}},
+	"amp":        {npmPackages: []string{"@ampcode/cli", "@sourcegraph/amp"}, binaries: []string{"amp"}},
 	"devin":      {binaries: []string{"devin"}},
 	"hermes":     {binaries: []string{"hermes"}, stateEnv: "HERMES_HOME", stamp: ".hermes/hermes-agent/install-stamp.json"},
 	// "antigravity" is the IDE launcher, a desktop surface that is never
@@ -272,10 +276,61 @@ func defaultMachinePrefixes() []string {
 func nodeModulesPackage(prefix, pkg string) []string {
 	// npm uses <prefix>/lib/node_modules; bun's global dir is itself
 	// node_modules-rooted.
-	return []string{
+	paths := []string{
 		filepath.Join(prefix, "lib", "node_modules", filepath.FromSlash(pkg), "package.json"),
 		filepath.Join(prefix, "node_modules", filepath.FromSlash(pkg), "package.json"),
 	}
+	if pkg == "@ampcode/cli" {
+		// npm -g @sourcegraph/amp installs the CLI inside the wrapper package.
+		for _, root := range []string{"lib/node_modules", "node_modules"} {
+			paths = append(paths, filepath.Join(prefix, root, "@sourcegraph", "amp", "node_modules", "@ampcode", "cli", "package.json"))
+		}
+	}
+	return paths
+}
+
+// linkedUnixPrefixPrefixes extracts ancestor install prefixes from a symlinked
+// CLI candidate (for example /usr/local/bin/amp -> /opt/dc-agents/bin/amp ->
+// ../lib/node_modules/@sourcegraph/amp/node_modules/@ampcode/cli/bin/amp.exe).
+// Both intermediate symlink hops whose parent directory is "bin" and any
+// ancestor above a "lib/node_modules" or "node_modules" segment are returned.
+func linkedUnixPrefixPrefixes(candidate string) []string {
+	seen := map[string]bool{}
+	var prefixes []string
+	add := func(prefix string) {
+		prefix = filepath.Clean(prefix)
+		if filepath.IsAbs(prefix) && prefix != "/" && !seen[prefix] {
+			seen[prefix] = true
+			prefixes = append(prefixes, prefix)
+		}
+	}
+	cur := candidate
+	for hops := 0; hops < 8; hops++ {
+		link, err := os.Readlink(cur)
+		if err != nil {
+			break
+		}
+		if !filepath.IsAbs(link) {
+			link = filepath.Join(filepath.Dir(cur), link)
+		}
+		link = filepath.Clean(link)
+		if filepath.Base(filepath.Dir(link)) == "bin" {
+			add(filepath.Dir(filepath.Dir(link)))
+		}
+		cur = link
+	}
+	if resolved, err := filepath.EvalSymlinks(candidate); err == nil {
+		if filepath.Base(filepath.Dir(resolved)) == "bin" {
+			add(filepath.Dir(filepath.Dir(resolved)))
+		}
+		slashed := filepath.ToSlash(resolved)
+		for _, marker := range []string{"/lib/node_modules/", "/node_modules/"} {
+			if idx := strings.Index(slashed, marker); idx > 0 {
+				add(filepath.FromSlash(slashed[:idx]))
+			}
+		}
+	}
+	return prefixes
 }
 
 // DiscoverUnixAgentVersion finds connector's installed version for home.
@@ -354,6 +409,18 @@ func discoverUnixAgentVersion(ctx context.Context, home, connector string, allow
 		}
 	}
 	if !allowExec {
+		for _, binary := range probe.binaries {
+			for _, candidate := range unixAgentBinaryCandidates(home, binary) {
+				if !unixDiscoveryCandidateTrusted(home, candidate) {
+					continue
+				}
+				for _, pkg := range probe.npmPackages {
+					if version := linkedUnixPackageVersion(home, candidate, pkg); version != "" {
+						return version, "", ""
+					}
+				}
+			}
+		}
 		if stampVersion != "" {
 			return stampVersion, "", ""
 		}
@@ -371,8 +438,12 @@ func discoverUnixAgentVersion(ctx context.Context, home, connector string, allow
 			// every enrolled user on every enumeration cycle.
 			trusted := unixDiscoveryCandidateTrusted(home, candidate)
 			if trusted {
-				if version := execUnixAgentVersion(ctx, candidate, home, stateEnv); version != "" {
+				version, failure := execUnixAgentVersionWithReason(ctx, candidate, home, stateEnv)
+				if version != "" {
 					return version, "", candidate
+				}
+				if index == 0 && installedAt == "" && unixAgentExecutablePresent(candidate) && failure != "" {
+					installedNote = " (version probe: " + failure + ")"
 				}
 				if !isolateState && probe.stateEnv != "" && ctx.Err() == nil {
 					if version := execUnixAgentVersion(ctx, candidate, home, probe.stateEnv); version != "" {
@@ -420,36 +491,50 @@ func linkedUnixPackageVersion(home, candidate, pkg string) string {
 		return ""
 	}
 	target, err := filepath.EvalSymlinks(candidate)
-	if err != nil || filepath.Base(filepath.Dir(target)) != "bin" || !unixDiscoveryCandidateTrusted(home, target) {
+	if err != nil || !unixDiscoveryCandidateTrusted(home, target) {
 		return ""
 	}
-	packageDir := filepath.Dir(filepath.Dir(target))
-	metadata := filepath.Join(packageDir, "package.json")
-	if !unixDiscoveryCandidateTrusted(home, metadata) {
-		return ""
+	candidates := []string{}
+	if filepath.Base(filepath.Dir(target)) == "bin" {
+		candidates = append(candidates, filepath.Join(filepath.Dir(filepath.Dir(target)), "package.json"))
 	}
-	parsed, ok := readUnixPackageJSON(metadata, false)
-	if !ok || parsed.Name != pkg || !validUnixAgentVersion(strings.TrimSpace(parsed.Version)) {
-		return ""
+	for _, prefix := range linkedUnixPrefixPrefixes(candidate) {
+		candidates = append(candidates, nodeModulesPackage(prefix, pkg)...)
 	}
-	var bins map[string]string
-	bin := ""
-	if json.Unmarshal(parsed.Bin, &bins) == nil {
-		bin = bins[filepath.Base(candidate)]
-	} else if filepath.Base(candidate) == filepath.Base(pkg) {
-		// npm also accepts a single bin path named after the package.
-		_ = json.Unmarshal(parsed.Bin, &bin)
+	seen := map[string]bool{}
+	for _, metadata := range candidates {
+		metadata = filepath.Clean(metadata)
+		if seen[metadata] || !unixDiscoveryCandidateTrusted(home, metadata) {
+			continue
+		}
+		seen[metadata] = true
+		packageDir := filepath.Dir(metadata)
+		parsed, ok := readUnixPackageJSON(metadata, false)
+		if !ok || parsed.Name != pkg || !validUnixAgentVersion(strings.TrimSpace(parsed.Version)) {
+			continue
+		}
+		var bins map[string]string
+		bin := ""
+		if json.Unmarshal(parsed.Bin, &bins) == nil {
+			bin = bins[filepath.Base(candidate)]
+		} else if filepath.Base(candidate) == filepath.Base(pkg) {
+			// npm also accepts a single bin path named after the package.
+			_ = json.Unmarshal(parsed.Bin, &bin)
+		}
+		if bin == "" {
+			continue
+		}
+		binPath := filepath.Clean(filepath.Join(packageDir, filepath.FromSlash(bin)))
+		if binPath != target {
+			resolvedBin, err := filepath.EvalSymlinks(binPath)
+			if err != nil || resolvedBin != target {
+				continue
+			}
+		}
+		return strings.TrimSpace(parsed.Version)
 	}
-	if bin == "" || filepath.Clean(filepath.Join(packageDir, filepath.FromSlash(bin))) != target {
-		return ""
-	}
-	return strings.TrimSpace(parsed.Version)
+	return ""
 }
-
-// unixUntrustedCandidateNote follows the path of an installed CLI that
-// discovery did not run because an account other than root and the user can
-// change it (the parent keeps the first 256 bytes of a reason).
-const unixUntrustedCandidateNote = " (not run: accounts other than root and this user can change it; use a root-owned agent_prefixes path)"
 
 // UnixAgentInstalledWithoutVersion reports whether a discovery reason names
 // an installed agent whose version could not be read.
@@ -525,8 +610,24 @@ func DiscoverUnixMachineAgentVersion(connector string) string {
 	if !ok {
 		return ""
 	}
+	prefixes := append([]string{}, machinePrefixes()...)
+	for _, binary := range probe.binaries {
+		for _, dir := range unixMachineAgentBinDirs() {
+			binCandidate := filepath.Join(dir, binary)
+			if !unixPathTrustedFor(binCandidate, 0) {
+				continue
+			}
+			prefixes = append(prefixes, linkedUnixPrefixPrefixes(binCandidate)...)
+		}
+	}
 	for _, pkg := range probe.npmPackages {
-		for _, prefix := range machinePrefixes() {
+		seenPrefix := map[string]bool{}
+		for _, prefix := range prefixes {
+			prefix = filepath.Clean(prefix)
+			if seenPrefix[prefix] {
+				continue
+			}
+			seenPrefix[prefix] = true
 			for _, candidate := range nodeModulesPackage(prefix, pkg) {
 				if version, ok := readUnixPackageVersion(candidate, pkg, true); ok {
 					return version
@@ -1029,9 +1130,17 @@ const unixAgentVersionMaxAttempts = 3
 // agent is not reported unverified for a moment's failure. A CLI that answers
 // with something that is not a version is not run again.
 func execUnixAgentVersion(ctx context.Context, candidate, home, stateEnv string) string {
+	version, _ := execUnixAgentVersionWithReason(ctx, candidate, home, stateEnv)
+	return version
+}
+
+// execUnixAgentVersionWithReason returns a bounded failure category for the
+// unprotected-agent record. It never includes the command's output, which
+// may contain credentials or account data.
+func execUnixAgentVersionWithReason(ctx context.Context, candidate, home, stateEnv string) (string, string) {
 	info, err := os.Stat(candidate)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-		return ""
+		return "", "executable is missing or cannot be run"
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -1040,20 +1149,23 @@ func execUnixAgentVersion(ctx context.Context, candidate, home, stateEnv string)
 	delay := unixAgentVersionRetryDelay
 	for attempt := 0; attempt < unixAgentVersionMaxAttempts; attempt++ {
 		version, run := runUnixAgentVersion(ctx, candidate, home, stateEnv)
-		if version != "" || ctx.Err() != nil {
-			return version
+		if version != "" {
+			return version, ""
+		}
+		if ctx.Err() != nil {
+			return "", "probe cancelled"
 		}
 		switch run {
 		case unixVersionRunTimedOut:
 			if timeouts++; timeouts >= 2 {
-				return ""
+				return "", "version command timed out"
 			}
 			continue
 		case unixVersionRunFailed:
 		default:
 			// The CLI answered with something that is not a version: it
 			// will not answer differently a moment later.
-			return ""
+			return "", "version command returned no usable version"
 		}
 		if attempt+1 == unixAgentVersionMaxAttempts {
 			break
@@ -1062,12 +1174,12 @@ func execUnixAgentVersion(ctx context.Context, candidate, home, stateEnv string)
 		select {
 		case <-ctx.Done():
 			wait.Stop()
-			return ""
+			return "", "probe cancelled"
 		case <-wait.C:
 		}
 		delay *= 2
 	}
-	return ""
+	return "", "version command failed after retries"
 }
 
 // unixVersionRun is how one `--version` run ended when it gave no version.
@@ -1088,10 +1200,28 @@ const (
 func runUnixAgentVersion(parent context.Context, candidate, home, stateEnv string) (version string, run unixVersionRun) {
 	ctx, cancel := context.WithTimeout(parent, unixAgentVersionAttemptTimeout)
 	defer cancel()
+	scratch, err := os.MkdirTemp("", "dc-agent-probe-")
+	if err != nil {
+		return "", unixVersionRunFailed
+	}
+	defer os.RemoveAll(scratch)
+	// Under systemd ProtectHome=read-only (defenseclaw-hook-enumerator.service),
+	// user homes cannot be written. Bun-based CLIs (such as amp --version)
+	// create/chmod cache dirs under XDG_CACHE_HOME / HOME and crash with EROFS
+	// otherwise. Point XDG dirs (and HOME when the binary is outside the user
+	// home or state is isolated) at the per-probe scratch directory.
+	probeHome := home
+	if stateEnv != "" || !pathInside(home, candidate) {
+		probeHome = scratch
+	}
 	cmd := exec.CommandContext(ctx, candidate, "--version")
-	cmd.Dir = home
+	cmd.Dir = probeHome
 	cmd.Env = []string{
-		"HOME=" + home,
+		"HOME=" + probeHome,
+		"XDG_CACHE_HOME=" + filepath.Join(scratch, "cache"),
+		"XDG_CONFIG_HOME=" + filepath.Join(scratch, "config"),
+		"XDG_STATE_HOME=" + filepath.Join(scratch, "state"),
+		"TMPDIR=" + scratch,
 		"PATH=" + filepath.Dir(candidate) + ":/usr/bin:/bin",
 		"LANG=C",
 		"NO_COLOR=1",
@@ -1099,12 +1229,7 @@ func runUnixAgentVersion(parent context.Context, candidate, home, stateEnv strin
 		"CI=1",
 	}
 	if stateEnv != "" {
-		scratch, err := os.MkdirTemp("", "dc-agent-probe-")
-		if err != nil {
-			return "", unixVersionRunFailed
-		}
-		defer os.RemoveAll(scratch)
-		cmd.Env = append(cmd.Env, stateEnv+"="+scratch, "TMPDIR="+scratch)
+		cmd.Env = append(cmd.Env, stateEnv+"="+scratch)
 		if stateEnv == "HERMES_HOME" {
 			cmd.Env = append(cmd.Env, agentprobe.EnvName+"="+agentprobe.Hermes)
 		}

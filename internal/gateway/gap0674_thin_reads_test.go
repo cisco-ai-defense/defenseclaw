@@ -70,6 +70,15 @@ func TestGAP0674ThinReadsCensus(t *testing.T) {
 		// analyze hands the call's wait for walk slots to the record
 		// (GAP-1083); it reads no read of it.
 		"internal/actionfacts analyze credentialPaths": true,
+		// Phase 3 per-call Analyze cache stores and returns a pristine pending
+		// credentialPathResult clone before resolution; it reads no read of it.
+		"internal/actionfacts analyzeScopeLookup credentialPaths": true,
+		"internal/actionfacts analyzeScopeStore credentialPaths":  true,
+		// The actor's kit reads the whole record of its own parse of the
+		// call in the actor's file system and sends it (Facts.SearchReads,
+		// rel-1-0-10:GAP-2600); thinCredentialPathReads runs in the gateway
+		// only, so no read the kit sends was dropped.
+		"internal/substrate/kit searchReadsOf CredentialPathReads": true,
 		// Reflection over a Facts value (RV-T6C P4-2). clippedFacts sets only
 		// the slice fields it can set, never the record. The memos compare
 		// facts as a key (reflect.DeepEqual): a record that differs, thinned

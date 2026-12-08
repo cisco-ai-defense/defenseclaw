@@ -53,6 +53,7 @@ func TestProfileExplainUsesTheCallersNSSFacts(t *testing.T) {
 	api := NewAPIServer("127.0.0.1:0", nil, nil, nil, nil, cfg)
 	previous := profileExplainSubjectLookup
 	t.Cleanup(func() { profileExplainSubjectLookup = previous })
+	settleProfileGroupPass(t, api.guardrailProfileSet())
 	profileExplainSubjectLookup = func(name string) (profileSubject, error) {
 		return profileSubject{UserName: name, LookupFailed: true},
 			errors.New("sssctl domain-list failed (it needs root)")

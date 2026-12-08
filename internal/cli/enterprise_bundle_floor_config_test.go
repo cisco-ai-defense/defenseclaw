@@ -9,11 +9,16 @@
 package cli
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/enterprisebundle"
+	"github.com/defenseclaw/defenseclaw/internal/enterpriseunix"
 )
 
 // writeFloorCheckConfig writes the deployed config.yaml of the floor-check
@@ -100,6 +105,12 @@ func TestGAP2035FloorCheckNewerConfigKeyShapes(t *testing.T) {
 			want: []string{"guardrail.profiles.p1.cascade", "routing.models[1].bedrock"}},
 		{name: "a pre-release of the older release", version: "1.0.10-rc.1",
 			body: "enterprise:\n  openshell:\n    allow_downgrade: true\n", want: []string{"enterprise.openshell.allow_downgrade"}},
+		{name: "the Hermes connector block for a release before 1.0.12", version: "1.0.11",
+			body: "connectors:\n  hermes:\n    profiles:\n      beta: {mode: action}\n", want: []string{"connectors.hermes"}},
+		{name: "the Hermes connector block for 1.0.12", version: "1.0.12",
+			body: "connectors:\n  hermes:\n    profiles:\n      beta: {mode: action}\n"},
+		{name: "bare local base ID requires 1.0.12", version: "1.0.11",
+			body: "openshell:\n  image:\n    base: sha256:" + strings.Repeat("a", 64) + "\n", want: []string{"openshell.image.base"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			d := newRouteFloorDevice(t)
@@ -119,11 +130,100 @@ func TestGAP2035FloorCheckNewerConfigKeyShapes(t *testing.T) {
 	}
 }
 
+func TestFloorCheckListItemKeysIntroducedIn1011(t *testing.T) {
+	for _, tc := range []struct {
+		name, key, config string
+		routingRule       bool
+	}{
+		{
+			name:   "budget warning",
+			key:    "routing.admin.budgets[0].warn_at_percent",
+			config: "routing:\n  admin:\n    budgets:\n      - {id: daily, warn_at_percent: 0}\n",
+		},
+		{
+			name:        "substrate-only rule",
+			key:         "routing.admin.rules[0].match.substrate",
+			config:      "routing:\n  admin:\n    rules:\n      - {id: example, match: {substrate: {atespaces: [example]}}}\n",
+			routingRule: true,
+		},
+		{
+			name:        "substrate and groups rule",
+			key:         "routing.admin.rules[0].match.substrate",
+			config:      "routing:\n  admin:\n    rules:\n      - {id: example, match: {groups: [example], substrate: {atespaces: [example]}}}\n",
+			routingRule: true,
+		},
+		{
+			name:   "secret echo",
+			key:    "substrate.secrets[0].inject.allow_echo",
+			config: "substrate:\n  secrets:\n    - {name: example, inject: {allow_echo: false}}\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newRouteFloorDevice(t)
+			writeFloorCheckConfig(t, tc.config)
+			msg := refusedWithFloorExit(t, d.floorCheck("1.0.10"), tc.key)
+			if tc.routingRule {
+				if strings.Contains(msg, "Remove "+tc.key) || strings.Contains(msg, "config unset") ||
+					!strings.Contains(msg, "1.0.11 or later") ||
+					!strings.Contains(msg, "administrator to edit or remove the listed routing rules") ||
+					!strings.Contains(msg, "ensure --config") {
+					t.Fatalf("refusal = %q; want compatible version and managed routing rule guidance", msg)
+				}
+			} else if !strings.Contains(msg, "Remove "+tc.key+" from the managed config") {
+				t.Fatalf("refusal = %q; want managed config removal guidance", msg)
+			}
+			if err := d.floorCheck("1.0.11"); err != nil {
+				t.Fatalf("DefenseClaw 1.0.11 supports %s: %v", tc.key, err)
+			}
+		})
+	}
+}
+
+func TestFloorCheckPricingTierDowngrade(t *testing.T) {
+	d := newRouteFloorDevice(t)
+	const base = "observability:\n  pricing:\n    models:\n      - {provider: bedrock, model: haiku, input_per_mtok: 0.1, output_per_mtok: 0.5}\n      - provider: anthropic\n        model: haiku\n        input_per_mtok: 0.1\n        output_per_mtok: 0.5\n"
+	writeFloorCheckConfig(t, base)
+	if err := d.floorCheck("1.0.11"); err != nil {
+		t.Fatalf("config with base rates: %v", err)
+	}
+	writeFloorCheckConfig(t, base+"        long_context: {above_input_tokens: 100000, input_per_mtok: 0.5, output_per_mtok: 2.5}\n")
+	refusedWithFloorExit(t, d.floorCheck("1.0.11"), "observability.pricing.models[1].long_context")
+	if err := d.floorCheck("1.0.12"); err != nil {
+		t.Fatalf("config with long-context rates: %v", err)
+	}
+}
+
 func TestGAP2035FloorCheckRefusesAnUnreadableConfigBeforeADowngrade(t *testing.T) {
 	d := newRouteFloorDevice(t)
 	writeFloorCheckConfig(t, "ai_discovery: [unclosed\n")
 	refusedWithFloorExit(t, d.floorCheck("1.0.10"), "could not be read")
-	if err := d.floorCheck("1.0.11"); err != nil {
-		t.Fatalf("floor-check 1.0.11 = %v; an upgrade must not read the config", err)
+	// 1.0.11 lacks connectors.hermes (1.0.12), so it is a downgrade too.
+	refusedWithFloorExit(t, d.floorCheck("1.0.11"), "could not be read")
+	if err := d.floorCheck("1.0.12"); err != nil {
+		t.Fatalf("floor-check 1.0.12 = %v; a release that has every key must not read the config", err)
+	}
+}
+
+// GAP-2104: when the lifecycle environment cannot be built, the floor-check
+// refusal ends with a full stop like every other one, so the package
+// scripts' " Nothing was changed." does not run into it.
+func TestGAP2104FloorCheckEnvRefusalEndsWithAFullStop(t *testing.T) {
+	anchorsInstallDevice(t)
+	previous := newUnixLifecycleEnv
+	newUnixLifecycleEnv = func(string) (*enterpriseunix.Env, error) {
+		return nil, errors.New("layout: open /etc/defenseclaw/layout.json: permission denied")
+	}
+	t.Cleanup(func() { newUnixLifecycleEnv = previous })
+	cmd := newEnterpriseBundleFloorCheckCommand()
+	cmd.SetArgs([]string{"--product-version", "1.0.10"})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	msg := refusedWithFloorExit(t, cmd.Execute(), "state_invalid")
+	if !strings.HasSuffix(msg, "permission denied.") || strings.HasSuffix(msg, "..") {
+		t.Fatalf("env refusal = %q; want exactly one full stop at the end", msg)
+	}
+	var bundleErr *enterprisebundle.Error
+	if err := cmd.Execute(); !errors.As(err, &bundleErr) || bundleErr.Code != enterprisebundle.CodeStateInvalid {
+		t.Fatalf("env refusal = %v; want the typed state_invalid error kept under the full stop", err)
 	}
 }

@@ -83,8 +83,45 @@ def test_valid_blocks_load_and_parse() -> None:
         "pricing: {unknown_model: fallback}",
         "pricing: {unknown_model: guess}",
         "pricing: {version: v, ai_defense: {per_call_usd: -0.1}}",
+        # the long_context tier needs its threshold and both base rates, inside the bounds
+        "pricing: {version: v, models: [{provider: a, model: b, input_per_mtok: 1, output_per_mtok: 1, long_context: {input_per_mtok: 2, output_per_mtok: 2}}]}",
+        "pricing: {version: v, models: [{provider: a, model: b, input_per_mtok: 1, output_per_mtok: 1, long_context: {above_input_tokens: 0, input_per_mtok: 2, output_per_mtok: 2}}]}",
+        "pricing: {version: v, models: [{provider: a, model: b, input_per_mtok: 1, output_per_mtok: 1, long_context: {above_input_tokens: 100, input_per_mtok: 2}}]}",
+        "pricing: {version: v, models: [{provider: a, model: b, input_per_mtok: 1, output_per_mtok: 1, long_context: {above_input_tokens: 100, input_per_mtok: -2, output_per_mtok: 2}}]}",
+        "pricing: {version: v, models: [{provider: a, model: b, input_per_mtok: 1, output_per_mtok: 1, long_context: {above_input_tokens: 100, input_per_mtok: 2, output_per_mtok: 2, surprise: 1}}]}",
     ],
 )
 def test_invalid_blocks_are_refused(body: str) -> None:
     with pytest.raises(V8ConfigError):
         load_validate_v8(_doc(body))
+
+
+def test_long_context_tier_parses_and_the_seeded_haiku_5_5_rows_carry_it() -> None:
+    body = (
+        "pricing:\n"
+        "  version: v\n"
+        "  models:\n"
+        "    - {provider: a, model: b, input_per_mtok: 1, output_per_mtok: 5, cache_read_per_mtok: 0.1,"
+        " long_context: {above_input_tokens: 100000, input_per_mtok: 5, output_per_mtok: 25, cache_read_per_mtok: 0.5}}\n"
+        "    - {provider: a, model: c, input_per_mtok: 1, output_per_mtok: 5}\n"
+    )
+    obs = _merge_observability(load_validate_v8(_doc(body)).source["observability"])
+    tiered, flat = obs.pricing.models
+    assert tiered.long_context is not None
+    assert tiered.long_context.above_input_tokens == 100000
+    assert tiered.long_context.input_per_mtok == 5.0 and tiered.long_context.cache_read_per_mtok == 0.5
+    # An unset tier rate stays absent, never 0, and a row without a tier has none.
+    assert tiered.long_context.cache_write_per_mtok is None
+    assert flat.long_context is None
+
+    from defenseclaw.tokenomics_seed import load_default_pricing
+
+    seeded = {f"{m['provider']}/{m['model']}": m for m in load_default_pricing()["models"]}
+    for key in ("anthropic/claude-haiku-5-5*", "bedrock/claude-haiku-5-5*"):
+        tier = seeded[key]["long_context"]
+        assert tier["above_input_tokens"] == 100000
+        assert tier["input_per_mtok"] == 5 * seeded[key]["input_per_mtok"]
+    obs = _merge_observability(load_validate_v8(_doc(
+        "pricing: " + __import__("json").dumps(load_default_pricing())
+    )).source["observability"])
+    assert [m.long_context is not None for m in obs.pricing.models if "haiku-5-5" in m.model] == [True, True]

@@ -34,9 +34,9 @@ from typing import Any
 # The scanner versions this release pins (pyproject.toml; checked by
 # cli/tests/test_dependency_contract.py and reported by doctor).
 SKILL_SCANNER_DIST = "cisco-ai-skill-scanner"
-SKILL_SCANNER_VERSION = "2.3.2"
+SKILL_SCANNER_VERSION = "2.3.3"
 MCP_SCANNER_DIST = "cisco-ai-mcp-scanner"
-MCP_SCANNER_VERSION = "4.8.7"
+MCP_SCANNER_VERSION = "4.8.8"
 # The LiteLLM both scanners call (pyproject.toml: >=1.103.10,<1.104.0). 1.103.10
 # carries the CVE-2026-84377, GHSA-g5ff-637f-6q2m and CVE-2026-114612 fixes.
 LITELLM_DIST = "litellm"

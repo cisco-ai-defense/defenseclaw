@@ -393,14 +393,16 @@ func TestStandaloneWindowsInstalledAgentBoundsTheWinGetPackagesListing(t *testin
 	}); err != nil {
 		t.Fatalf("EnumerateWindows: %v", err)
 	}
-	if len(reported) != 1 || reported[0].Connector != "codex" || !strings.Contains(reported[0].Message(), "not fully scanned") {
+	if len(reported) != 1 || reported[0].Connector != "codex" ||
+		reported[0].Code != UnprotectedCodeInstallScanIncomplete || !strings.Contains(reported[0].Message(), "not fully scanned") {
 		t.Fatalf("unprotected = %+v, want the account reported as not fully scanned", reported)
 	}
 	reported = nil
 	(&windowsStandaloneRowContext{sessionActive: true, user: "alice", report: func(agent UnprotectedAgent) {
 		reported = append(reported, agent)
 	}}).pending(&ManifestTarget{SID: testEntraUserSID, UserHome: home, Connector: "codex"}, "directory lookup is pending")
-	if len(reported) != 1 || !strings.Contains(reported[0].Message(), "not fully scanned") {
+	if len(reported) != 1 || reported[0].Code != UnprotectedCodeInstallScanIncomplete ||
+		!strings.Contains(reported[0].Message(), "not fully scanned") {
 		t.Fatalf("pending row = %+v, want the incomplete scan named", reported)
 	}
 }

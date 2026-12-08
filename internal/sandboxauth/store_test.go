@@ -265,6 +265,42 @@ func TestCrossProcessVisibility(t *testing.T) {
 	refused(t, a, token, "first store after a revoke by the second")
 }
 
+func TestRevokeMatchingReadsCurrentTableAndKeepsForeignOwner(t *testing.T) {
+	stale, path := newStore(t, WithRefreshInterval(time.Hour))
+	fresh := openStore(t, path)
+	ownedSpec := mountSpec("box-owned", "codex")
+	ownedSpec.SandboxID = "box:bx-000000000101"
+	owned, _, err := fresh.Mint(ownedSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignSpec := mountSpec("foreign", "codex")
+	foreignSpec.SandboxID = "other-backend"
+	foreign, _, err := fresh.Mint(foreignSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := stale.List(); len(rows) != 0 {
+		t.Fatalf("test precondition: old store saw %d fresh rows", len(rows))
+	}
+	if removed, err := stale.RevokeMatching(owned.SandboxID, "wrong-name", ""); err == nil || removed {
+		t.Fatalf("wrong owner was accepted: removed=%t err=%v", removed, err)
+	}
+	if removed, err := stale.RevokeMatching(owned.SandboxID, owned.SandboxName, foreign.ID); err == nil || removed {
+		t.Fatalf("foreign ID was accepted: removed=%t err=%v", removed, err)
+	}
+	if removed, err := stale.RevokeMatching(owned.SandboxID, owned.SandboxName, ""); err != nil || !removed {
+		t.Fatalf("current owned row was not revoked: removed=%t err=%v", removed, err)
+	}
+	check := openStore(t, path)
+	if _, err := check.Get(owned.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("owned binding survived: %v", err)
+	}
+	if _, err := check.Get(foreign.ID); err != nil {
+		t.Fatalf("foreign binding was revoked: %v", err)
+	}
+}
+
 func TestRefreshIntervalBoundsDiskChecks(t *testing.T) {
 	clock := newTestClock()
 	a, path := newStore(t, WithClock(clock.Now), WithRefreshInterval(time.Second))

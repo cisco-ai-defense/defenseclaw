@@ -38,7 +38,7 @@ The lint fails the build on most of these.
 | Marketing words: seamless, powerful, robust, effortless, cutting-edge, world-class, best-in-class, next-generation, state-of-the-art, revolutionary, supercharge, unleash, empower | They say nothing a reader can check. |
 | Release history that doesn't change what a reader does today ("before 1.0.4 …", "since 1.0.6 …") | Put it in the changelog. If it still matters, write it as a current fact: "A rollback to 1.0.3 or earlier needs `defenseclaw setup codex` afterwards." |
 | Pre-1.0 upgrade paths, retired flags, removed connectors, removed config keys | 1.0 is the baseline. Only the Upgrade page talks about leaving a removed feature. |
-| Cisco Secure Client content outside `enterprise/secure-client.mdx` | Secure Client is a Cisco product. The open-source and standalone pages describe only the standalone product. Where a reader truly needs it, one pointer line: "Cisco Secure Client deployments: see [Secure Client](/docs/enterprise/secure-client)." |
+| Cisco Secure Client content outside `enterprise/secure-client.mdx` | Secure Client is a Cisco product. The open-source and standalone pages describe only the standalone product. Where a reader truly needs it, one pointer line: "Cisco Secure Client deployments: see [Secure Client](/docs/enterprise/secure-client)." The Hermes prompt-hook section states its narrow fail-closed boundary because the per-user and standalone prompt claim would otherwise cover Secure Client too. |
 | Commit trailers or tool footers: "Co-Authored-By", "Generated with …" | Not part of the docs. |
 | MDX comments that track work (`needs-live-capture`, `regression-check`, TODO) | Use an issue. |
 

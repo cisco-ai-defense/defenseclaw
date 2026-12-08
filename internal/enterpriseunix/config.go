@@ -29,8 +29,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/observability/destinations/local"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/packs"
 	"github.com/defenseclaw/defenseclaw/internal/posixacl"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	policyassets "github.com/defenseclaw/defenseclaw/policies"
 )
 
@@ -348,14 +348,16 @@ func (e *plainConfigError) Error() string { return e.msg }
 func (e *plainConfigError) Unwrap() error { return e.err }
 
 // explainConfigError rewrites a config error for the managed host: it names
-// the administrator's file, and points at setting `config_version: 9`
+// the administrator's file, and points at setting a supported config_version
 // instead of `defenseclaw migrate`, a per-user command the enterprise
 // packages do not ship. plainConfigProblem words every YAML error itself.
 func (e *Env) explainConfigError(err error, source string) error {
 	message := err.Error()
 	if strings.Contains(message, "defenseclaw migrate") {
-		message = strings.ReplaceAll(message, "run `defenseclaw migrate` to create a current source", "set `config_version: 9`")
-		message = strings.ReplaceAll(message, "run `defenseclaw migrate`", "write the file in the current (v9) format and set `config_version: 9`")
+		message = strings.ReplaceAll(message, "run `defenseclaw migrate` to create a current source",
+			fmt.Sprintf("set `config_version: %d` (or `config_version: %d`)", config.ConfigVersionV9, config.MaxSupportedConfigVersion))
+		message = strings.ReplaceAll(message, "run `defenseclaw migrate`",
+			fmt.Sprintf("write the file in config_version %s format", supportedConfigVersionRange()))
 	}
 	if source != "" && source != e.Layout.ConfigPath {
 		message = strings.ReplaceAll(message, e.Layout.ConfigPath, source)
@@ -792,9 +794,9 @@ func (e *Env) checkRequiredSandboxPacks(cfg *config.Config) error {
 				mapped = e.P(ref)
 			}
 			if e.Root == "" {
-				pack, err = packs.LoadGenerationPack(subject, mapped, cfg.OpenShell.PackDir)
+				pack, err = packs.LoadGenerationPack(subject, mapped, cfg.Sandbox.PackDir)
 			} else {
-				pack, err = packs.LoadRequired(subject, mapped, e.P(cfg.OpenShell.PackDir), false)
+				pack, err = packs.LoadRequired(subject, mapped, e.P(cfg.Sandbox.PackDir), false)
 			}
 			if err != nil {
 				return fmt.Errorf("required sandbox pack %s does not load: %w", ref, err)

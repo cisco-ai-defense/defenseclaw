@@ -10,8 +10,8 @@ import (
 
 // TestKiroTrustedWriteArgs pins the projection of each reviewed Kiro write
 // shape onto write_file or edit with the text it writes, the conservative
-// projection of every other write-class call, and the passthrough of the
-// shapes that were already judged (fs_write {path, content}, other tools).
+// projection of every other write-class call, and the passthrough of other
+// tools. fs_write {path, content} is a write_file too (GAP-2789).
 func TestKiroTrustedWriteArgs(t *testing.T) {
 	const p = "~/.ssh/authorized_keys"
 	write := `{"content":"k","path":"~/.ssh/authorized_keys"}`
@@ -106,7 +106,8 @@ func TestKiroTrustedWriteArgs(t *testing.T) {
 		{"write missing insert content", "write", `{"command":"insert","path":"` + p + `"}`, "apply_patch", `{}`, true},
 		{"write replaceAll string", "write", `{"command":"strReplace","path":"` + p + `","oldStr":"a","newStr":"b","replaceAll":"true"}`, "apply_patch", `{}`, true},
 		{"write replaceAll null", "write", `{"command":"strReplace","path":"` + p + `","oldStr":"a","newStr":"b","replaceAll":null}`, "apply_patch", `{}`, true},
-		{"write replaceAll unknown spelling", "write", `{"command":"strReplace","path":"` + p + `","oldStr":"a","newStr":"b","replace_all":true}`, "apply_patch", `{}`, true},
+		{"write replace_all spelling", "write", `{"command":"strReplace","path":"` + p + `","oldStr":"a","newStr":"b","replace_all":true}`, "edit", editAll, true},
+		{"write replace_all other spelling", "write", `{"command":"strReplace","path":"` + p + `","oldStr":"a","newStr":"b","replace-all":true}`, "apply_patch", `{}`, true},
 		{"str_replace no new", "str_replace", `{"path":"` + p + `","oldStr":"a"}`, "apply_patch", `{}`, true},
 		{"str_replace mixed dialects", "str_replace", `{"path":"` + p + `","oldStr":"a","new_str":"b"}`, "apply_patch", `{}`, true},
 		{"strReplace unknown key", "strReplace", `{"path":"` + p + `","oldStr":"a","newStr":"b","mode":"replace"}`, "apply_patch", `{}`, true},
@@ -116,7 +117,7 @@ func TestKiroTrustedWriteArgs(t *testing.T) {
 		{"strReplace command", "strReplace", `{"command":"strReplace","path":"` + p + `","oldStr":"a","newStr":"b"}`, "apply_patch", `{}`, true},
 		{"not an object", "fs_write", `"x"`, "apply_patch", `{}`, true},
 
-		{"fs_write content passthrough", "fs_write", `{"path":"` + p + `","content":"k"}`, "", `{"path":"` + p + `","content":"k"}`, false},
+		{"fs_write content", "fs_write", `{"path":"` + p + `","content":"k"}`, "write_file", write, true},
 		{"fs_write invalid content", "fs_write", `{"path":"` + p + `","content":7}`, "apply_patch", `{}`, true},
 		{"fs_write empty path", "fs_write", `{"path":" ","content":"k"}`, "apply_patch", `{}`, true},
 		{"other tool", "execute_bash", `{"command":"ls"}`, "", `{"command":"ls"}`, false},
@@ -136,8 +137,9 @@ func TestKiroTrustedWriteArgs(t *testing.T) {
 // TestKiroStrReplaceReplaceAll pins GAP-2381 on every OS: the bare
 // str_replace and strReplace calls Kiro CLI 3.7.1 sends carry a boolean
 // replaceAll, and they project onto the edit view of their path, with
-// replace_all when it is true. A non-boolean replaceAll or another spelling
-// keeps the conservative projection.
+// replace_all when it is true; kiro-cli 3.8.0 spells the flag replace_all
+// and is read the same way (GAP-2464). A non-boolean flag, two spellings
+// that disagree or another spelling keeps the conservative projection.
 func TestKiroStrReplaceReplaceAll(t *testing.T) {
 	const p = "~/.ssh/authorized_keys"
 	edit := `{"file_path":"~/.ssh/authorized_keys","new_string":"b","old_string":"a"}`
@@ -153,7 +155,20 @@ func TestKiroStrReplaceReplaceAll(t *testing.T) {
 		{"replaceAll null", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replaceAll":null}`, "apply_patch", `{}`},
 		{"replaceAll string", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replaceAll":"false"}`, "apply_patch", `{}`},
 		{"replaceAll number", "strReplace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replaceAll":0}`, "apply_patch", `{}`},
-		{"replace_all spelling", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replace_all":false}`, "apply_patch", `{}`},
+		// kiro-cli 3.8.0 spells the flag replace_all (GAP-2464).
+		{"kiro 3.8.0 str_replace replace_all false", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replace_all":false}`, "edit", edit},
+		{"str_replace replace_all true", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replace_all":true}`, "edit", editAll},
+		{"strReplace snake replace_all true", "strReplace", `{"path":"` + p + `","old_str":"a","new_str":"b","replace_all":true,"summary":"s"}`, "edit", editAll},
+		{"both flag spellings agree", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replace_all":true,"replaceAll":true}`, "edit", editAll},
+		{"no flag", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b"}`, "edit", edit},
+		{"cli command replace_all true", "write", `{"command":"str_replace","path":"` + p + `","old_str":"a","new_str":"b","replace_all":true}`, "edit", editAll},
+		{"cli command replaceAll true", "fs_write", `{"command":"strReplace","path":"` + p + `","oldStr":"a","newStr":"b","replaceAll":true}`, "edit", editAll},
+		{"both flag spellings disagree", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replace_all":true,"replaceAll":false}`, "apply_patch", `{}`},
+		{"replace_all null", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replace_all":null}`, "apply_patch", `{}`},
+		{"replace_all string", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replace_all":"true"}`, "apply_patch", `{}`},
+		{"replace_all with unknown key", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replace_all":false,"mode":"x"}`, "apply_patch", `{}`},
+		{"other flag spelling", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replaceall":false}`, "apply_patch", `{}`},
+		{"cli command flag disagree", "write", `{"command":"str_replace","path":"` + p + `","old_str":"a","new_str":"b","replace_all":false,"replaceAll":true}`, "apply_patch", `{}`},
 		{"replaceAll with unknown key", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replaceAll":false,"mode":"x"}`, "apply_patch", `{}`},
 		{"replaceAll mixed dialects", "str_replace", `{"path":"` + p + `","oldStr":"a","new_str":"b","replaceAll":true}`, "apply_patch", `{}`},
 		{"replaceAll no new text", "str_replace", `{"path":"` + p + `","oldStr":"a","replaceAll":true}`, "apply_patch", `{}`},

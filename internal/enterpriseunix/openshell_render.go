@@ -13,12 +13,13 @@
 package enterpriseunix
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 )
 
 // Rendering of the sandbox subsystem's files. Everything here is a pure
@@ -27,7 +28,7 @@ import (
 // nothing.
 
 // renderGatewayFiles renders the OpenShell gateway's configuration from
-// enterprise.openshell into root:root 0644 files under <ConfigDir>/openshell
+// enterprise.sandbox.openshell into root:root 0644 files under <ConfigDir>/openshell
 // (spec 2.8): gateway.toml always, and gateway.env, which carries
 // OpenShell's telemetry switch, unless the organization's sandbox floor
 // allows that telemetry. They hold no secrets.
@@ -50,16 +51,25 @@ import (
 // (openshell.admin.allow_upstream_telemetry). A profile's tighter
 // allow_upstream_telemetry: false is per user and is enforced where the user's
 // settings are known, in the sandbox daemon, not here.
-func (e *Env) renderGatewayFiles(op *openshellPlan) error {
+func (e *Env) renderGatewayFiles(op *openshellPlan, previous *openshellApplied) error {
+	if (op.settings.Image.RegistryPrefix != "" || op.settings.Image.Supervisor != "" || op.settings.Image.SandboxRuntime != "") &&
+		(op.settings.Driver == config.EnterpriseOpenShellDriverDocker || op.settings.Fallback == config.EnterpriseOpenShellDriverDocker) {
+		if _, err := openshell.ParseVersion(op.settings.Version); err != nil {
+			return errors.New("explicit OpenShell runtime images need an exact enterprise.sandbox.openshell.version so they match the installed gateway")
+		}
+	}
 	root := rootOwner()
 	driverDir := ""
 	if op.settings.Install == config.EnterpriseOpenShellInstallPrerequisite {
 		driverDir = e.systemDriverDir()
 	}
 	op.rendered = op.settings.rendered(driverDir)
+	if err := e.checkRuntimeRefsForVersionChange(op, previous); err != nil {
+		return err
+	}
 	tomlData, err := op.rendered.TOML()
 	if err != nil {
-		return fmt.Errorf("render the OpenShell gateway configuration from enterprise.openshell: %w", err)
+		return fmt.Errorf("render the OpenShell gateway configuration from enterprise.sandbox.openshell: %w", err)
 	}
 	envData := op.rendered.EnvFile()
 	op.digest = openshell.RenderedDigest(tomlData, envData)
@@ -98,6 +108,45 @@ func (e *Env) renderGatewayFiles(op *openshellPlan) error {
 	return nil
 }
 
+// checkRuntimeRefsForVersionChange compares the images the two gateway
+// releases would actually use, including their implicit defaults.
+func (e *Env) checkRuntimeRefsForVersionChange(op *openshellPlan, previous *openshellApplied) error {
+	s := op.settings
+	if !s.Image.HasRuntimeRefSelection() {
+		return nil
+	}
+	if s.Driver != config.EnterpriseOpenShellDriverDocker && !s.dockerFallback() {
+		return nil
+	}
+	nextVersion, err := openshell.ParseVersion(s.Version)
+	if err != nil {
+		return errors.New("explicit OpenShell runtime images need an exact enterprise.sandbox.openshell.version so they match the installed gateway")
+	}
+	if previous == nil || !previous.Enabled || !previous.usesDocker() {
+		return nil
+	}
+	if oldVersion, err := openshell.ParseVersion(previous.Version); err == nil && oldVersion.Compare(nextVersion) == 0 {
+		return nil
+	}
+	after := op.rendered
+	if after.ComputeDriver != openshell.DriverDocker {
+		if !s.dockerFallback() {
+			return nil
+		}
+		after = s.fallbackSettings().rendered("")
+	}
+	// The rendered file may already contain a partial target write. Only the
+	// committed applied record describes the preceding release's image refs.
+	beforeSettings := openshell.DockerImageSettings{SupervisorImage: previous.SupervisorImage, SandboxRuntimeImage: previous.SandboxRuntimeImage}
+	afterSettings := openshell.DockerImageSettings{SupervisorImage: after.SupervisorImage, SandboxRuntimeImage: after.SandboxRuntimeImage}
+	before := openshell.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, beforeSettings, beforeSettings, previous.Version, "")
+	target := openshell.ResolveEffectiveRuntimeImages(config.OpenShellImageConfig{}, afterSettings, afterSettings, s.Version, "")
+	if reused := target.ReusedRuntimeRef(before); reused != nil {
+		return fmt.Errorf("the managed %s image is unchanged across the OpenShell version change; stage the target release and update sandbox.openshell.image.%s", reused.Label, reused.Field)
+	}
+	return nil
+}
+
 // renderUserUnits installs the user units of the sandbox daemon and of the
 // account's OpenShell gateway, and the administrator's proxy in their
 // environment. It returns the digest of every unit file by path and
@@ -109,7 +158,7 @@ func (e *Env) renderUserUnits(p *plan, op *openshellPlan) (units map[string]stri
 	for _, u := range e.userUnits() {
 		data, err := e.userUnitBytes(u)
 		if err != nil {
-			return nil, nil, fmt.Errorf("this build carries no %s unit (%v): upgrade the DefenseClaw enterprise package or turn openshell.enabled off", u.Name, err)
+			return nil, nil, fmt.Errorf("this build carries no %s unit (%v): upgrade the DefenseClaw enterprise package or turn sandbox.enabled off", u.Name, err)
 		}
 		if e.GOOS == "darwin" {
 			if data, err = injectPlistEnvironment(data, proxyEnvironment(p.config)); err != nil {

@@ -131,6 +131,15 @@ type KernelStatus struct {
 	Applied bool `json:"applied"`
 	// Tetragon describes the agent as the reconciler last saw it.
 	Tetragon *KernelTetragon `json:"tetragon,omitempty"`
+	// Backend is the kernel backend the helper selected
+	// (internal/sensor/kernelbackend): the one the drop-in asked for, the
+	// one that runs, why, and what it can do. Tetragon facts stay in
+	// Tetragon. Nil from a helper that predates it; old gateways ignore it.
+	Backend *KernelBackend `json:"backend,omitempty"`
+	// Shirudo describes a Shirudo-enforcing host when that backend runs:
+	// the target's verdict and whether the DefenseClaw agent shield is
+	// loaded. Nil otherwise; old gateways ignore it.
+	Shirudo *KernelShirudo `json:"shirudo,omitempty"`
 	// Policies are the DefenseClaw policies the helper recorded or found.
 	Policies []KernelPolicyStatus `json:"policies,omitempty"`
 	// Users is the per-uid enforcement scope and burn-in.
@@ -242,6 +251,24 @@ type KernelTetragon struct {
 	Installed *bool `json:"installed,omitempty"`
 }
 
+// KernelBackend is the helper's kernel backend selection. Want is
+// enterprise.kernel.backend (auto when unset); Kind is the backend that runs
+// (empty in mode off). Capped is true when an explicitly named backend is
+// absent: nothing loads policies and the mode is capped at consume; Reason
+// then names why (kernel_backend_unavailable:...). The booleans and Lineage
+// are the backend's capabilities.
+type KernelBackend struct {
+	Want          string `json:"want"`
+	Kind          string `json:"kind,omitempty"`
+	Capped        bool   `json:"capped,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+	CanEnforce    bool   `json:"can_enforce"`
+	RuntimePolicy bool   `json:"runtime_policy"`
+	ReadDeny      bool   `json:"read_deny"`
+	Attest        bool   `json:"attest"`
+	Lineage       string `json:"lineage,omitempty"`
+}
+
 // KernelPolicyStatus is one DefenseClaw policy.
 type KernelPolicyStatus struct {
 	Name   string `json:"name"`
@@ -328,4 +355,24 @@ func readFrame(conn net.Conn, target any, deadline time.Duration) error {
 		return err
 	}
 	return json.Unmarshal(payload, target)
+}
+
+// KernelShirudo is what `shirudo status` says about a Shirudo-enforcing
+// host, as the helper last read it (cached for 30 s). It carries no path
+// and no record of what a user did.
+type KernelShirudo struct {
+	// Verdict is ok, degraded or tampered; Reason names the cause of a
+	// verdict other than ok. Error is set instead when status could not be
+	// read.
+	Verdict string `json:"verdict,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	Error   string `json:"error,omitempty"`
+	// ShieldLoaded is true when the DefenseClaw agent shield is pinned;
+	// ShieldPayload is its payload digest and ShieldLoadedAt when it loaded.
+	ShieldLoaded   bool   `json:"shield_loaded"`
+	ShieldPayload  string `json:"shield_payload,omitempty"`
+	ShieldLoadedAt string `json:"shield_loaded_at,omitempty"`
+	// TamperAttempts is the target's count of refused BPF operations this
+	// boot.
+	TamperAttempts uint64 `json:"tamper_attempts,omitempty"`
 }

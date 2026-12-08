@@ -10,7 +10,7 @@ keywords:
 
 import { ConnectorSupport } from '@/components/support-matrix';
 
-DefenseClaw supports **OpenCode V2 only** (the `@opencode/cli` package). It installs one plugin that sends each tool call to the gateway before the call runs and rejects it when the verdict is a block. OpenCode talks to its model provider directly; no proxy is involved.
+DefenseClaw supports **OpenCode V2 only**. It installs one plugin that sends each tool call to the gateway before the call runs and rejects it when the verdict is a block. OpenCode talks to its model provider directly; no proxy is involved.
 
 ## Platform support
 
@@ -25,14 +25,16 @@ The version rules are in [Version contract](#version-contract) and [Hook contrac
 
 ## Setup
 
-1. Install OpenCode V2 before you run setup; setup stops when OpenCode is missing. V1 (`opencode-ai`) and V2 use the same `opencode` command, so remove V1 when npm installed it:
+1. Install OpenCode V2 in the 2.0.0 through 2.2.x range before setup. Use `@opencode/cli` or, on Windows, the WinGet package listed above. Setup stops without changing anything when OpenCode is missing.
+
+   Other agent setups can write their configuration and warn that OpenCode is not ready until installed. DefenseClaw chooses the hook contract by OpenCode’s installed version. V1 (`opencode-ai`) and V2 use the same `opencode` command, so remove V1 when npm installed it:
 
    ```bash
    npm uninstall -g opencode-ai
-   npm install -g @opencode/cli@2
+   npm install -g @opencode/cli@2.2
    ```
 
-   Where you cannot write npm's global prefix, install it for your account: `npm install -g --prefix ~/.npm-global @opencode/cli@2`, with `~/.npm-global/bin` first on your `PATH`.
+   Where you cannot write npm's global prefix, install it for your account: `npm install -g --prefix ~/.npm-global @opencode/cli@2.2`, with `~/.npm-global/bin` first on your `PATH`.
 
 2. On a new install run `defenseclaw init --connector opencode` first; until then setup stops with `DefenseClaw is not initialized — run 'defenseclaw init' first.` A re-run without `--mode` keeps the current mode; on a terminal it still asks, and `--yes` skips the questions ([Set up and change connectors](/docs/connectors/switching-connectors#add-or-reconfigure)).
 
@@ -65,10 +67,12 @@ The connector appears under **Agents** with its mode. Until OpenCode starts, `st
 | OpenCode V1, or another major than 2 | Refuses in every mode, also with `DEFENSECLAW_ALLOW_HOOK_CONTRACT_DRIFT=1`. Install V2 and run setup again. |
 | A git or source build without a release version | Refuses: its digits do not tell the major version. Install a versioned V2 release. |
 | `>=2.0.0,<2.3.0` | Uses `opencode-hooks-v2`, plugin generation `v7`. |
-| A newer V2 minor | Newer than the contract: uses the same contract, with a warning. **Preview** at that version. |
+| A newer 2.x release | The standalone profile uses the V2 contract and reports an untested newer version. **Preview** for this version. |
 | Version not readable | Observe warns; action refuses without an explicit exploratory override. |
 
 DefenseClaw 1.0.5 and earlier cannot load their plugin into V2, so a rollback or downgrade to 1.0.5 or earlier is refused while OpenCode V2 is set up. Run `defenseclaw setup remove opencode` first, or stay on this release. [Upgrade](/docs/get-started/upgrade) covers moving an older install to V2.
+
+Cisco Secure Client deployments: see [Secure Client](/docs/enterprise/secure-client).
 
 ## Hook capabilities
 
@@ -146,7 +150,7 @@ DefenseClaw registers its plugin folder in OpenCode's managed config, and the pe
 [Machine policy](/docs/enterprise/machine-policy) describes the route.
 
 - **Application control.** OpenCode must be allowed to read the plugin; it skips a plugin it cannot read and runs without DefenseClaw. On Linux the deb and rpm ship the plugin, so fapolicyd's package-database trust covers it. For a tarball, add the installed tree to fapolicyd trust, and update that entry after an upgrade ([application control](/docs/enterprise/threat-model)).
-- **OpenCode V1.** V1 loads the V2 plugin but never runs it. While a user can still run V1, `status`, `verify` and `ensure` warn `opencode_v1_unprotected` for that user with the remedy, and `coverage_complete` is `false`. Nothing is blocked or removed. A machine-wide copy shared by several users gets one line with the number of users; the root-only `unprotected-agents.json` beside the target manifest names them.
+- **OpenCode V1.** V1 can never be protected by the V2 plugin: it loads the file but does not run its hooks. The enumerator records each affected account in the administrator-only `unprotected-agents.json` and sets `coverage_complete` to false. **Preview:** With `enterprise.enrollment.unverified_versions: refuse`, status and verify fail and name every unprotected account with its reason; ensure warns. With `report`, status and verify warn. A machine-wide copy shared by several users gets one summary warning under `report`; the protected record names them. This setting does not stop V1 at launch.
 - **Approved plugin folders** are approved by their content digest.
 - **Server ports.** The guardian gives each account its own server port and writes it into the account's `service.json`, replacing a port set by hand (details below).
 

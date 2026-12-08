@@ -1,0 +1,25 @@
+name = 'bx-0123456789ab'
+box_dir = '${ROOT}/home/state/sandbox/box/bx-0123456789ab/view'
+policy = '${ROOT}/home/state/sandbox/box/bx-0123456789ab/private/policy.dw'
+
+[agent]
+command = ['${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/bin/codex', 'exec']
+workspace = '${ROOT}/home/project'
+
+[agent.env]
+CODEX_HOME = '${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/home/.codex'
+HOME = '${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/home'
+LANG = 'C.UTF-8'
+PATH = '${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/bin'
+
+[agent.filesystem]
+read = ['${ROOT}/home/project', '${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/home', '${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/hook-failures', '${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/bin/codex']
+write = ['${ROOT}/home/project', '${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/home', '${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/hook-failures']
+exec = ['${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/bin/codex']
+deny = ['${ROOT}/home/project/secret.env']
+deny_write = ['${ROOT}/home/project/.claude', '${ROOT}/home/project/.codex']
+
+[telemetry]
+[telemetry.decisions]
+kind = 'file'
+destination = '${ROOT}/home/state/sandbox/box/bx-0123456789ab/private/telemetry/records.jsonl'

@@ -255,8 +255,9 @@ func stdoutToAgentStderr(redirs []Redir) bool {
 
 // exactOutput is the exact text a command prints on stdout when it is a
 // printer whose output does not depend on anything the call does not show:
-// echo with no -e and no backslash (dash's echo reads escapes), printf with
-// one format that has no % and no backslash, cat of a static here-document or
+// echo with no -e and no backslash (dash's echo reads escapes), printf whose
+// format and words the printf grammar reads (printfOutput; no glob word), cat
+// of a static here-document or
 // here-string (resolve, when set, resolves the here-string word). Where the
 // text goes (a pipe, a redirect) is the caller's question.
 func exactOutput(program string, args []Word, redirs []Redir, resolve func(Word) Word) (string, bool) {
@@ -315,10 +316,14 @@ func exactOutput(program string, args []Word, redirs []Redir, resolve func(Word)
 		}
 		return out, true
 	case "printf":
-		if len(args) != 1 || strings.ContainsAny(args[0].Value, `%\`) {
-			return "", false
+		values := make([]string, len(args))
+		for i, a := range args {
+			if a.Glob {
+				return "", false // the shell expands it to names the call does not show
+			}
+			values[i] = a.Value
 		}
-		return args[0].Value, true
+		return printfOutput(values)
 	case "cat":
 		if len(args) > 1 || (len(args) == 1 && args[0].Value != "-") || !haveBody {
 			return "", false
@@ -340,6 +345,48 @@ type shellArgv struct {
 	rest   []Word
 	// readStdin: -s, the positionals are arguments and stdin is the script.
 	readStdin bool
+}
+
+// shellWordsNoExec reads the options of a shell's arguments (the words after
+// the program) up to the first operand, --, - or the -c command string, and
+// reports -n or -o noexec among them: the shell reads its code and runs none
+// of it. A word the call does not spell out ends the options, so it never
+// reads as -n. A bash long option without a value (--norc, --login) goes on
+// to the next word; --init-file and --rcfile take the next word as their file
+// (bash --init-file -n runs the script); they and a long option this reader
+// does not know end the options, and the shell is taken to run.
+func shellWordsNoExec(args []Word) bool {
+	for i := 0; i < len(args); i++ {
+		if !args[i].Static {
+			return false
+		}
+		word := args[i].Value
+		if word == "--" || word == "-" || len(word) < 2 || (word[0] != '-' && word[0] != '+') {
+			return false
+		}
+		if strings.HasPrefix(word, "--") {
+			switch word {
+			case "--debugger", "--login", "--noediting", "--noprofile", "--norc",
+				"--posix", "--restricted", "--verbose":
+				continue
+			}
+			return false
+		}
+		letters := word[1:]
+		if word[0] == '-' && strings.ContainsRune(letters, 'n') {
+			return true
+		}
+		for named := strings.Count(letters, "o"); named > 0 && i+1 < len(args); named-- {
+			i++
+			if word[0] == '-' && args[i].Static && args[i].Value == "noexec" {
+				return true
+			}
+		}
+		if strings.ContainsRune(letters, 'c') {
+			return false
+		}
+	}
+	return false
 }
 
 func shellInvocation(args []Word) shellArgv {
@@ -890,11 +937,7 @@ func (w *walker) opaquePathEffect(spelling string, origin Origin, cond bool) {
 	e := Effect{Kind: KindOpaque, Cond: cond, RoleState: RoleStateUnknown, TargetState: TargetStateKnown,
 		Target: Target{Type: TargetPath, Flavor: w.o.flavor(), Link: LinkNotChecked, CaseFold: w.o.CaseInsensitive, Spelling: cap4k(spelling)},
 		Origin: origin}
-	if abs, ok, reason := placePath(spelling, w.opts()); ok {
-		e.Target.Path = abs
-	} else {
-		e.addReason(reason, ScopeTarget)
-	}
+	placeTarget(&e, spelling, w.opts())
 	e.addReason(ReasonOpaqueCode, ScopeRole)
 	w.emit(e)
 }
@@ -921,23 +964,45 @@ func (w *walker) inlineCode(c *Cmd, args []Word, origin Origin, cond bool) bool 
 	default:
 		return false
 	}
-	seen := map[string]bool{}
-	readArgs, readLiterals := pythonOpenReadSources(origin.Program, code, ic.args)
-	// The stage-level stdout proof applies to every read in this command.
-	// Keep it only when there is exactly one recognized read and that read
-	// is the direct argument of print/write, so unrelated reads stay private.
-	readCount := len(pythonOpenArgRead.FindAllStringIndex(code, maxCodeLiterals)) +
-		len(pythonOpenSingleRead.FindAllStringIndex(code, maxCodeLiterals)) +
-		len(pythonOpenDoubleRead.FindAllStringIndex(code, maxCodeLiterals))
-	if readCount == 1 && (len(readArgs) > 0 || len(readLiterals) > 0) && pythonPrintOpenRead.MatchString(code) {
-		// The code prints what it reads on the call's stdout, as cat does:
-		// the stage shows its reads unless it is piped on or redirected
-		// (commandStage), so python3 -c 'print(open(sys.argv[1]).read())'
-		// KEY is the read cat KEY is (rel-1-0-10:GAP-0893).
-		w.printsOut = true
+	// The code is read as written and, when the language spells a literal
+	// another way (q(...), r'...'), also with each such literal in its plain
+	// spelling (CanonicalCodeLiterals): the union of both readings, so the
+	// plain spelling's proof is added and nothing the written reading
+	// proves can be lost (rel-1-0-10 GAP-2334, GAP-2335).
+	texts := []string{code}
+	if canon := CanonicalCodeLiterals(origin.Program, code); canon != code {
+		texts = append(texts, canon)
 	}
-	writeArgs, writeLiterals := pythonOpenWriteTargets(origin.Program, code, ic.args)
-	deleteArgs, deleteLiterals := inlineDeleteTargets(origin.Program, code, ic.args)
+	seen := map[string]bool{}
+	readArgs, readLiterals := map[int]bool{}, map[string]bool{}
+	writeArgs, writeLiterals := map[int]Kind{}, map[string]Kind{}
+	deleteArgs, deleteLiterals := map[int]bool{}, map[string]bool{}
+	var literals []string
+	for _, text := range texts {
+		ra, rl := pythonOpenReadSources(origin.Program, text, ic.args)
+		// The stage-level stdout proof applies to every read in this command.
+		// Keep it only when there is exactly one recognized read and that read
+		// is the direct argument of print/write, so unrelated reads stay private.
+		readCount := len(pythonOpenArgRead.FindAllStringIndex(text, maxCodeLiterals)) +
+			len(pythonOpenSingleRead.FindAllStringIndex(text, maxCodeLiterals)) +
+			len(pythonOpenDoubleRead.FindAllStringIndex(text, maxCodeLiterals))
+		if readCount == 1 && (len(ra) > 0 || len(rl) > 0) && pythonPrintOpenRead.MatchString(text) {
+			// The code prints what it reads on the call's stdout, as cat does:
+			// the stage shows its reads unless it is piped on or redirected
+			// (commandStage), so python3 -c 'print(open(sys.argv[1]).read())'
+			// KEY is the read cat KEY is (rel-1-0-10:GAP-0893).
+			w.printsOut = true
+		}
+		wa, wl := pythonOpenWriteTargets(origin.Program, text, ic.args)
+		da, dl := inlineDeleteTargets(origin.Program, text, ic.args)
+		mergeNew(readArgs, ra)
+		mergeNew(readLiterals, rl)
+		mergeNew(writeArgs, wa)
+		mergeNew(writeLiterals, wl)
+		mergeNew(deleteArgs, da)
+		mergeNew(deleteLiterals, dl)
+		literals = append(literals, codeLiterals(text)...)
+	}
 	emitRead := func(spelling string) {
 		if seen[spelling] {
 			return
@@ -963,7 +1028,7 @@ func (w *walker) inlineCode(c *Cmd, args []Word, origin Origin, cond bool) bool 
 		}
 		emitRole(spelling, role)
 	}
-	for _, lit := range codeLiterals(code) {
+	for _, lit := range literals {
 		if kind, ok := writeLiterals[lit]; ok {
 			emitWrite(lit, kind)
 			continue
@@ -1033,6 +1098,15 @@ func (w *walker) inlineCode(c *Cmd, args []Word, origin Origin, cond bool) bool 
 		}
 	}
 	return true
+}
+
+// mergeNew adds to dst the keys of src it does not have yet.
+func mergeNew[K comparable, V any](dst, src map[K]V) {
+	for k, v := range src {
+		if _, ok := dst[k]; !ok {
+			dst[k] = v
+		}
+	}
 }
 
 // pathLike reports a word that looks like a path: a separator, or a leading .

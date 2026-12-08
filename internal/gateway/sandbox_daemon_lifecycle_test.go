@@ -32,7 +32,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 
@@ -47,7 +47,7 @@ func TestSandboxDaemonPollCanAdoptDuringCreate(t *testing.T) {
 	runPastRevalidate(t, f)
 	yes := true
 	if err := f.d.regs.put(daemonRegistration{ID: "reg-running", Sandbox: "running", Confirmed: true,
-		Floor: config.OpenShellAdminConfig{MinProfile: "open", AllowYolo: &yes}, UpdatedAt: time.Now()}); err != nil {
+		Floor: config.SandboxAdminConfig{MinProfile: "open", AllowYolo: &yes}, UpdatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	f.relay.resolve = func(sandboxrelay.ResolveRequest) (sandboxrelay.ResolveResponse, error) {
@@ -56,7 +56,7 @@ func TestSandboxDaemonPollCanAdoptDuringCreate(t *testing.T) {
 	}
 	polled, sawStrict := false, false
 	f.os.prepare = func(sandboxrelay.DaemonSettings) (bool, error) {
-		admin := f.d.config().OpenShell.Admin
+		admin := f.d.config().Sandbox.Admin
 		sawStrict = admin.AllowYolo != nil && !*admin.AllowYolo
 		f.d.adoptMu.Lock()
 		polled = f.d.adoptRunningFloor(map[string]string{"running": "ready"})
@@ -68,7 +68,7 @@ func TestSandboxDaemonPollCanAdoptDuringCreate(t *testing.T) {
 	if !sawStrict || !polled || f.os.prepared.Load() == 0 {
 		t.Fatal("the poll did not run between the floor change and Manager.Create")
 	}
-	admin := f.d.config().OpenShell.Admin
+	admin := f.d.config().Sandbox.Admin
 	if admin.AllowYolo == nil || !*admin.AllowYolo {
 		t.Fatalf("the poll did not restore the running floor: %+v", admin)
 	}
@@ -80,7 +80,7 @@ func TestSandboxDaemonFloorChangesWaitForAdoption(t *testing.T) {
 	t.Run("adoptFloor", func(t *testing.T) {
 		f := newSandboxDaemonFixture(t)
 		if err := f.d.regs.put(daemonRegistration{ID: "reg-a", Sandbox: "box", Confirmed: true,
-			Floor: config.OpenShellAdminConfig{MinProfile: "strict"}, UpdatedAt: time.Now()}); err != nil {
+			Floor: config.SandboxAdminConfig{MinProfile: "strict"}, UpdatedAt: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 		f.d.adoptMu.Lock()
@@ -159,10 +159,10 @@ func TestSandboxDaemonFloorChangesWaitForAdoption(t *testing.T) {
 func TestSandboxDaemonPollRelistsPhasesAtAdoption(t *testing.T) {
 	f := newFreshFixture(t)
 	f.d.floorMu.Lock()
-	f.d.floor = &config.OpenShellAdminConfig{MinProfile: "open"}
+	f.d.floor = &config.SandboxAdminConfig{MinProfile: "open"}
 	f.d.floorMu.Unlock()
 	f.set(sandboxrelay.CurrentPolicy{V: 1, Generation: 8, Digest: "sha256:v2",
-		Floor: &config.OpenShellAdminConfig{MinProfile: "strict"}}, nil)
+		Floor: &config.SandboxAdminConfig{MinProfile: "strict"}}, nil)
 	listed, release := make(chan struct{}), make(chan struct{})
 	defer func() {
 		select {
@@ -193,8 +193,8 @@ func TestSandboxDaemonPollRelistsPhasesAtAdoption(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("poll did not finish adoption")
 	}
-	if lists.Load() < 2 || f.d.config().OpenShell.Admin.MinProfile != "strict" {
-		t.Fatalf("poll adopted the stale phase: lists %d, floor %+v", lists.Load(), f.d.config().OpenShell.Admin)
+	if lists.Load() < 2 || f.d.config().Sandbox.Admin.MinProfile != "strict" {
+		t.Fatalf("poll adopted the stale phase: lists %d, floor %+v", lists.Load(), f.d.config().Sandbox.Admin)
 	}
 }
 
@@ -422,15 +422,15 @@ func TestSandboxDaemonRevalidatesPersistedRegistrations(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, r := range []daemonRegistration{
-			{ID: "reg-edited", Sandbox: "dc-a", Floor: config.OpenShellAdminConfig{MinProfile: "open", AllowYolo: &loose}, UpdatedAt: time.Now()},
-			{ID: "reg-ok", Sandbox: "dc-b", Floor: config.OpenShellAdminConfig{MinProfile: "balanced"}, UpdatedAt: time.Now().Add(-time.Hour)},
+			{ID: "reg-edited", Sandbox: "dc-a", Floor: config.SandboxAdminConfig{MinProfile: "open", AllowYolo: &loose}, UpdatedAt: time.Now()},
+			{ID: "reg-ok", Sandbox: "dc-b", Floor: config.SandboxAdminConfig{MinProfile: "balanced"}, UpdatedAt: time.Now().Add(-time.Hour)},
 		} {
 			if err := regs.put(r); err != nil {
 				t.Fatal(err)
 			}
 		}
 	})
-	if admin := f.d.config().OpenShell.Admin; admin.MinProfile != "strict" {
+	if admin := f.d.config().Sandbox.Admin; admin.MinProfile != "strict" {
 		t.Fatalf("a persisted floor was adopted before the gateway confirmed it: %+v", admin)
 	}
 	unreachable := true
@@ -442,17 +442,17 @@ func TestSandboxDaemonRevalidatesPersistedRegistrations(t *testing.T) {
 			return sandboxrelay.CurrentPolicy{}, &sandboxrelay.Error{Status: http.StatusNotFound, Reason: sandboxrelay.ReasonRegistrationUnknown}
 		}
 		return sandboxrelay.CurrentPolicy{V: 1, Generation: 4,
-			Floor: &config.OpenShellAdminConfig{MinProfile: "balanced"}}, nil
+			Floor: &config.SandboxAdminConfig{MinProfile: "balanced"}}, nil
 	}
-	if revoked := f.d.revalidate(context.Background()); len(revoked) != 0 || f.d.config().OpenShell.Admin.MinProfile != "strict" {
-		t.Fatalf("an unreachable gateway confirmed something: %v %+v", revoked, f.d.config().OpenShell.Admin)
+	if revoked := f.d.revalidate(context.Background()); len(revoked) != 0 || f.d.config().Sandbox.Admin.MinProfile != "strict" {
+		t.Fatalf("an unreachable gateway confirmed something: %v %+v", revoked, f.d.config().Sandbox.Admin)
 	}
 	unreachable = false
 	revoked := f.d.revalidate(context.Background())
 	if len(revoked) != 1 || revoked[0].Sandbox != "dc-a" {
 		t.Fatalf("revoked = %+v", revoked)
 	}
-	if admin := f.d.config().OpenShell.Admin; admin.MinProfile != "balanced" || (admin.AllowYolo != nil && *admin.AllowYolo) {
+	if admin := f.d.config().Sandbox.Admin; admin.MinProfile != "balanced" || (admin.AllowYolo != nil && *admin.AllowYolo) {
 		t.Fatalf("floor after revalidation = %+v", admin)
 	}
 	if r, _ := f.d.regs.get("dc-a"); !r.Revoked {

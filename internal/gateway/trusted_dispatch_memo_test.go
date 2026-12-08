@@ -28,10 +28,10 @@ func TestTrustedDispatchMemoKeyCoversEveryField(t *testing.T) {
 		"conflictSource": "value", "parentPatch": "value",
 		"ResolvedWriteTargets": "value", "ActiveAgentFileIdentities": "value", "ShellStartup": "value",
 		"guestClaimHomePlaces": "value", "guestHomePlaces": "value",
-		"budget": "identity", "capFloor": "identity", "generation": "identity", "targetMemo": "identity",
+		"budget": "identity", "capFloor": "identity", "generation": "identity", "targetMemo": "identity", "accountLookup": "identity",
 		"windowsTwinHosts": "identity", "windowsPowerShellReading": "identity", "Tiers": "identity",
 		"preservedHookConfigTargets": "value",
-		"simpleMemo":                 "cache", "guestMemo": "cache",
+		"simpleMemo":                 "cache", "guestMemo": "cache", "wrapperMemo": "cache",
 		"overBudgetOmission": "out", "unresolvedTarget": "out", "resolvedTarget": "out",
 		"nonWriteMention": "out", "unprovenTarget": "out", "unknownMention": "out",
 		"record": "recorder", "recordTelemetry": "recorder", "recordEffectShadow": "recorder",
@@ -47,6 +47,24 @@ func TestTrustedDispatchMemoKeyCoversEveryField(t *testing.T) {
 				t.Errorf("trustedActionRequest.%s (%s) is not placed in the dispatch memo key", field.Name, field.Type)
 			}
 		}
+	}
+}
+
+func TestTrustedDispatchMemoDoesNotReplayAnotherAccountLookup(t *testing.T) {
+	first := trustedActionRequest{accountLookup: &accountLookupMemo{}}
+	second := trustedActionRequest{accountLookup: &accountLookupMemo{}}
+	firstKey, firstRefs := trustedDispatchMemoKeyOf(first)
+	secondKey, secondRefs := trustedDispatchMemoKeyOf(second)
+	if !reflect.DeepEqual(firstKey, secondKey) {
+		t.Fatal("equal requests should differ only by account lookup identity")
+	}
+	ctx := context.Background()
+	memo := &trustedDispatchMemo{}
+	memo.store("same-call", &trustedDispatchMemoEntry{
+		ctx: ctx, key: firstKey, refs: firstRefs,
+	})
+	if hit := memo.lookup(ctx, "same-call", secondKey, secondRefs, trustedDispatchState{}); hit != nil {
+		t.Fatal("replayed an NSS answer from another request")
 	}
 }
 

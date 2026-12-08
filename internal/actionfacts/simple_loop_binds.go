@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
@@ -58,10 +57,14 @@ func simpleLoopForks(iteration *syntax.WordIter) bool {
 // simpleSpan is a range of source offsets.
 type simpleSpan struct{ from, to int }
 
-// simpleReboundAt reports a statement that starts where the loop variable
+// reboundAt reports a statement that starts where the loop variable name
 // holds another value than the loop gave it (simpleReboundSpans).
-func (bind simpleLoopBind) reboundAt(offset int) bool {
-	return slices.ContainsFunc(bind.rebound, func(span simpleSpan) bool { return offset >= span.from && offset < span.to })
+func (bind simpleLoopBind) reboundAt(name string, offset int) bool {
+	index := slices.Index(bind.names, name)
+	if index < 0 || index >= len(bind.rebound) {
+		return false
+	}
+	return slices.ContainsFunc(bind.rebound[index], func(span simpleSpan) bool { return offset >= span.from && offset < span.to })
 }
 
 // simpleBinder finds where code gives a variable another value for certain.
@@ -289,22 +292,10 @@ func (b simpleBinder) callBinds(call *syntax.CallExpr) bool {
 		target, named := simpleStaticWord(call.Args[2], nil)
 		return static && named && option == "-v" && target == b.name
 	case "read":
-		for index := 1; index < len(call.Args); index++ {
-			value, static := simpleStaticWord(call.Args[index], nil)
-			switch {
-			case !static:
-				return false
-			case strings.HasPrefix(value, "-") && len(value) > 1:
-				// Only -r and -s read a line into the names. With another option
-				// (a prompt, a timeout, a delimiter, a count, a descriptor) the
-				// read may end without setting them.
-				if strings.Trim(value[1:], "rs") != "" {
-					return false
-				}
-			case value == b.name:
-				return true
-			}
-		}
+		// The read model: only a read that sets its names whenever it reads a
+		// record binds them for certain (ReadCall.Certain: -r and -s alone).
+		read, ok := ParseReadCall(call)
+		return ok && read.Certain && read.Binds() && slices.Contains(read.Names, b.name)
 	}
 	return false
 }
@@ -320,29 +311,226 @@ func (b simpleBinder) declBinds(decl *syntax.DeclClause) bool {
 	})
 }
 
-// simpleReadWord is the value that a read of a here-string leaves in its
-// variable.
-type simpleReadWord struct{ name, word string }
+// simpleReadWord is a read, mapfile or printf -v statement the walk
+// follows: the call (ParseReadCall, ParseMapfileCall when mapfile is set,
+// parseSimplePrintfBinding when printf is set) and what a read or mapfile
+// reads (ReadInputOf).
+type simpleReadWord struct {
+	call    ReadCall
+	mapfile *MapfileCall
+	printf  *simplePrintfBinding
+	input   ReadInput
+	// ifs are the IFS values of the shell where a read without an IFS of
+	// its own runs, when an IFS the straight-line reading knows reaches it
+	// (simpleScriptOrder.straightIFS); nil is the default IFS.
+	ifs []string
+}
 
-// simpleHereStringRead returns the variable and value of read [-r] name <<<
-// word, for one plain word, the default IFS and the builtin: the shell holds
-// the word in name from the next statement on. via is the chain of calls that
-// run the function the read is in, outermost first (empty at the top level):
-// the read has the state of that call. The walk then reads a write through the
-// name as the path it names, instead of as an unresolved variable. Any other
-// form is left unread.
-func simpleHereStringRead(call *syntax.CallExpr, redirs []*syntax.Redirect, order func() *simpleScriptOrder, via []*syntax.CallExpr) *simpleReadWord {
-	if len(redirs) != 1 || redirs[0].Op != syntax.WordHdoc || redirs[0].N != nil {
+// simpleStatementRead returns the read of a statement whose input the model
+// reads (a here-string, a here-document, a process substitution of a static
+// echo or printf stage, or the stage before the block or subshell the read
+// starts), for the builtin with its own IFS or the default one: the shell
+// holds the values in the names from the next statement on. via is the
+// chain of calls that run the function the read is in, outermost first
+// (empty at the top level): the read has the state of that call. The walk
+// gives the names the values of that input where the statement runs
+// (simpleReadWord.values), so a write through a name is read as the path it
+// names. A read the model cannot give, or an input it does not have, leaves
+// the names as they were: the uncertain-operand limit (rel-1-0-10:GAP-0350)
+// that an assignment from the same input has.
+func simpleStatementRead(call *syntax.CallExpr, redirs []*syntax.Redirect, stage *syntax.Stmt, order func() *simpleScriptOrder, via []*syntax.CallExpr) *simpleReadWord {
+	if binding, isPrintf := parseSimplePrintfBinding(call); isPrintf {
+		// printf -v NAME takes the value it formats (rel-1-0-10:GAP-2480),
+		// unless a redirect that can fail stops it or a function named
+		// printf runs instead.
+		if !simpleRedirectsHold(redirs) || order().callShadowedAt("printf", call, order().runsVia(call, via)) {
+			return nil
+		}
+		binding.readonly = simpleMayBeReadonly(order().decls, binding.name)
+		return &simpleReadWord{printf: &binding}
+	}
+	read, ok := ParseReadCall(call)
+	var mapfile *MapfileCall
+	fd, builtin := read.FD, "read"
+	switch {
+	case !ok:
+		// mapfile and readarray fill an array from the same inputs
+		// (rel-1-0-10:GAP-2458).
+		parsed, isMapfile := ParseMapfileCall(call)
+		if !isMapfile || parsed.Unknown != "" || slices.Contains(simpleUserNames, parsed.Array) {
+			return nil
+		}
+		mapfile, fd, builtin = &parsed, parsed.FD, parsed.Program
+	case read.Unknown != "" && !read.ArrayOnly || !read.Binds() || simpleReadsUserNames(read):
 		return nil
 	}
-	name, word, ok := HereStringRead(call, redirs[0].Word)
-	if !ok {
+	input := ReadInputOf(redirs, nil, stage, fd)
+	if !input.Known || input.Stage != nil && order().shadows(input.Program, input.Stage) {
 		return nil
 	}
-	if !order().readsHereString(call, via) {
+	// A redirect that can fail (read u <<< x > missing/out) stops the read
+	// before it sets anything.
+	for _, redir := range redirs {
+		if !simpleProcessInput(redir) && !simpleRedirectsHold([]*syntax.Redirect{redir}) {
+			return nil
+		}
+	}
+	runs := order().runsVia(call, via)
+	if mapfile != nil {
+		// mapfile does not split: IFS does not reach it.
+		if order().callShadowedAt(builtin, call, runs) {
+			return nil
+		}
+		return &simpleReadWord{mapfile: mapfile, input: input}
+	}
+	if order().callShadowedAt("read", call, runs) {
 		return nil
 	}
-	return &simpleReadWord{name: name, word: word}
+	word := &simpleReadWord{call: read, input: input}
+	if !read.OwnIFS && order().ifsReachesAt(call, runs) {
+		// A shell IFS reaches the read: the walk follows it only when it
+		// knows each value it may have (fullIFS, rel-1-0-10:GAP-2460).
+		values, exact := order().fullIFS(call)
+		if !exact || len(values) == 0 {
+			return nil
+		}
+		word.ifs = values
+	}
+	return word
+}
+
+// values returns the value each name of the read takes from the first
+// record of its input in a shell flavor, with vars the variables where it
+// runs; ok is false when the walk cannot expand the input.
+func (read *simpleReadWord) values(vars map[string]string, flavor ShellFlavors, ifs string) ([]string, bool) {
+	text, known := read.input.TextIn(flavor, simpleReadInputValue(vars), simpleShellIFS(vars))
+	if !known {
+		return nil, false
+	}
+	if read.call.ArrayOnly {
+		fields, ok := read.call.ArrayFields(text, ifs)
+		return fields, ok
+	}
+	readings, _ := read.call.ReadingsIn(flavor, text, ifs, 1)
+	if len(readings) == 0 {
+		return nil, false
+	}
+	return readings[0], true
+}
+
+// apply returns the states after the statement in the shell flavors, the
+// first the bash one: one per distinct set of values the flavors read, and
+// state as it was when the call may set nothing (a read that is not
+// certain, a flavor the model cannot read, zsh for read -a, mapfile in
+// every flavor: a shell without the builtin). A value the walk cannot use as a word (IFS
+// whitespace or a glob character) leaves its name without a value. An
+// input the walk cannot expand in any flavor leaves the names as they were,
+// the uncertain-operand limit (rel-1-0-10:GAP-0350).
+func (read *simpleReadWord) apply(state simpleShellState, flavors ShellFlavors, interpreter string) []simpleShellState {
+	if read.printf != nil {
+		return read.printf.apply(state, flavors, interpreter)
+	}
+	var out []simpleShellState
+	var seen [][]string
+	keep := false
+	ifs := read.ifs
+	switch {
+	case read.call.OwnIFS:
+		ifs = []string{read.call.IFS}
+	case ifs == nil:
+		ifs = []string{ReadUnsetIFS}
+	}
+	for _, flavor := range flavors.Each() {
+		if flavor == FlavorZsh && (read.mapfile != nil || read.call.Array) {
+			keep = true
+			continue
+		}
+		for _, value := range ifs {
+			var values []string
+			ok := false
+			if read.mapfile != nil {
+				text, known := read.input.TextIn(flavor, simpleReadInputValue(state.vars), simpleShellIFS(state.vars))
+				if known {
+					values, ok = read.mapfile.Elements(text)
+				}
+			} else {
+				values, ok = read.values(state.vars, flavor, value)
+			}
+			if !ok {
+				keep = true
+				continue
+			}
+			if !slices.ContainsFunc(seen, func(prior []string) bool { return slices.Equal(prior, values) }) {
+				seen = append(seen, values)
+				out = append(out, read.set(state, values))
+			}
+		}
+	}
+	if len(out) == 0 {
+		return []simpleShellState{state}
+	}
+	if keep || read.ifs != nil || read.mapfile != nil || !read.call.Certain {
+		// The call may end before it sets its names (a prompt, a timeout, a
+		// count, a zsh meaning, a builtin zsh does not have), or a shell IFS
+		// reaches it: the state without them stays a reading too. mapfile and
+		// readarray are bash 4 builtins: sh, dash, ksh and bash 3.2 (macOS
+		// /bin/sh and /bin/bash) have none, and the hook cannot know the
+		// version a body runs, so the state before the call stays a reading
+		// in every flavor.
+		out = append(out, state)
+	}
+	return out
+}
+
+// set returns state with the values the call gives its names or array.
+func (read *simpleReadWord) set(state simpleShellState, values []string) simpleShellState {
+	next := state.clone()
+	switch {
+	case read.mapfile != nil:
+		simpleSetArray(next.vars, read.mapfile.Array, values, read.mapfile.Origin, read.mapfile.KeepsBefore())
+	case read.call.ArrayOnly:
+		simpleSetArray(next.vars, read.call.Names[0], values, 0, false)
+	default:
+		for index, name := range read.call.Names {
+			if value := values[index]; strings.ContainsAny(value, " \t\n*?[") {
+				delete(next.vars, name)
+			} else {
+				next.vars[name] = value
+			}
+		}
+	}
+	return next
+}
+
+// simpleShellIFS is the IFS vars hold, ReadUnsetIFS when they hold none.
+func simpleShellIFS(vars map[string]string) string {
+	if ifs, set := vars["IFS"]; set {
+		return ifs
+	}
+	return ReadUnsetIFS
+}
+
+// simpleReadInputValue expands a word of a read input with vars.
+func simpleReadInputValue(vars map[string]string) func(*syntax.Word, bool) (string, bool) {
+	return func(word *syntax.Word, lines bool) (string, bool) {
+		return simpleStaticWordWithNewline(word, vars, lines, false)
+	}
+}
+
+// simpleProcessInput reports a redirect of input from a process
+// substitution (< <(...)), which opens a pipe and cannot fail.
+func simpleProcessInput(redir *syntax.Redirect) bool {
+	if redir.Op != syntax.RdrIn || redir.Word == nil || len(redir.Word.Parts) != 1 {
+		return false
+	}
+	sub, ok := redir.Word.Parts[0].(*syntax.ProcSubst)
+	return ok && sub.Op == syntax.CmdIn
+}
+
+// simpleReadsUserNames reports a read that sets USER or LOGNAME, which have
+// their own rule (CallBindsUserNames).
+func simpleReadsUserNames(read ReadCall) bool {
+	return slices.ContainsFunc(read.Names, func(name string) bool { return slices.Contains(simpleUserNames, name) })
 }
 
 // readsHereString reports a call of read that runs the builtin with the
@@ -351,7 +539,7 @@ func simpleHereStringRead(call *syntax.CallExpr, redirs []*syntax.Redirect, orde
 // call; with the chain of calls that run it, in the run that chain makes.
 func (order *simpleScriptOrder) readsHereString(call *syntax.CallExpr, via []*syntax.CallExpr) bool {
 	runs := order.runsVia(call, via)
-	return !order.ifsReachesAt(call, runs) && !order.shadowsAt("read", call, runs)
+	return !order.ifsReachesAt(call, runs) && !order.callShadowedAt("read", call, runs)
 }
 
 // ReadBindsHereString returns a test for a call of read whose here-string
@@ -370,40 +558,37 @@ func ReadBindsHereString(file *syntax.File, straight bool) func(call *syntax.Cal
 		}
 		all = true
 		for _, run := range runs {
-			reads := !order.ifsReachesAt(call, []int{run}) && !order.shadowsAt("read", call, []int{run})
+			reads := !order.ifsReachesAt(call, []int{run}) && !order.callShadowedAt("read", call, []int{run})
 			all, some = all && reads, some || reads
 		}
 		return all, some
 	}
 }
 
-// HereStringRead returns the variable and value of a call read [-r|-s] name
-// whose input is the here-string word: one plain word (letters, digits and
-// . / _ : @ % + , = -) that the default IFS leaves as it is. ok is false for
-// any other call or word, and for USER and LOGNAME, which have their own
-// rule. The caller checks the IFS, a function named read and the redirects
-// (ReadBindsHereString).
-func HereStringRead(call *syntax.CallExpr, word *syntax.Word) (name, value string, ok bool) {
-	if call == nil || word == nil || len(call.Assigns) != 0 || len(call.Args) < 2 || len(call.Args) > 3 {
-		return "", "", false
+// HereStringRead returns the variables and values of a call of read whose
+// input is the here-string word: one plain word (letters, digits and
+// . / _ : @ % + , = -) that the default IFS leaves as it is, read by the read
+// model (ParseReadCall) for a read that sets its names for certain. ok is
+// false for any other call or word, and for USER and LOGNAME, which have
+// their own rule. The caller checks the IFS, a function named read and the
+// redirects (ReadBindsHereString).
+func HereStringRead(call *syntax.CallExpr, word *syntax.Word) (names, values []string, ok bool) {
+	if call == nil || word == nil || len(call.Assigns) != 0 {
+		return nil, nil, false
 	}
-	if program, static := simpleStaticWord(call.Args[0], nil); !static || program != "read" {
-		return "", "", false
+	read, isRead := ParseReadCall(call)
+	if !isRead || read.Unknown != "" || !read.Certain || !read.Binds() || read.FD != "0" || simpleReadsUserNames(read) {
+		return nil, nil, false
 	}
-	if len(call.Args) == 3 {
-		if option, static := simpleStaticWord(call.Args[1], nil); !static || option != "-r" && option != "-s" {
-			return "", "", false
-		}
-	}
-	name, static := simpleStaticWord(call.Args[len(call.Args)-1], nil)
-	if !static || !simpleVariableName(name) || slices.Contains(simpleUserNames, name) {
-		return "", "", false
-	}
-	value, static = simpleStaticWord(word, nil)
+	value, static := simpleStaticWord(word, nil)
 	if !static || !simplePlainLiteral(value) {
-		return "", "", false
+		return nil, nil, false
 	}
-	return name, value, true
+	readings, _ := read.Readings(value+"\n", ReadUnsetIFS, 1)
+	if len(readings) != 1 {
+		return nil, nil, false
+	}
+	return read.Names, readings[0], true
 }
 
 // simpleRedirectsHold reports redirections that cannot fail: a here-document
@@ -447,12 +632,23 @@ type simpleScriptOrder struct {
 	straight bool
 	top      map[*syntax.FuncDecl]bool
 	steps    []simpleIFSStep
+	// file is the script, kept in a script read in full for the IFS a
+	// statement before a read can set (fullIFS).
+	file *syntax.File
 	// calls holds the calls with a command word, for the statement of the
 	// script that runs a function (runsAt).
-	calls []*syntax.CallExpr
+	calls       []*syntax.CallExpr
+	childShells []syntax.Node
+	indirect    map[string]bool
+	indirectRun bool
+	// Computed on first guard check so calls without guards pay no graph cost.
+	recursiveCallees map[*syntax.FuncDecl]bool
+	recursiveReady   bool
 	// dead holds the code the shell never runs for certain (simpleDeadSpans):
 	// a call there is no run of its function.
 	dead []simpleSpan
+	// decls are the declarations of the script (simpleMayBeReadonly).
+	decls []*syntax.DeclClause
 }
 
 // simpleIFSStep is the IFS a straight-line reading holds after a top-level
@@ -466,7 +662,7 @@ type simpleIFSStep struct {
 }
 
 func newSimpleScriptOrder(file *syntax.File, straight bool) *simpleScriptOrder {
-	order := &simpleScriptOrder{straight: straight}
+	order := &simpleScriptOrder{straight: straight, file: file}
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch node := node.(type) {
 		case *syntax.FuncDecl:
@@ -479,6 +675,9 @@ func newSimpleScriptOrder(file *syntax.File, straight bool) *simpleScriptOrder {
 			}
 		default:
 			order.ifs = order.ifs || simpleNodeSpellsIFS(node)
+			if decl, isDecl := node.(*syntax.DeclClause); isDecl {
+				order.decls = append(order.decls, decl)
+			}
 		}
 		return true
 	})
@@ -490,10 +689,35 @@ func newSimpleScriptOrder(file *syntax.File, straight bool) *simpleScriptOrder {
 			order.byName[decl.Name.Value] = append(order.byName[decl.Name.Value], decl)
 		}
 	}
+	runs := simpleIndirectFunctionRuns(file)
+	order.indirect, order.indirectRun = runs.functions, runs.uncertain
 	if straight {
-		order.dead = order.deadSpans(file)
+		order.childShells = simpleChildShellScopes(file)
+		// A dead branch may contain the eval that made a later guard look
+		// dynamic. Each pass can prove another such branch dead. The number
+		// of statements bounds the chain; if it does not converge, retain
+		// every call as potentially reachable.
+		statements := 0
+		syntax.Walk(file, func(node syntax.Node) bool {
+			if _, ok := node.(*syntax.Stmt); ok {
+				statements++
+			}
+			return true
+		})
+		converged := false
+		for pass := 0; pass <= statements; pass++ {
+			next := order.deadSpans(file)
+			if slices.Equal(order.dead, next) {
+				converged = true
+				break
+			}
+			order.dead = next
+		}
+		if !converged {
+			order.dead = nil
+		}
 		order.top = make(map[*syntax.FuncDecl]bool)
-		value, exact := "", true
+		value, exact := ReadUnsetIFS, true
 		for _, stmt := range file.Stmts {
 			switch cmd := stmt.Cmd.(type) {
 			case *syntax.FuncDecl:
@@ -686,17 +910,211 @@ func simpleIFSAfter(stmt *syntax.Stmt, value string, exact bool) (string, bool) 
 	return value, false
 }
 
+// simpleScriptIFSValues returns the default IFS and every IFS a statement
+// of file can set before the read at node can run, and whether each is
+// known: a statement that ends before it, one in a loop around it (it runs
+// again before the next pass), and one in the body of a function the script
+// calls. A statement after the read in straight code runs too late
+// (rel-1-0-10:GAP-2460 review F3). A loop over the name, an arithmetic use
+// of it and a statement that does more than set it (simpleIFSAfter) before
+// the read know none.
+func simpleScriptIFSValues(file *syntax.File, node syntax.Node) (values []string, exact bool) {
+	values, exact = []string{ReadUnsetIFS}, true
+	statementBefore, calledBefore := simpleIFSRunsBefore(file, node)
+	runsBefore := func(stmt syntax.Node, function *syntax.FuncDecl) bool {
+		if function != nil {
+			return function.Name != nil && calledBefore(function.Name.Value)
+		}
+		return statementBefore(stmt)
+	}
+	var function *syntax.FuncDecl
+	syntax.Walk(file, func(walked syntax.Node) bool {
+		if !exact {
+			return false
+		}
+		if decl, isDecl := walked.(*syntax.FuncDecl); isDecl {
+			outer := function
+			function = decl
+			syntax.Walk(decl.Body, func(inner syntax.Node) bool {
+				return simpleScriptIFSStep(inner, function, runsBefore, &values, &exact)
+			})
+			function = outer
+			return false
+		}
+		return simpleScriptIFSStep(walked, function, runsBefore, &values, &exact)
+	})
+	return values, exact
+}
+
+// simpleIFSRunsBefore returns, for the read at node of file, whether a
+// statement can run before it: one that ends before it, or one in a loop
+// around it that the loop can run again after (no break follows it in the
+// loop body); and whether a function can: one with a call that can run
+// before it, or a call in the body of a function that can. A read in a
+// function body may run again after any call, so there every called
+// function can (rel-1-0-10:GAP-2532).
+func simpleIFSRunsBefore(file *syntax.File, node syntax.Node) (statement func(syntax.Node) bool, function func(string) bool) {
+	type namedCall struct {
+		name string
+		call *syntax.CallExpr
+		in   *syntax.FuncDecl
+	}
+	var loops []syntax.Node
+	var calls []namedCall
+	// breakDeclared: a function named break runs instead of the builtin
+	// (bash outside POSIX mode), so a later break may not end the loop.
+	inFunction, breakDeclared := false, false
+	var walk func(root syntax.Node, in *syntax.FuncDecl)
+	walk = func(root syntax.Node, in *syntax.FuncDecl) {
+		syntax.Walk(root, func(walked syntax.Node) bool {
+			switch typed := walked.(type) {
+			case *syntax.FuncDecl:
+				inFunction = inFunction || simpleWithin(typed, node)
+				breakDeclared = breakDeclared || typed.Name != nil && typed.Name.Value == "break"
+				if typed.Body != nil {
+					walk(typed.Body, typed)
+				}
+				return false
+			case *syntax.ForClause, *syntax.WhileClause:
+				if simpleWithin(walked, node) {
+					loops = append(loops, walked)
+				}
+			case *syntax.CallExpr:
+				if len(typed.Args) != 0 {
+					if name, static := simpleStaticWord(typed.Args[0], nil); static {
+						calls = append(calls, namedCall{name: name, call: typed, in: in})
+					}
+				}
+			}
+			return true
+		})
+	}
+	walk(file, nil)
+	statement = func(stmt syntax.Node) bool {
+		if stmt.End().Offset() <= node.Pos().Offset() {
+			return true
+		}
+		for _, loop := range loops {
+			if simpleWithin(loop, stmt) && (breakDeclared || !simpleLoopEndsAfter(loop, stmt)) {
+				return true
+			}
+		}
+		return false
+	}
+	// state: 1 being read (a recursive call does not make it run sooner),
+	// 2 can run before the read, 3 cannot.
+	state := map[string]int{}
+	function = func(name string) bool {
+		switch state[name] {
+		case 1, 3:
+			return false
+		case 2:
+			return true
+		}
+		state[name] = 1
+		before := false
+		for _, call := range calls {
+			if call.name != name {
+				continue
+			}
+			if inFunction || call.in == nil && statement(call.call) ||
+				call.in != nil && call.in.Name != nil && function(call.in.Name.Value) {
+				before = true
+				break
+			}
+		}
+		state[name] = 3
+		if before {
+			state[name] = 2
+		}
+		return before
+	}
+	return statement, function
+}
+
+// simpleLoopEndsAfter reports a statement of the body of loop that a break
+// of that body follows: the loop does not run again after it.
+func simpleLoopEndsAfter(loop, stmt syntax.Node) bool {
+	var body []*syntax.Stmt
+	switch typed := loop.(type) {
+	case *syntax.ForClause:
+		body = typed.Do
+	case *syntax.WhileClause:
+		body = typed.Do
+	}
+	for index, inner := range body {
+		if syntax.Node(inner) != stmt && syntax.Node(inner.Cmd) != stmt {
+			continue
+		}
+		for _, later := range body[index+1:] {
+			if call, isCall := later.Cmd.(*syntax.CallExpr); isCall && len(call.Args) != 0 && len(call.Assigns) == 0 {
+				if program, static := simpleStaticWord(call.Args[0], nil); static && program == "break" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// simpleScriptIFSStep adds the IFS a node of simpleScriptIFSValues sets.
+func simpleScriptIFSStep(node syntax.Node, function *syntax.FuncDecl, runsBefore func(syntax.Node, *syntax.FuncDecl) bool, values *[]string, exact *bool) bool {
+	if !*exact {
+		return false
+	}
+	switch typed := node.(type) {
+	case *syntax.Stmt:
+		switch typed.Cmd.(type) {
+		case *syntax.CallExpr, *syntax.DeclClause:
+			if simpleSpellsIFSIn(typed) && simpleMayChangeIFS(typed) && runsBefore(typed, function) {
+				value, known := simpleIFSAfter(typed, ReadUnsetIFS, true)
+				if *exact = known; known && !slices.Contains(*values, value) {
+					*values = append(*values, value)
+				}
+			}
+		}
+	case *syntax.WordIter:
+		if typed.Name != nil && typed.Name.Value == "IFS" && runsBefore(typed, function) {
+			*exact = false
+		}
+	case *syntax.ArithmCmd, *syntax.ArithmExp, *syntax.LetClause:
+		if simpleSpellsIFSIn(typed) && runsBefore(typed, function) {
+			*exact = false
+		}
+	}
+	return *exact
+}
+
+// fullIFS returns the IFS values a read the shell IFS reaches may split
+// with: the straight-line ones (straightIFS) or, in a script read in full,
+// the default and every one a statement that can run before the read sets
+// (simpleScriptIFSValues), so that the strict tiers, which read the script
+// in full, keep each reading the straight-line one has (rel-1-0-10:GAP-2460).
+func (order *simpleScriptOrder) fullIFS(node syntax.Node) (values []string, exact bool) {
+	if order.indirectRun {
+		return nil, false
+	}
+	if order.straight {
+		return order.straightIFS(node)
+	}
+	if order.file == nil {
+		return nil, false
+	}
+	values, exact = simpleScriptIFSValues(order.file, node)
+	return values, exact && len(values) != 0
+}
+
 // straightIFS returns the IFS that the top-level statements ending before the
 // node runs leave, one for each run of the node (runsAt), and whether every
 // one is known. A script read in full (not the straight-line reading) knows
 // none.
 func (order *simpleScriptOrder) straightIFS(node syntax.Node) (values []string, exact bool) {
-	if !order.straight {
+	if !order.straight || order.indirectRun {
 		return nil, false
 	}
 	exact = true
 	for _, before := range order.runsAt(node) {
-		value, known := "", true
+		value, known := ReadUnsetIFS, true
 		for _, step := range order.steps {
 			if step.end > before {
 				break
@@ -716,6 +1134,9 @@ func (order *simpleScriptOrder) straightIFS(node syntax.Node) (values []string, 
 // its runs does. Otherwise it spells it anywhere in the script. runs are the
 // runs to judge (runsVia); nil is every run of the call.
 func (order *simpleScriptOrder) ifsReachesAt(call syntax.Node, runs []int) bool {
+	if order.indirectRun {
+		return true
+	}
 	if !order.straight {
 		return order.ifs
 	}
@@ -814,6 +1235,16 @@ func (order *simpleScriptOrder) runs(node syntax.Node, running []*syntax.FuncDec
 			}
 		}
 	}
+	if order.indirect[decl.Name.Value] {
+		// An indirect run may happen just after declaration or after every
+		// later statement. Keep literal calls as well: either point can
+		// change the state observed by this function.
+		for _, offset := range []int{int(decl.End().Offset()), int(order.file.End().Offset()) + 1} {
+			if !slices.Contains(at, offset) {
+				at = append(at, offset)
+			}
+		}
+	}
 	return at
 }
 
@@ -823,12 +1254,311 @@ func (order *simpleScriptOrder) neverRuns(node syntax.Node) bool {
 	return slices.ContainsFunc(order.dead, func(dead simpleSpan) bool { return offset >= dead.from && offset < dead.to })
 }
 
+// simpleChildShellScopes marks scopes whose definitions cannot change the
+// parent shell's builtin and alias table.
+func simpleChildShellScopes(file *syntax.File) []syntax.Node {
+	var scopes []syntax.Node
+	syntax.Walk(file, func(node syntax.Node) bool {
+		switch typed := node.(type) {
+		case *syntax.CmdSubst:
+			if !typed.TempFile && !typed.ReplyVar {
+				scopes = append(scopes, node)
+			}
+		case *syntax.ProcSubst, *syntax.Subshell:
+			scopes = append(scopes, node)
+		case *syntax.Stmt:
+			if typed.Background || typed.Coprocess {
+				scopes = append(scopes, node)
+			}
+		case *syntax.BinaryCmd:
+			if typed.Op == syntax.Pipe || typed.Op == syntax.PipeAll {
+				scopes = append(scopes, typed.X)
+			}
+		}
+		return true
+	})
+	return scopes
+}
+
+func simpleChildShellScope(scopes []syntax.Node, offset int) syntax.Node {
+	var inner syntax.Node
+	for _, scope := range scopes {
+		if offset >= int(scope.Pos().Offset()) && offset < int(scope.End().Offset()) &&
+			(inner == nil || scope.End().Offset()-scope.Pos().Offset() < inner.End().Offset()-inner.Pos().Offset()) {
+			inner = scope
+		}
+	}
+	return inner
+}
+
+// simpleGuardCallRebindsName admits only commands that can redefine the
+// literal builtin used by a guard. An alias or enable of another name does
+// not affect this guard. Eval and sourced script text remain unknown.
+func simpleGuardStaticProgramWord(word *syntax.Word, vars map[string]string) (string, bool) {
+	if word == nil {
+		return "", false
+	}
+	if len(word.Parts) == 1 {
+		if _, literal := word.Parts[0].(*syntax.Lit); literal {
+			return simpleStaticWord(word, vars)
+		}
+	}
+	// The general resolver accepts a default expansion when its name is
+	// absent from the known map. Here absence means unknown, not unset: an
+	// earlier conditional may have assigned the name.
+	known := true
+	syntax.Walk(word, func(node syntax.Node) bool {
+		if part, ok := node.(*syntax.ParamExp); ok {
+			if part.Param == nil {
+				known = false
+			} else if _, held := vars[part.Param.Value]; !held {
+				known = false
+			}
+		}
+		return true
+	})
+	if !known {
+		return "", false
+	}
+	return simpleStaticWord(word, vars)
+}
+
+func simpleGuardCallRebindsName(call *syntax.CallExpr, name string) bool {
+	return simpleGuardWordsRebindName(call.Args, name)
+}
+
+func simpleGuardWordsRebindName(args []*syntax.Word, name string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	program, params, static := simpleShellProgramArgs(args, nil)
+	if !static {
+		return true
+	}
+	switch program {
+	case "eval", "source", ".":
+		return true
+	case "emulate":
+		for i, arg := range params {
+			option, known := simpleStaticWord(arg, nil)
+			if !known {
+				return true
+			}
+			if option == "-c" {
+				if i+1 >= len(params) {
+					return true
+				}
+				body, static := simpleStaticWord(params[i+1], nil)
+				return !static || simpleGuardScriptRebindsName(body, name)
+			}
+		}
+		return true
+	case "trap":
+		action := 0
+		if len(params) > action {
+			option, known := simpleStaticWord(params[action], nil)
+			if !known {
+				return true
+			}
+			switch option {
+			case "--":
+				action++
+			case "-l", "-p":
+				return false
+			}
+		}
+		if len(params) > action {
+			body, known := simpleStaticWord(params[action], nil)
+			return !known || simpleGuardScriptRebindsName(body, name)
+		}
+	case "mapfile", "readarray":
+		for i, arg := range params {
+			option, known := simpleStaticWord(arg, nil)
+			if !known {
+				return true
+			}
+			if option == "-C" {
+				if i+1 >= len(params) {
+					return true
+				}
+				callback, static := simpleStaticWord(params[i+1], nil)
+				return !static || simpleGuardScriptRebindsName(callback, name)
+			}
+			if strings.HasPrefix(option, "-") && strings.Contains(option, "C") {
+				return true
+			}
+		}
+	case "alias", "enable":
+		for _, arg := range params {
+			word, known := simpleStaticWord(arg, nil)
+			if !known {
+				return true
+			}
+			if strings.HasPrefix(word, "-") {
+				continue
+			}
+			key, _, definition := strings.Cut(word, "=")
+			if key == name && (program == "enable" || definition) {
+				return true
+			}
+		}
+	default:
+		// A text runner whose body this scanner does not read may define
+		// the guarded name. Keep the known static trap/alias text proof.
+		return simpleIndirectRunCommand(program)
+	}
+	return false
+}
+
+func simpleGuardScriptRebindsName(text, name string) bool {
+	file, ok := shellparse.Parse(text)
+	if !ok {
+		return true
+	}
+	rebinds := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if rebinds {
+			return false
+		}
+		switch typed := node.(type) {
+		case *syntax.FuncDecl:
+			rebinds = typed.Name != nil && typed.Name.Value == name
+		case *syntax.Assign:
+			rebinds = simpleGuardTableAssignRebinds(typed, name)
+		case *syntax.CallExpr:
+			rebinds = simpleGuardCallRebindsName(typed, name)
+		}
+		return true
+	})
+	return rebinds
+}
+
+func simpleGuardTableAssignRebinds(assign *syntax.Assign, name string) bool {
+	if assign == nil || assign.Name == nil || assign.Index == nil ||
+		assign.Name.Value != "aliases" && assign.Name.Value != "functions" {
+		return false
+	}
+	index := unmodeledIndexLit(assign.Index)
+	return index == "" || index == name
+}
+
+// guardReboundBefore checks the reachable statements that can change this
+// guard in the shell where it runs, including called function bodies.
+func (order *simpleScriptOrder) guardReboundBefore(file *syntax.File, name string, guard syntax.Node) bool {
+	scopes := order.childShells
+	guardRuns := order.runs(guard, nil)
+	if enclosing := order.enclosing(guard); enclosing != nil && order.reachableFromCycle(enclosing) {
+		// A cycle can revisit the guard in one of its callees after a later
+		// binding. Literal call offsets order only entry one.
+		return true
+	}
+	affects := func(effect syntax.Node, at int) bool {
+		for _, guardAt := range guardRuns {
+			scope := simpleChildShellScope(scopes, at)
+			guardScope := simpleChildShellScope(scopes, guardAt)
+			if scope != nil && scope != guardScope && (guardScope == nil || !simpleWithin(scope, guard)) {
+				continue
+			}
+			for _, loop := range order.loops {
+				if at >= int(loop.Pos().Offset()) && at < int(loop.End().Offset()) &&
+					guardAt >= int(loop.Pos().Offset()) && guardAt < int(loop.End().Offset()) {
+					return true
+				}
+			}
+			if at < guardAt || at == guardAt && effect.Pos().Offset() < guard.Pos().Offset() {
+				return true
+			}
+		}
+		return false
+	}
+	for _, decl := range order.byName[name] {
+		if order.neverRuns(decl) {
+			continue
+		}
+		// A definition later in a repeated loop body can be in force at
+		// the guard on the next iteration. Lexical offsets do not order
+		// those two executions.
+		for _, loop := range order.loops {
+			if simpleWithin(loop, decl) && simpleWithin(loop, guard) {
+				return true
+			}
+		}
+		var runs []int
+		var outer *syntax.FuncDecl
+		for _, candidate := range order.funcs {
+			if candidate != decl && simpleWithin(candidate, decl) &&
+				(outer == nil || simpleWithin(outer, candidate)) {
+				outer = candidate
+			}
+		}
+		if outer == nil {
+			runs = []int{int(decl.Pos().Offset())}
+		} else if outer.Name != nil {
+			if order.indirect[outer.Name.Value] {
+				runs = append(runs, int(outer.End().Offset()), int(order.file.End().Offset())+1)
+			}
+			for _, call := range order.calls {
+				if program, known := simpleStaticWord(call.Args[0], nil); known && program == outer.Name.Value && !order.neverRuns(call) {
+					runs = append(runs, order.runs(call, nil)...)
+				}
+			}
+		}
+		lexical := simpleChildShellScope(scopes, int(decl.Pos().Offset()))
+		for _, at := range runs {
+			if lexical != nil && (at < int(lexical.Pos().Offset()) || at >= int(lexical.End().Offset())) {
+				continue
+			}
+			if affects(decl, at) {
+				return true
+			}
+		}
+	}
+	for _, call := range order.calls {
+		if !simpleGuardCallRebindsName(call, name) || order.neverRuns(call) {
+			continue
+		}
+		lexical := simpleChildShellScope(scopes, int(call.Pos().Offset()))
+		for _, at := range order.runs(call, nil) {
+			if lexical != nil && (at < int(lexical.Pos().Offset()) || at >= int(lexical.End().Offset())) {
+				continue
+			}
+			if affects(call, at) {
+				return true
+			}
+		}
+	}
+	// In zsh, these special arrays replace aliases and function bodies.
+	// Treat an uncertain index as a possible spelling of the guard name.
+	tableRebind := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if tableRebind {
+			return false
+		}
+		assign, ok := node.(*syntax.Assign)
+		if !ok || !simpleGuardTableAssignRebinds(assign, name) || order.neverRuns(assign) {
+			return true
+		}
+		lexical := simpleChildShellScope(scopes, int(assign.Pos().Offset()))
+		for _, at := range order.runs(assign, nil) {
+			if lexical != nil && (at < int(lexical.Pos().Offset()) || at >= int(lexical.End().Offset())) {
+				continue
+			}
+			if affects(assign, at) {
+				tableRebind = true
+				break
+			}
+		}
+		return true
+	})
+	return tableRebind
+}
+
 // deadSpans returns where file holds code the shell never runs, for what the
 // straight-line reading proves with the true and false builtins: the branch
 // an if does not take, the right side of && after a command that fails and of
 // || after one that succeeds, and the body of a loop whose condition never
-// holds. A function of the name of such a builtin, wherever it is declared,
-// ends the proof.
+// holds. A reachable earlier definition or command that can rebind the
+// exact builtin name ends that proof in the shell where it runs.
 func (order *simpleScriptOrder) deadSpans(file *syntax.File) []simpleSpan {
 	var spans []simpleSpan
 	var status func(stmt *syntax.Stmt) int
@@ -847,7 +1577,7 @@ func (order *simpleScriptOrder) deadSpans(file *syntax.File) []simpleSpan {
 			return result
 		}
 		program, result := simpleLiteralStatus(stmt)
-		if result >= 0 && len(order.byName[program]) != 0 {
+		if result >= 0 && order.guardReboundBefore(file, program, stmt) {
 			return -1
 		}
 		return result
@@ -910,6 +1640,9 @@ func (order *simpleScriptOrder) shadows(name string, call syntax.Node) bool {
 
 // shadowsAt is shadows for the runs given (runsVia); nil is every run.
 func (order *simpleScriptOrder) shadowsAt(name string, call syntax.Node, runs []int) bool {
+	if order.indirectRun {
+		return true
+	}
 	for _, decl := range order.byName[name] {
 		if order.straight {
 			if order.top[decl] {
@@ -928,6 +1661,39 @@ func (order *simpleScriptOrder) shadowsAt(name string, call syntax.Node, runs []
 		}
 	}
 	return false
+}
+
+// callShadowedAt is shadowsAt for a call of the builtin name that may start
+// with builtin or command: those skip a function named name and run the
+// builtin, so only a function named after the first word (builtin or
+// command itself) replaces the call (rel-1-0-10:GAP-2472).
+func (order *simpleScriptOrder) callShadowedAt(name string, call *syntax.CallExpr, runs []int) bool {
+	if len(call.Args) != 0 {
+		if wrapper, static := simpleStaticWord(call.Args[0], nil); static && (wrapper == "builtin" || wrapper == "command") {
+			return order.shadowsAt(wrapper, call, runs)
+		}
+	}
+	return order.shadowsAt(name, call, runs)
+}
+
+// reachableFromCycle reports whether a function can run again through a
+// literal call cycle. The closure is shared by every guard in this script.
+func (order *simpleScriptOrder) reachableFromCycle(target *syntax.FuncDecl) bool {
+	if !order.recursiveReady {
+		order.recursiveReady = true
+		order.recursiveCallees = map[*syntax.FuncDecl]bool{}
+		for _, root := range order.funcs {
+			called := order.calledFrom(root.Body, nil)
+			if !slices.Contains(called, root) {
+				continue
+			}
+			order.recursiveCallees[root] = true
+			for _, callee := range called {
+				order.recursiveCallees[callee] = true
+			}
+		}
+	}
+	return order.recursiveCallees[target]
 }
 
 // calledFrom returns the declared functions that the code of root can call,
@@ -961,13 +1727,16 @@ func (order *simpleScriptOrder) calledFrom(root, skip syntax.Node) []*syntax.Fun
 }
 
 // simpleForkLoopBind returns the states a forked loop starts its body with:
-// each of entry as it is (the variable unread, as for a list the walk cannot
+// each of entry as it is (the variables unread, as for a list the walk cannot
 // read; not for a loop that is certain to read its word), and with the
-// variable read once for every list word the walk can read. A word with several fields or a pattern is left to the first
-// reading. When the readings would pass maxForkedStates the words that can
-// name state come first; fits is false when not even one reading fits, and
-// the variable then stays unread.
-func simpleForkLoopBind(entry []simpleShellState, bind simpleLoopBind, plain *simplePlainWords) (forked []simpleShellState, fits bool) {
+// variables read once for every list word, or every record of a read loop's
+// input (ReadCall.Readings), that the walk can read. All the names of one
+// read take the fields of one record together. A value with several fields
+// or a pattern is left to the first reading: its name stays unread in that
+// state. When the readings would pass maxForkedStates the ones that can name
+// state come first; fits is false when not even one reading fits, and the
+// variables then stay unread.
+func simpleForkLoopBind(entry []simpleShellState, bind simpleLoopBind, plain *simplePlainWords, flavors ShellFlavors) (forked []simpleShellState, fits bool) {
 	room := maxForkedStates/len(entry) - 1
 	if room < 1 {
 		return nil, false
@@ -978,56 +1747,94 @@ func simpleForkLoopBind(entry []simpleShellState, bind simpleLoopBind, plain *si
 			forked = append(forked, prior)
 		}
 		type candidate struct {
-			value string
-			tier  int
+			values []string
+			tier   int
 		}
 		var candidates []candidate
 		var shared []string
 		login := path.Base(prior.vars["HOME"])
-		ifs := bind.readIFS(prior.vars)
-		for _, word := range bind.items {
-			value, known := simpleStaticWord(word, prior.vars)
-			if !known || strings.ContainsAny(value, " \t\n*?[") {
-				continue
+		consider := func(values []string, literal bool) {
+			if slices.ContainsFunc(candidates, func(seen candidate) bool { return slices.Equal(seen.values, values) }) ||
+				len(values) == 1 && slices.Contains(shared, values[0]) {
+				return
 			}
-			for _, reading := range bind.readings(value, ifs) {
-				if slices.ContainsFunc(candidates, func(seen candidate) bool { return seen.value == reading }) ||
-					slices.Contains(shared, reading) {
-					continue
-				}
-				tier := 2
+			tier := 2
+			for _, value := range values {
 				switch {
-				case reading == login || !simpleLiteralWord(word):
+				case value == login:
 					tier = 0
-				case strings.ContainsAny(reading, "/."):
+				case (!literal || strings.ContainsAny(value, "/.")) && tier > 1:
 					tier = 1
 				}
-				if tier == 2 && bind.token != "" && simplePlainName(reading) {
-					shared = append(shared, reading)
+			}
+			if len(values) == 1 && !literal && !bind.read {
+				// A word of a for list that the walk expanded can name state
+				// as the login can.
+				tier = 0
+			}
+			if tier == 2 && bind.token != "" && len(values) == 1 && simplePlainName(values[0]) {
+				shared = append(shared, values[0])
+				return
+			}
+			candidates = append(candidates, candidate{values, tier})
+		}
+		if bind.read {
+			// Each shell flavor writes and splits the input its own way
+			// (rel-1-0-10:GAP-2460): every reading of each is a pass.
+			for _, flavor := range flavors.Each() {
+				text, known := bind.input.TextIn(flavor, simpleReadInputValue(prior.vars), simpleShellIFS(prior.vars))
+				if !known {
 					continue
 				}
-				candidates = append(candidates, candidate{reading, tier})
+				for _, ifs := range bind.readIFS(prior.vars) {
+					if ReadIFSMixed(ifs) && bind.certain && len(forked) == first {
+						// bash and zsh split such an IFS otherwise: the state
+						// without the readings stays.
+						forked = append(forked, prior)
+					}
+					readings, _ := bind.call.ReadingsIn(flavor, text, ifs, maxForkedStates)
+					for _, values := range readings {
+						consider(values, bind.input.Literal)
+					}
+				}
+			}
+		} else {
+			for _, word := range bind.items {
+				value, known := simpleStaticWord(word, prior.vars)
+				if !known || strings.ContainsAny(value, " \t\n*?[") {
+					continue
+				}
+				consider([]string{value}, simpleLiteralWord(word))
 			}
 		}
-		// The words that can name state come first when the list is long.
+		// The readings that can name state come first when the list is long.
 		slices.SortStableFunc(candidates, func(a, b candidate) int { return a.tier - b.tier })
-		values := make([]string, 0, len(candidates)+1)
+		readings := make([][]string, 0, len(candidates)+1)
 		for _, read := range candidates[:min(len(candidates), room-min(len(shared), 1))] {
-			values = append(values, read.value)
+			readings = append(readings, read.values)
 		}
 		if len(shared) != 0 {
-			values = append(values, bind.token)
+			readings = append(readings, []string{bind.token})
 			for _, word := range shared {
 				plain.add(bind.token, word)
 			}
 		}
-		for _, value := range values {
+		for _, values := range readings {
 			alt := prior.clone()
-			alt.vars[bind.name] = value
-			if !slices.Contains(alt.forked, bind.name) {
-				alt.forked = append(alt.forked, bind.name)
+			set := false
+			for index, name := range bind.names {
+				if strings.ContainsAny(values[index], " \t\n*?[") {
+					delete(alt.vars, name)
+					continue
+				}
+				alt.vars[name], set = values[index], true
+				if !slices.Contains(alt.forked, name) {
+					alt.forked = append(alt.forked, name)
+				}
 			}
-			forked = append(forked, alt)
+			if set {
+				forked = append(forked, alt)
+			}
 		}
 		if len(forked) == first {
 			forked = append(forked, prior)
@@ -1188,34 +1995,11 @@ func simpleLiteralWord(word *syntax.Word) bool {
 	return true
 }
 
-// readings are the values a read loop variable takes from one input word,
-// one for each IFS the read can have (ifsValues, from readIFS). read drops one trailing delimiter
-// of its IFS (while IFS=r read -r d, fed aliasdir, reads aliasdi), only when
-// that character is the one delimiter in the word: with another, the variable
-// keeps the word as it is. A for loop (no ifs) reads the word.
-func (bind simpleLoopBind) readings(value string, ifsValues []string) []string {
-	if len(ifsValues) == 0 {
-		return []string{value}
-	}
-	var out []string
-	for _, ifs := range ifsValues {
-		reading := value
-		if last, size := utf8.DecodeLastRuneInString(value); size > 0 && last != utf8.RuneError &&
-			strings.ContainsRune(ifs, last) && !strings.ContainsAny(value[:len(value)-size], ifs) {
-			reading = value[:len(value)-size]
-		}
-		if !slices.Contains(out, reading) {
-			out = append(out, reading)
-		}
-	}
-	return out
-}
-
 // simpleEnterForkedLoops forks the states at the start of each forked loop
 // around part that the walk has not entered yet. A loop whose readings do not
 // fit stays unread. ok is false when the scopes and the loops of part do not
 // match.
-func simpleEnterForkedLoops(states map[string][]simpleShellState, part sequenceStatement, unread map[string]bool, plain *simplePlainWords) bool {
+func simpleEnterForkedLoops(states map[string][]simpleShellState, part sequenceStatement, unread map[string]bool, plain *simplePlainWords, flavors ShellFlavors) bool {
 	scopes := simpleForkedScopes(part.scope)
 	var binds []simpleLoopBind
 	for _, bind := range part.binds {
@@ -1234,7 +2018,7 @@ func simpleEnterForkedLoops(states map[string][]simpleShellState, part sequenceS
 		if entry == nil {
 			return false
 		}
-		if forked, fits := simpleForkLoopBind(entry, binds[index], plain); fits {
+		if forked, fits := simpleForkLoopBind(entry, binds[index], plain, flavors); fits {
 			states[scope] = forked
 		} else {
 			unread[scope] = true
@@ -1269,10 +2053,10 @@ func simpleForkedScopes(scope string) []string {
 	return scopes
 }
 
-// simpleForkedScopeName returns the variable of the forked loop of scope.
-func simpleForkedScopeName(scope string) string {
-	_, name, _ := strings.Cut(scope[strings.LastIndexByte(scope, '/')+1:], "=")
-	return name
+// simpleForkedScopeNames returns the variables of the forked loop of scope.
+func simpleForkedScopeNames(scope string) []string {
+	_, names, _ := strings.Cut(scope[strings.LastIndexByte(scope, '/')+1:], "=")
+	return strings.Split(names, ",")
 }
 
 // simpleParamNames returns the variables text expands. A statement in a
@@ -1297,39 +2081,31 @@ func simpleParamNames(text string) []string {
 	return names
 }
 
-// simpleReadLoopBind returns the binding of a while read [-r] name loop whose
-// input is one static word: name takes that word, as an iteration of a for
-// loop over it would. input is that word, from one static echo or printf
-// stage before the loop or a here-string after it (simpleEchoWord). The read
-// may have an IFS prefix (while IFS= read -r name). A backslash (read without
-// -r reads it as an escape), other options and a longer input leave it
-// unread.
-func simpleReadLoopBind(loop *syntax.WhileClause, input *syntax.Word, order *simpleScriptOrder, loops []syntax.Node) (simpleLoopBind, bool) {
-	if input == nil || loop.Until || len(loop.Cond) != 1 {
+// simpleReadLoopBind returns the binding of a while read loop whose input the
+// read model reads (ReadInputOf): the stage before the loop (pipe), a
+// redirect of the loop (redirs: a here-string, a here-document, a process
+// substitution of a static echo or printf stage) or of the read itself.
+// Every name of the read takes its field of each record (ParseReadCall,
+// ReadCall.Readings), as an iteration of a for loop over the records would.
+// The read may have an IFS of its own (while IFS=: read -r u rest). A read
+// the model cannot give, and an input it does not have, leave the names
+// unread here; the loop writer reads them as unknown words
+// (hookpaths.LoopWriterReachesState).
+func simpleReadLoopBind(loop *syntax.WhileClause, pipe *syntax.Stmt, redirs []*syntax.Redirect, order *simpleScriptOrder, loops []syntax.Node) (simpleLoopBind, bool) {
+	if loop.Until || len(loop.Cond) != 1 {
 		return simpleLoopBind{}, false
 	}
-	read, ok := loop.Cond[0].Cmd.(*syntax.CallExpr)
-	if !ok || loop.Cond[0].Negated || loop.Cond[0].Background || len(loop.Cond[0].Redirs) != 0 ||
-		len(read.Args) < 2 || len(read.Args) > 3 {
+	cond := loop.Cond[0]
+	call, ok := cond.Cmd.(*syntax.CallExpr)
+	if !ok || cond.Negated || cond.Background {
 		return simpleLoopBind{}, false
 	}
-	ifs, own, ok := simpleReadIFS(read.Assigns)
-	if !ok {
+	read, ok := ParseReadCall(call)
+	if !ok || read.Unknown != "" || !read.Binds() || simpleReadsUserNames(read) {
 		return simpleLoopBind{}, false
 	}
-	if program, static := simpleStaticWord(read.Args[0], nil); !static || program != "read" {
-		return simpleLoopBind{}, false
-	}
-	name, static := simpleStaticWord(read.Args[len(read.Args)-1], nil)
-	if !static || !simpleVariableName(name) || slices.Contains(simpleUserNames, name) {
-		return simpleLoopBind{}, false
-	}
-	if len(read.Args) == 3 {
-		if option, static := simpleStaticWord(read.Args[1], nil); !static || option != "-r" {
-			return simpleLoopBind{}, false
-		}
-	}
-	if text, static := simpleStaticWord(input, nil); static && strings.Contains(text, "\\") {
+	input := ReadInputOf(cond.Redirs, redirs, pipe, read.FD)
+	if !input.Known || input.Stage != nil && order.shadows(input.Program, input.Stage) {
 		return simpleLoopBind{}, false
 	}
 	// A read with an IFS of its own reads with that one. In the straight-line
@@ -1337,16 +2113,18 @@ func simpleReadLoopBind(loop *syntax.WhileClause, input *syntax.Word, order *sim
 	// loop leave, when they leave a known one. Else it has the IFS the walk
 	// holds where the loop starts, and the ones the code around it can set
 	// (readIFS).
-	bind := simpleLoopBind{name: name, items: []*syntax.Word{input}, fork: true, read: true, fixedIFS: own,
-		rebound: simpleReboundSpans(loop.Do, name, order)}
-	if own {
-		bind.ifs = []string{ifs}
+	bind := simpleLoopBind{names: read.Names, fork: true, read: true, fixedIFS: read.OwnIFS, call: read, input: input}
+	for _, name := range read.Names {
+		bind.rebound = append(bind.rebound, simpleReboundSpans(loop.Do, name, order))
+	}
+	if read.OwnIFS {
+		bind.ifs = []string{read.IFS}
 	} else if values, exact := order.straightIFS(loop); exact {
 		bind.fixedIFS, bind.ifs = true, values
 	} else {
 		bind.outerIFS = simpleEnclosingIFS(order, loops, loop)
 	}
-	bind.certain = order.straight && !order.shadows("read", read)
+	bind.certain = order.straight && read.Certain && !order.shadows("read", call)
 	return bind, true
 }
 
@@ -1385,8 +2163,7 @@ func simpleEchoWord(input *syntax.Stmt) *syntax.Word {
 
 // readIFS returns the IFS values a read can have where the walk starts the
 // loop: the one IFS the read has (fixedIFS), or the value the walk holds
-// for the state (the default, written as an empty value here, which strips
-// nothing a word of the loop spells) and every static value an enclosing loop
+// for the state (ReadUnsetIFS when it sets none) and every static value an enclosing loop
 // or function assigns, which an earlier pass may have left. Code the walk has
 // not reached (after the loop, in the body, in a function it does not call
 // yet) cannot reach the read. A for loop has none.
@@ -1397,7 +2174,7 @@ func (bind simpleLoopBind) readIFS(vars map[string]string) []string {
 	if bind.fixedIFS {
 		return bind.ifs
 	}
-	sets := []string{vars["IFS"]}
+	sets := []string{simpleShellIFS(vars)}
 	for _, assign := range bind.outerIFS {
 		value := ""
 		if assign.Value != nil {
@@ -1473,26 +2250,4 @@ func simpleEnclosingIFS(order *simpleScriptOrder, loops []syntax.Node, loop *syn
 		collect(decl.Body, true)
 	}
 	return assigns
-}
-
-// simpleReadIFS returns the IFS a read call sets for itself with a prefix
-// assignment, and whether it sets one. Any other prefix is not read (ok is
-// false).
-func simpleReadIFS(assigns []*syntax.Assign) (ifs string, own, ok bool) {
-	switch len(assigns) {
-	case 0:
-		return "", false, true
-	case 1:
-		assign := assigns[0]
-		if assign.Name == nil || assign.Name.Value != "IFS" || assign.Append || assign.Naked ||
-			assign.Array != nil || assign.Index != nil {
-			return "", false, false
-		}
-		if assign.Value == nil {
-			return "", true, true
-		}
-		value, static := simpleStaticWord(assign.Value, nil)
-		return value, true, static
-	}
-	return "", false, false
 }

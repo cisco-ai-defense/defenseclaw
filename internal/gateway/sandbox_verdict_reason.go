@@ -25,7 +25,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/scanner"
 )
 
@@ -372,6 +372,13 @@ func (a *APIServer) sandboxVerdictWithReason(
 	plain := sandboxVerdictReason(ctx, connectorName, action, resp.RuleIDs, findings)
 	if action == "block" {
 		plain = withUnclearedReadNote(plain, resp.Reason)
+		if cfg := a.decisionConfig(ctx); cfg != nil && !cfg.SecureClientIntegration() &&
+			!toolAlreadyRanEvent(req.HookEventName) {
+			if message := strings.TrimSpace(cfg.EffectiveBlockMessageForConnector(connectorName)); message != "" {
+				// Retain the rule-bearing sentence for the sandbox verdict parser.
+				plain += " " + message
+			}
+		}
 	}
 	return a.renderSandboxVerdict(ctx, profile, req, rawBody, payload, resp, plain)
 }

@@ -67,7 +67,7 @@ func TestGAP0732LocalNameAssignmentKeepsOrdinaryPromptsOnOSS(t *testing.T) {
 			if decision.Refused != "" || len(refusedOn) != 0 {
 				t.Errorf("%+v: explain refused %v: %+v", c, refusedOn, decision)
 			}
-			if warnings := profileExplainWarnings(set, decision, &subject); !slices.ContainsFunc(warnings, func(note string) bool {
+			if warnings := profileExplainWarnings(set, decision, &subject, true); !slices.ContainsFunc(warnings, func(note string) bool {
 				return strings.Contains(note, "account holder is unconfirmed")
 			}) {
 				t.Errorf("%+v: no holder warning in %q", c, warnings)
@@ -90,7 +90,7 @@ func TestGAP0732LocalNameAssignmentKeepsOrdinaryPromptsOnOSS(t *testing.T) {
 func TestGAP0732UnconfirmedHolderStillRefusedWhereProofIsRequired(t *testing.T) {
 	action := config.GuardrailProfile{Mode: "action", BlockAt: "MEDIUM"}
 	sandboxed := action
-	sandboxed.Sandbox = &config.OpenShellAdminConfig{EgressBlock: []string{"blocked.example"}}
+	sandboxed.Sandbox = &config.SandboxAdminConfig{EgressBlock: []string{"blocked.example"}}
 	for _, tc := range []struct {
 		name string
 		c    g732Config

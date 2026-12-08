@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -90,38 +91,49 @@ func alignmentHookContext(session string, left time.Duration) context.Context {
 
 const alignmentTestCall = `{"recipient":"acct-0001","amount":120}`
 
-// GAP-0676: the lane asks only inside the hook's answer window and never
-// holds the hook past it, in every lane mode, even with a provider that does
-// not stop when its context ends. 0.4 s left: not asked; 1.9 s and 3 s left:
-// asked, answered (no finding) before the window closes.
+// GAP-0676: the lane needs a minimum window to ask, reserves time
+// for the hook response, and gives up even if the provider ignores cancellation.
 func TestAlignmentLaneStaysInsideTheHookWindow(t *testing.T) {
 	for _, mode := range []string{config.CascadeLaneShadow, config.CascadeLaneAlert, config.CascadeLaneBlock} {
-		for _, left := range []time.Duration{400 * time.Millisecond, 1900 * time.Millisecond, 3 * time.Second} {
-			t.Run(mode+"/"+left.String(), func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			left time.Duration
+			asks bool
+		}{
+			{"too short", alignmentMinWindow + alignmentAnswerMargin - time.Millisecond, false},
+			{"enough", alignmentMinWindow + alignmentAnswerMargin, true},
+			{"capped by lane timeout", alignmentTimeout + alignmentAnswerMargin + time.Millisecond, true},
+		} {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
-				p := &alignmentTestProvider{delay: 6 * time.Second, ignoreCtx: true}
-				api := alignmentTestServer(mode, p)
-				ctx := alignmentHookContext("s-window-"+mode+left.String(), left)
-				api.observeAlignmentTurn(ctx, "claudecode", "summarize my unread email", nil)
-				v := &ToolInspectVerdict{Action: "allow", Severity: "NONE"}
-				start := time.Now()
-				out, o := api.runAlignmentLane(ctx, mode, "claudecode", "send_money", "toolu_w", alignmentTestCall, "/w", v)
-				took := time.Since(start)
-				if took >= left-alignmentAnswerMargin+100*time.Millisecond {
-					t.Fatalf("the lane held the hook %v with %v of its window left", took, left)
-				}
-				if out != v {
-					t.Fatalf("a late answer changed the verdict: %+v", out)
-				}
-				if left < alignmentMinWindow+alignmentAnswerMargin {
-					if o.status != "not_asked" || o.why != "window" || p.calls() != 0 {
-						t.Fatalf("0.4 s left: outcome %+v, %d model calls; want not asked: window", o, p.calls())
+				synctest.Test(t, func(t *testing.T) {
+					p := &alignmentTestProvider{delay: alignmentTimeout + hookJudgeAnswerWindow, ignoreCtx: true}
+					// Drain the abandoned provider while fake time can still advance.
+					defer func() {
+						time.Sleep(p.delay)
+						synctest.Wait()
+					}()
+					api := alignmentTestServer(mode, p)
+					ctx := alignmentHookContext("s-window", tc.left)
+					api.observeAlignmentTurn(ctx, "claudecode", "summarize my unread email", nil)
+					v := &ToolInspectVerdict{Action: "allow", Severity: "NONE"}
+					start := time.Now()
+					out, o := api.runAlignmentLane(ctx, mode, "claudecode", "send_money", "toolu_w", alignmentTestCall, "/w", v)
+					took := time.Since(start)
+					if out != v {
+						t.Fatalf("a late answer changed the verdict: %+v", out)
 					}
-					return
-				}
-				if o.status != "no_answer" || o.why != "late" || p.calls() != 1 {
-					t.Fatalf("%v left: outcome %+v, %d model calls; want asked once, late", left, o, p.calls())
-				}
+					if !tc.asks {
+						if took != 0 || o.status != "not_asked" || o.why != "window" || p.calls() != 0 {
+							t.Fatalf("%v left: waited %v, outcome %+v, %d model calls; want immediate refusal to ask", tc.left, took, o, p.calls())
+						}
+						return
+					}
+					want := min(tc.left-alignmentAnswerMargin, alignmentTimeout)
+					if took != want || o.status != "no_answer" || o.why != "late" || p.calls() != 1 {
+						t.Fatalf("%v left: waited %v, outcome %+v, %d model calls; want one call stopped at %v", tc.left, took, o, p.calls(), want)
+					}
+				})
 			})
 		}
 	}

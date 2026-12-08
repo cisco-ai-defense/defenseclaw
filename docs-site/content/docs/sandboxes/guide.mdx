@@ -14,6 +14,8 @@ keywords:
 
 Recipes for a sandbox you already run: unblock a site, answer an ask, review and undo a session, pull a copy back, and change how a run starts. Set up first on [Linux](/docs/sandboxes/linux) or [macOS](/docs/sandboxes/macos), then start with [Your first sandboxed session](/docs/sandboxes/first-session). Problems are on [Sandbox troubleshooting](/docs/sandboxes/troubleshooting).
 
+If another program holds a sandbox port during setup, `defenseclaw sandbox setup` offers the next free port and writes it as `sandbox.ingress_port` or `sandbox.openshell.egress_port` in `config.yaml`. You can decline and free the port yourself.
+
 ## During the session
 
 ### Unblock a destination
@@ -23,7 +25,7 @@ Lift a block that stopped your agent, for one sandbox or for all of them.
 #### Before you start
 
 - A sandbox is running or kept. See [run an agent](/docs/sandboxes/first-session).
-- The block is one you may lift. An unblock never opens this machine, private networks or cloud metadata addresses, and never overrides your own `openshell.egress.block` entries or your organization's.
+- The block is one you may lift. An unblock never opens this machine, private networks or cloud metadata addresses, and never overrides your own `sandbox.egress.block` entries or your organization's.
 
 <Steps>
 
@@ -52,7 +54,7 @@ defenseclaw sandbox unblock webhook.site --sandbox myapp-7f3a
 defenseclaw sandbox unblock webhook.site --always
 ```
 
-`--always` adds the host to `openshell.egress.unblocked` in `config.yaml`. A managed `unblock HOST --sandbox NAME` without `--always` lasts for that sandbox's current session only. After a stop and start, DefenseClaw's destination rule applies again.
+`--always` adds the host to `sandbox.egress.unblocked` in `config.yaml`. A managed `unblock HOST --sandbox NAME` without `--always` lasts for that sandbox's current session only. After a stop and start, DefenseClaw's destination rule applies again.
 
 In the TUI, select the blocked destination in the Sandboxes panel and press `u`, then choose the sandbox or **In every sandbox (always)**. In the macOS app, use **Unblock** in the notification, the menu bar or the Sandboxes panel.
 
@@ -188,11 +190,9 @@ Changes that can run code, or that look like a secret, are applied only after a 
 defenseclaw sandbox pull myapp-1c2d --apply
 ```
 
-- `--branch` and `--patch-out FILE` pick the other answers. Without a mode, `pull` shows the review only.
-- On a merge conflict nothing is touched: the changes land on a branch and in `<name>.patch`, and `pull` exits `4`.
-- `defenseclaw sandbox undo NAME` reverts the last `pull --apply`.
+`--branch` and `--patch-out FILE` pick the other answers. Without a mode, `pull` shows the review only. On a merge conflict, the project is untouched: the changes land on a branch and in a private patch in the project's `.git/defenseclaw` folder (or DefenseClaw's state folder outside git), and `pull` exits `4`. All flags and edge cases are in [`sandbox pull`](/docs/reference/sandbox-cli).
+`defenseclaw sandbox undo NAME` reverts the last `pull --apply`.
 
-All flags are in [`sandbox pull`](/docs/reference/sandbox-cli).
 
 <TerminalAnimation
   cwd="~/code/myapp"
@@ -278,7 +278,7 @@ For GitHub, `--github-write` does the same for `GH_TOKEN` and `GITHUB_TOKEN`, bo
 `--llm auto` (the default) shares the first model credential it finds for the harness, for example `ANTHROPIC_API_KEY` for Claude Code. `--llm` picks one explicitly (`anthropic`, `claude-oauth`, `openai`, `bedrock` or `gemini`), and `--llm none` shares nothing. To set it for every run:
 
 ```yaml
-openshell:
+sandbox:
   llm: bedrock    # auto (the default) | none | anthropic | claude-oauth | openai | bedrock | gemini
 ```
 
@@ -304,7 +304,7 @@ Inside the sandbox the service is at `host.openshell.internal:5432`. The first c
 
 ### Undo
 
-`defenseclaw sandbox delete NAME` deletes a sandbox. `defenseclaw sandbox disable claude` removes a wrapper. Unset `openshell.llm` to return to `auto`.
+`defenseclaw sandbox delete NAME` deletes a sandbox. `defenseclaw sandbox disable claude` removes a wrapper. Unset `sandbox.llm` to return to `auto`.
 
 ## MCP servers
 

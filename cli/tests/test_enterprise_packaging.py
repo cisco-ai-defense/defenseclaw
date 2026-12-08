@@ -403,9 +403,18 @@ def test_enterprise_package_ships_every_systemd_unit_at_0644() -> None:
         for pattern in ("*.service", "*.socket", "*.timer", "*.path")
         for p in [*SYSTEMD.glob(pattern), *(SYSTEMD / "user").glob(pattern)]
     }
+    # The Shirudo Preview status units are rendered only when that backend is
+    # selected. The managed lifecycle owns them under /etc, not the package.
+    conditional = {
+        "packaging/systemd/defenseclaw-shirudo-status.service",
+        "packaging/systemd/defenseclaw-shirudo-status.timer",
+    }
+    assert conditional <= units
+    package_units = units - conditional
     shipped = {c["src"]: c for c in _enterprise_nfpm_contents() if "src" in c}
-    assert len(units) >= 14 and units <= set(shipped), sorted(units - set(shipped))
-    for src in sorted(units):
+    assert conditional.isdisjoint(shipped)
+    assert len(package_units) >= 14 and package_units <= set(shipped), sorted(package_units - set(shipped))
+    for src in sorted(package_units):
         assert shipped[src]["file_info"]["mode"] == 0o644, src
         assert shipped[src]["dst"].startswith(("/usr/lib/systemd/system/", "/usr/lib/systemd/user/")), src
 
@@ -540,7 +549,7 @@ def test_third_party_license_text_and_platform_packaging_contracts():
         "golang.org/x/exp v0.0.0-20250305212735-054e65f0b394 (PATENTS)": (
             "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
         ),
-        "github.com/ai-openshell/sdk-go v0.1.9 (LICENSE)": (
+        "github.com/ai-openshell/sdk-go v0.1.11 (LICENSE)": (
             "d07c0367e2861e7fe70fa1b679f879f4fa2f9138ade4457d44ecf8b2e135bb45"
         ),
     }
@@ -556,7 +565,7 @@ def test_third_party_license_text_and_platform_packaging_contracts():
         "054e65f0b394d1bf387a254295588fb7e5bd0516/LICENSE",
         "https://github.com/golang/exp/blob/"
         "054e65f0b394d1bf387a254295588fb7e5bd0516/PATENTS",
-        "https://github.com/ai-openshell/sdk-go/blob/v0.1.9/LICENSE",
+        "https://github.com/ai-openshell/sdk-go/blob/v0.1.11/LICENSE",
     )
     for provenance_url in provenance_urls:
         assert provenance_url in heading
@@ -568,7 +577,7 @@ def test_third_party_license_text_and_platform_packaging_contracts():
         "\tgithub.com/google/cel-go v0.30.0\n",
         "\tmvdan.cc/sh/v3 v3.13.1\n",
         "\tcel.dev/expr v0.25.3 // indirect\n",
-        "\tgithub.com/ai-openshell/sdk-go v0.1.9\n",
+        "\tgithub.com/ai-openshell/sdk-go v0.1.11\n",
         "\tgithub.com/antlr4-go/antlr/v4 v4.13.1 // indirect\n",
         "\tgolang.org/x/exp v0.0.0-20250305212735-054e65f0b394 // indirect\n",
     )
@@ -1211,7 +1220,7 @@ def test_linux_preinstall_refuses_a_config_newer_than_the_package(tmp_path: Path
     go_config = "\n".join(path.read_text(encoding="utf-8") for path in (ROOT / "internal" / "config").glob("*.go"))
     go_limit = re.search(r"const MaxSupportedConfigVersion = (\w+)", go_config)
     if go_limit and not go_limit.group(1).isdigit():
-        go_limit = re.search(rf"const {go_limit.group(1)} = (\d+)", go_config)
+        go_limit = re.search(rf"\b{go_limit.group(1)}\s*=\s*(\d+)", go_config)
     assert limit and go_limit and limit.group(1) == go_limit.group(1)
     host = _Host(tmp_path, apply_path_active=True)
     config = tmp_path / "config.yaml"

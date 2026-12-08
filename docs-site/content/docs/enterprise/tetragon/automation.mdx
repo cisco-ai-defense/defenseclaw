@@ -162,7 +162,7 @@ ansible-playbook -i inventory defenseclaw-tetragon.yml -e defenseclaw_ring=defen
   any_errors_fatal: true
   vars:
     # The release you deploy. It must include the Tetragon integration: it
-    # reads config_version 9 and enterprise.tetragon, which 1.0.0 refuses.
+    # reads config_version 9 and enterprise.kernel, which 1.0.0 refuses.
     defenseclaw_version: "<version>"
     # SHA-256 values from the release's cosign-verified checksums.txt
     defenseclaw_pins:
@@ -278,11 +278,11 @@ ansible-playbook -i inventory defenseclaw-tetragon.yml -e defenseclaw_ring=defen
 
 ### Candidate admin config
 
-`config.yaml.j2` is the config the play renders for each ring. Merge its `ai_discovery` and `enterprise.tetragon` parts into the config you already push. `defenseclaw_guardrail_mode` defaults to `observe`; set it to `action` on rings that enforce.
+`config.yaml.j2` is the config the play renders for each ring. Merge its `ai_discovery` and `enterprise.kernel` parts into the config you already push. `defenseclaw_guardrail_mode` defaults to `observe`; set it to `action` on rings that enforce.
 
 ```yaml title="config.yaml.j2"
 # Candidate DefenseClaw admin config, rendered per ring by defenseclaw-tetragon.yml.
-# Merge the ai_discovery and enterprise.tetragon parts into the config you already push.
+# Merge the ai_discovery and enterprise.kernel parts into the config you already push.
 config_version: 9
 deployment_mode: managed_enterprise
 data_dir: /var/lib/defenseclaw
@@ -302,7 +302,7 @@ ai_discovery:
     enable_host_plane: true      # Plane C; without it the Tetragon mode is off
 enterprise:
   profile: standalone
-  tetragon:
+  kernel:
     mode: "{{ defenseclaw_tetragon_mode | default('consume') }}"                # consume | observe | enforce | off
     customer_events: "{{ defenseclaw_tetragon_customer_events | default('agent') }}"       # your policies' events from AI agents: agent | off
 {% if defenseclaw_tetragon_burn_in | default('') | string != '' %}
@@ -459,7 +459,7 @@ while IFS= read -r host; do
 	n=$((n + 1))
 	# -n keeps ssh from reading the host list on standard input.
 	ssh -n -o BatchMode=yes -o ConnectTimeout=10 "$host" \
-		"sudo $GW enterprise linux tetragon verify --ready-for $mode --json" >"$work/$n.verify" 2>/dev/null
+		"sudo $GW enterprise linux kernel verify --ready-for $mode --json" >"$work/$n.verify" 2>/dev/null
 	vrc=$?
 	jq -c . "$work/$n.verify" >"$work/$n.verify.json" 2>/dev/null || echo null >"$work/$n.verify.json"
 	# The users are each user's phase toward enforce (verify reports them
@@ -531,7 +531,7 @@ ansible-playbook -i inventory emergency-pause.yml -e pause_action=resume
 Without the file, an ad-hoc command does the same:
 
 ```bash
-ansible defenseclaw_linux -b -m ansible.builtin.command -a '/opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon pause --for 4h --reason TICKET-123'
+ansible defenseclaw_linux -b -m ansible.builtin.command -a '/opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel pause --for 4h --reason TICKET-123'
 ```
 
 ```yaml title="emergency-pause.yml"
@@ -597,7 +597,7 @@ exec { 'defenseclaw ensure':
   subscribe   => File['/etc/mdm/defenseclaw/config.yaml'],
 }
 exec { 'defenseclaw tetragon verify':
-  command     => "${gateway} enterprise linux tetragon verify --ready-for observe",
+  command     => "${gateway} enterprise linux kernel verify --ready-for observe",
   refreshonly => true,
   tries       => 6,
   try_sleep   => 20,
@@ -616,7 +616,7 @@ execute 'defenseclaw ensure' do
 end
 
 execute 'defenseclaw tetragon verify' do
-  command '/opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon verify --ready-for observe'
+  command '/opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel verify --ready-for observe'
   retries 6
   retry_delay 20
   action :nothing
@@ -636,7 +636,7 @@ defenseclaw-ensure:
 
 defenseclaw-tetragon-ready:
   cmd.run:
-    - name: /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon verify --ready-for observe
+    - name: /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel verify --ready-for observe
     - retry:
         attempts: 6
         interval: 20

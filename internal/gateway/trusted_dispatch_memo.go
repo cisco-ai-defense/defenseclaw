@@ -56,10 +56,13 @@ type trustedDispatchMemoEntry struct {
 // trustedDispatchMemoRefs is the shared state of a request, compared by
 // identity: two requests with the same refs read and write the same objects.
 type trustedDispatchMemoRefs struct {
-	budget            *trustedActionBudget
-	capFloor          *capFloorState
-	generation        *compiledRulePackCategories
-	targetMemo        *hookpaths.TargetMemo
+	budget     *trustedActionBudget
+	capFloor   *capFloorState
+	generation *compiledRulePackCategories
+	targetMemo *hookpaths.TargetMemo
+	// A resolver answer is mutable per request; only its owning request may
+	// reuse a dispatch reading that consulted it.
+	accountLookup     *accountLookupMemo
 	windowsTwinHosts  *windowsTwinHostReadings
 	windowsPowerShell *windowsHintedReading
 	// tiers is the pack tier table the tier gates read (one table per pack
@@ -239,6 +242,7 @@ func trustedDispatchMemoKeyOf(request trustedActionRequest) (trustedActionReques
 	refs := trustedDispatchMemoRefs{
 		budget: request.budget, capFloor: request.capFloor, generation: request.generation,
 		targetMemo: request.targetMemo, windowsTwinHosts: request.windowsTwinHosts,
+		accountLookup:     request.accountLookup,
 		windowsPowerShell: request.windowsPowerShellReading, tiers: request.Tiers,
 		outs: [6]bool{
 			request.overBudgetOmission != nil, request.unresolvedTarget != nil, request.resolvedTarget != nil,
@@ -246,9 +250,9 @@ func trustedDispatchMemoKeyOf(request trustedActionRequest) (trustedActionReques
 		},
 	}
 	key := request
-	key.budget, key.capFloor, key.generation, key.targetMemo = nil, nil, nil, nil
+	key.budget, key.capFloor, key.generation, key.targetMemo, key.accountLookup = nil, nil, nil, nil, nil
 	key.Input.CredentialWalkBudget = nil
-	key.windowsTwinHosts, key.windowsPowerShellReading, key.simpleMemo, key.Tiers = nil, nil, nil, nil
+	key.windowsTwinHosts, key.windowsPowerShellReading, key.simpleMemo, key.wrapperMemo, key.Tiers = nil, nil, nil, nil, nil
 	key.overBudgetOmission, key.unresolvedTarget, key.resolvedTarget, key.nonWriteMention = nil, nil, nil, nil
 	key.unprovenTarget, key.unknownMention = nil, nil
 	// The hook call is the goroutine's, the same for every request of the

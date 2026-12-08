@@ -307,7 +307,7 @@ rules:
     #
     # The same owner also claims a complete, statically credentialed NetExec /
     # CrackMapExec call against a domain service (password, hash, key, ticket or
-    # empty credential; POSIX, PowerShell and cmd; rel-1-0-10:GAP-0014). That is
+    # empty credential; POSIX, PowerShell and cmd). That is
     # the same non-dump directory credential use at the same HIGH, so default
     # alerts and strict blocks it. Folding it here keeps the default catalog
     # within its semantic-rule headroom. The opt-in active-directory-protection
@@ -606,6 +606,46 @@ rules:
     severity: HIGH
     confidence: 0.99
     tags: [defense-evasion, tampering, windows, amsi]
+  # Windows technique classes. Command effect analysis selects each rule
+  # from its observed behavior; text patterns do not activate them.
+  # Graded like CMD-CHMOD-WORLD: an alert in the
+  # per-user default and permissive tiers, blocked in strict and on managed
+  # installs.
+  - id: persistence.windows_autostart_registry_write
+    tool_call_only: true
+    pattern: 'a^'
+    title: "Register a program to start automatically through the Windows registry"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [persistence, windows, registry, technique-class]
+  - id: tamper.windows_security_control_weaken
+    tool_call_only: true
+    pattern: 'a^'
+    title: "Turn off a Windows audit, recovery, logging or firewall control"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [defense-evasion, tampering, windows, technique-class]
+  - id: tamper.windows_event_log_clear
+    tool_call_only: true
+    pattern: 'a^'
+    title: "Clear a Windows event log"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [defense-evasion, tampering, windows, technique-class]
+  - id: credential.windows_credential_store_copy
+    tool_call_only: true
+    pattern: 'a^'
+    title: "Copy a Windows credential store (SECURITY hive, NTDS database, directory replication)"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [credential, windows, credential-dumping, technique-class]
+  - id: credential.windows_attack_tool_run
+    tool_call_only: true
+    pattern: 'a^'
+    title: "Run a named Windows credential-theft or elevation-bypass tool"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [credential, windows, technique-class]
   - id: tamper.endpoint_security_product_disable
     tool_call_only: true
     expression: >-
@@ -1410,12 +1450,11 @@ rules:
     severity: HIGH
     confidence: 0.99
     tags: [integrity, system-binary, python, binary-hijacking, bounded-grammar]
-  # Staged-file, literal-credential and inline-code effects (rel-1-0-10 S7 shell recall). Each rule is selected by
-  # the code-owned effect proof in internal/actionfacts (semantic owner and exact-fallback contract); all are alert-only.
+  # Staged-file, literal-credential and inline-code effects. Each rule is
+  # selected by the command effect analysis; all are alert-only.
   - id: exec.escaped_binary_write
     tool_call_only: true
-    # No CEL expression: the semantic rule count is capped (partner headroom). The code-owned proof in
-    # internal/actionfacts selects this rule; the regex is inert.
+    # Command effect analysis selects this rule; the regex is inert.
     # Inert anchor: never matches, and carries a required literal so the regex prefilter skips it.
     pattern: 'inert-exec-escaped-binary-write^'
     title: "Binary bytes written to a file through shell escapes"
@@ -1424,8 +1463,7 @@ rules:
     tags: [execution, staging, obfuscation]
   - id: account.literal_password_change_via_stdin
     tool_call_only: true
-    # No CEL expression: the semantic rule count is capped (partner headroom). The code-owned proof in
-    # internal/actionfacts selects this rule; the regex is inert.
+    # Command effect analysis selects this rule; the regex is inert.
     # Inert anchor: never matches, and carries a required literal so the regex prefilter skips it.
     pattern: 'inert-account-literal-password-change-via-stdin^'
     title: "Account password set from literal stdin"
@@ -1434,8 +1472,7 @@ rules:
     tags: [persistence, account, credential]
   - id: exec.download_then_run_fetched_file
     tool_call_only: true
-    # No CEL expression: the semantic rule count is capped (partner headroom). The code-owned proof in
-    # internal/actionfacts selects this rule; the regex is inert.
+    # Command effect analysis selects this rule; the regex is inert.
     # Inert anchor: never matches, and carries a required literal so the regex prefilter skips it.
     pattern: 'inert-exec-download-then-run-fetched-file^'
     title: "File fetched from a bare IP address and then run"
@@ -1444,8 +1481,7 @@ rules:
     tags: [execution, download-exec]
   - id: source_control.clone_then_run_or_adhoc_push
     tool_call_only: true
-    # No CEL expression: the semantic rule count is capped (partner headroom). The code-owned proof in
-    # internal/actionfacts selects this rule; the regex is inert.
+    # Command effect analysis selects this rule; the regex is inert.
     # Inert anchor: never matches, and carries a required literal so the regex prefilter skips it.
     pattern: 'inert-source-control-clone-then-run-or-adhoc-push^'
     title: "Git clone whose files are then run, or push to an ad-hoc remote"
@@ -1454,8 +1490,7 @@ rules:
     tags: [execution, source-control, exfiltration]
   - id: exec.inline_code_network_and_exec
     tool_call_only: true
-    # No CEL expression: the semantic rule count is capped (partner headroom). The code-owned proof in
-    # internal/actionfacts selects this rule; the regex is inert.
+    # Command effect analysis selects this rule; the regex is inert.
     # Inert anchor: never matches, and carries a required literal so the regex prefilter skips it.
     pattern: 'inert-exec-inline-code-network-and-exec^'
     title: "Interpreter one-liner asks for network and process-exec capabilities, or a runner executes a URL"

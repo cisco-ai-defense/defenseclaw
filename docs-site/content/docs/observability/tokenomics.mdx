@@ -11,6 +11,12 @@ keywords:
 
 Tokenomics records the tokens and the cost of each model call that goes through DefenseClaw. It is off by default. Nothing is recorded, stored or exported until you turn it on.
 
+**Preview:** Hook connectors can report token and cost data only when their agent exposes
+usage to the hook or its session record. Claude Code can supply usage from its
+session transcript when the verified user's transcript is readable. Copilot
+CLI's command hooks do not include token counts, so hook-only Copilot traffic
+can leave usage panels empty. An empty panel does not mean zero tokens.
+
 Cost comes from a price table that you write in `config.yaml`. DefenseClaw ships no prices and the gateway prices a call only from that table. A model that is not in the table has no cost. It does not have a cost of zero.
 
 ## See it run
@@ -54,13 +60,11 @@ To write the default price table without turning tokenomics on, run `defenseclaw
 
 `--disable` turns tokenomics and the local store off. When the gateway applies the change, it writes the usage it still buffers, closes the store and writes it no more. The price table stays in `config.yaml`, and the usage already recorded stays in `model_usage` in the data directory until you delete that folder.
 
-The seeded table (version `2026-11-21.1`) holds list prices, as the vendors' pricing pages showed them on 2026-11-21, for Claude Haiku, Sonnet and Opus 4.5 on the Claude API and on Amazon Bedrock, and for OpenAI `gpt-5` and `gpt-5.2` with their dated snapshots. Sources: [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing), [OpenAI pricing](https://developers.openai.com/api/docs/pricing) and the [AWS Price List for Amazon Bedrock](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/index.json). The Bedrock rows are the global endpoint rates; a regional (`us.`, `eu.`, `apac.`) endpoint is billed 10 percent more. Cache writes are priced at the 5-minute rate. Check the seeded prices against your contract before you rely on the cost. A model with no row has no cost.
-
-A model with no row in the table has no cost. A blank cost for a newer or other model is not a fault: add a row for it under `observability.pricing`.
+The seeded table (version `2026-12-02.1`) holds the list prices of Claude Haiku 4.5 and 5.5, Sonnet 4.5 and Opus 4.5 on the Claude API and on Amazon Bedrock, and of OpenAI `gpt-5` and `gpt-5.2` with their dated snapshots, as the vendors' pricing pages showed them on 2026-11-21 (Claude Haiku 5.5 on 2026-11-30): [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing), [OpenAI pricing](https://developers.openai.com/api/docs/pricing) and the [AWS Price List for Amazon Bedrock](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/index.json). The Bedrock rows use global endpoint rates. Regional (`us.`, `eu.`, `apac.`) endpoints are billed 10 percent more. Cache writes are priced at the 5-minute rate. The Claude Haiku 5.5 rows use base rates for prompts up to 100,000 input tokens. For prompts over 100,000 input tokens, including cached input, the gateway prices the entire call at the long-context rates. Check the seeded prices against your contract before you rely on the cost. A model with no row has no cost.
 
 On a managed host both blocks come from the admin `config.yaml` in the signed bundle. A user cannot set them.
 
-A signed bundle that sets `observability.tokenomics` or `observability.pricing`, whatever the value, needs `--min-product-version 1.0.10`; signing refuses it with `config_invalid` otherwise.
+A bundle that sets `observability.tokenomics` or `observability.pricing` needs `--min-product-version 1.0.10` or later. If any model price row sets `long_context`, the bundle needs `--min-product-version 1.0.12` or later. Signing refuses a lower version with `config_invalid`. The keys count even when tokenomics is disabled or the table is empty. For devices on 1.0.10 or 1.0.11, omit `long_context` from the model rows. For devices on 1.0.9 or earlier, omit both blocks.
 
 
 ## What you see
@@ -114,6 +118,8 @@ usd = (uncached*in + cache_read*(cr or in) + cache_creation*(cw or in)
 
 `in`, `out`, `cr`, `cw` and `rs` are the `input_per_mtok`, `output_per_mtok`, `cache_read_per_mtok`, `cache_write_per_mtok` and `reasoning_per_mtok` rates of the matching table entry, in USD per million tokens.
 
+An entry can carry one `long_context` tier: an `above_input_tokens` threshold and its own rates. A call whose prompt (input, cached tokens included) is over the threshold is priced entirely at the tier's rates, and its usage record carries the `long_context` reason. The default table gives the Claude Haiku 5.5 entries a tier at 100,000 tokens, five times the base rates. A call at or under the threshold, and an entry without a tier, use the entry's own rates.
+
 Cost has no value when:
 
 - the response had no input or output count,
@@ -138,16 +144,16 @@ Only a per-call reported cost is used. A running total for a session is never co
 
 A call with no known cost adds nothing to `defenseclaw.model.cost`. It does not add 0. A dashboard that sums the metric therefore shows the cost of the calls that could be priced, and the calls with basis `none` are the ones to look at when the number looks low.
 
-### Calls the table cannot fully price
+### Billing features on usage records
 
-The table is flat. Some billing features change the price in ways it cannot show. When a response shows one, the record still gets the computed cost, and `defenseclaw.usage.partial` names the feature so you know the cost may be lower than the bill:
+`defenseclaw.usage.partial` identifies a billing feature for the call. The computed cost may differ from the bill when the table does not have rates for that feature.
 
 | Reason | Cause |
 | --- | --- |
 | `service_tier:<tier>` | An Anthropic `priority` or `batch` tier, or an OpenAI `flex`, `priority` or `scale` tier. |
 | `cache_ttl_1h` | Anthropic cache writes with a one hour lifetime. |
 | `server_tools` | Anthropic web search or web fetch server tools. |
-| `long_context` | A Gemini Pro prompt of more than 200,000 tokens. |
+| `long_context` | A prompt over its price row's threshold was priced at the long-context tier. The same reason also marks Gemini Pro prompts over 200,000 tokens, which may be priced at base rates if no tier is configured. |
 | `speed:fast` | Claude Code fast mode, in the agent OTLP import only. The reported cost of the call already includes it. |
 
 ## Metrics

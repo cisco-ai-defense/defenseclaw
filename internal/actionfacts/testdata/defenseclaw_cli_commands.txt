@@ -13,6 +13,7 @@ apply-target
 approvals
 approve
 aside
+backends
 bind
 block
 block-at
@@ -230,6 +231,7 @@ skill-scanner
 slashes
 splunk
 stage
+stage-images
 stop-sandboxes
 suggest
 sync

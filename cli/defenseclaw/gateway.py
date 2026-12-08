@@ -396,7 +396,7 @@ def _refuse_gateway_redirect(response: requests.Response, **_kwargs: Any) -> req
 # Sandbox API (/api/v1/sandbox/...)
 # ---------------------------------------------------------------------------
 #
-# Mirrors the typed Go client in internal/openshell/sandboxapi. Every non-2xx
+# Mirrors the typed Go client in internal/sandbox/sandboxapi. Every non-2xx
 # answer carries {"code", "error", "detail", "violation"}; the codes are stable
 # machine tokens and "error" is the sentence to show a person.
 
@@ -439,7 +439,7 @@ class SandboxAPIError(Exception):
 
     @property
     def admin(self) -> bool:
-        """Whether an openshell.admin constraint refused the request."""
+        """Whether a sandbox.admin constraint refused the request."""
         return self.code == "admin_violation" or bool(self.violation and self.violation.get("admin"))
 
     @property
@@ -1088,9 +1088,13 @@ class OrchestratorClient:
             raise ValueError("gateway returned a malformed secret-flow view")
         return data
 
-    def guardrail_profile_resolve(self, *, user: str = "", connector: str = "", agent: str = "") -> dict[str, Any]:
+    def guardrail_profile_resolve(
+        self, *, user: str = "", connector: str = "", agent: str = "", fresh_groups: bool = False
+    ) -> dict[str, Any]:
         """GET /api/v1/guardrail/profiles/resolve: the profile a subject would get."""
         params = {key: value for key, value in (("user", user), ("connector", connector), ("agent", agent)) if value}
+        if fresh_groups:
+            params["fresh_groups"] = "1"
         resp = self._session.get(
             f"{self.base_url}/api/v1/guardrail/profiles/resolve",
             params=params,

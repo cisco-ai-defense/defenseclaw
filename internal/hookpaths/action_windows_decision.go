@@ -59,11 +59,33 @@ func actionWindowsPathWithTrim(value, cwd, home string, trim bool) (string, bool
 		return "", false
 	}
 	value = actionLocalFileURIPath(value)
-	lower := strings.ToLower(value)
-	for _, prefix := range []string{"%userprofile%", "%homedrive%%homepath%", "$env:userprofile", "${env:userprofile}", "$home", "${home}", "~"} {
+	lower := asciifold.Lower(value)
+	homeSlash := strings.TrimRight(strings.ReplaceAll(home, `\`, "/"), "/")
+	for _, prefix := range []string{
+		"%userprofile%", "%homedrive%%homepath%",
+		"$env:userprofile", "${env:userprofile}",
+		"$env:homedrive$env:homepath", "${env:homedrive}${env:homepath}",
+		"${env:homedrive}$env:homepath", "$env:homedrive${env:homepath}",
+		"$env:home", "${env:home}",
+		"$home", "${home}", "~",
+	} {
 		if lower == prefix || strings.HasPrefix(lower, prefix+"/") {
-			value = strings.ReplaceAll(home, `\`, "/") + value[len(prefix):]
-			lower = strings.ToLower(value)
+			value = homeSlash + value[len(prefix):]
+			lower = asciifold.Lower(value)
+			break
+		}
+	}
+	for _, appDir := range []struct{ prefix, sub string }{
+		{"$env:appdata", "/AppData/Roaming"},
+		{"${env:appdata}", "/AppData/Roaming"},
+		{"%appdata%", "/AppData/Roaming"},
+		{"$env:localappdata", "/AppData/Local"},
+		{"${env:localappdata}", "/AppData/Local"},
+		{"%localappdata%", "/AppData/Local"},
+	} {
+		if lower == appDir.prefix || strings.HasPrefix(lower, appDir.prefix+"/") {
+			value = homeSlash + appDir.sub + value[len(appDir.prefix):]
+			lower = asciifold.Lower(value)
 			break
 		}
 	}

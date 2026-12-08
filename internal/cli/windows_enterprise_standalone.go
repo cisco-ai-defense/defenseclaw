@@ -684,7 +684,7 @@ const (
 
 func windowsEnterprisePhaseLines(stderr []byte) []string {
 	const prefix = "DC_LIFECYCLE_PHASE: "
-	var phases, notices []string
+	var phases, notices, steps []string
 	for _, line := range strings.Split(string(stderr), "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		if !strings.HasPrefix(line, prefix) {
@@ -696,14 +696,41 @@ func windowsEnterprisePhaseLines(stderr []byte) []string {
 			}
 			continue
 		}
+		if windowsEnterpriseStepPhaseLine(strings.TrimPrefix(line, prefix)) {
+			if len(line) <= 160 {
+				steps = append(steps, line)
+			}
+			continue
+		}
 		if len(line) <= 160 {
 			phases = append(phases, line)
 		}
 	}
+	if len(steps) > windowsEnterpriseStepPhaseLimit {
+		steps = steps[len(steps)-windowsEnterpriseStepPhaseLimit:]
+	}
 	if len(phases) > 12 {
 		phases = phases[len(phases)-12:]
 	}
-	return append(notices, phases...)
+	return append(append(notices, steps...), phases...)
+}
+
+// windowsEnterpriseStepPhase starts the stage of a phase line that marks a
+// step of the lifecycle ("step: deployment check: services"). The last 12
+// ordinary lines of a compliant ensure were all native process lines, so
+// minutes spent in PowerShell between them could not be placed (GAP-2416).
+// The last windowsEnterpriseStepPhaseLimit step lines are kept wherever they
+// fall, after the notices: a run with more steps keeps its latest ones, which
+// is where a slow last stretch shows.
+const (
+	windowsEnterpriseStepPhase      = "step: "
+	windowsEnterpriseStepPhaseLimit = 24
+)
+
+// windowsEnterpriseStepPhaseLine reports a phase "<timestamp> step: ...".
+func windowsEnterpriseStepPhaseLine(phase string) bool {
+	_, stage, found := strings.Cut(phase, " ")
+	return found && strings.HasPrefix(stage, windowsEnterpriseStepPhase)
 }
 
 // windowsEnterpriseNoticePhaseLine reports a phase "<timestamp> notice: ...".
@@ -999,6 +1026,7 @@ func runWindowsEnterpriseStandaloneAction(
 	}
 	hookRuntimeRepaired := ""
 	claudeDropInRepaired := ""
+	var rightsOnlyHealed []string
 	if action == "repair" && windowsEnterpriseIsElevated() {
 		var hookRuntimeRefusal string
 		hookRuntimeRepaired, hookRuntimeRefusal = repairWindowsEnterpriseHookRuntimeAccessOrRefuse()
@@ -1008,6 +1036,7 @@ func runWindowsEnterpriseStandaloneAction(
 			return finishWindowsEnterpriseStandalone(cmd, opts, result, windowsEnterpriseFailureCodeFor(result))
 		}
 		claudeDropInRepaired = repairWindowsEnterpriseClaudeDropIn()
+		rightsOnlyHealed = repairWindowsEnterpriseRightsOnlyDrift()
 	}
 	var configReplaced []string
 	if action == "repair" || action == "upgrade" {
@@ -1042,6 +1071,7 @@ func runWindowsEnterpriseStandaloneAction(
 	if claudeDropInRepaired != "" {
 		result.Changes = append(result.Changes, claudeDropInRepaired)
 	}
+	result.Changes = append(result.Changes, rightsOnlyHealed...)
 	if len(configReplaced) != 0 {
 		result.Changes = append(result.Changes, configReplaced...)
 	}
@@ -1191,16 +1221,16 @@ func appendWindowsEnterpriseStatusAdvisories(ctx context.Context, result *enterp
 			}
 		}
 	}
-	if report.CursorTargetEnabled {
-		result.AddWarning("cursor_agent_prompt_hook_unavailable", "Cursor Agent CLI 2026.10.01 does not send beforeSubmitPrompt; prompt text is not inspected. Check hook_decision rows for actual coverage")
-	}
 	// Readiness, not the probe: another process on the port answers
 	// /health too (GAP-1029).
+	var health []byte
 	if result.Readiness.Gateway {
 		if body, err := enterprisestatus.SettledGatewayHealth(ctx, windowsStandaloneGatewayHealth, 500*time.Millisecond, 8); err == nil {
 			appendStandaloneGatewayWarnings(result, body, windowsStandaloneGatewayStatus())
+			health = body
 		}
 	}
+	appendHookEventAdvisories(result, report.CursorTargetEnabled, health)
 	if layout, err := windowsEnterpriseHotConfigLayout(); err == nil {
 		appendAdmissionIssueWarnings(result, layout.DataDir, layout.GuardianAuthDir)
 	}
@@ -2990,16 +3020,23 @@ var windowsEnterpriseUnprotectedAgentsReader = func() ([]enterprisehooks.Unprote
 	return enterprisehooks.ReadWindowsUnprotectedAgents(layout.ManifestPath)
 }
 
+var windowsEnterpriseUnprotectedPolicyReader = func() (*config.Config, error) {
+	return loadWindowsEnterpriseStandaloneConfig("")
+}
+
 // applyWindowsEnterpriseUnprotectedAgents names every agent the enumerator
 // found installed for an eligible user but could not enroll (no verified
 // hook contract, below the platform minimum, an install the guardian cannot
 // manage, or an unreadable version) and marks the deployment
-// security-incomplete. Each is one account's agent, so every action, verify
-// included, reports it as a warning for that account: the rest of the host
-// stays compliant, and ensure never loops on a state only the user or
-// administrator can change. An unreadable record hides which agents they
-// are, so verify fails on it.
+// security-incomplete. Under unverified_versions: refuse, status and verify
+// fail for each known uncovered agent. Other actions report warnings, so
+// ensure does not loop on a state only the user or administrator can change.
+// An unreadable record hides which agents they are, so verify fails on it.
 func applyWindowsEnterpriseUnprotectedAgents(result *enterprisestatus.Result) {
+	installedConfig, policyErr := windowsEnterpriseUnprotectedPolicyReader()
+	refuseUnverified := func(connector string) bool {
+		return installedConfig != nil && installedConfig.Enterprise.Enrollment.UnverifiedVersionsFor(connector) == config.EnterpriseUnverifiedRefuse
+	}
 	agents, err := windowsEnterpriseUnprotectedAgentsReader()
 	if stale := (enterprisehooks.UnprotectedAgentsStaleError{}); errors.As(err, &stale) || errors.Is(err, os.ErrNotExist) {
 		age := stale.Age
@@ -3026,11 +3063,17 @@ func applyWindowsEnterpriseUnprotectedAgents(result *enterprisestatus.Result) {
 		result.MarkCoverageIncomplete(enterprisehooks.UnprotectedCodeInstallScanIncomplete)
 		return
 	}
+	if (policyErr != nil || installedConfig == nil) && len(agents) > 0 &&
+		(result.Action == "status" || result.Action == "verify") {
+		result.AddError("config_invalid", "the installed config could not be read to determine whether the unprotected agents must be refused")
+	}
 	// One machine-wide OpenCode V1 copy is one warning with the user count
 	// (GAP-0071); every account still counts below.
 	sharedLines, sharedEntry := enterprisehooks.CollapseSharedOpenCodeV1(agents, "")
 	for _, line := range sharedLines {
-		result.AddWarning(line.Code, line.Message())
+		if result.Action != "status" && result.Action != "verify" || !refuseUnverified("opencode") {
+			result.AddWarning(line.Code, line.Message())
+		}
 	}
 	hookVerified := windowsEnterpriseEnrolledHookVerified(result.Enrollment.Accounts)
 	for _, agent := range agents {
@@ -3046,8 +3089,11 @@ func applyWindowsEnterpriseUnprotectedAgents(result *enterprisestatus.Result) {
 			// OpenCode V1 (rel-1-0-6 GAP-0037).
 			result.MarkCoverageIncomplete(agent.Code)
 		}
-		// unverified_versions: refuse that nothing enforces fails verify.
-		if result.Action == "verify" && (agent.Refusal == enterprisehooks.RefusalMissing ||
+		if (result.Action == "status" || result.Action == "verify") &&
+			agent.Code != enterprisehooks.UnprotectedCodeInstallScanIncomplete &&
+			agent.Refusal != enterprisehooks.RefusalEnforced && refuseUnverified(agent.Connector) {
+			result.AddError(agent.Code, agent.Message())
+		} else if result.Action == "verify" && (agent.Refusal == enterprisehooks.RefusalMissing ||
 			agent.Code == enterprisehooks.UnprotectedCodeKiroCLIBelowHookFloor ||
 			agent.Code == enterprisehooks.UnprotectedCodeKiroIDEBelowGlobalHooksFloor) {
 			result.AddError(agent.Code, agent.Message())
@@ -3461,15 +3507,22 @@ func loadWindowsEnterpriseStandaloneConfig(path string) (*config.Config, error) 
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
 	}
-	restore := setTemporaryEnvironment(map[string]string{
-		managed.ConfigPathEnv:            path,
+	restore := setTemporaryEnvironment(windowsStandaloneServiceEnvironment(layout, path))
+	defer restore()
+	return config.LoadManagedFileForLifecycleRecovery(path)
+}
+
+// windowsStandaloneServiceEnvironment is the environment the gateway service
+// and the guardian run with for the installed layout, with configPath as its
+// config.yaml: an administrator's own prompt carries none of it.
+func windowsStandaloneServiceEnvironment(layout managed.StandaloneLayout, configPath string) map[string]string {
+	return map[string]string{
+		managed.ConfigPathEnv:            configPath,
 		"DEFENSECLAW_HOME":               layout.DataDir,
 		managed.DeploymentModeEnv:        managed.DeploymentModeManagedEnterprise,
 		managed.EnterpriseProfileEnv:     managed.ProfileStandalone,
 		managed.WindowsServiceAccountEnv: layout.ServiceUser,
-	})
-	defer restore()
-	return config.LoadManagedFileForLifecycleRecovery(path)
+	}
 }
 
 // windowsEnterpriseConfigAPIPort returns the gateway.api_port of path (the
@@ -5283,6 +5336,7 @@ func runWindowsEnterpriseStandaloneEnsureOnce(
 		if repaired := repairWindowsEnterpriseClaudeDropIn(); repaired != "" {
 			result.Changes = append(result.Changes, repaired)
 		}
+		result.Changes = append(result.Changes, repairWindowsEnterpriseRightsOnlyDrift()...)
 	}
 	var cleanupManifest func()
 	if plan.Action == "install" && strings.TrimSpace(actionOpts.manifestPath) == "" && strings.TrimSpace(actionOpts.mode) == "" {

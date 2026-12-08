@@ -25,6 +25,8 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/defenseclaw/defenseclaw/internal/sandboxruntime"
 )
 
 // In-image Codex system policy. On Linux Codex reads both files from
@@ -98,6 +100,9 @@ func (c *CodexConnector) SandboxArtifacts(target SandboxRenderTarget) (SandboxAr
 	if err != nil {
 		return SandboxArtifacts{}, err
 	}
+	if rt.ingress.Runtime == sandboxruntime.Box {
+		return renderCodexBoxArtifacts(rt, hookFiles)
+	}
 	requirements, err := renderCodexSandboxRequirements(rt)
 	if err != nil {
 		return SandboxArtifacts{}, err
@@ -134,6 +139,58 @@ func (c *CodexConnector) SandboxArtifacts(target SandboxRenderTarget) (SandboxAr
 	})
 }
 
+// Box keeps CODEX_HOME writable for normal Codex state. The enforcing hook
+// contract lives in per-session system requirements outside CODEX_HOME.
+func renderCodexBoxArtifacts(rt resolvedSandboxTarget, hookFiles []SandboxFile) (SandboxArtifacts, error) {
+	requirements, err := renderCodexSandboxRequirements(rt)
+	if err != nil {
+		return SandboxArtifacts{}, err
+	}
+	managed, err := renderCodexSandboxManagedConfig(rt, "box")
+	if err != nil {
+		return SandboxArtifacts{}, err
+	}
+	cfg := map[string]interface{}{}
+	if err := toml.Unmarshal(managed, &cfg); err != nil {
+		return SandboxArtifacts{}, fmt.Errorf("decode Codex Box controls: %w", err)
+	}
+	cfg["notify"] = []string{path.Join(rt.layout.HookDir, codexSandboxNotifyScript)}
+	cfg["sandbox_mode"] = "danger-full-access"
+	features, ok := cfg["features"].(map[string]interface{})
+	if !ok {
+		return SandboxArtifacts{}, fmt.Errorf("codex Box features are missing")
+	}
+	features["hooks"] = true
+	managedBody, err := toml.Marshal(cfg)
+	if err != nil {
+		return SandboxArtifacts{}, fmt.Errorf("render Codex Box managed config: %w", err)
+	}
+	requirementCfg := map[string]interface{}{}
+	if err := toml.Unmarshal(requirements, &requirementCfg); err != nil {
+		return SandboxArtifacts{}, fmt.Errorf("decode Codex Box requirements: %w", err)
+	}
+	// An empty managed allowlist excludes user and project MCP subprocesses.
+	requirementCfg["mcp_servers"] = map[string]interface{}{}
+	requirements, err = toml.Marshal(requirementCfg)
+	if err != nil {
+		return SandboxArtifacts{}, fmt.Errorf("render Codex Box requirements: %w", err)
+	}
+	if err := verifyCodexSandboxPolicy(requirements, managedBody, rt, "box"); err != nil {
+		return SandboxArtifacts{}, err
+	}
+	files := append(hookFiles,
+		SandboxFile{Path: path.Join(rt.layout.HookDir, codexSandboxNotifyScript), Mode: 0o755, Owner: SandboxOwnerRoot, Data: renderCodexSandboxNotifyBridge(rt.ingressAddr)},
+		SandboxFile{Path: CodexSandboxRequirementsPath, Mode: 0o644, Owner: SandboxOwnerRoot, Data: requirements},
+		SandboxFile{Path: CodexSandboxManagedConfigPath, Mode: 0o644, Owner: SandboxOwnerRoot, Data: managedBody},
+		SandboxFile{Path: path.Join(rt.layout.HomeDir, ".codex", "config.toml"), Mode: 0o600, Owner: SandboxOwnerUser, Data: []byte("# Box user settings\n")},
+	)
+	return finalizeSandboxArtifactsFor(rt, SandboxArtifacts{
+		Connector: "codex", HookContract: rt.contract.ContractID, TamperTier: SandboxTamperTierManaged,
+		Files: files, Env: map[string]string{"CODEX_HOME": path.Join(rt.layout.HomeDir, ".codex")},
+		Binaries: append(sandboxHookRuntimeBinaries(), SandboxBinary{Name: "codex", Role: SandboxBinaryHarness}),
+	})
+}
+
 // codexSandboxRequirementsLayout is the Unix counterpart of the Windows
 // machine layout: hooks.managed_dir instead of hooks.windows_managed_dir and
 // a POSIX handler bound to one event and one contract.
@@ -142,11 +199,11 @@ func codexSandboxRequirementsLayout(rt resolvedSandboxTarget) (codexMachineRequi
 	if err != nil {
 		return codexMachineRequirementsLayout{}, err
 	}
-	hookScript := path.Join(SandboxHookDir, "codex-hook.sh")
+	hookScript := path.Join(rt.layout.HookDir, "codex-hook.sh")
 	contractID := rt.contract.ContractID
 	return codexMachineRequirementsLayout{
 		managedDirKey: "managed_dir",
-		managedDir:    SandboxHookDir,
+		managedDir:    rt.layout.HookDir,
 		samePath: func(left, right string) bool {
 			return strings.TrimSpace(left) != "" && path.Clean(left) == path.Clean(right)
 		},
@@ -276,6 +333,12 @@ func verifyCodexSandboxPolicy(requirements, managedConfig []byte, rt resolvedSan
 	if err := layout.verify(cfg); err != nil {
 		return fmt.Errorf("verify Codex sandbox requirements: %w", err)
 	}
+	if rt.ingress.Runtime == sandboxruntime.Box {
+		servers, ok := cfg["mcp_servers"].(map[string]interface{})
+		if !ok || len(servers) != 0 {
+			return fmt.Errorf("verify Codex sandbox requirements: Box MCP allowlist is not closed")
+		}
+	}
 	hooks, _ := cfg["hooks"].(map[string]interface{})
 	matrix := make(map[string]interface{}, len(hooks))
 	for key, value := range hooks {
@@ -284,7 +347,7 @@ func verifyCodexSandboxPolicy(requirements, managedConfig []byte, rt resolvedSan
 		}
 		matrix[key] = value
 	}
-	if err := verifyManagedCodexHookMatrix(matrix, CodexSandboxRequirementsPath, SandboxHookDir, rt.opts); err != nil {
+	if err := verifyManagedCodexHookMatrix(matrix, CodexSandboxRequirementsPath, rt.layout.HookDir, rt.opts); err != nil {
 		return fmt.Errorf("verify Codex sandbox hook matrix: %w", err)
 	}
 
@@ -295,7 +358,7 @@ func verifyCodexSandboxPolicy(requirements, managedConfig []byte, rt resolvedSan
 	if managed["check_for_update_on_startup"] != false {
 		return fmt.Errorf("verify Codex sandbox managed config: update check is not disabled")
 	}
-	wantNotify := []interface{}{path.Join(SandboxHookDir, codexSandboxNotifyScript)}
+	wantNotify := []interface{}{path.Join(rt.layout.HookDir, codexSandboxNotifyScript)}
 	if !reflect.DeepEqual(managed["notify"], wantNotify) {
 		return fmt.Errorf("verify Codex sandbox managed config: notify = %#v", managed["notify"])
 	}

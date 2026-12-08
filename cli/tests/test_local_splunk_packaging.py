@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -23,7 +24,7 @@ from defenseclaw.observability.local_splunk import (
     NativeLocalSplunkController,
     _credential_values,
 )
-from defenseclaw.observability.local_stack import CommandResult, CommandTimeoutError, LocalStackError
+from defenseclaw.observability.local_stack import CommandResult, LocalStackError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BUNDLE = REPO_ROOT / "bundles" / "splunk_local_bridge"
@@ -273,10 +274,9 @@ def test_local_splunk_rejects_unsupported_engine_before_cached_image_or_compose(
 
 
 class ImagePreflightDocker:
-    def __init__(self, architecture: str, cached: bool, emulation_exit: int = 0) -> None:
+    def __init__(self, architecture: str, cached: bool) -> None:
         self.architecture = architecture
         self.cached = cached
-        self.emulation_exit = emulation_exit
         self.calls: list[tuple[str, ...]] = []
 
     def run(self, argv, *, timeout, capture=True, env=None):
@@ -290,21 +290,29 @@ class ImagePreflightDocker:
             return CommandResult(command, 0 if self.cached else 1)
         if command[1] == "pull":
             return CommandResult(command, 0)
-        if command[1] == "run":
-            assert timeout <= 30
-            if self.emulation_exit == 124:
-                raise CommandTimeoutError("emulation timed out", CommandResult(command, -1))
-            return CommandResult(command, self.emulation_exit, stderr="exec format error")
         raise AssertionError(f"unexpected Docker call: {command}")
 
 
-def _shell_image_preflight(tmp_path: Path, architecture: str, cached: bool, emulation_exit: int = 0):
+def _shell_image_preflight(
+    tmp_path: Path, architecture: str, cached: bool, emulation_exit: int = 0,
+    *, legacy_compose: bool = False, quoted_platform: bool = False, inline_comment: bool = False,
+):
     bridge = (BUNDLE / "bin" / "splunk-claw-bridge").read_text(encoding="utf-8")
     image_check = bridge[bridge.index("verify_splunk_image() {"):bridge.index("\ncleanup_stopped_service_containers() {")]
     calls = tmp_path / "docker-calls"
+    compose = tmp_path / "docker-compose.local.yml"
+    compose_text = (BUNDLE / "compose" / "docker-compose.local.yml").read_text(encoding="utf-8")
+    if legacy_compose:
+        compose_text = compose_text.replace("    platform: linux/amd64\n", "")
+    if quoted_platform:
+        compose_text = compose_text.replace("    platform: linux/amd64\n", '    platform: "linux/amd64"\n')
+    if inline_comment:
+        compose_text = compose_text.replace("    platform: linux/amd64\n", "    platform: linux/amd64   # pinned\n")
+    compose.write_text(compose_text, encoding="utf-8")
     probe = (
         'run_with_time_limit() { shift; "$@"; }\n'
         'fail() { printf "%s\\n" "$1" >&2; exit 1; }\n'
+        + f'compose_file() {{ printf %s {shlex.quote(str(compose))}; }}\n'
         + image_check + "\n"
         + 'docker() { printf "%s\\n" "$*" >> "$DOCKER_CALLS"; '
         + 'case "$1 $2" in "info --format") echo "$ENGINE_ARCH" ;; '
@@ -351,66 +359,54 @@ def test_local_splunk_uses_amd64_image_on_native_and_emulated_engines(
         result, calls = _shell_image_preflight(tmp_path, architecture, cached)
         assert result.returncode == 0, result.stderr
         assert calls == [" ".join(command) for command in expected]
-    runner = ImagePreflightDocker(architecture, cached)
-    _native_image_preflight(tmp_path, runner).verify_splunk_image()
-    assert runner.calls == expected
+    if architecture.lower() in {"amd64", "x86_64"}:
+        runner = ImagePreflightDocker(architecture, cached)
+        _native_image_preflight(tmp_path, runner).verify_splunk_image()
+        assert runner.calls == expected
+
+
+@pytest.mark.parametrize("architecture", ["arm64", "aarch64"])
+def test_native_local_splunk_refuses_arm64_before_image_actions(tmp_path: Path, architecture: str) -> None:
+    runner = ImagePreflightDocker(architecture, cached=True)
+    with pytest.raises(LocalStackError, match="needs a linux/amd64 Docker engine"):
+        _native_image_preflight(tmp_path, runner).verify_splunk_image()
+    assert runner.calls == [("info", "--format", "{{.Architecture}}")]
 
 
 @pytest.mark.parametrize("architecture", ["arm64", "aarch64"])
 @pytest.mark.parametrize("cached", [False, True])
 @pytest.mark.parametrize("emulation_exit", [1, 124])
-def test_arm_without_emulation_leaves_existing_stack_untouched(
+@pytest.mark.skipif(os.name == "nt", reason="exercises the Unix bridge")
+def test_arm_without_emulation_is_refused(
     tmp_path: Path, architecture: str, cached: bool, emulation_exit: int,
 ) -> None:
-    if os.name != "nt":
-        result, calls = _shell_image_preflight(tmp_path, architecture, cached, emulation_exit)
-        assert result.returncode != 0
-        assert "enable amd64 emulation" in result.stderr
-        assert "--enterprise" in result.stderr
-        assert not any(call.startswith("compose ") for call in calls)
-    runner = ImagePreflightDocker(architecture, cached, emulation_exit)
-    controller = _native_image_preflight(tmp_path, runner)
-    previous_env = controller.env_file.read_bytes()
-    with pytest.raises(LocalStackError, match="enable amd64 emulation.*--enterprise"):
-        controller.up()
-    assert not any(command[0] == "compose" for command in runner.calls)
-    assert controller.env_file.read_bytes() == previous_env
+    result, calls = _shell_image_preflight(tmp_path, architecture, cached, emulation_exit)
+    assert result.returncode != 0
+    assert "check amd64 emulation, Docker health and free disk" in result.stderr
+    assert "--enterprise" in result.stderr
+    assert any(call.startswith("run ") for call in calls)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="exercises the Unix bridge")
-@pytest.mark.parametrize("verified,matches", [("splunk/splunk:10.2.0", True), ("other:tag", False), ("", False)])
-def test_bridge_reuses_only_the_selected_image_preflight(tmp_path: Path, verified: str, matches: bool) -> None:
-    stack = tmp_path / "stack"
-    shutil.copytree(BUNDLE, stack)
-    env_file = stack / "env" / ".env"
-    env_file.write_text("SPLUNK_IMAGE=splunk/splunk:10.2.0\n", encoding="utf-8")
-    env_file.chmod(0o600)
-    # Stop immediately after the preflight boundary, before touching Compose.
-    (stack / "splunk" / "package_local_mode_app.sh").write_text("exit 42\n", encoding="utf-8")
-    docker = tmp_path / "docker"
-    docker.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-    docker.chmod(0o755)
-    result = subprocess.run(
-        ["bash", str(stack / "bin" / "splunk-claw-bridge"), "up", "--env-file", str(env_file)],
-        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE": verified},
-        capture_output=True, text=True, timeout=15, check=False,
-    )
-    if matches:
-        assert result.returncode == 42, result.stderr
-    else:
-        assert result.returncode != 0
-        assert "cannot read Docker engine architecture" in result.stderr
+def test_arm_shell_bridge_refuses_compose_without_amd64_pin(tmp_path: Path) -> None:
+    result, calls = _shell_image_preflight(tmp_path, "arm64", cached=False, legacy_compose=True)
+    assert result.returncode != 0
+    assert "refresh the bundle" in result.stderr
+    assert calls == ["info --format {{.Architecture}}"]
 
 
-def test_arm_start_with_legacy_compose_requests_refresh_before_docker_changes(tmp_path: Path) -> None:
-    runner = ImagePreflightDocker("arm64", cached=True)
-    controller = _native_image_preflight(tmp_path, runner)
-    compose = controller.compose_file
-    compose.write_text(compose.read_text().replace("    platform: linux/amd64\n", ""))
-    with pytest.raises(LocalStackError, match="--refresh-bundle"):
-        controller.up()
-    assert runner.calls == [("info", "--format", "{{.Architecture}}")]
+@pytest.mark.skipif(os.name == "nt", reason="exercises the Unix bridge")
+def test_arm_shell_bridge_accepts_quoted_amd64_pin(tmp_path: Path) -> None:
+    result, calls = _shell_image_preflight(tmp_path, "arm64", cached=True, quoted_platform=True)
+    assert result.returncode == 0, result.stderr
+    assert any(call.startswith("run ") for call in calls)
 
+
+@pytest.mark.skipif(os.name == "nt", reason="exercises the Unix bridge")
+def test_arm_shell_bridge_accepts_amd64_pin_with_comment(tmp_path: Path) -> None:
+    result, calls = _shell_image_preflight(tmp_path, "arm64", cached=True, inline_comment=True)
+    assert result.returncode == 0, result.stderr
+    assert any(call.startswith("run ") for call in calls)
 
 def test_local_splunk_pins_only_the_splunk_service_to_amd64() -> None:
     import yaml
@@ -703,7 +699,6 @@ def test_wheel_resolves_complete_splunk_bundle_outside_checkout(
                 "from defenseclaw.observability.local_splunk import validate_bundle_assets;"
                 "p=validate_bundle_assets(bundled_splunk_bridge_dir());"
                 "assert (p/'compose'/'docker-compose.local.yml').is_file();"
-                "assert (p/'compose'/'docker-compose.recovery-amd64.yml').is_file();"
                 "assert (p/'splunk'/'apps'/'defenseclaw_local_mode'/'lookups'/'dcso_risk_state_labels.csv').is_file();"
                 "assert (p/'splunk'/'apps'/'defenseclaw_local_mode'/'lookups'/'dcso_severity_labels.csv').is_file();"
                 "assert sys.argv[2] not in str(p);print(p)"

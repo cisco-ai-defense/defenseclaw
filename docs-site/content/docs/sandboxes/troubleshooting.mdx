@@ -120,7 +120,7 @@ On Linux the doctor compares `gateway.toml` and `gateway.env` with the start of 
 
 **Fix.** Stop that gateway, then start the service. For another account's gateway, hand it over ([Linux](/docs/sandboxes/linux#one-openshell-gateway-per-machine), [macOS](/docs/sandboxes/macos#one-openshell-gateway-per-mac)). `--fix` leaves this to you.
 
-If another program already listens on your sandbox ingress or egress port, `defenseclaw sandbox setup` offers the next free port and writes it as `openshell.ingress_port` or `openshell.egress_port`. Answer no to keep your port and free it yourself.
+For a `config_version` 9 file, if another program already listens on your sandbox ingress or egress port, `defenseclaw sandbox setup` offers the next free port and writes it as `openshell.ingress_port` or `openshell.egress_port`. Answer no to keep your port and free it yourself. For `config_version` 10, see the [sandbox guide](/docs/sandboxes/guide) for the current keys.
 
 **Check.** `defenseclaw sandbox doctor` shows the gateway service active.
 

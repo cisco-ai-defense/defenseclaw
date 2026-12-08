@@ -278,7 +278,7 @@ func TestSandboxHardeningBakesPathAndWorkloadLogDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sandbox, err := renderSandboxHardening()
+	sandbox, err := renderSandboxHardeningAt(SandboxHookPATH, SandboxHookLogDir)
 	if err != nil {
 		t.Fatal(err)
 	}

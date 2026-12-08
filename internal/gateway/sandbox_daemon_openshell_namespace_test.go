@@ -18,7 +18,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 
@@ -29,8 +29,9 @@ import (
 // gateway still runs on the old port and the new one is free: account B's
 // daemon started B's gateway there and its start ended A's sandboxes. A
 // managed gateway of another account, on any port, now refuses the start
-// with the neutral account-busy text.
+// and names the holder and recovery.
 func TestManagedGatewayStartWaitsForAnotherAccountsManagedGatewayOnAnyPort(t *testing.T) {
+	stubSandboxAccountNow(t, func(int) (string, error) { return "sandbox-holder", nil })
 	const cfg = "/etc/defenseclaw/openshell/gateway.toml"
 	settings := sandboxrelay.DaemonSettings{Enterprise: sandboxrelay.EnterpriseOpenShell{
 		Install: "prerequisite", Driver: "docker", GatewayPort: 17670, GatewayConfigPath: cfg}}
@@ -68,12 +69,53 @@ func TestManagedGatewayStartWaitsForAnotherAccountsManagedGatewayOnAnyPort(t *te
 				return
 			}
 			var apiErr *sandboxapi.Error
-			if !errors.As(err, &apiErr) || apiErr.Message != sandboxAccountBusyMessage {
+			if !errors.As(err, &apiErr) || !strings.Contains(apiErr.Message, "Account sandbox-holder holds the sandbox slot") ||
+				!strings.Contains(apiErr.Message, "Ask sandbox-holder to stop their sandboxes, or use another host") {
 				t.Fatalf("start beside another account's managed gateway = %v, want the account-busy refusal", err)
 			}
 			if started {
 				t.Fatalf("the gateway was started beside another account's managed gateway: %v", r.ran())
 			}
 		})
+	}
+}
+
+func TestManagedGatewayPortListenerNeedsManagedProcessProof(t *testing.T) {
+	stubSandboxAccountNow(t, func(int) (string, error) { return "sandbox-holder", nil })
+	const cfg = "/etc/defenseclaw/openshell/gateway.toml"
+	for _, tc := range []struct {
+		name, procs, reason string
+	}{
+		{"unrelated listener", "5002 4242 /usr/bin/python3 -m http.server 17670\n", SandboxPortBusyReason},
+		{"managed gateway", "5002 4242 /usr/bin/openshell-gateway --config " + cfg + "\n", SandboxAccountBusyReason},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newOpenShellRig(t, "linux")
+			r.holder = func(int) int { return 5002 }
+			r.o.hostProcs = func(context.Context) (string, error) { return tc.procs, nil }
+			_, err := r.o.ensureRunning(context.Background(), 17670, cfg)
+			var apiErr *sandboxapi.Error
+			if !errors.As(err, &apiErr) || apiErr.Detail != tc.reason {
+				t.Fatalf("%s = %v, want %s", tc.name, err, tc.reason)
+			}
+			if tc.reason == SandboxPortBusyReason && strings.Contains(apiErr.Message, "sandbox-holder") {
+				t.Fatalf("unrelated listener blamed an account for sandboxes: %v", apiErr)
+			}
+		})
+	}
+}
+
+func TestMacUnknownPortOwnerNamesManagedGatewayAccount(t *testing.T) {
+	stubSandboxAccountNow(t, func(int) (string, error) { return "sandbox-holder", nil })
+	const cfg = "/etc/defenseclaw/openshell/gateway.toml"
+	r := newOpenShellRig(t, "darwin")
+	r.o.hostProcs = func(context.Context) (string, error) {
+		return "5002 4242 /usr/bin/openshell-gateway --config " + cfg + "\n", nil
+	}
+	r.holder = func(int) int { return -1 } // macOS lsof cannot see the other account's PID
+	_, err := r.o.ensureRunning(context.Background(), 17670, cfg)
+	var apiErr *sandboxapi.Error
+	if !errors.As(err, &apiErr) || !strings.Contains(apiErr.Message, "Account sandbox-holder holds the sandbox slot") {
+		t.Fatalf("unknown macOS listener owner = %v", err)
 	}
 }

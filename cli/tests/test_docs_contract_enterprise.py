@@ -226,7 +226,31 @@ FACTS = [
         (('guardrail/user-and-group-policies.mdx',),
          'selects the members of that local group'),
         (('guardrail/user-and-group-policies.mdx',),
-         'A bare name also selects, by its name part,'),
+         "**Preview:** A bare name can select a directory group only in the account's verified own domain. To select a group in a trusted domain, write its full"),
+        (('guardrail/user-and-group-policies.mdx',),
+         r"Preview: A bare name selects the `DOMAIN\name` or `name@domain` group only in the account's verified own domain"),
+        (('guardrail/user-and-group-policies.mdx',),
+         "On Windows, a bare name selects only groups in the account's SID domain"),
+        (('guardrail/user-and-group-policies.mdx',),
+         'built-in, well-known, Entra and local machine groups require a qualified name or SID'),
+    ]),
+    ('opencode_v1_and_secure_client_version_copy', [
+        (('enterprise/threat-model.mdx',),
+         "**OpenCode V1 is unprotected.** It never runs DefenseClaw's V2 plugin."),
+        (('enterprise/secure-client.mdx',),
+         'an unsupported older version'),
+        (('enterprise/secure-client.mdx',),
+         'An incompatible prior contract also uses open delivery unless the Kiro floor check refuses the change'),
+        (('enterprise/secure-client.mdx',),
+         'A new Kiro CLI enrollment below its hook floor is refused'),
+        (('enterprise/secure-client.mdx',),
+         'A Kiro IDE below its hook floor or with an unreadable version is refused'),
+        (('enterprise/secure-client.mdx',),
+         'An older Kiro CLI with an existing enrollment may keep its hooks repaired, including when the enrollment recorded no prior version'),
+        (('enterprise/secure-client.mdx',),
+         'While below the floor, a change from a recorded agent version or contract is refused'),
+        (('connectors/kiro.mdx',),
+         'If that enrollment recorded no version, a later below-floor version may also keep repairs'),
     ]),
     ('gap_0595_matched_group_source_lists_every_value', [
         (('guardrail/user-and-group-policies.mdx',),
@@ -640,9 +664,9 @@ def test_windows_codex_held_file_rows_say_standalone_and_when_it_changes(name: s
 
 
 def test_sandbox_docs_name_the_openshell_release_setup_installs() -> None:
-    version_go = (ROOT / "internal/openshell/version.go").read_text(encoding="utf-8")
+    version_go = (ROOT / "internal/sandbox/openshell/version.go").read_text(encoding="utf-8")
     match = re.search(r'InstallerVersion = "(\d+\.\d+\.\d+)"', version_go)
-    assert match, "internal/openshell/version.go no longer defines InstallerVersion"
+    assert match, "internal/sandbox/openshell/version.go no longer defines InstallerVersion"
     pinned = match.group(1)
     assert f"Setup installs OpenShell {pinned}" in _flat("sandboxes/index.mdx")
     for page in (
@@ -777,3 +801,31 @@ def test_defenseclaw_folder_rule_names_the_accounts_it_holds_for() -> None:
     assert "reports no `guardian_target_user_path`" in machine_text
     assert "`agent_install_scan_incomplete`" in machine_text
     assert "`enterprise hooks status`" in machine_text
+
+
+def test_sandbox_cli_backend_reference_names_every_accepted_box_option() -> None:
+    """Every generated backend flag row must name the Box Preview backend."""
+    from defenseclaw import sandbox_backends
+
+    assert sandbox_backends.lookup(sandbox_backends.BOX) is not None
+    page = (DOCS / "reference/sandbox-cli.mdx").read_text(encoding="utf-8")
+    rows = [line for line in page.splitlines() if line.startswith("| `--backend` |")]
+    assert len(rows) >= 8, "generated sandbox CLI backend options disappeared"
+    for row in rows:
+        assert "openshell or box" in row, row
+
+
+def test_box_discard_recovery_help_matches_generated_reference() -> None:
+    """The Box recovery archive path must be explained in Python, Go and docs."""
+    from defenseclaw.commands import cmd_sandbox
+
+    setup = next(cmd for cmd in cmd_sandbox.SANDBOX_COMMANDS if cmd.path == ("setup",))
+    python_help = next(flag.help for flag in setup.flags if flag.name == "discard-recovery")
+    assert "archive a stuck setup journal and print its path" in python_help
+    reference = (DOCS / "reference/sandbox-cli.mdx").read_text(encoding="utf-8")
+    row = next(line for line in reference.splitlines() if line.startswith("| `--discard-recovery` |"))
+    assert python_help in row
+    go_source = (ROOT / "internal/cli/sandbox.go").read_text(encoding="utf-8")
+    assert python_help in go_source
+    for text in (python_help, row, go_source):
+        assert "config.yaml.v9.bak" in text and "may be older" in text

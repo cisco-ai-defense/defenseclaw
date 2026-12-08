@@ -141,9 +141,8 @@ func resolveHTTPUserIdentity(r *http.Request, rawBody []byte) llmEventUser {
 // sandboxRequestUser is the user the records of a sandbox request name. A
 // verified Agent Substrate actor's records name its person, the subject the
 // actor listener attached from the registration (attachSubstrateSubject):
-// user.id the OIDC subject, id_kind oidc_subject, and, because the record
-// names the verified subject, its directory facts at assurance verified with
-// identity source oidc (requestIdentityFor). user.name is the bare name, as
+// user.id, its namespace and directory facts at assurance verified with
+// the sign-in source (requestIdentityFor). user.name is the bare name, as
 // on the host's verified path: the email-shaped principal is a directory
 // fact, never the name (substrate-1 GAP-0263). An actor with no bound person
 // names nobody. Neither is the binding's host user: a Substrate binding has
@@ -202,8 +201,8 @@ func resolveHTTPUser(r *http.Request, rawBody []byte) llmEventUser {
 // substrateRequestUser is the user of a verified Agent Substrate actor's
 // request (GAP-0485): the person or CI workload the launcher verified and
 // bound to the actor (attachSubstrateSubject), so the record carries its
-// principal, defenseclaw.user.identity.source (oidc or workload_oidc) and
-// a verified principal assurance. The actor's binding names no host
+// principal, defenseclaw.user.identity.source and verified assurance.
+// The actor's binding names no host
 // account, and the gateway pod's own account (the fallback of an empty
 // pair) is never the user of an actor's record: an actor with no bound
 // person has no user. ok is false for a request that is not an actor's.
@@ -389,11 +388,11 @@ func v8UserName(name string, ascii func(string) observability.Optional[string]) 
 }
 
 // v8UserIDKind renders the id namespace for a v8 builder input. The attribute
-// is a closed enum, so anything outside it is omitted rather than passed
-// through.
+// is a closed enum. Nested endpoint health targets use their own OS-only
+// namespace, derived separately from the guardian target's account ID.
 func v8UserIDKind(kind string) observability.Optional[string] {
 	switch kind {
-	case useridentity.KindWindowsSID, useridentity.KindPOSIXUID:
+	case useridentity.KindWindowsSID, useridentity.KindPOSIXUID, substrateSubjectIDKind, substrateKubeUserIDKind:
 		return observability.Present(kind)
 	default:
 		return observability.Absent[string]()

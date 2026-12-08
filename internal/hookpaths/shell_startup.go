@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -37,22 +38,19 @@ type ShellStartup struct {
 // CurrentShellStartup reads the startup from this process's environment.
 func CurrentShellStartup() ShellStartup {
 	var s ShellStartup
-	if os.Getenv("BASH_ENV") != "" || os.Getenv("ENV") != "" {
-		s.File = true
-	}
 	for _, entry := range os.Environ() {
-		name, _, _ := strings.Cut(entry, "=")
-		function, exported := strings.CutPrefix(name, "BASH_FUNC_")
+		name, val, _ := strings.Cut(entry, "=")
+		if actionfacts.IsShellStartupEnvVar(name) && val != "" {
+			s.File = true
+			continue
+		}
+		function, valid, exported := actionfacts.ParseExportedBashFunc(name)
 		if !exported {
 			continue
 		}
-		function, modern := strings.CutSuffix(function, "%%")
-		if !modern {
-			var patched bool
-			if function, patched = strings.CutSuffix(function, "()"); !patched {
-				s.Other = true
-				continue
-			}
+		if !valid {
+			s.Other = true
+			continue
 		}
 		base := function[strings.LastIndexByte(function, '/')+1:]
 		if slices.Contains(shadowablePrograms, base) && !slices.Contains(s.Functions, base) {
@@ -189,15 +187,6 @@ func (s ShellStartup) mayChange(programs ...string) bool {
 	return false
 }
 
-// shellStartupCodeRunners are the programs that run code text the walk
-// does not read as calls (a string, a file, a trap action or a child shell,
-// which imports every exported function): when a statement names one, any
-// exported function may run.
-var shellStartupCodeRunners = map[string]bool{
-	"eval": true, "source": true, ".": true, "trap": true, "fc": true,
-	"sh": true, "bash": true, "dash": true, "zsh": true, "ksh": true, "mksh": true, "ash": true,
-}
-
 // shellStartupUnknown reports a shell startup that can change what a
 // statement runs: a startup file (BASH_ENV, ENV), an exported function for
 // which calls reports true (bash runs a function instead of the program or
@@ -211,24 +200,36 @@ var shellStartupCodeRunners = map[string]bool{
 // overwritten-redirect proofs (shellStartupUnknownForCommand); the touch -h
 // and replace-verb proofs read a ShellStartup (mayChange), which a per-user
 // gateway takes from the client's header.
+// ShellCommandUncertainEffects delegates shell startup, PATH, wrapper,
+// dynamic-dispatch, and complex-find uncertainty analysis to the single
+// authoritative implementation in actionfacts so hookpaths and actionfacts
+// never drift.
+func ShellCommandUncertainEffects(command, cwd, home string) []actionfacts.UncertainEffect {
+	return actionfacts.EvaluateUncertainEffects(actionfacts.Input{
+		Tool:       "Bash",
+		Command:    command,
+		CWD:        cwd,
+		ActiveHome: home,
+	}, actionfacts.Facts{})
+}
+
+// IsExecutionSensitiveEnvVar delegates environment-variable classification to
+// actionfacts.ClassifyEnvVarRole (single source of truth).
+func IsExecutionSensitiveEnvVar(name string) bool {
+	return actionfacts.ClassifyEnvVarRole(name).IsExecutionSensitive()
+}
+
 func shellStartupUnknown(calls func(function string) bool) bool {
-	if os.Getenv("BASH_ENV") != "" || os.Getenv("ENV") != "" {
-		return true
-	}
 	for _, entry := range os.Environ() {
-		name, _, _ := strings.Cut(entry, "=")
-		function, exported := strings.CutPrefix(name, "BASH_FUNC_")
+		name, val, _ := strings.Cut(entry, "=")
+		if actionfacts.IsShellStartupEnvVar(name) && val != "" {
+			return true
+		}
+		function, valid, exported := actionfacts.ParseExportedBashFunc(name)
 		if !exported {
 			continue
 		}
-		function, modern := strings.CutSuffix(function, "%%")
-		if !modern {
-			var patched bool
-			if function, patched = strings.CutSuffix(function, "()"); !patched {
-				return true
-			}
-		}
-		if function == "command_not_found_handle" || calls(function) {
+		if !valid || function == "command_not_found_handle" || calls(function) {
 			return true
 		}
 	}
@@ -287,7 +288,7 @@ func shellStartupCallNames(file *syntax.File) (names map[string]bool, any bool) 
 				if index == 0 {
 					add(text)
 				}
-				if shellStartupCodeRunners[text[strings.LastIndexByte(text, '/')+1:]] {
+				if actionfacts.IsShellCodeRunner(text) {
 					any = true
 				}
 			}

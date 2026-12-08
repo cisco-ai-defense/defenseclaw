@@ -838,8 +838,7 @@ func rotationWatchdogRunning(dataDir string) (bool, error) {
 	pidPath := filepath.Join(dataDir, watchdogPIDFile)
 	locked, info, err := watchdogIsLocked(pidPath)
 	if locked && (err != nil || !verifyWatchdogProcess(info)) {
-		info, err = watchdogOwnedRecordWait(pidPath, watchdogStartTimeout, watchdogStartInterval)
-		if err != nil {
+		if _, err := watchdogOwnedRecordWait(pidPath, watchdogStartTimeout, watchdogStartInterval); err != nil {
 			return false, fmt.Errorf("rotation watchdog PID publication: %w", err)
 		}
 		return true, nil

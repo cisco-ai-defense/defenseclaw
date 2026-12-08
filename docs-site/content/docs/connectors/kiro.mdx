@@ -158,7 +158,7 @@ On a managed computer the administrator sets this agent up in the managed config
 - **Custom agents in Kiro IDE.** Kiro IDE hides an agent that has hooks. Doctor reports `kiro_custom_agent_hooked` or `kiro_custom_agent_unhooked`; in the second case start `kiro-cli --v3` or `kiro-cli --agent defenseclaw`, or run `defenseclaw setup kiro` again.
 - **IDE-only users** are enrolled at the IDE's version with a `+kiro-ide` suffix (for example `1.2.4+kiro-ide`). An IDE older than 1.0.182 is reported as `kiro_ide_below_global_hooks_floor` in `status`, `enterprise policy show` and `verify`.
 - **Global file only.** The global file must hold every DefenseClaw entry as rendered; an entry disabled, removed or pointed at another command fails verification, and the guardian rewrites it. The guardian never writes a workspace copy, because `claw.workspace_dir` is machine-wide.
-- **kiro-cli floor.** A new enrollment needs kiro-cli 2.27.1 or later unless a supported IDE is installed. A user enrolled below 2.27.1 by an earlier release keeps being repaired at that version, but `status` reports that CLI as uncovered and `verify` fails. The guardian follows a self-update at or above 2.27.1 and does not follow a downgrade below it.
+- **kiro-cli floor.** A new enrollment needs kiro-cli 2.27.1 or later unless a supported IDE is installed. An older CLI with an existing enrollment can keep its hooks repaired at the recorded version and contract. If that enrollment recorded no version, a later below-floor version may also keep repairs. While below the floor, a change from a recorded agent version or contract is refused. `status` reports that CLI as uncovered and `verify` fails. The guardian follows a self-update at or above 2.27.1 and does not follow a downgrade below it.
 
 <Accordions>
 <Accordion title="Managed Windows details">
@@ -194,7 +194,6 @@ On a managed host the administrator's `guardrail.hook_fail_mode` decides what an
 - Kiro IDE before 1.0.182 reads only workspace hooks and is not counted as protected. When a supported kiro-cli is installed beside it, `defenseclaw setup kiro --workspace <project-root> --mode action --yes` also writes the project's workspace copy.
 - A hook that does not answer within Kiro's timeout is ignored and the tool runs.
 - An agent you pick with `--agent` or `/agent swap` runs without DefenseClaw's hooks.
-- **Known issue:** on Linux, macOS and Windows, Kiro CLI 3.3 and later (3.8.0 included) can send file edits that this release does not read, so action mode blocks those edits. Use observe mode for Kiro until the fix, planned for the next release ([Known issues](/docs/known-limits#known-issues)).
 - Some PowerShell command shapes are not fully read on Windows; the LLM judge is the second layer.
 
 ## Disable

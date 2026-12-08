@@ -55,7 +55,7 @@ The user's OpenShell gateway runs another file or extra flags, or settings that 
 
 One account at a time holds the sandbox ports (`account_busy`).
 
-**Fix.** Wait until that account has no sandbox running. The refusal does not name the other account.
+**Fix.** Ask the named account to stop its sandboxes and gateway, or use another host. If the listener’s account cannot be confirmed, ask your administrator to check it.
 
 **Check.** The person's `sandbox doctor` reports ready.
 
@@ -127,7 +127,7 @@ OpenShell reaches every sandbox over ssh as the person, and ssh refuses an accou
 
 One of DefenseClaw's two kernel controls (an SSH private key open, or an in-place write of a shell profile or autostart entry), or one of your own enforcing Tetragon policies, denied the open. Only processes below an enrolled user's command-line agent are affected.
 
-**Fix.** Run `enterprise linux tetragon status --user <name>`, then `audit export`. `enterprise linux tetragon pause` unblocks now. See [the help-desk runbook](/docs/enterprise/tetragon#when-a-control-blocks-something).
+**Fix.** Run `enterprise linux kernel status --user <name>`, then `audit export`. `enterprise linux kernel pause` unblocks now. See [the help-desk runbook](/docs/enterprise/tetragon#when-a-control-blocks-something).
 
 **Check.** The agent's open succeeds, and `tetragon status` no longer reports a would-block for the user.
 
@@ -136,7 +136,7 @@ One of DefenseClaw's two kernel controls (an SSH private key open, or an in-plac
 
 Plane C is off (`ai_discovery.runtime.enable_host_plane`), the helper cannot reach the socket, or the user has no anchored agent.
 
-**Fix.** Run `enterprise linux tetragon verify --ready-for consume`. See [Tetragon on a Linux fleet](/docs/enterprise/tetragon#troubleshooting).
+**Fix.** Run `enterprise linux kernel verify --ready-for consume`. See [Tetragon on a Linux fleet](/docs/enterprise/tetragon#troubleshooting).
 
 **Check.** The command reports ready.
 
@@ -160,8 +160,8 @@ When a sandbox can't run for a person, the refusal says why in words and the rec
 | `no_kvm` | `driver_fallback: none` and the CPU shows no virtualization or `/dev/kvm` is missing | Enable hardware (nested) virtualization, or allow the Docker fallback |
 | `driver_unsupported` | The organization's `driver` isn't one this computer can run | Set a driver the OS supports |
 | `prerequisite_missing` | OpenShell or Docker is missing or not set up, or the installed OpenShell runs no sandbox. The sentence names the piece, for example `sandboxes are unavailable: OpenShell 0.1.5 runs no DefenseClaw sandbox: OpenShell 0.1.6 or later is required; ask your administrator to upgrade OpenShell` | `status` and `verify` print the fix line (`openshell_prerequisite_missing`) |
-| `account_busy` | Another account holds the sandbox ports | Clears when that account has no sandbox running |
-| `sandbox_port_busy` | An ordinary process holds the configured sandbox ingress or egress port | Free that port, or set a different `openshell.ingress_port` or `openshell.egress_port` in the admin config |
+| `account_busy` | Another account holds the sandbox ports | Ask that account to stop its sandboxes and gateway, or use another host |
+| `sandbox_port_busy` | A process holds a sandbox port, or DefenseClaw cannot verify who holds the gateway port | Free an ordinary ingress or egress port, or ask an administrator to identify the gateway listener before starting a sandbox. Do not change the shared gateway port while another account runs sandboxes |
 
 ## Registration alert reasons
 
@@ -236,7 +236,7 @@ The text column quotes stable fragments; the complete notice adds the sandbox na
 | Foreign sandbox reported under `foreign_sandboxes: alert` | "wasn't started with" and "your organization was told." |
 | Settings drift (not for a changed rendered `gateway.toml` alone, which is reported without a pause) | "Sandboxes are paused: your OpenShell settings differ from your organization's" and "Ask IT to repair them." |
 | Policy can't load | "Your organization's sandbox policy can't be loaded on this computer." |
-| Another account holds the ports | "Sandboxes aren't available for your account on this computer right now: another account is using them" and "Try again when that account has no sandbox running." |
+| Another account holds the sandbox slot | When DefenseClaw can confirm the holder, the refusal names that account and asks it to stop its sandboxes, or tells you to use another host. An unconfirmed listener gets neutral advice. |
 | Your organization turned sandboxes off | "turned off by your organization" in `sandbox status`, `sandbox run` and `sandbox doctor` |
 | Your profile doesn't allow sandboxes | "your organization doesn't allow sandboxes for your account" in `sandbox status` (the `Sandboxes` row is off and names the profile; the `OpenShell` row is left out), `sandbox run` and the `sandbox doctor` rows |
 | OpenShell isn't installed, or its release runs no sandbox | `sandbox status` and `sandbox doctor` say so: the `OpenShell` row names the reason and the `Sandbox runtime` row says how to get help |

@@ -24,15 +24,15 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	launchdstandalone "github.com/defenseclaw/defenseclaw/packaging/launchd-standalone"
 	systemdunits "github.com/defenseclaw/defenseclaw/packaging/systemd"
 )
 
-// Enterprise OpenShell lifecycle (spec section 2.8). When openshell.enabled
+// Enterprise OpenShell lifecycle (spec section 2.8). When sandbox.enabled
 // is set on a standalone managed host the lifecycle
 //
-//   - renders the OpenShell gateway's configuration from enterprise.openshell
+//   - renders the OpenShell gateway's configuration from enterprise.sandbox.openshell
 //     into root-owned files under <ConfigDir>/openshell (openshell_render.go),
 //   - installs and enables, for every account, the user units that run the
 //     account's sandbox daemon and its OpenShell gateway, and the root-owned
@@ -117,17 +117,17 @@ const (
 // openshellSettings are the sandbox settings the lifecycle derives from the
 // validated administrator config.
 type openshellSettings struct {
-	// Enabled is openshell.enabled.
+	// Enabled is sandbox.enabled.
 	Enabled bool
 	// Install is prerequisite or setup; Driver docker, vm or auto (auto on
 	// Linux only: the per-user KVM probe picks vm or docker at sandbox
 	// start).
 	Install, Driver string
 	// Fallback is the host's docker fallback of the MicroVM driver
-	// (enterprise.openshell.driver_fallback tightened by openshell.admin):
+	// (enterprise.sandbox.openshell.driver_fallback tightened by sandbox.admin):
 	// docker, none, or "" where none applies (macOS, the docker driver).
 	Fallback string
-	// Version is the effective enterprise.openshell.version: an exact version,
+	// Version is the effective enterprise.sandbox.openshell.version: an exact version,
 	// a range or "" (any supported release). RaisedFrom keeps a lower pin.
 	Version, RaisedFrom string
 	// FloorConflict says the configured range ends at or below the floor.
@@ -136,11 +136,12 @@ type openshellSettings struct {
 	E2fsprogsDir  string
 	// TelemetryAllowed is openshell.admin.allow_upstream_telemetry.
 	TelemetryAllowed bool
-	// RequiredFor says openshell.admin or a profile's sandbox section sets
+	Image            config.OpenShellImageConfig
+	// RequiredFor says sandbox.admin or a profile's sandbox section sets
 	// required_for, which the docker_group_members advisory then covers
 	// (GAP-0554).
 	RequiredFor bool
-	// AllowDowngrade is enterprise.openshell.allow_downgrade: a setup pin
+	// AllowDowngrade is enterprise.sandbox.openshell.allow_downgrade: a setup pin
 	// below a release an account ran is applied, with a warning per
 	// account, instead of refused (rel-1-0-10:GAP-1781).
 	AllowDowngrade bool
@@ -153,14 +154,14 @@ func openshellSettingsOf(goos string, cfg *config.Config) openshellSettings {
 	if cfg == nil {
 		return s
 	}
-	o := cfg.Enterprise.OpenShell
-	s.Enabled = cfg.OpenShell.Enabled
+	o := cfg.Enterprise.Sandbox.OpenShell
+	s.Enabled = cfg.Sandbox.Enabled
 	s.Install = strings.ToLower(strings.TrimSpace(o.Install))
 	if s.Install == "" {
 		s.Install = config.EnterpriseOpenShellInstallPrerequisite
 	}
 	s.Driver = o.SandboxDriver(goos)
-	s.Fallback = o.SandboxDriverFallback(goos, cfg.OpenShell.Admin)
+	s.Fallback = o.SandboxDriverFallback(goos, cfg.Sandbox.Admin)
 	s.Version = strings.TrimSpace(o.Version)
 	if v, raised, possible := openshell.ManagedVersionPin(s.Version, s.Install == config.EnterpriseOpenShellInstallSetup); raised {
 		s.Version, s.RaisedFrom = v, s.Version
@@ -172,19 +173,20 @@ func openshellSettingsOf(goos string, cfg *config.Config) openshellSettings {
 		s.GatewayPort = config.DefaultEnterpriseOpenShellGatewayPort
 	}
 	s.E2fsprogsDir = o.E2fsprogsDir
-	s.TelemetryAllowed = cfg.OpenShell.Admin.AllowUpstreamTelemetry != nil && *cfg.OpenShell.Admin.AllowUpstreamTelemetry
+	s.TelemetryAllowed = cfg.Sandbox.Admin.AllowUpstreamTelemetry != nil && *cfg.Sandbox.Admin.AllowUpstreamTelemetry
+	s.Image = cfg.Sandbox.OpenShell.Image
 	s.RequiredFor = requiredForConfigured(cfg)
 	s.AllowDowngrade = o.AllowDowngrade
 	return s
 }
 
-// requiredForConfigured reports whether openshell.admin or any guardrail
+// requiredForConfigured reports whether sandbox.admin or any guardrail
 // profile's sandbox section sets required_for.
 func requiredForConfigured(cfg *config.Config) bool {
 	if cfg == nil {
 		return false
 	}
-	if len(cfg.OpenShell.Admin.RequiredFor) > 0 {
+	if len(cfg.Sandbox.Admin.RequiredFor) > 0 {
 		return true
 	}
 	for _, p := range cfg.Guardrail.Profiles {
@@ -199,12 +201,20 @@ func requiredForConfigured(cfg *config.Config) bool {
 // is where the administrator's OpenShell keeps its MicroVM driver ("" keeps
 // the gateway's default search path).
 func (s openshellSettings) rendered(driverDir string) openshell.RenderedGateway {
-	return openshell.RenderedGateway{
+	r := openshell.RenderedGateway{
 		BindAddress:      "127.0.0.1:" + strconv.Itoa(s.GatewayPort),
 		ComputeDriver:    openshell.ComputeDriver(s.computeDriver()),
 		DriverDir:        driverDir,
 		TelemetryEnabled: s.TelemetryAllowed,
 	}
+	if r.ComputeDriver == openshell.DriverDocker {
+		images := openshell.ResolveEffectiveRuntimeImages(s.Image, openshell.DockerImageSettings{}, openshell.DockerImageSettings{}, s.Version, s.Version)
+		r.DefaultImage = images.Gateway.DefaultImage
+		r.SupervisorImage = images.Gateway.SupervisorImage
+		r.SandboxRuntimeImage = images.Gateway.SandboxRuntimeImage
+		r.ImagePullPolicy = images.Gateway.ImagePullPolicy
+	}
+	return r
 }
 
 // computeDriver is the driver gateway.toml renders: vm for auto (the
@@ -456,7 +466,7 @@ type desiredLink struct {
 // openshellPlan is what one apply installs for the sandbox subsystem.
 type openshellPlan struct {
 	// downgraded are the accounts that already ran a release above the
-	// setup pin, which enterprise.openshell.allow_downgrade let through:
+	// setup pin, which enterprise.sandbox.openshell.allow_downgrade let through:
 	// ensure warns for each (rel-1-0-10:GAP-1781). The switch then removes
 	// their install record, so only this plan still knows them.
 	downgraded []accountAbovePin
@@ -483,7 +493,7 @@ type openshellPlan struct {
 }
 
 // planOpenShell adds the sandbox subsystem to the plan: its files, folders
-// and links when openshell.enabled is set, and the links to remove when it
+// and links when sandbox.enabled is set, and the links to remove when it
 // is not. Files the previous deployment wrote that are no longer wanted are
 // removed by the plan's stale list.
 func (l *lifecycle) planOpenShell(ctx context.Context, p *plan) error {
@@ -493,7 +503,8 @@ func (l *lifecycle) planOpenShell(ctx context.Context, p *plan) error {
 	}
 	settings := openshellSettingsOf(env.GOOS, p.config.Loaded)
 	op := &openshellPlan{settings: settings}
-	op.defaultNamespaceBridge = dockerBridgeHolds(env.GOOS, settings, l.openShellAppliedForPlan())
+	previous := l.openShellAppliedForPlan()
+	op.defaultNamespaceBridge = dockerBridgeHolds(env.GOOS, settings, previous)
 	p.openshell = op
 	l.osPlan = op
 
@@ -510,14 +521,14 @@ func (l *lifecycle) planOpenShell(ctx context.Context, p *plan) error {
 		return nil
 	}
 	if settings.FloorConflict {
-		return fmt.Errorf("enterprise.openshell.version %q has no release at or above the OpenShell %s floor; set a range that includes %s or later",
+		return fmt.Errorf("enterprise.sandbox.openshell.version %q has no release at or above the OpenShell %s floor; set a range that includes %s or later",
 			settings.Version, openshell.SupportedMin, openshell.SupportedMin)
 	}
 
 	// An enabled setup needs a release this build can install. Older releases
 	// refused an enabled setup without that pin too.
 	if settings.Install == config.EnterpriseOpenShellInstallSetup && openshell.TarballPins[settings.Version] == nil {
-		return fmt.Errorf("enterprise.openshell.version %q is not a release this DefenseClaw build can install in setup mode; set it to one of: %s",
+		return fmt.Errorf("enterprise.sandbox.openshell.version %q is not a release this DefenseClaw build can install in setup mode; set it to one of: %s",
 			settings.Version, strings.Join(openshell.PinnedTarballReleases(), ", "))
 	}
 	// OpenShell has no down migration: a pin below a release an account
@@ -539,7 +550,7 @@ func (l *lifecycle) planOpenShell(ctx context.Context, p *plan) error {
 	}
 	root := rootOwner()
 	op.dirs = append(op.dirs, desiredDir{Path: env.openshellDir(), Mode: 0o755, Owner: root})
-	if err := env.renderGatewayFiles(op); err != nil {
+	if err := env.renderGatewayFiles(op, previous); err != nil {
 		return err
 	}
 	units, socket, err := env.renderUserUnits(p, op)
@@ -583,7 +594,7 @@ func (l *lifecycle) planOpenShell(ctx context.Context, p *plan) error {
 }
 
 // planPackagedMacOSSandbox keeps, with the sandbox subsystem off, what the
-// macOS pkg installs whatever openshell.enabled says
+// macOS pkg installs whatever sandbox.enabled says
 // (scripts/build-macos-enterprise-pkg.sh): the launcher and the launch
 // agents as the pkg wrote them. A pkg has no remover, so they are part of the
 // deployment: ensure keeps or restores them, and uninstall removes them with
@@ -785,13 +796,17 @@ type openshellApplied struct {
 	Driver   string `json:"driver"`
 	Fallback string `json:"driver_fallback,omitempty"`
 	Version  string `json:"version,omitempty"`
+	// Image refs come from the last committed apply. The rendered file may
+	// already hold a newer target after an interrupted ensure.
+	SupervisorImage     string `json:"supervisor_image,omitempty"`
+	SandboxRuntimeImage string `json:"sandbox_runtime_image,omitempty"`
 	// RaisedFrom is the setup-mode pin Version was raised from
 	// (openshellSettings.RaisedFrom), so status and verify name it too.
 	RaisedFrom   string `json:"raised_from,omitempty"`
 	GatewayPort  int    `json:"gateway_port"`
 	Rendered     string `json:"rendered,omitempty"`
 	DaemonInputs string `json:"daemon_inputs,omitempty"`
-	// E2fsprogsDir is enterprise.openshell.e2fsprogs_dir.
+	// E2fsprogsDir is enterprise.sandbox.openshell.e2fsprogs_dir.
 	E2fsprogsDir string `json:"e2fsprogs_dir,omitempty"`
 	// DockerNamespace is the OpenShell sandbox namespace (sandbox_label) of
 	// the docker gateways the render starts: the docker driver and the
@@ -818,6 +833,12 @@ func appliedOf(op *openshellPlan) *openshellApplied {
 		DefaultNamespaceBridge: op.defaultNamespaceBridge}
 	if a.usesDocker() {
 		a.DockerNamespace = openshell.ManagedDockerNamespace
+		imageRender := op.rendered
+		if imageRender.ComputeDriver != openshell.DriverDocker {
+			imageRender = s.fallbackSettings().rendered("")
+		}
+		a.SupervisorImage = imageRender.SupervisorImage
+		a.SandboxRuntimeImage = imageRender.SandboxRuntimeImage
 	}
 	return a
 }

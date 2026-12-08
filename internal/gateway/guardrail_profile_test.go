@@ -212,11 +212,15 @@ func TestPinnedGenerationKeepsItsGuardrailProfile(t *testing.T) {
 }
 
 // TestSubjectGroupsMatchLikeEqualFold: the group index answers as the scan
-// with strings.EqualFold it replaced (GAP-0118), for names, SIDs, DOMAIN\name
-// groups, a bare name against a DOMAIN\name group, padding, and runes whose
+// with strings.EqualFold it replaced (GAP-0118), for names, DOMAIN\name
+// groups, a bare name against a verified-domain group, padding, and runes whose
 // case folding is not their lower case.
 func TestSubjectGroupsMatchLikeEqualFold(t *testing.T) {
+	domains := groupDomains{netbios: "CORP", dns: "dclab.test"}
 	reference := func(groups []string, want string) bool {
+		if !profileGroupNeedsSID(strings.TrimSpace(want)) {
+			return false // Unix has no SID selector namespace.
+		}
 		if anyEqualFold(groups, want) {
 			return true
 		}
@@ -225,7 +229,8 @@ func TestSubjectGroupsMatchLikeEqualFold(t *testing.T) {
 			return false
 		}
 		for _, group := range groups {
-			if i := strings.LastIndexByte(group, '\\'); i >= 0 && strings.EqualFold(strings.TrimSpace(group[i+1:]), want) {
+			domain, name, form := splitGroupName(group)
+			if form == groupNameQualified && domains.names(domain) && strings.EqualFold(name, want) {
 				return true
 			}
 		}
@@ -234,7 +239,7 @@ func TestSubjectGroupsMatchLikeEqualFold(t *testing.T) {
 	groups := []string{"DC-ML-Team@dclab.test", "S-1-5-21-1-2-3-1104", `CORP\Contractors`, " padded ", "ΣΑΣ", "Key", "5002", `CORP\ `}
 	for _, want := range []string{"dc-ml-team@DCLAB.TEST", "s-1-5-21-1-2-3-1104", `corp\contractors`, "contractors", `OTHER\Contractors`, "PADDED",
 		"σας", "ΣΑς", "key", "KEY", "5002", "", "  ", "missing", `CORP\`, "Contractor", "dc-ml-team"} {
-		if got, want2 := (&subjectGroups{list: groups}).has(want), reference(groups, want); got != want2 {
+		if got, want2 := (&subjectGroups{list: groups, domains: domains}).has(want), reference(groups, want); got != want2 {
 			t.Errorf("has(%q) = %t, the EqualFold scan says %t", want, got, want2)
 		}
 	}
@@ -398,6 +403,11 @@ func stubProfileSources(t *testing.T) {
 	profileAgentSource = func(context.Context) (string, bool) { return "", false }
 	processOwnerProfileSubject = func() (profileSubject, bool) { return profileSubject{}, false }
 	t.Cleanup(func() {
+		// A detached group pass of the live set reads package seams; let it end
+		// before they are restored or replaced by the next test (GAP-4216).
+		if !waitProfileGroupPass(liveGuardrailProfiles.Load(), 30*time.Second) {
+			t.Error("profile group pass still running after 30s")
+		}
 		profileSubjectSource, profileAgentSource, processOwnerProfileSubject = prevSubject, prevAgent, prevOwner
 		liveGuardrailProfiles.Store(nil)
 	})
@@ -454,7 +464,7 @@ func TestGuardrailProfileSelectionIgnoresClaimedIdentity(t *testing.T) {
 	}{
 		{name: "verified UPN in any case", ctx: []func(context.Context) context.Context{verified(profileSubject{UserID: "1001", UPN: "Alice@corp.example"})}, connector: "cursor", profile: "strict", match: profileMatchUser},
 		{name: "verified group", ctx: []func(context.Context) context.Context{verified(profileSubject{UserID: "1002", Groups: []string{"S-1-5-21-1", `corp\contractors`}})}, connector: "cursor", profile: "strict", match: profileMatchGroup, group: `CORP\Contractors`},
-		{name: "verified Windows group by bare name", ctx: []func(context.Context) context.Context{verified(profileSubject{UserID: "S-1-5-21-7-1001", Groups: []string{"S-1-5-21-7-1037", `HOST\DCIDR-grp`}})}, connector: "cursor", profile: "tooling", match: profileMatchGroup, group: "dcidr-grp"},
+		{name: "verified Windows own-domain group without local SID resolver", ctx: []func(context.Context) context.Context{verified(profileSubject{UserID: "S-1-5-21-7-8-9-1001", AccountDomain: "HOST", Groups: []string{"S-1-5-21-7-8-9-1037", `HOST\DCIDR-grp`}})}, connector: "cursor", profile: "tooling", match: profileMatchGroup, group: "dcidr-grp"},
 		{name: "verified DOMAIN\\user of the Windows domain", ctx: []func(context.Context) context.Context{verified(profileSubject{UserID: "S-1-5-21-7-1105", UserName: "carol", Domain: "corp.example", AccountDomain: "CORP", Principal: "carol@corp.example"})}, connector: "cursor", profile: "strict", match: profileMatchUser},
 		{name: "DOMAIN\\user of another domain keeps default", ctx: []func(context.Context) context.Context{verified(profileSubject{UserID: "1005", UserName: "carol", Domain: "other.example"})}, connector: "cursor", profile: "watch", match: profileMatchDefault},
 		{name: "verified other user keeps default", ctx: []func(context.Context) context.Context{verified(profileSubject{UserID: "1003", UserName: "bob"})}, connector: "cursor", profile: "watch", match: profileMatchDefault},
@@ -465,6 +475,11 @@ func TestGuardrailProfileSelectionIgnoresClaimedIdentity(t *testing.T) {
 		// strictest profile that could apply does.
 		{name: "failed directory lookup", ctx: []func(context.Context) context.Context{verified(profileSubject{UserID: "1001", UPN: "alice@corp.example", LookupFailed: true})}, connector: "cursor", profile: "strict", match: profileMatchDefaultLookupFailed},
 		{name: "failed directory lookup on a connector-only assignment", ctx: []func(context.Context) context.Context{verified(profileSubject{UserID: "1002", LookupFailed: true})}, connector: "codex", profile: "strict", match: profileMatchDefaultLookupFailed},
+	}
+	if runtime.GOOS == "windows" {
+		// The synthetic remote subject has no native LSA resolver entry.
+		// Native Windows SID-backed matching is covered by its own test.
+		cases = slices.Delete(cases, 2, 3)
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1314,7 +1329,7 @@ func TestUnknownAssignmentGroupsAreReported(t *testing.T) {
 	}
 	directoryCacheHealth = func() identityCacheHealth { return identityCacheHealth{} }
 	// Only the spelling check that needs no lookup is left (GAP-0306).
-	if got := profileExplainWarnings(set, profileDecision{}, &profileSubject{LookupFailed: true}); len(got) != 1 ||
+	if got := profileExplainWarnings(set, profileDecision{}, &profileSubject{LookupFailed: true}, true); len(got) != 1 ||
 		!strings.Contains(got[0], "is a Windows SID") {
 		t.Fatalf("warnings = %q for an account whose lookup failed, want the SID note only", got)
 	}
@@ -1348,11 +1363,10 @@ func TestUnknownAssignmentGroupsAreReported(t *testing.T) {
 	}
 }
 
-// GAP-0306, GAP-0409, GAP-0356: group spellings that select nobody are named
-// without a lookup (a malformed SID everywhere; a SID or a gid outside
-// Windows), and a bare name the host knows as a local group next to the
-// directory group of that name says which one it selects.
-func TestGroupSpellingsThatSelectNobodyWarn(t *testing.T) {
+// GAP-0306, GAP-0409, GAP-0356: invalid group spellings and a gid whose
+// host group now has a name warn without a lookup. A valid SID can still
+// select a verified remote subject that lists that exact group SID.
+func TestGroupSpellingWarnings(t *testing.T) {
 	assignments := []config.ProfileAssignment{{Profile: "contractors", Match: config.ProfileMatch{
 		Groups: []string{"S-1-5-21-malformed", "S-1-5-21-1-2-3-1105", "2501", "dc-sbx-contractors"}}}}
 	for platform, want := range map[string][]string{
@@ -1365,7 +1379,8 @@ func TestGroupSpellingsThatSelectNobodyWarn(t *testing.T) {
 			t.Fatalf("%s: static warnings = %q", platform, got)
 		}
 		for i := range want {
-			if !strings.Contains(got[i], want[i]) || !strings.Contains(got[i], "selects nobody") {
+			mustSayNobody := platform == "windows" || i != 1
+			if !strings.Contains(got[i], want[i]) || strings.Contains(got[i], "selects nobody") != mustSayNobody {
 				t.Fatalf("%s: warning %d = %q, want %q", platform, i, got[i], want[i])
 			}
 		}
@@ -1377,10 +1392,11 @@ func TestGroupSpellingsThatSelectNobodyWarn(t *testing.T) {
 		}
 		return ""
 	}
-	for platform, selects := range map[string]string{"linux": "local group only", "darwin": "as well as of the directory group"} {
+	for _, platform := range []string{"linux", "darwin"} {
 		got := unknownAssignmentGroupsForOS(context.Background(), assignments, exists, qualify, nil, platform)
-		if len(got) != 1 || !strings.Contains(got[0], `group "dc-sbx-contractors" is a local group of this host`) ||
-			!strings.Contains(got[0], selects) || !strings.Contains(got[0], `write "dc-sbx-contractors@dclab.test"`) {
+		if len(got) != 1 || !strings.Contains(got[0], `group "dc-sbx-contractors" resolves by its bare spelling on this host`) ||
+			!strings.Contains(got[0], "can select a local group of that name") ||
+			!strings.Contains(got[0], `write "dc-sbx-contractors@dclab.test"`) {
 			t.Fatalf("%s: lookup warnings = %q", platform, got)
 		}
 	}
@@ -1676,7 +1692,7 @@ func TestProfileExplainWarnsUnknownConnectorNames(t *testing.T) {
 		base:        cfg,
 		assignments: []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Connectors: []string{"claude"}}}},
 	}
-	warnings := profileExplainWarnings(set, profileDecision{}, &profileSubject{LookupFailed: true})
+	warnings := profileExplainWarnings(set, profileDecision{}, &profileSubject{LookupFailed: true}, true)
 	if len(warnings) != 2 || !strings.Contains(warnings[0], "profile_assignments[0].match.connectors") ||
 		!strings.Contains(warnings[1], `profiles["strict"].connectors`) {
 		t.Fatalf("unknown connector warnings = %q", warnings)
@@ -1911,9 +1927,11 @@ func TestProfileExplainNamesTheEnrollmentExemption(t *testing.T) {
 	}
 }
 
-func TestProfileExplainWarnsBareGroupMayMatchAnotherDomain(t *testing.T) {
+func TestProfileExplainWarnsBareGroupDomainBoundary(t *testing.T) {
 	note := shortNameGroupNote(profileDecision{Match: profileMatchGroup, MatchedGroup: "dc-ew-twin", Assignment: 1})
-	if !strings.Contains(note, "same-named group in another domain") || runtime.GOOS != "windows" && (strings.Contains(note, "SID") || strings.Contains(note, `DOMAIN\name`)) {
+	if runtime.GOOS == "windows" && (!strings.Contains(note, "verified own domain") || strings.Contains(note, "another domain")) ||
+		runtime.GOOS != "windows" && (!strings.Contains(note, "this account's verified domain") ||
+			strings.Contains(note, "another domain") || strings.Contains(note, "SID") || strings.Contains(note, `DOMAIN\name`)) {
 		t.Fatalf("bare group warning = %q", note)
 	}
 	if qualified := shortNameGroupNote(profileDecision{Match: profileMatchGroup, MatchedGroup: `DCLAB\dc-ew-twin`, Assignment: 1}); qualified != "" {
@@ -2227,12 +2245,14 @@ func TestWindowsLiteralAtAccountNameDoesNotSelectNamesakeProfile(t *testing.T) {
 // A record made after desktop sign-out may still contain the last token's
 // groups. They cannot select a profile for a new SSH or task token.
 func TestProfileWindowsPartialGroupsUseLookupFailed(t *testing.T) {
+	assignments := []config.ProfileAssignment{
+		{Profile: "lenient", Match: config.ProfileMatch{Groups: []string{"S-1-5-32-544"}}},
+	}
 	set := &guardrailProfileSet{
 		defaultProfile: "strict",
 		profiles:       map[string]config.DerivedGuardrailProfile{"strict": {}, "lenient": {}, "user": {}},
-		assignments: []config.ProfileAssignment{
-			{Profile: "lenient", Match: config.ProfileMatch{Groups: []string{"S-1-5-32-544"}}},
-		},
+		assignments:    assignments,
+		groupSIDs:      newProfileGroupSIDs(assignments, nil, time.Second),
 	}
 	facts := mergeSpoolFacts(useridentity.DirectoryFacts{Source: useridentity.SourceWindowsLSA, ResolvedAt: time.Now()},
 		enterprisehooks.IdentitySpoolRecord{Facts: useridentity.DirectoryFacts{UPN: "alice@corp.example", Groups: []string{"S-1-5-32-544"}, GroupsPartial: true}})

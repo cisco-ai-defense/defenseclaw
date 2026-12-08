@@ -495,9 +495,12 @@ func TestClaudeVersionFloorLeavesAnUnrecordedAdministratorFloor(t *testing.T) {
 		}
 	})
 
-	// A floor DefenseClaw wrote becomes the administrator's once someone changes
-	// it: DefenseClaw drops its record and leaves the new bytes in every mode and
-	// at removal.
+	// A floor DefenseClaw wrote and someone then changed. On Linux and macOS it
+	// stays DefenseClaw's (GAP-2419): enforce puts DefenseClaw's floor back
+	// with its record, report and off withdraw it, and removal removes it. The
+	// Windows lifecycle keeps the older rule: the changed file becomes the
+	// administrator's, its record dropped and its bytes kept in every mode
+	// and at removal.
 	t.Run("a changed floor", func(t *testing.T) {
 		withHigherSources(t)
 		opts := testOptions(t)
@@ -508,6 +511,30 @@ func TestClaudeVersionFloorLeavesAnUnrecordedAdministratorFloor(t *testing.T) {
 		edited := "{\n  \"requiredMinimumVersion\": \"2.1.200\"\n}\n"
 		writeFile(t, claudeFloorFile(t, opts), edited)
 		state := reconcileClaude(t, opts)
+		if opts.goos() != "windows" {
+			if recorded, _ := ClaudeVersionFloorRecorded(opts); readFile(t, claudeFloorFile(t, opts)) != wantClaudeFloorBytes || !recorded ||
+				state.VersionFloor.Owner != VersionFloorOwnerDefenseClaw {
+				t.Fatalf("enforce must put DefenseClaw's floor back: %q recorded=%v floor %+v", readFile(t, claudeFloorFile(t, opts)), recorded, state.VersionFloor)
+			}
+			for _, mode := range []string{config.ClaudeVersionFloorReport, config.ClaudeVersionFloorOff} {
+				withdraw := opts
+				withdraw.ClaudeVersionFloor = mode
+				writeFile(t, claudeFloorFile(t, opts), edited)
+				reconcileClaude(t, withdraw)
+				if recorded, _ := ClaudeVersionFloorRecorded(opts); fileExists(claudeFloorFile(t, opts)) || recorded {
+					t.Fatalf("version_floor %s must withdraw DefenseClaw's changed floor", mode)
+				}
+				reconcileClaude(t, opts)
+			}
+			writeFile(t, claudeFloorFile(t, opts), edited)
+			if _, err := (claudeTarget{}).RemoveOwned(opts); err != nil {
+				t.Fatal(err)
+			}
+			if recorded, _ := ClaudeVersionFloorRecorded(opts); fileExists(claudeFloorFile(t, opts)) || recorded {
+				t.Fatal("removal must remove DefenseClaw's changed floor")
+			}
+			return
+		}
 		requireUnrecordedFloorFile(t, opts, edited, "reconcile")
 		if state.VersionFloor.Owner != VersionFloorOwnerAdministrator || len(floorConflicts(state)) != 0 || !hasDetail(state, "no longer holds DefenseClaw entries") {
 			t.Fatalf("floor %+v conflicts %v details %v", state.VersionFloor, state.Conflicts, state.Details)

@@ -39,15 +39,15 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/daemon"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 
 // The sandbox daemon readies the account's OpenShell before every managed
 // create and start (spec 2.8).
 //
-// Setup mode (enterprise.openshell.install: setup): the daemon installs the
+// Setup mode (enterprise.sandbox.openshell.install: setup): the daemon installs the
 // pinned OpenShell release from NVIDIA's tarballs into the account's
 // ~/.local (openshell.TarballInstaller: NVIDIA's checksum file and the digest
 // this build pins must both match), starts the account's OpenShell gateway
@@ -59,7 +59,7 @@ import (
 // it stops that gateway again, so the gateway port is free for the next
 // account (D9).
 //
-// Prerequisite mode (enterprise.openshell.install: prerequisite): the
+// Prerequisite mode (enterprise.sandbox.openshell.install: prerequisite): the
 // administrator installed OpenShell machine-wide. The daemon does the same
 // as in setup mode except the install: the account's gateway unit runs the
 // administrator's openshell-gateway through the exec shim on the rendered
@@ -69,7 +69,7 @@ import (
 // that its managed unit did not start (NVIDIA's own unit on the account's
 // own files, say) runs whatever the account configured: the daemon compares
 // that configuration with the one the lifecycle rendered from
-// enterprise.openshell, and a difference pauses sandboxes
+// enterprise.sandbox.openshell, and a difference pauses sandboxes
 // (sandboxapi.SettingsDrift) and is reported to the managed gateway (event
 // settings_drift).
 
@@ -150,13 +150,14 @@ type accountOpenShell struct {
 	logf func(string, ...any)
 
 	// Seams.
-	install      func(ctx context.Context, version, home string) (*openshell.TarballResult, error)
-	run          func(ctx context.Context, name string, args, env []string) (string, error)
-	portHolder   func(port int) (uid int, held bool)
-	readUser     func(goos string) (*openshell.GatewayConfigState, error)
-	readRendered func(tomlPath, envPath string) (openshell.RenderedGateway, string, error)
-	configDir    func() (string, error)
-	discover     func(openshell.DiscoverOptions) (*openshell.Registration, error)
+	install                   func(ctx context.Context, version, home string) (*openshell.TarballResult, error)
+	run                       func(ctx context.Context, name string, args, env []string) (string, error)
+	portHolder                func(port int) (uid int, held bool)
+	serviceDockerGroupMissing func() bool
+	readUser                  func(goos string) (*openshell.GatewayConfigState, error)
+	readRendered              func(tomlPath, envPath string) (openshell.RenderedGateway, string, error)
+	configDir                 func() (string, error)
+	discover                  func(openshell.DiscoverOptions) (*openshell.Registration, error)
 	// adminBinary finds the administrator's copy of an OpenShell binary
 	// (prerequisite mode).
 	adminBinary func(name string) (string, error)
@@ -199,7 +200,8 @@ var _ daemonOpenShell = (*accountOpenShell)(nil)
 func newAccountOpenShell(goos string, uid int, home string, logf func(string, ...any)) *accountOpenShell {
 	return &accountOpenShell{
 		goos: goos, uid: uid, gid: os.Getegid(), home: home, logf: logf,
-		adminBinary: func(name string) (string, error) { return adminOpenShell(goos, name) },
+		serviceDockerGroupMissing: openshell.ServiceManagerMissesDockerGroup,
+		adminBinary:               func(name string) (string, error) { return adminOpenShell(goos, name) },
 		install: func(ctx context.Context, version, home string) (*openshell.TarballResult, error) {
 			// The proxy is the process environment's: the lifecycle puts
 			// enterprise.network into the daemon unit's environment.
@@ -260,7 +262,7 @@ func openShellCLI(home string) string {
 	return filepath.Join(home, ".local", "bin", openshell.DefaultBinary)
 }
 
-// gatewayPort is enterprise.openshell.gateway_port (its default when 0).
+// gatewayPort is enterprise.sandbox.openshell.gateway_port (its default when 0).
 func gatewayPort(s sandboxrelay.DaemonSettings) int {
 	if p := s.Enterprise.GatewayPort; p > 0 {
 		return p
@@ -284,11 +286,35 @@ func openShellPrerequisiteError(format string, args ...any) error {
 		Detail:  openShellPrerequisiteReason + ": " + fmt.Sprintf(format, args...)}
 }
 
-// accountBusyError is Q2's neutral refusal: another account holds the
-// OpenShell gateway port.
-func accountBusyError() error {
+// accountBusyMessage names the account holding the host-wide sandbox slot
+// when the account database can resolve it. Use it for both status and the
+// refusal so a preflight refusal cannot fall back to anonymous text.
+func accountBusyMessage(holder int) string {
+	message := sandboxAccountBusyMessage
+	if holder >= 0 {
+		account := fmt.Sprintf("uid %d", holder)
+		if name, err := sandboxAccountNow(holder); err == nil && name != "" {
+			account = sanitizeLLMEventUser(name)
+		}
+		message = sandboxapi.AccountBusyMessage + " (one account at a time). Account " + account +
+			" holds the sandbox slot. Ask " + account + " to stop their sandboxes, or use another host."
+	}
+	return message
+}
+
+func accountBusyError(holder int) error {
 	return &sandboxapi.Error{Code: sandboxapi.CodeUnavailable, Status: http.StatusServiceUnavailable,
-		Message: sandboxAccountBusyMessage, Detail: SandboxAccountBusyReason}
+		Message: accountBusyMessage(holder), Detail: SandboxAccountBusyReason}
+}
+
+func gatewayPortBusyError(port, holder int) error {
+	kind := "process"
+	if holder > 0 {
+		kind = "other_account"
+	}
+	conflict := &sandboxapi.PortConflict{Name: "gateway", Port: port, Holder: kind}
+	return &sandboxapi.Error{Code: sandboxapi.CodeUnavailable, Status: http.StatusServiceUnavailable,
+		Message: conflict.Message(), Detail: SandboxPortBusyReason}
 }
 
 // Drift lists where the gateway on the account's gateway port runs other
@@ -539,9 +565,9 @@ func (o *accountOpenShell) Prepare(ctx context.Context, s sandboxrelay.DaemonSet
 // while the new one is free (GAP-0566). The gateways of the 1.0.1 upgrade
 // bridge share OpenShell's default namespace the same way, so they count
 // too (managedConfigs).
-func (o *accountOpenShell) otherAccountManagedGateway(ctx context.Context, cfg string) bool {
+func (o *accountOpenShell) otherAccountManagedGateway(ctx context.Context, cfg string, portHolder int) (int, bool) {
 	if o.hostProcs == nil || cfg == "" {
-		return false
+		return 0, false
 	}
 	configs := map[string]bool{}
 	for _, path := range o.managedConfigs(cfg) {
@@ -549,7 +575,7 @@ func (o *accountOpenShell) otherAccountManagedGateway(ctx context.Context, cfg s
 	}
 	out, err := o.hostProcs(ctx)
 	if err != nil {
-		return false
+		return 0, false
 	}
 	for _, line := range strings.Split(out, "\n") {
 		words := strings.Fields(line)
@@ -559,11 +585,26 @@ func (o *accountOpenShell) otherAccountManagedGateway(ctx context.Context, cfg s
 		if len(words) != 5 || filepath.Base(words[2]) != openshell.GatewayBinary || words[3] != "--config" || !configs[words[4]] {
 			continue
 		}
-		if uid, err := strconv.Atoi(words[0]); err == nil && uid != o.uid {
-			return true
+		if uid, err := strconv.Atoi(words[0]); err == nil && uid != o.uid &&
+			(portHolder < 0 || uid == portHolder) {
+			return uid, true
 		}
 	}
-	return false
+	return 0, false
+}
+
+// managedHolder confirms a managed gateway before calling a port listener
+// a sandbox-slot owner. An unrelated command can bind the same port.
+func (o *accountOpenShell) managedHolder(ctx context.Context, cfg string, portHolder int) (int, bool) {
+	return o.otherAccountManagedGateway(ctx, cfg, portHolder)
+}
+
+func (d *SandboxDaemon) managedHolder(ctx context.Context, s sandboxrelay.DaemonSettings, holder int) (int, bool) {
+	if o, ok := d.openShell.(*accountOpenShell); ok {
+		return o.managedHolder(ctx, s.Enterprise.GatewayConfigPath, holder)
+	}
+	// A fixture's fake OpenShell explicitly models the managed holder.
+	return holder, holder >= 0
 }
 
 // ensureInstalled installs the pinned release: once per process unless
@@ -573,7 +614,7 @@ func (o *accountOpenShell) ensureInstalled(ctx context.Context, version string, 
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if version == "" {
-		return openShellPrerequisiteError("setup mode needs enterprise.openshell.version to be an exact release; ask IT to set it")
+		return openShellPrerequisiteError("setup mode needs enterprise.sandbox.openshell.version to be an exact release; ask IT to set it")
 	}
 	if o.installed == version && !recheck {
 		return nil
@@ -602,17 +643,23 @@ func (o *accountOpenShell) ensureInstalled(ctx context.Context, version string, 
 // rendered configuration cfg on any port, refuses with the neutral
 // account-busy text.
 func (o *accountOpenShell) ensureRunning(ctx context.Context, port int, cfg string) (bool, error) {
+	if o.goos == "linux" && o.serviceDockerGroupMissing != nil && o.serviceDockerGroupMissing() {
+		return false, openShellPrerequisiteError("the sandbox service started before you joined the docker group; sign out of every session of this account and sign in again before starting a sandbox")
+	}
 	if holder, held := o.portHolder(port); held {
 		if holder == o.uid {
 			return false, nil
 		}
-		return false, accountBusyError()
+		if uid, managed := o.managedHolder(ctx, cfg, holder); managed {
+			return false, accountBusyError(uid)
+		}
+		return false, gatewayPortBusyError(port, holder)
 	}
-	if o.otherAccountManagedGateway(ctx, cfg) {
-		// Neutral, like the refusal: whose gateway it is stays out of this
-		// account's log.
+	if holder, busy := o.otherAccountManagedGateway(ctx, cfg, -1); busy {
+		// Keep the account name out of the daemon log. The caller-facing
+		// refusal names the holder when the account database resolves it.
 		o.logf("another account's managed OpenShell gateway runs: yours starts once it has stopped")
-		return false, accountBusyError()
+		return false, accountBusyError(holder)
 	}
 	reloaded, err := o.startUnit(ctx)
 	if err != nil {
@@ -622,7 +669,10 @@ func (o *accountOpenShell) ensureRunning(ctx context.Context, port int, cfg stri
 		if holder, held := o.portHolder(port); held && holder != o.uid {
 			// Another account's gateway holds the port (its idle gateway
 			// had not stopped yet), so this account's could not bind it.
-			return true, accountBusyError()
+			if uid, managed := o.managedHolder(ctx, cfg, holder); managed {
+				return true, accountBusyError(uid)
+			}
+			return true, gatewayPortBusyError(port, holder)
 		}
 		var reloadErr *openShellLaunchAgentReloadError
 		if errors.As(err, &reloadErr) {
@@ -644,7 +694,10 @@ func (o *accountOpenShell) ensureRunning(ctx context.Context, port int, cfg stri
 				o.logf("your OpenShell gateway listens on 127.0.0.1:%d", port)
 				return true, nil
 			}
-			return true, accountBusyError()
+			if uid, managed := o.managedHolder(ctx, cfg, holder); managed {
+				return true, accountBusyError(uid)
+			}
+			return true, gatewayPortBusyError(port, holder)
 		}
 		if time.Now().After(deadline) {
 			// The address and the unit's state are for the log; the person
@@ -1324,7 +1377,10 @@ func (d *SandboxDaemon) openShellForKept(ctx context.Context, wait bool) error {
 		if uid == d.uid {
 			return nil
 		}
-		return accountBusyError()
+		if holder, managed := d.managedHolder(ctx, s, uid); managed {
+			return accountBusyError(holder)
+		}
+		return gatewayPortBusyError(gatewayPort(s), uid)
 	}
 	if wait {
 		if err := d.lockLifecycle(ctx); err != nil {
@@ -1498,20 +1554,25 @@ type accountBusyReports struct {
 	timer    *time.Timer
 }
 
-// reportAccountBusy tells the managed gateway that a run of the account was
-// refused because another account is using the sandboxes of this computer
-// (err is the refusal), so the refusal is in the managed audit and telemetry
-// with the reason account_busy (GAP-0598). The refusal comes before any
-// registration exists, so the record goes without one; it names nobody else.
+// reportAccountBusy tells the managed gateway that a run was refused by a
+// confirmed account-busy slot or an unattributed occupied gateway port. The
+// gateway determines the final reason and any holder from its own signals;
+// the daemon sends no account name. The refusal comes before registration.
 // harnessName is the agent of the run when the refusal knows it. Every
 // refusal is kept until a batch reaches the gateway: one inside the pace goes
 // with the next batch, and a batch that failed is sent again (GAP-0660). The
 // refusal itself never depends on the report.
 func (d *SandboxDaemon) reportAccountBusy(ctx context.Context, harnessName string, err error) {
-	if e := sandboxapi.AsError(err); e == nil || e.Detail != SandboxAccountBusyReason || d.relay == nil {
+	e := sandboxapi.AsError(err)
+	if e == nil || d.relay == nil ||
+		(e.Detail != SandboxAccountBusyReason && e.Detail != SandboxPortBusyReason) {
 		return
 	}
-	raw, marshalErr := json.Marshal(map[string]string{"harness": harnessName})
+	payload := map[string]string{"harness": harnessName}
+	if e.Detail == SandboxPortBusyReason {
+		payload["reason"] = SandboxPortBusyReason
+	}
+	raw, marshalErr := json.Marshal(payload)
 	if marshalErr != nil {
 		return
 	}

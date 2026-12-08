@@ -12,7 +12,11 @@ keywords:
 ---
 
 <Callout title="Where this applies">
-Linux, standalone enterprise profile, computers that run [Tetragon](https://tetragon.io). macOS and Windows accept and ignore the `enterprise.tetragon` block. The open-source per-user product never connects to Tetragon.
+Linux, standalone enterprise profile, computers that run [Tetragon](https://tetragon.io). macOS and Windows accept and ignore the `enterprise.kernel` block. The open-source per-user product never connects to Tetragon.
+</Callout>
+
+<Callout title="Names" type="info">
+`enterprise.kernel` is the current config block, and the commands are `enterprise linux kernel ...`. The older `enterprise.tetragon` block and `enterprise linux tetragon ...` commands remain accepted until 1.2.0: a config with only the older block runs as before, and the older commands print a one-line note. A config that writes both blocks is refused. Managed configs stay on `config_version: 9` in this release, so the block keeps the name you write. Before rolling back to a release earlier than 1.0.12, write the block as `enterprise.tetragon` without `backend` and `controls`; the rollback refuses `enterprise.kernel`. `enterprise.kernel.backend` selects Tetragon, [Shirudo](/docs/enterprise/shirudo) (Preview), or native observation. `auto` (the default) uses the host's Tetragon. A named backend that is unavailable is never replaced by another one; status explains why no kernel control loaded.
 </Callout>
 
 DefenseClaw's root sensor helper can read your Tetragon's events as Plane C's record of what AI agents did on the computer. It also reports the events of *your own* Tetragon policies when they hit an AI agent. Only when you approve it, it denies three fixed actions in the kernel.
@@ -29,7 +33,7 @@ What DefenseClaw never does to your Tetragon:
   caption="Linux. Your config management pushes config.yaml; the apply trigger runs ensure, which restarts the sensor helper with a drop-in. The helper reads your Tetragon over its root-owned unix socket and, in observe and enforce (Preview), loads only its own defenseclaw-* policies. The gateway asks the helper what it saw, records the answers and sends them to Grafana, Splunk and your other destinations."
 >
   <Node id="mgmt" kind="operator">{`Config management\nAnsible, Puppet, Chef`}</Node>
-  <Node id="cfg" kind="policy">{`config.yaml\nenterprise.tetragon`}</Node>
+  <Node id="cfg" kind="policy">{`config.yaml\nenterprise.kernel`}</Node>
   <Node id="ensure" kind="generic" tag="runs as root">{`ensure\napplies the config`}</Node>
   <Node id="helper" kind="connector" tag="runs as root">{`Sensor helper\nreads Tetragon`}</Node>
   <Node id="tg" kind="generic" tag="yours">{`Tetragon\nand your policies`}</Node>
@@ -147,18 +151,18 @@ ai_discovery:
     enable_host_plane: true      # Plane C; without it the Tetragon mode is off
 enterprise:
   profile: standalone
-  tetragon:
+  kernel:
     mode: consume                # consume | observe | enforce | off
     customer_events: agent       # your policies' events from AI agents: agent | off
 ```
 
-Push it the way you push the rest of the config. `ensure` validates the candidate, applies it and rolls back on failure ([the procedure every recipe follows](/docs/enterprise/mdm/linux-config-management#the-procedure-every-recipe-follows)). It renders `enterprise.tetragon` into a drop-in for the sensor helper and restarts the helper. With Plane C off, `ensure` writes an `off` drop-in so the helper runs the effective mode that `status` reports.
+Push it the way you push the rest of the config. `ensure` validates the candidate, applies it and rolls back on failure ([the procedure every recipe follows](/docs/enterprise/mdm/linux-config-management#the-procedure-every-recipe-follows)). It renders `enterprise.kernel` into a drop-in for the sensor helper and restarts the helper. With Plane C off, `ensure` writes an `off` drop-in so the helper runs the effective mode that `status` reports.
 
 Check one computer about a minute after `ensure`. Until the gateway's next poll (30 seconds by default), `verify` can warn that the gateway records nothing from Plane C yet.
 
 ```bash
-sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon verify --ready-for consume
-sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon status
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel verify --ready-for consume
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel status
 ```
 
 Each line is a pass (`✓`), a warning (`!`), a failure (`✗`) or information (`i`). A failure prints the command that fixes it. What each check covers: [What tetragon verify checks](#what-tetragon-verify-checks).
@@ -169,7 +173,7 @@ Each line is a pass (`✓`), a warning (`!`), a failure (`✗`) or information (
   height={440}
   ariaLabel="Animated terminal replay of tetragon verify --ready-for consume followed by tetragon status on a computer that runs consume: every check passes, and status lists the four Tetragon policies of the administrator with their event counts and the next step."
   frames={[
-    { type: "cmd", text: "sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon verify --ready-for consume", pauseMs: 700 },
+    { type: "cmd", text: "sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel verify --ready-for consume", pauseMs: 700 },
     { type: "out", text: "Tetragon readiness for consume" },
     { type: "ok", text: "  ✓ Tetragon is installed (/var/run/tetragon/tetragon-info.json)" },
     { type: "ok", text: "  ✓ Tetragon is running (pid 56271)" },
@@ -185,7 +189,7 @@ Each line is a pass (`✓`), a warning (`!`), a failure (`✗`) or information (
     { type: "out", text: "    their events and never changes them" },
     { type: "out", text: "Ready: this host runs consume as its config asks." },
     { type: "spacer", pauseMs: 150 },
-    { type: "cmd", text: "sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon status", pauseMs: 700 },
+    { type: "cmd", text: "sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel status", pauseMs: 700 },
     { type: "out", text: "Tetragon (managed Linux)" },
     { type: "out", text: "  Tetragon:        v1.7.1, pid 56271, reachable" },
     { type: "out", text: "  API socket:      trusted (root-owned unix socket) at unix:///var/run/tetragon/tetragon.sock" },
@@ -199,7 +203,7 @@ Each line is a pass (`✓`), a warning (`!`), a failure (`✗`) or information (
     { type: "out", text: "    corp-file-sensitive     monitor_only  enabled  195     99         0        2026-10-26T14:34:03Z" },
     { type: "out", text: "    corp-net-connect        monitor_only  enabled  5       4          0        2026-10-26T14:33:49Z" },
     { type: "out", text: "Next: this host is ready for observe. Check with:" },
-    { type: "out", text: "  sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon verify --ready-for observe" },
+    { type: "out", text: "  sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel verify --ready-for observe" },
   ]}
 />
 
@@ -248,8 +252,8 @@ defenseclaw_tetragon_burn_in: 40h
 Apply the ring, then check it after a working session. From `observe` on, `verify` also checks that Tetragon loaded DefenseClaw's policies: a refused policy (`load_error`) fails the gate.
 
 ```bash
-sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon verify --ready-for observe
-sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon status
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel verify --ready-for observe
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel status
 ```
 
 What to read in `status`:
@@ -271,7 +275,7 @@ Who is enrolled for the controls: [Who a control covers](/docs/enterprise/tetrag
 **Preview.** Nothing promotes on its own. Run the promotion check on a computer of the ring:
 
 ```bash
-sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon verify --ready-for enforce
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel verify --ready-for enforce
 ```
 
 It checks everything `observe` checks, plus `keep-sensors-on-exit`, BPF LSM, an anchored agent for an enrolled user, and an enrolled connector in `action` mode. Then it prints each user's burn-in, the details of each hit, and the block to approve. Copy the `enforce_ack` value it prints into the ring's variables:
@@ -290,7 +294,7 @@ defenseclaw_guardrail_mode: action   # the kernel controls deny only for connect
   height={520}
   ariaLabel="Animated terminal replay of tetragon verify --ready-for enforce on a computer that runs observe: the checks, the burn-in table where two users were reset by a hit and one has not run an agent, and the block to approve."
   frames={[
-    { type: "cmd", text: "sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon verify --ready-for enforce", pauseMs: 700 },
+    { type: "cmd", text: "sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel verify --ready-for enforce", pauseMs: 700 },
     { type: "out", text: "Tetragon readiness for enforce (this host runs observe)" },
     { type: "ok", text: "  ✓ Tetragon is installed (/var/run/tetragon/tetragon-info.json)" },
     { type: "ok", text: "  ✓ Tetragon is running (pid 56271)" },
@@ -327,7 +331,7 @@ defenseclaw_guardrail_mode: action   # the kernel controls deny only for connect
     { type: "ok", text: "  ✓ No DefenseClaw policy is left without a sensor helper" },
     { type: "out", text: "  Approve this build's kernel controls (same value on every host of it):" },
     { type: "out", text: "    enterprise:" },
-    { type: "out", text: "      tetragon:" },
+    { type: "out", text: "      kernel:" },
     { type: "out", text: "        mode: enforce" },
     { type: "out", text: "        enforce_ack: sha256:<digest of this build>" },
     { type: "out", text: "Ready for enforce: 0 of 13 users would be enforced now; 13 stay in monitor until" },
@@ -335,7 +339,7 @@ defenseclaw_guardrail_mode: action   # the kernel controls deny only for connect
   ]}
 />
 
-![tetragon verify --ready-for enforce on a computer that runs observe: the checks, the burn-in table with two users reset by a hit (each hit with its control, path and binary) and one still measuring, and the enterprise.tetragon block to approve with mode enforce and the enforce_ack digest](/images/tetragon/terminal-tetragon-verify-enforce.png)
+![tetragon verify --ready-for enforce on a computer that runs observe: the checks, the burn-in table with two users reset by a hit (each hit with its control, path and binary) and one still measuring, and the enterprise.kernel block to approve with mode enforce and the enforce_ack digest](/images/tetragon/terminal-tetragon-verify-enforce.png)
 
 Once a ring enforces, `status` shows each user as enforcing, in monitor mode because another user's native agent holds the one deny anchor, or with no agent installed. A ring with `burn_in: 0` warns `kernel_burn_in_skipped`; keep a burn-in in production.
 
@@ -354,6 +358,34 @@ Once a ring enforces, `status` shows each user as enforcing, in monitor mode bec
 6. **Restart agent sessions after enforce starts.** A session already running when the controls loaded is monitored until it restarts (`kernel_sessions_predate_controls`). The same holds after a Tetragon restart. A pause and resume, or an agent's own update, do not have this effect.
 
 ![tetragon verify --ready-for enforce on the computer that enforces: every check passes, the burn-in table for burn_in 0 with the hits of two users, and the closing line that one of three users is enforced, two stay in monitor without a deny anchor, alice (uid 1001) holds the deny anchor as the lowest uid with a native agent install, and enrollment.exclude_users moves it](/images/tetragon/terminal-tetragon-verify-enforce-holder.png)
+
+### Opt-in controls (Preview)
+
+Two additional controls are off by default. Enabling either changes the `kernel_policy` digest, so an enforcing computer returns to monitor mode until you approve the new digest in `enforce_ack`. Every enrolled user burns in again. These controls cover only processes an agent starts and their children, such as a shell command, script or CLI. They do not deny the agent process itself; the agent's own file tools and provider login remain hook decisions.
+
+```yaml
+enterprise:
+  kernel:
+    mode: enforce
+    controls:
+      - kernel.credential_file_read
+      - kernel.agent_hook_config_write
+```
+
+| Control | Rule | What a process the agent starts cannot do |
+| --- | --- | --- |
+| `kernel.credential_file_read` | `PATH-AWS-CREDS`, `PATH-AWS-CONFIG`, `PATH-KUBE`, `PATH-DOCKER`, `secrets.cloud_credential_read` | Open `~/.aws/credentials`, `~/.aws/config`, the gcloud application default credentials and token databases, Azure token caches, `~/.kube/config` or `~/.docker/config.json` by another path or tool, or hard-link or rename one or its containing folder to read it under another name. Individual parts such as `kernel.credential_file_read.kube` can also be selected. |
+| `kernel.agent_hook_config_write` | `tamper.agent_hook_config_write` | Write, truncate, delete, hard-link, rename or symlink an agent's hook or settings file, or rename a folder containing a protected per-user file. This covers per-user files under the home and project files such as `.claude/settings.json`, `.github/copilot/settings.json` and `.kiro/hooks/defenseclaw.json`. Links inside the home leading to those files cannot be removed or replaced. |
+
+Things to know before enabling them:
+
+- A CLI an agent starts is a descendant too. With `kernel.credential_file_read` on, an agent-run `aws`, `gcloud`, `az`, `kubectl` or `docker` cannot read those files. Measure would-block hits in `observe` first.
+- `~/.npmrc` and `~/.netrc` remain hook rules; they are not in this control's file set.
+- A process outside the agent's process tree, such as a command handed to an existing `tmux` server or user systemd manager, is not covered.
+- Like the built-in controls, they deny only for action-mode connectors on Linux with Tetragon 1.7.x and BPF LSM.
+- `kernel.agent_hook_config_write` can prevent an agent-run folder removal when that folder holds a protected hook or settings file. Renaming a project folder itself is not denied.
+- Deleting a `defenseclaw-controls-*` policy with `tetra` also stops its `defenseclaw-descendants-*` policy until the intent changes.
+- **Before downgrading below 1.0.12**, remove `controls` and apply the config, then check that `enterprise linux kernel status` lists no `defenseclaw-descendants-*` policy. Older helpers cannot remove those policies.
 
 ### What tetragon verify checks
 
@@ -389,7 +421,7 @@ For the help desk, on the computer:
 1. Show the user's state, blocks and hits:
 
    ```bash
-   sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon status --user alice
+   sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel status --user alice
    ```
 
 2. Find the block in the audit trail. A kernel denial is an `enforcement.block.applied` record with the initiator `kernel`, also shown in the "Kernel denials" panel of the Grafana **Blocked events** dashboard:
@@ -412,20 +444,20 @@ While `customer_events` is `agent`, a block by your own policy is explained too,
 
 | Level | How | Scope | Effect |
 | --- | --- | --- | --- |
-| Pause | `enterprise linux tetragon pause` | **Every user on that computer** | The controls move to monitor mode within about five seconds. Visibility continues. It ends by itself |
+| Pause | `enterprise linux kernel pause` | **Every user on that computer** | The controls move to monitor mode within about five seconds. Visibility continues. It ends by itself |
 | Roll back | `mode: observe`, then `mode: off`, in the admin config | The ring | At the next `ensure` the controls return to monitor mode, then the helper deletes its `defenseclaw-*` policies. Your policies are not touched |
 | Remove | Uninstall or purge | The computer | The helper deletes the policies it loaded before any file goes |
 
 ```bash
-sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon pause --for 4h --reason "TICKET-123"
-sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon resume
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel pause --for 4h --reason "TICKET-123"
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel resume
 ```
 
 ```text
 ✓ paused kernel enforcement for every user on this host until 2026-10-08T08:49:39Z; the sensor helper moves enforcing controls to monitor mode within seconds and keeps them visible
-  check the host with: sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon status
-✓ resumed kernel enforcement for every user on this host; the sensor helper re-applies enterprise.tetragon on its next pass
-  check the host with: sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon status
+  check the host with: sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel status
+✓ resumed kernel enforcement for every user on this host; the sensor helper re-applies enterprise.kernel on its next pass
+  check the host with: sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel status
 ```
 
 - A pause is a runtime action, not a config write, so it works on a managed computer.
@@ -440,7 +472,7 @@ sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon resume
 
 ```yaml
 enterprise:
-  tetragon:
+  kernel:
     mode: enforce
     enforce_ack: ["sha256:<old digest>", "sha256:<new digest>"]
 ```
@@ -448,7 +480,7 @@ enterprise:
 Each computer enforces with the digest its build ships, and its approval reads `approved` when that digest is in the list. Drop the old value once the last ring has upgraded. To read the digest a build ships, run on a computer with that build:
 
 ```bash
-sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon status --json | jq -r .kernel_policy
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel status --json | jq -r .kernel_policy
 ```
 
 **Tetragon.** A restart drops policies added with `tetra`; DefenseClaw's load again within about a minute, honoring any pause. A Tetragon minor outside the supported window (1.8, for example) makes the helper fall back to `cn_proc` and `fanotify` and warn `tetragon_unsupported_version`. The `DefenseClawTetragonFallback` alert fires when a computer with Tetragon installed runs on the fallback.
@@ -464,7 +496,7 @@ Policies DefenseClaw loaded outlive the helper, so every removal path deletes th
 | `enterprise linux uninstall` (with or without `--purge`), `apt remove`, `dnf remove` | Deletes the recorded `defenseclaw-*` policies before any file goes, then removes the state folder and `/run/defenseclaw-sensor` and `/run/defenseclaw-sensor-tetragon` |
 | A failed or interrupted `ensure` or upgrade that rolls back | Stops the helper, runs the same cleanup, then restores the files. The restored helper loads what its drop-in asks for |
 | Package downgrade to a release without Tetragon support | The pre-removal script runs the cleanup with the installed helper. If that helper lacks it, the script deletes the recorded names with `tetra` when `tetra` is on root's `PATH`, and otherwise prints them and tells you to run `systemctl restart tetragon` |
-| `ensure --allow-downgrade` from a payload, to a release without Tetragon support | Before the downgrade, run `enterprise linux tetragon pause`, set `mode: consume` and apply it, or run the cleanup below |
+| `ensure --allow-downgrade` from a payload, to a release without Tetragon support | Before the downgrade, run `enterprise linux kernel pause`, set `mode: consume` and apply it, or run the cleanup below |
 
 To run the cleanup by hand, or only check that the helper supports it:
 
@@ -514,6 +546,11 @@ Time accrues only while that user's anchored agent runs, every live session of t
 **Fix.** End the extra sessions, end the pause, or wait.
 
 **Check.** The user's row and reason in `status`, and the estimate in `verify --ready-for enforce`.
+</Accordion>
+<Accordion title="kernel_protected_name_symlinked appears in status">
+A symlink on the way to an opt-in hook or settings file lies outside the home, inside a folder the controls do not cover, or on a path with too many links. The target file is protected, but a process the agent starts could remove or replace the link.
+
+**Fix.** Replace the link with the file itself.
 </Accordion>
 <Accordion title='"Events lost" reads unknown'>
 Tetragon's metrics listener is not on loopback, or Tetragon is 1.6.x.

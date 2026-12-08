@@ -1,4 +1,4 @@
-# Shared sandbox floor validation corpus: openshell.admin managed keys and
+# Shared sandbox floor validation corpus: sandbox.admin managed keys and
 # guardrail.profiles.<p>.sandbox. The Go loader (LoadRuntimeV8File for the
 # verdict, LoadFromFile for the message, openshell_tighten_corpus_test.go)
 # and the Python loader (defenseclaw.config.load,
@@ -85,7 +85,7 @@ cases:
 
   - name: profile-required-for-under-admin-allowed-false
     valid: false
-    error: "sandbox: combined with openshell.admin, allowed: false contradicts required_for [claudecode]: a required agent could not run anywhere"
+    error: "sandbox: combined with sandbox.admin, allowed: false contradicts required_for [claudecode]: a required agent could not run anywhere"
     source: |
       config_version: 9
       openshell:
@@ -97,7 +97,7 @@ cases:
 
   - name: profile-harnesses-leave-nothing
     valid: false
-    error: "sandbox: combined with openshell.admin, allowed_harnesses [opencode] leaves no harness (openshell.admin allows [claudecode, codex])"
+    error: "sandbox: combined with sandbox.admin, allowed_harnesses [opencode] leaves no harness (sandbox.admin allows [claudecode, codex])"
     source: |
       config_version: 9
       openshell:
@@ -109,7 +109,7 @@ cases:
 
   - name: profile-credentials-leave-nothing
     valid: false
-    error: "sandbox: combined with openshell.admin, allowed_credentials [bedrock] leaves no credential (openshell.admin allows [openai])"
+    error: "sandbox: combined with sandbox.admin, allowed_credentials [bedrock] leaves no credential (sandbox.admin allows [openai])"
     source: |
       config_version: 9
       openshell:
@@ -132,7 +132,7 @@ cases:
 
   - name: profile-egress-leaves-nothing
     valid: false
-    error: "sandbox: combined with openshell.admin, egress_allow_only [github.com] leaves no destination (openshell.admin allows [*.corp.example])"
+    error: "sandbox: combined with sandbox.admin, egress_allow_only [github.com] leaves no destination (sandbox.admin allows [*.corp.example])"
     source: |
       config_version: 9
       openshell:
@@ -288,7 +288,7 @@ cases:
 
   - name: profile-same-pack-two-pins
     valid: false
-    error: 'sandbox: combined with openshell.admin, required_pack_digest sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb contradicts sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa for the same pack "acme-dev": no pack content matches both'
+    error: 'sandbox: combined with sandbox.admin, required_pack_digest sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb contradicts sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa for the same pack "acme-dev": no pack content matches both'
     source: |
       config_version: 9
       openshell:
@@ -308,7 +308,7 @@ cases:
 
   - name: profile-required-for-outside-base-harnesses
     valid: false
-    error: "sandbox: combined with openshell.admin, required_for [claudecode] is outside allowed_harnesses [codex]: a required agent could not run anywhere"
+    error: "sandbox: combined with sandbox.admin, required_for [claudecode] is outside allowed_harnesses [codex]: a required agent could not run anywhere"
     source: |
       config_version: 9
       openshell:
@@ -448,13 +448,22 @@ cases:
 
   - name: profile-invalid-runtime
     valid: false
-    error: 'sandbox.runtimes[1]: "docker" must be openshell or substrate'
+    error: 'sandbox.runtimes[1]: "docker" must be openshell, box, or substrate'
     source: |
       config_version: 9
       guardrail:
         profiles:
           contractors:
             sandbox: {runtimes: [substrate, docker]}
+
+  - name: profile-valid-box-runtime
+    valid: true
+    source: |
+      config_version: 10
+      guardrail:
+        profiles:
+          engineering:
+            sandbox: {runtimes: [box]}
 
   - name: profile-empty-runtimes
     valid: false
@@ -583,7 +592,7 @@ cases:
 
   - name: profile-runtimes-leave-none
     valid: false
-    error: "sandbox: combined with openshell.admin, runtimes [substrate] leaves no runtime (openshell.admin allows [openshell])"
+    error: "sandbox: combined with sandbox.admin, runtimes [substrate] leaves no runtime (sandbox.admin allows [openshell])"
     source: |
       config_version: 9
       openshell:

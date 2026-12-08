@@ -22,6 +22,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/pathidentity"
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
+	"github.com/defenseclaw/defenseclaw/internal/workcount"
 )
 
 // A Windows UNC path (\\server\share\..., //server/share/...) names a file
@@ -168,6 +169,10 @@ type hookCall struct {
 	// linksUnproven is set when the budget cut short the ask of a share the
 	// link walk of a skill folder check needed (SkillLinksUnproven).
 	linksUnproven bool
+	// walkLinks and walkUnfinished are set when a link-following walk of the
+	// skill folder check stopped at its size bound, after or before it met a
+	// link (noteSkillWalkLimit).
+	walkLinks, walkUnfinished bool
 	// stateUnanswered is set when a write target was not proved free of the
 	// DefenseClaw state because a local read it needed did not answer in
 	// time (StateCheckUnanswered). Atomic: the checks run on any goroutine of
@@ -379,6 +384,7 @@ func beginHookCall() (*hookCall, func()) {
 	tail := networkShareAnswerWait / 2
 	call := &hookCall{key: id, waitLeft: networkShareCallShares*networkShareAnswerWait + tail, tail: tail}
 	hookCalls.calls[id] = call
+	workcount.Add(workcount.HookCall)
 	return call, func() {
 		hookCalls.mu.Lock()
 		delete(hookCalls.calls, call.key)
@@ -1119,6 +1125,7 @@ type CallState struct {
 	open                                 bool
 	waitLeft, tail                       time.Duration
 	bodyUnread, bodyLinks, linksUnproven bool
+	walkLinks, walkUnfinished            bool
 	globCut                              bounded.CapSet
 	scriptBytes, scripts                 int
 	budgetCuts                           uint64
@@ -1155,6 +1162,7 @@ func (call *hookCall) state() CallState {
 	return CallState{
 		open: true, waitLeft: call.waitLeft, tail: call.tail,
 		bodyUnread: call.bodyUnread, bodyLinks: call.bodyLinks, linksUnproven: call.linksUnproven,
+		walkLinks: call.walkLinks, walkUnfinished: call.walkUnfinished,
 		globCut: call.globCut, scriptBytes: call.scriptBytes, scripts: len(call.scripts),
 		budgetCuts: call.budgetCuts.Load(),
 	}

@@ -283,10 +283,18 @@ func startTestHookSocketServer(t *testing.T, opts hookSocketTestServer) (string,
 		cancel()
 		t.Fatalf("hook socket server: %v %v", server, err)
 	}
-	go func() { _ = server.Serve(listener) }()
+	serveDone := make(chan struct{})
+	go func() {
+		defer close(serveDone)
+		_ = server.Serve(listener)
+	}()
 	t.Cleanup(func() {
 		cancel()
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer shutdownCancel()
+		_ = server.Shutdown(shutdownCtx)
 		_ = server.Close()
+		<-serveDone
 	})
 	return socket, api, store
 }
@@ -338,6 +346,14 @@ func TestManagedHookSocketServesOnlyAuthorizedHookRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Under -race on a loaded runner, the first cold getent passwd lookup for
+	// os.Getuid() can exceed the production 250ms budget, leaving peer.Name
+	// empty and failing username-only ledger matching with 403
+	// enterprise_managed_uid_unregistered. Registered before
+	// startTestHookSocketServer so server shutdown finishes before restoring.
+	restoreBudget := managedHookPeerAccountBudget
+	managedHookPeerAccountBudget = 5 * time.Second
+	t.Cleanup(func() { managedHookPeerAccountBudget = restoreBudget })
 	socket, api, _ := startTestHookSocketServer(t, hookSocketTestServer{
 		ledger:        fmt.Sprintf(`{"version":1,"ok":true,"protected_targets":[{"user":%q,"connector":"claudecode","ok":true}]}`, current.Username),
 		machinePolicy: []string{"codex"},

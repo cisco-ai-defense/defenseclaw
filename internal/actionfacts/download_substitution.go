@@ -30,7 +30,7 @@ func ExactPOSIXDownloadSubstitution(facts Facts, input Input) bool {
 		if !argsExecutionTool(input.Tool) {
 			return false
 		}
-		extracted := extractArgsForTool(input.Args, input.Tool)
+		extracted := extractInputArgs(input)
 		if extracted.status != StatusComplete || len(extracted.issues) != 0 ||
 			len(extracted.argv) != 0 || extracted.command == "" ||
 			source != "" && source != extracted.command {
@@ -44,7 +44,7 @@ func ExactPOSIXDownloadSubstitution(facts Facts, input Input) bool {
 		len(facts.Commands) != 2 {
 		return false
 	}
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangPOSIX)).Parse(shellparse.Reader(source), "")
+	file, err := shellparse.ParsePOSIXErr(source)
 	if err != nil || len(file.Stmts) != 1 || len(file.Stmts[0].Redirs) != 0 ||
 		file.Stmts[0].Background || file.Stmts[0].Negated {
 		return false

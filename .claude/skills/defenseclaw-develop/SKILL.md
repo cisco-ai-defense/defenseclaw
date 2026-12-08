@@ -25,7 +25,7 @@ agent hook / plugin / proxy / ACP
   -> defenseclaw-hook (cmd/defenseclaw-hook): one bounded local call
   -> defenseclaw-gateway (cmd/defenseclaw): config generation snapshot, policy (internal/policy, Rego + Go twin),
      guardrail rule packs (internal/guardrail), identity -> profile (internal/useridentity), audit SQLite (internal/audit),
-     telemetry (internal/observability), sandboxes (internal/openshell)
+     telemetry (internal/observability), sandboxes (internal/sandbox; OpenShell under internal/sandbox/openshell)
 defenseclaw CLI + TUI (cli/defenseclaw): writes config.yaml only through the shared writer; doctor, setup, migrate
 managed hosts: lifecycle transaction (internal/enterpriseunix, packaging/windows), guardian and enumerator
   (internal/enterprisehooks), packages (.goreleaser.yaml, packaging/)
@@ -69,7 +69,7 @@ Each principle maps to requirement IDs in `reference/checklist.md`.
 | A shared default (config default, hook answer, fail mode, installer path, telemetry routing, CI gate) | DEP, CFG, TST | M-DEP-19 in `reference/checklist.md`, `.github/managed-paths.txt` |
 | Sandboxes, OpenShell, drivers | SBX, REQ, DEP | `docs/SANDBOX.md` (contributor notes) |
 | Scanners, judges, local models | SCN, REQ | `reference/requirements-and-sandboxes.md` |
-| A new tool, model, daemon, package or network call | REQ, DEP, DOC | `internal/openshell/doctor.go` as the detection model |
+| A new tool, model, daemon, package or network call | REQ, DEP, DOC | `internal/sandbox/openshell/doctor.go` as the detection model |
 | Hook binary, gateway endpoint, SQLite, scanning, exporters | PERF, OBS, TST | `cmd/defenseclaw-hook/main.go` |
 | Audit actions, error codes, telemetry, redaction, dashboards | OBS, DOC, TST | `schemas/README.md` |
 | Docs, CHANGELOG, generated references | DOC, PR | `docs-site/STYLE.md`, `docs-site/README.md`, the `defenseclaw-docs` skill |

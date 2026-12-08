@@ -42,7 +42,17 @@ REMOVED_RUNTIME_PATHS = (
     "internal/cli/policy_diff.go",
     "internal/enforce/mcp_enforcer.go",
     "internal/enforce/sandbox.go",
-    "internal/sandbox",
+    # The 0.0.x openshell-sandbox runtime package (removed in #893). The
+    # directory is the sandbox layer again since 1.0.12, so only its files are named.
+    "internal/sandbox/endpoints.go",
+    "internal/sandbox/install.go",
+    "internal/sandbox/network_policy.go",
+    "internal/sandbox/openshell.go",
+    "internal/sandbox/policy.go",
+    "internal/sandbox/endpoints_test.go",
+    "internal/sandbox/install_test.go",
+    "internal/sandbox/network_policy_test.go",
+    "internal/sandbox/openshell_test.go",
     "cli/defenseclaw/tui/services/gateway_events.py",
     "internal/audit/sinkconfig",
     "internal/audit/sinks",
@@ -104,7 +114,9 @@ RULES = (
     Rule(
         "legacy-openshell-sandbox-runtime",
         re.compile(
-            r"internal/sandbox\"|\bsandbox\.(?:OpenShell|NewWithFallback|ParseOpenShellPolicy)\b|"
+            r"\bsandbox\.(?:OpenShell|NewWithFallback|ParseOpenShellPolicy)\b|"
+            r"\btype\s+(?:OpenShell\s+struct|OpenShellPolicy\b)|"
+            r"\bfunc\s+(?:NewWithFallback|ParseOpenShellPolicy|VerifyOpenShellBinary|StripPolicyHeader)\b|"
             r"\b(?:LookPath|Command|which)\(\s*[\"']openshell-sandbox[\"']|"
             r"\bWriteSandboxPolicy\b|\bEvaluateSandbox\b|\bopenclaw_cmd_prefix\b",
         ),

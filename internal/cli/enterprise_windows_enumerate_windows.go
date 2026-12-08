@@ -267,7 +267,10 @@ const (
 type enterpriseWindowsExcludedRevokeModeKey struct{}
 
 func enterpriseWindowsExcludedRevokeModeOf(ctx context.Context) enterpriseWindowsExcludedRevokeMode {
-	mode, _ := ctx.Value(enterpriseWindowsExcludedRevokeModeKey{}).(enterpriseWindowsExcludedRevokeMode)
+	mode, ok := ctx.Value(enterpriseWindowsExcludedRevokeModeKey{}).(enterpriseWindowsExcludedRevokeMode)
+	if !ok {
+		return enterpriseWindowsExcludedRevokeBackground
+	}
 	return mode
 }
 
@@ -1046,7 +1049,7 @@ var enterpriseWindowsMCPRefresh mcpasuser.Coalescer
 // user's failed record does not refuse other users' or other connectors'
 // calls.
 func publishEnterpriseWindowsMCPServers(cfg *config.Config, manifest enterprisehooks.Manifest, stderr io.Writer) error {
-	if cfg == nil || !(cfg.StandaloneEnterprise() || cfg.SecureClientIntegration() && cfg.AIDiscovery.Enabled) {
+	if cfg == nil || (!cfg.StandaloneEnterprise() && (!cfg.SecureClientIntegration() || !cfg.AIDiscovery.Enabled)) {
 		return nil
 	}
 	enterpriseWindowsMCPPublishMu.Lock()

@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/asciifold"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 type pathSyntax uint8
@@ -719,7 +720,7 @@ func safeOrdinaryWindowsPath(value string) bool {
 		if part == "" || part == "." || part == ".." {
 			continue
 		}
-		filesystemName := windowsPreADSComponent(part)
+		filesystemName := winpath.PreStreamName(part)
 		namespaceComponent := uncNamespaceComponents > 0
 		if namespaceComponent {
 			uncNamespaceComponents--
@@ -824,7 +825,7 @@ func safeExtendedWindowsParts(
 			strings.ContainsAny(part, `*?`) ||
 			index >= reservedComponentStart &&
 				windowsReservedDeviceComponent(
-					windowsPreADSComponent(part),
+					winpath.PreStreamName(part),
 				) {
 			return false
 		}
@@ -832,18 +833,11 @@ func safeExtendedWindowsParts(
 	return true
 }
 
-func windowsPreADSComponent(component string) string {
-	if index := strings.IndexByte(component, ':'); index >= 0 {
-		return component[:index]
-	}
-	return component
-}
-
 // windowsOpenedNames is a Windows path with each name spelled as the file
 // Win32 opens for it (rel-1-0-10:GAP-1060, GAP-1075), so the PowerShell and
 // cmd readings mint the path fact of the file itself, as windowsOpenedPath
 // in the gateway reads the Bash and Write operands:
-//   - the trailing dots and spaces Win32 strips (WindowsTrimmedName: of the
+//   - the trailing dots and spaces Win32 strips (winpath.TrimmedName: of the
 //     last name; the periods of a folder name), except in a path with the
 //     exact extended-length prefix \\?\, which Win32 does not normalize;
 //   - the default data stream of the last name (name::$DATA in any case, and
@@ -872,60 +866,13 @@ func windowsOpenedNames(value string) string {
 			name, separator = rest[:end], rest[end:end+1]
 		}
 		last := end < 0
-		out.WriteString(windowsOpenedName(name, last, verbatim, index == 0 && rootEnd == 0))
+		out.WriteString(winpath.OpenedName(name, last, verbatim, index == 0 && rootEnd == 0))
 		out.WriteString(separator)
 		if last {
 			return out.String()
 		}
 		rest = rest[end+1:]
 	}
-}
-
-// windowsOpenedName is one name of windowsOpenedNames. A dot segment or a
-// name that would trim to nothing (or to a dot segment) is kept as written.
-func windowsOpenedName(name string, last, verbatim, relativeFirst bool) string {
-	if name == "" || name == "." || name == ".." {
-		return name
-	}
-	trimmed := name
-	if !verbatim {
-		trimmed = WindowsTrimmedName(name, last)
-	}
-	if trimmed == "" || trimmed == "." || trimmed == ".." {
-		return name
-	}
-	base := windowsPreADSComponent(trimmed)
-	if base == "" || base == trimmed {
-		return trimmed
-	}
-	stream := strings.ToUpper(trimmed[len(base):])
-	switch {
-	case last && (stream == "::$DATA" || stream == ":" && !relativeFirst):
-		return base
-	case last && verbatim && strings.TrimRight(stream, ". ") == "::$DATA":
-		return base
-	case stream == "::$INDEX_ALLOCATION" || stream == ":$I30:$INDEX_ALLOCATION":
-		return base
-	}
-	return trimmed
-}
-
-// WindowsTrimmedName is a path name as Win32 keeps it. Trailing periods and
-// spaces are removed from the last name only (a path that ends in a separator
-// has an empty last name). In any other name only the periods of a name that
-// ends in a period go, so a trailing space stays part of the folder name (a
-// file below "x \" is not a file below "x"), and a name of three or more
-// periods is a valid folder name, kept. The gateway reads Bash and Write
-// operands with it (windowsOpenedPath), the PowerShell and cmd readings with
-// windowsOpenedNames.
-func WindowsTrimmedName(name string, last bool) string {
-	switch {
-	case last:
-		return strings.TrimRight(name, ". ")
-	case len(name) >= 3 && strings.Trim(name, ".") == "":
-		return name
-	}
-	return strings.TrimRight(name, ".")
 }
 
 // windowsPathRootEnd is the length of the root of a Windows path that
@@ -1032,6 +979,15 @@ func deriveWindowsPathWithPolicy(
 	var resolved string
 	switch {
 	case parsed.rooted:
+		// A POSIX ActiveHome (such as unresolvedCallerHome "/nonexistent-home"
+		// expanded from $HOME in a PowerShell launcher body) lives in POSIX
+		// space; do not prefix the Windows CWD drive letter onto it (GAP-1300).
+		if strings.HasPrefix(activeHome, "/") {
+			trimmedHome := strings.TrimRight(activeHome, "/")
+			if trimmedHome != "" && (parsed.normalized == trimmedHome || strings.HasPrefix(parsed.normalized, trimmedHome+"/")) {
+				return parsed.normalized, false, ""
+			}
+		}
 		if isDriveVolume(base.volume) {
 			resolved = base.volume + "/" + parsed.tail
 		}

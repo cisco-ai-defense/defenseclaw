@@ -1181,9 +1181,10 @@ func printConnectorModeEntry(m *connectorModeSummary) {
 		return
 	}
 	dataPath := m.Mode
-	if m.Mode == "observability" {
+	switch m.Mode {
+	case "observability":
 		dataPath = "direct-to-upstream"
-	} else if m.Mode == "guardrail" {
+	case "guardrail":
 		dataPath = "DefenseClaw proxy"
 	}
 	dataPathLine := Style(fmt.Sprintf("%-18s", "Data path:"), "fg=bright_black", "bold")

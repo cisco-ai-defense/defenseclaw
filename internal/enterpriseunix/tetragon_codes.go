@@ -20,6 +20,8 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend"
+	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend/shirudo"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelpolicy"
 )
 
@@ -103,6 +105,11 @@ const (
 	// codeTetragonTCPAPI is the helper's reason for never dialling a Tetragon
 	// that serves its API on TCP.
 	codeTetragonTCPAPI = "tetragon_tcp_api"
+	// codeShirudoVerdict: shirudo status reports degraded or tampered.
+	codeShirudoVerdict = "shirudo_verdict"
+	// codeShirudoPause: kernel pause refused on a Shirudo backend, whose
+	// shield takes no run-time input.
+	codeShirudoPause = "shirudo_pause_is_an_unload"
 	// codeTetragonUntrusted is the helper's reason for refusing an endpoint
 	// that is not root-owned or is writable by others.
 	codeTetragonUntrusted = "tetragon_untrusted_endpoint"
@@ -167,6 +174,10 @@ type tetragonFacts struct {
 	ETA string
 	// Why says what the lifecycle was doing.
 	Why string
+	// Key is the config path of the kernel block the deployment writes
+	// (tetragonIntent.keyName): the messages name enterprise.tetragon, and
+	// tetragonMessage puts Key in its place when it is another one.
+	Key string
 }
 
 // tetragonCodeText is one code: its doctor spelling (when doctor reports it
@@ -184,9 +195,9 @@ type tetragonCodeText struct {
 }
 
 var (
-	gwVerifyEnforce = literal(adminCommand("enterprise", "linux", "tetragon", "verify", "--ready-for", "enforce"))
-	gwResume        = literal(adminCommand("enterprise", "linux", "tetragon", "resume"))
-	gwStatus        = literal(adminCommand("enterprise", "linux", "tetragon", "status"))
+	gwVerifyEnforce = literal(adminCommand("enterprise", "linux", "kernel", "verify", "--ready-for", "enforce"))
+	gwResume        = literal(adminCommand("enterprise", "linux", "kernel", "resume"))
+	gwStatus        = literal(adminCommand("enterprise", "linux", "kernel", "status"))
 	gwEnsure        = literal(adminCommand("enterprise", "linux", "ensure"))
 	gwRepair        = literal(adminCommand("enterprise", "linux", "repair"))
 	gwVerify        = literal(adminCommand("enterprise", "linux", "verify"))
@@ -243,6 +254,47 @@ var tetragonCodes = map[string]tetragonCodeText{
 		return "enterprise.tetragon.mode is " + defaultStr(f.Mode, "set") + ", but AI Discovery Plane C is off" +
 			" (the sensor helper runs with Tetragon off); " +
 			adminConfig("ai_discovery.runtime.enabled: true", "ai_discovery.runtime.enable_host_plane: true")
+	}},
+	kernelbackend.ReasonBackendUnavailable: {Message: func(f tetragonFacts) string {
+		return "enterprise.kernel.backend is " + defaultStr(f.Detail, "a backend") + ", which this host or this build does not have" +
+			" (the sensor helper loads no kernel control and does not fall back to Tetragon); set " +
+			literal("enterprise.kernel.backend: auto") + " in the admin config and apply it, or run the backend this host is meant to use"
+	}},
+	kernelbackend.ReasonBackendShirudo: {Message: func(tetragonFacts) string {
+		return "enterprise.kernel.backend is shirudo and this host is a Shirudo-enforcing target (Preview: the DefenseClaw agent shield" +
+			" enforces in the kernel and the sensor helper loads no Tetragon policy); nothing to do"
+	}},
+	kernelbackend.ReasonShirudoEnforcing: {Message: func(tetragonFacts) string {
+		return "enterprise.kernel.backend is auto and this host is a Shirudo-enforcing target, where Tetragon cannot load its programs:" +
+			" the sensor helper runs the Shirudo backend (Preview: the DefenseClaw agent shield enforces in the kernel); nothing to do"
+	}},
+	codeShirudoPause: {Message: func(tetragonFacts) string {
+		return "kernel pause was refused and nothing was written (the DefenseClaw agent shield takes no run-time input, so a pause cannot reach it);" +
+			" to pause it, load the shield's signed unload with shirudo-runtime upatch load (Shirudo measures it), and load the shield again to resume"
+	}},
+	shirudo.ReasonExportMissing: {Message: func(f tetragonFacts) string {
+		return "the DefenseClaw agent shield is loaded but its records do not reach " + shirudo.ExportPath + prefixed(", ", f.Detail) +
+			" (its refusals and would-deny records are not reported and their loss is unknown); set map_export.json_path to " +
+			shirudo.ExportPath + " and export the shield's dc_events map in your signed Shirudo config, or, on a new host," +
+			" check again after Shirudo's first export run"
+	}},
+	shirudo.ReasonPlanStale: {Message: func(f tetragonFacts) string {
+		return "the loaded DefenseClaw agent shield was built for agent files or homes this host no longer has" + parenthesized(f.Detail) +
+			" (an agent the shield does not anchor, such as one an update replaced, runs with no kernel control); run " +
+			adminCommand("enterprise", "linux", "kernel", "shield-policy", "--out", "<dir>") +
+			" again, then build, sign and install the shield and its rule table"
+	}},
+	shirudo.ReasonShieldNotLoaded: {Message: func(tetragonFacts) string {
+		return "the DefenseClaw agent shield is not loaded on this Shirudo target (no kernel control is enforced); build it from" +
+			" shields/defenseclaw-agent-shield with your own Shirudo key and install it with shirudo bpm install"
+	}},
+	codeShirudoVerdict: {Message: func(f tetragonFacts) string {
+		return "shirudo status reports " + defaultStr(f.Detail, "a verdict other than ok") +
+			" (the target's measured state is not what it loaded); run shirudo status --show-full on this host and follow the condition it marks"
+	}},
+	kernelbackend.ReasonBackendNative: {Message: func(tetragonFacts) string {
+		return "enterprise.kernel.backend is native (" + nativePlaneC + " and only observe: no kernel control is loaded and Tetragon is not used);" +
+			" set " + literal("enterprise.kernel.backend: auto") + " in the admin config and apply it to use the host's Tetragon"
 	}},
 	config.TetragonReasonNotApplicable: {Message: func(tetragonFacts) string {
 		return "enterprise.tetragon is set, but Tetragon runs only on Linux (this host ignores the block);" +
@@ -405,6 +457,12 @@ var tetragonCodes = map[string]tetragonCodeText{
 		return "the protected path " + file + " is not on the root mount (the link and rename controls cannot name it;" +
 			" the open control and the protected-file watch still cover it); nothing to do, or move the home onto the root mount"
 	}},
+	kernelpolicy.NoteSymlinkedName: {Message: func(f tetragonFacts) string {
+		file := defaultStr(f.Detail, "<path>")
+		return "a symlink on the way to the hook or settings file " + file + " cannot be protected (it is outside the home," +
+			" in a folder the controls do not cover, or one of too many links); the file it points to is protected, but a process" +
+			" an agent starts could remove or replace that link; replace the links with the file itself"
+	}},
 	kernelpolicy.WarnReconcileFailed: {Message: func(tetragonFacts) string {
 		return "the sensor helper's last pass failed (policies stay in or move to monitor mode); see the ERROR column of " + gwStatus +
 			" and " + helperJournal
@@ -459,7 +517,7 @@ func tetragonMessage(fullCode string, f tetragonFacts) string {
 		f.Detail = strings.TrimSpace(detail)
 	}
 	if entry, ok := tetragonCodes[base]; ok {
-		return entry.Message(f)
+		return keyed(entry.Message(f), f.Key)
 	}
 	// A detail the caller already split off is part of what the helper wrote.
 	if !strings.Contains(fullCode, ":") && f.Detail != "" {
@@ -467,6 +525,19 @@ func tetragonMessage(fullCode string, f tetragonFacts) string {
 	}
 	return fullCode + " (reported by the sensor helper); see " + gwStatus
 }
+
+// keyed names the kernel block by the config path the deployment writes:
+// text is written with enterprise.tetragon, the old name an old config keeps
+// using; any other key replaces it.
+func keyed(text, key string) string {
+	if key == "" || key == oldKernelKey {
+		return text
+	}
+	return strings.ReplaceAll(text, oldKernelKey, key)
+}
+
+// oldKernelKey is the old name of enterprise.kernel, accepted until 1.2.0.
+const oldKernelKey = "enterprise.tetragon"
 
 // observedReasonWords say why an agent session is observed, not enforced.
 var observedReasonWords = map[string]string{

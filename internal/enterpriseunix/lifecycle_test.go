@@ -81,6 +81,9 @@ func TestLinuxInstallCreatesTheStandaloneDeployment(t *testing.T) {
 		t.Fatalf("descriptor: %+v", descriptor)
 	}
 	for _, unit := range h.services.Units() {
+		if unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer {
+			continue // an ordinary install has no Shirudo backend
+		}
 		path := h.services.DefinitionPath(unit, ChannelPayload)
 		if !exists(h.env.P(path)) {
 			t.Fatalf("unit %s not installed", path)
@@ -742,7 +745,7 @@ func TestConfigErrorsNameTheAdministratorFileAndAFixOnTheHost(t *testing.T) {
 			if !strings.Contains(message, cfg) || strings.Contains(message, h.env.Layout.ConfigPath) {
 				t.Fatalf("the error does not name the --config file: %q", message)
 			}
-			if !strings.Contains(message, "config_version is required") || !strings.Contains(message, "`config_version: 9`") || strings.Contains(message, "defenseclaw migrate") {
+			if !strings.Contains(message, "config_version is required") || !strings.Contains(message, "`config_version: 9`") || !strings.Contains(message, "`config_version: 10`") || strings.Contains(message, "defenseclaw migrate") {
 				t.Fatalf("the error does not say how to fix the file on this host: %q", message)
 			}
 		})

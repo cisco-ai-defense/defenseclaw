@@ -303,7 +303,7 @@ Substrate has one slot for an egress callout, and DefenseClaw refuses to replace
 <Accordions type="multiple">
 <Accordion title="A secret I added is not used (Preview)">
 
-If `secrets add` said the host is not covered by the template, an administrator must approve it first: see `defenseclaw substrate approvals`. If `secrets add` was refused with `secret_bindings_locked` or `secret_bindings_off`, your administrator set `substrate.self_service_secrets.mode` to `values_only` or `off`. For a `Basic` template, store only the token, not `user:token`: the cluster adds the user name.
+If `secrets add` said the host is not covered by the template, an administrator must approve it first: see `defenseclaw substrate approvals`. If `secrets add` was refused with `secret_bindings_locked` or `secret_bindings_off`, your administrator set `substrate.self_service_secrets.mode` to `values_only` or `off`. For a `Basic` template, store only the token, not `user:token`: the cluster adds the user name. A second secret of your own for a host where you already have one with the same header is refused (`secret_host_taken`), because the cluster adds only one secret there: change the value with `defenseclaw substrate secrets set NAME`, or remove the old one first.
 
 **Fix.** Ask the administrator to approve the host, or use a host the template covers.
 
@@ -495,7 +495,7 @@ Nothing is replayed after more than 4 KiB of input, an outage longer than 60 sec
 |---|---|
 | "usage is turned off on this cluster" | `substrate.usage.enabled` is `false`. Ask your administrator to turn it on |
 | "the cluster's leader did not answer" | Usage and budget spend come from the leader. Try again in a minute. `defenseclaw substrate doctor` shows the `cluster_budgets` row |
-| A call has no cost | Its model is not in the price table (`observability.pricing`). `usage` counts the call and says how many had no cost. An administrator adds the model to the table |
+| A call has no cost | Its model is not in the price table (`observability.pricing`). `usage` counts the call and says how many had no cost. An administrator adds the model to the table. The chart's default table prices the kit's default Claude model, and a cost under a cent shows with four decimals (`$0.0012`), or as `<$0.0001` |
 | `BUDGET` shows `over` | A budget that counts the agent is used up for its period. The agent's model calls are refused or downgraded until it resets |
 
 **Fix.** Use the fix in the row.
@@ -645,9 +645,9 @@ The gateway could not start an export destination in `config.observability.desti
 **Check.** `kubectl -n NAMESPACE logs deploy/defenseclaw-gateway --previous` names no failed destination, and the pods stay up.
 
 </Accordion>
-<Accordion title="An agent made with a kit the cluster no longer accepts has no network">
+<Accordion title="An agent shows kit_refused and has no network">
 
-The cluster accepts a kit whose release version (`template build --kit-version`) has the cluster's major version and a minor version no lower than one below its own (a newer minor too), so a 1.0.x cluster takes every 1.x kit. It refuses any other, such as a 0.9.x kit or one built with the default `--kit-version dev`. A new agent from such a template is refused when you start it: `run` says the cluster refused to start the agent and nothing was started. An agent that is already running when its kit stops being accepted keeps running with no network, and the controller logs `sandbox.kit_refused`. `policy explain` says the agent has no policy, and `list`, `status` and `doctor` don't show the refusal. `defenseclaw substrate migrate NAME` can't move it to a new kit in place: it answers that the cluster has no such item.
+The cluster accepts a kit whose release version (`template build --kit-version`) has the cluster's major version and a minor version no lower than one below its own (a newer minor too), so a 1.0.x cluster takes every 1.x kit. It refuses any other, such as a 0.9.x kit or one built with the default `--kit-version dev`. A new agent from such a template is refused when you start it: `run` says the cluster refused to start the agent and nothing was started. An agent that is already running when its kit stops being accepted keeps running with no network: `list` shows it as `kit_refused`, `status` and `policy explain` say why, and `doctor` names it. `defenseclaw substrate migrate NAME` can't move it to a new kit in place, and says so.
 
 **Fix.** For a running agent, bring its work home first with `defenseclaw substrate pull NAME --apply` (plain `pull` only shows the changes), because a new agent starts from your local folder. Rebuild the template with `template build --kit-version` set to a release from the cluster's line (for a 1.0.x cluster, for example `1.0.11`), publish it with `template publish ... --template ATESPACE/NAME` (an administrator step; the old template stays pinned to the refused image), and start a new agent from the template that command names.
 

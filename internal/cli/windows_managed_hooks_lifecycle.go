@@ -357,7 +357,11 @@ func runWindowsManagedHooksLifecycleWithStagedRetire(
 			// back from its ownership record before the snapshot reads it:
 			// the snapshot refused it as an administrator edit and Setup
 			// /repair failed 1603 (GAP-1108). A drop-in it cannot put back is
-			// left to the snapshot, which names the refusal.
+			// left to the snapshot, which names the refusal. A drop-in or
+			// requirements.toml whose access list alone drifted is healed
+			// first, so the snapshot does not refuse DefenseClaw's own bytes
+			// (GAP-2388); this run owns config.yaml and rewrites it itself.
+			_ = healWindowsStandaloneRightsOnlyDrift(windowsRightsOnlyHealScope{actor: windowsRightsOnlyHealBySetup})
 			_, _ = enterprisehooks.RestoreWindowsClaudeManagedPolicyDrift()
 		}
 		current, active, err := enterprisehooks.ReadWindowsClaudeManagedPolicyTargets()
@@ -1173,7 +1177,7 @@ func classifyLegacyWindowsManagedHooksActivation(
 	}
 	if authorizationExists || stateExists {
 		return "", errors.New(
-			"Guardian state or authorization is present without an exact activation record",
+			"the Guardian state or authorization is present without an exact activation record",
 		)
 	}
 
@@ -2943,7 +2947,7 @@ func windowsManagedHooksPartialClaudeTargets(
 		}
 		if _, ok := allowed[sid]; !ok {
 			return nil, fmt.Errorf(
-				"Claude machine enrollment contains SID %s outside the protected teardown manifest",
+				"the Claude machine enrollment contains SID %s outside the protected teardown manifest",
 				sid,
 			)
 		}
@@ -2980,7 +2984,7 @@ func windowsManagedHooksPartialCursorTargets(
 		dataDir, ok := allowed[strings.ToUpper(target.SID)]
 		if !ok || !sameWindowsEnterprisePathCLI(dataDir, target.DataDir) {
 			return nil, fmt.Errorf(
-				"Cursor machine enrollment contains target %s outside the protected lifecycle manifest",
+				"the Cursor machine enrollment contains target %s outside the protected lifecycle manifest",
 				target.SID,
 			)
 		}

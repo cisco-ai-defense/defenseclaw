@@ -328,6 +328,7 @@ func (a *APIServer) evaluateCodexHookForProfile(
 			(cfg == nil || !cfg.SecureClientIntegration())
 		var windowsPowerShellReading *windowsHintedReading
 		if windowsReadings {
+			actionInput.WindowsPowerShellShell = windowsToolRunsPowerShell("codex", actionTool)
 			actionInput.DialectHint, windowsPowerShellReading = selectWindowsShellDialectReading(
 				toolName, codexExactMapString(req.ToolInput, "command"), actionInput,
 			)
@@ -374,13 +375,17 @@ func (a *APIServer) evaluateCodexHookForProfile(
 	// verdict/hook_decision events) and the OS toast honor it. No-op
 	// outside managed_enterprise / when the AID lane returned no
 	// directive.
+	// A link walk stopped at its size bound before it met a link is an alert
+	// in the tool verdict, never an asset block (foldSkillWalkAlerts).
+	verdict, assetDecisions = foldSkillWalkAlerts(verdict, assetDecisions, req.HookEventName)
 	ctx = withRedactionDecision(ctx, verdict.RedactionEnabled)
 	verdict = a.applyCascadeFinal(ctx, "codex", hookCascadeSurface(req.HookEventName), req.HookEventName, req.ToolName, verdict)
 	verdict = a.applyAlignmentLane(ctx, "codex", req.HookEventName, req.ToolName, req.ToolUseID, codexAlignmentArgs(req.ToolInput), req.CWD, verdict)
 
-	rawAction := normalizeCodexAction(verdict.Action)
+	rawAction := hookRawActionForVerdict(verdict)
 	rawActionBeforeAssets := rawAction
-	action := rawAction
+	effectiveRawAction := normalizeCodexAction(verdict.Action)
+	action := effectiveRawAction
 	stateMutation := a.hookActionMustEnforce(ctx, verdict)
 	effectiveMode := mode
 	if stateMutation {
@@ -390,14 +395,14 @@ func (a *APIServer) evaluateCodexHookForProfile(
 		profile.Capabilities, profile, nil); capable != "block" {
 		stateMutation = false
 	}
-	wouldBlock := rawAction == "block" && mode != "action" && !stateMutation
-	if mode != "action" && rawAction == "block" && !stateMutation {
+	wouldBlock := rawAction == "block" && (mode != "action" || effectiveRawAction != "block") && !stateMutation
+	if mode != "action" && effectiveRawAction == "block" && !stateMutation {
 		action = "allow"
 	}
-	if mode != "action" && (rawAction == "alert" || rawAction == "confirm") {
+	if mode != "action" && (effectiveRawAction == "alert" || effectiveRawAction == "confirm") {
 		action = "allow"
 	}
-	if mode == "action" && rawAction == "confirm" {
+	if mode == "action" && effectiveRawAction == "confirm" {
 		action = "alert"
 	}
 	caps := profile.Capabilities
@@ -1136,6 +1141,7 @@ func mergeCodexToolResultVerdicts(
 	}
 
 	merged := *source
+	merged.profileMeetRawAction = strongerGuardrailAction(source.profileMeetRawAction, untrusted.profileMeetRawAction)
 	merged.Findings = append(append([]string(nil), source.Findings...), untrusted.Findings...)
 	merged.DetailedFindings = append(
 		append([]RuleFinding(nil), source.DetailedFindings...),
@@ -2502,9 +2508,7 @@ func codexStaticReaderShellStructureSafe(command string) bool {
 	if command == "" {
 		return false
 	}
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(
-		shellparse.Reader(command), "",
-	)
+	file, err := shellparse.ParseBashErr(command)
 	if err != nil {
 		return false
 	}

@@ -33,6 +33,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/audit"
@@ -41,6 +42,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
 	"github.com/defenseclaw/defenseclaw/internal/scanner"
 )
@@ -137,6 +139,10 @@ type ToolInspectRequest struct {
 	// the legacy public inspect API; native adapters opt in after establishing a
 	// prompt or tool-result boundary.
 	contentScope ruleContentScope
+	// assistantDisplay is set only by the Claude Code MessageDisplay adapter.
+	// A generic response inspection has no proof that the bytes are the
+	// assistant's own display text rather than an actionable instruction.
+	assistantDisplay bool
 	// callerCWD is the agent's working folder from a connector adapter's
 	// typed hook payload (never from the public inspect wire). It picks the
 	// project of an enrolled account's MCP server (mcpAccountRuntimeBlock).
@@ -182,8 +188,8 @@ type ToolInspectRequest struct {
 //   - RawAction preserves what the rule scanner would have decided
 //     before the mode downgrade, so audit, OTel, and dashboards can
 //     still see the latent verdict.
-//   - WouldBlock=true means rawAction was "block" but mode≠"action"
-//     suppressed the kill switch. Operators reading the response can
+//   - WouldBlock=true means a block was suppressed by observe mode or by
+//     an observing member of a profile meet. Operators reading the response can
 //     surface "we would have blocked this" without actually killing
 //     the agent's request.
 //
@@ -191,16 +197,19 @@ type ToolInspectRequest struct {
 // and claude-code hook responses use so a future generic inspect
 // hook script can read .raw_action / .would_block uniformly.
 type ToolInspectVerdict struct {
-	Action            string        `json:"action"`
-	RawAction         string        `json:"raw_action,omitempty"`
-	Severity          string        `json:"severity"`
-	Confidence        float64       `json:"confidence"`
-	Reason            string        `json:"reason"`
-	Findings          []string      `json:"findings"`
-	DetailedFindings  []RuleFinding `json:"detailed_findings,omitempty"`
-	Mode              string        `json:"mode"`
-	WouldBlock        bool          `json:"would_block,omitempty"`
-	ApprovalTimeoutMS int           `json:"approval_timeout_ms,omitempty"`
+	Action    string `json:"action"`
+	RawAction string `json:"raw_action,omitempty"`
+	// profileMeetRawAction is the one pre-downgrade action hooks must keep
+	// after the observing-member meet. RawAction can be stale after later lanes.
+	profileMeetRawAction string
+	Severity             string        `json:"severity"`
+	Confidence           float64       `json:"confidence"`
+	Reason               string        `json:"reason"`
+	Findings             []string      `json:"findings"`
+	DetailedFindings     []RuleFinding `json:"detailed_findings,omitempty"`
+	Mode                 string        `json:"mode"`
+	WouldBlock           bool          `json:"would_block,omitempty"`
+	ApprovalTimeoutMS    int           `json:"approval_timeout_ms,omitempty"`
 	// RedactionEnabled carries the cloud-controlled per-inspection
 	// redaction directive from the AID lane through the hook-side
 	// merge so the evaluate* callers can stamp it onto the request
@@ -323,7 +332,12 @@ func (v *ToolInspectVerdict) applyMode(mode string) {
 		mode = "observe"
 	}
 	v.Mode = mode
-	v.RawAction = v.Action
+	// RawAction may have been stamped before a later cascade decision.
+	// Only the observing-member exception survives to the final mode map.
+	v.RawAction = strongerGuardrailAction(v.Action, v.profileMeetRawAction)
+	if v.RawAction == guardrailActionBlock && v.Action != guardrailActionBlock {
+		v.WouldBlock = true
+	}
 	if mode == "action" {
 		return
 	}
@@ -999,6 +1013,17 @@ func inspectToolTrustedShellCWD(dir string) string {
 // short-circuits there exactly as the message lane does; native hook
 // callers reach this through inspectToolPolicy with context.Background().
 func (a *APIServer) inspectToolPolicyCtx(ctx context.Context, req *ToolInspectRequest) *ToolInspectVerdict {
+	// One tool decision is one hook call, on the generic route as on the
+	// native hook routes (handleAgentHook): the readings after the rule
+	// dispatch (the hook config guard, the shell and tool effects, the nested
+	// and twin readings of the call) keep the file system answers of the
+	// decision in that call instead of reading every path again for each.
+	// On Windows each read opens a handle: a benign PowerShell call on
+	// /api/v1/inspect/tool spent most of its 200 ms scan budget reading the
+	// same registration files and folders once per reading, and a host
+	// slower than ours answered 504, which the OpenClaw plugin blocks. A
+	// native hook caller is already in its call; this begins nothing more.
+	defer hookpaths.HookCall()()
 	ctx = withCallTargetMemo(ctx)
 	actionTool := req.Tool
 	if strings.EqualFold(strings.TrimSpace(req.Connector), "opencode") {
@@ -1019,6 +1044,7 @@ func (a *APIServer) inspectToolPolicyCtx(ctx context.Context, req *ToolInspectRe
 		aliasPending:       req.aliasPending,
 	}
 	dialectHint := a.agentHookWindowsDialectHint(ctx)
+	action.Input.WindowsPowerShellShell = dialectHint && windowsToolRunsPowerShell(req.Connector, req.Tool)
 	if args, dir, ok := connector.TrustedShellArgs(req.Connector, req.Tool, req.Args); ok {
 		// OpenClaw's exec tool sends execution controls (yieldMs, timeout,
 		// workdir, ...) next to the command. Left in the arguments they made
@@ -1206,6 +1232,17 @@ func (a *APIServer) toolBlockListVerdict(ctx context.Context, req *ToolInspectRe
 // a block in every pack (evaluation_fault.go). It never reaches the hook's
 // fail-mode answer, an allow in a fail-open profile (GAP-1914).
 func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, mcpServer string, secureClient bool) (findings []RuleFinding) {
+	if action.aliasPending != nil && !action.aliasTwin {
+		action.aliasPending.scheduledRequest = action
+		action.aliasPending.scheduledRequest.aliasPending = nil
+		action.aliasPending.scheduleReady = true
+	}
+	if action.accountLookup == nil {
+		action.accountLookup = &accountLookupMemo{}
+	}
+	if action.wrapperMemo == nil {
+		action.wrapperMemo = &canonicalWrapperMemo{}
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			logEvaluatorFault("tool call readings connector="+action.Connector, recovered)
@@ -1217,6 +1254,21 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 	// bounds is also judged on bounded projections and gets the unknown tier,
 	// never a silent allow (substrate-1:GAP-1096).
 	findings = overBoundToolArgsFindings(ctx, action, findings, mcpServer, secureClient)
+	if !action.paramsAlternativeTwin && !actionfacts.KnownTool(action.Input.Tool) {
+		alternatives, cut := paramsAlternativeArgs(action.Input.Args)
+		for _, args := range alternatives {
+			view := action
+			view.Input.Args = args
+			view.LegacyText = string(args)
+			view.paramsAlternativeTwin, view.aliasTwin = true, true
+			view.aliasPending, view.conflictSource, view.guestMemo, view.wrapperMemo = nil, nil, nil, nil
+			view.record, view.recordTelemetry = nil, nil
+			findings = withOverLimitTwinFindings(findings, paramsAlternativeProven(trustedToolCallFindings(ctx, view, mcpServer, secureClient)))
+		}
+		if cut {
+			findings = withUnknownFinding(findings, boundedTruncatedFinding(bounded.Of(bounded.Depth), action.EnforcementCapable))
+		}
+	}
 	for _, nested := range windowsNestedReadings(action) {
 		// A statement the call runs inside a subexpression, an operand, a
 		// loop body or a powershell -c or cmd /c script is judged by the
@@ -1256,20 +1308,101 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 		// GAP-0623).
 		findings = withOverLimitTwinFindings(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient))
 	}
-	if twin, ok := wrapperExactTwinRequest(action); ok {
-		// A program run through a chain of static prefix wrappers that hands
-		// it its argv unchanged (taskset 1 sudo env LD_PRELOAD=x curl URL,
-		// chrt -i 0 pkill -f defenseclaw) keeps the cell its plain call gets
-		// for the rules that judge the program by its own words
-		// (wrappedProgramRules; GAP-1461, GAP-1494; DET111 ruling
-		// 2026-11-24T21:35Z). The plain call is judged by every reading,
-		// after every reading of the wrapped call, and it only raises the
-		// call (withRaiseOnlyTwinFindings; DET111 ruling 2026-11-25T01:30Z).
-		// A wrapper read only with words that may expand, a shell STRING, a
-		// moved folder and the writer sink grammar keep the call readings.
-		findings = withRaiseOnlyTwinFindings(findings, slices.DeleteFunc(trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), func(f RuleFinding) bool {
-			return !wrappedProgramRule(f.RuleID)
-		}))
+	twin, raiseOnlyWrapper, unmodeledRunner := wrapperRaiseOnlyTwinRequest(action)
+	exactWrapper := false
+	if !raiseOnlyWrapper && !unmodeledRunner {
+		twin, exactWrapper = wrapperExactTwinRequest(action)
+	}
+	if unmodeledRunner {
+		findings = withTrustedActionLimitFinding(findings, action.EnforcementCapable)
+	}
+	if exactWrapper || raiseOnlyWrapper {
+		plain := trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient)
+		if raiseOnlyWrapper {
+			// Relative child paths and links need the same local path reading
+			// that a direct child call receives.
+			plain = trustedToolCallFindings(ctx, twin, mcpServer, secureClient)
+		}
+		if exactWrapper && (action.Connector == "claudecode" || action.Connector == "codex") &&
+			otherHomeTildeReleaseParity(action, actionfacts.Analyze(action.Input)) {
+			// The child is only another reading of this wrapper. Do not let
+			// its hypothetical /home/name/../ path promote an unresolved
+			// prefix that the release wrapper reader allowed. A resolved
+			// account or positive client target disqualifies this case.
+			kept := plain[:0]
+			for _, finding := range plain {
+				if finding.RuleID != "persistence.ssh_authorized_keys_command" && finding.RuleID != "PATH-SSH-DIR" {
+					kept = append(kept, finding)
+				}
+			}
+			plain = kept
+		}
+		if exactWrapper && exactWrapperRunsSudoCurl(action) {
+			for index := range plain {
+				if canonicalTrustedRuleID(plain[index].RuleID) == "SEC-AWS-KEY" {
+					plain[index].Proof = plain[index].Proof.Advise()
+				}
+			}
+		}
+		findings = withRaiseOnlyExactWrapperFindings(findings, plain, action.PolicyTier)
+		if raiseOnlyWrapper {
+			if childDirTwin, ok := wrapperUnknownParentPWDChildDirRequest(action); ok {
+				findings = withRaiseOnlyExactWrapperFindings(findings, trustedToolCallFindings(ctx, childDirTwin, mcpServer, secureClient), action.PolicyTier)
+			}
+		}
+		if exactWrapper && action.windowsShellDialect && action.Input.DialectHint == "" && twin.Input.DialectHint != "" {
+			catalogTwin := twin
+			catalogTwin.Input.DialectHint = ""
+			if slices.ContainsFunc(actionfacts.Analyze(catalogTwin.Input).Commands, func(c actionfacts.CommandFact) bool {
+				return c.Effect == actionfacts.EffectExecute && hasOperation(c, actionfacts.OperationCopy)
+			}) {
+				findings = withWindowsWrappedCopyCatalogGrade(findings, trustedToolCallFindingsOf(ctx, catalogTwin, mcpServer, secureClient))
+			}
+		}
+	}
+	if execTwin, ok := bareExecRaiseOnlyTwinRequest(action); ok {
+		findings = withRaiseOnlyExactWrapperFindings(findings,
+			trustedToolCallFindings(ctx, execTwin, mcpServer, secureClient), action.PolicyTier)
+	}
+	if loginTwin, ok := loginShellLinkedWriteTwinRequest(action); ok {
+		findings = withRaiseOnlyExactWrapperFindings(findings,
+			trustedToolCallFindings(ctx, loginTwin, mcpServer, secureClient), action.PolicyTier)
+	}
+	if twin, ok := genericTextWindowsTwinRequest(action); ok {
+		// A generic tool's command text on a Windows hook host is judged as
+		// the PowerShell tool's call with every reading it gets, and that
+		// reading only adds findings (rel-1-0-10:GAP-2533).
+		findings = withOverLimitTwinFindings(findings, genericTextWindowsTwinProven(trustedToolCallFindings(ctx, twin, mcpServer, secureClient)))
+	}
+	if twin, ok := genericTextWindowsTwinRequestView(action, true); ok {
+		findings = withOverLimitTwinFindings(findings, genericTextWindowsTwinProven(trustedToolCallFindings(ctx, twin, mcpServer, secureClient)))
+	}
+	standaloneParams, hasStandaloneParams := paramsStandaloneRequest(action)
+	if hasStandaloneParams {
+		if twin, ok := genericTextWindowsTwinRequestView(standaloneParams, true); ok {
+			findings = withOverLimitTwinFindings(findings, genericTextWindowsTwinProven(trustedToolCallFindings(ctx, twin, mcpServer, secureClient)))
+		}
+	}
+	if twin, ok := argvTextTwinRequest(action); ok {
+		// A generic tool's command given as a word list ({"argv": [...]},
+		// a spawn program and its list) is judged by every reading as its
+		// text too; a finding only the text gets marks the call unread, for
+		// review, and never takes the text's verdict (rel-1-0-10:GAP-2440).
+		findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
+	}
+	if twin, ok := argvTextTwinRequestView(action, true); ok {
+		findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
+	}
+	if hasStandaloneParams {
+		if twin, ok := argvTextTwinRequestView(standaloneParams, true); ok {
+			findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
+		}
+	}
+	if twin, ok := spawnApartTwinRequest(action); ok {
+		// A generic tool's spawn program and its list, read as one argv, are
+		// also read apart as they were before the join, and that reading only
+		// raises the call (rel-1-0-10:GAP-2646).
+		findings = withSpawnApartFindings(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient))
 	}
 	if claims != nil && (claims.cut || twinsCut) {
 		// Its kit claims were cut: a word or argument past the cut may
@@ -1278,14 +1411,20 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 		// (substrate-1 GAP-0622).
 		findings = withUnknownFinding(findings, boundedTruncatedFinding(bounded.Of(bounded.Paths), action.EnforcementCapable))
 	}
-	return withEffectsFoldedIntoCall(findings)
+	return dropRedundantUncertainEffect(withEffectsFoldedIntoCall(findings))
 }
 
 func trustedToolCallFindingsOf(ctx context.Context, action trustedActionRequest, mcpServer string, secureClient bool) []RuleFinding {
+	if action.accountLookup == nil {
+		action.accountLookup = &accountLookupMemo{}
+	}
 	if action.guestMemo == nil {
 		// The rule dispatch and the lanes below (the sandbox hook-config
 		// guard) share the guest placement of one input (guestReadingMemo).
 		action.guestMemo = &guestReadingMemo{}
+	}
+	if action.wrapperMemo == nil {
+		action.wrapperMemo = &canonicalWrapperMemo{}
 	}
 	// Dispatch finishes the effect lane before the legacy hook reader runs.
 	// The request copies share only this call's proven target set.
@@ -1303,8 +1442,12 @@ func trustedToolCallLaneFindings(ctx context.Context, action trustedActionReques
 	}
 	findings = provedHighWriteFindings(ctx, action, findings)
 	findings = outboundPIIFindings(action, findings)
+	paramsGuards := paramsGuardViews(action)
 	if !secureClient {
 		findings = agentHookConfigFindings(ctx, action, findings)
+		for _, paramsGuard := range paramsGuards {
+			findings = agentHookConfigFindings(ctx, paramsGuard, findings)
+		}
 	}
 	// An MCP or app tool is read as effects (internal/toolshape): the path it
 	// names, its SQL, code, settings and send destinations (rel-1-0-10:GAP-0016).
@@ -1312,7 +1455,11 @@ func trustedToolCallLaneFindings(ctx context.Context, action trustedActionReques
 	findings = shellToolFindings(ctx, action, findings)
 	// The DefenseClaw CLI, gateway and services are not an agent's to stop
 	// (GAP-0596): the rule holds on every install, Secure Client included.
-	return defenseClawControlFindings(ctx, action, findings)
+	findings = defenseClawControlFindings(ctx, action, findings)
+	for _, paramsGuard := range paramsGuards {
+		findings = defenseClawControlFindings(ctx, paramsGuard, findings)
+	}
+	return dropRedundantUncertainEffect(findings)
 }
 
 func (a *APIServer) inspectTrustedToolPolicyCtx(
@@ -1370,6 +1517,15 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 			(len(provedHighWriteFindings(ctx, action, nil)) != 0 ||
 				len(agentHookConfigFindings(ctx, action, nil)) != 0) {
 			allowed = false
+		}
+		for _, paramsGuard := range paramsGuardViews(action) {
+			if (cfg == nil || !cfg.SecureClientIntegration()) &&
+				len(agentHookConfigFindings(ctx, paramsGuard, nil)) != 0 {
+				allowed = false
+			}
+			if len(defenseClawControlFindings(ctx, paramsGuard, nil)) != 0 {
+				allowed = false
+			}
 		}
 		// A shell call that writes one through a link is not allowed by the
 		// tool name either (rel-1-0-10:GAP-1243).
@@ -1474,7 +1630,7 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 		severity, _ := aggregateCodeGuardSeverity(cgFindings, HighestSeverity(ruleFindings), "NONE")
 		confidence := highestInspectConfidence(ruleFindings, cgFindings, severity)
 
-		runtimeAction, floorConfirm := profileMeetDecisionForFindings(
+		runtimeAction, floorConfirm, rawRuntimeAction := profileMeetDecisionWithRawForFindings(
 			ctx, a.decisionConfig(ctx), req.Connector, ruleFindings, true, false,
 		)
 		// CodeGuard's findings carry no member and apply to every member.
@@ -1482,10 +1638,11 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 		// severity folded in here let an action member enforce an observe
 		// member's rule (GAP-1708).
 		if _, codeGuardSeverity := aggregateCodeGuardSeverity(cgFindings, "NONE", "NONE"); codeGuardSeverity != "NONE" {
-			codeGuardAction := profileMeetActionForSeverity(
-				ctx, a.decisionConfig(ctx), req.Connector, codeGuardSeverity, true, false,
+			codeGuardAction, _, rawCodeGuardAction := profileMeetDecisionWithRawForFindings(
+				ctx, a.decisionConfig(ctx), req.Connector, []RuleFinding{{Severity: codeGuardSeverity}}, true, false,
 			)
 			runtimeAction = strongerGuardrailAction(runtimeAction, codeGuardAction)
+			rawRuntimeAction = strongerGuardrailAction(rawRuntimeAction, rawCodeGuardAction)
 			// A CodeGuard confirm or block is the levels' own.
 			floorConfirm = floorConfirm && codeGuardAction != guardrailActionConfirm && runtimeAction == guardrailActionConfirm
 		}
@@ -1511,15 +1668,21 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 			findingStrs = append(findingStrs, fmt.Sprintf("codeguard:%s:%s", cf.RuleID, cf.Title))
 		}
 
+		profileMeetRawAction := ""
+		if strongerGuardrailAction(runtimeAction, rawRuntimeAction) != runtimeAction {
+			profileMeetRawAction = rawRuntimeAction
+		}
 		verdict = &ToolInspectVerdict{
-			Action:           runtimeAction,
-			Severity:         severity,
-			Confidence:       confidence,
-			Reason:           fmt.Sprintf("matched: %s", strings.Join(reasons, ", ")),
-			Findings:         findingStrs,
-			DetailedFindings: append(ruleFindings, cgFindings...),
-			decisionConfirm:  floorConfirm,
-			floorConfirm:     floorConfirm,
+			Action:               runtimeAction,
+			RawAction:            rawRuntimeAction,
+			profileMeetRawAction: profileMeetRawAction,
+			Severity:             severity,
+			Confidence:           confidence,
+			Reason:               fmt.Sprintf("matched: %s", strings.Join(reasons, ", ")),
+			Findings:             findingStrs,
+			DetailedFindings:     append(ruleFindings, cgFindings...),
+			decisionConfirm:      floorConfirm,
+			floorConfirm:         floorConfirm,
 		}
 		detectionOnly := len(ruleFindings) > 0 && len(cgFindings) == 0
 		for _, finding := range ruleFindings {
@@ -1530,7 +1693,7 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 		}
 		if detectionOnly {
 			if cfg := a.decisionConfig(ctx); cfg == nil || !cfg.SecureClientIntegration() {
-				verdict.Reason = "detection-only: tool-call patterns alone cannot block; " + verdict.Reason
+				verdict.Reason = detectionOnlyToolCallReasonPrefix + verdict.Reason
 			}
 		}
 
@@ -1874,37 +2037,73 @@ func codeGuardScanPatch(rulesDir string, parsed map[string][]json.RawMessage, be
 	return out
 }
 
-type codeGuardPatchFile struct{ path, content string }
+type codeGuardPatchFile struct {
+	path, sourcePath    string
+	content, oldContent string
+	section             int
+	moved               bool
+	deleted             bool
+	armorHint           bool
+	anchorArmor         bool
+	existingFile        bool
+	oldLines, newLines  []string
+	changeContext       string
+	endOfFile           bool
+}
 
 // codeGuardPatchFiles reads the files of every apply_patch envelope in text
 // (*** Add File / *** Update File, then a *** Move to: target) and the lines
-// each adds (+). complete is false when an envelope is left open or a file
-// directive names no path.
+// each adds (+) and removes (-). complete is false when an envelope is left
+// open or a file directive names no path.
 func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool) {
 	complete = true
 	inside := false
 	var current *codeGuardPatchFile
-	var added []string
+	currentUpdate := false
+	afterUpdateEOF := false
+	var added, removed []string
 	flush := func() {
 		if current != nil {
 			current.content = strings.Join(added, "\n")
+			current.oldContent = strings.Join(removed, "\n")
 			files = append(files, *current)
 		}
-		current, added = nil, nil
+		current, added, removed = nil, nil, nil
+		currentUpdate = false
+		afterUpdateEOF = false
 	}
-	for _, raw := range strings.Split(text, "\n") {
+	lines := strings.Split(normalizeConnectorPatchText(text), "\n")
+	for index, raw := range lines {
 		line := strings.TrimRight(raw, "\r")
 		trimmed := strings.TrimSpace(line)
 		switch {
-		case strings.HasSuffix(trimmed, "*** Begin Patch"):
+		case !inside && strings.TrimPrefix(trimmed, "\uFEFF") == "*** Begin Patch":
 			flush()
 			inside = true
 			continue
 		case !inside:
 			continue
-		case strings.HasPrefix(trimmed, "*** End Patch"):
+		case trimmed == "*** End Patch" && (line == trimmed || index == len(lines)-1):
 			flush()
 			inside = false
+			continue
+		}
+		if currentUpdate && strings.TrimRight(line, " \t") == "*** End of File" {
+			currentUpdate = false
+			afterUpdateEOF = true
+			continue
+		}
+		if afterUpdateEOF && (line == "@@" || strings.HasPrefix(line, "@@ ")) {
+			currentUpdate = true
+			afterUpdateEOF = false
+			continue
+		}
+		if afterUpdateEOF && strings.TrimSpace(line) == "" {
+			continue
+		}
+		// In an Update File hunk a leading space makes the line context,
+		// even when its text resembles a file directive or an envelope marker.
+		if currentUpdate && strings.HasPrefix(line, " ") {
 			continue
 		}
 		directive := func(prefix string) (string, bool) {
@@ -1925,6 +2124,7 @@ func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool
 		if path, ok := directive("*** Update File:"); ok {
 			flush()
 			current = &codeGuardPatchFile{path: path}
+			currentUpdate = true
 			continue
 		}
 		if path, ok := directive("*** Move to:"); ok {
@@ -1940,12 +2140,82 @@ func codeGuardPatchFiles(text string) (files []codeGuardPatchFile, complete bool
 		if current != nil && strings.HasPrefix(line, "+") {
 			added = append(added, line[1:])
 		}
+		if current != nil && strings.HasPrefix(line, "-") {
+			removed = append(removed, line[1:])
+		}
 	}
 	if inside {
 		complete = false
 	}
 	flush()
 	return files, complete
+}
+
+// normalizeConnectorPatchText makes the text seen by the CodeGuard patch scan
+// and the private OpenCode/Copilot action proof match the reviewed patch tool.
+func normalizeConnectorPatchText(text string) string {
+	text = strings.TrimFunc(text, connectorPatchSpace)
+	text = codeGuardPatchHeredocBody(text)
+	lines := strings.Split(text, "\n")
+	lines[0] = strings.TrimFunc(lines[0], connectorPatchSpace)
+	lines[len(lines)-1] = strings.TrimFunc(lines[len(lines)-1], connectorPatchSpace)
+	return strings.Join(lines, "\n")
+}
+
+// OpenCode accepts a patchText wrapped in a quoted or bare here-document.
+// Strip only a complete wrapper with a matching delimiter, as its patch
+// parser does before reading the Begin and End lines. Other text stays raw.
+func codeGuardPatchHeredocBody(text string) string {
+	lines := strings.Split(text, "\n")
+	if len(lines) < 4 {
+		return text
+	}
+	opener := 0
+	open := connectorPatchTrim(lines[opener])
+	if open == "cat" {
+		for opener+1 < len(lines)-2 && connectorPatchTrim(lines[opener+1]) == "" {
+			opener++
+		}
+		opener++
+		open = connectorPatchTrim(lines[opener])
+	} else if strings.HasPrefix(open, "cat") && len(open) > 3 {
+		r, _ := utf8.DecodeRuneInString(open[3:])
+		if connectorPatchSpace(r) {
+			open = connectorPatchTrim(open[3:])
+		}
+	}
+	if !strings.HasPrefix(open, "<<") {
+		return text
+	}
+	open = open[2:]
+	quote := byte(0)
+	if len(open) > 0 && (open[0] == '\'' || open[0] == '"') {
+		quote, open = open[0], open[1:]
+	}
+	end := 0
+	for end < len(open) && (open[end] >= 'a' && open[end] <= 'z' ||
+		open[end] >= 'A' && open[end] <= 'Z' ||
+		open[end] >= '0' && open[end] <= '9' || open[end] == '_') {
+		end++
+	}
+	if end == 0 {
+		return text
+	}
+	delimiter := open[:end]
+	if quote != 0 {
+		if end >= len(open) || open[end] != quote {
+			return text
+		}
+		end++
+	}
+	if connectorPatchTrim(open[end:]) != "" || lines[len(lines)-1] != delimiter {
+		return text
+	}
+	first := opener + 1
+	for first < len(lines)-1 && connectorPatchTrim(lines[first]) == "" {
+		first++
+	}
+	return strings.Join(lines[first:len(lines)-1], "\n")
 }
 
 // decodeCodeGuardArgsObject preserves every field occurrence so proof-relevant
@@ -2255,6 +2525,15 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 				messageRuleFindings(generation, joined, joinedFolded, req.contentScope, !ManagedEnterpriseActive()))
 		}
 	}
+	if req.assistantDisplay && strings.EqualFold(req.Direction, "response") {
+		// Assistant display text can mention a sensitive path while refusing
+		// the request. It is not an action against that path.
+		for i := range ruleFindings {
+			if strings.HasPrefix(ruleFindings[i].RuleID, "PATH-") {
+				ruleFindings[i] = trustedActionAdvisoryFinding(ruleFindings[i])
+			}
+		}
+	}
 
 	var verdict *ToolInspectVerdict
 	if len(ruleFindings) == 0 {
@@ -2276,12 +2555,16 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 		severity := HighestSeverity(ruleFindings)
 		confidence := HighestConfidence(ruleFindings, severity)
 
-		action := guardrailActionAllow
+		action, rawMeetAction := guardrailActionAllow, guardrailActionAllow
 		if enforceable := enforceableRuleFindings(ruleFindings); len(enforceable) > 0 {
-			action = profileMeetActionForFindings(
+			action, _, rawMeetAction = profileMeetDecisionWithRawForFindings(
 				ctx, a.decisionConfig(ctx), req.Connector, enforceable,
 				strings.EqualFold(req.Direction, "outbound"), true,
 			)
+		}
+		profileMeetRawAction := ""
+		if strongerGuardrailAction(action, rawMeetAction) != action {
+			profileMeetRawAction = rawMeetAction
 		}
 
 		reasons := make([]string, 0, minInt(len(ruleFindings), 5))
@@ -2293,12 +2576,14 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 		}
 
 		verdict = &ToolInspectVerdict{
-			Action:           action,
-			Severity:         severity,
-			Confidence:       confidence,
-			Reason:           fmt.Sprintf("matched: %s", strings.Join(reasons, ", ")),
-			Findings:         FindingStrings(ruleFindings),
-			DetailedFindings: ruleFindings,
+			Action:               action,
+			RawAction:            rawMeetAction,
+			profileMeetRawAction: profileMeetRawAction,
+			Severity:             severity,
+			Confidence:           confidence,
+			Reason:               fmt.Sprintf("matched: %s", strings.Join(reasons, ", ")),
+			Findings:             FindingStrings(ruleFindings),
+			DetailedFindings:     ruleFindings,
 		}
 
 		// AID lane: forward the message content to Cisco AI Defense when
@@ -2343,6 +2628,7 @@ func clampSourceScopeVerdict(verdict *ToolInspectVerdict) {
 		!strings.EqualFold(strings.TrimSpace(verdict.Action), guardrailActionAllow)
 	verdict.Action = guardrailActionAllow
 	verdict.RawAction = ""
+	verdict.profileMeetRawAction = ""
 	verdict.WouldBlock = false
 	verdict.ApprovalTimeoutMS = 0
 	// Source-only content is never enforceable. Do not let a cloud block
@@ -2638,6 +2924,9 @@ func (a *APIServer) runHookJudgeSingle(ctx context.Context, strategyDirection, j
 	// verdict (an escalated fail-closed refusal included) into current while
 	// a late judge is still running.
 	ruleFloor := rulesFlagged(current)
+	// The rules the judge is told flagged the call are read here for the same
+	// reason: the judge below can run on its own goroutine past the answer.
+	flaggingRules := judgeFlaggingRules(current)
 	// Whether the parser models this call's effects (judge_packet.go), for
 	// the tool name the judge sees ("message" is judged unnamed, below): a
 	// lone review finding is audit-only in the default pack only when it
@@ -2761,7 +3050,7 @@ func (a *APIServer) runHookJudgeSingle(ctx context.Context, strategyDirection, j
 		var v *ScanVerdict
 		if strings.EqualFold(strategyDirection, "tool_call") {
 			jctx = withDecisionRuleFloor(jctx, ruleFloor)
-			jctx = withJudgeFlaggingRules(jctx, current)
+			jctx = withJudgeFlaggingRules(jctx, flaggingRules)
 			v = judge.RunToolJudge(jctx, toolName, content)
 		} else {
 			v = judge.RunJudges(jctx, judgeDirection, content, toolName)
@@ -2967,19 +3256,24 @@ func judgeNoVerdictFailClosedVerdict(cause judgeNoVerdictCause, fallback string)
 	if cause == judgeNoVerdictEscalated {
 		return escalatedJudgeFailClosedVerdict()
 	}
-	how := "no verdict"
-	if fallback != "" {
-		how = fallback
-	}
 	return &ScanVerdict{
-		Action:   guardrailActionBlock,
-		Severity: "HIGH",
-		Reason: "judge-unavailable (" + how + "): the LLM judge this call needs gave no verdict " +
-			"(timeout, error, late answer or no free slot), and this call fails closed: " + string(cause),
+		Action:         guardrailActionBlock,
+		Severity:       "HIGH",
+		Reason:         judgeNoVerdictReason(cause, fallback),
 		Findings:       []string{judgeUnavailableFinding},
 		Scanner:        "llm-judge",
 		ScannerSources: []string{"llm-judge"},
 	}
+}
+
+const judgeNoVerdictReasonPrefix = "judge-unavailable ("
+
+func judgeNoVerdictReason(cause judgeNoVerdictCause, fallback string) string {
+	if fallback == "" {
+		fallback = "no verdict"
+	}
+	return judgeNoVerdictReasonPrefix + fallback + "): the LLM judge this call needs gave no verdict " +
+		"(timeout, error, late answer or no free slot), and this call fails closed: " + string(cause)
 }
 
 func escalatedJudgeFailClosedVerdict() *ScanVerdict {

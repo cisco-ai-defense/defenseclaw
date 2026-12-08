@@ -97,10 +97,10 @@ def migrate_cmd(
     from defenseclaw.migrations import ConfigTooNewError, MigrationError, display_step_name, migrate
 
     if rollback_to or downgrade_to:
-        from defenseclaw.migrations import check_opencode_rollback
+        from defenseclaw.migrations import check_rollback_prerequisites
 
         try:
-            check_opencode_rollback(
+            check_rollback_prerequisites(
                 data_dir or _default_data_dir(), downgrade_to or rollback_to, downgrade=bool(downgrade_to)
             )
         except MigrationError as exc:

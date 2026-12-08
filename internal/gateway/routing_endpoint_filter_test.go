@@ -48,7 +48,7 @@ func TestRouteOnlyBedrockResponsesAliasWithoutBaseURLIsFilteredWithAReason(t *te
 		r := httptest.NewRequest(http.MethodPost, "/r/codex/v1/responses", nil)
 		caller, profiles := routeOnlyCaller(r.Context(), "owner")
 		body := []byte(`{"model":"us.openai.gpt-5.6-luna","input":"` + prompt + `"}`)
-		_, out, _ := f.srv.decide(r, f.cfg, "codex", "/v1/responses", config.RoutingAPIResponses, f.cfg.Routing.RouteOnly.Upstreams["codex"], engine.CredentialAPIKey, nil, body, caller, profiles)
+		_, out, _, _ := f.srv.decide(r, f.cfg, "codex", "/v1/responses", config.RoutingAPIResponses, f.cfg.Routing.RouteOnly.Upstreams["codex"], engine.CredentialAPIKey, nil, body, caller, profiles)
 		return out
 	}
 
@@ -113,7 +113,7 @@ func TestRouteOnlyEndpointFilteredSensitiveLocalModelIsStillRefused(t *testing.T
 	r := httptest.NewRequest(http.MethodPost, "/r/codex/v1/responses", nil)
 	caller, profiles := routeOnlyCaller(r.Context(), "owner")
 	body := []byte(`{"model":"gpt-5","input":"my password is hunter2"}`)
-	attempt, out, _ := f.srv.decide(r, f.cfg, "codex", "/v1/responses", config.RoutingAPIResponses, up, engine.CredentialAPIKey, nil, body, caller, profiles)
+	attempt, out, _, _ := f.srv.decide(r, f.cfg, "codex", "/v1/responses", config.RoutingAPIResponses, up, engine.CredentialAPIKey, nil, body, caller, profiles)
 	if attempt != nil || out.Result != SemanticRouteDenied || out.Deny == nil || out.Deny.Code != engine.DenyCodeSensitiveLocal {
 		t.Fatalf("a sensitive request with an unreachable local model is refused: attempt %+v outcome %+v deny %+v", attempt, out.Result, out.Deny)
 	}
@@ -169,7 +169,7 @@ func TestRouteOnlyEndpointFilteredForceAliasStillGatesTheChosenBackend(t *testin
 			caller, profiles := routeOnlyCaller(r.Context(), "4101")
 			body := []byte(`{"model":"gpt-5","input":"please refactor this function"}`)
 			up := config.RoutingUpstreamConfig{BaseURL: f.orig.URL, API: config.RoutingAPIResponses}
-			attempt, out, _ := f.srv.decide(r, f.cfg, "codex", "/v1/responses", config.RoutingAPIResponses, up, engine.CredentialAPIKey, nil, body, caller, profiles)
+			attempt, out, _, _ := f.srv.decide(r, f.cfg, "codex", "/v1/responses", config.RoutingAPIResponses, up, engine.CredentialAPIKey, nil, body, caller, profiles)
 			if out.Route != nil {
 				t.Logf("result %s filtered_by %q warnings %v", out.Result, out.Route.FilteredBy, out.Route.Warnings)
 			}

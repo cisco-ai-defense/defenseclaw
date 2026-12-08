@@ -4007,6 +4007,10 @@ def _rotate_token_hook_enabled_scopes(config_bytes: bytes) -> set[str] | None:
         raw = yaml.safe_load(config_bytes.decode("utf-8")) if config_bytes else {}
     except (UnicodeDecodeError, yaml.YAMLError):
         return None
+    from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+    if sandbox_version_shape_error(raw) is not None:
+        return None
     if raw is None:
         return set()
     if not isinstance(raw, dict):
@@ -6265,9 +6269,9 @@ def _connector_contract_upgrade_guidance(
             else ""
         )
         return (
-            f"{remove_v1}Install OpenCode V2 with 'npm install -g @opencode/cli@2' "
+            f"{remove_v1}Install OpenCode V2 with 'npm install -g @opencode/cli@2.2' "
             "(where you cannot write npm's global "
-            "prefix, for your account: 'npm install -g --prefix ~/.npm-global @opencode/cli@2', with "
+            "prefix, for your account: 'npm install -g --prefix ~/.npm-global @opencode/cli@2.2', with "
             f"~/.npm-global/bin first on PATH), then run: {rerun}."
         )
     broken, _ = known_broken_entry(key, normalized_version)
@@ -6623,9 +6627,9 @@ def _check_connector_version_supported_for_setup(
             # "not installed" warning. Say it first and change nothing
             # (GAP-2377).
             problem = (
-                f"{did_not_run or untrusted or f'{label}: agent is not installed'}; DefenseClaw needs the "
-                "version to choose the hook contract, so setup stops before changing anything. "
-                "Install it so it runs for this account, then run: defenseclaw setup opencode"
+                f"{did_not_run or untrusted or f'{label}: agent is not installed'}; setup stopped and changed "
+                f"nothing. {label}'s hook contract is chosen by its installed version, so install {label} first "
+                "so it runs for this account, then run setup again: defenseclaw setup opencode"
             )
             if emit:
                 ux.err(problem)
@@ -12870,6 +12874,99 @@ def _prompt_enable_judge(connector: str, gc) -> bool:
     )
 
 
+def _hermes_profile_options(connector: str):
+    """Add Hermes's --profile / --no-profiles to its setup alias only."""
+
+    def decorate(func):
+        if connector != "hermes":
+            return func
+        func = click.option(
+            "--no-profiles",
+            "no_hermes_profiles",
+            is_flag=True,
+            default=False,
+            help="Guard only the default Hermes profile (clears connectors.hermes.profiles).",
+        )(func)
+        return click.option(
+            "--profile",
+            "hermes_profiles",
+            multiple=True,
+            metavar="NAME[=MODE]",
+            help=(
+                "Preview. Also guard the Hermes named profile NAME (repeat for each; "
+                "replaces the saved selection). MODE is observe or action; omit it to "
+                "use the Hermes mode. Every named profile Hermes can run must be "
+                "selected. Linux and macOS, Hermes 0.21.3 (2026.9.14) or later."
+            ),
+        )(func)
+
+    return decorate
+
+
+def _hermes_profile_config_file(app: AppContext) -> str:
+    """The config.yaml setup writes connectors.hermes.profiles to."""
+    from defenseclaw.config import config_path_for_data_dir
+
+    return str(config_path_for_data_dir(getattr(app.cfg, "data_dir", None)))
+
+
+def _resolve_hermes_profile_selection(
+    profiles: tuple[str, ...], no_profiles: bool, config_file: str | None = None
+) -> dict[str, str]:
+    """The Hermes profile selection a setup run applies: --profile, none
+    with --no-profiles, else the saved connectors.hermes.profiles."""
+    if profiles and no_profiles:
+        raise click.ClickException("use either --profile or --no-profiles; no changes made")
+    if no_profiles:
+        return {}
+    if not profiles:
+        return connector_paths.hermes_selected_profiles(config_file)
+    selection: dict[str, str] = {}
+    for item in profiles:
+        name, _, mode = str(item).strip().partition("=")
+        name, mode = name.strip(), mode.strip().lower()
+        if not connector_paths.hermes_profile_id(name):
+            raise click.ClickException(
+                f"--profile {item!r}: {name!r} is not a Hermes profile id (lowercase letters, "
+                "digits, - and _; default is the main profile and is always guarded); no changes made"
+            )
+        if mode not in ("", "observe", "action"):
+            raise click.ClickException(f"--profile {item!r}: mode must be observe or action; no changes made")
+        if name in selection:
+            raise click.ClickException(f"--profile {name!r} is given twice; no changes made")
+        selection[name] = mode
+    if len(selection) > connector_paths.HERMES_PROFILE_MAX:
+        raise click.ClickException(
+            f"at most {connector_paths.HERMES_PROFILE_MAX} Hermes profiles can be selected; no changes made"
+        )
+    return selection
+
+
+def _save_hermes_profile_selection(app: AppContext, selection: dict[str, str]) -> None:
+    """Write connectors.hermes.profiles when the selection changed."""
+    from defenseclaw import config_writer
+
+    target = _hermes_profile_config_file(app)
+    if connector_paths.hermes_selected_profiles(target) == selection:
+        return
+    if selection:
+        change = config_writer.Change(
+            "connectors.hermes.profiles",
+            {name: ({"mode": mode} if mode else {}) for name, mode in sorted(selection.items())},
+        )
+    else:
+        change = config_writer.Change("connectors.hermes", unset=True)
+    try:
+        config_writer.apply(
+            [change],
+            config_writer.current_actor(config_writer.ACTOR_PREFIX_CLI),
+            "defenseclaw setup hermes --profile",
+            path=target,
+        )
+    except config_writer.ConfigWriteError as exc:
+        raise click.ClickException(f"save the Hermes profile selection: {exc}") from exc
+
+
 def _setup_observability_alias(
     app: AppContext,
     *,
@@ -12887,6 +12984,8 @@ def _setup_observability_alias(
     hilt_min_severity: str | None = None,
     enable_judge: bool | None = None,
     judge_hook_connectors: str | None = None,
+    hermes_profiles: tuple[str, ...] = (),
+    no_hermes_profiles: bool = False,
 ) -> None:
     """Shared body for hook-based connector setup aliases.
 
@@ -12908,9 +13007,29 @@ def _setup_observability_alias(
     if connector == "opencode":
         _refuse_opencode_v1_before_questions(app)
     if connector == "hermes":
-        unsupported = connector_paths.hermes_profile_unsupported_reason()
+        selection = _resolve_hermes_profile_selection(
+            hermes_profiles, no_hermes_profiles, _hermes_profile_config_file(app)
+        )
+        if selection and str(getattr(app.cfg, "deployment_mode", "") or "").strip().lower() == "managed_enterprise":
+            raise click.ClickException(
+                "Hermes named profiles are not supported on managed installs yet; no changes made"
+            )
+        if selection:
+            unsupported = connector_paths.hermes_profile_unsupported_reason(selected=list(selection))
+        else:
+            unsupported = connector_paths.hermes_profile_unsupported_reason()
         if unsupported:
             raise click.ClickException(f"{unsupported}; no changes made")
+        # The gateway's Hermes setup reads the selection from config.yaml
+        # (connectors.hermes.profiles) and registers the hooks in each
+        # selected profile; it refuses an older Hermes or a managed install.
+        _save_hermes_profile_selection(app, selection)
+        if selection:
+            click.echo(
+                "  Hermes profiles (Preview): default, "
+                + ", ".join(f"{name} ({mode or 'hermes mode'})" for name, mode in sorted(selection.items()))
+                + ". Restart the Hermes gateway and every Hermes session so each profile loads the hooks."
+            )
 
     # Antigravity documents global customization at
     # ~/.gemini/config/hooks.json and workspace customization at
@@ -15208,6 +15327,7 @@ def _make_observability_setup_command(connector: str) -> click.Command:
         ),
     )
     @_hook_guardrail_options
+    @_hermes_profile_options(connector)
     @pass_ctx
     def _cmd(
         app: AppContext,
@@ -15224,6 +15344,8 @@ def _make_observability_setup_command(connector: str) -> click.Command:
         hilt_min_severity: str | None,
         block_message: str | None,
         fail_mode: str | None,
+        hermes_profiles: tuple[str, ...] = (),
+        no_hermes_profiles: bool = False,
     ) -> None:
         _setup_observability_alias(
             app,
@@ -15241,6 +15363,8 @@ def _make_observability_setup_command(connector: str) -> click.Command:
             hilt_min_severity=hilt_min_severity,
             enable_judge=enable_judge,
             judge_hook_connectors=judge_hook_connectors,
+            hermes_profiles=hermes_profiles,
+            no_hermes_profiles=no_hermes_profiles,
         )
 
     _cmd.__name__ = f"setup_{connector}"
@@ -21365,13 +21489,8 @@ def _bootstrap_bridge(
     replacement_image = _replacement_splunk_image(env_file)
     if replacement_image:
         _preflight_splunk_bridge_image(env_file, env, image_override=replacement_image)
-    # Only this invocation can vouch for the image it verified. Older seeded
-    # bridge scripts ignore the marker and run their usual startup check.
-    env.pop("DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE", None)
-    preflighted_image = replacement_image
     if refresh_bundle:
-        selected_image = replacement_image or _load_dotenv(env_file).get("SPLUNK_IMAGE")
-        refresh = _refresh_and_maybe_restart_splunk_bridge(
+        _refresh_and_maybe_restart_splunk_bridge(
             data_dir,
             env_file=env_file,
             child_env=env,
@@ -21379,8 +21498,6 @@ def _bootstrap_bridge(
             image_override=replacement_image,
             image_preflighted=bool(replacement_image),
         )
-        if refresh.stopped:
-            preflighted_image = selected_image
     _migrate_retired_splunk_image(env_file)
 
     bridge = _resolve_bridge_bin(data_dir)
@@ -21415,8 +21532,6 @@ def _bootstrap_bridge(
             # download progress to the operator's terminal.
             run_kwargs.pop("capture_output")
             run_kwargs.update(stdout=subprocess.PIPE, stderr=None)
-        if preflighted_image:
-            run_kwargs["env"] = {**env, "DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE": preflighted_image}
         result = subprocess.run(
             [bridge, "up", "--env-file", env_file, "--output", "json"],
             **run_kwargs,

@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -42,15 +43,16 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/daemon"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/egress"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/image"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/manager"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/packs"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/peercred"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/image"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
@@ -96,16 +98,16 @@ const (
 )
 
 // SandboxAccountBusyReason is the detail of a create refused because
-// another account holds the sandbox ports (D9); the message is Q2's
-// neutral text and names nobody.
+// another account holds the sandbox ports. The caller-facing message names
+// the account when the host can identify it.
 const SandboxAccountBusyReason = "sandbox_account_busy"
 
 // SandboxPortBusyReason is a refusal caused by an ordinary listener on a
 // configured sandbox port. It does not assert that another sandbox runs.
 const SandboxPortBusyReason = "sandbox_port_busy"
 
-// sandboxAccountBusyMessage is Q2's neutral text: it names nobody, says why
-// (one account at a time) and when it clears.
+// sandboxAccountBusyMessage is the fallback when the host cannot identify
+// the account holding the slot. It says why and when the limit clears.
 const sandboxAccountBusyMessage = sandboxapi.AccountBusyMessage + " (one account at a time). " +
 	"Try again when that account has no sandbox running."
 
@@ -212,7 +214,7 @@ type SandboxDaemon struct {
 	// floorMu guards the default floor for new runs and no-run views. Existing
 	// sandboxes resolve against their own confirmed registration floors.
 	floorMu sync.Mutex
-	floor   *config.OpenShellAdminConfig
+	floor   *config.SandboxAdminConfig
 
 	// Lazy listeners (D3).
 	listenMu     sync.Mutex
@@ -375,10 +377,11 @@ func NewSandboxDaemon(opts SandboxDaemonOptions) (*SandboxDaemon, error) {
 func newSandboxDaemonRuntime(d *SandboxDaemon) (*sandboxRuntime, error) {
 	host := &manager.HostUser{UID: d.uid, GID: os.Getgid()}
 	return buildSandboxRuntime(d.api, sandboxRuntimeDeps{
-		config:           d.config,
-		configForSandbox: d.configForSandbox,
-		health:           d.opts.Health,
-		hostUser:         host,
+		config:                      d.config,
+		configForSandbox:            d.configForSandbox,
+		constraintSourcesForSandbox: d.constraintSourcesForSandbox,
+		health:                      d.opts.Health,
+		hostUser:                    host,
 		// The daemon has no telemetry destination: its lifecycle and egress
 		// records go to the managed gateway, which stamps and exports them
 		// (sandbox_daemon_telemetry.go, GAP-0003).
@@ -442,7 +445,7 @@ func (d *SandboxDaemon) buildConfig() *config.Config {
 // configWithFloor is the configuration the manager would read under floor:
 // what an explain or a policy test of the caller's own policy resolves
 // against, without changing the floor the running sandboxes use.
-func (d *SandboxDaemon) configWithFloor(floor config.OpenShellAdminConfig) *config.Config {
+func (d *SandboxDaemon) configWithFloor(floor config.SandboxAdminConfig) *config.Config {
 	return d.buildConfigWith(&floor)
 }
 
@@ -457,8 +460,16 @@ func (d *SandboxDaemon) configForSandbox(name string) *config.Config {
 	return d.configWithFloor(r.Floor)
 }
 
+func (d *SandboxDaemon) constraintSourcesForSandbox(name string) map[string]string {
+	r, ok := d.regs.get(name)
+	if !ok || !r.Confirmed || r.Revoked {
+		return nil
+	}
+	return r.ConstraintSources
+}
+
 // buildConfigWith is buildConfig under floor (nil: the closed floor).
-func (d *SandboxDaemon) buildConfigWith(floor *config.OpenShellAdminConfig) *config.Config {
+func (d *SandboxDaemon) buildConfigWith(floor *config.SandboxAdminConfig) *config.Config {
 	s := d.currentSettings()
 	cfg := config.DefaultConfig()
 	cfg.DataDir = d.opts.StateDir
@@ -467,30 +478,32 @@ func (d *SandboxDaemon) buildConfigWith(floor *config.OpenShellAdminConfig) *con
 		cfg.Gateway.APIPort, _ = strconv.Atoi(port)
 	}
 	op := s.Operational
-	o := &cfg.OpenShell
+	o := &cfg.Sandbox
 	o.Enabled = s.Enabled && s.Available
-	o.IngressPort, o.EgressPort = op.IngressPort, op.EgressPort
-	o.Gateway.Name, o.Gateway.Workspace = op.GatewayName, op.GatewayWorkspace
-	o.Image.Base, o.Image.HarnessVersions = op.Image.Base, op.Image.HarnessVersions
+	o.IngressPort, o.OpenShell.EgressPort = op.IngressPort, op.EgressPort
+	o.OpenShell.Gateway.Name, o.OpenShell.Gateway.Workspace = op.GatewayName, op.GatewayWorkspace
+	o.OpenShell.Image.Base, o.OpenShell.Image.Supervisor, o.OpenShell.Image.SandboxRuntime = op.Image.Base, op.Image.Supervisor, op.Image.SandboxRuntime
+	o.OpenShell.Image.PullPolicy, o.OpenShell.Image.RegistryPrefix = op.Image.PullPolicy, op.Image.RegistryPrefix
+	o.OpenShell.Image.HarnessVersions = op.Image.HarnessVersions
 	o.Approvals.DebounceMs, o.Approvals.AgentProposals = op.Approvals.DebounceMs, op.Approvals.AgentProposals
 	o.Vault.AutoCapture = op.VaultAutoCapture
 	o.MCP.Import, o.MCP.HostPorts = op.MCP.Import, op.MCP.HostPorts
 	o.Harnesses, o.Wrappers = op.Harnesses, op.Wrappers
-	o.TokenDelivery = op.TokenDelivery
-	o.LLM, o.KeepHeadless, o.UpstreamTelemetry = op.LLM, op.KeepHeadless, op.UpstreamTelemetry
+	o.OpenShell.TokenDelivery = op.TokenDelivery
+	o.LLM, o.OpenShell.KeepHeadless, o.OpenShell.UpstreamTelemetry = op.LLM, op.KeepHeadless, op.UpstreamTelemetry
 	// Only the administrator's trusted CAs: the account names none.
-	o.TrustedCAPEM, o.TrustedCAError = op.TrustedCAs, op.TrustedCAError
+	o.OpenShell.TrustedCAPEM, o.OpenShell.TrustedCAError = op.TrustedCAs, op.TrustedCAError
 	o.Workdir.Mode = config.OpenShellWorkdirCopy
 	if s.Enterprise.Install == config.EnterpriseOpenShellInstallSetup {
 		if d.home != "" {
 			// Setup mode's OpenShell is the one the daemon installed into
 			// the account's ~/.local, which the unit's PATH does not hold.
-			o.Binary = openShellCLI(d.home)
+			o.OpenShell.Binary = openShellCLI(d.home)
 		}
 	} else if cli, err := adminOpenShell(runtime.GOOS, openshell.DefaultBinary); err == nil {
 		// Prerequisite mode's is the administrator's, which the PATH of a
 		// macOS LaunchAgent (/usr/bin:/bin:...) does not hold either.
-		o.Binary = cli
+		o.OpenShell.Binary = cli
 	}
 	if floor != nil {
 		o.Admin = *floor
@@ -514,9 +527,9 @@ func (d *SandboxDaemon) buildConfigWith(floor *config.OpenShellAdminConfig) *con
 // looser than any organization floor. It holds the manager only: an explain,
 // a status or a policy test asks the managed gateway for the caller's own
 // floor instead, and a create resolves there first (GAP-0197).
-func closedSandboxFloor() config.OpenShellAdminConfig {
+func closedSandboxFloor() config.SandboxAdminConfig {
 	off := false
-	return config.OpenShellAdminConfig{
+	return config.SandboxAdminConfig{
 		MinProfile: "strict", AllowYolo: &off, AllowMount: &off, AllowHostPorts: &off,
 		AllowUnblock: &off, AllowLearnMode: &off, Allowed: &off,
 	}
@@ -529,7 +542,7 @@ func (d *SandboxDaemon) reloadConfig() { d.cfg.Store(d.buildConfig()) }
 // carries, so this daemon resolves the run's sandbox with that pack and never
 // reads the administrator's root-only pack file, which it cannot read
 // (GAP-0440). The pack must match the floor's required_pack_digest pin.
-func useAuthorityPack(resp sandboxrelay.ResolveResponse, floor config.OpenShellAdminConfig) (*packs.Pack, error) {
+func useAuthorityPack(resp sandboxrelay.ResolveResponse, floor config.SandboxAdminConfig) (*packs.Pack, error) {
 	pack, err := packs.AuthorityPack(resp.Effective, resp.RequiredPack, floor)
 	if err == nil {
 		err = packs.UseAuthorityPack(floor, pack)
@@ -552,17 +565,17 @@ func useCurrentPack(cp sandboxrelay.CurrentPolicy) error {
 }
 
 // managedResolveFloor reads the organization floor F of a resolve answer:
-// the "floor" member of its packs.Effective wire form, in openshell.admin's
+// the "floor" member of its packs.Effective wire form, in sandbox.admin's
 // key names. An answer without one cannot be applied (fail closed).
-func managedResolveFloor(resp sandboxrelay.ResolveResponse) (config.OpenShellAdminConfig, error) {
+func managedResolveFloor(resp sandboxrelay.ResolveResponse) (config.SandboxAdminConfig, error) {
 	if len(resp.Effective) == 0 {
-		return config.OpenShellAdminConfig{}, errors.New("the managed gateway's policy answer has no effective policy")
+		return config.SandboxAdminConfig{}, errors.New("the managed gateway's policy answer has no effective policy")
 	}
 	var wire struct {
-		Floor *config.OpenShellAdminConfig `yaml:"floor"`
+		Floor *config.SandboxAdminConfig `yaml:"floor"`
 	}
 	if err := yaml.Unmarshal(resp.Effective, &wire); err != nil || wire.Floor == nil {
-		return config.OpenShellAdminConfig{}, errors.New("the managed gateway's policy answer has no organization floor")
+		return config.SandboxAdminConfig{}, errors.New("the managed gateway's policy answer has no organization floor")
 	}
 	return *wire.Floor, nil
 }
@@ -1154,7 +1167,7 @@ func (d *SandboxDaemon) freshSettings(ctx context.Context) sandboxrelay.DaemonSe
 // the managed gateway now and not trusted within sandboxDaemonSettingsTTL:
 // they carry the administrator's trusted CAs, which decide the image a new
 // sandbox may run. A run right after the administrator pointed
-// openshell.trusted_ca_bundle at a file the gateway refuses started from
+// sandbox.openshell.trusted_ca_bundle at a file the gateway refuses started from
 // the image of the CAs before, while doctor already said none can be used
 // (GAP-0201). A failed read refuses the create.
 func (d *SandboxDaemon) createSettings(ctx context.Context) (sandboxrelay.DaemonSettings, error) {
@@ -1333,7 +1346,7 @@ func (d *SandboxDaemon) pollRegistrations(ctx context.Context, adopt bool) []dae
 // earlier one that read the registrations before it.
 func (d *SandboxDaemon) adoptRunningFloor(phases map[string]string) bool {
 	floor := d.regs.newestFloor(func(name string) bool { return sandboxMayRun(phases[name]) })
-	var newest *config.OpenShellAdminConfig
+	var newest *config.SandboxAdminConfig
 	if floor == nil {
 		newest = d.regs.newestFloor(nil)
 	}
@@ -1999,6 +2012,14 @@ func (d *SandboxDaemon) idlePortConflict() *sandboxapi.PortConflict {
 		if isAddrInUse(err) {
 			conflict := d.portConflict(p.name, p.port)
 			if !d.listening() {
+				// Re-probe once after classifying: if the port was only in
+				// transient socket teardown (including our own just-closed
+				// listener), the second bind succeeds and there is no live
+				// conflict; any real holder still fails this bind.
+				if retryLn, retryErr := net.Listen("tcp", addr); retryErr == nil {
+					_ = retryLn.Close()
+					continue
+				}
 				return conflict
 			}
 			return nil
@@ -2013,11 +2034,12 @@ func (d *SandboxDaemon) idlePortConflict() *sandboxapi.PortConflict {
 // (GAP-0179).
 func (d *SandboxDaemon) managedStatusFor(ctx context.Context, s sandboxrelay.DaemonSettings) *sandboxapi.ManagedStatus {
 	out := &sandboxapi.ManagedStatus{
-		RequestAccess:    s.RequestAccess,
-		InstallMode:      s.Enterprise.Install,
-		Driver:           s.Enterprise.Driver,
-		OpenShellVersion: s.Enterprise.Version,
-		GatewayPort:      s.Enterprise.GatewayPort,
+		RequestAccess:     s.RequestAccess,
+		ConstraintSources: s.ConstraintSources,
+		InstallMode:       s.Enterprise.Install,
+		Driver:            s.Enterprise.Driver,
+		OpenShellVersion:  s.Enterprise.Version,
+		GatewayPort:       s.Enterprise.GatewayPort,
 		// What the lifecycle found installed, not the requirement above.
 		InstalledOpenShellVersion: sandboxInstalledOpenShellVersion(),
 		PendingRestart:            d.pendingRestart.Load(),
@@ -2176,7 +2198,7 @@ func (d *SandboxDaemon) managedConnector(name string) string {
 // with it refused every valid user (GAP-0197). A gateway that does not
 // answer fails the view with its reason. mcp are the caller's MCP servers
 // a new run would bring along, which the answer judges.
-func (d *SandboxDaemon) managedExplain(ctx context.Context, req sandboxapi.ExplainRequest, mcp []config.MCPServerEntry) (sandboxapi.ManagedExplain, config.OpenShellAdminConfig, error) {
+func (d *SandboxDaemon) managedExplain(ctx context.Context, req sandboxapi.ExplainRequest, mcp []config.MCPServerEntry) (sandboxapi.ManagedExplain, config.SandboxAdminConfig, error) {
 	ereq := sandboxrelay.ExplainRequest{Connector: d.managedConnector(req.Harness), Sources: req.Sources}
 	if claims := managedMCPClaims(mcp); len(claims) > 0 {
 		ereq.MCP = claims
@@ -2202,13 +2224,13 @@ func (d *SandboxDaemon) managedExplain(ctx context.Context, req sandboxapi.Expla
 			Unmask: req.Unmask}
 		overlay, pack, err := runFiles(ereq.ProjectReal, req.Pack)
 		if err != nil {
-			return sandboxapi.ManagedExplain{}, config.OpenShellAdminConfig{}, err
+			return sandboxapi.ManagedExplain{}, config.SandboxAdminConfig{}, err
 		}
 		ereq.RepoOverlay, ereq.UserPack = overlay, pack
 	}
 	me, err := d.relay.Explain(ctx, ereq)
 	if err != nil {
-		return sandboxapi.ManagedExplain{}, config.OpenShellAdminConfig{}, managedRelayError(err)
+		return sandboxapi.ManagedExplain{}, config.SandboxAdminConfig{}, managedRelayError(err)
 	}
 	if registered && reg.Confirmed {
 		return me, reg.Floor, nil
@@ -2252,10 +2274,10 @@ func managedPostureFatal(me sandboxapi.ManagedExplain) *sandboxapi.Violation {
 }
 
 // managedExplainFloor is the organization floor a managed explain names,
-// in openshell.admin's terms. A setting the explain allows is left unset;
+// in sandbox.admin's terms. A setting the explain allows is left unset;
 // the keys it does not carry (min_profile, required_pack, max_resources)
 // are judged by the managed gateway when the run resolves.
-func managedExplainFloor(me sandboxapi.ManagedExplain) config.OpenShellAdminConfig {
+func managedExplainFloor(me sandboxapi.ManagedExplain) config.SandboxAdminConfig {
 	off, on := false, true
 	deny := func(allowed bool) *bool {
 		if allowed {
@@ -2263,7 +2285,7 @@ func managedExplainFloor(me sandboxapi.ManagedExplain) config.OpenShellAdminConf
 		}
 		return &off
 	}
-	f := config.OpenShellAdminConfig{
+	f := config.SandboxAdminConfig{
 		Allowed: deny(me.Allowed), RequiredFor: slices.Clone(me.RequiredFor), WhenUnavailable: me.WhenUnavailable,
 		Runtimes:         slices.Clone(me.Runtimes),
 		AllowedHarnesses: slices.Clone(me.AllowedHarnesses), AllowedCredentials: slices.Clone(me.AllowedCredentials),
@@ -2310,8 +2332,19 @@ func (c *managedSandboxController) Status(ctx context.Context) (*sandboxapi.Stat
 		if st.Gateway != nil {
 			c.d.driverInForce(st.Managed, st.Gateway.Driver)
 		}
-		c.d.neutralGatewayStatus(st)
+		c.d.neutralGatewayStatus(ctx, st)
 		c.d.statusListenerAddresses(st)
+		if st.ManagedOff() == sandboxapi.ManagedOffProfile {
+			// The account's profile refuses sandboxes: the managed object
+			// and the reason name that, not the install text found first
+			// or another account's gateway, as `sandbox status` and the
+			// TUI do (rel-1-0-10:GAP-2109). Available stays the daemon's
+			// view of its OpenShell.
+			st.Managed = st.ManagedAsOff()
+			if !st.Available {
+				st.Reason = st.Managed.Unavailable
+			}
+		}
 		// The daemon's own resolution knows neither the caller's required
 		// pack nor its profile minimum: the pack and profile are the
 		// managed gateway's for the caller's newest sandbox, else for a
@@ -2344,10 +2377,16 @@ func (d *SandboxDaemon) statusListenerAddresses(st *sandboxapi.Status) {
 	}
 	d.rt.statusListenerAddresses(st)
 	if st.Enabled && st.Managed != nil {
-		st.PortConflict = d.idlePortConflict()
+		if conflict := d.idlePortConflict(); conflict != nil {
+			st.PortConflict = conflict
+		}
 		if st.PortConflict != nil {
 			st.Available = false
-			st.Reason = st.PortConflict.Message()
+			// The same other-account gateway usually holds the ingress
+			// port too. Keep the holder named by the gateway-port check.
+			if st.GatewayElsewhere == "" {
+				st.Reason = st.PortConflict.Message()
+			}
 		}
 	}
 }
@@ -2381,19 +2420,29 @@ func (d *SandboxDaemon) driverInForce(m *sandboxapi.ManagedStatus, live string) 
 // neutralGatewayStatus fills what a status says about the gateway port the
 // daemon does not hold: the sandbox ports are bound only while a sandbox of
 // the account runs (D3), and another account's OpenShell gateway on the
-// gateway port is said as Q2's one-account-at-a-time text, which the run
-// refuses with, not as certificates and CAs (GAP-0461). gateway_elsewhere
-// names nobody ("another account").
-func (d *SandboxDaemon) neutralGatewayStatus(st *sandboxapi.Status) {
+// gateway port is said as a one-account-at-a-time refusal, which the run
+// uses instead of certificates and CAs. gateway_elsewhere remains a neutral
+// machine-readable marker; Reason names the account when known.
+func (d *SandboxDaemon) neutralGatewayStatus(ctx context.Context, st *sandboxapi.Status) {
 	if !d.listening() {
 		st.IngressAddr, st.EgressAddr = "", ""
 	}
 	if st.Available || st.Managed == nil {
 		return
 	}
-	if uid, held := d.openShell.PortHolder(d.currentSettings()); held && uid != d.uid {
-		st.GatewayElsewhere = "another account"
-		st.Reason = sandboxAccountBusyMessage
+	s := d.currentSettings()
+	if uid, held := d.openShell.PortHolder(s); held && uid != d.uid {
+		if holder, managed := d.managedHolder(ctx, s, uid); managed {
+			st.GatewayElsewhere = "another account"
+			st.Reason = accountBusyMessage(holder)
+		} else {
+			kind := "process"
+			if uid > 0 {
+				kind = "other_account"
+			}
+			st.PortConflict = &sandboxapi.PortConflict{Name: "gateway", Port: gatewayPort(s), Holder: kind}
+			st.Reason = st.PortConflict.Message()
+		}
 	}
 }
 
@@ -2722,7 +2771,11 @@ func (c *managedSandboxController) Ready(ctx context.Context, req sandboxapi.Rea
 		// Another account's gateway on the gateway port refuses at once,
 		// before setup mode installs anything for a run that cannot start.
 		if uid, held := d.openShell.PortHolder(s); held && uid != d.uid {
-			err = accountBusyError()
+			if holder, managed := d.managedHolder(ctx, s, uid); managed {
+				err = accountBusyError(holder)
+			} else {
+				err = gatewayPortBusyError(gatewayPort(s), uid)
+			}
 		} else if err = d.readyPolicyRefusal(ctx, candidates, req.Pack); err == nil {
 			// Status reports unavailable until this process holds both
 			// listeners. Bind them before setup installs anything, so a
@@ -2856,7 +2909,8 @@ func (c *managedSandboxController) Create(ctx context.Context, req sandboxapi.Cr
 		err = d.regs.put(daemonRegistration{
 			ID: reg, Sandbox: sb.Name, Profile: resp.Banner.Profile, Provisional: resp.Banner.Provisional,
 			Digest: resp.Banner.PolicyDigest, Generation: resp.Generation, Floor: floor, UpdatedAt: time.Now().UTC(),
-			Driver: string(choice.Driver), DriverReason: choice.Reason, Confirmed: true,
+			ConstraintSources: maps.Clone(d.currentSettings().ConstraintSources),
+			Driver:            string(choice.Driver), DriverReason: choice.Reason, Confirmed: true,
 		})
 	}
 	if err != nil {
@@ -2878,14 +2932,15 @@ func (c *managedSandboxController) Create(ctx context.Context, req sandboxapi.Cr
 	return sb, nil
 }
 
-// Start starts a stopped sandbox again under its live registration.
+// Start starts a stopped sandbox under a new registration, or renews the
+// provider credential of a running sandbox under its current registration.
 func (c *managedSandboxController) Start(ctx context.Context, name string, req sandboxapi.StartRequest) (_ *sandboxapi.Sandbox, err error) {
 	d := c.d
 	if err := d.lockLifecycle(ctx); err != nil {
 		return nil, managedBusyError(err)
 	}
 	defer func() {
-		if err != nil {
+		if err != nil && !req.RefreshOnly {
 			d.releaseIfIdleLocked(ctx)
 			d.reportAccountBusy(ctx, "", err)
 		}
@@ -2895,6 +2950,13 @@ func (c *managedSandboxController) Start(ctx context.Context, name string, req s
 	if !ok || r.Revoked {
 		return nil, &sandboxapi.Error{Code: sandboxapi.CodeAdminViolation, Status: http.StatusForbidden,
 			Message: "your organization's policy no longer covers sandbox " + name + "; delete it and start it again with defenseclaw sandbox run"}
+	}
+	if req.RefreshOnly {
+		// The sandbox is already running under this registration. Only its
+		// provider credential changes; a new registration, running report or
+		// gateway readiness check would disturb the live session, and a
+		// failed renewal must never report that session stopped.
+		return c.Manager.Start(ctx, name, req)
 	}
 	// A start runs the sandbox under a new registration: a stopped
 	// registration never runs again (GAP-0673).
@@ -3090,6 +3152,7 @@ func (c *managedSandboxController) Explain(ctx context.Context, req sandboxapi.E
 		out.Workspace = me.Workspace
 	}
 	out.Managed = &me
+	out.Backend = sandboxbackend.OpenShell
 	return out, nil
 }
 
@@ -3374,16 +3437,17 @@ func managedPolicyUnloadable(err error) error {
 // daemonRegistration is one sandbox's managed registration as the daemon
 // keeps it.
 type daemonRegistration struct {
-	ID      string `json:"id"`
-	Sandbox string `json:"sandbox"`
-	Profile string `json:"profile,omitempty"`
+	ConstraintSources map[string]string `json:"constraint_sources,omitempty"`
+	ID                string            `json:"id"`
+	Sandbox           string            `json:"sandbox"`
+	Profile           string            `json:"profile,omitempty"`
 	// PinnedProfile is CurrentPolicy.PinnedProfile: the profile the sandbox
 	// was created under while its floor is still pinned to it (GAP-0285).
-	PinnedProfile string                      `json:"pinned_profile,omitempty"`
-	Provisional   bool                        `json:"provisional,omitempty"`
-	Digest        string                      `json:"digest,omitempty"`
-	Generation    uint64                      `json:"generation,omitempty"`
-	Floor         config.OpenShellAdminConfig `json:"floor"`
+	PinnedProfile string                    `json:"pinned_profile,omitempty"`
+	Provisional   bool                      `json:"provisional,omitempty"`
+	Digest        string                    `json:"digest,omitempty"`
+	Generation    uint64                    `json:"generation,omitempty"`
+	Floor         config.SandboxAdminConfig `json:"floor"`
 	// Driver and DriverReason are the compute driver the sandbox was
 	// created on and why (openshell.DriverReason*); it never switches.
 	Driver        string `json:"driver,omitempty"`
@@ -3437,7 +3501,9 @@ func loadDaemonRegistrations(path string) (*daemonRegistrations, error) {
 		if reg.ID != "" && reg.Sandbox != "" {
 			// The file belongs to the account. Keep only the registration
 			// identity until policy/current confirms its complete floor.
-			reg.Floor = config.OpenShellAdminConfig{}
+			reg.Floor = config.SandboxAdminConfig{}
+			reg.ConstraintSources = nil
+
 			r.byName[reg.Sandbox] = reg
 		}
 	}
@@ -3487,7 +3553,7 @@ func (r *daemonRegistrations) newest() (daemonRegistration, bool) {
 
 // newestFloor is the floor of the newest live registration the managed
 // gateway confirmed whose sandbox runs (runs nil: any sandbox), or nil.
-func (r *daemonRegistrations) newestFloor(runs func(sandbox string) bool) *config.OpenShellAdminConfig {
+func (r *daemonRegistrations) newestFloor(runs func(sandbox string) bool) *config.SandboxAdminConfig {
 	var best *daemonRegistration
 	for _, reg := range r.list() {
 		if reg.Revoked || !reg.Confirmed || (runs != nil && !runs(reg.Sandbox)) {
@@ -3679,7 +3745,9 @@ func (r *daemonRegistrations) applyLiveLocked(name string, cp sandboxrelay.Curre
 		reg.Generation, moved = cp.Generation, true
 	}
 	before := reg.Floor
+	beforeSources := reg.ConstraintSources
 	reg.Floor = *cp.Floor
+	reg.ConstraintSources = maps.Clone(cp.ConstraintSources)
 	// The profile and provisional state of the same match as the digest: a
 	// regroup re-matched the registration, or the directory answered again
 	// after a provisional create (#1199).
@@ -3694,7 +3762,8 @@ func (r *daemonRegistrations) applyLiveLocked(name string, cp sandboxrelay.Curre
 		// profile of the create (GAP-0285).
 		pinned = strings.TrimSpace(cp.PinnedProfile)
 	}
-	changed := !reflect.DeepEqual(before, reg.Floor) || (digest != "" && digest != reg.Digest) || (profile != "" && profile != reg.Profile) ||
+	changed := !reflect.DeepEqual(before, reg.Floor) || !maps.Equal(beforeSources, reg.ConstraintSources) ||
+		(digest != "" && digest != reg.Digest) || (profile != "" && profile != reg.Profile) ||
 		provisional != reg.Provisional || pinned != reg.PinnedProfile
 	if profile != "" {
 		reg.Profile, reg.PinnedProfile = profile, pinned

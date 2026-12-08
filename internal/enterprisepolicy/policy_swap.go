@@ -99,7 +99,7 @@ func (s *State) replaceUntrustedPolicyFile(opts Options, path string) error {
 	if s.replacing == nil {
 		s.replacing = map[string]policyFileBase{}
 	}
-	s.replacing[platformPath(opts, path)] = policyFileBase{exists: exists, data: data, owned: reservedDropIn(s.Connector)}
+	s.replacing[platformPath(opts, path)] = policyFileBase{exists: exists, data: data, owned: reservedDropIn(opts, s.Connector)}
 	return nil
 }
 
@@ -109,5 +109,5 @@ func (s *State) policyFileBase(opts Options, path string, exists bool, current [
 	if base, ok := s.replacing[platformPath(opts, path)]; ok {
 		return base
 	}
-	return policyFileBase{exists: exists, data: current, owned: reservedDropIn(s.Connector)}
+	return policyFileBase{exists: exists, data: current, owned: reservedDropIn(opts, s.Connector)}
 }

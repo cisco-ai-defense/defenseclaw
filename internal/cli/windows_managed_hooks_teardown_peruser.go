@@ -363,7 +363,9 @@ func windowsManagedHooksStandalonePerUserExpected(
 		if !perUser || !hookBinary {
 			continue
 		}
-		expected[target.Connector] = expected[target.Connector]
+		if _, listed := expected[target.Connector]; !listed {
+			expected[target.Connector] = nil
+		}
 		if !windowsManagedHooksTeardownSelectorExpected(target, identity.PendingTargets, identity.ActivationState) ||
 			windowsManagedHooksTeardownTargetIn(target, identity.unenrolled) {
 			continue

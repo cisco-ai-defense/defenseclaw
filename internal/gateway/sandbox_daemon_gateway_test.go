@@ -21,15 +21,17 @@ package gateway
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 
@@ -236,6 +238,7 @@ func TestSandboxDaemonChecksAgainRightBeforeItStopsTheGateway(t *testing.T) {
 // not certificates and CAs, and shows no sandbox port the daemon does not
 // hold (GAP-0461).
 func TestSandboxDaemonGatewayForKeptSandboxes(t *testing.T) {
+	stubSandboxAccountNow(t, func(int) (string, error) { return "sandbox-holder", nil })
 	f := newSandboxDaemonFixture(t)
 	f.run(t)
 	ctx := context.Background()
@@ -260,12 +263,24 @@ func TestSandboxDaemonGatewayForKeptSandboxes(t *testing.T) {
 		t.Fatalf("stop while another account holds the port: %v", err)
 	}
 	st, err := c.Status(ctx)
-	if err != nil || st.Available || st.GatewayElsewhere != "another account" || st.Reason != sandboxAccountBusyMessage ||
+	if err != nil || st.Available || st.GatewayElsewhere != "another account" ||
+		!strings.Contains(st.Reason, "Account sandbox-holder holds the sandbox slot") ||
+		!strings.Contains(st.Reason, "Ask sandbox-holder to stop their sandboxes, or use another host") ||
 		st.IngressAddr != "" || st.EgressAddr != "" {
 		t.Fatalf("status: %+v, %v", st, err)
 	}
 	if strings.Contains(st.Reason, "certificate") || strings.Contains(st.Reason, " CA") {
 		t.Fatalf("status reason: %q", st.Reason)
+	}
+	ingressPort := f.d.currentSettings().Operational.IngressPort
+	squatter, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(ingressPort)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer squatter.Close()
+	st, err = c.Status(ctx)
+	if err != nil || st.PortConflict == nil || !strings.Contains(st.Reason, "Account sandbox-holder holds the sandbox slot") {
+		t.Fatalf("gateway and ingress both held: %+v, %v", st, err)
 	}
 }
 

@@ -1,5 +1,5 @@
 ---
-title: OpenShell sandboxes
+title: Sandboxes
 description: Run Claude Code, Codex and other agents in skip-permissions mode in NVIDIA OpenShell sandboxes on Linux and Apple-silicon Macs, judged by DefenseClaw.
 keywords:
   - DefenseClaw sandbox
@@ -22,6 +22,11 @@ defenseclaw sandbox run claude
 Use it when you want an agent to work without stopping to ask. Claude Code's skip-permissions flag is `--dangerously-skip-permissions`, Codex's is `--dangerously-bypass-approvals-and-sandbox`. On your own machine that lets a bad guess touch everything you can touch. In a sandbox it touches only the project.
 
 Start with [Set up on Linux](/docs/sandboxes/linux) or [Set up on macOS](/docs/sandboxes/macos), then [run an agent](/docs/sandboxes/first-session).
+
+OpenShell is the default backend. [Strands Box (Preview)](/docs/sandboxes/box)
+is an opt-in alternative for Claude Code and Codex on supported Linux hosts. In
+this release you can check a host and set Box up, but Box runs are not
+supported yet; run sandboxes on OpenShell.
 
 ## What the sandbox contains
 
@@ -93,10 +98,10 @@ The OpenShell driver decides how a sandbox behaves, not the operating system. Do
 | Where | Linux with Docker Engine, or a Mac with Docker Desktop | A Mac with OpenShell 0.1.9, or a Linux host with KVM. Setup asks; the default answer is no, or yes on a Linux KVM host without usable Landlock. |
 | What a sandbox is | One container. | One virtual machine with its own Linux kernel. |
 | Isolation | Linux namespaces, Landlock (ABI 3 or newer), seccomp, your uid. On a Mac, Docker Desktop's Linux VM supplies the kernel. | The same, inside the MicroVM's own kernel. |
-| Your project folder | Mounted live at `/work/<folder>`. `--copy` works on a copy. | Always a copy, at `/sandbox/work/<folder>`. A MicroVM mounts no host folders. |
+| Your project folder | On Linux, mounted live at `/work/<folder>` (`--copy` works on a copy). On macOS with Docker Desktop, always a copy on container `overlayfs` with baked run-config images and no host bind mounts (Docker Desktop's `fakeowner` over `virtiofs` returns `EACCES` under Landlock ABI 8). | Always a copy, at `/sandbox/work/<folder>`. A MicroVM mounts no host folders. |
 | Secret files | Appear empty inside | Held back from the copy |
 | Git internals | `.git/hooks` and `.git/config` are read-only | The agent's work comes back as git objects |
-| End of session | Keep the changes, or undo them | Bring the changes back (apply, branch or patch), or leave them in the sandbox |
+| End of session | On Linux live mounts, keep the changes or undo them. On macOS Docker Desktop or `--copy`, bring changes back with `sandbox pull` (apply, branch or patch). | Bring the changes back (apply, branch or patch), or leave them in the sandbox |
 | Undo | `sandbox undo` restores the pre-session snapshot | `sandbox undo` reverts the last `sandbox pull --apply` |
 | First start of an image | A few seconds | Longer: OpenShell first prepares a MicroVM disk, and needs about 12 GiB of free space while it does. |
 
@@ -120,8 +125,6 @@ DefenseClaw uses a harness image only after it proves that its hooks fire and bl
 | Devin CLI | `devin` | user | Unsupported |
 
 Cursor Agent, Amp and Devin CLI need a vendor account in the image before the hook check can run, so `sandbox run` refuses them ([capability matrix](/docs/connectors/capability-matrix#openshell-sandbox)). OpenCode is Unsupported for another reason: its sandbox image and hook bridge are not proven end to end in a sandbox yet. `defenseclaw sandbox setup` lists OpenCode, Cursor Agent, Amp and Devin CLI as `(not verified yet)`.
-
-Known issues, as on the host: Copilot CLI 1.0.109 and later can refuse some file creates in action mode. Kiro CLI 3.3 and later can send file edits that this release does not read, so action mode blocks those edits; use observe mode for Kiro. See the [support matrix](/docs/known-limits#agents-and-hooks).
 
 The hook tier says whether the agent could switch DefenseClaw's hooks off:
 

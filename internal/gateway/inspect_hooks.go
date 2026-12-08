@@ -683,7 +683,11 @@ func (a *APIServer) buildVerdict(ctx context.Context, ruleFindings []RuleFinding
 	}
 	verdict := buildVerdictWithConfig(ruleFindings, direction, cfg, connector, confirmable)
 	if len(ruleFindings) > 0 {
-		verdict.Action = profileMeetActionForFindings(ctx, cfg, connector, ruleFindings, confirmable, true)
+		action, _, rawAction := profileMeetDecisionWithRawForFindings(ctx, cfg, connector, ruleFindings, confirmable, true)
+		verdict.Action = action
+		if strongerGuardrailAction(action, rawAction) != action {
+			verdict.profileMeetRawAction = rawAction
+		}
 	}
 	return verdict
 }

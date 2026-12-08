@@ -60,9 +60,9 @@ func TestWindowsEnterpriseInstalledConfigWarnsAboutSandboxPolicy(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Guardrail.CustomPacks = map[string]config.CustomRulePack{"es-strict": {Path: pack}}
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"contractors":    {Mode: "action", Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"claudecode", "codex"}}},
-		"sandbox-admins": {Mode: "action", Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"antigravity"}}},
-		"offline-floor":  {Mode: "action", Sandbox: &config.OpenShellAdminConfig{AllowMount: &f}},
+		"contractors":    {Mode: "action", Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"claudecode", "codex"}}},
+		"sandbox-admins": {Mode: "action", Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"antigravity"}}},
+		"offline-floor":  {Mode: "action", Sandbox: &config.SandboxAdminConfig{AllowMount: &f}},
 	}
 	cfg.Guardrail.ProfileAssignments = []config.ProfileAssignment{
 		{Profile: "contractors", Match: config.ProfileMatch{Groups: []string{`CORP\Contractors`}}},

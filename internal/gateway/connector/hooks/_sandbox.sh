@@ -1,11 +1,16 @@
 #!/bin/bash
 # defenseclaw-managed-hook v1
-# DefenseClaw OpenShell sandbox transport helpers.
+{{if .SandboxBox}}# DefenseClaw Box sandbox transport helpers.
+#
+# Rendered only into DefenseClaw's Box images, where it is root-owned and
+# read-only to the workload, and sourced by the sandbox variants of the hooks
+# right after _hardening.sh and before defenseclaw_harden_env.
+{{else}}# DefenseClaw OpenShell sandbox transport helpers.
 #
 # Rendered only into DefenseClaw's OpenShell overlay images, where it is
 # root-owned and read-only to the workload, and sourced by the sandbox
 # variants of the hooks right after _hardening.sh and before
-# defenseclaw_harden_env. Host hook directories never contain this file.
+# defenseclaw_harden_env. Host hook directories never contain this file.{{end}}
 #
 # Everything a hook needs to reach DefenseClaw is baked here at image build:
 {{if .SandboxSubstrate}}# the ingress address (the DefenseClaw gateway's actor Service, reached
@@ -13,12 +18,15 @@
 # DefenseClaw credential: every request carries the actor header with a
 # placeholder, which the actor's egress rule to the gateway replaces with
 # the actor's signed token, and never an Authorization header.
+{{else}}{{if .SandboxBox}}# the ingress address (host.box.internal, baked into the image) and the
+# request budgets. The only runtime input is the per-sandbox binding token in
+# DEFENSECLAW_SANDBOX_TOKEN.
 {{else}}# the ingress address (host.openshell.internal, relayed by the OpenShell
 # supervisor to the host-loopback hook ingress) and the request budgets. The
 # only runtime input is the per-sandbox binding token in
 # DEFENSECLAW_SANDBOX_TOKEN: by default a provider placeholder OpenShell
 # swaps for the real credential only on the ingress endpoint, with
-# openshell.token_delivery: env the token itself.
+# openshell.token_delivery: env the token itself.{{end}}
 {{end}}
 # The workload shapes the environment every hook inherits: Claude Code
 # applies the env block of user and project settings to hook processes, and
@@ -81,11 +89,14 @@ PATH="$DEFENSECLAW_BAKED_HOOK_PATH"
 export PATH
 
 # The python3 tiers of defenseclaw_read_stdin_capped and _dc_jq exist for
-# hosts without a byte-exact head(1) or without jq. The overlay image ships
-# both, so sandbox hooks never start an interpreter whose startup reads
-# workload-controlled files (site-packages .pth files, sitecustomize).
+# hosts without a byte-exact head(1) or without jq. When jq is present in
+# the overlay image, keep python3 disabled so sandbox hooks never start an
+# interpreter. On offline base images without jq, allow root-owned python3
+# on DEFENSECLAW_BAKED_HOOK_PATH; _hardening.sh runs python3 with -I -S so
+# startup never reads workload-controlled files (PYTHONPATH, .pth, sitecustomize).
 _dc_python3_usable() {
-  return 1
+  command -v jq >/dev/null 2>&1 && return 1
+  command -v python3 >/dev/null 2>&1
 }
 
 readonly DC_SANDBOX_INGRESS="{{.APIAddr}}"
@@ -227,23 +238,25 @@ defenseclaw_sandbox_idempotency_key() {
 
 # defenseclaw_response_failure_reason REASON replaces _hardening.sh's for the
 # sandbox hooks, whose answer body the hook holds in RESULT. A 403 whose body
-# is OpenShell's own refusal of a post that carries a credential placeholder
+{{if not .SandboxBox}}# is OpenShell's own refusal of a post that carries a credential placeholder
 # from the conversation (an env output shows them) is named as that: the
 # token, the ingress and DefenseClaw are fine, and a new conversation works
 # (GAP-0355). Another 401 or 403 is the ingress refusing the request, which
 # the host's advice (token drift, doctor --fix, gateway restart) does not
-# reach from inside a sandbox.
+# reach from inside a sandbox.{{else}}# is an ingress refusal. Box uses the sandbox binding token directly;
+# the user can inspect the gateway with sandbox doctor.{{end}}
 defenseclaw_response_failure_reason() {
   case "$1" in
     *"HTTP 401"*|*"HTTP 403"*)
-      case "${RESULT:-}" in
+{{if .SandboxBox}}      printf '%s (DefenseClaw on the user'"'"'s machine refused the sandbox'"'"'s request: the user runs `defenseclaw sandbox doctor` there)' "$1"
+{{else}}      case "${RESULT:-}" in
         *"credential placeholder"*)
           printf '%s (OpenShell refused it: this conversation holds a sandbox credential placeholder, which an env output shows, and OpenShell forwards no request that carries one; the user starts a new conversation)' "$1"
           ;;
         *)
           printf '%s (DefenseClaw on the user'"'"'s machine refused the sandbox'"'"'s request: the user runs `defenseclaw sandbox doctor` there)' "$1"
           ;;
-      esac
+      esac{{end}}
       ;;
     *)
       printf '%s' "$1"
@@ -257,8 +270,10 @@ defenseclaw_response_failure_reason() {
 # the same shape the host hooks read from curl -w; output without a
 # three-digit status fails without a retry. A transport failure (no
 # connection, empty reply, timeout) or a relay 502/503/504 is retried exactly
-# once with the same X-DefenseClaw-Hook-Idempotency-Key: the OpenShell relay
-# occasionally drops a request, possibly after the ingress acted on it, and the
+{{if .SandboxBox}}# once with the same X-DefenseClaw-Hook-Idempotency-Key: the Box ingress
+# may lose a reply after handling a request, and the
+{{else}}# once with the same X-DefenseClaw-Hook-Idempotency-Key: the OpenShell relay
+# occasionally drops a request, possibly after the ingress acted on it, and the{{end}}
 # ingress dedupes retries by key. Without a random key the request is sent
 # once. A 502, 503 or 504 that is still the answer after the retry is printed
 # before the failure status, for defenseclaw_sandbox_unreachable_reason. The

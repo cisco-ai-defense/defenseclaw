@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"syscall"
 )
@@ -42,6 +43,11 @@ func runWindowsPerUserCLI() (bool, int) {
 	}
 	command := exec.Command(target, os.Args[1:]...)
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
+	// Ctrl+C reaches every process on the console, and the CLI under this
+	// launcher handles it (a substrate run deletes its half-made agent). A
+	// Go program that does not ask for os.Interrupt is ended by it at once,
+	// which gave the shell its prompt back while the CLI still ran.
+	ignoreConsoleInterrupt()
 	if err := command.Run(); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
@@ -63,4 +69,12 @@ func windowsPerUserRootIsReparse(root string) (bool, error) {
 	}
 	attributes, ok := info.Sys().(*syscall.Win32FileAttributeData)
 	return ok && attributes.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0, nil
+}
+
+// ignoreConsoleInterrupt keeps Ctrl+C and Ctrl+Break from ending this
+// process: on Windows, signal.Ignore does not (the runtime then lets the
+// default handler exit), but a signal that is asked for is handled. Nothing
+// reads the channel; a full channel drops the signal.
+func ignoreConsoleInterrupt() {
+	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
 }

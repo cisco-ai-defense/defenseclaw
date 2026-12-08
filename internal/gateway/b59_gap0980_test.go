@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandboxreg"
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 // GAP-0980 / GAP-0982: one deadline per hook post (skills.pending_wait, the
@@ -100,6 +101,14 @@ func b59KitPost(sts []*substrateState, uid string, f *SubstrateFacts) (bool, sub
 	return false, substrateSkillAnswer{}
 }
 
+// b59AnswerBound is how long a post may take to count as answered in the
+// kit's first attempt (90 ms) on this host: stretched by the host's
+// slowdown (a loaded or shared runner), never as long as one scan, so a post
+// that waits a scan still fails.
+func b59AnswerBound(scan time.Duration) time.Duration {
+	return min(testenv.Scale(90*time.Millisecond, 2*testenv.HostSlowdown()), scan-10*time.Millisecond)
+}
+
 // RV5-B: a managed post is answered inside the kit's first attempt however
 // long the scan, a valid scan.timeout, the replica or the folder count;
 // the slow folders are held (pending, refused), never moved. Red at
@@ -129,8 +138,9 @@ func TestB59ManagedPostAnsweredInsideKitBudget(t *testing.T) {
 			}
 			start := time.Now()
 			ok, ans := b59KitPost(sts, fmt.Sprintf("7f9c3a1e-8d2b-4c77-9e0a-6b5f1d2c3e%02d", i), b59Facts(dirs...))
-			if !ok || time.Since(start) > 90*time.Millisecond {
-				t.Fatalf("no answer inside the kit's first attempt (%v)", time.Since(start))
+			took := time.Since(start)
+			if !ok || took > b59AnswerBound(r.scan) {
+				t.Fatalf("no answer inside the kit's first attempt (%v, bound %v)", took, b59AnswerBound(r.scan))
 			}
 			if len(ans.Quarantine) != 0 || len(ans.held) != r.nfold {
 				t.Fatalf("slow folders must be held, not moved: quarantine=%+v held=%+v", ans.Quarantine, ans.held)

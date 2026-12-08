@@ -47,7 +47,7 @@ from defenseclaw.connector_contracts import (
     resolve_connector_contract,
 )
 
-# Mirrors internal/openshell/image: the store lives at
+# Mirrors internal/sandbox/openshell/image: the store lives at
 # <data_dir>/sandboxes/images.json and is bounded.
 IMAGE_STORE_RELATIVE = Path("sandboxes") / "images.json"
 MAX_IMAGE_STORE_BYTES = 4 << 20
@@ -62,8 +62,8 @@ SANDBOX_ONLY_CONTRACT_CONNECTORS = frozenset({"kiro"})
 # Sandbox hooks always fail closed (connector.SandboxFailMode).
 SANDBOX_FAIL_MODE = "closed"
 
-# Mirrors openshell.DefaultBaseImage (internal/openshell/version.go): the base
-# image.NewContext builds on when openshell.image.base is empty (GAP-0450).
+# Mirrors openshell.DefaultBaseImage (internal/sandbox/openshell/version.go): the base
+# image.NewContext builds on when sandbox.openshell.image.base is empty (GAP-0450).
 # cli/tests/test_sandbox_images.py ties the two together.
 DEFAULT_BASE_IMAGE = (
     "ghcr.io/nvidia/openshell-community/sandboxes/base"
@@ -233,11 +233,15 @@ def _load_settings(data_dir: str | os.PathLike[str] | None, name: str) -> Sandbo
         from defenseclaw import config as dc_config
 
         cfg = dc_config.load(data_dir=data_dir, without_guardrail_profiles=True)
-        image = cfg.openshell.image
+        image = cfg.sandbox.openshell.image
+        base_ref = image.base or (
+            image.registry_prefix.rstrip("/") + "/" + DEFAULT_BASE_IMAGE.removeprefix("ghcr.io/")
+            if image.registry_prefix else ""
+        )
         return SandboxImageSettings(
             harness_pin=str((image.harness_versions or {}).get(name, "") or "").strip(),
-            base_image=str(image.base or "").strip(),
-            ingress_port=cfg.openshell.effective_ingress_port(cfg.gateway.api_port),
+            base_image=str(base_ref).strip(),
+            ingress_port=cfg.sandbox.effective_ingress_port(cfg.gateway.api_port),
             driver=str(cfg.enterprise_openshell.driver or ""),
         )
     except Exception:  # noqa: BLE001 - no readable config means no evidence
