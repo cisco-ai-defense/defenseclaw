@@ -132,6 +132,7 @@ func wrapperProgramName(word string) string {
 // CanonicalWrapperResult is the output of single-pass AST/argv wrapper unwrapping.
 type CanonicalWrapperResult struct {
 	InnerArgv         []string
+	InnerOffset       int
 	Wrappers          []string
 	EnvAssignments    []EnvAssign
 	ChangedDir        bool
@@ -151,10 +152,12 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 		return res
 	}
 	cur := argv
+	offset := 0
 	for depth := 0; depth < maxCanonicalWrapperDepth && len(cur) > 0; depth++ {
 		prog := canonicalBaseName(cur[0])
 		if !prefixWrapperPrograms[prog] {
 			res.InnerArgv = cur
+			res.InnerOffset = offset
 			return res
 		}
 		var idx int
@@ -166,6 +169,7 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 			idx, queryOnly = unwrapShellBuiltinWrapperArgv(prog, cur)
 			if queryOnly {
 				res.InnerArgv = cur
+				res.InnerOffset = offset
 				return res
 			}
 		default:
@@ -175,9 +179,11 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 		if idx > len(cur) {
 			idx = len(cur)
 		}
+		offset += idx
 		cur = cur[idx:]
 	}
 	res.InnerArgv = cur
+	res.InnerOffset = offset
 	if len(res.Wrappers) >= maxCanonicalWrapperDepth && len(cur) > 0 && isKnownWrapperName(canonicalBaseName(cur[0])) {
 		res.Uncertain = true
 		res.UncertainReason = UncertainWrapperChain
