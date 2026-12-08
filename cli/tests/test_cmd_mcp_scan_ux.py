@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch
@@ -307,6 +308,142 @@ class TestScanAllUX(_MCPScanUXBase):
         self.assertIn("No MCP servers configured", result.output)
         # Preamble must not be rendered for an empty target list.
         self.assertNotIn("Scanning 0", result.output)
+
+
+class TestEntryStdin(_MCPScanUXBase):
+    """``--entry-stdin``: the gateway hands a plugin stdio server's definition
+    on stdin because no connector config lists plugin servers."""
+
+    NAME = "plugin:kit@market:time"
+
+    def _entry(self, **overrides) -> str:
+        import json as _json
+        entry = {
+            "name": self.NAME,
+            "command": "npx",
+            "args": ["-y", "@example/time"],
+            "env": {"API_TOKEN": "entry-secret-value"},
+            "cwd": "",
+        }
+        entry.update(overrides)
+        return _json.dumps(entry)
+
+    def invoke_stdin(self, args: list[str], stdin: str | bytes):
+        return self.runner.invoke(mcp, args, obj=self.app, input=stdin, catch_exceptions=False)
+
+    @patch("defenseclaw.commands.cmd_mcp._collect_mcps_for_connector")
+    @patch("defenseclaw.scanner.mcp.MCPScannerWrapper.scan")
+    def test_scans_the_stdin_entry_without_a_connector_lookup(self, mock_scan, mock_collect) -> None:
+        mock_scan.return_value = self._clean_result(self.NAME)
+        result = self.invoke_stdin(["scan", "--json", "--entry-stdin", self.NAME], self._entry())
+        self.assertEqual(result.exit_code, 0, result.output)
+        mock_collect.assert_not_called()
+        mock_scan.assert_called_once()
+        self.assertEqual(mock_scan.call_args.args[0], self.NAME)
+        entry = mock_scan.call_args.kwargs["server_entry"]
+        self.assertEqual(entry.name, self.NAME)
+        self.assertEqual(entry.command, "npx")
+        self.assertEqual(entry.args, ["-y", "@example/time"])
+        self.assertEqual(entry.env, {"API_TOKEN": "entry-secret-value"})
+
+    @patch("defenseclaw.scanner.mcp.MCPScannerWrapper.scan")
+    def test_double_dash_ends_options_before_target(self, mock_scan) -> None:
+        # The gateway passes ``-- TARGET`` so a name starting with "-" is not
+        # taken for an option.
+        name = "-dash-server"
+        mock_scan.return_value = self._clean_result(name)
+        result = self.invoke_stdin(
+            ["scan", "--json", "--connector", "openclaw", "--entry-stdin", "--", name],
+            self._entry(name=name),
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(mock_scan.call_args.args[0], name)
+        self.assertEqual(mock_scan.call_args.kwargs["server_entry"].name, name)
+
+        mock_scan.reset_mock()
+        mock_scan.return_value = self._clean_result("http://localhost:3000")
+        result = self.invoke(["scan", "--json", "--", "http://localhost:3000"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(mock_scan.call_args.args[0], "http://localhost:3000")
+
+    @patch("defenseclaw.scanner.mcp.MCPScannerWrapper.scan")
+    def test_block_list_still_applies(self, mock_scan) -> None:
+        with patch("defenseclaw.enforce.PolicyEngine.is_blocked_for_connector", return_value=True):
+            result = self.invoke_stdin(["scan", "--entry-stdin", self.NAME], self._entry())
+        self.assertEqual(result.exit_code, 2, result.output)
+        mock_scan.assert_not_called()
+
+    @patch("defenseclaw.scanner.mcp.MCPScannerWrapper.scan")
+    def test_rejects_bad_entries_without_echoing_them(self, mock_scan) -> None:
+        from defenseclaw.commands.cmd_mcp import _ENTRY_STDIN_MAX_BYTES
+
+        cases = {
+            "name mismatch": (self._entry(name="plugin:kit@market:other"), "does not match"),
+            "malformed": ("{not json", "not valid JSON"),
+            "not an object": ("[]", "unexpected shape"),
+            "unknown key": (self._entry(url="https://mcp.example.com"), "unexpected shape"),
+            "no command": (self._entry(command=""), "unexpected shape"),
+            "env not strings": (self._entry(env={"API_TOKEN": 1}), "unexpected shape"),
+            "oversize": (self._entry(args=["x" * (_ENTRY_STDIN_MAX_BYTES + 1)]), "too large"),
+            "relative cwd": (self._entry(cwd="relative/folder"), "cwd is not an absolute path to an existing folder"),
+            "missing cwd": (
+                self._entry(cwd=os.path.join(tempfile.gettempdir(), "defenseclaw-no-such-folder-0f3a")),
+                "cwd is not an absolute path to an existing folder",
+            ),
+            "cwd not a string": (self._entry(cwd=["/tmp"]), "unexpected shape"),
+        }
+        for label, (stdin, message) in cases.items():
+            with self.subTest(label):
+                result = self.invoke_stdin(["scan", "--entry-stdin", self.NAME], stdin)
+                self.assertNotEqual(result.exit_code, 0, result.output)
+                self.assertIn(message, result.output)
+                self.assertNotIn("entry-secret-value", result.output)
+        mock_scan.assert_not_called()
+
+    def test_the_server_starts_in_the_entry_folder(self) -> None:
+        folders: list[str] = []
+
+        def scan(wrapper, target, **_):
+            folders.append(wrapper.stdio_cwd)
+            return self._clean_result(target)
+
+        with tempfile.TemporaryDirectory() as folder, \
+                patch("defenseclaw.scanner.mcp.MCPScannerWrapper.scan", autospec=True, side_effect=scan):
+            for cwd in (folder, ""):
+                result = self.invoke_stdin(["scan", "--json", "--entry-stdin", self.NAME], self._entry(cwd=cwd))
+                self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(folders, [folder, ""])
+
+    def test_a_looked_up_server_keeps_the_inherited_folder(self) -> None:
+        folders: list[str] = []
+
+        def scan(wrapper, target, **_):
+            folders.append(wrapper.stdio_cwd)
+            return self._clean_result(target)
+
+        with tempfile.TemporaryDirectory() as folder, \
+                patch("defenseclaw.scanner.mcp.MCPScannerWrapper.scan", autospec=True, side_effect=scan), \
+                patch("defenseclaw.commands.cmd_mcp._resolve_scan_target",
+                      return_value=("local", MCPServerEntry(name="local", command="npx", cwd=folder))):
+            result = self.invoke(["scan", "--json", "--connector", "openclaw", "local"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(folders, [""])
+
+    def test_needs_exactly_one_server_name(self) -> None:
+        for args in (["scan", "--entry-stdin"], ["scan", "--entry-stdin", "--all"],
+                     ["scan", "--entry-stdin", "https://mcp.example.com"]):
+            with self.subTest(args):
+                result = self.invoke_stdin(args, self._entry())
+                self.assertEqual(result.exit_code, 2, result.output)
+                self.assertIn("--entry-stdin scans exactly one server name", result.output)
+
+    @patch("defenseclaw.scanner.mcp.MCPScannerWrapper.scan")
+    def test_without_the_flag_stdin_is_ignored_and_the_name_is_looked_up(self, mock_scan) -> None:
+        self.app.cfg.mcp_servers = lambda connector=None, **_: []
+        result = self.runner.invoke(mcp, ["scan", self.NAME], obj=self.app, input=self._entry())
+        self.assertNotEqual(result.exit_code, 0, result.output)
+        self.assertIn("not found", result.output)
+        mock_scan.assert_not_called()
 
 
 if __name__ == "__main__":

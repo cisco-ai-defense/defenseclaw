@@ -20,7 +20,7 @@ import (
 func TestGAP0686EveryPublishedConnectorHasItsOwnSpool(t *testing.T) {
 	authorizationDir := t.TempDir()
 	seen := map[string]string{}
-	codex := false
+	codex, cursor := false, false
 	for _, published := range mcpasuser.PublishedConnectors() {
 		dir := MCPSpoolDir(authorizationDir, published.Connector)
 		if dir == "" || filepath.Dir(dir) != authorizationDir || published.Label == "" || published.Unreadable == "" {
@@ -31,13 +31,15 @@ func TestGAP0686EveryPublishedConnectorHasItsOwnSpool(t *testing.T) {
 		}
 		seen[dir] = published.Connector
 		codex = codex || published.Connector == "codex"
+		cursor = cursor || published.Connector == "cursor"
 	}
-	if !codex {
-		t.Fatal("the enumerator does not publish the Codex MCP servers of enrolled accounts")
+	if !codex || !cursor {
+		t.Fatalf("the enumerator does not publish the MCP servers of enrolled accounts for Codex (%v) or Cursor (%v)", codex, cursor)
 	}
 	if ClaudeMCPSpoolDir(authorizationDir) != filepath.Join(authorizationDir, ClaudeMCPSpoolDirName) ||
 		KiroMCPSpoolDir(authorizationDir) != filepath.Join(authorizationDir, KiroMCPSpoolDirName) ||
-		MCPSpoolDir(authorizationDir, "codex") != filepath.Join(authorizationDir, CodexMCPSpoolDirName) {
+		MCPSpoolDir(authorizationDir, "codex") != filepath.Join(authorizationDir, CodexMCPSpoolDirName) ||
+		MCPSpoolDir(authorizationDir, "cursor") != filepath.Join(authorizationDir, CursorMCPSpoolDirName) {
 		t.Fatal("a spool folder moved: records an earlier build wrote would no longer be read")
 	}
 	if dir := MCPSpoolDir(authorizationDir, "opencode"); dir != "" {

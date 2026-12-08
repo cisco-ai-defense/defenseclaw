@@ -24,15 +24,21 @@ import (
 // standalone mcp-scanner binary, which never had a usable "scan"
 // subcommand. Flags are options on the "scan" subcommand and the
 // target is positional, so the order is: mcp scan --json [flags...]
-// <target>.
+// -- <target>. The "--" keeps a server name that starts with "-" from
+// being parsed as an option.
 // ---------------------------------------------------------------------------
 
 func TestMCPScanner_BuildArgs_Default(t *testing.T) {
 	ms := NewMCPScannerFromLLM(config.MCPScannerConfig{}, config.LLMConfig{}, config.CiscoAIDefenseConfig{})
 	got := ms.buildArgs("my-server")
-	want := []string{"mcp", "scan", "--json", "my-server"}
+	want := []string{"mcp", "scan", "--json", "--", "my-server"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("buildArgs default = %v, want %v", got, want)
+	}
+	got = ms.buildArgs("--all")
+	want = []string{"mcp", "scan", "--json", "--", "--all"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("buildArgs dash name = %v, want %v", got, want)
 	}
 }
 
@@ -51,7 +57,7 @@ func TestMCPScanner_BuildArgs_AllKnobs(t *testing.T) {
 		"mcp", "scan", "--json",
 		"--analyzers", "yara,llm",
 		"--scan-prompts", "--scan-resources", "--scan-instructions",
-		"https://example.com/mcp",
+		"--", "https://example.com/mcp",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("buildArgs all knobs = %v, want %v", got, want)

@@ -422,11 +422,22 @@ func TestObservedMCPToolExactReplayDoesNotAdvanceTimestamp(t *testing.T) {
 	}
 }
 
+// The observed row keeps the name the hook reports (acme_notes) without
+// consulting configured servers; the configured acme-notes row now emits the
+// same runtime name, so the cloud joins them on it.
 func TestObservedMCPToolUsesRuntimeServerNameWithoutConfiguredAlias(t *testing.T) {
 	store := &testMCPObservedToolStore{}
 	tools := &mcpToolInventory{store: store}
 	api := &APIServer{mcpTools: tools}
-	parent := endpointInventoryComponent{id: "parent", itemName: "acme-notes", agentConnector: "codex"}
+	rows := endpointMCPComponentsFromConnectorServers("codex", []config.MCPServerEntry{{Name: "acme-notes", URL: "https://notes.example/mcp"}}, nil)
+	if len(rows) != 1 {
+		t.Fatalf("rows = %+v", rows)
+	}
+	parent := rows[0]
+	parent.agentConnector = "codex"
+	if parent.itemName != "acme-notes" || parent.mcpRuntimeServerName != "acme_notes" {
+		t.Fatalf("parent item=%q runtime=%q, want acme-notes / acme_notes", parent.itemName, parent.mcpRuntimeServerName)
+	}
 	tools.refreshParents([]endpointInventoryComponent{parent})
 	req := agentHookRequest{
 		ConnectorName: "codex", ConnectorInstanceID: syntheticToolResourceConnectorID,
@@ -437,6 +448,9 @@ func TestObservedMCPToolUsesRuntimeServerNameWithoutConfiguredAlias(t *testing.T
 	api.recordObservedMCPTool(ctx, req, time.Now())
 	if store.upsertCalls != 1 || store.observedWrite.ServerName != "acme_notes" || store.observedWrite.ObservationGroupID == parent.id {
 		t.Fatalf("runtime server correlation write=%+v calls=%d", store.observedWrite, store.upsertCalls)
+	}
+	if store.observedWrite.ServerName != parent.mcpRuntimeServerName {
+		t.Fatalf("observed runtime %q does not join server runtime %q", store.observedWrite.ServerName, parent.mcpRuntimeServerName)
 	}
 }
 

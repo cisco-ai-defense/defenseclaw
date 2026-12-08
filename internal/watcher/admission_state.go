@@ -187,7 +187,11 @@ func (s *admissionState) clearIssue(path string) {
 // mcpRetryDue reports an MCP server whose admission scan failed
 // (AdmissionUnscanned) and whose retry delay has passed. The discovery poll
 // asks it; each failed admission doubles the delay (setIssue), and a
-// finished one clears the issue (rel-1-0-6:GAP-0258).
+// finished one clears the issue (rel-1-0-6:GAP-0258). The caller asks only
+// for a server whose baseline records the failure, so one with no issue at
+// all is due: its issue was forgotten while it was not listed (disabled, or
+// removed and added back unchanged), and the failed admission it retries
+// records the issue, and the backoff, again.
 func (s *admissionState) mcpRetryDue(path string) bool {
 	if s == nil {
 		return false
@@ -195,7 +199,10 @@ func (s *admissionState) mcpRetryDue(path string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	issue, ok := s.issues[path]
-	if !ok || issue.Type != string(InstallMCP) || issue.Kind != AdmissionUnscanned {
+	if !ok {
+		return true
+	}
+	if issue.Type != string(InstallMCP) || issue.Kind != AdmissionUnscanned {
 		return false
 	}
 	return !s.now().Before(s.retry[path].due)

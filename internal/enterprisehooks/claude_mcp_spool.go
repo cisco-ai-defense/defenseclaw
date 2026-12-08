@@ -5,6 +5,7 @@ package enterprisehooks
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,6 +42,13 @@ const KiroMCPSpoolDirName = "kiro-mcp"
 // reads nothing in a profile, so without the record it admitted none of
 // these servers and refused none of their tool calls (GAP-0686).
 const CodexMCPSpoolDirName = "codex-mcp"
+
+// CursorMCPSpoolDirName is the folder, beside ClaudeMCPSpoolDirName, where the
+// managed Windows enumerator publishes, in the same record format, the Cursor
+// MCP servers of each user it enrolls for Cursor: ~/.cursor/mcp.json and the
+// plugins under ~/.cursor/plugins/cache. Without it a Secure Client gateway,
+// which reads nothing in a profile, sent no Cursor MCP inventory.
+const CursorMCPSpoolDirName = "cursor-mcp"
 
 // ClaudeMCPSpoolRecordVersion is the record format version.
 const ClaudeMCPSpoolRecordVersion = 1
@@ -119,6 +127,18 @@ func (u ClaudeStateUnreadable) Blocked(label string) string {
 			"%s as them; they are scanned again once they sign in", label, u.Account(), u.Account(), u.Path)
 	}
 	return fmt.Sprintf("the %s MCP servers of %s are blocked: the hook enumerator could not read %s (%s); "+
+		"give SYSTEM read access to the file again or repair the file so it parses", label, u.Account(), u.Path, u.Reason)
+}
+
+// NotCurrent is the status warning for an account whose MCP servers of the
+// connector label are published for inventory only: the inventory is not
+// current, and no tool call is refused for it.
+func (u ClaudeStateUnreadable) NotCurrent(label string) string {
+	if u.SignedOut {
+		return fmt.Sprintf("the %s MCP server inventory of %s is not current: %s is not signed in, so the hook enumerator cannot read "+
+			"%s as them; it is read again once they sign in", label, u.Account(), u.Account(), u.Path)
+	}
+	return fmt.Sprintf("the %s MCP server inventory of %s is not current: the hook enumerator could not read %s (%s); "+
 		"give SYSTEM read access to the file again or repair the file so it parses", label, u.Account(), u.Path, u.Reason)
 }
 
@@ -228,46 +248,73 @@ func ReadKiroMCPSpool(dir, sid string, trust func(path, label string) error) ([]
 // connector, after trust validates the record file, and the marker of a
 // file the enumerator could not read.
 func ReadMCPSpool(dir, sid, connector string, trust func(path, label string) error) ([]config.MCPServerEntry, *ClaudeStateUnreadable, error) {
+	servers, unreadable, _, err := ReadMCPSpoolRecord(dir, sid, connector, trust)
+	return servers, unreadable, err
+}
+
+// MCPSpoolPublication identifies one publication of a record: the file a
+// read opened and the bytes it decoded. The enumerator publishes a record by
+// renaming a new file over it, so a record published again is another file
+// even when its bytes are the same.
+type MCPSpoolPublication struct {
+	file   os.FileInfo
+	digest [sha256.Size]byte
+}
+
+// Same reports whether p and other are reads of the same publication.
+func (p MCPSpoolPublication) Same(other MCPSpoolPublication) bool {
+	return p.file != nil && other.file != nil && os.SameFile(p.file, other.file) &&
+		p.file.ModTime().Equal(other.file.ModTime()) && p.digest == other.digest
+}
+
+// ReadMCPSpoolRecord is ReadMCPSpool that also returns the publication it
+// read, so a caller can tell whether the record was published again between
+// two reads.
+func ReadMCPSpoolRecord(dir, sid, connector string, trust func(path, label string) error) ([]config.MCPServerEntry, *ClaudeStateUnreadable, MCPSpoolPublication, error) {
 	key := strings.ToUpper(strings.TrimSpace(sid))
 	if dir == "" || !strings.HasPrefix(key, "S-1-") || !validIdentitySpoolKey(key) {
-		return nil, nil, os.ErrNotExist
+		return nil, nil, MCPSpoolPublication{}, os.ErrNotExist
 	}
 	path := filepath.Join(dir, key+".json")
 	info, err := os.Lstat(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, MCPSpoolPublication{}, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxClaudeMCPSpoolRecordBytes {
-		return nil, nil, errors.New("claude mcp spool record is not a regular file within the size limit")
+		return nil, nil, MCPSpoolPublication{}, errors.New("claude mcp spool record is not a regular file within the size limit")
 	}
 	if trust != nil {
 		if err := trust(path, "claude mcp spool record"); err != nil {
-			return nil, nil, err
+			return nil, nil, MCPSpoolPublication{}, err
 		}
 	}
-	file, err := os.Open(path)
+	file, err := openMCPSpoolFile(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, MCPSpoolPublication{}, err
 	}
 	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, nil, MCPSpoolPublication{}, err
+	}
 	data, err := io.ReadAll(io.LimitReader(file, maxClaudeMCPSpoolRecordBytes+1))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, MCPSpoolPublication{}, err
 	}
 	if len(data) > maxClaudeMCPSpoolRecordBytes {
-		return nil, nil, errors.New("claude mcp spool record exceeds the size limit")
+		return nil, nil, MCPSpoolPublication{}, errors.New("claude mcp spool record exceeds the size limit")
 	}
 	var record ClaudeMCPSpoolRecord
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&record); err != nil {
-		return nil, nil, fmt.Errorf("parse claude mcp spool record: %w", err)
+		return nil, nil, MCPSpoolPublication{}, fmt.Errorf("parse claude mcp spool record: %w", err)
 	}
 	if record.Version != ClaudeMCPSpoolRecordVersion {
-		return nil, nil, fmt.Errorf("unsupported claude mcp spool record version %d", record.Version)
+		return nil, nil, MCPSpoolPublication{}, fmt.Errorf("unsupported claude mcp spool record version %d", record.Version)
 	}
 	if !strings.EqualFold(record.Key, key) {
-		return nil, nil, errors.New("claude mcp spool record names another account")
+		return nil, nil, MCPSpoolPublication{}, errors.New("claude mcp spool record names another account")
 	}
 	out := make([]config.MCPServerEntry, 0, len(record.Servers))
 	for _, server := range record.Servers {
@@ -275,7 +322,7 @@ func ReadMCPSpool(dir, sid, connector string, trust func(path, label string) err
 		entry.Connector, entry.Project = connector, server.Project
 		out = append(out, entry)
 	}
-	return out, record.Unreadable, nil
+	return out, record.Unreadable, MCPSpoolPublication{file: opened, digest: sha256.Sum256(data)}, nil
 }
 
 // ReadClaudeStateUnreadable lists the accounts whose Claude Code state (or,

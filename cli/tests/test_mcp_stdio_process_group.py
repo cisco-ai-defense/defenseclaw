@@ -497,6 +497,29 @@ def test_control_close_error_cannot_retain_child_or_reaper(
                     os.kill(pid, signal.SIGKILL)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows starts the server through its launch plan")
+@pytest.mark.parametrize("in_entry_folder", [True, False])
+def test_posix_factory_starts_the_server_in_the_entry_folder(tmp_path: Path, in_entry_folder: bool) -> None:
+    # The scanner SDK starts the server without a folder; the factory applies
+    # the entry's, and without one the server keeps the inherited folder.
+    import mcp.client.stdio as sdk
+    from defenseclaw.scanner import mcp
+
+    folder = str(tmp_path) if in_entry_folder else ""
+
+    async def launch() -> str:
+        with mcp._contained_mcp_posix_process_factory("cwd fixture", folder):
+            process = await sdk._create_platform_compatible_process(
+                sys.executable, ["-c", "import os, sys; sys.stdout.write(os.getcwd())"],
+                errlog=subprocess.DEVNULL,
+            )
+            out = await process.stdout.receive()
+            await process.wait()
+            return out.decode()
+
+    assert os.path.realpath(asyncio.run(launch())) == os.path.realpath(folder or os.getcwd())
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Windows uses a Job Object")
 def test_failed_launch_close_error_reaps_guardian_synchronously(
     monkeypatch: pytest.MonkeyPatch,

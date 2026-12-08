@@ -26,6 +26,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/managed/mcpasuser"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 	"github.com/defenseclaw/defenseclaw/internal/watcher"
 )
@@ -325,13 +326,23 @@ func resolveEnrolledWatchSetWithStat(cfg *config.Config, reg *connector.Registry
 		// connector's) server with the same name is admitted on its own.
 		var entries []config.MCPServerEntry
 		if !target.inProfile {
-			entries = config.ReadUserMCPServersForHome(target.connector, target.home)
+			// A Codex plugin that could not be read leaves the list partial,
+			// as a spool record with an incomplete note does on Windows: the
+			// servers that were read are admitted, the user's calls are not
+			// refused, and inventory marks the connector incomplete
+			// (readMCPServersUnderHomeForOSWithStatus).
+			var partial error
+			entries, partial = config.ReadUserMCPServersForHome(target.connector, target.home)
+			if partial != nil {
+				fmt.Fprintf(os.Stderr, "[watcher] %s MCP servers of %s are incomplete: %v\n", target.connector, target.home, partial)
+			}
 		}
 		// The service cannot read these files of an enrolled user; the
 		// enumerator publishes their servers (GAP-0424, GAP-1468). A record
 		// it could not write or a file it could not read is recorded, not
-		// taken for an empty list.
-		if spoolDir := enrolledMCPSpoolDir(cfg, target.connector); spoolDir != "" {
+		// taken for an empty list. A connector published for inventory only
+		// is not admitted.
+		if spoolDir := enrolledMCPSpoolDir(cfg, target.connector); spoolDir != "" && mcpasuser.PublishedConnector(target.connector) {
 			servers, unreadable := enrolledSpoolMCPServers(spoolDir, target.connector, target.sid)
 			entries = append(entries, servers...)
 			if unreadable != nil {
@@ -357,7 +368,7 @@ func resolveEnrolledWatchSetWithStat(cfg *config.Config, reg *connector.Registry
 				}
 			}
 			key := watcher.MCPEventPath(entry)
-			if entry.Name == "" || entry.Bundled || seenMCP[key] {
+			if entry.Name == "" || entry.Bundled || seenMCP[key] || !config.WatcherAdmitsMCPServer(entry) {
 				continue
 			}
 			seenMCP[key] = true
@@ -407,7 +418,12 @@ func enrolledMCPSpoolDir(cfg *config.Config, connectorName string) string {
 // has no file, so a missing record is unreadable state too: the publication
 // failed and the gateway does not know that user's servers (GAP-1298).
 func enrolledSpoolMCPServers(dir, connectorName, sid string) ([]config.MCPServerEntry, *enterprisehooks.ClaudeStateUnreadable) {
-	servers, unreadable, err := enterprisehooks.ReadMCPSpool(dir, sid, connectorName, validateManagedGuardianAuthorization)
+	servers, unreadable, _ := enrolledSpoolMCPRecord(dir, connectorName, sid)
+	return servers, unreadable
+}
+
+func enrolledSpoolMCPRecord(dir, connectorName, sid string) ([]config.MCPServerEntry, *enterprisehooks.ClaudeStateUnreadable, enterprisehooks.MCPSpoolPublication) {
+	servers, unreadable, publication, err := enterprisehooks.ReadMCPSpoolRecord(dir, sid, connectorName, validateManagedGuardianAuthorization)
 	if err != nil {
 		reason := err.Error()
 		if errors.Is(err, os.ErrNotExist) {
@@ -416,9 +432,54 @@ func enrolledSpoolMCPServers(dir, connectorName, sid string) ([]config.MCPServer
 		return nil, &enterprisehooks.ClaudeStateUnreadable{
 			Path:   filepath.Join(dir, strings.ToUpper(strings.TrimSpace(sid))+".json"),
 			Reason: reason,
-		}
+		}, enterprisehooks.MCPSpoolPublication{}
 	}
-	return servers, unreadable
+	return servers, unreadable, publication
+}
+
+// enrolledSpoolMCPServersWhole reads sid's record in dir and reports whether
+// it may be taken for the whole inventory. The enumerator writes the
+// incomplete note before a partial record and removes it only after a full
+// record replaces that one, so the note is checked on both sides of the read.
+// Publishes between those checks (a partial one, then a full one) would
+// still pass the partial record off as whole, so the record's generation is
+// read before the first check and after the second and must not change. The
+// record is not held open across the checks: the enumerator publishes by
+// renaming a new record over it, which an open handle would refuse on
+// Windows. A record an older enumerator wrote has no generation; it is read
+// again instead and must be the same file with the same bytes.
+func enrolledSpoolMCPServersWhole(dir, connectorName, sid string) ([]config.MCPServerEntry, *enterprisehooks.ClaudeStateUnreadable, bool) {
+	generation, versioned, generationErr := enrolledSpoolMCPGeneration(dir, sid)
+	incompleteBefore := enrolledSpoolMCPIncomplete(dir, sid)
+	servers, unreadable, publication := enrolledSpoolMCPRecord(dir, connectorName, sid)
+	if unreadable != nil {
+		return servers, unreadable, false
+	}
+	if generationErr != nil || incompleteBefore || enrolledSpoolMCPIncomplete(dir, sid) {
+		return servers, nil, false
+	}
+	generationAgain, versionedAgain, err := enrolledSpoolMCPGeneration(dir, sid)
+	if versioned || versionedAgain || err != nil {
+		return servers, nil, err == nil && versioned && versionedAgain && generationAgain == generation
+	}
+	_, again, publicationAgain := enrolledSpoolMCPRecord(dir, connectorName, sid)
+	return servers, nil, again == nil && publication.Same(publicationAgain)
+}
+
+// enrolledSpoolMCPGeneration is the generation of sid's record in dir; ok is
+// false for a record an older enumerator wrote without one.
+func enrolledSpoolMCPGeneration(dir, sid string) (generation uint64, ok bool, err error) {
+	return enterprisehooks.ReadMCPSpoolGeneration(dir, sid, validateManagedGuardianAuthorization)
+}
+
+// enrolledSpoolMCPIncomplete reports whether the enumerator published only
+// part of sid's servers in dir (a Codex plugin it could not read). The
+// servers it did publish stay admitted; inventory keeps the rows of the
+// rest. A note that cannot be read or trusted counts as incomplete. Tests
+// replace it.
+var enrolledSpoolMCPIncomplete = func(dir, sid string) bool {
+	note, err := enterprisehooks.ReadMCPSpoolIncomplete(dir, sid, validateManagedGuardianAuthorization)
+	return err != nil || note != nil
 }
 
 // EnrolledWatchRoot is a skill or plugin folder a managed Windows gateway

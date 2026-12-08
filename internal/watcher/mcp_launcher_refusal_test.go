@@ -185,6 +185,59 @@ func TestChangedMCPServerScanFailureRetriesWithBackoff(t *testing.T) {
 	}
 }
 
+// A server whose scan failed, then disabled, drops out of the watched list
+// (config.WatcherAdmitsMCPServer) and its issue is forgotten; enabled again
+// unchanged, its failed baseline still matches, and the retry that waited on
+// the forgotten issue never came, so it stayed blocked until the hourly
+// rescan. It is scanned again at the next poll, and a failure there brings
+// the backoff back.
+func TestFailedMCPServerReEnabledUnchangedIsScannedAgain(t *testing.T) {
+	h, scan := newScriptedMCPHarness(t)
+	h.w.cfg.Scanners.MCPScanner.UnverifiedServer = "block"
+	h.w.SetMCPServerSource(func() ([]config.MCPServerEntry, error) {
+		var out []config.MCPServerEntry
+		for _, server := range h.servers {
+			if config.WatcherAdmitsMCPServer(server) {
+				out = append(out, server)
+			}
+		}
+		return out, nil
+	})
+	server := &h.servers[0]
+	scan.fail = errors.New("scanner: mcp-scanner exited 1: TimeoutError: the server did not answer initialize")
+	server.Args = []string{"-y", ".", "--quiet"}
+	if got := h.poll(); len(got) != 1 || got[0].Verdict != VerdictBlocked {
+		t.Fatalf("admission of the changed definition %+v, want a fail-closed block", got)
+	}
+	server.Disabled = true
+	if got := h.poll(); len(got) != 0 {
+		t.Fatalf("the disabled server was admitted: %+v", got)
+	}
+	h.w.state.mu.Lock()
+	_, kept := h.w.state.issues[MCPEventPath(*server)]
+	h.w.state.mu.Unlock()
+	if kept {
+		t.Fatal("the disabled server's issue was kept")
+	}
+	scans := scan.count()
+	server.Disabled = false
+	if got := h.poll(); len(got) != 1 || got[0].Verdict != VerdictBlocked || scan.count() != scans+1 {
+		t.Fatalf("re-enabled unchanged server: admissions %+v, %d scans, want it scanned again", got, scan.count()-scans)
+	}
+	if again := h.poll(); len(again) != 0 {
+		t.Fatalf("the failed retry was retried again at once: %+v", again)
+	}
+	scan.fail = nil
+	h.w.state.mu.Lock()
+	retry := h.w.state.retry[MCPEventPath(*server)]
+	retry.due = time.Now().Add(-time.Second)
+	h.w.state.retry[MCPEventPath(*server)] = retry
+	h.w.state.mu.Unlock()
+	if got := h.poll(); len(got) != 1 || got[0].Verdict != VerdictClean {
+		t.Fatalf("retry after the scanner recovered %+v, want clean", got)
+	}
+}
+
 // The final state is only for a launcher refusal; a scanner that could not
 // finish, a refused URL or folder is retried.
 func TestMCPLauncherRefusalBaselineMark(t *testing.T) {

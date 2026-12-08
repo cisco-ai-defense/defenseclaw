@@ -21,7 +21,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 
@@ -45,12 +44,6 @@ import (
 const (
 	windowsImageRenameAttempts = 3000
 	windowsImageRenameDelay    = time.Millisecond
-)
-
-// FILE_RENAME_INFO flags (FileRenameInfoEx).
-const (
-	windowsFileRenameReplaceIfExists = 0x00000001
-	windowsFileRenamePOSIXSemantics  = 0x00000002
 )
 
 // errWindowsImageSwapLinkRefused reports that the volume or a filter driver
@@ -154,17 +147,11 @@ func renameWindowsProgramImage(source, destination string) error {
 	var err error
 	for attempt := 0; attempt < windowsImageRenameAttempts; attempt++ {
 		if !posixRefused {
-			err = renameWindowsFileByHandle(source, destination, windows.FileRenameInfoEx,
-				windowsFileRenameReplaceIfExists|windowsFileRenamePOSIXSemantics)
-			if errors.Is(err, windows.ERROR_INVALID_PARAMETER) ||
-				errors.Is(err, windows.ERROR_NOT_SUPPORTED) ||
-				errors.Is(err, windows.ERROR_INVALID_FUNCTION) {
-				posixRefused = true
-			}
+			err = winpath.RenameReplacePOSIX(source, destination)
+			posixRefused = winpath.POSIXRenameRefused(err)
 		}
 		if posixRefused {
-			// FILE_RENAME_INFO.ReplaceIfExists shares its first byte with Flags.
-			err = renameWindowsFileByHandle(source, destination, windows.FileRenameInfo, 1)
+			err = winpath.RenameReplaceClassic(source, destination)
 		}
 		if err == nil {
 			return nil
@@ -180,41 +167,6 @@ func renameWindowsProgramImage(source, destination string) error {
 		return fmt.Errorf("%w (the volume refuses the POSIX-semantics rename; %s is unchanged)", err, destination)
 	}
 	return err
-}
-
-// windowsFileRenameInformation is FILE_RENAME_INFO without its variable
-// file name.
-type windowsFileRenameInformation struct {
-	Flags          uint32
-	RootDirectory  windows.Handle
-	FileNameLength uint32
-	FileName       [1]uint16
-}
-
-func renameWindowsFileByHandle(source, destination string, class uint32, flags uint32) error {
-	from, err := winpath.UTF16Ptr(source)
-	if err != nil {
-		return err
-	}
-	name, err := windows.UTF16FromString(destination)
-	if err != nil {
-		return err
-	}
-	handle, err := windows.CreateFile(from, windows.DELETE|windows.SYNCHRONIZE,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
-		windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
-	if err != nil {
-		return err
-	}
-	defer windows.CloseHandle(handle)
-	// name ends in its terminating zero; FileNameLength excludes it.
-	size := unsafe.Offsetof(windowsFileRenameInformation{}.FileName) + uintptr(len(name))*2
-	buffer := make([]uint64, (size+7)/8)
-	information := (*windowsFileRenameInformation)(unsafe.Pointer(&buffer[0]))
-	information.Flags = flags
-	information.FileNameLength = uint32((len(name) - 1) * 2)
-	copy(unsafe.Slice(&information.FileName[0], len(name)), name)
-	return windows.SetFileInformationByHandle(handle, class, (*byte)(unsafe.Pointer(information)), uint32(size))
 }
 
 // windowsImageBackupMinAge is how long a backup the guardian's swap made

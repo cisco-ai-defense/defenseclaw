@@ -344,11 +344,30 @@ func (s *MCPScanner) buildArgs(target string) []string {
 		args = append(args, "--scan-instructions")
 	}
 
-	if s.Project != "" && s.Connector != "" {
+	if s.entryOnStdin() {
+		// The watcher sets Connector only for project servers; a user
+		// plugin server's connector is its entry's.
+		connector := s.Connector
+		if connector == "" {
+			connector = s.ServerEntry.Connector
+		}
+		if connector != "" {
+			args = append(args, "--connector", connector)
+		}
+		args = append(args, "--entry-stdin")
+	} else if s.Project != "" && s.Connector != "" {
 		args = append(args, "--connector", s.Connector)
 	}
-	args = append(args, target)
-	return args
+	return append(args, "--", target)
+}
+
+// entryOnStdin reports a local plugin server on the scanner CLI path. The CLI
+// resolves names from connector configs only, which do not list plugin
+// servers, so their definition goes on stdin with “--entry-stdin“.
+func (s *MCPScanner) entryOnStdin() bool {
+	entry := s.ServerEntry
+	return !usesScannerRuntime(s.Config.Binary) && entry != nil &&
+		entry.SourceScope == "plugin" && entry.Command != "" && entry.URL == ""
 }
 
 // runtimeServerEntry contains only the local launch fields understood by the
@@ -426,9 +445,11 @@ func (s *MCPScanner) asUserRelay() ([]string, error) {
 // folder; only the server's process starts here. A folder is used only when
 // it is absolute, inside the project or the user's home, and no folder on the
 // way down from there is a link or reparse point; otherwise the scan keeps
-// the scanner's folder, as before, and says so. A server of an enrolled user
-// starts as that user instead (asUser), in a folder the hook enumerator
-// checks as the user.
+// the scanner's folder, as before, and says so. An entry that names no home
+// (a server the gateway found in its own account, such as a local plugin's)
+// is the gateway user's, so the gateway's home stands in for it. A server of
+// an enrolled user starts as that user instead (asUser), in a folder the hook
+// enumerator checks as the user.
 func (s *MCPScanner) serverWorkDir() string {
 	s.workDirRefused = ""
 	entry := s.ServerEntry
@@ -439,8 +460,12 @@ func (s *MCPScanner) serverWorkDir() string {
 		fmt.Fprintf(os.Stderr, "[scan] MCP server %q: not starting it in %s: %v\n", entry.Name, dir, err)
 		s.workDirRefused = fmt.Sprintf("%s: %v", dir, err)
 	}
+	home := entry.Home
+	if home == "" && entry.RunAsSID == "" {
+		home, _ = mcpGatewayHomeDir()
+	}
 	var roots []string
-	for _, root := range []string{entry.Project, entry.Home} {
+	for _, root := range []string{entry.Project, home} {
 		if root != "" && filepath.IsAbs(root) {
 			roots = append(roots, filepath.Clean(root))
 		}
@@ -461,6 +486,9 @@ func (s *MCPScanner) serverWorkDir() string {
 
 // workDirLstat is a test seam for the gateway's access to a server's folder.
 var workDirLstat = os.Lstat
+
+// mcpGatewayHomeDir is the gateway account's home folder; tests replace it.
+var mcpGatewayHomeDir = os.UserHomeDir
 
 // containedWorkDir checks a folder for serverWorkDir.
 func containedWorkDir(dir string, roots []string) error {
@@ -738,6 +766,12 @@ func (s *MCPScanner) Scan(ctx context.Context, target string) (*ScanResult, erro
 			return nil, err
 		}
 		cmd.Stdin = bytes.NewReader(input)
+	} else if s.entryOnStdin() {
+		entry, err := s.runtimeServerEntry()
+		if err != nil {
+			return nil, fmt.Errorf("scanner: encode MCP server entry: %w", err)
+		}
+		cmd.Stdin = bytes.NewReader(entry)
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

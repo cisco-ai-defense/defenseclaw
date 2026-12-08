@@ -1268,11 +1268,13 @@ def _run_scan(app: AppContext, target: str, analyzers: str,
               pack_cache: RulePackOverlayCache | None = None,
               connect_hint: str = "",
               failures: list[Exception] | None = None,
-              audit_verdict: Callable[[ScanResult], str] | None = None) -> ScanResult | None:
+              audit_verdict: Callable[[ScanResult], str] | None = None,
+              stdio_cwd: str = "") -> ScanResult | None:
     """Run the MCP scanner on *target*.  Returns None on fatal error.
 
     *connect_hint* replaces the default "then scan again" line printed after a
     connection error (``mcp set`` says what to run instead, GAP-2398).
+    *stdio_cwd*, when set, is the folder a local stdio server starts in.
     *failures*, when given, receives the exception of a failed scan.
     *audit_verdict*, when given, names the admission verdict (clean, warn or
     block) the scan's audit row records, so the row reads what the command
@@ -1305,6 +1307,7 @@ def _run_scan(app: AppContext, target: str, analyzers: str,
         llm=resolved_llm,
         secure_client=asset_lists.is_secure_client(app.cfg),
     )
+    scanner.stdio_cwd = stdio_cwd
     # R4: overlay the configured guardrail rule pack onto the server definition
     # (command/args/env/url). No-op when no rule pack or guardrail.rules is set.
     from defenseclaw.scanner.rulepack import maybe_wrap
@@ -1944,6 +1947,46 @@ def _scan_name_not_found_msg(
     )
 
 
+_ENTRY_STDIN_MAX_BYTES = 256 << 10
+_ENTRY_STDIN_KEYS = frozenset({"name", "command", "args", "env", "cwd"})
+
+
+def _read_entry_stdin(target: str) -> MCPServerEntry:
+    """Read the stdio server definition the gateway sends with ``--entry-stdin``.
+
+    Error messages never echo the payload: ``env`` may carry secrets.
+    """
+    raw = click.get_binary_stream("stdin").read(_ENTRY_STDIN_MAX_BYTES + 1)
+    if len(raw) > _ENTRY_STDIN_MAX_BYTES:
+        raise click.ClickException("--entry-stdin: server entry is too large")
+    try:
+        data = json.loads(raw)
+    except (UnicodeDecodeError, ValueError):
+        raise click.ClickException("--entry-stdin: server entry is not valid JSON") from None
+    if not isinstance(data, dict) or not set(data) <= _ENTRY_STDIN_KEYS:
+        raise click.ClickException("--entry-stdin: server entry has an unexpected shape")
+    name = data.get("name")
+    command = data.get("command")
+    args = data.get("args") or []
+    env = data.get("env") or {}
+    cwd = data.get("cwd") or ""
+    if (
+        not isinstance(command, str)
+        or not command
+        or not isinstance(args, list)
+        or not all(isinstance(a, str) for a in args)
+        or not isinstance(env, dict)
+        or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items())
+        or not isinstance(cwd, str)
+    ):
+        raise click.ClickException("--entry-stdin: server entry has an unexpected shape")
+    if name != target:
+        raise click.ClickException("--entry-stdin: server entry name does not match TARGET")
+    if cwd and not (os.path.isabs(cwd) and os.path.isdir(cwd)):
+        raise click.ClickException("--entry-stdin: server entry cwd is not an absolute path to an existing folder")
+    return MCPServerEntry(name=name, command=command, args=args, env=env, cwd=cwd)
+
+
 def _scan_one_resolved(
     app: AppContext,
     connector: str,
@@ -1959,11 +2002,14 @@ def _scan_one_resolved(
     emit_hints: bool,
     pack_cache: RulePackOverlayCache | None = None,
     adhoc_url: bool = False,
+    entry: MCPServerEntry | None = None,
 ) -> str:
     """Resolve, block-check, and scan a single name/URL within one connector.
 
     ``adhoc_url`` marks a direct URL given without ``--connector``: it is not
     read from any connector's config, so the preamble must not name one.
+    ``entry`` is a caller-supplied stdio definition (``--entry-stdin``) that
+    replaces the connector lookup.
 
     Renders the shared scan UX (preamble + per-target glyph + summary) and
     returns one of ``"clean"`` / ``"findings"`` / ``"policy-blocked"`` /
@@ -1976,7 +2022,12 @@ def _scan_one_resolved(
 
     from defenseclaw.commands import _scan_ui, hint
 
-    resolved, entry = _resolve_scan_target(app, target, connector)
+    stdio_cwd = ""
+    if entry is None:
+        resolved, entry = _resolve_scan_target(app, target, connector)
+    else:
+        resolved = target
+        stdio_cwd = entry.cwd
     if entry is not None and (
         entry.bundled
         or connector_paths.is_bundled_mcp_server(entry, connector=connector)
@@ -2030,6 +2081,7 @@ def _scan_one_resolved(
         audit_verdict=lambda r: _mcp_scan_audit_verdict(
             app, pe, r, name=entry.name if entry else target, connector=connector,
         ),
+        stdio_cwd=stdio_cwd,
     )
     if result is None:
         return "error"
@@ -2106,6 +2158,7 @@ def _scan_one_resolved(
         "prevent SSRF)."
     ),
 )
+@click.option("--entry-stdin", "entry_stdin", is_flag=True, hidden=True)
 @pass_ctx
 def scan(
     app: AppContext,
@@ -2118,6 +2171,7 @@ def scan(
     scan_all: bool,
     connector_flag: str,
     allow_private: bool,
+    entry_stdin: bool,
 ) -> None:
     """Scan an MCP server by name or URL.
 
@@ -2141,6 +2195,12 @@ def scan(
     from defenseclaw.enforce import PolicyEngine
 
     pack_cache: RulePackOverlayCache = {}
+
+    stdin_entry = None
+    if entry_stdin:
+        if scan_all or not target or "://" in target:
+            raise click.UsageError("--entry-stdin scans exactly one server name")
+        stdin_entry = _read_entry_stdin(target)
 
     if scan_all:
         # An explicit --connector targets exactly one connector; otherwise a
@@ -2217,10 +2277,11 @@ def scan(
     # An explicit --connector or a direct URL keeps the single-resolution
     # contract: resolve against the chosen connector (the active one when no
     # flag was passed) and scan exactly that target.
-    if connector_flag or "://" in target:
+    if stdin_entry is not None or connector_flag or "://" in target:
         status = _scan_one_resolved(
             app, connector, target, emit_hints=True,
-            adhoc_url=not connector_flag and "://" in target, **common,
+            adhoc_url=not connector_flag and "://" in target,
+            entry=stdin_entry, **common,
         )
         if status == "policy-blocked":
             raise SystemExit(2)

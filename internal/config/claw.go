@@ -331,6 +331,32 @@ func (c *Config) ReadMCPServersForConnector(connector string) ([]MCPServerEntry,
 	return c.readMCPServersForConnectorIn(connector, workspaceDir)
 }
 
+// ReadMCPServersForSnapshot is ReadMCPServersForConnector for an inventory
+// snapshot, whose completeness its errors decide. err is the reader error
+// of ReadMCPServersForConnector. pluginErr, for Cursor, Codex and Claude
+// Code, names a plugin source that could not be read, which
+// ReadMCPServersForConnector leaves out silently; any pluginErr makes the
+// snapshot incomplete, even one that wraps fs.ErrNotExist (a plugin file
+// removed while it was read).
+func (c *Config) ReadMCPServersForSnapshot(connector string) (entries []MCPServerEntry, err, pluginErr error) {
+	workspaceDir := ""
+	if c != nil {
+		workspaceDir = c.ConnectorWorkspaceDir()
+	}
+	switch normalizeConnectorKey(connector) {
+	case "cursor":
+		entries, pluginErr = readMCPServersCursorWithStatus(workspaceDir)
+		return entries, nil, pluginErr
+	case "codex":
+		return readMCPServersCodexLayersWithPlugins(codexUserConfigPath(), workspaceDir, false)
+	case "claudecode":
+		entries, pluginErr = readMCPServersClaudeCodeWithStatus(workspaceDir)
+		return entries, nil, pluginErr
+	}
+	entries, err = c.ReadMCPServersForConnector(connector)
+	return entries, err, nil
+}
+
 // LookupMCPServerForConnector returns the connector's configured MCP server
 // called name, read from the agent's working directory (when given) or the
 // configured workspace. Runtime hooks carry only the server name; this gives
@@ -578,16 +604,34 @@ func (c *Config) ReadWatchedMCPServers(connectors []string) ([]MCPServerEntry, e
 		}
 		for _, entry := range entries {
 			entry.Connector = normalizeConnectorKey(name)
-			out = append(out, entry)
+			if WatcherAdmitsMCPServer(entry) {
+				out = append(out, entry)
+			}
 		}
 		if normalizeConnectorKey(name) == "claudecode" {
-			out = append(out, claudeCodeProjectMCPServers()...)
+			for _, entry := range claudeCodeProjectMCPServers() {
+				if WatcherAdmitsMCPServer(entry) {
+					out = append(out, entry)
+				}
+			}
 		}
 	}
 	if len(out) == 0 && firstErr != nil {
 		return nil, firstErr
 	}
 	return out, nil
+}
+
+// WatcherAdmitsMCPServer reports whether the install watcher scans entry
+// before its tool calls run. A server its agent does not start (Disabled)
+// is admitted once it is turned on, as a new one. A Claude Code plugin
+// server is inventory only: it is listed and its tool calls are decided by
+// asset policy, but no admission waits on its scan.
+func WatcherAdmitsMCPServer(entry MCPServerEntry) bool {
+	if entry.Disabled {
+		return false
+	}
+	return normalizeConnectorKey(entry.Connector) != "claudecode" || entry.SourceScope != "plugin"
 }
 
 // claudeCodeProjectMCPServers lists, for each project in the Claude Code
@@ -1506,9 +1550,22 @@ func (c *Config) agentPathDynamic(key, home, cwd string) []string {
 
 // --- Connector-specific MCP readers ---
 
+// readMCPServersClaudeCode is the Claude Code server list admission,
+// enforcement and the lookups read. A plugin source that cannot be read is
+// left out without an error, as an unreadable settings file is.
 func readMCPServersClaudeCode(workspaceDir string) ([]MCPServerEntry, error) {
-	return readMCPServersClaudeCodeAt(claudeCodeMCPStatePath(),
-		filepath.Join(connectorEnvHome("CLAUDE_CONFIG_DIR", ".claude"), "settings.json"), workspaceDir), nil
+	entries, _ := readMCPServersClaudeCodeWithStatus(workspaceDir)
+	return entries, nil
+}
+
+// readMCPServersClaudeCodeWithStatus reads Claude Code's configured servers,
+// then those of its installed plugins (named plugin:<plugin>:<server>). The
+// error names a plugin source that could not be read.
+func readMCPServersClaudeCodeWithStatus(workspaceDir string) ([]MCPServerEntry, error) {
+	claudeDir := connectorEnvHome("CLAUDE_CONFIG_DIR", ".claude")
+	entries := readMCPServersClaudeCodeAt(claudeCodeMCPStatePath(), filepath.Join(claudeDir, "settings.json"), workspaceDir)
+	plugins, err := ReadClaudePluginMCPServersUnder(claudeDir)
+	return dedupMCPEntries(append(entries, plugins...)), err
 }
 
 // readMCPServersClaudeCodeAt reads Claude Code's servers from its state
@@ -1702,6 +1759,17 @@ func readMCPServersCodexAt(userPath, workspaceDir string) ([]MCPServerEntry, err
 // included (rel-1-0-10:GAP-1693). The user config is read once, for its
 // servers and the trust of the projects.
 func readMCPServersCodexLayers(userPath, workspaceDir string, effectiveOnly bool) ([]MCPServerEntry, error) {
+	entries, err, _ := readMCPServersCodexLayersWithPlugins(userPath, workspaceDir, effectiveOnly)
+	return entries, err
+}
+
+// readMCPServersCodexLayersWithPlugins is readMCPServersCodexLayers that
+// also reports a plugin source that could not be read. The servers of the
+// plugins the user config enables come last, so a config.toml server keeps a
+// name a plugin also uses. Only an inventory snapshot treats the plugin
+// error as incomplete: like an unreadable project layer for the lookups, it
+// must not empty the server list admission and enforcement read.
+func readMCPServersCodexLayersWithPlugins(userPath, workspaceDir string, effectiveOnly bool) ([]MCPServerEntry, error, error) { //nolint:revive,staticcheck // The plugin error is reported apart from the config error.
 	// Codex stores user and project MCP registries in config.toml
 	// [mcp_servers] tables. Candidate project layers are read closest-first so
 	// their entries take precedence, then the user layer fills remaining names.
@@ -1733,6 +1801,7 @@ func readMCPServersCodexLayers(userPath, workspaceDir string, effectiveOnly bool
 		return true, true
 	}
 	var userEntries []MCPServerEntry
+	var userData []byte
 	var trusted codexProjectTrust
 	if present, readable := exists(userPath); readable {
 		data, ok := gatewayconnector.ReadStableInventoryFile(userPath, maxCodexInventoryConfigBytes)
@@ -1743,6 +1812,8 @@ func readMCPServersCodexLayers(userPath, workspaceDir string, effectiveOnly bool
 			found, err := ParseCodexUserMCPServers(data, userPath)
 			if err != nil {
 				fail(err)
+			} else {
+				userData = data
 			}
 			userEntries = found
 			trusted = parseCodexProjectTrust(data)
@@ -1769,11 +1840,17 @@ func readMCPServersCodexLayers(userPath, workspaceDir string, effectiveOnly bool
 			entries = append(entries, annotateCodexMCPEntries(found, projectPath, "project", true)...)
 		}
 		if effectiveOnly && failed {
-			return dedupMCPEntries(entries), firstErr
+			return dedupMCPEntries(entries), firstErr, nil
 		}
 	}
 	entries = append(entries, userEntries...)
-	return dedupMCPEntries(entries), firstErr
+	var pluginErr error
+	if userData != nil {
+		plugins, err := readCodexPluginMCPServers(filepath.Dir(userPath), userData, PluginFileAccess{})
+		entries = append(entries, plugins...)
+		pluginErr = err
+	}
+	return dedupMCPEntries(entries), firstErr, pluginErr
 }
 
 // LookupEffectiveCodexMCPToolServer finds the Codex MCP server a tool call
@@ -1805,18 +1882,23 @@ func annotateCodexMCPEntries(entries []MCPServerEntry, source, scope string, tru
 // settings.json, Devin's mcp_config.json in that user's roaming AppData
 // (GAP-1237) and Kiro's ~/.kiro/settings/mcp.json (GAP-1233). Unreadable
 // files are skipped; each entry carries the connector. Other connectors list
-// none.
-func ReadUserMCPServersForHome(connectorName, home string) []MCPServerEntry {
+// none. The error is a Codex plugin that could not be read: the entries are
+// then only part of the user's servers.
+func ReadUserMCPServersForHome(connectorName, home string) ([]MCPServerEntry, error) {
 	home = strings.TrimSpace(home)
 	if home == "" {
-		return nil
+		return nil, nil
 	}
 	var entries []MCPServerEntry
+	var partial error
 	switch normalizeConnectorKey(connectorName) {
 	case "codex":
 		if e, err := ReadMCPFromCodexUserConfigTOML(filepath.Join(home, ".codex", "config.toml")); err == nil {
 			entries = append(entries, e...)
 		}
+		plugins, err := ReadCodexPluginMCPServersUnderHome(home)
+		entries = append(entries, plugins...)
+		partial = err
 	case "claudecode":
 		if _, user, err := readMCPFromClaudeState(filepath.Join(home, ".claude.json"), ""); err == nil {
 			entries = append(entries, user...)
@@ -1833,13 +1915,13 @@ func ReadUserMCPServersForHome(connectorName, home string) []MCPServerEntry {
 	case "kiro":
 		entries = readMCPServersKiroAt(home, "")
 	default:
-		return nil
+		return nil, nil
 	}
 	entries = dedupMCPEntries(entries)
 	for index := range entries {
 		entries[index].Connector = normalizeConnectorKey(connectorName)
 	}
-	return entries
+	return entries, partial
 }
 
 // ReadMCPFromCodexUserConfigTOML reads a path that the caller has already
@@ -1897,6 +1979,12 @@ func readMCPConfigFile(path string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return readMCPConfigHandle(f, path, limit)
+}
+
+// readMCPConfigHandle reads the MCP config file open as f, named path in its
+// errors: a regular file of at most limit bytes.
+func readMCPConfigHandle(f *os.File, path string, limit int64) ([]byte, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return nil, err
@@ -1974,7 +2062,20 @@ func readMCPServersHermes() ([]MCPServerEntry, error) {
 	return readMCPFromYAMLPath(hermespath.ConfigPath(), []string{"mcp_servers"}, []string{"mcp", "servers"}, []string{"mcpServers"})
 }
 
+// readMCPServersCursor is the Cursor server list admission, enforcement and
+// the lookups read. A plugin source that cannot be read is left out without
+// an error, as an unreadable mcp.json is: a reader error empties the
+// gateway's server list and stops watcher admission for every server.
 func readMCPServersCursor(workspaceDir string) ([]MCPServerEntry, error) {
+	entries, _ := readMCPServersCursorWithStatus(workspaceDir)
+	return entries, nil
+}
+
+// readMCPServersCursorWithStatus reads the user and project mcp.json, then
+// the installed plugins, so an mcp.json server keeps a name a plugin also
+// uses: Cursor's hooks report both by that bare name. The error names a
+// plugin source that could not be read.
+func readMCPServersCursorWithStatus(workspaceDir string) ([]MCPServerEntry, error) {
 	home, _ := os.UserHomeDir()
 	cwd := strings.TrimSpace(workspaceDir)
 	var entries []MCPServerEntry
@@ -1986,7 +2087,9 @@ func readMCPServersCursor(workspaceDir string) ([]MCPServerEntry, error) {
 			entries = append(entries, e...)
 		}
 	}
-	return dedupMCPEntries(entries), nil
+	plugins, err := ReadCursorPluginMCPServersUnderHome(home)
+	entries = append(entries, plugins...)
+	return dedupMCPEntries(entries), err
 }
 
 // Kiro keeps global and workspace MCP registrations in separate mcp.json
@@ -2037,6 +2140,17 @@ func readMCPServersKiroAt(home, workspaceDir string) []MCPServerEntry {
 // caller read: the managed Windows enumerator reads it as LocalSystem, since
 // the gateway service cannot read a protected .kiro (GAP-1468).
 func ParseKiroUserMCPServers(data []byte, path string) ([]MCPServerEntry, error) {
+	return parseUserDotMCPJSON(data, path)
+}
+
+// ParseCursorUserMCPServers parses the Cursor user MCP file
+// (~/.cursor/mcp.json) at path, which the managed Windows enumerator read as
+// LocalSystem for a gateway service that cannot read the profile.
+func ParseCursorUserMCPServers(data []byte, path string) ([]MCPServerEntry, error) {
+	return parseUserDotMCPJSON(data, path)
+}
+
+func parseUserDotMCPJSON(data []byte, path string) ([]MCPServerEntry, error) {
 	found, err := parseDotMCPJSON(data)
 	if err != nil {
 		return nil, err

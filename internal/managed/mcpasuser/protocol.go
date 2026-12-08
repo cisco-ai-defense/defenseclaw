@@ -84,15 +84,21 @@ type Published struct {
 	// Unreadable is the status warning code (and, with hyphens, the hook
 	// refusal source) for a user whose file the enumerator could not read.
 	Unreadable string
+	// InventoryOnly publishes the servers for inventory and status only:
+	// the gateway does not admit them, start them as their user or refuse
+	// a tool call over them, and an unreadable file is a status warning.
+	InventoryOnly bool
 }
 
 // publishedConnectors: Claude Code ~/.claude.json (GAP-0424), Kiro
 // ~/.kiro/settings/mcp.json (GAP-1468) and Codex config.toml under ~/.codex
-// and the account CODEX_HOME (GAP-0686).
+// and the account CODEX_HOME (GAP-0686), and, for inventory only, Cursor
+// ~/.cursor/mcp.json with its plugin servers.
 var publishedConnectors = []Published{
 	{Connector: "claudecode", Label: "Claude Code", SpoolDir: "claude-mcp", Unreadable: "claude_state_unreadable"},
 	{Connector: "kiro", Label: "Kiro", SpoolDir: "kiro-mcp", Unreadable: "kiro_mcp_unreadable"},
 	{Connector: "codex", Label: "Codex", SpoolDir: "codex-mcp", Unreadable: "codex_mcp_unreadable"},
+	{Connector: "cursor", Label: "Cursor", SpoolDir: "cursor-mcp", Unreadable: "cursor_mcp_unreadable", InventoryOnly: true},
 }
 
 // PublishedConnectors lists every connector the enumerator publishes.
@@ -111,10 +117,11 @@ func LookupPublished(connector string) (Published, bool) {
 }
 
 // PublishedConnector reports whether the enumerator publishes the MCP
-// servers of connector, so a scan can start them as their user.
+// servers of connector for admission, so a scan can start them as their
+// user. An InventoryOnly connector is not.
 func PublishedConnector(connector string) bool {
-	_, ok := LookupPublished(connector)
-	return ok
+	published, ok := LookupPublished(connector)
+	return ok && !published.InventoryOnly
 }
 
 var (
