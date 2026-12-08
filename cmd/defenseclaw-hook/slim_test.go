@@ -177,15 +177,17 @@ func TestSlimHookLinksNoGatewayPackages(t *testing.T) {
 // Setup (one that calls a connector's Setup, found in the source) links
 // the package that registers the OpenClaw plugin config check
 // (internal/gateway/openclaw_schema_link.go). Without it, Setup refuses an
-// openclaw.json that carries a plugin config. The hook links
-// internal/enterprisehooks but never runs Setup (enterprisehooks.Install is
-// not in the hook binary). The callers and the programs, tagged mains among
-// them, are discovered (GAP-1862: a fixed list of three packages before).
+// openclaw.json that carries a plugin config. The hook and sensor-helper link
+// internal/enterprisehooks (for manifest/eligible-account types) but never run
+// Setup (enterprisehooks.Install is not in either binary). The callers and the
+// programs, tagged mains among them, are discovered (GAP-1862: a fixed list of
+// three packages before).
 func TestOpenClawPluginConfigCheckLinkedWhereSetupRuns(t *testing.T) {
 	gotool := goToolOrSkip(t)
 	const (
-		check = linkTestModule + "/internal/gateway/connector/openclawschema"
-		hook  = linkTestModule + "/cmd/defenseclaw-hook"
+		check        = linkTestModule + "/internal/gateway/connector/openclawschema"
+		hook         = linkTestModule + "/cmd/defenseclaw-hook"
+		sensorHelper = linkTestModule + "/cmd/defenseclaw-sensor-helper"
 	)
 	files := moduleGoFiles(t)
 	callers := connectorSetupCallers(t, files)
@@ -199,7 +201,7 @@ func TestOpenClawPluginConfigCheckLinkedWhereSetupRuns(t *testing.T) {
 	for _, goos := range []string{"linux", "darwin", "windows"} {
 		programs := 0
 		for _, main := range mainPackages(t, gotool, goos, files) {
-			if main.importPath == hook {
+			if main.importPath == hook || main.importPath == sensorHelper {
 				continue
 			}
 			var runs []string
@@ -238,7 +240,8 @@ func TestEveryConfigProgramLinksTheFullConfig(t *testing.T) {
 		cfg        = module + "/internal/config"
 		check      = module + "/internal/config/fullconfig"
 		registries = module + "/internal/observability"
-		hook       = module + "/cmd/defenseclaw-hook"
+		hook         = module + "/cmd/defenseclaw-hook"
+		sensorHelper = module + "/cmd/defenseclaw-sensor-helper"
 	)
 	files := moduleGoFiles(t)
 	for _, goos := range []string{"linux", "darwin", "windows"} {
@@ -251,7 +254,7 @@ func TestEveryConfigProgramLinksTheFullConfig(t *testing.T) {
 				continue
 			}
 			programs++
-			if main.importPath == hook {
+			if main.importPath == hook || main.importPath == sensorHelper {
 				if deps[check] {
 					t.Errorf("%s: %s links %s", goos, hook, check)
 				}
