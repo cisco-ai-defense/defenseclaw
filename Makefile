@@ -900,13 +900,13 @@ plugin-install: _source-install-preflight gateway-install
 test: cli-test gateway-test
 
 cli-test: pycli
-	$(VENV_BIN)/python$(EXE) -m pytest cli/tests -q
+	$(VENV_BIN)/python$(EXE) -m pytest -n auto --dist=worksteal cli/tests -q
 
 cli-test-cov: pycli
-	$(VENV_BIN)/python$(EXE) -m pytest cli/tests/ -v --tb=short --cov=defenseclaw --cov-report=xml:coverage-py.xml
+	$(VENV_BIN)/python$(EXE) -m pytest -n auto --dist=worksteal cli/tests/ -v --tb=short --cov=defenseclaw --cov-report=xml:coverage-py.xml
 
 tui-test: pycli
-	$(VENV_BIN)/python$(EXE) -m pytest cli/tests/tui -q
+	$(VENV_BIN)/python$(EXE) -m pytest -n auto --dist=worksteal cli/tests/tui -q
 
 gateway-test: sync-openclaw-extension
 	$(GO_SHARD_RUN) --package-dir internal/gateway -- \

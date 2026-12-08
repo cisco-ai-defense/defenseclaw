@@ -970,9 +970,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Balanced on recorded module times (scripts/test-timings/python-linux.json):
-        # about 8 minutes each.
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        # Balanced on recorded module times (scripts/test-timings/python-linux.json)
+        # with pytest-xdist (-n auto --dist=worksteal across the runner cores).
+        shard: [0, 1]
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -991,7 +991,7 @@ jobs:
       - name: Run Python coverage shard
         env:
           PYTHON_TEST_SHARD: ${{ matrix.shard }}
-          PYTHON_TEST_SHARDS: 8
+          PYTHON_TEST_SHARDS: 2
           # Empty for the full suite. Otherwise the only modules to run: the
           # TUI tests and the tests that name a changed file.
           PY_SELECT: ${{ needs.changes.outputs.py_select }}
@@ -1015,6 +1015,7 @@ jobs:
           fi
           COVERAGE_FILE="coverage-py-shard-$PYTHON_TEST_SHARD" \
             .venv/bin/python -m pytest "${test_files[@]}" \
+              -n auto --dist=worksteal \
               -q --tb=short \
               --durations=25 \
               --junitxml="junit-py-shard-$PYTHON_TEST_SHARD.xml" \
@@ -1107,7 +1108,7 @@ jobs:
           mapfile -t coverage_parts < <(
             find coverage-parts -type f -name 'coverage-py-*' -print | sort
           )
-          test "${#coverage_parts[@]}" -eq 8
+          test "${#coverage_parts[@]}" -eq 2
           .venv/bin/coverage combine "${coverage_parts[@]}"
           .venv/bin/coverage xml -o coverage-py.xml
       - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3

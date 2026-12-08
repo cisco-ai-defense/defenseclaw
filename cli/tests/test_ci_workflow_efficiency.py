@@ -33,8 +33,9 @@ def test_ci_shards_python_once_and_does_not_repeat_unified_corpus() -> None:
     exhaustive = (ROOT / ".github/workflows/telemetry-registry.yml").read_text(encoding="utf-8")
 
     assert "name: Python Test (shard ${{ matrix.shard }})" in workflow
-    assert "shard: [0, 1, 2, 3, 4, 5, 6, 7]" in workflow
-    assert "PYTHON_TEST_SHARDS: 8" in workflow
+    assert "shard: [0, 1]" in workflow
+    assert "PYTHON_TEST_SHARDS: 2" in workflow
+    assert "-n auto --dist=worksteal" in workflow
     assert "python3 scripts/python_test_shards.py" in workflow
     assert "--timings scripts/test-timings/python-linux.json" in workflow
     assert (ROOT / "scripts/test-timings/python-linux.json").is_file()
@@ -52,7 +53,7 @@ def test_ci_shards_python_once_and_does_not_repeat_unified_corpus() -> None:
     assert "needs: [changes, python-test, python-lint]" in workflow
     assert workflow.count("run: make py-lint") == 1
     assert "pattern: python-coverage-part-*" in workflow
-    assert 'test "${#coverage_parts[@]}" -eq 8' in workflow
+    assert 'test "${#coverage_parts[@]}" -eq 2' in workflow
     assert ".venv/bin/coverage combine" in workflow
     assert "run: make test" not in workflow
 
@@ -80,7 +81,8 @@ def test_windows_shards_never_carry_the_exhaustive_telemetry_suites() -> None:
     assert "env" not in shard_job or "WINDOWS_TELEMETRY_REGISTRY_MODE" not in shard_job["env"]
     shard_step = next(step for step in shard_job["steps"] if "python_test_shards.py" in step.get("run", ""))
     shard_run = shard_step["run"]
-    assert "'scripts/python_test_shards.py', '--shard-count', '18'" in shard_run
+    assert "'scripts/python_test_shards.py', '--shard-count', '6'" in shard_run
+    assert "'-n', 'auto', '--dist=worksteal'" in shard_run
     for test_file in exhaustive_files:
         assert f"'{test_file}'" in shard_run
     # Every run excludes both modules; no event re-admits them.
