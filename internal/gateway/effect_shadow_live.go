@@ -6,7 +6,6 @@ package gateway
 
 import (
 	"context"
-	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -17,9 +16,9 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/effectrules"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
-	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 )
 
@@ -155,23 +154,27 @@ func effectShadowRun(request trustedActionRequest, mode effectRulesMode, tiers .
 		return finish(reason, 0)
 	}
 	opts = effectAccountOptions(call, opts, request.effectLogin)
-	if !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution &&
-		(opts.Flavor == effects.FlavorWindows) == (runtime.GOOS == "windows") {
+	res := effectCallResolver(request, opts.Flavor)
+	if res != nil {
 		opts.LinkNameExists = func(name string) bool {
-			_, err := hookpaths.Lstat(name)
-			return err == nil
+			got := res.Resolve(name, opts.Flavor)
+			return got.Exists == fsres.Yes || got.IsSymlink == fsres.Yes
 		}
 		opts.LinkNameIsDir = func(name string) bool {
-			info, err := hookpaths.Stat(name)
-			return err == nil && info.IsDir()
+			return res.Resolve(name, opts.Flavor).IsDir == fsres.Yes
 		}
 		opts.LinkNameIsSymlink = func(name string) bool {
-			info, err := hookpaths.Lstat(name)
-			return err == nil && info.Mode()&os.ModeSymlink != 0
+			return res.Resolve(name, opts.Flavor).IsSymlink == fsres.Yes
 		}
 		opts.LinkNameResolved = func(name string) (string, bool) {
-			resolved, err := hookpaths.EvalSymlinks(name)
-			return resolved, err == nil
+			got := res.Resolve(name, opts.Flavor)
+			if got.Unanswered || got.Link == effects.LinkUnresolved || got.Exists != fsres.Yes {
+				return "", false
+			}
+			if got.Physical != "" {
+				return got.Physical, true
+			}
+			return name, true
 		}
 	}
 	if effectShadowFaultHook != nil {
@@ -179,22 +182,26 @@ func effectShadowRun(request trustedActionRequest, mode effectRulesMode, tiers .
 	}
 	result := effects.Extract(call, opts)
 	result = withAwkInetRecordEffects(request, result, opts)
-	facts := effectShadowFacts(request, result, opts)
+	facts := effectShadowFacts(request, result, opts, res)
 	// A PowerShell call on a POSIX host is also read with the host's paths
 	// (DET111 ruling R1): each tier keeps the stronger cell of the two
 	// readings, so the host reading only raises.
 	altOpts, hasAlt := effectPowerShellHostConflict(request, opts)
-	if hasAlt && altOpts.Flavor != opts.Flavor {
-		altOpts.LinkNameExists = nil
-		altOpts.LinkNameIsDir = nil
-		altOpts.LinkNameIsSymlink = nil
-		altOpts.LinkNameResolved = nil
+	var altRes fsres.Resolver
+	if hasAlt {
+		altRes = effectCallResolver(request, altOpts.Flavor)
+		if altOpts.Flavor != opts.Flavor {
+			altOpts.LinkNameExists = nil
+			altOpts.LinkNameIsDir = nil
+			altOpts.LinkNameIsSymlink = nil
+			altOpts.LinkNameResolved = nil
+		}
 	}
 	var altResult effects.Result
 	var altFacts []*semanticpb.EffectFact
 	if hasAlt {
 		altResult = effects.Extract(call, altOpts)
-		altFacts = effectShadowFacts(request, altResult, altOpts)
+		altFacts = effectShadowFacts(request, altResult, altOpts, altRes)
 	}
 	var aliasUses []effectAliasUse
 	if len(result.Unknowns) == 0 {
@@ -310,9 +317,25 @@ func addEffectAliasUse(c *effectClass, result effects.Result, use effectAliasUse
 	c.credentialAppend = c.credentialAppend || proof.Kind == decide.KindAppend
 }
 
+// effectCallResolver returns the per-call memoized fsres.Resolver for the
+// host's own path flavor: hook-client evidence under ProtectedHomeHook, else
+// the share-bounded OS resolver when local filesystem resolution is enabled.
+func effectCallResolver(request trustedActionRequest, flavor effects.Flavor) fsres.Resolver {
+	if (flavor == effects.FlavorWindows) != (runtime.GOOS == "windows") {
+		return nil
+	}
+	if request.ProtectedHomeHook {
+		return fsres.NewMemo(fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD))
+	}
+	if request.SkipLocalFilesystemResolution {
+		return nil
+	}
+	return fsres.NewMemo(fsres.NewOS(request.Input.CWD))
+}
+
 // effectShadowFacts projects one reading of the call onto the protected
 // sets of the active home and the account homes the call names.
-func effectShadowFacts(request trustedActionRequest, result effects.Result, opts effects.Options) []*semanticpb.EffectFact {
+func effectShadowFacts(request trustedActionRequest, result effects.Result, opts effects.Options, res fsres.Resolver) []*semanticpb.EffectFact {
 	accountHomes := make([]string, 0, len(opts.Accounts))
 	for _, home := range opts.Accounts {
 		if home != "" {
@@ -326,16 +349,15 @@ func effectShadowFacts(request trustedActionRequest, result effects.Result, opts
 		Home:         request.Input.ActiveHome,
 		Flavor:       opts.Flavor,
 		AccountHomes: accountHomes,
+		Resolver:     res,
 		Resolve:      effectResolverOverride,
 		Lstat:        effectLstatOverride,
 	}
-	// The ON lane runs on the hook's path: its link walks go through the
-	// call's target memo, as the readers' do. On a POSIX host the package
-	// resolver keeps no memory (hookpaths.memoReads), so each target was
-	// walked on disk once per protected set and again for its hard link
-	// identity: L1 t-long, 60 statements on a linked home, 1.17x the 1.0.10
-	// hook p99 (rel-1-0-10:GAP-2302). The answers are the same file system's.
-	if request.targetMemo != nil {
+	// On non-ProtectHome ON-lane calls that share a hookpaths TargetMemo, keep
+	// reusing the call's target memo so targets walked by the floor readers are
+	// not walked a second time (rel-1-0-10:GAP-2302). Under ProtectedHomeHook,
+	// env.Resolver (Memo(Client)) is authoritative and never reads local disk.
+	if request.targetMemo != nil && !request.ProtectedHomeHook {
 		env.HostResolve = request.targetMemo.ResolveWriteTarget
 	}
 	return effectrules.Project(result, env)

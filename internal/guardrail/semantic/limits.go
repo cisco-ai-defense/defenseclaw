@@ -16,6 +16,8 @@
 
 package semantic
 
+import "github.com/defenseclaw/defenseclaw/internal/effects"
+
 const (
 	// MaxCatalogRules bounds semantic expressions in one effective rulepack.
 	MaxCatalogRules = 256
@@ -52,7 +54,7 @@ const (
 	maxIssues               = 8
 	// MaxEffects bounds f.effects; the effect projection truncates past it
 	// and marks the call unknown (effectrules).
-	MaxEffects          = 256
+	MaxEffects          = effects.DefaultMaxEffects
 	maxEffects          = MaxEffects
 	maxEffectReasons    = 8
 	maxEffectSources    = 16

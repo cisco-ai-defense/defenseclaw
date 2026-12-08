@@ -11,8 +11,8 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
-	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
 
 // Grade is the protected-set answer for one target: known (a member),
@@ -367,9 +367,29 @@ func atOrUnder(child, base string) bool {
 	return strings.HasPrefix(cs, strings.TrimRight(bs, "/")+"/")
 }
 
-// defaultResolver reads the file system through the hook's bounded reader.
+// resolverFromFSRes adapts an fsres.Resolver to the projection's link resolver
+// signature. Unanswered, unresolved, or unchecked paths fail closed (ok=false).
+func resolverFromFSRes(r fsres.Resolver, flavor effects.Flavor) resolver {
+	return func(p string) (string, bool) {
+		got := r.Resolve(p, flavor)
+		if got.Unanswered || got.Link == effects.LinkUnresolved || got.Link == effects.LinkNotChecked {
+			return "", false
+		}
+		if got.Physical != "" {
+			return got.Physical, true
+		}
+		return p, true
+	}
+}
+
+// defaultResolver reads the file system through the share-bounded fsres OS
+// resolver for the host's own path flavor.
 func defaultResolver(p string) (string, bool) {
-	return hookpaths.ResolveWriteTarget(p)
+	flavor := effects.FlavorPOSIX
+	if hostGOOS == "windows" {
+		flavor = effects.FlavorWindows
+	}
+	return resolverFromFSRes(fsres.NewOS(""), flavor)(p)
 }
 
 // hostGOOS is the system whose file system the resolver reads; a test pins it.
