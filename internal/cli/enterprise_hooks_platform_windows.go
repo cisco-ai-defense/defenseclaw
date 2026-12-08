@@ -698,7 +698,7 @@ func windowsEnterpriseDesiredCursorEnrollments(
 			}
 			configured = filepath.Clean(configured)
 			if !sameWindowsEnterprisePathCLI(configured, dataDir) {
-				return nil, fmt.Errorf("Cursor target %s data_dir does not equal canonical %s", sid, dataDir)
+				return nil, fmt.Errorf("managed Cursor target %s data_dir does not equal canonical %s", sid, dataDir)
 			}
 		}
 		desired = append(desired, enterprisehooks.WindowsCursorManagedRuntimeTarget{
@@ -746,7 +746,7 @@ func windowsEnterpriseDesiredEnrollments(
 				configured = filepath.Clean(configured)
 				if !sameWindowsEnterprisePathCLI(configured, dataDir) {
 					return nil, nil, fmt.Errorf(
-						"Codex target %s data_dir does not equal canonical %s",
+						"managed Codex target %s data_dir does not equal canonical %s",
 						sid,
 						dataDir,
 					)
@@ -787,7 +787,7 @@ func verifyEnterpriseHookManagedEnrollments(
 	expected := windowsEnterpriseConfiguredMachinePolicies()
 	if claudeActive != (expected["claudecode"] || len(desiredClaude) > 0) ||
 		!equalWindowsEnterpriseStringSet(currentClaude, desiredClaude) {
-		return fmt.Errorf("Claude protected SID enrollment does not match the enabled manifest")
+		return fmt.Errorf("the Claude protected SID enrollment does not match the enabled manifest")
 	}
 
 	codexOpts, err := enterpriseHookCodexRequirementsLayoutResolver("verify")
@@ -806,7 +806,7 @@ func verifyEnterpriseHookManagedEnrollments(
 		desiredCodex = nil
 	} else if currentCodex.Active != (expected["codex"] || len(desiredCodex) > 0) ||
 		len(currentCodex.Targets) != len(desiredCodex) {
-		return fmt.Errorf("Codex protected SID enrollment does not match the enabled manifest")
+		return fmt.Errorf("the Codex protected SID enrollment does not match the enabled manifest")
 	}
 	for index := range desiredCodex {
 		if !strings.EqualFold(currentCodex.Targets[index].SID, desiredCodex[index].SID) ||
@@ -814,7 +814,7 @@ func verifyEnterpriseHookManagedEnrollments(
 				currentCodex.Targets[index].DataDir,
 				desiredCodex[index].DataDir,
 			) {
-			return fmt.Errorf("Codex protected SID enrollment does not match the enabled manifest")
+			return fmt.Errorf("the Codex protected SID enrollment does not match the enabled manifest")
 		}
 	}
 	currentCursor, cursorActive, err := enterpriseHookCursorPolicyTargetsReader()
@@ -822,7 +822,7 @@ func verifyEnterpriseHookManagedEnrollments(
 		return err
 	}
 	if cursorActive != (expected["cursor"] || len(desiredCursor) > 0) || len(currentCursor) != len(desiredCursor) {
-		return fmt.Errorf("Cursor protected SID enrollment does not match the enabled manifest")
+		return fmt.Errorf("the Cursor protected SID enrollment does not match the enabled manifest")
 	}
 	if err := verifyWindowsEnterpriseManagedPolicyIdentities(
 		codexOpts,
@@ -835,7 +835,7 @@ func verifyEnterpriseHookManagedEnrollments(
 	for index := range desiredCursor {
 		if !strings.EqualFold(currentCursor[index].SID, desiredCursor[index].SID) ||
 			!sameWindowsEnterprisePathCLI(currentCursor[index].DataDir, desiredCursor[index].DataDir) {
-			return fmt.Errorf("Cursor protected SID enrollment does not match the enabled manifest")
+			return fmt.Errorf("the Cursor protected SID enrollment does not match the enabled manifest")
 		}
 	}
 	return nil
@@ -872,7 +872,7 @@ func verifyWindowsEnterpriseManagedPolicyIdentities(
 	}
 	if currentCodex.Active && (currentCodex.GatewayAddr != codexOpts.GatewayAddr ||
 		currentCodex.GatewayServiceName != codexOpts.GatewayServiceName) {
-		return fmt.Errorf("Codex protected machine identity does not match the gateway deployment")
+		return fmt.Errorf("the Codex protected machine identity does not match the gateway deployment")
 	}
 	if cursorActive {
 		if err := enterpriseHookCursorPolicyIdentityVerifier(

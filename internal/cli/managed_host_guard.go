@@ -265,10 +265,10 @@ func managedWindowsRemovedConnectorDetail() string {
 // computer that the organization installs DefenseClaw upgrades and does its
 // rollbacks; done says which, for command.
 func managedWindowsVersionChangeAnswer(where, command, done string) error {
-	return fmt.Errorf("this computer's DefenseClaw is managed by your organization (%s), so %s "+
+	return userSentences(fmt.Sprintf("this computer's DefenseClaw is managed by your organization (%s), so %s "+
 		"by your organization, not with `%s`; there is nothing for you to do. Your administrator can check "+
 		"the installed version %s. Nothing was changed.",
-		where, done, command, managedWindowsAdminStatusHint())
+		where, done, command, managedWindowsAdminStatusHint()))
 }
 
 // managedWindowsAdminCLI is the managed CLI an administrator runs on a
@@ -507,10 +507,10 @@ func managedWindowsConfigLoadError(cmd *cobra.Command, err error) error {
 			return fmt.Errorf("this computer's DefenseClaw is managed by your organization (%s); `%s` needs administrator access to the managed configuration: run `sudo %s %s`",
 				record, command, managedHostGatewayCommand(), command)
 		}
-		return fmt.Errorf("this computer's DefenseClaw is managed by your organization (%s), so `%s` has no "+
+		return userSentences(fmt.Sprintf("this computer's DefenseClaw is managed by your organization (%s), so `%s` has no "+
 			"per-user gateway to check; an administrator can %scheck the managed deployment with "+
 			"`sudo %s enterprise %s status` or `sudo %s enterprise %s verify`. Nothing was changed.",
-			record, command, asAdmin, managedHostGatewayCommand(), managedHostPlatform(), managedHostGatewayCommand(), managedHostPlatform())
+			record, command, asAdmin, managedHostGatewayCommand(), managedHostPlatform(), managedHostGatewayCommand(), managedHostPlatform()))
 	}
 	return managedWindowsAdminCommandAnswer(where, command)
 }
@@ -555,9 +555,9 @@ func managedWindowsSetupRefusal(where string, args []string) error {
 			"C:\\Program Files\\nodejs), so an administrator installs it there. "
 	}
 	// It named no command to run next (GAP-0523).
-	return fmt.Errorf("this computer's DefenseClaw is managed by your organization (%s), so per-user setup "+
+	return userSentences(fmt.Sprintf("this computer's DefenseClaw is managed by your organization (%s), so per-user setup "+
 		"commands are not available; your administrator manages its connectors and credentials. "+
-		"%sYour administrator checks your account's connectors %s. Nothing was changed.", where, detail, managedWindowsAdminStatusHint())
+		"%sYour administrator checks your account's connectors %s. Nothing was changed.", where, detail, managedWindowsAdminStatusHint()))
 }
 
 func managedHostUnixRecord(warn io.Writer) (string, bool) {

@@ -1177,7 +1177,7 @@ func classifyLegacyWindowsManagedHooksActivation(
 	}
 	if authorizationExists || stateExists {
 		return "", errors.New(
-			"Guardian state or authorization is present without an exact activation record",
+			"the Guardian state or authorization is present without an exact activation record",
 		)
 	}
 
@@ -2947,7 +2947,7 @@ func windowsManagedHooksPartialClaudeTargets(
 		}
 		if _, ok := allowed[sid]; !ok {
 			return nil, fmt.Errorf(
-				"Claude machine enrollment contains SID %s outside the protected teardown manifest",
+				"the Claude machine enrollment contains SID %s outside the protected teardown manifest",
 				sid,
 			)
 		}
@@ -2984,7 +2984,7 @@ func windowsManagedHooksPartialCursorTargets(
 		dataDir, ok := allowed[strings.ToUpper(target.SID)]
 		if !ok || !sameWindowsEnterprisePathCLI(dataDir, target.DataDir) {
 			return nil, fmt.Errorf(
-				"Cursor machine enrollment contains target %s outside the protected lifecycle manifest",
+				"the Cursor machine enrollment contains target %s outside the protected lifecycle manifest",
 				target.SID,
 			)
 		}

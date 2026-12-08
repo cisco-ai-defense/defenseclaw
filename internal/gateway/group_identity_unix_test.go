@@ -19,6 +19,10 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
 
+func verifiedGroupDomains(ctx context.Context, spoolDir string) []groupDomains {
+	return verifiedGroupDomainsWith(ctx, spoolDir, validateManagedGuardianAuthorization, cachedDirectoryFacts, profileExplainDirectoryFacts, profileExplainAccountName)
+}
+
 // GAP-1312: a managed Linux guardian's identity record carries no NetBIOS
 // domain; SSSD confirms it for the account by the SID (AccountDomain), and
 // the matcher folds DCLAB\x and x@dclab.test by it. The respelled-group

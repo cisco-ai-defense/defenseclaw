@@ -228,10 +228,10 @@ func foldedGroupQualify(exists func(context.Context, string) (bool, error), qual
 // verifiedGroupDomainsMax bounds the identity records one pass reads.
 const verifiedGroupDomainsMax = 64
 
-// verifiedGroupDomains lists the domains the matcher folds for the accounts
-// of this device, for the group checks: for each account the guardian's
-// identity records name, the own verified domain (groupDomainsOf) of the
-// subject the matcher builds from that account's facts
+// verifiedGroupDomainsWith lists the domains the matcher folds for the
+// accounts of this device, for the group checks: for each account the
+// guardian's identity records name, the own verified domain (groupDomainsOf)
+// of the subject the matcher builds from that account's facts
 // (profileSubjectFromVerified), the facts requests of the account carry
 // (cachedDirectoryFacts) or, while none are cached (config validate, a
 // gateway no hook of the account has reached yet), explain's lookup of them
@@ -245,10 +245,6 @@ const verifiedGroupDomainsMax = 64
 // (profileGroupSIDs) and folds no spelling, so it has none.
 // Each record may prove only one spelling, or a later account may confirm
 // both. The record cap and ctx bound the lookups.
-func verifiedGroupDomains(ctx context.Context, spoolDir string) []groupDomains {
-	return verifiedGroupDomainsWith(ctx, spoolDir, validateManagedGuardianAuthorization, cachedDirectoryFacts, profileExplainDirectoryFacts, profileExplainAccountName)
-}
-
 func verifiedGroupDomainsWith(ctx context.Context, spoolDir string,
 	validate func(string, string) error,
 	cached func(string) (useridentity.DirectoryFacts, time.Time, bool),

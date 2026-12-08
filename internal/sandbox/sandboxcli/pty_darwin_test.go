@@ -45,7 +45,7 @@ func openPTY(t *testing.T) (master, slave *os.File) {
 		}
 	}
 	name := make([]byte, 128)
-	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), uintptr(unix.TIOCPTYGNAME), uintptr(unsafe.Pointer(&name[0]))); errno != 0 {
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), uintptr(unix.TIOCPTYGNAME), uintptr(unsafe.Pointer(&name[0]))); errno != 0 {
 		t.Fatal(errno)
 	}
 	if i := bytes.IndexByte(name, 0); i >= 0 {

@@ -86,9 +86,6 @@ func (f *doctorFixture) onMicroVMs() {
 	f.runner.On("brew postinstall nvidia/openshell/openshell", "", nil)
 }
 
-// macTempDir is a Mac user's $TMPDIR.
-const macTempDir = "/var/folders/1r/kq1tw76n1rv8s9wxygbgtglm0000gn/T/"
-
 // GAP-0252: a prepared disk's final size understates the host space its
 // first start uses. Doctor and the start preflight share this floor.
 func TestMicroVMFirstStartDiskFloor(t *testing.T) {
