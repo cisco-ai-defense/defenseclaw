@@ -407,7 +407,7 @@ func cmdASTClassifyReceiver(call *syntax.CallExpr) (runs, cmdFeed bool) {
 		if cmdShellWord(word) != "" {
 			runs = true
 		}
-		w := strings.NewReplacer("{", "", "}", "").Replace(strings.ToLower(strings.Trim(word, `"'`)))
+		w := cmdSpanBraceReplacer.Replace(strings.ToLower(strings.Trim(word, `"'`)))
 		if k := strings.LastIndexAny(w, "\\/"); k >= 0 {
 			w = w[k+1:]
 		}
@@ -479,7 +479,7 @@ func cmdASTHeredocFeeds(stack []syntax.Node) (runs, cmdFeed bool) {
 }
 
 func cmdASTFlowUpStack(stack []syntax.Node, dqTarget syntax.Node, fromDblQuoted bool) (runs, cmdFeed bool) {
-	var substNode syntax.Node = dqTarget
+	substNode := dqTarget
 	inSubst := fromDblQuoted
 
 	for i := len(stack) - 1; i >= 0; i-- {
@@ -523,3 +523,5 @@ func cmdASTFlowUpStack(stack []syntax.Node, dqTarget syntax.Node, fromDblQuoted 
 	}
 	return runs, cmdFeed
 }
+
+var cmdSpanBraceReplacer = strings.NewReplacer("{", "", "}", "")

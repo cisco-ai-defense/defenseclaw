@@ -63,10 +63,20 @@ func parse(command string, comments bool) (*syntax.File, bool) {
 		if comments {
 			kind = parseKindBashThenPOSIXComments
 		}
-		if file, _, ok, _, hit := callScopeLookupParse(command, kind); hit {
+		if file, ok, _, hit, _ := callScopeLookupParse(command, kind); hit {
 			return file, ok
 		}
+		cacheLarge := len(command) >= largeCommandMin && len(command) <= MaxCommandBytes
+		if cacheLarge {
+			if file, ok, bash, hit := cachedParse(parseCacheKey{command, comments}); hit {
+				callScopeStoreParse(command, kind, file, nil, ok, bash)
+				return file, ok
+			}
+		}
 		file, ok, bash := parseCommandVariant(command, comments)
+		if cacheLarge {
+			storeParse(parseCacheKey{command, comments}, file, ok, bash)
+		}
 		callScopeStoreParse(command, kind, file, nil, ok, bash)
 		return file, ok
 	}
@@ -122,8 +132,20 @@ func parseCommandVariant(command string, comments bool) (file *syntax.File, ok, 
 // command is parsed here as before.
 func ParseBash(command string) (*syntax.File, bool) {
 	if callScopeActive() {
-		if file, _, ok, _, hit := callScopeLookupParse(command, parseKindBash); hit {
+		if file, ok, _, hit, _ := callScopeLookupParse(command, parseKindBash); hit {
 			return file, ok
+		}
+		if len(command) >= largeCommandMin && len(command) <= MaxCommandBytes {
+			key := parseCacheKey{command, false}
+			file, ok, bash, hit := cachedParse(key)
+			if !hit {
+				file, ok, bash = parseCommandVariant(command, false)
+				storeParse(key, file, ok, bash)
+			}
+			if ok && bash {
+				callScopeStoreParse(command, parseKindBash, file, nil, true, true)
+				return file, true
+			}
 		}
 		// Inside a call scope, check if within budget first so we can reuse the
 		// pooled bounded parse; fall back to raw pooled Bash parse if needed.
@@ -155,7 +177,7 @@ func ParseBash(command string) (*syntax.File, bool) {
 // reusing pooled parsers and the active BeginCallScope when open.
 func ParseBashErr(command string) (*syntax.File, error) {
 	if callScopeActive() {
-		if file, err, ok, _, hit := callScopeLookupParse(command, parseKindBash); hit {
+		if file, ok, _, hit, err := callScopeLookupParse(command, parseKindBash); hit {
 			if ok {
 				return file, nil
 			}
@@ -193,7 +215,7 @@ func ParseBashWithCommentsErr(command string) (*syntax.File, error) {
 // alone, reusing pooled parsers and the active BeginCallScope when open.
 func ParsePOSIXErr(command string) (*syntax.File, error) {
 	if callScopeActive() {
-		if file, err, ok, _, hit := callScopeLookupParse(command, parseKindPOSIX); hit {
+		if file, ok, _, hit, err := callScopeLookupParse(command, parseKindPOSIX); hit {
 			if ok {
 				return file, nil
 			}
@@ -213,7 +235,7 @@ func ParsePOSIXErr(command string) (*syntax.File, error) {
 // BeginCallScope when open.
 func ParsePOSIXWithCommentsErr(command string) (*syntax.File, error) {
 	if callScopeActive() {
-		if file, err, ok, _, hit := callScopeLookupParse(command, parseKindPOSIXComments); hit {
+		if file, ok, _, hit, err := callScopeLookupParse(command, parseKindPOSIXComments); hit {
 			if ok {
 				return file, nil
 			}

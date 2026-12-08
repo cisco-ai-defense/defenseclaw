@@ -122,9 +122,9 @@ func normalizeCallScopeKind(command string, kind parseKind) parseKind {
 	return kind
 }
 
-func callScopeLookupParse(command string, kind parseKind) (file *syntax.File, err error, ok, bash, hit bool) {
+func callScopeLookupParse(command string, kind parseKind) (file *syntax.File, ok, bash, hit bool, err error) {
 	if !callScopeActive() {
-		return nil, nil, false, false, false
+		return nil, false, false, false, nil
 	}
 	kind = normalizeCallScopeKind(command, kind)
 	callScope.mu.Lock()
@@ -133,7 +133,7 @@ func callScopeLookupParse(command string, kind parseKind) (file *syntax.File, er
 	for i := len(callScope.parses) - 1; i >= 0; i-- {
 		e := &callScope.parses[i]
 		if e.key.kind == kind && len(e.key.command) == len(command) && e.key.command == command {
-			return e.file, e.err, e.ok, e.bash, true
+			return e.file, e.ok, e.bash, true, e.err
 		}
 	}
 	// Cross-kind sharing between BashThenPOSIX and Bash-only: Parse tries Bash
@@ -144,7 +144,7 @@ func callScopeLookupParse(command string, kind parseKind) (file *syntax.File, er
 			e := &callScope.parses[i]
 			if e.key.kind == parseKindBashThenPOSIX && e.ok && e.bash &&
 				len(e.key.command) == len(command) && e.key.command == command {
-				return e.file, nil, true, true, true
+				return e.file, true, true, true, nil
 			}
 		}
 	case parseKindBashThenPOSIX:
@@ -152,11 +152,11 @@ func callScopeLookupParse(command string, kind parseKind) (file *syntax.File, er
 			e := &callScope.parses[i]
 			if e.key.kind == parseKindBash && e.ok &&
 				len(e.key.command) == len(command) && e.key.command == command {
-				return e.file, nil, true, true, true
+				return e.file, true, true, true, nil
 			}
 		}
 	}
-	return nil, nil, false, false, false
+	return nil, false, false, false, nil
 }
 
 func callScopeStoreParse(command string, kind parseKind, file *syntax.File, err error, ok, bash bool) {

@@ -26,6 +26,10 @@ import (
 	"testing"
 )
 
+func privateStageParent(dataDir string) (string, error) {
+	return privateStageParentWithSync(dataDir, syncStageDirectory)
+}
+
 func TestStageRejectsLinkedDataAncestorBeforeDownload(t *testing.T) {
 	root := t.TempDir()
 	realRoot := filepath.Join(root, "real")

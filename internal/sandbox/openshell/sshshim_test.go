@@ -760,6 +760,7 @@ var spawnSites = map[string]string{
 	"sandboxcli/gitidentity.go":   "git config",
 	"sandboxcli/ui.go":            "the pager",
 	"sandboxcli/terminal_unix.go": "execs a harness in place for a nested run inside a sandbox",
+	"sandboxcli/stage_images.go":  "probes openshell-gateway/openshell --version to select the installed release; opens no ssh session",
 	"box/scope_linux.go":          "queries the owned Box systemd scope; it does not open an OpenShell SSH session",
 	"box/scope_process_linux.go":  "starts the owned Box systemd scope; it does not open an OpenShell SSH session",
 	"box/managed_scope_linux.go":  "probes unprivileged user and mount namespaces with overlay (unshare, mount); it does not open an OpenShell SSH session",

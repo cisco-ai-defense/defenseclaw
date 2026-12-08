@@ -209,10 +209,6 @@ func syncStageDirectory(path string) error {
 	return errors.Join(syncErr, dir.Close())
 }
 
-func privateStageParent(dataDir string) (string, error) {
-	return privateStageParentWithSync(dataDir, syncStageDirectory)
-}
-
 func privateStageParentWithSync(dataDir string, syncDir func(string) error) (string, error) {
 	abs, err := filepath.Abs(dataDir)
 	if err != nil {
