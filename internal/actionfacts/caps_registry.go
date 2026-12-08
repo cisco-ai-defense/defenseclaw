@@ -90,6 +90,7 @@ var (
 	_ = bounded.Register("actionfacts.maxStructuredReadBatchPaths", bounded.Paths, int(maxStructuredReadBatchPaths))
 	_ = bounded.Register("actionfacts.maxStructuredReplacementIPv4s", bounded.Items, int(maxStructuredReplacementIPv4s))
 	_ = bounded.Register("actionfacts.maxTruncatedHostCallArgsBytes", bounded.Bytes, int(maxTruncatedHostCallArgsBytes))
+	_ = bounded.Register("actionfacts.maxUncertainInlineRecursion", bounded.Depth, int(maxUncertainInlineRecursion))
 	_ = bounded.Register("actionfacts.maxUnknownKeyTargets", bounded.Items, int(maxUnknownKeyTargets))
 	_ = bounded.Register("actionfacts.maxUnknownKeyValueDepth", bounded.Depth, int(maxUnknownKeyValueDepth))
 	_ = bounded.Register("actionfacts.maxWindowsTokenBytes", bounded.Bytes, int(maxWindowsTokenBytes))

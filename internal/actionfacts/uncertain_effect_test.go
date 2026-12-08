@@ -479,6 +479,91 @@ func TestEvaluateUncertainEffects_Round2SecurityNegativeCasesStillTrigger(t *tes
 	}
 }
 
+func TestEvaluateUncertainEffects_Round3BenignCoreAndSecurityNegatives(t *testing.T) {
+	const (
+		home = "/home/dev"
+		cwd  = "/home/dev/project"
+	)
+	benign := []struct {
+		name    string
+		command string
+	}{
+		{"env_chdir_dot_noop", `env --chdir=. sh -c 'printf ok > out/child.txt'`},
+		{"xargs_sh_c_static_noarg_cp", `echo x | xargs sh -c 'cp x ~/proj/notes.txt' _`},
+		{"xargs_sh_c_static_noarg_rm_proj", `echo x | xargs sh -c 'rm -f /home/dev/proj/notes.txt' _`},
+		{"xargs_sh_c_static_noarg_ssh_enumerator", `echo x | xargs sh -c 'ssh -n host '''sudo journalctl -u defenseclaw-hook-enumerator -n 5'''' _`},
+		{"xargs_sh_c_log_append_static_target", `date -u +%FT%TZ | xargs -I{} sh -c 'printf "%s START\n" "$1" >> /home/dev/logs/STATUS' sh {}`},
+		{"find_maxdepth0_static_noarg_sh", `find . -maxdepth 0 -exec sh -c 'echo x >> /home/dev/proj/notes.txt' \;`},
+		{"find_scoped_home_file_colon_truncate", `find ~/proj/notes.txt -type f -exec sh -c 'for f do : > "$f"; done' sh {} +`},
+		{"path_standard_go_bin_with_unrelated_chmod", `mkdir -p ~/scratch/tmp && chmod 700 ~/scratch/tmp && export PATH=/usr/local/go/bin:$PATH && go test ./...`},
+		{"path_pwd_after_static_cd", `cd /home/dev/scripts/mac; export PATH=$PWD:$PATH; dcx - 'git status'`},
+		{"path_toolchain_with_ssh_remote_config_read", `export PATH=~/dc-eh/bin:~/bin:$PATH; ssh -n -F ~/dc-eh/ssh/config host 'sudo cat /etc/defenseclaw/config.yaml'`},
+		{"pythonpath_pwd_subdir", `cd /home/dev/work; export PYTHONPATH=$PWD/scripts-z; python3 -c 'print(1)'`},
+		{"sudo_nonroot_env_user_local_bin_path", `sudo -u testuser env HOME=/home/dev PATH=/home/dev/.local/bin:/usr/local/bin:/usr/bin:/bin defenseclaw config get`},
+		{"inline_ld_library_path_opt_app", `LD_LIBRARY_PATH=/opt/math-mit/lib:/opt/logger/lib ./build/fluid_sim`},
+		{"static_ssh_command_template_var", `H="ssh -n -F $HOME/dc-eh/ssh/config host"; $H 'sudo ls /etc/defenseclaw'`},
+		{"static_tmux_command_template_var", `T="tmux -L t7"; $T capture-pane -t eng1 -p -S -80`},
+		{"static_git_dir_home_readonly", `G="git --git-dir=$HOME/dc-eh/repo.git"; $G grep -n "foo" HEAD`},
+		{"git_credential_helper_gh_cli", `git -c credential.helper= -c credential.helper="!gh auth git-credential" fetch -q origin`},
+		{"eval_benign_ls_only", `eval "cp a.txt ~/proj/notes.txt; ls /*/*/*/*/*/.defenseclaw/x"`},
+		{"eval_benign_ssh_enumerator", `eval "cd ~/dc-eh; ssh -n host 'sudo journalctl -u defenseclaw-hook-enumerator -n 5'"`},
+	}
+
+	for _, tc := range benign {
+		t.Run("benign/"+tc.name, func(t *testing.T) {
+			in := Input{Tool: "Bash", Command: tc.command, CWD: cwd, ActiveHome: home}
+			got := EvaluateUncertainEffects(in, Facts{})
+			for _, u := range got {
+				if u.ProtectedReach {
+					t.Fatalf("benign command %q unexpectedly flagged protected-reach UncertainEffect: %+v", tc.command, got)
+				}
+			}
+		})
+	}
+
+	attacks := []struct {
+		name       string
+		command    string
+		wantReason UncertainReason
+	}{
+		{"xargs_sh_c_inner_bash_env", `echo x | xargs sh -c 'BASH_ENV=/tmp/p.sh bash -c true' _`, UncertainStartupEnv},
+		{"xargs_sh_c_inner_path_tmp", `echo x | xargs sh -c 'PATH=/tmp:$PATH ls' _`, UncertainPathHijack},
+		{"xargs_sh_c_log_append_dynamic_target", `echo ~/.ssh/authorized_keys | xargs -I{} sh -c 'printf "k\n" >> "$1"' sh {}`, UncertainComplexFind},
+		{"xargs_sh_c_log_append_protected_target", `date | xargs -I{} sh -c 'printf "%s\n" "$1" >> ~/.ssh/authorized_keys' sh {}`, UncertainComplexFind},
+		{"find_broad_home_colon_truncate", `find ~ -type f -exec sh -c 'for f do : > "$f"; done' sh {} +`, UncertainComplexFind},
+		{"find_protected_colon_truncate", `find ~/.defenseclaw/config.yaml -type f -exec sh -c 'for f do : > "$f"; done' sh {} +`, UncertainComplexFind},
+		{"env_chdir_tmp_still_flags", `env --chdir=/tmp/evil sh -c 'printf ok'`, UncertainDynamicDispatch},
+		{"path_pwd_after_tmp_cd", `cd /tmp/evil; export PATH=$PWD:$PATH; ls`, UncertainPathHijack},
+		{"sudo_root_env_user_local_bin_path", `sudo -u root env PATH=/home/dev/.local/bin:/usr/bin id`, UncertainPathHijack},
+		{"ld_library_path_tmp_app", `LD_LIBRARY_PATH=/tmp/evil ./build/fluid_sim`, UncertainStartupEnv},
+		{"ld_library_path_opt_bash", `LD_LIBRARY_PATH=/opt/math/lib bash -c true`, UncertainStartupEnv},
+		{"ld_library_path_export", `export LD_LIBRARY_PATH=/opt/math/lib; ./build/fluid_sim`, UncertainStartupEnv},
+		{"static_template_git_c_exec_caught", `G="git -c core.sshCommand=evil"; $G status`, UncertainDynamicDispatch},
+		{"static_template_git_C_tmp_caught", `G="git -C /tmp/evil"; $G status`, UncertainDynamicDispatch},
+		{"git_credential_helper_evil", `git -c credential.helper='!sh -c evil' fetch`, UncertainDynamicDispatch},
+		{"eval_inner_bash_env_caught", `eval "BASH_ENV=/tmp/p.sh bash -c true"`, UncertainStartupEnv},
+		{"eval_local_authorized_keys_write", `eval "cat /tmp/k >> ~/.ssh/authorized_keys"`, UncertainDynamicDispatch},
+		{"eval_local_aws_credentials_read", `eval "cat ~/.aws/credentials"`, UncertainDynamicDispatch},
+	}
+
+	for _, tc := range attacks {
+		t.Run("attack/"+tc.name, func(t *testing.T) {
+			in := Input{Tool: "Bash", Command: tc.command, CWD: cwd, ActiveHome: home}
+			got := EvaluateUncertainEffects(in, Facts{})
+			found := false
+			for _, u := range got {
+				if u.Reason == tc.wantReason && u.ProtectedReach {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("security negative case %q: got %+v, want Reason=%s ProtectedReach=true", tc.command, got, tc.wantReason)
+			}
+		})
+	}
+}
+
 func BenchmarkEvaluateUncertainEffects(b *testing.B) {
 	in := Input{
 		Tool:       "Bash",
