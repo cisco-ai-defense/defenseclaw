@@ -27,13 +27,34 @@ func hookPanicExit(args []string, recovered any) int {
 	if len(args) > 0 && args[0] == "notify" {
 		return 0
 	}
+	return hookexec.HookPanicExit(hookPanicOptions(args), recovered)
+}
+
+// hookPanicOptions are the hook options a panic answers with, read from args.
+func hookPanicOptions(args []string) hookexec.Options {
 	managed := hookPanicManagedFlag(args)
-	return hookexec.HookPanicExit(hookexec.Options{
+	return hookexec.Options{
 		Connector:         strings.ToLower(strings.TrimSpace(hookPanicFlagValue(args, "--connector"))),
 		Event:             hookPanicFlagValue(args, "--event"),
 		ManagedEnterprise: managed,
 		SecureClient:      managed && hookPanicSecureClientHost(),
-	}, recovered)
+		// The Windows standalone binary on a Secure Client host is no Secure
+		// Client hook (hook.go sets the same flag): its panic keeps the
+		// standalone closed answer.
+		ExplainUnenrolledAccount: managed && hookPanicStandaloneHook(),
+	}
+}
+
+// hookPanicStandaloneHook is implicitEnterpriseManagedHook for the panic
+// path. A check that panics itself counts as no standalone hook, so a
+// Secure Client hook's answer never changes.
+func hookPanicStandaloneHook() (standalone bool) {
+	defer func() {
+		if recover() != nil {
+			standalone = false
+		}
+	}()
+	return implicitEnterpriseManagedHook()
 }
 
 // hookPanicSecureClientHost is the hook's Secure Client host check

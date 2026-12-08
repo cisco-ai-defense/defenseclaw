@@ -103,9 +103,10 @@ dependencies = [
     # CVE-2026-40217 is fixed in 1.83.10; CVE-2026-49468 is fixed in 1.84.0;
     # CVE-2026-84377 is fixed in 1.91.5; GHSA-g5ff-637f-6q2m is fixed in
     # 1.95.0; CVE-2026-114612 (GHSA-7hp6-4w63-5g45) is fixed on each line
-    # (1.100.4, 1.101.3, 1.102.2, 1.103.1, 1.104.0rc2). 1.103.10 is the
-    # newest stable release whose metadata does not cap filelock below 4:
-    # 1.104 and later require filelock<4, below the required 4.3.0 floor.
+    # (1.100.4, 1.101.3, 1.102.2, 1.103.1, 1.104.0rc2). 1.103.10, pinned
+    # here, does not cap filelock below 4:
+    # 1.104.0 through 1.106.0 require filelock<4, below the required 4.3.0
+    # floor; 1.106.12 lifts that cap to filelock<5.
     # Since 1.95 LiteLLM ships abi3 platform wheels (macOS arm64/x86_64,
     # manylinux and musllinux aarch64/x86_64, win_amd64) in place of the
     # py3-none-any wheel; every platform DefenseClaw supports has one.

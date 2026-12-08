@@ -185,6 +185,9 @@ type templateData struct {
 	// SID-to-delivery-mode map baked into the managed Windows Cursor adapter;
 	// empty for every other render.
 	CursorTargetModesJSON64 string
+	// CursorSecureClientOpen renders the Secure Client mapped Cursor adapter:
+	// a local adapter failure lets the call run instead of denying it.
+	CursorSecureClientOpen bool
 }
 
 // defaultHookFailMode is injected into every hook when the caller does not

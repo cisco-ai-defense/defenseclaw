@@ -1443,7 +1443,7 @@ func renderWindowsCursorManagedAdapter(state windowsCursorManagedPolicyState) ([
 		for _, target := range state.Targets {
 			open[target.SID] = "open"
 		}
-		return connector.RenderWindowsCursorEnterpriseAdapterForTargets(state.HookExecutable, open)
+		return connector.RenderWindowsCursorSecureClientAdapterForTargets(state.HookExecutable, open)
 	}
 	return connector.RenderWindowsCursorEnterpriseAdapterForTargets(state.HookExecutable, state.TargetFailModes)
 }

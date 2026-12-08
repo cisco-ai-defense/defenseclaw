@@ -331,7 +331,7 @@ and records the failure for review:
 - The gateway answers with an error status, a refused credential (HTTP 401 or 403),
   or an answer the hook cannot use.
 - The hook token is missing or unreadable, or the input is over the hook's payload
-  limit.
+  limit (the OpenCode and Amp plugins are the exception, below).
 - The managed runtime state is missing, invalid, drifted or not enrolled yet, or the
   hook cannot verify the gateway peer.
 - An install, upgrade or repair is running.
@@ -354,14 +354,15 @@ and records the failure for review:
   `runtime-identity-error`). The call runs and is recorded as `would_block`. A
   runtime disable or a deny rule still blocks.
 - A `.disabled` file is in the user's DefenseClaw folder. A Secure Client hook does
-  not treat it as off: it records it
-  (`enterprise_managed_runtime_disable_sentinel_forbidden`) and checks the call as
-  usual, so a policy verdict still blocks.
+  not treat it as off: it records it in the platform log (syslog on macOS, the
+  Windows event log) as `enterprise_managed_runtime_disable_sentinel_forbidden`, not
+  in `hook-failures.jsonl`, and checks the call as usual, so a policy verdict still
+  blocks.
 - The gateway cannot write its hook delivery journal. It answers 503 and the hook
   runs the call; the decision is recorded as an allow, with `would_block` when the
   evaluated answer was a block.
 
-The hook writes each failure it handles to `hook-failures.jsonl` as `fail_open`. A
+The hook writes each other failure it handles to `hook-failures.jsonl` as `fail_open`. A
 call the gateway answered (an unreadable tool call, a connector that did not start,
 a session-start or evaluator failure) has no hook row: the gateway records it in its
 audit log when it can write one, and otherwise only in its own log. Only an
@@ -374,13 +375,16 @@ standalone profile, not a Secure Client hook, so its refusal still blocks.
 Connector specifics:
 
 - **Cursor.** The machine `hooks.json` writes `failClosed` off, whatever the policy
-  mode, so Cursor runs the call when the hook process never answers.
+  mode, so Cursor runs the call when the hook process never answers. On Windows the
+  Cursor adapter also lets the call run when its launcher is missing, cannot start
+  or times out; an answer the launcher gives, a block included, passes through.
 - **Kiro.** A hook that fails before DefenseClaw runs (an unknown flag, a malformed
   value) lets the call run instead of exiting 2.
 - **OpenCode and Amp.** The plugins still refuse a gateway listener they cannot
   verify, and the OpenCode plugin refuses a tool event or arguments it cannot read.
   Such a refusal blocks the call, returns its reason to the agent and writes no
-  `hook-failures.jsonl` row. Amp's actionable plugin boundaries still block a
+  `hook-failures.jsonl` row. The OpenCode plugin also blocks a tool call when it
+  cannot load the hook credential. Amp's actionable plugin boundaries still block a
   missing credential.
 
 Because the hooks do not fail closed, a local program that stops the gateway, holds
@@ -636,15 +640,17 @@ Two conditions do not count against a device on their own:
 - **An account that has not signed in since install** (a setup or administrator account, an unused
   profile). Its hooks are written when it first signs in, and it cannot run an agent before that. It
   appears in the report's pending hook targets only and never makes the device degraded or unhealthy.
+  A pending account that is still signed in, such as a disconnected Windows session that can run
+  agents, is a protection gap: it raises `HOOKS_PARTIAL` with error class `SESSION_DISCONNECTED`.
 - **A Cisco AI Defense token that is not ready while the machine starts.** Inspection reads `unknown`
   instead of unavailable until the first inspection or token failure records its real state. The
-  report still checks the token provider on its own, and a provider that has no token when the report
-  is built is reported as `CMID_UNAVAILABLE`.
+  report still probes the token provider on its own. It adds `CMID_UNAVAILABLE` only when that probe
+  fails, no consumer got a token since the previous report, and the provider is not still being built.
 
-The report also counts the hook inspections attempted since the previous report next to the
-inspections that failed open, so Cisco AI Defense can tell isolated timeouts from most prompts going
-uninspected. The two counts are not a strict ratio: the fail-open count also includes model-proxy
-calls, and an attempt and its fail-open can fall in different reports.
+The report also counts the hook inspections attempted since the previous report, next to the
+inspections that failed open, as context for the fail-open count. The two counts are not a ratio and
+do not show which prompts went uninspected: the fail-open count also includes model-proxy calls, and
+an attempt and its fail-open can fall in different reports.
 The report never changes `ok`, `warnings` or the exit code, and `verify` does not
 check it. Read `status`, `stale` and `delivery.result` to find a device that needs
 attention. The gateway sends nothing until the Cisco AI Defense endpoint is configured.
