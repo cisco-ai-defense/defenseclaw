@@ -6,6 +6,7 @@ package fsres
 
 import (
 	"errors"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -65,8 +66,12 @@ func TestShareGateRefusesRemoteShareWithoutProbing(t *testing.T) {
 	resetShareProbes()
 
 	var probed atomic.Int32
+	testPath, testFlavor := "/remote/share/file", effects.FlavorPOSIX
+	if runtime.GOOS == "windows" {
+		testPath, testFlavor = `\\remote.example\share\file`, effects.FlavorWindows
+	}
 	shareRootOf = func(p string) string {
-		if p == "/remote/share/file" {
+		if p == testPath {
 			return `\\remote.example\share`
 		}
 		return ""
@@ -74,14 +79,14 @@ func TestShareGateRefusesRemoteShareWithoutProbing(t *testing.T) {
 	shareOfThisMachineFn = func(root string) bool { return false }
 	probeShareFn = func(string) { probed.Add(1) }
 
-	if _, err := Lstat("/remote/share/file"); !errors.Is(err, ErrShareUnanswered) {
+	if _, err := Lstat(testPath); !errors.Is(err, ErrShareUnanswered) {
 		t.Fatalf("Lstat remote share err = %v, want ErrShareUnanswered", err)
 	}
 	if probed.Load() != 0 {
 		t.Fatalf("remote share was probed %d times, want 0", probed.Load())
 	}
 
-	got := NewOS("").Resolve("/remote/share/file", effects.FlavorPOSIX)
+	got := NewOS("").Resolve(testPath, testFlavor)
 	if got.Link != effects.LinkUnresolved || !got.Unanswered {
 		t.Fatalf("Resolve remote share = %+v, want unresolved+unanswered", got)
 	}
@@ -98,8 +103,12 @@ func TestShareGateTimesOutHangingLocalShareWithoutBlocking(t *testing.T) {
 	resetShareProbes()
 
 	shareAnswerWait = 25 * time.Millisecond
+	testPath, testFlavor := "/localshare/file", effects.FlavorPOSIX
+	if runtime.GOOS == "windows" {
+		testPath, testFlavor = `\\localhost\hanging\file`, effects.FlavorWindows
+	}
 	shareRootOf = func(p string) string {
-		if p == "/localshare/file" {
+		if p == testPath {
 			return `\\localhost\hanging`
 		}
 		return ""
@@ -108,7 +117,7 @@ func TestShareGateTimesOutHangingLocalShareWithoutBlocking(t *testing.T) {
 	probeShareFn = func(string) { <-release }
 
 	start := time.Now()
-	got := NewOS("").Resolve("/localshare/file", effects.FlavorPOSIX)
+	got := NewOS("").Resolve(testPath, testFlavor)
 	elapsed := time.Since(start)
 	if got.Link != effects.LinkUnresolved || !got.Unanswered {
 		t.Fatalf("Resolve hanging share = %+v, want unresolved+unanswered", got)

@@ -17,6 +17,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
+	"github.com/defenseclaw/defenseclaw/internal/workcount"
 )
 
 const maxLinkDepth = 40
@@ -414,4 +415,13 @@ func expandComponentsWindows(p string) (string, error) {
 		}
 	}
 	return cur, nil
+}
+
+func gatedStat(name string) (os.FileInfo, bool, error) {
+	if checkShareGate(name) {
+		return nil, true, &fs.PathError{Op: "stat", Path: name, Err: ErrShareUnanswered}
+	}
+	workcount.Add(workcount.WordLookup)
+	info, err := os.Stat(name)
+	return info, false, err
 }
