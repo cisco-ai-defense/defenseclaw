@@ -228,6 +228,7 @@ func gap0429CheckIdle(t *testing.T, log, got, text string, key gap0429Secret, bl
 // pack has a token shape in streamTokenRules (or is exempt), so a new token
 // rule is held while it streams too.
 func TestStreamTokenOpenCoversSecretRules(t *testing.T) {
+	t.Parallel()
 	covered := map[string]bool{}
 	for _, r := range streamTokenRules {
 		for _, id := range r.rules {
@@ -266,6 +267,7 @@ func TestStreamTokenOpenCoversSecretRules(t *testing.T) {
 // TestSecretLaneOpenStates checks the open-secret reader on the text of one
 // lane as it grows a byte at a time.
 func TestSecretLaneOpenStates(t *testing.T) {
+	t.Parallel()
 	key := gap0429Keys(t)[0]
 	header := key.text[:key.body]
 	ghp := gap0429Label("gh", "p_")
@@ -319,6 +321,7 @@ func TestSecretLaneOpenStates(t *testing.T) {
 
 // TestStreamTokenOpenRegexpIsAnchored: the token check reads only the end.
 func TestStreamTokenOpenRegexpIsAnchored(t *testing.T) {
+	t.Parallel()
 	for _, re := range streamTokenOpenEach {
 		if !strings.HasSuffix(re.String(), ")$") {
 			t.Fatalf("%s: a token open expression must be anchored at the end", re)

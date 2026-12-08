@@ -369,8 +369,5 @@ func installToolCallCorpusPackDirConnector(t *testing.T, connector, dir string) 
 		}
 	})
 
-	pack := mustLoadRulePack(t, dir)
-	if err := ApplyConnectorRulePackOverrides(connector, pack); err != nil {
-		t.Fatal(err)
-	}
+	publishConnectorRulePackOverrides(connector, mustCompileRulePackForTest(t, dir))
 }

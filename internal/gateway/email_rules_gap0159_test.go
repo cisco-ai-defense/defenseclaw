@@ -72,6 +72,7 @@ func packRoot(profile string) string {
 // strict alerts and never blocks; five or more distinct addresses together or
 // a labeled email field is MEDIUM, so strict blocks and default alerts.
 func TestEmailRulesSingleAddressLowListAndFieldMedium(t *testing.T) {
+	t.Parallel()
 	cases := append(testcorpus.EmailBenign(149, 6), testcorpus.EmailPositive(159, 3)...)
 	for _, profile := range []string{"default", "strict", "permissive"} {
 		rules := emailRulesFor(t, packRoot(profile))
@@ -101,6 +102,7 @@ func TestEmailRulesSingleAddressLowListAndFieldMedium(t *testing.T) {
 }
 
 func TestEmailListNeedsFiveDistinctAddresses(t *testing.T) {
+	t.Parallel()
 	rule := alertFatigueRule(t, "strict", "PII-EMAIL-LIST")
 	four := "a1@corp-mail.test, b2@corp-mail.test, c3@corp-mail.test, d4@corp-mail.test"
 	if firstAcceptedRuleMatch(rule, four) != nil {
@@ -123,6 +125,7 @@ func TestEmailListNeedsFiveDistinctAddresses(t *testing.T) {
 }
 
 func TestEmailRulesPrivacyHighAssurance(t *testing.T) {
+	t.Parallel()
 	rules := emailRulesFor(t, filepath.Join("..", "..", "policies", "guardrail-use-cases", "privacy-high-assurance"))
 	for _, c := range testcorpus.EmailPositive(7, 1) {
 		if sev, ids := emailMaxSeverity(rules, c.Text); sev != "CRITICAL" {
@@ -165,6 +168,7 @@ func TestLogDisplayReasonKeepsRulePackTitles(t *testing.T) {
 // Review of GAP-0159: a log that repeats one address on every line makes
 // every address a list candidate; each candidate reads a bounded window.
 func TestEmailListBoundedOnLargeRepeatedLog(t *testing.T) {
+	t.Parallel()
 	rule := alertFatigueRule(t, "strict", "PII-EMAIL-LIST")
 	var b strings.Builder
 	for i := 0; b.Len() < 512<<10; i++ {

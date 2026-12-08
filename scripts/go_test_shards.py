@@ -138,6 +138,38 @@ def built_test_files(
     return [(path, names) for path, names in files if path.name in built]
 
 
+
+# Conservative concurrency classifier for two-tier gateway sharding: any test
+# file referencing HTTP, sockets, goroutines, sync/atomic primitives, timers,
+# subprocesses, SQLite/audit stores, watchers, proxies, sensors, sidecars,
+# hook handlers, or t.Parallel stays in the PR-blocking -race tier. Only pure
+# single-threaded deterministic policy/parser sweep files enter the fast plain
+# PR tier (and still receive full -race coverage on main/nightly/dispatch).
+CONCURRENT_TEST_FILE_RE = re.compile(
+    r"\b(httptest|net/http|net\.|sync\.|atomic\.|chan\b|go\s+func|Listen|Dial|Sidecar|Watcher|"
+    r"NewGuardrailProxy|NewAPIServer|NewSidecar|handlePassthrough|handleChatCompletion|"
+    r"handleAgentHook|handleInspectTool|shapeParityHandlers|hostClaudeHookHandlerForTest|"
+    r"gap0437Server|newTestProxy|streamTailProxy|gap1265Serve|gap1307Serve|"
+    r"time\.Sleep|time\.After|time\.NewTimer|time\.NewTicker|"
+    r"os/exec|exec\.Command|context\.WithTimeout|context\.WithCancel|"
+    r"testStoreAndLogger|testStoreAndV8Logger|audit\.NewStore|fsnotify|NewSensor|t\.Parallel)\b|<-"
+)
+
+
+def is_concurrent_test_file(path: Path) -> bool:
+    return bool(CONCURRENT_TEST_FILE_RE.search(path.read_text(encoding="utf-8", errors="ignore")))
+
+
+def filter_concurrency_tier(
+    files: list[tuple[Path, tuple[str, ...]]], tier: str
+) -> list[tuple[Path, tuple[str, ...]]]:
+    if tier == "concurrent":
+        return [(path, names) for path, names in files if is_concurrent_test_file(path)]
+    if tier == "stateless":
+        return [(path, names) for path, names in files if not is_concurrent_test_file(path)]
+    raise ValueError(f"unknown --concurrency-tier: {tier!r}")
+
+
 def match_test_files(files: list[tuple[Path, tuple[str, ...]]], pattern: str) -> list[tuple[Path, tuple[str, ...]]]:
     """Keep the tests `go test -run pattern` runs (a pattern without "/"
     selects top-level names by unanchored search); drop files left empty."""
@@ -431,6 +463,11 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="print every shard and verify the exact cover")
     parser.add_argument("--match", help="test mode: keep only the tests this go test -run pattern selects")
     parser.add_argument(
+        "--concurrency-tier",
+        choices=("concurrent", "stateless"),
+        help="test mode: select either concurrent (-race) or pure stateless test files",
+    )
+    parser.add_argument(
         "--built-files",
         action="store_true",
         help=(
@@ -464,6 +501,8 @@ def main() -> int:
                 parser.error("package mode does not run a command")
             if args.match is not None:
                 parser.error("--match is for test mode")
+            if args.concurrency_tier is not None:
+                parser.error("--concurrency-tier is for test mode")
             if args.split_tests:
                 parser.error("--split-tests is for test mode")
             if args.timeout:
@@ -475,6 +514,8 @@ def main() -> int:
                 parser.error("--race-build requires --built-files")
             if args.built_files:
                 files = built_test_files(files, args.package_dir, race=args.race_build)
+            if args.concurrency_tier is not None:
+                files = filter_concurrency_tier(files, args.concurrency_tier)
             if args.match is not None:
                 files = match_test_files(files, args.match)
             package_dir = args.package_dir.resolve()
