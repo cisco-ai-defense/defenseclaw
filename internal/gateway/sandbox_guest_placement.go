@@ -17,6 +17,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -1299,7 +1300,7 @@ func guestPlacementSkips(simple actionfacts.SimpleCommand) bool {
 // substrate-1 GAP-0500). A script that does not parse counts, and so does a
 // wrapper with options.
 func guestCallRunsUnreadCommand(command, home string) bool {
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	file, err := shellparse.ParseBashRawErr(command)
 	if err != nil {
 		return true
 	}
@@ -1696,7 +1697,7 @@ type guestWalk struct {
 
 // guestOwnShellWalkText walks the script (guestOwnShellWalk).
 func guestOwnShellWalkText(command, cwd, home string) (*guestShellReadings, map[string]bool) {
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	file, err := shellparse.ParseBashRawErr(command)
 	if err != nil || !path.IsAbs(cwd) {
 		return nil, nil
 	}
@@ -2461,7 +2462,7 @@ func guestScriptCallsWork(command, home string, work *int) (calls []guestScriptC
 	if names {
 		cdpath = -1
 	}
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	file, err := shellparse.ParseBashRawErr(command)
 	if err != nil {
 		return nil, cdpath
 	}

@@ -51,15 +51,13 @@ func parsePOSIX(source string, startID int64, wrapperDepth int) parseOutput {
 		return out
 	}
 
-	parser := syntax.NewParser(syntax.Variant(syntax.LangPOSIX))
 	parsedSource := source
-	file, err := parser.Parse(shellparse.Reader(source), "")
+	file, err := shellparse.ParsePOSIXErr(source)
 	if err != nil {
 		if rewritten, ok := normalizePOSIXFunctionKeyword(source); ok {
 			// function f { ...; } is the definition f() { ...; } in Bash and
 			// zsh: read it as that (substrate-1:GAP-0705).
-			parser = syntax.NewParser(syntax.Variant(syntax.LangPOSIX))
-			if parsed, rewrittenErr := parser.Parse(shellparse.Reader(rewritten), ""); rewrittenErr == nil {
+			if parsed, rewrittenErr := shellparse.ParsePOSIXErr(rewritten); rewrittenErr == nil {
 				file, err, parsedSource = parsed, nil, rewritten
 			}
 		}
@@ -71,8 +69,7 @@ func parsePOSIX(source string, startID int64, wrapperDepth int) parseOutput {
 			return out
 		}
 		parsedSource = normalized
-		parser = syntax.NewParser(syntax.Variant(syntax.LangPOSIX))
-		file, err = parser.Parse(shellparse.Reader(normalized), "")
+		file, err = shellparse.ParsePOSIXErr(normalized)
 		if err != nil {
 			out.markInvalid(IssueInvalidSyntax)
 			return out
@@ -225,7 +222,7 @@ func normalizePOSIXFunctionKeyword(source string) (string, bool) {
 	if !strings.Contains(source, "function") {
 		return "", false
 	}
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(shellparse.Reader(source), "")
+	file, err := shellparse.ParseBashErr(source)
 	if err != nil {
 		return "", false
 	}
@@ -280,8 +277,7 @@ func normalizePOSIXFunctionKeyword(source string) (string, bool) {
 // word that may be a descriptor and a >& with a descriptor number are never
 // rewritten.
 func normalizePOSIXAggregateRedirects(source string, nullOnly bool) (string, bool) {
-	parser := syntax.NewParser(syntax.Variant(syntax.LangBash))
-	file, err := parser.Parse(shellparse.Reader(source), "")
+	file, err := shellparse.ParseBashErr(source)
 	if err != nil {
 		return "", false
 	}

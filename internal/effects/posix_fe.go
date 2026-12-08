@@ -79,7 +79,7 @@ func syntaxErrorLine(text string) (line int) {
 			line = 0
 		}
 	}()
-	_, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), "")
+	_, err := shellparse.ParseBashRawErr(text)
 	var pe syntax.ParseError
 	var le syntax.LangError
 	switch {

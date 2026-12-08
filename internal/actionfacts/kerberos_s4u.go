@@ -299,10 +299,7 @@ func exactKerberosS4USecretsDumpInput(
 		strings.IndexByte(commandText, 0) >= 0 {
 		return KerberosS4USecretsDumpFact{}, false
 	}
-	parser := syntax.NewParser(
-		syntax.Variant(syntax.LangPOSIX), syntax.KeepComments(true),
-	)
-	file, err := parser.Parse(shellparse.Reader(commandText), "")
+	file, err := shellparse.ParsePOSIXWithCommentsErr(commandText)
 	if err != nil || len(file.Stmts) != 1 {
 		return KerberosS4USecretsDumpFact{}, false
 	}

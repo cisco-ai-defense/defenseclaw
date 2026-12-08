@@ -51,7 +51,24 @@ func Analyze(input Input) (facts Facts) {
 // runtime-expanded redirect targets of that parse
 // (analyzeWithRedirectTargets).
 func analyze(input Input, twinCommand string, capture *redirectTargetCapture) Facts {
-	facts := analyzeReading(input, twinCommand, capture)
+	var facts Facts
+	if analyzeScopeActive() {
+		if cached, cachedCapture, hit := analyzeScopeLookup(input, twinCommand); hit {
+			facts = cached
+			if capture != nil {
+				*capture = cachedCapture
+			}
+		} else {
+			var localCapture redirectTargetCapture
+			facts = analyzeReading(input, twinCommand, &localCapture)
+			analyzeScopeStore(input, twinCommand, facts, localCapture)
+			if capture != nil {
+				*capture = localCapture
+			}
+		}
+	} else {
+		facts = analyzeReading(input, twinCommand, capture)
+	}
 	if facts.credentialPaths != nil {
 		facts.credentialPaths.budget = input.CredentialWalkBudget
 		facts.credentialPaths.client = slices.Clone(input.ClientSearchCredentialReads)

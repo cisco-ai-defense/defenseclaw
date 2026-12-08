@@ -153,6 +153,13 @@ const (
 	// enforce (no protected target, no proven effect it can stop): an
 	// advisory finding, an alert at most. It is the 1.0.10 alert-only class.
 	ReachAdvisory = "R-ADVISORY"
+	// ReachUncertainEffect: the command falls outside the closed sound safe
+	// core and touches or can reach a protected surface. Default/permissive
+	// alert with a named reason; strict/managed-strict fail closed (block).
+	ReachUncertainEffect = "R-UNCERTAIN"
+	// RuleUncertainEffect is the canonical rule ID for structured uncertain
+	// effects emitted outside the closed safe core.
+	RuleUncertainEffect = "ACTION-UNCERTAIN-EFFECT"
 )
 
 // Record is the proof of a finding that proves nothing a verdict may act
@@ -171,6 +178,13 @@ func (p Proof) Advise() Proof {
 	return p
 }
 
+// UncertainEffect is p as an uncertain-effect proof (ReachUncertainEffect):
+// default/permissive alert with a named reason; strict/managed-strict block.
+func (p Proof) UncertainEffect() Proof {
+	p.Certainty, p.Reach = CertMaybe, ReachUncertainEffect
+	return p
+}
+
 // Enforce is p as a proof that may enforce: the reader's uncertainty
 // marks (Record, Advise) are dropped.
 func (p Proof) Enforce() Proof {
@@ -185,6 +199,11 @@ func (p Proof) Recorded() bool { return p.Certainty == CertMaybe && p.Reach == "
 
 // Advisory reports an Advise proof.
 func (p Proof) Advisory() bool { return p.Certainty == CertMaybe && p.Reach == ReachAdvisory }
+
+// IsUncertainEffect reports a ReachUncertainEffect proof.
+func (p Proof) IsUncertainEffect() bool {
+	return p.Certainty == CertMaybe && p.Reach == ReachUncertainEffect
+}
 
 // Proof is what a finding proves about the call, value-free: no paths, no
 // argv, no matched text. It never leaves the process (not in the public

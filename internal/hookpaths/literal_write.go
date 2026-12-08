@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 
@@ -188,7 +189,17 @@ func literalWriteOperandsWithParsedKnown(command, cwd, home string, depth int, f
 	knownValuesRead := false
 	var shadow *knownShadow
 	if include != nil {
-		shadow = newKnownShadow(file, home)
+		// knownShadow.renameTree mutates *syntax.FuncDecl / *syntax.CallExpr in place;
+		// clone via a private mutable parse only when a function definition or
+		// dynamic eval/source exists in the tree.
+		shadowFile := file
+		if literalWriteNeedsMutableTree(file) {
+			if mutable, mok := shellparse.ParseMutable(command); mok {
+				shadowFile = mutable
+				file = mutable
+			}
+		}
+		shadow = newKnownShadow(shadowFile, home)
 	}
 	for _, root := range file.Stmts {
 		if depth >= 4 || !knownReachedCompound(root) {
@@ -1592,3 +1603,29 @@ func assignedTildeWord(value string, word *syntax.Word, command, home string) st
 }
 
 var assignmentName = lazyregexp.New(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func literalWriteNeedsMutableTree(file *syntax.File) bool {
+	if file == nil {
+		return false
+	}
+	found := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if found {
+			return false
+		}
+		switch typed := node.(type) {
+		case *syntax.FuncDecl:
+			found = true
+			return false
+		case *syntax.CallExpr:
+			if len(typed.Args) > 0 {
+				if name := typed.Args[0].Lit(); name == "eval" || name == "source" || name == "." || name == "alias" || name == "unalias" {
+					found = true
+					return false
+				}
+			}
+		}
+		return true
+	})
+	return found
+}

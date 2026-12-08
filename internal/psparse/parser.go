@@ -43,6 +43,10 @@ type parser struct {
 // Parse parses PowerShell source into a Script. It always returns a non-nil
 // Script; err is reserved for future use and is currently always nil.
 func Parse(src string, opts Options) (*Script, error) {
+	key := callScopeKey{src: src, dialect: opts.Dialect, effects: false}
+	if sc, _, err, hit := callScopeLookup(key); hit {
+		return sc, err
+	}
 	l := newLexer(src)
 	toks := l.lex()
 	p := &parser{toks: toks, dialect: opts.Dialect, src: src}
@@ -57,6 +61,7 @@ func Parse(src string, opts Options) (*Script, error) {
 	sc.Statements = p.parseStatementList(stopTop)
 	sc.Params = p.topParams
 	sc.Diagnostics = append(lexDiagnostics(l, toks), p.diags...)
+	callScopeStore(key, sc, false, nil)
 	return sc, nil
 }
 

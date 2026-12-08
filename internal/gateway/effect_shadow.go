@@ -888,7 +888,7 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 	}
 	unknown := len(result.Unknowns) > 0
 	code := false
-	accounted, reads := map[string]bool{}, map[string]bool{}
+	var accounted, reads map[string]bool
 	for _, f := range facts {
 		kind := f.GetKind()
 		known := f.GetTargetState() == "known" && f.GetRoleState() == "known" && kind != string(effects.KindOpaque)
@@ -900,8 +900,14 @@ func effectReachUnplaced(c *effectClass, result effects.Result, facts []*semanti
 		}
 		t := f.GetTarget()
 		if t.GetType() == "path" && f.GetTargetState() == "known" && t.GetPath() != "" {
+			if accounted == nil {
+				accounted = make(map[string]bool)
+			}
 			accounted[t.GetPath()] = kind != string(effects.KindRead)
 			if kind == string(effects.KindRead) {
+				if reads == nil {
+					reads = make(map[string]bool)
+				}
 				reads[t.GetPath()] = true
 			}
 		}

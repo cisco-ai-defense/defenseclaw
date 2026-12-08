@@ -134,7 +134,7 @@ type targetDirectoryLanding struct {
 // name may land on (targetDirectoryUnknownNames). bounded is true past
 // maxTargetDirectoryForms forms.
 func targetDirectoryForms(command, home string) (reading targetDirectoryReading, bounded bool) {
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(shellparse.Reader(command), "")
+	file, err := shellparse.ParseBashErr(command)
 	if err != nil {
 		return reading, false
 	}

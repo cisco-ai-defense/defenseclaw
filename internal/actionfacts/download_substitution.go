@@ -44,7 +44,7 @@ func ExactPOSIXDownloadSubstitution(facts Facts, input Input) bool {
 		len(facts.Commands) != 2 {
 		return false
 	}
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangPOSIX)).Parse(shellparse.Reader(source), "")
+	file, err := shellparse.ParsePOSIXErr(source)
 	if err != nil || len(file.Stmts) != 1 || len(file.Stmts[0].Redirs) != 0 ||
 		file.Stmts[0].Background || file.Stmts[0].Negated {
 		return false

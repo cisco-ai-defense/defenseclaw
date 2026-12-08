@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -492,7 +493,7 @@ func (s *knownShadow) eval(args []*syntax.Word, certain bool) {
 		}
 		words = append(words, word)
 	}
-	parsed, ok := parseShell(strings.Join(words, " "))
+	parsed, ok := shellparse.ParseMutable(strings.Join(words, " "))
 	if !ok || s.depth >= 8 {
 		s.renameAll()
 		return

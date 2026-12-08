@@ -236,7 +236,7 @@ func relativeHomeWindowsBelow(resolved, home string) (string, bool) {
 // (a hook's tool input). A word with an expansion or an escape is left as
 // written; a command the parser does not read leaves text unchanged.
 func respellQuotedShellWords(text, command string, spellings map[string]string) string {
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(shellparse.Reader(command), "")
+	file, err := shellparse.ParseBashErr(command)
 	if err != nil {
 		return text
 	}
