@@ -13,6 +13,9 @@ import {
   CASCADE_BUILD,
   CASCADE_DATA,
   CASCADE_SETUPS,
+  DETECTION_V2_BUILD,
+  DETECTION_V2_MICROBENCH,
+  DETECTION_V2_UNCERTAIN,
   LLAMAFIREWALL_TIME_AND_COST,
   OTHER_TOOLS,
   PER_SET,
@@ -199,5 +202,30 @@ describe('data/benchmarks.ts matches the benchmarks page', () => {
     for (const [name, anchor] of Object.entries(BENCHMARK_ANCHORS)) {
       assert.ok(ids.has(anchor), `benchmarks.mdx has no heading for ${name} (#${anchor})`);
     }
+  });
+
+  it('Detection Engine v2 (1.0.12): microbenchmark table and prose figures', () => {
+    const [index] = findTable(all, /^question$/i, /^(build and date|measured on)$/i);
+    assert.ok(index, 'index table');
+    const build = column(index, /^(build and date|measured on)$/i);
+    const section = column(index, /^section$/i);
+    const row = index.rows.find((r) => r[section].includes(`#${BENCHMARK_ANCHORS.detectionEngineV2}`));
+    assert.ok(row, 'a row for Detection Engine v2');
+    assert.equal(row[build], DETECTION_V2_BUILD, 'Detection Engine v2 build matches');
+
+    const [micro] = findTable(all, /^workload$/i, /1\.0\.12 v2 median/i, /^speedup$/i);
+    assert.ok(micro, 'Detection Engine v2 microbenchmark table');
+    assert.equal(micro.rows.length, DETECTION_V2_MICROBENCH.length, 'one row per microbenchmark workload');
+    for (const item of DETECTION_V2_MICROBENCH) {
+      const r = rowFor(micro, item.workload);
+      assert.equal(r[column(micro, /baseline median/i)], item.baselineMedian, `${item.workload} baseline`);
+      assert.equal(r[column(micro, /1\.0\.12 v2 median/i)], item.v2Median, `${item.workload} v2`);
+      assert.equal(r[column(micro, /^speedup$/i)], item.speedup, `${item.workload} speedup`);
+      assert.equal(r[column(micro, /memory delta/i)], item.memoryDelta, `${item.workload} memory`);
+      assert.equal(r[column(micro, /allocations delta/i)], item.allocationsDelta, `${item.workload} allocs`);
+    }
+    sentenceHas(DETECTION_V2_UNCERTAIN.medianUs, /BenchmarkEvaluateUncertainEffects/);
+    sentenceHas(DETECTION_V2_UNCERTAIN.budgetShare, /5 ms/);
+    sentenceHas(DETECTION_V2_UNCERTAIN.totalEvaluations, /deterministic evaluations/);
   });
 });
