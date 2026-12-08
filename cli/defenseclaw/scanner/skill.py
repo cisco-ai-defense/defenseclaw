@@ -298,10 +298,13 @@ class SkillScannerWrapper:
             )
             raise SystemExit(1)
 
-        from defenseclaw.scanner._skill_judge_compat import install as install_judge_compat
+        from defenseclaw.scanner import _skill_judge_compat
 
-        # Accept a well-formed answer from any judge model (GAP-2609).
-        install_judge_compat()
+        # Accept a well-formed answer from any judge model (GAP-2609) and
+        # normalize CRLF/CR SKILL.md line endings so frontmatter scanning runs
+        # on Windows and CRLF skills on all platforms.
+        _skill_judge_compat.install()
+        _skill_judge_compat.normalize_skill_text_newlines()
         cfg = self.config
         policy = _scan_policy(ScanPolicy, cfg)
 

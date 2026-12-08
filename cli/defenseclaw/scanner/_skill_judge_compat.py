@@ -56,6 +56,7 @@ FINDING_KEYS = FINDING_REQUIRED | frozenset(FINDING_NULLABLE)
 _MIN_EVIDENCE_ID_DIGITS = 12
 
 _MARKER = "_defenseclaw_judge_compat"
+_NEWLINE_MARKER = "_defenseclaw_skill_newline_compat"
 
 
 def normalize_primary_answer(answer: Any) -> int:
@@ -196,14 +197,59 @@ def use_libyaml_for_rule_packs() -> bool:
     return True
 
 
+def normalize_skill_text_newlines() -> bool:
+    r"""Normalize CRLF/CR line endings when skill-scanner reads SKILL.md.
+
+    The pinned skill-scanner (2.3.3) reads SKILL.md via ``read_text_strict``
+    in binary mode, leaving ``\r\n`` intact in ``raw_content``, while
+    ``python-frontmatter`` normalizes ``post.content`` (``body``) to ``\n``.
+    ``SkillLoader._parse_skill_md`` then checks ``raw_content.rstrip().endswith(body)``
+    to locate the end of frontmatter; for any CRLF SKILL.md (the Windows default
+    or a crafted CRLF skill on any OS) that check fails, ``instruction_body_line_offset``
+    falls back to ``0``, and ``StaticAnalyzer._frontmatter_text_view`` returns ``None``,
+    skipping YARA, signature, and semantic-directive checks on frontmatter fields
+    such as ``description``.
+
+    Normalizing ``\r\n`` and lone ``\r`` to ``\n`` in ``SkillLoader._read_skill_text_file``
+    matches Python universal-newline reading already used by ``SkillFile.read_content``
+    and ``python-frontmatter``, restoring the exact physical line offset and
+    frontmatter scanning on all platforms. Idempotent. Returns False, and changes
+    nothing, when the scanner does not expose ``SkillLoader._read_skill_text_file``.
+    """
+    try:
+        from skill_scanner.core.loader import SkillLoader
+    except ImportError:
+        return False
+    if not isinstance(SkillLoader, type):
+        return False
+    original = getattr(SkillLoader, "_read_skill_text_file", None)
+    if not callable(original):
+        _log.debug("skill-scanner has no SkillLoader._read_skill_text_file hook; SKILL.md is read as shipped")
+        return False
+    if getattr(original, _NEWLINE_MARKER, False) is True:
+        return True
+
+    @functools.wraps(original)
+    def _read_skill_text_file(self: Any, *args: Any, **kwargs: Any) -> str:
+        text = original(self, *args, **kwargs)
+        if isinstance(text, str) and "\r" in text:
+            return text.replace("\r\n", "\n").replace("\r", "\n")
+        return text
+
+    setattr(_read_skill_text_file, _NEWLINE_MARKER, True)
+    SkillLoader._read_skill_text_file = _read_skill_text_file  # type: ignore[method-assign]
+    return True
+
+
 def main() -> Any:
-    """Run the skill-scanner command line with the judge-answer fix installed.
+    """Run the skill-scanner command line with the compatibility fixes installed.
 
     The scanner runtimes start this instead of the bare skill-scanner console
     script: ``sys.argv`` is the skill-scanner command line.
     """
     install()
     use_libyaml_for_rule_packs()
+    normalize_skill_text_newlines()
     matches = [e for e in importlib.metadata.entry_points(group="console_scripts") if e.name == "skill-scanner"]
     if len(matches) != 1:
         print("defenseclaw: the skill-scanner command is not installed", file=sys.stderr)
