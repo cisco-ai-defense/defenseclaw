@@ -3718,6 +3718,14 @@ func (s *Sidecar) inspectionAvailabilityObserver() func(error) {
 	}
 }
 
+// inspectionVerified reports whether a managed-inspection outcome has been
+// observed since the inspector was last rebuilt.
+func (s *Sidecar) inspectionVerified() bool {
+	s.inspectionMu.RLock()
+	defer s.inspectionMu.RUnlock()
+	return s.inspectionObserved
+}
+
 // inspectionAvailability reports the last managed-inspection outcome.
 // False until a provider has been built at least once, which is why the
 // managed guardrail probes at startup.
@@ -6421,6 +6429,12 @@ func (s *Sidecar) runManagedEnterpriseMultiHookGuardrail(ctx context.Context, re
 			// enforcement_enabled describes the configured hook mode, so
 			// say plainly that nothing is inspecting behind it.
 			detail["hint"] = "remote inspection is unreachable; tool calls are not being inspected"
+		} else if !s.currentConfig().StandaloneEnterprise() {
+			// Remote inspection is not proven until its first outcome (a
+			// provider whose boot-time token refresh failed reads available
+			// but unknown): inspection_verified says which, without changing
+			// the boolean inspection_available contract.
+			detail["inspection_verified"] = s.inspectionVerified()
 		}
 		s.addStandaloneAIDefenseHealth(detail)
 		s.health.SetGuardrail(state, status, detail)

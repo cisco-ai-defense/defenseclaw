@@ -162,7 +162,10 @@ func TestInvalidActionOnLifecycleEventsKeepsPerUserAndSecureClientBytes(t *testi
 			t.Fatalf("unknown golden profile %q", want.Profile)
 		}
 		code := sp.decide(opts, []byte(want.Body))
-		if code != 0 || strings.Contains(stdout.String(), `"deny"`) || strings.Contains(stdout.String(), `"block"`) {
+		// A follow-up message (Cursor's stop answer) starts another prompt,
+		// so it is no neutral answer either.
+		if code != 0 || strings.Contains(stdout.String(), `"deny"`) || strings.Contains(stdout.String(), `"block"`) ||
+			strings.Contains(stdout.String(), `"followup_message"`) {
 			t.Errorf("%s/%s %s body=%s: lifecycle event not neutral: code=%d stdout=%q stderr=%q",
 				want.Connector, want.Event, want.Profile, want.Body, code, stdout.String(), stderr.String())
 		}

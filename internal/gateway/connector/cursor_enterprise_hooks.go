@@ -133,12 +133,24 @@ func RenderWindowsCursorEnterpriseAdapter(hookBinary, failMode string) ([]byte, 
 }
 
 func renderWindowsCursorAdapter(hookBinary, failMode string, managed bool, timeoutMS int) ([]byte, error) {
-	return renderWindowsCursorAdapterWithTargets(hookBinary, failMode, managed, timeoutMS, "")
+	return renderWindowsCursorAdapterWithTargets(hookBinary, failMode, managed, timeoutMS, "", false)
 }
 
 // RenderWindowsCursorEnterpriseAdapterForTargets selects delivery fallback by
 // process SID, not by the last user to reconcile the singleton machine policy.
 func RenderWindowsCursorEnterpriseAdapterForTargets(hookBinary string, modes map[string]string) ([]byte, error) {
+	return renderWindowsCursorEnterpriseAdapterForTargets(hookBinary, modes, false)
+}
+
+// RenderWindowsCursorSecureClientAdapterForTargets is the mapped adapter of a
+// Secure Client deployment. Secure Client hooks never fail closed, so a local
+// adapter failure (a missing or stuck launcher) lets Cursor run the call; a
+// launcher's own answer, a block included, is passed through unchanged.
+func RenderWindowsCursorSecureClientAdapterForTargets(hookBinary string, modes map[string]string) ([]byte, error) {
+	return renderWindowsCursorEnterpriseAdapterForTargets(hookBinary, modes, true)
+}
+
+func renderWindowsCursorEnterpriseAdapterForTargets(hookBinary string, modes map[string]string, secureClient bool) ([]byte, error) {
 	if err := validateAbsoluteLocalWindowsPath("Cursor hook executable", hookBinary); err != nil {
 		return nil, err
 	}
@@ -158,7 +170,7 @@ func RenderWindowsCursorEnterpriseAdapterForTargets(hookBinary string, modes map
 	if len(encoded) > windowsCursorTargetModesJSON64Max {
 		return nil, errors.New("cursor target mode map exceeds size limit")
 	}
-	return renderWindowsCursorAdapterWithTargets(hookBinary, "closed", true, cursorAdapterTimeoutMS, encoded)
+	return renderWindowsCursorAdapterWithTargets(hookBinary, "closed", true, cursorAdapterTimeoutMS, encoded, secureClient)
 }
 
 var windowsCursorAdapterSIDPattern = lazyregexp.New(`^S-[0-9]+(?:-[0-9]+)+$`)
@@ -184,13 +196,16 @@ func WindowsCursorEnterpriseAdapterTargetModes(adapter []byte, hookBinary string
 		return nil, err
 	}
 	expected, err := RenderWindowsCursorEnterpriseAdapterForTargets(hookBinary, modes)
+	if err == nil && !bytes.Equal(expected, adapter) {
+		expected, err = RenderWindowsCursorSecureClientAdapterForTargets(hookBinary, modes)
+	}
 	if err != nil || !bytes.Equal(expected, adapter) {
 		return nil, errors.New("cursor mapped adapter identity changed")
 	}
 	return modes, nil
 }
 
-func renderWindowsCursorAdapterWithTargets(hookBinary, failMode string, managed bool, timeoutMS int, targetModesJSON64 string) ([]byte, error) {
+func renderWindowsCursorAdapterWithTargets(hookBinary, failMode string, managed bool, timeoutMS int, targetModesJSON64 string, secureClient bool) ([]byte, error) {
 	if strings.TrimSpace(hookBinary) == "" {
 		return nil, fmt.Errorf("Cursor hook executable is empty") //nolint:staticcheck // Preserve the product or platform name in this operator diagnostic.
 	}
@@ -207,6 +222,7 @@ func renderWindowsCursorAdapterWithTargets(hookBinary, failMode string, managed 
 		HookBinaryPS:            powershellLiteralBody(hookBinary),
 		HookTimeoutMS:           timeoutMS,
 		CursorTargetModesJSON64: targetModesJSON64,
+		CursorSecureClientOpen:  secureClient && targetModesJSON64 != "",
 	})
 	if err != nil {
 		return nil, fmt.Errorf("render Cursor adapter template: %w", err)

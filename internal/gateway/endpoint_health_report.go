@@ -41,6 +41,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -49,6 +50,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/asciifold"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/managed/cloudreg"
 	"github.com/defenseclaw/defenseclaw/internal/observability/delivery"
@@ -147,22 +149,26 @@ const (
 // Error classes: the closed set every error string maps to. The input text
 // is never copied into the report.
 const (
-	endpointHealthErrorClassNone               = ""
-	endpointHealthErrorClassPermissionDenied   = "PERMISSION_DENIED"
-	endpointHealthErrorClassConfigWriteDenied  = "CONFIG_WRITE_DENIED"
-	endpointHealthErrorClassNotFound           = "NOT_FOUND"
-	endpointHealthErrorClassAccountSignedOut   = "ACCOUNT_SIGNED_OUT"
-	endpointHealthErrorClassAccountUnavailable = "ACCOUNT_UNAVAILABLE"
-	endpointHealthErrorClassUserPath           = "USER_PATH"
-	endpointHealthErrorClassTimeout            = "TIMEOUT"
-	endpointHealthErrorClassCanceled           = "CANCELED"
-	endpointHealthErrorClassUnreachable        = "UNREACHABLE"
-	endpointHealthErrorClassAuthFailed         = "AUTH_FAILED"
-	endpointHealthErrorClassInvalidConfig      = "INVALID_CONFIG"
-	endpointHealthErrorClassBusy               = "BUSY"
-	endpointHealthErrorClassDiskFull           = "DISK_FULL"
-	endpointHealthErrorClassContractUnverified = "HOOK_CONTRACT_UNVERIFIED"
-	endpointHealthErrorClassOther              = "OTHER"
+	endpointHealthErrorClassNone              = ""
+	endpointHealthErrorClassPermissionDenied  = "PERMISSION_DENIED"
+	endpointHealthErrorClassConfigWriteDenied = "CONFIG_WRITE_DENIED"
+	endpointHealthErrorClassNotFound          = "NOT_FOUND"
+	endpointHealthErrorClassAccountSignedOut  = "ACCOUNT_SIGNED_OUT"
+	// endpointHealthErrorClassSessionDisconnected is a pending target whose
+	// account is still signed in (a disconnected Windows session): its hooks
+	// are not written yet, but it can run agents.
+	endpointHealthErrorClassSessionDisconnected = "SESSION_DISCONNECTED"
+	endpointHealthErrorClassAccountUnavailable  = "ACCOUNT_UNAVAILABLE"
+	endpointHealthErrorClassUserPath            = "USER_PATH"
+	endpointHealthErrorClassTimeout             = "TIMEOUT"
+	endpointHealthErrorClassCanceled            = "CANCELED"
+	endpointHealthErrorClassUnreachable         = "UNREACHABLE"
+	endpointHealthErrorClassAuthFailed          = "AUTH_FAILED"
+	endpointHealthErrorClassInvalidConfig       = "INVALID_CONFIG"
+	endpointHealthErrorClassBusy                = "BUSY"
+	endpointHealthErrorClassDiskFull            = "DISK_FULL"
+	endpointHealthErrorClassContractUnverified  = "HOOK_CONTRACT_UNVERIFIED"
+	endpointHealthErrorClassOther               = "OTHER"
 )
 
 // Values of the guardian, inspection, CMID, delivery and audit store fields.
@@ -328,6 +334,10 @@ type endpointHealthGuardianSource struct {
 	// ReadAt is when the file was read; staleness is measured from it.
 	ReadAt  time.Time
 	Targets []endpointHealthGuardianTarget
+	// SignedIn are the user ids with a session now (on Windows a
+	// disconnected session too). A pending target of such a user is a
+	// protection gap, not an account waiting to sign in.
+	SignedIn map[string]bool
 }
 
 // endpointHealthSources are the plain, already-read inputs of one report.
@@ -660,14 +670,19 @@ func applyEndpointHealthGuardian(
 			report.GuardianState = endpointHealthGuardianStale
 			add(endpointHealthReasonGuardianStale, endpointHealthComponentGuardian, endpointHealthStatusDegraded, "")
 		}
+		pendingSignedIn := map[string]bool{}
 		for _, target := range guardian.Targets {
 			entry := connectorFor(target.Connector)
 			entry.Targets++
 			report.HooksTargets++
+			signedIn := target.Pending && target.UserID != "" && guardian.SignedIn[target.UserID]
 			switch {
 			case target.Pending:
 				entry.Pending++
 				report.HooksPending++
+				if signedIn {
+					pendingSignedIn[entry.Connector] = true
+				}
 			case target.OK:
 				entry.OK++
 				report.HooksOK++
@@ -685,8 +700,12 @@ func applyEndpointHealthGuardian(
 			if kind := useridentity.KindForID(target.UserID); kind != "" {
 				failing.UserID, failing.UserIDKind = strings.TrimSpace(target.UserID), kind
 			}
-			// A pending target waits for its account's session.
+			// A pending target waits for its account's session; one whose
+			// account is still signed in (disconnected) is not waiting.
 			failing.ErrorClass = endpointHealthErrorClassAccountSignedOut
+			if signedIn {
+				failing.ErrorClass = endpointHealthErrorClassSessionDisconnected
+			}
 			if !target.Pending {
 				failing.ErrorClass = endpointHealthErrorClass(target.Error)
 				if failing.ErrorClass == endpointHealthErrorClassNone {
@@ -700,12 +719,14 @@ func applyEndpointHealthGuardian(
 		// a profile nobody uses, a Mac at the login window): its hooks are
 		// written at that sign-in, and the account cannot run an agent before
 		// it. It stays in hooks.pending and failing_targets but never makes
-		// the host degraded or unhealthy.
+		// the host degraded or unhealthy. A pending target whose account is
+		// still signed in (a disconnected Windows session can run agents) is
+		// a protection gap and raises HOOKS_PARTIAL.
 		if report.HooksFailed > 0 && report.HooksOK == 0 {
 			add(endpointHealthReasonHooksNone, endpointHealthComponentHooks, endpointHealthStatusUnhealthy, "")
 		}
 		for _, entry := range connectors {
-			if entry.Failed > 0 {
+			if entry.Failed > 0 || pendingSignedIn[entry.Connector] {
 				add(endpointHealthReasonHooksPartial, endpointHealthComponentHooks, endpointHealthStatusDegraded, entry.Connector)
 			}
 		}
@@ -1143,6 +1164,26 @@ func readEndpointHealthGuardianState(dataDir string, now time.Time) (endpointHea
 	return out, nil
 }
 
+// endpointHealthSessionUsers lists the user ids signed in now; tests replace it.
+var endpointHealthSessionUsers = enterprisehooks.WindowsSignedInSessionUsers
+
+// endpointHealthSignedInUsers reads the signed-in users only when a guardian
+// target is pending, within the source timeout. A read that fails keeps the
+// users it identified: the others stay judged as waiting to sign in.
+func endpointHealthSignedInUsers(ctx context.Context, guardian endpointHealthGuardianSource) map[string]bool {
+	if !slices.ContainsFunc(guardian.Targets, func(t endpointHealthGuardianTarget) bool { return t.Pending }) {
+		return nil
+	}
+	users, _ := endpointHealthRead(ctx, endpointHealthSourceTimeout, func(context.Context) (map[string]bool, error) {
+		users, err := endpointHealthSessionUsers()
+		if len(users) > 0 {
+			return users, nil
+		}
+		return users, err
+	})
+	return users
+}
+
 // endpointHealthCursor is the reporter's memory between two reports: the
 // running totals the "since last report" counts are taken from and when
 // pending guardian targets were first seen. The reporter owns one and
@@ -1234,6 +1275,7 @@ func (s *Sidecar) collectEndpointHealthSources(ctx context.Context, cursor *endp
 		if err != nil {
 			src.SourceErrors = append(src.SourceErrors, endpointHealthSourceGuardianState)
 		} else {
+			guardian.SignedIn = endpointHealthSignedInUsers(ctx, guardian)
 			src.Guardian = guardian
 		}
 	} else {

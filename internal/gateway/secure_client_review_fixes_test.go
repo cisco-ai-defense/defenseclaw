@@ -51,3 +51,17 @@ func TestSessionStartBlockWithoutReasonIsNotIncomplete(t *testing.T) {
 		t.Fatal("an unfinished start check must still read as incomplete")
 	}
 }
+
+// A provider whose first token refresh failed leaves inspection available but
+// unverified until the first outcome; an outcome verifies it.
+func TestInspectionVerifiedFollowsTheFirstOutcome(t *testing.T) {
+	s := &Sidecar{}
+	s.setInspectionAvailability(nil)
+	if available, _ := s.inspectionAvailability(); !available || s.inspectionVerified() {
+		t.Fatalf("after a rebuild: available=%t verified=%t, want available and unverified", available, s.inspectionVerified())
+	}
+	s.inspectionAvailabilityObserver()(nil)
+	if !s.inspectionVerified() {
+		t.Fatal("an inspection outcome must verify inspection")
+	}
+}

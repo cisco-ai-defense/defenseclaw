@@ -434,7 +434,7 @@ func TestEndpointHealthErrorClassNeverLeaksInput(t *testing.T) {
 	closed := map[string]bool{}
 	for _, class := range []string{
 		endpointHealthErrorClassPermissionDenied, endpointHealthErrorClassConfigWriteDenied,
-		endpointHealthErrorClassNotFound, endpointHealthErrorClassAccountSignedOut,
+		endpointHealthErrorClassNotFound, endpointHealthErrorClassAccountSignedOut, endpointHealthErrorClassSessionDisconnected,
 		endpointHealthErrorClassAccountUnavailable, endpointHealthErrorClassUserPath,
 		endpointHealthErrorClassTimeout, endpointHealthErrorClassCanceled, endpointHealthErrorClassUnreachable,
 		endpointHealthErrorClassAuthFailed, endpointHealthErrorClassInvalidConfig, endpointHealthErrorClassBusy,
