@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 // The identity spool.
@@ -674,7 +675,7 @@ func writeSpoolBytes(dir, name, pattern string, data []byte, setOwnership func(s
 		err = setOwnership(tmpName)
 	}
 	if err == nil {
-		err = os.Rename(tmpName, filepath.Join(dir, name))
+		err = winpath.ReplaceFile(tmpName, filepath.Join(dir, name))
 	}
 	return err
 }
