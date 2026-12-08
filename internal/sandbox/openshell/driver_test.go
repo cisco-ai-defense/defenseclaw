@@ -18,6 +18,7 @@ package openshell_test
 
 import (
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -75,8 +76,9 @@ func TestGatewayDriver(t *testing.T) {
 // identity from the gateway and names images no registry serves.
 func TestDriverTable(t *testing.T) {
 	docker, ok := openshell.LookupDriver("docker")
-	if !ok || docker != (openshell.Driver{Name: openshell.DriverDocker, HostMounts: true, SandboxLimits: true, StopFlushes: true}) {
-		t.Fatalf("docker = %+v, %v", docker, ok)
+	wantDocker, _ := openshell.LookupDriverForOS("docker", runtime.GOOS)
+	if !ok || docker != wantDocker {
+		t.Fatalf("docker = %+v, %v; want %+v", docker, ok, wantDocker)
 	}
 	vm, ok := openshell.LookupDriver("vm")
 	if !ok || vm.Name != openshell.DriverVM || vm.HostMounts || vm.SandboxLimits || !vm.RunFilesInImage || !vm.GatewayIdentity ||
@@ -94,5 +96,42 @@ func TestDriverTable(t *testing.T) {
 	// The zero Driver fails closed.
 	if zero := (openshell.Driver{}); zero.HostMounts || zero.SandboxLimits || zero.RunFilesInImage || zero.StopFlushes {
 		t.Fatalf("zero Driver = %+v", zero)
+	}
+}
+
+// GAP-4329: on macOS Docker Desktop, host bind mounts go through the fakeowner
+// stacked filesystem over virtiofs, which Landlock ABI 8 denies with EACCES.
+// The docker driver therefore disables host mounts on darwin and delivers
+// per-run harness config via RunFilesInImage (container overlayfs) while
+// keeping Docker sandbox resource limits and flush-on-stop semantics.
+func TestLookupDriverForOSAndGatewayDriverForOS(t *testing.T) {
+	linuxDocker, ok := openshell.LookupDriverForOS("docker", "linux")
+	if !ok || linuxDocker != (openshell.Driver{
+		Name: openshell.DriverDocker, HostMounts: true, SandboxLimits: true, StopFlushes: true,
+	}) {
+		t.Fatalf("linux docker = %+v, %v", linuxDocker, ok)
+	}
+
+	darwinDocker, ok := openshell.LookupDriverForOS("docker", "darwin")
+	if !ok || darwinDocker.Name != openshell.DriverDocker ||
+		darwinDocker.HostMounts || !darwinDocker.RunFilesInImage ||
+		!darwinDocker.SandboxLimits || !darwinDocker.StopFlushes ||
+		darwinDocker.GatewayIdentity || darwinDocker.ImageCache != "" ||
+		darwinDocker.ImageRepository != "defenseclaw.invalid/sandbox" ||
+		!strings.Contains(darwinDocker.MountRefusal, "fakeowner") ||
+		!strings.Contains(darwinDocker.MountRefusal, "Landlock") {
+		t.Fatalf("darwin docker = %+v, %v", darwinDocker, ok)
+	}
+
+	if legacy, ok := openshell.LookupDriverForOS("", "darwin"); !ok || legacy != darwinDocker {
+		t.Fatalf(`LookupDriverForOS("", "darwin") = %+v, %v; want %+v`, legacy, ok, darwinDocker)
+	}
+
+	info := &openshell.GatewayInfo{ComputeDrivers: []openshell.ComputeDriverInfo{{Name: "docker", DriverName: "docker"}}}
+	if got, err := openshell.GatewayDriverForOS(info, "linux"); err != nil || got != linuxDocker {
+		t.Fatalf("GatewayDriverForOS(linux) = %+v, %v; want %+v", got, err, linuxDocker)
+	}
+	if got, err := openshell.GatewayDriverForOS(info, "darwin"); err != nil || got != darwinDocker {
+		t.Fatalf("GatewayDriverForOS(darwin) = %+v, %v; want %+v", got, err, darwinDocker)
 	}
 }

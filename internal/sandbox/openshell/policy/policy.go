@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"net/netip"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -184,6 +185,14 @@ type Input struct {
 	EgressPort int
 	// HarnessReadOnly lists harness install roots outside the system base.
 	HarnessReadOnly []string
+	// BindReadOnly lists read-only bind-mount targets (such as per-run
+	// managed harness configuration files under /etc or /usr) that must stay
+	// verbatim in filesystem_policy.read_only even when a parent directory is
+	// already listed. Under Linux Landlock with single-file bind mounts (for
+	// example Docker Desktop virtiofs on macOS), a PathBeneath rule on the
+	// parent directory's inode does not authorize opening a separate mount's
+	// inode beneath it.
+	BindReadOnly []string
 	// ExtraRules are additional allow rules (for example consented host
 	// ports). Keys must not use the reserved defenseclaw_ or _provider_
 	// prefixes. An endpoint may reach host.openshell.internal (in any
@@ -285,6 +294,16 @@ func Render(in Input) (*v1.SandboxPolicy, error) {
 	}
 	readWrite = collapsePaths(readWrite)
 	readOnly = collapsePaths(readOnly, readWrite)
+	if len(in.BindReadOnly) > 0 {
+		for _, p := range in.BindReadOnly {
+			if !path.IsAbs(p) || path.Clean(p) != p || p == "/" {
+				return nil, fmt.Errorf("openshell policy: bind read-only path %q must be absolute and clean", p)
+			}
+			readOnly = append(readOnly, p)
+		}
+		sort.Strings(readOnly)
+		readOnly = slices.Compact(readOnly)
+	}
 
 	rules := map[string]v1.NetworkPolicyRule{}
 	if profile != ProfileStrict {

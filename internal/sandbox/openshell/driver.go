@@ -19,6 +19,7 @@ package openshell
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 )
 
@@ -96,8 +97,15 @@ type Driver struct {
 	ImageCache string
 }
 
+// dockerDarwinMountRefusal explains why host bind mounts are disabled for the
+// docker driver on macOS: Docker Desktop mounts macOS host paths through its
+// fakeowner stacked filesystem over virtiofs, and Linux Landlock ABI 8 rejects
+// open()/opendir() on fakeowner mounts with EACCES even when PathBeneath rules
+// are added on the mount and target files.
+const dockerDarwinMountRefusal = "Docker Desktop on macOS mounts host folders through fakeowner, which Linux Landlock denies"
+
 // drivers is the table: what each compute driver DefenseClaw drives can
-// and cannot do.
+// and cannot do on Linux (and other non-darwin hosts).
 var drivers = map[ComputeDriver]Driver{
 	DriverDocker: {Name: DriverDocker, HostMounts: true, SandboxLimits: true, StopFlushes: true},
 	DriverVM: {
@@ -106,6 +114,27 @@ var drivers = map[ComputeDriver]Driver{
 		ImageCache:      ".local/state/openshell/vm-driver/images",
 		MountRefusal:    "the OpenShell MicroVM (vm) driver mounts no host folders",
 	},
+}
+
+// dockerDarwinDriver is DriverDocker on macOS: Docker Desktop exposes macOS
+// bind mounts via fakeowner, which fails under Landlock ABI 8 with EACCES, so
+// sandboxes run in copy mode (container overlayfs) and bake per-run harness
+// config files into a run image (overlayfs) instead of bind-mounting them.
+var dockerDarwinDriver = Driver{
+	Name:            DriverDocker,
+	RunFilesInImage: true,
+	SandboxLimits:   true,
+	StopFlushes:     true,
+	ImageRepository: "defenseclaw.invalid/sandbox",
+	MountRefusal:    dockerDarwinMountRefusal,
+}
+
+func driverForOS(name ComputeDriver, goos string) (Driver, bool) {
+	if name == DriverDocker && goos == "darwin" {
+		return dockerDarwinDriver, true
+	}
+	d, ok := drivers[name]
+	return d, ok
 }
 
 // driverBinaryPrefix starts the name a compute driver's binary advertises
@@ -117,24 +146,34 @@ const driverBinaryPrefix = "openshell-driver-"
 var ErrUnsupportedDriver = errors.New("openshell: DefenseClaw drives gateways that run the docker or vm compute driver")
 
 // LookupDriver returns the Driver of a compute driver's name, as a record
-// keeps it. The empty name is docker: records from before the driver was
-// kept were all made on docker. An unknown name returns the zero Driver
-// and false.
+// keeps it, for the current host OS. The empty name is docker: records from
+// before the driver was kept were all made on docker. An unknown name returns
+// the zero Driver and false.
 func LookupDriver(name string) (Driver, bool) {
+	return LookupDriverForOS(name, runtime.GOOS)
+}
+
+// LookupDriverForOS returns the Driver of a compute driver's name for goos.
+func LookupDriverForOS(name, goos string) (Driver, bool) {
 	if name == "" {
-		return drivers[DriverDocker], true
+		return driverForOS(DriverDocker, goos)
 	}
-	d, ok := drivers[ComputeDriver(name)]
-	return d, ok
+	return driverForOS(ComputeDriver(name), goos)
 }
 
 // GatewayDriver returns the Driver of the compute driver a gateway reports
-// (GetGatewayInfo). The gateway-selected name decides; a driver reported
-// without one is judged by its binary's name ("openshell-driver-vm" is vm).
-// A gateway that reports no driver, several, a driver DefenseClaw does not
-// drive (podman, kubernetes), or a name and binary that disagree is refused
-// with ErrUnsupportedDriver and an error that names what it reports.
+// (GetGatewayInfo) for the current host OS. The gateway-selected name decides;
+// a driver reported without one is judged by its binary's name
+// ("openshell-driver-vm" is vm). A gateway that reports no driver, several, a
+// driver DefenseClaw does not drive (podman, kubernetes), or a name and binary
+// that disagree is refused with ErrUnsupportedDriver and an error that names
+// what it reports.
 func GatewayDriver(info *GatewayInfo) (Driver, error) {
+	return GatewayDriverForOS(info, runtime.GOOS)
+}
+
+// GatewayDriverForOS is GatewayDriver for a specific host GOOS.
+func GatewayDriverForOS(info *GatewayInfo, goos string) (Driver, error) {
 	if info == nil || len(info.ComputeDrivers) == 0 {
 		return Driver{}, fmt.Errorf("%w; this gateway reports no compute driver", ErrUnsupportedDriver)
 	}
@@ -147,8 +186,8 @@ func GatewayDriver(info *GatewayInfo) (Driver, error) {
 			ErrUnsupportedDriver, strings.Join(names, ", "))
 	}
 	reported := info.ComputeDrivers[0]
-	byBinary, binaryKnown := drivers[ComputeDriver(strings.TrimPrefix(reported.DriverName, driverBinaryPrefix))]
-	d, known := drivers[ComputeDriver(reported.Name)]
+	byBinary, binaryKnown := driverForOS(ComputeDriver(strings.TrimPrefix(reported.DriverName, driverBinaryPrefix)), goos)
+	d, known := driverForOS(ComputeDriver(reported.Name), goos)
 	switch {
 	case reported.Name == "" && binaryKnown:
 		return byBinary, nil

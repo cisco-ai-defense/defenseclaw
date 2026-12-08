@@ -538,7 +538,8 @@ func (m *Manager) create(ctx context.Context, gw *Gateway, b *liveSandbox, in cr
 		Profile: policy.Profile(eff.Profile), Harness: spec.Name, Workdir: rec.Workdir,
 		WorkdirMode: policy.WorkdirMode(in.mode), RunAsUser: strconv.Itoa(img.UID), RunAsGroup: strconv.Itoa(img.GID),
 		IngressPort: m.opts.IngressPort, EgressPort: m.opts.EgressPort, HarnessReadOnly: []string{spec.InstallRoot()},
-		HostPorts: eff.MCP.HostPorts, APIPort: m.opts.APIPort, GatewayPort: policyGatewayPort(gw.Port),
+		BindReadOnly: runConfigMountTargets(delivered.mounts),
+		HostPorts:    eff.MCP.HostPorts, APIPort: m.opts.APIPort, GatewayPort: policyGatewayPort(gw.Port),
 		// Without an ingress provider nothing else opens the ingress.
 		IngressRule: rec.TokenDelivery == config.OpenShellTokenDeliveryEnv,
 	}

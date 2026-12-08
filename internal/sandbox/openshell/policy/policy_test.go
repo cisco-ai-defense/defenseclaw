@@ -223,6 +223,50 @@ func TestRenderFilesystem(t *testing.T) {
 			t.Errorf("%s is under the workdir and must be enforced by its mount only", inside)
 		}
 	}
+
+	// GAP-4329: BindReadOnly single-file bind-mount targets under /etc or /usr
+	// stay verbatim in filesystem_policy.read_only (not collapsed into their
+	// parent directory), sorted and deduplicated, and round-trip cleanly.
+	bound := baseInput(ProfileOpen, "claudecode")
+	bound.BindReadOnly = []string{
+		"/etc/claude-code/managed-settings.d/60-defenseclaw-run.json",
+		"/etc/claude-code/managed-mcp.json",
+		"/etc/claude-code/managed-settings.d/50-defenseclaw.json",
+		"/etc/claude-code/managed-mcp.json",
+		"/usr/local/lib/defenseclaw/run/claude-mcp-servers.json",
+		"/etc",
+	}
+	pol := mustRender(t, bound)
+	ro := pol.Filesystem.ReadOnly
+	if !slices.IsSorted(ro) {
+		t.Fatalf("read_only is not sorted: %v", ro)
+	}
+	if dup := slices.Compact(slices.Clone(ro)); len(dup) != len(ro) {
+		t.Fatalf("read_only has duplicates: %v", ro)
+	}
+	for _, want := range []string{
+		"/etc",
+		"/etc/claude-code/managed-mcp.json",
+		"/etc/claude-code/managed-settings.d/50-defenseclaw.json",
+		"/etc/claude-code/managed-settings.d/60-defenseclaw-run.json",
+		"/usr",
+		"/usr/local/lib/defenseclaw/run/claude-mcp-servers.json",
+	} {
+		if !slices.Contains(ro, want) {
+			t.Errorf("read_only missing %q: %v", want, ro)
+		}
+	}
+	raw, _, err := MarshalYAML(pol)
+	if err != nil {
+		t.Fatalf("MarshalYAML: %v", err)
+	}
+	roundTripped, err := ParseYAML(raw)
+	if err != nil {
+		t.Fatalf("ParseYAML: %v", err)
+	}
+	if !slices.Equal(roundTripped.Filesystem.ReadOnly, ro) {
+		t.Errorf("round-trip read_only = %v, want %v", roundTripped.Filesystem.ReadOnly, ro)
+	}
 }
 
 func TestRenderRejectsUnsafeInput(t *testing.T) {
@@ -260,6 +304,10 @@ func TestRenderRejectsUnsafeInput(t *testing.T) {
 		"mount-parent-of-system": mutate(func(in *Input) { in.Mounts = []Mount{{Target: "/", ReadOnly: true}} }),
 		"mount-parent-of-work":   mutate(func(in *Input) { in.Mounts = []Mount{{Target: "/work", ReadOnly: false}} }),
 		"harness-root-slash":     mutate(func(in *Input) { in.HarnessReadOnly = []string{"/"} }),
+		"bind-ro-relative":       mutate(func(in *Input) { in.BindReadOnly = []string{"etc/claude-code/managed-mcp.json"} }),
+		"bind-ro-unclean":        mutate(func(in *Input) { in.BindReadOnly = []string{"/etc/claude-code/../managed-mcp.json"} }),
+		"bind-ro-slash":          mutate(func(in *Input) { in.BindReadOnly = []string{"/"} }),
+		"bind-ro-rw-collision":   mutate(func(in *Input) { in.BindReadOnly = []string{"/work/myapp"} }),
 		"reserved-rule": mutate(func(in *Input) {
 			in.ExtraRules = map[string]v1.NetworkPolicyRule{"defenseclaw_x": anyRule("example.org", 443)}
 		}),
