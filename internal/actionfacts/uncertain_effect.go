@@ -2213,7 +2213,7 @@ func evaluateUncertainEffectsDepth(input Input, facts Facts, depth int) []Uncert
 				if depth < maxNestedShellDepth {
 					if nestedBody, ok := extractStaticNestedShellBody(n, stmtOf[n]); ok && len(nestedBody) <= maxCommandBytes {
 						if nf, parsed := shellparse.Parse(nestedBody); parsed && nf != nil {
-							nestedCtx := buildUncertainCommandContext(nf, nestedBody, input.CWD, input.ActiveHome, maxUncertainASTNodes-nodes)
+							nestedCtx := buildUncertainCommandContext(nf, nestedBody, input.CWD, input.ActiveHome, maxUncertainASTNodes-nodes, depth+1)
 							if curCtx != nil && curCtx.hasProtectedReach {
 								nestedCtx.hasProtectedReach = true
 							}
