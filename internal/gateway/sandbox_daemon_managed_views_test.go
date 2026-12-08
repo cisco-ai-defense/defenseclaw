@@ -324,18 +324,19 @@ func newIdleReleasedSandboxFixture(t *testing.T, squat func(*sandboxDaemonFixtur
 		if stop, err := f.d.check(context.Background()); stop || err != nil || f.d.listening() {
 			t.Fatalf("idle check did not release listeners: stop %t, err %v", stop, err)
 		}
-		squatted := squat != nil && attempt == 1
-		if squatted {
-			squat(f)
-		}
+		// Allow a brief kernel socket-teardown window after releaseListeners
+		// on a busy CI runner before squatting or discarding this daemon for
+		// fresh ports: otherwise a squat callback can hit the daemon's own
+		// still-closing listener with EADDRINUSE and think another program
+		// holds the port right before teardown finishes.
 		conflict := f.d.idlePortConflict()
-		if conflict != nil && !squatted {
-			// Allow a brief kernel socket-teardown window after releaseListeners
-			// on a busy CI runner before discarding this daemon for fresh ports.
-			for deadline := time.Now().Add(200 * time.Millisecond); conflict != nil && time.Now().Before(deadline); {
-				time.Sleep(10 * time.Millisecond)
-				conflict = f.d.idlePortConflict()
-			}
+		for deadline := time.Now().Add(200 * time.Millisecond); conflict != nil && time.Now().Before(deadline); {
+			time.Sleep(10 * time.Millisecond)
+			conflict = f.d.idlePortConflict()
+		}
+		if squat != nil && attempt == 1 {
+			squat(f)
+			conflict = f.d.idlePortConflict()
 		}
 		if conflict != nil {
 			t.Logf("attempt %d: a program outside the test holds a port the daemon released: %s", attempt, conflict.Message())
@@ -390,6 +391,12 @@ func TestIdleReleasedSandboxFixtureMovesPastAPortSomeoneElseTook(t *testing.T) {
 					take(addr) // the other program
 				}
 				take(addr)
+				if len(held) == 0 && f.d.idlePortConflict() == nil {
+					// A transient holder released the port between take and the
+					// conflict check; acquire it now so the assertion tests a
+					// live held listener.
+					take(addr)
+				}
 				if f.d.idlePortConflict() == nil {
 					t.Fatal("a held ingress port is not a conflict: the test below proves nothing")
 				}

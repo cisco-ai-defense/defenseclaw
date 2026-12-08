@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -115,27 +116,44 @@ def run_standalone_smoke(engine: str | None, smoke: str) -> None:
     # Each smoke creates, and removes, its own uniquely named scratch tree
     # under the engine's temporary directory. Keep that prefix short: the IPC
     # smoke binds AF_UNIX sockets, whose paths are limited to 108 characters.
-    completed = subprocess.run(
-        [
-            engine,
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            str(script),
-        ],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8-sig",
-        errors="replace",
-        timeout=600,
-        check=False,
-    )
-    assert completed.returncode == 0, (
-        f"{smoke} failed under {engine}\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
+    cmd = [
+        engine,
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        str(script),
+    ]
+    env = os.environ.copy()
+    env.setdefault("POWERSHELL_UPDATECHECK", "Off")
+    env.setdefault("POWERSHELL_TELEMETRY_OPTOUT", "1")
+    completed: subprocess.CompletedProcess[str] | None = None
+    for attempt in range(3):
+        completed = subprocess.run(
+            cmd,
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8-sig",
+            errors="replace",
+            timeout=600,
+            check=False,
+        )
+        # On Windows CI runners, pwsh.exe can transiently fail during process
+        # startup (0.02s, empty stdout and stderr, e.g. NTSTATUS 0xC0000142)
+        # before the script runs. Retry only that silent startup crash; any
+        # smoke script failure writes output or stderr and fails immediately.
+        if completed.returncode == 0 or completed.stdout.strip() or completed.stderr.strip() or attempt == 2:
+            break
+        time.sleep(0.5 * (attempt + 1))
+    assert completed is not None
+    rc = completed.returncode
+    assert rc == 0, (
+        f"{smoke} failed under {engine} (exit={rc} / 0x{rc & 0xFFFFFFFF:08X})\n"
+        f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
     )
     marker = smoke.removesuffix(".ps1")
     if f"{marker}: SKIP" in completed.stdout:

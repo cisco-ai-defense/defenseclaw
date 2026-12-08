@@ -2012,11 +2012,13 @@ func (d *SandboxDaemon) idlePortConflict() *sandboxapi.PortConflict {
 		if isAddrInUse(err) {
 			conflict := d.portConflict(p.name, p.port)
 			if !d.listening() {
-				if conflict.Holder == "process" {
-					if retryLn, retryErr := net.Listen("tcp", addr); retryErr == nil {
-						_ = retryLn.Close()
-						continue
-					}
+				// Re-probe once after classifying: if the port was only in
+				// transient socket teardown (including our own just-closed
+				// listener), the second bind succeeds and there is no live
+				// conflict; any real holder still fails this bind.
+				if retryLn, retryErr := net.Listen("tcp", addr); retryErr == nil {
+					_ = retryLn.Close()
+					continue
 				}
 				return conflict
 			}
