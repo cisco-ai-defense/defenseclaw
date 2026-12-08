@@ -137,7 +137,7 @@ func (a PluginFileAccess) readConfigFile(dir, path string, limit int64) ([]byte,
 // below root. The folder opened must be the one resolved: a link swapped in
 // for it in between would open its target as the root.
 func readPluginRootFile(root, path string, limit int64) ([]byte, error) {
-	realRoot, err := filepath.EvalSymlinks(root)
+	realRoot, err := winpath.EvalLinks(root)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +148,7 @@ func readPluginRootFile(root, path string, limit int64) ([]byte, error) {
 	if !resolved.IsDir() {
 		return nil, fmt.Errorf("plugin folder %s is not a folder", root)
 	}
-	realPath, err := filepath.EvalSymlinks(path)
+	realPath, err := winpath.EvalLinks(path)
 	if err != nil {
 		return nil, err
 	}
