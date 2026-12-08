@@ -259,6 +259,42 @@ jobs:
           cp "${enterprise[@]}" assets/
           ls -l assets/defenseclaw-enterprise-*
 
+      - name: Generate release console catalogs
+        env:
+          PREVIOUS: ${{ needs.validate.outputs.previous }}
+        run: |
+          set -euo pipefail
+          args=(--product-version "$VERSION" --out assets)
+          recorded=$(python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          history = json.loads(Path("schemas/config/catalog/settings-history.json").read_text())
+          print("true" if os.environ["VERSION"] in history["releases"] else "false")
+          PY
+          )
+          if [[ "$DRY_RUN" == true && "$recorded" == true ]]; then
+            echo "::notice title=Dry run::Using the already recorded settings history; this run publishes nothing"
+            args+=(--allow-recorded-version)
+          elif [[ -n "$PREVIOUS" ]]; then
+            args+=(--expect-baseline "$PREVIOUS")
+          fi
+          go run ./cmd/generate-config-catalogs "${args[@]}"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          for name in ("settings-catalog.json", "rules-catalog.json"):
+              document = json.loads((Path("assets") / name).read_text())
+              if document["_meta"]["product_version"] != os.environ["VERSION"]:
+                  raise SystemExit(f"{name}: wrong release version")
+          settings = json.loads(Path("assets/settings-catalog.json").read_text())
+          if any(item["min_product_version"] is None for item in settings["settings"]):
+              raise SystemExit("settings catalog has unstamped keys")
+          PY
+
       # Optional: GPG detached signatures for the Linux enterprise packages
       # (signed trust in packaging/mdm/linux). Without the secret the
       # packages rely on the cosign-signed checksums.txt (hash-pinned trust).

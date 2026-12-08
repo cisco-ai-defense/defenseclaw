@@ -3142,6 +3142,10 @@ jobs:
       # coverage runs only when its inputs change, plus nightly/manual.
       - name: Verify canonical telemetry registry outputs
         run: make telemetry-check
+      - name: Regenerate and diff release settings and rules catalogs
+        run: |
+          make catalogs
+          git diff --exit-code -- schemas/config/catalog/settings-catalog.json schemas/config/catalog/rules-catalog.json
       - run: make check VERIFY_OBSERVABILITY_BASELINE_ANCESTRY=1
 
   local-observability-golden:

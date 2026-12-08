@@ -157,6 +157,14 @@ func (e *Env) currentBundleConfig(store *enterprisebundle.Store) ([]byte, *enter
 	if err != nil {
 		return nil, st.Current, err
 	}
+	// config.yaml with the committed machine owner's overlay (owner.go).
+	overlay, err := store.OwnerOverlayFor(st.Current)
+	if err != nil {
+		return nil, st.Current, err
+	}
+	if b, err = enterprisebundle.WithOwnerOverlay(b, overlay); err != nil {
+		return nil, st.Current, err
+	}
 	raw, err := enterprisebundle.RenderConfig(b, e.bundleVersionDir(st.Current.Dir))
 	return raw, st.Current, err
 }
@@ -209,8 +217,8 @@ func (e *Env) committedPendingBundle(store *enterprisebundle.Store, current *ent
 	if err != nil {
 		return nil
 	}
-	rendered, err := enterprisebundle.RenderConfig(b, e.bundleVersionDir(pending.Dir))
-	if err != nil || !bytes.Equal(rendered, raw) {
+	// raw is config.yaml alone or with one of its owner overlays.
+	if _, ok := enterprisebundle.MatchEffectiveConfig(b, e.bundleVersionDir(pending.Dir), raw, ""); !ok {
 		return nil
 	}
 	return pending
@@ -253,6 +261,24 @@ func (l *lifecycle) useCurrentBundleConfig() bool {
 	}
 	store := env.bundleStore()
 	raw, ref, err := env.currentBundleConfig(store)
+	if err == nil && raw != nil && l.ownerReselect {
+		// An ensure in bundle mode decides the machine owner again; another
+		// owner's effective config is what this run installs (owner.go).
+		l.ownerReselect = false
+		if changed := l.ownerChangeFor(context.Background(), store, ref); changed != nil {
+			raw = changed
+		}
+	}
+	if err == nil && raw != nil && l.deferCurrentBundleConfig {
+		installed, readErr := readBounded(env.P(env.Layout.ConfigPath), maxInputBytes)
+		if readErr != nil {
+			installed = nil
+		}
+		if reason := env.restartDeferral(installed, raw); reason != "" {
+			l.restartDeferredReason = reason
+			return false
+		}
+	}
 	if err == nil && raw != nil {
 		var opt configwrite.Options
 		opt, err = currentBundleGenerationOptions(store, ref)
@@ -416,9 +442,13 @@ func (l *lifecycle) prepareBundleMode(ctx context.Context, record *Deployment, s
 			return stop()
 		}
 	}
+	// An ensure (the apply trigger, `enterprise owner reselect`) decides
+	// the machine owner of the current bundle again.
+	l.ownerReselect = l.opts.Action == ActionEnsure && l.opts.ConfigFile == ""
 	if current != nil && !l.useCurrentBundleConfig() {
 		return stop()
 	}
+	l.ownerReselect = false
 	return 0, false
 }
 
@@ -689,16 +719,45 @@ func (l *lifecycle) applyBundle(ctx context.Context, record *Deployment) int {
 		// on a healthy host).
 		repeat = true
 		receipt.Principal, receipt.ChangeSummary, receipt.SignerKeyID = res.Manifest.CreatedBy, res.Manifest.ChangeSummary, res.Signature.KeyID
+		l.ownerReselect = true
+		l.deferCurrentBundleConfig = env.DeferRestart
+		l.restartDeferredReason = ""
+		currentReady := l.useCurrentBundleConfig()
+		l.ownerReselect = false
+		l.deferCurrentBundleConfig = false
+		if !currentReady && l.restartDeferredReason != "" {
+			deferred = true
+			refuse(&enterprisebundle.Error{Code: enterprisebundle.CodeRestartDeferred, Detail: l.restartDeferredReason})
+			return enterprisestatus.BusyExitCode(env.GOOS)
+		}
 		if err := store.Discard(receipt); err != nil {
 			r.AddWarning(codeBundleStateUnreadable, "could not remove the receipt of the repeated delivery: "+err.Error())
 		}
-		if !l.useCurrentBundleConfig() {
+		if !currentReady {
 			l.describe(ctx, record, false)
 			return 0
 		}
 		code := l.ensureInstalled(ctx, record, l.apply)
+		l.finishOwnerChange()
 		if r.Noop {
 			r.NoopReason = "already_applied"
+		}
+		// With a machine owner overlay the installed config is not
+		// config.yaml alone: the signed digest is config.yaml's, so the
+		// gateway is held to the digest of the installed effective config.
+		expected, verified := res.EffectivePolicyDigest, res.DigestVerified
+		if st, stateErr := store.LoadState(); stateErr != nil {
+			r.AddError(codeBundleStateUnreadable, "cannot read the current policy bundle: "+stateErr.Error())
+			return enterprisestatus.BusyExitCode(env.GOOS)
+		} else if st.Current != nil {
+			overlay, ownerErr := store.OwnerOverlayFor(st.Current)
+			if ownerErr != nil {
+				r.AddError(codeOwnerStateUnreadable, "cannot read the machine owner record: "+ownerErr.Error())
+				return enterprisestatus.BusyExitCode(env.GOOS)
+			}
+			if overlay != "" && r.Policy != nil {
+				expected, verified = r.Policy.EffectiveDigest, false
+			}
 		}
 		// The old receipt proves only that the bundle was enforced when it
 		// was first confirmed. A repeated delivery may repair config.yaml
@@ -714,12 +773,12 @@ func (l *lifecycle) applyBundle(ctx context.Context, record *Deployment) int {
 				}
 			}
 			if generationErr != nil || r.Policy == nil || !r.Policy.Applied ||
-				r.Policy.EffectiveDigest != res.EffectivePolicyDigest ||
-				r.Policy.GatewayReportedDigest != res.EffectivePolicyDigest ||
+				r.Policy.EffectiveDigest != expected ||
+				r.Policy.GatewayReportedDigest != expected ||
 				generation.BundleID != id || generation.BundleVersion != version ||
-				health.digest != res.EffectivePolicyDigest || health.configGeneration != generation.Generation ||
+				health.digest != expected || health.configGeneration != generation.Generation ||
 				health.bundleID != id || health.bundleVersion != version || health.reloadError != "" || health.configState == "error" ||
-				enterprisebundle.ConfirmPolicyDigests(res.ExpectedDigest, r.Policy.EffectiveDigest, health.digest, res.DigestVerified) != nil {
+				enterprisebundle.ConfirmPolicyDigests(res.ExpectedDigest, r.Policy.EffectiveDigest, health.digest, verified) != nil {
 				r.Noop, r.NoopReason = false, ""
 				// ensureInstalled describes the historical confirmed receipt.
 				// This repeated delivery has not earned that result block.
@@ -746,7 +805,30 @@ func (l *lifecycle) applyBundle(ctx context.Context, record *Deployment) int {
 		return refuse(err)
 	}
 	versionName := enterprisebundle.VersionDirNameForReceipt(receipt.Version, receipt.BundleID, receipt.ReceiptID)
-	rendered, err := enterprisebundle.RenderConfig(staged, env.bundleVersionDir(versionName))
+	// Machine owner selection (owner.go): the config this bundle installs is
+	// config.yaml with its owner's overlay. Verify checked every overlay.
+	effective := staged
+	if res.Config != nil && len(res.OwnerOverlays) > 0 && res.Config.OwnerSelectionEnabled() {
+		ref := &enterprisebundle.Ref{BundleID: receipt.BundleID, Version: receipt.Version, ManifestSHA256: receipt.ManifestSHA256}
+		decision, previous, ownerErr := l.decideOwner(ctx, store, res.Config, ref, enterprisebundle.OwnerReasonBundleApply)
+		if ownerErr != nil {
+			return refuse(ownerErr)
+		}
+		if effective, err = enterprisebundle.WithOwnerOverlay(staged, decision.Overlay); err != nil {
+			return refuse(err)
+		}
+		if decision.Overlay != "" {
+			// The signed digest is config.yaml's own; the device confirms
+			// the digest it computes for the effective config, and files[]
+			// hashes still bind every byte.
+			receipt.DigestComparable = false
+			if !slices.Contains(receipt.WarningCodes, enterprisebundle.WarnDigestOwnerOverlay) {
+				receipt.WarningCodes = append(receipt.WarningCodes, enterprisebundle.WarnDigestOwnerOverlay)
+			}
+		}
+		l.owner = &ownerRun{decision: decision, previous: previous, bundleApply: true}
+	}
+	rendered, err := enterprisebundle.RenderConfig(effective, env.bundleVersionDir(versionName))
 	if err != nil {
 		return refuse(err)
 	}
@@ -783,6 +865,14 @@ func (l *lifecycle) applyBundle(ctx context.Context, record *Deployment) int {
 	}
 	if err := env.fault(enterprisebundle.StateStaged); err != nil {
 		return refuse(err)
+	}
+	if l.owner != nil && l.owner.bundleApply {
+		// Pending until the bundle is confirmed (Store.Confirm makes it
+		// current), so a late confirm renders this bundle as installed.
+		l.owner.configSHA = sha256Bytes(rendered)
+		if err := store.SaveOwnerPending(l.owner.decision); err != nil {
+			return refuse(enterprisebundle.StateWriteError("cannot record the machine owner decision", err))
+		}
 	}
 	if err := l.useBundleConfig(rendered); err != nil {
 		return refuse(err)
@@ -964,7 +1054,9 @@ func (l *lifecycle) finishBundle(ctx context.Context) {
 		rc.SessionsRestartRequired = env.UnprotectedSessions(ctx).Count
 		if _, err := run.store.Confirm(rc); err != nil {
 			r.AddWarning(codeBundleNotCurrent, "the bundle is applied but could not be recorded as the current bundle; the next lifecycle run confirms it: "+err.Error())
+			return
 		}
+		l.finishBundleOwner()
 		return
 	}
 	code := enterprisebundle.CodeApplyFailed

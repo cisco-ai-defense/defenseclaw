@@ -91,6 +91,8 @@ RULES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
     # validate command output against these schemas and read the guide.
     (("packaging/mdm/contract/",), frozenset({"go", "packaging"})),
     (("docs-site/", "docs/"), frozenset({"docs"})),
+    # Protection README headings and summaries are emitted into rules-catalog.json.
+    (("policies/guardrail-use-cases/*/README.md",), frozenset({"docs", "go", "checks"})),
     (("*.md", "*.mdx"), frozenset({"docs"})),
     (("macos/",), frozenset({"macos_app"})),
     (("third_party/",), frozenset({"go"})),

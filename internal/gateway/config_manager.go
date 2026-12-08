@@ -2475,6 +2475,10 @@ func diffConfigs(oldCfg, newCfg *config.Config) ConfigDiff {
 		oldEnterprise, newEnterprise := oldCfg.Enterprise, newCfg.Enterprise
 		add("enterprise.inspection", oldEnterprise.Inspection, newEnterprise.Inspection)
 		add("enterprise.network", oldEnterprise.Network, newEnterprise.Network)
+		// The lifecycle alone reads enterprise.owner_selection (it merges
+		// the machine owner's overlay into config.yaml), so it is hot here.
+		add("enterprise.owner_selection", oldEnterprise.OwnerSelection, newEnterprise.OwnerSelection)
+		oldEnterprise.OwnerSelection, newEnterprise.OwnerSelection = config.EnterpriseOwnerSelectionConfig{}, config.EnterpriseOwnerSelectionConfig{}
 		oldEnterprise.Inspection, newEnterprise.Inspection = config.EnterpriseInspectionConfig{}, config.EnterpriseInspectionConfig{}
 		oldEnterprise.Network, newEnterprise.Network = config.EnterpriseNetworkConfig{}, config.EnterpriseNetworkConfig{}
 		if standaloneEnrollmentListsHot {
@@ -2562,6 +2566,7 @@ func diffConfigs(oldCfg, newCfg *config.Config) ConfigDiff {
 	// (see above).
 	if standalone {
 		hotReloadable["enterprise.inspection"] = struct{}{}
+		hotReloadable["enterprise.owner_selection"] = struct{}{}
 		if standaloneEnrollmentListsHot {
 			hotReloadable["enterprise.enrollment"] = struct{}{}
 		}

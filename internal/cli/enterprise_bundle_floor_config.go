@@ -114,6 +114,11 @@ var newerConfigKeys = []struct {
 	{"substrate.secret_templates", [3]int{1, 0, 11}},
 	{"substrate.secrets[].inject.allow_echo", [3]int{1, 0, 11}},
 	{"substrate.self_service_secrets", [3]int{1, 0, 11}},
+	// Priority profile selection and machine owner selection.
+	{"guardrail.profile_selection", [3]int{1, 0, 12}},
+	{"guardrail.profiles.*.priority", [3]int{1, 0, 12}},
+	{"guardrail.profiles.*.machine_overlay", [3]int{1, 0, 12}},
+	{"enterprise.owner_selection", [3]int{1, 0, 12}},
 	{"enterprise.openshell.allow_downgrade", [3]int{1, 0, 11}},
 	// config_version 10 (1.0.12): the sandbox keys under sandbox: and
 	// enterprise.sandbox.openshell (openshell: and enterprise.openshell in 9).

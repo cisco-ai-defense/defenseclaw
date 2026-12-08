@@ -79,6 +79,7 @@ func checkPathName(path string) *Error {
 //
 //	manifest.json  manifest.sig  config.yaml
 //	policies/guardrail/<pack>/...  policies/sandbox/<pack>/...
+//	policies/machine/<key>.yaml (owner overlays)
 //	discovery/signature-packs/<name>.json  discovery/confidence.yaml
 //	scanners/codeguard/...
 //
@@ -103,8 +104,12 @@ func checkLayout(path string, dir bool) *Error {
 	switch top {
 	case "policies":
 		// policies/guardrail/<pack>/... and policies/sandbox/<pack>/...: a
-		// file needs a pack directory above it.
+		// file needs a pack directory above it. policies/machine/<key>.yaml
+		// are the owner overlays (owner_overlay.go), one level deep.
 		ok = (second == "guardrail" || second == "sandbox") && (dir || len(segments) >= 4)
+		if second == "machine" {
+			ok = (dir && len(segments) == 2) || (!dir && len(segments) == 3 && strings.HasSuffix(segments[2], ".yaml"))
+		}
 	case "discovery":
 		switch {
 		case second == "signature-packs" && len(segments) == 2:

@@ -122,7 +122,10 @@ receipt's `actor` and `principal`, the bundle `created_by` and
 `user_id`, `user_name` and `windows_token_groups_pending`, a bundle's `dir`,
 and the tenant, device group and signing key (`anchors`, `keys`,
 `tenant_id`, `device_group`, `device_groups`, `signer_key_id`, and the
-`key_id` of a substrate rollout stage). For agent
+`key_id` of a substrate rollout stage), and the machine owner decision of
+`bundle status` (`owner`: the profile and overlay the people on the machine
+select; it is reported off the device only by the heartbeat, once its fields
+pass their privacy review). For agent
 sessions that need a restart, forward the `count` and `state` of
 `sessions_restart_required` and the connector names in
 `enforcement_pending` (4.3). `forward/` holds one closed schema per document
@@ -997,6 +1000,18 @@ off the device. The agent does not read `/health` itself (section 7); the
   `policy_reload_rejected`, `gateway_unchecked`, `sessions_need_restart` /
   `sessions_scan_unknown` (agent sessions not yet enforced: report and
   restart them as in 4.3, sessions that need a restart).
+  `owner` (from 1.0.12, optional) is the machine owner decision of a bundle
+  that sets `enterprise.owner_selection`: `profile` (empty for the default
+  policy), `overlay`, `provisional`, `enrolled_count`, `uncertain_count`,
+  `decided_at`, `reason`, the bundle it was made for and whether that is
+  the current bundle, and `pending` for a bundle being applied. Keep it on
+  the device (What to forward). Warning to act on: `owner_provisional` (the
+  directory did not answer for every enrolled account; it is retried).
+  A bundle whose owner overlay is not machine-level keys only, or whose
+  effective config with an overlay fails the device checks, is refused
+  `overlay_refused` (verify and apply); a receipt of a bundle installed with
+  an overlay carries `digest_owner_overlay` (the device confirmed the digest
+  of the effective config, not the signed one).
 - Exit: 0; 1 / 1603.
 
 ```sh

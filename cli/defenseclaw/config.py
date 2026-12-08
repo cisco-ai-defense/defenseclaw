@@ -3290,6 +3290,12 @@ class GuardrailProfile:
     hook_fail_mode: str = ""
     # guardrail.profiles.<p>.cascade, kept as written (the gateway validates).
     cascade: dict[str, Any] = field(default_factory=dict)
+    # Rank under guardrail.profile_selection: priority (1 is the highest, 0
+    # unset) and the enterprise.owner_selection.overlays key that applies
+    # when the profile owns the machine. Mirror ``GuardrailProfile.Priority``
+    # and ``MachineOverlay`` (internal/config/guardrail_profile_priority.go).
+    priority: int = 0
+    machine_overlay: str = ""
 
 
 @dataclass
@@ -3459,6 +3465,15 @@ class GuardrailConfig:
     profiles: dict[str, GuardrailProfile] = field(default_factory=dict)
     profile_assignments: list[GuardrailProfileAssignment] = field(default_factory=list)
     default_profile: str = ""
+    # ``guardrail.profile_selection``: "" and ``strictest`` (the default) or
+    # ``priority``. Mirrors ``GuardrailConfig.ProfileSelection``; "" is
+    # written as nothing, so configs that never set it stay byte-identical.
+    profile_selection: str = ""
+
+    def effective_profile_selection(self) -> str:
+        """``guardrail.profile_selection`` with the default for an unset value."""
+        value = (self.profile_selection or "").strip().lower()
+        return "priority" if value == "priority" else "strictest"
 
     def _connector_override(self, connector: str) -> PerConnectorGuardrailConfig | None:
         """Return the override block for ``connector`` if configured.
@@ -3850,6 +3865,62 @@ def validate_guardrail_profiles(gc: GuardrailConfig) -> None:
     default = (gc.default_profile or "").strip()
     if default and default not in gc.profiles:
         raise ValueError(f"guardrail.default_profile: unknown profile {default!r}")
+
+
+def validate_profile_selection(gc: GuardrailConfig) -> None:
+    """Validate ``guardrail.profile_selection`` and each profile's
+    ``priority`` and ``machine_overlay``.
+
+    Mirrors ``Config.validateProfileSelection`` in
+    ``internal/config/guardrail_profile_priority.go`` message for message.
+    The Secure Client refusal and the check that ``machine_overlay`` names an
+    ``enterprise.owner_selection.overlays`` key stay with the gateway, which
+    reads the enterprise block Python does not model.
+    """
+    selection = (gc.profile_selection or "").strip()
+    if selection not in ("", "strictest", "priority"):
+        raise ValueError(f"guardrail.profile_selection: {_go_quote(gc.profile_selection)} is not strictest or priority")
+    priority = selection == "priority"
+    default = (gc.default_profile or "").strip()
+    ranked: dict[int, str] = {}
+    for name in sorted(gc.profiles):
+        profile = gc.profiles[name]
+        path = f"guardrail.profiles[{_go_quote(name)}]"
+        rank = profile.priority
+        if isinstance(rank, bool) or not isinstance(rank, int):
+            raise ValueError(f"{path}.priority: want an integer")
+        if rank < 0:
+            raise ValueError(f"{path}.priority: {rank} is below 1")
+        if rank > 1024:
+            raise ValueError(f"{path}.priority: {rank} is above 1024")
+        if rank > 0:
+            if rank in ranked:
+                raise ValueError(
+                    f"{path}.priority: {rank} is also the priority of profile {_go_quote(ranked[rank])}; "
+                    "every profile needs its own priority"
+                )
+            ranked[rank] = name
+        if priority and name == default and rank:
+            raise ValueError(
+                f"{path}.priority: the default profile ranks below every other profile and takes no priority; remove it"
+            )
+        if priority and name != default and not rank:
+            raise ValueError(
+                f"{path}.priority: guardrail.profile_selection is priority, so every profile except the default "
+                "profile needs a priority (1 is the highest)"
+            )
+        if not (profile.machine_overlay or "").strip():
+            continue
+        if not priority:
+            raise ValueError(
+                f"{path}.machine_overlay: needs guardrail.profile_selection: priority "
+                "(the machine owner is the highest-priority profile)"
+            )
+        if name == default:
+            raise ValueError(
+                f"{path}.machine_overlay: the default profile's machine settings are config.yaml's own; remove it"
+            )
+
 
 
 # --- Sandbox floors ---------------------------------------------------------
@@ -6891,8 +6962,11 @@ def _serialize_guardrail_profiles(cfg: Config, guardrail: Any) -> None:
                 continue
             _strip_empty_keys(
                 profile,
-                ("description", "mode", "block_message", "hilt", "enabled", "hook_fail_mode", "sandbox", "routing"),
+                ("description", "mode", "block_message", "hilt", "enabled", "hook_fail_mode", "sandbox", "routing",
+                 "machine_overlay"),
             )
+            if not profile.get("priority"):
+                profile.pop("priority", None)
             if isinstance(profile.get("sandbox"), dict):
                 _strip_unset_sandbox_keys(profile["sandbox"])
             _strip_unset_levels(profile)
@@ -6927,6 +7001,8 @@ def _serialize_guardrail_profiles(cfg: Config, guardrail: Any) -> None:
                     match.pop("substrate", None)
     if not guardrail.get("default_profile"):
         guardrail.pop("default_profile", None)
+    if not guardrail.get("profile_selection"):
+        guardrail.pop("profile_selection", None)
 
 
 def _strip_unset_levels(block: Any) -> None:
@@ -8129,6 +8205,7 @@ def _merge_guardrail(raw: dict[str, Any] | None, data_dir: str) -> GuardrailConf
         profiles=_merge_guardrail_profiles(raw.get("profiles")),
         profile_assignments=_merge_guardrail_profile_assignments(raw.get("profile_assignments")),
         default_profile=str(raw.get("default_profile", "") or "").strip(),
+        profile_selection=str(raw.get("profile_selection", "") or "").strip(),
     )
     # The historical raw default is "closed"; keep presence for the OSS
     # outage resolver without changing that public config value.
@@ -8210,8 +8287,26 @@ def _merge_guardrail_profiles(raw: Any) -> dict[str, GuardrailProfile]:
             enabled=enabled_raw if isinstance(enabled_raw, bool) else None,
             hook_fail_mode=str(entry.get("hook_fail_mode", "") or ""),
             cascade=_merge_cascade(entry.get("cascade")),
+            priority=_profile_priority(entry, str(name)),
+            machine_overlay=str(entry.get("machine_overlay", "") or "").strip(),
         )
     return out
+
+
+def _profile_priority(entry: dict[str, Any], name: str) -> int:
+    """``guardrail.profiles.<p>.priority`` as an int (0 when absent).
+
+    Refuse an invalid value before a load and save can silently remove it.
+    Go decodes the same key into an int, and the closed schema bounds it.
+    """
+    if "priority" not in entry:
+        return 0
+    raw = entry["priority"]
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError(f"guardrail.profiles[{_go_quote(name)}].priority: want an integer")
+    if raw < 1 or raw > 1024:
+        raise ValueError(f"guardrail.profiles[{_go_quote(name)}].priority: want an integer from 1 to 1024")
+    return raw
 
 
 def _merge_guardrail_profile_assignments(raw: Any) -> list[GuardrailProfileAssignment]:
@@ -10209,6 +10304,7 @@ def load(
     # no registry access (see GuardrailConfig.validate).
     cfg.guardrail.validate()
     validate_guardrail_profiles(cfg.guardrail)
+    validate_profile_selection(cfg.guardrail)
     validate_sandbox_floors(raw)
     # Same value-only guard for the per-connector asset_policy overrides
     # (OTHER-7) — empty/duplicate connector names + bad scalar enums. The
@@ -10241,7 +10337,7 @@ def _generation_of_loaded_text(cfg_file: str, text: str | None) -> int:
     return state.generation if recorded == hashlib.sha256(text.encode("utf-8")).hexdigest() else -1
 
 
-_GUARDRAIL_PROFILE_KEYS = ("profiles", "profile_assignments", "default_profile")
+_GUARDRAIL_PROFILE_KEYS = ("profiles", "profile_assignments", "default_profile", "profile_selection")
 
 
 def _without_guardrail_profiles(raw: dict[str, Any]) -> dict[str, Any]:

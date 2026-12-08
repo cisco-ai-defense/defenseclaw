@@ -388,6 +388,16 @@ func runEnterpriseHooksEnumerateCycle(
 			return report, err
 		}
 	}
+	// Machine owner selection: ask the lifecycle to decide the owner again
+	// when the enrolled accounts or their groups select another one. Off
+	// (strictest, no overlay), this returns at once.
+	if manifestMode {
+		if published, err := enterprisehooks.LoadStandaloneManifest(manifestPath); err == nil {
+			enterpriseHooksOwnerCheck(ctx, stderr, current, manifestPath, published)
+		}
+	} else {
+		enterpriseHooksOwnerCheck(ctx, stderr, current, manifestPath, manifest)
+	}
 	report.ACPRevoked, _ = revokeGoneEnterpriseACPEnrollments(ctx, current, resolver, cycle.DirectoryAnswered && !manifestMode, false, state, stderr)
 	if err := enterprisehooks.SaveUnixEnumeratorState(enterpriseHookEnumeratorStatePath(manifestPath), state); err != nil {
 		fmt.Fprintf(stderr, "[hook-enumerator] warn: could not persist enumerator state: %v\n", err)

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/accountjoin"
+	"github.com/defenseclaw/defenseclaw/internal/config"
 )
 
 // ComposeInput is what bundle sign writes into a new manifest.
@@ -79,7 +80,14 @@ func Compose(ctx context.Context, in ComposeInput) (*Manifest, []byte, error) {
 			return nil, nil, refuse(CodeConfigInvalid, ConfigName, "enterprise.account_join.next_not_after is more than 30 days after the signing time %s", signed.Format(time.RFC3339))
 		}
 	}
-	names, err := ConfigCredentials(b.Files[ConfigName])
+	// Owner overlays: every effective config a device can install must
+	// load and pass the managed checks, and meet the signed floor.
+	if _, err := checkOwnerOverlays(b, platforms, func(eff *Bundle, platform string) (*config.Config, []byte, error) {
+		return LoadConfigForPlatform(eff, in.Root, platform)
+	}, true, in.MinProductVersion); err != nil {
+		return nil, nil, err
+	}
+	names, err := BundleCredentials(b)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -383,23 +383,21 @@ func (set *guardrailProfileSet) groupsState(entries []string, subject *profileSu
 func (set *guardrailProfileSet) selectProfile(subject *profileSubject, res identityResolution, source, connectorName string, scans []string, path profilePath, agent string) profileDecision {
 	scans = set.scanScopes(connectorName, scans)
 	verified := subject != nil && source != ""
-	type hit struct {
-		index         int
-		profile       string
-		reason, group string
-	}
-	var yes []hit
+	var yes []profileHit
 	var maybe []string
 	var maybeNeeds [][]string
 	for i, assignment := range set.assignments {
 		state, reason, group, needs := set.assignmentState(assignment.Match, subject, res, verified, connectorName, agent)
 		switch state {
 		case matchYes:
-			yes = append(yes, hit{index: i + 1, profile: strings.TrimSpace(assignment.Profile), reason: reason, group: group})
+			yes = append(yes, profileHit{index: i + 1, profile: strings.TrimSpace(assignment.Profile), reason: reason, group: group})
 		case matchMaybe:
 			maybe = append(maybe, strings.TrimSpace(assignment.Profile))
 			maybeNeeds = append(maybeNeeds, needs)
 		}
+	}
+	if set.priority {
+		return set.selectByPriority(subject, res, source, connectorName, scans, path, agent, verified, yes, maybe, maybeNeeds)
 	}
 	definite := func(name string) (profileDecision, bool) {
 		for _, h := range yes {
@@ -468,14 +466,7 @@ func (set *guardrailProfileSet) selectProfile(subject *profileSubject, res ident
 	// there still needs account proof. A different sandbox, rule pack or
 	// approval control also needs it. Strict and managed installs keep their
 	// proof requirement.
-	if verified && subject.holderUnproven && !subject.LookupFailed &&
-		slices.Equal(needed, []string{"account:unknown"}) &&
-		set.base != nil && !managed.IsManagedEnterprise(set.base.DeploymentMode) &&
-		!slices.ContainsFunc(scans, func(name string) bool {
-			return set.base.HookPolicyTierForConnector(name) == config.HookPolicyTierStrict
-		}) &&
-		(path != profilePathInspect || set.provenEnforcesInspection(proven, scans)) &&
-		set.unconfirmedHolderOnlyTightensHook(uncoveredMaybe, proven, scans) {
+	if set.holderFallbackApplies(subject, verified, needed, scans, path, proven, uncoveredMaybe) {
 		decision := set.decision(proven, profileMatchDefaultLookupFailed, "", source)
 		if len(yes) > 0 {
 			decision = provenDecision()
@@ -532,6 +523,23 @@ func (set *guardrailProfileSet) selectProfile(subject *profileSubject, res ident
 	decision.Candidates = candidates
 	decision.Refused = set.identityUncertaintyReason(subject, decision.Unproven, connectorName, agent)
 	return decision
+}
+
+// holderFallbackApplies is the OSS unconfirmed-holder rule of selectProfile:
+// a per-user gateway proved the account's groups but only root can confirm
+// that no second account holds its uid. When that is the sole missing fact,
+// the install is not managed, no scanned connector runs the strict tier,
+// an inspection already enforces under the proven profile, and the possible
+// profiles only tighten the hook threshold, the proven selection applies.
+func (set *guardrailProfileSet) holderFallbackApplies(subject *profileSubject, verified bool, needed, scans []string, path profilePath, proven string, uncertain []string) bool {
+	return verified && subject.holderUnproven && !subject.LookupFailed &&
+		slices.Equal(needed, []string{"account:unknown"}) &&
+		set.base != nil && !managed.IsManagedEnterprise(set.base.DeploymentMode) &&
+		!slices.ContainsFunc(scans, func(name string) bool {
+			return set.base.HookPolicyTierForConnector(name) == config.HookPolicyTierStrict
+		}) &&
+		(path != profilePathInspect || set.provenEnforcesInspection(proven, scans)) &&
+		set.unconfirmedHolderOnlyTightensHook(uncertain, proven, scans)
 }
 
 // provenEnforcesInspection reports whether the selected profile blocks on the
@@ -848,7 +856,8 @@ func (set *guardrailProfileSet) strictestOf(candidates, scans []string) (name st
 // provenProfileStore holds the last profile a fully proven decision gave
 // each account incarnation (identityIncarnation.key), for the unproven
 // rule: an outage never selects a weaker profile than the one the same
-// account was last proven to have. It keeps one incarnation per uid or SID:
+// account was last proven to have. Priority mode keeps a separate entry for
+// each request scope. It keeps one incarnation per uid or SID:
 // once another account is proven to hold it (another token, or one with no
 // token), the former one's profile is forgotten, so it never reaches the
 // new account, nor the former one's block message. It is per profile set,
@@ -859,11 +868,12 @@ type provenProfileStore struct {
 	// holders maps a uid or SID (provenProfileHolder) to the key of the
 	// incarnation whose profile is kept for it.
 	holders map[string]string
+	counts  map[string]int
 	order   []string
 }
 
 type provenProfile struct {
-	profile, holder string
+	profile, holder, incarnation string
 }
 
 // provenProfileStoreMax bounds a provenProfileStore.
@@ -873,49 +883,69 @@ func provenProfileHolder(inc identityIncarnation) string {
 	return inc.Kind + "\x00" + strings.ToLower(inc.ID)
 }
 
+func provenProfileKey(incarnation, scope string) string {
+	if scope == "" {
+		return incarnation
+	}
+	return incarnation + "\x00" + scope
+}
+
 // note keeps profile for inc, an incarnation a fully proven decision
 // resolved.
 func (s *provenProfileStore) note(inc identityIncarnation, profile string) {
+	s.noteScoped(inc, "", profile)
+}
+
+// noteScoped keeps the last proven priority decision for one request scope.
+// Strictest decisions use the empty scope and retain their existing behavior.
+func (s *provenProfileStore) noteScoped(inc identityIncarnation, scope, profile string) {
 	if s == nil || inc.ID == "" {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := inc.key()
-	s.forgetOtherHolderLocked(inc, key)
-	if key == "" {
+	incarnation := inc.key()
+	s.forgetOtherHolderLocked(inc, incarnation)
+	if incarnation == "" {
 		return
 	}
+	key := provenProfileKey(incarnation, scope)
 	if s.byKey == nil {
-		s.byKey, s.holders = map[string]provenProfile{}, map[string]string{}
+		s.byKey, s.holders, s.counts = map[string]provenProfile{}, map[string]string{}, map[string]int{}
 	}
 	if _, ok := s.byKey[key]; !ok {
 		if len(s.order) >= provenProfileStoreMax {
 			s.forgetLocked(s.order[0])
 		}
 		s.order = append(s.order, key)
+		s.counts[incarnation]++
 	}
 	holder := provenProfileHolder(inc)
-	s.byKey[key] = provenProfile{profile: profile, holder: holder}
-	s.holders[holder] = key
+	s.byKey[key] = provenProfile{profile: profile, holder: holder, incarnation: incarnation}
+	s.holders[holder] = incarnation
 }
 
 // get returns the profile kept for inc. accountProven reports that this
 // pass proved which account holds inc's ID: when that is another
 // incarnation than the one kept, the kept one is forgotten.
 func (s *provenProfileStore) get(inc identityIncarnation, accountProven bool) (string, bool) {
+	return s.getScoped(inc, "", accountProven)
+}
+
+func (s *provenProfileStore) getScoped(inc identityIncarnation, scope string, accountProven bool) (string, bool) {
 	if s == nil || inc.ID == "" {
 		return "", false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := inc.key()
+	incarnation := inc.key()
 	if accountProven {
-		s.forgetOtherHolderLocked(inc, key)
+		s.forgetOtherHolderLocked(inc, incarnation)
 	}
-	if key == "" {
+	if incarnation == "" {
 		return "", false
 	}
+	key := provenProfileKey(incarnation, scope)
 	kept, ok := s.byKey[key]
 	return kept.profile, ok
 }
@@ -923,9 +953,14 @@ func (s *provenProfileStore) get(inc identityIncarnation, accountProven bool) (s
 // forgetOtherHolderLocked forgets the profile kept for inc's ID when it was
 // kept for another incarnation than key (a recreated account, or one that
 // no token names). s.mu is held.
-func (s *provenProfileStore) forgetOtherHolderLocked(inc identityIncarnation, key string) {
-	if previous, ok := s.holders[provenProfileHolder(inc)]; ok && previous != key {
-		s.forgetLocked(previous)
+func (s *provenProfileStore) forgetOtherHolderLocked(inc identityIncarnation, incarnation string) {
+	holder := provenProfileHolder(inc)
+	if previous, ok := s.holders[holder]; ok && previous != incarnation {
+		for key, kept := range s.byKey {
+			if kept.holder == holder && kept.incarnation == previous {
+				s.forgetLocked(key)
+			}
+		}
 	}
 }
 
@@ -936,8 +971,12 @@ func (s *provenProfileStore) forgetLocked(key string) {
 		return
 	}
 	delete(s.byKey, key)
-	if s.holders[kept.holder] == key {
-		delete(s.holders, kept.holder)
+	s.counts[kept.incarnation]--
+	if s.counts[kept.incarnation] == 0 {
+		delete(s.counts, kept.incarnation)
+		if s.holders[kept.holder] == kept.incarnation {
+			delete(s.holders, kept.holder)
+		}
 	}
 	s.order = slices.DeleteFunc(s.order, func(k string) bool { return k == key })
 }

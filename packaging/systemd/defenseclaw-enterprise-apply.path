@@ -1,5 +1,6 @@
 # Applies administrator changes to the managed configuration, secrets or
-# policies, and signed policy bundles dropped in the bundle inbox.
+# policies, signed policy bundles dropped in the bundle inbox, and a changed
+# machine owner.
 # Configuration-management tools (Ansible, Puppet, Chef, Salt, Intune
 # scripts) only need to manage these files.
 
@@ -12,6 +13,9 @@ PathChanged=/etc/defenseclaw/config.yaml
 PathChanged=/etc/defenseclaw/secrets
 PathChanged=/etc/defenseclaw/policies
 PathChanged=/etc/defenseclaw/bundles/inbox
+# The hook enumerator writes owner-reselect when the machine owner it sees
+# (machine owner selection) differs from the applied one.
+PathChanged=/etc/defenseclaw/hook-guardian/owner-reselect
 Unit=defenseclaw-enterprise-apply.service
 TriggerLimitIntervalSec=60s
 TriggerLimitBurst=5

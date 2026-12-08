@@ -19,7 +19,8 @@ import (
 // keys: enterprise.account_join (1.0.7), the routing keys and
 // observability.tokenomics / observability.pricing (1.0.10), including the
 // long-context pricing tier (1.0.12). An older device refuses the unknown
-// key, and the floor makes the refusal the documented
+// key. The floor also covers profile selection, profile priority,
+// machine_overlay and enterprise.owner_selection (1.0.12). Refusal is
 // product_too_old, and keeps a rollback to an older build from loading a
 // policy it cannot read.
 func CheckKeyProductFloor(cfg *config.Config, rawConfig []byte, minProductVersion string) error {
@@ -61,6 +62,16 @@ func CheckKeyProductFloor(cfg *config.Config, rawConfig []byte, minProductVersio
 		}
 		if floor == "" || semver.Compare("v"+releaseFloor, "v"+floor) > 0 {
 			floor = releaseFloor
+		}
+	}
+	if later := config.ProfileSelectionMinVersionKeysInRaw(rawConfig); len(later) > 0 {
+		for _, key := range later {
+			if !slices.Contains(keys, key) {
+				keys = append(keys, key)
+			}
+		}
+		if floor == "" || semver.Compare("v"+config.ProfileSelectionMinProductVersion, "v"+floor) > 0 {
+			floor = config.ProfileSelectionMinProductVersion
 		}
 	}
 	if len(keys) == 0 {

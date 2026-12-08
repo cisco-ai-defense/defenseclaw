@@ -382,6 +382,7 @@ func (p *GuardrailProxy) proxyV8ModelInput(
 		ConditionConnectorKnown:             facts.connectorKnown,
 		ConditionOperationTerminal:          true,
 	}
+	input.DefenseClawGuardrailProfileSelection = proxyGuardrailProfileTelemetryFor(ctx).Selection
 	if providerName = strings.TrimSpace(providerName); providerName != "" &&
 		len(providerName) <= hookModelV8MaxMetadataBytes {
 		input.GenAIProviderName = observability.Present(providerName)

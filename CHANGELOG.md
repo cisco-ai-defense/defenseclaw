@@ -8,12 +8,20 @@ for released versions and assets, and the
 [documentation website](https://cisco-ai-defense.github.io/defenseclaw/docs/)
 for current behavior.
 
-## [Unreleased] — 1.0.12
+## [Unreleased] — 1.0.13
 
 ### Added
-
+- **Opt-in semantic prompt-injection detection for tool responses (Preview for CUDA).** Set  ( or ) and optional  on per-user Linux and macOS, install the optional  extra, and run  to score tool outputs over a local Unix socket; Windows and managed modes refuse the opt-in.
 - **AI Discovery can identify agent runtimes and show lifecycle activity with Plane D (Preview).** Turn it on with `defenseclaw agent discovery runtime enable --enable-runtime-visibility`.
 - **AI Discovery can detect a file handoff between agent sessions (Preview).** Enable Plane C and `ai_discovery.runtime.enable_file_drop_detection`. The reader’s finding omits the matched path and file contents.
+- **Preview: Settings and rules catalogs for a management console.** `schemas/config/catalog/` now holds a generated catalog of every config.yaml key (scope, the reason a bundle may not set it, the first release that reads it) and of every shipped rule (presets, protections, group, can-block class). A console no longer has to keep a hand copy that drifts from the schema and the packs. `make catalogs` regenerates them and `make check` fails when they are stale.
+- **Preview: Priority profile selection (`guardrail.profile_selection: priority`).** Overlapping guardrail profiles combined strictest, so a person in two groups could not be given one chosen policy. With `priority`, the matching profile with the lowest `guardrail.profiles.<p>.priority` applies, and the default profile ranks below all; a profile that may match through a fact the OS did not confirm keeps the account's last proven profile, else refuses. `strictest` stays the default and decides exactly as before. Decision records carry `defenseclaw.guardrail.profile.selection` and `profile explain` names the rule and the priority.
+- **Preview: Machine owner selection on standalone managed devices (`enterprise.owner_selection`).** Machine-level settings came from one `config.yaml` whoever used the machine. A signed bundle can now carry one overlay per policy (`policies/machine/<key>.yaml`, machine-level keys only), and the device applies the overlay of the highest-ranked profile among its enrolled accounts through the bundle transaction, with rollback. A directory that does not answer keeps the current owner; a first decision without facts is provisional and retried. `enterprise owner status` and `enterprise bundle status --json` show the owner; `enterprise owner reselect` decides again; owner changes are audited (`config.machine_owner.*`). Windows decides the owner at bundle apply.
+
+### Changed
+- **Downgrading:** releases before 1.0.12 refuse `guardrail.profile_selection`, `guardrail.profiles.<p>.priority` and `machine_overlay`, and `enterprise.owner_selection`. A bundle that sets them must be signed with `--min-product-version 1.0.12`.
+
+## [Unreleased] — 1.0.12
 
 ### Changed
 - **Detection Engine v2 (single-parse AST hook engine).** Replaced fragmented multi-pass regex and lexer scans on the hook hot path with typed POSIX/Bash (`internal/shellparse`) and PowerShell (`internal/psparse`) AST parsers, a single canonical AST wrapper unwrapper replacing four legacy regex twins, a sound `UncertainEffect` lattice (`ACTION-UNCERTAIN-EFFECT` / `ACTION-PARSE-FAILURE`) retiring legacy partial-binding and duplicate `hookpaths` walkers into `internal/actionfacts`, and per-call `CallScope` caching retiring the hand-rolled Git Bash lexer. Across five quiet benchmark runs on Intel Xeon Platinum 8488C (`61f6607214` → `2779d912f1`), hook evaluation is **1.57× faster** with **58.9% less memory** and **47.0% fewer allocations** on mixed commands (`1.68×` faster / `−62.6%` memory on PowerShell and `cmd`; `1.62×` faster on attacks; `58.85 µs` median `UncertainEffect` evaluation vs the 5 ms hook budget), with **zero attack regressions** and **zero errors** across `2,170,527` deterministic evaluations (`DET111` 1,660,860 cells, `S7` 14 corpora × 3 packs, `COVER112` 19,298 cells, `OLD112` 2,375 cells, `dcbench` 18 suites, and `TestSecuritySuiteToolCall` `F1=1.000`, `FPR=0.000`).

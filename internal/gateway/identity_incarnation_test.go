@@ -156,3 +156,36 @@ func TestProvenProfileStoreForgetsAFormerHolder(t *testing.T) {
 		t.Fatalf("store holds %d profiles, %d holders, %d order entries; want at most %d", len(store.byKey), len(store.holders), len(store.order), provenProfileStoreMax)
 	}
 }
+
+func TestProvenProfileStoreScopesForgetTogetherOnAccountReuse(t *testing.T) {
+	former := identityIncarnation{Kind: useridentity.KindPOSIXUID, ID: "501", Name: "alice", Token: "record:aaaa"}
+	recreated := identityIncarnation{Kind: useridentity.KindPOSIXUID, ID: "501", Name: "alice", Token: "record:bbbb"}
+	var store provenProfileStore
+	store.noteScoped(former, "codex", "tooling")
+	store.noteScoped(former, "claudecode", "watch")
+	for _, tc := range []struct{ scope, profile string }{{"codex", "tooling"}, {"claudecode", "watch"}} {
+		if got, ok := store.getScoped(former, tc.scope, true); !ok || got != tc.profile {
+			t.Fatalf("scope %s = %q %v, want %s", tc.scope, got, ok, tc.profile)
+		}
+	}
+	if _, ok := store.getScoped(recreated, "codex", true); ok {
+		t.Fatal("recreated account inherited former codex proof")
+	}
+	for _, scope := range []string{"codex", "claudecode"} {
+		if _, ok := store.getScoped(former, scope, false); ok {
+			t.Fatalf("former account retained %s proof after account reuse", scope)
+		}
+	}
+	for i := 0; i < provenProfileStoreMax+1; i++ {
+		store.noteScoped(recreated, strconv.Itoa(i), "watch")
+	}
+	if len(store.byKey) != provenProfileStoreMax || len(store.order) != provenProfileStoreMax {
+		t.Fatalf("scoped store holds %d profiles and %d order entries, want %d", len(store.byKey), len(store.order), provenProfileStoreMax)
+	}
+	if _, ok := store.getScoped(recreated, "0", true); ok {
+		t.Fatal("oldest scope was not evicted")
+	}
+	if got, ok := store.getScoped(recreated, strconv.Itoa(provenProfileStoreMax), true); !ok || got != "watch" {
+		t.Fatalf("newest scope = %q %v, want watch", got, ok)
+	}
+}

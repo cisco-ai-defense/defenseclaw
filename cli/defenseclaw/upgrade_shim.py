@@ -193,6 +193,10 @@ NEWER_CONFIG_KEYS = (
     ("enterprise.kernel", (1, 0, 12)),
     ("ai_discovery.runtime.enable_file_drop_detection", RUNTIME_DISCOVERY_EXTENSIONS_SINCE),
     ("ai_discovery.runtime.file_drop_roots", RUNTIME_DISCOVERY_EXTENSIONS_SINCE),
+    ("guardrail.profile_selection", (1, 0, 12)),
+    ("guardrail.profiles.*.priority", (1, 0, 12)),
+    ("guardrail.profiles.*.machine_overlay", (1, 0, 12)),
+    ("enterprise.owner_selection", (1, 0, 12)),
 )
 # More keys added after 1.0.9, in the same path language: a "*" segment is
 # one entry of a map of named entries (a connector, a profile). 1.0.9

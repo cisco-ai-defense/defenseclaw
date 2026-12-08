@@ -1245,6 +1245,10 @@ def main() -> int:
     # the OTel resource/metrics/span schemas that ship in nested
     # directories and would otherwise drift unchecked.
     for path in sorted(SCHEMA_DIR.rglob("*.json")):
+        # The generated console catalogs (make check-catalogs) are data
+        # documents, not JSON Schemas.
+        if path.relative_to(SCHEMA_DIR).parts[:2] == ("config", "catalog"):
+            continue
         doc = load_json(path)
         if not ensure_valid_meta(doc, path):
             ok = False

@@ -78,6 +78,16 @@ var configCredentialKeys = map[string]bool{
 	"access_key_credential": true, "secret_key_credential": true, "session_token_credential": true,
 }
 
+// IsConfigSecretKey reports whether a config.yaml key (its last path
+// segment) holds secret material that CheckInlineSecrets refuses as a
+// literal in a bundle.
+func IsConfigSecretKey(key string) bool { return configSecretKeys[configKey(key)] }
+
+// IsConfigCredentialKey reports whether a config.yaml key (its last path
+// segment) names an enterprise credential, which ConfigCredentials collects
+// for secret_refs.
+func IsConfigCredentialKey(key string) bool { return configCredentialKeys[configKey(key)] }
+
 // CheckInlineSecrets refuses (inline_secret) a bundle file that holds a
 // secret value: a private key or a credential secretshape recognises in any
 // file, or a value under a secret key (token, api_key, password, ...) of
@@ -94,8 +104,40 @@ func CheckInlineSecrets(b *Bundle) error {
 	if !ok {
 		return nil
 	}
+	if err := checkInlineSecretKeys(ConfigName, raw); err != nil {
+		return err
+	}
+	// Each owner overlay is config.yaml for the machines its profile owns
+	// (owner_overlay.go): the same keys hold references only.
+	overlays, err := OwnerOverlayFiles(b)
+	if err != nil {
+		return err
+	}
+	for _, name := range overlays {
+		if data, ok := b.Files[name]; ok {
+			if _, err := parseOwnerOverlay(name, data); err != nil {
+				return err
+			}
+			if err := checkInlineSecretKeys(name, data); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// checkInlineSecretKeys refuses a value under a secret key, or a literal
+// authentication header, of the config document raw (the bundle file name).
+func checkInlineSecretKeys(name string, raw []byte) error {
 	root, err := parseConfigNode(raw)
 	if err != nil {
+		if name != ConfigName {
+			// An empty or comment-only overlay holds no secret.
+			if overlay, overlayErr := parseOwnerOverlay(name, raw); overlayErr == nil && len(overlay.Content[0].Content) == 0 {
+				return nil
+			}
+			return refuse(CodeOverlayRefused, name, "not a YAML mapping")
+		}
 		return err
 	}
 	var bad *Error
@@ -106,7 +148,7 @@ func CheckInlineSecrets(b *Bundle) error {
 				header := resolveAlias(value.Content[i+1])
 				if header.Kind == yaml.ScalarNode && header.Tag == "!!str" && strings.TrimSpace(header.Value) != "" &&
 					secretHeaderName(value.Content[i].Value) {
-					bad = refuse(CodeInlineSecret, ConfigName, "%s.%s holds a literal value (line %d); use {credential: NAME} instead",
+					bad = refuse(CodeInlineSecret, name, "%s.%s holds a literal value (line %d); use {credential: NAME} instead",
 						safePath(path), safePath(value.Content[i].Value), header.Line)
 					return false
 				}
@@ -119,13 +161,53 @@ func CheckInlineSecrets(b *Bundle) error {
 		if text == "" || secretReference(text) {
 			return true
 		}
-		bad = refuse(CodeInlineSecret, ConfigName, "%s holds a value (line %d); name an enterprise credential instead", safePath(path), value.Line)
+		bad = refuse(CodeInlineSecret, name, "%s holds a value (line %d); name an enterprise credential instead", safePath(path), value.Line)
 		return false
 	})
 	if bad != nil {
 		return bad
 	}
 	return nil
+}
+
+// BundleCredentials returns the enterprise credential names config.yaml
+// and every owner overlay it lists reference, sorted and unique. Every one
+// must be listed in secret_refs: the device checks each one is present
+// before the bundle applies, whichever profile owns the machine.
+func BundleCredentials(b *Bundle) ([]string, error) {
+	names, err := ConfigCredentials(b.Files[ConfigName])
+	if err != nil {
+		return nil, err
+	}
+	overlays, err := OwnerOverlayFiles(b)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, name := range names {
+		seen[name] = true
+	}
+	for _, path := range overlays {
+		data, ok := b.Files[path]
+		if !ok {
+			continue
+		}
+		if overlay, err := parseOwnerOverlay(path, data); err == nil && len(overlay.Content[0].Content) == 0 {
+			continue
+		}
+		more, err := ConfigCredentials(data)
+		if err != nil {
+			return nil, refuse(CodeOverlayRefused, path, "not a YAML mapping")
+		}
+		for _, name := range more {
+			if !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+			}
+		}
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 // ConfigCredentials returns the enterprise credential names config.yaml
@@ -232,7 +314,10 @@ func CheckSecretRefs(m *Manifest, b *Bundle) error {
 	if !ok {
 		return refuse(CodeFileMissing, ConfigName, "the bundle has no config.yaml")
 	}
-	needed, err := ConfigCredentials(raw)
+	if _, err := parseConfigNode(raw); err != nil {
+		return err
+	}
+	needed, err := BundleCredentials(b)
 	if err != nil {
 		return err
 	}

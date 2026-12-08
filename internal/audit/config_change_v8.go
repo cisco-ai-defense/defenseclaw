@@ -47,6 +47,12 @@ type ConfigChange struct {
 	KeyIDsAdded, KeyIDsRemoved []string
 	// SecretName is the credential name ("" when the command refused it).
 	SecretName string
+	// OwnerProfile and PreviousOwnerProfile are the machine owner profile
+	// keys after and before ("" for the default policy), OwnerOverlay the
+	// overlay key, OwnerReason why it was decided and OwnerProvisional
+	// whether it is provisional (ConfigChangeMachineOwner).
+	OwnerProfile, PreviousOwnerProfile, OwnerOverlay, OwnerReason string
+	OwnerProvisional                                              bool
 	// FirstOffer says no gateway process can have offered this change
 	// before: it entered the change spool while this gateway's reporter ran,
 	// and this is its first offer. Only then may an offer of a change
@@ -64,6 +70,7 @@ const configChangeMetricActor = "local_account"
 const (
 	ConfigChangeTrustAnchors = "trust_anchors"
 	ConfigChangeSecret       = "secret"
+	ConfigChangeMachineOwner = "machine_owner"
 	ConfigChangeApplied      = "applied"
 	ConfigChangeRefused      = "refused"
 	ConfigChangeFailed       = "failed"
@@ -73,6 +80,7 @@ var (
 	configChangeIDPattern     = lazyregexp.New(`^c-[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
 	configChangeSHA256Pattern = lazyregexp.New(`^[0-9a-f]{64}$`)
 	configChangeSecretPattern = lazyregexp.New(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	configChangeOwnerPattern  = lazyregexp.New(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 )
 
 // configChangeV8Fields are the typed attributes of a change record.
@@ -84,6 +92,10 @@ type configChangeV8Fields struct {
 	keysAdded, keysGone observability.Optional[[]string]
 	secretName          observability.Optional[string]
 	secretAction        string
+	// The machine owner decision (ConfigChangeMachineOwner).
+	ownerProfile, ownerPrevious, ownerOverlay observability.Optional[string]
+	ownerReason                               string
+	ownerProvisional                          bool
 }
 
 // configChangeAction is the audit action of a change.
@@ -96,6 +108,14 @@ func configChangeAction(change ConfigChange) (Action, error) {
 			return ActionConfigSecretChanged, nil
 		}
 		return ActionConfigSecretChangeFailed, nil
+	case ConfigChangeMachineOwner:
+		switch {
+		case change.Outcome != ConfigChangeApplied:
+			return ActionConfigMachineOwnerChangeFailed, nil
+		case change.OwnerProvisional:
+			return ActionConfigMachineOwnerProvisional, nil
+		}
+		return ActionConfigMachineOwnerChanged, nil
 	}
 	return "", fmt.Errorf("audit: config change kind %q is not registered", change.Kind)
 }
@@ -112,6 +132,8 @@ func configChangeV8FieldsFor(change *ConfigChange) (configChangeV8Fields, error)
 		sha256: observability.Absent[string](), previous: observability.Absent[string](),
 		keysAdded: observability.Absent[[]string](), keysGone: observability.Absent[[]string](),
 		secretName: observability.Absent[string](), secretAction: change.Action,
+		ownerProfile: observability.Absent[string](), ownerPrevious: observability.Absent[string](),
+		ownerOverlay: observability.Absent[string](),
 	}
 	switch change.Outcome {
 	case ConfigChangeApplied:
@@ -150,6 +172,29 @@ func configChangeV8FieldsFor(change *ConfigChange) (configChangeV8Fields, error)
 		} else if change.Outcome == ConfigChangeApplied {
 			return configChangeV8Fields{}, fmt.Errorf("audit: an applied credential change names the credential")
 		}
+	case ConfigChangeMachineOwner:
+		if change.Action != "owner_change" && change.Action != "owner_provisional" {
+			return configChangeV8Fields{}, fmt.Errorf("audit: machine owner change action %q is not registered", change.Action)
+		}
+		for _, field := range []struct {
+			value string
+			into  *observability.Optional[string]
+		}{{change.OwnerProfile, &out.ownerProfile}, {change.PreviousOwnerProfile, &out.ownerPrevious}, {change.OwnerOverlay, &out.ownerOverlay}} {
+			if field.value == "" {
+				continue
+			}
+			if !configChangeOwnerPattern.MatchString(field.value) {
+				return configChangeV8Fields{}, fmt.Errorf("audit: machine owner change names a profile or overlay that is not a key")
+			}
+			*field.into = observability.Present(field.value)
+		}
+		switch change.OwnerReason {
+		case "bundle_apply", "owner_change", "reselect":
+			out.ownerReason = change.OwnerReason
+		default:
+			return configChangeV8Fields{}, fmt.Errorf("audit: machine owner change reason %q is not registered", change.OwnerReason)
+		}
+		out.ownerProvisional = change.OwnerProvisional
 	default:
 		return configChangeV8Fields{}, fmt.Errorf("audit: config change kind %q is not registered", change.Kind)
 	}
@@ -226,6 +271,22 @@ func (l *Logger) LogConfigChange(
 			targetID = change.SecretName
 		}
 		reason = "credential " + change.Action + " " + change.Outcome
+	case ConfigChangeMachineOwner:
+		targetType = "machine_owner"
+		for key, value := range map[string]string{"owner_profile": change.OwnerProfile,
+			"previous_owner_profile": change.PreviousOwnerProfile, "owner_overlay": change.OwnerOverlay} {
+			if value != "" {
+				after[key] = value
+			}
+		}
+		after["owner_reason"], after["owner_provisional"] = change.OwnerReason, change.OwnerProvisional
+		if change.OwnerProfile != "" {
+			targetID = change.OwnerProfile
+		}
+		reason = "machine owner " + change.Outcome
+		if change.OwnerProvisional {
+			reason += " (provisional)"
+		}
 	}
 	if change.ReasonCode != "" {
 		reason += " (" + change.ReasonCode + ")"

@@ -37,6 +37,7 @@
 		<string>/opt/cisco/defenseclaw/etc/secrets</string>
 		<string>/opt/cisco/defenseclaw/etc/policies</string>
 		<string>/opt/cisco/defenseclaw/etc/bundles/inbox</string>
+		<string>/opt/cisco/defenseclaw/etc/hook-guardian/owner-reselect</string>
 	</array>
 	<key>WorkingDirectory</key>
 	<string>/</string>

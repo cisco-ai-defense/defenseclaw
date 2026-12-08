@@ -1,0 +1,71 @@
+# Rendered by the AI Defense control plane from the published Agent Security policy set.
+# Do not edit: the next published bundle replaces it.
+asset_policy:
+  enabled: true
+config_version: 9
+deployment_mode: managed_enterprise
+enterprise:
+  owner_selection:
+    overlays:
+      eng-strict: policies/machine/eng-strict.yaml
+    population: enrolled
+  profile: standalone
+gateway:
+  api_bind: 127.0.0.1
+  api_port: 18970
+guardrail:
+  connectors:
+    codex: {}
+  default_profile: default
+  enabled: true
+  mode: observe
+  profile_assignments:
+    - match:
+        groups:
+          - sre
+          - oncall
+      profile: sre
+    - match:
+        groups:
+          - eng
+      profile: engineering
+    - match:
+        groups:
+          - contractors
+      profile: contractors
+  profile_selection: priority
+  profiles:
+    contractors:
+      mode: observe
+      priority: 3
+    default:
+      mode: observe
+    engineering:
+      hilt:
+        enabled: true
+      machine_overlay: eng-strict
+      mode: action
+      priority: 2
+      sandbox:
+        allow_yolo: false
+    sre:
+      description: Site reliability
+      hilt:
+        enabled: true
+      machine_overlay: eng-strict
+      mode: action
+      priority: 1
+      sandbox:
+        allow_yolo: false
+    unassigned:
+      hilt:
+        enabled: true
+      machine_overlay: eng-strict
+      mode: action
+      priority: 4
+      sandbox:
+        allow_yolo: false
+openshell:
+  enabled: true
+  admin:
+    allow_yolo: false
