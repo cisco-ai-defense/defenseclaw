@@ -771,6 +771,11 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 		// A MicroVM mounts no host folders: nothing to ask.
 		changes = microVMChanges(rep, state, a.Geteuid())
 		copyOnly = true
+	} else if d, _ := openshell.LookupDriver(string(openshell.DriverDocker)); !d.HostMounts {
+		// On hosts where the docker driver cannot bind-mount host folders
+		// (macOS Docker Desktop fakeowner + Landlock), sandboxes always run on
+		// a copy and bake run files into an image: nothing to ask.
+		copyOnly = true
 	} else if !o.NoMounts && !state.BindMounts.Enabled() {
 		var yes bool
 		if mountsAnswer != nil {

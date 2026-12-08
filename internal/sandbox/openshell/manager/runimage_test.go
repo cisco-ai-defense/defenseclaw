@@ -698,3 +698,70 @@ func TestExplainReportsAVMFirstBoot(t *testing.T) {
 		t.Fatal("no image built yet, but no first boot")
 	}
 }
+
+// GAP-4329: on macOS Docker Desktop, the docker driver disables host mounts
+// (fakeowner + Landlock ABI 8 EACCES) and bakes per-run harness files into a
+// run image on container overlayfs while forcing copy mode (/sandbox/work/<repo>)
+// for both open and balanced packs with zero host bind mounts in DriverConfig.
+func TestCreateOnDarwinDockerBakesRunFilesAndForcesCopyMode(t *testing.T) {
+	darwinDocker, ok := openshell.LookupDriverForOS(string(openshell.DriverDocker), "darwin")
+	if !ok {
+		t.Fatal("LookupDriverForOS(docker, darwin) returned !ok")
+	}
+	e := newEnv(t, nil)
+	e.gw.Driver = darwinDocker
+
+	// Without --copy, the daemon refuses with CodeNeedsCopy so the CLI stages a copy.
+	_, err := e.tryCreate(sandboxapi.CreateRequest{Name: "mac-mount-refused", Pack: "open"})
+	if apiErr := wantCode(t, err, sandboxapi.CodeNeedsCopy); !strings.Contains(apiErr.Error(), "--copy") {
+		t.Fatalf("mount refusal = %+v", apiErr)
+	}
+
+	for _, tc := range []struct {
+		name string
+		pack string
+	}{
+		{name: "mac-open", pack: "open"},
+		{name: "mac-balanced", pack: "balanced"},
+	} {
+		t.Run(tc.pack, func(t *testing.T) {
+			sb := e.create(sandboxapi.CreateRequest{
+				Name: tc.name, Pack: tc.pack, Copy: true,
+				CPU: "2", Memory: "2048Mi",
+				Project: e.otherProject("proj-" + tc.pack),
+			})
+			if sb.Phase != "ready" || sb.WorkdirMode != config.OpenShellWorkdirCopy {
+				t.Fatalf("sandbox = %+v", sb)
+			}
+			got, err := e.client.GetSandbox(t.Context(), tc.name)
+			must(t, err)
+			if got.Spec.Template == nil || got.Spec.Template.DriverConfig != nil {
+				t.Fatalf("template must have nil DriverConfig (zero fakeowner bind mounts): %+v", got.Spec.Template)
+			}
+			if !strings.HasPrefix(got.Spec.Template.Image, "defenseclaw.invalid/sandbox-run:claudecode-") {
+				t.Fatalf("template image = %q, want defenseclaw.invalid/sandbox-run:claudecode-...", got.Spec.Template.Image)
+			}
+			if got.Spec.Template.Resources == nil {
+				t.Fatalf("darwin docker driver must still send sandbox resource limits: %+v", got.Spec.Template)
+			}
+			if _, err := os.Stat(e.m.runConfigDir(tc.name)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("host run-config dir should not exist when RunFilesInImage is true: %v", err)
+			}
+			rec := readRecord(t, e, tc.name)
+			if rec.Workdir != "/sandbox/work/proj-"+tc.pack {
+				t.Fatalf("workdir = %q, want /sandbox/work/proj-%s", rec.Workdir, tc.pack)
+			}
+			if rec.RunConfig == nil || rec.RunConfig.Delivery != runDeliveryImage {
+				t.Fatalf("runConfig = %+v, want delivery=%q", rec.RunConfig, runDeliveryImage)
+			}
+			if rec.Verify == nil || rec.Verify.LocalhostResolver {
+				t.Fatalf("verify = %+v (docker driver must not require MicroVM localhost resolver)", rec.Verify)
+			}
+			for _, v := range rec.Verify.Files {
+				if v.ReadOnlyMount {
+					t.Fatalf("baked run file %s must not expect ReadOnlyMount", v.Path)
+				}
+			}
+		})
+	}
+}

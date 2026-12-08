@@ -176,7 +176,7 @@ func (m *Manager) deliverRunConfig(ctx context.Context, d openshell.Driver, name
 		if k := bakedSecret(rc.files, extraEnv); k != "" {
 			return runDelivery{}, &sandboxapi.Error{Code: sandboxapi.CodeInvalid,
 				Message: "the value of " + k + " from --env would be baked into the image of sandbox " + name,
-				Detail: "on a MicroVM gateway a sandbox's harness settings are part of its image, which outlives the sandbox; " +
+				Detail: "on this gateway a sandbox's harness settings are part of its image, which outlives the sandbox; " +
 					"pass it with `--credential " + k + "=<host>` instead, which OpenShell resolves only at egress"}
 		}
 		ri, err := m.opts.Images.RunImage(ctx, img, rc.files, d.ImageRepository)
@@ -623,7 +623,7 @@ func dropShadowedMCPServers(servers []connector.SandboxMCPServer, project []stri
 // bakedMCPCredential is why an imported server whose command line or URL
 // looks like it carries a credential stays behind on a driver that bakes
 // the run files into an image.
-const bakedMCPCredential = "its arguments or URL look like they carry a credential, which a MicroVM sandbox's image would keep " +
+const bakedMCPCredential = "its arguments or URL look like they carry a credential, which the sandbox's run image would keep " +
 	"after the sandbox is gone; give it the secret with --credential NAME=host"
 
 // dropCredentialMCPServers leaves behind the imported servers whose
@@ -1044,7 +1044,7 @@ func runConfigTightened(haveSafe bool, have *sandboxapi.MCPSummary, wantSafe boo
 // (errRunConfigStricter).
 const (
 	runConfigFixed = "its configuration cannot change after create"
-	runConfigBaked = "a MicroVM sandbox's harness settings are baked into its image at create"
+	runConfigBaked = "this sandbox's harness settings are baked into its image at create"
 )
 
 // errRunConfigStricter refuses a start of rec whose policy wants harness
