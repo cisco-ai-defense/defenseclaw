@@ -442,20 +442,34 @@ func enrolledSpoolMCPRecord(dir, connectorName, sid string) ([]config.MCPServerE
 // incomplete note before a partial record and removes it only after a full
 // record replaces that one, so the note is checked on both sides of the read.
 // Publishes between those checks (a partial one, then a full one) would
-// still pass the partial record off as whole, so the record is read again
-// after the second check and must be the same publication: the same file,
-// not only the same bytes, since a later partial record can repeat them.
+// still pass the partial record off as whole, so the record's generation is
+// read before the first check and after the second and must not change. The
+// record is not held open across the checks: the enumerator publishes by
+// renaming a new record over it, which an open handle would refuse on
+// Windows. A record an older enumerator wrote has no generation; it is read
+// again instead and must be the same file with the same bytes.
 func enrolledSpoolMCPServersWhole(dir, connectorName, sid string) ([]config.MCPServerEntry, *enterprisehooks.ClaudeStateUnreadable, bool) {
+	generation, versioned, generationErr := enrolledSpoolMCPGeneration(dir, sid)
 	incompleteBefore := enrolledSpoolMCPIncomplete(dir, sid)
 	servers, unreadable, publication := enrolledSpoolMCPRecord(dir, connectorName, sid)
 	if unreadable != nil {
 		return servers, unreadable, false
 	}
-	if incompleteBefore || enrolledSpoolMCPIncomplete(dir, sid) {
+	if generationErr != nil || incompleteBefore || enrolledSpoolMCPIncomplete(dir, sid) {
 		return servers, nil, false
+	}
+	generationAgain, versionedAgain, err := enrolledSpoolMCPGeneration(dir, sid)
+	if versioned || versionedAgain || err != nil {
+		return servers, nil, err == nil && versioned && versionedAgain && generationAgain == generation
 	}
 	_, again, publicationAgain := enrolledSpoolMCPRecord(dir, connectorName, sid)
 	return servers, nil, again == nil && publication.Same(publicationAgain)
+}
+
+// enrolledSpoolMCPGeneration is the generation of sid's record in dir; ok is
+// false for a record an older enumerator wrote without one.
+func enrolledSpoolMCPGeneration(dir, sid string) (generation uint64, ok bool, err error) {
+	return enterprisehooks.ReadMCPSpoolGeneration(dir, sid, validateManagedGuardianAuthorization)
 }
 
 // enrolledSpoolMCPIncomplete reports whether the enumerator published only

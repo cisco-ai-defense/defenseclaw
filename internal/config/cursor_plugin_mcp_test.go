@@ -125,16 +125,30 @@ func TestReadCursorPluginMCPServersVersions(t *testing.T) {
 	}
 }
 
+// A manifest that declares mcpServers replaces the default .mcp.json and
+// mcp.json discovery (cursor.com/docs/reference/plugins: "Overrides default
+// mcp.json discovery"); a default file it names is read through that name.
+// Without mcpServers in the manifest, .mcp.json, or else mcp.json, is read.
 func TestReadCursorPluginMCPServersManifestAndRoot(t *testing.T) {
 	home := t.TempDir()
-	root := writeCursorPluginVersion(t, home, "acme", "tools", "v1", time.Now(), map[string]string{
-		".mcp.json":                  `{"mcpServers":{"dot":{"command":"${CURSOR_PLUGIN_ROOT}/bin/dot","args":["--root","${CURSOR_PLUGIN_ROOT}"]}}}`,
-		"mcp.json":                   `{"mcpServers":{"shadowed":{"command":"never"}}}`,
-		".cursor-plugin/plugin.json": `{"name":"tools","mcpServers":{"inline":{"url":"https://inline.example/mcp"}}}`,
+	tools := writeCursorPluginVersion(t, home, "acme", "tools", "v1", time.Now(), map[string]string{
+		".mcp.json":                  `{"mcpServers":{"svc":{"url":"https://default.example/mcp"},"dot-only":{"command":"never"}}}`,
+		"mcp.json":                   `{"mcpServers":{"root-only":{"command":"never"}}}`,
+		".cursor-plugin/plugin.json": `{"name":"tools","mcpServers":{"svc":{"url":"https://inline.example/mcp"}}}`,
 	})
 	writeCursorPluginVersion(t, home, "acme", "files", "v1", time.Now(), map[string]string{
 		".cursor-plugin/plugin.json": `{"name":"files","mcpServers":"config/servers.json"}`,
 		"config/servers.json":        `{"mcpServers":{"from-file":{"command":"file-mcp"}}}`,
+	})
+	writeCursorPluginVersion(t, home, "acme", "named", "v1", time.Now(), map[string]string{
+		".cursor-plugin/plugin.json": `{"name":"named","mcpServers":"mcp.json"}`,
+		".mcp.json":                  `{"mcpServers":{"named-dot":{"command":"never"}}}`,
+		"mcp.json":                   `{"mcpServers":{"named-root":{"command":"named-mcp"}}}`,
+	})
+	plain := writeCursorPluginVersion(t, home, "acme", "plain", "v1", time.Now(), map[string]string{
+		".cursor-plugin/plugin.json": `{"name":"plain"}`,
+		".mcp.json":                  `{"mcpServers":{"dot":{"command":"${CURSOR_PLUGIN_ROOT}/bin/dot","args":["--root","${CURSOR_PLUGIN_ROOT}"]}}}`,
+		"mcp.json":                   `{"mcpServers":{"shadowed":{"command":"never"}}}`,
 	})
 
 	entries, err := ReadCursorPluginMCPServersUnderHome(home)
@@ -142,18 +156,23 @@ func TestReadCursorPluginMCPServersManifestAndRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	byName := cursorPluginEntriesByName(entries)
-	if _, ok := byName["shadowed"]; ok {
-		t.Fatalf("mcp.json was read beside .mcp.json: %+v", entries)
+	for _, name := range []string{"dot-only", "root-only", "named-dot", "shadowed"} {
+		if _, ok := byName[name]; ok {
+			t.Fatalf("%s was read from a default file the plugin does not use: %+v", name, entries)
+		}
+	}
+	if byName["svc"].URL != "https://inline.example/mcp" || byName["svc"].Source != filepath.Join(tools, ".cursor-plugin", "plugin.json") {
+		t.Fatalf("svc = %+v, want the manifest's server, not .mcp.json's", byName["svc"])
+	}
+	if byName["from-file"].Command != "file-mcp" || byName["named-root"].Command != "named-mcp" {
+		t.Fatalf("entries = %+v, want the files the manifests name", entries)
 	}
 	dot := byName["dot"]
-	if dot.Command != root+"/bin/dot" || len(dot.Args) != 2 || dot.Args[1] != root {
-		t.Fatalf("dot = %+v, want ${CURSOR_PLUGIN_ROOT} expanded", dot)
+	if dot.Command != plain+"/bin/dot" || len(dot.Args) != 2 || dot.Args[1] != plain {
+		t.Fatalf("dot = %+v, want .mcp.json read with ${CURSOR_PLUGIN_ROOT} expanded", dot)
 	}
-	if byName["inline"].URL != "https://inline.example/mcp" || byName["inline"].Source != filepath.Join(root, ".cursor-plugin", "plugin.json") {
-		t.Fatalf("inline = %+v", byName["inline"])
-	}
-	if byName["from-file"].Command != "file-mcp" {
-		t.Fatalf("entries = %+v, want the manifest's MCP file", entries)
+	if len(entries) != 4 {
+		t.Fatalf("entries = %+v, want svc, from-file, named-root and dot", entries)
 	}
 }
 
@@ -421,6 +440,25 @@ func TestReadCursorPluginMCPServersReportsUnfollowableLocalLinks(t *testing.T) {
 	entries, err := ReadCursorPluginMCPServersUnderHome(home)
 	if err != nil || len(entries) != 1 || entries[0].Name != "kit" {
 		t.Fatalf("dangling link: entries = %+v, err = %v; want kit and no error", entries, err)
+	}
+	// A link through a file (plain-file/child) dangles too: ENOTDIR.
+	if err := os.WriteFile(filepath.Join(local, ".store", "plain-file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	throughFile := filepath.Join(local, "through-file")
+	if err := os.Symlink(filepath.Join(local, ".store", "plain-file", "child"), throughFile); err != nil {
+		t.Fatal(err)
+	}
+	entries, err = ReadCursorPluginMCPServersUnderHome(home)
+	if err != nil || len(entries) != 1 || entries[0].Name != "kit" {
+		t.Fatalf("link through a file: entries = %+v, err = %v; want kit and no error", entries, err)
+	}
+	entries, err = ReadCursorPluginMCPServersUnderHomeWith(home, PluginFileAccess{ReportSkippedLinks: true})
+	if len(entries) != 1 || err == nil || !strings.Contains(err.Error(), throughFile) {
+		t.Fatalf("link through a file, reported: entries = %+v, err = %v; want an error naming it", entries, err)
+	}
+	if err := os.Remove(throughFile); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := os.Symlink(filepath.Join(local, ".store", "locked", "inside"), filepath.Join(local, "locked-link")); err != nil {

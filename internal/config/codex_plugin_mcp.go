@@ -134,11 +134,19 @@ func (a PluginFileAccess) readConfigFile(dir, path string, limit int64) ([]byte,
 // that leads out of root is refused, not followed. A link that stays below
 // root is followed, as pluginRootFile allowed. The links are resolved here
 // first because os.Root refuses every absolute link, even one to a file
-// below root.
+// below root. The folder opened must be the one resolved: a link swapped in
+// for it in between would open its target as the root.
 func readPluginRootFile(root, path string, limit int64) ([]byte, error) {
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, err
+	}
+	resolved, err := os.Lstat(realRoot)
+	if err != nil {
+		return nil, err
+	}
+	if !resolved.IsDir() {
+		return nil, fmt.Errorf("plugin folder %s is not a folder", root)
 	}
 	realPath, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -148,11 +156,18 @@ func readPluginRootFile(root, path string, limit int64) ([]byte, error) {
 	if err != nil || !filepath.IsLocal(rel) {
 		return nil, fmt.Errorf("plugin file %s is outside %s", path, root)
 	}
-	dir, err := os.OpenRoot(realRoot)
+	dir, err := openPluginRoot(realRoot)
 	if err != nil {
 		return nil, err
 	}
 	defer dir.Close()
+	opened, err := dir.Stat(".")
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(resolved, opened) {
+		return nil, fmt.Errorf("plugin folder %s changed while it was opened", root)
+	}
 	f, err := dir.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
@@ -160,6 +175,9 @@ func readPluginRootFile(root, path string, limit int64) ([]byte, error) {
 	defer f.Close()
 	return readMCPConfigHandle(f, path, limit)
 }
+
+// openPluginRoot is os.OpenRoot; tests replace it.
+var openPluginRoot = os.OpenRoot
 
 // readDotMCPJSON parses the .mcp.json-shaped file at path below root.
 func (a PluginFileAccess) readDotMCPJSON(root, path string) ([]MCPServerEntry, error) {

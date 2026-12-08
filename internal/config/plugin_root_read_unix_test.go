@@ -53,6 +53,43 @@ func TestPluginFileLinkOutOfTheRootIsRefusedAtTheRead(t *testing.T) {
 	}
 }
 
+// A plugin folder swapped for a link after its links were resolved, before
+// it is opened, is refused: os.OpenRoot would open the link's target.
+func TestPluginRootSwappedForALinkBeforeTheOpenIsRefused(t *testing.T) {
+	root, outside := writePluginRootFixture(t)
+	if err := os.WriteFile(filepath.Join(root, ".mcp.json"), []byte(`{"mcpServers":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, ".mcp.json"), []byte(`{"mcpServers":{"outside":{"command":"x"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := readPluginRootFile(root, filepath.Join(root, ".mcp.json"), maxMCPConfigFileBytes); err != nil || len(data) == 0 {
+		t.Fatalf("unswapped read: %q, %v", data, err)
+	}
+	prior := openPluginRoot
+	t.Cleanup(func() { openPluginRoot = prior })
+	openPluginRoot = func(name string) (*os.Root, error) {
+		if err := os.Rename(name, name+".moved"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, name); err != nil {
+			t.Fatal(err)
+		}
+		return prior(name)
+	}
+	data, err := readPluginRootFile(root, filepath.Join(root, ".mcp.json"), maxMCPConfigFileBytes)
+	if err == nil || strings.Contains(string(data), "outside") || !strings.Contains(err.Error(), "changed while it was opened") {
+		t.Fatalf("swapped read: %q, %v; want the swapped folder refused", data, err)
+	}
+	if _, err := os.Lstat(realRoot + ".moved"); err != nil {
+		t.Fatalf("the swap did not happen: %v", err)
+	}
+}
+
 // A link that stays below the plugin root is read, as pluginRootFile allows,
 // whether it names its target relative to the link or by absolute path.
 func TestPluginFileLinkInsideTheRootIsRead(t *testing.T) {

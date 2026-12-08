@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	gatewayconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector"
@@ -464,7 +465,25 @@ func writeWindowsMCPSpool(dir string, manifest Manifest, source windowsMCPSpoolS
 			}
 			keep[strings.ToLower(incompleteName)] = true
 		}
-		if current, readErr := os.ReadFile(filepath.Join(dir, name)); readErr != nil || !bytes.Equal(current, data) {
+		current, readErr := os.ReadFile(filepath.Join(dir, name))
+		changed := readErr != nil || !bytes.Equal(current, data)
+		generationName := key + MCPSpoolGenerationSuffix
+		keep[strings.ToLower(generationName)] = true
+		if err := advanceMCPSpoolGeneration(dir, generationName, key, changed, setOwnership); err != nil {
+			if logf != nil {
+				logf("[hook-enumerator] WARN publish %s MCP record generation for %s: %v", source.label, key, err)
+			}
+			// Without a generation the gateway compares the record files, as
+			// with an older enumerator; a stale generation would hide this
+			// publication, so a sidecar that stays is a record withdrawn.
+			if removeErr := os.Remove(filepath.Join(dir, generationName)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				failed = errors.Join(failed, &MCPSpoolRecordError{
+					Connector: source.connector, SID: key, Home: home, Err: withdrawMCPSpoolRecord(dir, name, err),
+				})
+				continue
+			}
+		}
+		if changed {
 			if err := windowsMCPSpoolWrite(dir, name, source.tmpPattern, data, setOwnership); err != nil {
 				if logf != nil {
 					logf("[hook-enumerator] WARN publish %s MCP servers for %s: %v", source.label, key, err)
@@ -504,6 +523,26 @@ func writeWindowsMCPSpool(dir string, manifest Manifest, source windowsMCPSpoolS
 
 // windowsMCPSpoolWrite is writeSpoolBytes; tests replace it.
 var windowsMCPSpoolWrite = writeSpoolBytes
+
+// advanceMCPSpoolGeneration publishes a greater generation for the record
+// of sid before a changed record replaces it, and the first one beside an
+// unchanged record an older enumerator left without one. It goes in before
+// the record so a gateway that reads it on both sides of the record never
+// sees one generation span two records.
+func advanceMCPSpoolGeneration(dir, name, sid string, changed bool, setOwnership func(string) error) error {
+	previous, ok, err := ReadMCPSpoolGeneration(dir, sid, nil)
+	if !changed && ok && err == nil {
+		return nil
+	}
+	if err != nil {
+		previous = 0
+	}
+	data, err := MarshalMCPSpoolGeneration(sid, nextMCPSpoolGeneration(previous, time.Now()))
+	if err != nil {
+		return err
+	}
+	return windowsMCPSpoolWrite(dir, name, ".mcp-generation-*", data, setOwnership)
+}
 
 func writeMCPSpoolIncomplete(dir, name, sid, user, home string, cause error, setOwnership func(string) error) error {
 	data, err := MarshalMCPSpoolIncomplete(sid, user, home, cause)

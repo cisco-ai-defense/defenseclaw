@@ -153,17 +153,18 @@ func cursorLocalPluginMCPServers(local string, files PluginFileAccess) ([]MCPSer
 					break
 				}
 			}
-			// Cursor itself skips a link that dangles, leads out of local or
-			// to a file; one that cannot be followed for another reason (a
-			// folder on the way it may not search) is a plugin left unread.
+			// Cursor itself skips a link that dangles (also through a file),
+			// leads out of local or to a file; one that cannot be followed
+			// for another reason (a folder on the way it may not search) is a
+			// plugin left unread.
 			target, err := files.evalLinks(root)
-			skipped := errors.Is(err, fs.ErrNotExist)
+			skipped := cursorPathAbsent(err)
 			if err == nil && !pluginPathBelow(runtime.GOOS, realLocal, target) {
 				err, skipped = fmt.Errorf("it resolves outside %s", local), true
 			}
 			if err == nil {
 				if info, statErr := os.Stat(target); statErr != nil {
-					err, skipped = statErr, errors.Is(statErr, fs.ErrNotExist)
+					err, skipped = statErr, cursorPathAbsent(statErr)
 				} else if !info.IsDir() {
 					err, skipped = errors.New("it does not resolve to a folder"), true
 				}
@@ -206,12 +207,18 @@ func cursorLocalPluginHasManifest(root string) (bool, error) {
 			if info.Mode().IsRegular() {
 				return true, nil
 			}
-		case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
+		case cursorPathAbsent(err):
 		default:
 			errs = append(errs, fmt.Errorf("Cursor local plugin manifest %s cannot be checked: %w", path, err)) //nolint:staticcheck // Preserve the product name in this operator diagnostic.
 		}
 	}
 	return false, errors.Join(errs...)
+}
+
+// cursorPathAbsent reports an error for a path that is not there: missing,
+// or reached through a file (ENOTDIR; Windows reports that as not found).
+func cursorPathAbsent(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // readCursorPluginDir lists the sorted child folders of dir. A linked child
@@ -283,12 +290,14 @@ func cursorPluginActiveVersion(dir string) (string, error) {
 }
 
 // cursorPluginRootMCPServers reads the MCP servers of the plugin at root:
-// its .mcp.json, or else mcp.json, and the mcpServers of its manifest
-// (.cursor-plugin/plugin.json for a Cursor plugin, plugin.json for an Agent
-// Plugin), inline, as a file, or an array of either. A file the manifest
-// names that is missing, an absolute path, or a value of another type is
-// reported. As Cursor does, ${CURSOR_PLUGIN_ROOT} and
-// ${CLAUDE_PLUGIN_ROOT} are expanded in command, args, env values and cwd.
+// the mcpServers of its manifest (.cursor-plugin/plugin.json for a Cursor
+// plugin, plugin.json for an Agent Plugin), inline, as a file, or an array of
+// either. As in Cursor's plugins reference, a manifest that declares
+// mcpServers replaces the default discovery; without one, the plugin's
+// .mcp.json, or else mcp.json, is read. A file the manifest names that is
+// missing, an absolute path, or a value of another type is reported. As
+// Cursor does, ${CURSOR_PLUGIN_ROOT} and ${CLAUDE_PLUGIN_ROOT} are expanded
+// in command, args, env values and cwd.
 func cursorPluginRootMCPServers(root string, files PluginFileAccess) ([]MCPServerEntry, error) {
 	var errs []error
 	var entries []MCPServerEntry
@@ -324,9 +333,7 @@ func cursorPluginRootMCPServers(root string, files PluginFileAccess) ([]MCPServe
 		add(found, path, err)
 		return true
 	}
-	if !readFile(".mcp.json", true) {
-		readFile("mcp.json", true)
-	}
+	declaresServers := false
 	for _, rel := range []string{filepath.Join(".cursor-plugin", "plugin.json"), "plugin.json"} {
 		path, err := pluginRootFile(files, root, rel, "Cursor")
 		if errors.Is(err, fs.ErrNotExist) {
@@ -348,6 +355,7 @@ func cursorPluginRootMCPServers(root string, files PluginFileAccess) ([]MCPServe
 		if !present {
 			break
 		}
+		declaresServers = true
 		shapes := []any{declared}
 		if list, ok := declared.([]any); ok {
 			shapes = list
@@ -368,6 +376,9 @@ func cursorPluginRootMCPServers(root string, files PluginFileAccess) ([]MCPServe
 			}
 		}
 		break
+	}
+	if !declaresServers && !readFile(".mcp.json", true) {
+		readFile("mcp.json", true)
 	}
 	return dedupMCPEntries(entries), errors.Join(errs...)
 }

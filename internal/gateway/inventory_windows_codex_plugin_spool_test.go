@@ -141,7 +141,9 @@ func TestManagedWindowsInventoryProjectsCodexPluginServersFromTheSpool(t *testin
 // note, then a full record and the note removed) do not pass the partial
 // record off as whole: no note is seen on either side, but the record read
 // again has changed. Nor does a third publish that repeats the partial
-// record's bytes before that read: it is another publication.
+// record's bytes before that read: it is another publication. The spool has
+// no generation sidecar, as an older enumerator left it, so the record
+// files are compared.
 func TestManagedWindowsInventorySpoolPartialThenFullPublishIsIncomplete(t *testing.T) {
 	home := t.TempDir()
 	registry := connector.NewRegistry()
@@ -259,6 +261,155 @@ func TestManagedWindowsInventorySpoolPartialThenFullPublishIsIncomplete(t *testi
 		}
 		if len(rows) != 1 || rows[0].itemName != "notes" {
 			t.Fatalf("partial again %v: rows %+v, want the partial record's one server", again, rows)
+		}
+	}
+}
+
+// With a generation sidecar, a partial record published again between the
+// gateway's reads is caught even when the system hands it the same file, the
+// same modification time and the same bytes as the partial record the
+// gateway read: the generation read after the second note check has moved
+// on. A sidecar that disappears between the reads counts as incomplete too.
+func TestManagedWindowsInventorySpoolGenerationCatchesARepublishedRecord(t *testing.T) {
+	home := t.TempDir()
+	registry := connector.NewRegistry()
+	if err := registry.RegisterPlugin(&endpointInventoryPluginConnector{name: "codex", description: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+	const sid = "S-1-5-21-1-2-3-1001"
+	raw, err := json.Marshal(managedGuardianAuthorization{
+		Version: 1, UpdatedAt: time.Now().UTC().Format(time.RFC3339), OK: true, TargetCount: 1, SuccessCount: 1,
+		ProtectedTargets: []managedGuardianAuthorizationTarget{{User: "alice", UserHome: home, SID: sid, Connector: "codex", OK: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spoolDir := enterprisehooks.MCPSpoolDir(managed.HookGuardianAuthorizationDir(dataDir), "codex")
+	if err := os.MkdirAll(spoolDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(managed.HookGuardianAuthorizationPath(dataDir), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recordPath := filepath.Join(spoolDir, sid+".json")
+	notePath := filepath.Join(spoolDir, sid+enterprisehooks.MCPSpoolIncompleteSuffix)
+	generationPath := filepath.Join(spoolDir, sid+enterprisehooks.MCPSpoolGenerationSuffix)
+	// Every record is written in place with one modification time: the
+	// file ID, the time and, for a repeated record, the bytes all match.
+	stamp := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	generation := uint64(0)
+	publish := func(names ...string) {
+		t.Helper()
+		generation++
+		sidecar, err := enterprisehooks.MarshalMCPSpoolGeneration(sid, generation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(generationPath, sidecar, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var servers []config.MCPServerEntry
+		for _, name := range names {
+			servers = append(servers, config.MCPServerEntry{Name: name, Command: "node", SourceScope: "plugin"})
+		}
+		data, err := enterprisehooks.MarshalClaudeMCPSpoolRecord(sid, servers)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(recordPath, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(recordPath, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeNote := func() {
+		t.Helper()
+		note, err := enterprisehooks.MarshalMCPSpoolIncomplete(sid, "alice", home, errors.New("Codex plugin folder is a link"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(notePath, note, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removeNote := func() {
+		t.Helper()
+		if err := os.Remove(notePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	publish("notes", "time")
+
+	previousTrust, previousIncomplete := validateManagedGuardianAuthorization, enrolledSpoolMCPIncomplete
+	t.Cleanup(func() {
+		validateManagedGuardianAuthorization, enrolledSpoolMCPIncomplete = previousTrust, previousIncomplete
+	})
+	var lastGenerationRead func()
+	recordReads, noteChecks, generationReads := 0, 0, 0
+	validateManagedGuardianAuthorization = func(path, _ string) error {
+		switch path {
+		case recordPath:
+			recordReads++
+			if lastGenerationRead != nil && recordReads == 1 {
+				writeNote()
+				publish("notes")
+			}
+		case generationPath:
+			generationReads++
+			if lastGenerationRead != nil && generationReads == 2 {
+				lastGenerationRead()
+			}
+		}
+		return nil
+	}
+	enrolledSpoolMCPIncomplete = func(dir, sid string) bool {
+		noteChecks++
+		if lastGenerationRead != nil && noteChecks == 2 {
+			publish("notes", "time")
+			removeNote()
+		}
+		return previousIncomplete(dir, sid)
+	}
+	windowsConfig := &config.Config{
+		DataDir: dataDir, DeploymentMode: string(config.DeploymentModeManagedEnterprise),
+		Enterprise:  config.EnterpriseConfig{Profile: managed.ProfileSecureClient},
+		AIDiscovery: config.AIDiscoveryConfig{Enabled: true, HomeDirs: []string{home}},
+	}
+	guard := func(string) error { return errors.New("profile") }
+
+	if _, status := perConnectorMCPEntriesForOSWithHomeGuardStatus(windowsConfig, registry, "windows", guard); status.partial || generationReads != 2 {
+		t.Fatalf("a steady full record: status %+v (generation reads %d), want complete", status, generationReads)
+	}
+
+	for _, tc := range []struct {
+		name string
+		last func()
+	}{
+		// The enumerator publishes the partial record again, note first.
+		{"partial again", func() {
+			writeNote()
+			publish("notes")
+		}},
+		{"generation removed", func() {
+			publish("notes")
+			if err := os.Remove(generationPath); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		publish("notes", "time")
+		removeNote()
+		lastGenerationRead, recordReads, noteChecks, generationReads = tc.last, 0, 0, 0
+		rows, status := perConnectorMCPEntriesForOSWithHomeGuardStatus(windowsConfig, registry, "windows", guard)
+		lastGenerationRead = nil
+		if _, incomplete := status.incompleteConnectors["codex"]; !incomplete || recordReads != 1 || generationReads != 2 {
+			t.Errorf("%s: status %+v (record reads %d, generation reads %d), want codex incomplete from one record read",
+				tc.name, status, recordReads, generationReads)
+		}
+		if len(rows) != 1 || rows[0].itemName != "notes" {
+			t.Errorf("%s: rows %+v, want the partial record's one server", tc.name, rows)
 		}
 	}
 }

@@ -201,7 +201,9 @@ and no admission decision, so no tool call waits on a scan of them.
 The hook enumerator reads `.claude.json`, each project's `.mcp.json`, the
 Claude Code plugins installed in `.claude\plugins`, `.kiro\settings\mcp.json`, the Codex user `config.toml`
 and the plugins it enables in that Codex home's `plugins\cache`, `.cursor\mcp.json` and
-the plugins in `.cursor\plugins\cache` and `.cursor\plugins\local`. It publishes their servers to the
+the plugins in `.cursor\plugins\cache` and `.cursor\plugins\local`. As in Cursor, a Cursor plugin
+whose manifest declares `mcpServers` is read from those servers only, not from its
+`.mcp.json` or `mcp.json`. The enumerator publishes the servers to the
 gateway every 30 seconds and before each MCP tool call. With the Secure Client
 profile it publishes them only when AI discovery is enabled, and they feed the
 endpoint inventory only.

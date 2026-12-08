@@ -91,6 +91,65 @@ func TestWriteWindowsMCPSpoolWithdrawsARecordItCannotUpdate(t *testing.T) {
 	}
 }
 
+// Each changed record is published with a greater generation, written before
+// the record; an unchanged record keeps its generation, and one an older
+// enumerator left without a generation gets one.
+func TestWriteWindowsMCPSpoolAdvancesTheGenerationWithTheRecord(t *testing.T) {
+	home := t.TempDir()
+	settings := filepath.Join(home, ".kiro", "settings")
+	if err := os.MkdirAll(settings, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeServers := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(settings, "mcp.json"), []byte(`{"mcpServers":{"`+name+`":{"command":"x"}}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(t.TempDir(), KiroMCPSpoolDirName)
+	const sid = "S-1-5-21-1-1001"
+	manifest := Manifest{Targets: []ManifestTarget{{SID: sid, UserHome: home, Connector: "kiro"}}}
+	publish := func() uint64 {
+		t.Helper()
+		if err := WriteWindowsKiroMCPSpool(dir, manifest, nil, t.Logf); err != nil {
+			t.Fatal(err)
+		}
+		generation, ok, err := ReadMCPSpoolGeneration(dir, sid, nil)
+		if !ok || err != nil {
+			t.Fatalf("no generation beside the record: %v", err)
+		}
+		return generation
+	}
+	var order []string
+	previous := windowsMCPSpoolWrite
+	t.Cleanup(func() { windowsMCPSpoolWrite = previous })
+	windowsMCPSpoolWrite = func(dir, name, pattern string, data []byte, setOwnership func(string) error) error {
+		order = append(order, name)
+		return previous(dir, name, pattern, data, setOwnership)
+	}
+
+	writeServers("first")
+	first := publish()
+	key := strings.ToUpper(sid)
+	if want := []string{key + MCPSpoolGenerationSuffix, key + ".json"}; strings.Join(order, ",") != strings.Join(want, ",") {
+		t.Fatalf("writes %v, want the generation before the record %v", order, want)
+	}
+	if again := publish(); again != first {
+		t.Fatalf("an unchanged record moved the generation from %d to %d", first, again)
+	}
+	writeServers("second")
+	second := publish()
+	if second <= first {
+		t.Fatalf("a changed record has generation %d, want more than %d", second, first)
+	}
+	if err := os.Remove(filepath.Join(dir, key+MCPSpoolGenerationSuffix)); err != nil {
+		t.Fatal(err)
+	}
+	if third := publish(); third == 0 {
+		t.Fatal("an unchanged record without a generation got none")
+	}
+}
+
 // Project names in .claude.json are controlled by the enrolled user. Paths
 // outside a local drive are refused before any project filesystem access.
 func TestWindowsClaudeProjectMCPRejectsNonlocalPaths(t *testing.T) {
