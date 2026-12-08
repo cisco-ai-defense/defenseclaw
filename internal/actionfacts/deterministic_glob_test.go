@@ -59,19 +59,54 @@ func TestStateGlobTwinCountsWorkNotTime(t *testing.T) {
 		home, names = filepath.ToSlash(home), 200
 	}
 	state := filepath.Join(home, ".defenseclaw")
-	for d := range maxStateGlobMatches {
-		dir := filepath.Join(state, fmt.Sprintf("d%02d", d))
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		for i := range names {
-			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("n%03d", i)), nil, 0o600); err != nil {
-				t.Fatal(err)
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers > maxStateGlobMatches {
+		workers = maxStateGlobMatches
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	var (
+		nextDir   atomic.Int64
+		setupOnce sync.Once
+		setupErr  error
+		setupWG   sync.WaitGroup
+	)
+	for range workers {
+		setupWG.Add(1)
+		go func() {
+			defer setupWG.Done()
+			for {
+				d := int(nextDir.Add(1)) - 1
+				if d >= maxStateGlobMatches {
+					return
+				}
+				dir := filepath.Join(state, fmt.Sprintf("d%02d", d))
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					setupOnce.Do(func() { setupErr = err })
+					return
+				}
+				for i := range names {
+					f, err := os.OpenFile(filepath.Join(dir, fmt.Sprintf("n%03d", i)), os.O_CREATE|os.O_WRONLY, 0o600)
+					if err != nil {
+						setupOnce.Do(func() { setupErr = err })
+						return
+					}
+					_ = f.Close()
+				}
+				if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("x\n"), 0o600); err != nil {
+					setupOnce.Do(func() { setupErr = err })
+					return
+				}
 			}
-		}
-		if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("x\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		}()
+	}
+	setupWG.Wait()
+	if setupErr != nil {
+		t.Fatal(setupErr)
 	}
 	command := "cp a.txt " + home + "/.defenseclaw/*/conf*.yaml"
 	want, wantOK, _ := stateGlobTwin(command, home, nil)
