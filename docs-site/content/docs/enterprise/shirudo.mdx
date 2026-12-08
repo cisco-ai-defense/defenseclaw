@@ -43,6 +43,7 @@ Each control either refuses (enforce) or records what it would have refused (obs
 - **Script-hosted agents** (an agent run by a shared `node` or Python) cannot be recognized by their executable, as on Tetragon.
 - **Container sandboxes** are not supported on a Shirudo-enforcing host: Shirudo refuses the BPF device programs container runtimes load.
 - **Records join by process and time.** Shirudo has no process exec ids, so a refusal joins an agent session by pid and time window, not exactly as on Tetragon.
+- **Export baseline on restart.** When the sensor helper starts a new Shirudo source, it starts at the end of the last complete line already in `/var/lib/defenseclaw-sensor/shirudo-export.jsonl` and counts only events and drop records appended after it starts. Restarting the helper does not replay historical events or double-count earlier drops; after a gateway restart, historical loss resets to `0` and `loss_known` stays `false` until the first new export arrives (one 5-second export cycle). A missing, truncated or replaced export file is read from its start.
 
 ## Set it up
 

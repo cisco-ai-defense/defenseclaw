@@ -3115,7 +3115,22 @@ describe('Strands Box Preview run limit', () => {
     const body = page('sandboxes/box.mdx');
     assert.match(body, /Box runs are not supported yet in this release/);
     assert.match(body, /`--backend openshell`/);
+    assert.match(body, /sandbox doctor --backend box/);
+    assert.ok(!/defenseclaw doctor --backend box/.test(body), 'the Box page names nonexistent defenseclaw doctor --backend box');
+    assert.ok(!/sandbox list --backend box/.test(body), 'the Box page names nonexistent sandbox list --backend box');
     assert.ok(!/sandbox run \S+ --backend box/.test(body), 'the Box page shows a Box run command');
     assert.match(page('sandboxes/index.mdx'), /Box runs are not\s+supported yet/);
+    const changelog = source('CHANGELOG.md');
+    assert.match(changelog, /defenseclaw sandbox doctor --backend box/);
+    assert.match(changelog, /defenseclaw sandbox setup --backend box --install/);
+    assert.ok(!/defenseclaw doctor --backend box/.test(changelog), 'CHANGELOG.md names nonexistent defenseclaw doctor --backend box');
+  });
+});
+
+describe('Shirudo export restart baseline', () => {
+  it('documents that restarting the sensor helper baselines the existing export file', () => {
+    const body = page('enterprise/shirudo.mdx');
+    assert.match(body, /end of the last complete line/);
+    assert.match(body, /loss_known/);
   });
 });
