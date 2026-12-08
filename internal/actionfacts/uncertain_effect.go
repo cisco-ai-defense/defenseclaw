@@ -19,6 +19,7 @@ package actionfacts
 import (
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -134,6 +135,8 @@ func ClassifyEnvVarRole(name string) EnvVarRole {
 	// Shell startup, hook, option, and interpreter code-injection variables.
 	case "BASH_ENV", "ENV", "PROMPT_COMMAND", "SHELLOPTS", "BASHOPTS",
 		"ZDOTDIR", "FPATH", "GLOBIGNORE", "EXECIGNORE", "IFS",
+		"precmd_functions", "preexec_functions", "chpwd_functions",
+		"periodic_functions", "zshexit_functions",
 		"NODE_OPTIONS", "PYTHONSTARTUP", "PYTHONPATH", "PERL5OPT", "PERL5LIB",
 		"RUBYOPT", "RUBYLIB", "LUA_INIT", "LUA_INIT_5_4", "AWKPATH",
 		"SSH_ASKPASS", "SUDO_ASKPASS", "TAR_OPTIONS", "RIPGREP_CONFIG_PATH",
@@ -178,6 +181,43 @@ func ClassifyEnvVarRole(name string) EnvVarRole {
 		}
 	}
 	return EnvRoleOpaque
+}
+
+// IsShellStartupEnvVar reports whether name is a POSIX/Bash shell startup
+// file variable (BASH_ENV or ENV). Single source of truth shared by
+// actionfacts and hookpaths.
+func IsShellStartupEnvVar(name string) bool {
+	return name == "BASH_ENV" || name == "ENV"
+}
+
+// ParseExportedBashFunc parses a Bash exported-function environment variable
+// name (`BASH_FUNC_<name>%%` for Bash 4.3+ or `BASH_FUNC_<name>()` for older
+// patched Bash). When isExported is true and valid is false, the entry is an
+// unrecognized `BASH_FUNC_` export and callers must treat startup as unknown.
+func ParseExportedBashFunc(envName string) (funcName string, valid, isExported bool) {
+	rest, exported := strings.CutPrefix(envName, "BASH_FUNC_")
+	if !exported {
+		return "", false, false
+	}
+	if fn, modern := strings.CutSuffix(rest, "%%"); modern {
+		return fn, true, true
+	}
+	if fn, patched := strings.CutSuffix(rest, "()"); patched {
+		return fn, true, true
+	}
+	return "", false, true
+}
+
+// IsShellCodeRunner reports whether prog executes code text (a string, a
+// sourced file, a trap action, or a child shell that imports exported
+// functions). Single source of truth shared by actionfacts and hookpaths.
+func IsShellCodeRunner(prog string) bool {
+	switch canonicalBaseName(prog) {
+	case "eval", "source", ".", "trap", "fc",
+		"sh", "bash", "dash", "zsh", "ksh", "mksh", "ash":
+		return true
+	}
+	return false
 }
 
 // IsSafePathAssignment proves KnownSafe ONLY for a small closed core of PATH
@@ -475,6 +515,7 @@ type EnvAssign struct {
 // unwrapping (replacing multiple string-splicing "twin" passes).
 type CanonicalWrapperResult struct {
 	InnerArgv         []string
+	InnerOffset       int
 	Wrappers          []string
 	EnvAssignments    []EnvAssign
 	ChangedDir        bool
@@ -498,9 +539,21 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 		return res
 	}
 	cur := argv
+	offset := 0
 	for depth := 0; depth < maxCanonicalWrapperDepth && len(cur) > 0; depth++ {
 		prog := canonicalBaseName(cur[0])
 		switch prog {
+		case "busybox", "toybox":
+			if len(cur) > 1 && !strings.HasPrefix(cur[1], "-") {
+				res.Wrappers = append(res.Wrappers, prog)
+				offset++
+				cur = cur[1:]
+				continue
+			}
+			res.InnerArgv = cur
+			res.InnerOffset = offset
+			return res
+
 		case "nohup", "setsid", "caffeinate", "time":
 			idx := 1
 			for idx < len(cur) && strings.HasPrefix(cur[idx], "-") {
@@ -510,12 +563,13 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 				}
 				// time -p / caffeinate -d -i -m -s -u / -t N / -w PID
 				if prog == "caffeinate" && (cur[idx] == "-t" || cur[idx] == "-w") {
-					idx += 2
+					idx = min(idx+2, len(cur))
 					continue
 				}
 				idx++
 			}
 			res.Wrappers = append(res.Wrappers, prog)
+			offset += idx
 			cur = cur[idx:]
 
 		case "command", "builtin":
@@ -533,9 +587,11 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 			}
 			if queryOnly {
 				res.InnerArgv = cur
+				res.InnerOffset = offset
 				return res
 			}
 			res.Wrappers = append(res.Wrappers, prog)
+			offset += idx
 			cur = cur[idx:]
 
 		case "exec":
@@ -546,7 +602,7 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 					break
 				}
 				if cur[idx] == "-a" {
-					idx += 2
+					idx = min(idx+2, len(cur))
 					continue
 				}
 				if cur[idx] == "-c" {
@@ -555,6 +611,7 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 				idx++
 			}
 			res.Wrappers = append(res.Wrappers, prog)
+			offset += idx
 			cur = cur[idx:]
 
 		case "nice":
@@ -565,12 +622,13 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 					break
 				}
 				if cur[idx] == "-n" || cur[idx] == "--adjustment" {
-					idx += 2
+					idx = min(idx+2, len(cur))
 					continue
 				}
 				idx++
 			}
 			res.Wrappers = append(res.Wrappers, prog)
+			offset += idx
 			cur = cur[idx:]
 
 		case "timeout":
@@ -581,7 +639,7 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 					break
 				}
 				if cur[idx] == "-k" || cur[idx] == "-s" || cur[idx] == "--kill-after" || cur[idx] == "--signal" {
-					idx += 2
+					idx = min(idx+2, len(cur))
 					continue
 				}
 				idx++
@@ -591,6 +649,7 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 				idx++
 			}
 			res.Wrappers = append(res.Wrappers, prog)
+			offset += idx
 			cur = cur[idx:]
 
 		case "stdbuf", "ionice", "taskset", "chrt", "flock":
@@ -601,7 +660,7 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 					break
 				}
 				if wrapperFlagTakesValue(prog, cur[idx]) {
-					idx += 2
+					idx = min(idx+2, len(cur))
 					continue
 				}
 				idx++
@@ -611,6 +670,7 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 				idx++
 			}
 			res.Wrappers = append(res.Wrappers, prog)
+			offset += idx
 			cur = cur[idx:]
 
 		case "sudo", "doas":
@@ -620,8 +680,32 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 					idx++
 					break
 				}
+				if prog == "sudo" {
+					if cur[idx] == "-D" || cur[idx] == "--chdir" {
+						res.ChangedDir = true
+						if idx+1 < len(cur) {
+							res.DirTarget = cur[idx+1]
+							idx += 2
+						} else {
+							idx++
+						}
+						continue
+					}
+					if strings.HasPrefix(cur[idx], "--chdir=") {
+						res.ChangedDir = true
+						res.DirTarget = strings.TrimPrefix(cur[idx], "--chdir=")
+						idx++
+						continue
+					}
+					if strings.HasPrefix(cur[idx], "-D") && len(cur[idx]) > 2 {
+						res.ChangedDir = true
+						res.DirTarget = cur[idx][2:]
+						idx++
+						continue
+					}
+				}
 				if wrapperFlagTakesValue(prog, cur[idx]) {
-					idx += 2
+					idx = min(idx+2, len(cur))
 					continue
 				}
 				idx++
@@ -633,6 +717,7 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 				idx++
 			}
 			res.Wrappers = append(res.Wrappers, prog)
+			offset += idx
 			cur = cur[idx:]
 
 		case "env":
@@ -659,7 +744,7 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 					continue
 				}
 				if tok == "-u" || tok == "--unset" {
-					idx += 2
+					idx = min(idx+2, len(cur))
 					continue
 				}
 				if strings.HasPrefix(tok, "--unset=") || strings.HasPrefix(tok, "-u") && len(tok) > 2 {
@@ -686,7 +771,7 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 					if strings.Contains(tok, "=") || (strings.HasPrefix(tok, "-") && !strings.HasPrefix(tok, "--") && len(tok) > 2 && strings.IndexByte(tok, 'S') < len(tok)-1) {
 						idx++
 					} else {
-						idx += 2
+						idx = min(idx+2, len(cur))
 					}
 					continue
 				}
@@ -717,14 +802,17 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 				idx++
 			}
 			res.Wrappers = append(res.Wrappers, prog)
+			offset += idx
 			cur = cur[idx:]
 
 		default:
 			res.InnerArgv = cur
+			res.InnerOffset = offset
 			return res
 		}
 	}
 	res.InnerArgv = cur
+	res.InnerOffset = offset
 	if len(res.Wrappers) >= maxCanonicalWrapperDepth && len(cur) > 0 && isKnownWrapperName(canonicalBaseName(cur[0])) {
 		res.Uncertain = true
 		res.UncertainReason = UncertainWrapperChain
@@ -736,7 +824,7 @@ func isKnownWrapperName(name string) bool {
 	switch name {
 	case "nohup", "setsid", "caffeinate", "time", "command", "builtin",
 		"exec", "nice", "timeout", "stdbuf", "ionice", "taskset", "chrt",
-		"flock", "sudo", "doas", "env":
+		"flock", "sudo", "doas", "env", "busybox", "toybox":
 		return true
 	}
 	return false
@@ -844,84 +932,307 @@ var safeReadOnlyFindChildren = map[string]bool{
 // actionfacts and hookpaths. It proves FindSafeReadOnly ONLY for the small
 // closed read-only core; everything outside that core returns
 // FindUncertainComplex with an explicit ProtectedReach decision.
+// FindTestSpec records one filename/path/regex test parsed from a `find`
+// invocation by the single authoritative parser (ParseFindArgv /
+// ParseFindArgvStatic).
+type FindTestSpec struct {
+	Option      string
+	Pattern     string
+	ArgIndex    int
+	Negated     bool
+	RegexType   string
+	BSDExtended bool
+}
+
+// FindActionSpec records one action predicate parsed from a `find` invocation:
+// -delete (OperandStart == OperandEnd), -fprint/-fprint0/-fprintf/-fls
+// (OperandStart..OperandEnd holds the output file operand), or
+// -exec/-execdir/-ok/-okdir (OperandStart..OperandEnd holds the child argv
+// before Terminator `;` or `+`).
+type FindActionSpec struct {
+	Kind         string
+	ArgIndex     int
+	OperandStart int
+	OperandEnd   int
+	Terminator   string
+}
+
+// FindArgvSpec is the structured single-source-of-truth parse of a `find`
+// argument slice (args after the `find` program word), shared by
+// actionfacts.AnalyzeFindDispatch and internal/hookpaths.
+type FindArgvSpec struct {
+	Roots          []string
+	RootIndices    []int
+	Tests          []FindTestSpec
+	Actions        []FindActionSpec
+	FollowsLinks   bool
+	BSDExtended    bool
+	HasBooleanOr   bool
+	HasDebugFlag   bool
+	HasDelete      bool
+	HasExec        bool
+	HasWriteAction bool
+	MaxDepth       int
+	MaxDepthCount  int
+	RegexType      string
+}
+
+// findValueOptions are the GNU/BSD `find` test and print options that take one
+// following value argument. Single source of truth shared with hookpaths.
+var findValueOptions = func() map[string]bool {
+	options := map[string]bool{}
+	for _, name := range strings.Fields("name iname path ipath wholename iwholename regex iregex regextype " +
+		"lname ilname samefile newer anewer cnewer user group type xtype perm size mtime atime ctime " +
+		"mmin amin cmin links inum uid gid fstype maxdepth mindepth used printf context flags files0-from D O") {
+		options["-"+name] = true
+	}
+	return options
+}()
+
+// IsFindValueOption reports whether tok is a `find` option that consumes one
+// following value argument (including GNU `-newerXY`).
+func IsFindValueOption(tok string) bool {
+	return findValueOptions[tok] || (strings.HasPrefix(tok, "-newer") && len(tok) == len("-newerXY"))
+}
+
+// ParseFindArgv parses a `find` argument slice (everything after `find`) where
+// every element is already a resolved string.
+func ParseFindArgv(args []string) FindArgvSpec {
+	return ParseFindArgvStatic(args, nil)
+}
+
+// ParseFindArgvStatic parses a `find` argument slice (everything after `find`).
+// When static is non-nil (parallel to args), dynamic tokens (static[i]==false)
+// are never misread as flags or terminators while remaining eligible as search
+// roots before expression predicates begin.
+func ParseFindArgvStatic(args []string, static []bool) FindArgvSpec {
+	var spec FindArgvSpec
+	isStatic := func(i int) bool {
+		if i < 0 || i >= len(args) {
+			return false
+		}
+		return static == nil || (i < len(static) && static[i])
+	}
+	rootsOpen := true
+	negated := false
+	i := 0
+	for i < len(args) {
+		tok := args[i]
+		fixed := isStatic(i)
+		if rootsOpen {
+			if fixed {
+				switch {
+				case tok == "-L" || tok == "-H":
+					spec.FollowsLinks = true
+					i++
+					continue
+				case tok == "-P":
+					i++
+					continue
+				case tok == "-E":
+					spec.BSDExtended = true
+					i++
+					continue
+				case tok == "-D":
+					spec.HasDebugFlag = true
+					i += 2
+					continue
+				case strings.HasPrefix(tok, "-O"):
+					if tok == "-O" {
+						i += 2
+					} else {
+						i++
+					}
+					continue
+				case tok == "--":
+					rootsOpen = false
+					i++
+					continue
+				case strings.HasPrefix(tok, "-") || tok == "!" || tok == "(" || tok == ")":
+					rootsOpen = false
+				default:
+					spec.Roots = append(spec.Roots, tok)
+					spec.RootIndices = append(spec.RootIndices, i)
+					i++
+					continue
+				}
+			} else {
+				spec.Roots = append(spec.Roots, tok)
+				spec.RootIndices = append(spec.RootIndices, i)
+				i++
+				continue
+			}
+		}
+		if !fixed {
+			negated = false
+			i++
+			continue
+		}
+		switch tok {
+		case "!", "-not":
+			spec.HasBooleanOr = true
+			negated = !negated
+			i++
+			continue
+		case "-o", "-or", "(", ")":
+			spec.HasBooleanOr = true
+			i++
+		case "-L", "-follow":
+			spec.FollowsLinks = true
+			i++
+		case "-E":
+			spec.BSDExtended = true
+			i++
+		case "-regextype":
+			if i+1 < len(args) {
+				if isStatic(i + 1) {
+					spec.RegexType = args[i+1]
+				}
+				i += 2
+			} else {
+				i++
+			}
+		case "-maxdepth":
+			if i+1 < len(args) {
+				depth := -1
+				if isStatic(i + 1) {
+					if parsed, err := strconv.Atoi(args[i+1]); err == nil && parsed >= 0 {
+						depth = parsed
+					}
+				}
+				spec.MaxDepth = depth
+				spec.MaxDepthCount++
+				i += 2
+			} else {
+				i++
+			}
+		case "-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex":
+			if i+1 < len(args) {
+				if isStatic(i + 1) {
+					spec.Tests = append(spec.Tests, FindTestSpec{
+						Option:      tok,
+						Pattern:     args[i+1],
+						ArgIndex:    i + 1,
+						Negated:     negated,
+						RegexType:   spec.RegexType,
+						BSDExtended: spec.BSDExtended,
+					})
+				}
+				i += 2
+			} else {
+				i++
+			}
+		case "-delete":
+			spec.HasDelete = true
+			spec.Actions = append(spec.Actions, FindActionSpec{
+				Kind:         tok,
+				ArgIndex:     i,
+				OperandStart: i + 1,
+				OperandEnd:   i + 1,
+			})
+			i++
+		case "-fprint", "-fprint0", "-fprintf", "-fls":
+			spec.HasWriteAction = true
+			opEnd := i + 1
+			if i+1 < len(args) {
+				opEnd = i + 2
+			}
+			spec.Actions = append(spec.Actions, FindActionSpec{
+				Kind:         tok,
+				ArgIndex:     i,
+				OperandStart: i + 1,
+				OperandEnd:   opEnd,
+			})
+			if tok == "-fprintf" {
+				i += 3
+			} else {
+				i += 2
+			}
+		case "-exec", "-execdir", "-ok", "-okdir":
+			spec.HasExec = true
+			j := i + 1
+			for j < len(args) && !(isStatic(j) && (args[j] == ";" || args[j] == `\;` || args[j] == "+")) {
+				j++
+			}
+			term := ""
+			if j < len(args) {
+				term = args[j]
+			}
+			spec.Actions = append(spec.Actions, FindActionSpec{
+				Kind:         tok,
+				ArgIndex:     i,
+				OperandStart: i + 1,
+				OperandEnd:   j,
+				Terminator:   term,
+			})
+			if j < len(args) {
+				i = j + 1
+			} else {
+				i = j
+			}
+		default:
+			if IsFindValueOption(tok) {
+				i += 2
+			} else {
+				i++
+			}
+		}
+		negated = false
+	}
+	return spec
+}
+
 func AnalyzeFindDispatch(argv []string, cwd, home string) FindDispatchResult {
 	res := FindDispatchResult{Class: FindSafeReadOnly, Scope: SurfaceNone}
 	if len(argv) == 0 {
 		return res
 	}
 	args := argv[1:]
-	var roots []string
-	inExpr := false
-	i := 0
-	for i < len(args) {
-		tok := args[i]
-		if !inExpr {
-			switch {
-			case tok == "-L" || tok == "-H":
-				res.FollowsLinks = true
-				i++
-				continue
-			case tok == "-P":
-				i++
-				continue
-			case tok == "-D":
-				res.HasDebugFlag = true
-				i += 2
-				continue
-			case strings.HasPrefix(tok, "-O"):
-				i++
-				continue
-			case tok == "--":
-				inExpr = true
-				i++
-				continue
-			case strings.HasPrefix(tok, "-") || tok == "!" || tok == "(" || tok == ")":
-				inExpr = true
-			default:
-				roots = append(roots, tok)
-				i++
-				continue
+	spec := ParseFindArgv(args)
+	roots := spec.Roots
+	res.FollowsLinks = spec.FollowsLinks
+	res.HasBooleanOr = spec.HasBooleanOr
+	res.HasDebugFlag = spec.HasDebugFlag
+	res.HasDelete = spec.HasDelete
+	res.HasExec = spec.HasExec
+
+	// POSIX/GNU/BSD `find` refuses the entire expression and runs no child when
+	// an `-exec`/`-execdir`/`-ok`/`-okdir` has no `;` or `+` terminator and no
+	// dynamic expansion that could supply one at runtime (GAP-0189).
+	for _, act := range spec.Actions {
+		switch act.Kind {
+		case "-exec", "-execdir", "-ok", "-okdir":
+			if act.Terminator == "" {
+				dynamicTerm := false
+				for _, ca := range args[act.OperandStart:act.OperandEnd] {
+					if strings.ContainsAny(ca, "$`") {
+						dynamicTerm = true
+						break
+					}
+				}
+				if !dynamicTerm {
+					return FindDispatchResult{Class: FindSafeReadOnly, Scope: SurfaceNone}
+				}
 			}
 		}
+	}
 
-		switch tok {
-		case "-o", "-or", "!", "-not", "(", ")":
-			res.HasBooleanOr = true
-			i++
-		case "-L", "-follow":
-			res.FollowsLinks = true
-			i++
+	for _, act := range spec.Actions {
+		switch act.Kind {
 		case "-delete":
-			res.HasDelete = true
 			res.Class = FindUncertainComplex
 			res.Reason = UncertainComplexFind
-			i++
 		case "-fls", "-fprint", "-fprint0", "-fprintf":
-			// File-writing find actions.
 			res.Class = FindUncertainComplex
 			res.Reason = UncertainComplexFind
-			if i+1 < len(args) {
-				if sc, ok := ProtectedSurfaceReach(args[i+1], cwd, home); ok {
+			if act.OperandStart < act.OperandEnd && act.OperandStart < len(args) {
+				if sc, ok := ProtectedSurfaceReach(args[act.OperandStart], cwd, home); ok {
 					res.ProtectedReach = true
 					res.Scope = sc
 				}
-				i += 2
-			} else {
-				i++
 			}
 		case "-exec", "-execdir", "-ok", "-okdir":
-			res.HasExec = true
-			// Collect child argv until `;` or `+`.
-			j := i + 1
-			for j < len(args) && args[j] != ";" && args[j] != "+" {
-				j++
-			}
-			childArgv := args[i+1 : j]
-			if j < len(args) {
-				i = j + 1
-			} else {
-				i = j
-			}
+			childArgv := args[act.OperandStart:act.OperandEnd]
 			// Unwrap any static wrapper inside -exec / -execdir.
 			unwrapped := UnwrapCanonicalWrapperArgv(childArgv)
 			if unwrapped.Uncertain || unwrapped.ChangedDir || unwrapped.SplitString || hasExecutionSensitiveEnv(unwrapped.EnvAssignments) {
@@ -943,7 +1254,7 @@ func AnalyzeFindDispatch(argv []string, cwd, home string) FindDispatchResult {
 			dynamicChild := strings.ContainsAny(unwrapped.InnerArgv[0], "$`{}") || strings.HasPrefix(unwrapped.InnerArgv[0], "./")
 			inlineReadOnlyShell := !dynamicChild &&
 				!res.FollowsLinks && !res.HasBooleanOr && !res.HasDebugFlag &&
-				tok != "-execdir" && tok != "-okdir" &&
+				act.Kind != "-execdir" && act.Kind != "-okdir" &&
 				!findRootsHaveProtectedSurface(roots, cwd, home) &&
 				isReadOnlyInlineShellScript(unwrapped.InnerArgv, cwd, home)
 			if !inlineReadOnlyShell && (dynamicChild || isShellOrInterpreter(childProg) || !safeReadOnlyFindChildren[childProg] ||
@@ -952,7 +1263,7 @@ func AnalyzeFindDispatch(argv []string, cwd, home string) FindDispatchResult {
 				res.Class = FindUncertainComplex
 				res.Reason = UncertainComplexFind
 				// Shells/interpreters/dynamic children or execdir with debug/OR/symlink can reach anything.
-				if dynamicChild || isShellOrInterpreter(childProg) || res.FollowsLinks || res.HasBooleanOr || res.HasDebugFlag || tok == "-execdir" || tok == "-okdir" {
+				if dynamicChild || isShellOrInterpreter(childProg) || res.FollowsLinks || res.HasBooleanOr || res.HasDebugFlag || act.Kind == "-execdir" || act.Kind == "-okdir" {
 					res.ProtectedReach = true
 					res.Scope = SurfaceAny
 				}
@@ -970,8 +1281,6 @@ func AnalyzeFindDispatch(argv []string, cwd, home string) FindDispatchResult {
 					}
 				}
 			}
-		default:
-			i++
 		}
 	}
 
@@ -1028,6 +1337,97 @@ func AnalyzeFindDispatch(argv []string, cwd, home string) FindDispatchResult {
 
 // AnalyzeXargsDispatch classifies an `xargs` invocation into the closed
 // read-only core vs FindUncertainComplex.
+// runnerGrammar describes a command dispatcher whose child command starts
+// after its own known options and positional operands.
+type runnerGrammar struct {
+	operands int
+	short    string
+	flag     string
+	long     map[string]bool
+}
+
+// knownRunnerGrammars is the single source of truth for dispatcher child
+// offset calculation shared between actionfacts and hookpaths.
+var knownRunnerGrammars = map[string]runnerGrammar{
+	"xargs": {short: "adEILnPsJR", flag: "0eiloprtx", long: map[string]bool{
+		"arg-file": true, "delimiter": true, "eof": true, "replace": true, "max-lines": true,
+		"max-args": true, "max-procs": true, "max-chars": true, "null": false, "no-run-if-empty": false,
+		"verbose": false, "interactive": false, "open-tty": false, "exit": false, "show-limits": false,
+	}},
+	"flock": {operands: 1, short: "wE", flag: "sxenouF", long: map[string]bool{
+		"timeout": true, "conflict-exit-code": true, "shared": false, "exclusive": false,
+		"nonblock": false, "nb": false, "close": false, "no-fork": false, "unlock": false,
+	}},
+	"chroot": {operands: 1, long: map[string]bool{"userspec": true, "groups": true, "skip-chdir": false}},
+	"git": {short: "Cc", flag: "p", long: map[string]bool{
+		"git-dir": true, "work-tree": true, "namespace": true, "exec-path": false, "no-pager": false,
+		"paginate": false, "bare": false, "no-replace-objects": false,
+	}},
+	"busybox":  {},
+	"toybox":   {},
+	"fakeroot": {},
+	"chronic":  {},
+	"time":     {flag: "p"},
+}
+
+// IsKnownRunner reports whether prog has an authoritative option grammar in
+// RunnerChildOffset.
+func IsKnownRunner(prog string) bool {
+	_, ok := knownRunnerGrammars[canonicalBaseName(prog)]
+	return ok
+}
+
+// RunnerChildOffset returns the index within args (words after prog) where the
+// dispatched child command begins, or (0, false) when prog is unknown, an
+// option is dynamic (when static != nil), or an unrecognized option appears.
+func RunnerChildOffset(prog string, args []string, static []bool) (int, bool) {
+	spec, ok := knownRunnerGrammars[canonicalBaseName(prog)]
+	if !ok {
+		return 0, false
+	}
+	index := 0
+	for ; index < len(args); index++ {
+		if static != nil && (index >= len(static) || !static[index]) {
+			return 0, false
+		}
+		word := args[index]
+		if word == "--" {
+			index++
+			break
+		}
+		if !strings.HasPrefix(word, "-") || word == "-" {
+			break
+		}
+		if strings.HasPrefix(word, "--") {
+			name, _, attached := strings.Cut(word[2:], "=")
+			takes, known := spec.long[name]
+			if !known {
+				return 0, false
+			}
+			if takes && !attached {
+				index++
+			}
+			continue
+		}
+		for at := 1; at < len(word); at++ {
+			if strings.IndexByte(spec.short, word[at]) >= 0 {
+				if at+1 == len(word) {
+					index++
+				}
+				break
+			}
+			if strings.IndexByte(spec.flag, word[at]) < 0 {
+				return 0, false
+			}
+		}
+	}
+	index += spec.operands
+	if index > len(args) {
+		return len(args), true
+	}
+	return index, true
+}
+
 func AnalyzeXargsDispatch(argv []string, cwd, home string) FindDispatchResult {
 	res := FindDispatchResult{Class: FindSafeReadOnly, Scope: SurfaceNone}
 	if len(argv) <= 1 {
@@ -1035,19 +1435,17 @@ func AnalyzeXargsDispatch(argv []string, cwd, home string) FindDispatchResult {
 		return res
 	}
 	args := argv[1:]
-	idx := 0
-	for idx < len(args) && strings.HasPrefix(args[idx], "-") {
-		tok := args[idx]
-		if tok == "--" {
+	idx, ok := RunnerChildOffset("xargs", args, nil)
+	if !ok {
+		// Unknown xargs flag: fall back to conservative scan for child command.
+		idx = 0
+		for idx < len(args) && strings.HasPrefix(args[idx], "-") {
+			if args[idx] == "--" {
+				idx++
+				break
+			}
 			idx++
-			break
 		}
-		if tok == "-I" || tok == "-J" || tok == "-L" || tok == "-n" || tok == "-P" ||
-			tok == "-s" || tok == "-d" || tok == "-E" || tok == "-a" || tok == "-R" {
-			idx += 2
-			continue
-		}
-		idx++
 	}
 	if idx >= len(args) {
 		return res
@@ -1532,6 +1930,7 @@ var shadowableCoreutils = map[string]bool{
 	"bash": true, "sh": true, "zsh": true, "nice": true, "nohup": true,
 	"timeout": true, "sudo": true, "doas": true, "ls": true, "grep": true,
 	"rg": true, "read": true, "printf": true, "export": true, "unset": true,
+	"command_not_found_handle": true, "command_not_found_handler": true, "zsh_directory_name": true,
 }
 
 // gitExecConfigKeys are Git configuration keys whose values execute arbitrary
@@ -1653,38 +2052,60 @@ func EvaluateUncertainEffects(input Input, facts Facts) []UncertainEffect {
 	nodes := 0
 	var cmdID int64
 	budgetHit := false
+	const maxNestedShellDepth = 2
 
-	syntax.Walk(file, func(node syntax.Node) bool {
-		if node == nil || budgetHit {
-			return false
-		}
-		nodes++
-		if nodes > maxUncertainASTNodes {
-			budgetHit = true
-			return false
-		}
-
-		switch n := node.(type) {
-		case *syntax.FuncDecl:
-			if n.Name != nil && shadowableCoreutils[canonicalBaseName(n.Name.Value)] {
-				add(UncertainEffect{
-					Reason:         UncertainPathHijack,
-					Scope:          SurfaceAny,
-					ProtectedReach: true,
-					Program:        canonicalBaseName(n.Name.Value),
-				})
+	var walkFile func(f *syntax.File, depth int, curCtx *uncertainCommandContext)
+	walkFile = func(f *syntax.File, depth int, curCtx *uncertainCommandContext) {
+		stmtOf := map[*syntax.CallExpr]*syntax.Stmt{}
+		syntax.Walk(f, func(node syntax.Node) bool {
+			if node == nil || budgetHit {
+				return false
+			}
+			nodes++
+			if nodes > maxUncertainASTNodes {
+				budgetHit = true
+				return false
 			}
 
-		case *syntax.DeclClause:
-			cmdID++
-			evaluateDeclClauseUncertainty(n, cmdID, ctx, add)
+			switch n := node.(type) {
+			case *syntax.Stmt:
+				if call, ok := n.Cmd.(*syntax.CallExpr); ok {
+					stmtOf[call] = n
+				}
 
-		case *syntax.CallExpr:
-			cmdID++
-			evaluateCallExprUncertainty(n, cmdID, input.CWD, input.ActiveHome, ctx, add)
-		}
-		return true
-	})
+			case *syntax.FuncDecl:
+				if n.Name != nil && shadowableCoreutils[canonicalBaseName(n.Name.Value)] {
+					add(UncertainEffect{
+						Reason:         UncertainPathHijack,
+						Scope:          SurfaceAny,
+						ProtectedReach: true,
+						Program:        canonicalBaseName(n.Name.Value),
+					})
+				}
+
+			case *syntax.DeclClause:
+				cmdID++
+				evaluateDeclClauseUncertainty(n, cmdID, curCtx, add)
+
+			case *syntax.CallExpr:
+				cmdID++
+				evaluateCallExprUncertainty(n, cmdID, input.CWD, input.ActiveHome, curCtx, add)
+				if depth < maxNestedShellDepth {
+					if nestedBody, ok := extractStaticNestedShellBody(n, stmtOf[n]); ok && len(nestedBody) <= maxCommandBytes {
+						if nf, parsed := shellparse.Parse(nestedBody); parsed && nf != nil {
+							nestedCtx := buildUncertainCommandContext(nf, nestedBody, input.CWD, input.ActiveHome, maxUncertainASTNodes-nodes)
+							if curCtx != nil && curCtx.hasProtectedReach {
+								nestedCtx.hasProtectedReach = true
+							}
+							walkFile(nf, depth+1, nestedCtx)
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
+	walkFile(file, 0, ctx)
 
 	if budgetHit {
 		sc, reach := ProtectedSurfaceReach(command, input.CWD, input.ActiveHome)
@@ -1799,16 +2220,22 @@ func evaluateDeclClauseUncertainty(decl *syntax.DeclClause, cmdID int64, ctx *un
 		variant = decl.Variant.Value
 	}
 	isNameref := false
+	isExportFunc := false
 	for _, a := range decl.Args {
 		if a == nil {
 			continue
 		}
-		// Detect nameref flags (`declare -n`, `local -n`, `typeset -n`).
+		// Detect nameref flags (`declare -n`, `local -n`, `typeset -n`) and `export -f`.
 		// Note: `export -n` removes the export attribute; it is NOT a nameref.
 		if a.Name == nil && a.Value != nil {
 			lit := wordStaticText(a.Value)
-			if variant != "export" && strings.HasPrefix(lit, "-") && !strings.HasPrefix(lit, "--") && strings.ContainsRune(lit[1:], 'n') {
-				isNameref = true
+			if strings.HasPrefix(lit, "-") && !strings.HasPrefix(lit, "--") {
+				if variant != "export" && strings.ContainsRune(lit[1:], 'n') {
+					isNameref = true
+				}
+				if variant == "export" && strings.ContainsRune(lit[1:], 'f') {
+					isExportFunc = true
+				}
 			}
 			continue
 		}
@@ -1820,13 +2247,33 @@ func evaluateDeclClauseUncertainty(decl *syntax.DeclClause, cmdID int64, ctx *un
 		if a.Value != nil {
 			rawVal = wordRawText(a.Value)
 		}
+		if isExportFunc {
+			reach := (ctx != nil && ctx.hasProtectedReach) || shadowableCoreutils[canonicalBaseName(name)]
+			add(UncertainEffect{
+				Reason:         UncertainStartupEnv,
+				Scope:          scopeOrAny(SurfaceAny, reach),
+				ProtectedReach: reach,
+				CommandID:      cmdID,
+				Program:        "export",
+			})
+			continue
+		}
 		if isNameref {
-			// Nameref targeting a sensitive env var or dynamic target can silently rebind startup/PATH/HOME.
+			// Nameref targeting a sensitive env var or dynamic target can silently rebind startup/PATH/HOME;
+			// any nameref in a command with protected reach can alias a write target.
 			target := strings.Trim(rawVal, `"'`)
 			role := ClassifyEnvVarRole(target)
 			if role.IsExecutionSensitive() || role == EnvRolePath || role == EnvRoleHomeCWD || strings.ContainsAny(target, "$`") {
 				add(UncertainEffect{
 					Reason:         UncertainStartupEnv,
+					Scope:          SurfaceAny,
+					ProtectedReach: true,
+					CommandID:      cmdID,
+					Program:        variant,
+				})
+			} else if ctx != nil && ctx.hasProtectedReach && strings.Contains(target, "[") {
+				add(UncertainEffect{
+					Reason:         UncertainDynamicDispatch,
 					Scope:          SurfaceAny,
 					ProtectedReach: true,
 					CommandID:      cmdID,
@@ -2066,8 +2513,21 @@ func evaluateUncertainArgv(argv []string, cmdID int64, cwd, home string, ctx *un
 
 	case "read", "mapfile", "readarray":
 		// `read ... BASH_ENV` / `mapfile ... PATH` binding sensitive startup/PATH vars (`GAP-3428`, `GAP-4109`).
+		// `mapfile -C <callback>` / `readarray -tC <callback>` executes arbitrary function per quantum.
 		for _, tok := range inner[1:] {
+			if tok == "--" {
+				break
+			}
 			if strings.HasPrefix(tok, "-") {
+				if (prog == "mapfile" || prog == "readarray") && !strings.HasPrefix(tok, "--") && strings.ContainsRune(tok[1:], 'C') {
+					add(UncertainEffect{
+						Reason:         UncertainDynamicDispatch,
+						Scope:          SurfaceAny,
+						ProtectedReach: true,
+						CommandID:      cmdID,
+						Program:        prog,
+					})
+				}
 				continue
 			}
 			checkEnvVarMutation(tok, "", false, cmdID, prog, nil, add)
@@ -2105,10 +2565,12 @@ func evaluateUncertainArgv(argv []string, cmdID int64, cwd, home string, ctx *un
 
 	case "shopt":
 		// `shopt -s expand_aliases` enables non-interactive alias expansion (`GAP-3609`, `GAP-3627`).
+		// `shopt -s lastpipe` alters pipeline subshell variable scoping.
 		enable := false
 		for _, tok := range inner[1:] {
 			if tok == "-s" {
 				enable = true
+				continue
 			}
 			if enable && tok == "expand_aliases" {
 				add(UncertainEffect{
@@ -2119,6 +2581,58 @@ func evaluateUncertainArgv(argv []string, cmdID int64, cwd, home string, ctx *un
 					Program:        "shopt",
 				})
 				break
+			}
+			if enable && (tok == "lastpipe" || strings.ContainsAny(tok, "$`")) && ctx != nil && ctx.hasProtectedReach {
+				add(UncertainEffect{
+					Reason:         UncertainDynamicDispatch,
+					Scope:          SurfaceAny,
+					ProtectedReach: true,
+					CommandID:      cmdID,
+					Program:        "shopt",
+				})
+				break
+			}
+		}
+
+	case "setopt", "unsetopt", "emulate":
+		// Zsh option / emulation mutation changes word splitting, array indexing, and aliases.
+		reach := ctx != nil && ctx.hasProtectedReach
+		add(UncertainEffect{
+			Reason:         UncertainDynamicDispatch,
+			Scope:          scopeOrAny(SurfaceAny, reach),
+			ProtectedReach: reach,
+			CommandID:      cmdID,
+			Program:        prog,
+		})
+
+	case "trap":
+		// Installing a non-reset trap handler executes deferred shell code on signals/DEBUG/EXIT.
+		if ctx != nil && ctx.hasProtectedReach && isTrapInstallArgs(inner[1:]) {
+			add(UncertainEffect{
+				Reason:         UncertainDynamicDispatch,
+				Scope:          SurfaceAny,
+				ProtectedReach: true,
+				CommandID:      cmdID,
+				Program:        "trap",
+			})
+		}
+
+	case "bash", "sh", "zsh", "ksh", "dash", "mksh", "ash":
+		if ctx != nil && ctx.hasProtectedReach {
+			for i := 1; i < len(inner); i++ {
+				if inner[i] == "--" {
+					break
+				}
+				if (inner[i] == "-O" || inner[i] == "+O") && i+1 < len(inner) && inner[i+1] == "lastpipe" {
+					add(UncertainEffect{
+						Reason:         UncertainDynamicDispatch,
+						Scope:          SurfaceAny,
+						ProtectedReach: true,
+						CommandID:      cmdID,
+						Program:        prog,
+					})
+					break
+				}
 			}
 		}
 
@@ -2624,6 +3138,151 @@ func safeToolchainCmdSubst(cs *syntax.CmdSubst) (string, bool) {
 	switch joined {
 	case "go env GOROOT", "go env GOPATH", "brew --prefix", "pyenv root", "npm prefix -g":
 		return "$(" + joined + ")", true
+	}
+	return "", false
+}
+
+// isTrapInstallArgs reports whether args to `trap` install an active handler
+// (excluding queries `-p`/`-l` and explicit resets `-` or empty action).
+func isTrapInstallArgs(args []string) bool {
+	i := 0
+	for i < len(args) {
+		if args[i] == "--" {
+			i++
+			break
+		}
+		if args[i] == "-l" || args[i] == "-p" {
+			return false
+		}
+		if strings.HasPrefix(args[i], "-") && args[i] != "-" {
+			i++
+			continue
+		}
+		break
+	}
+	if len(args)-i < 2 {
+		return false
+	}
+	action := strings.TrimSpace(args[i])
+	return action != "" && action != "-"
+}
+
+// extractStaticNestedShellBody returns a static `-c` script or literal
+// here-document fed to a shell (`sh`, `bash`, `zsh`, `ksh`, `dash`, `mksh`,
+// `ash`), unwrapping leading wrappers via UnwrapCanonicalWrapperArgv. Shells
+// invoked with `-n` / `--noexec` do not execute commands and return false.
+func extractStaticNestedShellBody(call *syntax.CallExpr, stmt *syntax.Stmt) (string, bool) {
+	if call == nil || len(call.Args) == 0 {
+		return "", false
+	}
+	argv := make([]string, len(call.Args))
+	dyn := make([]bool, len(call.Args))
+	for i, w := range call.Args {
+		argv[i], dyn[i] = wordProject(w)
+	}
+	if dyn[0] {
+		return "", false
+	}
+	unwrapped := UnwrapCanonicalWrapperArgv(argv)
+	if len(unwrapped.InnerArgv) == 0 || unwrapped.InnerOffset >= len(call.Args) {
+		return "", false
+	}
+	off := unwrapped.InnerOffset
+	if dyn[off] {
+		return "", false
+	}
+	prog := canonicalBaseName(unwrapped.InnerArgv[0])
+	switch prog {
+	case "sh", "bash", "dash", "zsh", "ksh", "mksh", "ash":
+	default:
+		return "", false
+	}
+	args := unwrapped.InnerArgv[1:]
+	argsDyn := dyn[off+1:]
+	readsStdin := true
+	forcedStdin := false
+	for i := 0; i < len(args); i++ {
+		if argsDyn[i] {
+			if !forcedStdin {
+				readsStdin = false
+			}
+			break
+		}
+		tok := args[i]
+		if tok == "--" || tok == "-" {
+			if i+1 < len(args) && !forcedStdin {
+				next := args[i+1]
+				if !argsDyn[i+1] && (next == "/dev/stdin" || next == "/dev/fd/0" || next == "-") {
+					readsStdin = true
+				} else {
+					readsStdin = false
+				}
+			}
+			break
+		}
+		if tok == "--noexec" {
+			return "", false
+		}
+		if strings.HasPrefix(tok, "--") {
+			if tok == "--rcfile" || tok == "--init-file" {
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(tok, "-") || strings.HasPrefix(tok, "+") {
+			flagPart := tok[1:]
+			if strings.HasPrefix(tok, "-") && strings.ContainsRune(flagPart, 'n') && !strings.ContainsRune(flagPart, 'o') && !strings.ContainsRune(flagPart, 'O') {
+				return "", false
+			}
+			if strings.HasPrefix(tok, "-") && strings.ContainsRune(flagPart, 's') && !strings.ContainsRune(flagPart, 'o') && !strings.ContainsRune(flagPart, 'O') {
+				forcedStdin = true
+			}
+			if (strings.HasSuffix(flagPart, "o") || strings.HasSuffix(flagPart, "O")) && i+1 < len(args) {
+				if !argsDyn[i+1] && args[i+1] == "noexec" {
+					return "", false
+				}
+				i++
+				continue
+			}
+			if strings.HasPrefix(tok, "-") && strings.ContainsRune(flagPart, 'c') && !strings.ContainsRune(flagPart, 'o') && !strings.ContainsRune(flagPart, 'O') {
+				if i+1 < len(args) && !argsDyn[i+1] {
+					return args[i+1], true
+				}
+				return "", false
+			}
+			continue
+		}
+		if !forcedStdin {
+			if tok == "/dev/stdin" || tok == "/dev/fd/0" {
+				readsStdin = true
+			} else {
+				readsStdin = false
+			}
+		}
+		break
+	}
+	if readsStdin && stmt != nil {
+		for _, r := range stmt.Redirs {
+			switch r.Op {
+			case syntax.Hdoc, syntax.DashHdoc:
+				if r.Hdoc != nil {
+					raw := wordRawText(r.Hdoc)
+					if r.Word != nil && r.Word.Lit() != "" {
+						// Unquoted here-document: outer shell unescapes \$ before child runs.
+						raw = strings.ReplaceAll(raw, `\$`, "$")
+					}
+					if strings.TrimSpace(raw) != "" {
+						return raw, true
+					}
+				}
+			case syntax.WordHdoc:
+				if r.Word != nil {
+					if text, isDyn := wordProject(r.Word); !isDyn && strings.TrimSpace(text) != "" {
+						return text, true
+					}
+				}
+			}
+		}
 	}
 	return "", false
 }

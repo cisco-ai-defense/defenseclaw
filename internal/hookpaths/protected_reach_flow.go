@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -233,38 +234,6 @@ func registrationWriteCapable(file *syntax.File, home string) bool {
 // value, short letters that do not, long names and whether they take a value)
 // and the operands it reads first (flock reads the lock file, chroot the new
 // root). A program the reader cannot place after these is not narrowed.
-type registrationRunner struct {
-	operands int
-	short    string
-	flag     string
-	long     map[string]bool
-}
-
-// registrationRunners are the dispatchers whose own grammar is known: the
-// program they run is the first word after their options and operands, and
-// only that program is judged. Text further along belongs to that program.
-var registrationRunners = map[string]registrationRunner{
-	"xargs": {short: "adEILnPsJ", flag: "0eiloprtx", long: map[string]bool{
-		"arg-file": true, "delimiter": true, "eof": true, "replace": true, "max-lines": true,
-		"max-args": true, "max-procs": true, "max-chars": true, "null": false, "no-run-if-empty": false,
-		"verbose": false, "interactive": false, "open-tty": false, "exit": false, "show-limits": false,
-	}},
-	"flock": {operands: 1, short: "wE", flag: "sxenouF", long: map[string]bool{
-		"timeout": true, "conflict-exit-code": true, "shared": false, "exclusive": false,
-		"nonblock": false, "nb": false, "close": false, "no-fork": false, "unlock": false,
-	}},
-	"chroot": {operands: 1, long: map[string]bool{"userspec": true, "groups": true, "skip-chdir": false}},
-	"git": {short: "Cc", flag: "p", long: map[string]bool{
-		"git-dir": true, "work-tree": true, "namespace": true, "exec-path": false, "no-pager": false,
-		"paginate": false, "bare": false, "no-replace-objects": false,
-	}},
-	"busybox":  {},
-	"toybox":   {},
-	"fakeroot": {},
-	"chronic":  {},
-	"time":     {flag: "p"},
-}
-
 // registrationScanRunners are programs that run what their arguments name in
 // a grammar the reader does not model (containers, remote and multiplexer
 // shells, build tools, privilege switches, tracers): every later word stays
@@ -277,116 +246,42 @@ var registrationScanRunners = map[string]bool{
 	"caffeinate": true,
 }
 
-// registrationRunWords returns the words a runner runs: what follows its
-// options and operands. ok is false when an option is not one the runner is
-// known to have, so the caller keeps every word in play.
-func registrationRunWords(spec registrationRunner, args []*syntax.Word, home string) (run []*syntax.Word, ok bool) {
-	index := 0
-	for ; index < len(args); index++ {
-		word, fixed := StaticWord(args[index], home)
-		if !fixed {
-			return nil, false
-		}
-		if word == "--" {
-			index++
-			break
-		}
-		if !strings.HasPrefix(word, "-") || word == "-" {
-			break
-		}
-		if strings.HasPrefix(word, "--") {
-			name, _, attached := strings.Cut(word[2:], "=")
-			takes, known := spec.long[name]
-			if !known {
-				return nil, false
-			}
-			if takes && !attached {
-				index++
-			}
-			continue
-		}
-		for at := 1; at < len(word); at++ {
-			if strings.IndexByte(spec.short, word[at]) >= 0 {
-				if at+1 == len(word) {
-					index++
-				}
-				break
-			}
-			if strings.IndexByte(spec.flag, word[at]) < 0 {
-				return nil, false
-			}
-		}
+// registrationRunWords delegates dispatcher option parsing (xargs, flock,
+// chroot, git, busybox, toybox, fakeroot, chronic, time) to
+// actionfacts.RunnerChildOffset (single source of truth).
+func registrationRunWords(prog string, args []*syntax.Word, home string) (run []*syntax.Word, ok bool) {
+	words := make([]string, len(args))
+	static := make([]bool, len(args))
+	for i, w := range args {
+		words[i], static[i] = StaticWord(w, home)
 	}
-	index += spec.operands
-	if index > len(args) {
+	off, known := actionfacts.RunnerChildOffset(prog, words, static)
+	if !known {
+		return nil, false
+	}
+	if off > len(args) {
 		return nil, true
 	}
-	return args[index:], true
+	return args[off:], true
 }
 
-// registrationFindValueOptions are the find tests and print options that take
-// one value. The value is a pattern, a number, a file to compare or a format:
-// never a program and never a write, whatever it holds or however it is
-// spelled. The names are one text, not one literal each: the GAP-0055 sweep
-// reads every option-shaped literal of this package as an option of a
-// program branch, and these are not.
-var registrationFindValueOptions = func() map[string]bool {
-	options := map[string]bool{}
-	for _, name := range strings.Fields("name iname path ipath wholename iwholename regex iregex regextype " +
-		"lname ilname samefile newer anewer cnewer user group type xtype perm size mtime atime ctime " +
-		"mmin amin cmin links inum uid gid fstype maxdepth mindepth used printf context flags files0-from D O") {
-		options["-"+name] = true
-	}
-	return options
-}()
-
-// registrationFindActions calls visit for each action predicate of a find call
-// (args are the words after the program): -delete, with no operands;
-// -fprint, -fprint0, -fprintf and -fls, with the file they write as the only
-// operand; and -exec, -execdir, -ok and -okdir, with the command they run (up
-// to ; or +) as the operands. It reports whether visit did. Only an action
-// writes: a word that is not spelled out (a search root, a test value, the file
-// of -files0-from) is never an action by itself, and the value of a test
-// option is a pattern, never an action.
+// registrationFindActions delegates GNU/BSD find option and action parsing to
+// actionfacts.ParseFindArgvStatic (single source of truth) and calls visit for
+// each action predicate (-delete, -fprint*, -fls, -exec*, -ok*).
 func registrationFindActions(args []*syntax.Word, home string, visit func(action string, operands []*syntax.Word) bool) bool {
-	for index := 0; index < len(args); index++ {
-		value, fixed := StaticWord(args[index], home)
-		if !fixed {
-			continue
+	words := make([]string, len(args))
+	static := make([]bool, len(args))
+	for i, w := range args {
+		words[i], static[i] = StaticWord(w, home)
+	}
+	spec := actionfacts.ParseFindArgvStatic(words, static)
+	for _, act := range spec.Actions {
+		var operands []*syntax.Word
+		if act.OperandStart < act.OperandEnd && act.OperandEnd <= len(args) {
+			operands = args[act.OperandStart:act.OperandEnd]
 		}
-		if registrationFindValueOptions[value] || strings.HasPrefix(value, "-newer") && len(value) == len("-newerXY") {
-			index++
-			continue
-		}
-		switch value {
-		case "-delete":
-			if visit(value, nil) {
-				return true
-			}
-		case "-fprint", "-fprint0", "-fprintf", "-fls":
-			var operands []*syntax.Word
-			if index+1 < len(args) {
-				operands = args[index+1 : index+2]
-			}
-			if visit(value, operands) {
-				return true
-			}
-			index++
-			if value == "-fprintf" {
-				index++ // the format that follows the file
-			}
-		case "-exec", "-execdir", "-ok", "-okdir":
-			run := args[index+1:]
-			for end, next := range run {
-				if text, _ := StaticWord(next, home); text == ";" || text == "+" {
-					run = run[:end]
-					break
-				}
-			}
-			if visit(value, run) {
-				return true
-			}
-			index += len(run)
+		if visit(act.Kind, operands) {
+			return true
 		}
 	}
 	return false
@@ -437,8 +332,8 @@ func registrationCallWrites(call *syntax.CallExpr, home string) bool {
 	if base == "find" {
 		return registrationFindWrites(words[1:], home)
 	}
-	if spec, runner := registrationRunners[base]; runner {
-		if run, ok := registrationRunWords(spec, words[1:], home); ok {
+	if actionfacts.IsKnownRunner(base) {
+		if run, ok := registrationRunWords(base, words[1:], home); ok {
 			return len(run) > 0 && registrationCallWrites(&syntax.CallExpr{Args: run}, home)
 		}
 		return registrationNamesWriter(words[1:], home, false)
