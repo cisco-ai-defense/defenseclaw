@@ -89,6 +89,10 @@ const (
 	sessionStartPendingReason = "DefenseClaw has not finished checking this agent session's start, so it blocks this call. Try again in a moment; if this repeats, restart the agent."
 	// sessionStartUnfinishedReason is a start that ended without a verdict.
 	sessionStartUnfinishedReason = "the session start check did not finish"
+	// sessionStartVerdictNoReason is a start policy block without a reason.
+	// It differs from sessionStartUnfinishedReason so the block is never
+	// read as an incomplete check.
+	sessionStartVerdictNoReason = "a start policy verdict"
 )
 
 // sessionStartGateMaxWait bounds how long a call waits for its session's
@@ -561,7 +565,7 @@ func sessionStartBlockedReason(reason string) string {
 		reason = reason[:400]
 	}
 	if reason == "" {
-		reason = sessionStartUnfinishedReason
+		reason = sessionStartVerdictNoReason
 	}
 	return sessionStartBlockedPrefix + reason + sessionStartBlockedSuffix
 }
@@ -586,7 +590,7 @@ func trustedSessionStartGateReason(reason string) bool {
 	if inner, ok = strings.CutSuffix(inner, sessionStartBlockedSuffix); !ok {
 		return false
 	}
-	return inner == sessionStartUnfinishedReason || trustedRefusalReason(inner)
+	return inner == sessionStartUnfinishedReason || inner == sessionStartVerdictNoReason || trustedRefusalReason(inner)
 }
 
 // trustedCodexStartRegistrationRefusal reports the two refusals
@@ -598,9 +602,11 @@ func trustedCodexStartRegistrationRefusal(reason string) bool {
 }
 
 // sessionStartVerdictBlocks reports a start verdict that blocks the session:
-// an enforced block, whether or not the agent's start event can stop it.
+// an enforced block, whether or not the agent's start event can stop it. A
+// failed start check that Secure Client let run is no verdict and does not
+// block the session's later calls.
 func sessionStartVerdictBlocks(resp agentHookResponse) bool {
-	return strings.EqualFold(resp.RawAction, guardrailActionBlock) && resp.Mode == "action"
+	return !resp.FailedOpen && strings.EqualFold(resp.RawAction, guardrailActionBlock) && resp.Mode == "action"
 }
 
 // sessionStartCheckIncomplete reports a gate refusal that is no start policy

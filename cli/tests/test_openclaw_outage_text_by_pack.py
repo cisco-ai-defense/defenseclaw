@@ -267,3 +267,14 @@ def test_a_saved_global_hook_fail_mode_is_still_shown_as_inherited(tmp_path: Pat
     cfg = _kiro_config(tmp_path, saved="closed")
     out = _words(CliRunner().invoke(cmd_guardrail.fail_mode_cmd, ["--connector", "kiro"], obj=_app(cfg)).output)
     assert "inherited from global default (closed)." in out
+
+
+def test_secure_client_saved_closed_preview_stays_open(tmp_path: Path) -> None:
+    """A mode about to be saved under Secure Client previews open, as the gateway resolves it."""
+    from defenseclaw.fail_mode import proxy_model_outage_mode
+
+    cfg = _strict_two_connector_config(tmp_path)
+    object.__setattr__(cfg.guardrail, "_secure_client", True)
+    assert proxy_model_outage_mode(cfg, "openclaw", saved="closed") == "open"
+    object.__setattr__(cfg.guardrail, "_secure_client", False)
+    assert proxy_model_outage_mode(cfg, "openclaw", saved="closed") == "closed"

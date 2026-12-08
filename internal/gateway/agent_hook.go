@@ -219,6 +219,9 @@ type agentHookResponse struct {
 	// KernelBlocksTold are the ids of the kernel denials the answer told the
 	// agent of, for the audit row (kernel_blocks_told); never on the wire.
 	KernelBlocksTold []string `json:"-"`
+	// FailedOpen marks a failed check that Secure Client's fail-open contract
+	// answered with an allow: no policy verdict. Never on the wire.
+	FailedOpen bool `json:"-"`
 	// EvaluationID + RuleIDs join this hook response to the
 	// matching scan_findings rows / audit row. Additive — older
 	// connector hook scripts ignore the fields.
@@ -2937,7 +2940,7 @@ func (a *APIServer) hookFailedCheckResponse(
 	// A fail-open allow of a lifecycle event is neutral too: a would-block
 	// follow-up there starts another turn as well.
 	neutral = neutral || (lifecycle && action == "allow")
-	resp := agentHookResponse{Action: action, RawAction: "block", Severity: base.Severity, Mode: mode, WouldBlock: wouldBlock, Reason: plain, SourceReason: base.Reason, AdditionalContext: base.AdditionalContext}
+	resp := agentHookResponse{Action: action, RawAction: "block", Severity: base.Severity, Mode: mode, WouldBlock: wouldBlock, Reason: plain, SourceReason: base.Reason, AdditionalContext: base.AdditionalContext, FailedOpen: failOpen}
 	// A lifecycle answer is fixed by the event, not by the verdict text: a
 	// rendered follow-up or veto would start another turn.
 	lifecycleOutput := func(out agentHookResponse) agentHookResponse {

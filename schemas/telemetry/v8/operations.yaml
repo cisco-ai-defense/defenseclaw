@@ -4930,7 +4930,7 @@ attributes:
   introduced_in: telemetry-registry-v3
 - id: defenseclaw.health.inspection.attempted_since_last
   type: int64
-  brief: Managed inspections attempted since the previous report, the total fail_open_since_last is a share of
+  brief: Managed hook-lane inspections started since the previous report; context for fail_open_since_last, which also counts proxy-lane fail-opens, so it is not a strict share of this count
   examples: [42]
   stability: stable
   owner: defenseclaw
