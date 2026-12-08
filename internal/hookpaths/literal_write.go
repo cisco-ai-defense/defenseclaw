@@ -152,6 +152,14 @@ func literalWriteOperandsWithParsedKnown(command, cwd, home string, depth int, f
 	steps := 0
 	protected := newProtectedFiles(home)
 	ssh := filepath.Join(home, ".ssh")
+	// knownShadow.renameTree mutates *syntax.FuncDecl / *syntax.CallExpr in place;
+	// clone via a private mutable parse before building pointer-keyed maps
+	// (called, functions, placed, made) so every map refers to the same AST.
+	if include != nil && literalWriteNeedsMutableTree(file) {
+		if mutable, mok := shellparse.ParseMutable(command); mok {
+			file = mutable
+		}
+	}
 	// A definition runs nothing. A body is read once, where it is defined,
 	// when the command may call it, so an uncalled body stays inert.
 	called := calledFunctions(file, home)
@@ -189,17 +197,7 @@ func literalWriteOperandsWithParsedKnown(command, cwd, home string, depth int, f
 	knownValuesRead := false
 	var shadow *knownShadow
 	if include != nil {
-		// knownShadow.renameTree mutates *syntax.FuncDecl / *syntax.CallExpr in place;
-		// clone via a private mutable parse only when a function definition or
-		// dynamic eval/source exists in the tree.
-		shadowFile := file
-		if literalWriteNeedsMutableTree(file) {
-			if mutable, mok := shellparse.ParseMutable(command); mok {
-				shadowFile = mutable
-				file = mutable
-			}
-		}
-		shadow = newKnownShadow(shadowFile, home)
+		shadow = newKnownShadow(file, home)
 	}
 	for _, root := range file.Stmts {
 		if depth >= 4 || !knownReachedCompound(root) {

@@ -531,7 +531,12 @@ func TestGAP0548ProvenFindingSurvivesAParseFailure(t *testing.T) {
 			// detection-only record elsewhere.
 			differential := gap0437Hook(t, hook, home, p.name+"diff", gap0548Differential())
 			want := "allow"
-			if p.pack == "strict" || p.managed {
+			switch {
+			case p.pack == "strict":
+				// GAP-4291: unread syntax-error text targeting a protected surface
+				// fails closed (block) in strict and managed-strict via ACTION-UNCERTAIN-EFFECT.
+				want = "block"
+			case p.managed:
 				want = "alert"
 			}
 			if got := differential["action"]; got != want {

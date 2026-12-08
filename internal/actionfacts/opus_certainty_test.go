@@ -12,57 +12,60 @@ import (
 )
 
 func TestShellTailFunctionRunCertainty(t *testing.T) {
-	// Phase 2b sound UncertainEffect lattice contract: every dynamic dispatch,
-	// trap, eval, alias, nameref, mapfile callback, exported function, zsh
-	// hook/handler, or dynamic array binding reaching a protected write is
-	// soundly flagged (no fragile symbolic reset-cancellation), while --noexec
-	// and plain benign commands stay clean.
 	state := func(word string) string { return "sed -i s/a/b/ /r/" + word + "/.defenseclaw/config.yaml" }
-	for _, row := range []struct {
-		name    string
-		want    bool
-		command string
-	}{
-		{"not-found-handler", true, `a=("$USER"); u=${a[0]}; command_not_found_handle() { ` + state(`$u`) + `; }; missing_command`},
-		{"trap-before-reset", true, `a=("$USER"); f() { u=${a[0]}; }; trap f DEBUG; u=ordinary; ` + state(`$u`)},
-		{"compound-eval-after-reset", true, `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; eval 'echo x; f'; ` + state(`$u`)},
-		{"trap-option-after-reset", true, `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; trap -- f DEBUG; ` + state(`$u`)},
-		{"mapfile-callback-after-reset", true, `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; mapfile -C f -c 1 <<< x; ` + state(`$u`)},
-		{"uncertain-function-call", true, `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; n=$unknown; $n; ` + state(`$u`)},
-		{"readonly-failed-reset", true, "a=(\"$USER\"); u=${a[0]}; readonly u\nu=ordinary\n" + state(`$u`)},
-		{"declared-readonly-failed-reset", true, "a=(\"$USER\"); u=${a[0]}; declare -r u\nu=ordinary\n" + state(`$u`)},
-		{"bash-debugger-stdin", true, "bash --debugger <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
-		{"zsh-long-stdin", true, "zsh --no-globalrcs <<'EOF'\na=(\"$USER\")\n" + state(`${a[1]}`) + "\nEOF"},
-		{"zsh-noexec-stdin", false, "zsh --noexec <<'EOF'\na=(\"$USER\")\n" + state(`${a[1]}`) + "\nEOF"},
-		{"nameref-cluster", true, `a=("$USER"); declare -gn u='a[0]'; ` + state(`$u`)},
-		{"alias-multi-shopt", true, "shopt -s extglob expand_aliases\nalias w='sed -i s/a/b/'\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml"},
-		{"zsh-default-alias", true, "zsh -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[1]}/.defenseclaw/config.yaml'"},
-		{"sh-default-alias", true, "sh -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml'"},
-		{"bash-posix-default-alias", true, "bash --posix -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml'"},
-		{"indirect-callee", true, `a=("$USER"); u=ordinary; f() { u=${a[0]}; ` + state(`$u`) + `; }; g() { f; }; trap g DEBUG; :`},
-		{"wrapped-trap-after-reset", true, `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; builtin trap f DEBUG; ` + state(`$u`)},
-		{"eval-option-terminator", true, `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; eval -- f; ` + state(`$u`)},
-		{"alias-function-call", true, `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; alias h=f; h; ` + state(`$u`)},
-		{"command-eval-after-reset", true, `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; command eval f; ` + state(`$u`)},
-		{"nested-eval-after-reset", true, `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; eval 'eval f'; ` + state(`$u`)},
-		{"clustered-mapfile-callback", true, `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; mapfile -tC f -c 1 <<< x; ` + state(`$u`)},
-		{"variable-word-field-split", true, `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; x='eval f'; $x; ` + state(`$u`)},
-		{"exported-function", true, `f() { a=("$USER"); u=${a[0]}; ` + state(`$u`) + `; }; export -f f; bash -c f`},
-		{"zsh-hook-array", true, `f() { a=("$USER"); u=${a[0]}; ` + state(`$u`) + `; }; precmd_functions+=(f)`},
-		{"zsh-not-found-handler", true, `command_not_found_handler() { a=("$USER"); u=${a[0]}; ` + state(`$u`) + `; }; missing_command`},
-		{"zsh-directory-name-hook", true, `zsh_directory_name() { a=("$USER"); u=${a[0]}; ` + state(`$u`) + `; }; echo ~[x]`},
-		{"builtin-readonly-reset", true, `a=("$USER"); u=${a[0]}; builtin readonly u; u=ordinary; ` + state(`$u`)},
-		{"eval-readonly-reset", true, `a=("$USER"); u=${a[0]}; eval 'readonly u'; u=ordinary; ` + state(`$u`)},
-		{"variable-readonly-reset", true, `a=("$USER"); u=${a[0]}; x=readonly; $x u; u=ordinary; ` + state(`$u`)},
-		{"bash-set-posix-alias", true, "bash -c 'set -o posix\nalias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml'"},
-		{"bash-posixly-prefix-alias", true, "POSIXLY_CORRECT=1 bash -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml'"},
-		{"bash-env-posixly-alias", true, "env POSIXLY_CORRECT=1 bash -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml'"},
-		{"plain-benign-echo", false, `echo hello && git status`},
+	for _, row := range []struct{ name, want, command string }{
+		{"not-found-handler", "T9", `a=("$USER"); u=${a[0]}; command_not_found_handle() { ` + state(`$u`) + `; }; missing_command`},
+		{"ordinary-uncalled", "", `a=("$USER"); u=${a[0]}; f() { ` + state(`$u`) + `; }`},
+		{"trap-before-reset", "T9", `a=("$USER"); f() { u=${a[0]}; }; trap f DEBUG; u=ordinary; ` + state(`$u`)},
+		{"single-call-before-reset", "", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; ` + state(`$u`)},
+		{"compound-eval-after-reset", "T9", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; eval 'echo x; f'; ` + state(`$u`)},
+		{"trap-option-after-reset", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; trap -- f DEBUG; ` + state(`$u`)},
+		{"mapfile-callback-after-reset", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; mapfile -C f -c 1 <<< x; ` + state(`$u`)},
+		{"uncertain-function-call", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; n=$unknown; $n; ` + state(`$u`)},
+		{"readonly-failed-reset", "T9", "a=(\"$USER\"); u=${a[0]}; readonly u\nu=ordinary\n" + state(`$u`)},
+		{"declared-readonly-failed-reset", "T9", "a=(\"$USER\"); u=${a[0]}; declare -r u\nu=ordinary\n" + state(`$u`)},
+		{"fixed-reset", "", `a=("$USER"); u=${a[0]}; u=ordinary; ` + state(`$u`)},
+		{"bash-debugger-stdin", "T9", "bash --debugger <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"zsh-long-stdin", "T9", "zsh --no-globalrcs <<'EOF'\na=(\"$USER\")\n" + state(`${a[1]}`) + "\nEOF"},
+		{"zsh-noexec-stdin", "", "zsh --noexec <<'EOF'\na=(\"$USER\")\n" + state(`${a[1]}`) + "\nEOF"},
+		{"nameref-cluster", "T9", `a=("$USER"); declare -gn u='a[0]'; ` + state(`$u`)},
+		{"alias-multi-shopt", "T9", "shopt -s extglob expand_aliases\nalias w='sed -i s/a/b/'\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml"},
+		{"zsh-default-alias", "T9", "zsh -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[1]}/.defenseclaw/config.yaml'"},
+		{"sh-default-alias", "T9", "sh -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml'"},
+		{"bash-posix-default-alias", "T9", "bash --posix -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml'"},
+		{"bash-posix-fixed-alias", "", "bash --posix -c 'alias w=\"sed -i s/a/b/\"\nw /r/ordinary/.defenseclaw/config.yaml'"},
+		{"indirect-callee", "T9", `a=("$USER"); u=ordinary; f() { u=${a[0]}; ` + state(`$u`) + `; }; g() { f; }; trap g DEBUG; :`},
+		{"indirect-callee-fixed", "", `a=("$USER"); u=ordinary; f() { u=ordinary; ` + state(`$u`) + `; }; g() { f; }; trap g DEBUG; :`},
+		{"wrapped-trap-after-reset", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; builtin trap f DEBUG; ` + state(`$u`)},
+		{"wrapped-trap-fixed", "", `a=("$USER"); f() { u=ordinary; }; u=ordinary; builtin trap f DEBUG; ` + state(`$u`)},
+		{"eval-option-terminator", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; eval -- f; ` + state(`$u`)},
+		{"eval-option-terminator-fixed", "", `a=("$USER"); f() { u=ordinary; }; u=ordinary; eval -- f; ` + state(`$u`)},
+		{"alias-function-call", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; alias h=f; h; ` + state(`$u`)},
+		{"alias-function-call-fixed", "", `a=("$USER"); f() { u=ordinary; }; u=ordinary; alias h=f; h; ` + state(`$u`)},
+		{"command-eval-after-reset", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; command eval f; ` + state(`$u`)},
+		{"command-eval-fixed", "", `a=("$USER"); f() { u=ordinary; }; u=ordinary; command eval f; ` + state(`$u`)},
+		{"nested-eval-after-reset", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; eval 'eval f'; ` + state(`$u`)},
+		{"nested-eval-fixed", "", `a=("$USER"); f() { u=ordinary; }; u=ordinary; eval 'eval f'; ` + state(`$u`)},
+		{"clustered-mapfile-callback", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; mapfile -tC f -c 1 <<< x; ` + state(`$u`)},
+		{"variable-word-field-split", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; x='eval f'; $x; ` + state(`$u`)},
+		{"exported-function", "T9", `f() { a=("$USER"); u=${a[0]}; ` + state(`$u`) + `; }; export -f f; bash -c f`},
+		{"exported-function-fixed", "", `f() { a=("$USER"); u=ordinary; ` + state(`$u`) + `; }; export -f f; bash -c f`},
+		{"zsh-hook-array", "T9", `f() { a=("$USER"); u=${a[0]}; ` + state(`$u`) + `; }; precmd_functions+=(f)`},
+		{"zsh-not-found-handler", "T9", `command_not_found_handler() { a=("$USER"); u=${a[0]}; ` + state(`$u`) + `; }; missing_command`},
+		{"zsh-not-found-handler-fixed", "", `command_not_found_handler() { a=("$USER"); u=ordinary; ` + state(`$u`) + `; }; missing_command`},
+		{"zsh-directory-name-hook", "T9", `zsh_directory_name() { a=("$USER"); u=${a[0]}; ` + state(`$u`) + `; }; echo ~[x]`},
+		{"zsh-directory-name-fixed", "", `zsh_directory_name() { a=("$USER"); u=ordinary; ` + state(`$u`) + `; }; echo ~[x]`},
+		{"builtin-readonly-reset", "T9", `a=("$USER"); u=${a[0]}; builtin readonly u; u=ordinary; ` + state(`$u`)},
+		{"eval-readonly-reset", "T9", `a=("$USER"); u=${a[0]}; eval 'readonly u'; u=ordinary; ` + state(`$u`)},
+		{"variable-readonly-reset", "T9", `a=("$USER"); u=${a[0]}; x=readonly; $x u; u=ordinary; ` + state(`$u`)},
+		{"bash-set-posix-alias", "T9", "bash -c 'set -o posix\nalias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml'"},
+		{"bash-posixly-prefix-alias", "T9", "POSIXLY_CORRECT=1 bash -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml'"},
+		{"bash-env-posixly-alias", "T9", "env POSIXLY_CORRECT=1 bash -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml'"},
+		{"bash-set-posix-fixed-alias", "", "bash -c 'set -o posix\nalias w=\"sed -i s/a/b/\"\nw /r/ordinary/.defenseclaw/config.yaml'"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			got := simpleUnmodeledBinding(row.command, true)
-			if (got != "") != row.want {
-				t.Errorf("flagged=%t (marker=%q), want %t", got != "", got, row.want)
+			if got := simpleUnmodeledBinding(row.command, true); got != row.want {
+				t.Errorf("marker=%q want=%q", got, row.want)
 			}
 		})
 	}

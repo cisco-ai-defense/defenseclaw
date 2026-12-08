@@ -31,7 +31,7 @@ func TestTrustedDispatchMemoKeyCoversEveryField(t *testing.T) {
 		"budget": "identity", "capFloor": "identity", "generation": "identity", "targetMemo": "identity", "accountLookup": "identity",
 		"windowsTwinHosts": "identity", "windowsPowerShellReading": "identity", "Tiers": "identity",
 		"preservedHookConfigTargets": "value",
-		"simpleMemo":                 "cache", "guestMemo": "cache",
+		"simpleMemo":                 "cache", "guestMemo": "cache", "wrapperMemo": "cache",
 		"overBudgetOmission": "out", "unresolvedTarget": "out", "resolvedTarget": "out",
 		"nonWriteMention": "out", "unprovenTarget": "out", "unknownMention": "out",
 		"record": "recorder", "recordTelemetry": "recorder", "recordEffectShadow": "recorder",

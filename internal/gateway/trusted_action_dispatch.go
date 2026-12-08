@@ -613,6 +613,7 @@ func dispatchTrustedActionOnceIn(
 	request trustedActionRequest,
 	found hookpaths.Call,
 ) (findings []RuleFinding) {
+	defer func() { findings = dropRedundantUncertainEffect(findings) }()
 	// One wait for walk slots per hook request: the hook route puts it on
 	// ctx (withHookWalkBudget), so the calls of a Copilot envelope, the
 	// members of an artifact and the readings of a shell command, each its
@@ -1676,12 +1677,19 @@ func dispatchTrustedActionWith(
 				findings = withSimpleCommandFindings(findings, trustedActionGitUpdateWriteFindings(request.EnforcementCapable))
 			}
 			parentUncertainCovered := false
-			if wholeCommandKnown && facts.Parse.Dialect == actionfacts.DialectPOSIX &&
+			if wholeCommandKnown &&
 				facts.Parse.Status != actionfacts.StatusInvalid &&
 				facts.Parse.Status != actionfacts.StatusLimitExceeded {
-				if pf, parsed := shellparse.Parse(wholeCommand); parsed && pf != nil {
+				switch facts.Parse.Dialect {
+				case actionfacts.DialectPOSIX:
+					if pf, parsed := shellparse.Parse(wholeCommand); parsed && pf != nil {
+						parentUncertainCovered = true
+					}
+				case actionfacts.DialectPowerShell, actionfacts.DialectCMD:
 					parentUncertainCovered = true
 				}
+			} else if wholeCommandKnown && actionfacts.IsValidPowerShellCommand(wholeCommand) {
+				parentUncertainCovered = true
 			}
 			evidenceCWDs := trustedSimpleCommandEvidenceCWDs(request, simples)
 			for index, simple := range simples {
@@ -5635,7 +5643,7 @@ func withTwinProvenBlocks(findings, twin []RuleFinding) []RuleFinding {
 	}
 	findings, twin = withEffectsFoldedEitherWay(findings, twin)
 	for _, proven := range twin {
-		if !proven.contributesToEnforcement() {
+		if !proven.contributesToEnforcement() || proven.RuleID == uncertainEffectRuleID {
 			continue
 		}
 		key := trustedActionFindingKey(proven.RuleID)
@@ -5651,7 +5659,7 @@ func withTwinProvenBlocks(findings, twin []RuleFinding) []RuleFinding {
 			findings[index] = withFloorRaiseOnlyOf(proven, findings[index])
 		}
 	}
-	return findings
+	return dropRedundantUncertainEffect(findings)
 }
 
 // twinStateMutationAtHigherSeverity reports proven, a twin's proof of a write
@@ -11471,6 +11479,26 @@ func syntaxUnreadText(command string) string {
 			}
 		}
 		from = read
+	}
+	for _, doc := range tail.HereDocs {
+		hdocFrom := 0
+		for _, statement := range doc.Statements {
+			if statement == "" {
+				continue
+			}
+			at := strings.Index(command[hdocFrom:], statement)
+			if at < 0 {
+				continue
+			}
+			at += hdocFrom
+			read := at + len(statement)
+			for i := at; i < read; i++ {
+				if unread[i] != '\n' {
+					unread[i] = ' '
+				}
+			}
+			hdocFrom = read
+		}
 	}
 	return string(unread)
 }

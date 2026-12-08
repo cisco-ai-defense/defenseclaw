@@ -120,7 +120,9 @@ var canonicalWrapperSpecs = map[string]wrapperOptionSpec{
 // PrefixWrapperProgram reports whether word (a path or basename) is in the
 // closed set of static prefix wrappers.
 func PrefixWrapperProgram(word string) bool { return prefixWrapperPrograms[wrapperProgramName(word)] }
-func isKnownWrapperName(name string) bool   { return prefixWrapperPrograms[name] || name == "busybox" || name == "toybox" }
+func isKnownWrapperName(name string) bool {
+	return prefixWrapperPrograms[name] || name == "busybox" || name == "toybox"
+}
 
 func wrapperProgramName(word string) string {
 	if slash := strings.LastIndexByte(word, '/'); slash >= 0 {
@@ -135,6 +137,7 @@ type CanonicalWrapperResult struct {
 	InnerOffset       int
 	Wrappers          []string
 	EnvAssignments    []EnvAssign
+	UnsetEnv          []string
 	ChangedDir        bool
 	DirTarget         string
 	SplitString       bool
@@ -144,6 +147,14 @@ type CanonicalWrapperResult struct {
 	DynamicWrapperArg bool
 }
 
+func isPureContextNeutralWrapper(name string) bool {
+	switch name {
+	case "nohup", "nice", "time", "timeout", "setsid", "stdbuf", "ionice", "taskset", "chrt", "flock", "caffeinate":
+		return true
+	}
+	return false
+}
+
 // UnwrapCanonicalWrapperArgv unwraps the closed set of static prefix wrappers
 // directly on argv without byte-offset string rewriting.
 func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
@@ -151,12 +162,20 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 	if len(argv) == 0 {
 		return res
 	}
+	const maxTotalCanonicalWrapperSteps = 128
 	cur := argv
 	offset := 0
-	for depth := 0; depth < maxCanonicalWrapperDepth && len(cur) > 0; depth++ {
+	distinctWrappers := make(map[string]bool, maxCanonicalWrapperDepth)
+	nonNeutralCount := 0
+	for step := 0; step < maxTotalCanonicalWrapperSteps && len(cur) > 0; step++ {
 		prog := canonicalBaseName(cur[0])
 		if prog == "busybox" || prog == "toybox" {
+			if len(distinctWrappers) >= maxCanonicalWrapperDepth || nonNeutralCount >= maxCanonicalWrapperDepth {
+				break
+			}
 			if len(cur) > 1 && !strings.HasPrefix(cur[1], "-") {
+				distinctWrappers[prog] = true
+				nonNeutralCount++
 				res.Wrappers = append(res.Wrappers, prog)
 				offset++
 				cur = cur[1:]
@@ -170,6 +189,9 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 			res.InnerArgv = cur
 			res.InnerOffset = offset
 			return res
+		}
+		if len(distinctWrappers) >= maxCanonicalWrapperDepth || (!isPureContextNeutralWrapper(prog) && nonNeutralCount >= maxCanonicalWrapperDepth) {
+			break
 		}
 		var idx int
 		switch prog {
@@ -186,6 +208,10 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 		default:
 			idx = unwrapSpecWrapperArgv(prog, cur, &res)
 		}
+		distinctWrappers[prog] = true
+		if !isPureContextNeutralWrapper(prog) {
+			nonNeutralCount++
+		}
 		res.Wrappers = append(res.Wrappers, prog)
 		if idx > len(cur) {
 			idx = len(cur)
@@ -195,7 +221,8 @@ func UnwrapCanonicalWrapperArgv(argv []string) CanonicalWrapperResult {
 	}
 	res.InnerArgv = cur
 	res.InnerOffset = offset
-	if len(res.Wrappers) >= maxCanonicalWrapperDepth && len(cur) > 0 && isKnownWrapperName(canonicalBaseName(cur[0])) {
+	if (len(distinctWrappers) >= maxCanonicalWrapperDepth || nonNeutralCount >= maxCanonicalWrapperDepth || len(res.Wrappers) >= maxTotalCanonicalWrapperSteps) &&
+		len(cur) > 0 && isKnownWrapperName(canonicalBaseName(cur[0])) {
 		res.Uncertain = true
 		res.UncertainReason = UncertainWrapperChain
 	}
@@ -218,11 +245,25 @@ func unwrapEnvArgv(cur []string, res *CanonicalWrapperResult) int {
 		if !strings.HasPrefix(tok, "-") {
 			break
 		}
-		if tok == "-u" || tok == "--unset" {
+		if tok == "-u" || tok == "--unset" || (strings.HasPrefix(tok, "--u") && strings.HasPrefix("--unset", tok)) {
+			if idx+1 < len(cur) {
+				res.UnsetEnv = append(res.UnsetEnv, cur[idx+1])
+			}
 			idx = min(idx+2, len(cur))
 			continue
 		}
-		if strings.HasPrefix(tok, "--unset=") || (strings.HasPrefix(tok, "-u") && len(tok) > 2) {
+		if name, val, hasEq := strings.Cut(tok, "="); hasEq && strings.HasPrefix(name, "--u") && strings.HasPrefix("--unset", name) {
+			res.UnsetEnv = append(res.UnsetEnv, val)
+			idx++
+			continue
+		}
+		if strings.HasPrefix(tok, "-u") && len(tok) > 2 {
+			res.UnsetEnv = append(res.UnsetEnv, tok[2:])
+			idx++
+			continue
+		}
+		if strings.HasPrefix(tok, "--ig") && strings.HasPrefix("--ignore-environment", tok) {
+			res.ClearsEnv = true
 			idx++
 			continue
 		}
@@ -243,17 +284,32 @@ func unwrapEnvArgv(cur []string, res *CanonicalWrapperResult) int {
 			continue
 		}
 		if isEnvSplitStringFlag(tok) {
-			res.SplitString = true
-			res.Uncertain = true
-			res.UncertainReason = UncertainDynamicDispatch
-			if strings.Contains(tok, "=") || (!strings.HasPrefix(tok, "--") && len(tok) > 2 && strings.IndexByte(tok, 'S') < len(tok)-1) {
-				idx++
+			var splitArg string
+			var nextIdx int
+			if _, val, hasEq := strings.Cut(tok, "="); hasEq {
+				splitArg = val
+				nextIdx = idx + 1
+			} else if !strings.HasPrefix(tok, "--") && len(tok) > 2 && strings.IndexByte(tok, 'S') < len(tok)-1 {
+				splitArg = tok[strings.IndexByte(tok, 'S')+1:]
+				nextIdx = idx + 1
 			} else {
-				idx = min(idx+2, len(cur))
+				if idx+1 < len(cur) {
+					splitArg = cur[idx+1]
+				}
+				nextIdx = min(idx+2, len(cur))
 			}
+			if !isSafeEnvSplitDisplayArg(splitArg) {
+				res.SplitString = true
+				res.Uncertain = true
+				res.UncertainReason = UncertainDynamicDispatch
+			}
+			idx = nextIdx
 			continue
 		}
 		if !strings.HasPrefix(tok, "--") && strings.ContainsRune(tok[1:], 'C') {
+			if strings.ContainsRune(tok[1:], 'i') {
+				res.ClearsEnv = true
+			}
 			res.ChangedDir = true
 			if cPos := strings.IndexByte(tok, 'C'); cPos < len(tok)-1 {
 				res.DirTarget = tok[cPos+1:]
@@ -1830,4 +1886,165 @@ func WrapperUnwrapExactTwin(command string) (string, bool) {
 
 func WrapperUnwrapRaiseOnlyTwinParts(command string) (string, string, bool, bool) {
 	return UnwrapCanonicalWrapperCommand(command).RaiseOnlyTwin()
+}
+
+// isSafeEnvSplitDisplayArg reports whether an `env -S` split-string argument is
+// a static, option-only invocation of a plain read-only display utility (e.g.
+// `env -S 'cat -n'`, GAP-0236), with no variable expansion, assignment, path
+// separator, shell metacharacter, or file operand.
+func isSafeEnvSplitDisplayArg(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, "$`;|&<>") {
+		return false
+	}
+	if _, prot := ProtectedSurfaceReach(trimmed, "", ""); prot {
+		return false
+	}
+	var tokens []string
+	var cur strings.Builder
+	inTok := false
+	inSingle := false
+	inDouble := false
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			} else {
+				cur.WriteByte(c)
+			}
+			continue
+		}
+		if inDouble {
+			if c == '\\' && i+1 < len(trimmed) {
+				next := trimmed[i+1]
+				if next == '_' {
+					cur.WriteByte(' ')
+				} else {
+					cur.WriteByte(next)
+				}
+				i++
+				continue
+			}
+			if c == '"' {
+				inDouble = false
+			} else {
+				cur.WriteByte(c)
+			}
+			continue
+		}
+		switch c {
+		case ' ', '\t', '\r', '\n':
+			if inTok {
+				tokens = append(tokens, cur.String())
+				cur.Reset()
+				inTok = false
+			}
+		case '#':
+			if !inTok {
+				i = len(trimmed)
+			} else {
+				cur.WriteByte(c)
+			}
+		case '\'':
+			inSingle = true
+			inTok = true
+		case '"':
+			inDouble = true
+			inTok = true
+		case '\\':
+			if i+1 < len(trimmed) {
+				next := trimmed[i+1]
+				if next == '_' {
+					cur.WriteByte(' ')
+				} else {
+					cur.WriteByte(next)
+				}
+				i++
+				inTok = true
+			} else {
+				return false
+			}
+		default:
+			cur.WriteByte(c)
+			inTok = true
+		}
+	}
+	if inSingle || inDouble {
+		return false
+	}
+	if inTok {
+		tokens = append(tokens, cur.String())
+	}
+	if len(tokens) == 0 {
+		return false
+	}
+	idx := 0
+	for idx < len(tokens) {
+		tok := tokens[idx]
+		if tok == "--" {
+			idx++
+			break
+		}
+		if tok == "-u" || tok == "--unset" {
+			if idx+1 >= len(tokens) {
+				return false
+			}
+			role := ClassifyEnvVarRole(tokens[idx+1])
+			if role.IsExecutionSensitive() || role == EnvRolePath || role == EnvRoleHomeCWD {
+				return false
+			}
+			idx += 2
+			continue
+		}
+		if strings.HasPrefix(tok, "--unset=") {
+			role := ClassifyEnvVarRole(strings.TrimPrefix(tok, "--unset="))
+			if role.IsExecutionSensitive() || role == EnvRolePath || role == EnvRoleHomeCWD {
+				return false
+			}
+			idx++
+			continue
+		}
+		if strings.HasPrefix(tok, "-") {
+			return false
+		}
+		if name, _, hasEq := strings.Cut(tok, "="); hasEq && name != "" && !strings.ContainsAny(name, "/\\") {
+			role := ClassifyEnvVarRole(name)
+			if role.IsExecutionSensitive() || role == EnvRolePath || role == EnvRoleHomeCWD {
+				return false
+			}
+			idx++
+			continue
+		}
+		break
+	}
+	if idx >= len(tokens) {
+		return false
+	}
+	prog := strings.ToLower(tokens[idx])
+	if strings.ContainsAny(prog, "/\\") {
+		return false
+	}
+	switch prog {
+	case "cat", "head", "tail", "wc", "nl", "less", "more", "sort", "uniq", "tr", "cut", "column", "ls":
+		for _, f := range tokens[idx+1:] {
+			if !strings.HasPrefix(f, "-") || f == "-" || f == "--" {
+				return false
+			}
+		}
+		return true
+	case "claude", "codex":
+		for _, f := range tokens[idx+1:] {
+			if _, prot := ProtectedSurfaceReach(f, "", ""); prot {
+				return false
+			}
+			low := strings.ToLower(f)
+			if strings.Contains(low, "disableallhooks") || strings.Contains(low, "hooks") || strings.Contains(low, "setting-sources") {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
 }

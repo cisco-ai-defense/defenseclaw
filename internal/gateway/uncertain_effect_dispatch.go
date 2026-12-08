@@ -55,18 +55,32 @@ func withUncertainEffectFindings(
 			return findings
 		}
 	}
-	uncertain := actionfacts.EvaluateUncertainEffects(request.Input, facts)
+	evalInput := request.Input
+	if evalInput.Command == "" {
+		if cmd, ok := trustedBashCommandInput(request.Input); ok {
+			evalInput.Command = cmd
+		}
+	}
+	uncertain := actionfacts.EvaluateUncertainEffects(evalInput, facts)
 	if len(uncertain) == 0 {
 		return findings
 	}
 	haveReason := make(map[string]bool, len(findings))
+	haveSyntaxHandled := false
 	for _, f := range findings {
+		if f.RuleID == parseFailureRuleID {
+			haveSyntaxHandled = true
+		}
 		if f.RuleID == uncertainEffectRuleID && f.Evidence != "" {
 			haveReason[f.Evidence] = true
 		}
 	}
 	for _, u := range uncertain {
 		if !u.ProtectedReach {
+			continue
+		}
+		if u.Reason == actionfacts.UncertainParseOrBudget && facts.Parse.Status == actionfacts.StatusInvalid &&
+			(haveSyntaxHandled || (request.Input.Command == "" && facts.Parse.Dialect == actionfacts.DialectPOSIX)) {
 			continue
 		}
 		evidence := "uncertain_effect:" + string(u.Reason)
@@ -193,7 +207,7 @@ func dropRedundantUncertainEffect(findings []RuleFinding) []RuleFinding {
 	for _, f := range findings {
 		if f.RuleID == uncertainEffectRuleID {
 			hasUncertain = true
-		} else if f.contributesToEnforcement() && !f.Proof.Recorded() && !f.Proof.Advisory() {
+		} else if findingDominatesUncertainEffect(f) {
 			hasExactEnforcing = true
 		}
 	}
@@ -207,4 +221,42 @@ func dropRedundantUncertainEffect(findings []RuleFinding) []RuleFinding {
 		}
 	}
 	return out
+}
+
+// findingDominatesUncertainEffect reports whether an exact finding is at least
+// as strict as ACTION-UNCERTAIN-EFFECT across every enforcement tier (Alert in
+// permissive/default/managed, Block in strict/managed-strict). A weaker exact
+// finding such as a MEDIUM credential read (Allow in permissive, Alert in
+// strict) must never drop ACTION-UNCERTAIN-EFFECT and lower the call's verdict.
+func findingDominatesUncertainEffect(f RuleFinding) bool {
+	if f.RuleID == agentHookConfigWriteRuleID || f.RuleID == "CMD-PRIV-SETUID" || f.RuleID == "CMD-CHMOD-WORLD" {
+		return !f.Proof.Recorded()
+	}
+	if !f.contributesToEnforcement() {
+		return false
+	}
+	df := []decide.Finding{decideFinding(f)}
+	for _, check := range []struct {
+		dep  decide.Deployment
+		tier decide.Tier
+		min  decide.Action
+	}{
+		{decide.PerUser, decide.TierPermissive, decide.Alert},
+		{decide.PerUser, decide.TierDefault, decide.Alert},
+		{decide.PerUser, decide.TierStrict, decide.Block},
+		{decide.Managed, decide.TierDefault, decide.Alert},
+		{decide.Managed, decide.TierStrict, decide.Block},
+	} {
+		out := decide.Decide(decide.Input{
+			Findings:   df,
+			Surface:    decide.SurfaceTool,
+			Deployment: check.dep,
+			Levels:     decide.TierLevels(check.tier),
+			Tier:       func() decide.Tier { return check.tier },
+		})
+		if out.Action < check.min {
+			return false
+		}
+	}
+	return true
 }

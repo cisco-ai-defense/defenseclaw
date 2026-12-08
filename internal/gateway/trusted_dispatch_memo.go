@@ -252,7 +252,7 @@ func trustedDispatchMemoKeyOf(request trustedActionRequest) (trustedActionReques
 	key := request
 	key.budget, key.capFloor, key.generation, key.targetMemo, key.accountLookup = nil, nil, nil, nil, nil
 	key.Input.CredentialWalkBudget = nil
-	key.windowsTwinHosts, key.windowsPowerShellReading, key.simpleMemo, key.Tiers = nil, nil, nil, nil
+	key.windowsTwinHosts, key.windowsPowerShellReading, key.simpleMemo, key.wrapperMemo, key.Tiers = nil, nil, nil, nil, nil
 	key.overBudgetOmission, key.unresolvedTarget, key.resolvedTarget, key.nonWriteMention = nil, nil, nil, nil
 	key.unprovenTarget, key.unknownMention = nil, nil
 	// The hook call is the goroutine's, the same for every request of the

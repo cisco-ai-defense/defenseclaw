@@ -1411,7 +1411,7 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 		// (substrate-1 GAP-0622).
 		findings = withUnknownFinding(findings, boundedTruncatedFinding(bounded.Of(bounded.Paths), action.EnforcementCapable))
 	}
-	return withEffectsFoldedIntoCall(findings)
+	return dropRedundantUncertainEffect(withEffectsFoldedIntoCall(findings))
 }
 
 func trustedToolCallFindingsOf(ctx context.Context, action trustedActionRequest, mcpServer string, secureClient bool) []RuleFinding {
@@ -1459,7 +1459,7 @@ func trustedToolCallLaneFindings(ctx context.Context, action trustedActionReques
 	for _, paramsGuard := range paramsGuards {
 		findings = defenseClawControlFindings(ctx, paramsGuard, findings)
 	}
-	return findings
+	return dropRedundantUncertainEffect(findings)
 }
 
 func (a *APIServer) inspectTrustedToolPolicyCtx(

@@ -285,20 +285,16 @@ func TestShellTailOpus6WholeCallCertainty(t *testing.T) {
 
 func TestShellTailOpus6ResetCertainty(t *testing.T) {
 	state := func(word string) string { return "sed -i s/a/b/ /r/" + word + "/.defenseclaw/config.yaml" }
-	for _, row := range []struct {
-		name, command string
-		want          bool
-	}{
-		{"source-no-declaration", `a=("$USER"); u=${a[0]}; u=ordinary; source helper.sh; ` + state(`$u`), true},
-		{"variable-word-no-declaration", `a=("$USER"); u=${a[0]}; u=ordinary; cmd=$unknown; $cmd; ` + state(`$u`), true},
-		{"nested-wrapper-readonly", `a=("$USER"); u=${a[0]}; command builtin readonly u; u=ordinary; ` + state(`$u`), true},
-		{"let-text-before-reset", `a=("$USER"); u=${a[0]}; f() { ` + state(`$u`) + `; }; x='a[$(f)]'; let x; u=ordinary; f`, true},
-		{"static-ordinary-twin", `a=(ordinary x); u=${a[0]}; :; ` + state(`$u`), false},
+	for _, row := range []struct{ name, command, want string }{
+		{"source-no-declaration", `a=("$USER"); u=${a[0]}; u=ordinary; source helper.sh; ` + state(`$u`), "T9"},
+		{"variable-word-no-declaration", `a=("$USER"); u=${a[0]}; u=ordinary; cmd=$unknown; $cmd; ` + state(`$u`), "T9"},
+		{"nested-wrapper-readonly", `a=("$USER"); u=${a[0]}; command builtin readonly u; u=ordinary; ` + state(`$u`), "T9"},
+		{"let-text-before-reset", `a=("$USER"); u=${a[0]}; f() { ` + state(`$u`) + `; }; x='a[$(f)]'; let x; u=ordinary; f`, "T9"},
+		{"literal-fixed-twin", `a=("$USER"); u=${a[0]}; u=ordinary; :; ` + state(`$u`), ""},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			got := simpleUnmodeledBinding(row.command, true)
-			if (got != "") != row.want {
-				t.Errorf("flagged=%t (marker=%q), want %t", got != "", got, row.want)
+			if got := simpleUnmodeledBinding(row.command, true); got != row.want {
+				t.Errorf("marker=%q, want %q", got, row.want)
 			}
 		})
 	}
