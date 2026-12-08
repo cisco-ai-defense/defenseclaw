@@ -1197,56 +1197,33 @@ func registrationFindFileWords(words []*syntax.Word, file, home string) []*synta
 // neither spelled out nor bound is no root and no test, and a negated test
 // selects nothing.
 func registrationFindReachedFiles(args []*syntax.Word, values actionValues, cwd, home string, protected protectedFiles) []string {
+	words := make([]string, len(args))
+	static := make([]bool, len(args))
+	for i, w := range args {
+		words[i], static[i] = StaticWord(w, home)
+	}
+	spec := actionfacts.ParseFindArgvStatic(words, static)
 	var roots []string
-	var tests []findTest
-	rootsOpen, negated, follow := true, false, false
-	for index := 0; index < len(args); index++ {
-		text, fixed := StaticWord(args[index], home)
-		if rootsOpen && (text == "-H" || text == "-L" || text == "-P") {
-			follow = follow || text != "-P"
-			continue
+	for _, idx := range spec.RootIndices {
+		if value, known := actionWordValue(args[idx], values, cwd, home); known && value != "" {
+			roots = append(roots, value)
 		}
-		if rootsOpen && (!fixed || !strings.HasPrefix(text, "-") && text != "!" && text != "(") {
-			if value, known := actionWordValue(args[index], values, cwd, home); known && value != "" {
-				roots = append(roots, value)
-			}
-			continue
-		}
-		rootsOpen = false
-		if !fixed {
-			continue
-		}
-		switch text {
-		case "!", "-not":
-			negated = !negated
-			continue
-		case "-follow":
-			follow = true
-		case "-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename":
-			if index+1 < len(args) {
-				if pattern, known := StaticWord(args[index+1], home); known && !negated {
-					test, _ := newFindTest(text, pattern, "")
-					tests = append(tests, test)
-				}
-				index++
-			}
-		case "-exec", "-execdir", "-ok", "-okdir":
-			for index+1 < len(args) {
-				index++
-				if end, _ := StaticWord(args[index], home); end == ";" || end == "+" {
-					break
-				}
-			}
-		default:
-			if registrationFindValueOptions[text] || strings.HasPrefix(text, "-newer") && len(text) == len("-newerXY") {
-				index++
-			}
-		}
-		negated = false
 	}
 	if len(roots) == 0 {
 		roots = []string{"."}
 	}
+	var tests []findTest
+	for _, t := range spec.Tests {
+		if t.Negated {
+			continue
+		}
+		switch t.Option {
+		case "-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename":
+			test, _ := newFindTest(t.Option, t.Pattern, "")
+			tests = append(tests, test)
+		}
+	}
+	follow := spec.FollowsLinks
 	var reached []string
 	finds := protected.findReads()
 	for _, root := range roots {
@@ -1609,82 +1586,64 @@ func findChildRemovesTree(args []string) bool {
 }
 
 func registrationFindReach(words []string, cwd, home string, protected, all protectedFiles) bool {
-	// paths are the -path and -regex tests, which do not filter here.
-	var roots, names []string
-	var paths []findTest
-	deletes, insensitive, follow := false, false, false
-	// regexType is the -regextype in force; a BSD find -E walk reads its own
-	// extended syntax whatever follows.
-	regexType, bsdExtended := "", false
-	// A walk cut at -maxdepth N reaches nothing deeper than N below a root.
-	// Several limits or one that is not a number leave the walk unbounded.
-	maxDepth, limits := 0, 0
+	if len(words) <= 1 {
+		return false
+	}
+	args := words[1:]
+	spec := actionfacts.ParseFindArgv(args)
+	deletes := spec.HasDelete
 	// A child that removes a folder with what it holds, or moves it, takes
 	// the whole tree under a root whatever the depth limit.
 	tree := false
-	for i := 1; i < len(words); i++ {
-		switch word := words[i]; word {
-		case "-delete":
-			deletes = true
-		case "-maxdepth":
-			if i+1 < len(words) {
-				depth, err := strconv.Atoi(words[i+1])
-				if err != nil || depth < 0 {
-					depth = -1
-				}
-				maxDepth, limits = depth, limits+1
-				i++
-			}
+	for _, act := range spec.Actions {
+		switch act.Kind {
 		case "-exec", "-execdir", "-ok", "-okdir":
+			child := args[act.OperandStart:act.OperandEnd]
 			// A child removes what the walk found only when it is handed the
 			// found name ({}); one that names its own operands is judged on
 			// those, as registrationFindActionTargets reads them.
-			if i+1 < len(words) && slices.ContainsFunc(words[i+1:], func(arg string) bool { return strings.Contains(arg, "{}") }) {
-				switch programBase(words[i+1]) {
+			if len(child) > 0 && slices.ContainsFunc(child, func(arg string) bool { return strings.Contains(arg, "{}") }) {
+				unwrapped := actionfacts.UnwrapCanonicalWrapperArgv(child)
+				inner := unwrapped.InnerArgv
+				if len(inner) == 0 {
+					inner = child
+				}
+				switch programBase(inner[0]) {
 				case "rm", "unlink", "shred":
 					deletes = true
-					tree = tree || findChildRemovesTree(words[i+2:])
+					tree = tree || findChildRemovesTree(inner[1:])
 				case "mv":
 					deletes, tree = true, true
 				}
-			}
-		case "-name", "-iname":
-			if i+1 < len(words) {
-				insensitive = insensitive || word == "-iname"
-				names = append(names, words[i+1])
-				i++
-			}
-		case "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex":
-			if i+1 < len(words) {
-				syntax := regexType
-				if bsdExtended {
-					syntax = findBSDExtended
-				}
-				test, _ := newFindTest(word, words[i+1], syntax)
-				paths = append(paths, test)
-				i++
-			}
-		case "-regextype":
-			if i+1 < len(words) {
-				regexType = words[i+1]
-				i++
-			}
-		case "-follow", "-H", "-L":
-			follow = true
-		case "-E":
-			bsdExtended = true
-		default:
-			if len(roots) == i-1 && !strings.HasPrefix(word, "-") && word != "!" && word != "(" {
-				roots = append(roots, word)
 			}
 		}
 	}
 	if !deletes {
 		return false
 	}
+	roots := spec.Roots
 	if len(roots) == 0 {
 		roots = []string{"."}
 	}
+	var names []string
+	var paths []findTest
+	insensitive := false
+	for _, t := range spec.Tests {
+		switch t.Option {
+		case "-name", "-iname":
+			insensitive = insensitive || t.Option == "-iname"
+			names = append(names, t.Pattern)
+		case "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex":
+			regexSyntax := t.RegexType
+			if t.BSDExtended {
+				regexSyntax = findBSDExtended
+			}
+			test, _ := newFindTest(t.Option, t.Pattern, regexSyntax)
+			paths = append(paths, test)
+		}
+	}
+	follow := spec.FollowsLinks
+	maxDepth, limits := spec.MaxDepth, spec.MaxDepthCount
 	nameOption := "-name"
 	if insensitive {
 		nameOption = "-iname"

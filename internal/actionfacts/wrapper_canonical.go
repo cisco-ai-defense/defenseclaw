@@ -202,7 +202,7 @@ func unwrapEnvArgv(cur []string, res *CanonicalWrapperResult) int {
 			break
 		}
 		if tok == "-u" || tok == "--unset" {
-			idx += 2
+			idx = min(idx+2, len(cur))
 			continue
 		}
 		if strings.HasPrefix(tok, "--unset=") || (strings.HasPrefix(tok, "-u") && len(tok) > 2) {
@@ -219,7 +219,7 @@ func unwrapEnvArgv(cur []string, res *CanonicalWrapperResult) int {
 				idx++
 			} else if idx+1 < len(cur) {
 				res.DirTarget = cur[idx+1]
-				idx += 2
+				idx = min(idx+2, len(cur))
 			} else {
 				idx++
 			}
@@ -232,7 +232,7 @@ func unwrapEnvArgv(cur []string, res *CanonicalWrapperResult) int {
 			if strings.Contains(tok, "=") || (!strings.HasPrefix(tok, "--") && len(tok) > 2 && strings.IndexByte(tok, 'S') < len(tok)-1) {
 				idx++
 			} else {
-				idx += 2
+				idx = min(idx+2, len(cur))
 			}
 			continue
 		}
@@ -243,7 +243,7 @@ func unwrapEnvArgv(cur []string, res *CanonicalWrapperResult) int {
 				idx++
 			} else if idx+1 < len(cur) {
 				res.DirTarget = cur[idx+1]
-				idx += 2
+				idx = min(idx+2, len(cur))
 			} else {
 				idx++
 			}
@@ -289,7 +289,7 @@ func unwrapSpecWrapperArgv(prog string, cur []string, res *CanonicalWrapperResul
 			}
 		}
 		if wrapperArgvFlagTakesValue(prog, spec, tok) {
-			idx += 2
+			idx = min(idx+2, len(cur))
 			continue
 		}
 		idx++

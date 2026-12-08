@@ -479,6 +479,54 @@ func TestEvaluateUncertainEffects_Round2SecurityNegativeCasesStillTrigger(t *tes
 	}
 }
 
+func TestUnwrapCanonicalWrapperArgvTrailingValueFlagsNoPanic(t *testing.T) {
+	cases := [][]string{
+		{"sudo", "-p"},
+		{"sudo", "-r"},
+		{"sudo", "-g"},
+		{"sudo", "-C"},
+		{"sudo", "-u"},
+		{"sudo", "-D"},
+		{"sudo", "--chdir"},
+		{"doas", "-u"},
+		{"doas", "-C"},
+		{"env", "-u"},
+		{"env", "--unset"},
+		{"env", "-S"},
+		{"env", "--split-string"},
+		{"env", "-iS"},
+		{"env", "-C"},
+		{"env", "--chdir"},
+		{"env", "-iC"},
+		{"caffeinate", "-t"},
+		{"caffeinate", "-w"},
+		{"exec", "-a"},
+		{"nice", "-n"},
+		{"nice", "--adjustment"},
+		{"timeout", "-k"},
+		{"timeout", "-s"},
+		{"timeout", "--kill-after"},
+		{"timeout", "--signal"},
+		{"stdbuf", "-o"},
+		{"stdbuf", "--output"},
+		{"ionice", "-c"},
+		{"taskset", "-c"},
+		{"chrt", "-p"},
+		{"flock", "-w"},
+		{"nohup", "sudo", "-p"},
+		{"command", "env", "--unset"},
+	}
+	for _, argv := range cases {
+		res := UnwrapCanonicalWrapperArgv(argv)
+		if len(res.InnerArgv) != 0 {
+			t.Errorf("UnwrapCanonicalWrapperArgv(%q): InnerArgv = %q, want empty", argv, res.InnerArgv)
+		}
+		if res.InnerOffset != len(argv) {
+			t.Errorf("UnwrapCanonicalWrapperArgv(%q): InnerOffset = %d, want %d", argv, res.InnerOffset, len(argv))
+		}
+	}
+}
+
 func BenchmarkEvaluateUncertainEffects(b *testing.B) {
 	in := Input{
 		Tool:       "Bash",

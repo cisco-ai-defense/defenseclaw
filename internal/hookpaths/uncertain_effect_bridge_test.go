@@ -51,3 +51,45 @@ func TestHookpathsDelegatesToActionfactsSingleSourceOfTruth(t *testing.T) {
 		t.Fatalf("expected safe read-only find, got res=%+v complex=%v", resSafe, complexSafe)
 	}
 }
+
+func TestHookpathsCollapsedWalkersDelegateToActionfactsSSOT(t *testing.T) {
+	// 1. Exported bash function parsing & shell code runners agree with actionfacts.
+	fn, valid, exported := actionfacts.ParseExportedBashFunc("BASH_FUNC_cp%%")
+	if !exported || !valid || fn != "cp" {
+		t.Fatalf("ParseExportedBashFunc(BASH_FUNC_cp%%%%) = (%q, %v, %v)", fn, valid, exported)
+	}
+	if _, validBad, exportedBad := actionfacts.ParseExportedBashFunc("BASH_FUNC_weird"); !exportedBad || validBad {
+		t.Fatalf("expected invalid exported bash func, got valid=%v exported=%v", validBad, exportedBad)
+	}
+	if !actionfacts.IsShellCodeRunner("/bin/bash") || !actionfacts.IsShellCodeRunner("eval") || actionfacts.IsShellCodeRunner("ls") {
+		t.Fatalf("IsShellCodeRunner mismatch")
+	}
+
+	// 2. Unified GNU/BSD find parser agrees across actionfacts and hookpaths.
+	spec := actionfacts.ParseFindArgv([]string{"-L", "/tmp/work", "-maxdepth", "2", "-name", "*.json", "-exec", "rm", "-f", "{}", ";"})
+	if !spec.FollowsLinks || spec.MaxDepth != 2 || spec.MaxDepthCount != 1 || len(spec.Roots) != 1 || spec.Roots[0] != "/tmp/work" || len(spec.Actions) != 1 || spec.Actions[0].Kind != "-exec" {
+		t.Fatalf("unexpected ParseFindArgv spec: %+v", spec)
+	}
+
+	// 3. Unified runner child offset (xargs, flock, chroot, git) agrees with actionfacts.
+	if off, ok := actionfacts.RunnerChildOffset("xargs", []string{"-0", "-n", "1", "-I", "{}", "sed", "-i", "s/a/b/", "{}"}, nil); !ok || off != 5 {
+		t.Fatalf("RunnerChildOffset(xargs) = (%d, %v), want (5, true)", off, ok)
+	}
+	if off, ok := actionfacts.RunnerChildOffset("flock", []string{"-n", "/tmp/lock", "cp", "a", "b"}, nil); !ok || off != 2 {
+		t.Fatalf("RunnerChildOffset(flock) = (%d, %v), want (2, true)", off, ok)
+	}
+
+	// 4. wrapperChangesDirectory delegates env -C / sudo -D / find -execdir to actionfacts.
+	if !wrapperChangesDirectory("env", []string{"env", "-C", "/etc", "cp", "a", "b"}, []bool{true, true, true, true, true, true}) {
+		t.Fatalf("expected env -C to change directory")
+	}
+	if !wrapperChangesDirectory("sudo", []string{"sudo", "-D", "/etc", "cp", "a", "b"}, []bool{true, true, true, true, true, true}) {
+		t.Fatalf("expected sudo -D to change directory")
+	}
+	if !wrapperChangesDirectory("find", []string{"find", ".", "-execdir", "rm", "{}", ";"}, []bool{true, true, true, true, true, true}) {
+		t.Fatalf("expected find -execdir to change directory")
+	}
+	if wrapperChangesDirectory("env", []string{"env", "FOO=1", "cp", "a", "b"}, []bool{true, true, true, true, true}) {
+		t.Fatalf("expected plain env FOO=1 not to change directory")
+	}
+}

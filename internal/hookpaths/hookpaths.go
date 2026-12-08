@@ -5179,21 +5179,19 @@ func commandLinksReadForGuest(command, cwd, home string, facts map[string]string
 		// plain call, so nohup ln -sf a ~/.local/bin/tool is the plain ln
 		// (RV-p3i3-1). A wrapper that moves the directory or changes which
 		// program the child word names keeps the wrapper reading below.
-		if index, wrapped := plainWrappedChild(words, static); wrapped {
-			args, words, static, start = args[index:], words[index:], static[index:], args[index].Pos()
-			program = programBase(words[0])
-		}
-		// A static wrapper that only moves the directory (env -C DIR,
-		// env --chdir DIR) runs a copy, archive (GAP-2551) or link child
-		// (GAP-2579) there.
 		movedDir := ""
-		if run, ok := actionfacts.StaticPrefixWrapperChild(words, static); ok && run.Dir != "" && !run.DirUnknown &&
-			!run.ChangesResolution && run.Index < len(words) && static[run.Index] && words[run.Index] != "" &&
-			(slices.Contains(copyPrograms, programBase(words[run.Index])) || slices.Contains(archivePrograms, programBase(words[run.Index])) ||
-				slices.Contains(linkPrograms, programBase(words[run.Index]))) {
-			movedDir = run.Dir
-			args, words, static, start = args[run.Index:], words[run.Index:], static[run.Index:], args[run.Index].Pos()
-			program = programBase(words[0])
+		if run, ok := actionfacts.StaticPrefixWrapperChild(words, static); ok && !run.DirUnknown &&
+			!run.ChangesResolution && run.Index < len(words) && static[run.Index] && words[run.Index] != "" {
+			childBase := programBase(words[run.Index])
+			if run.Dir == "" {
+				args, words, static, start = args[run.Index:], words[run.Index:], static[run.Index:], args[run.Index].Pos()
+				program = childBase
+			} else if slices.Contains(copyPrograms, childBase) || slices.Contains(archivePrograms, childBase) ||
+				slices.Contains(linkPrograms, childBase) {
+				movedDir = run.Dir
+				args, words, static, start = args[run.Index:], words[run.Index:], static[run.Index:], args[run.Index].Pos()
+				program = childBase
+			}
 		}
 		// A call after a cd that may fail may run in more than one
 		// directory; each is read (GAP-2574).
