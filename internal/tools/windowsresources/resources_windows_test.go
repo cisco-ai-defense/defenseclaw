@@ -1,7 +1,7 @@
 // Copyright 2026 Cisco Systems, Inc. and its affiliates
 // SPDX-License-Identifier: Apache-2.0
 
-package windowsresources
+package main
 
 import (
 	"bytes"
@@ -16,7 +16,7 @@ func TestApplyPreservesGoVersionMetadata(t *testing.T) {
 	if !ok {
 		t.Fatal("resolve resource test source path")
 	}
-	repositoryRoot := filepath.Clean(filepath.Join(filepath.Dir(sourceFile), "..", ".."))
+	repositoryRoot := filepath.Clean(filepath.Join(filepath.Dir(sourceFile), "..", "..", ".."))
 	executable := filepath.Join(t.TempDir(), "defenseclaw-startup.exe")
 
 	build := exec.Command("go", "build", "-o", executable, "./cmd/defenseclaw-startup")

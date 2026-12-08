@@ -13,18 +13,17 @@ import (
 	"testing"
 	"text/template"
 
-	"github.com/defenseclaw/defenseclaw/internal/windowsresources"
 )
 
 func TestClassifyTargetFailsClosedForWindowsValues(t *testing.T) {
 	for _, test := range []struct {
 		value     string
-		want      windowsresources.Target
+		want      Target
 		isWindows bool
 		wantError bool
 	}{
-		{value: "windows_amd64", want: windowsresources.TargetWindowsAMD64, isWindows: true},
-		{value: " WINDOWS_ARM64 ", want: windowsresources.TargetWindowsARM64, isWindows: true},
+		{value: "windows_amd64", want: TargetWindowsAMD64, isWindows: true},
+		{value: " WINDOWS_ARM64 ", want: TargetWindowsARM64, isWindows: true},
 		{value: "linux_amd64"},
 		{value: "linux_arm64"},
 		{value: "darwin_amd64"},

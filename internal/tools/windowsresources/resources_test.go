@@ -1,7 +1,7 @@
 // Copyright 2026 Cisco Systems, Inc. and its affiliates
 // SPDX-License-Identifier: Apache-2.0
 
-package windowsresources
+package main
 
 import (
 	"bytes"
@@ -20,7 +20,7 @@ func repositoryIcon(t *testing.T) string {
 	if !ok {
 		t.Fatal("resolve test source path")
 	}
-	return filepath.Join(filepath.Dir(file), "..", "..", IconSource)
+	return filepath.Join(filepath.Dir(file), "..", "..", "..", IconSource)
 }
 
 func TestCompleteWindowsExecutableInventory(t *testing.T) {

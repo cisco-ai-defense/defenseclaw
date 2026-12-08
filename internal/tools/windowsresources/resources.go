@@ -7,7 +7,7 @@
 // The package is build tooling, not runtime code. Release pipelines apply these
 // resources before Authenticode signing and then read the PE back to verify the
 // exact manifest, icon, and VERSIONINFO bytes.
-package windowsresources
+package main
 
 import (
 	"bytes"

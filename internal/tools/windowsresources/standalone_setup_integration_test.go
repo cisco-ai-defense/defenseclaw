@@ -16,7 +16,6 @@ import (
 	"github.com/tc-hib/winres/version"
 
 	"github.com/defenseclaw/defenseclaw/internal/setuppayload"
-	"github.com/defenseclaw/defenseclaw/internal/windowsresources"
 )
 
 // rel-1-0-6:GAP-0296: the standalone enterprise Setup shipped with no
@@ -35,7 +34,7 @@ func TestStandaloneSetupVersionInfoSurvivesThePayloadTrailer(t *testing.T) {
 	}
 	resourceTool := filepath.Join(temporaryRoot, toolName)
 	buildGoCommand(t, repositoryRoot, nil, resourceTool, "./internal/tools/windowsresources")
-	icon := filepath.Join(repositoryRoot, filepath.FromSlash(windowsresources.IconSource))
+	icon := filepath.Join(repositoryRoot, filepath.FromSlash(IconSource))
 	setup := filepath.Join(temporaryRoot, "DefenseClawSetup-Enterprise-Standalone-x64.exe")
 	buildGoCommand(t, repositoryRoot,
 		[]string{"GOOS=windows", "GOARCH=amd64", "CGO_ENABLED=0"},
