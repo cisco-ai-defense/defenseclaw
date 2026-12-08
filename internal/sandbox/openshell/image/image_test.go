@@ -539,14 +539,16 @@ func TestVerifyRejectsDrift(t *testing.T) {
 	c := mustContext(t, testSpec(harness.ClaudeCode))
 	hook := connector.SandboxHookDir + "/claude-code-hook.sh"
 	mutations := map[string]func(string) string{
-		"missing-file":   func(s string) string { return dropLine(s, "file "+hook+" ") },
-		"tampered-file":  func(s string) string { return replaceField(s, "file "+hook+" ", 5, strings.Repeat("0", 64)) },
-		"writable-hook":  func(s string) string { return replaceField(s, "file "+hook+" ", 2, "777") },
-		"user-owned":     func(s string) string { return replaceField(s, "file "+hook+" ", 3, "1000") },
-		"preseed-root":   func(s string) string { return replaceField(s, "file /sandbox/.claude.json ", 3, "0") },
-		"dir-writable":   func(s string) string { return replaceField(s, "dir "+connector.SandboxHookDir+" ", 2, "775") },
-		"dir-missing":    func(s string) string { return dropLine(s, "dir /etc/claude-code/managed-settings.d ") },
-		"no-jq":          func(s string) string { return dropLine(s, "bin jq ") },
+		"missing-file":  func(s string) string { return dropLine(s, "file "+hook+" ") },
+		"tampered-file": func(s string) string { return replaceField(s, "file "+hook+" ", 5, strings.Repeat("0", 64)) },
+		"writable-hook": func(s string) string { return replaceField(s, "file "+hook+" ", 2, "777") },
+		"user-owned":    func(s string) string { return replaceField(s, "file "+hook+" ", 3, "1000") },
+		"preseed-root":  func(s string) string { return replaceField(s, "file /sandbox/.claude.json ", 3, "0") },
+		"dir-writable":  func(s string) string { return replaceField(s, "dir "+connector.SandboxHookDir+" ", 2, "775") },
+		"dir-missing":   func(s string) string { return dropLine(s, "dir /etc/claude-code/managed-settings.d ") },
+		"no-jq-or-python": func(s string) string {
+			return dropLine(dropLine(s, "bin jq "), "bin "+harness.SupervisorInterpreter+" ")
+		},
 		"no-mktemp":      func(s string) string { return dropLine(s, "bin mktemp ") },
 		"jq-in-home":     func(s string) string { return replaceField(s, "bin jq ", 2, "/sandbox/.local/bin/jq") },
 		"curl-in-tmp":    func(s string) string { return replaceField(s, "bin curl ", 2, "/tmp/curl") },
@@ -743,5 +745,38 @@ func TestDockerfileCreatesUserDirs(t *testing.T) {
 		if at := strings.Index(df, "RUN install -d -o 1000 -g 1000 -m 0755 "+tc.dirs+"\n"); at < 0 || at > strings.Index(df, "\nCOPY ") {
 			t.Fatalf("%s user dirs are not created before the first COPY:\n%s", tc.spec.Name, df)
 		}
+	}
+}
+
+// GAP-0028: offline Claude Code image builds on a base image without jq succeed
+// using root-owned /usr/bin/python3 for hooks and launcher JSON updates, while
+// still rejecting missing or workload-writable python3.
+func TestVerifyAllowsMissingJQWithRootPython3(t *testing.T) {
+	specOff := testSpec(harness.Codex)
+	specOff.Offline = true
+	if dfOff := string(mustContext(t, specOff).Dockerfile); strings.Contains(dfOff, "apt-get install") {
+		t.Fatalf("offline Dockerfile must not invoke apt-get install:\n%s", dfOff)
+	}
+	spec := testSpec(harness.ClaudeCode)
+	c := mustContext(t, spec)
+	df := string(c.Dockerfile)
+	if !strings.Contains(df, `if [ "$missing" = " jq" ] && command -v python3 >/dev/null 2>&1; then missing=""; fi`) {
+		t.Fatalf("Dockerfile lacks python3 fallback for missing jq:\n%s", df)
+	}
+	noJQ := dropLine(goodProbeOutput(c), "bin jq ")
+	res, err := ParseProbe([]byte(noJQ), harness.ClaudeCode.Probe().VersionRE)
+	if err != nil {
+		t.Fatalf("ParseProbe without jq: %v", err)
+	}
+	if err := c.Verify(res); err != nil {
+		t.Fatalf("Verify without jq (root python3 present) failed: %v", err)
+	}
+	badPy := replaceField(noJQ, "bin "+harness.SupervisorInterpreter+" ", 5, "1000")
+	resBad, err := ParseProbe([]byte(badPy), harness.ClaudeCode.Probe().VersionRE)
+	if err != nil {
+		t.Fatalf("ParseProbe bad python: %v", err)
+	}
+	if err := c.Verify(resBad); err == nil {
+		t.Fatal("Verify accepted missing jq with user-owned python3")
 	}
 }

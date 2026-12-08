@@ -8,6 +8,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -537,5 +538,81 @@ func TestProfileMeetClearsTheDecisionModelConfirmBesideAnotherConfirm(t *testing
 	}
 	if meetDecisionConfirm(false, guardrailActionAlert, other, true) {
 		t.Fatal("a non-model confirm that raises the meet must not set the flag")
+	}
+}
+
+// GAP-0025: Connector-level observe mode inside a multi-profile meet (even when
+// the mixed profile covers the profile-wide observe profile) must emit the same
+// raw_action=block, would_block=true, and "would block this in action mode"
+// notice on UserPromptSubmit as profile-wide observe mode.
+func TestGAP0025ConnectorObserveInMeetMatchesProfileObserveOnPrompt(t *testing.T) {
+	root := t.TempDir()
+	stubProfileSources(t)
+	packDir := meetRulePackDir(t, root, "SEC-AWS-KEY")
+	rule := &PatternRule{
+		ID:         "SEC-AWS-KEY",
+		Title:      "AWS access key",
+		Pattern:    regexp.MustCompile(`AKIA[0-9A-Z]{16}`),
+		Severity:   "CRITICAL",
+		Confidence: 0.99,
+	}
+	gen, err := compileRulePackGeneration([]ruleCategory{{Name: "secret", Rules: []PatternRule{*rule}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p := identityTestPlatforms[0]
+	cfg := &config.Config{}
+	cfg.Guardrail.Enabled = true
+	cfg.Guardrail.Mode = "observe"
+	cfg.Guardrail.Connector = "claudecode"
+	cfg.ClaudeCode.Enabled = true
+	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
+		"dev-observe": {
+			Mode:        "observe",
+			BlockAt:     "CRITICAL",
+			AlertAt:     "MEDIUM",
+			RulePackDir: packDir,
+		},
+		"mixed": {
+			BlockAt:     "CRITICAL",
+			AlertAt:     "MEDIUM",
+			RulePackDir: packDir,
+			Connectors: map[string]config.PerConnectorGuardrailConfig{
+				"claudecode": {Mode: "observe"},
+				"codex":      {Mode: "action"},
+			},
+		},
+	}
+	cfg.Guardrail.ProfileAssignments = []config.ProfileAssignment{
+		{Profile: "mixed", Match: config.ProfileMatch{Users: []string{p.id}}},
+		{Profile: "dev-observe", Match: config.ProfileMatch{Groups: []string{p.group}}},
+	}
+	set, err := newGuardrailProfileSet(cfg, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"dev-observe", "mixed"} {
+		set.rules[effectiveRulePackKey(set.profiles[name].Config, "claudecode")] = gen
+	}
+	set.missing = nil
+	api := &APIServer{scannerCfg: cfg, health: NewSidecarHealth()}
+	prev := liveGuardrailProfiles.Load()
+	t.Cleanup(func() { liveGuardrailProfiles.Store(prev) })
+	api.setGuardrailProfiles(set)
+
+	subject := context.WithValue(t.Context(), testVerifiedSubjectKey{}, identityTestSubject(p, p.providers[0], stateProven, true))
+	ctx := withAuthenticatedHookConnector(api.withGuardrailProfileDecision(withProfilePath(subject, profilePathHook), "claudecode"), "claudecode")
+	resp := api.evaluateClaudeCodeHook(ctx, claudeCodeHookRequest{
+		HookEventName: "UserPromptSubmit",
+		SessionID:     "gap0025-mixed-observe",
+		Prompt:        "my aws key is AKIAZ9X8C7V6B5N4M3K2",
+		Payload:       map[string]interface{}{"prompt": "my aws key is AKIAZ9X8C7V6B5N4M3K2"},
+	})
+	if resp.Action != guardrailActionAllow || resp.RawAction != guardrailActionBlock || !resp.WouldBlock || resp.Mode != "observe" {
+		t.Fatalf("connector-observe in meet prompt response = %+v, want action=allow raw_action=block would_block=true mode=observe", resp)
+	}
+	if !strings.Contains(resp.AdditionalContext, "DefenseClaw would block this in action mode") {
+		t.Fatalf("additionalContext = %q, want would-block phrasing", resp.AdditionalContext)
 	}
 }

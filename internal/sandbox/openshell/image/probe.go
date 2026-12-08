@@ -29,6 +29,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 )
 
 // probeSchema is the first line every probe prints.
@@ -275,6 +276,13 @@ func (c *Context) Verify(res ProbeResult) error {
 	for _, bin := range c.Artifacts.Binaries {
 		got, ok := res.Binaries[bin.Name]
 		if !ok {
+			if bin.Name == "jq" && bin.Role == connector.SandboxBinaryRuntime &&
+				c.Spec.Harness.Name != "devin" && c.Spec.Harness.Name != "antigravity" {
+				if py, hasPy := res.Binaries[harness.SupervisorInterpreter]; hasPy &&
+					workloadWritableBinary(py.Realpath, res.Owners[py.Realpath]) == "" {
+					continue
+				}
+			}
 			where := "the image PATH"
 			if bin.Role == connector.SandboxBinaryRuntime {
 				where = "the baked hook PATH " + connector.SandboxHookPATH

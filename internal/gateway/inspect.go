@@ -1632,11 +1632,11 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 		// severity folded in here let an action member enforce an observe
 		// member's rule (GAP-1708).
 		if _, codeGuardSeverity := aggregateCodeGuardSeverity(cgFindings, "NONE", "NONE"); codeGuardSeverity != "NONE" {
-			codeGuardAction := profileMeetActionForSeverity(
-				ctx, a.decisionConfig(ctx), req.Connector, codeGuardSeverity, true, false,
+			codeGuardAction, _, rawCodeGuardAction := profileMeetDecisionWithRawForFindings(
+				ctx, a.decisionConfig(ctx), req.Connector, []RuleFinding{{Severity: codeGuardSeverity}}, true, false,
 			)
 			runtimeAction = strongerGuardrailAction(runtimeAction, codeGuardAction)
-			rawRuntimeAction = strongerGuardrailAction(rawRuntimeAction, codeGuardAction)
+			rawRuntimeAction = strongerGuardrailAction(rawRuntimeAction, rawCodeGuardAction)
 			// A CodeGuard confirm or block is the levels' own.
 			floorConfirm = floorConfirm && codeGuardAction != guardrailActionConfirm && runtimeAction == guardrailActionConfirm
 		}
@@ -2549,12 +2549,16 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 		severity := HighestSeverity(ruleFindings)
 		confidence := HighestConfidence(ruleFindings, severity)
 
-		action := guardrailActionAllow
+		action, rawMeetAction := guardrailActionAllow, guardrailActionAllow
 		if enforceable := enforceableRuleFindings(ruleFindings); len(enforceable) > 0 {
-			action = profileMeetActionForFindings(
+			action, _, rawMeetAction = profileMeetDecisionWithRawForFindings(
 				ctx, a.decisionConfig(ctx), req.Connector, enforceable,
 				strings.EqualFold(req.Direction, "outbound"), true,
 			)
+		}
+		profileMeetRawAction := ""
+		if strongerGuardrailAction(action, rawMeetAction) != action {
+			profileMeetRawAction = rawMeetAction
 		}
 
 		reasons := make([]string, 0, minInt(len(ruleFindings), 5))
@@ -2566,12 +2570,14 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 		}
 
 		verdict = &ToolInspectVerdict{
-			Action:           action,
-			Severity:         severity,
-			Confidence:       confidence,
-			Reason:           fmt.Sprintf("matched: %s", strings.Join(reasons, ", ")),
-			Findings:         FindingStrings(ruleFindings),
-			DetailedFindings: ruleFindings,
+			Action:               action,
+			RawAction:            rawMeetAction,
+			profileMeetRawAction: profileMeetRawAction,
+			Severity:             severity,
+			Confidence:           confidence,
+			Reason:               fmt.Sprintf("matched: %s", strings.Join(reasons, ", ")),
+			Findings:             FindingStrings(ruleFindings),
+			DetailedFindings:     ruleFindings,
 		}
 
 		// AID lane: forward the message content to Cisco AI Defense when

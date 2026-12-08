@@ -378,9 +378,13 @@ func (a *APIServer) inspectClaudeCodeCoworkPageContent(ctx context.Context, req 
 	}
 	findings := scanContentRuleCategoryWithGeneration(snapshotRulePackGenerationFor(ctx, "claudecode"),
 		content, strings.TrimSpace(req.ToolName), ruleContentScopeUntrusted, "secret")
-	action := guardrailActionAllow
+	action, rawMeetAction := guardrailActionAllow, guardrailActionAllow
 	if enforceable := enforceableRuleFindings(findings); len(enforceable) > 0 {
-		action = profileMeetActionForFindings(ctx, a.decisionConfig(ctx), "claudecode", enforceable, false, true)
+		action, _, rawMeetAction = profileMeetDecisionWithRawForFindings(ctx, a.decisionConfig(ctx), "claudecode", enforceable, false, true)
+	}
+	profileMeetRawAction := ""
+	if strongerGuardrailAction(action, rawMeetAction) != action {
+		profileMeetRawAction = rawMeetAction
 	}
 	if class == gatewayconnector.CoworkToolBrowserScript {
 		rulesDir := ""
@@ -406,7 +410,7 @@ func (a *APIServer) inspectClaudeCodeCoworkPageContent(ctx context.Context, req 
 		reasons = append(reasons, finding.RuleID+":"+finding.Title)
 	}
 	return &ToolInspectVerdict{
-		Action: action, Severity: severity, Confidence: HighestConfidence(findings, severity),
+		Action: action, RawAction: rawMeetAction, profileMeetRawAction: profileMeetRawAction, Severity: severity, Confidence: HighestConfidence(findings, severity),
 		Reason:   "matched: " + strings.Join(reasons, ", "),
 		Findings: FindingStrings(findings), DetailedFindings: findings,
 	}

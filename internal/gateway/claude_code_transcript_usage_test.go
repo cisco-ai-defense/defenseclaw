@@ -144,3 +144,29 @@ func TestClaudeCodeTranscriptUsageCountsEachToolTurnCallOnce(t *testing.T) {
 		t.Fatalf("tool turn usage=%+v, want 20 input and 7 output across two distinct calls", usage)
 	}
 }
+
+func TestExtractHookSuppliedTranscriptUsageGAP0071(t *testing.T) {
+	payload := map[string]interface{}{
+		"hook_event_name": "Stop",
+		"defenseclaw_transcript_usage": map[string]interface{}{
+			"input_tokens":  float64(150),
+			"output_tokens": float64(45),
+			"total_tokens":  float64(195),
+			"model":         "claude-sonnet-4-5",
+		},
+	}
+	got := extractHookSuppliedTranscriptUsage(payload)
+	if got.PromptTokens != 150 || got.CompletionTokens != 45 || got.TotalTokens != 195 || got.Model != "claude-sonnet-4-5" {
+		t.Fatalf("extractHookSuppliedTranscriptUsage = %+v", got)
+	}
+	// Reject negative token values.
+	bad := map[string]interface{}{
+		"defenseclaw_transcript_usage": map[string]interface{}{
+			"input_tokens":  float64(-1),
+			"output_tokens": float64(10),
+		},
+	}
+	if got := extractHookSuppliedTranscriptUsage(bad); got != (hookTokenUsage{}) {
+		t.Fatalf("negative tokens accepted: %+v", got)
+	}
+}

@@ -56,7 +56,16 @@ func (b *Builder) localBase(ctx context.Context, c *Context) ([]ContextFile, ima
 		// The classic image store finds a locally built image by its ID only.
 		facts, err = inspectImage(ctx, b.Docker, digest)
 	}
-	if err != nil || !facts.named(digest) || len(facts.Layers) == 0 {
+	usedStagedAlias := false
+	if err != nil || !facts.named(digest) {
+		// stage-images tags a docker-loaded base image under BaseAliasRepository:<digest>
+		// when docker save/load did not preserve the registry RepoDigest.
+		stagedAlias := BaseAliasRepository + ":" + strings.TrimPrefix(digest, "sha256:")
+		if aliasFacts, aliasErr := inspectImage(ctx, b.Docker, stagedAlias); aliasErr == nil && len(aliasFacts.Layers) > 0 {
+			facts, err, usedStagedAlias = aliasFacts, nil, true
+		}
+	}
+	if err != nil || (!usedStagedAlias && !facts.named(digest)) || len(facts.Layers) == 0 {
 		return c.Files, imageFacts{}, false, nil
 	}
 	from := []byte("FROM " + ref + "\n")

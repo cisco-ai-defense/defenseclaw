@@ -493,3 +493,97 @@ func TestOfflineStageRefusesMutableRuntimeTagBeforeDocker(t *testing.T) {
 		t.Fatalf("mutable supervisor tag accepted offline: %v", err)
 	}
 }
+
+func TestStageImagesAcceptsLoadedDigestBaseArchiveAndRetagsAlias(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"base.tar", "supervisor.tar", "sandbox.tar"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	baseDigest := "sha256:" + strings.Repeat("a", 64)
+	loadedID := "sha256:" + strings.Repeat("9", 64)
+	alias := "defenseclaw/sandbox-base:" + strings.Repeat("a", 64)
+	baseRef := "ghcr.io/nvidia/openshell-community/sandboxes/base@" + baseDigest
+	supRef := "ghcr.io/nvidia/openshell/supervisor:0.1.9"
+	sbxRef := "ghcr.io/nvidia/openshell/sandbox:0.1.9"
+	localRefs := map[string]bool{supRef: true, sbxRef: true}
+	loadCount := 0
+	docker := &stageDockerFunc{fn: func(_ context.Context, _ io.Reader, stdout, _ io.Writer, args ...string) error {
+		switch args[0] {
+		case "load":
+			loadCount++
+			if loadCount == 1 {
+				localRefs[loadedID] = true
+				_, _ = io.WriteString(stdout, "Loaded image ID: "+loadedID+"\n")
+			}
+			return nil
+		case "image":
+			if len(args) == 3 && args[1] == "inspect" && localRefs[args[2]] {
+				return nil
+			}
+			return errors.New("no such image")
+		case "tag":
+			if len(args) == 3 && localRefs[args[1]] {
+				localRefs[args[2]] = true
+				return nil
+			}
+			return errors.New("cannot tag")
+		default:
+			return errors.New("unexpected docker call")
+		}
+	}}
+	if err := stageImagesWithRefs(context.Background(), t.TempDir(), docker, root, baseRef, supRef, sbxRef, true); err != nil {
+		t.Fatalf("stageImagesWithRefs failed for digest-pinned base archive: %v", err)
+	}
+	if !localRefs[alias] {
+		t.Fatalf("expected loaded base image to be tagged %s, localRefs=%v", alias, localRefs)
+	}
+	if err := inspectStagedImage(context.Background(), docker, baseRef); err != nil {
+		t.Fatalf("inspectStagedImage failed after re-tag: %v", err)
+	}
+}
+
+func TestStageImagesRejectsUnrelatedRepoTagForDigestBase(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"base.tar", "supervisor.tar", "sandbox.tar"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	baseDigest := "sha256:" + strings.Repeat("a", 64)
+	baseRef := "ghcr.io/nvidia/openshell-community/sandboxes/base@" + baseDigest
+	supRef := "ghcr.io/nvidia/openshell/supervisor:0.1.9"
+	sbxRef := "ghcr.io/nvidia/openshell/sandbox:0.1.9"
+	localRefs := map[string]bool{supRef: true, sbxRef: true, "evil/other:latest": true}
+	loadCount := 0
+	docker := &stageDockerFunc{fn: func(_ context.Context, _ io.Reader, stdout, _ io.Writer, args ...string) error {
+		switch args[0] {
+		case "load":
+			loadCount++
+			if loadCount == 1 {
+				_, _ = io.WriteString(stdout, "Loaded image: evil/other:latest\n")
+			}
+			return nil
+		case "image":
+			if len(args) == 3 && args[1] == "inspect" && localRefs[args[2]] {
+				return nil
+			}
+			return errors.New("no such image")
+		default:
+			return errors.New("unexpected docker call")
+		}
+	}}
+	if err := stageImagesWithRefs(context.Background(), t.TempDir(), docker, root, baseRef, supRef, sbxRef, true); err == nil {
+		t.Fatal("stageImagesWithRefs accepted unrelated repo tag for digest-pinned base")
+	}
+}
+
+type stageDockerFunc struct {
+	fn func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, args ...string) error
+}
+
+func (f *stageDockerFunc) Getenv(string) string { return "" }
+func (f *stageDockerFunc) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, args ...string) error {
+	return f.fn(ctx, stdin, stdout, stderr, args...)
+}

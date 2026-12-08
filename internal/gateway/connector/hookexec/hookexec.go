@@ -886,6 +886,7 @@ func sendToGateway(ctx context.Context, opts Options, sp spec, failMode string, 
 	if suppressCursorCompatibilityImport(opts, payload) {
 		return 0
 	}
+	payload = enrichClaudeCodeStopTranscriptUsage(opts, payload)
 
 	var token string
 	if opts.ManagedEnterprise && opts.ManagedStandalone {
