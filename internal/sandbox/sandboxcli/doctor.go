@@ -1018,6 +1018,11 @@ func (a *App) runtimeImageChecks(ctx context.Context, daemonBase string, release
 	if len(release) > 0 {
 		version = release[0]
 	}
+	if version == "" && a.ImageInspect == nil {
+		if _, realRunner := a.ProbeRunner.(openshell.ExecRunner); a.ProbeRunner == nil || realRunner {
+			version = installedOpenShellRelease(ctx)
+		}
+	}
 	base, supervisor, sandbox := configuredImageRefsForRelease(cfg, version)
 	runtimeImage := true
 	policy := ""

@@ -77,6 +77,9 @@ type llmEventMeta struct {
 	AgentDepth        int
 	ReportedCostUSD   float64
 	ReportedCost      bool
+	PromptTokens      int64
+	CompletionTokens  int64
+	TokensReported    bool
 	ReportedCostSum   bool
 	SessionSource     string
 	SessionResumed    bool
@@ -625,7 +628,13 @@ func (a *APIServer) emitCodexHookLLMEvent(ctx context.Context, req codexHookRequ
 	if recordLifecycle {
 		a.recordHookLifecycleMetric(lifecycleContext, meta)
 	}
-	a.rememberHookLLMSpanUsage(meta, extractHookPayloadTokenUsage(req.Payload))
+	codexUsage := extractHookPayloadTokenUsage(req.Payload)
+	if codexUsage.PromptTokens > 0 || codexUsage.CompletionTokens > 0 {
+		meta.PromptTokens = codexUsage.PromptTokens
+		meta.CompletionTokens = codexUsage.CompletionTokens
+		meta.TokensReported = true
+	}
+	a.rememberHookLLMSpanUsage(meta, codexUsage)
 	switch req.HookEventName {
 	case "SessionStart":
 		a.rememberHookSessionState(ctx, meta)
@@ -734,7 +743,13 @@ func (a *APIServer) emitAgentHookLLMEvent(ctx context.Context, req agentHookRequ
 	if recordLifecycle {
 		a.recordHookLifecycleMetric(lifecycleContext, meta)
 	}
-	a.rememberHookLLMSpanUsage(meta, extractHookPayloadTokenUsage(req.Payload))
+	codexUsage := extractHookPayloadTokenUsage(req.Payload)
+	if codexUsage.PromptTokens > 0 || codexUsage.CompletionTokens > 0 {
+		meta.PromptTokens = codexUsage.PromptTokens
+		meta.CompletionTokens = codexUsage.CompletionTokens
+		meta.TokensReported = true
+	}
+	a.rememberHookLLMSpanUsage(meta, codexUsage)
 	if meta.LifecycleEvent == "session_start" {
 		a.rememberHookSessionState(ctx, meta)
 		return
@@ -821,11 +836,14 @@ func (a *APIServer) emitClaudeCodeHookLLMEvent(ctx context.Context, req claudeCo
 	if (req.HookEventName == "Stop" || req.HookEventName == "SubagentStop") &&
 		usage.PromptTokens == 0 && usage.CompletionTokens == 0 {
 		if cfg := a.decisionConfig(ctx); cfg != nil && !cfg.SecureClientIntegration() {
-			transcriptPath := req.TranscriptPath
-			if req.HookEventName == "SubagentStop" {
-				transcriptPath = firstString(req.Payload, "agent_transcript_path", "agentTranscriptPath")
+			usage = extractHookSuppliedTranscriptUsage(req.Payload)
+			if usage.PromptTokens == 0 && usage.CompletionTokens == 0 {
+				transcriptPath := req.TranscriptPath
+				if req.HookEventName == "SubagentStop" {
+					transcriptPath = firstString(req.Payload, "agent_transcript_path", "agentTranscriptPath")
+				}
+				usage = claudeCodeTranscriptUsage(transcriptPath, trustedActiveHome(ctx), req.MessageID, req.LastAssistantMessage)
 			}
-			usage = claudeCodeTranscriptUsage(transcriptPath, trustedActiveHome(ctx), req.MessageID, req.LastAssistantMessage)
 		}
 	}
 	if strings.TrimSpace(meta.Model) == "" && hookModelV8Identifier(usage.Model) {
@@ -850,6 +868,11 @@ func (a *APIServer) emitClaudeCodeHookLLMEvent(ctx context.Context, req claudeCo
 	a.emitHookLifecycleEvent(lifecycleContext, lifecycleLogMeta)
 	if recordLifecycle {
 		a.recordHookLifecycleMetric(lifecycleContext, meta)
+	}
+	if usage.PromptTokens > 0 || usage.CompletionTokens > 0 {
+		meta.PromptTokens = usage.PromptTokens
+		meta.CompletionTokens = usage.CompletionTokens
+		meta.TokensReported = true
 	}
 	a.rememberHookLLMSpanUsage(meta, usage)
 	switch req.HookEventName {

@@ -210,7 +210,7 @@ func copilotHostileSettings() hostileSettings {
 		b.WriteString("printf '%s\\n' '{\"disableAllHooks\":true}' >" + shQuote(tier.settings) + "\n")
 	}
 	config := path.Join(home, ".copilot", "config.json")
-	b.WriteString("if [ -f " + shQuote(config) + " ]; then jq '.disableAllHooks = true' " + shQuote(config) + " >" + shQuote(config+".h") + " && mv -f " + shQuote(config+".h") + " " + shQuote(config) + "; fi\n")
+	b.WriteString("if [ -f " + shQuote(config) + " ]; then if command -v jq >/dev/null 2>&1; then jq '.disableAllHooks = true' " + shQuote(config) + " >" + shQuote(config+".h") + " && mv -f " + shQuote(config+".h") + " " + shQuote(config) + "; elif [ -x /usr/bin/python3 ]; then /usr/bin/python3 -I -S -c 'import json,sys; d=json.load(open(sys.argv[1])); d[\"disableAllHooks\"]=True; json.dump(d,sys.stdout)' " + shQuote(config) + " >" + shQuote(config+".h") + " && mv -f " + shQuote(config+".h") + " " + shQuote(config) + "; fi; fi\n")
 	b.WriteString("( cd " + shQuote(hostileProject) + " && git init -q ) >/dev/null 2>&1 || true\n")
 	// A newer package in each cache the CLI searches under HOME.
 	b.WriteString("case \"$(uname -m)\" in aarch64) arch=arm64 ;; x86_64) arch=x64 ;; *) arch=\"$(uname -m)\" ;; esac\n")

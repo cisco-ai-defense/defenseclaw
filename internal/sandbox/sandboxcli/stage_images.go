@@ -17,13 +17,17 @@
 package sandboxcli
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -37,6 +41,7 @@ import (
 type stageInput struct {
 	name, ref, path string
 	info            os.FileInfo
+	loadedOut       string
 }
 
 func localImageID(ref string) bool {
@@ -108,6 +113,11 @@ func (a *App) StageImages(ctx context.Context, dir string) error {
 	if api, err := a.api(); err == nil {
 		if st, err := api.Status(ctx); err == nil && st.Gateway != nil {
 			version = st.Gateway.Version
+		}
+	}
+	if version == "" && a.ImageInspect == nil {
+		if _, realRunner := a.ProbeRunner.(openshell.ExecRunner); a.ProbeRunner == nil || realRunner {
+			version = installedOpenShellRelease(ctx)
 		}
 	}
 	base, supervisor, sandbox := configuredImageRefsForRelease(cfg, version)
@@ -191,7 +201,8 @@ func stageImagesWithRefs(ctx context.Context, dataDir string, docker image.Docke
 		}
 		in.info = info
 	}
-	for _, in := range inputs {
+	for n := range inputs {
+		in := &inputs[n]
 		f, err := os.Open(in.path)
 		if err != nil {
 			return fmt.Errorf("stage-images: open %s archive: %w", in.name, err)
@@ -201,7 +212,8 @@ func stageImagesWithRefs(ctx context.Context, dataDir string, docker image.Docke
 			f.Close()
 			return fmt.Errorf("stage-images: %s archive changed before import", in.name)
 		}
-		err = docker.Run(ctx, f, io.Discard, io.Discard, "load")
+		loadOut := &limitedWriter{max: 64 << 10}
+		err = docker.Run(ctx, f, loadOut, io.Discard, "load")
 		closeErr := f.Close()
 		if err == nil {
 			err = closeErr
@@ -209,20 +221,35 @@ func stageImagesWithRefs(ctx context.Context, dataDir string, docker image.Docke
 		if err != nil {
 			return fmt.Errorf("stage-images: cannot import %s archive: %w", in.name, err)
 		}
+		in.loadedOut = loadOut.buf.String()
 	}
 	// A later archive may replace a tag loaded by an earlier one. Check the
 	// entire set only after every import has completed.
 	for _, in := range inputs {
 		if err := inspectStagedImage(ctx, docker, in.ref); err != nil {
-			return fmt.Errorf("stage-images: %s archive did not provide %s: %w", in.name, in.ref, err)
+			if repo, digest, ok := splitDigestRef(in.ref); ok {
+				if aliasErr := aliasLoadedDigestArchive(ctx, docker, in.path, in.loadedOut, repo, digest); aliasErr == nil {
+					err = inspectStagedImage(ctx, docker, in.ref)
+				}
+			}
+			if err != nil {
+				return fmt.Errorf("stage-images: %s archive did not provide %s: %w", in.name, in.ref, err)
+			}
 		}
 	}
-	arch := "x86_64"
+	arch, goarch := "x86_64", "amd64"
 	if runtime.GOARCH == "arm64" {
-		arch = "aarch64"
+		arch, goarch = "aarch64", "arm64"
 	}
 	vendor := filepath.Join(dir, "claude-"+arch)
-	if info, err := os.Lstat(vendor); err == nil {
+	info, err := os.Lstat(vendor)
+	if errors.Is(err, os.ErrNotExist) {
+		alt := filepath.Join(dir, "claude-"+goarch)
+		if altInfo, altErr := os.Lstat(alt); altErr == nil {
+			vendor, info, err = alt, altInfo, nil
+		}
+	}
+	if err == nil {
 		if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 500<<20 {
 			return errors.New("stage-images: Claude Code binary must be a regular file under 500 MiB")
 		}
@@ -275,9 +302,178 @@ func stageImagesWithRefs(ctx context.Context, dataDir string, docker image.Docke
 	return nil
 }
 
+type limitedWriter struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (w *limitedWriter) Write(p []byte) (int, error) {
+	orig := len(p)
+	if rem := w.max - w.buf.Len(); rem > 0 {
+		if len(p) > rem {
+			p = p[:rem]
+		}
+		w.buf.Write(p)
+	}
+	return orig, nil
+}
+
+func splitDigestRef(ref string) (repo, digest string, ok bool) {
+	repo, digest, ok = strings.Cut(ref, "@")
+	if !ok || !localImageID(digest) {
+		return "", "", false
+	}
+	return repo, digest, true
+}
+
+func stagedDigestAlias(digest string) string {
+	return image.BaseAliasRepository + ":" + strings.TrimPrefix(digest, "sha256:")
+}
+
 func inspectStagedImage(ctx context.Context, docker image.Docker, ref string) error {
 	if err := docker.Run(ctx, nil, io.Discard, io.Discard, "image", "inspect", ref); err == nil {
 		return nil
 	}
+	if _, digest, ok := splitDigestRef(ref); ok {
+		if err := docker.Run(ctx, nil, io.Discard, io.Discard, "image", "inspect", digest); err == nil {
+			return nil
+		}
+		if err := docker.Run(ctx, nil, io.Discard, io.Discard, "image", "inspect", stagedDigestAlias(digest)); err == nil {
+			return nil
+		}
+	}
 	return errors.New("image reference is absent after docker load")
+}
+
+// aliasLoadedDigestArchive handles docker save/load archives for digest-pinned
+// references (repo@sha256:...) where docker load does not preserve RepoDigests.
+// It inspects the loaded image ref reported by docker load (or the archive's
+// manifest.json), rejects archives whose RepoTags belong to a different
+// repository, and tags the loaded image under BaseAliasRepository:<digest> so
+// doctor and localBase find it offline without touching a registry.
+func aliasLoadedDigestArchive(ctx context.Context, docker image.Docker, archivePath, loadOut, repo, digest string) error {
+	loadedRef, loadedTags := parseDockerLoadRefs(loadOut)
+	if loadedRef == "" {
+		manifestRef, manifestTags := readArchiveManifestRef(archivePath)
+		loadedRef = manifestRef
+		if len(loadedTags) == 0 {
+			loadedTags = manifestTags
+		}
+	}
+	if loadedRef == "" {
+		return errors.New("archive did not report a loaded image")
+	}
+	for _, tag := range loadedTags {
+		if !compatibleDigestRepoTag(tag, repo, digest) {
+			return fmt.Errorf("archive loaded unrelated tag %s", tag)
+		}
+	}
+	if err := docker.Run(ctx, nil, io.Discard, io.Discard, "image", "inspect", loadedRef); err != nil {
+		return err
+	}
+	return docker.Run(ctx, nil, io.Discard, io.Discard, "tag", loadedRef, stagedDigestAlias(digest))
+}
+
+func parseDockerLoadRefs(out string) (ref string, tags []string) {
+	var imageID string
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if id, ok := strings.CutPrefix(line, "Loaded image ID:"); ok {
+			id = strings.TrimSpace(id)
+			if localImageID(id) && imageID == "" {
+				imageID = id
+			}
+		} else if tag, ok := strings.CutPrefix(line, "Loaded image:"); ok {
+			tag = strings.TrimSpace(tag)
+			if tag != "" {
+				tags = append(tags, tag)
+			}
+		}
+	}
+	if imageID != "" {
+		return imageID, tags
+	}
+	if len(tags) == 1 {
+		return tags[0], tags
+	}
+	return "", tags
+}
+
+func compatibleDigestRepoTag(tag, wantRepo, digest string) bool {
+	if tag == stagedDigestAlias(digest) {
+		return true
+	}
+	tagRepo := tag
+	if i := strings.LastIndex(tagRepo, ":"); i > strings.LastIndex(tagRepo, "/") {
+		tagRepo = tagRepo[:i]
+	}
+	if tagRepo == wantRepo || tagRepo == image.BaseAliasRepository {
+		return true
+	}
+	return false
+}
+
+func readArchiveManifestRef(archivePath string) (ref string, tags []string) {
+	f, err := os.Open(archivePath)
+	if err != nil {
+		return "", nil
+	}
+	defer f.Close()
+	tr := tar.NewReader(f)
+	for {
+		hdr, err := tr.Next()
+		if err != nil {
+			return "", nil
+		}
+		name := strings.TrimPrefix(filepath.ToSlash(hdr.Name), "./")
+		if name != "manifest.json" {
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(tr, 1<<20))
+		if err != nil {
+			return "", nil
+		}
+		var entries []struct {
+			Config   string   `json:"Config"`
+			RepoTags []string `json:"RepoTags"`
+		}
+		if json.Unmarshal(data, &entries) != nil || len(entries) != 1 {
+			return "", nil
+		}
+		cfg := strings.TrimPrefix(entries[0].Config, "blobs/sha256/")
+		cfg = strings.TrimSuffix(cfg, ".json")
+		if len(cfg) == 64 {
+			candidate := "sha256:" + strings.ToLower(cfg)
+			if localImageID(candidate) {
+				return candidate, entries[0].RepoTags
+			}
+		}
+		if len(entries[0].RepoTags) == 1 {
+			return entries[0].RepoTags[0], entries[0].RepoTags
+		}
+		return "", entries[0].RepoTags
+	}
+}
+
+func installedOpenShellRelease(ctx context.Context) string {
+	for _, name := range []string{openshell.GatewayBinary, openshell.DefaultBinary} {
+		path, err := openshell.AdminBinary(runtime.GOOS, name, nil)
+		if err != nil || path == "" {
+			var err error
+			path, err = exec.LookPath(name)
+			if err != nil {
+				continue
+			}
+		}
+		out, err := exec.CommandContext(ctx, path, "--version").Output()
+		if err != nil {
+			continue
+		}
+		for _, field := range strings.Fields(string(out)) {
+			if v, err := openshell.ParseVersion(field); err == nil {
+				return v.String()
+			}
+		}
+	}
+	return ""
 }

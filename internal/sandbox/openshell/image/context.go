@@ -472,9 +472,23 @@ func renderDockerfile(c *Context, steps []harness.InstallStep) []byte {
 	if !c.TrustedCAs.Empty() {
 		b.WriteString(trustedCAStep(c))
 	}
-	b.WriteString("# The hooks need jq and curl on the baked hook PATH, not just the image PATH.\n")
-	b.WriteString(`RUN set -eu; PATH=` + connector.SandboxHookPATH + `; missing=""; for tool in jq curl; do command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"; done; ` +
-		`if [ -n "$missing" ]; then apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $missing && rm -rf /var/lib/apt/lists/*; fi` + "\n")
+	jqRequired := spec.Harness.Name == "devin" || spec.Harness.Name == "antigravity"
+	jqFallback := ""
+	if !jqRequired {
+		// Hooks use _dc_jq's python3 fallback and launchers fall back to /usr/bin/python3,
+		// so offline builds on a base image without jq do not need apt-get when python3 is present.
+		jqFallback = `if [ "$missing" = " jq" ] && command -v python3 >/dev/null 2>&1; then missing=""; fi; `
+	}
+	b.WriteString("# The hooks need curl and jq (or python3) on the baked hook PATH, not just the image PATH.\n")
+	if spec.Offline {
+		b.WriteString(`RUN set -eu; PATH=` + connector.SandboxHookPATH + `; missing=""; for tool in jq curl; do command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"; done; ` +
+			jqFallback +
+			`if [ -n "$missing" ]; then echo "offline build: base image lacks$missing on ` + connector.SandboxHookPATH + `" >&2; exit 1; fi` + "\n")
+	} else {
+		b.WriteString(`RUN set -eu; PATH=` + connector.SandboxHookPATH + `; missing=""; for tool in jq curl; do command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"; done; ` +
+			jqFallback +
+			`if [ -n "$missing" ]; then apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $missing && rm -rf /var/lib/apt/lists/*; fi` + "\n")
+	}
 	for _, step := range []harness.InstallStep{harness.WorkloadMakeStep()} {
 		fmt.Fprintf(&b, "# %s\nRUN %s\n", step.Comment, step.Run)
 	}

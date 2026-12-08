@@ -259,21 +259,43 @@ case "${HOME:-}" in
 esac
 cfg="${HOME:-/sandbox}/.claude.json"
 key="${ANTHROPIC_API_KEY:-}"
-if [ -n "$key" ] && [ -f "$cfg" ] && [ ! -L "$cfg" ] && [ -w "$cfg" ] && [ -x /usr/bin/jq ]; then
+if [ -n "$key" ] && [ -f "$cfg" ] && [ ! -L "$cfg" ] && [ -w "$cfg" ]; then
   if [ "${#key}" -gt 20 ]; then
     suffix="${key:${#key}-20}"
   else
     suffix="$key"
   fi
-  tmp="$(/usr/bin/mktemp "$cfg.XXXXXX" 2>/dev/null)" || tmp=""
-  if [ -n "$tmp" ]; then
-    if /usr/bin/jq --arg s "$suffix" \
-      '.customApiKeyResponses.approved = (((.customApiKeyResponses.approved // []) + [$s]) | unique)
-       | .customApiKeyResponses.rejected = (.customApiKeyResponses.rejected // [])' \
-      "$cfg" >"$tmp" 2>/dev/null; then
-      /bin/mv -f "$tmp" "$cfg"
-    else
-      /bin/rm -f "$tmp"
+  if [ -x /usr/bin/jq ]; then
+    tmp="$(/usr/bin/mktemp "$cfg.XXXXXX" 2>/dev/null)" || tmp=""
+    if [ -n "$tmp" ]; then
+      if /usr/bin/jq --arg s "$suffix" \
+        '.customApiKeyResponses.approved = (((.customApiKeyResponses.approved // []) + [$s]) | unique)
+         | .customApiKeyResponses.rejected = (.customApiKeyResponses.rejected // [])' \
+        "$cfg" >"$tmp" 2>/dev/null; then
+        /bin/mv -f "$tmp" "$cfg"
+      else
+        /bin/rm -f "$tmp"
+      fi
+    fi
+  elif [ -x /usr/bin/python3 ]; then
+    tmp="$(/usr/bin/mktemp "$cfg.XXXXXX" 2>/dev/null)" || tmp=""
+    if [ -n "$tmp" ]; then
+      if /usr/bin/python3 -I -S -c 'import json,sys
+with open(sys.argv[1]) as f: d=json.load(f)
+if not isinstance(d, dict): sys.exit(1)
+r=d.get("customApiKeyResponses")
+if not isinstance(r, dict): r={}
+a=r.get("approved")
+if not isinstance(a, list): a=[]
+if sys.argv[2] not in a: a.append(sys.argv[2])
+r["approved"]=sorted(set(a))
+if not isinstance(r.get("rejected"), list): r["rejected"]=[]
+d["customApiKeyResponses"]=r
+json.dump(d, sys.stdout)' "$cfg" "$suffix" >"$tmp" 2>/dev/null; then
+        /bin/mv -f "$tmp" "$cfg"
+      else
+        /bin/rm -f "$tmp"
+      fi
     fi
   fi
 fi
@@ -284,15 +306,35 @@ fi
 # project servers blocked it mounts /etc/claude-code/managed-mcp.json
 # instead, which Claude reads exclusively.
 servers=` + "\"" + connector.ClaudeCodeSandboxRunMCPServersPath + "\"" + `
-if [ -f "$servers" ] && [ -f "$cfg" ] && [ ! -L "$cfg" ] && [ -w "$cfg" ] && [ -x /usr/bin/jq ]; then
-  tmp="$(/usr/bin/mktemp "$cfg.XXXXXX" 2>/dev/null)" || tmp=""
-  if [ -n "$tmp" ]; then
-    if /usr/bin/jq --slurpfile run "$servers" \
-      '.mcpServers = ((.mcpServers // {}) + ($run[0].mcpServers // {}))' \
-      "$cfg" >"$tmp" 2>/dev/null; then
-      /bin/mv -f "$tmp" "$cfg"
-    else
-      /bin/rm -f "$tmp"
+if [ -f "$servers" ] && [ -f "$cfg" ] && [ ! -L "$cfg" ] && [ -w "$cfg" ]; then
+  if [ -x /usr/bin/jq ]; then
+    tmp="$(/usr/bin/mktemp "$cfg.XXXXXX" 2>/dev/null)" || tmp=""
+    if [ -n "$tmp" ]; then
+      if /usr/bin/jq --slurpfile run "$servers" \
+        '.mcpServers = ((.mcpServers // {}) + ($run[0].mcpServers // {}))' \
+        "$cfg" >"$tmp" 2>/dev/null; then
+        /bin/mv -f "$tmp" "$cfg"
+      else
+        /bin/rm -f "$tmp"
+      fi
+    fi
+  elif [ -x /usr/bin/python3 ]; then
+    tmp="$(/usr/bin/mktemp "$cfg.XXXXXX" 2>/dev/null)" || tmp=""
+    if [ -n "$tmp" ]; then
+      if /usr/bin/python3 -I -S -c 'import json,sys
+with open(sys.argv[1]) as f: d=json.load(f)
+with open(sys.argv[2]) as f: r=json.load(f)
+if not isinstance(d, dict) or not isinstance(r, dict): sys.exit(1)
+m=d.get("mcpServers")
+if not isinstance(m, dict): m={}
+rm=r.get("mcpServers")
+if isinstance(rm, dict): m.update(rm)
+d["mcpServers"]=m
+json.dump(d, sys.stdout)' "$cfg" "$servers" >"$tmp" 2>/dev/null; then
+        /bin/mv -f "$tmp" "$cfg"
+      else
+        /bin/rm -f "$tmp"
+      fi
     fi
   fi
 fi
