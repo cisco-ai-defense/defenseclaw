@@ -383,6 +383,13 @@ def test_events_other_than_pull_request_run_everything(capsys) -> None:
         assert group.endswith("-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}"), name
 
 
+def test_offline_benchmarks_do_not_trigger_product_ci_while_s7_still_does() -> None:
+    assert ci_changes.suites_for("benchmarks/scripts/benchmark_normalize_cochise.py") == frozenset()
+    assert ci_changes.suites_for("benchmarks/datasets.lock.json") == frozenset()
+    assert ci_changes.suites_for("benchmarks/s7/gate/test_s7gate_checks.py") == frozenset({"python"})
+    assert ci_changes.suites_for("benchmarks/cmd/s7analyze/main.go") == frozenset({"go"})
+
+
 def test_every_tracked_path_is_classified() -> None:
     import subprocess
 
