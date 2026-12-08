@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
-	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/protectedsets"
 )
 
 // The agent_hook_config set holds every per-user file of the shared hook
@@ -27,7 +27,7 @@ func TestAgentHookConfigSetHoldsTheSharedHomeFiles(t *testing.T) {
 		{`C:\Users\u`, effects.FlavorWindows},
 	} {
 		set := buildSets(tc.home, tc.flavor)[SetAgentHookConfig]
-		for _, file := range hookpaths.AgentHookConfigHomeFiles {
+		for _, file := range protectedsets.AgentHookConfigHomeFiles {
 			goos := "linux"
 			if tc.flavor == effects.FlavorWindows {
 				goos = "windows"

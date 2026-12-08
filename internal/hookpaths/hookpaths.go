@@ -27,6 +27,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/copilotargs"
 	"github.com/defenseclaw/defenseclaw/internal/fixturefs"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	"github.com/defenseclaw/defenseclaw/internal/protectedsets"
 	"github.com/defenseclaw/defenseclaw/internal/rxprefilter"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/tactics"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
@@ -1507,19 +1508,15 @@ func walkWritePathWithReaders(base, path string, linkDepth int, collect, patchTa
 // .ssh/authorized_keys2), the same set the direct-write rule
 // persistence.ssh_authorized_keys_command protects. A symlink, a hard link
 // and a direct write are judged against this one list.
-var AuthorizedKeysFiles = [...]string{"authorized_keys", "authorized_keys2"}
+var AuthorizedKeysFiles = protectedsets.AuthorizedKeysFiles
 
 // SSHControlFiles are the other files under ~/.ssh that sshd or ssh run or
 // read as policy for the user: protected like the authorized-keys files.
-var SSHControlFiles = [...]string{"config", "environment", "rc"}
+var SSHControlFiles = protectedsets.SSHControlFiles
 
 // AuthorizedKeysPaths returns the AuthorizedKeysFiles paths under home.
 func AuthorizedKeysPaths(home string) []string {
-	paths := make([]string, 0, len(AuthorizedKeysFiles))
-	for _, name := range AuthorizedKeysFiles {
-		paths = append(paths, filepath.Join(home, ".ssh", name))
-	}
-	return paths
+	return protectedsets.AuthorizedKeysPaths(home)
 }
 
 // ProtectedAuthorizedKeysPaths also includes sshd's Windows administrator

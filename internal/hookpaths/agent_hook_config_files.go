@@ -10,99 +10,33 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/defenseclaw/defenseclaw/internal/protectedsets"
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// The hook config files of the agents DefenseClaw hooks into: the one list
-// the gateway's agent hook config guard and the effect lane's
-// agent_hook_config set are both built from, so a file one of them protects
-// is never a file the other does not know.
+// The hook config files of the agents DefenseClaw hooks into: re-exported from
+// internal/protectedsets so the gateway's agent hook config guard and the
+// effect lane's agent_hook_config set share one authoritative list without
+// coupling internal/effectrules to internal/hookpaths.
 
-// Formats of the agent hook config files: how the gateway reads a document
-// to tell whether it still runs DefenseClaw's hooks.
 const (
-	// AgentHookConfigClaudeSettings is a Claude Code settings.json: hooks,
-	// disableAllHooks and allowManagedHooksOnly.
-	AgentHookConfigClaudeSettings = "claude-settings"
-	// AgentHookConfigCopilotSettings is a Copilot CLI settings file, where
-	// disableAllHooks switches every hook off.
-	AgentHookConfigCopilotSettings = "copilot-settings"
-	// AgentHookConfigJSONHooks is a JSON or JSONC file whose "hooks" member
-	// holds DefenseClaw's hooks (Codex hooks.json, Cursor, Devin, Copilot).
-	AgentHookConfigJSONHooks = "json-hooks"
-	// AgentHookConfigCodexTOML is Codex's config.toml: [hooks] and the
-	// [features] hooks switch.
-	AgentHookConfigCodexTOML = "codex-toml"
-	// AgentHookConfigOpenCodeConfig is an OpenCode config, whose "plugin"
-	// list can name the bridge.
-	AgentHookConfigOpenCodeConfig = "opencode-config"
-	// AgentHookConfigBridge is a bridge plugin DefenseClaw installs
-	// (OpenCode, Amp): the file is the whole install.
-	AgentHookConfigBridge       = "bridge"
-	AgentHookConfigHermesYAML   = "hermes-yaml"
-	AgentHookConfigKiroSettings = "kiro-settings"
+	AgentHookConfigClaudeSettings  = protectedsets.AgentHookConfigClaudeSettings
+	AgentHookConfigCopilotSettings = protectedsets.AgentHookConfigCopilotSettings
+	AgentHookConfigJSONHooks       = protectedsets.AgentHookConfigJSONHooks
+	AgentHookConfigCodexTOML       = protectedsets.AgentHookConfigCodexTOML
+	AgentHookConfigOpenCodeConfig  = protectedsets.AgentHookConfigOpenCodeConfig
+	AgentHookConfigBridge          = protectedsets.AgentHookConfigBridge
+	AgentHookConfigHermesYAML      = protectedsets.AgentHookConfigHermesYAML
+	AgentHookConfigKiroSettings    = protectedsets.AgentHookConfigKiroSettings
 )
 
-// AgentHookConfigProjectFile is a hook file an agent reads in any folder (a
-// project or one of its parents); Suffix is its slash spelling below that
-// folder, with a leading slash.
-type AgentHookConfigProjectFile struct {
-	Suffix, Format string
-}
+type AgentHookConfigProjectFile = protectedsets.AgentHookConfigProjectFile
 
-// AgentHookConfigProjectFiles are the hook files an agent reads in any
-// folder that can switch DefenseClaw off or hold its hooks.
-var AgentHookConfigProjectFiles = []AgentHookConfigProjectFile{
-	{"/.claude/settings.json", AgentHookConfigClaudeSettings},
-	{"/.claude/settings.local.json", AgentHookConfigClaudeSettings},
-	{"/.github/copilot/settings.json", AgentHookConfigCopilotSettings},
-	{"/.github/copilot/settings.local.json", AgentHookConfigCopilotSettings},
-	{"/.github/hooks/defenseclaw.json", AgentHookConfigJSONHooks},
-	{"/.codex/config.toml", AgentHookConfigCodexTOML},
-	{"/.devin/hooks.v1.json", AgentHookConfigJSONHooks},
-	{"/.kiro/hooks/defenseclaw.json", AgentHookConfigJSONHooks},
-	{"/.kiro/agents/defenseclaw.json", AgentHookConfigJSONHooks},
-	{"/.kiro/agents/kiro_default.json", AgentHookConfigJSONHooks},
-}
+var AgentHookConfigProjectFiles = protectedsets.AgentHookConfigProjectFiles
 
-// AgentHookConfigHomeFile is a per-user hook file; Parts are its path
-// components below the account's home.
-type AgentHookConfigHomeFile struct {
-	Parts  []string
-	Format string
-	OS     string // empty for every OS; otherwise the only OS that uses this path
-}
+type AgentHookConfigHomeFile = protectedsets.AgentHookConfigHomeFile
 
-func (file AgentHookConfigHomeFile) ForOS(goos string) bool {
-	return file.OS == "" || file.OS == goos
-}
-
-// AgentHookConfigHomeFiles are the per-user hook files under an account's
-// home, at the paths the per-user setup writes them.
-var AgentHookConfigHomeFiles = []AgentHookConfigHomeFile{
-	{Parts: []string{".claude", "settings.json"}, Format: AgentHookConfigClaudeSettings},
-	{Parts: []string{".claude", "settings.local.json"}, Format: AgentHookConfigClaudeSettings},
-	{Parts: []string{".codex", "config.toml"}, Format: AgentHookConfigCodexTOML},
-	{Parts: []string{".codex", "hooks.json"}, Format: AgentHookConfigJSONHooks},
-	{Parts: []string{".config", "opencode", "plugins", "defenseclaw.js"}, Format: AgentHookConfigBridge},
-	{Parts: []string{".config", "opencode", "config.json"}, Format: AgentHookConfigOpenCodeConfig},
-	{Parts: []string{".config", "opencode", "opencode.json"}, Format: AgentHookConfigOpenCodeConfig},
-	{Parts: []string{".config", "opencode", "opencode.jsonc"}, Format: AgentHookConfigOpenCodeConfig},
-	{Parts: []string{".opencode", "opencode.json"}, Format: AgentHookConfigOpenCodeConfig},
-	{Parts: []string{".opencode", "opencode.jsonc"}, Format: AgentHookConfigOpenCodeConfig},
-	{Parts: []string{".cursor", "hooks.json"}, Format: AgentHookConfigJSONHooks},
-	{Parts: []string{".config", "devin", "config.json"}, Format: AgentHookConfigJSONHooks},
-	{Parts: []string{"AppData", "Roaming", "devin", "config.json"}, Format: AgentHookConfigJSONHooks, OS: "windows"},
-	{Parts: []string{".copilot", "hooks", "defenseclaw.json"}, Format: AgentHookConfigJSONHooks},
-	{Parts: []string{".copilot", "settings.json"}, Format: AgentHookConfigCopilotSettings},
-	{Parts: []string{".copilot", "config.json"}, Format: AgentHookConfigCopilotSettings},
-	{Parts: []string{".config", "amp", "plugins", "defenseclaw.ts"}, Format: AgentHookConfigBridge},
-	{Parts: []string{".gemini", "config", "hooks.json"}, Format: AgentHookConfigJSONHooks},
-	{Parts: []string{".kiro", "hooks", "defenseclaw.json"}, Format: AgentHookConfigJSONHooks},
-	{Parts: []string{".kiro", "agents", "defenseclaw.json"}, Format: AgentHookConfigJSONHooks},
-	{Parts: []string{".kiro", "agents", "kiro_default.json"}, Format: AgentHookConfigJSONHooks},
-	{Parts: []string{".kiro", "settings", "cli.json"}, Format: AgentHookConfigKiroSettings},
-}
+var AgentHookConfigHomeFiles = protectedsets.AgentHookConfigHomeFiles
 
 // NamedProjectHookConfigFiles are the project hook files (AgentHookConfigProjectFiles)
 // a shell statement run in cwd names as a plain argument of a move, install,

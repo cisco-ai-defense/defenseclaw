@@ -13,10 +13,9 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
-	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
-	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
 
 // Env carries everything the projection needs that the pure extractor does
@@ -27,16 +26,15 @@ type Env struct {
 	Flavor effects.Flavor
 	// AccountHomes are passwd homes the effects frontend resolved from Options.Accounts.
 	AccountHomes []string
-	// Resolve follows a write path through links; nil falls back to
-	// hookpaths.ResolveWriteTarget for the host's own path flavor and to the
-	// placed path for the other flavor (resolverForWith).
+	// Resolver is the filesystem or hook-client link resolver for this call
+	// (fsres.NewOS or fsres.NewClient, typically wrapped in fsres.NewMemo).
+	// Nil falls back to a per-call memoized fsres.NewOS("").
+	Resolver fsres.Resolver
+	// Resolve overrides link resolution when set (used by benchmarks and tests).
 	Resolve func(string) (string, bool)
-	// HostResolve, when Resolve is nil, replaces hookpaths.ResolveWriteTarget
-	// as the resolver of the host's own path flavor (resolverForWith): the
-	// gateway passes the hook call's target memo, so a target graded against
-	// every set and its hard link identity is walked once per call, with the
-	// answers the readers of the call already hold. Nil reads the disk
-	// (rel-1-0-10:GAP-2302).
+	// HostResolve, when Resolve is nil, replaces the host-flavor resolver: the
+	// gateway may pass the hook call's target memo on local non-ProtectHome
+	// calls (rel-1-0-10:GAP-2302).
 	HostResolve func(string) (string, bool)
 	// Identity reads a file's device and inode to find a hard link of a
 	// protected member (one stat per resolved target); nil reads the disk
@@ -47,12 +45,12 @@ type Env struct {
 	AgentCreated func(key string) bool
 	// Lstat reads a path the resolver settles: a copy or move destination
 	// that may be a directory (settleDestFile), a find root and the hook
-	// config members below it (findDeletedMembers); nil is hookpaths.Lstat,
+	// config members below it (findDeletedMembers); nil is fsres.LstatFrom(env.Resolver, ...),
 	// the hook's share-bounded reader.
 	Lstat func(path string) (os.FileInfo, error)
 	// ShortPath expands the 8.3 short components of a Windows path
 	// (settleWindowsShortName); nil is the Windows host's file system
-	// (hookpaths.ExpandWindowsShortPath), none on another host.
+	// (fsres.ExpandShortPath), none on another host.
 	ShortPath func(path string) (string, bool)
 	// Truncated is the call's one bound record: a cap of the projection
 	// (maxIdentityStats) that cut the reading short hits it. Nil: the hit is
@@ -69,11 +67,30 @@ func Project(res effects.Result, env Env) []*semanticpb.EffectFact {
 	if flavor == "" {
 		flavor = effects.FlavorPOSIX
 	}
+	fsr := env.Resolver
+	if fsr == nil {
+		fsr = fsres.NewMemo(fsres.NewOS(""))
+	}
 	rsv := env.Resolve
 	if rsv == nil {
-		rsv = resolverForWith(flavor, env.HostResolve)
+		switch {
+		case env.HostResolve != nil:
+			rsv = resolverForWith(flavor, env.HostResolve)
+		case env.Resolver != nil:
+			rsv = resolverFromFSRes(env.Resolver, flavor)
+		default:
+			rsv = resolverForWith(flavor, resolverFromFSRes(fsr, flavor))
+		}
 	}
-	sets := buildSets(env.Home, flavor)
+	lstat := env.Lstat
+	if lstat == nil {
+		lstat = func(path string) (os.FileInfo, error) { return fsres.LstatFrom(fsr, path) }
+	}
+	shortPath := env.ShortPath
+	if shortPath == nil && hostGOOS == "windows" {
+		shortPath = func(path string) (string, bool) { return fsres.ExpandShortPath(fsr, path) }
+	}
+	sets := buildSetsWithResolver(env.Home, flavor, rsv)
 	if len(env.AccountHomes) > 0 {
 		for name, set := range sets {
 			set.homeRoots = append([]string(nil), env.AccountHomes...)
@@ -83,10 +100,10 @@ func Project(res effects.Result, env Env) []*semanticpb.EffectFact {
 	ids := newIdentityCache(env.Identity, sets, env.Truncated)
 
 	effs := res.Effects
-	if len(effs) > semantic.MaxEffects {
+	if len(effs) > effects.DefaultMaxEffects {
 		// Honour the CEL activation bound. A truncated projection is treated
 		// as unknown by the rules (the dropped effects are not graded).
-		effs = effs[:semantic.MaxEffects]
+		effs = effs[:effects.DefaultMaxEffects]
 	}
 	out := make([]*semanticpb.EffectFact, 0, len(effs))
 	stepUps := plainStepUpProof{}
@@ -94,9 +111,9 @@ func Project(res effects.Result, env Env) []*semanticpb.EffectFact {
 		e := effs[i]
 		stepUps.promote(&e, flavor)
 		caseCanonical(&e, sets, flavor)
-		settleFolderLink(&e, sets, flavor, rsv, env.Lstat)
-		settleDestFile(&e, flavor, rsv, env.Lstat)
-		settleWindowsShortName(&e, flavor, env.ShortPath)
+		settleFolderLink(&e, sets, flavor, rsv, lstat)
+		settleDestFile(&e, flavor, rsv, lstat)
+		settleWindowsShortName(&e, flavor, shortPath)
 		fact := &semanticpb.EffectFact{
 			Index:       int64(i + 1),
 			Kind:        string(e.Kind),
@@ -122,7 +139,7 @@ func Project(res effects.Result, env Env) []*semanticpb.EffectFact {
 		out = append(out, fact)
 		// A copy into a folder writes the file it lands on: a Known write of
 		// DIR/NAME beside the unknown write of the folder itself.
-		if landing, ok := settleDestFolderLanding(e, flavor, rsv, env.Lstat); ok && len(out) < semantic.MaxEffects {
+		if landing, ok := settleDestFolderLanding(e, flavor, rsv, lstat); ok && len(out) < effects.DefaultMaxEffects {
 			mt := effects.Target{Type: effects.TargetPath, Spelling: landing, Path: landing, Flavor: e.Target.Flavor}
 			out = append(out, &semanticpb.EffectFact{
 				Index: fact.Index, Kind: fact.Kind, TargetState: string(effects.TargetStateKnown), RoleState: fact.RoleState,
@@ -132,8 +149,8 @@ func Project(res effects.Result, env Env) []*semanticpb.EffectFact {
 		}
 		// A find delete reaching an existing hook config member is a Known
 		// delete of that member, beside the root's own delete.
-		for _, member := range findDeletedMembers(e, sets[SetAgentHookConfig], flavor, env.Lstat) {
-			if len(out) >= semantic.MaxEffects {
+		for _, member := range findDeletedMembers(e, sets[SetAgentHookConfig], flavor, lstat) {
+			if len(out) >= effects.DefaultMaxEffects {
 				break
 			}
 			mt := effects.Target{Type: effects.TargetPath, Path: member, Link: e.Target.Link, Flavor: e.Target.Flavor}
@@ -176,7 +193,7 @@ func settleDestFile(e *effects.Effect, flavor effects.Flavor, rsv resolver, stat
 		return
 	}
 	if stat == nil {
-		stat = hookpaths.Lstat
+		stat = fsres.Lstat
 	}
 	info, err := stat(resolved)
 	if err != nil || !info.Mode().IsRegular() {
@@ -211,7 +228,7 @@ func settleDestFolderLanding(e effects.Effect, flavor effects.Flavor, rsv resolv
 		return "", false
 	}
 	if stat == nil {
-		stat = hookpaths.Lstat
+		stat = fsres.Lstat
 	}
 	dir, ok := rsv(e.Target.Path)
 	if !ok || dir == "" {
@@ -269,7 +286,7 @@ func findDeletedMembers(e effects.Effect, hook protectedSet, flavor effects.Flav
 		return nil
 	}
 	if lstat == nil {
-		lstat = hookpaths.Lstat
+		lstat = fsres.Lstat
 	}
 	if t.Physical != "" {
 		if !strings.HasSuffix(t.Spelling, "/") && !strings.HasSuffix(t.Spelling, `\`) {
@@ -320,7 +337,7 @@ func settleWindowsShortName(e *effects.Effect, flavor effects.Flavor, expand fun
 		if hostGOOS != "windows" {
 			return
 		}
-		expand = hookpaths.ExpandWindowsShortPath
+		expand = fsres.NewOS("").ExpandShortPath
 	}
 	long, ok := expand(e.Target.Lexical)
 	if !ok || strings.Contains(long, "~") || !CanonicalAbsolute(long, flavor) {

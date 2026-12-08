@@ -4,25 +4,28 @@
 
 // Package effectrules projects the pure effect model (internal/effects) onto
 // the CEL activation the guardrail rules read (semanticpb.Facts.effects) and
-// grades each path target against the protected sets. It is the one seam that
-// may import both internal/effects (pure) and internal/hookpaths (the
-// authoritative protected-set readers); the effect extractor itself stays
-// free of hookpaths and the file system.
+// grades each path target against the protected sets. Link resolution flows
+// through internal/effects/fsres and shared protected lists live in
+// internal/protectedsets, keeping this package free of internal/hookpaths and
+// internal/actionfacts.
 //
-// The protected sets wrap the hookpaths sets: SSH authorized-keys and control
-// files, shell startup files, credentials, DefenseClaw and agent hook config,
-// and DefenseClaw self-protection state. Grading is read-only. A target whose
+// The protected sets cover SSH authorized-keys and control files, shell
+// startup files, credentials, DefenseClaw and agent hook config, and
+// DefenseClaw self-protection state. Grading is read-only. A target whose
 // links were never checked (the link resolver could not follow it) never comes
 // back "no" for a set it could reach: it is graded unknown.
 package effectrules
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 	"github.com/defenseclaw/defenseclaw/internal/hermespath"
-	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/protectedsets"
 )
 
 // Protected set keys. These are the stable strings protected(target, set)
@@ -116,16 +119,39 @@ var defenseclawStateTrees = []string{"hooks", "policies", "installer", "registri
 // buildSets computes the lexical member shape of every protected set for home.
 // flavor decides the path separator and case folding.
 func buildSets(home string, flavor effects.Flavor) map[string]protectedSet {
+	return buildSetsWithResolver(home, flavor, nil)
+}
+
+func buildSetsWithResolver(home string, flavor effects.Flavor, rsv resolver) map[string]protectedSet {
 	j := func(parts ...string) string { return joinFlavor(flavor, parts...) }
 	ssh := j(home, ".ssh")
 	sets := map[string]protectedSet{}
 
-	// SSH authorized-keys and control files. ProtectedAuthorizedKeysPaths
-	// already carries the authorized_keys family plus the Windows
-	// administrators key; add the control files explicitly.
-	akFiles := append([]string(nil), hookpaths.ProtectedAuthorizedKeysPaths(home)...)
-	for _, name := range hookpaths.SSHControlFiles {
+	// SSH authorized-keys and control files, plus their physical resolved forms
+	// when home (or ~/.ssh) sits below a symlink (GAP-1725) and the Windows
+	// administrators_authorized_keys file on Windows hosts.
+	akFiles := make([]string, 0, len(protectedsets.AuthorizedKeysFiles)+len(protectedsets.SSHControlFiles)+2)
+	for _, name := range protectedsets.AuthorizedKeysFiles {
 		akFiles = append(akFiles, j(ssh, name))
+	}
+	for _, name := range protectedsets.SSHControlFiles {
+		akFiles = append(akFiles, j(ssh, name))
+	}
+	if (flavor == effects.FlavorWindows) == (hostGOOS == "windows") {
+		keyRes := rsv
+		if keyRes == nil {
+			keyRes = resolverFromFSRes(fsres.NewMemo(fsres.NewOS("")), flavor)
+		}
+		for _, kp := range slices.Clone(akFiles) {
+			if resolved, ok := keyRes(kp); ok && resolved != "" && resolved != kp && !slices.Contains(akFiles, resolved) {
+				akFiles = append(akFiles, resolved)
+			}
+		}
+	}
+	if flavor == effects.FlavorWindows && hostGOOS == "windows" {
+		if programData := os.Getenv("ProgramData"); filepath.IsAbs(programData) {
+			akFiles = append(akFiles, j(programData, "ssh", "administrators_authorized_keys"))
+		}
 	}
 	sets[SetSSHAuthorizedKeys] = protectedSet{files: akFiles, dirs: []string{ssh}}
 
@@ -170,7 +196,7 @@ func buildSets(home string, flavor effects.Flavor) map[string]protectedSet {
 	if flavor == effects.FlavorWindows {
 		goos = "windows"
 	}
-	for _, file := range hookpaths.AgentHookConfigHomeFiles {
+	for _, file := range protectedsets.AgentHookConfigHomeFiles {
 		if !file.ForOS(goos) {
 			continue
 		}

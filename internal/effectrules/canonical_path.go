@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
-	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
+	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
 )
 
 // The canonical path steps of the one resolver (DET111 D3) that need the
@@ -81,7 +81,7 @@ func settleFolderLink(e *effects.Effect, sets map[string]protectedSet, flavor ef
 		return
 	}
 	if lstat == nil {
-		lstat = hookpaths.Lstat
+		lstat = fsres.Lstat
 	}
 	info, err := lstat(t.Path)
 	switch {
