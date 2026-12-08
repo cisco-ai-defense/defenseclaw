@@ -89,11 +89,14 @@ PATH="$DEFENSECLAW_BAKED_HOOK_PATH"
 export PATH
 
 # The python3 tiers of defenseclaw_read_stdin_capped and _dc_jq exist for
-# hosts without a byte-exact head(1) or without jq. The overlay image ships
-# both, so sandbox hooks never start an interpreter whose startup reads
-# workload-controlled files (site-packages .pth files, sitecustomize).
+# hosts without a byte-exact head(1) or without jq. When jq is present in
+# the overlay image, keep python3 disabled so sandbox hooks never start an
+# interpreter. On offline base images without jq, allow root-owned python3
+# on DEFENSECLAW_BAKED_HOOK_PATH; _hardening.sh runs python3 with -I -S so
+# startup never reads workload-controlled files (PYTHONPATH, .pth, sitecustomize).
 _dc_python3_usable() {
-  return 1
+  command -v jq >/dev/null 2>&1 && return 1
+  command -v python3 >/dev/null 2>&1
 }
 
 readonly DC_SANDBOX_INGRESS="{{.APIAddr}}"

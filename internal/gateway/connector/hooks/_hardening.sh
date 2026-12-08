@@ -1290,7 +1290,7 @@ _dc_jq() {
   if _dc_python3_usable; then
     DCJQ_FILTER="$_dcjq_filter" DCJQ_RAW="$_dcjq_raw" DCJQ_COMPACT="$_dcjq_compact" \
     DCJQ_EXIT="$_dcjq_exit" \
-      python3 -c \
+      python3 -I -S -c \
 'import json,sys,os,re
 f=os.environ.get("DCJQ_FILTER","")
 raw=os.environ.get("DCJQ_RAW","0")=="1"
@@ -1308,6 +1308,39 @@ if fs in (".",""):
   sep=(",",":") if compact else (", ",": ")
   sys.stdout.write((data if (raw and isinstance(data,str)) else json.dumps(data,separators=sep))+"\n")
   sys.exit(0)
+mo=re.match(r"^if\s+type\s*==\s*\"object\"\s+then\s+\((.+)\)\s+else\s+(empty|\"\"|null)\s+end$",fs)
+if mo:
+  if not isinstance(data,dict):
+    if mo.group(2)=="\"\"":
+      sys.stdout.write("\n")
+    sys.exit(0)
+  parts=[p.strip() for p in mo.group(1).split("//")]
+  val=None
+  dflt=""
+  for part in parts:
+    mf=re.match(r"^\.(\w+)$",part)
+    if mf:
+      cand=data.get(mf.group(1))
+      if cand is not None and cand is not False:
+        val=cand
+        break
+    else:
+      dflt=part
+      break
+  if val is None:
+    if dflt in ("empty","null",""):
+      sys.exit(0)
+    dm=re.match(r"^\"(.*)\"$",dflt)
+    sys.stdout.write((dm.group(1) if dm else dflt)+"\n")
+    sys.exit(0)
+  if isinstance(val,str):
+    sys.stdout.write(val+"\n")
+  else:
+    sep=(",",":") if compact else (", ",": ")
+    sys.stdout.write(json.dumps(val,separators=sep)+"\n")
+  sys.exit(0)
+if not isinstance(data,dict):
+  sys.exit(1)
 m=re.match(r"^\.(\w+)\s*(?://\s*(.+))?$",fs)
 if not m:
   sys.exit(1)

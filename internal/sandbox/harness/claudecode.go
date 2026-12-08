@@ -280,7 +280,7 @@ if [ -n "$key" ] && [ -f "$cfg" ] && [ ! -L "$cfg" ] && [ -w "$cfg" ]; then
   elif [ -x /usr/bin/python3 ]; then
     tmp="$(/usr/bin/mktemp "$cfg.XXXXXX" 2>/dev/null)" || tmp=""
     if [ -n "$tmp" ]; then
-      if /usr/bin/python3 -c 'import json,sys
+      if /usr/bin/python3 -I -S -c 'import json,sys
 with open(sys.argv[1]) as f: d=json.load(f)
 if not isinstance(d, dict): sys.exit(1)
 r=d.get("customApiKeyResponses")
@@ -321,7 +321,7 @@ if [ -f "$servers" ] && [ -f "$cfg" ] && [ ! -L "$cfg" ] && [ -w "$cfg" ]; then
   elif [ -x /usr/bin/python3 ]; then
     tmp="$(/usr/bin/mktemp "$cfg.XXXXXX" 2>/dev/null)" || tmp=""
     if [ -n "$tmp" ]; then
-      if /usr/bin/python3 -c 'import json,sys
+      if /usr/bin/python3 -I -S -c 'import json,sys
 with open(sys.argv[1]) as f: d=json.load(f)
 with open(sys.argv[2]) as f: r=json.load(f)
 if not isinstance(d, dict) or not isinstance(r, dict): sys.exit(1)
