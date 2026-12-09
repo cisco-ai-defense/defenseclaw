@@ -48934,6 +48934,15 @@ function Invoke-DefenseClawCommittedInstallRootRetirement {
         }
         $holders = @(Get-DefenseClawInstallRootHolders -InstallRoot $Source -SelfUninstallCallerPID $SelfUninstallCallerPID)
         if ($holders.Count -eq 0) {
+            try {
+                [IO.Directory]::Move($Source, $Destination)
+                if (-not [IO.Directory]::Exists($Source) -and [IO.Directory]::Exists($Destination)) {
+                    return ''
+                }
+            }
+            catch {
+                $failure = $_
+            }
             throw (
                 "Windows refused to rename $Source aside ($($failure.Exception.Message)) and no program holds a file in it, " +
                 'so the refusal does not end when a program exits. Check that administrators can rename that folder and ' +

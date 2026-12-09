@@ -50,13 +50,14 @@ try {
         $savedRetry = $script:InstallRootRetirementRetryMilliseconds
         $savedSelectorTimeout = $script:RuntimeSelectorLockTimeoutSeconds
         $engine = [IO.Path]::Combine($PSHOME, $(if ($PSVersionTable.PSVersion.Major -ge 6) { 'pwsh.exe' } else { 'powershell.exe' }))
-        function Start-TestHolder([string]$Path, [string]$Mode, [int]$HoldMilliseconds) {
+        function Start-TestHolder([string]$Path, [string]$Mode, [int]$HoldMilliseconds, [string]$ReleaseFile = '') {
             # A child process that opens Path (Read: shared read; DeleteOnClose:
-            # exclusive with delete-on-close, as a purge does) and holds it.
+            # exclusive with delete-on-close, as a purge does) and holds it
+            # until HoldMilliseconds elapses or ReleaseFile appears.
             $ready = [IO.Path]::Combine($Root, 'ready-' + [Guid]::NewGuid().ToString('N'))
             $script = [IO.Path]::Combine($Root, 'holder-' + [Guid]::NewGuid().ToString('N') + '.ps1')
             [IO.File]::WriteAllText($script, @'
-param([string]$Path, [string]$Mode, [string]$Ready, [int]$HoldMilliseconds)
+param([string]$Path, [string]$Mode, [string]$Ready, [int]$HoldMilliseconds, [string]$ReleaseFile = '')
 if ($Mode -eq 'DeleteOnClose') {
     $stream = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
 }
@@ -64,10 +65,19 @@ else {
     $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
 }
 [IO.File]::WriteAllText($Ready, 'ready')
-Start-Sleep -Milliseconds $HoldMilliseconds
+$wait = [Diagnostics.Stopwatch]::StartNew()
+while ($wait.ElapsedMilliseconds -lt $HoldMilliseconds) {
+    if (-not [string]::IsNullOrEmpty($ReleaseFile) -and [IO.File]::Exists($ReleaseFile)) {
+        break
+    }
+    Start-Sleep -Milliseconds 50
+}
 $stream.Dispose()
 '@)
             $arguments = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Path "{1}" -Mode {2} -Ready "{3}" -HoldMilliseconds {4}' -f $script, $Path, $Mode, $ready, $HoldMilliseconds
+            if (-not [string]::IsNullOrEmpty($ReleaseFile)) {
+                $arguments += ' -ReleaseFile "{0}"' -f $ReleaseFile
+            }
             $process = Microsoft.PowerShell.Management\Start-Process -FilePath $engine -ArgumentList $arguments -WindowStyle Hidden -PassThru
             $clock = [Diagnostics.Stopwatch]::StartNew()
             while (-not [IO.File]::Exists($ready)) {
@@ -335,7 +345,8 @@ $stream.Dispose()
             [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($lateBinary))
             [IO.File]::WriteAllText($lateBinary, 'stand-in')
             $script:InstallRootRetirementRetryMilliseconds = 1000
-            $holder = Start-TestHolder -Path $lateBinary -Mode Read -HoldMilliseconds 8000
+            $lateRelease = [IO.Path]::Combine($Root, 'release-late-' + [Guid]::NewGuid().ToString('N'))
+            $holder = Start-TestHolder -Path $lateBinary -Mode Read -HoldMilliseconds 45000 -ReleaseFile $lateRelease
             try {
                 $deferred = Invoke-DefenseClawCommittedInstallRootRetirement -Source $late -Destination $lateRetired
                 if ([string]::IsNullOrEmpty($deferred) -or -not [IO.File]::Exists($lateBinary) -or [IO.Directory]::Exists($lateRetired)) {
@@ -346,6 +357,7 @@ $stream.Dispose()
                 $failures.Add("a holder of a file in InstallRoot failed the committed retirement: $($_.Exception.Message)")
             }
             finally {
+                [IO.File]::WriteAllText($lateRelease, 'release')
                 [void]$holder.WaitForExit(30000)
             }
             try {
@@ -410,8 +422,9 @@ public static bool Set(string name, bool enable) {
             try {
                 foreach ($withHolder in @($false, $true)) {
                     $holder = $null
+                    $deniedRelease = [IO.Path]::Combine($Root, 'release-denied-' + [Guid]::NewGuid().ToString('N'))
                     if ($withHolder) {
-                        $holder = Start-TestHolder -Path ([IO.Path]::Combine($denied, 'bin', 'defenseclaw-hook.exe')) -Mode Read -HoldMilliseconds 8000
+                        $holder = Start-TestHolder -Path ([IO.Path]::Combine($denied, 'bin', 'defenseclaw-hook.exe')) -Mode Read -HoldMilliseconds 45000 -ReleaseFile $deniedRelease
                     }
                     try {
                         $deferred = Invoke-DefenseClawCommittedInstallRootRetirement -Source $denied -Destination $deniedRetired
@@ -424,7 +437,10 @@ public static bool Set(string name, bool enable) {
                         }
                     }
                     finally {
-                        if ($null -ne $holder) { [void]$holder.WaitForExit(30000) }
+                        if ($null -ne $holder) {
+                            [IO.File]::WriteAllText($deniedRelease, 'release')
+                            [void]$holder.WaitForExit(30000)
+                        }
                     }
                 }
             }
@@ -569,7 +585,8 @@ public static bool Set(string name, bool enable) {
                     [void]$holder.WaitForExit(30000)
                 }
                 New-TestDeferredRoot
-                $holder = Start-TestHolder -Path $deferBinary -Mode Read -HoldMilliseconds 8000
+                $deferRelease = [IO.Path]::Combine($Root, 'release-defer-' + [Guid]::NewGuid().ToString('N'))
+                $holder = Start-TestHolder -Path $deferBinary -Mode Read -HoldMilliseconds 45000 -ReleaseFile $deferRelease
                 try {
                     [void](Complete-DefenseClawDeferredSelfUninstallRetirement -Layout $deferLayout -Receipt $script:TestDeferredReceipt -Deadline ([DateTime]::UtcNow.AddSeconds(1)) -RetryIntervalMilliseconds 200)
                     $failures.Add('the deferred retirement passed while a holder outlasted its deadline')
@@ -582,6 +599,7 @@ public static bool Set(string name, bool enable) {
                     }
                 }
                 finally {
+                    [IO.File]::WriteAllText($deferRelease, 'release')
                     [void]$holder.WaitForExit(30000)
                 }
                 # Loop round 2: the finalizer does not rename InstallRoot in a
@@ -1142,7 +1160,8 @@ public static bool Set(string name, bool enable) {
             }
             New-TestSelector $cursorDir @($ownHook)
             $script:RuntimeSelectorLockTimeoutSeconds = 1
-            $hook = Start-TestHolder -Path $cursorLock -Mode Read -HoldMilliseconds 8000
+            $cursorRelease = [IO.Path]::Combine($Root, 'release-cursor-' + [Guid]::NewGuid().ToString('N'))
+            $hook = Start-TestHolder -Path $cursorLock -Mode Read -HoldMilliseconds 45000 -ReleaseFile $cursorRelease
             try {
                 $left = @(Invoke-TestSelectorPurge)
                 if (-not [IO.File]::Exists($cursorState) -or
@@ -1151,6 +1170,7 @@ public static bool Set(string name, bool enable) {
                 }
             }
             finally {
+                [IO.File]::WriteAllText($cursorRelease, 'release')
                 [void]$hook.WaitForExit(30000)
                 $script:RuntimeSelectorLockTimeoutSeconds = $savedSelectorTimeout
             }
