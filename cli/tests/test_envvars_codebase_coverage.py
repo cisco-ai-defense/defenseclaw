@@ -130,7 +130,6 @@ _ALLOWLIST_PATHS: tuple[str, ...] = (
     # End-to-end harness scripts (developer-run, not shipped). They define
     # DEFENSECLAW_E2E_* knobs to drive throwaway stacks against real
     # providers; none are consumed by the gateway or CLI at runtime.
-    "scripts/test-e2e-bedrock-region.sh",
     "scripts/test-e2e-custom-provider.sh",
     "scripts/test-e2e-full-stack.sh",
     # Release, race, compiler, and live-observability test fixtures use

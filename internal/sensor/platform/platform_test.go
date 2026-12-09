@@ -92,7 +92,7 @@ func TestCapabilityRejectsUninformativeDeclarations(t *testing.T) {
 		},
 		{
 			name:  "unknown plane",
-			input: Capability{Plane: "d", Available: true, Mechanism: "invented"},
+			input: Capability{Plane: "e", Available: true, Mechanism: "invented"},
 			want:  "unknown plane",
 		},
 	} {

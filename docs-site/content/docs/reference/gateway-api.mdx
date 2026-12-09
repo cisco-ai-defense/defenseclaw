@@ -523,7 +523,7 @@ The continuous AI Discovery surface ([AI Discovery](/docs/ai-discovery)).
 | `GET` | `/api/v1/ai-usage/components/{ecosystem}/{name}/history` | Detection history for one component. |
 | `GET` | `/api/v1/ai-usage/confidence/policy` | Show the active confidence-scoring policy. |
 | `POST` | `/api/v1/ai-usage/confidence/policy/validate` | Dry-run validation of a candidate policy file. |
-| `GET` | `/api/v1/ai-usage/runtime` | Latest runtime-discovery snapshot: each runtime plane (what it can see and why) and scored findings. Returns `enabled: false` with empty lists when `ai_discovery.runtime` is off. Backs `defenseclaw agent discovery runtime status` and `findings`. |
+| `GET` | `/api/v1/ai-usage/runtime` | Latest runtime-discovery snapshot with plane coverage and scored findings. With Plane D selected, it includes [`runtime_visibility`](/docs/ai-discovery/runtime#plane-d-agent-runtime-visibility-preview). Backs `defenseclaw agent discovery runtime status` and `findings`. |
 | `POST` | `/api/v1/ai-usage/runtime/scan` | Poll the runtime planes now and return the new snapshot. Answers `503` when `ai_discovery.runtime` is off. Backs `defenseclaw agent discovery runtime scan`. |
 
 #### Plane C backend on managed Linux

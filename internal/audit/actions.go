@@ -90,6 +90,16 @@ const (
 	ActionAckAlerts                 Action = "acknowledge-alerts"
 	ActionDismissAlerts             Action = "dismiss-alerts"
 
+	// ActionConfigMachineOwnerChanged, ActionConfigMachineOwnerProvisional
+	// and ActionConfigMachineOwnerChangeFailed are a machine owner decision
+	// a standalone managed device applied, applied provisionally, or could
+	// not apply (log.config.machine_owner.*). The lifecycle
+	// records them in the change spool and the gateway reports them; they
+	// name profile and overlay keys, never an account.
+	ActionConfigMachineOwnerChanged      Action = "config.machine_owner.changed"
+	ActionConfigMachineOwnerProvisional  Action = "config.machine_owner.provisional"
+	ActionConfigMachineOwnerChangeFailed Action = "config.machine_owner.change_failed"
+
 	// Webhook / notifier
 	ActionWebhookDelivered Action = "webhook-delivered"
 	ActionWebhookFailed    Action = "webhook-failed"
@@ -461,6 +471,9 @@ func AllActions() []Action {
 		ActionConfigTrustAnchorsChanged,
 		ActionConfigSecretChanged,
 		ActionConfigSecretChangeFailed,
+		ActionConfigMachineOwnerChanged,
+		ActionConfigMachineOwnerProvisional,
+		ActionConfigMachineOwnerChangeFailed,
 		ActionPolicyUpdate,
 		ActionPolicyReload,
 		ActionAction,

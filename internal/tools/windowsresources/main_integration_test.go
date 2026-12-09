@@ -50,13 +50,16 @@ func TestResourceToolCrossArchitectureContract(t *testing.T) {
 
 	for index := range cases {
 		current := &cases[index]
-		current.path = filepath.Join(temporaryRoot, "defenseclaw-"+current.goarch+".exe")
+		// Use the stdlib-only startup binary (matching resources_windows_test.go)
+		// as the PE fixture so cross-architecture resource checks do not spend
+		// minutes compiling the full gateway binary twice per test run.
+		current.path = filepath.Join(temporaryRoot, "defenseclaw-startup-"+current.goarch+".exe")
 		buildGoCommand(
 			t,
 			repositoryRoot,
 			[]string{"GOOS=windows", "GOARCH=" + current.goarch, "CGO_ENABLED=0"},
 			current.path,
-			"./cmd/defenseclaw",
+			"./cmd/defenseclaw-startup",
 		)
 		assertPEMachine(t, current.path, current.machine)
 	}

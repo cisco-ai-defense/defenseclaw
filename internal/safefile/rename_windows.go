@@ -287,6 +287,18 @@ func ReplaceFileAtomically(source, destination string) error {
 	return err
 }
 
+// ReplaceFileAtomicallyClassic uses FileRenameInfo without POSIX semantics.
+// Some Windows filter stacks accept a POSIX rename but briefly expose no
+// destination name to concurrent readers. Managed policy files must keep the
+// old name visible until the new one is published, so their writer uses this
+// form. If a reader holds the destination, retry until it can be replaced or
+// leave the old file intact.
+func ReplaceFileAtomicallyClassic(source, destination string) error {
+	return retryBusyRename(source, destination, func(source, destination string) error {
+		return renameReplace(source, destination, windows.FileRenameInfo, fileRenameReplaceIfExists)
+	}, time.Sleep, atomicReplaceMaxAttempts, atomicReplaceRetryDelay)
+}
+
 func posixRenameUnsupported(err error) bool {
 	return errors.Is(err, windows.ERROR_INVALID_PARAMETER) ||
 		errors.Is(err, windows.ERROR_NOT_SUPPORTED)

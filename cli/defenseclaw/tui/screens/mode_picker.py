@@ -265,13 +265,6 @@ def choice_for_wire(wire: str) -> ModeChoice:
     raise ValueError(f"unknown connector: {wire!r}")
 
 
-def choice_for_hotkey(hotkey: str) -> ModeChoice | None:
-    for choice in MODE_PICKER_CHOICES:
-        if choice.hotkey == hotkey:
-            return choice
-    return None
-
-
 def preview_for_switch(current_wire: str, dest_wire: str) -> str:
     current = normalize_connector(current_wire)
     dest = normalize_connector(dest_wire)

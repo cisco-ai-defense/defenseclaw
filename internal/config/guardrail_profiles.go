@@ -24,9 +24,15 @@ import (
 //	guardrail:
 //	  profiles:
 //	    contractors: {mode: action, block_at: medium, connectors: {codex: {mode: observe}}}
-//	  profile_assignments:          # the strictest match wins; keys AND, values OR
+//	  profile_assignments:          # keys AND, values OR
 //	    - {profile: contractors, match: {groups: ["CORP\\Contractors"]}}
 //	  default_profile: ""           # "" keeps today's guardrail.* behaviour
+//	  profile_selection: strictest  # or priority: the lowest profiles.<p>.priority wins
+//
+// When several assignments match, strictest (the default) applies the
+// profile that enforces at least what each of the others does, else their
+// strictest combination; priority applies the matching profile with the
+// lowest priority number (guardrail_profile_priority.go).
 //
 // Precedence for a decision governed by a profile:
 // profile.connectors[c] > profile field > guardrail.connectors[c] >
@@ -73,6 +79,14 @@ type GuardrailProfile struct {
 	// Routing tightens routing.admin (and routing.*) for subjects of this
 	// profile; nil adds nothing. See TightenRoutingPolicy.
 	Routing *RoutingPolicyConfig `mapstructure:"routing" yaml:"routing,omitempty"`
+	// Priority ranks the profile under guardrail.profile_selection: priority
+	// (1 is the highest; 0 is unset). MachineOverlay names the
+	// enterprise.owner_selection.overlays entry that applies when the profile
+	// owns the machine. Neither changes what the profile enforces, so the
+	// profile digest does not cover them; the effective policy digest covers
+	// the whole config.yaml (guardrail_profile_priority.go).
+	Priority       int    `mapstructure:"priority"        yaml:"priority,omitempty"`
+	MachineOverlay string `mapstructure:"machine_overlay" yaml:"machine_overlay,omitempty"`
 
 	// Enabled and HookFailMode are NOT allowed in a profile: both are baked
 	// into the hooks installed on the machine, so they cannot vary by
@@ -82,8 +96,9 @@ type GuardrailProfile struct {
 	HookFailMode string `mapstructure:"hook_fail_mode" yaml:"hook_fail_mode,omitempty"`
 }
 
-// ProfileAssignment is one entry of guardrail.profile_assignments. The list
-// is ordered and the first assignment whose Match selects the subject wins.
+// ProfileAssignment is one entry of guardrail.profile_assignments. Every
+// assignment whose Match selects the subject is a candidate; the selection
+// rule (guardrail.profile_selection) picks among them. Order does not decide.
 type ProfileAssignment struct {
 	// Profile names an entry of guardrail.profiles.
 	Profile string `mapstructure:"profile" yaml:"profile"`
@@ -155,6 +170,9 @@ func (c *Config) ValidateGuardrailProfiles() error {
 		return nil
 	}
 	if err := c.Guardrail.validateProfiles(c.SecureClientIntegration()); err != nil {
+		return err
+	}
+	if err := c.validateProfileSelection(); err != nil {
 		return err
 	}
 	if err := c.validateSandboxProfiles(); err != nil {
@@ -791,12 +809,10 @@ func copyConfigSharingProfiles(c *Config) (*Config, error) {
 
 // DeepCopy copies c through JSON, which keeps nil and empty maps and slices
 // apart; the cloneConfig of the gateway and every derived profile use it.
-// JSON drops RuntimeV8RulePackRebase (json:"-"), so it is copied explicitly:
-// a derived profile without it scanned with the 0.8.x pack unrebased while
-// every other user got the rebased one (GAP-1359). It also drops the
-// standalone AI Defense credential binding Load records, which is copied
-// too: without it a copy took the AI Defense key from api_key_env in the
-// service environment instead of the protected credential (GAP-1483).
+// JSON drops the standalone AI Defense credential binding Load records, so
+// it is copied explicitly: without it a copy took the AI Defense key from
+// api_key_env in the service environment instead of the protected credential
+// (GAP-1483).
 func (c *Config) DeepCopy() (*Config, error) {
 	data, err := json.Marshal(c)
 	if err != nil {
@@ -806,7 +822,6 @@ func (c *Config) DeepCopy() (*Config, error) {
 	if err := json.Unmarshal(data, &out); err != nil {
 		return nil, fmt.Errorf("copy configuration: %w", err)
 	}
-	out.RuntimeV8RulePackRebase = c.RuntimeV8RulePackRebase
 	out.legacyOpenShellPackDir = c.legacyOpenShellPackDir
 	out.offlineInspection = c.offlineInspection
 	out.openClawNotInstalled = c.openClawNotInstalled

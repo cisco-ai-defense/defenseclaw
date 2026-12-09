@@ -112,30 +112,9 @@ type MigrateV9Input struct {
 	// a custom rule_pack_dir pass it; without it such a directory is a
 	// migration error.
 	RulePackDigest func(dir string) (string, error)
-	// RebaseRulePack plans the 1.0 copy of a 0.8.x custom rule-pack directory
-	// whose rules block a tool call with a pattern alone, which 1.0 does only
-	// with an expression (guardrail.PlanRulePackRebase); a nil plan needs
-	// none. Without it such a pack is pinned as it is (GAP-0360, GAP-1225).
-	RebaseRulePack func(dir string) (*RulePackRebasePlan, error)
 	// ack completes a pending record without its audit.db cleanup
 	// (AcknowledgeMigrationV9).
 	ack bool
-}
-
-// RulePackRebasePlan is guardrail.RulePackRebase, which this package can not
-// import: the rebased pack's files and FilesDigest (no Files: the pack is
-// pinned as it is), and what changed.
-type RulePackRebasePlan struct {
-	Files                                                   map[string][]byte
-	Digest                                                  string
-	Updated                                                 int
-	Carried, Expressed, AlertOnly, Disabled, Merged, Linked []string
-	// Tagged names the rules without tags the 1.0 copy gave the tag
-	// custom (GAP-0268).
-	Tagged []string
-	// Renamed says which built-in rules the operator gave a pattern of their
-	// own now have an ID of theirs ("CMD-RM-RF -> CUSTOM-CMD-RM-RF").
-	Renamed []string
 }
 
 // MigrateV9Result is the outcome of one migration.
@@ -418,39 +397,9 @@ func MigrateV9(ctx context.Context, in MigrateV9Input) (*MigrateV9Result, error)
 }
 
 // validateAssets runs the asset check of a config write (ValidateCandidateAssets)
-// on the migrated document, before a preview or a commit. A rebased pack is
-// written only at commit, so the check reads it from a temporary copy of its
-// files, which the custom_packs entry of the candidate points at; its pinned
-// digest is checked against that copy. Skipping the whole check for a rebased
-// pack let an unrelated reference the gateway refuses into config_version 9
-// (GAP-1482).
+// on the migrated document, before a preview or a commit.
 func (m *v9Migrator) validateAssets(configPath string, migrated []byte) error {
-	if len(m.rebasedPacks) == 0 || candidateAssetCheck == nil {
-		return ValidateCandidateAssets(configPath, migrated)
-	}
-	candidate, err := LoadRuntimeV8InspectionCandidateFromBytes(configPath, migrated)
-	if err != nil {
-		return err
-	}
-	staging, err := os.MkdirTemp("", "defenseclaw-rebased-packs-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(staging)
-	for _, name := range slices.Sorted(maps.Keys(candidate.Guardrail.CustomPacks)) {
-		pack := candidate.Guardrail.CustomPacks[name]
-		files, ok := m.rebasedPacks[filepath.Clean(pack.Path)]
-		if !ok {
-			continue
-		}
-		copied := filepath.Join(staging, name, filepath.Base(pack.Path))
-		if err := writeRebasedRulePack(copied, files); err != nil {
-			return fmt.Errorf("stage the rebased rule pack %s: %w", pack.Path, err)
-		}
-		pack.Path = copied
-		candidate.Guardrail.CustomPacks[name] = pack
-	}
-	return CheckCandidateAssets(candidate)
+	return ValidateCandidateAssets(configPath, migrated)
 }
 
 // finishPending resumes the part after config commit under the config lock:
@@ -957,11 +906,6 @@ type v9Migrator struct {
 	// seedPacks maps a missing rule-pack folder to the shipped pack commit
 	// writes there (planShippedPacks).
 	seedPacks map[string]string
-	// rebasedPacks maps a new rule-pack folder to the files commit writes
-	// there, and rebasedFrom a custom pack folder to its rebased copy.
-	rebasedPacks   map[string]map[string][]byte
-	rebasedFrom    map[string]string
-	rebasedDigests map[string]string
 	// globalPackPosture is the posture the gateway gives the global v8
 	// rule_pack_dir ("" when none was set); the data.json thresholds are
 	// compared with it.
@@ -1240,13 +1184,6 @@ func (m *v9Migrator) commit(ctx context.Context, source, migrated []byte) (writt
 		return written, fmt.Errorf("config: read %s: %w", backup, err)
 	}
 
-	// Before the config that pins them.
-	for _, dir := range slices.Sorted(maps.Keys(m.rebasedPacks)) {
-		if err := writeRebasedRulePack(dir, m.rebasedPacks[dir]); err != nil {
-			return written, fmt.Errorf("config: write the rebased rule pack %s: %w", dir, err)
-		}
-		written = append(written, dir)
-	}
 	// A committed v9 config can reference these packs immediately. Install
 	// every missing shipped pack first, and leave v8 available if any fails.
 	for _, dir := range slices.Sorted(maps.Keys(m.seedPacks)) {
@@ -2853,138 +2790,7 @@ func (m *v9Migrator) migrateRulePacks(root *yaml.Node) error {
 			m.moved("config", scope.name+".rule_pack_dir", scope.name+".rules.protections", protections)
 		}
 	}
-	return m.rebaseEditedPresetPacks(guardrail)
-}
-
-// rebaseEditedPresetPacks moves each scope that selects a default, strict or
-// permissive folder of policy_dir that its operator edited in place onto the
-// 1.0 copy of that folder, as rulePackFor does for a custom pack. The upgrade
-// keeps such a folder as it is, so the 1.0 gateway refused its two rule files
-// of one category (GAP-1479), and only recorded a match of its rules that
-// blocked a tool call with a pattern alone and of its 0.8.x copies of the
-// built-in action rules (GAP-1480, GAP-0360). The global scope selects the
-// default pack when it names none (0.8.x init writes no rule_pack_dir). A
-// folder that some 0.8.x release shipped and nobody edited keeps its preset
-// name: the upgrade replaces it with this release's copy. A managed host's
-// packs belong to its administrator, and a read-only load writes no copy.
-func (m *v9Migrator) rebaseEditedPresetPacks(guardrail *yaml.Node) error {
-	if m.in.RebaseRulePack == nil || m.in.RulePackDigest == nil || m.in.Managed || m.in.InMemory {
-		return nil
-	}
-	rebased := map[string]string{}
-	for _, scope := range v9GuardrailScopes(guardrail) {
-		preset := strings.TrimSpace(yamlScalarValue(v8YAMLMapValue(scope.node, "rule_pack")))
-		if preset == "" && scope.name == "guardrail" {
-			preset = "default"
-		}
-		if !v9BuiltinPacks[preset] {
-			continue
-		}
-		dir := filepath.Join(expandPath(m.policyDir()), "guardrail", preset)
-		name, done := rebased[preset]
-		if !done {
-			var err error
-			if name, err = m.rebaseEditedPresetPack(guardrail, preset, dir); err != nil {
-				return fmt.Errorf("config: %s.rule_pack %s: %w", scope.name, preset, err)
-			}
-			rebased[preset] = name
-		}
-		if name == "" {
-			continue
-		}
-		v9Set(scope.node, v9Scalar(name), "rule_pack")
-		m.moved("config", dir, scope.name+".rule_pack", name)
-		if scope.name == "guardrail" {
-			m.globalPackPosture = v9DirPosture(dir)
-		}
-	}
 	return nil
-}
-
-// rebaseEditedPresetPack pins the 1.0 copy of the preset folder dir when its
-// operator edited it and returns the name of that custom pack; "" leaves the
-// folder selected by its preset name: it is a pack 0.8.x shipped, needs no
-// 1.0 copy, or could not be rebased (RulePackRebaseFailures names it).
-func (m *v9Migrator) rebaseEditedPresetPack(guardrail *yaml.Node, preset, dir string) (string, error) {
-	clean := filepath.Clean(dir)
-	if info, err := os.Lstat(clean); err != nil || !info.IsDir() || v9Stock08Pack(preset, clean) {
-		return "", nil
-	}
-	target, digest, err := m.rebaseRulePack(clean, clean)
-	if err != nil || target == clean {
-		return "", err
-	}
-	name := m.pinCustomPack(guardrail, preset, target, digest)
-	m.note("%s is the %s pack edited in place; the upgrade keeps it as it is for a rollback to 0.8.x, and the config "+
-		"selects its 1.0 copy %s as guardrail.custom_packs.%s instead of the %s preset", clean, preset, target, name, preset)
-	return name, nil
-}
-
-// v9Stock08PackDigests are the digests (profile_digest of
-// cli/defenseclaw/guardrail_profiles.py, whose STOCK_PROFILE_DIGESTS lists
-// them too) of the default, strict and permissive packs that 0.8.0 to 0.8.3
-// and 0.8.4 to 0.8.10 shipped. Keep until the config_version 8 migration is
-// dropped (1.1.0).
-var v9Stock08PackDigests = map[string][]string{
-	"default": {"5b9ca53ad605b53d1d1618b51e52c658140d42190e6f903abaaca604ae145c93",
-		"9dc9a1aa028a8b2232babe38e8519f864a1f6d3a6b3990150c2ec3f907d71b8a"},
-	"strict": {"9a718f87b06f75cfb1f4fa223fc6f3692ced3ecc17c10b5c8b96fff617d5da67",
-		"5b9b0f79c491c27b3feed63b90765091d37345621a95792ebcd34195abb097fd"},
-	"permissive": {"fa8ca0ad415436e8b4f5d6043f36de782cfe27bfbfca83f27d2359b97914f5f7",
-		"29ce292e52f2fac289d6567ec7994b1f17af98e3fd1c4a5e2084f8c8a97b5371"},
-}
-
-// v9Stock08Pack reports whether dir holds exactly the files of the preset
-// pack some 0.8.x release shipped, by the digest the Python upgrade uses to
-// refresh an unedited pack.
-func v9Stock08Pack(preset, dir string) bool {
-	digest, err := v9ProfileDigest(dir)
-	return err == nil && slices.Contains(v9Stock08PackDigests[preset], digest)
-}
-
-// v9ProfileDigest is guardrail_profiles.profile_digest: the sha256 over the
-// relative slash path of each file, a NUL, the hex sha256 of its bytes and a
-// newline, in path order, leaving out dot files and __pycache__. A link or
-// other non-regular file, or more files than a shipped pack has, is not a
-// shipped pack.
-func v9ProfileDigest(dir string) (string, error) {
-	sums := map[string]string{}
-	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || path == dir {
-			return err
-		}
-		if name := entry.Name(); strings.HasPrefix(name, ".") || name == "__pycache__" {
-			if entry.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		if !entry.Type().IsRegular() || len(sums) >= 64 {
-			return errors.New("not a shipped rule pack")
-		}
-		rel, err := filepath.Rel(dir, path)
-		if err != nil {
-			return err
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		sum := sha256.Sum256(data)
-		sums[filepath.ToSlash(rel)] = hex.EncodeToString(sum[:])
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	h := sha256.New()
-	for _, rel := range slices.Sorted(maps.Keys(sums)) {
-		h.Write([]byte(rel + "\x00" + sums[rel] + "\n"))
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // embeddedPackDropped reports whether dropping an empty rule_pack_dir changes
@@ -3067,16 +2873,11 @@ func (m *v9Migrator) rulePackFor(guardrail *yaml.Node, dir string) (string, []st
 	if m.in.RulePackDigest == nil {
 		return "", nil, fmt.Errorf("custom rule pack %s needs a digest; run `defenseclaw-gateway config migrate`", dir)
 	}
-	target, digest, err := m.rebaseRulePack(dir, clean)
+	digest, err := m.in.RulePackDigest(clean)
 	if err != nil {
-		return "", nil, err
+		return "", nil, fmt.Errorf("load custom rule pack %s: %w", dir, err)
 	}
-	if target == clean && digest == "" {
-		if digest, err = m.in.RulePackDigest(clean); err != nil {
-			return "", nil, fmt.Errorf("load custom rule pack %s: %w", dir, err)
-		}
-	}
-	return m.pinCustomPack(guardrail, base, target, digest), nil, nil
+	return m.pinCustomPack(guardrail, base, clean, digest), nil, nil
 }
 
 // shippedPackShadow reports whether clean, a folder named base, is the
@@ -3160,137 +2961,6 @@ func (m *v9Migrator) pinCustomPack(guardrail *yaml.Node, base, target, digest st
 	return name
 }
 
-// rebaseRulePack returns the folder and digest to pin for the custom pack at
-// clean: a 0.8.x copy of the default pack's action rules enforced nothing in
-// 1.0, where such a rule blocks only with an expression, and doctor still
-// said PASS (GAP-0360). Its 1.0 copy goes next to it (commit writes it) and
-// the folder stays for a rollback to 0.8.x. Any other pack is pinned as it is
-// (digest ""). A managed host's packs belong to its administrator.
-func (m *v9Migrator) rebaseRulePack(dir, clean string) (string, string, error) {
-	if target, ok := m.rebasedFrom[clean]; ok {
-		return target, m.rebasedDigests[target], nil
-	}
-	if m.in.RebaseRulePack == nil || m.in.Managed || m.in.InMemory {
-		return clean, "", nil
-	}
-	plan, err := m.in.RebaseRulePack(clean)
-	if err != nil {
-		digest, loadErr := m.in.RulePackDigest(clean)
-		if loadErr != nil {
-			// Nor does it load as it is: the rebase error names what to
-			// change, such as two rule files of one category (GAP-1339).
-			return "", "", fmt.Errorf("custom rule pack %s: %w", dir, err)
-		}
-		failure := fmt.Sprintf("%s could not be rebased on the 1.0 default pack (%v). It is pinned as it is, so its "+
-			"0.8.x copies of built-in rules and its rules without an expression no longer block a tool call, they "+
-			"only record the match: copy policies/guardrail/default to a new folder, add your rules with an "+
-			"expression, then run defenseclaw guardrail use-pack <folder>", dir, err)
-		m.record.RulePackRebaseFailures = append(m.record.RulePackRebaseFailures, failure)
-		m.note("%s", failure)
-		return clean, digest, nil
-	}
-	if plan == nil {
-		return clean, "", nil
-	}
-	if m.rebasedPacks == nil {
-		m.rebasedPacks, m.rebasedFrom, m.rebasedDigests = map[string]map[string][]byte{}, map[string]string{}, map[string]string{}
-	}
-	if plan.Files == nil {
-		// Nothing to rewrite: pinned as it is, once per folder.
-		m.rebasedFrom[clean] = clean
-		m.noteDetectionOnly(dir, plan.AlertOnly)
-		return clean, "", nil
-	}
-	target := clean + "-1.0"
-	for suffix := 2; ; suffix++ {
-		if _, err := os.Lstat(target); errors.Is(err, fs.ErrNotExist) {
-			if _, taken := m.rebasedPacks[target]; !taken {
-				break
-			}
-		}
-		target = fmt.Sprintf("%s-1.0-%d", clean, suffix)
-	}
-	m.rebasedPacks[target], m.rebasedFrom[clean], m.rebasedDigests[target] = plan.Files, target, plan.Digest
-	m.record.RenamedRules = append(m.record.RenamedRules, plan.Renamed...)
-	m.record.ExpressedRules = append(m.record.ExpressedRules, plan.Expressed...)
-	expressed := ""
-	if len(plan.Expressed) > 0 {
-		// GAP-1344, GAP-1478: 0.8.x matched the literal anywhere in the
-		// tool call; the gateway runs the pattern over its text for these.
-		expressed = fmt.Sprintf("these got an expression and, as on 0.8.x, block a tool call whose text holds "+
-			"their literal (as a whole word when the pattern has \\b), file content a tool writes included: %s",
-			strings.Join(plan.Expressed, ", "))
-	}
-	if len(plan.Merged) > 0 {
-		// 1.0 refuses two rule files of one category; 0.8.x enforced only
-		// the last of them (GAP-1339).
-		for _, merged := range plan.Merged {
-			m.record.RuleFileMerges = append(m.record.RuleFileMerges, target+": "+merged)
-		}
-		m.note("%s has rule files that share a category, which 1.0 refuses (0.8.x enforced only the last of them). "+
-			"Its 1.0 copy %s has one file per category and keeps every rule: %s; %s is kept for a rollback to 0.8.x",
-			dir, target, strings.Join(plan.Merged, "; "), dir)
-	}
-	if plan.Updated > 0 {
-		kept := fmt.Sprintf("%d built-in rules are their 1.0 versions", plan.Updated)
-		if len(plan.Disabled) > 0 {
-			kept += fmt.Sprintf(", %s stay off (the copy had removed them)", strings.Join(plan.Disabled, ", "))
-		}
-		if len(plan.Carried) > 0 {
-			kept += fmt.Sprintf("; your own rules were carried over: %s", strings.Join(plan.Carried, ", "))
-		}
-		if len(plan.Renamed) > 0 {
-			// GAP-1314: under the built-in ID the gateway checks a match
-			// against the shipped rule's meaning and drops the operator's.
-			kept += fmt.Sprintf("; built-in rules you gave a pattern of your own are now rules of yours under a "+
-				"new ID, next to the shipped rule (%s): use the new ID in audit searches and suppressions",
-				strings.Join(plan.Renamed, ", "))
-		}
-		if expressed != "" {
-			kept += "; " + expressed
-		}
-		m.note("%s is a 0.8.x copy of the default pack's command, path, agent-file or C2 rules, which have no expression; "+
-			"in 1.0 such a rule blocks only with one, so the pack enforced nothing. It was rebased on the 1.0 default "+
-			"pack in %s, which is pinned instead (%s); %s is kept for a rollback to 0.8.x", dir, target, kept, dir)
-	} else if expressed != "" {
-		// Only the operator's own rules changed (GAP-1225).
-		m.note("%s has rules of yours that blocked a tool call with their pattern alone, which 1.0 does only with an "+
-			"expression. Its 1.0 copy %s is pinned instead (%s); %s is kept for a rollback to 0.8.x",
-			dir, target, expressed, dir)
-	}
-	if len(plan.Linked) > 0 {
-		// 0.8.x read a rule file through a link; 1.0 refuses a link in a
-		// pack (GAP-1346).
-		m.note("%s reads files through links, which 1.0 refuses in a rule pack (%s). Its 1.0 copy %s holds the "+
-			"files they point to and is pinned instead: edit the copy from now on; %s is kept for a rollback to 0.8.x",
-			dir, strings.Join(plan.Linked, ", "), target, dir)
-	}
-	if len(plan.Tagged) > 0 {
-		// 0.8.x took a rule without tags; 1.0 refuses the pack (GAP-0268).
-		tagged := fmt.Sprintf("%s: %d rule(s) had no tags, or blank or repeated ones, which 1.0 refuses; their "+
-			"1.0 copy has distinct tags, custom where they had none: %s",
-			target, len(plan.Tagged), strings.Join(plan.Tagged, ", "))
-		m.record.TaggedRules = append(m.record.TaggedRules, tagged)
-		m.note("%s has rules without tags (or with blank or repeated ones), which 1.0 refuses. Its 1.0 copy %s gives "+
-			"them distinct tags, the tag custom where they had none, and keeps the rest of each rule: %s; %s is kept "+
-			"for a rollback to 0.8.x", dir, target, strings.Join(plan.Tagged, ", "), dir)
-	}
-	m.noteDetectionOnly(target, plan.AlertOnly)
-	return target, plan.Digest, nil
-}
-
-// noteDetectionOnly names the operator's own rules that blocked a tool call
-// on 0.8.x with their pattern and, with no expression, only record it in 1.0
-// (GAP-1225). The upgrade prints DetectionOnlyRules.
-func (m *v9Migrator) noteDetectionOnly(pack string, ids []string) {
-	if len(ids) == 0 {
-		return
-	}
-	m.record.DetectionOnlyRules = append(m.record.DetectionOnlyRules, ids...)
-	m.note("%d custom rule(s) in %s now detection-only for tool calls: %s; add an expression, see policies/rules",
-		len(ids), pack, strings.Join(ids, ", "))
-}
-
 // MigratedRuleLines is one line per rule of the operator's that the rebase
 // of a custom pack changed: the rules that still block a tool call as on
 // 0.8.x with an expression derived from their literal pattern (and under
@@ -3321,33 +2991,6 @@ func MigratedRuleLines(r MigrationRecord) []string {
 			"add an expression to block")
 	}
 	return lines
-}
-
-// writeRebasedRulePack writes a rebased pack to dir, which must not exist:
-// the files go to a sibling folder that is renamed into place.
-func writeRebasedRulePack(dir string, files map[string][]byte) error {
-	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
-		return err
-	}
-	staging, err := os.MkdirTemp(filepath.Dir(dir), filepath.Base(dir)+".rebasing-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(staging)
-	for rel, data := range files {
-		target := filepath.Join(staging, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-			return err
-		}
-		if err := cfgtxn.WriteFileDurable(target, data, 0o600); err != nil {
-			_ = os.RemoveAll(staging)
-			return err
-		}
-	}
-	if err := os.Rename(staging, dir); err != nil {
-		return err
-	}
-	return nil
 }
 
 // v9PackNameASCII folds a folder name to the letters a pack name keeps: an

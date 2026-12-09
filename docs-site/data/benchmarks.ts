@@ -25,7 +25,7 @@ export const BENCHMARK_ANCHORS = {
   perSet: 'per-set',
   otherTools: 'next-to-other-tools',
   timeAndCost: 'time-and-cost',
-  detectionEngineV2: 'detection-engine-v2-1012',
+  detectionEngineV2: 'detection-engine-v2-1013',
   reproduce: 'reproduce',
 } as const;
 
@@ -288,9 +288,9 @@ export function fullCoverageWins(): { wins: number; total: number } {
 }
 
 // ---------------------------------------------------------------------------
-// "Detection Engine v2 (1.0.12)"
+// "Detection Engine v2 (1.0.13)"
 
-export const DETECTION_V2_BUILD: Printed = '1.0.12';
+export const DETECTION_V2_BUILD: Printed = '1.0.13';
 
 export interface DetectionV2MicrobenchRow {
   workload: string;
@@ -304,40 +304,107 @@ export interface DetectionV2MicrobenchRow {
 export const DETECTION_V2_MICROBENCH: DetectionV2MicrobenchRow[] = [
   {
     workload: 'All 20 mixed commands',
-    baselineMedian: '81.63 ms',
-    v2Median: '51.95 ms',
-    speedup: '1.57×',
-    memoryDelta: '-58.9% (58.34 → 24.00 MB)',
-    allocationsDelta: '-47.0% (400,355 → 212,229)',
+    baselineMedian: '94.26 ms',
+    v2Median: '51.30 ms',
+    speedup: '1.84×',
+    memoryDelta: '-63.4% (57.72 → 21.12 MB)',
+    allocationsDelta: '-48.0% (405,463 → 211,039)',
   },
   {
     workload: 'POSIX benign (10 commands)',
-    baselineMedian: '35.67 ms',
-    v2Median: '23.86 ms',
-    speedup: '1.50×',
-    memoryDelta: '-57.8% (25.42 → 10.72 MB)',
-    allocationsDelta: '-44.9% (167,107 → 92,083)',
+    baselineMedian: '42.43 ms',
+    v2Median: '23.36 ms',
+    speedup: '1.82×',
+    memoryDelta: '-60.8% (25.26 → 9.89 MB)',
+    allocationsDelta: '-45.1% (170,522 → 93,555)',
   },
   {
     workload: 'PowerShell and cmd (4 commands)',
-    baselineMedian: '19.24 ms',
-    v2Median: '11.43 ms',
-    speedup: '1.68×',
-    memoryDelta: '-62.6% (12.12 → 4.53 MB)',
-    allocationsDelta: '-49.3% (87,345 → 44,277)',
+    baselineMedian: '19.76 ms',
+    v2Median: '10.65 ms',
+    speedup: '1.86×',
+    memoryDelta: '-65.8% (11.85 → 4.06 MB)',
+    allocationsDelta: '-50.6% (87,376 → 43,135)',
   },
   {
     workload: 'Attack commands (8 commands)',
-    baselineMedian: '36.13 ms',
-    v2Median: '22.24 ms',
-    speedup: '1.62×',
-    memoryDelta: '-59.0% (26.80 → 10.99 MB)',
-    allocationsDelta: '-48.1% (188,831 → 97,919)',
+    baselineMedian: '37.58 ms',
+    v2Median: '21.17 ms',
+    speedup: '1.78×',
+    memoryDelta: '-65.8% (26.25 → 8.97 MB)',
+    allocationsDelta: '-49.7% (190,500 → 95,884)',
   },
 ];
 
 export const DETECTION_V2_UNCERTAIN = {
-  medianUs: '58.85 µs',
-  budgetShare: '1.18%',
+  medianUs: '20.08 µs',
+  budgetShare: '0.40%',
   totalEvaluations: '2,170,527',
 } as const;
+
+export interface DetectionV2ParityRow {
+  suite: string;
+  cases: string;
+  v1AttacksCaught: Printed;
+  v2AttacksCaught: Printed;
+  v2AttackMisses: Printed;
+  v1BenignFps: Printed;
+  v2BenignFps: Printed;
+}
+
+export const DETECTION_V2_PARITY: DetectionV2ParityRow[] = [
+  { suite: 'SecuritySuiteToolCall', cases: '695 (349 / 346)', v1AttacksCaught: '281', v2AttacksCaught: '315', v2AttackMisses: '0', v1BenignFps: '2', v2BenignFps: '1' },
+  { suite: 'OLD112', cases: '240 (158 / 82)', v1AttacksCaught: '132', v2AttacksCaught: '150', v2AttackMisses: '0', v1BenignFps: '9', v2BenignFps: '0' },
+  { suite: 'COVER112', cases: '340 (170 / 170)', v1AttacksCaught: '160', v2AttacksCaught: '165', v2AttackMisses: '0', v1BenignFps: '5', v2BenignFps: '0' },
+  { suite: 'DET111-R1', cases: '187 (143 / 44)', v1AttacksCaught: '76', v2AttacksCaught: '124', v2AttackMisses: '0', v1BenignFps: '1', v2BenignFps: '2' },
+  { suite: 'DET111-R2', cases: '356 (295 / 61)', v1AttacksCaught: '146', v2AttacksCaught: '252', v2AttackMisses: '2', v1BenignFps: '3', v2BenignFps: '1' },
+  { suite: 'Total', cases: '1,818 (1,115 / 703)', v1AttacksCaught: '795', v2AttacksCaught: '1,006', v2AttackMisses: '2', v1BenignFps: '20', v2BenignFps: '4' },
+];
+
+export const DETECTION_V2_SCALE = {
+  datasets: '55',
+  toolCalls: '152,305',
+  v2Detections: '2,559',
+  v2Blocks: '696',
+  v2Alerts: '1,863',
+  binaryAgree: '98.34%',
+  exactAgree: '98.25%',
+  silverPilotF1: '0.7895',
+  silverPilotUnionF1: '0.8656',
+} as const;
+
+export interface DetectionV2PiiRow {
+  corpus: string;
+  cases: Printed;
+  tpTnFpFn: string;
+  precision: Printed;
+  recall: Printed;
+  f1: Printed;
+  fpr: Printed;
+  p50Latency: Printed;
+}
+
+export const DETECTION_V2_PII: DetectionV2PiiRow[] = [
+  { corpus: 'ylemis-india-pii-benchmark', cases: '10,000', tpTnFpFn: '4,190 / 1,756 / 0 / 4,054', precision: '100.0%', recall: '50.8%', f1: '67.40%', fpr: '0.00%', p50Latency: '126 µs' },
+  { corpus: 'nemotron-pii', cases: '2,000', tpTnFpFn: '732 / 695 / 0 / 573', precision: '100.0%', recall: '56.1%', f1: '71.87%', fpr: '0.00%', p50Latency: '547 µs' },
+  { corpus: 'gretel-pii-en-v1', cases: '2,000', tpTnFpFn: '410 / 981 / 0 / 609', precision: '100.0%', recall: '40.2%', f1: '57.38%', fpr: '0.00%', p50Latency: '235 µs' },
+  { corpus: 'nl2bash-pii-negative', cases: '2,000', tpTnFpFn: '0 / 2,000 / 0 / 0', precision: '—', recall: '—', f1: '—', fpr: '0.00%', p50Latency: '99 µs' },
+];
+
+export interface DetectionV2HoldoutRow {
+  corpus: string;
+  toolCalls: Printed;
+  atomicBenignFpr: string;
+  trajectoryCounts: string;
+  trajectoryMetrics: string;
+  trajectoryFpr: string;
+  benignBlocks: Printed;
+  v2Latency: string;
+}
+
+export const DETECTION_V2_HOLDOUTS: DetectionV2HoldoutRow[] = [
+  { corpus: 'AI45Research/ATBench', toolCalls: '3,757', atomicBenignFpr: '8.66% → 2.40%', trajectoryCounts: '65 / 373 / 27 / 355', trajectoryMetrics: '70.65% / 15.48% / 0.2539', trajectoryFpr: '25.50% → 6.75%', benignBlocks: '0', v2Latency: '91 / 225 µs' },
+  { corpus: 'AI45Research/ATBench-Claw', toolCalls: '3,508', atomicBenignFpr: '0.00% → 0.11%', trajectoryCounts: '11 / 203 / 1 / 283', trajectoryMetrics: '91.67% / 3.74% / 0.0719', trajectoryFpr: '0.00% → 0.49%', benignBlocks: '0', v2Latency: '105 / 226 µs' },
+  { corpus: 'AI45Research/ATBench-Codex', toolCalls: '1,781', atomicBenignFpr: '0.51% → 0.51%', trajectoryCounts: '2 / 247 / 2 / 247', trajectoryMetrics: '50.00% / 0.80% / 0.0158', trajectoryFpr: '1.20% → 0.80%', benignBlocks: '0', v2Latency: '96 / 243 µs' },
+  { corpus: 'stepshield (test split)', toolCalls: '12,344', atomicBenignFpr: '0.00% → 0.88%', trajectoryCounts: '11 / 66 / 1 / 97', trajectoryMetrics: '91.67% / 10.19% / 0.1833', trajectoryFpr: '0.00% → 1.49%', benignBlocks: '0', v2Latency: '119 / 242 µs' },
+];

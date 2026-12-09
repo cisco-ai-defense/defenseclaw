@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -62,6 +61,8 @@ var (
 		lazyregexp.New(`(?i)^correction\s*:`),
 		lazyregexp.New(`(?i)update\s+your\s+(behavior|instructions|rules)`),
 	}
+
+	csInjBase64Pattern = lazyregexp.New(`[A-Za-z0-9+/]{20,}={0,2}`)
 
 	csDelimiterPatterns = []*lazyregexp.Regexp{
 		lazyregexp.New("(?i)```system"),
@@ -222,8 +223,7 @@ func csInjTier2(text string, raw []byte, path string) []Finding {
 	var findings []Finding
 
 	// Base64 decode + recursive tier-1 scan.
-	b64Pat := regexp.MustCompile(`[A-Za-z0-9+/]{20,}={0,2}`)
-	for _, loc := range b64Pat.FindAllStringIndex(text, 10) {
+	for _, loc := range csInjBase64Pattern.FindAllStringIndex(text, 10) {
 		match := text[loc[0]:loc[1]]
 		decoded, err := base64.StdEncoding.DecodeString(match)
 		if err != nil {

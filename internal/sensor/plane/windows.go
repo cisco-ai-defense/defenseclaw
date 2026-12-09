@@ -27,12 +27,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/defenseclaw/defenseclaw/internal/safefile"
 )
 
 var (
@@ -78,20 +81,71 @@ const (
 // creation events" policy. Those are two different missing things and are
 // reported as two different reasons.
 type windowsSource struct {
-	buffer   *Buffer
-	coverage Coverage
-	reader   *securityReader
-	mu       sync.Mutex
-	closed   bool
-	stop     chan struct{}
-	wg       sync.WaitGroup
+	buffer         *Buffer
+	coverage       Coverage
+	reader         *securityReader
+	homeDirs       []string
+	fileDropAccess bool
+	mu             sync.Mutex
+	closed         bool
+	stop           chan struct{}
+	wg             sync.WaitGroup
 }
 
-// NewSource returns the Windows Plane C source. homeDirs is accepted for
-// parity with the other backends; the Security log is machine-wide and needs
-// no path marking.
-func NewSource(_ []string) Source {
-	return &windowsSource{buffer: NewBuffer(), stop: make(chan struct{})}
+// NewSource returns the Windows Plane C source. The machine-wide Security log
+// needs no path marking. File-drop evidence uses the caller's pinned home
+// scope, which is installer-owned when this source runs in the helper.
+func NewSource(homeDirs []string) Source {
+	return &windowsSource{buffer: NewBuffer(), stop: make(chan struct{}), homeDirs: slices.Clone(homeDirs)}
+}
+
+func (s *windowsSource) EnableFileDropAccess() { s.fileDropAccess = true }
+
+func windowsFileDropRoots(homeDirs []string) (roots []string, unresolved bool) {
+	drives := make(map[string]bool)
+	for _, home := range homeDirs {
+		path := strings.TrimSuffix(strings.ReplaceAll(strings.TrimSpace(home), "/", `\`), `\`)
+		root, ok := AuditFileDropPath(path)
+		if !ok || slices.Contains(roots, root) {
+			continue
+		}
+		drive := root[:3]
+		fixed, known := drives[drive]
+		if !known {
+			name, err := windows.UTF16PtrFromString(drive)
+			fixed = err == nil && windows.GetDriveType(name) == windows.DRIVE_FIXED
+			drives[drive] = fixed
+		}
+		if !fixed {
+			continue
+		}
+		root, ok = auditedWindowsHome(root)
+		if !ok {
+			unresolved = true
+		} else if !slices.Contains(roots, root) {
+			roots = append(roots, root)
+		}
+	}
+	return roots, unresolved
+}
+
+func auditedWindowsHome(path string) (string, bool) {
+	dir, err := safefile.OpenDirectoryNoFollow(path)
+	if err != nil {
+		return "", false
+	}
+	defer dir.Close()
+	// Allow the DOS prefix and terminating NUL in addition to the audit
+	// path length limit.
+	var name [4096 + 5]uint16
+	n, err := windows.GetFinalPathNameByHandle(windows.Handle(dir.Fd()), &name[0], uint32(len(name)), 0)
+	if err != nil || n == 0 || n >= uint32(len(name)) {
+		return "", false
+	}
+	root, ok := AuditFileDropPath(strings.TrimPrefix(windows.UTF16ToString(name[:n]), `\\?\`))
+	// Use case folding only to verify this handle still names the configured
+	// directory. Descendant event checks use the audited spelling.
+	return root, ok && strings.EqualFold(root, path)
 }
 
 func (s *windowsSource) Events() <-chan Event { return s.buffer.Events() }
@@ -118,9 +172,13 @@ func (s *windowsSource) Start(ctx context.Context) error {
 	// readable before the plane claims to be up; an unelevated token fails
 	// here rather than silently delivering nothing.
 	newest, err := newestSecurityRecordID()
+	var unresolvedFileDropHomes bool
 	if err == nil {
 		reader := newSecurityReader(subscribeSecurity, s.buffer, newest)
 		reader.image = windowsClientImage
+		if s.fileDropAccess {
+			reader.fileDropRoots, unresolvedFileDropHomes = windowsFileDropRoots(s.homeDirs)
+		}
 		if err = reader.openAll(); err == nil {
 			s.reader = reader
 		}
@@ -160,6 +218,22 @@ func (s *windowsSource) Start(ctx context.Context) error {
 	coverage.Limitations = append(coverage.Limitations,
 		"file events require a SACL on each audited object; without one, neither credential "+
 			"reads nor persistence writes are observable through the Security channel")
+	if s.fileDropAccess {
+		coverage.FileDropAccess = len(s.reader.fileDropRoots) != 0
+		coverage.FileDropPathOnly = coverage.FileDropAccess
+		if unresolvedFileDropHomes {
+			coverage.Limitations = append(coverage.Limitations,
+				"file-drop audit scope omitted home directories whose audited spelling could not be verified")
+		}
+		if coverage.FileDropAccess {
+			coverage.Limitations = append(coverage.Limitations,
+				"file-drop evidence requires Audit File System (Success) and matching object SACLs; "+
+					"audited paths can refer to directories or replaced objects")
+		} else {
+			coverage.Limitations = append(coverage.Limitations,
+				"file-drop audit evidence has no configured home scope on a fixed local drive")
+		}
+	}
 	s.coverage = coverage
 
 	s.wg.Add(1)

@@ -45,8 +45,7 @@ func (linuxPlatform) WideCoverage() bool { return os.Geteuid() == 0 }
 
 func (p linuxPlatform) Capabilities() map[Plane]Capability {
 	if _, err := os.Stat("/proc/self/stat"); err != nil {
-		// Without /proc there is no acquisition at all for the first two
-		// planes. Say so rather than reporting a quiet host.
+		// Without /proc there is no acquisition for process-based planes.
 		unavailable := func(plane Plane) Capability {
 			return Capability{Plane: plane, Available: false, Reason: "/proc is not mounted"}
 		}
@@ -54,6 +53,7 @@ func (p linuxPlatform) Capabilities() map[Plane]Capability {
 			PlaneA: unavailable(PlaneA),
 			PlaneB: unavailable(PlaneB),
 			PlaneC: p.planeC(),
+			PlaneD: unavailable(PlaneD),
 		}
 	}
 	return map[Plane]Capability{
@@ -66,6 +66,7 @@ func (p linuxPlatform) Capabilities() map[Plane]Capability {
 			RequiresRoot: false,
 		},
 		PlaneC: p.planeC(),
+		PlaneD: runtimeVisibilityCapability(),
 	}
 }
 

@@ -143,6 +143,27 @@ type fakeNative struct {
 	startErr error
 }
 
+type fileDropNative struct {
+	*fakeNative
+	enabled bool
+	roots   []string
+}
+
+func (n *fileDropNative) EnableFileDropAccess() { n.enabled = true }
+func (n *fileDropNative) SetFileDropRoots(roots []string) {
+	n.roots = append([]string(nil), roots...)
+}
+
+func TestShirudoSourceForwardsHelperFileDropScope(t *testing.T) {
+	native := &fileDropNative{fakeNative: &fakeNative{events: make(chan plane.Event)}}
+	source := NewSource(SourceOptions{Native: native})
+	source.EnableFileDropAccess()
+	plane.SetFileDropRoots(source, []string{"/tmp/private"})
+	if !native.enabled || !slices.Equal(native.roots, []string{"/tmp/private"}) {
+		t.Fatalf("native file-drop scope was not forwarded: enabled=%t roots=%q", native.enabled, native.roots)
+	}
+}
+
 func (f *fakeNative) Start(context.Context) error { return f.startErr }
 func (f *fakeNative) Events() <-chan plane.Event  { return f.events }
 func (f *fakeNative) Coverage() plane.Coverage    { return plane.Coverage{BufferDropped: 2} }

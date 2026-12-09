@@ -41,7 +41,7 @@ type Platform interface {
 	// Name is what a human calls it.
 	Name() string
 
-	// Capabilities reports one entry per plane, always all three. A plane this
+	// Capabilities reports one entry per plane. A plane this
 	// platform cannot observe appears with Available false and a Reason, never
 	// missing.
 	Capabilities() map[Plane]Capability

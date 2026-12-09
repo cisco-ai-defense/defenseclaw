@@ -114,6 +114,11 @@ var newerConfigKeys = []struct {
 	{"substrate.secret_templates", [3]int{1, 0, 11}},
 	{"substrate.secrets[].inject.allow_echo", [3]int{1, 0, 11}},
 	{"substrate.self_service_secrets", [3]int{1, 0, 11}},
+	// Priority profile selection and machine owner selection.
+	{"guardrail.profile_selection", [3]int{1, 0, 13}},
+	{"guardrail.profiles.*.priority", [3]int{1, 0, 13}},
+	{"guardrail.profiles.*.machine_overlay", [3]int{1, 0, 13}},
+	{"enterprise.owner_selection", [3]int{1, 0, 13}},
 	{"enterprise.openshell.allow_downgrade", [3]int{1, 0, 11}},
 	// config_version 10 (1.0.12): the sandbox keys under sandbox: and
 	// enterprise.sandbox.openshell (openshell: and enterprise.openshell in 9).
@@ -125,6 +130,8 @@ var newerConfigKeys = []struct {
 	{"enterprise.kernel", [3]int{1, 0, 12}},
 	{"ai_discovery.include_skill_content_hashes", [3]int{1, 0, 11}},
 	{"ai_discovery.include_skill_manifests", [3]int{1, 0, 11}},
+	{"ai_discovery.runtime.enable_file_drop_detection", [3]int{1, 0, 13}},
+	{"ai_discovery.runtime.file_drop_roots", [3]int{1, 0, 13}},
 	{"guardrail.include_hook_event_content", [3]int{1, 0, 11}},
 	{"guardrail.detection_strategy_tool_result", [3]int{1, 0, 13}},
 	{"guardrail.semantic_tool_result_threshold", [3]int{1, 0, 13}},
@@ -154,9 +161,9 @@ var floorCheckInstalledConfigBytes = func(env *enterpriseunix.Env) ([]byte, erro
 }
 
 // newerConfigDowngradeRefusal refuses installing version while the deployed
-// config.yaml sets a key that release does not have. A same or later
-// release, and a target that lacks none of the keys, pass without reading
-// the config; so does a host with no deployed config.yaml.
+// config.yaml sets a key or runtime plane that release does not support.
+// A target that supports all known keys and planes passes without reading
+// the config. A host with no deployed config.yaml also passes.
 func newerConfigDowngradeRefusal(env *enterpriseunix.Env, version string) error {
 	target, known := releaseNumber(version)
 	lacking := make([]string, 0, len(newerConfigKeys))
@@ -195,6 +202,18 @@ func newerConfigDowngradeRefusal(env *enterpriseunix.Env, version string) error 
 					}
 				}
 			}
+		}
+	}
+	if !known || releaseBefore(target, [3]int{1, 0, 13}) {
+		config, _ := doc.(map[string]any)
+		discovery, _ := config["ai_discovery"].(map[string]any)
+		runtime, _ := discovery["runtime"].(map[string]any)
+		planes, _ := runtime["planes"].([]any)
+		if slices.ContainsFunc(planes, func(plane any) bool {
+			value, ok := plane.(string)
+			return ok && strings.EqualFold(strings.TrimSpace(value), "d")
+		}) {
+			set = append(set, "ai_discovery.runtime.planes entry d")
 		}
 	}
 	slices.Sort(set)

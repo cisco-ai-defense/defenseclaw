@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -51,32 +52,40 @@ func TestEnsureReportsTheGuardianTargetsAfterTheChange(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.env.GuardianReportTimeout = 10 * time.Second
+			h.env.PollInterval = 10 * time.Millisecond
 			guardian := unitOf(goos, "guardian")
-			reported := make(chan error, 1)
-			started := false
+			var (
+				started    bool
+				polls      int
+				publish    sync.Once
+				publishErr error
+			)
+			baseNow := h.env.Now
+			h.env.Now = func() time.Time {
+				now := baseNow()
+				if started {
+					polls++
+					// Publish on the second clock read after the guardian starts
+					// (right after awaitGuardianReport misses its first poll).
+					if polls >= 2 {
+						publish.Do(func() {
+							publishErr = writeGuardianState(h, now, []map[string]any{{"user": "alice", "connector": "devin", "ok": false,
+								"error": `enterprise hooks: connector devin agent version "3000.11.3" is not verified against a known hook contract: no hook contract matches normalized agent version`}})
+						})
+					}
+				}
+				return now
+			}
 			h.env.Services = &hookedServices{fakeServices: h.services, onStart: func(unit string) {
 				if unit != guardian || started {
 					return
 				}
 				started = true
-				// The restarted guardian reconciles and reports a moment later.
-				go func() {
-					time.Sleep(200 * time.Millisecond)
-					reported <- writeGuardianState(h, time.Now(), []map[string]any{{"user": "alice", "connector": "devin", "ok": false,
-						"error": `enterprise hooks: connector devin agent version "3000.11.3" is not verified against a known hook contract: no hook contract matches normalized agent version`}})
-				}()
 			}}
-			// Wait only for a report the hook started: a run that fails
-			// before the guardian starts would otherwise block forever here.
-			t.Cleanup(func() {
-				if !started {
-					return
-				}
-				if err := <-reported; err != nil {
-					t.Error(err)
-				}
-			})
 			r := h.run(Options{Action: ActionEnsure, ConfigFile: writeChangedConfig(t, h, "mode: observe", "mode: action")})
+			if publishErr != nil {
+				t.Fatal(publishErr)
+			}
 			requireOK(t, r)
 			if got := messagesOf(r.Warnings, codeHookContractUnverified); got == "" || r.SecurityComplete {
 				t.Fatalf("ensure does not report the target the change left unprotected: %+v", r.Warnings)
@@ -104,30 +113,41 @@ func TestEnsureSaysWhenTheGuardianHasNotReported(t *testing.T) {
 func TestInstallWaitsForTheGuardianWithoutTargets(t *testing.T) {
 	h := newTestHost(t, "darwin")
 	h.env.GuardianReportTimeout = 10 * time.Second
+	h.env.PollInterval = 10 * time.Millisecond
 	guardian := unitOf("darwin", "guardian")
-	published := make(chan error, 1)
-	started := false
+	var (
+		started    bool
+		polls      int
+		publish    sync.Once
+		publishErr error
+	)
+	baseNow := h.env.Now
+	h.env.Now = func() time.Time {
+		now := baseNow()
+		if started {
+			polls++
+			// Publish on the second clock read after the guardian starts
+			// (right after awaitGuardianReport misses its first poll).
+			if polls >= 2 {
+				publish.Do(func() {
+					data, _ := json.Marshal(map[string]any{"version": 1, "updated_at": now.UTC().Format(time.RFC3339), "ok": true})
+					h.publishLedger(data)
+					publishErr = writeGuardianState(h, now, nil)
+				})
+			}
+		}
+		return now
+	}
 	h.env.Services = &hookedServices{fakeServices: h.services, onStart: func(unit string) {
 		if unit != guardian || started {
 			return
 		}
 		started = true
-		go func() {
-			time.Sleep(200 * time.Millisecond)
-			data, _ := json.Marshal(map[string]any{"version": 1, "updated_at": h.env.Now().UTC().Format(time.RFC3339), "ok": true})
-			h.publishLedger(data)
-			published <- writeGuardianState(h, time.Now(), nil)
-		}()
 	}}
-	t.Cleanup(func() {
-		if !started {
-			return
-		}
-		if err := <-published; err != nil {
-			t.Error(err)
-		}
-	})
 	r := h.run(Options{Action: ActionInstall, PayloadDir: h.payload("1.0.0")})
+	if publishErr != nil {
+		t.Fatal(publishErr)
+	}
 	requireOK(t, r)
 	if !r.Readiness.Guardian {
 		t.Fatalf("install result reads the starting guardian as not ready: %+v", r.Readiness)
@@ -147,43 +167,58 @@ func TestInstallWaitsForTheGuardianWithoutTargets(t *testing.T) {
 func TestInstallWaitsForTheFirstGuardianAttestation(t *testing.T) {
 	h := newTestHost(t, "darwin")
 	h.env.GuardianReportTimeout = 10 * time.Second
-	h.env.PollInterval = 50 * time.Millisecond
+	h.env.PollInterval = 10 * time.Millisecond
 	guardian := unitOf("darwin", "guardian")
-	published := make(chan error, 1)
-	started := false
+	var (
+		started     bool
+		attestation string
+		body        []byte
+		checks      int
+		publish     sync.Once
+		publishErr  error
+	)
+	baseNow := h.env.Now
+	h.env.Now = func() time.Time {
+		now := baseNow()
+		if started && publishErr == nil {
+			checks++
+			// Wait until readiness has observed the missing attestation at least
+			// once, then publish it atomically on the retry pass.
+			if checks >= 4 {
+				publish.Do(func() {
+					tmp := attestation + ".tmp"
+					if err := os.WriteFile(tmp, body, 0o600); err != nil {
+						publishErr = err
+						return
+					}
+					publishErr = os.Rename(tmp, attestation)
+				})
+			}
+		}
+		return now
+	}
 	h.env.Services = &hookedServices{fakeServices: h.services, onStart: func(unit string) {
 		if unit != guardian || started {
 			return
 		}
-		started = true
-		data, _ := json.Marshal(map[string]any{"version": 1, "updated_at": h.env.Now().UTC().Format(time.RFC3339), "ok": true})
+		data, _ := json.Marshal(map[string]any{"version": 1, "updated_at": baseNow().UTC().Format(time.RFC3339), "ok": true})
 		h.publishLedger(data)
-		attestation := h.env.attestationPath()
-		body, err := os.ReadFile(attestation)
+		attestation = h.env.attestationPath()
+		var err error
+		body, err = os.ReadFile(attestation)
 		if err == nil {
 			err = os.Remove(attestation)
 		}
 		if err == nil {
-			err = writeGuardianState(h, time.Now(), nil)
+			err = writeGuardianState(h, baseNow(), nil)
 		}
-		if err != nil {
-			published <- err
-			return
-		}
-		go func() {
-			time.Sleep(100 * time.Millisecond)
-			published <- os.WriteFile(attestation, body, 0o600)
-		}()
+		publishErr = err
+		started = true
 	}}
-	t.Cleanup(func() {
-		if !started {
-			return
-		}
-		if err := <-published; err != nil {
-			t.Error(err)
-		}
-	})
 	r := h.run(Options{Action: ActionInstall, PayloadDir: h.payload("1.0.0")})
+	if publishErr != nil {
+		t.Fatal(publishErr)
+	}
 	requireOK(t, r)
 	if !r.Readiness.Guardian {
 		t.Fatalf("install result read the guardian before its first attestation: %+v", r.Readiness)

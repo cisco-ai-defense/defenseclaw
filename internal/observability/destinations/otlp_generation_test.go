@@ -923,33 +923,35 @@ func TestGeneratedMetricOTLPSinkShutdownTimeoutRetryAndIdempotence(t *testing.T)
 		t.Fatal(err)
 	}
 
-	firstContext, firstCancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer firstCancel()
+	// Synchronize the first shutdown timeout with <-started instead of racing
+	// a wall-clock 100ms timer against slow CI scheduling under -race.
+	firstContext := newManualDeadlineContext(t.Context())
 	firstDone := make(chan error, 1)
 	go func() { firstDone <- sink.Shutdown(firstContext) }()
 	select {
 	case <-started:
-	case <-time.After(2 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("shutdown did not begin its final export")
 	}
+	firstContext.expire()
 	select {
 	case firstErr := <-firstDone:
 		if !otlpdestination.IsError(firstErr, otlpdestination.ErrorShutdown) ||
 			!errors.Is(firstErr, context.DeadlineExceeded) {
 			t.Fatalf("first shutdown error=%v", firstErr)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("caller timeout did not bound shutdown wait")
 	}
 
-	retryContext, retryCancel := context.WithTimeout(t.Context(), 2*time.Second)
+	retryContext, retryCancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer retryCancel()
 	retryDone := make(chan error, 1)
 	go func() { retryDone <- sink.Shutdown(retryContext) }()
 	select {
 	case retryErr := <-retryDone:
 		t.Fatalf("retry returned before terminal exporter state: %v", retryErr)
-	case <-time.After(25 * time.Millisecond):
+	case <-time.After(50 * time.Millisecond):
 	}
 	releaseOnce.Do(func() { close(release) })
 	select {
@@ -957,7 +959,7 @@ func TestGeneratedMetricOTLPSinkShutdownTimeoutRetryAndIdempotence(t *testing.T)
 		if retryErr != nil {
 			t.Fatal(retryErr)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("retry did not observe terminal shutdown")
 	}
 	if err := sink.Shutdown(context.Background()); err != nil {
@@ -966,6 +968,40 @@ func TestGeneratedMetricOTLPSinkShutdownTimeoutRetryAndIdempotence(t *testing.T)
 	if calls.Load() != 1 {
 		t.Fatalf("shutdown export calls=%d want=1", calls.Load())
 	}
+}
+
+type manualDeadlineContext struct {
+	context.Context
+	done    chan struct{}
+	expired atomic.Bool
+	once    sync.Once
+}
+
+func newManualDeadlineContext(parent context.Context) *manualDeadlineContext {
+	ctx := &manualDeadlineContext{
+		Context: parent,
+		done:    make(chan struct{}),
+	}
+	context.AfterFunc(parent, func() {
+		ctx.once.Do(func() { close(ctx.done) })
+	})
+	return ctx
+}
+
+func (c *manualDeadlineContext) expire() {
+	c.expired.Store(true)
+	c.once.Do(func() { close(c.done) })
+}
+
+func (c *manualDeadlineContext) Done() <-chan struct{} {
+	return c.done
+}
+
+func (c *manualDeadlineContext) Err() error {
+	if c.expired.Load() {
+		return context.DeadlineExceeded
+	}
+	return c.Context.Err()
 }
 
 func TestOTLPGenerationAssemblerAcceptsCentralRedactionAndAdvancedTraceRoutes(t *testing.T) {

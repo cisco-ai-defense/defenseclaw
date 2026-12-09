@@ -10,7 +10,7 @@ A connector's asset paths live in **nine separate tables**, split between Go, Py
 | Watcher MCP rescan | `cfg.ReadMCPServers()` → `ReadMCPServersForConnector(active)` (`internal/watcher/rescan.go` `enumerateTargets`) | MCP drift and rescan |
 | Connector metadata and the contract lock | `ConnectorCapabilityProvider.Capabilities(opts)` → `ResolvedConnectorLocations` (`connector_state.go`) → surfaces | doctor, API metadata, `hook_contract_lock.json` |
 | Managed endpoint MCP inventory | `perConnectorMCPEntriesForOS` (`internal/gateway/inventory_events.go`): pass 1 is gated by `hasNativeMCPReader`; pass 2 is `readMCPServersUnderHomeForOS` for each `ai_discovery.home_dirs` entry | SIEM inventory (`ai_component.observed`) |
-| AI Discovery | `internal/inventory/ai_signatures.json` `mcp_paths`, `skill_paths`, `plugin_paths`, `rule_paths`, `config_paths` | discovery signals, `agent discover` |
+| AI Discovery | `internal/inventory/aicatalog/ai_signatures.json` `mcp_paths`, `skill_paths`, `plugin_paths`, `rule_paths`, `config_paths` | discovery signals, `agent discover` |
 | Python CLI (`skill`, `mcp` and `plugin` list/scan; `aibom`; TUI panels) | `cli/defenseclaw/connector_paths.py`, through `Config.skill_dirs` / `plugin_dirs` / `mcp_servers` and `claw_inventory._build_aibom_from_filesystem` | operator inventory, scans, the AIBOM |
 | Runtime asset policy (hooks) | payload fields: `mcp_server_name`, `mcp__<srv>__<tool>` / `mcp:<srv>:<tool>`, and the skill fields (`internal/gateway/asset_policy_runtime.go`) | asset-policy block and allow; the runtime MCP block list |
 | Go MCP scanner | `defenseclaw mcp scan --json <name>`; Python resolves the name (`internal/scanner/mcp.go`) | watcher and rescan MCP scans |
@@ -55,7 +55,7 @@ The scanners themselves (`internal/scanner/*`, `internal/enforce/*`, `cli/defens
    - Add a case to `readMCPServersUnderHomeForOS` with home-relative paths. Branch on `goos` where the vendor does; Devin uses `AppData/Roaming/devin/mcp_config.json` on Windows and `.config/devin/mcp_config.json` elsewhere.
    - Rows are gated by OS through `inventoryConnectorAvailableOnOS`, which needs the `windowsConnectorSupport` row.
 
-5. **Signature catalogs** (discovery-observability.md §1.B). Add one entry to both `internal/inventory/ai_signatures.json` and `cli/defenseclaw/inventory/ai_signatures.json`, byte-identical, with `supported_connector` and non-empty `mcp_paths` (plus skill, plugin and rule paths where they apply). `internal/inventory/connector_parity_test.go` requires at least one surface, and MCP unless the connector is in `mcpExempt`.
+5. **Signature catalogs** (discovery-observability.md §1.B). Add one entry to both `internal/inventory/aicatalog/ai_signatures.json` and `cli/defenseclaw/inventory/ai_signatures.json`, byte-identical, with `supported_connector` and non-empty `mcp_paths` (plus skill, plugin and rule paths where they apply). `internal/inventory/connector_parity_test.go` requires at least one surface, and MCP unless the connector is in `mcpExempt`.
 
 6. **Python paths** (`cli/defenseclaw/connector_paths.py`). Add the name to `KNOWN_CONNECTORS`. Then add an explicit branch to each function below. Unknown names fall through to OpenClaw unless the table says otherwise.
 

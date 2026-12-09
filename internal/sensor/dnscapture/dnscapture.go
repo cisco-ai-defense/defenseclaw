@@ -76,6 +76,10 @@ type Cache struct {
 	mu      sync.RWMutex
 	entries map[string]entry
 	now     func() time.Time
+	// evidence is present only for callers that need fresh, non-conflicting
+	// answers. It never retains a query, requester, or packet.
+	evidence          map[string]Evidence
+	nextEvidenceSweep time.Time
 	// observed counts answers recorded, so an operator can tell a capture that
 	// is running-but-silent from one that is working.
 	observed int64
@@ -86,8 +90,41 @@ func NewCache() *Cache {
 	return &Cache{entries: make(map[string]entry, 256), now: time.Now}
 }
 
+// Evidence is the timing and conflict metadata for one passive answer.
+type Evidence struct {
+	Hostname       string
+	ObservedAt     time.Time
+	AmbiguousUntil time.Time
+}
+
+// NewEvidenceCache preserves conflicting answers in addition to ordinary
+// naming. Capture uses the same passive source.
+func NewEvidenceCache() *Cache {
+	cache := NewCache()
+	cache.evidence = make(map[string]Evidence, 256)
+	return cache
+}
+
+func (c *Cache) TracksEvidence() bool { return c.evidence != nil }
+
 // Record stores one answer.
 func (c *Cache) Record(address, hostname string) {
+	c.record(address, hostname, Evidence{}, true)
+}
+
+// RecordLegacy preserves peer naming from a helper that cannot attest
+// freshness or ambiguity.
+func (c *Cache) RecordLegacy(address, hostname string) {
+	c.record(address, hostname, Evidence{}, false)
+}
+
+// RecordEvidence preserves the original observation time and conflicts held
+// by a broker. The broker may forward a batch after its last answer arrived.
+func (c *Cache) RecordEvidence(address string, answer Evidence) {
+	c.record(address, answer.Hostname, answer, false)
+}
+
+func (c *Cache) record(address, hostname string, answer Evidence, local bool) {
 	address = strings.TrimSpace(address)
 	hostname = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(hostname), "."))
 	if address == "" || hostname == "" {
@@ -102,8 +139,89 @@ func (c *Cache) Record(address, hostname string) {
 		// correctness gain.
 		c.entries = make(map[string]entry, 256)
 	}
-	c.entries[address] = entry{hostname: hostname, expires: c.now().Add(entryTTL)}
+	now := c.now()
+	c.entries[address] = entry{hostname: hostname, expires: now.Add(entryTTL)}
 	c.observed++
+	if !c.TracksEvidence() {
+		return
+	}
+	if local {
+		answer.ObservedAt = now
+	}
+	if answer.ObservedAt.IsZero() || answer.ObservedAt.After(now) || !now.Before(answer.ObservedAt.Add(entryTTL)) {
+		delete(c.evidence, address)
+		return
+	}
+	previous, known := c.evidence[address]
+	if known && answer.ObservedAt.Before(previous.ObservedAt) {
+		return
+	}
+	if !known && len(c.evidence) >= maxEntries {
+		if now.Before(c.nextEvidenceSweep) {
+			return
+		}
+		c.nextEvidenceSweep = now.Add(time.Second)
+		for peer, existing := range c.evidence {
+			if !now.Before(existing.ObservedAt.Add(entryTTL)) {
+				delete(c.evidence, peer)
+			}
+		}
+		if len(c.evidence) >= maxEntries {
+			return
+		}
+	}
+	answer.Hostname = hostname
+	if previous.Hostname != "" && previous.Hostname != hostname {
+		if until := previous.ObservedAt.Add(entryTTL); until.After(answer.AmbiguousUntil) {
+			answer.AmbiguousUntil = until
+		}
+	}
+	if previous.AmbiguousUntil.After(answer.AmbiguousUntil) {
+		answer.AmbiguousUntil = previous.AmbiguousUntil
+	}
+	c.evidence[address] = answer
+}
+
+// LookupFresh returns a name the host recently resolved to address when there
+// are no conflicting answers still within the cache lifetime.
+func (c *Cache) LookupFresh(address string, at time.Time, maxAge time.Duration) (string, bool) {
+	c.mu.RLock()
+	answer, ok := c.evidence[address]
+	c.mu.RUnlock()
+	if !ok || answer.ObservedAt.After(at) || at.Sub(answer.ObservedAt) > min(maxAge, entryTTL) ||
+		at.Before(answer.AmbiguousUntil) {
+		return "", false
+	}
+	return answer.Hostname, true
+}
+
+// EvidenceEntries copies unexpired names and any available evidence for the
+// same addresses in one snapshot for the opt-in helper stream.
+func (c *Cache) EvidenceEntries() map[string]Evidence {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	now := c.now()
+	entries := make(map[string]Evidence, len(c.entries))
+	for address, name := range c.entries {
+		if now.After(name.expires) {
+			continue
+		}
+		answer := c.evidence[address]
+		if answer.Hostname != name.hostname || !now.Before(answer.ObservedAt.Add(entryTTL)) {
+			answer = Evidence{Hostname: name.hostname}
+		}
+		entries[address] = answer
+	}
+	return entries
+}
+
+// ClearEvidence invalidates hosted evidence when its acquisition stream ends.
+// Existing peer naming keeps using its ordinary lifetime.
+func (c *Cache) ClearEvidence() {
+	c.mu.Lock()
+	clear(c.evidence)
+	c.nextEvidenceSweep = time.Time{}
+	c.mu.Unlock()
 }
 
 // Lookup returns the captured name for an address.

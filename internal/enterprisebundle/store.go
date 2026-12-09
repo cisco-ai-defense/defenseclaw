@@ -1264,6 +1264,10 @@ func (s *Store) Confirm(r *Receipt) (State, error) {
 		return State{}, err
 	}
 	next.SchemaVersion = StateSchemaVersion
+	// The owner decision its apply recorded is the committed one now
+	// (owner_state.go). Readers find a pending decision for the current
+	// bundle as well, so a failure here only leaves it pending.
+	_ = s.promoteOwnerPending(ref)
 	if err := s.Advance(r, StateConfirmed, func(r *Receipt) { r.ConfirmedAt = at }); err != nil {
 		return next, err
 	}

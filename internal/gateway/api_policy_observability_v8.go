@@ -215,7 +215,7 @@ func (operation *apiPolicyEvaluationV8Operation) emitCompleted(
 		input := observability.LogGuardrailEvaluationCompletedInput{
 			DefenseClawGuardrailProfileName: profileTelemetry.Name, DefenseClawGuardrailProfileDigest: profileTelemetry.Digest,
 			DefenseClawPolicyEffectiveDigest: policyDigestV8(operation.signalCtx), DefenseClawPolicyGeneration: policyGenerationV8(operation.signalCtx),
-			DefenseClawGuardrailProfileMatch: profileTelemetry.Match, DefenseClawGuardrailProfileMatchedGroup: profileTelemetry.MatchedGroup,
+			DefenseClawGuardrailProfileMatch: profileTelemetry.Match, DefenseClawGuardrailProfileMatchedGroup: profileTelemetry.MatchedGroup, DefenseClawGuardrailProfileSelection: profileTelemetry.Selection,
 			Envelope: envelope, Severity: observability.Present(observability.SeverityInfo),
 			LogLevel:                            observability.Present(observability.LogLevelInfo),
 			Outcome:                             apiPolicyEvaluationOutcome(verdict),
@@ -300,7 +300,7 @@ func (operation *apiPolicyEvaluationV8Operation) emitFailed(
 		input := observability.LogGuardrailEvaluationFailedInput{
 			DefenseClawGuardrailProfileName: profileTelemetry.Name, DefenseClawGuardrailProfileDigest: profileTelemetry.Digest,
 			DefenseClawPolicyEffectiveDigest: policyDigestV8(operation.signalCtx), DefenseClawPolicyGeneration: policyGenerationV8(operation.signalCtx),
-			DefenseClawGuardrailProfileMatch: profileTelemetry.Match, DefenseClawGuardrailProfileMatchedGroup: profileTelemetry.MatchedGroup,
+			DefenseClawGuardrailProfileMatch: profileTelemetry.Match, DefenseClawGuardrailProfileMatchedGroup: profileTelemetry.MatchedGroup, DefenseClawGuardrailProfileSelection: profileTelemetry.Selection,
 			Envelope: envelope, Severity: observability.Present(observability.SeverityHigh),
 			LogLevel: observability.Present(observability.LogLevelError), Outcome: observability.OutcomeFailed,
 			GenAIConversationID:                optionalJudgeMetricText(operation.meta.SessionID),
@@ -436,7 +436,7 @@ func (operation *apiPolicyEvaluationV8Operation) traceInput(
 	input := observability.SpanGuardrailApplyInput{
 		DefenseClawGuardrailProfileName: profileTelemetry.Name, DefenseClawGuardrailProfileDigest: profileTelemetry.Digest,
 		DefenseClawPolicyEffectiveDigest: policyDigestV8(ctx), DefenseClawPolicyGeneration: policyGenerationV8(ctx),
-		DefenseClawGuardrailProfileMatch: profileTelemetry.Match, DefenseClawGuardrailProfileMatchedGroup: profileTelemetry.MatchedGroup,
+		DefenseClawGuardrailProfileMatch: profileTelemetry.Match, DefenseClawGuardrailProfileMatchedGroup: profileTelemetry.MatchedGroup, DefenseClawGuardrailProfileSelection: profileTelemetry.Selection,
 		Envelope: observability.FamilyEnvelopeInput{
 			ObservedAt: observability.Present(completedAt), Source: observability.SourceGateway,
 			Connector: operation.connector, Action: string(audit.ActionGuardrailOPAVerdict), Phase: operation.domain,

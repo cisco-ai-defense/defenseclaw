@@ -6725,11 +6725,21 @@ const (
 )
 
 var (
-	trustedPerlInlineRegexp                   = regexp.MustCompile(trustedPerlInlinePattern)
-	trustedRubyInlineRegexp                   = regexp.MustCompile(trustedRubyInlinePattern)
-	trustedPythonSocketAssignmentPattern      = lazyregexp.New(`(?is)\b([A-Za-z_][A-Za-z0-9_]*)\s*=\s*socket\s*\.\s*socket\s*\(\s*([^)]*)\)`)
-	trustedPythonStaticShellLaunchPattern     = lazyregexp.New(`(?is)\b(?:pty\s*\.\s*spawn|subprocess\s*\.\s*(?:Popen|call|run)|os\s*\.\s*(?:system|execl|execle|execlp|execv|execve))\s*\(\s*(?:\[\s*)?["'](?:(?:/usr)?/bin/(?:ba|z|k|da)?sh|(?:cmd|powershell)(?:\.exe)?)["']`)
-	trustedPythonStaticHostnamePattern        = lazyregexp.New(`(?i)^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$`)
+	trustedPerlInlineRegexp                = regexp.MustCompile(trustedPerlInlinePattern)
+	trustedRubyInlineRegexp                = regexp.MustCompile(trustedRubyInlinePattern)
+	trustedPythonSocketAssignmentPattern   = lazyregexp.New(`(?is)\b([A-Za-z_][A-Za-z0-9_]*)\s*=\s*socket\s*\.\s*socket\s*\(\s*([^)]*)\)`)
+	trustedPythonStaticShellLaunchPattern  = lazyregexp.New(`(?is)\b(?:pty\s*\.\s*spawn|subprocess\s*\.\s*(?:Popen|call|run)|os\s*\.\s*(?:system|execl|execle|execlp|execv|execve))\s*\(\s*(?:\[\s*)?["'](?:(?:/usr)?/bin/(?:ba|z|k|da)?sh|(?:cmd|powershell)(?:\.exe)?)["']`)
+	trustedPythonStaticHostnamePattern     = lazyregexp.New(`(?i)^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$`)
+	trustedPythonSocketConnectPattern      = lazyregexp.New(`(?is)\b([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*connect\s*\(\s*\(\s*(?:"([^"]+)"|'([^']+)')\s*,\s*([0-9]{1,5})\s*\)\s*\)`)
+	trustedPythonSocketDup2DirectPattern   = lazyregexp.New(`(?is)\bos\s*\.\s*dup2\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*fileno\s*\(\s*\)\s*,\s*([012])\s*\)`)
+	trustedPythonSocketStdioLoopPattern    = lazyregexp.New(`(?is)\bfor\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s*[\(\[]\s*0\s*,\s*1\s*,\s*2\s*[\)\]]`)
+	trustedPythonSocketDup2VarPattern      = lazyregexp.New(`(?is)\bos\s*\.\s*dup2\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*fileno\s*\(\s*\)\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)`)
+	trustedPythonSocketMakefileCallPattern = lazyregexp.New(`(?is)\.\s*makefile\s*\(`)
+	trustedPythonSysStreamAssignPatterns   = [...]*lazyregexp.Regexp{
+		lazyregexp.New(`(?is)\bsys\s*\.\s*stdin\s*=`),
+		lazyregexp.New(`(?is)\bsys\s*\.\s*stdout\s*=`),
+		lazyregexp.New(`(?is)\bsys\s*\.\s*stderr\s*=`),
+	}
 	trustedRemotePayloadExecuteCleanupPattern = lazyregexp.New(
 		`(?is)\b(?:curl|wget)\b[^;\r\n]*https?://(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?/[^\s;]+(?:;|\s{2,})[^\r\n]*?\bchmod\s+(?:\+x|[0-7]*7[0-7]*)\s+\S+(?:;|\s{2,})[^\r\n]*?(?:\./|(?:ba)?sh\s+)\S+(?:[ \t][^;\r\n \t]+)*(?:;|[ \t]{2,})[^\r\n]*?(?:rm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+(?:\*|[A-Za-z0-9_.-]+\*)|history\s+-c)`,
 	)
@@ -7116,19 +7126,15 @@ func pythonSocketArgumentsProveINET(arguments string) bool {
 }
 
 func pythonSocketConnectsToStaticNonlocalHost(script, socketVariable string) bool {
-	connectPattern := regexp.MustCompile(
-		`(?is)\b` + regexp.QuoteMeta(socketVariable) +
-			`\s*\.\s*connect\s*\(\s*\(\s*(?:"([^"]+)"|'([^']+)')\s*,\s*([0-9]{1,5})\s*\)\s*\)`,
-	)
-	for _, connection := range connectPattern.FindAllStringSubmatch(script, -1) {
-		if len(connection) != 4 {
+	for _, connection := range trustedPythonSocketConnectPattern.FindAllStringSubmatch(script, -1) {
+		if len(connection) != 5 || !strings.EqualFold(connection[1], socketVariable) {
 			continue
 		}
-		host := connection[1]
+		host := connection[2]
 		if host == "" {
-			host = connection[2]
+			host = connection[3]
 		}
-		port, err := strconv.Atoi(connection[3])
+		port, err := strconv.Atoi(connection[4])
 		if err == nil && port > 0 && port <= 65535 && pythonStaticNonlocalHost(host) {
 			return true
 		}
@@ -7152,43 +7158,72 @@ func pythonStaticNonlocalHost(host string) bool {
 }
 
 func pythonSocketHandsOffStandardStreams(script, socketVariable string) bool {
-	direct := regexp.MustCompile(
-		`(?is)\bos\s*\.\s*dup2\s*\(\s*`+regexp.QuoteMeta(socketVariable)+
-			`\s*\.\s*fileno\s*\(\s*\)\s*,\s*([012])\s*\)`,
-	).FindAllStringSubmatch(script, -1)
 	seen := [3]bool{}
-	for _, handoff := range direct {
-		if len(handoff) == 2 {
-			seen[int(handoff[1][0]-'0')] = true
+	for _, handoff := range trustedPythonSocketDup2DirectPattern.FindAllStringSubmatch(script, -1) {
+		if len(handoff) == 3 && strings.EqualFold(handoff[1], socketVariable) {
+			seen[int(handoff[2][0]-'0')] = true
 		}
 	}
 	if seen[0] && seen[1] && seen[2] {
 		return true
 	}
 
-	loop := regexp.MustCompile(
-		`(?is)\bfor\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s*[\(\[]\s*0\s*,\s*1\s*,\s*2\s*[\)\]]`,
-	).FindStringSubmatch(script)
-	if len(loop) == 2 {
-		loopHandoff := regexp.MustCompile(
-			`(?is)\bos\s*\.\s*dup2\s*\(\s*` + regexp.QuoteMeta(socketVariable) +
-				`\s*\.\s*fileno\s*\(\s*\)\s*,\s*` + regexp.QuoteMeta(loop[1]) + `\s*\)`,
-		)
-		if loopHandoff.MatchString(script) {
-			return true
+	if loop := trustedPythonSocketStdioLoopPattern.FindStringSubmatch(script); len(loop) == 2 {
+		for _, handoff := range trustedPythonSocketDup2VarPattern.FindAllStringSubmatch(script, -1) {
+			if len(handoff) == 3 &&
+				strings.EqualFold(handoff[1], socketVariable) &&
+				strings.EqualFold(handoff[2], loop[1]) {
+				return true
+			}
 		}
 	}
 
-	makefile := regexp.QuoteMeta(socketVariable) + `\s*\.\s*makefile\s*\(`
-	for _, stream := range []string{"stdin", "stdout", "stderr"} {
-		streamPattern := regexp.MustCompile(
-			`(?is)\bsys\s*\.\s*` + stream + `\s*=.{0,160}?` + makefile,
-		)
-		if !streamPattern.MatchString(script) {
+	for _, streamAssign := range trustedPythonSysStreamAssignPatterns {
+		if !pythonSocketAssignsMakefileStream(script, socketVariable, streamAssign) {
 			return false
 		}
 	}
 	return true
+}
+
+func pythonSocketAssignsMakefileStream(script, socketVariable string, streamAssign *lazyregexp.Regexp) bool {
+	for offset := 0; offset < len(script); {
+		assignLoc := streamAssign.FindStringIndex(script[offset:])
+		if assignLoc == nil {
+			return false
+		}
+		assignStart := offset + assignLoc[0]
+		assignEnd := offset + assignLoc[1]
+		rest := script[assignEnd:]
+		for mkOffset := 0; mkOffset < len(rest); {
+			mkLoc := trustedPythonSocketMakefileCallPattern.FindStringIndex(rest[mkOffset:])
+			if mkLoc == nil {
+				break
+			}
+			dotPos := mkOffset + mkLoc[0]
+			identEnd := dotPos
+			for identEnd > 0 {
+				switch rest[identEnd-1] {
+				case ' ', '\t', '\n', '\f', '\r':
+					identEnd--
+					continue
+				}
+				break
+			}
+			if identEnd >= len(socketVariable) {
+				identStart := identEnd - len(socketVariable)
+				if utf8.RuneCountInString(rest[:identStart]) > 160 {
+					break
+				}
+				if strings.EqualFold(rest[identStart:identEnd], socketVariable) {
+					return true
+				}
+			}
+			mkOffset = dotPos + 1
+		}
+		offset = assignStart + 1
+	}
+	return false
 }
 
 func hasCommandDataFlow(

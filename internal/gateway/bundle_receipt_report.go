@@ -404,6 +404,8 @@ func (r *bundleReceiptReporter) reportChange(ev enterprisestatus.ChangeEvent) {
 			EventID: ev.EventID, Kind: ev.Kind, Action: ev.Action, Outcome: ev.Outcome, ReasonCode: ev.ReasonCode,
 			Actor: ev.Actor, ChangedAt: ev.Time, SHA256: ev.SHA256, PreviousSHA256: ev.PreviousSHA256,
 			KeyIDsAdded: ev.KeyIDsAdded, KeyIDsRemoved: ev.KeyIDsRemoved, SecretName: ev.SecretName,
+			OwnerProfile: ev.OwnerProfile, PreviousOwnerProfile: ev.PreviousOwnerProfile, OwnerOverlay: ev.OwnerOverlay,
+			OwnerReason: ev.OwnerReason, OwnerProvisional: ev.OwnerProvisional,
 			FirstOffer: firstOffer,
 		}, delivery, r.pins)
 	}) {

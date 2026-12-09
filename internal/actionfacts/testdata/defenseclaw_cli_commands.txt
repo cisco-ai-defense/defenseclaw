@@ -146,6 +146,7 @@ observability-v8
 openclaw
 opencode-port-clear
 opencode-port-unknown-clear
+owner
 pack
 pack-digest
 permissions
@@ -184,6 +185,7 @@ remove
 rename
 replace
 require
+reselect
 reset
 resolve-writes
 rest

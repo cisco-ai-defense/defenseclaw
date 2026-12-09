@@ -307,6 +307,94 @@ Some policy sources outrank the files DefenseClaw writes.
 | `fail` (default) | The source is a conflict and the connector counts as not covered. `ensure` and `status` warn with `machine_policy_incomplete`, which names the source, with `security_complete: false`. `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos verify` exits 1. Enrollment continues |
 | `warn` | The source is reported as a note, and the connector can still count as covered |
 
+## Machine settings from the machine owner
+
+**Preview (1.0.13).**
+
+DefenseClaw 1.0.13 and later can choose a standalone device's machine-level
+settings (destinations, sandboxes, gateway, updates, enrollment and every other
+key a guardrail profile cannot set) from the people DefenseClaw protects on it.
+The AI Defense control plane renders this for a policy set; a signed bundle
+carries it as:
+
+```yaml
+# config.yaml: the default policy's machine settings at their normal paths
+enterprise:
+  owner_selection:
+    population: enrolled
+    overlays:
+      eng-strict: policies/machine/eng-strict.yaml
+guardrail:
+  profile_selection: priority
+  default_profile: default
+  profiles:
+    default:     {mode: observe}
+    engineering: {priority: 1, machine_overlay: eng-strict, mode: action}
+    contractors: {priority: 2, mode: action}
+  profile_assignments:
+    - {profile: engineering, match: {groups: [eng]}}
+    - {profile: contractors, match: {groups: [contractors]}}
+```
+
+`policies/machine/eng-strict.yaml` is an overlay: a partial config of
+machine-level keys only, listed in the manifest and covered by its file hashes
+and signature like every other bundle file.
+
+| Step | What happens |
+| --- | --- |
+| Who counts | The accounts with an enabled row in the hook guardian's targets manifest: the people `enterprise.enrollment` enrolls (auto or manifest mode, include and exclude rules). Exempt and excluded accounts, and `root` unless `enterprise.enrollment.root: inspect` enrolls it, do not count. |
+| The owner | The highest-ranked profile any enrolled account matches by its OS groups. Only assignments with a `groups` selector and no `users`, `connectors`, `agents` or `substrate` selector can own a machine; a mixed assignment keeps its full request meaning and is not widened for ownership. Nobody matched, or nobody enrolled: the default policy. |
+| The config | `config.yaml` deep-merged with the owner's `machine_overlay`: mappings merge key by key, and any other value, a list included, replaces the one below it. A profile without `machine_overlay` keeps `config.yaml`'s own machine settings. |
+| When | Linux and macOS decide when a signed policy becomes active, at each `ensure`, the hook enumerator check (every 5 minutes), and `enterprise owner reselect`. A newly proven higher owner applies at the next check even during an earlier uncertainty retry. A lower one applies only once the directory answers for every enrolled account: an account leaves the population when the enumerator revokes its rows (after three missed passes), or leaves the profile's group. Windows decides when a signed policy becomes active. |
+| How | Through the bundle transaction: staged, verified, applied hot or by restart, confirmed by the gateway, rolled back to the last good config on failure. The gateway restarts only when the change between the two effective configs touches a restart-required key, once per change. |
+| A failed lookup | The current owner is kept: a directory that does not answer never lowers the machine settings. A first decision without facts uses the best proven owner (the default when nothing is proven), marked provisional. Linux and macOS check for a newly proven higher owner each cycle. The 1-minute-to-1-hour backoff suppresses repeated state changes while uncertainty is unchanged; it does not suppress directory lookups. Windows reevaluates when the next signed policy becomes active. |
+| A failed apply | The previous owner and its settings stay (`owner_apply_failed`), and `config.machine_owner.change_failed` is audited. |
+
+An overlay may not set `guardrail` or `application_protection`: those policy
+settings can be inherited by another person's profile and must not change
+with the machine owner. It may not set `enterprise.enrollment`, which decides
+who counts toward ownership, `enterprise.owner_selection`, `enterprise.trust`,
+or the pinned and device keys (`config_version`, `deployment_mode`, `data_dir`,
+`enterprise.profile`, `enterprise.account_join`, `enterprise.cowork_vm_sensor`,
+`gateway.api_bind`, `gateway.api_port`, `gateway.token`,
+`gateway.device_key_file`), YAML anchors, aliases or merge keys, or a literal
+secret. Signing, verifying and applying a bundle check
+`config.yaml` with each overlay against the closed schema and the managed
+checks; a bundle whose overlay fails is refused with `overlay_refused`.
+An overlay can set the machine's `sandbox.admin` and `routing.admin` floors;
+those floors affect every person on the device, and each person's profile can
+only tighten them. The control plane must account for that shared effect when
+it signs different owner overlays.
+
+The signed effective policy digest is `config.yaml`'s own. With an overlay the
+device confirms the digest it computes for the installed effective config, and
+the receipt says so (`digest_owner_overlay`); `files[]` hashes still bind every
+byte.
+
+Read the decision as root:
+
+```bash
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise owner status --json
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise owner reselect --json
+```
+
+`enterprise bundle status --json` reports the same `owner` block. It is stored
+in `owner-state.json` next to `bundle-state.json` and holds the owner profile,
+its overlay, whether it is provisional, the enrolled and unresolved counts, a
+digest of the population and the decision time: never a user name, uid or SID.
+The management agent does not forward it. Owner changes are audited as
+`config.machine_owner.changed`, `config.machine_owner.provisional` and
+`config.machine_owner.change_failed`, with profile and overlay keys only.
+
+| OS | Owner decided |
+| --- | --- |
+| Linux, macOS | When a signed bundle is applied, at each `ensure`, the enumerator trigger and `enterprise owner reselect`. |
+| Windows | When a signed bundle is applied. The enumerator trigger and `reselect` are not available on Windows yet. |
+
+Devices before 1.0.13 refuse these keys; the control plane gives their device
+groups a compatibility render (the default policy's machine settings and
+strictest profile selection).
+
 ## Inspect, export and verify
 
 These commands read the managed config and machine policy; they never write it. Run them as root (Linux and macOS) or from an elevated PowerShell 7 session (Windows). They find the managed config themselves.

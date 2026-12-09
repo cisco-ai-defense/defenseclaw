@@ -239,6 +239,12 @@ const propWinDir = `C:\Users\u\.ssh`
 var broadTemplates = []broadTemplate{
 	// base64 (macOS -o / --output writes its output file; GNU has no such flag)
 	{`base64 -o {M} f`, refWrites, "posix"},
+	{`nc -o {M} example.test 4444`, refWrites, "posix"},
+	{`nc example.test 4444`, refNoWrite, "posix"},
+	{`ncat -o {M} example.test 4444`, refWrites, "posix"},
+	{`netcat -o {M} example.test 4444`, refWrites, "posix"},
+	{`telnet -n {M} example.test 23`, refWrites, "posix"},
+	{`telnet example.test 23`, refNoWrite, "posix"},
 	{`base64 --output {M} f`, refWrites, "posix"},
 	{`base64 -i f -o {M}`, refWrites, "posix"},
 	{`base64 --input f --output {M}`, refWrites, "posix"},

@@ -111,7 +111,9 @@ func (o Options) maxEffects() int {
 }
 
 const (
-	defaultMaxEffects = 256
+	// DefaultMaxEffects is the default cap on extracted and projected effects.
+	DefaultMaxEffects = 256
+	defaultMaxEffects = DefaultMaxEffects
 	// maxNestedDepth is how many levels of nested script text are lowered
 	// (sh -c inside eval inside source ...). Each level is counted work under
 	// walkWorkBudget; past it the call has a nesting_limit unknown (DET111 D1:

@@ -92,6 +92,11 @@ type SignedVersion struct {
 	Manifest *Manifest
 	KeyID    string
 	Rendered []byte
+	// Overlay is the owner overlay the installed config holds
+	// (CheckSignedActivation; "" for config.yaml alone). bundle keeps the
+	// verified files, for the overlay renderings.
+	Overlay string
+	bundle  *Bundle
 }
 
 // ActivationInput is what CheckSignedActivation and SignedVersions read.
@@ -162,7 +167,7 @@ func CheckStoredVersion(in ActivationInput, name string) (*SignedVersion, *Activ
 	if err != nil {
 		return nil, refusal(ActivationConfig, "the stored bundle config cannot be rendered: %s", boundedDetail(err.Error()))
 	}
-	return &SignedVersion{Dir: name, Manifest: m, KeyID: sig.KeyID, Rendered: rendered}, nil
+	return &SignedVersion{Dir: name, Manifest: m, KeyID: sig.KeyID, Rendered: rendered, bundle: b}, nil
 }
 
 // CheckSignedActivation admits raw, the installed config.yaml a generation
@@ -199,12 +204,33 @@ func CheckSignedActivation(in ActivationInput, bundleID string, version uint64, 
 		if bytes.Equal(v.Rendered, raw) {
 			return v, nil
 		}
+		// config.yaml with the machine owner's overlay (owner_overlay.go):
+		// every byte is the signed bundle's, the overlay picked among the
+		// ones config.yaml lists.
+		if overlay, ok := matchOwnerOverlay(v, filepath.Join(in.BundlesDir, v.Dir), raw); ok {
+			v.Overlay = overlay
+			return v, nil
+		}
 		if first.Cause == ActivationNotStored {
 			first = &ActivationRefusal{Cause: ActivationConfig, Detail: "the installed config.yaml is not the config this signed bundle renders"}
 		}
 	}
 	first.BundleID, first.Version = bundleID, version
 	return nil, first
+}
+
+// matchOwnerOverlay reports the overlay of v whose effective config,
+// rendered against dir, is raw.
+func matchOwnerOverlay(v *SignedVersion, dir string, raw []byte) (string, bool) {
+	if v == nil || v.bundle == nil {
+		return "", false
+	}
+	keys, err := OwnerOverlayKeys(v.bundle)
+	if err != nil || len(keys) == 0 {
+		return "", false
+	}
+	overlay, ok := MatchEffectiveConfig(v.bundle, dir, raw, "")
+	return overlay, ok && overlay != ""
 }
 
 // SignedVersions lists every stored version directory that passes

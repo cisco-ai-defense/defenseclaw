@@ -114,17 +114,24 @@ var (
 		return halfSource{linuxSource: half, cancel: cancel}, nil
 	}
 	startFileHalf = func(ctx context.Context, homes []string) (nativeHalf, error) {
-		ctx, cancel := context.WithCancel(ctx)
-		half := &linuxSource{buffer: NewBuffer(), homeDirs: homes}
-		if err := half.startFanotify(); err != nil {
-			cancel()
-			return nil, err
-		}
-		half.wg.Add(1)
-		go func() { defer half.wg.Done(); half.readFanotify(ctx) }()
-		return halfSource{linuxSource: half, cancel: cancel}, nil
+		return startFanotifyHalf(ctx, homes, false, nil)
 	}
 )
+
+func startFanotifyHalf(ctx context.Context, homes []string, fileDrop bool, roots []string) (nativeHalf, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	half := &linuxSource{buffer: NewBuffer(), homeDirs: homes, fileDropRequested: fileDrop, fileDropRoots: roots}
+	err := half.startFanotify()
+	half.startTempFanotify()
+	if err != nil && !half.tempFanotifyLive.Load() {
+		cancel()
+		return nil, err
+	}
+	half.startFanotifyReaders(ctx)
+	// A running temp-only half still carries the ordinary fanotify error for
+	// coverage reporting. startFiles keeps any returned half active.
+	return halfSource{linuxSource: half, cancel: cancel}, err
+}
 
 // NewTetragonSource returns the managed Linux helper's Plane C source. It is
 // never used by a per-user gateway: only the helper, which reads its mode
@@ -141,12 +148,14 @@ func NewTetragonSource(homeDirs []string, options TetragonOptions) Source {
 }
 
 type tetragonSource struct {
-	homes     []string
-	options   TetragonOptions
-	buffer    *Buffer
-	changes   chan struct{}
-	closeDone chan struct{}
-	now       func() time.Time
+	homes             []string
+	options           TetragonOptions
+	buffer            *Buffer
+	changes           chan struct{}
+	closeDone         chan struct{}
+	now               func() time.Time
+	fileDropRequested bool
+	fileDropRoots     []string
 
 	mu      sync.Mutex
 	closed  bool
@@ -201,6 +210,12 @@ type tetragonSource struct {
 	twins map[twinKey][]twinSeen
 }
 
+func (s *tetragonSource) EnableFileDropAccess() { s.fileDropRequested = true }
+
+func (s *tetragonSource) SetFileDropRoots(roots []string) {
+	s.fileDropRoots = copyLinuxFileDropRoots(roots)
+}
+
 // twinKey is one open as a controls event reports it.
 type twinKey struct {
 	execID, path, control string
@@ -246,7 +261,7 @@ func (s *tetragonSource) Start(ctx context.Context) error {
 		s.startFallback(ctx, reasonOf(dialErr))
 		s.report()
 	}
-	if len(s.homes) > 0 {
+	if len(s.homes) > 0 || s.fileDropRequested && len(s.fileDropRoots) > 0 {
 		s.startFiles(ctx)
 	} else {
 		s.mu.Lock()
@@ -387,7 +402,13 @@ func (s *tetragonSource) startFiles(ctx context.Context) {
 	}
 	s.filesStarting = true
 	s.mu.Unlock()
-	files, err := startFileHalf(ctx, s.homes)
+	var files nativeHalf
+	var err error
+	if s.fileDropRequested {
+		files, err = startFanotifyHalf(ctx, s.homes, true, s.fileDropRoots)
+	} else {
+		files, err = startFileHalf(ctx, s.homes)
+	}
 	s.mu.Lock()
 	s.filesStarting = false
 	if s.closed {
@@ -631,6 +652,12 @@ func (s *tetragonSource) feedEnded(ctx context.Context, feed KernelFeed, err err
 func (s *tetragonSource) forwardNative(half nativeHalf, source EventSource) {
 	for event := range half.Events() {
 		event.Source = source
+		if source == SourceFanotify && event.Kind == KindFileAccess {
+			// Tetragon open facts may share the actor and path, but they
+			// cannot replace a data-access notification with file identity.
+			s.buffer.Push(event)
+			continue
+		}
 		if event.Exe == "" && event.PID > 0 {
 			event.Exe = procExe(event.PID)
 		}
@@ -820,7 +847,7 @@ func (s *tetragonSource) evaluateHandoff(ctx context.Context, now time.Time) {
 	since := latest(s.fileSince, s.observeSince)
 	healthy := enabled && !s.throttled && !s.fileSince.IsZero() && !s.lossAt.After(s.fileSince) &&
 		now.Sub(since) >= handoffWindow
-	handOff := healthy && s.files != nil && !s.handed
+	handOff := healthy && s.files != nil && !s.handed && !halfFileDropAvailable(s.files)
 	takeBack := s.handed && !healthy && (!enabled || s.throttled || s.lossAt.After(since))
 	var files *retiringHalf
 	if handOff {
@@ -896,7 +923,17 @@ func (s *tetragonSource) Coverage() (coverage Coverage) {
 	backend := s.backend
 	backend.Policies = append([]BackendPolicy(nil), s.backend.Policies...)
 	backend.EventsLost = s.dropped + s.knownLost
-	coverage = Coverage{Backend: &backend}
+	coverage = Coverage{Backend: &backend, FileDropAccess: halfFileDropAvailable(s.files)}
+	baselineAvailable := s.files != nil
+	if half, ok := s.files.(halfSource); ok {
+		baselineAvailable = half.fanotifyLive.Load()
+		if limitation := half.tempFileDropLimitation(); limitation != "" {
+			coverage.Limitations = append(coverage.Limitations, limitation)
+		}
+	} else if s.fileDropRequested && len(s.fileDropRoots) > 0 && s.files == nil {
+		coverage.Limitations = append(coverage.Limitations,
+			"scoped file-drop fanotify is unavailable for configured private temp directories")
+	}
 	// The stream's own buffer and the native halves' (running or stopped)
 	// are DefenseClaw losses, not Tetragon's: named apart from EventsLost
 	// (GAP-0071).
@@ -927,7 +964,7 @@ func (s *tetragonSource) Coverage() (coverage Coverage) {
 			"process events need Tetragon or the netlink connector: "+s.fallback+"; cn_proc: "+errText(s.procErr))
 	}
 	switch {
-	case s.files != nil:
+	case baselineAvailable:
 		files = "fanotify"
 		coverage.Kinds = append(coverage.Kinds, KindFileRead, KindFileWrite)
 	case s.handed && s.feed != nil:
@@ -951,6 +988,11 @@ func (s *tetragonSource) Coverage() (coverage Coverage) {
 	}
 	coverage.Mechanism = strings.Join(nonEmpty(process, files), " + ")
 	return coverage
+}
+
+func halfFileDropAvailable(half nativeHalf) bool {
+	source, ok := half.(interface{ Coverage() Coverage })
+	return ok && source.Coverage().FileDropAccess
 }
 
 func errText(err error) string {

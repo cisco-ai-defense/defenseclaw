@@ -43,16 +43,17 @@ import (
 // host from a blind sensor -- and that is the one confusion this subsystem
 // exists to prevent.
 type aiRuntimeResponse struct {
-	Enabled                 bool               `json:"enabled"`
-	ScannedAt               string             `json:"scanned_at,omitempty"`
-	Findings                []aiRuntimeFinding `json:"findings"`
-	Planes                  []aiRuntimePlane   `json:"planes"`
-	ProcessesObserved       int                `json:"processes_observed"`
-	ProcessesSkipped        int                `json:"processes_skipped"`
-	ConnectionsObserved     int                `json:"connections_observed"`
-	ConnectionsUnattributed int                `json:"connections_unattributed"`
-	HostPlaneObservations   int64              `json:"host_plane_observations"`
-	HostPlaneGated          int64              `json:"host_plane_gated"`
+	Enabled                 bool                      `json:"enabled"`
+	ScannedAt               string                    `json:"scanned_at,omitempty"`
+	Findings                []aiRuntimeFinding        `json:"findings"`
+	Planes                  []aiRuntimePlane          `json:"planes"`
+	RuntimeVisibility       *sensor.RuntimeVisibility `json:"runtime_visibility,omitempty"`
+	ProcessesObserved       int                       `json:"processes_observed"`
+	ProcessesSkipped        int                       `json:"processes_skipped"`
+	ConnectionsObserved     int                       `json:"connections_observed"`
+	ConnectionsUnattributed int                       `json:"connections_unattributed"`
+	HostPlaneObservations   int64                     `json:"host_plane_observations"`
+	HostPlaneGated          int64                     `json:"host_plane_gated"`
 	// HostPlaneContainerEvents counts the host-plane events of container
 	// processes, which never join a host agent session.
 	HostPlaneContainerEvents int64 `json:"host_plane_container_events,omitempty"`
@@ -330,6 +331,7 @@ func renderAIRuntimeSnapshot(snapshot sensor.Snapshot) aiRuntimeResponse {
 		Enabled:                  true,
 		Findings:                 make([]aiRuntimeFinding, 0, len(snapshot.Findings)),
 		Planes:                   make([]aiRuntimePlane, 0, len(snapshot.Planes)),
+		RuntimeVisibility:        snapshot.RuntimeVisibility,
 		ProcessesObserved:        snapshot.ProcessesObserved,
 		ProcessesSkipped:         snapshot.ProcessesSkipped,
 		ConnectionsObserved:      snapshot.ConnectionsObserved,

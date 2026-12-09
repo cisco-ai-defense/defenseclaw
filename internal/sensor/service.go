@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -123,6 +124,9 @@ type Options struct {
 	// (hook_seen=false). Elsewhere (the Cowork VM, per-user installs) hooks
 	// are not machine policy and no hook_seen label is given.
 	ManagedHooks bool
+	// RuntimeLifecycleCountsOnly keeps account-level lifecycle identifiers
+	// off the host-wide runtime API in managed or brokered deployments.
+	RuntimeLifecycleCountsOnly bool
 	// Acquirer is where the privileged reads come from: directly from this
 	// process, or brokered by a helper that holds the privilege the gateway
 	// deliberately does not. Defaults to reading directly.
@@ -140,10 +144,12 @@ type Service struct {
 	hostPlaneStartErr string
 	dnsCaptureErr     string
 
-	tracker   *agentchain.Tracker
-	hostPlane *hostPlane
-	dnsCache  *dnscapture.Cache
-	dnsCap    dnscapture.Capturer
+	tracker           *agentchain.Tracker
+	hostPlane         *hostPlane
+	runtimeVisibility *runtimeTracker
+	runtimeLifecycle  *runtimeLifecycleLog
+	dnsCache          *dnscapture.Cache
+	dnsCap            dnscapture.Capturer
 
 	// hostPlaneRetrying is set while Plane C is down and the supervisor will
 	// start it again, so the reason says the gap is being closed.
@@ -175,6 +181,12 @@ type Service struct {
 	// process's pid starts its own episode, and so its own finding
 	// (GAP-1372).
 	episodes map[procprobe.ProcKey]*episode
+	// externalChannels is allocated only for hosted file-drop evidence. Poll
+	// owns it, along with the two socket / process snapshots it correlates.
+	externalChannels externalChannelTracker
+	// lastNativeFileDrops is owned by Poll. Keep it across a failed sample
+	// for session continuity, but do not publish it for attribution.
+	lastNativeFileDrops *nativeFileDropSnapshot
 
 	// owners remembers the owner of each process instance the polls have
 	// seen, so a finding keeps the owner of the process it saw after that
@@ -289,7 +301,11 @@ func New(options Options) (*Service, error) {
 		dnsCap   dnscapture.Capturer
 	)
 	if options.Config.DNSCapture {
-		dnsCache = dnscapture.NewCache()
+		if externalFileDropSelected(options) {
+			dnsCache = dnscapture.NewEvidenceCache()
+		} else {
+			dnsCache = dnscapture.NewCache()
+		}
 		dnsCap = options.Acquirer.DNSCapturer()
 	}
 	if options.Resolver == nil {
@@ -302,6 +318,14 @@ func New(options Options) (*Service, error) {
 	}
 	if options.NewPlaneSource == nil {
 		options.NewPlaneSource = options.Acquirer.PlaneSource
+	}
+	if !options.SecureClient && options.Config.EffectiveFileDropDetection() && !options.Acquirer.Brokered() {
+		create := options.NewPlaneSource
+		options.NewPlaneSource = func(homes []string) plane.Source {
+			source := create(homes)
+			plane.SetFileDropRoots(source, options.Config.FileDropRoots)
+			return source
+		}
 	}
 	service := &Service{
 		options:  options,
@@ -319,6 +343,11 @@ func New(options Options) (*Service, error) {
 			service.planeAOn = true
 		case "b":
 			service.planeBOn = true
+		case "d":
+			if options.Config.Enabled && !options.SecureClient {
+				service.runtimeVisibility = &runtimeTracker{}
+				service.runtimeLifecycle = &runtimeLifecycleLog{countsOnly: options.RuntimeLifecycleCountsOnly}
+			}
 		}
 	}
 	for _, selected := range options.Config.EffectivePlanes() {
@@ -338,6 +367,12 @@ func New(options Options) (*Service, error) {
 			options.Config.EffectiveChainWindow(),
 			scoring.KillChainMinStages,
 		)
+		service.hostPlane.enableFileDropDetection = !options.SecureClient && options.Config.EffectiveFileDropDetection()
+		service.hostPlane.fileDropBrokered = options.Acquirer.Brokered()
+		service.hostPlane.nativeFileDropOn = runtime.GOOS == "linux" && service.hostPlane.enableFileDropDetection
+		if service.RuntimeLifecycleEnabled() {
+			service.hostPlane.runtimeTools = newRuntimeObservedTools(service.RecordRuntimeLifecycle, service.noteRuntimeLifecycleLoss)
+		}
 	}
 	if service.hostPlane != nil && options.Acquirer.Brokered() {
 		if options.ManagedHooks {
@@ -395,9 +430,9 @@ func (s *Service) TakeSnapshot() Snapshot {
 	return s.withLiveState(snapshot)
 }
 
-// withLiveState adds what changes between polls: Plane C's current backend
-// and the latest customer kernel events.
+// withLiveState adds the asynchronous runtime and kernel observations.
 func (s *Service) withLiveState(snapshot Snapshot) Snapshot {
+	snapshot = s.withRuntimeLifecycle(snapshot)
 	if s.hostPlane == nil || len(snapshot.Planes) == 0 {
 		return snapshot
 	}
@@ -409,6 +444,19 @@ func (s *Service) withLiveState(snapshot Snapshot) Snapshot {
 	}
 	snapshot.Planes = planes
 	snapshot.RecentCustomerKernelEvents, _, _ = s.hostPlane.customerSnapshot()
+	return snapshot
+}
+
+func (s *Service) withRuntimeLifecycle(snapshot Snapshot) Snapshot {
+	if !s.RuntimeLifecycleEnabled() {
+		return snapshot
+	}
+	visibility := RuntimeVisibility{Observed: []RuntimeInstance{}, Partial: true}
+	if snapshot.RuntimeVisibility != nil {
+		visibility = *snapshot.RuntimeVisibility
+	}
+	visibility.Lifecycle = s.runtimeLifecycle.snapshot()
+	snapshot.RuntimeVisibility = &visibility
 	return snapshot
 }
 
@@ -714,6 +762,20 @@ func (s *Service) superviseHostPlane(ctx context.Context, firstTry chan<- struct
 	}
 }
 
+func (s *Service) processesForPoll(ctx context.Context) ([]procprobe.Process, int, error) {
+	if source, ok := s.options.Acquirer.(acquire.FileDropProcessSource); ok && s.externalFileDropEnabled() {
+		return source.ProcessesWithOwnership(ctx)
+	}
+	if s.hostPlane != nil && s.hostPlane.enableFileDropDetection {
+		_, _, running, coverage := s.hostPlane.stats()
+		if source, ok := s.options.Acquirer.(acquire.FileDropProcessSource); ok && running &&
+			coverage.FileDropAccess && !coverage.FileDropPathOnly {
+			return source.ProcessesWithOwnership(ctx)
+		}
+	}
+	return s.options.Acquirer.Processes(ctx)
+}
+
 // Poll runs one sampling cycle and replaces the snapshot.
 func (s *Service) Poll(ctx context.Context) Snapshot {
 	s.pollMu.Lock()
@@ -727,9 +789,25 @@ func (s *Service) Poll(ctx context.Context) Snapshot {
 	// new peers turn one poll into minutes. Cap the whole naming phase and
 	// let the poll's own cancellation reach it -- an unnamed peer is still a
 	// recorded observation, a poll that never returns is not.
-	processes, processSkipped, processErr := s.options.Acquirer.Processes(ctx)
+	processes, processSkipped, processErr := s.processesForPoll(ctx)
+	if s.hostPlane != nil && s.hostPlane.nativeFileDropOn {
+		var native *nativeFileDropSnapshot
+		if processErr == nil {
+			native = newNativeFileDropSnapshot(processes, s.lastNativeFileDrops)
+			s.lastNativeFileDrops = native
+		}
+		s.hostPlane.nativeFileDrops.Store(native)
+	}
+	var visibility *RuntimeVisibility
+	if s.runtimeVisibility != nil {
+		visibility = s.runtimeVisibility.observe(now, processes, processSkipped, processErr)
+	}
 	connections, unattributed, connectionErr := s.options.Acquirer.Connections(ctx)
 	processesObserved, connectionsObserved := len(processes), len(connections)
+	var externalPeers map[int]map[string]bool
+	if processErr == nil && connectionErr == nil {
+		externalPeers = s.externalFileDropPeers(connections, now)
+	}
 
 	// Kernel connects since the last poll (Tetragon, observe and enforce) are
 	// connections of their processes: a connect that opened and closed
@@ -760,7 +838,7 @@ func (s *Service) Poll(ctx context.Context) Snapshot {
 		row := agentchain.ProcessRow{
 			PID: process.PID, PPID: process.PPID,
 			Name: process.Name, Cmdline: process.Cmdline, Start: process.StartedAt,
-			UserSID: process.UserSID,
+			UserSID: process.UserSID, UID: process.EffectiveUID,
 		}
 		rows = append(rows, row)
 	}
@@ -781,6 +859,7 @@ func (s *Service) Poll(ctx context.Context) Snapshot {
 			sanctioned[trimmed] = true
 		}
 	}
+	s.observeExternalFileDrops(ctx, now, processes, externalPeers, sanctioned)
 
 	minRisk := s.options.Config.EffectiveMinRisk()
 	findings := make([]Finding, 0, 8)
@@ -878,11 +957,19 @@ func (s *Service) Poll(ctx context.Context) Snapshot {
 		ScannedAt:               now,
 		Findings:                findings,
 		Planes:                  s.planeHealth(now, processErr == nil, connectionErr == nil),
+		RuntimeVisibility:       visibility,
 		ProcessesObserved:       processesObserved,
 		ProcessesSkipped:        processSkipped,
 		ConnectionsObserved:     connectionsObserved,
 		KernelConnectsDropped:   connectsDropped,
 		ConnectionsUnattributed: unattributed,
+	}
+	if visibility != nil && visibility.Partial && processErr == nil {
+		for index := range snapshot.Planes {
+			if snapshot.Planes[index].Plane == platform.PlaneD && snapshot.Planes[index].Running {
+				snapshot.Planes[index].Reason = "some process instances were inaccessible, missing birth times, or exceeded the observation limit"
+			}
+		}
 	}
 	if s.hostPlane != nil {
 		classified, gated, _, _ := s.hostPlane.stats()
@@ -926,7 +1013,7 @@ func (s *Service) Poll(ctx context.Context) Snapshot {
 	s.snapshot = snapshot
 	snapshot.Kernel = copyKernelState(s.kernel)
 	s.mu.Unlock()
-	return snapshot
+	return s.withRuntimeLifecycle(snapshot)
 }
 
 // carryForward joins the events of a snapshot nobody took with a new poll's,
@@ -1009,19 +1096,23 @@ func (s *Service) episodeFor(key procprobe.ProcKey, now time.Time) *episode {
 	return state
 }
 
-// planeHealth reports every plane, always all three.
+// planeHealth reports the original planes and Plane D when selected and supported
+// by the deployment profile.
 //
 // Emitted on every tick including zero. If health were reported only while a
 // plane was working, a subscription that died would leave no trace, and
 // absence is the hardest thing to alert on.
 func (s *Service) planeHealth(now time.Time, processOK, connectionOK bool) []PlaneHealth {
 	capabilities := s.options.Platform.Capabilities()
-	selected := make(map[string]bool, 3)
+	selected := make(map[string]bool, len(platform.Planes))
 	for _, plane := range s.options.Config.EffectivePlanes() {
 		selected[plane] = true
 	}
 	health := make([]PlaneHealth, 0, len(platform.Planes))
 	for _, plane := range platform.Planes {
+		if plane == platform.PlaneD && s.runtimeVisibility == nil {
+			continue
+		}
 		capability := capabilities[plane]
 		entry := PlaneHealth{
 			Selected:  selected[string(plane)],
@@ -1078,6 +1169,11 @@ func (s *Service) planeHealth(now time.Time, processOK, connectionOK bool) []Pla
 			}
 			if entry.Running {
 				entry.Backend = s.hostPlaneBackend()
+			}
+		case platform.PlaneD:
+			entry.Running = capability.Available && processOK
+			if capability.Available && !processOK {
+				entry.Reason = "process table unreadable"
 			}
 		}
 		if entry.Running {
@@ -1216,10 +1312,20 @@ func (s *Service) hostPlaneHealth(capability platform.Capability) (running bool,
 	// Partial coverage is running, with the gap named. Reporting it as fully
 	// up would hide a whole missing event class; reporting it as down would
 	// discard the half that works.
-	if !coverage.Complete() || len(coverage.Limitations) > 0 {
-		return true, coverage.Mechanism, strings.Join(coverage.Limitations, "; ")
+	reason = strings.Join(coverage.Limitations, "; ")
+	if s.hostPlane.enableFileDropDetection {
+		fileDropLimit := "file-drop detection is limited to the paths watched by this source"
+		if !coverage.FileDropAccess {
+			fileDropLimit = "file-drop detection is unavailable because this source cannot establish read and write access"
+		} else if coverage.FileDropPathOnly {
+			fileDropLimit = "file-drop evidence corroborates an audited path without native file identity"
+		}
+		if reason != "" {
+			reason += "; "
+		}
+		reason += fileDropLimit
 	}
-	return true, coverage.Mechanism, ""
+	return true, coverage.Mechanism, reason
 }
 
 // hostPlaneBackend is a copy of the running Plane C source's backend: what
@@ -1270,7 +1376,10 @@ func (s *Service) hostPlaneFindings(
 			PID: session.RootPID, AgentName: session.AgentName, ExeName: session.AgentName,
 			StartedAt: session.RootStart,
 		})
-		account := owners.resolve(session.Processes, session.ConfigPaths)
+		account := owner{Attribution: AttributionUnattributed}
+		if !session.NativeFileDrop {
+			account = owners.resolve(session.Processes, session.ConfigPaths)
+		}
 		if account.Attribution == AttributionUnattributed && session.Root.UID != nil {
 			// The kernel event that started the root process (Tetragon's exec,
 			// the Linux helper's or event source's, or the macOS Endpoint

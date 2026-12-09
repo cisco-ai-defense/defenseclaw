@@ -2986,7 +2986,7 @@ func publishWindowsManagedFileFresh(path string, data []byte, userReadable bool)
 	// Publish the protected stage with one rename. writeWindowsManagedFile's
 	// unchanged-content check avoids replacing a stable name during an
 	// ordinary ensure.
-	if err := safefile.ReplaceFileAtomically(tempPath, path); err != nil {
+	if err := safefile.ReplaceFileAtomicallyClassic(tempPath, path); err != nil {
 		return fmt.Errorf("enterprise hooks: publish managed policy %s: %w", path, err)
 	}
 	if err := setWindowsManagedPolicyProtection(path, false, userReadable); err != nil {

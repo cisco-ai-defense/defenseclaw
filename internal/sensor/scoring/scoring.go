@@ -124,6 +124,7 @@ const (
 	WeightConfigPersistence   = 30
 	WeightEncodedPayload      = 25
 	WeightPublicExfilSurface  = 35
+	WeightLocalSharedChannel  = 35
 	WeightLocalMCPServer      = 20
 
 	// WeightKillChain is awarded once when a session has moved through enough
@@ -189,14 +190,16 @@ func ConfidenceWeighted(baseWeight int, confidence float64) int {
 
 // hostPlaneWeights is every Plane C signal weight, keyed by signal id.
 var hostPlaneWeights = map[string]int{
-	"agent_credential_access":    WeightCredentialAccess,
-	"agent_identity_creation":    WeightIdentityCreation,
-	"agent_privilege_escalation": WeightPrivilegeEscalation,
-	"agent_persistence":          WeightPersistence,
-	"agent_config_persistence":   WeightConfigPersistence,
-	"agent_encoded_payload":      WeightEncodedPayload,
-	"agent_public_exfil_surface": WeightPublicExfilSurface,
-	"agent_local_mcp_server":     WeightLocalMCPServer,
+	"agent_credential_access":           WeightCredentialAccess,
+	"agent_identity_creation":           WeightIdentityCreation,
+	"agent_privilege_escalation":        WeightPrivilegeEscalation,
+	"agent_persistence":                 WeightPersistence,
+	"agent_config_persistence":          WeightConfigPersistence,
+	"agent_encoded_payload":             WeightEncodedPayload,
+	"agent_public_exfil_surface":        WeightPublicExfilSurface,
+	"agent_shared_channel_use_local":    WeightLocalSharedChannel,
+	"agent_shared_channel_use_external": WeightLocalSharedChannel,
+	"agent_local_mcp_server":            WeightLocalMCPServer,
 }
 
 // HostPlaneWeight returns the base weight for a Plane C signal id.

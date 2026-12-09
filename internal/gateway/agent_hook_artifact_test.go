@@ -139,28 +139,21 @@ func TestPromotedArtifactFindingsBlocksOnlyAuthoritativeFinalBytes(t *testing.T)
 // migrated 0.8.x literal rule, ACME-OWN-MARKER (acme.own-7f3c).
 func installMigratedLiteralConnector(t *testing.T, connectorName string) {
 	t.Helper()
-	old := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(old, "rules"), 0o755); err != nil {
+	rebased := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(rebased, "rules"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	own := "version: 1\ncategory: acme-markers\nrules:\n" +
-		"  - id: ACME-OWN-MARKER\n    pattern: 'acme\\.own-7f3c'\n    title: \"Own marker\"\n    severity: CRITICAL\n    confidence: 0.99\n    tags: [marker]\n"
-	if err := os.WriteFile(filepath.Join(old, "rules", "acme.yaml"), []byte(own), 0o644); err != nil {
+		"  - id: ACME-OWN-MARKER\n" +
+		"    pattern: 'acme\\.own-7f3c'\n" +
+		"    expression: \"f.commands.exists(c, c.argv.exists(a, a.startsWith('acme.own-7f3c') || a.endsWith('acme.own-7f3c'))) || f.paths.exists(p, p.value.contains('acme.own-7f3c')) || f.network.exists(n, n.host.contains('acme.own-7f3c'))\"\n" +
+		"    migrated_literal: true\n" +
+		"    title: \"Own marker\"\n" +
+		"    severity: CRITICAL\n" +
+		"    confidence: 0.99\n" +
+		"    tags: [marker]\n"
+	if err := os.WriteFile(filepath.Join(rebased, "rules", "acme.yaml"), []byte(own), 0o644); err != nil {
 		t.Fatal(err)
-	}
-	plan, err := guardrail.PlanRulePackRebase(old)
-	if err != nil || plan == nil || len(plan.Expressed) != 1 {
-		t.Fatalf("PlanRulePackRebase = %+v, %v", plan, err)
-	}
-	rebased := t.TempDir()
-	for rel, data := range plan.Files {
-		target := filepath.Join(rebased, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(target, data, 0o644); err != nil {
-			t.Fatal(err)
-		}
 	}
 	pack, err := guardrail.LoadRulePack(rebased)
 	if err != nil {
@@ -988,38 +981,8 @@ func TestExperimentalArtifactPromotionPanicUsesFailMode(t *testing.T) {
 // blocks it in a list, a sequence, a pipeline, a subshell or the background.
 func TestPromotedArtifactInCompoundCommandIsEnforced(t *testing.T) {
 	requireNativePOSIXArtifactHost(t)
-	old := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(old, "rules"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	own := "version: 1\ncategory: acme-markers\nrules:\n" +
-		"  - id: ACME-OWN-MARKER\n    pattern: 'acme\\.own-7f3c'\n    title: \"Own marker\"\n    severity: CRITICAL\n    confidence: 0.99\n    tags: [marker]\n"
-	if err := os.WriteFile(filepath.Join(old, "rules", "acme.yaml"), []byte(own), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	plan, err := guardrail.PlanRulePackRebase(old)
-	if err != nil || plan == nil || len(plan.Expressed) != 1 {
-		t.Fatalf("PlanRulePackRebase = %+v, %v", plan, err)
-	}
-	rebased := t.TempDir()
-	for rel, data := range plan.Files {
-		target := filepath.Join(rebased, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(target, data, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	pack, err := guardrail.LoadRulePack(rebased)
-	if err != nil {
-		t.Fatal(err)
-	}
 	const connectorName = "artifact-compound-command-test"
-	if err := ApplyConnectorRulePackOverrides(connectorName, pack); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { RemoveConnectorRulePackOverrides(connectorName) })
+	installMigratedLiteralConnector(t, connectorName)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "heredoc.sh")
 	body := "#!/bin/sh\ncat > /tmp/acme-marker.txt <<'EOF'\nacme.own-7f3c\nEOF\n"

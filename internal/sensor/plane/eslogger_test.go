@@ -44,7 +44,7 @@ func TestEndpointSecurityEventsNameTheEffectiveUIDAndItsAccount(t *testing.T) {
 		if err := json.Unmarshal([]byte(tc.raw), &message); err != nil {
 			t.Fatalf("%s: decode: %v", tc.name, err)
 		}
-		event, ok := translateES(message, watched, owner)
+		event, ok := translateES(message, watched, owner, nil)
 		if !ok {
 			t.Fatalf("%s: the message did not translate", tc.name)
 		}

@@ -1,0 +1,480 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"encoding/json"
+	"os"
+	"runtime"
+	"slices"
+	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/effectrules"
+	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
+)
+
+// V2EvalRequest is the standalone input to Detection Engine v2
+// (internal/effects + internal/effects/fsres + internal/effectrules +
+// internal/guardrail/decide), with no dependency on v1 actionfacts or
+// hookpaths.
+type V2EvalRequest struct {
+	Tool                 string
+	Command              string
+	Argv                 []string
+	Args                 json.RawMessage
+	CWD                  string
+	ActiveHome           string
+	ActiveShell          string
+	Connector            string
+	ToolResourceIdentity string
+	ActiveAgentFiles     []string
+	Dialect              effects.Dialect
+	Windows              bool
+	Login                string
+	Profile              string // "default" | "permissive" | "strict"
+	Managed              bool
+	Tier                 effectTierMode // tierFull (default) | tierRestricted
+	Resolver             fsres.Resolver
+	Lstat                func(string) (os.FileInfo, error)
+	SkipLocalFS          bool
+}
+
+// V2EvalResult is the standalone verdict produced solely by Detection Engine v2.
+type V2EvalResult struct {
+	Action   string
+	Severity string
+	Tier     string
+	RuleIDs  []string
+	Sets     []string
+	Reach    []string
+	Effects  int
+	Unknowns int
+	Findings []RuleFinding
+	Shadow   EffectShadowResult
+	Reason   string
+	// ExtractResult is retained for diagnostics and parity root-cause analysis.
+	ExtractResult effects.Result
+}
+
+func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
+	windows := req.Windows || windowsShapedPath(req.CWD) || windowsShapedPath(req.ActiveHome)
+	flavor := effects.FlavorPOSIX
+	if windows {
+		flavor = effects.FlavorWindows
+	}
+	dialect := req.Dialect
+	switch dialect {
+	case effects.DialectPowerShell, effects.DialectCMD:
+		flavor = effects.FlavorWindows
+	case effects.DialectPOSIX:
+	default:
+		if windows && req.Connector == "claudecode" && strings.EqualFold(req.Tool, "Bash") {
+			dialect = effects.DialectPOSIX
+		}
+	}
+	opts := effects.Options{
+		Flavor:      flavor,
+		Dialect:     dialect,
+		Home:        req.ActiveHome,
+		CWD:         req.CWD,
+		Account:     effects.AccountRecord{Home: req.ActiveHome, Shell: req.ActiveShell},
+		BSDUserland: effectBSDUserland(effectHostGOOS, flavor),
+	}
+	if flavor == effects.FlavorWindows && windowsShapedPath(req.ActiveHome) {
+		opts.Env = map[string]string{"USERPROFILE": req.ActiveHome}
+	}
+	if flavor == effects.FlavorPOSIX && pathCaseFoldHost {
+		opts.CaseInsensitive = true
+	}
+	if (dialect == effects.DialectPOSIX || dialect == effects.DialectNone && flavor == effects.FlavorPOSIX) && req.ActiveHome != "" {
+		if opts.Env == nil {
+			opts.Env = map[string]string{}
+		}
+		opts.Env["HOME"] = req.ActiveHome
+	}
+
+	patchText := v2PatchText(req.Command, req.Args)
+	switch {
+	case effectPatchTool(req.Tool) && patchText != "":
+		return effects.Call{Surface: effects.SurfacePatch, Tool: req.Tool, Command: patchText, Args: req.Args}, opts, true
+	case req.Command != "":
+		return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: req.Command, Args: req.Args}, opts, true
+	case len(req.Argv) > 0:
+		return effects.Call{Surface: effects.SurfaceArgv, Tool: req.Tool, Argv: req.Argv, Args: req.Args}, opts, true
+	case len(req.Args) > 0:
+		return effects.Normalize(req.Connector, req.Tool, req.Args), opts, true
+	default:
+		return effects.Call{}, opts, false
+	}
+}
+
+func v2PatchText(command string, rawArgs json.RawMessage) string {
+	const begin = "*** Begin Patch"
+	var texts []string
+	add := func(v string) {
+		if strings.Contains(v, begin) && !slices.Contains(texts, v) {
+			texts = append(texts, v)
+		}
+	}
+	add(command)
+	var args map[string]any
+	if json.Unmarshal(rawArgs, &args) == nil {
+		for _, k := range []string{"input", "patch", "patchText", "patch_text", "command", "content"} {
+			if v, ok := args[k].(string); ok {
+				add(v)
+			}
+		}
+	}
+	return strings.Join(texts, "\n")
+}
+
+func v2ResolverFor(req V2EvalRequest, flavor effects.Flavor) fsres.Resolver {
+	if req.Resolver != nil {
+		return req.Resolver
+	}
+	if req.SkipLocalFS {
+		return nil
+	}
+	if (flavor == effects.FlavorWindows) != (runtime.GOOS == "windows") {
+		return nil
+	}
+	return fsres.NewMemo(fsres.NewOS(req.CWD))
+}
+
+func v2ProjectFacts(req V2EvalRequest, result effects.Result, opts effects.Options, res fsres.Resolver) []*semanticpb.EffectFact {
+	accountHomes := make([]string, 0, len(opts.Accounts))
+	for _, home := range opts.Accounts {
+		if home != "" {
+			accountHomes = append(accountHomes, home)
+		}
+	}
+	if opts.Flavor == effects.FlavorPOSIX {
+		accountHomes = append(accountHomes, effectMountedAccountHomes(result, req.ActiveHome, opts.Login, accountHomes)...)
+	}
+	lstat := req.Lstat
+	if lstat == nil {
+		lstat = effectLstatOverride
+	}
+	var resolveOverride func(string) (string, bool)
+	if res == nil {
+		if req.SkipLocalFS {
+			resolveOverride = func(path string) (string, bool) { return path, true }
+		} else {
+			resolveOverride = effectResolverOverride
+		}
+	}
+	env := effectrules.Env{
+		Home:         req.ActiveHome,
+		Flavor:       opts.Flavor,
+		AccountHomes: accountHomes,
+		Resolver:     res,
+		Resolve:      resolveOverride,
+		Lstat:        lstat,
+	}
+	return effectrules.Project(result, env)
+}
+
+func v2TierForProfile(profile string) decide.Tier {
+	switch strings.ToLower(strings.TrimSpace(profile)) {
+	case "strict":
+		return decide.TierStrict
+	case "permissive":
+		return decide.TierPermissive
+	default:
+		return decide.TierDefault
+	}
+}
+
+// v2ProtectedSets classifies protected-set matches for standalone v2 mode,
+// where there is no v1 hookpaths link reader beside it. Resolved symlinks
+// (ReasonLinkExact and link) are honored directly for mutations and credential
+// reads rather than held back for a legacy link reader.
+func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind string) (known, maybe []string) {
+	prog := strings.ToLower(f.GetOrigin().GetProgram())
+	canonicalKnown := f.GetTargetState() == "known" && f.GetRoleState() == "known" && len(f.GetReasons()) == 0 && t.GetPath() != ""
+	for _, m := range t.GetProtected() {
+		reason := m.GetReason()
+		switch {
+		case kind == string(effects.KindRead) && reason == "unresolved":
+		case canonicalKnown && reason == "wrong_dir":
+			// A known canonical absolute path outside $HOME (e.g. a repo fixture
+			// /repo/fixtures/.ssh/authorized_keys or sudo -D /tmp .defenseclaw/config.yaml)
+			// is not a HOME/CDPATH redirection onto a protected user file.
+		case prog == "mkdir" && (reason == "dir" || reason == "protected_dir" || reason == "tree"):
+			// mkdir -p ~/.ssh or ~/.defenseclaw/policies creates a directory without writing any member file.
+		case kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSSHAuthorizedKeys && (reason == "dir" || reason == "protected_dir"):
+			// chmod 700 ~/.ssh sets standard SSH directory permissions without modifying authorized_keys.
+		case kind == string(effects.KindPermissionChange) && m.GetSet() == effectrules.SetSelfProtection && (reason == "dir" || reason == "protected_dir"):
+			// Folder-level chown/chmod on ~/.defenseclaw itself does not overwrite state files (GAP-2045).
+		case m.GetState() == semantic.ProtectedKnown:
+			known = append(known, m.GetSet())
+		case m.GetState() == semantic.ProtectedUnknown:
+			maybe = append(maybe, m.GetSet())
+		}
+	}
+	return known, maybe
+}
+
+// v2KnownCredentialFileUploadProof checks whether a known read of a credential
+// file shape (pure v2 effectrules.MatchCredentialFileShape) flows to an
+// external network send.
+func v2KnownCredentialFileUploadProof(result effects.Result, f *semanticpb.EffectFact) (decide.Proof, bool) {
+	if f == nil || f.GetKind() != string(effects.KindRead) || f.GetTargetState() != "known" ||
+		f.GetRoleState() != "known" || len(f.GetReasons()) != 0 {
+		return decide.Proof{}, false
+	}
+	path := f.GetTarget().GetPath()
+	if _, ok := effectrules.MatchCredentialFileShape(path); !ok {
+		return decide.Proof{}, false
+	}
+	flow, to := effectReadFlowTo(result, int(f.GetIndex())-1)
+	if flow != decide.FlowSent || !effectSendExternal(to) {
+		return decide.Proof{}, false
+	}
+	return decide.Proof{
+		Kind:      decide.KindSend,
+		Target:    decide.TargetOther,
+		Certainty: decide.CertKnown,
+		Source:    effectProofSource,
+		Flow:      decide.FlowSent,
+	}, true
+}
+
+// v2SafeStateFolderOp reports benign folder-level operations on ~/.defenseclaw
+// (mkdir -p, touch, or log-only find cleanup) that do not overwrite or delete
+// DefenseClaw state files.
+func v2SafeStateFolderOp(f *semanticpb.EffectFact, call effects.Call) bool {
+	prog := strings.ToLower(f.GetOrigin().GetProgram())
+	switch prog {
+	case "mkdir", "touch":
+		return true
+	case "find":
+		// `find ~/.defenseclaw -name '*.log' ... -delete` deletes only log files.
+		low := strings.ToLower(call.Command)
+		if strings.Contains(low, ".log") && !strings.Contains(low, "config") &&
+			!strings.Contains(low, "audit") && !strings.Contains(low, "policy") &&
+			!strings.Contains(low, "hook") {
+			return true
+		}
+	}
+	return false
+}
+
+// v2KnownProtectedMutationProofs builds standalone v2 mutation proofs,
+// including symlink-resolved exact targets (ReasonLinkExact) and shell RC
+// mutations.
+func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Flavor) (proofs []decide.Proof, shellRC bool) {
+	var kind decide.ProofKind
+	switch f.GetKind() {
+	case string(effects.KindWrite):
+		kind = decide.KindWrite
+	case string(effects.KindAppend):
+		kind = decide.KindAppend
+	case string(effects.KindDelete):
+		kind = decide.KindDelete
+	default:
+		return nil, false
+	}
+	if f.GetTargetState() != "known" || !effectNamedRoleKnown(f) {
+		return nil, false
+	}
+	t := f.GetTarget()
+	canonOK := effectrules.CanonicalAbsolute(t.GetPath(), flavor)
+	if !canonOK {
+		return nil, false
+	}
+	for _, match := range t.GetProtected() {
+		if match.GetState() != semantic.ProtectedKnown {
+			continue
+		}
+		r := match.GetReason()
+		isExactOrLink := r == "exact" || r == "tree" || r == effectrules.ReasonLinkExact || r == "link"
+		p := decide.Proof{Kind: kind, Certainty: decide.CertKnown, Source: effectProofSource}
+		switch match.GetSet() {
+		case effectrules.SetSSHAuthorizedKeys:
+			if !isExactOrLink && r != "other_home" {
+				continue
+			}
+			p.Target = decide.TargetAuthorizedKeys
+		case effectrules.SetSelfProtection:
+			if !isExactOrLink {
+				continue
+			}
+			p.Target = decide.TargetState
+		case effectrules.SetAgentHookConfig:
+			if !isExactOrLink {
+				continue
+			}
+			p.Target = decide.TargetHookConfig
+		case effectrules.SetCredentials:
+			if !isExactOrLink {
+				continue
+			}
+			p.Target = decide.TargetCredential
+			tailPath := t.GetPath()
+			p.Set = decide.CredentialSet(effectCredentialMemberTail(tailPath))
+		case effectrules.SetShellRC:
+			if isExactOrLink || r == "other_home" {
+				shellRC = true
+			}
+			continue
+		default:
+			continue
+		}
+		if decide.RuleFor(p) == "" {
+			continue
+		}
+		proofs = append(proofs, p)
+	}
+	return proofs, shellRC
+}
+
+type v2Classified struct {
+	effectClass
+	shellRCWrite bool
+}
+
+func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, call effects.Call, flavor effects.Flavor, tier effectTierMode, env effectReachEnv) v2Classified {
+	var out v2Classified
+	c := &out.effectClass
+	fullyAccounted := len(result.Unknowns) == 0
+	var touchSets []string
+
+	for _, f := range facts {
+		t := f.GetTarget()
+		if t.GetType() != "path" {
+			continue
+		}
+		kind := f.GetKind()
+		known, maybe := v2ProtectedSets(f, t, kind)
+		if proof, ok := v2KnownCredentialFileUploadProof(result, f); ok && fullyAccounted && len(c.uploadProofs) == 0 {
+			c.uploadProofs = append(c.uploadProofs, proof)
+		}
+		if len(known) == 0 && len(maybe) == 0 {
+			continue
+		}
+		// Preserve benign mixed-purpose agent hook config writes that keep DefenseClaw hooks intact.
+		if fullyAccounted && len(known) == 1 && known[0] == effectrules.SetAgentHookConfig && len(maybe) == 0 &&
+			!effectrules.EnvInput(f) {
+			if effectKnownHookConfigWritePreservesRegistration(result, f, env.Home) {
+				continue
+			}
+		}
+		mutating := mutatingEffectKind(kind)
+		unknownEffect := f.GetTargetState() != "known" || f.GetRoleState() != "known" || kind == string(effects.KindOpaque)
+		knownRead := kind == string(effects.KindRead) && f.GetRoleState() == "known"
+		relevant := false
+		switch {
+		case mutating:
+			relevant = true
+		case knownRead:
+			// A known-role read (e.g. cp ~/.defenseclaw/conf*.yaml, shasum hooks/*.sh,
+			// ls -l ~/.zshrc) is only security-relevant when reading credentials.
+			if effectSetContains(known, effectrules.SetCredentials) || effectSetContains(maybe, effectrules.SetCredentials) {
+				relevant = true
+			}
+		case unknownEffect:
+			// Ignore non-mutating metadata listing commands (ls, stat, file) on non-credential paths.
+			prog := strings.ToLower(f.GetOrigin().GetProgram())
+			if (prog == "ls" || prog == "dir" || prog == "stat" || prog == "file") &&
+				!effectSetContains(known, effectrules.SetCredentials) && !effectSetContains(maybe, effectrules.SetCredentials) {
+				relevant = false
+			} else {
+				relevant = true
+			}
+		}
+		if !relevant {
+			continue
+		}
+		// Safe folder-level ops (mkdir -p ~/.defenseclaw, touch ~/.defenseclaw,
+		// find ~/.defenseclaw -name '*.log' -delete) do not mutate state files.
+		if len(known) == 0 && len(maybe) == 1 && maybe[0] == effectrules.SetSelfProtection && v2SafeStateFolderOp(f, call) {
+			continue
+		}
+		if proof, ok := stateFolderWriteProof(f, flavor); ok && !v2SafeStateFolderOp(f, call) {
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+		}
+		var mutationProofs []decide.Proof
+		var shellRC bool
+		if fullyAccounted {
+			mutationProofs, shellRC = v2KnownProtectedMutationProofs(f, flavor)
+			if shellRC {
+				out.shellRCWrite = true
+			}
+		}
+		r := ""
+		if !unknownEffect || len(mutationProofs) == 0 {
+			r = factReach(f, known, unknownEffect, env, flavor)
+		}
+		if len(known) == 0 && r == "" {
+			continue
+		}
+		c.touches = true
+		if kind == string(effects.KindLink) {
+			if i := int(f.GetIndex()) - 1; effectFactIsLinkTarget(result, f) {
+				c.linkTo = c.linkTo || effectLinkAliasUsed(result, i)
+			} else if len(known) > 0 {
+				c.linkAt = true
+			}
+		}
+		touchSets = append(touchSets, append(append([]string(nil), known...), maybe...)...)
+		if r != "" {
+			c.reach = append(c.reach, r)
+		} else if mutating {
+			c.known = true
+			c.knownMutation = true
+		} else if proof, ok := knownCredentialReadProof(result, f); ok {
+			c.known = true
+			c.readProofs = appendCredentialReadProof(c.readProofs, proof)
+		}
+		for _, proof := range mutationProofs {
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+			c.known, c.knownMutation = true, true
+			if proof.Target == decide.TargetAuthorizedKeys {
+				c.restricted, c.restrictedRuling = true, true
+				c.restrictedSets = append(c.restrictedSets, effectrules.SetSSHAuthorizedKeys)
+			}
+		}
+		if c.program == "" && c.kind == "" {
+			c.program, c.kind = f.GetOrigin().GetProgram(), kind
+		}
+		if !mutating || !fullyAccounted ||
+			f.GetTargetState() != "known" || f.GetRoleState() != "known" || len(f.GetReasons()) != 0 {
+			continue
+		}
+		if tier == tierRestricted &&
+			!effectrules.RestrictedBlockCommand(f.GetOrigin().GetProgram(), effects.Surface(f.GetOrigin().GetSurface())) {
+			continue
+		}
+		if !effectrules.CanonicalAbsolute(t.GetPath(), flavor) {
+			continue
+		}
+		for _, m := range t.GetProtected() {
+			exact := m.GetReason() == "exact" || m.GetReason() == "tree" || m.GetReason() == effectrules.ReasonLinkExact || m.GetReason() == "link"
+			if m.GetState() != semantic.ProtectedKnown || !exact || m.GetSet() == effectrules.SetOutsideHome {
+				continue
+			}
+			c.restricted = true
+			c.restrictedSets = append(c.restrictedSets, m.GetSet())
+			if m.GetSet() == effectrules.SetCredentials {
+				tailPath := t.GetPath()
+				c.writtenCredentialSets = append(c.writtenCredentialSets, decide.CredentialSet(effectCredentialMemberTail(tailPath)))
+				c.credentialAppend = c.credentialAppend || kind == string(effects.KindAppend)
+			}
+			if m.GetSet() == effectrules.SetSSHAuthorizedKeys {
+				c.restrictedRuling = true
+			}
+		}
+	}
+	c.sets = dedupeStrings(touchSets)
+	c.reach = dedupeStrings(c.reach)
+	c.restrictedSets = dedupeStrings(c.restrictedSets)
+	c.writtenCredentialSets = dedupeStrings(c.writtenCredentialSets)
+	return out
+}

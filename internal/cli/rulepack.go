@@ -102,6 +102,12 @@ var shippedWindowsActionFallbackIDs = map[string]bool{
 	"credential.windows_attack_tool_run":           true,
 }
 
+// IsShippedToolCallRegexRule reports whether id is a shipped tool-call rule
+// without a semantic expression that a Go reader or exact contract selects.
+// The rules catalog (internal/configcatalog) counts such a rule as firing
+// even when its pattern never matches.
+func IsShippedToolCallRegexRule(id string) bool { return shippedToolCallRegexIDs[id] }
+
 type rulePackWireDiagnostic struct {
 	Path   string `json:"path"`
 	Code   string `json:"code"`

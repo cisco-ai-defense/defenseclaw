@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from defenseclaw.observability import schema_resources
 
 from scripts.telemetry_runtime_assets import read_logical_asset
@@ -90,7 +91,8 @@ def test_packaged_telemetry_resource_matches_generated_source(
     document = json.loads(packaged)
     marker = document["x-defenseclaw-generated"]
     assert marker["artifact"] == source_name
-    assert marker["registry_version"] == 4
+    registry = yaml.safe_load((ROOT / "schemas" / "telemetry" / "v8" / "registry.yaml").read_text(encoding="utf-8"))
+    assert marker["registry_version"] == registry["registry_version"]
 
 
 def test_staged_telemetry_inventory_is_exact() -> None:

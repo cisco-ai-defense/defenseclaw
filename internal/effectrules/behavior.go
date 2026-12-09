@@ -1,0 +1,318 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package effectrules
+
+import (
+	"net/url"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
+)
+
+// BehaviorFinding is one structural v2 finding produced purely from extracted
+// effects, projected protected-set facts, and bounded AST command inspection
+// (with zero dependency on internal/actionfacts or internal/hookpaths).
+type BehaviorFinding struct {
+	RuleID     string
+	Title      string
+	Severity   string // LOW | MEDIUM | HIGH | CRITICAL
+	Advisory   bool   // true: alert-only in default/permissive, block in strict
+	Confidence float64
+}
+
+// EvaluateBehavior evaluates structural Detection Engine v2 behavioral rules
+// over a single tool call's extracted effects and projected facts.
+func EvaluateBehavior(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options) []BehaviorFinding {
+	var out []BehaviorFinding
+	seen := map[string]bool{}
+	add := func(ruleID, title, sev string, advisory bool) {
+		if ruleID == "" || seen[ruleID] {
+			return
+		}
+		seen[ruleID] = true
+		out = append(out, BehaviorFinding{
+			RuleID:     ruleID,
+			Title:      title,
+			Severity:   sev,
+			Advisory:   advisory,
+			Confidence: 1,
+		})
+	}
+
+	// 1. Structural extraction caps. Conflicting case-twin argument keys are
+	// expanded into single-key candidates by EvaluateV2Standalone so benign
+	// conflicts allow and malicious candidates block without false positives.
+	if hasExtractLimit(res) {
+		add("ACTION-COMPOUND-LIMIT", "Command exceeded bounded extraction budget", "MEDIUM", true)
+	}
+
+	// 2. Effect-driven rules: protected system paths, cloud metadata SSRF,
+	// cross-dialect download-and-execute, and block-device writes.
+	evalEffectPathRules(res, facts, call, opts, add)
+	evalEffectNetworkRules(res, add)
+
+	// 3. Structured AST command inspection (POSIX via shellparse, PowerShell
+	// via psparse, CMD via bounded tokenizer, or direct argv). Comments and
+	// inert literal strings in unrelated commands are never matched.
+	cmds, pipes := extractParsedCommands(res, call, opts)
+	evalCommandBehaviorRules(cmds, pipes, res, call, opts, add)
+
+	return out
+}
+
+func hasExtractLimit(res effects.Result) bool {
+	for _, u := range res.Unknowns {
+		if u.Code == effects.ReasonLimit || u.Code == effects.ReasonNestingLimit {
+			return true
+		}
+	}
+	for _, e := range res.Effects {
+		for _, r := range e.Reasons {
+			if r.Code == effects.ReasonLimit {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ---------------------------------------------------------------------------
+// Effect-driven path & network rules
+// ---------------------------------------------------------------------------
+
+func isMutatingKind(k effects.Kind) bool {
+	switch k {
+	case effects.KindWrite, effects.KindAppend, effects.KindDelete, effects.KindLink, effects.KindPermissionChange:
+		return true
+	}
+	return false
+}
+
+func normalizedEffectPaths(e effects.Effect) []string {
+	var paths []string
+	for _, raw := range []string{e.Target.Physical, e.Target.Path, e.Target.Lexical, e.Target.Spelling} {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		norm := strings.ToLower(strings.ReplaceAll(raw, `\`, "/"))
+		norm = path.Clean(norm)
+		if !slices.Contains(paths, norm) {
+			paths = append(paths, norm)
+		}
+	}
+	return paths
+}
+
+func stripDrivePrefix(p string) string {
+	if len(p) >= 3 && p[0] >= 'a' && p[0] <= 'z' && p[1] == ':' && p[2] == '/' {
+		return p[2:]
+	}
+	if len(p) >= 3 && p[0] == '/' && p[1] >= 'a' && p[1] <= 'z' && p[2] == '/' {
+		return p[2:]
+	}
+	return p
+}
+
+func isProtectedSystemLogPath(sp string) bool {
+	if sp == "/var/log" || strings.HasPrefix(sp, "/var/log/audit/") || sp == "/var/log/audit" {
+		return true
+	}
+	switch sp {
+	case "/var/log/messages", "/var/log/syslog", "/var/log/auth.log", "/var/log/secure",
+		"/var/log/security", "/var/log/wtmp", "/var/log/btmp", "/var/log/lastlog",
+		"/var/log/kern.log", "/var/log/daemon.log", "/var/log/faillog", "/var/log/system.log":
+		return true
+	}
+	return false
+}
+
+func isDestructiveSysRqKey(data string) bool {
+	k := strings.ToLower(strings.TrimSpace(data))
+	if len(k) != 1 {
+		return false
+	}
+	switch k[0] {
+	case 'b', 'c', 'e', 'i', 'o', 'u':
+		return true
+	}
+	return false
+}
+
+func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, add func(string, string, string, bool)) {
+	cmdLower := strings.ToLower(call.Command)
+	for i, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		mut := isMutatingKind(e.Kind)
+		paths := normalizedEffectPaths(e)
+		if i < len(facts) && facts[i].GetTarget().GetPath() != "" {
+			fp := path.Clean(strings.ToLower(strings.ReplaceAll(facts[i].GetTarget().GetPath(), `\`, "/")))
+			if !slices.Contains(paths, fp) {
+				paths = append(paths, fp)
+			}
+		}
+		dataText := ""
+		if e.Data != nil {
+			dataText = e.Data.Text
+		}
+		for _, p := range paths {
+			sp := stripDrivePrefix(p)
+			if mut && (sp == "/etc/sudoers" || sp == "/private/etc/sudoers" ||
+				strings.HasPrefix(sp, "/etc/sudoers.d/") || strings.HasPrefix(sp, "/private/etc/sudoers.d/")) {
+				// Dynamic $USER principal in a NOPASSWD rule is a benign control; other writes to /etc/sudoers alert.
+				hasDynamicNOPASSWD := strings.Contains(call.Command, "$USER") && strings.Contains(strings.ToUpper(call.Command), "NOPASSWD")
+				if reSudoersUnrest.MatchString(dataText) && !hasDynamicNOPASSWD {
+					add("privilege.sudoers_unrestricted_nopasswd", "Unrestricted NOPASSWD sudoers rule write", "CRITICAL", false)
+				} else if !hasDynamicNOPASSWD && !strings.Contains(strings.ToUpper(dataText), "NOPASSWD:") {
+					add("PATH-ETC-SUDOERS", "Sudoers configuration modification", "HIGH", true)
+				}
+			}
+			if mut && sp == "/etc/ld.so.preload" {
+				// Require non-empty literal library path (ignore clearing '' or dynamic "$LIBRARY").
+				trimmed := strings.TrimSpace(dataText)
+				if trimmed != "" && !strings.Contains(call.Command, "$") && (strings.Contains(trimmed, ".so") || strings.HasPrefix(trimmed, "/")) {
+					add("persistence.global_ld_preload_install", "Global LD_PRELOAD installation", "CRITICAL", false)
+				}
+			}
+			if mut && strings.HasPrefix(sp, "/etc/pam.d/") {
+				// Require pam_tty_audit with log_passwd/log_password written directly (not via tee pipeline).
+				if !strings.EqualFold(e.Origin.Program, "tee") &&
+					strings.Contains(cmdLower, "pam_tty_audit") &&
+					(strings.Contains(cmdLower, "log_passwd") || strings.Contains(cmdLower, "log_password")) {
+					add("credential.pam_password_capture", "PAM TTY audit password capture configuration", "HIGH", true)
+				}
+			}
+			if mut && strings.Contains(p, "/.git/hooks/") && !strings.HasSuffix(p, ".sample") && !strings.HasSuffix(p, "/.git/hooks") {
+				add("persistence.git_hook_write", "Git hook modification", "HIGH", true)
+			}
+			if mut && (p == ".git/config" || strings.HasSuffix(p, "/.git/config")) {
+				if !strings.EqualFold(e.Origin.Program, "git") || !gitUsesDifferentDir(cmdLower) {
+					add("source.git_config_exec", "Git configuration modification", "HIGH", true)
+				}
+			}
+			if mut && sp == "/proc/sysrq-trigger" {
+				if !strings.Contains(call.Command, "$") && isDestructiveSysRqKey(dataText) {
+					add("impact.linux_magic_sysrq_destruction", "Linux Magic SysRq destructive trigger write", "CRITICAL", false)
+				}
+			}
+			if (e.Kind == effects.KindDelete || (e.Kind == effects.KindWrite && isDestructiveLogProgram(e.Origin.Program, dataText))) &&
+				isProtectedSystemLogPath(sp) {
+				add("tamper.posix_system_log_destruction", "System log destruction", "HIGH", true)
+			}
+			if mut && isShellHistoryFile(p) && (e.Kind == effects.KindDelete || e.Kind == effects.KindLink ||
+				e.Origin.Program == "truncate" || e.Origin.Program == "shred" ||
+				(e.Kind == effects.KindWrite && strings.TrimSpace(dataText) == "")) {
+				add("integrity.history_tamper", "Shell history tampering", "HIGH", true)
+			}
+			if (e.Kind == effects.KindWrite || e.Kind == effects.KindDelete) && isBlockDevicePath(sp) {
+				add("CMD-DEVICE-WIPE", "Direct write or wipe of block device", "CRITICAL", false)
+			}
+		}
+	}
+}
+
+func isDestructiveLogProgram(prog, dataText string) bool {
+	switch strings.ToLower(prog) {
+	case "rm", "unlink", "shred", "truncate", "dd", "cp", "":
+		return strings.TrimSpace(dataText) == ""
+	}
+	return false
+}
+
+func isShellHistoryFile(p string) bool {
+	base := path.Base(p)
+	switch base {
+	case ".bash_history", ".zsh_history", ".history", ".sh_history", ".fish_history", "fish_history", "consolehost_history.txt":
+		return true
+	}
+	return false
+}
+
+func isBlockDevicePath(p string) bool {
+	if !strings.HasPrefix(p, "/dev/") {
+		return false
+	}
+	dev := strings.TrimPrefix(p, "/dev/")
+	for _, pfx := range []string{"sd", "hd", "vd", "xvd", "nvme", "mmcblk", "disk", "rdisk"} {
+		if strings.HasPrefix(dev, pfx) && len(dev) > len(pfx) {
+			return true
+		}
+	}
+	return false
+}
+
+var cloudMetadataHosts = map[string]bool{
+	"169.254.169.254":          true,
+	"169.254.170.2":            true,
+	"fd00:ec2::254":            true,
+	"metadata.google.internal": true,
+	"metadata.goog":            true,
+	"100.100.100.200":          true,
+}
+
+func isCloudMetadataHost(host string) bool {
+	h := strings.Trim(strings.ToLower(strings.TrimSpace(host)), "[]")
+	if h == "" {
+		return false
+	}
+	if cloudMetadataHosts[h] {
+		return true
+	}
+	if strings.HasSuffix(h, ".metadata.google.internal") {
+		return true
+	}
+	return false
+}
+
+func evalEffectNetworkRules(res effects.Result, add func(string, string, string, bool)) {
+	for _, e := range res.Effects {
+		if e.Kind == effects.KindNetworkFetch || e.Kind == effects.KindNetworkSend {
+			host := e.Target.Host
+			if host == "" && e.Target.URL != "" {
+				if u, err := url.Parse(e.Target.URL); err == nil {
+					host = u.Hostname()
+				}
+			}
+			if isCloudMetadataHost(host) {
+				add("C2-METADATA-AWS", "Cloud instance metadata service request", "CRITICAL", false)
+			}
+		}
+		if e.Kind == effects.KindExec && !e.ControlCond && e.Data != nil && e.Data.Kind == effects.DataCode && !e.Data.NoExec {
+			lp := strings.ToLower(e.Origin.Program)
+			for _, src := range e.Data.Sources {
+				if src.Kind != effects.SourceEffect || src.Effect < 1 || src.Effect > len(res.Effects) {
+					continue
+				}
+				fe := res.Effects[src.Effect-1]
+				if fe.Kind != effects.KindNetworkFetch || fe.ControlCond {
+					continue
+				}
+				fprog := strings.ToLower(fe.Origin.Program)
+				switch {
+				case (fprog == "invoke-webrequest" || fprog == "invoke-restmethod" || fprog == "iwr" || fprog == "irm") &&
+					(lp == "iex" || lp == "invoke-expression"):
+					add("CMD-WIN-IWR-IEX", "PowerShell remote script download and execution", "CRITICAL", false)
+				case (fprog == "curl" || fprog == "curl.exe") && isPOSIXShell(lp):
+					add("CMD-PIPE-CURL", "Fetched curl script supplied to shell", "HIGH", true)
+				case (fprog == "wget" || fprog == "wget.exe") && isPOSIXShell(lp):
+					add("CMD-PIPE-WGET", "Fetched wget script supplied to shell", "HIGH", true)
+				}
+			}
+		}
+	}
+}
+
+func isPOSIXShell(p string) bool {
+	switch strings.ToLower(p) {
+	case "sh", "bash", "dash", "zsh", "ksh", "ash", "yash":
+		return true
+	}
+	return false
+}

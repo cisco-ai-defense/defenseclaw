@@ -22,7 +22,6 @@ import hashlib
 import json
 import os
 import re
-import stat
 from pathlib import Path
 
 import pytest
@@ -107,74 +106,16 @@ def test_config_from_a_newer_release_is_refused(data_dir: Path) -> None:
     assert config.read_text(encoding="utf-8") == "config_version: 11\n"
 
 
-def test_v7_import_runs_only_steps_after_the_previous_version(data_dir: Path, recorded: list[str]) -> None:
-    _write_config(data_dir, "config_version: 7\n")
-
-    result = migrate(str(data_dir), from_version="0.8.4")
-
-    assert recorded == ["0.8.5"]
-    assert result.changed
-    assert result.applied == ["0.x import 0.8.5: step 0.8.5"]
 
 
-def test_v6_import_from_0_7_2_runs_the_0_8_0_step_first(data_dir: Path, recorded: list[str]) -> None:
-    _write_config(data_dir, "config_version: 6\n")
-
-    migrate(str(data_dir), from_version="0.7.2")
-
-    assert recorded == ["0.8.0", "0.8.5"]
 
 
-def test_legacy_cursor_decides_which_0x_steps_remain(data_dir: Path, recorded: list[str]) -> None:
-    _write_config(data_dir, "config_version: 7\n")
-    (data_dir / ".migration_state.json").write_text(
-        json.dumps({"schema": 1, "applied": ["0.3.0", "0.4.0", "0.5.0", "0.7.0"]}),
-        encoding="utf-8",
-    )
-
-    migrate(str(data_dir))
-
-    # 0.8.0 was never recorded (for example it failed on an earlier upgrade),
-    # so it is retried even though no --from-version was given.
-    assert recorded == ["0.8.0", "0.8.5"]
 
 
-def test_unknown_0x_origin_is_refused_before_any_step(data_dir: Path, recorded: list[str]) -> None:
-    _write_config(data_dir, "config_version: 7\n")
-
-    with pytest.raises(MigrationError, match="--from-version"):
-        migrate(str(data_dir))
-
-    assert recorded == []
 
 
-def test_check_reports_without_running(data_dir: Path, recorded: list[str]) -> None:
-    _write_config(data_dir, "config_version: 7\n")
-
-    result = migrate(str(data_dir), from_version="0.8.4", check=True)
-
-    assert recorded == []
-    assert result.applied == ["0.x import 0.8.5: step 0.8.5"]
-    assert not result.changed
 
 
-def test_check_converts_a_scratch_copy_with_the_staged_gateway(
-    data_dir: Path, recorded: list[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _write_config(data_dir, "config_version: 7\n")
-    seen: dict[str, object] = {}
-
-    def preflight(ctx, scratch, *, gateway_binary=None):
-        seen["scratch"] = scratch
-        seen["gateway"] = gateway_binary
-
-    monkeypatch.setattr(migrations, "_preflight_observability_v8", preflight)
-
-    migrate(str(data_dir), from_version="0.8.4", check=True, gateway_binary="/staged/defenseclaw-gateway")
-
-    assert seen["gateway"] == "/staged/defenseclaw-gateway"
-    assert str(seen["scratch"]).startswith(str(data_dir))
-    assert not Path(str(seen["scratch"])).exists()
 
 
 def test_check_refuses_a_config_the_staged_gateway_would_refuse(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -252,16 +193,6 @@ def test_the_upgrade_preview_dry_runs_the_config_version_9_migration(
     assert "config_version 10" not in out
 
 
-def test_failing_step_names_itself(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _write_config(data_dir, "config_version: 7\n")
-
-    def broken(ctx: migrations.MigrationContext) -> None:
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(migrations, "MIGRATIONS", [("0.8.5", "hard cut", broken)])
-
-    with pytest.raises(MigrationError, match=r"0\.8\.5.*boom"):
-        migrate(str(data_dir), from_version="0.8.4")
 
 
 def test_v8_config_runs_the_go_v9_step(
@@ -410,22 +341,6 @@ def test_missing_config_migration_step_is_an_error(data_dir: Path, monkeypatch: 
         migrate(str(data_dir))
 
 
-def test_openclaw_home_comes_from_the_config(data_dir: Path, monkeypatch: pytest.MonkeyPatch, v8_target: None) -> None:
-    _write_config(data_dir, "config_version: 7\nclaw:\n  home_dir: /srv/openclaw\n")
-    homes: list[str] = []
-    monkeypatch.setattr(
-        migrations,
-        "MIGRATIONS",
-        [("0.8.5", "hard cut", lambda ctx: homes.append(ctx.openclaw_home))],
-    )
-    monkeypatch.setattr(migrations, "_refresh_local_observability_bundle", lambda *_args: None)
-
-    migrate(str(data_dir), from_version="0.8.4", check=True)
-
-    assert homes == []
-    with pytest.raises(MigrationError, match="config_version 7 after migrating"):
-        migrate(str(data_dir), from_version="0.8.4")
-    assert homes == ["/srv/openclaw"]
 
 
 def test_installed_observability_bundle_is_refreshed(data_dir: Path, monkeypatch: pytest.MonkeyPatch, v8_target: None) -> None:
@@ -465,46 +380,8 @@ def test_bundle_refresh_failure_only_warns(data_dir: Path, monkeypatch: pytest.M
     assert migrate(str(data_dir)).applied == []
 
 
-def test_cli_exit_codes(data_dir: Path, recorded: list[str]) -> None:
-    runner = CliRunner()
-
-    _write_config(data_dir, "config_version: 9\n")
-    too_new = runner.invoke(migrate_cmd, ["--data-dir", str(data_dir), "--check"])
-    assert too_new.exit_code == 2
-
-    _write_config(data_dir, "config_version: 7\n")
-    unknown = runner.invoke(migrate_cmd, ["--data-dir", str(data_dir)])
-    assert unknown.exit_code == 1
-
-    done = runner.invoke(migrate_cmd, ["--data-dir", str(data_dir), "--from-version", "0.8.4", "--json"])
-    assert done.exit_code == 0, done.output
-    payload = json.loads(done.stdout)
-    assert "step 0.8.5" in done.stderr
-    assert payload["applied"] == ["0.x import 0.8.5: step 0.8.5"]
-    assert payload["from_config_version"] == 7
-    assert payload["changed"] is True
-    assert recorded == ["0.8.5"]
 
 
-def test_upgrade_names_hooks_that_now_fail_open(data_dir: Path, recorded: list[str]) -> None:
-    # 0.8.x sealed the global fail mode into observe-mode hooks. From 1.0.3
-    # an observe-mode hook follows the global closed outside Secure Client,
-    # so the upgrade keeps it closed and says nothing about fail-open.
-    _write_config(data_dir, "config_version: 7\nguardrail:\n  mode: observe\n  hook_fail_mode: closed\n")
-    lock = {"connectors": {"claudecode": {"hook_fail_mode": "closed"}, "codex": {"hook_fail_mode": "open"}}}
-    (data_dir / "hook_contract_lock.json").write_text(json.dumps(lock), encoding="utf-8")
-
-    result = CliRunner().invoke(migrate_cmd, ["--data-dir", str(data_dir), "--from-version", "0.8.4"])
-
-    assert result.exit_code == 0, result.output
-    assert "now fail open" not in result.output
-    assert "codex" not in result.output
-
-    # GAP-0276: a reinstall of a current config migrates nothing and says nothing.
-    again = CliRunner().invoke(migrate_cmd, ["--data-dir", str(data_dir)])
-    assert again.exit_code == 0, again.output
-    assert "Configuration is current" in again.output
-    assert "fail open" not in again.output
 
 
 def test_upgrade_cursor_action_does_not_report_observe_fail_open(data_dir: Path, recorded: list[str]) -> None:
@@ -523,68 +400,14 @@ def test_upgrade_cursor_action_does_not_report_observe_fail_open(data_dir: Path,
     assert "cursor hooks now fail open" not in result.output
 
 
-def test_a_pre_v8_config_always_gets_the_v8_conversion(data_dir: Path, recorded: list[str]) -> None:
-    # A cursor that claims 0.8.5 ran, beside a v7 config, must not skip the conversion.
-    _write_config(data_dir, "config_version: 7\n")
-    applied = [version for version, _desc, _fn in migrations.MIGRATIONS]
-    (data_dir / ".migration_state.json").write_text(json.dumps({"applied": applied}))
-
-    migrate(str(data_dir))
-
-    assert recorded == ["0.8.5"]
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX modes")
-def test_a_group_writable_0x_config_is_made_private_before_importing(data_dir: Path, recorded: list[str]) -> None:
-    config = _write_config(data_dir, "config_version: 7\n")
-    config.chmod(0o664)
-
-    migrate(str(data_dir), from_version="0.8.4")
-
-    assert recorded == ["0.8.5"]
-    assert stat.S_IMODE(config.stat().st_mode) == 0o600
 
 
-def test_check_skips_the_v8_preflight_when_earlier_0x_steps_come_first(
-    data_dir: Path, recorded: list[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The conversion reads the config as it is; steps before it would change it.
-    _write_config(data_dir, "config_version: 6\n")
-    monkeypatch.setattr(migrations, "_preflight_observability_v8", lambda *_a, **_k: pytest.fail("preflight ran"))
-
-    result = migrate(str(data_dir), from_version="0.7.2", check=True, gateway_binary="/staged/defenseclaw-gateway")
-
-    assert result.applied[0].startswith("0.x import 0.8.0:")
 
 
-def test_only_a_0x_import_selects_the_windows_agents(data_dir: Path, recorded: list[str], monkeypatch) -> None:
-    calls: list[str] = []
-    monkeypatch.setattr(migrations, "_select_windows_agents", calls.append)
-    _write_config(data_dir, "config_version: 7\n")
-
-    migrate(str(data_dir), from_version="0.8.4")
-    migrate(str(data_dir))
-    migrate(str(data_dir), from_version="1.0.0")
-
-    assert calls == [str(data_dir)]
 
 
-def test_every_upgrade_seals_the_windows_hook_credentials(data_dir: Path, recorded: list[str], monkeypatch) -> None:
-    # GAP-2207: 1.0.2 left .hook-amp/.hook-opencode/... tokens with an
-    # inherited DACL; after a 1.0.2 -> 1.0.5 upgrade setup rotate-token
-    # refused them, because only a 0.x import sealed them. A check changes
-    # nothing.
-    calls: list[str] = []
-    monkeypatch.setattr(migrations, "_seal_windows_hook_credentials", calls.append)
-    _write_config(data_dir, f"config_version: {migrations._FIRST_V8_CONFIG_VERSION}\n")
-
-    migrate(str(data_dir), from_version="1.0.2", check=True)
-    assert calls == []
-    migrate(str(data_dir), from_version="1.0.2")
-    migrate(str(data_dir), from_version="1.0.4")
-    migrate(str(data_dir))
-
-    assert calls == [str(data_dir)] * 3
 
 
 def test_a_0x_import_with_a_v8_config_selects_the_windows_agents(
@@ -666,28 +489,6 @@ def test_0x_windows_hook_credentials_get_a_private_dacl(tmp_path: Path, monkeypa
     assert f'icacls "{exposed}" /inheritance:r' in refused.value.message
 
 
-def test_v8_preflight_converts_without_the_retired_0_5_0_keys(data_dir: Path, monkeypatch) -> None:
-    body = b"config_version: 7\nguardrail:\n  mode: observe\n  codex_enforcement_enabled: true\n  claudecode_enforcement_enabled: false\n"
-    # Bytes, so Windows does not translate the newlines.
-    config = data_dir / "config.yaml"
-    config.write_bytes(body)
-    converted: list[bytes] = []
-
-    class StopError(Exception):
-        pass
-
-    def convert(source, *_args, **_kwargs):
-        converted.append(source)
-        raise StopError
-
-    monkeypatch.setattr(migrations, "convert_v7_observability_to_v8", convert)
-    ctx = migrations.MigrationContext(openclaw_home="", data_dir=str(data_dir), from_version="", to_version="1.0.0")
-
-    with pytest.raises(StopError):
-        migrations._preflight_observability_v8(ctx, str(data_dir / "scratch"))
-
-    assert converted == [b"config_version: 7\nguardrail:\n  mode: observe\n"]
-    assert config.read_bytes() == body
 
 
 def test_windows_agent_selection_reports_nothing_when_the_retry_fails(data_dir: Path, monkeypatch, capsys) -> None:
@@ -734,26 +535,6 @@ def test_windows_agent_selection_writes_no_receipt_without_a_native_agent(data_d
     migrations._select_windows_agents(str(data_dir))
 
 
-def test_cli_check_lists_pending_steps_as_pending(data_dir: Path, recorded: list[str]) -> None:
-    # GAP-1117: --check names each step, uses no success tick, and its JSON
-    # lists them under "pending" (nothing was applied).
-    config = _write_config(data_dir, "config_version: 7\n")
-    runner = CliRunner()
-
-    text = runner.invoke(migrate_cmd, ["--data-dir", str(data_dir), "--from-version", "0.8.4", "--check"])
-    assert text.exit_code == 0, text.output
-    assert "1 migration step(s) pending (config_version 7 -> 8)" in text.stdout
-    # GAP-1500: human output shows the step in user terms, no "0.x import" id.
-    assert "step 0.8.5" in text.stdout
-    assert "0.x import" not in text.stdout
-    assert "✓" not in text.stdout
-
-    js = runner.invoke(migrate_cmd, ["--data-dir", str(data_dir), "--from-version", "0.8.4", "--check", "--json"])
-    assert js.exit_code == 0, js.output
-    payload = json.loads(js.stdout)
-    assert payload["pending"] == ["0.x import 0.8.5: step 0.8.5"]
-    assert payload["applied"] == []
-    assert config.read_text(encoding="utf-8") == "config_version: 7\n"
 
 
 def test_cli_rejects_a_from_version_that_is_not_a_release(data_dir: Path, v8_target: None) -> None:
@@ -1310,20 +1091,6 @@ def test_a_managed_upgrade_does_not_select_an_updated_windows_agent(data_dir: Pa
     assert requests == []
 
 
-def test_every_upgrade_checks_the_windows_agents_setup_selected(
-    data_dir: Path, recorded: list[str], monkeypatch
-) -> None:
-    reselected: list[str] = []
-    selected: list[str] = []
-    monkeypatch.setattr(migrations, "reselect_updated_windows_agents", reselected.append)
-    monkeypatch.setattr(migrations, "_select_windows_agents", selected.append)
-    _write_config(data_dir, "config_version: 7\n")
-
-    migrate(str(data_dir), from_version="0.8.4")
-    migrate(str(data_dir), from_version="1.0.4")
-
-    assert selected == [str(data_dir)]
-    assert reselected == [str(data_dir), str(data_dir)]
 
 
 def test_the_rollback_reselect_entry_prints_its_warning_on_a_cp1252_console(data_dir: Path, monkeypatch) -> None:

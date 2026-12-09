@@ -15,28 +15,14 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
-
-	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 // What a failing TestWindowsManagedPolicyWriterNeverLeavesTheFileMissing adds
-// to its message. A missing name cannot happen with an atomic rename on plain
-// NTFS, so when it does (GAP-2644, PR #1427 pk3: 2667 missing reads in 69765
-// on one CI runner, green on the rerun) the cause is the runner: which rename
-// ran, which file system and which filter drivers it has. The writer does not
-// record the rename it ran, so the path is derived here: from the subtest
-// parameter when the seam forces the fallback, otherwise by trying the same
-// POSIX-semantics request in the same folder. Nothing here runs unless the
-// test is already failing, and none of it changes what the test requires.
-
-const (
-	renameReplaceIfExists = 0x1 // FILE_RENAME_FLAG_REPLACE_IF_EXISTS
-	renamePOSIXSemantics  = 0x2 // FILE_RENAME_FLAG_POSIX_SEMANTICS
-)
+// to its message: the file system and filter drivers on that runner.
+// Nothing here runs unless the test is already failing.
 
 var volumeFlagNames = []struct {
 	flag uint32
@@ -70,14 +56,13 @@ var volumeFlagNames = []struct {
 }
 
 // managedPolicyWriterRunnerHints describes the runner for a failure message.
-// dir is the folder the writer replaced the file in; refused is the subtest
-// parameter (the POSIX-semantics rename forced to refuse). run starts a
+// dir is the folder the writer replaced the file in. run starts a
 // system tool (fsutil, fltmc); it is a parameter so the passing-run test can
 // stub it.
-func managedPolicyWriterRunnerHints(dir string, refused bool, run func(tool string, args ...string) (string, error)) string {
+func managedPolicyWriterRunnerHints(dir string, run func(tool string, args ...string) (string, error)) string {
 	var b strings.Builder
 	b.WriteString("runner hints (gathered after the failure):\n")
-	fmt.Fprintf(&b, "  rename path: %s\n", managedPolicyRenamePath(dir, refused))
+	fmt.Fprintln(&b, "  rename path: FileRenameInfo replace (managed policy writer)")
 	fmt.Fprintf(&b, "  volume: %s\n", managedPolicyVolumeHints(dir, run))
 	fmt.Fprintf(&b, "  OS: %s\n", managedPolicyOSBuild())
 	out, err := run("fltmc", "filters")
@@ -99,72 +84,6 @@ func indentLines(text, prefix string) string {
 		lines[i] = prefix + line
 	}
 	return strings.Join(lines, "\n")
-}
-
-// managedPolicyRenamePath names the rename safefile.ReplaceFileAtomically ran:
-// the FileRenameInfoEx POSIX-semantics request, or the FileRenameInfo
-// replacement it falls back to where that request is refused.
-func managedPolicyRenamePath(dir string, refused bool) string {
-	if refused {
-		return "FileRenameInfo replace (the fallback): the subtest forces the POSIX-semantics rename to refuse (safefile.RefusePOSIXRenameForTest)"
-	}
-	err := probePOSIXSemanticsRename(dir)
-	switch {
-	case err == nil:
-		return "FileRenameInfoEx with POSIX semantics (a probe of the same request in the same folder was accepted)"
-	case errors.Is(err, windows.ERROR_INVALID_PARAMETER),
-		errors.Is(err, windows.ERROR_NOT_SUPPORTED),
-		errors.Is(err, windows.ERROR_INVALID_FUNCTION):
-		return fmt.Sprintf("FileRenameInfo replace (the fallback): a probe of the POSIX-semantics rename in the same folder was refused: %v", err)
-	default:
-		return fmt.Sprintf("unknown: a probe of the POSIX-semantics rename in the same folder failed with %v, which the writer does not fall back on", err)
-	}
-}
-
-// probePOSIXSemanticsRename renames one scratch file over another in dir with
-// the request safefile.ReplaceFileAtomically tries first.
-func probePOSIXSemanticsRename(dir string) error {
-	var paths [2]string
-	for i := range paths {
-		file, err := os.CreateTemp(dir, ".rename-probe-*.tmp")
-		if err != nil {
-			return fmt.Errorf("create probe file: %w", err)
-		}
-		paths[i] = file.Name()
-		defer os.Remove(paths[i])
-		if err := file.Close(); err != nil {
-			return fmt.Errorf("close probe file: %w", err)
-		}
-	}
-	from, err := winpath.UTF16Ptr(paths[0])
-	if err != nil {
-		return err
-	}
-	handle, err := windows.CreateFile(from, windows.DELETE|windows.SYNCHRONIZE,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
-		windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
-	if err != nil {
-		return fmt.Errorf("open probe file: %w", err)
-	}
-	defer windows.CloseHandle(handle)
-	name, err := windows.UTF16FromString(paths[1])
-	if err != nil {
-		return err
-	}
-	type fileRenameInfo struct {
-		Flags          uint32
-		RootDirectory  windows.Handle
-		FileNameLength uint32
-		FileName       [1]uint16
-	}
-	size := unsafe.Offsetof(fileRenameInfo{}.FileName) + uintptr(len(name))*2
-	buffer := make([]uint64, (size+7)/8)
-	info := (*fileRenameInfo)(unsafe.Pointer(&buffer[0]))
-	info.Flags = renameReplaceIfExists | renamePOSIXSemantics
-	info.FileNameLength = uint32((len(name) - 1) * 2)
-	copy(unsafe.Slice(&info.FileName[0], len(name)), name)
-	return windows.SetFileInformationByHandle(handle, windows.FileRenameInfoEx,
-		(*byte)(unsafe.Pointer(&buffer[0])), uint32(size))
 }
 
 // managedPolicyVolumeHints reports the volume dir is on: file system name and
@@ -252,7 +171,7 @@ func runSystemTool(tool string, args ...string) (string, error) {
 func TestManagedPolicyWriterRunnerHintsNameTheRunner(t *testing.T) {
 	dir := t.TempDir()
 	stubbed := 0
-	hints := managedPolicyWriterRunnerHints(dir, false, func(string, ...string) (string, error) {
+	hints := managedPolicyWriterRunnerHints(dir, func(string, ...string) (string, error) {
 		stubbed++
 		return "", errors.New("stub: not run")
 	})
@@ -272,10 +191,7 @@ func TestManagedPolicyWriterRunnerHintsNameTheRunner(t *testing.T) {
 			}
 		}
 	}
-	if got := managedPolicyRenamePath(dir, true); !strings.Contains(got, "FileRenameInfo replace (the fallback)") {
-		t.Errorf("refused rename path = %q", got)
-	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
-		t.Errorf("the probe left files in %s: %v, %v", dir, entries, err)
+		t.Errorf("the hints left files in %s: %v, %v", dir, entries, err)
 	}
 }

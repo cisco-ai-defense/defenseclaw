@@ -82,9 +82,11 @@ type hostPlane struct {
 	indicators tactics.IndicatorSet
 	// clientChecksums reads the signed release checksums of a Claude Code
 	// version, which an exec's source-read image digest is compared with.
-	clientChecksums func(string) ([][32]byte, bool)
-	window          time.Duration
-	minStages       int
+	clientChecksums         func(string) ([][32]byte, bool)
+	window                  time.Duration
+	minStages               int
+	enableFileDropDetection bool
+	runtimeTools            *runtimeObservedTools
 	// hooks holds the managed hook decisions tool-call processes are joined
 	// against; nil where decisions are not joined (not a managed host).
 	hooks *hookRing
@@ -117,7 +119,12 @@ type hostPlane struct {
 	sessions map[hostSessionKey]*agentchain.Session
 	// meta is the per-session detail the scored session does not carry,
 	// keyed like sessions.
-	meta map[hostSessionKey]*sessionMeta
+	meta             map[hostSessionKey]*sessionMeta
+	fileDrops        map[fileDropKey]fileDropWrite
+	worktrees        plane.FileDropWorktrees
+	fileDropBrokered bool
+	nativeFileDropOn bool
+	nativeFileDrops  atomic.Pointer[nativeFileDropSnapshot]
 	// joins are the hook joins of tool-call processes (an agent's direct
 	// children), which their descendants' activity inherits.
 	joins toolJoins
@@ -178,6 +185,8 @@ type hostPlane struct {
 type hostSessionKey struct {
 	process  procprobe.ProcKey
 	instance uint64
+	// This key is independent of process ancestry learned from Tetragon.
+	nativeFileDropTicks uint64
 }
 
 // kernelConnect is a process's connection to a peer as a kernel connect
@@ -228,6 +237,11 @@ func (h *hostPlane) start(ctx context.Context) error {
 	h.mu.Lock()
 	source := h.source
 	h.mu.Unlock()
+	if h.enableFileDropDetection {
+		if capture, ok := source.(plane.FileDropSource); ok {
+			capture.EnableFileDropAccess()
+		}
+	}
 	if err := source.Start(ctx); err != nil {
 		return err
 	}
@@ -361,6 +375,7 @@ func (h *hostPlane) handle(event plane.Event) {
 			ExecID: event.ExecID, ParentExecID: event.ParentExecID, StartNS: event.StartNS,
 			Created: agentchain.Creation{At: at, SID: event.UserSID},
 		})
+		h.noteRuntimeToolExec(event)
 		if event.UID != nil {
 			// Starts the account lookup a provider config read is checked
 			// against, where the source did not (Tetragon).
@@ -374,6 +389,7 @@ func (h *hostPlane) handle(event plane.Event) {
 			h.joinToolCall(event)
 		}
 	case plane.KindExit:
+		h.noteRuntimeToolExit(event)
 		h.tracker.ObserveExitEvent(event.PID, event.ExecID)
 		h.noteLifecycle(event, at)
 		return
@@ -389,6 +405,12 @@ func (h *hostPlane) handle(event plane.Event) {
 		// Plane B's evidence, not a host-plane tactic: the next poll scores
 		// it as a connection of its process.
 		h.recordConnect(event)
+		return
+	}
+	if h.enableFileDropDetection && event.FileAccess != "" {
+		h.observeFileDrop(event)
+	}
+	if event.Kind == plane.KindFileAccess {
 		return
 	}
 	if event.Kind == plane.KindExec && event.Fork && event.ImageVersion != "" && !h.indicators.KeepClientMCP {
@@ -502,6 +524,40 @@ func (h *hostPlane) handle(event plane.Event) {
 func (h *hostPlane) recordLocked(
 	event plane.Event, lineage agentchain.Lineage, match tactics.Match, at time.Time, instance agentchain.Instance,
 ) {
+	root := hostSessionKey{
+		process:  procprobe.KeyOf(lineage.RootPID, lineage.RootKeyStart),
+		instance: lineage.RootInstance,
+	}
+	h.recordSessionLocked(root, event, lineage, match, at, instance)
+}
+
+func (h *hostPlane) recordFileDropLocked(event plane.Event, lineage fileDropLineage, match tactics.Match, at time.Time) {
+	if lineage.rootTicks == 0 {
+		h.recordLocked(event, lineage.Lineage, match, at, lineage.ActorInstance)
+		return
+	}
+	root := hostSessionKey{
+		process: procprobe.ProcKey{PID: lineage.RootPID}, nativeFileDropTicks: lineage.rootTicks,
+	}
+	// Reuse an ordinary native session only when its root was bound by
+	// the same procfs start and owner. A Tetragon image timestamp cannot
+	// establish that binding, even if the PID matches.
+	nativeRoot, ok := h.tracker.Lineage(lineage.RootPID, "")
+	if ok && nativeRoot.RootPID == lineage.RootPID && nativeRoot.Root.ExecID == "" &&
+		nativeRoot.Root.StartNS == lineage.Root.StartNS && nativeRoot.Root.UID != nil &&
+		lineage.Root.UID != nil && *nativeRoot.Root.UID == *lineage.Root.UID {
+		root = hostSessionKey{
+			process: procprobe.KeyOf(nativeRoot.RootPID, nativeRoot.RootKeyStart), instance: nativeRoot.RootInstance,
+		}
+		lineage.Root = nativeRoot.Root
+	}
+	h.recordSessionLocked(root, event, lineage.Lineage, match, at, lineage.ActorInstance)
+}
+
+func (h *hostPlane) recordSessionLocked(
+	root hostSessionKey, event plane.Event, lineage agentchain.Lineage, match tactics.Match, at time.Time,
+	instance agentchain.Instance,
+) {
 	user := ""
 	if event.UserSID != "" {
 		user = event.User
@@ -509,10 +565,6 @@ func (h *hostPlane) recordLocked(
 	h.classified++
 	if event.Kind == plane.KindExec && event.ImageVersion != "" {
 		h.clientExecs.reported[digestStateIndex(event.ImageDigestState)].Add(1)
-	}
-	root := hostSessionKey{
-		process:  procprobe.KeyOf(lineage.RootPID, lineage.RootKeyStart),
-		instance: lineage.RootInstance,
 	}
 	session, exists := h.sessions[root]
 	if !exists {
@@ -556,6 +608,9 @@ func (h *hostPlane) noteActivityLocked(
 		h.meta[root] = meta
 	}
 	meta.root = lineage.Root
+	if tactic == "" {
+		return
+	}
 	activity := meta.activities[tactic]
 	if activity == nil {
 		activity = &RuntimeActivity{Tactic: tactic}
@@ -890,6 +945,8 @@ func (h *hostPlane) takeLifecycle() pidEvents {
 // hostFinding is one agent session, scored.
 type hostFinding struct {
 	RootPID int
+	// NativeFileDrop roots have an account verified in the procfs sample.
+	NativeFileDrop bool
 	// RootStart is when the root process was created, zero when unknown.
 	RootStart time.Time
 	AgentName string
@@ -918,6 +975,11 @@ func (h *hostPlane) harvest(now time.Time, minRisk int) []hostFinding {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.joins.expire(now.Add(-h.window - hookRingWindow))
+	for key, write := range h.fileDrops {
+		if write.at.Before(cutoff) {
+			delete(h.fileDrops, key)
+		}
+	}
 
 	findings := make([]hostFinding, 0, len(h.sessions))
 	for root, session := range h.sessions {
@@ -958,7 +1020,8 @@ func (h *hostPlane) harvest(now time.Time, minRisk int) []hostFinding {
 		}, session.Observations())
 		findings = append(findings, hostFinding{
 			RootPID: root.process.PID, RootStart: session.RootStart, AgentName: session.AgentName,
-			Processes: processes, ConfigPaths: configPaths,
+			NativeFileDrop: root.nativeFileDropTicks != 0,
+			Processes:      processes, ConfigPaths: configPaths,
 			Score: score, Signals: signals, Stages: stages,
 			FirstSeen: session.FirstSeen, LastSeen: session.LastSeen,
 			Root: rootFacts, Activities: activities,

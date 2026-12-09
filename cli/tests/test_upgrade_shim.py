@@ -2303,10 +2303,15 @@ def _schema_enum_values(schema: dict) -> dict[str, set]:
 # Keys both releases have whose allowed values 1.0.10 widens, and what a downgrade does with a
 # value 1.0.9 refuses (rel-1-0-10:GAP-0767): the decision is set aside whole.
 _WIDENED_SINCE_1_0_9 = {
+    "ai_discovery.runtime.planes[]": "Plane D selection set aside",
     "routing.decisions[].conditions[].type": "decision set aside",
     # config_version 10 (1.0.12): a downgrade moves the file back to 9 first (_migrate_config_down).
     "config_version": "moved back to 9",
 }
+
+
+def test_plane_d_alias_is_removed_from_older_plane_selection() -> None:
+    assert upgrade_shim.planes_without_d(["a", " D ", "c"]) == ["a", "c"]
 
 
 def test_every_value_new_since_1_0_9_is_handled_on_a_downgrade() -> None:
@@ -2459,6 +2464,59 @@ def _valid_for_1_0_9(config: dict) -> bool:
 
     schema = json.loads(_SCHEMA_1_0_9.read_text(encoding="utf-8"))
     return jsonschema.validators.validator_for(schema)(schema).is_valid(config)
+
+
+@pytest.mark.parametrize(
+    ("planes", "legacy_edit"),
+    [(["c", "d", "a", "b"], {}), (["d"], {}), (["c", "d"], {"planes": ["a"]}), (["d"], {"enabled": True})],
+    ids=["mixed", "d-only", "legacy-planes-changed", "legacy-runtime-enabled"],
+)
+@pytest.mark.parametrize("target", ["1.0.9", "1.0.11"])
+def test_downgrade_sets_aside_plane_d_and_file_drop_options(
+    home: Path, execs: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    planes: list[str], legacy_edit: dict, target: str,
+) -> None:
+    import yaml
+    from defenseclaw import migrations
+    from defenseclaw.config import AIRuntimeConfig, runtime_plane_c_selected
+
+    runtime = {"enabled": True, "enable_host_plane": True, "planes": planes}
+    if "c" in planes:
+        runtime.update(enable_file_drop_detection=True, file_drop_roots=[str(tmp_path)])
+    before = {"config_version": 9, "ai_discovery": {"runtime": runtime}}
+    config_path = home / "config.yaml"
+    config_path.write_text(yaml.safe_dump(before), encoding="utf-8")
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.12")
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, target)))
+
+    assert not _valid_for_1_0_9(before)
+    assert upgrade_shim.run(["upgrade", "--version", target, "--yes"]) == 0
+
+    downgraded = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    assert _valid_for_1_0_9(downgraded)
+    older_runtime = downgraded["ai_discovery"]["runtime"]
+    legacy_planes = [plane for plane in planes if plane != "d"]
+    assert older_runtime.get("planes", []) == legacy_planes
+    assert older_runtime["enabled"] is bool(legacy_planes)
+    assert older_runtime["enable_host_plane"] is True
+    assert "enable_file_drop_detection" not in older_runtime and "file_drop_roots" not in older_runtime
+
+    if legacy_edit:
+        older_runtime.update(legacy_edit)
+        config_path.write_text(yaml.safe_dump(downgraded), encoding="utf-8")
+    migrations._restore_set_aside_keys(str(home), str(config_path))
+    restored = yaml.safe_load(config_path.read_text(encoding="utf-8"))["ai_discovery"]["runtime"]
+    if legacy_edit:
+        assert all(restored[key] == value for key, value in legacy_edit.items())
+        assert "d" not in restored.get("planes", [])
+        assert json.loads(_set_aside(home).read_text(encoding="utf-8"))["keys"][upgrade_shim.RUNTIME_PLANES_KEY] == planes
+        if "planes" in legacy_edit:
+            assert restored["enable_file_drop_detection"] is True
+            assert restored["file_drop_roots"] == [str(tmp_path)]
+            assert not runtime_plane_c_selected(AIRuntimeConfig(**restored))
+    else:
+        assert restored == runtime
+        assert not _set_aside(home).exists()
 
 
 @pytest.mark.parametrize(

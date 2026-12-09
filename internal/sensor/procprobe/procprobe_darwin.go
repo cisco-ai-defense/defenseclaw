@@ -59,10 +59,20 @@ const snapshotTimeout = 10 * time.Second
 // "/usr/libexec/log" and a basename taken from it is wrong in exactly the
 // cases -- long tool names -- where identification matters. The executable
 // name is recovered from the first argv token instead.
-func snapshot() ([]Process, int, error) {
+func snapshot() ([]Process, int, error) { return snapshotDarwin(false) }
+
+// SnapshotWithOwnership reads the same table with effective UID, using the
+// kernel record already read for process creation times.
+func SnapshotWithOwnership() ([]Process, int, error) { return snapshotDarwin(true) }
+
+func snapshotDarwin(withOwnership bool) ([]Process, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)
 	defer cancel()
 
+	var beforePS time.Time
+	if withOwnership {
+		beforePS = time.Now()
+	}
 	cmd := processutil.CommandContext(ctx, "/bin/ps", "-Ao", "pid=,ppid=,rss=,time=,user=,args=")
 	output, err := cmd.Output()
 	if err != nil {
@@ -89,8 +99,8 @@ func snapshot() ([]Process, int, error) {
 		// The kernel list is read after ps; a pid whose parent differs between
 		// the two was recycled in between, and its start belongs to the other
 		// process, so the row keeps no start rather than a wrong one.
-		if start, ok := starts[rows[index].PID]; ok && start.ppid == rows[index].PPID {
-			rows[index].StartedAt = start.at
+		if start, ok := starts[rows[index].PID]; ok {
+			bindKernelStart(&rows[index], start, beforePS)
 		}
 	}
 	return rows, skipped, nil
@@ -99,6 +109,20 @@ func snapshot() ([]Process, int, error) {
 type kernelStart struct {
 	ppid int
 	at   time.Time
+	uid  uint32
+}
+
+func bindKernelStart(row *Process, start kernelStart, beforePS time.Time) {
+	// In the owner-aware projection, a process born during ps may have
+	// reused the row's PID, even when its parent is the same.
+	if start.ppid != row.PPID || (!beforePS.IsZero() && !start.at.Before(beforePS)) {
+		return
+	}
+	row.StartedAt = start.at
+	if !beforePS.IsZero() {
+		uid := int(start.uid)
+		row.EffectiveUID = &uid
+	}
 }
 
 // kernelStarts maps every pid to its parent and creation time from the
@@ -118,6 +142,7 @@ func kernelStarts() map[int]kernelStart {
 		starts[int(proc.Proc.P_pid)] = kernelStart{
 			ppid: int(proc.Eproc.Ppid),
 			at:   time.Unix(int64(started.Sec), int64(started.Usec)*int64(time.Microsecond)),
+			uid:  proc.Eproc.Ucred.Uid,
 		}
 	}
 	return starts
