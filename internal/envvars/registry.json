@@ -289,6 +289,27 @@
       "since": "0.8.11"
     },
     {
+      "name": "DEFENSECLAW_EFFECTS_STANDALONE_V2",
+      "category": "debug",
+      "purpose": "Opt-in toggle for standalone Detection Engine v2 evaluation (internal/effects + internal/effects/fsres + internal/effectrules + internal/guardrail/decide) without v1 actionfacts/hookpaths. Default off; costs nothing when unset.",
+      "default": "unset (disabled)",
+      "accepted_values": [
+        "1",
+        "true",
+        "unset"
+      ],
+      "security_impact": "medium",
+      "surface_in_doctor": false,
+      "managed": "ignore",
+      "consumers": [
+        {
+          "location": "internal/gateway/effect_v2_standalone.go",
+          "description": "Gates V2StandaloneEnabled() and EvaluateV2StandaloneIfEnabled()"
+        }
+      ],
+      "since": "1.0.13"
+    },
+    {
       "name": "DEFENSECLAW_HOOKEXEC_TEST_CPU_BURN",
       "category": "test_fixture",
       "purpose": "Marks a child process of the hookexec answer-watchdog tests that keeps one CPU busy, so the tests can fill every CPU of the host while a hook call runs.",

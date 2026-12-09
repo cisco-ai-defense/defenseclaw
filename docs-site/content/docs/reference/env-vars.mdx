@@ -201,6 +201,7 @@ Fleet and Edge `DCLAW_*` variables marked `allow` are read by the Go or C servic
 | Variable | What it does |
 | --- | --- |
 | `DEFENSECLAW_DEBUG`<br/>Impact: low<br/>Default: `unset`<br/>Values: `1`, `unset`<br/>Managed host: `ignore` | Gateway client logs every request/response frame to stderr.<br/>**Read by:** `internal/gateway/client.go`, `extensions/defenseclaw/src/log.ts` |
+| `DEFENSECLAW_EFFECTS_STANDALONE_V2`<br/>Impact: **medium**<br/>Default: `unset` (disabled)<br/>Values: `1`, `true`, `unset`<br/>Managed host: `ignore` | Opt-in toggle for standalone Detection Engine v2 evaluation (internal/effects + internal/effects/fsres + internal/effectrules + internal/guardrail/decide) without v1 actionfacts/hookpaths.<br/>**Read by:** `internal/gateway/effect_v2_standalone.go` |
 | `DEFENSECLAW_JUDGE_TRACE`<br/>Impact: **medium**<br/>Default: `unset`<br/>Values: `1`, `true`, `unset`<br/>Managed host: `ignore` | Logs every LLM judge prompt and response.<br/>**Read by:** `internal/gateway/llm_judge.go` |
 | `DEFENSECLAW_LLM_DEBUG`<br/>Impact: **medium**<br/>Default: `unset`<br/>Values: `1`, `true`, `unset`<br/>Managed host: `ignore` | Python LLM bridge logs per-request prompt + response bodies.<br/>**Read by:** `cli/defenseclaw/llm.py` |
 | `DEFENSECLAW_LOG_TIMESTAMPS`<br/>Default: `unset` (lines are stamped)<br/>Values: `0`, `unset`<br/>Managed host: `ignore` | Set to 0 to turn off the RFC 3339 UTC time stamps the gateway and the background watchdog put on each line of their log files.<br/>**Read by:** `internal/daemon/logstamp.go` |
