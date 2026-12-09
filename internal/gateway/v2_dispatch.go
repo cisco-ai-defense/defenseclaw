@@ -8,6 +8,7 @@ import (
 	"context"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -66,31 +67,41 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		in.DialectHint == actionfacts.DialectCMD ||
 		windowsShapedPath(in.CWD) ||
 		windowsShapedPath(in.ActiveHome)
+	effectiveCWD := in.CWD
+	if effectiveCWD == "" && request.SandboxGuestCWD != "" {
+		effectiveCWD = request.SandboxGuestCWD
+	}
 	var resolver fsres.Resolver
 	var baseOS fsres.Resolver
-	if in.CWD != "" {
-		osRes := fsres.NewOS(in.CWD)
-		if request.sandboxGuest && request.SandboxGuestCWD != "" && request.SandboxGuestCWD != in.CWD {
-			baseOS = &v2SandboxGuestOSResolver{guestCWD: path.Clean(request.SandboxGuestCWD), hostCWD: filepath.Clean(in.CWD), osRes: osRes}
-		} else {
-			baseOS = osRes
+	sameHostOS := win == (runtime.GOOS == "windows")
+	if sameHostOS && !request.SkipLocalFilesystemResolution {
+		if in.CWD != "" {
+			osRes := fsres.NewOS(in.CWD)
+			if request.sandboxGuest && request.SandboxGuestCWD != "" && request.SandboxGuestCWD != in.CWD {
+				baseOS = &v2SandboxGuestOSResolver{guestCWD: path.Clean(request.SandboxGuestCWD), hostCWD: filepath.Clean(in.CWD), osRes: osRes}
+			} else {
+				baseOS = osRes
+			}
 		}
-	}
-	if request.ProtectedHomeHook {
-		clientRes := fsres.NewClient(request.ResolvedWriteTargets, in.CWD)
+		if request.ProtectedHomeHook {
+			clientRes := fsres.NewClient(request.ResolvedWriteTargets, effectiveCWD)
+			resolver = fsres.NewMemo(clientRes)
+		} else if len(request.ResolvedWriteTargets) > 0 {
+			clientRes := fsres.NewClient(request.ResolvedWriteTargets, effectiveCWD)
+			resolver = fsres.NewMemo(&v2ClientThenOSResolver{client: clientRes, osRes: baseOS})
+		} else if request.sandboxGuest && baseOS != nil {
+			resolver = fsres.NewMemo(baseOS)
+		}
+	} else if sameHostOS && request.ProtectedHomeHook {
+		clientRes := fsres.NewClient(request.ResolvedWriteTargets, effectiveCWD)
 		resolver = fsres.NewMemo(clientRes)
-	} else if len(request.ResolvedWriteTargets) > 0 {
-		clientRes := fsres.NewClient(request.ResolvedWriteTargets, in.CWD)
-		resolver = fsres.NewMemo(&v2ClientThenOSResolver{client: clientRes, osRes: baseOS})
-	} else if request.sandboxGuest && baseOS != nil {
-		resolver = fsres.NewMemo(baseOS)
 	}
 	return V2EvalRequest{
 		Tool:                 in.Tool,
 		Command:              in.Command,
 		Argv:                 in.Argv,
 		Args:                 in.Args,
-		CWD:                  in.CWD,
+		CWD:                  effectiveCWD,
 		ActiveHome:           in.ActiveHome,
 		ActiveShell:          in.ActiveShell,
 		Connector:            request.Connector,
@@ -102,6 +113,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		Managed:              request.ManagedInstall,
 		Tier:                 tierFull,
 		Resolver:             resolver,
+		SkipLocalFS:          request.SkipLocalFilesystemResolution,
 	}
 }
 
@@ -123,6 +135,9 @@ func v2DispatchTrustedAction(ctx context.Context, request trustedActionRequest) 
 	if ManagedEnterpriseActive() {
 		return nil
 	}
+	if _, ok := managedHookPeerFromContext(ctx); ok {
+		request.ProtectedHomeHook = true
+	}
 	if request.Input.ActiveShell == "" && ctx != nil {
 		request.Input.ActiveShell = trustedActiveShell(ctx)
 	}
@@ -133,7 +148,7 @@ func v2DispatchTrustedAction(ctx context.Context, request trustedActionRequest) 
 	// When v2 flags an agent hook-config target, defer to the live semantic
 	// agentHookConfigFindings guard (which parses JSON/TOML/YAML/patches to allow
 	// benign edits that preserve DefenseClaw hooks, e.g. changing model in Codex).
-	if v2FindingsOnlyAgentHookConfig(res.Shadow.Sets, findings) {
+	if v2FindingsOnlyAgentHookConfig(res.Shadow.Sets, findings) && v2IsMixedPurposeCodexConfigOnly(request, res.ExtractResult) {
 		if len(agentHookConfigFindings(ctx, request, nil)) == 0 {
 			findings = nil
 		}
@@ -185,6 +200,8 @@ func v2DispatchTrustedAction(ctx context.Context, request trustedActionRequest) 
 		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 		findings = append(findings, f)
 	}
+
+	findings = applyV2PatchAndCFRParity(ctx, request, v2Req, res, findings)
 
 	// Respect enforcement capability boundary on non-enforcing surfaces.
 	if !request.EnforcementCapable {
@@ -560,6 +577,10 @@ func v2FindingsOnlyAgentHookConfig(sets []string, findings []RuleFinding) bool {
 }
 
 func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects.Result) bool {
+	win := request.windowsShellDialect || windowsShapedPath(request.Input.CWD) || windowsShapedPath(request.Input.ActiveHome)
+	if win != (runtime.GOOS == "windows") {
+		return false
+	}
 	clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)
 	if !clientRes.Incomplete() {
 		return false
