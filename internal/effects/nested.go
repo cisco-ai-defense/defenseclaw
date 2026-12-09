@@ -798,6 +798,7 @@ var (
 	pythonRenameLiteral = regexp.MustCompile(`\bos\s*\.\s*rename\s*\(\s*(?:'([^'\\\n]+)'|"([^"\\\n]+)")\s*,`)
 	nodeDirectDelete    = regexp.MustCompile(`\brequire\s*\(\s*['"](?:node:)?fs['"]\s*\)\s*\.\s*unlinkSync\s*\(\s*(?:'([^'\\\n]+)'|"([^"\\\n]+)")`)
 	nodeFSBinding       = regexp.MustCompile(`\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"](?:node:)?fs['"]\s*\)`)
+	nodeBoundUnlinkSync = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*unlinkSync\s*\(\s*(?:'([^'\\\n]+)'|"([^"\\\n]+)")`)
 	rubyFileDelete      = regexp.MustCompile(`\bFile\s*\.\s*delete\s*\(\s*(?:'([^'\\\n]+)'|"([^"\\\n]+)")`)
 )
 
@@ -834,10 +835,16 @@ func inlineDeleteTargets(program, code string, args []Word) (map[int]bool, map[s
 		for _, match := range nodeDirectDelete.FindAllStringSubmatch(code, maxCodeLiterals) {
 			add(false, match[1], match[2])
 		}
-		for _, binding := range nodeFSBinding.FindAllStringSubmatch(code, maxCodeLiterals) {
-			call := regexp.MustCompile(`\b` + regexp.QuoteMeta(binding[1]) + `\s*\.\s*unlinkSync\s*\(\s*(?:'([^'\\\n]+)'|"([^"\\\n]+)")`)
-			for _, match := range call.FindAllStringSubmatch(code, maxCodeLiterals) {
-				add(false, match[1], match[2])
+		bindings := nodeFSBinding.FindAllStringSubmatch(code, maxCodeLiterals)
+		if len(bindings) > 0 {
+			bound := make(map[string]struct{}, len(bindings))
+			for _, binding := range bindings {
+				bound[binding[1]] = struct{}{}
+			}
+			for _, match := range nodeBoundUnlinkSync.FindAllStringSubmatch(code, maxCodeLiterals) {
+				if _, ok := bound[match[1]]; ok {
+					add(false, match[2], match[3])
+				}
 			}
 		}
 	case program == "ruby":

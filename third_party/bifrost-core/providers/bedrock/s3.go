@@ -3,18 +3,44 @@ package bedrock
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
 	"github.com/maximhq/bifrost/core/schemas"
 )
 
-// uploadToS3 uploads content to an S3 bucket using the provided credentials.
+func s3PartitionSuffix(region string) string {
+	switch {
+	case strings.HasPrefix(region, "cn-"):
+		return "amazonaws.com.cn"
+	case strings.HasPrefix(region, "us-iso-"):
+		return "c2s.ic.gov"
+	case strings.HasPrefix(region, "us-isob-"):
+		return "sc2s.sgov.gov"
+	case strings.HasPrefix(region, "eu-isoe-"):
+		return "cloud.adc-e.uk"
+	case strings.HasPrefix(region, "us-isof-"):
+		return "csp.hci.ic.gov"
+	default:
+		return "amazonaws.com"
+	}
+}
+
+func s3ObjectURL(region, bucket, key string) string {
+	return fmt.Sprintf("https://%s.s3.%s.%s/%s", bucket, region, s3PartitionSuffix(region), escapeS3KeyForURL(key))
+}
+
+// uploadToS3 uploads content to an S3 bucket using SigV4-signed HTTP PUT
+// without linking the full aws-sdk-go-v2/service/s3 client.
 func uploadToS3(
 	ctx context.Context,
 	accessKey, secretKey string,
@@ -23,47 +49,77 @@ func uploadToS3(
 	bucket, key string,
 	content []byte,
 ) *schemas.BifrostError {
-	// Create AWS config with credentials
+	return uploadToS3Endpoint(ctx, accessKey, secretKey, sessionToken, region, bucket, key, s3ObjectURL(region, bucket, key), content, nil)
+}
+
+func uploadToS3Endpoint(
+	ctx context.Context,
+	accessKey, secretKey string,
+	sessionToken *string,
+	region string,
+	bucket, key, reqURL string,
+	content []byte,
+	client *http.Client,
+) *schemas.BifrostError {
 	var cfg aws.Config
 	var err error
 
 	if accessKey != "" && secretKey != "" {
-		// Use provided credentials
-		var creds aws.CredentialsProvider
-		if sessionToken != nil && *sessionToken != "" {
-			creds = credentials.NewStaticCredentialsProvider(accessKey, secretKey, *sessionToken)
-		} else {
-			creds = credentials.NewStaticCredentialsProvider(accessKey, secretKey, "")
+		tok := ""
+		if sessionToken != nil {
+			tok = *sessionToken
 		}
-
 		cfg, err = config.LoadDefaultConfig(ctx,
 			config.WithRegion(region),
-			config.WithCredentialsProvider(creds),
+			config.WithCredentialsProvider(aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+				return aws.Credentials{
+					AccessKeyID:     accessKey,
+					SecretAccessKey: secretKey,
+					SessionToken:    tok,
+				}, nil
+			})),
 		)
 	} else {
-		// Use default credentials chain (IAM role, env vars, etc.)
 		cfg, err = config.LoadDefaultConfig(ctx, config.WithRegion(region))
 	}
-
 	if err != nil {
 		return providerUtils.NewBifrostOperationError("failed to load aws config for s3", err)
 	}
 
-	// Create S3 client
-	client := s3.NewFromConfig(cfg)
+	creds, err := cfg.Credentials.Retrieve(ctx)
+	if err != nil {
+		return providerUtils.NewBifrostOperationError("failed to retrieve aws credentials for s3", err)
+	}
 
-	// Upload the content
-	_, err = client.PutObject(ctx, &s3.PutObjectInput{
-		Bucket:      aws.String(bucket),
-		Key:         aws.String(key),
-		Body:        bytes.NewReader(content),
-		ContentType: aws.String("application/jsonl"),
-	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, reqURL, bytes.NewReader(content))
+	if err != nil {
+		return providerUtils.NewBifrostOperationError(fmt.Sprintf("failed to build s3 put request: %s/%s", bucket, key), err)
+	}
+	sum := sha256.Sum256(content)
+	payloadHash := hex.EncodeToString(sum[:])
+	req.Header.Set("Content-Type", "application/jsonl")
+	req.Header.Set("x-amz-content-sha256", payloadHash)
+	req.ContentLength = int64(len(content))
 
+	if err := v4.NewSigner().SignHTTP(ctx, creds, req, payloadHash, "s3", region, time.Now()); err != nil {
+		return providerUtils.NewBifrostOperationError(fmt.Sprintf("failed to sign s3 put request: %s/%s", bucket, key), err)
+	}
+
+	httpClient := client
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 60 * time.Second}
+	}
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return providerUtils.NewBifrostOperationError(fmt.Sprintf("failed to upload to s3: %s/%s", bucket, key), err)
 	}
+	defer resp.Body.Close()
 
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return providerUtils.NewProviderAPIError(fmt.Sprintf("failed to upload to s3: %s/%s (status %d): %s", bucket, key, resp.StatusCode, strings.TrimSpace(string(body))), nil, resp.StatusCode, nil, nil)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	return nil
 }
 

@@ -30,12 +30,18 @@ const (
 )
 
 type atomicCounters struct {
-	accepted  atomic.Uint64
-	delivered atomic.Uint64
-	retried   atomic.Uint64
-	dropped   atomic.Uint64
-	rejected  atomic.Uint64
-	failed    atomic.Uint64
+	accepted         atomic.Uint64
+	delivered        atomic.Uint64
+	retried          atomic.Uint64
+	dropped          atomic.Uint64
+	rejected         atomic.Uint64
+	failed           atomic.Uint64
+	batchesDelivered atomic.Uint64
+	batchesDropped   atomic.Uint64
+	latencyNanosSum  atomic.Uint64
+	latencySamples   atomic.Uint64
+	lastRetryCount   atomic.Uint64
+	lastStatusCode   atomic.Int64
 }
 
 // Dispatcher is one destination's generation-owned queue and worker. NewDispatcher
@@ -232,6 +238,7 @@ func (dispatcher *Dispatcher) Enqueue(payload Payload) EnqueueResult {
 		dispatcher.queueMu.Unlock()
 		dispatcher.lifecycleMu.Unlock()
 		dispatcher.counters.dropped.Add(1)
+		dispatcher.counters.batchesDropped.Add(1)
 		dispatcher.recordFailure(dispatcher.nowUTC(), FailureCodeQueueFull)
 		dispatcher.setOperationalHealth(HealthDegraded, HealthReasonQueueFull)
 		reason := ReasonCountLimit
@@ -249,6 +256,7 @@ func (dispatcher *Dispatcher) Enqueue(payload Payload) EnqueueResult {
 			dispatcher.queueMu.Unlock()
 			dispatcher.lifecycleMu.Unlock()
 			dispatcher.counters.rejected.Add(1)
+			dispatcher.counters.batchesDropped.Add(1)
 			payload.complete(false)
 			return EnqueueResult{Disposition: EnqueueRejected, Reason: ReasonCircuitOpen}
 		}
@@ -472,7 +480,16 @@ func (dispatcher *Dispatcher) DeliveryHealthSnapshot() HealthSnapshot {
 			InFlightItems: inFlightItems, InFlightBytes: inFlightBytes,
 			MaxItems: dispatcher.config.MaxQueueItems, MaxBytes: dispatcher.config.MaxQueueBytes,
 		},
-		Counters: counters, LastSuccess: lastSuccess, LastFailure: lastFailure,
+		Counters: counters,
+		BatchMetrics: BatchMetricsSnapshot{
+			BatchesDelivered: dispatcher.counters.batchesDelivered.Load(),
+			BatchesDropped:   dispatcher.counters.batchesDropped.Load(),
+			LatencyNanosSum:  dispatcher.counters.latencyNanosSum.Load(),
+			LatencySamples:   dispatcher.counters.latencySamples.Load(),
+			LastRetryCount:   dispatcher.counters.lastRetryCount.Load(),
+			LastStatusCode:   int(dispatcher.counters.lastStatusCode.Load()),
+		},
+		LastSuccess: lastSuccess, LastFailure: lastFailure,
 	}
 }
 
@@ -827,7 +844,9 @@ func (dispatcher *Dispatcher) deliver(payloads []Payload, encodedSize int, halfO
 	}
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		attemptContext, cancelAttempt := context.WithTimeout(dispatcher.rootContext, dispatcher.config.AttemptTimeout)
+		attemptStart := time.Now()
 		result := dispatcher.callAdapter(attemptContext, batch)
+		attemptElapsed := time.Since(attemptStart)
 		cancelAttempt()
 		if dispatcher.rootContext.Err() != nil {
 			dispatcher.releaseDropped(payloads)
@@ -845,6 +864,7 @@ func (dispatcher *Dispatcher) deliver(payloads []Payload, encodedSize int, halfO
 				return true
 			}
 			dispatcher.counters.delivered.Add(uint64(len(payloads)))
+			dispatcher.recordBatchDelivered(attempt-1, result.StatusCode, attemptElapsed)
 			dispatcher.recordSuccess(dispatcher.nowUTC())
 			dispatcher.recordCircuitSuccess()
 			dispatcher.releaseDelivered(payloads)
@@ -858,6 +878,7 @@ func (dispatcher *Dispatcher) deliver(payloads []Payload, encodedSize int, halfO
 			dispatcher.counters.delivered.Add(uint64(result.DeliveredItems))
 			dispatcher.counters.rejected.Add(uint64(result.RejectedItems))
 			dispatcher.counters.failed.Add(1)
+			dispatcher.recordBatchDelivered(attempt-1, result.StatusCode, attemptElapsed)
 			now := dispatcher.nowUTC()
 			dispatcher.recordSuccess(now)
 			dispatcher.recordFailure(now, failureCode)
@@ -881,6 +902,7 @@ func (dispatcher *Dispatcher) deliver(payloads []Payload, encodedSize int, halfO
 				dispatcher.setOperationalHealth(HealthFailing, reason)
 				if dispatcher.config.LegacyCircuit {
 					dispatcher.counters.rejected.Add(uint64(len(payloads)))
+					dispatcher.recordBatchDropped(attempt-1, result.StatusCode)
 					dispatcher.release(payloads)
 				} else if dispatcher.config.RetryUntilClosed {
 					// Keep the same immutable batch charged while the destination
@@ -910,6 +932,7 @@ func (dispatcher *Dispatcher) deliver(payloads []Payload, encodedSize int, halfO
 					attempt = 0
 					continue
 				} else {
+					dispatcher.recordBatchDropMeta(attempt-1, result.StatusCode)
 					dispatcher.releaseDropped(payloads)
 				}
 				return true
@@ -927,6 +950,7 @@ func (dispatcher *Dispatcher) deliver(payloads []Payload, encodedSize int, halfO
 			}
 			dispatcher.counters.rejected.Add(uint64(len(payloads)))
 			dispatcher.counters.failed.Add(1)
+			dispatcher.recordBatchDropped(attempt-1, result.StatusCode)
 			now := dispatcher.nowUTC()
 			dispatcher.recordFailure(now, failureCode)
 			reason := HealthReasonDeliveryFailed
@@ -1114,9 +1138,40 @@ func completePayloads(payloads []Payload, delivered bool) {
 // in one queueMu section. DeliveryHealthSnapshot reads the queue and the
 // counters under the same lock, so a reader sees each dropped record either
 // still queued or in the dropped counter, never in both (GAP-1234).
+func (dispatcher *Dispatcher) recordBatchDelivered(retries, statusCode int, elapsed time.Duration) {
+	dispatcher.counters.batchesDelivered.Add(1)
+	if retries >= 0 {
+		dispatcher.counters.lastRetryCount.Store(uint64(retries))
+	}
+	if statusCode >= 0 && statusCode <= 999 {
+		dispatcher.counters.lastStatusCode.Store(int64(statusCode))
+	}
+	if elapsed >= 0 {
+		dispatcher.counters.latencyNanosSum.Add(uint64(elapsed.Nanoseconds()))
+	}
+	dispatcher.counters.latencySamples.Add(1)
+}
+
+func (dispatcher *Dispatcher) recordBatchDropMeta(retries, statusCode int) {
+	if retries >= 0 {
+		dispatcher.counters.lastRetryCount.Store(uint64(retries))
+	}
+	if statusCode >= 0 && statusCode <= 999 {
+		dispatcher.counters.lastStatusCode.Store(int64(statusCode))
+	}
+}
+
+func (dispatcher *Dispatcher) recordBatchDropped(retries, statusCode int) {
+	dispatcher.recordBatchDropMeta(retries, statusCode)
+	dispatcher.counters.batchesDropped.Add(1)
+}
+
 func (dispatcher *Dispatcher) releaseDropped(payloads []Payload) {
 	dispatcher.queueMu.Lock()
 	dispatcher.counters.dropped.Add(uint64(len(payloads)))
+	if len(payloads) > 0 {
+		dispatcher.counters.batchesDropped.Add(1)
+	}
 	dispatcher.releaseLocked(payloads)
 	dispatcher.queueMu.Unlock()
 	completePayloads(payloads, false)

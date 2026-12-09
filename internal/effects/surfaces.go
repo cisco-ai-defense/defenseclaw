@@ -90,18 +90,6 @@ func wholeAbsPath(v string, o Options) bool {
 	return false
 }
 
-// distinctStrings is every non-empty string value of keys, in key order, each
-// once.
-func distinctStrings(m map[string]any, keys ...string) []string {
-	var out []string
-	for _, k := range keys {
-		if s, ok := m[k].(string); ok && s != "" && !slices.Contains(out, s) {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
 // fileToolArgKey reports whether a file-tool argument key is in the expected
 // schema (path, content, edit, and the common benign metadata connectors add).
 func fileToolArgKey(k string) bool {

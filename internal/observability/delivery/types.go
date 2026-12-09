@@ -168,6 +168,8 @@ type DeliveryResult struct {
 	FailureCode    FailureCode
 	DeliveredItems int
 	RejectedItems  int
+	// StatusCode is the optional HTTP status code (0 when not HTTP-backed).
+	StatusCode int
 }
 
 // BatchItem is an immutable adapter view of one queued projection.
@@ -339,8 +341,20 @@ type HealthSnapshot struct {
 	LastFailureCode     FailureCode
 	Queue               *QueueSnapshot
 	Counters            Counters
+	BatchMetrics        BatchMetricsSnapshot
 	LastSuccess         time.Time
 	LastFailure         time.Time
+}
+
+// BatchMetricsSnapshot holds monotonic per-batch delivery counters and
+// cumulative delivery latency observed by a generation-owned dispatcher.
+type BatchMetricsSnapshot struct {
+	BatchesDelivered uint64
+	BatchesDropped   uint64
+	LatencyNanosSum  uint64
+	LatencySamples   uint64
+	LastRetryCount   uint64
+	LastStatusCode   int
 }
 
 // SnapshotSource exposes no transport operation or mutable queue handle.

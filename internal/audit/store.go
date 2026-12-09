@@ -4520,33 +4520,6 @@ const AIDHookEnforcementProducer = "gateway.hook.aid.enforcement"
 // the audit projection, and downstream consumers agree on the string.
 const HookDecisionMetricsProducer = "gateway.hook.decision.metrics"
 
-// activeConnectorHookBlockSQL identifies the durable enforcement companion
-// emitted after a connector hook actually applies a block. This restores the
-// 26.7.3 semantics: any enforced connector-hook block counts as an Active
-// Alert, regardless of whether AID or a local ordered rule / MCP-asset policy
-// / judge / panic-fallback originated the verdict. Managed-enterprise
-// deployments frequently enforce through local rule packs, and gating the
-// alert on a single actor string silently pinned the count at 0 for those
-// scenarios. Severity, findings, advisory outcomes, health events, and legacy
-// hook summaries without enforced=1 remain deliberately irrelevant.
-func activeConnectorHookBlockSQL() string {
-	canonicalOutcome := canonicalAlertOutcomeSQL()
-	return `(
-		event.bucket = 'enforcement.action'
-		AND event.event_name = 'enforcement.block.applied'
-		AND event.source = 'connector'
-		AND COALESCE(event.enforced, 0) = 1
-		AND ` + canonicalOutcome + ` IN ('block','blocked')
-	)`
-}
-
-// activeAIDHookBlockSQL retains the historical name for callers that already
-// spell the alert predicate this way; the underlying set is the 26.7.3-parity
-// "any enforced connector-hook block" projection.
-func activeAIDHookBlockSQL() string {
-	return activeConnectorHookBlockSQL()
-}
-
 // SelectAlertAcknowledgementTargets returns a stable alert-ID ordering and
 // the projection versions that must be included in the caller's preview
 // digest. Every caller-controlled value is bound as a SQL parameter.
