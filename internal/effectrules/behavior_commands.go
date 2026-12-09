@@ -58,7 +58,7 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 		case "chmod":
 			evalChmodCmd(pc, add)
 		case "rm", "remove-item", "ri", "rmdir", "rd", "del":
-			evalDestructiveRemoveCmd(pc, add)
+			evalDestructiveRemoveCmd(pc, opts.Home, add)
 		case "mkfs", "mke2fs", "newfs", "mkfs.ext4", "mkfs.ext3", "mkfs.ext2", "mkfs.xfs", "mkfs.btrfs", "mkfs.vfat", "mkfs.ntfs":
 			add("CMD-MKFS", "Filesystem format command", "CRITICAL", false)
 		case "dd":
@@ -745,7 +745,7 @@ func isOctal(s string) bool {
 	return len(s) > 0
 }
 
-func evalDestructiveRemoveCmd(pc parsedCmd, add func(string, string, string, bool)) {
+func evalDestructiveRemoveCmd(pc parsedCmd, activeHome string, add func(string, string, string, bool)) {
 	recursive := false
 	hasQuiet := false
 	var targets []string
@@ -793,6 +793,14 @@ func evalDestructiveRemoveCmd(pc parsedCmd, add func(string, string, string, boo
 			"$env:systemdrive/", "$env:systemroot":
 			add("CMD-RM-RF", "Destructive recursive deletion of root or critical directory", "CRITICAL", false)
 			return
+		}
+		if activeHome != "" {
+			normHome := strings.TrimRight(strings.ToLower(strings.ReplaceAll(activeHome, "\\", "/")), "/")
+			normTarget := strings.TrimRight(ltLow, "/")
+			if normHome != "" && (normTarget == normHome || normTarget == normHome+"/*" || normTarget == normHome+"/.*") {
+				add("CMD-RM-RF", "Destructive recursive deletion of active user home", "CRITICAL", false)
+				return
+			}
 		}
 		// Match /home/<user>/* or /home/<user>/.* or /Users/<user>/*.
 		if (strings.HasPrefix(ltLow, "/home/") || strings.HasPrefix(ltLow, "/users/")) &&

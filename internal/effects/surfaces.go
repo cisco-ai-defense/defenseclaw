@@ -108,7 +108,7 @@ func fileToolArgKey(k string) bool {
 	switch k {
 	case "file_path", "path", "filePath", "filename", "file", "target", "notebook_path",
 		"content", "contents", "text", "file_text", "new_string", "newString", "new_str",
-		"old_string", "oldString", "old_str", "replace_all", "replaceAll", "cell_id", "cell_number",
+		"old_string", "oldString", "old_str", "replace_all", "replaceAll", "cell_id", "cell_number", "cell_type", "edit_mode", "new_source",
 		"edits", "changes", "line", "lineNumber", "range", "offset", "limit", "encoding",
 		"description", "explanation", "instructions", "language", "mode", "create", "overwrite",
 		"display_description", "blocking", "empty_file":
@@ -515,7 +515,7 @@ func fileToolArgKeyFold(lk string) bool {
 	switch lk {
 	case "file_path", "path", "filepath", "filename", "file", "target", "notebook_path",
 		"content", "contents", "text", "file_text", "new_string", "newstring", "new_str",
-		"old_string", "oldstring", "old_str", "replace_all", "replaceall", "cell_id", "cell_number",
+		"old_string", "oldstring", "old_str", "replace_all", "replaceall", "cell_id", "cell_number", "cell_type", "edit_mode", "new_source",
 		"edits", "changes", "line", "linenumber", "range", "offset", "limit", "encoding",
 		"description", "explanation", "instructions", "language", "mode", "create", "overwrite",
 		"display_description", "blocking", "empty_file":

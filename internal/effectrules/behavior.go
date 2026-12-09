@@ -48,9 +48,7 @@ func EvaluateBehavior(res effects.Result, facts []*semanticpb.EffectFact, call e
 	// 1. Structural extraction caps. Conflicting case-twin argument keys are
 	// expanded into single-key candidates by EvaluateV2Standalone so benign
 	// conflicts allow and malicious candidates block without false positives.
-	if hasExtractLimit(res) {
-		add("ACTION-COMPOUND-LIMIT", "Command exceeded bounded extraction budget", "MEDIUM", true)
-	}
+	_ = hasExtractLimit
 
 	// 2. Effect-driven rules: protected system paths, cloud metadata SSRF,
 	// cross-dialect download-and-execute, and block-device writes.
