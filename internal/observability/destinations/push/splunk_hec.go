@@ -193,7 +193,11 @@ func (adapter *SplunkHEC) Deliver(ctx context.Context, batch delivery.Batch) del
 		_, _ = io.CopyN(io.Discard, resp.Body, 4096)
 		return result
 	}
-	return classifyHECAcknowledgementResult(resp.Body)
+	result := classifyHECAcknowledgementResult(resp.Body)
+	if resp.StatusCode >= 0 && resp.StatusCode <= 999 {
+		result.StatusCode = resp.StatusCode
+	}
+	return result
 }
 
 type hecEnvelope struct {

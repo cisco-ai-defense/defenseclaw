@@ -137,11 +137,15 @@ func NewMemo(r Resolver) Resolver {
 	if r == nil {
 		return nil
 	}
+	base := r
+	if cc, ok := r.(interface{ withComponentCache() Resolver }); ok {
+		base = cc.withComponentCache()
+	}
 	m := &memoResolver{
-		base: r,
+		base: base,
 		res:  make(map[memoKey]Resolution),
 	}
-	if l, ok := r.(Lstatter); ok {
+	if l, ok := base.(Lstatter); ok {
 		return &memoLstatResolver{
 			memoResolver: m,
 			lstatter:     l,

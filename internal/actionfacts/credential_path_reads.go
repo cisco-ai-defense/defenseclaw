@@ -48,7 +48,7 @@ import (
 // glob is compared with each probe on the probe's own trailing segments
 // only, so a word's segment count costs nothing past the deepest probe.
 //
-// Only resolveCredentialPathReads makes a record, from the parse of the call.
+// Only resolveCredentialPathReadsFor makes a record, from the parse of the call.
 // The field is unexported, never serialized and printed as a pointer: no word
 // of a call and no caller can set it, and nothing reads it but the accessors
 // below.
@@ -921,12 +921,6 @@ func unionCredentialPathRecords(first, second *credentialPathRecord) *credential
 		}
 	}
 	return &credentialPathRecord{reads: reads, caps: first.caps.Union(second.caps)}
-}
-
-// resolveCredentialPathReads makes the private record of one call (nil when
-// the call reads no credentials file the record adds and no cap was hit).
-func resolveCredentialPathReads(wait CredentialWalkBudget, words []credentialPathWord, cwd, home string, commands []CommandFact, paths []PathFact) *credentialPathRecord {
-	return resolveCredentialPathReadsWithin(wait, defaultCredentialPathLimits, words, cwd, home, commands, paths)
 }
 
 // credentialHeldRead is a read the ordinary path projection already holds

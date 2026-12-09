@@ -142,7 +142,9 @@ func (s *Sidecar) flushDestinationLossMetricsV8() {
 	if err != nil || health.Generation == 0 || health.PlanDigest == "" {
 		return
 	}
-	s.recordExporterHealthMetricsV8(ctx, time.Now().UTC(), healthRuntime, health)
+	now := time.Now().UTC()
+	s.recordExporterHealthMetricsV8(ctx, now, healthRuntime, health)
+	s.recordAuditSinkHealthMetricsV8(ctx, now, healthRuntime, health)
 }
 
 // noteObservabilityV8ShutdownLosses keeps what the closed runtime dropped or
