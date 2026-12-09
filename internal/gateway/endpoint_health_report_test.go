@@ -173,35 +173,21 @@ func TestEndpointHealthReasonTable(t *testing.T) {
 		{"hooks partial on failure", func(s *endpointHealthSources) {
 			s.Guardian.Targets[1].OK, s.Guardian.Targets[1].Error = false, "write C:\\Users\\a\\.codex\\hooks.json: Access is denied."
 		}, []want{{"HOOKS_PARTIAL", "hooks", "degraded", "codex"}}},
-		{"hooks pending past one guardian interval", func(s *endpointHealthSources) {
+		// A pending target only waits for its account to sign in (a setup or
+		// administrator account nobody uses): never a reason, however long.
+		{"hooks pending (account not signed in)", func(s *endpointHealthSources) {
 			s.Guardian.Targets[1].OK, s.Guardian.Targets[1].Pending = false, true
-			s.HooksPendingSince = endpointHealthTestNow.Add(-2 * time.Minute)
-		}, []want{{"HOOKS_PARTIAL", "hooks", "degraded", "codex"}}},
-		{"hooks pending just seen", func(s *endpointHealthSources) {
-			s.Guardian.Targets[1].OK, s.Guardian.Targets[1].Pending = false, true
-			s.HooksPendingSince = endpointHealthTestNow
 		}, nil},
-		{"hooks all pending just seen", func(s *endpointHealthSources) {
+		{"hooks all pending (no account signed in)", func(s *endpointHealthSources) {
 			for i := range s.Guardian.Targets {
 				s.Guardian.Targets[i].OK, s.Guardian.Targets[i].Pending = false, true
 			}
-			s.HooksPendingSince = endpointHealthTestNow
 		}, nil},
-		{"hooks all pending past one guardian interval", func(s *endpointHealthSources) {
-			for i := range s.Guardian.Targets {
-				s.Guardian.Targets[i].OK, s.Guardian.Targets[i].Pending = false, true
-			}
-			s.HooksPendingSince = endpointHealthTestNow.Add(-2 * time.Minute)
-		}, []want{
-			{"HOOKS_PARTIAL", "hooks", "degraded", "claudecode"},
-			{"HOOKS_PARTIAL", "hooks", "degraded", "codex"},
-		}},
 		{"hooks none with one failed and the rest pending", func(s *endpointHealthSources) {
 			for i := range s.Guardian.Targets {
 				s.Guardian.Targets[i].OK, s.Guardian.Targets[i].Pending = false, true
 			}
 			s.Guardian.Targets[0].Pending, s.Guardian.Targets[0].Error = false, "access is denied"
-			s.HooksPendingSince = endpointHealthTestNow
 		}, []want{
 			{"HOOKS_NONE", "hooks", "unhealthy", ""},
 			{"HOOKS_PARTIAL", "hooks", "degraded", "claudecode"},
@@ -448,7 +434,7 @@ func TestEndpointHealthErrorClassNeverLeaksInput(t *testing.T) {
 	closed := map[string]bool{}
 	for _, class := range []string{
 		endpointHealthErrorClassPermissionDenied, endpointHealthErrorClassConfigWriteDenied,
-		endpointHealthErrorClassNotFound, endpointHealthErrorClassAccountSignedOut,
+		endpointHealthErrorClassNotFound, endpointHealthErrorClassAccountSignedOut, endpointHealthErrorClassSessionDisconnected,
 		endpointHealthErrorClassAccountUnavailable, endpointHealthErrorClassUserPath,
 		endpointHealthErrorClassTimeout, endpointHealthErrorClassCanceled, endpointHealthErrorClassUnreachable,
 		endpointHealthErrorClassAuthFailed, endpointHealthErrorClassInvalidConfig, endpointHealthErrorClassBusy,
@@ -764,7 +750,6 @@ func TestEndpointHealthFieldShapes(t *testing.T) {
 		endpointHealthGuardianTarget{Connector: "codex", UserID: "501", Pending: true},
 		endpointHealthGuardianTarget{Connector: "codex"},
 	)
-	src.HooksPendingSince = endpointHealthTestNow.Add(-time.Hour)
 	src.InspectionAvailable, src.InspectionDetail = false, "client not initialized"
 	src.CloudDelivery.State, src.CloudDelivery.LastFailureClass = delivery.HealthFailing, delivery.FailureClassTransient
 	src.SourceErrors = []string{"Not-An-Identifier"}

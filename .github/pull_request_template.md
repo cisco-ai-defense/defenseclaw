@@ -49,8 +49,8 @@ Modes changed: <OSS per-user / standalone managed (packages, MDM) / Secure Clien
       - per-user default and permissive: open with a warning;
       - per-user strict: closed;
       - managed standalone: closed unless an administrator sets `open`;
-      - Secure Client: open unless set `closed`;
-      - a saved mode wins.
+      - Secure Client: always open, never closed;
+      - elsewhere a saved mode wins.
       yes / n.a.
 - [ ] The default and permissive policies block nothing new; new blocks are strict or action mode only: yes / n.a.
 - [ ] Policy, profile, group or account data is shown only to that user or to an administrator, checked server-side: yes / n.a.

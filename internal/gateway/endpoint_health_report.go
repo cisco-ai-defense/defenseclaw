@@ -41,6 +41,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -49,6 +50,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/asciifold"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/managed/cloudreg"
 	"github.com/defenseclaw/defenseclaw/internal/observability/delivery"
@@ -141,28 +143,35 @@ const (
 	// Source components: a source the collector could not read.
 	endpointHealthSourceGatewayHealth = "gateway_health"
 	endpointHealthSourceGuardianState = "guardian_state"
+	// endpointHealthSourceSessionUsers is the list of signed-in accounts
+	// read while a guardian target is pending.
+	endpointHealthSourceSessionUsers  = "session_users"
 	endpointHealthSourceCloudDelivery = "cloud_delivery"
 )
 
 // Error classes: the closed set every error string maps to. The input text
 // is never copied into the report.
 const (
-	endpointHealthErrorClassNone               = ""
-	endpointHealthErrorClassPermissionDenied   = "PERMISSION_DENIED"
-	endpointHealthErrorClassConfigWriteDenied  = "CONFIG_WRITE_DENIED"
-	endpointHealthErrorClassNotFound           = "NOT_FOUND"
-	endpointHealthErrorClassAccountSignedOut   = "ACCOUNT_SIGNED_OUT"
-	endpointHealthErrorClassAccountUnavailable = "ACCOUNT_UNAVAILABLE"
-	endpointHealthErrorClassUserPath           = "USER_PATH"
-	endpointHealthErrorClassTimeout            = "TIMEOUT"
-	endpointHealthErrorClassCanceled           = "CANCELED"
-	endpointHealthErrorClassUnreachable        = "UNREACHABLE"
-	endpointHealthErrorClassAuthFailed         = "AUTH_FAILED"
-	endpointHealthErrorClassInvalidConfig      = "INVALID_CONFIG"
-	endpointHealthErrorClassBusy               = "BUSY"
-	endpointHealthErrorClassDiskFull           = "DISK_FULL"
-	endpointHealthErrorClassContractUnverified = "HOOK_CONTRACT_UNVERIFIED"
-	endpointHealthErrorClassOther              = "OTHER"
+	endpointHealthErrorClassNone              = ""
+	endpointHealthErrorClassPermissionDenied  = "PERMISSION_DENIED"
+	endpointHealthErrorClassConfigWriteDenied = "CONFIG_WRITE_DENIED"
+	endpointHealthErrorClassNotFound          = "NOT_FOUND"
+	endpointHealthErrorClassAccountSignedOut  = "ACCOUNT_SIGNED_OUT"
+	// endpointHealthErrorClassSessionDisconnected is a pending target whose
+	// account is still signed in (a disconnected Windows session): its hooks
+	// are not written yet, but it can run agents.
+	endpointHealthErrorClassSessionDisconnected = "SESSION_DISCONNECTED"
+	endpointHealthErrorClassAccountUnavailable  = "ACCOUNT_UNAVAILABLE"
+	endpointHealthErrorClassUserPath            = "USER_PATH"
+	endpointHealthErrorClassTimeout             = "TIMEOUT"
+	endpointHealthErrorClassCanceled            = "CANCELED"
+	endpointHealthErrorClassUnreachable         = "UNREACHABLE"
+	endpointHealthErrorClassAuthFailed          = "AUTH_FAILED"
+	endpointHealthErrorClassInvalidConfig       = "INVALID_CONFIG"
+	endpointHealthErrorClassBusy                = "BUSY"
+	endpointHealthErrorClassDiskFull            = "DISK_FULL"
+	endpointHealthErrorClassContractUnverified  = "HOOK_CONTRACT_UNVERIFIED"
+	endpointHealthErrorClassOther               = "OTHER"
 )
 
 // Values of the guardian, inspection, CMID, delivery and audit store fields.
@@ -246,6 +255,10 @@ type endpointHealthReport struct {
 	InspectionCMIDToken         string `json:"defenseclaw.health.inspection.cmid_token"`
 	InspectionCMIDLastSuccessAt string `json:"defenseclaw.health.inspection.cmid_last_success_at,omitempty"`
 	InspectionFailOpenSinceLast uint64 `json:"defenseclaw.health.inspection.fail_open_since_last"`
+	// InspectionAttemptedSinceLast is how many managed inspections were
+	// attempted since the previous report, so AI Defense can tell isolated
+	// fail-opens from most prompts going uninspected.
+	InspectionAttemptedSinceLast uint64 `json:"defenseclaw.health.inspection.attempted_since_last"`
 
 	CloudDeliveryState               string `json:"defenseclaw.health.cloud_delivery.state"`
 	CloudDeliveryCircuit             string `json:"defenseclaw.health.cloud_delivery.circuit,omitempty"`
@@ -324,6 +337,14 @@ type endpointHealthGuardianSource struct {
 	// ReadAt is when the file was read; staleness is measured from it.
 	ReadAt  time.Time
 	Targets []endpointHealthGuardianTarget
+	// SignedIn are the user ids with a session now (on Windows a
+	// disconnected session too). A pending target of such a user is a
+	// protection gap, not an account waiting to sign in.
+	SignedIn map[string]bool
+	// SignedInIncomplete is a session read that could not identify every
+	// session's user: a pending account it did not name is unknown, not
+	// signed out.
+	SignedInIncomplete bool
 }
 
 // endpointHealthSources are the plain, already-read inputs of one report.
@@ -348,6 +369,9 @@ type endpointHealthSources struct {
 	// InspectionDetail is the raw unavailability text; mapped to a code.
 	InspectionDetail  string
 	FailOpenSinceLast uint64
+	// AttemptedSinceLast is the managed inspections attempted since the
+	// previous report.
+	AttemptedSinceLast uint64
 
 	CMIDTokenOK     bool
 	CMIDLastSuccess time.Time
@@ -356,9 +380,6 @@ type endpointHealthSources struct {
 	CMIDProbeSkipped bool
 
 	Guardian endpointHealthGuardianSource
-	// HooksPendingSince is when the reporter first saw pending guardian
-	// targets without a break; zero when none are pending.
-	HooksPendingSince time.Time
 
 	ProductVersion      string
 	PolicyApplied       bool
@@ -519,6 +540,7 @@ func buildEndpointHealthReport(src endpointHealthSources, meta endpointHealthRep
 		add(endpointHealthReasonCMIDUnavailable, endpointHealthComponentCMID, endpointHealthStatusUnhealthy, "")
 	}
 	report.InspectionFailOpenSinceLast = src.FailOpenSinceLast
+	report.InspectionAttemptedSinceLast = src.AttemptedSinceLast
 	if src.FailOpenSinceLast > 0 && report.InspectionAIDefense != endpointHealthInspectionUnavailable {
 		add(endpointHealthReasonFailOpenOccurred, endpointHealthComponentInspection, endpointHealthStatusDegraded, "")
 	}
@@ -655,14 +677,19 @@ func applyEndpointHealthGuardian(
 			report.GuardianState = endpointHealthGuardianStale
 			add(endpointHealthReasonGuardianStale, endpointHealthComponentGuardian, endpointHealthStatusDegraded, "")
 		}
+		pendingSignedIn := map[string]bool{}
 		for _, target := range guardian.Targets {
 			entry := connectorFor(target.Connector)
 			entry.Targets++
 			report.HooksTargets++
+			signedIn := target.Pending && target.UserID != "" && guardian.SignedIn[target.UserID]
 			switch {
 			case target.Pending:
 				entry.Pending++
 				report.HooksPending++
+				if signedIn {
+					pendingSignedIn[entry.Connector] = true
+				}
 			case target.OK:
 				entry.OK++
 				report.HooksOK++
@@ -680,8 +707,17 @@ func applyEndpointHealthGuardian(
 			if kind := useridentity.KindForID(target.UserID); kind != "" {
 				failing.UserID, failing.UserIDKind = strings.TrimSpace(target.UserID), kind
 			}
-			// A pending target waits for its account's session.
+			// A pending target waits for its account's session; one whose
+			// account is still signed in (disconnected) is not waiting.
 			failing.ErrorClass = endpointHealthErrorClassAccountSignedOut
+			switch {
+			case signedIn:
+				failing.ErrorClass = endpointHealthErrorClassSessionDisconnected
+			case target.Pending && guardian.SignedInIncomplete:
+				// The session read could not name every user; this
+				// account may be signed in (session_users is degraded).
+				failing.ErrorClass = endpointHealthErrorClassAccountUnavailable
+			}
 			if !target.Pending {
 				failing.ErrorClass = endpointHealthErrorClass(target.Error)
 				if failing.ErrorClass == endpointHealthErrorClassNone {
@@ -691,16 +727,18 @@ func applyEndpointHealthGuardian(
 			report.HooksFailingTargets = append(report.HooksFailingTargets, failing)
 		}
 		// No working target and at least one broken. A pending target only
-		// waits for its account to sign in, so a host where every account is
-		// signed out (a Mac at the login window) is not unhealthy; an overdue
-		// pending target raises HOOKS_PARTIAL below.
+		// waits for its account to sign in (a setup or administrator account,
+		// a profile nobody uses, a Mac at the login window): its hooks are
+		// written at that sign-in, and the account cannot run an agent before
+		// it. It stays in hooks.pending and failing_targets but never makes
+		// the host degraded or unhealthy. A pending target whose account is
+		// still signed in (a disconnected Windows session can run agents) is
+		// a protection gap and raises HOOKS_PARTIAL.
 		if report.HooksFailed > 0 && report.HooksOK == 0 {
 			add(endpointHealthReasonHooksNone, endpointHealthComponentHooks, endpointHealthStatusUnhealthy, "")
 		}
-		pendingOverdue := !src.HooksPendingSince.IsZero() &&
-			now.Sub(src.HooksPendingSince) > endpointHealthGuardianPassInterval
 		for _, entry := range connectors {
-			if entry.Failed > 0 || (entry.Pending > 0 && pendingOverdue) {
+			if entry.Failed > 0 || pendingSignedIn[entry.Connector] {
 				add(endpointHealthReasonHooksPartial, endpointHealthComponentHooks, endpointHealthStatusDegraded, entry.Connector)
 			}
 		}
@@ -1138,6 +1176,31 @@ func readEndpointHealthGuardianState(dataDir string, now time.Time) (endpointHea
 	return out, nil
 }
 
+// endpointHealthSessionUsers lists the user ids signed in now; tests replace it.
+var endpointHealthSessionUsers = enterprisehooks.WindowsSignedInSessionUsers
+
+// endpointHealthSignedInUsers reads the signed-in users only when a guardian
+// target is pending, within the source timeout. A read that could not name
+// every session's user returns the users it did name and its error: no other
+// pending account may then be judged signed out.
+func endpointHealthSignedInUsers(ctx context.Context, guardian endpointHealthGuardianSource) (map[string]bool, error) {
+	if !slices.ContainsFunc(guardian.Targets, func(t endpointHealthGuardianTarget) bool { return t.Pending }) {
+		return nil, nil
+	}
+	type read struct {
+		users map[string]bool
+		err   error
+	}
+	out, err := endpointHealthRead(ctx, endpointHealthSourceTimeout, func(context.Context) (read, error) {
+		users, err := endpointHealthSessionUsers()
+		return read{users: users, err: err}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out.users, out.err
+}
+
 // endpointHealthCursor is the reporter's memory between two reports: the
 // running totals the "since last report" counts are taken from and when
 // pending guardian targets were first seen. The reporter owns one and
@@ -1145,14 +1208,14 @@ func readEndpointHealthGuardianState(dataDir string, now time.Time) (endpointHea
 type endpointHealthCursor struct {
 	previousReportAt time.Time
 
-	failOpenTotal uint64
-	failOpenRead  bool
+	failOpenTotal  uint64
+	failOpenRead   bool
+	attemptedTotal uint64
+	attemptedRead  bool
 
 	droppedGeneration uint64
 	droppedTotal      uint64
 	droppedRead       bool
-
-	hooksPendingSince time.Time
 }
 
 // endpointHealthSinceLast is current minus previous for a running total; a
@@ -1212,6 +1275,9 @@ func (s *Sidecar) collectEndpointHealthSources(ctx context.Context, cursor *endp
 	failOpen := managedAIDFailOpenAvailabilityDecisionCount()
 	src.FailOpenSinceLast = endpointHealthSinceLast(failOpen, cursor.failOpenTotal, cursor.failOpenRead)
 	cursor.failOpenTotal, cursor.failOpenRead = failOpen, true
+	attempted := managedAIDInspectionAttemptCount()
+	src.AttemptedSinceLast = endpointHealthSinceLast(attempted, cursor.attemptedTotal, cursor.attemptedRead)
+	cursor.attemptedTotal, cursor.attemptedRead = attempted, true
 
 	// CMID: a bounded token probe on the cached provider, and when any
 	// consumer last got a token.
@@ -1226,22 +1292,17 @@ func (s *Sidecar) collectEndpointHealthSources(ctx context.Context, cursor *endp
 		if err != nil {
 			src.SourceErrors = append(src.SourceErrors, endpointHealthSourceGuardianState)
 		} else {
+			var sessionErr error
+			guardian.SignedIn, sessionErr = endpointHealthSignedInUsers(ctx, guardian)
+			if sessionErr != nil {
+				guardian.SignedInIncomplete = true
+				src.SourceErrors = append(src.SourceErrors, endpointHealthSourceSessionUsers)
+			}
 			src.Guardian = guardian
 		}
 	} else {
 		src.SourceErrors = append(src.SourceErrors, endpointHealthSourceGuardianState)
 	}
-	pending := false
-	for _, target := range src.Guardian.Targets {
-		pending = pending || target.Pending
-	}
-	switch {
-	case !pending:
-		cursor.hooksPendingSince = time.Time{}
-	case cursor.hooksPendingSince.IsZero():
-		cursor.hooksPendingSince = now
-	}
-	src.HooksPendingSince = cursor.hooksPendingSince
 
 	// Versions. The installed product version falls back to the running
 	// binary's, which the managed installer placed.

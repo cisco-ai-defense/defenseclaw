@@ -95,7 +95,7 @@ def test_statuses_follow_the_config(config) -> None:
 
 def test_fail_mode_status_is_the_effective_value_per_connector(config) -> None:
     # GAP-0152: the status is each connector's effective value. A saved
-    # per-user choice wins before the tier; Secure Client keeps its default.
+    # per-user choice wins before the tier; Secure Client is always open.
     from defenseclaw.config import PerConnectorGuardrailConfig
 
     config.guardrail.enabled = True
@@ -111,7 +111,7 @@ def test_fail_mode_status_is_the_effective_value_per_connector(config) -> None:
     config.guardrail._secure_client = True
     assert _status(SetupWizard.GUARDRAIL_ACTIONS, config).text == "fail open"
     config.guardrail.connectors["codex"] = PerConnectorGuardrailConfig(hook_fail_mode="closed")
-    assert _status(SetupWizard.GUARDRAIL_ACTIONS, config).text == "fail closed, 1 open"
+    assert _status(SetupWizard.GUARDRAIL_ACTIONS, config).text == "fail open"
 
 
 def test_counted_tasks_count_what_is_configured() -> None:

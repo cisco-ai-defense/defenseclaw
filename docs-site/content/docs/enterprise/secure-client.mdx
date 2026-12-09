@@ -318,25 +318,81 @@ closed.
 </Accordion>
 <Accordion title="Hook fail mode">
 
-With `guardrail.hook_fail_mode` unset, every Secure Client hook resolves to `open`,
-for every connector and in every guardrail mode. An explicit value, global or per
-connector, is kept: `open` is open and any other value is closed. The protected
-config sets it; the environment cannot. Only an authenticated Secure Client
-deployment gets this behavior: the profile the protected config resolves and, for
-the native Windows hook, a host whose Secure Client install marker, deployment record
-and gateway service check out.
+Secure Client hooks never fail closed. Every Secure Client hook is `open`, for
+every connector and in every guardrail mode, and an explicit `closed` in
+`guardrail.hook_fail_mode` (global or per connector), `DEFENSECLAW_STRICT_AVAILABILITY`
+or another strict-availability setting is not honored. Only a policy verdict from
+the gateway blocks a call. Every check DefenseClaw cannot complete lets the call run
+and records the failure for review:
 
-| Failure | Under `open` |
-| --- | --- |
-| Gateway service not running, restarting or giving no answer in time | Allow |
-| Gateway 5xx, also when the body after it is cut off | Allow |
-| Gateway 401 or 403 (a refused credential) | Allow, logged as `fail_open`. Under `closed` it blocks |
-| Other gateway 4xx (a 429 is not resent), malformed response JSON or no action | Allow where the connector supports fail-open |
-| Gateway refuses a call from an unverified hook surface | Block, in every fail mode |
-| Connector credential missing | Allow where the connector supports fail-open; Amp and OpenCode block an actionable call |
-| Hook input or gateway answer over its size cap | Allow, and the uninspected event is logged |
-| A recovered gateway panic or a failed audit write | Allow with `would_block`, a warning, an audit row with result `panic` and telemetry. An explicit `closed` blocks |
-| Valid gateway verdict | Honor the connector and event mapping |
+- The gateway is unreachable, its service is stopped or restarting, or it gives no
+  answer before the hook's deadline, including a Codex prompt or tool-result hook
+  and a hook the computer held past its time budget.
+- The gateway answers with an error status, a refused credential (HTTP 401 or 403),
+  or an answer the hook cannot use.
+- The hook token is missing or unreadable, or the input is over the hook's payload
+  limit (the OpenCode and Amp plugins are the exception, below).
+- The managed runtime state is missing, invalid, drifted or not enrolled yet, or the
+  hook cannot verify the gateway peer.
+- An install, upgrade or repair is running.
+- The hook command lost its event or hook contract binding (for example a Codex
+  command without its installer-bound event, or a GitHub Copilot command that names
+  no reviewed event).
+- The gateway cannot read the tool call in the hook payload or the ACP frame
+  (`HOOK-TOOL-CALL-UNPARSED`), for example a GitHub Copilot `permissionRequest` that
+  arrives without its arguments. The call runs and is recorded with severity HIGH
+  and `would_block`.
+- The connector did not start, the session start has no verdict yet or its check
+  did not finish (the call is evaluated on its own and recorded with
+  `SESSION-START-PENDING`), or the evaluator fails (allowed with `would_block`, a
+  warning, an audit row with result `panic` and telemetry). A session start blocked
+  by a policy verdict still blocks. Secure Client skips the Codex session-start
+  registration check: the guardian keeps those registrations.
+- A skill, plugin or slash-command asset check cannot complete: its runtime-disable
+  lookup or provenance write fails, its store is unavailable, or its identity cannot
+  be read (`runtime-disable-error`, `runtime-provenance-error`,
+  `runtime-identity-error`). The call runs and is recorded as `would_block`. A
+  runtime disable or a deny rule still blocks.
+- A `.disabled` file is in the user's DefenseClaw folder. A Secure Client hook does
+  not treat it as off: it records it in the platform log (syslog on macOS, the
+  Windows event log) as `enterprise_managed_runtime_disable_sentinel_forbidden`, not
+  in `hook-failures.jsonl`, and checks the call as usual, so a policy verdict still
+  blocks.
+- The gateway cannot write its hook delivery journal. It answers 503 and the hook
+  runs the call; the decision is recorded as an allow, with `would_block` when the
+  evaluated answer was a block.
+
+The hook writes each other failure it handles to `hook-failures.jsonl` as `fail_open`
+(a local Windows Cursor adapter failure, below, never reaches the hook: the adapter
+reports it on Cursor's hook output channel only). A
+call the gateway answered (an unreadable tool call, a connector that did not start,
+a session-start or evaluator failure) has no hook row: the gateway records it in its
+audit log when it can write one, and otherwise only in its own log. Only an
+authenticated Secure Client deployment gets this behavior: the profile the protected
+config resolves and, for the native Windows hook, a host whose Secure Client install
+marker, deployment record and gateway service check out. The protected config sets
+the profile; the environment cannot. An account that is not enrolled runs the
+standalone profile, not a Secure Client hook, so its refusal still blocks.
+
+Connector specifics:
+
+- **Cursor.** The machine `hooks.json` writes `failClosed` off, whatever the policy
+  mode, so Cursor runs the call when the hook process never answers. On Windows the
+  Cursor adapter also lets the call run when its launcher is missing, cannot start
+  or times out; an answer the launcher gives, a block included, passes through.
+- **Kiro.** A hook that fails before DefenseClaw runs (an unknown flag, a malformed
+  value) lets the call run instead of exiting 2.
+- **OpenCode and Amp.** The plugins still refuse a gateway listener they cannot
+  verify, and the OpenCode plugin refuses a tool event or arguments it cannot read.
+  Such a refusal blocks the call, returns its reason to the agent and writes no
+  `hook-failures.jsonl` row. The OpenCode plugin also blocks a tool call when it
+  cannot load the hook credential. Amp's actionable plugin boundaries still block a
+  missing credential.
+
+Because the hooks do not fail closed, a local program that stops the gateway, holds
+its port or damages the runtime state stops DefenseClaw from checking calls on that
+computer until the guardian or the installer repairs it. The call is never sent to
+such a listener, and the hook records each failure in `hook-failures.jsonl`.
 
 Secure Client hooks do not apply the per-user and standalone hook answer time
 budget. `defenseclaw status --json` prints no `fail_mode.on_failure` for Secure Client
@@ -580,6 +636,25 @@ the first report:
 
 The text output adds one line, such as
 `Health report: degraded (HOOKS_PARTIAL) at 2026-11-12T11:30:00Z, delivery queued`.
+
+Two conditions do not count against a device on their own:
+
+- **An account that has not signed in since install** (a setup or administrator account, an unused
+  profile). Its hooks are written when it first signs in, and it cannot run an agent before that. It
+  appears in the report's pending hook targets only and never makes the device degraded or unhealthy.
+  A pending account that is still signed in, such as a disconnected Windows session that can run
+  agents, is a protection gap: it raises `HOOKS_PARTIAL` with error class `SESSION_DISCONNECTED`.
+  When the session list cannot name every user, an unnamed pending account reads
+  `ACCOUNT_UNAVAILABLE` and the report adds `SUBSYSTEM_DEGRADED` for `session_users`.
+- **A Cisco AI Defense token that is not ready while the machine starts.** Inspection reads `unknown`
+  instead of unavailable until the first inspection or token failure records its real state. The
+  report still probes the token provider on its own. It adds `CMID_UNAVAILABLE` only when that probe
+  fails, no consumer got a token since the previous report, and the provider is not still being built.
+
+The report also counts the hook inspections attempted since the previous report, next to the
+inspections that failed open, as context for the fail-open count. The two counts are not a ratio and
+do not show which prompts went uninspected: the fail-open count also includes model-proxy calls, and
+an attempt and its fail-open can fall in different reports.
 The report never changes `ok`, `warnings` or the exit code, and `verify` does not
 check it. Read `status`, `stale` and `delivery.result` to find a device that needs
 attention. The gateway sends nothing until the Cisco AI Defense endpoint is configured.
@@ -600,7 +675,7 @@ attention. The gateway sends nothing until the Cisco AI Defense endpoint is conf
 | `DEFENSECLAW_ENTERPRISE_PROFILE` | Pins the profile in every service; must agree with `enterprise.profile` |
 | `cisco_ai_defense.endpoint` | The AI Defense origin the gateway inspects with and exports to |
 | `gateway.config_reload.mode` | `restart` in the sample config: after a config change the gateway checks the new file, then exits so its service manager starts it with the full config |
-| `guardrail.hook_fail_mode` | Unset means `open` ([Hook fail mode](#what-differs-from-standalone)) |
+| `guardrail.hook_fail_mode` | Always `open`; an explicit `closed` is not honored ([Hook fail mode](#what-differs-from-standalone)) |
 | `ai_discovery.include_skill_manifests` | `true` in the configs the installers render |
 
 </Accordion>

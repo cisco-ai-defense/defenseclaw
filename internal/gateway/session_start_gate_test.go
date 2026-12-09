@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -317,5 +318,69 @@ func TestSessionStartArrivalWaitDoesNotHoldCallerRunSlot(t *testing.T) {
 	slot.mu.Unlock()
 	if !held || len(run) != 1 {
 		t.Fatalf("after the wait the request holds its slot = %v (tokens %d), want true (1)", held, len(run))
+	}
+}
+
+// Secure Client never fails closed: a Codex call whose session start has no
+// verdict yet (SESSION-START-PENDING), or whose start check did not finish,
+// goes on to its own evaluation instead of being blocked. A start blocked by
+// a verdict still blocks, and a standalone host keeps both refusals.
+func TestSecureClientCodexCallIsNotBlockedByAnIncompleteSessionStart(t *testing.T) {
+	previous := sessionStartGateMaxWait
+	t.Cleanup(func() { sessionStartGateMaxWait = previous })
+	sessionStartGateMaxWait = 50 * time.Millisecond
+	ctx := withAuthenticatedHookConnector(context.Background(), "codex")
+	for _, profile := range []string{"secure_client", "standalone"} {
+		t.Run(profile, func(t *testing.T) {
+			h := newSessionStartGateHarness(t)
+			h.api.scannerCfg.DeploymentMode = string(config.DeploymentModeManagedEnterprise)
+			h.api.scannerCfg.Enterprise.Profile = profile
+			blocks := profile == "standalone"
+
+			// Either way the call is recorded with SESSION-START-PENDING.
+			pending := h.api.sessionStartGate.begin(sessionStartGateKey(ctx, "codex", "pending"))
+			action, findings := h.toolCall("pending")
+			if (action == guardrailActionBlock) != blocks || !slices.Contains(findings, "SESSION-START-PENDING") {
+				t.Fatalf("pending start: action=%q findings=%v, want blocked=%v with SESSION-START-PENDING", action, findings, blocks)
+			}
+			pending.finish(false, "")
+
+			unfinished := h.api.sessionStartGate.begin(sessionStartGateKey(ctx, "codex", "unfinished"))
+			unfinished.finish(true, sessionStartUnfinishedReason)
+			action, findings = h.toolCall("unfinished")
+			if (action == guardrailActionBlock) != blocks {
+				t.Fatalf("unfinished start check: action=%q findings=%v, want blocked=%v", action, findings, blocks)
+			}
+			if !blocks && !slices.Contains(findings, "SESSION-START-PENDING") {
+				t.Fatalf("unfinished start check: findings=%v, want SESSION-START-PENDING recorded", findings)
+			}
+
+			verdict := h.api.sessionStartGate.begin(sessionStartGateKey(ctx, "codex", "verdict"))
+			verdict.finish(true, "rule CODEX-START: blocked by policy")
+			if action, findings := h.toolCall("verdict"); action != guardrailActionBlock || !slices.Contains(findings, "SESSION-START-BLOCKED") {
+				t.Fatalf("start blocked by a verdict: action=%q findings=%v, want block", action, findings)
+			}
+		})
+	}
+}
+
+// Secure Client never fails closed: a Codex SessionStart does not run the
+// registration repair (the Guardian owns its registrations), so a failed
+// repair cannot refuse the start or block the session's calls.
+func TestSecureClientCodexSessionStartNeverRefusesOnRegistration(t *testing.T) {
+	h := newSessionStartGateHarness(t)
+	h.api.scannerCfg.DeploymentMode = string(config.DeploymentModeManagedEnterprise)
+	h.api.scannerCfg.Enterprise.Profile = "secure_client"
+	if code, out := h.post("SessionStart", "secure-client", nil); code == http.StatusServiceUnavailable {
+		t.Fatalf("Secure Client SessionStart was refused: %v", out)
+	}
+	select {
+	case <-h.started:
+		t.Fatal("Secure Client SessionStart ran the registration repair")
+	default:
+	}
+	if action, findings := h.toolCall("secure-client"); slices.Contains(findings, "SESSION-START-BLOCKED") ||
+		slices.Contains(findings, "SESSION-START-PENDING") {
+		t.Fatalf("tool call after a Secure Client start: action=%q findings=%v", action, findings)
 	}
 }

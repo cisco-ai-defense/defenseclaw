@@ -3561,7 +3561,17 @@ func (s *Sidecar) ensureCMIDProvider(ctx context.Context) (cloudreg.Provider, er
 		return s.cmidProviderInst, nil
 	}
 	prov, buildErr := s.buildCMIDProvider(ctx)
-	s.setInspectionAvailability(buildErr)
+	if prov != nil && buildErr != nil {
+		// The provider exists but its first token refresh failed, typically
+		// because Secure Client's CMID is not ready while the machine boots.
+		// That says nothing yet about inspection: leave it unknown, not
+		// unavailable, so a device that inspects nothing after boot does not
+		// report inspection unavailable until its next prompt. The first
+		// inspection, or a token failure, records the real state.
+		s.setInspectionAvailability(nil)
+	} else {
+		s.setInspectionAvailability(buildErr)
+	}
 	// buildCMIDProvider returns (nil, err) only on hard failures
 	// (unregistered factory, untrusted path). A transient Refresh
 	// error returns (prov, err) — cache the provider so subsequent
@@ -3694,6 +3704,14 @@ func (s *Sidecar) inspectionAvailabilityObserver() func(error) {
 		s.recordInspectionAvailabilityLocked(err)
 		s.inspectionObserved = true
 	}
+}
+
+// inspectionVerified reports whether a managed-inspection outcome has been
+// observed since the inspector was last rebuilt.
+func (s *Sidecar) inspectionVerified() bool {
+	s.inspectionMu.RLock()
+	defer s.inspectionMu.RUnlock()
+	return s.inspectionObserved
 }
 
 // inspectionAvailability reports the last managed-inspection outcome.
@@ -6399,6 +6417,12 @@ func (s *Sidecar) runManagedEnterpriseMultiHookGuardrail(ctx context.Context, re
 			// enforcement_enabled describes the configured hook mode, so
 			// say plainly that nothing is inspecting behind it.
 			detail["hint"] = "remote inspection is unreachable; tool calls are not being inspected"
+		} else if !s.currentConfig().StandaloneEnterprise() {
+			// Remote inspection is not proven until its first outcome (a
+			// provider whose boot-time token refresh failed reads available
+			// but unknown): inspection_verified says which, without changing
+			// the boolean inspection_available contract.
+			detail["inspection_verified"] = s.inspectionVerified()
 		}
 		s.addStandaloneAIDefenseHealth(detail)
 		s.health.SetGuardrail(state, status, detail)
