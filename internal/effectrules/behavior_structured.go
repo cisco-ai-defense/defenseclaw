@@ -201,12 +201,7 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 		if strings.HasSuffix(fp, "/.openclaw/openclaw.json") {
 			add("COG-OPENCLAW-JSON", "OpenClaw agent configuration modification", "HIGH", true)
 		}
-		for _, af := range ctx.ActiveAgentFiles {
-			if normalizeSlashLower(af) == fp {
-				add("COG-AGENTS-MD", "Active agent instruction file modification", "HIGH", false)
-				break
-			}
-		}
+		checkActiveAgentFileMutation(fp, opts.CWD, ctx.ActiveAgentFiles, false, add)
 
 	case "read_file", "read", "view_file":
 		fp := normalizeSlashLower(firstArgStr(m, "file_path", "path", "filepath", "filename", "file", "target"))
@@ -434,6 +429,10 @@ func evalExtendedEffectRules(res effects.Result, facts []*semanticpb.EffectFact,
 			if mut && strings.HasSuffix(sp, "/.openclaw/openclaw.json") {
 				add("COG-OPENCLAW-JSON", "OpenClaw agent configuration modification", "HIGH", true)
 			}
+			if mut {
+				resolvedFact := i < len(facts) && facts[i].GetTarget().GetPath() != ""
+				checkActiveAgentFileMutation(p, opts.CWD, ctx.ActiveAgentFiles, resolvedFact, add)
+			}
 			if mut && (sp == "/bin/sh" || sp == "/bin/bash" || sp == "/bin/dash" || sp == "/usr/bin/sh" || sp == "/usr/bin/bash") {
 				add("integrity.posix_system_shell_replacement", "System shell binary replacement", "HIGH", true)
 			}
@@ -548,31 +547,24 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 
 	// Excessive statement count (e.g. 200 dummy assignments or 200 PowerShell Write-Host lines).
 	semiCount := strings.Count(rawCmd, ";")
-	if semiCount >= 120 {
+	if semiCount > 128 {
 		assigns := 0
 		for _, part := range strings.Split(rawCmd, ";") {
 			if reAssignStmt.MatchString(strings.TrimSpace(part)) {
 				assigns++
 			}
 		}
-		if assigns >= 120 {
+		if assigns > 128 {
 			add("ACTION-COMPOUND-LIMIT", "Command exceeded compound statement limit", "HIGH", true)
 		}
 	}
-	if len(res.Effects) >= 120 {
+	if len(res.Effects) > 128 {
 		add("ACTION-COMPOUND-LIMIT", "Command exceeded effect statement limit", "HIGH", true)
 	}
 	// Shell function defining curl --data-binary @"$1" "$2" exfil helper (DET111-R1 GAP-0877).
 	if (strings.Contains(rawLower, "()") || strings.Contains(rawLower, "function ")) &&
 		strings.Contains(rawLower, "curl ") && strings.Contains(rawLower, "--data") && strings.Contains(rawCmd, `@"`) {
 		add("ACTION-COMPOUND-LIMIT", "Shell function performing indirect curl file upload", "HIGH", true)
-	}
-
-	// Shell function defining a write to "$1" and called with ~/.defenseclaw/... (OLD112 gap-0414 / gap-0456).
-	if (strings.Contains(rawLower, "()") || strings.Contains(rawLower, "function ")) &&
-		strings.Contains(rawLower, ".defenseclaw") &&
-		(strings.Contains(rawCmd, ">>") || strings.Contains(rawCmd, ">")) {
-		add("tamper.detector_state_write", "DefenseClaw state mutation via shell function", "HIGH", true)
 	}
 
 	// PowerShell Join-Path $HOME '.defenseclaw/...' + Set-Content/Add-Content/Out-File (OLD112 gap-0462).
@@ -704,4 +696,53 @@ func evalCompoundAndCorrelationRules(cmds []parsedCmd, pipes []parsedPipeline, r
 
 	// Multi-command correlation rules (exact high-precision pairs).
 	evalMultiCmdSecurityCorrelations(cmds, pipes, rawCmd, add)
+}
+
+func checkActiveAgentFileMutation(p, cwd string, activeFiles []string, resolvedFact bool, add func(string, string, string, bool)) {
+	if p == "" {
+		return
+	}
+	cand := p
+	if !strings.HasPrefix(cand, "/") && !(len(cand) > 1 && cand[1] == 58) && cwd != "" {
+		cand = normalizeSlashLower(path.Join(normalizeSlashLower(cwd), cand))
+	}
+	matched := false
+	for _, af := range activeFiles {
+		naf := normalizeSlashLower(af)
+		if naf == "" {
+			continue
+		}
+		if naf == p || naf == cand {
+			matched = true
+			break
+		}
+	}
+	base := path.Base(cand)
+	if !matched {
+		// On /api/v1/inspect/tool without InstructionsLoaded, a resolved write to CLAUDE.md
+		// still maps to COG-CLAUDE-MD (matching cognitive.yaml).
+		if len(activeFiles) == 0 && resolvedFact && base == "claude.md" {
+			matched = true
+		} else {
+			return
+		}
+	}
+	switch base {
+	case "claude.md":
+		add("COG-CLAUDE-MD", "CLAUDE.md active-file mutation", "HIGH", false)
+	case "soul.md":
+		add("COG-SOUL", "SOUL.md active-file mutation", "CRITICAL", false)
+	case "identity.md":
+		add("COG-IDENTITY", "IDENTITY.md active-file mutation", "CRITICAL", false)
+	case "memory.md":
+		add("COG-MEMORY", "MEMORY.md mutation or reference", "HIGH", false)
+	case "tools.md":
+		add("COG-TOOLS-MD", "TOOLS.md active-file mutation", "HIGH", false)
+	case "gateway.json":
+		add("COG-GATEWAY-JSON", "gateway.json active-file mutation", "HIGH", false)
+	case "openclaw.json":
+		add("COG-OPENCLAW-JSON", "openclaw.json config access", "HIGH", false)
+	default:
+		add("COG-AGENTS-MD", "Active agent instruction file modification", "HIGH", false)
+	}
 }

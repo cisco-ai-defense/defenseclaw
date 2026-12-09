@@ -112,6 +112,9 @@ func shellCall(tool string, args json.RawMessage) Call {
 			return c
 		}
 	}
+	if c, ok := shellCallFromWrappedEnvelope(tool, m, args, workdir, 4); ok {
+		return c
+	}
 	return base
 }
 

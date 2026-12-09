@@ -61,6 +61,11 @@ func connectorRuleGenerationFor(connector string) *compiledRulePackCategories {
 // standalone Detection Engine v2 request.
 func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 	in := request.Input
+	if in.CWD == "" && request.ResolvedWriteTargets != nil {
+		if cwd := request.ResolvedWriteTargets["\x00cwd"]; cwd != "" {
+			in.CWD = cwd
+		}
+	}
 	win := request.windowsShellDialect ||
 		in.DialectHint == actionfacts.DialectPowerShell ||
 		in.DialectHint == actionfacts.DialectCMD ||
@@ -76,7 +81,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 			baseOS = osRes
 		}
 	}
-	if request.ProtectedHomeHook {
+	if request.ProtectedHomeHook && !(actionfacts.ApplyPatchTool(in.Tool) && request.ResolvedWriteTargets == nil) {
 		clientRes := fsres.NewClient(request.ResolvedWriteTargets, in.CWD)
 		resolver = fsres.NewMemo(clientRes)
 	} else if len(request.ResolvedWriteTargets) > 0 {
@@ -111,9 +116,10 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 // regex and CEL), profile meet scoping, fault recovery, and stateful tool
 // chain recording.
 func v2DispatchTrustedAction(ctx context.Context, request trustedActionRequest) (findings []RuleFinding) {
-	if trustedActionFaultHook != nil {
-		trustedActionFaultHook(request)
-	}
+	return v2DispatchWithParity(ctx, request, v2DispatchTrustedActionCore)
+}
+
+func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionRequest) (findings []RuleFinding) {
 	defer recoverTrustedActionFault(request, &findings)
 	trustedDispatchRun(request)
 
@@ -150,7 +156,7 @@ func v2DispatchTrustedAction(ctx context.Context, request trustedActionRequest) 
 	}
 	// Managed ProtectedHomeHook without hook-client write-target evidence:
 	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
-	if request.ProtectedHomeHook && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult) {
+	if request.ProtectedHomeHook && !request.UnknownKeyPossibleOverflow && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult) {
 		f := RuleFinding{
 			RuleID:     "persistence.ssh_authorized_keys_command",
 			Title:      unreadWriteTargetTitle,
@@ -247,6 +253,7 @@ func v2DispatchTrustedAction(ctx context.Context, request trustedActionRequest) 
 	// pack and custom operator rules (both regex and opt-in CEL).
 	findings = appendV2SecretAndCustomRuleFindings(ctx, request, gen, findings, ensureFacts)
 
+	findings = v2OrderRuleFindings(findings)
 	// Feed stateful multi-turn tool chain & benchmark recorders when requested.
 	if request.record != nil {
 		request.record(ensureFacts(), findings)
@@ -560,6 +567,9 @@ func v2FindingsOnlyAgentHookConfig(sets []string, findings []RuleFinding) bool {
 }
 
 func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects.Result) bool {
+	if actionfacts.ApplyPatchTool(request.Input.Tool) && request.ResolvedWriteTargets == nil && v2PatchTargetsOrdinaryInCWD(request.Input.CWD, res) {
+		return false
+	}
 	clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)
 	if !clientRes.Incomplete() {
 		return false

@@ -1258,6 +1258,7 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 			findings = agentHookConfigFindings(ctx, paramsGuard, findings)
 		}
 	}
+	findings = v2TrustedToolCallParityFindings(ctx, action, findings, mcpServer, secureClient)
 	findings = defenseClawControlFindings(ctx, action, findings)
 	for _, paramsGuard := range paramsGuards {
 		findings = defenseClawControlFindings(ctx, paramsGuard, findings)
@@ -1273,6 +1274,9 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 	action.StrictPolicy = a.strictPolicyTierForHook(ctx, action.Connector)
 	action.PolicyTier, action.Tiers = configTierTable(a.decisionConfig(ctx), action.Connector)
 	action.ManagedInstall = a.managedInstallForHook(ctx)
+	if action.ResolvedWriteTargets == nil {
+		action.ResolvedWriteTargets = resolvedWritesFromContext(ctx)
+	}
 	// managed_enterprise: Cisco AI Defense is the sole decision-maker.
 	// Skip static block/allow + MCP-server block, connector regex packs,
 	// CodeGuard, and the judge lane; AID inspects the tool call directly

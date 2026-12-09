@@ -211,22 +211,24 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	if !ok {
 		return out
 	}
-	if reason := effectShadowBudgetReason(call); reason != "" {
-		if call.Surface == effects.SurfaceShell && call.Command != "" {
-			stripped := v2StripCommentPadding(call.Command)
-			if stripped != call.Command && len(stripped) <= effectShadowMaxCommandBytes {
-				call.Command = stripped
-				call.Args = nil
+	if call.Surface != effects.SurfacePatch {
+		if reason := effectShadowBudgetReason(call); reason != "" {
+			if call.Surface == effects.SurfaceShell && call.Command != "" {
+				stripped := v2StripCommentPadding(call.Command)
+				if stripped != call.Command && len(stripped) <= effectShadowMaxCommandBytes {
+					call.Command = stripped
+					call.Args = nil
+				}
 			}
-		}
-		if reason2 := effectShadowBudgetReason(call); reason2 != "" {
-			budgetExceeded = true
-			out.Reason = reason2
-			if len(call.Command) > effectShadowMaxCommandBytes {
-				call.Command = call.Command[:effectShadowMaxCommandBytes]
-			}
-			if len(call.Args) > effectShadowMaxCommandBytes {
-				call.Args = nil
+			if reason2 := effectShadowBudgetReason(call); reason2 != "" {
+				budgetExceeded = true
+				out.Reason = reason2
+				if len(call.Command) > effectShadowMaxCommandBytes {
+					call.Command = call.Command[:effectShadowMaxCommandBytes]
+				}
+				if len(call.Args) > effectShadowMaxCommandBytes {
+					call.Args = nil
+				}
 			}
 		}
 	}
