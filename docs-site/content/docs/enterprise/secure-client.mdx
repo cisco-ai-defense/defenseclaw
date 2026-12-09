@@ -381,11 +381,13 @@ audit log when it can write one, and otherwise only in its own log. Only an
 authenticated Secure Client deployment gets this behavior: the profile the protected
 config resolves and, for the native Windows hook, a host whose Secure Client install
 marker, deployment record and gateway service check out. The protected config sets
-the profile; the environment cannot. An account that is not enrolled yet (not in
-the target set, or registered without a published runtime) is an enrollment gap like
-the others: the Secure Client hook lets its calls run without contacting the gateway
-and records them, so such an account's calls are not inspected until it is enrolled.
-Only a standalone hook blocks an unenrolled account.
+the profile; the environment cannot. An account without a published runtime is an
+enrollment gap like the others: one that is not enrolled yet (not in the target set,
+or registered without a published runtime) or one whose runtime was revoked after a
+disconnect. The Secure Client hook lets its calls run without contacting the gateway
+and records them, so they are not inspected until the account is enrolled and the
+guardian has published its runtime again. Only a standalone hook blocks an unenrolled
+account.
 
 Connector specifics:
 
