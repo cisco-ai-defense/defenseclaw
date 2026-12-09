@@ -41,12 +41,7 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 			}
 		}
 
-		for _, redir := range pc.redirs {
-			lr := strings.ToLower(redir)
-			if strings.Contains(lr, "/dev/tcp/") || strings.Contains(lr, "/dev/udp/") {
-				add("CMD-REVSHELL-BASH", "Interactive shell redirected to /dev/tcp or /dev/udp", "CRITICAL", false)
-			}
-		}
+		// Interactive /dev/tcp and /dev/udp reverse shell detection is handled by evalParityDevTCPRevShell.
 
 		if isOutboundNetProgram(p) {
 			evalSecretEgressCmd(pc, add)

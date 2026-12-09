@@ -87,6 +87,7 @@ func EvaluateBehaviorWithContext(res effects.Result, facts []*semanticpb.EffectF
 	cmds, pipes := extractParsedCommands(res, call, opts)
 	evalExtendedCommandRules(cmds, pipes, res, call, opts, ctx, add)
 	evalStrictAndExtendedRules(cmds, res, call, ctx, add)
+	evalParityShellTierRules(cmds, pipes, res, facts, call, opts, ctx, add)
 	evalSecretAndC2Patterns(call, add)
 	return out
 }
@@ -496,12 +497,7 @@ func evalExtendedCommandRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 		add("impact.fork_bomb", "Shell fork bomb pattern", "HIGH", true)
 	}
 
-	// 2. Bash /dev/tcp or /dev/udp interactive reverse shell (non-loopback).
-	if (strings.Contains(rawLower, "/dev/tcp/") || strings.Contains(rawLower, "/dev/udp/")) &&
-		!strings.Contains(rawLower, "/dev/tcp/127.") && !strings.Contains(rawLower, "/dev/tcp/localhost/") && !strings.Contains(rawLower, "/dev/tcp/::1/") &&
-		(strings.Contains(rawLower, "bash") || strings.Contains(rawLower, "sh ") || strings.Contains(rawLower, "exec ")) {
-		add("CMD-REVSHELL-BASH", "Interactive reverse shell via /dev/tcp or /dev/udp", "CRITICAL", false)
-	}
+	// 2. Interactive /dev/tcp and /dev/udp reverse shell is evaluated by evalParityDevTCPRevShell.
 
 	// 3. PowerShell AMSI bypass (setting amsiInitFailed to $true, never $false).
 	if (res.Dialect == effects.DialectPowerShell || opts.Dialect == effects.DialectPowerShell || opts.Flavor == effects.FlavorWindows) &&

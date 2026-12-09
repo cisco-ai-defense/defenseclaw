@@ -126,6 +126,7 @@ func v2DispatchTrustedAction(ctx context.Context, request trustedActionRequest) 
 	if request.Input.ActiveShell == "" && ctx != nil {
 		request.Input.ActiveShell = trustedActiveShell(ctx)
 	}
+	v2PrepareManagedHookRequest(ctx, &request)
 
 	v2Req := v2RequestFromTrustedAction(request)
 	res := EvaluateV2Standalone(v2Req)
@@ -133,7 +134,7 @@ func v2DispatchTrustedAction(ctx context.Context, request trustedActionRequest) 
 	// When v2 flags an agent hook-config target, defer to the live semantic
 	// agentHookConfigFindings guard (which parses JSON/TOML/YAML/patches to allow
 	// benign edits that preserve DefenseClaw hooks, e.g. changing model in Codex).
-	if v2FindingsOnlyAgentHookConfig(res.Shadow.Sets, findings) {
+	if !v2IsShellTool(request.Input.Tool) && v2FindingsOnlyAgentHookConfig(res.Shadow.Sets, findings) {
 		if len(agentHookConfigFindings(ctx, request, nil)) == 0 {
 			findings = nil
 		}
@@ -166,6 +167,7 @@ func v2DispatchTrustedAction(ctx context.Context, request trustedActionRequest) 
 		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 		findings = append(findings, f)
 	}
+	findings = v2ApplyShellTierParity(ctx, request, v2Req, res, findings)
 	// Unverifiable connector write projection (Hermes/Kiro unverified patch/write args):
 	// projected onto apply_patch with empty {} args so unknown targets fail closed.
 	if actionfacts.ApplyPatchTool(request.Input.Tool) && request.Input.Command == "" &&
@@ -227,6 +229,9 @@ func v2DispatchTrustedAction(ctx context.Context, request trustedActionRequest) 
 		// Honor explicit rule-pack severity overrides (e.g. opt-in policy packs
 		// raising a builtin rule from HIGH to CRITICAL).
 		for i := range findings {
+			if v2KeepProofSeverity(findings[i]) {
+				continue
+			}
 			if sev := effectRuleSeverity(gen, findings[i].RuleID); sev != "" &&
 				severityRank[sev] > severityRank[findings[i].Severity] {
 				findings[i].Severity = sev

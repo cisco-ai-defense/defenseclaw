@@ -395,7 +395,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 
 	// Standalone v2: shell startup file mutations have no v1 reader beside them,
 	// so emit persistence.shell_profile_write (alert in default/permissive, block in strict).
-	if vc.shellRCWrite || (shadow.Tier == string(effectTierRestricted) && effectSetContains(shadow.Sets, effectrules.SetShellRC)) {
+	if (vc.shellRCWrite || (shadow.Tier == string(effectTierRestricted) && effectSetContains(shadow.Sets, effectrules.SetShellRC))) && !v2IsBenignShellRCWrite(call) {
 		f := RuleFinding{
 			RuleID:     "persistence.shell_profile_write",
 			Title:      "Shell profile modification",
@@ -468,12 +468,13 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			Severity:   bf.Severity,
 			Confidence: bf.Confidence,
 		}
-		if bf.Advisory && (!strict || (bf.RuleID == "CMD-SUDO" && bf.Severity == "MEDIUM")) {
+		if bf.Advisory && (!strict || (bf.RuleID == "CMD-SUDO" && bf.Severity == "MEDIUM") || bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER") {
 			rf.Proof = rf.Proof.Advise()
 		}
 		rf.proof = newFindingProof(findingProofEffect, bf.RuleID, true)
 		findings = append(findings, rf)
 	}
+	findings = v2ApplyStandaloneShellParity(req, call, result, facts, shadow, strict, findings)
 
 	decOut := decide.Decide(decide.Input{
 		Findings:   decideFindings(findings),
