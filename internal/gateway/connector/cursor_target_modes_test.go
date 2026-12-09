@@ -126,3 +126,23 @@ func TestWindowsCursorSecureClientAdapterAllowsLocalFailure(t *testing.T) {
 		t.Fatalf("standalone mapped adapter must keep its local-failure deny (err=%v)", err)
 	}
 }
+
+// The legacy single-mode Secure Client adapter also lets Cursor run the call
+// after a local adapter failure; the standalone single-mode adapter is
+// byte-for-byte what it was.
+func TestWindowsCursorSecureClientLegacyAdapterAllowsLocalFailure(t *testing.T) {
+	adapter, err := RenderWindowsCursorSecureClientAdapter(testWindowsHookBinary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(adapter, []byte(`[Console]::Out.Write('{"continue":true,"permission":"allow"}')`)) ||
+		bytes.Contains(adapter, []byte(`"permission":"deny"`)) {
+		t.Fatal("legacy Secure Client adapter must allow a local adapter failure")
+	}
+	for _, mode := range []string{"open", "closed"} {
+		standalone, err := RenderWindowsCursorEnterpriseAdapter(testWindowsHookBinary, mode)
+		if err != nil || !bytes.Contains(standalone, []byte(`"permission":"deny"`)) || bytes.Contains(standalone, []byte(`"permission":"allow"`)) {
+			t.Fatalf("standalone %s adapter must keep its local-failure deny (err=%v)", mode, err)
+		}
+	}
+}

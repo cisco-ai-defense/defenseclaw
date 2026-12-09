@@ -1418,6 +1418,10 @@ func cursorMachineHookFlagMode(string) string {
 // New state binds every enrolled SID to its own adapter fallback policy.
 func renderWindowsCursorManagedAdapter(state windowsCursorManagedPolicyState) ([]byte, error) {
 	if state.TargetFailModes == nil {
+		if secureClientHookDelivery() {
+			// Secure Client hooks never fail closed, legacy state included.
+			return connector.RenderWindowsCursorSecureClientAdapter(state.HookExecutable)
+		}
 		return connector.RenderWindowsCursorEnterpriseAdapter(state.HookExecutable, cursorManagedPolicyFailMode(state))
 	}
 	if len(state.TargetFailModes) != len(state.Targets) || len(state.Targets) == 0 {

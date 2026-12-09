@@ -3329,6 +3329,13 @@ func TestSecureClientCopilotHookFollowsItsDeliveryMode(t *testing.T) {
 	if _, stdout, _ := run(strict, unreachable); strings.Contains(stdout, "deny") {
 		t.Fatalf("strict availability denied a stopped gateway: %q", stdout)
 	}
+	missingToken := func(opts Options) int {
+		return handleMissingToken(opts, sp, "open", filepath.Join(opts.Home, ".token"))
+	}
+	if code, stdout, failures := run(open, missingToken); code != 0 || strings.Contains(stdout, "deny") ||
+		!strings.Contains(failures, `"outcome":"fail_open"`) {
+		t.Fatalf("missing token: code=%d stdout=%q failures=%q", code, stdout, failures)
+	}
 	unenrolled := func(opts Options) int { return failEnrollmentRefusal(opts, sp, managedUIDUnregisteredReason) }
 	if _, stdout, _ := run(open, unenrolled); !strings.Contains(stdout, `"permissionDecision":"deny"`) {
 		t.Fatalf("an unenrolled account's call was allowed: %q", stdout)

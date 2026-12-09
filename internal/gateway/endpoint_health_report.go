@@ -682,7 +682,7 @@ func applyEndpointHealthGuardian(
 			entry := connectorFor(target.Connector)
 			entry.Targets++
 			report.HooksTargets++
-			signedIn := target.Pending && target.UserID != "" && guardian.SignedIn[target.UserID]
+			signedIn := target.Pending && target.UserID != "" && guardian.SignedIn[endpointHealthSessionKey(target.UserID)]
 			switch {
 			case target.Pending:
 				entry.Pending++
@@ -1198,7 +1198,18 @@ func endpointHealthSignedInUsers(ctx context.Context, guardian endpointHealthGua
 	if err != nil {
 		return nil, err
 	}
-	return out.users, out.err
+	users := make(map[string]bool, len(out.users))
+	for id, signedIn := range out.users {
+		users[endpointHealthSessionKey(id)] = signedIn
+	}
+	return users, out.err
+}
+
+// endpointHealthSessionKey is the spelling signed-in users are matched by: a
+// Windows SID is case-insensitive (a manifest may carry it in lowercase, the
+// session reader returns it canonical); a numeric id is unchanged.
+func endpointHealthSessionKey(id string) string {
+	return strings.ToUpper(strings.TrimSpace(id))
 }
 
 // endpointHealthCursor is the reporter's memory between two reports: the

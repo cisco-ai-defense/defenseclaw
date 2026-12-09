@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -57,11 +58,11 @@ func TestSessionStartBlockWithoutReasonIsNotIncomplete(t *testing.T) {
 func TestInspectionVerifiedFollowsTheFirstOutcome(t *testing.T) {
 	s := &Sidecar{}
 	s.setInspectionAvailability(nil)
-	if available, _ := s.inspectionAvailability(); !available || s.inspectionVerified() {
-		t.Fatalf("after a rebuild: available=%t verified=%t, want available and unverified", available, s.inspectionVerified())
+	if available, _, verified := s.inspectionSnapshot(); !available || verified {
+		t.Fatalf("after a rebuild: available=%t verified=%t, want available and unverified", available, verified)
 	}
-	s.inspectionAvailabilityObserver()(nil)
-	if !s.inspectionVerified() {
-		t.Fatal("an inspection outcome must verify inspection")
+	s.inspectionAvailabilityObserver()(errors.New("aid: unreachable"))
+	if available, detail, verified := s.inspectionSnapshot(); available || !verified || detail == "" {
+		t.Fatalf("after a failed inspection: available=%t verified=%t detail=%q, want unavailable and verified", available, verified, detail)
 	}
 }

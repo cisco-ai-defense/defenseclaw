@@ -3718,12 +3718,13 @@ func (s *Sidecar) inspectionAvailabilityObserver() func(error) {
 	}
 }
 
-// inspectionVerified reports whether a managed-inspection outcome has been
-// observed since the inspector was last rebuilt.
-func (s *Sidecar) inspectionVerified() bool {
+// inspectionSnapshot reads availability, its error detail and whether a
+// managed-inspection outcome has been observed since the inspector was last
+// rebuilt, under one lock.
+func (s *Sidecar) inspectionSnapshot() (available bool, detail string, verified bool) {
 	s.inspectionMu.RLock()
 	defer s.inspectionMu.RUnlock()
-	return s.inspectionObserved
+	return s.inspectionAvailable, s.inspectionDetail, s.inspectionObserved
 }
 
 // inspectionAvailability reports the last managed-inspection outcome.
@@ -6407,7 +6408,9 @@ func (s *Sidecar) runManagedEnterpriseMultiHookGuardrail(ctx context.Context, re
 			enforcementEnabled = hookEnforcement
 			hint = "hook-only connectors talk directly to their native upstreams; enterprise hook guardian owns installation and repair"
 		}
-		inspectionAvailable, inspectionDetail := s.inspectionAvailability()
+		// One snapshot: a first inspection that lands between two reads
+		// must not publish available and verified at once.
+		inspectionAvailable, inspectionDetail, inspectionVerified := s.inspectionSnapshot()
 		if s.currentConfig().StandaloneEnterprise() {
 			// The local policy engine always inspects; AI Defense only
 			// augments it, so its outage degrades rather than disables.
@@ -6434,7 +6437,7 @@ func (s *Sidecar) runManagedEnterpriseMultiHookGuardrail(ctx context.Context, re
 			// provider whose boot-time token refresh failed reads available
 			// but unknown): inspection_verified says which, without changing
 			// the boolean inspection_available contract.
-			detail["inspection_verified"] = s.inspectionVerified()
+			detail["inspection_verified"] = inspectionVerified
 		}
 		s.addStandaloneAIDefenseHealth(detail)
 		s.health.SetGuardrail(state, status, detail)

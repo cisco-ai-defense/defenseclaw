@@ -132,6 +132,17 @@ func RenderWindowsCursorEnterpriseAdapter(hookBinary, failMode string) ([]byte, 
 	return renderWindowsCursorAdapter(hookBinary, normalizeHookFailMode(failMode), true, cursorAdapterTimeoutMS)
 }
 
+// RenderWindowsCursorSecureClientAdapter is the single-mode (legacy state)
+// adapter of a Secure Client deployment: like the mapped Secure Client
+// adapter, a local adapter failure lets Cursor run the call and a launcher's
+// own answer passes through.
+func RenderWindowsCursorSecureClientAdapter(hookBinary string) ([]byte, error) {
+	if err := validateAbsoluteLocalWindowsPath("Cursor hook executable", hookBinary); err != nil {
+		return nil, err
+	}
+	return renderWindowsCursorAdapterWithTargets(hookBinary, "open", true, cursorAdapterTimeoutMS, "", true)
+}
+
 func renderWindowsCursorAdapter(hookBinary, failMode string, managed bool, timeoutMS int) ([]byte, error) {
 	return renderWindowsCursorAdapterWithTargets(hookBinary, failMode, managed, timeoutMS, "", false)
 }
@@ -222,7 +233,7 @@ func renderWindowsCursorAdapterWithTargets(hookBinary, failMode string, managed 
 		HookBinaryPS:            powershellLiteralBody(hookBinary),
 		HookTimeoutMS:           timeoutMS,
 		CursorTargetModesJSON64: targetModesJSON64,
-		CursorSecureClientOpen:  secureClient && targetModesJSON64 != "",
+		CursorSecureClientOpen:  secureClient,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("render Cursor adapter template: %w", err)

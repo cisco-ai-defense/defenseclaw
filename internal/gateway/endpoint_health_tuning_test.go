@@ -6,6 +6,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/managed"
@@ -102,7 +103,16 @@ func TestEndpointHealthPendingTargetOfASignedInAccountIsAGap(t *testing.T) {
 	if hasPartial(signedOut) || signedOut.HooksFailingTargets[len(signedOut.HooksFailingTargets)-1].ErrorClass != endpointHealthErrorClassAccountSignedOut {
 		t.Fatalf("signed-out pending target: reasons=%+v failing=%+v, want no HOOKS_PARTIAL", signedOut.Reasons, signedOut.HooksFailingTargets)
 	}
-	src.Guardian.SignedIn = map[string]bool{sid: true}
+	// The manifest may spell the SID in lowercase; the session reader returns
+	// it canonical.
+	src.Guardian.Targets[len(src.Guardian.Targets)-1].UserID = strings.ToLower(sid)
+	saved := endpointHealthSessionUsers
+	t.Cleanup(func() { endpointHealthSessionUsers = saved })
+	endpointHealthSessionUsers = func() (map[string]bool, error) { return map[string]bool{sid: true}, nil }
+	var err error
+	if src.Guardian.SignedIn, err = endpointHealthSignedInUsers(context.Background(), src.Guardian); err != nil {
+		t.Fatal(err)
+	}
 	signedIn := buildEndpointHealthReport(src, endpointHealthTestMeta)
 	if !hasPartial(signedIn) {
 		t.Fatalf("signed-in pending target: reasons=%+v, want HOOKS_PARTIAL", signedIn.Reasons)

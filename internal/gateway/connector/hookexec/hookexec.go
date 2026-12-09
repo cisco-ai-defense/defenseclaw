@@ -2794,8 +2794,12 @@ func handleMissingToken(opts Options, sp spec, failMode, tokenFile string) int {
 		return allowFailClosedStop(opts, sp, reason, "transport")
 	}
 	logHookFailure(opts, sp, reason, "transport", failMode, closes)
-	if code, handled := copilotFailClosed(opts, sp, "transport", reason); handled {
-		return code
+	// A managed Copilot hook whose delivery mode is open (Secure Client)
+	// allows the call below instead of Copilot's native deny.
+	if !opts.ManagedEnterprise || !managedCopilotOpen(opts, sp, failMode) {
+		if code, handled := copilotFailClosed(opts, sp, "transport", reason); handled {
+			return code
+		}
 	}
 	if closes {
 		if sp.connector == "antigravity" {
@@ -2921,8 +2925,10 @@ func handleOversized(ctx context.Context, opts Options, sp spec, failMode string
 	if code, handled := hermesFailClosed(opts, sp, "oversized", managedHookOversizedReason); handled {
 		return code
 	}
-	if code, handled := copilotFailClosed(opts, sp, "oversized", managedHookOversizedReason); handled {
-		return code
+	if !opts.ManagedEnterprise || !managedCopilotOpen(opts, sp, failMode) {
+		if code, handled := copilotFailClosed(opts, sp, "oversized", managedHookOversizedReason); handled {
+			return code
+		}
 	}
 	if closes {
 		return emitHookResult(opts, sp, sp.oversizedClosed)

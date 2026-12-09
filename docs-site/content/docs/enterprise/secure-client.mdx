@@ -370,8 +370,11 @@ and records the failure for review:
   evaluated answer was a block.
 
 The hook writes each other failure it handles to `hook-failures.jsonl` as `fail_open`
-(a local Windows Cursor adapter failure, below, never reaches the hook: the adapter
-reports it on Cursor's hook output channel only). A
+when the account's DefenseClaw folder exists; the hook never creates that folder, so
+an account without it gets no JSONL row and the failure is in the platform log
+(syslog on macOS, the Windows event log) only. A local Windows Cursor adapter failure,
+below, never reaches the hook: the adapter reports it on Cursor's hook output channel
+only. A
 call the gateway answered (an unreadable tool call, a connector that did not start,
 a session-start or evaluator failure) has no hook row: the gateway records it in its
 audit log when it can write one, and otherwise only in its own log. Only an
@@ -453,7 +456,7 @@ for `hilt`). Elsewhere they apply without a restart.
 | Codex | DefenseClaw registers its top-level `notify` entry as the turn-complete bridge (no other install does). If the entry changes or is deleted, DefenseClaw writes it back. On Windows the bridge still runs a notifier you set yourself |
 | Claude Code | On Windows the managed hooks keep the exec form; enrollment goes through machine policy (next item) |
 | Claude Cowork | Cowork tools keep the generic MCP path; the Cowork tool mapping does not apply. `enterprise.cowork_vm_sensor` is refused |
-| Cursor | `failClosed` follows the resolved fail mode: `open`, the default, lets Cursor run the call when the hook process never answers; `closed` writes `failClosed: true` |
+| Cursor | `failClosed` is always off, so Cursor runs the call when the hook process never answers; an explicit `closed` is not honored ([Hook fail mode](#what-differs-from-standalone)) |
 | GitHub Copilot | The hook stays open |
 | Antigravity | The hook stays open |
 | Hermes | A hook that fails closed answers a block on every event, so from Hermes 0.22.6, which ends the turn on a `pre_llm_call` block, it also refuses the prompt |
