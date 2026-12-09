@@ -56,6 +56,10 @@ type Env struct {
 	// (maxIdentityStats) that cut the reading short hits it. Nil: the hit is
 	// only counted (IdentityCounts).
 	Truncated *bounded.Truncated
+	// LexicalStepUp allows plainStepUpProof to collapse .. segments lexically
+	// when evaluating a virtual sandbox guest whose filesystem is not mounted
+	// on this host (copy-mode actors, substrate-1 GAP-0377).
+	LexicalStepUp bool
 }
 
 // Project maps a pure effect result onto the CEL activation's effect list and
@@ -106,7 +110,7 @@ func Project(res effects.Result, env Env) []*semanticpb.EffectFact {
 		effs = effs[:effects.DefaultMaxEffects]
 	}
 	out := make([]*semanticpb.EffectFact, 0, len(effs))
-	stepUps := plainStepUpProof{}
+	stepUps := plainStepUpProof{lexicalOnly: env.LexicalStepUp}
 	for i := range effs {
 		e := effs[i]
 		stepUps.promote(&e, flavor)

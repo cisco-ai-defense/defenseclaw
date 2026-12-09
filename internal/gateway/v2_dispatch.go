@@ -82,15 +82,26 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 	} else if len(request.ResolvedWriteTargets) > 0 {
 		clientRes := fsres.NewClient(request.ResolvedWriteTargets, in.CWD)
 		resolver = fsres.NewMemo(&v2ClientThenOSResolver{client: clientRes, osRes: baseOS})
-	} else if request.sandboxGuest && baseOS != nil {
+	} else if request.sandboxGuest && baseOS != nil && ((request.SandboxGuestCWD != "" && request.SandboxGuestCWD != in.CWD) || v2ParityDirExists(in.CWD)) {
 		resolver = fsres.NewMemo(baseOS)
+	}
+	cwd := in.CWD
+	skipLocalFS := false
+	if request.sandboxGuest && request.SandboxGuestCWD != "" {
+		if cwd == "" {
+			cwd = request.SandboxGuestCWD
+			skipLocalFS = !v2ParityDirExists(cwd)
+		} else if cwd == request.SandboxGuestCWD && !v2ParityDirExists(cwd) {
+			skipLocalFS = true
+		}
 	}
 	return V2EvalRequest{
 		Tool:                 in.Tool,
 		Command:              in.Command,
 		Argv:                 in.Argv,
 		Args:                 in.Args,
-		CWD:                  in.CWD,
+		CWD:                  cwd,
+		SkipLocalFS:          skipLocalFS,
 		ActiveHome:           in.ActiveHome,
 		ActiveShell:          in.ActiveShell,
 		Connector:            request.Connector,
@@ -120,11 +131,23 @@ func v2DispatchTrustedAction(ctx context.Context, request trustedActionRequest) 
 	if ctx != nil && ctx.Err() != nil {
 		return nil
 	}
-	if ManagedEnterpriseActive() {
+	if v2ParitySkipManaged(ctx) {
 		return nil
+	}
+	v2ParityNormalizeRequest(ctx, &request)
+	if finishClaims := v2ParityApplySubstrateClaims(ctx, &request); finishClaims != nil {
+		defer func() {
+			findings = finishClaims(findings)
+		}()
 	}
 	if request.Input.ActiveShell == "" && ctx != nil {
 		request.Input.ActiveShell = trustedActiveShell(ctx)
+	}
+	if octx, finishFlow := v2ParityEnterOutermost(ctx, request); finishFlow != nil {
+		ctx = octx
+		defer func() {
+			findings = finishFlow(findings)
+		}()
 	}
 
 	v2Req := v2RequestFromTrustedAction(request)
@@ -150,7 +173,7 @@ func v2DispatchTrustedAction(ctx context.Context, request trustedActionRequest) 
 	}
 	// Managed ProtectedHomeHook without hook-client write-target evidence:
 	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
-	if request.ProtectedHomeHook && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult) {
+	if request.ProtectedHomeHook && !v2ParityHasRule(findings, "tamper.detector_state_write") && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult) {
 		f := RuleFinding{
 			RuleID:     "persistence.ssh_authorized_keys_command",
 			Title:      unreadWriteTargetTitle,
@@ -560,6 +583,9 @@ func v2FindingsOnlyAgentHookConfig(sets []string, findings []RuleFinding) bool {
 }
 
 func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects.Result) bool {
+	if v2ParityStrictPatchHasSymlink(request, res) {
+		return true
+	}
 	clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)
 	if !clientRes.Incomplete() {
 		return false

@@ -108,6 +108,9 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 	case len(req.Argv) > 0:
 		return effects.Call{Surface: effects.SurfaceArgv, Tool: req.Tool, Argv: req.Argv, Args: req.Args}, opts, true
 	case len(req.Args) > 0:
+		if c, o, ok := v2ParityBuildGenericCall(req, opts); ok {
+			return c, o, true
+		}
 		var m map[string]any
 		if json.Unmarshal(req.Args, &m) == nil {
 			if _, hasArgv := m["argv"]; hasArgv {
@@ -195,12 +198,13 @@ func v2ProjectFacts(req V2EvalRequest, result effects.Result, opts effects.Optio
 		}
 	}
 	env := effectrules.Env{
-		Home:         req.ActiveHome,
-		Flavor:       opts.Flavor,
-		AccountHomes: accountHomes,
-		Resolver:     res,
-		Resolve:      resolveOverride,
-		Lstat:        lstat,
+		Home:          req.ActiveHome,
+		Flavor:        opts.Flavor,
+		AccountHomes:  accountHomes,
+		Resolver:      res,
+		Resolve:       resolveOverride,
+		Lstat:         lstat,
+		LexicalStepUp: req.SkipLocalFS,
 	}
 	return effectrules.Project(result, env)
 }
@@ -312,6 +316,8 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 		kind = decide.KindAppend
 	case string(effects.KindDelete):
 		kind = decide.KindDelete
+	case string(effects.KindLink):
+		kind = decide.KindLink
 	default:
 		return nil, false
 	}
@@ -374,7 +380,7 @@ type v2Classified struct {
 	shellRCWrite bool
 }
 
-func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, call effects.Call, flavor effects.Flavor, tier effectTierMode, env effectReachEnv) v2Classified {
+func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, call effects.Call, flavor effects.Flavor, tier effectTierMode, env effectReachEnv, res ...fsres.Resolver) v2Classified {
 	var out v2Classified
 	c := &out.effectClass
 	fullyAccounted := len(result.Unknowns) == 0
@@ -471,7 +477,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		} else if mutating {
 			c.known = true
 			c.knownMutation = true
-		} else if proof, ok := knownCredentialReadProof(result, f); ok {
+		} else if proof, ok := v2KnownCredentialReadProof(result, f, flavor, res); ok {
 			c.known = true
 			c.readProofs = appendCredentialReadProof(c.readProofs, proof)
 		}
@@ -519,4 +525,50 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 	c.restrictedSets = dedupeStrings(c.restrictedSets)
 	c.writtenCredentialSets = dedupeStrings(c.writtenCredentialSets)
 	return out
+}
+
+// v2KnownCredentialReadProof extends knownCredentialReadProof for standalone v2
+// mode by accepting resolved symlinks (ReasonLinkExact / "link") and resolving
+// the credential member tail from the physical target path when the spelling
+// itself is an alias (e.g. cat key-link -> ~/.ssh/id_ed25519).
+func v2KnownCredentialReadProof(result effects.Result, f *semanticpb.EffectFact, flavor effects.Flavor, resolvers []fsres.Resolver) (decide.Proof, bool) {
+	if proof, ok := knownCredentialReadProof(result, f); ok {
+		return proof, true
+	}
+	if f == nil || f.GetKind() != string(effects.KindRead) ||
+		f.GetTargetState() != "known" || f.GetRoleState() != "known" {
+		return decide.Proof{}, false
+	}
+	linkedCred := false
+	for _, match := range f.GetTarget().GetProtected() {
+		if match.GetSet() != effectrules.SetCredentials || match.GetState() != "known" {
+			continue
+		}
+		if match.GetReason() == effectrules.ReasonLinkExact || match.GetReason() == "link" {
+			linkedCred = true
+			break
+		}
+	}
+	if !linkedCred {
+		return decide.Proof{}, false
+	}
+	tail := effectCredentialMemberTail(f.GetTarget().GetPath())
+	set := decide.CredentialSet(tail)
+	if set == "" && len(resolvers) > 0 && resolvers[0] != nil {
+		if got := resolvers[0].Resolve(f.GetTarget().GetPath(), flavor); !got.Unanswered && got.Physical != "" {
+			set = decide.CredentialSet(effectCredentialMemberTail(got.Physical))
+		}
+	}
+	if set == "" {
+		return decide.Proof{}, false
+	}
+	flow := effectReadFlow(result, int(f.GetIndex())-1)
+	return decide.Proof{
+		Kind:      decide.KindRead,
+		Target:    decide.TargetCredential,
+		Certainty: decide.CertKnown,
+		Set:       set,
+		Source:    effectProofSource,
+		Flow:      flow,
+	}, true
 }
