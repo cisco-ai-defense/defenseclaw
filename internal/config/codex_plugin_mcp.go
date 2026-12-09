@@ -17,6 +17,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -109,24 +110,34 @@ func (a PluginFileAccess) evalLinks(path string) (string, error) {
 	return winpath.EvalLinks(path)
 }
 
-// readFile reads path, a plugin file pluginRootFile placed below root.
+// readFile reads path, a plugin file pluginRootFile placed below root,
+// without a leading UTF-8 BOM.
 func (a PluginFileAccess) readFile(root, path string, limit int64) ([]byte, error) {
-	if a.ReadFile != nil {
-		return a.ReadFile(root, path, limit)
+	var data []byte
+	var err error
+	switch {
+	case a.ReadFile != nil:
+		data, err = a.ReadFile(root, path, limit)
+	case runtime.GOOS == "windows":
+		data, err = readMCPConfigFile(path, limit)
+	default:
+		data, err = readPluginRootFile(root, path, limit)
 	}
-	if runtime.GOOS == "windows" {
-		return readMCPConfigFile(path, limit)
-	}
-	return readPluginRootFile(root, path, limit)
+	return bytes.TrimPrefix(data, utf8BOM), err
 }
 
 // readConfigFile reads path, an agent file under dir that may be a link
-// out of it (a settings file kept with the user's dotfiles).
+// out of it (a settings file kept with the user's dotfiles), without a
+// leading UTF-8 BOM.
 func (a PluginFileAccess) readConfigFile(dir, path string, limit int64) ([]byte, error) {
+	var data []byte
+	var err error
 	if a.ReadFile != nil {
-		return a.ReadFile(dir, path, limit)
+		data, err = a.ReadFile(dir, path, limit)
+	} else {
+		data, err = readMCPConfigFile(path, limit)
 	}
-	return readMCPConfigFile(path, limit)
+	return bytes.TrimPrefix(data, utf8BOM), err
 }
 
 // readPluginRootFile reads path, a file below root, opening it relative to
