@@ -312,10 +312,12 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 		kind = decide.KindAppend
 	case string(effects.KindDelete):
 		kind = decide.KindDelete
+	case string(effects.KindLink):
+		kind = decide.KindLink
 	default:
 		return nil, false
 	}
-	if f.GetTargetState() != "known" || !effectNamedRoleKnown(f) {
+	if !v2StateTreeDestMayBeDirOK(f) && (f.GetTargetState() != "known" || (!effectNamedRoleKnown(f) && !v2IsStaticShellRedirWrite(f))) {
 		return nil, false
 	}
 	t := f.GetTarget()
@@ -323,12 +325,15 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 	if !canonOK {
 		return nil, false
 	}
+	if v2StateTreeDestMayBeDirOK(f) {
+		return []decide.Proof{{Kind: kind, Target: decide.TargetState, Certainty: decide.CertKnown, Source: effectProofSource}}, false
+	}
 	for _, match := range t.GetProtected() {
 		if match.GetState() != semantic.ProtectedKnown {
 			continue
 		}
 		r := match.GetReason()
-		isExactOrLink := r == "exact" || r == "tree" || r == effectrules.ReasonLinkExact || r == "link"
+		isExactOrLink := r == "exact" || r == "tree" || r == effectrules.ReasonLinkExact || r == "link" || v2IsCallLinkReason(r)
 		p := decide.Proof{Kind: kind, Certainty: decide.CertKnown, Source: effectProofSource}
 		switch match.GetSet() {
 		case effectrules.SetSSHAuthorizedKeys:
@@ -390,7 +395,16 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		if proof, ok := v2KnownCredentialFileUploadProof(result, f); ok && fullyAccounted && len(c.uploadProofs) == 0 {
 			c.uploadProofs = append(c.uploadProofs, proof)
 		}
+		if proof, ok := v2ChmodStateWriteProof(f, call, flavor); ok {
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+			c.touches, c.known, c.knownMutation = true, true, true
+			touchSets = append(touchSets, effectrules.SetSelfProtection)
+			continue
+		}
 		if len(known) == 0 && len(maybe) == 0 {
+			continue
+		}
+		if v2NonFollowingCallLinkOp(result, f, call) {
 			continue
 		}
 		// Preserve benign mixed-purpose agent hook config writes that keep DefenseClaw hooks intact.
@@ -400,7 +414,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 				continue
 			}
 		}
-		mutating := mutatingEffectKind(kind)
+		mutating := mutatingEffectKind(kind) && !v2LinkTargetIsNonMutating(result, f)
 		unknownEffect := f.GetTargetState() != "known" || f.GetRoleState() != "known" || kind == string(effects.KindOpaque)
 		knownRead := kind == string(effects.KindRead) && f.GetRoleState() == "known"
 		relevant := false
@@ -433,28 +447,41 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			effectSetContains(known, effectrules.SetCredentials) || effectSetContains(maybe, effectrules.SetCredentials) ||
 			effectSetContains(known, effectrules.SetShellRC) || effectSetContains(maybe, effectrules.SetShellRC)
 		isStateFolderWrite := false
-		if proof, ok := stateFolderWriteProof(f, flavor); ok {
-			if prog := strings.ToLower(f.GetOrigin().GetProgram()); prog != "mkdir" && prog != "touch" && (prog != "find" || !v2SafeStateFolderOp(f, call)) {
+		if proof, ok := v2ChmodStateWriteProof(f, call, flavor); ok {
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+			c.touches, c.known, c.knownMutation = true, true, true
+			isStateFolderWrite = true
+		} else if proof, ok := v2FindStateDeleteProof(f, call, flavor); ok {
+			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+			c.touches, c.known, c.knownMutation = true, true, true
+			isStateFolderWrite = true
+		} else if proof, ok := stateFolderWriteProof(f, flavor); ok {
+			if !v2SafeStateFolderOpParity(f, call) {
 				c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
 				isStateFolderWrite = true
 			}
 		}
-		if !isStateFolderWrite && hasSelfProt && !hasOtherCritical && v2SafeStateFolderOp(f, call) {
+		if !isStateFolderWrite && hasSelfProt && !hasOtherCritical && v2SafeStateFolderOpParity(f, call) {
 			continue
 		}
 		var mutationProofs []decide.Proof
 		var shellRC bool
-		if fullyAccounted {
-			mutationProofs, shellRC = v2KnownProtectedMutationProofs(f, flavor)
-			if shellRC {
-				out.shellRCWrite = true
+		if !v2LinkTargetIsNonMutating(result, f) {
+			if fullyAccounted {
+				mutationProofs, shellRC = v2KnownProtectedMutationProofs(f, flavor)
+				if shellRC {
+					out.shellRCWrite = true
+				}
+			} else {
+				mp, _ := v2KnownProtectedMutationProofs(f, flavor)
+				mutationProofs = v2PartialKnownMutationProofs(mp)
 			}
 		}
 		r := ""
 		if !unknownEffect || len(mutationProofs) == 0 {
 			r = factReach(f, known, unknownEffect, env, flavor)
 		}
-		if len(known) == 0 && r == "" {
+		if len(known) == 0 && r == "" && len(mutationProofs) == 0 {
 			continue
 		}
 		c.touches = true
@@ -513,6 +540,11 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 				c.restrictedRuling = true
 			}
 		}
+	}
+	if proof, ok := v2CommandLinkInPlaceStateProof(result, call, env.Home, flavor); ok {
+		c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+		c.touches, c.known, c.knownMutation = true, true, true
+		touchSets = append(touchSets, effectrules.SetSelfProtection)
 	}
 	c.sets = dedupeStrings(touchSets)
 	c.reach = dedupeStrings(c.reach)

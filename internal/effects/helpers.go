@@ -40,6 +40,9 @@ func (w *walker) stripWrappers(words []Word) (inner []Word, wrappers []string, f
 		}
 		name := programBasename(wd.Value, w.o.flavor())
 		row, ok := wrapperTable[name]
+		if !ok && w.o.TrackDirStack {
+			row, ok = parityWrapperLookup(name, words[i+1:])
+		}
 		if !ok || !row.applies(words[i+1:]) {
 			break
 		}

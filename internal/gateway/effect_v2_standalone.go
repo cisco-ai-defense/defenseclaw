@@ -233,6 +233,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		}
 	}
 	opts = effectAccountOptions(call, opts, req.Login)
+	v2ApplyParityOptions(req, &opts)
 	res := v2ResolverFor(req, opts.Flavor)
 	if res != nil {
 		opts.LinkNameExists = func(name string) bool {

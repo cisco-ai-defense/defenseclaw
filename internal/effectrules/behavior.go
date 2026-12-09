@@ -60,6 +60,7 @@ func EvaluateBehavior(res effects.Result, facts []*semanticpb.EffectFact, call e
 	// inert literal strings in unrelated commands are never matched.
 	cmds, pipes := extractParsedCommands(res, call, opts)
 	evalCommandBehaviorRules(cmds, pipes, res, call, opts, add)
+	evalParityStateTildeBehavior(cmds, res, facts, call, opts, add)
 
 	return out
 }

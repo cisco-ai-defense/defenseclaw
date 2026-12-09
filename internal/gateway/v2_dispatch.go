@@ -82,8 +82,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		}
 	}
 	if request.ProtectedHomeHook && !(actionfacts.ApplyPatchTool(in.Tool) && request.ResolvedWriteTargets == nil) {
-		clientRes := fsres.NewClient(request.ResolvedWriteTargets, in.CWD)
-		resolver = fsres.NewMemo(clientRes)
+		resolver = v2NewProtectedHomeResolver(request.ResolvedWriteTargets, in.CWD)
 	} else if len(request.ResolvedWriteTargets) > 0 {
 		clientRes := fsres.NewClient(request.ResolvedWriteTargets, in.CWD)
 		resolver = fsres.NewMemo(&v2ClientThenOSResolver{client: clientRes, osRes: baseOS})
@@ -132,8 +131,12 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	if request.Input.ActiveShell == "" && ctx != nil {
 		request.Input.ActiveShell = trustedActiveShell(ctx)
 	}
+	v2PrepareParityRequest(ctx, &request)
 
 	v2Req := v2RequestFromTrustedAction(request)
+	if v2Req.Login == "" {
+		v2Req.Login = v2ActiveLogin(ctx, request.Input)
+	}
 	res := EvaluateV2Standalone(v2Req)
 	findings = cloneRuleFindings(res.Findings)
 	// When v2 flags an agent hook-config target, defer to the live semantic
@@ -191,6 +194,9 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 		findings = append(findings, f)
 	}
+
+	findings = v2AppendActiveAgentInstructionFindings(ctx, request, res, findings)
+	findings = v2AppendPartialStateLimitFinding(request, res, findings)
 
 	// Respect enforcement capability boundary on non-enforcing surfaces.
 	if !request.EnforcementCapable {
@@ -252,6 +258,9 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	// Append secret pattern matches (non-shell tools) plus opt-in YAML policy
 	// pack and custom operator rules (both regex and opt-in CEL).
 	findings = appendV2SecretAndCustomRuleFindings(ctx, request, gen, findings, ensureFacts)
+	findings = v2AppendMigratedLiteralFindings(gen, request, ensureFacts, findings)
+	findings = v2ApplyNonEnforcingDisposition(request, findings)
+	v2RecordParityTelemetry(request, res, ensureFacts)
 
 	findings = v2OrderRuleFindings(findings)
 	// Feed stateful multi-turn tool chain & benchmark recorders when requested.
@@ -379,7 +388,7 @@ func appendV2SecretAndCustomRuleFindings(
 					patternNeverMatches(rule.Pattern) || seen[rule.ID] {
 					continue
 				}
-				if v2IsBuiltinRuleID(rule.ID) {
+				if v2IsBuiltinRuleID(rule.ID) || v2IsMigratedLiteralRule(gen, rule.ID) {
 					continue
 				}
 				if rule.Pattern.MatchString(text) {
@@ -574,6 +583,7 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 	if !clientRes.Incomplete() {
 		return false
 	}
+	parityRes := &v2ParityClientResolver{client: clientRes, evidence: request.ResolvedWriteTargets}
 	flavor := effects.FlavorPOSIX
 	if request.windowsShellDialect || windowsShapedPath(request.Input.CWD) || windowsShapedPath(request.Input.ActiveHome) {
 		flavor = effects.FlavorWindows
@@ -583,9 +593,11 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		case effects.KindWrite, effects.KindAppend, effects.KindDelete, effects.KindLink, effects.KindPermissionChange:
 			if e.Target.Type == effects.TargetPath {
 				tp := e.Target.Path
-				if tp == "" || clientRes.Resolve(tp, flavor).Unanswered {
+				if tp == "" || parityRes.Resolve(tp, flavor).Unanswered {
 					return true
 				}
+			} else if v2ProtectedHomeTargetUnverified(e) {
+				return true
 			}
 		}
 	}
