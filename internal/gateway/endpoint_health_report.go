@@ -143,6 +143,9 @@ const (
 	// Source components: a source the collector could not read.
 	endpointHealthSourceGatewayHealth = "gateway_health"
 	endpointHealthSourceGuardianState = "guardian_state"
+	// endpointHealthSourceSessionUsers is the list of signed-in accounts
+	// read while a guardian target is pending.
+	endpointHealthSourceSessionUsers  = "session_users"
 	endpointHealthSourceCloudDelivery = "cloud_delivery"
 )
 
@@ -338,6 +341,10 @@ type endpointHealthGuardianSource struct {
 	// disconnected session too). A pending target of such a user is a
 	// protection gap, not an account waiting to sign in.
 	SignedIn map[string]bool
+	// SignedInIncomplete is a session read that could not identify every
+	// session's user: a pending account it did not name is unknown, not
+	// signed out.
+	SignedInIncomplete bool
 }
 
 // endpointHealthSources are the plain, already-read inputs of one report.
@@ -703,8 +710,13 @@ func applyEndpointHealthGuardian(
 			// A pending target waits for its account's session; one whose
 			// account is still signed in (disconnected) is not waiting.
 			failing.ErrorClass = endpointHealthErrorClassAccountSignedOut
-			if signedIn {
+			switch {
+			case signedIn:
 				failing.ErrorClass = endpointHealthErrorClassSessionDisconnected
+			case target.Pending && guardian.SignedInIncomplete:
+				// The session read could not name every user; this
+				// account may be signed in (session_users is degraded).
+				failing.ErrorClass = endpointHealthErrorClassAccountUnavailable
 			}
 			if !target.Pending {
 				failing.ErrorClass = endpointHealthErrorClass(target.Error)
@@ -1168,20 +1180,25 @@ func readEndpointHealthGuardianState(dataDir string, now time.Time) (endpointHea
 var endpointHealthSessionUsers = enterprisehooks.WindowsSignedInSessionUsers
 
 // endpointHealthSignedInUsers reads the signed-in users only when a guardian
-// target is pending, within the source timeout. A read that fails keeps the
-// users it identified: the others stay judged as waiting to sign in.
-func endpointHealthSignedInUsers(ctx context.Context, guardian endpointHealthGuardianSource) map[string]bool {
+// target is pending, within the source timeout. A read that could not name
+// every session's user returns the users it did name and its error: no other
+// pending account may then be judged signed out.
+func endpointHealthSignedInUsers(ctx context.Context, guardian endpointHealthGuardianSource) (map[string]bool, error) {
 	if !slices.ContainsFunc(guardian.Targets, func(t endpointHealthGuardianTarget) bool { return t.Pending }) {
-		return nil
+		return nil, nil
 	}
-	users, _ := endpointHealthRead(ctx, endpointHealthSourceTimeout, func(context.Context) (map[string]bool, error) {
+	type read struct {
+		users map[string]bool
+		err   error
+	}
+	out, err := endpointHealthRead(ctx, endpointHealthSourceTimeout, func(context.Context) (read, error) {
 		users, err := endpointHealthSessionUsers()
-		if len(users) > 0 {
-			return users, nil
-		}
-		return users, err
+		return read{users: users, err: err}, nil
 	})
-	return users
+	if err != nil {
+		return nil, err
+	}
+	return out.users, out.err
 }
 
 // endpointHealthCursor is the reporter's memory between two reports: the
@@ -1275,7 +1292,12 @@ func (s *Sidecar) collectEndpointHealthSources(ctx context.Context, cursor *endp
 		if err != nil {
 			src.SourceErrors = append(src.SourceErrors, endpointHealthSourceGuardianState)
 		} else {
-			guardian.SignedIn = endpointHealthSignedInUsers(ctx, guardian)
+			var sessionErr error
+			guardian.SignedIn, sessionErr = endpointHealthSignedInUsers(ctx, guardian)
+			if sessionErr != nil {
+				guardian.SignedInIncomplete = true
+				src.SourceErrors = append(src.SourceErrors, endpointHealthSourceSessionUsers)
+			}
 			src.Guardian = guardian
 		}
 	} else {

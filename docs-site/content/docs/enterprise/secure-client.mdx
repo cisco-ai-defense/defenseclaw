@@ -362,7 +362,9 @@ and records the failure for review:
   runs the call; the decision is recorded as an allow, with `would_block` when the
   evaluated answer was a block.
 
-The hook writes each other failure it handles to `hook-failures.jsonl` as `fail_open`. A
+The hook writes each other failure it handles to `hook-failures.jsonl` as `fail_open`
+(a local Windows Cursor adapter failure, below, never reaches the hook: the adapter
+reports it on Cursor's hook output channel only). A
 call the gateway answered (an unreadable tool call, a connector that did not start,
 a session-start or evaluator failure) has no hook row: the gateway records it in its
 audit log when it can write one, and otherwise only in its own log. Only an
@@ -642,6 +644,8 @@ Two conditions do not count against a device on their own:
   appears in the report's pending hook targets only and never makes the device degraded or unhealthy.
   A pending account that is still signed in, such as a disconnected Windows session that can run
   agents, is a protection gap: it raises `HOOKS_PARTIAL` with error class `SESSION_DISCONNECTED`.
+  When the session list cannot name every user, an unnamed pending account reads
+  `ACCOUNT_UNAVAILABLE` and the report adds `SUBSYSTEM_DEGRADED` for `session_users`.
 - **A Cisco AI Defense token that is not ready while the machine starts.** Inspection reads `unknown`
   instead of unavailable until the first inspection or token failure records its real state. The
   report still probes the token provider on its own. It adds `CMID_UNAVAILABLE` only when that probe

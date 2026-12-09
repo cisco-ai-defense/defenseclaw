@@ -124,15 +124,41 @@ func TestEndpointHealthSignedInUsersReadOnlyWhenPending(t *testing.T) {
 		calls++
 		return map[string]bool{"S-1-5-21-1-2-3-1001": true}, errors.New("one session unidentified")
 	}
-	if got := endpointHealthSignedInUsers(context.Background(), endpointHealthGuardianSource{
+	if got, err := endpointHealthSignedInUsers(context.Background(), endpointHealthGuardianSource{
 		Targets: []endpointHealthGuardianTarget{{Connector: "codex", OK: true}},
-	}); got != nil || calls != 0 {
+	}); got != nil || err != nil || calls != 0 {
 		t.Fatalf("no pending target: users=%v calls=%d, want no read", got, calls)
 	}
-	got := endpointHealthSignedInUsers(context.Background(), endpointHealthGuardianSource{
+	got, err := endpointHealthSignedInUsers(context.Background(), endpointHealthGuardianSource{
 		Targets: []endpointHealthGuardianTarget{{Connector: "codex", Pending: true}},
 	})
-	if !got["S-1-5-21-1-2-3-1001"] || calls != 1 {
-		t.Fatalf("pending target: users=%v calls=%d, want the identified users kept", got, calls)
+	if !got["S-1-5-21-1-2-3-1001"] || err == nil || calls != 1 {
+		t.Fatalf("pending target: users=%v err=%v calls=%d, want the identified users and the read error", got, err, calls)
+	}
+}
+
+// An incomplete session read never judges an unnamed pending account signed
+// out: it is ACCOUNT_UNAVAILABLE and the session_users source is degraded.
+func TestEndpointHealthIncompleteSessionReadIsNotSignedOut(t *testing.T) {
+	saved := endpointHealthSessionUsers
+	t.Cleanup(func() { endpointHealthSessionUsers = saved })
+	endpointHealthSessionUsers = func() (map[string]bool, error) {
+		return map[string]bool{"S-1-5-21-1-2-3-1002": true}, errors.New("one session unidentified")
+	}
+	src := healthyEndpointHealthSources()
+	src.Guardian.Targets = append(src.Guardian.Targets,
+		endpointHealthGuardianTarget{Connector: "codex", UserID: "S-1-5-21-1-2-3-1001", Pending: true})
+	var err error
+	src.Guardian.SignedIn, err = endpointHealthSignedInUsers(context.Background(), src.Guardian)
+	if err != nil {
+		src.Guardian.SignedInIncomplete = true
+		src.SourceErrors = append(src.SourceErrors, endpointHealthSourceSessionUsers)
+	}
+	report := buildEndpointHealthReport(src, endpointHealthTestMeta)
+	if got := report.HooksFailingTargets[len(report.HooksFailingTargets)-1].ErrorClass; got != endpointHealthErrorClassAccountUnavailable {
+		t.Fatalf("unnamed pending account error class = %q, want %q", got, endpointHealthErrorClassAccountUnavailable)
+	}
+	if report.Status == endpointHealthStatusHealthy {
+		t.Fatalf("an incomplete session read reported healthy: %+v", report.Reasons)
 	}
 }
