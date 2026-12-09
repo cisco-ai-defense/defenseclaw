@@ -80,9 +80,9 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 	var baseOS fsres.Resolver
 	sameHostOS := win == (runtime.GOOS == "windows")
 	if sameHostOS && !request.SkipLocalFilesystemResolution {
-		if in.CWD != "" {
+		if !request.ProtectedHomeHook {
 			osRes := fsres.NewOS(in.CWD)
-			if request.sandboxGuest && request.SandboxGuestCWD != "" && request.SandboxGuestCWD != in.CWD {
+			if request.sandboxGuest && request.SandboxGuestCWD != "" && request.SandboxGuestCWD != in.CWD && in.CWD != "" {
 				baseOS = &v2SandboxGuestOSResolver{guestCWD: path.Clean(request.SandboxGuestCWD), hostCWD: filepath.Clean(in.CWD), osRes: osRes}
 			} else {
 				baseOS = osRes
@@ -192,6 +192,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 			findings[i].proof.ruleID = "tamper.detector_state_write"
 		}
 	}
+	findings = v2ParityAdjustFindings(ctx, request, v2Req, res, findings)
 	// Managed ProtectedHomeHook without hook-client write-target evidence:
 	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
 	if request.ProtectedHomeHook && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult) {
@@ -424,7 +425,8 @@ func appendV2SecretAndCustomRuleFindings(
 	if text != "" {
 		for _, cat := range gen.categories {
 			for _, rule := range cat.Rules {
-				if rule.Pattern == nil || strings.TrimSpace(rule.Expression) == "false" ||
+				expr := strings.TrimSpace(rule.Expression)
+				if rule.Pattern == nil || (expr != "" && expr != "true") ||
 					patternNeverMatches(rule.Pattern) || seen[rule.ID] {
 					continue
 				}
@@ -466,6 +468,11 @@ func appendV2SecretAndCustomRuleFindings(
 			evalCtx = context.Background()
 		}
 		facts := ensureFacts()
+		if !facts.EnforcementEligible() {
+			if reduced, ok := v2ReduceCMDWrapperFacts(request.Input, facts); ok {
+				facts = reduced
+			}
+		}
 		if facts.EnforcementEligible() {
 			if proj, code := semantic.Project(facts); code == semantic.ProjectionOK {
 				var consumed uint64

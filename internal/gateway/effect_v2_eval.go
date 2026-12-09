@@ -64,11 +64,12 @@ type V2EvalResult struct {
 
 func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 	windows := req.Windows || windowsShapedPath(req.CWD) || windowsShapedPath(req.ActiveHome)
+	dialect := req.Dialect
+	windows, dialect = v2ApplyWindowsHints(req, windows, dialect)
 	flavor := effects.FlavorPOSIX
 	if windows {
 		flavor = effects.FlavorWindows
 	}
-	dialect := req.Dialect
 	switch dialect {
 	case effects.DialectPowerShell, effects.DialectCMD:
 		flavor = effects.FlavorWindows
@@ -96,9 +97,9 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 		opts.Env["HOME"] = req.ActiveHome
 	}
 
-	patchText := v2PatchText(req.Command, req.Args)
+	patchText, isPatch := v2PatchTextWithRaw(req.Tool, req.Command, req.Args)
 	switch {
-	case effectPatchTool(req.Tool) && patchText != "":
+	case isPatch && patchText != "":
 		return effects.Call{Surface: effects.SurfacePatch, Tool: req.Tool, Command: patchText, Args: req.Args}, opts, true
 	case req.Command != "":
 		return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: req.Command, Args: req.Args}, opts, true
@@ -227,6 +228,7 @@ func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind 
 	for _, m := range t.GetProtected() {
 		reason := m.GetReason()
 		switch {
+		case v2IsMVReplaceSymlink(prog, kind, reason):
 		case kind == string(effects.KindRead) && reason == "unresolved":
 		case canonicalKnown && reason == "wrong_dir":
 			// A known canonical absolute path outside $HOME (e.g. a repo fixture
@@ -333,6 +335,9 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 	for _, match := range t.GetProtected() {
 		r := match.GetReason()
 		if match.GetState() != semantic.ProtectedKnown && !(destExact && (r == "exact" || r == "call_maybe")) {
+			continue
+		}
+		if v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r) {
 			continue
 		}
 		isExactOrLink := v2IsExactOrLinkReason(r) || v2IsCallLinkReason(r) || (destExact && r == "call_maybe")
@@ -529,6 +534,9 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		destExact := v2OnlyDestMayBeDirOnExactFile(f)
 		for _, m := range t.GetProtected() {
 			r := m.GetReason()
+			if v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r) {
+				continue
+			}
 			exact := v2IsExactOrLinkReason(r) || (destExact && r == "call_maybe")
 			if (m.GetState() != semantic.ProtectedKnown && !(destExact && (r == "exact" || r == "call_maybe"))) || !exact || m.GetSet() == effectrules.SetOutsideHome {
 				continue

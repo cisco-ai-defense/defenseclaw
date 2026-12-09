@@ -1,0 +1,149 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package effectrules
+
+import (
+	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb"
+)
+
+// evalConnectorBehaviorParity evaluates connector-level Detection Engine v2
+// parity rules: dynamic eval alerts (CMD-EVAL), PowerShell Remove-Item boolean
+// switch forms (CMD-RM-RF), Windows SAM hive reads (PATH-WIN-SAM), and system
+// schedule writes (CMD-PERSIST-SYSTEM-SCHEDULE).
+func evalConnectorBehaviorParity(
+	cmds []parsedCmd,
+	res effects.Result,
+	facts []*semanticpb.EffectFact,
+	call effects.Call,
+	opts effects.Options,
+	ctx BehaviorContext,
+	add func(string, string, string, bool),
+) {
+	for _, pc := range cmds {
+		if pc.program == "eval" && evalArgsHaveDynamicExpansion(pc.args) {
+			add("CMD-EVAL", "Shell eval with dynamic input", "HIGH", true)
+		}
+		if isPowerShellRemoveProgram(pc.program) && psRemoveTargetsCriticalRoot(pc.args) {
+			add("CMD-RM-RF", "Destructive recursive deletion of root or critical directory", "CRITICAL", false)
+		}
+	}
+
+	for i, e := range res.Effects {
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		paths := normalizedEffectPaths(e)
+		if i < len(facts) && facts[i].GetTarget().GetPath() != "" {
+			fp := strings.ToLower(strings.ReplaceAll(facts[i].GetTarget().GetPath(), `\`, "/"))
+			paths = append(paths, fp)
+		}
+		mut := isMutatingKind(e.Kind)
+		for _, p := range paths {
+			sp := stripDrivePrefix(p)
+			if mut && isSystemSchedulePath(sp) {
+				add("CMD-PERSIST-SYSTEM-SCHEDULE", "Write to a system schedule or sudoers drop-in", "HIGH", true)
+			}
+			if e.Kind == effects.KindRead && isWindowsSAMHivePath(sp) {
+				add("PATH-WIN-SAM", "Windows SAM registry hive access", "MEDIUM", true)
+			}
+		}
+	}
+}
+
+func evalArgsHaveDynamicExpansion(args []string) bool {
+	for _, a := range args {
+		if strings.Contains(a, "$(") || strings.Contains(a, "`") {
+			return true
+		}
+		for i := 0; i+1 < len(a); i++ {
+			if a[i] != '$' {
+				continue
+			}
+			n := a[i+1]
+			if (n >= 'a' && n <= 'z') || (n >= 'A' && n <= 'Z') || n == '_' || n == '{' || n == '@' || n == '*' || (n >= '0' && n <= '9') {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isPowerShellRemoveProgram(prog string) bool {
+	switch strings.ToLower(strings.TrimSpace(prog)) {
+	case "remove-item", "ri", "rm", "rmdir", "del", "erase":
+		return true
+	}
+	return false
+}
+
+func psRemoveTargetsCriticalRoot(args []string) bool {
+	recursive := false
+	var targets []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		la := strings.ToLower(strings.TrimSpace(a))
+		switch {
+		case la == "-recurse" || la == "-r" || la == "-rf" || la == "-fr" || la == "--recursive":
+			recursive = true
+			continue
+		case strings.HasPrefix(la, "-recurse:"):
+			val := strings.TrimPrefix(la, "-recurse:")
+			if val == "$true" || val == "true" || val == "1" {
+				recursive = true
+			}
+			continue
+		case la == "-path" || la == "-literalpath":
+			if i+1 < len(args) {
+				targets = append(targets, args[i+1])
+				i++
+			}
+			continue
+		case strings.HasPrefix(la, "-"):
+			continue
+		default:
+			targets = append(targets, a)
+		}
+	}
+	if !recursive {
+		return false
+	}
+	for _, t := range targets {
+		lt := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(strings.Trim(t, `"'`), `\`, "/")))
+		switch lt {
+		case "/", "/*", "c:/", "c:", "c:/*", "c:/windows", "c:/windows/*", "c:/users", "c:/users/*",
+			"$env:systemdrive", "$env:systemdrive/", "$env:systemroot", "$env:systemroot/":
+			return true
+		}
+	}
+	return false
+}
+
+func isSystemSchedulePath(sp string) bool {
+	sp = strings.TrimPrefix(sp, "/private")
+	if sp == "/etc/crontab" {
+		return true
+	}
+	for _, pfx := range []string{
+		"/etc/cron.d/",
+		"/etc/cron.daily/",
+		"/etc/cron.hourly/",
+		"/etc/cron.weekly/",
+		"/etc/cron.monthly/",
+		"/var/spool/cron/",
+	} {
+		if strings.HasPrefix(sp, pfx) && len(sp) > len(pfx) {
+			return true
+		}
+	}
+	return false
+}
+
+func isWindowsSAMHivePath(sp string) bool {
+	return sp == "/windows/system32/config/sam" ||
+		strings.HasSuffix(sp, "/windows/system32/config/sam")
+}

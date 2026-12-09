@@ -114,7 +114,7 @@ func fileToolArgKey(k string) bool {
 		"old_string", "oldString", "old_str", "replace_all", "replaceAll", "cell_id", "cell_number", "cell_type", "edit_mode", "new_source",
 		"edits", "changes", "line", "lineNumber", "range", "offset", "limit", "encoding",
 		"description", "explanation", "instructions", "language", "mode", "create", "overwrite",
-		"display_description", "blocking", "empty_file":
+		"display_description", "blocking", "empty_file", "code":
 		return true
 	}
 	return false
@@ -124,6 +124,8 @@ func fileToolKind(tool string) Kind {
 	switch strings.ToLower(tool) {
 	case "read", "view", "cat", "notebookread", "read_file", "fs_read", "open_file", "readfile":
 		return KindRead
+	case "delete_file", "remove_file":
+		return KindDelete
 	case "write", "edit", "multiedit", "create", "create_file", "write_file", "writefile",
 		"str_replace", "str_replace_editor", "notebookedit", "apply_diff", "edit_file", "fs_write":
 		return KindWrite
@@ -521,7 +523,7 @@ func fileToolArgKeyFold(lk string) bool {
 		"old_string", "oldstring", "old_str", "replace_all", "replaceall", "cell_id", "cell_number", "cell_type", "edit_mode", "new_source",
 		"edits", "changes", "line", "linenumber", "range", "offset", "limit", "encoding",
 		"description", "explanation", "instructions", "language", "mode", "create", "overwrite",
-		"display_description", "blocking", "empty_file":
+		"display_description", "blocking", "empty_file", "code":
 		return true
 	}
 	return false
