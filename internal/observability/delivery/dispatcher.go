@@ -11,9 +11,11 @@
 package delivery
 
 import (
+	"cmp"
 	"context"
 	"math/rand/v2"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,26 +24,36 @@ import (
 )
 
 const (
-	maxQueueItems = 65_536
-	maxQueueBytes = 256 * 1024 * 1024
-	maxBatchItems = 8_192
-	maxBatchBytes = 64 * 1024 * 1024
-	maxAttempts   = 32
+	maxQueueItems          = 65_536
+	maxQueueBytes          = 256 * 1024 * 1024
+	maxBatchItems          = 8_192
+	maxBatchBytes          = 64 * 1024 * 1024
+	maxAttempts            = 32
+	maxBatchLatencySamples = 256
+	maxBatchOutcomeKeys    = 64
 )
 
 type atomicCounters struct {
-	accepted         atomic.Uint64
-	delivered        atomic.Uint64
-	retried          atomic.Uint64
-	dropped          atomic.Uint64
-	rejected         atomic.Uint64
-	failed           atomic.Uint64
-	batchesDelivered atomic.Uint64
-	batchesDropped   atomic.Uint64
-	latencyNanosSum  atomic.Uint64
-	latencySamples   atomic.Uint64
-	lastRetryCount   atomic.Uint64
-	lastStatusCode   atomic.Int64
+	accepted  atomic.Uint64
+	delivered atomic.Uint64
+	retried   atomic.Uint64
+	dropped   atomic.Uint64
+	rejected  atomic.Uint64
+	failed    atomic.Uint64
+}
+
+type dispatcherBatchStats struct {
+	batchesDelivered   uint64
+	batchesDropped     uint64
+	latencyNanosSum    uint64
+	latencySamples     uint64
+	lastRetryCount     uint64
+	lastStatusCode     int
+	deliveredByOutcome map[BatchOutcomeKey]uint64
+	droppedByOutcome   map[BatchOutcomeKey]uint64
+	latencyRing        [maxBatchLatencySamples]BatchLatencySample
+	latencyHead        int
+	latencyCount       int
 }
 
 // Dispatcher is one destination's generation-owned queue and worker. NewDispatcher
@@ -91,6 +103,9 @@ type Dispatcher struct {
 	observerDone        chan struct{}
 	observerStopOnce    sync.Once
 	observerDoneOnce    sync.Once
+
+	batchMu    sync.Mutex
+	batchStats dispatcherBatchStats
 
 	counters  atomicCounters
 	completed atomic.Uint64
@@ -238,7 +253,7 @@ func (dispatcher *Dispatcher) Enqueue(payload Payload) EnqueueResult {
 		dispatcher.queueMu.Unlock()
 		dispatcher.lifecycleMu.Unlock()
 		dispatcher.counters.dropped.Add(1)
-		dispatcher.counters.batchesDropped.Add(1)
+		dispatcher.recordBatchDropped(0, 0)
 		dispatcher.recordFailure(dispatcher.nowUTC(), FailureCodeQueueFull)
 		dispatcher.setOperationalHealth(HealthDegraded, HealthReasonQueueFull)
 		reason := ReasonCountLimit
@@ -256,7 +271,7 @@ func (dispatcher *Dispatcher) Enqueue(payload Payload) EnqueueResult {
 			dispatcher.queueMu.Unlock()
 			dispatcher.lifecycleMu.Unlock()
 			dispatcher.counters.rejected.Add(1)
-			dispatcher.counters.batchesDropped.Add(1)
+			dispatcher.recordBatchDropped(0, 0)
 			payload.complete(false)
 			return EnqueueResult{Disposition: EnqueueRejected, Reason: ReasonCircuitOpen}
 		}
@@ -480,16 +495,9 @@ func (dispatcher *Dispatcher) DeliveryHealthSnapshot() HealthSnapshot {
 			InFlightItems: inFlightItems, InFlightBytes: inFlightBytes,
 			MaxItems: dispatcher.config.MaxQueueItems, MaxBytes: dispatcher.config.MaxQueueBytes,
 		},
-		Counters: counters,
-		BatchMetrics: BatchMetricsSnapshot{
-			BatchesDelivered: dispatcher.counters.batchesDelivered.Load(),
-			BatchesDropped:   dispatcher.counters.batchesDropped.Load(),
-			LatencyNanosSum:  dispatcher.counters.latencyNanosSum.Load(),
-			LatencySamples:   dispatcher.counters.latencySamples.Load(),
-			LastRetryCount:   dispatcher.counters.lastRetryCount.Load(),
-			LastStatusCode:   int(dispatcher.counters.lastStatusCode.Load()),
-		},
-		LastSuccess: lastSuccess, LastFailure: lastFailure,
+		Counters:     counters,
+		BatchMetrics: dispatcher.batchMetricsSnapshot(),
+		LastSuccess:  lastSuccess, LastFailure: lastFailure,
 	}
 }
 
@@ -932,8 +940,7 @@ func (dispatcher *Dispatcher) deliver(payloads []Payload, encodedSize int, halfO
 					attempt = 0
 					continue
 				} else {
-					dispatcher.recordBatchDropMeta(attempt-1, result.StatusCode)
-					dispatcher.releaseDropped(payloads)
+					dispatcher.releaseDroppedWithMeta(payloads, attempt-1, result.StatusCode)
 				}
 				return true
 			}
@@ -1134,46 +1141,130 @@ func completePayloads(payloads []Payload, delivered bool) {
 	}
 }
 
+func normalizeBatchOutcomeKey(retries, statusCode int) BatchOutcomeKey {
+	var r uint64
+	if retries > 0 {
+		r = uint64(retries)
+	}
+	sc := 0
+	if statusCode > 0 && statusCode <= 999 {
+		sc = statusCode
+	}
+	return BatchOutcomeKey{RetryCount: r, StatusCode: sc}
+}
+
+func incrementBatchOutcomeLocked(m *map[BatchOutcomeKey]uint64, key BatchOutcomeKey) {
+	if *m == nil {
+		*m = make(map[BatchOutcomeKey]uint64)
+	}
+	if _, exists := (*m)[key]; !exists && len(*m) >= maxBatchOutcomeKeys {
+		key = BatchOutcomeKey{}
+	}
+	(*m)[key]++
+}
+
+func snapshotBatchOutcomesLocked(m map[BatchOutcomeKey]uint64) []BatchOutcomeCount {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make([]BatchOutcomeCount, 0, len(m))
+	for k, count := range m {
+		out = append(out, BatchOutcomeCount{
+			RetryCount: k.RetryCount,
+			StatusCode: k.StatusCode,
+			Count:      count,
+		})
+	}
+	slices.SortFunc(out, func(a, b BatchOutcomeCount) int {
+		if c := cmp.Compare(a.StatusCode, b.StatusCode); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.RetryCount, b.RetryCount)
+	})
+	return out
+}
+
+func (dispatcher *Dispatcher) batchMetricsSnapshot() BatchMetricsSnapshot {
+	dispatcher.batchMu.Lock()
+	defer dispatcher.batchMu.Unlock()
+
+	s := &dispatcher.batchStats
+	var obs []BatchLatencySample
+	if s.latencyCount > 0 {
+		obs = make([]BatchLatencySample, s.latencyCount)
+		start := (s.latencyHead - s.latencyCount + maxBatchLatencySamples) % maxBatchLatencySamples
+		for i := 0; i < s.latencyCount; i++ {
+			obs[i] = s.latencyRing[(start+i)%maxBatchLatencySamples]
+		}
+	}
+	return BatchMetricsSnapshot{
+		Supported:           true,
+		BatchesDelivered:    s.batchesDelivered,
+		BatchesDropped:      s.batchesDropped,
+		LatencyNanosSum:     s.latencyNanosSum,
+		LatencySamples:      s.latencySamples,
+		LastRetryCount:      s.lastRetryCount,
+		LastStatusCode:      s.lastStatusCode,
+		DeliveredOutcomes:   snapshotBatchOutcomesLocked(s.deliveredByOutcome),
+		DroppedOutcomes:     snapshotBatchOutcomesLocked(s.droppedByOutcome),
+		LatencyObservations: obs,
+	}
+}
+
+func (dispatcher *Dispatcher) recordBatchDelivered(retries, statusCode int, elapsed time.Duration) {
+	key := normalizeBatchOutcomeKey(retries, statusCode)
+	var nanos uint64
+	if elapsed > 0 {
+		nanos = uint64(elapsed.Nanoseconds())
+	}
+	dispatcher.batchMu.Lock()
+	s := &dispatcher.batchStats
+	s.batchesDelivered++
+	s.lastRetryCount = key.RetryCount
+	s.lastStatusCode = key.StatusCode
+	incrementBatchOutcomeLocked(&s.deliveredByOutcome, key)
+	s.latencyNanosSum += nanos
+	s.latencySamples++
+	s.latencyRing[s.latencyHead] = BatchLatencySample{
+		Seq:           s.latencySamples,
+		DurationNanos: nanos,
+		RetryCount:    key.RetryCount,
+		StatusCode:    key.StatusCode,
+	}
+	s.latencyHead = (s.latencyHead + 1) % maxBatchLatencySamples
+	if s.latencyCount < maxBatchLatencySamples {
+		s.latencyCount++
+	}
+	dispatcher.batchMu.Unlock()
+}
+
+func (dispatcher *Dispatcher) recordBatchDropped(retries, statusCode int) {
+	key := normalizeBatchOutcomeKey(retries, statusCode)
+	dispatcher.batchMu.Lock()
+	s := &dispatcher.batchStats
+	s.batchesDropped++
+	s.lastRetryCount = key.RetryCount
+	s.lastStatusCode = key.StatusCode
+	incrementBatchOutcomeLocked(&s.droppedByOutcome, key)
+	dispatcher.batchMu.Unlock()
+}
+
 // releaseDropped counts payloads as dropped and releases their queue charge
 // in one queueMu section. DeliveryHealthSnapshot reads the queue and the
 // counters under the same lock, so a reader sees each dropped record either
 // still queued or in the dropped counter, never in both (GAP-1234).
-func (dispatcher *Dispatcher) recordBatchDelivered(retries, statusCode int, elapsed time.Duration) {
-	dispatcher.counters.batchesDelivered.Add(1)
-	if retries >= 0 {
-		dispatcher.counters.lastRetryCount.Store(uint64(retries))
-	}
-	if statusCode >= 0 && statusCode <= 999 {
-		dispatcher.counters.lastStatusCode.Store(int64(statusCode))
-	}
-	if elapsed >= 0 {
-		dispatcher.counters.latencyNanosSum.Add(uint64(elapsed.Nanoseconds()))
-	}
-	dispatcher.counters.latencySamples.Add(1)
-}
-
-func (dispatcher *Dispatcher) recordBatchDropMeta(retries, statusCode int) {
-	if retries >= 0 {
-		dispatcher.counters.lastRetryCount.Store(uint64(retries))
-	}
-	if statusCode >= 0 && statusCode <= 999 {
-		dispatcher.counters.lastStatusCode.Store(int64(statusCode))
-	}
-}
-
-func (dispatcher *Dispatcher) recordBatchDropped(retries, statusCode int) {
-	dispatcher.recordBatchDropMeta(retries, statusCode)
-	dispatcher.counters.batchesDropped.Add(1)
-}
-
 func (dispatcher *Dispatcher) releaseDropped(payloads []Payload) {
+	dispatcher.releaseDroppedWithMeta(payloads, 0, 0)
+}
+
+func (dispatcher *Dispatcher) releaseDroppedWithMeta(payloads []Payload, retries, statusCode int) {
 	dispatcher.queueMu.Lock()
 	dispatcher.counters.dropped.Add(uint64(len(payloads)))
-	if len(payloads) > 0 {
-		dispatcher.counters.batchesDropped.Add(1)
-	}
 	dispatcher.releaseLocked(payloads)
 	dispatcher.queueMu.Unlock()
+	if len(payloads) > 0 {
+		dispatcher.recordBatchDropped(retries, statusCode)
+	}
 	completePayloads(payloads, false)
 	dispatcher.completed.Add(uint64(len(payloads)))
 	dispatcher.signalFlush()

@@ -841,10 +841,33 @@ func inlineDeleteTargets(program, code string, args []Word) (map[int]bool, map[s
 			for _, binding := range bindings {
 				bound[binding[1]] = struct{}{}
 			}
-			for _, match := range nodeBoundUnlinkSync.FindAllStringSubmatch(code, maxCodeLiterals) {
-				if _, ok := bound[match[1]]; ok {
-					add(false, match[2], match[3])
+			counts := make(map[string]int, len(bound))
+			saturated := 0
+			for offset := 0; offset < len(code) && saturated < len(bound); {
+				loc := nodeBoundUnlinkSync.FindStringSubmatchIndex(code[offset:])
+				if loc == nil {
+					break
 				}
+				recv := code[offset+loc[2] : offset+loc[3]]
+				if _, ok := bound[recv]; ok && counts[recv] < maxCodeLiterals {
+					var single, double string
+					if loc[4] >= 0 {
+						single = code[offset+loc[4] : offset+loc[5]]
+					}
+					if loc[6] >= 0 {
+						double = code[offset+loc[6] : offset+loc[7]]
+					}
+					add(false, single, double)
+					counts[recv]++
+					if counts[recv] == maxCodeLiterals {
+						saturated++
+					}
+				}
+				step := loc[1]
+				if step <= 0 {
+					step = 1
+				}
+				offset += step
 			}
 		}
 	case program == "ruby":

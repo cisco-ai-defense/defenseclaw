@@ -41,12 +41,13 @@ type OSResolver struct {
 	readlinkC map[string]osReadlinkEntry
 }
 
-func (o *OSResolver) enableComponentCache() {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.lstatC == nil {
-		o.lstatC = make(map[string]osLstatEntry)
-		o.readlinkC = make(map[string]osReadlinkEntry)
+// withComponentCache returns an isolated OSResolver clone owning fresh
+// per-call component caches so NewMemo never mutates a shared base resolver.
+func (o *OSResolver) withComponentCache() Resolver {
+	return &OSResolver{
+		cwd:       o.cwd,
+		lstatC:    make(map[string]osLstatEntry),
+		readlinkC: make(map[string]osReadlinkEntry),
 	}
 }
 

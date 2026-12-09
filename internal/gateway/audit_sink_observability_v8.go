@@ -15,12 +15,17 @@ import (
 	observabilityruntime "github.com/defenseclaw/defenseclaw/internal/observability/runtime"
 )
 
+const maxEvictedLatencyObservations = 256
+
 type auditSinkSourceCounters struct {
-	failed           uint64
-	batchesDelivered uint64
-	batchesDropped   uint64
-	latencyNanosSum  uint64
-	latencySamples   uint64
+	failed             uint64
+	batchesDelivered   uint64
+	batchesDropped     uint64
+	deliveredByOutcome map[delivery.BatchOutcomeKey]uint64
+	droppedByOutcome   map[delivery.BatchOutcomeKey]uint64
+	latencyNanosSum    uint64
+	latencySamples     uint64
+	lastLatencySeq     uint64
 }
 
 type auditSinkDestinationBaselines struct {
@@ -120,7 +125,7 @@ func (s *Sidecar) recordAuditSinkHealthMetricsV8(
 		}
 		s.auditSinkDestBaselines[destination.Name] = base
 
-		// Per-source counters and latency histogram.
+		// Per-source counters and per-batch latency histogram.
 		for _, source := range destination.Sources {
 			signal := observability.Signal(source.Signal)
 			if source.Generation != health.Generation || source.Destination != destination.Name ||
@@ -129,8 +134,6 @@ func (s *Sidecar) recordAuditSinkHealthMetricsV8(
 			}
 			key := exporterHealthMetricKey{destination: destination.Name, signal: signal}
 			prev := s.auditSinkSourceCounters[key]
-			retryCount := clampInt64Uint(source.BatchMetrics.LastRetryCount)
-			statusCode := clampStatusCode(source.BatchMetrics.LastStatusCode)
 
 			if failuresEnabled {
 				prevFailed := prev.failed
@@ -159,83 +162,227 @@ func (s *Sidecar) recordAuditSinkHealthMetricsV8(
 				}
 			}
 
-			if deliveredEnabled {
-				curDelivered := source.BatchMetrics.BatchesDelivered
-				if curDelivered == 0 && source.Counters.Delivered > 0 {
-					curDelivered = source.Counters.Delivered
-				}
-				prevDelivered := prev.batchesDelivered
-				if curDelivered < prevDelivered {
-					prevDelivered = 0
-				}
-				if delta := curDelivered - prevDelivered; delta > 0 {
-					item := auditSinkBatchesDeliveredMetricItem(
-						ctx, observedAt, health.Generation, sinkKind, destination.Name,
-						retryCount, statusCode, clampInt64Uint(delta),
+			// Only emit batch-level counters and batch latency when the source
+			// explicitly supports batch metrics; never fall back to record
+			// counters when batch counts are zero.
+			if source.BatchMetrics.Supported {
+				if deliveredEnabled {
+					recordAuditSinkBatchOutcomes(
+						ctx, observedAt, runtime, health.Generation, sinkKind, destination.Name,
+						source.BatchMetrics.BatchesDelivered, source.BatchMetrics.DeliveredOutcomes,
+						&prev.batchesDelivered, &prev.deliveredByOutcome,
+						auditSinkBatchesDeliveredMetricItem,
 					)
-					if _, err := runtime.RecordGeneratedMetricBatch(
-						ctx, []observabilityruntime.GeneratedMetricBatchItem{item},
-					); err == nil {
-						prev.batchesDelivered = prevDelivered + delta
-					}
-				} else {
-					prev.batchesDelivered = curDelivered
 				}
-			}
 
-			if droppedEnabled {
-				curDropped := source.BatchMetrics.BatchesDropped
-				if curDropped == 0 {
-					curDropped = source.Counters.Dropped + source.Counters.Rejected
-				}
-				prevDropped := prev.batchesDropped
-				if curDropped < prevDropped {
-					prevDropped = 0
-				}
-				if delta := curDropped - prevDropped; delta > 0 {
-					item := auditSinkBatchesDroppedMetricItem(
-						ctx, observedAt, health.Generation, sinkKind, destination.Name,
-						retryCount, statusCode, clampInt64Uint(delta),
+				if droppedEnabled {
+					recordAuditSinkBatchOutcomes(
+						ctx, observedAt, runtime, health.Generation, sinkKind, destination.Name,
+						source.BatchMetrics.BatchesDropped, source.BatchMetrics.DroppedOutcomes,
+						&prev.batchesDropped, &prev.droppedByOutcome,
+						auditSinkBatchesDroppedMetricItem,
 					)
-					if _, err := runtime.RecordGeneratedMetricBatch(
-						ctx, []observabilityruntime.GeneratedMetricBatchItem{item},
-					); err == nil {
-						prev.batchesDropped = prevDropped + delta
-					}
-				} else {
-					prev.batchesDropped = curDropped
 				}
-			}
 
-			if latencyEnabled {
-				curSamples := source.BatchMetrics.LatencySamples
-				curNanos := source.BatchMetrics.LatencyNanosSum
-				prevSamples := prev.latencySamples
-				prevNanos := prev.latencyNanosSum
-				if curSamples < prevSamples || curNanos < prevNanos {
-					prevSamples = 0
-					prevNanos = 0
-				}
-				if sampleDelta := curSamples - prevSamples; sampleDelta > 0 {
-					avgMs := float64(curNanos-prevNanos) / float64(sampleDelta) / float64(time.Millisecond)
-					if math.IsNaN(avgMs) || math.IsInf(avgMs, 0) || avgMs < 0 {
-						avgMs = 0
-					}
-					item := auditSinkDeliveryLatencyMetricItem(
-						ctx, observedAt, health.Generation, sinkKind, destination.Name,
-						retryCount, statusCode, avgMs,
+				if latencyEnabled {
+					recordAuditSinkLatencyObservations(
+						ctx, observedAt, runtime, health.Generation, sinkKind, destination.Name,
+						source.BatchMetrics, &prev,
 					)
-					if _, err := runtime.RecordGeneratedMetricBatch(
-						ctx, []observabilityruntime.GeneratedMetricBatchItem{item},
-					); err == nil {
-						prev.latencySamples = curSamples
-						prev.latencyNanosSum = curNanos
-					}
 				}
 			}
 
 			s.auditSinkSourceCounters[key] = prev
 		}
+	}
+}
+
+type auditSinkBatchMetricItemFunc func(
+	ctx context.Context,
+	observedAt time.Time,
+	generation uint64,
+	sinkKind, sinkName string,
+	hasRetry bool, retryCount int64,
+	hasStatus bool, statusCode int64,
+	value int64,
+) observabilityruntime.GeneratedMetricBatchItem
+
+func recordAuditSinkBatchOutcomes(
+	ctx context.Context,
+	observedAt time.Time,
+	runtime exporterHealthMetricV8Runtime,
+	generation uint64,
+	sinkKind, sinkName string,
+	curTotal uint64,
+	outcomes []delivery.BatchOutcomeCount,
+	prevTotal *uint64,
+	prevByOutcome *map[delivery.BatchOutcomeKey]uint64,
+	buildItem auditSinkBatchMetricItemFunc,
+) {
+	if len(outcomes) > 0 {
+		if *prevByOutcome == nil {
+			*prevByOutcome = make(map[delivery.BatchOutcomeKey]uint64, len(outcomes))
+		}
+		if curTotal < *prevTotal {
+			*prevByOutcome = make(map[delivery.BatchOutcomeKey]uint64, len(outcomes))
+			*prevTotal = 0
+		}
+		allOK := true
+		for _, entry := range outcomes {
+			k := delivery.BatchOutcomeKey{RetryCount: entry.RetryCount, StatusCode: entry.StatusCode}
+			prevCount := (*prevByOutcome)[k]
+			if entry.Count < prevCount {
+				prevCount = 0
+			}
+			if delta := entry.Count - prevCount; delta > 0 {
+				item := buildItem(
+					ctx, observedAt, generation, sinkKind, sinkName,
+					true, clampInt64Uint(entry.RetryCount),
+					entry.StatusCode > 0, clampStatusCode(entry.StatusCode),
+					clampInt64Uint(delta),
+				)
+				if _, err := runtime.RecordGeneratedMetricBatch(
+					ctx, []observabilityruntime.GeneratedMetricBatchItem{item},
+				); err == nil {
+					(*prevByOutcome)[k] = prevCount + delta
+				} else {
+					allOK = false
+				}
+			} else {
+				(*prevByOutcome)[k] = entry.Count
+			}
+		}
+		if allOK {
+			*prevTotal = curTotal
+		}
+		return
+	}
+
+	// Without per-outcome breakdowns, omit optional retry_count/status_code
+	// attributes rather than attributing batches to a potentially stale status.
+	prev := *prevTotal
+	if curTotal < prev {
+		prev = 0
+	}
+	if delta := curTotal - prev; delta > 0 {
+		item := buildItem(
+			ctx, observedAt, generation, sinkKind, sinkName,
+			false, 0, false, 0, clampInt64Uint(delta),
+		)
+		if _, err := runtime.RecordGeneratedMetricBatch(
+			ctx, []observabilityruntime.GeneratedMetricBatchItem{item},
+		); err == nil {
+			*prevTotal = prev + delta
+		}
+	} else {
+		*prevTotal = curTotal
+	}
+}
+
+func recordAuditSinkLatencyObservations(
+	ctx context.Context,
+	observedAt time.Time,
+	runtime exporterHealthMetricV8Runtime,
+	generation uint64,
+	sinkKind, sinkName string,
+	bm delivery.BatchMetricsSnapshot,
+	prev *auditSinkSourceCounters,
+) {
+	curSamples := bm.LatencySamples
+	curNanos := bm.LatencyNanosSum
+	if curSamples < prev.latencySamples || curNanos < prev.latencyNanosSum {
+		prev.latencySamples = 0
+		prev.latencyNanosSum = 0
+		prev.lastLatencySeq = 0
+	}
+
+	if len(bm.LatencyObservations) > 0 {
+		var newObs []delivery.BatchLatencySample
+		for _, obs := range bm.LatencyObservations {
+			if obs.Seq > prev.lastLatencySeq {
+				newObs = append(newObs, obs)
+			}
+		}
+		if len(newObs) == 0 {
+			prev.latencySamples = curSamples
+			prev.latencyNanosSum = curNanos
+			return
+		}
+
+		items := make([]observabilityruntime.GeneratedMetricBatchItem, 0, len(newObs))
+
+		// If more batches completed than the ring buffer capacity between polls,
+		// account for the evicted prefix using the atomic snapshot sum/count delta
+		// before emitting every retained per-batch observation individually.
+		if newObs[0].Seq > prev.lastLatencySeq+1 {
+			evictedCount := newObs[0].Seq - 1 - prev.lastLatencySeq
+			var keptNanos uint64
+			for _, obs := range newObs {
+				keptNanos += obs.DurationNanos
+			}
+			deltaNanos := curNanos - prev.latencyNanosSum
+			if deltaNanos >= keptNanos && evictedCount > 0 {
+				emitCount := evictedCount
+				if emitCount > maxEvictedLatencyObservations {
+					emitCount = maxEvictedLatencyObservations
+				}
+				evictedMs := float64(deltaNanos-keptNanos) / float64(emitCount) / float64(time.Millisecond)
+				if evictedMs < 0 {
+					evictedMs = 0
+				}
+				for i := uint64(0); i < emitCount; i++ {
+					items = append(items, auditSinkDeliveryLatencyMetricItem(
+						ctx, observedAt, generation, sinkKind, sinkName,
+						false, 0, false, 0, evictedMs,
+					))
+				}
+			}
+		}
+
+		for _, obs := range newObs {
+			ms := float64(obs.DurationNanos) / float64(time.Millisecond)
+			if ms < 0 {
+				ms = 0
+			}
+			items = append(items, auditSinkDeliveryLatencyMetricItem(
+				ctx, observedAt, generation, sinkKind, sinkName,
+				true, clampInt64Uint(obs.RetryCount),
+				obs.StatusCode > 0, clampStatusCode(obs.StatusCode),
+				ms,
+			))
+		}
+
+		if _, err := runtime.RecordGeneratedMetricBatch(ctx, items); err == nil {
+			prev.lastLatencySeq = newObs[len(newObs)-1].Seq
+			prev.latencySamples = curSamples
+			prev.latencyNanosSum = curNanos
+		}
+		return
+	}
+
+	// Only emit from cumulative counters when exactly one batch completed
+	// (no multi-batch averaging that would distort the histogram distribution).
+	deltaSamples := curSamples - prev.latencySamples
+	deltaNanos := curNanos - prev.latencyNanosSum
+	switch deltaSamples {
+	case 1:
+		ms := float64(deltaNanos) / float64(time.Millisecond)
+		if ms < 0 {
+			ms = 0
+		}
+		item := auditSinkDeliveryLatencyMetricItem(
+			ctx, observedAt, generation, sinkKind, sinkName,
+			false, 0, false, 0, ms,
+		)
+		if _, err := runtime.RecordGeneratedMetricBatch(
+			ctx, []observabilityruntime.GeneratedMetricBatchItem{item},
+		); err == nil {
+			prev.latencySamples = curSamples
+			prev.latencyNanosSum = curNanos
+		}
+	case 0:
+		prev.latencySamples = curSamples
+		prev.latencyNanosSum = curNanos
 	}
 }
 
@@ -273,6 +420,13 @@ func clampStatusCode(code int) int64 {
 	return int64(code)
 }
 
+func optionalInt64(present bool, v int64) observability.Optional[int64] {
+	if !present {
+		return observability.Absent[int64]()
+	}
+	return observability.Present(v)
+}
+
 func auditSinkFailuresMetricItem(
 	ctx context.Context,
 	observedAt time.Time,
@@ -306,7 +460,9 @@ func auditSinkBatchesDeliveredMetricItem(
 	observedAt time.Time,
 	generation uint64,
 	sinkKind, sinkName string,
-	retryCount, statusCode, value int64,
+	hasRetry bool, retryCount int64,
+	hasStatus bool, statusCode int64,
+	value int64,
 ) observabilityruntime.GeneratedMetricBatchItem {
 	return newGatewayGeneratedMetricItem(
 		ctx, observedAt, observability.SourceSystem, "", sidecarCapacityV8Producer,
@@ -322,8 +478,8 @@ func auditSinkBatchesDeliveredMetricItem(
 					Value:                       value,
 					DefenseClawMetricKind:       observability.Present(sinkKind),
 					DefenseClawMetricSink:       observability.Present(sinkName),
-					DefenseClawMetricRetryCount: observability.Present(retryCount),
-					DefenseClawMetricStatusCode: observability.Present(statusCode),
+					DefenseClawMetricRetryCount: optionalInt64(hasRetry, retryCount),
+					DefenseClawMetricStatusCode: optionalInt64(hasStatus, statusCode),
 				},
 			)
 		},
@@ -335,7 +491,9 @@ func auditSinkBatchesDroppedMetricItem(
 	observedAt time.Time,
 	generation uint64,
 	sinkKind, sinkName string,
-	retryCount, statusCode, value int64,
+	hasRetry bool, retryCount int64,
+	hasStatus bool, statusCode int64,
+	value int64,
 ) observabilityruntime.GeneratedMetricBatchItem {
 	return newGatewayGeneratedMetricItem(
 		ctx, observedAt, observability.SourceSystem, "", sidecarCapacityV8Producer,
@@ -351,8 +509,8 @@ func auditSinkBatchesDroppedMetricItem(
 					Value:                       value,
 					DefenseClawMetricKind:       observability.Present(sinkKind),
 					DefenseClawMetricSink:       observability.Present(sinkName),
-					DefenseClawMetricRetryCount: observability.Present(retryCount),
-					DefenseClawMetricStatusCode: observability.Present(statusCode),
+					DefenseClawMetricRetryCount: optionalInt64(hasRetry, retryCount),
+					DefenseClawMetricStatusCode: optionalInt64(hasStatus, statusCode),
 				},
 			)
 		},
@@ -364,7 +522,8 @@ func auditSinkDeliveryLatencyMetricItem(
 	observedAt time.Time,
 	generation uint64,
 	sinkKind, sinkName string,
-	retryCount, statusCode int64,
+	hasRetry bool, retryCount int64,
+	hasStatus bool, statusCode int64,
 	valueMs float64,
 ) observabilityruntime.GeneratedMetricBatchItem {
 	return newGatewayGeneratedMetricItem(
@@ -381,8 +540,8 @@ func auditSinkDeliveryLatencyMetricItem(
 					Value:                       valueMs,
 					DefenseClawMetricKind:       observability.Present(sinkKind),
 					DefenseClawMetricSink:       observability.Present(sinkName),
-					DefenseClawMetricRetryCount: observability.Present(retryCount),
-					DefenseClawMetricStatusCode: observability.Present(statusCode),
+					DefenseClawMetricRetryCount: optionalInt64(hasRetry, retryCount),
+					DefenseClawMetricStatusCode: optionalInt64(hasStatus, statusCode),
 				},
 			)
 		},

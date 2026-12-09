@@ -8,11 +8,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 )
 
 func testAWSConfig() aws.Config {
@@ -29,8 +32,13 @@ func testAWSConfig() aws.Config {
 }
 
 func TestECREndpointURL(t *testing.T) {
+	ctx := context.Background()
 	override := "https://ecr.internal.example/"
-	if got := ecrEndpointURL(aws.Config{BaseEndpoint: &override}, "us-east-1", false); got != override {
+	got, err := ecrEndpointURL(ctx, aws.Config{BaseEndpoint: &override}, "us-east-1", false)
+	if err != nil {
+		t.Fatalf("ecrEndpointURL BaseEndpoint err: %v", err)
+	}
+	if got != override {
 		t.Fatalf("BaseEndpoint override = %q, want %q", got, override)
 	}
 	cases := []struct {
@@ -44,10 +52,192 @@ func TestECREndpointURL(t *testing.T) {
 		{"cn-north-1", false, "https://api.ecr.cn-north-1.amazonaws.com.cn/"},
 	}
 	for _, tc := range cases {
-		if got := ecrEndpointURL(aws.Config{}, tc.region, tc.fips); got != tc.want {
+		got, err := ecrEndpointURL(ctx, aws.Config{}, tc.region, tc.fips)
+		if err != nil {
+			t.Errorf("ecrEndpointURL(%q, %v) err: %v", tc.region, tc.fips, err)
+			continue
+		}
+		if got != tc.want {
 			t.Errorf("ecrEndpointURL(%q, %v) = %q, want %q", tc.region, tc.fips, got, tc.want)
 		}
 	}
+}
+
+func TestECREndpointURLServiceOverrideAndIgnoreSetting(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("AWS_ENDPOINT_URL_ECR alone overrides public regional endpoint", func(t *testing.T) {
+		t.Setenv("AWS_ENDPOINT_URL_ECR", "https://vpce-ecr.internal.example")
+		t.Setenv("AWS_ENDPOINT_URL", "")
+		t.Setenv("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "")
+		cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion("us-east-1"))
+		if err != nil {
+			t.Fatalf("LoadDefaultConfig: %v", err)
+		}
+		got, err := ecrEndpointURL(ctx, cfg, "us-east-1", false)
+		if err != nil {
+			t.Fatalf("ecrEndpointURL: %v", err)
+		}
+		if got != "https://vpce-ecr.internal.example" {
+			t.Fatalf("got %q, want %q", got, "https://vpce-ecr.internal.example")
+		}
+	})
+
+	t.Run("AWS_ENDPOINT_URL_ECR takes precedence over global AWS_ENDPOINT_URL", func(t *testing.T) {
+		t.Setenv("AWS_ENDPOINT_URL_ECR", "https://vpce-ecr.internal.example")
+		t.Setenv("AWS_ENDPOINT_URL", "https://global.internal.example")
+		t.Setenv("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "")
+		cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion("us-east-1"))
+		if err != nil {
+			t.Fatalf("LoadDefaultConfig: %v", err)
+		}
+		got, err := ecrEndpointURL(ctx, cfg, "us-east-1", false)
+		if err != nil {
+			t.Fatalf("ecrEndpointURL: %v", err)
+		}
+		if got != "https://vpce-ecr.internal.example" {
+			t.Fatalf("got %q, want %q", got, "https://vpce-ecr.internal.example")
+		}
+	})
+
+	t.Run("AWS_ENDPOINT_URL global fallback works when ECR-specific is unset", func(t *testing.T) {
+		t.Setenv("AWS_ENDPOINT_URL_ECR", "")
+		t.Setenv("AWS_ENDPOINT_URL", "https://global.internal.example")
+		t.Setenv("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "")
+		cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion("us-east-1"))
+		if err != nil {
+			t.Fatalf("LoadDefaultConfig: %v", err)
+		}
+		got, err := ecrEndpointURL(ctx, cfg, "us-east-1", false)
+		if err != nil {
+			t.Fatalf("ecrEndpointURL: %v", err)
+		}
+		if got != "https://global.internal.example" {
+			t.Fatalf("got %q, want %q", got, "https://global.internal.example")
+		}
+	})
+
+	t.Run("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true disables service and global overrides", func(t *testing.T) {
+		t.Setenv("AWS_ENDPOINT_URL_ECR", "https://vpce-ecr.internal.example")
+		t.Setenv("AWS_ENDPOINT_URL", "https://global.internal.example")
+		t.Setenv("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "true")
+		cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion("us-east-1"))
+		if err != nil {
+			t.Fatalf("LoadDefaultConfig: %v", err)
+		}
+		got, err := ecrEndpointURL(ctx, cfg, "us-east-1", false)
+		if err != nil {
+			t.Fatalf("ecrEndpointURL: %v", err)
+		}
+		if got != "https://api.ecr.us-east-1.amazonaws.com/" {
+			t.Fatalf("got %q, want default regional endpoint", got)
+		}
+	})
+
+	t.Run("shared config service-specific ecr endpoint", func(t *testing.T) {
+		cfgFile := filepath.Join(t.TempDir(), "config")
+		content := "[default]\nservices = corp\n\n[services corp]\necr =\n  endpoint_url = https://shared-ecr.internal.example\n"
+		if err := os.WriteFile(cfgFile, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("AWS_CONFIG_FILE", cfgFile)
+		t.Setenv("AWS_ENDPOINT_URL_ECR", "")
+		t.Setenv("AWS_ENDPOINT_URL", "")
+		t.Setenv("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "")
+		cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion("us-west-2"))
+		if err != nil {
+			t.Fatalf("LoadDefaultConfig: %v", err)
+		}
+		got, err := ecrEndpointURL(ctx, cfg, "us-west-2", false)
+		if err != nil {
+			t.Fatalf("ecrEndpointURL: %v", err)
+		}
+		if got != "https://shared-ecr.internal.example" {
+			t.Fatalf("got %q, want %q", got, "https://shared-ecr.internal.example")
+		}
+	})
+}
+
+func TestECREndpointURLPreservesConfiguredFIPS(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("AWS_USE_FIPS_ENDPOINT=true selects FIPS for standard dkr.ecr host", func(t *testing.T) {
+		t.Setenv("AWS_USE_FIPS_ENDPOINT", "true")
+		t.Setenv("AWS_ENDPOINT_URL_ECR", "")
+		t.Setenv("AWS_ENDPOINT_URL", "")
+		cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion("us-east-1"))
+		if err != nil {
+			t.Fatalf("LoadDefaultConfig: %v", err)
+		}
+		got, err := ecrEndpointURL(ctx, cfg, "us-east-1", false)
+		if err != nil {
+			t.Fatalf("ecrEndpointURL: %v", err)
+		}
+		if got != "https://api.ecr-fips.us-east-1.amazonaws.com/" {
+			t.Fatalf("got %q, want FIPS endpoint", got)
+		}
+	})
+
+	t.Run("shared config use_fips_endpoint=true selects FIPS", func(t *testing.T) {
+		cfgFile := filepath.Join(t.TempDir(), "config")
+		if err := os.WriteFile(cfgFile, []byte("[default]\nuse_fips_endpoint = true\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("AWS_CONFIG_FILE", cfgFile)
+		t.Setenv("AWS_USE_FIPS_ENDPOINT", "")
+		t.Setenv("AWS_ENDPOINT_URL_ECR", "")
+		t.Setenv("AWS_ENDPOINT_URL", "")
+		cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion("us-east-1"))
+		if err != nil {
+			t.Fatalf("LoadDefaultConfig: %v", err)
+		}
+		got, err := ecrEndpointURL(ctx, cfg, "us-east-1", false)
+		if err != nil {
+			t.Fatalf("ecrEndpointURL: %v", err)
+		}
+		if got != "https://api.ecr-fips.us-east-1.amazonaws.com/" {
+			t.Fatalf("got %q, want FIPS endpoint", got)
+		}
+	})
+
+	t.Run("AWS_USE_FIPS_ENDPOINT=false overrides shared config use_fips_endpoint=true", func(t *testing.T) {
+		cfgFile := filepath.Join(t.TempDir(), "config")
+		if err := os.WriteFile(cfgFile, []byte("[default]\nuse_fips_endpoint = true\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("AWS_CONFIG_FILE", cfgFile)
+		t.Setenv("AWS_USE_FIPS_ENDPOINT", "false")
+		t.Setenv("AWS_ENDPOINT_URL_ECR", "")
+		t.Setenv("AWS_ENDPOINT_URL", "")
+		cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion("us-east-1"))
+		if err != nil {
+			t.Fatalf("LoadDefaultConfig: %v", err)
+		}
+		got, err := ecrEndpointURL(ctx, cfg, "us-east-1", false)
+		if err != nil {
+			t.Fatalf("ecrEndpointURL: %v", err)
+		}
+		if got != "https://api.ecr.us-east-1.amazonaws.com/" {
+			t.Fatalf("got %q, want standard regional endpoint", got)
+		}
+	})
+
+	t.Run("explicit dkr.ecr-fips host stays FIPS", func(t *testing.T) {
+		t.Setenv("AWS_USE_FIPS_ENDPOINT", "false")
+		t.Setenv("AWS_ENDPOINT_URL_ECR", "")
+		t.Setenv("AWS_ENDPOINT_URL", "")
+		cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion("us-east-1"))
+		if err != nil {
+			t.Fatalf("LoadDefaultConfig: %v", err)
+		}
+		got, err := ecrEndpointURL(ctx, cfg, "us-east-1", true)
+		if err != nil {
+			t.Fatalf("ecrEndpointURL: %v", err)
+		}
+		if got != "https://api.ecr-fips.us-east-1.amazonaws.com/" {
+			t.Fatalf("got %q, want FIPS endpoint", got)
+		}
+	})
 }
 
 func TestFetchECRAuthorizationTokenSigV4AndParse(t *testing.T) {

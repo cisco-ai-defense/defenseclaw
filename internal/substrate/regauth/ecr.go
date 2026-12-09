@@ -47,6 +47,7 @@ const (
 	ecrRefreshBefore        = 30 * time.Minute
 	ecrRetryAfter           = 30 * time.Second
 	ecrFetchTimeout         = 30 * time.Second
+	ecrServiceSDKID         = "ECR"
 	ecrGetAuthTokenTarget   = "AmazonEC2ContainerRegistry_V20150921.GetAuthorizationToken"
 	ecrGetAuthTokenBody     = "{}"
 	ecrMaxResponseBodyBytes = 1 << 20
@@ -166,15 +167,81 @@ func ecrPartitionSuffix(region string) string {
 	}
 }
 
-func ecrEndpointURL(cfg aws.Config, region string, fips bool) string {
-	if cfg.BaseEndpoint != nil && strings.TrimSpace(*cfg.BaseEndpoint) != "" {
-		return strings.TrimSpace(*cfg.BaseEndpoint)
+type serviceBaseEndpointProvider interface {
+	GetServiceBaseEndpoint(ctx context.Context, sdkID string) (string, bool, error)
+}
+
+type useFIPSEndpointProvider interface {
+	GetUseFIPSEndpoint(ctx context.Context) (aws.FIPSEndpointState, bool, error)
+}
+
+func resolveECRServiceEndpoint(ctx context.Context, cfg aws.Config) (string, bool, error) {
+	ignore, found, err := awsconfig.GetIgnoreConfiguredEndpoints(ctx, cfg.ConfigSources)
+	if err != nil {
+		return "", false, err
+	}
+	if found && ignore {
+		return "", false, nil
+	}
+	for _, src := range cfg.ConfigSources {
+		p, ok := src.(serviceBaseEndpointProvider)
+		if !ok {
+			continue
+		}
+		ep, ok, err := p.GetServiceBaseEndpoint(ctx, ecrServiceSDKID)
+		if err != nil {
+			return "", false, err
+		}
+		if ok {
+			ep = strings.TrimSpace(ep)
+			if ep != "" {
+				return ep, true, nil
+			}
+		}
+	}
+	if cfg.BaseEndpoint != nil {
+		if ep := strings.TrimSpace(*cfg.BaseEndpoint); ep != "" {
+			return ep, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+func resolveECRUseFIPS(ctx context.Context, cfg aws.Config, explicitFIPS bool) (bool, error) {
+	if explicitFIPS {
+		return true, nil
+	}
+	for _, src := range cfg.ConfigSources {
+		p, ok := src.(useFIPSEndpointProvider)
+		if !ok {
+			continue
+		}
+		state, found, err := p.GetUseFIPSEndpoint(ctx)
+		if err != nil {
+			return false, err
+		}
+		if found {
+			return state == aws.FIPSEndpointStateEnabled, nil
+		}
+	}
+	return false, nil
+}
+
+func ecrEndpointURL(ctx context.Context, cfg aws.Config, region string, fips bool) (string, error) {
+	if ep, ok, err := resolveECRServiceEndpoint(ctx, cfg); err != nil {
+		return "", err
+	} else if ok {
+		return ep, nil
+	}
+	useFIPS, err := resolveECRUseFIPS(ctx, cfg, fips)
+	if err != nil {
+		return "", err
 	}
 	prefix := "api.ecr"
-	if fips {
+	if useFIPS {
 		prefix = "api.ecr-fips"
 	}
-	return fmt.Sprintf("https://%s.%s.%s/", prefix, region, ecrPartitionSuffix(region))
+	return fmt.Sprintf("https://%s.%s.%s/", prefix, region, ecrPartitionSuffix(region)), nil
 }
 
 type ecrAuthTokenResponse struct {
@@ -196,7 +263,11 @@ func sdkECRLogin(ctx context.Context, region string, fips bool) (string, string,
 	if err != nil {
 		return "", "", time.Time{}, err
 	}
-	return fetchECRAuthorizationToken(ctx, cfg, ecrEndpointURL(cfg, region, fips), region, nil)
+	endpoint, err := ecrEndpointURL(ctx, cfg, region, fips)
+	if err != nil {
+		return "", "", time.Time{}, err
+	}
+	return fetchECRAuthorizationToken(ctx, cfg, endpoint, region, nil)
 }
 
 func fetchECRAuthorizationToken(
