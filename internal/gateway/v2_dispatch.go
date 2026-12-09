@@ -93,11 +93,19 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		} else if len(request.ResolvedWriteTargets) > 0 {
 			clientRes := fsres.NewClient(request.ResolvedWriteTargets, effectiveCWD)
 			resolver = fsres.NewMemo(&v2ClientThenOSResolver{client: clientRes, osRes: baseOS})
-		} else if request.sandboxGuest && baseOS != nil {
+		} else if request.sandboxGuest && baseOS != nil && ((request.SandboxGuestCWD != "" && request.SandboxGuestCWD != in.CWD) || v2ParityDirExists(in.CWD)) {
 			resolver = fsres.NewMemo(baseOS)
 		}
 	} else if sameHostOS && request.ProtectedHomeHook && !(actionfacts.ApplyPatchTool(in.Tool) && request.ResolvedWriteTargets == nil) {
 		resolver = v2NewProtectedHomeResolver(request.ResolvedWriteTargets, effectiveCWD)
+	}
+	skipLocalFS := request.SkipLocalFilesystemResolution
+	if request.sandboxGuest && request.SandboxGuestCWD != "" {
+		if in.CWD == "" {
+			skipLocalFS = skipLocalFS || !v2ParityDirExists(effectiveCWD)
+		} else if in.CWD == request.SandboxGuestCWD && !v2ParityDirExists(in.CWD) {
+			skipLocalFS = true
+		}
 	}
 	return V2EvalRequest{
 		Tool:                 in.Tool,
@@ -116,7 +124,7 @@ func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
 		Managed:              request.ManagedInstall,
 		Tier:                 tierFull,
 		Resolver:             resolver,
-		SkipLocalFS:          request.SkipLocalFilesystemResolution,
+		SkipLocalFS:          skipLocalFS,
 	}
 }
 
@@ -136,17 +144,29 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	if ctx != nil && ctx.Err() != nil {
 		return nil
 	}
-	if ManagedEnterpriseActive() {
+	if v2ParitySkipManaged(ctx) {
 		return nil
 	}
 	if _, ok := managedHookPeerFromContext(ctx); ok {
 		request.ProtectedHomeHook = true
+	}
+	v2ParityNormalizeRequest(ctx, &request)
+	if finishClaims := v2ParityApplySubstrateClaims(ctx, &request); finishClaims != nil {
+		defer func() {
+			findings = finishClaims(findings)
+		}()
 	}
 	if request.Input.ActiveShell == "" && ctx != nil {
 		request.Input.ActiveShell = trustedActiveShell(ctx)
 	}
 	v2PrepareParityRequest(ctx, &request)
 	v2PrepareManagedHookRequest(ctx, &request)
+	if octx, finishFlow := v2ParityEnterOutermost(ctx, request); finishFlow != nil {
+		ctx = octx
+		defer func() {
+			findings = finishFlow(findings)
+		}()
+	}
 
 	v2Req := v2RequestFromTrustedAction(request)
 	if v2Req.Login == "" {
@@ -174,7 +194,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	}
 	// Managed ProtectedHomeHook without hook-client write-target evidence:
 	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
-	if request.ProtectedHomeHook && !request.UnknownKeyPossibleOverflow && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult) {
+	if request.ProtectedHomeHook && !request.UnknownKeyPossibleOverflow && !v2ParityHasRule(findings, "tamper.detector_state_write") && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult) {
 		f := RuleFinding{
 			RuleID:     "persistence.ssh_authorized_keys_command",
 			Title:      unreadWriteTargetTitle,
@@ -596,11 +616,14 @@ func v2FindingsOnlyAgentHookConfig(sets []string, findings []RuleFinding) bool {
 }
 
 func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects.Result) bool {
-	if actionfacts.ApplyPatchTool(request.Input.Tool) && request.ResolvedWriteTargets == nil && v2PatchTargetsOrdinaryInCWD(request.Input.CWD, res) {
-		return false
-	}
 	win := request.windowsShellDialect || windowsShapedPath(request.Input.CWD) || windowsShapedPath(request.Input.ActiveHome)
 	if win != (runtime.GOOS == "windows") {
+		return false
+	}
+	if v2ParityStrictPatchHasSymlink(request, res) {
+		return true
+	}
+	if actionfacts.ApplyPatchTool(request.Input.Tool) && request.ResolvedWriteTargets == nil && v2PatchTargetsOrdinaryInCWD(request.Input.CWD, res) {
 		return false
 	}
 	clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)

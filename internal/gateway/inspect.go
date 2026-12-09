@@ -1235,17 +1235,7 @@ func (a *APIServer) toolBlockListVerdict(ctx context.Context, req *ToolInspectRe
 // in one is contained here with the same answer: the evaluation-fault finding,
 // a block in every pack (evaluation_fault.go). It never reaches the hook's
 // fail-mode answer, an allow in a fail-open profile (GAP-1914).
-func trustedToolCallFindingsOf(ctx context.Context, action trustedActionRequest, mcpServer string, secureClient bool) []RuleFinding {
-	return trustedToolCallFindings(ctx, action, mcpServer, secureClient)
-}
-
-func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, mcpServer string, secureClient bool) (findings []RuleFinding) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			logEvaluatorFault("tool call readings connector="+action.Connector, recovered)
-			findings = evaluationFaultFindings(evaluatorFaultTitle, action.EnforcementCapable)
-		}
-	}()
+func trustedToolCallFindingsOf(ctx context.Context, action trustedActionRequest, mcpServer string, secureClient bool) (findings []RuleFinding) {
 	findings = inspectDispatchTrustedAction(ctx, action)
 	if trustedToolLaneFaultHook != nil {
 		trustedToolLaneFaultHook(action)
@@ -1263,7 +1253,19 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 	for _, paramsGuard := range paramsGuards {
 		findings = defenseClawControlFindings(ctx, paramsGuard, findings)
 	}
-	return dropRedundantUncertainEffect(findings)
+	return findings
+}
+
+func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, mcpServer string, secureClient bool) (findings []RuleFinding) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			logEvaluatorFault("tool call readings connector="+action.Connector, recovered)
+			findings = evaluationFaultFindings(evaluatorFaultTitle, action.EnforcementCapable)
+		}
+	}()
+	findings = trustedToolCallFindingsOf(ctx, action, mcpServer, secureClient)
+	findings = v2ParityWrapToolCallFindings(ctx, action, findings, mcpServer, secureClient)
+	return v2ParityFinalizeFindings(ctx, findings)
 }
 
 func (a *APIServer) inspectTrustedToolPolicyCtx(

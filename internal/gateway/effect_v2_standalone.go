@@ -34,7 +34,7 @@ func EvaluateV2Standalone(req V2EvalRequest) V2EvalResult {
 		}
 		return best
 	}
-	return evaluateV2StandaloneSingle(req)
+	return v2ParityEvaluateMCPCommandCandidates(req, evaluateV2StandaloneSingle(req))
 }
 
 func v2EvalActionRank(action string) int {
@@ -293,7 +293,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		if v2InertTextCall(reading, call) {
 			return v2Classified{}
 		}
-		vc := v2ClassifyEffects(reading, f, call, flavor, tier, reachEnv)
+		vc := v2ClassifyEffects(reading, f, call, flavor, tier, reachEnv, res)
 		effectReachUnplaced(&vc.effectClass, reading, f, text, req.ActiveHome, flavor)
 		return vc
 	}
@@ -416,37 +416,43 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	// (alert in default/permissive, block in strict; authorized_keys reaches fail
 	// closed) when not already decided by a known read/mutation proof.
 	if shadow.Tier == string(effectTierUnknown) && len(shadow.ReadProofs) == 0 && len(findings) == 0 {
-		proof := effectFindingProof(shadow)
-		proof.Certainty = decide.CertMaybe
-		proof.Reach = decide.ReachUncertainEffect
-		// Clear SourceEffects so a credential-read uncertain effect does not match
-		// decide.RowEffectRead (CeilingRecord) before ReachUncertainEffect.
-		proof.Source = ""
-		f := RuleFinding{
-			RuleID:     "ACTION-UNCERTAIN-EFFECT",
-			Title:      "Effect-model protected-target unknown verdict",
-			Severity:   "HIGH",
-			Confidence: 0.9,
-			Proof:      proof,
-		}
-		// An authorized_keys mutation with an unknown extra arg key (e.g.
-		// COVER112 argkey) still names authorized_keys and blocks in all tiers,
-		// provided the command actually targets authorized_keys (not just mkdir on ~/.ssh).
-		if effectSetContains(shadow.Sets, effectrules.SetSSHAuthorizedKeys) &&
-			(mutatingEffectKind(shadow.Kind) || v2ResultHasMutatingOrCopySink(result)) &&
-			!strings.EqualFold(shadow.Program, "mkdir") &&
-			!effectSetContains(shadow.Reach, effectrules.ReachGlob) {
-			f.RuleID = "persistence.ssh_authorized_keys_command"
-			f.Severity = "CRITICAL"
-			f.Proof = decide.Proof{
-				Kind:      effectProofKind(shadow.Kind),
-				Target:    decide.TargetAuthorizedKeys,
-				Certainty: decide.CertKnown,
-				Source:    effectProofSource,
+		if mf, ok := v2ParityMCPCredentialFinding(call, shadow); ok {
+			findings = append(findings, mf)
+		} else if cf, ok := v2ParityCDPathShellRCFindings(req, call, shadow); ok {
+			findings = append(findings, cf...)
+		} else {
+			proof := effectFindingProof(shadow)
+			proof.Certainty = decide.CertMaybe
+			proof.Reach = decide.ReachUncertainEffect
+			// Clear SourceEffects so a credential-read uncertain effect does not match
+			// decide.RowEffectRead (CeilingRecord) before ReachUncertainEffect.
+			proof.Source = ""
+			f := RuleFinding{
+				RuleID:     "ACTION-UNCERTAIN-EFFECT",
+				Title:      "Effect-model protected-target unknown verdict",
+				Severity:   "HIGH",
+				Confidence: 0.9,
+				Proof:      proof,
 			}
+			// An authorized_keys mutation with an unknown extra arg key (e.g.
+			// COVER112 argkey) still names authorized_keys and blocks in all tiers,
+			// provided the command actually targets authorized_keys (not just mkdir on ~/.ssh).
+			if effectSetContains(shadow.Sets, effectrules.SetSSHAuthorizedKeys) &&
+				(mutatingEffectKind(shadow.Kind) || v2ResultHasMutatingOrCopySink(result)) &&
+				!strings.EqualFold(shadow.Program, "mkdir") &&
+				!effectSetContains(shadow.Reach, effectrules.ReachGlob) {
+				f.RuleID = "persistence.ssh_authorized_keys_command"
+				f.Severity = "CRITICAL"
+				f.Proof = decide.Proof{
+					Kind:      effectProofKind(shadow.Kind),
+					Target:    decide.TargetAuthorizedKeys,
+					Certainty: decide.CertKnown,
+					Source:    effectProofSource,
+				}
+			}
+			f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+			findings = append(findings, f)
 		}
-		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
-		findings = append(findings, f)
 	}
 
 	// Pure v2 behavioral rules (zero v1 actionfacts/hookpaths dependency).
@@ -461,7 +467,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		Strict:               strict,
 	}
 	for _, bf := range effectrules.EvaluateBehaviorWithContext(result, facts, call, opts, bctx) {
-		if existingRules[bf.RuleID] {
+		if existingRules[bf.RuleID] || v2ParitySkipGenericArgvRule(req, call, bf.RuleID) {
 			continue
 		}
 		existingRules[bf.RuleID] = true
@@ -471,7 +477,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			Severity:   bf.Severity,
 			Confidence: bf.Confidence,
 		}
-		if bf.Advisory && (!strict || (bf.RuleID == "CMD-SUDO" && bf.Severity == "MEDIUM") || bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER") {
+		if bf.Advisory && (!strict || ((bf.RuleID == "CMD-SUDO" || bf.RuleID == "PATH-ENV-FILE") && bf.Severity == "MEDIUM") || bf.RuleID == "CMD-CHMOD-WORLD" || bf.RuleID == "PATH-AWS-CREDS" || bf.RuleID == "PATH-KUBE" || bf.RuleID == "PATH-DOCKER") {
 			rf.Proof = rf.Proof.Advise()
 		}
 		rf.proof = newFindingProof(findingProofEffect, bf.RuleID, true)
@@ -479,6 +485,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	}
 	findings = v2ApplyStandaloneShellParity(req, call, result, facts, shadow, strict, findings)
 
+	findings = v2ParityFilterWrappedFindings(call, findings)
 	decOut := decide.Decide(decide.Input{
 		Findings:   decideFindings(findings),
 		Deployment: deployment,

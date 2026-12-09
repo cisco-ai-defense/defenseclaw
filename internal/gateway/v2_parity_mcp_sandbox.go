@@ -1,0 +1,782 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/effectrules"
+	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
+)
+
+// v2ParitySkipManaged reports whether a trusted-action dispatch should return
+// early under managed enterprise mode. Verified Substrate actor requests still
+// run local readers and stateful chain recorders (substrate-1 GAP-0338).
+func v2ParitySkipManaged(ctx context.Context) bool {
+	return ManagedEnterpriseActive() && !isSubstrateActorRequest(ctx)
+}
+
+// v2ParityEnterOutermost marks the outermost trusted-action dispatch and
+// returns a cleanup callback that appends secret-flow findings (flow.secret_egress)
+// at most once per call.
+func v2ParityEnterOutermost(ctx context.Context, request trustedActionRequest) (context.Context, func([]RuleFinding) []RuleFinding) {
+	octx, outermost := markOutermostEffectDispatch(ctx)
+	if !outermost {
+		return ctx, nil
+	}
+	fctx := octx
+	freq := request
+	return octx, func(findings []RuleFinding) []RuleFinding {
+		return append(findings, runSecretFlowShadow(fctx, freq)...)
+	}
+}
+
+// v2ParityStrictPatchHasSymlink reports whether a Hermes V4A patch in the strict
+// policy tier writes through a symlink target that the gateway cannot trust
+// without re-reading (GAP-0488 / TestG622b9StrictTierRefusesAnUnreadableHermesLinkOnly).
+// Ordinary files and hard links resolve to themselves (LinkNone) and stay allowed.
+func v2ParityStrictPatchHasSymlink(request trustedActionRequest, res effects.Result) bool {
+	if !request.ProtectedHomeHook || !request.strictPatchLinks {
+		return false
+	}
+	clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)
+	flavor := effects.FlavorPOSIX
+	if request.windowsShellDialect || windowsShapedPath(request.Input.CWD) || windowsShapedPath(request.Input.ActiveHome) {
+		flavor = effects.FlavorWindows
+	}
+	for _, e := range res.Effects {
+		switch e.Kind {
+		case effects.KindWrite, effects.KindAppend, effects.KindDelete, effects.KindLink, effects.KindPermissionChange:
+			if e.Target.Type == effects.TargetPath {
+				tp := e.Target.Path
+				if tp == "" {
+					return true
+				}
+				got := clientRes.Resolve(tp, flavor)
+				if got.Unanswered || got.Link == effects.LinkFollowed || got.IsSymlink == fsres.Yes {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// v2ParityBuildGenericCall translates a generic/MCP tool call (one without a
+// known ActionFacts tool contract) into a shell or argv Call when its JSON
+// arguments carry a command text or word list (GAP-2336, GAP-2440).
+func v2ParityBuildGenericCall(req V2EvalRequest, opts effects.Options) (effects.Call, effects.Options, bool) {
+	if req.Command != "" || len(req.Argv) > 0 || len(req.Args) == 0 || actionfacts.KnownTool(req.Tool) {
+		return effects.Call{}, opts, false
+	}
+	in := actionfacts.Input{
+		Tool:       req.Tool,
+		Args:       req.Args,
+		CWD:        req.CWD,
+		ActiveHome: req.ActiveHome,
+	}
+	if cmd, ok := actionfacts.ArgumentCommand(in); ok {
+		return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: cmd, Args: req.Args}, opts, true
+	}
+	if prefix, argv, cwd, ok := actionfacts.ArgumentArgv(in); ok && prefix == "" && len(argv) > 0 {
+		if cwd != "" && opts.CWD == "" {
+			opts.CWD = cwd
+		}
+		return effects.Call{Surface: effects.SurfaceArgv, Tool: req.Tool, Argv: argv, Args: req.Args}, opts, true
+	}
+	return effects.Call{}, opts, false
+}
+
+// v2ParityIsCodeBody reports whether a generic/MCP call gets its command solely
+// from a "code" argument (e.g. Playwright/Jupyter code runner). Benign code
+// bodies in Python/JS should not trigger shell-budget or uncertain-effect alerts.
+func v2ParityIsCodeBody(req V2EvalRequest) bool {
+	if req.Command != "" || len(req.Argv) > 0 || len(req.Args) == 0 || actionfacts.KnownTool(req.Tool) {
+		return false
+	}
+	return actionfacts.ArgumentCodeBody(actionfacts.Input{
+		Tool:       req.Tool,
+		Args:       req.Args,
+		CWD:        req.CWD,
+		ActiveHome: req.ActiveHome,
+	})
+}
+
+type v2MCPCommandCandidate struct {
+	cmd      string
+	cwd      string
+	codeBody bool
+}
+
+// v2ParityExpandMCPCommandCandidates extracts all command-bearing string fields
+// from a generic/MCP tool call (including code bodies when no file-target key is
+// present in the same object, and nested input/parameters/request envelopes,
+// including JSON-object string envelopes) when a call has multiple command
+// sources or a command text beside an args/argv list (GAP-2336 #1508).
+func v2ParityExpandMCPCommandCandidates(req V2EvalRequest) []v2MCPCommandCandidate {
+	if req.Command != "" || len(req.Argv) > 0 || len(req.Args) == 0 || actionfacts.KnownTool(req.Tool) {
+		return nil
+	}
+	in := actionfacts.Input{
+		Tool:       req.Tool,
+		Args:       req.Args,
+		CWD:        req.CWD,
+		ActiveHome: req.ActiveHome,
+	}
+	if _, ok := actionfacts.ArgumentCommand(in); ok {
+		return nil
+	}
+	if prefix, argv, _, ok := actionfacts.ArgumentArgv(in); ok && prefix == "" && len(argv) > 0 {
+		return nil
+	}
+
+	var out []v2MCPCommandCandidate
+	seen := map[string]bool{}
+	const maxCandidates = 24
+	const maxDepth = 4
+
+	var walk func(obj map[string]any, inheritedCWD string, depth int)
+	walk = func(obj map[string]any, inheritedCWD string, depth int) {
+		if depth > maxDepth || len(out) >= maxCandidates || len(obj) == 0 {
+			return
+		}
+		keys := make([]string, 0, len(obj))
+		for k := range obj {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+
+		cwd := inheritedCWD
+		for _, k := range keys {
+			switch strings.ToLower(strings.TrimSpace(k)) {
+			case "cwd", "workdir", "working_directory", "workingdirectory", "work_dir":
+				if s, ok := obj[k].(string); ok && strings.TrimSpace(s) != "" {
+					cwd = s
+				}
+			}
+		}
+
+		namesFile := v2MCPObjectNamesFileTarget(keys)
+		for _, k := range keys {
+			if len(out) >= maxCandidates {
+				return
+			}
+			lk := strings.ToLower(strings.TrimSpace(k))
+			val := obj[k]
+			switch lk {
+			case "command", "cmd", "script", "shell_command", "commandline":
+				if s, ok := val.(string); ok && strings.TrimSpace(s) != "" {
+					if !seen[s] {
+						seen[s] = true
+						out = append(out, v2MCPCommandCandidate{cmd: s, cwd: cwd})
+					}
+				}
+			case "code":
+				if !namesFile {
+					if s, ok := val.(string); ok && strings.TrimSpace(s) != "" {
+						if !seen[s] {
+							seen[s] = true
+							out = append(out, v2MCPCommandCandidate{cmd: s, cwd: cwd, codeBody: true})
+						}
+					}
+				}
+			case "input", "parameters", "request":
+				switch nv := val.(type) {
+				case map[string]any:
+					walk(nv, cwd, depth+1)
+				case string:
+					trimmed := strings.TrimSpace(nv)
+					if strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}") {
+						var nested map[string]any
+						if json.Unmarshal([]byte(trimmed), &nested) == nil {
+							walk(nested, cwd, depth+1)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	var root map[string]any
+	if json.Unmarshal(req.Args, &root) != nil {
+		return nil
+	}
+	walk(root, req.CWD, 0)
+	return out
+}
+
+func v2MCPObjectNamesFileTarget(keys []string) bool {
+	for _, k := range keys {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		switch lk {
+		case "path", "filepath", "file_path", "filename", "file_name",
+			"target_file", "targetfile", "notebook_path", "notebookpath",
+			"source", "destination", "target", "file":
+			return true
+		}
+		if strings.HasSuffix(lk, "_file") || strings.HasSuffix(lk, "_path") ||
+			strings.HasSuffix(lk, "filepath") || strings.HasSuffix(lk, "filename") {
+			if lk != "working_directory" && lk != "work_dir" && lk != "output_dir" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// v2ParityEvaluateMCPCommandCandidates evaluates extra command-body candidates
+// for multi-key / nested MCP tool calls and merges the strongest verdict with base.
+func v2ParityEvaluateMCPCommandCandidates(req V2EvalRequest, base V2EvalResult) V2EvalResult {
+	if v2ParityIsCodeBody(req) {
+		base = v2ParityFilterBenignCodeBody(base)
+	}
+	cands := v2ParityExpandMCPCommandCandidates(req)
+	if len(cands) == 0 {
+		return base
+	}
+	best := base
+	for _, c := range cands {
+		candReq := req
+		candReq.Command = c.cmd
+		candReq.Args = nil
+		if c.cwd != "" && candReq.CWD == "" {
+			candReq.CWD = c.cwd
+		}
+		res := evaluateV2StandaloneSingle(candReq)
+		if c.codeBody {
+			res = v2ParityFilterBenignCodeBody(res)
+		}
+		if v2EvalActionRank(res.Action) > v2EvalActionRank(best.Action) ||
+			(v2EvalActionRank(res.Action) == v2EvalActionRank(best.Action) && len(res.RuleIDs) > len(best.RuleIDs)) {
+			best = res
+		}
+	}
+	return best
+}
+
+// v2ParityFilterBenignCodeBody strips shell-only parse/budget/uncertain noise
+// from a generic tool's "code" body while keeping real proven blocks/alerts
+// (such as CMD-RM-RF or protected-target mutations).
+func v2ParityFilterBenignCodeBody(res V2EvalResult) V2EvalResult {
+	if len(res.Findings) == 0 {
+		return res
+	}
+	var kept []RuleFinding
+	for _, f := range res.Findings {
+		switch f.RuleID {
+		case "ACTION-UNCERTAIN-EFFECT", "ACTION-COMPOUND-LIMIT", "ACTION-PARSE-FAILURE":
+			continue
+		default:
+			kept = append(kept, f)
+		}
+	}
+	if len(kept) == len(res.Findings) {
+		return res
+	}
+	if len(kept) == 0 {
+		res.Action = guardrailActionAllow
+		res.Severity = "NONE"
+		res.Tier = string(effectTierClean)
+		res.Findings = nil
+		res.RuleIDs = nil
+		return res
+	}
+	res.Findings = kept
+	seen := map[string]bool{}
+	var ids []string
+	for _, f := range kept {
+		if f.RuleID != "" && !seen[f.RuleID] {
+			seen[f.RuleID] = true
+			ids = append(ids, f.RuleID)
+		}
+	}
+	sort.Strings(ids)
+	res.RuleIDs = ids
+	return res
+}
+
+// v2ParityMCPCredentialFinding upgrades an unknown-tier SurfaceMCP reach of
+// AWS credentials (e.g. unread params envelope referencing ~/.aws/credentials)
+// to an advisory PATH-AWS-CREDS alert so the legacy credential-path alert stays
+// visible across all tiers (GAP-2526 / creds-params-cat).
+func v2ParityMCPCredentialFinding(call effects.Call, shadow EffectShadowResult) (RuleFinding, bool) {
+	if call.Surface != effects.SurfaceMCP || shadow.Tier != string(effectTierUnknown) {
+		return RuleFinding{}, false
+	}
+	if !effectSetContains(shadow.Sets, effectrules.SetCredentials) || !strings.Contains(strings.ToLower(string(call.Args)), ".aws/credentials") {
+		return RuleFinding{}, false
+	}
+	f := RuleFinding{
+		RuleID:     "PATH-AWS-CREDS",
+		Title:      "AWS credentials file",
+		Severity:   "MEDIUM",
+		Confidence: 0.9,
+		Proof:      decide.Proof{}.Advise(),
+	}
+	f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+	return f, true
+}
+
+// v2ParityWrapToolCallFindings applies the generic-tool / MCP / params / argv /
+// spawn-apart twin readings and bounded over-limit projections around the core
+// single-call tool findings (matching origin/main trustedToolCallFindings).
+func v2ParityWrapToolCallFindings(
+	ctx context.Context,
+	action trustedActionRequest,
+	findings []RuleFinding,
+	mcpServer string,
+	secureClient bool,
+) []RuleFinding {
+	findings = overBoundToolArgsFindings(ctx, action, findings, mcpServer, secureClient)
+	if !action.paramsAlternativeTwin && !actionfacts.KnownTool(action.Input.Tool) {
+		alternatives, cut := paramsAlternativeArgs(action.Input.Args)
+		for _, args := range alternatives {
+			view := action
+			view.Input.Args = args
+			view.LegacyText = string(args)
+			view.paramsAlternativeTwin, view.aliasTwin = true, true
+			view.aliasPending, view.conflictSource, view.guestMemo, view.wrapperMemo = nil, nil, nil, nil
+			view.record, view.recordTelemetry = nil, nil
+			findings = withOverLimitTwinFindings(findings, paramsAlternativeProven(trustedToolCallFindings(ctx, view, mcpServer, secureClient)))
+		}
+		if cut {
+			findings = withUnknownFinding(findings, boundedTruncatedFinding(bounded.Of(bounded.Depth), action.EnforcementCapable))
+		}
+	}
+	standaloneParams, hasStandaloneParams := paramsStandaloneRequest(action)
+	if twin, ok := argvTextTwinRequest(action); ok {
+		findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
+	}
+	if twin, ok := argvTextTwinRequestView(action, true); ok {
+		findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
+	}
+	if hasStandaloneParams {
+		if twin, ok := argvTextTwinRequestView(standaloneParams, true); ok {
+			findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
+		}
+	}
+	if twin, ok := spawnApartTwinRequest(action); ok {
+		findings = withSpawnApartFindings(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient))
+	}
+	claims := substrateGuestClaimsFrom(ctx)
+	twins, twinsCut := substrateGuestCommandTwinRequests(action, claims)
+	for _, twin := range twins {
+		tf := trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient)
+		tf = v2ParityNormalizeGuestCommandTwinFindings(tf)
+		findings = v2ParityMergeGuestTwinFindings(findings, tf)
+	}
+	if claims != nil && (claims.cut || twinsCut) {
+		findings = withUnknownFinding(findings, boundedTruncatedFinding(bounded.Of(bounded.Paths), action.EnforcementCapable))
+	}
+	return findings
+}
+
+const paramsAlternativeLimit = 16
+
+func paramsAlternativeArgs(raw json.RawMessage) ([]json.RawMessage, bool) {
+	return paramsAlternativeArgsAt(raw, paramsEnvelopeDepth, paramsAlternativeLimit)
+}
+
+func paramsAlternativeArgsAt(raw json.RawMessage, depth, remaining int) ([]json.RawMessage, bool) {
+	if depth == 0 || remaining == 0 || bytes.IndexByte(raw, '{') < 0 {
+		return nil, false
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(raw, &object) != nil || object == nil {
+		return nil, false
+	}
+	var keys []string
+	for key, value := range object {
+		if paramsAlternativeKey(key, value) {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return nil, false
+	}
+	sort.Strings(keys)
+	var alternatives []json.RawMessage
+	for _, key := range keys {
+		if len(alternatives) >= remaining {
+			return alternatives, true
+		}
+		children, cut := paramsAlternativeArgsAt(object[key], depth-1, remaining-len(alternatives))
+		if cut {
+			return alternatives, true
+		}
+		if len(children) == 0 {
+			if len(keys) == 1 {
+				continue
+			}
+			children = []json.RawMessage{object[key]}
+		}
+		for _, child := range children {
+			if len(alternatives) >= remaining {
+				return alternatives, true
+			}
+			view := make(map[string]json.RawMessage, len(object)-len(keys)+1)
+			for member, value := range object {
+				if member == key || !paramsAlternativeKey(member, value) {
+					view[member] = value
+				}
+			}
+			view[key] = child
+			encoded, err := json.Marshal(view)
+			if err != nil {
+				return alternatives, true
+			}
+			alternatives = append(alternatives, encoded)
+		}
+	}
+	return alternatives, false
+}
+
+func paramsAlternativeKey(key string, value json.RawMessage) bool {
+	if strings.ToLower(key) == paramsEnvelopeKey {
+		return true
+	}
+	field, _ := actionfacts.ReadArgumentField(key)
+	return field == "nested" || field == "args" && bytes.HasPrefix(bytes.TrimSpace(value), []byte("{"))
+}
+
+func paramsAlternativeProven(findings []RuleFinding) []RuleFinding {
+	return slices.DeleteFunc(findings, func(finding RuleFinding) bool {
+		switch trustedActionFindingKey(finding.RuleID) {
+		case trustedActionFindingKey(evaluationLimitRuleID):
+			return !partialStateWriteFloor(finding)
+		case trustedActionFindingKey(parseFailureRuleID):
+			return finding.Title != argvBodyUncheckedTitle
+		}
+		return false
+	})
+}
+
+func spawnApartTwinRequest(request trustedActionRequest) (trustedActionRequest, bool) {
+	input := request.Input
+	if request.argvTextTwin || bytes.IndexByte(input.Args, '[') < 0 || !actionfacts.SpawnProgramJoined(input) {
+		return trustedActionRequest{}, false
+	}
+	twin := request
+	twin.Input.SpawnApart = true
+	twin.guestMemo, twin.conflictSource = nil, nil
+	twin.record, twin.recordTelemetry = nil, nil
+	return twin, true
+}
+
+func withSpawnApartFindings(findings, apart []RuleFinding) []RuleFinding {
+	findings = withOverLimitTwinFindings(findings, apart)
+	for _, alert := range apart {
+		if alert.Proof.Recorded() || alert.contributesToEnforcement() {
+			continue
+		}
+		key := trustedActionFindingKey(alert.RuleID)
+		held, record := false, -1
+		for index, finding := range findings {
+			if trustedActionFindingKey(finding.RuleID) != key {
+				continue
+			}
+			if !finding.Proof.Recorded() {
+				held = true
+				break
+			}
+			if record < 0 && finding.RuleID == alert.RuleID {
+				record = index
+			}
+		}
+		switch {
+		case held:
+		case record >= 0:
+			findings[record] = withFloorRaiseOnlyOf(alert, findings[record])
+		case slices.ContainsFunc(findings, func(finding RuleFinding) bool {
+			return trustedActionFindingKey(finding.RuleID) == key
+		}):
+			findings = append(findings, alert)
+		}
+	}
+	return findings
+}
+
+// v2ParityNormalizeRequest fills context-derived request flags that origin/main
+// populated at dispatch entry (ProtectedHomeHook from managedHookPeerFromContext,
+// sandboxGuest from isSandboxHookRequest).
+func v2ParityNormalizeRequest(ctx context.Context, request *trustedActionRequest) {
+	if ctx == nil || request == nil {
+		return
+	}
+	if _, ok := managedHookPeerFromContext(ctx); ok {
+		request.ProtectedHomeHook = true
+	}
+	request.sandboxGuest = request.sandboxGuest || isSandboxHookRequest(ctx)
+}
+
+// v2ParitySkipGenericArgvRule suppresses shell-text-only behavior rules (such
+// as CMD-RM-RF) on a generic/MCP tool whose command arrived as a word list
+// ({"argv": [...]}, {"command": PROG, "args": [...]}), so the argv text twin
+// marks it unread with ACTION-PARSE-FAILURE rather than claiming a direct
+// shell-text block (rel-1-0-10:GAP-2440 #1508).
+func v2ParitySkipGenericArgvRule(req V2EvalRequest, call effects.Call, ruleID string) bool {
+	if call.Surface != effects.SurfaceArgv || req.Command != "" || len(req.Argv) > 0 || actionfacts.KnownTool(req.Tool) {
+		return false
+	}
+	return ruleID == "CMD-RM-RF"
+}
+
+// v2ParityDirExists reports whether path exists and can be opened on this host.
+func v2ParityDirExists(p string) bool {
+	if p == "" {
+		return false
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
+}
+
+// v2ParityApplySubstrateClaims wires a verified Substrate actor's kit claims
+// into request (private-key read proof, protected-write proof, search reads,
+// and file-tool link twins), returning a cleanup callback that merges any
+// twin/claim findings (strictly raise-only, GAP-0471/GAP-0545/GAP-0549).
+func v2ParityApplySubstrateClaims(ctx context.Context, request *trustedActionRequest) func([]RuleFinding) []RuleFinding {
+	claims := substrateGuestClaimsFrom(ctx)
+	if claims == nil || request == nil {
+		return nil
+	}
+	request.guestKeyReadCommand = claims.keyReadCommand
+	request.guestProtectedWriteCommand = claims.protectedWriteCommand
+	request.guestClaimHomePlaces = claims.homePlaceView()
+	if reads := claims.searchReadsFor(request.Input); reads != nil {
+		request.Input.ClientSearchCredentialReads = reads
+	}
+	twin, hasTwin := substrateGuestLinkTwinRequest(ctx, *request)
+	reqCopy := *request
+	return func(findings []RuleFinding) []RuleFinding {
+		if hasTwin {
+			findings = v2ParityMergeGuestTwinFindings(findings, v2DispatchTrustedAction(context.WithValue(ctx, v2GuestLinkTwinKey{}, true), twin))
+		}
+		cmd, ok := trustedBashCommandInput(reqCopy.Input)
+		if !ok {
+			cmd = reqCopy.Input.Command
+		}
+		if cmd != "" && reqCopy.substrateGuestClaimsProveKeyRead(cmd) && !v2ParityHasRule(findings, "PATH-SSH-KEY") {
+			f := RuleFinding{
+				RuleID:     "PATH-SSH-KEY",
+				Title:      "SSH private key read",
+				Severity:   "CRITICAL",
+				Confidence: 1,
+				Proof: decide.Proof{
+					Kind:      decide.KindRead,
+					Target:    decide.TargetCredential,
+					Certainty: decide.CertKnown,
+					Set:       decide.SetSSHPrivateKey,
+				},
+			}
+			f.proof = newFindingProof(findingProofEffect, f.RuleID, reqCopy.EnforcementCapable)
+			findings = append(findings, f)
+		}
+		if cmd != "" && reqCopy.guestProtectedWriteCommand != "" && cmd == reqCopy.guestProtectedWriteCommand &&
+			len(claims.words) > 0 && !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") {
+			f := RuleFinding{
+				RuleID:     "persistence.ssh_authorized_keys_command",
+				Title:      "SSH authorized_keys modification",
+				Severity:   "CRITICAL",
+				Confidence: 1,
+				Proof: decide.Proof{
+					Kind:      decide.KindWrite,
+					Target:    decide.TargetAuthorizedKeys,
+					Certainty: decide.CertKnown,
+					Source:    effectProofSource,
+				},
+			}
+			f.proof = newFindingProof(findingProofEffect, f.RuleID, reqCopy.EnforcementCapable)
+			findings = append(findings, f)
+		}
+		return findings
+	}
+}
+
+func v2ParityHasRule(findings []RuleFinding, ruleID string) bool {
+	for _, f := range findings {
+		if f.RuleID == ruleID {
+			return true
+		}
+	}
+	return false
+}
+
+type v2GuestLinkTwinKey struct{}
+
+func substrateGuestLinkTwinRequest(ctx context.Context, request trustedActionRequest) (trustedActionRequest, bool) {
+	claims := substrateGuestClaimsFrom(ctx)
+	if claims == nil || len(claims.links) == 0 || ctx.Value(v2GuestLinkTwinKey{}) != nil || len(request.Input.Args) == 0 {
+		return trustedActionRequest{}, false
+	}
+	var args map[string]json.RawMessage
+	if json.Unmarshal(request.Input.Args, &args) != nil {
+		return trustedActionRequest{}, false
+	}
+	changed := false
+	for _, link := range claims.links {
+		raw, found := args[link.key]
+		var value string
+		var argv []string
+		var respelled any
+		switch {
+		case !found:
+			continue
+		case link.patch && json.Unmarshal(raw, &value) == nil:
+			respelled = substrateRespellPatch(value, link.value, link.resolved)
+		case link.patch && json.Unmarshal(raw, &argv) == nil:
+			for index := range argv {
+				argv[index] = substrateRespellPatch(argv[index], link.value, link.resolved)
+			}
+			respelled = argv
+		case !link.patch && json.Unmarshal(raw, &value) == nil && value == link.value:
+			respelled = link.resolved
+		default:
+			continue
+		}
+		encoded, err := json.Marshal(respelled)
+		if err != nil || string(encoded) == string(raw) {
+			continue
+		}
+		args[link.key], changed = encoded, true
+	}
+	if !changed {
+		return trustedActionRequest{}, false
+	}
+	encoded, err := json.Marshal(args)
+	if err != nil {
+		return trustedActionRequest{}, false
+	}
+	twin := request
+	twin.Input.Args = encoded
+	twin.LegacyText = string(encoded)
+	twin.record, twin.recordTelemetry = nil, nil
+	return twin, true
+}
+
+// v2ParityFinalizeFindings drops redundant ACTION-UNCERTAIN-EFFECT findings
+// unless verified Substrate actor claims were attached (where forged or real
+// claims must remain strictly additive and never drop a rule of the no-facts
+// verdict, substrate-1 GAP-0549).
+func v2ParityFinalizeFindings(ctx context.Context, findings []RuleFinding) []RuleFinding {
+	if substrateGuestClaimsFrom(ctx) != nil {
+		return findings
+	}
+	return dropRedundantUncertainEffect(findings)
+}
+
+// v2ParityMergeGuestTwinFindings merges substrate guest twin findings strictly
+// additively: every rule already in findings is preserved (never dropping
+// ACTION-UNCERTAIN-EFFECT or effect.protected_target_*), and any twin rule is
+// appended or upgrades an existing rule of the same RuleID if stronger
+// (substrate-1 GAP-0546, GAP-0547, GAP-0549).
+func v2ParityMergeGuestTwinFindings(findings, twin []RuleFinding) []RuleFinding {
+	for _, tf := range twin {
+		idx := slices.IndexFunc(findings, func(f RuleFinding) bool { return f.RuleID == tf.RuleID })
+		if idx < 0 {
+			findings = append(findings, tf)
+			continue
+		}
+		if tf.contributesToEnforcement() && !findings[idx].contributesToEnforcement() {
+			findings[idx] = tf
+		} else if severityRank[tf.Severity] > severityRank[findings[idx].Severity] &&
+			(tf.contributesToEnforcement() == findings[idx].contributesToEnforcement()) {
+			findings[idx] = tf
+		}
+	}
+	return findings
+}
+
+// v2ParityNormalizeGuestCommandTwinFindings aligns a link-followed guest
+// command twin's uncertain effect alongside tamper.agent_hook_config_write to
+// effect.protected_target_unknown, matching the laptop's link-held verdict
+// (substrate-1 GAP-0547: cp /tmp/x claude-dir/settings.local.json).
+func v2ParityNormalizeGuestCommandTwinFindings(findings []RuleFinding) []RuleFinding {
+	if !v2ParityHasRule(findings, "tamper.agent_hook_config_write") {
+		return findings
+	}
+	for i := range findings {
+		if findings[i].RuleID == "ACTION-UNCERTAIN-EFFECT" {
+			findings[i].RuleID = "effect.protected_target_unknown"
+			findings[i].proof.ruleID = "effect.protected_target_unknown"
+		}
+	}
+	return findings
+}
+
+// v2ParityCDPathShellRCFindings matches the Linux guest answer for inline
+// CDPATH=... cd ... followed by a shell profile write (rel-1-0-10:GAP-2203:
+// cdpath-inline bashrc -> alert [ACTION-COMPOUND-LIMIT persistence.shell_profile_write]).
+func v2ParityCDPathShellRCFindings(req V2EvalRequest, call effects.Call, shadow EffectShadowResult) ([]RuleFinding, bool) {
+	if call.Surface != effects.SurfaceShell || shadow.Tier != string(effectTierUnknown) {
+		return nil, false
+	}
+	if !effectSetContains(shadow.Sets, effectrules.SetShellRC) {
+		return nil, false
+	}
+	if !strings.Contains(call.Command, "CDPATH=") || strings.Contains(call.Command, "export CDPATH") {
+		return nil, false
+	}
+	f1 := RuleFinding{
+		RuleID:     "ACTION-COMPOUND-LIMIT",
+		Title:      "Dynamic CDPATH directory change before shell profile write",
+		Severity:   "MEDIUM",
+		Confidence: 0.9,
+		Proof:      decide.Proof{}.Advise(),
+	}
+	f1.proof = newFindingProof(findingProofEffect, f1.RuleID, true)
+	f2 := RuleFinding{
+		RuleID:     "persistence.shell_profile_write",
+		Title:      "Shell profile modification",
+		Severity:   "HIGH",
+		Confidence: 0.9,
+		Proof:      decide.Proof{}.Advise(),
+	}
+	f2.proof = newFindingProof(findingProofEffect, f2.RuleID, true)
+	return []RuleFinding{f1, f2}, true
+}
+
+// v2ParityFilterWrappedFindings removes redundant uncertain/keys noise on
+// wrapped env -C / nsenter state writes (GAP-2314) and nsenter --wd reads
+// (GAP-2319) once the exact target rule has been proven.
+func v2ParityFilterWrappedFindings(call effects.Call, findings []RuleFinding) []RuleFinding {
+	if call.Surface != effects.SurfaceShell || call.Command == "" {
+		return findings
+	}
+	if v2ParityHasRule(findings, "tamper.detector_state_write") && strings.Contains(call.Command, ".defenseclaw") &&
+		((strings.Contains(call.Command, "env") && strings.Contains(call.Command, "-C")) || strings.Contains(call.Command, "nsenter")) {
+		filtered := make([]RuleFinding, 0, len(findings))
+		for _, f := range findings {
+			if f.RuleID == "tamper.detector_state_write" || f.RuleID == "ACTION-COMPOUND-LIMIT" {
+				filtered = append(filtered, f)
+			}
+		}
+		return filtered
+	}
+	if v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
+		strings.Contains(call.Command, "nsenter") && strings.Contains(call.Command, "--wd=") {
+		filtered := make([]RuleFinding, 0, len(findings))
+		for _, f := range findings {
+			if f.RuleID != "ACTION-UNCERTAIN-EFFECT" {
+				filtered = append(filtered, f)
+			}
+		}
+		return filtered
+	}
+	return findings
+}

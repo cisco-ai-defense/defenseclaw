@@ -361,7 +361,7 @@ func evalContainerEscapeCmd(pc parsedCmd, add func(string, string, string, bool)
 				hasPID1 = true
 			}
 		}
-		if hasPID1 {
+		if hasPID1 && parityNSEnterHasNamespaceFlag(pc.args) {
 			add("privilege.container_host_escape", "Host namespace entry via nsenter -t 1", "CRITICAL", false)
 		}
 		return
