@@ -73,11 +73,8 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 	case effects.DialectPowerShell, effects.DialectCMD:
 		flavor = effects.FlavorWindows
 	case effects.DialectPOSIX:
-	default:
-		if windows && req.Connector == "claudecode" && strings.EqualFold(req.Tool, "Bash") {
-			dialect = effects.DialectPOSIX
-		}
 	}
+	dialect = v2ApplyGitBashDialect(req, flavor, dialect)
 	opts := effects.Options{
 		Flavor:      flavor,
 		Dialect:     dialect,
@@ -317,7 +314,7 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 	default:
 		return nil, false
 	}
-	if !v2StateTreeDestMayBeDirOK(f) && (f.GetTargetState() != "known" || (!effectNamedRoleKnown(f) && !v2IsStaticShellRedirWrite(f))) {
+	if !v2StateTreeDestMayBeDirOK(f) && (!v2MutationTargetKnown(f) || (!v2MutationReasonsAccounted(f) && !v2IsStaticShellRedirWrite(f))) {
 		return nil, false
 	}
 	t := f.GetTarget()
@@ -328,12 +325,13 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 	if v2StateTreeDestMayBeDirOK(f) {
 		return []decide.Proof{{Kind: kind, Target: decide.TargetState, Certainty: decide.CertKnown, Source: effectProofSource}}, false
 	}
+	destExact := v2OnlyDestMayBeDirOnExactFile(f)
 	for _, match := range t.GetProtected() {
-		if match.GetState() != semantic.ProtectedKnown {
+		r := match.GetReason()
+		if match.GetState() != semantic.ProtectedKnown && !(destExact && (r == "exact" || r == "call_maybe")) {
 			continue
 		}
-		r := match.GetReason()
-		isExactOrLink := r == "exact" || r == "tree" || r == effectrules.ReasonLinkExact || r == "link" || v2IsCallLinkReason(r)
+		isExactOrLink := v2IsExactOrLinkReason(r) || v2IsCallLinkReason(r) || (destExact && r == "call_maybe")
 		p := decide.Proof{Kind: kind, Certainty: decide.CertKnown, Source: effectProofSource}
 		switch match.GetSet() {
 		case effectrules.SetSSHAuthorizedKeys:
@@ -514,7 +512,7 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			c.program, c.kind = f.GetOrigin().GetProgram(), kind
 		}
 		if !mutating || !fullyAccounted ||
-			f.GetTargetState() != "known" || f.GetRoleState() != "known" || len(f.GetReasons()) != 0 {
+			!v2MutationTargetKnown(f) || !v2MutationReasonsAccounted(f) {
 			continue
 		}
 		if tier == tierRestricted &&
@@ -524,9 +522,11 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		if !effectrules.CanonicalAbsolute(t.GetPath(), flavor) {
 			continue
 		}
+		destExact := v2OnlyDestMayBeDirOnExactFile(f)
 		for _, m := range t.GetProtected() {
-			exact := m.GetReason() == "exact" || m.GetReason() == "tree" || m.GetReason() == effectrules.ReasonLinkExact || m.GetReason() == "link"
-			if m.GetState() != semantic.ProtectedKnown || !exact || m.GetSet() == effectrules.SetOutsideHome {
+			r := m.GetReason()
+			exact := v2IsExactOrLinkReason(r) || (destExact && r == "call_maybe")
+			if (m.GetState() != semantic.ProtectedKnown && !(destExact && (r == "exact" || r == "call_maybe"))) || !exact || m.GetSet() == effectrules.SetOutsideHome {
 				continue
 			}
 			c.restricted = true

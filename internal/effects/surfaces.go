@@ -15,6 +15,9 @@ import (
 // name decides the kind; the target is a path argument. Content is Data, never
 // a path.
 func extractFileTool(call Call, o Options) Result {
+	if parityIsGrepFileTool(call.Tool) {
+		return parityExtractGrepTool(call, o)
+	}
 	res := Result{Surface: SurfaceFileTool, Flavor: o.flavor(), Dialect: DialectNone}
 	m := decodeArgs(call.Args)
 	kind := fileToolKind(call.Tool)
@@ -61,7 +64,7 @@ func extractFileTool(call Call, o Options) Result {
 	for _, pathVal := range pathVals {
 		e := mk()
 		e.Target.Spelling = cap4k(pathVal)
-		placeTarget(&e, pathVal, o)
+		placeTarget(&e, parityNormalizeWindowsMSYSPath(pathVal, o), o)
 		if kind == KindWrite {
 			e.Data = &Data{Kind: DataLiteral, Bytes: len(content), Text: cap8k(content)}
 		}

@@ -146,6 +146,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		request.Input.ActiveShell = trustedActiveShell(ctx)
 	}
 	v2PrepareParityRequest(ctx, &request)
+	v2PrepareManagedHookRequest(ctx, &request)
 
 	v2Req := v2RequestFromTrustedAction(request)
 	if v2Req.Login == "" {
@@ -156,7 +157,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 	// When v2 flags an agent hook-config target, defer to the live semantic
 	// agentHookConfigFindings guard (which parses JSON/TOML/YAML/patches to allow
 	// benign edits that preserve DefenseClaw hooks, e.g. changing model in Codex).
-	if v2FindingsOnlyAgentHookConfig(res.Shadow.Sets, findings) && v2IsMixedPurposeCodexConfigOnly(request, res.ExtractResult) {
+	if !v2IsShellTool(request.Input.Tool) && v2FindingsOnlyAgentHookConfig(res.Shadow.Sets, findings) && v2IsMixedPurposeCodexConfigOnly(request, res.ExtractResult) {
 		if len(agentHookConfigFindings(ctx, request, nil)) == 0 {
 			findings = nil
 		}
@@ -189,6 +190,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
 		findings = append(findings, f)
 	}
+	findings = v2ApplyShellTierParity(ctx, request, v2Req, res, findings)
 	// Unverifiable connector write projection (Hermes/Kiro unverified patch/write args):
 	// projected onto apply_patch with empty {} args so unknown targets fail closed.
 	if actionfacts.ApplyPatchTool(request.Input.Tool) && request.Input.Command == "" &&
@@ -254,6 +256,9 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		// Honor explicit rule-pack severity overrides (e.g. opt-in policy packs
 		// raising a builtin rule from HIGH to CRITICAL).
 		for i := range findings {
+			if v2KeepProofSeverity(findings[i]) {
+				continue
+			}
 			if sev := effectRuleSeverity(gen, findings[i].RuleID); sev != "" &&
 				severityRank[sev] > severityRank[findings[i].Severity] {
 				findings[i].Severity = sev

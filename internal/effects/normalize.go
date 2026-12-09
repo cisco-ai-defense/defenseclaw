@@ -56,6 +56,9 @@ func isFileTool(t string) bool {
 		"edit_file", "read_file", "fs_write", "fs_read":
 		return true
 	}
+	if parityIsGrepFileTool(t) {
+		return true
+	}
 	return false
 }
 

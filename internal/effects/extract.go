@@ -1835,6 +1835,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 			w.spec.set(a.Name, rv.Value, rv.Static)
 			continue
 		}
+		if w.dead > 0 || w.childDepth > 0 {
+			continue
+		}
 		if a.Exported || (w.allExportMaybe && !a.Unexport) {
 			w.ownVars()
 			w.exported[a.Name] = true
@@ -2024,7 +2027,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		w.bindRead(c, inner[1:]) // read NAME <<< WORD binds NAME (GAP-1554)
 	}
 	declUA := false
-	if dialect == DialectPOSIX && isDeclBuiltin(program) && len(inner) > 1 {
+	if dialect == DialectPOSIX && isDeclBuiltin(program) && len(inner) > 1 && w.dead == 0 && w.childDepth == 0 {
 		ok, opq := w.declWords(program, inner[1:])
 		declUA = !ok
 		nameOpaque = nameOpaque || opq
@@ -2476,7 +2479,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 			// One word to a copier: as before, its write keeps the operands
 			// from input reason (GAP-1317).
 			operandWords = append(append([]Word(nil), operandWords...), Word{Value: piped, Static: true})
-		case bareXargs && inExact && (entry.Pos == PosSourcesDest || entry.Pos == PosLinkTargetLink):
+		case bareXargs && inExact && (entry.Pos == PosSourcesDest || entry.Pos == PosLinkTargetLink || entry.Pos == PosAllRead):
 			if items, ok := xargsInputItems(inText); ok {
 				operandWords = append([]Word(nil), operandWords...)
 				for _, item := range items {
@@ -3440,11 +3443,7 @@ func (w *walker) classifyOperands(words []Word, p Program, dialect Dialect) ([]o
 			}
 		}
 	}
-	// A backup suffix with '*' (the file's base name) or '/' (a backup folder)
-	// names the backup by a rule the table does not model (GAP-0216).
-	if inPlace && strings.ContainsAny(inPlaceSuffix, "*/") {
-		unknownFlag, inPlaceSuffix = true, ""
-	}
+	// A backup suffix with '*' or '/' is resolved via paritySedBackupPath (GAP-0414).
 	posOps := w.positionalOperands(positionals, p, posCtx{unknownFlag: unknownFlag, inPlace: inPlace, inPlaceSuffix: inPlaceSuffix, del: del, findName: findName, findOpaque: findOpaque, hasExpr: hasExpr, destDir: destDir,
 		appendMode:       p.AppendFlag != "" && hasAppendFlag(words, p.AppendFlag, dialect),
 		permissionChange: permissionChange,
@@ -3907,15 +3906,9 @@ func operandValue(fl Flag, v Word, p Program) operand {
 		// literal text unless it is @file (or @- / - for stdin) -- then a file
 		// read follows the send (s7-flow).
 		if v.Static {
-			if at := strings.LastIndex(v.Value, "@"); at >= 0 {
-				pth := v.Value[at+1:]
-				if semi := strings.IndexByte(pth, ';'); semi >= 0 {
-					pth = pth[:semi]
-				}
-				if pth != "" {
-					op.value, op.uploadIsFile = pth, true
-					return op
-				}
+			if pth, ok := parityParseCurlSendFile(v.Value); ok {
+				op.value, op.uploadIsFile = pth, true
+				return op
 			}
 			op.value, op.uploadIsFile = v.Value, false
 		}
@@ -3980,7 +3973,7 @@ func (w *walker) positionalOperands(ps []Word, p Program, ctx posCtx) []operand 
 			if ctx.inPlace && ctx.inPlaceSuffix != "" {
 				bk := wd
 				if bk.Static {
-					bk.Value += ctx.inPlaceSuffix
+					bk.Value = paritySedBackupPath(bk.Value, ctx.inPlaceSuffix)
 				}
 				out = append(out, mk(bk, RoleWrite)) // the backup copy
 			}

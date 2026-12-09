@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
-	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -502,8 +501,16 @@ func (w *posixWalker) ifClause(cmd *syntax.IfClause, cond bool) {
 	for _, inner := range cmd.Cond {
 		w.stmt(inner, cond, false)
 	}
-	for _, inner := range cmd.Then {
-		w.withFlowCond(func() { w.stmt(inner, true, false) })
+	if len(cmd.Cond) == 1 {
+		w.unlessConst(cmd.Cond[0], false, func() {
+			for _, inner := range cmd.Then {
+				w.withFlowCond(func() { w.stmt(inner, true, false) })
+			}
+		})
+	} else {
+		for _, inner := range cmd.Then {
+			w.withFlowCond(func() { w.stmt(inner, true, false) })
+		}
 	}
 	if cmd.Else != nil {
 		// An elif condition runs only when the conditions before it failed: it is
@@ -1420,26 +1427,7 @@ const maxBraceWords = 64
 // braceWords is the brace expansion of one argument, ok false when it has no
 // brace group or expands past maxBraceWords (it then stays a glob word).
 func braceWords(arg *syntax.Word) (words []*syntax.Word, ok bool) {
-	if arg == nil || !strings.Contains(arg.Lit(), "{") && !wordLitHasBrace(arg) {
-		return nil, false
-	}
-	if shellparse.BraceFieldsTooLarge(arg) {
-		return nil, false
-	}
-	split := *arg // SplitBraces replaces the Parts slice, never the parts
-	if !syntax.SplitBraces(&split) {
-		return nil, false
-	}
-	defer func() {
-		if recover() != nil {
-			words, ok = nil, false // a library panic: keep the glob word
-		}
-	}()
-	words = expand.Braces(&split)
-	if len(words) < 2 || len(words) > maxBraceWords {
-		return nil, false
-	}
-	return words, true
+	return parityExpandBraceWords(arg)
 }
 
 // wordLitHasBrace reports an unquoted literal part with a brace, the only place
