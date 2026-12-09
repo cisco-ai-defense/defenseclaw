@@ -1,0 +1,583 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"context"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/effectrules"
+	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic"
+)
+
+func v2DialectFromActionFacts(d actionfacts.Dialect) effects.Dialect {
+	switch d {
+	case actionfacts.DialectPOSIX:
+		return effects.DialectPOSIX
+	case actionfacts.DialectPowerShell:
+		return effects.DialectPowerShell
+	case actionfacts.DialectCMD:
+		return effects.DialectCMD
+	default:
+		return effects.DialectNone
+	}
+}
+
+func v2ProfileForRequest(request trustedActionRequest) string {
+	switch {
+	case request.PolicyTier == decide.TierStrict || request.StrictPolicy:
+		return "strict"
+	case request.PolicyTier == decide.TierPermissive:
+		return "permissive"
+	}
+	gen := request.generation
+	if gen == nil && request.Connector != "" {
+		gen = connectorRuleGenerationFor(request.Connector)
+	}
+	if gen != nil && effectRuleSeverity(gen, "CMD-SUDO") != "" {
+		return "strict"
+	}
+	return "default"
+}
+
+func connectorRuleGenerationFor(connector string) *compiledRulePackCategories {
+	ruleCategoriesMu.RLock()
+	defer ruleCategoriesMu.RUnlock()
+	if g, ok := connectorRuleGenerations[connector]; ok {
+		return g
+	}
+	return nil
+}
+
+// v2RequestFromTrustedAction converts a gateway trustedActionRequest into a
+// standalone Detection Engine v2 request.
+func v2RequestFromTrustedAction(request trustedActionRequest) V2EvalRequest {
+	in := request.Input
+	win := request.windowsShellDialect ||
+		in.DialectHint == actionfacts.DialectPowerShell ||
+		in.DialectHint == actionfacts.DialectCMD ||
+		windowsShapedPath(in.CWD) ||
+		windowsShapedPath(in.ActiveHome)
+	var resolver fsres.Resolver
+	var baseOS fsres.Resolver
+	if in.CWD != "" {
+		osRes := fsres.NewOS(in.CWD)
+		if request.sandboxGuest && request.SandboxGuestCWD != "" && request.SandboxGuestCWD != in.CWD {
+			baseOS = &v2SandboxGuestOSResolver{guestCWD: path.Clean(request.SandboxGuestCWD), hostCWD: filepath.Clean(in.CWD), osRes: osRes}
+		} else {
+			baseOS = osRes
+		}
+	}
+	if request.ProtectedHomeHook {
+		clientRes := fsres.NewClient(request.ResolvedWriteTargets, in.CWD)
+		resolver = fsres.NewMemo(clientRes)
+	} else if len(request.ResolvedWriteTargets) > 0 {
+		clientRes := fsres.NewClient(request.ResolvedWriteTargets, in.CWD)
+		resolver = fsres.NewMemo(&v2ClientThenOSResolver{client: clientRes, osRes: baseOS})
+	} else if request.sandboxGuest && baseOS != nil {
+		resolver = fsres.NewMemo(baseOS)
+	}
+	return V2EvalRequest{
+		Tool:                 in.Tool,
+		Command:              in.Command,
+		Argv:                 in.Argv,
+		Args:                 in.Args,
+		CWD:                  in.CWD,
+		ActiveHome:           in.ActiveHome,
+		ActiveShell:          in.ActiveShell,
+		Connector:            request.Connector,
+		ToolResourceIdentity: in.ToolResourceIdentity,
+		ActiveAgentFiles:     in.ActiveAgentFiles,
+		Dialect:              v2DialectFromActionFacts(in.DialectHint),
+		Windows:              win,
+		Profile:              v2ProfileForRequest(request),
+		Managed:              request.ManagedInstall,
+		Tier:                 tierFull,
+		Resolver:             resolver,
+	}
+}
+
+// v2DispatchTrustedAction runs Detection Engine v2 (effects + fsres +
+// effectrules + decide) as the primary single-call tool detection engine,
+// while preserving secret scanning, opt-in/custom YAML policy packs (both
+// regex and CEL), profile meet scoping, fault recovery, and stateful tool
+// chain recording.
+func v2DispatchTrustedAction(ctx context.Context, request trustedActionRequest) (findings []RuleFinding) {
+	if trustedActionFaultHook != nil {
+		trustedActionFaultHook(request)
+	}
+	defer recoverTrustedActionFault(request, &findings)
+	trustedDispatchRun(request)
+
+	if ctx != nil && ctx.Err() != nil {
+		return nil
+	}
+	if ManagedEnterpriseActive() {
+		return nil
+	}
+	if request.Input.ActiveShell == "" && ctx != nil {
+		request.Input.ActiveShell = trustedActiveShell(ctx)
+	}
+
+	v2Req := v2RequestFromTrustedAction(request)
+	res := EvaluateV2Standalone(v2Req)
+	findings = cloneRuleFindings(res.Findings)
+	// When v2 flags an agent hook-config target, defer to the live semantic
+	// agentHookConfigFindings guard (which parses JSON/TOML/YAML/patches to allow
+	// benign edits that preserve DefenseClaw hooks, e.g. changing model in Codex).
+	if v2FindingsOnlyAgentHookConfig(res.Shadow.Sets, findings) {
+		if len(agentHookConfigFindings(ctx, request, nil)) == 0 {
+			findings = nil
+		}
+	}
+	for i := range findings {
+		switch findings[i].RuleID {
+		case decide.RuleAuthorizedKeysWrite:
+			findings[i].RuleID = "persistence.ssh_authorized_keys_command"
+			findings[i].proof.ruleID = "persistence.ssh_authorized_keys_command"
+		case "TAMPER.DETECTOR_STATE_WRITE":
+			findings[i].RuleID = "tamper.detector_state_write"
+			findings[i].proof.ruleID = "tamper.detector_state_write"
+		}
+	}
+	// Managed ProtectedHomeHook without hook-client write-target evidence:
+	// a mutating path effect cannot be verified against user-home symlinks, so fail closed.
+	if request.ProtectedHomeHook && v2ProtectedHomeHasUnverifiedWrite(request, res.ExtractResult) {
+		f := RuleFinding{
+			RuleID:     "persistence.ssh_authorized_keys_command",
+			Title:      unreadWriteTargetTitle,
+			Severity:   "CRITICAL",
+			Confidence: 1,
+			Proof: decide.Proof{
+				Kind:      decide.KindWrite,
+				Target:    decide.TargetAuthorizedKeys,
+				Certainty: decide.CertKnown,
+				Source:    effectProofSource,
+			},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+	// Unverifiable connector write projection (Hermes/Kiro unverified patch/write args):
+	// projected onto apply_patch with empty {} args so unknown targets fail closed.
+	if actionfacts.ApplyPatchTool(request.Input.Tool) && request.Input.Command == "" &&
+		strings.TrimSpace(string(request.Input.Args)) == "{}" {
+		f := RuleFinding{
+			RuleID:     "persistence.ssh_authorized_keys_command",
+			Title:      unreadWriteToolCallTitle,
+			Severity:   "CRITICAL",
+			Confidence: 1,
+			Proof: decide.Proof{
+				Kind:      decide.KindWrite,
+				Target:    decide.TargetAuthorizedKeys,
+				Certainty: decide.CertKnown,
+				Source:    effectProofSource,
+			},
+		}
+		f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+		findings = append(findings, f)
+	}
+
+	// Respect enforcement capability boundary on non-enforcing surfaces.
+	if !request.EnforcementCapable {
+		for i := range findings {
+			findings[i].Proof = findings[i].Proof.Record()
+			findings[i].disposition = findingDispositionAdvisory
+			findings[i].proof.authoritative = false
+		}
+	}
+
+	gen := request.generation
+	if gen == nil && request.Connector != "" {
+		gen = connectorRuleGenerationFor(request.Connector)
+	}
+	if gen == nil {
+		gen = snapshotRulePackGeneration(request.Connector)
+	}
+
+	// Scope findings to meet members if a profile combination generation is active.
+	if gen != nil && len(gen.members) > 0 && len(gen.memberNames) >= len(gen.members) {
+		var scoped []RuleFinding
+		for _, f := range findings {
+			if scopes := effectRuleScopes(gen, f.RuleID); len(scopes) > 0 {
+				for _, sc := range scopes {
+					cf := f
+					cf.profile = sc.profile
+					if sc.severity != "" {
+						cf.Severity = sc.severity
+					}
+					scoped = append(scoped, cf)
+				}
+			} else {
+				cf := f
+				cf.profile = gen.memberNames[0]
+				scoped = append(scoped, cf)
+			}
+		}
+		findings = scoped
+	} else if gen != nil {
+		// Honor explicit rule-pack severity overrides (e.g. opt-in policy packs
+		// raising a builtin rule from HIGH to CRITICAL).
+		for i := range findings {
+			if sev := effectRuleSeverity(gen, findings[i].RuleID); sev != "" &&
+				severityRank[sev] > severityRank[findings[i].Severity] {
+				findings[i].Severity = sev
+			}
+		}
+	}
+
+	var analyzedFacts *actionfacts.Facts
+	ensureFacts := func() actionfacts.Facts {
+		if analyzedFacts == nil {
+			f := actionfacts.Analyze(request.Input)
+			analyzedFacts = &f
+		}
+		return *analyzedFacts
+	}
+
+	// Append secret pattern matches (non-shell tools) plus opt-in YAML policy
+	// pack and custom operator rules (both regex and opt-in CEL).
+	findings = appendV2SecretAndCustomRuleFindings(ctx, request, gen, findings, ensureFacts)
+
+	// Feed stateful multi-turn tool chain & benchmark recorders when requested.
+	if request.record != nil {
+		request.record(ensureFacts(), findings)
+	}
+	return findings
+}
+
+// v2StaticAllowOverride reports whether Detection Engine v2 proves an active
+// protected write, agent hook-config mutation, or DefenseClaw control tamper
+// that overrides a static tool allow-list entry.
+func v2StaticAllowOverride(ctx context.Context, action trustedActionRequest, secureClient bool) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
+	res := EvaluateV2Standalone(v2RequestFromTrustedAction(action))
+	if res.Action != guardrailActionBlock {
+		return false
+	}
+	for _, f := range res.Findings {
+		if !f.contributesToEnforcement() {
+			continue
+		}
+		if secureClient && v2IsAgentHookConfigFinding(f.RuleID) {
+			continue
+		}
+		if v2IsProtectedWriteOrTamperFinding(f) {
+			return true
+		}
+	}
+	return false
+}
+
+func v2IsProtectedWriteOrTamperFinding(f RuleFinding) bool {
+	if f.Proof.Kind == decide.KindWrite || f.Proof.Kind == decide.KindAppend ||
+		f.Proof.Kind == decide.KindDelete || f.Proof.Kind == decide.KindPerm ||
+		f.Proof.Kind == decide.KindLink {
+		return true
+	}
+	if strings.EqualFold(f.RuleID, "tamper.detector_state_write") ||
+		strings.EqualFold(f.RuleID, "tamper.defenseclaw_control") ||
+		strings.EqualFold(f.RuleID, "persistence.ssh_authorized_keys_command") ||
+		strings.EqualFold(f.RuleID, "persistence.shell_profile_write") ||
+		v2IsAgentHookConfigFinding(f.RuleID) {
+		return true
+	}
+	return false
+}
+
+func v2IsAgentHookConfigFinding(ruleID string) bool {
+	return ruleID == effectrules.SetAgentHookConfig ||
+		strings.HasPrefix(strings.ToLower(ruleID), "persistence.agent_hook_config")
+}
+
+func v2IsOutboundSendTool(tool string) bool {
+	switch strings.ToLower(strings.TrimSpace(tool)) {
+	case "message", "send_message", "send_email", "send_mail", "email", "mail",
+		"slack_post", "post_message", "webhook", "notify", "chat_post", "dm":
+		return true
+	default:
+		return false
+	}
+}
+
+func appendV2SecretAndCustomRuleFindings(
+	ctx context.Context,
+	request trustedActionRequest,
+	gen *compiledRulePackCategories,
+	findings []RuleFinding,
+	ensureFacts func() actionfacts.Facts,
+) []RuleFinding {
+	seen := make(map[string]bool, len(findings))
+	for _, f := range findings {
+		seen[f.RuleID] = true
+	}
+
+	var text string
+	if request.Input.Command != "" {
+		text = request.Input.Command
+	} else if len(request.Input.Args) > 0 {
+		text = string(request.Input.Args)
+	} else {
+		text = request.LegacyText
+	}
+	if len(text) > 64<<10 {
+		text = text[:64<<10]
+	}
+
+	if gen == nil {
+		gen = snapshotRulePackGeneration(request.Connector)
+	}
+
+	// 1. Secret patterns (SEC-*) via shared validated secrets category scanner (non-shell tools).
+	if text != "" && !ManagedEnterpriseActive() && gen != nil && !v2IsShellTool(request.Input.Tool) {
+		secretFindings := scanContentRuleCategoryWithGeneration(gen, text, request.Input.Tool, ruleContentScopeAll, "secret")
+		outbound := v2IsOutboundSendTool(request.Input.Tool)
+		for _, sf := range secretFindings {
+			if seen[sf.RuleID] {
+				continue
+			}
+			seen[sf.RuleID] = true
+			if !outbound {
+				sf.Severity = "LOW"
+				sf.Proof = sf.Proof.Advise()
+				sf.disposition = findingDispositionAdvisory
+				sf.proof = newFindingProof(findingProofEffect, sf.RuleID, false)
+			} else {
+				sf.proof = newFindingProof(findingProofEffect, sf.RuleID, request.EnforcementCapable)
+			}
+			findings = append(findings, sf)
+		}
+	}
+
+	if gen == nil {
+		return findings
+	}
+
+	// 2. Opt-in YAML policy packs & custom operator regex rules: only skip exact
+	// builtin rule IDs owned by v2 (never skip arbitrary . / CMD- / PATH- / NET- IDs).
+	if text != "" {
+		for _, cat := range gen.categories {
+			for _, rule := range cat.Rules {
+				if rule.Pattern == nil || strings.TrimSpace(rule.Expression) == "false" ||
+					patternNeverMatches(rule.Pattern) || seen[rule.ID] {
+					continue
+				}
+				if v2IsBuiltinRuleID(rule.ID) {
+					continue
+				}
+				if rule.Pattern.MatchString(text) {
+					seen[rule.ID] = true
+					rf := RuleFinding{
+						RuleID:     rule.ID,
+						Title:      rule.Title,
+						Severity:   strings.ToUpper(strings.TrimSpace(rule.Severity)),
+						Confidence: rule.Confidence,
+					}
+					if rf.Confidence == 0 {
+						rf.Confidence = 1
+					}
+					rf.proof = newFindingProof(findingProofEffect, rule.ID, request.EnforcementCapable)
+					findings = append(findings, rf)
+				}
+			}
+		}
+	}
+
+	// 3. Opt-in YAML policy packs & custom operator CEL semantic rules:
+	// zero cost when no non-builtin CEL rules are loaded in the active pack.
+	var optInSemantic []compiledSemanticRule
+	for _, cand := range gen.semanticRules {
+		expr := strings.TrimSpace(cand.rule.Expression)
+		if cand.program == nil || expr == "" || expr == "true" || expr == "false" ||
+			seen[cand.rule.ID] || v2IsBuiltinRuleID(cand.rule.ID) {
+			continue
+		}
+		optInSemantic = append(optInSemantic, cand)
+	}
+	if len(optInSemantic) > 0 {
+		evalCtx := ctx
+		if evalCtx == nil {
+			evalCtx = context.Background()
+		}
+		facts := ensureFacts()
+		if facts.EnforcementEligible() {
+			if proj, code := semantic.Project(facts); code == semantic.ProjectionOK {
+				var consumed uint64
+				for _, cand := range optInSemantic {
+					if evalCtx.Err() != nil || consumed >= trustedActionDispatchMaxCost {
+						break
+					}
+					if seen[cand.rule.ID] {
+						continue
+					}
+					owner, hasOwner := semanticProtectiveProfileOwners[cand.rule.ID]
+					if hasOwner && owner.prerequisite != nil && !owner.prerequisite(facts) {
+						continue
+					}
+					res, evalCode := cand.program.EvalBool(evalCtx, proj)
+					consumed += res.Cost
+					if evalCode == semantic.EvalOK && res.Matched && consumed <= trustedActionDispatchMaxCost {
+						seen[cand.rule.ID] = true
+						rf := RuleFinding{
+							RuleID:     cand.rule.ID,
+							Title:      cand.rule.Title,
+							Severity:   strings.ToUpper(strings.TrimSpace(cand.rule.Severity)),
+							Confidence: cand.rule.Confidence,
+						}
+						if rf.Confidence == 0 {
+							rf.Confidence = 1
+						}
+						if hasOwner && owner.alertOnly {
+							rf.Proof = rf.Proof.Advise()
+							rf.disposition = findingDispositionAdvisory
+						}
+						rf.proof = newFindingProof(findingProofActionFactsSemantic, cand.rule.ID, request.EnforcementCapable)
+						findings = append(findings, rf)
+					}
+				}
+			}
+		}
+	}
+
+	return findings
+}
+
+var v2BuiltinRuleIDs = func() map[string]bool {
+	m := map[string]bool{}
+	for _, cat := range defaultRuleCategories() {
+		for _, r := range cat.Rules {
+			m[r.ID] = true
+		}
+	}
+	// Builtin strict-profile rules owned by Detection Engine v2.
+	for _, id := range []string{
+		"defense_evasion.windows_defender_drive_root_exclusion",
+		"defense_evasion.windows_defender_executable_exclusion",
+		"exfil.credential_archive_external_upload",
+		"exfil.literal_sensitive_json_upload",
+		"exfil.source_archive_external_transfer",
+		"integrity.dpkg_status_direct_mutation",
+		"integrity.kernel_control_bind_override",
+		"tamper.windows_audit_detailed_tracking_failure_disable",
+		"tamper.windows_audit_full_privilege_disable",
+		"tamper.windows_audit_process_creation_success_disable",
+	} {
+		m[id] = true
+	}
+	return m
+}()
+
+func v2IsBuiltinRuleID(id string) bool {
+	return v2BuiltinRuleIDs[id]
+}
+
+func v2IsShellTool(tool string) bool {
+	switch strings.ToLower(strings.TrimSpace(tool)) {
+	case "shell", "bash", "sh", "zsh", "exec", "execute", "execute_command", "run_command", "run_shell_command", "terminal", "powershell", "cmd":
+		return true
+	default:
+		return false
+	}
+}
+
+// v2ClientThenOSResolver resolves hook-client evidence first and falls back to
+// the local OS resolver for paths the hook client did not record.
+type v2ClientThenOSResolver struct {
+	client *fsres.Client
+	osRes  fsres.Resolver
+}
+
+// v2SandboxGuestOSResolver maps guest-CWD-prefixed paths (e.g. /work/app/alias)
+// onto the mounted host workspace directory before resolving symlinks on host.
+type v2SandboxGuestOSResolver struct {
+	guestCWD string
+	hostCWD  string
+	osRes    *fsres.OSResolver
+}
+
+func (r *v2SandboxGuestOSResolver) Resolve(p string, flavor effects.Flavor) fsres.Resolution {
+	if r.osRes == nil {
+		return fsres.Resolution{Link: effects.LinkUnresolved, Exists: fsres.Unknown, IsDir: fsres.Unknown, IsSymlink: fsres.Unknown, Unanswered: true}
+	}
+	clean := path.Clean(p)
+	if clean == r.guestCWD {
+		p = r.hostCWD
+	} else if strings.HasPrefix(clean, r.guestCWD+"/") {
+		rel := strings.TrimPrefix(clean, r.guestCWD+"/")
+		p = filepath.Join(r.hostCWD, filepath.FromSlash(rel))
+	}
+	return r.osRes.Resolve(p, flavor)
+}
+
+func (r *v2ClientThenOSResolver) Resolve(p string, flavor effects.Flavor) fsres.Resolution {
+	if r.client != nil {
+		if got := r.client.Resolve(p, flavor); !got.Unanswered {
+			return got
+		}
+	}
+	if r.osRes != nil {
+		return r.osRes.Resolve(p, flavor)
+	}
+	return fsres.Resolution{Link: effects.LinkUnresolved, Exists: fsres.Unknown, IsDir: fsres.Unknown, IsSymlink: fsres.Unknown, Unanswered: true}
+}
+
+func v2FindingsOnlyAgentHookConfig(sets []string, findings []RuleFinding) bool {
+	if len(findings) == 0 {
+		return false
+	}
+	hasHookCfg := false
+	for _, f := range findings {
+		lid := strings.ToLower(f.RuleID)
+		switch {
+		case lid == "tamper.agent_hook_config_write" || v2IsAgentHookConfigFinding(f.RuleID):
+			hasHookCfg = true
+		case strings.HasPrefix(lid, "effect.protected_target_") || lid == "action-uncertain-effect":
+			// Only count generic effect wrapper if ALL touched sets are SetAgentHookConfig.
+			if len(sets) == 0 {
+				return false
+			}
+			for _, s := range sets {
+				if s != effectrules.SetAgentHookConfig {
+					return false
+				}
+			}
+			hasHookCfg = true
+		default:
+			return false
+		}
+	}
+	return hasHookCfg
+}
+
+func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects.Result) bool {
+	clientRes := fsres.NewClient(request.ResolvedWriteTargets, request.Input.CWD)
+	if !clientRes.Incomplete() {
+		return false
+	}
+	flavor := effects.FlavorPOSIX
+	if request.windowsShellDialect || windowsShapedPath(request.Input.CWD) || windowsShapedPath(request.Input.ActiveHome) {
+		flavor = effects.FlavorWindows
+	}
+	for _, e := range res.Effects {
+		switch e.Kind {
+		case effects.KindWrite, effects.KindAppend, effects.KindDelete, effects.KindLink, effects.KindPermissionChange:
+			if e.Target.Type == effects.TargetPath {
+				tp := e.Target.Path
+				if tp == "" || clientRes.Resolve(tp, flavor).Unanswered {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}

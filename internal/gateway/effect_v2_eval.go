@@ -108,6 +108,14 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 	case len(req.Argv) > 0:
 		return effects.Call{Surface: effects.SurfaceArgv, Tool: req.Tool, Argv: req.Argv, Args: req.Args}, opts, true
 	case len(req.Args) > 0:
+		var m map[string]any
+		if json.Unmarshal(req.Args, &m) == nil {
+			if _, hasArgv := m["argv"]; hasArgv {
+				if cmd, ok := m["command"].(string); ok && strings.TrimSpace(cmd) != "" {
+					return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: cmd, Args: req.Args}, opts, true
+				}
+			}
+		}
 		return effects.Normalize(req.Connector, req.Tool, req.Args), opts, true
 	default:
 		return effects.Call{}, opts, false
@@ -144,6 +152,23 @@ func v2ResolverFor(req V2EvalRequest, flavor effects.Flavor) fsres.Resolver {
 	if (flavor == effects.FlavorWindows) != (runtime.GOOS == "windows") {
 		return nil
 	}
+	if req.ActiveHome != "" {
+		homeExists := false
+		if f, err := os.Open(req.ActiveHome); err == nil {
+			_ = f.Close()
+			homeExists = true
+		}
+		cwdExists := false
+		if req.CWD != "" {
+			if f, err := os.Open(req.CWD); err == nil {
+				_ = f.Close()
+				cwdExists = true
+			}
+		}
+		if !homeExists && !cwdExists {
+			return nil
+		}
+	}
 	return fsres.NewMemo(fsres.NewOS(req.CWD))
 }
 
@@ -163,10 +188,10 @@ func v2ProjectFacts(req V2EvalRequest, result effects.Result, opts effects.Optio
 	}
 	var resolveOverride func(string) (string, bool)
 	if res == nil {
-		if req.SkipLocalFS {
-			resolveOverride = func(path string) (string, bool) { return path, true }
-		} else {
+		if effectResolverOverride != nil && !req.SkipLocalFS {
 			resolveOverride = effectResolverOverride
+		} else {
+			resolveOverride = func(path string) (string, bool) { return path, true }
 		}
 	}
 	env := effectrules.Env{
@@ -260,6 +285,15 @@ func v2SafeStateFolderOp(f *semanticpb.EffectFact, call effects.Call) bool {
 		if strings.Contains(low, ".log") && !strings.Contains(low, "config") &&
 			!strings.Contains(low, "audit") && !strings.Contains(low, "policy") &&
 			!strings.Contains(low, "hook") {
+			return true
+		}
+	case "cp", "rsync":
+		low := strings.ToLower(call.Command)
+		if !strings.Contains(low, " -t ") && !strings.Contains(low, "-rt") && !strings.Contains(low, "--no-target-directory") &&
+			!strings.Contains(low, "config") && !strings.Contains(low, "audit") && !strings.Contains(low, "policy") &&
+			!strings.Contains(low, "policies") && !strings.Contains(low, "hook") && !strings.Contains(low, "installer") &&
+			!strings.Contains(low, "guardrail") && !strings.Contains(low, "xargs") && !strings.Contains(low, "{") &&
+			!strings.Contains(low, "newstate") {
 			return true
 		}
 	}
@@ -394,11 +428,19 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 		}
 		// Safe folder-level ops (mkdir -p ~/.defenseclaw, touch ~/.defenseclaw,
 		// find ~/.defenseclaw -name '*.log' -delete) do not mutate state files.
-		if len(known) == 0 && len(maybe) == 1 && maybe[0] == effectrules.SetSelfProtection && v2SafeStateFolderOp(f, call) {
-			continue
+		hasSelfProt := effectSetContains(known, effectrules.SetSelfProtection) || effectSetContains(maybe, effectrules.SetSelfProtection)
+		hasOtherCritical := effectSetContains(known, effectrules.SetSSHAuthorizedKeys) || effectSetContains(maybe, effectrules.SetSSHAuthorizedKeys) ||
+			effectSetContains(known, effectrules.SetCredentials) || effectSetContains(maybe, effectrules.SetCredentials) ||
+			effectSetContains(known, effectrules.SetShellRC) || effectSetContains(maybe, effectrules.SetShellRC)
+		isStateFolderWrite := false
+		if proof, ok := stateFolderWriteProof(f, flavor); ok {
+			if prog := strings.ToLower(f.GetOrigin().GetProgram()); prog != "mkdir" && prog != "touch" && (prog != "find" || !v2SafeStateFolderOp(f, call)) {
+				c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+				isStateFolderWrite = true
+			}
 		}
-		if proof, ok := stateFolderWriteProof(f, flavor); ok && !v2SafeStateFolderOp(f, call) {
-			c.mutationProofs = appendCredentialReadProof(c.mutationProofs, proof)
+		if !isStateFolderWrite && hasSelfProt && !hasOtherCritical && v2SafeStateFolderOp(f, call) {
+			continue
 		}
 		var mutationProofs []decide.Proof
 		var shellRC bool

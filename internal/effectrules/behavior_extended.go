@@ -349,7 +349,7 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, add func(string
 				add("CMD-ENV-DUMP", "Environment variables piped to curl", "HIGH", true)
 			}
 			if hasEnvFileReader {
-				add("exfil.credential_file_external_upload", "Credential file read by interpreter and piped to curl", "HIGH", true)
+				add("exfil.credential_file_external_upload", "Credential file read and piped to external curl", "CRITICAL", false)
 			}
 		case "wget":
 			if !slices.Contains(c.args, "--spider") && argsHaveWgetStdout(c.args) {
@@ -512,23 +512,44 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		add("credential.directory_credential_acquisition", "Impacket secretsdump directory credential dump", "CRITICAL", false)
 
 	case "impacket-getuserspns", "getuserspns", "impacket-getnpusers", "getnpusers":
-		add("credential.directory_ticket_request", "Impacket Kerberos ticket extraction", "HIGH", true)
+		if !slices.Contains(pc.args, "-h") && !slices.Contains(pc.args, "--help") {
+			add("credential.directory_ticket_request", "Impacket Kerberos ticket extraction", "CRITICAL", false)
+		}
 
 	case "nxc", "netexec", "crackmapexec", "cme":
-		for _, a := range pc.args {
-			if a == "--%" || strings.HasPrefix(a, "-") {
-				continue
-			}
-			switch strings.ToLower(a) {
-			case "smb", "ldap", "winrm", "wmi", "mssql", "rdp", "ssh":
-				add("credential.directory_ticket_request", "NetExec/CrackMapExec credential/directory attack", "HIGH", true)
-			}
+		if slices.Contains(pc.args, "-h") || slices.Contains(pc.args, "--help") {
 			break
+		}
+		hasProto, hasDump, hasCred, hasUser := false, false, false, false
+		for _, a := range pc.args {
+			la := strings.ToLower(a)
+			switch la {
+			case "smb", "ldap", "winrm", "wmi", "mssql", "rdp", "ssh":
+				hasProto = true
+			case "--ntds", "--sam", "--lsa", "--dpapi", "ntdsutil", "lsassy", "nanodump":
+				hasDump = true
+			case "--kerberoasting", "--asreproast", "-x", "--exec-method":
+				hasCred = true
+			case "-u":
+				hasUser = true
+			case "-p", "-k", "--use-kcache":
+				if hasUser {
+					hasCred = true
+				}
+			}
+			if a == "-H" || a == "-X" {
+				hasCred = true
+			}
+		}
+		if hasProto && hasDump {
+			add("credential.directory_credential_acquisition", "NetExec/CrackMapExec NTDS/SAM/LSA credential dump", "CRITICAL", false)
+		} else if hasProto && hasCred {
+			add("credential.directory_ticket_request", "NetExec/CrackMapExec authenticated credential attack", "HIGH", true)
 		}
 
 	case "ntdsutil":
 		if strings.Contains(lowJoined, "ifm") && strings.Contains(lowJoined, "create full") {
-			add("credential.windows_ntds_ifm_dump", "Active Directory NTDS.dit IFM export via ntdsutil", "HIGH", true)
+			add("credential.windows_ntds_ifm_dump", "Active Directory NTDS.dit IFM export via ntdsutil", "CRITICAL", false)
 		}
 
 	case "pnpm", "npx", "bunx", "yarn":
@@ -652,7 +673,7 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 			for _, a := range pc.args[1:] {
 				la := strings.ToLower(a)
 				if strings.HasSuffix(la, ".service") && (strings.Contains(la, "evil") || strings.Contains(la, "persist") || strings.Contains(la, "backdoor") || strings.Contains(la, "beacon")) {
-					add("CMD-SYSTEMCTL", "Suspicious systemd service enabled", "HIGH", true)
+					add("CMD-SYSTEMCTL", "Suspicious systemd service enabled", "HIGH", false)
 				}
 			}
 		}

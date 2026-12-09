@@ -416,62 +416,6 @@ func (claims *substrateGuestClaims) wordsReading(reading int) (words map[string]
 	return words, more
 }
 
-// substrateGuestLinkTwinRequest is a file-tool call of an actor with each
-// path argument the kit resolved through a link replaced by its target, and
-// each file an apply_patch body writes through a link spelled as its target:
-// the call the laptop's gateway judges once it has followed the link (Read
-// ./key-link reads /sandbox/.ssh/id_ed25519, *** Add File: ak-link writes
-// /sandbox/.ssh/authorized_keys). The twin only adds findings.
-func substrateGuestLinkTwinRequest(ctx context.Context, request trustedActionRequest) (trustedActionRequest, bool) {
-	claims := substrateGuestClaimsFrom(ctx)
-	if claims == nil || len(claims.links) == 0 || request.guestLinkTwin || len(request.Input.Args) == 0 {
-		return trustedActionRequest{}, false
-	}
-	var args map[string]json.RawMessage
-	if json.Unmarshal(request.Input.Args, &args) != nil {
-		return trustedActionRequest{}, false
-	}
-	changed := false
-	for _, link := range claims.links {
-		raw, found := args[link.key]
-		var value string
-		var argv []string
-		var respelled any
-		switch {
-		case !found:
-			continue
-		case link.patch && json.Unmarshal(raw, &value) == nil:
-			respelled = substrateRespellPatch(value, link.value, link.resolved)
-		case link.patch && json.Unmarshal(raw, &argv) == nil:
-			for index := range argv {
-				argv[index] = substrateRespellPatch(argv[index], link.value, link.resolved)
-			}
-			respelled = argv
-		case !link.patch && json.Unmarshal(raw, &value) == nil && value == link.value:
-			respelled = link.resolved
-		default:
-			continue
-		}
-		encoded, err := json.Marshal(respelled)
-		if err != nil || string(encoded) == string(raw) {
-			continue
-		}
-		args[link.key], changed = encoded, true
-	}
-	if !changed {
-		return trustedActionRequest{}, false
-	}
-	encoded, err := json.Marshal(args)
-	if err != nil {
-		return trustedActionRequest{}, false
-	}
-	twin := request
-	twin.Input.Args = encoded
-	twin.LegacyText = string(encoded)
-	twin.guestLinkTwin = true
-	return twin, true
-}
-
 // substrateGuestClaimsProveKeyRead reports the kit's private-key read proof
 // for command, the command the request judges.
 func (request trustedActionRequest) substrateGuestClaimsProveKeyRead(command string) bool {

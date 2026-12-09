@@ -137,6 +137,9 @@ func NewMemo(r Resolver) Resolver {
 	if r == nil {
 		return nil
 	}
+	if cc, ok := r.(interface{ enableComponentCache() }); ok {
+		cc.enableComponentCache()
+	}
 	m := &memoResolver{
 		base: r,
 		res:  make(map[memoKey]Resolution),

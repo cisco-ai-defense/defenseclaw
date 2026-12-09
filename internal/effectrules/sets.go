@@ -89,7 +89,7 @@ var agentConfigNames = []string{"settings.json", "settings.local.json", "hooks.j
 // are added as absolute members in buildSets).
 var shellStartupFiles = []string{
 	".bashrc", ".bash_profile", ".bash_login", ".bash_aliases", ".profile",
-	".zshenv", ".zprofile", ".zshrc", ".zlogin",
+	".zshenv", ".zprofile", ".zshrc", ".zlogin", ".config/fish/config.fish",
 }
 
 var shellStartupSystemFiles = []string{

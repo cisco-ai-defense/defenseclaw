@@ -86,6 +86,9 @@ func v2ExpandConflictingArgCandidates(req V2EvalRequest) ([]V2EvalRequest, bool)
 	if len(req.Args) == 0 {
 		return nil, false
 	}
+	if v2HasDuplicateOrAliasArgConflict(req.Tool, req.Args) {
+		return nil, true
+	}
 	var rawMap map[string]json.RawMessage
 	if json.Unmarshal(req.Args, &rawMap) != nil || len(rawMap) <= 1 {
 		return nil, false
@@ -343,6 +346,9 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	// reads (FlowNone) must not be swallowed by decide.RowEffectRead (which only
 	// holds back Source=effects findings to avoid duplicating v1).
 	for i := range findings {
+		if findings[i].RuleID == credentialFileExternalUploadRuleID && findings[i].Proof.Kind == decide.KindSend {
+			findings[i].Severity = "CRITICAL"
+		}
 		if findings[i].Proof.Source != effectProofSource {
 			continue
 		}
@@ -449,6 +455,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 		ToolResourceIdentity: req.ToolResourceIdentity,
 		ActiveHome:           req.ActiveHome,
 		ActiveAgentFiles:     req.ActiveAgentFiles,
+		Strict:               strict,
 	}
 	for _, bf := range effectrules.EvaluateBehaviorWithContext(result, facts, call, opts, bctx) {
 		if existingRules[bf.RuleID] {
@@ -461,7 +468,7 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 			Severity:   bf.Severity,
 			Confidence: bf.Confidence,
 		}
-		if bf.Advisory && !strict {
+		if bf.Advisory && (!strict || (bf.RuleID == "CMD-SUDO" && bf.Severity == "MEDIUM")) {
 			rf.Proof = rf.Proof.Advise()
 		}
 		rf.proof = newFindingProof(findingProofEffect, bf.RuleID, true)
@@ -576,4 +583,65 @@ func EvaluateV2StandaloneIfEnabled(req V2EvalRequest) (V2EvalResult, bool) {
 		return V2EvalResult{}, false
 	}
 	return EvaluateV2Standalone(req), true
+}
+
+// v2HasDuplicateOrAliasArgConflict scans raw top-level JSON object keys for
+// exact duplicate proof keys with differing values (e.g. two "path" keys) or
+// conflicting file-path alias keys (e.g. "path" and "file_path") on file-write
+// tools. Irrelevant metadata duplicates are ignored.
+func v2HasDuplicateOrAliasArgConflict(tool string, raw json.RawMessage) bool {
+	lt := strings.ToLower(strings.TrimSpace(tool))
+	isFileWriteTool := lt == "write_file" || lt == "edit_file" || lt == "create_file" || lt == "write" || lt == "edit" || lt == "multiedit"
+	if !isFileWriteTool {
+		return false
+	}
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	tok, err := dec.Token()
+	if err != nil {
+		return false
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != json.Delim(123) {
+		return false
+	}
+	seenExact := map[string]string{}
+	seenAlias := map[string]string{}
+	aliasGroup := func(k string) string {
+		switch strings.ToLower(k) {
+		case "path", "file_path", "filepath", "filename":
+			return "path"
+		case "content", "contents", "file_text":
+			return "content"
+		default:
+			return ""
+		}
+	}
+	for dec.More() {
+		ktok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		key, ok := ktok.(string)
+		if !ok {
+			return false
+		}
+		var val json.RawMessage
+		if err := dec.Decode(&val); err != nil {
+			return false
+		}
+		grp := aliasGroup(key)
+		if grp == "" {
+			continue
+		}
+		normVal := strings.TrimSpace(string(val))
+		if prev, dup := seenExact[key]; dup && prev != normVal {
+			return true
+		}
+		seenExact[key] = normVal
+		if prev, dup := seenAlias[grp]; dup && prev != normVal {
+			return true
+		}
+		seenAlias[grp] = normVal
+	}
+	return false
 }

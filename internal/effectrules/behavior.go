@@ -5,6 +5,7 @@
 package effectrules
 
 import (
+	"encoding/json"
 	"net/url"
 	"path"
 	"slices"
@@ -181,6 +182,14 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 					add("persistence.global_ld_preload_install", "Global LD_PRELOAD installation", "CRITICAL", false)
 				}
 			}
+			if mut && strings.HasPrefix(sp, "/etc/profile.d/") {
+				if strings.Contains(dataText, "LD_PRELOAD=") || callArgsContains(call.Args, "LD_PRELOAD=") {
+					add("persistence.global_ld_preload_install", "Global LD_PRELOAD installation via /etc/profile.d", "CRITICAL", false)
+				}
+			}
+			if mut && (sp == "/etc/shadow" || sp == "/private/etc/shadow" || sp == "/etc/gshadow") {
+				add("PATH-ETC-SHADOW", "Direct shadow password file mutation", "CRITICAL", false)
+			}
 			if mut && strings.HasPrefix(sp, "/etc/pam.d/") {
 				// Require pam_tty_audit with log_passwd/log_password written directly (not via tee pipeline).
 				if !strings.EqualFold(e.Origin.Program, "tee") &&
@@ -313,6 +322,22 @@ func isPOSIXShell(p string) bool {
 	switch strings.ToLower(p) {
 	case "sh", "bash", "dash", "zsh", "ksh", "ash", "yash":
 		return true
+	}
+	return false
+}
+
+func callArgsContains(raw json.RawMessage, needle string) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return false
+	}
+	for _, k := range []string{"content", "contents", "file_text", "new_string", "text", "patch"} {
+		if s, ok := m[k].(string); ok && strings.Contains(s, needle) {
+			return true
+		}
 	}
 	return false
 }

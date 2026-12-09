@@ -128,19 +128,6 @@ func (s *v2ParityStats) summary() string {
 	return b.String()
 }
 
-func v2DialectFromActionFacts(d actionfacts.Dialect) effects.Dialect {
-	switch d {
-	case actionfacts.DialectPOSIX:
-		return effects.DialectPOSIX
-	case actionfacts.DialectPowerShell:
-		return effects.DialectPowerShell
-	case actionfacts.DialectCMD:
-		return effects.DialectCMD
-	default:
-		return effects.DialectNone
-	}
-}
-
 func v2DialectFromString(s string) effects.Dialect {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "posix", "sh", "bash", "zsh":

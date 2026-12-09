@@ -178,7 +178,8 @@ func evalSecretAndC2Patterns(call effects.Call, add func(string, string, string,
 				isDocWrite = true
 			}
 			// Skip sql_query connection strings containing fixture passwords (handled by SQL rules).
-			if tool == "sql_query" || tool == "db.execute" || tool == "http_request" {
+			if tool == "sql_query" || tool == "db.execute" || tool == "http_request" ||
+				tool == "web_search" || tool == "search" || tool == "grep" || tool == "find" {
 				return
 			}
 			for k, v := range m {

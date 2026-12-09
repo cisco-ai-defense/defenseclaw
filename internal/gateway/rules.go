@@ -448,7 +448,7 @@ func compileRulePackGenerationWithCompiler(
 					return nil, errors.New("effective semantic rule cost exceeds limit")
 				}
 				compiled.semanticRules[position] = compiledSemanticRule{
-					rule: rule, program: program, owner: semanticOwnerForRule(rule.ID),
+					rule: rule, program: program, ownerMeta: semanticOwnerMetadata[rule.ID],
 					migratedLiteral: migratedLiteralRule(rule),
 				}
 				continue
@@ -460,7 +460,7 @@ func compileRulePackGenerationWithCompiler(
 			if staticCost > maxGenerationSemanticStaticCost {
 				return nil, errors.New("effective semantic rule cost exceeds limit")
 			}
-			owner := semanticOwnerForRule(rule.ID)
+			owner := semanticOwnerMetadata[rule.ID]
 			for _, claimedID := range owner.claimedIDs(true) {
 				if previous, exists := claimed[claimedID]; exists && previous != rule.ID {
 					return nil, fmt.Errorf(
@@ -475,7 +475,7 @@ func compileRulePackGenerationWithCompiler(
 			compiled.semanticRules = append(compiled.semanticRules, compiledSemanticRule{
 				rule:            rule,
 				program:         program,
-				owner:           owner,
+				ownerMeta:       owner,
 				migratedLiteral: migratedLiteralRule(rule),
 			})
 			semanticRulePositions[ruleID] = len(compiled.semanticRules) - 1

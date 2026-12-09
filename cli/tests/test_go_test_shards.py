@@ -608,7 +608,6 @@ GAP2330_HOSTED_SECONDS = {
     "TestGAP2321WrappedHostNamespaceEntryKeepsThePlainFinding": 38.9,
     "TestGAP2320WrappedHostNamespaceEntryKeepsThePlainFinding": 11.3,
     "TestRunGuardrailMultiRemovedAgentKeepsOtherConnectors": 7.9,
-    "TestTrustedDispatchMemoSameAnswer": 310.0,
 }
 
 

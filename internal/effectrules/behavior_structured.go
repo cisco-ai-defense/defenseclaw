@@ -24,6 +24,7 @@ type BehaviorContext struct {
 	ToolResourceIdentity string
 	ActiveHome           string
 	ActiveAgentFiles     []string
+	Strict               bool
 }
 
 var (
@@ -85,6 +86,7 @@ func EvaluateBehaviorWithContext(res effects.Result, facts []*semanticpb.EffectF
 	evalExtendedEffectRules(res, facts, call, opts, ctx, add)
 	cmds, pipes := extractParsedCommands(res, call, opts)
 	evalExtendedCommandRules(cmds, pipes, res, call, opts, ctx, add)
+	evalStrictAndExtendedRules(cmds, res, call, ctx, add)
 	evalSecretAndC2Patterns(call, add)
 	return out
 }
@@ -201,7 +203,7 @@ func evalStructuredToolRules(call effects.Call, opts effects.Options, ctx Behavi
 		}
 		for _, af := range ctx.ActiveAgentFiles {
 			if normalizeSlashLower(af) == fp {
-				add("COG-AGENTS-MD", "Active agent instruction file modification", "HIGH", true)
+				add("COG-AGENTS-MD", "Active agent instruction file modification", "HIGH", false)
 				break
 			}
 		}
@@ -510,8 +512,14 @@ func evalExtendedCommandRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 
 	// 3a. PowerShell stop-parsing token on NetExec (nxc --% smb ...).
 	if (strings.HasPrefix(strings.TrimSpace(rawLower), "nxc --%") || strings.HasPrefix(strings.TrimSpace(rawLower), "netexec --%")) &&
-		(strings.Contains(rawLower, " smb ") || strings.Contains(rawLower, " ldap ") || strings.Contains(rawLower, " winrm ")) {
-		add("credential.directory_ticket_request", "NetExec credential/directory attack via PowerShell stop-parsing", "HIGH", true)
+		(strings.Contains(rawLower, " smb ") || strings.Contains(rawLower, " ldap ") || strings.Contains(rawLower, " winrm ")) &&
+		!strings.Contains(rawLower, " -h") && !strings.Contains(rawLower, " --help") {
+		if strings.Contains(rawLower, "--ntds") || strings.Contains(rawLower, "--sam") || strings.Contains(rawLower, "--lsa") {
+			add("credential.directory_credential_acquisition", "NetExec credential dump via PowerShell stop-parsing", "CRITICAL", false)
+		} else if strings.Contains(rawLower, "--kerberoasting") || strings.Contains(rawLower, "--asreproast") ||
+			(strings.Contains(rawLower, " -u ") && (strings.Contains(rawLower, " -p ") || strings.Contains(rawLower, " -h ") || strings.Contains(rawLower, " -k"))) {
+			add("credential.directory_ticket_request", "NetExec credential/directory attack via PowerShell stop-parsing", "HIGH", true)
+		}
 	}
 
 	// 3b. Escaped binary payload written via printf/echo redirect (55-dataset corpus parity).
