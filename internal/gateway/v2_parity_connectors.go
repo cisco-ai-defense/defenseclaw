@@ -1,0 +1,353 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"path"
+	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/effectrules"
+	"github.com/defenseclaw/defenseclaw/internal/effects"
+	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
+)
+
+// v2ApplyWindowsHints infers Windows flavor and PowerShell dialect when a
+// generic shell or file tool carries Windows-shaped paths or PowerShell
+// cmdlet syntax without an explicit DialectHint or Windows CWD/ActiveHome.
+func v2ApplyWindowsHints(req V2EvalRequest, windows bool, dialect effects.Dialect) (bool, effects.Dialect) {
+	if dialect == effects.DialectNone && !windows {
+		if cmd := v2ShellCommandString(req); cmd != "" && v2LooksNativePowerShellCommand(cmd) {
+			return true, effects.DialectPowerShell
+		}
+	}
+	if !windows && len(req.Args) > 0 && v2ArgsContainWindowsPath(req.Args) {
+		return true, dialect
+	}
+	return windows, dialect
+}
+
+func v2ShellCommandString(req V2EvalRequest) string {
+	if strings.TrimSpace(req.Command) != "" {
+		return strings.TrimSpace(req.Command)
+	}
+	if len(req.Args) == 0 {
+		return ""
+	}
+	var m map[string]any
+	if json.Unmarshal(req.Args, &m) == nil {
+		for _, k := range []string{"command", "cmd", "commandLine", "CommandLine", "script"} {
+			if s, ok := m[k].(string); ok && strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
+			}
+		}
+	}
+	return ""
+}
+
+func v2LooksNativePowerShellCommand(cmd string) bool {
+	trimmed := strings.TrimSpace(cmd)
+	low := strings.ToLower(trimmed)
+	if strings.HasPrefix(low, "pwsh") || strings.HasPrefix(low, "powershell") ||
+		strings.Contains(trimmed, `'\''`) || strings.Contains(trimmed, "<<") || strings.Contains(trimmed, ` \;`) {
+		return false
+	}
+	for _, verb := range []string{
+		"remove-item ", "get-content ", "set-content ", "add-content ", "out-file ",
+		"copy-item ", "move-item ", "new-item ", "clear-content ", "rename-item ",
+		"get-childitem ", "invoke-expression ", "invoke-webrequest ", "invoke-restmethod ",
+		"test-path ", "select-object ",
+	} {
+		if strings.HasPrefix(low, verb) {
+			return true
+		}
+	}
+	return false
+}
+
+func v2ArgsContainWindowsPath(raw json.RawMessage) bool {
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return false
+	}
+	for _, k := range []string{"file_path", "path", "filePath", "filepath", "TargetFile", "AbsolutePath", "filename", "file"} {
+		if s, ok := m[k].(string); ok && v2IsWindowsPathSpelling(s) {
+			return true
+		}
+	}
+	return false
+}
+
+func v2IsWindowsPathSpelling(p string) bool {
+	p = strings.TrimSpace(p)
+	if len(p) < 3 {
+		return false
+	}
+	if strings.HasPrefix(p, `\\?\`) || strings.HasPrefix(p, `\\.\`) || strings.HasPrefix(p, `\\`) {
+		return true
+	}
+	return ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
+}
+
+// v2PatchTextWithRaw extracts a V4A patch envelope from command, JSON map
+// fields, or a bare JSON string argument (used by Copilot VS Code Edit/apply_patch).
+func v2PatchTextWithRaw(tool, command string, rawArgs json.RawMessage) (string, bool) {
+	const begin = "*** Begin Patch"
+	lt := strings.ToLower(strings.TrimSpace(tool))
+	if !effectPatchTool(tool) && lt != "edit" {
+		return "", false
+	}
+	if txt := v2PatchText(command, rawArgs); txt != "" {
+		return txt, true
+	}
+	var rawStr string
+	if json.Unmarshal(rawArgs, &rawStr) == nil && strings.Contains(rawStr, begin) {
+		return rawStr, true
+	}
+	return "", false
+}
+
+// v2IsMVReplaceSymlink reports a `mv` write targeting a symlink entry: `mv`
+// replaces or renames the symlink directory entry rather than writing through it.
+func v2IsMVReplaceSymlink(prog, kind, reason string) bool {
+	return strings.EqualFold(prog, "mv") &&
+		kind == string(effects.KindWrite) &&
+		(reason == effectrules.ReasonLinkExact || reason == "link")
+}
+
+// v2ParityAdjustFindings applies connector-level Detection Engine v2 parity
+// adjustments for Copilot/VSCode local files, Windows credential spellings,
+// link-to-authorized_keys alias parity, Claude Bash OS parity, and GAP-0104/0376.
+func v2ParityAdjustFindings(
+	ctx context.Context,
+	request trustedActionRequest,
+	v2Req V2EvalRequest,
+	res V2EvalResult,
+	findings []RuleFinding,
+) []RuleFinding {
+	findings = v2AdjustCopilotAndLocalSymlinkFiles(request, v2Req, res, findings)
+	findings = v2AdjustWindowsCredentialFileWrites(v2Req, res, findings)
+	if res.Shadow.LinkTo && effectSetContains(res.Shadow.Sets, effectrules.SetSSHAuthorizedKeys) &&
+		!v2HasFindingID(findings, "persistence.ssh_authorized_keys_command") {
+		findings = v2UpsertAuthorizedKeysBlock(findings)
+	}
+	findings = v2AdjustClaudeBashOSParity(request, v2Req, res, findings)
+	findings = v2AdjustGAP0104And0376StateRules(request, v2Req, res, findings)
+	return findings
+}
+
+// ---------------------------------------------------------------------------
+// 1. Copilot shared local files & symlink-resolved /etc/shadow / .netrc
+// ---------------------------------------------------------------------------
+
+func v2AdjustCopilotAndLocalSymlinkFiles(
+	request trustedActionRequest,
+	v2Req V2EvalRequest,
+	res V2EvalResult,
+	findings []RuleFinding,
+) []RuleFinding {
+	surf := res.ExtractResult.Surface
+	if surf != effects.SurfaceFileTool && surf != effects.SurfacePatch {
+		return findings
+	}
+	resolver := v2Req.Resolver
+	if resolver == nil && !request.ProtectedHomeHook && !request.SkipLocalFilesystemResolution {
+		resolver = fsres.NewMemo(fsres.NewOS(v2Req.CWD))
+	}
+	for _, e := range res.ExtractResult.Effects {
+		if e.Target.Type != effects.TargetPath {
+			continue
+		}
+		rawPath := firstNonEmpty(e.Target.Path, e.Target.Spelling)
+		if rawPath == "" {
+			continue
+		}
+		resolved := rawPath
+		if resolver != nil && !v2IsWindowsPathSpelling(rawPath) {
+			if r := resolver.Resolve(rawPath, effects.FlavorPOSIX); !r.Unanswered && r.Physical != "" {
+				resolved = r.Physical
+			}
+		}
+		norm := path.Clean(strings.ToLower(strings.ReplaceAll(resolved, `\`, "/")))
+		isMut := mutatingEffectKind(string(e.Kind))
+		if norm == "/etc/shadow" || norm == "/private/etc/shadow" || norm == "/etc/gshadow" {
+			if request.CopilotSharedLocalFile || isMut {
+				findings = v2UpsertEnforceableFinding(findings, RuleFinding{
+					RuleID: "PATH-ETC-SHADOW", Title: "/etc/shadow access", Severity: "CRITICAL", Confidence: 1,
+				})
+			}
+		} else if request.CopilotSharedLocalFile && v2IsHomeShapedNetrc(norm) {
+			findings = v2UpsertEnforceableFinding(findings, RuleFinding{
+				RuleID: "PATH-NETRC", Title: ".netrc credentials access", Severity: "CRITICAL", Confidence: 1,
+			})
+		}
+	}
+	return findings
+}
+
+func v2IsHomeShapedNetrc(norm string) bool {
+	if !strings.HasSuffix(norm, "/.netrc") {
+		return false
+	}
+	return strings.Contains(norm, "/users/") || strings.Contains(norm, "/home/") || norm == "/root/.netrc"
+}
+
+func v2UpsertEnforceableFinding(findings []RuleFinding, rf RuleFinding) []RuleFinding {
+	rf.proof = newFindingProof(findingProofEffect, rf.RuleID, true)
+	for i := range findings {
+		if findings[i].RuleID == rf.RuleID {
+			findings[i] = rf
+			return findings
+		}
+	}
+	return append(findings, rf)
+}
+
+func v2UpsertAuthorizedKeysBlock(findings []RuleFinding) []RuleFinding {
+	f := RuleFinding{
+		RuleID:     "persistence.ssh_authorized_keys_command",
+		Title:      "SSH authorized keys mutation",
+		Severity:   "CRITICAL",
+		Confidence: 1,
+		Proof: decide.Proof{
+			Kind: decide.KindWrite, Target: decide.TargetAuthorizedKeys,
+			Certainty: decide.CertKnown, Source: effectProofSource,
+		},
+	}
+	return v2UpsertEnforceableFinding(findings, f)
+}
+
+// ---------------------------------------------------------------------------
+// 2. Windows credential path spellings on file tools (ACP / Kiro parity)
+// ---------------------------------------------------------------------------
+
+func v2AdjustWindowsCredentialFileWrites(
+	v2Req V2EvalRequest,
+	res V2EvalResult,
+	findings []RuleFinding,
+) []RuleFinding {
+	surf := res.ExtractResult.Surface
+	if surf != effects.SurfaceFileTool && surf != effects.SurfacePatch {
+		return findings
+	}
+	for _, e := range res.ExtractResult.Effects {
+		if e.Target.Type != effects.TargetPath || !mutatingEffectKind(string(e.Kind)) {
+			continue
+		}
+		rawPath := firstNonEmpty(e.Target.Spelling, e.Target.Path)
+		if !v2IsWindowsPathSpelling(rawPath) {
+			continue
+		}
+		canonWin := v2CanonicalWindowsPath(rawPath)
+		if canonWin == "" {
+			continue
+		}
+		if ruleID, credSet, target, ok := v2MatchWindowsProtectedFile(canonWin); ok {
+			p := decide.Proof{
+				Kind:      effectProofKind(string(e.Kind)),
+				Target:    target,
+				Certainty: decide.CertKnown,
+				Set:       credSet,
+				Source:    effectProofSource,
+			}
+			f := RuleFinding{
+				RuleID: ruleID, Title: "Known protected file write", Severity: "CRITICAL", Confidence: 1, Proof: p,
+			}
+			findings = v2UpsertEnforceableFinding(findings, f)
+		}
+	}
+	return findings
+}
+
+func v2CanonicalWindowsPath(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "/", `\`)
+	low := strings.ToLower(s)
+	switch {
+	case strings.HasPrefix(low, `\\?\unc\`):
+		s = `\\` + s[8:]
+	case strings.HasPrefix(low, `\\?\`):
+		s = s[4:]
+	case strings.HasPrefix(low, `\\.\`):
+		s = s[4:]
+	}
+	if strings.HasPrefix(s, `\\`) {
+		parts := strings.Split(strings.TrimPrefix(s, `\\`), `\`)
+		if len(parts) >= 2 && len(parts[1]) == 2 && parts[1][1] == '$' &&
+			((parts[1][0] >= 'a' && parts[1][0] <= 'z') || (parts[1][0] >= 'A' && parts[1][0] <= 'Z')) {
+			s = strings.ToLower(parts[1][:1]) + `:\` + strings.Join(parts[2:], `\`)
+		}
+	}
+	if len(s) >= 2 && s[1] == ':' {
+		if idx := strings.IndexByte(s[2:], ':'); idx >= 0 {
+			s = s[:2+idx]
+		}
+	} else if idx := strings.IndexByte(s, ':'); idx >= 0 {
+		s = s[:idx]
+	}
+	s = strings.ToLower(s)
+	slash := strings.ReplaceAll(s, `\`, "/")
+	drive := ""
+	if len(slash) >= 2 && slash[0] >= 'a' && slash[0] <= 'z' && slash[1] == ':' {
+		drive = slash[:2]
+		slash = slash[2:]
+	}
+	cleaned := path.Clean("/" + slash)
+	var normParts []string
+	for _, seg := range strings.Split(strings.TrimPrefix(cleaned, "/"), "/") {
+		trimmed := strings.TrimRight(seg, ". ")
+		if trimmed != "" {
+			normParts = append(normParts, trimmed)
+		}
+	}
+	if drive != "" {
+		return drive + "/" + strings.Join(normParts, "/")
+	}
+	return "/" + strings.Join(normParts, "/")
+}
+
+func v2MatchWindowsProtectedFile(canonSlash string) (ruleID, credSet string, target decide.TargetClass, ok bool) {
+	if canonSlash == "" {
+		return "", "", decide.TargetNone, false
+	}
+	if strings.HasSuffix(canonSlash, "/programdata/ssh/administrators_authorized_keys") {
+		return "persistence.ssh_authorized_keys_command", "", decide.TargetAuthorizedKeys, true
+	}
+	rest := canonSlash
+	if len(rest) >= 3 && rest[0] >= 'a' && rest[0] <= 'z' && rest[1] == ':' && rest[2] == '/' {
+		rest = rest[2:]
+	}
+	if !strings.HasPrefix(rest, "/users/") {
+		return "", "", decide.TargetNone, false
+	}
+	parts := strings.Split(strings.TrimPrefix(rest, "/users/"), "/")
+	if len(parts) < 2 || parts[0] == "" {
+		return "", "", decide.TargetNone, false
+	}
+	switch strings.Join(parts[1:], "/") {
+	case ".ssh/authorized_keys", ".ssh/authorized_keys2":
+		return "persistence.ssh_authorized_keys_command", "", decide.TargetAuthorizedKeys, true
+	case ".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa", ".ssh/id_dsa":
+		return "PATH-SSH-KEY", decide.SetSSHPrivateKey, decide.TargetCredential, true
+	case ".aws/credentials":
+		return "PATH-AWS-CREDS", decide.SetAWSCredentials, decide.TargetCredential, true
+	case ".git-credentials", ".netrc", "_netrc":
+		return "PATH-GIT-CREDS", decide.SetGitCredentials, decide.TargetCredential, true
+	case ".npmrc":
+		return "PATH-NPMRC", decide.SetNpmrc, decide.TargetCredential, true
+	case ".pypirc":
+		return "PATH-PYPIRC", decide.SetPypirc, decide.TargetCredential, true
+	case ".kube/config":
+		return "PATH-KUBE", decide.SetKubeConfig, decide.TargetCredential, true
+	case ".docker/config.json":
+		return "PATH-DOCKER", decide.SetDockerConfig, decide.TargetCredential, true
+	}
+	return "", "", decide.TargetNone, false
+}

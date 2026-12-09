@@ -88,6 +88,7 @@ func EvaluateBehaviorWithContext(res effects.Result, facts []*semanticpb.EffectF
 	evalExtendedCommandRules(cmds, pipes, res, call, opts, ctx, add)
 	evalStrictAndExtendedRules(cmds, res, call, ctx, add)
 	evalSecretAndC2Patterns(call, add)
+	evalConnectorBehaviorParity(cmds, res, facts, call, opts, ctx, add)
 	return out
 }
 

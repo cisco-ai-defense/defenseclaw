@@ -64,11 +64,12 @@ type V2EvalResult struct {
 
 func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 	windows := req.Windows || windowsShapedPath(req.CWD) || windowsShapedPath(req.ActiveHome)
+	dialect := req.Dialect
+	windows, dialect = v2ApplyWindowsHints(req, windows, dialect)
 	flavor := effects.FlavorPOSIX
 	if windows {
 		flavor = effects.FlavorWindows
 	}
-	dialect := req.Dialect
 	switch dialect {
 	case effects.DialectPowerShell, effects.DialectCMD:
 		flavor = effects.FlavorWindows
@@ -99,9 +100,9 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 		opts.Env["HOME"] = req.ActiveHome
 	}
 
-	patchText := v2PatchText(req.Command, req.Args)
+	patchText, isPatch := v2PatchTextWithRaw(req.Tool, req.Command, req.Args)
 	switch {
-	case effectPatchTool(req.Tool) && patchText != "":
+	case isPatch && patchText != "":
 		return effects.Call{Surface: effects.SurfacePatch, Tool: req.Tool, Command: patchText, Args: req.Args}, opts, true
 	case req.Command != "":
 		return effects.Call{Surface: effects.SurfaceShell, Tool: req.Tool, Command: req.Command, Args: req.Args}, opts, true
@@ -226,6 +227,7 @@ func v2ProtectedSets(f *semanticpb.EffectFact, t *semanticpb.EffectTarget, kind 
 	for _, m := range t.GetProtected() {
 		reason := m.GetReason()
 		switch {
+		case v2IsMVReplaceSymlink(prog, kind, reason):
 		case kind == string(effects.KindRead) && reason == "unresolved":
 		case canonicalKnown && reason == "wrong_dir":
 			// A known canonical absolute path outside $HOME (e.g. a repo fixture
@@ -328,6 +330,9 @@ func v2KnownProtectedMutationProofs(f *semanticpb.EffectFact, flavor effects.Fla
 			continue
 		}
 		r := match.GetReason()
+		if v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), r) {
+			continue
+		}
 		isExactOrLink := r == "exact" || r == "tree" || r == effectrules.ReasonLinkExact || r == "link"
 		p := decide.Proof{Kind: kind, Certainty: decide.CertKnown, Source: effectProofSource}
 		switch match.GetSet() {
@@ -498,6 +503,9 @@ func v2ClassifyEffects(result effects.Result, facts []*semanticpb.EffectFact, ca
 			continue
 		}
 		for _, m := range t.GetProtected() {
+			if v2IsMVReplaceSymlink(f.GetOrigin().GetProgram(), f.GetKind(), m.GetReason()) {
+				continue
+			}
 			exact := m.GetReason() == "exact" || m.GetReason() == "tree" || m.GetReason() == effectrules.ReasonLinkExact || m.GetReason() == "link"
 			if m.GetState() != semantic.ProtectedKnown || !exact || m.GetSet() == effectrules.SetOutsideHome {
 				continue

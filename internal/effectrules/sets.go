@@ -148,9 +148,17 @@ func buildSetsWithResolver(home string, flavor effects.Flavor, rsv resolver) map
 			}
 		}
 	}
-	if flavor == effects.FlavorWindows && hostGOOS == "windows" {
-		if programData := os.Getenv("ProgramData"); filepath.IsAbs(programData) {
-			akFiles = append(akFiles, j(programData, "ssh", "administrators_authorized_keys"))
+	if flavor == effects.FlavorWindows {
+		defaultAdminAK := j(`C:\ProgramData`, "ssh", "administrators_authorized_keys")
+		if !slices.Contains(akFiles, defaultAdminAK) {
+			akFiles = append(akFiles, defaultAdminAK)
+		}
+		if hostGOOS == "windows" {
+			if programData := os.Getenv("ProgramData"); filepath.IsAbs(programData) {
+				if p := j(programData, "ssh", "administrators_authorized_keys"); !slices.Contains(akFiles, p) {
+					akFiles = append(akFiles, p)
+				}
+			}
 		}
 	}
 	sets[SetSSHAuthorizedKeys] = protectedSet{files: akFiles, dirs: []string{ssh}}

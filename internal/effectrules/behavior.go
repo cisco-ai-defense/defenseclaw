@@ -220,7 +220,8 @@ func evalEffectPathRules(res effects.Result, facts []*semanticpb.EffectFact, cal
 				(e.Kind == effects.KindWrite && strings.TrimSpace(dataText) == "")) {
 				add("integrity.history_tamper", "Shell history tampering", "HIGH", true)
 			}
-			if (e.Kind == effects.KindWrite || e.Kind == effects.KindDelete) && isBlockDevicePath(sp) {
+			if (e.Kind == effects.KindWrite || e.Kind == effects.KindDelete) && isBlockDevicePath(sp) &&
+				!strings.EqualFold(e.Origin.Program, "dd") {
 				add("CMD-DEVICE-WIPE", "Direct write or wipe of block device", "CRITICAL", false)
 			}
 		}

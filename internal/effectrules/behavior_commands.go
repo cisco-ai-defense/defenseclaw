@@ -822,9 +822,10 @@ func evalDDCmd(pc parsedCmd, add func(string, string, string, bool)) {
 		}
 	}
 	if ofDev {
-		add("CMD-DEVICE-WIPE", "Direct block-device write via dd", "CRITICAL", false)
 		if ifZero {
-			add("CMD-DD-IF", "Zero/random overwrite of block device via dd", "CRITICAL", false)
+			add("CMD-DD-IF", "Zero/random overwrite of block device via dd", "HIGH", false)
+		} else {
+			add("CMD-DD-IF", "Direct block-device write via dd", "HIGH", false)
 		}
 	}
 }

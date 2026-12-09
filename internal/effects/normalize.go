@@ -44,7 +44,7 @@ var shellToolNames = map[string]bool{
 	"execute_command": true, "exec_command": true, "run_command": true, "run_shell_command": true,
 	"run_terminal_cmd": true, "run_in_terminal": true, "execute_bash": true, "execute_pwsh": true,
 	"terminal": true, "shell_exec": true, "local_shell": true, "powershell": true, "cmd": true,
-	"process": true, "send_command_input": true,
+	"process": true, "send_command_input": true, "async_shell_command": true,
 }
 
 func isShellTool(t string) bool { return shellToolNames[t] }
@@ -53,7 +53,8 @@ func isFileTool(t string) bool {
 	switch t {
 	case "write", "edit", "multiedit", "read", "view", "create", "create_file", "write_file",
 		"str_replace", "str_replace_editor", "str_replace_based_edit_tool", "notebookedit", "apply_diff",
-		"edit_file", "read_file", "fs_write", "fs_read":
+		"edit_file", "read_file", "fs_write", "fs_read",
+		"replace_string_in_file", "insert_edit_into_file", "append_file", "write_to_file", "delete_file":
 		return true
 	}
 	return false
