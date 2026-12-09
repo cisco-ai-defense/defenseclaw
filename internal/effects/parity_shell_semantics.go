@@ -12,8 +12,6 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-const maxParityBraceWords = maxBraceWords
-
 // paritySedBackupPath returns the GNU sed backup target path for file and
 // suffix. When suffix contains "*", GNU sed substitutes file for every "*";
 // otherwise it appends suffix to file (GAP-0414).
@@ -54,7 +52,7 @@ func parityParseCurlSendFile(val string) (string, bool) {
 
 // parityExpandBraceWords expands a POSIX brace list or integer/character range
 // with bash-accurate zero-padding and signed step semantics (GAP-0431) up to
-// maxParityBraceWords. Returns (nil, false) when arg has no brace expansion or
+// maxBraceWords. Returns (nil, false) when arg has no brace expansion or
 // exceeds the cap.
 func parityExpandBraceWords(arg *syntax.Word) ([]*syntax.Word, bool) {
 	if arg == nil || (!strings.Contains(arg.Lit(), "{") && !wordLitHasBrace(arg)) {
@@ -70,7 +68,7 @@ func parityExpandBraceWords(arg *syntax.Word) ([]*syntax.Word, bool) {
 	var out []*syntax.Word
 	var visit func(parts []syntax.WordPart) bool
 	visit = func(parts []syntax.WordPart) bool {
-		if len(out) > maxParityBraceWords {
+		if len(out) > maxBraceWords {
 			return false
 		}
 		for i, part := range parts {
@@ -106,9 +104,9 @@ func parityExpandBraceWords(arg *syntax.Word) ([]*syntax.Word, bool) {
 		}
 		w := &syntax.Word{Parts: slices.Clone(parts)}
 		out = append(out, w)
-		return len(out) <= maxParityBraceWords
+		return len(out) <= maxBraceWords
 	}
-	if !visit(split.Parts) || len(out) < 2 || len(out) > maxParityBraceWords {
+	if !visit(split.Parts) || len(out) < 2 || len(out) > maxBraceWords {
 		return nil, false
 	}
 	return out, true
@@ -170,7 +168,7 @@ func parityExpandRangeBrace(brace *syntax.BraceExp) ([]string, bool) {
 		if upward && n > to || !upward && n < to {
 			break
 		}
-		if len(out) >= maxParityBraceWords {
+		if len(out) >= maxBraceWords {
 			return nil, false
 		}
 		var val string
@@ -259,7 +257,7 @@ func parityExpandLiteralCommaBraces(arg *syntax.Word) ([]*syntax.Word, bool) {
 		return nil, false
 	}
 	expanded, ok := parityExpandLitBraceStrings(lit)
-	if !ok || len(expanded) < 2 || len(expanded) > maxParityBraceWords {
+	if !ok || len(expanded) < 2 || len(expanded) > maxBraceWords {
 		return nil, false
 	}
 	out := make([]*syntax.Word, 0, len(expanded))
@@ -317,7 +315,7 @@ func parityExpandLitBraceStrings(s string) ([]string, bool) {
 		} else {
 			out = append(out, cand)
 		}
-		if len(out) > maxParityBraceWords {
+		if len(out) > maxBraceWords {
 			return nil, false
 		}
 	}

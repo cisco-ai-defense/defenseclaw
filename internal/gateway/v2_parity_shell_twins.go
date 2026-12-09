@@ -12,6 +12,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/awkprog"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"mvdan.cc/sh/v3/syntax"
@@ -342,7 +343,7 @@ func v2PerUserQuotedTeeAssignedKeyLink(cmd, cwd, home string) bool {
 					if !filepath.IsAbs(p) {
 						p = filepath.Join(cwd, p)
 					}
-					if real, err := filepath.EvalSymlinks(p); err == nil && filepath.Clean(real) == keys {
+					if real, err := winpath.EvalLinks(p); err == nil && filepath.Clean(real) == keys {
 						assignedKeyLink[asgn.Name.Value] = true
 					}
 				}

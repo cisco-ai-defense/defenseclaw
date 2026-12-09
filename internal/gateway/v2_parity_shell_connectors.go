@@ -15,6 +15,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/effects/fsres"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
@@ -246,7 +247,7 @@ func v2PathIsSymlinkToAuthorizedKeys(p, home string, resolver fsres.Resolver) bo
 		}
 	}
 	if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		if real, err := filepath.EvalSymlinks(p); err == nil && v2IsAuthorizedKeysPath(real, home) {
+		if real, err := winpath.EvalLinks(p); err == nil && v2IsAuthorizedKeysPath(real, home) {
 			return true
 		}
 	}
