@@ -35,6 +35,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/defenseclaw/defenseclaw/internal/sensor/procprobe"
 )
 
@@ -67,7 +69,10 @@ type darwinSource struct {
 	// watched are the path prefixes worth reporting. ES has no path filter, so
 	// the filtering happens here, immediately after decode and before the
 	// event reaches the buffer.
-	watched []string
+	watched           []string
+	fileDropAccess    bool
+	fileDropRootPaths []string
+	fileDropRoots     []darwinFileDropRoot
 
 	// refusal is whatever eslogger said on stderr before giving up. Endpoint
 	// Security declines a client that lacks Full Disk Access, and the
@@ -92,6 +97,90 @@ const esStartupProbe = 2 * time.Second
 // NewSource returns the macOS Plane C source.
 func NewSource(homeDirs []string) Source {
 	return &darwinSource{buffer: NewBuffer(), watched: watchedPrefixes(homeDirs), owner: procprobe.CachedOwnerName}
+}
+
+func (s *darwinSource) EnableFileDropAccess() { s.fileDropAccess = true }
+
+func (s *darwinSource) SetFileDropRoots(roots []string) {
+	const maxRoots = 32
+	s.fileDropRootPaths = append([]string(nil), roots[:min(len(roots), maxRoots)]...)
+}
+
+// darwinFileDropRoot pins the identity and owner of an additional private
+// directory. eslogger cannot mark a directory, so events for paths under it
+// are admitted only while it is still the same private directory.
+type darwinFileDropRoot struct {
+	path     string
+	identity unix.Stat_t
+}
+
+func validDarwinFileDropRoot(path string) bool {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsRune(path, 0) ||
+		len(path) > 4096 || strings.Count(path, "/") > 64 {
+		return false
+	}
+	// Supplemental access is limited to temporary trees. Owner and mode are
+	// checked after opening the directory without following any symlink.
+	return strings.HasPrefix(path, "/private/tmp/") ||
+		strings.HasPrefix(path, "/private/var/folders/")
+}
+
+func privateDarwinFileDropDirectory(stat unix.Stat_t) bool {
+	return stat.Mode&unix.S_IFMT == unix.S_IFDIR && stat.Mode&0o077 == 0 &&
+		stat.Uid != 0 && stat.Dev != 0 && stat.Ino != 0
+}
+
+func pinDarwinFileDropRoot(path string) (darwinFileDropRoot, bool) {
+	if !validDarwinFileDropRoot(path) {
+		return darwinFileDropRoot{}, false
+	}
+	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	fd, err := unix.Open("/", flags, 0)
+	if err != nil {
+		return darwinFileDropRoot{}, false
+	}
+	for component := range strings.SplitSeq(path[1:], "/") {
+		next, err := unix.Openat(fd, component, flags, 0)
+		_ = unix.Close(fd)
+		if err != nil {
+			return darwinFileDropRoot{}, false
+		}
+		fd = next
+	}
+	defer unix.Close(fd)
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil || !privateDarwinFileDropDirectory(stat) {
+		return darwinFileDropRoot{}, false
+	}
+	return darwinFileDropRoot{path: path, identity: stat}, true
+}
+
+func (r darwinFileDropRoot) contains(path string, uid int) bool {
+	if uid != int(r.identity.Uid) || !strings.HasPrefix(path, r.path+"/") {
+		return false
+	}
+	// At admission the root must still name the pinned directory. A
+	// replaced directory, a symlink, or a change to shared permissions
+	// does not inherit the old owner's scope.
+	var current unix.Stat_t
+	return unix.Lstat(r.path, &current) == nil && privateDarwinFileDropDirectory(current) &&
+		current.Uid == r.identity.Uid && current.Dev == r.identity.Dev && current.Ino == r.identity.Ino &&
+		current.Btim == r.identity.Btim && current.Gen == r.identity.Gen
+}
+
+func (s *darwinSource) qualifiesFileDropPath(path string, uid int) bool {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || len(path) > 4096 || strings.ContainsRune(path, 0) {
+		return false
+	}
+	if esWithinFileDropRoots(s.watched, path) {
+		return true
+	}
+	for _, root := range s.fileDropRoots {
+		if root.contains(path, uid) {
+			return true
+		}
+	}
+	return false
 }
 
 func watchedPrefixes(homeDirs []string) []string {
@@ -135,7 +224,7 @@ func (s *darwinSource) Start(ctx context.Context) error {
 			"plane: Endpoint Security needs root; re-run the gateway elevated")
 	}
 
-	args := append([]string{}, esloggerEvents...)
+	args := darwinESLoggerArgs(s.fileDropAccess)
 	cmd := exec.CommandContext(ctx, esloggerPath, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -150,7 +239,8 @@ func (s *darwinSource) Start(ctx context.Context) error {
 	}
 	s.cmd = cmd
 	s.coverage = Coverage{
-		Mechanism: "Endpoint Security (eslogger: " + strings.Join(esloggerEvents, ", ") + ")",
+		Mechanism:      "Endpoint Security (eslogger: " + strings.Join(args, ", ") + ")",
+		FileDropAccess: s.fileDropAccess,
 		// Endpoint Security has no account-creation or privilege event of
 		// its own, but both tactics are still delivered: they are
 		// recognised from the argument vector of the exec that performs
@@ -168,6 +258,22 @@ func (s *darwinSource) Start(ctx context.Context) error {
 			KindExec, KindExit, KindFileRead, KindFileWrite,
 			KindIdentity, KindPrivilege,
 		},
+	}
+	if s.fileDropAccess {
+		s.fileDropRoots = nil
+		rejected := 0
+		for _, path := range s.fileDropRootPaths {
+			root, ok := pinDarwinFileDropRoot(path)
+			if !ok {
+				rejected++
+				continue
+			}
+			s.fileDropRoots = append(s.fileDropRoots, root)
+		}
+		if rejected != 0 {
+			s.coverage.Limitations = append(s.coverage.Limitations,
+				fmt.Sprintf("%d configured file-drop roots were unavailable or not private owner directories", rejected))
+		}
 	}
 
 	s.wg.Add(2)
@@ -221,6 +327,14 @@ func (s *darwinSource) Start(ctx context.Context) error {
 		_ = s.Close()
 	}()
 	return nil
+}
+
+func darwinESLoggerArgs(fileDropAccess bool) []string {
+	args := append([]string(nil), esloggerEvents...)
+	if fileDropAccess {
+		args = append(args, "write")
+	}
+	return args
 }
 
 // startupRefusal renders why eslogger gave up.
@@ -296,7 +410,11 @@ func (s *darwinSource) readEvents(stdout interface{ Read([]byte) (int, error) })
 }
 
 func (s *darwinSource) translate(message esMessage) (Event, bool) {
-	event, ok := translateES(message, s.watched, s.owner)
+	var fileDropPath func(string, int) bool
+	if s.fileDropAccess {
+		fileDropPath = s.qualifiesFileDropPath
+	}
+	event, ok := translateES(message, s.watched, s.owner, fileDropPath)
 	if ok && event.Kind == KindExec && event.Exe != "" {
 		var payload esEvent
 		if json.Unmarshal(message.Event, &payload) == nil && payload.Exec != nil {

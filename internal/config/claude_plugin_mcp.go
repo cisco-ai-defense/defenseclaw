@@ -17,6 +17,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,7 +52,7 @@ func claudePluginMCPServers(claudeDir string) []MCPServerEntry {
 	var registry struct {
 		Plugins map[string]json.RawMessage `json:"plugins"`
 	}
-	if json.Unmarshal(data, &registry) != nil {
+	if json.Unmarshal(bytes.TrimPrefix(data, utf8BOM), &registry) != nil {
 		return nil
 	}
 	ids := make([]string, 0, len(registry.Plugins))

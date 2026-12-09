@@ -223,6 +223,9 @@ type profileDecision struct {
 	// holderFallback marks an OSS hook decision made with an unconfirmed
 	// account holder. Code-proven action findings still enforce on that path.
 	holderFallback bool
+	// Selection is "priority" for a decision guardrail.profile_selection:
+	// priority made (guardrail_profile_priority.go), "" under strictest.
+	Selection string
 }
 
 // guardrailProfileSet is every profile derived from one configuration.
@@ -231,6 +234,11 @@ type guardrailProfileSet struct {
 	profiles       map[string]config.DerivedGuardrailProfile
 	assignments    []config.ProfileAssignment
 	defaultProfile string
+	// priority is guardrail.profile_selection: priority, and ranks each
+	// profile's priority (guardrail_profile_priority.go); nil under
+	// strictest.
+	priority bool
+	ranks    map[string]int
 	// groupCheck is the last look at whether the assignments' groups exist.
 	groupCheck profileGroupCheck
 	// rules holds the compiled rule pack of every scope a derived profile
@@ -279,6 +287,8 @@ func newGuardrailProfileSet(cfg *config.Config, cache *guardrail.RulePackCache, 
 		profiles:       derived,
 		assignments:    append([]config.ProfileAssignment(nil), cfg.Guardrail.ProfileAssignments...),
 		defaultProfile: strings.TrimSpace(cfg.Guardrail.DefaultProfile),
+		priority:       cfg.Guardrail.PrioritySelection(),
+		ranks:          profileRanks(cfg),
 		rules:          make(map[string]*compiledRulePackCategories),
 		packs:          make(map[string]*guardrail.RulePack),
 		matches:        newProfileMatchCache(),
@@ -1165,6 +1175,13 @@ func (set *guardrailProfileSet) matchResolved(subject *profileSubject, res ident
 		key = set.groupSIDs.matchKey(key)
 	}
 	if decision, ok := set.matches.get(key); ok {
+		// A cached proven decision is still the last profile this account
+		// proved. Outage recovery must not use a stale decision from another
+		// connector of the same account incarnation.
+		if set.priority && subject != nil && source != "" && decision.Refused == "" &&
+			len(decision.Unproven) == 0 && !decision.holderFallback {
+			set.provenProfiles.noteScoped(res.Incarnation, priorityProofScope(subject, connectorName, agent), decision.Name)
+		}
 		return decision
 	}
 	decision := set.selectProfile(subject, res, source, connectorName, scans, path, agent)
@@ -1795,6 +1812,9 @@ func proxyGuardrailProfileTelemetryFor(ctx context.Context) guardrailProfileTele
 // attributes for one decision record.
 type guardrailProfileTelemetry struct {
 	Name, Digest, Match, MatchedGroup observability.Optional[string]
+	// Selection is "priority" under guardrail.profile_selection: priority,
+	// absent under strictest.
+	Selection observability.Optional[string]
 }
 
 // guardrailProfileTelemetryFor returns the profile attributes for a record
@@ -1819,6 +1839,9 @@ func guardrailProfileTelemetryFor(ctx context.Context) guardrailProfileTelemetry
 
 func guardrailProfileTelemetryFromDecision(d profileDecision) guardrailProfileTelemetry {
 	out := guardrailProfileTelemetry{Match: observability.Present(d.Match)}
+	if d.Selection != "" {
+		out.Selection = observability.Present(d.Selection)
+	}
 	if d.Refused != "" {
 		// A candidate profile is not the caller's proven policy. Keep the
 		// refusal match without recording an inferred profile or group.
@@ -2145,6 +2168,13 @@ func (a *APIServer) serveGuardrailProfileResolve(w http.ResponseWriter, r *http.
 	}
 	out["subject_source"] = decision.SubjectSource
 	out["assignment"] = decision.Assignment
+	if set.priority {
+		// Priority selection names its rule and the chosen profile's rank
+		// (0 for the default profile, which ranks below all); strictest
+		// output is unchanged.
+		out["selection"] = config.ProfileSelectionPriority
+		out["priority"] = set.base.Guardrail.ProfilePriority(decision.Name)
+	}
 	warnings := profileExplainWarnings(set, decision, subject, own || query.Get("fresh_groups") == "1")
 	if len(decision.Unproven) > 0 {
 		out["unproven_facts"] = decision.Unproven

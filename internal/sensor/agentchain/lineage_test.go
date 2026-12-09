@@ -277,6 +277,28 @@ func TestAPollRelinksAChildListedBeforeItsRecycledParent(t *testing.T) {
 	}
 }
 
+func TestFileDropProcessPollEnrichesKernelRecordOnlyOnExactBirth(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(1_760_000_000, 0)
+	clock, _ := fixedClock(start.Add(time.Second))
+	tracker := newTracker(lineageTTL, clock)
+	tracker.ObserveExecEvent(ExecObservation{
+		PID: 70, PPID: 1, Name: "claude", ExecID: "kernel-exec", StartNS: start.UnixNano(),
+	})
+	owner, other := 501, 502
+	tracker.ObserveProcessTable([]ProcessRow{{PID: 70, PPID: 1, Name: "claude", Start: start.Add(time.Nanosecond), UID: &other}})
+	lineage, ok := tracker.Lineage(70, "kernel-exec")
+	if !ok || lineage.SessionRoot.UID != nil {
+		t.Fatalf("nonmatching birth supplied an owner: %+v", lineage.SessionRoot)
+	}
+	tracker.ObserveProcessTable([]ProcessRow{{PID: 70, PPID: 1, Name: "claude", Start: start, UID: &owner}})
+	tracker.ObserveProcessTable([]ProcessRow{{PID: 70, PPID: 1, Name: "claude", Start: start, UID: &other}})
+	lineage, ok = tracker.Lineage(70, "kernel-exec")
+	if !ok || lineage.SessionRoot.UID == nil || *lineage.SessionRoot.UID != owner {
+		t.Fatalf("expected verified owner from the exact birth: %+v", lineage.SessionRoot)
+	}
+}
+
 // TestProcessTablePollDoesNotRenameAKernelRecord pins that a poll row, whose
 // name is the 15-byte comm, does not overwrite what the kernel's exec record
 // said -- and that a row whose start shows another process does replace it.

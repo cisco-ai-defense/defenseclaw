@@ -17,9 +17,17 @@ import (
 // bundled file against their recorded hashes; the identity check also binds
 // the manifest and signer to the state. The returned config is rendered from
 // those same bytes for comparison with the installed config.
+//
+// The config is config.yaml with the owner overlay the owner decision names
+// for the bundle (Store.OwnerOverlayFor), the config the apply installs.
 func VerifiedCurrentDigest(ctx context.Context, store *Store, ref *Ref, platform string, layout DeviceLayout,
 	digester PolicyDigester) (string, []byte, error) {
-	digest, rendered, _, err := verifiedVersionDigest(ctx, store, ref, platform, layout, store.VersionDir(ref.Dir), digester)
+	overlay, err := store.OwnerOverlayFor(ref)
+	if err != nil {
+		return "", nil, err
+	}
+	digest, rendered, _, err := verifiedVersionDigest(ctx, store, ref, platform, layout, store.VersionDir(ref.Dir), digester,
+		func(*Bundle) (string, error) { return overlay, nil })
 	return digest, rendered, err
 }
 
@@ -36,7 +44,21 @@ func VerifiedReceiptDigest(ctx context.Context, store *Store, receipt *Receipt, 
 	}
 	ref := &Ref{BundleID: receipt.BundleID, Version: receipt.Version, ManifestSHA256: receipt.ManifestSHA256,
 		Dir: receipt.Dir, SignerKeyID: receipt.SignerKeyID}
-	digest, rendered, signedProductVersion, err := verifiedVersionDigest(ctx, store, ref, platform, layout, installedRoot, digester)
+	// The installed config is config.yaml alone or with one of the owner
+	// overlays it lists: the receipt's config hash says which.
+	pick := func(b *Bundle) (string, error) {
+		overlays, variants, err := EffectiveConfigVariants(b, installedRoot)
+		if err != nil {
+			return "", err
+		}
+		for i, rendered := range variants {
+			if sha256Hex(rendered) == receipt.ConfigSHA256 {
+				return overlays[i], nil
+			}
+		}
+		return "", nil
+	}
+	digest, rendered, signedProductVersion, err := verifiedVersionDigest(ctx, store, ref, platform, layout, installedRoot, digester, pick)
 	if err != nil {
 		return "", false, err
 	}
@@ -49,9 +71,20 @@ func VerifiedReceiptDigest(ctx context.Context, store *Store, receipt *Receipt, 
 // verifiedVersionDigest also returns the signed product version. Settle uses
 // it to decide whether an old receipt's signed digest is comparable with the
 // digest this build computes for the same stored bundle.
+//
+// overlay picks the owner overlay of the stored bundle whose effective
+// config is digested and rendered ("" for config.yaml alone).
 func verifiedVersionDigest(ctx context.Context, store *Store, ref *Ref, platform string, layout DeviceLayout,
-	installedRoot string, digester PolicyDigester) (string, []byte, string, error) {
-	b, err := store.ReadVersion(ref)
+	installedRoot string, digester PolicyDigester, overlay func(*Bundle) (string, error)) (string, []byte, string, error) {
+	signed, err := store.ReadVersion(ref)
+	if err != nil {
+		return "", nil, "", err
+	}
+	key, err := overlay(signed)
+	if err != nil {
+		return "", nil, "", err
+	}
+	b, err := WithOwnerOverlay(signed, key)
 	if err != nil {
 		return "", nil, "", err
 	}

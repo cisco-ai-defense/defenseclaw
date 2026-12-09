@@ -91,10 +91,29 @@ RULES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
     # validate command output against these schemas and read the guide.
     (("packaging/mdm/contract/",), frozenset({"go", "packaging"})),
     (("docs-site/", "docs/"), frozenset({"docs"})),
+    # Protection README headings and summaries are emitted into rules-catalog.json.
+    (("policies/guardrail-use-cases/*/README.md",), frozenset({"docs", "go", "checks"})),
     (("*.md", "*.mdx"), frozenset({"docs"})),
     (("macos/",), frozenset({"macos_app"})),
     (("third_party/",), frozenset({"go"})),
     (("shields/",), frozenset({"go", "python", "packaging", "managed", "checks"})),
+    # Offline benchmark datasets, labeller scripts, results and schemas stay
+    # in-repo without triggering full product PR CI; benchmarks/s7/ keeps
+    # running the Python suite (which executes the S7 scorer tests) and Go
+    # benchmark harnesses stay on the Go suite.
+    (
+        (
+            "benchmarks/scripts/",
+            "benchmarks/results/",
+            "benchmarks/fixtures/",
+            "benchmarks/adjudication/",
+            "benchmarks/llm_judge/",
+            "benchmarks/schema/",
+            "benchmarks/datasets.lock.json",
+            "benchmarks/coverage-report.mapping.json",
+        ),
+        frozenset(),
+    ),
     (("*.go", "go.mod", "go.sum"), frozenset({"go"})),
     (("cli/defenseclaw/tui/", "cli/tests/tui/"), frozenset({"tui"})),
     (

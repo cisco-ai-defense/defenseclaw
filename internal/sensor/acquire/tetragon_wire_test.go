@@ -397,15 +397,24 @@ func TestKernelStatusAgainstAnOlderHelper(t *testing.T) {
 // TestOperationSetIsPinned pins the closed protocol: exactly these ops are
 // served, each still fieldless.
 func TestOperationSetIsPinned(t *testing.T) {
-	ops := []string{OpProcesses, OpConnections, OpEvents, OpDNS, OpHealth, OpKernelStatus}
-	if !reflect.DeepEqual(ops, []string{"processes", "connections", "events", "dns", "health", "kernel_status"}) {
+	ops := []string{
+		OpProcesses, OpProcessesWithOwnership, OpConnections, OpEvents, OpEventsWithFileAccess,
+		OpDNS, OpDNSWithEvidence, OpHealth, OpKernelStatus, OpDiscovery,
+	}
+	want := []string{
+		"processes", "processes_with_ownership", "connections", "events", "events_with_file_access",
+		"dns", "dns_with_evidence", "health", "kernel_status", "discovery",
+	}
+	if !reflect.DeepEqual(ops, want) {
 		t.Fatalf("op names %v", ops)
 	}
-	if got := requestFieldCount(Request{Version: protocolVersion, Op: OpKernelStatus}); got != 2 {
-		t.Fatalf("Request carries %d fields", got)
+	for _, op := range ops {
+		if got := requestFieldCount(Request{Version: protocolVersion, Op: op}); got != 2 {
+			t.Fatalf("%s request carries %d fields", op, got)
+		}
 	}
 	if protocolVersion != 1 {
-		t.Fatalf("protocolVersion %d: the Tetragon fields are additive", protocolVersion)
+		t.Fatalf("protocolVersion %d: these operations are additive", protocolVersion)
 	}
 }
 

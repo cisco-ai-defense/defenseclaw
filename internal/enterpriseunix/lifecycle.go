@@ -179,6 +179,10 @@ type lifecycle struct {
 	env    *Env
 	opts   Options
 	result *enterprisestatus.Result
+	// A repeated bundle delivery checks restart deferral after owner
+	// reselection, before the candidate config is used by a transaction.
+	deferCurrentBundleConfig bool
+	restartDeferredReason    string
 	// A path-triggered ensure waits at most once. A change first seen at the
 	// later apply decision asks Run to release the lock and marker before it
 	// waits, then start a fresh attempt against the settled inputs.
@@ -332,6 +336,11 @@ type lifecycle struct {
 	osPlan *openshellPlan
 	// bundle is the signed policy bundle this run applies (nil for none).
 	bundle *bundleRun
+	// owner is the machine owner decision this run applies (owner.go);
+	// ownerReselect lets the next current-bundle config of this run decide
+	// the owner again (an ensure in bundle mode).
+	owner         *ownerRun
+	ownerReselect bool
 	// currentBundleGeneration attributes a plain ensure or repeat that
 	// applies the current confirmed bundle's config.
 	currentBundleGeneration *configwrite.Options
@@ -813,6 +822,9 @@ func (l *lifecycle) run(ctx context.Context) (failure int) {
 			return l.requireProtectedTargets(l.applyBundle(ctx, record))
 		}
 		code := l.ensureInstalled(ctx, record, l.apply)
+		// An owner change this ensure applied is recorded once the
+		// deployment holds its config (owner.go).
+		l.finishOwnerChange()
 		if l.pathTriggerLateWait {
 			return 0
 		}

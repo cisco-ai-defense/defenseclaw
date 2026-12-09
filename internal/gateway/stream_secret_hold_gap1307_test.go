@@ -33,8 +33,9 @@ import (
 // gap1307Pause is the upstream quiet time of the rows (the gate: 30 s or
 // more); gap1307Slack is the scheduling slack over the hold's idle bound.
 const (
-	gap1307Pause = 30 * time.Second
-	gap1307Slack = 2500 * time.Millisecond
+	gap1307KeepAlive = 60 * time.Millisecond
+	gap1307Pause     = 360 * time.Millisecond // 6x keep-alive interval, matching 30s / 5s in prod
+	gap1307Slack     = 240 * time.Millisecond
 )
 
 // gap1307Converse is a Bedrock ConverseStream of a non-Anthropic model: an
@@ -259,6 +260,8 @@ func gap1307Serve(t *testing.T, path gap1307Path, rows []gap1265Row) ([]gap1307R
 		case "llm":
 			prov := &gap1307Provider{chunks: gap0429Chunks(row.pieces), at: row.at, pause: row.pause, clock: clock}
 			proxy, req := newTestProxy(t, prov, w, "action"), chatReq("", row)
+			proxy.streamHoldPartialAgeForTest = gap1307KeepAlive
+			proxy.streamKeepAliveAfterForTest = gap1307KeepAlive
 			serve = func() { proxy.handleChatCompletion(rec, req) }
 		case "raw-forward":
 			up := gap1307Upstream(t, streamTailFormat{}, true, row.pieces, row.at, row.pause, clock)
@@ -267,10 +270,14 @@ func gap1307Serve(t *testing.T, path gap1307Path, rows []gap1265Row) ([]gap1307R
 				registered = true
 			}
 			proxy, req := newTestProxy(t, &mockProvider{}, w, "action"), chatReq(up.URL, row)
+			proxy.streamHoldPartialAgeForTest = gap1307KeepAlive
+			proxy.streamKeepAliveAfterForTest = gap1307KeepAlive
 			serve = func() { proxy.handleChatCompletion(rec, req) }
 		default:
 			up := gap1307Upstream(t, path.format, false, row.pieces, row.at, row.pause, clock)
 			proxy, req := newTestProxy(t, &mockProvider{}, w, "action"), streamTailWithTier(streamTailRequest(t, path.format, "", up.URL), row.pack, row.managed)
+			proxy.streamHoldPartialAgeForTest = gap1307KeepAlive
+			proxy.streamKeepAliveAfterForTest = gap1307KeepAlive
 			serve = func() { proxy.handlePassthrough(rec, req) }
 		}
 		runs[i] = run{rec: rec, watch: w, clock: clock, serve: serve}
@@ -356,7 +363,7 @@ func TestGAP1307QuietOpenRunReachesClientPart3(t *testing.T) { gap1307QuietOpenR
 // gap1307QuietOpenRun runs the paths of gap1307Paths whose index is part
 // modulo 3.
 func gap1307QuietOpenRun(t *testing.T, part int) {
-	bound := streamHoldMaxPartialAge + gap1307Slack
+	bound := gap1307KeepAlive + gap1307Slack
 	prose := gap0429Pieces(retestFiller(1500)[:1500], 24, nil)
 	portThenText := append(append([]string(nil), prose...), "The service listens on port 8080", " and the tests passed.\n")
 	card := gap1091Value("card-visa-spaced", gap1091Group(gap1091Card(t, "4", 16), " ", 4, 4, 4, 4))
@@ -459,7 +466,7 @@ func TestGAP1320MaskedReleaseSendsNoRawRunStart(t *testing.T) {
 			gap1265Row{name: "token", tier: tier.name, pack: tier.pack, managed: tier.managed, pieces: tp, at: ta, pause: gap1307Pause, secret: tok},
 		)
 	}
-	bound := streamHoldMaxPartialAge + gap1307Slack
+	bound := gap1307KeepAlive + gap1307Slack
 	results, _ := gap1307Serve(t, path, rows)
 	for i, row := range rows {
 		res := results[i]
@@ -490,7 +497,7 @@ func TestGAP2170BedrockUnsignedQuietHoldKeepsMaskedBytes(t *testing.T) {
 		rows = append(rows, gap1265Row{
 			name: "answer-digit-run", tier: pack, pack: pack,
 			pieces: pieces, at: len(pieces) - 1,
-			pause: streamKeepAliveAfter + 400*time.Millisecond,
+			pause: gap1307KeepAlive + 120*time.Millisecond,
 		})
 	}
 	results, _ := gap1307Serve(t, gap1307Path{

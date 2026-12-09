@@ -3829,6 +3829,7 @@ func (s *Sidecar) setEventRouter(router *EventRouter) {
 		}
 		router.bindObservabilityV8Capabilities(emitter, lifecycle)
 		router.generationSource = s.Generation
+		router.runtimeLifecycleSource = s.aiRuntimeSnapshot
 		// Operator tool and MCP blocks come from the live config.
 		if router.policy != nil {
 			router.policy = router.policy.WithConfig(s.currentConfig)

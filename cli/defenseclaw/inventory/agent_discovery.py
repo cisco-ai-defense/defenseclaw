@@ -1605,7 +1605,10 @@ def _resolves_unchanged_since(
     holders = _data_dir_holders(data_dir)
     always = {resolved, os.path.dirname(resolved)}
     for checked in dict.fromkeys(chain):
-        if checked not in always and os.path.normcase(checked) in holders:
+        normalized = os.path.normcase(checked)
+        if normalized.startswith("\\\\?\\"):
+            normalized = normalized[4:]
+        if checked not in always and normalized in holders:
             continue
         try:
             info = os.lstat(checked)

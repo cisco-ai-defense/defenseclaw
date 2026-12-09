@@ -22,7 +22,6 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
-	"github.com/defenseclaw/defenseclaw/internal/peversion"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
@@ -49,7 +48,7 @@ func readAVCVersion(ctx context.Context) (string, error) {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		raw, err := peversion.StringValue(executable, "FileVersion")
+		raw, err := winpath.PEVersionStringValue(executable, "FileVersion")
 		if err != nil {
 			return "", err
 		}
@@ -97,7 +96,7 @@ func readInstalledProductVersion() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return peversion.StringValue(filepath.Join(roots.InstallRoot, "bin", "defenseclaw-gateway.exe"), "ProductVersion")
+	return winpath.PEVersionStringValue(filepath.Join(roots.InstallRoot, "bin", "defenseclaw-gateway.exe"), "ProductVersion")
 }
 
 // readOSVersion is major.minor.build from RtlGetVersion, which, unlike

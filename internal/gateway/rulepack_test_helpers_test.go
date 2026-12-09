@@ -14,11 +14,75 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	policyassets "github.com/defenseclaw/defenseclaw/policies"
 )
+
+type cachedCompiledRulePackEntry struct {
+	once     sync.Once
+	compiled *compiledRulePackCategories
+	err      error
+}
+
+var shippedCompiledRulePackCache sync.Map // clean abs dir -> *cachedCompiledRulePackEntry
+
+// isShippedGuardrailPackDirForTest reports whether dir is one of the
+// immutable checked-in rule packs (default, strict, permissive) under the
+// repository policies tree.
+func isShippedGuardrailPackDirForTest(t testing.TB, dir string) (string, bool) {
+	t.Helper()
+	if strings.TrimSpace(dir) == "" {
+		return "", false
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", false
+	}
+	absDir = filepath.Clean(absDir)
+	root, err := filepath.Abs(filepath.Join("..", "..", "policies", "guardrail"))
+	if err != nil {
+		return "", false
+	}
+	for _, tier := range []string{"default", "strict", "permissive"} {
+		if absDir == filepath.Clean(filepath.Join(root, tier)) {
+			return absDir, true
+		}
+	}
+	return "", false
+}
+
+// mustCompileRulePackForTest compiles dir into an immutable rule-pack
+// generation, reusing a sync.Once-cached generation for the checked-in
+// default/strict/permissive packs so repeated tests avoid recompiling CEL
+// and regex engines from disk.
+func mustCompileRulePackForTest(t testing.TB, dir string) *compiledRulePackCategories {
+	t.Helper()
+	if key, ok := isShippedGuardrailPackDirForTest(t, dir); ok {
+		val, _ := shippedCompiledRulePackCache.LoadOrStore(key, &cachedCompiledRulePackEntry{})
+		entry := val.(*cachedCompiledRulePackEntry)
+		entry.once.Do(func() {
+			rp, err := guardrail.LoadRulePack(key)
+			if err != nil {
+				entry.err = err
+				return
+			}
+			entry.compiled, entry.err = compileRulePackCategories(rp)
+		})
+		if entry.err != nil {
+			t.Fatalf("compileRulePackCategories(%q): %v", dir, entry.err)
+		}
+		return entry.compiled
+	}
+	pack := mustLoadRulePack(t, dir)
+	compiled, err := compileRulePackCategories(pack)
+	if err != nil {
+		t.Fatalf("compileRulePackCategories(%q): %v", dir, err)
+	}
+	return compiled
+}
 
 func mustLoadRulePack(t testing.TB, dir string) *guardrail.RulePack {
 	t.Helper()

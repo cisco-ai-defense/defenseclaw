@@ -1487,6 +1487,108 @@ def _check_sandbox(
 _SANDBOX_KERNEL_FEED_LABEL = "Sandbox kernel feed"
 _SANDBOX_KERNEL_FEED_CHECK_ID = "doctor.sandbox.kernel-feed"
 
+_FILE_DROP_KERNEL_LABEL = "File-drop kernel support"
+_FILE_DROP_KERNEL_CHECK_ID = "doctor.ai-discovery.file-drop-kernel"
+# Linux 5.15 added FAN_REPORT_PIDFD; the file-drop fanotify group needs it.
+_FILE_DROP_PIDFD_MIN_KERNEL = (5, 15)
+_FAN_CLASS_NOTIF = 0x00000000
+_FAN_CLOEXEC = 0x00000001
+_FAN_NONBLOCK = 0x00000002
+_FAN_REPORT_PIDFD = 0x00000080
+
+
+def _linux_kernel_release_tuple(release: str) -> tuple[int, int] | None:
+    match = re.match(r"(\d+)\.(\d+)", release)
+    return (int(match.group(1)), int(match.group(2))) if match else None
+
+
+def _probe_fanotify_report_pidfd() -> bool | None:
+    """Ask the kernel directly whether fanotify accepts FAN_REPORT_PIDFD.
+
+    Only conclusive with CAP_SYS_ADMIN: without it the kernel answers EPERM
+    for any such group, which says nothing about the flag, so that is None.
+    """
+    import ctypes  # noqa: PLC0415 - Linux probe only
+
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        init = libc.fanotify_init
+    except (OSError, AttributeError):
+        return None
+    init.argtypes = [ctypes.c_uint, ctypes.c_uint]
+    init.restype = ctypes.c_int
+    fd = init(_FAN_CLASS_NOTIF | _FAN_CLOEXEC | _FAN_NONBLOCK | _FAN_REPORT_PIDFD, os.O_RDONLY)
+    if fd >= 0:
+        os.close(fd)
+        return True
+    return False if ctypes.get_errno() == errno.EINVAL else None
+
+
+def _check_file_drop_kernel(
+    cfg,
+    r: _DoctorResult,
+    *,
+    os_name: str | None = None,
+    release: str | None = None,
+    probe=None,
+    secure_client: bool | None = None,
+    managed: bool | None = None,
+) -> None:
+    """The File-drop kernel support row: Linux, only when file-drop detection is on.
+
+    File-drop detection on Linux needs fanotify's FAN_REPORT_PIDFD, which
+    Linux 5.15 added. On an older kernel the sensor still runs Plane C but
+    cannot report file drops (GAP-3992), so the row names that limit and the
+    fix instead of leaving only a runtime coverage note.
+    """
+    from defenseclaw.config import runtime_plane_c_selected
+    from defenseclaw.platform_support import host_os
+
+    runtime = getattr(getattr(cfg, "ai_discovery", None), "runtime", None)
+    if (os_name or host_os()) != "linux" or runtime is None:
+        return
+    if not (bool(getattr(runtime, "enable_file_drop_detection", False)) and runtime_plane_c_selected(runtime)):
+        return
+    # The sensor keeps file-drop off under the Secure Client profile, so the
+    # kernel cannot limit it there.
+    if secure_client if secure_client is not None else _doctor_secure_client(cfg):
+        return
+    kernel = release if release is not None else os.uname().release
+    supported = (probe or _probe_fanotify_report_pidfd)()
+    how = "probed"
+    if supported is None:
+        version = _linux_kernel_release_tuple(kernel)
+        if version is None:
+            _emit(
+                "skip", _FILE_DROP_KERNEL_LABEL,
+                f"kernel {kernel or 'unknown'}: cannot tell whether fanotify supports FAN_REPORT_PIDFD",
+                r=r, check_id=_FILE_DROP_KERNEL_CHECK_ID,
+            )
+            return
+        supported = version >= _FILE_DROP_PIDFD_MIN_KERNEL
+        how = "by kernel version"
+    if supported:
+        _emit(
+            "pass", _FILE_DROP_KERNEL_LABEL,
+            f"kernel {kernel} supports fanotify FAN_REPORT_PIDFD ({how})",
+            r=r, check_id=_FILE_DROP_KERNEL_CHECK_ID,
+        )
+        return
+    _emit(
+        "warn", _FILE_DROP_KERNEL_LABEL,
+        f"kernel {kernel} lacks fanotify FAN_REPORT_PIDFD ({how}), so file-drop detection "
+        "is unavailable on this host; the rest of Plane C still runs",
+        r=r, check_id=_FILE_DROP_KERNEL_CHECK_ID,
+        reason_code="file-drop-kernel-no-pidfd",
+        remediation=(
+            "ask your administrator to move this computer to Linux 5.15 or later, or to turn "
+            "ai_discovery.runtime.enable_file_drop_detection off in the managed configuration"
+            if (managed if managed is not None else _doctor_managed(cfg))
+            else "run this host on Linux 5.15 or later, or turn the Preview feature off with "
+            "`defenseclaw config set ai_discovery.runtime.enable_file_drop_detection false`"
+        ),
+    )
+
 
 def _check_sandbox_kernel_feed(
     cfg,
@@ -14762,6 +14864,82 @@ def _check_decision_model(cfg, r: _DoctorResult, *, live_health: dict | None = N
 
 
 
+def _check_semantic_tool_result_worker(cfg, r: _DoctorResult) -> None:
+    """Check the opted-in local detector socket without sending text."""
+    strategy = getattr(getattr(cfg, "guardrail", None), "detection_strategy_tool_result", "")
+    if strategy not in ("regex_and_semantic", "semantic_only") or _doctor_managed(cfg):
+        return
+
+    label = "Semantic tool-result worker"
+    check_id = "semantic_tool_result_worker"
+    unset = "defenseclaw config unset guardrail.detection_strategy_tool_result"
+    if sys.platform not in ("darwin", "linux"):
+        _emit(
+            "fail",
+            label,
+            f"unsupported on {sys.platform}",
+            r=r,
+            check_id=check_id,
+            reason_code="semantic_worker_unsupported_platform",
+            remediation=unset,
+        )
+        return
+
+    data_dir = _gateway_store_dir(cfg)
+    if not data_dir:
+        _emit(
+            "warn",
+            label,
+            "gateway data directory is unavailable",
+            r=r,
+            check_id=check_id,
+            reason_code="semantic_worker_store_unknown",
+            remediation="Verify that the gateway configuration is readable and names a valid data_dir",
+        )
+        return
+
+    path = Path(data_dir) / "semantic-detector.sock"
+    try:
+        parent = path.parent
+        if not parent.is_absolute() or os.path.realpath(parent) != os.path.normpath(parent):
+            raise OSError("detector directory must be absolute and free of symlinks")
+        geteuid = getattr(os, "geteuid", None)
+        if geteuid is None:
+            raise OSError("POSIX user identity is unavailable")
+        uid = geteuid()
+        parent_info = parent.lstat()
+        if (
+            not stat.S_ISDIR(parent_info.st_mode)
+            or parent_info.st_uid != uid
+            or stat.S_IMODE(parent_info.st_mode) != 0o700
+        ):
+            raise OSError("detector directory must be owned by the current user and mode 0700")
+        info = path.lstat()
+        if (
+            not stat.S_ISSOCK(info.st_mode)
+            or info.st_uid != uid
+            or stat.S_IMODE(info.st_mode) != 0o600
+        ):
+            raise OSError("detector socket must be owned by the current user and mode 0600")
+        with socket.socket(socket.AF_UNIX) as conn:
+            conn.settimeout(0.5)
+            conn.connect(str(path))
+    except OSError as exc:
+        _emit(
+            "fail",
+            label,
+            f"{path}: {exc}",
+            r=r,
+            check_id=check_id,
+            reason_code="semantic_worker_unreachable",
+            remediation=(
+                f"Start the worker with 'defenseclaw guardrail semantic start' or disable it with '{unset}'"
+            ),
+        )
+        return
+    _emit("pass", label, f"socket reachable at {path}", r=r, check_id=check_id)
+
+
 def _check_guardrail_cascade(cfg, r: _DoctorResult) -> None:
     """``Guardrail cascade`` row, only when guardrail.cascade is set at some
     scope. FAIL when the gateway found it invalid (the guardrail then decides
@@ -17475,6 +17653,13 @@ def doctor(
     cfg = app.cfg
     mode = "plan" if do_fix and dry_run else "repair" if do_fix else "check"
     r = _DoctorResult(mode=mode, passive=passive or dry_run, list_processes=not passive)
+    _prev_json_mode = _json_mode
+    if click_ctx is not None:
+        def _restore_json_mode(prev: bool = _prev_json_mode) -> None:
+            global _json_mode
+            _json_mode = prev
+
+        click_ctx.call_on_close(_restore_json_mode)
     _json_mode = json_out
 
     if not json_out:
@@ -17691,6 +17876,7 @@ def doctor(
     _check_policy_state(cfg, r, live_health=sidecar_health)
     _check_policy_evidence_files(cfg, r)
     _check_signature_packs(cfg, r)
+    _check_file_drop_kernel(cfg, r)
     routing_health = _administrator_health(cfg, r, sidecar_health)
     _check_semantic_routing(cfg, r, live_health=routing_health)
     _check_routing_aliases(cfg, r)
@@ -17769,6 +17955,7 @@ def doctor(
     _check_llm_api_key(cfg, r)
     _check_llm_reachable(cfg, r)
     _check_decision_model(cfg, r, live_health=sidecar_health)
+    _check_semantic_tool_result_worker(cfg, r)
     _check_guardrail_cascade(cfg, r)
     _check_private_upstream_refusals(cfg, r)
     if not _check_judge_running(sidecar_health, r):

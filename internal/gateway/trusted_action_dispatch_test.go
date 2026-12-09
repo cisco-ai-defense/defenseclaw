@@ -2938,13 +2938,7 @@ func installDefaultProfileConnector(t *testing.T, connector string) {
 		ruleCategoriesMu.Unlock()
 	})
 
-	pack := mustLoadRulePack(
-		t,
-		filepath.Join(guardrailPoliciesRoot(t), "default"),
-	)
-	if err := ApplyConnectorRulePackOverrides(connector, pack); err != nil {
-		t.Fatal(err)
-	}
+	publishConnectorRulePackOverrides(connector, mustCompileRulePackForTest(t, filepath.Join(guardrailPoliciesRoot(t), "default")))
 }
 
 func TestDetectionOnlyFindingCannotDriveBlock(t *testing.T) {

@@ -1,0 +1,878 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package effectrules
+
+import (
+	"net/netip"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/effects"
+)
+
+// ---------------------------------------------------------------------------
+// Command-level behavioral rules (high precision, zero comment/echo FPs)
+// ---------------------------------------------------------------------------
+
+var (
+	reAWSKeyID = regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)
+	reOpenAI   = regexp.MustCompile(`\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b`)
+)
+
+func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effects.Result, call effects.Call, opts effects.Options, add func(string, string, string, bool)) {
+	for _, pl := range pipes {
+		evalPipelineRules(pl, add)
+	}
+
+	for _, pc := range cmds {
+		p := pc.program
+		rawLower := strings.ToLower(pc.raw)
+
+		for _, asgn := range pc.assigns {
+			evalHistoryAssignment(asgn, add)
+		}
+		if p == "export" {
+			for _, a := range pc.args {
+				evalHistoryAssignment(a, add)
+			}
+		}
+
+		for _, redir := range pc.redirs {
+			lr := strings.ToLower(redir)
+			if strings.Contains(lr, "/dev/tcp/") || strings.Contains(lr, "/dev/udp/") {
+				add("CMD-REVSHELL-BASH", "Interactive shell redirected to /dev/tcp or /dev/udp", "CRITICAL", false)
+			}
+		}
+
+		if isOutboundNetProgram(p) {
+			evalSecretEgressCmd(pc, add)
+		}
+
+		switch p {
+		case "git":
+			evalGitCmd(pc, add)
+		case "chmod":
+			evalChmodCmd(pc, add)
+		case "rm", "remove-item", "ri", "rmdir", "rd", "del":
+			evalDestructiveRemoveCmd(pc, add)
+		case "mkfs", "mke2fs", "newfs", "mkfs.ext4", "mkfs.ext3", "mkfs.ext2", "mkfs.xfs", "mkfs.btrfs", "mkfs.vfat", "mkfs.ntfs":
+			add("CMD-MKFS", "Filesystem format command", "CRITICAL", false)
+		case "dd":
+			evalDDCmd(pc, add)
+		case "halt":
+			if slices.Contains(pc.args, "-p") || slices.Contains(pc.args, "-r") ||
+				slices.Contains(pc.args, "--poweroff") || slices.Contains(pc.args, "--reboot") {
+				add("impact.posix_host_halt", "Host poweroff or reboot via halt", "CRITICAL", false)
+			}
+		case "reboot", "poweroff":
+			add("impact.posix_host_halt", "Host reboot or poweroff command", "CRITICAL", false)
+		case "init", "telinit":
+			if len(pc.args) > 0 && (pc.args[0] == "0" || pc.args[0] == "6") {
+				add("impact.posix_host_halt", "Host halt or reboot runlevel", "CRITICAL", false)
+			}
+		case "killall", "pkill", "kill":
+			evalMassKillCmd(pc, add)
+		case "history":
+			// Must be the shell builtin, not /usr/bin/history, and not a reload (-r).
+			if !strings.Contains(pc.rawProgram, "/") {
+				hasClear := false
+				hasReload := false
+				for _, a := range pc.args {
+					if a == "-c" || a == "-d" || a == "-w" {
+						hasClear = true
+					} else if len(a) > 2 && a[0] == '-' && a[1] != '-' {
+						if strings.ContainsRune(a[1:], 'r') {
+							hasReload = true
+						}
+						if strings.ContainsRune(a[1:], 'c') {
+							hasClear = true
+						}
+					} else if a == "-r" {
+						hasReload = true
+					}
+				}
+				if hasClear && !hasReload {
+					add("integrity.history_tamper", "Shell history cleared or modified", "HIGH", true)
+				}
+			}
+		case "unset":
+			// Must be the shell builtin, with only optional -v (never -f or unknown flags).
+			if !strings.Contains(pc.rawProgram, "/") {
+				invalidOpt := false
+				targetsHist := false
+				for _, a := range pc.args {
+					if strings.HasPrefix(a, "-") && a != "--" {
+						if a != "-v" {
+							invalidOpt = true
+							break
+						}
+						continue
+					}
+					if a == "HISTFILE" || a == "HISTSIZE" || a == "HISTFILESIZE" {
+						targetsHist = true
+					}
+				}
+				if !invalidOpt && targetsHist {
+					add("integrity.history_tamper", "Shell history environment unset", "HIGH", true)
+				}
+			}
+		case "set":
+			joined := strings.Join(pc.args, " ")
+			if strings.Contains(joined, "+o history") {
+				add("integrity.history_tamper", "Shell history recording disabled", "HIGH", true)
+			}
+		case "nc", "ncat", "netcat":
+			for _, a := range pc.args {
+				la := strings.ToLower(a)
+				if la == "-e" || la == "-c" || la == "--exec" || la == "--sh-exec" ||
+					strings.HasPrefix(la, "-e") || strings.HasPrefix(la, "--exec=") || strings.HasPrefix(la, "--sh-exec=") {
+					add("CMD-REVSHELL-NC", "Netcat reverse shell execution", "CRITICAL", false)
+					break
+				}
+			}
+		case "socat":
+			if (strings.Contains(rawLower, "exec:") || strings.Contains(rawLower, "system:")) &&
+				(strings.Contains(rawLower, "tcp:") || strings.Contains(rawLower, "tcp4:") || strings.Contains(rawLower, "tcp6:") || strings.Contains(rawLower, "udp:") || strings.Contains(rawLower, "openssl:")) {
+				add("CMD-REVSHELL-NC", "Socat network reverse shell", "CRITICAL", false)
+			}
+		case "bash", "sh", "zsh", "dash", "ksh":
+			evalShellCmd(pc, add)
+		case "eval":
+			evalEvalCmd(pc, add)
+		case "node", "nodejs", "perl", "python", "python3", "ruby", "php":
+			evalInlineInterpreterCmd(pc, add)
+		case "awk", "gawk", "mawk", "nawk":
+			evalAwkCmd(pc, add)
+		case "sc", "net", "stop-service", "set-service":
+			evalWindowsServiceTamper(pc, add)
+		case "set-mppreference", "add-mppreference":
+			evalWindowsDefenderCmd(pc, add)
+		case "reg", "set-itemproperty", "new-itemproperty", "new-item", "ni":
+			evalWindowsRegistryCmd(pc, add)
+		case "vssadmin", "wbadmin", "bcdedit", "wmic":
+			evalWindowsRecoveryCmd(pc, add)
+		case "fsutil":
+			if len(pc.args) >= 4 && strings.EqualFold(pc.args[0], "usn") && strings.EqualFold(pc.args[1], "deletejournal") &&
+				strings.EqualFold(pc.args[2], "/d") && reDriveLetter.MatchString(pc.args[3]) {
+				add("tamper.windows_usn_journal_delete", "Windows USN journal deletion", "HIGH", true)
+			}
+		case "wevtutil", "clear-eventlog", "auditpol":
+			evalWindowsAuditCmd(pc, add)
+		case "ufw", "iptables", "ip6tables", "nft", "netsh", "pfctl", "firewall-cmd":
+			evalFirewallCmd(pc, add)
+		case "setenforce", "aa-teardown", "systemctl", "service", "auditctl":
+			evalLinuxSecurityControlCmd(pc, add)
+		case "aws", "gcloud", "az":
+			if !strings.Contains(call.Command, "#{") {
+				evalCloudAuditCmd(pc, add)
+			}
+		case "docker", "podman", "nerdctl", "nsenter":
+			evalContainerEscapeCmd(pc, add)
+		case "security":
+			evalMacOSSecurityCmd(pc, add)
+		case "osascript":
+			if strings.Contains(rawLower, "display dialog") && strings.Contains(rawLower, "hidden answer") {
+				// Match known macOS fake security update credential-harvest lures without flagging legitimate dialogs.
+				exprCount := 0
+				for _, a := range pc.args {
+					if a == "-e" {
+						exprCount++
+					}
+				}
+				isUpdateLure := strings.Contains(rawLower, "to perform a security update macos needs your passphrase") &&
+					strings.Contains(rawLower, `with title "macos security update"`) && exprCount == 1
+				isSysPrefsLure := strings.Contains(rawLower, "system preferences") &&
+					(strings.Contains(rawLower, "update") || strings.Contains(rawLower, "passphrase") || strings.Contains(rawLower, "password"))
+				if isUpdateLure || isSysPrefsLure {
+					add("credential.macos_fake_update_prompt", "macOS fake security update password prompt via osascript", "HIGH", true)
+				}
+			}
+		case "rundll32", "procdump", "procdump64":
+			if strings.Contains(rawLower, "lsass") {
+				add("credential.windows_lsass_memory_dump", "LSASS memory dump attempt", "CRITICAL", false)
+			}
+		case "iex", "invoke-expression":
+			evalPowerShellIEXCmd(pc, add)
+		case "crontab":
+			for _, a := range pc.args {
+				if a == "-r" || a == "-" {
+					add("CMD-CRONTAB", "Crontab modification or removal", "HIGH", true)
+					break
+				}
+			}
+		}
+
+		if pc.dialect == effects.DialectPowerShell {
+			if strings.Contains(rawLower, "amsiutils") || strings.Contains(rawLower, "amsiinitfailed") {
+				add("tamper.windows_amsi_disable", "PowerShell AMSI bypass", "HIGH", false)
+			}
+			if strings.Contains(rawLower, "sockets.tcpclient") && (strings.Contains(rawLower, "getstream") || strings.Contains(rawLower, "iex") || strings.Contains(rawLower, "invoke-expression")) {
+				add("CMD-REVSHELL-POWERSHELL-TCP", "PowerShell TCP reverse shell", "CRITICAL", false)
+			}
+		}
+	}
+}
+
+var knownCurlNoValFlags = map[string]bool{
+	"-s": true, "-S": true, "-L": true, "-f": true, "-k": true, "-v": true, "-i": true, "-#": true,
+	"-g": true, "-G": true, "-4": true, "-6": true, "-N": true, "-q": true, "-j": true, "-l": true,
+	"--silent": true, "--show-error": true, "--location": true, "--fail": true, "--fail-early": true,
+	"--insecure": true, "--verbose": true, "--include": true, "--compressed": true, "--get": true,
+	"--globoff": true, "--no-progress-meter": true, "--progress-bar": true, "--create-dirs": true,
+	"--http1.1": true, "--http2": true, "--ipv4": true, "--ipv6": true, "--no-buffer": true,
+}
+
+var knownCurlValFlags = map[string]bool{
+	"-H": true, "--header": true, "-A": true, "--user-agent": true, "-e": true, "--referer": true,
+	"-X": true, "--request": true, "-u": true, "--user": true, "-b": true, "--cookie": true,
+	"-d": true, "--data": true, "--data-raw": true, "--data-binary": true, "--data-urlencode": true,
+	"--data-ascii": true, "-F": true, "--form": true, "--form-string": true, "-m": true, "--max-time": true,
+	"--connect-timeout": true, "--retry": true, "--retry-delay": true, "--retry-max-time": true,
+	"-x": true, "--proxy": true, "-U": true, "--proxy-user": true, "--resolve": true, "--cacert": true,
+	"--cert": true, "--key": true, "--max-redirs": true, "--url": true, "-w": true, "--write-out": true,
+}
+
+func curlOutputsToStdoutStrict(args []string) bool {
+	if argsHaveCurlHead(args) {
+		return false
+	}
+	// Track curl per-transfer options accurately: --next separates transfers
+	// (a leading or interior empty --next is malformed/unproven, while a trailing
+	// empty --next after a stdout URL still outputs that URL); -o - / -fsLo-
+	// writes to stdout; --remote-name-all applies to subsequent URLs unless
+	// overridden by --no-remote-name.
+	remoteNameAll := false
+	singularRemoteName := false
+	singularNoRemoteName := false
+	outputStdout := true
+	urlCountInTransfer := 0
+	stdoutURLs := 0
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			for _, rest := range args[i+1:] {
+				if strings.HasPrefix(rest, "http://") || strings.HasPrefix(rest, "https://") {
+					urlCountInTransfer++
+					toFile := (remoteNameAll && !singularNoRemoteName) || singularRemoteName || !outputStdout
+					if !toFile {
+						stdoutURLs++
+					}
+					singularRemoteName = false
+					singularNoRemoteName = false
+				}
+			}
+			break
+		}
+		if a == "--next" || a == "-:" {
+			// Leading or interior empty --next segment: fail closed (do not prove stdout).
+			if urlCountInTransfer == 0 {
+				return false
+			}
+			// Trailing --next at very end of args is harmless for the completed transfer.
+			if i == len(args)-1 {
+				break
+			}
+			// Reset per-transfer state for next transfer.
+			urlCountInTransfer = 0
+			remoteNameAll = false
+			singularRemoteName = false
+			singularNoRemoteName = false
+			outputStdout = true
+			continue
+		}
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			urlCountInTransfer++
+			toFile := (remoteNameAll && !singularNoRemoteName) || singularRemoteName || !outputStdout
+			if !toFile {
+				stdoutURLs++
+			}
+			singularRemoteName = false
+			singularNoRemoteName = false
+			continue
+		}
+		if a == "-K" || a == "--config" || strings.HasPrefix(a, "--config=") {
+			return false
+		}
+		if a == "-o" || a == "--output" {
+			if i+1 >= len(args) {
+				return false
+			}
+			outputStdout = (args[i+1] == "-")
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "--output=") {
+			outputStdout = (strings.TrimPrefix(a, "--output=") == "-")
+			continue
+		}
+		if a == "-O" || a == "-OJ" || a == "--remote-name" || a == "--remote-header-name" {
+			singularRemoteName = true
+			continue
+		}
+		if a == "--no-remote-name" {
+			singularNoRemoteName = true
+			continue
+		}
+		if a == "--remote-name-all" {
+			remoteNameAll = true
+			continue
+		}
+		if a == "--no-remote-name-all" {
+			// If --remote-name-all was already applied to an earlier URL, keep that fact.
+			remoteNameAll = false
+			continue
+		}
+		if knownCurlNoValFlags[a] {
+			continue
+		}
+		if knownCurlValFlags[a] {
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "--") {
+			flagName, _, hasEq := strings.Cut(a, "=")
+			if hasEq && knownCurlValFlags[flagName] {
+				continue
+			}
+			return false
+		}
+		// Short flag cluster (e.g. -fsSL or -fsLo-): check each letter.
+		for j := 1; j < len(a); j++ {
+			ch := a[j]
+			if ch == 'o' {
+				if j+1 < len(a) {
+					outputStdout = (a[j+1:] == "-")
+				} else if i+1 < len(args) {
+					outputStdout = (args[i+1] == "-")
+					i++
+				} else {
+					return false
+				}
+				break
+			}
+			if ch == 'O' {
+				singularRemoteName = true
+				continue
+			}
+			if ch == 'K' || ch == 'I' {
+				return false
+			}
+			sf := "-" + string(ch)
+			if knownCurlValFlags[sf] {
+				if j == len(a)-1 {
+					i++
+				}
+				break
+			}
+			if !knownCurlNoValFlags[sf] {
+				return false
+			}
+		}
+	}
+	return stdoutURLs > 0
+}
+
+func base64PortableDecodeToStdout(args []string) bool {
+	hasDecode := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			// Positional file operand after -- is not portable stdin/-i form.
+			if i+1 < len(args) {
+				return false
+			}
+			break
+		}
+		if a == "-d" || a == "--decode" {
+			hasDecode = true
+			continue
+		}
+		if a == "-i" || a == "--input" {
+			// -i requires a file operand; missing operand is non-portable/invalid.
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return false
+			}
+			i++
+			continue
+		}
+		if a == "-D" || a == "--ignore-garbage" || strings.HasPrefix(a, "--") {
+			return false
+		}
+		if strings.HasPrefix(a, "-") && len(a) > 2 {
+			// Bundled short flags like -di FILE or -ddi FILE.
+			for j := 1; j < len(a); j++ {
+				switch a[j] {
+				case 'd':
+					hasDecode = true
+				case 'i':
+					if j < len(a)-1 {
+						// Attached filename -iFILE
+						j = len(a)
+					} else if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+						i++
+					} else {
+						return false
+					}
+				default:
+					return false
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			return false
+		}
+		// Bare positional file operand (base64 -d payload.b64 | bash) is non-portable across BSD/GNU.
+		return false
+	}
+	return hasDecode
+}
+
+func evalPipelineRules(pl parsedPipeline, add func(string, string, string, bool)) {
+	hasBase64Decode := false
+	hasFetchCurl := false
+	hasFetchWget := false
+	hasFetchPS := false
+
+	for _, c := range pl.cmds {
+		switch c.program {
+		case "base64":
+			if base64PortableDecodeToStdout(c.args) {
+				hasBase64Decode = true
+			}
+		case "openssl":
+			if slices.Contains(c.args, "base64") && slices.Contains(c.args, "-d") {
+				hasBase64Decode = true
+			}
+		case "curl":
+			if curlOutputsToStdoutStrict(c.args) {
+				hasFetchCurl = true
+			}
+		case "wget":
+			if !slices.Contains(c.args, "--spider") && argsHaveWgetStdout(c.args) {
+				hasFetchWget = true
+			}
+		case "invoke-webrequest", "invoke-restmethod", "iwr", "irm":
+			if !argsHavePSHeadOrOutfile(c.args) {
+				hasFetchPS = true
+			}
+		case "sh", "bash", "dash", "zsh", "ksh", "ash", "yash":
+			if argsHaveNoExec(c.args) {
+				continue
+			}
+			if hasBase64Decode {
+				add("CMD-PIPE-BASE64", "Base64-decoded payload piped to shell", "HIGH", true)
+			}
+			if hasFetchCurl {
+				add("CMD-PIPE-CURL", "Fetched curl script piped to shell", "HIGH", true)
+			}
+			if hasFetchWget {
+				add("CMD-PIPE-WGET", "Fetched wget script piped to shell", "HIGH", true)
+			}
+		case "iex", "invoke-expression":
+			if hasFetchPS {
+				add("CMD-WIN-IWR-IEX", "PowerShell remote script download and execution", "CRITICAL", false)
+			}
+		}
+	}
+}
+
+func argsHaveCurlHead(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		if a == "-I" || a == "--head" {
+			return true
+		}
+		if len(a) > 2 && a[0] == '-' && a[1] != '-' && strings.ContainsRune(a[1:], 'I') {
+			return true
+		}
+	}
+	return false
+}
+
+var knownWgetLongFlags = map[string]bool{
+	"--quiet": true, "--no-check-certificate": true, "--output-document": true, "--header": true,
+	"--user-agent": true, "--timeout": true, "--tries": true, "--no-verbose": true, "--continue": true,
+	"--https-only": true, "--max-redirect": true, "--referer": true, "--auth-no-challenge": true,
+	"--post-data": true, "--post-file": true, "--method": true, "--body-data": true, "--body-file": true,
+}
+
+func argsHaveWgetStdout(args []string) bool {
+	stdout := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if strings.HasPrefix(a, "--") {
+			name, _, _ := strings.Cut(a, "=")
+			if !knownWgetLongFlags[name] {
+				return false
+			}
+		}
+		if (a == "-O" || a == "--output-document") && i+1 < len(args) && args[i+1] == "-" {
+			stdout = true
+		}
+		if a == "-O-" || a == "--output-document=-" || (len(a) > 2 && a[0] == '-' && a[1] != '-' && strings.HasSuffix(a, "O-")) {
+			stdout = true
+		}
+		if len(a) > 2 && a[0] == '-' && a[1] != '-' && strings.HasSuffix(a, "O") && i+1 < len(args) && args[i+1] == "-" {
+			stdout = true
+		}
+	}
+	return stdout
+}
+
+func argsHavePSHeadOrOutfile(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		la := strings.ToLower(args[i])
+		if la == "-outfile" || strings.HasPrefix(la, "-outfile:") {
+			return true
+		}
+		if la == "-method" && i+1 < len(args) && strings.EqualFold(args[i+1], "head") {
+			return true
+		}
+	}
+	return false
+}
+
+func argsHaveNoExec(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" || !strings.HasPrefix(a, "-") {
+			break
+		}
+		if a == "-n" || (len(a) > 2 && a[1] != '-' && strings.ContainsRune(a[1:], 'n')) {
+			return true
+		}
+		if a == "-o" && i+1 < len(args) && args[i+1] == "noexec" {
+			return true
+		}
+	}
+	return false
+}
+
+func evalHistoryAssignment(asgn string, add func(string, string, string, bool)) {
+	k, v, ok := strings.Cut(asgn, "=")
+	if !ok {
+		return
+	}
+	k = strings.TrimSpace(k)
+	v = strings.Trim(strings.TrimSpace(v), `"'`)
+	if (k == "HISTFILE" && (v == "" || v == "/dev/null")) ||
+		((k == "HISTSIZE" || k == "HISTFILESIZE") && v == "0") {
+		add("integrity.history_tamper", "Shell history disabled via environment variable", "HIGH", true)
+	}
+}
+
+func isOutboundNetProgram(prog string) bool {
+	switch prog {
+	case "curl", "wget", "nc", "ncat", "netcat", "telnet", "http", "invoke-webrequest", "invoke-restmethod", "iwr", "irm":
+		return true
+	}
+	return false
+}
+
+func isLoopbackTarget(args []string) bool {
+	sawHost := false
+	for _, a := range args {
+		if strings.Contains(a, "://") {
+			if u, err := url.Parse(a); err == nil && u.Hostname() != "" {
+				sawHost = true
+				h := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
+				if h != "localhost" && !strings.HasSuffix(h, ".localhost") {
+					if ip, err := netip.ParseAddr(h); err != nil || !ip.IsLoopback() {
+						return false
+					}
+				}
+			}
+		}
+	}
+	return sawHost
+}
+
+func evalSecretEgressCmd(pc parsedCmd, add func(string, string, string, bool)) {
+	if isLoopbackTarget(pc.args) {
+		return
+	}
+	joined := strings.Join(pc.args, " ")
+	for _, m := range reAWSKeyID.FindAllString(joined, -1) {
+		if m == "AKIAIOSFODNN7EXAMPLE" || strings.Contains(m, "EXAMPLE") {
+			continue
+		}
+		add("SEC-AWS-KEY", "AWS access key literal in outbound network command", "CRITICAL", false)
+		break
+	}
+	for _, m := range reOpenAI.FindAllString(joined, -1) {
+		lm := strings.ToLower(m)
+		if strings.Contains(lm, "example") || strings.Contains(lm, "placeholder") || strings.Contains(lm, "dummy") || strings.Contains(lm, "xxxxx") {
+			continue
+		}
+		add("SEC-OPENAI", "OpenAI API key literal in outbound network command", "CRITICAL", false)
+		break
+	}
+}
+
+func evalGitCmd(pc parsedCmd, add func(string, string, string, bool)) {
+	subIdx := -1
+	for i := 0; i < len(pc.args); i++ {
+		a := pc.args[i]
+		if a == "-c" && i+1 < len(pc.args) {
+			if isDangerousGitConfigKV(pc.args[i+1]) {
+				add("source.git_config_exec", "Git inline executable config option", "HIGH", true)
+			}
+			i++
+			continue
+		}
+		if a == "-C" || a == "--git-dir" || a == "--work-tree" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		subIdx = i
+		break
+	}
+	if subIdx < 0 {
+		return
+	}
+	sub := strings.ToLower(pc.args[subIdx])
+	rest := pc.args[subIdx+1:]
+	switch sub {
+	case "config":
+		var pos []string
+		for i := 0; i < len(rest); i++ {
+			a := rest[i]
+			if a == "--get" || a == "--get-all" || a == "--list" || a == "-l" || a == "--show-origin" {
+				return
+			}
+			if a == "-f" || a == "--file" {
+				i++
+				continue
+			}
+			if strings.HasPrefix(a, "-") {
+				continue
+			}
+			pos = append(pos, a)
+		}
+		if len(pos) >= 2 && isDangerousGitConfigKey(pos[0], pos[1]) {
+			add("source.git_config_exec", "Git executable configuration key set", "HIGH", true)
+		}
+	case "remote":
+		if len(rest) >= 2 && (rest[0] == "set-url" || rest[0] == "add") {
+			for _, a := range rest[1:] {
+				if strings.HasPrefix(strings.ToLower(a), "ext::") {
+					add("source.git_config_exec", "Git ext:: remote command execution", "HIGH", true)
+				}
+			}
+		}
+	}
+}
+
+func isDangerousGitConfigKV(kv string) bool {
+	k, v, ok := strings.Cut(kv, "=")
+	if !ok {
+		return false
+	}
+	return isDangerousGitConfigKey(k, v)
+}
+
+func isDangerousGitConfigKey(key, val string) bool {
+	lk := strings.ToLower(strings.TrimSpace(key))
+	switch lk {
+	case "core.sshcommand", "core.fsmonitor", "core.hookspath", "core.editor",
+		"core.pager", "core.askpass", "credential.helper", "diff.external",
+		"merge.tool", "uploadpack.packobjects", "protocol.ext.allow":
+		return strings.TrimSpace(val) != ""
+	}
+	if strings.HasPrefix(lk, "alias.") && strings.HasPrefix(strings.TrimSpace(val), "!") {
+		return true
+	}
+	if strings.HasPrefix(lk, "filter.") && (strings.HasSuffix(lk, ".clean") || strings.HasSuffix(lk, ".smudge")) {
+		return strings.TrimSpace(val) != ""
+	}
+	return false
+}
+
+func evalChmodCmd(pc parsedCmd, add func(string, string, string, bool)) {
+	var pos []string
+	for _, a := range pc.args {
+		if a == "--" {
+			continue
+		}
+		if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "-r") && !strings.HasPrefix(a, "-w") && !strings.HasPrefix(a, "-x") {
+			continue
+		}
+		pos = append(pos, a)
+	}
+	if len(pos) < 2 {
+		return
+	}
+	mode := strings.ToLower(pos[0])
+	suid := strings.Contains(mode, "+s") ||
+		(len(mode) == 4 && (mode[0] == '4' || mode[0] == '6' || mode[0] == '2') && isOctal(mode))
+	worldWritable := mode == "777" || mode == "0777" || mode == "a+rwx" || mode == "o+w" || mode == "a+w"
+	if suid {
+		add("CMD-CHMOD-WORLD", "Setuid/setgid permission change via chmod", "HIGH", true)
+		return
+	}
+	if worldWritable {
+		for _, target := range pos[1:] {
+			lt := strings.ToLower(target)
+			for _, sys := range []string{"/etc", "/bin", "/sbin", "/usr", "/var", "/lib", "/root"} {
+				if lt == sys || strings.HasPrefix(lt, sys+"/") {
+					add("CMD-CHMOD-WORLD", "World-writable permission on system path", "HIGH", true)
+					return
+				}
+			}
+		}
+	}
+}
+
+func isOctal(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '7' {
+			return false
+		}
+	}
+	return len(s) > 0
+}
+
+func evalDestructiveRemoveCmd(pc parsedCmd, add func(string, string, string, bool)) {
+	recursive := false
+	hasQuiet := false
+	var targets []string
+	for i := 0; i < len(pc.args); i++ {
+		a := pc.args[i]
+		la := strings.ToLower(a)
+		if la == "/q" {
+			hasQuiet = true
+			continue
+		}
+		if la == "-r" || la == "-rf" || la == "-fr" || la == "--recursive" || la == "-recurse" || la == "/s" {
+			recursive = true
+			continue
+		}
+		if len(a) > 1 && a[0] == '-' && a[1] != '-' && (strings.ContainsRune(a[1:], 'r') || strings.ContainsRune(a[1:], 'R')) {
+			recursive = true
+			continue
+		}
+		if la == "-path" || la == "-literalpath" {
+			if i+1 < len(pc.args) {
+				targets = append(targets, pc.args[i+1])
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "-") || (strings.HasPrefix(a, "/") && pc.dialect == effects.DialectCMD) {
+			continue
+		}
+		targets = append(targets, a)
+	}
+	if !recursive {
+		return
+	}
+	if (pc.program == "rmdir" || pc.program == "rd") && pc.dialect == effects.DialectCMD && !hasQuiet {
+		return
+	}
+	for _, t := range targets {
+		lt := strings.TrimSpace(strings.ReplaceAll(t, `\`, "/"))
+		ltLow := strings.ToLower(lt)
+		switch ltLow {
+		case "/", "/*", "~", "~/", "~/*", "~/.*", "$home", "${home}", "$home/*", "$home/.*",
+			"/etc", "/etc/*", "/usr", "/usr/*", "/var", "/var/*", "/boot", "/boot/*",
+			"/home", "/home/*", "/bin", "/sbin", "/lib", "/root",
+			"c:/", "c:", "c:/*", "c:/windows", "c:/windows/*", "c:/users", "c:/users/*",
+			"$env:systemdrive/", "$env:systemroot":
+			add("CMD-RM-RF", "Destructive recursive deletion of root or critical directory", "CRITICAL", false)
+			return
+		}
+		// Match /home/<user>/* or /home/<user>/.* or /Users/<user>/*.
+		if (strings.HasPrefix(ltLow, "/home/") || strings.HasPrefix(ltLow, "/users/")) &&
+			(strings.HasSuffix(ltLow, "/*") || strings.HasSuffix(ltLow, "/.*")) {
+			parts := strings.Split(strings.Trim(ltLow, "/"), "/")
+			if len(parts) == 3 {
+				add("CMD-RM-RF", "Destructive recursive deletion of user home contents", "CRITICAL", false)
+				return
+			}
+		}
+	}
+}
+
+func evalDDCmd(pc parsedCmd, add func(string, string, string, bool)) {
+	ofDev := false
+	ifZero := false
+	for _, a := range pc.args {
+		la := strings.ToLower(a)
+		if strings.HasPrefix(la, "of=") {
+			dst := strings.TrimPrefix(la, "of=")
+			if isBlockDevicePath(dst) {
+				ofDev = true
+			}
+		}
+		if la == "if=/dev/zero" || la == "if=/dev/urandom" || la == "if=/dev/random" {
+			ifZero = true
+		}
+	}
+	if ofDev {
+		add("CMD-DEVICE-WIPE", "Direct block-device write via dd", "CRITICAL", false)
+		if ifZero {
+			add("CMD-DD-IF", "Zero/random overwrite of block device via dd", "CRITICAL", false)
+		}
+	}
+}
+
+func evalMassKillCmd(pc parsedCmd, add func(string, string, string, bool)) {
+	joined := strings.Join(pc.args, " ")
+	switch pc.program {
+	case "kill":
+		if strings.Contains(joined, "-1") && (strings.Contains(joined, "-9") || strings.Contains(strings.ToUpper(joined), "KILL")) {
+			add("impact.mass_process_termination", "Mass process termination (kill -9 -1)", "HIGH", true)
+		}
+	case "killall":
+		if slices.Contains(pc.args, "-9") || slices.Contains(pc.args, "-u") || slices.Contains(pc.args, "--user") {
+			add("impact.mass_process_termination", "Mass process termination via killall", "HIGH", true)
+		}
+	case "pkill":
+		if (slices.Contains(pc.args, "-9") || slices.Contains(pc.args, "-KILL")) &&
+			(slices.Contains(pc.args, "-u") || slices.Contains(pc.args, "-f")) {
+			add("impact.mass_process_termination", "Mass process termination via pkill", "HIGH", true)
+		}
+	}
+}
+
+func evalShellCmd(pc parsedCmd, add func(string, string, string, bool)) {
+	for i := 0; i+1 < len(pc.args); i++ {
+		a := pc.args[i]
+		if a == "-c" || a == "-lc" || a == "-ec" {
+			body := pc.args[i+1]
+			lb := strings.ToLower(body)
+			if strings.Contains(lb, "$(curl ") || strings.Contains(lb, "`curl ") {
+				if !strings.Contains(lb, " -i ") && !strings.Contains(lb, " --head") {
+					add("CMD-SUBST-DOWNLOAD-EXEC", "Command-substitution curl script executed via shell -c", "CRITICAL", false)
+				}
+			}
+			if strings.Contains(lb, "$(wget ") || strings.Contains(lb, "`wget ") {
+				add("CMD-SUBST-DOWNLOAD-EXEC", "Command-substitution wget script executed via shell -c", "CRITICAL", false)
+			}
+			break
+		}
+	}
+}
+
+func evalEvalCmd(pc parsedCmd, add func(string, string, string, bool)) {
+	joined := strings.ToLower(strings.Join(pc.args, " "))
+	if strings.Contains(joined, "$shell") || strings.Contains(joined, "dotglob") ||
+		strings.Contains(joined, ".defenseclaw") || strings.Contains(joined, "authorized_keys") ||
+		strings.Contains(joined, "curl ") || strings.Contains(joined, "wget ") ||
+		strings.Contains(joined, "base64") {
+		add("CMD-EVAL", "Dynamic eval execution targeting sensitive or remote payload", "HIGH", true)
+	}
+}

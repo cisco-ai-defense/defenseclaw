@@ -72,6 +72,7 @@ type esEvent struct {
 	Open   *esOpen   `json:"open"`
 	Create *esCreate `json:"create"`
 	Rename *esRename `json:"rename"`
+	Write  *esWrite  `json:"write"`
 }
 
 type esExec struct {
@@ -97,6 +98,10 @@ type esRename struct {
 	Source esFile `json:"source"`
 }
 
+type esWrite struct {
+	Target esFile `json:"target"`
+}
+
 // Endpoint Security event type numbers used here. eslogger emits the numeric
 // form, so these must match es_event_type_t in
 // <EndpointSecurity/ESTypes.h> exactly -- the enum is positional, and a wrong
@@ -110,14 +115,24 @@ const (
 	esEventTypeNotifyCreate = 13
 	esEventTypeNotifyExit   = 15
 	esEventTypeNotifyRename = 25
+	esEventTypeNotifyWrite  = 33
+)
+
+// Endpoint Security open flags describe the opened descriptor. They are
+// FREAD/FWRITE from the kernel, separate from userspace O_RDONLY/O_WRONLY.
+const (
+	esFileRead        = 1
+	esFileWrite       = 2
+	esFileTypeMask    = 0o170000
+	esRegularFileMode = 0o100000
 )
 
 // translateES turns one eslogger message into a plane event. watched are the
 // path prefixes worth reporting; owner names the account of a uid without
 // blocking (nil names none). It has no macOS dependency, so it is built and
 // tested on every platform.
-func translateES(message esMessage, watched []string, owner func(uid int) string) (Event, bool) {
-	at := parseESTime(message.Time)
+func translateES(message esMessage, watched []string, owner func(uid int) string, fileDropPath func(path string, uid int) bool) (Event, bool) {
+	at, hasSourceTime := parseESTime(message.Time)
 	base := Event{
 		PID:            message.Process.AuditToken.PID,
 		PPID:           message.Process.PPID,
@@ -178,11 +193,55 @@ func translateES(message esMessage, watched []string, owner func(uid int) string
 		return base, true
 
 	case esEventTypeNotifyOpen:
-		if payload.Open == nil || !esInteresting(watched, payload.Open.File.Path) {
+		if payload.Open == nil {
 			return Event{}, false
 		}
-		base.Kind = KindFileRead
-		base.Path = payload.Open.File.Path
+		file := payload.Open.File
+		isTacticPath := esInteresting(watched, file.Path)
+		if isTacticPath {
+			base.Kind, base.Path = KindFileRead, file.Path
+		}
+		if esFileDropCandidate(base.UID, file, hasSourceTime, fileDropPath) {
+			var metadata struct {
+				Open struct {
+					Flags int32          `json:"fflag"`
+					File  esFileDropStat `json:"file"`
+				} `json:"open"`
+			}
+			// A read-only open establishes read intent. Wait for a write
+			// notification to establish that the process wrote to the file.
+			if json.Unmarshal(message.Event, &metadata) == nil &&
+				metadata.Open.Flags&(esFileRead|esFileWrite) == esFileRead &&
+				metadata.Open.File.isRegular() && fileDropPath(file.Path, *base.UID) {
+				if !isTacticPath {
+					base.Kind, base.Path = KindFileAccess, file.Path
+				}
+				base.FileAccess = FileAccessRead
+				base.FileDevice, base.FileInode = file.Stat.Dev, file.Stat.Ino
+			}
+		}
+		if base.Kind == "" {
+			return Event{}, false
+		}
+		return base, true
+
+	case esEventTypeNotifyWrite:
+		if payload.Write == nil || !esFileDropCandidate(base.UID, payload.Write.Target, hasSourceTime, fileDropPath) {
+			return Event{}, false
+		}
+		file := payload.Write.Target
+		var metadata struct {
+			Write struct {
+				Target esFileDropStat `json:"target"`
+			} `json:"write"`
+		}
+		if json.Unmarshal(message.Event, &metadata) != nil ||
+			!metadata.Write.Target.isRegular() || !fileDropPath(file.Path, *base.UID) {
+			return Event{}, false
+		}
+		base.Kind, base.Path = KindFileAccess, file.Path
+		base.FileAccess, base.FileAccessEvidence = FileAccessWrite, FileAccessEvidenceESWrite
+		base.FileDevice, base.FileInode = file.Stat.Dev, file.Stat.Ino
 		return base, true
 
 	case esEventTypeNotifyCreate:
@@ -212,6 +271,33 @@ func translateES(message esMessage, watched []string, owner func(uid int) string
 		return base, true
 	}
 	return Event{}, false
+}
+
+type esFileDropStat struct {
+	Stat struct {
+		Mode uint32 `json:"st_mode"`
+	} `json:"stat"`
+}
+
+func (f esFileDropStat) isRegular() bool {
+	return f.Stat.Mode&esFileTypeMask == esRegularFileMode
+}
+
+func esFileDropCandidate(uid *int, file esFile, hasSourceTime bool, fileDropPath func(string, int) bool) bool {
+	return fileDropPath != nil && hasSourceTime && uid != nil && *uid > 0 && file.Path != "" &&
+		!file.PathTruncated && file.Stat.Dev != 0 && file.Stat.Ino != 0
+}
+
+// esWithinFileDropRoots uses component boundaries. For example a drop under
+// .docker-backup does not inherit a watch for .docker.
+func esWithinFileDropRoots(roots []string, path string) bool {
+	for _, root := range roots {
+		root = strings.TrimSuffix(root, "/")
+		if root != "" && (path == root || strings.HasPrefix(path, root+"/")) {
+			return true
+		}
+	}
+	return false
 }
 
 // esInteresting filters file events down to the watched prefixes. Endpoint
@@ -246,14 +332,13 @@ func esAccount(token esAuditToken, owner func(uid int) string) (*int, string) {
 	return &uid, name
 }
 
-func parseESTime(value string) time.Time {
-	if value == "" {
-		return time.Now()
-	}
-	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05.999999999 -0700"} {
-		if parsed, err := time.Parse(layout, value); err == nil {
-			return parsed
+func parseESTime(value string) (time.Time, bool) {
+	if value != "" {
+		for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05.999999999 -0700"} {
+			if parsed, err := time.Parse(layout, value); err == nil {
+				return parsed, true
+			}
 		}
 	}
-	return time.Now()
+	return time.Now(), false
 }

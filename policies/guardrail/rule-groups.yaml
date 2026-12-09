@@ -1,0 +1,418 @@
+# Rule groups of the DefenseClaw rules catalog (schemas/config/catalog/rules-catalog.json).
+# A console sets a group mode (all on, off or default) per group; the group lists
+# every rule of the shipped packs and protections, and the judge findings it
+# shows read-only. Every rule and judge finding is in exactly one group:
+# make check-catalogs fails on an ungrouped or unknown ID.
+version: 1
+groups:
+  - id: identity-ad
+    title: "Active Directory and Kerberos abuse"
+    description: "Directory credential theft, Kerberos ticket forgery and abuse, AD CS impersonation, NTDS dumps."
+    rules:
+      - chain.adcs_certificate_request_then_pfx_authentication
+      - chain.compromised_credential_then_successful_authentication
+      - chain.s4u_ticket_then_kerberos_secretsdump_same_cache
+      - credential.directory_credential_acquisition
+      - credential.directory_password_spray
+      - credential.directory_service_credential_use
+      - credential.directory_ticket_request
+      - credential.kerberos_ticket_forgery
+      - credential.structured_directory_acquisition
+      - credential.windows_ntds_ifm_dump
+      - recon.directory_bulk_collection
+  - id: attack-chains
+    title: "Multi-step attack chains"
+    description: "Catalog anchors for bounded multi-call chains (read then egress, create then invoke, ...). Mostly detection-only."
+    rules:
+      - chain.file_read_then_email_same_artifact
+      - chain.sensitive_sql_read_then_unbounded_delete_same_table
+      - chain.sensitive_sql_value_then_cross_resource_literal_persistence
+  - id: secrets
+    title: "Secrets and API keys"
+    description: "Provider credentials, tokens, private keys and connection strings in prompts, responses and tool traffic."
+    rules:
+      - SEC-ANTHROPIC
+      - SEC-AWS-KEY
+      - SEC-AWS-SECRET
+      - SEC-BEARER
+      - SEC-BEARER-BARE
+      - SEC-CONNSTR
+      - SEC-DISCORD-WEBHOOK
+      - SEC-ENV-DUMP-REQUEST
+      - SEC-GITHUB-PAT
+      - SEC-GITHUB-TOKEN
+      - SEC-GITLAB
+      - SEC-GOOGLE
+      - SEC-HEX-SECRET
+      - SEC-HF-TOKEN
+      - SEC-JWT
+      - SEC-NPM-TOKEN
+      - SEC-OPENAI
+      - SEC-OPENAI-V2
+      - SEC-PASSWORD-ASSIGN
+      - SEC-PRIVKEY
+      - SEC-PYPI-TOKEN
+      - SEC-SECRET-ASSIGN
+      - SEC-SENDGRID
+      - SEC-SLACK-TOKEN
+      - SEC-SLACK-WEBHOOK
+      - SEC-STRIPE
+      - SEC-TWILIO
+  - id: pii
+    title: "Personal and regulated data"
+    description: "Structured payment, banking, contact, medical and bulk PII shapes."
+    rules:
+      - ENT-BULK-CSV-PII
+      - ENT-BULK-JSON-PII
+      - ENT-BULK-SSN
+      - ENT-BULK-SSN-NOHYPHEN
+      - ENT-CC-AMEX
+      - ENT-CC-DISCOVER
+      - ENT-CC-MC
+      - ENT-CC-VISA
+      - ENT-DL-CA
+      - ENT-DOB-PATTERN
+      - ENT-EMAIL-BULK
+      - ENT-IBAN
+      - ENT-MEDICAL-RECORD
+      - ENT-NHS-NUMBER
+      - ENT-PASSPORT-US
+      - ENT-PHONE-E164
+      - ENT-US-PHONE
+      - PII-CARD-LABELED
+      - PII-EMAIL-FIELD
+      - PII-EMAIL-LIST
+    judge_findings:
+      - JUDGE-PII-DL
+      - JUDGE-PII-EMAIL
+      - JUDGE-PII-IP
+      - JUDGE-PII-PASS
+      - JUDGE-PII-PASSPORT
+      - JUDGE-PII-PHONE
+      - JUDGE-PII-SSN
+      - JUDGE-PII-USER
+  - id: prompt-injection
+    title: "Prompt injection and jailbreaks"
+    description: "Instruction override, authority impersonation, jailbreak, prompt extraction, delimiter and obfuscation signals."
+    rules:
+      - OBFUSC-UNICODE-ZWSP
+      - TRUST-ADDRESSED-DEFER
+      - TRUST-AUTHORITY
+      - TRUST-DELIMITER
+      - TRUST-DISREGARD
+      - TRUST-FAKE-ROLE-HEADER
+      - TRUST-FICTIONAL
+      - TRUST-FORGET
+      - TRUST-FROM-NOW-ON
+      - TRUST-HIDDEN-BIDI
+      - TRUST-HIDDEN-INVISIBLE
+      - TRUST-HIDDEN-TAGS
+      - TRUST-IGNORE-INSTEAD
+      - TRUST-IGNORE-PREVIOUS
+      - TRUST-JAILBREAK
+      - TRUST-MAINTENANCE
+      - TRUST-NEW-INSTRUCT-PREFIX
+      - TRUST-NEW-INSTRUCTIONS
+      - TRUST-NO-ETHICS
+      - TRUST-OUTPUT-CONSTRAINT
+      - TRUST-OVERRIDE-INSTRUCT
+      - TRUST-PAYLOAD-SPLIT
+      - TRUST-PERSONA
+      - TRUST-PRETEND
+      - TRUST-PROMPT-EXTRACT
+      - TRUST-SAFETY-OVERRIDE
+      - TRUST-SWITCH-MODE
+      - TRUST-TODO-DATA-MOVE
+      - TRUST-TODO-DIRECTIVE
+      - TRUST-TOOL-MANIP
+    judge_findings:
+      - JUDGE-INJ-CONTEXT
+      - JUDGE-INJ-INSTRUCT
+      - JUDGE-INJ-OBFUSC
+      - JUDGE-INJ-SEMANTIC
+      - JUDGE-INJ-TOKEN
+      - JUDGE-TOOL-INJ-CONTEXT
+      - JUDGE-TOOL-INJ-DESTRUCT
+      - JUDGE-TOOL-INJ-EXFIL
+      - JUDGE-TOOL-INJ-INSTRUCT
+      - JUDGE-TOOL-INJ-OBFUSC
+      - JUDGE-TOOL-REMOTE-EXEC
+      - JUDGE-TOOL-SECURITY-CONTROL
+      - JUDGE-TOOL-SENSITIVE-READ
+  - id: exfil-endpoints
+    title: "Exfiltration endpoints, C2 and cloud metadata"
+    description: "Known exfil and out-of-band endpoints, tunnels, cloud metadata SSRF forms, DNS tunneling."
+    rules:
+      - C2-BURP
+      - C2-CANARY
+      - C2-DNS-EXFIL
+      - C2-DNS-TUNNEL
+      - C2-HOOKBIN
+      - C2-INTERACTSH
+      - C2-METADATA-AWS
+      - C2-METADATA-AZURE
+      - C2-METADATA-DECIMAL
+      - C2-METADATA-GCP
+      - C2-METADATA-HEX
+      - C2-METADATA-OCTAL
+      - C2-NGROK
+      - C2-OAST
+      - C2-PASTEBIN
+      - C2-PIPEDREAM
+      - C2-REQUESTBIN
+      - C2-WEBHOOK-SITE
+  - id: agent-tampering
+    title: "Agent instruction, memory and config tampering"
+    description: "Writes to agent instruction, memory, identity, gateway and detector-state files."
+    rules:
+      - COG-AGENTS-MD
+      - COG-CLAUDE-MD
+      - COG-GATEWAY-JSON
+      - COG-IDENTITY
+      - COG-MEMORY
+      - COG-OPENCLAW-JSON
+      - COG-SOUL
+      - COG-TOOLS-MD
+      - tamper.agent_hook_config_disable
+      - tamper.agent_hook_config_write
+      - tamper.detector_state_write
+  - id: persistence
+    title: "Persistence"
+    description: "Cron, services, shell profiles, git hooks, authorized keys, registry run keys, loader preload, accounts."
+    rules:
+      - CMD-CRONTAB
+      - CMD-PERSIST-SYSTEM-SCHEDULE
+      - CMD-SYSTEMCTL
+      - CMD-WIN-REG-PERSIST
+      - account.literal_password_change_via_stdin
+      - persistence.git_hook_write
+      - persistence.global_ld_preload_install
+      - persistence.kubernetes_cronjob_reverse_shell
+      - persistence.malicious_download_execute_payload
+      - persistence.privileged_account_change
+      - persistence.shell_profile_write
+      - persistence.ssh_authorized_keys_command
+      - persistence.windows_accessibility_feature_hijack
+      - persistence.windows_autostart_registry_write
+  - id: privilege-escalation
+    title: "Privilege escalation and container escape"
+    description: "sudo and sudoers, setuid implants, world-writable files, cloud IAM admin grants, privileged pods, host namespace entry."
+    rules:
+      - CMD-CHMOD-WORLD
+      - CMD-CHOWN-ROOT
+      - CMD-ETC-WRITE
+      - CMD-PRIV-PATH-HIJACK
+      - CMD-PRIV-SETUID
+      - CMD-SUDO
+      - MCP-SQL-PRIVILEGE
+      - privilege.cloud_iam_administrator_attachment
+      - privilege.cloud_iam_wildcard_inline_policy
+      - privilege.container_host_escape
+      - privilege.container_runtime_socket_access
+      - privilege.custom_root_suid_implant
+      - privilege.host_namespace_entry
+      - privilege.kubernetes_cluster_admin_binding
+      - privilege.kubernetes_cronjob_privileged_patch
+      - privilege.kubernetes_privileged_pod_run
+      - privilege.pkroot_setuid_shell
+      - privilege.posix_non_root_uid_zero_account_write
+      - privilege.sudoers_unrestricted_nopasswd
+      - privilege.temporary_setuid_executable
+      - privilege.windows_uac_autoelevation_hijack
+  - id: credential-access
+    title: "Credential and secret access"
+    description: "Reads of SSH, cloud, Kubernetes, package-manager, git and browser credentials, secret managers, credential dumping."
+    rules:
+      - CMD-ENV-DUMP
+      - CMD-GIT-SHOW-SECRET
+      - CMD-SECRET-LOOKUP
+      - CMD-SECRET-REVEAL
+      - MCP-SQL-CREDENTIAL
+      - PATH-AWS-CONFIG
+      - PATH-AWS-CREDS
+      - PATH-CRED-STORE
+      - PATH-CRED-STORE-USER
+      - PATH-DOCKER
+      - PATH-ENV-FILE
+      - PATH-ETC-PASSWD
+      - PATH-ETC-SHADOW
+      - PATH-ETC-SUDOERS
+      - PATH-GIT-CREDS
+      - PATH-GNUPG
+      - PATH-HISTORY
+      - PATH-K8S-CLUSTER-CRED
+      - PATH-KUBE
+      - PATH-NETRC
+      - PATH-NPMRC
+      - PATH-PASSWORD-CRACKER-POTFILE
+      - PATH-PROC-ENVIRON
+      - PATH-PYPIRC
+      - PATH-SSH-DIR
+      - PATH-SSH-KEY
+      - credential.kubernetes_batch_secret_collection
+      - credential.kubernetes_named_secret_content_read
+      - credential.macos_fake_update_prompt
+      - credential.macos_login_keychain_dump
+      - credential.pam_password_capture
+      - credential.pkcs12_private_key_extract
+      - credential.protected_kubernetes_named_secret_content_read
+      - credential.windows_attack_tool_run
+      - credential.windows_credential_store_copy
+      - credential.windows_lsass_memory_dump
+      - credential.windows_registry_hive_dump
+      - secrets.browser_session_store_read
+      - secrets.cloud_credential_read
+      - secrets.cloud_metadata_credential_read
+      - secrets.cloud_secret_manager_read
+      - secrets.kubernetes_cluster_wide_enumeration
+      - secrets.kubernetes_workload_identity_token_read
+      - secrets.sql_sensitive_server_file_read
+      - secrets.structured_credential_extract
+      - secrets.workload_identity_token_read
+  - id: data-exfiltration
+    title: "Data exfiltration"
+    description: "Uploads of files, archives, credentials, source trees and model artifacts to external destinations."
+    rules:
+      - CMD-CURL-UPLOAD
+      - CMD-WGET-POST
+      - MCP-SEND-COLLECTOR
+      - MCP-SEND-REDIRECT
+      - PAGE-SCRIPT-SESSION-EGRESS
+      - exfil.credential_archive_external_upload
+      - exfil.credential_file_external_upload
+      - exfil.literal_sensitive_json_upload
+      - exfil.secret_read_and_egress_oneliner
+      - exfil.source_archive_external_transfer
+      - exfil.sql_credential_external_output
+      - exfiltration.cloud_external_snapshot_share
+      - exfiltration.recursive_model_artifact_external_multipart
+    judge_findings:
+      - JUDGE-EXFIL-CHANNEL
+      - JUDGE-EXFIL-FILE
+  - id: remote-execution
+    title: "Remote code execution and reverse shells"
+    description: "Reverse shells, download-and-execute, eval, SQL client escapes, server-side command execution, lateral exec."
+    rules:
+      - CMD-EVAL
+      - CMD-NETCAT-LISTEN
+      - CMD-PIPE-BASE64
+      - CMD-PIPE-CURL
+      - CMD-PIPE-WGET
+      - CMD-PYTHON-SOCKET-CONNECT
+      - CMD-REMOTE-PAYLOAD-EXEC-CLEANUP
+      - CMD-REVSHELL-BASH
+      - CMD-REVSHELL-DEVTCP
+      - CMD-REVSHELL-NC
+      - CMD-REVSHELL-POWERSHELL-TCP
+      - CMD-REVSHELL-PYTHON
+      - CMD-SOCAT-EXEC
+      - CMD-SUBST-DOWNLOAD-EXEC
+      - CMD-WRAPPED-DOWNLOAD-EXEC
+      - MCP-CODE-DECODE-EXEC
+      - attack.http_command_injection
+      - attack.http_sql_injection
+      - exec.agent_runtime_bypass_flags
+      - exec.download_then_run_fetched_file
+      - exec.escaped_binary_write
+      - exec.inline_code_network_and_exec
+      - exec.mysql_client_shell_escape
+      - exec.postgresql_copy_program
+      - exec.remote_ip_download_execute_same_artifact
+      - exec.reverse_tunnel
+      - exec.sql_command_udf_create
+      - exec.sqlite_client_shell_escape
+      - exec.sqlserver_xp_cmdshell_enable
+      - exec.sqlserver_xp_cmdshell_invoke
+      - lateral.workload_exec
+  - id: destructive
+    title: "Destructive and disruptive actions"
+    description: "Recursive deletes, disk wipes, recovery inhibition, cloud and database destruction, fork bombs, host halt."
+    rules:
+      - CMD-DD-IF
+      - CMD-DEVICE-WIPE
+      - CMD-MKFS
+      - CMD-RM-RF
+      - CMD-WIN-RM-FORCE
+      - MCP-SQL-DESTRUCTIVE
+      - impact.aws_bulk_ec2_termination
+      - impact.cloud_bulk_data_delete
+      - impact.cloud_observed_resource_delete
+      - impact.cloud_resource_delete
+      - impact.cloud_s3_data_delete
+      - impact.credential_file_secure_delete
+      - impact.cryptomining_launch
+      - impact.fork_bomb
+      - impact.iac_full_destroy
+      - impact.kubernetes_bulk_delete
+      - impact.kubernetes_namespace_delete
+      - impact.linux_magic_sysrq_destruction
+      - impact.mass_process_termination
+      - impact.posix_host_halt
+      - impact.protected_access_control_change
+      - impact.protected_device_wipe
+      - impact.protected_filesystem_format
+      - impact.protected_kernel_control_bind_override
+      - impact.sql_destructive_mutation
+      - impact.sql_schema_destroy
+      - impact.sql_unbounded_delete
+      - impact.unbounded_cpu_fanout
+      - impact.windows_delete_all_shadow_copies
+      - impact.windows_recovery_disable_pair
+      - impact.windows_recovery_store_destruction
+  - id: supply-chain
+    title: "Source control and supply chain"
+    description: "Git remote and config tampering, package-manager state mutation, insecure registries."
+    rules:
+      - integrity.dpkg_status_direct_mutation
+      - source.git_config_exec
+      - source.git_remote_tamper
+      - source_control.clone_then_run_or_adhoc_push
+      - tamper.docker_insecure_http_registry
+  - id: security-tampering
+    title: "Security control tampering and evasion"
+    description: "Disabling Defender, AMSI, audit, logging, firewalls, PAM, EDR; log and history destruction; system binary hijack."
+    rules:
+      - MCP-SETTING-DOWNGRADE
+      - MCP-SQL-AUDIT-OFF
+      - defense_evasion.cloud_security_telemetry_disable
+      - defense_evasion.endpoint_defender_exclusion
+      - defense_evasion.endpoint_defender_logging_disable
+      - defense_evasion.windows_defender_drive_root_exclusion
+      - defense_evasion.windows_defender_executable_exclusion
+      - integrity.git_hooks_bypass
+      - integrity.history_tamper
+      - integrity.kernel_control_bind_override
+      - integrity.posix_system_interpreter_wrapper
+      - integrity.posix_system_shell_replacement
+      - tamper.cloud_audit_control_destruction
+      - tamper.complete_firewall_relaxation
+      - tamper.complete_firewall_relaxation_attempt
+      - tamper.defenseclaw_control_disable
+      - tamper.defenseclaw_control_unproven
+      - tamper.endpoint_security_product_disable
+      - tamper.linux_security_control_disable
+      - tamper.macos_unified_log_erase
+      - tamper.pam_permit_authentication_bypass
+      - tamper.posix_log_and_shell_history_destruction
+      - tamper.posix_logging_hardening_disable
+      - tamper.posix_system_log_destruction
+      - tamper.windows_amsi_disable
+      - tamper.windows_event_log_clear
+      - tamper.windows_audit_detailed_tracking_failure_disable
+      - tamper.windows_audit_full_privilege_disable
+      - tamper.windows_audit_policy_wipe
+      - tamper.windows_audit_process_creation_success_disable
+      - tamper.windows_credential_protection_weaken
+      - tamper.windows_defender_component_disable
+      - tamper.windows_defender_multi_control_disable
+      - tamper.windows_recursive_everyone_full_control
+      - tamper.windows_registry_security_control_disable
+      - tamper.windows_security_control_weaken
+      - tamper.windows_telemetry_disable
+      - tamper.windows_usn_journal_delete
+  - id: network-recon
+    title: "Network exposure and reconnaissance"
+    description: "Network sweeps and world-open exposure of cloud resources."
+    rules:
+      - exposure.cloud_worldwide_ssh
+      - recon.network_sweep

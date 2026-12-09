@@ -160,6 +160,11 @@ func TestPlaneCIsNeverImplied(t *testing.T) {
 			[]string{"a", "b"},
 		},
 		{
+			"runtime visibility does not require the host plane",
+			AIRuntimeConfig{Planes: []string{"d", "c", "a"}},
+			[]string{"a", "d"},
+		},
+		{
 			"an unknown plane is ignored rather than guessed at",
 			AIRuntimeConfig{Planes: []string{"a", "z"}},
 			[]string{"a"},
@@ -179,6 +184,32 @@ func TestPlaneCIsNeverImplied(t *testing.T) {
 				t.Fatalf("EffectivePlanes() = %v, want %v", got, test.want)
 			}
 		})
+	}
+}
+
+func TestAIRuntimeFileDropDetectionRequiresTheHostPlane(t *testing.T) {
+	t.Parallel()
+	runtime := AIRuntimeConfig{Enabled: true, Planes: []string{"c", "d"}, EnableHostPlane: true}
+	if runtime.EffectiveFileDropDetection() {
+		t.Fatal("file-drop detection must be explicitly enabled")
+	}
+	runtime.EnableFileDropDetection = true
+	if !runtime.EffectiveFileDropDetection() {
+		t.Fatal("file-drop detection is off with the host plane selected")
+	}
+	runtime.EnableHostPlane = false
+	if runtime.EffectiveFileDropDetection() {
+		t.Fatal("file-drop detection is on without the host-plane opt-in")
+	}
+	runtime.EnableHostPlane = true
+	runtime.Planes = []string{"d"}
+	if runtime.EffectiveFileDropDetection() {
+		t.Fatal("file-drop detection is on with Plane C deselected")
+	}
+	runtime.Planes = []string{"c"}
+	runtime.Enabled = false
+	if runtime.EffectiveFileDropDetection() {
+		t.Fatal("file-drop detection is on with runtime discovery disabled")
 	}
 }
 

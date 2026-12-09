@@ -102,15 +102,15 @@ BOOTSTRAP_PYTHON := $(shell if [ -x "$(VENV_BIN)/python$(EXE)" ]; then printf '%
 .PHONY: help all path doctor uninstall quickstart llm-setup \
         build install cli-install dev-install pycli dev-pycli gateway gateway-cross gateway-run start gateway-install \
         plugin plugin-install amp-plugin-typecheck maybe-openclaw-plugin-install extensions test cli-test cli-test-cov tui-test gateway-test connector-test go-test-cov \
-        packaging-macos-test packaging-macos-bundle packaging-linux-enterprise packaging-macos-enterprise packaging-windows-managed-gateway-zip packaging-windows-enterprise-installer packaging-windows-avc-buildkit packaging-managed-windows-bundle packaging-windows-managed-bundle macos-app-license-check macos-app-upstream-check macos-app-build macos-app-test macos-app-test-scripts macos-app-release macos-app-release-verify \
+        packaging-macos-test packaging-macos-bundle packaging-linux-enterprise packaging-macos-enterprise packaging-windows-managed-gateway-zip packaging-windows-enterprise-installer packaging-windows-avc-buildkit macos-app-license-check macos-app-upstream-check macos-app-build macos-app-test macos-app-test-scripts macos-app-release macos-app-release-verify \
         security-suite-test security-suite-eval contextual-judge-test \
         connector-matrix-test go-connector-matrix-test py-connector-matrix-test \
         test-verbose test-file lint py-lint go-lint go-vet go-lint-analyzers go-mod-no-toolchain check-quiet-startup repro-flags-parity assemble-parity ts-test rego-test clean \
-        check check-audit-actions check-error-codes check-schemas check-sandbox-key-names telemetry-generate telemetry-check generate-guardrail-catalog check-guardrail-catalog check-opencode-plugins skill-check check-managed-paths check-grafana-dashboards check-observability-v8-hard-cut check-v7 check-provider-coverage check-llm-catalog check-llm-catalog-live check-version-sync \
+        check check-audit-actions check-error-codes check-schemas check-sandbox-key-names telemetry-generate telemetry-check generate-guardrail-catalog check-guardrail-catalog catalogs check-catalogs check-opencode-plugins skill-check check-managed-paths check-grafana-dashboards check-observability-v8-hard-cut check-v7 check-provider-coverage check-llm-catalog check-llm-catalog-live check-version-sync \
         set-version \
         _bundle-data _stage-extension-fingerprint _checkout-write-preflight _source-install-preflight _source-install-dev-preflight _source-dev-install source-migrate source-acp-refresh source-restart-gateway \
         proto proto-check proto-tools \
-        dist dist-cli dist-fleet-assets dist-gateway dist-installers dist-requirements dist-test dist-checksums dist-clean \
+        dist dist-cli dist-fleet-assets dist-gateway dist-installers dist-requirements dist-checksums \
         cowork-vm-packages cowork-vm-test
 
 # ---------------------------------------------------------------------------
@@ -188,9 +188,6 @@ all: _source-install-dev-preflight
 	@$(MAKE) --no-print-directory source-migrate
 	@$(MAKE) --no-print-directory source-acp-refresh
 	@$(MAKE) --no-print-directory source-restart-gateway
-	@# Pre-1.0 installers left their retired binaries behind; install.sh
-	@# removes them, so a source install must too (GAP-0053).
-	@$(HOST_PYTHON) ./scripts/sweep-pre-1.0-install-custody.py
 	@$(MAKE) --no-print-directory path
 	@$(MAKE) --no-print-directory quickstart
 	@$(MAKE) --no-print-directory llm-setup
@@ -900,13 +897,13 @@ plugin-install: _source-install-preflight gateway-install
 test: cli-test gateway-test
 
 cli-test: pycli
-	$(VENV_BIN)/python$(EXE) -m pytest cli/tests -q
+	$(VENV_BIN)/python$(EXE) -m pytest -n auto --dist=worksteal cli/tests -q
 
 cli-test-cov: pycli
-	$(VENV_BIN)/python$(EXE) -m pytest cli/tests/ -v --tb=short --cov=defenseclaw --cov-report=xml:coverage-py.xml
+	$(VENV_BIN)/python$(EXE) -m pytest -n auto --dist=worksteal cli/tests/ -v --tb=short --cov=defenseclaw --cov-report=xml:coverage-py.xml
 
 tui-test: pycli
-	$(VENV_BIN)/python$(EXE) -m pytest cli/tests/tui -q
+	$(VENV_BIN)/python$(EXE) -m pytest -n auto --dist=worksteal cli/tests/tui -q
 
 gateway-test: sync-openclaw-extension
 	$(GO_SHARD_RUN) --package-dir internal/gateway -- \
@@ -1040,22 +1037,12 @@ packaging-macos-enterprise:
 #   alongside a gateway-source-commit.txt sidecar. Restores the OSS working
 #   tree on exit.
 #
-# The prior name was `packaging-managed-windows-bundle`, which differed from
-# `packaging-windows-managed-bundle` (the Windows-only enterprise-installer
-# build) only by word order — an operator transposing the words ran the
-# wrong step, and the mistake only surfaced after the script started.
-# The prior name is retained below as a deprecated alias.
 WINDOWS_MANAGED_REF ?= develop
 packaging-windows-managed-gateway-zip:
 	@packaging/scripts/build-managed-windows-bundle.sh \
 	    --ref "$(WINDOWS_MANAGED_REF)" \
 	    --version "$(VERSION)" \
 	    --dist-dir "$(DIST_DIR)"
-
-# Deprecated alias — remove in a future cleanup pass once release runbooks
-# are updated. Use `packaging-windows-managed-gateway-zip` instead.
-packaging-managed-windows-bundle: packaging-windows-managed-gateway-zip
-	@echo 'note: `packaging-managed-windows-bundle` is deprecated; use `packaging-windows-managed-gateway-zip`.'
 
 # packaging-windows-enterprise-installer:
 #   Local self-serve unsigned developer build. Under the AVC-approved
@@ -1097,13 +1084,6 @@ packaging-windows-enterprise-installer:
 #   payload, runs the shipped assemble.sh, and signs the outer Setup
 #   EXE.
 packaging-windows-avc-buildkit: packaging-windows-managed-gateway-zip
-
-# Deprecated alias — remove once release runbooks are updated to use
-# `packaging-windows-avc-buildkit` (the AVC-facing kit target) or
-# `packaging-windows-enterprise-installer` (the local unsigned dev
-# build).
-packaging-windows-managed-bundle: packaging-windows-avc-buildkit
-	@echo 'note: `packaging-windows-managed-bundle` is deprecated; use `packaging-windows-avc-buildkit` (for the AVC kit) or `packaging-windows-enterprise-installer` (for a local unsigned dev build).'
 
 # Native SwiftUI companion-app checks and release packaging. The release target
 # builds a runtime-bearing drag-to-Applications DMG plus an app-only self-update
@@ -1304,7 +1284,7 @@ test-file: pycli
 # too and will fail the build on drift.
 # ---------------------------------------------------------------------------
 
-check: check-v7 check-sandbox-key-names check-observability-v8-hard-cut check-grafana-dashboards check-provider-coverage check-llm-catalog check-guardrail-catalog check-opencode-plugins skill-check check-managed-paths
+check: check-v7 check-sandbox-key-names check-observability-v8-hard-cut check-grafana-dashboards check-provider-coverage check-llm-catalog check-guardrail-catalog check-catalogs check-opencode-plugins skill-check check-managed-paths
 
 # The dependency-free v2 adapter is inlined into both shipped bridges.
 check-opencode-plugins:
@@ -1340,6 +1320,16 @@ generate-guardrail-catalog:
 
 check-guardrail-catalog:
 	@go run ./cmd/generate-guardrail-catalog --check
+
+# The settings and rules catalogs a management console ingests per release
+# (schemas/config/catalog/), generated from the config schema, the shipped rule
+# packs and the gateway's rule registries. After a release, record the keys
+# and enum values in its schema: go run ./cmd/generate-config-catalogs --record-release X.Y.Z --schema RELEASE_SCHEMA.json
+catalogs:
+	@go run ./cmd/generate-config-catalogs
+
+check-catalogs:
+	@go run ./cmd/generate-config-catalogs --check
 
 # skill-check verifies that every path, make target, @sym: symbol and go test
 # pattern cited by the defenseclaw-develop skill still exists and that the skill
@@ -1404,7 +1394,7 @@ check-llm-catalog-live: pycli
 # Lint targets
 # ---------------------------------------------------------------------------
 
-lint: py-lint go-lint go-mod-no-toolchain repro-flags-parity assemble-parity
+lint: py-lint go-lint go-mod-no-toolchain repro-flags-parity assemble-parity bloat-guardrails
 	$(VENV_BIN)/python$(EXE) -m py_compile cli/defenseclaw/main.py
 
 # go-mod-no-toolchain refuses a `toolchain` directive in go.mod so the
@@ -1413,6 +1403,9 @@ lint: py-lint go-lint go-mod-no-toolchain repro-flags-parity assemble-parity
 # OSS builds.
 go-mod-no-toolchain:
 	@scripts/check-go-mod-no-toolchain.sh
+
+bloat-guardrails:
+	@python3 scripts/check_bloat_guardrails.py
 
 # check-quiet-startup builds the shipped binaries with this host's Go and runs
 # a no-op command of each (name:package:argument). None may exit non-zero or
@@ -1713,23 +1706,10 @@ dist-requirements:
 	uv export --frozen --no-dev --no-emit-project --no-header --format requirements-txt \
 		-o $(DIST_DIR)/defenseclaw-$(VERSION)-requirements.txt
 
-dist-test: _checkout-write-preflight
-	@mkdir -p $(DIST_DIR)/test
-	cp scripts/test-e2e-tool-block.sh $(DIST_DIR)/test/
-	cp scripts/test-e2e-cli.py $(DIST_DIR)/test/ 2>/dev/null || true
-	cp scripts/test-e2e-spark.sh $(DIST_DIR)/test/ 2>/dev/null || true
-	cp scripts/test-e2e-mac.sh $(DIST_DIR)/test/ 2>/dev/null || true
-	chmod +x $(DIST_DIR)/test/*.sh 2>/dev/null || true
-	@echo "Test scripts copied to $(DIST_DIR)/test/"
-
 dist-checksums: _checkout-write-preflight
 	@test -d $(DIST_DIR) || { echo "Run 'make dist' first"; exit 1; }
 	cd $(DIST_DIR) && find . -maxdepth 1 -type f ! -name '.*' ! -name 'checksums.txt*' | sed 's#^\./##' | sort | xargs shasum -a 256 > checksums.txt
 	@echo "Checksums written to $(DIST_DIR)/checksums.txt"
-
-dist-clean: _checkout-write-preflight
-	rm -rf $(DIST_DIR)
-	rm -rf cli/defenseclaw/_data
 
 clean:
 	rm -f $(GATEWAY) $(GATEWAY)$(EXE) $(ACP_GUARD) $(ACP_GUARD)$(EXE) defenseclaw-hook-post $(HOOK_LAUNCHER).exe $(BINARY)-linux-* $(BINARY)-darwin-* $(ACP_GUARD)-linux-* $(ACP_GUARD)-darwin-* $(ACP_GUARD)-windows-*.exe $(HOOK_LAUNCHER)-windows-*.exe

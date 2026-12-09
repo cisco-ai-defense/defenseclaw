@@ -32,7 +32,10 @@ import (
 // before the run go out after the check and the run stays held (GAP-1306).
 
 // gap1265Pause is longer than the idle bound of the hold.
-const gap1265Pause = streamHoldMaxPartialAge + 700*time.Millisecond
+const (
+	gap1265PartialAge = 60 * time.Millisecond
+	gap1265Pause      = gap1265PartialAge + 120*time.Millisecond
+)
 
 // gap1265Row is one stream of a GAP-1265 table: pieces, the upstream idle
 // for pause before piece at (at == len(pieces): before the end of the
@@ -214,6 +217,8 @@ func gap1265Serve(t *testing.T, path gap0429Path, rows []gap1265Row) ([]gap1265R
 		case "llm":
 			prov := &gap0429PausingProvider{chunks: gap0429Chunks(row.pieces), at: row.at, pause: row.pause}
 			proxy, req := gap0429Proxy(t, prov, w), chatReq("", row)
+			proxy.streamHoldPartialAgeForTest = gap1265PartialAge
+			proxy.streamKeepAliveAfterForTest = gap1265PartialAge
 			serve = func() { proxy.handleChatCompletion(rec, req) }
 		case "raw-forward":
 			up := gap1265Upstream(t, streamTailFormat{}, true, row.pieces, row.at, row.pause)
@@ -222,11 +227,15 @@ func gap1265Serve(t *testing.T, path gap0429Path, rows []gap1265Row) ([]gap1265R
 				registered = true
 			}
 			proxy, req := gap0429Proxy(t, &mockProvider{}, w), chatReq(up.URL, row)
+			proxy.streamHoldPartialAgeForTest = gap1265PartialAge
+			proxy.streamKeepAliveAfterForTest = gap1265PartialAge
 			serve = func() { proxy.handleChatCompletion(rec, req) }
 		default:
 			f := gap1265Format(t, path.name)
 			up := gap1265Upstream(t, f, false, row.pieces, row.at, row.pause)
 			proxy, req := gap0429Proxy(t, &mockProvider{}, w), streamTailWithTier(streamTailRequest(t, f, "", up.URL), row.pack, row.managed)
+			proxy.streamHoldPartialAgeForTest = gap1265PartialAge
+			proxy.streamKeepAliveAfterForTest = gap1265PartialAge
 			serve = func() { proxy.handlePassthrough(rec, req) }
 		}
 		runs[i] = run{rec: rec, watch: w, serve: serve}

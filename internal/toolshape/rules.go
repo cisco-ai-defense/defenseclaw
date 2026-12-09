@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/defenseclaw/defenseclaw/internal/textlower"
+	"github.com/defenseclaw/defenseclaw/internal/workcount"
 )
 
 // PathRule is a rule on a file the call reads or changes. The id names a rule
@@ -212,7 +212,7 @@ func ShellCandidate(text string) bool {
 	if err != nil {
 		return false
 	}
-	lower := strings.ReplaceAll(textlower.Lower(text), `\`, "/")
+	lower := strings.ReplaceAll(workcount.LowerText(text), `\`, "/")
 	for _, w := range t.ShellTriggers {
 		if strings.Contains(lower, w) {
 			return true

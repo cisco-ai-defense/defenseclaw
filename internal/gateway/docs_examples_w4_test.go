@@ -15,6 +15,7 @@ import (
 )
 
 func TestDocsDefaultPackValidationCaptureMatchesLoader(t *testing.T) {
+	t.Parallel()
 	page, err := os.ReadFile("../../docs-site/content/docs/guardrail/rules.mdx")
 	if err != nil {
 		t.Fatal(err)
@@ -40,6 +41,7 @@ func TestDocsDefaultPackValidationCaptureMatchesLoader(t *testing.T) {
 }
 
 func TestDocsApprovalExampleUsesAnEnforceableRule(t *testing.T) {
+	t.Parallel()
 	page, err := os.ReadFile("../../docs-site/content/docs/guardrail/human-approval.mdx")
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +87,7 @@ func TestDocsApprovalExampleUsesAnEnforceableRule(t *testing.T) {
 }
 
 func TestDocsCursorSecretPipesMatchTheShippedPack(t *testing.T) {
+	t.Parallel()
 	installIssue708ProfileConnector(t, "cursor", "default")
 	cfg := config.DefaultConfig()
 	cfg.DataDir = t.TempDir()

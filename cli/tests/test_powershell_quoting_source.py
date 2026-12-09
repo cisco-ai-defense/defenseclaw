@@ -34,8 +34,6 @@ _ALLOWED_FUNCTIONS = {
     ("hook_integrity.py", "_claude_chain_wrapper_words"): "a reader's cmd.exe word list",
     ("hook_integrity.py", "_claude_managed_wrapper_words"): "a reader's cmd.exe word list",
     ("hook_integrity.py", "_claude_wrapper_status_words"): "a reader's cmd.exe word list",
-    # RFC 3986 sub-delims.
-    ("observability/hash_v1.py", "<module>"): "a URL character class, not a command",
     # Go's json.Marshal escape table.
     ("commands/cmd_acp.py", "<module>"): "a JSON escape, not a command",
     # A POSIX background job inside an ssh command line.

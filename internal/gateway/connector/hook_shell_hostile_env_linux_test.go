@@ -83,11 +83,7 @@ func TestShellHookBlockSurvivesHostileEnvironments(t *testing.T) {
 	scratch := t.TempDir()
 	installNativeGatewayForHookTest(t, filepath.Join(scratch, "probe-gw"))
 	installNativeHookPostForHookTest(t, filepath.Join(scratch, "probe-post"))
-	base, err := os.MkdirTemp("/tmp", "dch")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	base := hookGoldenScratchDir(t)
 	if err := os.WriteFile(filepath.Join(base, "exit0.sh"), []byte("exit 0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -18,8 +18,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 
+	"github.com/defenseclaw/defenseclaw/internal/ipc/securedlisten"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
@@ -143,57 +143,9 @@ func validateWindowsSocketPathOverride(socketPath string) error {
 
 // validateWindowsSocketPathFor is the same anchor for a named socket.
 func validateWindowsSocketPathFor(socketPath, baseName string) error {
-	if socketPath == "" {
-		return fmt.Errorf("ipc: socket path is empty")
-	}
-	if !filepath.IsAbs(socketPath) {
-		return fmt.Errorf("ipc: socket path override must be absolute: %s", socketPath)
-	}
-	clean := filepath.Clean(socketPath)
-	if filepath.Base(clean) != baseName {
-		return fmt.Errorf("ipc: socket path override must end in %q (got %s)", baseName, clean)
-	}
-	parent := filepath.Clean(filepath.Dir(clean))
-	// Shape anchor: the socket must live under an "ipc" directory. In
-	// production this is fully subsumed by the trusted-root check below,
-	// which requires an exact case-insensitive match against
-	// TrustedProgramFiles/…/ipc — check 3 can only fire for inputs check 4
-	// would also reject. It IS load-bearing under the test hook
-	// (allowUnsafeSocketOverrideForTest) which short-circuits check 4:
-	// leaving this shape check ensures the tests still exercise a
-	// non-trivial parent-directory invariant. Do not delete without
-	// substituting an equivalent shape assertion into the test-hook path.
-	if filepath.Base(parent) != "ipc" {
-		return fmt.Errorf("ipc: socket path override must live under an 'ipc' directory (got parent %s)", parent)
-	}
-
-	// Anchor: parent must equal the trusted managed-IPC root. The
-	// in-process test hook (allowUnsafeSocketOverrideForTest) is the
-	// only bypass, and it can only be flipped from a test binary in
-	// this package — no env, registry, or config surface reaches it.
-	// Service binaries thus have no way to disable the anchor.
 	if allowUnsafeSocketOverrideForTest {
-		return nil
+		_, err := securedlisten.ValidateWindowsSocketPathShape(socketPath, baseName)
+		return err
 	}
-	programFiles, err := winpath.TrustedProgramFiles()
-	if err != nil {
-		return fmt.Errorf("ipc: resolve trusted program files root: %w", err)
-	}
-	if programFiles == "" {
-		return fmt.Errorf("ipc: trusted program files root is empty; refusing to bind IPC surface")
-	}
-	// The managed IPC directory follows the service's enterprise profile pin
-	// (Secure Client or standalone), exactly as the sensor helper and the
-	// gateway resolve it; without a pin it is the Secure Client directory.
-	trustedParent := winpath.ManagedIPCDir()
-	if trustedParent == "" {
-		return fmt.Errorf("ipc: trusted managed IPC directory is unresolved; refusing to bind IPC surface")
-	}
-	if !strings.EqualFold(parent, trustedParent) {
-		return fmt.Errorf(
-			"ipc: socket path override must live under the trusted managed root %q (got parent %q)",
-			trustedParent, parent,
-		)
-	}
-	return nil
+	return securedlisten.ValidateWindowsSocketPathFor(socketPath, baseName)
 }

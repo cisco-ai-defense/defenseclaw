@@ -1,10 +1,8 @@
-"""GAP-1455: the 0.x import rewrites the config document under the config
-writer's lock whatever its file name.
+"""GAP-1455: migration config writes take the config writer's lock whatever the file name.
 
 ``DEFENSECLAW_CONFIG`` may name a config that is not called ``config.yaml``.
-The migration took ``config.yaml.lock`` only for a file with that name, so a
-step rewrote such a config next to a running writer (``config set``, the
-gateway) and recorded no generation.
+The migration must take that file's lock, not ``config.yaml.lock``, and record
+the generation under ``ACTOR_MIGRATION``.
 """
 
 from __future__ import annotations
@@ -13,7 +11,7 @@ import hashlib
 import threading
 
 from defenseclaw import config_writer
-from defenseclaw.migrations import MigrationContext, _migrate_0_4_0_token_env_in_config
+from defenseclaw.migrations import MigrationContext, _atomic_write_config
 
 LEGACY = "gateway:\n  token_env: OPENCLAW_GATEWAY_TOKEN\n"
 MIGRATED = "gateway:\n  token_env: DEFENSECLAW_GATEWAY_TOKEN\n"
@@ -33,7 +31,7 @@ def test_an_alternate_config_name_takes_the_migration_writer_lock(tmp_path, monk
 
     def migrate() -> None:
         try:
-            _migrate_0_4_0_token_env_in_config(ctx)
+            _atomic_write_config(ctx.active_config_path(), MIGRATED)
         except BaseException as exc:  # surfaced in the main thread
             failures.append(exc)
 

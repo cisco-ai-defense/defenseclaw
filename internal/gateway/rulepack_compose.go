@@ -224,15 +224,6 @@ func loadScopedRulePack(cache *guardrail.RulePackCache, cfg *config.Config, s ru
 				scope, s.ref.Name, got, s.ref.Name, rulePackValidateCommand(cfg, runtime.GOOS), hint)
 		}
 	}
-	// A read-only v8 load pins the original custom pack, then runs the same
-	// rebase as a committed migration in this generation. Keep the disk pin
-	// check above: an edited source pack still refuses the load.
-	if cfg.RuntimeV8RulePackRebase && isCustom {
-		base, err = guardrail.RebaseLoadedRulePack(s.dir, base)
-		if err != nil {
-			return nil, fmt.Errorf("%s rule pack %q: rebase the 0.8.x pack in memory: %w", scope, s.dir, err)
-		}
-	}
 	if isCustom {
 		// A custom pack the 0.8.x upgrade of 1.0.0 to 1.0.3 rebased carries
 		// no migrated_literal marks: its migration record names the rules.

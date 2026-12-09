@@ -68,7 +68,7 @@ Before starting, pick the closest sibling and list its footprint: `git grep -l -
 - [ ] `registries/manifest.py` and the `schemas/registry-manifest.schema.json` enums. Verify: `test_registry_manifest.py`.
 
 ## 4. Discovery and observability
-- [ ] `internal/inventory/ai_signatures.json` entry, copied byte for byte to the `cli/` copy. Verify: `TestSupportedConnectorParityMatrix`, `TestSupportedConnectorMCPOnEveryConnector`, `test_packaged_catalog_is_byte_identical_to_go_authority`.
+- [ ] `internal/inventory/aicatalog/ai_signatures.json` entry, copied byte for byte to the `cli/` copy. Verify: `TestSupportedConnectorParityMatrix`, `TestSupportedConnectorMCPOnEveryConnector`, `test_packaged_catalog_is_byte_identical_to_go_authority`.
 - [ ] `TestSupportedConnectorCountMatchesRegistry` `expected` bumped. Verify: that test.
 - [ ] `agent_discovery.py` `DISCOVERY_PRECEDENCE`, `_SPECS`, and `_scan_agent` if needed. Verify: `test_agent_discovery.py` rows, `test_agent_discovery_covers_every_active_connector`.
 - [ ] `agentProcessPattern`, `vendorCategories`. Verify: `TestIsAgentProcessMatchesKnownAgentsOnly`.

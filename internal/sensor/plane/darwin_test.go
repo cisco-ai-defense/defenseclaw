@@ -25,8 +25,13 @@ package plane
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // esExecMessage is a representative eslogger exec record, trimmed to the
@@ -207,13 +212,13 @@ func TestDarwinRefusesToStartUnprivileged(t *testing.T) {
 
 func TestParseESTimeFallsBackToNow(t *testing.T) {
 	t.Parallel()
-	if parseESTime("2026-09-09T22:15:04.123456789Z").IsZero() {
+	if at, observed := parseESTime("2026-09-09T22:15:04.123456789Z"); at.IsZero() || !observed {
 		t.Error("a valid RFC3339 time did not parse")
 	}
-	if parseESTime("not a time").IsZero() {
+	if at, observed := parseESTime("not a time"); at.IsZero() || observed {
 		t.Error("an unparseable time should fall back to now, not the zero time")
 	}
-	if parseESTime("").IsZero() {
+	if at, observed := parseESTime(""); at.IsZero() || observed {
 		t.Error("an empty time should fall back to now")
 	}
 }
@@ -238,6 +243,7 @@ func TestEndpointSecurityEventNumbersMatchTheSDK(t *testing.T) {
 		"ES_EVENT_TYPE_NOTIFY_CREATE": 13,
 		"ES_EVENT_TYPE_NOTIFY_EXIT":   15,
 		"ES_EVENT_TYPE_NOTIFY_RENAME": 25,
+		"ES_EVENT_TYPE_NOTIFY_WRITE":  33,
 	} {
 		got := map[string]int{
 			"ES_EVENT_TYPE_NOTIFY_EXEC":   esEventTypeNotifyExec,
@@ -245,11 +251,83 @@ func TestEndpointSecurityEventNumbersMatchTheSDK(t *testing.T) {
 			"ES_EVENT_TYPE_NOTIFY_CREATE": esEventTypeNotifyCreate,
 			"ES_EVENT_TYPE_NOTIFY_EXIT":   esEventTypeNotifyExit,
 			"ES_EVENT_TYPE_NOTIFY_RENAME": esEventTypeNotifyRename,
+			"ES_EVENT_TYPE_NOTIFY_WRITE":  esEventTypeNotifyWrite,
 		}[name]
 		if got != want {
 			t.Errorf("%s = %d, want %d -- the plane will silently never see this event",
 				name, got, want)
 		}
+	}
+}
+
+func TestDarwinFileDropSubscriptionsAreOptIn(t *testing.T) {
+	t.Parallel()
+	off := darwinESLoggerArgs(false)
+	on := darwinESLoggerArgs(true)
+	if !slices.Equal(off, esloggerEvents) || len(on) != len(off)+1 ||
+		!slices.Equal(on[:len(off)], off) || on[len(off)] != "write" {
+		t.Fatalf("unexpected Endpoint Security subscriptions: off=%v, on=%v", off, on)
+	}
+}
+
+func TestDarwinPrivateFileDropDirectory(t *testing.T) {
+	t.Parallel()
+	base := unix.Stat_t{Mode: unix.S_IFDIR | 0o700, Uid: 501, Dev: 2, Ino: 40}
+	if !privateDarwinFileDropDirectory(base) {
+		t.Fatal("a private directory for a non-root owner was rejected")
+	}
+	for _, stat := range []unix.Stat_t{
+		{Mode: unix.S_IFDIR | 0o700, Uid: 0, Dev: 2, Ino: 40},
+		{Mode: unix.S_IFDIR | 0o750, Uid: 501, Dev: 2, Ino: 40},
+		{Mode: unix.S_IFLNK | 0o700, Uid: 501, Dev: 2, Ino: 40},
+		{Mode: unix.S_IFDIR | 0o700, Uid: 501, Dev: 2, Ino: 0},
+	} {
+		if privateDarwinFileDropDirectory(stat) {
+			t.Errorf("an unqualified watch directory was admitted: %+v", stat)
+		}
+	}
+}
+
+func TestDarwinFileDropRootRejectsAliasesAndReplacement(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "drop")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var stat unix.Stat_t
+	if err := unix.Lstat(path, &stat); err != nil {
+		t.Fatal(err)
+	}
+	if stat.Uid == 0 {
+		t.Skip("the test filesystem does not provide a non-root-owned fixture")
+	}
+	root, ok := pinDarwinFileDropRoot(path)
+	if validDarwinFileDropRoot("/Users/example/Documents/private") {
+		t.Fatal("a private directory outside the temporary scope was accepted")
+	}
+	if !ok || !root.contains(filepath.Join(path, "note"), int(stat.Uid)) ||
+		root.contains(filepath.Join(path+"-sibling", "note"), int(stat.Uid)) ||
+		root.contains(filepath.Join(path, "note"), int(stat.Uid)+1) {
+		t.Fatal("a private directory was not confined to its path and owner")
+	}
+	alias := filepath.Join(dir, "alias")
+	if err := os.Symlink(path, alias); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := pinDarwinFileDropRoot(alias); ok {
+		t.Fatal("a symlink was accepted as a file-drop root")
+	}
+	if err := os.Rename(path, filepath.Join(dir, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if root.contains(filepath.Join(path, "note"), int(stat.Uid)) {
+		t.Fatal("a replacement directory inherited the original scope")
 	}
 }
 

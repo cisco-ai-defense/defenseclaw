@@ -87,6 +87,13 @@ var releaseKeyFloors = []struct{ path, version string }{
 	{"enterprise.sandbox", "1.0.12"},
 	{"observability.pricing.models.long_context", "1.0.12"},
 	{"sandbox", "1.0.12"},
+	// 1.0.13
+	{"ai_discovery.runtime.enable_file_drop_detection", "1.0.13"},
+	{"ai_discovery.runtime.file_drop_roots", "1.0.13"},
+	{"enterprise.owner_selection", "1.0.13"},
+	{"guardrail.detection_strategy_tool_result", "1.0.13"},
+	{"guardrail.profile_selection", "1.0.13"},
+	{"guardrail.semantic_tool_result_threshold", "1.0.13"},
 }
 
 // releaseValueFloors are values added to an existing key's closed list
@@ -100,6 +107,7 @@ var releaseValueFloors = []struct{ path, value, version string }{
 	{"config_version", "10", "1.0.12"},
 	{"openshell.admin.runtimes", "box", "1.0.12"},
 	{"substrate.admin.runtimes", "box", "1.0.12"},
+	{"ai_discovery.runtime.planes", "d", "1.0.13"},
 }
 
 // ReleaseKeyFloorsInRaw lists the keys and values of releaseKeyFloors and

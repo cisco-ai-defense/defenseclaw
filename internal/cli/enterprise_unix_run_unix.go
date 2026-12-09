@@ -36,6 +36,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/enterprisebundle"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
 	"github.com/defenseclaw/defenseclaw/internal/enterpriseunix"
+	"github.com/defenseclaw/defenseclaw/internal/gateway"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/hookcli"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
@@ -48,6 +49,9 @@ var newUnixLifecycleEnv = func(goos string) (*enterpriseunix.Env, error) {
 		// Every changing run verifies signed bundles (the apply trigger
 		// processes the bundle inbox).
 		env.BundleDigester = bundleDigester
+		// Machine owner selection matches the enrolled accounts with the
+		// gateway's verified directory facts and matcher.
+		env.OwnerMatcher = gateway.NewMachineOwnerMatcher
 	}
 	return env, err
 }

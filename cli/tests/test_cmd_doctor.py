@@ -20,11 +20,13 @@ import io
 import json
 import os
 import shlex
+import socket
 import sys
 import tempfile
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -49,6 +51,7 @@ from defenseclaw.commands.cmd_doctor import (
     _check_proxy_interception,
     _check_scanners,
     _check_security_overrides,
+    _check_semantic_tool_result_worker,
     _check_sidecar,
     _DoctorResult,
     _verify_anthropic,
@@ -2314,6 +2317,76 @@ class DoctorJsonOutputTests(unittest.TestCase):
         self.assertIn("https://example.invalid:9443/v1", detail)
         self.assertNotIn("secret", detail)
         self.assertNotIn("hidden", detail)
+
+
+@pytest.mark.parametrize("strategy, deployment_mode", [("", ""), ("semantic_only", "managed_enterprise")])
+def test_semantic_worker_doctor_skips_when_inactive(strategy, deployment_mode):
+    cfg = SimpleNamespace(
+        guardrail=SimpleNamespace(detection_strategy_tool_result=strategy), deployment_mode=deployment_mode
+    )
+    result = _DoctorResult(quiet=True)
+
+    _check_semantic_tool_result_worker(cfg, result)
+
+    assert result.checks == []
+
+
+@pytest.mark.parametrize(
+    "platform, reason",
+    [("linux", "semantic_worker_unreachable"), ("win32", "semantic_worker_unsupported_platform")],
+)
+def test_semantic_worker_doctor_reports_unavailable(tmp_path, platform, reason):
+    cfg = SimpleNamespace(guardrail=SimpleNamespace(detection_strategy_tool_result="semantic_only"), data_dir=tmp_path)
+    result = _DoctorResult(quiet=True)
+
+    with patch.object(sys, "platform", platform):
+        _check_semantic_tool_result_worker(cfg, result)
+
+    (check,) = result.checks
+    assert check["check_id"] == "semantic_tool_result_worker"
+    assert check["status"] == "fail"
+    assert check["reason_code"] == reason
+    assert "defenseclaw config unset guardrail.detection_strategy_tool_result" in check["remediation"]
+    if platform == "linux":
+        assert "defenseclaw guardrail semantic start" in check["remediation"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix socket permissions require POSIX")
+@pytest.mark.parametrize("case", ["private", "shared_parent", "shared_socket", "symlink_parent", "symlink_socket"])
+def test_semantic_worker_doctor_matches_gateway_socket_checks(case):
+    # Keep the Unix socket path short and canonical on macOS, where /var is
+    # commonly a symlink to /private/var.
+    with tempfile.TemporaryDirectory(prefix="dc-sem-") as directory:
+        tmp_path = Path(directory).resolve()
+        private = tmp_path / "private"
+        private.mkdir(mode=0o700)
+        socket_path = private / "semantic-detector.sock"
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(socket_path))
+            listener.listen(1)
+            socket_path.chmod(0o600)
+            data_dir = private
+            if case == "shared_parent":
+                private.chmod(0o755)
+            elif case == "shared_socket":
+                socket_path.chmod(0o666)
+            elif case == "symlink_parent":
+                data_dir = tmp_path / "alias"
+                data_dir.symlink_to(private, target_is_directory=True)
+            elif case == "symlink_socket":
+                real_socket = private / "real.sock"
+                socket_path.rename(real_socket)
+                socket_path.symlink_to(real_socket)
+
+            cfg = SimpleNamespace(
+                guardrail=SimpleNamespace(detection_strategy_tool_result="semantic_only"), data_dir=data_dir
+            )
+            result = _DoctorResult(quiet=True)
+            with patch.object(sys, "platform", "linux"):
+                _check_semantic_tool_result_worker(cfg, result)
+
+            (check,) = result.checks
+            assert check["status"] == ("pass" if case == "private" else "fail")
 
 
 def test_malformed_llm_url_fails_before_probe():

@@ -20,9 +20,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from pathlib import Path
-from types import SimpleNamespace
 
-import defenseclaw.migrations as migrations
 import defenseclaw.observability.v8_migration as migration_module
 import pytest
 import yaml
@@ -2550,43 +2548,6 @@ def test_named_placeholder_beside_galileo_preserves_environment_flat_export() ->
     load_validate_v8(result.candidate)
 
 
-def test_named_placeholder_beside_galileo_upgrade_preflight_is_read_only(tmp_path, monkeypatch) -> None:
-    source = yaml.safe_dump(_named_placeholder_with_galileo()).encode()
-    config = tmp_path / "config.yaml"
-    config.write_bytes(source)
-    environment = tmp_path / ".env"
-    environment.write_text("GALILEO_API_KEY=synthetic-test-key\n", encoding="utf-8")
-    scratch = tmp_path / "scratch"
-    scratch.mkdir()
-    checked = []
-
-    def inspect(operation, **kwargs):
-        assert operation == "validate"
-        assert kwargs["gateway_binary"] == "/staged/defenseclaw-gateway"
-        candidate = Path(kwargs["config_path"]).read_bytes()
-        load_validate_v8(candidate)
-        document = yaml.safe_load(candidate)
-        assert all(item["name"] != "generic-otlp" for item in document["observability"]["destinations"])
-        assert _destination(document, "galileo")["headers"] == {"Galileo-API-Key": {"env": "GALILEO_API_KEY"}}
-        assert kwargs["environment_overrides"]["GALILEO_API_KEY"] == "synthetic-test-key"
-        checked.append(candidate)
-        return SimpleNamespace(valid=True, config_version=8)
-
-    monkeypatch.setattr(migrations, "inspect_v8_config", inspect)
-    ctx = migrations.MigrationContext(
-        openclaw_home=str(tmp_path / "openclaw"),
-        data_dir=str(tmp_path),
-        from_version="0.8.3",
-        to_version="1.0.0",
-        config_path=str(config),
-    )
-    migrations._preflight_observability_v8(ctx, str(scratch), gateway_binary="/staged/defenseclaw-gateway")
-
-    assert len(checked) == 1
-    assert config.read_bytes() == source
-    assert environment.read_text(encoding="utf-8") == "GALILEO_API_KEY=synthetic-test-key\n"
-    assert list(scratch.iterdir()) == []
-    assert ctx.changes == []
 
 
 def test_custom_disabled_endpointless_otel_destination_still_fails_closed() -> None:

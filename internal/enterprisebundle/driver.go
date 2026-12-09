@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/config/configwrite"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
@@ -74,7 +75,18 @@ type Driver struct {
 	// ("" when it installs none): ConfigGenerationOptions attributes bytes
 	// that staged receipts of different bundles render to it.
 	CurrentReceiptID string
+	// Owner decides the machine owner of a bundle whose config.yaml selects
+	// one (owner_overlay.go, internal/enterpriseowner): cfg is that
+	// config.yaml as the device loads it, ref the bundle, previous the
+	// committed decision. Nil leaves such a bundle on config.yaml's own
+	// machine settings, with the warning owner_selection_unavailable.
+	Owner func(ctx context.Context, cfg *config.Config, ref *Ref, previous *OwnerState) *OwnerState
 }
+
+// WarnOwnerSelectionUnavailable says a bundle selects a machine owner and
+// this device applies config.yaml's own machine settings (the default
+// policy's) instead: the platform does not decide machine owners yet.
+const WarnOwnerSelectionUnavailable = "owner_selection_unavailable"
 
 // Prepared is a bundle ready for the ensure transaction.
 type Prepared struct {
@@ -250,9 +262,55 @@ func (d *Driver) Prepare(ctx context.Context, b *Bundle, readErr error) (*Prepar
 		return refuse(err)
 	}
 	versionName := VersionDirNameForReceipt(receipt.Version, receipt.BundleID, receipt.ReceiptID)
-	rendered, err := RenderConfig(staged, d.Store.VersionDir(versionName))
+	// Machine owner selection: the config this bundle installs is
+	// config.yaml with its owner's overlay (Verify checked every overlay).
+	effective := staged
+	var owner *OwnerState
+	if res.Config != nil && len(res.OwnerOverlays) > 0 && res.Config.OwnerSelectionEnabled() {
+		ref := &Ref{BundleID: receipt.BundleID, Version: receipt.Version, ManifestSHA256: receipt.ManifestSHA256}
+		if d.Owner == nil {
+			p.Warnings = append(p.Warnings, Warning{Code: WarnOwnerSelectionUnavailable,
+				Message: "the bundle selects a machine owner; this device applies config.yaml's own machine settings (the default policy's)"})
+		} else {
+			previous, _ := d.Store.LoadOwnerState()
+			owner = d.Owner(ctx, res.Config, ref, previous)
+			if effective, err = WithOwnerOverlay(staged, owner.Overlay); err != nil {
+				return refuse(err)
+			}
+			if owner.Overlay != "" {
+				// The signed digest is config.yaml's own: Finish confirms
+				// the digest the device computes for the effective config.
+				receipt.DigestComparable = false
+				if !slices.Contains(receipt.WarningCodes, WarnDigestOwnerOverlay) {
+					receipt.WarningCodes = append(receipt.WarningCodes, WarnDigestOwnerOverlay)
+				}
+				layout := d.DeviceLayout
+				if layout == nil {
+					standard, err := StandardDeviceLayout(d.Platform)
+					if err != nil {
+						return refuse(&Error{Code: CodeManifestInvalid, Detail: err.Error()})
+					}
+					layout = &standard
+				}
+				cfg, raw, err := LoadConfigForDeviceLayout(effective, staging, d.Platform, *layout)
+				if err != nil {
+					return refuse(err)
+				}
+				if p.EffectivePolicyDigest, err = d.Digester(ctx, cfg, raw, d.Platform, staging); err != nil {
+					return refuse(&Error{Code: CodeConfigInvalid, Detail: "effective policy with the owner overlay: " + boundedDetail(err.Error())})
+				}
+			}
+		}
+	}
+	rendered, err := RenderConfig(effective, d.Store.VersionDir(versionName))
 	if err != nil {
 		return refuse(err)
+	}
+	if owner != nil {
+		// Pending until the bundle is confirmed (Store.Confirm).
+		if err := d.Store.SaveOwnerPending(owner); err != nil {
+			return refuse(StateWriteError("cannot record the machine owner decision", err))
+		}
 	}
 	p.Config, p.ConfigSHA256 = rendered, sha256Hex(rendered)
 	if err := RefuseDeviceKeyMove(d.EnforcedConfig, rendered, d.Platform, d.DeviceLayout); err != nil {
@@ -321,6 +379,15 @@ func (d *Driver) CurrentConfig() ([]byte, *Ref, error) {
 	}
 	b, err := d.Store.ReadVersion(st.Current)
 	if err != nil {
+		return nil, st.Current, err
+	}
+	// config.yaml with the machine owner's overlay, when the owner decision
+	// names one for this bundle (owner_state.go).
+	overlay, err := d.Store.OwnerOverlayFor(st.Current)
+	if err != nil {
+		return nil, st.Current, err
+	}
+	if b, err = WithOwnerOverlay(b, overlay); err != nil {
 		return nil, st.Current, err
 	}
 	raw, err := RenderConfig(b, d.Store.VersionDir(st.Current.Dir))

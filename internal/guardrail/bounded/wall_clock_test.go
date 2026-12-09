@@ -23,6 +23,7 @@ var readerClockReads = map[string]string{
 	// share that does not answer in the call's budget is "unanswered", which
 	// already counts as not clear (never an allow). The one allowed non-work
 	// bound of the registry.
+	"internal/effects/fsres/share_gate.go:askLocalShare":  "network-share answer wait",
 	"internal/hookpaths/network_path.go:askNetworkShare":  "network-share answer wait",
 	"internal/hookpaths/network_path_links.go:stillPlain": "network-share answer wait",
 	// The walk slot wait of a credential path resolve (substrate-1

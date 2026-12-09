@@ -1531,27 +1531,75 @@ func wgetOutputStdout(ops []operand, unaccounted bool) bool {
 
 // fetchedStdout returns a literal fetch whose response is this command's
 // stdout. An output file or redirect severs the source-to-script edge.
+func curlIsHeadOnly(words []Word) bool {
+	for _, w := range words {
+		if !w.Static {
+			continue
+		}
+		v := w.Value
+		if v == "--" {
+			break
+		}
+		if v == "-I" || v == "--head" {
+			return true
+		}
+		if len(v) > 2 && v[0] == '-' && v[1] != '-' && strings.ContainsRune(v[1:], 'I') {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *walker) fetchedStdout(c *Cmd, start, end int) int {
 	if c == nil || len(c.Words) == 0 || !c.Words[0].Static || len(c.Nested) != 0 || stdoutRedirected(c.Redirs) {
 		return 0
 	}
-	program := programBasename(c.Words[0].Value, w.o.flavor())
+	// Unwrap plain wrappers (nice, nohup, time, timeout, stdbuf, etc.) without
+	// mutating walker state so `nice curl URL | sh` keeps its fetch-to-shell edge.
+	savedWrapOuts, savedSpec := w.wrapOuts, w.spec
+	inner, _, _, _, _ := w.stripWrappers(c.Words)
+	w.wrapOuts, w.spec = savedWrapOuts, savedSpec
+	if len(inner) == 0 || !inner[0].Static {
+		return 0
+	}
+	program := strings.ToLower(programBasename(inner[0].Value, w.o.flavor()))
 	switch program {
 	case "curl":
-		for _, word := range c.Words[1:] {
+		if curlIsHeadOnly(inner[1:]) {
+			return 0
+		}
+		for _, word := range inner[1:] {
 			if word.Static && (word.Value == "-O" || word.Value == "-OJ" ||
 				word.Value == "--remote-name" || word.Value == "--remote-header-name") {
 				return 0
 			}
 		}
 	case "wget":
+		for _, word := range inner[1:] {
+			if word.Static && word.Value == "--spider" {
+				return 0
+			}
+		}
 		entry, known := lookupProgram(program, w.o.flavor(), w.res.Dialect, false)
 		if !known {
 			return 0
 		}
-		ops, _, unaccounted := w.classifyOperands(c.Words[1:], entry, w.res.Dialect)
+		ops, _, unaccounted := w.classifyOperands(inner[1:], entry, w.res.Dialect)
 		if !wgetOutputStdout(ops, unaccounted) {
 			return 0
+		}
+	case "invoke-webrequest", "invoke-restmethod", "iwr", "irm":
+		for i := 1; i < len(inner); i++ {
+			if !inner[i].Static {
+				continue
+			}
+			lv := strings.ToLower(inner[i].Value)
+			if lv == "-outfile" || strings.HasPrefix(lv, "-outfile:") {
+				return 0
+			}
+			if lv == "-method" && i+1 < len(inner) && inner[i+1].Static && strings.EqualFold(inner[i+1].Value, "head") {
+				return 0
+			}
 		}
 	default:
 		return 0
@@ -1563,11 +1611,11 @@ func (w *walker) fetchedStdout(c *Cmd, start, end int) int {
 		case KindWrite, KindAppend, KindDelete, KindLink:
 			return 0
 		case KindExec:
-			if e.Origin.Program == program && len(e.Reasons) != 0 {
+			if strings.EqualFold(e.Origin.Program, program) && len(e.Reasons) != 0 {
 				return 0
 			}
 		case KindNetworkFetch:
-			if e.Origin.Program != program || e.TargetState != TargetStateKnown ||
+			if !strings.EqualFold(e.Origin.Program, program) || e.TargetState != TargetStateKnown ||
 				e.RoleState != RoleStateKnown || e.Target.Type != TargetURL ||
 				e.Target.URL == "" || len(e.Reasons) != 0 || fetch != 0 {
 				return 0
@@ -2913,7 +2961,7 @@ func (w *walker) interpreterStdin(c *Cmd, entry Program, known bool, args []Word
 	e.addReason(ReasonOpaqueCode, ScopeTarget)
 	if c.PipeIn {
 		source := baseIdx
-		if len(w.stageIn.fetches) == 1 && !hasCodeOperand(args, true, entry.ShOptions) {
+		if len(w.stageIn.fetches) == 1 && !hasCodeOperand(args, entry.ShellCode, entry.ShOptions) {
 			source = w.stageIn.fetches[0]
 		}
 		if source > 0 {
@@ -3975,6 +4023,15 @@ func (w *walker) positionalOperands(ps []Word, p Program, ctx posCtx) []operand 
 				out = append(out, operand{role: RoleURL})
 			}
 		}
+	case PosNetHost:
+		if len(ps) > 0 {
+			hostWord := ps[0]
+			val := hostWord.Value
+			if hostWord.Static && len(ps) > 1 && ps[1].Static && isASCIIPort(ps[1].Value) {
+				val = hostWord.Value + ":" + ps[1].Value
+			}
+			out = append(out, operand{value: val, static: hostWord.Static, role: RoleURLUpload})
+		}
 	case PosAllDelete:
 		for _, wd := range ps {
 			out = append(out, mk(wd, RoleDelete))
@@ -4206,6 +4263,9 @@ func (w *walker) effectForOperand(op operand, p Program, origin Origin, cond, fo
 	case RoleURLUpload:
 		w.fillURL(e, op)
 		e.Kind = KindNetworkSend // git push etc. send to the URL (review N21)
+		if p.Pos == PosNetHost {
+			e.Data = &Data{Kind: DataStdin}
+		}
 		return e
 	case RoleExecCode:
 		e.Kind = KindExec
@@ -4429,7 +4489,7 @@ func isLauncherName(program string) bool {
 // appears as a separate operand, so the host must be copied onto the send.
 func isHTTPUploader(program string) bool {
 	switch strings.ToLower(program) {
-	case "curl", "wget", "invoke-webrequest", "invoke-restmethod", "iwr", "irm":
+	case "curl", "wget", "invoke-webrequest", "invoke-restmethod", "iwr", "irm", "nc", "ncat", "netcat", "telnet":
 		return true
 	}
 	return false
@@ -6861,4 +6921,16 @@ func hasUnknown(s *Script, r ReasonCode) bool {
 		}
 	}
 	return false
+}
+
+func isASCIIPort(s string) bool {
+	if len(s) == 0 || len(s) > 5 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }

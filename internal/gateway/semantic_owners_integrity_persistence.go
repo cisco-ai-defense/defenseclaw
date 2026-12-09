@@ -28,7 +28,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
-	"github.com/defenseclaw/defenseclaw/internal/textlower"
+	"github.com/defenseclaw/defenseclaw/internal/workcount"
 )
 
 const (
@@ -1564,7 +1564,7 @@ func appendTrustedHomeResolvedSSHKeyWriteFinding(
 		}
 		return kept
 	}
-	commandText := textlower.Lower(input.Command)
+	commandText := workcount.LowerText(input.Command)
 	overBudget, unresolved, resolvedTarget, nonWriteMention, unknownMention := false, false, false, false, false
 	var unprovenTarget unprovenWrite
 	evidence := request

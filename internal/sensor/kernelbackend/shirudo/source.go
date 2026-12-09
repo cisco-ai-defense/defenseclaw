@@ -203,6 +203,23 @@ func NewSource(options SourceOptions) *Source {
 	return &Source{options: options, buffer: plane.NewBuffer()}
 }
 
+// EnableFileDropAccess keeps the helper's native file-access opt-in when the
+// Shirudo backend wraps that source. The shield export itself adds no paths.
+func (s *Source) EnableFileDropAccess() {
+	if s != nil {
+		if native, ok := s.options.Native.(plane.FileDropSource); ok {
+			native.EnableFileDropAccess()
+		}
+	}
+}
+
+// SetFileDropRoots forwards only the helper's trusted roots to native capture.
+func (s *Source) SetFileDropRoots(roots []string) {
+	if s != nil {
+		plane.SetFileDropRoots(s.options.Native, roots)
+	}
+}
+
 // Start starts the native source and the export reader.
 func (s *Source) Start(ctx context.Context) error {
 	if s.options.Native == nil {

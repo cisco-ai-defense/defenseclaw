@@ -95,6 +95,20 @@ type ContentInspector interface {
 // maxBodyValues is guardrail.max_body_values: the most JSON values the proxy
 // reads in one body or event to inspect it (0 in the walker means its
 // default).
+func (p *GuardrailProxy) streamHoldPartialAge() time.Duration {
+	if p != nil && p.streamHoldPartialAgeForTest > 0 {
+		return p.streamHoldPartialAgeForTest
+	}
+	return streamHoldMaxPartialAge
+}
+
+func (p *GuardrailProxy) streamKeepAliveInterval() time.Duration {
+	if p != nil && p.streamKeepAliveAfterForTest > 0 {
+		return p.streamKeepAliveAfterForTest
+	}
+	return streamKeepAliveAfter
+}
+
 func (p *GuardrailProxy) maxBodyValues() int {
 	if p.cfg != nil {
 		return p.cfg.MaxBodyValues
@@ -123,6 +137,12 @@ type GuardrailProxy struct {
 	// tests set it, to wait for the proxy at a point instead of sleeping; it
 	// is nil in every production proxy.
 	streamReadForTest func(total int)
+
+	// streamHoldPartialAgeForTest and streamKeepAliveAfterForTest, when > 0,
+	// override streamHoldMaxPartialAge and streamKeepAliveAfter for fast,
+	// race-free stream-hold tests. Zero values use the production constants.
+	streamHoldPartialAgeForTest time.Duration
+	streamKeepAliveAfterForTest time.Duration
 
 	// history is the inspect-once record of request history (substrate-1
 	// GAP-0244, proxy_history_seen.go).
@@ -4023,6 +4043,8 @@ func (p *GuardrailProxy) handleStreamingRequest(w http.ResponseWriter, r *http.R
 			}
 		})
 	}()
+	partialAge := p.streamHoldPartialAge()
+	keepAfter := p.streamKeepAliveInterval()
 	for open := true; open; {
 		var deadline time.Time
 		keepDue := false
@@ -4031,13 +4053,13 @@ func (p *GuardrailProxy) handleStreamingRequest(w http.ResponseWriter, r *http.R
 		case secretKey:
 			// An open private-key block waits for more text at most
 			// streamHoldMaxPartialAge (GAP-0429).
-			deadline = textAt.Add(streamHoldMaxPartialAge)
+			deadline = textAt.Add(partialAge)
 		case secretOpen && (len(hold.buf) > 0 || len(initialChunkBuf) > 0):
 			// A token or a digit run has no clock: the next text or the end
 			// of the stream decides it (GAP-1265). The client gets an SSE
 			// comment line after streamKeepAliveAfter of no new text, and
 			// every streamKeepAliveAfter after it (GAP-1307).
-			deadline, keepDue = laterTime(textAt, keepAt).Add(streamKeepAliveAfter), true
+			deadline, keepDue = laterTime(textAt, keepAt).Add(keepAfter), true
 		case len(hold.buf) > 0:
 			deadline = hold.since.Add(streamHoldMaxAge)
 		case earlyInitial && !initialBufFlushed && len(initialChunkBuf) > 0 && len(bufferedTCChunks) == 0 && accumulated.Len() > 0:
@@ -4063,7 +4085,7 @@ func (p *GuardrailProxy) handleStreamingRequest(w http.ResponseWriter, r *http.R
 				o := accumulated.OpenSecret()
 				secretOpen, secretKey = o.open, o.pem
 				if o.pem && !secretBound(bounded.Time,
-					fmt.Sprintf("a private-key block in a reply stream unfinished, no new text for %s", streamHoldMaxPartialAge)) {
+					fmt.Sprintf("a private-key block in a reply stream unfinished, no new text for %s", partialAge)) {
 					break
 				}
 				if initialBufFlushed {
@@ -7104,11 +7126,12 @@ func (p *GuardrailProxy) rawForwardChatCompletionStream(
 	defer keepTimer.stop()
 	var frame bytes.Buffer
 	stopped, linesEnded := false, false
+	keepAfter := p.streamKeepAliveInterval()
 scan:
 	for {
 		var deadline time.Time
 		if len(heldFrames) > 0 {
-			deadline = laterTime(heldAt, keepAt).Add(streamKeepAliveAfter)
+			deadline = laterTime(heldAt, keepAt).Add(keepAfter)
 		}
 		select {
 		case <-keepTimer.wait(deadline, time.Now()):

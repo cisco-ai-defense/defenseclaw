@@ -79,6 +79,9 @@ ACTION_CONFIG_BUNDLE_RECEIPT: Final[str] = "config.bundle.receipt"
 ACTION_CONFIG_TRUST_ANCHORS_CHANGED: Final[str] = "config.trust_anchors.changed"
 ACTION_CONFIG_SECRET_CHANGED: Final[str] = "config.secret.changed"
 ACTION_CONFIG_SECRET_CHANGE_FAILED: Final[str] = "config.secret.change_failed"
+ACTION_CONFIG_MACHINE_OWNER_CHANGED: Final[str] = "config.machine_owner.changed"
+ACTION_CONFIG_MACHINE_OWNER_PROVISIONAL: Final[str] = "config.machine_owner.provisional"
+ACTION_CONFIG_MACHINE_OWNER_CHANGE_FAILED: Final[str] = "config.machine_owner.change_failed"
 ACTION_POLICY_UPDATE: Final[str]   = "policy-update"
 ACTION_POLICY_RELOAD: Final[str]   = "policy-reload"
 ACTION_ACTION: Final[str]          = "action"
@@ -382,6 +385,9 @@ ALL_ACTIONS: Final[tuple[str, ...]] = (
     ACTION_CONFIG_TRUST_ANCHORS_CHANGED,
     ACTION_CONFIG_SECRET_CHANGED,
     ACTION_CONFIG_SECRET_CHANGE_FAILED,
+    ACTION_CONFIG_MACHINE_OWNER_CHANGED,
+    ACTION_CONFIG_MACHINE_OWNER_PROVISIONAL,
+    ACTION_CONFIG_MACHINE_OWNER_CHANGE_FAILED,
     ACTION_POLICY_UPDATE,
     ACTION_POLICY_RELOAD,
     ACTION_ACTION,

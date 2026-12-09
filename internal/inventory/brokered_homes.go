@@ -12,13 +12,13 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/enforce"
+	"github.com/defenseclaw/defenseclaw/internal/inventory/brokeredhomes"
 )
 
 // Brokered home reads (Cowork VM sensor split mode, cowork-1-0-8 GAP-0008).
@@ -80,145 +80,37 @@ const (
 )
 
 // BrokeredHomeReport is the OpDiscovery body.
-type BrokeredHomeReport struct {
-	Version int            `json:"version"`
-	Homes   []BrokeredHome `json:"homes,omitempty"`
-	// FilesRead counts the MCP configs read.
-	FilesRead int `json:"files_read,omitempty"`
-	// Truncated is a read the home cap, the byte budget or the time limit
-	// cut short.
-	Truncated bool `json:"truncated,omitempty"`
-}
+type BrokeredHomeReport = brokeredhomes.BrokeredHomeReport
 
 // BrokeredHome is one home the helper read.
-type BrokeredHome struct {
-	Home    string              `json:"home"`
-	UID     int                 `json:"uid"`
-	User    string              `json:"user"`
-	Entries []BrokeredHomeEntry `json:"entries,omitempty"`
-	// Refused counts allowlisted paths the helper would not read: a link,
-	// an element another account owns, a file with more than one link, or
-	// something that is not a regular file or a folder.
-	Refused int `json:"refused,omitempty"`
-}
+type BrokeredHome = brokeredhomes.BrokeredHome
 
 // BrokeredHomeEntry is one allowlisted path that exists in the home.
-type BrokeredHomeEntry struct {
-	// Path is the allowlist path, relative to the home.
-	Path            string `json:"path"`
-	Dir             bool   `json:"dir,omitempty"`
-	ModTimeUnixNano int64  `json:"mtime_ns,omitempty"`
-	// Children are a skills, rules or plugins folder's entries, by name.
-	Children          []BrokeredHomeChild `json:"children,omitempty"`
-	ChildrenTruncated bool                `json:"children_truncated,omitempty"`
-	// MCP is an MCP config's server names, once per config shape the
-	// catalog reads it as.
-	MCP []BrokeredMCPConfig `json:"mcp,omitempty"`
-}
+type BrokeredHomeEntry = brokeredhomes.BrokeredHomeEntry
 
 // BrokeredHomeChild is a folder entry.
-type BrokeredHomeChild struct {
-	Name    string `json:"name"`
-	Regular bool   `json:"regular,omitempty"`
-}
+type BrokeredHomeChild = brokeredhomes.BrokeredHomeChild
 
 // BrokeredMCPConfig is the server names of one MCP config.
-type BrokeredMCPConfig struct {
-	Shape   string   `json:"shape"`
-	Servers []string `json:"servers,omitempty"`
-	// Partial is the coverage reason of a read that did not name every
-	// server: parse_error, or cap_exceeded for a config over the byte caps.
-	Partial string `json:"partial,omitempty"`
-}
+type BrokeredMCPConfig = brokeredhomes.BrokeredMCPConfig
 
 // BrokeredHomeAllowlist is the fixed set of home-relative paths a brokered
 // read may open, with what it may learn from each.
-type BrokeredHomeAllowlist map[string]brokeredAllowance
+type BrokeredHomeAllowlist = brokeredhomes.BrokeredHomeAllowlist
 
-type brokeredAllowance struct {
-	// MCPShapes are the config shapes the catalog reads the path as.
-	MCPShapes []string
-	// Children: the path is a skills, rules or plugins folder.
-	Children bool
-}
+type brokeredAllowance = brokeredhomes.Allowance
 
-// NewBrokeredHomeAllowlist derives the allowlist from catalog: the config,
-// MCP, skill, rule and plugin paths under ~ and the relative (project) ones,
-// which a scan root of ~ places at the home's top. Paths with a variable, a
-// glob or a parent step are left out.
+// NewBrokeredHomeAllowlist derives the allowlist from catalog.
 func NewBrokeredHomeAllowlist(catalog []AISignature) BrokeredHomeAllowlist {
-	allow := BrokeredHomeAllowlist{}
-	add := func(candidate string, mcpConnector *string, children bool) {
-		rel, ok := brokeredRelativePath(candidate)
-		if !ok {
-			return
-		}
-		entry := allow[rel]
-		if mcpConnector != nil {
-			shape := brokeredMCPShape(rel, *mcpConnector)
-			if !slices.Contains(entry.MCPShapes, shape) {
-				entry.MCPShapes = append(entry.MCPShapes, shape)
-				sort.Strings(entry.MCPShapes)
-			}
-		}
-		entry.Children = entry.Children || children
-		allow[rel] = entry
-	}
-	for _, sig := range catalog {
-		connector := sig.SupportedConnector
-		for _, candidate := range sig.ConfigPaths {
-			add(candidate, nil, false)
-		}
-		for _, candidate := range sig.MCPPaths {
-			add(candidate, &connector, false)
-		}
-		for _, paths := range [][]string{sig.SkillPaths, sig.RulePaths, sig.PluginPaths} {
-			for _, candidate := range paths {
-				add(candidate, nil, true)
-			}
-		}
-	}
-	return allow
+	return brokeredhomes.NewBrokeredHomeAllowlist(catalog)
 }
 
-// Paths returns the allowlist in order.
-func (a BrokeredHomeAllowlist) Paths() []string {
-	out := make([]string, 0, len(a))
-	for rel := range a {
-		out = append(out, rel)
-	}
-	sort.Strings(out)
-	return out
-}
-
-// brokeredRelativePath is a catalog candidate as a path relative to a home:
-// ~/x is x, and a relative x is x.
 func brokeredRelativePath(candidate string) (string, bool) {
-	candidate = strings.TrimSpace(candidate)
-	if strings.ContainsAny(candidate, "$*?[\\") {
-		return "", false
-	}
-	switch {
-	case strings.HasPrefix(candidate, "~/"):
-		candidate = strings.TrimPrefix(candidate, "~/")
-	case strings.HasPrefix(candidate, "~"), strings.HasPrefix(candidate, "/"):
-		return "", false
-	}
-	rel := path.Clean(candidate)
-	if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") || strings.HasPrefix(rel, "/") ||
-		strings.Count(rel, "/")+1 > maxBrokeredPathElements {
-		return "", false
-	}
-	return rel, true
+	return brokeredhomes.BrokeredRelativePath(candidate)
 }
 
-// brokeredMCPShape is the shape signalFromMCPConfigPath reads the MCP config
-// at path as outside Secure Client, which never brokers.
-func brokeredMCPShape(path, connector string) string {
-	if strings.EqualFold(filepath.Base(path), ".claude.json") {
-		return mcpShapeClaudeState
-	}
-	return mcpConfigShape(path, connector)
+func brokeredMCPShape(p, connector string) string {
+	return brokeredhomes.BrokeredMCPShape(p, connector)
 }
 
 // The gateway's reader of the sensor helper, installed by the gateway when it

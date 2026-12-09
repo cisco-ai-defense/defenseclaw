@@ -17,6 +17,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Nightly full Windows native run (including windows-telemetry-registry).
+  schedule:
+    - cron: "15 5 * * *"
   workflow_dispatch:
 
 permissions:
@@ -327,7 +330,7 @@ jobs:
           Invoke-WindowsNativeProcess $go @(
             'test', '-vet=off', '-v', '-count=20',
             '-run', '^(TestReleaseFromAnotherOSThread|TestTryAcquireIsBusy|TestOneHolderAtATime|TestWindowsUserRuntimeTransactionUnlockFromAnotherOSThread)',
-            './internal/winmutex', './internal/enterprisehooks'
+            './internal/enterprisehooks'
           ) -TimeoutSeconds 600 -LogPath (Join-Path $env:DC_STATE_ROOT 'go-named-mutex-stress.log') | Out-Null
       - name: Repeat Windows timing tests that flaked on hosted runners
         if: ${{ matrix.kind == 'timing' }}
@@ -612,11 +615,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Eighteen shards balanced on Windows module times
-        # (scripts/test-timings/python-windows.json). Twelve ran up to 13.5
-        # minutes of tests (Windows Native CI 44948629287, shard 4), the
-        # pole of the workflow; eighteen bring each to about 9.
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+        # Six shards balanced on Windows module times
+        # (scripts/test-timings/python-windows.json), each running ordinary
+        # test modules in parallel with pytest-xdist (-n auto --dist=worksteal).
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -652,7 +654,7 @@ jobs:
           Initialize-WindowsNativeTestEnvironment $env:DC_STATE_ROOT | Out-Null
           $uv = (Get-Command uv.exe -ErrorAction Stop).Source
           Invoke-WindowsNativeProcess $uv @('run', '--frozen', 'python', '-m', 'pytest', 'cli/tests/test_local_splunk_controller.py', 'cli/tests/test_local_splunk_transaction.py', 'cli/tests/test_local_splunk_packaging.py', 'cli/tests/test_windows_local_observability_gates.py', '-q') -TimeoutSeconds 900 -LogPath (Join-Path $env:DC_STATE_ROOT 'pytest-local-splunk.log') | Out-Null
-      - name: Run Python test shard ${{ matrix.shard }} of 18
+      - name: Run Python test shard ${{ matrix.shard }} of 6
         run: |
           . ./scripts/windows-native-ci.ps1 -NoRun
           Initialize-WindowsNativeTestEnvironment $env:DC_STATE_ROOT | Out-Null
@@ -675,7 +677,7 @@ jobs:
           }
           # Balance whole test files (the TUI suite included) across the
           # shards by recorded Windows time, as the Linux coverage shards do.
-          $shardSelectionArgs = @('run', '--frozen', 'python', 'scripts/python_test_shards.py', '--shard-count', '18', '--shard-index', [string]$shardIndex, '--timings', 'scripts/test-timings/python-windows.json')
+          $shardSelectionArgs = @('run', '--frozen', 'python', 'scripts/python_test_shards.py', '--shard-count', '6', '--shard-index', [string]$shardIndex, '--timings', 'scripts/test-timings/python-windows.json')
           foreach ($telemetryFile in $exhaustiveTelemetryFiles) {
             $shardSelectionArgs += @('--exclude', $telemetryFile)
           }
@@ -752,7 +754,7 @@ jobs:
           # (scripts/update_test_timings.py python --out ...).
           $junitPath = Join-Path $env:DC_STATE_ROOT ('junit-windows-py-shard-{0}.xml' -f $env:PYTHON_SHARD)
           if ($ordinaryFiles) {
-            $ordinaryPytestArgs = @('run', '--frozen', 'python', '-m', 'pytest') + $ordinaryFiles + $windowsInapplicableTests + @('-q', "--junitxml=$junitPath")
+            $ordinaryPytestArgs = @('run', '--frozen', 'python', '-m', 'pytest', '-n', 'auto', '--dist=worksteal') + $ordinaryFiles + $windowsInapplicableTests + @('-q', "--junitxml=$junitPath")
             Invoke-WindowsNativeProcess $uv $ordinaryPytestArgs -TimeoutSeconds 960 -LogPath (Join-Path $env:DC_STATE_ROOT ('pytest-shard-{0}-ordinary.log' -f $env:PYTHON_SHARD)) | Out-Null
           }
       - name: Capture bounded diagnostics

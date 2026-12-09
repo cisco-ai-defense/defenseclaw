@@ -117,8 +117,8 @@ def _stable_id(value):
         return "past"
     if value in ("DEAD\n", "DEAD\r\n"):
         return "dead-crlf" if value.endswith("\r\n") else "dead"
-    if value in (str(os.getppid()), str(os.getpid())):
-        return "parent" if value == str(os.getppid()) else "self"
+    if isinstance(value, str) and value.strip() in (str(os.getppid()), str(os.getpid())):
+        return "parent" if value.strip() == str(os.getppid()) else "self"
     return None
 
 

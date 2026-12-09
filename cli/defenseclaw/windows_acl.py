@@ -484,12 +484,6 @@ def _dacl_for_set_security(
     return _explicit_dacl_copy(requested.dacl)
 
 
-@dataclass(frozen=True)
-class _HeldPhaseTwoMutatorLease:
-    path: str
-    handle: int
-
-
 class _SecurityDescriptor(ctypes.Structure):
     _fields_ = [
         ("revision", ctypes.c_ubyte),

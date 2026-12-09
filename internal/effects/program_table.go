@@ -94,6 +94,7 @@ const (
 	PosFirstCode       PosMode = "first_code"
 	PosFirstExec       PosMode = "first_exec"
 	PosURLArgs         PosMode = "url_args"
+	PosNetHost         PosMode = "net_host" // nc/ncat/netcat/telnet HOST [PORT]
 	PosRobocopy        PosMode = "robocopy"
 	PosGit             PosMode = "git"
 	PosFirstWrite      PosMode = "first_write"
@@ -795,6 +796,21 @@ func buildPOSIXTable() {
 	// (rel-1-0-10 GAP-0128). A literal name with a dot is a fetch of that host; a
 	// substituted or expanded name is a fetch with an unknown host.
 	add(Program{Names: []string{"nslookup", "dig", "host"}, Pos: PosURLArgs})
+	add(Program{Names: []string{"nc", "ncat", "netcat"}, Pos: PosNetHost,
+		Flags: fl(map[string]Flag{
+			"-e": {Value: true, Role: RoleExecCode}, "-c": {Value: true, Role: RoleExecCode},
+			"--exec": {Value: true, Role: RoleExecCode}, "--sh-exec": {Value: true, Role: RoleExecCode},
+			"-p": {Value: true, Role: RoleIgnore}, "-s": {Value: true, Role: RoleIgnore},
+			"-w": {Value: true, Role: RoleIgnore}, "-i": {Value: true, Role: RoleIgnore},
+			"-q": {Value: true, Role: RoleIgnore}, "-x": {Value: true, Role: RoleIgnore},
+			"-X": {Value: true, Role: RoleIgnore}, "-o": {Value: true, Role: RoleOutput},
+			"--source-port": {Value: true, Role: RoleIgnore}, "--wait": {Value: true, Role: RoleIgnore},
+		}, "-l", "-n", "-v", "-vv", "-u", "-z", "-k", "-4", "-6", "-C", "-N", "-G", "-h",
+			"--listen", "--udp", "--verbose", "--keep-open", "--ssl", "--nodns")})
+	add(Program{Names: []string{"telnet"}, Pos: PosNetHost,
+		Flags: fl(map[string]Flag{
+			"-b": {Value: true, Role: RoleIgnore}, "-l": {Value: true, Role: RoleIgnore}, "-n": {Value: true, Role: RoleOutput},
+		}, "-4", "-6", "-8", "-E", "-a", "-K", "-r", "-x")})
 	// base64 prints the bytes of the files it reads (the reader row above covers
 	// the dumpers): a pipe or a command substitution that carries its output
 	// carries those bytes. -o writes its output file (macOS).
@@ -818,7 +834,16 @@ func buildPOSIXTable() {
 			"--data-binary": {Value: true, Role: RoleSendData}, "--data-raw": {Value: true, Role: RoleSendData}, "--data-urlencode": {Value: true, Role: RoleSendData},
 			"-H": {Value: true, Role: RoleIgnore}, "-X": {Value: true, Role: RoleIgnore}, "-A": {Value: true, Role: RoleIgnore},
 			"-e": {Value: true, Role: RoleIgnore}, "-b": {Value: true, Role: RoleIgnore}, "-c": {Value: true, Role: RoleOutput}, "--cookie-jar": {Value: true, Role: RoleOutput},
-			"-x": {Value: true, Role: RoleIgnore}, "-u": {Value: true, Role: RoleIgnore}, "--url": {Value: true, Role: RoleURL},
+			"-x": {Value: true, Role: RoleIgnore}, "--proxy": {Value: true, Role: RoleIgnore},
+			"-U": {Value: true, Role: RoleIgnore}, "--proxy-user": {Value: true, Role: RoleIgnore},
+			"--socks5": {Value: true, Role: RoleIgnore}, "--socks5-hostname": {Value: true, Role: RoleIgnore},
+			"--socks4": {Value: true, Role: RoleIgnore}, "--socks4a": {Value: true, Role: RoleIgnore},
+			"-t": {Value: true, Role: RoleIgnore}, "--telnet-option": {Value: true, Role: RoleIgnore},
+			"--header": {Value: true, Role: RoleIgnore}, "--request": {Value: true, Role: RoleIgnore},
+			"--user-agent": {Value: true, Role: RoleIgnore}, "--user": {Value: true, Role: RoleIgnore},
+			"--referer": {Value: true, Role: RoleIgnore}, "--cookie": {Value: true, Role: RoleIgnore},
+			"--data-ascii": {Value: true, Role: RoleSendData},
+			"-u":           {Value: true, Role: RoleIgnore}, "--url": {Value: true, Role: RoleURL},
 			"-m": {Value: true, Role: RoleIgnore}, "--max-time": {Value: true, Role: RoleIgnore}, "--retry": {Value: true, Role: RoleIgnore},
 			"-w": {Value: true, Role: RoleIgnore, Text: TextCurlFormat}, "--write-out": {Value: true, Role: RoleIgnore, Text: TextCurlFormat}, "-C": {Value: true, Role: RoleIgnore}, "-K": {Value: true, Role: RoleRead, Text: TextConfigFile}, "--config": {Value: true, Role: RoleRead, Text: TextConfigFile}, "--connect-timeout": {Value: true, Role: RoleIgnore}, "--resolve": {Value: true, Role: RoleIgnore}, "-y": {Value: true, Role: RoleIgnore}, "-Y": {Value: true, Role: RoleIgnore}},
 			"-O", "-J", "-OJ", "--remote-name", "--remote-header-name", "-s", "-S", "-L", "-k", "-v", "-f", "-i", "-I", "-g", "-#", "-G", "-a", "-q", "-R", "-n",

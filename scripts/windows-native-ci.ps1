@@ -191,25 +191,60 @@ function Remove-SafeDisposableTree([string]$Path, [string]$Root = $Path) {
         -not (Test-PathWithin $full $rootFull)) {
         throw "Disposable cleanup path escaped its verified root: $full"
     }
-    $item = Get-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
-    if ($null -eq $item) { return }
-    if ($full.Equals($rootFull, [StringComparison]::OrdinalIgnoreCase) -and
-        ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "Disposable cleanup root must not be a reparse point: $full"
+    if ($null -eq ('DefenseClaw.WindowsNative.SafeTreeDeleter' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+
+namespace DefenseClaw.WindowsNative {
+    public static class SafeTreeDeleter {
+        public static void Delete(string full, string rootFull) {
+            bool isRoot = string.Equals(full, rootFull, StringComparison.OrdinalIgnoreCase);
+            DeleteEntry(full, isRoot);
+        }
+
+        private static void DeleteEntry(string target, bool isRoot) {
+            FileAttributes attrs;
+            try {
+                attrs = File.GetAttributes(target);
+            } catch (FileNotFoundException) {
+                return;
+            } catch (DirectoryNotFoundException) {
+                return;
+            }
+            bool isReparse = (attrs & FileAttributes.ReparsePoint) != 0;
+            bool isDir = (attrs & FileAttributes.Directory) != 0;
+            if (isRoot && isReparse) {
+                throw new InvalidOperationException("Disposable cleanup root must not be a reparse point: " + target);
+            }
+            if (isReparse) {
+                if (isDir) {
+                    Directory.Delete(target, false);
+                } else {
+                    File.Delete(target);
+                }
+                return;
+            }
+            if (!isDir) {
+                if ((attrs & FileAttributes.ReadOnly) != 0) {
+                    File.SetAttributes(target, FileAttributes.Normal);
+                }
+                File.Delete(target);
+                return;
+            }
+            foreach (string child in Directory.EnumerateFileSystemEntries(target)) {
+                DeleteEntry(child, false);
+            }
+            if ((attrs & FileAttributes.ReadOnly) != 0) {
+                File.SetAttributes(target, FileAttributes.Directory);
+            }
+            Directory.Delete(target, false);
+        }
     }
-    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-        if ($item.PSIsContainer) { [IO.Directory]::Delete($full) }
-        else { [IO.File]::Delete($full) }
-        return
+}
+'@
     }
-    if (-not $item.PSIsContainer) {
-        Remove-Item -LiteralPath $full -Force -ErrorAction Stop
-        return
-    }
-    foreach ($child in @(Get-ChildItem -LiteralPath $full -Force -ErrorAction Stop)) {
-        Remove-SafeDisposableTree -Path $child.FullName -Root $rootFull
-    }
-    Remove-Item -LiteralPath $full -Force -ErrorAction Stop
+    [DefenseClaw.WindowsNative.SafeTreeDeleter]::Delete($full, $rootFull)
 }
 
 function Assert-SafeStateRoot([string]$Path) {

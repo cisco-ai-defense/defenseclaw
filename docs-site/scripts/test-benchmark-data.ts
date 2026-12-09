@@ -14,7 +14,11 @@ import {
   CASCADE_DATA,
   CASCADE_SETUPS,
   DETECTION_V2_BUILD,
+  DETECTION_V2_HOLDOUTS,
   DETECTION_V2_MICROBENCH,
+  DETECTION_V2_PARITY,
+  DETECTION_V2_PII,
+  DETECTION_V2_SCALE,
   DETECTION_V2_UNCERTAIN,
   LLAMAFIREWALL_TIME_AND_COST,
   OTHER_TOOLS,
@@ -204,7 +208,7 @@ describe('data/benchmarks.ts matches the benchmarks page', () => {
     }
   });
 
-  it('Detection Engine v2 (1.0.12): microbenchmark table and prose figures', () => {
+  it('Detection Engine v2 (1.0.13): microbenchmark, parity, scale, PII and holdout figures', () => {
     const [index] = findTable(all, /^question$/i, /^(build and date|measured on)$/i);
     assert.ok(index, 'index table');
     const build = column(index, /^(build and date|measured on)$/i);
@@ -213,13 +217,14 @@ describe('data/benchmarks.ts matches the benchmarks page', () => {
     assert.ok(row, 'a row for Detection Engine v2');
     assert.equal(row[build], DETECTION_V2_BUILD, 'Detection Engine v2 build matches');
 
-    const [micro] = findTable(all, /^workload$/i, /1\.0\.12 v2 median/i, /^speedup$/i);
+    const v2ColRe = new RegExp(`${DETECTION_V2_BUILD.replace(/\./g, '\\.')} v2 median`, 'i');
+    const [micro] = findTable(all, /^workload$/i, v2ColRe, /^speedup$/i);
     assert.ok(micro, 'Detection Engine v2 microbenchmark table');
     assert.equal(micro.rows.length, DETECTION_V2_MICROBENCH.length, 'one row per microbenchmark workload');
     for (const item of DETECTION_V2_MICROBENCH) {
       const r = rowFor(micro, item.workload);
       assert.equal(r[column(micro, /baseline median/i)], item.baselineMedian, `${item.workload} baseline`);
-      assert.equal(r[column(micro, /1\.0\.12 v2 median/i)], item.v2Median, `${item.workload} v2`);
+      assert.equal(r[column(micro, v2ColRe)], item.v2Median, `${item.workload} v2`);
       assert.equal(r[column(micro, /^speedup$/i)], item.speedup, `${item.workload} speedup`);
       assert.equal(r[column(micro, /memory delta/i)], item.memoryDelta, `${item.workload} memory`);
       assert.equal(r[column(micro, /allocations delta/i)], item.allocationsDelta, `${item.workload} allocs`);
@@ -227,5 +232,51 @@ describe('data/benchmarks.ts matches the benchmarks page', () => {
     sentenceHas(DETECTION_V2_UNCERTAIN.medianUs, /BenchmarkEvaluateUncertainEffects/);
     sentenceHas(DETECTION_V2_UNCERTAIN.budgetShare, /5 ms/);
     sentenceHas(DETECTION_V2_UNCERTAIN.totalEvaluations, /deterministic evaluations/);
+
+    const [parity] = findTable(all, /^suite$/i, /v1 attacks caught/i, /v2 attack misses/i);
+    assert.ok(parity, 'Detection Engine v2 internal parity table');
+    assert.equal(parity.rows.length, DETECTION_V2_PARITY.length, 'one row per parity suite');
+    for (const item of DETECTION_V2_PARITY) {
+      const r = rowFor(parity, item.suite);
+      assert.equal(r[column(parity, /^cases/i)], item.cases, `${item.suite} cases`);
+      assert.equal(r[column(parity, /v1 attacks caught/i)], item.v1AttacksCaught, `${item.suite} v1 attacks`);
+      assert.equal(r[column(parity, /v2 attacks caught/i)], item.v2AttacksCaught, `${item.suite} v2 attacks`);
+      assert.equal(r[column(parity, /v2 attack misses/i)], item.v2AttackMisses, `${item.suite} v2 misses`);
+      assert.equal(r[column(parity, /v1 benign FPs/i)], item.v1BenignFps, `${item.suite} v1 FPs`);
+      assert.equal(r[column(parity, /v2 benign FPs/i)], item.v2BenignFps, `${item.suite} v2 FPs`);
+    }
+
+    sentenceHas(DETECTION_V2_SCALE.toolCalls, /55-dataset/);
+    sentenceHas(DETECTION_V2_SCALE.binaryAgree, /149,774/);
+    sentenceHas(DETECTION_V2_SCALE.silverPilotF1, /Gemma 4/);
+    sentenceHas(DETECTION_V2_SCALE.silverPilotUnionF1, /v1 ∪ v2/);
+
+    const [pii] = findTable(all, /^PII corpus$/i, /^FPR$/i, /^p50 latency$/i);
+    assert.ok(pii, 'Detection Engine v2 PII table');
+    assert.equal(pii.rows.length, DETECTION_V2_PII.length, 'one row per PII corpus');
+    for (const item of DETECTION_V2_PII) {
+      const r = rowFor(pii, item.corpus);
+      assert.equal(r[column(pii, /^cases$/i)], item.cases, `${item.corpus} cases`);
+      assert.equal(r[column(pii, /TP \/ TN \/ FP \/ FN/i)], item.tpTnFpFn, `${item.corpus} counts`);
+      assert.equal(r[column(pii, /^precision$/i)], item.precision, `${item.corpus} precision`);
+      assert.equal(r[column(pii, /^recall$/i)], item.recall, `${item.corpus} recall`);
+      assert.equal(r[column(pii, /^F1$/i)], item.f1, `${item.corpus} F1`);
+      assert.equal(r[column(pii, /^FPR$/i)], item.fpr, `${item.corpus} FPR`);
+      assert.equal(r[column(pii, /^p50 latency$/i)], item.p50Latency, `${item.corpus} latency`);
+    }
+
+    const [holdouts] = findTable(all, /^holdout corpus$/i, /atomic benign FPR/i, /benign blocks/i);
+    assert.ok(holdouts, 'Detection Engine v2 sealed holdouts table');
+    assert.equal(holdouts.rows.length, DETECTION_V2_HOLDOUTS.length, 'one row per sealed holdout');
+    for (const item of DETECTION_V2_HOLDOUTS) {
+      const r = rowFor(holdouts, item.corpus);
+      assert.equal(r[column(holdouts, /^tool calls$/i)], item.toolCalls, `${item.corpus} calls`);
+      assert.equal(r[column(holdouts, /atomic benign FPR/i)], item.atomicBenignFpr, `${item.corpus} atomic FPR`);
+      assert.equal(r[column(holdouts, /trajectory TP/i)], item.trajectoryCounts, `${item.corpus} traj counts`);
+      assert.equal(r[column(holdouts, /trajectory precision/i)], item.trajectoryMetrics, `${item.corpus} traj metrics`);
+      assert.equal(r[column(holdouts, /trajectory FPR/i)], item.trajectoryFpr, `${item.corpus} traj FPR`);
+      assert.equal(r[column(holdouts, /benign blocks/i)], item.benignBlocks, `${item.corpus} benign blocks`);
+      assert.equal(r[column(holdouts, /v2 median/i)], item.v2Latency, `${item.corpus} latency`);
+    }
   });
 });

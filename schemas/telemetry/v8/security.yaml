@@ -2039,6 +2039,23 @@ attributes:
       pattern: '^[^\x00-\x1f\x7f]+$'
     notes: the configured group selector that matched, present only when defenseclaw.guardrail.profile.match is group
   introduced_in: telemetry-registry-v2
+- id: defenseclaw.guardrail.profile.selection
+  type: string
+  brief: Rule that chose the guardrail profile among the matching ones
+  examples:
+  - priority
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: low
+  normalization:
+    id: enum-v1
+    overrides:
+      enum:
+      - priority
+    notes: priority when guardrail.profile_selection is priority (the matching profile with the lowest priority number applies); absent under the default strictest rule
+  introduced_in: telemetry-registry-v5
 - id: defenseclaw.policy.effective_digest
   type: string
   brief: Effective policy digest of the configuration generation that made the decision
@@ -2107,6 +2124,8 @@ groups:
   - ref: defenseclaw.guardrail.profile.match
     requirement_level: recommended
   - ref: defenseclaw.guardrail.profile.matched_group
+    requirement_level: recommended
+  - ref: defenseclaw.guardrail.profile.selection
     requirement_level: recommended
   body_fields: []
 - id: correlation.policy.effective

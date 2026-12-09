@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/defenseclaw/defenseclaw/internal/hooklayout"
+	"github.com/defenseclaw/defenseclaw/internal/hookruntime"
 )
 
 // OutageAccountHome is this account's home folder from the account database
@@ -170,4 +170,4 @@ var outageHomeEnvNames = []string{"HOME"}
 
 // outageRecordedConfig is shared with the native hook's diagnostic lookup.
 // Keep the variable seam used by the outage-mode tests.
-var outageRecordedConfig = hooklayout.RecordedConfig
+var outageRecordedConfig = hookruntime.RecordedConfig

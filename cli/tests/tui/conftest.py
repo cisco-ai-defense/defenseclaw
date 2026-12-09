@@ -18,6 +18,17 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from filelock import FileLock
+
+
+def _shared_xdist_dir(tmp_path_factory: pytest.TempPathFactory, name: str) -> Path:
+    """Return one shared build directory across pytest-xdist workers in this run."""
+    base = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        base = base.parent
+    shared = base / name
+    shared.mkdir(parents=True, exist_ok=True)
+    return shared
 
 
 @pytest.fixture(scope="session")
@@ -27,30 +38,35 @@ def current_windows_gateway(tmp_path_factory: pytest.TempPathFactory) -> Path:
     The suite intentionally assigns every Windows test a fresh USERPROFILE.
     Go derives its module cache from that profile, so compiling inside an
     individual test redownloads the complete dependency graph and can exceed
-    the shard timeout. A session-scoped build both preserves isolation and
-    shares the already authenticated runner cache across the two native TUI
-    lifecycle contracts.
+    the shard timeout. Sharing the build across pytest-xdist workers via a
+    file lock ensures the gateway binary is compiled once per shard instead
+    of once per worker.
     """
 
     if os.name != "nt":
         pytest.skip("native Windows gateway fixture")
-    output_dir = tmp_path_factory.mktemp("current-windows-gateway")
+    output_dir = _shared_xdist_dir(tmp_path_factory, "shared-current-windows-gateway")
     binary = output_dir / "defenseclaw-gateway.exe"
     build_log = output_dir / "go-build.log"
     repo_root = Path(__file__).resolve().parents[3]
-    with build_log.open("wb") as output:
-        completed = subprocess.run(
-            ["go", "build", "-trimpath", "-o", str(binary), "./cmd/defenseclaw"],
-            cwd=repo_root,
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            check=False,
-            # Hosted Windows can exceed five minutes when the current gateway
-            # is rebuilt while the native Go matrix is also compiling. Keep
-            # the fixture bounded, but leave enough room for that cold path.
-            timeout=600,
-        )
-    assert completed.returncode == 0, build_log.read_text(encoding="utf-8", errors="replace")
+    with FileLock(str(output_dir / ".build.lock")):
+        if binary.is_file():
+            return binary
+        staged = output_dir / f"defenseclaw-gateway.{os.getpid()}.tmp.exe"
+        with build_log.open("wb") as output:
+            completed = subprocess.run(
+                ["go", "build", "-trimpath", "-o", str(staged), "./cmd/defenseclaw"],
+                cwd=repo_root,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                check=False,
+                # Hosted Windows can exceed five minutes when the current gateway
+                # is rebuilt while the native Go matrix is also compiling. Keep
+                # the fixture bounded, but leave enough room for that cold path.
+                timeout=600,
+            )
+        assert completed.returncode == 0, build_log.read_text(encoding="utf-8", errors="replace")
+        staged.replace(binary)
     return binary
 
 
@@ -60,12 +76,15 @@ def current_windows_claude_version_probe(tmp_path_factory: pytest.TempPathFactor
 
     if os.name != "nt":
         pytest.skip("native Windows Claude version fixture")
-    output_dir = tmp_path_factory.mktemp("current-windows-claude-version")
+    output_dir = _shared_xdist_dir(tmp_path_factory, "shared-current-windows-claude-version")
     source = output_dir / "main.go"
     binary = output_dir / "claude.exe"
     build_log = output_dir / "go-build.log"
-    source.write_text(
-        """package main
+    with FileLock(str(output_dir / ".build.lock")):
+        if binary.is_file():
+            return binary
+        source.write_text(
+            """package main
 
 import (
     "fmt"
@@ -80,21 +99,23 @@ func main() {
     os.Exit(2)
 }
 """,
-        encoding="utf-8",
-    )
-    with build_log.open("wb") as output:
-        completed = subprocess.run(
-            ["go", "build", "-trimpath", "-o", str(binary), str(source)],
-            cwd=Path(__file__).resolve().parents[3],
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            check=False,
-            # Hosted Windows can spend over a minute scheduling and priming a
-            # cold Go cache. Keep the build bounded with the allowance used by
-            # other native one-file test fixtures.
-            timeout=180,
+            encoding="utf-8",
         )
-    assert completed.returncode == 0, build_log.read_text(encoding="utf-8", errors="replace")
+        staged = output_dir / f"claude.{os.getpid()}.tmp.exe"
+        with build_log.open("wb") as output:
+            completed = subprocess.run(
+                ["go", "build", "-trimpath", "-o", str(staged), str(source)],
+                cwd=Path(__file__).resolve().parents[3],
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                check=False,
+                # Hosted Windows can spend over a minute scheduling and priming a
+                # cold Go cache. Keep the build bounded with the allowance used by
+                # other native one-file test fixtures.
+                timeout=180,
+            )
+        assert completed.returncode == 0, build_log.read_text(encoding="utf-8", errors="replace")
+        staged.replace(binary)
     return binary
 
 

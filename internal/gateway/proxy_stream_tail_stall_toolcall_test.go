@@ -70,7 +70,9 @@ func TestStreamTailStallInsideAToolCallsFirstEventSendsNothingOfIt(t *testing.T)
 			}))
 			defer up.Close()
 			insp := &streamTailInspector{mockInspector: newMockInspector(), final: true, mid: true}
+			partialAge := 150 * time.Millisecond
 			proxy := streamTailProxy(t, f.provider, insp, "action")
+			proxy.streamHoldPartialAgeForTest = partialAge
 			readers := streamReaderGoroutines()
 			front, served := streamTailFront(t, proxy)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -83,7 +85,13 @@ func TestStreamTailStallInsideAToolCallsFirstEventSendsNothingOfIt(t *testing.T)
 				}
 				defer r.Body.Close()
 				received := streamTailClientRead(r)
-				time.Sleep(streamHoldMaxPartialAge + 1500*time.Millisecond)
+				deadline := time.Now().Add(partialAge + 3*time.Second)
+				for time.Now().Before(deadline) {
+					if alerts, err := proxy.store.ListAlerts(50); err == nil && strings.Contains(fmt.Sprintf("%+v", alerts), "bounded_truncated cap=time") {
+						break
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
 				got = received()
 				cancel()
 				select {
@@ -142,7 +150,9 @@ func TestStreamTailStalledEventIsCheckedWhenItEnds(t *testing.T) {
 			}))
 			defer up.Close()
 			insp := &streamTailInspector{mockInspector: newMockInspector(), final: true, mid: true}
+			partialAge := 150 * time.Millisecond
 			proxy := streamTailProxy(t, f.provider, insp, "action")
+			proxy.streamHoldPartialAgeForTest = partialAge
 			front, served := streamTailFront(t, proxy)
 			var out string
 			log := captureStderr(t, func() {
@@ -152,7 +162,13 @@ func TestStreamTailStalledEventIsCheckedWhenItEnds(t *testing.T) {
 				}
 				defer r.Body.Close()
 				received := streamTailClientRead(r)
-				time.Sleep(streamHoldMaxPartialAge + time.Second)
+				deadline := time.Now().Add(partialAge + 3*time.Second)
+				for time.Now().Before(deadline) {
+					if alerts, err := proxy.store.ListAlerts(50); err == nil && strings.Contains(fmt.Sprintf("%+v", alerts), "bounded_truncated cap=time") {
+						break
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
 				if got := received(); got != pre {
 					t.Errorf("before the event ended the agent got %d bytes, want the %d before it", len(got), len(pre))
 				}

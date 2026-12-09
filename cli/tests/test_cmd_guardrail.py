@@ -2334,6 +2334,7 @@ class CommandRegistrationTests(unittest.TestCase):
                 "profile",
                 "protection",
                 "rule",
+                "semantic",
                 "suppress",
                 "use-pack",
                 "secret-flow",

@@ -129,6 +129,8 @@ func (s *Sidecar) runAIRuntime(ctx context.Context) error {
 		Inventory:    discoveryCorrelationSource{sidecar: s},
 		// The hook ring labels hook_seen only where hooks are machine policy.
 		ManagedHooks: managed.IsManagedEnterprise(activeConfig.DeploymentMode),
+		RuntimeLifecycleCountsOnly: acquirer.Brokered() || activeConfig.StandaloneEnterprise() ||
+			managed.IsManagedEnterprise(activeConfig.DeploymentMode) || ManagedEnterpriseActive(),
 		// The same home list the inventory scanner walks. Under launchd or a
 		// Windows service the daemon's own $HOME is not a real user's, so the
 		// host plane would watch the wrong paths without this; in
@@ -495,13 +497,25 @@ type ownerProcessAcquirer struct {
 
 func (a ownerProcessAcquirer) Processes(ctx context.Context) ([]procprobe.Process, int, error) {
 	rows, skipped, err := a.Acquirer.Processes(ctx)
+	return a.ownedProcesses(rows), skipped, err
+}
+
+func (a ownerProcessAcquirer) ProcessesWithOwnership(ctx context.Context) ([]procprobe.Process, int, error) {
+	if source, ok := a.Acquirer.(acquire.FileDropProcessSource); ok {
+		rows, skipped, err := source.ProcessesWithOwnership(ctx)
+		return a.ownedProcesses(rows), skipped, err
+	}
+	return a.Processes(ctx)
+}
+
+func (a ownerProcessAcquirer) ownedProcesses(rows []procprobe.Process) []procprobe.Process {
 	owned := rows[:0]
 	for _, row := range rows {
 		if row.User == a.owner {
 			owned = append(owned, row)
 		}
 	}
-	return owned, skipped, err
+	return owned
 }
 
 // chooseAcquirer decides where the privileged reads come from.

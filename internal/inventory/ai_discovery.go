@@ -4010,7 +4010,7 @@ func (s *ContinuousDiscoveryService) matchManifestEntry(entry pkgManifestEntry, 
 			if pkgLower == "" {
 				continue
 			}
-			component := sig.resolveComponent(pkgLower, entry.ecosystem)
+			component := sig.ResolveComponent(pkgLower, entry.ecosystem)
 			if component == nil {
 				if !strings.Contains(entry.bodyLower, pkgLower) {
 					continue

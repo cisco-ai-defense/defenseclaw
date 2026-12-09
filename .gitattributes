@@ -173,7 +173,6 @@ policies/rego/*.rego text eol=lf
 policies/sandbox/*/pack.yaml text eol=lf
 schemas/inspect-tool-request-limits.json text eol=lf
 internal/guardrail/defaults/**/*.yaml text eol=lf
-internal/guardrail/legacy08/*.yaml text eol=lf
 
 # internal/config TestPythonAssetNameFoldMatchesGo compares this generated
 # fold table with Go's by exact bytes; a CRLF checkout on Windows read as
@@ -203,3 +202,5 @@ cmd/defenseclaw-hook/testdata/outage-packs/** -text
 internal/**/testdata/fuzz/** text eol=lf
 # The drop-in the published 1.0.9 Windows Setup wrote, compared byte for byte (rel-1-0-10 GAP-1495).
 internal/enterprisehooks/testdata/claude-managed-policy-109-standalone.json -text
+# The console catalogs make check-catalogs compares byte for byte on every OS.
+schemas/config/catalog/*.json text eol=lf

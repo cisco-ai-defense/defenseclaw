@@ -29,7 +29,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/substrate/exactvalue"
+	"github.com/defenseclaw/defenseclaw/internal/substrate/calloutapi"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/registry"
 )
 
@@ -113,7 +113,7 @@ func SubstrateExposedValues(cfg *config.Config, dir string) func(profile string)
 			if err != nil || len(data) > 64<<10 {
 				continue
 			}
-			if v := strings.TrimSpace(string(data)); len(v) >= exactvalue.MinLen {
+			if v := strings.TrimSpace(string(data)); len(v) >= calloutapi.ExactValueMinLen {
 				out[name] = v
 			}
 		}
@@ -146,7 +146,7 @@ func substrateMaskExposed(payload []byte, values map[string]string) ([]byte, []s
 	var names []string
 	for _, name := range slices.Sorted(maps.Keys(values)) {
 		hit := false
-		for _, form := range exactvalue.Forms(values[name]) {
+		for _, form := range calloutapi.ExactValueForms(values[name]) {
 			if form != "" && strings.Contains(text, form) {
 				text, hit = strings.ReplaceAll(text, form, substrateExposedMarker(name)), true
 			}
@@ -185,12 +185,12 @@ func (st *substrateState) auditExposedMasked(ctx context.Context, reg registry.R
 }
 
 // substrateExposedValueIn returns the name of the first exposed value found
-// in body, in the forms the callout matches too (exactvalue.Forms: as is,
+// in body, in the forms the callout matches too (calloutapi.ExactValueForms: as is,
 // JSON-escaped, base64, URL-encoded).
 func substrateExposedValueIn(body []byte, values map[string]string) (string, bool) {
 	text := string(body)
 	for _, name := range slices.Sorted(maps.Keys(values)) {
-		for _, form := range exactvalue.Forms(values[name]) {
+		for _, form := range calloutapi.ExactValueForms(values[name]) {
 			if strings.Contains(text, form) {
 				return name, true
 			}

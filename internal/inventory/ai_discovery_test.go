@@ -2209,13 +2209,13 @@ func TestResolveComponent_FallbackHonorsEcosystemHint(t *testing.T) {
 			{Ecosystem: "cargo", Name: "async-openai", Framework: "async-openai", Vendor: "OpenAI community"},
 		},
 	}
-	if got := sig.resolveComponent("ai", "cargo"); got != nil {
+	if got := sig.ResolveComponent("ai", "cargo"); got != nil {
 		t.Fatalf("ecosystem hint cargo should NOT match npm-only `ai` component; got %+v", got)
 	}
-	if got := sig.resolveComponent("ai", "npm"); got == nil || got.Name != "ai" {
+	if got := sig.ResolveComponent("ai", "npm"); got == nil || got.Name != "ai" {
 		t.Fatalf("npm hint must resolve npm `ai` component; got %+v", got)
 	}
-	if got := sig.resolveComponent("async-openai", "cargo"); got == nil || got.Name != "async-openai" {
+	if got := sig.ResolveComponent("async-openai", "cargo"); got == nil || got.Name != "async-openai" {
 		t.Fatalf("cargo hint must resolve cargo `async-openai` component; got %+v", got)
 	}
 	// When the caller can't determine the ecosystem (legacy
@@ -2229,7 +2229,7 @@ func TestResolveComponent_FallbackHonorsEcosystemHint(t *testing.T) {
 			{Ecosystem: "npm", Name: "openai", Framework: "OpenAI TS", Vendor: "OpenAI"},
 		},
 	}
-	if got := longNameSig.resolveComponent("openai", ""); got == nil || got.Name != "openai" {
+	if got := longNameSig.ResolveComponent("openai", ""); got == nil || got.Name != "openai" {
 		t.Fatalf("empty-ecosystem fallback must still match longer names; got %+v", got)
 	}
 	// But for SHORT names (≤3 chars) the fallback must stay off
@@ -2238,7 +2238,7 @@ func TestResolveComponent_FallbackHonorsEcosystemHint(t *testing.T) {
 	// `lockparse.Ecosystem` returns "" and the body always
 	// contains the substring "ai" via words like "main", "args",
 	// "RUN apt install", etc.
-	if got := sig.resolveComponent("ai", ""); got != nil {
+	if got := sig.ResolveComponent("ai", ""); got != nil {
 		t.Fatalf("empty-ecosystem fallback MUST NOT match short names; got %+v", got)
 	}
 }

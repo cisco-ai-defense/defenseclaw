@@ -30,10 +30,13 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/config/configwrite"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisebundle"
+	"github.com/defenseclaw/defenseclaw/internal/enterpriseowner"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisepolicy"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
+	"github.com/defenseclaw/defenseclaw/internal/gateway"
 	"github.com/defenseclaw/defenseclaw/internal/hookcli"
 	"github.com/defenseclaw/defenseclaw/internal/inventory"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
@@ -444,6 +447,24 @@ func newWindowsBundleDriver(layout managed.StandaloneLayout) *enterprisebundle.D
 		TrustVersion: func(dir string) error {
 			return windowsBundleTrust(filepath.Join(dir, enterprisebundle.ManifestName))
 		},
+		Owner: windowsMachineOwner(layout),
+	}
+}
+
+// windowsMachineOwner decides the machine owner of a bundle at apply:
+// the accounts the guardian's targets manifest
+// enrolls, matched by the gateway's verified directory facts, groups only.
+// Windows decides it at each bundle apply; the enumerator trigger and
+// enterprise owner reselect are Linux and macOS for now.
+func windowsMachineOwner(layout managed.StandaloneLayout) func(context.Context, *config.Config, *enterprisebundle.Ref, *enterprisebundle.OwnerState) *enterprisebundle.OwnerState {
+	return func(ctx context.Context, cfg *config.Config, ref *enterprisebundle.Ref, previous *enterprisebundle.OwnerState) *enterprisebundle.OwnerState {
+		accounts, known, _ := enterpriseowner.EnrolledAccounts(layout.ManifestPath, nil)
+		matcher, err := gateway.NewMachineOwnerMatcher(cfg)
+		if err != nil {
+			matcher = nil
+		}
+		return enterpriseowner.Resolve(ctx, enterpriseowner.Input{Config: cfg, Bundle: ref, Population: accounts,
+			PopulationKnown: known, Matcher: matcher, Previous: previous, Reason: enterprisebundle.OwnerReasonBundleApply})
 	}
 }
 

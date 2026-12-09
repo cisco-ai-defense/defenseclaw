@@ -87,6 +87,13 @@ def classify(*files: str) -> dict:
     return ci_changes.classify(list(files), references=fake_references, read=FAKE_REPO.__getitem__)
 
 
+def test_protection_readme_selects_catalog_stale_check() -> None:
+    selected = classify("policies/guardrail-use-cases/example/README.md")
+    assert selected["go"]
+    assert selected["checks"]
+    assert selected["docs"]
+
+
 def test_postinstall_only_selects_reboot_regression() -> None:
     selected = ci_changes.classify(["packaging/linux/postinstall.sh"])["py_select"]
     assert "cli/tests/test_enterprise_install_lanes.py" in selected.split()
@@ -381,6 +388,13 @@ def test_events_other_than_pull_request_run_everything(capsys) -> None:
         assert "workflow_dispatch" in workflow[True], name
         group = workflow["concurrency"]["group"]
         assert group.endswith("-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}"), name
+
+
+def test_offline_benchmarks_do_not_trigger_product_ci_while_s7_still_does() -> None:
+    assert ci_changes.suites_for("benchmarks/scripts/benchmark_normalize_cochise.py") == frozenset()
+    assert ci_changes.suites_for("benchmarks/datasets.lock.json") == frozenset()
+    assert ci_changes.suites_for("benchmarks/s7/gate/test_s7gate_checks.py") == frozenset({"python"})
+    assert ci_changes.suites_for("benchmarks/cmd/s7analyze/main.go") == frozenset({"go"})
 
 
 def test_every_tracked_path_is_classified() -> None:

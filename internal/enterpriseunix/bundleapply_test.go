@@ -448,6 +448,38 @@ func TestBundleApplyConfirmsHotAndRestartBundles(t *testing.T) {
 	}
 }
 
+// A repeated delivery cannot be applied if the confirmed bundle's config
+// disappeared. It must leave no extra staged receipt in that error path.
+func TestBundleRepeatWithUnreadableCurrentConfigDiscardsReceipt(t *testing.T) {
+	b := newBundleHost(t)
+	v1, _, _ := bundleConfigs(b.testHost)
+	b.mapPromotedBundleOwners(1)
+	path := b.dir(1, v1)
+	requireOK(t, b.apply(path))
+	before, err := b.env.bundleStore().Receipts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := b.state().Current
+	if current == nil {
+		t.Fatal("no confirmed bundle")
+	}
+	if err := os.Remove(filepath.Join(b.env.bundleStore().VersionDir(current.Dir), enterprisebundle.ConfigName)); err != nil {
+		t.Fatal(err)
+	}
+	r := b.apply(path)
+	if r.OK || !hasMessageCode(r.Errors, codeBundleStateUnreadable) {
+		t.Fatalf("unreadable current config: %+v, want bundle state error", r)
+	}
+	after, err := b.env.bundleStore().Receipts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before) {
+		t.Fatalf("repeat left %d receipts, want %d", len(after), len(before))
+	}
+}
+
 // A repeated delivery inherits an old confirmed receipt. It must not reuse
 // that confirmation when the running gateway reports a different policy,
 // even if ensure restored the signed config bytes.

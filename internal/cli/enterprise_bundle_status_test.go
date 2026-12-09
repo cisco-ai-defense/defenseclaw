@@ -25,6 +25,21 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
 )
 
+func TestBundleStatusTextLabelsHistoricalOwner(t *testing.T) {
+	owner := &bundleStatusOwner{Profile: "engineering", Overlay: "eng-strict", BundleID: "previous-bundle", BundleVersion: 2, DecidedAt: "2026-12-06T00:00:00Z"}
+	var out bytes.Buffer
+	printOwnerLine(&out, owner)
+	if !strings.Contains(out.String(), "Previous machine owner decision for bundle previous-bundle version 2") || strings.Contains(out.String(), "\nMachine owner:") {
+		t.Fatalf("historical owner status = %q", out.String())
+	}
+	out.Reset()
+	owner.Current = true
+	printOwnerLine(&out, owner)
+	if !strings.HasPrefix(out.String(), "Machine owner:") {
+		t.Fatalf("current owner status = %q", out.String())
+	}
+}
+
 // GAP-0824: the receipt and state keep the digest of the build that
 // confirmed the bundle. After an upgrade, status must use this build's
 // verified stored bundle and the installed config to check the live policy.

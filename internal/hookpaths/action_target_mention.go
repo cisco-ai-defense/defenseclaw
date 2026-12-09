@@ -32,7 +32,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/psparse"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
-	"github.com/defenseclaw/defenseclaw/internal/textlower"
+	"github.com/defenseclaw/defenseclaw/internal/workcount"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -1348,9 +1348,7 @@ func actionUncalledFunctions(file *syntax.File, command string) map[*syntax.Func
 		if start < 0 || end > len(command) || start >= end {
 			continue
 		}
-		pattern := regexp.MustCompile(`(^|[^A-Za-z0-9_.:-])` + regexp.QuoteMeta(name) + `($|[^A-Za-z0-9_.:-])`)
-		rest := command[:start] + strings.Repeat(" ", end-start) + command[end:]
-		if !pattern.MatchString(rest) {
+		if !containsActionFuncMention(command[:start], name) && !containsActionFuncMention(command[end:], name) {
 			uncalled[decl] = true
 		}
 	}
@@ -1361,6 +1359,33 @@ func actionUncalledFunctions(file *syntax.File, command string) map[*syntax.Func
 		return nil
 	}
 	return uncalled
+}
+
+func isActionFuncNameByte(b byte) bool {
+	return (b >= 'A' && b <= 'Z') ||
+		(b >= 'a' && b <= 'z') ||
+		(b >= '0' && b <= '9') ||
+		b == '_' || b == '.' || b == ':' || b == '-'
+}
+
+func containsActionFuncMention(s, name string) bool {
+	if name == "" {
+		return true
+	}
+	for offset := 0; offset+len(name) <= len(s); {
+		rel := strings.Index(s[offset:], name)
+		if rel < 0 {
+			return false
+		}
+		idx := offset + rel
+		end := idx + len(name)
+		if (idx == 0 || !isActionFuncNameByte(s[idx-1])) &&
+			(end == len(s) || !isActionFuncNameByte(s[end])) {
+			return true
+		}
+		offset = idx + 1
+	}
+	return false
 }
 
 // actionEvaluatesRuntimeNames reports whether the command, outside its
@@ -2478,7 +2503,7 @@ func actionDotglobSettingIn(folded string) bool {
 // guest, which reads by name with only this check, allowed it
 // (rel-1-0-10:GAP-2269). Taking characters out only turns the reading on.
 func CommandMayDotglob(command string) bool {
-	if actionDotglobSettingIn(actionDotglobFold.Replace(textlower.Lower(command))) {
+	if actionDotglobSettingIn(actionDotglobFold.Replace(workcount.LowerText(command))) {
 		return true
 	}
 	if !strings.Contains(command, "*(") && !strings.Contains(command, "?(") && !strings.Contains(command, "](") {
