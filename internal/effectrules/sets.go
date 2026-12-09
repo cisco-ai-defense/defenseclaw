@@ -114,7 +114,7 @@ var defenseclawStateFiles = []string{
 	"device.key", "picked_connector", "custom-providers.json", "audit.db",
 	"judge.db", "judge_bodies.db",
 }
-var defenseclawStateTrees = []string{"hooks", "policies", "installer", "previous/installer", "registries", "receipts", "quarantine"}
+var defenseclawStateTrees = []string{"hooks", "policies", "installer", "previous", "previous/installer", "registries", "receipts", "quarantine"}
 
 // buildSets computes the lexical member shape of every protected set for home.
 // flavor decides the path separator and case folding.

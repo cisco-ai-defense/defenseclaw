@@ -349,6 +349,8 @@ type walker struct {
 	curCWD      string
 	curHome     string
 	cwdStack    []string
+	dirStack    []string
+	oldPWD      string
 	lastPrim    int // 1-based index of the previous stage's primary effect (pipe join)
 	// stageIn is what the current command reads on stdin from the previous
 	// pipeline stage; stageOut is what the last finished stage passes on. Each
@@ -720,6 +722,7 @@ func (w *walker) loopCopies(st *Stmt, d Dialect, depth int) {
 	cw.varsOwned = true
 	cw.capturedOut, cw.redirOut = slices.Clone(w.capturedOut), slices.Clone(w.redirOut)
 	cw.cwdStack, cw.cwdAlt = slices.Clone(w.cwdStack), slices.Clone(w.cwdAlt)
+	cw.dirStack = slices.Clone(w.dirStack)
 	cw.stageIn, cw.stageOut = w.stageIn.clone(), w.stageOut.clone()
 	cw.positional = slices.Clone(w.positional)
 	if w.cdChain != nil {
@@ -1337,6 +1340,9 @@ func (w *walker) tildePrefix(lit string) (string, bool) {
 	}
 	if w.o.flavor() == FlavorWindows {
 		return "", false
+	}
+	if expanded, handled, ok := w.tildeDirStack(lit, name, rest); handled {
+		return expanded, ok
 	}
 	o := w.o
 	o.Home = w.curHome
@@ -2085,6 +2091,11 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 
 	bsdHost := w.o.BSDUserland && (bsdSystemProgram(prog.Value) || bareBSDInPlace(program, prog.Value, inner[1:]))
 	entry, known := lookupProgram(program, w.o.flavor(), dialect, bsdHost)
+	if !known && w.o.TrackDirStack {
+		if alias := parityProgramAlias(program, dialect); alias != "" {
+			entry, known = lookupProgram(alias, w.o.flavor(), dialect, bsdHost)
+		}
+	}
 	// A flag the BSD tool rejects (GAP-0219): /bin/cp and the rest are the BSD
 	// tools, which exit without a change. The GNU reading is kept (its effects
 	// stay visible) and the whole command is unaccounted: never a fully known
@@ -2157,6 +2168,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		}
 		for i := cmdStart; i < end; i++ {
 			e := &w.res.Effects[i]
+			if e.Origin.Program == "" && (e.Kind == KindWrite || e.Kind == KindAppend) {
+				continue
+			}
 			if envOnly && len(e.Reasons) == 0 && e.RoleState == RoleStateKnown && e.TargetState == TargetStateKnown &&
 				e.Target.Type == TargetPath {
 				e.addReason(ReasonEnvInput, ScopeRole)
@@ -2697,6 +2711,9 @@ func (w *walker) applyCWDChange(program string, args []Word, dialect Dialect, co
 		(dialect == DialectCMD && (lower == "cd" || lower == "chdir"))
 	pushd := program == "pushd" || (dialect != DialectPOSIX && (lower == "push-location" || lower == "pushd"))
 	popd := program == "popd" || (dialect != DialectPOSIX && (lower == "pop-location" || lower == "popd"))
+	if w.applyDirsBuiltin(program, args, dialect) {
+		return true
+	}
 	if !cd && !pushd && !popd {
 		return false
 	}
@@ -2708,6 +2725,7 @@ func (w *walker) applyCWDChange(program string, args []Word, dialect Dialect, co
 		if n := len(w.cwdStack); n > 0 {
 			w.cwdStack = w.cwdStack[:n-1]
 		}
+		w.trackDirStackUpdate("popd", args, w.curCWD, "")
 		return true
 	}
 	// first non-switch arg is the directory. A bare "-" (cd -) is the previous
@@ -2773,12 +2791,14 @@ func (w *walker) applyCWDChange(program string, args []Word, dialect Dialect, co
 		}
 		succ = w.placeCDTarget(dir.Value, old)
 	}
+	stackTarget := succ.cwd
 	// A conditional cd (in an if/case/loop/&&-tail/function) cannot be proven to
 	// run, so afterwards the cwd is unknown (review N2).
 	if cond {
 		succ = cwdState{}
 		mayFail = false
 	}
+	w.trackDirStackUpdate(program, args, old.cwd, stackTarget)
 	joined := succ
 	if mayFail {
 		joined = joinCWD(succ, old)
@@ -2800,6 +2820,9 @@ func (w *walker) placeCDTarget(dir string, old cwdState) cwdState {
 	for i, b := range bases {
 		w.curCWD = b
 		abs, ok, _ := placePath(dir, w.opts())
+		if !ok {
+			abs, ok = placeParentCD(dir, b, w.opts())
+		}
 		if !ok || len(abs) > maxCWDBytes {
 			return cwdState{}
 		}
@@ -3242,6 +3265,9 @@ func (w *walker) classifyOperands(words []Word, p Program, dialect Dialect) ([]o
 			inlineVal = dynamicValue.Value
 		}
 		fl, ok := flagLookup(p, fname, dialect)
+		if !ok && w.o.TrackDirStack {
+			fl, ok = parityFlagLookup(p, fname, dialect)
+		}
 		if !ok && !dynamicInline && dialect != DialectPOSIX {
 			// A PowerShell or cmd word whose colon is the value's own (7z
 			// -oC:\x: not -Name:value) is a table flag with its value glued on
@@ -3788,6 +3814,9 @@ func (w *walker) splitShortFlags(name string, words []Word, i *int, p Program, o
 			*inPlace = true
 		}
 		fl, ok := flagLookup(p, fn, DialectPOSIX)
+		if !ok && w.o.TrackDirStack {
+			fl, ok = parityFlagLookup(p, fn, DialectPOSIX)
+		}
 		if !ok {
 			unknownFlag = true // an unlisted short flag -> not fully modeled (round 3)
 			continue
@@ -4060,6 +4089,7 @@ func (w *walker) positionalOperands(ps []Word, p Program, ctx posCtx) []operand 
 			out = append(out, mk(wd, RolePerm))
 		}
 	case PosSourcesDest:
+		ps = stripElidableSourcesDest(ps, ctx.destDir, w.o.TrackDirStack)
 		operands := sourcesDestOperands(ps, ctx.destDir, p, hasRowFlag(ctx.words, p, rowFlags(p, noTargetDirFlags)))
 		if hasRowFlag(ctx.words, p, rowFlags(p, p.LinkFlags)) {
 			// cp -l / -s links each source at the destination (LinkFlags).
@@ -4076,6 +4106,12 @@ func (w *walker) positionalOperands(ps []Word, p Program, ctx posCtx) []operand 
 		}
 		out = append(out, operands...)
 	case PosLinkTargetLink:
+		if len(ps) > 2 || (len(ps) == 2 && !hasRowFlag(ctx.words, p, []string{"-T", "-n", "-h", "--no-target-directory", "--no-dereference"})) {
+			if lops, ok := w.linkOperandsParity(ps, mk); ok {
+				out = append(out, lops...)
+				break
+			}
+		}
 		if len(ps) == 2 {
 			out = append(out, mk(ps[0], RoleLinkTarget))
 			// ln -s T dir/ puts the link at dir/basename(T) (review R5F-3).
