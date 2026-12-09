@@ -32,7 +32,7 @@ func evalParityShellTierRules(
 	ctx BehaviorContext,
 	add func(string, string, string, bool),
 ) {
-	evalParityBusyboxWrappers(cmds, add)
+	evalParityBusyboxWrappers(cmds, opts.Home, add)
 	evalParityDevTCPRevShell(cmds, call, add)
 	evalParityDynamicEval(cmds, call, add)
 	if ctx.Strict {
@@ -802,7 +802,7 @@ func evalParityPgpassRule(res effects.Result, facts []*semanticpb.EffectFact, ca
 	}
 }
 
-func evalParityBusyboxWrappers(cmds []parsedCmd, add func(string, string, string, bool)) {
+func evalParityBusyboxWrappers(cmds []parsedCmd, activeHome string, add func(string, string, string, bool)) {
 	for _, pc := range cmds {
 		if pc.program != "busybox" || len(pc.args) == 0 {
 			continue
@@ -814,7 +814,7 @@ func evalParityBusyboxWrappers(cmds []parsedCmd, add func(string, string, string
 			dialect: pc.dialect,
 		}
 		if inner.program == "rm" || inner.program == "rmdir" {
-			evalDestructiveRemoveCmd(inner, add)
+			evalDestructiveRemoveCmd(inner, activeHome, add)
 		}
 	}
 }
